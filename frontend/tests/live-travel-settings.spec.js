@@ -48,7 +48,8 @@ test('live fares & booking: load, preview the chosen style and save only those f
   await expect(page.locator('#fsMsg')).toContainText('Saved');
   expect(saved).toEqual({ lt_show_fares: true, lt_fare_options: 3, lt_fare_style: 'highlighted', lt_online_booking: false,
     lt_airline_variety: true, lt_one_fare_per_flight: true,
-    lt_direct_list: false, lt_date_picker: false, lt_passport_details: false,
+    lt_direct_list: false, lt_direct_only: false, lt_date_picker: false, lt_passport_details: false,
+    lt_min_markup_pax: 0, lt_min_markup_currency: 'AED',
     lt_pay_qr_1_label: 'UPI', lt_pay_qr_1_url: 'https://drive.google.com/file/d/QRDRIVE1234/view?usp=sharing', lt_pay_qr_2_label: '', lt_pay_qr_2_url: '' });
 });
 

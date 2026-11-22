@@ -4128,6 +4128,20 @@ const ROLES = {
               <span id="healthcareModuleStatusBadge" style="font-size:12px;font-weight:700;padding:4px 12px;border-radius:20px;font-family:var(--disp)"></span>
             </div>
 
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0 10px 24px;border-bottom:1px solid var(--line)">
+              <div style="flex:1;min-width:180px"><b style="font-size:13px;font-weight:600">↳ Sub-style</b><div class="s-note" style="margin:2px 0 0">How the WhatsApp assistant runs for your clinic.</div></div>
+              <select class="form-input" id="cfgHealthcareStyle" style="max-width:220px">
+                <option value="">Standard clinic</option>
+                <option value="sahara">Sahara — Medical Centre flow</option>
+              </select>
+              <button class="save-btn" id="saveHealthcareStyle">Save</button>
+              <span class="save-msg" id="saveHealthcareStyleMsg"></span>
+            </div>
+
+            <div id="hcSaharaSettingsRow" style="display:none;padding:10px 0 10px 48px;border-bottom:1px solid var(--line)">
+              <div><b style="font-size:13px;font-weight:600">↳ Sahara · How it works</b><div class="s-note" style="margin:2px 0 0">1) Welcome as the clinic's AI assistant, then English / العربية / മലയാളം / हिंदी. 2) “How can we help you today?” — Patient / Appointment, Lab Test / Reports, Job / CV, HR / Staff matter, Supplier / Business, Other (or read from what they type). 3) Patients: new or existing (matched on the WhatsApp number or file number); new patients give consent first, then name, date of birth and Emirates ID; then cash or insurance; then your departments, doctors, slots and booking from the Healthcare tabs. 4) Lab / Reports and every non-patient enquiry go straight to your team as a card in <b>Healthcare → Handover</b>; the bot never shares or explains reports. 5) Red-flag symptoms get the 998 / nearest ER message and an urgent card. 6) Requests for a person, medical or medicine questions, complaints and refunds, VIP / corporate / package enquiries, unclear insurance, and anything not in your data are handed over too. The bot stays silent for that chat until staff close the card. Office hours, the reply-time target and your Google review link are set in Healthcare → Handover.</div></div>
+            </div>
+
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--line)">
               <div style="flex:1;min-width:180px"><b>🛒 Ecommerce</b><div class="s-note" style="margin:2px 0 0">Product catalog, orders, checkout links, category media, repeat customers — can be combined with any industry (e.g. a healthcare clinic that also sells products).</div></div>
               <select class="form-input" id="cfgEcomEnabled" style="max-width:160px"><option value="No">Disabled</option><option value="Yes">Enabled</option></select>
@@ -24498,12 +24512,36 @@ async function ensureHealthcareEnabledColumn(){
   }catch(e){}
 }
 
+async function ensureHealthcareStyleColumn(){
+  try{
+    const info=await ncGet(`${CONFIG.NOCODB_BASE}/api/v2/meta/tables/${CONFIG.CLIENTS_TABLE_ID}`);
+    const cols=(info.columns||[]).map(c=>c.title);
+    if(!cols.includes('healthcare_style')) await ncPost(`${CONFIG.NOCODB_BASE}/api/v2/meta/tables/${CONFIG.CLIENTS_TABLE_ID}/columns`,{column_name:'healthcare_style',title:'healthcare_style',uidt:'SingleLineText'}).catch(()=>{});
+  }catch(e){}
+}
+function _hcSaharaRowVisibility(style){ const r=$id('hcSaharaSettingsRow'); if(r) r.style.display=style==='sahara'?'block':'none'; }
 function initHealthcareSettings(){
   const sel=$id('cfgHealthcareEnabled'); if(sel) sel.value=(clientRecord.healthcare_enabled==='Yes')?'Yes':'No';
+  const hs=$id('cfgHealthcareStyle'); if(hs) hs.value=clientRecord.healthcare_style||'';
+  _hcSaharaRowVisibility(clientRecord.healthcare_style||'');
   _renderModuleBadge('healthcareModuleStatusBadge',clientRecord.healthcare_enabled==='Yes');
   updateHealthcareTabVisibility();
 }
 
+$id('cfgHealthcareStyle').addEventListener('change',e=>_hcSaharaRowVisibility(e.target.value));
+$id('saveHealthcareStyle').addEventListener('click',async()=>{
+  const btn=$id('saveHealthcareStyle'),msg=$id('saveHealthcareStyleMsg');
+  btn.disabled=true;msg.textContent='';msg.className='save-msg';
+  const val=$id('cfgHealthcareStyle').value;
+  try{
+    await ensureHealthcareStyleColumn();
+    await patchClient({healthcare_style:val});
+    clientRecord.healthcare_style=val;
+    _hcSaharaRowVisibility(val);
+    msg.textContent='✓ Saved';
+  }catch(e){msg.textContent='Error: '+e.message;msg.className='save-msg err';}
+  finally{btn.disabled=false;setTimeout(()=>msg.textContent='',3000);}
+});
 $id('saveHealthcareEnabled').addEventListener('click',async()=>{
   const btn=$id('saveHealthcareEnabled'),msg=$id('saveHealthcareEnabledMsg');
   btn.disabled=true;msg.textContent='';msg.className='save-msg';
