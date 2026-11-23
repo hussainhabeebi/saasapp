@@ -31,6 +31,22 @@ export function travelStalePatch(lead, now=new Date()){
   return {Id:Number(lead.Id), TravelStatus:'follow_up_pending', TravelFollowUpAt:today, TravelStatusAt:at, TravelStatusBy:TS_AUTO_BY,
     TravelStatusLog:JSON.stringify([entry, ...parseLog(lead.TravelStatusLog)].slice(0,TS_LOG_MAX))};
 }
+// An itinerary sent in the chat (the bot's 📄 PDF Itinerary / package details, Chats → ✨ AI Itinerary)
+// is a quote: an inquiry still at an early status (New inquiry, First call done, Not reachable, or a
+// follow-up status) moves to "Quote sent", logged by "auto". A later status (Negotiating, Documents,
+// Payment, Booked, Lost…) is left alone. → the Leads PATCH row, or null when nothing changes.
+export const TS_ITINERARY_FROM=new Set(['', 'new', 'first_call', 'not_reachable', 'follow_up_pending', 'follow_up_done']);
+export function travelItineraryPatch(lead, title='', now=new Date()){
+  const from=String(lead?.TravelStatus||'').trim();
+  if(!lead?.Id || !TS_ITINERARY_FROM.has(from)) return null;
+  const st=String(lead?.Stage||'');
+  if(st==='won'||st==='converted'||st==='lost') return null;
+  const at=now.toISOString();
+  const name=String(title||'').replace(/[*_]/g,'').trim().slice(0,80);
+  const entry={at, by:TS_AUTO_BY, from, to:'quote_sent', note:name?`Itinerary sent: ${name}`:'Itinerary sent'};
+  return {Id:Number(lead.Id), TravelStatus:'quote_sent', TravelFollowUpAt:'', TravelStatusAt:at, TravelStatusBy:TS_AUTO_BY,
+    TravelStatusLog:JSON.stringify([entry, ...parseLog(lead.TravelStatusLog)].slice(0,TS_LOG_MAX))};
+}
 const escHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 export async function travelStaleProcessClient(c, deps, now=new Date()){

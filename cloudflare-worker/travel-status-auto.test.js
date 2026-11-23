@@ -57,3 +57,15 @@ test('off for non-travel accounts and when switched off', async()=>{
   const out=await travelStaleProcessClient({...CLIENT, travel_auto_followup:'No'}, {listLeads:async()=>{ listed=true; return []; }}, NOW);
   assert.equal(out.moved, 0); assert.equal(listed, false);
 });
+
+import { travelItineraryPatch } from './travel-status-auto.js';
+test('an itinerary moves an early inquiry to Quote sent, logged by auto; later statuses are kept', ()=>{
+  const p=travelItineraryPatch({Id:5, TravelStatus:'first_call', TravelStatusLog:'[{"to":"first_call"}]'}, '*INTERNATIONAL TOUR*', NOW);
+  assert.equal(p.TravelStatus, 'quote_sent'); assert.equal(p.TravelStatusBy, 'auto'); assert.equal(p.TravelStatusAt, NOW.toISOString());
+  const log=JSON.parse(p.TravelStatusLog);
+  assert.deepEqual(log[0], {at:NOW.toISOString(), by:'auto', from:'first_call', to:'quote_sent', note:'Itinerary sent: INTERNATIONAL TOUR'});
+  assert.equal(log.length, 2);
+  assert.equal(travelItineraryPatch({Id:5}, 'X', NOW).TravelStatus, 'quote_sent');
+  for(const s of ['quote_sent','negotiating','payment_pending','booking_closed','cancelled']) assert.equal(travelItineraryPatch({Id:5, TravelStatus:s}, 'X', NOW), null);
+  assert.equal(travelItineraryPatch({Id:5, Stage:'won'}, 'X', NOW), null);
+});

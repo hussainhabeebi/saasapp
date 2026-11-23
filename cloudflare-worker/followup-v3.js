@@ -36,7 +36,8 @@
 //   proposals(env,cid,leadId?)→{leadId:{at,title}} (latest proposal sent, product-catalog proposals),
 //   proposalsOn(c)→bool (submit the proposal templates for this account),
 //   meetingStates(env,cid,leadId?)→{leadId:{state,start_at,end_at,outcome}} (meetings module, mtgLeadState),
-//   meetingsOn(c, env)→bool (the account schedules meetings from Chats: Meeting Scheduled stage + templates) }
+//   meetingsOn(c, env)→bool (the account schedules meetings from Chats: Meeting Scheduled stage + templates),
+//   itineraries(env,cid,leadId?)→{leadId:{at,title}} (latest travel itinerary sent, travel accounts) }
 
 import {rqCleanName} from './reply-quality.js';
 import {FP_DEFAULTS, fpAccountHour, fpParseLater, fpScriptLang, fpLeadLanguage, fpLangName, fpTemplateLanguages, fpObjectionFor, FP_OBJECTION_GUIDE,
@@ -66,6 +67,7 @@ export const FV3_DEFAULTS={
   weekly_digest:true,         // Monday email to the account owner
   proposal_followups:true,    // leads at "Proposal Sent" get the proposal templates (day 1/3/7) instead of the normal ladder
   meeting_followups:true,     // leads at "Meeting Scheduled": nothing before the meeting, then the after-meeting templates (day 1/3)
+  itinerary_followups:true,   // travel: an inquiry sent an itinerary (status "Quote sent") gets only 2 templates (day 1/4) instead of the normal ladder
   advance_stage_on_reply:true, // a reply to a follow-up moves the lead one pipeline stage up (New → Contacted → Qualified …)
   stage_ladder:true,          // each pipeline stage gets its own nudges + day-1/3/7 templates, so the next cycle is worded for the new stage
   // Wording & targeting guards (Couplo fix plan, Nov 2026) — every one off until switched on.
@@ -147,8 +149,31 @@ export const FV3_STAGE_TRACKS={
   [FV3_PROPOSAL_STAGE]:{steps:FV3_PROPOSAL_STEPS, kind:'proposal', cfgKey:'proposal_followups', reason:'proposal', name:'proposal follow-up', label:'Proposal'},
   [FV3_MEETING_STAGE]:{steps:FV3_MEETING_STEPS, kind:'meeting', cfgKey:'meeting_followups', reason:'after_meeting', name:'after-meeting follow-up', label:'Meeting Scheduled'},
 };
-const TRACK_STEP_BY_KIND=Object.fromEntries([...Object.entries(FV3_PROPOSAL_STEPS), ...Object.entries(FV3_MEETING_STEPS)].map(([s, x])=>[x.kind, Number(s)]));
-export const fv3TrackStep=step=>FV3_PROPOSAL_STEPS[step]||FV3_MEETING_STEPS[step]||null;
+// Itinerary track (Travel Agency): a package itinerary sent in the chat (the bot's 📄 PDF Itinerary /
+// package details, or Chats → ✨ AI Itinerary) moves the inquiry's travel status to "Quote sent", and
+// the inquiry then gets only a minimal follow-up — two approved templates, day 1 and day 4 after the
+// itinerary (or after the customer's reply since) — no nudges, no re-engage. Steps 12-13 (kind
+// 'itinerary'). Keyed on the travel status (Status Board), not Stage: once staff move the inquiry on
+// (Negotiating / Documents / Payment pending) the normal follow-ups apply again; Booking closed /
+// Ticket issued / Travelled end the sequence, Booking not done / Cancelled stop it.
+export const FV3_ITINERARY_STEPS={12:{kind:'i1', hours:24, label:'Itinerary · day 1'}, 13:{kind:'i2', hours:96, label:'Itinerary · day 4'}};
+export const FV3_ITINERARY_KINDS=Object.values(FV3_ITINERARY_STEPS).map(x=>x.kind);
+export const FV3_ITINERARY_TRACK={steps:FV3_ITINERARY_STEPS, kind:'itinerary', cfgKey:'itinerary_followups', reason:'itinerary', name:'itinerary follow-up', label:'Itinerary Sent', noReengage:true};
+// Travel statuses that still mean "itinerary shared, waiting on the traveller" (the itinerary track runs).
+export const FV3_ITINERARY_STATUSES=new Set(['', 'new', 'first_call', 'not_reachable', 'quote_sent', 'follow_up_pending', 'follow_up_done']);
+export const FV3_TRAVEL_WON_STATUSES=new Set(['booking_closed', 'ticket_issued', 'travelled']);
+export const FV3_TRAVEL_LOST_STATUSES=new Set(['booking_not_done', 'cancelled']);
+const ITINERARY_MAX_AGE_DAYS=30; // an itinerary older than this before the customer's last message no longer counts
+// Does the itinerary track apply to this lead? `itinerary` = {at, title} (the latest itinerary sent).
+export function fv3ItineraryApplies(lead, itinerary){
+  const at=Date.parse(itinerary?.at||'');
+  if(!Number.isFinite(at)) return false;
+  if(!FV3_ITINERARY_STATUSES.has(String(lead?.TravelStatus||'').trim())) return false;
+  const last=fv3LastCustomerMs(lead);
+  return !(last && last>at+ITINERARY_MAX_AGE_DAYS*24*3600000);
+}
+const TRACK_STEP_BY_KIND=Object.fromEntries([...Object.entries(FV3_PROPOSAL_STEPS), ...Object.entries(FV3_MEETING_STEPS), ...Object.entries(FV3_ITINERARY_STEPS)].map(([s, x])=>[x.kind, Number(s)]));
+export const fv3TrackStep=step=>FV3_PROPOSAL_STEPS[step]||FV3_MEETING_STEPS[step]||FV3_ITINERARY_STEPS[step]||null;
 // ── Re-engage per stage ──────────────────────────────────────────────────────────────────────────
 // Every open pipeline stage has its own re-engage template (kind re_<stage>, lv_followup_re_<stage>)
 // worded for that stage; "new" and stages outside the pipeline (bot flow steps) keep the generic
@@ -228,6 +253,8 @@ export function fv3TrackTemplates(templates){
   return out;
 }
 export const fv3ProposalTemplates=fv3TrackTemplates;
+// Accounts whose inquiries get the itinerary track (and its templates): Travel Agency.
+export function fv3ItinerariesOn(c){ return String(c?.industry||'').toLowerCase()==='travel'; }
 
 // ── Stage ladder: "next level" after a reply ─────────────────────────────────────────────────────
 // A customer who answers a follow-up has moved forward, so (advance_stage_on_reply) the lead goes one
@@ -348,7 +375,7 @@ export function fv3Config(raw){
     reengage_max:clampInt(o.reengage_max, 1, 6, d.reengage_max),
     auto_templates:b('auto_templates'), ai_variant_b:b('ai_variant_b'),
     attribution_hours:clampInt(o.attribution_hours, 1, 336, d.attribution_hours),
-    weekly_digest:b('weekly_digest'), proposal_followups:b('proposal_followups'), meeting_followups:b('meeting_followups'),
+    weekly_digest:b('weekly_digest'), proposal_followups:b('proposal_followups'), meeting_followups:b('meeting_followups'), itinerary_followups:b('itinerary_followups'),
     advance_stage_on_reply:b('advance_stage_on_reply'), stage_ladder:b('stage_ladder'),
     pro_smart_send:b('pro_smart_send'), pro_nba_home:b('pro_nba_home'), pro_objections:b('pro_objections'),
     pro_quote_pdf:b('pro_quote_pdf'), pro_auto_language:b('pro_auto_language'),
@@ -460,7 +487,7 @@ function parseSkip(state){ try{ const s=JSON.parse(state?.skip_json||'{}'); retu
 //      enabledAt, now, tz, hasOrder, reengageReady, terminalStages?}
 export function fv3Decide(input){
   const {lead, steps:baseSteps={}, cfg=fv3Config({}), state=null, sends=[], enabledAt=null, now=Date.now(), tz='Asia/Kolkata', hasOrder=false, reengageReady=false, hasMeeting=false,
-    proposal=null, meeting=null}=input;
+    proposal=null, meeting=null, itinerary=null}=input;
   const trackTemplates=input.trackTemplates||input.proposalTemplates||{};
   const steps=fv3StepsForLead(baseSteps,cfg,lead);
   const stage=String(lead?.Stage||'');
@@ -468,11 +495,13 @@ export function fv3Decide(input){
   // Stage tracks (Proposal Sent, Meeting Scheduled) replace the normal ladder. The proposal track is
   // timed from the proposal, the meeting track from the meeting's end — or from the customer's reply
   // since, whichever is later.
-  const track=FV3_STAGE_TRACKS[stage]||null;
+  const itineraryTrack=!FV3_STAGE_TRACKS[stage] && fv3ItineraryApplies(lead, itinerary);
+  const track=FV3_STAGE_TRACKS[stage]||(itineraryTrack?FV3_ITINERARY_TRACK:null);
   const proposalTrack=!!track;
   const meetingTrack=stage===FV3_MEETING_STAGE;
   const meetingEnd=meeting?(ms(meeting.end_at)||(ms(meeting.start_at)?ms(meeting.start_at)+H:0)):0;
-  const trackFrom=meetingTrack?meetingEnd:(stage===FV3_PROPOSAL_STAGE?ms(proposal?.at):0);
+  const trackFrom=meetingTrack?meetingEnd:itineraryTrack?ms(itinerary?.at):(stage===FV3_PROPOSAL_STAGE?ms(proposal?.at):0);
+  const travelStatus=String(lead?.TravelStatus||'').trim();
   const anchor=track?Math.max(trackFrom||0, lastCust||0)||null:lastCust;
   const out=(status, reason, text, extra={})=>({status, reason, text, next:null, steps:track?proposalRows(null):stepRows(null), cycle:anchor?new Date(anchor).toISOString():null, ...extra});
   const sorted=[...sends].sort((a, b)=>(ms(a.sent_at)||0)-(ms(b.sent_at)||0));
@@ -505,6 +534,8 @@ export function fv3Decide(input){
   if(lead?.OptOut==='Yes') return out('stopped', 'opted_out', 'The customer opted out — no more follow-ups.');
   if(FV3_WON_STAGES.has(stage) || (hasOrder && cfg.exit_on_order)) return out('goal_reached', hasOrder&&!FV3_WON_STAGES.has(stage)?'ordered':'won', hasOrder&&!FV3_WON_STAGES.has(stage)?'Customer placed an order — sequence finished.':'Lead is won — sequence finished.');
   if(FV3_BOOKED_STAGES.has(stage)) return out('goal_reached', 'booked', 'Lead booked — sequence finished.');
+  // Travel Status Board: a booked / travelled inquiry is done, a lost / cancelled one stops.
+  if(FV3_TRAVEL_WON_STATUSES.has(travelStatus)) return out('goal_reached', 'booked', 'Booking closed on the Status Board — sequence finished.');
   if(cfg.exit_stages.includes(stage)) return out('goal_reached', 'exit_stage', `Lead reached "${stage}" — sequence finished.`);
   if(lead?.Handover==='Yes' || stage==='human_handover') return out('human', 'human_handling', 'A person from your team is handling this chat — follow-ups are on hold.');
   // Meeting Scheduled: held only until the meeting has happened; then the after-meeting track runs.
@@ -514,6 +545,7 @@ export function fv3Decide(input){
       return out('meeting', 'meeting_booked', 'A meeting is scheduled with this lead — the after-meeting follow-ups start once it has happened (meeting reminders still go out).');
   } else if(hasMeeting) return out('meeting', 'meeting_booked', 'A meeting is booked or agreed with this lead — follow-ups are on hold until its outcome is logged (meeting reminders still go out).');
   if(FV3_CLOSED_STAGES.has(stage) || input.terminalStages?.has?.(stage)) return out('stopped', 'closed', 'Lead is closed — no more follow-ups.');
+  if(FV3_TRAVEL_LOST_STATUSES.has(travelStatus)) return out('stopped', 'closed', 'Booking not done / cancelled on the Status Board — no more follow-ups.');
   if(cfg.stop_not_interested && (FV3_NOT_INTERESTED_RE.test(stage) || FV3_NOT_INTERESTED_RE.test(String(lead?.Status||lead?.Disposition||''))))
     return out('stopped', 'not_interested', `Lead is marked "${stage||lead?.Status||lead?.Disposition}" — no more follow-ups.`);
   if(cfg.only_stages?.length && !track && !cfg.only_stages.some(x=>x.toLowerCase()===stage.toLowerCase()))
@@ -522,6 +554,7 @@ export function fv3Decide(input){
   // A proposal sent by the team enrols the lead, whenever it came in — it is a deliberate ask for follow-ups.
   if(track && !cfg[track.cfgKey]) return out('stopped', track.reason+'_off', meetingTrack
     ? 'Meeting scheduled — after-meeting follow-ups are switched off, and normal follow-ups don\'t go to leads at this stage.'
+    : itineraryTrack ? 'Itinerary sent — itinerary follow-ups are switched off, and normal follow-ups don\'t go to inquiries with an itinerary.'
     : 'Proposal sent — proposal follow-ups are switched off, and normal follow-ups don\'t go to leads with a proposal.');
   if(!proposalTrack && !cfg.include_existing_leads && ms(enabledAt) && (!created || created<ms(enabledAt))) return out('not_enrolled', 'existing_lead', 'Lead came in before Follow-up V3 was switched on, so it isn\'t enrolled.');
   if(!anchor) return out('not_enrolled', 'no_message', 'Waiting for the customer\'s first message.');
@@ -614,7 +647,7 @@ export function fv3Decide(input){
   const reSends=sorted.filter(s=>s.kind==='reengage');
   const reAfterLast=reSends.filter(s=>(ms(s.sent_at)||0)>anchor);
   const stageNote=input.reengageStage?` for "${input.reengageStage}"`:'';
-  if(cfg.reengage_enabled && reAfterLast.length<cfg.reengage_max){
+  if(cfg.reengage_enabled && reAfterLast.length<cfg.reengage_max && !track?.noReengage){
     if(!reengageReady) return out(pendingTemplate?'waiting_template':'completed', pendingTemplate?'template_pending':doneReason,
       pendingTemplate?`Follow-up ${pendingTemplate} is waiting for its WhatsApp template to be approved.`:`${doneText.replace(/ — no reply yet\.$/,'')} — re-engage${stageNote} starts once its template is approved.`);
     const lastRe=reAfterLast.length?ms(reAfterLast[reAfterLast.length-1].sent_at):null;
@@ -659,6 +692,9 @@ export const FV3_REASON_INFO={
   proposal_off:{label:'Proposal sent — proposal follow-ups are off', fix:'Turn on "Follow up sent proposals" in Settings below.', setting:'proposal_followups'},
   after_meeting_done:{label:'Meeting held — all after-meeting follow-ups done', ok:true},
   after_meeting_template_pending:{label:'Meeting held — waiting for an after-meeting template to be approved', fix:'The after-meeting day 1/3 templates are submitted automatically — use "Re-check templates" below.'},
+  itinerary_done:{label:'Itinerary sent — both itinerary follow-ups done', ok:true},
+  itinerary_template_pending:{label:'Itinerary sent — waiting for an itinerary template to be approved', fix:'The itinerary day 1/4 templates are submitted automatically — use "Re-check templates" below.'},
+  itinerary_off:{label:'Itinerary sent — itinerary follow-ups are off', fix:'Turn on "Follow up sent itineraries" in Settings below.', setting:'itinerary_followups'},
   after_meeting_off:{label:'Meeting scheduled — after-meeting follow-ups are off', fix:'Turn on "Follow up after meetings" in Settings below.', setting:'meeting_followups'},
   delivery_unknown:{label:'Delivery needs verification',fix:'Check send attempts below. Verify the provider conversation before allowing a retry.'},
   unknown:{label:'Not checked yet', fix:'The 15-minute sweep hasn\'t evaluated these leads yet. If this stays for more than an hour, check Settings → Logs for "followup v3 sweep".'},
@@ -726,10 +762,13 @@ const TEMPLATE_BODIES={
   p3:'Hi {{1}}, a final reminder from {{2}} about {{3}}. If you are ready to go ahead, reply YES and our team will confirm the next steps today. Reply STOP to opt out.',
   m1:'Hi {{1}}, thank you for your time with {{2}}. Do you have any questions about {{3}}, or shall we go ahead with the next step? Just reply to this message. Reply STOP to opt out.',
   m2:'Hello {{1}}, following up on your meeting with {{2}} about {{3}}. If anything is unclear or you would like another call, reply here and we will set it up. Reply STOP to opt out.',
+  i1:'Hi {{1}}, this is {{2}}. Did you get a chance to look at {{3}} we shared? If you would like any changes to the dates, hotels or budget, just reply here. Reply STOP to opt out.',
+  i2:'Hello {{1}}, {{2}} here. Just checking if {{3}} works for you. Reply YES to book, or tell us what to change and we will update it for you. Reply STOP to opt out.',
 };
 const TEMPLATE_PARAMS={s3:['name', 'business', 'interest'], s4:['name', 'interest', 'business'], s5:['name', 'business', 'interest'], reengage:['name', 'business'],
   p1:['name', 'business', 'proposal'], p2:['name', 'proposal', 'business'], p3:['name', 'business', 'proposal'],
-  m1:['name', 'business', 'interest'], m2:['name', 'business', 'interest']};
+  m1:['name', 'business', 'interest'], m2:['name', 'business', 'interest'],
+  i1:['name', 'business', 'itinerary'], i2:['name', 'business', 'itinerary']};
 // A stage's re-engage wording, picked by what the stage is about (quote, proposal, visit/demo,
 // payment, paperwork, qualifying); anything else names the stage. Placeholders: {{1}} name,
 // {{2}} business, {{3}} what they asked about (or the proposal, for a proposal stage).
@@ -752,7 +791,7 @@ export function fv3StageReengagePreset(stage, label, {industry='', businessName=
 export function fv3TemplatePreset(kind, {industry='', businessName='Our team'}={}){
   const body=TEMPLATE_BODIES[kind]; if(!body) return null;
   const params=TEMPLATE_PARAMS[kind];
-  const sample={name:'Asha', business:String(businessName||'Our team').slice(0, 40), interest:fv3InterestFallback(industry), proposal:'the proposal'};
+  const sample={name:'Asha', business:String(businessName||'Our team').slice(0, 40), interest:fv3InterestFallback(industry), proposal:'the proposal', itinerary:'the itinerary'};
   return {kind, body, params, category:'MARKETING', language:'en', example:params.map(p=>sample[p])};
 }
 export function fv3TemplateName(kind, attempt=1){ return `lv_followup_${kind}`+(attempt>1?`_v${attempt}`:''); }
@@ -760,7 +799,8 @@ function cleanParam(v, fallback){ const t=String(v||'').replace(/\s+/g, ' ').tri
 export function fv3TemplateParams(params, lead, c, industry){
   const first=String(lead?.Name||'').trim().split(/\s+/)[0];
   const values={name:cleanParam(first, 'there'), business:cleanParam(c?.client_name, 'our team'), interest:cleanParam(lead?.InterestedProduct, fv3InterestFallback(industry)),
-    proposal:lead?.ProposalTitle?cleanParam(`our proposal "${String(lead.ProposalTitle).replace(/["{}]/g, '')}"`, 'the proposal'):'the proposal'};
+    proposal:lead?.ProposalTitle?cleanParam(`our proposal "${String(lead.ProposalTitle).replace(/["{}]/g, '')}"`, 'the proposal'):'the proposal',
+    itinerary:lead?.ItineraryTitle?cleanParam(`the ${String(lead.ItineraryTitle).replace(/["{}*_]/g, '').trim()} itinerary`, 'the itinerary'):'the itinerary'};
   return (params||[]).map(p=>values[p]??'');
 }
 
@@ -1023,7 +1063,8 @@ export async function fv3Setup(env, deps, c, settings, {resubmit=false}={}){
       : [];
     const presetByKind=Object.fromEntries([...stagePresets, ...ladderPresets].map(p=>[p.kind, p]));
     const kinds=[...FV3_TEMPLATE_KINDS, ...(cfg.proposal_followups && proposalsOn?FV3_PROPOSAL_KINDS:[]),
-      ...(cfg.meeting_followups && await deps.meetingsOn?.(c, env)?FV3_MEETING_KINDS:[]), ...stagePresets.map(p=>p.kind), ...ladderPresets.map(p=>p.kind)];
+      ...(cfg.meeting_followups && await deps.meetingsOn?.(c, env)?FV3_MEETING_KINDS:[]),
+      ...(cfg.itinerary_followups && fv3ItinerariesOn(c)?FV3_ITINERARY_KINDS:[]), ...stagePresets.map(p=>p.kind), ...ladderPresets.map(p=>p.kind)];
     for(const kind of kinds){
       const step=/^s\d$/.test(kind)?Number(kind.slice(1)):null;
       let t=existing.find(x=>x.kind===kind);
@@ -1081,6 +1122,7 @@ async function checklist(env, deps, c, settings){
   } };
   if(deps.proposalsOn?.(c)) trackRows('proposal_', FV3_PROPOSAL_STEPS, 'proposal_followups');
   if(await deps.meetingsOn?.(c, env)) trackRows('meeting_', FV3_MEETING_STEPS, 'meeting_followups');
+  if(fv3ItinerariesOn(c)) trackRows('itinerary_', FV3_ITINERARY_STEPS, 'itinerary_followups');
   return items;
 }
 
@@ -1129,7 +1171,9 @@ const LEAD_FIELDS=['Id', 'Name', 'Phone', 'Stage', 'Handover', 'OptOut', 'LastMs
   'ConversationID', 'conv_id', 'ConversationId', 'chatwoot_conv_id', 'InboxId', 'InterestedProduct', 'LastObjectionCategory', 'DealValue',
   'Follow up 1', 'Follow up 2', 'Follow up 3', 'Follow up 4', 'Follow up 5',
   // Pro add-ons: quote product matching and the next-best-action score.
-  'LastProductSku', 'Brand', 'ProductCategory', 'Sentiment', 'WinProbability', 'Score', 'Owner', 'AssignedTo', 'SharedWith'];
+  'LastProductSku', 'Brand', 'ProductCategory', 'Sentiment', 'WinProbability', 'Score', 'Owner', 'AssignedTo', 'SharedWith',
+  // Travel Status Board: the itinerary track and the booked / lost statuses.
+  'TravelStatus'];
 const digits10=(p)=>String(p||'').replace(/\D/g, '').slice(-10);
 // NocoDB refuses a whole read when `fields` names a column the table doesn't have, and most of
 // LEAD_FIELDS are optional (conv_id, DealValue, LastObjectionCategory… exist only on some bases).
@@ -1256,6 +1300,7 @@ export async function fv3ProcessClient(env, deps, c, settings, {now=Date.now(), 
   const stepsFor=(lead, cfgNow)=>fv3StageLadderSteps(steps, cfgNow, lead, {templates, stages:ladderStages});
   const proposals=await deps.proposals?.(env, cid).catch(()=>null)||{};
   const meetings=await deps.meetingStates?.(env, cid).catch(()=>null)||{};
+  const itineraries=fv3ItinerariesOn(c)?await deps.itineraries?.(env, cid).catch(()=>null)||{}:{};
   const {results:sendRows}=await env.DB.prepare(`SELECT id, lead_id, step, kind, variant, sent_at, replied_at, converted_at FROM followup_sends WHERE client_id=? AND sent_at>=?`)
     .bind(cid, new Date(now-200*D).toISOString()).all();
   const sendsByLead={}; (sendRows||[]).forEach(r=>{ (sendsByLead[r.lead_id]||(sendsByLead[r.lead_id]=[])).push(r); });
@@ -1290,7 +1335,7 @@ export async function fv3ProcessClient(env, deps, c, settings, {now=Date.now(), 
       const hasOrder=lead.Phone?fv3OrderCounts((await getOrders())?.[digits10(lead.Phone)], lead):false;
       const re=reFor(lead, cfg);
       const d=fv3Decide({lead, steps:stepsFor(lead, cfg), cfg, state, sends, enabledAt:settings.enabled_at, now, tz, hasOrder, reengageReady:!!re.template, reengageStage:re.stageLabel, hasMeeting:meetingLeads.has(Number(lead.Id)), accountHour,
-        proposal:proposals[lead.Id]||null, meeting:meetings[lead.Id]||null, proposalTemplates});
+        proposal:proposals[lead.Id]||null, meeting:meetings[lead.Id]||null, itinerary:itineraries[lead.Id]||null, proposalTemplates});
       checked++; reasons[d.reason]=(reasons[d.reason]||0)+1;
       if(sample.length<100) sample.push({lead_id:lead.Id,name:lead.Name,status:d.status,reason:d.reason,next:d.next});
       if(!preview && d.status==='goal_reached' && recent) stateWrites.push(markConversion(env, cid, lead, sends, now, hasOrder?orders?.[digits10(lead.Phone)]:null));
@@ -1330,9 +1375,9 @@ export async function fv3ProcessClient(env, deps, c, settings, {now=Date.now(), 
       if(String(live.ClientId)!==String(cid)) throw new Error('Pre-send lead ownership mismatch');
       const latestSettings=await fv3GetSettings(env,cid);
       if(!latestSettings?.enabled || latestSettings.cfg.paused) return;
-      const latest=fv3Decide({lead:live,steps:stepsFor(live, latestSettings.cfg),cfg:latestSettings.cfg,state,sends:sendsByLead[lead.Id]||[],enabledAt:settings.enabled_at,now:Date.now(),tz,hasOrder:cfg.exit_on_order&&deps.orderPhones?fv3OrderCounts((await deps.orderPhones(env,c,{fresh:true}))?.[digits10(live.Phone)],live):false,hasMeeting:!!(await deps.leadHasMeeting?.(env,cid,lead.Id)),reengageReady:!!reFor(live, latestSettings.cfg).template,reengageStage:reFor(live, latestSettings.cfg).stageLabel,accountHour,proposal:proposals[lead.Id]||null,meeting:(await deps.meetingStates?.(env,cid,lead.Id).catch(()=>null)||{})[lead.Id]||null,proposalTemplates});
+      const latest=fv3Decide({lead:live,steps:stepsFor(live, latestSettings.cfg),cfg:latestSettings.cfg,state,sends:sendsByLead[lead.Id]||[],enabledAt:settings.enabled_at,now:Date.now(),tz,hasOrder:cfg.exit_on_order&&deps.orderPhones?fv3OrderCounts((await deps.orderPhones(env,c,{fresh:true}))?.[digits10(live.Phone)],live):false,hasMeeting:!!(await deps.leadHasMeeting?.(env,cid,lead.Id)),reengageReady:!!reFor(live, latestSettings.cfg).template,reengageStage:reFor(live, latestSettings.cfg).stageLabel,accountHour,proposal:proposals[lead.Id]||null,meeting:(await deps.meetingStates?.(env,cid,lead.Id).catch(()=>null)||{})[lead.Id]||null,itinerary:itineraries[lead.Id]||null,proposalTemplates});
       if(latest.status!=='due' || latest.cycle!==d.cycle || latest.next.step!==step) return;
-      lead={...live, ProposalTitle:proposals[lead.Id]?.title||''};
+      lead={...live, ProposalTitle:proposals[lead.Id]?.title||'', ItineraryTitle:itineraries[lead.Id]?.title||''};
       const leadSteps=fv3StepsForLead(stepsFor(lead, latestSettings.cfg),latestSettings.cfg,lead);
       const tplStep=t=>({step, type:'template', template_name:t.name, template_language:t.language, template_category:'MARKETING', template_body_vars:JSON.parse(t.params||'[]').length});
       const reTpl=step===REENGAGE_STEP?reFor(lead, latestSettings.cfg).template:null;
@@ -1516,9 +1561,10 @@ export async function fv3LeadStatus(env, deps, c, lead, {now=Date.now()}={}){
   if(cfg.pro_smart_send){ const {results:hr}=await env.DB.prepare(`SELECT hours_json FROM followup_v3_leads WHERE client_id=?`).bind(Number(c.Id)).all(); accountHour=fpAccountHour(hr||[]); }
   const proposal=(await deps.proposals?.(env, c.Id, lead.Id).catch(()=>null)||{})[lead.Id]||null;
   const meeting=(await deps.meetingStates?.(env, c.Id, lead.Id).catch(()=>null)||{})[lead.Id]||null;
+  const itinerary=fv3ItinerariesOn(c)?(await deps.itineraries?.(env, c.Id, lead.Id).catch(()=>null)||{})[lead.Id]||null:null;
   const re=fv3ReengageFor(lead.Stage, {templates, cfg, stages:fv3PipelineStages(c, await stageOpts(deps, c, env))});
   const d=fv3Decide({lead, steps:fv3StageLadderSteps(steps, cfg, lead, {templates, stages:fv3LadderStages(c)}), cfg, state, sends:sends||[], enabledAt:settings.enabled_at, now, tz:clientTz(c), hasOrder, reengageReady:!!re.template, reengageStage:re.stageLabel, hasMeeting, accountHour,
-    proposal, meeting, proposalTemplates:fv3TrackTemplates(templates)});
+    proposal, meeting, itinerary, proposalTemplates:fv3TrackTemplates(templates)});
   const lastFail=await env.DB.prepare(`SELECT error_message, error_code, failed_at, step FROM followup_send_failures WHERE lead_id=? AND failed_at>=? ORDER BY failed_at DESC LIMIT 1`)
     .bind(Number(lead.Id), new Date(now-3*D).toISOString()).first().catch(()=>null);
   // Pro add-ons on the lead card — only the parts the account switched on.

@@ -30,7 +30,7 @@ import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripR
 import {LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine} from './live-travel-wa-menu.js';
 import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyContextLines,taResortLeadCategory,taPropertyFolderId,TA_PROPERTY_FOLDER_SEND_EXPLICIT,TA_PROPERTY_FOLDER_SEND_VOLUNTEERED,taPropertiesSorted} from './ta-properties.js';
 import {TA_PKG_PREFIX,TA_PKG_PDF_PREFIX,TA_PKG_ENQUIRE_PREFIX,taFindPackageInText,taPackagesForLocation,taPackageHasMedia,taPackageMediaItems,taMoney,taPackagePrice,taPackageFollowUp,taMatchItinerary,taPackageItineraryText,taBuildItineraryPdf,taFetchItineraryAssets,taItineraryPdfName,taPrepareImage,TA_PKG_REGIONS,TA_PKG_REGION_PREFIX,taPackageRegion,taPackageRegionCounts,taRegionInText,taPackagesNamedInText,taPackageListRows,taPackagesByKeyword,taPackageKeywords} from './travel-itinerary.js';
-import {travelStaleProcessClient,travelAutoFollowupOn} from './travel-status-auto.js';
+import {travelStaleProcessClient,travelAutoFollowupOn,travelItineraryPatch} from './travel-status-auto.js';
 import {TCRM_APP_SENDER,travelCrmOn,travelCrmTripsOn,travelCrmNumbers,travelCrmTripStatusProcessClient,travelCrmProcessEchoes,travelCrmSettingsView,travelCrmSettingsPatch,travelCrmDetect,travelCrmMergeDetection,travelCrmDetectHistory,travelCrmParseTrips} from './travel-crm.js';
 import {taAiItinerary} from './travel-ai-itinerary.js';
 import {hospAiList,HOSP_AI_BROCHURE_MAX,hospAiAgencyPriceHint,hospAiBrochurePhotoList,hospAiBrochurePdfName,hospAiPrice,hospAiPriceLine,hospAiPriceHint,HOSP_AI_PRICE_FOOTNOTE,hospAiParseId,hospAiAgencyProperty,hospAiAgencyRooms,hospAiItinerary,hospAiNights,hospAiDate,hospAiCheckOut,hospAiPhotos,hospAiStayPkg,hospAiStayFacts,hospAiPdfName,HOSP_AI_FOOTNOTE} from './hospitality-ai-itinerary.js';
@@ -24055,6 +24055,7 @@ async function handleTravelChatItinerarySend(request,env){
   const sent=data?.attachments?.[0]||{};
   await chatsRecordOutgoing(env,payload.cid,leadId,{content:caption,
     attachment:{kind:'document',type:'application/pdf',name,size:bytes.length||0,url:sent.data_url||sent.file_url||'',...(data?.id?{cw_id:Number(data.id)}:{})}},payload).catch(()=>{});
+  await taMarkItinerarySent(env,c,payload.cid,leadId,pkg,'chat_ai');
   return json({ok:true,data});
 }
 // ── Chats → ✨ AI Itinerary (Hospitality accounts) ──
@@ -24935,6 +24936,52 @@ async function taDeliverWithButtons(env,c,clientId,convId,text,buttons,prompt){
   return engineSendChatwootQuickReply(env,c,clientId,convId,prompt,buttons);
 }
 
+// ── Itinerary given → travel status + Follow-up V3 ──
+// Every itinerary sent to an inquiry (bot package details / 📄 PDF Itinerary, Chats → ✨ AI Itinerary)
+// is recorded (ta_itinerary_sends, the latest per lead feeds Follow-up V3's minimal itinerary track),
+// and the inquiry's Status Board status moves to "Quote sent" when it was still at an early one
+// (travel-status-auto.js travelItineraryPatch). Never throws.
+let _taItinSchemaReady=false;
+async function taItinEnsureSchema(env){
+  if(_taItinSchemaReady||!env.DB) return;
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS ta_itinerary_sends (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, lead_id INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '', via TEXT NOT NULL DEFAULT '', sent_at TEXT NOT NULL)`).run();
+  await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_ta_itin_sends_lead ON ta_itinerary_sends(client_id, lead_id, sent_at)`).run();
+  _taItinSchemaReady=true;
+}
+// Follow-up V3 deps.itineraries: {leadId:{at,title}} — the latest itinerary per lead (last 60 days).
+async function taLatestItineraries(env,cid,leadId=null){
+  if(!env.DB) return {};
+  await taItinEnsureSchema(env);
+  const since=new Date(Date.now()-60*864e5).toISOString();
+  const {results}=await env.DB.prepare(`SELECT lead_id, title, sent_at FROM ta_itinerary_sends WHERE client_id=? AND sent_at>=?${leadId?' AND lead_id=?':''} ORDER BY sent_at`)
+    .bind(...(leadId?[Number(cid),since,Number(leadId)]:[Number(cid),since])).all();
+  const out={}; for(const r of results||[]) out[r.lead_id]={at:r.sent_at,title:r.title||''};
+  return out;
+}
+async function taMarkItinerarySent(env,c,cid,leadId,pkg,via='bot'){
+  leadId=Number(leadId)||0;
+  if(!leadId||!taIsTravelClient(c)) return;
+  const title=String(pkg?.name||'').trim().slice(0,120);
+  try{
+    await taItinEnsureSchema(env);
+    await env.DB.prepare(`INSERT INTO ta_itinerary_sends (client_id, lead_id, title, via, sent_at) VALUES (?,?,?,?,?)`).bind(Number(cid),leadId,title,via,new Date().toISOString()).run();
+  }catch(e){ await reportOpsError(env,'Itinerary sent — record failed',e,{clientId:cid,leadId}).catch(()=>{}); }
+  try{
+    const lr=await ncFetch(env,`api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${leadId}`);
+    const lead=lr.ok?await lr.json().catch(()=>null):null;
+    const patch=lead&&String(lead.ClientId)===String(cid)?travelItineraryPatch(lead,title):null;
+    if(patch){
+      const {names}=await ncTableMeta(env,DEFAULT_LEADS_TABLE);
+      for(const [n,t] of [['TravelStatus'],['TravelFollowUpAt'],['TravelStatusAt'],['TravelStatusBy'],['TravelStatusLog','LongText']]) await ncEnsureField(env,DEFAULT_LEADS_TABLE,names,n,t);
+      const r=await ncFetch(env,`api/v2/tables/${DEFAULT_LEADS_TABLE}/records`,{method:'PATCH',body:patch});
+      if(!r.ok) throw new Error('NocoDB '+r.status);
+      await chatsV2ApplyLeadPatch(env,leadId,patch,{broadcast:engineBroadcastUpdate}).catch(()=>{});
+      await engineBroadcastUpdate(env,cid,{type:'lead_updated',lead_ids:[leadId],fields:['TravelStatus','TravelFollowUpAt','TravelStatusAt','TravelStatusBy','TravelStatusLog'],by:'auto',at:patch.TravelStatusAt}).catch(()=>{});
+    }
+  }catch(e){ await reportOpsError(env,'Itinerary sent — status update failed',e,{clientId:cid,leadId}).catch(()=>{}); }
+  if(await fv3IsEnabled(env,cid).catch(()=>false)) await fv3Schedule(env,cid).catch(()=>{});
+}
+
 // The package's itinerary as a PDF attachment, sent through Chatwoot like every other bot PDF.
 async function taSendItineraryPdf(env,c,clientId,convId,pkg,itin){
   if(!c?.chatwoot_base||!c?.chatwoot_account_id||!c?.chatwoot_token||!convId)return false;
@@ -25151,6 +25198,7 @@ export async function engineHandleTravelPackage(env,c,clientId,state,userText,me
         const own=String(pkg.pdf_url||'').trim()?await taDeliverPackageMedia(env,c,clientId,convId,[pkg],{explicit:true,images:false}):false;
         const sent=own||await taSendItineraryPdf(env,c,clientId,convId,pkg,itin);
         if(!sent)await engineSendChatwootReply(env,c,clientId,convId,`Sorry, we couldn't create the PDF right now. Here are the details:\n\n${taPackageItineraryText(pkg,itin)}`);
+        await taMarkItinerarySent(env,c,clientId,leadId,pkg,'bot_pdf');
         return engineSendChatwootQuickReply(env,c,clientId,convId,prompt,[bookBtn,...human]);
       }}};
   }
@@ -25159,7 +25207,9 @@ export async function engineHandleTravelPackage(env,c,clientId,state,userText,me
   return {turn:{...base,historyUserText:tap?name:text,text:details,
     deliver:async()=>{
       await taDeliverPackageMedia(env,c,clientId,convId,[pkg],{explicit:!!tap,leadId});
-      return taDeliverWithButtons(env,c,clientId,convId,details,buttons,'Would you like this itinerary as a PDF, or shall we book it for you?');
+      const res=await taDeliverWithButtons(env,c,clientId,convId,details,buttons,'Would you like this itinerary as a PDF, or shall we book it for you?');
+      await taMarkItinerarySent(env,c,clientId,leadId,pkg,'bot_details');
+      return res;
     }}};
 }
 
@@ -42114,6 +42164,8 @@ const FOLLOWUP_V3_DEPS={
   proposalsOn:c=>pcIsOn(c)||String(c?.industry||'').toLowerCase()==='saas_digital_marketing',
   // Meeting Scheduled track (Chats → 📅 Meeting): each lead's meeting state, and which accounts use it.
   meetingStates:(env,cid,leadId)=>mtgStatesForFollowups(env,cid,leadId),
+  // Itinerary track (travel): the latest itinerary sent per lead (taMarkItinerarySent).
+  itineraries:(env,cid,leadId)=>taLatestItineraries(env,cid,leadId),
   meetingsOn:async(c,env)=>{ if(!pcIsOn(c)||!env) return false; const cfg=await mtgGetConfig(env,c.Id).catch(()=>null); return !!cfg&&mtgConfigOut(cfg).chat_enabled; },
   sendEmail:(env, to, subject, html)=>CHATS_V2_DEPS.sendEmail(env, to, subject, html),
   orderPhones:fv3OrderPhones,

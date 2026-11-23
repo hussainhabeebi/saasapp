@@ -257,7 +257,7 @@ describe('with D1', ()=>{
     const s1=db.prepare(`SELECT message, message_b FROM followup_ladder_steps WHERE client_id=42 AND step=1`).get();
     assert.match(s1.message, /\{name\}/); assert.equal(s1.message_b, 'Hey {name}, still keen on your trip?');
     const posts=graphCalls.filter(c=>c.body);
-    assert.deepEqual(posts.map(c=>c.body.name), ['lv_followup_s3', 'lv_followup_s4', 'lv_followup_s5', 'lv_followup_reengage']);
+    assert.deepEqual(posts.map(c=>c.body.name), ['lv_followup_s3', 'lv_followup_s4', 'lv_followup_s5', 'lv_followup_reengage', 'lv_followup_i1', 'lv_followup_i2']);
     assert.equal(posts[0].body.category, 'MARKETING');
     assert.equal(db.prepare(`SELECT template_name FROM followup_ladder_steps WHERE client_id=42 AND step=3`).get().template_name, '');
     approved=true;
@@ -824,5 +824,61 @@ describe('stage ladder', ()=>{
         'lv_followup_s3_demo', 'lv_followup_s5_demo', 'lv_followup_s3_negotiation', 'lv_followup_s4_negotiation', 'lv_followup_s5_negotiation']);
       assert.equal(db.prepare(`SELECT template_name FROM followup_ladder_steps WHERE client_id=42 AND step=3`).get().template_name, '', 'stage templates never attach to the generic ladder');
     } finally { globalThis.fetch=realFetch; }
+  });
+});
+
+// Itinerary track (travel): an itinerary sent → status "Quote sent" → only day 1 / day 4 templates.
+import {FV3_ITINERARY_STEPS, fv3ItineraryApplies, fv3ItinerariesOn} from './followup-v3.js';
+describe('itinerary follow-ups (travel)', ()=>{
+  const TPL=fv3TrackTemplates([{kind:'i1', status:'APPROVED', name:'lv_followup_i1', language:'en'}, {kind:'i2', status:'APPROVED', name:'lv_followup_i2', language:'en'}]);
+  const ITIN={at:'2026-10-10T12:12:30Z', title:'INTERNATIONAL TOUR'};
+  // The customer tapped "📄 PDF Itinerary" at 12:12; the bot sent the PDF right after.
+  const iLead={Stage:'new', TravelStatus:'quote_sent', LastCustomerMsgAt:'2026-10-10T12:12:00Z'};
+  const id=(o={})=>fv3Decide({lead:lead({...iLead, ...o.lead}), steps, cfg:o.cfg||cfg, state:null, sends:o.sends||[], enabledAt:ENABLED, now:o.now, tz:'UTC',
+    reengageReady:true, itinerary:o.itinerary===undefined?ITIN:o.itinerary, proposalTemplates:o.tpl||TPL});
+
+  test('no nudges after the itinerary — the first follow-up is the day-1 template', ()=>{
+    let d=id({now:T('2026-10-10T13:15:00Z')});
+    assert.equal(d.status, 'scheduled'); assert.equal(d.next.step, 12); assert.equal(d.next.kind, 'itinerary');
+    assert.equal(d.next.due_at, '2026-10-11T12:12:30.000Z');
+    assert.deepEqual(d.steps.map(s=>s.step), [12, 13]);
+    // Without the itinerary the normal ladder (nudge 1 after 1h) would have gone.
+    assert.equal(id({itinerary:null, now:T('2026-10-10T13:15:00Z')}).next.step, 1);
+  });
+
+  test('day 4 next, then done — no re-engage', ()=>{
+    const s12={step:12, kind:'itinerary', sent_at:'2026-10-11T12:12:30Z'};
+    let d=id({sends:[s12], now:T('2026-10-12T10:00:00Z')});
+    assert.equal(d.next.step, 13); assert.equal(d.next.due_at, '2026-10-14T12:12:30.000Z');
+    const s13={step:13, kind:'itinerary', sent_at:'2026-10-14T12:12:30Z'};
+    d=id({sends:[s12, s13], now:T('2026-11-20T10:00:00Z')});
+    assert.equal(d.status, 'completed'); assert.equal(d.reason, 'itinerary_done');
+  });
+
+  test('status drives it: later statuses get normal follow-ups, booked ends, lost stops', ()=>{
+    assert.equal(id({lead:{TravelStatus:'follow_up_pending'}, now:T('2026-10-10T13:15:00Z')}).next.step, 12);
+    assert.equal(id({lead:{TravelStatus:'negotiating'}, now:T('2026-10-10T13:15:00Z')}).next.step, 1);
+    let d=id({lead:{TravelStatus:'booking_closed'}, now:T('2026-10-10T13:15:00Z')});
+    assert.equal(d.status, 'goal_reached'); assert.equal(d.reason, 'booked');
+    d=id({lead:{TravelStatus:'cancelled'}, now:T('2026-10-10T13:15:00Z')});
+    assert.equal(d.status, 'stopped'); assert.equal(d.reason, 'closed');
+  });
+
+  test('waits for its templates; can be switched off; an old itinerary no longer counts', ()=>{
+    assert.equal(id({tpl:{}, now:T('2026-10-11T13:00:00Z')}).reason, 'itinerary_template_pending');
+    const d=id({cfg:fv3Config({itinerary_followups:false}), now:T('2026-10-11T13:00:00Z')});
+    assert.equal(d.status, 'stopped'); assert.equal(d.reason, 'itinerary_off');
+    assert.equal(fv3ItineraryApplies({TravelStatus:'quote_sent', LastCustomerMsgAt:'2026-12-20T00:00:00Z'}, ITIN), false);
+    assert.equal(fv3ItineraryApplies({TravelStatus:'quote_sent'}, null), false);
+    assert.equal(fv3ItinerariesOn({industry:'travel'}), true); assert.equal(fv3ItinerariesOn({industry:'ecommerce'}), false);
+  });
+
+  test('templates name the itinerary', ()=>{
+    const p=fv3TemplatePreset('i1', {businessName:'Nanthana Air Travels'});
+    assert.deepEqual(p.params, ['name', 'business', 'itinerary']);
+    assert.match(p.body, /Reply STOP to opt out\.$/);
+    assert.deepEqual(fv3TemplateParams(p.params, {Name:'Jacob', ItineraryTitle:'*INTERNATIONAL TOUR*'}, {client_name:'Nanthana Air Travels'}, 'travel'),
+      ['Jacob', 'Nanthana Air Travels', 'the INTERNATIONAL TOUR itinerary']);
+    assert.equal(FV3_ITINERARY_STEPS[13].label, 'Itinerary · day 4');
   });
 });
