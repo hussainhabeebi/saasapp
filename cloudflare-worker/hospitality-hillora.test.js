@@ -6,7 +6,9 @@ import { HILLORA_NAV, HILLORA_HANDOVER_MS, HILLORA_INTRO_DEFAULT, hilloraIsStyle
   hilloraUnitDetailsText, hilloraCleanDetails, hilloraParseDetails, hilloraIsDetailsReply, hilloraStaffLink, hilloraQual,
   hilloraSummaryLines, hilloraHandoverExpired, hilloraHandoverLiftable, hilloraReleasePatch, hilloraIntroText, hilloraMissing,
   hilloraAskMissingText, hilloraMergeDetails, hilloraDetailsFromQual, hilloraRankUnits, hilloraUnitsPromptText,
-  hilloraUnitQuestionsText } from './hospitality-hillora.js';
+  hilloraUnitQuestionsText, hilloraIsPaidClaim, hilloraParty, hilloraFits, hilloraQuote, hilloraOrderOptions, hilloraOptionText,
+  hilloraOptionRows, hilloraNoOptionsText, hilloraBookingDetailsText, hilloraConfirmedText, hilloraBookingRef, hilloraBuildVoucherPdf,
+  hilloraAiContextText, hilloraVoucherNotes, hilloraGuestsText } from './hospitality-hillora.js';
 
 const U=(id, name, extra={})=>({id, name, capacity_adults:2, capacity_children:1, unit_type:'Villa', ...extra});
 const units=[U(1, 'Pool Villa', {amenities:'Private pool\nWi-Fi', description:'Hill view villa.', image_url_1:'https://x/1.jpg'}), U(2, 'Garden Cottage'), U(3, 'Tree House', {capacity_children:0})];
@@ -19,17 +21,16 @@ test('Hillora needs Hospitality on and the style', ()=>{
   for(const s of ['h3', 'resorts_v1', 'resort', 'hotel', '']) assert.equal(hilloraIsStyle({hospitality_enabled:'Yes', hospitality_style:s}), false);
 });
 
-test('the intro is the Hillora greeting with the stay questions; Settings can replace it', ()=>{
+test('the greeting is the Hillora one with the stay questions; Settings can replace it', ()=>{
   const t=hilloraIntroText({});
   assert.equal(t, HILLORA_INTRO_DEFAULT);
-  assert.match(t, /^Greetings From \*Hillora Tales {2}Vagamon\* 🌲/);
-  for(const q of ['Name :', 'Check in date :', 'Checkout date :', 'How many rooms :', 'Requirements : Resort type, with pool / without pool homestay?',
-    'Adults ( Above 12 years ) :', 'Age 6 to 12 :', 'Below 6 years :']) assert.ok(t.includes(q), q);
+  assert.match(t, /^Greetings From \*Hillora Tales Vagamon\* 🌲😊/);
+  for(const q of ['*Name:*', '*Check-in Date:*', '*Check-out Date:*', '*How many rooms:*', '*Requirement:* Resort / Homestay',
+    '*Pool Preference:* With Pool / Without Pool', '*Adults (Above 12 years):*', '*Age 6–12 years:*', '*Below 6 years:*']) assert.ok(t.includes(q), q);
   assert.equal(hilloraIntroText({hillora_intro:'  Hello from us!  '}), 'Hello from us!');
-  // A property picked first: the questions follow without the greeting.
   const q=hilloraUnitQuestionsText('Pool Villa', {});
   assert.match(q, /^🏡 \*Pool Villa\*/);
-  assert.match(q, /Please provide us the following details/);
+  assert.match(q, /Please provide the following details/);
   assert.doesNotMatch(q, /Greetings From/);
 });
 
@@ -42,40 +43,50 @@ test('a greeting or a new guest gets the intro', ()=>{
   assert.equal(hilloraDecide({text:'hi', units:[]}), null);
 });
 
-test('AI in between: a question is answered by the AI, then the flow picks up where it was', ()=>{
+test('100% AI in between: questions are the AI\'s; only a new guest or the details wait get a follow-up', ()=>{
   const q='is breakfast included in the stay?';
   assert.deepEqual(decide(q, {isNewLead:true}), {type:'intro', aiFirst:true});
   assert.deepEqual(decide(q, {ctx:{form:'sent'}}), {type:'nudge', aiFirst:true});
   assert.deepEqual(decide(q, {ctx:{form:'asked'}}), {type:'nudge', aiFirst:true});
-  assert.deepEqual(decide(q, {ctx:{form:'details'}}), {type:'units', page:1, aiFirst:true});
-  // Anything else while the details are awaited is the AI's (no flow step).
+  for(const form of ['options', 'confirm', 'claimed', 'booked']) assert.equal(decide(q, {ctx:{form}}), null, form);
   assert.equal(decide('ok thanks', {ctx:{form:'sent'}}), null);
+  // While the payment is awaited, small talk is the AI's too.
+  assert.equal(decide('hello', {ctx:{form:'confirm'}}), null);
+  assert.equal(decide('nice place', {ctx:{form:'booked'}}), null);
 });
 
-test('the details reply moves the flow on; a property tap works at any step', ()=>{
+test('the details reply moves the flow on; an option tap works at any step', ()=>{
   assert.deepEqual(decide('Asha, 20 Dec, 22 Dec, 2 adults', {ctx:{form:'sent'}, gotDetails:true}), {type:'details'});
-  // Details in the very first message are read too.
   assert.deepEqual(decide('20 Dec to 22 Dec, 2 adults', {isNewLead:true, gotDetails:true}), {type:'details'});
+  // New dates once the options are out are checked again.
+  assert.deepEqual(decide('25 Dec to 27 Dec, 2 adults', {ctx:{form:'options'}, gotDetails:true}), {type:'details'});
   assert.deepEqual(decide('Pool Villa'), {type:'unit', unitId:1});
   assert.deepEqual(decide('Pool Villa', {ctx:{form:'sent'}}), {type:'unit', unitId:1});
-  assert.deepEqual(decide('pool villa please', {ctx:{form:'details'}}), {type:'unit', unitId:1});
+  assert.deepEqual(decide('pool villa please', {ctx:{form:'options'}}), {type:'unit', unitId:1});
+  assert.deepEqual(decide('Pool Villa', {ctx:{form:'confirm'}}), {type:'unit', unitId:1});
   assert.deepEqual(decide('tree house'), {type:'unit', unitId:3});
-  assert.deepEqual(decide('garden'), {type:'unit', unitId:2});
-  // A greeting once the properties are out shows them again.
-  assert.deepEqual(decide('hi', {ctx:{form:'details'}}), {type:'units', page:1});
+  assert.deepEqual(decide('hi', {ctx:{form:'options'}}), {type:'options', page:1});
+  assert.deepEqual(decide('hi', {ctx:{form:'details'}}), {type:'options', page:1});
 });
 
-test('other properties / more pages show the list again', ()=>{
-  assert.deepEqual(decide(HILLORA_NAV.otherUnits), {type:'units', page:1});
-  assert.deepEqual(decide('↩ Other units'), {type:'units', page:1});
-  assert.deepEqual(decide('other properties'), {type:'units', page:1});
+test('"paid" while the payment is awaited', ()=>{
+  for(const t of ['PAID', 'paid', 'Payment done', 'I have paid', 'amount transferred', 'gpay done']) assert.equal(hilloraIsPaidClaim(t), true, t);
+  for(const t of ['how do I pay?', 'where should I pay', '', 'ok']) assert.equal(hilloraIsPaidClaim(t), false, t);
+  assert.deepEqual(decide('paid', {ctx:{form:'confirm'}}), {type:'paid'});
+  assert.deepEqual(decide('payment done', {ctx:{form:'claimed'}}), {type:'paid'});
+  assert.notDeepEqual(decide('paid', {ctx:{form:'options'}}), {type:'paid'});
+});
+
+test('other properties / more pages show the options again', ()=>{
+  assert.deepEqual(decide(HILLORA_NAV.otherUnits), {type:'options', page:1});
+  assert.deepEqual(decide('↩ Other units'), {type:'options', page:1});
+  assert.deepEqual(decide('other properties'), {type:'options', page:1});
   assert.deepEqual(hilloraMoreTap('More units · page 2'), {page:2});
   const many=Array.from({length:14}, (_, i)=>U(i+1, `Unit ${i+1}`));
   const p1=hilloraUnitPage(many, 1);
   assert.equal(p1.rows.length, 10);
   assert.equal(p1.rows[9].title, 'More units · page 2');
-  assert.deepEqual(hilloraDecide({text:p1.rows[9].title, units:many}), {type:'units', page:2});
-  assert.equal(hilloraUnitPage(many, 2).rows.at(-1).title, 'More units · page 1');
+  assert.deepEqual(hilloraDecide({text:p1.rows[9].title, units:many}), {type:'options', page:2});
 });
 
 test('properties matching the requirement and pool preference come first, none hidden', ()=>{
@@ -105,18 +116,21 @@ test('answers are cleaned; checkout before checkin rolls to the next year', ()=>
   assert.deepEqual(hilloraCleanDetails({name:' *Asha* '}, today), {name:'Asha'});
 });
 
-test('the intro filled in and sent back is read', ()=>{
-  const fill={'Name : ':'Name : Hussain', 'Check in date :':'Check in date : 20/12/2026', 'Checkout date :':'Checkout date : 22 Dec',
-    'How many rooms :':'How many rooms : 2', 'Requirements : Resort type, with pool / without pool homestay?':'Requirements : Homestay with pool',
-    'Adults ( Above 12 years ) :':'Adults ( Above 12 years ) : 4', 'Age 6 to 12 :':'Age 6 to 12 : 1', 'Below 6 years :':'Below 6 years : nil'};
-  let t=HILLORA_INTRO_DEFAULT.replace(/Name :\s*/, 'Name : \n');
+test('the greeting filled in and sent back is read', ()=>{
+  const fill={'*Name:*':'*Name:* Hussain', '*Check-in Date:*':'*Check-in Date:* 20/12/2026', '*Check-out Date:*':'*Check-out Date:* 22 Dec',
+    '*How many rooms:*':'*How many rooms:* 2', '*Requirement:* Resort / Homestay':'*Requirement:* Homestay', '*Pool Preference:* With Pool / Without Pool':'*Pool Preference:* With Pool',
+    '*Adults (Above 12 years):*':'*Adults (Above 12 years):* 4', '*Age 6–12 years:*':'*Age 6–12 years:* 1', '*Below 6 years:*':'*Below 6 years:* nil'};
+  let t=HILLORA_INTRO_DEFAULT;
   for(const [k, v] of Object.entries(fill)) t=t.replace(k, v);
   assert.deepEqual(hilloraParseDetails(t, today), {name:'Hussain', checkin:'2026-12-20', checkout:'2026-12-22', rooms:'2', requirement:'Homestay', pool:'With Pool', adults:'4', kids_6_12:'1', kids_below_6:'0'});
-  // Sent back unfilled: nothing (the template's own "with pool / without pool" is not an answer).
+  // Sent back unfilled: nothing (the template's own "Resort / Homestay" is not an answer).
   assert.deepEqual(hilloraParseDetails(HILLORA_INTRO_DEFAULT, today), {});
-  // Only the lines the guest filled.
-  const part=hilloraParseDetails('Name : Asha\nCheck in date : 5 Jan\nRequirements : Resort type, with pool / without pool homestay?\nAdults ( Above 12 years ) : 3', today);
+  // Without the bold marks, and only the lines the guest filled.
+  const part=hilloraParseDetails('Name: Asha\nCheck-in Date: 5 Jan\nRequirement: Resort / Homestay\nAdults (Above 12 years): 3', today);
   assert.deepEqual(part, {name:'Asha', checkin:'2027-01-05', adults:'3'});
+  // The previous greeting's labels still work.
+  assert.deepEqual(hilloraParseDetails('Check in date : 20 Dec\nCheckout date : 22 Dec\nRequirements : Homestay with pool\nAge 6 to 12 : 2', today),
+    {checkin:'2026-12-20', checkout:'2026-12-22', requirement:'Homestay', pool:'With Pool', kids_6_12:'2'});
 });
 
 test('typed details: free text and bare answers', ()=>{
@@ -134,16 +148,91 @@ test('typed details: free text and bare answers', ()=>{
   assert.equal(hilloraIsDetailsReply('2 adults', hilloraParseDetails('2 adults', today), {asked:true}), true);
 });
 
-test('missing dates / adults are asked for once; answers merge over earlier ones', ()=>{
+test('missing dates / adults are asked for; answers merge over earlier ones', ()=>{
   assert.deepEqual(hilloraMissing({name:'Asha', checkin:'2026-12-20'}), ['checkout', 'adults']);
   assert.deepEqual(hilloraMissing({checkin:'a', checkout:'b', adults:'2'}), []);
   const ask=hilloraAskMissingText({name:'Asha', checkin:'2026-12-20'});
-  assert.match(ask, /^Thank you Asha! 🙏 Please also share:/);
-  assert.match(ask, /Checkout date :[\s\S]*Adults \( Above 12 years \) :/);
-  assert.doesNotMatch(ask, /Check in date/);
+  assert.match(ask, /^Thank you Asha! 🙏 To check availability, please also share:/);
+  assert.match(ask, /\*Check-out Date:\*\n\*Adults \(Above 12 years\):\*/);
+  assert.doesNotMatch(ask, /Check-in Date/);
   assert.deepEqual(hilloraMergeDetails({name:'Asha', adults:'2'}, {adults:'3', checkin:'2026-12-20'}), {name:'Asha', adults:'3', checkin:'2026-12-20'});
-  const q=hilloraQual({name:'Asha', adults:'2'}, '');
-  assert.deepEqual(hilloraDetailsFromQual(q), {name:'Asha', adults:'2'});
+  assert.deepEqual(hilloraDetailsFromQual(hilloraQual({name:'Asha', adults:'2'}, '')), {name:'Asha', adults:'2'});
+});
+
+test('rooms and guests: only adults and 6–12s take a bed', ()=>{
+  const f={rooms:'2', adults:'4', kids_6_12:'2', kids_below_6:'1'};
+  assert.deepEqual(hilloraParty(f), {rooms:2, adults:4, kids:2, small:1});
+  assert.equal(hilloraGuestsText(f), '4 Adults, 2 Children (6–12), 1 Child (below 6)');
+  assert.equal(hilloraFits({capacity_adults:2, capacity_children:1}, f), true);
+  assert.equal(hilloraFits({capacity_adults:2, capacity_children:0}, f), false);
+  assert.equal(hilloraFits({capacity_adults:2, capacity_children:1}, {rooms:'1', adults:'3'}), false);
+  assert.equal(hilloraFits({capacity_adults:0}, {adults:'9'}), true);
+});
+
+test('rates × nights × rooms; a stay with no rate is "on request"', ()=>{
+  const q=hilloraQuote([{date:'2026-12-20', rate:5000}, {date:'2026-12-21', rate:6000}], 2);
+  assert.deepEqual(q, {nights:2, rooms:2, per_room:11000, per_night:5500, total:22000, priced:true, currency:'INR'});
+  assert.equal(hilloraQuote([{date:'2026-12-20', rate:0}], 1).priced, false);
+});
+
+test('options: best fit first, then the cheaper; the guest\'s pick on top; none pushed otherwise', ()=>{
+  const mk=(id, name, extra, total)=>({unit:U(id, name, extra), quote:{total, priced:total>0, rooms:1, nights:2, per_night:total/2, currency:'INR'}});
+  const list=[mk(1, 'Own Resort', {unit_type:'Resort', amenities:'Pool'}, 20000), mk(2, 'Pine Home', {unit_type:'Homestay', amenities:'Private pool'}, 9000),
+    mk(3, 'Tea Home', {unit_type:'Homestay'}, 7000), mk(4, 'Mist Home', {unit_type:'Homestay'}, 0)];
+  assert.deepEqual(hilloraOrderOptions(list, {}).map(o=>o.unit.id), [3, 2, 1, 4]);
+  assert.deepEqual(hilloraOrderOptions(list, {requirement:'Homestay', pool:'With Pool'}).map(o=>o.unit.id), [2, 3, 4, 1]);
+  assert.deepEqual(hilloraOrderOptions(list, {requirement:'Homestay', pool:'With Pool'}, 'Own Resort').map(o=>o.unit.id)[0], 1);
+});
+
+test('option card, select rows, no-availability and booking details', ()=>{
+  const f={name:'Asha', checkin:'2026-12-20', checkout:'2026-12-22', rooms:'1', adults:'2', kids_6_12:'1'};
+  const o={unit:U(2, 'Pine Homestay', {unit_type:'Homestay', amenities:'Private pool\nBonfire', description:'No pets.'}), property:{name:'Hillora Tales'},
+    quote:{nights:2, rooms:1, per_room:12000, per_night:6000, total:12000, priced:true, currency:'INR'}};
+  const card=hilloraOptionText(1, o, f);
+  assert.match(card, /^\*Option 1 – Pine Homestay\* · Hillora Tales/);
+  for(const re of [/🏡 Type: Homestay/, /📅 Check-in: Sun, 20 Dec/, /📅 Check-out: Tue, 22 Dec \(2 nights\)/, /🛏️ Rooms: 1/, /Guests: 2 Adults, 1 Child \(6–12\)/,
+    /🏊 Pool: With Pool/, /Facilities: Private pool, Bonfire/, /💰 Total: \*₹12,000\* \(₹6,000\/night\)/, /📝 No pets\./]) assert.match(card, re);
+  assert.deepEqual(hilloraOptionRows([o]), [{title:'Pine Homestay', value:'Pine Homestay', desc:'Option 1 · ₹12,000 · With Pool'}]);
+  assert.match(hilloraOptionText(1, {...o, quote:{...o.quote, priced:false, total:0}}, f), /Rate: shared by our team on request/);
+  assert.match(hilloraNoOptionsText(f), /couldn't find a stay that's free for \*Sun, 20 Dec → Tue, 22 Dec\*/);
+  const b=hilloraBookingDetailsText(o, f, {deposit:3000, payUrl:'https://rzp.io/l/x', until:'3:30 PM'});
+  for(const re of [/^\*Booking Details 🌲\*/, /Stay: \*Pine Homestay\*/, /Check-in: Sun, 20 Dec/, /Rooms: 1/, /Guests: 2 Adults/, /Total Amount: \*₹12,000\*/,
+    /Advance to confirm: \*₹3,000\* \(balance ₹9,000 at check-in\)/, /\*Please proceed with the payment to confirm your booking\.\*/, /Pay here: https:\/\/rzp\.io\/l\/x/, /reply \*PAID\*.*until 3:30 PM/]) assert.match(b, re);
+  // Full payment: no advance line; no link → the UPI text.
+  const full=hilloraBookingDetailsText(o, f, {deposit:12000, payText:'UPI: hillora@okhdfc'});
+  assert.doesNotMatch(full, /Advance/);
+  assert.match(full, /💳 UPI: hillora@okhdfc/);
+});
+
+test('confirmation message and booking reference', ()=>{
+  assert.equal(hilloraBookingRef(42), 'HT-00042');
+  const t=hilloraConfirmedText({bookingRef:'HT-00042', guestName:'Asha', stay:'Pine Homestay', checkin:'2026-12-20', checkout:'2026-12-22', rooms:1,
+    f:{adults:'2'}, total:12000, paid:3000, currency:'INR'});
+  for(const re of [/^\*🎉 Booking Confirmed!\*/, /Thank you for choosing \*Hillora Tales Vagamon\* 🌲😊/, /Guest Name: Asha/, /Stay: Pine Homestay/,
+    /Booking Amount: ₹12,000/, /Paid: ₹3,000 · Balance: ₹9,000/, /Booking ID: HT-00042/, /Booking Status: \*Confirmed ✅\*/, /voucher is shared below/]) assert.match(t, re);
+});
+
+test('the voucher is a one-page PDF with the booking on it', ()=>{
+  const bytes=hilloraBuildVoucherPdf({bookingId:42, guestName:'Asha Nair', phone:'+91 98000 00001', stay:'Pine Homestay', checkin:'2026-12-20', checkout:'2026-12-22',
+    rooms:1, f:{adults:'2', kids_6_12:'1'}, total:12000, paid:3000, currency:'INR', paymentRef:'razorpay:pay_1'}, {business:'Hillora Tales Vagamon', phone:'+91 98765 43210'});
+  const text=new TextDecoder('latin1').decode(bytes);
+  assert.ok(text.startsWith('%PDF-1.4'));
+  assert.ok(text.trimEnd().endsWith('%%EOF'));
+  assert.match(text, /\/Count 1/);
+  for(const s of ['BOOKING VOUCHER', 'Booking ID: HT-00042', 'CONFIRMED', 'Asha Nair', 'Pine Homestay', 'INR 12,000', 'INR 3,000', 'INR 9,000', 'Razorpay pay_1', 'IMPORTANT STAY / CHECK-IN INSTRUCTIONS'])
+    assert.ok(text.includes(s), s);
+  assert.deepEqual(hilloraVoucherNotes({hillora_voucher_notes:'- Check-in 1 PM\n\n• Check-out 11 AM'}), ['Check-in 1 PM', 'Check-out 11 AM']);
+});
+
+test('the AI is told the real options, rates and booking', ()=>{
+  const f={checkin:'2026-12-20', checkout:'2026-12-22', adults:'2'};
+  const o={unit:U(2, 'Pine Homestay', {unit_type:'Homestay'}), quote:{nights:2, rooms:1, total:12000, priced:true, currency:'INR'}};
+  const t=hilloraAiContextText({ctx:{form:'options'}, f, options:[o]});
+  assert.match(t, /Option 1: Pine Homestay — Homestay, Without Pool, total ₹12,000 for 2 night\(s\) × 1 room\(s\)/);
+  assert.match(t, /never invent a price/);
+  assert.match(hilloraAiContextText({ctx:{form:'options'}, f, options:[]}), /No stay is free/);
+  assert.match(hilloraAiContextText({ctx:{form:'claimed'}, f, hold:{unit_name:'Pine Homestay', check_in:'2026-12-20', check_out:'2026-12-22', total_amount:12000, currency:'INR', status:'payment_claimed'}}), /the team is verifying it/);
+  assert.match(hilloraAiContextText({ctx:{form:'sent'}, f:{adults:'2'}}), /Still needed to check availability: Check-in Date, Check-out Date/);
 });
 
 test('staff chat link names the property and dates', ()=>{
