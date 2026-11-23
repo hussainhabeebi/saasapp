@@ -107,15 +107,18 @@ test('Resorts V1: option, how-it-works row, and the Agency warning while Agency 
   await expect(page.locator('#hospRv1SettingsRow')).toHaveCSS('display', 'none');
 });
 
-test('Hillora: option, settings row with the staff WhatsApp number', async ({ page }) => {
+test('Hillora: option, settings rows with the staff WhatsApp number and the intro message', async ({ page }) => {
   await openProperties(page, 'h3');
-  await page.evaluate(() => { /* @ts-ignore */ clientRecord.hospitality_style = 'hillora'; /* @ts-ignore */ clientRecord.hillora_staff_phone = '+91 98765 43210'; /* @ts-ignore */ initHospitalitySettings(); });
-  await expect(page.locator('#cfgHospitalityStyle option[value="hillora"]')).toHaveText('Hillora — Units → form → staff');
+  await page.evaluate(() => { /* @ts-ignore */ clientRecord.hospitality_style = 'hillora'; /* @ts-ignore */ clientRecord.hillora_staff_phone = '+91 98765 43210'; /* @ts-ignore */ clientRecord.hillora_intro = 'Greetings From *Hillora*'; /* @ts-ignore */ initHospitalitySettings(); });
+  await expect(page.locator('#cfgHospitalityStyle option[value="hillora"]')).toHaveText('Hillora — Intro details → properties → staff');
   await expect(page.locator('#cfgHospitalityStyle')).toHaveValue('hillora');
   await expect(page.locator('#hospHilloraSettingsRow')).toHaveCSS('display', 'flex');
   await expect(page.locator('#cfgHilloraStaffPhone')).toHaveValue('+91 98765 43210');
+  await expect(page.locator('#hospHilloraIntroRow')).toHaveCSS('display', 'flex');
+  await expect(page.locator('#cfgHilloraIntro')).toHaveValue('Greetings From *Hillora*');
   await expect(page.locator('#hospH3SettingsRow')).toHaveCSS('display', 'none');
   await expect(page.locator('#hospRv1SettingsRow')).toHaveCSS('display', 'none');
   await page.evaluate(() => { /* @ts-ignore */ clientRecord.hospitality_style = 'h3'; /* @ts-ignore */ initHospitalitySettings(); });
   await expect(page.locator('#hospHilloraSettingsRow')).toHaveCSS('display', 'none');
+  await expect(page.locator('#hospHilloraIntroRow')).toHaveCSS('display', 'none');
 });

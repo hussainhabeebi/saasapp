@@ -4,7 +4,7 @@ import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPh
 import {trConfig,trMenuText,trIsFareAsk,trDetectKind,trExtractPrompt,trParseExtraction,trMergeSlots,trNextMissing,trQuestion,trSummary,trConfirmText,trConfirmButtons,trIsYes,trIsChange,trWaitText,trDocKind,trDocReply} from './travel-bot.js';
 import {hsHandleTurn,hsHandleRoute,hsRunForAllClients,hsIcalExportRoute,hsBalancePaid} from './hospitality-suite.js';
 import {hiHandleRoute,hiRunDue} from './hospitality-import.js';
-import {HILLORA_CHAT_BUTTON,HILLORA_UNITS_PROMPT,HILLORA_FORM_SCREEN,HILLORA_FORM_VERSION,hilloraIsStyle,hilloraDecide,hilloraUnitPage,hilloraUnitDetailsText,hilloraPhotoUrls,hilloraFormFlowJson,hilloraFormInviteText,hilloraFormTextFallback,hilloraThanksText,hilloraStaffLink,hilloraCleanDetails,hilloraParseDetails,hilloraIsDetailsReply,hilloraQual,hilloraSummaryLines,hilloraHandoverLiftable,hilloraReleasePatch} from './hospitality-hillora.js';
+import {HILLORA_CHAT_BUTTON,HILLORA_UNITS_PROMPT,HILLORA_NUDGE_TEXT,HILLORA_WAITING,hilloraIsStyle,hilloraDecide,hilloraUnitPage,hilloraUnitDetailsText,hilloraPhotoUrls,hilloraIntroText,hilloraUnitsPromptText,hilloraUnitQuestionsText,hilloraAskMissingText,hilloraMissing,hilloraThanksText,hilloraStaffLink,hilloraCleanDetails,hilloraParseDetails,hilloraIsDetailsReply,hilloraMergeDetails,hilloraDetailsFromQual,hilloraHasDetails,hilloraQual,hilloraSummaryLines,hilloraHandoverLiftable,hilloraReleasePatch} from './hospitality-hillora.js';
 import {wsHandleRoute,wsRunDue} from './website-sync.js';
 import {SAHARA_LANG_NAMES,SAHARA_CATEGORY_LABELS,saharaIsStyle,saharaDecide,saharaText,saharaAttachmentKind,saharaInOfficeHours,saharaInsuranceText,saharaCardSummary,saharaCardLabels,saharaRating,saharaRatingOptions,saharaPromptRules,saharaNotInDataReply} from './healthcare-sahara.js';
 import {RV1_FORM_SCREEN,RV1_FORM_VERSION,rv1FormFlowJson,rv1FormInviteText,rv1FormTextFallback,rv1ThanksText,rv1ParseTripDetails,rv1CleanTripDetails,rv1DetailsInText,rv1IsDetailsReply,rv1TripQual,rv1TripNotes,rv1IsStyle,rv1Active,rv1IntroText,rv1Decide,rv1AiCandidates,rv1StripPrices,rv1AiContext} from './hospitality-resorts-v1.js';
@@ -31619,15 +31619,16 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         return json({ok:true,route:rv1Turn.turn.route==='human'?'resorts_v1_booked':'resorts_v1',sent:c.bot_reply_disabled!=='Yes'});
       }
     }
-    // Hillora (Hospitality sub-style): intro → unit buttons → photos & details → stay form →
-    // handover. Runs here, before menus and greeting intros, like Resorts V1. Questions (aiFirst)
-    // carry on below, where the AI answers and the unit buttons follow (hospHilloraPlan again).
+    // Hillora (Hospitality sub-style): intro with the stay questions → details → property buttons →
+    // photos & details → auto handover. Runs here, before menus and greeting intros, like Resorts
+    // V1. Questions (aiFirst) carry on below: the AI answers, then the flow's follow-up is sent.
     if(!introAction && hilloraIsStyle(c) && mediaType==='text' && convId && userText
       && !ENGINE_OPT_OUT_WORDS.includes(String(userText).toLowerCase().trim())){
       const hlTurn=await engineHilloraTurn(env,c,clientId,state,userText,isNewLead||state.hilloraFresh===true).catch(e=>{reportOpsError(env,'Hillora turn failed',e,{clientId}).catch(()=>{});return null;});
       if(hlTurn){
         const leadId=await enginePersistFirstGreetingTurn(env,c,clientId,state,userText,messageId,isNewLead,hlTurn.turn,startMs,mediaType,ctx);
         if(leadId && hlTurn.patch()) await hospH3SaveCtx(env,clientId,leadId,hlTurn.patch());
+        if(leadId && hlTurn.leadPatch) await engineUpsertLead(env,'PATCH',leadId,hlTurn.leadPatch).catch(()=>{});
         return json({ok:true,route:hlTurn.turn.route==='human'?'hillora_handover':'hillora',sent:c.bot_reply_disabled!=='Yes'});
       }
     }
@@ -33845,8 +33846,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       }catch(e){ await reportOpsError(env, 'hospRv1Plan', e, {clientId, convId}); }
     }
 
-    // Hillora: what reaches here is a new guest's question — the AI answers it, then the unit
-    // buttons follow (aiFirst). Every other message is the AI's.
+    // Hillora: what reaches here is a question — the AI answers it, then the flow picks up where it
+    // was (aiFirst: the intro, a reminder of the details, or the property buttons). Every other
+    // message is the AI's.
     let hilloraPlan=null;
     if(!orderHandledInline && hilloraIsStyle(c) && convId && routing.route!=='drop' && !routing.isOptOut && !routing.isResub && routing.route!=='human'){
       try{
@@ -42944,9 +42946,11 @@ export async function engineResortsV1Turn(env, c, clientId, state, userText, isN
   return {patch:()=>patch, turn};
 }
 
-// ── Hospitality style "Hillora" (hospitality-hillora.js): units → photos & details → stay form →
-// handover with a "Chat with Staff" button → bot silent → the handover lifts after 2 days and the
-// lead is marked new. The guest's unit / form state is kept in hosp_h3_state (unit, form).
+// ── Hospitality style "Hillora" (hospitality-hillora.js): intro with the stay questions → the
+// details → property buttons → photos & details → auto handover with a "Chat with Staff" button →
+// bot silent → the handover lifts after 2 days and the lead is marked new. A question at any step
+// is answered by the AI and the flow picks up where it was. The guest's step is kept in
+// hosp_h3_state (unit, form); the details in the lead's qualification answers (hillora_*).
 // Every active unit — except one linked to a property that has been switched off.
 async function hospHilloraLoadData(env, clientId){
   const [{results:properties},{results:units}]=await Promise.all([
@@ -42957,122 +42961,66 @@ async function hospHilloraLoadData(env, clientId){
   const off=new Set(props.filter(p=>Number(p.active)===0).map(p=>Number(p.id)));
   return {properties:props.filter(p=>!off.has(Number(p.id))), units:(units||[]).filter(u=>!u.property_id || !off.has(Number(u.property_id)))};
 }
-async function hospHilloraPlan(env, c, clientId, userText, state, isNewLead){
+// opts.readAi: while the details are awaited, a reply with numbers the rules couldn't read goes
+// to a small AI extraction (the early turn only — the late, AI-answer pass never repeats it).
+async function hospHilloraPlan(env, c, clientId, userText, state, isNewLead, {readAi=false}={}){
   const {properties, units}=await hospHilloraLoadData(env, clientId);
   if(!units.length) return null;
   const ctx=await hospH3GetCtx(env, clientId, state.leadId, state.lead);
   if(state.lead) Object.assign(state.lead, {HospSelectedUnit:ctx.unit});
-  const action=hilloraDecide({text:userText, isNewLead, ctx, units});
-  return {action, data:{properties, units, ctx, phone:state.phone||state.lead?.Phone||''}};
+  // Details from an earlier visit (before a handover lifted) don't carry into a new one.
+  const prev=['sent','asked','details'].includes(ctx.form)?hilloraCleanDetails(hilloraDetailsFromQual(state.qualAnswers||{})):{};
+  const asked=ctx.form==='asked';
+  let fresh=hilloraParseDetails(userText);
+  if(readAi && HILLORA_WAITING.includes(ctx.form) && !hilloraIsDetailsReply(userText, fresh, {asked}))
+    fresh=await hospHilloraReadDetails(env, c, userText);
+  const gotDetails=hilloraIsDetailsReply(userText, fresh, {asked});
+  const action=hilloraDecide({text:userText, isNewLead, ctx, units, gotDetails});
+  return {action, data:{properties, units, ctx, prev, fresh, details:gotDetails?hilloraMergeDetails(prev, fresh):prev,
+    phone:state.phone||state.lead?.Phone||''}};
 }
-// Sends this turn's Hillora step. Returns {text, options, patch} like hospRv1Execute.
+async function hospHilloraSendUnits(env, c, clientId, convId, units, page, text, f){
+  const paged=hilloraUnitPage(units, page, f);
+  await engineSendChatwootQuickReply(env, c, clientId, convId, text, paged.rows);
+  return paged.rows;
+}
+// A property's photos (its own only) and details.
+async function hospHilloraSendUnit(env, c, clientId, convId, leadId, u, prop){
+  const deadline=Date.now()+H3_PHOTO_BUDGET_MS;
+  let sent=false;
+  for(const url of hilloraPhotoUrls(u)){
+    if(Date.now()>deadline) break;
+    if(await hospH3SendImage(env, c, convId, url, sent?'':`📸 ${u.name}`, 'unit.jpg')) sent=true;
+  }
+  if(sent && leadId) await env.DB.prepare(`INSERT OR IGNORE INTO hospitality_media_sent (client_id, lead_id, unit_id, sent_at) VALUES (?,?,?,?)`)
+    .bind(Number(clientId), leadId, u.id, new Date().toISOString()).run().catch(()=>{});
+  const details=hilloraUnitDetailsText(u, prop);
+  await hospitalityChatwootText(c, convId, details);
+  return details;
+}
+// The follow-up after the AI has answered a question (aiFirst): the intro, a short reminder of
+// the details, or the property buttons again. Returns {text, options, patch} like hospRv1Execute.
 async function hospHilloraExecute(env, c, clientId, convId, leadId, plan){
   const out={text:'', options:null, patch:null};
   if(!plan?.action || !convId || !c.chatwoot_base || !c.chatwoot_account_id || !c.chatwoot_token) return out;
-  const {action:a, data:{properties, units}}=plan;
+  const {action:a, data:{units, details}}=plan;
   try{
-    if(a.type==='units'){
-      const paged=hilloraUnitPage(units, a.page);
-      // The intro is written from the bot's main prompt, ending with the "choose a unit" line.
-      const text=a.intro
-        ? await engineBuildFirstTouchIntro(env, c, HILLORA_UNITS_PROMPT, c.language||'en').catch(()=>HILLORA_UNITS_PROMPT)
-        : HILLORA_UNITS_PROMPT;
-      out.text=text; out.options=paged.rows;
-      await engineSendChatwootQuickReply(env, c, clientId, convId, text, paged.rows);
-      out.patch={unit:'', form:''};
-    }else if(a.type==='unit'){
-      const u=units.find(x=>Number(x.id)===Number(a.unitId));
-      if(!u) return out;
-      const prop=u.property_id ? properties.find(p=>Number(p.id)===Number(u.property_id)) : null;
-      // Photos of this unit only, then its details.
-      const deadline=Date.now()+H3_PHOTO_BUDGET_MS;
-      let sent=false;
-      for(const url of hilloraPhotoUrls(u)){
-        if(Date.now()>deadline) break;
-        if(await hospH3SendImage(env, c, convId, url, sent?'':`📸 ${u.name}`, 'unit.jpg')) sent=true;
-      }
-      if(sent && leadId) await env.DB.prepare(`INSERT OR IGNORE INTO hospitality_media_sent (client_id, lead_id, unit_id, sent_at) VALUES (?,?,?,?)`)
-        .bind(Number(clientId), leadId, u.id, new Date().toISOString()).run().catch(()=>{});
-      const details=hilloraUnitDetailsText(u, prop);
-      await hospitalityChatwootText(c, convId, details);
-      out.text=details;
-      // Then the stay details form for this unit.
-      await hospHilloraSendForm(env, c, clientId, convId, plan.data.phone, u.name);
-      out.patch={unit:u.name, form:'sent', ...(prop?{property:prop.name}:{})};
+    if(a.type==='intro'){
+      out.text=hilloraIntroText(c);
+      await hospitalityChatwootText(c, convId, out.text);
+      out.patch={form:'sent'};
+    }else if(a.type==='nudge'){
+      out.text=HILLORA_NUDGE_TEXT;
+      await hospitalityChatwootText(c, convId, out.text);
+    }else if(a.type==='units'){
+      out.text=HILLORA_UNITS_PROMPT;
+      out.options=await hospHilloraSendUnits(env, c, clientId, convId, units, a.page, out.text, details);
     }
     if(leadId && out.patch) await hospH3SaveCtx(env, clientId, leadId, out.patch);
   }catch(e){ await reportOpsError(env, 'hospHilloraExecute', e, {clientId, convId, step:a?.type}); }
   return out;
 }
 
-// The stay details form: a WhatsApp Flow (same encrypted endpoint as Native Forms) created and
-// published for the client on first use; else the same questions as a message (read back by
-// hilloraParseDetails).
-const _hilloraFlowFailedAt=new Map();
-async function hospHilloraEnsureFlow(env, c, clientId){
-  if(c.hillora_flow_id && String(c.hillora_flow_ver||'')===HILLORA_FORM_VERSION && c.wa_phone_id && c.wa_token) return c.hillora_flow_id;
-  if(Date.now()-(_hilloraFlowFailedAt.get(String(clientId))||0)<3600000) return '';
-  const missing=[['client waba_id',c.waba_id],['client wa_token',c.wa_token],['client wa_phone_id',c.wa_phone_id],
-    ['secret NATIVE_FORMS_PUBLIC_KEY_PEM',env.NATIVE_FORMS_PUBLIC_KEY_PEM],['secret NATIVE_FORMS_PRIVATE_KEY_PEM',env.NATIVE_FORMS_PRIVATE_KEY_PEM],
-    ['secret META_APP_SECRET',env.META_APP_SECRET],['var WORKER_BASE_URL',env.WORKER_BASE_URL]].filter(([,v])=>!String(v||'').trim()).map(([k])=>k);
-  if(missing.length){
-    _hilloraFlowFailedAt.set(String(clientId), Date.now());
-    await reportOpsError(env, 'Hillora — WhatsApp form not available (the questions go out as a message instead)', new Error('Missing: '+missing.join(', ')), {clientId});
-    return '';
-  }
-  try{
-    const G='https://graph.facebook.com/v18.0', auth={Authorization:`Bearer ${c.wa_token}`};
-    const keyR=await fetch(`${G}/${c.waba_id}/whatsapp_business_encryption`, {method:'POST', headers:{...auth, 'Content-Type':'application/x-www-form-urlencoded'},
-      body:new URLSearchParams({business_public_key:env.NATIVE_FORMS_PUBLIC_KEY_PEM})});
-    if(!keyR.ok) throw new Error('encryption key: HTTP '+keyR.status+' '+(await keyR.text().catch(()=>'')).slice(0,200));
-    const createR=await fetch(`${G}/${c.waba_id}/flows`, {method:'POST', headers:{...auth, 'Content-Type':'application/json'},
-      body:JSON.stringify({name:`leadvyne-hillora-${clientId}-v${HILLORA_FORM_VERSION}`, categories:['LEAD_GENERATION'], endpoint_uri:`${env.WORKER_BASE_URL}/native-forms/endpoint`})});
-    const created=await createR.json().catch(()=>({}));
-    if(!createR.ok||!created.id) throw new Error('create flow: '+(created?.error?.message||'HTTP '+createR.status));
-    const fd=new FormData();
-    fd.append('file', new Blob([JSON.stringify(hilloraFormFlowJson())], {type:'application/json'}), 'flow.json');
-    fd.append('name', 'flow.json'); fd.append('asset_type', 'FLOW_JSON');
-    const assetR=await fetch(`${G}/${created.id}/assets`, {method:'POST', headers:auth, body:fd});
-    if(!assetR.ok) throw new Error('upload flow: HTTP '+assetR.status+' '+(await assetR.text().catch(()=>'')).slice(0,200));
-    const pubR=await fetch(`${G}/${created.id}/publish`, {method:'POST', headers:auth});
-    if(!pubR.ok) throw new Error('publish flow: HTTP '+pubR.status+' '+(await pubR.text().catch(()=>'')).slice(0,200));
-    await ensureClientColumns(env, ['hillora_flow_id','hillora_flow_ver']);
-    await patchClientFields(env, clientId, {hillora_flow_id:String(created.id), hillora_flow_ver:HILLORA_FORM_VERSION});
-    c.hillora_flow_id=String(created.id); c.hillora_flow_ver=HILLORA_FORM_VERSION;
-    return c.hillora_flow_id;
-  }catch(e){
-    _hilloraFlowFailedAt.set(String(clientId), Date.now());
-    await reportOpsError(env, 'Hillora — WhatsApp form could not be set up (the questions go out as a message instead)', e, {clientId});
-    return '';
-  }
-}
-export function hospHilloraFlowToken({clientId, convId, phone, unit=''}){
-  return btoa(JSON.stringify({k:'hillora', clientId:String(clientId), convId:convId?String(convId):null, phone:String(phone||''),
-    unit:encodeURIComponent(String(unit||'').slice(0,80))})).replace(/=+$/,'');
-}
-async function hospHilloraSendForm(env, c, clientId, convId, phone, unit){
-  const flowId=phone?await hospHilloraEnsureFlow(env, c, clientId):'';
-  if(flowId){
-    try{
-      const r=await fetch(`https://graph.facebook.com/v18.0/${c.wa_phone_id}/messages`, {method:'POST',
-        headers:{Authorization:`Bearer ${c.wa_token}`, 'Content-Type':'application/json'},
-        body:JSON.stringify({messaging_product:'whatsapp', to:String(phone).replace(/[^\d]/g,''), type:'interactive', interactive:{
-          type:'flow', body:{text:hilloraFormInviteText(unit)},
-          action:{name:'flow', parameters:{flow_message_version:'3', flow_token:hospHilloraFlowToken({clientId, convId, phone, unit}),
-            flow_id:flowId, flow_cta:'Fill details', flow_action:'navigate',
-            flow_action_payload:{screen:HILLORA_FORM_SCREEN, data:{unit:unit?`🏡 ${unit}`:'🏡 Your stay'}}}}}})});
-      if(r.ok){
-        await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`, {method:'POST',
-          headers:{'Content-Type':'application/json', api_access_token:c.chatwoot_token},
-          body:JSON.stringify({content:`📝 Stay details form sent to the guest${unit?` (${unit})`:''}.`, message_type:'outgoing', private:true})}).catch(()=>{});
-        return true;
-      }
-      await reportOpsError(env, 'Hillora — WhatsApp form send refused (sent as a message instead)', new Error(`HTTP ${r.status} ${(await r.text().catch(()=>'')).slice(0,300)}`), {clientId});
-    }catch(e){ await reportOpsError(env, 'Hillora — WhatsApp form send failed', e, {clientId}); }
-  }
-  await hospitalityChatwootText(c, convId, hilloraFormTextFallback(unit));
-  return true;
-}
 // The stay details in a typed reply: the rule-based reader first, then (only for a reply that holds
 // numbers and gave too little) a small AI extraction checked against the text.
 async function hospHilloraReadDetails(env, c, text){
@@ -43080,14 +43028,15 @@ async function hospHilloraReadDetails(env, c, text){
   if(hilloraIsDetailsReply(text, parsed)) return parsed;
   if(!/\d/.test(String(text||'')) || (!env.GEMINI_API_KEY && !c.openrouter_key && !env.AI)) return parsed;
   try{
-    const system='Extract stay booking details a guest typed. Return JSON only: {"checkin":"YYYY-MM-DD"|null,"checkout":"YYYY-MM-DD"|null,"rooms":number|null,"requirement":"Resort"|"Homestay"|null,"pool":"With Pool"|"Without Pool"|null,"adults":number|null,"kids_6_12":number|null,"kids_below_6":number|null}. Adults are guests above 12 years. Use null for anything not written in the message — never guess. Today is '+new Date().toISOString().slice(0,10)+'.';
-    const raw=(await engineGeminiGenerateWithFallback(env, c, system, String(text).slice(0,600), {temperature:0, maxOutputTokens:160, json:true, caller:'hillora-details', cfBackup:true}))||'';
+    const system='Extract stay booking details a guest typed. Return JSON only: {"name":string|null,"checkin":"YYYY-MM-DD"|null,"checkout":"YYYY-MM-DD"|null,"rooms":number|null,"requirement":"Resort"|"Homestay"|null,"pool":"With Pool"|"Without Pool"|null,"adults":number|null,"kids_6_12":number|null,"kids_below_6":number|null}. Adults are guests above 12 years. Use null for anything not written in the message — never guess. Today is '+new Date().toISOString().slice(0,10)+'.';
+    const raw=(await engineGeminiGenerateWithFallback(env, c, system, String(text).slice(0,600), {temperature:0, maxOutputTokens:180, json:true, caller:'hillora-details', cfBackup:true}))||'';
     const m=String(raw).replace(/```json|```/gi,'').match(/\{[\s\S]*\}/);
     if(!m) return parsed;
     const ai=hilloraCleanDetails(JSON.parse(m[0]));
-    // Numbers the AI returned must be written in the text.
+    // Numbers and the name the AI returned must be written in the text.
     const t=String(text);
     for(const k of ['rooms','adults','kids_6_12','kids_below_6']) if(ai[k]!=null && !new RegExp(`\\b${ai[k]}\\b`).test(t)) delete ai[k];
+    if(ai.name && !t.toLowerCase().includes(ai.name.toLowerCase())) delete ai.name;
     return {...ai, ...parsed};
   }catch(e){ return parsed; }
 }
@@ -43116,57 +43065,105 @@ async function hospHilloraSendHandover(env, c, clientId, convId, phone, inboxId,
   await engineSendHandoverLabel(c, convId).catch(()=>{});
   return text;
 }
-// WhatsApp form submitted (handleNativeFormEndpoint): the lead is handed to the team with the
-// details, the guest gets the thanks + "Chat with Staff" button, and the bot stays silent.
+// A stay details WhatsApp form sent before the chat-style intro (still open on a guest's phone)
+// is submitted: the details are saved and the property buttons follow — or the handover, when
+// the property was already picked.
 export async function hospHilloraFormSubmitted(env, c, clientId, {phone, convId, unit=''}, f){
   const state=await engineGetLeadState(env, clientId, phone, 'Phone');
   state.phone=phone; state.convId=convId||state.lead?.ConversationID||null;
-  const qual={...(state.qualAnswers||{}), ...hilloraQual(f, unit)};
+  const details=hilloraMergeDetails(hilloraCleanDetails(hilloraDetailsFromQual(state.qualAnswers||{})), f);
+  const qual={...(state.qualAnswers||{}), ...hilloraQual(details, unit)};
   const now=new Date().toISOString();
   const history=(state.history||[]).slice();
-  history.push({role:'user', content:`📝 Stay details: ${hilloraSummaryLines(f, unit).join(' · ')}`, ts:now});
-  const text=hilloraThanksText(unit);
+  history.push({role:'user', content:`📝 Stay details: ${hilloraSummaryLines(details, unit).join(' · ')}`, ts:now});
+  const handover=!!unit;
+  const text=handover?hilloraThanksText(unit):hilloraUnitsPromptText(details);
   history.push({role:'assistant', content:text, ts:now});
   const leadBody={ClientId:String(clientId), Phone:phone||state.lead?.Phone||'', ConversationID:state.convId, Channel:'whatsapp',
-    QualAnswers:JSON.stringify(qual), Stage:'human_handover', Handover:'Yes', HandoverAt:now, SlaAlerted:'No', ConvHistory:JSON.stringify(history.slice(-40)), LastMsgAt:now};
+    QualAnswers:JSON.stringify(qual), ConvHistory:JSON.stringify(history.slice(-40)), LastMsgAt:now,
+    ...(handover?{Stage:'human_handover', Handover:'Yes', HandoverAt:now, SlaAlerted:'No'}:{})};
+  if(details.name && !String(state.lead?.Name||'').trim()) leadBody.Name=details.name;
   const leadId=await engineUpsertLead(env, state.leadId?'PATCH':'POST', state.leadId, leadBody);
   if(!leadId) return;
   await d1InsertLeadMessage(env, leadId, clientId, {role:'assistant', sender_type:'bot', content:text, ts:now}).catch(()=>{});
-  if(state.stage!=='human_handover') await engineJournalStageChange(env, clientId, leadId, state.stage, 'human_handover').catch(()=>{});
-  await engineMaybeSendHotLeadAlert(env, c, clientId, leadId, state.lead, leadBody, {inboxId:state.lead?.InboxId||null}).catch(()=>{});
-  if(state.convId) await hospHilloraSendHandover(env, c, clientId, state.convId, phone, state.lead?.InboxId||null, state.lead, unit, f);
-  await hospH3SaveCtx(env, clientId, leadId, {form:'done'});
+  if(handover){
+    if(state.stage!=='human_handover') await engineJournalStageChange(env, clientId, leadId, state.stage, 'human_handover').catch(()=>{});
+    await engineMaybeSendHotLeadAlert(env, c, clientId, leadId, state.lead, leadBody, {inboxId:state.lead?.InboxId||null}).catch(()=>{});
+    if(state.convId) await hospHilloraSendHandover(env, c, clientId, state.convId, phone, state.lead?.InboxId||null, state.lead, unit, details);
+    await hospH3SaveCtx(env, clientId, leadId, {form:'done'});
+  }else{
+    if(state.convId){
+      const {units}=await hospHilloraLoadData(env, clientId);
+      if(units.length) await hospHilloraSendUnits(env, c, clientId, state.convId, units, 1, text, details);
+    }
+    await hospH3SaveCtx(env, clientId, leadId, {form:'details'});
+  }
   await engineBroadcastUpdate(env, clientId, {type:'message', lead_id:leadId, channel:'whatsapp', at:now}).catch(()=>{});
 }
 
 // The early Hillora turn (handleEngineWebhook, before menus and greeting intros): a step the flow
-// owns, as a turn for enginePersistFirstGreetingTurn, or null (the AI answers; aiFirst units follow).
+// owns, as a turn for enginePersistFirstGreetingTurn, or null (the AI answers; an aiFirst
+// follow-up comes after it — hospHilloraExecute).
 export async function engineHilloraTurn(env, c, clientId, state, userText, isNewLead){
-  const plan=await hospHilloraPlan(env, c, clientId, userText, state, isNewLead);
-  if(!plan) return null;
+  const plan=await hospHilloraPlan(env, c, clientId, userText, state, isNewLead, {readAi:true});
+  if(!plan?.action || plan.action.aiFirst) return null;
+  const a=plan.action;
   const lang=c.language||'en';
+  const {ctx, units, properties, details}=plan.data;
+  const convId=state.convId;
+  const phone=state.phone||state.lead?.Phone||'';
+  const inboxId=state.inboxId||state.lead?.InboxId||null;
   let patch=null;
-  const ctx=plan.data.ctx||{};
-  // The form is out and this isn't a tap in the flow: read the reply as the stay details.
-  if(ctx.form==='sent' && !plan.action){
-    const f=await hospHilloraReadDetails(env, c, userText);
-    if(hilloraIsDetailsReply(userText, f)){
-      const unit=ctx.unit||'';
-      patch={form:'done'};
-      const turn={route:'human', next:'human_handover', preserveCrmStage:false, intent:'BOOKING', lang, text:hilloraThanksText(unit), historyUserText:userText,
-        qualAnswers:{...(state.qualAnswers||{}), ...hilloraQual(f, unit)},
-        deliver:async()=>{ await hospHilloraSendHandover(env, c, clientId, state.convId, state.phone||state.lead?.Phone||'', state.inboxId||state.lead?.InboxId||null, state.lead, unit, f); return null; }};
-      return {patch:()=>patch, turn};
-    }
+  const leadPatch=details.name && !String(state.lead?.Name||'').trim()?{Name:details.name}:null;
+  const flowTurn=(text, deliver, extra={})=>({route:'faq', next:state.stage||'new', preserveCrmStage:true, intent:'FLOW_ENTRY', lang, text, historyUserText:userText, deliver, ...extra});
+  // Handed over with the property and the details (the bot is silent after this).
+  const handoverTurn=(unit, before)=>({route:'human', next:'human_handover', preserveCrmStage:false, intent:'BOOKING', lang, text:hilloraThanksText(unit), historyUserText:userText,
+    qualAnswers:{...(state.qualAnswers||{}), ...hilloraQual(details, unit)},
+    deliver:async()=>{ if(before) await before(); await hospHilloraSendHandover(env, c, clientId, convId, phone, inboxId, state.lead, unit, details); return null; }});
+
+  if(a.type==='intro'){
+    const text=hilloraIntroText(c);
+    patch={form:'sent'};
+    return {patch:()=>patch, leadPatch, turn:flowTurn(text, async()=>{ await hospitalityChatwootText(c, convId, text); return null; })};
   }
-  if(!plan.action || plan.action.aiFirst) return null;
-  const turn={route:'faq', next:state.stage||'new', preserveCrmStage:true, intent:'FLOW_ENTRY', lang, text:'', historyUserText:userText,
-    deliver:async()=>{
-      const r=await hospHilloraExecute(env, c, clientId, state.convId, state.leadId||null, plan);
-      turn.text=r.text; patch=state.leadId?null:r.patch;
-      return r.options||null;
-    }};
-  return {patch:()=>patch, turn};
+  if(a.type==='details'){
+    const qualAnswers={...(state.qualAnswers||{}), ...hilloraQual(details, ctx.unit||'')};
+    // Dates / adults left out: asked for once, then the flow moves on with what was given.
+    if(hilloraMissing(details).length && ctx.form!=='asked' && ctx.form!=='details'){
+      const text=hilloraAskMissingText(details);
+      patch={form:'asked'};
+      return {patch:()=>patch, leadPatch, turn:flowTurn(text, async()=>{ await hospitalityChatwootText(c, convId, text); return null; }, {qualAnswers})};
+    }
+    // The property was picked first → straight to the handover.
+    if(ctx.unit && units.some(u=>String(u.name)===String(ctx.unit))){
+      patch={form:'done'};
+      return {patch:()=>patch, leadPatch, turn:handoverTurn(ctx.unit)};
+    }
+    const text=hilloraUnitsPromptText(details);
+    patch={form:'details', unit:''};
+    return {patch:()=>patch, leadPatch, turn:flowTurn(text, ()=>hospHilloraSendUnits(env, c, clientId, convId, units, 1, text, details), {qualAnswers})};
+  }
+  if(a.type==='units'){
+    const text=HILLORA_UNITS_PROMPT;
+    patch={unit:'', ...(hilloraHasDetails(details)&&['asked','details'].includes(ctx.form)?{form:'details'}:{})};
+    return {patch:()=>patch, leadPatch, turn:flowTurn(text, ()=>hospHilloraSendUnits(env, c, clientId, convId, units, a.page, text, details))};
+  }
+  if(a.type==='unit'){
+    const u=units.find(x=>Number(x.id)===Number(a.unitId));
+    if(!u) return null;
+    const prop=u.property_id ? properties.find(p=>Number(p.id)===Number(u.property_id)) : null;
+    const showUnit=()=>hospHilloraSendUnit(env, c, clientId, convId, state.leadId||null, u, prop);
+    // Details in → photos & details, then the auto handover.
+    if(hilloraHasDetails(details) && ['asked','details'].includes(ctx.form)){
+      patch={unit:u.name, form:'done', ...(prop?{property:prop.name}:{})};
+      return {patch:()=>patch, leadPatch, turn:handoverTurn(u.name, showUnit)};
+    }
+    // No details yet → photos & details, then the stay questions for this property.
+    const text=hilloraUnitQuestionsText(u.name, c);
+    patch={unit:u.name, form:'sent', ...(prop?{property:prop.name}:{})};
+    return {patch:()=>patch, leadPatch, turn:flowTurn(text, async()=>{ await showUnit(); await hospitalityChatwootText(c, convId, text); return null; })};
+  }
+  return null;
 }
 
 // Lifts a Hillora handover (2 days after it started): the bot answers again and the lead is

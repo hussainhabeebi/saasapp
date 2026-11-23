@@ -4067,7 +4067,7 @@ const ROLES = {
                 <option value="houseboat">Houseboat</option>
                 <option value="h3">H3 — Location guided</option>
                 <option value="resorts_v1">Resorts V1 — Agency Resorts &amp; Hotels</option>
-                <option value="hillora">Hillora — Units → form → staff</option>
+                <option value="hillora">Hillora — Intro details → properties → staff</option>
               </select>
               <button class="save-btn" id="saveHospitalityStyle">Save</button>
               <span class="save-msg" id="saveHospitalityStyleMsg"></span>
@@ -4089,10 +4089,16 @@ const ROLES = {
             </div>
 
             <div id="hospHilloraSettingsRow" style="display:none;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0 10px 48px;border-bottom:1px solid var(--line)">
-              <div style="flex:1;min-width:180px"><b style="font-size:13px;font-weight:600">↳ Hillora · Staff WhatsApp</b><div class="s-note" style="margin:2px 0 0">Hillora bot flow: 1) The intro is written from your bot's main prompt, then your active <b>Hospitality → Units</b> are shown as buttons. 2) The guest taps a unit → its photos and details only. 3) A form asks for check-in date, check-out date, how many rooms, Resort / Homestay, With Pool / Without Pool, adults (above 12), age 6–12 and below 6 — a WhatsApp form when the WhatsApp Cloud API is connected, else the same questions as a message. 4) Once the details arrive the chat is handed to your team, the guest gets a <b>“Chat with Staff”</b> button that opens this WhatsApp number, and the bot stays silent for that guest. 5) After 2 days the handover lifts automatically and the lead is marked as a new lead (a teammate's manual takeover in Chats is left alone). Leave the number blank to use the lead owner's WhatsApp number (Team).</div></div>
+              <div style="flex:1;min-width:180px"><b style="font-size:13px;font-weight:600">↳ Hillora · Staff WhatsApp</b><div class="s-note" style="margin:2px 0 0">Hillora bot flow: 1) The intro greets the guest and asks for name, check-in, check-out, rooms, requirement (Resort / Homestay, with or without pool), adults (above 12), age 6–12 and below 6 — edit it below. 2) The guest's reply is read as the details (missing dates / adults are asked for once). 3) Your active <b>Hospitality → Units</b> are shown as properties to select — the ones matching the requirement and pool first. 4) The guest taps a property → its photos and details, then the chat is handed to your team automatically: the guest gets a <b>“Chat with Staff”</b> button that opens this WhatsApp number and the bot stays silent for that guest. 5) Questions at any step are answered by the AI, then the flow carries on. 6) After 2 days the handover lifts automatically and the lead is marked as a new lead (a teammate's manual takeover in Chats is left alone). Leave the number blank to use the lead owner's WhatsApp number (Team).</div></div>
               <input class="form-input" id="cfgHilloraStaffPhone" placeholder="+91 98765 43210" style="max-width:180px">
               <button class="save-btn" id="saveHilloraStaffPhone">Save</button>
               <span class="save-msg" id="saveHilloraStaffPhoneMsg"></span>
+            </div>
+            <div id="hospHilloraIntroRow" style="display:none;align-items:flex-start;gap:10px;flex-wrap:wrap;padding:10px 0 10px 48px;border-bottom:1px solid var(--line)">
+              <div style="flex:1;min-width:180px"><b style="font-size:13px;font-weight:600">↳ Hillora · Intro message</b><div class="s-note" style="margin:2px 0 0">The first message a guest gets, with the stay questions. Leave blank for the default (“Greetings From <b>Hillora Tales Vagamon</b> 🌲 … Please provide us the following details …”). Keep the question labels (Name, Check in date, Checkout date, How many rooms, Requirements, Adults, Age 6 to 12, Below 6 years) so the guest's reply is read correctly.</div></div>
+              <textarea class="form-input" id="cfgHilloraIntro" rows="8" style="max-width:360px;width:100%;font-family:inherit" placeholder="Greetings From *Hillora Tales  Vagamon* 🌲&#10;&#10;Please provide us the following details for checking availability and rates 👇🏼&#10;&#10;Name :&#10;..."></textarea>
+              <button class="save-btn" id="saveHilloraIntro">Save</button>
+              <span class="save-msg" id="saveHilloraIntroMsg"></span>
             </div>
 
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0 10px 24px;border-bottom:1px solid var(--line)">
@@ -14896,6 +14902,7 @@ async function ensureHilloraStaffPhoneColumn(){
     const info=await ncGet(`${CONFIG.NOCODB_BASE}/api/v2/meta/tables/${CONFIG.CLIENTS_TABLE_ID}`);
     const cols=(info.columns||[]).map(c=>c.title);
     if(!cols.includes('hillora_staff_phone')) await ncPost(`${CONFIG.NOCODB_BASE}/api/v2/meta/tables/${CONFIG.CLIENTS_TABLE_ID}/columns`,{column_name:'hillora_staff_phone',title:'hillora_staff_phone',uidt:'SingleLineText'}).catch(()=>{});
+    if(!cols.includes('hillora_intro')) await ncPost(`${CONFIG.NOCODB_BASE}/api/v2/meta/tables/${CONFIG.CLIENTS_TABLE_ID}/columns`,{column_name:'hillora_intro',title:'hillora_intro',uidt:'LongText'}).catch(()=>{});
   }catch(e){}
 }
 
@@ -24359,6 +24366,7 @@ function initHospitalitySettings(){
   const styleSel=$id('cfgHospitalityStyle'); if(styleSel) styleSel.value=clientRecord.hospitality_style||'hotel';
   const h3Sel=$id('cfgHospitalityH3Locations'); if(h3Sel) h3Sel.value=clientRecord.hospitality_h3_locations==='off'?'off':'on';
   const hlPhone=$id('cfgHilloraStaffPhone'); if(hlPhone) hlPhone.value=clientRecord.hillora_staff_phone||'';
+  const hlIntro=$id('cfgHilloraIntro'); if(hlIntro) hlIntro.value=clientRecord.hillora_intro||'';
   _hospH3RowVisibility(clientRecord.hospitality_style||'hotel');
   const greetSel=$id('cfgHospitalityGreetingImages'); if(greetSel) greetSel.value=clientRecord.hospitality_greeting_images||'on';
   const proSel=$id('cfgHospitalityProEnabled'); if(proSel) proSel.value=clientRecord.hospitality_pro_enabled==='Yes'?'Yes':'No';
@@ -24403,6 +24411,7 @@ function _hospH3RowVisibility(style){
   const rv1=$id('hospRv1SettingsRow'); if(rv1) rv1.style.display=style==='resorts_v1'?'flex':'none';
   const warn=$id('hospRv1AgencyWarn'); if(warn) warn.style.display=style==='resorts_v1'&&clientRecord.ta_enabled!=='Yes'?'block':'none';
   const hl=$id('hospHilloraSettingsRow'); if(hl) hl.style.display=style==='hillora'?'flex':'none';
+  const hli=$id('hospHilloraIntroRow'); if(hli) hli.style.display=style==='hillora'?'flex':'none';
 }
 $id('saveHilloraStaffPhone').addEventListener('click',async()=>{
   const btn=$id('saveHilloraStaffPhone'),msg=$id('saveHilloraStaffPhoneMsg');
@@ -24414,6 +24423,19 @@ $id('saveHilloraStaffPhone').addEventListener('click',async()=>{
     await ensureHilloraStaffPhoneColumn();
     await patchClient({hillora_staff_phone:raw});
     clientRecord.hillora_staff_phone=raw;
+    msg.textContent='✓ Saved';
+  }catch(e){msg.textContent='Error: '+e.message;msg.className='save-msg err';}
+  finally{btn.disabled=false;setTimeout(()=>msg.textContent='',3000);}
+});
+$id('saveHilloraIntro').addEventListener('click',async()=>{
+  const btn=$id('saveHilloraIntro'),msg=$id('saveHilloraIntroMsg');
+  const raw=$id('cfgHilloraIntro').value.replace(/\r/g,'').trim();
+  if(raw.length>1000){msg.textContent='Keep it under 1000 characters';msg.className='save-msg err';return;}
+  btn.disabled=true;msg.textContent='';msg.className='save-msg';
+  try{
+    await ensureHilloraStaffPhoneColumn();
+    await patchClient({hillora_intro:raw});
+    clientRecord.hillora_intro=raw;
     msg.textContent='✓ Saved';
   }catch(e){msg.textContent='Error: '+e.message;msg.className='save-msg err';}
   finally{btn.disabled=false;setTimeout(()=>msg.textContent='',3000);}
