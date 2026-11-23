@@ -37,6 +37,7 @@ import {hospAiList,HOSP_AI_BROCHURE_MAX,hospAiAgencyPriceHint,hospAiBrochurePhot
 import {PC_IMAGE_FIELDS,PC_MEDIA_RESEND_WINDOW_MS,pcVideoLinkText,pcIsOn,pcCleanItem,pcPhotos,pcFindItemsInText,pcItemCard,pcMediaPlan,pcContextBlock,pcTranscript,pcSelection,pcProposalDraft,pcCleanProposal,pcProposalTotals,pcProposalPdfName,pcBuildProposalPdf,pcCleanCustomer,pcProposalStatus,pcProposalRef,pcProposalValidUntil,PC_PROPOSAL_STATUSES,PC_PROPOSAL_TEMPLATE,pcProposalTemplateParams,pcProposalTemplateText,pcShareToken,pcIsPreviewBot} from './product-catalog.js';
 import {ppIsOn,PP_DOC_TYPES,PP_MAX_DOCS,ppCleanProfile,ppCleanDocument,ppDocStatus,ppRemindersDue,ppTravelCheck,ppNextOccurrence,ppAge,ppMask,ppFullName,ppPhoneKey,ppToday,ppDaysBetween,ppReminderMessage,ppDigestHtml} from './passenger-profiles.js';
 import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource,bcFindInventedContact,bcStripInvented,bcCorrection,bcContactCard,bcLogoForPages,bcLogoForPdf,bcIsContactRequest} from './business-contacts.js';
+import {ldServe,ldAfter,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty} from './leads-d1.js';
 import {LT_FX_CODES,LT_FX_CURRENCIES,LT_FX_ROUNDING_MODES,ltFxCode,ltFxApplyToOffer,ltFxContext,ltFxRates,ltFxNextSlot,LT_FX_MAX_REFRESHES_PER_DAY,ltFxRefreshIfStale,ltFxSettings,ltFxSaveSettings,ltFxEnsureSettingsTable,ltFxRate,ltFxRateTable,ltFxPoomasContext,ltFxDriftPct,ltFxFormat,ltFxCurrencyFromPhone,ltFxCurrencyFromText} from './live-travel-fx.js';
 // ── WHAT THIS IS ─────────────────────────────────────────────────────────────
 // Thin API proxy, hosted on Cloudflare Workers instead of a self-hosted container
@@ -420,12 +421,28 @@ async function reportOpsError(env, context, error, extra){
 }
 
 /* ── NocoDB helpers (master token, server-side only) ── */
-async function ncFetch(env, path, {method='GET', body}={}){
-  const r=await fetch(`${env.NOCODB_BASE}/${path}`, {
+// Straight to NocoDB — Fast Leads (leads-d1.js) uses this for its own sync traffic.
+async function ncRawFetch(env, path, {method='GET', body}={}){
+  return fetch(`${env.NOCODB_BASE}/${path}`, {
     method,
     headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
     body: body?JSON.stringify(body):undefined
   });
+}
+// Every NocoDB call in this Worker. For a client with ⚡ Fast Leads on (Integrations), Leads-table
+// reads and edits are answered from D1 first (leads-d1.js); everything else — and every client
+// without it — goes to NocoDB exactly as before.
+const LD_DEPS={leadsTable:DEFAULT_LEADS_TABLE, rawFetch:ncRawFetch};
+async function ncFetch(env, path, {method='GET', body}={}){
+  const bodyStr=body?JSON.stringify(body):undefined;
+  const hit=await ldServe(env, LD_DEPS, path, method, bodyStr).catch(()=>null);
+  if(hit) return hit;
+  const r=await fetch(`${env.NOCODB_BASE}/${path}`, {
+    method,
+    headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
+    body: bodyStr
+  });
+  await ldAfter(env, LD_DEPS, path, method, bodyStr, r);
   return r;
 }
 
@@ -512,6 +529,33 @@ async function ncCreateLead(env, body){
   }
   return r;
 }
+/* ── ⚡ Fast Leads (Integrations) — see leads-d1.js ──────────────────────────────────────────────
+   GET  /leads-d1/status  — any signed-in user of the account: on/off, copy progress, sync health.
+   POST /leads-d1/enable  — account owner / admin / general manager, {confirm:true}. One-way: there
+        is no disable route, and the flag lives in D1 (not the clients table), so no settings save
+        or passthrough can turn it back off.
+   POST /leads-d1/nocodb-hook — NocoDB webhook (Leads table, after insert / update / delete),
+        shared secret LEADS_D1_HOOK_SECRET; see SETUP.md "Fast Leads". */
+async function handleLeadsD1Status(request, env){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  return json(await ldStatus(env, Number(payload.cid)));
+}
+async function handleLeadsD1Enable(request, env, ctx){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  if(!env.DB) return json({error:'Fast Leads isn\'t available on this server.'}, 503);
+  const c=await getClientById(env, payload.cid);
+  if(!c) return json({error:'Account not found'}, 404);
+  if(!seesAllChannelLeads(c, payload.email)) return json({error:'Only the account owner or an admin can switch on Fast Leads.'}, 403);
+  const body=await request.json().catch(()=>({}));
+  if(body?.confirm!==true) return json({error:'Please confirm — Fast Leads can\'t be switched off once it is on.'}, 400);
+  await ldEnable(env, Number(payload.cid), payload.email);
+  const job=ldBackfillStep(env, LD_DEPS, Number(payload.cid), {pages:25}).catch(e=>reportOpsError(env, 'fast leads first copy', e));
+  if(ctx?.waitUntil) ctx.waitUntil(job); else await job;
+  return json(await ldStatus(env, Number(payload.cid)));
+}
+
 // POST /leads/created-via/backfill — owner / admin / general manager. Gives every lead of this
 // client that has no CreatedVia yet its best-guess origin (leadCreatedViaGuess), 100 at a time.
 // Re-runnable: it only ever looks at leads still blank, so a second run just finishes the rest.
@@ -1086,6 +1130,8 @@ async function handleAdminNocodbPassthrough(request, env, upstreamPath){
     headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
     body
   });
+  // Admin edits always go to NocoDB; ⚡ Fast Leads clients get the change mirrored into D1.
+  if(hasBody) await ldAfter(env, LD_DEPS, `${upstreamPath}${qs?'?'+qs:''}`, method, body, r);
   const data=await r.text();
   return new Response(data, {status:r.status, headers:{'Content-Type':'application/json'}});
 }
@@ -2551,7 +2597,11 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
     }catch(e){ ownerChanges=null; }
   }
 
-  let r=await fetch(`${env.NOCODB_BASE}/${upstreamPath}${qs?'?'+qs:''}`, {
+  // ⚡ Fast Leads (Integrations): Leads reads / edits of a client that switched it on are answered
+  // from D1 (leads-d1.js); null = everyone else, and anything D1 can't answer → NocoDB as before.
+  const upstream=`${upstreamPath}${qs?'?'+qs:''}`;
+  const ldHit=await ldServe(env, LD_DEPS, upstream, method, body).catch(()=>null);
+  let r=ldHit||await fetch(`${env.NOCODB_BASE}/${upstream}`, {
     method,
     headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
     body
@@ -2560,8 +2610,9 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
   // created on this base) → save the row as the dashboard sent it.
   if(!r.ok && unstampedBody!==null){
     body=unstampedBody;
-    r=await fetch(`${env.NOCODB_BASE}/${upstreamPath}${qs?'?'+qs:''}`, {method, headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'}, body});
+    r=await fetch(`${env.NOCODB_BASE}/${upstream}`, {method, headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'}, body});
   }
+  if(!ldHit) await ldAfter(env, LD_DEPS, upstream, method, body, r);
   let data=await r.text();
   if(r.ok && ownerChanges?.length){
     const p=getClientById(env, payload.cid).then(cl=>notifyLeadsAssigned(env, cl, payload.cid, ownerChanges, payload.email)).catch(()=>{});
@@ -47757,6 +47808,9 @@ export default {
       else if(url.pathname==='/channels/agents' && request.method==='GET'){ res=await handleChannelsAgents(request, env); }
       else if(url.pathname==='/channels/inbox-assignments' && request.method==='GET'){ res=await handleChannelsInboxAssignmentsGet(request, env); }
       else if(url.pathname==='/channels/inbox-assignment' && request.method==='PUT'){ res=await handleChannelsInboxAssignmentPut(request, env); }
+      else if(url.pathname==='/leads-d1/status' && request.method==='GET'){ res=await handleLeadsD1Status(request, env); }
+      else if(url.pathname==='/leads-d1/enable' && request.method==='POST'){ res=await handleLeadsD1Enable(request, env, ctx); }
+      else if(url.pathname==='/leads-d1/nocodb-hook' && request.method==='POST'){ res=await ldHandleHook(request, env, LD_DEPS, ctx); }
       else if(url.pathname==='/leads/created-via/backfill' && request.method==='POST'){ res=await handleLeadsCreatedViaBackfill(request, env); }
       else if(url.pathname==='/leads/source/backfill' && request.method==='POST'){ res=await handleLeadsSourceBackfill(request, env); }
       else if(url.pathname==='/leads/ctwa/backfill' && request.method==='POST'){ res=await handleLeadsCtwaBackfill(request, env); }
@@ -48138,6 +48192,8 @@ export default {
       res=json({error:e.message||'Internal error'}, 500);
       await reportOpsError(env, `unhandled — ${request.method} ${url.pathname}`, e);
     }
+    // ⚡ Fast Leads: lead edits this request saved to D1 go on to NocoDB after the response.
+    if(ldTakeDirty() && ctx?.waitUntil) ctx.waitUntil(ldDrain(env, LD_DEPS).catch(e=>console.error('[leads-d1] drain:', e?.message||e)));
 
     const headers=new Headers(res.headers);
     Object.entries(cors).forEach(([k,v])=>headers.set(k,v));
@@ -48253,8 +48309,11 @@ export default {
       // Reports → 💸 Ads ROI — each account's morning spend sync, monthly expense post and daily
       // summary/alerts, a few accounts per tick from 01:00 UTC. See marRunDue.
       ctx.waitUntil(marRunDue(env, META_ADS_REPORT_DEPS).catch(e=>reportOpsError(env, 'ads report daily run', e)));
+      // ⚡ Fast Leads (Integrations) — first copy, NocoDB → D1 catch-up, outbox → NocoDB. Only clients
+      // who switched it on; nothing at all otherwise. See leads-d1.js.
+      ctx.waitUntil(ldRunCron(env, LD_DEPS).catch(e=>reportOpsError(env, 'fast leads sync', e)));
     }
     else if(event.cron==='0 9 * * 1'){ ctx.waitUntil(runWeeklyOwnerDigest(env)); ctx.waitUntil(runWeeklyCustomerValueUpdate(env)); ctx.waitUntil(runRqWeeklyMissedDigest(env)); }
-    else ctx.waitUntil(sweepAbandonedShopifyCheckouts(env));
+    else{ ctx.waitUntil(sweepAbandonedShopifyCheckouts(env)); ctx.waitUntil(ldDrain(env, LD_DEPS).catch(e=>reportOpsError(env, 'fast leads drain', e))); }
   }
 };

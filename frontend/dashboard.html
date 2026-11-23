@@ -3458,6 +3458,23 @@ const ROLES = {
           </div>
         </div>
 
+        <!-- ⚡ Fast Leads — opt-in D1 working copy of this account's leads (cloudflare-worker/leads-d1.js).
+             One-way: once switched on there is no off switch (the Worker has no disable route). -->
+        <div class="card" style="margin-bottom:14px" id="fastLeadsCard">
+          <div class="settings-section" style="margin-bottom:0">
+            <div class="s-head">⚡ Fast Leads</div>
+            <div class="s-note">Keeps a fast copy of your leads next to the app, so chats, lead lookups and the Leads tab load faster. Your CRM database stays the main record and is kept in sync automatically.</div>
+            <div id="fastLeadsStatus" class="s-note" style="margin:8px 0">Checking…</div>
+            <div id="fastLeadsOff" style="display:none">
+              <div class="s-note" style="color:#b45309;margin-bottom:8px">⚠️ Once switched on, Fast Leads can't be switched off.</div>
+              <div style="display:flex;align-items:center;gap:10px">
+                <button class="save-btn" id="fastLeadsEnableBtn" onclick="fastLeadsEnable()">Switch on Fast Leads</button>
+                <span class="save-msg" id="fastLeadsMsg"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- Voice-to-Voice Reply + Voice Follow-ups moved to their own "🎙️ Voice" sub-page
              (pageVoice below) — see there. -->
 
@@ -16629,7 +16646,46 @@ const INT_SHEETS=[
   {field:'ecom_orders_sheet', label:'Ecom Orders', page:null},
 ];
 
+/* ── ⚡ FAST LEADS (Integrations) — see cloudflare-worker/leads-d1.js ── */
+let _fastLeadsTimer=null;
+function fastLeadsRender(st){
+  const box=$id('fastLeadsStatus'), off=$id('fastLeadsOff');
+  if(!box) return;
+  clearTimeout(_fastLeadsTimer);
+  if(!st||st.available===false){ box.textContent='Not available on this server.'; off.style.display='none'; return; }
+  if(!st.enabled){ box.textContent='Off.'; off.style.display=''; return; }
+  off.style.display='none';
+  const n=Number(st.leads||0).toLocaleString();
+  const parts=[];
+  if(st.ready) parts.push(`✅ On — ${n} leads served from the fast copy.`);
+  else parts.push(`⏳ On — copying your leads (${n} so far). Everything keeps working from the CRM database until the copy is done.`);
+  if(st.sync?.pending) parts.push(`${st.sync.pending} change(s) waiting to sync.`);
+  if(st.sync?.failed) parts.push(`⚠️ ${st.sync.failed} change(s) the CRM database refused (the lead was put back to the CRM's value).`);
+  parts.push('🔒 Can\'t be switched off.');
+  box.textContent=parts.join(' ');
+  if(!st.ready) _fastLeadsTimer=setTimeout(fastLeadsLoad, 15000);
+}
+async function fastLeadsLoad(){
+  try{
+    const r=await fetch(`${WORKER_BASE}/leads-d1/status`, {headers:ncAuthHeaders()});
+    fastLeadsRender(r.ok?await r.json():null);
+  }catch(e){ const b=$id('fastLeadsStatus'); if(b) b.textContent='Couldn\'t load status.'; }
+}
+async function fastLeadsEnable(){
+  if(!confirm('Switch on Fast Leads?\n\nYour leads will be copied to a fast store next to the app. The CRM database stays the main record.\n\nThis can NOT be switched off later.')) return;
+  const btn=$id('fastLeadsEnableBtn'), msg=$id('fastLeadsMsg');
+  btn.disabled=true; msg.textContent='Switching on…';
+  try{
+    const r=await fetch(`${WORKER_BASE}/leads-d1/enable`, {method:'POST', headers:ncAuthHeaders({'Content-Type':'application/json'}), body:JSON.stringify({confirm:true})});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok){ msg.textContent=d.error||('Failed ('+r.status+')'); btn.disabled=false; return; }
+    msg.textContent='';
+    fastLeadsRender(d);
+  }catch(e){ msg.textContent='Network error — please try again.'; btn.disabled=false; }
+}
+
 function integrationsInit(){
+  fastLeadsLoad();
   renderWaStatus();
   renderShopifyStatus();
   renderSheetsList();

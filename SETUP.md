@@ -9741,3 +9741,42 @@ to `No` on the client row to turn the alerts off.
 **n8n monitoring (optional).** Set the Worker secrets `N8N_API_URL` and `N8N_API_KEY`, and put the client's
 workflow id in a `n8n_workflow_id` column on the clients table. Without these, the n8n check shows
 "Not tested".
+
+## Fast Leads (`cloudflare-worker/leads-d1.js` — Settings → Integrations → ⚡ Fast Leads)
+
+Opt-in, per client, **one-way**: an account owner / admin / general manager switches it on from
+Integrations (with a confirm), and there is no way to switch it off — the Worker has no disable
+route and the flag lives in D1 `leads_d1_clients`, which no settings save or passthrough can write.
+Clients who never switch it on are unchanged: every lead call still goes to NocoDB as before.
+
+What it does for a client that has it on:
+
+- **Copy** — on switch-on (and then each 15-min cron tick) the client's leads are copied from NocoDB
+  into D1, 100 at a time. Until the copy finishes, everything keeps reading NocoDB.
+- **Reads** — `ncFetch` and the dashboard `/nocodb/` passthrough answer Leads-table reads (one
+  record, filtered lists, count) from D1: the lead lookup on every incoming message, the Leads tab,
+  Chats. Anything D1 can't answer with NocoDB's exact meaning (date / checkbox / formula / unknown
+  fields, `~not`, mixed `~and`/`~or`, `page=`…) still goes to NocoDB.
+- **Edits** — lead PATCHes are saved to D1 plus an outbox row and answered at once; the outbox is
+  pushed to NocoDB right after the response (`ctx.waitUntil`), merged and in order per lead, retried
+  with backoff when NocoDB is down. An edit NocoDB refuses for good is marked failed (shown on the
+  Integrations card) and the lead is re-read from NocoDB, so D1 never keeps a value NocoDB doesn't
+  have. Writes to unknown / computed / system fields go straight to NocoDB as before.
+- **New leads** — still created in NocoDB (it owns the Id), copied into D1 straight away, then
+  refreshed from NocoDB in the background to pick up its defaults.
+- **Edits made in NocoDB** (its UI, `backend/nba.js`, `backend/recovery.js`) come back through the
+  webhook below within seconds, and through the cron's catch-up pass (by `UpdatedAt`) either way.
+  A NocoDB copy never overwrites a field that still has an unsent local edit (the local edit is newer).
+- NocoDB stays the full record: reports, admin, backend jobs keep reading it.
+
+Setup:
+
+1. Optional: `wrangler d1 migrations apply leadvyne-d1 --remote` (`migrations/0137_fast_leads.sql`) —
+   the Worker also creates the tables itself on first switch-on.
+2. Recommended (live NocoDB → D1): `wrangler secret put LEADS_D1_HOOK_SECRET` (any long random
+   string), then in NocoDB → Leads table → Webhooks add three webhooks — *After insert*, *After
+   update*, *After delete* (bulk variants too if offered) — `POST
+   https://<worker>/leads-d1/nocodb-hook` with header `x-leads-d1-secret: <the secret>`. Without it,
+   NocoDB-side edits still arrive through the 15-minute catch-up pass.
+3. Kill switch: setting the Worker var `LEADS_D1_OFF=1` sends every read and edit back to NocoDB for
+   everyone (pending outbox rows still drain). It doesn't change anyone's Fast Leads setting.
