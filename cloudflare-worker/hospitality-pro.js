@@ -821,6 +821,16 @@ export async function hpConfirmHold(env, deps, clientId, holdId, {paymentRef=nul
   await env.DB.prepare(`UPDATE hosp_pro_holds SET status='converted', booking_id=?, payment_ref=COALESCE(?, payment_ref), updated_at=? WHERE id=?`).bind(bookingId, paymentRef, nowIso, hold.id).run();
   if(hold.lead_id) await env.DB.prepare(`UPDATE hosp_pro_recovery SET status='converted', updated_at=? WHERE client_id=? AND lead_id=?`).bind(nowIso, cid, hold.lead_id).run();
 
+  // A style with its own confirmation (Hospitality "Hillora": confirmation + booking voucher PDF)
+  // takes over the guest message; true = handled.
+  if(deps.customConfirm){
+    try{
+      const c=await deps.getClientById(env, cid);
+      if(c && await deps.customConfirm(env, c, {...hold, status:'converted', booking_id:bookingId}, bookingId, {paymentRef:paymentRef||hold.payment_ref||null}))
+        return {ok:true, booking_id:bookingId};
+    }catch(e){ await deps.reportOpsError?.(env, 'hospitalityPro.customConfirm', e, {clientId:cid, holdId}); }
+  }
+
   try{
     const c=await deps.getClientById(env, cid);
     if(c && hold.conv_id){
