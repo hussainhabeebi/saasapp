@@ -148,15 +148,22 @@ test('typed details: free text and bare answers', ()=>{
   assert.equal(hilloraIsDetailsReply('2 adults', hilloraParseDetails('2 adults', today), {asked:true}), true);
 });
 
-test('missing dates / adults are asked for; answers merge over earlier ones', ()=>{
-  assert.deepEqual(hilloraMissing({name:'Asha', checkin:'2026-12-20'}), ['checkout', 'adults']);
-  assert.deepEqual(hilloraMissing({checkin:'a', checkout:'b', adults:'2'}), []);
+test('only the dates are the minimum; answers merge over earlier ones', ()=>{
+  assert.deepEqual(hilloraMissing({name:'Asha', checkin:'2026-12-20'}), ['checkout']);
+  assert.deepEqual(hilloraMissing({checkin:'a', checkout:'b'}), []);
   const ask=hilloraAskMissingText({name:'Asha', checkin:'2026-12-20'});
-  assert.match(ask, /^Thank you Asha! 🙏 To check availability, please also share:/);
-  assert.match(ask, /\*Check-out Date:\*\n\*Adults \(Above 12 years\):\*/);
-  assert.doesNotMatch(ask, /Check-in Date/);
+  assert.match(ask, /^Thank you Asha! 🙏 To check availability, please also share:\n\n\*Check-out Date:\*$/);
   assert.deepEqual(hilloraMergeDetails({name:'Asha', adults:'2'}, {adults:'3', checkin:'2026-12-20'}), {name:'Asha', adults:'3', checkin:'2026-12-20'});
   assert.deepEqual(hilloraDetailsFromQual(hilloraQual({name:'Asha', adults:'2'}, '')), {name:'Asha', adults:'2'});
+  // No guests given: shown as to be confirmed, never asked.
+  assert.equal(hilloraGuestsText({}), 'To be confirmed');
+});
+
+test('Rahul\'s reply (name, dates, pool, no guest count) is enough to move on', ()=>{
+  const f=hilloraParseDetails('Rahul kumar R\nDec 31\nJan 1\n10to 12\nAvailable\nWith pool', today);
+  assert.deepEqual(f, {name:'Rahul kumar R', checkin:'2026-12-31', checkout:'2027-01-01', pool:'With Pool'});
+  assert.equal(hilloraIsDetailsReply('x', f), true);
+  assert.deepEqual(hilloraMissing(f), []);
 });
 
 test('rooms and guests: only adults and 6–12s take a bed', ()=>{

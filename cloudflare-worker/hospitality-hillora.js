@@ -4,8 +4,9 @@
 //   1. Greeting: "Greetings From *Hillora Tales Vagamon* 🌲😊" with the stay questions (name,
 //      check-in, check-out, rooms, requirement Resort / Homestay, pool preference, adults above
 //      12, age 6–12, below 6). The text can be changed in Settings (hillora_intro).
-//   2. The guest's reply is read as the details (labelled lines, numbered or free text). Missing
-//      dates / adults are asked for again until they are in.
+//   2. The guest's reply is read as the details (labelled lines, numbered or free text). The dates
+//      are the minimum: once they are in the flow moves on with whatever else was given; missing
+//      dates are asked for once, never again.
 //   3. Check availability (bookings, blocked dates, other guests' live holds) for those dates and
 //      guests, with the rates (base / weekend rate, per-date overrides) × nights × rooms.
 //   4. Available Stay Options: one card per stay (photo, type, dates, rooms, guests, pool,
@@ -226,8 +227,9 @@ export const HILLORA_FORM_LABEL={
   name:'Name', checkin:'Check-in Date', checkout:'Check-out Date', rooms:'How many rooms', requirement:'Requirement',
   pool:'Pool Preference', adults:'Adults (Above 12 years)', kids_6_12:'Age 6–12 years', kids_below_6:'Below 6 years',
 };
-// Asked for once when the reply left them out.
-export const HILLORA_REQUIRED=['checkin','checkout','adults'];
+// The minimum to check availability: the dates. Asked for once when the reply left them out;
+// everything else (guests, rooms, requirement, pool) is used if given, never asked again.
+export const HILLORA_REQUIRED=['checkin','checkout'];
 export const HILLORA_REQUIREMENTS=['Resort','Homestay'];
 export const HILLORA_POOL=['With Pool','Without Pool'];
 
@@ -450,7 +452,7 @@ export function hilloraGuestsText(f={}){
   if(adults) bits.push(`${adults} Adult${adults===1?'':'s'}`);
   if(kids) bits.push(`${kids} Child${kids===1?'':'ren'} (6–12)`);
   if(small) bits.push(`${small} Child${small===1?'':'ren'} (below 6)`);
-  return bits.join(', ') || '—';
+  return bits.join(', ') || 'To be confirmed';
 }
 // Fits when the rooms asked for hold the adults and the 6–12s.
 export function hilloraFits(u, f={}){
@@ -512,7 +514,8 @@ export function hilloraOptionRows(options){
 }
 export function hilloraNoOptionsText(f={}){
   const range=f.checkin&&f.checkout?`${hpFmtDate(f.checkin)} → ${hpFmtDate(f.checkout)}`:'those dates';
-  return `Sorry 🙏 we couldn't find a stay that's free for *${range}* for ${hilloraGuestsText(f)}${hilloraParty(f).rooms>1?` in ${hilloraParty(f).rooms} rooms`:''}.\n\nPlease share other dates (or fewer guests per room) and we'll check again — or ask us anything here. 😊`;
+  const guests=hilloraParty(f).adults||hilloraParty(f).kids?` for ${hilloraGuestsText(f)}`:'';
+  return `Sorry 🙏 we couldn't find a stay that's free for *${range}*${guests}${hilloraParty(f).rooms>1?` in ${hilloraParty(f).rooms} rooms`:''}.\n\nPlease share other dates (or fewer guests per room) and we'll check again — or ask us anything here. 😊`;
 }
 // Step 4: the picked option with the final amount, and how to pay.
 export function hilloraBookingDetailsText(o, f={}, {deposit=0, payUrl='', payText='', until='', terms=''}={}){
