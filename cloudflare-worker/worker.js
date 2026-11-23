@@ -37,6 +37,7 @@ import {hospAiList,HOSP_AI_BROCHURE_MAX,hospAiAgencyPriceHint,hospAiBrochurePhot
 import {PC_IMAGE_FIELDS,PC_MEDIA_RESEND_WINDOW_MS,pcVideoLinkText,pcIsOn,pcCleanItem,pcPhotos,pcFindItemsInText,pcItemCard,pcMediaPlan,pcContextBlock,pcTranscript,pcSelection,pcProposalDraft,pcCleanProposal,pcProposalTotals,pcProposalPdfName,pcBuildProposalPdf,pcCleanCustomer,pcProposalStatus,pcProposalRef,pcProposalValidUntil,PC_PROPOSAL_STATUSES,PC_PROPOSAL_TEMPLATE,pcProposalTemplateParams,pcProposalTemplateText,pcShareToken,pcIsPreviewBot} from './product-catalog.js';
 import {ppIsOn,PP_DOC_TYPES,PP_MAX_DOCS,ppCleanProfile,ppCleanDocument,ppDocStatus,ppRemindersDue,ppTravelCheck,ppNextOccurrence,ppAge,ppMask,ppFullName,ppPhoneKey,ppToday,ppDaysBetween,ppReminderMessage,ppDigestHtml} from './passenger-profiles.js';
 import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource,bcFindInventedContact,bcStripInvented,bcCorrection,bcContactCard,bcLogoForPages,bcLogoForPdf,bcIsContactRequest} from './business-contacts.js';
+import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
 import {ldServe,ldAfter,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty} from './leads-d1.js';
 import {LT_FX_CODES,LT_FX_CURRENCIES,LT_FX_ROUNDING_MODES,ltFxCode,ltFxApplyToOffer,ltFxContext,ltFxRates,ltFxNextSlot,LT_FX_MAX_REFRESHES_PER_DAY,ltFxRefreshIfStale,ltFxSettings,ltFxSaveSettings,ltFxEnsureSettingsTable,ltFxRate,ltFxRateTable,ltFxPoomasContext,ltFxDriftPct,ltFxFormat,ltFxCurrencyFromPhone,ltFxCurrencyFromText} from './live-travel-fx.js';
 // ── WHAT THIS IS ─────────────────────────────────────────────────────────────
@@ -521,6 +522,9 @@ function ensureCreatedViaColumns(env){
 // POST one new lead. Never lets the origin stamp cost a lead: if NocoDB refuses the row (the
 // columns couldn't be created on this base), it is created again without them.
 async function ncCreateLead(env, body){
+  // Health Check → "Stop new duplicate leads" (off unless the account switched it on).
+  const reused=await hfReuseDuplicateLead(env, HF_DEPS, body);
+  if(reused) return reused;
   if(body.CreatedVia||body.CreatedBy) await ensureCreatedViaColumns(env);
   let r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'POST', body});
   if(!r.ok && (body.CreatedVia||body.CreatedBy)){
@@ -5359,6 +5363,23 @@ async function notifyHealthCritical(env, client, report){
     ctaLabel:'Open health report', ctaUrl:`${env.APP_BASE_URL||'https://app.leadvyne.com'}/dashboard.html#integrations`,
   });
   return true;
+}
+
+/* ── Health Check → one-click fixes (health-fixes.js) ──
+   GET  /health/fixes — every signed-in user of the account (read-only view of the switches).
+   POST /health/fixes {fix, on} — account owner / admin / general manager only. */
+const HF_DEPS={ncFetch:(...a)=>ncFetch(...a), leadsTable:DEFAULT_LEADS_TABLE, getClientByIdFresh:(...a)=>getClientByIdFresh(...a), patchClientFields:(...a)=>patchClientFields(...a), ensureClientColumns:(...a)=>ensureClientColumns(...a)};
+async function handleHealthFixes(request, env){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  const c=await getClientById(env, payload.cid);
+  if(!c) return json({error:'Client not found'}, 404);
+  const canEdit=seesAllChannelLeads(c, payload.email);
+  if(request.method==='GET') return json({ok:true, can_edit:canEdit, fixes:await hfList(env, c)});
+  if(!canEdit) return json({error:'Only the account owner or an admin can change these.'}, 403);
+  const body=await request.json().catch(()=>({}));
+  try{ return json({ok:true, can_edit:true, fixes:await hfSet(env, HF_DEPS, c, String(body.fix||''), body.on===true, payload.email)}); }
+  catch(e){ return json({error:e.message||'Could not save'}, e.status||500); }
 }
 
 async function handleHealthRun(request, env){
@@ -27947,10 +27968,14 @@ export async function engineSendChatwootReply(env, c, clientId, convId, text){
     await reportOpsError(env, 'engineSendChatwootReply — reply was not a string', new Error(`typeof=${typeof text} value=${JSON.stringify(text)?.slice(0,300)}`), {clientId, convId});
   }
   try{
+    // Health Check → "Block repeated bot replies" (off unless switched on): the same text already
+    // went to this chat < 2 min ago — usually a second webhook answering the same message.
+    if(!await hfReplyClaim(env, clientId||c.Id, convId, trimmed)){ botTrace(c,'duplicate_reply_blocked',{}); return true; }
     const fd=new FormData();
     fd.append('content', trimmed); fd.append('message_type','outgoing'); fd.append('private','false');
     const r=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`, {method:'POST', headers:{api_access_token:c.chatwoot_token}, body:fd});
     if(!r.ok){
+      await hfReplyRelease(env, clientId||c.Id, convId, trimmed);
       const errBody=await r.text().catch(()=>'');
       await reportOpsError(env, 'engineSendChatwootReply — Chatwoot rejected the send', new Error(`HTTP ${r.status} — ${errBody.slice(0,500)}`), {clientId, convId});
       await logEngineSkip(env, clientId, null, convId, 'send-failed', `Chatwoot rejected the send: HTTP ${r.status}`);
@@ -27961,6 +27986,7 @@ export async function engineSendChatwootReply(env, c, clientId, convId, text){
     await botLogReply(env, c, clientId, convId, trimmed, {kind:'text'});
     return true;
   }catch(e){
+    await hfReplyRelease(env, clientId||c.Id, convId, trimmed);
     botTrace(c,'send_failed',{via:'chatwoot',error:e?.message||String(e)});
     await botLogReply(env, c, clientId, convId, trimmed, {kind:'text', ok:false});
     await reportOpsError(env, 'engineSendChatwootReply — send threw', e, {clientId, convId});
@@ -47808,6 +47834,7 @@ export default {
       else if(url.pathname==='/channels/agents' && request.method==='GET'){ res=await handleChannelsAgents(request, env); }
       else if(url.pathname==='/channels/inbox-assignments' && request.method==='GET'){ res=await handleChannelsInboxAssignmentsGet(request, env); }
       else if(url.pathname==='/channels/inbox-assignment' && request.method==='PUT'){ res=await handleChannelsInboxAssignmentPut(request, env); }
+      else if(url.pathname==='/health/fixes' && (request.method==='GET'||request.method==='POST')){ res=await handleHealthFixes(request, env); }
       else if(url.pathname==='/leads-d1/status' && request.method==='GET'){ res=await handleLeadsD1Status(request, env); }
       else if(url.pathname==='/leads-d1/enable' && request.method==='POST'){ res=await handleLeadsD1Enable(request, env, ctx); }
       else if(url.pathname==='/leads-d1/nocodb-hook' && request.method==='POST'){ res=await ldHandleHook(request, env, LD_DEPS, ctx); }
@@ -48219,7 +48246,9 @@ export default {
   // other three are matched explicitly).
   async scheduled(event, env, ctx){
     if(event.cron==='0 2 * * *'){
-      ctx.waitUntil(runDailyHealthCheckForAllClients(env)); ctx.waitUntil(runWaShopDailySyncForAllClients(env).catch(e=>reportOpsError(env, 'wa shop daily sync', e))); ctx.waitUntil(runPipelineFollowupsForAllClients(env)); ctx.waitUntil(runCalendarEventsForAllClients(env));
+      ctx.waitUntil(runDailyHealthCheckForAllClients(env));
+      // Health Check fixes the account switched on (old overdue tasks, guard cleanup) — health-fixes.js.
+      ctx.waitUntil(hfRunDaily(env).catch(e=>reportOpsError(env, 'health fixes daily', e))); ctx.waitUntil(runWaShopDailySyncForAllClients(env).catch(e=>reportOpsError(env, 'wa shop daily sync', e))); ctx.waitUntil(runPipelineFollowupsForAllClients(env)); ctx.waitUntil(runCalendarEventsForAllClients(env));
       // Financial Planning — monthly generation self-gates internally on the 1st of the month
       // (see its own comment); the reminder sweep runs every day this tick fires.
       ctx.waitUntil(runFinancialPlanningMonthlyForAllClients(env));

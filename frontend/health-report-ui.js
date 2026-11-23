@@ -5,7 +5,7 @@
    downloads the report as a PDF (jsPDF + autotable, already loaded by dashboard.html).
    Uses dashboard.html globals: $id, esc, CONFIG, ncAuthHeaders, clientRecord, showToast. */
 (function(){
-  const ST={report:null, reports:[], recurring:[], loaded:false, loading:false};
+  const ST={report:null, reports:[], recurring:[], loaded:false, loading:false, fixes:null, canEdit:false};
   const ICON={ok:'✅', warn:'⚠️', fail:'❌', off:'⚪'};
   const WORD={ok:'Passed', warn:'Warning', fail:'Failed', off:'Not tested'};
   const LABEL={ok:'Healthy', warn:'Needs Attention', fail:'Critical'};
@@ -61,6 +61,47 @@
     finally{ ST.loading=false; render(); }
   }
 
+  /* ── One-click fixes (GET/POST /health/fixes, cloudflare-worker/health-fixes.js) — a switch under
+     the checks that have a safe automatic fix; everything is off until an owner/admin turns it on. */
+  const LINKS={
+    db_connectivity:{label:'⚡ Turn on Fast Leads', run:()=>$id('fastLeadsCard')?.scrollIntoView({behavior:'smooth', block:'center'})},
+    bot_kb:{label:'📚 Open Knowledge Base', run:()=>window.navigate?.('knowledgebase')},
+  };
+  async function loadFixes(){
+    try{ const d=await api('/health/fixes'); ST.fixes=d.fixes||{}; ST.canEdit=!!d.can_edit; }
+    catch(e){ ST.fixes={}; }
+    render();
+  }
+  function fixFor(key){ const e=Object.entries(ST.fixes||{}).find(([,f])=>f.check===key); return e?{id:e[0], ...e[1]}:null; }
+  function fixHtml(key){
+    const f=fixFor(key), l=LINKS[key];
+    if(!f&&!l) return '';
+    if(!f) return `<button type="button" class="save-btn" data-hf-link="${esc(key)}" style="margin-top:6px;padding:4px 10px;font-size:12px">${esc(l.label)}</button>`;
+    const stat=f.on&&f.applied?` · applied ${Number(f.applied).toLocaleString()} time(s)${f.last_applied_at?`, last ${esc(ago(f.last_applied_at))}`:''}`:'';
+    return `<div style="margin-top:6px;padding:6px 8px;border:1px dashed var(--line);border-radius:8px;background:var(--card)">
+      <label style="display:flex;align-items:center;gap:8px;cursor:${ST.canEdit?'pointer':'default'};font-size:13px">
+        <input type="checkbox" data-hf="${esc(f.id)}" ${f.on?'checked':''} ${ST.canEdit?'':'disabled'}>
+        <b>🛠 Fix: ${esc(f.label)}</b> <span class="badge ${f.on?'green':'gray'}" style="font-size:10px">${f.on?'On':'Off'}</span>
+      </label>
+      <div style="font-size:12px;color:var(--muted);margin-top:2px">${esc(f.desc)}${stat}${ST.canEdit?'':' · Only the account owner or an admin can change this.'}</div>
+    </div>`;
+  }
+  async function setFix(id, on, box){
+    const f=ST.fixes?.[id];
+    if(on&&id==='tasks_tidy'&&!confirm('Mark every open task more than 30 days overdue as Cancelled now, and again every day?')){ box.checked=false; return; }
+    box.disabled=true;
+    try{
+      const d=await api('/health/fixes',{method:'POST', body:JSON.stringify({fix:id, on})});
+      ST.fixes=d.fixes||ST.fixes;
+      showToast?.(`${f?.label||'Fix'} ${on?'switched on':'switched off'} — it shows on the next check.`);
+    }catch(e){ box.checked=!on; showToast?.('Could not save: '+e.message,'err'); }
+    finally{ box.disabled=false; render(); }
+  }
+  function wireFixes(root){
+    root.querySelectorAll('[data-hf]').forEach(b=>b.addEventListener('change',()=>setFix(b.dataset.hf, b.checked, b)));
+    root.querySelectorAll('[data-hf-link]').forEach(b=>b.addEventListener('click',()=>LINKS[b.dataset.hfLink]?.run()));
+  }
+
   function tile(label, n, cls){
     return `<div style="flex:1;min-width:92px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--card)">
       <div style="font-size:11px;color:var(--muted)">${label}</div><div class="${cls||''}" style="font-size:20px;font-weight:700">${n}</div></div>`;
@@ -94,7 +135,7 @@
       <div style="font-weight:700;margin-bottom:6px">💡 Recommended actions</div>
       ${recs.map((a,i)=>`<div style="display:flex;gap:8px;font-size:13px;padding:6px 0;border-top:${i?'1px solid var(--line)':'0'}">
         <span>${a.severity==='error'?'❌':'⚠️'}</span>
-        <div><b>${esc(a.label)}</b>${changeChip(a)}<div style="color:var(--muted)">${esc(a.problem||'')}</div>${a.action?`<div>→ ${esc(a.action)}</div>`:''}</div>
+        <div style="flex:1;min-width:0"><b>${esc(a.label)}</b>${changeChip(a)}<div style="color:var(--muted)">${esc(a.problem||'')}</div>${a.action?`<div>→ ${esc(a.action)}</div>`:''}${fixHtml(a.key)}</div>
       </div>`).join('')}</div>`
       : '<div class="s-note" style="margin:0 0 12px">✅ No action needed — every tested item passed.</div>';
 
@@ -116,6 +157,7 @@
           <div style="flex:1;min-width:0"><b>${esc(r.label)}</b>${changeChip(r)}
             <div style="color:var(--muted)">${esc(r.detail||'')}</div>
             ${r.status!=='ok'&&r.status!=='off'?`<div style="font-size:12px;color:var(--muted)">Last successful: ${r.last_ok_at?esc(when(r.last_ok_at)):'never in recorded history'}</div>`:''}
+            ${r.status!=='ok'||fixFor(r.key)?.on?fixHtml(r.key):''}
           </div>
           ${Number.isFinite(r.ms)?`<span style="font-size:11px;color:var(--muted);white-space:nowrap">${r.ms<1000?r.ms+' ms':(r.ms/1000).toFixed(1)+' s'}</span>`:''}
         </div>`).join('')}
@@ -123,6 +165,7 @@
     }).join('');
 
     list.innerHTML=tiles+actions+fixed+groups;
+    wireFixes(list);
     renderHistory();
   }
 
@@ -156,6 +199,7 @@
   window.renderHealthResults=function(){
     render();
     if(!ST.loaded&&!ST.loading) loadReports();
+    if(ST.fixes===null){ ST.fixes={}; loadFixes(); }
   };
 
   window.runHealthCheck=async function(){
