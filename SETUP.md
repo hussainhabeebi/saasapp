@@ -9780,3 +9780,20 @@ Setup:
    NocoDB-side edits still arrive through the 15-minute catch-up pass.
 3. Kill switch: setting the Worker var `LEADS_D1_OFF=1` sends every read and edit back to NocoDB for
    everyone (pending outbox rows still drain). It doesn't change anyone's Fast Leads setting.
+
+## Health Check fixes (`cloudflare-worker/health-fixes.js` — Settings → Integrations → 🩺 Health Check)
+
+A **🛠 Fix** switch appears under the checks that have a safe automatic fix. All are **off** until the
+account owner / an admin switches one on (`POST /health/fixes`); other users see them read-only.
+Each one fails open — if its own lookup errors, the app behaves exactly as without it.
+
+| Check | Fix | When on |
+|---|---|---|
+| Duplicate Records | Stop new duplicate leads | A new lead (chat, lead form, website, calendar) whose phone's last 10 digits match a lead of the same account reuses that lead; only its empty fields are filled. Hand-added / imported leads are untouched. Existing duplicates are not merged. |
+| Duplicate Replies | Block repeated bot replies | The bot never sends identical text to the same chat twice within 2 minutes (a failed send doesn't block its retry). |
+| Tasks | Auto-close very old overdue tasks | Right away and then daily (02:00 UTC tick), open tasks 30+ days past due → `cancelled`. |
+| Lead Assignment | Auto-assign unassigned leads | The existing Lead Routing switch `lead_routing.assignUnassigned.enabled`. |
+| Follow-up Recovery Engine | Turn off the Recovery Engine | Sets `recovery_enabled='No'`. Linking the shared Leads table is deliberately *not* offered: `backend/recovery.js` reads that table without a ClientId filter, so it would message other clients' leads. |
+
+Database Connectivity and Knowledge Base get a link button (⚡ Fast Leads card / Knowledge Base page)
+instead. Switch state for the first three lives in D1 `health_fixes` (created on first use).

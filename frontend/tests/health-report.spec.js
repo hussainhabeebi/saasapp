@@ -27,7 +27,7 @@ const REPORT = {
 };
 const OLDER = { ...REPORT, id: 11, ts: '2026-11-18T02:00:00.000Z', status: 'warn', label: 'Needs Attention', fixed: [], totals: { total: 5, passed: 3, failed: 0, warnings: 1, not_tested: 1 } };
 
-async function boot(page, { reports = [OLDER, REPORT] } = {}) {
+async function boot(page, { reports = [OLDER, REPORT], extra = null } = {}) {
   const calls = [];
   await page.route('**/*', async (route) => {
     const req = route.request(), url = req.url();
@@ -35,6 +35,7 @@ async function boot(page, { reports = [OLDER, REPORT] } = {}) {
     if (!url.startsWith(WORKER)) return route.abort();
     const p = new URL(url).pathname;
     calls.push(`${req.method()} ${p}`);
+    if (extra) { const handled = await extra(route, p); if (handled) return handled; }
     if (p === '/health/reports') return route.fulfill({ json: { ok: true, latest: reports.at(-1) || null,
       reports: [...reports].reverse().map((r) => ({ id: r.id, ts: r.ts, trigger: r.trigger, status: r.status, label: r.label, totals: r.totals, fixed: r.fixed })),
       recurring: reports.length ? [{ key: 'webhooks', label: 'Webhook Connections', count: 3, errors: 3, open: true, runs: 3 }] : [] } });
@@ -111,4 +112,30 @@ test('never checked: says so and the PDF button stays disabled', async ({ page }
   await expect(page.locator('#intHealthBadge')).toHaveText('Not checked yet');
   await expect(page.locator('#intHealthPdfBtn')).toBeDisabled();
   await expect(page.locator('#intHealthHistory')).toContainText('History starts with the next check.');
+});
+
+test('fix switch under a check: off by default, owner switches it on, link buttons for the rest', async ({ page }) => {
+  const DUP = { ...REPORT,
+    results: [...REPORT.results, res('bot_duplicates', 'Duplicate Replies', 'chatbot', 'warn', '4 duplicate repl(ies) in 2 conversation(s) this week'), res('db_connectivity', 'Database Connectivity', 'database', 'warn', 'CRM database OK (14001 ms)')],
+    recommendations: [...REPORT.recommendations, { key: 'bot_duplicates', label: 'Duplicate Replies', severity: 'warning', problem: '4 duplicate repl(ies)', action: 'Check Webhook Connections.' }] };
+  let fixes = { reply_guard: { check: 'bot_duplicates', label: 'Block repeated bot replies', desc: 'The bot won\'t send the exact same reply to the same chat twice within 2 minutes.', on: false, applied: 0 } };
+  const posts = [];
+  const extra = async (route, p) => {
+    if (p !== '/health/fixes') return null;
+    if (route.request().method() === 'POST') {
+      const b = route.request().postDataJSON(); posts.push(b);
+      fixes = { reply_guard: { ...fixes.reply_guard, on: b.on } };
+    }
+    await route.fulfill({ json: { ok: true, can_edit: true, fixes } });
+    return true;
+  };
+  await boot(page, { reports: [DUP], extra });
+  const sw = page.locator('#intHealthList [data-hf="reply_guard"]').first();
+  await expect(sw).not.toBeChecked();
+  await expect(page.locator('#intHealthList')).toContainText('🛠 Fix: Block repeated bot replies');
+  await sw.check();
+  await expect.poll(() => posts.length).toBe(1);
+  expect(posts[0]).toEqual({ fix: 'reply_guard', on: true });
+  await expect(page.locator('#intHealthList [data-hf="reply_guard"]').first()).toBeChecked();
+  await expect(page.locator('#intHealthList [data-hf-link="db_connectivity"]')).toHaveText('⚡ Turn on Fast Leads');
 });
