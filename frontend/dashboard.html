@@ -2338,7 +2338,41 @@ const ROLES = {
       <div class="page-pad s-content">
         <div style="margin-bottom:18px">
           <div class="card-title" style="margin-bottom:2px">📚 Knowledge Base</div>
-          <div style="font-size:13px;color:var(--muted)">Individual FAQ entries the bot grounds its answers in — searchable and categorized, instead of one long pasted document. These are combined with the freeform notes/uploaded files still in Settings → Knowledge Base; nothing there needs to change.</div>
+          <div style="font-size:13px;color:var(--muted)">Individual FAQ entries the bot grounds its answers in — searchable and categorized, instead of one long pasted document. Both feed the bot: your notes &amp; files below, and the question-and-answer entries after them.</div>
+        </div>
+
+        <!-- Notes & Files (kb_text) — moved here from Settings → General so all knowledge lives on one page. -->
+        <div class="card" style="margin-bottom:14px">
+          <div class="settings-section" style="margin-bottom:0">
+            <div class="s-head">📂 Notes &amp; Files</div>
+            <div class="s-note">Upload PDFs, Word docs, or text files. The bot will read and reference this content when answering questions.</div>
+
+            <!-- drop zone -->
+            <div class="kb-drop" id="kbDrop" onclick="$id('kbFileInput').click()" ondragover="kbDragOver(event)" ondragleave="kbDragLeave(event)" ondrop="kbDropFile(event)">
+              <div class="kb-drop-icon">📎</div>
+              <div class="kb-drop-label"><b>Click to upload</b> or drag &amp; drop<br>PDF · DOCX · TXT · MD — max 10 MB each</div>
+            </div>
+            <input type="file" id="kbFileInput" accept=".pdf,.docx,.doc,.txt,.md" multiple style="display:none" onchange="kbHandleFiles(this.files)">
+
+            <!-- progress -->
+            <div class="kb-progress" id="kbProgress"><div class="kb-progress-bar" id="kbProgressBar"></div></div>
+            <div id="kbStatus" style="font-size:12px;color:var(--muted);margin-bottom:8px"></div>
+
+            <!-- current files / char count -->
+            <div class="kb-file-list" id="kbFileList"></div>
+
+            <!-- raw text editor (collapsible) -->
+            <details style="margin-bottom:10px">
+              <summary style="font-size:12px;font-weight:600;cursor:pointer;color:var(--muted);user-select:none">✏️ Edit / paste text directly</summary>
+              <textarea class="form-input" id="cfgKbText" rows="8" placeholder="Paste any text, FAQs, policies, product info…" style="margin-top:8px"></textarea>
+              <div class="kb-stats" id="kbCharCount">0 characters</div>
+            </details>
+
+            <div style="display:flex;align-items:center;gap:10px">
+              <button class="save-btn" id="saveKb">Save Knowledge Base</button>
+              <span class="save-msg" id="saveKbMsg"></span>
+            </div>
+          </div>
         </div>
 
         <div class="card" style="margin-bottom:14px">
@@ -2906,15 +2940,6 @@ const ROLES = {
           </div>
         </div>
 
-        <!-- User Management moved to its own "👥 User Management" settings sub-page — see
-             pageUsermanagement below — same reasoning as Modules: who can sign in, what they can
-             see, and their Chatwoot login are a big enough decision to deserve their own page. -->
-        <div class="card" style="margin-bottom:14px" id="userMgmtCard">
-          <div class="settings-section" style="margin-bottom:0">
-            <div class="s-head">👥 User Management</div>
-            <div class="s-note">Invite teammates, view anyone's profile (Chatwoot login, module access, travel lead categories) — lives on its own <a href="#" onclick="navigate('usermanagement');return false">👥 User Management</a> page.</div>
-          </div>
-        </div>
         <!-- Chatwoot Webhook + Additional Chatwoot Accounts moved to the 🧩 Integrations page
              (Data Sync section) — see there. Both belong next to Channels/Integrations, not under
              General; this page no longer has their markup. -->
@@ -3050,39 +3075,6 @@ const ROLES = {
             <div style="margin-top:12px;display:flex;align-items:center;gap:10px">
               <button class="save-btn" id="saveCrossSell">Save Cross-Sell Rules</button>
               <span class="save-msg" id="saveCrossSellMsg"></span>
-            </div>
-          </div>
-
-          <hr class="div">
-
-          <div class="settings-section">
-            <div class="s-head">📂 Knowledge Base</div>
-            <div class="s-note">Upload PDFs, Word docs, or text files. The bot will read and reference this content when answering questions.</div>
-
-            <!-- drop zone -->
-            <div class="kb-drop" id="kbDrop" onclick="$id('kbFileInput').click()" ondragover="kbDragOver(event)" ondragleave="kbDragLeave(event)" ondrop="kbDropFile(event)">
-              <div class="kb-drop-icon">📎</div>
-              <div class="kb-drop-label"><b>Click to upload</b> or drag &amp; drop<br>PDF · DOCX · TXT · MD — max 10 MB each</div>
-            </div>
-            <input type="file" id="kbFileInput" accept=".pdf,.docx,.doc,.txt,.md" multiple style="display:none" onchange="kbHandleFiles(this.files)">
-
-            <!-- progress -->
-            <div class="kb-progress" id="kbProgress"><div class="kb-progress-bar" id="kbProgressBar"></div></div>
-            <div id="kbStatus" style="font-size:12px;color:var(--muted);margin-bottom:8px"></div>
-
-            <!-- current files / char count -->
-            <div class="kb-file-list" id="kbFileList"></div>
-
-            <!-- raw text editor (collapsible) -->
-            <details style="margin-bottom:10px">
-              <summary style="font-size:12px;font-weight:600;cursor:pointer;color:var(--muted);user-select:none">✏️ Edit / paste text directly</summary>
-              <textarea class="form-input" id="cfgKbText" rows="8" placeholder="Paste any text, FAQs, policies, product info…" style="margin-top:8px"></textarea>
-              <div class="kb-stats" id="kbCharCount">0 characters</div>
-            </details>
-
-            <div style="display:flex;align-items:center;gap:10px">
-              <button class="save-btn" id="saveKb">Save Knowledge Base</button>
-              <span class="save-msg" id="saveKbMsg"></span>
             </div>
           </div>
 
@@ -3450,14 +3442,6 @@ const ROLES = {
 
         <div class="card-title" style="margin-bottom:14px">🧩 Integrations</div>
 
-        <!-- WhatsApp (Meta) — read-only summary, connect flow stays in Channels -->
-        <div class="card" style="margin-bottom:14px">
-          <div class="settings-section" style="margin-bottom:0">
-            <div class="s-head">💬 WhatsApp (Meta)</div>
-            <div id="intWaStatus" class="s-note">Checking…</div>
-          </div>
-        </div>
-
         <!-- ⚡ Fast Leads — opt-in D1 working copy of this account's leads (cloudflare-worker/leads-d1.js).
              One-way: once switched on there is no off switch (the Worker has no disable route). -->
         <div class="card" style="margin-bottom:14px" id="fastLeadsCard">
@@ -3505,21 +3489,6 @@ const ROLES = {
             <div style="display:flex;align-items:center;gap:10px">
               <button class="save-btn" id="saveExternalStoreLink">Save</button>
               <span class="save-msg" id="saveExternalStoreLinkMsg"></span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Google Maps URL — injected into the FAQ system prompt so the bot can share
-             the actual link when a customer asks for directions or the shop location. -->
-        <div class="card" style="margin-bottom:14px">
-          <div class="settings-section" style="margin-bottom:0">
-            <div class="s-head">📍 Google Maps Link</div>
-            <div class="s-note">Paste your Google Maps share link here. The bot will send it when customers ask for your location or directions.</div>
-            <label class="form-label">Google Maps URL</label>
-            <input class="form-input" id="cfgGoogleMapsUrl" type="url" placeholder="e.g. https://maps.app.goo.gl/xxxx" style="margin-bottom:8px">
-            <div style="display:flex;align-items:center;gap:10px">
-              <button class="save-btn" id="saveGoogleMapsUrl">Save</button>
-              <span class="save-msg" id="saveGoogleMapsUrlMsg"></span>
             </div>
           </div>
         </div>
@@ -3758,15 +3727,6 @@ const ROLES = {
           </div>
         </div>
 
-        <!-- Google Sheets — consolidated view of the sheet connections configured elsewhere -->
-        <div class="card" style="margin-bottom:14px">
-          <div class="settings-section" style="margin-bottom:0">
-            <div class="s-head">📊 Google Sheets</div>
-            <div class="s-note">All Google Sheet connections in one place. Each still requires "Anyone with the link can view" sharing. Advanced options (column mapping) stay in their original screen — links below.</div>
-            <div id="intSheetsList" style="margin-top:10px"></div>
-          </div>
-        </div>
-
         <!-- DATA SYNC — Chatwoot Webhook, Additional Chatwoot Accounts, and Google Sheets Sync
              moved here from the General page: these are all "how data moves in/out" plumbing, the
              same category as everything else on this Integrations page, not a General setting. -->
@@ -3859,6 +3819,12 @@ const ROLES = {
             </div>
             <div id="gsheetShareNote" class="s-note" style="margin-top:10px"></div>
             <div id="gsheetLastSync" style="margin-top:4px;font-size:12px;color:var(--muted)"></div>
+            <!-- All Google Sheet connections (merged in from the former separate "📊 Google Sheets" card). -->
+            <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
+              <div style="font-size:12px;font-weight:600;color:var(--muted)">All sheet connections</div>
+              <div class="s-note" style="margin-top:4px">Each sheet must be shared as "Anyone with the link can view".</div>
+              <div id="intSheetsList" style="margin-top:6px"></div>
+            </div>
             <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
               <div style="font-size:12px;font-weight:600;color:var(--muted)">🎯 Click-to-WhatsApp ad ids (CTWA Click ID / Ad ID)</div>
               <div class="s-note" style="margin-top:4px">New ad chats record them automatically. For older leads, fill them in from your Chatwoot chat history; then press Sync Now. Check one chat to see exactly what Chatwoot holds for it.</div>
@@ -6622,7 +6588,7 @@ function navigate(page){
   if(page==='reports') renderReports();
   if(page==='humandeals'){ renderHumanDeals(); refreshHdVisibility(); }
   if(page==='saasops') renderSaasOps();
-  if(page==='knowledgebase') renderKnowledgeBase();
+  if(page==='knowledgebase'){ populateKbNotes(); renderKnowledgeBase(); }
   if(page==='ecommerce') renderEcommerce();
   if(page==='broadcast'||page==='followups') renderCampaigns(page);
   if(page==='b2b') renderB2b();
@@ -14413,6 +14379,14 @@ async function reassignDepartedFrom(btn){
   }catch(e){ if(msg){ msg.textContent='Error: '+e.message; msg.className='save-msg err'; } btn.disabled=false; btn.textContent=label; }
 }
 
+// Knowledge Base page → Notes & Files (moved from General).
+function populateKbNotes(){
+  _kbText=clientRecord?.kb_text||'';
+  $id('cfgKbText').value=_kbText;
+  kbUpdateCount();
+  $id('kbFileList').innerHTML='';
+  $id('kbStatus').textContent=_kbText?`${_kbText.length.toLocaleString()} characters loaded`:'';
+}
 function populateSettings(){
   if(!clientRecord)return;
   // Team member roster/creation now lives on its own page — see populateUserManagementPage().
@@ -14470,12 +14444,6 @@ function populateSettings(){
   populateObjectionPlaybook();
   loadQualQuestions();
   renderNativeFormsCard();
-  // knowledge base
-  _kbText=clientRecord.kb_text||'';
-  $id('cfgKbText').value=_kbText;
-  kbUpdateCount();
-  $id('kbFileList').innerHTML='';
-  $id('kbStatus').textContent=_kbText?`${_kbText.length.toLocaleString()} characters loaded`:'';
   // trust & policies
   const _pol=getBusinessPolicies();
   $id('cfgPolicyRefund').value=_pol.refund;
@@ -14483,8 +14451,6 @@ function populateSettings(){
   $id('cfgPolicyCancellation').value=_pol.cancellation;
   // order link
   $id('cfgExternalStoreLink').value=clientRecord.external_store_link||'';
-  // google maps url
-  $id('cfgGoogleMapsUrl').value=clientRecord.google_maps_url||'';
   if(isBookingIndustry()){
     $id('orderLinkHead').textContent='🔗 Booking Link';
     $id('orderLinkNote').textContent="Where customers actually book — Calendly, Cal.com, your own scheduling page. It's what gets shared whenever a rep or the bot pushes a booking link (Push to Order, Trust Signals, order-intent automation), and what /leads/booking-link sends when it detects booking intent.";
@@ -15012,10 +14978,6 @@ $id('cfgKbText').addEventListener('input',kbUpdateCount);
 
 $id('saveExternalStoreLink').addEventListener('click',async()=>{
   await saveField('saveExternalStoreLink','saveExternalStoreLinkMsg',{external_store_link:$id('cfgExternalStoreLink').value.trim()});
-});
-
-$id('saveGoogleMapsUrl').addEventListener('click',async()=>{
-  await saveField('saveGoogleMapsUrl','saveGoogleMapsUrlMsg',{google_maps_url:$id('cfgGoogleMapsUrl').value.trim()});
 });
 
 $id('saveCalcomSecret').addEventListener('click',async()=>{
@@ -16640,7 +16602,7 @@ async function loadWaProfilePicture(){
 
 /* ── INTEGRATIONS TAB (Bulk Marketing module: WhatsApp status, Resend, Sheets, Health Check) ── */
 const INT_SHEETS=[
-  {field:'gsheet_url', label:'Leads Export', page:'integrations'}, // moved from General to Integrations' own Data Sync section
+  {field:'gsheet_url', label:'Leads Export', page:null}, // moved from General to Integrations' own Data Sync section
   {field:'prospect_gsheet_url', label:'Prospect Import', page:null, external:'broadcast.html'}, // moved into Campaigns' own Import Prospects tab
   {field:'ecom_products_sheet', label:'Ecom Products', page:null},
   {field:'ecom_orders_sheet', label:'Ecom Orders', page:null},
@@ -16686,7 +16648,6 @@ async function fastLeadsEnable(){
 
 function integrationsInit(){
   fastLeadsLoad();
-  renderWaStatus();
   renderShopifyStatus();
   renderSheetsList();
   loadEmailStatus();
@@ -17650,15 +17611,6 @@ function openEcomShopify(extra){
   const commerce=typeof isCommerceView==='function'&&isCommerceView();
   if(frame) frame.src=`ecom.html?client=${clientId}&embed=1${commerce?'&shell=commerce':''}&tab=shopify${extra||''}`;
   navigate(commerce?'cvshopify':'ecommerce');
-}
-
-function renderWaStatus(){
-  const el=$id('intWaStatus');
-  if(clientRecord?.wa_phone_id && clientRecord?.wa_token_connected){
-    el.innerHTML=`✅ Connected — phone number ID <b>${esc(clientRecord.wa_phone_id)}</b>`;
-  }else{
-    el.innerHTML=`Not connected. <a href="#" onclick="navigate('channels');return false" style="color:inherit;text-decoration:underline;font-weight:600">Connect it in Channels</a>.`;
-  }
 }
 
 function renderSheetsList(){

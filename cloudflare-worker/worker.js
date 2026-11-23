@@ -11758,6 +11758,10 @@ async function handleBusinessContactsGet(request,env){
   // Brand colour is shared with Quotation settings' accent and the chat widget: the client record wins.
   const shared=String(c.brand_color||c.quote_accent_color||'').trim().toLowerCase();
   if(/^#[0-9a-f]{6}$/.test(shared)) data.identity.brand_color=shared;
+  // Same for the Maps link: google_maps_url drives the bot's location button, so it wins (older
+  // accounts set it from the former Integrations → Google Maps Link card).
+  const sharedMap=String(c.google_maps_url||'').trim();
+  if(sharedMap) data.identity.map_url=sharedMap;
   let teammates=[];
   try{ const meta=await tmMetaAll(env,payload.cid); teammates=tmMembers(c,meta).filter(m=>m.status!=='removed').map(m=>({email:m.email,name:m.name||m.email})); }catch(e){}
   const ownerEmail=tmEmail(c.authentik_email);

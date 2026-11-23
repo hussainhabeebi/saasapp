@@ -161,6 +161,9 @@ export function bcClientFields(data){
   out.business_tagline=id.tagline||'';
   out.business_about=id.about||'';
   out.business_licence=id.licence||'';
+  // The Maps link is also the client record's google_maps_url (the bot's location button and the
+  // "## Location" prompt line). People & Contacts is its only editor now, so clearing it here clears both.
+  out.google_maps_url=id.map_url||'';
   return out;
 }
 
