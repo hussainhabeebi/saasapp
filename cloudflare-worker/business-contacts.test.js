@@ -144,6 +144,8 @@ test('company profile: tagline, bio with line breaks, licence and brand colour',
   assert.equal(f.business_name, 'Kerala Holidays LLP');
   assert.equal(f.business_tagline, 'Kerala, handpicked');
   assert.equal(f.business_about, data.identity.about);
+  assert.equal(f.google_maps_url, '');
+  assert.equal(bcClientFields(bcNormalize({identity:{map_url:'https://maps.app.goo.gl/abc'}}).data).google_maps_url, 'https://maps.app.goo.gl/abc');
   // An empty profile never wipes the PDF address or colour set elsewhere.
   const empty=bcClientFields(bcNormalize({identity:{}}).data);
   assert.equal('quote_footer_address' in empty, false); assert.equal('brand_color' in empty, false); assert.equal('business_name' in empty, false);
