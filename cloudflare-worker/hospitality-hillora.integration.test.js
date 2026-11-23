@@ -169,23 +169,41 @@ test('full payment when the advance is 100%, with the Pro UPI / bank text', ()=>
   assert.match(content(out[0]), /UPI: hillora@okhdfc/);
 }, {settings:{deposit_pct:100, payment_instructions:'UPI: hillora@okhdfc'}}));
 
-test('missing dates are asked for; nothing free → other dates; a stay with no rate → the team', ()=>run(async({say, ctx, state})=>{
+test('dates are the minimum: asked once, then never again; nothing free → other dates; no rate → the team', ()=>run(async({say, ctx, state})=>{
   await say('hello', {isNewLead:true});
-  let {out}=await say('Name: Ravi\nHow many rooms: 1\nRequirement: Homestay');
-  assert.match(content(out[0]), /please also share:[\s\S]*Check-in Date[\s\S]*Check-out Date[\s\S]*Adults/);
+  let {r, out}=await say('Name: Ravi\nHow many rooms: 1\nRequirement: Homestay');
+  assert.match(content(out[0]), /please also share:\n\n\*Check-in Date:\*\n\*Check-out Date:\*$/);
+  assert.doesNotMatch(content(out[0]), /Adults/);
+  assert.equal(ctx().form, 'asked');
+  // Still no dates: not asked again — the AI carries the chat.
+  ({r}=await say('Name: Ravi\nAdults: 2'));
+  assert.equal(r, null);
   assert.equal(ctx().form, 'asked');
   // 9 adults in one room fits nowhere.
   ({out}=await say('20 Dec to 22 Dec, 9 adults'));
   assert.match(content(out[0]), /couldn't find a stay that's free/);
   assert.equal(ctx().form, 'options');
-  // New details: 2 adults, other dates → Hill Cottage (no rate) offered "on request".
+  // New dates, 2 adults → Hill Cottage (no rate) offered "on request".
   ({out}=await say('25 Dec to 27 Dec, 2 adults'));
   const card=out.find(x=>/Hill Cottage/.test(content(x)) && /Option/.test(content(x)));
   assert.match(content(card), /Rate: shared by our team on request/);
-  const {r}=await say('Hill Cottage');
+  ({r}=await say('Hill Cottage'));
   assert.equal(r.turn.route, 'human');
   assert.equal(ctx().form, 'done');
   assert.equal(state.qualAnswers.hillora_name, 'Ravi');
+}));
+
+test('Rahul\'s reply: name + dates + pool, no guest count → straight to the options, nothing asked', ()=>run(async({say, ctx})=>{
+  await say('Hi', {isNewLead:true});
+  const {out}=await say('Rahul kumar R\nDec 31\nJan 1\n10to 12\nAvailable\nWith pool');
+  assert.ok(!out.some(x=>/please also share/.test(content(x))));
+  assert.equal(content(out[0]), '*Available Stay Options 🌲*');
+  const cards=out.filter(x=>/^\*Option \d – /.test(content(x)));
+  assert.ok(cards.length>=2);
+  assert.match(content(cards[0]), /Guests: To be confirmed/);
+  // The pool stays first.
+  assert.match(content(cards[0]), /🏊 Pool: With Pool/);
+  assert.equal(ctx().form, 'options');
 }));
 
 test('a stay picked before the details: its photos and the questions, then the options with it first', ()=>run(async({say, ctx})=>{

@@ -43388,8 +43388,12 @@ export async function engineHilloraTurn(env, c, clientId, state, userText, isNew
   }
   if(a.type==='intro') return withPatch({form:'sent'}, say(hilloraIntroText(c)));
   if(a.type==='details'){
-    // Dates / adults still missing: asked for until they are in.
-    if(hilloraMissing(details).length) return withPatch({form:'asked'}, say(hilloraAskMissingText(details), {qualAnswers:qualAnswers()}));
+    // The dates are the minimum: asked for once if missing; after that the AI carries the chat
+    // (no question is asked twice). Anything else missing is never asked — the options follow.
+    if(hilloraMissing(details).length){
+      if(ctx.form==='asked') return null;
+      return withPatch({form:'asked'}, say(hilloraAskMissingText(details), {qualAnswers:qualAnswers()}));
+    }
     // New details while a hold was waiting for payment: that hold is let go.
     if(ctx.form==='confirm' && state.leadId) await env.DB.prepare(`UPDATE hosp_pro_holds SET status='released', updated_at=? WHERE client_id=? AND lead_id=? AND status='active'`)
       .bind(new Date().toISOString(), Number(clientId), Number(state.leadId)).run().catch(()=>{});
