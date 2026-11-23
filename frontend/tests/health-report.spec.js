@@ -48,7 +48,7 @@ async function boot(page, { reports = [OLDER, REPORT], extra = null } = {}) {
     document.getElementById('app').classList.add('show');
     document.getElementById('gate')?.style.setProperty('display', 'none');
     document.querySelectorAll('.page').forEach((p) => p.classList.add('hidden'));
-    document.getElementById('pageIntegrations').classList.remove('hidden');
+    document.getElementById('pageAdvanced').classList.remove('hidden');
     // @ts-ignore
     clientId = 7; clientRecord = { Id: 7, client_name: 'Acme Tours' }; sessionToken = 't';
     window.renderHealthResults();
