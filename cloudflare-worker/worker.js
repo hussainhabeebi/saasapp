@@ -34,9 +34,10 @@ import {travelStaleProcessClient,travelAutoFollowupOn} from './travel-status-aut
 import {TCRM_APP_SENDER,travelCrmOn,travelCrmTripsOn,travelCrmNumbers,travelCrmTripStatusProcessClient,travelCrmProcessEchoes,travelCrmSettingsView,travelCrmSettingsPatch,travelCrmDetect,travelCrmMergeDetection,travelCrmDetectHistory,travelCrmParseTrips} from './travel-crm.js';
 import {taAiItinerary} from './travel-ai-itinerary.js';
 import {hospAiList,HOSP_AI_BROCHURE_MAX,hospAiAgencyPriceHint,hospAiBrochurePhotoList,hospAiBrochurePdfName,hospAiPrice,hospAiPriceLine,hospAiPriceHint,HOSP_AI_PRICE_FOOTNOTE,hospAiParseId,hospAiAgencyProperty,hospAiAgencyRooms,hospAiItinerary,hospAiNights,hospAiDate,hospAiCheckOut,hospAiPhotos,hospAiStayPkg,hospAiStayFacts,hospAiPdfName,HOSP_AI_FOOTNOTE} from './hospitality-ai-itinerary.js';
-import {PC_IMAGE_FIELDS,PC_MEDIA_RESEND_WINDOW_MS,pcVideoLinkText,pcIsOn,pcCleanItem,pcPhotos,pcFindItemsInText,pcItemCard,pcMediaPlan,pcContextBlock,pcTranscript,pcSelection,pcProposalDraft,pcCleanProposal,pcProposalTotals,pcProposalPdfName,pcBuildProposalPdf,pcCleanCustomer,pcProposalStatus,pcProposalRef,pcProposalValidUntil,PC_PROPOSAL_STATUSES,PC_PROPOSAL_TEMPLATE,pcProposalTemplateParams,pcProposalTemplateText,pcShareToken,pcIsPreviewBot} from './product-catalog.js';
+import {PC_IMAGE_FIELDS,PC_MEDIA_RESEND_WINDOW_MS,pcVideoLinkText,pcIsOn,pcCleanItem,pcPhotos,pcFindItemsInText,pcItemCard,pcItemCardMessages,pcMediaPlan,pcContextBlock,pcTranscript,pcSelection,pcProposalDraft,pcCleanProposal,pcProposalTotals,pcProposalPdfName,pcBuildProposalPdf,pcCleanCustomer,pcProposalStatus,pcProposalRef,pcProposalValidUntil,PC_PROPOSAL_STATUSES,PC_PROPOSAL_TEMPLATE,pcProposalTemplateParams,pcProposalTemplateText,pcShareToken,pcIsPreviewBot} from './product-catalog.js';
 import {ppIsOn,PP_DOC_TYPES,PP_MAX_DOCS,ppCleanProfile,ppCleanDocument,ppDocStatus,ppRemindersDue,ppTravelCheck,ppNextOccurrence,ppAge,ppMask,ppFullName,ppPhoneKey,ppToday,ppDaysBetween,ppReminderMessage,ppDigestHtml} from './passenger-profiles.js';
 import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource,bcFindInventedContact,bcStripInvented,bcCorrection,bcContactCard,bcLogoForPages,bcLogoForPdf,bcIsContactRequest} from './business-contacts.js';
+import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
 import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
 import {ldServe,ldAfter,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty} from './leads-d1.js';
 import {LT_FX_CODES,LT_FX_CURRENCIES,LT_FX_ROUNDING_MODES,ltFxCode,ltFxApplyToOffer,ltFxContext,ltFxRates,ltFxNextSlot,LT_FX_MAX_REFRESHES_PER_DAY,ltFxRefreshIfStale,ltFxSettings,ltFxSaveSettings,ltFxEnsureSettingsTable,ltFxRate,ltFxRateTable,ltFxPoomasContext,ltFxDriftPct,ltFxFormat,ltFxCurrencyFromPhone,ltFxCurrencyFromText} from './live-travel-fx.js';
@@ -24832,9 +24833,11 @@ async function engineMaybeSendCatalogItems(env,c,clientId,convId,leadId,userText
       // Claim first, so a webhook redelivery of the same message can't send it twice.
       await env.DB.prepare(`INSERT INTO pc_media_sent (client_id,lead_id,item_id,sent_at) VALUES (?,?,?,?) ON CONFLICT(lead_id,item_id) DO UPDATE SET sent_at=excluded.sent_at`)
         .bind(Number(clientId),Number(leadId),item.id,new Date().toISOString()).run();
-      const card=pcItemCard(item);
-      await hospitalityChatwootText(c,convId,card);
-      await d1InsertLeadMessage(env,leadId,clientId,{role:'assistant',content:card,ts:new Date().toISOString(),sender_type:'bot'}).catch(()=>{});
+      // Over WhatsApp's text limit the card goes as one message per section, never clipped.
+      for(const part of pcItemCardMessages(item)){
+        await hospitalityChatwootText(c,convId,part);
+        await d1InsertLeadMessage(env,leadId,clientId,{role:'assistant',content:part,ts:new Date().toISOString(),sender_type:'bot'}).catch(()=>{});
+      }
       for(const m of pcMediaPlan(item)){
         // Video: a Drive file goes as a playable WhatsApp video when it's within WhatsApp's 16 MB;
         // a YouTube/other link, or a Drive video too large to attach, goes as a link to watch.
@@ -27971,6 +27974,16 @@ export async function engineSendChatwootReply(env, c, clientId, convId, text){
   if(typeof text!=='string'){
     await reportOpsError(env, 'engineSendChatwootReply — reply was not a string', new Error(`typeof=${typeof text} value=${JSON.stringify(text)?.slice(0,300)}`), {clientId, convId});
   }
+  // Over WhatsApp's 4096-character text limit the whole message is rejected and the customer gets
+  // nothing — send it as several messages, split at section / line / sentence breaks.
+  if(trimmed.length>WA_TEXT_MAX){
+    let ok=true;
+    for(const part of waSplitText(trimmed)) ok=(await engineSendChatwootReplyPart(env, c, clientId, convId, part))&&ok;
+    return ok;
+  }
+  return engineSendChatwootReplyPart(env, c, clientId, convId, trimmed);
+}
+async function engineSendChatwootReplyPart(env, c, clientId, convId, trimmed){
   try{
     // Health Check → "Block repeated bot replies" (off unless switched on): the same text already
     // went to this chat < 2 min ago — usually a second webhook answering the same message.
@@ -41683,6 +41696,11 @@ async function hospitalityFetchMediaBlob(env, url, isVideo){
 // description/amenities text ahead of the photo/video burst so the lead reads context before media.
 async function hospitalityChatwootText(c, convId, text){
   if(!text || !c.chatwoot_base || !c.chatwoot_account_id || !c.chatwoot_token) return;
+  // Over WhatsApp's text limit: several messages instead of one the Cloud API rejects.
+  if(String(text).length>WA_TEXT_MAX){
+    for(const part of waSplitText(text)) await hospitalityChatwootText(c, convId, part);
+    return;
+  }
   await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`, {
     method:'POST',
     headers:{'Content-Type':'application/json', api_access_token:c.chatwoot_token},
