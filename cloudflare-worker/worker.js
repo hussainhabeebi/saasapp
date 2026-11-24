@@ -23067,6 +23067,93 @@ function ltAirportCodeFromText(value){
   // Upper-case country abbreviations (UAE, USA, KSA) are places to pick an airport in, not codes.
   return (text.match(/\b[A-Z]{3}\b/g)||[]).find(c=>!/^(?:UAE|USA|KSA)$/.test(c))||'';
 }
+// ── Misspelt places ("Malasiya", "Trichi", "Coimbator") ────────────────────────────────────
+// Names come from the alias tables themselves; a typed word is matched when it is within 1 edit
+// (5–7 letters) or 2 edits (8+ letters) of exactly one known name. Only used on the sides of a
+// typed route or a short reply naming a place — never on free text.
+function ltEditDistance(a,b){
+  if(Math.abs(a.length-b.length)>2)return 9;
+  const d=Array.from({length:a.length+1},(_,i)=>[i,...Array(b.length).fill(0)]);
+  for(let j=1;j<=b.length;j++)d[0][j]=j;
+  for(let i=1;i<=a.length;i++)for(let j=1;j<=b.length;j++){
+    const cost=a[i-1]===b[j-1]?0:1;
+    d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+cost);
+    if(i>1&&j>1&&a[i-1]===b[j-2]&&a[i-2]===b[j-1])d[i][j]=Math.min(d[i][j],d[i-2][j-2]+1);
+  }
+  return d[a.length][b.length];
+}
+function ltPatternNames(re){
+  return String(re.source).replace(/\(\?<?[!=](?:[^()]|\([^()]*\))*\)/g,'').replace(/\\b|\(\?:|\)/g,'').replace(/\\s[*+?]?/g,' ')
+    .split('|').map(x=>x.trim().toLowerCase()).filter(x=>/^[a-z ]{5,}$/.test(x));
+}
+let _ltFuzzyNames=null;
+function ltFuzzyNames(){
+  if(_ltFuzzyNames)return _ltFuzzyNames;
+  const out=[];
+  for(const [code,re] of LT_AIRPORT_ALIASES)for(const name of ltPatternNames(re))out.push({name,code});
+  for(const [place,re,codes] of LT_PLACE_AIRPORTS)for(const name of ltPatternNames(re))out.push({name,place,codes});
+  return (_ltFuzzyNames=out);
+}
+const LT_FUZZY_SKIP=/^(?:salam|salaam|salams|hello|thanks|thank|okay|fine|great|flight|flights|ticket|tickets|return|airport|travel|please|booking|economy|business|adult|adults|child|children|infant|infants|january|february|march|april|august|september|october|november|december|monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|today|morning|evening|night|direct|cheapest|options?)$/i;
+// {code} for an airport city, {place,codes} for a country / town, or null.
+export function ltFuzzyPlace(value){
+  const words=String(value||'').toLowerCase().replace(/[^\p{L}\s]/gu,' ').split(/\s+/).filter(w=>w&&!LT_FUZZY_SKIP.test(w));
+  if(!words.length||words.length>4)return null;
+  let best=null,bestD=9,tie=false;
+  for(let n=Math.min(3,words.length);n>=1;n--)for(let i=0;i+n<=words.length;i++){
+    const typed=words.slice(i,i+n).join(' ');
+    if(typed.length<5)continue;
+    const limit=typed.length>=8?2:1;
+    for(const cand of ltFuzzyNames()){
+      if(cand.name.split(' ').length!==n)continue;
+      const dist=ltEditDistance(typed,cand.name);
+      if(dist>limit||dist>bestD)continue;
+      if(dist<bestD){best=cand;bestD=dist;tie=false;}
+      else if((cand.code||cand.place)!==(best.code||best.place))tie=true;
+    }
+  }
+  return best&&!tie?best:null;
+}
+// ── Flight search suggestions ────────────────────────────────────────────────────────────────
+// "Did you mean …?" for a place we could not read: the closest known names, nearest first.
+// [{title:'Madurai (IXM)', code:'IXM'} | {title:'Malaysia (5 airports)', place:'Malaysia'}]
+export function ltSuggestPlaces(value,limit=3){
+  const typed=String(value||'').toLowerCase().replace(/[^\p{L}\s]/gu,' ').replace(/\s+/g,' ').trim();
+  if(typed.length<3)return [];
+  const max=Math.max(2,Math.floor(typed.length/3)),seen=new Set(),out=[];
+  const scored=ltFuzzyNames().map(c=>({c,d:Math.min(ltEditDistance(typed,c.name),c.name.startsWith(typed.slice(0,4))&&typed.length>=4?1:9)}))
+    .filter(x=>x.d<=max).sort((a,b)=>a.d-b.d||a.c.name.length-b.c.name.length);
+  for(const {c} of scored){
+    const key=c.code||c.place;if(seen.has(key))continue;seen.add(key);
+    out.push(c.code?{title:`${ltAirportCityName(c.code)||c.name} (${c.code})`,code:c.code}:{title:`${c.place} (${c.codes.length} airports)`,place:c.place});
+    if(out.length>=limit)break;
+  }
+  return out;
+}
+// Airports close enough to offer instead when a route has no fares.
+const LT_NEARBY_AIRPORTS={DXB:['SHJ','AUH','DWC'],SHJ:['DXB','AUH'],AUH:['DXB','SHJ'],DWC:['DXB','SHJ'],RKT:['DXB','SHJ'],
+  CCJ:['CNN','COK'],CNN:['CCJ','IXE'],COK:['TRV','CCJ'],TRV:['COK','TCR'],IXE:['CNN','CCJ'],TRZ:['MAA','IXM','CJB'],IXM:['TRZ','TCR'],
+  CJB:['TRZ','COK'],TCR:['IXM','TRV'],MAA:['BLR','TRZ'],BLR:['MAA'],HYD:['BLR'],BOM:['PNQ'],DEL:['JAI'],
+  KUL:['PEN'],PEN:['KUL'],SIN:['KUL'],BKK:['HKT'],DOH:['BAH'],BAH:['DMM','DOH'],DMM:['BAH'],RUH:['DMM'],JED:['MED','TIF'],MED:['JED'],MCT:['SLL']};
+// When a search has no fares: the same trip a day or two either side, and from / to nearby
+// airports. Each row is a complete request, so one tap searches again.
+export function ltNoFareSuggestionRows(input={},today=new Date()){
+  const rows=[],pax=`${input.adults||1} adult${Number(input.adults||1)===1?'':'s'}${input.children?`, ${input.children} child${input.children===1?'':'ren'}`:''}${input.infants?`, ${input.infants} infant${input.infants===1?'':'s'}`:''}`;
+  const dep=input.departure_date,rt=input.trip_type==='round_trip'&&input.return_date;
+  const shift=(iso,days)=>new Date(Date.parse(`${iso}T00:00:00Z`)+days*86400000).toISOString().slice(0,10);
+  const todayIso=new Date(Date.UTC(today.getUTCFullYear(),today.getUTCMonth(),today.getUTCDate())).toISOString().slice(0,10);
+  const ask=(o,d,date,ret)=>`flight ${o} to ${d} ${date}${ret?` return ${ret}`:' one way'}, ${pax}`;
+  if(dep)for(const days of [-1,1,-2,2]){
+    const d=shift(dep,days);if(d<=todayIso)continue;
+    const ret=rt?shift(input.return_date,days):'';
+    const dt=new Date(`${d}T00:00:00Z`);
+    rows.push({title:`📅 ${dt.getUTCDate()} ${dt.toLocaleString('en-GB',{month:'short',timeZone:'UTC'})} · ${dt.toLocaleString('en-GB',{weekday:'short',timeZone:'UTC'})}`,value:ask(input.origin,input.destination,d,ret),description:`${days>0?'+':''}${days} day${Math.abs(days)===1?'':'s'}`});
+  }
+  const alt=[...(LT_NEARBY_AIRPORTS[input.origin]||[]).map(o=>[o,input.destination]),...(LT_NEARBY_AIRPORTS[input.destination]||[]).map(d=>[input.origin,d])].filter(([o,d])=>o&&d&&o!==d).slice(0,4);
+  for(const [o,d] of alt)rows.push({title:`✈️ ${o} → ${d}`,value:ask(o,d,dep,rt?input.return_date:''),description:`${ltAirportCityName(o)||o} → ${ltAirportCityName(d)||d}`});
+  return rows.slice(0,9);
+}
+
 // A country with several airports, or a town with no airport of its own: the airports to offer,
 // most used first. "trichy to malaysia" → the customer picks KUL / PEN / BKI … from a list.
 const LT_PLACE_AIRPORTS=[
@@ -23083,7 +23170,7 @@ const LT_PLACE_AIRPORTS=[
   ['USA',/\b(?:usa|u\.s\.a|united\s*states|america)\b/i,['JFK','ORD','IAD','SFO','LAX']],['Canada',/\bcanada\b/i,['YYZ','YVR']],
   ['Australia',/\baustralia\b/i,['SYD','MEL','PER','BNE']],['Italy',/\bitaly\b/i,['FCO','MXP']],['Spain',/\bspain\b/i,['MAD','BCN']],
   // Nearest airports for towns without one.
-  ['Salem',/\bsalem\b/i,['CJB','TRZ','BLR']],['Thanjavur',/\b(?:thanjavur|tanjore|kumbakonam|pudukkottai|karaikudi|ariyalur|perambalur)\b/i,['TRZ','IXM']],
+  ['Salem',/\bsalem\b/i,['CJB','TRZ','BLR']],['Thanjavur',/\b(?:thanjavur|tanjore|kumbakonam|pudukkottai|karaikudi|ariyalur|perambalur|karaikal|nagapattinam|mayiladuthurai|tiruvarur|velankanni)\b/i,['TRZ','IXM']],
   ['Karur',/\b(?:karur|namakkal)\b/i,['TRZ','CJB']],['Dindigul',/\b(?:dindigul|theni)\b/i,['IXM','TRZ']],
   ['Tirunelveli',/\b(?:tirunelveli|nellai)\b/i,['TCR','TRV','IXM']],['Nagercoil',/\b(?:nagercoil|kanyakumari)\b/i,['TRV','TCR']],
   ['Vellore',/\b(?:vellore|kanchipuram)\b/i,['MAA','BLR']],['Palakkad',/\b(?:palakkad|palghat)\b/i,['CJB','COK']],
@@ -23104,15 +23191,26 @@ export function ltPlaceAirports(value){
 // still needs.
 export function ltRoutePlaceChoice(value,draft={}){
   // The line that names the place ("Hi\nI need to book flight to malaysia\nany options").
-  const text=ltLocalTravelText(value).split('\n').map(x=>x.trim()).find(x=>ltPlaceAirports(x))||'';
-  const parts=text.split(/\s+to\s+|\s*→\s*|\s+[-–—]+\s+/i);
+  const sep=/\s+to\s+|\s*→\s*|\s+[-–—]+\s+/i,lines=ltLocalTravelText(value).split('\n').map(x=>x.trim()).filter(Boolean);
+  const text=lines.find(x=>ltPlaceAirports(x))||lines.find(x=>x.split(sep).length===2)||(lines.length===1?lines[0]:'');
+  const parts=text.split(sep);
+  // A misspelt country / town on a route side ("Trichy To Malasiya").
+  const fuzzyPlace=raw=>{const f=ltFuzzyPlace(ltRouteSideWords(raw,'destination'));return f?.place?{place:f.place,codes:f.codes,at:0,len:0}:null;};
   if(parts.length===2){
-    const sides=[['origin',parts[0]],['destination',parts[1]]].map(([side,raw])=>({side,code:ltRouteSideCode(raw,side),place:ltPlaceAirports(raw)}));
+    const sides=[['origin',parts[0]],['destination',parts[1]]].map(([side,raw])=>({side,code:ltRouteSideCode(raw,side),place:ltPlaceAirports(raw)||fuzzyPlace(raw)}));
     const pick=sides.find(x=>!x.code&&x.place);if(!pick)return null;
     const other=sides.find(x=>x!==pick);
     return {side:pick.side,place:pick.place.place,codes:pick.place.codes,other:other.code||''};
   }
-  const p=ltPlaceAirports(text);if(!p)return null;
+  // A short reply that is only a (misspelt) place: "Malasiya", "from salam".
+  let p=ltPlaceAirports(text);
+  if(!p){
+    // …or the words after the last "to" / "from" ("I need to book flight to Malasiya").
+    const tail=[...text.matchAll(/\b(?:to|from)\s+/gi)].pop(),seg=text.split(/\s+/).length<=4?text:tail?text.slice(tail.index):'';
+    const f=seg?fuzzyPlace(seg):null;
+    if(f){const w=ltRouteSideWords(seg,'destination'),at=text.toLowerCase().lastIndexOf(w.toLowerCase());p={...f,at:Math.max(0,at),len:w.length};}
+  }
+  if(!p)return null;
   const before=text.slice(0,p.at),after=text.slice(p.at+p.len);
   const otherBefore=ltAirportCodeFromText(before),otherAfter=ltAirportCodeFromText(after);
   let side;
@@ -23135,7 +23233,14 @@ function ltRouteSideCode(side,which){
   const words=String(side||'').trim().split(/\s+/).filter(Boolean);
   const w=(which==='origin'?words[words.length-1]:words[0])||'';
   const code=/^[a-z]{3}$/i.test(w)?w.toUpperCase():'';
-  return code&&LT_AIRPORT_ALIASES.some(([c])=>c===code)?code:'';
+  if(code&&LT_AIRPORT_ALIASES.some(([c])=>c===code))return code;
+  // A misspelt city ("Trichi", "Coimbator"): the route side without dates, numbers or filler words.
+  return ltFuzzyPlace(ltRouteSideWords(side,which))?.code||'';
+}
+// The place words of one route side: "flight from trichi" → "trichi", "Malasiya 29 Dec 2026" → "Malasiya".
+function ltRouteSideWords(side,which){
+  const line=String(side||'').split('\n').map(x=>x.trim()).filter(Boolean)[which==='origin'?'at':'at'](which==='origin'?-1:0)||'';
+  return line.replace(/\b(?:i|we|need|want|book|booking|a|an|the|from|to|flights?|tickets?|air|on|for|please|pls|one[\s-]?way|round[\s-]?trip|return)\b/gi,' ').replace(/\d.*$/,'').trim();
 }
 // The message itself tries to give a route ("x to y", "x - y", "x → y", "SIN-TRZ"). When it does,
 // the route must come from THIS message: an older route from the chat history is never used in its
@@ -26161,7 +26266,12 @@ function ltMergeChatFlightDraft(draft,input,userText,fxPrefs={}){
     const one=ltAirportCodeFromText(ltLocalTravelText(text)),guess=[one,input.origin,input.destination].find(x=>x&&x!==old.destination)||'';
     next.origin=guess;next.destination=old.destination;
   }
-  else{next.origin=old.origin||input.origin;next.destination=old.destination||input.destination}
+  else{
+    // "from TRZ" / "to Dubai" on its own: that side, read here rather than left to the AI extractor.
+    const one=ltLocalTravelText(text).match(/\b(from|to)\s+([\p{L} .]{3,30})/iu),code=one?ltRouteSideCode(one[2].trim(),one[1].toLowerCase()==='from'?'destination':'origin'):'';
+    next.origin=old.origin||input.origin||(code&&/^from$/i.test(one[1])?code:'');
+    next.destination=old.destination||input.destination||(code&&/^to$/i.test(one[1])?code:'');
+  }
   // Round trip: "return 27 Dec" / "20 Dec to 27 Dec" fill the return date; a lone date sent while
   // the return date is the one still missing is the return date.
   const trip=ltParseChatTripType(text);
@@ -26384,8 +26494,19 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
     // The customer DID type a route we could not read ("Salem to Trichy"): say which city, rather
     // than repeating the exact same question as if nothing had been sent.
     const unknownCities=routeMissing?ltUnknownRouteCities(userText,input):[];
-    if(input.guided&&unknownCities.length)
-      return {handled:true,reply:`✈️ Sorry, I couldn't find the airport for *${unknownCities.join('* and *')}*.\n\nPlease send the nearest airport city or its 3-letter code — e.g. *SIN to TRZ*.`,buttons,picker};
+    if(input.guided&&unknownCities.length){
+      // "Did you mean …?" rows from the closest known names; each completes the route when the
+      // other side is known.
+      // The side we could read, from this message ("Madhuri to Dubai" → DXB) or the draft.
+      const sides=ltLocalTravelText(userText).split('\n').find(l=>/\s+to\s+|\s*→\s*|\s+[-–—]+\s+/i.test(l))?.split(/\s+to\s+|\s*→\s*|\s+[-–—]+\s+/i)||[];
+      const typedOrigin=sides.length===2?!ltRouteSideCode(sides[0],'origin'):!input.origin;
+      const other=(sides.length===2?ltRouteSideCode(typedOrigin?sides[1]:sides[0],typedOrigin?'destination':'origin'):'')||input.origin||input.destination;
+      const close=ltSuggestPlaces(unknownCities[0]);
+      const rows=close.map(x=>{const name=x.code||x.place;return {title:x.title.slice(0,24),value:other?(typedOrigin?`${name} to ${other}`:`${other} to ${name}`):name};});
+      const ex=other?(typedOrigin?`*Trichy to ${other}*`:`*${other} to Dubai*`):'*Trichy to Dubai*';
+      return {handled:true,reply:`✈️ Sorry, I couldn't find the airport for *${unknownCities.join('* and *')}*.${rows.length?`\n\nDid you mean ${close.map(x=>`*${x.title}*`).join(', ')}? Tap below,`:'\n\nPlease send'} or type the nearest airport city or its 3-letter code — e.g. ${ex}.`,
+        ...(rows.length?{buttons:rows,picker:{button:'Did you mean',section:'Airports'}}:{buttons,picker})};
+    }
     // One side already known ("from trz" after a route we could not fully read): ask only for the other.
     if(input.guided&&routeMissing&&(input.origin||input.destination)){
       const known=ltAirportCityName(input.origin||input.destination)||input.origin||input.destination;
@@ -26453,7 +26574,8 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
       await ltSaveChatOffers(env,clientId,phone,[],'',prefs.limit);
       await ltSaveChatLastSearch(env,clientId,phone,input);
       await ltClearChatSearchDraft(env,clientId,phone);
-      return {handled:true,reply:`✈️ There are no direct flights from ${input.origin} to ${input.destination} on ${input.departure_date}.\n\nPlease send another travel date, or reply *talk to agent* and our team will help you.`};
+      const rows=ltNoFareSuggestionRows(input);
+      return {handled:true,reply:`✈️ There are no direct flights from ${input.origin} to ${input.destination} on ${input.departure_date}.\n\n${rows.length?'Tap *Try other options* for nearby dates and airports, send':'Please send'} another travel date, or reply *talk to agent* and our team will help you.`,...(rows.length?{buttons:rows,picker:{button:'Try other options',section:'Try instead'}}:{})};
     }
     // Customer filters (airline, direct, time of day, budget). When nothing matches, say so and
     // show the other fares rather than a dead end.
@@ -26465,6 +26587,12 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
     await ltSaveChatOffers(env,clientId,phone,bookingOffers,filters.sort,prefs.limit);
     await ltSaveChatLastSearch(env,clientId,phone,input);
     await ltClearChatSearchDraft(env,clientId,phone);
+    // No fares: offer nearby dates and airports (one tap searches again) instead of a dead end.
+    if(!bookingOffers.length){
+      const rows=ltNoFareSuggestionRows(input);
+      const when=`${input.departure_date}${input.trip_type==='round_trip'&&input.return_date?` (return ${input.return_date})`:''}`;
+      return {handled:true,reply:`${note?note+'\n\n':''}✈️ No fares were found from *${ltAirportCityName(input.origin)||input.origin}* to *${ltAirportCityName(input.destination)||input.destination}* on ${when}.\n\n${rows.length?'Tap *Try other options* to search nearby dates or airports, or send':'Please send'} another date — or reply *talk to agent* and our team will check it for you.`,...(rows.length?{buttons:rows,picker:{button:'Try other options',section:'Try instead'}}:{})};
+    }
     return {handled:true,reply:ltFormatChatOffers(bookingOffers,{sort:filters.sort,limit:prefs.limit,showFares:prefs.showFares,style:prefs.style,directList:prefs.directList,pax:input,tripType:input.trip_type,returnDate:input.return_date,destination:input.destination,tripHint:true,note,filterLabel:fallback?'':ltChatFlightFilterLabel(filters),filterHint:!ltHasChatFlightFilters(filters)||fallback}),buttons:ltBookButtons(bookingOffers)};
   }catch(e){
     await reportOpsError(env,'Live ticketing chat search',e,{clientId});
