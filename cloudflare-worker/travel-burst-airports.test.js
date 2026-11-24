@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { ltParseFlightRoute, ltChatFlightIntent, ltUnknownRouteCities, engineCoalesceBurst, engineBurstWaitMs, engineJoinBurstTexts, TRAVEL_CRM_PARSERS, ltChatRouteAttempt, ltSerpApiChatFare, ltChatOfferFromSupplier, ltRoutePlaceChoice, ltPlaceAirportRows, ltParseChatTripType, ltChatTripSwitch, ltExactRouteOffers, ltOfferReturnLeg, ltFuzzyPlace, ltSuggestPlaces, ltNoFareSuggestionRows } from './worker.js';
+import { ltParseFlightRoute, ltChatFlightIntent, ltUnknownRouteCities, engineCoalesceBurst, engineBurstWaitMs, engineJoinBurstTexts, TRAVEL_CRM_PARSERS, ltChatRouteAttempt, ltSerpApiChatFare, ltChatOfferFromSupplier, ltRoutePlaceChoice, ltPlaceAirportRows, ltParseChatTripType, ltChatTripSwitch, ltExactRouteOffers, ltOfferReturnLeg, ltFuzzyPlace, ltSuggestPlaces, ltNoFareSuggestionRows, ltRelativeFlightDate, ltChatSideQuestion, ltDraftNextQuestion, ltRecommendFare, ltRomanLang, ltLocalizeTurn, ltProfilePax, ltChatAck } from './worker.js';
 
 class D1Statement {
   constructor(db,sql,args=[]){this.db=db;this.sql=sql;this.args=args;}
@@ -178,4 +178,64 @@ test('flight suggestions: closest places, nearby dates and airports',()=>{
   assert.ok(rows.some(r=>r.value==='flight SHJ to CCJ 2026-11-25 one way, 1 adult'));
   assert.ok(rows.some(r=>r.value==='flight DXB to CNN 2026-11-25 one way, 1 adult'));
   assert.ok(rows.length<=9);
+});
+
+test('natural dates: tomorrow, weekdays, weekends, "in 2 weeks", parts of a month and fixed holidays',()=>{
+  const now=new Date('2026-11-24T10:00:00Z'); // a Tuesday
+  const d=t=>ltRelativeFlightDate(t,now)?.date;
+  assert.equal(d('tomorrow'),'2026-11-25');
+  assert.equal(d('day after tomorrow'),'2026-11-26');
+  assert.equal(d('naale'),'2026-11-25');
+  assert.equal(d('next friday'),'2026-11-27');
+  assert.equal(d('on sat'),'2026-11-28');
+  assert.equal(d('this weekend'),'2026-11-28');
+  assert.equal(d('in 2 weeks'),'2026-12-08');
+  assert.equal(d('first week of jan'),'2027-01-01');
+  assert.equal(d('mid dec'),'2026-12-15');
+  assert.equal(d('after pongal'),'2027-01-15');
+  assert.equal(d('before christmas'),'2026-12-24');
+  for(const t of ['sun hotel','2 adults','return','the 5 of us'])assert.equal(ltRelativeFlightDate(t,now),null,t);
+});
+
+test('side questions mid-search are told apart from answers to the current step',()=>{
+  for(const t of ['is baggage included?','do I need a visa for Malaysia?','what is the check-in time?','can I pay by EMI?'])assert.equal(ltChatSideQuestion(t),true,t);
+  for(const t of ['2 adults','next friday','KUL','round trip','Penang','trichy to dubai','cancel','ok'])assert.equal(ltChatSideQuestion(t),false,t);
+  assert.equal(ltDraftNextQuestion({origin:'TRZ',destination:'KUL'}),'their travel date');
+  assert.equal(ltDraftNextQuestion({origin:'TRZ',destination:'KUL',departure_date:'2026-12-29',trip_type:'round_trip'}),'their return date');
+  assert.match(ltDraftNextQuestion({origin:'TRZ',destination:'KUL',departure_date:'2026-12-29',guided:true,trip_chosen:true}),/how many passengers/);
+  assert.equal(ltDraftNextQuestion({origin:'TRZ'}),'where they are flying to');
+});
+
+test('acknowledgement says back only what is new, with the whole trip once the route is complete',()=>{
+  assert.equal(ltChatAck({origin:'TRZ',destination:'KUL'},{origin:'TRZ',destination:'KUL'},'hm'),'');
+  assert.match(ltChatAck({},{origin:'TRZ',destination:'KUL',departure_date:'2026-12-29',trip_type:'one_way'},'trz to kul 29 dec'),/\*Trichy → Kuala Lumpur\* · Tue, 29 Dec$/);
+  assert.match(ltChatAck({origin:'TRZ',destination:'KUL',departure_date:'2026-12-29',trip_type:'round_trip'},{origin:'TRZ',destination:'KUL',departure_date:'2026-12-29',trip_type:'round_trip',return_date:'2027-01-30'},'30 jan'),/ back Sat, 30 Jan$/);
+});
+
+test('one recommended fare: cheapest if direct, else a direct within 15%, else the cheapest; fastest when prices are hidden',()=>{
+  const o=(price,stops,duration=300)=>({total_amount:price,currency:'AED',itinerary:[{duration,stops}]});
+  assert.equal(ltRecommendFare([o(500,0),o(600,0)]).index,0);
+  const r=ltRecommendFare([o(500,1),o(560,0)]);
+  assert.equal(r.index,1);assert.match(r.reason,/only AED 60 more/);
+  assert.equal(ltRecommendFare([o(500,1),o(700,0)]).index,0,'direct too expensive → cheapest');
+  assert.equal(ltRecommendFare([o(500,0,400),o(900,0,200)],false).index,1,'no prices → quickest');
+  assert.equal(ltRecommendFare([o(500,0)]),null);
+});
+
+test('reply language: Malayalam / Tamil / Hindi typed in English letters; labels in the customer\'s script',()=>{
+  assert.equal(ltRomanLang('dubai ticket venam'),'ml-Latn');
+  assert.equal(ltRomanLang('evlo rate sollunga'),'ta-Latn');
+  assert.equal(ltRomanLang('kitna hai ticket'),'hi-Latn');
+  assert.equal(ltRomanLang('I need a ticket'),null);
+  assert.equal(ltRomanLang('ok',[{role:'user',content:'ticket venam'},{role:'user',content:'ethra aanu'}]),'ml-Latn');
+  assert.equal(ltRomanLang('ടിക്കറ്റ് വേണം'),null,'native script is handled by engineScriptLang');
+  const t=ltLocalizeTurn({buttons:[{title:'🔁 Round trip',value:'round trip'},{title:'2 Adults',value:'2 adults'}],picker:{button:'Passengers',section:'Travellers'}},'ta');
+  assert.deepEqual(t.buttons,[{title:'🔁 போய் வர',value:'round trip'},{title:'2 பெரியவர்கள்',value:'2 adults'}]);
+  assert.equal(t.picker.button,'பயணிகள்');
+  assert.equal(ltLocalizeTurn({buttons:[{title:'🔁 Round trip',value:'round trip'}]},'ml-Latn').buttons[0].title,'🔁 Round trip');
+});
+
+test('saved travellers become a passenger count by age',()=>{
+  const p=ltProfilePax([{first_name:'Nanthana',date_of_birth:'1988-04-02'},{first_name:'Anu',date_of_birth:'2020-05-01'},{first_name:'Baby',date_of_birth:'2026-01-01'}],'2026-11-24');
+  assert.deepEqual(p,{adults:1,children:1,infants:1,names:['Nanthana','Anu','Baby']});
 });

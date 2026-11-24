@@ -23011,7 +23011,59 @@ function ltParseConversationalFlightDate(value,now=new Date()){
   const pairs=[...text.matchAll(/\b([A-Za-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?(?:[,\s]+(20\d{2}))?\b/g),...text.matchAll(/\b(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})(?:[,\s]+(20\d{2}))?\b/g)];
   m=pairs.find(x=>months[String(/^[A-Za-z]/.test(x[1])?x[1]:x[2]).toLowerCase()]);
   if(m){const monthFirst=/^[A-Za-z]/.test(m[1]),month=months[String(monthFirst?m[1]:m[2]).toLowerCase()],day=Number(monthFirst?m[2]:m[1]);if(!month)return '';let y=Number(m[3]||now.getUTCFullYear()),dt=valid(y,month,day);if(dt&&!m[3]&&dt<new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate())))dt=valid(y+1,month,day);return iso(dt);}
-  return '';
+  return ltRelativeFlightDate(text,now)?.date||'';
+}
+// ── Natural dates ("tomorrow", "next Friday", "this weekend", "in 2 weeks", "first week of Jan",
+// "end of Dec", "after Pongal") → a real date, always today or later. {date, phrase} or null; the
+// phrase is what the customer said, so the reply can confirm the day back ("Fri, 2 Jan").
+const LT_WEEKDAYS={sunday:0,sun:0,monday:1,mon:1,tuesday:2,tue:2,tues:2,wednesday:3,wed:3,thursday:4,thu:4,thur:4,thurs:4,friday:5,fri:5,saturday:6,sat:6};
+const LT_MONTHS={jan:1,january:1,feb:2,february:2,mar:3,march:3,apr:4,april:4,may:5,jun:6,june:6,jul:7,july:7,aug:8,august:8,sep:9,sept:9,september:9,oct:10,october:10,nov:11,november:11,dec:12,december:12};
+// Fixed-date holidays only: festivals whose date moves each year (Eid, Diwali, Onam) are left to
+// the customer, so a wrong guess is never booked.
+const LT_HOLIDAYS=[[/\b(?:christmas|xmas)\b/i,12,25],[/\bnew\s*year(?:'?s)?(?:\s*day)?\b/i,1,1],[/\b(?:thai\s*)?pongal\b/i,1,14],[/\bvishu\b/i,4,14],
+  [/\brepublic\s*day\b/i,1,26],[/\bindependence\s*day\b/i,8,15],[/\buae\s*national\s*day\b|\bnational\s*day\b/i,12,2]];
+export function ltRelativeFlightDate(value,now=new Date()){
+  const text=String(value||'').toLowerCase();
+  const today=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()));
+  const add=d=>new Date(today.getTime()+d*86400000).toISOString().slice(0,10);
+  const out=(date,phrase)=>({date,phrase});
+  let m;
+  if((m=text.match(/\bday\s+after\s+(?:tomorrow|tmrw|tmr)\b/)))return out(add(2),m[0]);
+  if((m=text.match(/\b(?:tomorrow|tmrw|tmr|tommorow|tomorow|naale|nale|naalaikku|nalaiku|nalaikku)\b/)))return out(add(1),m[0]);
+  if((m=text.match(/\b(?:today|tonight|innu|inniku|innaiku)\b/)))return out(add(0),m[0]);
+  if((m=text.match(/\b(?:in|after)\s+(\d{1,2}|a|one|two|three|four)\s+(days?|weeks?)\b/))){
+    const n={a:1,one:1,two:2,three:3,four:4}[m[1]]??Number(m[1]);
+    return out(add(n*(/week/.test(m[2])?7:1)),m[0]);
+  }
+  if((m=text.match(/\b(this|next|coming)\s+weekend\b/))){
+    const toSat=(6-today.getUTCDay()+7)%7||7;return out(add(toSat+(m[1]==='next'&&toSat<=2?7:0)),m[0]);
+  }
+  if((m=text.match(/\bnext\s+week\b/)))return out(add(7),m[0]);
+  if((m=text.match(/\bnext\s+month\b/))){const d=new Date(Date.UTC(today.getUTCFullYear(),today.getUTCMonth()+1,1));return out(d.toISOString().slice(0,10),m[0]);}
+  // "next friday", "this sat", "coming monday", "on friday", or a weekday on its own.
+  if((m=text.match(/\b(?:(this|next|coming|on)\s+)?(sunday|monday|tuesday|wednesday|thursday|friday|saturday|sun|mon|tues?|wed|thur?s?|fri|sat)\b/))&&(m[1]||m[2].length>3)){
+    const want=LT_WEEKDAYS[m[2]];let d=(want-today.getUTCDay()+7)%7;if(d===0)d=7;
+    return out(add(d),m[0]);
+  }
+  // "first week of jan", "mid dec", "end of december", "beginning of feb".
+  if((m=text.match(/\b(first\s+week|beginning|start|early|second\s+week|mid(?:dle)?|third\s+week|last\s+week|end|late|fourth\s+week)\s*(?:of\s+)?(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/))){
+    const month=LT_MONTHS[m[2]],w=m[1].replace(/\s+/g,' ');
+    const day=/first|beginning|start|early/.test(w)?1:/second/.test(w)?8:/mid|third/.test(w)?15:25;
+    let y=today.getUTCFullYear(),dt=new Date(Date.UTC(y,month-1,day));if(dt<today)dt=new Date(Date.UTC(y+1,month-1,day));
+    if(dt<today)dt=today;
+    return out(dt.toISOString().slice(0,10),m[0]);
+  }
+  for(const [re,month,day] of LT_HOLIDAYS){
+    const h=re.exec(text);if(!h)continue;
+    const before=new RegExp(`\\b(after|before)\\s+(?:the\\s+)?${h[0].replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}`).exec(text);
+    let y=today.getUTCFullYear(),dt=new Date(Date.UTC(y,month-1,day));
+    if(dt<today)dt=new Date(Date.UTC(y+1,month-1,day));
+    const shift=before?.[1]==='after'?1:before?.[1]==='before'?-1:0;
+    const d=new Date(dt.getTime()+shift*86400000);
+    if(d<today)continue;
+    return out(d.toISOString().slice(0,10),before?before[0]:h[0]);
+  }
+  return null;
 }
 
 const LT_AIRPORT_ALIASES=[
@@ -23610,6 +23662,7 @@ export function ltFormatChatOffers(offers,opts={}){
   // option does not apply to it).
   if(opts.style==='nanthana'){
     const out=[...(opts.note?[opts.note]:[]),ltNanthanaSummary(top[0],opts),...top.map((o,i)=>withReturn(o,ltNanthanaFareCard(o,i,showFares)))];
+    const pick=ltRecommendLine(top,showFares);if(pick)out.push(pick);
     out.push(showFares
       ?`Tap the option you'd like to book below.${opts.filterHint?'\nTo filter, reply e.g. *direct only*, *morning*, *cheapest*, *under 30000* or an airline like *flynas only*.':''}${tripHint}\n_Fares may change until checkout._${ltChatFxNote(top)}`
       :`Tap the option you'd like to book below — the fare is shown at checkout.${opts.filterHint?'\nTo filter, reply e.g. *direct only*, *morning* or an airline like *flynas only*.':''}${tripHint}`);
@@ -23641,6 +23694,8 @@ export function ltFormatChatOffers(offers,opts={}){
     else if(seats)line+=`\n${seats.replace(/^./,ch=>ch.toUpperCase())}`;
     lines.push(withReturn(o,line));
   });
+  // ⭐ One recommended option, the way an agent would point to it.
+  const pick=ltRecommendLine(top,showFares);if(pick)lines.push(pick);
   lines.push(showFares
     ?`Tap the option you'd like to book below.${opts.filterHint?'\nTo filter, reply e.g. *direct only*, *morning*, *cheapest*, *under 30000* or an airline like *flynas only*.':''}${tripHint}\n_Fares may change until checkout._${ltChatFxNote(top)}`
     :`Tap the option you'd like to book below — the fare is shown at checkout.${opts.filterHint?'\nTo filter, reply e.g. *direct only*, *morning* or an airline like *flynas only*.':''}${tripHint}`);
@@ -26249,6 +26304,224 @@ export function ltChatTripTypeButtons(){
   return [{title:'➡️ One way',value:'one way'},{title:'🔁 Round trip',value:'round trip'}];
 }
 
+// ── Human-like chat: acknowledge, side questions, memory, language ─────────────────────────
+// "Tue, 29 Dec" for an ISO day.
+export function ltDayLabel(iso){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(String(iso||'')))return '';
+  const d=new Date(`${iso}T00:00:00Z`);
+  return `${d.toLocaleString('en-GB',{weekday:'short',timeZone:'UTC'})}, ${d.getUTCDate()} ${d.toLocaleString('en-GB',{month:'short',timeZone:'UTC'})}`;
+}
+const ltPaxLabel=i=>[`${i.adults||1} adult${Number(i.adults||1)===1?'':'s'}`,i.children?`${i.children} child${i.children===1?'':'ren'}`:'',i.infants?`${i.infants} infant${i.infants===1?'':'s'}`:''].filter(Boolean).join(', ');
+// What this message just gave us, said back before the next question:
+// "Got it 👍 *Trichy → Kuala Lumpur* · Tue, 29 Dec · round trip, back Sat, 30 Jan".
+// '' when nothing new came in (the question is then asked in full, as before).
+export function ltChatAck(prev,input,userText=''){
+  const p=prev||{},parts=[];
+  const city=c=>ltAirportCityName(c)||c;
+  const routeNew=input.origin&&input.destination&&(input.origin!==p.origin||input.destination!==p.destination);
+  if(routeNew)parts.push(`*${city(input.origin)} → ${city(input.destination)}*`);
+  const rel=ltRelativeFlightDate(ltLocalTravelText(userText));
+  // The route just became complete: say the whole trip back, dates given earlier included.
+  if(input.departure_date&&(input.departure_date!==p.departure_date||routeNew))parts.push(rel&&rel.date===input.departure_date?`${ltDayLabel(input.departure_date)} (${rel.phrase})`:ltDayLabel(input.departure_date));
+  if(input.trip_type==='round_trip'&&input.return_date&&(input.return_date!==p.return_date||routeNew))parts.push(`back ${ltDayLabel(input.return_date)}`);
+  else if(input.trip_type==='round_trip'&&p.trip_type!=='round_trip')parts.push('round trip');
+  else if(input.trip_type==='one_way'&&p.trip_type==='round_trip')parts.push('one way');
+  if(input.pax_done&&!p.pax_done)parts.push(ltPaxLabel(input));
+  if(!parts.length)return '';
+  const openers=['Got it 👍','Great 👍','Perfect 👍','Noted ✅'];
+  const pick=openers[[...String(userText)].reduce((a,ch)=>a+ch.charCodeAt(0),0)%openers.length];
+  return `${pick} ${parts.join(' · ')}${rel&&rel.date===input.departure_date&&input.departure_date!==p.departure_date?'\n_Tell me if you meant a different day._':''}`;
+}
+// A question about something else in the middle of a flight search ("is baggage included?",
+// "do I need a visa for Malaysia?"): not an answer to the current step. The search stays open,
+// the AI answers it and then asks for the step that is still missing (ltOpenSearchPromptBlock).
+const LT_SIDE_TOPICS=/\b(?:visa|baggage|luggage|kg|hotel|refund|cancell?ation|meal|food|seat|wheel\s*chair|document|passport|insurance|pay(?:ment)?|emi|discount|offer|package|transit|layover|terminal|check[\s-]?in|web\s*check|address|office|location|timing|open)\b/i;
+export function ltChatSideQuestion(value){
+  const t=ltLocalTravelText(value).trim();
+  if(!t||/^(cancel|stop|restart|start over)$/i.test(t))return false;
+  const question=/\?\s*$|^(?:is|are|do|does|did|can|could|will|would|should|what|which|how|when|where|why|who|any|tell|pls tell|please tell)\b/i.test(t);
+  if(!question||t.split(/\s+/).length<2)return false;
+  if(ltParseFlightRoute(t)||ltParseConversationalFlightDate(t)||ltChatTypeDateAsk(t))return false;
+  if(LT_SIDE_TOPICS.test(t))return true;
+  if(ltMenuParsePax(t)||ltParseChatTripType(t).trip_type||ltAirportCodeFromText(t)||ltPlaceAirports(t))return false;
+  return !ltHasChatFlightFilters(ltParseChatFlightFilters(t));
+}
+// What the open search still needs, as the question to bring the customer back to.
+export function ltDraftNextQuestion(d={}){
+  if(!d.origin||!d.destination)return d.origin?'where they are flying to':d.destination?'which city they are flying from':'where they are flying from and to';
+  if(!d.departure_date)return 'their travel date';
+  if(d.trip_type==='round_trip'&&!d.return_date)return 'their return date';
+  if(d.guided&&!d.trip_chosen&&!d.pax_done)return 'whether it is one way or a round trip';
+  if(d.guided&&!d.pax_done)return 'how many passengers are travelling (e.g. 2 adults 1 child)';
+  return '';
+}
+export function ltDraftSummary(d={}){
+  const city=c=>ltAirportCityName(c)||c;
+  return [d.origin||d.destination?`${d.origin?city(d.origin):'?'} → ${d.destination?city(d.destination):'?'}`:'',d.departure_date?ltDayLabel(d.departure_date):'',
+    d.trip_type==='round_trip'?(d.return_date?`return ${ltDayLabel(d.return_date)}`:'round trip'):'',d.pax_done?ltPaxLabel(d):''].filter(Boolean).join(', ');
+}
+// AI prompt block while a search is open: answer the side question, then ask only the next step.
+async function ltOpenSearchPromptBlock(env,clientId,phone){
+  const d=await ltLoadChatSearchDraft(env,clientId,phone).catch(()=>null);
+  const next=d?ltDraftNextQuestion(d):'';
+  if(!next)return '';
+  const known=ltDraftSummary(d);
+  return `\n\nOPEN FLIGHT SEARCH: The customer is in the middle of booking a flight${known?` (so far: ${known})`:''}. Their message is a side question. Answer it briefly and helpfully first, like a friendly travel agent. Then, in a new short line, bring them back to the booking by asking ONLY for ${next}. Do not restart the search, do not repeat the whole trip, and never ask again for details already known.`;
+}
+
+// ── Remember past trips: chat searches, Trips (Travel Agency) and Profiles ──────────────────
+async function ltEnsureChatHistorySchema(env){
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS live_travel_chat_history (
+    client_id INTEGER NOT NULL, phone_key TEXT NOT NULL, origin TEXT NOT NULL, destination TEXT NOT NULL,
+    trip_type TEXT NOT NULL DEFAULT 'one_way', adults INTEGER NOT NULL DEFAULT 1, children INTEGER NOT NULL DEFAULT 0, infants INTEGER NOT NULL DEFAULT 0,
+    searches INTEGER NOT NULL DEFAULT 1, searched_at TEXT NOT NULL, PRIMARY KEY (client_id,phone_key,origin,destination)
+  )`).run();
+}
+async function ltRememberChatSearch(env,clientId,phone,input){
+  const key=ppPhoneKey(phone);
+  if(key.length<7||!input?.origin||!input?.destination)return;
+  await ltEnsureChatHistorySchema(env);
+  await env.DB.prepare(`INSERT INTO live_travel_chat_history (client_id,phone_key,origin,destination,trip_type,adults,children,infants,searches,searched_at) VALUES (?,?,?,?,?,?,?,?,1,?)
+    ON CONFLICT(client_id,phone_key,origin,destination) DO UPDATE SET trip_type=excluded.trip_type,adults=excluded.adults,children=excluded.children,infants=excluded.infants,searches=searches+1,searched_at=excluded.searched_at`)
+    .bind(Number(clientId),key,input.origin,input.destination,input.trip_type||'one_way',Number(input.adults||1),Number(input.children||0),Number(input.infants||0),new Date().toISOString()).run();
+}
+// Passenger counts from the customer's saved travellers (Profiles): the profile on this number
+// and its family group, counted by age (12+ adult, 2–11 child, under 2 infant).
+export function ltProfilePax(profiles,today=new Date().toISOString().slice(0,10)){
+  const people=(profiles||[]).filter(Boolean);
+  if(!people.length)return null;
+  const out={adults:0,children:0,infants:0,names:[]};
+  for(const p of people){
+    const age=ppAge(String(p.date_of_birth||''),today);
+    if(age!=null&&age<2)out.infants++;else if(age!=null&&age<12)out.children++;else out.adults++;
+    const first=String(p.first_name||p.name||'').trim().split(/\s+/)[0];if(first)out.names.push(first);
+  }
+  if(!out.adults)out.adults=1;
+  return out;
+}
+// {name, routes:[{origin,destination,adults,children,infants,source}], family} — newest first.
+export async function ltCustomerTravelMemory(env,c,clientId,phone){
+  const key=ppPhoneKey(phone),mem={name:'',routes:[],family:null};
+  if(key.length<7)return mem;
+  const add=r=>{if(r.origin&&r.destination&&r.origin!==r.destination&&!mem.routes.some(x=>x.origin===r.origin&&x.destination===r.destination))mem.routes.push(r);};
+  try{
+    await ltEnsureChatHistorySchema(env);
+    const {results}=await env.DB.prepare(`SELECT * FROM live_travel_chat_history WHERE client_id=? AND phone_key=? ORDER BY searched_at DESC LIMIT 5`).bind(Number(clientId),key).all();
+    for(const r of results||[])add({origin:r.origin,destination:r.destination,adults:r.adults,children:r.children,infants:r.infants,source:'chat'});
+  }catch(e){}
+  // Trips (Travel Agency → Trips): the customer's trips on this number, newest first.
+  try{
+    const tableId=taResolveTable(c,'bookings');
+    if(tableId&&env.NOCODB_BASE){
+      const r=await ncFetch(env,`api/v2/tables/${tableId}/records?where=${encodeURIComponent(`(client_id,eq,${clientId})~and(client_phone,like,%${key}%)`)}&limit=10&sort=-CreatedAt`);
+      const list=r.ok?(await r.json().catch(()=>({})))?.list||[]:[];
+      for(const t of list){
+        const o=ltRouteSideCode(String(t.departure_city||''),'origin'),d=ltRouteSideCode(String(t.destination||''),'destination');
+        const n=v=>Number.parseInt(String(v||'').replace(/\D/g,''),10)||0;
+        add({origin:o,destination:d,adults:n(t.adults)||1,children:n(t.children),infants:0,source:'trips'});
+      }
+    }
+  }catch(e){}
+  // Profiles: the traveller on this number and their family group.
+  try{
+    const self=await env.DB.prepare(`SELECT name,date_of_birth,family_group,data_json FROM pp_profiles WHERE client_id=? AND phone_key=? ORDER BY updated_at DESC LIMIT 1`).bind(Number(clientId),key).first();
+    if(self){
+      const data=(()=>{try{return JSON.parse(self.data_json||'{}');}catch(e){return {};}})();
+      mem.name=String(data.first_name||self.name||'').trim().split(/\s+/)[0]||'';
+      let group=[{...data,date_of_birth:self.date_of_birth}];
+      if(String(self.family_group||'').trim()){
+        const {results}=await env.DB.prepare(`SELECT name,date_of_birth,data_json FROM pp_profiles WHERE client_id=? AND family_group=? LIMIT 12`).bind(Number(clientId),self.family_group).all();
+        if((results||[]).length)group=results.map(x=>{let d={};try{d=JSON.parse(x.data_json||'{}');}catch(e){}return {...d,name:x.name,date_of_birth:x.date_of_birth};});
+      }
+      mem.family=group.length>1?ltProfilePax(group):null;
+    }
+  }catch(e){}
+  return mem;
+}
+// Route rows from memory first ("Trichy → Singapore" → "TRZ to SIN"), then the usual rows.
+export function ltMemoryRouteRows(mem,rows=[],limit=8){
+  const seen=new Set(),out=[];
+  for(const r of mem?.routes||[]){const v=`${r.origin} to ${r.destination}`;if(seen.has(v))continue;seen.add(v);out.push({title:`🕘 ${ltAirportCityName(r.origin)||r.origin} → ${ltAirportCityName(r.destination)||r.destination}`.slice(0,24),value:v,description:'You searched this before'});}
+  for(const r of rows||[]){if(seen.has(String(r.value)))continue;seen.add(String(r.value));out.push(r);}
+  return out.slice(0,limit);
+}
+// Passenger rows: the family from Profiles, the count from the last trip on this route, then 1–3 adults.
+export function ltMemoryPaxRows(mem,input={}){
+  const out=[],seen=new Set(),add=(title,p)=>{const v=ltPaxLabel(p).replace(/,/g,'');if(seen.has(v))return;seen.add(v);out.push({title:title.slice(0,24),value:v,description:ltPaxLabel(p)});};
+  if(mem?.family)add(`👨‍👩‍👧 Family (${mem.family.adults+mem.family.children+mem.family.infants})`,mem.family);
+  const last=(mem?.routes||[]).find(r=>r.origin===input.origin&&r.destination===input.destination)||(mem?.routes||[])[0];
+  if(last&&(last.adults>1||last.children||last.infants))add(`🕘 Same as last time`,last);
+  for(const b of ltMenuPaxButtons()){if(!seen.has(b.value)){seen.add(b.value);out.push(b);}}
+  return out;
+}
+
+// ── Recommend one fare ──────────────────────────────────────────────────────────────────────
+// The option an agent would point to: the cheapest if it is direct; otherwise a direct flight that
+// costs at most 15% more; otherwise the cheapest. With prices hidden, the fastest direct flight.
+// {index, reason} or null for fewer than 2 options.
+export function ltRecommendFare(offers,showFares=true){
+  const list=offers||[];
+  if(list.length<2)return null;
+  const price=o=>Number(o?.total_amount)||Infinity,dur=o=>Number((Array.isArray(o?.itinerary)?o.itinerary[0]||{}:{}).duration)||Infinity;
+  const idx=list.map((o,i)=>i),direct=idx.filter(i=>ltOfferStops(list[i])===0);
+  if(!showFares){
+    const pool=direct.length?direct:idx,best=pool.sort((a,b)=>dur(list[a])-dur(list[b]))[0];
+    return {index:best,reason:ltOfferStops(list[best])===0?'direct and the quickest flight':'the quickest flight'};
+  }
+  const cheapest=[...idx].sort((a,b)=>price(list[a])-price(list[b])||dur(list[a])-dur(list[b]))[0];
+  if(ltOfferStops(list[cheapest])===0)return {index:cheapest,reason:'the cheapest fare, and it is direct'};
+  const bestDirect=direct.filter(i=>price(list[i])<=price(list[cheapest])*1.15).sort((a,b)=>price(list[a])-price(list[b]))[0];
+  if(bestDirect!=null){
+    const extra=price(list[bestDirect])-price(list[cheapest]);
+    return {index:bestDirect,reason:`direct, no stopover — only ${ltFxFormat(Math.round(extra*100)/100,list[bestDirect].currency)} more than the cheapest`};
+  }
+  return {index:cheapest,reason:'the cheapest fare'};
+}
+function ltRecommendLine(offers,showFares){
+  const r=ltRecommendFare(offers,showFares);
+  if(!r)return '';
+  const o=offers[r.index],leg=Array.isArray(o.itinerary)?o.itinerary[0]||{}:{};
+  return `⭐ *My pick: Option ${r.index+1}* — ${o.airline_name||o.airline_code||'Flight'}${o.flight_numbers?` ${o.flight_numbers}`:''}${leg.departureTime?`, departs ${ltFlightTime(leg.departureTime)}`:''}. It's ${r.reason}.`;
+}
+
+// ── Reply language ─────────────────────────────────────────────────────────────────────────
+// Malayalam / Tamil / Hindi typed in English letters ("ticket venam", "evlo rate", "kitna hai"):
+// 'ml-Latn' / 'ta-Latn' / 'hi-Latn', so the reply comes back the same way. This message counts,
+// or 2 of the last 3 customer messages. Native scripts are left to engineScriptLang.
+const LT_ROMAN_LANGS=[
+  ['ml-Latn',/\b(?:venam|venda|vendathu|undo|undu|ethra|ethrya|enikku|enik|njan|njangal|ningal|ningalude|evide|evideya|aano|aanu|alle|kittumo|kittum|cheyyamo|cheyyam|pokan|povan|varan|naale|pinne|sheri|mathi|ishtam|tharamo|tharam|parayamo|ariyamo|onnu|kurachu)\b/i],
+  ['ta-Latn',/\b(?:venum|vendum|venumnga|enna|epdi|eppadi|evlo|evvalavu|naan|naanga|ungal|unga|irukka|irukku|irukkum|sollunga|podunga|poganum|ponum|varanum|nalaiku|naalaikku|inniku|romba|konjam|kidaikuma|pannunga|anuppunga|theriyuma)\b/i],
+  ['hi-Latn',/\b(?:chahiye|chaiye|kitna|kitne|kitni|mujhe|hamein|humein|kya|nahi|nahin|karna|jaana|jana|batao|bataiye|bataye|kab|kaise|kahan|hai|hain|wala|wali|dijiye|milega|chalega)\b/i]];
+export function ltRomanLang(userText,history=[]){
+  const of=t=>{const s=String(t||'');if(engineScriptLang(s))return null;for(const [code,re] of LT_ROMAN_LANGS)if(re.test(s))return code;return null;};
+  if(engineScriptLang(userText))return null;
+  const now=of(userText);if(now)return now;
+  const prev=[...(history||[])].filter(m=>m?.role==='user'&&typeof m.content==='string').slice(-2).map(m=>of(m.content)).filter(Boolean);
+  return prev.length===2&&prev[0]===prev[1]?prev[0]:null;
+}
+// Fixed button / list labels in the customer's script. Romanized replies keep the English labels.
+const LT_LABELS={
+  ml:{'One way':'വൺ വേ','Round trip':'റൗണ്ട് ട്രിപ്പ്','Adult':'മുതിർന്നയാൾ','Adults':'മുതിർന്നവർ','Type a date':'തീയതി ടൈപ്പ് ചെയ്യൂ','Choose route':'റൂട്ട് തിരഞ്ഞെടുക്കൂ','Choose date':'തീയതി തിരഞ്ഞെടുക്കൂ','Pick a date':'തീയതി തിരഞ്ഞെടുക്കൂ','Return date':'മടക്ക തീയതി','Choose airport':'എയർപോർട്ട്','Did you mean':'ഇതാണോ ഉദ്ദേശിച്ചത്','Try other options':'മറ്റ് ഓപ്ഷനുകൾ','Passengers':'യാത്രക്കാർ','Same as last time':'കഴിഞ്ഞ തവണത്തെ പോലെ','Family':'കുടുംബം'},
+  ta:{'One way':'ஒரு வழி','Round trip':'போய் வர','Adult':'பெரியவர்','Adults':'பெரியவர்கள்','Type a date':'தேதியை டைப் செய்க','Choose route':'வழியை தேர்வு','Choose date':'தேதி தேர்வு','Pick a date':'தேதி தேர்வு','Return date':'திரும்பும் தேதி','Choose airport':'விமான நிலையம்','Did you mean':'இதுவா?','Try other options':'மற்ற விருப்பங்கள்','Passengers':'பயணிகள்','Same as last time':'கடந்த முறை போல','Family':'குடும்பம்'},
+  hi:{'One way':'एक तरफ़ा','Round trip':'आना-जाना','Adult':'वयस्क','Adults':'वयस्क','Type a date':'तारीख लिखें','Choose route':'रूट चुनें','Choose date':'तारीख चुनें','Pick a date':'तारीख चुनें','Return date':'वापसी की तारीख','Choose airport':'एयरपोर्ट चुनें','Did you mean':'क्या आपका मतलब','Try other options':'दूसरे विकल्प','Passengers':'यात्री','Same as last time':'पिछली बार जैसा','Family':'परिवार'},
+  ar:{'One way':'ذهاب فقط','Round trip':'ذهاب وعودة','Adult':'بالغ','Adults':'بالغين','Type a date':'اكتب تاريخًا','Choose route':'اختر المسار','Choose date':'اختر التاريخ','Pick a date':'اختر تاريخًا','Return date':'تاريخ العودة','Choose airport':'اختر المطار','Did you mean':'هل تقصد','Try other options':'خيارات أخرى','Passengers':'المسافرون','Same as last time':'مثل المرة السابقة','Family':'العائلة'}};
+export function ltLocalizeLabel(text,lang){
+  const dict=LT_LABELS[String(lang||'').split('-')[0]];
+  if(!dict||/-Latn$/.test(String(lang)))return text;
+  let out=String(text||'');
+  out=out.replace(/(\d+)\s+Adults?\b/g,(m,n)=>`${n} ${dict[Number(n)===1?'Adult':'Adults']}`);
+  for(const [en,tr] of Object.entries(dict).sort((a,b)=>b[0].length-a[0].length))out=out.replace(new RegExp(`\\b${en.replace(/[?]/g,'\\?')}\\b`,'g'),tr);
+  return out;
+}
+// The live-search turn's buttons and list labels in the reply language; values stay English.
+export function ltLocalizeTurn(turn,lang){
+  if(!turn||!lang||lang==='en'||/-Latn$/.test(lang)||!LT_LABELS[lang.split('-')[0]])return turn;
+  const out={...turn};
+  if(Array.isArray(turn.buttons))out.buttons=turn.buttons.map(b=>({...b,title:ltLocalizeLabel(b.title,lang)}));
+  if(turn.picker)out.picker={...turn.picker,button:ltLocalizeLabel(turn.picker.button,lang),section:ltLocalizeLabel(turn.picker.section,lang)};
+  return out;
+}
+
 function ltMergeChatFlightDraft(draft,input,userText,fxPrefs={}){
   const old=draft||{},next={...old},text=String(userText||'');
   const route=ltParseFlightRoute(text);
@@ -26439,6 +26712,9 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
     await ltClearChatSearchDraft(env,clientId,phone);
     return {handled:true,reply:'Flight search cancelled. Send a new route whenever you are ready.'};
   }
+  // A side question mid-search ("is baggage included?"): the AI answers it with the open search in
+  // its prompt and asks for the step still missing (ltOpenSearchPromptBlock); the draft stays.
+  if(draft&&ltChatSideQuestion(userText))return null;
   await ltEnsureSchema(env);
   await ltSeedSuppliers(env,clientId);
   const {results:enabledSuppliers}=await env.DB.prepare(`SELECT * FROM live_travel_suppliers WHERE client_id=? AND ${ltChatSupplierSql} AND enabled=1 ORDER BY priority`).bind(Number(clientId)).all();
@@ -26466,6 +26742,8 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
     const paxText=ltLocalTravelText(userText),pax=!input.pax_done&&ltMenuParsePax(paxText);
     if(pax&&(draft?.pax_asked||!/^\s*\d\s*$/.test(paxText))){Object.assign(input,pax);input.pax_done=true;}
   }
+  // Say back what this message gave us before asking the next thing.
+  const ack=lastSearch?'':ltChatAck(draft,input,userText),withAck=(full,short)=>ack?`${ack}\n\n${short}`:full;
   // A country with several airports, or a town without one ("trichy to malaysia", "from salem"):
   // list the airports there and let the customer pick, instead of failing or guessing.
   const placeChoice=!lastSearch&&!ltParseFlightRoute(userText)?ltRoutePlaceChoice(userText,draft||{}):null;
@@ -26512,10 +26790,16 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
       const known=ltAirportCityName(input.origin||input.destination)||input.origin||input.destination;
       return {handled:true,reply:input.origin?`✈️ Flying from *${known}* — where to?\nType the city or country — e.g. *Kuala Lumpur* or *Malaysia*.`:`✈️ Flying to *${known}* — where are you flying from?\nType your city — e.g. *Trichy*.`,buttons,picker};
     }
-    if(input.guided&&routeMissing)
-      return {handled:true,reply:`✈️ Where are you flying from and to?\n${buttons.length?'Pick a route below, or type it':'Type your route'} — e.g. *Dubai to Kochi*.`,buttons,picker};
+    if(input.guided&&routeMissing){
+      // Returning customer: their past routes (chat searches, Trips) first, and a welcome back.
+      const mem=await ltCustomerTravelMemory(env,c,clientId,phone).catch(()=>null);
+      const rows=ltMemoryRouteRows(mem,buttons);
+      const last=mem?.routes?.[0],city=x=>ltAirportCityName(x)||x;
+      const hello=last?`👋 Welcome back${mem.name?`, ${mem.name}`:''}! Flying *${city(last.origin)} → ${city(last.destination)}* again, or somewhere new?\n`:'';
+      return {handled:true,reply:`${hello}✈️ Where are you flying from and to?\n${rows.length?'Pick a route below, or type it':'Type your route'} — e.g. *Dubai to Kochi*.`,buttons:rows,picker};
+    }
     if(input.guided&&!input.departure_date)
-      return {handled:true,reply:`📅 When are you flying *${input.origin} → ${input.destination}*?\n\nPick a date below, or type one — e.g. *20 Nov*.`,buttons,picker};
+      return {handled:true,reply:withAck(`📅 When are you flying *${input.origin} → ${input.destination}*?\n\nPick a date below, or type one — e.g. *20 Nov*.`,`📅 When would you like to fly?\nPick a date below, or type one — e.g. *20 Nov* or *next Friday*.`),buttons,picker};
     // Round trip with the return date still missing: the return-date picker (days after departure).
     if(!routeMissing&&input.departure_date&&input.trip_type==='round_trip'&&!input.return_date){
       const back=`*${input.destination} → ${input.origin}*`,ex=ltFlightDate(new Date(Date.parse(`${input.departure_date}T00:00:00Z`)+7*86400000).toISOString())||'27 Dec';
@@ -26523,7 +26807,7 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
       const rows=flowOn||datePicker?ltChatReturnDateRows(input.departure_date,datePicker):[];
       const early=ltParseConversationalFlightDate(ltParseChatTripType(userText).departure_text)||ltParseChatTripType(userText).return_date;
       const warn=early&&early<input.departure_date?`⚠️ The return date must be after your departure on ${input.departure_date}.\n\n`:'';
-      return {handled:true,reply:`${warn}🔁 When are you returning ${back}?\n\n${rows.length?'Pick a date below, or type one':'Type the date'} — e.g. *${ex}*.`,...(rows.length?{buttons:rows,picker:{button:'📅 Return date',section:'Dates'}}:{})};
+      return {handled:true,reply:warn?`${warn}🔁 When are you returning ${back}?\n\n${rows.length?'Pick a date below, or type one':'Type the date'} — e.g. *${ex}*.`:withAck(`🔁 When are you returning ${back}?\n\n${rows.length?'Pick a date below, or type one':'Type the date'} — e.g. *${ex}*.`,`🔁 And when are you coming back?\n${rows.length?'Pick a date below, or type one':'Type the date'} — e.g. *${ex}*.`),...(rows.length?{buttons:rows,picker:{button:'📅 Return date',section:'Dates'}}:{})};
     }
     if(datePicker)
       return {handled:true,reply:ltChatDatePickerText(input),buttons,picker};
@@ -26537,11 +26821,15 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
   }
   if(input.guided&&!input.trip_chosen&&!input.pax_done){
     await ltSaveChatSearchDraft(env,clientId,phone,{...input,trip_asked:true});
-    return {handled:true,reply:`🔁 One way or round trip for *${input.origin} → ${input.destination}* on ${input.departure_date}?\n\nTap below, or type *one way* / *round trip* — you can add the return date too, e.g. *return 27 Dec*.`,buttons:ltChatTripTypeButtons()};
+    return {handled:true,reply:withAck(`🔁 One way or round trip for *${input.origin} → ${input.destination}* on ${input.departure_date}?\n\nTap below, or type *one way* / *round trip* — you can add the return date too, e.g. *return 27 Dec*.`,`🔁 One way, or a round trip?\nTap below, or type e.g. *return 27 Dec*.`),buttons:ltChatTripTypeButtons()};
   }
   if(input.guided&&!input.pax_done){
     await ltSaveChatSearchDraft(env,clientId,phone,{...input,pax_asked:true});
-    return {handled:true,reply:`👥 How many passengers are flying *${input.origin} → ${input.destination}* on ${input.departure_date}${input.trip_type==='round_trip'&&input.return_date?` (returning ${input.return_date})`:''}?\n\nTap below, or type e.g. *2 adults 1 child*.`,buttons:ltMenuPaxButtons()};
+    // Saved travellers (Profiles) and the last trip's head-count are offered first.
+    const mem=await ltCustomerTravelMemory(env,c,clientId,phone).catch(()=>null);
+    const paxRows=ltMemoryPaxRows(mem,input);
+    const fam=mem?.family?.names?.length?`\nTravelling with ${mem.family.names.slice(0,4).join(', ')} again? Tap *Family*.`:'';
+    return {handled:true,reply:withAck(`👥 How many passengers are flying *${input.origin} → ${input.destination}* on ${input.departure_date}${input.trip_type==='round_trip'&&input.return_date?` (returning ${input.return_date})`:''}?\n\nTap below, or type e.g. *2 adults 1 child*.${fam}`,`👥 How many people are travelling?\nTap below, or type e.g. *2 adults 1 child*.${fam}`),buttons:paxRows,...(paxRows.length>3?{picker:{button:'Passengers',section:'Travellers'}}:{})};
   }
   await ltSaveChatSearchDraft(env,clientId,phone,input);
   try{
@@ -26586,6 +26874,7 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
     const note=bookingAsk&&!ltChatFlightIntent(userText)?'Those fares were refreshed. Tap *Book Option* on your flight below to get the secure booking link.':fallback?`No ${narrowed} flights found from ${input.origin} to ${input.destination} on ${input.departure_date}. Here are the other available options:`:'';
     await ltSaveChatOffers(env,clientId,phone,bookingOffers,filters.sort,prefs.limit);
     await ltSaveChatLastSearch(env,clientId,phone,input);
+    await ltRememberChatSearch(env,clientId,phone,input).catch(()=>{});
     await ltClearChatSearchDraft(env,clientId,phone);
     // No fares: offer nearby dates and airports (one tap searches again) instead of a dead end.
     if(!bookingOffers.length){
@@ -28253,7 +28542,10 @@ async function engineLocalizeReply(env, c, text, targetLang){
     const mw=Array.isArray(botCfg.manglish_words)?botCfg.manglish_words.filter(w=>w&&typeof w==='string'):[];
     if(mw.length) manglishNote=` MANGLISH RULE: Do NOT translate these words — keep them exactly as they appear in the source text: ${mw.join(', ')}.`;
   }
-  const system=`Translate the following WhatsApp message into the language with ISO 639-1 code "${targetLang}". Keep any URLs, product SKUs/codes, numbers, and emoji exactly as they are — translate only the natural-language wording around them. Keep all proper nouns (person names, customer names, place names, city names, country names, business names, and brand names) in their original English form — do not transliterate or render them in the local script.${manglishNote}${engineBusinessNameMlRule(c, targetLang).replace(/\n+/g,' ')} Respond with ONLY the translated text, no explanation, no quotes, no markdown.`;
+  // 'ml-Latn' etc.: the language typed in English letters (Manglish / Tanglish / Hinglish).
+  const roman=/^(ml|ta|hi)-Latn$/.exec(String(targetLang));
+  const target=roman?`${{ml:'Malayalam',ta:'Tamil',hi:'Hindi'}[roman[1]]} written in English (Latin) letters, the casual way people type it on WhatsApp (e.g. ${{ml:'Manglish',ta:'Tanglish',hi:'Hinglish'}[roman[1]]}) — never the native script; keep common English travel words like ticket, flight, date, adult as they are`:`the language with ISO 639-1 code "${targetLang}"`;
+  const system=`Translate the following WhatsApp message into ${target}. Keep any URLs, product SKUs/codes, numbers, and emoji exactly as they are — translate only the natural-language wording around them. Keep all proper nouns (person names, customer names, place names, city names, country names, business names, and brand names) in their original English form — do not transliterate or render them in the local script.${manglishNote}${engineBusinessNameMlRule(c, targetLang).replace(/\n+/g,' ')} Respond with ONLY the translated text, no explanation, no quotes, no markdown.`;
   let sharedRan=false;
   try{
     const geminiRaw=await aiClientFirst(env, c, system, trimmed, {temperature:0.2, maxOutputTokens:400, caller:'localize'},
@@ -32221,8 +32513,11 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       const liveTurn=await engineHandleLiveTicketingChat(env,c,clientId,userText,state.activeHistory,phone);
       if(liveTurn?.handled){
         // Reply in the script the customer writes in (or has been writing in, for a button tap).
+        // Malayalam / Tamil / Hindi typed in English letters gets the reply the same way.
         const lang=engineScriptLang(userText)||engineSessionLanguage(state.activeHistory,userText,c.language||'en')||c.language||'en';
-        const reply=await engineLocalizeReply(env,c,liveTurn.reply,lang);
+        const replyStyle=engineScriptLang(userText)?lang:(ltRomanLang(userText,state.activeHistory)||lang);
+        const reply=await engineLocalizeReply(env,c,liveTurn.reply,replyStyle);
+        Object.assign(liveTurn,ltLocalizeTurn(liveTurn,replyStyle));
         await enginePersistFirstGreetingTurn(env,c,clientId,state,userText,messageId,isNewLead,{
           route:'travel_live_ticketing',next:state.stage||'new',preserveCrmStage:true,lang,text:reply,intent:'BOOKING',serviceCategory:'Air Ticket',
           deliver:()=>liveTurn.buttons?.length
@@ -32537,7 +32832,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // already short-circuits those unconditionally, above its own cascade) and an explicit human
     // ask still wins, so neither is checked again here.
     if(liveTicketingTurn?.handled && !routing.isOptOut && !routing.isResub && !(routing.route==='human'&&routing.humanReason==='explicit')){
-      sentText=await engineLocalizeReply(env,c,liveTicketingTurn.reply,replyLang);
+      const ltLang=engineScriptLang(userText)?replyLang:(ltRomanLang(userText,state.activeHistory)||replyLang);
+      sentText=await engineLocalizeReply(env,c,liveTicketingTurn.reply,ltLang);
+      Object.assign(liveTicketingTurn,ltLocalizeTurn(liveTicketingTurn,ltLang));
       routing.route='travel_live_ticketing'; routing.reply=sentText; routing.next=state.stage;
       routing.quickReplies=liveTicketingTurn.buttons?.length
         ?(ltTravelFlowOn(c)||liveTicketingTurn.picker
@@ -34570,6 +34867,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       let sysPrompt=engineBuildFaqSystemPrompt(c, state, contextBlock, c.industry||'general', replyLang, isNewLead, routing.intent);
       sysPrompt+=await mtgBotPromptBlock(env, c, clientId, state.leadId);
       if(ltLiveAgencyEnabled(c)) sysPrompt+=ltTravelAgencyPromptBlock(await ltLiveTicketsConnected(env, clientId), ltChatFarePrefs(c).onlineBooking, ltChatFarePrefs(c).contextual);
+      // A flight search is open and this was a side question: answer it, then ask the next step.
+      if(ltLiveAgencyEnabled(c)) sysPrompt+=await ltOpenSearchPromptBlock(env, clientId, phone).catch(()=>'');
       if(routing.businessInfoOnly) sysPrompt+='\n\nBUSINESS INFORMATION REQUEST: Answer the customer directly using facts explicitly provided in the main business prompt. Do not treat vague words such as "this" as one specific product. Do not invent any business or product fact, and do not create product/category options.';
       // Link check scoped to ecom_faq — buildOrderLink(c, clientId) mirrors engineBuildEcomContext's
       // own catalogOrderLink exactly (same pure function, same args), the one real link this

@@ -141,12 +141,12 @@ test('WhatsApp menu: settings API, menu taps and the full flight booking flow',a
 
     // Route → date picker
     let step=await engineHandleLiveTicketingChat(env,c,7,'SHJ to CCJ',[],phone);
-    assert.match(step.reply,/When are you flying \*SHJ → CCJ\*/);
+    assert.match(step.reply,/^(?:Got it|Great|Perfect|Noted) .*\*Sharjah → Calicut\*\n\n📅 When would you like to fly\?/);
     assert.equal(step.buttons.length,9);
     assert.equal(step.picker.button,'Choose date');
     // The tapped date comes back as its title → one way or round trip
     step=await engineHandleLiveTicketingChat(env,c,7,day.title,[],phone);
-    assert.match(step.reply,/One way or round trip for \*SHJ → CCJ\*/);
+    assert.match(step.reply,/👍 \w{3}, \d{1,2} \w{3}\n\n🔁 One way, or a round trip\?/);
     assert.deepEqual(step.buttons.map(b=>b.title),['➡️ One way','🔁 Round trip']);
     // One way → passengers
     step=await engineHandleLiveTicketingChat(env,c,7,'one way',[],phone);
@@ -300,7 +300,7 @@ test('Travel Flow: a new flight request starts the buttons instead of re-running
     assert.match(step.reply,/Option 1: Air India AI 6509/);
     // Without a passenger count the steps ask for it before searching.
     step=await engineHandleLiveTicketingChat(env,c,7,'flight ticket SHJ to CCJ 2026-11-20',history,'+971500000004');
-    assert.match(step.reply,/One way or round trip/);
+    assert.match(step.reply,/One way, or a round trip\?/);
     step=await engineHandleLiveTicketingChat(env,c,7,'one way',history,'+971500000004');
     assert.match(step.reply,/How many passengers/);
     assert.equal(searches.length,1);
@@ -554,7 +554,7 @@ test('Contextual answers: a flight question after a package is answered from tha
     assert.equal(searches.length,0);
     // "Dubai" is now the departure city; Kashmir (SXR) stays the destination → the date is asked.
     step=await engineHandleLiveTicketingChat(env,c,7,'Dubai',[...history,{role:'user',content:'Is it including flight ticket ?'},{role:'assistant',content:step.reply}],phone);
-    assert.match(step.reply,/When are you flying \*DXB → SXR\*/);
+    assert.match(step.reply,/\*Dubai → Srinagar\*\n\n📅 When would you like to fly\?/);
     // Switched off in Travel Settings → the normal route question comes back.
     assert.equal((await call(env,session,'/live-travel/travel-settings','PUT',{lt_contextual_answers:false})).status,200);
     step=await engineHandleLiveTicketingChat(env,c,7,'Is it including flight ticket ?',history,'+971500000010');
@@ -612,12 +612,12 @@ test('a country or a town without an airport: the airports there are listed and 
     assert.equal(step.picker.button,'Choose airport');
     assert.deepEqual(step.buttons[0],{title:'Kuala Lumpur (KUL)',value:'KUL'});
     step=await engineHandleLiveTicketingChat(env,c,7,'KUL',[],phone);
-    assert.match(step.reply,/When are you flying \*TRZ → KUL\*/);
+    assert.match(step.reply,/\*Trichy → Kuala Lumpur\*\n\n📅 When would you like to fly\?/);
     // A typed city name works as well as the code.
     phone='+919080600002';
     await engineHandleLiveTicketingChat(env,c,7,'flight from UAE to kochi',[],phone);
     step=await engineHandleLiveTicketingChat(env,c,7,'Sharjah',[],phone);
-    assert.match(step.reply,/When are you flying \*SHJ → COK\*/);
+    assert.match(step.reply,/\*Sharjah → Kochi\*\n\n📅 When would you like to fly\?/);
     // Nearest airports for a town without one.
     phone='+919080600003';
     step=await engineHandleLiveTicketingChat(env,c,7,'flight salem to dubai',[],phone);
@@ -626,7 +626,7 @@ test('a country or a town without an airport: the airports there are listed and 
     // A one-airport country is read straight away.
     phone='+919080600004';
     step=await engineHandleLiveTicketingChat(env,c,7,'kochi to qatar flight',[],phone);
-    assert.match(step.reply,/COK → DOH/);
+    assert.match(step.reply,/\*Kochi → Doha\*/);
   }finally{globalThis.fetch=realFetch;}
 });
 
@@ -648,13 +648,13 @@ test('round trips: picked in the guided steps, typed in one message, or asked fo
     // Guided: route + date → round trip → return date picker → passengers → round-trip search.
     let phone='+971500000101';
     let step=await engineHandleLiveTicketingChat(env,c,7,'flight SHJ to CCJ 2026-12-20',[],phone);
-    assert.match(step.reply,/One way or round trip/);
+    assert.match(step.reply,/One way, or a round trip\?/);
     step=await engineHandleLiveTicketingChat(env,c,7,'🔁 Round trip',[],phone);
-    assert.match(step.reply,/When are you returning \*CCJ → SHJ\*/);
+    assert.match(step.reply,/👍 round trip\n\n🔁 And when are you coming back\?/);
     assert.equal(step.picker.button,'📅 Return date');
     assert.equal(step.buttons[0].value,'2026-12-21','return dates start the day after departure');
     step=await engineHandleLiveTicketingChat(env,c,7,'2026-12-27',[],phone);
-    assert.match(step.reply,/How many passengers are flying \*SHJ → CCJ\* on 2026-12-20 \(returning 2026-12-27\)/);
+    assert.match(step.reply,/👍 back Sun, 27 Dec\n\n👥 How many people are travelling\?/);
     step=await engineHandleLiveTicketingChat(env,c,7,'2 adults',[],phone);
     assert.equal(searches.length,1);
     assert.equal(searches[0].tripType,'ROUNDTRIP');
@@ -707,7 +707,7 @@ test('misspelt places: "Trichy To Malasiya" + both dates lists the Malaysia airp
     assert.doesNotMatch(step.reply,/couldn't find the airport/);
     assert.match(step.reply,/Flying to \*Malaysia\* from \*Trichy\* — which airport\?/);
     step=await engineHandleLiveTicketingChat(env,c,7,'KUL',[],phone);
-    assert.match(step.reply,/How many passengers are flying \*TRZ → KUL\* on 2026-12-29 \(returning 2027-01-30\)/);
+    assert.match(step.reply,/\*Trichy → Kuala Lumpur\* · Tue, 29 Dec · back Sat, 30 Jan\n\n👥 How many people are travelling\?/);
     await engineHandleLiveTicketingChat(env,c,7,'1 adult',[],phone);
     assert.equal(searches.length,1);
     assert.deepEqual([searches[0].origin,searches[0].destination,searches[0].departureDate,searches[0].returnDate,searches[0].tripType],['TRZ','KUL','2026-12-29','2027-01-30','ROUNDTRIP']);
@@ -748,5 +748,54 @@ test('better flight suggestions: did-you-mean airports, nearby dates and airport
     await engineHandleLiveTicketingChat(env,c,7,tap.value,[],phone);
     assert.equal(searches.length,2);
     assert.deepEqual([searches[1].origin,searches[1].destination,searches[1].departureDate,searches[1].returnDate,searches[1].adults],['MAA','KUL','2026-12-29','2027-01-30',2]);
+  }finally{globalThis.fetch=realFetch;}
+});
+
+test('human-like chat: acknowledges, natural dates, side questions keep the search, remembers past trips, family from Profiles, one recommended fare',async()=>{
+  const DB=new D1Database(),env={DB,SESSION_SIGNING_KEY:'integration-secret',POOMAS_API_KEY:'poomas-test-key',NOCODB_BASE:'https://nc.test',NOCODB_TOKEN:'nc'},session=await token(env.SESSION_SIGNING_KEY);
+  DB.db.exec(`CREATE TABLE pp_profiles (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '', phone_key TEXT NOT NULL DEFAULT '', lead_id INTEGER, date_of_birth TEXT NOT NULL DEFAULT '', anniversary TEXT NOT NULL DEFAULT '', family_group TEXT NOT NULL DEFAULT '', data_json TEXT NOT NULL DEFAULT '{}', created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_by TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL)`);
+  const now=new Date().toISOString();
+  const kid=new Date(Date.now()-6*365*86400000).toISOString().slice(0,10);
+  DB.db.prepare(`INSERT INTO pp_profiles (client_id,name,phone_key,date_of_birth,family_group,data_json,created_at,updated_at) VALUES (7,'Nanthana K','080652376','1988-04-02','K family','{"first_name":"Nanthana"}',?,?),(7,'Ravi K','','1985-01-10','K family','{"first_name":"Ravi"}',?,?),(7,'Anu K','',?, 'K family','{"first_name":"Anu"}',?,?)`).run(now,now,now,now,kid,now,now);
+  const realFetch=globalThis.fetch,searches=[];
+  globalThis.fetch=async(url,opts={})=>{
+    const u=String(url);
+    if(u==='https://api.flypoomas.com/api/search'){
+      const b=JSON.parse(opts.body);searches.push(b);
+      const f=(id,no,price,stops,hour)=>({id,isBookable:true,supplier:'DUFFEL',displayPrice:price,totalFare:price,currency:'AED',airline:'AI',airlineName:'Air India',flightNumber:no,origin:b.origin,destination:b.destination,departureTime:`${b.departureDate}T${hour}:00:00`,arrivalTime:`${b.departureDate}T23:00:00`,duration:stops?600:240,stops});
+      return new Response(JSON.stringify({fares:[f('F1','AI 1',500,1,'06'),f('F2','AI 2',540,0,'21'),f('F3','AI 3',900,0,'10')]}));
+    }
+    // Trips (Travel Agency → Trips): one earlier trip on this number.
+    if(u.startsWith('https://nc.test/api/v2/tables/tb/records'))return new Response(JSON.stringify({list:[{Id:1,departure_city:'Trichy',destination:'Singapore',adults:'2',children:'1',client_phone:'919080652376'}]}));
+    return new Response('{}',{status:404});
+  };
+  try{
+    assert.equal((await call(env,session,'/live-travel/suppliers','PATCH',{supplier:'poomas',enabled:true,priority:10})).status,200);
+    const c={Id:7,industry:'travel',travel_flow_enabled:'Yes',language:'en',ta_table_ids:JSON.stringify({bookings:'tb'})};
+    const phone='+919080652376';
+    // Returning customer: welcome back by name, the Trips route offered first.
+    let step=await engineHandleLiveTicketingChat(env,c,7,'looking for flight ticket',[],phone);
+    assert.match(step.reply,/👋 Welcome back, Nanthana! Flying \*Trichy → Singapore\* again, or somewhere new\?/);
+    assert.deepEqual(step.buttons[0],{title:'🕘 Trichy → Singapore',value:'TRZ to SIN',description:'You searched this before'});
+    // Route + natural date: said back with the day, and the phrase the customer used.
+    step=await engineHandleLiveTicketingChat(env,c,7,'TRZ to SIN next friday',[],phone);
+    assert.match(step.reply,/(?:👍|✅) \*Trichy → Singapore\* · \w{3}, \d{1,2} \w{3} \(next friday\)\n_Tell me if you meant a different day._/);
+    assert.match(step.reply,/One way, or a round trip\?/);
+    // A side question mid-search goes to the AI; the search stays open at the same step.
+    assert.equal(await engineHandleLiveTicketingChat(env,c,7,'is baggage included in the fare?',[],phone),null);
+    step=await engineHandleLiveTicketingChat(env,c,7,'one way',[],phone);
+    assert.match(step.reply,/👍 one way|👥 How many/);
+    // Passengers: the family from Profiles (2 adults + 1 child), and the last Trips head-count.
+    assert.match(step.reply,/Travelling with Nanthana, Ravi, Anu again\? Tap \*Family\*/);
+    assert.deepEqual(step.buttons[0],{title:'👨‍👩‍👧 Family (3)',value:'2 adults 1 child',description:'2 adults, 1 child'});
+    assert.equal(step.picker.button,'Passengers');
+    step=await engineHandleLiveTicketingChat(env,c,7,'2 adults 1 child',[],phone);
+    assert.equal(searches.length,1);
+    assert.deepEqual([searches[0].adults,searches[0].children],[2,1]);
+    // One recommended fare: the direct one at only AED 40 more than the cheapest connecting one.
+    assert.match(step.reply,/⭐ \*My pick: Option 1\* — Air India AI 2, departs 21:00\. It's direct, no stopover — only AED 40 more than the cheapest\./);
+    // The search is remembered for next time.
+    step=await engineHandleLiveTicketingChat(env,c,7,'looking for flight ticket',[],'+919080652376');
+    assert.ok(step.buttons.some(b=>b.value==='TRZ to SIN'));
   }finally{globalThis.fetch=realFetch;}
 });
