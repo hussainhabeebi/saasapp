@@ -13910,7 +13910,7 @@ function renderUserProfileModal(email){
     chatwootHtml=clientRecord.chatwoot_account_id
       ? `<div class="pc-row"><div class="pc-key">Chatwoot Email</div><div class="pc-val">${esc(email)}</div></div>
          <div class="pc-row"><div class="pc-key">Chatwoot Password</div><div class="pc-val">${pw?maskedReveal(pw):'<span style="color:var(--muted)">Not on file — created before this was stored, or connected manually.</span>'}</div></div>
-         <div class="pc-row"><div class="pc-key"></div><div class="pc-val"><a href="#" onclick="openChatwootSso();return false" style="font-size:12px">Log in to Chatwoot →</a></div></div>`
+         <div class="pc-row"><div class="pc-key"></div><div class="pc-val"><a href="#" onclick="openChatwootSso();return false" style="font-size:12px">${clientRecord?.chatwoot_sso_mode==='auto'?'Login to WhatsApp →':'Log in to Chatwoot →'}</a></div></div>`
       : '<div class="s-note">Chatwoot isn\'t connected for this account yet (Integrations → Data Sync).</div>';
   }else{
     let teamPw={}; try{ teamPw=JSON.parse(clientRecord.team_chatwoot_passwords||'{}'); }catch(e){}
@@ -14879,6 +14879,8 @@ async function showWelcomeWhatsappStep(){
   $id('wsStepWhatsapp').style.display='block';
   $id('wsFooterWhatsapp').style.display='flex';
   if(_autoChatwootPromise) await _autoChatwootPromise;
+  // New-signup accounts: name the button for what it does for them.
+  if(clientRecord?.chatwoot_sso_mode==='auto') $id('wsOpenChatwootBtn').textContent='Login to WhatsApp →';
   const msg=$id('wsWaMsg');
   if(!clientRecord.chatwoot_account_id){
     msg.textContent='Couldn\'t prepare your account automatically — connect an inbox later from Settings → Channels.';
@@ -17984,7 +17986,7 @@ async function addChannelInbox(){
     const data=await r.json();
     if(!r.ok) throw new Error(data.error||'HTTP '+r.status);
     msg.innerHTML=clientRecord?.chatwoot_sso_mode==='auto'
-      ? `Created "${esc(data.name)}". <a href="#" onclick="openChatwootSso();return false">Open in Chatwoot →</a>`
+      ? `Created "${esc(data.name)}". <a href="#" onclick="openChatwootSso();return false">Login to WhatsApp →</a>`
       : `Created "${esc(data.name)}". <a href="${esc(data.chatwoot_settings_url)}" target="_blank" rel="noopener">Open in Chatwoot →</a>`;
     loadChannelsStatus();
   }catch(e){ msg.textContent='Error: '+e.message; }
