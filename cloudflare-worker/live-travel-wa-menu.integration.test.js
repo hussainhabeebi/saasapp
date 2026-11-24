@@ -383,7 +383,11 @@ test('Only direct flights + minimum markup per passenger: connecting flights are
     fares=[fare('F-3','AI 934',400,1)];
     step=await engineHandleLiveTicketingChat(env,c,12,'DXB to COK on 2026-12-02, 1 adult',[],phone);
     assert.match(step.reply,/no direct flights from DXB to COK on 2026-12-02/);
-    assert.ok(!step.buttons?.length);
+    // No Book buttons; instead nearby dates and airports, each a full request that searches again.
+    assert.ok(!step.buttons.some(b=>/^Book Option/.test(b.title)));
+    assert.equal(step.picker.button,'Try other options');
+    assert.ok(step.buttons.some(b=>b.value==='flight DXB to COK 2026-12-03 one way, 1 adult'));
+    assert.ok(step.buttons.some(b=>b.value==='flight SHJ to COK 2026-12-02 one way, 1 adult'));
   }finally{globalThis.fetch=realFetch;}
 });
 
@@ -711,5 +715,45 @@ test('misspelt places: "Trichy To Malasiya" + both dates lists the Malaysia airp
     step=await engineHandleLiveTicketingChat(env,c,7,'flight trichi to dubay 2026-12-20, 1 adult one way',[],'+919080600011');
     assert.equal(searches[1].origin,'TRZ');
     assert.equal(searches[1].destination,'DXB');
+  }finally{globalThis.fetch=realFetch;}
+});
+
+test('better flight suggestions: did-you-mean airports, routes from the known airport, nearby dates and airports when no fares',async()=>{
+  const DB=new D1Database(),env={DB,SESSION_SIGNING_KEY:'integration-secret',POOMAS_API_KEY:'poomas-test-key'},session=await token(env.SESSION_SIGNING_KEY);
+  const realFetch=globalThis.fetch,searches=[];
+  globalThis.fetch=async(url,opts={})=>{
+    if(String(url)==='https://api.flypoomas.com/api/search'){searches.push(JSON.parse(opts.body));return new Response(JSON.stringify({fares:[]}));}
+    return new Response('{}',{status:404});
+  };
+  try{
+    assert.equal((await call(env,session,'/live-travel/suppliers','PATCH',{supplier:'poomas',enabled:true,priority:10})).status,200);
+    const c={Id:7,industry:'travel',travel_flow_enabled:'Yes',language:'en'};
+    // Unknown city → "Did you mean" rows that complete the route.
+    let phone='+919080600020';
+    await engineHandleLiveTicketingChat(env,c,7,'looking for flight ticket',[],phone);
+    let step=await engineHandleLiveTicketingChat(env,c,7,'Madhuri to Dubai',[],phone);
+    assert.match(step.reply,/Did you mean \*Madurai \(IXM\)\*/);
+    assert.equal(step.picker.button,'Did you mean');
+    assert.deepEqual(step.buttons[0],{title:'Madurai (IXM)',value:'IXM to DXB'});
+    // Half a route → routes from that airport, not unrelated ones.
+    phone='+919080600021';
+    await engineHandleLiveTicketingChat(env,c,7,'looking for flight ticket',[],phone);
+    step=await engineHandleLiveTicketingChat(env,c,7,'from TRZ',[],phone);
+    assert.match(step.reply,/Flying from \*Trichy\* — where to\?/);
+    assert.ok(step.buttons.length>=4);
+    assert.ok(step.buttons.every(b=>/^TRZ to /.test(b.value)),JSON.stringify(step.buttons));
+    // No fares → nearby dates and airports, one tap to search again.
+    phone='+919080600022';
+    step=await engineHandleLiveTicketingChat(env,c,7,'TRZ to KUL 2026-12-29 return 2027-01-30, 2 adults',[],phone);
+    assert.equal(searches.length,1);
+    assert.match(step.reply,/No fares were found from \*Trichy\* to \*Kuala Lumpur\* on 2026-12-29 \(return 2027-01-30\)/);
+    assert.equal(step.picker.button,'Try other options');
+    assert.ok(step.buttons.some(b=>b.value==='flight TRZ to KUL 2026-12-30 return 2027-01-31, 2 adults'));
+    assert.ok(step.buttons.some(b=>b.value==='flight MAA to KUL 2026-12-29 return 2027-01-30, 2 adults'));
+    // Tapping one searches straight away with the same passengers and trip type.
+    const tap=step.buttons.find(b=>b.value.startsWith('flight MAA'));
+    await engineHandleLiveTicketingChat(env,c,7,tap.value,[],phone);
+    assert.equal(searches.length,2);
+    assert.deepEqual([searches[1].origin,searches[1].destination,searches[1].departureDate,searches[1].returnDate,searches[1].adults],['MAA','KUL','2026-12-29','2027-01-30',2]);
   }finally{globalThis.fetch=realFetch;}
 });
