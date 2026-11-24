@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { ltParseFlightRoute, ltChatFlightIntent, ltUnknownRouteCities, engineCoalesceBurst, engineBurstWaitMs, engineJoinBurstTexts, TRAVEL_CRM_PARSERS, ltChatRouteAttempt, ltSerpApiChatFare, ltChatOfferFromSupplier, ltRoutePlaceChoice, ltPlaceAirportRows, ltParseChatTripType, ltChatTripSwitch, ltExactRouteOffers, ltOfferReturnLeg } from './worker.js';
+import { ltParseFlightRoute, ltChatFlightIntent, ltUnknownRouteCities, engineCoalesceBurst, engineBurstWaitMs, engineJoinBurstTexts, TRAVEL_CRM_PARSERS, ltChatRouteAttempt, ltSerpApiChatFare, ltChatOfferFromSupplier, ltRoutePlaceChoice, ltPlaceAirportRows, ltParseChatTripType, ltChatTripSwitch, ltExactRouteOffers, ltOfferReturnLeg, ltFuzzyPlace } from './worker.js';
 
 class D1Statement {
   constructor(db,sql,args=[]){this.db=db;this.sql=sql;this.args=args;}
@@ -152,4 +152,17 @@ test('round-trip fares that list the way back still match the route, and the ret
   assert.deepEqual(ltOfferReturnLeg(fare,'CCJ'),{departureTime:'2026-12-27T09:00',arrivalTime:'2026-12-27T11:30',flightNumber:'G9 455',airline:'',stops:0,duration:0});
   assert.equal(ltOfferReturnLeg({raw:{returnFlight:{flightNumber:'AI 6510',departureTime:'2026-12-27T09:00'}}}).flightNumber,'AI 6510');
   assert.equal(ltOfferReturnLeg({itinerary:[fare.itinerary[0]]},'CCJ'),null);
+});
+
+test('misspelt places are matched to the right airport or country, everyday words are not',()=>{
+  assert.equal(ltFuzzyPlace('Malasiya').place,'Malaysia');
+  assert.equal(ltFuzzyPlace('Malasia').place,'Malaysia');
+  assert.equal(ltFuzzyPlace('thailnd').place,'Thailand');
+  assert.equal(ltFuzzyPlace('coimbator').code,'CJB');
+  assert.equal(ltFuzzyPlace('singapur').code,'SIN');
+  assert.equal(ltFuzzyPlace('abu dabi').code,'AUH');
+  for(const w of ['return','flight','salam','hello','ticket','tomorrow'])assert.equal(ltFuzzyPlace(w),null,w);
+  assert.deepEqual(ltParseFlightRoute('trichi to dubay'),{origin:'TRZ',destination:'DXB'});
+  assert.equal(ltRoutePlaceChoice('Trichy To Malasiya\n\n29 Dec 2026\n\nReturn 30 Jan 2027').place,'Malaysia');
+  assert.equal(ltRoutePlaceChoice('I need to book flight to Malasiya').place,'Malaysia');
 });

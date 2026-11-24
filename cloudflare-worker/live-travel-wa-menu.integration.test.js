@@ -684,3 +684,32 @@ test('round trips: picked in the guided steps, typed in one message, or asked fo
     assert.equal(searches[3].returnDate,'2026-12-27');
   }finally{globalThis.fetch=realFetch;}
 });
+
+test('misspelt places: "Trichy To Malasiya" + both dates lists the Malaysia airports, then searches the round trip',async()=>{
+  const DB=new D1Database(),env={DB,SESSION_SIGNING_KEY:'integration-secret',POOMAS_API_KEY:'poomas-test-key'},session=await token(env.SESSION_SIGNING_KEY);
+  const realFetch=globalThis.fetch,searches=[];
+  globalThis.fetch=async(url,opts={})=>{
+    if(String(url)==='https://api.flypoomas.com/api/search'){searches.push(JSON.parse(opts.body));return new Response(JSON.stringify({fares:[]}));}
+    return new Response('{}',{status:404});
+  };
+  try{
+    assert.equal((await call(env,session,'/live-travel/suppliers','PATCH',{supplier:'poomas',enabled:true,priority:10})).status,200);
+    const c={Id:7,industry:'travel',travel_flow_enabled:'Yes',language:'en'};
+    const phone='+919080600010';
+    let step=await engineHandleLiveTicketingChat(env,c,7,'looking for flight ticket',[],phone);
+    assert.match(step.reply,/Where are you flying from and to/);
+    // The chat from the screenshot.
+    step=await engineHandleLiveTicketingChat(env,c,7,'Trichy To Malasiya\n\n29 Dec 2026\n\nReturn 30 Jan 2027',[],phone);
+    assert.doesNotMatch(step.reply,/couldn't find the airport/);
+    assert.match(step.reply,/Flying to \*Malaysia\* from \*Trichy\* — which airport\?/);
+    step=await engineHandleLiveTicketingChat(env,c,7,'KUL',[],phone);
+    assert.match(step.reply,/How many passengers are flying \*TRZ → KUL\* on 2026-12-29 \(returning 2027-01-30\)/);
+    await engineHandleLiveTicketingChat(env,c,7,'1 adult',[],phone);
+    assert.equal(searches.length,1);
+    assert.deepEqual([searches[0].origin,searches[0].destination,searches[0].departureDate,searches[0].returnDate,searches[0].tripType],['TRZ','KUL','2026-12-29','2027-01-30','ROUNDTRIP']);
+    // Misspelt cities on a route are read too.
+    step=await engineHandleLiveTicketingChat(env,c,7,'flight trichi to dubay 2026-12-20, 1 adult one way',[],'+919080600011');
+    assert.equal(searches[1].origin,'TRZ');
+    assert.equal(searches[1].destination,'DXB');
+  }finally{globalThis.fetch=realFetch;}
+});
