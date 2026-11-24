@@ -14,6 +14,7 @@
 // Pure: no env, no fetch. worker.js owns D1, Drive and Chatwoot.
 
 import {taPdf} from './travel-itinerary.js';
+import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
 
 export const PC_KINDS=['product','service'];
 export const PC_IMAGE_FIELDS=['image_url_1','image_url_2','image_url_3','image_url_4','image_url_5'];
@@ -125,19 +126,33 @@ export function pcFindItemsInText(items,text,{max=PC_MAX_ITEMS_PER_MESSAGE}={}){
   return out.sort((a,b)=>a.at-b.at).map(h=>h.it);
 }
 
-// The details card the bot sends for a named item (WhatsApp formatting).
-export function pcItemCard(item){
-  const out=[`${item?.kind==='service'?'🛠️':'📦'} *${line(item?.name,120)}*`];
+// The details card the bot sends for a named item (WhatsApp formatting), as its sections: the
+// header (name, price, short description), the full details, highlights, what's included and
+// what's not. Nothing is clipped — the whole description goes out.
+function pcCardSections(item){
+  const head=[`${item?.kind==='service'?'🛠️':'📦'} *${line(item?.name,120)}*`];
   const price=pcPriceText(item);
-  if(price) out.push(`💰 ${price}`);
-  if(item?.short_description) out.push('',line(item.short_description,300));
-  if(item?.details) out.push('',str(item.details,1500));
-  const feats=pcList(item?.features).slice(0,12);
-  if(feats.length) out.push('','✅ *Highlights*',...feats.map(f=>`• ${f}`));
-  const inc=pcList(item?.inclusions).slice(0,12),exc=pcList(item?.exclusions).slice(0,12);
-  if(inc.length) out.push('','📦 *What\'s included*',...inc.map(f=>`• ${f}`));
-  if(exc.length) out.push('','🚫 *Not included*',...exc.map(f=>`• ${f}`));
-  return out.join('\n').replace(/\n{3,}/g,'\n\n').trim();
+  if(price) head.push(`💰 ${price}`);
+  if(item?.short_description) head.push('',line(item.short_description,300));
+  const sections=[head.join('\n')];
+  const details=str(item?.details,5000);
+  if(details) sections.push(details);
+  const list=(title,v)=>{ const l=pcList(v).slice(0,30); if(l.length) sections.push([title,...l.map(f=>`• ${f}`)].join('\n')); };
+  list('✅ *Highlights*',item?.features);
+  list('📦 *What\'s included*',item?.inclusions);
+  list('🚫 *Not included*',item?.exclusions);
+  return sections.map(s=>s.replace(/\n{3,}/g,'\n\n').trim()).filter(Boolean);
+}
+export function pcItemCard(item){
+  return pcCardSections(item).join('\n\n');
+}
+// The card as WhatsApp messages: one message when it fits WhatsApp's text limit; otherwise one
+// message per section (header, details, highlights, included, not included), and a section that is
+// itself too long is split further at paragraph / line / sentence breaks.
+export function pcItemCardMessages(item,max=WA_TEXT_MAX){
+  const card=pcItemCard(item);
+  if(card.length<=max) return card?[card]:[];
+  return pcCardSections(item).flatMap(s=>waSplitText(s,max));
 }
 
 // A Google Drive link (sent as the file itself); anything else (YouTube, Vimeo…) goes as a link.
