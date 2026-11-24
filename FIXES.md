@@ -671,6 +671,25 @@ shows Retry; the file input is off-screen instead of `display:none`.
 dropping the shrink brings back photos WhatsApp refuses.
 **Tested:** `frontend/tests/mobile-app.spec.js`.
 
+### 39 — [backend] 4L Fashion: real size availability, photos only when asked, related products not categories
+**Area:** `four-l.js` (`fourLAskedSizes`, `fourLSizeCheck`, `fourLSizeReply`), `engineFourLSizeTurn`,
+the 4L FAQ menu + photo blocks, `engineFourLProductTurn`, `engineFourLVariantChooser`,
+`ecomChatOrderSeed` / `ecomChatOrderSystemPrompt` (`cloudflare-worker/worker.js`), `wsProductFields`
+(`cloudflare-worker/website-sync.js`)
+**Broke:** (1) A Kurti stocked only in XL was offered in 3XL; products with sizes "3, 4, 5, XL" were
+offered in sizes never added — the AI decided availability. (2) Up to 4–5 photos of products the
+customer never asked about went out (AI-named products, search results, colour variants) plus the
+extra gallery with every card. (3) Every 4L product answer had the category menu appended.
+**Fix:** A size ask is answered deterministically from the product's own `size` list and `stock`
+(XXL = 2XL, "Extra Large" = XL, …); not available → says so, lists the sizes that are and offers only
+same-category products that have that size. The in-chat order prompt gets the size list and may not
+take any other size. Website Sync no longer lists sizes whose variant has stock 0. Photos go out only
+when the customer asks for photos (max 3); a product card keeps its one main photo; the order tap
+doesn't resend it. Under a 4L answer the buttons are the products it's about, else View Collection /
+Talk to Us — never the category list.
+**Don't revert:** Letting the AI judge size availability, or re-adding photos to every list/answer,
+brings back exactly what the client reported.
+
 ---
 
 ## Data contracts (frontend ⇄ backend)

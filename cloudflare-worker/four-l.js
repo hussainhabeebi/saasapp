@@ -269,3 +269,112 @@ export function fourLProductsNamedIn(text, products=[]){
   }
   return out;
 }
+
+// ── Sizes (4L Fashion, Nov 2026) ──────────────────────────────────────────────────────────────
+// The bot said a size was available when it wasn't: a Kurti stocked only in XL was offered in 3XL,
+// and products with sizes "3, 4, 5, XL" were offered in sizes never added. Availability is now
+// decided here, from the product's own size list (and stock), never by the AI.
+// One spelling per size: "XXL"/"2XL"/"double XL" → "2xl", "Extra Large" → "xl", "2-3 Years" → "2-3y".
+export function fourLNormSize(s){
+  let x=String(s||'').toLowerCase().replace(/\s+/g,' ').trim();
+  if(!x) return '';
+  x=x.replace(/^size\s*/,'');
+  if(/^free\s*-?\s*size$|^freesize$|^one\s*size$/.test(x)) return 'free';
+  x=x.replace(/^double\s*(?:extra\s*large|xl)$/,'2xl').replace(/^triple\s*(?:extra\s*large|xl)$/,'3xl')
+    .replace(/^extra\s*large$/,'xl').replace(/^extra\s*small$/,'xs')
+    .replace(/^small$/,'s').replace(/^medium$/,'m').replace(/^large$/,'l');
+  const age=x.match(/^(\d{1,2})\s*(?:-|to)\s*(\d{1,2})\s*(y|yr|yrs|year|years|m|mo|month|months)?$/);
+  if(age) return `${age[1]}-${age[2]}${age[3]?(age[3].startsWith('m')?'m':'y'):''}`;
+  x=x.replace(/\s+/g,'');
+  const xs=x.match(/^(x+)(l|s)$/);
+  if(xs) return xs[1].length===1?`x${xs[2]}`:`${xs[1].length}x${xs[2]}`;
+  const nx=x.match(/^(\d)x(l|s)$/);
+  if(nx) return nx[1]==='1'?`x${nx[2]}`:`${nx[1]}x${nx[2]}`;
+  return x;
+}
+function sizeLabelOf(n){ return n==='free'?'Free Size':/^\d/.test(n)&&/[ym]$/.test(n)?n.replace(/y$/,' yrs').replace(/m$/,' months'):n.toUpperCase(); }
+export function fourLIsOutOfStock(p={}){
+  if(p?.stock===null || p?.stock===undefined || p?.stock==='') return false;
+  const n=Number(p.stock);
+  return Number.isFinite(n) && n<=0;
+}
+// The sizes this product can actually be bought in: its own size list, nothing when it is out of
+// stock. [{key, label}] — label as the shop wrote it.
+export function fourLProductSizes(p={}){
+  if(fourLIsOutOfStock(p)) return [];
+  const out=[], seen=new Set();
+  for(const part of String(p?.size||'').split(/[,/|;\n]+|\s+&\s+|\s+and\s+/i)){
+    const label=part.trim();
+    const key=fourLNormSize(label);
+    if(!key || seen.has(key)) continue;
+    seen.add(key); out.push({key, label});
+  }
+  return out;
+}
+// Sizes the customer asks for in this message ("3XL available?", "size 40", "do you have it in
+// medium", "XL") — normalised, no repeats. [] when no size is asked.
+const LETTER_SIZE_RE=/(?:^|[^a-z0-9])((?:\d\s?)?x{0,4}x(?:l|s)|xxs|xs|free\s*-?\s*size|freesize|(?:double |triple )?extra (?:large|small))(?=$|[^a-z0-9])/gi;
+const SIZE_WORD_RE=/(?:^|[^a-z0-9])(?:size|sizes|sz|saiz|സൈസ്)\s*[:\-#]?\s*((?:\d{1,2}\s*(?:-|to)\s*\d{1,2}\s*(?:y|yr|yrs|years?|m|months?)?)|\d{1,2}|xs|s|m|l|xl|small|medium|large)(?=$|[^a-z0-9])/gi;
+const IN_SIZE_RE=/(?:^|[^a-z0-9])(?:in|for|of)\s+(small|medium|large|s|m|l|\d{2})(?:\s+size)?(?=$|[^a-z0-9])/gi;
+const SIZE_AFTER_RE=/(?:^|[^a-z0-9])(xs|s|m|l|\d{1,2})\s+size(?=$|[^a-z0-9])/gi;
+const AGE_SIZE_RE=/(?:^|[^a-z0-9])(\d{1,2}\s*(?:-|to)\s*\d{1,2}\s*(?:y|yr|yrs|years?|m|months?))(?=$|[^a-z0-9])/gi;
+const BARE_SIZE_RE=/^(?:size\s*)?((?:\d\s?)?x{0,4}x?(?:l|s)|m|s|l|small|medium|large|\d{1,2})(?:\s*(?:size|available|undo|undoo|und|kittumo|\?|please|pls))*[\s?!.]*$/i;
+export function fourLAskedSizes(text){
+  const t=String(text||'').trim();
+  if(!t || t.length>200) return [];
+  // Tapped buttons / list rows are not size asks.
+  if(/^(?:(?:BABY|FASHION|ELEC|SHOP|ECOM|PROD|CAT|ORDER|CHAT)_[A-Z0-9_:\-]+|FLOW_ANSWER:.+)$/i.test(t)) return [];
+  const found=[];
+  const add=v=>{ const k=fourLNormSize(v); if(k && !found.includes(k)) found.push(k); };
+  const bare=t.match(BARE_SIZE_RE);
+  if(bare) add(bare[1]);
+  for(const re of [LETTER_SIZE_RE, SIZE_WORD_RE, SIZE_AFTER_RE, IN_SIZE_RE, AGE_SIZE_RE]){
+    re.lastIndex=0;
+    let m;
+    while((m=re.exec(t))) add(m[1]);
+  }
+  return found;
+}
+// The message with the asked sizes (and size words) taken out — what's left names the product.
+export function fourLStripSizes(text){
+  return String(text||'')
+    .replace(LETTER_SIZE_RE,' ').replace(SIZE_WORD_RE,' ').replace(SIZE_AFTER_RE,' ').replace(AGE_SIZE_RE,' ').replace(IN_SIZE_RE,' ')
+    .replace(/(?:^|\s)(?:size|sizes|available|availability|in stock|stock|do you have|have|is|it|this|that|the|in|any|undo|undoo|und|kittumo|please|pls)(?=\s|$|[?!.,])/gi,' ')
+    .replace(/[?!.,]+/g,' ').replace(/\s+/g,' ').trim();
+}
+// {asked, available, missing, sizes, known}: known=false when the product has no size list at all
+// (and is in stock) — then nothing can be confirmed either way.
+export function fourLSizeCheck(product={}, asked=[]){
+  const sizes=fourLProductSizes(product);
+  const keys=new Set(sizes.map(s=>s.key));
+  const out=fourLIsOutOfStock(product);
+  const known=out || sizes.length>0;
+  const available=known?asked.filter(a=>keys.has(a)):[];
+  const missing=known?asked.filter(a=>!keys.has(a)):[];
+  return {asked, available, missing, sizes, known, outOfStock:out};
+}
+export function fourLSizeLabels(keys=[], product=null){
+  const own=product?fourLProductSizes(product):[];
+  return keys.map(k=>own.find(s=>s.key===k)?.label||sizeLabelOf(k));
+}
+// The reply for one product: yes (with the sizes in stock) or a clear "not available" + what is.
+export function fourLSizeReply(product={}, asked=[]){
+  const chk=fourLSizeCheck(product, asked);
+  const name=String(product.name||'This style').trim();
+  const askedTxt=fourLSizeLabels(asked, product).join(', ');
+  const list=chk.sizes.map(s=>s.label).join(', ');
+  if(chk.outOfStock) return `Sorry 💔 *${name}* is out of stock right now.\n\nI can show you similar styles 🌸`;
+  if(!chk.missing.length) return `Yes 💖 *${name}* is available in *${askedTxt}* ✨\n\n📏 *Sizes available:* ${list}`;
+  const okTxt=chk.available.length?`\n\n✅ Available in *${fourLSizeLabels(chk.available, product).join(', ')}*`:'';
+  return `Sorry 💔 *${name}* is not available in *${fourLSizeLabels(chk.missing, product).join(', ')}* right now.${okTxt}\n\n📏 *Sizes available:* ${list||'—'}`;
+}
+// Of several products, the ones that really have every asked size.
+export function fourLProductsWithSizes(products=[], asked=[]){
+  return (products||[]).filter(p=>{ const chk=fourLSizeCheck(p, asked); return chk.known && !chk.missing.length && !chk.outOfStock; });
+}
+
+// ── Photos (4L Fashion, Nov 2026) ─────────────────────────────────────────────────────────────
+// Customers got too many photos — lists of products they never asked about, extra gallery photos
+// with every card. Photos now go out only when the customer asks for them; a product card carries
+// its one main photo.
+export const FOUR_L_MAX_PHOTOS=3;

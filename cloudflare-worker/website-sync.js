@@ -191,16 +191,23 @@ export function wsProductFields(p, {baseUrl='', currency=''}={}){
     try{ link=`${new URL(baseUrl).origin}/products/${encodeURIComponent(pick(p, ['slug','handle']))}`; }catch(e){}
   }
   const colors=uniq(variants.map(variantColor).concat((Array.isArray(p.colors)?p.colors:Array.isArray(p.colours)?p.colours:[]).map(c=>txt(c, 60))));
-  const sizes=uniq(variants.map(variantSize).concat((Array.isArray(p.sizes)?p.sizes:[]).map(s=>txt(s, 40))));
+  // Only sizes that can be bought: a variant with stock 0 is left out (4L Fashion, Nov 2026 — the
+  // bot offered sizes that were sold out). Stock unknown (null) still counts as available.
+  const sizedVariants=variants.filter(v=>variantSize(v));
+  const inStockSizes=sizedVariants.filter(v=>{ const n=variantStock(v); return n==null || n>0; }).map(variantSize);
+  const sizes=uniq(inStockSizes.concat((Array.isArray(p.sizes)?p.sizes:[]).map(s=>txt(s, 40))));
+  const allSizesSoldOut=sizedVariants.length>0 && !inStockSizes.length && !(Array.isArray(p.sizes)&&p.sizes.length);
   const optional={
     description:shopifyHtmlToText(pick(p, ['description','body_html','details','short_description'])||'').slice(0, 3000),
     category:wsProductCategories(p)[0]||'', brand:txt(pick(p, ['brand','vendor','manufacturer']), 120),
     color:typeof p.color==='string'?p.color:colors.join(', '), size:typeof p.size==='string'?p.size:sizes.join(', '),
-    variant:variants.length>1?uniq(variants.map(v=>txt(pick(v, ['title','name'])??[variantColor(v), variantSize(v)].filter(Boolean).join(' / '), 80))).join(', ').slice(0, 500):'',
+    variant:variants.length>1?uniq(variants.filter(v=>{ const n=variantStock(v); return n==null || n>0; }).map(v=>txt(pick(v, ['title','name'])??[variantColor(v), variantSize(v)].filter(Boolean).join(' / '), 80))).join(', ').slice(0, 500):'',
     product_link:active?link:'',
     image_url:images[0], image_url_2:images[1], image_url_3:images[2], image_url_4:images[3], image_url_5:images[4],
   };
   Object.entries(optional).forEach(([k, v])=>{ if(v) f[k]=v; });
+  // Every size sold out → clear the stored list, so an old one isn't kept.
+  if(allSizesSoldOut && typeof p.size!=='string') f.size='';
   f._currency=txt(pick(p, ['currency','currency_code']), 8)||currency;
   return f;
 }

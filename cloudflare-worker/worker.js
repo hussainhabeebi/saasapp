@@ -10,7 +10,7 @@ import {SAHARA_LANG_NAMES,SAHARA_CATEGORY_LABELS,saharaIsStyle,saharaDecide,saha
 import {RV1_FORM_SCREEN,RV1_FORM_VERSION,rv1FormFlowJson,rv1FormInviteText,rv1FormTextFallback,rv1ThanksText,rv1ParseTripDetails,rv1CleanTripDetails,rv1DetailsInText,rv1IsDetailsReply,rv1TripQual,rv1TripNotes,rv1IsStyle,rv1Active,rv1IntroText,rv1Decide,rv1AiCandidates,rv1StripPrices,rv1AiContext} from './hospitality-resorts-v1.js';
 import {H3_NAV,H3_OTHER_LOCATION,h3IsStyle,h3LocationStepOn,h3LocKey,h3Locations,h3UseLocationStep,h3PropertiesIn,h3RoomsOf,h3PropertyDesc,h3RoomDesc,h3RoomCaption,h3LocationTitle,h3PageRows,h3RoomRowDesc,h3PriceText,h3PropertyFromPrice,h3MentionsName,h3Decide,h3Resolve,h3AiCandidates,h3PickCandidate,h3StripPrices} from './hospitality-h3.js';
 import {ceoHandleRoute,ceoRunForAllClients} from './ceo-bot.js';
-import {FOUR_L_STYLE,fourLProductsNamedIn,fourLProductImages,fourLPhotoCaption,fourLCardText,fourLFindProducts,fourLDedupeItems,fourLVariantTitle,fourLProductCard,fourLCheckoutText,fourLIsStyle,ecomStyleIsBabyCare,fourLDecide,fourLHandoffText,fourLExtraKeywords,fourLAgentLabel} from './four-l.js';
+import {FOUR_L_STYLE,FOUR_L_MAX_PHOTOS,fourLProductSizes,fourLAskedSizes,fourLStripSizes,fourLSizeCheck,fourLSizeReply,fourLSizeLabels,fourLProductsWithSizes,fourLProductsNamedIn,fourLProductImages,fourLPhotoCaption,fourLCardText,fourLFindProducts,fourLDedupeItems,fourLVariantTitle,fourLProductCard,fourLCheckoutText,fourLIsStyle,ecomStyleIsBabyCare,fourLDecide,fourLHandoffText,fourLExtraKeywords,fourLAgentLabel} from './four-l.js';
 import {buildHealthReport,healthOverall,healthRecurringIssues,healthCriticalAlerts,healthSummaryLine} from './health-report.js';
 import {rzpHandleRoute,logBillingEvent} from './razorpay-billing.js';
 import {billingPortalHandleRoute} from './billing-portal.js';
@@ -14561,7 +14561,9 @@ export const ECOM_CHAT_ORDER_DETAIL_KEYS=['quantity','size','colour','customisat
 export function ecomChatOrderSeed(product){
   return {chatOrder:true, sku:product?.sku||'', productName:String(product?.name||'').trim(),
     price:Number(product?.price)||0, currency:product?.currency||'',
-    description:String(product?.description||'').slice(0,1200), details:{}, status:'collecting'};
+    description:String(product?.description||'').slice(0,1200), details:{}, status:'collecting',
+    // The sizes it can really be ordered in (4L, Nov 2026: a 3XL order was taken for an XL-only Kurti).
+    ...(fourLProductSizes(product||{}).length?{sizes:fourLProductSizes(product).map(x=>x.label).join(', ')}:{})};
 }
 export function ecomChatOrderSystemPrompt(c, seed, lang){
   const price=ecomFormatProductPrice(seed.price, seed.currency);
@@ -14570,6 +14572,7 @@ export function ecomChatOrderSystemPrompt(c, seed, lang){
 PRODUCT (the only source of truth for facts, options and prices):
 Name: ${seed.productName}
 ${price?`Price: ${price}
+`:''}${seed.sizes?`Sizes available: ${seed.sizes} — ONLY these sizes can be ordered. If the customer asks for any other size, say clearly it is not available and offer the sizes listed; never record or confirm a size that is not in this list.
 `:''}Description: ${seed.description||'(none)'}
 
 ORDER DETAILS COLLECTED SO FAR (JSON): ${JSON.stringify(seed.details||{})}
@@ -26720,7 +26723,7 @@ REPLY RULES:
     };
     // Deliberately opt-in. Missing/blank keeps the exact legacy prompt for every existing client.
     // 4L (four-l.js): Baby Care's voice and rules, plus product-only scope — anything else is the team's.
-    if(ecomCommunicationStyle===FOUR_L_STYLE) sys+='\n\n4L LADIES FASHION COMMUNICATION STYLE: Answer additional questions from the configured business prompt and VERIFIED ECOM PRODUCT DATA only. Never invent sizes, colours, fabric, stock, pricing or offers. PRICING RULE: only quote the exact price stored in the product entry. IMAGE RULE: never write placeholder text for images — real product photos are sent separately by the system.\n\n4L TONE: Our shoppers are ladies — sound warm, elegant and friendly, like a stylish boutique assistant, with a few tasteful emojis (🌸 💖 ✨ 👗 🛍️), never more than three per message. 4L SCOPE RULE: You only answer product questions — size, colour, price, availability, fabric, photos and the products/categories in VERIFIED ECOM PRODUCT DATA — and guide the shopping/order flow. For anything else (orders already placed, delivery status, returns, exchanges, payments, complaints, business or contact questions) do not answer it yourself: say briefly that our team will reply here shortly. Never promise anything on behalf of the team.';
+    if(ecomCommunicationStyle===FOUR_L_STYLE) sys+='\n\n4L LADIES FASHION COMMUNICATION STYLE: Answer additional questions from the configured business prompt and VERIFIED ECOM PRODUCT DATA only. Never invent sizes, colours, fabric, stock, pricing or offers. PRICING RULE: only quote the exact price stored in the product entry. IMAGE RULE: never write placeholder text for images — real product photos are sent separately by the system.\n\n4L TONE: Our shoppers are ladies — sound warm, elegant and friendly, like a stylish boutique assistant, with a few tasteful emojis (🌸 💖 ✨ 👗 🛍️), never more than three per message. 4L SCOPE RULE: You only answer product questions — size, colour, price, availability, fabric, photos and the products/categories in VERIFIED ECOM PRODUCT DATA — and guide the shopping/order flow. For anything else (orders already placed, delivery status, returns, exchanges, payments, complaints, business or contact questions) do not answer it yourself: say briefly that our team will reply here shortly. Never promise anything on behalf of the team. 4L SIZE RULE: a product is available ONLY in the sizes written in its size: field, and only while it is in stock. If the customer asks for a size that is not in that list (e.g. 3XL when only XL is listed), say clearly that it is not available in that size and give the sizes that are — never say a size is available, never say "all sizes", never guess. 4L RELATED-PRODUCTS RULE: when the customer asks about a product or a type of product, talk only about that product or the matching products in VERIFIED ECOM PRODUCT DATA — do not list categories and do not suggest unrelated products. Never offer to send photos the customer did not ask for.';
     else if(ecomStyleInstructions[ecomCommunicationStyle]) sys+='\n\n'+ecomStyleInstructions[ecomCommunicationStyle];
     // Shopify guided flow (engineShopifyFlowTurn): the next step's buttons follow every answer as
     // their own message, so the answer itself stays short and never builds a menu.
@@ -30493,14 +30496,89 @@ async function engineFourLMenuItems(env, clientId){
 }
 // 4L: several products match (colour variants sharing a name) → each one's photo with its price,
 // then a list to pick one (value = SKU, which resolves to exactly that product next turn).
-async function engineFourLVariantChooser(env, c, clientId, convId, phone, replyLang, routing, products, {mediaType='text', ctx=null}={}){
+async function engineFourLVariantChooser(env, c, clientId, convId, phone, replyLang, routing, products, {mediaType='text', ctx=null, withPhotos=false}={}){
   const list=products.slice(0,10);
-  await engineFourLSendPhotos(env, c, clientId, convId, phone, list.slice(0,4), p=>fourLPhotoCaption(p, fourLVariantTitle(p)));
+  if(withPhotos) await engineFourLSendPhotos(env, c, clientId, convId, phone, list.slice(0,FOUR_L_MAX_PHOTOS), p=>fourLPhotoCaption(p, fourLVariantTitle(p)));
   const text=await engineLocalizeReply(env, c, 'Which one catches your eye? 💖 Tap to see photos, sizes & the shop link 👇', replyLang);
   routing.reply=text;
   routing.quickReplies=await engineSendEcomVerifiedPicker(env, c, clientId, convId, phone, text,
     fourLDedupeItems(list.map(p=>({title:fourLVariantTitle(p), value:String(p.sku||p.name), ...(p.price!=null&&p.price!==''?{desc:`${p.currency||''} ${p.price}`.trim()}:{})}))));
   return text;
+}
+// 4L size question → a straight answer from the product's size list (fourLSizeReply). One product
+// (named now, or the one last discussed) → yes / "not available in 3XL, available: XL" plus, when it
+// isn't, the related products (same category) that do have that size. Several products ("kurti in
+// 3XL") → only those that really have it, as a list — never the category menu. null = no product
+// to check (the normal pipeline answers).
+export async function engineFourLSizeTurn(env, c, clientId, convId, phone, replyLang, routing, state, userText, sizes, products, {exact=null, hits=[], matchedCategory='', wantsPhoto=false}={}){
+  const rest=fourLStripSizes(userText);
+  let cands=exact?[exact]:(hits||[]);
+  let scope='';
+  if(!cands.length && rest){
+    if(matchedCategory){ cands=ecomProductsForCategory(products, matchedCategory); scope=matchedCategory; }
+    if(!cands.length){ cands=ecomBroadProductMatches(products, rest); scope=rest; }
+  }
+  if(!cands.length && !rest && state.lead?.['Last Product Sku']){
+    const last=(products||[]).find(p=>String(p.sku||'')===String(state.lead['Last Product Sku']));
+    if(last) cands=[last];
+  }
+  if(!cands.length) return null;
+  const sizeTxt=fourLSizeLabels(sizes).join(', ');
+  const nav=[{title:'View Collection 👗', value:'BABY_VIEW_CATALOG'}, {title:'Talk to Us 💬', value:'BABY_TALK_TO_TEAM'}];
+  const listOf=list=>fourLDedupeItems(list.slice(0,10).map(p=>({title:fourLVariantTitle(p), value:String(p.sku||p.name), ...(p.price!=null&&p.price!==''?{desc:`${p.currency||''} ${p.price}`.trim()}:{})})));
+  if(cands.length===1){
+    const product=cands[0];
+    const chk=fourLSizeCheck(product, sizes);
+    if(product.sku){ routing.matchedProductSku=product.sku; await ensureLastProductSkuField(env).catch(()=>{}); }
+    routing.route='ecom_faq';
+    if(!chk.known){
+      const text=await engineLocalizeReply(env, c, `🌸 *${String(product.name||'').trim()}*\n\nThe size details for this style aren't listed yet — our team will confirm *${sizeTxt}* for you here shortly 💖`, replyLang);
+      routing.reply=text;
+      routing.quickReplies=await engineSendEcomVerifiedPicker(env, c, clientId, convId, phone, text, nav);
+      return {text, product};
+    }
+    if(wantsPhoto){
+      const shown=await engineFourLSendPhoto(env, c, clientId, convId, phone, product, fourLPhotoCaption(product));
+      if(shown) routing.media={url:engineResolveDirectImageUrl(shown), type:'image'};
+    }
+    let text=fourLSizeReply(product, sizes);
+    if(!chk.missing.length && !chk.outOfStock){
+      text=await engineLocalizeReply(env, c, `${text}\n\nWould you love to order it? 💖`, replyLang);
+      routing.reply=text;
+      routing.quickReplies=await engineSendEcomVerifiedPicker(env, c, clientId, convId, phone, text, [{title:'Order this 💖', value:'CHAT_ORDER_START'}, ...nav]);
+      return {text, product};
+    }
+    // Not in that size: the related styles (same category) that are.
+    const related=fourLProductsWithSizes((products||[]).filter(p=>p!==product && String(p.sku||p.name)!==String(product.sku||product.name)
+      && product.category && ecomNormalizeCatalogueText(p.category)===ecomNormalizeCatalogueText(product.category)), chk.outOfStock?[]:sizes);
+    if(related.length){
+      text=await engineLocalizeReply(env, c, `${text}\n\n👗 Similar styles available in *${sizeTxt}* — tap one 👇`, replyLang);
+      routing.reply=text;
+      routing.quickReplies=await engineSendEcomVerifiedPicker(env, c, clientId, convId, phone, text, listOf(related));
+      return {text, product};
+    }
+    text=await engineLocalizeReply(env, c, text.replace(/\n\nI can show you similar styles 🌸$/,''), replyLang);
+    routing.reply=text;
+    routing.quickReplies=await engineSendEcomVerifiedPicker(env, c, clientId, convId, phone, text, nav);
+    return {text, product};
+  }
+  routing.route='ecom_faq';
+  const withSize=fourLProductsWithSizes(cands, sizes);
+  const what=String(scope||'these styles').trim();
+  if(!withSize.length){
+    const text=await engineLocalizeReply(env, c, `Sorry 💔 we don't have ${what} in *${sizeTxt}* right now. Ask me for another size 🌸`, replyLang);
+    routing.reply=text;
+    routing.quickReplies=await engineSendEcomVerifiedPicker(env, c, clientId, convId, phone, text, nav);
+    return {text};
+  }
+  if(wantsPhoto){
+    const shown=await engineFourLSendPhotos(env, c, clientId, convId, phone, withSize.slice(0, FOUR_L_MAX_PHOTOS), p=>fourLPhotoCaption(p, fourLVariantTitle(p)));
+    if(shown) routing.media={url:engineResolveDirectImageUrl(shown), type:'image'};
+  }
+  const text=await engineLocalizeReply(env, c, `Here's what we have in *${sizeTxt}* 💖 Tap one to see photos & price 👇`, replyLang);
+  routing.reply=text;
+  routing.quickReplies=await engineSendEcomVerifiedPicker(env, c, clientId, convId, phone, text, listOf(withSize));
+  return {text, product:withSize.length===1?withSize[0]:null};
 }
 // 4L product photo, as its own message. Tries every photo the product has; WebP/AVIF (which
 // WhatsApp refuses) is converted to JPEG through Cloudflare, and when the upload to Chatwoot fails
@@ -30559,16 +30637,14 @@ async function engineFourLSendPhotos(env, c, clientId, convId, phone, products, 
 }
 // 4L product reply: the answer to their question (if any), the product photo with its card and
 // checkout link, then buttons. An order tap with a checkout link sends the link to pay.
-async function engineFourLProductTurn(env, c, clientId, convId, phone, name, state, replyLang, isNewLead, routing, userText, product, {answerFirst=false, isOrder=false, checkoutLink='', sendMedia=false, mediaType='text', ctx=null}={}){
-  const img=fourLProductImages(product)[0]||'';
+async function engineFourLProductTurn(env, c, clientId, convId, phone, name, state, replyLang, isNewLead, routing, userText, product, {answerFirst=false, isOrder=false, checkoutLink='', sendMedia=false, wantsPhoto=false, mediaType='text', ctx=null}={}){
   const buttons=[
     {title:'View Collection 👗', value:'BABY_VIEW_CATALOG'},
     {title:'Talk to Us 💬', value:'BABY_TALK_TO_TEAM'},
   ];
   if(isOrder && checkoutLink){
+    // Order tap: the photo was already on the card they ordered from — just the link.
     const text=await engineLocalizeReply(env, c, fourLCheckoutText(product, checkoutLink), replyLang);
-    const shown=await engineFourLSendPhoto(env, c, clientId, convId, phone, product, fourLPhotoCaption(product));
-    if(shown) routing.media={url:engineResolveDirectImageUrl(shown), type:'image'};
     await engineDeliverReply(env, c, clientId, convId, text, {mediaType, langCode:replyLang, ctx});
     const next=await engineLocalizeReply(env, c, 'Anything else I can help you find today? 🌸✨', replyLang);
     routing.quickReplies=await engineSendEcomVerifiedPicker(env, c, clientId, convId, phone, next, buttons);
@@ -30583,7 +30659,8 @@ async function engineFourLProductTurn(env, c, clientId, convId, phone, name, sta
   const shown=await engineFourLSendPhoto(env, c, clientId, convId, phone, product, fourLPhotoCaption(product));
   if(shown) routing.media={url:engineResolveDirectImageUrl(shown), type:'image'};
   await engineDeliverReply(env, c, clientId, convId, card, {mediaType, langCode:replyLang, ctx});
-  if(sendMedia) await engineMaybeSendProductMedia(env, c, clientId, convId, product).catch(()=>{});
+  // The product's other photos / video only when the customer asked for photos.
+  if(sendMedia && wantsPhoto) await engineMaybeSendProductMedia(env, c, clientId, convId, product).catch(()=>{});
   const followUp=await engineLocalizeReply(env, c, checkoutLink
     ? 'Tap the link above to shop it 🛍️ — or ask me about sizes, colours or anything else 💕'
     : 'Would you love to order this? 💖 I can take your order right here — or ask me anything about it 🌸', replyLang);
@@ -33446,10 +33523,12 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       }
       const activeProducts=await ecomListActiveProducts(env, clientId);
       // 4L: a typed / cut-off product name resolves too; several same-name variants → a chooser.
-      const _fourLHits=isFourLEcom&&!/^[A-Z_]+$/.test(userText.trim())?fourLFindProducts(userText, activeProducts):[];
+      // 4L: a size in the message ("Floral Kurti in 3XL") is taken out before matching the name.
+      const _fourLSizes=isFourLEcom&&mediaType!=='image'?fourLAskedSizes(userText):[];
+      const _fourLHits=isFourLEcom&&!/^[A-Z_]+$/.test(userText.trim())?fourLFindProducts(_fourLSizes.length?fourLStripSizes(userText):userText, activeProducts):[];
       const exactSelectedProduct=ecomExactProductSelection(activeProducts, userText)||(_fourLHits.length===1?_fourLHits[0]:null);
-      if(isFourLEcom && !exactSelectedProduct && _fourLHits.length>1 && !orderHandledInline){
-        sentText=await engineFourLVariantChooser(env,c,clientId,convId,phone,replyLang,routing,_fourLHits,{mediaType,ctx});
+      if(isFourLEcom && !exactSelectedProduct && _fourLHits.length>1 && !_fourLSizes.length && !orderHandledInline){
+        sentText=await engineFourLVariantChooser(env,c,clientId,convId,phone,replyLang,routing,_fourLHits,{mediaType,ctx,withPhotos:_rqIsPhoto(userText)});
         orderHandledInline=true;
       }
       const broadMatches=await ecomFindBroadProductMatches(env, clientId, userText);
@@ -33458,6 +33537,13 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       // can be treated as a product name, fail exact product resolution, and incorrectly trigger
       // the zero-hallucination SKU fallback instead of showing the category's verified choices.
       const matchedCategory=await ecomFindMatchedProductCategory(env, clientId, userText);
+      // 4L: "3XL available?" — answered from the product's own size list and stock, never by the AI
+      // (it said a Kurti stocked only in XL was available in 3XL). See four-l.js fourLSizeCheck.
+      if(isFourLEcom && _fourLSizes.length && !orderHandledInline){
+        const _sz=await engineFourLSizeTurn(env,c,clientId,convId,phone,replyLang,routing,state,userText,_fourLSizes,activeProducts,{
+          exact:exactSelectedProduct, hits:_fourLHits, matchedCategory, wantsPhoto:_rqIsPhoto(userText)});
+        if(_sz){ sentText=_sz.text; if(_sz.product) matchedProduct=_sz.product; orderHandledInline=true; }
+      }
       // Fashion greeting is prompt-led, but navigation is database-led. A configured category
       // image is sent as the visual header; every button is an exact category from active Ecom
       // Products. Other Ecom styles keep the existing greeting path.
@@ -33571,11 +33657,12 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
           }
         }else{
           const productChoices=babyAgeProducts(broadMatches.length?broadMatches:activeProducts);
+          // 4L: matching products only — the category menu only for a plain "show me your collection".
           const items=isFourLEcom?fourLDedupeItems(broadMatches.length?ecomProductChoiceItems(productChoices):ecomAvailableCatalogueItems(categories,productChoices)):ecomAvailableCatalogueItems(categories,productChoices);
           if(items.length && isFourLEcom){
-            // 4L: the matching products' photos, then one short line and the tappable list.
-            if(broadMatches.length){
-              const shown=await engineFourLSendPhotos(env, c, clientId, convId, phone, productChoices.slice(0,5));
+            // 4L: one short line and the tappable list; photos only when the customer asked for them.
+            if(broadMatches.length && _rqIsPhoto(userText)){
+              const shown=await engineFourLSendPhotos(env, c, clientId, convId, phone, productChoices.slice(0,FOUR_L_MAX_PHOTOS));
               if(shown) routing.media={url:engineResolveDirectImageUrl(shown), type:'image'};
             }
             sentText=await engineLocalizeReply(env, c, broadMatches.length?'Here\'s what we found for you 💖 Tap one to see photos, sizes & price 👇':'Explore our collection 🌸 Tap a category or style to see photos, sizes & price 👇', replyLang);
@@ -33698,7 +33785,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
           // 4L product: answer (if asked) → photo + card + checkout link → buttons. "Order this"
           // with a checkout link sends the link; without one the in-chat order above takes it.
           const _fl=await engineFourLProductTurn(env,c,clientId,convId,phone,name,state,replyLang,isNewLead,routing,userText,product,{
-            answerFirst:_answerFirst, isOrder:detection.mode==='order', checkoutLink:_chatOrderLink, sendMedia:sendProductImage, mediaType, ctx});
+            answerFirst:_answerFirst, isOrder:detection.mode==='order', checkoutLink:_chatOrderLink, sendMedia:sendProductImage, wantsPhoto:_rqIsPhoto(userText), mediaType, ctx});
           sentText=_fl.sentText;
           orderHandledInline=true;
         } else if(isBabyCareEcom && product && (detection.mode==='order'||detection.mode==='enquiry')){
@@ -34463,7 +34550,21 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         // Ecom Product rows only.
         // Baby Care is prompt-led: no catalogue menu is appended under the prompt's answer (the
         // prompt decides which options to offer); mid-flow customers still get "Continue Order" above.
-        if(!faqQuickReplies && routing.route==='ecom_faq' && (!isBabyCareEcom || isFourLEcom)){
+        // 4L: never the category menu under a product answer — only the products it is about (the
+        // ones the answer names, else the ones the customer's message matches), else two buttons.
+        // (4L Fashion, Nov 2026: "product requests send categories — only send related products".)
+        if(!faqQuickReplies && routing.route==='ecom_faq' && isFourLEcom){
+          const _prods=await ecomListActiveProducts(env, clientId).catch(()=>[]);
+          let _rel=fourLProductsNamedIn(sentText, _prods);
+          if(!_rel.length) _rel=fourLFindProducts(userText, _prods);
+          if(!_rel.length && !/^[A-Z_]+$/.test(userText.trim())) _rel=ecomBroadProductMatches(_prods, fourLStripSizes(userText)||userText);
+          const _sz=fourLAskedSizes(userText);
+          if(_sz.length) _rel=fourLProductsWithSizes(_rel, _sz);
+          faqQuickReplies=_rel.length
+            ? fourLDedupeItems(_rel.slice(0,10).map(p=>({title:fourLVariantTitle(p), value:String(p.sku||p.name)})))
+            : [{title:'View Collection 👗',value:'BABY_VIEW_CATALOG'},{title:'Talk to Us 💬',value:'BABY_TALK_TO_TEAM'}];
+        }
+        if(!faqQuickReplies && routing.route==='ecom_faq' && !isBabyCareEcom){
           const [categories,products]=await Promise.all([ecomListCategories(env, clientId),ecomListActiveProducts(env, clientId)]);
           // Electronics: show product-only buttons — no category clutter mixed in.
           faqQuickReplies=isElectronicsEcom
@@ -34532,9 +34633,10 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       // engineSendChatwootQuickReply's own comment for why this can't just be faqQuickReplies as-is.
       if(_stuck?.menu) faqQuickReplies=_stuck.menu;
       if(_stuck?.handover) faqQuickReplies=null;
-      // 4L: products the answer names → their photos go first (photos are what sells).
-      if(isFourLEcom && routing.route==='ecom_faq' && !routing.media && !_stuck?.handover){
-        const named=fourLProductsNamedIn(sentText, await ecomListActiveProducts(env, clientId).catch(()=>[])).slice(0,4);
+      // 4L: photos of the products the answer names — only when the customer asked for photos, and
+      // at most FOUR_L_MAX_PHOTOS (4L Fashion, Nov 2026: photos of products nobody asked about).
+      if(isFourLEcom && routing.route==='ecom_faq' && !routing.media && !_stuck?.handover && _rqIsPhoto(userText)){
+        const named=fourLProductsNamedIn(sentText, await ecomListActiveProducts(env, clientId).catch(()=>[])).slice(0,FOUR_L_MAX_PHOTOS);
         const shown=await engineFourLSendPhotos(env, c, clientId, convId, phone, named);
         if(shown) routing.media={url:engineResolveDirectImageUrl(shown), type:'image'};
       }

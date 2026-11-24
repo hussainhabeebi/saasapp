@@ -268,3 +268,14 @@ test('website photos with relative or protocol-relative links are kept (absolute
   assert.equal(f.image_url, 'https://4lfashion.com.qa/uploads/k1.jpg');
   assert.equal(f.image_url_2, 'https://4lfashion.com.qa/uploads/k2.webp');
 });
+
+test('website sync lists only sizes that are in stock (4L Fashion, Nov 2026)', async () => {
+  const { wsProductFields } = await import('./website-sync.js');
+  const f = wsProductFields({ id: 'k1', name: 'Floral Kurti', variants: [
+    { sku: 'k1-xl', size: 'XL', stock: 3 }, { sku: 'k1-3xl', size: '3XL', stock: 0 }, { sku: 'k1-l', size: 'L', stock: null } ] });
+  assert.equal(f.size, 'XL, L');
+  assert.doesNotMatch(f.variant || '', /3XL/);
+  const sold = wsProductFields({ id: 'k2', name: 'Sold Kurti', variants: [{ size: 'M', stock: 0 }, { size: 'L', stock: 0 }] });
+  assert.equal(sold.size, '');
+  assert.equal(sold.stock, 0);
+});

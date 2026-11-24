@@ -152,3 +152,97 @@ test('WebP photos are converted to JPEG before going to WhatsApp', async () => {
     assert.deepEqual(asked, ['https://4lfashion.com.qa/uploads/kurti.webp', fourLImageProxyUrl('https://4lfashion.com.qa/uploads/kurti.webp')]);
   } finally { globalThis.fetch = realFetch; }
 });
+
+// ── 4L Fashion, Nov 2026: sizes shown as available that weren't ──────────────────────────────
+test('asked sizes are read from the message in every common spelling', async () => {
+  const { fourLAskedSizes } = await import('./four-l.js');
+  const cases = {
+    '3XL available?': ['3xl'], 'Do you have this in 3xl': ['3xl'], 'xxl': ['2xl'], 'XXXL undo': ['3xl'],
+    'size 40': ['40'], '38 size available': ['38'], 'is size 3 available': ['3'], 'S size': ['s'],
+    'do you have it in medium': ['m'], 'kurti in XL and 2XL': ['xl', '2xl'], '2-3 yrs undo': ['2-3y'], 'free size?': ['free'],
+  };
+  for (const [q, want] of Object.entries(cases)) assert.deepEqual(fourLAskedSizes(q), want, q);
+  for (const q of ['I m looking for kurti', 'Hi', 'send photos', 'price?', 'show me dresses', 'large collection', 'BABY_VIEW_CATALOG', 'CHAT_ORDER_START'])
+    assert.deepEqual(fourLAskedSizes(q), [], q);
+});
+
+test('a Kurti stocked only in XL is NOT available in 3XL', async () => {
+  const { fourLSizeCheck, fourLSizeReply } = await import('./four-l.js');
+  const kurti = { name: 'Floral Kurti', size: 'XL', stock: 4 };
+  const chk = fourLSizeCheck(kurti, ['3xl']);
+  assert.deepEqual(chk.missing, ['3xl']);
+  assert.deepEqual(chk.available, []);
+  const reply = fourLSizeReply(kurti, ['3xl']);
+  assert.match(reply, /not available in \*3XL\*/);
+  assert.match(reply, /Sizes available:\* XL/);
+  assert.doesNotMatch(reply, /^Yes/);
+  assert.match(fourLSizeReply(kurti, ['xl']), /^Yes 💖 \*Floral Kurti\* is available in \*XL\*/);
+});
+
+test('only sizes actually added count — "3, 4, 5, XL" has no 6 and no 3XL', async () => {
+  const { fourLProductSizes, fourLSizeCheck } = await import('./four-l.js');
+  const p = { name: 'Girls Frock', size: '3, 4, 5, XL' };
+  assert.deepEqual(fourLProductSizes(p).map(s => s.key), ['3', '4', '5', 'xl']);
+  assert.deepEqual(fourLSizeCheck(p, ['4']).missing, []);
+  assert.deepEqual(fourLSizeCheck(p, ['6']).missing, ['6']);
+  assert.deepEqual(fourLSizeCheck(p, ['3xl']).missing, ['3xl']);
+  // "XXL" on the product and "2XL" from the customer are the same size.
+  assert.deepEqual(fourLSizeCheck({ size: 'M / L / XXL' }, ['2xl']).missing, []);
+});
+
+test('out of stock → no size is available; no size list → nothing is confirmed', async () => {
+  const { fourLSizeCheck, fourLSizeReply } = await import('./four-l.js');
+  const sold = { name: 'Silk Saree', size: 'Free Size', stock: 0 };
+  assert.equal(fourLSizeCheck(sold, ['free']).outOfStock, true);
+  assert.match(fourLSizeReply(sold, ['free']), /out of stock/);
+  const noSizes = fourLSizeCheck({ name: 'Plain Top', stock: 3 }, ['xl']);
+  assert.equal(noSizes.known, false);
+  assert.deepEqual(noSizes.available, []);
+});
+
+test('of several products, only those with the asked size are offered', async () => {
+  const { fourLProductsWithSizes, fourLStripSizes } = await import('./four-l.js');
+  const list = [{ name: 'A Kurti', size: 'XL' }, { name: 'B Kurti', size: 'L, XL, XXXL' }, { name: 'C Kurti', size: '3XL', stock: 0 }, { name: 'D Kurti' }];
+  assert.deepEqual(fourLProductsWithSizes(list, ['3xl']).map(p => p.name), ['B Kurti']);
+  assert.equal(fourLStripSizes('Do you have kurti in 3XL?'), 'kurti');
+  assert.equal(fourLStripSizes('3XL available?'), '');
+});
+
+test('in-chat order only offers the sizes the product has', async () => {
+  const { ecomChatOrderSeed, ecomChatOrderSystemPrompt } = await import('./worker.js');
+  const seed = ecomChatOrderSeed({ name: 'Floral Kurti', size: 'XL', price: 120, currency: 'QAR' });
+  assert.equal(seed.sizes, 'XL');
+  assert.match(ecomChatOrderSystemPrompt({}, seed, 'en'), /Sizes available: XL — ONLY these sizes can be ordered/);
+  assert.equal(ecomChatOrderSeed({ name: 'Plain' }).sizes, undefined);
+});
+
+test('size turn: straight answer + related products only, no photos unless asked', async () => {
+  const { engineFourLSizeTurn } = await import('./worker.js');
+  const { fourLAskedSizes } = await import('./four-l.js');
+  const realFetch = globalThis.fetch;
+  let photos = 0;
+  globalThis.fetch = async (url, opt) => {
+    if (opt?.body instanceof FormData && opt.body.has('attachments[]')) photos++;
+    return new Response(JSON.stringify({ id: 1 }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const c = { client_name: '4L', chatwoot_base: 'https://cw.test', chatwoot_account_id: '1', chatwoot_token: 't', bot_config: JSON.stringify({ ecom_communication_style: 'four_l' }) };
+    const env = { DB: { prepare: () => ({ bind: () => ({ all: async () => ({ results: [] }), first: async () => null, run: async () => ({}) }) }) } };
+    const products = [{ name: 'Floral Kurti', sku: 'FK1', size: 'XL', stock: 3, category: 'Kurtis' },
+      { name: 'Rose Kurti', sku: 'RK1', size: 'L, XL, 3XL', stock: 2, category: 'Kurtis' },
+      { name: 'Silk Saree', sku: 'SS1', size: 'Free Size', category: 'Sarees' }];
+    const run = async (text, lead = {}, matchedCategory = '') => {
+      const routing = {};
+      const r = await engineFourLSizeTurn(env, c, 1, 10, '+97455', 'en', routing, { lead }, text, fourLAskedSizes(text), products, { matchedCategory });
+      return { text: r?.text || '', buttons: (routing.quickReplies || []).map(b => b.value) };
+    };
+    const a = await run('3XL available?', { 'Last Product Sku': 'FK1' });
+    assert.match(a.text, /Floral Kurti\* is not available in \*3XL\*/);
+    assert.deepEqual(a.buttons, ['RK1']); // the related Kurti that has 3XL — not the category menu
+    const b = await run('XL undo?', { 'Last Product Sku': 'FK1' });
+    assert.match(b.text, /^Yes 💖/);
+    const k = await run('do you have kurti in 3xl', {}, 'Kurtis');
+    assert.deepEqual(k.buttons, ['RK1']);
+    assert.equal(photos, 0);
+  } finally { globalThis.fetch = realFetch; }
+});
