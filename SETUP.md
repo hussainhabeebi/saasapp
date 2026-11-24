@@ -476,6 +476,25 @@ not-pre-authenticated link to the Chatwoot dashboard (`{ok:true, sso:false, url}
 misleading "Connect a Chatwoot account first" error it used to return. Only a client with neither
 field set is treated as genuinely not connected.
 
+**Passwordless Chatwoot login (new signups):** accounts created by signup from now on
+(`provisionNewClientRecord` and `POST /signup`) get a new Clients field `chatwoot_sso_mode` =
+`auto` (created on demand). Rows without it — every customer that existed before — keep exactly
+the behaviour described above. For `auto` accounts:
+- `GET /channels/chatwoot-sso` goes through `chatwootAutoSso`: it uses only the email signed into
+  the session (the `?email=` parameter is ignored), refuses someone no longer in `team_emails`,
+  and if the clicking teammate has no entry in `team_chatwoot_users` yet (e.g. added via "Add
+  Existing Authentik User", or an earlier creation failed) creates their Chatwoot agent on the
+  spot and then returns the one-time login link. The plain, not-logged-in link (`sso:false`, with
+  a `reason`) is only returned when a link genuinely can't be made — the account was wired up by
+  hand (no `chatwoot_user_id`) or Chatwoot refused the agent (e.g. the email already exists there).
+- Chatwoot agents always get a Chatwoot-compliant password (`generateChatwootPassword`: upper,
+  lower, digit, one of `!@#$%^&*`, 20 chars). If an admin typed a password in Create New User that
+  Chatwoot would reject, the Authentik login keeps the typed one and the Chatwoot agent gets a
+  generated one instead (reported back as `chatwootPassword`).
+- `dashboard.html`'s `openChatwootSso()` opens the tab during the click and points it at the link
+  once it arrives, so mobile Safari / popup blockers don't stop it.
+To move an existing customer over later, set their `chatwoot_sso_mode` to `auto`.
+
 **Agents = Team Members = Users (`getTeamMembers()`, `dashboard.html`):** leads had a separate,
 disconnected "Owner" concept — a free-text name list on a now-removed `agents` Clients field
 (Settings had its own "Agents" textarea, `cfgAgents`), matching nothing else in the app. That's
