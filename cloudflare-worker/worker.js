@@ -22939,7 +22939,9 @@ export function ltChatFlightIntent(text){
   const knownCityRoute=_cityParts.length>=2&&(()=>{
     const o=ltAirportCodeFromText(_cityParts[0]),d=ltAirportCodeFromText(_cityParts.slice(1).join(' '));
     return !!(o&&d&&o!==d);
-  })()||!!ltParseFlightRoute(text);
+  })()||!!ltParseFlightRoute(text)
+    // "trichy to malaysia", "salem to dubai": an airport on one side, a country / town on the other.
+    ||(_cityParts.length===2&&!!ltRoutePlaceChoice(text)?.other);
   // "Visa with flight ticket", "air ticket pls" — naming a flight ticket is itself a ticket
   // request, even with no shopping verb. Without this the turn fell to the generic LLM, which
   // told customers of agencies with live ticketing connected that tickets aren't offered.
@@ -23042,20 +23044,86 @@ const LT_AIRPORT_ALIASES=[
   ['NBO',/\bnairobi\b/i],['ADD',/\baddis\s*ababa\b/i],['JNB',/\bjohannesburg\b/i],['CMN',/\bcasablanca\b/i],
   ['JFK',/\bnew\s*york\b/i],['YYZ',/\btoronto\b/i],['ORD',/\bchicago\b/i],['IAD',/\bwashington\b/i],['SFO',/\bsan\s*francisco\b/i],['LAX',/\blos\s*angeles\b/i],
   ['SYD',/\bsydney\b/i],['MEL',/\bmelbourne\b/i],['PER',/\bperth\b/i],['AKL',/\bauckland\b/i],
-  // Country names → that country's main airport ("trichy to malaysia" = TRZ → KUL). Kept last so a
-  // city in the same message wins ("Penang, Malaysia" stays PEN). Airline names are not countries.
-  ['KUL',/\bmalaysia\b(?!\s*airlines?)/i,'country'],['BKK',/\bthailand\b/i,'country'],['CMB',/\bsri\s*lanka\b(?!n\s*airlines?)/i,'country'],
-  ['KTM',/\bnepal\b/i,'country'],['CGK',/\bindonesia\b/i,'country'],['MNL',/\bphilippines\b(?!\s*airlines?)/i,'country'],
-  ['SGN',/\bvietnam\b(?!\s*airlines?)/i,'country'],['NRT',/\bjapan\b/i,'country'],['ICN',/\b(?:south\s*)?korea\b/i,'country'],
-  ['DAC',/\bbangladesh\b/i,'country'],['DOH',/\bqatar\b(?!\s*airways?)/i,'country'],['MCT',/\boman\b(?!\s*air)/i,'country'],
-  ['IST',/\b(?:turkey|t[uü]rkiye)\b(?!\s*airlines?)/i,'country'],['CAI',/\begypt\b/i,'country'],['TBS',/\bgeorgia\b/i,'country'],
-  ['GYD',/\bazerbaijan\b/i,'country'],['EVN',/\barmenia\b/i,'country'],['TAS',/\buzbekistan\b/i,'country'],['ALA',/\bkazakhstan\b/i,'country'],
-  ['LHR',/\b(?:united\s*kingdom|england)\b/i,'country']
+  // More airports offered in the country / nearest-airport lists below.
+  ['BKI',/\bkota\s*kinabalu\b/i],['LGK',/\blangkawi\b/i],['KCH',/\bkuching\b/i],['CNX',/\bchiang\s*mai\b/i],['KBV',/\bkrabi\b/i],
+  ['SUB',/\bsurabaya\b/i],['CEB',/\bcebu\b/i],['DAD',/\bda\s*nang\b/i],['KIX',/\bosaka\b/i],['AYT',/\bantalya\b/i],['HRG',/\bhurghada\b/i],
+  ['SSH',/\bsharm\s*el\s*sheikh\b/i],['YVR',/\bvancouver\b/i],['BNE',/\bbrisbane\b/i],
+  // Countries with one main airport ("Kochi to Qatar" = COK → DOH). Kept after the cities so a city
+  // in the same message wins; airline names are not countries. Countries with several airports are
+  // in LT_PLACE_AIRPORTS: the customer picks one from a list.
+  ['DOH',/\bqatar\b(?!\s*airways?)/i,'country'],['CMB',/\bsri\s*lanka\b(?!n\s*airlines?)/i,'country'],['KTM',/\bnepal\b/i,'country'],
+  ['TBS',/\bgeorgia\b/i,'country'],['GYD',/\bazerbaijan\b/i,'country'],['EVN',/\barmenia\b/i,'country'],['TAS',/\buzbekistan\b/i,'country'],
+  ['ALA',/\bkazakhstan\b/i,'country'],['ICN',/\b(?:south\s*)?korea\b/i,'country'],['CDG',/\bfrance\b/i,'country'],['FRA',/\bgermany\b/i,'country'],
+  ['AMS',/\bnetherlands\b/i,'country'],['ZRH',/\bswitzerland\b/i,'country'],
+  // Towns with one nearest airport.
+  ['CJB',/\b(?:erode|tiruppur|tirupur|ooty|nilgiris|pollachi)\b/i,'near'],['BLR',/\b(?:hosur|krishnagiri)\b/i,'near']
 ];
 function ltAirportCodeFromText(value){
   const text=String(value||'');
   for(const [code,pattern] of LT_AIRPORT_ALIASES)if(pattern.test(text))return code;
-  return text.match(/\b[A-Z]{3}\b/)?.[0]||'';
+  // Upper-case country abbreviations (UAE, USA, KSA) are places to pick an airport in, not codes.
+  return (text.match(/\b[A-Z]{3}\b/g)||[]).find(c=>!/^(?:UAE|USA|KSA)$/.test(c))||'';
+}
+// A country with several airports, or a town with no airport of its own: the airports to offer,
+// most used first. "trichy to malaysia" → the customer picks KUL / PEN / BKI … from a list.
+const LT_PLACE_AIRPORTS=[
+  ['Malaysia',/\bmalaysia\b(?!\s*airlines?)/i,['KUL','PEN','BKI','LGK','KCH']],
+  ['UAE',/\b(?:uae|u\.a\.e|united\s*arab\s*emirates)\b/i,['DXB','AUH','SHJ','RKT','DWC']],
+  ['Saudi Arabia',/\b(?:saudi(?:\s*arabia)?|ksa)\b(?!\s*airlines?)/i,['RUH','JED','DMM','MED','TIF','AHB']],
+  ['Oman',/\boman\b(?!\s*air)/i,['MCT','SLL']],
+  ['Thailand',/\bthailand\b/i,['BKK','HKT','CNX','KBV']],['Indonesia',/\bindonesia\b/i,['DPS','CGK','SUB']],
+  ['Philippines',/\bphilippines\b(?!\s*airlines?)/i,['MNL','CEB']],['Vietnam',/\bvietnam\b(?!\s*airlines?)/i,['SGN','HAN','DAD']],
+  ['Japan',/\bjapan\b/i,['NRT','KIX']],['China',/\bchina\b(?!\s*(?:southern|eastern)?\s*airlines?)/i,['PEK','PVG','CAN']],
+  ['Bangladesh',/\bbangladesh\b/i,['DAC','CGP']],['Pakistan',/\bpakistan\b/i,['KHI','LHE','ISB','PEW']],
+  ['Turkey',/\b(?:turkey|t[uü]rkiye)\b(?!\s*airlines?)/i,['IST','AYT']],['Egypt',/\begypt\b/i,['CAI','HRG','SSH']],
+  ['UK',/\b(?:uk|u\.k|united\s*kingdom|england|britain)\b/i,['LHR','MAN','BHX']],
+  ['USA',/\b(?:usa|u\.s\.a|united\s*states|america)\b/i,['JFK','ORD','IAD','SFO','LAX']],['Canada',/\bcanada\b/i,['YYZ','YVR']],
+  ['Australia',/\baustralia\b/i,['SYD','MEL','PER','BNE']],['Italy',/\bitaly\b/i,['FCO','MXP']],['Spain',/\bspain\b/i,['MAD','BCN']],
+  // Nearest airports for towns without one.
+  ['Salem',/\bsalem\b/i,['CJB','TRZ','BLR']],['Thanjavur',/\b(?:thanjavur|tanjore|kumbakonam|pudukkottai|karaikudi|ariyalur|perambalur)\b/i,['TRZ','IXM']],
+  ['Karur',/\b(?:karur|namakkal)\b/i,['TRZ','CJB']],['Dindigul',/\b(?:dindigul|theni)\b/i,['IXM','TRZ']],
+  ['Tirunelveli',/\b(?:tirunelveli|nellai)\b/i,['TCR','TRV','IXM']],['Nagercoil',/\b(?:nagercoil|kanyakumari)\b/i,['TRV','TCR']],
+  ['Vellore',/\b(?:vellore|kanchipuram)\b/i,['MAA','BLR']],['Palakkad',/\b(?:palakkad|palghat)\b/i,['CJB','COK']],
+  ['Thrissur',/\b(?:thrissur|trichur|guruvayur)\b/i,['COK','CCJ']],['Malappuram',/\b(?:malappuram|perinthalmanna|wayanad|kalpetta)\b/i,['CCJ','CNN']],
+  ['Kottayam',/\b(?:kottayam|alappuzha|alleppey|pathanamthitta|idukki|thodupuzha)\b/i,['COK','TRV']],['Kollam',/\b(?:kollam|quilon)\b/i,['TRV','COK']],
+  ['Kasaragod',/\bkasaragod\b/i,['IXE','CNN']],['Ajman',/\b(?:ajman|fujairah|umm\s*al\s*quwain)\b/i,['SHJ','DXB','RKT']],
+  ['Makkah',/\b(?:makkah|mecca|makka)\b/i,['JED','TIF']]
+];
+// {place, codes, at} for the first such place in the text, or null.
+export function ltPlaceAirports(value){
+  const text=String(value||'');let best=null;
+  for(const [place,re,codes] of LT_PLACE_AIRPORTS){const m=re.exec(text);if(m&&(!best||m.index<best.at))best={place,codes,at:m.index,len:m[0].length};}
+  return best;
+}
+// A typed route where one side is such a place: which side, the airports to offer, and the other
+// side's airport when it was read. "trichy to malaysia" → {side:'destination',place:'Malaysia',
+// codes:['KUL',…],other:'TRZ'}. A lone place ("Malaysia", "from salem") fills the side the draft
+// still needs.
+export function ltRoutePlaceChoice(value,draft={}){
+  // The line that names the place ("Hi\nI need to book flight to malaysia\nany options").
+  const text=ltLocalTravelText(value).split('\n').map(x=>x.trim()).find(x=>ltPlaceAirports(x))||'';
+  const parts=text.split(/\s+to\s+|\s*→\s*|\s+[-–—]+\s+/i);
+  if(parts.length===2){
+    const sides=[['origin',parts[0]],['destination',parts[1]]].map(([side,raw])=>({side,code:ltRouteSideCode(raw,side),place:ltPlaceAirports(raw)}));
+    const pick=sides.find(x=>!x.code&&x.place);if(!pick)return null;
+    const other=sides.find(x=>x!==pick);
+    return {side:pick.side,place:pick.place.place,codes:pick.place.codes,other:other.code||''};
+  }
+  const p=ltPlaceAirports(text);if(!p)return null;
+  const before=text.slice(0,p.at),after=text.slice(p.at+p.len);
+  const otherBefore=ltAirportCodeFromText(before),otherAfter=ltAirportCodeFromText(after);
+  let side;
+  if(/\bfrom\s*$/i.test(before))side='origin';
+  else if(/\b(?:to|for)\s*$/i.test(before))side='destination';
+  else if(otherBefore)side='destination';
+  else if(otherAfter)side='origin';
+  else side=draft?.destination&&!draft?.origin?'origin':'destination';
+  const other=side==='destination'?(otherBefore||''):(otherAfter||'');
+  return {side,place:p.place,codes:p.codes,other};
+}
+// WhatsApp list rows: "Kuala Lumpur (KUL)" → sends "KUL".
+export function ltPlaceAirportRows(codes){
+  return (codes||[]).slice(0,10).map(code=>({title:`${ltAirportCityName(code)||code} (${code})`.slice(0,24),value:code}));
 }
 // One side of a typed route. Besides city names and upper-case codes, a lower-case code typed
 // right next to the separator ("sin - trichy", "need sin to trz") is read when it is a known airport.
@@ -23073,7 +23141,7 @@ export function ltChatRouteAttempt(value){
   const text=ltLocalTravelText(value);
   return /\S\s+to\s+\S|→|\S\s+[-–—]+\s+\S|\b[A-Za-z]{3}[-–—][A-Za-z]{3}\b/i.test(text)&&!/^\s*(?:i\s+)?(?:want|need|like|have|going|plan(?:ning)?)\s+to\s+(?:book|go|travel|fly|know|check|see|ask)\b[^\n]*$/i.test(text);
 }
-export function ltParseFlightRoute(value){
+export function ltParseFlightRoute(value,{places=false}={}){
   const text=ltLocalTravelText(value).trim();
   // "SIN to TRZ", "sin → trichy", "sin - trichy", "SIN-TRZ".
   let parts=text.split(/\s+to\s+|\s*→\s*/i);
@@ -23089,14 +23157,17 @@ export function ltParseFlightRoute(value){
     const fromSecond=/\bfrom\s*$/i.test(text.slice(0,found[1].at));
     return fromSecond?{origin:found[1].code,destination:found[0].code}:{origin:found[0].code,destination:found[1].code};
   }
-  const origin=ltRouteSideCode(parts[0],'origin'),destination=ltRouteSideCode(parts.slice(1).join(' to '),'destination');
+  // places: a country / town with several airports counts as its first one (CRM labels only;
+  // the chat asks the customer to pick).
+  const side=(raw,which)=>ltRouteSideCode(raw,which)||(places&&ltPlaceAirports(raw)?.codes[0])||'';
+  const origin=side(parts[0],'origin'),destination=side(parts.slice(1).join(' to '),'destination');
   return origin&&destination&&origin!==destination?{origin,destination}:null;
 }
 
 // 🧳 Travel CRM route detection (travel-crm.js): city names via ltAirportCityName below.
 // "calicut to dubai", "ദുബായ് കോഴിക്കോട് ടിക്കറ്റ്" → "Calicut → Dubai" (or '' when no route).
 export function travelCrmRouteOf(text){
-  const r=ltParseFlightRoute(String(text||'').split('\n').slice(0,6).join(' '));
+  const r=ltParseFlightRoute(String(text||'').split('\n').slice(0,6).join(' '),{places:true});
   const name=code=>ltAirportCityName(code)||String(code||'');
   return r?`${name(r.origin)} → ${name(r.destination)}`:'';
 }
@@ -25991,7 +26062,14 @@ export function ltManualBookingStaffNote(selected,passenger,phone,pax={}){
 function ltMergeChatFlightDraft(draft,input,userText,fxPrefs={}){
   const old=draft||{},next={...old},text=String(userText||'');
   const route=ltParseFlightRoute(text);
+  // Answer to "Which airport in Malaysia?": the tapped / typed airport fills that side.
+  const picked=old.place_choice&&!route?ltAirportCodeFromText(ltLocalTravelText(text))||ltRouteSideCode(ltLocalTravelText(text),old.place_choice.side):'';
   if(route){next.origin=route.origin;next.destination=route.destination}
+  else if(picked){next[old.place_choice.side]=picked;const o=old.place_choice.side==='origin'?'destination':'origin';next[o]=old[o]||'';}
+  else if(old.origin&&!old.destination&&ltAirportCodeFromText(ltLocalTravelText(text))&&ltAirportCodeFromText(ltLocalTravelText(text))!==old.origin){
+    // Origin already known: a lone city ("Penang") is the destination.
+    next.destination=ltAirportCodeFromText(ltLocalTravelText(text));
+  }
   else if(old.destination&&!old.origin){
     // Destination already known (a package's destination): a lone city ("Dubai") is the origin,
     // even when the extractor read it as the destination.
@@ -26179,6 +26257,20 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
     input.guided=true;input.pax_done=Boolean(draft?.pax_done);
     const paxText=ltLocalTravelText(userText),pax=!input.pax_done&&ltMenuParsePax(paxText);
     if(pax&&(draft?.pax_asked||!/^\s*\d\s*$/.test(paxText))){Object.assign(input,pax);input.pax_done=true;}
+  }
+  // A country with several airports, or a town without one ("trichy to malaysia", "from salem"):
+  // list the airports there and let the customer pick, instead of failing or guessing.
+  const placeChoice=!lastSearch&&!ltParseFlightRoute(userText)?ltRoutePlaceChoice(userText,draft||{}):null;
+  if(placeChoice){
+    const otherSide=placeChoice.side==='origin'?'destination':'origin';
+    const next={...input,[placeChoice.side]:'',[otherSide]:placeChoice.other||(draft||{})[otherSide]||'',place_choice:{side:placeChoice.side,place:placeChoice.place}};
+    next.missing=ltNormalizeChatFlightRequest(next,fxSettings.default_currency).missing;
+    await ltSaveChatSearchDraft(env,clientId,phone,next);
+    const otherName=next[otherSide]?(ltAirportCityName(next[otherSide])||next[otherSide]):'';
+    const list=placeChoice.codes.map(c=>`• ${ltAirportCityName(c)||c} (${c})`).join('\n');
+    const lead=placeChoice.side==='destination'?`✈️ Flying to *${placeChoice.place}*${otherName?` from *${otherName}*`:''}`:`✈️ Flying from *${placeChoice.place}*${otherName?` to *${otherName}*`:''}`;
+    return {handled:true,reply:`${lead} — which airport?\n\n${list}\n\nTap below, or type the city or code — e.g. *${placeChoice.codes[0]}*.`,
+      buttons:ltPlaceAirportRows(placeChoice.codes),picker:{button:'Choose airport',section:'Airports'}};
   }
   if(input.missing.length){
     await ltSaveChatSearchDraft(env,clientId,phone,input);

@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { ltParseFlightRoute, ltChatFlightIntent, ltUnknownRouteCities, engineCoalesceBurst, engineBurstWaitMs, engineJoinBurstTexts, TRAVEL_CRM_PARSERS, ltChatRouteAttempt, ltSerpApiChatFare, ltChatOfferFromSupplier } from './worker.js';
+import { ltParseFlightRoute, ltChatFlightIntent, ltUnknownRouteCities, engineCoalesceBurst, engineBurstWaitMs, engineJoinBurstTexts, TRAVEL_CRM_PARSERS, ltChatRouteAttempt, ltSerpApiChatFare, ltChatOfferFromSupplier, ltRoutePlaceChoice, ltPlaceAirportRows } from './worker.js';
 
 class D1Statement {
   constructor(db,sql,args=[]){this.db=db;this.sql=sql;this.args=args;}
@@ -109,13 +109,22 @@ test('SerpApi Google Flights results become chat fares the team books', () => {
   assert.match(offer.supplier_offer_id, /^serp:TR568:/);
 });
 
-test('country names map to their main airport: Malaysia is Kuala Lumpur (KUL)',()=>{
-  assert.deepEqual(ltParseFlightRoute('trichy to malaysia'),{origin:'TRZ',destination:'KUL'});
-  assert.deepEqual(ltParseFlightRoute('TRZ to Malaysia'),{origin:'TRZ',destination:'KUL'});
-  assert.deepEqual(ltParseFlightRoute('trichy malaysia ticket'),{origin:'TRZ',destination:'KUL'});
+test('countries and towns without an airport: one-airport countries are read, the rest list their airports',()=>{
+  assert.equal(ltParseFlightRoute('trichy to malaysia'),null,'several airports: the customer picks');
+  assert.deepEqual(ltRoutePlaceChoice('trichy to malaysia'),{side:'destination',place:'Malaysia',codes:['KUL','PEN','BKI','LGK','KCH'],other:'TRZ'});
+  assert.deepEqual(ltRoutePlaceChoice('TRZ to Malaysia').other,'TRZ');
+  assert.equal(ltRoutePlaceChoice('trichy malaysia ticket').side,'destination');
+  assert.equal(ltRoutePlaceChoice('from salem').side,'origin');
+  assert.equal(ltRoutePlaceChoice('UAE to Kochi').side,'origin');
+  assert.equal(ltRoutePlaceChoice('Malaysia',{origin:'TRZ'}).side,'destination');
+  assert.equal(ltRoutePlaceChoice('Malaysia',{destination:'TRZ'}).side,'origin');
+  assert.equal(ltRoutePlaceChoice('dubai to kochi'),null);
+  assert.deepEqual(ltPlaceAirportRows(['KUL','PEN']),[{title:'Kuala Lumpur (KUL)',value:'KUL'},{title:'Penang (PEN)',value:'PEN'}]);
   assert.deepEqual(ltParseFlightRoute('Kochi to Qatar'),{origin:'COK',destination:'DOH'});
-  // A city named with its country keeps the city; airline names are not countries.
-  assert.deepEqual(ltParseFlightRoute('penang malaysia to chennai'),{origin:'PEN',destination:'MAA'});
+  assert.deepEqual(ltParseFlightRoute('erode to dubai'),{origin:'CJB',destination:'DXB'});
+  // Airline names are not countries; a city named with its country keeps the city.
   assert.deepEqual(ltParseFlightRoute('muscat to calicut by oman air'),{origin:'MCT',destination:'CCJ'});
-  assert.deepEqual(ltUnknownRouteCities('trichy to malaysia',{origin:'TRZ'}),[]);
+  assert.equal(ltRoutePlaceChoice('penang malaysia to chennai'),null);
+  // CRM labels take the country's main airport.
+  assert.equal(TRAVEL_CRM_PARSERS.routeOf('trichy to malaysia'),'Trichy → Kuala Lumpur');
 });

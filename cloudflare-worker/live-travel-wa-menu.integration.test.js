@@ -582,3 +582,40 @@ test('WhatsApp search shows fares from every enabled supplier: POOMAS and SerpAp
     assert.equal(indigo.manual,undefined);assert.equal(indigo.fareId,'P1');
   }finally{globalThis.fetch=realFetch;}
 });
+
+test('a country or a town without an airport: the airports there are listed and the pick fills the route',async()=>{
+  const DB=new D1Database(),env={DB,SESSION_SIGNING_KEY:'integration-secret',POOMAS_API_KEY:'poomas-test-key'},session=await token(env.SESSION_SIGNING_KEY);
+  const realFetch=globalThis.fetch;
+  globalThis.fetch=async()=>new Response('{}',{status:404});
+  try{
+    assert.equal((await call(env,session,'/live-travel/suppliers','PATCH',{supplier:'poomas',enabled:true,priority:10})).status,200);
+    const c={Id:7,industry:'travel',travel_flow_enabled:'Yes',language:'en'};
+    // The chat from the screenshot: "I need to book flight to malaysia", then "trichy to malaysia".
+    let phone='+919080600001';
+    let step=await engineHandleLiveTicketingChat(env,c,7,'Hi\nI need to book flight to malaysia\nany options',[],phone);
+    assert.match(step.reply,/Flying to \*Malaysia\* — which airport\?/);
+    step=await engineHandleLiveTicketingChat(env,c,7,'trichy to malaysia',[],phone);
+    assert.doesNotMatch(step.reply,/couldn't find the airport/);
+    assert.match(step.reply,/Flying to \*Malaysia\* from \*Trichy\* — which airport\?/);
+    assert.match(step.reply,/Kuala Lumpur \(KUL\)/);
+    assert.match(step.reply,/Penang \(PEN\)/);
+    assert.equal(step.picker.button,'Choose airport');
+    assert.deepEqual(step.buttons[0],{title:'Kuala Lumpur (KUL)',value:'KUL'});
+    step=await engineHandleLiveTicketingChat(env,c,7,'KUL',[],phone);
+    assert.match(step.reply,/When are you flying \*TRZ → KUL\*/);
+    // A typed city name works as well as the code.
+    phone='+919080600002';
+    await engineHandleLiveTicketingChat(env,c,7,'flight from UAE to kochi',[],phone);
+    step=await engineHandleLiveTicketingChat(env,c,7,'Sharjah',[],phone);
+    assert.match(step.reply,/When are you flying \*SHJ → COK\*/);
+    // Nearest airports for a town without one.
+    phone='+919080600003';
+    step=await engineHandleLiveTicketingChat(env,c,7,'flight salem to dubai',[],phone);
+    assert.match(step.reply,/Flying from \*Salem\* to \*Dubai\* — which airport\?/);
+    assert.deepEqual(step.buttons.map(b=>b.value),['CJB','TRZ','BLR']);
+    // A one-airport country is read straight away.
+    phone='+919080600004';
+    step=await engineHandleLiveTicketingChat(env,c,7,'kochi to qatar flight',[],phone);
+    assert.match(step.reply,/COK → DOH/);
+  }finally{globalThis.fetch=realFetch;}
+});
