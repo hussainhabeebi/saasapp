@@ -3127,6 +3127,77 @@ const ROLES = {
           </div>
         </div>
 
+        <div class="card" style="margin-bottom:14px" id="bpCard">
+          <div class="settings-section" style="margin-bottom:0">
+            <div class="s-head">🧑 Human-like chat</div>
+            <div class="s-note">Makes the bot sound like a person typing on WhatsApp. Every switch is off until you turn it on, and each works on its own. <a href="#" onclick="bpApplyAll();return false">Turn all on</a></div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">✉️ Break long answers into 2–3 messages</label>
+              <div class="s-note">A long reply goes out as 2–3 short WhatsApp messages with a short “typing…” pause between them, the way people text. Lists, order summaries and photo captions stay in one message.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bp_split_messages"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🚫 Ban bot phrases</label>
+              <div class="s-note">Removes “I’d be happy to assist”, “Great question!”, “Certainly!”, “As an AI”, “Feel free to reach out”, “Is there anything else I can help you with?” and “Dear customer”.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bp_ban_phrases"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">😐 Fewer exclamation marks and emojis</label>
+              <div class="s-note">At most one “!” and one emoji per reply. Extra ones are removed.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bp_calm_punctuation"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🪞 Mirror the customer</label>
+              <div class="s-note">Short, casual messages (“rate?”, “pls send pic bro”) get short, casual replies. Formal messages get polite, formal replies.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bp_mirror_customer"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🎯 Answer first, then ask</label>
+              <div class="s-note">“Rate?” gets “₹899, free delivery” straight away. A qualifying question can come after the answer, never instead of it.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bp_answer_first"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">❓ One question per message</label>
+              <div class="s-note">The bot asks at most one question per reply. If the AI writes more, only the last one is kept.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bp_one_question"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">✔️ Typing indicator and read receipt</label>
+              <div class="s-note">Blue ticks as soon as the message is read, WhatsApp “typing…” while the reply is written, and a short, human pause if the AI answers too fast. WhatsApp Cloud API numbers only.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bp_read_typing"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🕘 Human hours for follow-ups (Sunday off)</label>
+              <div class="s-note">Follow-ups go out only between 9 AM and 8 PM in your time zone, and never on Sunday. A follow-up due outside those hours waits for the next allowed time. Replies to customers who write in are not affected.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bp_human_hours"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🔁 Refer back to earlier messages</label>
+              <div class="s-note">Uses what the customer already said (product, size, age, date) and mentions it naturally: “the blue one you liked”. A returning customer gets “welcome back” with what they were looking at last time.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bp_refer_back"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🤝 Show empathy when it matters</label>
+              <div class="s-note">Complaint, delay, wrong item, refund or payment problem: the bot first says sorry in a few words, then helps. No offers or upselling in that reply.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bp_empathy"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🫸 Back off when the customer goes quiet</label>
+              <div class="s-note">After “ok”, “will check” or “later”, the bot stops pushing: one short friendly line, no question. In Follow-up V3, a follow-up the customer saw (blue ticks) but didn’t answer makes the next one wait 48 hours.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bp_back_off"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🖼️ Understand stickers and images</label>
+              <div class="s-note">Reads every photo and sticker. A friendly sticker gets a short, natural reply instead of a sales pitch. A harassing or unrelated image is handed to your team (Human Deals, label <code>media-review</code>, private note, owner alert); the bot says nothing to an abusive one.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bp_media_guard"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px">
+              <button class="save-btn" id="saveBotPersona">Save</button>
+              <span class="save-msg" id="saveBotPersonaMsg"></span>
+            </div>
+          </div>
+        </div>
+
         <div class="card" style="margin-bottom:14px" id="manglishWordsCard">
           <div class="settings-section" style="margin-bottom:0">
             <div class="s-head">🔤 Malayalam Manglish Words</div>
@@ -15683,6 +15754,7 @@ function populateBotBehaviorPage(){
   $id('cfgV2FollowupGuard').value=botConfig.v2_followup_guard===true?'Yes':'No';
   REPLY_STYLE_FIELDS.forEach(([id,key])=>{ $id(id).value=botConfig[key]===true?'Yes':'No'; });
   RQ_TOGGLE_KEYS.forEach(key=>{ $id('cfg_'+key).value=botConfig[key]===true?'Yes':'No'; });
+  BP_TOGGLE_KEYS.forEach(key=>{ $id('cfg_'+key).value=botConfig[key]===true?'Yes':'No'; });
   $id('cfgRqOpenerSignatures').value=botConfig.rq_opener_signatures||'';
   $id('cfgRqFactSheet').value=botConfig.rq_fact_sheet_text||'';
   $id('cfgRqUnknownReply').value=botConfig.rq_unknown_reply||'';
@@ -15756,6 +15828,19 @@ $id('saveObjectionHandlingEnabled').addEventListener('click',async()=>{
 const RQ_TOGGLE_KEYS=['rq_burst_wait','rq_dedupe','rq_opener_gate','rq_known_state','rq_language_rule','rq_media_aware','rq_photo_first','rq_soft_optout','rq_fact_sheet',
   'rq_handover_after_fallback','rq_ignore_reactions','rq_ai_error_path','rq_missed_log','rq_delivery_alert'];
 const TR_TOGGLE_KEYS=['tr_fallback_menu','tr_fare_collect','tr_doc_detect'];
+// Settings → Persona & Tone → 🧑 Human-like chat (cloudflare-worker/bot-persona.js). Same shape as
+// Reply Quality: a bot_config boolean per switch, deleted when off.
+const BP_TOGGLE_KEYS=['bp_split_messages','bp_ban_phrases','bp_calm_punctuation','bp_mirror_customer','bp_answer_first','bp_one_question',
+  'bp_read_typing','bp_human_hours','bp_refer_back','bp_empathy','bp_back_off','bp_media_guard'];
+function bpApplyAll(){
+  BP_TOGGLE_KEYS.forEach(key=>{ $id('cfg_'+key).value='Yes'; });
+  $id('saveBotPersonaMsg').textContent='All switches selected — press Save';
+}
+$id('saveBotPersona').addEventListener('click',async()=>{
+  let botConfig={}; try{ botConfig=JSON.parse(clientRecord.bot_config||'{}'); }catch(e){}
+  BP_TOGGLE_KEYS.forEach(key=>{ if($id('cfg_'+key).value==='Yes') botConfig[key]=true; else delete botConfig[key]; });
+  await saveField('saveBotPersona','saveBotPersonaMsg',{bot_config:JSON.stringify(botConfig)});
+});
 function rqApplyRecommended(){
   RQ_TOGGLE_KEYS.forEach(key=>{ if(key!=='rq_fact_sheet'||$id('cfgRqFactSheet').value.trim()) $id('cfg_'+key).value='Yes'; });
   $id('saveReplyQualityMsg').textContent=$id('cfgRqFactSheet').value.trim()?'Recommended set selected — press Save':'Recommended set selected (fill the shop facts to use the fact sheet) — press Save';
