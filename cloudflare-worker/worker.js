@@ -8317,7 +8317,12 @@ async function handleChannelsWhatsappProfilePicture(request, env){
 export async function handleChannelsChatwootSso(request, env){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
-  const c=await getClientById(env, payload.cid);
+  let c=await getClientById(env, payload.cid);
+  // New-signup accounts: the first click usually comes seconds after signup created the Chatwoot
+  // account, while the KV-cached row (eventually consistent, up to ~60 s) still lacks
+  // chatwoot_account_id / chatwoot_user_id — which would hand back the plain login-page link.
+  // Re-read straight from NocoDB in that case.
+  if(isChatwootAutoSso(c) && (!c.chatwoot_account_id || !c.chatwoot_user_id)) c=(await getClientByIdFresh(env, payload.cid).catch(()=>null))||c;
   // Real connection state (same check renderChannelsStatus/hasAccount uses elsewhere) — distinct
   // from chatwoot_user_id below, which only exists for accounts this Worker itself provisioned
   // via handleChannelsCreateAccount's Platform API call. A client connected the older way

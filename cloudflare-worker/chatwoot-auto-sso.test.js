@@ -106,6 +106,19 @@ describe('GET /channels/chatwoot-sso for new-signup accounts', ()=>{
   });
 });
 
+describe('first click right after signup (stale cached row)', ()=>{
+  test('re-reads the row so the owner still gets the one-time login link', async()=>{
+    const stale={...client}; delete stale.chatwoot_user_id; delete stale.chatwoot_account_id;
+    env.MATRI_CACHE={get:async k=>k==='client_cfg:7'?JSON.stringify(stale):null, put:async()=>{}, delete:async()=>{}};
+    try{
+      const {status, data}=await click('boss@x.com');
+      assert.equal(status, 200);
+      assert.equal(data.sso, true);
+      assert.match(data.url, /t11$/);
+    }finally{ delete env.MATRI_CACHE; }
+  });
+});
+
 describe('GET /channels/chatwoot-sso for existing accounts (no flag) is unchanged', ()=>{
   test('teammate without a Chatwoot user keeps the old owner fallback and nothing is created', async()=>{
     delete client.chatwoot_sso_mode;

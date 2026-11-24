@@ -14885,7 +14885,10 @@ async function showWelcomeWhatsappStep(){
     $id('wsOpenChatwootBtn').disabled=true;
     return;
   }
-  try{
+  // New-signup accounts fetch a fresh link at click time instead (wsOpenChatwootInbox →
+  // openChatwootSso): a link fetched now can expire before the button is pressed, and seconds
+  // after signup it can still be the plain login-page link.
+  if(clientRecord?.chatwoot_sso_mode!=='auto') try{
     const r=await fetch(`${CONFIG.WORKER_BASE}/channels/chatwoot-sso?email=${encodeURIComponent(myEmail)}`,{headers:ncAuthHeaders()});
     const data=await r.json().catch(()=>({}));
     if(r.ok && data.url) _wsSsoUrl=data.url;
@@ -17980,7 +17983,9 @@ async function addChannelInbox(){
     const r=await fetch(`${CONFIG.WORKER_BASE}/channels/inbox`,{method:'POST',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify(body)});
     const data=await r.json();
     if(!r.ok) throw new Error(data.error||'HTTP '+r.status);
-    msg.innerHTML=`Created "${esc(data.name)}". <a href="${esc(data.chatwoot_settings_url)}" target="_blank" rel="noopener">Open in Chatwoot →</a>`;
+    msg.innerHTML=clientRecord?.chatwoot_sso_mode==='auto'
+      ? `Created "${esc(data.name)}". <a href="#" onclick="openChatwootSso();return false">Open in Chatwoot →</a>`
+      : `Created "${esc(data.name)}". <a href="${esc(data.chatwoot_settings_url)}" target="_blank" rel="noopener">Open in Chatwoot →</a>`;
     loadChannelsStatus();
   }catch(e){ msg.textContent='Error: '+e.message; }
 }
@@ -17990,9 +17995,11 @@ async function addChannelInbox(){
 // their own Chatwoot agent (see createChatwootAgent/handleChannelsChatwootSso in worker.js)
 // instead of always the account owner's identity.
 async function openChatwootSso(){
+  // Also called from buttons outside the Chats tab (Welcome Setup, Channels), so the Chats-tab
+  // link may not be on the page.
   const link=$id('chatwootSsoLink');
-  const original=link.textContent;
-  link.textContent='Opening…';
+  const original=link?.textContent;
+  if(link) link.textContent='Opening…';
   // New-signup accounts (chatwoot_sso_mode 'auto', see chatwootAutoSso in worker.js): open the tab
   // during the click itself, then point it at the login link once it arrives — a tab opened after
   // an await is blocked as a popup on mobile Safari and by strict popup blockers. Existing
@@ -18011,7 +18018,7 @@ async function openChatwootSso(){
     // back to a direct link instead; that still opens the right place, just not pre-logged-in.
     if(data.sso===false) showToast('Opened Chatwoot — sign in with your Chatwoot password (this account was connected manually, so one-click login isn\'t available).');
   }catch(e){ if(tab) tab.close(); alert('Could not open Chatwoot: '+e.message); }
-  finally{ link.textContent=original; }
+  finally{ if(link) link.textContent=original; }
 }
 
 /* ── BILLING MODULE (Stripe) ──────────────────────────────────────────────
