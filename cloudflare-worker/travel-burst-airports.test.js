@@ -108,3 +108,14 @@ test('SerpApi Google Flights results become chat fares the team books', () => {
   assert.equal(offer.total_amount, 520);
   assert.match(offer.supplier_offer_id, /^serp:TR568:/);
 });
+
+test('country names map to their main airport: Malaysia is Kuala Lumpur (KUL)',()=>{
+  assert.deepEqual(ltParseFlightRoute('trichy to malaysia'),{origin:'TRZ',destination:'KUL'});
+  assert.deepEqual(ltParseFlightRoute('TRZ to Malaysia'),{origin:'TRZ',destination:'KUL'});
+  assert.deepEqual(ltParseFlightRoute('trichy malaysia ticket'),{origin:'TRZ',destination:'KUL'});
+  assert.deepEqual(ltParseFlightRoute('Kochi to Qatar'),{origin:'COK',destination:'DOH'});
+  // A city named with its country keeps the city; airline names are not countries.
+  assert.deepEqual(ltParseFlightRoute('penang malaysia to chennai'),{origin:'PEN',destination:'MAA'});
+  assert.deepEqual(ltParseFlightRoute('muscat to calicut by oman air'),{origin:'MCT',destination:'CCJ'});
+  assert.deepEqual(ltUnknownRouteCities('trichy to malaysia',{origin:'TRZ'}),[]);
+});

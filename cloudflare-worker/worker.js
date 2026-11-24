@@ -23041,7 +23041,16 @@ const LT_AIRPORT_ALIASES=[
   ['FCO',/\brome\b/i],['MXP',/\bmilan\b/i],['MAD',/\bmadrid\b/i],['BCN',/\bbarcelona\b/i],['ZRH',/\bzurich\b/i],['VIE',/\bvienna\b/i],
   ['NBO',/\bnairobi\b/i],['ADD',/\baddis\s*ababa\b/i],['JNB',/\bjohannesburg\b/i],['CMN',/\bcasablanca\b/i],
   ['JFK',/\bnew\s*york\b/i],['YYZ',/\btoronto\b/i],['ORD',/\bchicago\b/i],['IAD',/\bwashington\b/i],['SFO',/\bsan\s*francisco\b/i],['LAX',/\blos\s*angeles\b/i],
-  ['SYD',/\bsydney\b/i],['MEL',/\bmelbourne\b/i],['PER',/\bperth\b/i],['AKL',/\bauckland\b/i]
+  ['SYD',/\bsydney\b/i],['MEL',/\bmelbourne\b/i],['PER',/\bperth\b/i],['AKL',/\bauckland\b/i],
+  // Country names → that country's main airport ("trichy to malaysia" = TRZ → KUL). Kept last so a
+  // city in the same message wins ("Penang, Malaysia" stays PEN). Airline names are not countries.
+  ['KUL',/\bmalaysia\b(?!\s*airlines?)/i,'country'],['BKK',/\bthailand\b/i,'country'],['CMB',/\bsri\s*lanka\b(?!n\s*airlines?)/i,'country'],
+  ['KTM',/\bnepal\b/i,'country'],['CGK',/\bindonesia\b/i,'country'],['MNL',/\bphilippines\b(?!\s*airlines?)/i,'country'],
+  ['SGN',/\bvietnam\b(?!\s*airlines?)/i,'country'],['NRT',/\bjapan\b/i,'country'],['ICN',/\b(?:south\s*)?korea\b/i,'country'],
+  ['DAC',/\bbangladesh\b/i,'country'],['DOH',/\bqatar\b(?!\s*airways?)/i,'country'],['MCT',/\boman\b(?!\s*air)/i,'country'],
+  ['IST',/\b(?:turkey|t[uü]rkiye)\b(?!\s*airlines?)/i,'country'],['CAI',/\begypt\b/i,'country'],['TBS',/\bgeorgia\b/i,'country'],
+  ['GYD',/\bazerbaijan\b/i,'country'],['EVN',/\barmenia\b/i,'country'],['TAS',/\buzbekistan\b/i,'country'],['ALA',/\bkazakhstan\b/i,'country'],
+  ['LHR',/\b(?:united\s*kingdom|england)\b/i,'country']
 ];
 function ltAirportCodeFromText(value){
   const text=String(value||'');
@@ -23073,7 +23082,8 @@ export function ltParseFlightRoute(value){
     // "ഷാർജ കോഴിക്കോട് ഫ്ലൈറ്റ്", "dubai calicut ticket": exactly two named cities, in the order
     // written, unless "from" marks the second one as the origin ("calicut from dubai").
     const found=[];
-    for(const [code,pattern] of LT_AIRPORT_ALIASES){const m=new RegExp(pattern.source,'i').exec(text);if(m&&!/^[A-Z]{3}$/.test(m[0]))found.push({code,at:m.index});}
+    for(const [code,pattern,kind] of LT_AIRPORT_ALIASES){const m=new RegExp(pattern.source,'i').exec(text);if(m&&!/^[A-Z]{3}$/.test(m[0]))found.push({code,at:m.index,country:kind==='country'});}
+    if(found.length>2){const noCountry=found.filter(f=>!f.country);if(noCountry.length===2)found.splice(0,found.length,...noCountry);}
     if(found.length!==2)return null;
     found.sort((a,b)=>a.at-b.at);
     const fromSecond=/\bfrom\s*$/i.test(text.slice(0,found[1].at));
@@ -26186,6 +26196,11 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
     const unknownCities=routeMissing?ltUnknownRouteCities(userText,input):[];
     if(input.guided&&unknownCities.length)
       return {handled:true,reply:`✈️ Sorry, I couldn't find the airport for *${unknownCities.join('* and *')}*.\n\nPlease send the nearest airport city or its 3-letter code — e.g. *SIN to TRZ*.`,buttons,picker};
+    // One side already known ("from trz" after a route we could not fully read): ask only for the other.
+    if(input.guided&&routeMissing&&(input.origin||input.destination)){
+      const known=ltAirportCityName(input.origin||input.destination)||input.origin||input.destination;
+      return {handled:true,reply:input.origin?`✈️ Flying from *${known}* — where to?\nType the city or country — e.g. *Kuala Lumpur* or *Malaysia*.`:`✈️ Flying to *${known}* — where are you flying from?\nType your city — e.g. *Trichy*.`,buttons,picker};
+    }
     if(input.guided&&routeMissing)
       return {handled:true,reply:`✈️ Where are you flying from and to?\n${buttons.length?'Pick a route below, or type it':'Type your route'} — e.g. *Dubai to Kochi*.`,buttons,picker};
     if(input.guided&&!input.departure_date)
