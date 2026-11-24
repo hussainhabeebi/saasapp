@@ -429,6 +429,7 @@ html.cv-mode .ssnav-group{display:none!important}
 .s-subhead{margin:26px 0 12px}
 .s-subhead-title{font-family:var(--disp);font-size:15px;font-weight:700}
 .s-subhead-desc{font-size:12.5px;color:var(--muted)}
+.s-content .card:empty{display:none}
 .s-empty{text-align:center;padding:28px 20px;color:var(--muted);font-size:13px}
 @media(min-width:768px){.ssnav-btn{width:100%;padding:9px 12px}}
 .page-pad{padding:16px}
@@ -2881,7 +2882,7 @@ const ROLES = {
     <div class="page s-page hidden" id="pageUsermanagement">
       <nav class="s-nav" aria-label="Settings"></nav>
       <div class="page-pad s-content">
-        <div class="s-page-head"><h1 class="s-page-title">Team &amp; Access</h1><p class="s-page-desc">Who can sign in, what each person can see, and which deals they can access.</p></div>
+        <div class="s-page-head"><h1 class="s-page-title">Team &amp; Routing</h1><p class="s-page-desc">Your team, who can see what, how new leads are assigned, and the alerts each person gets.</p></div>
         <!-- id="userMgmtCard2" mirrors the pulse-highlight target used to be userMgmtCard on the
              General page (see renderOnboardingChecklist/highlightCard) — that pointer now lands
              here instead. -->
@@ -2977,6 +2978,14 @@ const ROLES = {
             </div>
           </div>
         </div>
+
+        <div class="card" style="margin-bottom:14px" id="leadRoutingCard"></div>
+
+        <div class="card" style="margin-bottom:14px" id="hotAlertsCard"></div>
+
+        <!-- Destination Staff Routing — travel agencies: destination / route → teammate's own number.
+             Rendered by renderDestRoutingCard() from /dest-routing/settings. -->
+        <div class="card" style="margin-bottom:14px;display:none" id="destRoutingCard"></div>
       </div>
     </div>
 
@@ -2988,7 +2997,6 @@ const ROLES = {
              renderLeadRoutingSettings(); only visible to the account owner. -->
         <!-- Hot Lead Alerts — WhatsApp DM to the lead's owner the moment a lead turns hot. Rendered
              by renderHotAlertsCard() from /hot-alerts/config; editable by the account owner only. -->
-        <div class="card" style="margin-bottom:14px" id="hotAlertsCard"></div>
 
         <div class="card" style="margin-bottom:14px">
           <div class="settings-section" style="margin-bottom:0">
@@ -3624,7 +3632,7 @@ const ROLES = {
     <div class="page s-page hidden" id="pagePipeline">
       <nav class="s-nav" aria-label="Settings"></nav>
       <div class="page-pad s-content">
-        <div class="s-page-head"><h1 class="s-page-title">Pipeline &amp; Routing</h1><p class="s-page-desc">Your deal stages and how new leads are assigned to teammates.</p></div>
+        <div class="s-page-head"><h1 class="s-page-title">Pipeline Stages</h1><p class="s-page-desc">The stages every lead moves through.</p></div>
         <div class="card" style="margin-bottom:14px">
           <div class="settings-section" id="pipelineStagesSection" style="margin-bottom:0">
             <div class="s-head">🗂 Pipeline Stages</div>
@@ -3634,7 +3642,6 @@ const ROLES = {
           </div>
         </div>
 
-        <div class="card" style="margin-bottom:14px" id="leadRoutingCard"></div>
       </div>
     </div>
 
@@ -4406,9 +4413,6 @@ const ROLES = {
           </div>
         </div>
 
-        <!-- Destination Staff Routing — travel agencies: destination / route → teammate's own number.
-             Rendered by renderDestRoutingCard() from /dest-routing/settings. -->
-        <div class="card" style="margin-bottom:14px;display:none" id="destRoutingCard"></div>
       </div>
     </div>
 
@@ -6446,13 +6450,13 @@ const SETTINGS_ICONS={
 function settingsIcon(name){ return `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SETTINGS_ICONS[name]||''}</svg>`; }
 function industryHasSettings(){
   const ind=String(clientRecord?.industry||'').toLowerCase();
-  return clientRecord?.ecom_enabled==='Yes'||ind==='ecommerce'||ind==='education'||(typeof dsrIsAgencyClient==='function'&&dsrIsAgencyClient());
+  return clientRecord?.ecom_enabled==='Yes'||ind==='ecommerce'||ind==='education'||ind==='travel';
 }
 const SETTINGS_NAV=[
   {group:'Workspace', items:[
     {key:'settings',        label:'Business Profile',      icon:'building'},
     {key:'peoplecontacts',  label:'Company & Contacts',    icon:'contact'},
-    {key:'usermanagement',  label:'Team & Access',         icon:'users'},
+    {key:'usermanagement',  label:'Team & Routing',        icon:'users'},
     {key:'notifications',   label:'Notifications',         icon:'bell'},
     {key:'billing',         label:'Plan & Billing',        icon:'card', show:()=>[...document.querySelectorAll('[data-page="billing"]')].some(t=>t.style.display!=='none')},
   ]},
@@ -6464,7 +6468,7 @@ const SETTINGS_NAV=[
     {key:'voice',           label:'Voice',                 icon:'mic'},
   ]},
   {group:'Sales', items:[
-    {key:'pipeline',        label:'Pipeline & Routing',    icon:'kanban'},
+    {key:'pipeline',        label:'Pipeline Stages',       icon:'kanban', show:()=>!pipelineUsesStatusBoard()}, // travel uses its status board instead
     {key:'playbook',        label:'Sales Playbook',        icon:'target'},
     {key:'sfollowups',      label:'Follow-ups',            icon:'repeat'},
     {key:'ordering',        label:'Orders & Booking',      icon:'bag'},
@@ -6504,7 +6508,7 @@ function industrySettingsInit(){
 const SETTINGS_INIT={
   settings:        ()=>[populateSettings, populateBotBehaviorPage],
   peoplecontacts:  ()=>[peopleContactsInit],
-  usermanagement:  ()=>[populateSettings],
+  usermanagement:  ()=>[populateUserManagementPage, populateHdVisibility],
   notifications:   ()=>[populateSettings],
   aipersona:       ()=>[populateSettings, populateBotBehaviorPage],
   knowledgebase:   ()=>[populateKbNotes, renderKnowledgeBase],
@@ -7811,7 +7815,7 @@ async function savePipelineStages(){
 // Settings → "Pipeline Stages" summary row.
 function renderPipelineStagesSettings(){
   const el=$id('pipelineStagesSummary'); if(!el) return;
-  const sec=$id('pipelineStagesSection'); if(sec) sec.style.display=pipelineUsesStatusBoard()?'none':'';
+  const sec=$id('pipelineStagesSection'); if(sec) (sec.closest('.card')||sec).style.display=pipelineUsesStatusBoard()?'none':'';
   el.innerHTML=pipelineBoardStages().map(s=>`<span class="seg-chip">${esc(stageLabel(s))}</span>`).join(' ');
 }
 
@@ -13361,7 +13365,7 @@ function renderLeadgenCard(){
       <label class="form-label">Country code for numbers entered without one</label>
       <input class="form-input" id="lgCc" type="text" value="+${esc(cfg.default_country_code)}" style="max-width:90px;margin-bottom:10px">
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="save-btn" onclick="leadgenSave()">Save</button><span class="save-msg" id="lgSaveMsg"></span></div>
-      <div class="s-note" style="margin-top:8px">The lead's owner also gets a 🔥 alert if <a href="#" onclick="navigate('notifications');return false">Hot Lead Alerts</a> is on.</div>
+      <div class="s-note" style="margin-top:8px">The lead's owner also gets a 🔥 alert if <a href="#" onclick="navigate('usermanagement');return false">Hot Lead Alerts</a> is on.</div>
     </div>
     ${log?`<div style="margin-top:14px;padding-top:10px;border-top:1px solid var(--line)"><div style="font-weight:700;font-size:13px;margin-bottom:4px">Recent lead-form leads</div>${log}</div>`:''}`;
 }
@@ -14371,6 +14375,16 @@ function populateKbNotes(){
   $id('kbFileList').innerHTML='';
   $id('kbStatus').textContent=_kbText?`${_kbText.length.toLocaleString()} characters loaded`:'';
 }
+// Team & Routing → Human Deals Visibility. Only the account owner / Admin / General Manager set this;
+// staff see it read-only.
+function populateHdVisibility(){
+  let cfg={}; try{ cfg=JSON.parse(clientRecord?.bot_config||'{}')||{}; }catch(e){}
+  $id('cfgHdVisibility').value=cfg.hd_visibility==='owner'?'owner':'all';
+  const hdAdmin=seesAllLeads();
+  $id('cfgHdVisibility').disabled=!hdAdmin;
+  $id('saveHdVisibility').style.display=hdAdmin?'':'none';
+  $id('saveHdVisibilityMsg').textContent=hdAdmin?'':'Set by your admin';
+}
 function populateSettings(){
   if(!clientRecord)return;
   // Team member roster/creation now lives on its own page — see populateUserManagementPage().
@@ -14418,12 +14432,7 @@ function populateSettings(){
   $id('cfgNotifEmail').value=clientRecord.notification_email||'';
   $id('cfgSlackWebhook').value=clientRecord.slack_webhook_url||'';
   $id('cfgSlaMinutes').value=clientRecord.sla_minutes||'15';
-  $id('cfgHdVisibility').value=ecomBotConfig.hd_visibility==='owner'?'owner':'all';
-  // Only the account owner / Admin / General Manager set this; staff see it read-only.
-  const hdAdmin=seesAllLeads();
-  $id('cfgHdVisibility').disabled=!hdAdmin;
-  $id('saveHdVisibility').style.display=hdAdmin?'':'none';
-  $id('saveHdVisibilityMsg').textContent=hdAdmin?'':'Set by your admin';
+  populateHdVisibility();
   $id('cfgDealCurrency').value=clientRecord.deal_currency||'AED';
   populateObjectionPlaybook();
   loadQualQuestions();

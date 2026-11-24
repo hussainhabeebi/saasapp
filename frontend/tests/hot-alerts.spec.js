@@ -50,7 +50,7 @@ async function boot(page, { pageId, me = 'boss@x.com', teamWhatsapp = {}, leadge
 }
 
 test('owner turns alerts on, creates the template and sees who is missing a number', async ({ page }) => {
-  const calls = await boot(page, { pageId: 'pageNotifications', teamWhatsapp: { 'boss@x.com': '919000000001' } });
+  const calls = await boot(page, { pageId: 'pageUsermanagement', teamWhatsapp: { 'boss@x.com': '919000000001' } });
   await page.evaluate(() => window.renderHotAlertsCard());
   const card = page.locator('#hotAlertsCard');
   await expect(card.locator('#hotAlertsBadge')).toHaveText('Off');

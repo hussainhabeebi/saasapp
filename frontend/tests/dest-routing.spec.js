@@ -28,7 +28,7 @@ async function boot(page, config) {
     document.getElementById('app').classList.add('show');
     document.getElementById('gate')?.style.setProperty('display', 'none');
     document.querySelectorAll('.page').forEach((p) => p.classList.add('hidden'));
-    document.getElementById('pageIndustrysettings').classList.remove('hidden');
+    document.getElementById('pageUsermanagement').classList.remove('hidden');
     // @ts-ignore
     clientId = 7; clientRecord = { Id: 7, industry: 'travel', authentik_email: 'boss@x.com', team_emails: 'sruthi@x.com,rinsha@x.com,adil@x.com,ismail@x.com' }; sessionToken = 't'; myEmail = 'boss@x.com';
   });
