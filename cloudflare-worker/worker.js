@@ -23489,24 +23489,29 @@ export function ltFormatChatOffers(offers,opts={}){
   const cabin=String(top[0].cabin||'economy').replace('_',' ');
   const count=top.length===1?'a flight':`${top.length} flights`;
   const hasDirect=top.some(o=>ltOfferStops(o)===0),hasConnecting=top.some(o=>ltOfferStops(o)>0);
-  const lines=[`✈️ I found ${count} from ${firstLeg.origin||'—'} to ${firstLeg.destination||'—'}${dateLabel?` on ${dateLabel}`:''} (${cabin}${opts.filterLabel?` · ${opts.filterLabel}`:''}).${!opts.sort&&hasDirect&&hasConnecting?' Direct flights are listed first.':''}`];
+  const roundTrip=opts.tripType==='round_trip',retLabel=roundTrip&&opts.returnDate?ltFlightDate(opts.returnDate)||opts.returnDate:'';
+  const to=roundTrip?opts.destination||firstLeg.destination:firstLeg.destination;
+  const lines=[`✈️ I found ${count} from ${firstLeg.origin||'—'} to ${to||'—'}${dateLabel?` on ${dateLabel}`:''}${roundTrip?` · 🔁 round trip${retLabel?`, returning ${retLabel}`:''}`:''} (${cabin}${opts.filterLabel?` · ${opts.filterLabel}`:''}).${!opts.sort&&hasDirect&&hasConnecting?' Direct flights are listed first.':''}`];
+  const withReturn=(o,text)=>{const r=ltOfferReturnLine(o,opts);return r?`${text}\n${r}`:text;};
+  // One-way results: say round trips are one reply away.
+  const tripHint=opts.tripHint&&!roundTrip?'\n🔁 Need a return ticket too? Reply *round trip*.':'';
   if(opts.note)lines.unshift(opts.note);
   const tags=opts.style==='highlighted'?ltChatFareTags(top,showFares):[];
   // Settings → Travel Settings → Fare card style "Nanthana": a trip summary, then each flight as a
   // "FLIGHT DETAILS" block between divider lines (its own layout, so the Direct flights list
   // option does not apply to it).
   if(opts.style==='nanthana'){
-    const out=[...(opts.note?[opts.note]:[]),ltNanthanaSummary(top[0],opts),...top.map((o,i)=>ltNanthanaFareCard(o,i,showFares))];
+    const out=[...(opts.note?[opts.note]:[]),ltNanthanaSummary(top[0],opts),...top.map((o,i)=>withReturn(o,ltNanthanaFareCard(o,i,showFares)))];
     out.push(showFares
-      ?`Tap the option you'd like to book below.${opts.filterHint?'\nTo filter, reply e.g. *direct only*, *morning*, *cheapest*, *under 30000* or an airline like *flynas only*.':''}\n_Fares may change until checkout._${ltChatFxNote(top)}`
-      :`Tap the option you'd like to book below — the fare is shown at checkout.${opts.filterHint?'\nTo filter, reply e.g. *direct only*, *morning* or an airline like *flynas only*.':''}`);
+      ?`Tap the option you'd like to book below.${opts.filterHint?'\nTo filter, reply e.g. *direct only*, *morning*, *cheapest*, *under 30000* or an airline like *flynas only*.':''}${tripHint}\n_Fares may change until checkout._${ltChatFxNote(top)}`
+      :`Tap the option you'd like to book below — the fare is shown at checkout.${opts.filterHint?'\nTo filter, reply e.g. *direct only*, *morning* or an airline like *flynas only*.':''}${tripHint}`);
     return out.join('\n\n');
   }
   if(opts.directList){
     // Travel Settings → Direct flights list: each section is its own message block, each flight a
     // card with one detail per line. Without a customer sort the order is already direct-first,
     // so the option numbers still match the Book Option buttons.
-    const cards=top.map((o,i)=>({i,direct:ltOfferStops(o)===0,text:ltListFareCard(o,i,tags[i],showFares)}));
+    const cards=top.map((o,i)=>({i,direct:ltOfferStops(o)===0,text:withReturn(o,ltListFareCard(o,i,tags[i],showFares))}));
     const direct=cards.filter(x=>x.direct),connecting=cards.filter(x=>!x.direct);
     if(!opts.sort&&direct.length&&connecting.length){
       lines.push(`✈️ *Direct flights (${direct.length})*\n━━━━━━━━━━━━\n\n${direct.map(x=>x.text).join('\n\n')}`);
@@ -23516,7 +23521,7 @@ export function ltFormatChatOffers(offers,opts={}){
     }else lines.push(cards.map(x=>x.text).join('\n\n'));
   }else top.forEach((o,i)=>{
     const leg=Array.isArray(o.itinerary)?o.itinerary[0]||{}:{};
-    if(opts.style==='highlighted'){lines.push(ltHighlightedFareCard(o,i,tags[i],showFares));return;}
+    if(opts.style==='highlighted'){lines.push(withReturn(o,ltHighlightedFareCard(o,i,tags[i],showFares)));return;}
     const duration=Number(leg.duration||0),durationText=duration?`${Math.floor(duration/60)}h ${duration%60}m`:'duration not provided';
     const depart=ltFlightTime(leg.departureTime),arrive=ltFlightTime(leg.arrivalTime);
     const stops=Number(leg.stops||0),stopsText=stops===0?'Direct':`${stops} stop${stops===1?'':'s'}`;
@@ -23526,11 +23531,11 @@ export function ltFormatChatOffers(offers,opts={}){
     const seats=o.seats_left==null?'':Number(o.seats_left)===1?'only 1 seat left':`${o.seats_left} seats left`;
     if(showFares)line+=`\nFare: *${ltFxFormat(o.total_amount,o.currency)}*${seats?' · '+seats:''}`;
     else if(seats)line+=`\n${seats.replace(/^./,ch=>ch.toUpperCase())}`;
-    lines.push(line);
+    lines.push(withReturn(o,line));
   });
   lines.push(showFares
-    ?`Tap the option you'd like to book below.${opts.filterHint?'\nTo filter, reply e.g. *direct only*, *morning*, *cheapest*, *under 30000* or an airline like *flynas only*.':''}\n_Fares may change until checkout._${ltChatFxNote(top)}`
-    :`Tap the option you'd like to book below — the fare is shown at checkout.${opts.filterHint?'\nTo filter, reply e.g. *direct only*, *morning* or an airline like *flynas only*.':''}`);
+    ?`Tap the option you'd like to book below.${opts.filterHint?'\nTo filter, reply e.g. *direct only*, *morning*, *cheapest*, *under 30000* or an airline like *flynas only*.':''}${tripHint}\n_Fares may change until checkout._${ltChatFxNote(top)}`
+    :`Tap the option you'd like to book below — the fare is shown at checkout.${opts.filterHint?'\nTo filter, reply e.g. *direct only*, *morning* or an airline like *flynas only*.':''}${tripHint}`);
   return lines.join('\n\n');
 }
 // Settings → Travel Settings → Fare card style "Highlighted": each option labelled (cheapest,
@@ -23624,7 +23629,7 @@ function ltNanthanaSummary(first,opts={}){
   const p=opts.pax||{},a=Number(p.adults||1),ch=Number(p.children||0),inf=Number(p.infants||0);
   const pax=[`${a} Adult${a===1?'':'s'}`,ch&&`${ch} Child${ch===1?'':'ren'}`,inf&&`${inf} Infant${inf===1?'':'s'}`].filter(Boolean).join(', ');
   const cabin=String(first?.cabin||'economy').replace('_',' ').replace(/\b\p{Ll}/gu,c=>c.toUpperCase());
-  return [`📍 *Route:* ${leg.origin||'—'} → ${leg.destination||'—'}`,`🛫 *Journey Type:* ${opts.tripType==='round_trip'?'Round-trip':'One-way'}`,`👤 *Passengers:* ${pax}`,`💺 *Class:* ${cabin}`].join('\n');
+  return [`📍 *Route:* ${leg.origin||'—'} → ${leg.destination||'—'}`,`🛫 *Journey Type:* ${opts.tripType==='round_trip'?`Round-trip${opts.returnDate?` (return ${ltFlightDate(opts.returnDate)||opts.returnDate})`:''}`:'One-way'}`,`👤 *Passengers:* ${pax}`,`💺 *Class:* ${cabin}`].join('\n');
 }
 export function ltNanthanaFareCard(o,i,showFares=true){
   const leg=Array.isArray(o.itinerary)?o.itinerary[0]||{}:{};
@@ -23684,9 +23689,37 @@ async function ltRepriceStoredChatOffers(env,clientId,phone,offers,requested='')
   return ltConvertStoredChatOffers(offers,await ltPoomasFxContext(env,clientId,info.fx));
 }
 
-export function ltExactRouteOffers(offers,origin,destination){
+export function ltExactRouteOffers(offers,origin,destination,tripType='one_way'){
   const wantedOrigin=String(origin||'').trim().toUpperCase(),wantedDestination=String(destination||'').trim().toUpperCase();
-  return (offers||[]).filter(o=>{const legs=Array.isArray(o?.itinerary)?o.itinerary:[],first=legs[0]||{},last=legs[legs.length-1]||first;return String(first.origin||'').trim().toUpperCase()===wantedOrigin&&String(last.destination||'').trim().toUpperCase()===wantedDestination;});
+  const up=v=>String(v||'').trim().toUpperCase();
+  return (offers||[]).filter(o=>{
+    const legs=Array.isArray(o?.itinerary)?o.itinerary:[],first=legs[0]||{},last=legs[legs.length-1]||first;
+    if(up(first.origin)!==wantedOrigin)return false;
+    // A round-trip fare can list the way back too (… → KUL → TRZ): it only has to reach the destination.
+    return tripType==='round_trip'?legs.some(l=>up(l?.destination)===wantedDestination):up(last.destination)===wantedDestination;
+  });
+}
+// The way back of a round-trip fare: a return object from the supplier (returnFlight / inbound /
+// returnDepartureTime …), or the legs after the one that reached the destination. null when the
+// supplier did not say.
+export function ltOfferReturnLeg(o,destination=''){
+  const raw=o?.raw||{},pick=x=>Array.isArray(x)?x[0]:x;
+  const obj=[raw.returnFlight,raw.return_flight,raw.inbound,raw.inboundFlight,raw.returnLeg,raw.return_leg,raw.returnJourney,raw.return&&typeof raw.return==='object'?raw.return:null].map(pick).find(x=>x&&typeof x==='object');
+  const leg=x=>({departureTime:x.departureTime||x.departure_time||x.departure||'',arrivalTime:x.arrivalTime||x.arrival_time||x.arrival||'',flightNumber:String(x.flightNumber||x.flight_number||x.flightNo||'').trim(),airline:String(x.airlineName||x.airline_name||x.airline||'').trim(),stops:Number(x.stops||0),duration:Number(x.duration||0)});
+  if(obj)return leg(obj);
+  if(raw.returnDepartureTime||raw.return_departure_time)return leg({departureTime:raw.returnDepartureTime||raw.return_departure_time,arrivalTime:raw.returnArrivalTime||raw.return_arrival_time,flightNumber:raw.returnFlightNumber||raw.return_flight_number,stops:raw.returnStops,duration:raw.returnDuration});
+  const legs=Array.isArray(o?.itinerary)?o.itinerary:[],dest=String(destination||'').toUpperCase();
+  const at=dest?legs.findIndex((l,i)=>i>0&&String(l?.origin||'').toUpperCase()===dest):-1;
+  if(at>0){const back=legs.slice(at),end=back[back.length-1];return {departureTime:back[0].departureTime||'',arrivalTime:end.arrivalTime||'',flightNumber:String(back[0].flightNumber||back[0].flight_number||'').trim(),airline:'',stops:back.length-1,duration:0};}
+  return null;
+}
+// "🔁 Return: 27 Dec 09:00 → 14:30 · AI 6510" under each round-trip fare.
+function ltOfferReturnLine(o,opts={}){
+  if(opts.tripType!=='round_trip')return '';
+  const r=ltOfferReturnLeg(o,opts.destination);
+  if(!r||!r.departureTime)return opts.returnDate?`🔁 *Return:* ${ltFlightDate(opts.returnDate)||opts.returnDate} (included in this fare)`:'';
+  const plus=ltArrivalDayOffset(r.departureTime,r.arrivalTime);
+  return `🔁 *Return:* ${ltFlightTime(r.departureTime)}${r.arrivalTime?` → ${ltFlightTime(r.arrivalTime)}${plus?` (+${plus})`:''}`:''}${r.flightNumber?` · ${r.flightNumber}`:''}${r.stops?` · ${r.stops} stop${r.stops===1?'':'s'}`:''}`;
 }
 
 async function ltEnsureChatSearchDraftSchema(env){
@@ -26059,6 +26092,55 @@ export function ltManualBookingStaffNote(selected,passenger,phone,pax={}){
   return `📝 Manual flight booking request (${selected.manual?`${selected.supplier||'team-booked'} fare — no online booking for this supplier`:'online booking is off'})\n✈️ ${ltSelectedFlightLine(selected)}${selected.total?`\nFare shown: ${ltFxFormat(selected.total,selected.currency)}`:''}\nFare ID: ${selected.fareId||'—'}${selected.supplier?` (${selected.supplier})`:''}\n👤 ${passenger.name||'—'} · ${passenger.email||'—'} · ${phone||''}${ltPassengerPassportLine(passenger)?`\n${ltPassengerPassportLine(passenger)}`:''}\n👥 ${ltPaxSummary(pax)}\nBook it with the supplier, then send the customer the payment details. Saved in Live Agency → Quotes.`;
 }
 
+// ── Round trips in chat ──────────────────────────────────────────────────────────────────────
+// "round trip", "return ticket", "two way", "up and down" → round_trip; "one way" → one_way.
+// The return date: what follows "return / back / coming back" ("return on 27 Dec"), or the second
+// of two dates ("20 Dec to 27 Dec"). {trip_type?, return_date?, departure_text} — departure_text is
+// the message with the return part cut off, so the departure date is never read from it.
+const LT_ONE_WAY=/\b(?:one[\s-]?way|onward\s+only|single\s+(?:trip|journey|ticket))\b/i;
+const LT_ROUND_TRIP=/\b(?:round[\s-]?trip|two[\s-]?way|up\s*(?:and|&|n)\s*down|return\s+(?:tickets?|trip|flights?|fares?|journey)|with\s+return|both\s+ways?|to\s+and\s+fro)\b/i;
+const LT_RETURN_MARK=/\b(?:return(?:ing)?|coming\s+back|come\s+back|back)\b(?:\s+(?:on|date|by|is))?/i;
+export function ltParseChatTripType(value,now=new Date()){
+  const text=ltLocalTravelText(value),out={departure_text:text};
+  if(LT_ONE_WAY.test(text)){out.trip_type='one_way';return out;}
+  if(LT_ROUND_TRIP.test(text))out.trip_type='round_trip';
+  const mark=LT_RETURN_MARK.exec(text);
+  if(mark){
+    const after=text.slice(mark.index+mark[0].length),date=ltParseConversationalFlightDate(after,now);
+    if(date){out.trip_type='round_trip';out.return_date=date;out.departure_text=text.slice(0,mark.index);}
+    else if(/^\s*(?:tickets?|trip|flights?|fares?|journey|also|too|as\s+well)?\s*$/i.test(after.split('\n')[0])&&/\breturn\b/i.test(mark[0]))out.trip_type='round_trip';
+  }
+  if(!out.return_date){
+    // "20 Dec to 27 Dec", "20/12 - 27/12": two dates joined by to / till / until / a dash.
+    const words=text.split(/\s+/);
+    for(let i=1;i<words.length-1&&!out.return_date;i++){
+      if(!/^(?:to|till|until|-|–|—)$/i.test(words[i]))continue;
+      const a=ltParseConversationalFlightDate(words.slice(Math.max(0,i-3),i).join(' '),now),b=ltParseConversationalFlightDate(words.slice(i+1,i+4).join(' '),now);
+      if(a&&b&&b>a){out.trip_type='round_trip';out.return_date=b;out.departure_text=words.slice(0,i).join(' ');}
+    }
+  }
+  return out;
+}
+// A short "round trip" / "return also" / "one way" after fares were shown: same search, other trip type.
+export function ltChatTripSwitch(value){
+  const text=ltLocalTravelText(value).trim();
+  if(!text||text.length>60)return null;
+  const t=ltParseChatTripType(text);
+  if(!t.trip_type)return null;
+  const rest=text.replace(LT_ONE_WAY,' ').replace(LT_ROUND_TRIP,' ').replace(LT_RETURN_MARK,' ').replace(/\b(?:i\s+)?(?:need|want|show|give|check|also|too|please|pls|ticket|tickets|fare|fares|flight|flights|the|a|for|on|me|option|options|price|prices|as\s+well)\b/gi,' ');
+  const dateFree=t.return_date?rest.replace(/\d{1,2}(?:st|nd|rd|th)?[\s/.-]*(?:[a-z]{3,9}|\d{1,2})(?:[\s/.-]*\d{2,4})?|[a-z]{3,9}\s+\d{1,2}/gi,' '):rest;
+  return /^[\s,.!?]*$/.test(dateFree)?t:null;
+}
+// Return-date picker rows: the 9 days after departure (plus "type a date").
+export function ltChatReturnDateRows(departure,typeOption=false){
+  const d=/^\d{4}-\d{2}-\d{2}$/.test(String(departure||''))?new Date(`${departure}T00:00:00Z`):new Date();
+  const rows=ltMenuDateRows(d);
+  return typeOption?[...rows,{title:'✍️ Type a date',value:'type a date',description:'Any other date, e.g. 27 Dec or 27/12/2026'}]:rows;
+}
+export function ltChatTripTypeButtons(){
+  return [{title:'➡️ One way',value:'one way'},{title:'🔁 Round trip',value:'round trip'}];
+}
+
 function ltMergeChatFlightDraft(draft,input,userText,fxPrefs={}){
   const old=draft||{},next={...old},text=String(userText||'');
   const route=ltParseFlightRoute(text);
@@ -26077,7 +26159,17 @@ function ltMergeChatFlightDraft(draft,input,userText,fxPrefs={}){
     next.origin=guess;next.destination=old.destination;
   }
   else{next.origin=old.origin||input.origin;next.destination=old.destination||input.destination}
-  const date=ltParseConversationalFlightDate(text);next.departure_date=date||old.departure_date||input.departure_date;
+  // Round trip: "return 27 Dec" / "20 Dec to 27 Dec" fill the return date; a lone date sent while
+  // the return date is the one still missing is the return date.
+  const trip=ltParseChatTripType(text);
+  next.trip_type=trip.trip_type||old.trip_type||input.trip_type||'one_way';
+  const date=ltParseConversationalFlightDate(trip.departure_text);
+  const awaitingReturn=next.trip_type==='round_trip'&&(old.departure_date||input.departure_date)&&!old.return_date&&!trip.return_date&&!route;
+  if(date&&awaitingReturn&&old.departure_date){next.departure_date=old.departure_date;next.return_date=date;}
+  else{next.departure_date=date||old.departure_date||input.departure_date;next.return_date=trip.return_date||old.return_date||input.return_date||'';}
+  if(next.trip_type==='one_way')next.return_date='';
+  // A return before the departure is not a return date: ask again.
+  if(next.return_date&&next.departure_date&&next.return_date<next.departure_date)next.return_date='';
   const adult=text.match(/\b(\d+)\s*adults?\b/i),child=text.match(/\b(\d+)\s*(?:children|child)\b/i),infant=text.match(/\b(\d+)\s*infants?\b/i);
   next.adults=adult?Number(adult[1]):(old.adults??input.adults??1);
   next.children=child?Number(child[1]):(old.children??input.children??0);
@@ -26087,7 +26179,6 @@ function ltMergeChatFlightDraft(draft,input,userText,fxPrefs={}){
   // The extractor's own currency guess is ignored: it tends to invent one the customer never asked for.
   const asked=fxPrefs.allowOverride===false?'':ltFxCurrencyFromText(text);
   next.currency=asked||old.currency||(fxPrefs.allowOverride===false?'':fxPrefs.phoneCurrency)||fxPrefs.defaultCurrency||'AED';
-  next.trip_type=old.trip_type||input.trip_type||'one_way';next.return_date=old.return_date||input.return_date||'';
   next.filters=ltMergeChatFlightFilters(old.filters,ltParseChatFlightFilters(text));
   return ltNormalizeChatFlightRequest(next,fxPrefs.defaultCurrency||'AED');
 }
@@ -26218,7 +26309,9 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
   const lastAssistant=[...(history||[])].reverse().find(x=>x?.role==='assistant')?.content||'';
   const continuing=/I can check live ticket prices for you/i.test(lastAssistant)||Boolean(draft);
   const bookingAsk=!draft&&ltChatBookingRequest(userText);
-  const lastSearch=!draft&&(ltChatFlightFilterRefinement(userText)||bookingAsk)?await ltLoadChatLastSearch(env,clientId,phone):null;
+  // "round trip" / "return 27 Dec" / "one way" right after fares were shown: same search, other trip type.
+  const tripSwitch=!draft?ltChatTripSwitch(userText):null;
+  const lastSearch=!draft&&(ltChatFlightFilterRefinement(userText)||bookingAsk||tripSwitch)?await ltLoadChatLastSearch(env,clientId,phone):null;
   // "yes" / "any cheap one" right after the customer asked for a route the AI only discussed.
   const goAhead=!draft&&!lastSearch&&!ltChatFlightIntent(userText)&&ltChatFlightGoAhead(userText)
     &&(history||[]).filter(x=>x?.role!=='assistant'&&x?.content).slice(-4).some(x=>ltChatFlightIntent(x.content));
@@ -26250,11 +26343,13 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
   // silently searched again.
   const freshAsk=flowOn&&!draft&&!lastSearch&&!goAhead;
   // A filter-only follow-up re-runs the last search with the new filter; no extraction needed.
-  const input=lastSearch?ltNormalizeChatFlightRequest({...lastSearch,filters:ltMergeChatFlightFilters(lastSearch.filters,ltParseChatFlightFilters(userText))},fxSettings.default_currency)
+  const input=lastSearch?ltNormalizeChatFlightRequest({...lastSearch,...(tripSwitch?{trip_type:tripSwitch.trip_type,return_date:tripSwitch.trip_type==='round_trip'?tripSwitch.return_date||'':''}:{}),filters:ltMergeChatFlightFilters(lastSearch.filters,ltParseChatFlightFilters(userText))},fxSettings.default_currency)
     :ltMergeChatFlightDraft(draft,await engineExtractChatFlightRequest(env,c,userText,freshAsk||ltChatRouteAttempt(userText)?[]:history),userText,{defaultCurrency:fxSettings.default_currency,allowOverride:!!fxSettings.allow_currency_override,phoneCurrency:fxSettings.auto_detect_phone_currency?ltFxCurrencyFromPhone(phone):''});
   // Guided search (a new request, or Live Flights from the menu): route → date → passengers.
   if(flowOn&&(draft?.guided||freshAsk)){
     input.guided=true;input.pax_done=Boolean(draft?.pax_done);
+    // One way / round trip: asked once the date is known, unless the customer already said.
+    input.trip_chosen=Boolean(draft?.trip_chosen)||!!ltParseChatTripType(userText).trip_type;
     const paxText=ltLocalTravelText(userText),pax=!input.pax_done&&ltMenuParsePax(paxText);
     if(pax&&(draft?.pax_asked||!/^\s*\d\s*$/.test(paxText))){Object.assign(input,pax);input.pax_done=true;}
   }
@@ -26297,6 +26392,15 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
       return {handled:true,reply:`✈️ Where are you flying from and to?\n${buttons.length?'Pick a route below, or type it':'Type your route'} — e.g. *Dubai to Kochi*.`,buttons,picker};
     if(input.guided&&!input.departure_date)
       return {handled:true,reply:`📅 When are you flying *${input.origin} → ${input.destination}*?\n\nPick a date below, or type one — e.g. *20 Nov*.`,buttons,picker};
+    // Round trip with the return date still missing: the return-date picker (days after departure).
+    if(!routeMissing&&input.departure_date&&input.trip_type==='round_trip'&&!input.return_date){
+      const back=`*${input.destination} → ${input.origin}*`,ex=ltFlightDate(new Date(Date.parse(`${input.departure_date}T00:00:00Z`)+7*86400000).toISOString())||'27 Dec';
+      if(ltChatTypeDateAsk(userText))return {handled:true,reply:`✍️ Please type your return date for ${back}.\n\nAny of these work:\n• *${ex}*\n• *return ${ex}*`};
+      const rows=flowOn||datePicker?ltChatReturnDateRows(input.departure_date,datePicker):[];
+      const early=ltParseConversationalFlightDate(ltParseChatTripType(userText).departure_text)||ltParseChatTripType(userText).return_date;
+      const warn=early&&early<input.departure_date?`⚠️ The return date must be after your departure on ${input.departure_date}.\n\n`:'';
+      return {handled:true,reply:`${warn}🔁 When are you returning ${back}?\n\n${rows.length?'Pick a date below, or type one':'Type the date'} — e.g. *${ex}*.`,...(rows.length?{buttons:rows,picker:{button:'📅 Return date',section:'Dates'}}:{})};
+    }
     if(datePicker)
       return {handled:true,reply:ltChatDatePickerText(input),buttons,picker};
     const filterLabel=ltChatFlightFilterLabel(input.filters);
@@ -26307,9 +26411,13 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
       return {handled:true,reply:`Yes, we offer flight tickets ✈️\n\nWhich destination are you travelling to? Please also share your departure city and travel date.\n\nExample: Dubai to Kochi on 20 Oct, 1 adult, economy.`,...(flowOn?{buttons,picker}:{})};
     return {handled:true,reply:`I saved the details received so far${known?': '+known:''}. Please send only: ${input.missing.join(', ')}.\n\nExample: DXB to COK on 2026-09-20, 1 adult, economy.`,...(flowOn||buttons.length?{buttons,picker}:{})};
   }
+  if(input.guided&&!input.trip_chosen&&!input.pax_done){
+    await ltSaveChatSearchDraft(env,clientId,phone,{...input,trip_asked:true});
+    return {handled:true,reply:`🔁 One way or round trip for *${input.origin} → ${input.destination}* on ${input.departure_date}?\n\nTap below, or type *one way* / *round trip* — you can add the return date too, e.g. *return 27 Dec*.`,buttons:ltChatTripTypeButtons()};
+  }
   if(input.guided&&!input.pax_done){
     await ltSaveChatSearchDraft(env,clientId,phone,{...input,pax_asked:true});
-    return {handled:true,reply:`👥 How many passengers are flying *${input.origin} → ${input.destination}* on ${input.departure_date}?\n\nTap below, or type e.g. *2 adults 1 child*.`,buttons:ltMenuPaxButtons()};
+    return {handled:true,reply:`👥 How many passengers are flying *${input.origin} → ${input.destination}* on ${input.departure_date}${input.trip_type==='round_trip'&&input.return_date?` (returning ${input.return_date})`:''}?\n\nTap below, or type e.g. *2 adults 1 child*.`,buttons:ltMenuPaxButtons()};
   }
   await ltSaveChatSearchDraft(env,clientId,phone,input);
   try{
@@ -26335,7 +26443,7 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
     const failed=searched.filter(r=>r?.error);
     if(failed.length===searched.length)throw failed[0].error;
     for(const f of failed)await reportOpsError(env,`Live ticketing chat search (${f.error?.supplier||'a supplier'} failed)`,f.error,{clientId}).catch(()=>{});
-    const allOffers=ltPreferOnlineChatOffers(ltExactRouteOffers(searched.filter(Array.isArray).flat(),input.origin,input.destination));
+    const allOffers=ltPreferOnlineChatOffers(ltExactRouteOffers(searched.filter(Array.isArray).flat(),input.origin,input.destination,input.trip_type));
     // Travel Settings → ✈️ Only direct flights: connecting flights never reach the customer.
     const offers=prefs.directOnly?allOffers.filter(o=>ltOfferStops(o)===0):allOffers;
     if(prefs.directOnly&&!ltBookableChatOffers(offers).length&&ltBookableChatOffers(allOffers).length){
@@ -26354,7 +26462,7 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
     await ltSaveChatOffers(env,clientId,phone,bookingOffers,filters.sort,prefs.limit);
     await ltSaveChatLastSearch(env,clientId,phone,input);
     await ltClearChatSearchDraft(env,clientId,phone);
-    return {handled:true,reply:ltFormatChatOffers(bookingOffers,{sort:filters.sort,limit:prefs.limit,showFares:prefs.showFares,style:prefs.style,directList:prefs.directList,pax:input,tripType:input.trip_type,note,filterLabel:fallback?'':ltChatFlightFilterLabel(filters),filterHint:!ltHasChatFlightFilters(filters)||fallback}),buttons:ltBookButtons(bookingOffers)};
+    return {handled:true,reply:ltFormatChatOffers(bookingOffers,{sort:filters.sort,limit:prefs.limit,showFares:prefs.showFares,style:prefs.style,directList:prefs.directList,pax:input,tripType:input.trip_type,returnDate:input.return_date,destination:input.destination,tripHint:true,note,filterLabel:fallback?'':ltChatFlightFilterLabel(filters),filterHint:!ltHasChatFlightFilters(filters)||fallback}),buttons:ltBookButtons(bookingOffers)};
   }catch(e){
     await reportOpsError(env,'Live ticketing chat search',e,{clientId});
     return {handled:true,reply:'I could not reach the live ticketing system just now. Please try again shortly, or ask our team to check this route manually.'};

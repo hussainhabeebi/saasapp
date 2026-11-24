@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { ltParseFlightRoute, ltChatFlightIntent, ltUnknownRouteCities, engineCoalesceBurst, engineBurstWaitMs, engineJoinBurstTexts, TRAVEL_CRM_PARSERS, ltChatRouteAttempt, ltSerpApiChatFare, ltChatOfferFromSupplier, ltRoutePlaceChoice, ltPlaceAirportRows } from './worker.js';
+import { ltParseFlightRoute, ltChatFlightIntent, ltUnknownRouteCities, engineCoalesceBurst, engineBurstWaitMs, engineJoinBurstTexts, TRAVEL_CRM_PARSERS, ltChatRouteAttempt, ltSerpApiChatFare, ltChatOfferFromSupplier, ltRoutePlaceChoice, ltPlaceAirportRows, ltParseChatTripType, ltChatTripSwitch, ltExactRouteOffers, ltOfferReturnLeg } from './worker.js';
 
 class D1Statement {
   constructor(db,sql,args=[]){this.db=db;this.sql=sql;this.args=args;}
@@ -127,4 +127,29 @@ test('countries and towns without an airport: one-airport countries are read, th
   assert.equal(ltRoutePlaceChoice('penang malaysia to chennai'),null);
   // CRM labels take the country's main airport.
   assert.equal(TRAVEL_CRM_PARSERS.routeOf('trichy to malaysia'),'Trichy → Kuala Lumpur');
+});
+
+test('round trip wording: trip type and return date are read from what the customer types',()=>{
+  const now=new Date('2026-11-24T00:00:00Z');
+  assert.equal(ltParseChatTripType('round trip',now).trip_type,'round_trip');
+  assert.equal(ltParseChatTripType('one way only',now).trip_type,'one_way');
+  assert.equal(ltParseChatTripType('return ticket also',now).trip_type,'round_trip');
+  assert.equal(ltParseChatTripType('up and down ticket',now).trip_type,'round_trip');
+  assert.deepEqual(ltParseChatTripType('dubai to kochi 20 dec return 27 dec',now),{departure_text:'dubai to kochi 20 dec ',trip_type:'round_trip',return_date:'2026-12-27'});
+  assert.equal(ltParseChatTripType('dubai to kochi 20 Dec to 27 Dec',now).return_date,'2026-12-27');
+  assert.equal(ltParseChatTripType('dubai to kochi 20 dec',now).trip_type,undefined);
+  assert.equal(ltParseChatTripType('flight back home',now).trip_type,undefined);
+  // Short follow-ups after fares switch the trip type; full new requests do not.
+  assert.equal(ltChatTripSwitch('round trip').trip_type,'round_trip');
+  assert.equal(ltChatTripSwitch('need return on 5 jan').trip_type,'round_trip');
+  assert.equal(ltChatTripSwitch('dubai to kochi 20 dec return 27 dec'),null);
+});
+
+test('round-trip fares that list the way back still match the route, and the return leg is read',()=>{
+  const fare={itinerary:[{origin:'SHJ',destination:'CCJ',departureTime:'2026-12-20T20:00'},{origin:'CCJ',destination:'SHJ',departureTime:'2026-12-27T09:00',arrivalTime:'2026-12-27T11:30',flightNumber:'G9 455'}]};
+  assert.equal(ltExactRouteOffers([fare],'SHJ','CCJ').length,0,'one way: must end at the destination');
+  assert.equal(ltExactRouteOffers([fare],'SHJ','CCJ','round_trip').length,1);
+  assert.deepEqual(ltOfferReturnLeg(fare,'CCJ'),{departureTime:'2026-12-27T09:00',arrivalTime:'2026-12-27T11:30',flightNumber:'G9 455',airline:'',stops:0,duration:0});
+  assert.equal(ltOfferReturnLeg({raw:{returnFlight:{flightNumber:'AI 6510',departureTime:'2026-12-27T09:00'}}}).flightNumber,'AI 6510');
+  assert.equal(ltOfferReturnLeg({itinerary:[fare.itinerary[0]]},'CCJ'),null);
 });
