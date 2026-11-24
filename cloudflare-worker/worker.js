@@ -23135,23 +23135,6 @@ const LT_NEARBY_AIRPORTS={DXB:['SHJ','AUH','DWC'],SHJ:['DXB','AUH'],AUH:['DXB','
   CCJ:['CNN','COK'],CNN:['CCJ','IXE'],COK:['TRV','CCJ'],TRV:['COK','TCR'],IXE:['CNN','CCJ'],TRZ:['MAA','IXM','CJB'],IXM:['TRZ','TCR'],
   CJB:['TRZ','COK'],TCR:['IXM','TRV'],MAA:['BLR','TRZ'],BLR:['MAA'],HYD:['BLR'],BOM:['PNQ'],DEL:['JAI'],
   KUL:['PEN'],PEN:['KUL'],SIN:['KUL'],BKK:['HKT'],DOH:['BAH'],BAH:['DMM','DOH'],DMM:['BAH'],RUH:['DMM'],JED:['MED','TIF'],MED:['JED'],MCT:['SLL']};
-// Where customers of each region usually fly, for "Flying from Trichy — where to?".
-const LT_REGION_POPULAR=[
-  [['TRZ','IXM','CJB','MAA','COK','CCJ','CNN','TRV','BLR','IXE','TCR','HYD','BOM','DEL'],['DXB','SIN','KUL','AUH','SHJ','DOH','MCT','CMB']],
-  [['DXB','SHJ','AUH','DWC','RKT','DOH','MCT','KWI','BAH','RUH','JED','DMM','MED'],['COK','CCJ','TRV','CNN','MAA','BOM','TRZ','BLR']],
-  [['SIN','KUL','PEN','BKK','CMB'],['TRZ','MAA','COK','BLR','DXB']]];
-export function ltPopularPartners(code){
-  const hit=LT_REGION_POPULAR.find(([from])=>from.includes(code));
-  return (hit?hit[1]:['DXB','SIN','KUL','DOH','COK']).filter(c=>c!==code);
-}
-// Route rows for a half-known route: the agency's / customer's own routes that use the known
-// airport first, then the usual partners of its region. side = the side still missing.
-export function ltSuggestRouteRows(known,side,ownRows=[],limit=8){
-  const out=[],seen=new Set(),add=(o,d)=>{if(!o||!d||o===d||seen.has(o+d))return;seen.add(o+d);out.push({title:`${ltAirportCityName(o)||o} → ${ltAirportCityName(d)||d}`.slice(0,24),value:`${o} to ${d}`});};
-  for(const r of ownRows||[]){const [o,d]=String(r?.value||'').toUpperCase().split(/\s+TO\s+/);if(side==='destination'?o===known:d===known)add(o,d);}
-  for(const p of ltPopularPartners(known))side==='destination'?add(known,p):add(p,known);
-  return out.slice(0,limit);
-}
 // When a search has no fares: the same trip a day or two either side, and from / to nearby
 // airports. Each row is a complete request, so one tap searches again.
 export function ltNoFareSuggestionRows(input={},today=new Date()){
@@ -26526,12 +26509,8 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
     }
     // One side already known ("from trz" after a route we could not fully read): ask only for the other.
     if(input.guided&&routeMissing&&(input.origin||input.destination)){
-      const code=input.origin||input.destination,known=ltAirportCityName(code)||code;
-      // Routes that start (or end) at the airport already given: the agency's own first, then the
-      // usual destinations from that region.
-      const rows=ltSuggestRouteRows(code,input.origin?'destination':'origin',buttons);
-      const ex=ltPopularPartners(code).slice(0,2).map(c=>ltAirportCityName(c)||c);
-      return {handled:true,reply:input.origin?`✈️ Flying from *${known}* — where to?\n${rows.length?'Pick a route below, or type':'Type'} the city or country — e.g. *${ex[0]||'Kuala Lumpur'}* or *Malaysia*.`:`✈️ Flying to *${known}* — where are you flying from?\n${rows.length?'Pick a route below, or type':'Type'} your city — e.g. *${ex[0]||'Trichy'}*.`,buttons:rows.length?rows:buttons,picker};
+      const known=ltAirportCityName(input.origin||input.destination)||input.origin||input.destination;
+      return {handled:true,reply:input.origin?`✈️ Flying from *${known}* — where to?\nType the city or country — e.g. *Kuala Lumpur* or *Malaysia*.`:`✈️ Flying to *${known}* — where are you flying from?\nType your city — e.g. *Trichy*.`,buttons,picker};
     }
     if(input.guided&&routeMissing)
       return {handled:true,reply:`✈️ Where are you flying from and to?\n${buttons.length?'Pick a route below, or type it':'Type your route'} — e.g. *Dubai to Kochi*.`,buttons,picker};

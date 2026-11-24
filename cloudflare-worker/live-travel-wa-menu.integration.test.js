@@ -718,7 +718,7 @@ test('misspelt places: "Trichy To Malasiya" + both dates lists the Malaysia airp
   }finally{globalThis.fetch=realFetch;}
 });
 
-test('better flight suggestions: did-you-mean airports, routes from the known airport, nearby dates and airports when no fares',async()=>{
+test('better flight suggestions: did-you-mean airports, nearby dates and airports when no fares',async()=>{
   const DB=new D1Database(),env={DB,SESSION_SIGNING_KEY:'integration-secret',POOMAS_API_KEY:'poomas-test-key'},session=await token(env.SESSION_SIGNING_KEY);
   const realFetch=globalThis.fetch,searches=[];
   globalThis.fetch=async(url,opts={})=>{
@@ -735,13 +735,6 @@ test('better flight suggestions: did-you-mean airports, routes from the known ai
     assert.match(step.reply,/Did you mean \*Madurai \(IXM\)\*/);
     assert.equal(step.picker.button,'Did you mean');
     assert.deepEqual(step.buttons[0],{title:'Madurai (IXM)',value:'IXM to DXB'});
-    // Half a route → routes from that airport, not unrelated ones.
-    phone='+919080600021';
-    await engineHandleLiveTicketingChat(env,c,7,'looking for flight ticket',[],phone);
-    step=await engineHandleLiveTicketingChat(env,c,7,'from TRZ',[],phone);
-    assert.match(step.reply,/Flying from \*Trichy\* — where to\?/);
-    assert.ok(step.buttons.length>=4);
-    assert.ok(step.buttons.every(b=>/^TRZ to /.test(b.value)),JSON.stringify(step.buttons));
     // No fares → nearby dates and airports, one tap to search again.
     phone='+919080600022';
     step=await engineHandleLiveTicketingChat(env,c,7,'TRZ to KUL 2026-12-29 return 2027-01-30, 2 adults',[],phone);
