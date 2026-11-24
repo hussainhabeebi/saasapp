@@ -1246,6 +1246,9 @@ export async function fv3ProcessClient(env, deps, c, settings, {now=Date.now(), 
   if(!preview && (!settings.row?.maint_at || now-(ms(settings.row.maint_at)||0)>H)) await fv3Setup(env, deps, c, settings).catch(e=>deps.reportOpsError?.(env, 'followup v3 setup', e, {clientId:cid}));
   if(!preview && cfg.weekly_digest) await fv3MaybeDigest(env, deps, c, settings, now).catch(()=>null);
   if(cfg.paused && !preview) return {sent:0, checked:0, paused:true};
+  // Human-like chat (bot-persona.js): no follow-ups outside 9 AM – 8 PM local time or on Sunday.
+  if(!preview && deps.humanHoursHold?.(c, now)) return {sent:0, checked:0, held:'human_hours'};
+  const backOff=!!deps.backOffOn?.(c);
   const steps=await ladderRows(env, cid);
   const templates=await templateRows(env, cid);
   const tplByName={}; templates.forEach(t=>{ tplByName[t.name]=t; });
@@ -1256,7 +1259,7 @@ export async function fv3ProcessClient(env, deps, c, settings, {now=Date.now(), 
   const stepsFor=(lead, cfgNow)=>fv3StageLadderSteps(steps, cfgNow, lead, {templates, stages:ladderStages});
   const proposals=await deps.proposals?.(env, cid).catch(()=>null)||{};
   const meetings=await deps.meetingStates?.(env, cid).catch(()=>null)||{};
-  const {results:sendRows}=await env.DB.prepare(`SELECT id, lead_id, step, kind, variant, sent_at, replied_at, converted_at FROM followup_sends WHERE client_id=? AND sent_at>=?`)
+  const {results:sendRows}=await env.DB.prepare(`SELECT id, lead_id, step, kind, variant, sent_at, replied_at, converted_at, read_at FROM followup_sends WHERE client_id=? AND sent_at>=?`)
     .bind(cid, new Date(now-200*D).toISOString()).all();
   const sendsByLead={}; (sendRows||[]).forEach(r=>{ (sendsByLead[r.lead_id]||(sendsByLead[r.lead_id]=[])).push(r); });
   const {results:stateRows}=await env.DB.prepare(`SELECT * FROM followup_v3_leads WHERE client_id=?`).bind(cid).all();
@@ -1300,7 +1303,8 @@ export async function fv3ProcessClient(env, deps, c, settings, {now=Date.now(), 
           ON CONFLICT(lead_id) DO UPDATE SET status=excluded.status, reason=excluded.reason, next_step=excluded.next_step, next_due_at=excluded.next_due_at, lead_name=excluded.lead_name, updated_at=excluded.updated_at`)
           .bind(Number(lead.Id), cid, d.status, d.reason, nextStep, nextDue, String(lead.Name||'').slice(0, 120), new Date(now).toISOString()).run());
       }
-      if(d.status==='due') due.push({lead, d, state});
+      // Human-like chat → back off: the last follow-up was seen (blue ticks) but not answered — wait 48 h.
+      if(d.status==='due' && !(backOff && deps.backOffHold?.(sends, now))) due.push({lead, d, state});
     }
     const writes=await Promise.allSettled(stateWrites.splice(0));
     const failedWrite=writes.find(r=>r.status==='rejected');

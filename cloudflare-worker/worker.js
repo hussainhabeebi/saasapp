@@ -1,6 +1,7 @@
 import {hpEnabled,hpHandleTurn,hpHandleRoute,hpRunForAllClients,hpRazorpayLink,hpLoadConfig,hpNormalizeConfig,hpNightlyRates,hpFmtTime,hpFmtDate,hpFmtMoney} from './hospitality-pro.js';
 import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPhotoAskAsEnglish,rqKnownState,rqPromptBlock,rqUsedUnknownReply,rqIsOpenerText,rqBotRepliedWithin,rqIsRecentDuplicate,rqFallbackReply,rqFallbackButtons,rqWelcomeBack,rqIsGreetingOnly,rqNormText,RQ_BURST_WAIT_MS,RQ_DEDUPE_WINDOW_MS,RQ_OPENER_WINDOW_MS,
   rqIsDontUnderstand,rqLastBotWasStuck,rqIsNoReplyNeeded,rqHandoverText,rqCheckingText,rqMissedTopic} from './reply-quality.js';
+import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT} from './bot-persona.js';
 import {trConfig,trMenuText,trIsFareAsk,trDetectKind,trExtractPrompt,trParseExtraction,trMergeSlots,trNextMissing,trQuestion,trSummary,trConfirmText,trConfirmButtons,trIsYes,trIsChange,trWaitText,trDocKind,trDocReply} from './travel-bot.js';
 import {hsHandleTurn,hsHandleRoute,hsRunForAllClients,hsIcalExportRoute,hsBalancePaid} from './hospitality-suite.js';
 import {hiHandleRoute,hiRunDue} from './hospitality-import.js';
@@ -6615,6 +6616,7 @@ async function babyCareSummaryProcessClient(env, c){
   if(bc.baby_care_summary_followup_enabled!==true || !ecomStyleIsBabyCare(bc.ecom_communication_style)) return;
   if(c.industry!=='ecommerce' || !c.chatwoot_base || !c.chatwoot_account_id || !c.chatwoot_token) return;
   if(!followupWithinQuietHours(c)) return; // picked up on a later tick, still inside 24h
+  if(bpFollowupHold(c)) return; // Human-like chat → follow-ups 9 AM – 8 PM, not on Sunday
   const mins=Math.max(10, Number(bc.baby_care_summary_followup_mins)||BABY_SUMMARY_DEFAULT_MINS);
   await ensureLeadsColumns(env, ['ProductSummarySentAt','LastCustomerMsgAt']).catch(()=>{});
   const where=`(ClientId,eq,${c.Id})~and(OptOut,neq,Yes)~and(Handover,neq,Yes)`;
@@ -6675,6 +6677,7 @@ async function classicFollowupProcessClient(env, c){
   // client this tick. A lead who becomes due while outside the window is simply picked up on a
   // later tick (nothing is marked sent here), not skipped forever.
   if(!followupWithinQuietHours(c)) return;
+  if(bpFollowupHold(c)) return; // Human-like chat → follow-ups 9 AM – 8 PM, not on Sunday
   const steps={}; stepRows.forEach(r=>{ steps[r.step]=r; });
   // Silent-hours threshold per step: 1-2 use their own configured `hours`; 3-5 are fixed at their
   // day count * 24 (not merchant-editable — see FOLLOWUP_LADDER_STEP_SHAPE's own comment).
@@ -22114,7 +22117,7 @@ export function engineImageMimeType(contentType){
   if(ct==='image/jpg') return 'image/jpeg';
   return /^image\/(?:jpeg|png|webp|heic|heif|gif)$/.test(ct) ? ct : 'image/jpeg';
 }
-async function engineGeminiDescribeImage(env, mediaUrl){
+async function engineGeminiDescribeImage(env, mediaUrl, prompt=ENGINE_IMAGE_DESCRIBE_PROMPT){
   if(!env.GEMINI_API_KEY || !mediaUrl) return null;
   try{
     const imgR=await fetch(mediaUrl);
@@ -22124,7 +22127,7 @@ async function engineGeminiDescribeImage(env, mediaUrl){
     if(!buf.byteLength || buf.byteLength>15*1024*1024){ await reportOpsError(env, 'engineGeminiDescribeImage — image empty or too large', new Error(`${buf.byteLength} bytes`)); return null; }
     const base64=engineArrayBufferToBase64(buf);
     const body=JSON.stringify({contents:[{role:'user', parts:[
-      {text:ENGINE_IMAGE_DESCRIBE_PROMPT},
+      {text:prompt},
       {inline_data:{mime_type:mimeType, data:base64}}
     ]}]});
     let r=null;
@@ -22186,24 +22189,27 @@ async function engineFetchImageForAi(mediaUrl){
     return {base64:engineArrayBufferToBase64(buf), mimeType:engineImageMimeType(r.headers.get('content-type'))};
   }catch(e){ return null; }
 }
-async function engineResolveUserText(env, c, mediaType, mediaUrl, text){
+// imagePrompt: Human-like chat → "Understand stickers and images" asks for a TAG line as well
+// (bot-persona.js BP_IMAGE_TAG_PROMPT); the caller reads it with bpParseImageTag.
+async function engineResolveUserText(env, c, mediaType, mediaUrl, text, imagePrompt=ENGINE_IMAGE_DESCRIBE_PROMPT){
   if(mediaType==='image' && mediaUrl){
+    const imageTokens=imagePrompt===ENGINE_IMAGE_DESCRIBE_PROMPT?100:140;
     // The client's own AI Models provider reads the photo when it can see images (Claude, Gemini,
     // OpenAI); the shared Gemini reader below runs only when it can't, or failed with fallback on.
     if(await aiLoadClientRuntime(env, c)){
       const img=await engineFetchImageForAi(mediaUrl);
-      const own=img?await aiClientReadImage(env, c, ENGINE_IMAGE_DESCRIBE_PROMPT, img, {temperature:0.2, maxOutputTokens:100, caller:'image-read'}):null;
+      const own=img?await aiClientReadImage(env, c, imagePrompt, img, {temperature:0.2, maxOutputTokens:imageTokens, caller:'image-read'}):null;
       if(own?.text) return own.text;
       if(own && !own.fallback) return ENGINE_IMAGE_UNREADABLE_NOTE;
     }
-    const geminiDesc=await engineGeminiDescribeImage(env, mediaUrl);
+    const geminiDesc=await engineGeminiDescribeImage(env, mediaUrl, imagePrompt);
     if(geminiDesc) return geminiDesc;
     if(!c.openrouter_key) return ENGINE_IMAGE_UNREADABLE_NOTE;
     try{
       const r=await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method:'POST', headers:{Authorization:`Bearer ${c.openrouter_key}`, 'Content-Type':'application/json'},
-        body:JSON.stringify({model:c.model||'google/gemini-2.5-flash', max_tokens:100, messages:[{role:'user', content:[
-          {type:'text', text:ENGINE_IMAGE_DESCRIBE_PROMPT},
+        body:JSON.stringify({model:c.model||'google/gemini-2.5-flash', max_tokens:imageTokens, messages:[{role:'user', content:[
+          {type:'text', text:imagePrompt},
           {type:'image_url', image_url:{url:mediaUrl}}
         ]}]})
       });
@@ -27425,6 +27431,7 @@ BUTTONS — mandatory after EVERY reply:
   }
   sys+=engineReplyStyleRules(c);
   sys+=engineReplyQualityPromptBlock(c, state, lang);
+  sys+=engineBotPersonaPromptBlock(c, state);
   return sys;
 }
 
@@ -27448,6 +27455,13 @@ export function engineReplyQualityPromptBlock(c, state, lang){
   const known=rq.known_state?rqKnownState({history:state?.activeHistory||[], userText:state?.rqUserText||'', lead:state?.lead||null,
     babyProfile:state?.babyProfile||null, lang, stage:state?.stage||'', travel:travel?(state?.trSession||{kind:'', slots:{}}):null}):null;
   return rqPromptBlock(rq, {known, lang, babycare, travel});
+}
+// Settings → Persona & Tone → 🧑 Human-like chat (bot-persona.js). Empty unless a switch is on.
+export function engineBotPersonaPromptBlock(c, state){
+  const bp=bpConfig(c);
+  if(!bp.any) return '';
+  const userMsgs=[...(state?.activeHistory||state?.history||[]).filter(m=>m?.role==='user').map(m=>String(m.content||'')), String(state?.rqUserText||'')];
+  return bpPromptBlock(bp, {userMsgs, lead:state?.lead||null, lastCustomerMsgAt:state?.lastCustomerMsgAt||null, mediaTag:state?.bpMediaTag||''});
 }
 export function engineReplyStyleRules(c){
   const botCfg=engineParseJsonField(c?.bot_config,{});
@@ -27886,6 +27900,7 @@ function engineBuildObjectionSystemPrompt(c, state, objectionCategory, replyLang
   sys+=engineBusinessNameMlRule(c, lang);
   sys+=engineReplyStyleRules(c);
   sys+=engineReplyQualityPromptBlock(c, state, lang);
+  sys+=engineBotPersonaPromptBlock(c, state);
   return sys;
 }
 
@@ -28161,7 +28176,18 @@ export function enginePriceGuardOpts(c, systemPrompt, userText, replyLang){
 // pass `[]` explicitly to mean "no link is legitimate at all this turn." Fully fail-open: if the
 // retry still isn't clean, a last-resort string-replace strips a still-hallucinated link (never
 // knowingly sends a fabricated URL a customer might click) rather than blocking the reply outright.
+// Human-like chat → bot phrases, extra "!"/emoji and extra questions are removed from the AI's
+// customer reply (bot-persona.js bpPolishReply). A no-op unless one of those switches is on.
 async function engineCallLlmAvoidingRepeat(env, c, systemPrompt, userText, maxTokens, lastBotMsg, allowedLinks, priceGuard){
+  const reply=await engineCallLlmAvoidingRepeatRaw(env, c, systemPrompt, userText, maxTokens, lastBotMsg, allowedLinks, priceGuard);
+  if(!reply || reply==='One moment 🙏') return reply;
+  const bp=bpConfig(c);
+  if(!bp.ban_phrases && !bp.one_question && !bp.calm_punctuation) return reply;
+  const polished=bpPolishReply(bp, reply);
+  if(polished!==reply) botTrace(c,'human_like_cleanup',{before:reply,after:polished});
+  return polished;
+}
+async function engineCallLlmAvoidingRepeatRaw(env, c, systemPrompt, userText, maxTokens, lastBotMsg, allowedLinks, priceGuard){
   // People & Contacts: the official details go AFTER the bot prompt, and (unless the owner turned
   // the check off) any phone number or email the reply invents is regenerated away, then removed.
   const contacts=await bcForBot(env, c);
@@ -28912,6 +28938,46 @@ async function engineSendChatwootTyping(env, c, convId, isTyping){
       body:JSON.stringify({typing_status:isTyping?'on':'off'})
     });
   }catch(e){}
+}
+
+// ── Human-like chat: read receipt, "typing…" and human pauses (bot-persona.js) ─────────────────
+// The customer's WhatsApp message id (Chatwoot source_id, "wamid.…") and when it arrived, per
+// conversation, for this request. Only set for WhatsApp chats with the read/typing switch on.
+const BP_INBOUND=new Map();
+export function engineBpRememberInbound(convId, wamid, atMs=Date.now(), creds=null){
+  if(!convId) return;
+  BP_INBOUND.set(String(convId), {wamid:String(wamid||''), at:atMs, creds});
+  if(BP_INBOUND.size>500) BP_INBOUND.delete(BP_INBOUND.keys().next().value);
+}
+// Meta Cloud API: marks the customer's message read (blue ticks) and shows "typing…" in their
+// WhatsApp until the reply arrives (or 25 s). Best effort — a failure only costs the polish.
+// creds: the chat's own WhatsApp number (resolveMetaCredentials by inbox), else the account's.
+export async function engineBpMarkReadTyping(c, wamid, creds=null){
+  const phoneId=creds?.wa_phone_id||c?.wa_phone_id, token=creds?.wa_token||c?.wa_token;
+  if(!phoneId || !token || !/^wamid\./i.test(String(wamid||''))) return false;
+  try{
+    const r=await fetch(`https://graph.facebook.com/v24.0/${encodeURIComponent(phoneId)}/messages`, {method:'POST',
+      headers:{Authorization:`Bearer ${token}`, 'Content-Type':'application/json'},
+      body:JSON.stringify({messaging_product:'whatsapp', status:'read', message_id:String(wamid), typing_indicator:{type:'text'}})});
+    return r.ok;
+  }catch(e){ return false; }
+}
+const bpSleep=ms=>new Promise(res=>setTimeout(res, ms));
+// Before the first message: if the AI answered faster than a person could type the reply, wait the difference.
+async function engineBpPauseBeforeReply(env, c, convId, text){
+  const inbound=BP_INBOUND.get(String(convId||''));
+  if(!inbound || Date.now()-inbound.at>60000) return;
+  const wait=bpTypingDelayMs(text)-(Date.now()-inbound.at);
+  if(wait<=0) return;
+  if(inbound.wamid) await engineBpMarkReadTyping(c, inbound.wamid, inbound.creds);
+  await bpSleep(Math.min(wait, 4000));
+}
+// Between split messages: "typing…" again, then a pause the length of the next message.
+async function engineBpTypingBetween(env, c, convId, nextText){
+  const inbound=BP_INBOUND.get(String(convId||''));
+  engineSendChatwootTyping(env, c, convId, true);
+  if(inbound?.wamid) await engineBpMarkReadTyping(c, inbound.wamid, inbound.creds);
+  await bpSleep(bpTypingDelayMs(nextText));
 }
 
 // Mirrors store.html's own toImageUrl() — a Google Drive "share" link
@@ -30117,6 +30183,21 @@ export async function engineRqStuckTurn(env, c, clientId, state, {userText, repl
   if(travel && tr.fallback_menu) return {reply:trMenuText(lang), menu:tr.menu_items, reason};
   return {reply, reason};
 }
+// Human-like chat → a harassing or unrelated photo/sticker: the chat goes to Human Deals with a
+// private note and the media-review label, and the lead's owner is alerted. An unrelated image gets
+// a short "our team will look at this"; an abusive one gets no reply at all — a person decides.
+async function engineBpMediaHandover(env, c, clientId, convId, state, tag, description, ctx){
+  const lastUser=[...(state?.activeHistory||state?.history||[])].reverse().find(m=>m?.role==='user' && typeof m.content==='string');
+  const lang=rqDecideLanguage({text:lastUser?.content||'', history:state?.activeHistory||state?.history||[], fallback:c.language||'en'}).lang;
+  await engineSendHandoverLabel(c, convId);
+  await engineRqLabels(c, convId, ['media-review']);
+  await engineRqPrivateNote(c, convId, `🖼️ Bot paused: the customer sent ${tag==='abusive'?'an abusive / inappropriate':'an unrelated'} image (${String(description||'').slice(0,200)}). Please review and reply.`);
+  if(state?.leadId) await engineMaybeSendHotLeadAlert(env, c, clientId, state.leadId, state.lead, {...(state.lead||{})},
+    {inboxId:state.inboxId, reason:'bot_handover', detail:`${tag} image`}).catch(()=>{});
+  await logEngineSkip(env, clientId, state?.phone||null, convId, 'media-handover', `Human-like chat: ${tag} image — handed to the team`);
+  const text=tag==='abusive'?'':bpUnrelatedMediaReply(lang);
+  return {route:'human', text, next:'human_handover', lang, intent:'WANTS_HUMAN'};
+}
 // Hand the chat to a person after a dead end: Human Deals (route human → Handover Yes on the lead),
 // the human-requested label and a WhatsApp alert to the lead's owner / account owner.
 async function engineRqHandover(env, c, clientId, convId, state, routing, userText, replyLang, ctx, reason){
@@ -30356,6 +30437,22 @@ async function engineDeliverReply(env, c, clientId, convId, replyText, {mediaTyp
     if(g.drop) return false;
     finalText=g.text;
     if(g.replaced){ quickReplies=g.quickReplies; imageUrl=null; }
+  }
+  // Human-like chat → a person's pause before replying (read receipt + typing switch) and a long
+  // reply sent as 2-3 short messages with typing between them (split switch). Photo captions stay whole.
+  const bp=bpConfig(c);
+  if(bp.read_typing) await engineBpPauseBeforeReply(env, c, convId, finalText);
+  if(bp.split_messages && !imageUrl){
+    const parts=bpSplitReply(finalText);
+    if(parts.length>1){
+      botTrace(c,'human_like_split',{messages:parts.length});
+      for(let i=0; i<parts.length-1; i++){
+        const ok=await engineSendChatwootReply(env, c, clientId, convId, parts[i]);
+        if(ok===false){ finalText=parts.slice(i).join('\n\n'); break; }
+        await engineBpTypingBetween(env, c, convId, parts[i+1]);
+        finalText=parts[parts.length-1];
+      }
+    }
   }
   // Voice notes are transcribed and answered in text like any other message. The spoken reply is
   // one end-of-session summary instead (engineTrackVoiceSummarySession / runVoiceSummariesForAllClients).
@@ -32342,6 +32439,14 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       state.waShopSent=await waShopOnInbound(env, WA_SHOP_DEPS, c, {phone, inboxId:parsed.inboxId, isNewLead, adId:waShopAdId, channel:state.channel||'whatsapp'});
     // Fire-and-forget: covers the slow classify/routing/LLM work below, not worth blocking on.
     engineSendChatwootTyping(env, c, convId, true);
+    // Human-like chat → blue ticks + WhatsApp "typing…" right away (Chatwoot's own typing toggle
+    // above never reaches the customer's phone).
+    if(state.channel!=='instagram' && bpConfig(c).read_typing){
+      const wamid=String(body.source_id||body.message?.source_id||'');
+      const waCreds=resolveMetaCredentials(c, {inbox_id:state.inboxId||''})||null;
+      engineBpRememberInbound(convId, wamid, startMs, waCreds);
+      if(wamid) await engineBpMarkReadTyping(c, wamid, waCreds);
+    }
 
     // Deterministic quick-reply resolution — WhatsApp/Chatwoot returns the tapped list/button
     // item's visible title back as the customer's message, not any longer/different `value` a
@@ -32371,7 +32476,20 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       const tappedOption=lastTurn.options.find(o=>o && String(o.title||'').trim().toLowerCase().normalize('NFC')===tappedLower);
       if(tappedOption?.value && String(tappedOption.value)!==text) text=String(tappedOption.value);
     }
-    let userText=await engineResolveUserText(env, c, mediaType, mediaUrl, text);
+    const _bpMedia=mediaType==='image' && bpConfig(c).media_guard;
+    let userText=await engineResolveUserText(env, c, mediaType, mediaUrl, text, _bpMedia?BP_IMAGE_TAG_PROMPT:ENGINE_IMAGE_DESCRIBE_PROMPT);
+    // Human-like chat → "Understand stickers and images": a sticker gets a light, human reply; a
+    // harassing or unrelated image goes to a person instead of the bot.
+    if(_bpMedia && userText!==ENGINE_IMAGE_UNREADABLE_NOTE){
+      const {description, tag}=bpParseImageTag(userText);
+      userText=description; state.bpMediaTag=tag;
+      botTrace(c,'human_like_media',{tag,description});
+      if(tag==='unrelated'||tag==='abusive'){
+        const mediaTurn=await engineBpMediaHandover(env, c, clientId, convId, state, tag, description, ctx);
+        await enginePersistFirstGreetingTurn(env,c,clientId,state,`(sent a photo: ${description})`,messageId,isNewLead,mediaTurn,startMs,mediaType,ctx);
+        return json({ok:true,route:'media_handover',tag,sent:!!mediaTurn.text&&c.bot_reply_disabled!=='Yes'});
+      }
+    }
     botTraceStart(c,{phone,conv_id:parsed.convId!=null?String(parsed.convId):'',user_text:userText||text||`[${mediaType}]`,media:mediaType});
     let introAction=engineResolveIntroInternalAction(userText,c.language||'en');
     if(introAction) userText=introAction.text;
@@ -42959,6 +43077,11 @@ const FOLLOWUP_V3_DEPS={
     ||(c?.wa_token&&(c.wa_phone_id||c.waba_id)?{waba_id:c.waba_id, wa_phone_id:c.wa_phone_id, wa_token:c.wa_token}:null),
   sendStep:sendFollowupLadderStep,
   chooseVariant:pickLadderVariant,
+  // Human-like chat (bot-persona.js): no follow-ups outside 9 AM – 8 PM or on Sunday, and a
+  // follow-up the customer saw but didn't answer makes the next one wait 48 hours.
+  humanHoursHold:(c, now)=>bpFollowupHold(c, now),
+  backOffOn:c=>bpConfig(c).back_off,
+  backOffHold:(sends, now)=>bpBackOffHold(sends, now),
   // Proposal track (Chats → 📑 AI Proposal moves a lead to "Proposal Sent"): the latest proposal per
   // lead, and which accounts get the proposal templates submitted.
   proposals:(env,cid,leadId)=>pcLatestProposals(env,cid,leadId),
@@ -47564,8 +47687,8 @@ export class LeadFollowupAgent{
     // Meeting booked/agreed — hold the ladder and look again in 6h (meeting reminders still go out).
     if(await mtgLeadHasActiveMeeting(this.env, clientId, leadId)){ await this.state.storage.setAlarm(Date.now()+6*3600000); return; }
 
-    if(!followupWithinQuietHours(c)){
-      await this.state.storage.setAlarm(Date.now()+3600000); // outside send window — retry in 1h
+    if(!followupWithinQuietHours(c) || bpFollowupHold(c)){
+      await this.state.storage.setAlarm(Date.now()+3600000); // outside send window (or human hours) — retry in 1h
       return;
     }
 

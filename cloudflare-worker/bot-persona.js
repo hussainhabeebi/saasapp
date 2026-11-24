@@ -1,0 +1,311 @@
+// ── Human-like chat (Settings → Persona & Tone → 🧑 Human-like chat) ─────────────────────────────
+// Twelve separate bot_config toggles that make bot replies read like a person typing on WhatsApp.
+// Every one is OFF unless the account switches it on, so an existing account's bot behaves exactly as
+// before. The module is pure (no worker.js imports) so each rule is unit-tested on its own;
+// worker.js and followup-v3.js do the wiring.
+//
+// bot_config keys:
+//   bp_split_messages    a long reply goes out as 2-3 short WhatsApp messages, with a pause between
+//   bp_ban_phrases       never "I'd be happy to assist", "Great question!", "As an AI", "Feel free to
+//                        reach out", "Is there anything else I can help you with?", "Dear customer"
+//   bp_calm_punctuation  at most one "!" and one emoji per reply
+//   bp_mirror_customer   match the customer's style (short / casual / Manglish / formal)
+//   bp_answer_first      answer the question first, then ask
+//   bp_one_question      at most one question per reply
+//   bp_read_typing       blue ticks (read receipt) + WhatsApp "typing…" while the reply is written
+//   bp_human_hours       follow-ups only 9 AM – 8 PM local time, never on Sunday
+//   bp_refer_back        refer back to what the customer said earlier / on a previous visit
+//   bp_empathy           complaints, delays, refunds: acknowledge first, no selling in that reply
+//   bp_back_off          the customer goes quiet or cold → stop pushing; seen-but-unanswered
+//                        follow-ups wait longer
+//   bp_media_guard       read photos and stickers; a harassing or unrelated image goes to a person
+
+export const BP_TOGGLES=['bp_split_messages','bp_ban_phrases','bp_calm_punctuation','bp_mirror_customer','bp_answer_first','bp_one_question',
+  'bp_read_typing','bp_human_hours','bp_refer_back','bp_empathy','bp_back_off','bp_media_guard'];
+
+export const BP_HUMAN_HOURS_START=9;   // first local hour a follow-up may go out
+export const BP_HUMAN_HOURS_END=20;    // follow-ups stop at 8 PM local time
+export const BP_BACKOFF_MS=48*60*60*1000; // seen-but-unanswered follow-up → next one waits 48 h
+
+function parseObj(raw){
+  if(raw && typeof raw==='object') return raw;
+  try{ const o=JSON.parse(raw||'{}'); return o&&typeof o==='object'?o:{}; }catch(e){ return {}; }
+}
+
+// Reads the toggles off a client row (or a bot_config object/string). Keys lose their "bp_" prefix.
+export function bpConfig(cOrBotConfig){
+  const bc=parseObj(cOrBotConfig&&Object.prototype.hasOwnProperty.call(cOrBotConfig,'bot_config')?cOrBotConfig.bot_config:cOrBotConfig);
+  const out={};
+  for(const k of BP_TOGGLES) out[k.slice(3)]=bc[k]===true;
+  out.any=BP_TOGGLES.some(k=>bc[k]===true);
+  return out;
+}
+
+// ── Prompt rules ─────────────────────────────────────────────────────────────────────────────────
+export const BP_RULES={
+  split_messages:'SHORT MESSAGES: Write like a person on WhatsApp: short lines, no long paragraphs. If you need more than two sentences, put a blank line between the separate thoughts (they are sent as separate messages).',
+  ban_phrases:'NO BOT PHRASES: Never write "I\'d be happy to help/assist", "Great question", "Certainly!", "Absolutely!", "As an AI", "I am an AI assistant", "Feel free to reach out", "Don\'t hesitate to contact us", "Is there anything else I can help you with?", "Hope this helps", "Thank you for reaching out" or "Dear customer". Talk like a friendly shop staff member.',
+  calm_punctuation:'PUNCTUATION: At most one exclamation mark and at most one emoji in a reply. Many replies need no emoji at all.',
+  mirror_customer:'MIRROR THE CUSTOMER: Match how the customer writes. Short, casual messages get short, casual replies; Manglish gets Manglish-style friendliness; formal messages get polite, formal replies. Never be more formal than the customer.',
+  answer_first:'ANSWER FIRST: Your first sentence answers what the customer just asked (price, availability, yes/no, details). Only after that may you ask something. Never answer a question with a question.',
+  one_question:'ONE QUESTION: Ask at most ONE question in a reply, and only at the end.',
+  refer_back:'REFER BACK: Use what the customer already told you, earlier in this chat or on a previous visit (product, size, age, date, place), and mention it naturally when it helps ("the blue one you liked", "for the 6-month baby you mentioned"). Never ask again for something they already told you. Do this at most once per reply.',
+  empathy:'EMPATHY: If the customer is upset or reports a problem (complaint, delay, damaged or wrong item, refund, payment issue), start by acknowledging it in a few words ("Oh no, sorry about that"), then help fix it. No selling, offers or upsell in that reply.',
+  back_off:'DON\'T PUSH: If the customer replies coldly or briefly ("ok", "will check", "later", "not now", "hmm"), or says they will decide later, do not push or repeat the offer. Reply with one short friendly line, ask nothing, and leave the door open. Mention an offer or next step at most once every two or three replies.',
+};
+
+// How the customer writes, from their last few messages — one line for MIRROR THE CUSTOMER.
+const CASUAL_RE=/\b(?:pls|plz|u|ur|bro|da|di|machane|chetta|chechi|ok+|k|kk|ya+|yup|hmm+|thx|tq|ndo|alle|venam|mathi)\b/i;
+const FORMAL_RE=/\b(?:dear|kindly|sir|madam|ma'am|regards|could you please|would you|i would like|request you)\b/i;
+const EMOJI_RE=/\p{Extended_Pictographic}/u;
+export function bpCustomerStyle(userMsgs=[]){
+  const msgs=(userMsgs||[]).map(m=>String(m||'').trim()).filter(Boolean).slice(-5);
+  if(!msgs.length) return '';
+  const words=msgs.reduce((n, m)=>n+m.split(/\s+/).length, 0)/msgs.length;
+  const latin=msgs.filter(m=>/[A-Za-z]/.test(m));
+  const lower=latin.length>0 && latin.every(m=>m===m.toLowerCase());
+  const traits=[];
+  traits.push(words<=6?'very short messages':words<=15?'short messages':'longer messages');
+  if(lower) traits.push('all lowercase');
+  if(msgs.some(m=>CASUAL_RE.test(m))) traits.push('casual words');
+  if(msgs.some(m=>FORMAL_RE.test(m))) traits.push('formal and polite');
+  traits.push(msgs.some(m=>EMOJI_RE.test(m))?'uses emoji':'no emoji');
+  const target=words<=6?'Keep your reply to one or two short lines.':words<=15?'Keep your reply short.':'A slightly fuller reply is fine.';
+  return `The customer writes: ${traits.join(', ')}. ${target}`;
+}
+
+// "Last chatted 5 days ago about Premium baby set" — only for a customer coming back after a day.
+export function bpReturningLine({lead=null, lastCustomerMsgAt=null, now=Date.now()}={}){
+  const at=Date.parse(lastCustomerMsgAt||'');
+  if(!Number.isFinite(at) || now-at<24*60*60*1000) return '';
+  const days=Math.max(1, Math.round((now-at)/(24*60*60*1000)));
+  const product=String(lead?.InterestedProduct||lead?.['Last Product Name']||lead?.ProductInterest||'').trim().slice(0,80);
+  const name=String(lead?.Name||'').trim().split(/\s+/)[0]||'';
+  return `RETURNING CUSTOMER: ${name?name+' ':''}last wrote ${days} day${days===1?'':'s'} ago${product?` and was looking at ${product}`:''}. Welcome them back naturally (no full welcome message) and pick up from there.`;
+}
+
+// What the AI should do with a sticker / friendly image.
+export function bpMediaNote(tag){
+  if(tag==='casual') return 'MEDIA: The customer sent a sticker or a friendly image, not a question. Reply the way a person would: a very short, warm line (or just one fitting emoji). Do not start a sales pitch and do not ask for details.';
+  return '';
+}
+
+export function bpPromptBlock(cfg, {userMsgs=[], lead=null, lastCustomerMsgAt=null, mediaTag='', now=Date.now()}={}){
+  if(!cfg?.any) return '';
+  const parts=[];
+  for(const key of Object.keys(BP_RULES)){
+    if(!cfg[key]) continue;
+    let rule=BP_RULES[key];
+    if(key==='mirror_customer'){ const style=bpCustomerStyle(userMsgs); if(style) rule+=' '+style; }
+    parts.push(rule);
+  }
+  if(cfg.refer_back){ const line=bpReturningLine({lead, lastCustomerMsgAt, now}); if(line) parts.push(line); }
+  if(cfg.media_guard){ const note=bpMediaNote(mediaTag); if(note) parts.push(note); }
+  return parts.length?'\n\nHUMAN-LIKE CHAT (follow these over the default style):\n'+parts.map(p=>'- '+p).join('\n'):'';
+}
+
+// ── Reply clean-up (after the AI wrote it) ───────────────────────────────────────────────────────
+// Whole sentences that are pure filler — dropped when the reply has other content.
+const FILLER_SENTENCE_RES=[
+  /^(?:is there )?anything else (?:that )?(?:i|we) can (?:help|assist) (?:you )?with(?: today)?\s*[?.!]*$/i,
+  /^(?:feel free to|please feel free to) (?:reach out|contact us|ask|message|get in touch|let us know)\b.*$/i,
+  /^(?:please )?(?:do not|don'?t) hesitate to\b.*$/i,
+  /^(?:i )?hope (?:this|that) helps\b.*$/i,
+  /^(?:i'?m|i am|we'?re|we are) (?:always )?here to help(?: you)?\s*[.!]*$/i,
+  /^(?:i'?d|i would|we'?d|we would) (?:be )?(?:happy|glad|delighted|more than happy) to (?:help|assist)(?: you)?(?: with (?:that|this|your (?:query|question|enquiry|inquiry)))?\s*[.!]*$/i,
+  /^thank you for (?:reaching out|contacting us|your (?:message|query|question|enquiry|inquiry|interest))(?: in us)?\s*[.!]*$/i,
+  /^as an ai\b.*$/i,
+  /^(?:great|good|excellent|wonderful|fantastic) question\s*[.!]*$/i,
+  /^(?:certainly|absolutely|of course|sure thing)\s*[.!]*$/i,
+];
+// Openers stripped from the start of a sentence ("Great question! The price is…").
+const LEADING_FILLER_RES=[
+  /^(?:that'?s a )?(?:great|good|excellent|wonderful|fantastic) question[!.,]*\s+/i,
+  /^(?:certainly|absolutely|of course|sure thing)[!.,]+\s+/i,
+  /^dear (?:valued )?(?:customer|sir|madam|sir\/madam)[,!.]*\s*/i,
+  /^as an ai(?: language model| assistant)?,\s*/i,
+  /^(?:i'?d|i would) (?:be )?(?:happy|glad|delighted) to (?:help|assist)(?: you)?(?: with that)?[!.,]+\s+/i,
+  /^thank you for (?:reaching out|contacting us)[!.,]+\s+/i,
+];
+const OPTIONS_LINE_RE=/^\s*OPTIONS:/i;
+
+// Sentence pieces (whitespace kept, so join('') gives the line back). An emoji followed by a
+// capital letter also ends a sentence: "It is ₹899 😊 Would you like photos?".
+function splitSentences(line){
+  const t=String(line), out=[];
+  const re=/[.!?।？]+\s*|\p{Extended_Pictographic}\uFE0F?\s+(?=\p{Lu})/gu;
+  let last=0, m;
+  while((m=re.exec(t))){ const end=m.index+m[0].length; if(end>last){ out.push(t.slice(last, end)); last=end; } }
+  if(last<t.length) out.push(t.slice(last));
+  return out.length?out:[t];
+}
+function capitalise(s){ return s.replace(/^(\s*)([a-z])/, (m, sp, ch)=>sp+ch.toUpperCase()); }
+
+// Links are swapped for placeholders while sentences are cut, so "x.com/a?b=1" is never split.
+function maskUrls(text){
+  const urls=[];
+  const masked=String(text||'').replace(/https?:\/\/\S+/g, u=>{ urls.push(u); return `\u0000${urls.length-1}\u0000`; });
+  return {masked, restore:t=>String(t).replace(/\u0000(\d+)\u0000/g, (m, i)=>urls[Number(i)]??'')};
+}
+export function bpStripBotPhrases(text){
+  const {masked, restore}=maskUrls(text);
+  const lines=masked.split('\n');
+  const out=lines.map(line=>{
+    if(OPTIONS_LINE_RE.test(line)) return line;
+    const kept=[];
+    for(let s of splitSentences(line)){
+      let core=s.trim();
+      if(!core) continue;
+      for(const re of LEADING_FILLER_RES) core=core.replace(re, '');
+      if(!core || FILLER_SENTENCE_RES.some(re=>re.test(core.trim()))) continue;
+      kept.push(capitalise(core.replace(/\bdear (?:valued )?customer\b,?\s*/gi, '')));
+    }
+    return kept.join(' ').trim();
+  });
+  const result=restore(out.join('\n').replace(/\n{3,}/g, '\n\n').trim());
+  return result||String(text||'').trim();
+}
+
+// One emoji cluster: pictograph + optional variation selector / skin tone / ZWJ sequence, or a flag.
+const EMOJI_CLUSTER_RE=/(?:\p{Regional_Indicator}{2}|\p{Extended_Pictographic}(?:️|[\u{1F3FB}-\u{1F3FF}])*(?:‍\p{Extended_Pictographic}(?:️|[\u{1F3FB}-\u{1F3FF}])*)*)/gu;
+export function bpCalmPunctuation(text){
+  let seenBang=false, seenEmoji=false;
+  const lines=String(text||'').split('\n').map(line=>{
+    if(OPTIONS_LINE_RE.test(line)) return line;
+    let l=line.replace(/!{2,}/g, '!').replace(/[!?]{3,}/g, '?');
+    l=l.replace(/!/g, ()=>{ if(seenBang) return '.'; seenBang=true; return '!'; });
+    l=l.replace(EMOJI_CLUSTER_RE, m=>{ if(seenEmoji) return ''; seenEmoji=true; return m; });
+    return l.replace(/\.{2}(?!\.)/g, '.').replace(/[ \t]{2,}/g, ' ').replace(/\s+([.,!?])/g, '$1').trimEnd();
+  });
+  return lines.join('\n').trim();
+}
+
+// Keeps only the LAST question in the reply (the one the customer is meant to answer).
+export function bpOneQuestion(text){
+  const {masked, restore}=maskUrls(text);
+  const lines=masked.split('\n');
+  const isQ=s=>/[?？]\s*$/.test(s.trim());
+  let total=0;
+  for(const line of lines) if(!OPTIONS_LINE_RE.test(line)) total+=splitSentences(line).filter(isQ).length;
+  if(total<=1) return String(text||'').trim();
+  let seen=0;
+  const out=lines.map(line=>{
+    if(OPTIONS_LINE_RE.test(line)) return line;
+    return splitSentences(line).filter(s=>{
+      if(!isQ(s)) return true;
+      seen++;
+      return seen===total;
+    }).map(s=>isQ(s)?capitalise(s.replace(/^(\s*)(?:or|and|also)\s+/i, '$1')):s).join('').trim();
+  });
+  const result=restore(out.join('\n').replace(/\n{3,}/g, '\n\n').trim());
+  return result||String(text||'').trim();
+}
+
+// The AI's draft → the reply that goes out. Only the switched-on fixes run.
+export function bpPolishReply(cfg, text){
+  let t=String(text||'');
+  if(!cfg?.any || !t.trim()) return t;
+  if(cfg.ban_phrases) t=bpStripBotPhrases(t);
+  if(cfg.one_question) t=bpOneQuestion(t);
+  if(cfg.calm_punctuation) t=bpCalmPunctuation(t);
+  return t.trim()||String(text||'').trim();
+}
+
+// ── Split into 2-3 WhatsApp messages ─────────────────────────────────────────────────────────────
+// Paragraphs (blank-line separated) become separate messages once the reply is BP_SPLIT_PARA_CHARS
+// long; one long paragraph is cut between sentences from BP_SPLIT_MIN_CHARS.
+export const BP_SPLIT_PARA_CHARS=60;
+export const BP_SPLIT_MIN_CHARS=220;
+export function bpSplitReply(text, {maxParts=3, minChars=BP_SPLIT_MIN_CHARS}={}){
+  const t=String(text||'').trim();
+  if(!t || t.length<BP_SPLIT_PARA_CHARS || /^\s*OPTIONS:/im.test(t)) return [t].filter(Boolean);
+  let parts=t.split(/\n\s*\n/).map(p=>p.trim()).filter(Boolean);
+  if(parts.length<2){
+    if(t.length<minChars) return [t];
+    // One block. Lists and multi-line blocks (order summaries, addresses) stay together.
+    if(t.includes('\n')) return [t];
+    const {masked, restore}=maskUrls(t);
+    const sentences=splitSentences(masked).map(s=>restore(s).trim()).filter(Boolean);
+    if(sentences.length<2) return [t];
+    const n=Math.min(maxParts, sentences.length, t.length>=320?3:2);
+    const target=t.length/n;
+    parts=[]; let cur='';
+    for(const s of sentences){
+      if(cur && cur.length>=target*0.8 && parts.length<n-1){ parts.push(cur); cur=s; }
+      else cur=cur?cur+' '+s:s;
+    }
+    if(cur) parts.push(cur);
+  }
+  // Too many paragraphs → join the shortest neighbours until there are maxParts.
+  while(parts.length>maxParts){
+    let best=0, bestLen=Infinity;
+    for(let i=0; i<parts.length-1; i++){ const len=parts[i].length+parts[i+1].length; if(len<bestLen){ bestLen=len; best=i; } }
+    parts.splice(best, 2, parts[best]+'\n\n'+parts[best+1]);
+  }
+  // A tiny tail ("😊", "Ok") belongs with the message before it.
+  for(let i=parts.length-1; i>0; i--) if(parts[i].length<12){ parts[i-1]+='\n'+parts[i]; parts.splice(i, 1); }
+  return parts;
+}
+
+// How long a person would take to type this message (ms), with a little randomness.
+export function bpTypingDelayMs(text, rand=Math.random()){
+  const len=String(text||'').length;
+  const base=Math.min(4000, Math.max(1200, 700+len*28));
+  return Math.round(base*(0.85+0.3*Math.max(0, Math.min(1, rand))));
+}
+
+// ── Human hours for follow-ups ───────────────────────────────────────────────────────────────────
+export function bpLocalParts(nowMs, tz){
+  const opts={hour:'numeric', hourCycle:'h23', weekday:'short'};
+  let parts;
+  try{ parts=new Intl.DateTimeFormat('en-US', {...opts, timeZone:tz||'Asia/Kolkata'}).formatToParts(new Date(nowMs)); }
+  catch(e){ parts=new Intl.DateTimeFormat('en-US', {...opts, timeZone:'Asia/Kolkata'}).formatToParts(new Date(nowMs)); }
+  const hour=Number(parts.find(p=>p.type==='hour')?.value)%24;
+  const weekday=parts.find(p=>p.type==='weekday')?.value||'';
+  return {hour, weekday};
+}
+export function bpInHumanHours(nowMs=Date.now(), tz='Asia/Kolkata', {start=BP_HUMAN_HOURS_START, end=BP_HUMAN_HOURS_END}={}){
+  const {hour, weekday}=bpLocalParts(nowMs, tz);
+  if(weekday==='Sun') return false;
+  return hour>=start && hour<end;
+}
+// True when the human-hours switch is on and now is outside 9 AM – 8 PM or on a Sunday.
+export function bpFollowupHold(c, nowMs=Date.now()){
+  const cfg=bpConfig(c);
+  if(!cfg.human_hours) return false;
+  const tz=parseObj(c?.bot_config).timezone||'Asia/Kolkata';
+  return !bpInHumanHours(nowMs, tz);
+}
+
+// ── Back off: a follow-up the customer saw but didn't answer ─────────────────────────────────────
+// sends: followup_sends rows for one lead ({sent_at, read_at, replied_at}). True = wait.
+export function bpBackOffHold(sends=[], nowMs=Date.now(), waitMs=BP_BACKOFF_MS){
+  const last=[...(sends||[])].filter(s=>s && s.sent_at).sort((a, b)=>Date.parse(b.sent_at)-Date.parse(a.sent_at))[0];
+  if(!last || last.replied_at) return false;
+  const readAt=Date.parse(last.read_at||'');
+  return Number.isFinite(readAt) && nowMs-readAt<waitMs;
+}
+
+// ── Photos and stickers ──────────────────────────────────────────────────────────────────────────
+export const BP_IMAGE_TAG_PROMPT='Describe what this image shows in one short sentence, focused on anything relevant to a product or order enquiry. '
+  +'Then on a new line write "TAG:" and exactly one word: '
+  +'product (a product, design, colour, size chart, screenshot of an item, order, payment receipt, address, document, or a person, baby or place the customer may be asking about), '
+  +'casual (a friendly sticker, emoji, greeting, good-morning card, thumbs-up or funny reaction), '
+  +'unrelated (clearly nothing to do with shopping, booking or this chat — e.g. spam, random forwards, other people\'s ads), '
+  +'abusive (sexual or nude content, violence, gore, hate, threats, harassment or offensive gestures). '
+  +'When unsure, use product.';
+const TAG_RE=/(?:^|\n)\s*\**\s*TAG\s*\**\s*[:：-]\s*\**\s*([A-Za-z]+)/i;
+export function bpParseImageTag(raw){
+  const text=String(raw||'');
+  const m=TAG_RE.exec(text);
+  const tag=m?m[1].toLowerCase():'';
+  const description=(m?text.slice(0, m.index):text).trim()||text.replace(TAG_RE, '').trim();
+  return {description, tag:['product','casual','unrelated','abusive'].includes(tag)?tag:'product'};
+}
+// Hand-over text for an unrelated image. Abusive images get no reply at all — a person decides.
+export function bpUnrelatedMediaReply(lang){
+  if(lang==='ml') return 'ഇത് ഞങ്ങളുടെ ടീം നോക്കി മറുപടി തരും 🙏';
+  if(lang==='ta') return 'இதை எங்கள் டீம் பார்த்து பதில் தருவார்கள் 🙏';
+  if(lang==='hi') return 'हमारी टीम इसे देखकर जवाब देगी 🙏';
+  return 'Our team will take a look at this and reply to you 🙏';
+}
