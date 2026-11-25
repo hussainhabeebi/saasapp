@@ -3238,6 +3238,56 @@ const ROLES = {
           </div>
         </div>
 
+
+        <!-- Persona & Tone → 🧠 Smarter WhatsApp agent (cloudflare-worker/bot-persona.js bpSmartConfig).
+             Four more switches, all off until the account turns them on. Voice samples: /bp-voice/*. -->
+        <div class="card" style="margin-bottom:14px" id="bpSmartCard">
+          <div class="settings-section" style="margin-bottom:0">
+            <div class="s-head">🧠 Smarter WhatsApp agent</div>
+            <div class="s-note">Optional. Every switch is off until you turn it on, and each works on its own. Your other bot settings don’t change.</div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">👍 React instead of replying to “ok” and “thanks”</label>
+              <div class="s-note">When the customer only says “ok”, “thanks”, “sheri” or sends 👍 after a bot message that didn’t ask anything, the bot puts a 👍 or ❤️ reaction on their message instead of sending another text. If the bot had asked a question, “ok” is treated as an answer and gets a normal reply. WhatsApp Cloud API numbers only.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bp_wa_reactions"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">↩️ Quote the message being answered</label>
+              <div class="s-note">When the customer sends several messages in a row (“price of the red one?” then “need it by Friday”), the reply quotes the message with the question, the way people reply on WhatsApp. If your Chatwoot can’t send quotes, the reply goes out normally.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bp_wa_quote"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🔎 “Let me check” when unsure</label>
+              <div class="s-note">If the answer isn’t in your bot’s knowledge (a price, stock, a date, a special request), the bot doesn’t guess. It says “Let me check this with the team and get back to you”, and the chat gets the <code>bot-checking</code> label and a private note saying what to check, so your team can reply.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bp_let_me_check"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🗣️ Learn our voice</label>
+              <div class="s-note">The bot keeps learning how your team writes. Every reply a person on your team types in Chats is saved as a sample (newest 150), and the bot copies that tone: greetings, language mix, emoji, message length. It never copies prices or customer details from them. You can add your own samples, edit or switch off any sample, and write tone notes. Changes apply to the next reply.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bp_learn_voice"><option value="No">Off</option><option value="Yes">On</option></select></div>
+              <div style="margin-top:12px;max-width:640px">
+                <div class="s-note" style="margin-bottom:4px">Tone notes (optional, these win over the samples)</div>
+                <textarea class="form-input" id="cfgBpVoiceNotes" rows="4" maxlength="1000" placeholder="e.g. Start with “Hi dear”. Mix Manglish words like “sheri”, “undo”. Short messages, one emoji at most."></textarea>
+                <div style="margin-top:6px"><button class="save-btn" type="button" id="bpVoiceDescribe" style="background:transparent;color:inherit;border:1px solid var(--line)">✨ Describe our tone from the samples</button> <span class="save-msg" id="bpVoiceDescribeMsg"></span></div>
+              </div>
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px">
+              <button class="save-btn" id="saveBotSmart">Save</button>
+              <span class="save-msg" id="saveBotSmartMsg"></span>
+            </div>
+            <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--line)" id="bpVoiceSamplesBox">
+              <label class="form-label">📚 Voice samples</label>
+              <div class="s-note">Samples marked “Yours” are ones you added or edited; they are never removed automatically. Edit a learned sample to correct it, or switch it off so the bot stops copying it.</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;max-width:640px">
+                <input class="form-input" id="bpVoiceNewCustomer" maxlength="300" placeholder="Customer says (optional), e.g. rate of the baby set?" style="flex:1;min-width:200px">
+                <input class="form-input" id="bpVoiceNewText" maxlength="600" placeholder="Your team replies, e.g. ₹899 dear, free delivery 😊" style="flex:1;min-width:200px">
+                <button class="save-btn" type="button" id="bpVoiceAdd">Add sample</button>
+              </div>
+              <div class="save-msg" id="bpVoiceMsg" style="margin-top:6px"></div>
+              <div id="bpVoiceList" style="margin-top:8px;max-width:760px">Loading…</div>
+            </div>
+          </div>
+        </div>
+
         <div class="card" style="margin-bottom:14px" id="manglishWordsCard">
           <div class="settings-section" style="margin-bottom:0">
             <div class="s-head">🔤 Malayalam Manglish Words</div>
@@ -15851,6 +15901,7 @@ function populateBotBehaviorPage(){
   RQ_TOGGLE_KEYS.forEach(key=>{ $id('cfg_'+key).value=botConfig[key]===true?'Yes':'No'; });
   BP_TOGGLE_KEYS.forEach(key=>{ $id('cfg_'+key).value=botConfig[key]===true?'Yes':'No'; });
   bpOfficeAgentPopulate(botConfig);
+  bpSmartPopulate(botConfig);
   $id('cfgRqOpenerSignatures').value=botConfig.rq_opener_signatures||'';
   $id('cfgRqFactSheet').value=botConfig.rq_fact_sheet_text||'';
   $id('cfgRqUnknownReply').value=botConfig.rq_unknown_reply||'';
@@ -15958,6 +16009,82 @@ $id('saveBotOfficeAgent').addEventListener('click',async()=>{
   if($id('cfg_bp_wa_agent').value==='Yes') botConfig.bp_wa_agent=true; else delete botConfig.bp_wa_agent;
   if(name) botConfig.bp_agent_name=name; else delete botConfig.bp_agent_name;
   await saveField('saveBotOfficeAgent','saveBotOfficeAgentMsg',{bot_config:JSON.stringify(botConfig)});
+});
+// 🧠 Smarter WhatsApp agent — bot_config keys deleted when off; voice samples via /bp-voice/*.
+const BP_SMART_KEYS=['bp_wa_reactions','bp_wa_quote','bp_let_me_check','bp_learn_voice'];
+function bpSmartPopulate(botConfig){
+  BP_SMART_KEYS.forEach(key=>{ $id('cfg_'+key).value=botConfig[key]===true?'Yes':'No'; });
+  $id('cfgBpVoiceNotes').value=typeof botConfig.bp_voice_notes==='string'?botConfig.bp_voice_notes:'';
+  bpVoiceLoad();
+}
+$id('saveBotSmart').addEventListener('click',async()=>{
+  let botConfig={}; try{ botConfig=JSON.parse(clientRecord.bot_config||'{}'); }catch(e){}
+  BP_SMART_KEYS.forEach(key=>{ if($id('cfg_'+key).value==='Yes') botConfig[key]=true; else delete botConfig[key]; });
+  const notes=$id('cfgBpVoiceNotes').value.trim().slice(0,1000);
+  if(notes) botConfig.bp_voice_notes=notes; else delete botConfig.bp_voice_notes;
+  await saveField('saveBotSmart','saveBotSmartMsg',{bot_config:JSON.stringify(botConfig)});
+});
+async function bpVoiceApi(path, body){
+  const r=await fetch(`${CONFIG.WORKER_BASE}/bp-voice${path}`, body?{method:'POST', headers:{Authorization:'Bearer '+sessionToken, 'Content-Type':'application/json'}, body:JSON.stringify(body)}:{headers:{Authorization:'Bearer '+sessionToken}});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
+  return d;
+}
+let _bpVoiceSamples=[];
+function bpVoiceRender(){
+  const box=$id('bpVoiceList');
+  if(!_bpVoiceSamples.length){ box.innerHTML='<div class="s-note">No samples yet. Add one above, or turn on “Learn our voice” and they’ll appear as your team replies to chats.</div>'; return; }
+  box.innerHTML=_bpVoiceSamples.map(x=>`<div style="padding:8px 0;border-bottom:1px solid var(--line);${x.enabled?'':'opacity:.55'}" data-id="${x.id}">
+    <div class="s-note" style="margin-bottom:2px">${x.source==='manual'?'✍️ Yours':'🤖 Learned'} · ${esc(String(x.created_at||'').slice(0,10))}${x.enabled?'':' · off'}</div>
+    ${x.customer_text?`<div><b>Customer:</b> ${esc(x.customer_text)}</div>`:''}
+    <div><b>Team:</b> ${esc(x.text)}</div>
+    <div style="margin-top:4px;display:flex;gap:12px">
+      <a href="#" onclick="bpVoiceEdit(${x.id});return false">Edit</a>
+      <a href="#" onclick="bpVoiceToggle(${x.id});return false">${x.enabled?'Switch off':'Switch on'}</a>
+      <a href="#" onclick="bpVoiceDelete(${x.id});return false">Delete</a>
+    </div></div>`).join('');
+}
+async function bpVoiceLoad(){
+  try{ _bpVoiceSamples=(await bpVoiceApi('/list')).samples||[]; bpVoiceRender(); }
+  catch(e){ $id('bpVoiceList').textContent='Couldn’t load samples: '+e.message; }
+}
+async function bpVoiceDo(path, body, msg){
+  $id('bpVoiceMsg').textContent='Saving…';
+  try{ _bpVoiceSamples=(await bpVoiceApi(path, body)).samples||[]; bpVoiceRender(); $id('bpVoiceMsg').textContent=msg; }
+  catch(e){ $id('bpVoiceMsg').textContent=e.message; }
+}
+$id('bpVoiceAdd').addEventListener('click',async()=>{
+  const text=$id('bpVoiceNewText').value.trim();
+  if(!text){ $id('bpVoiceMsg').textContent='Write the reply your team would send'; return; }
+  await bpVoiceDo('/add', {text, customer_text:$id('bpVoiceNewCustomer').value.trim()}, 'Sample added ✓');
+  $id('bpVoiceNewText').value=''; $id('bpVoiceNewCustomer').value='';
+});
+function bpVoiceEdit(id){
+  const x=_bpVoiceSamples.find(s=>s.id===id); if(!x) return;
+  const row=document.querySelector(`#bpVoiceList [data-id="${id}"]`); if(!row) return;
+  row.innerHTML=`<input class="form-input" id="bpVoiceEditCustomer" maxlength="300" placeholder="Customer says (optional)" style="margin-bottom:6px">
+    <textarea class="form-input" id="bpVoiceEditText" rows="2" maxlength="600"></textarea>
+    <div style="margin-top:6px;display:flex;gap:8px"><button class="save-btn" type="button" onclick="bpVoiceSaveEdit(${id})">Save</button><button class="save-btn" type="button" style="background:transparent;color:inherit;border:1px solid var(--line)" onclick="bpVoiceRender()">Cancel</button></div>`;
+  $id('bpVoiceEditCustomer').value=x.customer_text||''; $id('bpVoiceEditText').value=x.text||'';
+}
+async function bpVoiceSaveEdit(id){
+  await bpVoiceDo('/update', {id, text:$id('bpVoiceEditText').value, customer_text:$id('bpVoiceEditCustomer').value}, 'Sample updated ✓');
+}
+async function bpVoiceToggle(id){
+  const x=_bpVoiceSamples.find(s=>s.id===id); if(!x) return;
+  await bpVoiceDo('/update', {id, enabled:!x.enabled}, x.enabled?'Switched off ✓':'Switched on ✓');
+}
+async function bpVoiceDelete(id){
+  if(!confirm('Delete this sample?')) return;
+  await bpVoiceDo('/delete', {id}, 'Deleted ✓');
+}
+$id('bpVoiceDescribe').addEventListener('click',async()=>{
+  const msg=$id('bpVoiceDescribeMsg'); msg.textContent='Reading your samples…';
+  try{
+    const d=await bpVoiceApi('/describe', {});
+    $id('cfgBpVoiceNotes').value=d.notes||'';
+    msg.textContent='Done. Edit the notes if needed, then press Save';
+  }catch(e){ msg.textContent=e.message; }
 });
 function rqApplyRecommended(){
   RQ_TOGGLE_KEYS.forEach(key=>{ if(key!=='rq_fact_sheet'||$id('cfgRqFactSheet').value.trim()) $id('cfg_'+key).value='Yes'; });

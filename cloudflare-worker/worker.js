@@ -3,7 +3,7 @@ import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbo
 import {hpEnabled,hpHandleTurn,hpHandleRoute,hpRunForAllClients,hpRazorpayLink,hpLoadConfig,hpNormalizeConfig,hpNightlyRates,hpFmtTime,hpFmtDate,hpFmtMoney} from './hospitality-pro.js';
 import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPhotoAskAsEnglish,rqKnownState,rqPromptBlock,rqUsedUnknownReply,rqIsOpenerText,rqBotRepliedWithin,rqIsRecentDuplicate,rqFallbackReply,rqFallbackButtons,rqWelcomeBack,rqIsGreetingOnly,rqNormText,RQ_BURST_WAIT_MS,RQ_DEDUPE_WINDOW_MS,RQ_OPENER_WINDOW_MS,
   rqIsDontUnderstand,rqLastBotWasStuck,rqIsNoReplyNeeded,rqHandoverText,rqCheckingText,rqMissedTopic} from './reply-quality.js';
-import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT,bpOfficeConfig,bpOfficeHoursHold,bpHourLabel,bpAgentConfig,bpAgentPromptBlock} from './bot-persona.js';
+import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT,bpOfficeConfig,bpOfficeHoursHold,bpHourLabel,bpAgentConfig,bpAgentPromptBlock,bpSmartConfig,bpAckReaction,bpPickQuoteTarget,BP_CHECK_RULE,bpExtractCheck,bpCheckReply,bpVoiceSampleOk,bpCleanVoiceText,bpVoicePromptBlock,BP_VOICE_MAX_AUTO,BP_VOICE_MAX_MANUAL,BP_VOICE_DESCRIBE_PROMPT} from './bot-persona.js';
 import {trConfig,trMenuText,trIsFareAsk,trDetectKind,trExtractPrompt,trParseExtraction,trMergeSlots,trNextMissing,trQuestion,trSummary,trConfirmText,trConfirmButtons,trIsYes,trIsChange,trWaitText,trDocKind,trDocReply} from './travel-bot.js';
 import {hsHandleTurn,hsHandleRoute,hsRunForAllClients,hsIcalExportRoute,hsBalancePaid} from './hospitality-suite.js';
 import {hiHandleRoute,hiRunDue} from './hospitality-import.js';
@@ -313,12 +313,12 @@ export async function engineCoalesceBurst(env,clientId,phone,messageId,text,medi
     await sleep(wait);
     const newer=await env.DB.prepare(`SELECT id FROM engine_inbound_burst WHERE client_id=? AND phone=? AND id>? LIMIT 1`).bind(cid,ph,myId).first();
     if(newer) return {text,superseded:true};
-    const {results}=await env.DB.prepare(`SELECT id,content FROM engine_inbound_burst WHERE client_id=? AND phone=? AND consumed=0 AND id<=? AND received_at>=? ORDER BY id`)
+    const {results}=await env.DB.prepare(`SELECT id,message_id,content FROM engine_inbound_burst WHERE client_id=? AND phone=? AND consumed=0 AND id<=? AND received_at>=? ORDER BY id`)
       .bind(cid,ph,myId,Date.now()-ENGINE_BURST_WINDOW_MS).all();
     await env.DB.prepare(`UPDATE engine_inbound_burst SET consumed=1 WHERE client_id=? AND phone=? AND id<=? AND consumed=0`).bind(cid,ph,myId).run();
     const rows=results||[];
     if(rows.length<2) return {text,coalesced:false};
-    return {text:engineJoinBurstTexts(rows.map(r=>r.content)),coalesced:true,count:rows.length};
+    return {text:engineJoinBurstTexts(rows.map(r=>r.content)),coalesced:true,count:rows.length,parts:rows.map(r=>({messageId:String(r.message_id||''),text:String(r.content||'')}))};
   }catch(e){
     return {text,coalesced:false};
   }
@@ -27718,7 +27718,17 @@ export function engineReplyQualityPromptBlock(c, state, lang){
 export function engineBotPersonaPromptBlock(c, state){
   const agent=bpAgentConfig(c);
   const agentBlock=agent.on?bpAgentPromptBlock(agent, {businessName:c?.client_name||'', history:state?.activeHistory||state?.history||[]}):'';
-  return agentBlock+engineBotPersonaHumanBlock(c, state);
+  return agentBlock+engineBotPersonaHumanBlock(c, state)+engineBotSmartPromptBlock(c, state);
+}
+// 🧠 Smarter WhatsApp agent: "let me check" rule + the business's own voice (samples are loaded
+// into state.bpVoiceSamples by the webhook). Empty unless one of those switches is on.
+export function engineBotSmartPromptBlock(c, state){
+  const smart=bpSmartConfig(c);
+  if(!smart.let_me_check && !smart.learn_voice) return '';
+  let out='';
+  if(smart.learn_voice) out+=bpVoicePromptBlock({notes:smart.voice_notes, samples:state?.bpVoiceSamples||[], userText:state?.rqUserText||''});
+  if(smart.let_me_check) out+='\n\n'+BP_CHECK_RULE;
+  return out;
 }
 function engineBotPersonaHumanBlock(c, state){
   const bp=bpConfig(c);
@@ -28891,7 +28901,9 @@ function engineFormatBotText(c, text){
   return ltLiveAgencyEnabled(c)?engineMarkdownToWhatsApp(text):toWhatsApp(text);
 }
 
-export async function engineSendChatwootReply(env, c, clientId, convId, text){
+export async function engineSendChatwootReply(env, c, clientId, convId, text, {inReplyTo=''}={}){
+  // 🧠 "Let me check" is on: a CHECK: line that skipped engineDeliverReply is never sent.
+  if(typeof text==='string' && bpSmartConfig(c).let_me_check) text=bpExtractCheck(text).text;
   if(typeof text==='string') text=engineFormatBotText(c, text);
   const trimmed=engineStripPromptLeak((typeof text==='string'?text:(text==null?'':String(text))).trim());
   if(!c.chatwoot_base||!c.chatwoot_account_id||!c.chatwoot_token||!convId||!trimmed){
@@ -28904,15 +28916,26 @@ export async function engineSendChatwootReply(env, c, clientId, convId, text){
   // Over WhatsApp's 4096-character text limit the whole message is rejected and the customer gets
   // nothing — send it as several messages, split at section / line / sentence breaks.
   if(trimmed.length>WA_TEXT_MAX){
-    let ok=true;
-    for(const part of waSplitText(trimmed)) ok=(await engineSendChatwootReplyPart(env, c, clientId, convId, part))&&ok;
+    let ok=true, quote=inReplyTo;
+    for(const part of waSplitText(trimmed)){ ok=(await engineSendChatwootReplyPart(env, c, clientId, convId, part, quote))&&ok; quote=''; }
     return ok;
   }
-  return engineSendChatwootReplyPart(env, c, clientId, convId, trimmed);
+  return engineSendChatwootReplyPart(env, c, clientId, convId, trimmed, inReplyTo);
 }
 // One bot text message into a Chatwoot conversation, with a time limit. Never throws:
 // {ok, status, error} — status 0 means no answer / network error.
-export async function cwSendText(c, convId, content){
+// inReplyTo: a Chatwoot message id to quote (WhatsApp "reply"). If Chatwoot refuses the quote, the
+// message is sent again without it.
+export async function cwSendText(c, convId, content, inReplyTo=''){
+  if(inReplyTo){
+    try{
+      const r=await fetchWithTimeout(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`, {method:'POST',
+        headers:{api_access_token:c.chatwoot_token, 'Content-Type':'application/json'},
+        body:JSON.stringify({content, message_type:'outgoing', private:false, content_attributes:{in_reply_to:Number(inReplyTo)||inReplyTo}})}, 15000);
+      if(r.ok) return {ok:true, status:r.status, quoted:true};
+      if(r.status<400 || r.status>=500) return {ok:false, status:r.status, error:(await r.text().catch(()=>'')).slice(0,500)};
+    }catch(e){ return {ok:false, status:0, error:e?.name==='AbortError'?'Chatwoot did not answer within 15 s':(e?.message||String(e))}; }
+  }
   try{
     const fd=new FormData();
     fd.append('content', content); fd.append('message_type','outgoing'); fd.append('private','false');
@@ -28926,12 +28949,13 @@ async function runChatwootOutboxDrain(env){
   return cwoDrain(env, {send:cwSendText, getClient:id=>getClientById(env, id), limit:50,
     onDropped:row=>reportOpsError(env, 'Chatwoot reply dropped — still undeliverable after 2 hours', new Error(row.last_error||'Chatwoot unavailable'), {clientId:row.client_id, convId:row.conv_id})});
 }
-async function engineSendChatwootReplyPart(env, c, clientId, convId, trimmed){
+async function engineSendChatwootReplyPart(env, c, clientId, convId, trimmed, inReplyTo=''){
   try{
     // Health Check → "Block repeated bot replies" (off unless switched on): the same text already
     // went to this chat < 2 min ago — usually a second webhook answering the same message.
     if(!await hfReplyClaim(env, clientId||c.Id, convId, trimmed)){ botTrace(c,'duplicate_reply_blocked',{}); return true; }
-    const sent=await cwSendText(c, convId, trimmed);
+    const sent=await cwSendText(c, convId, trimmed, inReplyTo);
+    if(sent.quoted) botTrace(c,'human_like_quote',{in_reply_to:String(inReplyTo)});
     // Chatwoot down, slow or overloaded right now → keep the reply and send it as soon as Chatwoot
     // answers again (chatwoot-outbox.js) instead of losing it. Still returns false: the customer
     // hasn't received it yet, and "true" must only ever mean delivered (FIXES.md #17).
@@ -29264,6 +29288,127 @@ async function engineBpTypingBetween(env, c, convId, nextText){
   engineSendChatwootTyping(env, c, convId, true);
   if(inbound?.wamid) await engineBpMarkReadTyping(c, inbound.wamid, inbound.creds);
   await bpSleep(bpTypingDelayMs(nextText));
+}
+
+// ── 🧠 Smarter WhatsApp agent (bot-persona.js bpSmartConfig) ───────────────────────────────────
+// Quote replies: the Chatwoot message id the next reply in this conversation should quote.
+const BP_QUOTE=new Map();
+export function engineBpRememberQuote(convId, cwMessageId, atMs=Date.now()){
+  if(!convId || !cwMessageId) return;
+  BP_QUOTE.set(String(convId), {id:String(cwMessageId), at:atMs});
+  if(BP_QUOTE.size>500) BP_QUOTE.delete(BP_QUOTE.keys().next().value);
+}
+export function engineBpTakeQuote(convId, nowMs=Date.now()){
+  const q=BP_QUOTE.get(String(convId||''));
+  if(!q) return '';
+  BP_QUOTE.delete(String(convId));
+  return nowMs-q.at<3*60*1000?q.id:'';
+}
+// Meta Cloud API emoji reaction on the customer's message. Best effort: false → reply as usual.
+export async function engineBpSendReaction(c, phone, wamid, emoji, creds=null){
+  const phoneId=creds?.wa_phone_id||c?.wa_phone_id, token=creds?.wa_token||c?.wa_token;
+  const to=String(phone||'').replace(/\D/g, '');
+  if(!phoneId || !token || !to || !/^wamid\./i.test(String(wamid||'')) || !emoji) return false;
+  try{
+    const r=await fetch(`https://graph.facebook.com/v24.0/${encodeURIComponent(phoneId)}/messages`, {method:'POST',
+      headers:{Authorization:`Bearer ${token}`, 'Content-Type':'application/json'},
+      body:JSON.stringify({messaging_product:'whatsapp', recipient_type:'individual', to, type:'reaction', reaction:{message_id:String(wamid), emoji}})});
+    return r.ok;
+  }catch(e){ return false; }
+}
+// "Let me check": the bot promised the customer an answer → the team sees what to check.
+async function engineBpFlagCheck(env, c, clientId, convId, check){
+  botTrace(c,'human_like_check',{check});
+  await engineRqLabels(c, convId, ['bot-checking']);
+  await engineRqPrivateNote(c, convId, `🔎 The bot told the customer it will check with the team and get back to them.\nTo check: ${String(check||'').slice(0,200)}\nPlease reply to the customer.`);
+  await logEngineSkip(env, clientId, null, convId, 'bot-checking', `Let me check: ${String(check||'').slice(0,200)}`).catch(()=>{});
+}
+// Learn our voice: samples live in D1 (migrations/0140_bot_voice_samples.sql, also created here).
+let _bpVoiceReady=false;
+async function engineBpEnsureVoice(env){
+  if(_bpVoiceReady || !env?.DB) return;
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS bot_voice_samples (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, text TEXT NOT NULL, customer_text TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'agent', enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`).run();
+  await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_bot_voice_samples_client ON bot_voice_samples (client_id, source, created_at)`).run();
+  _bpVoiceReady=true;
+}
+async function engineBpLoadVoiceSamples(env, clientId){
+  await engineBpEnsureVoice(env);
+  const {results}=await env.DB.prepare(`SELECT id, text, customer_text, source, enabled, created_at FROM bot_voice_samples WHERE client_id=? AND enabled=1 ORDER BY created_at DESC LIMIT 250`).bind(Number(clientId)).all();
+  return results||[];
+}
+// A message a person on the team typed → one learned sample (with the customer message it answered).
+async function engineBpCaptureVoice(env, clientId, body, convHistory){
+  const text=bpCleanVoiceText(body?.content);
+  if(!bpVoiceSampleOk(text)) return false;
+  await engineBpEnsureVoice(env);
+  const cid=Number(clientId);
+  const dup=await env.DB.prepare(`SELECT id FROM bot_voice_samples WHERE client_id=? AND text=? LIMIT 1`).bind(cid, text).first();
+  if(dup) return false;
+  const hist=engineParseJsonField(convHistory, []);
+  const lastUser=Array.isArray(hist)?[...hist].reverse().find(m=>m?.role==='user' && typeof m.content==='string'):null;
+  const now=new Date().toISOString();
+  await env.DB.prepare(`INSERT INTO bot_voice_samples (client_id, text, customer_text, source, enabled, created_at, updated_at) VALUES (?,?,?,'agent',1,?,?)`)
+    .bind(cid, text, bpCleanVoiceText(lastUser?.content||'', 300), now, now).run();
+  // Keep the newest learned samples; the business's own samples are never trimmed.
+  await env.DB.prepare(`DELETE FROM bot_voice_samples WHERE client_id=? AND source='agent' AND id NOT IN (SELECT id FROM bot_voice_samples WHERE client_id=? AND source='agent' ORDER BY created_at DESC, id DESC LIMIT ?)`)
+    .bind(cid, cid, BP_VOICE_MAX_AUTO).run();
+  return true;
+}
+// Settings → Persona & Tone → 🧠 Smarter WhatsApp agent → "Our voice" samples.
+async function handleBpVoiceRoute(request, env, url){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  const cid=Number(payload.cid);
+  await engineBpEnsureVoice(env);
+  const path=url.pathname.replace(/^\/bp-voice/, '');
+  const list=async()=>{
+    const {results}=await env.DB.prepare(`SELECT id, text, customer_text, source, enabled, created_at, updated_at FROM bot_voice_samples WHERE client_id=? ORDER BY (source='manual') DESC, created_at DESC LIMIT 300`).bind(cid).all();
+    return results||[];
+  };
+  if(path==='/list' && request.method==='GET') return json({samples:await list()});
+  if(request.method!=='POST') return json({error:'Not found'}, 404);
+  const body=await request.json().catch(()=>({}));
+  const now=new Date().toISOString();
+  const id=Number(body.id)||0;
+  if(path==='/add'){
+    const text=bpCleanVoiceText(body.text);
+    if(!text) return json({error:'Write the reply your team would send'}, 400);
+    const n=await env.DB.prepare(`SELECT COUNT(*) AS n FROM bot_voice_samples WHERE client_id=? AND source='manual'`).bind(cid).first();
+    if(Number(n?.n||0)>=BP_VOICE_MAX_MANUAL) return json({error:`You can add up to ${BP_VOICE_MAX_MANUAL} samples. Delete one first.`}, 400);
+    await env.DB.prepare(`INSERT INTO bot_voice_samples (client_id, text, customer_text, source, enabled, created_at, updated_at) VALUES (?,?,?,'manual',1,?,?)`)
+      .bind(cid, text, bpCleanVoiceText(body.customer_text, 300), now, now).run();
+    return json({ok:true, samples:await list()});
+  }
+  if(path==='/update'){
+    if(!id) return json({error:'Missing sample'}, 400);
+    const row=await env.DB.prepare(`SELECT id, text, customer_text, enabled FROM bot_voice_samples WHERE id=? AND client_id=?`).bind(id, cid).first();
+    if(!row) return json({error:'Sample not found'}, 404);
+    const text=body.text===undefined?row.text:bpCleanVoiceText(body.text);
+    if(!text) return json({error:'The reply can’t be empty. Delete the sample instead.'}, 400);
+    const customer=body.customer_text===undefined?row.customer_text:bpCleanVoiceText(body.customer_text, 300);
+    const enabled=body.enabled===undefined?row.enabled:(body.enabled?1:0);
+    // An edited sample is the business's own wording from now on: it is never trimmed away.
+    const source=(text!==row.text||customer!==row.customer_text)?", source='manual'":'';
+    await env.DB.prepare(`UPDATE bot_voice_samples SET text=?, customer_text=?, enabled=?, updated_at=?${source} WHERE id=? AND client_id=?`)
+      .bind(text, customer, enabled, now, id, cid).run();
+    return json({ok:true, samples:await list()});
+  }
+  if(path==='/delete'){
+    if(!id) return json({error:'Missing sample'}, 400);
+    await env.DB.prepare(`DELETE FROM bot_voice_samples WHERE id=? AND client_id=?`).bind(id, cid).run();
+    return json({ok:true, samples:await list()});
+  }
+  if(path==='/describe'){
+    const rows=(await list()).filter(r=>r.enabled);
+    if(rows.length<3) return json({error:'Add at least 3 samples (or let the team reply to a few chats) first'}, 400);
+    const c=await getClientByIdFresh(env, cid);
+    const sample=rows.slice(0, 40).map(r=>`- ${bpCleanVoiceText(r.text, 300)}`).join('\n');
+    const out=await engineGeminiGenerateWithFallback(env, c, BP_VOICE_DESCRIBE_PROMPT, `Team replies:\n${sample}`, {temperature:0.3, maxOutputTokens:350, caller:'bp-voice-describe'}).catch(()=>null);
+    const notes=bpCleanVoiceText(out, 1000);
+    if(!notes) return json({error:'The AI didn’t answer. Try again in a minute.'}, 502);
+    return json({ok:true, notes});
+  }
+  return json({error:'Not found'}, 404);
 }
 
 // Mirrors store.html's own toImageUrl() — a Google Drive "share" link
@@ -30718,6 +30863,17 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
   if(trimmed!==raw) await reportOpsError(env, 'engineDeliverReply — outgoing reply recited the system prompt; leaked part removed', new Error(raw.slice(trimmed.length, trimmed.length+300)), {clientId, convId});
   if(!trimmed) return;
   let finalText=trimmed;
+  // 🧠 Smarter WhatsApp agent → "let me check": the AI's CHECK: line never reaches the customer;
+  // it becomes the bot-checking label + a private note for the team.
+  const smart=bpSmartConfig(c);
+  if(smart.let_me_check){
+    const ex=bpExtractCheck(finalText);
+    if(ex.check || ex.text!==finalText){
+      finalText=ex.text||bpCheckReply(langCode);
+      if(ex.check) await engineBpFlagCheck(env, c, clientId, convId, ex.check).catch(()=>{});
+    }
+  }
+  let quoteId=smart.wa_quote?engineBpTakeQuote(convId):'';
   if(rqConfig(c).any){
     const g=await engineRqGuardOutgoing(env, c, clientId, convId, trimmed, {langCode, quickReplies});
     if(g.drop) return false;
@@ -30733,8 +30889,9 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
     if(parts.length>1){
       botTrace(c,'human_like_split',{messages:parts.length});
       for(let i=0; i<parts.length-1; i++){
-        const ok=await engineSendChatwootReply(env, c, clientId, convId, parts[i]);
+        const ok=await engineSendChatwootReply(env, c, clientId, convId, parts[i], {inReplyTo:quoteId});
         if(ok===false){ finalText=parts.slice(i).join('\n\n'); break; }
+        quoteId='';
         await engineBpTypingBetween(env, c, convId, parts[i+1]);
         finalText=parts[parts.length-1];
       }
@@ -30744,7 +30901,7 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
   // one end-of-session summary instead (engineTrackVoiceSummarySession / runVoiceSummariesForAllClients).
   if(imageUrl) return engineSendChatwootImageReply(env, c, clientId, convId, imageUrl, finalText);
   if(quickReplies && quickReplies.length) return engineSendChatwootQuickReply(env, c, clientId, convId, finalText, quickReplies);
-  return engineSendChatwootReply(env, c, clientId, convId, finalText);
+  return engineSendChatwootReply(env, c, clientId, convId, finalText, {inReplyTo:quoteId});
 }
 
 async function engineSendHandoverLabel(c, convId){
@@ -32000,6 +32157,8 @@ async function engineTrackHumanAgentReply(env, clientId, body, at, c=null){
     .bind(Number(lead.Id)).all().catch(()=>({results:[]}));
   if(!engineIsHumanAgentMessage(body, lead.ConvHistory, results)) return;
   await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:{Id:Number(lead.Id), LastAgentMsgAt:at}});
+  // 🧠 Smarter WhatsApp agent → learn our voice: every reply a person on the team types is a sample.
+  if(bpSmartConfig(c).learn_voice) await engineBpCaptureVoice(env, clientId, body, lead.ConvHistory).catch(e=>reportOpsError(env, 'engineBpCaptureVoice', e, {clientId}));
   // 4L: a person replied → they have the chat; the bot stays silent until "Hand back to bot".
   if(fourL) await engineFourLTakeOver(env, lead, fourLAgentLabel(body), at).catch(()=>{});
   // Also reset the Durable Object cadence so it doesn't fire while the human is active
@@ -32681,6 +32840,12 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     const burst=await engineCoalesceBurst(env, clientId, phone, messageId, text, mediaType, botConfig);
     if(burst.superseded){ await logEngineSkip(env, clientId, phone, convId, 'superseded', 'answered together with the newer message in the same burst'); return json({ok:true, skipped:'superseded'}); }
     if(burst.coalesced) text=burst.text;
+    // 🧠 Smarter WhatsApp agent → quote replies: several messages in a row → the reply quotes the
+    // earlier one whose question it answers (engineDeliverReply picks it up).
+    if(burst.coalesced && state.channel!=='instagram' && bpSmartConfig(c).wa_quote){
+      const quoteId=bpPickQuoteTarget(burst.parts);
+      if(quoteId) engineBpRememberQuote(convId, quoteId);
+    }
     const lastMsgAt=state.lastCustomerMsgAt?new Date(state.lastCustomerMsgAt).getTime():0;
     if(!burstOn && Date.now()-lastMsgAt<rateLimitMs){ await logEngineSkip(env, clientId, phone, convId, 'rate-limited', `${Date.now()-lastMsgAt}ms since last, limit ${rateLimitMs}ms`); return json({ok:true, skipped:'rate-limited'}); }
 
@@ -32749,6 +32914,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       engineBpRememberInbound(convId, wamid, startMs, waCreds);
       if(wamid) await engineBpMarkReadTyping(c, wamid, waCreds);
     }
+    // 🧠 Smarter WhatsApp agent → learn our voice: the team's own replies go into the prompt.
+    const _bpSmart=bpSmartConfig(c);
+    if(_bpSmart.learn_voice) state.bpVoiceSamples=await engineBpLoadVoiceSamples(env, clientId).catch(()=>[]);
 
     // Deterministic quick-reply resolution — WhatsApp/Chatwoot returns the tapped list/button
     // item's visible title back as the customer's message, not any longer/different `value` a
@@ -32777,6 +32945,23 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       const tappedLower=(text||'').trim().toLowerCase().normalize('NFC');
       const tappedOption=lastTurn.options.find(o=>o && String(o.title||'').trim().toLowerCase().normalize('NFC')===tappedLower);
       if(tappedOption?.value && String(tappedOption.value)!==text) text=String(tappedOption.value);
+    }
+    // 🧠 Smarter WhatsApp agent → emoji reactions: a plain "ok" / "thanks" / 👍 after a bot message
+    // that asked nothing gets a 👍 or ❤️ reaction on the customer's message, not another text.
+    if(_bpSmart.wa_reactions && state.channel!=='instagram' && mediaType==='text' && !isNewLead && c.bot_reply_disabled!=='Yes' && !engineAutoBotSilenced(c)){
+      const lastBot=[...(state.history||[])].reverse().find(m=>m?.role==='assistant' && typeof m.content==='string');
+      const emoji=bpAckReaction(text, lastBot?.content||'');
+      const wamid=String(body.source_id||body.message?.source_id||'');
+      if(emoji && /^wamid\./i.test(wamid)){
+        const waCreds=resolveMetaCredentials(c, {inbox_id:state.inboxId||''})||null;
+        if(await engineBpSendReaction(c, phone, wamid, emoji, waCreds)){
+          engineSendChatwootTyping(env, c, convId, false);
+          botTrace(c,'human_like_reaction',{emoji,text});
+          await enginePersistFirstGreetingTurn(env,c,clientId,state,text,messageId,isNewLead,
+            {route:'reaction', text:'', preserveCrmStage:true, next:state.stage, deliver:async()=>false},startMs,mediaType,ctx);
+          return json({ok:true,route:'reaction',emoji});
+        }
+      }
     }
     const _bpMedia=mediaType==='image' && bpConfig(c).media_guard;
     let userText=await engineResolveUserText(env, c, mediaType, mediaUrl, text, _bpMedia?BP_IMAGE_TAG_PROMPT:ENGINE_IMAGE_DESCRIBE_PROMPT);
@@ -49228,6 +49413,7 @@ export default {
       }
       else if(url.pathname.startsWith('/followups/v3/')){ res=await fv3HandleRoute(request, env, FOLLOWUP_V3_DEPS, url); }
       else if(url.pathname.startsWith('/rq/')){ res=await handleRqRoute(request, env, url); }
+      else if(url.pathname.startsWith('/bp-voice/')){ res=await handleBpVoiceRoute(request, env, url); }
       else if(url.pathname.startsWith('/meta/ads-report/')){ res=await marHandleRoute(request, env, META_ADS_REPORT_DEPS, url); }
       else if(url.pathname==='/re/init' && request.method==='GET'){ res=await handleReInit(request, env); }
       else if(url.pathname==='/re/webhook/lead' && request.method==='POST'){ res=await handleReLeadWebhook(request, env); }
