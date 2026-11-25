@@ -19,8 +19,8 @@
 //      the booking row is Confirmed, "🎉 Booking Confirmed!" and the Booking Voucher PDF go to
 //      the guest (worker.js: hospHilloraBookingConfirmed).
 //   7. 100% AI in between: any message that isn't a step of the flow is answered by the AI, which
-//      is given the guest's details, options and booking; while the details are awaited a short
-//      reminder follows its answer.
+//      is given the guest's details, options and booking. The stay questions are not repeated
+//      after its answer.
 //   A stay with no rate set → Booking Details + handover to the team ("Chat with Staff"); that
 //   handover lifts by itself after 2 days (hilloraReleaseLead).
 //
@@ -40,8 +40,15 @@ export const HILLORA_HANDOVER_MS=2*24*60*60*1000;
 export const HILLORA_CHAT_BUTTON='Chat with Staff';
 const DESC_MAX=72;
 
-// The first message: greeting + the stay questions, exactly as Hillora sends it by hand.
+// The first message: greeting + tour video + the stay questions, exactly as Hillora sends it by
+// hand. The questions are asked here only — later steps never repeat them (only missing dates
+// are asked for, once).
 export const HILLORA_INTRO_DEFAULT=`Greetings From *Hillora Tales Vagamon* 🌲😊
+
+🎥 Take a Virtual Tour of Hillora Tales Vagamon!
+
+▶️ Watch our tour video here:
+🔗 https://drive.google.com/file/d/1pvmXZYxuaw-iTMTt2BFfkkp-OOqJyFSz/view?usp=sharing
 
 Please provide the following details to check availability and rates 👇🏼
 
@@ -173,11 +180,9 @@ export function hilloraIsPaidClaim(text){
 // answers it (100% AI in between) — else:
 //   {type:'intro', aiFirst?}       the greeting + stay questions
 //   {type:'details'}               the message holds the stay details (worker checks availability)
-//   {type:'nudge', aiFirst:true}   a question while the details are awaited: the AI answers,
-//                                  then a short reminder of the details
 //   {type:'options', page?}        the Available Stay Options again
 //   {type:'unit', unitId}          an option / property picked → Booking Details + payment (or its
-//                                  photos and the questions, when the details aren't in yet)
+//                                  photos, when the details aren't in yet)
 //   {type:'paid'}                  "paid" (or a screenshot — worker) while the payment is awaited
 // ctx = the lead's saved {unit, form}; gotDetails = the message reads as the stay details.
 export function hilloraDecide({text, isNewLead=false, ctx={}, units=[], gotDetails=false}){
@@ -204,7 +209,7 @@ export function hilloraDecide({text, isNewLead=false, ctx={}, units=[], gotDetai
 
   // 100% AI in between: a question is the AI's; the flow picks up where it was.
   if(QUESTION_RE.test(t) && t.split(/\s+/).length>2){
-    if(waiting) return {type:'nudge', aiFirst:true};
+    if(waiting) return null; // the questions are already out — not asked again
     if((isNewLead || !ctx.form) && !booked && !listed && !paying) return {type:'intro', aiFirst:true};
     return null;
   }
@@ -233,8 +238,6 @@ export const HILLORA_REQUIRED=['checkin','checkout'];
 export const HILLORA_REQUIREMENTS=['Resort','Homestay'];
 export const HILLORA_POOL=['With Pool','Without Pool'];
 
-// Sent after the AI answers a question while the details are awaited.
-export const HILLORA_NUDGE_TEXT='😊 To check availability and rates, please share your name, check-in & check-out dates, rooms, requirement (Resort / Homestay), pool preference and the number of guests.';
 export function hilloraMissing(f){
   return HILLORA_REQUIRED.filter(k=>!f?.[k]);
 }
@@ -246,7 +249,8 @@ export function hilloraAskMissingText(f){
 export function hilloraThanksText(unit){
   return `Thank you! 🙏 We've received your details${unit?` for *${unit}*`:''}.\n\nOur team will confirm availability and share the best rates shortly. Tap below to chat with our staff 👇`;
 }
-// A property picked before the details: the questions follow, naming it.
+// A property picked before the greeting went out: the questions follow, naming it. (Once the
+// greeting is out, a property tap shows just its photos — the questions are not repeated.)
 export function hilloraUnitQuestionsText(unit, c){
   return `${unit?`🏡 *${unit}* — great choice!\n\n`:''}${hilloraIntroText(c).replace(/^[\s\S]*?(Please provide)/, '$1')}`;
 }
@@ -564,7 +568,7 @@ export function hilloraAiContextText({ctx={}, f={}, options=null, hold=null}={})
   const L=['## Hillora booking chat (this guest)'];
   if(hilloraHasDetails(f)) L.push(`Details given: ${hilloraSummaryLines(f).filter(l=>!/: —$/.test(l)).join(' · ')}`);
   const missing=hilloraMissing(f);
-  if(HILLORA_WAITING.includes(ctx.form) && missing.length) L.push(`Still needed to check availability: ${missing.map(k=>HILLORA_FORM_LABEL[k]).join(', ')}. After answering, you may ask for these.`);
+  if(HILLORA_WAITING.includes(ctx.form) && missing.length) L.push(`Still needed to check availability: ${missing.map(k=>HILLORA_FORM_LABEL[k]).join(', ')}. The greeting already asked for these — do not ask for them again or list the stay questions.`);
   if(Array.isArray(options)){
     if(options.length){
       L.push('Available stay options for these dates (from the live calendar — quote ONLY these prices):');
