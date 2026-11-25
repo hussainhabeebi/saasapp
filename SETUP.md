@@ -9847,3 +9847,27 @@ before — keep their old behaviour.
    `handleEngineWebhook` and again in `engineDeliverReply`): leads are still collected, no AI call,
    nothing sent. The bot only replies once the customer has switched **Settings → Bot Auto-Reply**
    on **and** written a prompt; Settings refuses to switch it on without a prompt.
+
+## ⚡ Fast Ecom (orders: D1 primary, NocoDB backup)
+
+`cloudflare-worker/ecom-d1.js`. For a client with Fast Ecom on, every read of their ecommerce
+**orders** is answered from D1 and every write goes to D1 first, then is copied to NocoDB as a
+backup (D1 `ecom_d1_outbox`; tried straight away with a 4 s limit, otherwise by the 15/20-minute
+crons; in order per order; retried with backoff; a change NocoDB refuses is reported). Orders keep
+working while NocoDB is slow or down. Clients without it are untouched (`ecServe` returns null and
+the request goes to NocoDB exactly as before).
+
+- **On for new signups** (`provisionNewClientRecord`, `POST /signup` → `fastEcomForNewSignup`).
+- **Existing clients:** Ecom → Settings → ⚡ Fast Ecom (account owner only; `POST /ecom/fast-ecom`,
+  dashboard session required). Their orders are copied from NocoDB with the same ids (two passes;
+  writes made meanwhile are mirrored by `ecAfter`; orders deleted meanwhile are dropped), then it
+  switches over on a cron run at least 2 minutes later. It can't be switched off from the app.
+- **Ids:** copied orders keep their NocoDB id; orders created in D1 get ids from 1,000,000,000. Their
+  NocoDB copy gets its own id, stored in `ecom_d1_rows.nocodb_id` and, on the NocoDB row, in the
+  `fast_ecom_id` column.
+- **NocoDB becomes the backup** for these clients: edits made directly in NocoDB's own UI don't reach
+  the app.
+- **Supported requests** (audited — every orders call in the Worker): list with where (eq, neq, like,
+  gt, gte, lt, lte, in; `~and`/`~or`, groups), sort, fields, limit/offset; get one; POST/PATCH (object
+  or array); DELETE. A list query without a top-level `(client_id,eq,X)` isn't answered from D1.
+- Status: `GET /ecom/fast-ecom?client_id=` (rows, backup waiting/failed). Products: next phase.

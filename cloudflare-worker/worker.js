@@ -1,5 +1,6 @@
 import {cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete} from './clients-d1.js';
 import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbox.js';
+import {ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn} from './ecom-d1.js';
 import {hpEnabled,hpHandleTurn,hpHandleRoute,hpRunForAllClients,hpRazorpayLink,hpLoadConfig,hpNormalizeConfig,hpNightlyRates,hpFmtTime,hpFmtDate,hpFmtMoney} from './hospitality-pro.js';
 import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPhotoAskAsEnglish,rqKnownState,rqPromptBlock,rqUsedUnknownReply,rqIsOpenerText,rqBotRepliedWithin,rqIsRecentDuplicate,rqFallbackReply,rqFallbackButtons,rqWelcomeBack,rqIsGreetingOnly,rqNormText,RQ_BURST_WAIT_MS,RQ_DEDUPE_WINDOW_MS,RQ_OPENER_WINDOW_MS,
   rqIsDontUnderstand,rqLastBotWasStuck,rqIsNoReplyNeeded,rqHandoverText,rqCheckingText,rqMissedTopic} from './reply-quality.js';
@@ -449,13 +450,18 @@ async function ncHttp(url, init={}, timeoutMs){
   }
 }
 // Straight to NocoDB — Fast Leads (leads-d1.js) uses this for its own sync traffic.
-async function ncRawFetch(env, path, {method='GET', body}={}){
+async function ncRawFetch(env, path, {method='GET', body, timeoutMs}={}){
   return ncHttp(`${env.NOCODB_BASE}/${path}`, {
     method,
     headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
     body: body?JSON.stringify(body):undefined
-  });
+  }, timeoutMs);
 }
+// ⚡ Fast Ecom (ecom-d1.js) — D1 is primary for ecommerce orders of clients who switched it on;
+// NocoDB is their backup, written through this (straight to NocoDB, never back into ecServe).
+const EC_DEPS={rawFetch:ncRawFetch,
+  ensureColumn:(env, tableId, name)=>ncEnsureColumnProbed(env, tableId, name, 'Number'),
+  onFailed:(env, ob, res)=>reportOpsError(env, 'Fast Ecom — NocoDB backup refused a change', new Error(`HTTP ${res.status} ${String(res.error||'').slice(0,300)}`), {clientId:ob.client_id, kind:ob.kind, rowId:ob.row_id, op:ob.op})};
 // Every NocoDB call in this Worker. For a client with ⚡ Fast Leads on (Integrations), Leads-table
 // reads and edits are answered from D1 first (leads-d1.js); everything else — and every client
 // without it — goes to NocoDB exactly as before.
@@ -464,12 +470,15 @@ async function ncFetch(env, path, {method='GET', body, timeoutMs}={}){
   const bodyStr=body?JSON.stringify(body):undefined;
   const hit=await ldServe(env, LD_DEPS, path, method, bodyStr).catch(()=>null);
   if(hit) return hit;
+  const ecHit=await ecServe(env, EC_DEPS, path, method, bodyStr).catch(()=>null);
+  if(ecHit) return ecHit;
   const r=await ncHttp(`${env.NOCODB_BASE}/${path}`, {
     method,
     headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
     body: bodyStr
   }, timeoutMs);
   await ldAfter(env, LD_DEPS, path, method, bodyStr, r);
+  await ecAfter(env, EC_DEPS, path, method, bodyStr, r);
   return r;
 }
 
@@ -1403,6 +1412,7 @@ export async function provisionNewClientRecord(env, email){
   if(!createR.ok) return {error:'Could not create your account — please try again in a moment.', status:502};
   const rec=await createR.json().catch(()=>null);
   if(!rec||!rec.Id) return {error:'Account created but could not be read back — try logging in again.', status:502};
+  await fastEcomForNewSignup(env, rec.Id);
   return {rec};
 }
 // Best-effort notification to the external n8n onboarding webhook, in case it does anything
@@ -1508,6 +1518,7 @@ async function handleSignup(request, env){
   // FOLLOWUP_V3_NEW_CLIENTS="on"); otherwise each client switches it on in the Follow-up Engine tab.
   // Only leads that arrive after this point are enrolled, and the ladder/templates are set up by the
   // V3 sweep's hourly setup pass once WhatsApp is connected — nothing to configure by hand.
+  try{ const created=await createClientR.clone().json(); if(created?.Id) await fastEcomForNewSignup(env, created.Id); }catch(e){}
   if(env.FOLLOWUP_V3_NEW_CLIENTS==='on'){
     try{
       const created=await createClientR.clone().json();
@@ -11087,6 +11098,39 @@ async function ensureEcomProductStyleFields(env, tableId){
   }catch(e){ await reportOpsError(env, 'ensureEcomProductStyleFields', e, {tableId}); }
 }
 
+// ⚡ Fast Ecom (ecom-d1.js) — status for anyone logged in to this account; switching on (one way)
+// only for the account owner. Unlike the rest of /ecom/*, these require the dashboard session.
+async function fastEcomAuth(request, env, clientId, {ownerOnly=false}={}){
+  const payload=await requireSession(request, env);
+  if(!payload) return {error:json({error:'Please log in again.'}, 401)};
+  if(String(payload.cid)!==String(clientId)) return {error:json({error:'Not allowed for this account.'}, 403)};
+  const c=await getClientById(env, clientId);
+  if(!c) return {error:json({error:'Client not found'}, 404)};
+  if(ownerOnly && String(payload.email||'').toLowerCase()!==String(c.authentik_email||'').toLowerCase()) return {error:json({error:'Only the account owner can switch on Fast Ecom.'}, 403)};
+  return {c, payload};
+}
+export async function handleFastEcomStatus(request, env){
+  const clientId=String(new URL(request.url).searchParams.get('client_id')||'');
+  const a=await fastEcomAuth(request, env, clientId); if(a.error) return a.error;
+  return json({ok:true, status:await ecStatus(env, clientId)});
+}
+export async function handleFastEcomEnable(request, env){
+  const body=await request.json().catch(()=>({}));
+  const clientId=String(body.client_id||'');
+  const a=await fastEcomAuth(request, env, clientId, {ownerOnly:true}); if(a.error) return a.error;
+  const tableId=await ecomResolveTable(env, clientId, 'orders');
+  if(!tableId) return json({error:'Your orders table is not set up yet.'}, 400);
+  const r=await ecEnable(env, EC_DEPS, clientId, 'orders', tableId, {by:a.payload.email||''});
+  if(!r.ok) return json({error:r.error||'Could not switch on Fast Ecom.'}, 500);
+  return json({ok:true, state:r.state, status:await ecStatus(env, clientId)});
+}
+// New signups (signup_flow v2) start with Fast Ecom on: nothing to copy yet, D1 primary from order one.
+async function fastEcomForNewSignup(env, clientId){
+  try{
+    const tableId=await ecomResolveTable(env, clientId, 'orders');
+    if(tableId) await ecEnable(env, EC_DEPS, clientId, 'orders', tableId, {by:'signup', newClient:true});
+  }catch(e){ await reportOpsError(env, 'fast ecom on for new signup', e, {clientId}).catch(()=>{}); }
+}
 async function handleEcomClientGet(request, env){
   const url=new URL(request.url);
   const clientId=String(url.searchParams.get('client_id')||'');
@@ -33572,7 +33616,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         const _ordTable=await ecomResolveTable(env,clientId,'orders').catch(()=>null);
         let _prevOrder=null;
         if(_ordTable){
-          const _or=await ncFetch(env,`api/v2/tables/${_ordTable}/records?where=(customer_phone,eq,${encodeURIComponent(phone)})&sort=-order_date&limit=1`);
+          // ⚡ Fast Ecom answers only client-scoped queries, so name the client for those accounts.
+          const _ordWhere=(await ecIsOn(env,clientId,'orders').catch(()=>false))?`(client_id,eq,${clientId})~and(customer_phone,eq,${encodeURIComponent(phone)})`:`(customer_phone,eq,${encodeURIComponent(phone)})`;
+          const _or=await ncFetch(env,`api/v2/tables/${_ordTable}/records?where=${_ordWhere}&sort=-order_date&limit=1`);
           const _od=await _or.json().catch(()=>({}));
           _prevOrder=(_od?.list||[])[0]||null;
         }
@@ -48689,6 +48735,8 @@ export default {
       else if(url.pathname==='/gsheet/config' && request.method==='POST'){ res=await handleGsheetConfig(request, env); }
       else if(url.pathname==='/gsheet/sync' && request.method==='POST'){ res=await handleGsheetSync(request, env); }
       else if(url.pathname==='/ecom/client' && request.method==='GET'){ res=await handleEcomClientGet(request, env); }
+      else if(url.pathname==='/ecom/fast-ecom' && request.method==='GET'){ res=await handleFastEcomStatus(request, env); }
+      else if(url.pathname==='/ecom/fast-ecom' && request.method==='POST'){ res=await handleFastEcomEnable(request, env); }
       else if(url.pathname==='/ecom/client' && request.method==='PATCH'){ res=await handleEcomClientUpdate(request, env); }
       else if(url.pathname==='/ecom/drive-file-size' && request.method==='GET'){ res=await handleEcomDriveFileSize(request, env); }
       else if(url.pathname==='/ecom/products' && request.method==='GET'){ res=await handleEcomList(request, env, 'products'); }
@@ -49336,6 +49384,8 @@ export default {
     else if(event.cron==='*/15 * * * *'){
       // Bot replies queued while Chatwoot was unavailable (chatwoot-outbox.js).
       ctx.waitUntil(runChatwootOutboxDrain(env).catch(e=>reportOpsError(env, 'chatwoot outbox drain', e)));
+      // ⚡ Fast Ecom — copy steps for clients switching on, and D1 → NocoDB backup (ecom-d1.js).
+      ctx.waitUntil(ecRunCron(env, EC_DEPS).catch(e=>reportOpsError(env, 'fast ecom cron', e)));
       // Chats v2 "Schedule message" — sends whatever is due (15-minute granularity).
       ctx.waitUntil(chatsV2RunScheduled(env, CHATS_V2_DEPS).catch(e=>reportOpsError(env, 'chats scheduled messages', e)));
       // Leadvyne v2 reply-gap nudge — see engineV2NudgeDue.
@@ -49395,6 +49445,7 @@ export default {
     else{ ctx.waitUntil(sweepAbandonedShopifyCheckouts(env)); ctx.waitUntil(ldDrain(env, LD_DEPS).catch(e=>reportOpsError(env, 'fast leads drain', e)));
       // Worker copy of the Clients table (clients-d1.js) — the fallback when NocoDB doesn't answer.
       ctx.waitUntil(runClientsMirrorSync(env).catch(e=>reportOpsError(env, 'clients mirror sync', e)));
-      ctx.waitUntil(runChatwootOutboxDrain(env).catch(e=>reportOpsError(env, 'chatwoot outbox drain', e))); }
+      ctx.waitUntil(runChatwootOutboxDrain(env).catch(e=>reportOpsError(env, 'chatwoot outbox drain', e)));
+      ctx.waitUntil(ecRunCron(env, EC_DEPS).catch(e=>reportOpsError(env, 'fast ecom cron', e))); }
   }
 };

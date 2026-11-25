@@ -1080,6 +1080,19 @@ body.cv-shell .save-btn.sec{background:var(--accent-soft);color:var(--accent-ink
 </div>
 
 <div id="tabSettings" class="page">
+  <div class="card" id="fastEcomCard">
+    <div class="card-title">⚡ Fast Ecom</div>
+    <div class="s-sec">
+      <span class="s-lbl">Keep orders working even when the database server (NocoDB) is slow or down</span>
+      <div class="s-hint">Orders are saved in Leadvyne's fast database first and copied to NocoDB as a backup a moment later. Switching on copies your existing orders first (usually a few minutes); everything keeps working as normal meanwhile. It can't be switched off afterwards. Only the account owner can switch it on.</div>
+      <div id="fastEcomStatus" class="s-hint" style="margin-top:8px">Loading…</div>
+    </div>
+    <div class="s-row">
+      <button class="save-btn" id="fastEcomBtn" onclick="enableFastEcom()" style="display:none">Switch on Fast Ecom</button>
+      <span class="save-msg" id="fastEcomMsg"></span>
+    </div>
+  </div>
+
   <div class="card">
     <div class="card-title">Product Search — What to Share</div>
     <div class="s-sec">
@@ -2043,6 +2056,7 @@ function showTab(name) {
   document.getElementById('tabWebsite').classList.toggle('active', name === 'website');
   if (name === 'website') wsyLoad();
   document.getElementById('tabSettings').classList.toggle('active', name === 'settings');
+  if (name === 'settings') loadFastEcom();
   document.getElementById('tabFlow').classList.toggle('active', name === 'flow');
   document.getElementById('tabWashop').classList.toggle('active', name === 'washop');
   if (name === 'washop') loadWaShop();
@@ -4681,6 +4695,39 @@ function showMsg(id, msg, duration = 3000) {
   setTimeout(() => { el.textContent = ''; }, duration);
 }
 
+// ⚡ Fast Ecom (worker.js handleFastEcomStatus / handleFastEcomEnable, ecom-d1.js).
+function renderFastEcom(st) {
+  const o = (st || {}).orders;
+  const box = document.getElementById('fastEcomStatus'), btn = document.getElementById('fastEcomBtn');
+  btn.style.display = o ? 'none' : '';
+  if (!o) { box.textContent = 'Off — orders are read and saved directly in NocoDB.'; return; }
+  if (o.state === 'backfilling') { box.textContent = `Copying your orders… ${o.rows} copied so far. Switches over automatically within a few minutes; everything works as normal meanwhile.`; return; }
+  const backup = o.backup_failed ? `${o.backup_failed} change(s) could not be copied to the NocoDB backup — we've been alerted.` : (o.backup_pending ? `${o.backup_pending} change(s) waiting to be copied to the NocoDB backup.` : 'NocoDB backup is up to date.');
+  box.textContent = `✅ On — ${o.rows} orders in the fast database. ${backup}`;
+}
+async function loadFastEcom() {
+  const box = document.getElementById('fastEcomStatus');
+  if (!box) return;
+  if (!ecomSessionToken) { box.textContent = 'Open Ecommerce from the Leadvyne dashboard to manage this.'; return; }
+  try {
+    const r = await fetch(`${WORKER_BASE}/ecom/fast-ecom?client_id=${encodeURIComponent(clientId)}`, { headers: { Authorization: 'Bearer ' + ecomSessionToken } });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { box.textContent = d.error || 'Could not load Fast Ecom status.'; return; }
+    renderFastEcom(d.status);
+  } catch (e) { box.textContent = 'Could not load Fast Ecom status.'; }
+}
+async function enableFastEcom() {
+  if (!confirm('Switch on Fast Ecom? Your existing orders are copied first (usually a few minutes). This cannot be switched off afterwards.')) return;
+  const btn = document.getElementById('fastEcomBtn'), msg = document.getElementById('fastEcomMsg');
+  btn.disabled = true; msg.textContent = 'Switching on…'; msg.className = 'save-msg';
+  try {
+    const r = await fetch(`${WORKER_BASE}/ecom/fast-ecom`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + ecomSessionToken }, body: JSON.stringify({ client_id: clientId }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+    msg.textContent = '✓ Switched on'; renderFastEcom(d.status);
+  } catch (e) { msg.textContent = 'Error: ' + e.message; msg.className = 'save-msg err'; }
+  finally { btn.disabled = false; }
+}
 function esc(str) {
   return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 }
