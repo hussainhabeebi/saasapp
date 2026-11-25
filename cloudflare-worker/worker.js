@@ -1398,6 +1398,7 @@ export async function provisionNewClientRecord(env, email){
   await ensureClientColumns(env, ['signup_flow']).catch(()=>{});
   const createR=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'POST', body:{
     client_name:clientName, authentik_email:email, language:'en', industry:'general', signup_flow:'v2',
+    bot_reply_disabled:'Yes',
   }});
   if(!createR.ok) return {error:'Could not create your account — please try again in a moment.', status:502};
   const rec=await createR.json().catch(()=>null);
@@ -1492,11 +1493,12 @@ async function handleSignup(request, env){
   // Pre-provision CLIENTS row (signup_status:'pending' triggers full onboard on first real login)
   await ensureClientColumns(env, ['signup_status', 'signup_flow']);
   const newClientName=deriveBusinessNameServer(emailNorm);
-  const defaultMainPrompt=`You are a helpful AI assistant for ${newClientName}. Greet visitors warmly, answer questions about products and services, and help capture contact information from interested leads.`;
   const createClientR=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'POST', body:{
     client_name:newClientName, authentik_email:emailNorm,
     language:'en', industry:'general', signup_status:'pending', signup_flow:'v2',
-    main_prompt:defaultMainPrompt
+    // Bot starts silent with no prompt — the customer writes their own prompt and switches
+    // Settings → Bot Auto-Reply on (see engineAutoBotSilenced). No generic default prompt any more.
+    bot_reply_disabled:'Yes'
   }});
   if(!createClientR.ok){
     await authentikApiFetch(env, `/core/users/${userId}/`, {method:'DELETE'}).catch(()=>{});
@@ -10713,6 +10715,11 @@ async function sendTeamInviteEmail(env, {to, name, inviteUrl, clientName, intro=
 // exactly the behaviour they had. v2: Welcome Setup connects WhatsApp through Meta's Facebook
 // window (no Chatwoot login needed). See SETUP.md "Signup flow v2".
 export function isSignupFlowV2(c){ return String(c?.signup_flow||'')==='v2'; }
+// Signup flow v2 accounts start with the bot silent (bot_reply_disabled='Yes', no prompt), and it
+// stays silent until the customer has BOTH switched Settings → Bot Auto-Reply on AND written a
+// prompt: a v2 account with an empty main_prompt never gets an AI reply, whatever the switch says.
+// Existing accounts (no signup_flow) are never affected.
+export function engineAutoBotSilenced(c){ return isSignupFlowV2(c) && !String(c?.main_prompt||'').trim(); }
 function generateRandomPassword(){
   const bytes=new Uint8Array(18); crypto.getRandomValues(bytes);
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g,'A').replace(/\//g,'B').replace(/=+$/,'');
@@ -30546,7 +30553,7 @@ export async function runRqWeeklyMissedDigest(env){
   }catch(e){ await reportOpsError(env, 'runRqWeeklyMissedDigest', e); }
 }
 
-async function engineDeliverReply(env, c, clientId, convId, replyText, {mediaType, langCode, imageUrl, quickReplies, ctx}={}){
+export async function engineDeliverReply(env, c, clientId, convId, replyText, {mediaType, langCode, imageUrl, quickReplies, ctx}={}){
   // Clears the typing indicator turned on right after engineClaimMessage, regardless of which
   // branch below actually sends (or doesn't) — a customer should never see a stuck "typing…" bubble.
   engineSendChatwootTyping(env, c, convId, false);
@@ -30555,8 +30562,8 @@ async function engineDeliverReply(env, c, clientId, convId, replyText, {mediaTyp
   // short-circuits before any AI classification or LLM call so no tokens are consumed. This check
   // here is a safety net for any call-site that bypasses those paths (e.g. follow-up flows, intro
   // turns) and still reaches engineDeliverReply directly.
-  if(c.bot_reply_disabled==='Yes'){
-    await logEngineSkip(env, clientId, null, convId, 'bot-reply-disabled', 'Settings → Bot Auto-Reply is off for this client — reply not sent');
+  if(c.bot_reply_disabled==='Yes' || engineAutoBotSilenced(c)){
+    await logEngineSkip(env, clientId, null, convId, 'bot-reply-disabled', c.bot_reply_disabled==='Yes'?'Settings → Bot Auto-Reply is off for this client — reply not sent':'No bot prompt yet (new signup) — reply not sent');
     return false;
   }
   // 4L: a person may have taken the chat over while this turn was thinking — never answer on top of them.
@@ -32241,6 +32248,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
   // that client's webhooks alone entirely) so an admin can manually restore their old n8n webhook
   // in Chatwoot without the next Settings-save sync immediately undoing it.
   if(c.engine_disabled==='Yes'){ await logEngineSkip(env, clientId, null, null, 'engine-disabled-client'); return json({ok:true, skipped:'engine-disabled-client'}); }
+  // Signup flow v2 account with no prompt yet: behave exactly as Bot Auto-Reply = Off for this
+  // whole request (leads are still collected, no AI call, nothing sent).
+  if(engineAutoBotSilenced(c)) c.bot_reply_disabled='Yes';
   // A message just arrived through Chatwoot, so Chatwoot is up: send any of this client's bot
   // replies that were queued while it wasn't (chatwoot-outbox.js), oldest first.
   if(await cwoHasPending(env, clientId)) await cwoDrain(env, {clientId, send:cwSendText, getClient:async()=>c, limit:10}).catch(e=>reportOpsError(env, 'chatwoot outbox drain', e, {clientId}));

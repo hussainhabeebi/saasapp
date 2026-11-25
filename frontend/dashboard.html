@@ -15660,7 +15660,15 @@ async function quoteSend(){
 $id('saveNotifEmail').addEventListener('click',async()=>saveField('saveNotifEmail','saveNotifEmailMsg',{notification_email:$id('cfgNotifEmail').value.trim()}));
 $id('saveTestMode').addEventListener('click',async()=>saveField('saveTestMode','saveTestModeMsg',{test_mode:$id('cfgTestMode').value,test_phone:$id('cfgTestPhone').value.replace(/[^0-9]/g,'')}));
 $id('saveHandoverSilence').addEventListener('click',async()=>saveField('saveHandoverSilence','saveHandoverSilenceMsg',{handover_silence_enabled:$id('cfgHandoverSilence').value}));
-$id('saveBotReplyDisabled').addEventListener('click',async()=>saveField('saveBotReplyDisabled','saveBotReplyDisabledMsg',{bot_reply_disabled:$id('cfgBotReplyDisabled').value}));
+$id('saveBotReplyDisabled').addEventListener('click',async()=>{
+  // Signup flow v2 accounts: the bot only replies once a prompt is written (worker.js
+  // engineAutoBotSilenced), so don't let it look switched on without one.
+  if(clientRecord?.signup_flow==='v2' && $id('cfgBotReplyDisabled').value==='No' && !String(clientRecord.main_prompt||'').trim()){
+    const m=$id('saveBotReplyDisabledMsg'); m.textContent='Add your bot prompt first (Settings → Persona & Tone), then switch the bot on.'; m.className='save-msg err';
+    return;
+  }
+  await saveField('saveBotReplyDisabled','saveBotReplyDisabledMsg',{bot_reply_disabled:$id('cfgBotReplyDisabled').value});
+});
 // bot_config is one shared JSON blob (also holds handover_enabled/objection_handling_enabled/etc,
 // none of which have their own dashboard control yet) — merge into whatever's already there rather
 // than stringifying just {rate_limit_ms}, so saving this field can never silently wipe those out.
