@@ -9797,3 +9797,28 @@ Each one fails open — if its own lookup errors, the app behaves exactly as wit
 
 Database Connectivity and Knowledge Base get a link button (⚡ Fast Leads card / Knowledge Base page)
 instead. Switch state for the first three lives in D1 `health_fixes` (created on first use).
+
+## Resilience: NocoDB and Chatwoot outages
+
+Added after the 2026-11-25 incident, when NocoDB stopped answering the Worker and every login hung.
+
+- **Time limits on every NocoDB call** (`ncHttp` in `worker.js`): reads 25 s, writes 45 s. A call
+  that doesn't answer comes back as HTTP 504 instead of waiting forever, and marks NocoDB as
+  struggling for 30 s (`ncIsUnhealthy`). Logged as `[nocodb] no answer within … ms`.
+- **Worker copy of the Clients table** (`clients-d1.js`, D1 table `clients_mirror`): refreshed by
+  every NocoDB read of a client, every client save through the Worker, and a full sync every
+  20 minutes. Used **only** when NocoDB fails or doesn't answer within 6 s, for: client by id
+  (`getClientByIdFresh`), by login email (`getClientByAuthentikEmail`) and by webhook secret
+  (`findClientBySecret`). Logged as `[clients-mirror] … served from the Worker copy`.
+- **Login while NocoDB is down**: known accounts log in from the copy. An email the copy doesn't
+  know gets an error, never a new account — previously a NocoDB error during login could be
+  mistaken for a brand-new signup and create a duplicate.
+- **Login step timings**: every login logs `[session-exchange] authentik-token=…ms
+  nocodb-find-client=…ms …`, and each step has a time limit.
+- **Bot replies while Chatwoot is unavailable** (`chatwoot-outbox.js`, D1 table `chatwoot_outbox`):
+  a text reply Chatwoot doesn't accept because it's down, slow (15 s), rate-limiting or erroring
+  (5xx) is queued and sent as soon as Chatwoot answers — on that client's next incoming message,
+  or by the 15/20-minute crons. It still counts as "not delivered" until then (Settings → Logs
+  shows `send-queued`). Replies older than 2 hours are dropped and reported rather than sent out
+  of context. Permanent refusals (e.g. 404) aren't retried. Note: customer messages themselves
+  reach the bot through Chatwoot, so while Chatwoot is completely down nothing arrives.

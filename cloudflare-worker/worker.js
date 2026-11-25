@@ -1,3 +1,5 @@
+import {cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete} from './clients-d1.js';
+import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbox.js';
 import {hpEnabled,hpHandleTurn,hpHandleRoute,hpRunForAllClients,hpRazorpayLink,hpLoadConfig,hpNormalizeConfig,hpNightlyRates,hpFmtTime,hpFmtDate,hpFmtMoney} from './hospitality-pro.js';
 import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPhotoAskAsEnglish,rqKnownState,rqPromptBlock,rqUsedUnknownReply,rqIsOpenerText,rqBotRepliedWithin,rqIsRecentDuplicate,rqFallbackReply,rqFallbackButtons,rqWelcomeBack,rqIsGreetingOnly,rqNormText,RQ_BURST_WAIT_MS,RQ_DEDUPE_WINDOW_MS,RQ_OPENER_WINDOW_MS,
   rqIsDontUnderstand,rqLastBotWasStuck,rqIsNoReplyNeeded,rqHandoverText,rqCheckingText,rqMissedTopic} from './reply-quality.js';
@@ -424,9 +426,31 @@ async function reportOpsError(env, context, error, extra){
 }
 
 /* ── NocoDB helpers (master token, server-side only) ── */
+// Every NocoDB request has a time limit, so a slow or stuck NocoDB can never make a request wait
+// forever (that froze every login on 2026-11-25). Reads get 25 s, writes 45 s; client lookups pass
+// a much shorter limit and fall back to the Worker's copy of the Clients table (clients-d1.js).
+// A timed-out request comes back as a 504 Response (callers already handle !r.ok) instead of
+// throwing, and marks NocoDB as struggling for 30 s, during which client lookups go straight to
+// the copy rather than waiting again on every request.
+const NC_TIMEOUT_READ_MS=25000, NC_TIMEOUT_WRITE_MS=45000, NC_CLIENT_LOOKUP_MS=6000, NC_UNHEALTHY_MS=30000;
+let _ncUnhealthyUntil=0;
+export function ncIsUnhealthy(){ return _ncUnhealthyUntil>Date.now(); }
+export function _resetNcHealth(){ _ncUnhealthyUntil=0; }
+async function ncHttp(url, init={}, timeoutMs){
+  const ms=timeoutMs||(String(init.method||'GET').toUpperCase()==='GET'?NC_TIMEOUT_READ_MS:NC_TIMEOUT_WRITE_MS);
+  try{ return await fetchWithTimeout(url, init, ms); }
+  catch(e){
+    _ncUnhealthyUntil=Date.now()+NC_UNHEALTHY_MS;
+    if(e?.name==='AbortError'){
+      console.error('[nocodb] no answer within', ms, 'ms:', String(init.method||'GET'), String(url).split('?')[0]);
+      return new Response(JSON.stringify({msg:`NocoDB did not answer within ${ms} ms`}), {status:504, headers:{'Content-Type':'application/json'}});
+    }
+    throw e;
+  }
+}
 // Straight to NocoDB — Fast Leads (leads-d1.js) uses this for its own sync traffic.
 async function ncRawFetch(env, path, {method='GET', body}={}){
-  return fetch(`${env.NOCODB_BASE}/${path}`, {
+  return ncHttp(`${env.NOCODB_BASE}/${path}`, {
     method,
     headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
     body: body?JSON.stringify(body):undefined
@@ -436,15 +460,15 @@ async function ncRawFetch(env, path, {method='GET', body}={}){
 // reads and edits are answered from D1 first (leads-d1.js); everything else — and every client
 // without it — goes to NocoDB exactly as before.
 const LD_DEPS={leadsTable:DEFAULT_LEADS_TABLE, rawFetch:ncRawFetch};
-async function ncFetch(env, path, {method='GET', body}={}){
+async function ncFetch(env, path, {method='GET', body, timeoutMs}={}){
   const bodyStr=body?JSON.stringify(body):undefined;
   const hit=await ldServe(env, LD_DEPS, path, method, bodyStr).catch(()=>null);
   if(hit) return hit;
-  const r=await fetch(`${env.NOCODB_BASE}/${path}`, {
+  const r=await ncHttp(`${env.NOCODB_BASE}/${path}`, {
     method,
     headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
     body: bodyStr
-  });
+  }, timeoutMs);
   await ldAfter(env, LD_DEPS, path, method, bodyStr, r);
   return r;
 }
@@ -802,17 +826,28 @@ async function getClientById(env, clientId){
 // patchClientFields' kvDelClient can still return the old row for up to ~60 s, so any
 // read-modify-write of a JSON map on the row (e.g. team_whatsapp) must start from this, or two
 // saves in a row make the second one wipe the first.
+// NocoDB not answering (timeout, network error, 5xx) → the Worker's copy (clients-d1.js) instead;
+// a 4xx (e.g. no such client) is still "not found", exactly as before.
 async function getClientByIdFresh(env, clientId){
-  const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records/${clientId}`);
-  if(!r.ok) return null;
-  const data=await r.json();
-  await kvSetClient(env,data);
-  return data;
+  if(!ncIsUnhealthy()){
+    let r=null;
+    try{ r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records/${clientId}`, {timeoutMs:NC_CLIENT_LOOKUP_MS}); }catch(e){}
+    if(r?.ok){
+      const data=await r.json();
+      await kvSetClient(env,data);
+      await cmPut(env,data);
+      return data;
+    }
+    if(r && r.status<500) return null;
+  }
+  const copy=await cmGet(env, clientId);
+  if(copy) console.warn('[clients-mirror] client', clientId, 'served from the Worker copy (NocoDB unavailable)');
+  return copy;
 }
 // Cached lookup by engine_webhook_secret — the hot path for every inbound WhatsApp
 // message. Stores secret→clientId in KV (TTL 600 s) and delegates the full-object
 // load to getClientById, which is itself KV-cached and properly invalidated on writes.
-async function findClientBySecret(env,secret){
+export async function findClientBySecret(env,secret){
   if(!secret) return null;
   const cachedId=await kvGetClientIdBySecret(env,secret);
   if(cachedId){
@@ -820,9 +855,37 @@ async function findClientBySecret(env,secret){
     if(c) return c;
     // cached id points to a deleted/changed row — fall through to live query
   }
-  const c=await findClientByField(env,'engine_webhook_secret',secret);
+  // NocoDB not answering → the Worker's copy, so inbound messages still find their client.
+  let c=null, failed=ncIsUnhealthy();
+  if(!failed){
+    try{
+      const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records?where=(engine_webhook_secret,eq,${encodeURIComponent(secret)})&limit=1`, {timeoutMs:NC_CLIENT_LOOKUP_MS});
+      if(r.ok){ c=(await r.json().catch(()=>({})))?.list?.[0]||null; if(c) await cmPut(env,c); }
+      else if(r.status>=500) failed=true;
+    }catch(e){ failed=true; }
+  }
+  if(!c && failed){ c=await cmBySecret(env,secret); if(c) console.warn('[clients-mirror] webhook client', c.Id, 'served from the Worker copy (NocoDB unavailable)'); }
   if(c) await kvSetClientIdBySecret(env,secret,c.Id);
   return c;
+}
+// A Clients-table save that went through one of the NocoDB passthroughs → merge it into the copy.
+async function cmAfterClientWrite(env, upstreamPath, method, body){
+  try{
+    if(String(method).toUpperCase()!=='PATCH' || !String(upstreamPath).startsWith(`api/v2/tables/${CLIENTS_TABLE}/records`)) return;
+    const rows=[].concat(JSON.parse(body||'null')).filter(x=>x&&x.Id);
+    for(const row of rows) await cmMerge(env, row.Id, row);
+  }catch(e){}
+}
+// Every 20 minutes: full copy of the Clients table into D1 (clients-d1.js).
+async function runClientsMirrorSync(env){
+  const res=await cmSyncAll(env, {fetchPage:async(offset, limit)=>{
+    const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records?limit=${limit}&offset=${offset}&sort=Id`).catch(()=>null);
+    if(!r?.ok) return null;
+    const d=await r.json().catch(()=>null);
+    return d?{list:d.list||[], isLastPage:!!d.pageInfo?.isLastPage}:null;
+  }});
+  if(!res.ok) console.error('[clients-mirror] sync incomplete:', res.reason, 'rows', res.seen||0);
+  return res;
 }
 // client_slug is the short, human-readable handle used in onshope.com URLs (onshope.com/<slug>)
 // instead of the raw numeric client_id, so a storefront link doesn't reveal or let visitors
@@ -833,11 +896,23 @@ async function getClientBySlug(env, slug){
   const data=await r.json().catch(()=>({}));
   return data?.list?.[0]||null;
 }
+// NocoDB not answering → the Worker's copy. If the copy doesn't have this email either, this
+// throws rather than returning null: null means "no account", and a caller like login would then
+// create a brand-new duplicate account just because NocoDB was down.
 async function getClientByAuthentikEmail(env, email){
-  const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records?where=(authentik_email,eq,${encodeURIComponent(email)})&limit=1`);
+  const fromCopy=async(why)=>{
+    const copy=await cmByEmail(env, email);
+    if(copy){ console.warn('[clients-mirror] login client', copy.Id, 'served from the Worker copy (NocoDB unavailable:', why+')'); return copy; }
+    throw new Error('Account lookup unavailable — NocoDB is not answering ('+why+')');
+  };
+  if(ncIsUnhealthy()) return fromCopy('recently timed out');
+  let r;
+  try{ r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records?where=(authentik_email,eq,${encodeURIComponent(email)})&limit=1`, {timeoutMs:NC_CLIENT_LOOKUP_MS}); }
+  catch(e){ return fromCopy(e?.message||'network error'); }
+  if(r.status>=500) return fromCopy('HTTP '+r.status);
   if(!r.ok) return null;
   const data=await r.json();
-  if(data?.list?.[0]) return data.list[0];
+  if(data?.list?.[0]){ await cmPut(env, data.list[0]); return data.list[0]; }
 
   // Multi-user support: team_emails is a comma-separated list of additional Authentik emails
   // that log into the same CLIENTS row with full access (no separate invite flow — the owner
@@ -846,15 +921,21 @@ async function getClientByAuthentikEmail(env, email){
   // an exact match within a comma list on its own, so it's used only as a prefilter here — the
   // real match is an exact, case-insensitive comparison done in JS below.
   const whereClause=`(team_emails,like,%${email}%)`;
-  const r2=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records?where=${encodeURIComponent(whereClause)}&limit=25`);
+  let r2;
+  try{ r2=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records?where=${encodeURIComponent(whereClause)}&limit=25`, {timeoutMs:NC_CLIENT_LOOKUP_MS}); }
+  catch(e){ return fromCopy(e?.message||'network error'); }
+  if(r2.status>=500) return fromCopy('HTTP '+r2.status);
   if(!r2.ok) return null;
   const data2=await r2.json().catch(()=>({}));
   const wanted=email.toLowerCase();
-  return (data2?.list||[]).find(row=>(row.team_emails||'').split(',').map(e=>e.trim().toLowerCase()).includes(wanted))||null;
+  const hit=(data2?.list||[]).find(row=>(row.team_emails||'').split(',').map(e=>e.trim().toLowerCase()).includes(wanted))||null;
+  if(hit) await cmPut(env, hit);
+  return hit;
 }
 async function patchClientFields(env, clientId, fields){
   const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'PATCH', body:{Id:Number(clientId), ...fields}});
   if(!r.ok) throw new Error('Failed to save client record: HTTP '+r.status);
+  await cmMerge(env, clientId, fields);
   await kvDelClient(env,clientId);
   return r.json().catch(()=>({}));
 }
@@ -1131,13 +1212,14 @@ async function handleAdminNocodbPassthrough(request, env, upstreamPath){
     }catch(e){}
   }
 
-  const r=await fetch(`${env.NOCODB_BASE}/${upstreamPath}${qs?'?'+qs:''}`, {
+  const r=await ncHttp(`${env.NOCODB_BASE}/${upstreamPath}${qs?'?'+qs:''}`, {
     method,
     headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
     body
   });
   // Admin edits always go to NocoDB; ⚡ Fast Leads clients get the change mirrored into D1.
   if(hasBody) await ldAfter(env, LD_DEPS, `${upstreamPath}${qs?'?'+qs:''}`, method, body, r);
+  if(r.ok && hasBody) await cmAfterClientWrite(env, upstreamPath, method, body);
   const data=await r.text();
   return new Response(data, {status:r.status, headers:{'Content-Type':'application/json'}});
 }
@@ -1199,6 +1281,7 @@ async function handleAdminClientDelete(request, env){
   const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'DELETE', body:[{Id:cid}]});
   if(!r.ok) return json({error:'NocoDB refused the delete: HTTP '+r.status}, 502);
   await kvDelClient(env, cid);
+  await cmDelete(env, cid);
   await logBillingEvent(env, {provider:'admin', event_type:'client.deleted', client_id:cid, note:`${name} (${c.authentik_email||'no email'})`});
   return json({ok:true});
 }
@@ -1280,7 +1363,7 @@ async function handleSessionExchangeInner(request, env, timings){
   // single JSON CLIENTS field, same convention as `services`. Ensured here — login, not every
   // /session/me resume — so it's provisioned the moment an existing client next signs in, same
   // "runs the moment a client connects" reasoning as the ig_* fields above.
-  await loginStep(timings, 'nocodb-ensure-columns', ensureClientColumns(env, ['cross_sell_rules']), 6000).catch(e=>console.error('[session-exchange]', e.message));
+  if(!ncIsUnhealthy()) await loginStep(timings, 'nocodb-ensure-columns', ensureClientColumns(env, ['cross_sell_rules']), 6000).catch(e=>console.error('[session-exchange]', e.message));
   if(isNewSignup) await loginStep(timings, 'onboard-webhook', notifyOnboardWebhook(env, rec, email), 10000).catch(()=>{});
   // Individual verified email of whoever just logged in — distinct from the account's own
   // authentik_email when a teammate (added via team_emails) signs in to a shared client account.
@@ -2631,7 +2714,7 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
   // from D1 (leads-d1.js); null = everyone else, and anything D1 can't answer → NocoDB as before.
   const upstream=`${upstreamPath}${qs?'?'+qs:''}`;
   const ldHit=await ldServe(env, LD_DEPS, upstream, method, body).catch(()=>null);
-  let r=ldHit||await fetch(`${env.NOCODB_BASE}/${upstream}`, {
+  let r=ldHit||await ncHttp(`${env.NOCODB_BASE}/${upstream}`, {
     method,
     headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
     body
@@ -2640,7 +2723,7 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
   // created on this base) → save the row as the dashboard sent it.
   if(!r.ok && unstampedBody!==null){
     body=unstampedBody;
-    r=await fetch(`${env.NOCODB_BASE}/${upstream}`, {method, headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'}, body});
+    r=await ncHttp(`${env.NOCODB_BASE}/${upstream}`, {method, headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'}, body});
   }
   if(!ldHit) await ldAfter(env, LD_DEPS, upstream, method, body, r);
   let data=await r.text();
@@ -2743,6 +2826,7 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
     }catch(e){}
   }
   if(r.ok && method==='PATCH' && upstreamPath.startsWith(`api/v2/tables/${CLIENTS_TABLE}/records`) && body){
+    await cmAfterClientWrite(env, upstreamPath, method, body);
     try{
       await kvDelClient(env,payload.cid);
       const c=await getClientById(env, payload.cid);
@@ -28671,14 +28755,37 @@ export async function engineSendChatwootReply(env, c, clientId, convId, text){
   }
   return engineSendChatwootReplyPart(env, c, clientId, convId, trimmed);
 }
+// One bot text message into a Chatwoot conversation, with a time limit. Never throws:
+// {ok, status, error} — status 0 means no answer / network error.
+export async function cwSendText(c, convId, content){
+  try{
+    const fd=new FormData();
+    fd.append('content', content); fd.append('message_type','outgoing'); fd.append('private','false');
+    const r=await fetchWithTimeout(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`, {method:'POST', headers:{api_access_token:c.chatwoot_token}, body:fd}, 15000);
+    if(r.ok) return {ok:true, status:r.status};
+    return {ok:false, status:r.status, error:(await r.text().catch(()=>'')).slice(0,500)};
+  }catch(e){ return {ok:false, status:0, error:e?.name==='AbortError'?'Chatwoot did not answer within 15 s':(e?.message||String(e))}; }
+}
+// Queued bot replies (chatwoot-outbox.js) for every client — the 15/20-minute crons.
+async function runChatwootOutboxDrain(env){
+  return cwoDrain(env, {send:cwSendText, getClient:id=>getClientById(env, id), limit:50,
+    onDropped:row=>reportOpsError(env, 'Chatwoot reply dropped — still undeliverable after 2 hours', new Error(row.last_error||'Chatwoot unavailable'), {clientId:row.client_id, convId:row.conv_id})});
+}
 async function engineSendChatwootReplyPart(env, c, clientId, convId, trimmed){
   try{
     // Health Check → "Block repeated bot replies" (off unless switched on): the same text already
     // went to this chat < 2 min ago — usually a second webhook answering the same message.
     if(!await hfReplyClaim(env, clientId||c.Id, convId, trimmed)){ botTrace(c,'duplicate_reply_blocked',{}); return true; }
-    const fd=new FormData();
-    fd.append('content', trimmed); fd.append('message_type','outgoing'); fd.append('private','false');
-    const r=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`, {method:'POST', headers:{api_access_token:c.chatwoot_token}, body:fd});
+    const sent=await cwSendText(c, convId, trimmed);
+    // Chatwoot down, slow or overloaded right now → keep the reply and send it as soon as Chatwoot
+    // answers again (chatwoot-outbox.js) instead of losing it. Still returns false: the customer
+    // hasn't received it yet, and "true" must only ever mean delivered (FIXES.md #17).
+    if(!sent.ok && cwoIsTransient(sent.status) && await cwoEnqueue(env, {clientId:clientId||c.Id, convId, content:trimmed, error:`HTTP ${sent.status} ${sent.error||''}`})){
+      await logEngineSkip(env, clientId, null, convId, 'send-queued', `Chatwoot unavailable (HTTP ${sent.status||'no answer'}) — reply queued, sent automatically when Chatwoot is back`);
+      botTrace(c,'send_queued',{via:'chatwoot',status:sent.status,error:String(sent.error||'').slice(0,200)});
+      return false;
+    }
+    const r={ok:sent.ok, status:sent.status, text:async()=>sent.error||''};
     if(!r.ok){
       await hfReplyRelease(env, clientId||c.Id, convId, trimmed);
       const errBody=await r.text().catch(()=>'');
@@ -32124,6 +32231,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
   // that client's webhooks alone entirely) so an admin can manually restore their old n8n webhook
   // in Chatwoot without the next Settings-save sync immediately undoing it.
   if(c.engine_disabled==='Yes'){ await logEngineSkip(env, clientId, null, null, 'engine-disabled-client'); return json({ok:true, skipped:'engine-disabled-client'}); }
+  // A message just arrived through Chatwoot, so Chatwoot is up: send any of this client's bot
+  // replies that were queued while it wasn't (chatwoot-outbox.js), oldest first.
+  if(await cwoHasPending(env, clientId)) await cwoDrain(env, {clientId, send:cwSendText, getClient:async()=>c, limit:10}).catch(e=>reportOpsError(env, 'chatwoot outbox drain', e, {clientId}));
 
   const body=await request.json().catch(()=>({}));
   // Defense in depth, not the actual security boundary (the secret already is): if the payload's
@@ -49204,6 +49314,8 @@ export default {
       ctx.waitUntil(runProfileRemindersForAllClients(env).catch(e=>reportOpsError(env, 'profile reminders', e)));
     }
     else if(event.cron==='*/15 * * * *'){
+      // Bot replies queued while Chatwoot was unavailable (chatwoot-outbox.js).
+      ctx.waitUntil(runChatwootOutboxDrain(env).catch(e=>reportOpsError(env, 'chatwoot outbox drain', e)));
       // Chats v2 "Schedule message" — sends whatever is due (15-minute granularity).
       ctx.waitUntil(chatsV2RunScheduled(env, CHATS_V2_DEPS).catch(e=>reportOpsError(env, 'chats scheduled messages', e)));
       // Leadvyne v2 reply-gap nudge — see engineV2NudgeDue.
@@ -49260,6 +49372,9 @@ export default {
       ctx.waitUntil(ldRunCron(env, LD_DEPS).catch(e=>reportOpsError(env, 'fast leads sync', e)));
     }
     else if(event.cron==='0 9 * * 1'){ ctx.waitUntil(runWeeklyOwnerDigest(env)); ctx.waitUntil(runWeeklyCustomerValueUpdate(env)); ctx.waitUntil(runRqWeeklyMissedDigest(env)); }
-    else{ ctx.waitUntil(sweepAbandonedShopifyCheckouts(env)); ctx.waitUntil(ldDrain(env, LD_DEPS).catch(e=>reportOpsError(env, 'fast leads drain', e))); }
+    else{ ctx.waitUntil(sweepAbandonedShopifyCheckouts(env)); ctx.waitUntil(ldDrain(env, LD_DEPS).catch(e=>reportOpsError(env, 'fast leads drain', e)));
+      // Worker copy of the Clients table (clients-d1.js) — the fallback when NocoDB doesn't answer.
+      ctx.waitUntil(runClientsMirrorSync(env).catch(e=>reportOpsError(env, 'clients mirror sync', e)));
+      ctx.waitUntil(runChatwootOutboxDrain(env).catch(e=>reportOpsError(env, 'chatwoot outbox drain', e))); }
   }
 };
