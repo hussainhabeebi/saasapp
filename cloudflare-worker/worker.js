@@ -7,7 +7,7 @@ import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFoll
 import {trConfig,trMenuText,trIsFareAsk,trDetectKind,trExtractPrompt,trParseExtraction,trMergeSlots,trNextMissing,trQuestion,trSummary,trConfirmText,trConfirmButtons,trIsYes,trIsChange,trWaitText,trDocKind,trDocReply} from './travel-bot.js';
 import {hsHandleTurn,hsHandleRoute,hsRunForAllClients,hsIcalExportRoute,hsBalancePaid} from './hospitality-suite.js';
 import {hiHandleRoute,hiRunDue} from './hospitality-import.js';
-import {HILLORA_CHAT_BUTTON,HILLORA_UNITS_PROMPT,HILLORA_NUDGE_TEXT,HILLORA_WAITING,HILLORA_LISTED,HILLORA_PAYING,HILLORA_OPTIONS_HEADER,HILLORA_SELECT_PROMPT,HILLORA_MAX_OPTIONS,HILLORA_PAID_TEXT,hilloraIsStyle,hilloraDecide,hilloraUnitPage,hilloraUnitDetailsText,hilloraPhotoUrls,hilloraIntroText,hilloraUnitQuestionsText,hilloraAskMissingText,hilloraMissing,hilloraThanksText,hilloraStaffLink,hilloraCleanDetails,hilloraParseDetails,hilloraIsDetailsReply,hilloraMergeDetails,hilloraDetailsFromQual,hilloraQual,hilloraSummaryLines,hilloraHandoverLiftable,hilloraReleasePatch,hilloraParty,hilloraFits,hilloraQuote,hilloraOrderOptions,hilloraOptionText,hilloraOptionRows,hilloraNoOptionsText,hilloraGuestsText,hilloraBookingDetailsText,hilloraConfirmedText,hilloraBookingRef,hilloraVoucherName,hilloraVoucherNotes,hilloraBuildVoucherPdf,hilloraAiContextText} from './hospitality-hillora.js';
+import {HILLORA_CHAT_BUTTON,HILLORA_UNITS_PROMPT,HILLORA_WAITING,HILLORA_LISTED,HILLORA_PAYING,HILLORA_OPTIONS_HEADER,HILLORA_SELECT_PROMPT,HILLORA_MAX_OPTIONS,HILLORA_PAID_TEXT,hilloraIsStyle,hilloraDecide,hilloraUnitPage,hilloraUnitDetailsText,hilloraPhotoUrls,hilloraIntroText,hilloraUnitQuestionsText,hilloraAskMissingText,hilloraMissing,hilloraThanksText,hilloraStaffLink,hilloraCleanDetails,hilloraParseDetails,hilloraIsDetailsReply,hilloraMergeDetails,hilloraDetailsFromQual,hilloraQual,hilloraSummaryLines,hilloraHandoverLiftable,hilloraReleasePatch,hilloraParty,hilloraFits,hilloraQuote,hilloraOrderOptions,hilloraOptionText,hilloraOptionRows,hilloraNoOptionsText,hilloraGuestsText,hilloraBookingDetailsText,hilloraConfirmedText,hilloraBookingRef,hilloraVoucherName,hilloraVoucherNotes,hilloraBuildVoucherPdf,hilloraAiContextText} from './hospitality-hillora.js';
 import {wsHandleRoute,wsRunDue} from './website-sync.js';
 import {SAHARA_LANG_NAMES,SAHARA_CATEGORY_LABELS,saharaIsStyle,saharaDecide,saharaText,saharaAttachmentKind,saharaInOfficeHours,saharaInsuranceText,saharaCardSummary,saharaCardLabels,saharaRating,saharaRatingOptions,saharaPromptRules,saharaNotInDataReply} from './healthcare-sahara.js';
 import {RV1_FORM_SCREEN,RV1_FORM_VERSION,rv1FormFlowJson,rv1FormInviteText,rv1FormTextFallback,rv1ThanksText,rv1ParseTripDetails,rv1CleanTripDetails,rv1DetailsInText,rv1IsDetailsReply,rv1TripQual,rv1TripNotes,rv1IsStyle,rv1Active,rv1IntroText,rv1Decide,rv1AiCandidates,rv1StripPrices,rv1AiContext} from './hospitality-resorts-v1.js';
@@ -44417,8 +44417,8 @@ export async function hospHilloraBookingConfirmed(env, c, hold, bookingId, {paym
   return true;
 }
 
-// The follow-up after the AI has answered a question (aiFirst): the greeting, or a short reminder
-// of the details. Returns {text, options, patch} like hospRv1Execute.
+// The follow-up after the AI has answered a question (aiFirst): the greeting (sent once; the
+// questions are never repeated later). Returns {text, options, patch} like hospRv1Execute.
 async function hospHilloraExecute(env, c, clientId, convId, leadId, plan){
   const out={text:'', options:null, patch:null};
   if(!plan?.action || !convId || !c.chatwoot_base || !c.chatwoot_account_id || !c.chatwoot_token) return out;
@@ -44428,9 +44428,6 @@ async function hospHilloraExecute(env, c, clientId, convId, leadId, plan){
       out.text=hilloraIntroText(c);
       await hospitalityChatwootText(c, convId, out.text);
       out.patch={form:'sent'};
-    }else if(a.type==='nudge'){
-      out.text=HILLORA_NUDGE_TEXT;
-      await hospitalityChatwootText(c, convId, out.text);
     }
     if(leadId && out.patch) await hospH3SaveCtx(env, clientId, leadId, out.patch);
   }catch(e){ await reportOpsError(env, 'hospHilloraExecute', e, {clientId, convId, step:a?.type}); }
@@ -44586,8 +44583,13 @@ export async function engineHilloraTurn(env, c, clientId, state, userText, isNew
     const u=units.find(x=>Number(x.id)===Number(a.unitId));
     if(!u) return null;
     const prop=u.property_id ? properties.find(p=>Number(p.id)===Number(u.property_id)) : null;
-    // Details not in yet → this stay's photos & details, then the stay questions for it.
+    // Details not in yet → this stay's photos & details; the stay questions follow only when the
+    // greeting hasn't asked them yet (never repeated).
     if(hilloraMissing(details).length){
+      if(HILLORA_WAITING.includes(ctx.form)){
+        return withPatch({unit:u.name, ...(prop?{property:prop.name}:{})}, say(hilloraUnitDetailsText(u, prop), {
+          deliver:async()=>{ await hospHilloraSendUnit(env, c, clientId, convId, state.leadId||null, u, prop); return null; }}));
+      }
       const text=hilloraUnitQuestionsText(u.name, c);
       return withPatch({unit:u.name, form:'sent', ...(prop?{property:prop.name}:{})}, say(text, {
         deliver:async()=>{ await hospHilloraSendUnit(env, c, clientId, convId, state.leadId||null, u, prop); await hospitalityChatwootText(c, convId, text); return null; }}));
