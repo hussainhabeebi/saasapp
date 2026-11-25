@@ -2352,11 +2352,17 @@ export function leadSharedClause(email){
 // ones) — the table meta has been seen not to list it. When it's missing it is created through the
 // /fields API (as the other self-healing columns are) and checked again; every failure is logged.
 let _leadsSharedReady=null;
+// After a failed attempt to add SharedWith, wait 10 minutes before trying again. The check runs on
+// almost every leads request, and NocoDB refusing the column (422) used to mean three schema
+// calls plus probes on each of them — constant extra load on NocoDB. Per Worker instance.
+const LEADS_SHARED_RETRY_MS=10*60*1000;
+let _leadsSharedFailedAt=0;
 async function leadsSharedWithProbe(env){
   const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?limit=1&fields=Id,SharedWith`).catch(()=>null);
   return !!r?.ok;
 }
 export function leadsSharedWithReady(env){
+  if(!_leadsSharedReady && _leadsSharedFailedAt && Date.now()-_leadsSharedFailedAt<LEADS_SHARED_RETRY_MS) return Promise.resolve(false);
   if(!_leadsSharedReady) _leadsSharedReady=(async()=>{
     if(await leadsSharedWithProbe(env)) return true;
     const cr=await ncFetch(env, `api/v2/meta/tables/${DEFAULT_LEADS_TABLE}/fields`, {method:'POST', body:{column_name:'SharedWith', title:'SharedWith', uidt:'LongText'}}).catch(e=>({ok:false, status:0, text:async()=>e.message}));
@@ -2367,10 +2373,10 @@ export function leadsSharedWithReady(env){
     if(await leadsSharedWithProbe(env)) return true;
     console.error('[shared-access] SharedWith column still missing after create; /columns status', cr2?.status);
     throw new Error('SharedWith column missing');
-  })().catch(()=>{ _leadsSharedReady=null; return false; });
+  })().catch(()=>{ _leadsSharedReady=null; _leadsSharedFailedAt=Date.now(); return false; });
   return _leadsSharedReady;
 }
-export function _resetLeadsSharedReady(){ _leadsSharedReady=null; }
+export function _resetLeadsSharedReady(){ _leadsSharedReady=null; _leadsSharedFailedAt=0; }
 
 export function channelVisibilityClause(assignments, email, {shared=false}={}){
   const me=String(email||'').trim().toLowerCase();
