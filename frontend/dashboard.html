@@ -5857,7 +5857,7 @@ const ROLES = {
        copying. showWelcomeWhatsappStep pre-fetches the SSO token and a visibilitychange listener
        auto-checks when they tab back. -->
   <div class="modal-body" id="wsStepWhatsapp" style="display:none">
-    <div class="s-note" style="margin-bottom:14px">Your messaging account is ready. Connect your WhatsApp Business number (or any other channel) on app.aiingo.com — you'll be logged in automatically. Then come back and click <b>I've connected it</b>.</div>
+    <div class="s-note" id="wsWaNote" style="margin-bottom:14px">Your messaging account is ready. Connect your WhatsApp Business number (or any other channel) on app.aiingo.com — you'll be logged in automatically. Then come back and click <b>I've connected it</b>.</div>
     <button class="btn btn-primary" id="wsOpenChatwootBtn" onclick="wsOpenChatwootInbox()" style="width:100%">Open app.aiingo.com →</button>
     <div class="save-msg" id="wsWaMsg" style="margin-top:10px"></div>
   </div>
@@ -14879,8 +14879,19 @@ async function showWelcomeWhatsappStep(){
   $id('wsStepWhatsapp').style.display='block';
   $id('wsFooterWhatsapp').style.display='flex';
   if(_autoChatwootPromise) await _autoChatwootPromise;
-  // New-signup accounts: name the button for what it does for them.
-  if(clientRecord?.chatwoot_sso_mode==='auto') $id('wsOpenChatwootBtn').textContent='Login to WhatsApp →';
+  // New-signup accounts: connect WhatsApp right here through Meta's own popup (the same Embedded
+  // Signup flow as Channels → "Connect WhatsApp") — it creates the WhatsApp inbox in Chatwoot by
+  // API, so the customer never has to log in to Chatwoot. completeWaConnect's 'welcome' context
+  // closes this modal once it's connected. Existing accounts keep the Chatwoot button.
+  const waAuto=clientRecord?.chatwoot_sso_mode==='auto';
+  if(waAuto){
+    _loadFbSdk();
+    $id('wsWaNote').textContent='Your messaging account is ready. Connect your WhatsApp Business number — a Facebook window will open to confirm your number.';
+    const b=$id('wsOpenChatwootBtn');
+    b.textContent='Connect WhatsApp';
+    b.onclick=()=>connectWhatsApp('wsWaMsg','welcome');
+    const done=$id('wsIveConnectedBtn'); if(done) done.style.display='none';
+  }
   const msg=$id('wsWaMsg');
   if(!clientRecord.chatwoot_account_id){
     msg.textContent='Couldn\'t prepare your account automatically — connect an inbox later from Settings → Channels.';

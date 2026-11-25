@@ -7988,13 +7988,17 @@ async function handleChannelsCreateAccount(request, env){
   return json({ok:true, chatwoot_base:env.CHATWOOT_INSTANCE_BASE, chatwoot_account_id:String(acct.id)});
 }
 
-async function handleChannelsWhatsappConnect(request, env){
+export async function handleChannelsWhatsappConnect(request, env){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
   if(!env.META_APP_ID||!env.META_APP_SECRET) return json({error:'Meta app credentials are not configured on the server.'}, 500);
   const {code, waba_id, phone_number_id}=await request.json().catch(()=>({}));
   if(!code||!waba_id||!phone_number_id) return json({error:'code, waba_id and phone_number_id are required'}, 400);
-  const c=await getClientById(env, payload.cid);
+  let c=await getClientById(env, payload.cid);
+  // New-signup accounts connect WhatsApp from Welcome Setup seconds after signup created their
+  // Chatwoot account, while the KV-cached row may not have it yet — re-read from NocoDB then,
+  // instead of refusing with "Connect a Chatwoot account first".
+  if(isChatwootAutoSso(c) && (!c.chatwoot_account_id||!c.chatwoot_token||!c.chatwoot_base)) c=(await getClientByIdFresh(env, payload.cid).catch(()=>null))||c;
   if(!c?.chatwoot_account_id||!c?.chatwoot_token||!c?.chatwoot_base) return json({error:'Connect a Chatwoot account first.'}, 400);
   const collision=await findOtherClientByField(env, 'waba_id', waba_id, payload.cid) || await findOtherClientByField(env, 'wa_phone_id', phone_number_id, payload.cid);
   if(collision) return json({error:'This WhatsApp Business Account / number is already connected to a different client.'}, 409);
