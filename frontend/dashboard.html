@@ -5857,7 +5857,7 @@ const ROLES = {
        copying. showWelcomeWhatsappStep pre-fetches the SSO token and a visibilitychange listener
        auto-checks when they tab back. -->
   <div class="modal-body" id="wsStepWhatsapp" style="display:none">
-    <div class="s-note" id="wsWaNote" style="margin-bottom:14px">Your messaging account is ready. Connect your WhatsApp Business number (or any other channel) on app.aiingo.com — you'll be logged in automatically. Then come back and click <b>I've connected it</b>.</div>
+    <div class="s-note" style="margin-bottom:14px">Your messaging account is ready. Connect your WhatsApp Business number (or any other channel) on app.aiingo.com — you'll be logged in automatically. Then come back and click <b>I've connected it</b>.</div>
     <button class="btn btn-primary" id="wsOpenChatwootBtn" onclick="wsOpenChatwootInbox()" style="width:100%">Open app.aiingo.com →</button>
     <div class="save-msg" id="wsWaMsg" style="margin-top:10px"></div>
   </div>
@@ -13910,7 +13910,7 @@ function renderUserProfileModal(email){
     chatwootHtml=clientRecord.chatwoot_account_id
       ? `<div class="pc-row"><div class="pc-key">Chatwoot Email</div><div class="pc-val">${esc(email)}</div></div>
          <div class="pc-row"><div class="pc-key">Chatwoot Password</div><div class="pc-val">${pw?maskedReveal(pw):'<span style="color:var(--muted)">Not on file — created before this was stored, or connected manually.</span>'}</div></div>
-         <div class="pc-row"><div class="pc-key"></div><div class="pc-val"><a href="#" onclick="openChatwootSso();return false" style="font-size:12px">${clientRecord?.chatwoot_sso_mode==='auto'?'Login to WhatsApp →':'Log in to Chatwoot →'}</a></div></div>`
+         <div class="pc-row"><div class="pc-key"></div><div class="pc-val"><a href="#" onclick="openChatwootSso();return false" style="font-size:12px">Log in to Chatwoot →</a></div></div>`
       : '<div class="s-note">Chatwoot isn\'t connected for this account yet (Integrations → Data Sync).</div>';
   }else{
     let teamPw={}; try{ teamPw=JSON.parse(clientRecord.team_chatwoot_passwords||'{}'); }catch(e){}
@@ -14879,29 +14879,13 @@ async function showWelcomeWhatsappStep(){
   $id('wsStepWhatsapp').style.display='block';
   $id('wsFooterWhatsapp').style.display='flex';
   if(_autoChatwootPromise) await _autoChatwootPromise;
-  // New-signup accounts: connect WhatsApp right here through Meta's own popup (the same Embedded
-  // Signup flow as Channels → "Connect WhatsApp") — it creates the WhatsApp inbox in Chatwoot by
-  // API, so the customer never has to log in to Chatwoot. completeWaConnect's 'welcome' context
-  // closes this modal once it's connected. Existing accounts keep the Chatwoot button.
-  const waAuto=clientRecord?.chatwoot_sso_mode==='auto';
-  if(waAuto){
-    _loadFbSdk();
-    $id('wsWaNote').textContent='Your messaging account is ready. Connect your WhatsApp Business number — a Facebook window will open to confirm your number.';
-    const b=$id('wsOpenChatwootBtn');
-    b.textContent='Connect WhatsApp';
-    b.onclick=()=>connectWhatsApp('wsWaMsg','welcome');
-    const done=$id('wsIveConnectedBtn'); if(done) done.style.display='none';
-  }
   const msg=$id('wsWaMsg');
   if(!clientRecord.chatwoot_account_id){
     msg.textContent='Couldn\'t prepare your account automatically — connect an inbox later from Settings → Channels.';
     $id('wsOpenChatwootBtn').disabled=true;
     return;
   }
-  // New-signup accounts fetch a fresh link at click time instead (wsOpenChatwootInbox →
-  // openChatwootSso): a link fetched now can expire before the button is pressed, and seconds
-  // after signup it can still be the plain login-page link.
-  if(clientRecord?.chatwoot_sso_mode!=='auto') try{
+  try{
     const r=await fetch(`${CONFIG.WORKER_BASE}/channels/chatwoot-sso?email=${encodeURIComponent(myEmail)}`,{headers:ncAuthHeaders()});
     const data=await r.json().catch(()=>({}));
     if(r.ok && data.url) _wsSsoUrl=data.url;
@@ -15662,15 +15646,7 @@ async function quoteSend(){
 $id('saveNotifEmail').addEventListener('click',async()=>saveField('saveNotifEmail','saveNotifEmailMsg',{notification_email:$id('cfgNotifEmail').value.trim()}));
 $id('saveTestMode').addEventListener('click',async()=>saveField('saveTestMode','saveTestModeMsg',{test_mode:$id('cfgTestMode').value,test_phone:$id('cfgTestPhone').value.replace(/[^0-9]/g,'')}));
 $id('saveHandoverSilence').addEventListener('click',async()=>saveField('saveHandoverSilence','saveHandoverSilenceMsg',{handover_silence_enabled:$id('cfgHandoverSilence').value}));
-$id('saveBotReplyDisabled').addEventListener('click',async()=>{
-  // New-signup accounts: the bot only replies once a prompt is written (worker.js
-  // engineAutoBotSilenced), so don't let it look switched on without one.
-  if(clientRecord?.chatwoot_sso_mode==='auto' && $id('cfgBotReplyDisabled').value==='No' && !String(clientRecord.main_prompt||'').trim()){
-    const m=$id('saveBotReplyDisabledMsg'); m.textContent='Add your bot prompt first (Settings → Persona & Tone), then switch the bot on.'; m.className='save-msg err';
-    return;
-  }
-  await saveField('saveBotReplyDisabled','saveBotReplyDisabledMsg',{bot_reply_disabled:$id('cfgBotReplyDisabled').value});
-});
+$id('saveBotReplyDisabled').addEventListener('click',async()=>saveField('saveBotReplyDisabled','saveBotReplyDisabledMsg',{bot_reply_disabled:$id('cfgBotReplyDisabled').value}));
 // bot_config is one shared JSON blob (also holds handover_enabled/objection_handling_enabled/etc,
 // none of which have their own dashboard control yet) — merge into whatever's already there rather
 // than stringifying just {rate_limit_ms}, so saving this field can never silently wipe those out.
@@ -18004,9 +17980,7 @@ async function addChannelInbox(){
     const r=await fetch(`${CONFIG.WORKER_BASE}/channels/inbox`,{method:'POST',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify(body)});
     const data=await r.json();
     if(!r.ok) throw new Error(data.error||'HTTP '+r.status);
-    msg.innerHTML=clientRecord?.chatwoot_sso_mode==='auto'
-      ? `Created "${esc(data.name)}". <a href="#" onclick="openChatwootSso();return false">Login to WhatsApp →</a>`
-      : `Created "${esc(data.name)}". <a href="${esc(data.chatwoot_settings_url)}" target="_blank" rel="noopener">Open in Chatwoot →</a>`;
+    msg.innerHTML=`Created "${esc(data.name)}". <a href="${esc(data.chatwoot_settings_url)}" target="_blank" rel="noopener">Open in Chatwoot →</a>`;
     loadChannelsStatus();
   }catch(e){ msg.textContent='Error: '+e.message; }
 }
@@ -18016,30 +17990,20 @@ async function addChannelInbox(){
 // their own Chatwoot agent (see createChatwootAgent/handleChannelsChatwootSso in worker.js)
 // instead of always the account owner's identity.
 async function openChatwootSso(){
-  // Also called from buttons outside the Chats tab (Welcome Setup, Channels), so the Chats-tab
-  // link may not be on the page.
   const link=$id('chatwootSsoLink');
-  const original=link?.textContent;
-  if(link) link.textContent='Opening…';
-  // New-signup accounts (chatwoot_sso_mode 'auto', see chatwootAutoSso in worker.js): open the tab
-  // during the click itself, then point it at the login link once it arrives — a tab opened after
-  // an await is blocked as a popup on mobile Safari and by strict popup blockers. Existing
-  // accounts keep the original open-after-fetch behaviour.
-  const autoSso=clientRecord?.chatwoot_sso_mode==='auto';
-  const tab=autoSso?window.open('', '_blank'):null;
+  const original=link.textContent;
+  link.textContent='Opening…';
   try{
     const r=await fetch(`${CONFIG.WORKER_BASE}/channels/chatwoot-sso?email=${encodeURIComponent(myEmail)}`,{headers:ncAuthHeaders()});
     const data=await r.json();
     if(!r.ok) throw new Error(data.error||'HTTP '+r.status);
-    if(tab){ tab.opener=null; tab.location.href=data.url; }
-    else window.open(data.url, '_blank', 'noopener');
-    if(autoSso && data.sso===false){ showToast('Opened Chatwoot — '+(data.reason||'one-click login isn\'t available for this user.')); return; }
+    window.open(data.url, '_blank', 'noopener');
     // sso:false means the Worker couldn't mint a one-time login link (no Platform-API user on
     // file — e.g. an account connected via the manual base/account/inbox/token fields) and fell
     // back to a direct link instead; that still opens the right place, just not pre-logged-in.
     if(data.sso===false) showToast('Opened Chatwoot — sign in with your Chatwoot password (this account was connected manually, so one-click login isn\'t available).');
-  }catch(e){ if(tab) tab.close(); alert('Could not open Chatwoot: '+e.message); }
-  finally{ if(link) link.textContent=original; }
+  }catch(e){ alert('Could not open Chatwoot: '+e.message); }
+  finally{ link.textContent=original; }
 }
 
 /* ── BILLING MODULE (Stripe) ──────────────────────────────────────────────

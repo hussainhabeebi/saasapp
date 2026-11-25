@@ -1292,12 +1292,10 @@ function deriveBusinessNameServer(email){
 // (kept as a standalone, idempotently-retryable fallback — see its own comment below). Never
 // trusts the email from a request body: both callers only ever pass an email already verified
 // against Authentik's own /userinfo endpoint.
-export async function provisionNewClientRecord(env, email){
+async function provisionNewClientRecord(env, email){
   const clientName=deriveBusinessNameServer(email);
-  await ensureClientColumns(env, ['chatwoot_sso_mode']).catch(()=>{});
   const createR=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'POST', body:{
-    client_name:clientName, authentik_email:email, language:'en', industry:'general', chatwoot_sso_mode:'auto',
-    bot_reply_disabled:'Yes',
+    client_name:clientName, authentik_email:email, language:'en', industry:'general',
   }});
   if(!createR.ok) return {error:'Could not create your account — please try again in a moment.', status:502};
   const rec=await createR.json().catch(()=>null);
@@ -1390,14 +1388,13 @@ async function handleSignup(request, env){
   }
 
   // Pre-provision CLIENTS row (signup_status:'pending' triggers full onboard on first real login)
-  await ensureClientColumns(env, ['signup_status', 'chatwoot_sso_mode']);
+  await ensureClientColumns(env, ['signup_status']);
   const newClientName=deriveBusinessNameServer(emailNorm);
+  const defaultMainPrompt=`You are a helpful AI assistant for ${newClientName}. Greet visitors warmly, answer questions about products and services, and help capture contact information from interested leads.`;
   const createClientR=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'POST', body:{
     client_name:newClientName, authentik_email:emailNorm,
-    language:'en', industry:'general', signup_status:'pending', chatwoot_sso_mode:'auto',
-    // Bot starts silent with no prompt — the customer writes their own prompt and switches
-    // Settings → Bot Auto-Reply on (see engineAutoBotSilenced). defaultMainPrompt is no longer set.
-    bot_reply_disabled:'Yes'
+    language:'en', industry:'general', signup_status:'pending',
+    main_prompt:defaultMainPrompt
   }});
   if(!createClientR.ok){
     await authentikApiFetch(env, `/core/users/${userId}/`, {method:'DELETE'}).catch(()=>{});
@@ -1524,12 +1521,7 @@ async function createChatwootAgent(env, c, {name, email, password}){
 // agent when Chatwoot is connected. Returns null when it isn't, else createChatwootAgent's result.
 async function provisionTeamChatwootAgent(env, c, clientId, {name, email, password}){
   if(!c.chatwoot_account_id || !env.CHATWOOT_PLATFORM_TOKEN) return null;
-  // New-signup accounts: a password Chatwoot would reject (e.g. one an admin typed, or the
-  // letters-and-numbers generateRandomPassword) is swapped for a compliant one, so the agent is
-  // always created and one-click login works. Existing accounts send the password unchanged.
-  if(isChatwootAutoSso(c) && !isChatwootCompatiblePassword(password)) password=generateChatwootPassword();
   const chatwoot=await createChatwootAgent(env, c, {name, email, password});
-  if(isChatwootAutoSso(c) && chatwoot?.ok) chatwoot.password=password;
   if(chatwoot.ok && chatwoot.user_id){
     // Persists which Chatwoot user belongs to this email so handleChannelsChatwootSso can mint
     // this specific teammate their own SSO link later, not just at creation time. Also persists
@@ -2108,11 +2100,7 @@ export async function handleTeamCreateUser(request, env){
   // invite-link mechanism of its own, so this is always returned once (already persisted
   // server-side in team_chatwoot_passwords for the User Management profile view to show again
   // later) whenever a Chatwoot agent was actually created.
-  // New-signup accounts may have been given a different, Chatwoot-compliant password (see
-  // provisionTeamChatwootAgent); it travels on chatwoot.password and is reported as chatwootPassword.
-  const chatwootPassword=chatwoot?.ok?(chatwoot.password||password):null;
-  if(chatwoot) delete chatwoot.password;
-  return json({ok:true, email:emailNorm, username:finalUsername, name:displayName, chatwoot, chatwootPassword, inviteLink, inviteEmailSent, fallbackPassword:inviteLink?null:password, explicitPassword});
+  return json({ok:true, email:emailNorm, username:finalUsername, name:displayName, chatwoot, chatwootPassword:chatwoot?.ok?password:null, inviteLink, inviteEmailSent, fallbackPassword:inviteLink?null:password, explicitPassword});
 }
 
 /* ── Team invite (User Management → "Invite teammate", the primary way to add someone). Creates
@@ -2178,7 +2166,6 @@ export async function handleTeamInvite(request, env){
 
   const inviteLink=teamInviteLink(env, inv.id);
   const chatwoot=await provisionTeamChatwootAgent(env, c, payload.cid, {name:displayName, email:emailNorm, password:generateRandomPassword()}).catch(e=>({ok:false, error:String(e?.message||e)}));
-  if(chatwoot) delete chatwoot.password;
   const inviteEmailSent=await sendTeamInviteEmail(env, {to:emailNorm, name:displayName, inviteUrl:inviteLink, clientName:c.client_name||'your team',
     intro:`Click below to accept and create your login — you'll choose your own password. The link expires in ${TEAM_INVITE_TTL_DAYS} days.`, ctaLabel:'Accept invite'});
   return json({ok:true, email:emailNorm, inviteLink, inviteEmailSent, expiresAt, chatwoot});
@@ -7990,17 +7977,13 @@ async function handleChannelsCreateAccount(request, env){
   return json({ok:true, chatwoot_base:env.CHATWOOT_INSTANCE_BASE, chatwoot_account_id:String(acct.id)});
 }
 
-export async function handleChannelsWhatsappConnect(request, env){
+async function handleChannelsWhatsappConnect(request, env){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
   if(!env.META_APP_ID||!env.META_APP_SECRET) return json({error:'Meta app credentials are not configured on the server.'}, 500);
   const {code, waba_id, phone_number_id}=await request.json().catch(()=>({}));
   if(!code||!waba_id||!phone_number_id) return json({error:'code, waba_id and phone_number_id are required'}, 400);
-  let c=await getClientById(env, payload.cid);
-  // New-signup accounts connect WhatsApp from Welcome Setup seconds after signup created their
-  // Chatwoot account, while the KV-cached row may not have it yet — re-read from NocoDB then,
-  // instead of refusing with "Connect a Chatwoot account first".
-  if(isChatwootAutoSso(c) && (!c.chatwoot_account_id||!c.chatwoot_token||!c.chatwoot_base)) c=(await getClientByIdFresh(env, payload.cid).catch(()=>null))||c;
+  const c=await getClientById(env, payload.cid);
   if(!c?.chatwoot_account_id||!c?.chatwoot_token||!c?.chatwoot_base) return json({error:'Connect a Chatwoot account first.'}, 400);
   const collision=await findOtherClientByField(env, 'waba_id', waba_id, payload.cid) || await findOtherClientByField(env, 'wa_phone_id', phone_number_id, payload.cid);
   if(collision) return json({error:'This WhatsApp Business Account / number is already connected to a different client.'}, 409);
@@ -8320,15 +8303,10 @@ async function handleChannelsWhatsappProfilePicture(request, env){
 // each teammate lands in Chatwoot as themselves, not borrowing the account owner's identity.
 // Falls back to the owner's chatwoot_user_id when no email is given or no per-user agent exists
 // for it (e.g. they were added via "Add Existing Authentik User", which never provisions one).
-export async function handleChannelsChatwootSso(request, env){
+async function handleChannelsChatwootSso(request, env){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
-  let c=await getClientById(env, payload.cid);
-  // New-signup accounts: the first click usually comes seconds after signup created the Chatwoot
-  // account, while the KV-cached row (eventually consistent, up to ~60 s) still lacks
-  // chatwoot_account_id / chatwoot_user_id — which would hand back the plain login-page link.
-  // Re-read straight from NocoDB in that case.
-  if(isChatwootAutoSso(c) && (!c.chatwoot_account_id || !c.chatwoot_user_id)) c=(await getClientByIdFresh(env, payload.cid).catch(()=>null))||c;
+  const c=await getClientById(env, payload.cid);
   // Real connection state (same check renderChannelsStatus/hasAccount uses elsewhere) — distinct
   // from chatwoot_user_id below, which only exists for accounts this Worker itself provisioned
   // via handleChannelsCreateAccount's Platform API call. A client connected the older way
@@ -8336,7 +8314,6 @@ export async function handleChannelsChatwootSso(request, env){
   // connection, chats/sends work fine off chatwoot_token alone) has no chatwoot_user_id at all,
   // so it must not be treated as "not connected" just because SSO isn't available for it.
   if(!c?.chatwoot_account_id||!c?.chatwoot_base) return json({error:'Connect a Chatwoot account first.'}, 400);
-  if(isChatwootAutoSso(c) && payload.email) return chatwootAutoSso(env, c, payload);
 
   const requestedEmail=(new URL(request.url).searchParams.get('email')||'').trim().toLowerCase();
   let chatwootUserId=c?.chatwoot_user_id;
@@ -8352,47 +8329,6 @@ export async function handleChannelsChatwootSso(request, env){
   // their own Chatwoot login, instead of a misleading "not connected" error.
   if(!chatwootUserId) return json({ok:true, sso:false, url:`${c.chatwoot_base}/app/accounts/${c.chatwoot_account_id}/dashboard`});
 
-  const r=await chatwootPlatformFetch(env, `/platform/api/v1/users/${chatwootUserId}/login`);
-  const data=await r.json().catch(()=>({}));
-  if(!r.ok||!data?.url) return json({error:'Failed to generate a Chatwoot login link: '+(data?.message||('HTTP '+r.status))}, 502);
-  return json({ok:true, sso:true, url:data.url});
-}
-
-// New-signup accounts only (chatwoot_sso_mode='auto'). Unlike the path above it:
-//  - trusts only the email signed into the session, never the ?email= query parameter, so one
-//    teammate can't get a login link for another;
-//  - creates the clicking teammate's Chatwoot agent on the spot when none exists yet (e.g. added
-//    via "Add Existing Authentik User", or an earlier attempt failed), so they never see
-//    Chatwoot's login page.
-// Falls back to the plain dashboard link only when a login link genuinely can't be made: the
-// account was wired up by hand (no Platform-API owner user), or Chatwoot refused to create the agent.
-export async function chatwootAutoSso(env, c, payload){
-  const me=String(payload.email||'').trim().toLowerCase();
-  const owner=String(c.authentik_email||'').trim().toLowerCase();
-  const plain={ok:true, sso:false, url:`${c.chatwoot_base}/app/accounts/${c.chatwoot_account_id}/dashboard`};
-  let chatwootUserId=null;
-  if(me===owner){
-    chatwootUserId=c.chatwoot_user_id||null;
-  }else{
-    const team=String(c.team_emails||'').split(',').map(e=>e.trim().toLowerCase()).filter(Boolean);
-    if(!team.includes(me)) return json({error:'You are no longer on this team.'}, 403);
-    const findId=rec=>{ let m={}; try{ m=JSON.parse(rec?.team_chatwoot_users||'{}'); }catch(e){} const k=Object.keys(m).find(k=>k.toLowerCase()===me); return k?m[k]:null; };
-    chatwootUserId=findId(c);
-    if(!chatwootUserId){
-      if(!env.CHATWOOT_PLATFORM_TOKEN) return json({...plain, reason:'Chatwoot platform credentials are not configured on the server.'});
-      let names={}; try{ names=JSON.parse(c.team_names||'{}'); }catch(e){}
-      const name=String(names[me]||'').trim()||me.split('@')[0];
-      const created=await provisionTeamChatwootAgent(env, c, c.Id, {name, email:me, password:generateChatwootPassword()}).catch(e=>({ok:false, error:String(e?.message||e)}));
-      if(created?.ok) chatwootUserId=created.user_id;
-      else{
-        // A second click racing the first may have created the agent already — re-read before giving up.
-        const fresh=await getClientByIdFresh(env, c.Id).catch(()=>null);
-        chatwootUserId=findId(fresh);
-        if(!chatwootUserId) return json({...plain, reason:'Could not create your Chatwoot user: '+(created?.error||'unknown error')});
-      }
-    }
-  }
-  if(!chatwootUserId) return json({...plain, reason:'This Chatwoot account was connected manually, so one-click login is not available.'});
   const r=await chatwootPlatformFetch(env, `/platform/api/v1/users/${chatwootUserId}/login`);
   const data=await r.json().catch(()=>({}));
   if(!r.ok||!data?.url) return json({error:'Failed to generate a Chatwoot login link: '+(data?.message||('HTTP '+r.status))}, 502);
@@ -10662,35 +10598,6 @@ async function sendTeamInviteEmail(env, {to, name, inviteUrl, clientName, intro=
 function generateRandomPassword(){
   const bytes=new Uint8Array(18); crypto.getRandomValues(bytes);
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g,'A').replace(/\//g,'B').replace(/=+$/,'');
-}
-
-// ── Passwordless Chatwoot login, new signups only ───────────────────────────────────────────
-// Accounts created by signup from now on carry chatwoot_sso_mode='auto'. Every row created before
-// this has no value there, and every code path below checks the flag first, so existing customers
-// keep exactly the behaviour they had. See SETUP.md "Passwordless Chatwoot login (new signups)".
-export function isChatwootAutoSso(c){ return String(c?.chatwoot_sso_mode||'')==='auto'; }
-// New-signup accounts start with the bot silent (bot_reply_disabled='Yes', no prompt) and it stays
-// silent until the customer has BOTH switched Settings → Bot Auto-Reply on AND written a prompt —
-// a new-signup account with an empty main_prompt never gets an AI reply, whatever the switch says.
-// Existing accounts (no chatwoot_sso_mode) are never affected.
-export function engineAutoBotSilenced(c){ return isChatwootAutoSso(c) && !String(c?.main_prompt||'').trim(); }
-// Chatwoot rejects a password without an uppercase letter, a lowercase letter, a number and a
-// special character. Symbols are limited to ones every Chatwoot version accepts.
-const CHATWOOT_PW_SYMBOLS='!@#$%^&*';
-export function isChatwootCompatiblePassword(pw){
-  const s=String(pw||'');
-  return s.length>=8 && s.length<=128 && /[A-Z]/.test(s) && /[a-z]/.test(s) && /[0-9]/.test(s) && /[!@#$%^&*]/.test(s);
-}
-// Random 20-character password that always meets Chatwoot's rules. Nobody types it: these users
-// get into Chatwoot through the one-time login link.
-export function generateChatwootPassword(){
-  const sets=['ABCDEFGHJKLMNPQRSTUVWXYZ','abcdefghijkmnopqrstuvwxyz','23456789',CHATWOOT_PW_SYMBOLS];
-  const all=sets.join('');
-  const rnd=new Uint32Array(40); crypto.getRandomValues(rnd);
-  const chars=sets.map((s,i)=>s[rnd[i]%s.length]);
-  for(let i=4;i<20;i++) chars.push(all[rnd[i]%all.length]);
-  for(let i=chars.length-1;i>0;i--){ const j=rnd[20+i]%(i+1); [chars[i],chars[j]]=[chars[j],chars[i]]; }
-  return chars.join('');
 }
 
 // Dedupe key is '<event>:<stripe_object_id>', stored in a capped comma-list on the CLIENTS row —
@@ -30498,7 +30405,7 @@ export async function runRqWeeklyMissedDigest(env){
   }catch(e){ await reportOpsError(env, 'runRqWeeklyMissedDigest', e); }
 }
 
-export async function engineDeliverReply(env, c, clientId, convId, replyText, {mediaType, langCode, imageUrl, quickReplies, ctx}={}){
+async function engineDeliverReply(env, c, clientId, convId, replyText, {mediaType, langCode, imageUrl, quickReplies, ctx}={}){
   // Clears the typing indicator turned on right after engineClaimMessage, regardless of which
   // branch below actually sends (or doesn't) — a customer should never see a stuck "typing…" bubble.
   engineSendChatwootTyping(env, c, convId, false);
@@ -30507,8 +30414,8 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
   // short-circuits before any AI classification or LLM call so no tokens are consumed. This check
   // here is a safety net for any call-site that bypasses those paths (e.g. follow-up flows, intro
   // turns) and still reaches engineDeliverReply directly.
-  if(c.bot_reply_disabled==='Yes' || engineAutoBotSilenced(c)){
-    await logEngineSkip(env, clientId, null, convId, 'bot-reply-disabled', c.bot_reply_disabled==='Yes'?'Settings → Bot Auto-Reply is off for this client — reply not sent':'No bot prompt yet (new signup) — reply not sent');
+  if(c.bot_reply_disabled==='Yes'){
+    await logEngineSkip(env, clientId, null, convId, 'bot-reply-disabled', 'Settings → Bot Auto-Reply is off for this client — reply not sent');
     return false;
   }
   // 4L: a person may have taken the chat over while this turn was thinking — never answer on top of them.
@@ -32193,9 +32100,6 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
   // that client's webhooks alone entirely) so an admin can manually restore their old n8n webhook
   // in Chatwoot without the next Settings-save sync immediately undoing it.
   if(c.engine_disabled==='Yes'){ await logEngineSkip(env, clientId, null, null, 'engine-disabled-client'); return json({ok:true, skipped:'engine-disabled-client'}); }
-  // New-signup account with no prompt yet: behave exactly as Bot Auto-Reply = Off for this whole
-  // request (leads are still collected, no AI call, nothing sent).
-  if(engineAutoBotSilenced(c)) c.bot_reply_disabled='Yes';
 
   const body=await request.json().catch(()=>({}));
   // Defense in depth, not the actual security boundary (the secret already is): if the payload's
