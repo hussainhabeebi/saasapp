@@ -9822,3 +9822,22 @@ Added after the 2026-11-25 incident, when NocoDB stopped answering the Worker an
   shows `send-queued`). Replies older than 2 hours are dropped and reported rather than sent out
   of context. Permanent refusals (e.g. 404) aren't retried. Note: customer messages themselves
   reach the bot through Chatwoot, so while Chatwoot is completely down nothing arrives.
+
+## Signup flow v2 (new signups)
+
+Accounts created by signup from now on get `signup_flow = v2` (Clients column, created on demand by
+`provisionNewClientRecord` and `POST /signup`). Rows without it — every customer that existed
+before — keep their old behaviour.
+
+1. **Chatwoot account (automatic, unchanged):** on first login the dashboard calls
+   `/channels/create-account`, which creates the customer's Chatwoot account and owner user through
+   the Platform API and saves `chatwoot_base`, `chatwoot_account_id`, `chatwoot_token`,
+   `chatwoot_user_id`.
+2. **Connect WhatsApp (Welcome Setup):** for v2 accounts the WhatsApp step shows **Connect
+   WhatsApp**, which opens Meta's Facebook window (Embedded Signup, same as Channels → Connect
+   WhatsApp) instead of the Chatwoot button. No Chatwoot login needed. Requires `app.leadvyne.com` in
+   the Meta app's allowed JavaScript SDK domains and OAuth redirect URIs.
+3. **Inbox ID (automatic):** `/channels/whatsapp/connect` creates the WhatsApp inbox in the
+   customer's Chatwoot account and saves `chatwoot_inbox_id`, `waba_id`, `wa_phone_id`, the Meta
+   token and the bot webhook. For v2 accounts it re-reads the client from NocoDB when the cached copy
+   doesn't have the Chatwoot account yet (seconds after signup).

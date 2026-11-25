@@ -1393,10 +1393,11 @@ function deriveBusinessNameServer(email){
 // (kept as a standalone, idempotently-retryable fallback — see its own comment below). Never
 // trusts the email from a request body: both callers only ever pass an email already verified
 // against Authentik's own /userinfo endpoint.
-async function provisionNewClientRecord(env, email){
+export async function provisionNewClientRecord(env, email){
   const clientName=deriveBusinessNameServer(email);
+  await ensureClientColumns(env, ['signup_flow']).catch(()=>{});
   const createR=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'POST', body:{
-    client_name:clientName, authentik_email:email, language:'en', industry:'general',
+    client_name:clientName, authentik_email:email, language:'en', industry:'general', signup_flow:'v2',
   }});
   if(!createR.ok) return {error:'Could not create your account — please try again in a moment.', status:502};
   const rec=await createR.json().catch(()=>null);
@@ -1489,12 +1490,12 @@ async function handleSignup(request, env){
   }
 
   // Pre-provision CLIENTS row (signup_status:'pending' triggers full onboard on first real login)
-  await ensureClientColumns(env, ['signup_status']);
+  await ensureClientColumns(env, ['signup_status', 'signup_flow']);
   const newClientName=deriveBusinessNameServer(emailNorm);
   const defaultMainPrompt=`You are a helpful AI assistant for ${newClientName}. Greet visitors warmly, answer questions about products and services, and help capture contact information from interested leads.`;
   const createClientR=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'POST', body:{
     client_name:newClientName, authentik_email:emailNorm,
-    language:'en', industry:'general', signup_status:'pending',
+    language:'en', industry:'general', signup_status:'pending', signup_flow:'v2',
     main_prompt:defaultMainPrompt
   }});
   if(!createClientR.ok){
@@ -8085,13 +8086,17 @@ async function handleChannelsCreateAccount(request, env){
   return json({ok:true, chatwoot_base:env.CHATWOOT_INSTANCE_BASE, chatwoot_account_id:String(acct.id)});
 }
 
-async function handleChannelsWhatsappConnect(request, env){
+export async function handleChannelsWhatsappConnect(request, env){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
   if(!env.META_APP_ID||!env.META_APP_SECRET) return json({error:'Meta app credentials are not configured on the server.'}, 500);
   const {code, waba_id, phone_number_id}=await request.json().catch(()=>({}));
   if(!code||!waba_id||!phone_number_id) return json({error:'code, waba_id and phone_number_id are required'}, 400);
-  const c=await getClientById(env, payload.cid);
+  let c=await getClientById(env, payload.cid);
+  // Signup flow v2 connects WhatsApp from Welcome Setup seconds after signup created the Chatwoot
+  // account, while the KV-cached row may not have it yet — re-read from NocoDB then, instead of
+  // refusing with "Connect a Chatwoot account first".
+  if(isSignupFlowV2(c) && (!c.chatwoot_account_id||!c.chatwoot_token||!c.chatwoot_base)) c=(await getClientByIdFresh(env, payload.cid).catch(()=>null))||c;
   if(!c?.chatwoot_account_id||!c?.chatwoot_token||!c?.chatwoot_base) return json({error:'Connect a Chatwoot account first.'}, 400);
   const collision=await findOtherClientByField(env, 'waba_id', waba_id, payload.cid) || await findOtherClientByField(env, 'wa_phone_id', phone_number_id, payload.cid);
   if(collision) return json({error:'This WhatsApp Business Account / number is already connected to a different client.'}, 409);
@@ -10703,6 +10708,11 @@ async function sendTeamInviteEmail(env, {to, name, inviteUrl, clientName, intro=
 // handleTeamCreateUser) — in the common case where the invite link works, this value is set on the
 // Authentik user but never surfaced to anyone; the teammate always picks their own password via
 // the link instead.
+// Accounts created by signup from now on carry signup_flow='v2'. Rows created before have no
+// value there, and code for the v2 signup flow checks this first, so existing customers keep
+// exactly the behaviour they had. v2: Welcome Setup connects WhatsApp through Meta's Facebook
+// window (no Chatwoot login needed). See SETUP.md "Signup flow v2".
+export function isSignupFlowV2(c){ return String(c?.signup_flow||'')==='v2'; }
 function generateRandomPassword(){
   const bytes=new Uint8Array(18); crypto.getRandomValues(bytes);
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g,'A').replace(/\//g,'B').replace(/=+$/,'');
