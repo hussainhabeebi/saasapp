@@ -28288,7 +28288,14 @@ export function engineReplyEchoesCustomer(reply, customerLines){
     return n.length>=4 && (n===r || (r.length<=n.length+12 && engineTextSimilarity(r, n)>=0.85));
   });
 }
-async function engineCallLlm(env, c, systemPrompt, userText, maxTokens){
+// Main customer replies run on shared Claude Haiku 5.5 when the Worker has ANTHROPIC_API_KEY, with
+// shared Gemini as the backup. REPLY_AI=gemini (Worker variable) switches back to Gemini only.
+export const ENGINE_CLAUDE_REPLY_MODEL='claude-haiku-5-5';
+export const ENGINE_CLAUDE_REPLY_TIMEOUT_MS=12000; // then Gemini answers, so the customer isn't left waiting
+export function engineSharedClaudeReplyOn(env){
+  return !!env?.ANTHROPIC_API_KEY && String(env?.REPLY_AI||'').trim().toLowerCase()!=='gemini';
+}
+export async function engineCallLlm(env, c, systemPrompt, userText, maxTokens){
   const reply=await engineCallLlmOnce(env, c, systemPrompt, userText, maxTokens);
   const customer=engineCustomerLinesFromPrompt(systemPrompt, userText);
   if(!reply || reply==='One moment 🙏' || !engineReplyEchoesCustomer(reply, customer)) return reply;
@@ -28313,6 +28320,21 @@ async function engineCallLlmOnce(env, c, systemPrompt, userText, maxTokens){
     botTrace(c,'ai_gave_up',{reason:'own AI provider failed and "use shared AI as fallback" is off'});
     await reportOpsError(env, 'engineCallLlm — client\'s own AI provider failed and shared fallback is off', new Error(own.error||'no usable AI reply'), {clientId:c?.Id});
     return 'One moment 🙏';
+  }
+  // Shared Claude Haiku 5.5 (the Worker's ANTHROPIC_API_KEY) answers first; shared Gemini stays as
+  // the backup when Claude fails, times out or declines. Skipped when the client's own provider
+  // already is Leadvyne Claude (it just failed — straight to Gemini).
+  const ownRt=own?await aiLoadClientRuntime(env, c):null;
+  if(engineSharedClaudeReplyOn(env) && ownRt?.provider!=='leadvyne_claude'){
+    t0=Date.now();
+    const res=await aiProviderCall({provider:'leadvyne_claude', base_url:null, model:ENGINE_CLAUDE_REPLY_MODEL, apiKey:env.ANTHROPIC_API_KEY},
+      systemPrompt, userText, {maxOutputTokens:maxTokens||300, caller:'reply', timeoutMs:ENGINE_CLAUDE_REPLY_TIMEOUT_MS});
+    const claudeReply=res.ok?await clean(res.text):'';
+    botTrace(c,'ai_shared_claude',{model:ENGINE_CLAUDE_REPLY_MODEL,ok:!!claudeReply,took_ms:Date.now()-t0,chars:res.text?String(res.text).length:0,error:res.ok?undefined:res.error,leak_cut:res.ok&&!claudeReply?'whole reply removed as leaked instructions':undefined,prompt_chars:String(systemPrompt||'').length});
+    if(claudeReply){
+      console.log('[ai-shared-claude-call]', JSON.stringify({caller:'reply', model:ENGINE_CLAUDE_REPLY_MODEL, clientId:c?.Id, ts:new Date().toISOString()}));
+      return claudeReply;
+    }
   }
   t0=Date.now();
   const geminiRaw=await engineGeminiGenerate(env, systemPrompt, userText, {temperature:0.5, maxOutputTokens:maxTokens||300, model:ENGINE_REPLY_MODEL, caller:'reply'});
