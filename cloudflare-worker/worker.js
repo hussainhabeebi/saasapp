@@ -1204,7 +1204,25 @@ async function handleAdminClientDelete(request, env){
 }
 
 /* ── ROUTES ── */
+// Login must never hang: every outside call in handleSessionExchange gets a time limit, and the
+// time each step took is logged ("[session-exchange] …" in the Worker logs) so a slow dependency
+// (Authentik, NocoDB, D1) can be named. Required steps fail the login with a clear error on
+// timeout; optional bookkeeping steps are skipped instead.
+async function loginStep(timings, label, promise, ms){
+  const t=Date.now(); let timer;
+  try{ return await Promise.race([promise, new Promise((_, rej)=>{ timer=setTimeout(()=>rej(new Error(`${label} timed out after ${ms} ms`)), ms); })]); }
+  finally{ clearTimeout(timer); timings.push(`${label}=${Date.now()-t}ms`); }
+}
 async function handleSessionExchange(request, env){
+  const timings=[];
+  try{ return await handleSessionExchangeInner(request, env, timings); }
+  catch(e){
+    console.error('[session-exchange] failed:', e?.message||e, '|', timings.join(' '));
+    return json({error:'Login is taking too long — please try again in a minute. ('+(e?.message||'error')+')'}, 504);
+  }
+  finally{ console.log('[session-exchange]', timings.join(' ')); }
+}
+async function handleSessionExchangeInner(request, env, timings){
   const body=await request.json().catch(()=>({}));
   let access_token=body.access_token;
   // Login-flow fast path: the browser hands over the authorization `code` + PKCE `code_verifier`
@@ -1216,36 +1234,36 @@ async function handleSessionExchange(request, env){
   // this is the "waiting on the login screen again" gap on a mobile full-page redirect back from
   // Authentik.
   if(!access_token && body.code && body.code_verifier){
-    const tr=await fetch(`${env.AUTHENTIK_BASE}/application/o/token/`, {
+    const tr=await loginStep(timings, 'authentik-token', fetchWithTimeout(`${env.AUTHENTIK_BASE}/application/o/token/`, {
       method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'},
       body:new URLSearchParams({
         grant_type:'authorization_code', client_id:body.client_id||'', redirect_uri:body.redirect_uri||'',
         code:body.code, code_verifier:body.code_verifier
       })
-    });
-    const tok=await tr.json().catch(()=>({}));
+    }, 10000), 11000);
+    const tok=await loginStep(timings, 'authentik-token-body', tr.json().catch(()=>({})), 5000);
     if(!tr.ok||!tok.access_token) return json({error:tok.error_description||'Login failed'}, 401);
     access_token=tok.access_token;
   }
   if(!access_token) return json({error:'access_token required'}, 400);
-  const info=await fetch(`${env.AUTHENTIK_BASE}/application/o/userinfo/`, {headers:{Authorization:`Bearer ${access_token}`}});
+  const info=await loginStep(timings, 'authentik-userinfo', fetchWithTimeout(`${env.AUTHENTIK_BASE}/application/o/userinfo/`, {headers:{Authorization:`Bearer ${access_token}`}}, 10000), 11000);
   if(!info.ok) return json({error:'Invalid or expired Authentik session'}, 401);
-  const claims=await info.json();
+  const claims=await loginStep(timings, 'authentik-userinfo-body', info.json(), 5000);
   const email=(claims.email||claims.preferred_username||'').toLowerCase();
   if(!email) return json({error:'Your Authentik account has no email set.'}, 400);
-  let rec=await getClientByAuthentikEmail(env, email);
+  let rec=await loginStep(timings, 'nocodb-find-client', getClientByAuthentikEmail(env, email), 15000);
   let isNewSignup=false;
   if(!rec||!rec.Id){
     // Added through User Management but no longer on that team (removed, deactivated, or a create
     // that never finished): not a new signup, so never hand them an empty account of their own.
-    const former=await tmFormerTeam(env, email);
+    const former=await loginStep(timings, 'd1-former-team', tmFormerTeam(env, email), 8000).catch(e=>{ console.error('[session-exchange]', e.message); return null; });
     if(former) return json({error:`Your access to ${former.client_name||'your team'}'s Leadvyne account ${former.status==='pending'?'is not ready yet':'was removed'}. Ask your admin to add you again.`, code:'TEAM_ACCESS_REMOVED'}, 403);
     // A verified Authentik identity with no matching CLIENTS row isn't an error — it's what a
     // brand-new signup looks like on first login. Provisioning inline here (instead of returning
     // a "no_account" error and making the browser call /session/auto-provision as a second
     // request) collapses signup into the same single round trip as an existing user's login —
     // one browser→Worker request either way, ending in a real session_token.
-    const created=await provisionNewClientRecord(env, email);
+    const created=await loginStep(timings, 'nocodb-create-client', provisionNewClientRecord(env, email), 20000);
     if(created.error) return json({error:created.error}, created.status||502);
     rec=created.rec;
     isNewSignup=true;
@@ -1253,17 +1271,17 @@ async function handleSessionExchange(request, env){
     // Row was pre-created by POST /signup (the simplified home-page signup flow). First real
     // login completes the onboarding: mark active and fire the onboarding webhook below.
     isNewSignup=true;
-    await patchClientFields(env, rec.Id, {signup_status:'active'}).catch(()=>{});
+    await loginStep(timings, 'nocodb-mark-active', patchClientFields(env, rec.Id, {signup_status:'active'}), 8000).catch(()=>{});
   }
   const session_token=await signSession(env, rec.Id, email);
-  await tmRecordLogin(env, rec.Id, email);
+  await loginStep(timings, 'd1-record-login', tmRecordLogin(env, rec.Id, email), 5000).catch(e=>console.error('[session-exchange]', e.message));
   // Cross-Sell module (dashboard.html Settings → "🔄 Cross-Sell & Upsell", the lead panel's
   // suggestions card, and accounting.html's line-item suggestions) stores its rule list as a
   // single JSON CLIENTS field, same convention as `services`. Ensured here — login, not every
   // /session/me resume — so it's provisioned the moment an existing client next signs in, same
   // "runs the moment a client connects" reasoning as the ig_* fields above.
-  await ensureClientColumns(env, ['cross_sell_rules']);
-  if(isNewSignup) await notifyOnboardWebhook(env, rec, email);
+  await loginStep(timings, 'nocodb-ensure-columns', ensureClientColumns(env, ['cross_sell_rules']), 6000).catch(e=>console.error('[session-exchange]', e.message));
+  if(isNewSignup) await loginStep(timings, 'onboard-webhook', notifyOnboardWebhook(env, rec, email), 10000).catch(()=>{});
   // Individual verified email of whoever just logged in — distinct from the account's own
   // authentik_email when a teammate (added via team_emails) signs in to a shared client account.
   // The frontend keeps this for "assigned to me" task filtering; the Worker also keeps it (signed
