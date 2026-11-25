@@ -270,7 +270,9 @@ export function bpInHumanHours(nowMs=Date.now(), tz='Asia/Kolkata', {start=BP_HU
   return hour>=start && hour<end;
 }
 // True when the human-hours switch is on and now is outside 9 AM – 8 PM or on a Sunday.
+// Office hours (below) also hold follow-ups: while the team is in the office, the bot sends nothing.
 export function bpFollowupHold(c, nowMs=Date.now()){
+  if(bpOfficeHoursHold(c, nowMs)) return true;
   const cfg=bpConfig(c);
   if(!cfg.human_hours) return false;
   const tz=parseObj(c?.bot_config).timezone||'Asia/Kolkata';
@@ -308,4 +310,69 @@ export function bpUnrelatedMediaReply(lang){
   if(lang==='ta') return 'இதை எங்கள் டீம் பார்த்து பதில் தருவார்கள் 🙏';
   if(lang==='hi') return 'हमारी टीम इसे देखकर जवाब देगी 🙏';
   return 'Our team will take a look at this and reply to you 🙏';
+}
+
+// ── Office hours (Settings → Persona & Tone → 🕔 Office hours & WhatsApp agent) ─────────────────
+// bot_config keys, all absent unless the account sets them:
+//   bp_office_hours   true → the bot stays silent while the team is in the office: Monday–Saturday
+//                     from bp_office_start to bp_office_end (default 9 AM – 5 PM, the account's time
+//                     zone). It replies from 5 PM on, overnight, and all day on Sunday. Messages that
+//                     arrive in office hours are still saved to the lead and the Chats inbox.
+//   bp_office_start   first office hour, 0-23 (default 9)
+//   bp_office_end     hour the bot starts again, 1-24 (default 17 = 5 PM)
+export const BP_OFFICE_START_DEFAULT=9;
+export const BP_OFFICE_END_DEFAULT=17;
+function bpHour(v, dflt, min, max){
+  const n=Number(v);
+  return Number.isInteger(n) && n>=min && n<=max ? n : dflt;
+}
+export function bpOfficeConfig(cOrBotConfig){
+  const bc=parseObj(cOrBotConfig&&Object.prototype.hasOwnProperty.call(cOrBotConfig,'bot_config')?cOrBotConfig.bot_config:cOrBotConfig);
+  let start=bpHour(bc.bp_office_start, BP_OFFICE_START_DEFAULT, 0, 23);
+  let end=bpHour(bc.bp_office_end, BP_OFFICE_END_DEFAULT, 1, 24);
+  if(end<=start){ start=BP_OFFICE_START_DEFAULT; end=BP_OFFICE_END_DEFAULT; }
+  return {on:bc.bp_office_hours===true, start, end, tz:bc.timezone||'Asia/Kolkata'};
+}
+// True during office hours: Monday–Saturday, start ≤ local hour < end. Sunday is never office time.
+export function bpInOfficeHours(nowMs=Date.now(), tz='Asia/Kolkata', {start=BP_OFFICE_START_DEFAULT, end=BP_OFFICE_END_DEFAULT}={}){
+  const {hour, weekday}=bpLocalParts(nowMs, tz);
+  if(weekday==='Sun') return false;
+  return hour>=start && hour<end;
+}
+// True when the office-hours switch is on and the team is in the office now → the bot stays quiet.
+export function bpOfficeHoursHold(c, nowMs=Date.now()){
+  const o=bpOfficeConfig(c);
+  return o.on && bpInOfficeHours(nowMs, o.tz, o);
+}
+// "9 AM – 5 PM" for logs and the dashboard.
+export function bpHourLabel(h){
+  const n=((h%24)+24)%24;
+  if(n===0) return '12 AM';
+  if(n===12) return '12 PM';
+  return n<12?`${n} AM`:`${n-12} PM`;
+}
+
+// ── WhatsApp agent (same card) ──────────────────────────────────────────────────────────────────
+//   bp_wa_agent       true → the bot talks as the business's WhatsApp agent: it introduces itself
+//                     that way in its first reply, and says so whenever a customer asks who they
+//                     are talking to, so customers are never unsure whether a person is typing.
+//   bp_agent_name     optional name the agent uses ("Riya"), at most 40 characters
+export function bpAgentConfig(cOrBotConfig){
+  const bc=parseObj(cOrBotConfig&&Object.prototype.hasOwnProperty.call(cOrBotConfig,'bot_config')?cOrBotConfig.bot_config:cOrBotConfig);
+  const name=typeof bc.bp_agent_name==='string'?bc.bp_agent_name.replace(/\s+/g, ' ').trim().slice(0, 40):'';
+  return {on:bc.bp_wa_agent===true, name};
+}
+// history: the chat so far ({role, content}). The first reply is the one with no earlier bot message.
+export function bpAgentPromptBlock(agent, {businessName='', history=[]}={}){
+  if(!agent?.on) return '';
+  const biz=String(businessName||'').trim()||'the business';
+  const who=agent.name?`${agent.name}, ${biz}'s WhatsApp agent`:`${biz}'s WhatsApp agent`;
+  const intro=agent.name?`Hi, I'm ${agent.name}, ${biz}'s WhatsApp agent.`:`Hi, this is ${biz}'s WhatsApp agent.`;
+  const firstReply=!(history||[]).some(m=>m && (m.role==='assistant' || m.role==='bot'));
+  const lines=[
+    `You are ${who}. Speak as the business's WhatsApp agent, so the customer always knows they are chatting with the WhatsApp agent and not with the owner or a staff member at the shop. Never pretend to be a specific staff member, and never call yourself an AI model or a chatbot.`,
+    `If the customer asks who this is, whether they are talking to a person or a bot, or asks for a person, say you are ${biz}'s WhatsApp agent and that someone from the team can join the chat if they want.`,
+  ];
+  if(firstReply) lines.push(`FIRST REPLY: This is your first message in this chat. Start with a one-line introduction such as "${intro}", then answer what the customer asked. Do not repeat this introduction in later messages.`);
+  return '\n\nWHATSAPP AGENT (follow this over the default style):\n'+lines.map(l=>'- '+l).join('\n');
 }
