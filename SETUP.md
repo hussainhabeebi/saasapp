@@ -3056,6 +3056,15 @@ disabled one, takes exactly the same code path as before.
 3. Optional, for the "Claude Haiku 5.5 (Leadvyne)" option: `wrangler secret put ANTHROPIC_API_KEY`.
    Removing the secret later sends clients on that option back to Leadvyne AI (Gemini) automatically.
 
+**Main bot replies on Claude Haiku 5.5 (all clients without their own key):** once
+`ANTHROPIC_API_KEY` is set, every customer reply (`engineCallLlm`) is written by shared Claude Haiku
+5.5 (low effort, 12 s limit), billed to Leadvyne. If Claude fails, times out or declines, shared
+Gemini (`gemini-2.5-flash`) answers instead, so customers always get a reply. Clients with their own
+AI key keep using it first. Settings → Logs shows `ai_shared_claude` / `ai_shared_gemini` per turn.
+Follow-ups, the intent classifier and dashboard helpers stay on Gemini. To go back to Gemini only,
+set the Worker variable `REPLY_AI=gemini` (no deploy of code needed: `wrangler.toml` `[vars]` or the
+dashboard).
+
 **What runs on the client's key:**
 - Bot replies (`engineCallLlm`)
 - Intent/sentiment classification
