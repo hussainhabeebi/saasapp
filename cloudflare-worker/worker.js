@@ -1292,11 +1292,12 @@ function deriveBusinessNameServer(email){
 // (kept as a standalone, idempotently-retryable fallback — see its own comment below). Never
 // trusts the email from a request body: both callers only ever pass an email already verified
 // against Authentik's own /userinfo endpoint.
-async function provisionNewClientRecord(env, email){
+export async function provisionNewClientRecord(env, email){
   const clientName=deriveBusinessNameServer(email);
   await ensureClientColumns(env, ['chatwoot_sso_mode']).catch(()=>{});
   const createR=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'POST', body:{
     client_name:clientName, authentik_email:email, language:'en', industry:'general', chatwoot_sso_mode:'auto',
+    bot_reply_disabled:'Yes',
   }});
   if(!createR.ok) return {error:'Could not create your account — please try again in a moment.', status:502};
   const rec=await createR.json().catch(()=>null);
@@ -1391,11 +1392,12 @@ async function handleSignup(request, env){
   // Pre-provision CLIENTS row (signup_status:'pending' triggers full onboard on first real login)
   await ensureClientColumns(env, ['signup_status', 'chatwoot_sso_mode']);
   const newClientName=deriveBusinessNameServer(emailNorm);
-  const defaultMainPrompt=`You are a helpful AI assistant for ${newClientName}. Greet visitors warmly, answer questions about products and services, and help capture contact information from interested leads.`;
   const createClientR=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'POST', body:{
     client_name:newClientName, authentik_email:emailNorm,
     language:'en', industry:'general', signup_status:'pending', chatwoot_sso_mode:'auto',
-    main_prompt:defaultMainPrompt
+    // Bot starts silent with no prompt — the customer writes their own prompt and switches
+    // Settings → Bot Auto-Reply on (see engineAutoBotSilenced). defaultMainPrompt is no longer set.
+    bot_reply_disabled:'Yes'
   }});
   if(!createClientR.ok){
     await authentikApiFetch(env, `/core/users/${userId}/`, {method:'DELETE'}).catch(()=>{});
@@ -10667,6 +10669,11 @@ function generateRandomPassword(){
 // this has no value there, and every code path below checks the flag first, so existing customers
 // keep exactly the behaviour they had. See SETUP.md "Passwordless Chatwoot login (new signups)".
 export function isChatwootAutoSso(c){ return String(c?.chatwoot_sso_mode||'')==='auto'; }
+// New-signup accounts start with the bot silent (bot_reply_disabled='Yes', no prompt) and it stays
+// silent until the customer has BOTH switched Settings → Bot Auto-Reply on AND written a prompt —
+// a new-signup account with an empty main_prompt never gets an AI reply, whatever the switch says.
+// Existing accounts (no chatwoot_sso_mode) are never affected.
+export function engineAutoBotSilenced(c){ return isChatwootAutoSso(c) && !String(c?.main_prompt||'').trim(); }
 // Chatwoot rejects a password without an uppercase letter, a lowercase letter, a number and a
 // special character. Symbols are limited to ones every Chatwoot version accepts.
 const CHATWOOT_PW_SYMBOLS='!@#$%^&*';
@@ -30491,7 +30498,7 @@ export async function runRqWeeklyMissedDigest(env){
   }catch(e){ await reportOpsError(env, 'runRqWeeklyMissedDigest', e); }
 }
 
-async function engineDeliverReply(env, c, clientId, convId, replyText, {mediaType, langCode, imageUrl, quickReplies, ctx}={}){
+export async function engineDeliverReply(env, c, clientId, convId, replyText, {mediaType, langCode, imageUrl, quickReplies, ctx}={}){
   // Clears the typing indicator turned on right after engineClaimMessage, regardless of which
   // branch below actually sends (or doesn't) — a customer should never see a stuck "typing…" bubble.
   engineSendChatwootTyping(env, c, convId, false);
@@ -30500,8 +30507,8 @@ async function engineDeliverReply(env, c, clientId, convId, replyText, {mediaTyp
   // short-circuits before any AI classification or LLM call so no tokens are consumed. This check
   // here is a safety net for any call-site that bypasses those paths (e.g. follow-up flows, intro
   // turns) and still reaches engineDeliverReply directly.
-  if(c.bot_reply_disabled==='Yes'){
-    await logEngineSkip(env, clientId, null, convId, 'bot-reply-disabled', 'Settings → Bot Auto-Reply is off for this client — reply not sent');
+  if(c.bot_reply_disabled==='Yes' || engineAutoBotSilenced(c)){
+    await logEngineSkip(env, clientId, null, convId, 'bot-reply-disabled', c.bot_reply_disabled==='Yes'?'Settings → Bot Auto-Reply is off for this client — reply not sent':'No bot prompt yet (new signup) — reply not sent');
     return false;
   }
   // 4L: a person may have taken the chat over while this turn was thinking — never answer on top of them.
@@ -32186,6 +32193,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
   // that client's webhooks alone entirely) so an admin can manually restore their old n8n webhook
   // in Chatwoot without the next Settings-save sync immediately undoing it.
   if(c.engine_disabled==='Yes'){ await logEngineSkip(env, clientId, null, null, 'engine-disabled-client'); return json({ok:true, skipped:'engine-disabled-client'}); }
+  // New-signup account with no prompt yet: behave exactly as Bot Auto-Reply = Off for this whole
+  // request (leads are still collected, no AI call, nothing sent).
+  if(engineAutoBotSilenced(c)) c.bot_reply_disabled='Yes';
 
   const body=await request.json().catch(()=>({}));
   // Defense in depth, not the actual security boundary (the secret already is): if the payload's
