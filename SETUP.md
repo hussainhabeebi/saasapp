@@ -9841,3 +9841,9 @@ before — keep their old behaviour.
    customer's Chatwoot account and saves `chatwoot_inbox_id`, `waba_id`, `wa_phone_id`, the Meta
    token and the bot webhook. For v2 accounts it re-reads the client from NocoDB when the cached copy
    doesn't have the Chatwoot account yet (seconds after signup).
+4. **Bot starts silent:** v2 accounts are created with `bot_reply_disabled = Yes` and no
+   `main_prompt` (the `/signup` path no longer fills in a generic default prompt). The engine treats
+   a v2 account with an empty prompt as Bot Auto-Reply = Off (`engineAutoBotSilenced`, checked in
+   `handleEngineWebhook` and again in `engineDeliverReply`): leads are still collected, no AI call,
+   nothing sent. The bot only replies once the customer has switched **Settings → Bot Auto-Reply**
+   on **and** written a prompt; Settings refuses to switch it on without a prompt.
