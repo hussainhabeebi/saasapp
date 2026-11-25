@@ -41,6 +41,7 @@ import {PC_IMAGE_FIELDS,PC_MEDIA_RESEND_WINDOW_MS,pcVideoLinkText,pcIsOn,pcClean
 import {ppIsOn,PP_DOC_TYPES,PP_MAX_DOCS,ppCleanProfile,ppCleanDocument,ppDocStatus,ppRemindersDue,ppTravelCheck,ppNextOccurrence,ppAge,ppMask,ppFullName,ppPhoneKey,ppToday,ppDaysBetween,ppReminderMessage,ppDigestHtml} from './passenger-profiles.js';
 import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource,bcFindInventedContact,bcStripInvented,bcCorrection,bcContactCard,bcLogoForPages,bcLogoForPdf,bcIsContactRequest} from './business-contacts.js';
 import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
+import {MT_MEDIA_TYPES,mtBuildStandardComponents,mtBuildCarouselComponents,mtBuildSendComponents,mtPreviewText,mtTemplateShape,mtMediaKey,mtMediaKeyValid} from './wa-media-templates.js';
 import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
 import {ldServe,ldAfter,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty} from './leads-d1.js';
 import {LT_FX_CODES,LT_FX_CURRENCIES,LT_FX_ROUNDING_MODES,ltFxCode,ltFxApplyToOffer,ltFxContext,ltFxRates,ltFxNextSlot,LT_FX_MAX_REFRESHES_PER_DAY,ltFxRefreshIfStale,ltFxSettings,ltFxSaveSettings,ltFxEnsureSettingsTable,ltFxRate,ltFxRateTable,ltFxPoomasContext,ltFxDriftPct,ltFxFormat,ltFxCurrencyFromPhone,ltFxCurrencyFromText} from './live-travel-fx.js';
@@ -6164,23 +6165,155 @@ async function handleBroadcastTemplatesSync(request, env){
 async function handleBroadcastTemplatesCreate(request, env){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
-  const {name, category, language, body, header, footer, inbox_id, buttons}=await request.json().catch(()=>({}));
+  const input=await request.json().catch(()=>({}));
+  const {name, category, language, body, header, footer, inbox_id, buttons, body_examples}=input;
   if(!name||!body) return json({error:'name and body required'}, 400);
-  if(buttons&&(!Array.isArray(buttons)||buttons.length>3)) return json({error:'buttons must be an array of up to 3 items'}, 400);
+  if(!/^[a-z0-9_]{1,512}$/.test(String(name))) return json({error:'Template name may use only lowercase letters, numbers and underscores'}, 400);
+  const isCarousel=input.kind==='carousel';
+  const headerFormat=String(input.header_format||(header?'TEXT':'NONE')).toUpperCase();
   const c=await getClientById(env, payload.cid);
   const creds=await resolveOrDetectMetaCredentials(env,c,payload.cid,{inbox_id});
   if(!creds?.waba_id||!creds?.wa_token) return json({error:'Creating a template requires Meta credentials for the selected WhatsApp channel. Use Detect credentials beside that channel in Settings → Channels.'}, 400);
-  const components=[{type:'BODY', text:body}];
-  if(header) components.unshift({type:'HEADER', format:'TEXT', text:header});
-  if(footer) components.push({type:'FOOTER', text:footer});
-  if(buttons&&buttons.length) components.push({type:'BUTTONS', buttons:buttons.map(text=>({type:'QUICK_REPLY', text:String(text).slice(0,20)}))});
+  // Media samples: the browser uploaded them to /broadcast/media first; Meta wants each as an
+  // upload handle for review. The same files are remembered as the default media for sends.
+  const base=String(env.WORKER_BASE_URL||new URL(request.url).origin).replace(/\/$/,'');
+  const handleFor=async(key, label)=>{
+    if(!mtMediaKeyValid(key, payload.cid)) throw new Error(`${label}: upload the file again`);
+    return await bcMediaMetaHandle(env, key, creds.wa_token);
+  };
+  let built, media=null;
+  try{
+    if(isCarousel){
+      const cards=Array.isArray(input.cards)?input.cards.slice(0,11):[];
+      const handles=[];
+      for(let i=0;i<cards.length;i++) handles.push(cards[i]?.media_key?await handleFor(cards[i].media_key, `Card ${i+1}`):'');
+      built=mtBuildCarouselComponents({body, body_examples, media_format:input.media_format, cards:cards.map((cd,i)=>({...cd, header_handle:handles[i]}))});
+      media={cards:cards.map(cd=>cd?.media_key?`${base}/broadcast/media/${cd.media_key}`:'')};
+    }else{
+      const isMedia=headerFormat==='IMAGE'||headerFormat==='VIDEO';
+      const handle=isMedia&&input.header_media_key?await handleFor(input.header_media_key, 'Header'):'';
+      built=mtBuildStandardComponents({body, body_examples, header_format:headerFormat, header_text:header, header_handle:handle, footer, buttons});
+      if(isMedia&&input.header_media_key) media={header_url:`${base}/broadcast/media/${input.header_media_key}`};
+    }
+  }catch(e){ return json({error:e.message}, 502); }
+  if(built.error) return json({error:built.error}, 400);
   const r=await fetch(`https://graph.facebook.com/v18.0/${creds.waba_id}/message_templates`, {
     method:'POST', headers:{Authorization:`Bearer ${creds.wa_token}`, 'Content-Type':'application/json'},
-    body:JSON.stringify({name, category, language, components})
+    body:JSON.stringify({name, category, language, components:built.components})
   });
   const data=await r.json().catch(()=>({}));
-  if(!r.ok) return json({error:data?.error?.message||'HTTP '+r.status}, 502);
+  if(!r.ok) return json({error:data?.error?.error_user_msg||data?.error?.message||'HTTP '+r.status}, 502);
+  if(media) await bcTemplateMediaSave(env, payload.cid, name, media);
   return json({ok:true, data});
+}
+
+/* ── Rich templates (image/video header, carousel) — media storage and sending ──
+   Files go to the ECOM_CATEGORY_MEDIA R2 bucket under bcmedia/<client>/<random>.<ext> and are
+   served publicly by GET /broadcast/media/<key>, because Meta fetches a template's header media
+   from a plain link at every send. Keys are 20 random bytes, so they can't be guessed. ── */
+async function handleBroadcastMediaUpload(request, env){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  if(!env.ECOM_CATEGORY_MEDIA) return json({error:'Media storage is not set up on this server.'}, 503);
+  const form=await request.formData().catch(()=>null);
+  const file=form?.get('file');
+  if(!file||typeof file==='string') return json({error:'Choose an image or video file.'}, 400);
+  const mime=String(file.type||'').split(';')[0].toLowerCase();
+  const t=MT_MEDIA_TYPES[mime];
+  if(!t) return json({error:'Use a JPG or PNG image, or an MP4 video.'}, 400);
+  if(file.size>t.max) return json({error:`File is too large — max ${Math.round(t.max/1048576)} MB for ${t.format==='VIDEO'?'videos':'images'}.`}, 400);
+  const rand=Array.from(crypto.getRandomValues(new Uint8Array(20)), b=>b.toString(16).padStart(2,'0')).join('').slice(0,32);
+  const key=mtMediaKey(payload.cid, t.ext, rand);
+  await env.ECOM_CATEGORY_MEDIA.put(key, await file.arrayBuffer(), {httpMetadata:{contentType:mime}});
+  const base=String(env.WORKER_BASE_URL||new URL(request.url).origin).replace(/\/$/,'');
+  return json({ok:true, key, format:t.format, url:`${base}/broadcast/media/${key}`});
+}
+// GET /broadcast/media/<key> — public: Meta's servers fetch it with no session.
+async function handleBroadcastMediaServe(env, key){
+  if(!mtMediaKeyValid(key)||!env.ECOM_CATEGORY_MEDIA) return json({error:'Not found'}, 404);
+  const obj=await env.ECOM_CATEGORY_MEDIA.get(key);
+  if(!obj) return json({error:'Not found'}, 404);
+  const headers=new Headers();
+  obj.writeHttpMetadata(headers);
+  headers.set('etag', obj.httpEtag);
+  headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+  headers.set('X-Content-Type-Options', 'nosniff');
+  return new Response(obj.body, {headers});
+}
+// Meta's Resumable Upload API turns a sample file into the handle a template review needs. The
+// session is opened on the platform's Meta app; the app token is tried first (as for the WhatsApp
+// profile photo), then the channel's own token.
+async function bcMediaMetaHandle(env, key, waToken){
+  if(!env.META_APP_ID) throw new Error('Meta app is not configured on the server (META_APP_ID).');
+  const obj=await env.ECOM_CATEGORY_MEDIA?.get(key);
+  if(!obj) throw new Error('Uploaded file not found — upload it again.');
+  const bytes=await obj.arrayBuffer();
+  const mime=obj.httpMetadata?.contentType||'image/jpeg';
+  const tokens=[env.META_APP_SECRET?`${env.META_APP_ID}|${env.META_APP_SECRET}`:'', waToken||''].filter(Boolean);
+  let lastErr='';
+  for(const token of tokens){
+    const sessionR=await fetch(`https://graph.facebook.com/v18.0/${env.META_APP_ID}/uploads?file_length=${bytes.byteLength}&file_type=${encodeURIComponent(mime)}&access_token=${encodeURIComponent(token)}`, {method:'POST'});
+    const sessionData=await sessionR.json().catch(()=>({}));
+    if(!sessionR.ok||!sessionData?.id){ lastErr=sessionData?.error?.message||('HTTP '+sessionR.status); continue; }
+    const uploadR=await fetch(`https://graph.facebook.com/v18.0/${sessionData.id}`, {method:'POST', headers:{Authorization:`OAuth ${token}`, file_offset:'0', 'Content-Type':'application/octet-stream'}, body:bytes});
+    const uploadData=await uploadR.json().catch(()=>({}));
+    if(uploadR.ok&&uploadData?.h) return uploadData.h;
+    lastErr=uploadData?.error?.message||('HTTP '+uploadR.status);
+  }
+  throw new Error('Meta media upload failed: '+lastErr);
+}
+// The media chosen when a template was created, reused as the default at send time.
+const BC_TEMPLATE_MEDIA_SCHEMA=`CREATE TABLE IF NOT EXISTS wa_template_media (client_id INTEGER NOT NULL, template_name TEXT NOT NULL, data_json TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (client_id, template_name))`;
+async function bcTemplateMediaSave(env, clientId, name, media){
+  try{
+    if(!env.DB) return;
+    await env.DB.prepare(BC_TEMPLATE_MEDIA_SCHEMA).run();
+    await env.DB.prepare(`INSERT INTO wa_template_media (client_id, template_name, data_json, updated_at) VALUES (?,?,?,?) ON CONFLICT(client_id, template_name) DO UPDATE SET data_json=excluded.data_json, updated_at=excluded.updated_at`)
+      .bind(Number(clientId), String(name), JSON.stringify(media), new Date().toISOString()).run();
+  }catch(e){ console.error('[bcTemplateMediaSave]', e.message); }
+}
+async function handleBroadcastTemplateMediaGet(request, env){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  const media={};
+  try{
+    if(env.DB){
+      await env.DB.prepare(BC_TEMPLATE_MEDIA_SCHEMA).run();
+      const {results}=await env.DB.prepare(`SELECT template_name, data_json FROM wa_template_media WHERE client_id=?`).bind(Number(payload.cid)).all();
+      for(const r of results||[]){ try{ media[r.template_name]=JSON.parse(r.data_json); }catch(e){} }
+    }
+  }catch(e){}
+  return json({ok:true, media});
+}
+// POST /broadcast/send-rich-template — {phone, lead_id, inbox_id, template:{name, language,
+// components}, vars, header_media_url, cards:[{media_url, vars}]}. Straight to Meta: Chatwoot's
+// template send can't pass header media or carousel cards.
+async function handleBroadcastSendRichTemplate(request, env){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  const input=await request.json().catch(()=>({}));
+  const {phone, lead_id, inbox_id, template}=input;
+  if(!phone||!template?.name) return json({error:'phone and template required'}, 400);
+  if(engineIsInstagramLeadKey(phone)) return json({error:'WhatsApp templates cannot be sent to an Instagram lead.'}, 400);
+  const built=mtBuildSendComponents(template, input);
+  if(built.error) return json({error:built.error}, 400);
+  const c=await getClientById(env, payload.cid);
+  const creds=await resolveOrDetectMetaCredentials(env,c,payload.cid,{inbox_id});
+  if(!creds?.wa_phone_id||!creds?.wa_token) return json({error:'Image and carousel templates are sent through the WhatsApp Business API, and its credentials were not detected for this channel. Use Detect credentials in Settings → Channels.'}, 400);
+  const to=String(phone).replace(/[^\d]/g,'');
+  const r=await fetch(`https://graph.facebook.com/v18.0/${creds.wa_phone_id}/messages`, {
+    method:'POST', headers:{Authorization:`Bearer ${creds.wa_token}`, 'Content-Type':'application/json'},
+    body:JSON.stringify({messaging_product:'whatsapp', to, type:'template', template:{name:String(template.name), language:{code:String(template.language||template.language_code||'en')}, components:built.components}})
+  });
+  const data=await r.json().catch(()=>({}));
+  if(!r.ok) return json({error:data?.error?.error_data?.details||data?.error?.message||'HTTP '+r.status}, 502);
+  await logWaTemplateSend(env, payload.cid, 'broadcast', {template:template.name, phone:to, leadId:lead_id});
+  if(lead_id){
+    const sh=mtTemplateShape(template);
+    const buttons=sh.kind==='carousel'?(sh.cards[0]?.button_texts||[]):[];
+    await chatsRecordOutgoing(env, payload.cid, lead_id, {content:mtPreviewText(template, input), attachment:chatsTemplateAttachment(template.name, buttons)}, payload).catch(()=>{});
+  }
+  return json({ok:true, message_id:data?.messages?.[0]?.id});
 }
 
 // Plain message send, with an optional image/video attachment — the "Direct Message" tab
@@ -48833,6 +48966,9 @@ export default {
       else if(url.pathname==='/broadcast/templates/sync' && request.method==='POST'){ res=await handleBroadcastTemplatesSync(request, env); }
       else if(url.pathname==='/broadcast/send-dm' && request.method==='POST'){ res=await handleBroadcastSendDm(request, env); }
       else if(url.pathname==='/broadcast/send-template' && request.method==='POST'){ res=await handleBroadcastSendTemplate(request, env); }
+      else if(url.pathname==='/broadcast/send-rich-template' && request.method==='POST'){ res=await handleBroadcastSendRichTemplate(request, env); }
+      else if(url.pathname==='/broadcast/media' && request.method==='POST'){ res=await handleBroadcastMediaUpload(request, env); }
+      else if(url.pathname==='/broadcast/template-media' && request.method==='GET'){ res=await handleBroadcastTemplateMediaGet(request, env); }
       else if(url.pathname==='/broadcast/followup-send' && request.method==='POST'){ res=await handleBroadcastFollowupSend(request, env); }
       else if(url.pathname==='/human-deals/coach' && request.method==='GET'){ res=await handleHumanDealsCoach(request, env); }
       else if(url.pathname==='/followups/ladder' && request.method==='GET'){ res=await handleFollowupLadderGet(request, env); }
@@ -49252,6 +49388,7 @@ export default {
       else if(url.pathname==='/hospitality/units/media' && request.method==='POST'){ res=await handleHospitalityUnitMediaUpload(request, env); }
       else if(url.pathname==='/hospitality/units/media' && request.method==='DELETE'){ res=await handleHospitalityUnitMediaDelete(request, env); }
       else if(url.pathname.startsWith('/hospitality/media/') && request.method==='GET'){ res=await handleHospitalityMediaServe(env, url.pathname.slice('/hospitality/media/'.length)); }
+      else if(url.pathname.startsWith('/broadcast/media/') && request.method==='GET'){ res=await handleBroadcastMediaServe(env, url.pathname.slice('/broadcast/media/'.length)); }
       else if(url.pathname.startsWith('/brand/logo/') && request.method==='GET'){ res=await handleBrandLogoServe(env, url.pathname.slice('/brand/logo/'.length)); }
       else if(url.pathname.startsWith('/ecom/category-media/') && request.method==='GET'){ res=await handleEcomCategoryMediaServe(env, url.pathname.slice('/ecom/category-media/'.length)); }
       // FLOWVYNE PLUGIN
