@@ -475,8 +475,21 @@ const isOpenLead=l=>!isWonLead(l)&&!isLostLead(l)&&l.OptOut!=='Yes'&&l.HandoverO
 const isUnanswered=l=>isOpenLead(l)&&(NO_ANSWER.has(lastCall(l)?.outcome)||String(l.Tags||'').split(',').some(t=>t.trim().toLowerCase()==='no answer'));
 const isNotCalled=l=>isOpenLead(l)&&!leadCalls(l);
 const followDue=l=>!!l.ReminderDate&&String(l.ReminderDate).slice(0,10)<=new Date().toISOString().slice(0,10)&&isOpenLead(l);
-const LEAD_FILTERS=[['all','All'],['mine','Mine'],['new','🆕 Not called'],['unans','📵 Unanswered'],['hot','🔥 Hot'],['due','⏰ Follow-up due'],['won','✅ Won']];
-function leadMatch(f){return l=>f==='mine'?(sameEmail(l.Owner,myEmail)||leadSharedWithMe(l)):f==='new'?isNotCalled(l):f==='unans'?isUnanswered(l):f==='hot'?l.Score==='Hot'&&isOpenLead(l):f==='due'?followDue(l):f==='won'?isWonLead(l):true}
+// 🔁 Follow-ups: every open lead with a follow-up date (overdue, today or later), soonest first,
+// each row showing when — the same ReminderDate the lead card's Follow-up field sets.
+const localDay=(d=new Date())=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const hasFollowUp=l=>/^\d{4}-\d{2}-\d{2}/.test(String(l.ReminderDate||''))&&isOpenLead(l);
+function followUpWhen(l){
+ const v=String(l.ReminderDate||''),day=v.slice(0,10),today=localDay();
+ const time=/T\d{2}:\d{2}/.test(v)?(()=>{try{return new Date(v.slice(0,16)).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}catch{return''}})():'';
+ if(day<today)return '⏰ Overdue';
+ if(day===today)return '⏰ Today'+(time?' '+time:'');
+ const t=new Date();t.setDate(t.getDate()+1);
+ if(day===localDay(t))return 'Tomorrow'+(time?' '+time:'');
+ try{return new Date(day+'T00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short'})+(time?' '+time:'')}catch{return day}
+}
+const LEAD_FILTERS=[['all','All'],['mine','Mine'],['new','🆕 Not called'],['unans','📵 Unanswered'],['hot','🔥 Hot'],['due','⏰ Follow-up due'],['fu','🔁 Follow-ups'],['won','✅ Won']];
+function leadMatch(f){return l=>f==='mine'?(sameEmail(l.Owner,myEmail)||leadSharedWithMe(l)):f==='new'?isNotCalled(l):f==='unans'?isUnanswered(l):f==='hot'?l.Score==='Hot'&&isOpenLead(l):f==='due'?followDue(l):f==='fu'?hasFollowUp(l):f==='won'?isWonLead(l):true}
 function setLeadFilter(f){leadFilter=f;leadShown=LEAD_PAGE;$id('leadList').scrollTop=0;renderLeads()}
 function leadRefId(q){const m=String(q||'').trim().match(/^(?:[a-z]+-?)?0*(\d+)$/i);return m?parseInt(m[1],10):0}
 const leadTag=l=>isWonLead(l)?'<span class="tagl won">Won</span>':isLostLead(l)?'<span class="tagl">Lost</span>':followDue(l)?'<span class="tagl due">⏰ Follow-up</span>':!leadCalls(l)?'<span class="tagl new">🆕 New</span>':isUnanswered(l)?'<span class="tagl hot">📵 No answer</span>':l.Stage?`<span class="tagl st">${esc(String(l.Stage).replace(/_/g,' '))}</span>`:'';
@@ -490,8 +503,9 @@ function renderLeads(){
  const q=($id('leadSearch')?.value||'').trim().toLowerCase(),qd=q.replace(/\D/g,''),qid=leadRefId(q);
  let list=base.filter(leadMatch(leadFilter));
  if(q)list=list.filter(l=>String(l.Name||'').toLowerCase().includes(q)||(qd.length>=3&&String(l.Phone||'').replace(/\D/g,'').includes(qd))||(qid&&Number(l.Id)===qid));
- if(!list.length){el.innerHTML=`<div class="empty">${allLeads.length||base.length?'No leads match.':'Loading leads…'}</div>`;return}
- el.innerHTML=list.slice(0,leadShown).map(l=>leadRowHtml(l)).join('')
+ if(leadFilter==='fu')list=list.slice().sort((a,b)=>String(a.ReminderDate).slice(0,16).localeCompare(String(b.ReminderDate).slice(0,16)));
+ if(!list.length){el.innerHTML=`<div class="empty">${leadFilter==='fu'&&(allLeads.length||base.length)?'No follow-ups scheduled. Open a lead and set its Follow-up date.':allLeads.length||base.length?'No leads match.':'Loading leads…'}</div>`;return}
+ el.innerHTML=list.slice(0,leadShown).map(l=>leadRowHtml(l,leadFilter==='fu'?followUpWhen(l):undefined)).join('')
   +(list.length>leadShown?`<button class="more-btn" onclick="leadShown+=LEAD_PAGE;renderLeads()">Show more (${list.length-leadShown})</button>`:'');
 }
 function leadAct(e){

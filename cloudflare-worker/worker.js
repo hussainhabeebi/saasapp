@@ -3,7 +3,7 @@ import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbo
 import {hpEnabled,hpHandleTurn,hpHandleRoute,hpRunForAllClients,hpRazorpayLink,hpLoadConfig,hpNormalizeConfig,hpNightlyRates,hpFmtTime,hpFmtDate,hpFmtMoney} from './hospitality-pro.js';
 import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPhotoAskAsEnglish,rqKnownState,rqPromptBlock,rqUsedUnknownReply,rqIsOpenerText,rqBotRepliedWithin,rqIsRecentDuplicate,rqFallbackReply,rqFallbackButtons,rqWelcomeBack,rqIsGreetingOnly,rqNormText,RQ_BURST_WAIT_MS,RQ_DEDUPE_WINDOW_MS,RQ_OPENER_WINDOW_MS,
   rqIsDontUnderstand,rqLastBotWasStuck,rqIsNoReplyNeeded,rqHandoverText,rqCheckingText,rqMissedTopic} from './reply-quality.js';
-import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT} from './bot-persona.js';
+import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT,bpOfficeConfig,bpOfficeHoursHold,bpHourLabel,bpAgentConfig,bpAgentPromptBlock} from './bot-persona.js';
 import {trConfig,trMenuText,trIsFareAsk,trDetectKind,trExtractPrompt,trParseExtraction,trMergeSlots,trNextMissing,trQuestion,trSummary,trConfirmText,trConfirmButtons,trIsYes,trIsChange,trWaitText,trDocKind,trDocReply} from './travel-bot.js';
 import {hsHandleTurn,hsHandleRoute,hsRunForAllClients,hsIcalExportRoute,hsBalancePaid} from './hospitality-suite.js';
 import {hiHandleRoute,hiRunDue} from './hospitality-import.js';
@@ -27716,6 +27716,11 @@ export function engineReplyQualityPromptBlock(c, state, lang){
 }
 // Settings → Persona & Tone → 🧑 Human-like chat (bot-persona.js). Empty unless a switch is on.
 export function engineBotPersonaPromptBlock(c, state){
+  const agent=bpAgentConfig(c);
+  const agentBlock=agent.on?bpAgentPromptBlock(agent, {businessName:c?.client_name||'', history:state?.activeHistory||state?.history||[]}):'';
+  return agentBlock+engineBotPersonaHumanBlock(c, state);
+}
+function engineBotPersonaHumanBlock(c, state){
   const bp=bpConfig(c);
   if(!bp.any) return '';
   const userMsgs=[...(state?.activeHistory||state?.history||[]).filter(m=>m?.role==='user').map(m=>String(m.content||'')), String(state?.rqUserText||'')];
@@ -32570,6 +32575,16 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       await engineCollectLeadWithoutReply(env, c, clientId, body, state, parsed, text);
       await logEngineSkip(env, clientId, phone, convId, 'bot-reply-disabled', 'Settings → Bot Auto-Reply is off — lead collected, no AI reply');
       return json({ok:true, skipped:'bot-reply-disabled', lead_collected:true});
+    }
+
+    // Persona & Tone → 🕔 Office hours: while the team is in the office (Mon–Sat, default 9 AM –
+    // 5 PM) the bot stays silent; it replies from 5 PM and all day Sunday. Same shape as the
+    // bot-reply toggle above: the lead is still collected, no AI call is made.
+    if(bpOfficeHoursHold(c)){
+      const oh=bpOfficeConfig(c);
+      await engineCollectLeadWithoutReply(env, c, clientId, body, state, parsed, text);
+      await logEngineSkip(env, clientId, phone, convId, 'office-hours', `Office hours ${bpHourLabel(oh.start)} – ${bpHourLabel(oh.end)} (Mon–Sat) — the team replies, lead collected`);
+      return json({ok:true, skipped:'office-hours', lead_collected:true});
     }
 
     // Per-inbox AI reply toggle — if this inbox is marked bot_reply_disabled in channel_inbox_assignments,
