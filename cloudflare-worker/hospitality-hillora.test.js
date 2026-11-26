@@ -25,13 +25,15 @@ test('the greeting is the Hillora one with the stay questions; Settings can repl
   const t=hilloraIntroText({});
   assert.equal(t, HILLORA_INTRO_DEFAULT);
   assert.match(t, /^Greetings From \*Hillora Tales Vagamon\* 🌲😊/);
+  assert.ok(t.includes('🎥 Take a Virtual Tour of Hillora Tales Vagamon!'));
+  assert.ok(t.includes('🔗 https://drive.google.com/file/d/1pvmXZYxuaw-iTMTt2BFfkkp-OOqJyFSz/view?usp=sharing'));
   for(const q of ['*Name:*', '*Check-in Date:*', '*Check-out Date:*', '*How many rooms:*', '*Requirement:* Resort / Homestay',
     '*Pool Preference:* With Pool / Without Pool', '*Adults (Above 12 years):*', '*Age 6–12 years:*', '*Below 6 years:*']) assert.ok(t.includes(q), q);
   assert.equal(hilloraIntroText({hillora_intro:'  Hello from us!  '}), 'Hello from us!');
   const q=hilloraUnitQuestionsText('Pool Villa', {});
   assert.match(q, /^🏡 \*Pool Villa\*/);
   assert.match(q, /Please provide the following details/);
-  assert.doesNotMatch(q, /Greetings From/);
+  assert.doesNotMatch(q, /Greetings From|Virtual Tour/);
 });
 
 test('a greeting or a new guest gets the intro', ()=>{
@@ -46,8 +48,9 @@ test('a greeting or a new guest gets the intro', ()=>{
 test('100% AI in between: questions are the AI\'s; only a new guest or the details wait get a follow-up', ()=>{
   const q='is breakfast included in the stay?';
   assert.deepEqual(decide(q, {isNewLead:true}), {type:'intro', aiFirst:true});
-  assert.deepEqual(decide(q, {ctx:{form:'sent'}}), {type:'nudge', aiFirst:true});
-  assert.deepEqual(decide(q, {ctx:{form:'asked'}}), {type:'nudge', aiFirst:true});
+  // The questions are already out: the AI answers alone, they are not asked again.
+  assert.equal(decide(q, {ctx:{form:'sent'}}), null);
+  assert.equal(decide(q, {ctx:{form:'asked'}}), null);
   for(const form of ['options', 'confirm', 'claimed', 'booked']) assert.equal(decide(q, {ctx:{form}}), null, form);
   assert.equal(decide('ok thanks', {ctx:{form:'sent'}}), null);
   // While the payment is awaited, small talk is the AI's too.

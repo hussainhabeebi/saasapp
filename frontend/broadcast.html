@@ -122,6 +122,50 @@ textarea{resize:vertical;min-height:90px;line-height:1.6}
 /* PREVIEW BUBBLE */
 .preview-bubble{background:#DCF8C6;border-radius:16px 16px 4px 16px;padding:13px 15px;font-size:13px;line-height:1.7;max-width:320px;color:#1A1A1A;white-space:pre-wrap;word-break:break-word;box-shadow:0 1px 4px rgba(0,0,0,.08)}
 
+/* RICH TEMPLATES (image/video header, carousel) */
+.seg{display:inline-flex;border:1.5px solid var(--line);border-radius:var(--r-sm);overflow:hidden;margin-bottom:14px;max-width:100%}
+.seg button{background:var(--bg);border:none;padding:8px 14px;font-size:13px;cursor:pointer;color:var(--muted);font-family:var(--disp);font-weight:600}
+.seg button.on{background:var(--accent);color:#fff}
+.rt-media{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.rt-thumb{width:72px;height:90px;border-radius:8px;object-fit:cover;border:1px solid var(--line);background:var(--bg);display:flex;align-items:center;justify-content:center;font-size:22px;color:var(--muted);flex-shrink:0}
+.rt-cards{display:flex;flex-direction:column;gap:12px;margin-bottom:10px}
+#tplAddCardBtn{margin-bottom:14px}
+.rt-card{border:1.5px solid var(--line);border-radius:var(--r-sm);padding:12px;display:grid;grid-template-columns:84px minmax(0,1fr);gap:12px;align-items:start}
+@media(max-width:560px){.rt-card{grid-template-columns:minmax(0,1fr)}}
+.rt-card-head{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:700;color:var(--muted);margin-bottom:6px}
+.rt-card textarea{min-height:60px}
+.btn-row{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.btn-row select{flex:0 0 130px;width:auto}
+.btn-row input{flex:1;min-width:110px}
+.rt-hint{font-size:11px;color:var(--muted);margin-top:4px}
+.wa-prev{background:#E9E2D8;border-radius:12px;padding:12px;max-width:min(340px,100%);box-sizing:border-box;color:#111}
+.wa-prev .bub{background:#fff;border-radius:10px;padding:5px;box-shadow:0 1px 2px rgba(0,0,0,.12);font-size:13px;line-height:1.5;overflow:hidden}
+.wa-prev .bub img,.wa-prev .bub video{width:100%;max-height:240px;border-radius:7px;display:block;object-fit:cover;background:#d6d6d6}
+.wa-prev .ph{width:100%;height:140px;border-radius:7px;background:#d6d6d6;display:flex;align-items:center;justify-content:center;font-size:28px;color:#888}
+.wa-prev .bub .t{padding:6px 6px 2px;white-space:pre-wrap;word-break:break-word}
+.wa-prev .bub .hd{padding:6px 6px 0;font-weight:700}
+.wa-prev .bub .f{padding:0 6px 4px;font-size:11px;color:#777}
+.wa-prev .bub .b{border-top:1px solid #eee;text-align:center;color:#027EB5;padding:7px;font-size:13px}
+.wa-prev .car{display:flex;gap:8px;overflow-x:auto;margin-top:6px;scroll-snap-type:x mandatory;padding-bottom:4px}
+.wa-prev .car .bub{flex:0 0 210px;scroll-snap-align:start}
+.badge.purple{background:#EDE9FE;color:#6D28D9}
+
+/* TEMPLATE GALLERY */
+.tg-chips{display:flex;gap:6px;flex-wrap:wrap}
+.tg-chip{background:var(--bg);border:1.5px solid var(--line);border-radius:20px;padding:6px 12px;font-size:12.5px;font-weight:600;color:var(--muted);cursor:pointer;font-family:var(--disp)}
+.tg-chip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.tg-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
+.tg-card{border:1.5px solid var(--line);border-radius:var(--r-sm);overflow:hidden;background:var(--card);display:flex;flex-direction:column}
+.tg-card img{width:100%;aspect-ratio:1/1;object-fit:cover;display:block;background:var(--bg)}
+.tg-body{padding:12px;display:flex;flex-direction:column;gap:6px;flex:1}
+.tg-name{font-weight:700;font-size:14.5px}
+.tg-when{font-size:12px;color:var(--muted);line-height:1.5}
+.tg-when b{color:var(--ink)}
+.tg-late{color:var(--warn);font-weight:600}
+.tg-acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:auto;padding-top:6px}
+.tg-next{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.tg-next .tg-emoji{font-size:30px}
+
 /* LEADS TABLE */
 .leads-toolbar{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;align-items:center}
 .leads-toolbar input{max-width:210px;padding:9px 13px;border:1.5px solid var(--line);border-radius:var(--r-sm);font-size:13px;background:var(--card);color:var(--ink);outline:none}
@@ -429,6 +473,7 @@ input:focus,select:focus,textarea:focus{box-shadow:0 0 0 3px rgba(14,124,90,.1)}
     <button class="tab" id="tab-followups" onclick="showTab('followups')">🔁 Follow-ups</button>
     <button class="tab" id="tab-fuengine" onclick="showTab('fuengine')">💪 Follow-up Engine</button>
     <button class="tab" id="tab-monthly" onclick="showTab('monthly')">📅 Monthly Marketing</button>
+    <button class="tab" id="tab-gallery" onclick="showTab('gallery')">🗓️ Template Gallery</button>
     <button class="tab" id="tab-templates" onclick="showTab('templates')">📋 Manage Templates</button>
     <button class="tab" id="tab-tracking" onclick="showTab('tracking')">📊 Tracking</button>
     <button class="tab" id="tab-automations" onclick="showTab('automations')">⚡ Automations</button>
@@ -455,6 +500,7 @@ input:focus,select:focus,textarea:focus{box-shadow:0 0 0 3px rgba(14,124,90,.1)}
     </div>
     <div class="csb-section">
       <span class="csb-label">Templates</span>
+      <button class="csb-item" id="csb-gallery" onclick="showTab('gallery')"><span class="csb-icon">🗓️</span>Template Gallery</button>
       <button class="csb-item" id="csb-templates" onclick="showTab('templates')"><span class="csb-icon">📋</span>Manage Templates</button>
     </div>
     <div class="csb-section">
@@ -514,6 +560,7 @@ input:focus,select:focus,textarea:focus{box-shadow:0 0 0 3px rgba(14,124,90,.1)}
       <button class="cp-card" onclick="showTab('monthly')"><span class="cp-ic">📅</span><b>Monthly marketing</b><span>One template a month to a category or tag.</span><em>Set once, runs monthly</em></button>
       <button class="cp-card" onclick="showTab('automations')"><span class="cp-ic">⚡</span><b>Automation</b><span>Multi-step flows that start on their own.</span><em id="cpFlowCount">—</em></button>
     </div>
+    <div class="card" id="cpNextOccasion" style="display:none"></div>
     <div class="card">
       <div class="card-title">👥 Your audience</div>
       <div class="cp-tiles" id="cpAudience"></div>
@@ -705,6 +752,7 @@ input:focus,select:focus,textarea:focus{box-shadow:0 0 0 3px rgba(14,124,90,.1)}
       <div style="display:flex;gap:16px;flex-wrap:wrap">
         <div style="flex:1;min-width:240px">
           <div id="varFields"></div>
+          <div id="richMediaFields"></div>
           <div class="form-field">
             <label>Personalize with lead name?</label>
             <select id="varPersonalize">
@@ -716,6 +764,7 @@ input:focus,select:focus,textarea:focus{box-shadow:0 0 0 3px rgba(14,124,90,.1)}
         <div style="flex:0 0 280px">
           <label>Preview</label>
           <div class="preview-bubble" id="previewBubble">Select a template to preview</div>
+          <div class="wa-prev" id="richPreview" style="display:none"></div>
         </div>
       </div>
     </div>
@@ -987,6 +1036,30 @@ input:focus,select:focus,textarea:focus{box-shadow:0 0 0 3px rgba(14,124,90,.1)}
        sent by worker.js runMonthlyMarketingForAllClients straight through Graph API. Nothing is
        sent until a rule has a frequency, a template and is switched on.
   ══════════════════════════════════════ -->
+  <!-- TEMPLATE GALLERY — calendar of occasions with ready-made drafts (template-gallery.js). -->
+  <div id="view-gallery" style="display:none">
+    <div class="card">
+      <div class="card-title">🗓️ Template Gallery</div>
+      <div class="msg info">Ready-made templates for upcoming festivals and sale days, each with a poster image made for your business. Tap <b>Use this</b> to open it in the template form, change anything you like, then submit it to Meta. Submit a few days early: Meta usually approves within a day, but that leaves time to fix a rejection.</div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+        <div class="tg-chips" id="tgRegionChips"></div>
+        <div class="tg-chips" style="margin-left:auto">
+          <button class="tg-chip on" data-r="120" onclick="tgSetRange(120)">Next 4 months</button>
+          <button class="tg-chip" data-r="365" onclick="tgSetRange(365)">Next 12 months</button>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-title">📅 Coming up</div>
+      <div class="tg-grid" id="tgUpcoming"></div>
+      <div class="msg info hidden" id="tgUpcomingNone">No occasions in this period for this region.</div>
+    </div>
+    <div class="card">
+      <div class="card-title">♾️ Any time</div>
+      <div class="tg-grid" id="tgEvergreen"></div>
+    </div>
+  </div><!-- /view-gallery -->
+
   <div id="view-monthly" style="display:none">
     <div class="card">
       <div class="card-title">📅 Monthly Marketing</div>
@@ -1037,6 +1110,10 @@ input:focus,select:focus,textarea:focus{box-shadow:0 0 0 3px rgba(14,124,90,.1)}
         <select id="createTplInboxSelect" onchange="tplCreateInboxChanged()"></select>
         <span style="font-size:11px;color:var(--accent-ink)">Templates sync per inbox — choose the account to submit to.</span>
       </div>
+      <div class="seg" id="tplKindSeg">
+        <button type="button" class="on" data-k="standard" onclick="setTplKind('standard')">📝 Standard</button>
+        <button type="button" data-k="carousel" onclick="setTplKind('carousel')">🎠 Carousel</button>
+      </div>
       <div class="form-row">
         <div class="form-field">
           <label>Template Name (lowercase, underscores only)</label>
@@ -1064,35 +1141,81 @@ input:focus,select:focus,textarea:focus{box-shadow:0 0 0 3px rgba(14,124,90,.1)}
             <option value="te">Telugu</option>
           </select>
         </div>
-        <div class="form-field">
-          <label>Header (optional)</label>
-          <input type="text" id="newTplHeader" placeholder="Header text or leave blank">
+        <div class="form-field" id="tplHeaderTypeWrap">
+          <label>Header</label>
+          <select id="newTplHeaderType" onchange="tplHeaderTypeChanged()">
+            <option value="NONE">None</option>
+            <option value="TEXT">Text</option>
+            <option value="IMAGE">🖼️ Image</option>
+            <option value="VIDEO">🎥 Video</option>
+          </select>
+        </div>
+        <div class="form-field" id="tplCardFormatWrap" style="display:none">
+          <label>Card media</label>
+          <select id="newTplCardFormat" onchange="renderCarouselEditor();updateCreatePreview()">
+            <option value="IMAGE">🖼️ Images</option>
+            <option value="VIDEO">🎥 Videos</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-field" id="tplHeaderTextWrap" style="display:none">
+        <label>Header text <span style="font-weight:400;color:var(--muted);font-size:11px">max 60 characters</span></label>
+        <input type="text" id="newTplHeader" maxlength="60" placeholder="e.g. Diwali Sale 🎉" oninput="updateCreatePreview()">
+      </div>
+      <div class="form-field" id="tplHeaderMediaWrap" style="display:none">
+        <label>Header <span id="tplHeaderMediaKind">image</span> <span style="font-weight:400;color:var(--muted);font-size:11px">sent to Meta as the sample, and used by default when you broadcast</span></label>
+        <div class="rt-media">
+          <div class="rt-thumb" id="tplHeaderThumb">🖼️</div>
+          <div>
+            <input type="file" id="tplHeaderFile" accept="image/jpeg,image/png" style="display:none" onchange="tplUploadHeaderMedia(this)">
+            <button type="button" class="btn btn-sec btn-sm" onclick="$id('tplHeaderFile').click()">⬆ Upload</button>
+            <div class="rt-hint" id="tplHeaderMediaHint">JPG or PNG, up to 5 MB</div>
+          </div>
         </div>
       </div>
       <div class="form-field">
-        <label>Body — use {{1}}, {{2}}… for variables</label>
+        <label id="tplBodyLabel">Body — use {{1}}, {{2}}… for variables</label>
         <textarea id="newTplBody" placeholder="Hello {{1}}, we have a special offer for you! 🎉&#10;&#10;Reply YES to know more." oninput="updateCreatePreview()"></textarea>
       </div>
+      <div class="form-field" id="tplExamplesWrap" style="display:none">
+        <label>Sample values for Meta's review <span style="font-weight:400;color:var(--muted);font-size:11px">comma-separated, one per {{n}} — e.g. Asha, Gold Plan</span></label>
+        <input type="text" id="newTplExamples" placeholder="Asha, Gold Plan">
+      </div>
+      <div id="tplCarouselSection" style="display:none">
+        <label style="display:block;font-size:12px;font-weight:700;margin-bottom:6px">Cards <span style="font-weight:400;color:var(--muted)">2–10 · each card: media, up to 160 characters, 1–2 buttons. Every card needs the same button types in the same order.</span></label>
+        <div class="rt-cards" id="tplCardsEditor"></div>
+        <button type="button" class="btn btn-sec btn-sm" id="tplAddCardBtn" onclick="addCarouselCard()">➕ Add card</button>
+      </div>
       <div class="form-row">
-        <div class="form-field">
+        <div class="form-field" id="tplFooterWrap">
           <label>Footer (optional)</label>
-          <input type="text" id="newTplFooter" placeholder="e.g. Reply STOP to unsubscribe">
+          <input type="text" id="newTplFooter" maxlength="60" placeholder="e.g. Reply STOP to unsubscribe" oninput="updateCreatePreview()">
         </div>
         <div class="form-field">
           <label>Preview</label>
-          <div class="preview-bubble" id="createPreview" style="font-size:12px">Your message will appear here</div>
+          <div class="wa-prev" id="createPreview"></div>
         </div>
       </div>
       <div class="form-field" id="tplButtonsSection">
-        <label style="display:flex;align-items:center;gap:8px">
-          Quick Reply Buttons
+        <label style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          Buttons
           <span id="tplRecruitBadge" style="display:none;font-size:11px;background:var(--accent);color:#fff;padding:2px 8px;border-radius:10px;font-weight:600">🏢 Recruiting — Pre-filled</span>
-          <span style="font-size:11px;color:var(--muted);font-weight:400">max 3 · 20 chars each</span>
+          <span style="font-size:11px;color:var(--muted);font-weight:400">max 3 · 25 chars each · up to 2 website and 1 call button</span>
         </label>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <input type="text" id="tplBtn0" maxlength="20" placeholder="Button 1" style="flex:1;min-width:120px">
-          <input type="text" id="tplBtn1" maxlength="20" placeholder="Button 2" style="flex:1;min-width:120px">
-          <input type="text" id="tplBtn2" maxlength="20" placeholder="Button 3" style="flex:1;min-width:120px">
+        <div class="btn-row">
+          <select id="tplBtnType0" onchange="tplBtnTypeChanged(0)"><option value="QUICK_REPLY">Quick reply</option><option value="URL">🔗 Website</option><option value="PHONE_NUMBER">📞 Call</option></select>
+          <input type="text" id="tplBtn0" maxlength="25" placeholder="Button 1 text" oninput="updateCreatePreview()">
+          <input type="text" id="tplBtnVal0" placeholder="https://…" style="display:none">
+        </div>
+        <div class="btn-row">
+          <select id="tplBtnType1" onchange="tplBtnTypeChanged(1)"><option value="QUICK_REPLY">Quick reply</option><option value="URL">🔗 Website</option><option value="PHONE_NUMBER">📞 Call</option></select>
+          <input type="text" id="tplBtn1" maxlength="25" placeholder="Button 2 text" oninput="updateCreatePreview()">
+          <input type="text" id="tplBtnVal1" placeholder="https://…" style="display:none">
+        </div>
+        <div class="btn-row">
+          <select id="tplBtnType2" onchange="tplBtnTypeChanged(2)"><option value="QUICK_REPLY">Quick reply</option><option value="URL">🔗 Website</option><option value="PHONE_NUMBER">📞 Call</option></select>
+          <input type="text" id="tplBtn2" maxlength="25" placeholder="Button 3 text" oninput="updateCreatePreview()">
+          <input type="text" id="tplBtnVal2" placeholder="https://…" style="display:none">
         </div>
         <span style="font-size:11px;color:var(--muted)">Leave all blank to create a template without buttons.</span>
       </div>
@@ -1914,6 +2037,7 @@ input:focus,select:focus,textarea:focus{box-shadow:0 0 0 3px rgba(14,124,90,.1)}
 
 </div><!-- /main -->
 
+<script src="template-gallery.js?v=1"></script>
 <script>
 // WORKER_BASE is the Cloudflare Worker proxy (cloudflare-worker/worker.js) — it holds the
 // master NocoDB token and each client's Chatwoot/Meta tokens server-side, per request, so
@@ -2070,7 +2194,7 @@ async function initApp(){
 }
 
 // ── TABS ──
-const ALL_TABS=['home','dm','meta','followups','fuengine','monthly','templates','tracking','automations','reviews','classification','attributes'];
+const ALL_TABS=['home','dm','meta','followups','fuengine','monthly','gallery','templates','tracking','automations','reviews','classification','attributes'];
 function showTab(tab){
   // A link into the other workspace (e.g. Monthly Marketing's "send window" link) switches workspace.
   const fuTab=FOLLOWUP_TABS.includes(tab);
@@ -2089,6 +2213,7 @@ function showTab(tab){
   if(tab==='automations') loadFlows();
   if(tab==='reviews') loadReviewsConfig();
   if(tab==='templates') renderRichTemplateCards();
+  if(tab==='gallery') renderTemplateGallery();
   if(tab==='classification') renderClassificationTab();
 }
 
@@ -2234,6 +2359,7 @@ function renderCampaignHome(){
   const opted=leads.filter(l=>l.OptOut==='Yes').length;
   $id('cpDmCount').textContent=`${in24} lead${in24===1?'':'s'} reachable now`;
   updateCampaignHomeTemplates();
+  renderNextOccasion();
   const activeFlows=(flows||[]).filter(f=>f.active).length;
   $id('cpFlowCount').textContent=activeFlows?`${activeFlows} active flow${activeFlows===1?'':'s'}`:'Set up once, runs by itself';
   $id('cpAudience').innerHTML=[
@@ -3176,7 +3302,10 @@ async function loadTemplates(){
     if(!r.ok) throw new Error(resp.error||('HTTP '+r.status));
     const data=resp.templates||[];
     allTemplates=(data||[]).filter(t=>(t.status||'').toLowerCase()==='approved');
+    _allTemplatesAny=data||[];
+    if($id('view-gallery')?.style.display!=='none') renderTemplateGallery();
     updateCampaignHomeTemplates();
+    await loadTemplateMediaDefaults();
 
     renderTemplateGrid();
     renderTemplateList(data||[]);
@@ -3210,8 +3339,11 @@ function renderTemplateGrid(){
   if(!allTemplates.length){ $id('tplNone').classList.remove('hidden'); return; }
   grid.innerHTML=allTemplates.map((t,i)=>{
     const body=getTemplateBody(t);
+    const sh=rtShape(t);
+    const kindBadge=sh.kind==='carousel'?`<span class="badge purple">🎠 Carousel · ${sh.cards.length} cards</span>`
+      :sh.header_format==='IMAGE'?'<span class="badge blue">🖼️ Image</span>':sh.header_format==='VIDEO'?'<span class="badge blue">🎥 Video</span>':'';
     return `<div class="tpl-card" id="tc${i}" onclick="selectTemplate(${i})">
-      <div class="tpl-name">${esc(t.name)}</div>
+      <div class="tpl-name">${esc(t.name)} ${kindBadge}</div>
       <div class="tpl-lang">${esc(t.language||t.language_code||'')} · ${esc(t.category||'')}</div>
       <div class="tpl-body">${esc(body)}</div>
       <div class="tpl-status"><span class="badge green">APPROVED</span></div>
@@ -3267,8 +3399,214 @@ function selectTemplate(idx){
   updatePreview();
 }
 
+// ── TEMPLATE GALLERY ── occasions calendar + ready-made drafts (data and dates: template-gallery.js)
+let _allTemplatesAny=[], _tgRange=120, _tgPosterCache={};
+const TG_REGIONS=[['all','🌍 All'],['india','🇮🇳 India'],['gulf','🇦🇪 Gulf']];
+function tgToday(){ const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+function tgRegion(){
+  let r=''; try{ r=localStorage.getItem('lv_tg_region')||''; }catch(e){}
+  if(!TG_REGIONS.some(([k])=>k===r)) r=TemplateGallery.regionFromTimezone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  return r;
+}
+function tgSetRegion(r){ try{ localStorage.setItem('lv_tg_region', r); }catch(e){} renderTemplateGallery(); }
+function tgSetRange(n){ _tgRange=n; document.querySelectorAll('[data-r]').forEach(b=>b.classList.toggle('on', Number(b.dataset.r)===n)); renderTemplateGallery(); }
+function tgFmt(d){ return new Date(d+'T00:00:00').toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}); }
+function tgAway(n){ return n===0?'today':n===1?'tomorrow':`in ${n} days`; }
+function tgPosterUrl(key, design){
+  if(!_tgPosterCache[key]){
+    const c=TemplateGallery.drawPoster(document.createElement('canvas'), {...design, business:clientRecord?.client_name||''});
+    _tgPosterCache[key]=c.toDataURL('image/jpeg', .82);
+  }
+  return _tgPosterCache[key];
+}
+function tgStatus(name){
+  const t=(_allTemplatesAny||[]).find(x=>x.name===name);
+  if(!t) return '';
+  const st=String(t.status||'').toUpperCase();
+  return st==='APPROVED'
+    ? `<button class="btn btn-primary btn-sm" onclick="tgBroadcast('${esc(name)}')">📣 Broadcast</button>`
+    : `<span class="badge ${st==='REJECTED'?'gray':'warn'}">${esc(st||'SUBMITTED')}</span>`;
+}
+function renderTemplateGallery(){
+  if(typeof TemplateGallery==='undefined') return;
+  const region=tgRegion();
+  $id('tgRegionChips').innerHTML=TG_REGIONS.map(([k,l])=>`<button class="tg-chip${k===region?' on':''}" onclick="tgSetRegion('${k}')">${l}</button>`).join('');
+  const items=TemplateGallery.upcoming(tgToday(), _tgRange, region);
+  $id('tgUpcomingNone').classList.toggle('hidden', items.length>0);
+  $id('tgUpcoming').innerHTML=items.map((it,i)=>{
+    const o=it.occasion, ds=TemplateGallery.drafts(it);
+    return `<div class="tg-card" data-occasion="${esc(it.id)}">
+      <img src="${tgPosterUrl(it.id+it.year, {colors:o.colors, emoji:o.emoji, headline:o.greet, subline:''})}" alt="">
+      <div class="tg-body">
+        <div class="tg-name">${o.emoji} ${esc(it.name)}</div>
+        <div class="tg-when"><b>${tgFmt(it.date)}</b> · ${tgAway(it.daysAway)}${it.approx?' <span title="Lunar or regional date: it can move by a day. Check your local calendar.">· approx. date</span>':''}<br>
+          ${it.late?`<span class="tg-late">Submit today — approval may land close to the day</span>`:`Start sending ${tgFmt(it.campaignStart)} · submit by <b>${tgFmt(it.submitBy)}</b>`}</div>
+        <div class="tg-acts">${ds.map(d=>tgStatus(d.name)||`<button class="btn btn-sec btn-sm" onclick="tgUse('${esc(it.id)}',${it.year},'${d.variant}')">${d.label}</button>`).join('')}</div>
+      </div>
+    </div>`;
+  }).join('');
+  $id('tgEvergreen').innerHTML=TemplateGallery.EVERGREEN.map(e=>`<div class="tg-card" data-occasion="${esc(e.id)}">
+      <img src="${tgPosterUrl(e.id, {colors:e.colors, emoji:e.emoji, headline:e.headline, subline:''})}" alt="">
+      <div class="tg-body">
+        <div class="tg-name">${e.emoji} ${esc(e.name)}</div>
+        <div class="tg-when">${esc(e.body.split('\n')[0].replace(/\{\{1\}\}/,'Asha').replace(/\{\{2\}\}/,e.examples[1]||''))}</div>
+        <div class="tg-acts">${tgStatus(e.id)||`<button class="btn btn-sec btn-sm" onclick="tgUse('${esc(e.id)}')">Use this</button>`}</div>
+      </div>
+    </div>`).join('');
+}
+function renderNextOccasion(){
+  const box=$id('cpNextOccasion'); if(!box||typeof TemplateGallery==='undefined') return;
+  const it=TemplateGallery.upcoming(tgToday(), 45, tgRegion())[0];
+  if(!it){ box.style.display='none'; return; }
+  box.style.display='';
+  box.innerHTML=`<div class="tg-next"><span class="tg-emoji">${it.emoji}</span>
+    <div style="flex:1;min-width:180px"><b>${esc(it.name)}</b> is ${tgAway(it.daysAway)} (${tgFmt(it.date)})<div style="font-size:12.5px;color:var(--muted)">${it.late?'Submit a template today to be ready in time.':`Submit a template by ${tgFmt(it.submitBy)} to start sending on ${tgFmt(it.campaignStart)}.`}</div></div>
+    <button class="btn btn-primary btn-sm" onclick="showTab('gallery')">🗓️ Open gallery</button></div>`;
+}
+function tgBroadcast(name){
+  showTab('meta');
+  const i=allTemplates.findIndex(t=>t.name===name);
+  if(i>=0) selectTemplate(i);
+}
+// Fills the Manage Templates form with a gallery draft and uploads its poster as the header image.
+async function tgUse(id, year, variant){
+  let draft, design;
+  if(year){
+    const it=TemplateGallery.upcoming(`${year}-01-01`, 366, 'all').find(x=>x.id===id&&x.year===year);
+    if(!it) return;
+    draft=TemplateGallery.drafts(it).find(d=>d.variant===variant);
+    design={colors:it.occasion.colors, emoji:it.occasion.emoji, headline:draft.headline, subline:draft.subline};
+  }else{
+    const e=TemplateGallery.EVERGREEN.find(x=>x.id===id); if(!e) return;
+    draft=TemplateGallery.evergreenDraft(e);
+    design={colors:e.colors, emoji:e.emoji, headline:e.headline, subline:''};
+  }
+  showTab('templates');
+  setTplKind('standard');
+  $id('newTplName').value=draft.name;
+  $id('newTplCategory').value='MARKETING';
+  $id('newTplBody').value=draft.body;
+  $id('newTplExamples').value=draft.examples.join(', ');
+  $id('newTplFooter').value=draft.footer||'';
+  [0,1,2].forEach(i=>{
+    const b=draft.buttons[i];
+    if($id('tplBtn'+i).readOnly) return;
+    $id('tplBtnType'+i).value=b?.type||'QUICK_REPLY';
+    $id('tplBtn'+i).value=b?.text||'';
+    $id('tplBtnVal'+i).value='';
+    tplBtnTypeChanged(i);
+  });
+  $id('newTplHeaderType').value='IMAGE';
+  _tplHeaderMedia=null;
+  tplHeaderTypeChanged();
+  $id('createMsg').textContent='Filled from the gallery. Change anything you like, then Submit to Meta.';
+  $id('createMsg').style.color='var(--accent-ink)';
+  $id('newTplName').closest('.card').scrollIntoView({behavior:'smooth', block:'start'});
+  $id('tplHeaderMediaHint').textContent='Making the poster…';
+  try{
+    const canvas=TemplateGallery.drawPoster(document.createElement('canvas'), {...design, business:clientRecord?.client_name||''});
+    const blob=await new Promise(r=>canvas.toBlob(r,'image/jpeg',.9));
+    _tplHeaderMedia=await uploadBroadcastMedia(new File([blob], `${draft.name}.jpg`, {type:'image/jpeg'}));
+  }catch(e){ $id('tplHeaderMediaHint').textContent='❌ Poster upload failed: '+e.message+' — upload your own image'; return; }
+  tplHeaderTypeChanged();
+  $id('tplHeaderMediaHint').textContent='Poster made for you ✓ — tap Upload to use your own picture';
+}
+
+// ── RICH TEMPLATE SEND (image/video header, carousel) ──
+// Meta needs the header media (or every card's media) again on each send, so the broadcast
+// carries links: by default the files uploaded when the template was created here, replaceable
+// per campaign. These templates go to Meta directly (/broadcast/send-rich-template), by phone.
+let _tplMediaDefaults={}, _rtSend={header:null, cards:[]};
+async function loadTemplateMediaDefaults(){
+  try{
+    const r=await fetch(`${CONFIG.WORKER_BASE}/broadcast/template-media`,{headers:ncAuthHeaders()});
+    const d=await r.json().catch(()=>({}));
+    if(r.ok) _tplMediaDefaults=d.media||{};
+  }catch(e){}
+}
+function rtShape(t){
+  const comps=Array.isArray(t?.components)?t.components:[];
+  const find=(l,type)=>l.find(c=>String(c?.type||'').toUpperCase()===type);
+  const vc=txt=>Math.max(0,...(String(txt||'').match(/\{\{(\d+)\}\}/g)||[]).map(m=>Number(m.slice(2,-2))));
+  const btns=l=>(find(l,'BUTTONS')?.buttons||[]).map(b=>({type:String(b.type||'').toUpperCase(), text:b.text||''}));
+  const header=find(comps,'HEADER'), car=find(comps,'CAROUSEL');
+  return {
+    kind:car?'carousel':'standard',
+    header_format:header?String(header.format||'TEXT').toUpperCase():'NONE',
+    header_text:header?.text||'',
+    footer:find(comps,'FOOTER')?.text||'',
+    buttons:btns(comps),
+    cards:car?(car.cards||[]).map(c=>{ const cc=c.components||[]; const b=find(cc,'BODY'); return {media_format:String(find(cc,'HEADER')?.format||'IMAGE').toUpperCase(), body:b?.text||'', vars:vc(b?.text), buttons:btns(cc)}; }):[],
+  };
+}
+function rtIsRich(t){ const sh=rtShape(t); return sh.kind==='carousel'||sh.header_format==='IMAGE'||sh.header_format==='VIDEO'; }
+function buildRichMediaFields(){
+  const box=$id('richMediaFields');
+  if(!selectedTemplate||!rtIsRich(selectedTemplate)){ box.innerHTML=''; return; }
+  const sh=rtShape(selectedTemplate), def=_tplMediaDefaults[selectedTemplate.name]||{};
+  if(sh.kind==='carousel'){
+    _rtSend={header:null, cards:sh.cards.map((c,i)=>({url:def.cards?.[i]||'', format:c.media_format}))};
+    box.innerHTML=`<div class="form-field"><label>🎠 Carousel cards <span style="font-weight:400;color:var(--muted);font-size:11px">media for each card · {{name}} / {{product}} work in card variables too</span></label>
+      <div class="rt-cards">${sh.cards.map((c,i)=>`
+        <div class="rt-card">
+          <div>
+            <div class="rt-thumb" id="rtCardThumb${i}" style="width:84px;height:105px;cursor:pointer" onclick="$id('rtCardFile${i}').click()" title="Replace"></div>
+            <input type="file" id="rtCardFile${i}" accept="${c.media_format==='VIDEO'?'video/mp4':'image/jpeg,image/png'}" style="display:none" onchange="rtUploadSendMedia(${i},this)">
+          </div>
+          <div style="min-width:0">
+            <div class="rt-card-head"><span>Card ${i+1}</span><span id="rtCardHint${i}" style="font-weight:400"></span></div>
+            <div style="font-size:12px;margin-bottom:6px;white-space:pre-wrap">${esc(c.body)}</div>
+            ${Array.from({length:c.vars},(_,v)=>`<input type="text" id="rtCardVar${i}_${v+1}" placeholder="Card ${i+1} · {{${v+1}}}" style="margin-bottom:6px" oninput="updatePreview()">`).join('')}
+          </div>
+        </div>`).join('')}</div></div>`;
+  }else{
+    _rtSend={header:{url:def.header_url||'', format:sh.header_format}, cards:[]};
+    box.innerHTML=`<div class="form-field"><label>${sh.header_format==='VIDEO'?'🎥 Header video':'🖼️ Header image'}</label>
+      <div class="rt-media">
+        <div class="rt-thumb" id="rtHeaderThumb"></div>
+        <div>
+          <input type="file" id="rtHeaderFile" accept="${sh.header_format==='VIDEO'?'video/mp4':'image/jpeg,image/png'}" style="display:none" onchange="rtUploadSendMedia(-1,this)">
+          <button type="button" class="btn btn-sec btn-sm" onclick="$id('rtHeaderFile').click()">⬆ ${def.header_url?'Replace':'Upload'}</button>
+          <div class="rt-hint" id="rtHeaderHint"></div>
+        </div>
+      </div></div>`;
+  }
+  rtRenderSendThumbs();
+}
+function rtRenderSendThumbs(){
+  const set=(thumb,hint,m)=>{
+    renderMediaThumb($id(thumb), m.url?{url:m.url, format:m.format}:null, m.format);
+    if($id(hint)) $id(hint).textContent=m.url?'✓ ready':'⚠️ upload needed';
+  };
+  if(_rtSend.header) set('rtHeaderThumb','rtHeaderHint',_rtSend.header);
+  _rtSend.cards.forEach((c,i)=>set('rtCardThumb'+i,'rtCardHint'+i,c));
+  updatePreview();
+}
+async function rtUploadSendMedia(i, input){
+  const f=input.files?.[0]; input.value='';
+  if(!f) return;
+  const slot=i<0?_rtSend.header:_rtSend.cards[i];
+  const hint=$id(i<0?'rtHeaderHint':'rtCardHint'+i); if(hint) hint.textContent='Uploading…';
+  try{
+    const m=await uploadBroadcastMedia(f);
+    if(m.format!==slot.format) throw new Error(`This template needs ${slot.format==='VIDEO'?'a video':'an image'}`);
+    slot.url=m.url;
+  }catch(e){ if(hint) hint.textContent='❌ '+e.message; return; }
+  rtRenderSendThumbs();
+}
+function rtCardVars(i, personalize, lead){
+  const sh=rtShape(selectedTemplate), n=sh.cards[i]?.vars||0, out=[];
+  for(let v=1;v<=n;v++){
+    let val=$id(`rtCardVar${i}_${v}`)?.value||'';
+    if(personalize&&lead) val=val.replace(/\{\{name\}\}/gi, lead.Name||'').replace(/\{\{product\}\}/gi, lead.InterestedProduct||'');
+    out.push(val);
+  }
+  return out;
+}
+
 function buildVarFields(){
   if(!selectedTemplate) return;
+  buildRichMediaFields();
   const count=getTemplateVarCount(selectedTemplate);
   const container=$id('varFields');
   if(!count){ container.innerHTML='<div class="msg info" style="margin-bottom:12px">This template has no variables.</div>'; return; }
@@ -3285,11 +3623,150 @@ function updatePreview(){
   const count=getTemplateVarCount(selectedTemplate);
   for(let i=1;i<=count;i++){ const val=$id('var'+i)?.value||`{{${i}}}`; body=body.replace(new RegExp(`\\{\\{${i}\\}\\}`,'g'),val); }
   $id('previewBubble').textContent=body;
+  const rich=rtIsRich(selectedTemplate);
+  $id('previewBubble').style.display=rich?'none':'';
+  $id('richPreview').style.display=rich?'':'none';
+  if(!rich) return;
+  const sh=rtShape(selectedTemplate);
+  const fill=(txt,vals)=>String(txt||'').replace(/\{\{(\d+)\}\}/g,(m,n)=>vals[Number(n)-1]||m);
+  $id('richPreview').innerHTML=sh.kind==='carousel'
+    ? waPreviewHtml({body, card_format:sh.cards[0]?.media_format, cards:sh.cards.map((c,i)=>({body:fill(c.body, rtCardVars(i,false)), media_url:_rtSend.cards[i]?.url, buttons:c.buttons}))})
+    : waPreviewHtml({header_format:sh.header_format, media_url:_rtSend.header?.url, body, footer:sh.footer, buttons:sh.buttons});
 }
 
-function updateCreatePreview(){
-  $id('createPreview').textContent=$id('newTplBody').value||'Your message will appear here';
+// ── RICH TEMPLATE CREATE (image/video header, carousel) ──
+// Files are uploaded to the Worker first (/broadcast/media → R2, public link); the create call
+// then sends only the keys, and the Worker turns each into the Meta upload handle review needs.
+let _tplKind='standard', _tplHeaderMedia=null, _tplCards=[];
+function tplNewCard(){ return {media:null, body:'', btns:[{type:'QUICK_REPLY',text:'',val:''},{type:'',text:'',val:''}]}; }
+function setTplKind(k){
+  _tplKind=k;
+  document.querySelectorAll('#tplKindSeg button').forEach(b=>b.classList.toggle('on', b.dataset.k===k));
+  const car=k==='carousel';
+  $id('tplHeaderTypeWrap').style.display=car?'none':'';
+  $id('tplCardFormatWrap').style.display=car?'':'none';
+  $id('tplCarouselSection').style.display=car?'':'none';
+  $id('tplFooterWrap').style.display=car?'none':'';
+  $id('tplButtonsSection').style.display=car?'none':'';
+  $id('tplBodyLabel').textContent=car?'Intro message (above the cards) — use {{1}}, {{2}}… for variables':'Body — use {{1}}, {{2}}… for variables';
+  if(car&&_tplCards.length<2){ while(_tplCards.length<2) _tplCards.push(tplNewCard()); }
+  tplHeaderTypeChanged();
+  renderCarouselEditor();
 }
+function tplHeaderTypeChanged(){
+  const t=$id('newTplHeaderType').value, car=_tplKind==='carousel';
+  $id('tplHeaderTextWrap').style.display=!car&&t==='TEXT'?'':'none';
+  const media=!car&&(t==='IMAGE'||t==='VIDEO');
+  $id('tplHeaderMediaWrap').style.display=media?'':'none';
+  if(media){
+    $id('tplHeaderMediaKind').textContent=t==='VIDEO'?'video':'image';
+    $id('tplHeaderFile').accept=t==='VIDEO'?'video/mp4':'image/jpeg,image/png';
+    if(_tplHeaderMedia&&_tplHeaderMedia.format!==t) _tplHeaderMedia=null;
+    renderMediaThumb($id('tplHeaderThumb'), _tplHeaderMedia, t);
+    $id('tplHeaderMediaHint').textContent=_tplHeaderMedia?'Uploaded ✓ — tap Upload to replace':(t==='VIDEO'?'MP4, up to 16 MB':'JPG or PNG, up to 5 MB');
+  }
+  updateCreatePreview();
+}
+function tplBtnTypeChanged(i){
+  const t=$id('tplBtnType'+i).value, v=$id('tplBtnVal'+i);
+  v.style.display=t==='QUICK_REPLY'?'none':'';
+  v.placeholder=t==='URL'?'https://…':'+91 98xxxxxxx';
+  updateCreatePreview();
+}
+function renderMediaThumb(el, media, format){
+  if(!el) return;
+  if(!media){ el.innerHTML=format==='VIDEO'?'🎥':'🖼️'; return; }
+  el.innerHTML=media.format==='VIDEO'
+    ? `<video src="${esc(media.url)}" muted playsinline style="width:100%;height:100%;object-fit:cover;border-radius:8px"></video>`
+    : `<img src="${esc(media.url)}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:8px">`;
+}
+async function uploadBroadcastMedia(file){
+  const fd=new FormData(); fd.append('file', file);
+  const r=await fetch(`${CONFIG.WORKER_BASE}/broadcast/media`,{method:'POST',headers:ncAuthHeaders(),body:fd});
+  const data=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(data.error||('HTTP '+r.status));
+  return data; // {key, url, format}
+}
+async function tplUploadHeaderMedia(input){
+  const f=input.files?.[0]; input.value='';
+  if(!f) return;
+  $id('tplHeaderMediaHint').textContent='Uploading…';
+  try{ _tplHeaderMedia=await uploadBroadcastMedia(f); }
+  catch(e){ $id('tplHeaderMediaHint').textContent='❌ '+e.message; return; }
+  tplHeaderTypeChanged();
+}
+function renderCarouselEditor(){
+  const wrap=$id('tplCardsEditor'); if(!wrap) return;
+  const fmt=$id('newTplCardFormat').value;
+  wrap.innerHTML=_tplCards.map((c,i)=>`
+    <div class="rt-card">
+      <div>
+        <div class="rt-thumb" id="tplCardThumb${i}" style="width:84px;height:105px;cursor:pointer" onclick="$id('tplCardFile${i}').click()" title="Upload"></div>
+        <input type="file" id="tplCardFile${i}" accept="${fmt==='VIDEO'?'video/mp4':'image/jpeg,image/png'}" style="display:none" onchange="tplUploadCardMedia(${i},this)">
+        <div class="rt-hint" id="tplCardHint${i}" style="text-align:center">${c.media?'✓':'Tap to upload'}</div>
+      </div>
+      <div style="min-width:0">
+        <div class="rt-card-head"><span>Card ${i+1}</span>${_tplCards.length>2?`<button type="button" class="btn btn-ghost btn-sm" onclick="removeCarouselCard(${i})">✕ Remove</button>`:''}</div>
+        <textarea maxlength="160" placeholder="e.g. Deluxe room from {{1}} a night" oninput="_tplCards[${i}].body=this.value;updateCreatePreview()">${esc(c.body)}</textarea>
+        ${c.btns.map((b,j)=>`
+        <div class="btn-row" style="margin-top:6px">
+          <select onchange="_tplCards[${i}].btns[${j}].type=this.value;renderCarouselEditor();updateCreatePreview()">
+            ${j===1?`<option value=""${!b.type?' selected':''}>No 2nd button</option>`:''}
+            <option value="QUICK_REPLY"${b.type==='QUICK_REPLY'?' selected':''}>Quick reply</option>
+            <option value="URL"${b.type==='URL'?' selected':''}>🔗 Website</option>
+          </select>
+          ${b.type?`<input type="text" maxlength="25" placeholder="Button text" value="${esc(b.text)}" oninput="_tplCards[${i}].btns[${j}].text=this.value;updateCreatePreview()">`:''}
+          ${b.type==='URL'?`<input type="text" placeholder="https://…" value="${esc(b.val)}" oninput="_tplCards[${i}].btns[${j}].val=this.value">`:''}
+        </div>`).join('')}
+      </div>
+    </div>`).join('');
+  _tplCards.forEach((c,i)=>renderMediaThumb($id('tplCardThumb'+i), c.media&&c.media.format===fmt?c.media:null, fmt));
+  $id('tplAddCardBtn').style.display=_tplCards.length>=10?'none':'';
+  updateCreatePreview();
+}
+// A new card copies the button layout of the first one, since Meta needs them all to match.
+function addCarouselCard(){
+  if(_tplCards.length>=10) return;
+  const c=tplNewCard();
+  if(_tplCards[0]) c.btns=_tplCards[0].btns.map(b=>({type:b.type,text:b.text,val:''}));
+  _tplCards.push(c); renderCarouselEditor();
+}
+function removeCarouselCard(i){ _tplCards.splice(i,1); renderCarouselEditor(); }
+async function tplUploadCardMedia(i, input){
+  const f=input.files?.[0]; input.value='';
+  if(!f) return;
+  const hint=$id('tplCardHint'+i); if(hint) hint.textContent='Uploading…';
+  try{ _tplCards[i].media=await uploadBroadcastMedia(f); }
+  catch(e){ if(hint) hint.textContent='❌ '+e.message; return; }
+  renderCarouselEditor();
+}
+// WhatsApp-style preview shared by the create form and the broadcast tab.
+function waPreviewHtml({header_format, header_text, media_url, body, footer, buttons, cards, card_format}){
+  const btns=(list)=>(list||[]).filter(b=>b&&b.text).map(b=>`<div class="b">${b.type==='URL'?'🔗 ':b.type==='PHONE_NUMBER'?'📞 ':'↩ '}${esc(b.text)}</div>`).join('');
+  const media=(fmt,url)=>url?(fmt==='VIDEO'?`<video src="${esc(url)}" muted playsinline></video>`:`<img src="${esc(url)}" alt="">`):`<div class="ph">${fmt==='VIDEO'?'🎥':'🖼️'}</div>`;
+  let head='';
+  if(header_format==='TEXT'&&header_text) head=`<div class="hd">${esc(header_text)}</div>`;
+  else if(header_format==='IMAGE'||header_format==='VIDEO') head=media(header_format, media_url);
+  let html=`<div class="bub">${head}<div class="t">${esc(body||'Your message will appear here')}</div>${footer?`<div class="f">${esc(footer)}</div>`:''}${btns(buttons)}</div>`;
+  if(cards) html+=`<div class="car">${cards.map(c=>`<div class="bub">${media(card_format||'IMAGE', c.media_url)}<div class="t">${esc(c.body||'Card text')}</div>${btns(c.buttons)}</div>`).join('')}</div>`;
+  return html;
+}
+function updateCreatePreview(){
+  const el=$id('createPreview'); if(!el) return;
+  const body=$id('newTplBody').value;
+  const n=Math.max(0,...(body.match(/\{\{(\d+)\}\}/g)||[]).map(m=>Number(m.slice(2,-2))));
+  $id('tplExamplesWrap').style.display=n?'':'none';
+  if(_tplKind==='carousel'){
+    const fmt=$id('newTplCardFormat').value;
+    el.innerHTML=waPreviewHtml({body, card_format:fmt, cards:_tplCards.map(c=>({body:c.body, media_url:c.media&&c.media.format===fmt?c.media.url:'', buttons:c.btns.filter(b=>b.type).map(b=>({type:b.type,text:b.text}))}))});
+    return;
+  }
+  const hf=$id('newTplHeaderType').value;
+  el.innerHTML=waPreviewHtml({header_format:hf, header_text:$id('newTplHeader').value, media_url:_tplHeaderMedia?.url, body, footer:$id('newTplFooter').value,
+    buttons:[0,1,2].map(i=>({type:$id('tplBtnType'+i).value, text:$id('tplBtn'+i).value}))});
+}
+
+try{ updateCreatePreview(); }catch(e){}
 
 // ── SEND TEMPLATE BROADCAST ──
 function _tplBeforeUnload(e){ e.preventDefault(); e.returnValue=''; }
@@ -3306,6 +3783,10 @@ async function sendTemplateBroadcast(){
   if(_tplSending) return; // double-click / double-tap guard
   if(!selectedTemplate){ alert('Please select a template first.'); return; }
   if(!metaSelectedIds.size){ alert('Please select at least one lead.'); return; }
+  if(rtIsRich(selectedTemplate)){
+    const missing=_rtSend.header?!_rtSend.header.url:_rtSend.cards.some(c=>!c.url);
+    if(missing){ alert(_rtSend.header?'Upload the header image/video first (Step 2).':'Upload media for every carousel card first (Step 2).'); return; }
+  }
 
   const {unique:leads,dupes}=tplAudience(allLeads.filter(l=>metaSelectedIds.has(String(l.Id))));
   if(!confirm(`Send "${selectedTemplate.name}" to ${leads.length} lead${leads.length!==1?'s':''}?`+
@@ -3317,6 +3798,7 @@ async function sendTemplateBroadcast(){
   const vars=[];
   for(let i=1;i<=varCount;i++) vars.push($id('var'+i)?.value||'');
   const personalize=$id('varPersonalize').value==='yes';
+  const richSend=rtIsRich(selectedTemplate);
 
   const btn=$id('tplSendBtn');
   btn.disabled=true; btn.classList.add('sending');
@@ -3349,6 +3831,35 @@ async function sendTemplateBroadcast(){
       if(!personalize) return v;
       return v.replace(/\{\{name\}\}/gi, lead.Name||'').replace(/\{\{product\}\}/gi, lead.InterestedProduct||'');
     });
+
+    // Image/video header and carousel templates: straight to Meta by phone number, since
+    // Chatwoot's template send can't carry header media or carousel cards.
+    if(richSend){
+      if(!lead.Phone){
+        failed++; appendLog('tpl',`⚠️ ${esc(lead.Name||'lead')} — no phone number on file`);
+        tick(i+1); continue;
+      }
+      try{
+        const r=await fetch(`${CONFIG.WORKER_BASE}/broadcast/send-rich-template`,{
+          method:'POST', headers:ncAuthHeaders({'Content-Type':'application/json'}),
+          body:JSON.stringify({phone:lead.Phone, lead_id:lead.Id,
+            template:{name:selectedTemplate.name, language:selectedTemplate.language||selectedTemplate.language_code||'en', components:selectedTemplate.components||[]},
+            vars:resolvedVars, header_media_url:_rtSend.header?.url||'',
+            cards:_rtSend.cards.map((c,ci)=>({media_url:c.url, vars:rtCardVars(ci, personalize, lead)})),
+            ...(_selectedInboxId?{inbox_id:_selectedInboxId}:{})})
+        });
+        const data=await r.json().catch(()=>({}));
+        if(!r.ok) throw new Error(data.error||('HTTP '+r.status));
+        sent++; sentIds.add(String(lead.Id));
+        appendLog('tpl',`✅ ${esc(lead.Name||lead.Phone)} — sent`);
+      }catch(e){
+        failed++;
+        appendLog('tpl',`❌ ${esc(lead.Name||lead.Phone)} — ${esc(e.message)}`);
+      }
+      tick(i+1);
+      await sleep(400);
+      continue;
+    }
 
     // No existing WhatsApp conversation (e.g. a Google Sheet import that's never messaged in) —
     // Chatwoot has nothing to deliver into, but an approved template can still reach a cold phone
@@ -3447,18 +3958,31 @@ async function submitTemplate(){
   const body=$id('newTplBody').value.trim();
   const category=$id('newTplCategory').value;
   const language=$id('newTplLang').value;
-  const header=$id('newTplHeader').value.trim();
+  const headerFormat=$id('newTplHeaderType').value;
+  const header=headerFormat==='TEXT'?$id('newTplHeader').value.trim():'';
   const footer=$id('newTplFooter').value.trim();
-  const buttons=[0,1,2].map(i=>$id(`tplBtn${i}`)?.value.trim()).filter(Boolean);
+  const buttons=[0,1,2].map(i=>({type:$id('tplBtnType'+i).value, text:$id(`tplBtn${i}`)?.value.trim(), url:$id('tplBtnVal'+i).value.trim(), phone_number:$id('tplBtnVal'+i).value.trim()})).filter(b=>b.text);
+  const body_examples=$id('newTplExamples').value.split(',').map(x=>x.trim()).filter(Boolean);
+  const fail=(m)=>{ $id('createMsg').textContent=m; $id('createMsg').style.color='var(--red)'; };
 
-  if(!name||!body){ $id('createMsg').textContent='Name and body are required.'; $id('createMsg').style.color='var(--red)'; return; }
+  if(!name||!body){ fail('Name and body are required.'); return; }
+  let extra;
+  if(_tplKind==='carousel'){
+    const fmt=$id('newTplCardFormat').value;
+    if(_tplCards.some(c=>!c.media||c.media.format!==fmt)){ fail(`Upload ${fmt==='VIDEO'?'a video':'an image'} for every card.`); return; }
+    extra={kind:'carousel', media_format:fmt, cards:_tplCards.map(c=>({media_key:c.media.key, body:c.body.trim(), buttons:c.btns.filter(b=>b.type&&b.text.trim()).map(b=>({type:b.type, text:b.text.trim(), url:b.val.trim()}))}))};
+  }else{
+    if((headerFormat==='IMAGE'||headerFormat==='VIDEO')&&!_tplHeaderMedia){ fail(`Upload the header ${headerFormat==='VIDEO'?'video':'image'} first.`); return; }
+    extra={header_format:headerFormat, header, footer, ...(_tplHeaderMedia&&(headerFormat==='IMAGE'||headerFormat==='VIDEO')?{header_media_key:_tplHeaderMedia.key}:{}), ...(buttons.length?{buttons}:{})};
+  }
+  $id('createMsg').textContent='Submitting…'; $id('createMsg').style.color='var(--muted)';
 
   try{
     const inboxId=_selectedInboxId||getSelectedInboxId('createTplInboxSelect')||null;
     const r=await fetch(`${CONFIG.WORKER_BASE}/broadcast/templates`,{
       method:'POST',
       headers:ncAuthHeaders({'Content-Type':'application/json'}),
-      body:JSON.stringify({name,category,language,body,header,footer,...(inboxId?{inbox_id:inboxId}:{}),...(buttons.length?{buttons}:{})})
+      body:JSON.stringify({name,category,language,body,body_examples,...extra,...(inboxId?{inbox_id:inboxId}:{})})
     });
     const data=await r.json().catch(()=>({}));
     if(!r.ok) throw new Error(data.error||('HTTP '+r.status));

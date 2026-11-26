@@ -3056,6 +3056,15 @@ disabled one, takes exactly the same code path as before.
 3. Optional, for the "Claude Haiku 5.5 (Leadvyne)" option: `wrangler secret put ANTHROPIC_API_KEY`.
    Removing the secret later sends clients on that option back to Leadvyne AI (Gemini) automatically.
 
+**Main bot replies on Claude Haiku 5.5 (all clients without their own key):** once
+`ANTHROPIC_API_KEY` is set, every customer reply (`engineCallLlm`) is written by shared Claude Haiku
+5.5 (low effort, 12 s limit), billed to Leadvyne. If Claude fails, times out or declines, shared
+Gemini (`gemini-2.5-flash`) answers instead, so customers always get a reply. Clients with their own
+AI key keep using it first. Settings → Logs shows `ai_shared_claude` / `ai_shared_gemini` per turn.
+Follow-ups, the intent classifier and dashboard helpers stay on Gemini. To go back to Gemini only,
+set the Worker variable `REPLY_AI=gemini` (no deploy of code needed: `wrangler.toml` `[vars]` or the
+dashboard).
+
 **What runs on the client's key:**
 - Bot replies (`engineCallLlm`)
 - Intent/sentiment classification
@@ -9896,3 +9905,27 @@ accepts both new numbers and Business app numbers. For a Business app number Met
 the number up (only when the account has exactly one), subscribes `messages` + `smb_message_echoes`
 (replies sent from the phone app reach Chatwoot, where the bot treats them like a person replying),
 and never re-registers the number. New numbers are connected exactly as before.
+
+## Lead Routing → 🤝 Hand ready buyers to their assigned person
+
+Optional, per account, off by default (`lead_routing.buyerHandoff = {enabled, message?}`); not shown
+to or used for travel agencies. Rules in `cloudflare-worker/buyer-handoff.js`, wiring in
+`engineBuyerHandoffTurn` (worker.js).
+
+When all of these hold for a customer message, the bot sends a **"Chat with <name>"** WhatsApp
+button (a `wa.me` link with a first message typed in; a plain link if the Cloud API can't send the
+button) and then stays silent for that customer:
+
+1. **Buying intent:** words like "I'll take it", "how do I pay", "order this", "venam", or the
+   classifier's `BOOKING` intent, or a win probability of 80+.
+2. **Details shared:** a business message in the chat with a price, or a description of 150+
+   characters.
+3. **Photo shared:** a photo the business (bot or agent) sent in this chat (`lead_messages`).
+4. The lead isn't already handed over, and hasn't had this button before (`BuyerHandoffTo`).
+
+The person is the lead's Owner, else the routing catch-all, else the account owner. They must still
+be on the team and have a WhatsApp number in User Management, otherwise nothing is sent and Settings →
+Logs shows `buyer-handoff-no-number`. The lead is saved as a takeover in that person's name
+(`Handover=Yes`, `HandoverBy`, stage unchanged), so the bot is silent and Chats shows "Hand back to
+bot". The Chatwoot chat gets that person as assignee, the `ready-buyer` label and a private note.
+New lead columns (created automatically): `BuyerHandoffTo`, `BuyerHandoffAt`.

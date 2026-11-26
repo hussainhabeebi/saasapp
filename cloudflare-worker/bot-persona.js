@@ -270,7 +270,9 @@ export function bpInHumanHours(nowMs=Date.now(), tz='Asia/Kolkata', {start=BP_HU
   return hour>=start && hour<end;
 }
 // True when the human-hours switch is on and now is outside 9 AM – 8 PM or on a Sunday.
+// Office hours (below) also hold follow-ups: while the team is in the office, the bot sends nothing.
 export function bpFollowupHold(c, nowMs=Date.now()){
+  if(bpOfficeHoursHold(c, nowMs)) return true;
   const cfg=bpConfig(c);
   if(!cfg.human_hours) return false;
   const tz=parseObj(c?.bot_config).timezone||'Asia/Kolkata';
@@ -309,3 +311,196 @@ export function bpUnrelatedMediaReply(lang){
   if(lang==='hi') return 'हमारी टीम इसे देखकर जवाब देगी 🙏';
   return 'Our team will take a look at this and reply to you 🙏';
 }
+
+// ── Office hours (Settings → Persona & Tone → 🕔 Office hours & WhatsApp agent) ─────────────────
+// bot_config keys, all absent unless the account sets them:
+//   bp_office_hours   true → the bot stays silent while the team is in the office: Monday–Saturday
+//                     from bp_office_start to bp_office_end (default 9 AM – 5 PM, the account's time
+//                     zone). It replies from 5 PM on, overnight, and all day on Sunday. Messages that
+//                     arrive in office hours are still saved to the lead and the Chats inbox.
+//   bp_office_start   first office hour, 0-23 (default 9)
+//   bp_office_end     hour the bot starts again, 1-24 (default 17 = 5 PM)
+export const BP_OFFICE_START_DEFAULT=9;
+export const BP_OFFICE_END_DEFAULT=17;
+function bpHour(v, dflt, min, max){
+  const n=Number(v);
+  return Number.isInteger(n) && n>=min && n<=max ? n : dflt;
+}
+export function bpOfficeConfig(cOrBotConfig){
+  const bc=parseObj(cOrBotConfig&&Object.prototype.hasOwnProperty.call(cOrBotConfig,'bot_config')?cOrBotConfig.bot_config:cOrBotConfig);
+  let start=bpHour(bc.bp_office_start, BP_OFFICE_START_DEFAULT, 0, 23);
+  let end=bpHour(bc.bp_office_end, BP_OFFICE_END_DEFAULT, 1, 24);
+  if(end<=start){ start=BP_OFFICE_START_DEFAULT; end=BP_OFFICE_END_DEFAULT; }
+  return {on:bc.bp_office_hours===true, start, end, tz:bc.timezone||'Asia/Kolkata'};
+}
+// True during office hours: Monday–Saturday, start ≤ local hour < end. Sunday is never office time.
+export function bpInOfficeHours(nowMs=Date.now(), tz='Asia/Kolkata', {start=BP_OFFICE_START_DEFAULT, end=BP_OFFICE_END_DEFAULT}={}){
+  const {hour, weekday}=bpLocalParts(nowMs, tz);
+  if(weekday==='Sun') return false;
+  return hour>=start && hour<end;
+}
+// True when the office-hours switch is on and the team is in the office now → the bot stays quiet.
+export function bpOfficeHoursHold(c, nowMs=Date.now()){
+  const o=bpOfficeConfig(c);
+  return o.on && bpInOfficeHours(nowMs, o.tz, o);
+}
+// "9 AM – 5 PM" for logs and the dashboard.
+export function bpHourLabel(h){
+  const n=((h%24)+24)%24;
+  if(n===0) return '12 AM';
+  if(n===12) return '12 PM';
+  return n<12?`${n} AM`:`${n-12} PM`;
+}
+
+// ── WhatsApp agent (same card) ──────────────────────────────────────────────────────────────────
+//   bp_wa_agent       true → the bot talks as the business's WhatsApp agent: it introduces itself
+//                     that way in its first reply, and says so whenever a customer asks who they
+//                     are talking to, so customers are never unsure whether a person is typing.
+//   bp_agent_name     optional name the agent uses ("Riya"), at most 40 characters
+export function bpAgentConfig(cOrBotConfig){
+  const bc=parseObj(cOrBotConfig&&Object.prototype.hasOwnProperty.call(cOrBotConfig,'bot_config')?cOrBotConfig.bot_config:cOrBotConfig);
+  const name=typeof bc.bp_agent_name==='string'?bc.bp_agent_name.replace(/\s+/g, ' ').trim().slice(0, 40):'';
+  return {on:bc.bp_wa_agent===true, name};
+}
+// history: the chat so far ({role, content}). The first reply is the one with no earlier bot message.
+export function bpAgentPromptBlock(agent, {businessName='', history=[]}={}){
+  if(!agent?.on) return '';
+  const biz=String(businessName||'').trim()||'the business';
+  const who=agent.name?`${agent.name}, ${biz}'s WhatsApp agent`:`${biz}'s WhatsApp agent`;
+  const intro=agent.name?`Hi, I'm ${agent.name}, ${biz}'s WhatsApp agent.`:`Hi, this is ${biz}'s WhatsApp agent.`;
+  const firstReply=!(history||[]).some(m=>m && (m.role==='assistant' || m.role==='bot'));
+  const lines=[
+    `You are ${who}. Speak as the business's WhatsApp agent, so the customer always knows they are chatting with the WhatsApp agent and not with the owner or a staff member at the shop. Never pretend to be a specific staff member, and never call yourself an AI model or a chatbot.`,
+    `If the customer asks who this is, whether they are talking to a person or a bot, or asks for a person, say you are ${biz}'s WhatsApp agent and that someone from the team can join the chat if they want.`,
+  ];
+  if(firstReply) lines.push(`FIRST REPLY: This is your first message in this chat. Start with a one-line introduction such as "${intro}", then answer what the customer asked. Do not repeat this introduction in later messages.`);
+  return '\n\nWHATSAPP AGENT (follow this over the default style):\n'+lines.map(l=>'- '+l).join('\n');
+}
+
+// ── Smarter WhatsApp agent (Settings → Persona & Tone → 🧠 Smarter WhatsApp agent) ─────────────
+// Four more switches, separate from the twelve above (and not part of "Turn all on"). Every one is
+// off unless the account switches it on, so nothing changes for an account that never touches them.
+//   bp_wa_reactions   a pure "ok" / "thanks" / 👍 after a bot message that asked nothing gets a
+//                     WhatsApp emoji reaction on the customer's message instead of another text
+//   bp_wa_quote       the customer sent several messages in a row → the reply quotes (WhatsApp
+//                     "reply") the earlier message whose question it answers
+//   bp_let_me_check   the answer isn't in the bot's knowledge → "Let me check with the team and get
+//                     back to you" instead of a guess; the chat gets the bot-checking label and a
+//                     private note saying what to check
+//   bp_learn_voice    the bot keeps learning how the team writes from their own WhatsApp replies
+//                     (bot_voice_samples) and copies that tone; the business can add, edit, switch
+//                     off or delete any sample and write / amend tone notes (bp_voice_notes)
+export const BP_SMART_TOGGLES=['bp_wa_reactions','bp_wa_quote','bp_let_me_check','bp_learn_voice'];
+export const BP_VOICE_NOTES_MAX=1000;
+export function bpSmartConfig(cOrBotConfig){
+  const bc=parseObj(cOrBotConfig&&Object.prototype.hasOwnProperty.call(cOrBotConfig,'bot_config')?cOrBotConfig.bot_config:cOrBotConfig);
+  const out={};
+  for(const k of BP_SMART_TOGGLES) out[k.slice(3)]=bc[k]===true;
+  out.voice_notes=typeof bc.bp_voice_notes==='string'?bc.bp_voice_notes.trim().slice(0, BP_VOICE_NOTES_MAX):'';
+  out.any=BP_SMART_TOGGLES.some(k=>bc[k]===true);
+  return out;
+}
+
+// ── Emoji reaction instead of a reply ────────────────────────────────────────────────────────────
+const ACK_TAIL='(?:\\s*(?:da|bro|sir|madam|ma\'?am|chetta|chechi|dear|ji|machane))?';
+const ACK_THANKS_RE=new RegExp(`^(?:ok(?:ay|k)?\\s*,?\\s*)?(?:thanks?(?:\\s*(?:a\\s*lot|so\\s*much|again))?|thank\\s*(?:you|u)(?:\\s*(?:so\\s*much|very\\s*much))?|thx|tq|ty|many\\s*thanks|nanni|nandi)${ACK_TAIL}$`, 'i');
+const ACK_OK_RE=new RegExp(`^(?:ok+|okay|okie|okey|k{1,3}|sure|fine|alright|all\\s*right|noted|done|cool|great|super|perfect|got\\s*it|sheri|seri|sari|ok\\s*(?:sheri|seri|done|noted|fine))${ACK_TAIL}(?:\\s*,?\\s*(?:thanks?|thank\\s*(?:you|u)|tq))?$`, 'i');
+const ACK_EMOJI_RE=/^(?:[👍🙏👌❤♥😊🙂✅🤝💯]|️|[\u{1F3FB}-\u{1F3FF}]|\s)+$/u;
+// The customer's message → the emoji to react with, or '' to reply as usual. lastBotMsg is the bot's
+// previous message: if it asked something (or offered buttons), "ok" is an answer and gets a reply.
+export function bpAckReaction(text, lastBotMsg=''){
+  const t=String(text||'').trim().replace(/\s+/g, ' ');
+  const last=String(lastBotMsg||'');
+  if(!t || t.length>40 || !last.trim()) return '';
+  if(/[?？]/.test(last) || /^\s*OPTIONS:/im.test(last)) return '';
+  if(ACK_EMOJI_RE.test(t)) return /[🙏❤♥]/u.test(t)?'❤️':'👍';
+  const words=t.replace(/[.!,🙏😊🙂👍❤️♥]+/gu, ' ').replace(/\s+/g, ' ').trim();
+  if(!words) return '';
+  if(ACK_THANKS_RE.test(words)) return '❤️';
+  if(ACK_OK_RE.test(words)) return '👍';
+  return '';
+}
+
+// ── Quote the message being answered ─────────────────────────────────────────────────────────────
+const QUESTION_START_RE=/^(?:what|when|where|which|who|whom|why|how|is|are|am|do|does|did|can|could|will|would|should|shall|may|any|have|has|price|rate|cost|ethra|evide|enthu|ethu|undo|undu|kittumo|pattumo)\b/i;
+export function bpLooksLikeQuestion(text){
+  const t=String(text||'').trim();
+  return /[?？]\s*$/.test(t) || QUESTION_START_RE.test(t);
+}
+// parts: the burst's customer messages, oldest first ({messageId, text}). Returns the Chatwoot
+// message id to quote, or '' when quoting would not help (one message, or the question is the last one).
+export function bpPickQuoteTarget(parts=[]){
+  const list=(parts||[]).filter(p=>p && p.messageId && String(p.text||'').trim());
+  if(list.length<2) return '';
+  for(let i=list.length-1; i>=0; i--){
+    if(!bpLooksLikeQuestion(list[i].text)) continue;
+    return i===list.length-1?'':String(list[i].messageId);
+  }
+  return '';
+}
+
+// ── "Let me check" when unsure ───────────────────────────────────────────────────────────────────
+export const BP_CHECK_RULE='WHEN UNSURE, CHECK: If the customer asks for something the information above does not cover (a price, stock, a date or slot, a policy, a discount, a custom request), do not guess and do not make anything up. Say briefly, in the customer\'s language, that you will check with the team and get back to them (e.g. "Let me check this with the team and get back to you shortly."). Then write, as the very FIRST line of your reply, CHECK: followed by what the team must check, in English, in under 15 words. That line is removed before the customer sees the reply. Only do this when you really cannot answer; whenever the answer is in the information above, answer normally.';
+const CHECK_LINE_RE=/^[ \t]*\[?[ \t]*\**[ \t]*CHECK[ \t]*\**[ \t]*[:：][ \t]*(.*?)[ \t]*\]?[ \t]*$/gim;
+// Takes the CHECK: line(s) out of the reply → {text: what the customer reads, check: what to check}.
+export function bpExtractCheck(text){
+  let check='';
+  const out=String(text||'').replace(CHECK_LINE_RE, (m, what)=>{ if(!check) check=String(what||'').replace(/\*+/g, '').trim().slice(0, 200); return ''; })
+    .replace(/\n{3,}/g, '\n\n').trim();
+  return {text:out, check};
+}
+// The customer-facing line when the AI wrote nothing but the CHECK: line.
+export function bpCheckReply(lang){
+  if(lang==='ml') return 'ഇത് ടീമിനോട് ചോദിച്ചിട്ട് ഉടനെ അറിയിക്കാം 🙏';
+  if(lang==='ta') return 'இதை டீமிடம் கேட்டு விரைவில் சொல்கிறேன் 🙏';
+  if(lang==='hi') return 'मैं टीम से पूछकर आपको जल्दी बताता हूँ 🙏';
+  return 'Let me check this with the team and get back to you shortly 🙏';
+}
+
+// ── Learn the business's own voice ───────────────────────────────────────────────────────────────
+export const BP_VOICE_MAX_AUTO=150;   // newest learned (team) samples kept per account
+export const BP_VOICE_MAX_MANUAL=100; // samples the business adds itself
+export const BP_VOICE_PROMPT_SAMPLES=8;
+export function bpCleanVoiceText(text, max=600){
+  return String(text||'').replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, max);
+}
+// Is a team message worth learning from? Real words, not just a link, a menu or a one-letter "k".
+export function bpVoiceSampleOk(text){
+  const t=bpCleanVoiceText(text, 2000);
+  if(t.length<4 || t.length>600) return false;
+  if(/^https?:\/\/\S+$/i.test(t) || /^\s*OPTIONS:/im.test(t)) return false;
+  return (t.match(/\p{L}/gu)||[]).length>=3;
+}
+function voiceWords(s){ return new Set(String(s||'').toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)||[]); }
+// Picks the samples shown to the AI: the business's own (manual) samples first, then the ones
+// closest to what the customer just wrote, then the newest.
+export function bpPickVoiceSamples(samples=[], userText='', max=BP_VOICE_PROMPT_SAMPLES){
+  const q=voiceWords(userText);
+  const seen=new Set();
+  return (samples||[])
+    .filter(s=>s && s.enabled!==0 && s.enabled!==false && String(s.text||'').trim())
+    .map(s=>{
+      let overlap=0;
+      for(const w of voiceWords(`${s.customer_text||''} ${s.text}`)) if(q.has(w)) overlap++;
+      return {s, score:(s.source==='manual'?3:0)+Math.min(overlap, 5)};
+    })
+    .sort((a, b)=>b.score-a.score || String(b.s.created_at||'').localeCompare(String(a.s.created_at||'')))
+    .map(x=>x.s)
+    .filter(s=>{ const k=bpCleanVoiceText(s.text).toLowerCase(); if(seen.has(k)) return false; seen.add(k); return true; })
+    .slice(0, max);
+}
+export function bpVoicePromptBlock({notes='', samples=[], userText=''}={}){
+  const n=String(notes||'').trim().slice(0, BP_VOICE_NOTES_MAX);
+  const picked=bpPickVoiceSamples(samples, userText);
+  if(!n && !picked.length) return '';
+  const q=s=>JSON.stringify(bpCleanVoiceText(s, 300));
+  const lines=['YOUR VOICE: Write the way this business\'s own team writes on WhatsApp. Copy their tone, word choice, greetings, language mix, emoji use and message length. Never copy prices, dates, names, links or other facts from the examples: take facts only from the information above.'];
+  if(n) lines.push(`Tone notes from the business (follow these first; they win over the examples): ${n}`);
+  if(picked.length){
+    lines.push('Real replies from the team:');
+    for(const s of picked) lines.push(String(s.customer_text||'').trim()?`  Customer: ${q(s.customer_text)} → Team: ${q(s.text)}`:`  Team: ${q(s.text)}`);
+  }
+  return '\n\n'+lines.join('\n');
+}
+// Prompt for "✨ Describe our tone" (the business reviews and edits the result before saving it).
+export const BP_VOICE_DESCRIBE_PROMPT='You study how a small business\'s team writes to customers on WhatsApp. From the real replies given, describe their writing style in 4-6 short bullet points: greeting and sign-off, formality, sentence length, language mix (e.g. English, Manglish, Malayalam), emoji use, and typical phrases they repeat. Write instructions another writer can follow ("Start with \'Hi dear\'", "Mix Malayalam words like \'sheri\' and \'undo\'"). Describe style only, never prices, products or customer details. Plain text, one bullet per line starting with "- ".';

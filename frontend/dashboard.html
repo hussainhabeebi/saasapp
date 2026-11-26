@@ -2192,6 +2192,16 @@ const ROLES = {
                 <option value="answered">✅ Answered</option>
                 <option value="never">📞 Never called</option>
               </select>
+              <!-- Follow-ups — the lead's ReminderDate (Follow-up / Reminder on the lead), see leadFollowupState. -->
+              <select class="form-input" id="leadFollowupFilter" onchange="onLeadsFilterChange()" style="flex:1;min-width:120px;padding:9px 10px" title="Filter by follow-up">
+                <option value="">All follow-ups</option>
+                <option value="due">⏰ Follow-up due</option>
+                <option value="overdue">🔴 Overdue</option>
+                <option value="today">📅 Due today</option>
+                <option value="upcoming">🗓️ Upcoming</option>
+                <option value="any">🔁 Has a follow-up</option>
+                <option value="none">No follow-up</option>
+              </select>
               <!-- Meeting state (lead ⋯ → 📅 meeting items / Cal.com) — see mtgLeadState in worker.js. -->
               <select class="form-input" id="leadMeetingFilter" onchange="onLeadsFilterChange()" style="flex:1;min-width:120px;padding:9px 10px" title="Filter by meeting status">
                 <option value="">All meetings</option>
@@ -3194,6 +3204,86 @@ const ROLES = {
             <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px">
               <button class="save-btn" id="saveBotPersona">Save</button>
               <span class="save-msg" id="saveBotPersonaMsg"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Persona & Tone → extra switches (cloudflare-worker/bot-persona.js bpOfficeConfig / bpAgentConfig).
+             Separate from the twelve Human-like chat switches: both are off until the account turns them on. -->
+        <div class="card" style="margin-bottom:14px" id="bpOfficeCard">
+          <div class="settings-section" style="margin-bottom:0">
+            <div class="s-head">🕔 Office hours &amp; WhatsApp agent</div>
+            <div class="s-note">Extra persona switches. Both are off until you turn them on. Your other bot settings don’t change.</div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🏢 Bot off during office hours</label>
+              <div class="s-note">While your team is in the office (Monday–Saturday), the bot doesn’t reply and no follow-ups go out, so your team answers chats. The bot starts at the end time (5 PM by default), works through the night and is on <b>all day Sunday</b>. Messages that arrive during office hours are still saved to Leads and Chats. Uses the time zone in your bot settings (India time if none is set).</div>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;align-items:flex-end">
+                <div style="flex:1;min-width:140px;max-width:300px"><select class="form-input" id="cfg_bp_office_hours"><option value="No">Off</option><option value="Yes">On</option></select></div>
+                <div style="flex:1;min-width:120px;max-width:160px"><div class="s-note" style="margin-bottom:4px">Office opens</div><select class="form-input" id="cfgBpOfficeStart"><option value="0">12 AM</option><option value="1">1 AM</option><option value="2">2 AM</option><option value="3">3 AM</option><option value="4">4 AM</option><option value="5">5 AM</option><option value="6">6 AM</option><option value="7">7 AM</option><option value="8">8 AM</option><option value="9" selected>9 AM</option><option value="10">10 AM</option><option value="11">11 AM</option><option value="12">12 PM</option><option value="13">1 PM</option><option value="14">2 PM</option><option value="15">3 PM</option><option value="16">4 PM</option><option value="17">5 PM</option><option value="18">6 PM</option><option value="19">7 PM</option><option value="20">8 PM</option><option value="21">9 PM</option><option value="22">10 PM</option><option value="23">11 PM</option></select></div>
+                <div style="flex:1;min-width:120px;max-width:160px"><div class="s-note" style="margin-bottom:4px">Bot starts at</div><select class="form-input" id="cfgBpOfficeEnd"><option value="1">1 AM</option><option value="2">2 AM</option><option value="3">3 AM</option><option value="4">4 AM</option><option value="5">5 AM</option><option value="6">6 AM</option><option value="7">7 AM</option><option value="8">8 AM</option><option value="9">9 AM</option><option value="10">10 AM</option><option value="11">11 AM</option><option value="12">12 PM</option><option value="13">1 PM</option><option value="14">2 PM</option><option value="15">3 PM</option><option value="16">4 PM</option><option value="17" selected>5 PM</option><option value="18">6 PM</option><option value="19">7 PM</option><option value="20">8 PM</option><option value="21">9 PM</option><option value="22">10 PM</option><option value="23">11 PM</option><option value="24">12 AM</option></select></div>
+              </div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">💬 Introduce the bot as your WhatsApp agent</label>
+              <div class="s-note">The bot’s first reply says who it is, e.g. “Hi, I’m Riya, Couplo’s WhatsApp agent.” If a customer asks “is this a person?” or wants to talk to someone, it says it’s the WhatsApp agent and that a team member can join. Customers always know who they’re chatting with.</div>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;align-items:flex-end">
+                <div style="flex:1;min-width:140px;max-width:300px"><select class="form-input" id="cfg_bp_wa_agent"><option value="No">Off</option><option value="Yes">On</option></select></div>
+                <div style="flex:1;min-width:160px;max-width:300px"><div class="s-note" style="margin-bottom:4px">Agent name (optional)</div><input class="form-input" id="cfgBpAgentName" maxlength="40" placeholder="e.g. Riya"></div>
+              </div>
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px">
+              <button class="save-btn" id="saveBotOfficeAgent">Save</button>
+              <span class="save-msg" id="saveBotOfficeAgentMsg"></span>
+            </div>
+          </div>
+        </div>
+
+
+        <!-- Persona & Tone → 🧠 Smarter WhatsApp agent (cloudflare-worker/bot-persona.js bpSmartConfig).
+             Four more switches, all off until the account turns them on. Voice samples: /bp-voice/*. -->
+        <div class="card" style="margin-bottom:14px" id="bpSmartCard">
+          <div class="settings-section" style="margin-bottom:0">
+            <div class="s-head">🧠 Smarter WhatsApp agent</div>
+            <div class="s-note">Optional. Every switch is off until you turn it on, and each works on its own. Your other bot settings don’t change.</div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">👍 React instead of replying to “ok” and “thanks”</label>
+              <div class="s-note">When the customer only says “ok”, “thanks”, “sheri” or sends 👍 after a bot message that didn’t ask anything, the bot puts a 👍 or ❤️ reaction on their message instead of sending another text. If the bot had asked a question, “ok” is treated as an answer and gets a normal reply. WhatsApp Cloud API numbers only.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bp_wa_reactions"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">↩️ Quote the message being answered</label>
+              <div class="s-note">When the customer sends several messages in a row (“price of the red one?” then “need it by Friday”), the reply quotes the message with the question, the way people reply on WhatsApp. If your Chatwoot can’t send quotes, the reply goes out normally.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bp_wa_quote"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🔎 “Let me check” when unsure</label>
+              <div class="s-note">If the answer isn’t in your bot’s knowledge (a price, stock, a date, a special request), the bot doesn’t guess. It says “Let me check this with the team and get back to you”, and the chat gets the <code>bot-checking</code> label and a private note saying what to check, so your team can reply.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bp_let_me_check"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🗣️ Learn our voice</label>
+              <div class="s-note">The bot keeps learning how your team writes. Every reply a person on your team types in Chats is saved as a sample (newest 150), and the bot copies that tone: greetings, language mix, emoji, message length. It never copies prices or customer details from them. You can add your own samples, edit or switch off any sample, and write tone notes. Changes apply to the next reply.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bp_learn_voice"><option value="No">Off</option><option value="Yes">On</option></select></div>
+              <div style="margin-top:12px;max-width:640px">
+                <div class="s-note" style="margin-bottom:4px">Tone notes (optional, these win over the samples)</div>
+                <textarea class="form-input" id="cfgBpVoiceNotes" rows="4" maxlength="1000" placeholder="e.g. Start with “Hi dear”. Mix Manglish words like “sheri”, “undo”. Short messages, one emoji at most."></textarea>
+                <div style="margin-top:6px"><button class="save-btn" type="button" id="bpVoiceDescribe" style="background:transparent;color:inherit;border:1px solid var(--line)">✨ Describe our tone from the samples</button> <span class="save-msg" id="bpVoiceDescribeMsg"></span></div>
+              </div>
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px">
+              <button class="save-btn" id="saveBotSmart">Save</button>
+              <span class="save-msg" id="saveBotSmartMsg"></span>
+            </div>
+            <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--line)" id="bpVoiceSamplesBox">
+              <label class="form-label">📚 Voice samples</label>
+              <div class="s-note">Samples marked “Yours” are ones you added or edited; they are never removed automatically. Edit a learned sample to correct it, or switch it off so the bot stops copying it.</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;max-width:640px">
+                <input class="form-input" id="bpVoiceNewCustomer" maxlength="300" placeholder="Customer says (optional), e.g. rate of the baby set?" style="flex:1;min-width:200px">
+                <input class="form-input" id="bpVoiceNewText" maxlength="600" placeholder="Your team replies, e.g. ₹899 dear, free delivery 😊" style="flex:1;min-width:200px">
+                <button class="save-btn" type="button" id="bpVoiceAdd">Add sample</button>
+              </div>
+              <div class="save-msg" id="bpVoiceMsg" style="margin-top:6px"></div>
+              <div id="bpVoiceList" style="margin-top:8px;max-width:760px">Loading…</div>
             </div>
           </div>
         </div>
@@ -4584,8 +4674,8 @@ const ROLES = {
               <span class="save-msg" id="saveHilloraStaffPhoneMsg"></span>
             </div>
             <div id="hospHilloraIntroRow" style="display:none;align-items:flex-start;gap:10px;flex-wrap:wrap;padding:10px 0 10px 48px;border-bottom:1px solid var(--line)">
-              <div style="flex:1;min-width:180px"><b style="font-size:13px;font-weight:600">↳ Hillora · Intro message</b><div class="s-note" style="margin:2px 0 0">The first message a guest gets, with the stay questions. Leave blank for the default (“Greetings From <b>Hillora Tales Vagamon</b> 🌲😊 … Please provide the following details …”). Keep the question labels (Name, Check-in Date, Check-out Date, How many rooms, Requirement, Pool Preference, Adults, Age 6–12 years, Below 6 years) so the guest's reply is read correctly.</div></div>
-              <textarea class="form-input" id="cfgHilloraIntro" rows="8" style="max-width:360px;width:100%;font-family:inherit" placeholder="Greetings From *Hillora Tales Vagamon* 🌲😊&#10;&#10;Please provide the following details to check availability and rates 👇🏼&#10;&#10;*Name:*&#10;..."></textarea>
+              <div style="flex:1;min-width:180px"><b style="font-size:13px;font-weight:600">↳ Hillora · Intro message</b><div class="s-note" style="margin:2px 0 0">The first message a guest gets, with the stay questions. Leave blank for the default (“Greetings From <b>Hillora Tales Vagamon</b> 🌲😊 … 🎥 virtual tour video … Please provide the following details …”). The questions are asked only here — later messages don't repeat them. Keep the question labels (Name, Check-in Date, Check-out Date, How many rooms, Requirement, Pool Preference, Adults, Age 6–12 years, Below 6 years) so the guest's reply is read correctly.</div></div>
+              <textarea class="form-input" id="cfgHilloraIntro" rows="8" style="max-width:360px;width:100%;font-family:inherit" placeholder="Greetings From *Hillora Tales Vagamon* 🌲😊&#10;&#10;🎥 Take a Virtual Tour of Hillora Tales Vagamon!&#10;...&#10;&#10;Please provide the following details to check availability and rates 👇🏼&#10;&#10;*Name:*&#10;..."></textarea>
               <button class="save-btn" id="saveHilloraIntro">Save</button>
               <span class="save-msg" id="saveHilloraIntroMsg"></span>
             </div>
@@ -8677,12 +8767,35 @@ function isReactivationCandidate(l){
   return l.OptOut!=='Yes' && (isLostLead(l) || parseTags(l.Tags).some(t=>t.toLowerCase()==='cold'));
 }
 
+// Follow-ups (Leads → ⏰ Follow-ups tab / "All follow-ups" filter). ReminderDate is a date or a
+// datetime-local value; it is compared by the day, in the user's own time zone.
+function leadsLocalToday(){ const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+function leadFollowupState(l, today=leadsLocalToday()){
+  const day=String(l?.ReminderDate||'').slice(0,10);
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(day)) return '';
+  return day<today?'overdue':day===today?'today':'upcoming';
+}
+function leadMatchesFollowupFilter(l, f, today){
+  const st=leadFollowupState(l, today);
+  if(f==='none') return !st;
+  if(f==='any') return !!st;
+  if(f==='due') return st==='overdue'||st==='today';
+  return st===f;
+}
+const isOpenFollowupLead=l=>!!leadFollowupState(l)&&!isWonLead(l)&&!isLostLead(l);
+function leadFollowupLabel(l){
+  const st=leadFollowupState(l);
+  if(st==='overdue') return '⏰ Overdue';
+  if(st==='today') return '⏰ Today';
+  return st?'⏰ '+fmtDateShort(String(l.ReminderDate).slice(0,10)):'';
+}
 function applyLeadsViewFilter(leads){
   let out=leads;
   if(_leadsActiveView!=='unmatched') out=leadsInScope(out); // Unmatched is by definition nobody's
   if(_leadsActiveView==='needs_action') out=out.filter(l=>leadNeedsActionScore(l)>0);
   else if(_leadsActiveView==='reactivate') out=out.filter(isReactivationCandidate);
   else if(_leadsActiveView==='hot') out=out.filter(isActiveHotLead);
+  else if(_leadsActiveView==='followups') out=out.filter(isOpenFollowupLead);
   else if(_leadsActiveView==='unmatched') out=out.filter(l=>!l.Owner);
 
   const q=($id('leadSearch')?.value||'').toLowerCase();
@@ -8712,6 +8825,8 @@ function applyLeadsViewFilter(leads){
   if(srcf) out=out.filter(l=>(l.Source||'')===srcf);
   const callf=$id('leadCallFilter')?.value||'';
   if(callf) out=out.filter(l=>leadMatchesCallFilter(l,callf));
+  const fuf=$id('leadFollowupFilter')?.value||'';
+  if(fuf){ const today=leadsLocalToday(); out=out.filter(l=>leadMatchesFollowupFilter(l,fuf,today)); }
   const mtgf=$id('leadMeetingFilter')?.value||'';
   if(mtgf) out=out.filter(l=>mtgf==='none'?!_mtgStates[l.Id]:_mtgStates[l.Id]?.state===mtgf);
   const ctyf=$id('leadCountryFilter')?.value||'';
@@ -8730,6 +8845,7 @@ function applyLeadsViewFilter(leads){
 // lost) leads go last.
 const LEADS_ORDER_CLOSED=new Set(['won','converted','lost']);
 function sortLeadsForView(list){
+  if(_leadsActiveView==='followups') return list.slice().sort((a,b)=>String(a.ReminderDate||'').slice(0,16)<String(b.ReminderDate||'').slice(0,16)?-1:String(a.ReminderDate||'').slice(0,16)>String(b.ReminderDate||'').slice(0,16)?1:0);
   const tierOf=l=>LEADS_ORDER_CLOSED.has(l.Stage)?3:leadCallTier(l);
   return list.map(l=>({l,tier:tierOf(l),last:leadLastCallIso(l),due:(l.ReminderDate||'').slice(0,16)}))
     .sort((a,b)=>{
@@ -8892,6 +9008,7 @@ function renderLeadsViewTabs(){
   const mine=leadsInScope(allLeads); // tab counts match the list the user is looking at
   const needsActionCount=mine.filter(l=>leadNeedsActionScore(l)>0).length;
   const reconnectCount=mine.filter(isReactivationCandidate).length;
+  const followupCount=mine.filter(isOpenFollowupLead).length;
   const saved=getLeadSavedViews();
   const tab=(id,label,count)=>`<button class="lv-tab${_leadsActiveView===id?' active':''}" onclick="selectLeadsView('${id}')">${label}${count!==undefined?` (${count})`:''}</button>`;
   // Unmatched tab — only for account owner when routing is on and round-robin is not catching everything
@@ -8900,6 +9017,7 @@ function renderLeadsViewTabs(){
   const unmatchedCount=showUnmatched?allLeads.filter(l=>!l.Owner).length:0;
   wrap.innerHTML=
     tab('needs_action','🎯 Needs Action',needsActionCount)+
+    tab('followups','⏰ Follow-ups',followupCount)+
     tab('all','📋 All Leads')+
     (_leadsActiveView==='hot'?tab('hot','🔥 Hot',mine.filter(isActiveHotLead).length):'')+
     saved.map(v=>`<span class="lv-tab${_leadsActiveView===v.id?' active':''}" onclick="selectLeadsView('${v.id}')">⭐ ${esc(v.name)}<span class="lv-x" onclick="event.stopPropagation();deleteLeadsSavedView('${v.id}')" title="Delete this view">✕</span></span>`).join('')+
@@ -8919,6 +9037,7 @@ function selectLeadsView(id){
   if($id('leadSourceFilter')) $id('leadSourceFilter').value=saved?.source||'';
   if($id('leadCallFilter')) $id('leadCallFilter').value=saved?.call||'';
   if($id('leadMeetingFilter')) $id('leadMeetingFilter').value=saved?.meeting||'';
+  if($id('leadFollowupFilter')) $id('leadFollowupFilter').value=saved?.followup||'';
   if($id('leadCountryFilter')) $id('leadCountryFilter').value=saved?.country||'';
   if($id('leadDestFilter')){ if(saved?.destination) renderLeadsDestFilterOptions(); $id('leadDestFilter').value=saved?.destination||''; }
   _leadsPage=1;
@@ -8931,7 +9050,7 @@ async function promptSaveLeadsView(){
     stages:_leadsFilter.stages.slice(), tag:_leadsFilter.tag||'',
     owner:$id('leadOwnerFilter')?.value||'', mineOnly:_leadsOwnerScope==='mine', score:$id('leadScoreFilter')?.value||'',
     product:$id('leadProductFilter')?.value||'', source:$id('leadSourceFilter')?.value||'',
-    call:$id('leadCallFilter')?.value||'', meeting:$id('leadMeetingFilter')?.value||'', country:$id('leadCountryFilter')?.value||'',
+    call:$id('leadCallFilter')?.value||'', meeting:$id('leadMeetingFilter')?.value||'', followup:$id('leadFollowupFilter')?.value||'', country:$id('leadCountryFilter')?.value||'',
     destination:$id('leadDestFilter')?.value||'',
   };
   const list=[...getLeadSavedViews(), view];
@@ -9223,7 +9342,7 @@ function setLeadsDestination(key){
 }
 // Active-filter pills (HubSpot/Pipedrive style): each set dropdown shows as a removable pill, so on
 // a phone — where the dropdowns are folded away — it's still obvious why the list is narrowed.
-const LEADS_PILL_FILTERS=[['leadOwnerFilter','👤'],['leadScoreFilter',''],['leadSourceFilter','Source: '],['leadCallFilter',''],['leadMeetingFilter',''],
+const LEADS_PILL_FILTERS=[['leadOwnerFilter','👤'],['leadScoreFilter',''],['leadSourceFilter','Source: '],['leadCallFilter',''],['leadFollowupFilter',''],['leadMeetingFilter',''],
   ['leadCountryFilter','🌍 '],['leadCategoryFilter',''],['leadDestFilter','📍 '],['leadProductFilter','']];
 function renderLeadsActiveFilters(){
   const box=$id('leadsActiveFilters'); if(!box) return;
@@ -9257,6 +9376,8 @@ function renderLeadsList(){
   if(!filtered.length){
     el.innerHTML=_leadsActiveView==='needs_action'
       ? '<div class="empty-state"><div class="ei">✨</div>You\'re all caught up — nothing needs action right now. Nice work!</div>'
+      : _leadsActiveView==='followups'
+        ? '<div class="empty-state"><div class="ei">⏰</div>No follow-ups scheduled. Set a follow-up date on a lead and it shows up here.</div>'
       : _leadsActiveView==='reactivate'
         ? '<div class="empty-state"><div class="ei">🌱</div>No dormant leads to reconnect with right now.</div>'
         : '<div class="empty-state"><div class="ei">💬</div>No leads match your filter.'+leadsShowAllHint()+'</div>';
@@ -9294,7 +9415,9 @@ function renderLeadsList(){
         ${scoreBadge(l.Score)}
         ${dealHealthChip(l)}
         <span class="li-date">${fmtDateShort(l.Date)}</span>
-        ${l.ReminderDate?`<span class="reminder-badge" title="${l.ReminderDate}">⏰</span>`:''}
+        ${l.ReminderDate?(_leadsActiveView==='followups'||$id('leadFollowupFilter')?.value)&&leadFollowupState(l)
+          ?`<span class="reminder-badge" title="${esc(l.ReminderDate)}"${leadFollowupState(l)==='overdue'?' style="background:#fee2e2;border-color:#fca5a5;color:#991b1b"':''}>${esc(leadFollowupLabel(l))}</span>`
+          :`<span class="reminder-badge" title="${l.ReminderDate}">⏰</span>`:''}
         ${recoveryBadgeHtml(l)}
       </div>
     </div>`;
@@ -13594,6 +13717,9 @@ function renderLeadRoutingSettings(){
   const industry=clientRecord?.industry||'general';
   const isHosp=industry==='hospitality';
   const isTravel=industry==='travel';
+  // 🤝 Hand ready buyers to their assigned person (cloudflare-worker/buyer-handoff.js) — not for travel.
+  const bhRaw=rt.buyerHandoff||{};
+  const buyerHandoff={enabled:bhRaw.enabled===true, message:typeof bhRaw.message==='string'?bhRaw.message:''};
 
   const members=getTeamMembers().filter(m=>!isAccountOwner(m.email));
   const memberOpts=members.map(m=>`<option value="${m.email}"${catchall===m.email?' selected':''}>${esc(m.name||m.email)}</option>`).join('');
@@ -13658,6 +13784,15 @@ function renderLeadRoutingSettings(){
         </label>
         <div class="s-note" style="margin-bottom:8px">A lead its owner hasn't opened (in Leads or Chats) within the set time moves to the next available teammate, who gets an alert and an email. Teammates ticked <strong>🌴 On leave</strong> above get no new leads, and their leads from the last 7 days move straight away — even with this switched off. Open orders for the lead move with it. At most 3 moves per lead, never back to someone who had it. Checked every 15 minutes.</div>
         <label style="display:flex;align-items:center;gap:6px;font-size:13px">After <select class="form-input" id="lrUnattendedHours" style="width:auto;padding:4px 8px">${[1,2,3,4,6,8,12,24,48].map(h=>`<option value="${h}"${unattended.hours===h?' selected':''}>${h}</option>`).join('')}</select> hours unopened</label>
+      </div>`:''}
+
+      ${!isTravel?`<div style="border-top:1px solid var(--line);padding-top:12px;margin-bottom:12px" id="lrBuyerHandoffBox">
+        <label style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;margin-bottom:6px">
+          <input type="checkbox" id="lrBuyerHandoffEnabled" ${buyerHandoff.enabled?' checked':''}> 🤝 Hand ready buyers to their assigned person
+        </label>
+        <div class="s-note" style="margin-bottom:8px">Optional. When a customer wants to buy (“I’ll take it”, “how do I pay”, “order this”) <strong>and</strong> your bot or team has already sent them the product details and a photo, the bot sends a <strong>“Chat with &lt;name&gt;”</strong> WhatsApp button that opens a chat with the lead’s assigned person, then stays silent for that customer. If the lead has no owner yet, it goes to the catch-all above, else to you. The teammate needs a WhatsApp number in User Management. The chat shows “A person is handling this chat”; tap <strong>Hand back to bot</strong> in Chats to turn the bot on again. Works once per lead. Works independently of auto-assignment.</div>
+        <div class="s-note" style="margin-bottom:4px">Message with the button (optional). <code>{name}</code> = the teammate’s name, <code>{customer}</code> = the customer’s first name.</div>
+        <textarea class="form-input" id="lrBuyerHandoffMessage" rows="2" maxlength="500" style="max-width:560px" placeholder="Great choice {customer}! 😊 {name} will help you complete your order. Tap below to chat on WhatsApp.">${esc(buyerHandoff.message)}</textarea>
       </div>`:''}
 
       <div style="border-top:1px solid var(--line);padding-top:12px;margin-bottom:12px">
@@ -13751,6 +13886,10 @@ async function saveLeadRouting(){
     };
     const newRouting={...existing, enabled, modes, catchall, rules, coldRealloc, hotRealloc, idleRealloc,
       assignUnassigned:{enabled:$id('lrAssignUnassigned')?.checked||false}};
+    if($id('lrBuyerHandoffEnabled')){
+      const bhMsg=($id('lrBuyerHandoffMessage')?.value||'').trim().slice(0,500);
+      newRouting.buyerHandoff={enabled:$id('lrBuyerHandoffEnabled').checked, ...(bhMsg?{message:bhMsg}:{})};
+    }
     if($id('lrUnattendedEnabled')){
       const prevUn=existing.unattended||{};
       const unEnabled=$id('lrUnattendedEnabled').checked;
@@ -15777,6 +15916,8 @@ function populateBotBehaviorPage(){
   REPLY_STYLE_FIELDS.forEach(([id,key])=>{ $id(id).value=botConfig[key]===true?'Yes':'No'; });
   RQ_TOGGLE_KEYS.forEach(key=>{ $id('cfg_'+key).value=botConfig[key]===true?'Yes':'No'; });
   BP_TOGGLE_KEYS.forEach(key=>{ $id('cfg_'+key).value=botConfig[key]===true?'Yes':'No'; });
+  bpOfficeAgentPopulate(botConfig);
+  bpSmartPopulate(botConfig);
   $id('cfgRqOpenerSignatures').value=botConfig.rq_opener_signatures||'';
   $id('cfgRqFactSheet').value=botConfig.rq_fact_sheet_text||'';
   $id('cfgRqUnknownReply').value=botConfig.rq_unknown_reply||'';
@@ -15862,6 +16003,104 @@ $id('saveBotPersona').addEventListener('click',async()=>{
   let botConfig={}; try{ botConfig=JSON.parse(clientRecord.bot_config||'{}'); }catch(e){}
   BP_TOGGLE_KEYS.forEach(key=>{ if($id('cfg_'+key).value==='Yes') botConfig[key]=true; else delete botConfig[key]; });
   await saveField('saveBotPersona','saveBotPersonaMsg',{bot_config:JSON.stringify(botConfig)});
+});
+// 🕔 Office hours & WhatsApp agent — bot_config keys deleted when off, so nothing changes for an
+// account that never turns them on.
+function bpOfficeAgentPopulate(botConfig){
+  const hour=(v,d,min,max)=>Number.isInteger(Number(v))&&Number(v)>=min&&Number(v)<=max?Number(v):d;
+  $id('cfg_bp_office_hours').value=botConfig.bp_office_hours===true?'Yes':'No';
+  $id('cfgBpOfficeStart').value=String(hour(botConfig.bp_office_start,9,0,23));
+  $id('cfgBpOfficeEnd').value=String(hour(botConfig.bp_office_end,17,1,24));
+  $id('cfg_bp_wa_agent').value=botConfig.bp_wa_agent===true?'Yes':'No';
+  $id('cfgBpAgentName').value=typeof botConfig.bp_agent_name==='string'?botConfig.bp_agent_name:'';
+}
+$id('saveBotOfficeAgent').addEventListener('click',async()=>{
+  let botConfig={}; try{ botConfig=JSON.parse(clientRecord.bot_config||'{}'); }catch(e){}
+  const start=Number($id('cfgBpOfficeStart').value), end=Number($id('cfgBpOfficeEnd').value);
+  if($id('cfg_bp_office_hours').value==='Yes'){
+    if(end<=start){ $id('saveBotOfficeAgentMsg').textContent='The bot start time must be after the office opening time'; return; }
+    botConfig.bp_office_hours=true; botConfig.bp_office_start=start; botConfig.bp_office_end=end;
+  } else { delete botConfig.bp_office_hours; delete botConfig.bp_office_start; delete botConfig.bp_office_end; }
+  const name=$id('cfgBpAgentName').value.replace(/\s+/g,' ').trim().slice(0,40);
+  if($id('cfg_bp_wa_agent').value==='Yes') botConfig.bp_wa_agent=true; else delete botConfig.bp_wa_agent;
+  if(name) botConfig.bp_agent_name=name; else delete botConfig.bp_agent_name;
+  await saveField('saveBotOfficeAgent','saveBotOfficeAgentMsg',{bot_config:JSON.stringify(botConfig)});
+});
+// 🧠 Smarter WhatsApp agent — bot_config keys deleted when off; voice samples via /bp-voice/*.
+const BP_SMART_KEYS=['bp_wa_reactions','bp_wa_quote','bp_let_me_check','bp_learn_voice'];
+function bpSmartPopulate(botConfig){
+  BP_SMART_KEYS.forEach(key=>{ $id('cfg_'+key).value=botConfig[key]===true?'Yes':'No'; });
+  $id('cfgBpVoiceNotes').value=typeof botConfig.bp_voice_notes==='string'?botConfig.bp_voice_notes:'';
+  bpVoiceLoad();
+}
+$id('saveBotSmart').addEventListener('click',async()=>{
+  let botConfig={}; try{ botConfig=JSON.parse(clientRecord.bot_config||'{}'); }catch(e){}
+  BP_SMART_KEYS.forEach(key=>{ if($id('cfg_'+key).value==='Yes') botConfig[key]=true; else delete botConfig[key]; });
+  const notes=$id('cfgBpVoiceNotes').value.trim().slice(0,1000);
+  if(notes) botConfig.bp_voice_notes=notes; else delete botConfig.bp_voice_notes;
+  await saveField('saveBotSmart','saveBotSmartMsg',{bot_config:JSON.stringify(botConfig)});
+});
+async function bpVoiceApi(path, body){
+  const r=await fetch(`${CONFIG.WORKER_BASE}/bp-voice${path}`, body?{method:'POST', headers:{Authorization:'Bearer '+sessionToken, 'Content-Type':'application/json'}, body:JSON.stringify(body)}:{headers:{Authorization:'Bearer '+sessionToken}});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
+  return d;
+}
+let _bpVoiceSamples=[];
+function bpVoiceRender(){
+  const box=$id('bpVoiceList');
+  if(!_bpVoiceSamples.length){ box.innerHTML='<div class="s-note">No samples yet. Add one above, or turn on “Learn our voice” and they’ll appear as your team replies to chats.</div>'; return; }
+  box.innerHTML=_bpVoiceSamples.map(x=>`<div style="padding:8px 0;border-bottom:1px solid var(--line);${x.enabled?'':'opacity:.55'}" data-id="${x.id}">
+    <div class="s-note" style="margin-bottom:2px">${x.source==='manual'?'✍️ Yours':'🤖 Learned'} · ${esc(String(x.created_at||'').slice(0,10))}${x.enabled?'':' · off'}</div>
+    ${x.customer_text?`<div><b>Customer:</b> ${esc(x.customer_text)}</div>`:''}
+    <div><b>Team:</b> ${esc(x.text)}</div>
+    <div style="margin-top:4px;display:flex;gap:12px">
+      <a href="#" onclick="bpVoiceEdit(${x.id});return false">Edit</a>
+      <a href="#" onclick="bpVoiceToggle(${x.id});return false">${x.enabled?'Switch off':'Switch on'}</a>
+      <a href="#" onclick="bpVoiceDelete(${x.id});return false">Delete</a>
+    </div></div>`).join('');
+}
+async function bpVoiceLoad(){
+  try{ _bpVoiceSamples=(await bpVoiceApi('/list')).samples||[]; bpVoiceRender(); }
+  catch(e){ $id('bpVoiceList').textContent='Couldn’t load samples: '+e.message; }
+}
+async function bpVoiceDo(path, body, msg){
+  $id('bpVoiceMsg').textContent='Saving…';
+  try{ _bpVoiceSamples=(await bpVoiceApi(path, body)).samples||[]; bpVoiceRender(); $id('bpVoiceMsg').textContent=msg; }
+  catch(e){ $id('bpVoiceMsg').textContent=e.message; }
+}
+$id('bpVoiceAdd').addEventListener('click',async()=>{
+  const text=$id('bpVoiceNewText').value.trim();
+  if(!text){ $id('bpVoiceMsg').textContent='Write the reply your team would send'; return; }
+  await bpVoiceDo('/add', {text, customer_text:$id('bpVoiceNewCustomer').value.trim()}, 'Sample added ✓');
+  $id('bpVoiceNewText').value=''; $id('bpVoiceNewCustomer').value='';
+});
+function bpVoiceEdit(id){
+  const x=_bpVoiceSamples.find(s=>s.id===id); if(!x) return;
+  const row=document.querySelector(`#bpVoiceList [data-id="${id}"]`); if(!row) return;
+  row.innerHTML=`<input class="form-input" id="bpVoiceEditCustomer" maxlength="300" placeholder="Customer says (optional)" style="margin-bottom:6px">
+    <textarea class="form-input" id="bpVoiceEditText" rows="2" maxlength="600"></textarea>
+    <div style="margin-top:6px;display:flex;gap:8px"><button class="save-btn" type="button" onclick="bpVoiceSaveEdit(${id})">Save</button><button class="save-btn" type="button" style="background:transparent;color:inherit;border:1px solid var(--line)" onclick="bpVoiceRender()">Cancel</button></div>`;
+  $id('bpVoiceEditCustomer').value=x.customer_text||''; $id('bpVoiceEditText').value=x.text||'';
+}
+async function bpVoiceSaveEdit(id){
+  await bpVoiceDo('/update', {id, text:$id('bpVoiceEditText').value, customer_text:$id('bpVoiceEditCustomer').value}, 'Sample updated ✓');
+}
+async function bpVoiceToggle(id){
+  const x=_bpVoiceSamples.find(s=>s.id===id); if(!x) return;
+  await bpVoiceDo('/update', {id, enabled:!x.enabled}, x.enabled?'Switched off ✓':'Switched on ✓');
+}
+async function bpVoiceDelete(id){
+  if(!confirm('Delete this sample?')) return;
+  await bpVoiceDo('/delete', {id}, 'Deleted ✓');
+}
+$id('bpVoiceDescribe').addEventListener('click',async()=>{
+  const msg=$id('bpVoiceDescribeMsg'); msg.textContent='Reading your samples…';
+  try{
+    const d=await bpVoiceApi('/describe', {});
+    $id('cfgBpVoiceNotes').value=d.notes||'';
+    msg.textContent='Done. Edit the notes if needed, then press Save';
+  }catch(e){ msg.textContent=e.message; }
 });
 function rqApplyRecommended(){
   RQ_TOGGLE_KEYS.forEach(key=>{ if(key!=='rq_fact_sheet'||$id('cfgRqFactSheet').value.trim()) $id('cfg_'+key).value='Yes'; });
