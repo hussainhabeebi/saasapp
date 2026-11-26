@@ -13717,6 +13717,9 @@ function renderLeadRoutingSettings(){
   const industry=clientRecord?.industry||'general';
   const isHosp=industry==='hospitality';
   const isTravel=industry==='travel';
+  // 🤝 Hand ready buyers to their assigned person (cloudflare-worker/buyer-handoff.js) — not for travel.
+  const bhRaw=rt.buyerHandoff||{};
+  const buyerHandoff={enabled:bhRaw.enabled===true, message:typeof bhRaw.message==='string'?bhRaw.message:''};
 
   const members=getTeamMembers().filter(m=>!isAccountOwner(m.email));
   const memberOpts=members.map(m=>`<option value="${m.email}"${catchall===m.email?' selected':''}>${esc(m.name||m.email)}</option>`).join('');
@@ -13781,6 +13784,15 @@ function renderLeadRoutingSettings(){
         </label>
         <div class="s-note" style="margin-bottom:8px">A lead its owner hasn't opened (in Leads or Chats) within the set time moves to the next available teammate, who gets an alert and an email. Teammates ticked <strong>🌴 On leave</strong> above get no new leads, and their leads from the last 7 days move straight away — even with this switched off. Open orders for the lead move with it. At most 3 moves per lead, never back to someone who had it. Checked every 15 minutes.</div>
         <label style="display:flex;align-items:center;gap:6px;font-size:13px">After <select class="form-input" id="lrUnattendedHours" style="width:auto;padding:4px 8px">${[1,2,3,4,6,8,12,24,48].map(h=>`<option value="${h}"${unattended.hours===h?' selected':''}>${h}</option>`).join('')}</select> hours unopened</label>
+      </div>`:''}
+
+      ${!isTravel?`<div style="border-top:1px solid var(--line);padding-top:12px;margin-bottom:12px" id="lrBuyerHandoffBox">
+        <label style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;margin-bottom:6px">
+          <input type="checkbox" id="lrBuyerHandoffEnabled" ${buyerHandoff.enabled?' checked':''}> 🤝 Hand ready buyers to their assigned person
+        </label>
+        <div class="s-note" style="margin-bottom:8px">Optional. When a customer wants to buy (“I’ll take it”, “how do I pay”, “order this”) <strong>and</strong> your bot or team has already sent them the product details and a photo, the bot sends a <strong>“Chat with &lt;name&gt;”</strong> WhatsApp button that opens a chat with the lead’s assigned person, then stays silent for that customer. If the lead has no owner yet, it goes to the catch-all above, else to you. The teammate needs a WhatsApp number in User Management. The chat shows “A person is handling this chat”; tap <strong>Hand back to bot</strong> in Chats to turn the bot on again. Works once per lead. Works independently of auto-assignment.</div>
+        <div class="s-note" style="margin-bottom:4px">Message with the button (optional). <code>{name}</code> = the teammate’s name, <code>{customer}</code> = the customer’s first name.</div>
+        <textarea class="form-input" id="lrBuyerHandoffMessage" rows="2" maxlength="500" style="max-width:560px" placeholder="Great choice {customer}! 😊 {name} will help you complete your order. Tap below to chat on WhatsApp.">${esc(buyerHandoff.message)}</textarea>
       </div>`:''}
 
       <div style="border-top:1px solid var(--line);padding-top:12px;margin-bottom:12px">
@@ -13874,6 +13886,10 @@ async function saveLeadRouting(){
     };
     const newRouting={...existing, enabled, modes, catchall, rules, coldRealloc, hotRealloc, idleRealloc,
       assignUnassigned:{enabled:$id('lrAssignUnassigned')?.checked||false}};
+    if($id('lrBuyerHandoffEnabled')){
+      const bhMsg=($id('lrBuyerHandoffMessage')?.value||'').trim().slice(0,500);
+      newRouting.buyerHandoff={enabled:$id('lrBuyerHandoffEnabled').checked, ...(bhMsg?{message:bhMsg}:{})};
+    }
     if($id('lrUnattendedEnabled')){
       const prevUn=existing.unattended||{};
       const unEnabled=$id('lrUnattendedEnabled').checked;

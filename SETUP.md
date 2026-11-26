@@ -9856,3 +9856,27 @@ before — keep their old behaviour.
    `handleEngineWebhook` and again in `engineDeliverReply`): leads are still collected, no AI call,
    nothing sent. The bot only replies once the customer has switched **Settings → Bot Auto-Reply**
    on **and** written a prompt; Settings refuses to switch it on without a prompt.
+
+## Lead Routing → 🤝 Hand ready buyers to their assigned person
+
+Optional, per account, off by default (`lead_routing.buyerHandoff = {enabled, message?}`); not shown
+to or used for travel agencies. Rules in `cloudflare-worker/buyer-handoff.js`, wiring in
+`engineBuyerHandoffTurn` (worker.js).
+
+When all of these hold for a customer message, the bot sends a **"Chat with <name>"** WhatsApp
+button (a `wa.me` link with a first message typed in; a plain link if the Cloud API can't send the
+button) and then stays silent for that customer:
+
+1. **Buying intent:** words like "I'll take it", "how do I pay", "order this", "venam", or the
+   classifier's `BOOKING` intent, or a win probability of 80+.
+2. **Details shared:** a business message in the chat with a price, or a description of 150+
+   characters.
+3. **Photo shared:** a photo the business (bot or agent) sent in this chat (`lead_messages`).
+4. The lead isn't already handed over, and hasn't had this button before (`BuyerHandoffTo`).
+
+The person is the lead's Owner, else the routing catch-all, else the account owner. They must still
+be on the team and have a WhatsApp number in User Management, otherwise nothing is sent and Settings →
+Logs shows `buyer-handoff-no-number`. The lead is saved as a takeover in that person's name
+(`Handover=Yes`, `HandoverBy`, stage unchanged), so the bot is silent and Chats shows "Hand back to
+bot". The Chatwoot chat gets that person as assignee, the `ready-buyer` label and a private note.
+New lead columns (created automatically): `BuyerHandoffTo`, `BuyerHandoffAt`.
