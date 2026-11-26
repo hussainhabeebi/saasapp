@@ -3,6 +3,7 @@ import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbo
 import {hpEnabled,hpHandleTurn,hpHandleRoute,hpRunForAllClients,hpRazorpayLink,hpLoadConfig,hpNormalizeConfig,hpNightlyRates,hpFmtTime,hpFmtDate,hpFmtMoney} from './hospitality-pro.js';
 import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPhotoAskAsEnglish,rqKnownState,rqPromptBlock,rqUsedUnknownReply,rqIsOpenerText,rqBotRepliedWithin,rqIsRecentDuplicate,rqFallbackReply,rqFallbackButtons,rqWelcomeBack,rqIsGreetingOnly,rqNormText,RQ_BURST_WAIT_MS,RQ_DEDUPE_WINDOW_MS,RQ_OPENER_WINDOW_MS,
   rqIsDontUnderstand,rqLastBotWasStuck,rqIsNoReplyNeeded,rqHandoverText,rqCheckingText,rqMissedTopic} from './reply-quality.js';
+import {bhSettings,bhShouldHandOff,bhHandoffMessage,bhPickPerson} from './buyer-handoff.js';
 import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT,bpOfficeConfig,bpOfficeHoursHold,bpHourLabel,bpAgentConfig,bpAgentPromptBlock,bpSmartConfig,bpAckReaction,bpPickQuoteTarget,BP_CHECK_RULE,bpExtractCheck,bpCheckReply,bpVoiceSampleOk,bpCleanVoiceText,bpVoicePromptBlock,BP_VOICE_MAX_AUTO,BP_VOICE_MAX_MANUAL,BP_VOICE_DESCRIBE_PROMPT} from './bot-persona.js';
 import {trConfig,trMenuText,trIsFareAsk,trDetectKind,trExtractPrompt,trParseExtraction,trMergeSlots,trNextMissing,trQuestion,trSummary,trConfirmText,trConfirmButtons,trIsYes,trIsChange,trWaitText,trDocKind,trDocReply} from './travel-bot.js';
 import {hsHandleTurn,hsHandleRoute,hsRunForAllClients,hsIcalExportRoute,hsBalancePaid} from './hospitality-suite.js';
@@ -20386,6 +20387,54 @@ export async function engineDsrApply(env, c, clientId, state, turn){
   delete out.reply;
   return out;
 }
+// ── Lead Routing → 🤝 Hand ready buyers to their assigned person (buyer-handoff.js) ────────────
+// Has the business sent a photo in this lead's chat? (engineRecordOutgoingChatwootMedia saves every
+// outgoing photo — the bot's and an agent's — to lead_messages.)
+async function engineBhPhotoShared(env, leadId){
+  if(!env?.DB || !leadId) return false;
+  try{
+    const row=await env.DB.prepare(`SELECT 1 AS x FROM lead_messages WHERE lead_id=? AND role='assistant' AND attachment LIKE '%"kind":"image"%' LIMIT 1`).bind(Number(leadId)).first();
+    return !!row;
+  }catch(e){ return false; }
+}
+// The handoff turn, or null when a condition isn't met (each reason goes to Settings → Logs).
+export async function engineBuyerHandoffTurn(env, c, clientId, state, cls, userText){
+  const settings=bhSettings(c, {travel:taIsTravelClient(c)});
+  const lead=state?.lead||null;
+  const history=state?.activeHistory||state?.history||[];
+  const photoShared=lead?.Id||state?.leadId?await engineBhPhotoShared(env, state.leadId||lead.Id):false;
+  const check=bhShouldHandOff({settings, lead, cls, text:userText, history, photoShared});
+  if(!check.go){ if(check.reason!=='off' && check.reason!=='no_buying_intent') botTrace(c,'buyer_handoff_skipped',{reason:check.reason}); return null; }
+  const person=bhPickPerson({owner:lead.Owner, catchall:engineGetLeadRouting(c).catchall, accountOwner:c?.authentik_email,
+    members:[...engineRoutableStaffEmails(c)], numbers:parseTeamWhatsapp(c)});
+  if(!person){
+    botTrace(c,'buyer_handoff_skipped',{reason:'no_whatsapp_number'});
+    await logEngineSkip(env, clientId, state.phone||null, state.convId, 'buyer-handoff-no-number', 'Buying intent detected, but the assigned person has no WhatsApp number in User Management — bot kept replying').catch(()=>{});
+    return null;
+  }
+  const staffName=staffDisplayName(c, person.email);
+  const lang=cls?.customerLanguage||c.language||'en';
+  const btn=bhHandoffMessage({staffName, staffPhone:person.phone, customerName:lead.Name||state.name||'', business:String(c?.business_name||c?.client_name||'').trim(),
+    product:cls?.productInterest||lead.InterestedProduct||'', message:settings.message});
+  if(!btn) return null;
+  botTrace(c,'buyer_handoff',{to:person.email,why:person.why,intent:cls?.intent||'',win_probability:cls?.aiWinProbability??null});
+  const now=new Date().toISOString();
+  const convId=state.convId;
+  // Same shape as a manual takeover from Chats (Handover + HandoverBy, stage left alone): the bot is
+  // silent for this customer (engineManualTakeoverActive) until someone taps "Hand back to bot".
+  return {route:'buyer_handoff', next:state.stage, preserveCrmStage:true, intent:'BOOKING', lang, text:btn.text, buttons:[], quickReplies:null,
+    leadFields:{Owner:person.email, Handover:'Yes', HandoverBy:person.email, SlaAlerted:'Yes', BuyerHandoffTo:person.email, BuyerHandoffAt:now},
+    deliver:async()=>{
+      await engineSendDsrChatButton(env, c, clientId, convId, state.phone||lead.Phone, state.inboxId, btn);
+      await engineSendHandoverLabel(c, convId).catch(()=>{});
+      return null;
+    },
+    afterSave:async()=>{
+      await engineSyncChatwootAssignee(c, convId, person.email).catch(()=>{});
+      await engineRqLabels(c, convId, ['human-requested','ready-buyer']).catch(()=>{});
+      await engineRqPrivateNote(c, convId, `🤝 Ready to buy: the customer was sent a WhatsApp button to chat with ${staffName} (+${person.phone}). The bot is now silent for this customer. Use "Hand back to bot" in Chats to turn it back on.`).catch(()=>{});
+    }};
+}
 // Lead fields for a routed lead: classified, owned by the teammate, handed over.
 export function engineDsrLeadFields(plan, now=new Date().toISOString()){
   return {Owner:plan.email, Handover:'Yes', Stage:'human_handover', DsrStaff:plan.email, DsrKind:plan.ask.kind,
@@ -28114,7 +28163,13 @@ async function enginePersistFirstGreetingTurn(env,c,clientId,state,userText,mess
     Object.assign(built.body,engineDsrLeadFields(turn.dsrPlan));
     if(!state.lead?.HandoverAt) built.body.HandoverAt=new Date().toISOString();
   }
+  if(turn.leadFields){
+    await ensureLeadsColumns(env,Object.keys(turn.leadFields)).catch(()=>{});
+    Object.assign(built.body,turn.leadFields);
+    if(!state.lead?.HandoverAt) built.body.HandoverAt=new Date().toISOString();
+  }
   const resolvedLeadId=await engineUpsertLead(env,built.method,built.leadId,built.body);
+  if(resolvedLeadId&&turn.afterSave) await turn.afterSave(resolvedLeadId).catch(e=>reportOpsError(env,'Turn after-save step failed',e,{clientId,leadId:resolvedLeadId}).catch(()=>{}));
   if(resolvedLeadId&&turn.dsrPlan) await engineDsrAfterHandoff(env,c,clientId,resolvedLeadId,state,built.body,turn.dsrPlan);
   // A booking bot's travel details → a draft trip on Trips (trip-requests.js). Never costs the reply.
   const trip=resolvedLeadId&&turn.tripRequest
@@ -33346,6 +33401,15 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // "ok"/"K"/"sorry" keep the language the chat is already in (reply-quality.js rqDecideLanguage).
     if(_rq.language_rule && mediaType==='text') cls.customerLanguage=rqDecideLanguage({text:userText, history:state.activeHistory, detected:cls.customerLanguage, fallback:c.language||'en'}).lang;
     state.rqUserText=userText;
+    // Lead Routing → 🤝 Hand ready buyers to their assigned person (buyer-handoff.js): buying intent
+    // + details and a photo already shared → "Chat with <name>" WhatsApp button, then silent.
+    if(state.channel!=='instagram' && c.bot_reply_disabled!=='Yes' && bhSettings(c, {travel:taIsTravelClient(c)}).on){
+      const bhTurn=await engineBuyerHandoffTurn(env, c, clientId, state, cls, userText).catch(e=>{ reportOpsError(env, 'Buyer handoff check failed', e, {clientId}).catch(()=>{}); return null; });
+      if(bhTurn){
+        await enginePersistFirstGreetingTurn(env,c,clientId,state,userText,messageId,isNewLead,bhTurn,startMs,mediaType,ctx);
+        return json({ok:true,route:'buyer_handoff',to:bhTurn.leadFields.BuyerHandoffTo});
+      }
+    }
     // Reply Quality → photo-first: Malayalam / Manglish photo asks count as photo requests too.
     const _rqIsPhoto=t=>ecomIsPhotoRequest(t)||(_rq.photo_first&&rqIsPhotoAsk(t));
     const routing=engineRouteFlow(c, state, userText, cls, mediaType);
