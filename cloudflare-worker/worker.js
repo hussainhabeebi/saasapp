@@ -8099,19 +8099,33 @@ async function handleChannelsCreateAccount(request, env){
   return json({ok:true, chatwoot_base:env.CHATWOOT_INSTANCE_BASE, chatwoot_account_id:String(acct.id)});
 }
 
+// Meta app settings for WhatsApp Embedded Signup, kept in Cloudflare (same values as Chatwoot's
+// Super Admin → WhatsApp Embedded): META_APP_ID + META_APP_SECRET (secrets), META_WHATSAPP_CONFIG_ID
+// and META_GRAPH_VERSION (e.g. v26.0). The version defaults to v18.0 — what this flow always used.
+export function metaGraphVersion(env){ const v=String(env?.META_GRAPH_VERSION||'').trim(); return /^v\d+\.\d+$/.test(v)?v:'v18.0'; }
+// Public: the dashboard's Connect WhatsApp button reads the app id / configuration id / version from
+// here (none of them is secret — they're visible in Meta's signup window anyway), falling back to its
+// built-in values when they aren't set. The App Secret never leaves the Worker.
+export function handleChannelsMetaConfig(request, env){
+  return json({app_id:env.META_APP_ID?String(env.META_APP_ID):null, config_id:env.META_WHATSAPP_CONFIG_ID?String(env.META_WHATSAPP_CONFIG_ID):null, api_version:metaGraphVersion(env)});
+}
 export async function handleChannelsWhatsappConnect(request, env){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
   if(!env.META_APP_ID||!env.META_APP_SECRET) return json({error:'Meta app credentials are not configured on the server.'}, 500);
-  const {code, waba_id, phone_number_id}=await request.json().catch(()=>({}));
-  if(!code||!waba_id||!phone_number_id) return json({error:'code, waba_id and phone_number_id are required'}, 400);
+  let {code, waba_id, phone_number_id, is_coexistence}=await request.json().catch(()=>({}));
+  // Coexistence (a number that stays on the WhatsApp Business app): Meta's finish event carries only
+  // the business account id — the number is looked up below, after the token exchange.
+  const coexist=is_coexistence===true;
+  if(!code||!waba_id||(!phone_number_id&&!coexist)) return json({error:'code, waba_id and phone_number_id are required'}, 400);
+  const G=`https://graph.facebook.com/${metaGraphVersion(env)}`;
   let c=await getClientById(env, payload.cid);
   // Signup flow v2 connects WhatsApp from Welcome Setup seconds after signup created the Chatwoot
   // account, while the KV-cached row may not have it yet — re-read from NocoDB then, instead of
   // refusing with "Connect a Chatwoot account first".
   if(isSignupFlowV2(c) && (!c.chatwoot_account_id||!c.chatwoot_token||!c.chatwoot_base)) c=(await getClientByIdFresh(env, payload.cid).catch(()=>null))||c;
   if(!c?.chatwoot_account_id||!c?.chatwoot_token||!c?.chatwoot_base) return json({error:'Connect a Chatwoot account first.'}, 400);
-  const collision=await findOtherClientByField(env, 'waba_id', waba_id, payload.cid) || await findOtherClientByField(env, 'wa_phone_id', phone_number_id, payload.cid);
+  const collision=await findOtherClientByField(env, 'waba_id', waba_id, payload.cid) || (phone_number_id?await findOtherClientByField(env, 'wa_phone_id', phone_number_id, payload.cid):null);
   if(collision) return json({error:'This WhatsApp Business Account / number is already connected to a different client.'}, 409);
 
   const planLimits=getPlanLimits(c.plan_tier);
@@ -8122,15 +8136,31 @@ export async function handleChannelsWhatsappConnect(request, env){
     }
   }
 
-  const tokenR=await fetch(`https://graph.facebook.com/v18.0/oauth/access_token?client_id=${env.META_APP_ID}&client_secret=${env.META_APP_SECRET}&code=${encodeURIComponent(code)}`);
+  const tokenR=await fetch(`${G}/oauth/access_token?client_id=${env.META_APP_ID}&client_secret=${env.META_APP_SECRET}&code=${encodeURIComponent(code)}`);
   const tokenData=await tokenR.json().catch(()=>({}));
   if(!tokenR.ok||!tokenData.access_token) return json({error:'Meta token exchange failed: '+(tokenData?.error?.message||('HTTP '+tokenR.status))}, 502);
   const wa_token=tokenData.access_token;
 
-  // Best-effort — a failure here shouldn't block the connection; it can be re-subscribed from Meta Business Manager.
-  await fetch(`https://graph.facebook.com/v18.0/${waba_id}/subscribed_apps`, {method:'POST', headers:{Authorization:`Bearer ${wa_token}`}}).catch(()=>{});
+  // Coexistence: find the number on this business account (as Chatwoot does — only when there's
+  // exactly one, so the wrong number is never connected).
+  if(!phone_number_id){
+    const nr=await fetch(`${G}/${waba_id}/phone_numbers?fields=id,display_phone_number`, {headers:{Authorization:`Bearer ${wa_token}`}});
+    const nd=await nr.json().catch(()=>({}));
+    const nums=nd?.data||[];
+    if(!nr.ok||nums.length!==1) return json({error:nums.length>1?'This WhatsApp Business Account has several numbers — please connect from Meta Business Manager or contact support.':'Could not find the WhatsApp number on this account: '+(nd?.error?.message||('HTTP '+nr.status))}, 502);
+    phone_number_id=String(nums[0].id);
+    const taken=await findOtherClientByField(env, 'wa_phone_id', phone_number_id, payload.cid);
+    if(taken) return json({error:'This WhatsApp Business Account / number is already connected to a different client.'}, 409);
+  }
 
-  const phoneR=await fetch(`https://graph.facebook.com/v18.0/${phone_number_id}?fields=display_phone_number`, {headers:{Authorization:`Bearer ${wa_token}`}});
+  // Best-effort — a failure here shouldn't block the connection; it can be re-subscribed from Meta Business Manager.
+  // Coexistence also subscribes smb_message_echoes, so replies the business sends from the WhatsApp
+  // Business app on the phone reach Chatwoot (and the bot treats them as a person replying).
+  await fetch(`${G}/${waba_id}/subscribed_apps`, coexist
+    ?{method:'POST', headers:{Authorization:`Bearer ${wa_token}`, 'Content-Type':'application/json'}, body:JSON.stringify({subscribed_fields:['messages','smb_message_echoes']})}
+    :{method:'POST', headers:{Authorization:`Bearer ${wa_token}`}}).catch(()=>{});
+
+  const phoneR=await fetch(`${G}/${phone_number_id}?fields=display_phone_number`, {headers:{Authorization:`Bearer ${wa_token}`}});
   const phoneData=await phoneR.json().catch(()=>({}));
   const phone_number=phoneData?.display_phone_number||'';
 
@@ -48736,6 +48766,7 @@ export default {
       else if(url.pathname==='/gsheet/sync' && request.method==='POST'){ res=await handleGsheetSync(request, env); }
       else if(url.pathname==='/ecom/client' && request.method==='GET'){ res=await handleEcomClientGet(request, env); }
       else if(url.pathname==='/ecom/fast-ecom' && request.method==='GET'){ res=await handleFastEcomStatus(request, env); }
+      else if(url.pathname==='/channels/meta-config' && request.method==='GET'){ res=handleChannelsMetaConfig(request, env); }
       else if(url.pathname==='/ecom/fast-ecom' && request.method==='POST'){ res=await handleFastEcomEnable(request, env); }
       else if(url.pathname==='/ecom/client' && request.method==='PATCH'){ res=await handleEcomClientUpdate(request, env); }
       else if(url.pathname==='/ecom/drive-file-size' && request.method==='GET'){ res=await handleEcomDriveFileSize(request, env); }

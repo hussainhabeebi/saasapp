@@ -9871,3 +9871,28 @@ the request goes to NocoDB exactly as before).
   gt, gte, lt, lte, in; `~and`/`~or`, groups), sort, fields, limit/offset; get one; POST/PATCH (object
   or array); DELETE. A list query without a top-level `(client_id,eq,X)` isn't answered from D1.
 - Status: `GET /ecom/fast-ecom?client_id=` (rows, backup waiting/failed). Products: next phase.
+
+## WhatsApp connect: Meta settings in Cloudflare, and coexistence
+
+**Meta app settings** for Leadvyne's Connect WhatsApp (Welcome Setup, Channels) live in the Worker's
+Cloudflare settings — the same values as Chatwoot's Super Admin → WhatsApp Embedded:
+
+| Cloudflare setting (add as type **Secret**, so deploys keep it) | Chatwoot field |
+|---|---|
+| `META_APP_ID` (already set) | WhatsApp App ID |
+| `META_APP_SECRET` (already set) | WhatsApp App Secret |
+| `META_WHATSAPP_CONFIG_ID` | WhatsApp Configuration ID |
+| `META_GRAPH_VERSION`, e.g. `v26.0` | WhatsApp API Version |
+
+The dashboard reads app id / configuration id / version from `GET /channels/meta-config` (the App
+Secret never leaves the Worker) and falls back to its built-in values; the Worker's connect flow
+(token exchange, phone lookup, subscription) uses `META_GRAPH_VERSION`, defaulting to v18.0. Change a
+value in both places (Cloudflare and Chatwoot) together.
+
+**Coexistence** (a number that stays on the WhatsApp Business app): the Connect WhatsApp button now
+asks Meta with `featureType: whatsapp_business_app_onboarding`, as Chatwoot does — Meta's window then
+accepts both new numbers and Business app numbers. For a Business app number Meta finishes with
+`FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING` and only the business account id; the Worker then looks
+the number up (only when the account has exactly one), subscribes `messages` + `smb_message_echoes`
+(replies sent from the phone app reach Chatwoot, where the bot treats them like a person replying),
+and never re-registers the number. New numbers are connected exactly as before.
