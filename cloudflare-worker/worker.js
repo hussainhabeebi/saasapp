@@ -1,5 +1,6 @@
 import {cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete} from './clients-d1.js';
 import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbox.js';
+import {ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn} from './ecom-d1.js';
 import {hpEnabled,hpHandleTurn,hpHandleRoute,hpRunForAllClients,hpRazorpayLink,hpLoadConfig,hpNormalizeConfig,hpNightlyRates,hpFmtTime,hpFmtDate,hpFmtMoney} from './hospitality-pro.js';
 import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPhotoAskAsEnglish,rqKnownState,rqPromptBlock,rqUsedUnknownReply,rqIsOpenerText,rqBotRepliedWithin,rqIsRecentDuplicate,rqFallbackReply,rqFallbackButtons,rqWelcomeBack,rqIsGreetingOnly,rqNormText,RQ_BURST_WAIT_MS,RQ_DEDUPE_WINDOW_MS,RQ_OPENER_WINDOW_MS,
   rqIsDontUnderstand,rqLastBotWasStuck,rqIsNoReplyNeeded,rqHandoverText,rqCheckingText,rqMissedTopic} from './reply-quality.js';
@@ -451,13 +452,18 @@ async function ncHttp(url, init={}, timeoutMs){
   }
 }
 // Straight to NocoDB — Fast Leads (leads-d1.js) uses this for its own sync traffic.
-async function ncRawFetch(env, path, {method='GET', body}={}){
+async function ncRawFetch(env, path, {method='GET', body, timeoutMs}={}){
   return ncHttp(`${env.NOCODB_BASE}/${path}`, {
     method,
     headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
     body: body?JSON.stringify(body):undefined
-  });
+  }, timeoutMs);
 }
+// ⚡ Fast Ecom (ecom-d1.js) — D1 is primary for ecommerce orders of clients who switched it on;
+// NocoDB is their backup, written through this (straight to NocoDB, never back into ecServe).
+const EC_DEPS={rawFetch:ncRawFetch,
+  ensureColumn:(env, tableId, name)=>ncEnsureColumnProbed(env, tableId, name, 'Number'),
+  onFailed:(env, ob, res)=>reportOpsError(env, 'Fast Ecom — NocoDB backup refused a change', new Error(`HTTP ${res.status} ${String(res.error||'').slice(0,300)}`), {clientId:ob.client_id, kind:ob.kind, rowId:ob.row_id, op:ob.op})};
 // Every NocoDB call in this Worker. For a client with ⚡ Fast Leads on (Integrations), Leads-table
 // reads and edits are answered from D1 first (leads-d1.js); everything else — and every client
 // without it — goes to NocoDB exactly as before.
@@ -466,12 +472,15 @@ async function ncFetch(env, path, {method='GET', body, timeoutMs}={}){
   const bodyStr=body?JSON.stringify(body):undefined;
   const hit=await ldServe(env, LD_DEPS, path, method, bodyStr).catch(()=>null);
   if(hit) return hit;
+  const ecHit=await ecServe(env, EC_DEPS, path, method, bodyStr).catch(()=>null);
+  if(ecHit) return ecHit;
   const r=await ncHttp(`${env.NOCODB_BASE}/${path}`, {
     method,
     headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
     body: bodyStr
   }, timeoutMs);
   await ldAfter(env, LD_DEPS, path, method, bodyStr, r);
+  await ecAfter(env, EC_DEPS, path, method, bodyStr, r);
   return r;
 }
 
@@ -1405,6 +1414,7 @@ export async function provisionNewClientRecord(env, email){
   if(!createR.ok) return {error:'Could not create your account — please try again in a moment.', status:502};
   const rec=await createR.json().catch(()=>null);
   if(!rec||!rec.Id) return {error:'Account created but could not be read back — try logging in again.', status:502};
+  await fastEcomForNewSignup(env, rec.Id);
   return {rec};
 }
 // Best-effort notification to the external n8n onboarding webhook, in case it does anything
@@ -1510,6 +1520,7 @@ async function handleSignup(request, env){
   // FOLLOWUP_V3_NEW_CLIENTS="on"); otherwise each client switches it on in the Follow-up Engine tab.
   // Only leads that arrive after this point are enrolled, and the ladder/templates are set up by the
   // V3 sweep's hourly setup pass once WhatsApp is connected — nothing to configure by hand.
+  try{ const created=await createClientR.clone().json(); if(created?.Id) await fastEcomForNewSignup(env, created.Id); }catch(e){}
   if(env.FOLLOWUP_V3_NEW_CLIENTS==='on'){
     try{
       const created=await createClientR.clone().json();
@@ -8222,19 +8233,33 @@ async function handleChannelsCreateAccount(request, env){
   return json({ok:true, chatwoot_base:env.CHATWOOT_INSTANCE_BASE, chatwoot_account_id:String(acct.id)});
 }
 
+// Meta app settings for WhatsApp Embedded Signup, kept in Cloudflare (same values as Chatwoot's
+// Super Admin → WhatsApp Embedded): META_APP_ID + META_APP_SECRET (secrets), META_WHATSAPP_CONFIG_ID
+// and META_GRAPH_VERSION (e.g. v26.0). The version defaults to v18.0 — what this flow always used.
+export function metaGraphVersion(env){ const v=String(env?.META_GRAPH_VERSION||'').trim(); return /^v\d+\.\d+$/.test(v)?v:'v18.0'; }
+// Public: the dashboard's Connect WhatsApp button reads the app id / configuration id / version from
+// here (none of them is secret — they're visible in Meta's signup window anyway), falling back to its
+// built-in values when they aren't set. The App Secret never leaves the Worker.
+export function handleChannelsMetaConfig(request, env){
+  return json({app_id:env.META_APP_ID?String(env.META_APP_ID):null, config_id:env.META_WHATSAPP_CONFIG_ID?String(env.META_WHATSAPP_CONFIG_ID):null, api_version:metaGraphVersion(env)});
+}
 export async function handleChannelsWhatsappConnect(request, env){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
   if(!env.META_APP_ID||!env.META_APP_SECRET) return json({error:'Meta app credentials are not configured on the server.'}, 500);
-  const {code, waba_id, phone_number_id}=await request.json().catch(()=>({}));
-  if(!code||!waba_id||!phone_number_id) return json({error:'code, waba_id and phone_number_id are required'}, 400);
+  let {code, waba_id, phone_number_id, is_coexistence}=await request.json().catch(()=>({}));
+  // Coexistence (a number that stays on the WhatsApp Business app): Meta's finish event carries only
+  // the business account id — the number is looked up below, after the token exchange.
+  const coexist=is_coexistence===true;
+  if(!code||!waba_id||(!phone_number_id&&!coexist)) return json({error:'code, waba_id and phone_number_id are required'}, 400);
+  const G=`https://graph.facebook.com/${metaGraphVersion(env)}`;
   let c=await getClientById(env, payload.cid);
   // Signup flow v2 connects WhatsApp from Welcome Setup seconds after signup created the Chatwoot
   // account, while the KV-cached row may not have it yet — re-read from NocoDB then, instead of
   // refusing with "Connect a Chatwoot account first".
   if(isSignupFlowV2(c) && (!c.chatwoot_account_id||!c.chatwoot_token||!c.chatwoot_base)) c=(await getClientByIdFresh(env, payload.cid).catch(()=>null))||c;
   if(!c?.chatwoot_account_id||!c?.chatwoot_token||!c?.chatwoot_base) return json({error:'Connect a Chatwoot account first.'}, 400);
-  const collision=await findOtherClientByField(env, 'waba_id', waba_id, payload.cid) || await findOtherClientByField(env, 'wa_phone_id', phone_number_id, payload.cid);
+  const collision=await findOtherClientByField(env, 'waba_id', waba_id, payload.cid) || (phone_number_id?await findOtherClientByField(env, 'wa_phone_id', phone_number_id, payload.cid):null);
   if(collision) return json({error:'This WhatsApp Business Account / number is already connected to a different client.'}, 409);
 
   const planLimits=getPlanLimits(c.plan_tier);
@@ -8245,15 +8270,31 @@ export async function handleChannelsWhatsappConnect(request, env){
     }
   }
 
-  const tokenR=await fetch(`https://graph.facebook.com/v18.0/oauth/access_token?client_id=${env.META_APP_ID}&client_secret=${env.META_APP_SECRET}&code=${encodeURIComponent(code)}`);
+  const tokenR=await fetch(`${G}/oauth/access_token?client_id=${env.META_APP_ID}&client_secret=${env.META_APP_SECRET}&code=${encodeURIComponent(code)}`);
   const tokenData=await tokenR.json().catch(()=>({}));
   if(!tokenR.ok||!tokenData.access_token) return json({error:'Meta token exchange failed: '+(tokenData?.error?.message||('HTTP '+tokenR.status))}, 502);
   const wa_token=tokenData.access_token;
 
-  // Best-effort — a failure here shouldn't block the connection; it can be re-subscribed from Meta Business Manager.
-  await fetch(`https://graph.facebook.com/v18.0/${waba_id}/subscribed_apps`, {method:'POST', headers:{Authorization:`Bearer ${wa_token}`}}).catch(()=>{});
+  // Coexistence: find the number on this business account (as Chatwoot does — only when there's
+  // exactly one, so the wrong number is never connected).
+  if(!phone_number_id){
+    const nr=await fetch(`${G}/${waba_id}/phone_numbers?fields=id,display_phone_number`, {headers:{Authorization:`Bearer ${wa_token}`}});
+    const nd=await nr.json().catch(()=>({}));
+    const nums=nd?.data||[];
+    if(!nr.ok||nums.length!==1) return json({error:nums.length>1?'This WhatsApp Business Account has several numbers — please connect from Meta Business Manager or contact support.':'Could not find the WhatsApp number on this account: '+(nd?.error?.message||('HTTP '+nr.status))}, 502);
+    phone_number_id=String(nums[0].id);
+    const taken=await findOtherClientByField(env, 'wa_phone_id', phone_number_id, payload.cid);
+    if(taken) return json({error:'This WhatsApp Business Account / number is already connected to a different client.'}, 409);
+  }
 
-  const phoneR=await fetch(`https://graph.facebook.com/v18.0/${phone_number_id}?fields=display_phone_number`, {headers:{Authorization:`Bearer ${wa_token}`}});
+  // Best-effort — a failure here shouldn't block the connection; it can be re-subscribed from Meta Business Manager.
+  // Coexistence also subscribes smb_message_echoes, so replies the business sends from the WhatsApp
+  // Business app on the phone reach Chatwoot (and the bot treats them as a person replying).
+  await fetch(`${G}/${waba_id}/subscribed_apps`, coexist
+    ?{method:'POST', headers:{Authorization:`Bearer ${wa_token}`, 'Content-Type':'application/json'}, body:JSON.stringify({subscribed_fields:['messages','smb_message_echoes']})}
+    :{method:'POST', headers:{Authorization:`Bearer ${wa_token}`}}).catch(()=>{});
+
+  const phoneR=await fetch(`${G}/${phone_number_id}?fields=display_phone_number`, {headers:{Authorization:`Bearer ${wa_token}`}});
   const phoneData=await phoneR.json().catch(()=>({}));
   const phone_number=phoneData?.display_phone_number||'';
 
@@ -11221,6 +11262,39 @@ async function ensureEcomProductStyleFields(env, tableId){
   }catch(e){ await reportOpsError(env, 'ensureEcomProductStyleFields', e, {tableId}); }
 }
 
+// ⚡ Fast Ecom (ecom-d1.js) — status for anyone logged in to this account; switching on (one way)
+// only for the account owner. Unlike the rest of /ecom/*, these require the dashboard session.
+async function fastEcomAuth(request, env, clientId, {ownerOnly=false}={}){
+  const payload=await requireSession(request, env);
+  if(!payload) return {error:json({error:'Please log in again.'}, 401)};
+  if(String(payload.cid)!==String(clientId)) return {error:json({error:'Not allowed for this account.'}, 403)};
+  const c=await getClientById(env, clientId);
+  if(!c) return {error:json({error:'Client not found'}, 404)};
+  if(ownerOnly && String(payload.email||'').toLowerCase()!==String(c.authentik_email||'').toLowerCase()) return {error:json({error:'Only the account owner can switch on Fast Ecom.'}, 403)};
+  return {c, payload};
+}
+export async function handleFastEcomStatus(request, env){
+  const clientId=String(new URL(request.url).searchParams.get('client_id')||'');
+  const a=await fastEcomAuth(request, env, clientId); if(a.error) return a.error;
+  return json({ok:true, status:await ecStatus(env, clientId)});
+}
+export async function handleFastEcomEnable(request, env){
+  const body=await request.json().catch(()=>({}));
+  const clientId=String(body.client_id||'');
+  const a=await fastEcomAuth(request, env, clientId, {ownerOnly:true}); if(a.error) return a.error;
+  const tableId=await ecomResolveTable(env, clientId, 'orders');
+  if(!tableId) return json({error:'Your orders table is not set up yet.'}, 400);
+  const r=await ecEnable(env, EC_DEPS, clientId, 'orders', tableId, {by:a.payload.email||''});
+  if(!r.ok) return json({error:r.error||'Could not switch on Fast Ecom.'}, 500);
+  return json({ok:true, state:r.state, status:await ecStatus(env, clientId)});
+}
+// New signups (signup_flow v2) start with Fast Ecom on: nothing to copy yet, D1 primary from order one.
+async function fastEcomForNewSignup(env, clientId){
+  try{
+    const tableId=await ecomResolveTable(env, clientId, 'orders');
+    if(tableId) await ecEnable(env, EC_DEPS, clientId, 'orders', tableId, {by:'signup', newClient:true});
+  }catch(e){ await reportOpsError(env, 'fast ecom on for new signup', e, {clientId}).catch(()=>{}); }
+}
 async function handleEcomClientGet(request, env){
   const url=new URL(request.url);
   const clientId=String(url.searchParams.get('client_id')||'');
@@ -33991,7 +34065,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         const _ordTable=await ecomResolveTable(env,clientId,'orders').catch(()=>null);
         let _prevOrder=null;
         if(_ordTable){
-          const _or=await ncFetch(env,`api/v2/tables/${_ordTable}/records?where=(customer_phone,eq,${encodeURIComponent(phone)})&sort=-order_date&limit=1`);
+          // ⚡ Fast Ecom answers only client-scoped queries, so name the client for those accounts.
+          const _ordWhere=(await ecIsOn(env,clientId,'orders').catch(()=>false))?`(client_id,eq,${clientId})~and(customer_phone,eq,${encodeURIComponent(phone)})`:`(customer_phone,eq,${encodeURIComponent(phone)})`;
+          const _or=await ncFetch(env,`api/v2/tables/${_ordTable}/records?where=${_ordWhere}&sort=-order_date&limit=1`);
           const _od=await _or.json().catch(()=>({}));
           _prevOrder=(_od?.list||[])[0]||null;
         }
@@ -49110,6 +49186,9 @@ export default {
       else if(url.pathname==='/gsheet/config' && request.method==='POST'){ res=await handleGsheetConfig(request, env); }
       else if(url.pathname==='/gsheet/sync' && request.method==='POST'){ res=await handleGsheetSync(request, env); }
       else if(url.pathname==='/ecom/client' && request.method==='GET'){ res=await handleEcomClientGet(request, env); }
+      else if(url.pathname==='/ecom/fast-ecom' && request.method==='GET'){ res=await handleFastEcomStatus(request, env); }
+      else if(url.pathname==='/channels/meta-config' && request.method==='GET'){ res=handleChannelsMetaConfig(request, env); }
+      else if(url.pathname==='/ecom/fast-ecom' && request.method==='POST'){ res=await handleFastEcomEnable(request, env); }
       else if(url.pathname==='/ecom/client' && request.method==='PATCH'){ res=await handleEcomClientUpdate(request, env); }
       else if(url.pathname==='/ecom/drive-file-size' && request.method==='GET'){ res=await handleEcomDriveFileSize(request, env); }
       else if(url.pathname==='/ecom/products' && request.method==='GET'){ res=await handleEcomList(request, env, 'products'); }
@@ -49762,6 +49841,8 @@ export default {
     else if(event.cron==='*/15 * * * *'){
       // Bot replies queued while Chatwoot was unavailable (chatwoot-outbox.js).
       ctx.waitUntil(runChatwootOutboxDrain(env).catch(e=>reportOpsError(env, 'chatwoot outbox drain', e)));
+      // ⚡ Fast Ecom — copy steps for clients switching on, and D1 → NocoDB backup (ecom-d1.js).
+      ctx.waitUntil(ecRunCron(env, EC_DEPS).catch(e=>reportOpsError(env, 'fast ecom cron', e)));
       // Chats v2 "Schedule message" — sends whatever is due (15-minute granularity).
       ctx.waitUntil(chatsV2RunScheduled(env, CHATS_V2_DEPS).catch(e=>reportOpsError(env, 'chats scheduled messages', e)));
       // Leadvyne v2 reply-gap nudge — see engineV2NudgeDue.
@@ -49821,6 +49902,7 @@ export default {
     else{ ctx.waitUntil(sweepAbandonedShopifyCheckouts(env)); ctx.waitUntil(ldDrain(env, LD_DEPS).catch(e=>reportOpsError(env, 'fast leads drain', e)));
       // Worker copy of the Clients table (clients-d1.js) — the fallback when NocoDB doesn't answer.
       ctx.waitUntil(runClientsMirrorSync(env).catch(e=>reportOpsError(env, 'clients mirror sync', e)));
-      ctx.waitUntil(runChatwootOutboxDrain(env).catch(e=>reportOpsError(env, 'chatwoot outbox drain', e))); }
+      ctx.waitUntil(runChatwootOutboxDrain(env).catch(e=>reportOpsError(env, 'chatwoot outbox drain', e)));
+      ctx.waitUntil(ecRunCron(env, EC_DEPS).catch(e=>reportOpsError(env, 'fast ecom cron', e))); }
   }
 };

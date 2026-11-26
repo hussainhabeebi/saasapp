@@ -16626,34 +16626,54 @@ async function patchClient(fields){
 let _fbSdkLoading=false;
 let _waSignupData={};
 
+// Meta app id / Embedded Signup configuration id / API version come from the Worker's Cloudflare
+// settings (GET /channels/meta-config — the same values as Chatwoot's WhatsApp Embedded settings);
+// the built-in CONFIG values and v18.0 are used when those aren't set or the call fails.
+let _metaApiVersion='v18.0';
+async function _loadMetaConfig(){
+  try{
+    const r=await fetch(`${CONFIG.WORKER_BASE}/channels/meta-config`);
+    const d=await r.json().catch(()=>({}));
+    if(r.ok){
+      if(d.app_id) CONFIG.META_APP_ID=String(d.app_id);
+      if(d.config_id) CONFIG.META_WHATSAPP_CONFIG_ID=String(d.config_id);
+      if(/^v\d+\.\d+$/.test(String(d.api_version||''))) _metaApiVersion=d.api_version;
+    }
+  }catch(e){}
+}
 function _loadFbSdk(){
   if(window.FB||_fbSdkLoading) return;
   _fbSdkLoading=true;
   window.fbAsyncInit=function(){
-    FB.init({appId:CONFIG.META_APP_ID, autoLogAppEvents:true, xfbml:true, version:'v18.0'});
+    FB.init({appId:CONFIG.META_APP_ID, autoLogAppEvents:true, xfbml:true, version:_metaApiVersion});
   };
-  const s=document.createElement('script');
-  s.src='https://connect.facebook.net/en_US/sdk.js';
-  s.async=true; s.defer=true;
-  document.body.appendChild(s);
+  _loadMetaConfig().finally(()=>{
+    const s=document.createElement('script');
+    s.src='https://connect.facebook.net/en_US/sdk.js';
+    s.async=true; s.defer=true;
+    document.body.appendChild(s);
+  });
 }
 
 window.addEventListener('message', (event)=>{
   if(typeof event.origin!=='string'||!event.origin.endsWith('facebook.com')) return;
   let data;
   try{ data=JSON.parse(event.data); }catch(e){ return; }
-  if(data?.type==='WA_EMBEDDED_SIGNUP' && data.event==='FINISH'){
+  // FINISH = a new number; FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING = a number that stays on the
+  // WhatsApp Business app (coexistence) — Meta sends only the business account id for that one.
+  if(data?.type==='WA_EMBEDDED_SIGNUP' && (data.event==='FINISH' || data.event==='FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING')){
     _waSignupData.waba_id=data.data?.waba_id;
-    _waSignupData.phone_number_id=data.data?.phone_number_id;
+    _waSignupData.phone_number_id=data.data?.phone_number_id||'';
+    _waSignupData.is_coexistence=data.event==='FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING';
     _maybeFinishWaSignup();
   }
 });
 
 function _maybeFinishWaSignup(){
-  if(_waSignupData.code && _waSignupData.waba_id && _waSignupData.phone_number_id){
-    const {code, waba_id, phone_number_id, msgElId, context}=_waSignupData;
+  if(_waSignupData.code && _waSignupData.waba_id && (_waSignupData.phone_number_id || _waSignupData.is_coexistence)){
+    const {code, waba_id, phone_number_id, msgElId, context, is_coexistence}=_waSignupData;
     _waSignupData={};
-    completeWaConnect(code, waba_id, phone_number_id, msgElId, context);
+    completeWaConnect(code, waba_id, phone_number_id, msgElId, context, !!is_coexistence);
   }
 }
 
@@ -18137,14 +18157,16 @@ function connectWhatsApp(msgElId, context){
     }else{
       msg.textContent='WhatsApp connection was cancelled or did not complete.';
     }
-  }, {config_id:CONFIG.META_WHATSAPP_CONFIG_ID, response_type:'code', override_default_response_type:true, extras:{setup:{}, featureType:'', sessionInfoVersion:'3'}});
+  // featureType whatsapp_business_app_onboarding — same as Chatwoot: Meta's window then accepts both
+  // a new number and a number on the WhatsApp Business app (coexistence: keeps working in the app).
+  }, {config_id:CONFIG.META_WHATSAPP_CONFIG_ID, response_type:'code', override_default_response_type:true, extras:{setup:{}, featureType:'whatsapp_business_app_onboarding', sessionInfoVersion:'3'}});
 }
 
-async function completeWaConnect(code, waba_id, phone_number_id, msgElId, context){
+async function completeWaConnect(code, waba_id, phone_number_id, msgElId, context, is_coexistence=false){
   msgElId=msgElId||'chConnectWaMsg';
   const msg=$id(msgElId); msg.textContent='Connecting WhatsApp…';
   try{
-    const r=await fetch(`${CONFIG.WORKER_BASE}/channels/whatsapp/connect`,{method:'POST',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify({code, waba_id, phone_number_id})});
+    const r=await fetch(`${CONFIG.WORKER_BASE}/channels/whatsapp/connect`,{method:'POST',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify({code, waba_id, phone_number_id, ...(is_coexistence?{is_coexistence:true}:{})})});
     const data=await r.json();
     if(!r.ok) throw new Error(data.error||'HTTP '+r.status);
     if(!clientRecord.chatwoot_inbox_id) Object.assign(clientRecord,{chatwoot_inbox_id:data.chatwoot_inbox_id,waba_id:data.waba_id,wa_phone_id:data.wa_phone_id});
