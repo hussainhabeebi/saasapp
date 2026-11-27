@@ -5,7 +5,7 @@ import {hpEnabled,hpHandleTurn,hpHandleRoute,hpRunForAllClients,hpRazorpayLink,h
 import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPhotoAskAsEnglish,rqKnownState,rqPromptBlock,rqUsedUnknownReply,rqIsOpenerText,rqBotRepliedWithin,rqIsRecentDuplicate,rqFallbackReply,rqFallbackButtons,rqWelcomeBack,rqIsGreetingOnly,rqNormText,RQ_BURST_WAIT_MS,RQ_DEDUPE_WINDOW_MS,RQ_OPENER_WINDOW_MS,
   rqIsDontUnderstand,rqLastBotWasStuck,rqIsNoReplyNeeded,rqHandoverText,rqCheckingText,rqMissedTopic} from './reply-quality.js';
 import {bhSettings,bhShouldHandOff,bhHandoffMessage,bhPickPerson} from './buyer-handoff.js';
-import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT,bpOfficeConfig,bpOfficeHoursHold,bpHourLabel,bpAgentConfig,bpAgentPromptBlock,bpSmartConfig,bpAckReaction,bpPickQuoteTarget,BP_CHECK_RULE,bpExtractCheck,bpCheckReply,bpVoiceSampleOk,bpCleanVoiceText,bpVoicePromptBlock,BP_VOICE_MAX_AUTO,BP_VOICE_MAX_MANUAL,BP_VOICE_DESCRIBE_PROMPT} from './bot-persona.js';
+import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT,bpOfficeConfig,bpOfficeHoursHold,bpHourLabel,bpAgentConfig,bpAgentPromptBlock,bpSmartConfig,bpAckReaction,bpPickQuoteTarget,BP_CHECK_RULE,bpExtractCheck,bpCheckReply,bpVoiceSampleOk,bpCleanVoiceText,bpVoicePromptBlock,BP_VOICE_MAX_AUTO,BP_VOICE_MAX_MANUAL,BP_VOICE_DESCRIBE_PROMPT,bpDedupeParts} from './bot-persona.js';
 import {trConfig,trMenuText,trIsFareAsk,trDetectKind,trExtractPrompt,trParseExtraction,trMergeSlots,trNextMissing,trQuestion,trSummary,trConfirmText,trConfirmButtons,trIsYes,trIsChange,trWaitText,trDocKind,trDocReply} from './travel-bot.js';
 import {hsHandleTurn,hsHandleRoute,hsRunForAllClients,hsIcalExportRoute,hsBalancePaid} from './hospitality-suite.js';
 import {hiHandleRoute,hiRunDue} from './hospitality-import.js';
@@ -27865,8 +27865,10 @@ export function engineBotSmartPromptBlock(c, state){
 function engineBotPersonaHumanBlock(c, state){
   const bp=bpConfig(c);
   if(!bp.any) return '';
-  const userMsgs=[...(state?.activeHistory||state?.history||[]).filter(m=>m?.role==='user').map(m=>String(m.content||'')), String(state?.rqUserText||'')];
-  return bpPromptBlock(bp, {userMsgs, lead:state?.lead||null, lastCustomerMsgAt:state?.lastCustomerMsgAt||null, mediaTag:state?.bpMediaTag||''});
+  const history=state?.activeHistory||state?.history||[];
+  const userMsgs=[...history.filter(m=>m?.role==='user').map(m=>String(m.content||'')), String(state?.rqUserText||'')];
+  return bpPromptBlock(bp, {userMsgs, lead:state?.lead||null, lastCustomerMsgAt:state?.lastCustomerMsgAt||null, mediaTag:state?.bpMediaTag||'',
+    history, userText:String(state?.rqUserText||'')});
 }
 export function engineReplyStyleRules(c){
   const botCfg=engineParseJsonField(c?.bot_config,{});
@@ -29113,7 +29115,10 @@ async function engineSendChatwootReplyPart(env, c, clientId, convId, trimmed, in
   try{
     // Health Check → "Block repeated bot replies" (off unless switched on): the same text already
     // went to this chat < 2 min ago — usually a second webhook answering the same message.
-    if(!await hfReplyClaim(env, clientId||c.Id, convId, trimmed)){ botTrace(c,'duplicate_reply_blocked',{}); return true; }
+    // 🧠 Understand previous answers turns the same guard on for this account: the customer sending
+    // the same question twice must not get the same answer (or the same split part) twice.
+    const guardForce=bpConfig(c).previous_answers;
+    if(!await hfReplyClaim(env, clientId||c.Id, convId, trimmed, {force:guardForce})){ botTrace(c,'duplicate_reply_blocked',{}); return true; }
     const sent=await cwSendText(c, convId, trimmed, inReplyTo);
     if(sent.quoted) botTrace(c,'human_like_quote',{in_reply_to:String(inReplyTo)});
     // Chatwoot down, slow or overloaded right now → keep the reply and send it as soon as Chatwoot
@@ -29126,7 +29131,7 @@ async function engineSendChatwootReplyPart(env, c, clientId, convId, trimmed, in
     }
     const r={ok:sent.ok, status:sent.status, text:async()=>sent.error||''};
     if(!r.ok){
-      await hfReplyRelease(env, clientId||c.Id, convId, trimmed);
+      await hfReplyRelease(env, clientId||c.Id, convId, trimmed, {force:guardForce});
       const errBody=await r.text().catch(()=>'');
       await reportOpsError(env, 'engineSendChatwootReply — Chatwoot rejected the send', new Error(`HTTP ${r.status} — ${errBody.slice(0,500)}`), {clientId, convId});
       await logEngineSkip(env, clientId, null, convId, 'send-failed', `Chatwoot rejected the send: HTTP ${r.status}`);
@@ -29135,9 +29140,10 @@ async function engineSendChatwootReplyPart(env, c, clientId, convId, trimmed, in
       return false;
     }
     await botLogReply(env, c, clientId, convId, trimmed, {kind:'text'});
+    if(guardForce) engineBpRememberSent(convId, trimmed);
     return true;
   }catch(e){
-    await hfReplyRelease(env, clientId||c.Id, convId, trimmed);
+    await hfReplyRelease(env, clientId||c.Id, convId, trimmed, {force:bpConfig(c).previous_answers});
     botTrace(c,'send_failed',{via:'chatwoot',error:e?.message||String(e)});
     await botLogReply(env, c, clientId, convId, trimmed, {kind:'text', ok:false});
     await reportOpsError(env, 'engineSendChatwootReply — send threw', e, {clientId, convId});
@@ -31045,7 +31051,9 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
   const bp=bpConfig(c);
   if(bp.read_typing) await engineBpPauseBeforeReply(env, c, convId, finalText);
   if(bp.split_messages && !imageUrl){
-    const parts=bpSplitReply(finalText);
+    // 🧠 Understand previous answers: a part that repeats an earlier part, or a message this chat
+    // already got from us, is not sent again.
+    const parts=bp.previous_answers?bpDedupeParts(bpSplitReply(finalText), engineBpRecentSent(convId)):bpSplitReply(finalText);
     if(parts.length>1){
       botTrace(c,'human_like_split',{messages:parts.length});
       for(let i=0; i<parts.length-1; i++){
@@ -31062,6 +31070,21 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
   if(imageUrl) return engineSendChatwootImageReply(env, c, clientId, convId, imageUrl, finalText);
   if(quickReplies && quickReplies.length) return engineSendChatwootQuickReply(env, c, clientId, convId, finalText, quickReplies);
   return engineSendChatwootReply(env, c, clientId, convId, finalText, {inReplyTo:quoteId});
+}
+// 🧠 Understand previous answers: what this isolate sent to each chat in the last 30 minutes
+// (every split part on its own), so the next reply's parts can be checked against it.
+const BP_SENT=new Map();
+const BP_SENT_MS=30*60*1000;
+export function engineBpRememberSent(convId, text, atMs=Date.now()){
+  const k=String(convId||''), t=String(text||'').trim();
+  if(!k || !t) return;
+  const list=(BP_SENT.get(k)||[]).filter(x=>atMs-x.at<BP_SENT_MS);
+  list.push({text:t, at:atMs});
+  BP_SENT.delete(k); BP_SENT.set(k, list.slice(-8));
+  if(BP_SENT.size>500) BP_SENT.delete(BP_SENT.keys().next().value);
+}
+export function engineBpRecentSent(convId, nowMs=Date.now()){
+  return (BP_SENT.get(String(convId||''))||[]).filter(x=>nowMs-x.at<BP_SENT_MS).map(x=>x.text);
 }
 
 async function engineSendHandoverLabel(c, convId){
@@ -31284,9 +31307,13 @@ function engineBuildLeadUpsertBody(c, clientId, state, routing, userText, messag
   // primary inline photo, not every supplementary image/audio/video/pdf a turn might also send
   // (engineMaybeSendProductMedia and friends run after this history entry is already written) —
   // every other reply keeps the exact same {role,content} shape ConvHistory has always had.
+  // 🧠 Understand previous answers: the PDF brochures this turn sent are kept on the reply, so a
+  // later turn knows the customer already has them (engineHistoryLine shows them to the AI).
+  const sentFiles=bpConfig(c).previous_answers&&Array.isArray(state.keywordPdfsSent)?state.keywordPdfsSent.map(f=>String(f||'').slice(0,120)).filter(Boolean):[];
   if(reply) history.push({role:'assistant', content:reply, ts:_histTs,
     ...(routing.quickReplies&&routing.quickReplies.length?{options:routing.quickReplies}:{}),
-    ...(routing.media?{media:routing.media}:{})});
+    ...(routing.media?{media:routing.media}:{}),
+    ...(sentFiles.length?{files:sentFiles}:{})});
 
   const body={
     ClientId:String(clientId), Phone:state.phone||'', Name:state.name, ConversationID:state.convId,
@@ -32168,7 +32195,7 @@ function engineIsTemplateMessage(body){
 // The bot posts with the same Chatwoot token, so its own replies can come back here too: anything
 // matching one of the last few assistant turns is that echo and is skipped. Attachments and
 // interactive (quick-reply) messages are skipped as well — those are the bot's own sends.
-export function engineAppendAgentReply(convHistory, body, ts){
+export function engineAppendAgentReply(convHistory, body, ts, {minEchoChars=20, sentTexts=[]}={}){
   const text=String(body?.content||'').trim();
   if(!text || (body?.attachments||[]).length) return null;
   if(body?.content_type && body.content_type!=='text') return null;
@@ -32177,7 +32204,9 @@ export function engineAppendAgentReply(convHistory, body, ts){
   if(!Array.isArray(history)) history=[];
   const n=engineNormText(text);
   const recent=history.filter(m=>m?.role==='assistant').slice(-6).map(m=>engineNormText(m.content));
-  if(recent.some(r=>r===n || (n.length>=20 && r.includes(n)))) return null;
+  if(recent.some(r=>r===n || (n.length>=minEchoChars && r.includes(n)))) return null;
+  // One part of the bot's own split reply (🧠 Understand previous answers remembers each one sent).
+  if((sentTexts||[]).some(t=>engineNormText(t)===n)) return null;
   const isTemplate=engineIsTemplateMessage(body);
   const agent=!isTemplate && body?.sender?.name ? String(body.sender.name).slice(0,60) : '';
   history.push({role:'assistant', by:isTemplate?'template':'agent', ...(agent?{agent}:{}), content:text, ts});
@@ -32189,7 +32218,8 @@ export function engineIsStaffTurn(m){ return m?.by==='agent' || m?.by==='templat
 // the model knows who said them.
 export function engineHistoryLine(m){
   const who=m?.by==='agent'?'human agent (staff)':m?.by==='template'?'business (automated template)':m?.role;
-  return who+': '+m?.content;
+  const files=Array.isArray(m?.files)&&m.files.length?` [also sent the file${m.files.length>1?'s':''}: ${m.files.join(', ')}]`:'';
+  return who+': '+m?.content+files;
 }
 const ENGINE_AGENT_TURNS_NOTE='Lines from "human agent (staff)" were typed by a member of the business team and "business (automated template)" lines were sent automatically: treat both as said by your side, stay consistent with them (prices, promises, details), never repeat a question or message they already sent, and continue naturally from where they left off.';
 export function engineRecentConversationBlock(history){
@@ -32334,7 +32364,10 @@ async function engineV2HandleStaffMessage(env, c, clientId, body){
   const lead=await engineLeadForChatwootBody(env, clientId, body);
   if(!lead?.Id) return;
   const now=new Date().toISOString();
-  const hist=engineAppendAgentReply(lead.ConvHistory, body, now);
+  // 🧠 Understand previous answers: a short part of the bot's own split reply echoing back is not a
+  // staff message (split parts are at least 12 characters — bpSplitReply).
+  const bpPrev=bpConfig(c).previous_answers;
+  const hist=engineAppendAgentReply(lead.ConvHistory, body, now, bpPrev?{minEchoChars:12, sentTexts:engineBpRecentSent(convId)}:{});
   if(!hist) return;
   const text=hist[hist.length-1].content;
   // Already in the Chats thread? (a Chats-page send, or the bot's own reply racing this check)

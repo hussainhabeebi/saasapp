@@ -1,4 +1,4 @@
-// Settings → Persona & Tone → 🧑 Human-like chat: twelve bot_config switches (cloudflare-worker/bot-persona.js).
+// Settings → Persona & Tone → 🧑 Human-like chat: thirteen bot_config switches (cloudflare-worker/bot-persona.js).
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dashboardUrl = 'file://' + path.resolve(__dirname, '../dashboard.html');
 const KEYS = ['bp_split_messages', 'bp_ban_phrases', 'bp_calm_punctuation', 'bp_mirror_customer', 'bp_answer_first', 'bp_one_question',
-  'bp_read_typing', 'bp_human_hours', 'bp_refer_back', 'bp_empathy', 'bp_back_off', 'bp_media_guard'];
+  'bp_read_typing', 'bp_human_hours', 'bp_refer_back', 'bp_empathy', 'bp_back_off', 'bp_media_guard', 'bp_previous_answers'];
 
 async function setup(page, botConfig) {
   await page.route('**/*', route => new URL(route.request().url()).protocol === 'file:' ? route.continue() : route.fulfill({ json: { list: [] } }));
@@ -21,14 +21,14 @@ async function setup(page, botConfig) {
   }, botConfig);
 }
 
-test('the card lists all twelve switches, off by default', async ({ page }) => {
+test('the card lists all thirteen switches, off by default', async ({ page }) => {
   await setup(page, {});
   const card = page.locator('#bpCard');
   await expect(card).toContainText('🧑 Human-like chat');
   for (const key of KEYS) await expect(card.locator('#cfg_' + key)).toHaveValue('No');
   await expect(card).toContainText('Sunday');
   // @ts-ignore — the dashboard script with the new handlers parsed and ran
-  expect(await page.evaluate(() => typeof bpApplyAll === 'function' && Array.isArray(BP_TOGGLE_KEYS) && BP_TOGGLE_KEYS.length)).toBe(12);
+  expect(await page.evaluate(() => typeof bpApplyAll === 'function' && Array.isArray(BP_TOGGLE_KEYS) && BP_TOGGLE_KEYS.length)).toBe(13);
 });
 
 test('saved switches load, and Save keeps other bot settings', async ({ page }) => {

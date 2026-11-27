@@ -72,9 +72,12 @@ async function bump(env, cid, fix, n){
 const hash=s=>{ let h=2166136261; for(let i=0;i<s.length;i++){ h^=s.charCodeAt(i); h=Math.imul(h, 16777619); } return (h>>>0).toString(36)+':'+s.length; };
 const guardKey=(cid, convId, text)=>`${Number(cid)}:${String(convId)}:${hash(String(text).trim())}`;
 // true = go ahead and send; false = the same text went to this chat < 2 min ago (skip it).
-export async function hfReplyClaim(env, cid, convId, text){
+// force: another setting (🧠 Understand previous answers) wants the guard on for this account.
+export async function hfReplyClaim(env, cid, convId, text, {force=false}={}){
   try{
-    if(!convId || !text || !await hfIsOn(env, cid, 'reply_guard')) return true;
+    if(!convId || !text) return true;
+    if(force) await hfEnsure(env);
+    else if(!await hfIsOn(env, cid, 'reply_guard')) return true;
     const now=Date.now();
     const r=await env.DB.prepare(`INSERT INTO health_reply_guard (k, at) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET at=excluded.at WHERE health_reply_guard.at < ?`)
       .bind(guardKey(cid, convId, text), now, now-REPLY_WINDOW_MS).run();
@@ -84,8 +87,8 @@ export async function hfReplyClaim(env, cid, convId, text){
   }catch(e){ return true; }
 }
 // A send that then failed must not block its own retry.
-export async function hfReplyRelease(env, cid, convId, text){
-  try{ if(convId && text && await hfIsOn(env, cid, 'reply_guard')) await env.DB.prepare(`DELETE FROM health_reply_guard WHERE k=?`).bind(guardKey(cid, convId, text)).run(); }catch(e){}
+export async function hfReplyRelease(env, cid, convId, text, {force=false}={}){
+  try{ if(convId && text && (force || await hfIsOn(env, cid, 'reply_guard'))) await env.DB.prepare(`DELETE FROM health_reply_guard WHERE k=?`).bind(guardKey(cid, convId, text)).run(); }catch(e){}
 }
 
 // ── dup_leads ────────────────────────────────────────────────────────────────────────────────────
