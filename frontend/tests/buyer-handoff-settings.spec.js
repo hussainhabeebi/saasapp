@@ -64,3 +64,15 @@ test('not offered to travel agencies', async ({ page }) => {
   await expect(page.locator('#leadRoutingCard')).toContainText('Lead Routing');
   await expect(page.locator('#lrBuyerHandoffEnabled')).toHaveCount(0);
 });
+
+test('a teammate sees who sets it instead of an empty card', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => {
+    // @ts-ignore
+    myEmail = 'asha@x.com'; renderLeadRoutingSettings();
+  });
+  const card = page.locator('#leadRoutingCard');
+  await expect(card).toContainText('Hand ready buyers to their assigned person');
+  await expect(card).toContainText('boss@x.com');
+  await expect(card.locator('#lrBuyerHandoffEnabled')).toHaveCount(0);
+});
