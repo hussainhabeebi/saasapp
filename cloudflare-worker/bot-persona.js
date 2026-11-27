@@ -1,5 +1,5 @@
 // ── Human-like chat (Settings → Persona & Tone → 🧑 Human-like chat) ─────────────────────────────
-// Twelve separate bot_config toggles that make bot replies read like a person typing on WhatsApp.
+// Thirteen separate bot_config toggles that make bot replies read like a person typing on WhatsApp.
 // Every one is OFF unless the account switches it on, so an existing account's bot behaves exactly as
 // before. The module is pure (no worker.js imports) so each rule is unit-tested on its own;
 // worker.js and followup-v3.js do the wiring.
@@ -19,9 +19,12 @@
 //   bp_back_off          the customer goes quiet or cold → stop pushing; seen-but-unanswered
 //                        follow-ups wait longer
 //   bp_media_guard       read photos and stickers; a harassing or unrelated image goes to a person
+//   bp_previous_answers  read what our side already sent (bot replies, every split message, staff
+//                        messages, PDFs) before writing; a repeated question never gets the same
+//                        reply twice, and a split part that repeats an earlier message is dropped
 
 export const BP_TOGGLES=['bp_split_messages','bp_ban_phrases','bp_calm_punctuation','bp_mirror_customer','bp_answer_first','bp_one_question',
-  'bp_read_typing','bp_human_hours','bp_refer_back','bp_empathy','bp_back_off','bp_media_guard'];
+  'bp_read_typing','bp_human_hours','bp_refer_back','bp_empathy','bp_back_off','bp_media_guard','bp_previous_answers'];
 
 export const BP_HUMAN_HOURS_START=9;   // first local hour a follow-up may go out
 export const BP_HUMAN_HOURS_END=20;    // follow-ups stop at 8 PM local time
@@ -43,7 +46,7 @@ export function bpConfig(cOrBotConfig){
 
 // ── Prompt rules ─────────────────────────────────────────────────────────────────────────────────
 export const BP_RULES={
-  split_messages:'SHORT MESSAGES: Write like a person on WhatsApp: short lines, no long paragraphs. If you need more than two sentences, put a blank line between the separate thoughts (they are sent as separate messages).',
+  split_messages:'SHORT MESSAGES: Write like a person on WhatsApp: short lines, no long paragraphs. If you need more than two sentences, put a blank line between the separate thoughts (they are sent as separate messages). Each of those messages must say something new: never repeat in one message what another one already says.',
   ban_phrases:'NO BOT PHRASES: Never write "I\'d be happy to help/assist", "Great question", "Certainly!", "Absolutely!", "As an AI", "I am an AI assistant", "Feel free to reach out", "Don\'t hesitate to contact us", "Is there anything else I can help you with?", "Hope this helps", "Thank you for reaching out" or "Dear customer". Talk like a friendly shop staff member.',
   calm_punctuation:'PUNCTUATION: At most one exclamation mark and at most one emoji in a reply. Many replies need no emoji at all.',
   mirror_customer:'MIRROR THE CUSTOMER: Match how the customer writes. Short, casual messages get short, casual replies; Manglish gets Manglish-style friendliness; formal messages get polite, formal replies. Never be more formal than the customer.',
@@ -51,6 +54,7 @@ export const BP_RULES={
   one_question:'ONE QUESTION: Ask at most ONE question in a reply, and only at the end.',
   refer_back:'REFER BACK: Use what the customer already told you, earlier in this chat or on a previous visit (product, size, age, date, place), and mention it naturally when it helps ("the blue one you liked", "for the 6-month baby you mentioned"). Never ask again for something they already told you. Do this at most once per reply.',
   empathy:'EMPATHY: If the customer is upset or reports a problem (complaint, delay, damaged or wrong item, refund, payment issue), start by acknowledging it in a few words ("Oh no, sorry about that"), then help fix it. No selling, offers or upsell in that reply.',
+  previous_answers:'KNOW WHAT WAS ALREADY SAID: Before you write, read every earlier message from our side in the Recent Conversation (your own replies, each short message of a reply that was sent in parts, staff messages and any brochure or file already sent). Build on them: never send the same answer again, never re-introduce yourself or re-send a welcome, and keep prices and details consistent with what was said. If the customer asks again something that was already answered, do not repeat that answer word for word: say it was shared above (e.g. "I sent the brochure above"), add only what is new or more specific, or ask what part is unclear.',
   back_off:'DON\'T PUSH: If the customer replies coldly or briefly ("ok", "will check", "later", "not now", "hmm"), or says they will decide later, do not push or repeat the offer. Reply with one short friendly line, ask nothing, and leave the door open. Mention an offer or next step at most once every two or three replies.',
 };
 
@@ -90,7 +94,7 @@ export function bpMediaNote(tag){
   return '';
 }
 
-export function bpPromptBlock(cfg, {userMsgs=[], lead=null, lastCustomerMsgAt=null, mediaTag='', now=Date.now()}={}){
+export function bpPromptBlock(cfg, {userMsgs=[], lead=null, lastCustomerMsgAt=null, mediaTag='', now=Date.now(), history=[], userText=''}={}){
   if(!cfg?.any) return '';
   const parts=[];
   for(const key of Object.keys(BP_RULES)){
@@ -101,7 +105,47 @@ export function bpPromptBlock(cfg, {userMsgs=[], lead=null, lastCustomerMsgAt=nu
   }
   if(cfg.refer_back){ const line=bpReturningLine({lead, lastCustomerMsgAt, now}); if(line) parts.push(line); }
   if(cfg.media_guard){ const note=bpMediaNote(mediaTag); if(note) parts.push(note); }
+  if(cfg.previous_answers){ const note=bpRepeatNote(history, userText); if(note) parts.push(note); }
   return parts.length?'\n\nHUMAN-LIKE CHAT (follow these over the default style):\n'+parts.map(p=>'- '+p).join('\n'):'';
+}
+
+// ── Previous answers ─────────────────────────────────────────────────────────────────────────────
+// Word-overlap similarity (0..1), Unicode-aware so Malayalam / Arabic text compares too.
+function bpWords(s){ return new Set(String(s||'').toLowerCase().replace(/[^\p{L}\p{N}\p{M}\s]/gu, ' ').split(/\s+/).filter(Boolean)); }
+export function bpSimilarity(a, b){
+  const wa=bpWords(a), wb=bpWords(b);
+  if(!wa.size || !wb.size) return 0;
+  let overlap=0; for(const w of wa) if(wb.has(w)) overlap++;
+  return overlap/Math.max(wa.size, wb.size);
+}
+export const BP_REPEAT_SIMILARITY=0.8;
+// The customer asks again what our side already answered ("Hi, I want to see how the AI CRM
+// connects with Travel APIs?" sent twice) → a note telling the AI what it already said, so the
+// second reply builds on it instead of repeating it. '' when this message is new.
+export function bpRepeatNote(history=[], userText=''){
+  const text=String(userText||'').trim();
+  if(bpWords(text).size<3) return '';   // "ok", "yes", "hi" repeat naturally
+  const h=(history||[]).filter(m=>m && (m.role==='user' || m.role==='assistant'));
+  for(let i=h.length-1; i>=0; i--){
+    if(h[i].role!=='user' || bpSimilarity(h[i].content, text)<BP_REPEAT_SIMILARITY) continue;
+    const answer=h.slice(i+1).filter(m=>m.role==='assistant').map(m=>String(m.content||'').trim()+(m.files?.length?` [file sent: ${m.files.join(', ')}]`:'')).filter(Boolean).join(' / ');
+    if(!answer) continue;   // asked before but never answered → answer it normally
+    return `REPEATED QUESTION: The customer already asked this, and our side replied: "${answer.slice(0, 600)}". Do NOT send that reply again. Briefly point to what was already sent and add something new and useful (a specific detail, the next step, or one question about what they still need).`;
+  }
+  return '';
+}
+// Split answers: drop a part that repeats an earlier part of the same reply or one of our recent
+// messages. At least one part is always kept, so the customer is never left with nothing.
+export function bpDedupeParts(parts=[], recentBotMsgs=[], threshold=BP_REPEAT_SIMILARITY){
+  const seen=(recentBotMsgs||[]).map(t=>String(t||'')).filter(Boolean);
+  const out=[];
+  for(const p of parts||[]){
+    const t=String(p||'').trim();
+    if(!t) continue;
+    if(bpWords(t).size>=3 && seen.some(s=>bpSimilarity(s, t)>=threshold || (t.length>=20 && s.includes(t)))) continue;
+    out.push(t); seen.push(t);
+  }
+  return out.length?out:(parts||[]).map(p=>String(p||'').trim()).filter(Boolean).slice(0, 1);
 }
 
 // ── Reply clean-up (after the AI wrote it) ───────────────────────────────────────────────────────
