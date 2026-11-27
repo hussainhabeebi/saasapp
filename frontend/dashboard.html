@@ -13703,7 +13703,15 @@ function leadsShowAllHint(){
    Owner-only. Stored as clientRecord.lead_routing (JSON). Routing priority (when enabled):
    1. Product/Property match  2. Location match  3. Round-Robin pool  4. Catch-all / Unmatched. */
 function renderLeadRoutingSettings(){
-  const card=$id('leadRoutingCard'); if(!card||!isAccountOwner()) return;
+  const card=$id('leadRoutingCard'); if(!card) return;
+  if(!isAccountOwner()){
+    // Teammates can't change routing; say so instead of leaving an empty card, so they know where
+    // auto-assignment and 🤝 Hand ready buyers to their assigned person are set.
+    const ownerEmail=String(clientRecord?.authentik_email||'').trim();
+    card.innerHTML=`<div class="settings-section" style="margin-bottom:0"><div class="s-head">🔀 Lead Routing</div>
+      <div class="s-note">Auto-assignment${(clientRecord?.industry||'general')!=='travel'?' and <strong>🤝 Hand ready buyers to their assigned person</strong> (“Chat with &lt;name&gt;” on handover)':''} are set here by the account owner${ownerEmail?` (${esc(ownerEmail)})`:''}. Sign in as the account owner to change them.</div></div>`;
+    return;
+  }
   const rt=getLeadRouting();
   const enabled=!!rt.enabled;
   const modes=Array.isArray(rt.modes)?rt.modes:[];
