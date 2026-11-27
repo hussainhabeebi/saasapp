@@ -82,9 +82,9 @@ test('only ticked outcomes are sent, each as the event the owner picked', async 
 
 test('Won mapped to another event still carries the value; Purchase on any outcome carries it', ()=>{
   const c={meta_capi_outcomes:JSON.stringify({won:{on:true, event:'CompleteRegistration'}, qualified:{on:true, event:'Purchase'}})};
-  const won=metaCapiBuildEvent(c, 'purchase', {Id:1, CtwaClid:'x'}, {value:500, currency:'inr'}).event;
+  const won=metaCapiBuildEvent(c, 'purchase', {Id:1, CtwaClid:'x'}, {value:500, currency:'inr'}, {ph:'h'}).event;
   assert.equal(won.event_name, 'CompleteRegistration');
-  assert.deepEqual(won.custom_data, {value:500, currency:'INR'});
+  assert.deepEqual(won.custom_data, {event_source:'crm', lead_event_source:'LeadVyne', value:500, currency:'INR'});
   const q=metaCapiBuildEvent({...c, deal_currency:'AED'}, 'qualified', {Id:1, CtwaClid:'x'}).event;
   assert.equal(q.event_name, 'Purchase');
   assert.deepEqual(q.custom_data, {value:0, currency:'AED'});

@@ -101,7 +101,9 @@ describe('D1 + stubs', ()=>{
     assert.equal(await patch({Id:41, Stage:'quote_sent'}), 200);
     assert.equal(await patch({Id:41, Stage:'quote_sent'}), 200);
     assert.deepEqual(events.map(e=>e.event_name), ['QuoteSent']);
-    assert.equal(events[0].user_data.ctwa_clid, 'ARAk');
+    // A custom name can't go as business_messaging, so it goes as a CRM event on hashed phone/email.
+    assert.deepEqual([events[0].user_data.ctwa_clid, events[0].action_source], [undefined, 'system_generated']);
+    assert.ok(events[0].user_data.ph);
     await patch({Id:42, Stage:'visit_booked'});
     assert.deepEqual([events[1].event_name, events[1].user_data.lead_id, events[1].action_source], ['VisitBooked', '1234567890123456', 'system_generated']);
     await patch({Id:41, HandoverOutcome:'Spam', Stage:'lost'});

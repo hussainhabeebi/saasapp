@@ -25,9 +25,20 @@ describe('event builder', ()=>{
     assert.deepEqual([event.action_source, event.messaging_channel], ['business_messaging', 'whatsapp']);
     assert.deepEqual(event.user_data, {ctwa_clid:'ARAk', whatsapp_business_account_id:'WABA1'});
     assert.equal(event.event_id, 'lead_5_lead');
+    assert.equal(event.event_name, 'LeadSubmitted'); // Meta refuses "Lead" with business_messaging
+  });
+  test('click-to-WhatsApp lead, event Meta does not allow for messaging (Junk): system_generated, hashed', ()=>{
+    const {event, matchKey}=metaCapiBuildEvent(c, 'junk', {Id:5, CtwaClid:'ARAk'}, {}, {ph:'h'});
+    assert.equal(matchKey, 'hashed');
+    assert.equal(event.action_source, 'system_generated');
+    assert.equal(event.event_name, 'Junk');
+    assert.equal(event.user_data.ctwa_clid, undefined);
   });
   test('no click id: hashed phone/email only, and an error when there is neither', ()=>{
-    assert.equal(metaCapiBuildEvent(c, 'lead', {Id:5}, {}, {ph:'h'}).matchKey, 'hashed');
+    const hashedOnly=metaCapiBuildEvent(c, 'lead', {Id:5}, {}, {ph:'h'});
+    assert.equal(hashedOnly.matchKey, 'hashed');
+    assert.equal(hashedOnly.event.action_source, 'system_generated');
+    assert.equal(hashedOnly.event.event_name, 'Lead');
     assert.match(metaCapiBuildEvent(c, 'lead', {Id:5}, {}, {}).error, /no email or phone/);
   });
   test('Purchase always carries value + currency (the account deal currency by default)', ()=>{
@@ -58,7 +69,7 @@ describe('sending from a bot turn', ()=>{
     const state={phone:'919876543210', adSource:{Source:'Click-to-WhatsApp ad', AdId:'120200001', CtwaClid:'ARAk'}, lead:{Score:'Warm'}};
     const r=await engineReportCapiFromTurn(env, c, 41, state, {Score:'Hot'});
     assert.deepEqual(r.map(([k, res])=>[k, res.ok, res.matchKey]), [['lead', true, 'ctwa_clid'], ['qualified', true, 'ctwa_clid']]);
-    assert.deepEqual(posts.map(p=>p.body.data[0].event_name), ['Lead', 'QualifiedLead']);
+    assert.deepEqual(posts.map(p=>p.body.data[0].event_name), ['LeadSubmitted', 'QualifiedLead']);
     assert.match(posts[0].url, /\/PIX\/events\?access_token=TOK$/);
     // Same turn replayed (webhook redelivery): nothing sent again.
     const again=await engineReportCapiFromTurn(env, c, 41, state, {Score:'Hot'});

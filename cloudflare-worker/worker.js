@@ -3906,6 +3906,13 @@ async function capiHashPhone(phone){
 // lead as Fbc, so later stage events still carry it), else hashed phone/email only.
 // extra.web = {fbc, fbp, url, ip, ua}: an event that happened on a LeadVyne web page (store order,
 // booking) — sent with the same extra.eventId the page's Pixel used, so Meta counts it once.
+// Meta only accepts these event names with action_source 'business_messaging' (anything else is
+// refused with code 100 "event name parameter value … is invalid"). Lead is renamed LeadSubmitted;
+// any other name (Junk, Schedule, DisqualifiedLead, custom funnel events) can't carry the ctwa_clid
+// and goes as a system_generated CRM event matched on fbc / hashed phone+email instead.
+const META_BM_EVENT_NAMES={Lead:'LeadSubmitted'};
+const META_BM_ALLOWED=new Set(['Purchase','LeadSubmitted','QualifiedLead','InitiateCheckout','AddToCart','ViewContent',
+  'OrderCreated','OrderShipped','OrderDelivered','OrderCanceled','OrderReturned','CartAbandoned','RatingProvided','ReviewProvided']);
 export function metaCapiBuildEvent(c, eventKey, lead, extra={}, hashed={}){
   const def=metaCapiEventDef(eventKey, extra, c);
   const user_data={};
@@ -3928,7 +3935,8 @@ export function metaCapiBuildEvent(c, eventKey, lead, extra={}, hashed={}){
     user_data.lead_id=leadgenId; // a string: these ids can pass 2^53
     event.custom_data={event_source:'crm', lead_event_source:'LeadVyne'};
     matchKey='lead_id';
-  }else if(clid){
+  }else if(clid && META_BM_ALLOWED.has(META_BM_EVENT_NAMES[def.name]||def.name)){
+    event.event_name=META_BM_EVENT_NAMES[def.name]||def.name;
     event.action_source='business_messaging';
     event.messaging_channel='whatsapp';
     user_data.ctwa_clid=clid;
@@ -3946,8 +3954,9 @@ export function metaCapiBuildEvent(c, eventKey, lead, extra={}, hashed={}){
     user_data.fbc=fbc; if(fbp) user_data.fbp=fbp;
     matchKey='fbc';
   }else{
-    event.action_source='business_messaging';
-    event.messaging_channel='whatsapp';
+    // No click id: a CRM event matched on hashed phone/email (business_messaging needs a ctwa_clid).
+    event.action_source='system_generated';
+    event.custom_data={event_source:'crm', lead_event_source:'LeadVyne'};
   }
   if(matchKey==='hashed' && !hashed.em && !hashed.ph && !(web && fbp)) return {error:'Lead has no email or phone to match on'};
   // Meta requires value+currency on Purchase — whichever outcome is mapped to it.
