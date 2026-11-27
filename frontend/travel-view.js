@@ -841,7 +841,7 @@ window.addEventListener('message',e=>{
   // Travel Agency → 🧩 Modules switched Umrah & Visa Ops on or off: show / hide its nav entries.
   if(d.type==='uo:settings' && clientRecord){
     clientRecord.umrah_ops_enabled=d.enabled?'Yes':'No';
-    if(!d.enabled) $id('tvUmrahOpsFrame')?.removeAttribute('src');
+    $id('tvUmrahOpsFrame')?.removeAttribute('src'); // reload with the new modules next time it opens
     if(clientRecord.industry==='travel'){ tvBuildDesktopNav(); tvBuildMobileNav(); }
   }
 });

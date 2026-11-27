@@ -1149,7 +1149,32 @@ async function taUoLoadModules(){
       ${st.can_activate?`<button class="btn ${st.enabled?'':'btn-primary'}" id="taUoToggleBtn" onclick="taUoToggle(${!st.enabled})">${st.enabled?'Deactivate':'Activate module'}</button>`:`<div style="font-size:12px;color:var(--muted);max-width:200px;text-align:right">Only the account owner or an admin can ${st.enabled?'deactivate':'activate'} this module.</div>`}
     </div></div>
     ${st.enabled?'<div style="font-size:12px;color:var(--muted);margin-top:10px">Deactivating hides it again; bookings, visas and receipts already entered are kept.</div>':''}
-    <div id="taUoMsg" style="font-size:12.5px;margin-top:8px"></div>`;
+    <div id="taUoMsg" style="font-size:12.5px;margin-top:8px"></div>
+    <div id="taUfCard" style="border-top:1px dashed var(--line);margin-top:16px;padding-top:16px;${st.enabled?'':'opacity:.6'}"><div style="display:flex;align-items:flex-start;gap:14px;flex-wrap:wrap">
+      <div style="font-size:30px">💼</div>
+      <div style="flex:1;min-width:240px"><div style="font-family:var(--disp);font-weight:700;font-size:15px">Umrah Finance ${st.finance_enabled?'<span class="chip" style="background:#D1FAE5;color:#047857">Active</span>':'<span class="chip">Off</span>'}</div>
+        <div style="font-size:13px;color:var(--muted);margin-top:6px;line-height:1.5">Add-on to Umrah &amp; Visa Ops, with its own switch: B2B agents with agreed rates and credit limits, single or weekly / monthly invoices (never invoiced twice), credit notes, one payment across several invoices, statements of account with ageing, supplier and Hamla accounts, trip profit from actual bills, monthly P&amp;L and sales reports.</div></div>
+      <div style="display:flex;flex-direction:column;gap:8px;align-items:flex-end">
+        ${!st.enabled?'<div style="font-size:12px;color:var(--muted);max-width:200px;text-align:right">Activate Umrah &amp; Visa Ops first.</div>'
+          :st.can_activate?`<button class="btn ${st.finance_enabled?'':'btn-primary'}" id="taUfToggleBtn" onclick="taUfToggle(${!st.finance_enabled})">${st.finance_enabled?'Deactivate':'Activate Finance'}</button>`
+          :'<div style="font-size:12px;color:var(--muted);max-width:200px;text-align:right">Only the account owner or an admin can change this.</div>'}
+      </div></div></div>`;
+}
+// 💼 Umrah Finance: its own switch (CLIENTS.umrah_finance_enabled), only while Umrah Ops is on.
+async function taUfToggle(on){
+  if(_taUoBusy) return;
+  if(!on && !confirm('Deactivate Umrah Finance? Agents, invoices and supplier records are kept and come back if you turn it on again.')) return;
+  _taUoBusy=true; let err='';
+  try{
+    const r=await fetch(`${CONFIG.WORKER_BASE}/umrah-ops/settings`,{method:'PUT',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify({finance_enabled:on})});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(d.error||'HTTP '+r.status);
+    clientRecord.umrah_finance_enabled=d.finance_enabled?'Yes':'No';
+    if(isEmbedded) window.parent.postMessage({type:'uo:settings', enabled:!!d.enabled}, location.origin);
+  }catch(e){ err=e.message; }
+  finally{ _taUoBusy=false; }
+  await taUoLoadModules();
+  if(err){ const m=$id('taUoMsg'); if(m){ m.style.color='var(--red)'; m.textContent=err; } }
 }
 async function taUoToggle(on){
   if(_taUoBusy) return;

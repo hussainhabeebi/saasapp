@@ -37,6 +37,8 @@ import {
   uoCleanVisa,uoVisaTransition,UO_VISA_TS,UO_DELIVERY_STATUSES,uoCanRelease,
   uoBookingReadiness,uoTripSheet,UO_EXPORT_KINDS,uoMoney,uoDay,uoPassportKey,uoPhoneKey,uoAmountInWords,
 } from './umrah-ops.js';
+import {ufOn,ufCanMap,ufAgentRate} from './umrah-finance.js';
+import {handleUmrahFinance,ufPrepareAgentSale,ufAgent,ufInvoicedMap} from './umrah-finance-routes.js';
 
 const J=(s,d)=>{ try{ return s?JSON.parse(s):d; }catch(e){ return d; } };
 const nowIso=()=>new Date().toISOString();
@@ -163,7 +165,7 @@ function visaFromPaxStmt(env,cid,bookingRef,seq,vref,p,dep,by,ts){
 const dupMsg=e=>/UNIQUE constraint failed: uo_passengers/i.test(String(e?.message||e))?'One of these passports is already booked on this departure.':null;
 
 // Creates one booking. mode: confirm | hold | waitlist. Returns {booking} or {error,status,full}.
-async function createBooking(env,cid,by,role,cfg,body){
+async function createBooking(env,cid,by,role,cfg,body,c={}){
   const dep=rowDep(await env.DB.prepare(`SELECT * FROM uo_departures WHERE id=? AND client_id=?`).bind(Number(body.departure_id)||0,cid).first());
   if(!dep) return {error:'Departure not found',status:404};
   if(['cancelled','completed','departed'].includes(dep.status)) return {error:`This departure is ${dep.status}.`,status:400};
@@ -179,7 +181,16 @@ async function createBooking(env,cid,by,role,cfg,body){
   if(!head.main_name) head.main_name=px.passengers[0].full_name;
   head.staff=head.staff||by;
   const rates={rate_adult:dep.rate_adult||0,rate_child:dep.rate_child||0,rate_infant:dep.rate_infant||0,visa_rate:dep.visa_rate||0,visa_cost:dep.visa_cost||0,cost_per_pax:dep.cost_per_pax||0,hamla_share_per_pax:dep.hamla_share_per_pax||0};
+  // 💼 B2B agent (Umrah Finance): the agent's agreed package / visa rates, and the credit limit.
+  const ag=await ufPrepareAgentSale(env,cid,c,role,body,{product:dep.package,visaProduct:dep.default_visa_type||'Saudi Umrah'});
+  if(ag.error) return ag;
+  if(ag.agent){
+    if(ag.rate!=null){ rates.rate_adult=ag.rate; if(!rates.rate_child||Number(rates.rate_child)>ag.rate) rates.rate_child=ag.rate; }
+    if(ag.vrate!=null) rates.visa_rate=ag.vrate;
+    head.agent_id=ag.agent.id; head.b2b_account=ag.agent.name;
+  }
   const price=uoBookingPrice(px.passengers,rates,head);
+  if(ag.check && body.mode!=='waitlist'){ const cc=await ag.check(price.total); if(cc.error) return cc; if(cc.override) head.credit_override_by=by; }
   const mode=['confirm','hold','waitlist'].includes(body.mode)?body.mode:'confirm';
   const status=mode==='confirm'?'confirmed':mode;
   const ts=nowIso();
@@ -314,14 +325,14 @@ async function syncBookingVisas(env,cid,bookingId,by){
   }
 }
 
-async function bookingAction(env,cid,by,role,cfg,body){
+async function bookingAction(env,cid,by,role,cfg,body,c={}){
   const bk=rowBooking(await env.DB.prepare(`SELECT * FROM uo_bookings WHERE id=? AND client_id=?`).bind(Number(body.id)||0,cid).first());
   if(!bk) return {error:'Booking not found',status:404};
   const ts=nowIso(), a=body.action;
   if(a==='readiness'){
     if(!uoCan(role,'readiness')) return {error:'Only operations or a manager can confirm travel readiness.',status:403};
     if(body.undo){ await env.DB.prepare(`UPDATE uo_bookings SET ready_confirmed_at='', ready_confirmed_by='', rev=rev+1, updated_at=? WHERE id=?`).bind(ts,bk.id).run(); await audit(env,cid,'booking',bk.id,'readiness_undone','',by); return {ok:true}; }
-    const r=await readinessOf(env,cid,bk);
+    const r=await readinessOf(env,cid,bk,c);
     if(!r.ready){
       if(!uoCan(role,'price_override')||!String(body.override_reason||'').trim()) return {error:'Not ready: '+r.issues.slice(0,6).join('; ')+(r.issues.length>6?'…':'')+'. A manager can confirm anyway with a reason.',status:400,issues:r.issues};
     }
@@ -373,13 +384,26 @@ async function bookingAction(env,cid,by,role,cfg,body){
   }
   return {error:'Unknown action',status:400};
 }
-async function readinessOf(env,cid,bk){
+async function readinessOf(env,cid,bk,c={}){
   const dep=rowDep(await env.DB.prepare(`SELECT * FROM uo_departures WHERE id=? AND client_id=?`).bind(bk.departure_id,cid).first());
   const {results:ps}=await env.DB.prepare(`SELECT * FROM uo_passengers WHERE client_id=? AND booking_id=?`).bind(cid,bk.id).all();
   const {results:vs}=await env.DB.prepare(`SELECT * FROM uo_visas WHERE client_id=? AND booking_id=? AND visa_status NOT IN ('rejected','cancelled')`).bind(cid,bk.id).all();
   const vmap=new Map((vs||[]).map(r=>{ const v=rowVisa(r); return [Number(v.passenger_id),v]; }));
   const pay=uoPaymentSummary(bk.total,await payFor(env,cid,'booking',bk.id));
-  return uoBookingReadiness(bk,(ps||[]).map(rowPax),vmap,dep,pay);
+  // A B2B agent on credit settles by invoice — an open balance doesn't stop travel.
+  const onCredit=bk.agent_id && await creditOk(env,cid,c,bk.agent_id);
+  return uoBookingReadiness(bk,(ps||[]).map(rowPax),vmap,dep,onCredit?null:pay);
+}
+
+// Umrah Finance: does this agent buy on credit (visa release / travel without paying first)?
+async function creditOk(env,cid,c,agentId){
+  if(!agentId || !ufOn(c)) return false;
+  const a=await ufAgent(env,cid,agentId).catch(()=>null);
+  return !!(a&&a.active&&a.allow_credit);
+}
+async function bookingAgentId(env,cid,bookingId){
+  const r=await env.DB.prepare(`SELECT json_extract(data_json,'$.agent_id') a FROM uo_bookings WHERE id=? AND client_id=?`).bind(bookingId,cid).first();
+  return r?.a||null;
 }
 
 /* ── the handler ── */
@@ -399,19 +423,20 @@ export async function handleUmrahOps(request,env,deps){
       const team=String(cc.team_emails||'').split(',').map(e=>e.trim().toLowerCase()).filter(e=>e.includes('@')&&e!==String(cc.authentik_email||'').toLowerCase());
       return {available:uoAvailable(cc), enabled:uoOn(cc), can_activate:uoCanActivate(cc,payload.email), role, role_label:UO_ROLE_LABELS[r],
         can:uoCanMap(r), config:{...cf, roles:uoCan(r,'settings')?cf.roles:{}}, team:uoCan(r,'settings')?team:[], roles:UO_ROLES, role_labels:UO_ROLE_LABELS,
-        files:!!env.UMRAH_DOCS, me:by, business:{name:cc.client_name||'', phone:cc.business_phone||cc.phone||''}};
+        files:!!env.UMRAH_DOCS, me:by, finance_enabled:ufOn(cc), fin:ufOn(cc)?ufCanMap(r):{}, business:{name:cc.client_name||'', phone:cc.business_phone||cc.phone||''}};
     };
     if(method==='GET') return json(view(c));
     if(method!=='PUT') return json({error:'Method not allowed'},405);
     const body=await request.json().catch(()=>({}));
-    const switching=('enabled' in body) && ((body.enabled===true||body.enabled==='Yes')!==uoOn(c));
+    const switching=(('enabled' in body) && ((body.enabled===true||body.enabled==='Yes')!==uoOn(c)))
+      || (('finance_enabled' in body) && ((body.finance_enabled===true||body.finance_enabled==='Yes')!==ufOn(c)));
     if(switching && !uoCanActivate(c,payload.email)) return json({error:'Only the account owner or an admin can turn this module on or off.'},403);
     if(!switching && !uoCan(role,'settings')) return json({error:'Only a manager can change these settings.'},403);
-    const out=uoSettingsPatch({enabled:('enabled' in body)?body.enabled:uoOn(c), config:body.config},c);
+    const out=uoSettingsPatch({enabled:('enabled' in body)?body.enabled:uoOn(c), config:body.config, ...(('finance_enabled' in body)?{finance_enabled:body.finance_enabled}:{})},c);
     if(out.error) return json({error:out.error},400);
-    await ensureClientColumns(env,['umrah_ops_enabled','umrah_ops_config']);
+    await ensureClientColumns(env,['umrah_ops_enabled','umrah_ops_config',...('umrah_finance_enabled' in out.fields?['umrah_finance_enabled']:[])]);
     await patchClientFields(env,payload.cid,out.fields);
-    if(env.DB && switching){ await uoEnsureSchema(env).catch(()=>{}); await audit(env,cid,'module',null,out.fields.umrah_ops_enabled==='Yes'?'activated':'deactivated','',by); }
+    if(env.DB && switching){ await uoEnsureSchema(env).catch(()=>{}); await audit(env,cid,'module',null,`Umrah Ops ${out.fields.umrah_ops_enabled==='Yes'?'on':'off'}${'umrah_finance_enabled' in out.fields?` · Finance ${out.fields.umrah_finance_enabled==='Yes'?'on':'off'}`:''}`,'',by); }
     return json(view({...c,...out.fields}));
   }
 
@@ -420,8 +445,9 @@ export async function handleUmrahOps(request,env,deps){
   await uoEnsureSchema(env);
   const body=['POST','PATCH','DELETE'].includes(method)?await request.json().catch(()=>({})):{};
   const deny=cap=>json({error:'Your role ('+UO_ROLE_LABELS[role]+') can\'t do this.'},403);
-  const fail=r=>json({error:r.error, ...(r.full?{full:true}:{}), ...(r.issues?{issues:r.issues}:{}), ...(r.available!=null?{available:r.available}:{})},r.status||400);
+  const fail=r=>json({error:r.error, ...(r.full?{full:true}:{}), ...(r.credit?{credit:true}:{}), ...(r.issues?{issues:r.issues}:{}), ...(r.available!=null?{available:r.available}:{})},r.status||400);
   const ts=nowIso();
+  if(path.startsWith('/umrah-ops/fin/')) return handleUmrahFinance(request,env,{c,cid,by,role,cfg,json,path,method,q,body});
 
   /* overview / dashboard */
   if(path==='/umrah-ops/overview' && method==='GET'){
@@ -547,13 +573,14 @@ export async function handleUmrahOps(request,env,deps){
     const {results:vs}=await env.DB.prepare(`SELECT * FROM uo_visas WHERE client_id=? AND booking_id=? ORDER BY id`).bind(cid,bk.id).all();
     const {results:rf}=await env.DB.prepare(`SELECT * FROM uo_refunds WHERE client_id=? AND target_type='booking' AND target_id=? ORDER BY id`).bind(cid,bk.id).all();
     const pays=await payFor(env,cid,'booking',bk.id);
-    const readiness=await readinessOf(env,cid,bk);
+    const readiness=await readinessOf(env,cid,bk,c);
+    if(ufOn(c)) bk.invoice_no=(await ufInvoicedMap(env,cid,'booking',[bk.id])).get(Number(bk.id))||'';
     return json({booking:hideCosts(bk,role), departure:hideCosts(dep,role), bus, passengers:(ps||[]).map(rowPax), visas:(vs||[]).map(r=>hideCosts(rowVisa(r),role)),
       payments:pays, pay:uoPaymentSummary(bk.total,pays), refunds:(rf||[]).map(rowRefund), readiness, can:uoCanMap(role)});
   }
   if(path==='/umrah-ops/bookings' && method==='POST'){
     if(!uoCan(role,'bookings')) return deny();
-    const r=await createBooking(env,cid,by,role,cfg,body);
+    const r=await createBooking(env,cid,by,role,cfg,body,c);
     return r.error?fail(r):json(r);
   }
   if(path==='/umrah-ops/bookings' && method==='PATCH'){
@@ -563,7 +590,7 @@ export async function handleUmrahOps(request,env,deps){
   }
   if(path==='/umrah-ops/bookings/action' && method==='POST'){
     if(!uoCan(role,'bookings') && body.action!=='readiness') return deny();
-    const r=await bookingAction(env,cid,by,role,cfg,body);
+    const r=await bookingAction(env,cid,by,role,cfg,body,c);
     return r.error?fail(r):json({ok:true});
   }
   if(path==='/umrah-ops/bookings/import' && method==='POST'){
@@ -573,7 +600,7 @@ export async function handleUmrahOps(request,env,deps){
     const results=[];
     for(const [i,g] of groups.entries()){
       try{
-        const r=await createBooking(env,cid,by,role,cfg,{...g, departure_id:body.departure_id, bus_id:body.bus_id, mode:body.mode==='waitlist'?'waitlist':'confirm', override_total:undefined, override_reason:undefined});
+        const r=await createBooking(env,cid,by,role,cfg,{...g, agent_id:body.agent_id, departure_id:body.departure_id, bus_id:body.bus_id, mode:body.mode==='waitlist'?'waitlist':'confirm', override_total:undefined, override_reason:undefined},c);
         results.push(r.error?{row:i,error:r.error}:{row:i,ref:r.booking.ref,id:r.booking.id});
       }catch(e){ results.push({row:i,error:String(e.message||e).slice(0,200)}); }
     }
@@ -635,18 +662,28 @@ export async function handleUmrahOps(request,env,deps){
     const pRows=(bIds.length||vIds.length)?(await env.DB.prepare(`SELECT * FROM uo_payments WHERE client_id=? AND ((target_type='booking' AND target_id IN (${bIds.join(',')||0})) OR (target_type='visa' AND target_id IN (${vIds.join(',')||0})))`).bind(cid).all()).results||[]:[];
     const pays=pRows.map(rowPay);
     const bMap=new Map(bRows.map(b=>[Number(b.id),b]));
+    const invMap=ufOn(c)?await ufInvoicedMap(env,cid,'visa',vIds):new Map();
     return json({visas:visas.map(v=>{
       const pay=v.booking_id?{...uoPaymentSummary(bMap.get(Number(v.booking_id))?.total||0,pays.filter(p=>p.target_type==='booking'&&Number(p.target_id)===Number(v.booking_id))),via_booking:true}
         :uoPaymentSummary(v.total,pays.filter(p=>p.target_type==='visa'&&Number(p.target_id)===Number(v.id)));
-      return {...hideCosts(v,role), booking_ref:bMap.get(Number(v.booking_id))?.ref||'', pay};
+      return {...hideCosts(v,role), booking_ref:bMap.get(Number(v.booking_id))?.ref||'', invoice_no:invMap.get(Number(v.id))||'', pay};
     }), can:uoCanMap(role)});
   }
   if(path==='/umrah-ops/visas' && method==='POST'){
     if(!uoCan(role,'visas_create')) return deny();
     // One applicant, or a family / B2B batch (applicants:[…]) — each gets its own status.
     const list=Array.isArray(body.applicants)&&body.applicants.length?body.applicants.slice(0,100).map(a=>({...body,...a,applicants:undefined})):[body];
+    // 💼 B2B agent: agreed rate per visa type (when no price was typed) and the credit limit.
+    const ag=await ufPrepareAgentSale(env,cid,c,role,body,{});
+    if(ag.error) return json({error:ag.error},ag.status||400);
     const clean=[];
-    for(const a of list){ const r=uoCleanVisa(a); if(r.error) return json({error:r.error},400); clean.push(r.visa); }
+    for(const a of list){
+      const withRate=ag.agent&&(a.price===''||a.price==null)?{...a,price:ufAgentRate(ag.agent,a.visa_type)??a.price}:a;
+      const r=uoCleanVisa(withRate); if(r.error) return json({error:r.error},400);
+      if(ag.agent){ r.visa.agent_id=ag.agent.id; r.visa.b2b_account=ag.agent.name; }
+      clean.push(r.visa);
+    }
+    if(ag.check){ const cc=await ag.check(uoMoney(clean.reduce((s,v)=>s+(v.price||0)-(v.discount||0),0))); if(cc.error) return json({error:cc.error,credit:true},409); if(cc.override) clean.forEach(v=>v.credit_override_by=by); }
     const last=await nextNo(env,cid,'visa',clean.length);
     const created=[];
     for(const [i,v] of clean.entries()){
@@ -701,7 +738,8 @@ export async function handleUmrahOps(request,env,deps){
     const data=await visaData(v.id);
     if(to==='sent'){
       if(v.visa_status!=='received') return json({error:'Mark the visa received before sending it.'},400);
-      const rel=uoCanRelease(await visaPay(env,cid,v),role); if(rel.error) return json({error:rel.error},403);
+      const rel=uoCanRelease(await visaPay(env,cid,v),role,await creditOk(env,cid,c,v.booking_id?(await bookingAgentId(env,cid,v.booking_id)):data.agent_id)); if(rel.error) return json({error:rel.error},403);
+      if(rel.on_credit) data.released_on_credit=true;
       data.sent_at=ts; data.sent_by=by; data.sent_via=String(body.channel||'').slice(0,30); data.delivered_on=uoDay(body.delivered_on)||todayIso();
       if(rel.approved_unpaid) data.unpaid_release_by=by;
     }

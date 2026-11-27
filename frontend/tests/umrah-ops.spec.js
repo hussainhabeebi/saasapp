@@ -171,3 +171,69 @@ test.describe('travel workspace nav', () => {
     await expect(page.locator('#travelNav .dnTab[data-page="tvumrahops"]')).toHaveCount(0);
   });
 });
+
+test('Modules: Umrah Finance has its own switch, offered only once Umrah Ops is on', async ({ page }) => {
+  const client = await backend(page);
+  await page.goto(TA, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#taUfCard')).toContainText('Activate Umrah & Visa Ops first');
+  await page.click('#taUoToggleBtn');
+  await expect(page.locator('#taUfToggleBtn')).toHaveText('Activate Finance');
+  await page.click('#taUfToggleBtn');
+  await expect(page.locator('#taUfCard')).toContainText('Active');
+  expect(client.umrah_finance_enabled).toBe('Yes');
+});
+
+test('Finance: agent with agreed rates → visas at 440 → invoice → payment → statement; reports render', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes', umrah_finance_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#tabs')).toContainText('B2B Agents');
+  await page.click('text=🏢 B2B Agents');
+  await page.click('button:has-text("+ New agent")');
+  await page.locator('#agF [name=name]').fill('Gulf Travel');
+  await page.locator('#agF [name=payment_terms_days]').fill('7');
+  await page.locator('[data-rate="Saudi multiple entry"]').fill('440');
+  await page.click('#modal button:has-text("Save")');
+  await expect(page.locator('#app')).toContainText('AG0001');
+  // Five visas for the agent from the Visa tab, priced by the agreed rate.
+  await page.click('text=🛂 Visas');
+  await page.click('button:has-text("+ New visa application")');
+  await page.locator('#vF [name=visa_type]').selectOption('Saudi multiple entry');
+  await page.locator('#vF [name=agent_id]').selectOption({ label: 'AG0001 · Gulf Travel' });
+  for (let i = 0; i < 5; i++) {
+    if (i) await page.click('button:has-text("+ Applicant")');
+    await page.locator('.vapp').nth(i).locator('[name=full_name]').fill('Applicant ' + i);
+  }
+  await page.click('#modal button:has-text("Create")');
+  await expect(page.locator('#app tbody tr')).toHaveCount(5);
+  await expect(page.locator('#app')).toContainText('Gulf Travel');
+  // Invoice them from the agent page.
+  await page.click('text=🏢 B2B Agents');
+  await page.click('tr.click');
+  await expect(page.locator('#app')).toContainText('Not yet invoiced (5)');
+  let popup = page.waitForEvent('popup');
+  await page.click('button:has-text("Create invoice from selected")');
+  const inv = await popup;
+  await expect(inv.locator('body')).toContainText('INV-00001');
+  await expect(inv.locator('body')).toContainText('Qatari Riyals Two Thousand Two Hundred Only');
+  await inv.close();
+  await expect(page.locator('#app')).toContainText('Everything is invoiced');
+  // Payment allocated to the invoice.
+  await page.click('button:has-text("+ Receive payment")');
+  await page.locator('#arF [name=amount]').fill('2000');
+  await expect(page.locator('[data-alloc]')).toHaveValue('2000');
+  await page.locator('#arF [name=method]').selectOption('Bank transfer');
+  popup = page.waitForEvent('popup');
+  await page.click('#modal button:has-text("Save & print receipt")');
+  await (await popup).close();
+  await expect(page.locator('#app')).toContainText('Partial');
+  await page.click('button:has-text("📄 Statement")');
+  await expect(page.locator('#soaOut')).toContainText('Closing balance: QAR 200');
+  await page.click('#modal .mh button');
+  // Reports and suppliers open.
+  await page.click('text=📈 Reports');
+  await expect(page.locator('#app')).toContainText('Daily sales');
+  await page.locator('#app select').first().selectOption('ageing');
+  await expect(page.locator('#app')).toContainText('Gulf Travel');
+  await page.click('text=🏭 Suppliers & Hamla');
+  await expect(page.locator('#app')).toContainText('Hamla settlement');
+});

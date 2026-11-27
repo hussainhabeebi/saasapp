@@ -116,7 +116,14 @@ export function uoSettingsPatch(body,c){
   if(enabled && !uoAvailable(c)) return {error:'Turn on the Travel Agency module first.'};
   const cur=uoConfig(c);
   const next=body?.config&&typeof body.config==='object'?uoConfig({umrah_ops_config:JSON.stringify({...cur,...body.config})}):cur;
-  return {fields:{umrah_ops_enabled:enabled?'Yes':'No', umrah_ops_config:JSON.stringify(next)}};
+  const fields={umrah_ops_enabled:enabled?'Yes':'No', umrah_ops_config:JSON.stringify(next)};
+  // 💼 Umrah Finance (Phase 2) has its own switch and needs Umrah Ops on; switching Ops off turns it off.
+  if('finance_enabled' in (body||{})){
+    const fin=body.finance_enabled===true||yes(body.finance_enabled);
+    if(fin && !enabled) return {error:'Activate Umrah & Visa Ops first.'};
+    fields.umrah_finance_enabled=fin?'Yes':'No';
+  }else if(!enabled && yes(c?.umrah_finance_enabled)) fields.umrah_finance_enabled='No';
+  return {fields};
 }
 
 /* ── departures & buses ── */
@@ -124,8 +131,8 @@ export const UO_DEPARTURE_STATUSES=['open','closed','departed','completed','canc
 export const UO_BUS_TYPES={standard:45, vip:25, custom:0};
 const DEP_TEXT={code:40,package:60,pickup:200,makkah_hotel:120,madinah_hotel:120,makkah_distance:60,madinah_distance:60,
   default_visa_type:60,hamla:120,guide_name:80,guide_phone:30,ameer_name:80,ameer_phone:30,report_time:5,depart_time:5};
-const DEP_MONEY=['rate_adult','rate_child','rate_infant','visa_rate','visa_cost','room_surcharge','cost_per_pax','hamla_share_per_pax'];
-export const UO_COST_FIELDS=['visa_cost','cost_per_pax','hamla_share_per_pax'];
+const DEP_MONEY=['rate_adult','rate_child','rate_infant','visa_rate','visa_cost','room_surcharge','cost_per_pax','hamla_share_per_pax','hamla_share_per_trip'];
+export const UO_COST_FIELDS=['visa_cost','cost_per_pax','hamla_share_per_pax','hamla_share_per_trip'];
 export function uoCleanDeparture(b,prev={}){
   const o={...prev};
   for(const [k,n] of Object.entries(DEP_TEXT)) if(k in b) o[k]=k.endsWith('_time')?time(b[k]):clip(b[k],n);
@@ -334,8 +341,10 @@ export function uoCleanVisa(b,prev={}){
   return {visa:o};
 }
 // Unpaid visa release: allowed for a fully paid visa, or by someone who may approve it.
-export function uoCanRelease(pay,role){
+// creditOk: a B2B agent with a credit account (Umrah Finance) may receive it before paying.
+export function uoCanRelease(pay,role,creditOk=false){
   if(pay.status==='paid'||pay.status==='overpaid'||pay.balance<=0) return {ok:true};
+  if(creditOk) return {ok:true, on_credit:true};
   if(uoCan(role,'visa_release_unpaid')) return {ok:true, approved_unpaid:true};
   return {error:`Balance of ${pay.balance} is unpaid. A manager must approve sending an unpaid visa.`};
 }

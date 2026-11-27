@@ -9957,3 +9957,29 @@ hides it again and keeps every record. Once on it shows as **🕌 Umrah Ops** in
   `frontend/umrah-ops-xlsx.js`), CSV or print / PDF.
 - **Tests:** `cloudflare-worker/umrah-ops.test.js` (rules + routes on SQLite, including the last-seat
   race) and `frontend/tests/umrah-ops.spec.js` (the page against the real route handler).
+
+### 💼 Umrah Finance (Phase 2 add-on — `cloudflare-worker/umrah-finance*.js`, `frontend/umrah-finance-ui.js`)
+A **separate switch**: Travel Agency → 🧩 Modules → **Umrah Finance → Activate Finance**
+(`CLIENTS.umrah_finance_enabled`). Offered only while Umrah & Visa Ops is on; turning Umrah Ops off
+turns Finance off too. Same rule for who may switch it (owner / CRM admin). Records are kept when off.
+
+- **B2B agents** — account code, agreed rates per package / visa type, payment terms, credit limit,
+  opening balance, "buys on credit". A booking or visa under an agent gets the agreed rate; going over
+  the credit limit (balance + not-yet-invoiced) is refused unless a manager overrides. Credit agents'
+  visas can be sent and trips confirmed ready before payment.
+- **Invoices** — from the agent's not-yet-invoiced bookings / visas (tick a week or a month). A unique
+  index keeps an item on one live invoice only; cancelling an invoice (only while nothing is paid or
+  credited on it) frees its items. Printable with summary (5 × 440) and detail lines, amount in words.
+- **Receipts, credit notes, statement** — one agent receipt split across several invoices (oldest
+  first, editable), the rest kept on account; credit notes on account or against an invoice; statement
+  of account for any period with running balance, closing in words, ageing; WhatsApp reminder.
+- **Suppliers & Hamla** — bills (with a cost category, optionally a trip), payments, advances, credit
+  notes, reversals. Hamla due per trip = own passengers × share per pax (or a fixed per-trip amount);
+  "Post bill" bills only what isn't billed yet.
+- **Costs are never counted twice:** a trip's actual costs are its supplier bills; for each cost group
+  (direct / visa / Hamla / commission) the bills replace the departure's estimate as soon as there are any.
+- **Reports** (Excel / print): daily sales, daily collections, receivables, B2B ageing, supplier
+  payables, supplier bills & payments, refund register, trip profitability, monthly P&L (overheads =
+  bills marked "Overhead"), sales performance by staff.
+- Not connected to the Accounting module's general ledger — export the reports for the accountant.
+- Tests: `cloudflare-worker/umrah-finance.test.js`, Finance cases in `frontend/tests/umrah-ops.spec.js`.
