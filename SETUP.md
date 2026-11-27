@@ -9932,3 +9932,28 @@ Logs shows `buyer-handoff-no-number`. The lead is saved as a takeover in that pe
 (`Handover=Yes`, `HandoverBy`, stage unchanged), so the bot is silent and Chats shows "Hand back to
 bot". The Chatwoot chat gets that person as assignee, the `ready-buyer` label and a private note.
 New lead columns (created automatically): `BuyerHandoffTo`, `BuyerHandoffAt`.
+
+## 🕌 Umrah & Visa Ops (Travel Agency add-on — `cloudflare-worker/umrah-ops*.js`, `frontend/umrah-ops.html`)
+A separate module for agencies that run scheduled Umrah buses and visa processing. **Off for every
+account** until it is switched on in **Travel Agency → 🧩 Modules → Activate module**
+(`CLIENTS.umrah_ops_enabled = 'Yes'`), and only offered while the Travel Agency module itself is on.
+Only the account owner or a CRM admin / general manager can activate or deactivate it; deactivating
+hides it again and keeps every record. Once on it shows as **🕌 Umrah Ops** in Travel Agency and as
+**Operations → Umrah & Visa Ops** in the travel workspace nav.
+
+- **Storage:** D1 `uo_*` tables, created on first use (`uoEnsureSchema`) — no migration to run.
+- **Overbooking:** seats are only taken through one conditional SQL statement per booking, so two
+  staff selling the last seat at once can't both succeed; the loser can use the waiting list. A unique
+  index stops the same passport being booked twice on one departure.
+- **Nothing financial is deleted:** receipts are reversed, bookings are cancelled, refunds need a
+  manager's approval before Accounts pays them out; every change is in `uo_audit`.
+- **Roles inside the module** (⚙️ Settings): Management / Operations / Sales / Accounts. Sales never
+  receives costs or profit from the server. Owner and CRM admins are always Management.
+- **Visa copies (optional):** create the R2 bucket and uncomment the `UMRAH_DOCS` binding in
+  `wrangler.toml` (see the comment there). Without it everything else works; uploads say storage
+  isn't set up.
+- **Exports:** manifest (no money), internal trip sheet, seat / family list, rooming list, pending
+  list, final departure list and trip summary — as real .xlsx (built in the browser by
+  `frontend/umrah-ops-xlsx.js`), CSV or print / PDF.
+- **Tests:** `cloudflare-worker/umrah-ops.test.js` (rules + routes on SQLite, including the last-seat
+  race) and `frontend/tests/umrah-ops.spec.js` (the page against the real route handler).
