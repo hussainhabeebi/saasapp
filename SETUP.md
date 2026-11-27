@@ -4520,8 +4520,11 @@ WhatsApp message volume. Built as plain Worker code, same pattern as the Email M
   up the lead (ownership-checked against the session's `cid`, same pattern as
   `handleBroadcastFollowupSend`), hashes its `Email`/`Phone` (SHA-256, per Meta's spec) into
   `user_data.em`/`user_data.ph`, and posts to `https://graph.facebook.com/v18.0/{pixel_id}/events`
-  with `action_source:'business_messaging'` + `messaging_channel:'whatsapp'` (Meta's documented
-  shape for click-to-WhatsApp CAPI events). No-ops with `{ok:true, skipped:true}` if the client
+  with `action_source:'business_messaging'` + `messaging_channel:'whatsapp'` + `ctwa_clid` (Meta's
+  documented shape for click-to-WhatsApp CAPI events). Meta only accepts certain event names there
+  (`LeadSubmitted`, `QualifiedLead`, `Purchase`, `Order*`, …; `Lead` is sent as `LeadSubmitted`);
+  any other name, and any lead without a click id, goes as `system_generated` matched on hashed
+  phone/email. No-ops with `{ok:true, skipped:true}` if the client
   hasn't connected a Pixel/token — this is best-effort secondary reporting, never a hard
   dependency for core lead CRUD.
 - `event` is one of a fixed small set (`META_CAPI_EVENTS`): `lead` → standard `Lead`, `qualified`/
