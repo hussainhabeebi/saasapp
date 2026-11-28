@@ -77,6 +77,15 @@ bucket_name = "leadvyne-hospitality-media"
 binding = "ECOM_CATEGORY_MEDIA"
 bucket_name = "leadvyne-ecom-category-media"
 
+# R2 — visa copies (PDF / image) for the 🕌 Umrah & Visa Ops module (SETUP.md "Umrah & Visa Ops").
+# Left commented out so a deploy never fails on a bucket that doesn't exist yet: until it is bound,
+# the module works and only the visa-file upload says "File storage is not set up yet". To turn on:
+#   1. wrangler r2 bucket create leadvyne-umrah-docs
+#   2. uncomment the three lines below and deploy.
+# [[r2_buckets]]
+# binding = "UMRAH_DOCS"
+# bucket_name = "leadvyne-umrah-docs"
+
 # Vectorize — semantic memory (SETUP.md "Semantic memory"). One shared index across all clients
 # (metadata-filtered by client_id/kind per query, not a physical per-client index, since Vectorize
 # indexes are a paid-per-index resource). Holds embeddings of past conversation exchanges plus

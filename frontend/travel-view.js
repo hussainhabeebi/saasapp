@@ -18,13 +18,13 @@
 const TV_AGENCY_PAGES={
   tvtrips:'bookings', tvquotes:'itineraries', tvpackages:'packages', tvvisa:'visas',
   tvumrah:'umrah', tvfinance:'finance', tvservices:'services', tvattest:'attestation',
-  tvgroupfares:'groupfares', tvspecialfares:'specialfares', tvcars:'cars',
+  tvgroupfares:'groupfares', tvspecialfares:'specialfares', tvcars:'cars', tvmodules:'modules',
 };
 Object.keys(TV_AGENCY_PAGES).forEach(p=>{ PAGE_HOST[p]='agency'; });
 // Pages that need the Travel Agency module (ta_enabled) and the 'agency' module permission.
-const TV_AGENCY_GATED=new Set([...Object.keys(TV_AGENCY_PAGES),'departures','tvlive']);
+const TV_AGENCY_GATED=new Set([...Object.keys(TV_AGENCY_PAGES),'departures','tvlive','tvumrahops']);
 // Mobile: everything except Today / Trips (own bottom-nav buttons) lights up the More button.
-MORE_GROUP.push(...Object.keys(TV_AGENCY_PAGES).filter(p=>p!=='tvtrips'),'departures','tvlive','tvstatus');
+MORE_GROUP.push(...Object.keys(TV_AGENCY_PAGES).filter(p=>p!=='tvtrips'),'departures','tvlive','tvstatus','tvumrahops');
 
 // Desktop nav, grouped by how an agent works (sell → talk → operate → catalogue/money/grow) so it
 // stays on one line. Entries: {page,label,icon} a tab; {group,icon,items:[[page,label],…]} a
@@ -40,7 +40,7 @@ const TV_NAV=[
   {page:'chats', label:'Inbox', icon:'inbox', badge:'tvChatBadge'},
   'sep',
   {group:'Operations', icon:'plane', items:[
-    ['tvtrips','Trips'],['departures','Departures'],['tvlive','Live Flights'],
+    ['tvtrips','Trips'],['departures','Departures'],['tvlive','Live Flights'],['tvumrahops','Umrah & Visa Ops'],
   ]},
   {page:'profiles', label:'Travellers', icon:'users'},
   'sep',
@@ -56,7 +56,7 @@ const TV_NAV=[
   'end',
   {page:'settings', label:'Settings', icon:'gear', iconOnly:true},
   {group:'More', icon:'dots', iconOnly:true, items:[
-    ['humandeals','Human Deals'],['bizai','AI Assistant'],['accounting','Accounting'],
+    ['humandeals','Human Deals'],['bizai','AI Assistant'],['accounting','Accounting'],['tvmodules','Travel Modules'],
     ['billing','Billing'],['home','Classic Home'],['__classic','Switch to classic CRM view'],
   ]},
 ];
@@ -78,7 +78,8 @@ const TV_MORE=[
   ['tvstatus','📌','Status Board'],
   ['profiles','👤','Travellers'],
   ['departures','📅','Departures'],['tvquotes','🗺️','Quotes'],['tvpackages','📦','Packages'],
-  ['tvvisa','🛂','Visa & Docs'],['tvumrah','🕌','Umrah'],['tvlive','✈️','Live Flights'],
+  ['tvvisa','🛂','Visa & Docs'],['tvumrah','🕌','Umrah'],['tvumrahops','🚌','Umrah & Visa Ops'],['tvlive','✈️','Live Flights'],
+  ['tvmodules','🧩','Travel Modules'],
   ['tvfinance','💰','Finance'],['__classic','↩️','Classic view'],
 ];
 
@@ -87,10 +88,13 @@ function tvPref(){ try{ return localStorage.getItem(TV_PREF_KEY())||'travel'; }c
 function tvSetPref(v){ try{ localStorage.setItem(TV_PREF_KEY(),v); }catch(e){} }
 function isTravelView(){ return clientRecord?.industry==='travel' && tvPref()!=='classic'; }
 function tvAgencyEnabled(){ return clientRecord?.ta_enabled==='Yes'; }
+// 🕌 Umrah & Visa Ops: a Travel Agency add-on, hidden until activated in Travel Agency → 🧩 Modules.
+function tvUmrahOpsEnabled(){ return tvAgencyEnabled() && String(clientRecord?.umrah_ops_enabled||'').toLowerCase()==='yes'; }
 // Same rule as applyUserModulePermissions(): owner or no saved restriction = everything.
 function tvCanSee(page){
   if(TV_AGENCY_GATED.has(page)){
     if(!tvAgencyEnabled()) return false;
+    if(page==='tvumrahops' && !tvUmrahOpsEnabled()) return false;
     page='agency';
   }
   if(page==='travelhome'||page==='__classic') return true;
@@ -225,6 +229,11 @@ function tvEnsurePages(){
   if(!$id('pageTvlive')){
     const d=document.createElement('div'); d.className='page hidden tv-frame-page'; d.id='pageTvlive';
     d.innerHTML='<iframe id="tvLiveFrame" title="Live Flights" style="width:100%;height:100%;border:none;display:block"></iframe>';
+    pages.appendChild(d);
+  }
+  if(!$id('pageTvumrahops')){
+    const d=document.createElement('div'); d.className='page hidden tv-frame-page'; d.id='pageTvumrahops';
+    d.innerHTML='<iframe id="tvUmrahOpsFrame" title="Umrah & Visa Ops" style="width:100%;height:100%;border:none;display:block"></iframe>';
     pages.appendChild(d);
   }
 }
@@ -404,6 +413,10 @@ function tvOnNavigate(page){
   else if(page==='tvlive'){
     const f=$id('tvLiveFrame');
     if(f && !f.getAttribute('src')) f.src=`live-travel-agency.html?client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(sessionToken)}&embed=1`;
+  }
+  else if(page==='tvumrahops'){
+    const f=$id('tvUmrahOpsFrame');
+    if(f && !f.getAttribute('src')) f.src=`umrah-ops.html?client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(sessionToken)}&embed=1`;
   }
   else if(TV_AGENCY_PAGES[page]) renderAgency(TV_AGENCY_PAGES[page],_tvNextAction);
 }
@@ -821,5 +834,14 @@ function renderDepartures(){
 window.addEventListener('message',e=>{
   if(e.origin!==location.origin) return;
   const d=e.data||{};
-  if(d.type==='ta:navigate' && typeof d.page==='string' && (d.page==='tvlive'||TV_AGENCY_PAGES[d.page])) navigate(d.page);
+  if(d.type==='ta:navigate' && typeof d.page==='string' && (d.page==='tvlive'||d.page==='tvumrahops'||TV_AGENCY_PAGES[d.page])){
+    if(d.page==='tvumrahops' && !tvCanSee('tvumrahops')) return;
+    navigate(d.page);
+  }
+  // Travel Agency → 🧩 Modules switched Umrah & Visa Ops on or off: show / hide its nav entries.
+  if(d.type==='uo:settings' && clientRecord){
+    clientRecord.umrah_ops_enabled=d.enabled?'Yes':'No';
+    $id('tvUmrahOpsFrame')?.removeAttribute('src'); // reload with the new modules next time it opens
+    if(clientRecord.industry==='travel'){ tvBuildDesktopNav(); tvBuildMobileNav(); }
+  }
 });

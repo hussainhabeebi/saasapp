@@ -1,0 +1,724 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Leadvyne · Umrah &amp; Visa Ops</title>
+<meta name="theme-color" content="#0369A1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<!-- 🕌 Umrah & Visa Ops — Travel Agency add-on (cloudflare-worker/umrah-ops*.js for the server side).
+     Opened from Travel Agency (its 🕌 Umrah Ops tab, or Operations → Umrah & Visa Ops in the travel
+     workspace) with ?client=&token= (&embed=1 inside the dashboard). Everything it shows comes from the
+     worker's /umrah-ops/* routes; the worker refuses them all until the module is activated in
+     Travel Agency → 🧩 Modules. -->
+<style>
+:root{
+  --bg:#F0F9FF;--card:#FFFFFF;--ink:#0B2540;--muted:#5B7C93;
+  --accent:#0369A1;--accent-ink:#075985;--accent-soft:#E0F2FE;
+  --line:#DBEAFE;--ls:#BAE6FD;--red:#DC2626;--red-soft:#FEE2E2;--green:#047857;--green-soft:#D1FAE5;--amber:#B45309;--amber-soft:#FEF3C7;
+  --shadow:0 1px 3px rgba(0,0,0,.05),0 4px 12px rgba(0,0,0,.06);
+  --r:14px;--r-sm:9px;
+  --mono:"JetBrains Mono",monospace;--disp:"Space Grotesk",sans-serif;--body:"Inter",sans-serif;
+}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html,body{min-height:100%;background:var(--bg);color:var(--ink);font-family:var(--body);font-size:14.5px;-webkit-font-smoothing:antialiased}
+header{background:var(--card);border-bottom:1px solid var(--line);padding:10px 20px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.brand{font-family:var(--disp);font-size:16px;font-weight:700}.brand span{color:var(--accent)}
+.chip{background:var(--accent-soft);color:var(--accent-ink);font-size:11px;font-weight:600;padding:3px 10px;border-radius:20px}
+.role{margin-left:auto;font-size:12px;color:var(--muted)}
+#tabs{background:var(--card);border-bottom:1px solid var(--line);display:flex;padding:0 14px;overflow-x:auto;position:sticky;top:0;z-index:20}
+.tab{font-family:var(--disp);font-size:13px;font-weight:600;padding:12px 14px;border:none;background:none;cursor:pointer;color:var(--muted);border-bottom:2.5px solid transparent;white-space:nowrap}
+.tab.active{color:var(--accent-ink);border-bottom-color:var(--accent)}
+main{max-width:1280px;margin:0 auto;padding:18px 16px 60px}
+h2{font-family:var(--disp);font-size:19px;margin-bottom:4px}
+h3{font-family:var(--disp);font-size:15px;margin:0 0 10px}
+.sub{color:var(--muted);font-size:12.5px;margin-bottom:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:16px;margin-bottom:14px}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin-bottom:14px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;cursor:pointer;text-align:left;font:inherit;color:inherit}
+.stat:hover{border-color:var(--ls)}
+.stat .l{font-size:11.5px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.03em}
+.stat .v{font-family:var(--disp);font-size:24px;font-weight:700;margin-top:4px}
+.stat .s{font-size:11.5px;color:var(--muted)}
+.stat.warn .v{color:var(--amber)}.stat.bad .v{color:var(--red)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.sp{flex:1}
+.btn{font:600 13px var(--body);border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:7px 12px;cursor:pointer;white-space:nowrap}
+.btn:hover{background:var(--bg)}
+.btn.p{background:var(--accent);border-color:var(--accent);color:#fff}.btn.p:hover{background:var(--accent-ink)}
+.btn.d{color:var(--red);border-color:#FCA5A5}
+.btn.sm{padding:4px 9px;font-size:12px}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+input,select,textarea{font:inherit;font-size:13.5px;border:1px solid var(--ls);border-radius:8px;padding:7px 9px;background:#fff;color:var(--ink);width:100%}
+textarea{min-height:60px;resize:vertical}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);font-weight:600}
+.fg{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.fg .wide{grid-column:1/-1}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th{text-align:left;font-size:11.5px;color:var(--muted);font-weight:600;padding:8px;border-bottom:1px solid var(--line);white-space:nowrap;background:#F8FBFF}
+td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+tr.click{cursor:pointer}tr.click:hover td{background:#F5FAFF}
+.tw{overflow-x:auto}
+.pill{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent-ink);white-space:nowrap}
+.pill.g{background:var(--green-soft);color:var(--green)}.pill.r{background:var(--red-soft);color:var(--red)}.pill.a{background:var(--amber-soft);color:var(--amber)}.pill.m{background:#EEF2F6;color:#475569}
+.bar{height:8px;border-radius:6px;background:#EEF2F6;overflow:hidden;display:flex;min-width:90px}
+.bar i{display:block;height:100%}
+.muted{color:var(--muted)}.mono{font-family:var(--mono);font-size:12.5px}
+.empty{color:var(--muted);text-align:center;padding:30px 10px}
+#ov{position:fixed;inset:0;background:rgba(11,37,64,.45);display:none;z-index:50;overflow-y:auto;padding:30px 12px}
+#ov.open{display:block}
+.modal{background:var(--card);border-radius:var(--r);max-width:980px;margin:0 auto;box-shadow:0 20px 50px rgba(0,0,0,.25)}
+.modal.narrow{max-width:560px}
+.mh{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.mh h3{margin:0;flex:1}
+.mb{padding:16px 18px}
+.mf{display:flex;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--line);flex-wrap:wrap}
+.px{border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:10px;background:#FAFCFF}
+.px .ph{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-weight:600;font-size:13px}
+.px .fg{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
+.chk{flex-direction:row!important;align-items:center;gap:6px!important}.chk input{width:auto}
+.err{color:var(--red);font-size:12.5px;margin-top:8px;min-height:1em}
+.sum{display:grid;grid-template-columns:1fr auto;gap:4px 16px;font-size:13px;max-width:380px;margin-left:auto}
+.sum b{text-align:right}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:10px;font-size:13px;z-index:80;display:none;max-width:90vw}
+.sr{position:absolute;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);z-index:60;max-height:260px;overflow:auto;min-width:300px}
+.sr div{padding:8px 10px;cursor:pointer;font-size:13px;border-bottom:1px solid var(--line)}.sr div:hover{background:var(--bg)}
+.issues{font-size:12px;color:var(--amber)}
+@media(max-width:640px){main{padding:12px 10px 50px}.stat .v{font-size:20px}}
+</style>
+</head>
+<body>
+<header id="hdr"><span class="brand">Leadvyne<span>.</span></span><span class="chip">🕌 Umrah &amp; Visa Ops</span><span class="role" id="roleLbl"></span>
+  <button class="btn sm" id="backBtn">← Travel Agency</button></header>
+<nav id="tabs" style="display:none"></nav>
+<main id="app"><div class="empty">Loading…</div></main>
+<div id="ov"><div id="modal"></div></div>
+<div class="toast" id="toast"></div>
+<script src="umrah-ops-xlsx.js?v=1"></script>
+<script src="umrah-finance-ui.js?v=1"></script>
+<script>
+const WORKER_BASE='https://leadvyne-api-proxy.leadvyne.workers.dev';
+const params=new URLSearchParams(location.search);
+const clientId=params.get('client')||'', token=params.get('token')||'', embedded=params.get('embed')==='1';
+const S={tab:'dashboard', settings:null, can:{}, cfg:{}, ov:null, from:'', to:'', pkg:'', depId:null, dep:null, busFilter:'', visas:null, vq:'active', vqs:'', pays:null, refunds:null, pfrom:'', pto:''};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const js=v=>esc(JSON.stringify(v));
+const today=()=>new Date().toISOString().slice(0,10);
+const addDays=(iso,n)=>{ const d=new Date(iso+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()+n); return d.toISOString().slice(0,10); };
+const cur=()=>S.cfg.currency||'QAR';
+const money=n=>`${cur()} ${Number(n||0).toLocaleString(undefined,{maximumFractionDigits:2})}`;
+const fdate=iso=>{ if(!iso) return '—'; try{ return new Date(String(iso).slice(0,10)+'T00:00:00Z').toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric',timeZone:'UTC'}); }catch(e){ return iso; } };
+const fdt=iso=>{ if(!iso) return ''; try{ return new Date(iso).toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}); }catch(e){ return iso; } };
+const cap=s=>s?String(s).charAt(0).toUpperCase()+String(s).slice(1).replace(/_/g,' '):'';
+function toast(m,ms=3200){ const t=$('toast'); t.textContent=m; t.style.display='block'; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display='none',ms); }
+async function api(method,path,body,raw){
+  const init={method,headers:{Authorization:'Bearer '+token}};
+  if(body!==undefined && !raw){ init.headers['Content-Type']='application/json'; init.body=JSON.stringify(body); }
+  if(raw){ init.headers['Content-Type']=raw; init.body=body; }
+  const r=await fetch(WORKER_BASE+path,init);
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){ const e=new Error(d.error||('HTTP '+r.status)); e.data=d; e.status=r.status; throw e; }
+  return d;
+}
+function openModal(html,narrow){ $('modal').className='modal'+(narrow?' narrow':''); $('modal').innerHTML=html; $('ov').classList.add('open'); }
+function closeModal(){ $('ov').classList.remove('open'); $('modal').innerHTML=''; }
+$('ov').addEventListener('click',e=>{ if(e.target.id==='ov') closeModal(); });
+document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&$('ov').classList.contains('open')) closeModal(); });
+const VISA_LBL={pending:'Pending',submitted:'Submitted',awaiting:'Awaiting visa',received:'Received',rejected:'Rejected',cancelled:'Cancelled'};
+const visaPill=s=>`<span class="pill ${s==='received'?'g':['rejected','cancelled'].includes(s)?'r':s==='pending'?'m':'a'}">${esc(VISA_LBL[s]||s)}</span>`;
+const payPill=p=>!p?'':`<span class="pill ${['paid','overpaid','credit'].includes(p.status)?'g':p.status==='partial'?'a':'r'}">${esc(cap(p.status))}${p.balance>0?' · '+esc(money(p.balance)):''}</span>`;
+const delPill=s=>`<span class="pill ${s==='sent'?'g':s==='on_hold'?'r':'m'}">${esc(s==='sent'?'Sent':s==='on_hold'?'On hold':'Not sent')}</span>`;
+const bkPill=s=>`<span class="pill ${s==='confirmed'?'g':s==='hold'?'a':s==='waitlist'?'':'r'}">${esc(s==='waitlist'?'Waiting list':cap(s))}</span>`;
+
+/* ── shell ── */
+const CORE_TABS=[['dashboard','📊 Dashboard'],['departures','🚌 Departures'],['visas','🛂 Visas'],['payments','💳 Payments & Refunds']];
+// 💼 Umrah Finance tabs (umrah-finance-ui.js) appear only while that module is on.
+const allTabs=()=>[...CORE_TABS,...(typeof UF_TABS==='function'?UF_TABS():[]),['settings','⚙️ Settings']];
+function renderTabs(){
+  $('tabs').style.display='flex';
+  $('tabs').innerHTML=allTabs().filter(([k])=>k!=='settings'||S.can.settings).map(([k,l])=>`<button class="tab${S.tab===k?' active':''}" onclick="go('${k}')">${l}</button>`).join('');
+}
+function go(tab,opts={}){ S.tab=tab; if(tab==='departures'&&!('depId' in opts)) S.depId=null; if(tab==='agents') UF.agentId=null; if(tab==='suppliers') UF.supId=null; Object.assign(S,opts); renderTabs(); render(); try{ window.scrollTo(0,0); }catch(e){} }
+async function render(){
+  const app=$('app');
+  try{
+    if(S.tab==='dashboard') app.innerHTML=await viewDashboard();
+    else if(S.tab==='departures') app.innerHTML=S.depId?await viewDeparture():await viewDepartures();
+    else if(S.tab==='visas') app.innerHTML=await viewVisas();
+    else if(S.tab==='payments') app.innerHTML=await viewPayments();
+    else if(S.tab==='settings') app.innerHTML=viewSettings();
+    else if(['agents','invoices','suppliers','reports'].includes(S.tab)) app.innerHTML=await ufView(S.tab);
+  }catch(e){ app.innerHTML=`<div class="card empty">⚠️ ${esc(e.message)}</div>`; }
+}
+$('backBtn').onclick=()=>{
+  if(embedded){ window.parent.postMessage({type:'ta:navigate', page:'tvtrips'}, location.origin); return; }
+  location.href=`travel-agency.html?client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(token)}`;
+};
+async function init(){
+  if(embedded) $('hdr').style.display='none';
+  if(!clientId||!token){ $('app').innerHTML='<div class="card empty">🔒 Open this page from Travel Agency inside your dashboard.</div>'; return; }
+  try{ S.settings=await api('GET','/umrah-ops/settings'); }
+  catch(e){ $('app').innerHTML=`<div class="card empty">⚠️ ${esc(e.message)}</div>`; return; }
+  if(!S.settings.enabled){
+    $('app').innerHTML=`<div class="card empty" style="padding:50px">🕌 <b>Umrah &amp; Visa Ops isn't activated for this account.</b><br><br>${S.settings.available?'Turn it on in <b>Travel Agency → 🧩 Modules</b>.':'Turn on the Travel Agency module first, then activate this add-on in Travel Agency → 🧩 Modules.'}</div>`;
+    return;
+  }
+  S.can=S.settings.can; S.cfg=S.settings.config;
+  $('roleLbl').textContent=`${S.settings.me} · ${S.settings.role_label}`;
+  const t=params.get('tab'); if(allTabs().some(([k])=>k===t)) S.tab=t;
+  renderTabs(); render();
+}
+
+/* ── dashboard ── */
+async function loadOverview(){
+  const qs=new URLSearchParams({from:S.from||today(), to:S.to||addDays(today(),120)}); if(S.pkg) qs.set('package',S.pkg);
+  S.ov=await api('GET','/umrah-ops/overview?'+qs);
+  return S.ov;
+}
+function busBar(st){
+  const a=st.allocated||1;
+  return `<div class="bar" title="${st.confirmed} confirmed · ${st.held} held · ${st.available} free"><i style="width:${st.confirmed/a*100}%;background:#0369A1"></i><i style="width:${st.held/a*100}%;background:#F59E0B"></i></div>`;
+}
+async function viewDashboard(){
+  const ov=await loadOverview();
+  const D=ov.departures;
+  const t=k=>D.reduce((s,d)=>s+(d.totals[k]||0),0);
+  const vq=ov.visa_queue;
+  const vsum=(f)=>vq.filter(f).reduce((s,r)=>s+r.n,0);
+  const pendingVisa=vsum(r=>['pending','submitted','awaiting'].includes(r.visa_status));
+  const unsent=vsum(r=>r.visa_status==='received'&&r.delivery_status!=='sent');
+  const rf=ov.refunds.reduce((s,r)=>s+r.n,0);
+  const col=ov.collections_today.reduce((s,r)=>s+(r.kind==='receipt'?r.amt:r.kind==='refund'?-r.amt:r.amt),0);
+  const low=D.filter(d=>d.status==='open'&&d.buses.some(b=>b.stats.pax<b.target)&&d.depart_date<=addDays(today(),14));
+  const full=D.reduce((s,d)=>s+d.buses.filter(b=>b.stats.full).length,0);
+  const pk=[...new Set([...(S.cfg.packages||[]),...D.map(d=>d.package)])];
+  return `<div class="row" style="margin-bottom:12px"><div><h2>Umrah &amp; visa operations</h2><div class="sub" style="margin:0">Live from bookings, visas and receipts. Click any figure to open the list behind it.</div></div><span class="sp"></span>
+    <label class="f">From<input type="date" value="${esc(S.from||today())}" onchange="S.from=this.value;render()"></label>
+    <label class="f">To<input type="date" value="${esc(S.to||addDays(today(),120))}" onchange="S.to=this.value;render()"></label>
+    <label class="f">Package<select onchange="S.pkg=this.value;render()"><option value="">All packages</option>${pk.map(p=>`<option${p===S.pkg?' selected':''}>${esc(p)}</option>`).join('')}</select></label></div>
+  <div class="grid">
+    <button class="stat" onclick="go('departures')"><div class="l">Departures</div><div class="v">${D.length}</div><div class="s">${full} bus${full===1?'':'es'} full</div></button>
+    <button class="stat" onclick="go('departures')"><div class="l">Seats sold / allocated</div><div class="v">${t('confirmed')}/${t('allocated')}</div><div class="s">${t('available')} available · ${t('held')} held</div></button>
+    <button class="stat${t('waitlist')?' warn':''}" onclick="go('departures')"><div class="l">Waiting list</div><div class="v">${t('waitlist')}</div><div class="s">seats requested</div></button>
+    <button class="stat${pendingVisa?' warn':''}" onclick="go('visas',{vq:'active',vqs:''})"><div class="l">Visas in process</div><div class="v">${pendingVisa}</div><div class="s">pending / submitted / awaiting</div></button>
+    <button class="stat${unsent?' bad':''}" onclick="go('visas',{vq:'active',vqs:''})"><div class="l">Received, not sent</div><div class="v">${unsent}</div><div class="s">visas to deliver</div></button>
+    <button class="stat${t('balance_due')?' warn':''}" onclick="go('departures')"><div class="l">Balance due (trips)</div><div class="v" style="font-size:18px">${esc(money(t('balance_due')))}</div><div class="s">${t('unpaid_bookings')} unpaid booking${t('unpaid_bookings')===1?'':'s'}</div></button>
+    <button class="stat${rf?' warn':''}" onclick="go('payments')"><div class="l">Refunds open</div><div class="v">${rf}</div><div class="s">awaiting approval / payout</div></button>
+    <button class="stat" onclick="go('payments',{pfrom:today(),pto:today()})"><div class="l">Collected today</div><div class="v" style="font-size:18px">${esc(money(col))}</div><div class="s">${ov.collections_today.map(r=>esc(r.method)).join(' · ')||'no receipts yet'}</div></button>
+    ${await ufDashboardCards()}
+  </div>
+  ${low.length?`<div class="card" style="border-color:#FCD34D;background:#FFFBEB"><b>⚠️ Low occupancy within 14 days:</b> ${low.map(d=>`<a href="#" onclick="openDep(${d.id});return false">${esc(fdate(d.depart_date))} ${esc(d.package)}</a>`).join(', ')}</div>`:''}
+  <div class="card"><h3>📅 Date-wise departures</h3>${depTable(D)}</div>`;
+}
+function depTable(D){
+  if(!D.length) return `<div class="empty">No departures in this period.${S.can.departures?' <br><br><button class="btn p" onclick="depForm()">+ New departure</button>':''}</div>`;
+  return `<div class="tw"><table><thead><tr><th>Date</th><th>Package</th><th>Bus</th><th>Capacity</th><th>Allocated</th><th>Confirmed</th><th>Held</th><th>Available</th><th>Waitlist</th><th>Own pax / target</th><th>Visas pending</th><th>Balance due</th><th>Status</th></tr></thead><tbody>
+  ${D.flatMap(d=>(d.buses.length?d.buses:[{label:'—',stats:{capacity:0,allocated:0,confirmed:0,held:0,available:0,waitlist:0,pax:0},target:0}]).map((b,i)=>`<tr class="click" onclick="openDep(${d.id})">
+    <td>${i?'':`<b>${esc(fdate(d.depart_date))}</b><div class="muted mono">${esc(d.code||'')}</div>`}</td><td>${i?'':esc(d.package)}</td>
+    <td>${esc(b.label)}${b.stats.full?' <span class="pill r">Full</span>':''}${busBar(b.stats)}</td>
+    <td>${b.stats.capacity}</td><td>${b.stats.allocated}</td><td><b>${b.stats.confirmed}</b></td><td>${b.stats.held||''}</td><td><b style="color:${b.stats.available?'var(--green)':'var(--red)'}">${b.stats.available}</b></td><td>${b.stats.waitlist||''}</td>
+    <td>${b.stats.pax} / ${b.target}${b.stats.pax<b.target?' <span class="pill a">below target</span>':''}</td>
+    <td>${i?'':(d.totals.visas_pending||'')}</td><td>${i?'':(d.totals.balance_due?esc(money(d.totals.balance_due)):'')}</td><td>${i?'':`<span class="pill ${d.status==='open'?'g':'m'}">${esc(cap(d.status))}</span>`}</td></tr>`)).join('')}
+  </tbody></table></div>`;
+}
+
+/* ── departures ── */
+async function viewDepartures(){
+  const ov=await loadOverview();
+  return `<div class="row" style="margin-bottom:12px"><div><h2>Departures</h2><div class="sub" style="margin:0">Each departure is a date + package with one or more buses. Seats you can sell = the bus's allocation to you.</div></div><span class="sp"></span>
+    <label class="f">From<input type="date" value="${esc(S.from||today())}" onchange="S.from=this.value;render()"></label>
+    <label class="f">To<input type="date" value="${esc(S.to||addDays(today(),120))}" onchange="S.to=this.value;render()"></label>
+    ${S.can.departures?'<button class="btn p" onclick="depForm()">+ New departure</button>':''}</div>
+  <div class="card">${depTable(ov.departures)}</div>`;
+}
+function openDep(id){ S.tab='departures'; S.depId=id; S.busFilter=''; renderTabs(); render(); }
+async function loadDep(){ S.dep=await api('GET','/umrah-ops/departure?id='+S.depId); return S.dep; }
+async function viewDeparture(){
+  const B=await loadDep(), d=B.departure;
+  const bus=S.busFilter?B.buses.find(b=>String(b.id)===String(S.busFilter)):null;
+  const bookings=B.bookings.filter(b=>!bus||Number(b.bus_id)===Number(bus.id));
+  const order={confirmed:0,hold:1,waitlist:2,expired:3,cancelled:4};
+  bookings.sort((a,b)=>(order[a.status]-order[b.status])||String(a.ref).localeCompare(String(b.ref)));
+  const exp=[['manifest','Passenger manifest'],['seats','Seat / family list'],['rooming','Hotel rooming list'],['pending','Pending visa / payment'],['final','Final departure list'],...(S.can.export_financial?[['internal','Trip sheet (internal, with money)'],['summary','Trip summary (profit)']]:[])];
+  return `<div class="row" style="margin-bottom:10px"><button class="btn sm" onclick="S.depId=null;render()">← All departures</button><span class="sp"></span>
+    ${S.can.departures?`<button class="btn" onclick="depForm(${d.id})">✏️ Edit departure</button><button class="btn" onclick="busForm(${d.id})">+ Add bus</button>`:''}
+    ${S.can.bookings?`<button class="btn" onclick="importForm()">⬆️ Import sheet</button><button class="btn p" onclick="bookingForm()">+ New booking</button>`:''}</div>
+  <div class="card"><div class="row"><div><h2>${esc(d.package)} · ${esc(fdate(d.depart_date))}${d.return_date?' → '+esc(fdate(d.return_date)):''}</h2>
+    <div class="sub" style="margin:0">${esc(d.code||'')} · <span class="pill ${d.status==='open'?'g':'m'}">${esc(cap(d.status))}</span>
+    ${d.depart_time?` · departs ${esc(d.depart_time)}`:''}${d.report_time?` (report ${esc(d.report_time)})`:''}${d.pickup?` · ${esc(d.pickup)}`:''}</div></div></div>
+    <div class="fg" style="margin-top:12px;font-size:13px">
+      <div><span class="muted">Makkah</span><br>${esc(d.makkah_hotel||'—')}${d.makkah_nights?` · ${d.makkah_nights} nights`:''}${d.makkah_distance?` · ${esc(d.makkah_distance)}`:''}</div>
+      <div><span class="muted">Madinah</span><br>${esc(d.madinah_hotel||'—')}${d.madinah_nights?` · ${d.madinah_nights} nights`:''}${d.madinah_distance?` · ${esc(d.madinah_distance)}`:''}</div>
+      <div><span class="muted">Rates</span><br>Adult ${esc(money(d.rate_adult))} · Child ${esc(money(d.rate_child||d.rate_adult))} · Infant ${esc(money(d.rate_infant))} · Visa ${esc(money(d.visa_rate))}</div>
+      <div><span class="muted">Hamla / guide / Ameer</span><br>${esc(d.hamla||'—')} · ${esc(d.guide_name||'—')} ${esc(d.guide_phone||'')} · ${esc(d.ameer_name||'—')} ${esc(d.ameer_phone||'')}</div>
+      ${S.can.view_costs?`<div><span class="muted">Costs (per pax)</span><br>Direct ${esc(money(d.cost_per_pax))} · Hamla ${esc(money(d.hamla_share_per_pax))} · Visa ${esc(money(d.visa_cost))}</div>`:''}
+    </div></div>
+  <div class="grid">${B.buses.map(b=>`<div class="stat" style="cursor:default${String(S.busFilter)===String(b.id)?';border-color:var(--accent)':''}">
+    <div class="row"><div class="l" style="flex:1">${esc(b.label)}${b.registration?' · '+esc(b.registration):''}</div>${S.can.departures?`<button class="btn sm" onclick="busForm(${d.id},${b.id})">Edit</button>`:''}</div>
+    <div class="v">${b.stats.available} <span style="font-size:13px;color:var(--muted)">free of ${b.stats.allocated}</span></div>
+    ${busBar(b.stats)}<div class="s" style="margin-top:6px">${b.stats.confirmed} confirmed · ${b.stats.held} held · ${b.stats.waitlist} waiting · ${b.stats.pax}/${b.target} own pax${b.stats.others?` · ${b.stats.others} seats with partners`:''}</div>
+    <div class="row" style="margin-top:8px"><button class="btn sm" onclick="S.busFilter=S.busFilter==='${b.id}'?'':'${b.id}';render()">${String(S.busFilter)===String(b.id)?'Show all buses':'Only this bus'}</button></div></div>`).join('')||'<div class="empty">No bus yet — add one.</div>'}</div>
+  <div class="card"><div class="row" style="margin-bottom:10px"><h3 style="margin:0;flex:1">Bookings ${bus?'· '+esc(bus.label):''} <span class="muted" style="font-weight:500">(${bookings.filter(b=>b.status==='confirmed').length} confirmed)</span></h3>
+    <select style="width:auto" id="expKind">${exp.map(([k,l])=>`<option value="${k}">${esc(l)}</option>`).join('')}</select>
+    <button class="btn p" onclick="doExport('xlsx')">⬇️ Excel</button><button class="btn" onclick="doExport('csv')">CSV</button><button class="btn" onclick="doExport('print')">🖨️ Print / PDF</button></div>
+    ${bookings.length?`<div class="tw"><table><thead><tr><th>Ref</th><th>Main contact</th><th>Bus</th><th>Pax · seats</th><th>Travellers</th><th>Status</th><th>Payment</th><th>Ready</th></tr></thead><tbody>
+    ${bookings.map(bk=>{ const ps=bk.passengers.filter(p=>p.status!=='cancelled'); const vp=ps.filter(p=>p.visa_need==='required'&&p.visa?.visa_status!=='received').length; const b2=B.buses.find(x=>x.id===bk.bus_id);
+      return `<tr class="click" onclick="openBooking(${bk.id})"><td class="mono"><b>${esc(bk.ref)}</b></td><td>${esc(bk.main_name||'')}<div class="muted">${esc(bk.main_phone||'')}${bk.b2b_account?' · '+esc(bk.b2b_account):''}</div></td>
+      <td>${esc(b2?.label||'')}</td><td>${bk.pax} · ${bk.seats}<div class="muted">${esc(cap(bk.group_type||''))}</div></td>
+      <td style="max-width:260px">${ps.map(p=>esc(p.full_name)).join(', ')}${vp?`<div class="issues">${vp} visa${vp>1?'s':''} pending</div>`:''}</td>
+      <td>${bkPill(bk.status)}${bk.status==='hold'?`<div class="muted">until ${esc(fdt(bk.hold_expires_at))}</div>`:''}</td><td>${bk.status==='cancelled'?'':payPill(bk.pay)}</td>
+      <td>${bk.ready_confirmed_at?'<span class="pill g">Ready</span>':''}</td></tr>`; }).join('')}</tbody></table></div>`:'<div class="empty">No bookings yet.</div>'}</div>
+  ${await ufTripCard(d.id)}`;
+}
+
+/* ── departure + bus forms ── */
+function fld(name,label,val,type='text',extra=''){ return `<label class="f">${esc(label)}<input name="${name}" type="${type}" value="${esc(val??'')}" ${extra}></label>`; }
+function sel(name,label,val,opts){ return `<label class="f">${esc(label)}<select name="${name}">${opts.map(o=>{ const [v,l]=Array.isArray(o)?o:[o,o]; return `<option value="${esc(v)}"${String(v)===String(val??'')?' selected':''}>${esc(l)}</option>`; }).join('')}</select></label>`; }
+function formData(root){ const o={}; root.querySelectorAll('[name]').forEach(el=>{ o[el.name]=el.type==='checkbox'?el.checked:el.value; }); return o; }
+async function depForm(id){
+  const d=id?S.dep.departure:{status:'open',package:S.cfg.packages?.[0]||'',default_visa_type:'Saudi Umrah'};
+  const pk=[...new Set([...(S.cfg.packages||[]),d.package].filter(Boolean))];
+  openModal(`<div class="mh"><h3>${id?'Edit departure':'New departure'}</h3><button class="btn sm" onclick="closeModal()">✕</button></div><div class="mb" id="depF">
+    <div class="fg">${sel('package','Package',d.package,pk)}${fld('code','Trip ID (auto if blank)',d.code)}${fld('depart_date','Departure date',d.depart_date,'date')}${fld('return_date','Expected return',d.return_date,'date')}
+    ${fld('report_time','Reporting time',d.report_time,'time')}${fld('depart_time','Departure time',d.depart_time,'time')}${fld('pickup','Pickup location',d.pickup)}${sel('status','Status',d.status,['open','closed','departed','completed','cancelled'])}
+    ${fld('makkah_hotel','Makkah hotel',d.makkah_hotel)}${fld('makkah_distance','Distance to Haram',d.makkah_distance)}${fld('makkah_nights','Makkah nights',d.makkah_nights,'number','min="0"')}
+    ${fld('madinah_hotel','Madinah hotel',d.madinah_hotel)}${fld('madinah_distance','Distance to Masjid',d.madinah_distance)}${fld('madinah_nights','Madinah nights',d.madinah_nights,'number','min="0"')}
+    ${fld('hamla','Operating Hamla',d.hamla)}${fld('guide_name','Guide',d.guide_name)}${fld('guide_phone','Guide phone',d.guide_phone)}${fld('ameer_name','Ameer',d.ameer_name)}${fld('ameer_phone','Ameer phone',d.ameer_phone)}
+    ${sel('default_visa_type','Visa type for travellers',d.default_visa_type,[...new Set([...(S.cfg.visa_types||[]),d.default_visa_type].filter(Boolean))])}</div>
+    <h3 style="margin-top:16px">Selling rates (${esc(cur())})</h3><div class="fg">${fld('rate_adult','Adult package',d.rate_adult,'number','min="0" step="0.01"')}${fld('rate_child','Child package (blank = adult)',d.rate_child,'number','min="0" step="0.01"')}${fld('rate_infant','Infant',d.rate_infant,'number','min="0" step="0.01"')}${fld('visa_rate','Visa per person',d.visa_rate,'number','min="0" step="0.01"')}${fld('room_surcharge','Room surcharge (family room)',d.room_surcharge,'number','min="0" step="0.01"')}</div>
+    ${S.can.view_costs?`<h3 style="margin-top:16px">Costs — hidden from Sales</h3><div class="fg">${fld('cost_per_pax','Direct cost per pax (bus, hotels…)',d.cost_per_pax,'number','min="0" step="0.01"')}${fld('hamla_share_per_pax','Hamla share per pax',d.hamla_share_per_pax,'number','min="0" step="0.01"')}${fld('hamla_share_per_trip','…or Hamla share per trip (fixed)',d.hamla_share_per_trip,'number','min="0" step="0.01"')}${fld('visa_cost','Visa supplier cost',d.visa_cost,'number','min="0" step="0.01"')}</div>`:''}
+    ${id?'':`<h3 style="margin-top:16px">Buses</h3><div id="busRows"></div><button class="btn sm" onclick="addBusRow()">+ Another bus</button>`}
+    <div class="fg" style="margin-top:12px"><label class="f wide">Itinerary<textarea name="itinerary">${esc(d.itinerary||'')}</textarea></label><label class="f wide">Notes<textarea name="notes">${esc(d.notes||'')}</textarea></label></div>
+    <div class="err" id="depErr"></div></div>
+    <div class="mf">${id&&S.can.delete?`<button class="btn d" onclick="delDep(${id})">Delete</button><span class="sp"></span>`:''}<button class="btn" onclick="closeModal()">Cancel</button><button class="btn p" onclick="saveDep(${id||0})">Save</button></div>`);
+  if(!id) addBusRow();
+}
+function addBusRow(){
+  const el=document.createElement('div'); el.className='fg busrow'; el.style.marginBottom='8px';
+  el.innerHTML=`${sel('bus_type','Type','standard',[['standard','Standard (45)'],['vip','VIP (25)'],['custom','Custom']])}${fld('capacity','Total capacity','', 'number','min="1" placeholder="45"')}${fld('allocated','Allocated to you','', 'number','min="0" placeholder="= capacity"')}${fld('label','Label','', 'text','placeholder="Bus 1"')}${fld('registration','Registration','')}`;
+  $('busRows').appendChild(el);
+}
+async function saveDep(id){
+  const f=formData($('depF'));
+  if(!id){ f.buses=[...document.querySelectorAll('.busrow')].map(r=>formData(r)).map(b=>({...b,capacity:b.capacity||undefined,allocated:b.allocated===''?undefined:b.allocated})); }
+  for(const r of document.querySelectorAll('.busrow [name]')) delete f[r.name];
+  try{ const r=await api(id?'PATCH':'POST','/umrah-ops/departures',id?{...f,id}:f); closeModal(); toast('Departure saved'); openDep(r.departure.id); }
+  catch(e){ $('depErr').textContent=e.message; }
+}
+async function delDep(id){ if(!confirm('Delete this departure? Only possible while it has no bookings.')) return; try{ await api('DELETE','/umrah-ops/departures',{id}); closeModal(); S.depId=null; render(); }catch(e){ $('depErr').textContent=e.message; } }
+function busForm(depId,busId){
+  const b=busId?S.dep.buses.find(x=>x.id===busId):{bus_type:'standard'};
+  openModal(`<div class="mh"><h3>${busId?'Edit bus':'Add bus'}</h3><button class="btn sm" onclick="closeModal()">✕</button></div><div class="mb" id="busF"><div class="fg">
+    ${sel('bus_type','Type',b.bus_type,[['standard','Standard (45)'],['vip','VIP (25)'],['custom','Custom']])}${fld('label','Label',b.label)}${fld('capacity','Total capacity',b.capacity,'number','min="1"')}${fld('allocated','Seats allocated to you',b.allocated,'number','min="0"')}
+    ${fld('target_pax','Own passengers target (blank = default)',b.target_pax,'number','min="0"')}${fld('registration','Registration',b.registration)}</div>
+    <div class="sub" style="margin-top:8px">Total capacity minus your allocation = seats sold by other partners.</div><div class="err" id="busErr"></div></div>
+    <div class="mf">${busId?`<button class="btn d" onclick="delBus(${busId})">Remove bus</button><span class="sp"></span>`:''}<button class="btn" onclick="closeModal()">Cancel</button><button class="btn p" onclick="saveBus(${depId},${busId||0})">Save</button></div>`,true);
+}
+async function saveBus(depId,busId){ const f=formData($('busF')); try{ await api(busId?'PATCH':'POST','/umrah-ops/buses',busId?{...f,id:busId}:{...f,departure_id:depId}); closeModal(); render(); }catch(e){ $('busErr').textContent=e.message; } }
+async function delBus(id){ if(!confirm('Remove this bus?')) return; try{ await api('DELETE','/umrah-ops/buses',{id}); closeModal(); render(); }catch(e){ $('busErr').textContent=e.message; } }
+
+/* ── booking form ── */
+const PX_FIELDS=['id','full_name','passport_no','passport_expiry','nationality','gender','dob','relationship','pax_type','chargeable','needs_seat','visa_need','visa_number','phone','qid','qid_expiry','seat_no','room','room_type','notes','pp_profile_id'];
+let BF=null;
+function pxCard(p,i){
+  return `<div class="px" data-i="${i}"><div class="ph">Traveller ${i+1}<span class="sp"></span><span style="position:relative"><input placeholder="🔎 Find earlier traveller (name / passport / mobile)" style="width:290px" oninput="findTraveller(this,${i})"></span>${BF.px.length>1?`<button class="btn sm d" onclick="pxRemove(${i})">Remove</button>`:''}</div>
+  <div class="fg"><label class="f" style="grid-column:span 2">Full name as per passport<input data-k="full_name" value="${esc(p.full_name||'')}"></label>
+  <label class="f">Passport no.<input data-k="passport_no" value="${esc(p.passport_no||'')}"></label><label class="f">Passport expiry<input type="date" data-k="passport_expiry" value="${esc(p.passport_expiry||'')}"></label>
+  <label class="f">Nationality<input data-k="nationality" value="${esc(p.nationality||'')}"></label>
+  <label class="f">Gender<select data-k="gender">${[['','—'],['male','Male'],['female','Female']].map(([v,l])=>`<option value="${v}"${p.gender===v?' selected':''}>${l}</option>`).join('')}</select></label>
+  <label class="f">Date of birth<input type="date" data-k="dob" value="${esc(p.dob||'')}"></label>
+  <label class="f">Relationship<select data-k="relationship">${['','main','spouse','son','daughter','father','mother','brother','sister','relative','friend','other'].map(v=>`<option value="${v}"${p.relationship===v?' selected':''}>${v?cap(v):'—'}</option>`).join('')}</select></label>
+  <label class="f">Adult / child / infant<select data-k="pax_type" onchange="pxType(${i},this.value)">${['adult','child','infant'].map(v=>`<option value="${v}"${(p.pax_type||'adult')===v?' selected':''}>${cap(v)}</option>`).join('')}</select></label>
+  <label class="f chk"><input type="checkbox" data-k="chargeable"${p.chargeable!==false?' checked':''} onchange="bfPrice()"> Chargeable package</label>
+  <label class="f chk"><input type="checkbox" data-k="needs_seat"${p.needs_seat!==false?' checked':''} onchange="bfPrice()"> Needs a seat</label>
+  <label class="f">Visa<select data-k="visa_need" onchange="bfPrice()">${[['required','Required (we apply)'],['existing','Has visa already'],['none','Not needed']].map(([v,l])=>`<option value="${v}"${(p.visa_need||'required')===v?' selected':''}>${l}</option>`).join('')}</select></label>
+  <label class="f">Existing visa no.<input data-k="visa_number" value="${esc(p.visa_number||'')}"></label>
+  <label class="f">Mobile<input data-k="phone" value="${esc(p.phone||'')}"></label><label class="f">QID<input data-k="qid" value="${esc(p.qid||'')}"></label><label class="f">QID expiry<input type="date" data-k="qid_expiry" value="${esc(p.qid_expiry||'')}"></label>
+  <label class="f">Seat no.<input data-k="seat_no" value="${esc(p.seat_no||'')}"></label><label class="f">Room<input data-k="room" value="${esc(p.room||'')}"></label>
+  <label class="f">Room type<select data-k="room_type">${['','sharing','family','double','triple','quad'].map(v=>`<option value="${v}"${p.room_type===v?' selected':''}>${v?cap(v):'—'}</option>`).join('')}</select></label>
+  </div></div>`;
+}
+function pxRead(){ document.querySelectorAll('#pxList .px').forEach(card=>{ const i=Number(card.dataset.i); const p=BF.px[i]; card.querySelectorAll('[data-k]').forEach(el=>{ p[el.dataset.k]=el.type==='checkbox'?el.checked:el.value; }); }); }
+function pxRender(){ $('pxList').innerHTML=BF.px.map(pxCard).join(''); $('pxList').querySelectorAll('input,select').forEach(el=>el.addEventListener('input',()=>bfPrice())); bfPrice(); }
+function pxAdd(){ pxRead(); BF.px.push({pax_type:'adult',visa_need:'required',relationship:''}); pxRender(); }
+function pxRemove(i){ pxRead(); BF.px.splice(i,1); pxRender(); }
+function pxType(i,v){ pxRead(); const p=BF.px[i]; p.pax_type=v; if(v==='infant'){ p.chargeable=false; p.needs_seat=false; } else { p.needs_seat=true; } pxRender(); }
+function bfPrice(){
+  if(!BF) return; pxRead();
+  const f=formData($('bkHead'));
+  const r=BF.rates, ps=BF.px;
+  const rate=t=>t==='adult'?+r.rate_adult||0:t==='child'?+(r.rate_child||r.rate_adult)||0:+r.rate_infant||0;
+  const pk=ps.filter(p=>p.chargeable).reduce((s,p)=>s+rate(p.pax_type||'adult'),0);
+  const vis=ps.filter(p=>(p.visa_need||'required')==='required').length;
+  const va=vis*(+r.visa_rate||0);
+  const tot=Math.max(0,pk+va+(+f.surcharge||0)-(+f.discount||0));
+  const final=f.override_total!==''&&f.override_total!=null?+f.override_total:tot;
+  $('bkSum').innerHTML=`<span>Travellers / seats</span><b>${ps.length} / ${ps.filter(p=>p.needs_seat).length}</b><span>Packages (${ps.filter(p=>p.chargeable).length} chargeable)</span><b>${esc(money(pk))}</b><span>Visas (${vis} × ${esc(money(r.visa_rate))})</span><b>${esc(money(va))}</b>
+    ${+f.surcharge?`<span>Room surcharge</span><b>${esc(money(f.surcharge))}</b>`:''}${+f.discount?`<span>Discount</span><b>− ${esc(money(f.discount))}</b>`:''}
+    <span style="font-weight:700">Total</span><b style="font-size:16px">${esc(money(final))}${final!==tot?` <span class="pill a">override</span>`:''}</b>`;
+}
+async function bookingForm(id){
+  const B=S.dep, d=B.departure;
+  let bk=null, px=[{relationship:'main',pax_type:'adult',visa_need:'required'}];
+  if(id){ const det=await api('GET','/umrah-ops/booking?id='+id); bk=det.booking; px=det.passengers.filter(p=>p.status!=='cancelled').map(p=>Object.fromEntries(PX_FIELDS.map(k=>[k,p[k]]))); }
+  BF={id, rev:bk?.rev, rates:bk?.rates||{rate_adult:d.rate_adult,rate_child:d.rate_child,rate_infant:d.rate_infant,visa_rate:d.visa_rate}, px};
+  const openBuses=B.buses.map(b=>[b.id,`${b.label} — ${b.stats.available} free`]);
+  openModal(`<div class="mh"><h3>${id?'Edit booking '+esc(bk.ref):'New booking'} · ${esc(d.package)} ${esc(fdate(d.depart_date))}</h3><button class="btn sm" onclick="closeModal()">✕</button></div>
+  <div class="mb"><div class="fg" id="bkHead">
+    ${id?'':sel('bus_id','Bus',S.busFilter||B.buses[0]?.id,openBuses)}
+    ${fld('main_name','Main contact',bk?.main_name)}${fld('main_phone','Mobile / WhatsApp',bk?.main_phone)}
+    ${sel('group_type','Family / bachelor / group',bk?.group_type||'family',[['family','Family'],['bachelor','Bachelor'],['group','Group']])}
+    ${fld('source','Source',bk?.source,'text','placeholder="Walk-in, WhatsApp, referral…"')}${id?(bk?.agent_id?`<label class="f">B2B agent<input value="${esc(bk.b2b_account||'')}" disabled></label>`:fld('b2b_account','B2B account (agent)',bk?.b2b_account)):(ufOnUi()?await ufAgentSelect('agent_id',''):fld('b2b_account','B2B account (agent)',''))}${fld('staff','Staff',bk?.staff||S.settings.me)}
+    ${fld('surcharge','Room surcharge',bk?.surcharge,'number','min="0" step="0.01"')}${fld('discount','Discount',bk?.discount,'number','min="0" step="0.01"')}
+    ${S.can.price_override?`${fld('override_total','Override total (manager)',bk?.override_total??'','number','min="0" step="0.01"')}${fld('override_reason','Override reason',bk?.override_reason)}`:''}
+    ${id?'':sel('mode','Save as',S.busFilter&&B.buses.find(b=>String(b.id)===String(S.busFilter))?.stats.available===0?'waitlist':'confirm',[['confirm','Confirmed (takes seats)'],['hold',`Hold for ${S.cfg.hold_minutes} min`],['waitlist','Waiting list']])}
+    <label class="f wide">Special requirements<input name="special_requests" value="${esc(bk?.special_requests||'')}"></label>
+    <label class="f wide">Notes<input name="notes" value="${esc(bk?.notes||'')}"></label></div>
+    <h3 style="margin-top:16px">Travellers</h3><div class="sub">Search earlier travellers so passport details are typed once. A free child still needs a seat; an infant on a lap doesn't.</div>
+    <div id="pxList"></div><button class="btn" onclick="pxAdd()">+ Add traveller</button>
+    <div class="sum" id="bkSum" style="margin-top:14px"></div><div class="err" id="bkErr"></div></div>
+  <div class="mf"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn p" id="bkSave" onclick="saveBooking()">${id?'Save changes':'Save booking'}</button></div>`);
+  $('bkHead').querySelectorAll('input,select').forEach(el=>el.addEventListener('input',bfPrice));
+  // 💼 B2B agent picked: preview with the agent's agreed package / visa rates (the server applies the same).
+  const agSel=document.querySelector('#bkHead [name=agent_id]');
+  if(agSel){
+    const base={...BF.rates};
+    agSel.addEventListener('change',()=>{
+      const a=(UF.agents||[]).find(x=>String(x.id)===agSel.value), rate=p=>{ const k=Object.keys(a?.rates||{}).find(k=>k.trim().toLowerCase()===String(p||'').trim().toLowerCase()); return k!=null?Number(a.rates[k]):null; };
+      BF.rates={...base};
+      if(a){ const r=rate(d.package), v=rate(d.default_visa_type||'Saudi Umrah'); if(r!=null){ BF.rates.rate_adult=r; if(!(+BF.rates.rate_child)||+BF.rates.rate_child>r) BF.rates.rate_child=r; } if(v!=null) BF.rates.visa_rate=v; }
+      bfPrice();
+    });
+  }
+  pxRender();
+}
+async function saveBooking(force){
+  pxRead();
+  const f=formData($('bkHead'));
+  const body={...f, passengers:BF.px.map(p=>({...p, id:p.id||undefined})), ...(force==='credit'?{credit_override:true}:{})};
+  if(!S.can.price_override){ delete body.override_total; delete body.override_reason; }
+  $('bkSave').disabled=true;
+  try{
+    if(BF.id){ await api('PATCH','/umrah-ops/bookings',{...body,id:BF.id,rev:BF.rev}); closeModal(); toast('Booking updated'); render(); openBooking(BF.id); }
+    else{ const r=await api('POST','/umrah-ops/bookings',{...body,departure_id:S.depId}); closeModal(); toast(`Booking ${r.booking.ref} saved (${r.booking.status})`); await render(); openBooking(r.booking.id); }
+  }catch(e){
+    $('bkErr').innerHTML=esc(e.message)+(e.data?.credit&&ufCanUi('credit_override')?` <button class="btn sm" onclick="saveBooking('credit')">Override credit limit</button>`:'')+(e.data?.full&&!BF.id?` <button class="btn sm" onclick="document.querySelector('#bkHead [name=mode]').value='waitlist';saveBooking()">Put on waiting list</button>`:'');
+    $('bkSave').disabled=false;
+  }
+}
+let _findT=null;
+function findTraveller(inp,i){
+  clearTimeout(_findT); const q=inp.value.trim();
+  const host=inp.parentElement; host.querySelector('.sr')?.remove();
+  if(q.length<2) return;
+  _findT=setTimeout(async()=>{
+    try{
+      const r=await api('GET','/umrah-ops/travellers/search?q='+encodeURIComponent(q));
+      host.querySelector('.sr')?.remove();
+      if(!r.results.length) return;
+      const box=document.createElement('div'); box.className='sr';
+      box.innerHTML=r.results.map(t=>`<div data-src="${t.src}" data-id="${t.id}"><b>${esc(t.full_name)}</b> <span class="muted">${t.src==='pp'?'👤 Traveller profile':'🕌 '+esc(t.last_booking||'')}</span><br><span class="mono">${esc(t.passport_no||(t.passport_masked?'passport on file':''))}</span> ${esc(t.nationality||'')} ${esc(t.phone||'')}</div>`).join('');
+      box.onclick=async e=>{ const el=e.target.closest('[data-src]'); if(!el) return;
+        const t=(await api('GET',`/umrah-ops/travellers/pick?src=${el.dataset.src}&id=${el.dataset.id}`)).traveller;
+        pxRead(); const keep=BF.px[i]; BF.px[i]={...keep,...Object.fromEntries(Object.entries(t).filter(([k,v])=>PX_FIELDS.includes(k)&&v!==''&&v!=null)), id:keep.id}; pxRender(); };
+      host.appendChild(box);
+    }catch(e){}
+  },300);
+}
+
+/* ── booking detail ── */
+async function openBooking(id){
+  const r=await api('GET','/umrah-ops/booking?id='+id);
+  const bk=r.booking, ps=r.passengers, pay=r.pay, can=r.can;
+  const vByP=new Map(r.visas.filter(v=>!['rejected','cancelled'].includes(v.visa_status)).map(v=>[v.passenger_id,v]));
+  const live=bk.status!=='cancelled';
+  const otherBuses=(S.dep?.buses||[]).filter(b=>b.id!==bk.bus_id);
+  openModal(`<div class="mh"><h3>${esc(bk.ref)} · ${esc(bk.main_name||'')}</h3>${bkPill(bk.status)}${bk.ready_confirmed_at?'<span class="pill g">Ready to travel</span>':''}<button class="btn sm" onclick="closeModal()">✕</button></div>
+  <div class="mb">
+    <div class="sub">${esc(r.departure?.package||'')} ${esc(fdate(r.departure?.depart_date))} · ${esc(r.bus?.label||'')} · ${esc(cap(bk.group_type||''))} · ${bk.pax} pax / ${bk.seats} seats · staff ${esc(bk.staff||'')}${bk.source?' · '+esc(bk.source):''}${bk.b2b_account?' · 🏢 '+esc(bk.b2b_account):''}${bk.invoice_no?' · 🧾 '+esc(bk.invoice_no):''}${bk.status==='hold'?` · hold until ${esc(fdt(bk.hold_expires_at))}`:''}</div>
+    <div class="tw"><table><thead><tr><th>#</th><th>Name</th><th>Passport</th><th>Type</th><th>Seat / room</th><th>Visa</th><th>Missing</th></tr></thead><tbody>
+    ${ps.map((p,i)=>{ const v=vByP.get(p.id); const iss=r.readiness.passengers.find(x=>x.id===p.id)?.issues||[];
+      return `<tr style="${p.status==='cancelled'?'opacity:.45;text-decoration:line-through':''}"><td>${i+1}</td><td><b>${esc(p.full_name)}</b><div class="muted">${esc(cap(p.relationship||''))} ${esc(p.nationality||'')} ${esc(cap(p.gender||''))} ${p.dob?esc(fdate(p.dob)):''}</div></td>
+      <td class="mono">${esc(p.passport_no||'—')}<div class="muted">${p.passport_expiry?'exp '+esc(fdate(p.passport_expiry)):''}</div></td>
+      <td>${esc(cap(p.pax_type))}${p.chargeable?'':' <span class="pill m">free</span>'}${p.needs_seat?'':' <span class="pill m">no seat</span>'}</td><td>${esc(p.seat_no||'')} ${esc(p.room||'')}</td>
+      <td>${p.visa_need==='required'?(v?`${visaPill(v.visa_status)} <span class="mono">${esc(v.visa_number||'')}</span>`:'—'):p.visa_need==='existing'?`Existing <span class="mono">${esc(p.visa_number||'')}</span>`:'Not needed'}</td>
+      <td class="issues">${p.status==='cancelled'?'':esc(iss.join(', '))}</td></tr>`; }).join('')}</tbody></table></div>
+    <div class="row" style="align-items:flex-start;margin-top:14px;gap:20px">
+      <div style="flex:1;min-width:280px"><h3>💳 Payments ${payPill(pay)}</h3>
+        ${r.payments.length?`<table><tbody>${r.payments.map(p=>`<tr style="${p.reversed_at||p.kind==='reversal'?'color:var(--muted)':''}"><td class="mono">${esc(p.receipt_no)}</td><td>${esc(fdate(p.paid_on))}</td><td>${esc(p.kind==='receipt'?p.method:cap(p.kind)+' · '+p.method)}${p.reference?' · '+esc(p.reference):''}</td><td style="text-align:right">${p.kind==='refund'?'− ':''}${esc(money(p.amount))}</td>
+          <td>${p.kind==='receipt'&&!p.reversed_at?`<button class="btn sm" onclick='printReceipt(${js({...p,target_label:bk.ref,customer:bk.main_name,phone:bk.main_phone})})'>Receipt</button>${can.reverse?` <button class="btn sm d" onclick="reversePay(${p.id},${bk.id})">Reverse</button>`:''}`:p.reversed_at?'<span class="pill m">reversed</span>':''}</td></tr>`).join('')}</tbody></table>`:'<div class="muted">No payments yet.</div>'}
+        ${live&&can.receipts?`<button class="btn p sm" style="margin-top:8px" onclick="payForm('booking',${bk.id},${pay.balance})">+ Take payment</button>`:''}
+        ${r.refunds.length?`<div style="margin-top:10px">${r.refunds.map(f=>`<div class="muted">Refund ${esc(money(f.amount))} (${esc(money(f.original))} − ${esc(money(f.deduction))}) · <span class="pill ${f.status==='paid'?'g':f.status==='rejected'?'r':'a'}">${esc(cap(f.status))}</span></div>`).join('')}</div>`:''}
+        ${pay.net>0&&can.refund_request&&!r.refunds.some(f=>['requested','approved'].includes(f.status))?`<button class="btn sm" style="margin-top:8px" onclick="refundForm('booking',${bk.id},${pay.net})">Request refund</button>`:''}
+      </div>
+      <div class="sum" style="margin:0"><span>Packages (${bk.chargeable} chargeable)</span><b>${esc(money(bk.package_amount))}</b><span>Visas (${bk.visas})</span><b>${esc(money(bk.visa_amount))}</b>
+        ${bk.surcharge?`<span>Surcharge</span><b>${esc(money(bk.surcharge))}</b>`:''}${bk.discount?`<span>Discount</span><b>− ${esc(money(bk.discount))}</b>`:''}
+        ${bk.override_total!=null?`<span>Override</span><b>${esc(bk.override_reason||'')}</b>`:''}
+        <span style="font-weight:700">Total</span><b>${esc(money(pay.total))}</b><span>Received</span><b>${esc(money(pay.net))}</b><span style="font-weight:700">Balance</span><b style="color:${pay.balance?'var(--red)':'var(--green)'}">${esc(money(pay.balance))}</b>${pay.credit?`<span>Customer credit</span><b>${esc(money(pay.credit))}</b>`:''}
+        ${S.can.view_costs&&bk.rates?`<span class="muted">Est. profit</span><b class="muted">${esc(money(pay.total-bk.pax*(+bk.rates.cost_per_pax||0)-bk.pax*(+bk.rates.hamla_share_per_pax||0)-bk.visas*(+bk.rates.visa_cost||0)))}</b>`:''}</div>
+    </div>
+    ${r.readiness.issues.length&&live?`<div class="card" style="margin-top:14px;background:#FFFBEB;border-color:#FCD34D"><b>Before departure:</b> <span class="issues">${esc(r.readiness.issues.join(' · '))}</span></div>`:''}
+    <div class="err" id="bdErr"></div>
+  </div>
+  <div class="mf">
+    ${live&&S.can.bookings?`<button class="btn" onclick="closeModal();bookingForm(${bk.id})">✏️ Edit travellers</button>`:''}
+    ${live&&S.can.bookings&&bk.status!=='confirmed'?`<button class="btn p" onclick="bkAct(${bk.id},'confirm')">Confirm</button>`:''}
+    ${live&&S.can.bookings&&['waitlist','expired'].includes(bk.status)?`<button class="btn" onclick="bkAct(${bk.id},'hold')">Hold seats</button>`:''}
+    ${live&&S.can.bookings&&['confirmed','hold'].includes(bk.status)?`<button class="btn" onclick="bkAct(${bk.id},'waitlist')">Move to waiting list</button>`:''}
+    ${live&&S.can.bookings&&otherBuses.length?`<select id="trBus" style="width:auto"><option value="">Transfer to…</option>${otherBuses.map(b=>`<option value="${b.id}">${esc(b.label)} (${b.stats.available} free)</option>`).join('')}</select><button class="btn" onclick="bkAct(${bk.id},'transfer')">Transfer</button>`:''}
+    ${live&&can.readiness&&bk.status==='confirmed'?(bk.ready_confirmed_at?`<button class="btn" onclick="bkAct(${bk.id},'readiness',{undo:true})">Undo ready</button>`:`<button class="btn" onclick="bkAct(${bk.id},'readiness')">✅ Confirm ready to travel</button>`):''}
+    <button class="btn" onclick="printConfirmation(${bk.id})">🖨️ Confirmation</button>
+    <button class="btn" onclick="showAudit('booking',${bk.id})">History</button>
+    ${live&&S.can.bookings?`<span class="sp"></span><button class="btn d" onclick="bkAct(${bk.id},'cancel')">Cancel booking</button>`:''}
+  </div>`);
+}
+async function bkAct(id,action,extra={}){
+  const body={id,action,...extra};
+  if(action==='cancel'){ const r=prompt('Reason for cancelling? (seats are released; payments stay on record — raise a refund separately)'); if(!r) return; body.reason=r; }
+  if(action==='transfer'){ body.bus_id=$('trBus')?.value; if(!body.bus_id) return toast('Choose the bus to transfer to.'); }
+  try{ await api('POST','/umrah-ops/bookings/action',body); toast('Done'); await render(); openBooking(id); }
+  catch(e){
+    if(action==='readiness'&&e.data?.issues&&S.can.price_override){ const why=prompt(e.message+'\n\nConfirm anyway? Give the reason:'); if(why){ return bkAct(id,action,{override_reason:why}); } }
+    $('bdErr').textContent=e.message;
+  }
+}
+
+/* ── payments, receipts, refunds ── */
+function payForm(type,id,balance){
+  openModal(`<div class="mh"><h3>Take payment</h3><button class="btn sm" onclick="closeModal()">✕</button></div><div class="mb" id="payF"><div class="fg">
+    ${fld('amount','Amount ('+cur()+')',balance>0?balance:'','number','min="0.01" step="0.01"')}${sel('method','Method','',S.cfg.payment_methods)}${sel('stage','Type','',[['','—'],['advance','Advance'],['partial','Partial'],['full','Full']])}
+    ${fld('paid_on','Date',today(),'date')}${fld('bank','Bank account','')}${fld('reference','Reference / cheque no.','')}<label class="f wide">Remarks<input name="remarks"></label></div>
+    <div class="sub" style="margin-top:8px">Balance before this: ${esc(money(balance))}. Overpayments are kept as customer credit.</div><div class="err" id="payErr"></div></div>
+    <div class="mf"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn p" onclick="savePay('${type}',${id})">Save &amp; print receipt</button></div>`,true);
+}
+async function savePay(type,id){
+  const f=formData($('payF'));
+  try{ const r=await api('POST','/umrah-ops/payments',{...f,target_type:type,target_id:id}); closeModal(); toast(`Receipt ${r.payment.receipt_no} · now ${r.pay.status}`); printReceipt({...r.payment, balance_after:r.pay.balance}); await render(); if(type==='booking') openBooking(id); }
+  catch(e){ $('payErr').textContent=e.message; }
+}
+async function reversePay(pid,bkId){ const why=prompt('Reason for reversing this receipt? (it stays on record, marked reversed)'); if(!why) return;
+  try{ await api('POST','/umrah-ops/payments/reverse',{id:pid,reason:why}); toast('Receipt reversed'); await render(); if(bkId) openBooking(bkId); }catch(e){ toast(e.message); } }
+function printDoc(title,body){
+  const w=window.open('','_blank'); if(!w){ toast('Allow pop-ups to print.'); return; }
+  const biz=S.settings.business||{};
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{font:13px/1.45 Arial,sans-serif;color:#111;margin:28px}h1{font-size:20px;margin:0}table{border-collapse:collapse;width:100%;margin-top:12px}th,td{border:1px solid #ccc;padding:6px 8px;text-align:left;font-size:12px}th{background:#f1f5f9}.hd{display:flex;justify-content:space-between;border-bottom:2px solid #0369A1;padding-bottom:10px;margin-bottom:14px}.r{text-align:right}@media print{button{display:none}}</style></head><body>
+    <div class="hd"><div><h1>${esc(biz.name||'')}</h1><div>${esc(biz.phone||'')}</div></div><div class="r"><b>${esc(title)}</b><div>${esc(fdate(today()))}</div></div></div>${body}
+    <p style="margin-top:30px"><button onclick="print()">Print / Save as PDF</button></p></body></html>`);
+  w.document.close();
+}
+function printReceipt(p){
+  printDoc(`Receipt ${p.receipt_no}`,`<table><tr><th>Receipt no.</th><td>${esc(p.receipt_no)}</td><th>Date</th><td>${esc(fdate(p.paid_on))}</td></tr>
+    <tr><th>Received from</th><td>${esc(p.customer||'')}</td><th>For</th><td>${esc(p.target_label||'')}</td></tr>
+    <tr><th>Amount</th><td colspan="3"><b>${esc(money(p.amount))}</b> — ${esc(p.in_words||'')}</td></tr>
+    <tr><th>Method</th><td>${esc(p.method)}${p.bank?' · '+esc(p.bank):''}</td><th>Reference</th><td>${esc(p.reference||'')}</td></tr>
+    ${p.balance_after!=null?`<tr><th>Balance after this</th><td colspan="3">${esc(money(p.balance_after))}</td></tr>`:''}
+    <tr><th>Received by</th><td colspan="3">${esc(p.created_by||'')}</td></tr></table>`);
+}
+async function printConfirmation(id){
+  const r=await api('GET','/umrah-ops/booking?id='+id), d=r.departure||{}, bk=r.booking;
+  printDoc(`Booking confirmation ${bk.ref}`,`<p><b>${esc(bk.main_name||'')}</b> ${esc(bk.main_phone||'')}</p>
+    <table><tr><th>Package</th><td>${esc(d.package)}</td><th>Departure</th><td>${esc(fdate(d.depart_date))} ${esc(d.depart_time||'')} (report ${esc(d.report_time||'')})</td></tr>
+    <tr><th>Return</th><td>${esc(fdate(d.return_date))}</td><th>Pickup</th><td>${esc(d.pickup||'')}</td></tr>
+    <tr><th>Makkah</th><td>${esc(d.makkah_hotel||'')} ${d.makkah_nights?d.makkah_nights+' nights':''} ${esc(d.makkah_distance||'')}</td><th>Madinah</th><td>${esc(d.madinah_hotel||'')} ${d.madinah_nights?d.madinah_nights+' nights':''} ${esc(d.madinah_distance||'')}</td></tr>
+    <tr><th>Ameer</th><td>${esc(d.ameer_name||'')} ${esc(d.ameer_phone||'')}</td><th>Guide</th><td>${esc(d.guide_name||'')} ${esc(d.guide_phone||'')}</td></tr></table>
+    <table><tr><th>#</th><th>Traveller</th><th>Passport</th><th>Type</th></tr>${r.passengers.filter(p=>p.status!=='cancelled').map((p,i)=>`<tr><td>${i+1}</td><td>${esc(p.full_name)}</td><td>${esc(p.passport_no||'')}</td><td>${esc(cap(p.pax_type))}${p.chargeable?'':' (free)'}</td></tr>`).join('')}</table>
+    <table><tr><th>Packages (${bk.chargeable})</th><td class="r">${esc(money(bk.package_amount))}</td></tr><tr><th>Visas (${bk.visas})</th><td class="r">${esc(money(bk.visa_amount))}</td></tr>
+    ${bk.discount?`<tr><th>Discount</th><td class="r">− ${esc(money(bk.discount))}</td></tr>`:''}<tr><th>Total</th><td class="r"><b>${esc(money(r.pay.total))}</b></td></tr><tr><th>Paid</th><td class="r">${esc(money(r.pay.net))}</td></tr><tr><th>Balance</th><td class="r"><b>${esc(money(r.pay.balance))}</b></td></tr></table>
+    ${d.itinerary?`<h3>Itinerary</h3><div style="white-space:pre-wrap">${esc(d.itinerary)}</div>`:''}`);
+}
+function refundForm(type,id,net){
+  openModal(`<div class="mh"><h3>Request refund</h3><button class="btn sm" onclick="closeModal()">✕</button></div><div class="mb" id="rfF"><div class="fg">
+    <label class="f">Amount received<input value="${esc(money(net))}" disabled></label>${fld('deduction','Non-refundable deduction','0','number','min="0" step="0.01"')}${fld('deduction_reason','Deduction reason','')}
+    ${S.can.view_costs?fld('supplier_refund_expected','Supplier refund expected','','number','min="0" step="0.01"'):''}<label class="f wide">Reason<input name="reason" placeholder="Visa rejected, customer cancelled…"></label></div>
+    <div class="sub" style="margin-top:8px">Goes to a manager for approval, then Accounts pays it out. Nothing is deleted.</div><div class="err" id="rfErr"></div></div>
+    <div class="mf"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn p" onclick="saveRefund('${type}',${id})">Request</button></div>`,true);
+}
+async function saveRefund(type,id){ try{ await api('POST','/umrah-ops/refunds',{...formData($('rfF')),target_type:type,target_id:id}); closeModal(); toast('Refund requested'); render(); }catch(e){ $('rfErr').textContent=e.message; } }
+async function viewPayments(){
+  const from=S.pfrom||addDays(today(),-30), to=S.pto||today();
+  const [p,r]=await Promise.all([api('GET',`/umrah-ops/payments?from=${from}&to=${to}`).catch(e=>({payments:[],err:e.message})), api('GET','/umrah-ops/refunds')]);
+  const live=p.payments.filter(x=>!x.reversed_at&&x.kind!=='reversal');
+  const byM={}; live.forEach(x=>{ byM[x.method]=(byM[x.method]||0)+(x.kind==='refund'?-x.amount:x.amount); });
+  const open=r.refunds.filter(f=>['requested','approved'].includes(f.status));
+  const rows=list=>list.map(f=>`<tr><td>${esc(f.label)}</td><td>${esc(money(f.original))}</td><td>${esc(money(f.deduction))}</td><td><b>${esc(money(f.amount))}</b></td><td>${esc(f.reason||'')}</td><td><span class="pill ${f.status==='paid'?'g':f.status==='rejected'?'r':'a'}">${esc(cap(f.status))}</span></td><td>${esc(f.created_by)}<div class="muted">${esc(fdt(f.created_at))}</div></td>
+    <td>${f.status==='requested'&&r.can.refund_approve?`<button class="btn sm p" onclick="rfAct(${f.id},'approve',${f.amount})">Approve</button> <button class="btn sm d" onclick="rfAct(${f.id},'reject')">Reject</button>`:''}${f.status==='approved'&&r.can.refund_pay?`<button class="btn sm p" onclick="rfAct(${f.id},'pay')">Pay out</button>`:''}${f.credit_note?`<span class="mono">${esc(f.credit_note)}</span>`:''}</td></tr>`).join('');
+  return `<div class="row" style="margin-bottom:12px"><div><h2>Payments &amp; refunds</h2><div class="sub" style="margin:0">Receipts are never deleted — a wrong one is reversed and stays on record.</div></div><span class="sp"></span>
+    <label class="f">From<input type="date" value="${from}" onchange="S.pfrom=this.value;render()"></label><label class="f">To<input type="date" value="${to}" onchange="S.pto=this.value;render()"></label>
+    <button class="btn" onclick='exportRows("collections-${from}-${to}","Collections ${from} – ${to}",["Receipt","Date","Kind","For","Method","Reference","Amount","By","Reversed"],${js(p.payments.map(x=>[x.receipt_no,x.paid_on,x.kind,x.target_label||x.target_type+" "+x.target_id,x.method,x.reference||"",x.kind==="refund"?-x.amount:x.amount,x.created_by,x.reversed_at?"yes":""]))},"xlsx")'>⬇️ Excel</button></div>
+  <div class="grid">${Object.entries(byM).map(([m,a])=>`<div class="stat" style="cursor:default"><div class="l">${esc(m)}</div><div class="v" style="font-size:18px">${esc(money(a))}</div></div>`).join('')||'<div class="muted">No collections in this period.</div>'}</div>
+  <div class="card"><h3>Refunds to action (${open.length})</h3>${open.length?`<div class="tw"><table><thead><tr><th>For</th><th>Received</th><th>Deduction</th><th>Refund</th><th>Reason</th><th>Status</th><th>Requested</th><th></th></tr></thead><tbody>${rows(open)}</tbody></table></div>`:'<div class="muted">Nothing waiting.</div>'}</div>
+  <div class="card"><h3>Receipts ${esc(fdate(from))} – ${esc(fdate(to))}</h3>${p.err?`<div class="muted">${esc(p.err)}</div>`:p.payments.length?`<div class="tw"><table><thead><tr><th>No.</th><th>Date</th><th>For</th><th>Method</th><th>Reference</th><th>Amount</th><th>By</th><th></th></tr></thead><tbody>
+    ${p.payments.map(x=>`<tr style="${x.reversed_at||x.kind==='reversal'?'color:var(--muted)':''}"><td class="mono">${esc(x.receipt_no)}</td><td>${esc(fdate(x.paid_on))}</td><td>${esc(x.target_label||'')}${x.kind!=='receipt'?' <span class="pill m">'+esc(x.kind)+'</span>':''}</td><td>${esc(x.method)}</td><td>${esc(x.reference||'')}</td><td>${x.kind==='refund'?'− ':''}${esc(money(Math.abs(x.amount)))}</td><td>${esc(x.created_by)}</td>
+    <td>${x.kind==='receipt'&&!x.reversed_at?`<button class="btn sm" onclick='printReceipt(${js(x)})'>Receipt</button>`:x.reversed_at?'<span class="pill m">reversed</span>':''}</td></tr>`).join('')}</tbody></table></div>`:'<div class="muted">No receipts.</div>'}</div>
+  <div class="card"><h3>Refund register</h3>${r.refunds.length?`<div class="tw"><table><thead><tr><th>For</th><th>Received</th><th>Deduction</th><th>Refund</th><th>Reason</th><th>Status</th><th>Requested</th><th></th></tr></thead><tbody>${rows(r.refunds)}</tbody></table></div>`:'<div class="muted">No refunds.</div>'}</div>`;
+}
+async function rfAct(id,action,amount){
+  const body={id,action};
+  if(action==='approve'){ const a=prompt('Approve refund amount:',amount); if(a===null) return; body.amount=a; }
+  if(action==='reject'){ const n=prompt('Reason for rejecting?'); if(!n) return; body.note=n; }
+  if(action==='pay'){ const m=prompt('Paid by which method? ('+S.cfg.payment_methods.join(' / ')+')',S.cfg.payment_methods[0]); if(!m) return; body.method=m; body.reference=prompt('Reference (optional)')||''; }
+  try{ const r=await api('POST','/umrah-ops/refunds/action',body); toast(r.receipt_no?`Refund paid · ${r.receipt_no}`:'Done'); render(); }catch(e){ toast(e.message,5000); }
+}
+
+/* ── visas ── */
+async function viewVisas(){
+  const r=await api('GET',`/umrah-ops/visas?queue=${S.vq}&q=${encodeURIComponent(S.vqs||'')}`);
+  S.visas=r.visas;
+  return `<div class="row" style="margin-bottom:12px"><div><h2>Visa applications</h2><div class="sub" style="margin:0">Visa, payment and delivery are tracked separately. A visa sold with a package is paid through its booking.</div></div><span class="sp"></span>
+    ${S.can.visas_create?'<button class="btn p" onclick="visaForm()">+ New visa application</button>':''}</div>
+  <div class="row" style="margin-bottom:10px">${[['active','Active queue'],['closed','Rejected / cancelled'],['all','All']].map(([k,l])=>`<button class="btn sm${S.vq===k?' p':''}" onclick="S.vq='${k}';render()">${l}</button>`).join('')}
+    <input placeholder="Search name, passport or ref" value="${esc(S.vqs||'')}" style="max-width:280px" onkeydown="if(event.key==='Enter'){S.vqs=this.value;render()}"></div>
+  <div class="card">${r.visas.length?`<div class="tw"><table><thead><tr><th>Ref</th><th>Applicant</th><th>Type</th><th>Visa status</th><th>Payment</th><th>Delivery</th><th>Visa no.</th><th>Booking</th><th></th></tr></thead><tbody>
+  ${r.visas.map(v=>`<tr><td class="mono">${esc(v.ref)}${v.attempt_of?'<div class="muted">re-attempt</div>':''}</td><td><b>${esc(v.full_name)}</b><div class="muted mono">${esc(v.passport_no||'')} ${esc(v.nationality||'')}</div></td>
+    <td>${esc(v.visa_type||'')}<div class="muted">${esc(v.supplier||'')}${v.b2b_account?' · '+esc(v.b2b_account):''}</div></td>
+    <td>${visaPill(v.visa_status)}${v.instant?' <span class="pill">instant</span>':''}${v.rejection_reason?`<div class="issues">${esc(v.rejection_reason)}</div>`:''}</td>
+    <td>${payPill(v.pay)}${v.pay.via_booking?'<div class="muted">via booking</div>':''}</td><td>${delPill(v.delivery_status)}${v.sent_at?`<div class="muted">${esc(fdt(v.sent_at))}</div>`:''}</td>
+    <td class="mono">${esc(v.visa_number||'')}${v.has_file?' 📎':''}</td><td class="mono">${esc(v.booking_ref||'')}${v.invoice_no?'<div>🧾 '+esc(v.invoice_no)+'</div>':''}${v.b2b_account?'<div class="muted" style="font-family:var(--body)">🏢 '+esc(v.b2b_account)+'</div>':''}</td>
+    <td style="white-space:nowrap"><button class="btn sm" onclick="visaOpen(${v.id})">Open</button></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">No applications here.</div>'}</div>`;
+}
+async function visaForm(){
+  const agentSel=ufOnUi()?await ufAgentSelect('agent_id',''):'';
+  openModal(`<div class="mh"><h3>New visa application</h3><button class="btn sm" onclick="closeModal()">✕</button></div><div class="mb" id="vF">
+    <div class="fg">${sel('visa_type','Visa type','',S.cfg.visa_types)}${fld('supplier','Supplier','')}${fld('price','Selling price per applicant',(S.cfg.visa_types?.[0]||'').includes('Umrah')?450:'','number','min="0" step="0.01"')}
+    ${S.can.view_costs?fld('cost','Supplier cost','','number','min="0" step="0.01"'):''}${fld('discount','Discount','','number','min="0" step="0.01"')}${agentSel||fld('b2b_account','B2B account','')}${fld('staff','Staff',S.settings.me)}${fld('phone','Contact mobile','')}</div>
+    <h3 style="margin-top:14px">Applicants</h3><div class="sub">Add the whole family or a B2B batch — each applicant keeps an individual status.</div><div id="vApps"></div><button class="btn sm" onclick="vAddApp()">+ Applicant</button><div class="err" id="vErr"></div></div>
+    <div class="mf"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn p" onclick="saveVisa()">Create</button></div>`);
+  vAddApp();
+  const ag=document.querySelector('#vF [name=agent_id]'), pr=document.querySelector('#vF [name=price]');
+  if(ag&&pr) ag.addEventListener('change',()=>{ if(ag.value){ pr.value=''; pr.placeholder='Agent\'s agreed rate'; } else pr.placeholder=''; });
+}
+function vAddApp(){ const el=document.createElement('div'); el.className='fg vapp'; el.style.marginBottom='8px';
+  el.innerHTML=`${fld('full_name','Full name as per passport','')}${fld('passport_no','Passport no.','')}${fld('passport_expiry','Passport expiry','','date')}${fld('nationality','Nationality','')}${sel('gender','Gender','',[['','—'],['male','Male'],['female','Female']])}${fld('dob','Date of birth','','date')}${fld('qid','QID','')}`;
+  $('vApps').appendChild(el); }
+async function saveVisa(force){
+  const base={...formData($('vF')),...(force==='credit'?{credit_override:true}:{})}; document.querySelectorAll('.vapp [name]').forEach(el=>delete base[el.name]);
+  const applicants=[...document.querySelectorAll('.vapp')].map(formData).filter(a=>a.full_name.trim());
+  try{ const r=await api('POST','/umrah-ops/visas',{...base,applicants}); closeModal(); toast(`${r.visas.length} application${r.visas.length>1?'s':''} created`); render(); }
+  catch(e){ $('vErr').innerHTML=esc(e.message)+(e.data?.credit&&ufCanUi('credit_override')?` <button class="btn sm" onclick="saveVisa('credit')">Override credit limit</button>`:''); }
+}
+function visaOpen(id){
+  const v=S.visas.find(x=>x.id===id); if(!v) return;
+  const proc=S.can.visas_process, closed=['rejected','cancelled'].includes(v.visa_status);
+  const steps=['pending','submitted','awaiting','received'];
+  openModal(`<div class="mh"><h3>${esc(v.ref)} · ${esc(v.full_name)}</h3>${visaPill(v.visa_status)} ${delPill(v.delivery_status)}<button class="btn sm" onclick="closeModal()">✕</button></div><div class="mb">
+    <div class="fg" style="font-size:13px"><div><span class="muted">Type</span><br>${esc(v.visa_type||'')}</div><div><span class="muted">Passport</span><br><span class="mono">${esc(v.passport_no||'—')}</span> ${v.passport_expiry?'exp '+esc(fdate(v.passport_expiry)):''}</div>
+      <div><span class="muted">Payment</span><br>${payPill(v.pay)} ${v.pay.via_booking?'(booking '+esc(v.booking_ref)+')':''}</div><div><span class="muted">Booked</span><br>${esc(fdate(v.booked_on||v.created_at))}</div>
+      ${v.submitted_at?`<div><span class="muted">Submitted</span><br>${esc(fdt(v.submitted_at))}</div>`:''}${v.received_at?`<div><span class="muted">Received</span><br>${esc(fdt(v.received_at))}</div>`:''}${v.sent_at?`<div><span class="muted">Sent</span><br>${esc(fdt(v.sent_at))} by ${esc(v.sent_by||'')} ${esc(v.sent_via||'')}</div>`:''}</div>
+    ${proc&&!closed?`<h3 style="margin-top:16px">Update visa status</h3><div class="fg" id="vsF">${sel('status','Status',v.visa_status,[...steps.map(s=>[s,VISA_LBL[s]]),['rejected','Rejected'],['cancelled','Cancelled']])}${fld('visa_number','Visa number',v.visa_number)}${fld('valid_until','Valid until',v.valid_until,'date')}${fld('app_ref','Application ref',v.app_ref)}
+      ${fld('rejection_reason','Rejection reason',v.rejection_reason)}${fld('refundable_amount','Refundable amount',v.refundable_amount,'number','min="0"')}${S.can.view_costs?fld('supplier_refund_expected','Supplier refund expected',v.supplier_refund_expected,'number','min="0"'):''}</div>
+      <div class="row" style="margin-top:8px"><button class="btn p sm" onclick="visaStatus(${v.id})">Save status</button><span class="muted" style="font-size:12px">Instant visa: go straight from Pending to Received.</span></div>`:''}
+    ${proc?`<h3 style="margin-top:16px">Visa copy</h3><div class="row">${v.has_file?`<button class="btn sm" onclick="visaFile(${v.id})">📎 Open file</button>`:'<span class="muted">No file yet.</span>'}${S.settings.files?`<label class="btn sm">⬆️ Upload PDF / image<input type="file" accept="application/pdf,image/jpeg,image/png,image/webp" style="display:none" onchange="visaUpload(${v.id},this.files[0])"></label>`:'<span class="muted">File storage isn\'t set up on the server yet.</span>'}</div>`:''}
+    ${proc&&v.visa_status==='received'?`<h3 style="margin-top:16px">Deliver to customer</h3><div class="fg"><label class="f">WhatsApp number<input id="vPhone" value="${esc(v.phone||'')}"></label></div>
+      <div class="row" style="margin-top:8px"><button class="btn sm" onclick="visaWa(${v.id})">💬 Open WhatsApp message</button><button class="btn p sm" onclick="visaDeliver(${v.id},'sent','whatsapp')">Mark sent (WhatsApp)</button><button class="btn sm" onclick="visaDeliver(${v.id},'sent','email')">Mark sent (email)</button>${v.delivery_status!=='on_hold'?`<button class="btn sm" onclick="visaDeliver(${v.id},'on_hold')">Put on hold</button>`:`<button class="btn sm" onclick="visaDeliver(${v.id},'not_sent')">Release hold</button>`}</div>
+      ${v.pay.balance>0?`<div class="issues" style="margin-top:6px">Unpaid balance ${esc(money(v.pay.balance))} — ${S.can.visa_release_unpaid?'you can release it as a manager.':'a manager must approve sending it.'}</div>`:''}`:''}
+    <div class="err" id="vdErr"></div></div>
+    <div class="mf">${!v.booking_id&&S.can.receipts&&!closed?`<button class="btn" onclick="payForm('visa',${v.id},${v.pay.balance})">+ Take payment</button>`:''}
+      ${!v.booking_id&&v.pay.net>0&&S.can.refund_request?`<button class="btn" onclick="refundForm('visa',${v.id},${v.pay.net})">Request refund</button>`:''}
+      ${v.visa_status==='rejected'&&proc?`<button class="btn p" onclick="visaResubmit(${v.id})">Resubmit as new attempt</button>`:''}
+      <button class="btn" onclick="showAudit('visa',${v.id})">History</button><button class="btn" onclick="closeModal()">Close</button></div>`);
+}
+async function visaStatus(id){ try{ await api('POST','/umrah-ops/visas/status',{...formData($('vsF')),id}); toast('Visa updated'); closeModal(); await render(); visaOpen(id); }catch(e){ $('vdErr').textContent=e.message; } }
+async function visaDeliver(id,status,channel){ try{ await api('POST','/umrah-ops/visas/delivery',{id,delivery_status:status,channel,reason:status==='on_hold'?(prompt('Why on hold?')||''):''}); toast('Delivery updated'); closeModal(); await render(); visaOpen(id); }catch(e){ $('vdErr').textContent=e.message; } }
+async function visaResubmit(id){ try{ await api('POST','/umrah-ops/visas/resubmit',{id}); toast('New attempt created'); closeModal(); S.vq='active'; render(); }catch(e){ $('vdErr').textContent=e.message; } }
+async function visaUpload(id,file){
+  if(!file) return; if(file.size>5*1024*1024) return toast('File is larger than 5 MB.');
+  try{ await api('PUT',`/umrah-ops/visas/file?id=${id}&name=${encodeURIComponent(file.name)}`,file,file.type||'application/pdf'); toast('Visa copy uploaded'); closeModal(); await render(); visaOpen(id); }catch(e){ $('vdErr').textContent=e.message; }
+}
+async function visaFile(id){
+  try{ const r=await fetch(`${WORKER_BASE}/umrah-ops/visas/file?id=${id}`,{headers:{Authorization:'Bearer '+token}}); if(!r.ok) throw new Error((await r.json().catch(()=>({}))).error||'HTTP '+r.status);
+    const url=URL.createObjectURL(await r.blob()); window.open(url,'_blank'); setTimeout(()=>URL.revokeObjectURL(url),60000); }catch(e){ toast(e.message); }
+}
+function visaWa(id){
+  const v=S.visas.find(x=>x.id===id); const ph=String($('vPhone').value||'').replace(/\D/g,'');
+  const msg=`Assalamu alaikum ${v.full_name}, your ${v.visa_type} is ready.${v.visa_number?` Visa no. ${v.visa_number}.`:''}${v.valid_until?` Valid until ${fdate(v.valid_until)}.`:''} We are sending you the visa copy now.`;
+  window.open(`https://wa.me/${ph}?text=${encodeURIComponent(msg)}`,'_blank');
+  toast('Attach the visa copy in WhatsApp, then press “Mark sent”.',5000);
+}
+async function showAudit(entity,id){
+  try{ const r=await api('GET',`/umrah-ops/audit?entity=${entity}&id=${id}`);
+    openModal(`<div class="mh"><h3>History</h3><button class="btn sm" onclick="closeModal()">✕</button></div><div class="mb">${r.audit.length?`<table><tbody>${r.audit.map(a=>`<tr><td style="white-space:nowrap">${esc(fdt(a.at))}</td><td><b>${esc(cap(a.action))}</b> ${esc(a.detail)}</td><td>${esc(a.by)}</td></tr>`).join('')}</tbody></table>`:'<div class="muted">No history.</div>'}</div>`,true);
+  }catch(e){ toast(e.message); }
+}
+
+/* ── exports ── */
+function download(name,blob){ const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },1000); }
+function csvOf(columns,rows){ const c=v=>{ let s=String(v??''); if(/^[=+\-@]/.test(s)) s="'"+s; return /[",\n\r]/.test(s)?`"${s.replace(/"/g,'""')}"`:s; }; return '﻿'+[columns,...rows].map(r=>r.map(c).join(',')).join('\r\n'); }
+function exportRows(file,title,columns,rows,fmt){
+  if(fmt==='csv') return download(file+'.csv',new Blob([csvOf(columns,rows)],{type:'text/csv'}));
+  if(fmt==='print') return printDoc(title,`<table><thead><tr>${columns.map(c=>`<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(v=>`<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`);
+  download(file+'.xlsx',new Blob([uoXlsx.build(title.slice(0,31),title,columns,rows)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+}
+async function doExport(fmt){
+  const kind=$('expKind').value;
+  try{ const qs=new URLSearchParams({departure_id:S.depId,kind}); if(S.busFilter) qs.set('bus_id',S.busFilter);
+    const r=await api('GET','/umrah-ops/export?'+qs); if(!r.rows.length) return toast('Nothing to export yet.');
+    exportRows(r.filename,r.title,r.columns,r.rows,fmt); }catch(e){ toast(e.message); }
+}
+
+/* ── import an existing passenger sheet (CSV) ── */
+const IMP_FIELDS=[['full_name','Full name *'],['passport_no','Passport no.'],['passport_expiry','Passport expiry'],['nationality','Nationality'],['gender','Gender'],['dob','Date of birth'],['phone','Mobile'],['visa_number','Visa no.'],['relationship','Relationship'],['pax_type','Adult/child/infant'],['group','Group / booking key']];
+let IMP=null;
+function parseCsv(t){ const rows=[]; let row=[],c='',q=false; t=String(t).replace(/^﻿/,'');
+  for(let i=0;i<t.length;i++){ const ch=t[i]; if(q){ if(ch==='"'){ if(t[i+1]==='"'){c+='"';i++;} else q=false; } else c+=ch; } else if(ch==='"') q=true; else if(ch===','){row.push(c);c='';} else if(ch==='\n'||ch==='\r'){ if(ch==='\r'&&t[i+1]==='\n') i++; row.push(c); rows.push(row); row=[]; c=''; } else c+=ch; }
+  if(c!==''||row.length){row.push(c);rows.push(row);} return rows.filter(r=>r.some(x=>x.trim())); }
+function normDate(s){ s=String(s||'').trim(); let m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); if(m) return `${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`;
+  m=s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})$/); if(m){ const y=m[3].length===2?(+m[3]>40?'19':'20')+m[3]:m[3]; return `${y}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`; } return ''; }
+function importForm(){
+  openModal(`<div class="mh"><h3>Import passengers from a sheet</h3><button class="btn sm" onclick="closeModal()">✕</button></div><div class="mb">
+    <div class="sub">Save your Excel trip sheet as <b>CSV</b>, pick it here, then match each column. Check the mapping before importing — e.g. a column labelled “Mobile” that actually holds package rates (500, 550, 650) should be left as “— skip —”. Rows with the same group key become one booking.</div>
+    <div class="fg"><label class="f">Bus${'<select id="impBus">'+S.dep.buses.map(b=>`<option value="${b.id}">${esc(b.label)} (${b.stats.available} free)</option>`).join('')+'</select>'}</label><label class="f">CSV file<input type="file" accept=".csv,text/csv" onchange="impFile(this.files[0])"></label></div>
+    <div id="impMap" style="margin-top:12px"></div><div class="err" id="impErr"></div></div>
+    <div class="mf"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn p" id="impGo" disabled onclick="impRun()">Import</button></div>`);
+}
+async function impFile(file){
+  if(!file) return; const rows=parseCsv(await file.text());
+  if(rows.length<2){ $('impErr').textContent='The file has no data rows.'; return; }
+  const head=rows[0]; IMP={head,rows:rows.slice(1)};
+  const guess=f=>{ const L=head.map(h=>h.toLowerCase()); const tests={full_name:/name/,passport_no:/passport(?!.*exp)/,passport_expiry:/exp/,nationality:/national/,gender:/gender|sex/,dob:/birth|dob/,visa_number:/visa/,relationship:/relation/,group:/group|booking|ref|family/}; const t=tests[f]; return t?L.findIndex(h=>t.test(h)):-1; };
+  $('impMap').innerHTML=`<div class="fg">${IMP_FIELDS.map(([f,l])=>`<label class="f">${esc(l)}<select data-f="${f}"><option value="-1">— skip —</option>${head.map((h,i)=>`<option value="${i}"${guess(f)===i?' selected':''}>${esc(h||'Column '+(i+1))}</option>`).join('')}</select></label>`).join('')}</div>
+    <div class="tw" style="margin-top:10px"><table><thead><tr>${head.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${IMP.rows.slice(0,5).map(r=>`<tr>${r.map(c=>`<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div><div class="muted" style="margin-top:6px">${IMP.rows.length} rows</div>`;
+  $('impGo').disabled=false;
+}
+async function impRun(){
+  const map={}; document.querySelectorAll('#impMap [data-f]').forEach(s=>map[s.dataset.f]=Number(s.value));
+  if(map.full_name<0){ $('impErr').textContent='Choose the name column.'; return; }
+  const get=(r,f)=>map[f]>=0?String(r[map[f]]||'').trim():'';
+  const groups=new Map();
+  IMP.rows.forEach((r,i)=>{ const name=get(r,'full_name'); if(!name) return; const key=get(r,'group')||'row'+i;
+    const g=String(get(r,'gender')).toLowerCase(); const t=String(get(r,'pax_type')).toLowerCase();
+    const p={full_name:name, passport_no:get(r,'passport_no'), passport_expiry:normDate(get(r,'passport_expiry')), nationality:get(r,'nationality'), gender:g.startsWith('m')?'male':g.startsWith('f')?'female':'', dob:normDate(get(r,'dob')), phone:get(r,'phone'),
+      visa_number:get(r,'visa_number'), visa_need:get(r,'visa_number')?'existing':'required', relationship:String(get(r,'relationship')).toLowerCase(), pax_type:t.startsWith('inf')?'infant':t.startsWith('ch')||t.startsWith('kid')?'child':'adult'};
+    if(!groups.has(key)) groups.set(key,[]); groups.get(key).push(p); });
+  const list=[...groups.values()].map(ps=>({main_name:ps[0].full_name, main_phone:ps.find(p=>p.phone)?.phone||'', group_type:ps.length>1?'family':'bachelor', source:'Import', passengers:ps}));
+  $('impGo').disabled=true; $('impErr').textContent=`Importing ${list.length} bookings…`;
+  try{ const r=await api('POST','/umrah-ops/bookings/import',{departure_id:S.depId,bus_id:$('impBus').value,groups:list});
+    const bad=r.results.filter(x=>x.error);
+    $('impErr').innerHTML=`${r.created} booking${r.created===1?'':'s'} created${bad.length?`, ${bad.length} not imported:<br>${bad.slice(0,15).map(b=>`• ${esc(list[b.row]?.main_name||'')} — ${esc(b.error)}`).join('<br>')}`:'.'}`;
+    render();
+  }catch(e){ $('impErr').textContent=e.message; $('impGo').disabled=false; }
+}
+
+/* ── settings ── */
+function viewSettings(){
+  const c=S.settings.config, team=S.settings.team;
+  return `<h2>Settings</h2><div class="sub">Who can do what inside Umrah &amp; Visa Ops, and the lists used in forms.</div>
+  <div class="card" id="setF"><h3>Roles</h3><div class="sub">Management: everything incl. costs, price overrides, approvals and audit. Operations: departures, visa processing, documents, manifests. Sales: bookings, visa entry, receipts — no costs or profit. Accounts: receipts, reversals, refund payouts, financial exports. The account owner and CRM admins are always Management.</div>
+    ${team.length?`<table style="max-width:560px"><tbody>${team.map(e=>`<tr><td>${esc(e)}</td><td><select data-role="${esc(e)}">${S.settings.roles.map(r=>`<option value="${r}"${(c.roles[e]||'sales')===r?' selected':''}>${esc(S.settings.role_labels[r])}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table>`:'<div class="muted">No team members yet — add them in the CRM\'s Team settings.</div>'}
+    <h3 style="margin-top:18px">Defaults</h3><div class="fg">${fld('currency','Currency',c.currency)}${fld('hold_minutes','Seat hold (minutes)',c.hold_minutes,'number','min="5"')}${fld('standard_target','Standard bus target (own pax)',c.standard_target,'number','min="0"')}${fld('vip_target','VIP bus target',c.vip_target,'number','min="0"')}</div>
+    <div class="fg" style="margin-top:10px"><label class="f wide">Packages (comma separated)<input name="packages" value="${esc(c.packages.join(', '))}"></label><label class="f wide">Visa types<input name="visa_types" value="${esc(c.visa_types.join(', '))}"></label><label class="f wide">Payment methods<input name="payment_methods" value="${esc(c.payment_methods.join(', '))}"></label></div>
+    <div class="row" style="margin-top:12px"><button class="btn p" onclick="saveSettings()">Save settings</button><span class="err" id="setErr"></span></div></div>
+  <div class="card"><div class="row"><h3 style="margin:0;flex:1">Activity log</h3><button class="btn sm" onclick="showAudit('','')">Open</button></div></div>`;
+}
+async function saveSettings(){
+  const f=formData($('setF')); const roles={}; document.querySelectorAll('[data-role]').forEach(s=>{ if(s.value!=='sales') roles[s.dataset.role]=s.value; });
+  const list=s=>String(s||'').split(',').map(x=>x.trim()).filter(Boolean);
+  try{ S.settings=await api('PUT','/umrah-ops/settings',{config:{currency:f.currency,hold_minutes:f.hold_minutes,standard_target:f.standard_target,vip_target:f.vip_target,packages:list(f.packages),visa_types:list(f.visa_types),payment_methods:list(f.payment_methods),roles}});
+    S.cfg=S.settings.config; toast('Settings saved'); render(); }catch(e){ $('setErr').textContent=e.message; }
+}
+init();
+</script>
+</body>
+</html>
