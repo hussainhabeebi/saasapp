@@ -98,6 +98,7 @@ tr.click{cursor:pointer}tr.click:hover td{background:#F5FAFF}
 <div class="toast" id="toast"></div>
 <script src="umrah-ops-xlsx.js?v=1"></script>
 <script src="umrah-finance-ui.js?v=1"></script>
+<script src="umrah-pro-ui.js?v=1"></script>
 <script>
 const WORKER_BASE='https://leadvyne-api-proxy.leadvyne.workers.dev';
 const params=new URLSearchParams(location.search);
@@ -136,7 +137,7 @@ const bkPill=s=>`<span class="pill ${s==='confirmed'?'g':s==='hold'?'a':s==='wai
 /* ── shell ── */
 const CORE_TABS=[['dashboard','📊 Dashboard'],['departures','🚌 Departures'],['visas','🛂 Visas'],['payments','💳 Payments & Refunds']];
 // 💼 Umrah Finance tabs (umrah-finance-ui.js) appear only while that module is on.
-const allTabs=()=>[...CORE_TABS,...(typeof UF_TABS==='function'?UF_TABS():[]),['settings','⚙️ Settings']];
+const allTabs=()=>[...CORE_TABS,...(typeof UF_TABS==='function'?UF_TABS():[]),...(typeof UP_TABS==='function'?UP_TABS():[]),['settings','⚙️ Settings']];
 function renderTabs(){
   $('tabs').style.display='flex';
   $('tabs').innerHTML=allTabs().filter(([k])=>k!=='settings'||S.can.settings).map(([k,l])=>`<button class="tab${S.tab===k?' active':''}" onclick="go('${k}')">${l}</button>`).join('');
@@ -151,6 +152,7 @@ async function render(){
     else if(S.tab==='payments') app.innerHTML=await viewPayments();
     else if(S.tab==='settings') app.innerHTML=viewSettings();
     else if(['agents','invoices','suppliers','reports'].includes(S.tab)) app.innerHTML=await ufView(S.tab);
+    else if(['analytics','pro'].includes(S.tab)) app.innerHTML=await upView(S.tab);
   }catch(e){ app.innerHTML=`<div class="card empty">⚠️ ${esc(e.message)}</div>`; }
 }
 $('backBtn').onclick=()=>{
@@ -199,6 +201,7 @@ async function viewDashboard(){
     <label class="f">From<input type="date" value="${esc(S.from||today())}" onchange="S.from=this.value;render()"></label>
     <label class="f">To<input type="date" value="${esc(S.to||addDays(today(),120))}" onchange="S.to=this.value;render()"></label>
     <label class="f">Package<select onchange="S.pkg=this.value;render()"><option value="">All packages</option>${pk.map(p=>`<option${p===S.pkg?' selected':''}>${esc(p)}</option>`).join('')}</select></label></div>
+  ${await upAlertsCard(true)}
   <div class="grid">
     <button class="stat" onclick="go('departures')"><div class="l">Departures</div><div class="v">${D.length}</div><div class="s">${full} bus${full===1?'':'es'} full</div></button>
     <button class="stat" onclick="go('departures')"><div class="l">Seats sold / allocated</div><div class="v">${t('confirmed')}/${t('allocated')}</div><div class="s">${t('available')} available · ${t('held')} held</div></button>
@@ -245,6 +248,7 @@ async function viewDeparture(){
   const exp=[['manifest','Passenger manifest'],['seats','Seat / family list'],['rooming','Hotel rooming list'],['pending','Pending visa / payment'],['final','Final departure list'],...(S.can.export_financial?[['internal','Trip sheet (internal, with money)'],['summary','Trip summary (profit)']]:[])];
   return `<div class="row" style="margin-bottom:10px"><button class="btn sm" onclick="S.depId=null;render()">← All departures</button><span class="sp"></span>
     ${S.can.departures?`<button class="btn" onclick="depForm(${d.id})">✏️ Edit departure</button><button class="btn" onclick="busForm(${d.id})">+ Add bus</button>`:''}
+    ${upOnUi()?`<button class="btn" onclick="upIdCards(${d.id},S.busFilter||0)">🪪 ID cards</button>`:''}
     ${S.can.bookings?`<button class="btn" onclick="importForm()">⬆️ Import sheet</button><button class="btn p" onclick="bookingForm()">+ New booking</button>`:''}</div>
   <div class="card"><div class="row"><div><h2>${esc(d.package)} · ${esc(fdate(d.depart_date))}${d.return_date?' → '+esc(fdate(d.return_date)):''}</h2>
     <div class="sub" style="margin:0">${esc(d.code||'')} · <span class="pill ${d.status==='open'?'g':'m'}">${esc(cap(d.status))}</span>
@@ -260,7 +264,7 @@ async function viewDeparture(){
     <div class="row"><div class="l" style="flex:1">${esc(b.label)}${b.registration?' · '+esc(b.registration):''}</div>${S.can.departures?`<button class="btn sm" onclick="busForm(${d.id},${b.id})">Edit</button>`:''}</div>
     <div class="v">${b.stats.available} <span style="font-size:13px;color:var(--muted)">free of ${b.stats.allocated}</span></div>
     ${busBar(b.stats)}<div class="s" style="margin-top:6px">${b.stats.confirmed} confirmed · ${b.stats.held} held · ${b.stats.waitlist} waiting · ${b.stats.pax}/${b.target} own pax${b.stats.others?` · ${b.stats.others} seats with partners`:''}</div>
-    <div class="row" style="margin-top:8px"><button class="btn sm" onclick="S.busFilter=S.busFilter==='${b.id}'?'':'${b.id}';render()">${String(S.busFilter)===String(b.id)?'Show all buses':'Only this bus'}</button></div></div>`).join('')||'<div class="empty">No bus yet — add one.</div>'}</div>
+    <div class="row" style="margin-top:8px">${upOnUi()?`<button class="btn sm" onclick="upSeatMap(${b.id})">💺 Seat map</button>`:''}<button class="btn sm" onclick="S.busFilter=S.busFilter==='${b.id}'?'':'${b.id}';render()">${String(S.busFilter)===String(b.id)?'Show all buses':'Only this bus'}</button></div></div>`).join('')||'<div class="empty">No bus yet — add one.</div>'}</div>
   <div class="card"><div class="row" style="margin-bottom:10px"><h3 style="margin:0;flex:1">Bookings ${bus?'· '+esc(bus.label):''} <span class="muted" style="font-weight:500">(${bookings.filter(b=>b.status==='confirmed').length} confirmed)</span></h3>
     <select style="width:auto" id="expKind">${exp.map(([k,l])=>`<option value="${k}">${esc(l)}</option>`).join('')}</select>
     <button class="btn p" onclick="doExport('xlsx')">⬇️ Excel</button><button class="btn" onclick="doExport('csv')">CSV</button><button class="btn" onclick="doExport('print')">🖨️ Print / PDF</button></div>
@@ -324,8 +328,8 @@ async function delBus(id){ if(!confirm('Remove this bus?')) return; try{ await a
 const PX_FIELDS=['id','full_name','passport_no','passport_expiry','nationality','gender','dob','relationship','pax_type','chargeable','needs_seat','visa_need','visa_number','phone','qid','qid_expiry','seat_no','room','room_type','notes','pp_profile_id'];
 let BF=null;
 function pxCard(p,i){
-  return `<div class="px" data-i="${i}"><div class="ph">Traveller ${i+1}<span class="sp"></span><span style="position:relative"><input placeholder="🔎 Find earlier traveller (name / passport / mobile)" style="width:290px" oninput="findTraveller(this,${i})"></span>${BF.px.length>1?`<button class="btn sm d" onclick="pxRemove(${i})">Remove</button>`:''}</div>
-  <div class="fg"><label class="f" style="grid-column:span 2">Full name as per passport<input data-k="full_name" value="${esc(p.full_name||'')}"></label>
+  return `<div class="px" data-i="${i}"><div class="ph">Traveller ${i+1}<span class="sp"></span>${upScanButton(i)}<span style="position:relative"><input placeholder="🔎 Find earlier traveller (name / passport / mobile)" style="width:290px" oninput="findTraveller(this,${i})"></span>${BF.px.length>1?`<button class="btn sm d" onclick="pxRemove(${i})">Remove</button>`:''}</div>
+  ${upScanNote(p)}<div class="fg"><label class="f" style="grid-column:span 2">Full name as per passport<input data-k="full_name" value="${esc(p.full_name||'')}"></label>
   <label class="f">Passport no.<input data-k="passport_no" value="${esc(p.passport_no||'')}"></label><label class="f">Passport expiry<input type="date" data-k="passport_expiry" value="${esc(p.passport_expiry||'')}"></label>
   <label class="f">Nationality<input data-k="nationality" value="${esc(p.nationality||'')}"></label>
   <label class="f">Gender<select data-k="gender">${[['','—'],['male','Male'],['female','Female']].map(([v,l])=>`<option value="${v}"${p.gender===v?' selected':''}>${l}</option>`).join('')}</select></label>
@@ -375,6 +379,7 @@ async function bookingForm(id){
     ${fld('surcharge','Room surcharge',bk?.surcharge,'number','min="0" step="0.01"')}${fld('discount','Discount',bk?.discount,'number','min="0" step="0.01"')}
     ${S.can.price_override?`${fld('override_total','Override total (manager)',bk?.override_total??'','number','min="0" step="0.01"')}${fld('override_reason','Override reason',bk?.override_reason)}`:''}
     ${id?'':sel('mode','Save as',S.busFilter&&B.buses.find(b=>String(b.id)===String(S.busFilter))?.stats.available===0?'waitlist':'confirm',[['confirm','Confirmed (takes seats)'],['hold',`Hold for ${S.cfg.hold_minutes} min`],['waitlist','Waiting list']])}
+    ${upOnUi()?`<label class="f chk wide"><input type="checkbox" name="wa_consent"${bk?.wa_consent?' checked':''}> Customer agreed to automated WhatsApp updates (receipts, visa ready, departure reminders)</label>`:''}
     <label class="f wide">Special requirements<input name="special_requests" value="${esc(bk?.special_requests||'')}"></label>
     <label class="f wide">Notes<input name="notes" value="${esc(bk?.notes||'')}"></label></div>
     <h3 style="margin-top:16px">Travellers</h3><div class="sub">Search earlier travellers so passport details are typed once. A free child still needs a seat; an infant on a lap doesn't.</div>
@@ -583,7 +588,7 @@ async function visaForm(){
   const agentSel=ufOnUi()?await ufAgentSelect('agent_id',''):'';
   openModal(`<div class="mh"><h3>New visa application</h3><button class="btn sm" onclick="closeModal()">✕</button></div><div class="mb" id="vF">
     <div class="fg">${sel('visa_type','Visa type','',S.cfg.visa_types)}${fld('supplier','Supplier','')}${fld('price','Selling price per applicant',(S.cfg.visa_types?.[0]||'').includes('Umrah')?450:'','number','min="0" step="0.01"')}
-    ${S.can.view_costs?fld('cost','Supplier cost','','number','min="0" step="0.01"'):''}${fld('discount','Discount','','number','min="0" step="0.01"')}${agentSel||fld('b2b_account','B2B account','')}${fld('staff','Staff',S.settings.me)}${fld('phone','Contact mobile','')}</div>
+    ${S.can.view_costs?fld('cost','Supplier cost','','number','min="0" step="0.01"'):''}${fld('discount','Discount','','number','min="0" step="0.01"')}${agentSel||fld('b2b_account','B2B account','')}${fld('staff','Staff',S.settings.me)}${fld('phone','Contact mobile','')}${upOnUi()?'<label class="f chk wide"><input type="checkbox" name="wa_consent"> Customer agreed to automated WhatsApp updates</label>':''}</div>
     <h3 style="margin-top:14px">Applicants</h3><div class="sub">Add the whole family or a B2B batch — each applicant keeps an individual status.</div><div id="vApps"></div><button class="btn sm" onclick="vAddApp()">+ Applicant</button><div class="err" id="vErr"></div></div>
     <div class="mf"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn p" onclick="saveVisa()">Create</button></div>`);
   vAddApp();
@@ -610,7 +615,7 @@ function visaOpen(id){
     ${proc&&!closed?`<h3 style="margin-top:16px">Update visa status</h3><div class="fg" id="vsF">${sel('status','Status',v.visa_status,[...steps.map(s=>[s,VISA_LBL[s]]),['rejected','Rejected'],['cancelled','Cancelled']])}${fld('visa_number','Visa number',v.visa_number)}${fld('valid_until','Valid until',v.valid_until,'date')}${fld('app_ref','Application ref',v.app_ref)}
       ${fld('rejection_reason','Rejection reason',v.rejection_reason)}${fld('refundable_amount','Refundable amount',v.refundable_amount,'number','min="0"')}${S.can.view_costs?fld('supplier_refund_expected','Supplier refund expected',v.supplier_refund_expected,'number','min="0"'):''}</div>
       <div class="row" style="margin-top:8px"><button class="btn p sm" onclick="visaStatus(${v.id})">Save status</button><span class="muted" style="font-size:12px">Instant visa: go straight from Pending to Received.</span></div>`:''}
-    ${proc?`<h3 style="margin-top:16px">Visa copy</h3><div class="row">${v.has_file?`<button class="btn sm" onclick="visaFile(${v.id})">📎 Open file</button>`:'<span class="muted">No file yet.</span>'}${S.settings.files?`<label class="btn sm">⬆️ Upload PDF / image<input type="file" accept="application/pdf,image/jpeg,image/png,image/webp" style="display:none" onchange="visaUpload(${v.id},this.files[0])"></label>`:'<span class="muted">File storage isn\'t set up on the server yet.</span>'}</div>`:''}
+    ${proc?`<h3 style="margin-top:16px">Visa copy</h3><div class="row">${v.has_file?`<button class="btn sm" onclick="visaFile(${v.id})">📎 Open file</button>${upOnUi()&&S.settings.ai_reading&&!closed?`<button class="btn sm" onclick="upReadVisa(${v.id})">🔎 Read visa copy</button>`:''}`:'<span class="muted">No file yet.</span>'}${S.settings.files?`<label class="btn sm">⬆️ Upload PDF / image<input type="file" accept="application/pdf,image/jpeg,image/png,image/webp" style="display:none" onchange="visaUpload(${v.id},this.files[0])"></label>`:'<span class="muted">File storage isn\'t set up on the server yet.</span>'}</div>`:''}
     ${proc&&v.visa_status==='received'?`<h3 style="margin-top:16px">Deliver to customer</h3><div class="fg"><label class="f">WhatsApp number<input id="vPhone" value="${esc(v.phone||'')}"></label></div>
       <div class="row" style="margin-top:8px"><button class="btn sm" onclick="visaWa(${v.id})">💬 Open WhatsApp message</button><button class="btn p sm" onclick="visaDeliver(${v.id},'sent','whatsapp')">Mark sent (WhatsApp)</button><button class="btn sm" onclick="visaDeliver(${v.id},'sent','email')">Mark sent (email)</button>${v.delivery_status!=='on_hold'?`<button class="btn sm" onclick="visaDeliver(${v.id},'on_hold')">Put on hold</button>`:`<button class="btn sm" onclick="visaDeliver(${v.id},'not_sent')">Release hold</button>`}</div>
       ${v.pay.balance>0?`<div class="issues" style="margin-top:6px">Unpaid balance ${esc(money(v.pay.balance))} — ${S.can.visa_release_unpaid?'you can release it as a manager.':'a manager must approve sending it.'}</div>`:''}`:''}

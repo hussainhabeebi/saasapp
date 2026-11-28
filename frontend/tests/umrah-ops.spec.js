@@ -28,10 +28,13 @@ function d1() {
 
 async function backend(page, clientExtra = {}) {
   const client = { Id: 7, client_name: 'Al Test Tours', ta_enabled: 'Yes', ta_table_ids: JSON.stringify(ids), authentik_email: 'boss@x.com', team_emails: 'boss@x.com,sales@x.com', ...clientExtra };
-  const env = { DB: d1() };
+  const env = { DB: d1(), GEMINI_API_KEY: 'test' };
   const deps = {
     requireSession: async req => { const t = (req.headers.get('Authorization') || '').slice(7); return t ? { cid: '7', email: t } : null; },
     getClientById: async () => client, ensureClientColumns: async () => {}, patchClientFields: async (e, id, f) => Object.assign(client, f),
+    // 🧰 Pro tools: a fake passport reader (ICAO specimen MRZ) and a fake WhatsApp sender.
+    gemini: async () => JSON.stringify({ full_name: 'Anna Erikson', passport_no: 'L898902CB', nationality: 'Utopian', mrz_line1: 'P<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<', mrz_line2: 'L898902C36UTO7408122F2804154ZE184226B<<<<<18' }),
+    waSend: async (e, c, cid, body) => { (client._wa ||= []).push(body); return 'wamid.1'; },
     json: (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'Content-Type': 'application/json' } }),
   };
   await page.route('**/*', async route => {
@@ -282,4 +285,50 @@ test('⚙️ Travel Settings → 🕌 Umrah Modules switches both modules', asyn
   await page.click('#uoSave');
   await expect(page.locator('#uoMsg')).toContainText('Umrah & Visa Ops on, Finance on');
   expect([client.umrah_ops_enabled, client.umrah_finance_enabled]).toEqual(['Yes', 'Yes']);
+});
+
+test('Pro tools: switch, passport reading into the booking form, seat map, alerts and analytics', async ({ page }) => {
+  const client = await backend(page, { umrah_ops_enabled: 'Yes', umrah_pro_enabled: 'Yes' });
+  client.GEMINI = true;
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#tabs')).toContainText('Pro tools');
+  await page.click('text=🚌 Departures');
+  await page.click('button:has-text("+ New departure")');
+  await page.locator('#depF [name=depart_date]').fill(new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10)); // within the 14-day alert window
+  await page.locator('#depF [name=rate_adult]').fill('850');
+  await page.click('#modal button:has-text("Save")');
+  await expect(page.locator('#app')).toContainText('💺 Seat map');
+  // Read a passport photo into traveller 1 (MRZ check digits pass for the specimen).
+  await page.click('button:has-text("+ New booking")');
+  await page.locator('#pxList .px[data-i="0"] input[type=file]').setInputFiles({ name: 'p.jpg', mimeType: 'image/jpeg', buffer: Buffer.from([1, 2, 3]) });
+  await expect(page.locator('#pxList [data-k=passport_no]')).toHaveValue('L898902C3');
+  await expect(page.locator('#pxList [data-k=full_name]')).toHaveValue('ANNA MARIA ERIKSSON');
+  await expect(page.locator('#pxList')).toContainText('Verified from the passport');
+  await page.locator('#bkHead [name=wa_consent]').check();
+  await page.click('#bkSave');
+  await expect(page.locator('#modal')).toContainText('UB-000001');
+  await page.click('#modal .mh button:has-text("✕")');
+  // Seat map: auto-seat and save.
+  await page.click('button:has-text("💺 Seat map")');
+  await expect(page.locator('#modal')).toContainText('Not seated (1)');
+  await page.click('button:has-text("Auto-seat families together")');
+  await expect(page.locator('#modal')).toContainText('Everyone has a seat');
+  await page.click('button:has-text("Save seats")');
+  await expect(page.locator('#modal')).toBeHidden();
+  // Alerts on the dashboard and the analytics page.
+  await page.click('text=📊 Dashboard');
+  await expect(page.locator('#app')).toContainText('Needs attention');
+  await page.click('text=📈 Analytics');
+  await expect(page.locator('#app')).toContainText('Occupancy by departure');
+  await page.click('text=🧰 Pro tools');
+  await expect(page.locator('#app')).toContainText('Automated WhatsApp messages');
+});
+
+test('Modules: Umrah Pro tools has its own switch', async ({ page }) => {
+  const client = await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(TA, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#taUpToggleBtn')).toHaveText('Activate Pro tools');
+  await page.click('#taUpToggleBtn');
+  await expect(page.locator('#taUpCard')).toContainText('Active');
+  expect(client.umrah_pro_enabled).toBe('Yes');
 });

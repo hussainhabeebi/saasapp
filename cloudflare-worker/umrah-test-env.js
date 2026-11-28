@@ -19,7 +19,7 @@ export function sqliteD1(){
     catch(e){ db.exec('ROLLBACK'); throw e; }
   }};
 }
-export function umrahTestEnv(clientExtra={}){
+export function umrahTestEnv(clientExtra={},depsExtra={}){
   const client={Id:7, ta_enabled:'Yes', authentik_email:'boss@x.com', team_emails:'boss@x.com,sales@x.com,ops@x.com,acc@x.com',
     umrah_ops_config:JSON.stringify({roles:{'ops@x.com':'operations','acc@x.com':'accounts'}}), ...clientExtra};
   const files=new Map();
@@ -30,6 +30,7 @@ export function umrahTestEnv(clientExtra={}){
     ensureClientColumns:async()=>{},
     patchClientFields:async(e,id,f)=>Object.assign(client,f),
     json:(d,s=200)=>new Response(JSON.stringify(d),{status:s,headers:{'Content-Type':'application/json'}}),
+    ...depsExtra,
   };
   const call=async(who,method,path,body)=>{
     const init={method,headers:{Authorization:'Bearer '+who,'Content-Type':'application/json'}};

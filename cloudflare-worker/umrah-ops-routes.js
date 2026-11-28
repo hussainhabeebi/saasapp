@@ -39,6 +39,8 @@ import {
 } from './umrah-ops.js';
 import {ufOn,ufCanMap,ufAgentRate} from './umrah-finance.js';
 import {handleUmrahFinance,ufPrepareAgentSale,ufAgent,ufInvoicedMap} from './umrah-finance-routes.js';
+import {upOn} from './umrah-pro.js';
+import {handleUmrahPro,upOnEvent} from './umrah-pro-routes.js';
 
 const J=(s,d)=>{ try{ return s?JSON.parse(s):d; }catch(e){ return d; } };
 const nowIso=()=>new Date().toISOString();
@@ -423,31 +425,34 @@ export async function handleUmrahOps(request,env,deps){
       const team=String(cc.team_emails||'').split(',').map(e=>e.trim().toLowerCase()).filter(e=>e.includes('@')&&e!==String(cc.authentik_email||'').toLowerCase());
       return {available:uoAvailable(cc), enabled:uoOn(cc), can_activate:uoCanActivate(cc,payload.email), role, role_label:UO_ROLE_LABELS[r],
         can:uoCanMap(r), config:{...cf, roles:uoCan(r,'settings')?cf.roles:{}}, team:uoCan(r,'settings')?team:[], roles:UO_ROLES, role_labels:UO_ROLE_LABELS,
-        files:!!env.UMRAH_DOCS, me:by, finance_enabled:ufOn(cc), fin:ufOn(cc)?ufCanMap(r):{}, business:{name:cc.client_name||'', phone:cc.business_phone||cc.phone||''}};
+        files:!!env.UMRAH_DOCS, me:by, finance_enabled:ufOn(cc), fin:ufOn(cc)?ufCanMap(r):{}, pro_enabled:upOn(cc), ai_reading:!!(env.GEMINI_API_KEY&&deps.gemini), wa_connected:!!deps.waSend, business:{name:cc.client_name||'', phone:cc.business_phone||cc.phone||''}};
     };
     if(method==='GET') return json(view(c));
     if(method!=='PUT') return json({error:'Method not allowed'},405);
     const body=await request.json().catch(()=>({}));
     const switching=(('enabled' in body) && ((body.enabled===true||body.enabled==='Yes')!==uoOn(c)))
-      || (('finance_enabled' in body) && ((body.finance_enabled===true||body.finance_enabled==='Yes')!==ufOn(c)));
+      || (('finance_enabled' in body) && ((body.finance_enabled===true||body.finance_enabled==='Yes')!==ufOn(c)))
+      || (('pro_enabled' in body) && ((body.pro_enabled===true||body.pro_enabled==='Yes')!==upOn(c)));
     if(switching && !uoCanActivate(c,payload.email)) return json({error:'Only the account owner or an admin can turn this module on or off.'},403);
     if(!switching && !uoCan(role,'settings')) return json({error:'Only a manager can change these settings.'},403);
-    const out=uoSettingsPatch({enabled:('enabled' in body)?body.enabled:uoOn(c), config:body.config, ...(('finance_enabled' in body)?{finance_enabled:body.finance_enabled}:{})},c);
+    const out=uoSettingsPatch({enabled:('enabled' in body)?body.enabled:uoOn(c), config:body.config, ...(('finance_enabled' in body)?{finance_enabled:body.finance_enabled}:{}), ...(('pro_enabled' in body)?{pro_enabled:body.pro_enabled}:{})},c);
     if(out.error) return json({error:out.error},400);
-    await ensureClientColumns(env,['umrah_ops_enabled','umrah_ops_config',...('umrah_finance_enabled' in out.fields?['umrah_finance_enabled']:[])]);
+    await ensureClientColumns(env,['umrah_ops_enabled','umrah_ops_config',...('umrah_finance_enabled' in out.fields?['umrah_finance_enabled']:[]),...('umrah_pro_enabled' in out.fields?['umrah_pro_enabled']:[])]);
     await patchClientFields(env,payload.cid,out.fields);
-    if(env.DB && switching){ await uoEnsureSchema(env).catch(()=>{}); await audit(env,cid,'module',null,`Umrah Ops ${out.fields.umrah_ops_enabled==='Yes'?'on':'off'}${'umrah_finance_enabled' in out.fields?` · Finance ${out.fields.umrah_finance_enabled==='Yes'?'on':'off'}`:''}`,'',by); }
+    if(env.DB && switching){ await uoEnsureSchema(env).catch(()=>{}); await audit(env,cid,'module',null,`Umrah Ops ${out.fields.umrah_ops_enabled==='Yes'?'on':'off'}${'umrah_finance_enabled' in out.fields?` · Finance ${out.fields.umrah_finance_enabled==='Yes'?'on':'off'}`:''}${'umrah_pro_enabled' in out.fields?` · Pro ${out.fields.umrah_pro_enabled==='Yes'?'on':'off'}`:''}`,'',by); }
     return json(view({...c,...out.fields}));
   }
 
   if(!uoOn(c)) return json({error:'Umrah & Visa Ops is not activated. Turn it on in Travel Agency → Modules.'},403);
   if(!env.DB) return json({error:'Database unavailable'},503);
   await uoEnsureSchema(env);
-  const body=['POST','PATCH','DELETE'].includes(method)?await request.json().catch(()=>({})):{};
+  // Raw uploads (a passport scan) keep their body for the route that reads it.
+  const body=['POST','PATCH','DELETE'].includes(method)&&path!=='/umrah-ops/pro/scan'?await request.json().catch(()=>({})):{};
   const deny=cap=>json({error:'Your role ('+UO_ROLE_LABELS[role]+') can\'t do this.'},403);
   const fail=r=>json({error:r.error, ...(r.full?{full:true}:{}), ...(r.credit?{credit:true}:{}), ...(r.issues?{issues:r.issues}:{}), ...(r.available!=null?{available:r.available}:{})},r.status||400);
   const ts=nowIso();
   if(path.startsWith('/umrah-ops/fin/')) return handleUmrahFinance(request,env,{c,cid,by,role,cfg,json,path,method,q,body});
+  if(path.startsWith('/umrah-ops/pro/')) return handleUmrahPro(request,env,{c,cid,by,role,cfg,json,path,method,q,body,deps});
 
   /* overview / dashboard */
   if(path==='/umrah-ops/overview' && method==='GET'){
@@ -727,6 +732,7 @@ export async function handleUmrahOps(request,env,deps){
     const tsKey=UO_VISA_TS[body.status]; if(tsKey && body.status!==v.visa_status){ next[tsKey]=ts; next[tsKey.replace('_at','_by')]=by; }
     if(body.status==='received' && !next.submitted_at) next.instant=true;
     await env.DB.prepare(`UPDATE uo_visas SET visa_status=?, data_json=?, updated_by=?, updated_at=? WHERE id=?`).bind(body.status,JSON.stringify(next),by,ts,v.id).run();
+    if(body.status==='received' && v.visa_status!=='received') await upOnEvent(env,c,cid,deps.waSend,'visa_received',{visa_id:v.id},cfg.currency);
     await audit(env,cid,'visa',v.id,'status',`${v.visa_status} → ${body.status}${body.status==='rejected'?` (${fields.rejection_reason})`:''}`,by);
     return json({visa:hideCosts(await loadVisa(v.id),role)});
   }
@@ -822,6 +828,7 @@ export async function handleUmrahOps(request,env,deps){
       .bind(cid,receipt_no,'receipt',target_type,target_id,amount,m,paid_on||todayIso(),JSON.stringify({...rest, in_words:uoAmountInWords(amount,cfg.currency), target_label:label}),by,ts).first();
     await audit(env,cid,target_type,target_id,'payment',`${receipt_no} ${amount} ${m}${rest.reference?' ref '+rest.reference:''}`,by);
     const pay=uoPaymentSummary(total,await payFor(env,cid,target_type,target_id));
+    await upOnEvent(env,c,cid,deps.waSend,'payment_receipt',{payment:rowPay(row)},cfg.currency);
     return json({payment:rowPay(row), pay});
   }
   if(path==='/umrah-ops/payments/reverse' && method==='POST'){

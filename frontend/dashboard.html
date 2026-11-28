@@ -4623,6 +4623,14 @@ const ROLES = {
               <span id="ufStatusBadge" style="font-size:12px;font-weight:700;padding:4px 12px;border-radius:20px;font-family:var(--disp)"></span>
             </div>
 
+            <div id="taUpRow" style="display:none;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0 10px 44px;border-bottom:1px solid var(--line)">
+              <div style="flex:1;min-width:180px"><b>🧰 Umrah Pro tools</b> <span class="s-note" style="display:inline">(optional)</span><div class="s-note" style="margin:2px 0 0">Seat maps, passport &amp; visa reading, automated WhatsApp updates, pilgrim ID cards, alerts and analytics — inside Umrah &amp; Visa Ops.</div></div>
+              <select class="form-input" id="cfgUpEnabled" style="max-width:160px"><option value="No">Disabled</option><option value="Yes">Enabled</option></select>
+              <button class="save-btn" id="saveUpEnabled">Save</button>
+              <span class="save-msg" id="saveUpEnabledMsg"></span>
+              <span id="upStatusBadge" style="font-size:12px;font-weight:700;padding:4px 12px;border-radius:20px;font-family:var(--disp)"></span>
+            </div>
+
             <div id="taOptionsRow" style="display:none;padding:10px 0 10px 22px;border-bottom:1px solid var(--line)">
               <div><b>⚙️ Travel Settings</b> <span class="s-note" style="display:inline">(optional)</span><div class="s-note" style="margin:2px 0 0">Live fares &amp; booking, currency, the WhatsApp menu, itinerary options and 📲 Travel CRM tools are all in ✈️ Flights → ⚙️ Travel Settings.</div></div>
             </div>
@@ -23551,7 +23559,7 @@ function initTaSettings(){
   if(clientRecord.ta_enabled==='Yes'){
     fetch(`${WORKER_BASE}/umrah-ops/settings`,{headers:ncAuthHeaders()}).then(r=>r.ok?r.json():null).then(d=>{
       if(!d||typeof d.enabled!=='boolean')return;
-      clientRecord.umrah_ops_enabled=d.enabled?'Yes':'No'; clientRecord.umrah_finance_enabled=d.finance_enabled?'Yes':'No';
+      clientRecord.umrah_ops_enabled=d.enabled?'Yes':'No'; clientRecord.umrah_finance_enabled=d.finance_enabled?'Yes':'No'; clientRecord.umrah_pro_enabled=d.pro_enabled?'Yes':'No';
       uoSettingsFill();
     }).catch(()=>{});
   }
@@ -23587,6 +23595,7 @@ function updateAgencyTabVisibility(){
   // 🕌 Umrah & Visa Ops, and 💼 Umrah Finance under it — options of the Travel Agency module.
   const uoRow=$id('taUoRow'); if(uoRow) uoRow.style.display=enabled?'flex':'none';
   const ufRow=$id('taUfRow'); if(ufRow) ufRow.style.display=enabled&&clientRecord.umrah_ops_enabled==='Yes'?'flex':'none';
+  const upRow=$id('taUpRow'); if(upRow) upRow.style.display=enabled&&clientRecord.umrah_ops_enabled==='Yes'?'flex':'none';
   [$id('dnAgencyTab'),$id('bnAgencyTab'),$id('moreAgencyTab')].forEach(el=>{if(el)el.style.display=enabled?'':'none';});
   if(typeof tvApply==='function') tvApply();
   if(typeof tcInitSettings==='function') tcInitSettings(); // 📲 Travel CRM tools (travel-crm.js)
@@ -23636,11 +23645,13 @@ $id('saveTaFlow').addEventListener('click',async()=>{
 // 🕌 Umrah & Visa Ops / 💼 Umrah Finance switches (worker PUT /umrah-ops/settings — owner or CRM
 // admin only; the worker refuses anyone else and says so). Same switches as Travel Agency → 🧩 Modules.
 function uoSettingsFill(){
-  const uo=clientRecord.umrah_ops_enabled==='Yes', uf=uo&&clientRecord.umrah_finance_enabled==='Yes';
+  const uo=clientRecord.umrah_ops_enabled==='Yes', uf=uo&&clientRecord.umrah_finance_enabled==='Yes', up=uo&&clientRecord.umrah_pro_enabled==='Yes';
   const a=$id('cfgUoEnabled'); if(a) a.value=uo?'Yes':'No';
   const b=$id('cfgUfEnabled'); if(b) b.value=uf?'Yes':'No';
-  _renderModuleBadge('uoStatusBadge',uo); _renderModuleBadge('ufStatusBadge',uf);
+  const cc=$id('cfgUpEnabled'); if(cc) cc.value=up?'Yes':'No';
+  _renderModuleBadge('uoStatusBadge',uo); _renderModuleBadge('ufStatusBadge',uf); _renderModuleBadge('upStatusBadge',up);
   const ufRow=$id('taUfRow'); if(ufRow) ufRow.style.display=clientRecord.ta_enabled==='Yes'&&uo?'flex':'none';
+  const upRow=$id('taUpRow'); if(upRow) upRow.style.display=clientRecord.ta_enabled==='Yes'&&uo?'flex':'none';
 }
 async function uoSettingsSave(body,btnId,msgId){
   const btn=$id(btnId),msg=$id(msgId);
@@ -23649,7 +23660,7 @@ async function uoSettingsSave(body,btnId,msgId){
     const r=await fetch(`${WORKER_BASE}/umrah-ops/settings`,{method:'PUT',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify(body)});
     const d=await r.json().catch(()=>({}));
     if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
-    clientRecord.umrah_ops_enabled=d.enabled?'Yes':'No'; clientRecord.umrah_finance_enabled=d.finance_enabled?'Yes':'No';
+    clientRecord.umrah_ops_enabled=d.enabled?'Yes':'No'; clientRecord.umrah_finance_enabled=d.finance_enabled?'Yes':'No'; clientRecord.umrah_pro_enabled=d.pro_enabled?'Yes':'No';
     uoSettingsFill();
     $id('tvUmrahOpsFrame')?.removeAttribute('src');   // reload the module with the new switches
     if(typeof tvApply==='function') tvApply();          // show / hide Operations → Umrah & Visa Ops
@@ -23659,6 +23670,7 @@ async function uoSettingsSave(body,btnId,msgId){
 }
 $id('saveUoEnabled').addEventListener('click',()=>uoSettingsSave({enabled:$id('cfgUoEnabled').value==='Yes'},'saveUoEnabled','saveUoEnabledMsg'));
 $id('saveUfEnabled').addEventListener('click',()=>uoSettingsSave({finance_enabled:$id('cfgUfEnabled').value==='Yes'},'saveUfEnabled','saveUfEnabledMsg'));
+$id('saveUpEnabled').addEventListener('click',()=>uoSettingsSave({pro_enabled:$id('cfgUpEnabled').value==='Yes'},'saveUpEnabled','saveUpEnabledMsg'));
 
 // Travel Settings (itinerary PDF, live fares, currency, WhatsApp menu) are edited in Live Agency →
 // ⚙️ Travel Settings (live-travel-agency.html); taOptionsApply above still mirrors the saved values.
@@ -26326,7 +26338,7 @@ async function deleteHospBooking(id){
 <script src="health-report-ui.js?v=1"></script>
 <script src="followup-pro-ui.js?v=1"></script>
 <script src="travel-status.js?v=11"></script>
-<script src="travel-view.js?v=14"></script>
+<script src="travel-view.js?v=15"></script>
 <script src="travel-crm.js?v=4"></script>
 <!-- Hospitality Front Desk menu + new Home on desktop (hospitality-view.js) -->
 <script src="hospitality-view.js?v=1"></script>
