@@ -237,3 +237,49 @@ test('Finance: agent with agreed rates → visas at 440 → invoice → payment 
   await page.click('text=🏭 Suppliers & Hamla');
   await expect(page.locator('#app')).toContainText('Hamla settlement');
 });
+
+test('Settings → Modules & Tabs: Umrah & Visa Ops and Umrah Finance rows under Travel Agency', async ({ page }) => {
+  const client = await backend(page);
+  await page.goto('file://' + path.resolve(__dirname, '../dashboard.html'), { waitUntil: 'domcontentloaded' });
+  await page.evaluate(rec => {
+    document.getElementById('app').classList.add('show');
+    document.getElementById('gate')?.style.setProperty('display', 'none');
+    // @ts-ignore
+    clientId = 7; sessionToken = 'boss@x.com'; clientRecord = rec;
+    // @ts-ignore
+    try { navigate('modules'); } catch (e) {}
+    // @ts-ignore
+    initTaSettings();
+  }, { ...client });
+  await expect(page.locator('#taUoRow')).toBeVisible();
+  await expect(page.locator('#taUfRow')).toBeHidden();               // Finance waits for Umrah Ops
+  await expect(page.locator('#uoStatusBadge')).toHaveText('— Inactive');
+  await page.locator('#cfgUoEnabled').selectOption('Yes');
+  await page.click('#saveUoEnabled');
+  await expect(page.locator('#uoStatusBadge')).toHaveText('✓ Active');
+  await expect(page.locator('#taUfRow')).toBeVisible();
+  await page.locator('#cfgUfEnabled').selectOption('Yes');
+  await page.click('#saveUfEnabled');
+  await expect(page.locator('#ufStatusBadge')).toHaveText('✓ Active');
+  expect([client.umrah_ops_enabled, client.umrah_finance_enabled]).toEqual(['Yes', 'Yes']);
+  // Turning Umrah Ops off turns Finance off and hides its row.
+  await page.locator('#cfgUoEnabled').selectOption('No');
+  await page.click('#saveUoEnabled');
+  await expect(page.locator('#taUfRow')).toBeHidden();
+  expect(client.umrah_finance_enabled).toBe('No');
+});
+
+test('⚙️ Travel Settings → 🕌 Umrah Modules switches both modules', async ({ page }) => {
+  const client = await backend(page);
+  await page.route('**/live-travel/bootstrap', route => route.fulfill({ json: { suppliers: [], searches: [], quotes: [], bookings: [], service_requests: [], wallet: [], wallet_entries: [], agents: [], commissions: [], currency_settings: { default_currency: 'QAR' }, supported_currencies: [], fx: { rates: [] } } }));
+  await page.goto('file://' + path.resolve(__dirname, '../live-travel-agency.html') + '?client=7&token=boss@x.com');
+  await page.getByRole('button', { name: '⚙️ Travel Settings' }).click();
+  await page.getByRole('button', { name: '🕌 Umrah Modules' }).click();
+  await expect(page.locator('#ufOn')).toBeDisabled();
+  await page.selectOption('#uoOn', '1');
+  await expect(page.locator('#ufOn')).toBeEnabled();
+  await page.selectOption('#ufOn', '1');
+  await page.click('#uoSave');
+  await expect(page.locator('#uoMsg')).toContainText('Umrah & Visa Ops on, Finance on');
+  expect([client.umrah_ops_enabled, client.umrah_finance_enabled]).toEqual(['Yes', 'Yes']);
+});

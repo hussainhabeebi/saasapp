@@ -359,11 +359,11 @@ async function clearSupplier(supplier,priority){if(confirm(`Remove this client's
 async function savePoomasSettings(){try{const body={api_base:$('poomasApi').value.trim()||'https://api.flypoomas.com',checkout_base:$('poomasCheckout').value.trim()||'https://flypoomas.com'};await api('/live-travel/poomas/settings',{method:'PATCH',body:JSON.stringify(body)});await refresh();show('suppliers')}catch(e){alert('Failed to save POOMAS settings: '+e.message)}}
 // ⚙️ Travel Settings — every travel setting on one page, as tabs: live fares & booking, currency,
 // the WhatsApp menu and itineraries. Each tab keeps its own renderer and save.
-const SETTINGS_TABS=[['fares','✈️ Live fares & booking'],['currency','💱 Currency'],['whatsapp','💬 WhatsApp Menu'],['chatstyle','🧭 Chat Style'],['flows','🧩 Flows'],['itinerary','🗺️ Itineraries'],['crm','📲 Travel CRM']];
+const SETTINGS_TABS=[['fares','✈️ Live fares & booking'],['currency','💱 Currency'],['whatsapp','💬 WhatsApp Menu'],['chatstyle','🧭 Chat Style'],['flows','🧩 Flows'],['itinerary','🗺️ Itineraries'],['crm','📲 Travel CRM'],['umrah','🕌 Umrah Modules']];
 let settingsTab='fares';
 function settingsTabs(){return page==='settings'?`<div class="quick" style="margin:0 0 14px">${SETTINGS_TABS.map(([k,l])=>`<button class="btn ${settingsTab===k?'primary':''}" onclick="settingsGo('${k}')">${l}</button>`).join('')}</div>`:''}
 function settingsGo(k){if(k!=='flows'&&tfEdit?._dirty&&!confirm('Leave without saving your flow?'))return;if(k!=='flows')tfEdit=null;settingsTab=k;renderTravelSettings()}
-function renderTravelSettings(){({fares:renderSettings,currency:renderCurrency,whatsapp:renderWhatsappMenu,chatstyle:renderChatStyle,flows:renderFlows,itinerary:renderItinerarySettings,crm:renderTravelCrmSettings}[settingsTab]||renderSettings)()}
+function renderTravelSettings(){({fares:renderSettings,currency:renderCurrency,whatsapp:renderWhatsappMenu,chatstyle:renderChatStyle,flows:renderFlows,itinerary:renderItinerarySettings,crm:renderTravelCrmSettings,umrah:renderUmrahModules}[settingsTab]||renderSettings)()}
 // Live fares & booking (worker /live-travel/travel-settings).
 let fareSettings=null;
 const FARE_PREVIEW={
@@ -750,6 +750,34 @@ async function saveTravelCrmSettings(){
     try{if(window.parent!==window)window.parent.postMessage({type:'tc:settings',enabled:t.enabled,trips_enabled:t.trips_enabled,config:{enquiry_types:t.enquiry_types,routes:t.routes}},location.protocol==='file:'?'*':location.origin)}catch(e){}
   }catch(e){msg.textContent='Error: '+e.message;msg.style.color='var(--red)'}
   finally{btn.disabled=false}
+}
+// 🕌 Umrah & Visa Ops and 💼 Umrah Finance switches (worker /umrah-ops/settings — owner or CRM admin
+// only; the worker refuses anyone else). Same switches as Travel Agency → 🧩 Modules and Settings →
+// Modules & Tabs. The dashboard around this frame is told so its nav follows straight away.
+async function renderUmrahModules(){
+  const title=()=>settingsTabs()+head('Travel Settings','Umrah buses, visa processing and their finance — optional add-ons of the Travel Agency module');
+  $('main').innerHTML=title()+'<div class="card"><span class="spinner"></span> Loading…</div>';
+  let u;try{u=await api('/umrah-ops/settings')}catch(e){$('main').innerHTML=title()+`<div class="error">${esc(e.message)}</div>`;return}
+  const badge=on=>`<span class="badge ${on?'ok':'warn'}">${on?'On':'Off'}</span>`;
+  const lock=u.can_activate?'':'disabled';
+  $('main').innerHTML=title()+(!u.available?'<div class="card" style="margin-top:0"><h3>🕌 Umrah modules</h3><p class="sub">Turn on the Travel Agency module first (Settings → Modules &amp; Tabs).</p></div>':`<div class="card" style="margin-top:0"><h3>🕌 Umrah &amp; Visa Ops ${badge(u.enabled)}</h3><div class="formgrid">
+<div class="field span4"><label>🕌 Umrah &amp; Visa Ops</label><select id="uoOn" ${lock}><option value="0" ${!u.enabled?'selected':''}>Off</option><option value="1" ${u.enabled?'selected':''}>On — departures, seats, bookings, visas, receipts</option></select>
+<div class="sub" style="margin-top:6px">Departures with bus capacity and seat allocation (no overbooking, holds, waiting list), family bookings with one row per traveller, a visa queue with separate visa / payment / delivery status, receipts and refunds, one-click Excel manifests. Opens from <b>Operations → Umrah &amp; Visa Ops</b>.</div></div>
+<div class="field span4"><label>💼 Umrah Finance</label><select id="ufOn" ${lock} ${u.enabled?'':'disabled'}><option value="0" ${!u.finance_enabled?'selected':''}>Off</option><option value="1" ${u.finance_enabled?'selected':''}>On — B2B agents, invoices, suppliers &amp; reports</option></select>
+<div class="sub" style="margin-top:6px">${u.enabled?'':'<b>Needs Umrah &amp; Visa Ops on.</b> '}B2B agents with agreed rates and credit limits, weekly / monthly invoices, statements of account, supplier and Hamla accounts, trip profit and monthly P&amp;L.</div></div>
+<div class="span4" style="display:flex;gap:10px;align-items:center">${u.can_activate?'<button class="btn primary" id="uoSave" onclick="saveUmrahModules()">Save settings</button>':'<span class="sub">Only the account owner or an admin can change these.</span>'}<span class="sub" id="uoMsg"></span></div></div>
+<div class="notice">Turning a module off hides it again — bookings, visas, invoices and receipts already entered are kept.</div></div>`);
+  const uo=$('uoOn'),uf=$('ufOn');if(uo&&uf&&u.can_activate)uo.addEventListener('change',()=>{uf.disabled=uo.value!=='1';if(uo.value!=='1')uf.value='0'});
+}
+async function saveUmrahModules(){
+  const btn=$('uoSave'),msg=$('uoMsg');btn.disabled=true;msg.textContent='';
+  try{
+    const on=$('uoOn').value==='1';
+    const u=await api('/umrah-ops/settings',{method:'PUT',body:JSON.stringify(on?{enabled:true,finance_enabled:$('ufOn').value==='1'}:{enabled:false})});
+    try{if(window.parent!==window)window.parent.postMessage({type:'uo:settings',enabled:u.enabled},location.protocol==='file:'?'*':location.origin)}catch(e){}
+    await renderUmrahModules();
+    const m=$('uoMsg');if(m){m.textContent=`✓ Saved — Umrah & Visa Ops ${u.enabled?'on':'off'}, Finance ${u.finance_enabled?'on':'off'}`;m.style.color='var(--green)'}
+  }catch(e){msg.textContent='Error: '+e.message;msg.style.color='var(--red)';btn.disabled=false}
 }
 function renderCurrency(){
   const cs=data.currency_settings||{},fx=data.fx||{},cur=cs.default_currency||'AED';
