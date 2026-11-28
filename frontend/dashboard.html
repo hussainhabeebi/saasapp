@@ -3206,6 +3206,23 @@ const ROLES = {
               <div class="s-note">Before every new message the bot reads what your side already sent: its own replies, each part of a split answer, staff messages and PDFs. A customer asking the same thing twice gets a reply that builds on the first answer (“I sent the brochure above…”) instead of the same message again, and a split answer never repeats a part that was already sent.</div>
               <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bp_previous_answers"><option value="No">Off</option><option value="Yes">On</option></select></div>
             </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)" id="bpStrictBlock">
+              <label class="form-label">🎯 Reply only when needed</label>
+              <div class="s-note">Stops unnecessary answers. Not included in “Turn all on”.
+                <br>• <b>Photos and files:</b> the bot does not reply to them. Your team gets the chat (Human Deals, labels <code>doc-received</code> and <code>human-requested</code>, private note, owner alert).
+                <br>• <b>Never asks for documents again:</b> no “please send your ID again” or “I couldn’t see the image”.
+                <br>• <b>Unclear message → one question:</b> “Emirates ID” gets “Is this for a visa, an Emirates ID renewal or a ticket?” and nothing else.
+                <br>• <b>Answers only what was asked:</b> no booking steps, menus, offers or warnings the customer didn’t ask about.
+                <br>• <b>One welcome only:</b> no second “Hi, welcome to…” once your side has replied.
+                <br>• <b>Waits for the customer to finish:</b> messages sent close together get one reply.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bp_strict_relevance"><option value="No">Off</option><option value="Yes">On</option></select></div>
+              <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px">
+                <div style="min-width:220px"><div class="s-note" style="margin-bottom:4px">When a photo or file arrives</div>
+                  <select class="form-input" id="cfgBpStrictMediaReply"><option value="ack">Reply “Received 👍 our team will check”</option><option value="silent">Say nothing</option></select></div>
+                <div style="min-width:220px"><div class="s-note" style="margin-bottom:4px">Wait for more messages</div>
+                  <select class="form-input" id="cfgBpStrictWait"><option value="10">10 seconds</option><option value="20">20 seconds</option><option value="30">30 seconds</option><option value="0">Don’t wait</option></select></div>
+              </div>
+            </div>
             <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px">
               <button class="save-btn" id="saveBotPersona">Save</button>
               <span class="save-msg" id="saveBotPersonaMsg"></span>
@@ -3214,7 +3231,7 @@ const ROLES = {
         </div>
 
         <!-- Persona & Tone → extra switches (cloudflare-worker/bot-persona.js bpOfficeConfig / bpAgentConfig).
-             Separate from the thirteen Human-like chat switches: both are off until the account turns them on. -->
+             Separate from the fourteen Human-like chat switches: both are off until the account turns them on. -->
         <div class="card" style="margin-bottom:14px" id="bpOfficeCard">
           <div class="settings-section" style="margin-bottom:0">
             <div class="s-head">🕔 Office hours &amp; WhatsApp agent</div>
@@ -15953,6 +15970,8 @@ function populateBotBehaviorPage(){
   REPLY_STYLE_FIELDS.forEach(([id,key])=>{ $id(id).value=botConfig[key]===true?'Yes':'No'; });
   RQ_TOGGLE_KEYS.forEach(key=>{ $id('cfg_'+key).value=botConfig[key]===true?'Yes':'No'; });
   BP_TOGGLE_KEYS.forEach(key=>{ $id('cfg_'+key).value=botConfig[key]===true?'Yes':'No'; });
+  $id('cfgBpStrictMediaReply').value=botConfig.bp_strict_media_reply==='silent'?'silent':'ack';
+  $id('cfgBpStrictWait').value=[0,10,20,30].includes(Number(botConfig.bp_strict_wait_s))&&botConfig.bp_strict_wait_s!==''&&botConfig.bp_strict_wait_s!=null?String(Number(botConfig.bp_strict_wait_s)):'20';
   bpOfficeAgentPopulate(botConfig);
   bpSmartPopulate(botConfig);
   $id('cfgRqOpenerSignatures').value=botConfig.rq_opener_signatures||'';
@@ -16031,14 +16050,18 @@ const TR_TOGGLE_KEYS=['tr_fallback_menu','tr_fare_collect','tr_doc_detect'];
 // Settings → Persona & Tone → 🧑 Human-like chat (cloudflare-worker/bot-persona.js). Same shape as
 // Reply Quality: a bot_config boolean per switch, deleted when off.
 const BP_TOGGLE_KEYS=['bp_split_messages','bp_ban_phrases','bp_calm_punctuation','bp_mirror_customer','bp_answer_first','bp_one_question',
-  'bp_read_typing','bp_human_hours','bp_refer_back','bp_empathy','bp_back_off','bp_media_guard','bp_previous_answers'];
+  'bp_read_typing','bp_human_hours','bp_refer_back','bp_empathy','bp_back_off','bp_media_guard','bp_previous_answers','bp_strict_relevance'];
+// 🎯 Reply only when needed hands photos to the team, so "Turn all on" leaves it as it is.
 function bpApplyAll(){
-  BP_TOGGLE_KEYS.forEach(key=>{ $id('cfg_'+key).value='Yes'; });
+  BP_TOGGLE_KEYS.filter(key=>key!=='bp_strict_relevance').forEach(key=>{ $id('cfg_'+key).value='Yes'; });
   $id('saveBotPersonaMsg').textContent='All switches selected — press Save';
 }
 $id('saveBotPersona').addEventListener('click',async()=>{
   let botConfig={}; try{ botConfig=JSON.parse(clientRecord.bot_config||'{}'); }catch(e){}
   BP_TOGGLE_KEYS.forEach(key=>{ if($id('cfg_'+key).value==='Yes') botConfig[key]=true; else delete botConfig[key]; });
+  const strictWait=Number($id('cfgBpStrictWait').value);
+  if(botConfig.bp_strict_relevance && $id('cfgBpStrictMediaReply').value==='silent') botConfig.bp_strict_media_reply='silent'; else delete botConfig.bp_strict_media_reply;
+  if(botConfig.bp_strict_relevance && strictWait!==20) botConfig.bp_strict_wait_s=strictWait; else delete botConfig.bp_strict_wait_s;
   await saveField('saveBotPersona','saveBotPersonaMsg',{bot_config:JSON.stringify(botConfig)});
 });
 // 🕔 Office hours & WhatsApp agent — bot_config keys deleted when off, so nothing changes for an

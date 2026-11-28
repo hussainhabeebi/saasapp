@@ -1,4 +1,4 @@
-// Settings → Persona & Tone → 🧑 Human-like chat: thirteen bot_config switches (cloudflare-worker/bot-persona.js).
+// Settings → Persona & Tone → 🧑 Human-like chat: fourteen bot_config switches (cloudflare-worker/bot-persona.js).
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dashboardUrl = 'file://' + path.resolve(__dirname, '../dashboard.html');
 const KEYS = ['bp_split_messages', 'bp_ban_phrases', 'bp_calm_punctuation', 'bp_mirror_customer', 'bp_answer_first', 'bp_one_question',
-  'bp_read_typing', 'bp_human_hours', 'bp_refer_back', 'bp_empathy', 'bp_back_off', 'bp_media_guard', 'bp_previous_answers'];
+  'bp_read_typing', 'bp_human_hours', 'bp_refer_back', 'bp_empathy', 'bp_back_off', 'bp_media_guard', 'bp_previous_answers', 'bp_strict_relevance'];
 
 async function setup(page, botConfig) {
   await page.route('**/*', route => new URL(route.request().url()).protocol === 'file:' ? route.continue() : route.fulfill({ json: { list: [] } }));
@@ -21,14 +21,14 @@ async function setup(page, botConfig) {
   }, botConfig);
 }
 
-test('the card lists all thirteen switches, off by default', async ({ page }) => {
+test('the card lists all fourteen switches, off by default', async ({ page }) => {
   await setup(page, {});
   const card = page.locator('#bpCard');
   await expect(card).toContainText('🧑 Human-like chat');
   for (const key of KEYS) await expect(card.locator('#cfg_' + key)).toHaveValue('No');
   await expect(card).toContainText('Sunday');
   // @ts-ignore — the dashboard script with the new handlers parsed and ran
-  expect(await page.evaluate(() => typeof bpApplyAll === 'function' && Array.isArray(BP_TOGGLE_KEYS) && BP_TOGGLE_KEYS.length)).toBe(13);
+  expect(await page.evaluate(() => typeof bpApplyAll === 'function' && Array.isArray(BP_TOGGLE_KEYS) && BP_TOGGLE_KEYS.length)).toBe(14);
 });
 
 test('saved switches load, and Save keeps other bot settings', async ({ page }) => {
@@ -54,6 +54,38 @@ test('"Turn all on" selects every switch', async ({ page }) => {
   await setup(page, {});
   // @ts-ignore
   await page.evaluate(() => bpApplyAll());
-  for (const key of KEYS) await expect(page.locator('#cfg_' + key)).toHaveValue('Yes');
+  for (const key of KEYS.filter(k => k !== 'bp_strict_relevance')) await expect(page.locator('#cfg_' + key)).toHaveValue('Yes');
+  // 🎯 Reply only when needed hands photos to the team — never switched on by "Turn all on".
+  await expect(page.locator('#cfg_bp_strict_relevance')).toHaveValue('No');
   await expect(page.locator('#saveBotPersonaMsg')).toContainText('press Save');
+});
+
+test('🎯 Reply only when needed saves its photo reply and wait options', async ({ page }) => {
+  await setup(page, { bp_strict_relevance: true, bp_strict_wait_s: 30, bp_strict_media_reply: 'silent', rq_dedupe: true });
+  // @ts-ignore
+  await page.evaluate(() => populateBotBehaviorPage());
+  await expect(page.locator('#bpStrictBlock')).toContainText('Reply only when needed');
+  await expect(page.locator('#cfg_bp_strict_relevance')).toHaveValue('Yes');
+  await expect(page.locator('#cfgBpStrictWait')).toHaveValue('30');
+  await expect(page.locator('#cfgBpStrictMediaReply')).toHaveValue('silent');
+  await page.evaluate(() => {
+    document.getElementById('cfgBpStrictWait').value = '20';
+    document.getElementById('cfgBpStrictMediaReply').value = 'ack';
+    document.getElementById('saveBotPersona').click();
+  });
+  // @ts-ignore
+  await expect.poll(() => page.evaluate(() => window.__saved.length)).toBe(1);
+  // @ts-ignore
+  let saved = JSON.parse((await page.evaluate(() => window.__saved))[0].bot_config);
+  expect(saved).toEqual({ bp_strict_relevance: true, rq_dedupe: true });
+  await page.evaluate(() => {
+    document.getElementById('cfgBpStrictWait').value = '0';
+    document.getElementById('cfgBpStrictMediaReply').value = 'silent';
+    document.getElementById('saveBotPersona').click();
+  });
+  // @ts-ignore
+  await expect.poll(() => page.evaluate(() => window.__saved.length)).toBe(2);
+  // @ts-ignore
+  saved = JSON.parse((await page.evaluate(() => window.__saved))[1].bot_config);
+  expect(saved).toEqual({ bp_strict_relevance: true, bp_strict_wait_s: 0, bp_strict_media_reply: 'silent', rq_dedupe: true });
 });
