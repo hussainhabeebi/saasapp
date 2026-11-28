@@ -240,6 +240,24 @@ export function ltFlightDetailsText(s,{formatMoney,showFare=true}={}){
   lines.push(`💺 Cabin: ${String(s.cabin||'economy').replace('_',' ').replace(/^./,c=>c.toUpperCase())}`);
   if(cabinBag||checked)lines.push(`🧳 Baggage: ${[cabinBag&&`Cabin ${cabinBag}`,checked&&`Check-in ${checked}`].filter(Boolean).join(' · ')}`);
   if(s.seatsLeft!=null&&Number(s.seatsLeft)<=5)lines.push(`⚠️ Only ${s.seatsLeft} seat${Number(s.seatsLeft)===1?'':'s'} left`);
+  // Round trip priced as two fares: the return flight, and the total with both fares.
+  const r=s.returnFare;
+  if(r){
+    const rs=Number(r.stops||0);
+    lines.push('',`🔁 *Return: ${r.airline||'Flight'}${r.flightNumber?' '+r.flightNumber:''}* (${rs===0?'Non-stop':`${rs} stop${rs===1?'':'s'}`})`,
+      `🛫 Depart: ${r.origin||'—'} · ${day(r.departureTime)} ${time(r.departureTime)}`,
+      `🛬 Arrive: ${r.destination||'—'} · ${day(r.arrivalTime)} ${time(r.arrivalTime)}`);
+    const money=(n,c)=>formatMoney?formatMoney(n,c):`${c||''} ${Number(n||0).toLocaleString('en-US')}`.trim();
+    const total=Math.round((Number(s.total||0)+Number(r.total||0))*100)/100;
+    if(showFare)lines.push('',`Onward: ${money(s.total,s.currency)}`,`Return: ${money(r.total,r.currency)}`,`💰 *Round-trip total: ${money(total,s.currency)}*`);
+    else lines.push('','💰 Fare: shown at checkout');
+    return lines.join('\n');
+  }
+  if(s.returnMissing){
+    lines.push('',`🔁 Return${s.returnDate?` ${day(s.returnDate)}`:''}: not included — our team will quote the return flight.`);
+    lines.push('',showFare?`💰 *Onward fare: ${fare}*`:'💰 Fare: shown at checkout');
+    return lines.join('\n');
+  }
   lines.push('',showFare?`💰 *Total: ${fare}*`:'💰 Fare: shown at checkout');
   return lines.join('\n');
 }
