@@ -522,6 +522,85 @@ export async function ldAfter(env, deps, path, method, bodyStr, response){
   }catch(e){ console.error('[leads-d1] mirror failed:', e?.message||e); }
 }
 
+// ── NocoDB answers, corrected with edits it hasn't got yet ───────────────────────────────────────
+// A lead read D1 can't answer itself (a Checkbox / date filter, an unknown param, a client whose
+// copy is still being made…) goes to NocoDB. Edits made since then are in D1 and the outbox but not
+// in NocoDB yet — while NocoDB is slow or down that can be hours. Without this, a sweep reading
+// "(Owner,blank)" from NocoDB saw leads it had just assigned as unassigned again and handed them
+// to someone else. So: every pending edit is laid over the rows NocoDB returned, and a row whose
+// corrected values no longer match the query's filter is dropped (same meaning as NocoDB's filter).
+function leafMatch(row, n){
+  const v=row[n.f]; const s=v===null||v===undefined?'':(typeof v==='object'?JSON.stringify(v):String(v));
+  const want=n.v===undefined?'':String(n.v);
+  switch(n.op){
+    case 'blank': return s==='';
+    case 'notblank': return s!=='';
+    case 'is': return String(want).toLowerCase()==='null' ? (v===null||v===undefined) : undefined;
+    case 'isnot': return String(want).toLowerCase()==='null' ? !(v===null||v===undefined) : undefined;
+    case 'eq': return s!=='' && (NUM.test(s)&&NUM.test(want) ? Number(s)===Number(want) : s===want);
+    case 'neq': return s==='' || (NUM.test(s)&&NUM.test(want) ? Number(s)!==Number(want) : s!==want);
+    case 'like': case 'nlike': { const p=want.replace(/^%|%$/g, '').toLowerCase(); const hit=s.toLowerCase().includes(p); return n.op==='like'?hit:(s===''||!hit); }
+    case 'gt': case 'lt': case 'gte': case 'lte': case 'ge': case 'le': {
+      if(s===''||!NUM.test(s)||!NUM.test(want)) return undefined;
+      const a=Number(s), b=Number(want);
+      return {gt:a>b, lt:a<b, gte:a>=b, ge:a>=b, lte:a<=b, le:a<=b}[n.op];
+    }
+  }
+  return undefined;                               // an operator we don't evaluate: keep NocoDB's verdict
+}
+// true / false, or undefined when it can't tell (then NocoDB's answer stands).
+function rowMatch(row, n, touched){
+  if(n.t==='leaf') return touched.has(n.f) ? leafMatch(row, n) : true;
+  const parts=n.items.map(x=>rowMatch(row, x, touched));
+  if(parts.includes(undefined)) return undefined;
+  return n.t==='and' ? parts.every(Boolean) : parts.some(Boolean);
+}
+// Pending edits per lead, merged oldest → newest: id → {field:value}.
+async function pendingValues(env, ids){
+  const m=new Map();
+  for(const part of chunk([...new Set(ids.map(Number).filter(Boolean))], 90)){
+    const rs=await env.DB.prepare(`SELECT lead_id, fields_json FROM leads_d1_outbox WHERE op='patch' AND status='pending' AND lead_id IN (${part.map(()=>'?').join(',')}) ORDER BY id`).bind(...part).all();
+    for(const r of rs.results||[]){
+      let f={}; try{ f=JSON.parse(r.fields_json||'{}'); }catch(e){}
+      m.set(Number(r.lead_id), {...(m.get(Number(r.lead_id))||{}), ...f});
+    }
+  }
+  return m;
+}
+export async function ldOverlay(env, deps, path, method, response){
+  try{
+    if(!env?.DB || !response?.ok || String(method||'GET').toUpperCase()!=='GET') return response;
+    const pp=ldParsePath(path, deps.leadsTable);
+    if(!pp || (pp.kind!=='records' && pp.kind!=='one')) return response;
+    if(!(await clients(env)).size) return response;
+    const data=await response.clone().json().catch(()=>null);
+    if(!data || typeof data!=='object') return response;
+    const rows=pp.kind==='one' ? [data] : (Array.isArray(data.list)?data.list:null);
+    if(!rows?.length) return response;
+    const pend=await pendingValues(env, rows.map(r=>r?.Id));
+    if(!pend.size) return response;
+    const fields=pp.qs.get('fields');
+    const asked=fields===null?null:new Set(fields.split(',').map(x=>x.trim()).filter(Boolean));
+    let ast=null; try{ ast=ldParseWhere(pp.qs.get('where')); }catch(e){ ast=null; }
+    const out=[];
+    for(const r of rows){
+      const p=pend.get(Number(r?.Id));
+      if(!p){ out.push(r); continue; }
+      const full={...r, ...p};
+      if(ast && pp.kind==='records' && rowMatch(full, ast, new Set(Object.keys(p)))===false) continue;
+      const shown={...r};
+      for(const [k, v] of Object.entries(p)) if(k in r || asked?.has(k) || asked===null) shown[k]=v;
+      out.push(shown);
+    }
+    const body=pp.kind==='one' ? out[0] : {...data, list:out};
+    const headers=new Headers(response.headers); headers.set('x-leads-store', 'nocodb+d1');
+    return new Response(JSON.stringify(body), {status:response.status, headers});
+  }catch(e){
+    console.error('[leads-d1] overlay failed:', e?.message||e);
+    return response;
+  }
+}
+
 // ── outbox → NocoDB ──────────────────────────────────────────────────────────────────────────────
 async function refreshFromNoco(env, deps, id){
   const r=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records/${id}`);

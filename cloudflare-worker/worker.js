@@ -48,7 +48,7 @@ import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource
 import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
 import {MT_MEDIA_TYPES,mtBuildStandardComponents,mtBuildCarouselComponents,mtBuildSendComponents,mtPreviewText,mtTemplateShape,mtMediaKey,mtMediaKeyValid} from './wa-media-templates.js';
 import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
-import {ldServe,ldAfter,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty} from './leads-d1.js';
+import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty} from './leads-d1.js';
 import {LT_FX_CODES,LT_FX_CURRENCIES,LT_FX_ROUNDING_MODES,ltFxCode,ltFxApplyToOffer,ltFxContext,ltFxRates,ltFxNextSlot,LT_FX_MAX_REFRESHES_PER_DAY,ltFxRefreshIfStale,ltFxSettings,ltFxSaveSettings,ltFxEnsureSettingsTable,ltFxRate,ltFxRateTable,ltFxPoomasContext,ltFxDriftPct,ltFxFormat,ltFxCurrencyFromPhone,ltFxCurrencyFromText} from './live-travel-fx.js';
 // ── WHAT THIS IS ─────────────────────────────────────────────────────────────
 // Thin API proxy, hosted on Cloudflare Workers instead of a self-hosted container
@@ -484,7 +484,8 @@ async function ncFetch(env, path, {method='GET', body, timeoutMs}={}){
   }, timeoutMs);
   await ldAfter(env, LD_DEPS, path, method, bodyStr, r);
   await ecAfter(env, EC_DEPS, path, method, bodyStr, r);
-  return r;
+  // Lead reads D1 handed to NocoDB: lay over owner / stage / … edits NocoDB hasn't received yet.
+  return ldOverlay(env, LD_DEPS, path, method, r);
 }
 
 /* ── Schema auto-provisioning — same "create the column/table if it's missing" convention
@@ -2744,7 +2745,7 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
     body=unstampedBody;
     r=await ncHttp(`${env.NOCODB_BASE}/${upstream}`, {method, headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'}, body});
   }
-  if(!ldHit) await ldAfter(env, LD_DEPS, upstream, method, body, r);
+  if(!ldHit){ await ldAfter(env, LD_DEPS, upstream, method, body, r); r=await ldOverlay(env, LD_DEPS, upstream, method, r); }
   let data=await r.text();
   if(r.ok && ownerChanges?.length){
     const p=getClientById(env, payload.cid).then(cl=>notifyLeadsAssigned(env, cl, payload.cid, ownerChanges, payload.email)).catch(()=>{});
