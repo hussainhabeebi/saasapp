@@ -1,5 +1,5 @@
 // ── Human-like chat (Settings → Persona & Tone → 🧑 Human-like chat) ─────────────────────────────
-// Thirteen separate bot_config toggles that make bot replies read like a person typing on WhatsApp.
+// Fourteen separate bot_config toggles that make bot replies read like a person typing on WhatsApp.
 // Every one is OFF unless the account switches it on, so an existing account's bot behaves exactly as
 // before. The module is pure (no worker.js imports) so each rule is unit-tested on its own;
 // worker.js and followup-v3.js do the wiring.
@@ -22,9 +22,14 @@
 //   bp_previous_answers  read what our side already sent (bot replies, every split message, staff
 //                        messages, PDFs) before writing; a repeated question never gets the same
 //                        reply twice, and a split part that repeats an earlier message is dropped
+//   bp_strict_relevance  "Reply only when needed": photos/files go to the team (no AI reply), never
+//                        ask for an ID or document again, ask one short question when a message is
+//                        unclear, answer only what was asked, one welcome only, and wait for the
+//                        customer to finish a burst of messages (bp_strict_wait_s, default 20 s).
+//                        Options: bp_strict_media_reply 'silent' = no "received" line for a photo.
 
 export const BP_TOGGLES=['bp_split_messages','bp_ban_phrases','bp_calm_punctuation','bp_mirror_customer','bp_answer_first','bp_one_question',
-  'bp_read_typing','bp_human_hours','bp_refer_back','bp_empathy','bp_back_off','bp_media_guard','bp_previous_answers'];
+  'bp_read_typing','bp_human_hours','bp_refer_back','bp_empathy','bp_back_off','bp_media_guard','bp_previous_answers','bp_strict_relevance'];
 
 export const BP_HUMAN_HOURS_START=9;   // first local hour a follow-up may go out
 export const BP_HUMAN_HOURS_END=20;    // follow-ups stop at 8 PM local time
@@ -55,6 +60,7 @@ export const BP_RULES={
   refer_back:'REFER BACK: Use what the customer already told you, earlier in this chat or on a previous visit (product, size, age, date, place), and mention it naturally when it helps ("the blue one you liked", "for the 6-month baby you mentioned"). Never ask again for something they already told you. Do this at most once per reply.',
   empathy:'EMPATHY: If the customer is upset or reports a problem (complaint, delay, damaged or wrong item, refund, payment issue), start by acknowledging it in a few words ("Oh no, sorry about that"), then help fix it. No selling, offers or upsell in that reply.',
   previous_answers:'KNOW WHAT WAS ALREADY SAID: Before you write, read every earlier message from our side in the Recent Conversation (your own replies, each short message of a reply that was sent in parts, staff messages and any brochure or file already sent). Build on them: never send the same answer again, never re-introduce yourself or re-send a welcome, and keep prices and details consistent with what was said. If the customer asks again something that was already answered, do not repeat that answer word for word: say it was shared above (e.g. "I sent the brochure above"), add only what is new or more specific, or ask what part is unclear.',
+  strict_relevance:'REPLY ONLY WHEN NEEDED: (1) Answer only what the customer asked in this message. Do not add offers, menus, booking steps ("book option 1"), payment or safety warnings, or other services they did not ask about. Two short lines are enough. (2) If the message is unclear or only a few words (e.g. "Emirates ID", "visa", "price"), do not guess: ask ONE short question with 2-3 likely options from our services (e.g. "Is this for a visa, an Emirates ID renewal or a ticket?") and write nothing else. (3) Never ask the customer to send or resend a photo, ID, passport, visa copy or any document, and never say you could not see or open something they sent; our team checks files. (4) If our side has already sent any message in this chat, do not greet or welcome again ("Hi, welcome to …", "How can I help you today?"): reply directly.',
   back_off:'DON\'T PUSH: If the customer replies coldly or briefly ("ok", "will check", "later", "not now", "hmm"), or says they will decide later, do not push or repeat the offer. Reply with one short friendly line, ask nothing, and leave the door open. Mention an offer or next step at most once every two or three replies.',
 };
 
@@ -94,7 +100,7 @@ export function bpMediaNote(tag){
   return '';
 }
 
-export function bpPromptBlock(cfg, {userMsgs=[], lead=null, lastCustomerMsgAt=null, mediaTag='', now=Date.now(), history=[], userText=''}={}){
+export function bpPromptBlock(cfg, {userMsgs=[], lead=null, lastCustomerMsgAt=null, mediaTag='', now=Date.now(), history=[], userText='', burstMedia=[]}={}){
   if(!cfg?.any) return '';
   const parts=[];
   for(const key of Object.keys(BP_RULES)){
@@ -106,6 +112,11 @@ export function bpPromptBlock(cfg, {userMsgs=[], lead=null, lastCustomerMsgAt=nu
   if(cfg.refer_back){ const line=bpReturningLine({lead, lastCustomerMsgAt, now}); if(line) parts.push(line); }
   if(cfg.media_guard){ const note=bpMediaNote(mediaTag); if(note) parts.push(note); }
   if(cfg.previous_answers){ const note=bpRepeatNote(history, userText); if(note) parts.push(note); }
+  if(cfg.strict_relevance){
+    const lastBot=[...(history||[])].reverse().find(m=>m?.role==='assistant');
+    if(bpIsUnclear(userText, Array.isArray(lastBot?.options)?lastBot.options:[])) parts.push(`UNCLEAR MESSAGE: "${String(userText).trim().slice(0,60)}" is too short to know what the customer wants. Reply with one short clarifying question only.`);
+    if(Array.isArray(burstMedia) && burstMedia.length) parts.push('ATTACHMENT: The customer also sent a photo or file. Do not comment on it and do not ask for it again; our team will check it.');
+  }
   return parts.length?'\n\nHUMAN-LIKE CHAT (follow these over the default style):\n'+parts.map(p=>'- '+p).join('\n'):'';
 }
 
@@ -245,14 +256,88 @@ export function bpOneQuestion(text){
   return result||String(text||'').trim();
 }
 
-// The AI's draft → the reply that goes out. Only the switched-on fixes run.
-export function bpPolishReply(cfg, text){
+// The AI's draft → the reply that goes out. Only the switched-on fixes run. botSpoke: our side
+// already sent a message in this chat (Reply only when needed drops a second welcome).
+export function bpPolishReply(cfg, text, {botSpoke=false}={}){
   let t=String(text||'');
   if(!cfg?.any || !t.trim()) return t;
+  if(cfg.strict_relevance){ t=bpStripResendAsk(t); if(botSpoke) t=bpStripRepeatGreeting(t); }
   if(cfg.ban_phrases) t=bpStripBotPhrases(t);
   if(cfg.one_question) t=bpOneQuestion(t);
   if(cfg.calm_punctuation) t=bpCalmPunctuation(t);
   return t.trim()||String(text||'').trim();
+}
+
+// ── Reply only when needed (bp_strict_relevance) ─────────────────────────────────────────────────
+export const BP_STRICT_WAIT_DEFAULT_S=20;
+const BP_STRICT_WAITS=[10,20,30];
+export function bpStrictConfig(cOrBotConfig){
+  const bc=parseObj(cOrBotConfig&&Object.prototype.hasOwnProperty.call(cOrBotConfig,'bot_config')?cOrBotConfig.bot_config:cOrBotConfig);
+  const on=bc.bp_strict_relevance===true;
+  const w=Number(bc.bp_strict_wait_s);
+  const waitS=BP_STRICT_WAITS.includes(w)||w===0?w:BP_STRICT_WAIT_DEFAULT_S;
+  return {on, waitMs:on?waitS*1000:0, mediaReply:bc.bp_strict_media_reply==='silent'?'silent':'ack'};
+}
+// "Received 👍" for a photo / file the team will check.
+export function bpStrictMediaReply(lang){
+  if(lang==='ml') return 'കിട്ടി 👍 ഞങ്ങളുടെ ടീം നോക്കി മറുപടി തരും.';
+  if(lang==='ta') return 'கிடைத்தது 👍 எங்கள் டீம் பார்த்து பதில் தருவார்கள்.';
+  if(lang==='hi') return 'मिल गया 👍 हमारी टीम देखकर जवाब देगी।';
+  if(lang==='ar') return 'تم الاستلام 👍 سيقوم فريقنا بالمراجعة والرد عليك.';
+  return 'Received 👍 Our team will check and reply.';
+}
+const GREETING_ONLY_RE=/^(?:hi+|hello+|hey+|hai+|helo|hlo|namaste|namaskar(?:am)?|നമസ്കാരം|salam|salaam|assalamu alaikum|good (?:morning|afternoon|evening|night)|ok+|okay|k+|thanks?|thank you|thx|tq|yes|no|yeah|ya|sure|hmm+)$/iu;
+// A message too short to know what the customer wants ("Emirates ID", "visa", "price").
+// options: the buttons / list items our last message offered — a tap on one is never unclear.
+const COMMAND_RE=/\b(?:book|option|menu|start|stop|cancel|confirm|yes|no|call me|agent|human|staff)\b/i;
+export function bpIsUnclear(text, options=[]){
+  const t=String(text||'').replace(/\p{Extended_Pictographic}|\uFE0F/gu, '').replace(/[.!?,।؟]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if(!t || t.startsWith('(') || /^FLOW_ANSWER:/.test(t) || /\d{3,}/.test(t)) return false;
+  if(GREETING_ONLY_RE.test(t) || COMMAND_RE.test(t)) return false;
+  const norm=x=>String(x||'').trim().toLowerCase().normalize('NFC');
+  if((options||[]).some(o=>o && (norm(o.title)===norm(text) || norm(o.value)===norm(text)))) return false;
+  return t.split(' ').length<=3;
+}
+const GREET_SENT_RE=/^\s*(?:(?:hi+|hello+|hey+|hai+|dear|namaste|namaskar(?:am)?|നമസ്കാരം|greetings|good (?:morning|afternoon|evening))(?=[\s,!.:]|\p{Extended_Pictographic}|$)|welcome\b|how (?:can|may) (?:i|we) (?:help|assist))/iu;
+// Drops "Hi 👋 Welcome to X! How can I help you today?" from the start of a reply once our side has
+// already spoken. A reply that is nothing but a greeting is kept as it is.
+export function bpStripRepeatGreeting(text){
+  const {masked, restore}=maskUrls(text);
+  const lines=masked.split('\n');
+  let i=0;
+  while(i<lines.length && !lines[i].trim()) i++;
+  let changed=false;
+  while(i<lines.length){
+    const parts=splitSentences(lines[i]);
+    let k=0;
+    while(k<parts.length && parts[k].trim().length<=90 && GREET_SENT_RE.test(parts[k])) k++;
+    if(!k) break;
+    changed=true;
+    const rest=parts.slice(k).join('').trim();
+    if(rest){ lines[i]=rest; break; }
+    lines.splice(i, 1);
+    while(i<lines.length && !lines[i].trim()) lines.splice(i, 1);
+  }
+  if(!changed) return String(text||'').trim();
+  const out=restore(lines.join('\n').replace(/\n{3,}/g, '\n\n').trim());
+  return out?capitalise(out):String(text||'').trim();
+}
+const NOT_SEEN_RE=/(?:could ?n[o']?t|can ?n[o']?t|cannot|unable to|not able to|did ?n[o']?t)\s+(?:see|open|view|read|load|get|receive)\b[^.!?\n]*\b(?:image|photo|picture|pic|document|file|attachment|id|passport|copy)/i;
+const RESEND_RE=/\b(?:re-?send|re-?share|re-?upload)\b|\b(?:send|share|upload)\b[^.!?\n]*\b(?:again|once more)\b/i;
+const DOC_WORD_RE=/\b(?:image|photo|picture|pic|document|file|id|passport|visa|copy|scan|emirates)\b|ഐഡി|ചിത്രം|ഫോട്ടോ|പാസ്‌?പോർട്ട്/i;
+const ML_NOT_SEEN_RE=/കാണാൻ\s*(?:കഴിഞ്ഞിട്ടില്ല|കഴിഞ്ഞില്ല|കഴിയുന്നില്ല|പറ്റുന്നില്ല|പറ്റിയില്ല)/;
+const ML_RESEND_RE=/(?:ഒന്നുകൂടി|വീണ്ടും)[^.!?\n]*അയ/;
+const ASK_RE=/\b(?:please|pls|plz|kindly|could you|can you|would you)\b/i;
+// Removes "I couldn't see the image" / "please send your ID again" sentences.
+export function bpStripResendAsk(text){
+  const {masked, restore}=maskUrls(text);
+  const out=masked.split('\n').map(line=>{
+    if(OPTIONS_LINE_RE.test(line)) return line;
+    return splitSentences(line).filter(s=>!(NOT_SEEN_RE.test(s) || ML_NOT_SEEN_RE.test(s)
+      || ML_RESEND_RE.test(s) || (RESEND_RE.test(s) && (DOC_WORD_RE.test(s) || ASK_RE.test(s))))).join('').trim();
+  });
+  const result=restore(out.join('\n').replace(/\n{3,}/g, '\n\n').trim());
+  return result?capitalise(result):String(text||'').trim();
 }
 
 // ── Split into 2-3 WhatsApp messages ─────────────────────────────────────────────────────────────

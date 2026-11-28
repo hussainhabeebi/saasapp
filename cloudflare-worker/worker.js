@@ -5,7 +5,7 @@ import {hpEnabled,hpHandleTurn,hpHandleRoute,hpRunForAllClients,hpRazorpayLink,h
 import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPhotoAskAsEnglish,rqKnownState,rqPromptBlock,rqUsedUnknownReply,rqIsOpenerText,rqBotRepliedWithin,rqIsRecentDuplicate,rqFallbackReply,rqFallbackButtons,rqWelcomeBack,rqIsGreetingOnly,rqNormText,RQ_BURST_WAIT_MS,RQ_DEDUPE_WINDOW_MS,RQ_OPENER_WINDOW_MS,
   rqIsDontUnderstand,rqLastBotWasStuck,rqIsNoReplyNeeded,rqHandoverText,rqCheckingText,rqMissedTopic} from './reply-quality.js';
 import {bhSettings,bhShouldHandOff,bhHandoffMessage,bhPickPerson} from './buyer-handoff.js';
-import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT,bpOfficeConfig,bpOfficeHoursHold,bpHourLabel,bpAgentConfig,bpAgentPromptBlock,bpSmartConfig,bpAckReaction,bpPickQuoteTarget,BP_CHECK_RULE,bpExtractCheck,bpCheckReply,bpVoiceSampleOk,bpCleanVoiceText,bpVoicePromptBlock,BP_VOICE_MAX_AUTO,BP_VOICE_MAX_MANUAL,BP_VOICE_DESCRIBE_PROMPT,bpDedupeParts} from './bot-persona.js';
+import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT,bpOfficeConfig,bpOfficeHoursHold,bpHourLabel,bpAgentConfig,bpAgentPromptBlock,bpSmartConfig,bpAckReaction,bpPickQuoteTarget,BP_CHECK_RULE,bpExtractCheck,bpCheckReply,bpVoiceSampleOk,bpCleanVoiceText,bpVoicePromptBlock,BP_VOICE_MAX_AUTO,BP_VOICE_MAX_MANUAL,BP_VOICE_DESCRIBE_PROMPT,bpDedupeParts,bpStrictConfig,bpStrictMediaReply} from './bot-persona.js';
 import {trConfig,trMenuText,trIsFareAsk,trDetectKind,trExtractPrompt,trParseExtraction,trMergeSlots,trNextMissing,trQuestion,trSummary,trConfirmText,trConfirmButtons,trIsYes,trIsChange,trWaitText,trDocKind,trDocReply} from './travel-bot.js';
 import {hsHandleTurn,hsHandleRoute,hsRunForAllClients,hsIcalExportRoute,hsBalancePaid} from './hospitality-suite.js';
 import {hiHandleRoute,hiRunDue} from './hospitality-import.js';
@@ -27992,7 +27992,7 @@ function engineBotPersonaHumanBlock(c, state){
   const history=state?.activeHistory||state?.history||[];
   const userMsgs=[...history.filter(m=>m?.role==='user').map(m=>String(m.content||'')), String(state?.rqUserText||'')];
   return bpPromptBlock(bp, {userMsgs, lead:state?.lead||null, lastCustomerMsgAt:state?.lastCustomerMsgAt||null, mediaTag:state?.bpMediaTag||'',
-    history, userText:String(state?.rqUserText||'')});
+    history, userText:String(state?.rqUserText||''), burstMedia:state?.bpBurstMedia||[]});
 }
 export function engineReplyStyleRules(c){
   const botCfg=engineParseJsonField(c?.bot_config,{});
@@ -28741,8 +28741,8 @@ async function engineCallLlmAvoidingRepeat(env, c, systemPrompt, userText, maxTo
   const reply=await engineCallLlmAvoidingRepeatRaw(env, c, systemPrompt, userText, maxTokens, lastBotMsg, allowedLinks, priceGuard);
   if(!reply || reply==='One moment 🙏') return reply;
   const bp=bpConfig(c);
-  if(!bp.ban_phrases && !bp.one_question && !bp.calm_punctuation) return reply;
-  const polished=bpPolishReply(bp, reply);
+  if(!bp.ban_phrases && !bp.one_question && !bp.calm_punctuation && !bp.strict_relevance) return reply;
+  const polished=bpPolishReply(bp, reply, {botSpoke:!!lastBotMsg});
   if(polished!==reply) botTrace(c,'human_like_cleanup',{before:reply,after:polished});
   return polished;
 }
@@ -30918,6 +30918,24 @@ async function engineBpMediaHandover(env, c, clientId, convId, state, tag, descr
   await logEngineSkip(env, clientId, state?.phone||null, convId, 'media-handover', `Human-like chat: ${tag} image — handed to the team`);
   const text=tag==='abusive'?'':bpUnrelatedMediaReply(lang);
   return {route:'human', text, next:'human_handover', lang, intent:'WANTS_HUMAN'};
+}
+// Human-like chat → 🎯 Reply only when needed: a photo / file is the team's to check. Private note,
+// labels and owner alert; the customer gets one short "Received 👍" (never twice in a row) or nothing.
+async function engineBpStrictMediaTurn(env, c, clientId, convId, state, kinds, text, strict){
+  const history=state?.activeHistory||state?.history||[];
+  const lastUser=[...history].reverse().find(m=>m?.role==='user' && typeof m.content==='string');
+  const lang=rqDecideLanguage({text:text||lastUser?.content||'', history, fallback:c.language||'en'}).lang;
+  const what=kinds.includes('image')&&kinds.includes('document')?'photos / files':kinds.includes('image')?'a photo':'a file';
+  await engineSendHandoverLabel(c, convId);
+  await engineRqLabels(c, convId, ['human-requested', 'doc-received']);
+  await engineRqPrivateNote(c, convId, `📎 Bot did not reply: the customer sent ${what}${text?` with "${String(text).slice(0,200)}"`:''}. Please check it and reply.`);
+  if(state?.leadId) await engineMaybeSendHotLeadAlert(env, c, clientId, state.leadId, state.lead, {...(state.lead||{})},
+    {inboxId:state.inboxId, reason:'document', detail:what}).catch(()=>{});
+  await logEngineSkip(env, clientId, state?.phone||null, convId, 'strict-media', `Reply only when needed: ${what} — handed to the team`);
+  const ack=bpStrictMediaReply(lang);
+  const lastBot=[...history].reverse().find(m=>m?.role==='assistant');
+  const text2=strict.mediaReply==='silent'||String(lastBot?.content||'').trim()===ack?'':ack;
+  return {route:'human', text:text2, next:'human_handover', lang, intent:'WANTS_HUMAN'};
 }
 // Hand the chat to a person after a dead end: Human Deals (route human → Handover Yes on the lead),
 // the human-requested label and a WhatsApp alert to the lead's owner / account owner.
@@ -33280,6 +33298,18 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         }
       }
     }
+    // Human-like chat → 🎯 Reply only when needed: a photo or file (alone, or inside a burst of
+    // messages) is never answered by the AI. The team gets it with a note; the customer gets one
+    // short "Received 👍" (or nothing — bp_strict_media_reply 'silent').
+    const _bpStrict=bpStrictConfig(c);
+    const _bpBurstMedia=Array.isArray(body.bp_burst_media)?body.bp_burst_media.filter(x=>x==='image'||x==='document'):[];
+    if(_bpStrict.on && (mediaType==='image'||mediaType==='document'||_bpBurstMedia.length)){
+      const kinds=[...new Set([...(mediaType==='image'||mediaType==='document'?[mediaType]:[]), ..._bpBurstMedia])];
+      const strictTurn=await engineBpStrictMediaTurn(env, c, clientId, convId, state, kinds, text, _bpStrict);
+      const what=kinds.includes('image')?'a photo':'a file';
+      await enginePersistFirstGreetingTurn(env,c,clientId,state,`(sent ${what})${text?' '+text:''}`,messageId,isNewLead,strictTurn,startMs,mediaType,ctx);
+      return json({ok:true,route:'strict_media',sent:!!strictTurn.text&&c.bot_reply_disabled!=='Yes'});
+    }
     const _bpMedia=mediaType==='image' && bpConfig(c).media_guard;
     let userText=await engineResolveUserText(env, c, mediaType, mediaUrl, text, _bpMedia?BP_IMAGE_TAG_PROMPT:ENGINE_IMAGE_DESCRIBE_PROMPT);
     // Human-like chat → "Understand stickers and images": a sticker gets a light, human reply; a
@@ -33538,7 +33568,10 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       await enginePersistFirstGreetingTurn(env,c,clientId,state,userText,messageId,isNewLead,_wbTurn,startMs,mediaType,ctx);
       return json({ok:true,route:'rq_welcome_back',sent:c.bot_reply_disabled!=='Yes'});
     }
-    const configuredGreetingTurn=!_rqOpenerBlocked&&!rv1IsStyle(c)&&!hilloraIsStyle(c)&&(engineShouldUseConfiguredFlowIntro(c,userText,mediaType)||((_introCheck)&&(isNewLead||isRevisit)&&!_specificFirstAsk))
+    // Human-like chat → 🎯 Reply only when needed: one welcome only — the configured intro does not
+    // run again for a chat our side already answered in the last 24 h.
+    const _bpIntroBlocked=!isNewLead&&bpConfig(c).strict_relevance&&await engineRqBotRepliedRecently(env,clientId,state);
+    const configuredGreetingTurn=!_rqOpenerBlocked&&!_bpIntroBlocked&&!rv1IsStyle(c)&&!hilloraIsStyle(c)&&(engineShouldUseConfiguredFlowIntro(c,userText,mediaType)||((_introCheck)&&(isNewLead||isRevisit)&&!_specificFirstAsk))
       ?await engineBuildFirstGreetingTurn(env,c,state,userText,c.language||'en',state.name||state.lead?.Name,true)
       :null;
     if(configuredGreetingTurn && c.industry==='ecommerce' && fourLIsStyle(c)) await engineFourLGreetingMenu(env,c,clientId,state,configuredGreetingTurn);
@@ -48969,6 +49002,8 @@ async function handleInternalChatClear(request, env){
 
 const ENGINE_MESSAGE_AGGREGATION_MS=5000;
 const ENGINE_MESSAGE_AGGREGATION_MAX_MS=15000;
+// Longest wait one message may ask for (Reply only when needed offers 10 / 20 / 30 s).
+const ENGINE_MESSAGE_AGGREGATION_CAP_MS=30000;
 
 function engineWebhookMessageId(body){
   return String(body?.id||body?.message?.id||'');
@@ -48990,6 +49025,10 @@ export function engineCombineBufferedChatwootBodies(entries){
   const latest=unique[unique.length-1];
   const combined=unique.map(entry=>engineParseChatwootPayload(entry.body)?.text||'').map(x=>String(x).trim()).filter(Boolean).join('\n');
   const body=structuredClone(latest.body);
+  // Reply only when needed: photos / files in the burst (only buffered with that switch on) are
+  // listed so the turn hands them to the team even when the newest message is text.
+  const media=unique.map(entry=>engineParseChatwootPayload(entry.body)?.mediaType).filter(t=>t==='image'||t==='document');
+  if(media.length) body.bp_burst_media=[...new Set(media)];
   if(combined){
     body.content=combined;
     if(body.message&&typeof body.message==='object') body.message.content=combined;
@@ -49014,8 +49053,12 @@ async function handleEngineWebhookBuffered(request,env,secret,ctx=null){
   const c=secret?await findClientBySecret(env,secret):null;
   if(!c) return json({ok:true,skipped:secret?'invalid-secret':'no-secret'});
   const parsed=engineParseChatwootPayload(body);
+  // Human-like chat → 🎯 Reply only when needed: wait for the customer to finish (default 20 s) and
+  // answer the whole burst once. Photos / files join the burst (the team gets them, the AI does not).
+  const strict=bpStrictConfig(c);
+  const strictMedia=strict.waitMs>0&&parsed&&(parsed.mediaType==='image'||parsed.mediaType==='document');
   // Media needs its own transcription/download path and is never folded into adjacent text.
-  if(!parsed||parsed.mediaUrl||!String(parsed.text||'').trim()){
+  if(!parsed||(parsed.mediaUrl&&!strictMedia)||(!strictMedia&&!String(parsed.text||'').trim())){
     return handleEngineWebhook(new Request(request.url,{method:'POST',headers:{'Content-Type':'application/json'},body:raw}),env,secret,ctx);
   }
   try{
@@ -49024,7 +49067,7 @@ async function handleEngineWebhookBuffered(request,env,secret,ctx=null){
       method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({secret,body,conversationId:String(parsed.convId||parsed.phone),receivedAt:Date.now(),
         // Reply Quality → burst wait: ~9 s so "How much" / "Plz sent dress pic" get one reply.
-        aggregationMs:rqConfig(c).burst_wait?RQ_BURST_WAIT_MS:ENGINE_MESSAGE_AGGREGATION_MS})
+        aggregationMs:strict.waitMs>0?strict.waitMs:rqConfig(c).burst_wait?RQ_BURST_WAIT_MS:ENGINE_MESSAGE_AGGREGATION_MS})
     });
   }catch(e){
     await reportOpsError(env,'message aggregation failed open',e,{clientId:c.Id,convId:parsed.convId});
@@ -49050,7 +49093,7 @@ export class ClientUpdatesHub{
       const current=buffers[key]||{firstAt:now,items:[]};
       current.items.push({body:item.body,secret:item.secret,receivedAt:now});
       current.items=current.items.slice(-20);
-      const waitMs=Math.min(Math.max(Number(item.aggregationMs)||ENGINE_MESSAGE_AGGREGATION_MS,1000),12000);
+      const waitMs=Math.min(Math.max(Number(item.aggregationMs)||ENGINE_MESSAGE_AGGREGATION_MS,1000),ENGINE_MESSAGE_AGGREGATION_CAP_MS);
       current.dueAt=Math.min(now+waitMs,Number(current.firstAt)+Math.max(ENGINE_MESSAGE_AGGREGATION_MAX_MS,waitMs+6000));
       buffers[key]=current;
       await this.state.storage.put({messageBuffers:buffers,aggregateSeen:seen});
