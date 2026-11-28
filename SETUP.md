@@ -9983,3 +9983,26 @@ turns Finance off too. Same rule for who may switch it (owner / CRM admin). Reco
   bills marked "Overhead"), sales performance by staff.
 - Not connected to the Accounting module's general ledger — export the reports for the accountant.
 - Tests: `cloudflare-worker/umrah-finance.test.js`, Finance cases in `frontend/tests/umrah-ops.spec.js`.
+
+### 🧰 Umrah Pro tools (Phase 3 add-on — `cloudflare-worker/umrah-pro*.js`, `frontend/umrah-pro-ui.js`)
+Its **own switch**, next to the other two: Travel Agency → 🧩 Modules, Settings → Modules & Tabs, and
+Flights → ⚙️ Travel Settings → 🕌 Umrah Modules (`CLIENTS.umrah_pro_enabled`). Needs Umrah & Visa Ops on.
+
+- **Seat maps** (💺 on each bus): 2+2 grid (VIP 2+1); seats past the agency's allocation are shown as
+  partner seats and can't be used. Tap a traveller, then a seat; ✨ auto-seats each booking together.
+  Seat numbers feed the manifest's seat list and the ID cards.
+- **Passport reading** (📷 in the booking form): the scan is read by Gemini (`GEMINI_API_KEY`, already
+  used by the bot), then the passport's machine-readable zone is checked with its own check digits —
+  only those fields are marked ✓ verified; staff confirm before saving. **🔎 Read visa copy** on a visa
+  fills the visa number and validity and checks the passport number matches the application.
+- **Automated WhatsApp** (🧰 Pro tools tab): payment receipt, visa received, departure reminder (N days
+  before), balance reminder (within N days). Sent from the account's own WhatsApp Business API number,
+  only to bookings / visas ticked "customer agreed to WhatsApp updates", at most once per event
+  (`uo_wa_log`). Messages outside the 24-hour window need an approved template — name it per event.
+  Reminders run in the daily 2am cron (`runUmrahProRemindersForAllClients`) or "Send today's reminders now".
+- **Pilgrim ID cards** (🪪 on a departure): photo upload per traveller (needs the `UMRAH_DOCS` R2
+  bucket), printable A4 sheet of 8 cards with Ameer / guide / emergency contacts and hotels.
+- **Alerts** (dashboard card + Pro tools tab) and **📈 Analytics** (occupancy, monthly sales vs
+  collections, package and source mix, staff, agents, visa turnaround and rejections, lead time).
+- Tests: `cloudflare-worker/umrah-pro.test.js` (incl. the ICAO specimen MRZ) and Pro cases in
+  `frontend/tests/umrah-ops.spec.js`.

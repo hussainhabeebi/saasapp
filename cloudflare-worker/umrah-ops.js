@@ -123,6 +123,12 @@ export function uoSettingsPatch(body,c){
     if(fin && !enabled) return {error:'Activate Umrah & Visa Ops first.'};
     fields.umrah_finance_enabled=fin?'Yes':'No';
   }else if(!enabled && yes(c?.umrah_finance_enabled)) fields.umrah_finance_enabled='No';
+  // 🧰 Umrah Pro tools (Phase 3): same pattern — its own switch, needs Umrah Ops on.
+  if('pro_enabled' in (body||{})){
+    const pro=body.pro_enabled===true||yes(body.pro_enabled);
+    if(pro && !enabled) return {error:'Activate Umrah & Visa Ops first.'};
+    fields.umrah_pro_enabled=pro?'Yes':'No';
+  }else if(!enabled && yes(c?.umrah_pro_enabled)) fields.umrah_pro_enabled='No';
   return {fields};
 }
 
@@ -235,6 +241,8 @@ export function uoCleanBookingHead(b,prev={}){
   for(const k of ['discount','surcharge']) if(k in b) o[k]=posMoney(b[k]);
   if('override_total' in b) o.override_total=b.override_total===''||b.override_total==null?null:posMoney(b.override_total);
   if('override_reason' in b) o.override_reason=clip(b.override_reason,200);
+  // Customer agreed to automated WhatsApp updates (Umrah Pro tools).
+  if('wa_consent' in b) o.wa_consent=b.wa_consent===true||b.wa_consent==='true'||b.wa_consent==='on'||yes(b.wa_consent);
   return {head:o};
 }
 // Counts and price of a booking from its travellers and the departure's rates.
@@ -336,6 +344,7 @@ export function uoCleanVisa(b,prev={}){
   if('gender' in b) o.gender=UO_GENDERS.includes(b.gender)?b.gender:'';
   for(const k of ['dob','passport_expiry','qid_expiry','valid_until','booked_on']) if(k in b) o[k]=uoDay(b[k]);
   for(const k of ['price','cost','discount']) if(k in b) o[k]=posMoney(b[k]);
+  if('wa_consent' in b) o.wa_consent=b.wa_consent===true||b.wa_consent==='true'||b.wa_consent==='on'||yes(b.wa_consent);
   if(!o.full_name) return {error:'Applicant name is required.'};
   if(!o.visa_type) return {error:'Choose the visa type.'};
   return {visa:o};

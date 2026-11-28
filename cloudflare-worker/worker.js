@@ -37,6 +37,8 @@ import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyConte
 import {TA_PKG_PREFIX,TA_PKG_PDF_PREFIX,TA_PKG_ENQUIRE_PREFIX,taFindPackageInText,taPackagesForLocation,taPackageHasMedia,taPackageMediaItems,taMoney,taPackagePrice,taPackageFollowUp,taMatchItinerary,taPackageItineraryText,taBuildItineraryPdf,taFetchItineraryAssets,taItineraryPdfName,taPrepareImage,TA_PKG_REGIONS,TA_PKG_REGION_PREFIX,taPackageRegion,taPackageRegionCounts,taRegionInText,taPackagesNamedInText,taPackageListRows,taPackagesByKeyword,taPackageKeywords} from './travel-itinerary.js';
 import {travelStaleProcessClient,travelAutoFollowupOn} from './travel-status-auto.js';
 import {handleUmrahOps} from './umrah-ops-routes.js';
+import {upRunReminders} from './umrah-pro-routes.js';
+import {upOn} from './umrah-pro.js';
 import {TCRM_APP_SENDER,travelCrmOn,travelCrmTripsOn,travelCrmNumbers,travelCrmTripStatusProcessClient,travelCrmProcessEchoes,travelCrmSettingsView,travelCrmSettingsPatch,travelCrmDetect,travelCrmMergeDetection,travelCrmDetectHistory,travelCrmParseTrips} from './travel-crm.js';
 import {taAiItinerary} from './travel-ai-itinerary.js';
 import {hospAiList,HOSP_AI_BROCHURE_MAX,hospAiAgencyPriceHint,hospAiBrochurePhotoList,hospAiBrochurePdfName,hospAiPrice,hospAiPriceLine,hospAiPriceHint,HOSP_AI_PRICE_FOOTNOTE,hospAiParseId,hospAiAgencyProperty,hospAiAgencyRooms,hospAiItinerary,hospAiNights,hospAiDate,hospAiCheckOut,hospAiPhotos,hospAiStayPkg,hospAiStayFacts,hospAiPdfName,HOSP_AI_FOOTNOTE} from './hospitality-ai-itinerary.js';
@@ -12412,6 +12414,46 @@ async function handleProfiles(request,env){
 }
 
 // Daily: raise every account's profile reminders and email the owner the new ones.
+/* ── 🕌 Umrah & Visa Ops (umrah-ops-routes.js) — what the module needs from this file. ── */
+// 🧰 Pro tools: read a passport / visa scan (Gemini, JSON out). Throws {status:501} without a key.
+async function uoGeminiRead(env, mime, base64, prompt){
+  if(!env.GEMINI_API_KEY) throw Object.assign(new Error('AI reading is not set up on the server (GEMINI_API_KEY).'), {status:501});
+  const body=JSON.stringify({contents:[{role:'user', parts:[{text:prompt},{inline_data:{mime_type:mime, data:base64}}]}], generationConfig:{temperature:0, responseMimeType:'application/json', thinkingConfig:{thinkingBudget:0}}});
+  let r=null;
+  for(let attempt=0; attempt<2; attempt++){
+    r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${ENGINE_GEMINI_MODEL}:generateContent?key=${env.GEMINI_API_KEY}`, {method:'POST', headers:{'Content-Type':'application/json'}, body});
+    if(r.ok || !(r.status===429 || r.status>=500)) break;
+    await new Promise(res=>setTimeout(res, 800));
+  }
+  if(!r.ok) throw Object.assign(new Error(`Could not read the document (AI HTTP ${r.status}).`), {status:502});
+  const data=await r.json().catch(()=>({}));
+  return (data?.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('');
+}
+// 🧰 Pro tools: one WhatsApp message from the account's own connected number (Meta Cloud API).
+async function uoWaSend(env, c, clientId, graphBody){
+  const creds=await resolveOrDetectMetaCredentials(env,c,clientId,{});
+  if(!creds?.wa_phone_id||!creds?.wa_token) throw new Error('WhatsApp Business API is not connected for this account.');
+  const r=await fetch(`https://graph.facebook.com/v18.0/${creds.wa_phone_id}/messages`, {method:'POST', headers:{Authorization:`Bearer ${creds.wa_token}`, 'Content-Type':'application/json'}, body:JSON.stringify(graphBody)});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(d?.error?.message||'HTTP '+r.status);
+  if(graphBody.type==='template') await logWaTemplateSend(env, clientId, 'umrah_ops', {template:graphBody.template?.name||'', phone:graphBody.to});
+  return d?.messages?.[0]?.id||'';
+}
+const UO_DEPS={requireSession, getClientById, ensureClientColumns, patchClientFields, json, gemini:uoGeminiRead, waSend:uoWaSend};
+// Daily (2am cron): departure and balance WhatsApp reminders for accounts with Umrah Pro tools on.
+async function runUmrahProRemindersForAllClients(env){
+  if(!env.DB) return;
+  const {results}=await env.DB.prepare(`SELECT DISTINCT client_id FROM uo_departures`).all().catch(()=>({results:[]}));
+  for(const {client_id} of results||[]){
+    try{
+      const c=await getClientById(env,client_id).catch(()=>null);
+      if(!upOn(c)) continue;
+      let cur='QAR'; try{ cur=JSON.parse(c.umrah_ops_config||'{}').currency||'QAR'; }catch(e){}
+      await upRunReminders(env,c,Number(client_id),uoWaSend,cur);
+    }catch(e){ await reportOpsError(env,'Umrah Pro — daily reminders failed',e,{clientId:client_id}).catch(()=>{}); }
+  }
+}
+
 async function runProfileRemindersForAllClients(env,now=new Date()){
   if(!env.DB) return;
   await ppEnsureSchema(env);
@@ -49163,7 +49205,7 @@ export default {
       else if(url.pathname==='/team/add-existing' && request.method==='POST'){ res=await handleTeamAddExisting(request, env); }
       else if(url.pathname==='/profiles'||url.pathname.startsWith('/profiles/')){ res=await handleProfiles(request, env); }
       // 🕌 Umrah & Visa Ops — Travel Agency add-on module (umrah-ops-routes.js); off until activated.
-      else if(url.pathname.startsWith('/umrah-ops/')){ res=await handleUmrahOps(request, env, {requireSession, getClientById, ensureClientColumns, patchClientFields, json}); }
+      else if(url.pathname.startsWith('/umrah-ops/')){ res=await handleUmrahOps(request, env, UO_DEPS); }
       else if(url.pathname==='/settings/contacts' && request.method==='GET'){ res=await handleBusinessContactsGet(request, env); }
       else if(url.pathname==='/settings/contacts' && request.method==='POST'){ res=await handleBusinessContactsSave(request, env); }
       else if(url.pathname==='/settings/contacts/logo' && request.method==='POST'){ res=await handleBusinessContactsLogo(request, env); }
@@ -49963,6 +50005,7 @@ export default {
       ctx.waitUntil(runTravelCrmTripStatusForAllClients(env).catch(e=>reportOpsError(env, 'travel crm trip status', e)));
       // 👤 Profiles — passport / visa expiry, birthday and anniversary reminders (passenger-profiles.js).
       ctx.waitUntil(runProfileRemindersForAllClients(env).catch(e=>reportOpsError(env, 'profile reminders', e)));
+      ctx.waitUntil(runUmrahProRemindersForAllClients(env).catch(e=>reportOpsError(env, 'umrah pro reminders', e)));
     }
     else if(event.cron==='*/15 * * * *'){
       // Bot replies queued while Chatwoot was unavailable (chatwoot-outbox.js).

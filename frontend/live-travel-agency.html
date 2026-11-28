@@ -765,18 +765,20 @@ async function renderUmrahModules(){
 <div class="sub" style="margin-top:6px">Departures with bus capacity and seat allocation (no overbooking, holds, waiting list), family bookings with one row per traveller, a visa queue with separate visa / payment / delivery status, receipts and refunds, one-click Excel manifests. Opens from <b>Operations → Umrah &amp; Visa Ops</b>.</div></div>
 <div class="field span4"><label>💼 Umrah Finance</label><select id="ufOn" ${lock} ${u.enabled?'':'disabled'}><option value="0" ${!u.finance_enabled?'selected':''}>Off</option><option value="1" ${u.finance_enabled?'selected':''}>On — B2B agents, invoices, suppliers &amp; reports</option></select>
 <div class="sub" style="margin-top:6px">${u.enabled?'':'<b>Needs Umrah &amp; Visa Ops on.</b> '}B2B agents with agreed rates and credit limits, weekly / monthly invoices, statements of account, supplier and Hamla accounts, trip profit and monthly P&amp;L.</div></div>
+<div class="field span4"><label>🧰 Umrah Pro tools</label><select id="upOn" ${lock} ${u.enabled?'':'disabled'}><option value="0" ${!u.pro_enabled?'selected':''}>Off</option><option value="1" ${u.pro_enabled?'selected':''}>On — seat maps, passport reading, WhatsApp automation, ID cards</option></select>
+<div class="sub" style="margin-top:6px">${u.enabled?'':'<b>Needs Umrah &amp; Visa Ops on.</b> '}Graphical seat maps, passport &amp; visa reading from a photo, automated WhatsApp updates (with the customer's consent), pilgrim ID cards, alerts and analytics.</div></div>
 <div class="span4" style="display:flex;gap:10px;align-items:center">${u.can_activate?'<button class="btn primary" id="uoSave" onclick="saveUmrahModules()">Save settings</button>':'<span class="sub">Only the account owner or an admin can change these.</span>'}<span class="sub" id="uoMsg"></span></div></div>
 <div class="notice">Turning a module off hides it again — bookings, visas, invoices and receipts already entered are kept.</div></div>`);
-  const uo=$('uoOn'),uf=$('ufOn');if(uo&&uf&&u.can_activate)uo.addEventListener('change',()=>{uf.disabled=uo.value!=='1';if(uo.value!=='1')uf.value='0'});
+  const uo=$('uoOn'),uf=$('ufOn'),up=$('upOn');if(uo&&uf&&u.can_activate)uo.addEventListener('change',()=>{for(const x of [uf,up]){if(!x)continue;x.disabled=uo.value!=='1';if(uo.value!=='1')x.value='0'}});
 }
 async function saveUmrahModules(){
   const btn=$('uoSave'),msg=$('uoMsg');btn.disabled=true;msg.textContent='';
   try{
     const on=$('uoOn').value==='1';
-    const u=await api('/umrah-ops/settings',{method:'PUT',body:JSON.stringify(on?{enabled:true,finance_enabled:$('ufOn').value==='1'}:{enabled:false})});
+    const u=await api('/umrah-ops/settings',{method:'PUT',body:JSON.stringify(on?{enabled:true,finance_enabled:$('ufOn').value==='1',pro_enabled:$('upOn').value==='1'}:{enabled:false})});
     try{if(window.parent!==window)window.parent.postMessage({type:'uo:settings',enabled:u.enabled},location.protocol==='file:'?'*':location.origin)}catch(e){}
     await renderUmrahModules();
-    const m=$('uoMsg');if(m){m.textContent=`✓ Saved — Umrah & Visa Ops ${u.enabled?'on':'off'}, Finance ${u.finance_enabled?'on':'off'}`;m.style.color='var(--green)'}
+    const m=$('uoMsg');if(m){m.textContent=`✓ Saved — Umrah & Visa Ops ${u.enabled?'on':'off'}, Finance ${u.finance_enabled?'on':'off'}, Pro tools ${u.pro_enabled?'on':'off'}`;m.style.color='var(--green)'}
   }catch(e){msg.textContent='Error: '+e.message;msg.style.color='var(--red)';btn.disabled=false}
 }
 function renderCurrency(){
