@@ -23854,7 +23854,7 @@ export function ltApplyChatFlightFilters(offers,filters){
   return (offers||[]).filter(o=>{
     if(f.airlines?.length&&!ltOfferMatchesAirline(o,f.airlines))return false;
     if(f.direct_only&&ltOfferStops(o)!==0)return false;
-    if(f.max_price&&!(Number(o?.total_amount)<=Number(f.max_price)))return false;
+    if(f.max_price&&!(ltOfferFareTotal(o)<=Number(f.max_price)))return false;
     if(f.time_of_day){
       const [from,to]=LT_TIME_WINDOWS[f.time_of_day]||[0,24],hour=ltOfferDepartHour(o);
       if(hour==null)return false;
@@ -23911,7 +23911,7 @@ function ltOfferStops(o){
 //     cheapest carrier can't take every option. The picked options are then listed in the normal
 //     order. Re-running on its own output returns the same list, so "Book Option 1" stays stable.
 export function ltBookableChatOffers(offers,sort='',limit=LT_TRAVEL_SETTINGS_DEFAULTS.lt_fare_options,pick={}){
-  const price=(a,b)=>Number(a.total_amount)-Number(b.total_amount);
+  const price=(a,b)=>ltOfferFareTotal(a)-ltOfferFareTotal(b);
   const leg=o=>Array.isArray(o?.itinerary)?o.itinerary[0]||{}:{};
   const compare=sort==='cheapest'?price
     :sort==='fastest'?(a,b)=>(Number(leg(a).duration)||Infinity)-(Number(leg(b).duration)||Infinity)||price(a,b)
@@ -23945,6 +23945,11 @@ export function ltChatFarePrefs(c={}){
     variety:s.lt_airline_variety,onePerFlight:s.lt_one_fare_per_flight,directOnly:s.lt_direct_only,
     minMarkup:{amount:s.lt_min_markup_pax,currency:s.lt_min_markup_currency}};
 }
+// The stored copy of a listed fare (what Book Option N books). A separate return fare is stored
+// with it; returnMissing marks an onward-only fare on a round-trip search.
+export function ltStoredChatOffer(o){
+  const leg=Array.isArray(o.itinerary)?o.itinerary[0]||{}:{};return {fareId:o.supplier_offer_id,supplier:String(o.raw?._poomas_supplier||o.raw?.supplier||o.poomas_supplier||'').toUpperCase(),airline:o.airline_name||o.airline_code||'Flight',flightNumber:o.flight_numbers||'',origin:leg.origin||'',destination:leg.destination||'',departureTime:leg.departureTime||'',arrivalTime:leg.arrivalTime||'',duration:Number(leg.duration||0),stops:Number(leg.stops||0),cabin:o.cabin||'economy',baggage:o.baggage||{},seatsLeft:o.seats_left,currency:o.currency,total:o.total_amount,supplierCurrency:o.supplier_currency||o.currency,supplierTotal:Number(o.supplier_total||o.total_amount),fxStatus:o.fx_status||'native',displayCurrency:o.currency,checkoutBase:o.raw?._checkout_base??'https://flypoomas.com',connector:o.supplier==='custom'?'custom':o.manual?o.supplier:'poomas',...(o.manual?{manual:true,supplier:String(o.supplier||'').toUpperCase()}:{}),...(o.raw?._fixed_currency?{fixedCurrency:true}:{}),...(o.min_markup?{minMarkup:o.min_markup}:{}),...(o.return_offer?{returnFare:ltStoredChatOffer(o.return_offer)}:{}),...(o.return_missing?{returnMissing:true}:{}),...(o.return_date&&(o.return_offer||o.return_missing)?{returnDate:o.return_date}:{})};
+}
 async function ltSaveChatOffers(env,clientId,phone,offers,sort='',limit){
   if(!phone)return;
   await ltEnsureChatCheckoutSchema(env);
@@ -23953,7 +23958,7 @@ async function ltSaveChatOffers(env,clientId,phone,offers,sort='',limit){
     await env.DB.prepare(`DELETE FROM live_travel_chat_checkout_state WHERE client_id=? AND phone=?`).bind(Number(clientId),String(phone)).run();
     return;
   }
-  const safe=top.map(o=>{const leg=Array.isArray(o.itinerary)?o.itinerary[0]||{}:{};return {fareId:o.supplier_offer_id,supplier:String(o.raw?._poomas_supplier||o.raw?.supplier||o.poomas_supplier||'').toUpperCase(),airline:o.airline_name||o.airline_code||'Flight',flightNumber:o.flight_numbers||'',origin:leg.origin||'',destination:leg.destination||'',departureTime:leg.departureTime||'',arrivalTime:leg.arrivalTime||'',duration:Number(leg.duration||0),stops:Number(leg.stops||0),cabin:o.cabin||'economy',baggage:o.baggage||{},seatsLeft:o.seats_left,currency:o.currency,total:o.total_amount,supplierCurrency:o.supplier_currency||o.currency,supplierTotal:Number(o.supplier_total||o.total_amount),fxStatus:o.fx_status||'native',displayCurrency:o.currency,checkoutBase:o.raw?._checkout_base??'https://flypoomas.com',connector:o.supplier==='custom'?'custom':o.manual?o.supplier:'poomas',...(o.manual?{manual:true,supplier:String(o.supplier||'').toUpperCase()}:{}),...(o.raw?._fixed_currency?{fixedCurrency:true}:{}),...(o.min_markup?{minMarkup:o.min_markup}:{})};});
+  const safe=top.map(ltStoredChatOffer);
   const now=new Date(),expires=new Date(now.getTime()+2*60*60*1000).toISOString();
   await env.DB.prepare(`INSERT INTO live_travel_chat_checkout_state (client_id,phone,step,offers_json,selected_offer_json,passenger_json,expires_at,updated_at)
     VALUES (?,?,'select',?,NULL,NULL,?,?)
@@ -24004,8 +24009,13 @@ async function engineSendGoogleMapsButton(env,c,clientId,convId,phone,inboxId){
   }
   await engineSendChatwootReply(env,c,clientId,convId,`📍 Google Maps: ${mapsUrl}`);
 }
+// A stored fare's price: onward + return when the return is a separate fare.
+export function ltStoredFareTotal(o){
+  const out=Number(o?.total)||0,back=Number(o?.returnFare?.total)||0;
+  return back>0?Math.round((out+back)*100)/100:out;
+}
 export function ltStoredOfferText(offers,{showFares=true}={}){
-  const rows=(offers||[]).slice(0,LT_FARE_OPTIONS_MAX).map((o,i)=>`${i+1}. ${o.airline||'Flight'}${o.flightNumber?' · '+o.flightNumber:''}${showFares?` — ${ltFxFormat(o.total,o.currency)}`:''}\n${o.origin||'—'} → ${o.destination||'—'}`);
+  const rows=(offers||[]).slice(0,LT_FARE_OPTIONS_MAX).map((o,i)=>`${i+1}. ${o.airline||'Flight'}${o.flightNumber?' · '+o.flightNumber:''}${showFares?` — ${ltFxFormat(ltStoredFareTotal(o),o.currency)}`:''}\n${o.origin||'—'} → ${o.destination||'—'}${o.returnFare?` · return ${o.returnFare.airline||''}${o.returnFare.flightNumber?' '+o.returnFare.flightNumber:''}`.trimEnd():o.returnMissing?' · onward only':''}`);
   return `Previous live flight options:\n\n${rows.join('\n\n')}${showFares?ltChatFxNote((offers||[]).map(o=>({fx_status:o.fxStatus,supplier_currency:o.supplierCurrency}))):''}\n\nSelect a flight below.`;
 }
 const LT_OPTION_ORDINALS=['first','second','third','fourth','fifth'];
@@ -24048,7 +24058,7 @@ export function ltFormatChatOffers(offers,opts={}){
   const roundTrip=opts.tripType==='round_trip',retLabel=roundTrip&&opts.returnDate?ltFlightDate(opts.returnDate)||opts.returnDate:'';
   const to=roundTrip?opts.destination||firstLeg.destination:firstLeg.destination;
   const lines=[`✈️ I found ${count} from ${firstLeg.origin||'—'} to ${to||'—'}${dateLabel?` on ${dateLabel}`:''}${roundTrip?` · 🔁 round trip${retLabel?`, returning ${retLabel}`:''}`:''} (${cabin}${opts.filterLabel?` · ${opts.filterLabel}`:''}).${!opts.sort&&hasDirect&&hasConnecting?' Direct flights are listed first.':''}`];
-  const withReturn=(o,text)=>{const r=ltOfferReturnLine(o,opts);return r?`${text}\n${r}`:text;};
+  const withReturn=(o,text)=>{const r=ltOfferReturnLine(o,{...opts,showFares});return r?`${text}\n${r}`:text;};
   // One-way results: say round trips are one reply away.
   const tripHint=opts.tripHint&&!roundTrip?'\n🔁 Need a return ticket too? Reply *round trip*.':'';
   if(opts.note)lines.unshift(opts.note);
@@ -24086,7 +24096,7 @@ export function ltFormatChatOffers(offers,opts={}){
     const checkedBag=o.baggage?.checked||o.baggage?.checkedBaggage||'Not provided';
     let line=`*Option ${i+1}: ${o.airline_name||o.airline_code||'Flight'}${o.flight_numbers?' '+o.flight_numbers:''}* (${stopsText})\nDeparts ${depart}, arrives ${arrive} · ${durationText}\nBaggage: Cabin ${cabinBag} · Check-in ${checkedBag}`;
     const seats=o.seats_left==null?'':Number(o.seats_left)===1?'only 1 seat left':`${o.seats_left} seats left`;
-    if(showFares)line+=`\nFare: *${ltFxFormat(o.total_amount,o.currency)}*${seats?' · '+seats:''}`;
+    if(showFares)line+=`\nFare: *${ltFxFormat(ltOfferFareTotal(o),o.currency)}*${seats?' · '+seats:''}`;
     else if(seats)line+=`\n${seats.replace(/^./,ch=>ch.toUpperCase())}`;
     lines.push(withReturn(o,line));
   });
@@ -24109,7 +24119,7 @@ export function ltChatFareTags(offers,showFares=true){
     const best=Math.min(...known),winners=values.map((v,i)=>v===best?i:-1).filter(i=>i>=0);
     if(winners.length<known.length)winners.forEach(i=>tags[i].push(text));
   };
-  if(showFares)label(list.map(o=>Number(o?.total_amount)),'💰 Cheapest');
+  if(showFares)label(list.map(o=>ltOfferFareTotal(o)),'💰 Cheapest');
   label(list.map(o=>Number((Array.isArray(o?.itinerary)?o.itinerary[0]||{}:{}).duration)),'⚡ Fastest');
   return tags;
 }
@@ -24131,7 +24141,7 @@ function ltHighlightedFareCard(o,i,tags=[],showFares=true){
   const out=[`*Option ${i+1} · ${o.airline_name||o.airline_code||'Flight'}${o.flight_numbers?' '+o.flight_numbers:''}*`];
   if(tags.length)out.push(tags.join(' · '));
   out.push(when,bags);
-  if(showFares)out.push(`💳 *${ltFxFormat(o.total_amount,o.currency)}*${seats?' · '+seats:''}`);
+  if(showFares)out.push(`💳 *${ltFxFormat(ltOfferFareTotal(o),o.currency)}*${seats?' · '+seats:''}`);
   else if(seats)out.push(seats);
   return out.join('\n');
 }
@@ -24149,7 +24159,7 @@ export function ltListFareCard(o,i,tags=[],showFares=true){
   out.push(`• ⏱️ Duration: ${duration?`${Math.floor(duration/60)}h ${duration%60}m`:'not provided'}`);
   out.push(`• 🔀 Stops: ${stops===0?'Direct (non-stop)':`${stops} stop${stops===1?'':'s'}`}`);
   out.push(`• 🧳 Baggage: Cabin ${cabinBag||'not provided'} · Check-in ${checkedBag||'not provided'}`);
-  if(showFares)out.push(`• 💳 Fare: *${ltFxFormat(o.total_amount,o.currency)}*`);
+  if(showFares)out.push(`• 💳 Fare: *${ltFxFormat(ltOfferFareTotal(o),o.currency)}*`);
   if(seats)out.push(`• 💺 ${seats}`);
   return out.join('\n');
 }
@@ -24204,7 +24214,7 @@ export function ltNanthanaFareCard(o,i,showFares=true){
   lines.push(checked?`🛄 *Check-in Baggage:* ${checked}`:'🛄 *Baggage:* To be confirmed.');
   if(cabinBag)lines.push(`🎒 *Cabin Baggage:* ${cabinBag}`);
   if(refundable!=null)lines.push(`💰 *Refundable:* ${refundable?'Yes':'No'}`);
-  if(showFares)lines.push(`💳 *Fare:* ${ltFxFormat(o.total_amount,o.currency)}`);
+  if(showFares)lines.push(`💳 *Fare:* ${ltFxFormat(ltOfferFareTotal(o),o.currency)}`);
   return lines.join('\n');
 }
 // Converted chat fares are estimates: POOMAS charges in its own currency at checkout.
@@ -24230,7 +24240,7 @@ export function ltConvertStoredChatOffers(offers,fx){
     // Offers saved before currency support have no supplier fields: their currency/total ARE the supplier's.
     const supplierCurrency=o.supplierCurrency||o.currency,supplierTotal=Number(o.supplierTotal??o.total);
     const c=ltApplyMinPaxMarkup(ltFxApplyToOffer({currency:supplierCurrency,total_amount:supplierTotal,base_amount:0,tax_amount:0,markup_amount:0},{fx,markup_type:'fixed',markup_value:0}),o.minMarkup&&{...o.minMarkup,rates:fx?.rates});
-    const base={...o,supplierCurrency,supplierTotal,displayCurrency:fx.target};
+    const base={...o,supplierCurrency,supplierTotal,displayCurrency:fx.target,...(o.returnFare?{returnFare:ltConvertStoredChatOffers([o.returnFare],fx)[0]}:{})};
     return c.fx_status==='unconverted'?{...base,currency:supplierCurrency,total:supplierTotal,fxStatus:'unconverted'}:{...base,currency:c.currency,total:c.total_amount,fxStatus:c.fx_status};
   });
 }
@@ -24272,13 +24282,53 @@ export function ltOfferReturnLeg(o,destination=''){
   if(at>0){const back=legs.slice(at),end=back[back.length-1];return {departureTime:back[0].departureTime||'',arrivalTime:end.arrivalTime||'',flightNumber:String(back[0].flightNumber||back[0].flight_number||'').trim(),airline:'',stops:back.length-1,duration:0};}
   return null;
 }
-// "🔁 Return: 27 Dec 09:00 → 14:30 · AI 6510" under each round-trip fare.
+// A round-trip search can still come back with one-way fares (POOMAS often sends only the onward
+// flight). A fare includes the way back only when the supplier says so: a return flight, or the
+// fare marked as a round trip. Anything else prices the onward flight alone.
+export function ltOfferIncludesReturn(o,destination=''){
+  const r=ltOfferReturnLeg(o,destination);
+  if(r&&r.departureTime)return true;
+  const raw=o?.raw||{},kind=String(raw.tripType||raw.trip_type||raw.journeyType||raw.journey_type||'');
+  return raw.isRoundTrip===true||raw.is_round_trip===true||/round|return/i.test(kind);
+}
+// Pairs one-way onward fares with the best fare for the way back (same order as the options:
+// direct first, then cheapest), searched separately. A fare that already includes the return is
+// left as it is; with no return fare found it is marked return_missing so it is never shown as a
+// round-trip price.
+export function ltAttachReturnFares(offers,returnOffers,{destination='',returnDate=''}={}){
+  const back=ltBookableChatOffers(returnOffers||[],'',1)[0]||null;
+  return (offers||[]).map(o=>{
+    if(!o||ltOfferIncludesReturn(o,destination))return o;
+    const usable=back&&String(back.currency||'').toUpperCase()===String(o.currency||'').toUpperCase();
+    return usable?{...o,return_offer:back,return_date:returnDate}:{...o,return_offer:null,return_missing:true,return_date:returnDate};
+  });
+}
+// The price a customer sees for an option: onward + return when the return is a separate fare.
+export function ltOfferFareTotal(o){
+  const out=Number(o?.total_amount)||0,back=o?.return_offer;
+  return back&&Number(back.total_amount)>0?Math.round((out+Number(back.total_amount))*100)/100:out;
+}
+// "🔁 Return: 15 Jan · 03:00 → 09:00 · Scoot TR 767" under each round-trip fare, saying how the
+// way back is priced: in this fare, a separate return fare (added to the total), or not included.
 function ltOfferReturnLine(o,opts={}){
   if(opts.tripType!=='round_trip')return '';
+  const showFares=opts.showFares!==false;
+  const when=v=>`${ltFlightDate(v)||''} ${ltFlightTime(v)||''}`.trim();
+  const dateLabel=opts.returnDate?ltFlightDate(opts.returnDate)||opts.returnDate:'';
+  if(o?.return_offer){
+    const b=o.return_offer,leg=Array.isArray(b.itinerary)?b.itinerary[0]||{}:{},stops=Number(leg.stops||0);
+    const plus=ltArrivalDayOffset(leg.departureTime,leg.arrivalTime);
+    const flight=`${b.airline_name||b.airline_code||''}${b.flight_numbers?' '+b.flight_numbers:''}`.trim();
+    const line=`🔁 *Return:* ${leg.origin||''} → ${leg.destination||''} · ${when(leg.departureTime)}${leg.arrivalTime?` → ${ltFlightTime(leg.arrivalTime)}${plus?` (+${plus})`:''}`:''}${flight?` · ${flight}`:''} · ${stops===0?'Non-stop':`${stops} stop${stops===1?'':'s'}`}`;
+    return showFares?`${line}\n💰 Onward ${ltFxFormat(o.total_amount,o.currency)} + Return ${ltFxFormat(b.total_amount,b.currency)} = *${ltFxFormat(ltOfferFareTotal(o),o.currency)}*`:line;
+  }
   const r=ltOfferReturnLeg(o,opts.destination);
-  if(!r||!r.departureTime)return opts.returnDate?`🔁 *Return:* ${ltFlightDate(opts.returnDate)||opts.returnDate} (included in this fare)`:'';
-  const plus=ltArrivalDayOffset(r.departureTime,r.arrivalTime);
-  return `🔁 *Return:* ${ltFlightTime(r.departureTime)}${r.arrivalTime?` → ${ltFlightTime(r.arrivalTime)}${plus?` (+${plus})`:''}`:''}${r.flightNumber?` · ${r.flightNumber}`:''}${r.stops?` · ${r.stops} stop${r.stops===1?'':'s'}`:''}`;
+  if(r&&r.departureTime){
+    const plus=ltArrivalDayOffset(r.departureTime,r.arrivalTime);
+    return `🔁 *Return:* ${ltFlightTime(r.departureTime)}${r.arrivalTime?` → ${ltFlightTime(r.arrivalTime)}${plus?` (+${plus})`:''}`:''}${r.flightNumber?` · ${r.flightNumber}`:''}${r.stops?` · ${r.stops} stop${r.stops===1?'':'s'}`:''} (included in this fare)`;
+  }
+  if(ltOfferIncludesReturn(o,opts.destination))return dateLabel?`🔁 *Return:* ${dateLabel} (included in this fare)`:'';
+  return `🔁 *Return${dateLabel?` ${dateLabel}`:''}:* not included — this is the onward fare only. Our team will quote the return flight.`;
 }
 
 async function ltEnsureChatSearchDraftSchema(env){
@@ -24376,9 +24426,15 @@ async function engineHandleLiveTicketCheckoutChatClassic(env,c,clientId,convId,p
     if(!url)return send('The booking link for this fare is not available right now. Please try again shortly or ask our team to book it for you.');
     const depart=selected.departureTime?`${ltFlightDate(selected.departureTime)}, ${ltFlightTime(selected.departureTime)}`:'—';
     const showFares=ltChatFarePrefs(c).showFares;
-    const details=`Selected flight:\n${selected.airline}${selected.flightNumber?' · '+selected.flightNumber:''}\n${selected.origin} → ${selected.destination}\nDeparture: ${depart}${showFares?`\nFare: ${ltFxFormat(selected.total,selected.currency)}${selected.supplierCurrency&&selected.supplierCurrency!==selected.currency?`\nCharged at checkout: ${ltFxFormat(selected.supplierTotal,selected.supplierCurrency)}`:''}`:''}`;
+    const back=selected.returnFare,returnText=back?`\nReturn: ${ltSelectedFlightLine(back)}`:selected.returnMissing?`\nReturn: not included — our team will quote the return flight.`:'';
+    const details=`Selected flight:\n${selected.airline}${selected.flightNumber?' · '+selected.flightNumber:''}\n${selected.origin} → ${selected.destination}\nDeparture: ${depart}${returnText}${showFares?`\n${back?`Fare: ${ltFxFormat(selected.total,selected.currency)} onward + ${ltFxFormat(back.total,back.currency)} return = ${ltFxFormat(ltStoredFareTotal(selected),selected.currency)}`:`${selected.returnMissing?'Onward fare':'Fare'}: ${ltFxFormat(selected.total,selected.currency)}`}${selected.supplierCurrency&&selected.supplierCurrency!==selected.currency?`\nCharged at checkout: ${ltFxFormat(selected.supplierTotal,selected.supplierCurrency)}`:''}`:''}`;
     await engineSendChatwootQuickReply(env,c,clientId,convId,`${details}\n\nContinue securely on our booking site.`,[{title:'Book Now',value:'book now'},{title:'New Search',value:'new search'},{title:'Continue Previous',value:'continue previous'}]);
     await engineSendTravelCheckoutCta(env,c,clientId,convId,phone,url,inboxId);
+    if(back?.fareId){
+      const backUrl=back.manual?'':await ltChatCheckoutLink(env,clientId,back,{phone});
+      if(backUrl)await engineSendTravelCheckoutCta(env,c,clientId,convId,phone,backUrl,inboxId,{text:`🔁 *Return flight*\n${ltSelectedFlightLine(back)}\n\nTap *Book Return* to book your return flight too.`,button:'Book Return'});
+      else await engineDeliverReply(env,c,clientId,convId,`🔁 Return flight: ${ltSelectedFlightLine(back)}\nOur team will book this return flight for you and confirm it here.`,{mediaType:'text',langCode:c.language||'en'});
+    }
     return {handled:true,step:'checkout_ready'};
   }
   return null;
@@ -24401,6 +24457,17 @@ export async function engineHandleLiveTicketCheckoutChat(env,c,clientId,convId,p
   const setStep=(step,fields={})=>{const sets=['step=?','updated_at=?'],args=[step,new Date().toISOString()];for(const [k,v] of Object.entries(fields)){sets.push(`${k}=?`);args.push(v);}return env.DB.prepare(`UPDATE live_travel_chat_checkout_state SET ${sets.join(',')} WHERE client_id=? AND phone=?`).bind(...args,Number(clientId),String(phone)).run();};
   const input=String(text||'').trim(),cmd=ltCheckoutCommand(input);
   const lastSearch=()=>ltLoadChatLastSearch(env,clientId,phone).catch(()=>null);
+  // Round trip priced as two fares: the return fare gets its own booking button after the onward
+  // one (a team-booked return fare is left to the team instead).
+  const sendReturnCheckout=async(selected,{passenger={},pax={}}={})=>{
+    const back=selected?.returnFare;
+    if(!back?.fareId)return;
+    const line=ltSelectedFlightLine(back);
+    if(back.manual){await engineDeliverReply(env,c,clientId,convId,`🔁 Return flight: ${line}\nOur team will book this return flight for you and confirm it here.`,{mediaType:'text',langCode:c.language||'en'});return;}
+    const url=await ltChatCheckoutLink(env,clientId,back,{passenger,phone,adults:pax.adults,children:pax.children,infants:pax.infants});
+    if(!url){await engineDeliverReply(env,c,clientId,convId,`🔁 Return flight: ${line}\nThe booking link for the return flight is not available right now — our team will book it for you.`,{mediaType:'text',langCode:c.language||'en'});return;}
+    await engineSendTravelCheckoutCta(env,c,clientId,convId,phone,url,inboxId,{text:`🔁 *Return flight*\n${line}\n\nTap *Book Return* to book your return flight too.`,button:'Book Return'});
+  };
   // Sends the booking-site button for the chosen fare, with the form's details prefilled.
   const openCheckout=async(selected,passenger={})=>{
     if(!onlineBooking||selected?.manual)return send(ltManualBookingPendingText(selected,passenger));
@@ -24412,6 +24479,7 @@ export async function engineHandleLiveTicketCheckoutChat(env,c,clientId,convId,p
       ?`✅ Thanks ${first}! Your booking form is ready.\n\nTap *Complete Booking* to confirm passenger details and pay securely on our booking site. The fare is held only until payment.`
       :'Tap *Complete Booking* to enter passenger details and pay securely on our booking site. The fare is held only until payment.';
     await engineSendTravelCheckoutCta(env,c,clientId,convId,phone,url,inboxId,{text:body,button:'Complete Booking'});
+    await sendReturnCheckout(selected,{passenger,pax});
     return {handled:true,step:'checkout_ready'};
   };
   if(/^(new search|search again|new flight)$/i.test(input.replace(/^[^\p{L}\p{N}]+/u,''))){
@@ -26585,13 +26653,13 @@ async function ltRecordChatBookingForm(env,clientId,phone,leadId,selected,passen
     const now=ltNow(),route=`${selected.origin||'—'} → ${selected.destination||'—'}`;
     const paxText=manual?` · ${ltPaxSummary(pax)}`:'';
     const passportLine=ltPassengerPassportLine(passenger);
-    const notes=`${manual?`MANUAL BOOKING REQUEST (${selected.manual?`${selected.supplier||'team-booked'} fare`:'online booking off'}) — confirm with the customer`:'WhatsApp booking form'}${paxText} · ${selected.airline||'Flight'}${selected.flightNumber?' '+selected.flightNumber:''} · ${route}${selected.departureTime?` · ${String(selected.departureTime).slice(0,16).replace('T',' ')}`:''} · fare ${selected.fareId||''}${passportLine?` · ${passportLine}`:''}`;
+    const notes=`${manual?`MANUAL BOOKING REQUEST (${selected.manual?`${selected.supplier||'team-booked'} fare`:'online booking off'}) — confirm with the customer`:'WhatsApp booking form'}${paxText} · ${selected.airline||'Flight'}${selected.flightNumber?' '+selected.flightNumber:''} · ${route}${selected.departureTime?` · ${String(selected.departureTime).slice(0,16).replace('T',' ')}`:''} · fare ${selected.fareId||''}${selected.returnFare?` · return ${selected.returnFare.airline||'Flight'}${selected.returnFare.flightNumber?' '+selected.returnFare.flightNumber:''}${selected.returnFare.departureTime?` ${String(selected.returnFare.departureTime).slice(0,16).replace('T',' ')}`:''} · return fare ${selected.returnFare.fareId||''}`:selected.returnMissing?' · return not priced':''}${passportLine?` · ${passportLine}`:''}`;
     await env.DB.prepare(`INSERT INTO live_travel_quotes (client_id,quote_ref,lead_id,customer_name,customer_phone,customer_email,status,currency,subtotal,service_fee,discount,total_amount,notes,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,'sent',?,?,0,0,?,?,?,?,?)`)
-      .bind(Number(clientId),ltRef('QT'),String(leadId||''),ltText(passenger.name,180),ltText(phone,40),ltText(passenger.email,250),selected.currency||'AED',Number(selected.total||0),Number(selected.total||0),notes,'whatsapp-bot',now,now).run();
+      .bind(Number(clientId),ltRef('QT'),String(leadId||''),ltText(passenger.name,180),ltText(phone,40),ltText(passenger.email,250),selected.currency||'AED',ltStoredFareTotal(selected),ltStoredFareTotal(selected),notes,'whatsapp-bot',now,now).run();
   }catch(e){await reportOpsError(env,'Travel chat booking form — quote not saved',e,{clientId});}
 }
 const ltPaxSummary=(p={})=>{const a=Number(p.adults||1),ch=Number(p.children||0),inf=Number(p.infants||0);return [`${a} adult${a===1?'':'s'}`,ch&&`${ch} child${ch===1?'':'ren'}`,inf&&`${inf} infant${inf===1?'':'s'}`].filter(Boolean).join(', ');};
-const ltSelectedFlightLine=s=>`${s.airline||'Flight'}${s.flightNumber?' '+s.flightNumber:''} · ${s.origin||'—'} → ${s.destination||'—'}${s.departureTime?` · ${ltFlightDate(s.departureTime)}, ${ltFlightTime(s.departureTime)}`:''}`;
+const ltSelectedFlightLine=s=>`${s.airline||'Flight'}${s.flightNumber?' '+s.flightNumber:''} · ${s.origin||'—'} → ${s.destination||'—'}${s.departureTime?` · ${ltFlightDate(s.departureTime)}, ${ltFlightTime(s.departureTime)}`:''}${s.returnFare?`\n🔁 Return: ${ltSelectedFlightLine(s.returnFare)}`:s.returnMissing?`\n🔁 Return${s.returnDate?` ${ltFlightDate(s.returnDate)}`:''}: to be quoted by our team`:''}`;
 // Online booking off: what the customer is told once the form is complete, and the team's note.
 // paymentQr: the agency's payment QR codes follow this message (ltSendPaymentQrs).
 export function ltManualBookingConfirmText(selected,passenger={},{paymentQr=false}={}){
@@ -26648,7 +26716,7 @@ async function ltSendPaymentQrs(env,c,clientId,convId){
   }
 }
 export function ltManualBookingStaffNote(selected,passenger,phone,pax={}){
-  return `📝 Manual flight booking request (${selected.manual?`${selected.supplier||'team-booked'} fare — no online booking for this supplier`:'online booking is off'})\n✈️ ${ltSelectedFlightLine(selected)}${selected.total?`\nFare shown: ${ltFxFormat(selected.total,selected.currency)}`:''}\nFare ID: ${selected.fareId||'—'}${selected.supplier?` (${selected.supplier})`:''}\n👤 ${passenger.name||'—'} · ${passenger.email||'—'} · ${phone||''}${ltPassengerPassportLine(passenger)?`\n${ltPassengerPassportLine(passenger)}`:''}\n👥 ${ltPaxSummary(pax)}\nBook it with the supplier, then send the customer the payment details. Saved in Live Agency → Quotes.`;
+  return `📝 Manual flight booking request (${selected.manual?`${selected.supplier||'team-booked'} fare — no online booking for this supplier`:'online booking is off'})\n✈️ ${ltSelectedFlightLine(selected)}${selected.total?`\nFare shown: ${ltFxFormat(ltStoredFareTotal(selected),selected.currency)}${selected.returnFare?` (onward ${ltFxFormat(selected.total,selected.currency)} + return ${ltFxFormat(selected.returnFare.total,selected.returnFare.currency)})`:selected.returnMissing?' (onward only — return not priced)':''}`:''}\nFare ID: ${selected.fareId||'—'}${selected.supplier?` (${selected.supplier})`:''}${selected.returnFare?`\nReturn fare ID: ${selected.returnFare.fareId||'—'}${selected.returnFare.supplier?` (${selected.returnFare.supplier})`:''}`:''}\n👤 ${passenger.name||'—'} · ${passenger.email||'—'} · ${phone||''}${ltPassengerPassportLine(passenger)?`\n${ltPassengerPassportLine(passenger)}`:''}\n👥 ${ltPaxSummary(pax)}\nBook it with the supplier, then send the customer the payment details. Saved in Live Agency → Quotes.`;
 }
 
 // ── Round trips in chat ──────────────────────────────────────────────────────────────────────
@@ -26858,7 +26926,7 @@ export function ltMemoryPaxRows(mem,input={}){
 export function ltRecommendFare(offers,showFares=true){
   const list=offers||[];
   if(list.length<2)return null;
-  const price=o=>Number(o?.total_amount)||Infinity,dur=o=>Number((Array.isArray(o?.itinerary)?o.itinerary[0]||{}:{}).duration)||Infinity;
+  const price=o=>ltOfferFareTotal(o)||Infinity,dur=o=>Number((Array.isArray(o?.itinerary)?o.itinerary[0]||{}:{}).duration)||Infinity;
   const idx=list.map((o,i)=>i),direct=idx.filter(i=>ltOfferStops(list[i])===0);
   if(!showFares){
     const pool=direct.length?direct:idx,best=pool.sort((a,b)=>dur(list[a])-dur(list[b]))[0];
@@ -27234,10 +27302,10 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
     const minMarkup=ltMinMarkupCtx({lt_min_markup_pax:prefs.minMarkup.amount,lt_min_markup_currency:prefs.minMarkup.currency},fxInfo,input);
     // Every enabled, configured supplier (POOMAS, Custom API, SerpApi, Riya, TripJack) is searched
     // together; one that fails is skipped as long as another answered.
-    const searched=await Promise.all(chatSuppliers.map(async ({row,runtime})=>{
+    const searchAll=search=>Promise.all(chatSuppliers.map(async ({row,runtime})=>{
       try{
-        const data=await ltSupplierSearch(runtime,input,env);
-        const base={...input,markup_type:row.markup_type,markup_value:row.markup_value,client_id:Number(clientId),fx:fxInfo.fx,min_markup:minMarkup};
+        const data=await ltSupplierSearch(runtime,search,env);
+        const base={...search,markup_type:row.markup_type,markup_value:row.markup_value,client_id:Number(clientId),fx:fxInfo.fx,min_markup:minMarkup};
         let ctx;
         if(row.supplier==='custom')ctx=ltCustomOfferCtx(runtime,base);
         else if(row.supplier!=='poomas')ctx={...base,currency:input.currency};
@@ -27248,10 +27316,23 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
         return ltExtractOffers(row.supplier,data).slice(0,200).map(raw=>ltChatOfferFromSupplier(row.supplier,raw,ctx));
       }catch(e){return {error:Object.assign(e instanceof Error?e:new Error(String(e)),{supplier:row.supplier})};}
     }));
+    const searched=await searchAll(input);
     const failed=searched.filter(r=>r?.error);
     if(failed.length===searched.length)throw failed[0].error;
     for(const f of failed)await reportOpsError(env,`Live ticketing chat search (${f.error?.supplier||'a supplier'} failed)`,f.error,{clientId}).catch(()=>{});
-    const allOffers=ltPreferOnlineChatOffers(ltExactRouteOffers(searched.filter(Array.isArray).flat(),input.origin,input.destination,input.trip_type));
+    let allOffers=ltPreferOnlineChatOffers(ltExactRouteOffers(searched.filter(Array.isArray).flat(),input.origin,input.destination,input.trip_type));
+    // Round trip: fares that cover only the onward flight get the way back searched on its own
+    // (destination → origin on the return date) and added to their price, never shown as if the
+    // return were included.
+    if(input.trip_type==='round_trip'&&input.return_date&&allOffers.some(o=>!ltOfferIncludesReturn(o,input.destination))){
+      let back=[];
+      try{
+        const ret=await searchAll({...input,origin:input.destination,destination:input.origin,departure_date:input.return_date,return_date:null,trip_type:'one_way'});
+        back=ltPreferOnlineChatOffers(ltExactRouteOffers(ret.filter(Array.isArray).flat(),input.destination,input.origin,'one_way'));
+        if(prefs.directOnly&&back.some(o=>ltOfferStops(o)===0))back=back.filter(o=>ltOfferStops(o)===0);
+      }catch(e){await reportOpsError(env,'Live ticketing chat search (return flight)',e,{clientId}).catch(()=>{});}
+      allOffers=ltAttachReturnFares(allOffers,back,{destination:input.destination,returnDate:input.return_date});
+    }
     // Travel Settings → ✈️ Only direct flights: connecting flights never reach the customer.
     const offers=prefs.directOnly?allOffers.filter(o=>ltOfferStops(o)===0):allOffers;
     if(prefs.directOnly&&!ltBookableChatOffers(offers).length&&ltBookableChatOffers(allOffers).length){

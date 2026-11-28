@@ -799,3 +799,62 @@ test('human-like chat: acknowledges, natural dates, side questions keep the sear
     assert.ok(step.buttons.some(b=>b.value==='TRZ to SIN'));
   }finally{globalThis.fetch=realFetch;}
 });
+
+test('round trip with one-way fares: the return is searched and priced, never shown as included',async()=>{
+  const DB=new D1Database(),env={DB,SESSION_SIGNING_KEY:'integration-secret',POOMAS_API_KEY:'poomas-test-key'},session=await token(env.SESSION_SIGNING_KEY);
+  const realFetch=globalThis.fetch,searches=[],meta=[],chatwoot=[];
+  let returnFares=true;
+  globalThis.fetch=async(url,opts={})=>{
+    const u=String(url);
+    if(u==='https://api.flypoomas.com/api/search'){
+      const body=JSON.parse(opts.body);searches.push(body);
+      // Like the live POOMAS answer in the screenshots: onward fares only, with no return flight.
+      if(body.origin==='SIN')return new Response(JSON.stringify({fares:[
+        {id:'OUT-1',isBookable:true,supplier:'DUFFEL',displayPrice:29616,totalFare:29616,currency:'INR',airline:'6E',airlineName:'IndiGo',flightNumber:'6E 1008',origin:'SIN',destination:'TRZ',departureTime:'2026-12-15T02:45:00',arrivalTime:'2026-12-15T04:25:00',duration:250,stops:0},
+        {id:'OUT-2',isBookable:true,supplier:'DUFFEL',displayPrice:29940,totalFare:29940,currency:'INR',airline:'IX',airlineName:'AI Express',flightNumber:'IX 657',origin:'SIN',destination:'TRZ',departureTime:'2026-12-15T00:25:00',arrivalTime:'2026-12-15T02:15:00',duration:260,stops:0}]}));
+      if(body.origin==='TRZ'&&returnFares)return new Response(JSON.stringify({fares:[
+        {id:'BACK-1',isBookable:true,supplier:'DUFFEL',displayPrice:12500,totalFare:12500,currency:'INR',airline:'6E',airlineName:'IndiGo',flightNumber:'6E 1007',origin:'TRZ',destination:'SIN',departureTime:'2027-01-15T05:30:00',arrivalTime:'2027-01-15T12:20:00',duration:260,stops:0}]}));
+      return new Response(JSON.stringify({fares:[]}));
+    }
+    if(u.startsWith('https://graph.facebook.com/')){meta.push(JSON.parse(opts.body));return new Response('{}');}
+    if(u.startsWith('https://cw.test/')){chatwoot.push({content:opts.body.get?.('content')??JSON.parse(opts.body||'{}').content});return new Response('{"id":1}');}
+    return new Response('{}',{status:404});
+  };
+  try{
+    assert.equal((await call(env,session,'/live-travel/suppliers','PATCH',{supplier:'poomas',enabled:true,priority:10})).status,200);
+    const c={Id:7,industry:'travel',language:'en',currency:'INR',chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
+    let phone='+6590000001';
+    let step=await engineHandleLiveTicketingChat(env,c,7,'SIN to TRZ 2026-12-15 return 2027-01-15, 1 adult',[],phone);
+    assert.equal(searches.length,2,'the onward round-trip search, then the way back on its own');
+    assert.equal(searches[0].tripType,'ROUNDTRIP');
+    assert.deepEqual([searches[1].origin,searches[1].destination,searches[1].departureDate,searches[1].tripType],['TRZ','SIN','2027-01-15','ONEWAY']);
+    assert.doesNotMatch(step.reply,/included in this fare/);
+    assert.match(step.reply,/🔁 \*Return:\* TRZ → SIN · 15 Jan 2027 05:30 → 12:20 · IndiGo 6E 1007/);
+    assert.match(step.reply,/Onward INR 29,616 \+ Return INR 12,500 = \*INR 42,116\*/);
+    // Book Option 1: the selected flight shows both fares, then a booking button for each flight.
+    const co=await engineHandleLiveTicketCheckoutChat(env,c,7,'56',phone,'Book Option 1','text','');
+    assert.equal(co.step,'checkout_ready');
+    const details=chatwoot.map(m=>m.content).find(t=>/^Selected flight:/.test(t||''));
+    assert.match(details,/Return: IndiGo 6E 1007 · TRZ → SIN/);
+    assert.match(details,/Fare: INR 29,616 onward \+ INR 12,500 return = INR 42,116/);
+    const ctas=meta.filter(m=>m.type==='interactive').map(m=>m.interactive.action.parameters);
+    assert.deepEqual(ctas.map(p=>p.display_text),['Book Now','Book Return']);
+    assert.match(ctas[1].url,/fareId=BACK-1/);
+    // Travel Flow (Flight details → Proceed to Book): both flights and the round-trip total, then a
+    // booking button for each flight.
+    const tf={...c,travel_flow_enabled:'Yes'};phone='+6590000003';meta.length=0;
+    await engineHandleLiveTicketingChat(env,tf,7,'SIN to TRZ 2026-12-15 return 2027-01-15, 1 adult',[],phone);
+    assert.equal((await engineHandleLiveTicketCheckoutChat(env,tf,7,'57',phone,'Book Option 1','text','')).step,'confirm');
+    const shown=chatwoot.map(m=>m.content).filter(Boolean).pop();
+    assert.match(shown,/🔁 \*Return: IndiGo 6E 1007\*/);
+    assert.match(shown,/Onward: INR 29,616\nReturn: INR 12,500\n💰 \*Round-trip total: INR 42,116\*/);
+    await engineHandleLiveTicketCheckoutChat(env,tf,7,'57',phone,'✅ Proceed to Book','text','');
+    await engineHandleLiveTicketCheckoutChat(env,tf,7,'57',phone,'skip form','text','');
+    assert.deepEqual(meta.filter(m=>m.type==='interactive').map(m=>m.interactive.action.parameters.display_text),['Complete Booking','Book Return']);
+    // No return fare found: the onward fare is labelled as such, not as a round-trip price.
+    returnFares=false;phone='+6590000002';
+    step=await engineHandleLiveTicketingChat(env,c,7,'SIN to TRZ 2026-12-15 return 2027-01-15, 1 adult',[],phone);
+    assert.doesNotMatch(step.reply,/included in this fare/);
+    assert.match(step.reply,/🔁 \*Return 15 Jan 2027:\* not included — this is the onward fare only/);
+  }finally{globalThis.fetch=realFetch;}
+});
