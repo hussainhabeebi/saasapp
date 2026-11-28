@@ -9768,7 +9768,15 @@ What it does for a client that has it on:
 - **Reads** — `ncFetch` and the dashboard `/nocodb/` passthrough answer Leads-table reads (one
   record, filtered lists, count) from D1: the lead lookup on every incoming message, the Leads tab,
   Chats. Anything D1 can't answer with NocoDB's exact meaning (date / checkbox / formula / unknown
-  fields, `~not`, mixed `~and`/`~or`, `page=`…) still goes to NocoDB.
+  fields, `~not`, mixed `~and`/`~or`, `page=`…) still goes to NocoDB. NocoDB's answer is then
+  corrected with the edits still waiting in the outbox (`ldOverlay`): pending values are laid over
+  the rows, and a row whose corrected values no longer match the filter is dropped. Without this, a
+  sweep reading `(Owner,blank)` from NocoDB while it was behind saw leads it had just assigned as
+  unassigned and handed them out again.
+- **Lead routing** — `fast-leads-routing.test.js` runs new-lead round robin, Auto-assign unassigned,
+  hot / cold / not-called / unopened / on-leave and departed-staff reassignment for the same leads
+  with and without Fast Leads and checks the owners match; also with NocoDB down, with NocoDB behind
+  the outbox, and (⚡ Fast Ecom) that an open order held only in D1 follows its lead.
 - **Edits** — lead PATCHes are saved to D1 plus an outbox row and answered at once; the outbox is
   pushed to NocoDB right after the response (`ctx.waitUntil`), merged and in order per lead, retried
   with backoff when NocoDB is down. An edit NocoDB refuses for good is marked failed (shown on the
