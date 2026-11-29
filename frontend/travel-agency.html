@@ -324,6 +324,7 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
     <button class="ta-tab" data-ta="cars">🚗 Cars</button>
     <button class="ta-tab" data-ta="finance">💰 Finance</button>
     <button class="ta-tab" id="taUoTab" style="display:none" onclick="openUmrahOps()">🕌 Umrah Ops</button>
+    <button class="ta-tab" id="taTppTab" data-ta="pkgpro" style="display:none">📦 Travel Packages Pro</button>
     <button class="ta-tab" data-ta="modules">🧩 Modules</button>
     <button class="ta-tab" style="color:#d92d20;font-weight:800" onclick="openLiveAgency()">🔴 Live Agency</button>
   </div>
@@ -958,6 +959,8 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
   </div>
 </div>
 
+<!-- 📦 Travel Packages Pro — optional Travel Agency add-on, hidden until activated in 🧩 Modules -->
+<script src="packages-pro-ui.js?v=1"></script>
 <script>
 const WORKER_BASE = 'https://leadvyne-api-proxy.leadvyne.workers.dev';
 const CONFIG = {
@@ -1078,6 +1081,7 @@ async function init(){
     LEAD_CATEGORIES=leadCategoriesFor(clientRecord);
     taLoadTravelSettings();
     taUoRefreshTab();
+    if(typeof tppRefreshTab==='function') tppRefreshTab(); // 📦 Travel Packages Pro tab (packages-pro-ui.js), hidden until activated
     if(clientRecord.ta_enabled!=='Yes'){
       $id('app').innerHTML='<div class="empty-state" style="padding:60px"><div class="empty-icon">✈️</div>The Travel Agency module isn\'t enabled for this account. Ask your admin to enable it in Settings → Modules.</div>';
       return;
@@ -1131,7 +1135,8 @@ function openUmrahOps(){
 function renderTaModules(){
   return `<div class="card" style="max-width:760px"><div class="card-title">🧩 Travel Agency modules</div>
     <div style="font-size:13px;color:var(--muted);margin-bottom:14px">Optional add-ons. Each one stays hidden from your team until it is activated here.</div>
-    <div id="taUoCard" style="border:1px solid var(--line);border-radius:12px;padding:16px"><div style="color:var(--muted);font-size:13px">Loading…</div></div></div>`;
+    <div id="taUoCard" style="border:1px solid var(--line);border-radius:12px;padding:16px"><div style="color:var(--muted);font-size:13px">Loading…</div></div></div>
+    ${typeof renderTppModuleCard==='function'?renderTppModuleCard():''}`;
 }
 let _taUoBusy=false;
 async function taUoLoadModules(){
@@ -1220,7 +1225,7 @@ async function taUoToggle(on){
 }
 
 /* ── TRAVEL AGENCY MODULE ── */
-const TA_PAGES = ['dashboard','packages','itineraries','services','attestation','properties','visas','groupfares','specialfares','umrah','bookings','cars','finance','modules'];
+const TA_PAGES = ['dashboard','packages','itineraries','services','attestation','properties','visas','groupfares','specialfares','umrah','bookings','cars','finance','modules','pkgpro'];
 let _taPage = TA_PAGES.includes(params.get('tab')) ? params.get('tab') : 'dashboard';
 let _taReady = false;
 let _taPendingNew = params.get('action') === 'new';
@@ -1842,7 +1847,12 @@ function renderAgencySubPage(page) {
     case 'bookings':    el.innerHTML = renderTaBookings(); break;
     case 'cars': el.innerHTML = renderTaCars(); renderCarCalendar(); break;
     case 'finance':     el.innerHTML = renderTaFinance(); break;
-    case 'modules':     el.innerHTML = renderTaModules(); taUoLoadModules(); break;
+    case 'modules':     el.innerHTML = renderTaModules(); taUoLoadModules(); if(typeof tppLoadModuleCard==='function') tppLoadModuleCard(); break;
+    // 📦 Travel Packages Pro (packages-pro-ui.js) — only reachable once activated in 🧩 Modules.
+    case 'pkgpro':
+      if(typeof tppOnLocal==='function' && tppOnLocal()) el.innerHTML = renderTppPage();
+      else { el.innerHTML = renderTaModules(); taUoLoadModules(); if(typeof tppLoadModuleCard==='function') tppLoadModuleCard(); }
+      break;
   }
 }
 

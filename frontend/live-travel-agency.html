@@ -359,11 +359,11 @@ async function clearSupplier(supplier,priority){if(confirm(`Remove this client's
 async function savePoomasSettings(){try{const body={api_base:$('poomasApi').value.trim()||'https://api.flypoomas.com',checkout_base:$('poomasCheckout').value.trim()||'https://flypoomas.com'};await api('/live-travel/poomas/settings',{method:'PATCH',body:JSON.stringify(body)});await refresh();show('suppliers')}catch(e){alert('Failed to save POOMAS settings: '+e.message)}}
 // ⚙️ Travel Settings — every travel setting on one page, as tabs: live fares & booking, currency,
 // the WhatsApp menu and itineraries. Each tab keeps its own renderer and save.
-const SETTINGS_TABS=[['fares','✈️ Live fares & booking'],['currency','💱 Currency'],['whatsapp','💬 WhatsApp Menu'],['chatstyle','🧭 Chat Style'],['flows','🧩 Flows'],['itinerary','🗺️ Itineraries'],['crm','📲 Travel CRM'],['umrah','🕌 Umrah Modules']];
+const SETTINGS_TABS=[['fares','✈️ Live fares & booking'],['currency','💱 Currency'],['whatsapp','💬 WhatsApp Menu'],['chatstyle','🧭 Chat Style'],['flows','🧩 Flows'],['itinerary','🗺️ Itineraries'],['crm','📲 Travel CRM'],['umrah','🕌 Umrah Modules'],['pkgpro','📦 Packages Pro']];
 let settingsTab='fares';
 function settingsTabs(){return page==='settings'?`<div class="quick" style="margin:0 0 14px">${SETTINGS_TABS.map(([k,l])=>`<button class="btn ${settingsTab===k?'primary':''}" onclick="settingsGo('${k}')">${l}</button>`).join('')}</div>`:''}
 function settingsGo(k){if(k!=='flows'&&tfEdit?._dirty&&!confirm('Leave without saving your flow?'))return;if(k!=='flows')tfEdit=null;settingsTab=k;renderTravelSettings()}
-function renderTravelSettings(){({fares:renderSettings,currency:renderCurrency,whatsapp:renderWhatsappMenu,chatstyle:renderChatStyle,flows:renderFlows,itinerary:renderItinerarySettings,crm:renderTravelCrmSettings,umrah:renderUmrahModules}[settingsTab]||renderSettings)()}
+function renderTravelSettings(){({fares:renderSettings,currency:renderCurrency,whatsapp:renderWhatsappMenu,chatstyle:renderChatStyle,flows:renderFlows,itinerary:renderItinerarySettings,crm:renderTravelCrmSettings,umrah:renderUmrahModules,pkgpro:renderPackagesProModule}[settingsTab]||renderSettings)()}
 // Live fares & booking (worker /live-travel/travel-settings).
 let fareSettings=null;
 const FARE_PREVIEW={
@@ -779,6 +779,29 @@ async function saveUmrahModules(){
     try{if(window.parent!==window)window.parent.postMessage({type:'uo:settings',enabled:u.enabled},location.protocol==='file:'?'*':location.origin)}catch(e){}
     await renderUmrahModules();
     const m=$('uoMsg');if(m){m.textContent=`✓ Saved — Umrah & Visa Ops ${u.enabled?'on':'off'}, Finance ${u.finance_enabled?'on':'off'}, Pro tools ${u.pro_enabled?'on':'off'}`;m.style.color='var(--green)'}
+  }catch(e){msg.textContent='Error: '+e.message;msg.style.color='var(--red)';btn.disabled=false}
+}
+// 📦 Travel Packages Pro (worker /packages-pro/settings) — owner or CRM admin only; the worker refuses
+// anyone else. Same switch as Travel Agency → 🧩 Modules and Settings → Modules & Tabs; the 16
+// features themselves are switched in Travel Agency → 📦 Travel Packages Pro → ⚙️ Settings.
+async function renderPackagesProModule(){
+  const title=()=>settingsTabs()+head('Travel Settings','Travel Packages Pro — an optional add-on of the Travel Agency module');
+  $('main').innerHTML=title()+'<div class="card"><span class="spinner"></span> Loading…</div>';
+  let u;try{u=await api('/packages-pro/settings')}catch(e){$('main').innerHTML=title()+`<div class="error">${esc(e.message)}</div>`;return}
+  const n=Object.values(u.features||{}).filter(Boolean).length;
+  $('main').innerHTML=title()+(!u.available?'<div class="card" style="margin-top:0"><h3>📦 Travel Packages Pro</h3><p class="sub">Turn on the Travel Agency module first (Settings → Modules &amp; Tabs).</p></div>':`<div class="card" style="margin-top:0"><h3>📦 Travel Packages Pro <span class="badge ${u.enabled?'ok':'warn'}">${u.enabled?`On · ${n}/16 features`:'Off'}</span></h3><div class="formgrid">
+<div class="field span4"><label>📦 Travel Packages Pro</label><select id="tppOn" ${u.can_activate?'':'disabled'}><option value="0" ${!u.enabled?'selected':''}>Off</option><option value="1" ${u.enabled?'selected':''}>On — all 16 connected package tools</option></select>
+<div class="sub" style="margin-top:6px">Live-priced packages and a package builder in chat, seat &amp; room allotments with release alerts, package interest scored into your leads and sent to Meta per package, bookings that create ops tasks and the visa pack, package P&amp;L with instalments, day-by-day trip messages, group broadcasts, reviews shown as a package rating, repeat-traveller offers, demand analytics and sub-agents. Opens from <b>Travel Agency → 📦 Travel Packages Pro</b>; switch single features there in ⚙️ Settings.</div></div>
+<div class="span4" style="display:flex;gap:10px;align-items:center">${u.can_activate?'<button class="btn primary" id="tppSave" onclick="savePackagesProModule()">Save settings</button>':'<span class="sub">Only the account owner or an admin can change this.</span>'}<span class="sub" id="tppMsg"></span></div></div>
+<div class="notice">Your existing Packages are not changed. Turning it off hides it again — departures, bookings, prices and reviews are kept.</div></div>`);
+}
+async function savePackagesProModule(){
+  const btn=$('tppSave'),msg=$('tppMsg');btn.disabled=true;msg.textContent='';
+  try{
+    const u=await api('/packages-pro/settings',{method:'PUT',body:JSON.stringify({enabled:$('tppOn').value==='1'})});
+    try{if(window.parent!==window)window.parent.postMessage({type:'tpp:settings',enabled:u.enabled},location.protocol==='file:'?'*':location.origin)}catch(e){}
+    await renderPackagesProModule();
+    const m=$('tppMsg');if(m){m.textContent=`✓ Saved — Travel Packages Pro ${u.enabled?'on':'off'}`;m.style.color='var(--green)'}
   }catch(e){msg.textContent='Error: '+e.message;msg.style.color='var(--red)';btn.disabled=false}
 }
 function renderCurrency(){
