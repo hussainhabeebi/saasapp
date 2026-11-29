@@ -16951,11 +16951,30 @@ async function chLoadAndRenderInboxList(list){
     for(const a of (asR.assignments||[])) assignments[a.inbox_id]=a;
   }catch(e){}
   _chAssignments=assignments;
+  // AI Reply plan status (new accounts only — legacy accounts get no note). Worker: /billing/ai-reply-status
+  let aiNote='';
+  try{
+    const ai=await chWorkerGet('/billing/ai-reply-status');
+    if(ai && ai.policy==='new'){
+      const lim=ai.channel_limit;
+      const used=lim==null?'':` · AI channels used: <b>${Number(ai.channels_used)||0} / ${lim}</b>`;
+      const msg={
+        trial:`🤖 AI Reply free trial — <b>${ai.days_left} day${ai.days_left===1?'':'s'} left</b> (until ${esc(String(ai.free_until||'').slice(0,10))}). CRM and Broadcast keep working after it ends; choose a plan to keep AI Reply.`,
+        grace:`⚠️ Your plan is not active. AI Reply continues for <b>${ai.days_left} more day${ai.days_left===1?'':'s'}</b> (until ${esc(String(ai.free_until||'').slice(0,10))}). Renew to keep it.`,
+        expired:`⛔ AI Reply is paused — your free period has ended. Leads and chats still come in to the CRM. Choose or renew a plan to turn AI Reply back on.`,
+        plan_no_ai:`ℹ️ Your plan includes CRM and Broadcast. AI Reply starts from the ₹1999 plan.`,
+        off:`⛔ AI Reply is switched off for this account. Contact Leadvyne support.`,
+      }[ai.status]||'';
+      aiNote=(msg||used)?`<div class="s-note ch-note">${msg}${used}</div>`:'';
+    }else if(ai && ai.status==='off'){
+      aiNote=`<div class="s-note ch-note">⛔ AI Reply is switched off for this account. Contact Leadvyne support.</div>`;
+    }
+  }catch(e){}
   const canEdit=seesAllLeads();
   const shown=canEdit?list:list.filter(ib=>sameEmail(assignments[ib.id]?.assigned_email,myEmail));
   if(!shown.length){ $id('chConnectedList').innerHTML='<div style="color:var(--muted);font-size:13px">No channels are assigned to you.</div>'; return; }
   const members=getTeamMembers();
-  $id('chConnectedList').innerHTML=(canEdit?`<div class="s-note ch-note">Each setting saves as soon as you change it. <b>🔒 Strict</b>: only the assigned user (and you, the account owner) can see this channel's leads and chats — admins and managers included.</div>`:'')+shown.map(ib=>{
+  $id('chConnectedList').innerHTML=aiNote+(canEdit?`<div class="s-note ch-note">Each setting saves as soon as you change it. <b>🔒 Strict</b>: only the assigned user (and you, the account owner) can see this channel's leads and chats — admins and managers included.</div>`:'')+shown.map(ib=>{
     const a=assignments[ib.id]||{};
     const cur=a.assigned_email||'';
     // The Worker stores assigned_email lowercased; team emails may not be.

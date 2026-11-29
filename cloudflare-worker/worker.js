@@ -20,6 +20,7 @@ import {FOUR_L_STYLE,FOUR_L_MAX_PHOTOS,fourLProductSizes,fourLAskedSizes,fourLSt
 import {buildHealthReport,healthOverall,healthRecurringIssues,healthCriticalAlerts,healthSummaryLine} from './health-report.js';
 import {rzpHandleRoute,logBillingEvent} from './razorpay-billing.js';
 import {billingPortalHandleRoute} from './billing-portal.js';
+import {aiReplyGate,aiReplyEnrollNew,aiReleaseChannel,aiCanTurnOnChannel,aiReplyStatus,aiAdminAction,aiAdminLog} from './ai-reply-access.js';
 import {accLedgerHandleRoute,accLedgerRunDaily,accLedgerOnExpenseCreated,accLedgerOnPaymentLinkPaid} from './accounting-ledger.js';
 import {shopifySyncHandleRoute,shopifySyncOnWebhook,SHOPIFY_SYNC_WEBHOOK_TOPICS,shopifySettings,shopifyEcomProductPlan,shopifyEcomOrderPlan,shopifyFlowVariants,shopifyFlowOrders} from './shopify-sync.js';
 import {shopFlowParse,shopFlowIsGreeting,shopFlowIsTrackRequest,shopFlowOrderNumber,shopFlowIsPurchaseIntent,shopFlowInStock,shopFlowMoney,shopFlowMenuItems,shopFlowFindCategory,shopFlowCategoryProducts,shopFlowFindProduct,shopFlowProductHandle,shopFlowSizeOptions,shopFlowMatchOption,shopFlowCartLink,shopFlowProductCaption,shopFlowPhoneKey,shopFlowOrderSummary,shopFlowCustomerOrders,shopFlowProductId} from './shopify-flow.js';
@@ -1422,6 +1423,8 @@ export async function provisionNewClientRecord(env, email){
   const rec=await createR.json().catch(()=>null);
   if(!rec||!rec.Id) return {error:'Account created but could not be read back — try logging in again.', status:502};
   await fastEcomForNewSignup(env, rec.Id);
+  // New accounts get the AI Reply plan rules (ai-reply-access.js): 15 free days, then per plan.
+  await aiReplyEnrollNew(env, rec.Id).catch(e=>reportOpsError(env, 'AI Reply enroll at signup', e, {clientId:rec.Id}).catch(()=>{}));
   return {rec};
 }
 // Best-effort notification to the external n8n onboarding webhook, in case it does anything
@@ -1527,7 +1530,7 @@ async function handleSignup(request, env){
   // FOLLOWUP_V3_NEW_CLIENTS="on"); otherwise each client switches it on in the Follow-up Engine tab.
   // Only leads that arrive after this point are enrolled, and the ladder/templates are set up by the
   // V3 sweep's hourly setup pass once WhatsApp is connected — nothing to configure by hand.
-  try{ const created=await createClientR.clone().json(); if(created?.Id) await fastEcomForNewSignup(env, created.Id); }catch(e){}
+  try{ const created=await createClientR.clone().json(); if(created?.Id){ await fastEcomForNewSignup(env, created.Id); await aiReplyEnrollNew(env, created.Id); } }catch(e){}
   if(env.FOLLOWUP_V3_NEW_CLIENTS==='on'){
     try{
       const created=await createClientR.clone().json();
@@ -8724,6 +8727,12 @@ async function handleChannelsInboxAssignmentPut(request, env){
   const disabled='bot_reply_disabled' in body?(body.bot_reply_disabled?1:0):Number(prev?.bot_reply_disabled||0);
   const strict='strict' in body?(body.strict?1:0):Number(prev?.strict||0);
   if(strict && !email) return json({error:'Assign the channel to someone before making it strict.'}, 400);
+  // AI Reply plan limit: turning AI on needs a free channel slot; turning it off gives the slot back.
+  if('bot_reply_disabled' in body && !disabled && Number(prev?.bot_reply_disabled||0)){
+    const refusal=await aiCanTurnOnChannel(env, c, inboxId);
+    if(refusal) return json({error:refusal, code:'ai_channel_limit'}, 403);
+  }
+  if(disabled) await aiReleaseChannel(env, payload.cid, inboxId).catch(()=>{});
   await env.DB.prepare(
     `INSERT INTO channel_inbox_assignments (client_id,inbox_id,assigned_email,chatwoot_user_id,bot_reply_disabled,strict,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(client_id,inbox_id) DO UPDATE SET assigned_email=excluded.assigned_email,chatwoot_user_id=excluded.chatwoot_user_id,bot_reply_disabled=excluded.bot_reply_disabled,strict=excluded.strict,updated_at=excluded.updated_at`
   ).bind(payload.cid,inboxId,email,agentId,disabled,strict,now,now).run();
@@ -33303,6 +33312,16 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       return json({ok:true, skipped:'inbox-bot-disabled', lead_collected:true});
     }
 
+    // AI Reply plan rules (ai-reply-access.js) — new clients only, plus the Leadvyne admin On/Off
+    // switch for any client. Same shape as the toggles above: the CRM keeps working (lead collected),
+    // only the AI reply is skipped, before any AI call.
+    const aiGate=await aiReplyGate(env, c, state.inboxId);
+    if(!aiGate.allowed){
+      await engineCollectLeadWithoutReply(env, c, clientId, body, state, parsed, text);
+      await logEngineSkip(env, clientId, phone, convId, 'ai-reply-'+aiGate.reason, aiGate.detail||aiGate.reason);
+      return json({ok:true, skipped:'ai-reply-'+aiGate.reason, lead_collected:true});
+    }
+
     // Only now does the turn need an AI provider — a chat taken over or with the bot off above is
     // still saved to the lead and the Chats inbox without one.
     const configuredIntroCanRun=engineShouldUseConfiguredFlowIntro(c,text,mediaType);
@@ -44331,6 +44350,33 @@ async function handleAccountingModuleStatus(request, env){
   if(!payload) return json({error:'Invalid or expired session'}, 401);
   return json({accounting_enabled:await isAccountingEnabled(env, payload.cid)?'Yes':'No'});
 }
+// Admin → Edit client → 🤖 AI Reply (ai-reply-access.js). GET ?client_id= → status + recent changes;
+// POST {client_id, action, days?, until?, reason?} → enable / disable / extend / allow / revoke_allow / enroll / reset_channels.
+async function handleAdminAiReply(request, env, url){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  if(!env.DB) return json({error:'Database not configured'}, 500);
+  let cid=Number(url.searchParams.get('client_id'));
+  if(request.method==='POST'){
+    const body=await request.json().catch(()=>({}));
+    const r=await aiAdminAction(env, body);
+    if(!r.ok) return json({error:r.error}, r.status||400);
+    cid=Number(body.client_id);
+  }else if(request.method!=='GET') return json({error:'Method not allowed'}, 405);
+  if(!cid) return json({error:'client_id required'}, 400);
+  const c=await getClientById(env, cid);
+  if(!c) return json({error:'Client not found'}, 404);
+  return json({ok:true, ...(await aiReplyStatus(env, c)), log:await aiAdminLog(env, cid)});
+}
+// GET /billing/ai-reply-status — the signed-in client's own AI Reply status (trial days left, channels).
+async function handleAiReplyStatus(request, env){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  if(!env.DB) return json({status:'legacy', allowed:true});
+  const c=await getClientById(env, payload.cid);
+  if(!c) return json({error:'Client not found'}, 404);
+  const s=await aiReplyStatus(env, c);
+  return json({status:s.status, allowed:s.allowed, policy:s.policy, free_until:s.free_until, days_left:s.days_left, in_grace:s.in_grace, channel_limit:s.channel_limit, channels_used:s.channels_used, plan_tier:s.plan_tier});
+}
 async function handleAdminCeoBotToggle(request, env){
   if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
   const {client_id, enabled}=await request.json().catch(()=>({}));
@@ -49915,6 +49961,8 @@ export default {
       else if(url.pathname==='/admin/billing-refresh' && request.method==='POST'){ res=await handleAdminBillingRefresh(request, env); }
       else if(url.pathname==='/admin/billing-portal-link' && request.method==='POST'){ res=await handleAdminBillingPortalLink(request, env); }
       else if(url.pathname==='/admin/ceo-bot' && request.method==='POST'){ res=await handleAdminCeoBotToggle(request, env); }
+      else if(url.pathname==='/admin/ai-reply'){ res=await handleAdminAiReply(request, env, url); }
+      else if(url.pathname==='/billing/ai-reply-status' && request.method==='GET'){ res=await handleAiReplyStatus(request, env); }
       else if(url.pathname==='/admin/accounting-module' && request.method==='POST'){ res=await handleAdminAccountingToggle(request, env); }
       else if(url.pathname==='/admin/accounting-module' && request.method==='GET'){ res=await handleAdminAccountingList(request, env); }
       else if(url.pathname==='/accounting/module-status' && request.method==='GET'){ res=await handleAccountingModuleStatus(request, env); }

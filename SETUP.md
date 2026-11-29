@@ -10014,3 +10014,37 @@ Flights → ⚙️ Travel Settings → 🕌 Umrah Modules (`CLIENTS.umrah_pro_en
   collections, package and source mix, staff, agents, visa turnaround and rejections, lead time).
 - Tests: `cloudflare-worker/umrah-pro.test.js` (incl. the ICAO specimen MRZ) and Pro cases in
   `frontend/tests/umrah-ops.spec.js`.
+
+## AI Reply plan rules (`ai-reply-access.js`)
+Applies to **new clients only**. Signup (`provisionNewClientRecord` and the pre-provisioned signup
+path) adds an `ai_reply_access` row with `policy='v1'`. Clients created before this have no row and
+keep AI Reply on every channel, exactly as before.
+
+| Situation (new clients) | AI Reply |
+|---|---|
+| No active plan, first 15 days after signup | On, up to 3 channels |
+| ₹899 Basic (`basic`) active | Off — CRM and Broadcast only |
+| ₹1999 Standard (`standard`) active | Up to 3 channels |
+| ₹3999 Business Intelligence (`business_intelligence`) active | Up to 5 channels |
+| ₹6999 Enterprise (`marketing_pro`) active | Up to 10 channels |
+| A paid AI plan stops being active (Stripe/Razorpay past_due, cancelled…, or a manual plan past its end date) | On for 15 more days (grace, once per lapse), then off |
+| Admin "Allow manually" | On until the chosen date (or no end), plan channel limit if a plan is set |
+| Admin switched AI Reply off (any client, old or new) | Off |
+
+"Active" = `plan_status` `active` or `trialing`; for `billing_provider='manual'` also `plan_renews_at`
+not in the past. When AI Reply is not allowed, `handleEngineWebhook` still collects the lead and
+the message (`engineCollectLeadWithoutReply`) and logs the skip as `ai-reply-<reason>` — CRM keeps
+working. A database error fails open (AI keeps replying).
+
+**Channel limit.** A channel (Chatwoot inbox) takes one of the plan's slots the first time AI
+answers on it (`ai_reply_channels`). Turning AI Reply off for a channel in Channels settings gives
+the slot back; turning it on when the slots are full is refused with an upgrade message.
+
+**Admin → Edit client → 🤖 AI Reply** (`GET/POST /admin/ai-reply`): status, AI Reply ON/OFF,
+extend the free period (+7/+15/+30 days, counted from today if it already ended), allow manually
+until a date, reset AI channels, and "Move to new plan rules" for an existing client. Every change
+is kept in `ai_reply_access_log` with its reason. Clients see their status in Channels settings
+(`GET /billing/ai-reply-status`).
+
+Deploy: `wrangler d1 migrations apply leadvyne-d1 --remote` (migrations/0142_ai_reply_access.sql;
+the Worker also creates the tables on first use), then `wrangler deploy`.
