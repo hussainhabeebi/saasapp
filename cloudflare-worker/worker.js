@@ -6,6 +6,7 @@ import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPh
   rqIsDontUnderstand,rqLastBotWasStuck,rqIsNoReplyNeeded,rqHandoverText,rqCheckingText,rqMissedTopic} from './reply-quality.js';
 import {bhSettings,bhShouldHandOff,bhHandoffMessage,bhPickPerson} from './buyer-handoff.js';
 import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT,bpOfficeConfig,bpOfficeHoursHold,bpHourLabel,bpAgentConfig,bpAgentPromptBlock,bpSmartConfig,bpAckReaction,bpPickQuoteTarget,BP_CHECK_RULE,bpExtractCheck,bpCheckReply,bpVoiceSampleOk,bpCleanVoiceText,bpVoicePromptBlock,BP_VOICE_MAX_AUTO,BP_VOICE_MAX_MANUAL,BP_VOICE_DESCRIBE_PROMPT,bpDedupeParts,bpStrictConfig,bpStrictMediaReply} from './bot-persona.js';
+import {bqConfig,bqPromptBlock,bqMergeFacts,bqOpenMemory,bqMemoryJson,bqReturningLine,bqExtractTags,bqHandoverTrigger,bqHandoverReply,bqStaffNote,bqFailedTwice,bqDropRepeatAsk,bqIsDeadEndReply,bqNextStepButtons,bqCorrectionPair,bqPickCorrections,BQ_CORRECTIONS_MAX,bqLimitsConfig,bqLimitHit,bqDayKey,bqLimitNote,bqScoreChats,bqScoreSummary,bqWeakestChats,bqMaskPhone} from './bot-quality.js';
 import {trConfig,trMenuText,trIsFareAsk,trDetectKind,trExtractPrompt,trParseExtraction,trMergeSlots,trNextMissing,trQuestion,trSummary,trConfirmText,trConfirmButtons,trIsYes,trIsChange,trWaitText,trDocKind,trDocReply} from './travel-bot.js';
 import {hsHandleTurn,hsHandleRoute,hsRunForAllClients,hsIcalExportRoute,hsBalancePaid} from './hospitality-suite.js';
 import {hiHandleRoute,hiRunDue} from './hospitality-import.js';
@@ -348,6 +349,8 @@ async function cleanupEngineEventLog(env){
   if(!env.DB) return;
   try{ await env.DB.prepare(`DELETE FROM engine_event_log WHERE created_at < ?`).bind(new Date(Date.now()-30*86400000).toISOString()).run(); }catch(e){}
   try{ await env.DB.prepare(`DELETE FROM bot_reply_log WHERE created_at < ?`).bind(new Date(Date.now()-30*86400000).toISOString()).run(); }catch(e){}
+  // 🛡️ Daily limits: yesterday's counters are no longer read.
+  try{ await env.DB.prepare(`DELETE FROM bq_usage WHERE day < ?`).bind(new Date(Date.now()-3*86400000).toISOString().slice(0,10)).run(); }catch(e){}
 }
 
 /* ── Bot reply trace (Settings → Logs) ─────────────────────────────────────────────────────────
@@ -5260,6 +5263,22 @@ export const HEALTH_CHECKS=[
     if(!dupes) return {status:'ok', detail:`No duplicate replies in ${rows.length} message(s)`};
     return {status:dupes>=5?'fail':'warn', detail:`${dupes} duplicate repl(ies) in ${convs.size} conversation(s) this week`, hint:'The same reply went out twice within 2 minutes — usually two webhooks (n8n and the engine) answering the same chat. Check Webhook Connections.'};
   }},
+  { key:'bot_chat_scores', label:'Chat Quality Scores', category:'chatbot', fn: async (env,c,run)=>{
+    if(!bqConfig(c).chat_scores) return {status:'off', detail:'Not tested — switch on “Rate the bot\'s chats” in Persona & Tone → Answer quality'};
+    const rows=await run.botRows(7);
+    if(rows===null) return {status:'off', detail:'Not tested — the reply log is not available'};
+    const scored=bqScoreChats(rows);
+    if(!scored.length) return {status:'off', detail:'Not tested — no finished bot chats in the last 7 days'};
+    const sum=bqScoreSummary(scored);
+    const detail=`${sum.total} finished chat(s) in 7 days: ${sum.resolved} answered, ${sum.booked} booked / ordered, ${sum.handed_over} handed to the team, ${sum.stuck} stuck · average score ${sum.average}/100`;
+    const link=id=>c.chatwoot_base&&c.chatwoot_account_id&&id?`${c.chatwoot_base}/app/accounts/${c.chatwoot_account_id}/conversations/${id}`:'';
+    const items=bqWeakestChats(scored, 5).map(x=>({label:`${x.score}/100 · ${bqMaskPhone(x.phone)||'chat '+x.conv_id}`,
+      detail:`${x.why||x.outcome.replace('_',' ')}${x.last_customer_text?` — last message: “${x.last_customer_text}”`:''}`, url:link(x.conv_id)}));
+    const stuckShare=sum.stuck/sum.total;
+    if(sum.total>=5&&(stuckShare>0.3||sum.average<50)) return {status:'fail', detail, items, hint:'Many chats end with the customer unanswered — open the weakest chats below and add the missing answers to the Knowledge Base.'};
+    if(stuckShare>0.15||sum.average<70) return {status:'warn', detail, items, hint:'Some chats end without an answer — check the weakest chats below.'};
+    return {status:'ok', detail, items};
+  }},
   { key:'bot_handover', label:'Human Handover', category:'chatbot', fn: async (env,c)=>{
     if(c.handover_enabled==='No') return {status:'off', detail:'Not tested — handover turned off'};
     if(!chatwootConnected(c)&&!waConnected(c)) return {status:'off', detail:'Not tested — no messaging channel connected'};
@@ -5431,6 +5450,8 @@ export async function runHealthChecks(env, client){
     catch(e){ result={status:'fail', detail:e.message||'Check threw an error'}; }
     const out={key:check.key, label:check.label, category:check.category, status:result.status, detail:result.detail||''};
     if(result.hint) out.hint=result.hint;
+    // A short list under the result (e.g. the weakest chats), each {label, detail, url}.
+    if(Array.isArray(result.items) && result.items.length) out.items=result.items.slice(0, 10);
     // Response time of the provider's API, for checks that call one.
     if(Number.isFinite(result.ms)) out.ms=result.ms;
     return out;
@@ -27975,7 +27996,15 @@ export function engineReplyQualityPromptBlock(c, state, lang){
 export function engineBotPersonaPromptBlock(c, state){
   const agent=bpAgentConfig(c);
   const agentBlock=agent.on?bpAgentPromptBlock(agent, {businessName:c?.client_name||'', history:state?.activeHistory||state?.history||[]}):'';
-  return agentBlock+engineBotPersonaHumanBlock(c, state)+engineBotSmartPromptBlock(c, state);
+  return agentBlock+engineBotPersonaHumanBlock(c, state)+engineBotSmartPromptBlock(c, state)+engineBotQualityPromptBlock(c, state);
+}
+// 🛡️ Answer quality & safety (bot-quality.js): facts only, not-sure handover, never ask twice,
+// returning customers, next step and the team's corrections. state.bq* is loaded by
+// engineBqPrepareTurn. Empty unless one of those switches is on.
+export function engineBotQualityPromptBlock(c, state){
+  const bq=bqConfig(c);
+  if(!bq.any) return '';
+  return bqPromptBlock(bq, {facts:state?.bqFacts||null, returningLine:state?.bqReturningLine||'', corrections:state?.bqCorrections||[]});
 }
 // 🧠 Smarter WhatsApp agent: "let me check" rule + the business's own voice (samples are loaded
 // into state.bpVoiceSamples by the webhook). Empty unless one of those switches is on.
@@ -28561,6 +28590,7 @@ export function engineSharedClaudeReplyOn(env){
   return !!env?.ANTHROPIC_API_KEY && String(env?.REPLY_AI||'').trim().toLowerCase()!=='gemini';
 }
 export async function engineCallLlm(env, c, systemPrompt, userText, maxTokens){
+  await engineBqCountAi(env, c).catch(()=>{});
   const reply=await engineCallLlmOnce(env, c, systemPrompt, userText, maxTokens);
   const customer=engineCustomerLinesFromPrompt(systemPrompt, userText);
   if(!reply || reply==='One moment 🙏' || !engineReplyEchoesCustomer(reply, customer)) return reply;
@@ -29613,6 +29643,163 @@ async function engineBpFlagCheck(env, c, clientId, convId, check){
   await engineRqLabels(c, convId, ['bot-checking']);
   await engineRqPrivateNote(c, convId, `🔎 The bot told the customer it will check with the team and get back to them.\nTo check: ${String(check||'').slice(0,200)}\nPlease reply to the customer.`);
   await logEngineSkip(env, clientId, null, convId, 'bot-checking', `Let me check: ${String(check||'').slice(0,200)}`).catch(()=>{});
+}
+// ── 🛡️ Answer quality & safety (bot-quality.js bqConfig) ─────────────────────────────────────────
+// D1 tables (migrations/0141_bot_quality.sql, also created here):
+//   bq_memory       what each customer already told us (one row per client + phone)
+//   bq_corrections  bot reply → team reply pairs the bot learns from
+//   bq_usage        today's counters for the daily limits (bot turns per chat / account, AI calls)
+const _bqReady=new WeakSet();   // the D1 bindings whose tables exist
+async function engineBqEnsure(env){
+  if(!env?.DB) return false;
+  if(_bqReady.has(env.DB)) return true;
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS bq_memory (client_id INTEGER NOT NULL, phone TEXT NOT NULL, facts_json TEXT NOT NULL DEFAULT '{}', updated_at TEXT NOT NULL, PRIMARY KEY (client_id, phone))`).run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS bq_corrections (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, conv_id TEXT NOT NULL DEFAULT '', customer_text TEXT NOT NULL DEFAULT '', bot_text TEXT NOT NULL, staff_text TEXT NOT NULL, staff_name TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)`).run();
+  await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_bq_corrections_client ON bq_corrections (client_id, created_at)`).run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS bq_usage (client_id INTEGER NOT NULL, day TEXT NOT NULL, key TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (client_id, day, key))`).run();
+  _bqReady.add(env.DB);
+  return true;
+}
+// Adds 1 to each of today's counters `keys` (best effort: nothing happens when D1 is unavailable).
+async function engineBqBump(env, clientId, keys, now=Date.now()){
+  try{
+    if(!await engineBqEnsure(env)) return;
+    const day=bqDayKey(now);
+    await env.DB.batch(keys.map(key=>env.DB.prepare(`INSERT INTO bq_usage (client_id, day, key, n) VALUES (?,?,?,1) ON CONFLICT(client_id, day, key) DO UPDATE SET n=n+1`).bind(Number(clientId), day, String(key))));
+  }catch(e){}
+}
+// Today's counters for `keys` → {key: n} (missing keys read 0).
+async function engineBqCounts(env, clientId, keys, now=Date.now()){
+  const out=Object.fromEntries(keys.map(k=>[k, 0]));
+  try{
+    if(!await engineBqEnsure(env)) return out;
+    const {results}=await env.DB.prepare(`SELECT key, n FROM bq_usage WHERE client_id=? AND day=? AND key IN (${keys.map(()=>'?').join(',')})`)
+      .bind(Number(clientId), bqDayKey(now), ...keys.map(String)).all();
+    for(const r of results||[]) out[r.key]=Number(r.n||0);
+  }catch(e){}
+  return out;
+}
+// One AI reply written for this account (every main-reply AI call, retries included). Only
+// counted with 🛡️ Daily limits on.
+export async function engineBqCountAi(env, c){
+  if(!c?.Id || !bqLimitsConfig(c).on) return;
+  await engineBqBump(env, c.Id, ['ai']);
+}
+// Daily limits: true when this turn may go ahead (and counts it), false when a limit is reached —
+// the chat is labelled, the team gets one note per chat per day and the owner one alert per day.
+export async function engineBqLimitGate(env, c, clientId, convId, state, phone){
+  const cfg=bqLimitsConfig(c);
+  if(!cfg.on) return {ok:true};
+  const chatKey='chat:'+String(convId||phone||'');
+  const n=await engineBqCounts(env, clientId, ['day', 'ai', chatKey]);
+  const day=n.day, ai=n.ai, chat=n[chatKey];
+  const hit=bqLimitHit({chat, day, ai}, cfg);
+  if(!hit){
+    await engineBqBump(env, clientId, ['day', chatKey]);
+    return {ok:true};
+  }
+  botTrace(c, 'bq_limit', {scope:hit, chat, day, ai});
+  const dayKey=bqDayKey();
+  if(await engineRqAlertOnce(env, clientId, `bqlimit:${hit}:${hit==='chat'?convId:''}:${dayKey}`, 24).catch(()=>false)){
+    await engineRqLabels(c, convId, ['bot-limit']);
+    await engineRqPrivateNote(c, convId, bqLimitNote(hit, cfg));
+    if(hit==='chat'){
+      await engineSendHandoverLabel(c, convId);
+      if(state?.leadId) await engineMaybeSendHotLeadAlert(env, c, clientId, state.leadId, state.lead, {...(state.lead||{})},
+        {inboxId:state.inboxId, reason:'bot_handover', detail:'daily bot-reply limit for this chat'}).catch(()=>{});
+    }
+  }
+  if(hit!=='chat' && await engineRqAlertOnce(env, clientId, `bqlimit-owner:${hit}:${dayKey}`, 24).catch(()=>false)){
+    const to=String(c.authentik_email||'').trim();
+    if(to) await CHATS_V2_DEPS.sendEmail(env, to, 'Your WhatsApp bot paused for today (daily limit reached)',
+      `<p>${esc(bqLimitNote(hit, cfg))}</p><p>Customers who write today will be answered by your team. The bot starts again tomorrow.</p>`).catch(()=>null);
+  }
+  await logEngineSkip(env, clientId, phone||null, convId, 'bq-limit', bqLimitNote(hit, cfg).slice(0, 280)).catch(()=>{});
+  return {ok:false, scope:hit};
+}
+// Never ask twice + returning customers + corrections: loads and updates what this customer told
+// us, the welcome-back line and the corrections that fit this message into state.bq*.
+export async function engineBqPrepareTurn(env, c, clientId, state, userText){
+  const bq=bqConfig(c);
+  if(!bq.no_repeat_ask && !bq.returning && !bq.learn_corrections) return;
+  if(!await engineBqEnsure(env)) return;
+  const phone=String(state?.phone||'');
+  if((bq.no_repeat_ask || bq.returning) && phone){
+    const row=await env.DB.prepare(`SELECT facts_json, updated_at FROM bq_memory WHERE client_id=? AND phone=?`).bind(Number(clientId), phone).first().catch(()=>null);
+    const mem=bqOpenMemory(row?.facts_json||'{}', {updatedAt:row?.updated_at||null});
+    const history=state?.activeHistory||[];
+    // A new visit only reads this message; an ongoing one reads the whole active chat again.
+    const texts=[...(mem.returning?[]:history.filter(m=>m?.role==='user').map(m=>String(m.content||''))), String(userText||'')];
+    const before=JSON.stringify(mem.cur);
+    mem.cur=bqMergeFacts(mem.cur, texts);
+    if(!mem.cur.name && state?.lead?.Name && !/^\+?\d[\d\s]+$/.test(String(state.lead.Name))) mem.cur.name=String(state.lead.Name).trim().split(/\s+/)[0].slice(0, 40);
+    const product=String(state?.lead?.InterestedProduct||'').trim();
+    if(product && !mem.cur.product) mem.cur.product=product.slice(0, 80);
+    if(bq.no_repeat_ask){
+      const tr=state?.trSession?.slots||null;
+      state.bqFacts={...mem.cur, ...(tr?.from&&!mem.cur.from?{from:tr.from}:{}), ...(tr?.to&&!mem.cur.to?{to:tr.to}:{}), ...(tr?.date&&!mem.cur.dates?{dates:tr.date}:{})};
+    }
+    if(bq.returning) state.bqReturningLine=bqReturningLine({returning:mem.returning, last:mem.last, lead:state?.lead||null,
+      name:mem.cur.name||'', lastCustomerMsgAt:state?.lastCustomerMsgAt||null});
+    // Also refreshed hourly, so a customer who chats every day isn't taken for a returning one.
+    const stale=!Number.isFinite(Date.parse(row?.updated_at||'')) || Date.now()-Date.parse(row.updated_at)>3600000;
+    if(mem.returning || JSON.stringify(mem.cur)!==before || !row || stale)
+      await env.DB.prepare(`INSERT OR REPLACE INTO bq_memory (client_id, phone, facts_json, updated_at) VALUES (?,?,?,?)`)
+        .bind(Number(clientId), phone, bqMemoryJson(mem), new Date().toISOString()).run().catch(()=>null);
+  }
+  if(bq.learn_corrections){
+    const {results}=await env.DB.prepare(`SELECT id, customer_text, bot_text, staff_text, enabled, created_at FROM bq_corrections WHERE client_id=? AND enabled=1 ORDER BY created_at DESC LIMIT ?`)
+      .bind(Number(clientId), BQ_CORRECTIONS_MAX).all().catch(()=>({results:[]}));
+    state.bqCorrections=bqPickCorrections(results||[], userText);
+  }
+}
+// A person on the team wrote right after the bot → one correction pair.
+export async function engineBqCaptureCorrection(env, clientId, convId, body, convHistory){
+  const hist=engineParseJsonField(convHistory, []);
+  const pair=bqCorrectionPair(Array.isArray(hist)?hist:[], body?.content);
+  if(!pair || !await engineBqEnsure(env)) return false;
+  const cid=Number(clientId);
+  const dup=await env.DB.prepare(`SELECT id FROM bq_corrections WHERE client_id=? AND bot_text=? AND staff_text=? LIMIT 1`).bind(cid, pair.bot_text, pair.staff_text).first().catch(()=>null);
+  if(dup) return false;
+  await env.DB.prepare(`INSERT INTO bq_corrections (client_id, conv_id, customer_text, bot_text, staff_text, staff_name, enabled, created_at) VALUES (?,?,?,?,?,?,1,?)`)
+    .bind(cid, String(convId||''), pair.customer_text, pair.bot_text, pair.staff_text, String(body?.sender?.name||'').slice(0, 60), new Date().toISOString()).run();
+  await env.DB.prepare(`DELETE FROM bq_corrections WHERE client_id=? AND id NOT IN (SELECT id FROM bq_corrections WHERE client_id=? ORDER BY created_at DESC, id DESC LIMIT ?)`)
+    .bind(cid, cid, BQ_CORRECTIONS_MAX).run().catch(()=>null);
+  return true;
+}
+// Hand the chat to a person with a note for the team (smart handover / facts only).
+//   hand: {reason, detail}  (reason: a BQ_HANDOVER_WHY key)
+async function engineBqHandover(env, c, clientId, convId, state, routing, userText, replyLang, ctx, hand){
+  // routing null: Human Handover is off for this account — the team still gets the note and labels.
+  if(routing){ routing.route='human'; routing.humanReason='bq_'+hand.reason; }
+  botTrace(c, 'bq_handover', {why:hand.reason, detail:hand.detail||''});
+  if(routing) await engineSendHandoverLabel(c, convId);
+  await engineRqLabels(c, convId, ['bot-handover', hand.reason==='facts_check'?'bot-checking':hand.reason.replace(/_/g, '-')]);
+  await engineRqPrivateNote(c, convId, bqStaffNote({reason:hand.reason, detail:hand.detail||'', userText, facts:state?.bqFacts||null}));
+  if(routing && state?.leadId) await engineMaybeSendHotLeadAlert(env, c, clientId, state.leadId, state.lead, {...(state.lead||{})},
+    {inboxId:state.inboxId, reason:'bot_handover', detail:String(hand.detail||userText||'').slice(0,100)}).catch(()=>{});
+  await logEngineSkip(env, clientId, state?.phone||null, convId, 'bq-handover', `${hand.reason}${hand.detail?': '+String(hand.detail).slice(0,200):''}`).catch(()=>{});
+}
+// Settings → Persona & Tone → 🛡️ Answer quality → "Learned from your team" list.
+async function handleBqCorrectionsRoute(request, env, url){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  const cid=Number(payload.cid);
+  if(!await engineBqEnsure(env)) return json({error:'Database unavailable'}, 503);
+  const path=url.pathname.replace(/^\/bq-corrections/, '');
+  const list=async()=>{
+    const {results}=await env.DB.prepare(`SELECT id, conv_id, customer_text, bot_text, staff_text, staff_name, enabled, created_at FROM bq_corrections WHERE client_id=? ORDER BY created_at DESC LIMIT ?`).bind(cid, BQ_CORRECTIONS_MAX).all();
+    return results||[];
+  };
+  if(path==='/list' && request.method==='GET') return json({corrections:await list()});
+  if(request.method!=='POST') return json({error:'Not found'}, 404);
+  const body=await request.json().catch(()=>({}));
+  const id=Number(body.id);
+  if(!Number.isFinite(id) || id<=0) return json({error:'id required'}, 400);
+  if(path==='/toggle') await env.DB.prepare(`UPDATE bq_corrections SET enabled=? WHERE id=? AND client_id=?`).bind(body.enabled?1:0, id, cid).run();
+  else if(path==='/delete') await env.DB.prepare(`DELETE FROM bq_corrections WHERE id=? AND client_id=?`).bind(id, cid).run();
+  else return json({error:'Not found'}, 404);
+  return json({ok:true, corrections:await list()});
 }
 // Learn our voice: samples live in D1 (migrations/0140_bot_voice_samples.sql, also created here).
 let _bpVoiceReady=false;
@@ -31174,6 +31361,20 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
   let finalText=trimmed;
   // 🧠 Smarter WhatsApp agent → "let me check": the AI's CHECK: line never reaches the customer;
   // it becomes the bot-checking label + a private note for the team.
+  // 🛡️ Answer quality → safety net for replies that didn't pass through the FAQ path's own handling:
+  // a HANDOVER: / CHECK: line never reaches the customer; the team gets the note and labels.
+  const _bqd=bqConfig(c);
+  if(_bqd.facts_only || _bqd.smart_handover){
+    const tg=bqExtractTags(finalText);
+    const check=_bqd.facts_only?tg.check:'';
+    if(tg.handover || check){
+      const said=tg.text||(check?bpCheckReply(langCode):bqHandoverReply('other', langCode));
+      // "Let me check" (🧠 Smarter agent) keeps its own CHECK: line when facts only is off.
+      finalText=tg.check && !check?`CHECK: ${tg.check}\n${said}`:said;
+      await engineBqHandover(env, c, clientId, convId, null, c.handover_enabled==='No'?null:{}, '', langCode, ctx,
+        {reason:tg.handover?'not_sure':'facts_check', detail:tg.handover||check}).catch(()=>{});
+    }
+  }
   const smart=bpSmartConfig(c);
   if(smart.let_me_check){
     const ex=bpExtractCheck(finalText);
@@ -32492,6 +32693,8 @@ async function engineTrackHumanAgentReply(env, clientId, body, at, c=null){
   await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:{Id:Number(lead.Id), LastAgentMsgAt:at}});
   // 🧠 Smarter WhatsApp agent → learn our voice: every reply a person on the team types is a sample.
   if(bpSmartConfig(c).learn_voice) await engineBpCaptureVoice(env, clientId, body, lead.ConvHistory).catch(e=>reportOpsError(env, 'engineBpCaptureVoice', e, {clientId}));
+  // 🛡️ Answer quality → learn from staff corrections: a team reply right after the bot's reply.
+  if(bqConfig(c).learn_corrections) await engineBqCaptureCorrection(env, clientId, convId, body, lead.ConvHistory).catch(e=>reportOpsError(env, 'engineBqCaptureCorrection', e, {clientId}));
   // 4L: a person replied → they have the chat; the bot stays silent until "Hand back to bot".
   if(fourL) await engineFourLTakeOver(env, lead, fourLAgentLabel(body), at).catch(()=>{});
   // Also reset the Durable Object cadence so it doesn't fire while the human is active
@@ -33638,6 +33841,17 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         return json({ok:true,route:'new_lead_intro',sent:c.bot_reply_disabled!=='Yes'});
       }
     }
+    // 🛡️ Answer quality → daily limits: over today's cap for this chat or the account, the bot stays
+    // silent (no AI call at all), the chat is labelled bot-limit and the team / owner is told once.
+    if(c.bot_reply_disabled!=='Yes' && !engineAutoBotSilenced(c) && bqLimitsConfig(c).on){
+      const gate=await engineBqLimitGate(env, c, clientId, convId, state, phone).catch(e=>{ reportOpsError(env, 'engineBqLimitGate', e, {clientId}); return {ok:true}; });
+      if(!gate.ok){
+        engineSendChatwootTyping(env, c, convId, false);
+        await enginePersistFirstGreetingTurn(env,c,clientId,state,text,messageId,isNewLead,
+          {route:'bq_limit', text:'', preserveCrmStage:true, next:gate.scope==='chat'?'human_handover':state.stage, deliver:async()=>false},startMs,mediaType,ctx);
+        return json({ok:true,route:'bq_limit',scope:gate.scope});
+      }
+    }
     // Skip the expensive AI classification for ecom clients that are mid-flow in a
     // button-driven stage — the stage handler will deterministically handle the turn
     // regardless of intent. Opt-out and resub keywords still bypass this fast path so
@@ -33675,6 +33889,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // "ok"/"K"/"sorry" keep the language the chat is already in (reply-quality.js rqDecideLanguage).
     if(_rq.language_rule && mediaType==='text') cls.customerLanguage=rqDecideLanguage({text:userText, history:state.activeHistory, detected:cls.customerLanguage, fallback:c.language||'en'}).lang;
     state.rqUserText=userText;
+    // 🛡️ Answer quality → never ask twice / returning customers / team corrections.
+    await engineBqPrepareTurn(env, c, clientId, state, userText).catch(e=>reportOpsError(env, 'engineBqPrepareTurn', e, {clientId}));
     // Lead Routing → 🤝 Hand ready buyers to their assigned person (buyer-handoff.js): buying intent
     // + details and a photo already shared → "Chat with <name>" WhatsApp button, then silent.
     if(state.channel!=='instagram' && c.bot_reply_disabled!=='Yes' && bhSettings(c, {travel:taIsTravelClient(c)}).on){
@@ -33741,6 +33957,18 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // CLIENTS.language (a fixed client-wide default used only as the fallback when detection
     // isn't confident) — see engineLocalizeReply's own comment for the scripted-content half of
     // this; the AI-generated branches below pass this straight into their own system prompt.
+    // 🛡️ Answer quality → smart handover: a payment / refund problem, an angry customer or an ask for
+    // a person goes straight to the team (with a note for staff), whatever the classifier guessed.
+    const _bq=bqConfig(c);
+    if(_bq.smart_handover && c.handover_enabled!=='No' && !routing.isOptOut && !routing.isResub && routing.route!=='drop' && (mediaType==='text'||mediaType==='voice')){
+      const trig=bqHandoverTrigger(userText);
+      if(trig && !(routing.route==='human' && routing.humanReason==='explicit' && trig.reason==='asked_human')){
+        routing.route='human'; routing.humanReason='explicit';
+        routing.reply=bqHandoverReply(trig.reason, 'en');
+        botTrace(c, 'bq_trigger', {why:trig.reason});
+      }
+      if(routing.route==='human' && routing.humanReason==='explicit') routing.bqReason=trig?.reason||'asked_human';
+    }
     const replyLang=routing.customerLanguage||c.language||'en';
     // Travel bot (travel-bot.js): documents and fare / visa / Umrah / package collection.
     if(taIsTravelClient(c) && !routing.isOptOut && !routing.isResub && routing.route!=='drop' && !(routing.route==='human'&&routing.humanReason==='explicit')){
@@ -35680,6 +35908,12 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       await engineDeliverReply(env, c, clientId, convId, sentText, {mediaType, langCode:replyLang, ctx});
       await engineSendHandoverLabel(c, convId);
       await engineSendHandoverContact(env, c, clientId, convId, userText, replyLang, ctx);
+      // 🛡️ Smart handover: the team sees why the chat came to them and what is known so far.
+      if(routing.bqReason){
+        botTrace(c, 'bq_handover', {why:routing.bqReason});
+        await engineRqLabels(c, convId, ['bot-handover', routing.bqReason.replace(/_/g, '-')]);
+        await engineRqPrivateNote(c, convId, bqStaffNote({reason:routing.bqReason, userText, facts:state.bqFacts||null}));
+      }
       // Destination routing on and the chat is with a teammate: their WhatsApp as a chat button.
       const assigned=dsrAssignedChat(c, state.lead);
       if(assigned) await engineSendDsrChatButton(env, c, clientId, convId, phone, state.inboxId,
@@ -35843,7 +36077,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       // every other industry, so the check is skipped there rather than treating a link the model
       // may legitimately reference from Knowledge Base text as a hallucination.
       const ecomAllowedLinks=routing.route==='ecom_faq' ? [buildOrderLink(c, clientId)].filter(Boolean) : undefined;
-      const ecomPriceGuard=routing.route==='ecom_faq' ? enginePriceGuardOpts(c, sysPrompt, userText, replyLang) : undefined;
+      // 🛡️ Facts only: every route's reply goes through the invented-price check, not just Ecom.
+      const ecomPriceGuard=(routing.route==='ecom_faq' ? enginePriceGuardOpts(c, sysPrompt, userText, replyLang) : undefined)
+        || (_bq.facts_only ? {priceSource:`${sysPrompt}\n${userText||''}`, replyLang} : undefined);
       let reply=await engineCallLlmAvoidingRepeat(env, c, sysPrompt, userText, 300, state.botMsgs?.[state.botMsgs.length-1], ecomAllowedLinks, ecomPriceGuard);
       // Reply Quality → AI-error path: one retry before anything goes to the customer.
       let _rqAiError=false, _rqUsedFallback=false;
@@ -35860,10 +36096,44 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         botTrace(c,'fallback_used',{why:mediaType==='voice'?'voice message could not be read':'the AI gave no usable reply (see the AI steps above)',handover:c.handover_enabled==='No'?'off — "not sure I got that" message':'on — callback message',text:fallbackMsg});
         reply=await engineLocalizeReply(env,c,fallbackMsg,replyLang);
       }
+      // 🛡️ Answer quality: the AI's hidden HANDOVER: (not sure) and CHECK: (not in our data) lines.
+      let _bqHand=null;
+      if((_bq.facts_only||_bq.smart_handover) && !_rqUsedFallback){
+        const tg=bqExtractTags(reply);
+        if(tg.handover && _bq.smart_handover) _bqHand={reason:'not_sure', detail:tg.handover};
+        else if(tg.check && _bq.facts_only) _bqHand={reason:'facts_check', detail:tg.check};
+        if(tg.handover || (tg.check && _bq.facts_only)){
+          let said=tg.text;
+          if(!said){
+            said=_bqHand?.reason==='facts_check'?bpCheckReply(replyLang):bqHandoverReply('other', replyLang);
+            if(!['en','ml','ta','hi'].includes(replyLang)) said=await engineLocalizeReply(env, c, said, replyLang);
+          }
+          // "Let me check" (🧠 Smarter agent) still gets its CHECK: line when facts only is off.
+          reply=tg.check && !_bq.facts_only?`CHECK: ${tg.check}\n${said}`:said;
+        }
+        // An invented price that survived the retry: the customer gets "let me check" instead.
+        if(!_bqHand && _bq.facts_only && ecomPriceGuard && engineFindHallucinatedPrice(reply, ecomPriceGuard.priceSource)){
+          _bqHand={reason:'unverified_price', detail:engineFindHallucinatedPrice(reply, ecomPriceGuard.priceSource)};
+          reply=['en','ml','ta','hi'].includes(replyLang)?bpCheckReply(replyLang):await engineLocalizeReply(env, c, bpCheckReply('en'), replyLang);
+        }
+        if(_bqHand) botTrace(c, _bqHand.reason==='not_sure'?'bq_not_sure':'bq_check', {detail:_bqHand.detail||''});
+      }
       // Reply Quality / Travel bot → dead ends: log, then menu, handover or "checking for you".
       const _stuck=await engineRqStuckTurn(env, c, clientId, state, {userText, reply, usedFallback:_rqUsedFallback, aiError:_rqAiError, mediaType, lang:replyLang})
         .catch(e=>{ reportOpsError(env, 'engineRqStuckTurn', e, {clientId}); return null; });
       if(_stuck?.reply && _stuck.reply!==reply) reply=['en','ml','ta','hi'].includes(replyLang)?_stuck.reply:await engineLocalizeReply(env,c,_stuck.reply,replyLang);
+      // 🛡️ Smart handover → the bot could not answer twice in a row: a person takes over.
+      if(!_bqHand && !_stuck?.handover && _bq.smart_handover && c.handover_enabled!=='No'
+        && bqFailedTwice(state.activeHistory||state.history||[], reply, {thisTurnStuck:_rqUsedFallback||_rqAiError})){
+        _bqHand={reason:'failed_twice'};
+        botTrace(c, 'bq_failed_twice', {draft:reply});
+        reply=['en','ml','ta','hi','ar'].includes(replyLang)?bqHandoverReply('other', replyLang):await engineLocalizeReply(env, c, bqHandoverReply('other', 'en'), replyLang);
+      }
+      // 🛡️ Never ask twice: a question about something the customer already told us is dropped.
+      if(_bq.no_repeat_ask && state.bqFacts && !_bqHand && !_stuck?.handover){
+        const r2=bqDropRepeatAsk(reply, state.bqFacts);
+        if(r2!==reply){ botTrace(c, 'bq_no_repeat_ask', {before:reply, after:r2}); reply=r2; }
+      }
       reply=engineSubstituteOrderLinkPlaceholder(reply, c, clientId, '');
       const {text:cleanReply, options:replyOptions}=engineExtractReplyOptions(reply);
       reply=cleanReply;
@@ -36025,8 +36295,14 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       // sent (only meaningful when faqQuickReplies was non-empty in the first place — every other
       // branch it might have taken instead, voice/image/plain text, returns something else) — see
       // engineSendChatwootQuickReply's own comment for why this can't just be faqQuickReplies as-is.
+      // 🛡️ Next step: a reply with no question and no buttons gets two tappable next steps.
+      if(_bq.next_step && !_bqHand && !_stuck?.handover && !_stuck?.menu && botConfig.quick_reply_buttons_enabled!==false
+        && bqIsDeadEndReply(sentText, {userText, hasButtons:!!faqQuickReplies?.length})){
+        faqQuickReplies=bqNextStepButtons({handover:c.handover_enabled!=='No'});
+        botTrace(c, 'bq_next_step', {added:'buttons'});
+      }
       if(_stuck?.menu) faqQuickReplies=_stuck.menu;
-      if(_stuck?.handover) faqQuickReplies=null;
+      if(_stuck?.handover || _bqHand) faqQuickReplies=null;
       // 4L: photos of the products the answer names — only when the customer asked for photos, and
       // at most FOUR_L_MAX_PHOTOS (4L Fashion, Nov 2026: photos of products nobody asked about).
       if(isFourLEcom && routing.route==='ecom_faq' && !routing.media && !_stuck?.handover && _rqIsPhoto(userText)){
@@ -36037,6 +36313,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       const sentReply=await engineDeliverReply(env, c, clientId, convId, sentText, {mediaType, langCode:replyLang, quickReplies:faqQuickReplies, ctx});
       routing.quickReplies=faqQuickReplies?.length ? sentReply : null;
       if(_stuck?.handover) await engineRqHandover(env, c, clientId, convId, state, routing, userText, replyLang, ctx, _stuck.reason);
+      else if(_bqHand) await engineBqHandover(env, c, clientId, convId, state, c.handover_enabled==='No'?null:routing, userText, replyLang, ctx, _bqHand);
       // Auto-send attestation service checklist PDF when the bot's reply names a specific service
       if(routing.route==='travel_faq') await travelMaybeSendAttestPdf(env, clientId, convId, sentText, c).catch(()=>{});
       // Resort/hotel photos, video and brochure — when the lead names one, asks for its media, or the reply recommends it
@@ -49791,6 +50068,7 @@ export default {
       else if(url.pathname.startsWith('/followups/v3/')){ res=await fv3HandleRoute(request, env, FOLLOWUP_V3_DEPS, url); }
       else if(url.pathname.startsWith('/rq/')){ res=await handleRqRoute(request, env, url); }
       else if(url.pathname.startsWith('/bp-voice/')){ res=await handleBpVoiceRoute(request, env, url); }
+      else if(url.pathname.startsWith('/bq-corrections/')){ res=await handleBqCorrectionsRoute(request, env, url); }
       else if(url.pathname.startsWith('/meta/ads-report/')){ res=await marHandleRoute(request, env, META_ADS_REPORT_DEPS, url); }
       else if(url.pathname==='/re/init' && request.method==='GET'){ res=await handleReInit(request, env); }
       else if(url.pathname==='/re/webhook/lead' && request.method==='POST'){ res=await handleReLeadWebhook(request, env); }

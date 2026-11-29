@@ -139,3 +139,21 @@ test('fix switch under a check: off by default, owner switches it on, link butto
   await expect(page.locator('#intHealthList [data-hf="reply_guard"]').first()).toBeChecked();
   await expect(page.locator('#intHealthList [data-hf-link="db_connectivity"]')).toHaveText('⚡ Turn on Fast Leads');
 });
+
+test('Chat Quality Scores lists the weakest chats with a link to open each one', async ({ page }) => {
+  const scores = res('bot_chat_scores', 'Chat Quality Scores', 'chatbot', 'warn', '6 finished chat(s) in 7 days: 3 answered, 1 booked / ordered, 1 handed to the team, 1 stuck · average score 68/100', {
+    hint: 'Some chats end without an answer — check the weakest chats below.',
+    items: [
+      { label: '50/100 · +97150…2222', detail: '2 unanswered — last message: “Oman visa price?”', url: 'https://chat.example.com/app/accounts/1/conversations/2' },
+      { label: '90/100 · +97150…3333', detail: 'handed to the team', url: 'javascript:alert(1)' },
+    ] });
+  await boot(page, { reports: [{ ...REPORT, results: [...REPORT.results, scores] }] });
+  const list = page.locator('#intHealthList');
+  await expect(list).toContainText('AI Chatbot Health');
+  await expect(list).toContainText('average score 68/100');
+  await expect(list).toContainText('50/100 · +97150…2222');
+  await expect(list).toContainText('Oman visa price?');
+  await expect(list.locator('a[href="https://chat.example.com/app/accounts/1/conversations/2"]')).toHaveText('Open chat');
+  // Only https links are shown.
+  await expect(list.locator('a[href^="javascript:"]')).toHaveCount(0);
+});

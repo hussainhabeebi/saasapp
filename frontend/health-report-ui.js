@@ -26,6 +26,10 @@
     (rs||[]).forEach(r=>{ t.total++; if(r.status==='ok')t.passed++; else if(r.status==='fail')t.failed++; else if(r.status==='warn')t.warnings++; else t.not_tested++; });
     return t;
   };
+  // A result's short list (e.g. Chat Quality Scores → the weakest chats), each {label, detail, url}.
+  const safeUrl=u=>/^https:\/\//i.test(String(u||''))?String(u):'';
+  const itemsHtml=r=>Array.isArray(r.items)&&r.items.length?`<div style="margin-top:4px;font-size:12px">
+    ${r.items.map(x=>`<div style="padding:3px 0">• <b>${esc(x.label||'')}</b>${x.detail?` — <span style="color:var(--muted)">${esc(x.detail)}</span>`:''}${safeUrl(x.url)?` <a href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener">Open chat</a>`:''}</div>`).join('')}</div>`:'';
   const overallOf=rs=>(rs||[]).some(r=>r.status==='fail')?'fail':(rs||[]).some(r=>r.status==='warn')?'warn':'ok';
 
   // Before the history has loaded (or for accounts never checked since this report existed),
@@ -156,6 +160,7 @@
           <span title="${WORD[r.status]||''}">${ICON[r.status]||'—'}</span>
           <div style="flex:1;min-width:0"><b>${esc(r.label)}</b>${changeChip(r)}
             <div style="color:var(--muted)">${esc(r.detail||'')}</div>
+            ${itemsHtml(r)}
             ${r.status!=='ok'&&r.status!=='off'?`<div style="font-size:12px;color:var(--muted)">Last successful: ${r.last_ok_at?esc(when(r.last_ok_at)):'never in recorded history'}</div>`:''}
             ${r.status!=='ok'||fixFor(r.key)?.on?fixHtml(r.key):''}
           </div>
