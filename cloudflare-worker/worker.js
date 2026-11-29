@@ -40,6 +40,8 @@ import {TA_PKG_PREFIX,TA_PKG_PDF_PREFIX,TA_PKG_ENQUIRE_PREFIX,taFindPackageInTex
 import {travelStaleProcessClient,travelAutoFollowupOn} from './travel-status-auto.js';
 import {handleUmrahOps} from './umrah-ops-routes.js';
 import {upRunReminders} from './umrah-pro-routes.js';
+import {handlePackagesPro,tppRunDaily,tppRecordEvent,tppPackageAvailability,tppMaybeCaptureReview,tppBotBuild} from './packages-pro-routes.js';
+import {tppOn,tppConfig} from './packages-pro.js';
 import {upOn} from './umrah-pro.js';
 import {TCRM_APP_SENDER,travelCrmOn,travelCrmTripsOn,travelCrmNumbers,travelCrmTripStatusProcessClient,travelCrmProcessEchoes,travelCrmSettingsView,travelCrmSettingsPatch,travelCrmDetect,travelCrmMergeDetection,travelCrmDetectHistory,travelCrmParseTrips} from './travel-crm.js';
 import {taAiItinerary} from './travel-ai-itinerary.js';
@@ -12482,6 +12484,67 @@ async function runUmrahProRemindersForAllClients(env){
       let cur='QAR'; try{ cur=JSON.parse(c.umrah_ops_config||'{}').currency||'QAR'; }catch(e){}
       await upRunReminders(env,c,Number(client_id),uoWaSend,cur);
     }catch(e){ await reportOpsError(env,'Umrah Pro — daily reminders failed',e,{clientId:client_id}).catch(()=>{}); }
+  }
+}
+
+/* ── 📦 Travel Packages Pro (packages-pro-routes.js) — what the add-on needs from this file. ── */
+// One WhatsApp message from the account's own connected number (same as Umrah Pro tools).
+async function tppWaSend(env, c, clientId, graphBody){
+  const creds=await resolveOrDetectMetaCredentials(env,c,clientId,{});
+  if(!creds?.wa_phone_id||!creds?.wa_token) throw new Error('WhatsApp Business API is not connected for this account.');
+  const r=await fetch(`https://graph.facebook.com/v18.0/${creds.wa_phone_id}/messages`, {method:'POST', headers:{Authorization:`Bearer ${creds.wa_token}`, 'Content-Type':'application/json'}, body:JSON.stringify(graphBody)});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(d?.error?.message||'HTTP '+r.status);
+  if(graphBody.type==='template') await logWaTemplateSend(env, clientId, 'packages_pro', {template:graphBody.template?.name||'', phone:graphBody.to});
+  return d?.messages?.[0]?.id||'';
+}
+// The cheapest net fare (no supplier markup — the package's own margin goes on top) for one adult
+// from the account's enabled live suppliers. Nothing is saved to the Live Flights search history.
+async function tppLiveFare(env, cid, search){
+  const input=ltSearchParams({...search, trip_type:search.return_date?'round_trip':'one_way', adults:1, children:0, infants:0});
+  const fxInfo=await ltFxForClient(env,cid,'');
+  input.currency=fxInfo.target;
+  await ltSeedSuppliers(env,cid);
+  const {results:settings}=await env.DB.prepare(`SELECT * FROM live_travel_suppliers WHERE client_id=? AND enabled=1 ORDER BY priority`).bind(cid).all();
+  if(!(settings||[]).length) throw new Error('No live supplier is enabled (Live Flights → Supplier Settings).');
+  let best=null; const errors=[];
+  for(const setting of settings){
+    try{
+      const runtime=await ltSupplierRuntime(env,setting); runtime.client_id=cid;
+      const data=await ltSupplierSearch(runtime,input,env);
+      const ctx={...input, markup_type:'fixed', markup_value:0, fx:fxInfo.fx, client_id:cid};
+      for(const raw of ltExtractOffers(setting.supplier,data).slice(0,50)){
+        const o=ltNormalizeOffer(setting.supplier,raw,ctx);
+        if(o.total_amount>0 && o.fx_status!=='unconverted' && (!best||o.total_amount<best.total_amount)) best=o;
+      }
+    }catch(e){ errors.push(`${setting.supplier}: ${e.message}`); }
+  }
+  if(!best) throw new Error(errors[0]||'No fares found for this route and date.');
+  return {adult:best.total_amount, child:best.total_amount, infant:Math.round(best.total_amount*0.1), currency:best.currency, airline:best.airline_name||best.airline_code||''};
+}
+// A package-level Meta CAPI event for a lead (by id, else matched on the phone number).
+async function tppCapi(env, c, eventKey, who, extra){
+  let lead={Phone:who?.phone?('+'+String(who.phone).replace(/\D/g,'')):''};
+  if(who?.lead_id){
+    const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${Number(who.lead_id)}`).catch(()=>null);
+    const l=r&&r.ok?await r.json().catch(()=>null):null;
+    if(l && String(l.ClientId)===String(c.Id)) lead=l;
+  }
+  return sendMetaCapiEvent(env, c, eventKey, lead, extra);
+}
+const TPP_DEPS={requireSession, getClientById, ensureClientColumns, patchClientFields, json,
+  readTa:(env,c,cid,kind)=>taReadRecords(env,c,cid,kind), liveFare:tppLiveFare, waSend:tppWaSend, capi:tppCapi};
+// Daily (2am cron): release alerts, instalment reminders, trip-day messages, review requests and
+// live fares for accounts with Travel Packages Pro on.
+async function runPackagesProForAllClients(env){
+  if(!env.DB) return;
+  const {results}=await env.DB.prepare(`SELECT DISTINCT client_id FROM tpp_allotments`).all().catch(()=>({results:[]}));
+  for(const {client_id} of results||[]){
+    try{
+      const c=await getClientById(env,client_id).catch(()=>null);
+      if(!tppOn(c)) continue;
+      await tppRunDaily(env,c,Number(client_id),TPP_DEPS);
+    }catch(e){ await reportOpsError(env,'Travel Packages Pro — daily run failed',e,{clientId:client_id}).catch(()=>{}); }
   }
 }
 
@@ -25944,6 +26007,12 @@ export async function engineHandleTravelPackage(env,c,clientId,state,userText,me
   if(mediaType!=='text'||!ltLiveAgencyEnabled(c)||!taResolveTable(c,'packages'))return null;
   const text=String(userText||'').trim();
   if(!text||text.length>300)return null;
+  // 📦 Packages Pro (only when activated): a "5 — lovely trip" answer to the review request
+  // becomes the package's rating.
+  if(phone&&tppOn(c)){
+    const rv=await tppMaybeCaptureReview(env,c,Number(clientId),phone,text);
+    if(rv)return {turn:{route:'travel_package',next:state.stage||'new',preserveCrmStage:true,lang:c.language||'en',serviceCategory:'Package',historyUserText:text,text:rv.text}};
+  }
   const tap=/^(TPKG|TPKGPDF|TPKGENQ):(.+)$/i.exec(text);
   const follow=tap?null:taPackageFollowUp(text);
   if(!tap&&!follow&&text.split(/\s+/).length>20)return null;
@@ -26001,6 +26070,13 @@ export async function engineHandleTravelPackage(env,c,clientId,state,userText,me
   const lang=c.language||'en',convId=state.convId,leadId=state.leadId||'';
   const human=c.handover_enabled!=='No'?[{title:'👤 Talk to Agent',value:'INTRO_HUMAN'}]:[];
   const base={route:'travel_package',next:state.stage||'new',preserveCrmStage:true,lang,serviceCategory:'Package'};
+  // 📦 Packages Pro → package builder in chat (only when activated): "5 days Malaysia, 2 adults
+  // 1 kid" gets up to 3 packages priced for those travellers, each a tap away from its itinerary.
+  if(!pkg&&!tap&&!follow&&tppOn(c)){
+    const built=await tppBotBuild(env,c,Number(clientId),text,packages);
+    if(built)return {turn:{...base,historyUserText:text,text:built.text,
+      buttons:built.options.map(o=>({title:engineTruncateButtonTitle(String(o.pkg.name).trim(),20),value:TA_PKG_PREFIX+taPkgId(o.pkg)}))}};
+  }
   // No package named — a destination one or more packages go to ("bali", "kashmir trip") gets
   // those packages, unless the lead is in the middle of a live flight search.
   let inLocation=[];
@@ -26028,6 +26104,15 @@ export async function engineHandleTravelPackage(env,c,clientId,state,userText,me
     return {turn:{...base,historyUserText:'Package',text:'Sorry, that package is no longer available. Tell us where you would like to go and our team will suggest the best options.',buttons:human}};
   }
   const id=taPkgId(pkg),name=String(pkg.name).trim();
+  // 📦 Packages Pro (only when activated): the lead's interest in this package (lead score, Meta
+  // CAPI per package) and the seats left on its next departure.
+  let tppSeats='';
+  if(tppOn(c)){
+    await tppRecordEvent(env,c,Number(clientId),{package_id:id,phone,lead_id:leadId,kind:mode==='enquire'?'enquire':mode==='pdf'?'pdf':'details'},
+      {capi:tppCapi,value:taPackagePrice(pkg),currency:String(pkg.currency||c.deal_currency||'').toUpperCase()});
+    const next=await tppPackageAvailability(env,c,Number(clientId),id);
+    if(next)tppSeats=next.scarcity?`\n\n🔥 Only *${next.seats_left} seat${next.seats_left===1?'':'s'}* left for ${next.depart_date}.`:`\n\n📅 Next departure: *${next.depart_date}* — ${next.seats_left} seats available.`;
+  }
   const bookBtn={title:'✅ Book Now',value:TA_PKG_ENQUIRE_PREFIX+id};
   // Destination Staff Routing: the package's details still go out, then the teammate takes over.
   const pkgDest=String(pkg.destination||'').split(/[,/&;|]/)[0].trim();
@@ -26048,7 +26133,7 @@ export async function engineHandleTravelPackage(env,c,clientId,state,userText,me
         return engineSendChatwootQuickReply(env,c,clientId,convId,prompt,[bookBtn,...human]);
       }}};
   }
-  const details=taPackageItineraryText(pkg,itin);
+  const details=taPackageItineraryText(pkg,itin)+tppSeats;
   const buttons=[{title:'📄 PDF Itinerary',value:TA_PKG_PDF_PREFIX+id},bookBtn,...human].slice(0,3);
   return {turn:{...base,historyUserText:tap?name:text,text:details,
     deliver:async()=>{
@@ -49573,6 +49658,8 @@ export default {
       else if(url.pathname==='/profiles'||url.pathname.startsWith('/profiles/')){ res=await handleProfiles(request, env); }
       // 🕌 Umrah & Visa Ops — Travel Agency add-on module (umrah-ops-routes.js); off until activated.
       else if(url.pathname.startsWith('/umrah-ops/')){ res=await handleUmrahOps(request, env, UO_DEPS); }
+      // 📦 Travel Packages Pro — Travel Agency add-on (packages-pro-routes.js); off until activated.
+      else if(url.pathname.startsWith('/packages-pro/')){ res=await handlePackagesPro(request, env, TPP_DEPS); }
       else if(url.pathname==='/settings/contacts' && request.method==='GET'){ res=await handleBusinessContactsGet(request, env); }
       else if(url.pathname==='/settings/contacts' && request.method==='POST'){ res=await handleBusinessContactsSave(request, env); }
       else if(url.pathname==='/settings/contacts/logo' && request.method==='POST'){ res=await handleBusinessContactsLogo(request, env); }
@@ -50376,6 +50463,7 @@ export default {
       // 👤 Profiles — passport / visa expiry, birthday and anniversary reminders (passenger-profiles.js).
       ctx.waitUntil(runProfileRemindersForAllClients(env).catch(e=>reportOpsError(env, 'profile reminders', e)));
       ctx.waitUntil(runUmrahProRemindersForAllClients(env).catch(e=>reportOpsError(env, 'umrah pro reminders', e)));
+      ctx.waitUntil(runPackagesProForAllClients(env).catch(e=>reportOpsError(env, 'packages pro daily', e)));
     }
     else if(event.cron==='*/15 * * * *'){
       // Bot replies queued while Chatwoot was unavailable (chatwoot-outbox.js).

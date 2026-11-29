@@ -4715,6 +4715,14 @@ const ROLES = {
               <span id="upStatusBadge" style="font-size:12px;font-weight:700;padding:4px 12px;border-radius:20px;font-family:var(--disp)"></span>
             </div>
 
+            <div id="taTppRow" style="display:none;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0 10px 22px;border-bottom:1px solid var(--line)">
+              <div style="flex:1;min-width:180px"><b>📦 Travel Packages Pro</b> <span class="s-note" style="display:inline">(optional)</span><div class="s-note" style="margin:2px 0 0">16 connected package tools: live-priced packages, builder in chat, seat &amp; room allotments, lead scoring, Meta events per package, ops tasks, visa pack, P&amp;L, instalments, trip messages, reviews, repeat offers, sub-agents. Opens from Travel Agency → 📦 Travel Packages Pro.</div></div>
+              <select class="form-input" id="cfgTppEnabled" style="max-width:160px"><option value="No">Disabled</option><option value="Yes">Enabled</option></select>
+              <button class="save-btn" id="saveTppEnabled">Save</button>
+              <span class="save-msg" id="saveTppEnabledMsg"></span>
+              <span id="tppStatusBadge" style="font-size:12px;font-weight:700;padding:4px 12px;border-radius:20px;font-family:var(--disp)"></span>
+            </div>
+
             <div id="taOptionsRow" style="display:none;padding:10px 0 10px 22px;border-bottom:1px solid var(--line)">
               <div><b>⚙️ Travel Settings</b> <span class="s-note" style="display:inline">(optional)</span><div class="s-note" style="margin:2px 0 0">Live fares &amp; booking, currency, the WhatsApp menu, itinerary options and 📲 Travel CRM tools are all in ✈️ Flights → ⚙️ Travel Settings.</div></div>
             </div>
@@ -23729,6 +23737,13 @@ function initTaSettings(){
       clientRecord.umrah_ops_enabled=d.enabled?'Yes':'No'; clientRecord.umrah_finance_enabled=d.finance_enabled?'Yes':'No'; clientRecord.umrah_pro_enabled=d.pro_enabled?'Yes':'No';
       uoSettingsFill();
     }).catch(()=>{});
+    // 📦 Travel Packages Pro (worker /packages-pro/settings) — its own switch.
+    fetch(`${WORKER_BASE}/packages-pro/settings`,{headers:ncAuthHeaders()}).then(r=>r.ok?r.json():null).then(d=>{
+      if(!d||typeof d.enabled!=='boolean')return;
+      clientRecord.pkg_pro_enabled=d.enabled?'Yes':'No';
+      tppSettingsFill();
+      if(typeof tvApply==='function') tvApply();
+    }).catch(()=>{});
   }
   // Saved by the worker (D1, mirrored onto CLIENTS) — read it rather than trusting the CLIENTS copy.
   if(clientRecord.ta_enabled==='Yes'){
@@ -23763,6 +23778,7 @@ function updateAgencyTabVisibility(){
   const uoRow=$id('taUoRow'); if(uoRow) uoRow.style.display=enabled?'flex':'none';
   const ufRow=$id('taUfRow'); if(ufRow) ufRow.style.display=enabled&&clientRecord.umrah_ops_enabled==='Yes'?'flex':'none';
   const upRow=$id('taUpRow'); if(upRow) upRow.style.display=enabled&&clientRecord.umrah_ops_enabled==='Yes'?'flex':'none';
+  const tppRow=$id('taTppRow'); if(tppRow) tppRow.style.display=enabled?'flex':'none';
   [$id('dnAgencyTab'),$id('bnAgencyTab'),$id('moreAgencyTab')].forEach(el=>{if(el)el.style.display=enabled?'':'none';});
   if(typeof tvApply==='function') tvApply();
   if(typeof tcInitSettings==='function') tcInitSettings(); // 📲 Travel CRM tools (travel-crm.js)
@@ -23838,6 +23854,27 @@ async function uoSettingsSave(body,btnId,msgId){
 $id('saveUoEnabled').addEventListener('click',()=>uoSettingsSave({enabled:$id('cfgUoEnabled').value==='Yes'},'saveUoEnabled','saveUoEnabledMsg'));
 $id('saveUfEnabled').addEventListener('click',()=>uoSettingsSave({finance_enabled:$id('cfgUfEnabled').value==='Yes'},'saveUfEnabled','saveUfEnabledMsg'));
 $id('saveUpEnabled').addEventListener('click',()=>uoSettingsSave({pro_enabled:$id('cfgUpEnabled').value==='Yes'},'saveUpEnabled','saveUpEnabledMsg'));
+// 📦 Travel Packages Pro switch (worker PUT /packages-pro/settings — owner or CRM admin only; the
+// worker refuses anyone else and says so). Same switch as Travel Agency → 🧩 Modules.
+function tppSettingsFill(){
+  const on=clientRecord.pkg_pro_enabled==='Yes';
+  const a=$id('cfgTppEnabled'); if(a) a.value=on?'Yes':'No';
+  _renderModuleBadge('tppStatusBadge',on);
+}
+$id('saveTppEnabled').addEventListener('click',async()=>{
+  const btn=$id('saveTppEnabled'),msg=$id('saveTppEnabledMsg');
+  btn.disabled=true; msg.textContent=''; msg.className='save-msg';
+  try{
+    const r=await fetch(`${WORKER_BASE}/packages-pro/settings`,{method:'PUT',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify({enabled:$id('cfgTppEnabled').value==='Yes'})});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
+    clientRecord.pkg_pro_enabled=d.enabled?'Yes':'No';
+    tppSettingsFill();
+    if(typeof tvApply==='function') tvApply();
+    msg.textContent='✓ Saved';
+  }catch(e){ msg.textContent=e.message; msg.className='save-msg err'; }
+  finally{ btn.disabled=false; }
+});
 
 // Travel Settings (itinerary PDF, live fares, currency, WhatsApp menu) are edited in Live Agency →
 // ⚙️ Travel Settings (live-travel-agency.html); taOptionsApply above still mirrors the saved values.
@@ -26505,7 +26542,7 @@ async function deleteHospBooking(id){
 <script src="health-report-ui.js?v=1"></script>
 <script src="followup-pro-ui.js?v=1"></script>
 <script src="travel-status.js?v=11"></script>
-<script src="travel-view.js?v=15"></script>
+<script src="travel-view.js?v=16"></script>
 <script src="travel-crm.js?v=4"></script>
 <!-- Hospitality Front Desk menu + new Home on desktop (hospitality-view.js) -->
 <script src="hospitality-view.js?v=1"></script>

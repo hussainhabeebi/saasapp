@@ -10015,6 +10015,51 @@ Flights → ⚙️ Travel Settings → 🕌 Umrah Modules (`CLIENTS.umrah_pro_en
 - Tests: `cloudflare-worker/umrah-pro.test.js` (incl. the ICAO specimen MRZ) and Pro cases in
   `frontend/tests/umrah-ops.spec.js`.
 
+### 📦 Travel Packages Pro (Travel Agency add-on — `cloudflare-worker/packages-pro*.js`, `frontend/packages-pro-ui.js`)
+Off for every account until it is activated (owner or CRM admin only) in **Travel Agency → 🧩 Modules**,
+**Settings → Modules & Tabs** (under Travel Agency) or **Flights → ⚙️ Travel Settings → 📦 Packages Pro**
+(`CLIENTS.pkg_pro_enabled`, settings in `CLIENTS.pkg_pro_config`). Needs the Travel Agency module on.
+Once on, the **📦 Travel Packages Pro** tab appears in Travel Agency (and Catalogue → Travel Packages Pro
+in the travel workspace). The existing 📦 Packages tab, `ta_packages` and the bot behave exactly as
+before for accounts that haven't activated it. Pro keeps its own data in D1 (`tpp_*` tables, created on
+first use), keyed by the package's record id; turning it off hides it and keeps everything.
+
+Activating turns on all 16 features as one chain; each can be switched off in the tab's ⚙️ Settings.
+Switching a feature on also switches on what it needs; switching one off also switches off what
+depends on it (`TPP_FEATURES[].needs` in `packages-pro.js`):
+
+| # | Feature | Needs | What it connects |
+|---|---|---|---|
+| 1 | Live-priced packages | — | Pricing per package (land / flights / visa / margin). Flights "Live fare" use the account's enabled Live Flights suppliers (net fare, no supplier markup) — refreshed nightly for packages with an open departure (max 10 a day) or on demand. |
+| 2 | Package builder in chat | 1 | "5 days Malaysia, 2 adults 1 kid" → the bot answers with up to 3 packages priced for those travellers, each a tap away from its itinerary. |
+| 3 | Seat & room allotment | — | Departures with seats / rooms held. A booking takes seats in one conditional INSERT, so the last seat can't be sold twice. The bot adds "🔥 Only N seats left" / next departure to package details. |
+| 4 | Allotment release alerts | 3, 5 | Close to the release date, warm / hot leads of that package get a WhatsApp alert (once each). |
+| 5 | Package interest → lead score | — | The bot logs details / PDF / Book taps per package; quotes and bookings too. Score fades over 14 days → hot / warm / cold. |
+| 6 | Package-level Meta CAPI | 5 | ViewContent / AddToCart / InitiateCheckout / Purchase (with value) per lead and package, through the existing Meta CAPI settings. |
+| 7 | Booking → ops automatically | 3 | Each booking creates its tasks: passports, rooming, tickets, ID cards, documents. |
+| 8 | Visa package auto-attached | 7 | The package's destination is matched to a 🛂 Visa record; its task carries the documents list. |
+| 9 | Package P&L | 1 | Sold vs cost (from the pricing at booking) vs sub-agent commission, per departure; collected and due. |
+| 10 | Instalment plans | 9 | Deposit + monthly payments, last one N days before departure; reminders 3 days before and when overdue. |
+| 11 | Day-by-day trip messages | 7 | Each trip morning, that day's plan (🗺️ itinerary with the package's name, or "Day 1 – …" in its notes) to every traveller who agreed. |
+| 12 | Package-group broadcast | 7 | One message to everyone on a departure. |
+| 13 | Post-trip review → rating | 11 | N days after return the customer is asked 1–5; a "5 lovely trip" reply in chat is saved and shown as the package rating. |
+| 14 | Repeat-traveller offers | 7, 5 | Past travellers (last trip ≥ N days ago) with the open departure that fits them; one-tap send. |
+| 15 | Package demand analytics | 5 | Leads → viewed → quoted → tapped Book → booked per package, flags "interest, no bookings". |
+| 16 | Sub-agent package sharing | 9 | Sub-agent codes with a commission %, entered on a booking; commission shown per agent and in P&L. |
+
+- **Roles:** owner / CRM admin / general manager see costs, margins, P&L, commissions and settings; the
+  rest of the team can quote, book and message but never sees costs.
+- **WhatsApp:** from the account's own WhatsApp Business API number, only to bookings ticked "customer
+  agreed to WhatsApp updates" (release alerts and repeat offers go to leads who chatted about the
+  package). Every message is claimed in `tpp_msg_log` first, so it is never sent twice. Outside the
+  24-hour window a message needs an approved template, named per event in ⚙️ Settings (the text goes
+  in as `{{1}}`).
+- **🎫 Bookings:** a Pro booking can also be copied into the existing Bookings list (ticked by default).
+- **Daily run:** the 2am cron (`runPackagesProForAllClients`) completes finished trips and sends release
+  alerts, instalment reminders, trip-day messages and review requests, then refreshes live fares;
+  "Run today's automations now" in 🧭 Trip & Messages does the same.
+- Tests: `cloudflare-worker/packages-pro.test.js` and `frontend/tests/packages-pro.spec.js`.
+
 ## AI Reply plan rules (`ai-reply-access.js`)
 Applies to **new clients only**. Signup (`provisionNewClientRecord` and the pre-provisioned signup
 path) adds an `ai_reply_access` row with `policy='v1'`. Clients created before this have no row and
