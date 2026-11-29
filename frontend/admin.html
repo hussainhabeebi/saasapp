@@ -693,6 +693,34 @@ body{font-family:var(--body);background:var(--bg);color:var(--ink);min-height:10
         <small style="color:var(--muted);display:block;margin-top:4px">Only admin can enable this. Adds the 🤖 CEO Bot tab to the client's Projects page (account owner only) — staff-task manager on its own WhatsApp number.</small>
       </div>
 
+      <div class="modal-form-group" id="ai-reply-box" style="border:1px solid var(--border,#e5e7eb);border-radius:10px;padding:12px">
+        <label>🤖 AI Reply (plan rules)</label>
+        <div id="ai-reply-status" style="font-size:13px;margin:6px 0 10px">Loading…</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+          <button type="button" class="btn-cancel" data-ai-action="enable">Turn AI Reply ON</button>
+          <button type="button" class="btn-cancel" data-ai-action="disable">Turn AI Reply OFF</button>
+        </div>
+        <div id="ai-reply-new-controls" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px">
+          <span style="font-size:12px;color:var(--muted)">Extend free period:</span>
+          <button type="button" class="btn-cancel" data-ai-action="extend" data-days="7">+7 days</button>
+          <button type="button" class="btn-cancel" data-ai-action="extend" data-days="15">+15 days</button>
+          <button type="button" class="btn-cancel" data-ai-action="extend" data-days="30">+30 days</button>
+        </div>
+        <div id="ai-reply-allow-controls" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px">
+          <span style="font-size:12px;color:var(--muted)">Allow manually until:</span>
+          <input type="date" id="ai-allow-until" style="max-width:160px">
+          <button type="button" class="btn-cancel" data-ai-action="allow">Allow</button>
+          <button type="button" class="btn-cancel" data-ai-action="revoke_allow">Remove manual allow</button>
+          <button type="button" class="btn-cancel" data-ai-action="reset_channels" title="Frees every AI channel slot; channels take them again as AI answers">Reset AI channels</button>
+        </div>
+        <div id="ai-reply-enroll-controls" style="margin-top:8px">
+          <button type="button" class="btn-cancel" data-ai-action="enroll" title="Puts this existing client on the new plan rules, with 15 free days from today">Move to new plan rules</button>
+        </div>
+        <input type="text" id="ai-reply-reason" placeholder="Reason (saved in the change history)" style="margin-top:8px;width:100%">
+        <div id="ai-reply-log" style="font-size:12px;color:var(--muted);margin-top:8px"></div>
+        <small style="color:var(--muted);display:block;margin-top:6px">These buttons save straight away (no need to press Save Changes). When AI Reply is off or not allowed, messages still reach the CRM — only the AI reply is skipped. Plans: ₹899 no AI Reply · ₹1999 3 channels · ₹3999 5 · ₹6999 10. New clients get 15 free days, and 15 more days if a paid plan stops being active.</small>
+      </div>
+
       <div id="save-status"></div>
     </div>
     <div class="edit-modal-footer">
@@ -1322,7 +1350,68 @@ function openEditModal(clientId) {
   document.getElementById('btn-save-modal').disabled = false;
 
   editOverlay.classList.remove('hidden');
+  loadAiReply(clientId);
 }
+
+// ── 🤖 AI Reply (Worker: /admin/ai-reply, ai-reply-access.js) ──
+const AI_STATUS_LABELS = {
+  legacy: '✅ On — existing client, old rules (no plan limits)',
+  active: '✅ On — plan active',
+  admin_allowed: '✅ On — allowed manually by admin',
+  trial: '🟡 On — free trial',
+  grace: '🟠 On — plan inactive, grace period',
+  expired: '⛔ Off — free period ended (CRM still works)',
+  plan_no_ai: '⛔ Off — plan has no AI Reply (₹899)',
+  off: '⛔ Off — switched off by admin',
+};
+function renderAiReply(d) {
+  const lines = [`<b>${escHtml(AI_STATUS_LABELS[d.status] || d.status)}</b>`];
+  if (d.policy === 'new' && d.free_until) lines.push(`Free AI Reply until <b>${escHtml(d.free_until.slice(0, 10))}</b>${d.days_left ? ` (${d.days_left} day${d.days_left === 1 ? '' : 's'} left)` : ''}${d.in_grace ? ' · grace' : ''}`);
+  if (d.admin_allow) lines.push(`Manual allow: ${d.admin_allow_until ? 'until ' + escHtml(d.admin_allow_until.slice(0, 10)) : 'no end date'}`);
+  lines.push(`AI channels: ${d.channels_used}${d.channel_limit == null ? ' (no limit)' : ' / ' + d.channel_limit} · Plan: ${escHtml(d.plan_tier || 'none')} ${d.plan_active ? '(active)' : '(not active)'}`);
+  document.getElementById('ai-reply-status').innerHTML = lines.join('<br>');
+  const isNew = d.policy === 'new';
+  document.getElementById('ai-reply-new-controls').style.display = isNew ? 'flex' : 'none';
+  document.getElementById('ai-reply-allow-controls').style.display = isNew ? 'flex' : 'none';
+  document.getElementById('ai-reply-enroll-controls').style.display = isNew ? 'none' : 'block';
+  document.getElementById('ai-reply-log').innerHTML = (d.log || []).length
+    ? 'History:<br>' + d.log.map(l => `${escHtml(String(l.at).slice(0, 16).replace('T', ' '))} — ${escHtml(l.action)}${l.detail ? ' ' + escHtml(l.detail) : ''}${l.reason ? ' · ' + escHtml(l.reason) : ''}`).join('<br>')
+    : '';
+}
+async function loadAiReply(clientId) {
+  const box = document.getElementById('ai-reply-status');
+  box.textContent = 'Loading…';
+  try {
+    const res = await fetch(`${CONFIG.WORKER_BASE}/admin/ai-reply?client_id=${encodeURIComponent(clientId)}`, { headers: { 'Authorization': 'Bearer ' + adminSessionToken } });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (editingId == clientId) renderAiReply(data);
+  } catch (e) { box.textContent = 'Could not load AI Reply status: ' + e.message; }
+}
+document.getElementById('ai-reply-box').addEventListener('click', async e => {
+  const btn = e.target.closest('[data-ai-action]');
+  if (!btn || !editingId) return;
+  const action = btn.dataset.aiAction;
+  const body = { client_id: editingId, action, reason: document.getElementById('ai-reply-reason').value };
+  if (action === 'extend') body.days = Number(btn.dataset.days);
+  if (action === 'allow') { const v = document.getElementById('ai-allow-until').value; if (v) body.until = v + 'T23:59:59Z'; }
+  if (action === 'enroll' && !confirm('Move this existing client to the new AI Reply plan rules? They get 15 free days from today, then AI Reply follows their plan.')) return;
+  if (action === 'disable' && !confirm('Switch AI Reply OFF for this client? Messages still reach the CRM.')) return;
+  btn.disabled = true;
+  try {
+    const res = await fetch(`${CONFIG.WORKER_BASE}/admin/ai-reply`, {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + adminSessionToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    renderAiReply(data);
+    document.getElementById('ai-reply-reason').value = '';
+    showToast('AI Reply updated', 'success');
+  } catch (err) { showToast('AI Reply: ' + err.message, 'error'); }
+  finally { btn.disabled = false; }
+});
 
 document.getElementById('btn-close-modal').addEventListener('click', closeModal);
 document.getElementById('btn-cancel-modal').addEventListener('click', closeModal);
