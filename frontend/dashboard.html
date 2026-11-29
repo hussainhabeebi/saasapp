@@ -3310,6 +3310,73 @@ const ROLES = {
           </div>
         </div>
 
+        <!-- Persona & Tone → 🛡️ Answer quality & safety (cloudflare-worker/bot-quality.js bqConfig).
+             Eight more switches, all off until the account turns them on. Corrections: /bq-corrections/*. -->
+        <div class="card" style="margin-bottom:14px" id="bqCard">
+          <div class="settings-section" style="margin-bottom:0">
+            <div class="s-head">🛡️ Answer quality &amp; safety</div>
+            <div class="s-note">Optional. Every switch is off until you turn it on, and each works on its own. Your other bot settings don’t change.</div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">✅ Only answer from known facts</label>
+              <div class="s-note">Prices, fares, rates, availability, policies and dates come only from your own data (prompt, Knowledge Base, products, travel and hotel data). If the answer isn’t there, the bot says “Let me check this and get back to you”, and the chat is handed to your team with the <code>bot-checking</code> label and a private note saying what to check. It never makes up a number: a price that isn’t in your data is never sent.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bq_facts_only"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🤝 Hand over when the bot is unsure</label>
+              <div class="s-note">The chat goes to your team (Human Deals, <code>bot-handover</code> label, owner alert) with a private note saying why and what the customer already told the bot, when:<br>• the bot isn’t confident its answer is right<br>• the customer is angry or upset<br>• the customer asks for a person, a call or a manager<br>• there’s a payment or refund problem (“money deducted”, “charged twice”)<br>• the bot couldn’t answer twice in a row<br>Respects Human Handover: if handover is off, the team still gets the note but the bot keeps the chat.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bq_smart_handover"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🧾 Never ask twice</label>
+              <div class="s-note">The bot keeps a running record of what each customer has told it: dates, number of people, budget, from / to, destination and name. It uses those details and never asks for them again, even after many messages. A question about something already known is removed from the reply.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bq_no_repeat_ask"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">👋 Remember returning customers</label>
+              <div class="s-note">A customer writing again after a day is welcomed back with what they asked for or booked last time: “Welcome back Ravi! Same Kochi → Dubai route as last time?” Old dates are never assumed for a new trip.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bq_returning"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">➡️ Always end with a next step</label>
+              <div class="s-note">Every reply ends with a clear question or tappable choices (WhatsApp buttons and lists) instead of a dead end. If a reply still has no question and no buttons, “Ask another question” and “Talk to our team” buttons are added. A customer saying thanks or bye gets a normal friendly close.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bq_next_step"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">📊 Rate the bot’s chats (Health Check)</label>
+              <div class="s-note">Each finished chat (quiet for 6 hours) gets a score out of 100 and an outcome: answered, booked / ordered, handed to the team or stuck. Settings → Integrations → Health Check shows the totals and the 5 weakest chats with a link to open each one.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bq_chat_scores"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🎓 Learn from staff corrections</label>
+              <div class="s-note">When someone on your team replies right after a bot reply (within 30 minutes, before the customer writes again), the bot saves that pair. On similar questions later, it answers the way your team did. Prices and dates still come only from your data. You can switch off or delete any pair below.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bq_learn_corrections"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🚦 Daily limits</label>
+              <div class="s-note">Caps on how much the bot does in a day, so a loop or a spammer can’t run up cost. When a chat reaches its limit, the bot stops answering it, the chat goes to your team with a note and the <code>bot-limit</code> label. When the whole account reaches its limit, the bot pauses until tomorrow and the owner gets one email. Counters reset every day (UTC).</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bq_limits"><option value="No">Off</option><option value="Yes">On</option></select></div>
+              <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px">
+                <div style="min-width:200px"><div class="s-note" style="margin-bottom:4px">Bot replies per chat per day</div>
+                  <select class="form-input" id="cfgBqLimitChat"><option value="10">10</option><option value="20">20</option><option value="30">30</option><option value="50">50</option><option value="100">100</option></select></div>
+                <div style="min-width:200px"><div class="s-note" style="margin-bottom:4px">Bot replies per day (whole account)</div>
+                  <select class="form-input" id="cfgBqLimitDay"><option value="100">100</option><option value="200">200</option><option value="500">500</option><option value="1000">1,000</option><option value="2000">2,000</option><option value="5000">5,000</option></select></div>
+                <div style="min-width:200px"><div class="s-note" style="margin-bottom:4px">AI replies written per day</div>
+                  <select class="form-input" id="cfgBqLimitAi"><option value="200">200</option><option value="500">500</option><option value="1000">1,000</option><option value="1500">1,500</option><option value="3000">3,000</option><option value="5000">5,000</option><option value="10000">10,000</option></select></div>
+              </div>
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px">
+              <button class="save-btn" id="saveBotQuality">Save</button>
+              <span class="save-msg" id="saveBotQualityMsg"></span>
+            </div>
+            <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--line)" id="bqCorrectionsBox">
+              <label class="form-label">🎓 Learned from your team</label>
+              <div class="s-note">What the bot said, and how your team corrected it. Switch off or delete a pair the bot shouldn’t learn from.</div>
+              <div class="save-msg" id="bqCorrectionsMsg" style="margin-top:6px"></div>
+              <div id="bqCorrectionsList" style="margin-top:8px;max-width:760px">Loading…</div>
+            </div>
+          </div>
+        </div>
+
         <div class="card" style="margin-bottom:14px" id="manglishWordsCard">
           <div class="settings-section" style="margin-bottom:0">
             <div class="s-head">🔤 Malayalam Manglish Words</div>
@@ -15974,6 +16041,7 @@ function populateBotBehaviorPage(){
   $id('cfgBpStrictWait').value=[0,10,20,30].includes(Number(botConfig.bp_strict_wait_s))&&botConfig.bp_strict_wait_s!==''&&botConfig.bp_strict_wait_s!=null?String(Number(botConfig.bp_strict_wait_s)):'20';
   bpOfficeAgentPopulate(botConfig);
   bpSmartPopulate(botConfig);
+  bqPopulate(botConfig);
   $id('cfgRqOpenerSignatures').value=botConfig.rq_opener_signatures||'';
   $id('cfgRqFactSheet').value=botConfig.rq_fact_sheet_text||'';
   $id('cfgRqUnknownReply').value=botConfig.rq_unknown_reply||'';
@@ -16162,6 +16230,63 @@ $id('bpVoiceDescribe').addEventListener('click',async()=>{
     msg.textContent='Done. Edit the notes if needed, then press Save';
   }catch(e){ msg.textContent=e.message; }
 });
+// 🛡️ Answer quality & safety — bot_config keys deleted when off; corrections via /bq-corrections/*.
+const BQ_TOGGLE_KEYS=['bq_facts_only','bq_smart_handover','bq_no_repeat_ask','bq_returning','bq_next_step','bq_chat_scores','bq_learn_corrections','bq_limits'];
+const BQ_LIMIT_FIELDS=[['cfgBqLimitChat','bq_limit_chat',30],['cfgBqLimitDay','bq_limit_day',500],['cfgBqLimitAi','bq_limit_ai',1500]];
+function bqPopulate(botConfig){
+  BQ_TOGGLE_KEYS.forEach(key=>{ $id('cfg_'+key).value=botConfig[key]===true?'Yes':'No'; });
+  BQ_LIMIT_FIELDS.forEach(([id,key,def])=>{
+    const sel=$id(id), v=String(Number(botConfig[key]));
+    sel.value=[...sel.options].some(o=>o.value===v)?v:String(def);
+  });
+  bqCorrectionsLoad();
+}
+$id('saveBotQuality').addEventListener('click',async()=>{
+  let botConfig={}; try{ botConfig=JSON.parse(clientRecord.bot_config||'{}'); }catch(e){}
+  BQ_TOGGLE_KEYS.forEach(key=>{ if($id('cfg_'+key).value==='Yes') botConfig[key]=true; else delete botConfig[key]; });
+  BQ_LIMIT_FIELDS.forEach(([id,key,def])=>{
+    const v=Number($id(id).value);
+    if(botConfig.bq_limits && v!==def) botConfig[key]=v; else delete botConfig[key];
+  });
+  await saveField('saveBotQuality','saveBotQualityMsg',{bot_config:JSON.stringify(botConfig)});
+});
+async function bqCorrectionsApi(path, body){
+  const r=await fetch(`${CONFIG.WORKER_BASE}/bq-corrections${path}`, body?{method:'POST', headers:{Authorization:'Bearer '+sessionToken, 'Content-Type':'application/json'}, body:JSON.stringify(body)}:{headers:{Authorization:'Bearer '+sessionToken}});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
+  return d;
+}
+let _bqCorrections=[];
+function bqCorrectionsRender(){
+  const box=$id('bqCorrectionsList');
+  if(!_bqCorrections.length){ box.innerHTML='<div class="s-note">Nothing learned yet. Turn on “Learn from staff corrections” and pairs appear here when your team replies right after the bot.</div>'; return; }
+  box.innerHTML=_bqCorrections.map(x=>`<div style="padding:8px 0;border-bottom:1px solid var(--line);${x.enabled?'':'opacity:.55'}" data-id="${x.id}">
+    <div class="s-note" style="margin-bottom:2px">${esc(String(x.created_at||'').slice(0,10))}${x.staff_name?' · '+esc(x.staff_name):''}${x.enabled?'':' · off'}</div>
+    ${x.customer_text?`<div><b>Customer:</b> ${esc(x.customer_text)}</div>`:''}
+    <div><b>Bot said:</b> ${esc(x.bot_text)}</div>
+    <div><b>Team replied:</b> ${esc(x.staff_text)}</div>
+    <div style="margin-top:4px;display:flex;gap:12px">
+      <a href="#" onclick="bqCorrectionToggle(${x.id});return false">${x.enabled?'Switch off':'Switch on'}</a>
+      <a href="#" onclick="bqCorrectionDelete(${x.id});return false">Delete</a>
+    </div></div>`).join('');
+}
+async function bqCorrectionsLoad(){
+  try{ _bqCorrections=(await bqCorrectionsApi('/list')).corrections||[]; bqCorrectionsRender(); }
+  catch(e){ $id('bqCorrectionsList').textContent='Couldn’t load corrections: '+e.message; }
+}
+async function bqCorrectionDo(path, body, msg){
+  $id('bqCorrectionsMsg').textContent='Saving…';
+  try{ _bqCorrections=(await bqCorrectionsApi(path, body)).corrections||[]; bqCorrectionsRender(); $id('bqCorrectionsMsg').textContent=msg; }
+  catch(e){ $id('bqCorrectionsMsg').textContent=e.message; }
+}
+async function bqCorrectionToggle(id){
+  const x=_bqCorrections.find(s=>s.id===id); if(!x) return;
+  await bqCorrectionDo('/toggle', {id, enabled:!x.enabled}, x.enabled?'Switched off ✓':'Switched on ✓');
+}
+async function bqCorrectionDelete(id){
+  if(!confirm('Delete this correction?')) return;
+  await bqCorrectionDo('/delete', {id}, 'Deleted ✓');
+}
 function rqApplyRecommended(){
   RQ_TOGGLE_KEYS.forEach(key=>{ if(key!=='rq_fact_sheet'||$id('cfgRqFactSheet').value.trim()) $id('cfg_'+key).value='Yes'; });
   $id('saveReplyQualityMsg').textContent=$id('cfgRqFactSheet').value.trim()?'Recommended set selected — press Save':'Recommended set selected (fill the shop facts to use the fact sheet) — press Save';
