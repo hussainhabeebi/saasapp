@@ -78,6 +78,9 @@ test.describe('travel workspace', () => {
     await page.locator('#travelNav .dnTab[data-page="departures"]').click();
     const dep = page.locator('#tvDepBody');
     await expect(dep.locator('.tv-ev.booking', { hasText: 'Meera' }).first()).toBeVisible();
+    // Asha travels in 3 days — next month near a month's end, so open the month her trip is in.
+    // @ts-ignore
+    await page.evaluate((m) => { _tvCalMonth = m; renderDepartures(); }, iso(3).slice(0, 7));
     await expect(dep.locator('.tv-row', { hasText: 'Asha' }).first()).toBeVisible();
     await dep.locator('input[type="checkbox"]').uncheck();
     await expect(dep.locator('.tv-row', { hasText: 'Asha' })).toHaveCount(0);
