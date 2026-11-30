@@ -4,7 +4,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { engineHandleAirIndia, airFormSubmitted, ltTravelSettingsNormalize } from './worker.js';
-import { airParseTyped, airCleanDetails, airMissing, airPortalLink, airDecide, airTapValue, airParseAiReply, airTwoLines,
+import { airParseTyped, airCleanDetails, airMissing, airPortalLink, airDecide, airTapValue, airParseAiReply, airTwoLines, airSameQuestion,
   airFormFlowJson, airBuildAiPrompt, airWelcomeText, AIR_FORM_SCREEN } from './airindia-flow.js';
 
 const TODAY=new Date('2026-11-30T10:00:00Z');
@@ -33,6 +33,9 @@ describe('travel details', ()=>{
   });
   test('the WhatsApp form has the six Travel Details fields', ()=>{
     const j=airFormFlowJson(), form=j.screens[0].layout.children[0];
+    assert.equal(j.data_api_version, '3.0', 'an endpoint form must declare it or Meta will not publish it');
+    assert.deepEqual(j.routing_model, {TRAVEL_DETAILS:['SUCCESS'],SUCCESS:[]});
+    assert.deepEqual(form['init-values'], {adults:'1',children:'0',infants:'0'});
     assert.equal(j.screens[0].id, AIR_FORM_SCREEN);
     assert.equal(j.screens[0].title, 'Travel Details');
     assert.deepEqual(form.children.filter(x=>x.name).map(x=>x.label), ['Origin','Destination','Departure Date','Adults (12+ yrs)','Children (2–11 yrs)','Infants (<2 yrs)']);
@@ -54,12 +57,11 @@ describe('decisions', ()=>{
     assert.equal(airDecide({step:'form'},'CCJ to DXB 5 Dec',{today:TODAY}).type, 'details');
     assert.equal(airDecide({step:'menu'},'Is there a lounge?').type, 'ai');
   });
-  test('quiet after an unknown question until a flow option is tapped', ()=>{
-    const muted={step:'menu',muted:true};
-    assert.equal(airDecide(muted,'what about visa?').type, 'silent');
-    assert.equal(airDecide(muted,'📋 Menu').type, 'welcome');
-    assert.equal(airDecide(muted,'AIR:book').type, 'form');
-    assert.equal(airDecide(muted,'menu').type, 'welcome');
+  test('the same out-of-scope question, asked again', ()=>{
+    assert.equal(airSameQuestion('is the lounge open at night?','Is the lounge open at night??'), true);
+    assert.equal(airSameQuestion('lounge open at night?','is the lounge open at night'), true);
+    assert.equal(airSameQuestion('do you sell travel insurance?','can I bring my cat on board'), false);
+    assert.equal(airSameQuestion('',''), false);
     assert.equal(airTapValue('📋 Main menu'), 'AIR:menu');
   });
   test('AI replies: two lines at most, unknown when empty', ()=>{
@@ -68,9 +70,10 @@ describe('decisions', ()=>{
     assert.equal(airParseAiReply('{"known":false,"answer":"x"}').known, false);
     assert.equal(airParseAiReply('nope'), null);
     assert.equal(airTwoLines('a\n\nb\nc'), 'a\nb');
+    assert.ok(airTwoLines('Economy fares include 30 kg checked baggage and 7 kg cabin baggage on all routes. '.repeat(5)).length<=221, 'kept short');
     const p=airBuildAiPrompt({text:'baggage?',agency:'ABC',kb:'Economy: 30 kg checked baggage.',today:TODAY});
     assert.match(p.system, /Economy: 30 kg/);
-    assert.match(p.system, /TWO short lines/);
+    assert.match(p.system, /ONE short sentence/);
     assert.match(airWelcomeText('ABC Travels','Maya'), /^Greetings! I'm \*Maya\*.*travelling with \*ABC Travels\*/);
   });
   test('settings', ()=>{
@@ -91,14 +94,14 @@ class D1Statement {
 }
 class D1Database { constructor(){this.db=new DatabaseSync(':memory:');} prepare(sql){return new D1Statement(this.db,sql);} }
 
-test('worker: greeting → Booking → form → typed details → search card → portal link; AI answers or stays quiet', async()=>{
-  const env={DB:new D1Database(),GEMINI_API_KEY:'k'},realFetch=globalThis.fetch,meta=[],chatwoot=[],prompts=[];
+test('worker: greeting → Booking → form → search card → portal; short answers, out-of-scope note, repeat → silent handover', async()=>{
+  const env={DB:new D1Database(),GEMINI_API_KEY:'k',AIRINDIA_FLOW_DELAY_MS:5},realFetch=globalThis.fetch,meta=[],chatwoot=[],prompts=[];
   let aiReply=null;
   globalThis.fetch=async(url,opts={})=>{
     const u=String(url);
     if(u.includes('generativelanguage.googleapis.com')){prompts.push(String(opts.body||''));return Response.json({candidates:[{content:{parts:[{text:typeof aiReply==='string'?aiReply:JSON.stringify(aiReply)}]}}]});}
     if(u.startsWith('https://graph.facebook.com/')){meta.push(JSON.parse(opts.body));return new Response('{}');}
-    if(u.startsWith('https://cw.test/')){const b=opts.body;chatwoot.push({url:u,body:typeof b==='string'?b:''});return new Response('{"id":1}');}
+    if(u.startsWith('https://cw.test/')){const b=opts.body;chatwoot.push({url:u,body:typeof b==='string'?b:(b?.get?String(b.get('content')||''):'')});return new Response('{"id":1}');}
     return new Response('{}',{status:404});
   };
   try{
@@ -125,23 +128,51 @@ test('worker: greeting → Booking → form → typed details → search card �
     await r.turn.deliver();
     assert.match(r.turn.text, /Please reply with your \*travel details\*/);
 
-    // A question in between: answered in 2 lines from the KB, back to the flow.
+    // A question in between: a short answer from the KB now, the current step (the form) again
+    // 5 seconds later as the next message.
     aiReply={known:true,answer:'Economy fares include *30 kg* checked baggage.',book:false,agent:false};
     r=await engineHandleAirIndia(env,c,9,state,phone,'','how much baggage can I take?','text');
-    assert.match(r.turn.text, /^Economy fares include \*30 kg\* checked baggage\.\n\nTap below to continue 👇$/);
+    assert.equal(r.turn.text, 'Economy fares include *30 kg* checked baggage.');
+    let cw=chatwoot.length;
+    await r.turn.deliver();
+    const sent=chatwoot.slice(cw).map(x=>x.body).join('\n');
+    assert.ok(sent.indexOf('30 kg')>=0 && sent.indexOf('30 kg')<sent.indexOf('travel details'), 'answer first, then the form again');
+
+    // Out of scope: no answer; "our team will answer" + the flow 5 seconds later; the team gets a note.
+    aiReply={known:false,answer:'',book:false,agent:false};
+    cw=chatwoot.length;
+    r=await engineHandleAirIndia(env,c,9,state,phone,'','is the lounge open at night?','text');
+    assert.match(r.turn.text, /Our team will answer your last question/);
+    await r.turn.deliver();
+    const after=chatwoot.slice(cw).map(x=>x.body).join('\n');
+    assert.match(after, /Question for the team.*lounge/);
+    assert.match(after, /Our team will answer your last question here shortly\.[\s\S]*travel details/);
+    assert.doesNotMatch(after, /lounge is/i, 'no answer to it');
+
+    // The same question again → silent handover: no reply, no flow.
+    r=await engineHandleAirIndia(env,c,9,state,phone,'','Is the lounge open at night??','text');
+    assert.deepEqual(r, {silent:true,handover:true});
+    // ...and once the chat is with the team, nothing more from the bot.
+    assert.deepEqual(await engineHandleAirIndia(env,c,9,{...state,stage:'human_handover'},phone,'','hi','text'), {silent:true});
+
+    // A different out-of-scope question after a first one is not a repeat.
+    await engineHandleAirIndia(env,c,9,state,phone,'','AIR:book','text');
+    r=await engineHandleAirIndia(env,c,9,state,phone,'','do you sell travel insurance?','text');
+    await r.turn.deliver();
+    r=await engineHandleAirIndia(env,c,9,state,phone,'','can I bring my cat on board','text');
+    assert.match(r.turn.text, /Our team will answer/);
     await r.turn.deliver();
 
-    // Not in the prompt / KB: no reply, and quiet until a flow option is tapped.
-    aiReply={known:false,answer:'',book:false,agent:false};
-    r=await engineHandleAirIndia(env,c,9,state,phone,'','is the lounge open at night?','text');
-    assert.deepEqual(r, {silent:true});
-    const n=prompts.length;
-    r=await engineHandleAirIndia(env,c,9,state,phone,'','hello? anyone?','text');
-    assert.deepEqual(r, {silent:true});
-    assert.equal(prompts.length, n, 'quiet: no AI call either');
-    r=await engineHandleAirIndia(env,c,9,state,phone,'','✈️ Book a flight','text');
-    await r.turn.deliver();
-    assert.match(r.turn.text, /travel details/, 'tapping the flow brings the bot back');
+    // A new message within the 5 seconds cancels the delayed flow message.
+    const slow={...env,AIRINDIA_FLOW_DELAY_MS:40};
+    aiReply={known:true,answer:'Yes, 30 kg.',book:false,agent:false};
+    r=await engineHandleAirIndia(slow,c,9,state,phone,'','baggage?','text');
+    const pending=r.turn.deliver();
+    await new Promise(res=>setTimeout(res,5));
+    await engineHandleAirIndia(slow,c,9,state,phone,'','AIR:book','text');
+    cw=chatwoot.length;
+    await pending;
+    assert.equal(chatwoot.slice(cw).length, 0, 'superseded: no extra flow message');
 
     // Typed details → the "Flight Search Details" card with Proceed / Edit details.
     r=await engineHandleAirIndia(env,c,9,state,phone,'','Kozhikode to Dubai, 5 Dec 2026, 2 adults','text');
@@ -165,7 +196,8 @@ test('worker: greeting → Booking → form → typed details → search card �
     // A topic tap is answered even when the KB has nothing (it's a flow tap).
     aiReply={known:false,answer:'',book:false,agent:false};
     r=await engineHandleAirIndia(env,c,9,state,phone,'','AIR:topic:manage','text');
-    assert.match(r.turn.text, /our team will share the details/);
+    assert.match(r.turn.text, /Our team will share \*Manage booking\* details here shortly/);
+    await r.turn.deliver();
 
     // "I want a ticket to Dubai" → straight to the form.
     aiReply={known:false,answer:'',book:true,agent:false};
@@ -181,6 +213,6 @@ test('worker: greeting → Booking → form → typed details → search card �
     await engineHandleAirIndia(env,c,9,state,phone,'','CCJ to DXB 5 Dec 2026','text');
     r=await engineHandleAirIndia(env,{...c,lt_airindia_portal_url:''},9,state,phone,'','AIR:proceed','text');
     assert.equal(r.turn.next, 'human_handover');
-    assert.match(r.turn.text, /Our travel team will share the available flights/);
+    assert.match(r.turn.text, /Our team will share flights and fares here shortly/);
   }finally{ globalThis.fetch=realFetch; }
 });

@@ -471,7 +471,8 @@ async function renderChatStyle(){
 <p class="sub">The form is a WhatsApp form when your WhatsApp Cloud API is connected; otherwise the same questions go as a message and the customer's reply is read.</p></div>
 <div class="card" id="airOpts" style="${fly.style==='airindia'?'':'display:none'}"><h3>✈️ Airindia</h3>
 <p class="sub">1️⃣ Every new chat gets the greeting with a <b>Menu</b> button: Booking, Baggage, Check-in &amp; documents, Manage booking, Talk to an agent.<br>2️⃣ <b>Booking → Book a flight</b> opens the <b>Travel Details</b> form: origin, destination, departure date, adults (12+), children (2–11) and infants (&lt;2).<br>3️⃣ A <b>✈️ Flight Search Details</b> card repeats them with <b>Proceed</b> / <b>Edit details</b>. The details are saved on the lead (and on Trips).<br>4️⃣ <b>Proceed</b> searches your connected flight suppliers (Flights → Suppliers) and lists the fares — <i>—— Non-Stop Flights ——</i> first, then connecting — with <b>Please select from the options above.</b><br>5️⃣ The chosen flight gets a <b>Continue booking</b> button to add passengers and pay on the booking site. With no live fares (no supplier connected, or nothing found) the button opens your booking portal below with the search filled in.</p>
-<p class="sub">🤖 Anything the customer types is answered by the AI <b>only from your bot prompt and knowledge base</b>, in two lines at most, followed by <b>Book a flight</b> / <b>Menu</b> buttons. A question they don't cover gets <b>no reply</b> — the bot stays quiet (your team sees the message in Chats) until the customer taps a flow option or types “menu”, then it answers again.</p>
+<p class="sub">🤖 Anything the customer types is answered by the AI <b>only from your bot prompt and knowledge base</b>, in one short sentence. <b>5 seconds later</b> the step they were on (menu, form, search card or flight list) comes again as the next message.</p>
+<p class="sub">❓ A question your prompt and knowledge base don't cover gets <b>no answer</b>. 5 seconds later the customer reads <i>“Our team will answer your last question here shortly”</i> with the step again, and your team gets a private note in Chats. If they ask <b>the same question again</b>, the chat is handed to your team <b>silently</b> — no reply and no flow from then on, until your team hands it back.</p>
 <p class="sub">The form is a WhatsApp form when your WhatsApp Cloud API is connected; otherwise the same questions go as a message and the customer's typed reply is read.</p>
 <div class="formgrid" style="margin-top:10px">
 <div class="field span2"><label>Booking portal link</label><input id="airPortal" maxlength="500" placeholder="https://book.youragency.com/flights" value="${esc(fly.portal)}" oninput="flySet('portal',this.value)"><span class="sub">The search is added as <code>?origin=CCJ&amp;destination=DXB&amp;date=2026-12-05&amp;adults=1&amp;children=0&amp;infants=0</code>, or use <code>{origin}</code> <code>{destination}</code> <code>{date}</code> <code>{adults}</code> <code>{children}</code> <code>{infants}</code> in the link. Leave empty to have your team send the fares instead (the chat is handed over).</span></div>
@@ -525,9 +526,13 @@ function flyPreview(){
 <div class="wmbubble in">You selected:<br><br>✈️ AI 6537 (Non-Stop)<br>🛫 08:50 → 🛬 11:35 | ⏱️ 4h 15m<br><b>Economy</b> from INR 25,893<br><br>Tap <b>Continue booking</b> to add passenger details and pay securely on our booking site. 💳</div><div class="wmbtn">🔗 Continue booking</div>
 <div style="text-align:center;margin:8px 0"><span class="sub">No live fares? ${portal?'The button opens your booking portal with the search filled in.':'Your team gets the details (add a portal link to send customers there instead).'}</span></div>
 <div class="wmbubble out">How much baggage can I take?</div>
-<div class="wmbubble in">Economy fares include <b>30 kg</b> checked baggage. <i>(from your knowledge base, 2 lines max)</i><br><br>Tap below to continue 👇</div><div class="wmbtn">✈️ Book a flight</div><div class="wmbtn">📋 Menu</div>
+<div class="wmbubble in">Economy fares include <b>30 kg</b> checked baggage.</div>
+<div style="text-align:center;margin:8px 0"><span class="sub">⏱️ 5 seconds later — the step again</span></div><div class="wmbubble in">Tap <b>Menu</b> to continue 👇</div>${list('Menu')}
 <div class="wmbubble out">Is the lounge open at night?</div>
-<div style="text-align:center;margin:8px 0"><span class="sub">Not in your prompt / knowledge base → no reply until the customer taps a flow option</span></div>`;
+<div style="text-align:center;margin:8px 0"><span class="sub">Not in your prompt / knowledge base → no answer · ⏱️ 5 seconds later</span></div>
+<div class="wmbubble in">🙏 Our team will answer your last question here shortly.</div><div class="wmbubble in">Tap <b>Menu</b> to continue 👇</div>${list('Menu')}
+<div class="wmbubble out">Is the lounge open at night??</div>
+<div style="text-align:center;margin:8px 0"><span class="badge ok">Same question again → 👤 handed to your team · 🤫 bot silent</span></div>`;
     return;
   }
   if(fly.style==='resorts_v1'){

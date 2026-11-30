@@ -198,6 +198,8 @@ test('Chat Style: Airindia — menu, Travel Details form and portal checkout, sa
   await expect(page.locator('#flyPreview')).toContainText('Flight Search Details');
   await expect(page.locator('#flyPreview')).toContainText('—— Non-Stop Flights ——');
   await expect(page.locator('#flyPreview')).toContainText('Please select from the options above.');
+  await expect(page.locator('#flyPreview')).toContainText('Our team will answer your last question here shortly.');
+  await expect(page.locator('#airOpts')).toContainText('the same question again');
   await page.locator('#airPortal').fill('https://book.abc.test/flights');
   await expect(page.locator('#flyPreview')).toContainText('opens your booking portal');
   await expect(page.locator('#flyPreview')).toContainText("Greetings! I'm Maya");

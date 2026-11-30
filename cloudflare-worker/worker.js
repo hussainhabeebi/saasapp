@@ -34,7 +34,7 @@ import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow
 import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsrSettings,dsrNormalizeSettings,dsrSettingsPatch,dsrMatch,dsrMatchAll,dsrRotationKey,dsrPickRoundRobin,dsrDestinationLabel,dsrCustomerText,dsrChatButton,dsrStaffAlertParams,dsrStaffAlertText,dsrCustomerTemplateParams,dsrNoteText,dsrStaffLocations,dsrLocationAllowed} from './dest-staff-routing.js';
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
-import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT} from './airindia-flow.js';
+import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_NOTE,airSameQuestion} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
 import {LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine} from './live-travel-wa-menu.js';
 import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyContextLines,taResortLeadCategory,taPropertyFolderId,TA_PROPERTY_FOLDER_SEND_EXPLICIT,TA_PROPERTY_FOLDER_SEND_VOLUNTEERED,taPropertiesSorted} from './ta-properties.js';
@@ -26731,11 +26731,63 @@ async function airSearchFlights(env,c,clientId,f){
   const top=ltBookableChatOffers(offers,'',prefs.limit,{variety:prefs.variety,onePerFlight:prefs.onePerFlight});
   return {offers:airFlightOrder(top.map(ltStoredChatOffer)),showFares:prefs.showFares};
 }
-// Travel Settings → Chat Style "Airindia". Returns null when the style is off (or for opt-out words,
-// media, or a chat already with the team unless the customer starts again); {turn} for a reply;
-// {silent:true} when the bot stays quiet (a question the prompt / knowledge base doesn't cover, and
-// every typed message after it until a flow option is tapped); {introAction} to hand over.
-export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,userText,mediaType){
+// The customer's current step, sent again (after an answer, or after an out-of-scope question with
+// AIR_HUMAN_NOTE first): the menu, the booking buttons, the form, the search card or the flight list.
+async function airSendStep(env,c,clientId,convId,phone,inboxId,st,{note='',human=true,lang='en'}={}){
+  if(c.bot_reply_disabled==='Yes')return '';
+  const step=st?.step||'menu';
+  if(note&&step!=='form'&&convId)await engineDeliverReply(env,c,clientId,convId,note,{mediaType:'text',langCode:lang});
+  if(step==='form')return airSendForm(env,c,clientId,convId,phone,inboxId,{note});
+  if(step==='confirm'&&st.details)return airSendSearchCard(env,c,clientId,convId,phone,inboxId,st.details);
+  if(step==='flights'&&Array.isArray(st.offers)&&st.offers.length){
+    const rows=airFlightRows(st.offers,{showFares:st.showFares!==false,money:airMoney});
+    const interactive={type:'list',body:{text:AIR_SELECT_TEXT},action:{button:'Select flight',sections:[{title:'Flights',rows:rows.map(r=>({id:r.value,title:r.title,...(r.description?{description:r.description}:{})}))}]}};
+    await ltSendPicker(env,c,clientId,convId,phone,inboxId,AIR_SELECT_TEXT,rows,{interactive});
+    return AIR_SELECT_TEXT;
+  }
+  if(step==='booking'){await ltSendPicker(env,c,clientId,convId,phone,inboxId,AIR_BOOKING_TEXT,airBookingRows());return AIR_BOOKING_TEXT;}
+  const t='Tap *Menu* to continue 👇';
+  await ltSendPicker(env,c,clientId,convId,phone,inboxId,t,airMenuRows({human}),{button:'Menu',section:'Topics'});
+  return t;
+}
+// Runs fn after AIR_FLOW_DELAY_MS (env.AIRINDIA_FLOW_DELAY_MS overrides it) — in the background
+// when the request context allows it, so the webhook answers at once. Skipped when the customer
+// sent something else in between (the saved state's stamp changed).
+function airLater(env,ctx,clientId,phone,stamp,fn){
+  const ms=Number(env.AIRINDIA_FLOW_DELAY_MS??AIR_FLOW_DELAY_MS);
+  const p=(async()=>{
+    await new Promise(r=>setTimeout(r,Math.max(0,ms)));
+    const now=await airLoad(env,clientId,phone).catch(()=>null);
+    if(!now||now.t!==stamp)return;
+    await fn(now);
+  })().catch(e=>reportOpsError(env,'Airindia — delayed flow message failed',e,{clientId}).catch(()=>{}));
+  if(ctx?.waitUntil){ctx.waitUntil(p);return null;}
+  return p;
+}
+// The same out-of-scope question asked again: the chat goes to the team without a word — no
+// answer and no flow (the bot stays silent for this customer while the chat is handed over).
+export async function airSilentHandover(env,c,clientId,state,convId,question){
+  await airClear(env,clientId,state.phone);
+  const leadId=state.leadId;
+  if(leadId){
+    await ensureLeadsColumns(env,['HandoverAt']).catch(()=>{});
+    await engineUpsertLead(env,'PATCH',leadId,{Stage:'human_handover',Handover:'Yes',HandoverAt:new Date().toISOString()}).catch(()=>{});
+    if(state.stage!=='human_handover')await engineJournalStageChange(env,clientId,leadId,state.stage,'human_handover').catch(()=>{});
+  }
+  if(convId){
+    await engineSendHandoverLabel(c,convId).catch(()=>{});
+    if(c.chatwoot_base)await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`,{method:'POST',
+      headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},
+      body:JSON.stringify({content:`🙋 Customer asked again (not in the bot's prompt / knowledge base): "${String(question||'').slice(0,300)}" — handed to the team, the bot is silent for this chat.`,message_type:'outgoing',private:true})}).catch(()=>{});
+  }
+}
+// Travel Settings → Chat Style "Airindia". Returns null when the style is off (or for opt-out words
+// or media); {turn} for a reply; {silent:true} for no reply (a chat with the team), with
+// handover:true when this message hands the chat over silently; {introAction} to hand over.
+// Questions: a short answer, then the current step again 5 seconds later. Out of scope: no answer,
+// then "our team will answer your last question" + the current step 5 seconds later; the same
+// question again → silent handover.
+export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,userText,mediaType,ctx=null){
   if(!airIsStyle(c)||mediaType!=='text')return null;
   const text=String(userText||'').trim();
   if(!text||ENGINE_OPT_OUT_WORDS.includes(text.toLowerCase()))return null;
@@ -26743,16 +26795,33 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
   const lang=engineScriptLang(text)||engineSessionLanguage(state?.activeHistory,text,c.language||'en')||c.language||'en';
   const agency=c.lt_flyindo_agency_name||c.client_name||'';
   let st=await airLoad(env,clientId,phone).catch(()=>null);
-  // Handed to the team (an agent request, or details with no portal link): theirs until the
-  // customer starts again with "hi" / "menu" or taps a flow option.
-  if(!st&&(state.stage==='human_handover'||state.lead?.Handover==='Yes')&&!airIsMenuWord(text)&&!airTapValue(text,{human}))return null;
+  // Handed to the team (agent request, repeated question, no portal link): the bot stays silent —
+  // no reply and no flow — until the team hands the chat back.
+  if(state.stage==='human_handover'||state.lead?.Handover==='Yes')return {silent:true};
   const d=airDecide(st,text,{human,today});
   const base={route:'travel_airindia',next:state.stage||'new',preserveCrmStage:true,lang,historyUserText:text,qualAnswers:state.qualAnswers||{}};
   const picker=(t,rows,o={})=>()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,t,rows,o);
-  const backTurn=async(answer,step)=>{
-    await airSave(env,clientId,phone,{step:step||'menu',muted:false});
-    const t=`${answer}\n\nTap below to continue 👇`;
-    return {turn:{...base,text:t,deliver:picker(t,airBackRows())}};
+  // A short answer now, the current step again AIR_FLOW_DELAY_MS later.
+  const stamp=Date.now();
+  const keep={...(st||{step:'menu'}),muted:false};
+  const backTurn=async(answer)=>{
+    await airSave(env,clientId,phone,{...keep,t:stamp});
+    return {turn:{...base,text:answer,deliver:async()=>{
+      await engineDeliverReply(env,c,clientId,convId,answer,{mediaType:'text',langCode:lang});
+      await airLater(env,ctx,clientId,phone,stamp,now=>airSendStep(env,c,clientId,convId,phone,inboxId,now,{human,lang}));
+      return null;
+    }}};
+  };
+  // Out of scope: no answer now; AIR_HUMAN_NOTE and the current step AIR_FLOW_DELAY_MS later.
+  const humanTurn=async()=>{
+    await airSave(env,clientId,phone,{...keep,t:stamp,lastUnknown:text});
+    return {turn:{...base,text:AIR_HUMAN_NOTE,deliver:async()=>{
+      if(convId&&c.chatwoot_base)await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`,{method:'POST',
+        headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},
+        body:JSON.stringify({content:`❓ Question for the team (not in the bot's prompt / knowledge base): "${text.slice(0,300)}"`,message_type:'outgoing',private:true})}).catch(()=>{});
+      await airLater(env,ctx,clientId,phone,stamp,now=>airSendStep(env,c,clientId,convId,phone,inboxId,now,{note:AIR_HUMAN_NOTE,human,lang}));
+      return null;
+    }}};
   };
   switch(d.type){
     case 'welcome':{
@@ -26776,8 +26845,8 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
     case 'topic':{
       const topic=AIR_TOPICS[d.key];
       const ai=await airAiTurn(env,c,state,topic.question,lang).catch(()=>null);
-      const answer=ai?.known?ai.answer:`For *${topic.title.replace(/^\S+\s/,'')}*, our team will share the details with you here shortly. 😊`;
-      return backTurn(answer,st?.step);
+      const answer=ai?.known?ai.answer:`Our team will share *${topic.title.replace(/^\S+\s/,'')}* details here shortly. 😊`;
+      return backTurn(answer);
     }
     case 'details':{
       const f=airResolvePlaces(d.details),miss=airMissing(f,today);
@@ -26826,8 +26895,6 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
       return {turn:{...base,text:`${note}\n\n${airCheckoutText(f,{hasLink})}`,qualAnswers:qual,...(hasLink?{}:{route:'human',next:'human_handover',preserveCrmStage:false}),
         deliver:async()=>{await airSendCheckout(env,c,clientId,convId,phone,inboxId,f,lang,{note});return null;}}};
     }
-    case 'silent':
-      return {silent:true};
     default:{
       const ai=await airAiTurn(env,c,state,text,lang).catch(()=>null);
       if(ai?.agent&&human){await airClear(env,clientId,phone);return {introAction:{text:'Talk to a human',intent:'WANTS_HUMAN',customerLanguage:lang}};}
@@ -26837,16 +26904,11 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
         turn.deliver=async()=>{turn.text=await airSendForm(env,c,clientId,convId,phone,inboxId);return null;};
         return {turn};
       }
-      if(ai?.known)return backTurn(ai.answer,st?.step);
-      // AI unavailable: show the menu again rather than going quiet.
-      if(!ai){
-        await airSave(env,clientId,phone,{step:'menu',muted:false});
-        const t='Please choose a topic from the *Menu* 👇';
-        return {turn:{...base,text:t,deliver:picker(t,airMenuRows({human}),{button:'Menu',section:'Topics'})}};
-      }
-      // Not covered by the prompt / knowledge base: no reply, quiet until a flow option is tapped.
-      await airSave(env,clientId,phone,{...(st||{step:'menu'}),muted:true});
-      return {silent:true};
+      if(ai?.known)return backTurn(ai.answer);
+      // Not covered by the prompt / knowledge base (or the AI is unavailable): the same question
+      // again → silent handover; otherwise no answer, the team is told, and the flow comes back.
+      if(human&&st?.lastUnknown&&airSameQuestion(text,st.lastUnknown))return {silent:true,handover:true};
+      return humanTurn();
     }
   }
 }
@@ -34239,11 +34301,17 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // checkout on the portal. A question the prompt / knowledge base doesn't cover gets no reply
     // (saved to Chats for the team) until the customer taps a flow option or says "menu".
     if(!introAction){
-      const airTurn=await engineHandleAirIndia(env,c,clientId,state,phone,parsed.inboxId,userText,mediaType).catch(e=>{reportOpsError(env,'Airindia flow failed',e,{clientId}).catch(()=>{});return null;});
+      const airTurn=await engineHandleAirIndia(env,c,clientId,state,phone,parsed.inboxId,userText,mediaType,ctx).catch(e=>{reportOpsError(env,'Airindia flow failed',e,{clientId}).catch(()=>{});return null;});
       if(airTurn?.silent){
         await engineCollectLeadWithoutReply(env,c,clientId,body,state,parsed,text);
-        await logEngineSkip(env,clientId,phone,convId,'airindia-not-in-kb','question not covered by the prompt or knowledge base — no reply until a flow option is tapped');
-        return json({ok:true,skipped:'airindia-not-in-kb',lead_collected:true});
+        if(airTurn.handover){
+          state.phone=state.phone||phone;
+          await airSilentHandover(env,c,clientId,state,convId,userText);
+          await logEngineSkip(env,clientId,phone,convId,'airindia-repeat-question','the same out-of-scope question again — silent handover to the team');
+          return json({ok:true,skipped:'airindia-repeat-question',lead_collected:true,handover:true});
+        }
+        await logEngineSkip(env,clientId,phone,convId,'airindia-handed-over','chat is with the team — saved to Chats, no bot reply');
+        return json({ok:true,skipped:'airindia-handed-over',lead_collected:true});
       }
       if(airTurn?.turn){
         await enginePersistFirstGreetingTurn(env,c,clientId,state,airTurn.turn.historyUserText||userText,messageId,isNewLead,airTurn.turn,startMs,mediaType,ctx);
