@@ -2581,9 +2581,22 @@ drops them, `/billing/checkout-subscription` refuses them, and the tier catalog 
 Create Razorpay **subscription plans** at these amounts (Admin → Plans → create, monthly,
 amounts 1060 / 2358 / 4718 / 6999 INR, tier set) so customers are debited automatically by UPI AutoPay /
 e-mandate. Until a tier has a visible Razorpay plan, INR customers see the payment-page link
-for that tier instead (a one-off payment, not a recurring deduction). AED needs Stripe AED prices
-at 99 / 199 / 299 / 399 listed in `STRIPE_PLAN_PRICE_IDS`; without one the tier shows the AED price with
-"Talk to us".
+for that tier instead (a one-off payment, not a recurring deduction).
+
+**AED (Stripe) is self-provisioning.** A Stripe AED price maps to a tier by `plan_tier` metadata,
+then by its name, then by its amount (99 / 199 / 299 / 399 AED → Basic / Standard / Business
+Intelligence / Enterprise — `PLAN_TIER_AED_PRICES` in worker.js). If any tier still has no AED
+price, the Worker creates it in Stripe the first time plans are read: product `lv_plan_<tier>`
+and a monthly AED price with lookup_key `lv_plan_<tier>_aed_monthly` (idempotent — fixed ids).
+Those lookup-key prices are offered and accepted at checkout alongside `STRIPE_PLAN_PRICE_IDS`,
+so nothing needs pasting into wrangler.toml. To run it by hand:
+`POST /admin/billing/stripe/ensure-aed-prices` (admin session) → `{ok, created, errors}`.
+The Stripe account must be able to charge AED. A Stripe subscription on a tier-mapped price now
+also sets the client's `plan_tier`, same as Razorpay.
+
+**Which currency a new customer sees first:** one they picked on the toggle wins; otherwise INR
+only for Indian accounts (a GSTIN, a +91 phone, or browsing from India per Cloudflare's country)
+and AED for everyone else (`suggested_currency` on `/billing/portal/overview`).
 
 ### Customer flow
 - **Subscribe** → `POST /billing/razorpay/subscribe {plan_id}` creates a Razorpay subscription

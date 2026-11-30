@@ -18667,7 +18667,15 @@ async function loadBillingTemplateUsage(usage){
   }catch(e){ /* leave the client-side counts in place */ }
 }
 
-let _billingCurrency=(typeof localStorage!=='undefined'&&localStorage.getItem('lv_billing_currency'))||CONFIG.BILLING_CURRENCIES[0];
+// A currency the customer picked on the toggle wins. Otherwise new customers start in INR (Razorpay)
+// only when they're in India — everyone else starts in AED (Stripe). The browser's time zone gives
+// a first guess; the Worker's suggested_currency (GSTIN / +91 number / request country) refines it.
+function billingStoredCurrency(){ try{ return localStorage.getItem('lv_billing_currency')||''; }catch(e){ return ''; } }
+function billingGuessCurrency(){
+  let tz=''; try{ tz=Intl.DateTimeFormat().resolvedOptions().timeZone||''; }catch(e){}
+  return /^Asia\/(Kolkata|Calcutta)$/.test(tz)?'INR':'AED';
+}
+let _billingCurrency=(()=>{ const s=billingStoredCurrency(); return CONFIG.BILLING_CURRENCIES.includes(s)?s:billingGuessCurrency(); })();
 
 function renderBillingCurrencyToggle(){
   $id('billingCurrencyToggle').innerHTML=CONFIG.BILLING_CURRENCIES.map(cur=>
@@ -18980,6 +18988,11 @@ async function billingApi(path, opts={}){
 async function loadBillingOverview(){
   try{ _billingOverview=await billingApi('/billing/portal/overview'); }
   catch(e){ _billingOverview=null; }
+  const sug=_billingOverview?.suggested_currency;
+  if(sug && sug!==_billingCurrency && CONFIG.BILLING_CURRENCIES.includes(sug) && !billingStoredCurrency()
+     && !billingHasActivePlan(clientRecord) && clientRecord.razorpay_status!=='created'){
+    _billingCurrency=sug; renderBillingCurrencyToggle(); if(_billingPlansCache) renderBillingPlanList();
+  }
   renderBillingSummary(); renderBillingPaymentMethod(); renderBillingCompare(); renderBillingHelp(); renderBillingStickyCta();
   if(_billingOverview?.gst) billingFillGst(_billingOverview.gst);
 }
@@ -19124,7 +19137,8 @@ function renderBillingCompare(){
 }
 // The tier's price in a currency, only through that currency's gateway (INR → Razorpay, AED →
 // Stripe). Falls back to CONFIG.BILLING_PRICE_LIST: INR via its Razorpay payment link, AED shown
-// for reference only (no Stripe price yet → "Talk to us").
+// for reference only (no Stripe price yet → "Talk to us"). The Worker creates any missing AED
+// Stripe prices itself (lookup_key lv_plan_<tier>_aed_monthly), so that fallback is rare.
 function billingTierPrice(t, cur){
   const want=CONFIG.BILLING_GATEWAY[cur];
   const p=t?.prices?.[cur];

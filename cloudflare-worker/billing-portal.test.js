@@ -6,7 +6,7 @@ import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { billingPortalHandleRoute, buildTierCatalog, historyEntry, cardExpiringSoon, statusInfo } from './billing-portal.js';
+import { billingPortalHandleRoute, buildTierCatalog, historyEntry, cardExpiringSoon, statusInfo, suggestedCurrency } from './billing-portal.js';
 
 function d1(db){
   return {prepare(sql){
@@ -94,6 +94,23 @@ describe('helpers', ()=>{
     const off=buildTierCatalog(PLAN_TIERS, GATED, rzp, STRIPE_PRICES, false);
     assert.equal(off[0].prices.INR, undefined);
     assert.equal(off[0].prices.AED.gateway, 'stripe');
+  });
+  test('tier catalog: an AED price whose name says no tier matches by amount; inactive ones are skipped', ()=>{
+    const byAmount=(amount, cur)=>cur==='AED'?({9900:'basic', 19900:'standard'})[amount]||'':'';
+    const tiers=buildTierCatalog(PLAN_TIERS, GATED, [], [
+      {price_id:'price_x', name:'Leadvyne Starter', unit_amount:9900, currency:'aed', interval:'month', interval_count:1, metadata:{}},
+      {price_id:'price_old', name:'Pro plan', unit_amount:19900, currency:'aed', interval:'month', interval_count:1, metadata:{}, active:false},
+    ], false, byAmount);
+    assert.equal(tiers[0].prices.AED.id, 'price_x');
+    assert.equal(tiers[0].prices.AED.gateway, 'stripe');
+    assert.equal(tiers[1].prices.AED, undefined);
+  });
+  test('suggested currency: INR for Indian accounts, AED for everyone else', ()=>{
+    assert.equal(suggestedCurrency({gstin:'32ABCDE1234F1Z5'}, 'AE'), 'INR');
+    assert.equal(suggestedCurrency({phone:'+91 98765 43210'}, 'AE'), 'INR');
+    assert.equal(suggestedCurrency({phone:'+971 50 123 4567'}, 'IN'), 'AED');
+    assert.equal(suggestedCurrency({}, 'IN'), 'INR');
+    assert.equal(suggestedCurrency({}, 'SA'), 'AED');
   });
   test('history hides internal rows and admin notes', ()=>{
     assert.equal(historyEntry({provider:'admin', event_type:'client.deleted'}), null);
