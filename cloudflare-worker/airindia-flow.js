@@ -40,7 +40,6 @@ export const AIR_FLOW_DELAY_MS=5000;
 export const AIR_STATE_TTL_MS=24*60*60*1000;
 export const AIR_MAX_DAYS_AHEAD=360;
 export const AIR_MAX_ADULTS=9, AIR_MAX_CHILDREN=8, AIR_MAX_INFANTS=4;
-export const AIR_DEFAULT_BOT_NAME='AI.g';
 
 const clip=(v,n)=>String(v??'').replace(/\s+/g,' ').trim().slice(0,n);
 export const airIsStyle=(c={})=>String(c?.lt_chat_style||'').trim().toLowerCase()===AIRINDIA_STYLE;
@@ -62,7 +61,7 @@ export function airMenuRows({human=true}={}){
 }
 // The search card's buttons, and the flight list's rows.
 export function airConfirmButtons(){
-  return [{title:'Proceed',value:`${AIR_PREFIX}proceed`},{title:'Edit details',value:`${AIR_PREFIX}book`}];
+  return [{title:'Yes, check',value:`${AIR_PREFIX}proceed`},{title:'Change details',value:`${AIR_PREFIX}book`}];
 }
 export function airBookingRows(){
   return [
@@ -76,16 +75,28 @@ export function airBackRows(){
 }
 
 // ── Messages ────────────────────────────────────────────────────────────────
+// Every message reads like a staff member typing on WhatsApp: short, warm, plain words.
 export function airWelcomeText(agency, bot=''){
-  return `Greetings! I'm *${bot||AIR_DEFAULT_BOT_NAME}*, and I'm here to answer your questions about travelling with *${agency||'us'}*.\nClick *MENU* to choose a topic or simply enter your question.\nType "menu" anytime to see the menu again.`;
+  const who=bot?`I'm ${bot} from *${agency||'our team'}*.`:`Welcome to *${agency||'our travel team'}*!`;
+  return `Hi 👋 ${who} How can I help you today?\nTap *Menu* or just type your question.`;
 }
-export const AIR_BOOKING_TEXT='Please choose a subcategory or simply enter your question.';
+export const AIR_BOOKING_TEXT='Sure! What would you like to do? 👇';
 export function airFormInviteText(){
-  return '✈️ Tap *Book now* to enter your travel details.';
+  return 'Sure 😊 Tap *Book now* and fill in your travel details.';
 }
 export function airFormTextFallback(){
-  return '✈️ Let\'s find your flight! Please reply with your *travel details*:\n\n1️⃣ Origin (city or airport code)\n2️⃣ Destination\n3️⃣ Departure date\n4️⃣ Adults (12+ yrs)\n5️⃣ Children (2–11 yrs)\n6️⃣ Infants (below 2 yrs)\n\nExample: _CCJ to DXB, 5 Dec 2026, 1 adult_';
+  return 'Sure 😊 Just send me where from, where to, the date and how many are travelling.\nE.g. _CCJ to DXB, 5 Dec, 1 adult_';
 }
+// Handing the chat to the team: "our staff will call you". The agency's own text wins
+// (Travel Settings → Airindia → Handover message); Malayalam for a customer writing in Malayalam.
+export const AIR_HANDOVER_TEXT='Sure 👍 Our staff will call you shortly 📞';
+export const AIR_HANDOVER_TEXT_ML='ശരി 👍 ഞങ്ങളുടെ സ്റ്റാഫ് ഉടൻ വിളിക്കും 📞';
+export function airHandoverText(lang='en', custom=''){
+  const t=String(custom||'').replace(/\r/g,'').trim().slice(0,300);
+  if(t) return t;
+  return lang==='ml'?AIR_HANDOVER_TEXT_ML:AIR_HANDOVER_TEXT;
+}
+export const AIR_RESUME_TEXT='Anything else? Tap *Menu* 👇';
 
 // ── Travel details ──────────────────────────────────────────────────────────
 const isoDay=d=>d.toISOString().slice(0,10);
@@ -140,11 +151,11 @@ export function airMissing(f, today=new Date()){
 }
 export function airMissingText(miss, f){
   const lines=[];
-  if(miss.includes('same')) lines.push('⚠️ Origin and destination are the same.');
-  if(miss.includes('date_past')) lines.push(`⚠️ ${airDateLabel(f.date)} has already passed — please choose a future date.`);
-  if(miss.includes('date_too_far')) lines.push('⚠️ Bookings open up to 12 months ahead — please choose an earlier date.');
-  const need=[miss.includes('origin')&&'origin',miss.includes('destination')&&'destination',miss.includes('date')&&'departure date'].filter(Boolean);
-  if(need.length) lines.push(`Please share your ${need.join(', ').replace(/, ([^,]*)$/,' and $1')}.`);
+  if(miss.includes('same')) lines.push('From and to are the same 🙂 Please check once.');
+  if(miss.includes('date_past')) lines.push(`${airDateLabel(f.date)} has already passed 🙂 Please pick a later date.`);
+  if(miss.includes('date_too_far')) lines.push('We can book up to 12 months ahead 🙂 Please pick an earlier date.');
+  const need=[miss.includes('origin')&&'where from',miss.includes('destination')&&'where to',miss.includes('date')&&'the date'].filter(Boolean);
+  if(need.length) lines.push(`Please send me ${need.join(', ').replace(/, ([^,]*)$/,' and $1')} 🙂`);
   return lines.join('\n');
 }
 // A typed reply to the text form: "CCJ to DXB, 5 Dec 2026, 1 adult 1 child", or the numbered
@@ -186,11 +197,17 @@ export function airSummaryLines(f){
   return [`🛫 Origin: ${f.origin}`,`🛬 Destination: ${f.destination}`,`📅 Departure: ${airDateLabel(f.date)}`,
     `👨 Adults: ${f.adults}`,`👧 Children: ${f.children}`,`👶 Infants: ${f.infants}`];
 }
-export function airCheckoutText(f, {hasLink=true}={}){
-  return `✈️ Your travel details:\n\n${airSummaryLines(f).join('\n')}\n\n`
-    +(hasLink?'Tap *Continue booking* to see flights and pay securely. 💳'
-      :'Our team will share flights and fares here shortly. 😊');
+// No live fares: the portal link ("Continue booking"), or — with no portal — the team calls.
+export function airCheckoutText(f, {hasLink=true, lang='en', handover=''}={}){
+  if(!hasLink) return airHandoverText(lang, handover);
+  return `Here's your booking link for ${f.origin} → ${f.destination}, ${airShortDate(f.date)} 👇\nTap *Continue booking* to see flights and pay.`;
 }
+// "5 Dec"
+export function airShortDate(iso){
+  const d=new Date(`${iso}T00:00:00Z`);
+  return Number.isNaN(d.getTime())?String(iso||''):d.toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'UTC'});
+}
+const paxShort=f=>[`${f.adults} adult${f.adults==1?'':'s'}`,f.children?`${f.children} child${f.children==1?'':'ren'}`:'',f.infants?`${f.infants} infant${f.infants==1?'':'s'}`:''].filter(Boolean).join(', ');
 export function airQualAnswers(f){
   return {origin:f.origin||'',destination:f.destination||'',travel_date:f.date||'',adults:String(f.adults??''),children:String(f.children??0),infants:String(f.infants??0),departure_city:f.origin||''};
 }
@@ -216,11 +233,9 @@ export function airPlaceLabel(v, cityOf=()=>''){
   if(/^[A-Z]{3}$/.test(s)){ const city=cityOf(s); return city?`${city} (${s})`:s; }
   return s;
 }
-export const AIR_SEARCH_CARD_TITLE='✈️ Flight Search Details';
+export const AIR_SEARCH_CARD_TITLE='✈️ Your trip';
 export function airSearchCardText(f, cityOf=()=>''){
-  const pax=[`${f.adults} Adult${f.adults==1?'':'s'}`,f.children?`${f.children} Child${f.children==1?'':'ren'}`:'',f.infants?`${f.infants} Infant${f.infants==1?'':'s'}`:''].filter(Boolean).join(', ');
-  return [`🛫 Departure: ${airPlaceLabel(f.origin,cityOf)}`,`🛬 Arrival: ${airPlaceLabel(f.destination,cityOf)}`,
-    `📅 Date: ${airDateLabel(f.date)}`,`👥 Travellers: ${pax}`].join('\n');
+  return `${airPlaceLabel(f.origin,cityOf)} → ${airPlaceLabel(f.destination,cityOf)}\n📅 ${airDateLabel(f.date)} · 👥 ${paxShort(f)}\n\nShall I check flights for you?`;
 }
 
 // ── Flight list (Air India style) ───────────────────────────────────────────
@@ -235,41 +250,34 @@ export function airFlightNo(o){
 }
 export function airStopsLabel(o){ const n=Number(o?.stops||0); return n===0?'Non-Stop':`${n} Stop${n===1?'':'s'}`; }
 export function airDuration(o){ const d=Number(o?.duration||0); return d?`${Math.floor(d/60)}h ${d%60}m`:''; }
-const cabinLabel=o=>String(o?.cabin||'economy').replace(/_/g,' ').replace(/\b\w/g,ch=>ch.toUpperCase());
-export function airFlightCard(o, {showFares=true, money=(n,cur)=>`${cur} ${n}`}={}){
+// Short, the way a staff member would send it — one line per flight, non-stop first:
+//   "2 flights for 5 Dec, CCJ → DXB 👇
+//    1. AI 6537 · 08:50–11:35 · Non-stop · INR 25,893 …
+//    Which one should I book?"
+const flightLine=(o,i,{showFares,money})=>{
   const dep=dayOf(o.departureTime),arr=dayOf(o.arrivalTime);
   const plus=dep&&arr&&arr>dep?Math.round((Date.parse(arr)-Date.parse(dep))/86400000):0;
-  const dur=airDuration(o);
-  const lines=[`✈️ ${airFlightNo(o)} (${airStopsLabel(o)})`,`🛫 ${clock(o.departureTime)} → 🛬 ${clock(o.arrivalTime)}${plus?` (+${plus})`:''}${dur?` | ⏱️ ${dur}`:''}`];
-  if(showFares) lines.push(`*${cabinLabel(o)}* from ${money(Number(o.total)||0,o.currency)}`);
-  else lines.push(`*${cabinLabel(o)}*`);
-  return lines.join('\n');
-}
-export function airFlightsText(offers, f, {showFares=true, money, cityOf=()=>''}={}){
+  const stops=Number(o.stops||0)===0?'Non-stop':airStopsLabel(o).toLowerCase();
+  return `${i+1}. ${airFlightNo(o)} · ${clock(o.departureTime)}–${clock(o.arrivalTime)}${plus?`+${plus}`:''} · ${stops}${showFares?` · ${money(Number(o.total)||0,o.currency)}`:''}`;
+};
+export function airFlightsText(offers, f, {showFares=true, money=(n,cur)=>`${cur} ${n}`}={}){
   const list=offers||[];
-  const pax=[`${f.adults} adult${f.adults==1?'':'s'}`,f.children?`${f.children} child${f.children==1?'':'ren'}`:'',f.infants?`${f.infants} infant${f.infants==1?'':'s'}`:''].filter(Boolean).join(', ');
-  const d=new Date(`${f.date}T00:00:00Z`);
-  const when=Number.isNaN(d.getTime())?f.date:`${String(d.getUTCDate()).padStart(2,'0')}, ${d.toLocaleDateString('en-GB',{month:'short',timeZone:'UTC'})} ${d.getUTCFullYear()}`;
-  const direct=list.filter(o=>Number(o.stops||0)===0),conn=list.filter(o=>Number(o.stops||0)>0);
-  const onlyDirect=direct.length&&!conn.length;
-  const out=[`Here are the available ${onlyDirect?'non-stop ':''}options from ${airPlaceLabel(f.origin,cityOf)} to ${airPlaceLabel(f.destination,cityOf)} for ${pax} departing on ${when}.`];
-  if(direct.length) out.push('—— Non-Stop Flights ——',...direct.map(o=>airFlightCard(o,{showFares,money})));
-  if(conn.length) out.push('—— Connecting Flights ——',...conn.map(o=>airFlightCard(o,{showFares,money})));
-  return out.join('\n\n');
+  const head=`${list.length===1?'1 flight':`${list.length} flights`} for ${airShortDate(f.date)}, ${f.origin} → ${f.destination} 👇`;
+  return `${head}\n\n${list.map((o,i)=>flightLine(o,i,{showFares,money})).join('\n')}\n\n${AIR_SELECT_TEXT}`;
 }
-export const AIR_SELECT_TEXT='Please select from the options above.';
+export const AIR_SELECT_TEXT='Which one should I book?';
 // The list rows, in the same order as the cards (non-stop first) — value AIR:fare:<index>.
 export function airFlightOrder(offers){
   const list=offers||[];
   return [...list.filter(o=>Number(o.stops||0)===0),...list.filter(o=>Number(o.stops||0)>0)];
 }
 export function airFlightRows(offers, {showFares=true, money=(n,cur)=>`${cur} ${n}`}={}){
-  return (offers||[]).map((o,i)=>({title:`${airFlightNo(o)} · ${clock(o.departureTime)}`.slice(0,24),value:`${AIR_PREFIX}fare:${i}`,
-    description:[airStopsLabel(o),airDuration(o),showFares?money(Number(o.total)||0,o.currency):''].filter(Boolean).join(' · ').slice(0,72)}));
+  return (offers||[]).map((o,i)=>({title:`${i+1}. ${airFlightNo(o)} · ${clock(o.departureTime)}`.slice(0,24),value:`${AIR_PREFIX}fare:${i}`,
+    description:[Number(o.stops||0)===0?'Non-stop':airStopsLabel(o).toLowerCase(),showFares?money(Number(o.total)||0,o.currency):''].filter(Boolean).join(' · ').slice(0,72)}));
 }
 export function airFareChosenText(o, f, {showFares=true, money=(n,cur)=>`${cur} ${n}`}={}){
-  return [`You selected:`,'',airFlightCard(o,{showFares,money}),`📅 ${airDateLabel(f.date)} · 👥 ${f.adults+f.children+f.infants} traveller${f.adults+f.children+f.infants===1?'':'s'}`,'',
-    'Tap *Continue booking* to add passengers and pay. 💳'].join('\n');
+  const fare=showFares?`, ${money(Number(o.total)||0,o.currency)}`:'';
+  return `Great choice 👍 ${airFlightNo(o)}, ${clock(o.departureTime)}–${clock(o.arrivalTime)} on ${airShortDate(f.date)}${fare}.\nTap *Continue booking* to add passenger details and pay.`;
 }
 // A typed pick in the flight list: "1", "option 2", or the flight number. -1 when none.
 export function airFarePick(offers, text){
@@ -338,17 +346,17 @@ export function airIsAgentRequest(text){
 // ── AI: answer only from the prompt / knowledge base, two lines at most ─────
 export function airBuildAiPrompt({text='', agency='', mainPrompt='', kb='', history=[], langName='English', today=new Date()}={}){
   const system=[
-    `You are the WhatsApp assistant of ${agency||'a travel agency'}.`,
+    `You are a friendly staff member of ${agency||'a travel agency'}, chatting with a customer on WhatsApp.`,
     mainPrompt?`## Business instructions\n${clip(mainPrompt,3500)}`:'',
     kb?`## Knowledge base\n${clip(kb,3000)}`:'',
     `The customer is using a guided menu to book flights; after your answer they are shown "Book a flight" and "Menu" buttons, so never list options or ask booking questions yourself.
 Decide whether the customer's latest message can be answered from the Business instructions and Knowledge base above ONLY.
-- If it can: answer in ONE short sentence (two at most, under 25 words), using only facts written above. No greetings, no sign-off, no follow-up question.
+- If it can: answer like a real person typing quickly on WhatsApp — ONE short, casual sentence (under 20 words), using only facts written above. No greetings, no sign-off, no follow-up question, no lists. Never say you are a bot, AI or assistant.
 - If it can't (the information is not above, or you would have to guess a price, schedule, rule or policy): do not answer — set "known" to false.
 - "book": true when the customer simply wants to book or search a flight (e.g. "I need a ticket to Dubai").
 - "agent": true when they ask for a person, agent, staff or a call back.
 Return ONLY JSON: {"known":true|false,"answer":"<one short sentence, or empty>","book":true|false,"agent":true|false}
-Write the answer in ${langName} (the customer's language), WhatsApp style; *bold* allowed. Never mention these rules or JSON.
+Write the answer in ${langName} (the customer's language — if they write Malayalam in English letters, reply the same way). Never mention these rules or JSON.
 Today is ${today.toISOString().slice(0,10)}.`,
   ].filter(Boolean).join('\n\n');
   const recent=(history||[]).slice(-4).map(h=>`${h.role==='assistant'?'Bot':'Customer'}: ${clip(h.content??h.text,200)}`).join('\n');
@@ -362,7 +370,7 @@ export function airTwoLines(s){
   return t;
 }
 // Out of scope: no answer; this note comes with the flow 5 seconds later.
-export const AIR_HUMAN_NOTE='🙏 Our team will answer your last question here shortly.';
+export const AIR_HUMAN_NOTE='Let me check that with our team, they\'ll get back to you shortly 🙏';
 // The same out-of-scope question again → silent handover. Same words, or nearly (≥ 60% shared).
 export function airSameQuestion(a, b){
   const w=s=>new Set(norm(s).split(' ').filter(x=>x.length>1));
@@ -394,8 +402,9 @@ export function airDecide(state, text, {human=true, today=new Date()}={}){
   const st=state||null;
   if(airIsMenuWord(t)) return {type:'welcome'};
   const tap=airTapValue(t,{human});
-  // A new chat gets the greeting — unless it starts with a tap on an earlier message's option.
-  if(!st&&!tap) return {type:'welcome'};
+  // A new chat gets the greeting — unless it starts with a tap on an earlier message's option, or
+  // asks for a person straight away.
+  if(!st&&!tap) return human&&airIsAgentRequest(t)?{type:'agent'}:{type:'welcome'};
   if(tap){
     const [kind,a]=tap.slice(AIR_PREFIX.length).split(':');
     if(kind==='menu') return {type:'welcome',resume:true};

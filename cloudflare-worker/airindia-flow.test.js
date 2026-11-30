@@ -4,7 +4,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { engineHandleAirIndia, airFormSubmitted, ltTravelSettingsNormalize } from './worker.js';
-import { airParseTyped, airCleanDetails, airMissing, airPortalLink, airDecide, airTapValue, airParseAiReply, airTwoLines, airSameQuestion,
+import { airParseTyped, airCleanDetails, airMissing, airPortalLink, airDecide, airTapValue, airParseAiReply, airTwoLines, airSameQuestion, airHandoverText,
   airFormFlowJson, airBuildAiPrompt, airWelcomeText, AIR_FORM_SCREEN } from './airindia-flow.js';
 
 const TODAY=new Date('2026-11-30T10:00:00Z');
@@ -73,8 +73,9 @@ describe('decisions', ()=>{
     assert.ok(airTwoLines('Economy fares include 30 kg checked baggage and 7 kg cabin baggage on all routes. '.repeat(5)).length<=221, 'kept short');
     const p=airBuildAiPrompt({text:'baggage?',agency:'ABC',kb:'Economy: 30 kg checked baggage.',today:TODAY});
     assert.match(p.system, /Economy: 30 kg/);
-    assert.match(p.system, /ONE short sentence/);
-    assert.match(airWelcomeText('ABC Travels','Maya'), /^Greetings! I'm \*Maya\*.*travelling with \*ABC Travels\*/);
+    assert.match(p.system, /ONE short, casual sentence/);
+    assert.match(p.system, /Never say you are a bot/);
+    assert.equal(airWelcomeText('ABC Travels','Maya'), "Hi 👋 I'm Maya from *ABC Travels*. How can I help you today?\nTap *Menu* or just type your question.");
   });
   test('settings', ()=>{
     const n=ltTravelSettingsNormalize({lt_chat_style:'airindia',lt_airindia_portal_url:'https://book.example.com',lt_airindia_bot_name:'  Maya '});
@@ -112,7 +113,7 @@ test('worker: greeting → Booking → form → search card → portal; short an
     assert.equal(await engineHandleAirIndia(env,c,9,state,phone,'','stop','text'), null, 'opt-out keeps its own path');
 
     let r=await engineHandleAirIndia(env,c,9,state,phone,'','Hi','text');
-    assert.match(r.turn.text, /^Greetings! I'm \*AI\.g\*, and I'm here to answer your questions about travelling with \*ABC Travels\*/);
+    assert.equal(r.turn.text, 'Hi 👋 Welcome to *ABC Travels*! How can I help you today?\nTap *Menu* or just type your question.');
     await r.turn.deliver();
     let list=meta.at(-1).interactive;
     assert.equal(list.type,'list');
@@ -121,12 +122,12 @@ test('worker: greeting → Booking → form → search card → portal; short an
     assert.equal(prompts.length, 0, 'greeting: no AI call');
 
     r=await engineHandleAirIndia(env,c,9,state,phone,'','AIR:booking','text');
-    assert.match(r.turn.text, /Please choose a subcategory or simply enter your question/);
+    assert.equal(r.turn.text, 'Sure! What would you like to do? 👇');
 
     // Book a flight: no form keys on the server → the questions go as a message.
     r=await engineHandleAirIndia(env,c,9,state,phone,'','AIR:book','text');
     await r.turn.deliver();
-    assert.match(r.turn.text, /Please reply with your \*travel details\*/);
+    assert.equal(r.turn.text, 'Sure 😊 Just send me where from, where to, the date and how many are travelling.\nE.g. _CCJ to DXB, 5 Dec, 1 adult_');
 
     // A question in between: a short answer from the KB now, the current step (the form) again
     // 5 seconds later as the next message.
@@ -136,17 +137,17 @@ test('worker: greeting → Booking → form → search card → portal; short an
     let cw=chatwoot.length;
     await r.turn.deliver();
     const sent=chatwoot.slice(cw).map(x=>x.body).join('\n');
-    assert.ok(sent.indexOf('30 kg')>=0 && sent.indexOf('30 kg')<sent.indexOf('travel details'), 'answer first, then the form again');
+    assert.ok(sent.indexOf('30 kg')>=0 && sent.indexOf('30 kg')<sent.indexOf('where from'), 'answer first, then the form again');
 
     // Out of scope: no answer; "our team will answer" + the flow 5 seconds later; the team gets a note.
     aiReply={known:false,answer:'',book:false,agent:false};
     cw=chatwoot.length;
     r=await engineHandleAirIndia(env,c,9,state,phone,'','is the lounge open at night?','text');
-    assert.match(r.turn.text, /Our team will answer your last question/);
+    assert.equal(r.turn.text, "Let me check that with our team, they'll get back to you shortly 🙏");
     await r.turn.deliver();
     const after=chatwoot.slice(cw).map(x=>x.body).join('\n');
     assert.match(after, /Question for the team.*lounge/);
-    assert.match(after, /Our team will answer your last question here shortly\.[\s\S]*travel details/);
+    assert.match(after, /Let me check that with our team[\s\S]*where from/);
     assert.doesNotMatch(after, /lounge is/i, 'no answer to it');
 
     // The same question again → silent handover: no reply, no flow.
@@ -160,7 +161,7 @@ test('worker: greeting → Booking → form → search card → portal; short an
     r=await engineHandleAirIndia(env,c,9,state,phone,'','do you sell travel insurance?','text');
     await r.turn.deliver();
     r=await engineHandleAirIndia(env,c,9,state,phone,'','can I bring my cat on board','text');
-    assert.match(r.turn.text, /Our team will answer/);
+    assert.match(r.turn.text, /Let me check that with our team/);
     await r.turn.deliver();
 
     // A new message within the 5 seconds cancels the delayed flow message.
@@ -174,19 +175,19 @@ test('worker: greeting → Booking → form → search card → portal; short an
     await pending;
     assert.equal(chatwoot.slice(cw).length, 0, 'superseded: no extra flow message');
 
-    // Typed details → the "Flight Search Details" card with Proceed / Edit details.
+    // Typed details → a short "✈️ Your trip" card: Yes, check / Change details.
     r=await engineHandleAirIndia(env,c,9,state,phone,'','Kozhikode to Dubai, 5 Dec 2026, 2 adults','text');
     assert.equal(r.turn.qualAnswers.destination, 'DXB', 'place names become airport codes');
     assert.equal(r.turn.qualAnswers.travel_date, '2026-12-05');
     await r.turn.deliver();
     const card=meta.at(-1).interactive;
     assert.equal(card.type, 'button');
-    assert.equal(card.header.text, '✈️ Flight Search Details');
-    assert.match(card.body.text, /🛫 Departure: Calicut \(CCJ\)\n🛬 Arrival: Dubai \(DXB\)\n📅 Date: Sat, 5 Dec 2026\n👥 Travellers: 2 Adults/);
-    assert.deepEqual(card.action.buttons.map(b=>b.reply.title), ['Proceed','Edit details']);
+    assert.equal(card.header.text, '✈️ Your trip');
+    assert.equal(card.body.text, 'Calicut (CCJ) → Dubai (DXB)\n📅 Sat, 5 Dec 2026 · 👥 2 adults\n\nShall I check flights for you?');
+    assert.deepEqual(card.action.buttons.map(b=>b.reply.title), ['Yes, check','Change details']);
 
-    // Proceed with no live flights connected → the portal with the search filled in.
-    r=await engineHandleAirIndia(env,c,9,state,phone,'','Proceed','text');
+    // "Yes, check" with no live flights connected → the portal with the search filled in.
+    r=await engineHandleAirIndia(env,c,9,state,phone,'','Yes, check','text');
     await r.turn.deliver();
     const cta=meta.at(-1).interactive;
     assert.equal(cta.type, 'cta_url');
@@ -196,23 +197,31 @@ test('worker: greeting → Booking → form → search card → portal; short an
     // A topic tap is answered even when the KB has nothing (it's a flow tap).
     aiReply={known:false,answer:'',book:false,agent:false};
     r=await engineHandleAirIndia(env,c,9,state,phone,'','AIR:topic:manage','text');
-    assert.match(r.turn.text, /Our team will share \*Manage booking\* details here shortly/);
+    assert.equal(r.turn.text, 'Our staff will share the details shortly 🙏');
     await r.turn.deliver();
 
     // "I want a ticket to Dubai" → straight to the form.
     aiReply={known:false,answer:'',book:true,agent:false};
     r=await engineHandleAirIndia(env,c,9,state,phone,'','I want a ticket to dubai next week','text');
     await r.turn.deliver();
-    assert.match(r.turn.text, /travel details/);
+    assert.match(r.turn.text, /where from/);
 
+    // Talk to an agent → "our staff will call you", handed to the team.
     r=await engineHandleAirIndia(env,c,9,state,phone,'','talk to agent','text');
-    assert.equal(r.introAction.intent,'WANTS_HUMAN');
+    assert.equal(r.turn.text, 'Sure 👍 Our staff will call you shortly 📞');
+    assert.equal(r.turn.next, 'human_handover');
+    await r.turn.deliver();
+    assert.ok(chatwoot.some(x=>x.url.endsWith('/labels')), 'human-requested label');
+    // Malayalam customer, or the agency's own handover message.
+    assert.equal(airHandoverText('ml'), 'ശരി 👍 ഞങ്ങളുടെ സ്റ്റാഫ് ഉടൻ വിളിക്കും 📞');
+    r=await engineHandleAirIndia(env,{...c,lt_airindia_handover_text:'Nammude staff ippo vilikkum 📞'},9,state,phone,'','talk to agent','text');
+    assert.equal(r.turn.text, 'Nammude staff ippo vilikkum 📞');
 
     // No portal link saved: the details go to the team.
     await engineHandleAirIndia(env,c,9,state,phone,'','AIR:book','text');
     await engineHandleAirIndia(env,c,9,state,phone,'','CCJ to DXB 5 Dec 2026','text');
     r=await engineHandleAirIndia(env,{...c,lt_airindia_portal_url:''},9,state,phone,'','AIR:proceed','text');
     assert.equal(r.turn.next, 'human_handover');
-    assert.match(r.turn.text, /Our team will share flights and fares here shortly/);
+    assert.equal(r.turn.text, 'Sure 👍 Our staff will call you shortly 📞');
   }finally{ globalThis.fetch=realFetch; }
 });

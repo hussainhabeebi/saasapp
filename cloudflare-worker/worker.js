@@ -34,7 +34,7 @@ import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow
 import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsrSettings,dsrNormalizeSettings,dsrSettingsPatch,dsrMatch,dsrMatchAll,dsrRotationKey,dsrPickRoundRobin,dsrDestinationLabel,dsrCustomerText,dsrChatButton,dsrStaffAlertParams,dsrStaffAlertText,dsrCustomerTemplateParams,dsrNoteText,dsrStaffLocations,dsrLocationAllowed} from './dest-staff-routing.js';
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
-import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_NOTE,airSameQuestion} from './airindia-flow.js';
+import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_NOTE,airSameQuestion,airHandoverText,AIR_RESUME_TEXT} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
 import {LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine} from './live-travel-wa-menu.js';
 import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyContextLines,taResortLeadCategory,taPropertyFolderId,TA_PROPERTY_FOLDER_SEND_EXPLICIT,TA_PROPERTY_FOLDER_SEND_VOLUNTEERED,taPropertiesSorted} from './ta-properties.js';
@@ -24915,7 +24915,7 @@ export const LT_TRAVEL_SETTINGS_DEFAULTS={itin_share_pdf:false,itin_auto_images:
   // 'airindia' (airindia-flow.js): greeting + Menu → Booking → Travel Details form → "Continue booking"
   // on the agency's portal (lt_airindia_portal_url, blank = the team takes the details); the
   // assistant's name in the greeting (blank = AI.g).
-  lt_airindia_portal_url:'',lt_airindia_bot_name:'',
+  lt_airindia_portal_url:'',lt_airindia_bot_name:'',lt_airindia_handover_text:'',
   // Contextual answers (Travel Settings → Itineraries): a follow-up such as "is it including flight
   // ticket?" right after a package is answered from THAT package's inclusions, and the flight
   // question that follows asks only where the customer flies from (the package is the destination).
@@ -24969,6 +24969,7 @@ export function ltTravelSettingsNormalize(raw={}){
     lt_flyindo_greeting_text:String(raw?.lt_flyindo_greeting_text||'').replace(/\r/g,'').trim().slice(0,GREETING_TEXT_MAX),
     lt_airindia_portal_url:ltPayQrUrl(raw?.lt_airindia_portal_url),
     lt_airindia_bot_name:String(raw?.lt_airindia_bot_name||'').replace(/\s+/g,' ').trim().slice(0,30),
+    lt_airindia_handover_text:String(raw?.lt_airindia_handover_text||'').replace(/\r/g,'').trim().slice(0,300),
     lt_contextual_answers:ltYesNo(raw?.lt_contextual_answers,d.lt_contextual_answers),
     lt_flows_enabled:ltYesNo(raw?.lt_flows_enabled,d.lt_flows_enabled),
     ...Object.fromEntries([...LT_TRAVEL_OPTIONAL_KEYS,...LT_FARE_PICK_KEYS].map(k=>[k,ltYesNo(raw?.[k],d[k])])),
@@ -25013,6 +25014,7 @@ async function handleLtTravelSettings(request,env){
   if('lt_chat_style' in body&&!['',...CHAT_STYLES].includes(String(body.lt_chat_style||'')))return json({error:`lt_chat_style must be "", "${FLYINDO_STYLE}", "${GREETING_STYLE}", "resorts_v1" or "airindia"`},400);
   if('lt_airindia_portal_url' in body&&String(body.lt_airindia_portal_url||'').trim()&&!ltPayQrUrl(body.lt_airindia_portal_url))return json({error:'lt_airindia_portal_url must be an https:// link'},400);
   if('lt_airindia_bot_name' in body&&typeof body.lt_airindia_bot_name!=='string')return json({error:'lt_airindia_bot_name must be text'},400);
+  if('lt_airindia_handover_text' in body&&typeof body.lt_airindia_handover_text!=='string')return json({error:'lt_airindia_handover_text must be text'},400);
   if('lt_flyindo_greeting_text' in body&&typeof body.lt_flyindo_greeting_text!=='string')return json({error:'lt_flyindo_greeting_text must be text'},400);
   for(const k of ['lt_flyindo_child_ages','lt_flyindo_ai'])if(k in body&&typeof body[k]!=='boolean')return json({error:`${k} must be true or false`},400);
   if('lt_flyindo_agency_name' in body&&typeof body.lt_flyindo_agency_name!=='string')return json({error:'lt_flyindo_agency_name must be text'},400);
@@ -26686,7 +26688,7 @@ async function airSendForm(env,c,clientId,convId,phone,inboxId,{note=''}={}){
 // saved → the details go to the team instead (handover). Returns the text sent.
 async function airSendCheckout(env,c,clientId,convId,phone,inboxId,f,lang,{note=''}={}){
   const link=airPortalLink(c.lt_airindia_portal_url,f,{phone,clientId});
-  const text=(note?note+'\n\n':'')+airCheckoutText(f,{hasLink:!!link});
+  const text=(note?note+'\n':'')+airCheckoutText(f,{hasLink:!!link,lang,handover:c.lt_airindia_handover_text});
   if(link)await engineSendTravelCheckoutCta(env,c,clientId,convId,phone,link,inboxId,{text,button:'Continue booking'});
   else if(convId){await engineDeliverReply(env,c,clientId,convId,text,{mediaType:'text',langCode:lang});await engineSendHandoverLabel(c,convId).catch(()=>{});}
   return {text,link};
@@ -26741,12 +26743,12 @@ async function airSendStep(env,c,clientId,convId,phone,inboxId,st,{note='',human
   if(step==='confirm'&&st.details)return airSendSearchCard(env,c,clientId,convId,phone,inboxId,st.details);
   if(step==='flights'&&Array.isArray(st.offers)&&st.offers.length){
     const rows=airFlightRows(st.offers,{showFares:st.showFares!==false,money:airMoney});
-    const interactive={type:'list',body:{text:AIR_SELECT_TEXT},action:{button:'Select flight',sections:[{title:'Flights',rows:rows.map(r=>({id:r.value,title:r.title,...(r.description?{description:r.description}:{})}))}]}};
+    const interactive={type:'list',body:{text:AIR_SELECT_TEXT},action:{button:'Choose flight',sections:[{title:'Flights',rows:rows.map(r=>({id:r.value,title:r.title,...(r.description?{description:r.description}:{})}))}]}};
     await ltSendPicker(env,c,clientId,convId,phone,inboxId,AIR_SELECT_TEXT,rows,{interactive});
     return AIR_SELECT_TEXT;
   }
   if(step==='booking'){await ltSendPicker(env,c,clientId,convId,phone,inboxId,AIR_BOOKING_TEXT,airBookingRows());return AIR_BOOKING_TEXT;}
-  const t='Tap *Menu* to continue 👇';
+  const t=AIR_RESUME_TEXT;
   await ltSendPicker(env,c,clientId,convId,phone,inboxId,t,airMenuRows({human}),{button:'Menu',section:'Topics'});
   return t;
 }
@@ -26812,6 +26814,14 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
       return null;
     }}};
   };
+  // "Our staff will call you" — the chat goes to the team (hot lead alert, label) and the bot is
+  // silent from then on.
+  const handoverTurn=async()=>{
+    await airClear(env,clientId,phone);
+    const t=airHandoverText(lang,c.lt_airindia_handover_text);
+    return {turn:{...base,route:'human',next:'human_handover',preserveCrmStage:false,intent:'WANTS_HUMAN',text:t,
+      deliver:async()=>{await engineDeliverReply(env,c,clientId,convId,t,{mediaType:'text',langCode:lang});await engineSendHandoverLabel(c,convId);return null;}}};
+  };
   // Out of scope: no answer now; AIR_HUMAN_NOTE and the current step AIR_FLOW_DELAY_MS later.
   const humanTurn=async()=>{
     await airSave(env,clientId,phone,{...keep,t:stamp,lastUnknown:text});
@@ -26826,7 +26836,7 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
   switch(d.type){
     case 'welcome':{
       await airSave(env,clientId,phone,{step:'menu',muted:false});
-      const t=d.resume?'How can I help you? Tap *Menu* to choose a topic or simply enter your question. 👇':airWelcomeText(agency,c.lt_airindia_bot_name);
+      const t=d.resume?'How can I help? Tap *Menu* or just ask 👇':airWelcomeText(agency,c.lt_airindia_bot_name);
       return {turn:{...base,text:t,deliver:picker(t,airMenuRows({human}),{button:'Menu',section:'Topics'})}};
     }
     case 'booking':{
@@ -26840,12 +26850,11 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
       return {turn};
     }
     case 'agent':
-      await airClear(env,clientId,phone);
-      return {introAction:{text:'Talk to a human',intent:'WANTS_HUMAN',customerLanguage:lang}};
+      return handoverTurn();
     case 'topic':{
       const topic=AIR_TOPICS[d.key];
       const ai=await airAiTurn(env,c,state,topic.question,lang).catch(()=>null);
-      const answer=ai?.known?ai.answer:`Our team will share *${topic.title.replace(/^\S+\s/,'')}* details here shortly. 😊`;
+      const answer=ai?.known?ai.answer:'Our staff will share the details shortly 🙏';
       return backTurn(answer);
     }
     case 'details':{
@@ -26866,19 +26875,17 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
       const found=await airSearchFlights(env,c,clientId,f).catch(e=>{reportOpsError(env,'Airindia flight search failed',e,{clientId}).catch(()=>{});return null;});
       if(found?.offers?.length){
         await airSave(env,clientId,phone,{step:'flights',details:f,offers:found.offers,showFares:found.showFares,muted:false});
-        const list=airFlightsText(found.offers,f,{showFares:found.showFares,money:airMoney,cityOf:ltAirportCityName});
+        // One short message: the flights, one per line, with the pick list under it.
+        const list=airFlightsText(found.offers,f,{showFares:found.showFares,money:airMoney});
         const rows=airFlightRows(found.offers,{showFares:found.showFares,money:airMoney});
-        const interactive={type:'list',body:{text:AIR_SELECT_TEXT},action:{button:'Select flight',sections:[{title:'Flights',rows:rows.map(r=>({id:r.value,title:r.title,...(r.description?{description:r.description}:{})}))}]}};
-        return {turn:{...base,text:`${list}\n\n${AIR_SELECT_TEXT}`,deliver:async()=>{
-          await engineDeliverReply(env,c,clientId,convId,list,{mediaType:'text',langCode:lang});
-          return ltSendPicker(env,c,clientId,convId,phone,inboxId,AIR_SELECT_TEXT,rows,{interactive});
-        }}};
+        const interactive={type:'list',body:{text:list.slice(0,1024)},action:{button:'Choose flight',sections:[{title:'Flights',rows:rows.map(r=>({id:r.value,title:r.title,...(r.description?{description:r.description}:{})}))}]}};
+        return {turn:{...base,text:list,deliver:()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,list,rows,{interactive})}};
       }
       // No live fares (not connected, no airport code, nothing found): the portal link, or the team.
       await airSave(env,clientId,phone,{step:'menu',muted:false});
-      const note=found?'✈️ No flights were found online for these details.':'';
+      const note=found?'Couldn\'t find flights online for this 🙁':'';
       const hasLink=!!airPortalLink(c.lt_airindia_portal_url,f,{phone,clientId});
-      const turn={...base,text:(note?note+'\n\n':'')+airCheckoutText(f,{hasLink}),...(hasLink?{}:{route:'human',next:'human_handover',preserveCrmStage:false}),
+      const turn={...base,text:(note?note+'\n':'')+airCheckoutText(f,{hasLink,lang,handover:c.lt_airindia_handover_text}),...(hasLink?{}:{route:'human',next:'human_handover',preserveCrmStage:false}),
         deliver:async()=>{await airSendCheckout(env,c,clientId,convId,phone,inboxId,f,lang,{note});return null;}};
       return {turn};
     }
@@ -26891,13 +26898,13 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
         return {turn:{...base,text:t,qualAnswers:qual,intent:'BOOKING',deliver:async()=>{await engineSendTravelCheckoutCta(env,c,clientId,convId,phone,url,inboxId,{text:t,button:'Continue booking'});return null;}}};
       }
       const hasLink=!!airPortalLink(c.lt_airindia_portal_url,f,{phone,clientId});
-      const note=`✈️ ${airFlightNo(o)} — our team will confirm this flight for you.`;
-      return {turn:{...base,text:`${note}\n\n${airCheckoutText(f,{hasLink})}`,qualAnswers:qual,...(hasLink?{}:{route:'human',next:'human_handover',preserveCrmStage:false}),
+      const note=`Our team will confirm ${airFlightNo(o)} for you 👍`;
+      return {turn:{...base,text:`${note}\n${airCheckoutText(f,{hasLink,lang,handover:c.lt_airindia_handover_text})}`,qualAnswers:qual,...(hasLink?{}:{route:'human',next:'human_handover',preserveCrmStage:false}),
         deliver:async()=>{await airSendCheckout(env,c,clientId,convId,phone,inboxId,f,lang,{note});return null;}}};
     }
     default:{
       const ai=await airAiTurn(env,c,state,text,lang).catch(()=>null);
-      if(ai?.agent&&human){await airClear(env,clientId,phone);return {introAction:{text:'Talk to a human',intent:'WANTS_HUMAN',customerLanguage:lang}};}
+      if(ai?.agent&&human)return handoverTurn();
       if(ai?.book){
         await airSave(env,clientId,phone,{step:'form',muted:false});
         const turn={...base,text:''};
