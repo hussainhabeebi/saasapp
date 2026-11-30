@@ -8,7 +8,7 @@ compatibility_date = "2026-01-01"
 enabled = true
 invocation_logs = true
 
-# Four schedules, dispatched by event.cron in `scheduled()`:
+# Five schedules, dispatched by event.cron in `scheduled()`:
 #  - "0 2 * * *"     Integrations tab health check, once daily for every client
 #                    (runDailyHealthCheckForAllClients in worker.js) — AND the Advanced Pipeline
 #                    module's follow-up cadence advance (runPipelineFollowupsForAllClients) — AND
@@ -29,11 +29,14 @@ invocation_logs = true
 #                    dispatcher's trailing `else` — any cron string not explicitly matched lands
 #                    here, so a 5th schedule added later MUST get its own explicit `else if`
 #                    branch before this one, not just a new string in the array below.
+#  - "* * * * *"     Template Broadcast jobs (broadcast-jobs.js) — sends a job's next batch
+#                    (250 recipients by default) once its 5-minute break is over. One indexed D1
+#                    query when nothing is due.
 #  - "0 9 * * 1"     SaaS Ops module — weekly owner digest + weekly customer value update
 #                    (runWeeklyOwnerDigest/runWeeklyCustomerValueUpdate in worker.js), Mondays
 #                    09:00 UTC.
 [triggers]
-crons = ["0 2 * * *", "*/15 * * * *", "*/20 * * * *", "0 9 * * 1"]
+crons = ["0 2 * * *", "*/15 * * * *", "*/20 * * * *", "0 9 * * 1", "* * * * *"]
 
 # D1 — sidecar storage for the Review Request and Referral tracking modules only (see
 # migrations/0001_reviews_referrals.sql and SETUP.md). Everything else in this app still lives in

@@ -1,5 +1,6 @@
 import {cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete} from './clients-d1.js';
 import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbox.js';
+import {bcjHandle,bcjRunDue,bcjVars,bcjFill} from './broadcast-jobs.js';
 import {ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn} from './ecom-d1.js';
 import {hpEnabled,hpHandleTurn,hpHandleRoute,hpRunForAllClients,hpRazorpayLink,hpLoadConfig,hpNormalizeConfig,hpNightlyRates,hpFmtTime,hpFmtDate,hpFmtMoney} from './hospitality-pro.js';
 import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPhotoAskAsEnglish,rqKnownState,rqPromptBlock,rqUsedUnknownReply,rqIsOpenerText,rqBotRepliedWithin,rqIsRecentDuplicate,rqFallbackReply,rqFallbackButtons,rqWelcomeBack,rqIsGreetingOnly,rqNormText,RQ_BURST_WAIT_MS,RQ_DEDUPE_WINDOW_MS,RQ_OPENER_WINDOW_MS,
@@ -6396,6 +6397,65 @@ async function handleBroadcastSendRichTemplate(request, env){
   return json({ok:true, message_id:data?.messages?.[0]?.id});
 }
 
+// ── Template Broadcast jobs (broadcast-jobs.js) — the Worker sends them in batches on the
+// once-a-minute cron. The same three paths as the page's own sends: an image/video/carousel
+// template straight to Meta by number; otherwise through the lead's Chatwoot conversation when it
+// has one, else straight to Meta by number. A missing channel set-up is "fatal": the job pauses
+// with that reason instead of failing every remaining recipient.
+export async function bcjMakeSender(env, c, p){
+  const cid=c.Id;
+  let creds=null;
+  const getCreds=async()=>{ if(!creds) creds=await resolveOrDetectMetaCredentials(env,c,cid,{inbox_id:p.inbox_id||undefined})||{}; return creds; };
+  const t=p.template||{};
+  const record=async(item, content, buttons)=>{
+    if(!item.lead_id) return;
+    await d1InsertLeadMessage(env, item.lead_id, cid, {role:'assistant', ts:new Date().toISOString(), content:String(content||''), attachment:chatsTemplateAttachment(t.name, buttons||p.buttons||[])}).catch(()=>{});
+  };
+  const meta=async(to, components)=>{
+    const cr=await getCreds();
+    if(!cr.wa_phone_id||!cr.wa_token) return {fatal:true, error:'WhatsApp Business API credentials were not detected for this channel — connect it in Settings → Channels, then resume.'};
+    const r=await fetch(`https://graph.facebook.com/v18.0/${cr.wa_phone_id}/messages`, {
+      method:'POST', headers:{Authorization:`Bearer ${cr.wa_token}`, 'Content-Type':'application/json'},
+      body:JSON.stringify({messaging_product:'whatsapp', to, type:'template', template:{name:t.name, language:{code:t.language||'en'}, components}})
+    });
+    const data=await r.json().catch(()=>({}));
+    if(r.status===401) return {fatal:true, error:'WhatsApp rejected the access token — reconnect the channel in Settings → Channels, then resume.'};
+    if(!r.ok) return {ok:false, error:data?.error?.error_data?.details||data?.error?.message||'HTTP '+r.status};
+    return {ok:true};
+  };
+  return async(item)=>{
+    if(engineIsInstagramLeadKey(item.phone)) return {ok:false, error:'Instagram lead'};
+    const vars=bcjVars(p.vars, p.personalize, item);
+    const content=bcjFill(p.body_text, vars);
+    if(p.rich){
+      const input={vars, header_media_url:p.header_media_url, cards:(p.cards||[]).map(cd=>({media_url:cd.media_url, vars:bcjVars(cd.vars, p.personalize, item)}))};
+      const built=mtBuildSendComponents(t, input);
+      if(built.error) return {fatal:true, error:built.error};
+      const res=await meta(item.phone, built.components);
+      if(res.ok){ await logWaTemplateSend(env, cid, 'broadcast', {template:t.name, phone:item.phone, leadId:item.lead_id}); await record(item, mtPreviewText(t, input)); }
+      return res;
+    }
+    if(item.conv_id){
+      if(!c.chatwoot_base||!c.chatwoot_account_id||!c.chatwoot_token) return {fatal:true, error:'Chatwoot is not configured for this account.'};
+      const processed_params={}; vars.forEach((v,i)=>{ processed_params[i+1]=v; });
+      const r=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${item.conv_id}/messages`, {
+        method:'POST', headers:{api_access_token:c.chatwoot_token, 'Content-Type':'application/json'},
+        body:JSON.stringify({content:content||t.name, message_type:'outgoing', private:false, template_params:{name:t.name, category:t.category||'MARKETING', language:t.language||'en', processed_params}})
+      });
+      if(r.status===401) return {fatal:true, error:'Chatwoot rejected the access token — check Settings → Channels, then resume.'};
+      // A deleted / unknown conversation: fall through to sending by number.
+      if(r.ok){ await logWaTemplateSend(env, cid, 'broadcast', {template:t.name, phone:item.phone, leadId:item.lead_id}); return {ok:true}; }
+      if(r.status!==404&&r.status!==422) return {ok:false, error:'Chatwoot HTTP '+r.status};
+    }
+    const components=vars.length?[{type:'body', parameters:vars.map(v=>({type:'text', text:v||''}))}]:[];
+    const res=await meta(item.phone, components);
+    if(res.ok){ await logWaTemplateSend(env, cid, 'broadcast', {template:t.name, phone:item.phone, leadId:item.lead_id}); await record(item, content); }
+    return res;
+  };
+}
+function bcjDeps(env){
+  return {json, getClient:id=>getClientById(env, id), defaultCc:c=>hotLeadAlertDefaultCc(c), makeSender:bcjMakeSender, sleep:ms=>new Promise(r=>setTimeout(r, ms))};
+}
 // Plain message send, with an optional image/video attachment — the "Direct Message" tab
 // (leads still inside WhatsApp's 24h session window, so a free-text message is allowed).
 async function handleBroadcastSendDm(request, env){
@@ -50088,6 +50148,7 @@ export default {
       else if(url.pathname==='/broadcast/send-dm' && request.method==='POST'){ res=await handleBroadcastSendDm(request, env); }
       else if(url.pathname==='/broadcast/send-template' && request.method==='POST'){ res=await handleBroadcastSendTemplate(request, env); }
       else if(url.pathname==='/broadcast/send-rich-template' && request.method==='POST'){ res=await handleBroadcastSendRichTemplate(request, env); }
+      else if(url.pathname.startsWith('/broadcast/jobs')){ const payload=await requireSession(request, env); res=payload?await bcjHandle(request, env, payload, url, bcjDeps(env)):json({error:'Invalid or expired session'}, 401); }
       else if(url.pathname==='/broadcast/media' && request.method==='POST'){ res=await handleBroadcastMediaUpload(request, env); }
       else if(url.pathname==='/broadcast/template-media' && request.method==='GET'){ res=await handleBroadcastTemplateMediaGet(request, env); }
       else if(url.pathname==='/broadcast/followup-send' && request.method==='POST'){ res=await handleBroadcastFollowupSend(request, env); }
@@ -50658,6 +50719,10 @@ export default {
       // who switched it on; nothing at all otherwise. See leads-d1.js.
       ctx.waitUntil(ldRunCron(env, LD_DEPS).catch(e=>reportOpsError(env, 'fast leads sync', e)));
     }
+    // Template Broadcast jobs (broadcast-jobs.js): sends whichever job's next batch is due — the
+    // 5-minute break between batches needs finer than the 15-minute tick. Cheap when idle: one
+    // indexed D1 query.
+    else if(event.cron==='* * * * *'){ ctx.waitUntil(bcjRunDue(env, bcjDeps(env)).catch(e=>reportOpsError(env, 'broadcast jobs', e))); }
     else if(event.cron==='0 9 * * 1'){ ctx.waitUntil(runWeeklyOwnerDigest(env)); ctx.waitUntil(runWeeklyCustomerValueUpdate(env)); ctx.waitUntil(runRqWeeklyMissedDigest(env)); }
     else{ ctx.waitUntil(sweepAbandonedShopifyCheckouts(env)); ctx.waitUntil(ldDrain(env, LD_DEPS).catch(e=>reportOpsError(env, 'fast leads drain', e)));
       // Worker copy of the Clients table (clients-d1.js) — the fallback when NocoDB doesn't answer.
