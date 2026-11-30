@@ -182,7 +182,7 @@ textarea{resize:vertical;min-height:90px;line-height:1.6}
 .in24-badge{display:inline-block;background:#DBEAFE;color:#1D4ED8;font-size:10px;font-weight:700;padding:2px 7px;border-radius:10px;font-family:var(--mono)}
 
 /* PROGRESS */
-#dmProgressWrap,#tplProgressWrap{display:none;margin-top:16px}
+#dmProgressWrap{display:none;margin-top:16px}
 .progress-bar-bg{background:var(--line);border-radius:6px;height:8px;overflow:hidden;margin:8px 0}
 .progress-bar-fill{background:linear-gradient(90deg,var(--accent),#0CB870);height:100%;border-radius:6px;transition:width .3s}
 .btn .spin{width:14px;height:14px;border:2px solid rgba(255,255,255,.45);border-top-color:#fff;border-radius:50%;animation:btnSpin .7s linear infinite;flex:none}
@@ -857,20 +857,19 @@ input:focus,select:focus,textarea:focus{box-shadow:0 0 0 3px rgba(14,124,90,.1)}
       </div>
       <div class="msg warn">⚠️ WhatsApp only allows template messages to contacts who haven't messaged in 24h. Ensure your template is approved by Meta.</div>
       <div class="msg info">ℹ️ Leads with no WhatsApp conversation yet (e.g. imported from a Google Sheet) are sent to directly via your connected WhatsApp Business API instead of failing — connect it in Settings → Channels if you haven't already.</div>
-      <div style="display:flex;gap:12px;margin-top:14px;flex-wrap:wrap;align-items:center">
+      <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap;align-items:center;font-size:13px">
+        <span>Send in batches of</span>
+        <input type="number" id="tplBatchSize" value="250" min="25" max="1000" step="25" style="width:80px" oninput="updateMetaSelBar()">
+        <span>with a</span>
+        <input type="number" id="tplBatchGap" value="5" min="1" max="120" style="width:64px" oninput="updateMetaSelBar()">
+        <span>minute break between batches</span>
+      </div>
+      <div style="display:flex;gap:12px;margin-top:12px;flex-wrap:wrap;align-items:center">
         <button class="btn btn-primary" id="tplSendBtn" onclick="sendTemplateBroadcast()">📣 Send to selected leads</button>
-        <button class="btn btn-ghost btn-sm" id="tplStopBtn" onclick="stopTemplateBroadcast()" style="display:none">⏹ Stop</button>
         <span id="tplSendStatus" style="font-size:13px;color:var(--muted)"></span>
       </div>
       <div id="tplAudienceSummary" style="font-size:12px;color:var(--muted);margin-top:8px"></div>
-      <div id="tplProgressWrap">
-        <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:4px">
-          <span id="tplProgLabel">Sending…</span><span id="tplProgPct">0%</span>
-        </div>
-        <div class="progress-bar-bg"><div class="progress-bar-fill" id="tplProgBar" style="width:0%"></div></div>
-        <div class="send-stats" id="tplSendStats"></div>
-        <div class="log-box" id="tplLogBox"></div>
-      </div>
+      <div id="bcjPanel" style="margin-top:16px"></div>
     </div>
 
   </div><!-- /view-meta -->
@@ -2078,7 +2077,7 @@ let clientId=null, clientRecord=null, allLeads=[];
 let sessionToken = localStorage.getItem('lv_session') || '';
 let dmFilteredLeads=[], dmSelectedIds=new Set();
 let metaFilteredLeads=[], metaSelectedIds=new Set();
-let _tplSending=false, _tplStop=false;
+let _tplSending=false, _tplStop=false, _metaHiddenNoMobile=0;
 let followupLeads=[];
 let allTemplates=[], selectedTemplate=null;
 let imgFile=null;
@@ -2201,6 +2200,7 @@ async function initApp(){
     const badge=$id('tplRecruitBadge'); if(badge) badge.style.display='inline-block';
   }
   await Promise.all([loadLeads(), loadConnectedInboxes(), fuLoadLadderStepsQuiet()]);
+  loadBroadcastJobs();
   loadTemplates();
   const hash=location.hash.replace('#','');
   const view=_pendingWorkspace||PAGE_PARAMS.get('view')||(['fuengine','followups'].includes(hash)?'followups':'campaigns');
@@ -3212,6 +3212,10 @@ function filterMetaLeads(){
     if(q&&!leadSearchMatches(q,l)) return false;
     return true;
   });
+  // Only leads with a valid mobile number can be messaged — the rest are left out of the list.
+  const before=metaFilteredLeads.length;
+  metaFilteredLeads=metaFilteredLeads.filter(l=>!!bcLeadMobile(l));
+  _metaHiddenNoMobile=before-metaFilteredLeads.length;
   renderMetaLeads();
 }
 
@@ -3232,7 +3236,8 @@ function renderMetaLeads(){
       <td style="font-size:12px;color:var(--muted)">${ago}</td>
     </tr>`;
   }).join('');
-  $id('metaLeadCountChip').textContent=metaFilteredLeads.length+' leads';
+  $id('metaLeadCountChip').textContent=metaFilteredLeads.length+' leads'+(_metaHiddenNoMobile?` · ${_metaHiddenNoMobile} hidden (no valid mobile number)`:'');
+  $id('metaLeadCountChip').title=_metaHiddenNoMobile?'Leads whose phone is missing, a landline or not a complete mobile number with country code are not shown and are never sent to.':'';
   updateMetaSelBar();
 }
 
@@ -3244,29 +3249,73 @@ function updateMetaSelBar(){
   const n=metaSelectedIds.size; $id('metaSelBar').classList.toggle('hidden',n===0); $id('metaSelCount').textContent=n+' selected';
   if(_tplSending) return;
   const btn=$id('tplSendBtn');
-  if(btn) btn.textContent=n?`📣 Send to ${n} lead${n!==1?'s':''}`:'📣 Send to selected leads';
   const sum=$id('tplAudienceSummary'); if(!sum) return;
-  if(!n){ sum.textContent=''; return; }
+  if(!n){ sum.textContent=''; if(btn) btn.textContent='📣 Send to selected leads'; return; }
   const a=tplAudience(allLeads.filter(l=>metaSelectedIds.has(String(l.Id))));
-  const bits=[`${a.unique.length} unique number${a.unique.length!==1?'s':''}`];
-  if(a.dupes.length) bits.push(`${a.dupes.length} duplicate number${a.dupes.length!==1?'s':''} will be skipped`);
-  if(a.noConv) bits.push(`${a.noConv} without a WhatsApp chat yet (sent via WhatsApp API)`);
-  if(a.noPhone) bits.push(`${a.noPhone} with no phone (skipped unless they already have a WhatsApp chat)`);
-  const secs=Math.ceil(a.unique.length*0.9);
-  bits.push(`about ${secs<90?secs+'s':Math.ceil(secs/60)+' min'} to send`);
+  const {size,gap}=tplBatchSettings();
+  const batches=Math.ceil(a.unique.length/size);
+  if(btn) btn.textContent=`📣 Send to ${a.unique.length} lead${a.unique.length!==1?'s':''}`;
+  const bits=[`${a.unique.length} valid mobile number${a.unique.length!==1?'s':''}`];
+  if(a.dupes.length) bits.push(`${a.dupes.length} duplicate number${a.dupes.length!==1?'s':''} skipped`);
+  if(a.invalid) bits.push(`${a.invalid} without a valid mobile skipped`);
+  bits.push(batches>1?`${batches} batches of up to ${size}, ${gap} min apart — about ${bcjDuration(a.unique.length,size,gap)}`:`one batch — about ${bcjDuration(a.unique.length,size,gap)}`);
   sum.textContent='👥 '+bits.join(' · ');
 }
-// Same phone on two lead rows (re-imports, duplicates) would otherwise get the template twice.
+function tplBatchSettings(){
+  const size=Math.min(1000,Math.max(25,parseInt($id('tplBatchSize')?.value)||250));
+  const gap=Math.min(120,Math.max(1,parseInt($id('tplBatchGap')?.value)||5));
+  return {size,gap};
+}
+// Rough time to finish: ~0.5 s a message plus the breaks.
+function bcjDuration(n,size,gap){
+  const batches=Math.ceil(n/size), mins=Math.ceil(n*0.5/60)+(batches-1)*gap;
+  return mins<60?`${Math.max(1,mins)} min`:`${Math.floor(mins/60)} h ${mins%60} min`;
+}
+// One message per mobile number (re-imports / duplicate rows share a number); leads without a
+// valid mobile are left out.
 function tplAudience(leads){
-  const seen=new Set(), unique=[], dupes=[]; let noConv=0, noPhone=0;
+  const seen=new Set(), unique=[], dupes=[]; let invalid=0;
   leads.forEach(l=>{
-    const key=String(l.Phone||'').replace(/\D/g,'').slice(-10);
-    if(key&&seen.has(key)){ dupes.push(l); return; }
-    if(key) seen.add(key); else noPhone++;
-    if(!leadConvId(l)) noConv++;
-    unique.push(l);
+    const m=bcLeadMobile(l);
+    if(!m){ invalid++; return; }
+    const key=m.slice(-10);
+    if(seen.has(key)){ dupes.push(l); return; }
+    seen.add(key); unique.push(l);
   });
-  return {unique,dupes,noConv,noPhone};
+  return {unique,dupes,invalid};
+}
+
+// ── VALID MOBILE NUMBERS ── Same rules as cloudflare-worker/broadcast-jobs.js bcMobileNumber —
+// keep the two in step. Local numbers (no + / 00) of 8–10 digits get the account's default
+// country code (Settings → Meta lead forms, 91 if not set), as the Worker does.
+const BC_MOBILE_RULES={'91':[[10],/^[6-9]/],'971':[[9],/^5/],'973':[[8],/^[36]/],'966':[[9],/^5/],'968':[[8],/^[79]/],'974':[[8],/^[3567]/],
+  '965':[[8],/^[569]/],'92':[[10],/^3/],'880':[[10],/^1/],'977':[[10],/^9/],'94':[[9],/^7/],'63':[[10],/^9/],'20':[[10],/^1/],'962':[[9],/^7/],
+  '44':[[10],/^7/],'1':[[10],/^[2-9]/],'61':[[9],/^4/],'65':[[8],/^[89]/],'60':[[9,10],/^1/]};
+const BC_CC_ORDER=Object.keys(BC_MOBILE_RULES).sort((a,b)=>b.length-a.length);
+function bcDefaultCc(){
+  let cfg={}; try{ cfg=JSON.parse(clientRecord?.meta_leadgen_config||'{}')||{}; }catch(e){}
+  return String(cfg.default_country_code||'91').replace(/\D/g,'')||'91';
+}
+function bcMobileNumber(phone, defaultCc){
+  const raw=String(phone||'').trim();
+  if(!raw||/^ig:/i.test(raw)) return '';
+  const intl=/^(\+|00)/.test(raw);
+  let d=raw.replace(/\D/g,'');
+  if(intl&&raw.startsWith('00')) d=d.slice(2);
+  if(!intl){ d=d.replace(/^0+/,''); if(defaultCc&&d.length>=8&&d.length<=10) d=defaultCc+d; }
+  if(d.length<10||d.length>15||/^(\d)\1+$/.test(d)) return '';
+  const cc=BC_CC_ORDER.find(c=>d.startsWith(c));
+  if(cc){ const nat=d.slice(cc.length), [lens,start]=BC_MOBILE_RULES[cc]; if(!lens.includes(nat.length)||!start.test(nat)||/^(\d)\1+$/.test(nat)) return ''; }
+  return d;
+}
+const _bcMobCache=new WeakMap();
+function bcLeadMobile(l){
+  if(!l) return '';
+  const c=_bcMobCache.get(l);
+  if(c&&c.p===l.Phone) return c.m;
+  const m=bcMobileNumber(l.Phone, bcDefaultCc());
+  _bcMobCache.set(l,{p:l.Phone,m});
+  return m;
 }
 
 // ── IMAGE / VIDEO HANDLING ──
@@ -3937,204 +3986,123 @@ function updateCreatePreview(){
 try{ updateCreatePreview(); }catch(e){}
 
 // ── SEND TEMPLATE BROADCAST ──
-function _tplBeforeUnload(e){ e.preventDefault(); e.returnValue=''; }
-function stopTemplateBroadcast(){
-  _tplStop=true;
-  const b=$id('tplStopBtn'); if(b){ b.disabled=true; b.textContent='Stopping…'; }
-}
-function renderTplSendStats(sent,failed,skipped,remaining,done){
-  $id('tplSendStats').innerHTML=[
-    ['✅',sent,'Sent'],['❌',failed,'Failed'],['⏭️',skipped,'Skipped'],[done?'🏁':'⏳',remaining,'Remaining']
-  ].map(([i,v,t])=>`<div class="send-stat ${done&&t==='Sent'?'send-done':''}"><b>${i} ${v}</b><span>${t}</span></div>`).join('');
-}
 async function sendTemplateBroadcast(){
   if(_tplSending) return; // double-click / double-tap guard
   if(!selectedTemplate){ alert('Please select a template first.'); return; }
   if(!metaSelectedIds.size){ alert('Please select at least one lead.'); return; }
-  if(rtIsRich(selectedTemplate)){
+  const richSend=rtIsRich(selectedTemplate);
+  if(richSend){
     const missing=_rtSend.header?!_rtSend.header.url:_rtSend.cards.some(c=>!c.url);
     if(missing){ alert(_rtSend.header?'Upload the header image/video first (Step 2).':'Upload media for every carousel card first (Step 2).'); return; }
   }
-
-  const richSend=rtIsRich(selectedTemplate);
-  const aud=tplAudience(allLeads.filter(l=>metaSelectedIds.has(String(l.Id))));
-  const dupes=aud.dupes;
-  // A lead with no phone can only be reached through an existing chat (and never for rich
-  // templates, which go to Meta by number) — skip those up front instead of failing them one
-  // by one at 400ms each, which buried real results under thousands of "no phone" lines.
-  const unreachable=l=>!String(l.Phone||'').replace(/\D/g,'') && (richSend||!leadConvId(l));
-  const noPhone=aud.unique.filter(unreachable);
-  const leads=aud.unique.filter(l=>!unreachable(l));
-  if(!leads.length){ alert(`None of the ${noPhone.length} selected lead${noPhone.length!==1?'s have':' has'} a phone number or WhatsApp chat to send to.`); return; }
+  const {unique:leads,dupes,invalid}=tplAudience(allLeads.filter(l=>metaSelectedIds.has(String(l.Id))));
+  if(!leads.length){ alert('None of the selected leads has a valid mobile number.'); return; }
+  const {size,gap}=tplBatchSettings();
+  const batches=Math.ceil(leads.length/size);
   if(!confirm(`Send "${selectedTemplate.name}" to ${leads.length} lead${leads.length!==1?'s':''}?`+
+    (batches>1?`\n\nIt goes out in ${batches} batches of up to ${size}, with a ${gap}-minute break between batches (about ${bcjDuration(leads.length,size,gap)} in all). The next batches are scheduled automatically.`:'')+
     (dupes.length?`\n\n${dupes.length} duplicate number${dupes.length!==1?'s':''} will be skipped.`:'')+
-    (noPhone.length?`\n\n${noPhone.length} lead${noPhone.length!==1?'s':''} with no phone number will be skipped and deselected.`:'')+
-    `\n\nPlease keep this page open until sending finishes.`)) return;
-  _tplSending=true; _tplStop=false;
-  window.addEventListener('beforeunload',_tplBeforeUnload);
+    (invalid?`\n\n${invalid} lead${invalid!==1?'s':''} without a valid mobile number will be skipped.`:'')+
+    `\n\nSending runs on the server — you can close this page.`)) return;
+
   const varCount=getTemplateVarCount(selectedTemplate);
-  const vars=[];
-  for(let i=1;i<=varCount;i++) vars.push($id('var'+i)?.value||'');
+  const vars=[]; for(let i=1;i<=varCount;i++) vars.push($id('var'+i)?.value||'');
   const personalize=$id('varPersonalize').value==='yes';
-
   const btn=$id('tplSendBtn');
-  btn.disabled=true; btn.classList.add('sending');
-  const setBtn=(done)=>{ btn.innerHTML=`<span class="spin"></span> Sending ${done}/${leads.length}…`; };
-  setBtn(0);
-  const stopBtn=$id('tplStopBtn'); stopBtn.style.display=''; stopBtn.disabled=false; stopBtn.textContent='⏹ Stop';
-  $id('tplSendStatus').textContent='';
-  $id('tplProgressWrap').style.display='block';
-  $id('tplProgBar').classList.add('live');
-  $id('tplLogBox').innerHTML='';
-  $id('tplProgressWrap').scrollIntoView({behavior:'smooth',block:'center'});
-  setProgress('tpl',0,leads.length);
-  dupes.forEach(l=>appendLog('tpl',`⏭️ ${esc(l.Name||l.Phone||'lead')} — duplicate number, skipped`));
-  if(noPhone.length) appendLog('tpl',`⏭️ ${noPhone.length} lead${noPhone.length!==1?'s':''} with no phone number and no WhatsApp chat — skipped (add a number in Leads to include them)`);
-  const skipped=dupes.length+noPhone.length;
-
-  let sent=0,failed=0,stoppedAt=-1,directBlocked='';
-  const sentIds=new Set(dupes.map(l=>String(l.Id)));
-  noPhone.forEach(l=>metaSelectedIds.delete(String(l.Id)));
-  const t0=Date.now();
-  const tick=(i)=>{
-    setProgress('tpl',i,leads.length); setBtn(i);
-    const left=leads.length-i, eta=i?Math.round((Date.now()-t0)/i*left/1000):0;
-    if(left&&i) $id('tplProgLabel').textContent+=` · ~${eta<90?eta+'s':Math.ceil(eta/60)+' min'} left`;
-    renderTplSendStats(sent,failed,skipped,left,false);
-  };
-  tick(0);
-  for(let i=0;i<leads.length;i++){
-    if(_tplStop){ stoppedAt=i; break; }
-    const lead=leads[i];
-    const convId=leadConvId(lead);
-    const resolvedVars=vars.map(v=>{
-      if(!personalize) return v;
-      return v.replace(/\{\{name\}\}/gi, lead.Name||'').replace(/\{\{product\}\}/gi, lead.InterestedProduct||'');
-    });
-
-    // Image/video header and carousel templates: straight to Meta by phone number, since
-    // Chatwoot's template send can't carry header media or carousel cards.
-    if(richSend){
-      if(!lead.Phone){
-        failed++; appendLog('tpl',`⚠️ ${esc(lead.Name||'lead')} — no phone number on file`);
-        tick(i+1); continue;
-      }
-      try{
-        const r=await fetch(`${CONFIG.WORKER_BASE}/broadcast/send-rich-template`,{
-          method:'POST', headers:ncAuthHeaders({'Content-Type':'application/json'}),
-          body:JSON.stringify({phone:lead.Phone, lead_id:lead.Id,
-            template:{name:selectedTemplate.name, language:selectedTemplate.language||selectedTemplate.language_code||'en', components:selectedTemplate.components||[]},
-            vars:resolvedVars, header_media_url:_rtSend.header?.url||'',
-            cards:_rtSend.cards.map((c,ci)=>({media_url:c.url, vars:rtCardVars(ci, personalize, lead)})),
-            ...(_selectedInboxId?{inbox_id:_selectedInboxId}:{})})
-        });
-        const data=await r.json().catch(()=>({}));
-        if(!r.ok) throw new Error(data.error||('HTTP '+r.status));
-        sent++; sentIds.add(String(lead.Id));
-        appendLog('tpl',`✅ ${esc(lead.Name||lead.Phone)} — sent`);
-      }catch(e){
-        failed++;
-        appendLog('tpl',`❌ ${esc(lead.Name||lead.Phone)} — ${esc(e.message)}`);
-      }
-      tick(i+1);
-      await sleep(400);
-      continue;
-    }
-
-    // No existing WhatsApp conversation (e.g. a Google Sheet import that's never messaged in) —
-    // Chatwoot has nothing to deliver into, but an approved template can still reach a cold phone
-    // number straight through Meta's own WhatsApp Cloud API, if this account has that connected
-    // (wa_phone_id/wa_token — Settings → Channels). See SETUP.md "Template Broadcast: cold-lead
-    // fallback". handleWaSendTemplate (Worker) wants Meta's own components/parameters shape, not
-    // Chatwoot's flat processed_params map.
-    if(!convId){
-      // Always try the direct Meta send: the Worker detects the channel's WhatsApp credentials
-      // from the Chatwoot inbox itself (resolveOrDetectMetaCredentials) and adds the country code
-      // to local numbers, so gating on the inbox's saved has_phone_id here wrongly failed leads
-      // that would have sent. If the account truly has no WhatsApp API, the first failure says
-      // so and the rest are failed straight away instead of one request each.
-      if(directBlocked){
-        failed++; appendLog('tpl',`⚠️ ${esc(lead.Name||lead.Phone)} — not sent: ${esc(directBlocked)}`);
-        tick(i+1); continue;
-      }
-      try{
-        const components=resolvedVars.length?[{type:'body',parameters:resolvedVars.map(v=>({type:'text',text:v||''}))}]:[];
-        let content=getTemplateBody(selectedTemplate);
-        resolvedVars.forEach((v,idx)=>{ content=content.replace(new RegExp(`\\{\\{${idx+1}\\}\\}`,'g'), v); });
-        const r=await fetch(`${CONFIG.WORKER_BASE}/wa/send-template`,{
-          method:'POST', headers:ncAuthHeaders({'Content-Type':'application/json'}),
-          body:JSON.stringify({phone:lead.Phone, lead_id:lead.Id, content, template_name:selectedTemplate.name, language:selectedTemplate.language||selectedTemplate.language_code||'en', components,...(_selectedInboxId?{inbox_id:_selectedInboxId}:{})})
-        });
-        const data=await r.json().catch(()=>({}));
-        if(!r.ok){
-          if(r.status===400&&/credentials|not configured/i.test(data.error||'')) directBlocked=(data.error||'WhatsApp Business API not connected')+' — connect it in Settings → Channels';
-          throw new Error(data.error||('HTTP '+r.status));
-        }
-        sent++; sentIds.add(String(lead.Id));
-        appendLog('tpl',`✅ ${esc(lead.Name||lead.Phone)} — sent directly (no prior conversation)`);
-      }catch(e){
-        failed++;
-        appendLog('tpl',`❌ ${esc(lead.Name||lead.Phone)} — direct send failed: ${esc(e.message)}`);
-      }
-      tick(i+1);
-      await sleep(400);
-      continue;
-    }
-
-    // Chatwoot's template_params.processed_params is a flat {"1":val,"2":val,...} map keyed by
-    // the template's numbered placeholders, not Meta's components/parameters array shape.
-    const processedParams={};
-    resolvedVars.forEach((v,idx)=>{ processedParams[idx+1]=v; });
-    let content=getTemplateBody(selectedTemplate);
-    resolvedVars.forEach((v,idx)=>{ content=content.replace(new RegExp(`\\{\\{${idx+1}\\}\\}`,'g'), v); });
-
-    try{
-      // Sent through Chatwoot (not Meta directly) — see loadTemplates() for why this switched.
-      // Chatwoot's template send still works outside the 24h session window; that's a property
-      // of it being a template send at all, not of which API delivers it.
-      const r=await fetch(`${CONFIG.WORKER_BASE}/broadcast/send-template`,{
-        method:'POST',
-        headers:ncAuthHeaders({'Content-Type':'application/json'}),
-        body:JSON.stringify({
-          conv_id:convId,
-          content,
-          template_name:selectedTemplate.name,
-          category:selectedTemplate.category||'MARKETING',
-          language:selectedTemplate.language||selectedTemplate.language_code||'en',
-          processed_params:processedParams
-        })
-      });
-      const data=await r.json().catch(()=>({}));
-      if(!r.ok) throw new Error(data.error||('HTTP '+r.status));
-      sent++; sentIds.add(String(lead.Id));
-      appendLog('tpl',`✅ ${lead.Name||lead.Phone} — sent`);
-    }catch(e){
-      failed++;
-      appendLog('tpl',`❌ ${lead.Name||lead.Phone} — ${e.message}`);
-    }
-    tick(i+1);
-    await sleep(600);
+  _tplSending=true; btn.disabled=true; $id('tplSendStatus').textContent='Scheduling…';
+  try{
+    const r=await fetch(`${CONFIG.WORKER_BASE}/broadcast/jobs`,{method:'POST',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify({
+      template:{name:selectedTemplate.name, language:selectedTemplate.language||selectedTemplate.language_code||'en', category:selectedTemplate.category||'MARKETING', components:selectedTemplate.components||[]},
+      rich:richSend, body_text:getTemplateBody(selectedTemplate), vars, personalize,
+      header_media_url:richSend?(_rtSend.header?.url||''):'',
+      cards:richSend?_rtSend.cards.map((c,ci)=>({media_url:c.url, vars:rtCardVars(ci,false,null)})):[],
+      ...(_selectedInboxId?{inbox_id:_selectedInboxId}:{}),
+      batch_size:size, gap_minutes:gap,
+      recipients:leads.map(l=>({lead_id:l.Id, name:l.Name||'', product:l.InterestedProduct||'', phone:l.Phone||'', conv_id:leadConvId(l)||''}))
+    })});
+    const data=await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(data.error||('HTTP '+r.status));
+    // Scheduled leads leave the selection so a second tap can't queue them again.
+    [...leads,...dupes].forEach(l=>metaSelectedIds.delete(String(l.Id)));
+    $id('tplSendStatus').textContent=batches>1?`✅ Scheduled — ${batches} batches. The first batch starts within a minute.`:'✅ Scheduled — sending starts within a minute.';
+    _bcjLoggedDone.add(data.job.id);
+    await loadBroadcastJobs(data.job.id);
+    $id('bcjPanel').scrollIntoView({behavior:'smooth',block:'center'});
+  }catch(e){
+    $id('tplSendStatus').textContent='❌ '+e.message;
+  }finally{
+    _tplSending=false; btn.disabled=false; renderMetaLeads();
   }
+}
 
-  const notSent=stoppedAt>=0?leads.length-stoppedAt:0;
-  $id('tplProgBar').classList.remove('live');
-  $id('tplProgLabel').textContent=stoppedAt>=0
-    ? `Stopped — ${sent} sent, ${failed} failed, ${notSent} not sent`
-    : `Done — ${sent} sent, ${failed} failed`;
-  renderTplSendStats(sent,failed,skipped,notSent,true);
-  // Drop delivered leads from the selection so tapping Send again can't message them twice;
-  // failed / not-yet-sent leads stay selected, so the next Send is a retry of just those.
-  sentIds.forEach(id=>metaSelectedIds.delete(id));
-  const left=metaSelectedIds.size;
-  $id('tplSendStatus').textContent=left
-    ? `${sent} sent · ${left} still selected — tap Send to retry them`
-    : `${sent} sent · ${failed} failed`;
-  _tplSending=false;
-  window.removeEventListener('beforeunload',_tplBeforeUnload);
-  btn.disabled=false; btn.classList.remove('sending');
-  stopBtn.style.display='none';
-  renderMetaLeads();
-  await logBroadcastRun('Template Broadcast', leads.length, sent, failed);
+// ── SCHEDULED BROADCASTS (server jobs, cloudflare-worker/broadcast-jobs.js) ──
+let _bcjJobs=[], _bcjTimer=null, _bcjOpen=null;
+const _bcjLoggedDone=new Set();
+const BCJ_STATUS={running:['⏳','Sending','blue'],paused:['⏸️','Paused','amber'],cancelled:['🚫','Cancelled','gray'],done:['🏁','Finished','green']};
+async function loadBroadcastJobs(openId){
+  try{
+    const r=await fetch(`${CONFIG.WORKER_BASE}/broadcast/jobs`,{headers:ncAuthHeaders()});
+    const data=await r.json().catch(()=>({}));
+    if(!r.ok) return;
+    const prev=new Map(_bcjJobs.map(j=>[j.id,j.status]));
+    _bcjJobs=data.list||[];
+    // Log a finished run once in the Reports broadcast log.
+    for(const j of _bcjJobs){
+      if(j.status==='done'&&prev.get(j.id)==='running'&&!_bcjLoggedDone.has('log'+j.id)){ _bcjLoggedDone.add('log'+j.id); logBroadcastRun('Template Broadcast', j.total, j.sent, j.failed).catch(()=>{}); }
+    }
+    if(openId) _bcjOpen=openId;
+    renderBroadcastJobs();
+  }catch(e){}
+  clearTimeout(_bcjTimer);
+  if(_bcjJobs.some(j=>j.status==='running')) _bcjTimer=setTimeout(()=>loadBroadcastJobs(),15000);
+}
+function bcjFmtTime(ms){ return ms?new Date(ms).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}):''; }
+function renderBroadcastJobs(){
+  const el=$id('bcjPanel'); if(!el) return;
+  const shown=_bcjJobs.filter(j=>j.status==='running'||j.status==='paused'||(Date.now()-(j.finished_at||j.created_at))<3*86400000).slice(0,5);
+  if(!shown.length){ el.innerHTML=''; return; }
+  el.innerHTML=`<div style="font-weight:700;font-size:13px;margin-bottom:8px">📅 Scheduled broadcasts</div>`+shown.map(j=>{
+    const [icon,label]=BCJ_STATUS[j.status]||['','',''];
+    const done=j.sent+j.failed, pct=j.total?Math.round(done/j.total*100):0;
+    let when='';
+    if(j.status==='running') when=j.sending_now?`Sending batch ${j.batches_done+1} of ${j.batches_total} now`:(j.next_at&&j.next_at>Date.now()?`Batch ${j.batches_done+1} of ${j.batches_total} at ${bcjFmtTime(j.next_at)}`:`Batch ${j.batches_done+1} of ${j.batches_total} starting`);
+    else if(j.status==='paused') when=j.last_error?`Paused: ${esc(j.last_error)}`:'Paused';
+    else if(j.status==='done') when=`Finished ${bcjFmtTime(j.finished_at)}`;
+    const btns=j.status==='running'?`<button class="btn btn-ghost btn-sm" onclick="bcjAction(${j.id},'pause')">⏸ Pause</button><button class="btn btn-ghost btn-sm" onclick="bcjAction(${j.id},'cancel')">✖ Cancel</button>`
+      :j.status==='paused'?`<button class="btn btn-sec btn-sm" onclick="bcjAction(${j.id},'resume')">▶ Resume</button><button class="btn btn-ghost btn-sm" onclick="bcjAction(${j.id},'cancel')">✖ Cancel</button>`:'';
+    return `<div style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <b>${esc(j.template_name)}</b><span class="badge gray" style="font-size:10px">${icon} ${label}</span>
+        <span style="font-size:12px;color:var(--muted)">${when}</span>
+        <span style="margin-left:auto;display:flex;gap:6px">${btns}${(j.failed||j.skipped)?`<button class="btn btn-ghost btn-sm" onclick="bcjToggleProblems(${j.id})">Show failed / skipped</button>`:''}</span>
+      </div>
+      <div class="progress-bar-bg" style="margin:8px 0"><div class="progress-bar-fill" style="width:${pct}%"></div></div>
+      <div class="send-stats">${[['✅',j.sent,'Sent'],['❌',j.failed,'Failed'],['⏭️',j.skipped,'Skipped'],['⏳',j.pending,'Remaining']].map(([i,v,t])=>`<div class="send-stat"><b>${i} ${v}</b><span>${t}</span></div>`).join('')}</div>
+      <div id="bcjProblems${j.id}" class="log-box" style="display:none;margin-top:8px"></div>
+    </div>`;
+  }).join('');
+  if(_bcjOpen&&$id('bcjProblems'+_bcjOpen)&&_bcjProblemsShown.has(_bcjOpen)) bcjToggleProblems(_bcjOpen,true);
+}
+const _bcjProblemsShown=new Set();
+async function bcjToggleProblems(id, keep){
+  const box=$id('bcjProblems'+id); if(!box) return;
+  if(!keep&&box.style.display!=='none'){ box.style.display='none'; _bcjProblemsShown.delete(id); return; }
+  _bcjProblemsShown.add(id); _bcjOpen=id;
+  box.style.display='block'; box.textContent='Loading…';
+  try{
+    const r=await fetch(`${CONFIG.WORKER_BASE}/broadcast/jobs/${id}/problems`,{headers:ncAuthHeaders()});
+    const data=await r.json().catch(()=>({}));
+    box.innerHTML=(data.list||[]).map(p=>`<div>${p.status==='failed'?'❌':'⏭️'} ${esc(p.name||'lead')} · ${esc(p.phone||'—')} — ${esc(p.error||p.status)}</div>`).join('')||'Nothing failed or skipped.';
+  }catch(e){ box.textContent='Could not load the list.'; }
+}
+async function bcjAction(id, action){
+  if(action==='cancel'&&!confirm('Cancel this broadcast? Leads not sent yet will not get it.')) return;
+  try{
+    const r=await fetch(`${CONFIG.WORKER_BASE}/broadcast/jobs/${id}/${action}`,{method:'POST',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:'{}'});
+    const data=await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(data.error||('HTTP '+r.status));
+  }catch(e){ alert(e.message); }
+  loadBroadcastJobs();
 }
 
 // ── CREATE TEMPLATE ──
