@@ -452,6 +452,10 @@ export function fv3StepLabel(step, cfg){
   return 'Re-engage';
 }
 
+export function fv3FmtLocal(t, tz){
+  try{ return new Date(t).toLocaleString('en-GB', {timeZone:tz, weekday:'short', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'}); }
+  catch(e){ return new Date(t).toISOString().slice(0, 16).replace('T', ' ')+' UTC'; }
+}
 function parseSkip(state){ try{ const s=JSON.parse(state?.skip_json||'{}'); return s&&typeof s==='object'?s:{}; }catch(e){ return {}; } }
 
 // The whole "what happens to this lead next, and why" decision — pure, so the sweep, the lead
@@ -506,6 +510,12 @@ export function fv3Decide(input){
   if(FV3_WON_STAGES.has(stage) || (hasOrder && cfg.exit_on_order)) return out('goal_reached', hasOrder&&!FV3_WON_STAGES.has(stage)?'ordered':'won', hasOrder&&!FV3_WON_STAGES.has(stage)?'Customer placed an order — sequence finished.':'Lead is won — sequence finished.');
   if(FV3_BOOKED_STAGES.has(stage)) return out('goal_reached', 'booked', 'Lead booked — sequence finished.');
   if(cfg.exit_stages.includes(stage)) return out('goal_reached', 'exit_stage', `Lead reached "${stage}" — sequence finished.`);
+  // The team's own controls from the Leads page (POST /bulk).
+  const manual=String(state?.manual||'');
+  if(manual==='stopped') return out('stopped', 'manual_stop', `Stopped by your team${state?.manual_reason?` (${String(state.manual_reason).replace(/_/g, ' ')})`:''} — no more follow-ups.`);
+  const pauseUntil=ms(state?.manual_until);
+  if(manual==='paused' && (!pauseUntil || pauseUntil>now)) return out('paused', 'manual_pause', pauseUntil?`Paused by your team until ${fv3FmtLocal(pauseUntil, tz)}.`:'Paused by your team until someone resumes it.', pauseUntil?{paused_until:new Date(pauseUntil).toISOString()}:{});
+  const enrolled=manual==='enrolled';
   if(lead?.Handover==='Yes' || stage==='human_handover') return out('human', 'human_handling', 'A person from your team is handling this chat — follow-ups are on hold.');
   // Meeting Scheduled: held only until the meeting has happened; then the after-meeting track runs.
   if(meetingTrack && meeting){
@@ -516,14 +526,14 @@ export function fv3Decide(input){
   if(FV3_CLOSED_STAGES.has(stage) || input.terminalStages?.has?.(stage)) return out('stopped', 'closed', 'Lead is closed — no more follow-ups.');
   if(cfg.stop_not_interested && (FV3_NOT_INTERESTED_RE.test(stage) || FV3_NOT_INTERESTED_RE.test(String(lead?.Status||lead?.Disposition||''))))
     return out('stopped', 'not_interested', `Lead is marked "${stage||lead?.Status||lead?.Disposition}" — no more follow-ups.`);
-  if(cfg.only_stages?.length && !track && !cfg.only_stages.some(x=>x.toLowerCase()===stage.toLowerCase()))
+  if(cfg.only_stages?.length && !track && !enrolled && !cfg.only_stages.some(x=>x.toLowerCase()===stage.toLowerCase()))
     return out('not_enrolled', 'stage_not_followed', `Follow-ups only go to leads at: ${cfg.only_stages.join(', ')}.`);
   const created=ms(lead?.CreatedAt)||ms(lead?.Date);
   // A proposal sent by the team enrols the lead, whenever it came in — it is a deliberate ask for follow-ups.
   if(track && !cfg[track.cfgKey]) return out('stopped', track.reason+'_off', meetingTrack
     ? 'Meeting scheduled — after-meeting follow-ups are switched off, and normal follow-ups don\'t go to leads at this stage.'
     : 'Proposal sent — proposal follow-ups are switched off, and normal follow-ups don\'t go to leads with a proposal.');
-  if(!proposalTrack && !cfg.include_existing_leads && ms(enabledAt) && (!created || created<ms(enabledAt))) return out('not_enrolled', 'existing_lead', 'Lead came in before Follow-up V3 was switched on, so it isn\'t enrolled.');
+  if(!proposalTrack && !enrolled && !cfg.include_existing_leads && ms(enabledAt) && (!created || created<ms(enabledAt))) return out('not_enrolled', 'existing_lead', 'Lead came in before Follow-up V3 was switched on, so it isn\'t enrolled.');
   if(!anchor) return out('not_enrolled', 'no_message', 'Waiting for the customer\'s first message.');
   const agentAt=ms(lead?.LastAgentMsgAt);
   let staffFloor=0;
@@ -536,10 +546,17 @@ export function fv3Decide(input){
   if(sent30>=cfg.lead_cap_30d) return out('capped', 'lead_cap', `This lead already got ${sent30} follow-ups in 30 days — taking a break.`);
 
   const lastSent=sorted.length?ms(sorted[sorted.length-1].sent_at):null;
+  // "Send next step now" from the Leads page: the next step's waiting time is skipped (quiet hours,
+  // the gap after the last send, the 24h session window and the 30-day cap still apply). Spent once
+  // anything is sent after it, or after a day.
+  const sendNowAt=ms(state?.send_now_at);
+  const forceAt=sendNowAt && now-sendNowAt<D && !(lastSent && lastSent>=sendNowAt) ? sendNowAt : null;
+  // Started by hand after the last send: one more round even if earlier ones went unanswered.
+  const restarted=enrolled && ms(state?.manual_at) && (!lastSent || ms(state.manual_at)>lastSent);
   // Stop nagging a lead who never engages: once they've had max_unanswered follow-ups and have never
   // once replied to any of them, stop — unless they've since written back on their own (lastCust past
   // the last send), which is a fresh signal and resets the ladder above.
-  if(cfg.max_unanswered && sorted.length>=cfg.max_unanswered && !sorted.some(s=>s.replied_at) && !(lastSent && lastCust>lastSent))
+  if(cfg.max_unanswered && !restarted && !forceAt && sorted.length>=cfg.max_unanswered && !sorted.some(s=>s.replied_at) && !(lastSent && lastCust>lastSent))
     return out('stopped', 'no_engagement', `No reply to ${sorted.length} follow-ups — pausing outreach to this lead until they write back.`);
 
   const jitter=fv3JitterMs(lead?.Id, cfg.send_jitter_minutes);
@@ -560,10 +577,10 @@ export function fv3Decide(input){
       if(proposalSent.has(s)) continue;
       if(skipped.has(s)){ stepState[s]='skipped'; continue; }
       if(!trackTemplates?.[s]){ stepState[s]='pending_template'; if(!pendingTemplate) pendingTemplate=s; continue; }
-      const base=anchor+def.hours*H;
-      if(now>base+STALE_TEMPLATE_HOURS*H){ stepState[s]='expired'; continue; }
+      const base=forceAt??(anchor+def.hours*H);
+      if(!forceAt && now>base+STALE_TEMPLATE_HOURS*H){ stepState[s]='expired'; continue; }
       let due=fv3NextAllowedMs(Math.max(gapFloor(base), staffFloor), tz, cfg.quiet_start, cfg.quiet_end);
-      if(prefHour!==null) due=fv3NextAllowedMs(fv3AlignToHour(due, tz, prefHour), tz, cfg.quiet_start, cfg.quiet_end);
+      if(prefHour!==null && !forceAt) due=fv3NextAllowedMs(fv3AlignToHour(due, tz, prefHour), tz, cfg.quiet_start, cfg.quiet_end);
       if(deferUntil && deferUntil>due) due=fv3NextAllowedMs(deferUntil, tz, cfg.quiet_start, cfg.quiet_end);
       stepState['due'+s]=new Date(due).toISOString();
       const next={step:s, kind:track.kind, type:'template', label:def.label, due_at:new Date(due).toISOString()};
@@ -584,21 +601,21 @@ export function fv3Decide(input){
     if(isSession && !String(row.message||'').trim() && !row.ai_mode){ stepState[s]='not_set'; continue; }
     if(!isSession && !String(row.template_name||'').trim()){ stepState[s]='pending_template'; if(!pendingTemplate) pendingTemplate=s; continue; }
     const thr=isSession?(Number(row.hours)||SESSION_THRESHOLD_DEFAULT[s]):TEMPLATE_THRESHOLD[s];
-    let base=lastCust+thr*H;
+    let base=forceAt??(lastCust+thr*H);
     // A snooze past the day-1 template moves the whole day 1 / 3 / 7 run to start on that date.
-    if(!isSession && snooze){ const firstTpl=lastCust+TEMPLATE_THRESHOLD[3]*H; if(snooze>firstTpl) base+=snooze-firstTpl; }
+    if(!isSession && snooze && !forceAt){ const firstTpl=lastCust+TEMPLATE_THRESHOLD[3]*H; if(snooze>firstTpl) base+=snooze-firstTpl; }
     let due=fv3NextAllowedMs(Math.max(gapFloor(base),staffFloor), tz, cfg.quiet_start, cfg.quiet_end);
     if(isSession){
       if(deferUntil && deferUntil>due) due=fv3NextAllowedMs(deferUntil, tz, cfg.quiet_start, cfg.quiet_end);
       // Smart send time+: nudge 2 also waits for the usual hour, when that still fits the 24h window.
-      if(cfg.pro_smart_send && s===2 && prefHour!==null){
+      if(cfg.pro_smart_send && s===2 && prefHour!==null && !forceAt){
         const t=fv3NextAllowedMs(fv3AlignToHour(due, tz, prefHour), tz, cfg.quiet_start, cfg.quiet_end);
         if(t<lastCust+D-SESSION_WINDOW_MARGIN-30*60000) due=t;
       }
       if(due>=lastCust+D-SESSION_WINDOW_MARGIN || now>=lastCust+D-SESSION_WINDOW_MARGIN){ stepState[s]='expired'; continue; }
     } else {
-      if(now>base+STALE_TEMPLATE_HOURS*H){ stepState[s]='expired'; continue; }
-      if(prefHour!==null) due=fv3NextAllowedMs(fv3AlignToHour(due, tz, prefHour), tz, cfg.quiet_start, cfg.quiet_end);
+      if(!forceAt && now>base+STALE_TEMPLATE_HOURS*H){ stepState[s]='expired'; continue; }
+      if(prefHour!==null && !forceAt) due=fv3NextAllowedMs(fv3AlignToHour(due, tz, prefHour), tz, cfg.quiet_start, cfg.quiet_end);
       if(deferUntil && deferUntil>due) due=fv3NextAllowedMs(deferUntil, tz, cfg.quiet_start, cfg.quiet_end);
     }
     stepState['due'+s]=new Date(due).toISOString();
@@ -618,9 +635,9 @@ export function fv3Decide(input){
     if(!reengageReady) return out(pendingTemplate?'waiting_template':'completed', pendingTemplate?'template_pending':doneReason,
       pendingTemplate?`Follow-up ${pendingTemplate} is waiting for its WhatsApp template to be approved.`:`${doneText.replace(/ — no reply yet\.$/,'')} — re-engage${stageNote} starts once its template is approved.`);
     const lastRe=reAfterLast.length?ms(reAfterLast[reAfterLast.length-1].sent_at):null;
-    let due=Math.max(anchor+cfg.reengage_after_days*D, lastRe?lastRe+cfg.reengage_after_days*D:0);
+    let due=forceAt??Math.max(anchor+cfg.reengage_after_days*D, lastRe?lastRe+cfg.reengage_after_days*D:0);
     due=Math.max(gapFloor(due),staffFloor);
-    if(prefHour!==null) due=fv3AlignToHour(due, tz, prefHour);
+    if(prefHour!==null && !forceAt) due=fv3AlignToHour(due, tz, prefHour);
     due=fv3NextAllowedMs(due, tz, cfg.quiet_start, cfg.quiet_end);
     if(deferUntil && deferUntil>due) due=fv3NextAllowedMs(deferUntil, tz, cfg.quiet_start, cfg.quiet_end);
     const next={step:REENGAGE_STEP, kind:'reengage', type:'template', label:input.reengageStage?`Re-engage · ${input.reengageStage}`:'Re-engage', due_at:new Date(due).toISOString()};
@@ -660,6 +677,8 @@ export const FV3_REASON_INFO={
   after_meeting_done:{label:'Meeting held — all after-meeting follow-ups done', ok:true},
   after_meeting_template_pending:{label:'Meeting held — waiting for an after-meeting template to be approved', fix:'The after-meeting day 1/3 templates are submitted automatically — use "Re-check templates" below.'},
   after_meeting_off:{label:'Meeting scheduled — after-meeting follow-ups are off', fix:'Turn on "Follow up after meetings" in Settings below.', setting:'meeting_followups'},
+  manual_pause:{label:'Paused by your team', ok:true},
+  manual_stop:{label:'Stopped by your team', ok:true},
   delivery_unknown:{label:'Delivery needs verification',fix:'Check send attempts below. Verify the provider conversation before allowing a retry.'},
   unknown:{label:'Not checked yet', fix:'The 15-minute sweep hasn\'t evaluated these leads yet. If this stays for more than an hour, check Settings → Logs for "followup v3 sweep".'},
 };
@@ -821,6 +840,9 @@ const SCHEMA=[
   `CREATE TABLE IF NOT EXISTS followup_send_failures (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, lead_id INTEGER NOT NULL, step INTEGER NOT NULL, error_message TEXT NOT NULL DEFAULT '', error_code INTEGER, source TEXT NOT NULL DEFAULT 'cron', failed_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS followup_v3_quotes (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, lead_id INTEGER NOT NULL, quote_no TEXT NOT NULL, items_json TEXT NOT NULL DEFAULT '[]', total REAL, currency TEXT NOT NULL DEFAULT '', via TEXT NOT NULL DEFAULT 'manual', created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_followup_v3_quotes_lead ON followup_v3_quotes(client_id, lead_id, created_at)`,
+  // Who did what from the Leads page (shown on the lead's timeline).
+  `CREATE TABLE IF NOT EXISTS followup_v3_actions (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, lead_id INTEGER NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', by_email TEXT NOT NULL DEFAULT '', at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_followup_v3_actions_lead ON followup_v3_actions(client_id, lead_id, at)`,
 ];
 const SEND_COLUMNS=[
   `ALTER TABLE followup_sends ADD COLUMN v3 INTEGER NOT NULL DEFAULT 0`,
@@ -844,6 +866,13 @@ const SEND_COLUMNS=[
   `ALTER TABLE followup_v3_leads ADD COLUMN last_text TEXT`,
   `ALTER TABLE followup_v3_leads ADD COLUMN last_lang TEXT`,
   `ALTER TABLE followup_v3_leads ADD COLUMN snooze_until TEXT`,
+  // Leads page controls (POST /bulk): the team's own pause / stop / start, and "send next step now".
+  `ALTER TABLE followup_v3_leads ADD COLUMN manual TEXT`,
+  `ALTER TABLE followup_v3_leads ADD COLUMN manual_until TEXT`,
+  `ALTER TABLE followup_v3_leads ADD COLUMN manual_reason TEXT`,
+  `ALTER TABLE followup_v3_leads ADD COLUMN manual_by TEXT`,
+  `ALTER TABLE followup_v3_leads ADD COLUMN manual_at TEXT`,
+  `ALTER TABLE followup_v3_leads ADD COLUMN send_now_at TEXT`,
 ];
 const schemaReady=new WeakMap();
 export async function fv3EnsureSchema(env){
@@ -1535,8 +1564,11 @@ export async function fv3LeadStatus(env, deps, c, lead, {now=Date.now()}={}){
     const q=await env.DB.prepare(`SELECT quote_no, total, currency, via, created_at FROM followup_v3_quotes WHERE client_id=? AND lead_id=? ORDER BY created_at DESC LIMIT 1`).bind(Number(c.Id), Number(lead.Id)).first().catch(()=>null);
     pro.last_quote=q||null;
   }
+  const {results:actions}=await env.DB.prepare(`SELECT action, detail, by_email, at FROM followup_v3_actions WHERE client_id=? AND lead_id=? ORDER BY at DESC LIMIT 20`).bind(Number(c.Id), Number(lead.Id)).all().catch(()=>({results:[]}));
   return {enabled:true, ...d,
     pro,
+    manual:state?.manual?{state:state.manual, until:state.manual_until||null, reason:state.manual_reason||null, by:state.manual_by||null, at:state.manual_at||null}:null,
+    actions:(actions||[]).map(a=>({...a, label:FV3_ACTION_TEXT[a.action]||a.action})),
     paused:cfg.paused,
     defer_until:state?.defer_until||null,
     last_failure:lastFail?{...lastFail, ...fv3FailureHint(lastFail.error_code, lastFail.error_message)}:null,
@@ -1568,6 +1600,186 @@ export async function fv3DeliveryStatus(env, body){
     await env.DB.prepare(`UPDATE followup_sends SET delivery_status=CASE WHEN delivery_status='read' THEN 'read' WHEN delivery_status='delivered' AND ?='accepted' THEN 'delivered' ELSE ? END, delivered_at=CASE WHEN ? IN ('delivered','read') THEN COALESCE(delivered_at,?) ELSE delivered_at END,read_at=CASE WHEN ?='read' THEN COALESCE(read_at,?) ELSE read_at END,delivery_error=CASE WHEN ?='failed' THEN ? ELSE delivery_error END WHERE provider_message_id=?`)
       .bind(status,status,status,at.toISOString(),status,at.toISOString(),status,JSON.stringify(st.errors||[]).slice(0,1000),st.id).run();
   }
+}
+
+// ── Leads page: bulk follow-up controls (POST /followups/v3/bulk) ───────────────────────────────
+// One action for many leads, from the Leads table's selection. Always answers per lead: done, or
+// skipped with the reason, so the confirm dialog can say "9 will be enrolled, 3 skipped" before
+// anything changes (dry_run), and Undo can put back exactly what was there.
+export const FV3_BULK_ACTIONS=['enroll', 'pause', 'resume', 'stop', 'skip_next', 'send_now', 'restore'];
+export const FV3_STOP_REASONS=['won', 'lost', 'not_interested', 'wrong_number', 'other'];
+export const FV3_BULK_MAX=500;
+const FV3_ACTIVE=new Set(['due', 'scheduled', 'waiting_template']);
+// What the action would change for one lead, or why it's skipped. d0 = fv3Decide before the action.
+export function fv3BulkPlan(action, d0, state, {now=Date.now(), until=null, reason=''}={}){
+  const manual=String(state?.manual||'');
+  const skip=(code, text)=>({ok:false, code, text});
+  if(!d0) return skip('unknown', 'Could not check this lead');
+  if(action==='resume'){
+    if(manual!=='paused' && manual!=='stopped') return skip('not_paused', 'Not paused or stopped by your team');
+    return {ok:true, patch:{manual:null, manual_until:null, manual_reason:null}};
+  }
+  if(d0.reason==='opted_out') return skip('opted_out', 'Opted out of messages');
+  if(d0.status==='goal_reached') return skip('goal_reached', 'Already won, booked or ordered');
+  if(action==='enroll'){
+    if(d0.reason==='closed' || d0.reason==='not_interested') return skip('closed', 'Lead is closed or not interested');
+    if(d0.reason==='no_message') return skip('no_message', 'Never messaged you — a sequence starts after their first message');
+    if(d0.status==='human') return skip('human', 'Your team is handling this chat (handover)');
+    if(d0.status==='meeting') return skip('meeting', 'A meeting is booked — follow-ups resume after it');
+    if(manual!=='paused' && manual!=='stopped' && FV3_ACTIVE.has(d0.status)) return skip('already', 'Already in a sequence');
+    return {ok:true, patch:{manual:'enrolled', manual_until:null, manual_reason:null}};
+  }
+  if(action==='pause'){
+    if(d0.status==='stopped') return skip('stopped', 'Already stopped');
+    if(d0.status==='not_enrolled' || d0.status==='completed') return skip('not_in_sequence', 'Not in a sequence — nothing to pause');
+    return {ok:true, patch:{manual:'paused', manual_until:until||null, manual_reason:null, send_now_at:null}};
+  }
+  if(action==='stop'){
+    if(d0.status==='stopped') return skip('stopped', 'Already stopped');
+    return {ok:true, patch:{manual:'stopped', manual_until:null, manual_reason:FV3_STOP_REASONS.includes(reason)?reason:'other', send_now_at:null}};
+  }
+  if(action==='skip_next'){
+    if(!d0.next || !(d0.status==='due' || d0.status==='scheduled')) return skip('nothing_next', 'Nothing scheduled to skip');
+    const sk=parseSkip(state);
+    const steps=[...new Set([...(sk.cycle===d0.cycle?(sk.steps||[]):[]), Number(d0.next.step)])];
+    return {ok:true, patch:{skip_json:JSON.stringify({cycle:d0.cycle, steps})}, skipped_step:Number(d0.next.step)};
+  }
+  if(action==='send_now'){
+    if(d0.status==='due') return skip('already_due', 'Already going out now');
+    if(d0.status!=='scheduled' || !d0.next) return skip('nothing_next', 'Nothing scheduled to send');
+    return {ok:true, patch:{send_now_at:new Date(now).toISOString()}};
+  }
+  return skip('bad_action', 'Unknown action');
+}
+// Undo: only these columns, only these shapes.
+const FV3_RESTORE_COLS=['manual', 'manual_until', 'manual_reason', 'send_now_at', 'skip_json'];
+export function fv3CleanRestore(row){
+  if(!row || typeof row!=='object') return null;
+  const out={};
+  const m=row.manual==null?null:String(row.manual);
+  if(m!==null && !['paused', 'stopped', 'enrolled'].includes(m)) return null;
+  out.manual=m;
+  for(const k of ['manual_until', 'send_now_at']){ const v=row[k]; if(v==null || v===''){ out[k]=null; continue; } if(!ms(v)) return null; out[k]=new Date(ms(v)).toISOString(); }
+  const r=row.manual_reason==null?null:String(row.manual_reason);
+  if(r!==null && !FV3_STOP_REASONS.includes(r)) return null;
+  out.manual_reason=r;
+  let sk={}; try{ sk=JSON.parse(row.skip_json||'{}'); }catch(e){ return null; }
+  if(!sk || typeof sk!=='object' || (sk.steps && !Array.isArray(sk.steps))) return null;
+  out.skip_json=JSON.stringify(sk.cycle?{cycle:String(sk.cycle).slice(0, 40), steps:(sk.steps||[]).map(Number).filter(n=>n>=1 && n<=20).slice(0, 20)}:{});
+  return out;
+}
+const FV3_ACTION_TEXT={enroll:'Started follow-ups', pause:'Paused follow-ups', resume:'Resumed follow-ups', stop:'Stopped follow-ups', skip_next:'Skipped the next follow-up', send_now:'Asked to send the next follow-up now', restore:'Undid the last follow-up change'};
+
+// Everything fv3Decide needs for many leads, loaded once (mirrors fv3ProcessClient's loading).
+async function decideContext(env, deps, c, settings, now){
+  const cid=Number(c.Id), cfg=settings.cfg, tz=clientTz(c);
+  const steps=await ladderRows(env, cid);
+  const templates=await templateRows(env, cid);
+  const proposalTemplates=fv3TrackTemplates(templates);
+  const reStages=fv3PipelineStages(c, await stageOpts(deps, c, env));
+  const ladderStages=fv3LadderStages(c);
+  const proposals=await deps.proposals?.(env, cid).catch(()=>null)||{};
+  const meetings=await deps.meetingStates?.(env, cid).catch(()=>null)||{};
+  const meetingLeads=await deps.meetingLeadIds?.(env, cid).catch(()=>null)||new Set();
+  const {results:sendRows}=await env.DB.prepare(`SELECT id, lead_id, step, kind, variant, sent_at, replied_at, converted_at, read_at FROM followup_sends WHERE client_id=? AND sent_at>=?`)
+    .bind(cid, new Date(now-200*D).toISOString()).all();
+  const sendsByLead={}; (sendRows||[]).forEach(r=>{ (sendsByLead[r.lead_id]||(sendsByLead[r.lead_id]=[])).push(r); });
+  const {results:stateRows}=await env.DB.prepare(`SELECT * FROM followup_v3_leads WHERE client_id=?`).bind(cid).all();
+  const stateByLead={}; (stateRows||[]).forEach(r=>{ stateByLead[r.lead_id]=r; });
+  const {results:held}=await env.DB.prepare(`SELECT lead_id FROM followup_v3_jobs WHERE client_id=? AND status IN ('sending','uncertain')`).bind(cid).all();
+  const heldSet=new Set((held||[]).map(r=>Number(r.lead_id)));
+  const accountHour=cfg.pro_smart_send?fpAccountHour(stateRows||[]):null;
+  const orders=cfg.exit_on_order && deps.orderPhones?await deps.orderPhones(env, c).catch(()=>null):null;
+  const decide=(lead, state)=>{
+    const st=heldSet.has(Number(lead.Id))?{...state, delivery_hold:true}:state;
+    const re=fv3ReengageFor(lead?.Stage, {templates, cfg, stages:reStages});
+    return fv3Decide({lead, steps:fv3StageLadderSteps(steps, cfg, lead, {templates, stages:ladderStages}), cfg, state:st, sends:sendsByLead[lead.Id]||[], enabledAt:settings.enabled_at, now, tz,
+      hasOrder:lead.Phone?fv3OrderCounts(orders?.[digits10(lead.Phone)], lead):false, reengageReady:!!re.template, reengageStage:re.stageLabel,
+      hasMeeting:meetingLeads.has(Number(lead.Id)), accountHour, proposal:proposals[lead.Id]||null, meeting:meetings[lead.Id]||null, proposalTemplates});
+  };
+  return {decide, stateByLead, tz};
+}
+async function leadsByIds(env, deps, cid, ids){
+  const cols=await deps.leadColumns?.(env).catch(()=>null);
+  const have=Array.isArray(cols) && cols.length?new Set(cols):null;
+  // Owner / sharing decide whether a teammate may change this lead.
+  const want=[...new Set([...fv3LeadFields(cols), ...['Owner', 'AssignedTo', 'SharedWith'].filter(f=>!have || have.has(f))])];
+  const out=[];
+  for(let i=0; i<ids.length; i+=100){
+    const chunk=ids.slice(i, i+100);
+    const r=await deps.ncFetch(env, `api/v2/tables/${deps.leadsTable}/records?where=${encodeURIComponent(`(ClientId,eq,${cid})~and(Id,in,${chunk.join(',')})`)}&limit=${chunk.length}&fields=${encodeURIComponent(want.join(','))}`);
+    if(!r.ok) throw new Error('Could not read leads (NocoDB '+r.status+')');
+    out.push(...((await r.json().catch(()=>({})))?.list||[]));
+  }
+  return out;
+}
+function leadVisibleTo(deps, c, email){
+  const full=deps.seesAllLeads?deps.seesAllLeads(c, email):true;
+  const me=String(email||'').trim().toLowerCase();
+  return l=>full || (!!me && ([l.Owner, l.AssignedTo].some(v=>String(v||'').trim().toLowerCase()===me) || String(l.SharedWith||'').toLowerCase().includes(','+me+',')));
+}
+export async function fv3Bulk(env, deps, c, settings, body, {email='', now=Date.now()}={}){
+  const cid=Number(c.Id);
+  const action=String(body?.action||'');
+  if(!FV3_BULK_ACTIONS.includes(action)) return {error:'Unknown action', status:400};
+  const restoreRows=action==='restore'?(Array.isArray(body.restore)?body.restore:[]):null;
+  const rawIds=action==='restore'?restoreRows.map(r=>r?.lead_id):(Array.isArray(body?.lead_ids)?body.lead_ids:[]);
+  const ids=[...new Set(rawIds.map(Number).filter(n=>Number.isInteger(n) && n>0))];
+  if(!ids.length) return {error:'Pick at least one lead.', status:400};
+  if(ids.length>FV3_BULK_MAX) return {error:`At most ${FV3_BULK_MAX} leads at a time.`, status:400};
+  let until=null;
+  if(action==='pause' && body.until){
+    const t=ms(body.until);
+    if(!t || t<=now) return {error:'Pick a date in the future to pause until.', status:400};
+    if(t>now+365*D) return {error:'Pause for at most a year.', status:400};
+    until=new Date(t).toISOString();
+  }
+  const reason=String(body?.reason||'');
+  if(action==='stop' && !FV3_STOP_REASONS.includes(reason)) return {error:'Pick why follow-ups should stop.', status:400};
+  const dry=!!body?.dry_run;
+  const leads=await leadsByIds(env, deps, cid, ids);
+  const byId=new Map(leads.map(l=>[Number(l.Id), l]));
+  const visible=leadVisibleTo(deps, c, email);
+  const ctx=await decideContext(env, deps, c, settings, now);
+  const restoreBy=new Map((restoreRows||[]).map(r=>[Number(r?.lead_id), r]));
+  const done=[], skipped=[], writes=[];
+  for(const id of ids){
+    const lead=byId.get(id);
+    if(!lead){ skipped.push({lead_id:id, code:'not_found', text:'Lead not found'}); continue; }
+    const name=String(lead.Name||lead.Phone||('Lead '+id)).slice(0, 80);
+    if(!visible(lead)){ skipped.push({lead_id:id, name, code:'not_yours', text:'Not one of your leads'}); continue; }
+    const state=ctx.stateByLead[id]||null;
+    const d0=ctx.decide(lead, state);
+    let plan;
+    if(action==='restore'){ const clean=fv3CleanRestore(restoreBy.get(id)); plan=clean?{ok:true, patch:clean}:{ok:false, code:'bad_restore', text:'Nothing to undo'}; }
+    else plan=fv3BulkPlan(action, d0, state, {now, until, reason});
+    if(!plan.ok){ skipped.push({lead_id:id, name, code:plan.code, text:plan.text}); continue; }
+    const after={...(state||{}), ...plan.patch};
+    if(action==='enroll' || action==='restore' || action==='resume') after.manual_at=new Date(now).toISOString();
+    const d1=ctx.decide(lead, after);
+    if(action==='enroll' && !FV3_ACTIVE.has(d1.status)){ skipped.push({lead_id:id, name, code:'nothing_to_send', text:'Nothing left to send — '+String(d1.text||'').replace(/\.$/, '')}); continue; }
+    const before={lead_id:id}; FV3_RESTORE_COLS.forEach(k=>{ before[k]=state?.[k]??null; });
+    done.push({lead_id:id, name, before, status:d1.status, reason:d1.reason, text:d1.text, next:d1.next||null});
+    if(dry) continue;
+    const cols={...plan.patch, manual_by:String(email||'').slice(0, 120), manual_at:new Date(now).toISOString()};
+    const keys=Object.keys(cols);
+    writes.push(env.DB.prepare(`INSERT INTO followup_v3_leads (lead_id, client_id, lead_name, status, reason, next_step, next_due_at, updated_at, ${keys.join(', ')}) VALUES (?,?,?,?,?,?,?,?${',?'.repeat(keys.length)})
+      ON CONFLICT(lead_id) DO UPDATE SET status=excluded.status, reason=excluded.reason, next_step=excluded.next_step, next_due_at=excluded.next_due_at, updated_at=excluded.updated_at, ${keys.map(k=>`${k}=excluded.${k}`).join(', ')}`)
+      .bind(id, cid, String(lead.Name||'').slice(0, 120), d1.status, d1.reason, d1.next?.step??null, d1.next?.due_at??null, new Date(now).toISOString(), ...keys.map(k=>cols[k])));
+    const detail=action==='pause'?(until?'until '+fv3FmtLocal(ms(until), ctx.tz):'until resumed'):action==='stop'?reason.replace(/_/g, ' '):action==='skip_next'?fv3StepLabel(plan.skipped_step):'';
+    writes.push(env.DB.prepare(`INSERT INTO followup_v3_actions (client_id, lead_id, action, detail, by_email, at) VALUES (?,?,?,?,?,?)`)
+      .bind(cid, id, action, detail, String(email||'').slice(0, 120), new Date(now).toISOString()));
+  }
+  if(writes.length){
+    if(env.DB.batch) for(let i=0; i<writes.length; i+=50) await env.DB.batch(writes.slice(i, i+50));
+    else for(const w of writes) await w.run();
+  }
+  // "Send now" goes out on the next alarm (about a second); the rest wait for the regular sweep,
+  // which leaves time to Undo.
+  if(!dry && action==='send_now' && done.length) await fv3Schedule(env, cid).catch(e=>deps.reportOpsError?.(env, 'followup v3 bulk schedule', e, {clientId:cid}));
+  const reasons={}; skipped.forEach(x=>{ (reasons[x.code]||(reasons[x.code]={code:x.code, text:x.text, n:0})).n++; });
+  return {ok:true, action, dry_run:dry, done, skipped, skip_reasons:Object.values(reasons).sort((a, b)=>b.n-a.n),
+    undo:!dry && action!=='send_now' && action!=='restore' && done.length?done.map(x=>x.before):null};
 }
 
 // ── Routes: /followups/v3/* ──────────────────────────────────────────────────────────────────────
@@ -1669,6 +1881,23 @@ export async function fv3HandleRoute(request, env, deps, url){
       .bind(leadId, cid, JSON.stringify({cycle, steps:stepsList}), String(lead.Name||'').slice(0, 120), new Date().toISOString()).run();
     return json(await fv3LeadStatus(env, deps, c, lead));
   }
+  // Leads page: every lead's follow-up state in one read (the table's Follow-up column + filters).
+  if(path==='/leads' && method==='GET'){
+    const s=await fv3GetSettings(env, cid);
+    if(!s.enabled) return json({enabled:false});
+    const {results}=await env.DB.prepare(`SELECT lead_id, status, reason, next_step, next_due_at, manual, manual_until, manual_reason FROM followup_v3_leads WHERE client_id=?`).bind(cid).all();
+    const {results:fails}=await env.DB.prepare(`SELECT DISTINCT lead_id FROM followup_send_failures WHERE client_id=? AND failed_at>=?`).bind(cid, new Date(Date.now()-3*D).toISOString()).all().catch(()=>({results:[]}));
+    const failed=new Set((fails||[]).map(r=>Number(r.lead_id)));
+    return json({enabled:true, paused:!!s.cfg.paused, stop_reasons:FV3_STOP_REASONS, max:FV3_BULK_MAX,
+      list:(results||[]).map(r=>({...r, label:r.next_step?fv3StepLabel(Number(r.next_step)):'', failed:failed.has(Number(r.lead_id))}))});
+  }
+  if(path==='/bulk' && method==='POST'){
+    const s=await fv3GetSettings(env, cid);
+    if(!s.enabled) return json({error:'Turn on Follow-up V3 first (Follow-ups → Settings).', code:'v3_off'}, 400);
+    const body=await request.json().catch(()=>({}));
+    const r=await fv3Bulk(env, deps, c, s, body, {email:payload.email||''}).catch(e=>({error:e.message||'Bulk action failed', status:502}));
+    return json(r, r.error?(r.status||400):200);
+  }
   if(path==='/upcoming' && method==='GET'){
     const {results}=await env.DB.prepare(`SELECT lead_id, lead_name, status, next_step, next_due_at FROM followup_v3_leads WHERE client_id=? AND status IN ('due','scheduled') AND next_due_at IS NOT NULL AND next_due_at<=? ORDER BY next_due_at ASC LIMIT 200`)
       .bind(cid, new Date(Date.now()+D).toISOString()).all();
@@ -1746,7 +1975,8 @@ export async function fv3HandleRoute(request, env, deps, url){
     }).filter(Boolean).sort((a, b)=>b.score-a.score);
     const counts={critical:0, warm:0, nurture:0, cold:0};
     rows.forEach(r=>{ counts[r.band]++; });
-    return json({enabled:true, counts, list:rows.slice(0, limit), scanned:leads.length});
+    const bands=url.searchParams.get('bands')==='1'?Object.fromEntries(rows.map(r=>[r.lead_id, r.band])):undefined;
+    return json({enabled:true, counts, list:rows.slice(0, limit), scanned:leads.length, ...(bands?{bands}:{})});
   }
 
   // ── Pro: quote / proposal PDF ──

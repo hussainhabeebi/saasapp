@@ -102,6 +102,17 @@ html.ios-short{--sab:0px}.ios-short .thread-open #tabChats{bottom:0}
 #nav .dot{position:absolute;top:4px;left:calc(50% + 6px);min-width:18px;height:18px;border-radius:9px;background:var(--blue-2);color:#fff;font-size:10.5px;font-weight:700;display:grid;place-items:center;padding:0 5px;box-shadow:0 0 0 2px #fff}
 .toast{position:fixed;left:50%;bottom:calc(var(--nav) + 30px + var(--sab));transform:translateX(-50%);background:var(--blue);color:#fff;padding:11px 16px;border-radius:14px;font-size:14px;z-index:20;max-width:90vw;box-shadow:0 8px 24px rgba(11,37,69,.25)}
 .hidden{display:none!important}
+/* Leads: long-press to select, then act on the selection (followup-v3-bulk.js) */
+.lead.sel{background:var(--accent-soft)}
+.lead.sel .av{background:var(--accent)!important;color:#fff!important;font-size:0}
+.lead.sel .av::after{content:"✓";font-size:20px}
+.msel{position:fixed;left:8px;right:8px;bottom:calc(var(--nav) + var(--sab) + 8px);z-index:15;background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:0 10px 30px rgba(11,37,69,.18);padding:10px 12px}
+.msel .mh{display:flex;align-items:center;gap:8px;font-weight:700;font-size:14.5px;margin-bottom:8px}
+.msel .mh button{margin-left:auto;font-size:13px;font-weight:600;color:var(--muted);padding:6px 8px}
+.msel .ma{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.msel .ma button{font-size:13px;font-weight:600;padding:10px 4px;border-radius:12px;background:var(--surface);min-height:44px}
+.msel .ma button.stop{color:var(--red)}
+.msel .off{font-size:13px;color:var(--muted)}
 .pad{padding:16px 16px 0}
 .section-title{font-weight:800;font-size:17px;margin-bottom:12px;letter-spacing:-.01em}
 .sp-card{margin:16px 16px 0;border:1px solid var(--line);border-radius:var(--r);padding:14px;box-shadow:var(--shadow)}
@@ -237,6 +248,7 @@ svg{display:block}
 <!-- After a call: how did it go? Saved to the lead's CallLog like the dashboard's Log Call. -->
 <section class="sheet hidden" id="callSheet" aria-label="Log call"></section>
 <div id="toast" class="toast hidden"></div>
+<div id="mSelBar" class="msel hidden" role="region" aria-label="Selected leads"></div>
 <script>
 'use strict';
 const WORKER='https://leadvyne-api-proxy.leadvyne.workers.dev';
@@ -507,9 +519,48 @@ function renderLeads(){
  if(!list.length){el.innerHTML=`<div class="empty">${leadFilter==='fu'&&(allLeads.length||base.length)?'No follow-ups scheduled. Open a lead and set its Follow-up date.':allLeads.length||base.length?'No leads match.':'Loading leads…'}</div>`;return}
  el.innerHTML=list.slice(0,leadShown).map(l=>leadRowHtml(l,leadFilter==='fu'?followUpWhen(l):undefined)).join('')
   +(list.length>leadShown?`<button class="more-btn" onclick="leadShown+=LEAD_PAGE;renderLeads()">Show more (${list.length-leadShown})</button>`:'');
+ if(mSel&&mSel.size)el.querySelectorAll('.lead').forEach(r=>r.classList.toggle('sel',mSel.has(String(r.dataset.id))));
 }
+// ── Long-press a lead to select it; tap more to add; act from the bar at the bottom ──
+// var: renderLeads can run before this line during start-up.
+var mSel=new Set(),mPress=null,mPressed=false,fbReady=null;
+function ensureFollowupBulk(){
+ return fbReady||(fbReady=loadScript('followup-v3-bulk.js?v=1').then(()=>{
+  FollowupBulk.configure({workerBase:WORKER,token:()=>sessionToken,
+   leadName:id=>{const l=findLead(id);return l?(l.Name||l.Phone||'Lead '+id):'Lead '+id},
+   openSettings:()=>openCrm('followups'),
+   onApplied:r=>{if(r?.action!=='restore')mSel.clear();renderLeads();renderSelBar()}});
+  return FollowupBulk.load();
+ }).catch(e=>{fbReady=null;throw e}));
+}
+function toggleSel(id){id=String(id);if(mSel.has(id))mSel.delete(id);else mSel.add(id);
+ document.querySelector(`#leadList .lead[data-id="${CSS.escape(id)}"]`)?.classList.toggle('sel',mSel.has(id));renderSelBar()}
+function clearSel(){mSel.clear();document.querySelectorAll('#leadList .lead.sel').forEach(r=>r.classList.remove('sel'));renderSelBar()}
+function renderSelBar(){
+ const bar=$id('mSelBar');if(!mSel.size){bar.classList.add('hidden');return}
+ bar.classList.remove('hidden');
+ const on=window.FollowupBulk?.enabled;
+ bar.innerHTML=`<div class="mh"><span aria-live="polite">${mSel.size} selected</span><button onclick="clearSel()">Cancel</button></div>`+(on
+  ?`<div class="ma"><button onclick="mBulk('enroll')">Start</button><button onclick="mBulk('pause')">Pause</button><button onclick="mBulk('skip_next')">Skip next</button><button class="stop" onclick="mBulk('stop')">Stop</button></div>`
+  :`<div class="off">${window.FollowupBulk?'Follow-up V3 is off. Turn it on in the full CRM (Follow-ups → Settings) to start, pause or stop follow-ups here.':'Loading…'}</div>`);
+}
+function mBulk(a){if(window.FollowupBulk)FollowupBulk.start(a,[...mSel].map(Number))}
+(function(){
+ const list=$id('leadList');
+ const cancel=()=>{clearTimeout(mPress?.t);mPress=null};
+ list.addEventListener('pointerdown',e=>{
+  const row=e.target.closest('.lead');if(!row||e.target.closest('.acts'))return;
+  mPress={x:e.clientX,y:e.clientY,t:setTimeout(()=>{mPressed=true;navigator.vibrate?.(15);toggleSel(row.dataset.id);ensureFollowupBulk().then(renderSelBar).catch(()=>{})},500)};
+ });
+ list.addEventListener('pointermove',e=>{if(mPress&&Math.hypot(e.clientX-mPress.x,e.clientY-mPress.y)>10)cancel()});
+ ['pointerup','pointercancel','pointerleave'].forEach(ev=>list.addEventListener(ev,cancel));
+ list.addEventListener('contextmenu',e=>{if(e.target.closest('.lead'))e.preventDefault()});
+})();
 function leadAct(e){
- const row=e.target.closest('.lead'),act=e.target.closest('[data-act]')?.dataset.act;if(!row||!act)return;
+ const row=e.target.closest('.lead');
+ // The click that ends a long-press, or any tap while leads are selected, changes the selection.
+ if(row&&e.currentTarget===$id('leadList')&&mSel){if(mPressed){mPressed=false;return}if(mSel.size&&!e.target.closest('.acts')){toggleSel(row.dataset.id);return}}
+ const act=e.target.closest('[data-act]')?.dataset.act;if(!row||!act)return;
  const l=findLead(row.dataset.id);if(!l)return;
  if(act==='open')openLeadSheet(l);
  else if(act==='call')startCall(l);
@@ -596,6 +647,7 @@ function timelineEvents(l,x={}){
   add(ts,'📞',`${tlOrd(i+1)} call — ${c.outcome||'logged'}`,[c.duration?c.duration+' min':'',c.by?'by '+who(c.by):'',c.notes||'',gap].filter(Boolean).join(' · '),c.outcome==='Answered'?'ok':NO_ANSWER.has(c.outcome)?'bad':'warn');
  });
  (x.followups||[]).forEach(h=>add(tlTs(h.sent_at),'📤',`${h.kind==='reengage'?'Re-engage message':(h.label||'Follow-up '+h.step)} sent`,h.replied_at?'Customer replied '+timeAgo(h.replied_at):(h.delivery_status||'No reply yet'),h.replied_at?'ok':'info'));
+ (x.fuActions||[]).forEach(a=>add(tlTs(a.at),'🔁',a.label+(a.detail?' — '+a.detail:''),a.by_email?'by '+who(a.by_email):'',a.action==='stop'?'warn':'info'));
  (x.meetings||[]).forEach(m=>add(tlTs(m.created_at||m.sent_at||m.start_at),'📅',`${m.title||m.link_name||'Meeting'}${m.start_at?' for '+fmtWhen(m.start_at):''}`,[m.outcome?TL_MTG_OUTCOME[m.outcome]:(TL_MTG_STATUS[m.status]||m.status||''),(m.scheduled_by||m.sent_by)?'by '+who(m.scheduled_by||m.sent_by):''].filter(Boolean).join(' · '),m.outcome==='no_show'||m.status==='cancelled'?'bad':'ok'));
  let notes=[];try{notes=JSON.parse(x.NotesList??l.NotesList??'[]')}catch{}if(!Array.isArray(notes))notes=[];
  notes.forEach(n=>add(tlTs(n.ts||n.date),'📝','Note'+(n.author?' by '+who(n.author):''),String(n.text||'').slice(0,140)));
@@ -624,7 +676,7 @@ async function openTimeline(id){
   api(`/meetings/lead?lead_id=${encodeURIComponent(l.Id)}`).catch(()=>null),
  ]);
  if(tlFor!==String(id)||$id('tlSheet').classList.contains('hidden'))return;
- renderTimeline(l,{...rec,followups:fu?.enabled?(fu.history||[]):[],meetings:mt?.meetings||[]});
+ renderTimeline(l,{...rec,followups:fu?.enabled?(fu.history||[]):[],fuActions:fu?.enabled?(fu.actions||[]):[],meetings:mt?.meetings||[]});
 }
 
 // Same as the dashboard's ⋯ → "Personal chat / Staff — not a lead": a Personal/Staff tag plus

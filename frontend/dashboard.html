@@ -577,6 +577,15 @@ tr:hover td{background:#FAFCFB}
 .leads-toolbar.filters-open .leads-filters-btn{border-color:var(--accent);color:var(--accent-ink)}
 .lf-count{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--accent);color:#fff;font-size:10.5px;font-weight:700}
 .leads-active-filters{display:flex;gap:6px;flex-wrap:wrap;margin:-6px 0 12px}
+/* Quick selection chips above the leads list (renderLeadsSelectShortcuts) */
+.leads-select-shortcuts{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 10px;font-size:12.5px}
+.leads-select-shortcuts:empty{display:none}
+.lss-label{color:var(--muted);font-weight:600;margin-right:2px}
+.lss-chip{font:inherit;font-size:12.5px;padding:4px 10px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+.lss-chip:hover{border-color:var(--accent)}
+.lss-chip:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.lss-n{color:var(--muted);font-weight:600;margin-left:2px}
+.lss-clear{border-style:dashed;color:var(--muted)}
 .leads-active-filters:empty{display:none}
 .lf-pill{display:inline-flex;align-items:center;gap:4px;padding:4px 4px 4px 10px;border-radius:99px;background:var(--accent-soft);color:var(--accent-ink);font-size:12px;font-weight:600;max-width:100%}
 .lf-pill button{border:none;background:none;color:inherit;cursor:pointer;font-size:11px;width:22px;height:22px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center}
@@ -2257,7 +2266,9 @@ const ROLES = {
           </div>
 
           <!-- Bulk action bar — appears once 1+ leads are checked. -->
-          <div id="leadsBulkBar" class="card" style="display:none;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;margin-bottom:12px;background:var(--accent-soft)"></div>
+          <!-- Quick selection (Select all shown / Critical / Warm / No follow-up / Overdue) — renderLeadsSelectShortcuts -->
+          <div id="leadsSelectShortcuts" class="leads-select-shortcuts" role="toolbar" aria-label="Quick select"></div>
+          <div id="leadsBulkBar" class="card" role="region" aria-label="Actions for selected leads" style="display:none;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;margin-bottom:12px;background:var(--accent-soft);position:sticky;top:8px;z-index:20;box-shadow:var(--shadow-md)"></div>
 
           <div class="card" style="padding:0;overflow:hidden">
             <div id="leadsList"></div>
@@ -6863,6 +6874,7 @@ function navigate(page){
     renderLeadsOwnerScopeBtn();
     setLeadsViewMode(_leadsViewMode);
     followupsRunNow();
+    fbLoadLeadsStates();
   }
   if(page==='team') renderTeamPerformance();
   if(page==='reports') renderReports();
@@ -8897,6 +8909,8 @@ function leadFollowupState(l, today=leadsLocalToday()){
   return day<today?'overdue':day===today?'today':'upcoming';
 }
 function leadMatchesFollowupFilter(l, f, today){
+  // Follow-up V3 states (followup-v3-bulk.js), shown in the same menu once V3 is on.
+  if(/^v3_/.test(f)) return window.FollowupBulk?FollowupBulk.matches(l.Id, f):true;
   const st=leadFollowupState(l, today);
   if(f==='none') return !st;
   if(f==='any') return !!st;
@@ -9158,7 +9172,7 @@ function selectLeadsView(id){
   if($id('leadSourceFilter')) $id('leadSourceFilter').value=saved?.source||'';
   if($id('leadCallFilter')) $id('leadCallFilter').value=saved?.call||'';
   if($id('leadMeetingFilter')) $id('leadMeetingFilter').value=saved?.meeting||'';
-  if($id('leadFollowupFilter')) $id('leadFollowupFilter').value=saved?.followup||'';
+  if($id('leadFollowupFilter')){ const fsel=$id('leadFollowupFilter'); fsel.value=saved?.followup||''; if(saved?.followup&&fsel.value!==saved.followup) fsel.dataset.want=saved.followup; else delete fsel.dataset.want; }
   if($id('leadCountryFilter')) $id('leadCountryFilter').value=saved?.country||'';
   if($id('leadDestFilter')){ if(saved?.destination) renderLeadsDestFilterOptions(); $id('leadDestFilter').value=saved?.destination||''; }
   _leadsPage=1;
@@ -9225,7 +9239,81 @@ function toggleBulkSelect(id,ev){
   if(_bulkSelectedLeadIds.has(id)) _bulkSelectedLeadIds.delete(id); else _bulkSelectedLeadIds.add(id);
   renderBulkBar();
 }
-function clearBulkSelection(){ _bulkSelectedLeadIds.clear(); renderLeadsCurrentView(); }
+function clearBulkSelection(){ _bulkSelectedLeadIds.clear(); renderLeadsCurrentView(); renderBulkBar(); }
+// The list currently on screen after every filter (set by renderLeadsList / renderLeadsTable).
+let _leadsLastFiltered=[];
+function syncBulkChecks(){ document.querySelectorAll('#leadsList .bulk-chk[data-id], #leadsTable .bulk-chk[data-id]').forEach(c=>{ c.checked=_bulkSelectedLeadIds.has(Number(c.dataset.id)); }); }
+function addToBulkSelection(list){ list.forEach(l=>_bulkSelectedLeadIds.add(l.Id)); syncBulkChecks(); renderBulkBar(); }
+function toggleSelectAllShown(on){
+  const shown=_leadsLastFiltered.slice(0,_leadsPage*LEADS_PGS);
+  shown.forEach(l=>on?_bulkSelectedLeadIds.add(l.Id):_bulkSelectedLeadIds.delete(l.Id));
+  syncBulkChecks(); renderBulkBar();
+}
+function selectAllMatchingLeads(){ addToBulkSelection(_leadsLastFiltered); }
+// Quick selection chips above the list: pick the right leads in one click, then one bulk action.
+function leadsSelectShortcutGroups(){
+  const list=_leadsLastFiltered, fb=window.FollowupBulk, bands=fb?.bands||{};
+  const open=l=>!isWonLead(l)&&!isLostLead(l)&&l.OptOut!=='Yes';
+  const g=[['shown','All shown',list.slice(0,_leadsPage*LEADS_PGS)]];
+  if(fb?.enabled&&Object.keys(bands).length){
+    g.push(['critical','⚡ Critical',list.filter(l=>bands[l.Id]==='critical')]);
+    g.push(['warm','🔥 Warm',list.filter(l=>bands[l.Id]==='warm')]);
+  }
+  g.push(['none','No follow-up',list.filter(l=>open(l)&&!leadFollowupState(l)&&!(fb?.enabled&&fb.isActive(l.Id)))]);
+  g.push(['overdue','Overdue',list.filter(l=>open(l)&&leadFollowupState(l)==='overdue')]);
+  return g;
+}
+function renderLeadsSelectShortcuts(){
+  const el=$id('leadsSelectShortcuts'); if(!el) return;
+  if(!_leadsLastFiltered.length){ el.innerHTML=''; return; }
+  const groups=leadsSelectShortcutGroups();
+  el.innerHTML=`<span class="lss-label">Select:</span>`+groups.filter(([k,,l])=>k==='shown'||l.length).map(([k,t,l])=>
+    `<button type="button" class="lss-chip" onclick="selectLeadsShortcut('${k}')">${t} <span class="lss-n">${l.length}</span></button>`).join('')
+    +(_bulkSelectedLeadIds.size?`<button type="button" class="lss-chip lss-clear" onclick="clearBulkSelection()">Clear selection</button>`:'');
+}
+function selectLeadsShortcut(k){ const g=leadsSelectShortcutGroups().find(x=>x[0]===k); if(g) addToBulkSelection(g[2]); }
+// Follow-up V3 states for the Leads page (pills, filters, bulk actions) — followup-v3-bulk.js.
+let _fbConfigured=false;
+function fbInit(){
+  if(_fbConfigured||!window.FollowupBulk) return;
+  _fbConfigured=true;
+  FollowupBulk.configure({
+    workerBase:CONFIG.WORKER_BASE, token:()=>sessionToken,
+    selectedIds:()=>[..._bulkSelectedLeadIds],
+    leadName:id=>{ const l=allLeads.find(x=>x.Id===Number(id)); return l?(leadDisplayName(l)||l.Phone||leadRef(l)):'Lead '+id; },
+    openSettings:()=>navigate('followups'),
+    setReminder:bulkSetReminder,
+    onApplied:res=>{
+      if(res?.action!=='restore') _bulkSelectedLeadIds.clear();
+      renderLeadsCurrentView(); renderBulkBar();
+      if(currentLead&&res?.done?.some(x=>x.lead_id===currentLead.Id)) renderFollowupV3Status(currentLead);
+    },
+  });
+}
+async function fbLoadLeadsStates(){
+  fbInit(); if(!window.FollowupBulk) return;
+  const on=await FollowupBulk.load();
+  renderFollowupFilterV3Options();
+  if(on&&clientRecord?.followup_pro_nba==='Yes') await FollowupBulk.loadBands().catch(()=>null);
+  if(!$id('pageLeads')?.classList.contains('hidden')) renderLeadsCurrentView();
+}
+function renderFollowupFilterV3Options(){
+  const sel=$id('leadFollowupFilter'); if(!sel||!window.FollowupBulk) return;
+  const want=sel.dataset.want||sel.value;
+  sel.querySelector('optgroup[data-v3]')?.remove();
+  const html=FollowupBulk.filterOptionsHtml();
+  if(html){ sel.insertAdjacentHTML('beforeend',html); sel.lastElementChild.dataset.v3='1'; }
+  if(want&&[...sel.options].some(o=>o.value===want)){ sel.value=want; delete sel.dataset.want; }
+}
+// Manual reminder (the lead's Follow-up date, ⏰ Follow-ups tab) for many leads at once.
+async function bulkSetReminder(ids, localValue){
+  let ok=0;
+  for(const id of ids){
+    const lead=allLeads.find(l=>l.Id===id); if(!lead) continue;
+    try{ await ncPatch(`${CONFIG.NOCODB_BASE}/api/v2/tables/${CONFIG.LEADS_TABLE_ID}/records`,{Id:id,ReminderDate:localValue}); lead.ReminderDate=localValue; ok++; }catch(e){}
+  }
+  if(ok<ids.length) throw new Error(`${ids.length-ok} of ${ids.length} couldn't be saved`);
+}
 function stageOptionsForBulk(){
   const stages=[...new Set([...pipelineBoardStages(),...allLeads.map(l=>l.Stage).filter(Boolean)])];
   return stages.map(s=>`<option value="${esc(s)}">${esc(stageLabel(s))}</option>`).join('');
@@ -9234,10 +9322,15 @@ function renderBulkBar(){
   const el=$id('leadsBulkBar'); if(!el) return;
   const n=_bulkSelectedLeadIds.size;
   el.style.display=n?'flex':'none';
+  renderLeadsSelectShortcuts();
   if(!n) return;
   populateSourceBrandDatalists();
+  const total=_leadsLastFiltered.length;
+  const allMatching=total&&_leadsLastFiltered.every(l=>_bulkSelectedLeadIds.has(l.Id));
   el.innerHTML=`
-    <strong>${n} selected</strong>
+    <strong aria-live="polite">${n} selected</strong>
+    ${total>n&&!allMatching?`<button class="btn btn-secondary btn-sm" onclick="selectAllMatchingLeads()">Select all ${total} matching this filter</button>`:(allMatching&&total>LEADS_PGS?`<span style="font-size:12px;color:var(--muted)">All ${total} matching selected</span>`:'')}
+    ${window.FollowupBulk?FollowupBulk.menuHtml():''}
     <select class="form-input" style="max-width:160px" onchange="if(this.value)bulkMoveStage(this.value);this.value=''"><option value="">Move to stage…</option>${stageOptionsForBulk()}</select>
     <input class="form-input" id="bulkTagInput" placeholder="Add tag…" style="max-width:140px" onkeydown="if(event.key==='Enter')bulkAddTag()">
     <button class="btn btn-secondary btn-sm" onclick="bulkAddTag()">Tag</button>
@@ -9492,6 +9585,7 @@ function renderLeadsList(){
   renderLeadsMomentumStrip();
   const filtered=sortLeadsForView(applyLeadsViewFilter(allLeads));
   renderLeadsFilterOptions();
+  _leadsLastFiltered=filtered; renderLeadsSelectShortcuts();
 
   const el=$id('leadsList');
   if(!filtered.length){
@@ -9535,6 +9629,7 @@ function renderLeadsList(){
       <div class="li-right">
         ${scoreBadge(l.Score)}
         ${dealHealthChip(l)}
+        ${window.FollowupBulk?FollowupBulk.pillHtml(l.Id):''}
         <span class="li-date">${fmtDateShort(l.Date)}</span>
         ${l.ReminderDate?(_leadsActiveView==='followups'||$id('leadFollowupFilter')?.value)&&leadFollowupState(l)
           ?`<span class="reminder-badge" title="${esc(l.ReminderDate)}"${leadFollowupState(l)==='overdue'?' style="background:#fee2e2;border-color:#fca5a5;color:#991b1b"':''}>${esc(leadFollowupLabel(l))}</span>`
@@ -9880,6 +9975,7 @@ function renderLeadsTable(){
   renderLeadsMomentumStrip();
   renderLeadsFilterOptions();
   const filtered=sortLeadsForView(applyLeadsViewFilter(allLeads));
+  _leadsLastFiltered=filtered; renderLeadsSelectShortcuts();
   const el=$id('leadsTable');
   if(!filtered.length){
     el.innerHTML=_leadsActiveView==='needs_action'
@@ -9894,8 +9990,10 @@ function renderLeadsTable(){
   const tsCol=clientRecord?.industry==='travel' && typeof tsInlineStatusHTML==='function';
   const rows=filtered.slice(0,_leadsPage*LEADS_PGS);
   const remaining=filtered.length-rows.length;
+  const fbCol=!!window.FollowupBulk?.enabled;
+  const allShownSel=rows.length&&rows.every(l=>_bulkSelectedLeadIds.has(l.Id));
   el.innerHTML=`<table class="leads-tbl"><thead><tr>
-    <th></th><th class="lead-ref-list">Lead Ref</th><th>Name</th><th>Phone</th><th>Stage</th>${tsCol?'<th>Status</th><th>Category</th>':''}<th>Score</th>${travelLeadFieldsOn()?'<th>Destination</th>':''}<th>Brand/Product</th><th>Owner</th>
+    <th class="td-chk"><input type="checkbox" class="bulk-chk" aria-label="Select all ${rows.length} shown" title="Select all shown" ${allShownSel?'checked':''} onclick="toggleSelectAllShown(this.checked)"></th><th class="lead-ref-list">Lead Ref</th><th>Name</th><th>Phone</th><th>Stage</th>${fbCol?'<th>Follow-up</th>':''}${tsCol?'<th>Status</th><th>Category</th>':''}<th>Score</th>${travelLeadFieldsOn()?'<th>Destination</th>':''}<th>Brand/Product</th><th>Owner</th>
     <th>Age</th><th>Profession</th><th>Email</th><th>City</th><th>Country</th><th>Budget</th><th>Language</th><th>Source</th>
     <th>Date</th><th>Actions</th>
   </tr></thead><tbody>${rows.map(l=>{
@@ -9912,6 +10010,7 @@ function renderLeadsTable(){
       <td class="td-name">${esc(leadDisplayName(l)||'Unknown')}${leadOriginBadge(l)}${typeof tcChipsHTML==='function'?tcChipsHTML(l):''}</td>
       <td>${esc(maskPhone(l.Phone))}</td>
       <td>${esc(l.Stage||'new')}${attemptBadge?`<br>${attemptBadge}`:''}${callDoneBadge?`<br>${callDoneBadge}`:''}${leadMeetingBadge(l)?`<br>${leadMeetingBadge(l)}`:''}</td>
+      ${fbCol?`<td onclick="event.stopPropagation()">${FollowupBulk.pillHtml(l.Id)}</td>`:''}
       ${tsCol?`<td class="td-wide" onclick="event.stopPropagation()" style="min-width:190px">${tsInlineStatusHTML(l)}</td><td class="td-wide" onclick="event.stopPropagation()" style="min-width:170px">${typeof tsInlineCategoryHTML==='function'?tsInlineCategoryHTML(l):esc(l.ServiceCategory||'')}</td>`:''}
       <td>${scoreBadge(l.Score)}</td>
       ${travelLeadFieldsOn()?`<td>${leadDestination(l)?leadDestChipHTML(l):'<span style="color:var(--muted)">—</span>'}</td>`:''}
@@ -11727,6 +11826,7 @@ function leadTimelineEvents(lead, extra={}){
   (extra.followups||[]).forEach(h=>{
     add(_ltlTs(h.sent_at),'📤',`${h.kind==='reengage'?'Re-engage message':(h.label||'Follow-up '+h.step)} sent`,h.replied_at?'Customer replied '+mtgAgo(h.replied_at):(h.delivery_status||'No reply yet'),h.replied_at?'ok':'info');
   });
+  (extra.fuActions||[]).forEach(a=>add(_ltlTs(a.at),'🔁',a.label+(a.detail?' — '+a.detail:''),who(a.by_email)?'by '+who(a.by_email):'',a.action==='stop'?'warn':'info'));
   (extra.meetings||[]).forEach(m=>{
     const status=m.outcome?MTG_OUTCOME_LABELS[m.outcome]:(m.status==='agreed'?'Agreed — time not fixed':(MTG_STATUS_LABELS[m.status]||m.status||''));
     add(_ltlTs(m.created_at||m.sent_at||m.start_at),'📅',`${m.title||m.link_name||'Meeting'}${m.start_at?' for '+mtgWhen(m.start_at):''}`,[status,who(m.scheduled_by||m.sent_by)?'by '+who(m.scheduled_by||m.sent_by):''].filter(Boolean).join(' · '),m.outcome==='no_show'||m.status==='cancelled'?'bad':'ok');
@@ -11763,7 +11863,7 @@ async function openLeadTimeline(leadId){
     mtgApi(`/meetings/lead?lead_id=${leadId}`).catch(()=>null),
   ]);
   if(_ltlLeadId!==leadId) return;
-  renderLeadTimeline(lead,{followups:fu?.enabled?(fu.history||[]):[], meetings:mt?.meetings||[]});
+  renderLeadTimeline(lead,{followups:fu?.enabled?(fu.history||[]):[], fuActions:fu?.enabled?(fu.actions||[]):[], meetings:mt?.meetings||[]});
 }
 
 // leadId is optional — passed by the Call buttons on the Leads list/table/detail-panel so the
@@ -25811,7 +25911,8 @@ async function renderFollowupV3Status(lead){
   try{
     const d=await FollowupStatus.load(CONFIG.WORKER_BASE, sessionToken, lead.Id);
     if(currentLead!==lead||!d.enabled) return;
-    $id('fuV3Status').innerHTML=FollowupStatus.html(d, {onSkip:'skipFollowupV3Step', onQuote:'openFollowupQuote', leadId:lead.Id});
+    $id('fuV3Status').innerHTML=FollowupStatus.html(d, {onSkip:'skipFollowupV3Step', onQuote:'openFollowupQuote', leadId:lead.Id})
+      +(window.FollowupBulk?`<button type="button" class="btn btn-secondary btn-sm" style="margin-top:8px" onclick="fbInit();FollowupBulk.load().then(()=>FollowupBulk.openPill(${Number(lead.Id)},this))">Manage follow-ups…</button>`:'');
     wrap.style.display='';
   }catch(e){ /* endpoint unavailable — leave the card hidden */ }
 }
@@ -26541,6 +26642,7 @@ async function deleteHospBooking(id){
 <script src="followup-status.js?v=2"></script>
 <script src="health-report-ui.js?v=1"></script>
 <script src="followup-pro-ui.js?v=1"></script>
+<script src="followup-v3-bulk.js?v=1"></script>
 <script src="travel-status.js?v=11"></script>
 <script src="travel-view.js?v=16"></script>
 <script src="travel-crm.js?v=4"></script>
