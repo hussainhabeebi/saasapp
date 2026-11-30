@@ -347,13 +347,14 @@ export function airIsAgentRequest(text){
 }
 
 // ── AI: answer only from the prompt / knowledge base, two lines at most ─────
-export function airBuildAiPrompt({text='', agency='', mainPrompt='', kb='', history=[], langName='English', today=new Date()}={}){
+export function airBuildAiPrompt({text='', agency='', mainPrompt='', kb='', catalogue='', history=[], langName='English', today=new Date()}={}){
   const system=[
     `You are a friendly staff member of ${agency||'a travel agency'}, chatting with a customer on WhatsApp.`,
     mainPrompt?`## Business instructions\n${clip(mainPrompt,3500)}`:'',
     kb?`## Knowledge base\n${clip(kb,3000)}`:'',
+    catalogue?`## Our products (live catalogue — packages, Umrah groups, visas, cars, fares)\n${String(catalogue).replace(/\r/g,'').trim().slice(0,6000)}`:'',
     `The customer is using a guided menu to book flights; after your answer they are shown "Book a flight" and "Menu" buttons, so never list options or ask booking questions yourself.
-Decide whether the customer's latest message can be answered from the Business instructions and Knowledge base above ONLY.
+Decide whether the customer's latest message can be answered from the Business instructions, Knowledge base and Our products above ONLY. A question about anything listed in Our products (a package, visa, Umrah group, car, fare, its price, stay, documents or inclusions) CAN be answered.
 - If it can: answer like a real person typing quickly on WhatsApp — ONE short, casual sentence (under 20 words), using only facts written above. No greetings, no sign-off, no follow-up question, no lists. Never say you are a bot, AI or assistant.
 - If it can't (the information is not above, or you would have to guess a price, schedule, rule or policy): do not answer — set "known" to false.
 - "book": true when the customer simply wants to book or search a flight (e.g. "I need a ticket to Dubai").
@@ -405,6 +406,38 @@ export function airParseAiReply(raw){
   return {known:yes(o.known)&&!!answer, answer, topic, book:yes(o.book), agent:yes(o.agent)};
 }
 
+// A first message worth answering rather than only greeting: anything with a question mark, a
+// product word, or more than two words ("Dubai visa details pls").
+export function airIsQuestionLike(text){
+  const t=String(text||'').trim();
+  if(!t) return false;
+  if(/[?？]/.test(t)) return true;
+  if(airCatalogueAsk(t)) return true;
+  return t.split(/\s+/).length>2;
+}
+// Which catalogue a typed message asks about ('' = none). Visas go through ltVisaAsk in the worker
+// (shared with the travel menu); these are the other lists.
+export function airCatalogueAsk(text){
+  const t=String(text||'').toLowerCase();
+  if(/\b(?:visas?|e-?visa)\b|വിസ/.test(t)&&!/\b(?:tickets?|flights?|fares?)\b/.test(t)) return 'visas';
+  if(/\bumrah?\b|\bumra\b|ഉംറ|عمرة/.test(t)) return 'umrah';
+  if(/\battest(?:ation|ed)?\b|\bapostille\b/.test(t)) return 'attestation';
+  if(/\b(?:rent(?:al)?\s*(?:a\s*)?cars?|cars?\s*(?:on\s*)?rent(?:al)?|cars?\s+hire|hire\s+(?:a\s+)?car)\b/.test(t)) return 'cars';
+  if(/\b(?:group\s*fares?|group\s*tickets?)\b/.test(t)) return 'group_fares';
+  if(/\b(?:special\s*fares?|offer\s*fares?|fare\s*offers?)\b/.test(t)) return 'special_fares';
+  if(/\b(?:packages?|holidays?|honeymoon|tour\s*packages?)\b/.test(t)) return 'packages';
+  return '';
+}
+// "Dubai visa details pls" → "Dubai visa details" — the topic named in the team note when the AI
+// didn't give one.
+const TOPIC_FILLER=new Set(['pls','plz','please','kindly','sir','madam','bro','hi','hello','hey','i','want','need','can','you','send','me','give','tell','the','a','an','of','for','about','is','are','do','does','what','how','much','any','my','ok','okay']);
+export function airTopicFromText(text){
+  const words=String(text||'').replace(/[?？!.,*_~"“”]/g,' ').split(/\s+/).filter(Boolean);
+  const kept=words.filter(w=>!TOPIC_FILLER.has(w.toLowerCase()));
+  const t=(kept.length?kept:words).slice(0,5).join(' ');
+  return t.length>40?t.slice(0,40).replace(/\s+\S*$/,''):t;
+}
+
 // ── The turn decision ───────────────────────────────────────────────────────
 // state: {step:'menu'|'booking'|'form'|'confirm'|'flights', details?, offers?, lastUnknown?, t?}.
 // Returns what to do with a message:
@@ -415,10 +448,16 @@ export function airDecide(state, text, {human=true, today=new Date()}={}){
   const t=String(text||'').trim();
   const st=state||null;
   if(airIsMenuWord(t)) return {type:'welcome'};
+  // A catalogue item tapped from a list (visas, packages, Umrah groups …) → its details.
+  const portal=/^TPORTAL:([a-z_]+):(.+)$/i.exec(t);
+  if(portal) return {type:'portal',source:portal[1].toLowerCase(),id:portal[2]};
   const tap=airTapValue(t,{human});
-  // A new chat gets the greeting — unless it starts with a tap on an earlier message's option, or
-  // asks for a person straight away.
-  if(!st&&!tap) return human&&airIsAgentRequest(t)?{type:'agent'}:{type:'welcome'};
+  // A new chat: a greeting gets the welcome; a person request hands over; a question is answered
+  // (the catalogues, then the AI) — never ignored behind a bare welcome.
+  if(!st&&!tap){
+    if(human&&airIsAgentRequest(t)) return {type:'agent'};
+    return airIsQuestionLike(t)?{type:'ai',first:true}:{type:'welcome'};
+  }
   if(tap){
     const [kind,a]=tap.slice(AIR_PREFIX.length).split(':');
     if(kind==='menu') return {type:'welcome',resume:true};
