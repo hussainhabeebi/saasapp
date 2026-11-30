@@ -3326,7 +3326,7 @@ const ROLES = {
         <div class="card" style="margin-bottom:14px" id="bqCard">
           <div class="settings-section" style="margin-bottom:0">
             <div class="s-head">🛡️ Answer quality &amp; safety</div>
-            <div class="s-note">Optional. Every switch is off until you turn it on, and each works on its own. Your other bot settings don’t change.</div>
+            <div class="s-note">Optional. Every switch is off until you turn it on, and each works on its own. Your other bot settings don’t change. <b>Changes save as soon as you pick them.</b></div>
             <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
               <label class="form-label">✅ Only answer from known facts</label>
               <div class="s-note">Prices, fares, rates, availability, policies and dates come only from your own data (prompt, Knowledge Base, products, travel and hotel data). If the answer isn’t there, the bot says “Let me check this and get back to you”, and the chat is handed to your team with the <code>bot-checking</code> label and a private note saying what to check. It never makes up a number: a price that isn’t in your data is never sent.</div>
@@ -16349,14 +16349,33 @@ function bqPopulate(botConfig){
   });
   bqCorrectionsLoad();
 }
-$id('saveBotQuality').addEventListener('click',async()=>{
+function bqBuildConfig(){
   let botConfig={}; try{ botConfig=JSON.parse(clientRecord.bot_config||'{}'); }catch(e){}
   BQ_TOGGLE_KEYS.forEach(key=>{ if($id('cfg_'+key).value==='Yes') botConfig[key]=true; else delete botConfig[key]; });
   BQ_LIMIT_FIELDS.forEach(([id,key,def])=>{
     const v=Number($id(id).value);
     if(botConfig.bq_limits && v!==def) botConfig[key]=v; else delete botConfig[key];
   });
-  await saveField('saveBotQuality','saveBotQualityMsg',{bot_config:JSON.stringify(botConfig)});
+  return botConfig;
+}
+$id('saveBotQuality').addEventListener('click',async()=>{
+  await saveField('saveBotQuality','saveBotQualityMsg',{bot_config:JSON.stringify(bqBuildConfig())});
+});
+// Each switch and limit saves on change (the Save button sits below all eight, easy to miss).
+// Saves run one after another so a slower earlier save can't overwrite a later one.
+let _bqSaveChain=Promise.resolve();
+[...BQ_TOGGLE_KEYS.map(k=>'cfg_'+k), ...BQ_LIMIT_FIELDS.map(([id])=>id)].forEach(id=>{
+  const sel=$id(id);
+  const msg=document.createElement('span'); msg.className='save-msg'; msg.style.marginLeft='8px';
+  sel.insertAdjacentElement('afterend', msg);
+  sel.addEventListener('change',()=>{
+    msg.className='save-msg'; msg.textContent='Saving…';
+    _bqSaveChain=_bqSaveChain.then(async()=>{
+      try{ await patchClient({bot_config:JSON.stringify(bqBuildConfig())}); msg.textContent='✓ Saved'; }
+      catch(e){ msg.textContent='Error: '+e.message; msg.className='save-msg err'; }
+      setTimeout(()=>{ if(msg.textContent==='✓ Saved') msg.textContent=''; },3000);
+    });
+  });
 });
 async function bqCorrectionsApi(path, body){
   const r=await fetch(`${CONFIG.WORKER_BASE}/bq-corrections${path}`, body?{method:'POST', headers:{Authorization:'Bearer '+sessionToken, 'Content-Type':'application/json'}, body:JSON.stringify(body)}:{headers:{Authorization:'Bearer '+sessionToken}});
