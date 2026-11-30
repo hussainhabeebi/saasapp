@@ -5102,6 +5102,7 @@ const ROLES = {
               <div class="bp-meters">
                 <div class="bp-meter-row"><div class="bp-meter-head"><span>Users</span><b id="planUsageUsers">—</b></div><div class="bp-meter"><span id="planUsageUsersBar"></span></div></div>
                 <div class="bp-meter-row"><div class="bp-meter-head"><span>Channels</span><b id="planUsageChannels">—</b></div><div class="bp-meter"><span id="planUsageChannelsBar"></span></div></div>
+                <div class="bp-meter-row"><div class="bp-meter-head"><span>Leads this month</span><b id="planUsageLeads">—</b></div><div class="bp-meter"><span id="planUsageLeadsBar"></span></div></div>
               </div>
               <div id="planLimitNote" class="bp-alert warn" style="display:none;margin-top:10px"></div>
               <div class="s-note" style="margin:12px 0 8px">Modules in your plan — locked ones unlock with a higher plan, then switch them on from 🧩 Modules.</div>
@@ -7054,8 +7055,10 @@ const _CACHE_TTL=300000; // 5 min
    request for every lead's every column:
    1. the newest LEADS_FIRST_PAGE leads with every column (ConvHistory included) — on a cold start
       this is rendered straight away;
-   2. the rest (up to the old single request's LEADS_FETCH_MAX cap) *without* ConvHistory — each
-      lead's whole chat transcript, by far the heaviest column;
+   2. the rest (up to LEADS_FETCH_MAX) *without* ConvHistory — each lead's whole chat transcript,
+      by far the heaviest column. Paged LEADS_PAGE at a time: the server caps one request at 1000
+      rows (leads-d1.js MAX_LIMIT, NocoDB's own default too), so a single big request used to stop
+      every account at ~1000 leads;
    3. hydrateConvHistory() then fills ConvHistory in with one Id+ConvHistory request, off the
       critical path. Until then a slim lead simply has no ConvHistory key at all ('ConvHistory' in
       lead is false), which is how ensureLeadConvHistory/freshConvHistory tell "not loaded yet"
@@ -7064,7 +7067,25 @@ const _CACHE_TTL=300000; // 5 min
    full rows, unioned with every key seen before (LEAD_COLS_KEY) so a column that happens to be
    empty on all of the newest leads isn't dropped for older ones. If a fields request is rejected
    it falls back to fetching every column, i.e. the old behaviour. */
-const LEADS_FIRST_PAGE=100, LEADS_FETCH_MAX=2000;
+const LEADS_FIRST_PAGE=100, LEADS_PAGE=1000, LEADS_FETCH_MAX=20000;
+// Transcripts are only bulk-loaded for the newest leads (they are MBs at scale); older ones load on
+// open via ensureLeadConvHistory.
+const LEADS_CONV_MAX=5000;
+let _leadsTotal=0; // server's total for this client (pageInfo.totalRows), 0 when unknown
+// Pages through the leads list LEADS_PAGE rows at a time from `offset` until the server says it's
+// the last page or `max` rows are in. Returns {list, complete, total}.
+async function _ncLeadsPaged(params, offset, max){
+  const list=[]; let complete=false, total=0;
+  while(list.length<max){
+    const lim=Math.min(LEADS_PAGE, max-list.length);
+    const r=await ncGet(_leadsListUrl(`${params?params+'&':''}limit=${lim}&offset=${offset}`));
+    const rows=r.list||[];
+    if(r.pageInfo?.totalRows) total=Number(r.pageInfo.totalRows)||0;
+    list.push(...rows); offset+=rows.length;
+    if(!rows.length||r.pageInfo?.isLastPage||(!r.pageInfo&&rows.length<lim)){ complete=true; break; }
+  }
+  return {list, complete, total};
+}
 const LEAD_COLS_KEY='lv_lead_cols';
 let _leadsLoadGen=0, _convHydrating=null;
 
@@ -7230,6 +7251,7 @@ async function loadAll(silent=false, force=false){
     if(gen!==_leadsLoadGen) return;
     const head=first.list||[];
     let list=head;
+    _leadsTotal=Number(first.pageInfo?.totalRows)||head.length;
     if(head.length>=LEADS_FIRST_PAGE && !first.pageInfo?.isLastPage){
       // Cold start: show the newest leads now rather than a blank Home/Leads page. With data
       // already on screen (cache or an earlier load) the partial slice is skipped, so totals
@@ -7240,18 +7262,20 @@ async function loadAll(silent=false, force=false){
         _rerenderVisibleLeads();
         if(!silent) $id('hUpdated').textContent='Loading leads…';
       }
-      const restParams=`limit=${LEADS_FETCH_MAX-LEADS_FIRST_PAGE}&offset=${LEADS_FIRST_PAGE}`;
+      const restMax=LEADS_FETCH_MAX-LEADS_FIRST_PAGE;
       let rest;
-      try{ rest=await ncGet(_leadsListUrl(`${restParams}&fields=${encodeURIComponent(_slimLeadFields(head).join(','))}`)); }
-      catch(e){ if(gen!==_leadsLoadGen) return; rest=await ncGet(_leadsListUrl(restParams)); }
+      try{ rest=await _ncLeadsPaged(`fields=${encodeURIComponent(_slimLeadFields(head).join(','))}`, LEADS_FIRST_PAGE, restMax); }
+      catch(e){ if(gen!==_leadsLoadGen) return; rest=await _ncLeadsPaged('', LEADS_FIRST_PAGE, restMax); }
       if(gen!==_leadsLoadGen) return;
       // A lead created between the two requests shifts the offset by one — drop the duplicate.
       const seen=new Set(head.map(l=>l.Id));
-      list=head.concat((rest.list||[]).filter(l=>!seen.has(l.Id)));
+      list=head.concat(rest.list.filter(l=>!seen.has(l.Id)));
+      if(rest.total) _leadsTotal=rest.total;
     }
     // The cache keeps personal/staff contacts too, so the next cached paint still knows them.
     // A save made while this fetch was on the way is put back over the (older) server copy.
     allLeads=_splitPersonal(_applyLeadEdits(_carryConvHistory(list), fetchStartedAt));
+    _leadsThisMonth=_countLeadsThisMonth(allLeads);
     _cacheLeads(allLeads.concat(_personalLeads));
     try{ asgCheckNewlyMine(); }catch(e){ console.error(e); }
     loadEcomOrderPhones();
@@ -7259,7 +7283,8 @@ async function loadAll(silent=false, force=false){
     renderHome();
     pdTryRestore(); // restore power dialer if Android killed the tab during a call
     if(!hadLeads) _rerenderVisibleLeads();
-    $id('hUpdated').textContent='Updated '+new Date().toLocaleTimeString();
+    $id('hUpdated').textContent='Updated '+new Date().toLocaleTimeString()
+      +(_leadsTotal>list.length?` · showing newest ${list.length.toLocaleString()} of ${_leadsTotal.toLocaleString()} leads`:'');
     // Transcripts carried over from the last hydrate go stale once anything changed (a new message
     // moves LastMsgAt/UpdatedAt), so refetch them all in that case — same freshness as the old
     // single request, just no longer blocking the first render.
@@ -7277,7 +7302,7 @@ function hydrateConvHistory(refresh=false){
   const seq=++_convSeq;
   const p=(async()=>{
     try{
-      const data=await ncGet(_leadsListUrl(`limit=${LEADS_FETCH_MAX}&fields=Id,ConvHistory`));
+      const data=await _ncLeadsPaged("fields=Id,ConvHistory", 0, Math.min(Math.max(allLeads.length, LEADS_FIRST_PAGE), LEADS_CONV_MAX));
       if(seq<_convApplied) return;
       _convApplied=seq;
       const byId=new Map((data.list||[]).map(l=>[l.Id, l.ConvHistory??null]));
@@ -7725,6 +7750,40 @@ function countBotMessages(leads){
 
 /* ── PAYMENT / BILLING-HEALTH BANNERS (Home) — ongoing status, not just the
    post-checkout redirect (which already lands on the Billing tab via showApp()) ── */
+/* ── SOFT MONTHLY LEAD LIMIT ── Plans carry soft_leads_month (worker.js PLAN_TIERS). It is a
+   nudge only: every lead is still captured, shown and replied to. Over 80% / at 100% the Home
+   banner and the Plan & Usage meter suggest an upgrade. Counted from the account-wide allLeads
+   (personal/staff contacts excluded) by arrival date, so it's set in loadAll, outside Home's
+   member scoping. */
+let _leadsThisMonth=0, _planStatus=null, _planStatusP=null;
+function _countLeadsThisMonth(list){
+  const som=new Date(); som.setDate(1); som.setHours(0,0,0,0);
+  const from=som.getTime();
+  let n=0;
+  for(const l of list){ const t=Date.parse(l.Date||l.CreatedAt||''); if(isFinite(t)&&t>=from) n++; }
+  return n;
+}
+function _loadPlanStatusOnce(){
+  if(_planStatus||_planStatusP) return _planStatusP||Promise.resolve(_planStatus);
+  _planStatusP=fetch(`${CONFIG.WORKER_BASE}/billing/plan-status`,{headers:ncAuthHeaders()})
+    .then(r=>r.ok?r.json():null).then(d=>{ _planStatus=d||{}; return _planStatus; })
+    .catch(()=>{ _planStatus={}; return _planStatus; })
+    .finally(()=>{ _planStatusP=null; });
+  return _planStatusP;
+}
+function _leadSoftLimitBanner(){
+  if(!_planStatus){ _loadPlanStatusOnce().then(()=>{ try{ renderHomeBillingBanners(); }catch(e){} }); return null; }
+  const max=Number(_planStatus.limits?.soft_leads_month)||0;
+  if(!max||_leadsThisMonth<max*0.8) return null;
+  const over=_leadsThisMonth>=max;
+  const plan=_planStatus.plan_label||'current';
+  return {level:over?'danger':'warn',icon:'📈',
+    title:over?'Monthly lead allowance reached':'Close to your monthly lead allowance',
+    text:`${_leadsThisMonth.toLocaleString()} of ${max.toLocaleString()} leads this month on the ${plan} plan. `
+      +(over?'All new leads are still being captured and answered — upgrade to stay within your plan.':'New leads keep coming in as normal — upgrade for a higher allowance.'),
+    actionLabel:'See plans',action:()=>{ navigate('billing'); setTimeout(()=>billingScrollTo('billingCompareCard'),150); }};
+}
+
 function renderHomeBillingBanners(){
   const wrap=$id('homeBillingBanners'); if(!wrap) return;
   const c=clientRecord||{};
@@ -7759,6 +7818,9 @@ function renderHomeBillingBanners(){
       text:`Only ${waCredits} credits left — contact us to top up and avoid interrupting conversations.`,
       actionLabel:'Get help',action:()=>{ navigate('billing'); setTimeout(()=>billingScrollTo('billingHelpCard'),150); }});
   }
+
+  const leadBanner=_leadSoftLimitBanner();
+  if(leadBanner) banners.push(leadBanner);
 
   if(!banners.length){ wrap.innerHTML=''; return; }
   window._homeBannerActions=banners.map(b=>b.action||(()=>{}));
@@ -18864,6 +18926,11 @@ async function loadBillingPlanStatus(){
     };
     const uPct=d.limits?meter(d.usage.users, d.limits.max_users, 'planUsageUsers', 'planUsageUsersBar'):meter(d.usage.users, 0, 'planUsageUsers', 'planUsageUsersBar');
     const cPct=d.limits?meter(d.usage.channels, d.limits.max_channels, 'planUsageChannels', 'planUsageChannelsBar'):meter(d.usage.channels, 0, 'planUsageChannels', 'planUsageChannelsBar');
+    // Soft allowance — never blocks; leads beyond it are still captured (see _leadSoftLimitBanner).
+    const lMax=Number(d.limits?.soft_leads_month)||0;
+    meter(_leadsThisMonth, lMax, 'planUsageLeads', 'planUsageLeadsBar');
+    if(lMax) $id('planUsageLeads').textContent=`${_leadsThisMonth.toLocaleString()} of ${lMax.toLocaleString()} (soft)`;
+    _planStatus=d;
     const note=$id('planLimitNote');
     const full=[uPct>=100&&'users', cPct>=100&&'channels'].filter(Boolean);
     const near=[uPct>=80&&uPct<100&&'users', cPct>=80&&cPct<100&&'channels'].filter(Boolean);
@@ -22183,8 +22250,7 @@ document.addEventListener('click', e=>{
    (No Answer, Voicemail, Callback) is missed/unanswered. Date + member filters apply: leads by
    arrival date/Owner, calls by call time/who made the call. */
 let _lcUncalled=[], _lcUncalledCtx='';
-// Leads older than what loadAll keeps in allLeads (it stops at LEADS_FETCH_MAX, and the server can
-// cap a single page lower than that), paged in for this report so no lead — and none of its calls —
+// Leads older than what loadAll keeps in allLeads (it stops at LEADS_FETCH_MAX), paged in for this report so no lead — and none of its calls —
 // silently drops out of the totals. Refreshed at most every 5 minutes.
 let _rptOlder={at:0,list:[],complete:false,loading:null};
 function rptLoadOlderLeads(){

@@ -120,11 +120,13 @@ const EMAIL_SENDS_TABLE = 'mr5fvzaq97s6etq';
    modules[] lists which of the client-toggleable CLIENTS fields (Settings → Modules, saved via
    the generic /nocodb/ passthrough — see PLAN_MANAGED_FIELDS and handleNocodbPassthrough) a plan
    is allowed to turn to 'Yes'. Turning one OFF ('No') is always allowed, on any plan. */
+// soft_leads_month — new leads per calendar month the plan is priced for (0 = unlimited). Soft only:
+// nothing is blocked, dropped or hidden past it; dashboard.html just shows an upgrade nudge.
 const PLAN_TIERS = {
-  basic:{ label:'Basic', max_users:1, max_channels:1, modules:[] },
-  standard:{ label:'Standard', max_users:3, max_channels:2, modules:['appt_enabled','b2b_enabled'] },
-  business_intelligence:{ label:'Business Intelligence', max_users:8, max_channels:5, modules:['appt_enabled','b2b_enabled','ta_enabled','recruit_enabled','hospitality_enabled','hospitality_pro_enabled','real_estate_enabled','matrimonial_enabled','ev_charging_enabled'] },
-  marketing_pro:{ label:'Enterprise', max_users:15, max_channels:10, modules:['appt_enabled','b2b_enabled','ta_enabled','recruit_enabled','hospitality_enabled','hospitality_pro_enabled','real_estate_enabled','matrimonial_enabled','ev_charging_enabled'] }
+  basic:{ label:'Basic', max_users:1, max_channels:1, soft_leads_month:1000, modules:[] },
+  standard:{ label:'Standard', max_users:3, max_channels:2, soft_leads_month:5000, modules:['appt_enabled','b2b_enabled'] },
+  business_intelligence:{ label:'Business Intelligence', max_users:8, max_channels:5, soft_leads_month:25000, modules:['appt_enabled','b2b_enabled','ta_enabled','recruit_enabled','hospitality_enabled','hospitality_pro_enabled','real_estate_enabled','matrimonial_enabled','ev_charging_enabled'] },
+  marketing_pro:{ label:'Enterprise', max_users:15, max_channels:10, soft_leads_month:0, modules:['appt_enabled','b2b_enabled','ta_enabled','recruit_enabled','hospitality_enabled','hospitality_pro_enabled','real_estate_enabled','matrimonial_enabled','ev_charging_enabled'] }
 };
 // Monthly AED list price per tier (fils) — what Stripe sells each tier for in AED. Also matches a
 // Stripe AED price to its tier by amount when its product name doesn't say which tier it is.
@@ -10559,7 +10561,7 @@ async function handleBillingPlanStatus(request, env){
     plan_tier:planTier||'legacy',
     plan_label:limits?limits.label:'Legacy',
     is_legacy:!limits,
-    limits:limits?{max_users:limits.max_users, max_channels:limits.max_channels}:null,
+    limits:limits?{max_users:limits.max_users, max_channels:limits.max_channels, soft_leads_month:limits.soft_leads_month||0}:null,
     usage:{users, channels},
     modules
   });
