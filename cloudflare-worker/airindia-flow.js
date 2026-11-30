@@ -54,7 +54,8 @@ export const AIR_TOPICS={
 };
 export function airMenuRows({human=true}={}){
   return [
-    {title:'✈️ Booking',value:`${AIR_PREFIX}booking`,description:'Book a flight'},
+    // No description: WhatsApp would echo it in the customer's reply bubble.
+    {title:'✈️ Booking',value:`${AIR_PREFIX}booking`},
     ...Object.entries(AIR_TOPICS).map(([k,t])=>({title:t.title,value:`${AIR_PREFIX}topic:${k}`})),
     ...(human?[{title:'👤 Talk to an agent',value:`${AIR_PREFIX}agent`}]:[]),
   ];
