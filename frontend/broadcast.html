@@ -1183,7 +1183,11 @@ input:focus,select:focus,textarea:focus{box-shadow:0 0 0 3px rgba(14,124,90,.1)}
       </div>
       <div class="form-field">
         <label id="tplBodyLabel">Body — use {{1}}, {{2}}… for variables</label>
-        <textarea id="newTplBody" placeholder="Hello {{1}}, we have a special offer for you! 🎉&#10;&#10;Reply YES to know more." oninput="updateCreatePreview()"></textarea>
+        <textarea id="newTplBody" placeholder="Hello {{1}}, we have a special offer for you! 🎉&#10;&#10;Reply YES to know more." oninput="updateCreatePreview()" style="min-height:180px"></textarea>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px">
+          <button type="button" class="btn btn-sec btn-sm" onclick="autoFormatTplBody()" title="Puts each ✅ item on its own line, separates sections and bolds headings">✨ Auto-format</button>
+          <span id="tplBodyInfo" style="font-size:12px;color:var(--muted)"></span>
+        </div>
       </div>
       <div class="form-field" id="tplExamplesWrap" style="display:none">
         <label>Sample values for Meta's review <span style="font-weight:400;color:var(--muted);font-size:11px">comma-separated, one per {{n}} — e.g. Asha, Gold Plan</span></label>
@@ -3827,14 +3831,98 @@ function waPreviewHtml({header_format, header_text, media_url, body, footer, but
   let head='';
   if(header_format==='TEXT'&&header_text) head=`<div class="hd">${esc(header_text)}</div>`;
   else if(header_format==='IMAGE'||header_format==='VIDEO') head=media(header_format, media_url);
-  let html=`<div class="bub">${head}<div class="t">${esc(body||'Your message will appear here')}</div>${footer?`<div class="f">${esc(footer)}</div>`:''}${btns(buttons)}</div>`;
+  let html=`<div class="bub">${head}<div class="t">${body?waFmtHtml(esc(body)):'Your message will appear here'}</div>${footer?`<div class="f">${esc(footer)}</div>`:''}${btns(buttons)}</div>`;
   if(cards) html+=`<div class="car">${cards.map(c=>`<div class="bub">${media(card_format||'IMAGE', c.media_url)}<div class="t">${esc(c.body||'Card text')}</div>${btns(c.buttons)}</div>`).join('')}</div>`;
   return html;
+}
+// ── TEMPLATE AUTO-FORMAT ──
+// WhatsApp shows an approved template exactly as submitted, so a body typed or pasted as one long
+// line arrives as one block of text. This puts each ✅ / • item on its own line, starts a new
+// paragraph at a section emoji (📌 SECTION, ✈️ TRAVEL…) or a contact emoji (📞 📧 📍 🕒…),
+// ends a title wrapped in the same emoji (🌟 Name 🌟), and bolds ALL-CAPS headings (*HEADING*).
+// {{n}} variables and text the user already broke into lines are left as they are.
+const TPL_EMOJI_RE=/\p{Extended_Pictographic}(?:️|‍\p{Extended_Pictographic}|\p{Emoji_Modifier})*️?/u;
+const TPL_BULLETS=new Set(['✅','✔️','✔','☑️','▪️','▫️','◾','◽','🔹','🔸','🔷','🔶','➡️','👉','✳️','❇️','🟢','🔘','💠','▶️','►']);
+const TPL_CONTACT=new Set(['📞','☎️','📱','📲','📧','✉️','📩','📨','📍','🌐','🔗','🕒','🕐','🕑','🕓','🕔','🕕','🕖','🕗','🕘','🕙','🕚','🕛','⏰','⌚','🏢','🏠']);
+function tplIsHeadingText(t){
+  const letters=(t.match(/\p{L}/gu)||[]);
+  if(letters.length<6||/[\d@]|\{\{/.test(t)||t.length>70) return false;
+  return letters.filter(c=>c===c.toUpperCase()&&c!==c.toLowerCase()).length/letters.length>=0.85;
+}
+function tplAutoFormat(text){
+  let s=String(text||'').replace(/\r\n?/g,'\n').replace(/\t/g,' ');
+  const bulletDot=/[ ]+([•●◦▪])[ ]+/g;
+  s=s.replace(bulletDot,'\n$1 ');
+  // A run of emoji with no space between them (🎉🎉) is one token.
+  const re=new RegExp('(?:'+TPL_EMOJI_RE.source+')+','gu');
+  let out='', last=0, m, lineEmoji='', prevContact=false;
+  while((m=re.exec(s))){
+    const e=m[0], i=m.index;
+    let before=s.slice(last,i);
+    const lineSoFar=(out+before).split('\n').pop();
+    const atLineStart=!lineSoFar.trim();
+    const after=s.slice(i+e.length).replace(/^\s+/,'');
+    const base=e.replace(/️/g,'');
+    const first=(e.match(TPL_EMOJI_RE)||[e])[0], firstBase=first.replace(/️/g,'');
+    if(atLineStart){ out+=before; lineEmoji=base; prevContact=TPL_CONTACT.has(first)||TPL_CONTACT.has(firstBase); out+=e; last=i+e.length; continue; }
+    // An emoji ending its line or the message ("…for you! 🎉") stays where it is.
+    if(/^[ ]*(\n|$)/.test(s.slice(i+e.length))){ out+=before+e; last=i+e.length; continue; }
+    const nextWord=(after.match(/^[^\s]+(?:\s+[^\s]+)?/)||[''])[0];
+    const isBullet=TPL_BULLETS.has(first)||TPL_BULLETS.has(firstBase);
+    // A contact emoji inside a short phrase ("Call 📞 +973…") stays inline.
+    const isContact=(TPL_CONTACT.has(first)||TPL_CONTACT.has(firstBase))&&(lineSoFar.trim().length>=20||/[.!?:]\s*$/.test(before));
+    const startsSection=tplIsHeadingText(nextWord.replace(/[^\p{L}\s&]/gu,'').trim()||'x');
+    const closesTitle=lineEmoji&&base===lineEmoji&&!isBullet;
+    before=before.replace(/[ ]+$/,'');
+    if(closesTitle){
+      out+=before+' '+e+'\n'; lineEmoji=''; last=i+e.length;
+      re.lastIndex=last; s=s.slice(0,last)+s.slice(last).replace(/^[ ]+/,''); continue;
+    }
+    if(isBullet||(isContact&&prevContact)) out+=before+'\n';
+    else if(isContact||startsSection||/[.!?:]\s*$/.test(before)) out+=before+'\n\n';
+    else { out+=before+' '; }
+    lineEmoji=isBullet?'':base; prevContact=isContact;
+    out+=e; last=i+e.length;
+  }
+  out+=s.slice(last);
+  const lines=out.split('\n').map(l=>l.replace(/[ ]{2,}/g,' ').trim());
+  // Bold an ALL-CAPS heading line ("📌 DOCUMENT CLEARANCE" → "📌 *DOCUMENT CLEARANCE*").
+  const fixed=lines.map(l=>{
+    const mm=l.match(new RegExp('^((?:'+TPL_EMOJI_RE.source+')+\\s*)?(.+?)(\\s*(?:'+TPL_EMOJI_RE.source+')+)?$','u'));
+    if(!mm||/^\*.*\*$/.test(mm[2])||!tplIsHeadingText(mm[2])) return l;
+    return (mm[1]||'')+'*'+mm[2].replace(/\*/g,'')+'*'+(mm[3]||'');
+  });
+  // A bullet list right after a heading or paragraph stays tight; paragraphs get one blank line.
+  return fixed.join('\n').replace(/\n{3,}/g,'\n\n').trim();
+}
+function autoFormatTplBody(){
+  const el=$id('newTplBody'); const before=el.value;
+  const after=tplAutoFormat(before);
+  el.value=after; updateCreatePreview();
+  $id('createMsg').textContent=after===before?'Already formatted — nothing to change.':'✨ Formatted — check the preview on the right, then submit.';
+  $id('createMsg').style.color='var(--muted)';
+}
+// One long line with no breaks: WhatsApp would show it as a single block.
+function tplBodyIsOneBlock(body){ return String(body||'').trim().length>=120 && !/\n/.test(String(body).trim()); }
+// WhatsApp's own formatting in the preview: *bold*, _italic_, ~strike~, ```mono``` (on escaped text).
+function waFmtHtml(escaped){
+  return escaped
+    .replace(/```([\s\S]+?)```/g,'<code>$1</code>')
+    .replace(/(^|[\s(])\*([^*\n]+?)\*(?=$|[\s.,!?:;)])/gm,'$1<b>$2</b>')
+    .replace(/(^|[\s(])_([^_\n]+?)_(?=$|[\s.,!?:;)])/gm,'$1<i>$2</i>')
+    .replace(/(^|[\s(])~([^~\n]+?)~(?=$|[\s.,!?:;)])/gm,'$1<s>$2</s>');
 }
 function updateCreatePreview(){
   const el=$id('createPreview'); if(!el) return;
   const body=$id('newTplBody').value;
   const n=Math.max(0,...(body.match(/\{\{(\d+)\}\}/g)||[]).map(m=>Number(m.slice(2,-2))));
+  const info=$id('tplBodyInfo');
+  if(info){
+    const lines=body.trim()?body.trim().split('\n').length:0;
+    const warn=tplBodyIsOneBlock(body);
+    info.innerHTML=`${body.length}/1024 characters · ${lines} line${lines!==1?'s':''}`+(warn?' · <b style="color:#B45309">⚠️ No line breaks — WhatsApp will show this as one block. Press ✨ Auto-format or press Enter between lines.</b>':'');
+    info.style.color=body.length>1024?'var(--red)':'var(--muted)';
+  }
   $id('tplExamplesWrap').style.display=n?'':'none';
   if(_tplKind==='carousel'){
     const fmt=$id('newTplCardFormat').value;
@@ -4063,6 +4151,15 @@ async function submitTemplate(){
   const fail=(m)=>{ $id('createMsg').textContent=m; $id('createMsg').style.color='var(--red)'; };
 
   if(!name||!body){ fail('Name and body are required.'); return; }
+  // WhatsApp shows the approved template exactly as submitted — a one-line body can't be fixed
+  // after approval, so offer the formatted version before it goes to Meta.
+  if(tplBodyIsOneBlock(body)){
+    const formatted=tplAutoFormat(body);
+    if(formatted!==body&&confirm('This message has no line breaks, so WhatsApp will show it as one long block of text.\n\nOK = auto-format it now (you can check the preview, then submit)\nCancel = submit it as it is')){
+      autoFormatTplBody(); return;
+    }
+  }
+  if(body.length>1024){ fail(`Body is ${body.length} characters — WhatsApp allows 1024.`); return; }
   let extra;
   if(_tplKind==='carousel'){
     const fmt=$id('newTplCardFormat').value;
