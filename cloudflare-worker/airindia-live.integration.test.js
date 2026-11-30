@@ -1,4 +1,4 @@
-// Airindia chat style with live flights: Proceed searches the agency's suppliers (POOMAS stubbed),
+// Airindia chat style with live flights: "Yes, check" searches the agency's suppliers (POOMAS stubbed),
 // lists the fares the Air India way, and the chosen flight gets its own checkout link.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,7 +25,7 @@ async function token(secret,cid=7,email='agent@example.com'){
   return `${body}.${btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}`;
 }
 
-test('Airindia: Proceed → live flights (non-stop first) → select → Continue booking', async()=>{
+test('Airindia: Yes, check → short flight list (non-stop first) → choose → Continue booking', async()=>{
   const DB=new D1Database(),env={DB,SESSION_SIGNING_KEY:'integration-secret',POOMAS_API_KEY:'poomas-test-key'},session=await token(env.SESSION_SIGNING_KEY);
   const realFetch=globalThis.fetch,meta=[],searches=[];
   const date=new Date(Date.now()+20*86400000).toISOString().slice(0,10);
@@ -51,26 +51,25 @@ test('Airindia: Proceed → live flights (non-stop first) → select → Continu
     await engineHandleAirIndia(env,c,7,state,phone,'','AIR:book','text');
     let r=await engineHandleAirIndia(env,c,7,state,phone,'',`CCJ to DXB, ${date}, 1 adult`,'text');
     await r.turn.deliver();
-    assert.equal(meta.at(-1).interactive.header.text,'✈️ Flight Search Details');
+    assert.equal(meta.at(-1).interactive.header.text,'✈️ Your trip');
 
     r=await engineHandleAirIndia(env,c,7,state,phone,'','AIR:proceed','text');
     assert.equal(searches.length,1);
     assert.equal(searches[0].origin,'CCJ');
     assert.equal(searches[0].destination,'DXB');
-    const text=r.turn.text;
-    assert.match(text,/^Here are the available options from Calicut \(CCJ\) to Dubai \(DXB\) for 1 adult departing on /);
-    assert.ok(text.indexOf('—— Non-Stop Flights ——')<text.indexOf('—— Connecting Flights ——'),'non-stop first');
-    assert.match(text,/✈️ AI 6537 \(Non-Stop\)\n🛫 08:50 → 🛬 11:35 \| ⏱️ 4h 15m\n\*Economy\* from INR 25,893/);
-    assert.match(text,/✈️ EK 533 \(1 Stop\)/);
-    assert.match(text,/Please select from the options above\.$/);
+    const day=new Date(`${date}T00:00:00Z`).toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'UTC'});
+    // Short, one line per flight, non-stop first, in one message with the pick list.
+    assert.equal(r.turn.text,`2 flights for ${day}, CCJ → DXB 👇\n\n1. AI 6537 · 08:50–11:35 · Non-stop · INR 25,893\n2. EK 533 · 04:00–11:00 · 1 stop · INR 21,000\n\nWhich one should I book?`);
+    const before=meta.length;
     await r.turn.deliver();
+    assert.equal(meta.length-before,1,'a single message');
     const list=meta.at(-1).interactive;
     assert.equal(list.type,'list');
-    assert.equal(list.body.text,'Please select from the options above.');
-    assert.deepEqual(list.action.sections[0].rows.map(x=>x.title),['AI 6537 · 08:50','EK 533 · 04:00']);
+    assert.equal(list.body.text,r.turn.text);
+    assert.deepEqual(list.action.sections[0].rows.map(x=>x.title),['1. AI 6537 · 08:50','2. EK 533 · 04:00']);
 
     r=await engineHandleAirIndia(env,c,7,state,phone,'','AIR:fare:0','text');
-    assert.match(r.turn.text,/^You selected:\n\n✈️ AI 6537 \(Non-Stop\)/);
+    assert.equal(r.turn.text,`Great choice 👍 AI 6537, 08:50–11:35 on ${day}, INR 25,893.\nTap *Continue booking* to add passenger details and pay.`);
     await r.turn.deliver();
     const cta=meta.at(-1).interactive;
     assert.equal(cta.type,'cta_url');
@@ -79,6 +78,6 @@ test('Airindia: Proceed → live flights (non-stop first) → select → Continu
 
     // A typed flight number works too.
     r=await engineHandleAirIndia(env,c,7,state,phone,'','EK533','text');
-    assert.match(r.turn.text,/✈️ EK 533 \(1 Stop\)/);
+    assert.match(r.turn.text,/^Great choice 👍 EK 533, 04:00–11:00/);
   }finally{ globalThis.fetch=realFetch; }
 });
