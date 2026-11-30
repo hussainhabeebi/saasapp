@@ -29454,7 +29454,7 @@ async function engineSendChatwootReplyPart(env, c, clientId, convId, trimmed, in
       return false;
     }
     await botLogReply(env, c, clientId, convId, trimmed, {kind:'text'});
-    if(guardForce) engineBpRememberSent(convId, trimmed);
+    engineBpRememberSent(convId, trimmed); // readers gate on their own switches; engineStaffAnsweredLatest reads it always
     return true;
   }catch(e){
     await hfReplyRelease(env, clientId||c.Id, convId, trimmed, {force:bpConfig(c).previous_answers});
@@ -31512,6 +31512,18 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
       return false;
     }
   }
+  // Every other account: a person already answered the customer's latest message while this turn
+  // was thinking (a teammate in Chatwoot, or the WhatsApp Business app on the phone) — don't send
+  // the bot's answer on top of theirs (Couplo, Nov 2026: the same welcome went out twice).
+  if(convId && !fourLIsStyle(c)){
+    const staff=await engineStaffAnsweredLatest(env, c, clientId, convId).catch(()=>null);
+    if(staff){
+      engineSendChatwootTyping(env, c, convId, false);
+      await logEngineSkip(env, clientId, null, convId, 'staff-already-replied', `a person replied after the customer's last message ("${String(staff.content||'').slice(0,80)}") — bot reply not sent`);
+      botTrace(c,'staff_already_replied',{cw_id:staff.id||null});
+      return false;
+    }
+  }
   const raw=(typeof replyText==='string'?replyText:(replyText==null?'':String(replyText))).trim();
   // Last line of defence for replies that never went through engineCallLlm — see engineStripPromptLeak.
   const trimmed=engineStripPromptLeak(raw);
@@ -31573,6 +31585,42 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
   if(imageUrl) return engineSendChatwootImageReply(env, c, clientId, convId, imageUrl, finalText);
   if(quickReplies && quickReplies.length) return engineSendChatwootQuickReply(env, c, clientId, convId, finalText, quickReplies);
   return engineSendChatwootReply(env, c, clientId, convId, finalText, {inReplyTo:quoteId});
+}
+// The outgoing message a person sent after the customer's latest message, or null. `msgs` is a
+// Chatwoot messages page (any order); `botTexts` are replies our own bot sent to this chat
+// recently — the bot posts with the same Chatwoot token, so its messages look like a teammate's
+// and are told apart by their text. Notes, templates, agent-bot sends and caption-less media
+// (the bot's product photos) never count.
+export function engineStaffReplyAfterCustomer(msgs, botTexts=[]){
+  const list=(Array.isArray(msgs)?msgs:[]).filter(m=>m && Number.isFinite(Number(m.id))).sort((a,b)=>Number(a.id)-Number(b.id));
+  let lastIn=-1;
+  for(let i=list.length-1;i>=0;i--){ if(Number(list[i].message_type)===0 || list[i].message_type==='incoming'){ lastIn=i; break; } }
+  if(lastIn<0) return null;
+  const bot=(botTexts||[]).map(engineNormText).filter(Boolean);
+  const isBot=n=>bot.some(x=>x===n || (n.length>=20 && x.includes(n)) || (x.length>=20 && n.includes(x)));
+  for(let i=lastIn+1;i<list.length;i++){
+    const m=list[i];
+    if(!(Number(m.message_type)===1 || m.message_type==='outgoing') || m.private) continue;
+    if(m.sender?.type==='agent_bot' || engineIsTemplateMessage(m)) continue;
+    const n=engineNormText(m.content);
+    if(!n || isBot(n)) continue;
+    return m;
+  }
+  return null;
+}
+async function engineStaffAnsweredLatest(env, c, clientId, convId){
+  if(!c?.chatwoot_base || !c?.chatwoot_account_id || !c?.chatwoot_token) return null;
+  const r=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${encodeURIComponent(convId)}/messages`,
+    {headers:{api_access_token:c.chatwoot_token}}).catch(()=>null);
+  if(!r?.ok) return null;
+  const msgs=(await r.json().catch(()=>({})))?.payload||[];
+  if(!engineStaffReplyAfterCustomer(msgs, [])) return null; // nothing outgoing after the customer: no D1 read
+  const since=new Date(Date.now()-BP_SENT_MS).toISOString();
+  const {results}=env.DB
+    ? await env.DB.prepare(`SELECT reply FROM bot_reply_log WHERE client_id=? AND conv_id=? AND created_at>? ORDER BY id DESC LIMIT 20`)
+      .bind(Number(clientId||c.Id)||0, String(convId), since).all().catch(()=>({results:[]}))
+    : {results:[]};
+  return engineStaffReplyAfterCustomer(msgs, [...(results||[]).map(x=>x.reply), ...engineBpRecentSent(convId)]);
 }
 // 🧠 Understand previous answers: what this isolate sent to each chat in the last 30 minutes
 // (every split part on its own), so the next reply's parts can be checked against it.
