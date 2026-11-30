@@ -34,7 +34,7 @@ import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow
 import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsrSettings,dsrNormalizeSettings,dsrSettingsPatch,dsrMatch,dsrMatchAll,dsrRotationKey,dsrPickRoundRobin,dsrDestinationLabel,dsrCustomerText,dsrChatButton,dsrStaffAlertParams,dsrStaffAlertText,dsrCustomerTemplateParams,dsrNoteText,dsrStaffLocations,dsrLocationAllowed} from './dest-staff-routing.js';
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
-import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide} from './airindia-flow.js';
+import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
 import {LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine} from './live-travel-wa-menu.js';
 import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyContextLines,taResortLeadCategory,taPropertyFolderId,TA_PROPERTY_FOLDER_SEND_EXPLICIT,TA_PROPERTY_FOLDER_SEND_VOLUNTEERED,taPropertiesSorted} from './ta-properties.js';
@@ -26684,12 +26684,52 @@ async function airSendForm(env,c,clientId,convId,phone,inboxId,{note=''}={}){
 }
 // The checkout step: the details with a "Continue booking" button to the portal. No portal link
 // saved → the details go to the team instead (handover). Returns the text sent.
-async function airSendCheckout(env,c,clientId,convId,phone,inboxId,f,lang){
+async function airSendCheckout(env,c,clientId,convId,phone,inboxId,f,lang,{note=''}={}){
   const link=airPortalLink(c.lt_airindia_portal_url,f,{phone,clientId});
-  const text=airCheckoutText(f,{hasLink:!!link});
+  const text=(note?note+'\n\n':'')+airCheckoutText(f,{hasLink:!!link});
   if(link)await engineSendTravelCheckoutCta(env,c,clientId,convId,phone,link,inboxId,{text,button:'Continue booking'});
   else if(convId){await engineDeliverReply(env,c,clientId,convId,text,{mediaType:'text',langCode:lang});await engineSendHandoverLabel(c,convId).catch(()=>{});}
   return {text,link};
+}
+// Place names the customer typed → airport codes where known ("Kozhikode" → CCJ), so the search
+// card reads "Kozhikode (CCJ)" and the live search has codes.
+function airResolvePlaces(f){
+  const code=v=>/^[A-Z]{3}$/.test(String(v||''))?v:(ltAirportCodeFromText(v)||'');
+  return {...f,origin:code(f.origin)||f.origin,destination:code(f.destination)||f.destination};
+}
+const airMoney=(n,cur)=>ltFxFormat(n,cur);
+// "✈️ Flight Search Details" with Proceed / Edit details. Returns the text the customer saw.
+async function airSendSearchCard(env,c,clientId,convId,phone,inboxId,f){
+  const text=airSearchCardText(f,ltAirportCityName);
+  const btns=airConfirmButtons();
+  const interactive={type:'button',header:{type:'text',text:AIR_SEARCH_CARD_TITLE},body:{text},
+    action:{buttons:btns.map(b=>({type:'reply',reply:{id:b.value,title:b.title}}))}};
+  await ltSendPicker(env,c,clientId,convId,phone,inboxId,`${AIR_SEARCH_CARD_TITLE}\n\n${text}`,btns,{interactive});
+  return `${AIR_SEARCH_CARD_TITLE}\n\n${text}`;
+}
+// Live fares for the details, from the agency's flight suppliers (same search, markup and currency
+// as the live ticketing chat). null when live flights aren't connected or a place has no airport
+// code; {offers:[]} when the search found nothing. Offers are stored in the order they are listed.
+async function airSearchFlights(env,c,clientId,f){
+  if(!ltLiveAgencyEnabled(c))return null;
+  const origin=/^[A-Z]{3}$/.test(f.origin)?f.origin:ltAirportCodeFromText(f.origin);
+  const destination=/^[A-Z]{3}$/.test(f.destination)?f.destination:ltAirportCodeFromText(f.destination);
+  if(!origin||!destination)return null;
+  const suppliers=await ltChatSuppliersFor(env,clientId);
+  if(!suppliers.length)return null;
+  const fxSettings=await ltFxSettings(env,clientId);
+  const input=ltNormalizeChatFlightRequest({origin,destination,departure_date:f.date,adults:f.adults,children:f.children,infants:f.infants,trip_type:'one_way'},fxSettings.default_currency);
+  const fxInfo=await ltFxForClient(env,clientId,input.currency);
+  const prefs=ltChatFarePrefs(c);
+  const minMarkup=ltMinMarkupCtx({lt_min_markup_pax:prefs.minMarkup.amount,lt_min_markup_currency:prefs.minMarkup.currency},fxInfo,input);
+  const searched=await ltChatSearchAll(env,clientId,suppliers,{fxInfo,minMarkup,currency:input.currency})(input);
+  const failed=searched.filter(r=>r?.error);
+  if(failed.length===searched.length)throw failed[0].error;
+  for(const e of failed)await reportOpsError(env,`Airindia flight search (${e.error?.supplier||'a supplier'} failed)`,e.error,{clientId}).catch(()=>{});
+  let offers=ltPreferOnlineChatOffers(ltExactRouteOffers(searched.filter(Array.isArray).flat(),origin,destination,'one_way'));
+  if(prefs.directOnly)offers=offers.filter(o=>ltOfferStops(o)===0);
+  const top=ltBookableChatOffers(offers,'',prefs.limit,{variety:prefs.variety,onePerFlight:prefs.onePerFlight});
+  return {offers:airFlightOrder(top.map(ltStoredChatOffer)),showFares:prefs.showFares};
 }
 // Travel Settings → Chat Style "Airindia". Returns null when the style is off (or for opt-out words,
 // media, or a chat already with the team unless the customer starts again); {turn} for a reply;
@@ -26740,19 +26780,51 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
       return backTurn(answer,st?.step);
     }
     case 'details':{
-      const f=d.details,miss=airMissing(f,today);
+      const f=airResolvePlaces(d.details),miss=airMissing(f,today);
       if(miss.length){
         await airSave(env,clientId,phone,{step:'form',muted:false});
         const t=airMissingText(miss,f);
         return {turn:{...base,text:t}};
       }
-      await airSave(env,clientId,phone,{step:'menu',muted:false});
+      await airSave(env,clientId,phone,{step:'confirm',details:f,muted:false});
       const qual={...(state.qualAnswers||{}),...airQualAnswers(f)};
-      const hasLink=!!airPortalLink(c.lt_airindia_portal_url,f,{phone,clientId});
-      const turn={...base,text:airCheckoutText(f,{hasLink}),qualAnswers:qual,intent:'BOOKING',serviceCategory:'Flight Ticket',tripRequest:{complete:true,force:true,notes:airSummaryLines(f),service:'Flight Ticket'},
-        ...(hasLink?{}:{route:'human',next:'human_handover',preserveCrmStage:false}),
-        deliver:async()=>{await airSendCheckout(env,c,clientId,convId,phone,inboxId,f,lang);return null;}};
+      const turn={...base,text:'',qualAnswers:qual,intent:'BOOKING',serviceCategory:'Flight Ticket',tripRequest:{complete:true,force:true,notes:airSummaryLines(f),service:'Flight Ticket'}};
+      turn.deliver=async()=>{turn.text=await airSendSearchCard(env,c,clientId,convId,phone,inboxId,f);return null;};
       return {turn};
+    }
+    case 'proceed':{
+      const f=st.details;
+      const found=await airSearchFlights(env,c,clientId,f).catch(e=>{reportOpsError(env,'Airindia flight search failed',e,{clientId}).catch(()=>{});return null;});
+      if(found?.offers?.length){
+        await airSave(env,clientId,phone,{step:'flights',details:f,offers:found.offers,showFares:found.showFares,muted:false});
+        const list=airFlightsText(found.offers,f,{showFares:found.showFares,money:airMoney,cityOf:ltAirportCityName});
+        const rows=airFlightRows(found.offers,{showFares:found.showFares,money:airMoney});
+        const interactive={type:'list',body:{text:AIR_SELECT_TEXT},action:{button:'Select flight',sections:[{title:'Flights',rows:rows.map(r=>({id:r.value,title:r.title,...(r.description?{description:r.description}:{})}))}]}};
+        return {turn:{...base,text:`${list}\n\n${AIR_SELECT_TEXT}`,deliver:async()=>{
+          await engineDeliverReply(env,c,clientId,convId,list,{mediaType:'text',langCode:lang});
+          return ltSendPicker(env,c,clientId,convId,phone,inboxId,AIR_SELECT_TEXT,rows,{interactive});
+        }}};
+      }
+      // No live fares (not connected, no airport code, nothing found): the portal link, or the team.
+      await airSave(env,clientId,phone,{step:'menu',muted:false});
+      const note=found?'✈️ No flights were found online for these details.':'';
+      const hasLink=!!airPortalLink(c.lt_airindia_portal_url,f,{phone,clientId});
+      const turn={...base,text:(note?note+'\n\n':'')+airCheckoutText(f,{hasLink}),...(hasLink?{}:{route:'human',next:'human_handover',preserveCrmStage:false}),
+        deliver:async()=>{await airSendCheckout(env,c,clientId,convId,phone,inboxId,f,lang,{note});return null;}};
+      return {turn};
+    }
+    case 'fare':{
+      const f=st.details,o=st.offers[d.index],showFares=st.showFares!==false;
+      const url=await ltChatCheckoutLink(env,clientId,o,{phone,adults:f.adults,children:f.children,infants:f.infants}).catch(()=>'');
+      const qual={...(state.qualAnswers||{}),...airQualAnswers(f),flight:airFlightNo(o)};
+      if(url){
+        const t=airFareChosenText(o,f,{showFares,money:airMoney});
+        return {turn:{...base,text:t,qualAnswers:qual,intent:'BOOKING',deliver:async()=>{await engineSendTravelCheckoutCta(env,c,clientId,convId,phone,url,inboxId,{text:t,button:'Continue booking'});return null;}}};
+      }
+      const hasLink=!!airPortalLink(c.lt_airindia_portal_url,f,{phone,clientId});
+      const note=`✈️ ${airFlightNo(o)} — our team will confirm this flight for you.`;
+      return {turn:{...base,text:`${note}\n\n${airCheckoutText(f,{hasLink})}`,qualAnswers:qual,...(hasLink?{}:{route:'human',next:'human_handover',preserveCrmStage:false}),
+        deliver:async()=>{await airSendCheckout(env,c,clientId,convId,phone,inboxId,f,lang,{note});return null;}}};
     }
     case 'silent':
       return {silent:true};
@@ -26780,34 +26852,31 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
 }
 // The "Travel Details" form came back (handleNativeFormEndpoint): incomplete → say what's missing
 // and send the form again; complete → the details are saved on the lead (and a trip on Trips) and
-// the customer gets the checkout link (or, with no portal link, the team gets the chat).
+// the customer gets the "Flight Search Details" card (Proceed → live flights → checkout).
 export async function airFormSubmitted(env,c,clientId,{phone,convId,inboxId=''},raw){
   const today=new Date();
-  const f=airCleanDetails(raw||{},today),miss=airMissing(f,today);
+  const f=airResolvePlaces(airCleanDetails(raw||{},today)),miss=airMissing(f,today);
   const state=await engineGetLeadState(env,clientId,phone,'Phone');
   state.phone=phone;state.convId=convId||state.lead?.ConversationID||null;
   const lang=state.lead?.Language||c.language||'en';
   const now=new Date().toISOString();
   const history=(state.history||[]).slice();
   history.push({role:'user',content:`📝 Travel details: ${airSummaryLines(f).join(' · ')}`,ts:now});
-  let text,handover=false;
+  let text;
   if(miss.length){
     text=await airSendForm(env,c,clientId,state.convId,phone,inboxId,{note:airMissingText(miss,f)});
     await airSave(env,clientId,phone,{step:'form',muted:false});
   }else{
-    const sent=await airSendCheckout(env,c,clientId,state.convId,phone,inboxId,f,lang);
-    text=sent.text;handover=!sent.link;
-    await airSave(env,clientId,phone,{step:'menu',muted:false});
+    text=await airSendSearchCard(env,c,clientId,state.convId,phone,inboxId,f);
+    await airSave(env,clientId,phone,{step:'confirm',details:f,muted:false});
   }
   history.push({role:'assistant',content:text,ts:now});
   const qual=miss.length?(state.qualAnswers||{}):{...(state.qualAnswers||{}),...airQualAnswers(f)};
   const leadBody={ClientId:String(clientId),Phone:phone||state.lead?.Phone||'',ConversationID:state.convId,Channel:'whatsapp',
-    QualAnswers:JSON.stringify(qual),ConvHistory:JSON.stringify(history.slice(-40)),LastMsgAt:now,
-    ...(handover?{Stage:'human_handover',Handover:'Yes'}:{})};
+    QualAnswers:JSON.stringify(qual),ConvHistory:JSON.stringify(history.slice(-40)),LastMsgAt:now};
   const leadId=await engineUpsertLead(env,state.leadId?'PATCH':'POST',state.leadId,leadBody);
   if(!leadId)return;
   await d1InsertLeadMessage(env,leadId,clientId,{role:'assistant',sender_type:'bot',content:text,ts:now}).catch(()=>{});
-  if(handover&&state.stage!=='human_handover')await engineJournalStageChange(env,clientId,leadId,state.stage,'human_handover').catch(()=>{});
   if(!miss.length){
     const trip=await tripRequestSync(env,c,clientId,leadId,state,leadBody,qual,{complete:true,force:true,notes:airSummaryLines(f),service:'Flight Ticket'})
       .catch(e=>{reportOpsError(env,'Airindia — trip from the travel form failed',e,{clientId,leadId}).catch(()=>{});return null;});
@@ -27700,6 +27769,37 @@ async function engineContextualPackageFlightTurn(env,c,clientId,userText,history
   return {handled:true,reply,...(buttons.length?{buttons,picker:{button:'Choose route',section:'Routes'}}:{})};
 }
 
+// The chat's flight suppliers: enabled AND configured (a supplier switched on without its key is
+// skipped, not counted as a failure). Shared by the live ticketing chat and the Airindia flow.
+async function ltChatSuppliersFor(env,clientId){
+  await ltEnsureSchema(env);
+  await ltSeedSuppliers(env,clientId);
+  const {results:enabledSuppliers}=await env.DB.prepare(`SELECT * FROM live_travel_suppliers WHERE client_id=? AND ${ltChatSupplierSql} AND enabled=1 ORDER BY priority`).bind(Number(clientId)).all();
+  const chatSuppliers=[];
+  for(const row of enabledSuppliers||[]){
+    try{const runtime=await ltSupplierRuntime(env,row);runtime.client_id=Number(clientId);if(ltSupplierConfigured(runtime))chatSuppliers.push({row,runtime});}
+    catch(e){await reportOpsError(env,'Live ticketing chat — supplier credentials unreadable',e,{clientId,supplier:row.supplier}).catch(()=>{});}
+  }
+  return chatSuppliers;
+}
+// search => one result per supplier: its chat offers, or {error} (every enabled, configured
+// supplier — POOMAS, Custom API, SerpApi, Riya, TripJack — is searched together).
+function ltChatSearchAll(env,clientId,chatSuppliers,{fxInfo,minMarkup,currency}){
+  return search=>Promise.all(chatSuppliers.map(async ({row,runtime})=>{
+    try{
+      const data=await ltSupplierSearch(runtime,search,env);
+      const base={...search,markup_type:row.markup_type,markup_value:row.markup_value,client_id:Number(clientId),fx:fxInfo.fx,min_markup:minMarkup};
+      let ctx;
+      if(row.supplier==='custom')ctx=ltCustomOfferCtx(runtime,base);
+      else if(row.supplier!=='poomas')ctx={...base,currency};
+      else{
+        const poomasRow=await env.DB.prepare(`SELECT * FROM live_travel_poomas_settings WHERE client_id=?`).bind(Number(clientId)).first();
+        ctx={...base,checkout_base:poomasRow?.checkout_base||'https://flypoomas.com',fx:await ltPoomasFxContext(env,clientId,fxInfo.fx)};
+      }
+      return ltExtractOffers(row.supplier,data).slice(0,200).map(raw=>ltChatOfferFromSupplier(row.supplier,raw,ctx));
+    }catch(e){return {error:Object.assign(e instanceof Error?e:new Error(String(e)),{supplier:row.supplier})};}
+  }));
+}
 export async function engineHandleLiveTicketingChat(env,c,clientId,userText,history=[],phone=''){
   const liveAgencyEnabled=ltLiveAgencyEnabled(c);
   if(!liveAgencyEnabled)return null;
@@ -27727,15 +27827,7 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
   // A side question mid-search ("is baggage included?"): the AI answers it with the open search in
   // its prompt and asks for the step still missing (ltOpenSearchPromptBlock); the draft stays.
   if(draft&&ltChatSideQuestion(userText))return null;
-  await ltEnsureSchema(env);
-  await ltSeedSuppliers(env,clientId);
-  const {results:enabledSuppliers}=await env.DB.prepare(`SELECT * FROM live_travel_suppliers WHERE client_id=? AND ${ltChatSupplierSql} AND enabled=1 ORDER BY priority`).bind(Number(clientId)).all();
-  // Enabled AND configured: a supplier switched on without its key is skipped, not counted as a failure.
-  const chatSuppliers=[];
-  for(const row of enabledSuppliers||[]){
-    try{const runtime=await ltSupplierRuntime(env,row);runtime.client_id=Number(clientId);if(ltSupplierConfigured(runtime))chatSuppliers.push({row,runtime});}
-    catch(e){await reportOpsError(env,'Live ticketing chat — supplier credentials unreadable',e,{clientId,supplier:row.supplier}).catch(()=>{});}
-  }
+  const chatSuppliers=await ltChatSuppliersFor(env,clientId);
   const setting=(chatSuppliers||[])[0];
   if(!setting) return {handled:true,reply:'Live flight search is not enabled for this travel agency yet. Please share your route and preferred dates, and our team will assist you.'};
   const fxSettings=await ltFxSettings(env,clientId);
@@ -27850,20 +27942,7 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
     const minMarkup=ltMinMarkupCtx({lt_min_markup_pax:prefs.minMarkup.amount,lt_min_markup_currency:prefs.minMarkup.currency},fxInfo,input);
     // Every enabled, configured supplier (POOMAS, Custom API, SerpApi, Riya, TripJack) is searched
     // together; one that fails is skipped as long as another answered.
-    const searchAll=search=>Promise.all(chatSuppliers.map(async ({row,runtime})=>{
-      try{
-        const data=await ltSupplierSearch(runtime,search,env);
-        const base={...search,markup_type:row.markup_type,markup_value:row.markup_value,client_id:Number(clientId),fx:fxInfo.fx,min_markup:minMarkup};
-        let ctx;
-        if(row.supplier==='custom')ctx=ltCustomOfferCtx(runtime,base);
-        else if(row.supplier!=='poomas')ctx={...base,currency:input.currency};
-        else{
-          const poomasRow=await env.DB.prepare(`SELECT * FROM live_travel_poomas_settings WHERE client_id=?`).bind(Number(clientId)).first();
-          ctx={...base,checkout_base:poomasRow?.checkout_base||'https://flypoomas.com',fx:await ltPoomasFxContext(env,clientId,fxInfo.fx)};
-        }
-        return ltExtractOffers(row.supplier,data).slice(0,200).map(raw=>ltChatOfferFromSupplier(row.supplier,raw,ctx));
-      }catch(e){return {error:Object.assign(e instanceof Error?e:new Error(String(e)),{supplier:row.supplier})};}
-    }));
+    const searchAll=ltChatSearchAll(env,clientId,chatSuppliers,{fxInfo,minMarkup,currency:input.currency});
     const searched=await searchAll(input);
     const failed=searched.filter(r=>r?.error);
     if(failed.length===searched.length)throw failed[0].error;

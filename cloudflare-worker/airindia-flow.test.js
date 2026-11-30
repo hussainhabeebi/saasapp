@@ -91,7 +91,7 @@ class D1Statement {
 }
 class D1Database { constructor(){this.db=new DatabaseSync(':memory:');} prepare(sql){return new D1Statement(this.db,sql);} }
 
-test('worker: greeting → Booking → form → typed details → checkout link; AI answers or stays quiet', async()=>{
+test('worker: greeting → Booking → form → typed details → search card → portal link; AI answers or stays quiet', async()=>{
   const env={DB:new D1Database(),GEMINI_API_KEY:'k'},realFetch=globalThis.fetch,meta=[],chatwoot=[],prompts=[];
   let aiReply=null;
   globalThis.fetch=async(url,opts={})=>{
@@ -143,11 +143,19 @@ test('worker: greeting → Booking → form → typed details → checkout link;
     await r.turn.deliver();
     assert.match(r.turn.text, /travel details/, 'tapping the flow brings the bot back');
 
-    // Typed details → summary + "Continue booking" to the portal with the search filled in.
-    r=await engineHandleAirIndia(env,c,9,state,phone,'','CCJ to DXB, 5 Dec 2026, 2 adults','text');
-    assert.equal(r.turn.qualAnswers.destination, 'DXB');
+    // Typed details → the "Flight Search Details" card with Proceed / Edit details.
+    r=await engineHandleAirIndia(env,c,9,state,phone,'','Kozhikode to Dubai, 5 Dec 2026, 2 adults','text');
+    assert.equal(r.turn.qualAnswers.destination, 'DXB', 'place names become airport codes');
     assert.equal(r.turn.qualAnswers.travel_date, '2026-12-05');
-    assert.match(r.turn.text, /🛫 Origin: CCJ\n🛬 Destination: DXB\n📅 Departure: Sat, 5 Dec 2026\n👨 Adults: 2/);
+    await r.turn.deliver();
+    const card=meta.at(-1).interactive;
+    assert.equal(card.type, 'button');
+    assert.equal(card.header.text, '✈️ Flight Search Details');
+    assert.match(card.body.text, /🛫 Departure: Calicut \(CCJ\)\n🛬 Arrival: Dubai \(DXB\)\n📅 Date: Sat, 5 Dec 2026\n👥 Travellers: 2 Adults/);
+    assert.deepEqual(card.action.buttons.map(b=>b.reply.title), ['Proceed','Edit details']);
+
+    // Proceed with no live flights connected → the portal with the search filled in.
+    r=await engineHandleAirIndia(env,c,9,state,phone,'','Proceed','text');
     await r.turn.deliver();
     const cta=meta.at(-1).interactive;
     assert.equal(cta.type, 'cta_url');
@@ -170,7 +178,8 @@ test('worker: greeting → Booking → form → typed details → checkout link;
 
     // No portal link saved: the details go to the team.
     await engineHandleAirIndia(env,c,9,state,phone,'','AIR:book','text');
-    r=await engineHandleAirIndia(env,{...c,lt_airindia_portal_url:''},9,state,phone,'','CCJ to DXB 5 Dec 2026','text');
+    await engineHandleAirIndia(env,c,9,state,phone,'','CCJ to DXB 5 Dec 2026','text');
+    r=await engineHandleAirIndia(env,{...c,lt_airindia_portal_url:''},9,state,phone,'','AIR:proceed','text');
     assert.equal(r.turn.next, 'human_handover');
     assert.match(r.turn.text, /Our travel team will share the available flights/);
   }finally{ globalThis.fetch=realFetch; }

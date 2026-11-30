@@ -191,13 +191,15 @@ test('Chat Style: Airindia — menu, Travel Details form and portal checkout, sa
   await expect(page.locator('#flyPreviewTitle')).toHaveText('Preview · Airindia');
   await expect(page.locator('#flyPreview')).toContainText("Greetings! I'm AI.g");
   await expect(page.locator('#flyPreview')).toContainText('Travel Details');
-  await expect(page.locator('#flyPreview')).not.toContainText('Continue booking');
   await page.locator('#airBot').fill('Maya');
   await page.locator('#airPortal').fill('http://insecure.test');
   await page.getByRole('button', { name: /^Save/ }).first().click();
   await expect(page.locator('#flyMsg')).toContainText('https://');
+  await expect(page.locator('#flyPreview')).toContainText('Flight Search Details');
+  await expect(page.locator('#flyPreview')).toContainText('—— Non-Stop Flights ——');
+  await expect(page.locator('#flyPreview')).toContainText('Please select from the options above.');
   await page.locator('#airPortal').fill('https://book.abc.test/flights');
-  await expect(page.locator('#flyPreview')).toContainText('Continue booking');
+  await expect(page.locator('#flyPreview')).toContainText('opens your booking portal');
   await expect(page.locator('#flyPreview')).toContainText("Greetings! I'm Maya");
   await page.getByRole('button', { name: /^Save/ }).first().click();
   await expect.poll(() => saved?.lt_chat_style).toBe('airindia');
