@@ -3833,7 +3833,7 @@ async function sendTemplateBroadcast(){
   if(noPhone.length) appendLog('tpl',`⏭️ ${noPhone.length} lead${noPhone.length!==1?'s':''} with no phone number and no WhatsApp chat — skipped (add a number in Leads to include them)`);
   const skipped=dupes.length+noPhone.length;
 
-  let sent=0,failed=0,stoppedAt=-1;
+  let sent=0,failed=0,stoppedAt=-1,directBlocked='';
   const sentIds=new Set(dupes.map(l=>String(l.Id)));
   noPhone.forEach(l=>metaSelectedIds.delete(String(l.Id)));
   const t0=Date.now();
@@ -3889,28 +3889,33 @@ async function sendTemplateBroadcast(){
     // fallback". handleWaSendTemplate (Worker) wants Meta's own components/parameters shape, not
     // Chatwoot's flat processed_params map.
     if(!convId){
-      const selectedInbox=_connectedInboxes.find(ib=>String(ib.id)===String(_selectedInboxId));
-      const canDirectSend=!!(selectedInbox?.meta_credentials?.has_phone_id||(!_selectedInboxId&&clientRecord?.wa_phone_id));
-      if(canDirectSend && lead.Phone){
-        try{
-          const components=resolvedVars.length?[{type:'body',parameters:resolvedVars.map(v=>({type:'text',text:v||''}))}]:[];
-          const r=await fetch(`${CONFIG.WORKER_BASE}/wa/send-template`,{
-            method:'POST', headers:ncAuthHeaders({'Content-Type':'application/json'}),
-            body:JSON.stringify({phone:lead.Phone, template_name:selectedTemplate.name, language:selectedTemplate.language||selectedTemplate.language_code||'en', components,...(_selectedInboxId?{inbox_id:_selectedInboxId}:{})})
-          });
-          const data=await r.json().catch(()=>({}));
-          if(!r.ok) throw new Error(data.error||('HTTP '+r.status));
-          sent++; sentIds.add(String(lead.Id));
-          appendLog('tpl',`✅ ${lead.Name||lead.Phone} — sent directly (no prior conversation)`);
-        }catch(e){
-          failed++;
-          appendLog('tpl',`❌ ${lead.Name||lead.Phone} — no conversation, direct send failed: ${e.message}`);
+      // Always try the direct Meta send: the Worker detects the channel's WhatsApp credentials
+      // from the Chatwoot inbox itself (resolveOrDetectMetaCredentials) and adds the country code
+      // to local numbers, so gating on the inbox's saved has_phone_id here wrongly failed leads
+      // that would have sent. If the account truly has no WhatsApp API, the first failure says
+      // so and the rest are failed straight away instead of one request each.
+      if(directBlocked){
+        failed++; appendLog('tpl',`⚠️ ${esc(lead.Name||lead.Phone)} — not sent: ${esc(directBlocked)}`);
+        tick(i+1); continue;
+      }
+      try{
+        const components=resolvedVars.length?[{type:'body',parameters:resolvedVars.map(v=>({type:'text',text:v||''}))}]:[];
+        let content=getTemplateBody(selectedTemplate);
+        resolvedVars.forEach((v,idx)=>{ content=content.replace(new RegExp(`\\{\\{${idx+1}\\}\\}`,'g'), v); });
+        const r=await fetch(`${CONFIG.WORKER_BASE}/wa/send-template`,{
+          method:'POST', headers:ncAuthHeaders({'Content-Type':'application/json'}),
+          body:JSON.stringify({phone:lead.Phone, lead_id:lead.Id, content, template_name:selectedTemplate.name, language:selectedTemplate.language||selectedTemplate.language_code||'en', components,...(_selectedInboxId?{inbox_id:_selectedInboxId}:{})})
+        });
+        const data=await r.json().catch(()=>({}));
+        if(!r.ok){
+          if(r.status===400&&/credentials|not configured/i.test(data.error||'')) directBlocked=(data.error||'WhatsApp Business API not connected')+' — connect it in Settings → Channels';
+          throw new Error(data.error||('HTTP '+r.status));
         }
-      }else{
+        sent++; sentIds.add(String(lead.Id));
+        appendLog('tpl',`✅ ${esc(lead.Name||lead.Phone)} — sent directly (no prior conversation)`);
+      }catch(e){
         failed++;
-        appendLog('tpl', canDirectSend
-          ? `⚠️ ${lead.Name||'lead'} — no conversation ID and no phone number on file`
-          : `⚠️ ${lead.Name||lead.Phone} — no conversation ID (connect WhatsApp Business API in Settings → Channels to reach cold leads like this)`);
+        appendLog('tpl',`❌ ${esc(lead.Name||lead.Phone)} — direct send failed: ${esc(e.message)}`);
       }
       tick(i+1);
       await sleep(400);

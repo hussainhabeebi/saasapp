@@ -3749,6 +3749,23 @@ async function handleBillingUsage(request, env){
 // Template sends go straight to Meta's Graph API, bypassing Chatwoot entirely — needed for
 // leads outside the 24h session window, where only an approved template is allowed, and
 // avoids depending on Chatwoot's own whatsapp_templates sync (which some inboxes 404 on).
+// Meta wants the full international number as digits. Manually added / imported leads are often
+// saved as a local number ("98765 43210", "098765 43210") or with "+"/"00" — give those the
+// client's default country code (Meta lead-form settings, '91' by default) instead of letting
+// Meta reject them.
+export function waTemplateRecipient(phone, defaultCc='91'){
+  let d=String(phone||'').trim();
+  const intl=/^(\+|00)/.test(d);
+  d=d.replace(/\D/g,'');
+  if(intl&&d.startsWith('00')) d=d.slice(2);
+  if(!intl){
+    d=d.replace(/^0+/,'');
+    const cc=String(defaultCc||'').replace(/\D/g,'');
+    // 8–10 digits can't already carry a country code for a mobile number; longer ones already do.
+    if(cc && d.length>=8 && d.length<=10) d=cc+d;
+  }
+  return d.length>=8&&d.length<=15?d:'';
+}
 async function handleWaSendTemplate(request, env){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
@@ -3756,11 +3773,13 @@ async function handleWaSendTemplate(request, env){
   if(!phone||!template_name) return json({error:'phone and template_name required'}, 400);
   if(engineIsInstagramLeadKey(phone)) return json({error:'WhatsApp templates cannot be sent to an Instagram lead.'}, 400);
   const c=await getClientById(env, payload.cid);
+  const to=waTemplateRecipient(phone, hotLeadAlertDefaultCc(c));
+  if(!to) return json({error:`"${String(phone).slice(0,40)}" is not a valid phone number.`}, 400);
   const creds=await resolveOrDetectMetaCredentials(env,c,payload.cid,{inbox_id});
   if(!creds?.wa_phone_id||!creds?.wa_token) return json({error:'WhatsApp Business API credentials were not detected for the selected channel.'}, 400);
   const r=await fetch(`https://graph.facebook.com/v18.0/${creds.wa_phone_id}/messages`, {
     method:'POST', headers:{Authorization:`Bearer ${creds.wa_token}`, 'Content-Type':'application/json'},
-    body:JSON.stringify({messaging_product:'whatsapp', to:phone, type:'template', template:{name:template_name, language:{code:language||'en'}, components:components||[]}})
+    body:JSON.stringify({messaging_product:'whatsapp', to, type:'template', template:{name:template_name, language:{code:language||'en'}, components:components||[]}})
   });
   const data=await r.json().catch(()=>({}));
   if(!r.ok) return json({error:data?.error?.message||'HTTP '+r.status}, 502);
