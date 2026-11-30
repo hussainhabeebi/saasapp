@@ -3176,7 +3176,7 @@ function updateMetaSelBar(){
   const bits=[`${a.unique.length} unique number${a.unique.length!==1?'s':''}`];
   if(a.dupes.length) bits.push(`${a.dupes.length} duplicate number${a.dupes.length!==1?'s':''} will be skipped`);
   if(a.noConv) bits.push(`${a.noConv} without a WhatsApp chat yet (sent via WhatsApp API)`);
-  if(a.noPhone) bits.push(`${a.noPhone} with no phone`);
+  if(a.noPhone) bits.push(`${a.noPhone} with no phone (skipped unless they already have a WhatsApp chat)`);
   const secs=Math.ceil(a.unique.length*0.9);
   bits.push(`about ${secs<90?secs+'s':Math.ceil(secs/60)+' min'} to send`);
   sum.textContent='👥 '+bits.join(' · ');
@@ -3797,9 +3797,19 @@ async function sendTemplateBroadcast(){
     if(missing){ alert(_rtSend.header?'Upload the header image/video first (Step 2).':'Upload media for every carousel card first (Step 2).'); return; }
   }
 
-  const {unique:leads,dupes}=tplAudience(allLeads.filter(l=>metaSelectedIds.has(String(l.Id))));
+  const richSend=rtIsRich(selectedTemplate);
+  const aud=tplAudience(allLeads.filter(l=>metaSelectedIds.has(String(l.Id))));
+  const dupes=aud.dupes;
+  // A lead with no phone can only be reached through an existing chat (and never for rich
+  // templates, which go to Meta by number) — skip those up front instead of failing them one
+  // by one at 400ms each, which buried real results under thousands of "no phone" lines.
+  const unreachable=l=>!String(l.Phone||'').replace(/\D/g,'') && (richSend||!leadConvId(l));
+  const noPhone=aud.unique.filter(unreachable);
+  const leads=aud.unique.filter(l=>!unreachable(l));
+  if(!leads.length){ alert(`None of the ${noPhone.length} selected lead${noPhone.length!==1?'s have':' has'} a phone number or WhatsApp chat to send to.`); return; }
   if(!confirm(`Send "${selectedTemplate.name}" to ${leads.length} lead${leads.length!==1?'s':''}?`+
     (dupes.length?`\n\n${dupes.length} duplicate number${dupes.length!==1?'s':''} will be skipped.`:'')+
+    (noPhone.length?`\n\n${noPhone.length} lead${noPhone.length!==1?'s':''} with no phone number will be skipped and deselected.`:'')+
     `\n\nPlease keep this page open until sending finishes.`)) return;
   _tplSending=true; _tplStop=false;
   window.addEventListener('beforeunload',_tplBeforeUnload);
@@ -3807,7 +3817,6 @@ async function sendTemplateBroadcast(){
   const vars=[];
   for(let i=1;i<=varCount;i++) vars.push($id('var'+i)?.value||'');
   const personalize=$id('varPersonalize').value==='yes';
-  const richSend=rtIsRich(selectedTemplate);
 
   const btn=$id('tplSendBtn');
   btn.disabled=true; btn.classList.add('sending');
@@ -3821,15 +3830,18 @@ async function sendTemplateBroadcast(){
   $id('tplProgressWrap').scrollIntoView({behavior:'smooth',block:'center'});
   setProgress('tpl',0,leads.length);
   dupes.forEach(l=>appendLog('tpl',`⏭️ ${esc(l.Name||l.Phone||'lead')} — duplicate number, skipped`));
+  if(noPhone.length) appendLog('tpl',`⏭️ ${noPhone.length} lead${noPhone.length!==1?'s':''} with no phone number and no WhatsApp chat — skipped (add a number in Leads to include them)`);
+  const skipped=dupes.length+noPhone.length;
 
   let sent=0,failed=0,stoppedAt=-1;
   const sentIds=new Set(dupes.map(l=>String(l.Id)));
+  noPhone.forEach(l=>metaSelectedIds.delete(String(l.Id)));
   const t0=Date.now();
   const tick=(i)=>{
     setProgress('tpl',i,leads.length); setBtn(i);
     const left=leads.length-i, eta=i?Math.round((Date.now()-t0)/i*left/1000):0;
     if(left&&i) $id('tplProgLabel').textContent+=` · ~${eta<90?eta+'s':Math.ceil(eta/60)+' min'} left`;
-    renderTplSendStats(sent,failed,dupes.length,left,false);
+    renderTplSendStats(sent,failed,skipped,left,false);
   };
   tick(0);
   for(let i=0;i<leads.length;i++){
@@ -3945,7 +3957,7 @@ async function sendTemplateBroadcast(){
   $id('tplProgLabel').textContent=stoppedAt>=0
     ? `Stopped — ${sent} sent, ${failed} failed, ${notSent} not sent`
     : `Done — ${sent} sent, ${failed} failed`;
-  renderTplSendStats(sent,failed,dupes.length,notSent,true);
+  renderTplSendStats(sent,failed,skipped,notSent,true);
   // Drop delivered leads from the selection so tapping Send again can't message them twice;
   // failed / not-yet-sent leads stay selected, so the next Send is a retry of just those.
   sentIds.forEach(id=>metaSelectedIds.delete(id));
