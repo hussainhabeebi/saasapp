@@ -179,6 +179,10 @@ test('Chat Style: Airindia — menu, Travel Details form and portal checkout, sa
       if (route.request().method() === 'PUT') { saved = JSON.parse(route.request().postData() || '{}'); return route.fulfill({ json: { ...saved } }); }
       return route.fulfill({ json: { lt_chat_style: '' } });
     }
+    if (url.endsWith('/live-travel/airindia/form')) {
+      if (route.request().method() === 'POST') return route.fulfill({ json: { ready: true, flow_id: 'F123', missing: [], last_error: '' } });
+      return route.fulfill({ json: { ready: false, flow_id: '', missing: ['Worker secret NATIVE_FORMS_PRIVATE_KEY_PEM'], last_error: 'Registering the encryption key: Invalid key' } });
+    }
     return route.abort();
   });
   await page.goto(pageUrl);
@@ -187,6 +191,11 @@ test('Chat Style: Airindia — menu, Travel Details form and portal checkout, sa
   await expect(page.locator('#airOpts')).toBeHidden();
   await page.locator('input[name="flyStyle"][value="airindia"]').check();
   await expect(page.locator('#airOpts')).toBeVisible();
+  await expect(page.locator('#airFormStatus')).toContainText('Not ready');
+  await expect(page.locator('#airFormStatus')).toContainText('NATIVE_FORMS_PRIVATE_KEY_PEM');
+  await expect(page.locator('#airFormStatus')).toContainText('Invalid key');
+  await page.locator('#airFormSetup').click();
+  await expect(page.locator('#airFormStatus')).toContainText('✓ Ready');
   await expect(page.locator('#flyOpts')).toBeHidden();
   await expect(page.locator('#flyPreviewTitle')).toHaveText('Preview · Airindia');
   await expect(page.locator('#flyPreview')).toContainText('Hi 👋 Welcome to');

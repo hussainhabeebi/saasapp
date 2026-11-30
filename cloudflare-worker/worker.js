@@ -26617,56 +26617,137 @@ async function airAiTurn(env,c,state,text,lang){
   return ai;
 }
 // The "Travel Details" WhatsApp form (same encrypted endpoint as Native Forms), created and
-// published for the client on first use. '' when it can't be (the questions then go as a message).
+// published once per WhatsApp Business Account on first use. The WhatsApp credentials come from
+// the inbox the customer wrote to (resolveMetaCredentials — the same lookup the menus and buttons
+// use; WhatsApp connect stores them per inbox), else the client's own fields. The form's id per
+// account is kept in CLIENTS.airindia_flows ({waba_id:{id,ver}}); the last problem in
+// CLIENTS.airindia_form_error, shown on Travel Settings → Chat Style → Airindia.
 const _airFlowFailedAt=new Map();
-async function airEnsureFlow(env,c,clientId){
-  if(c.airindia_flow_id&&String(c.airindia_flow_ver||'')===AIR_FORM_VERSION&&c.wa_phone_id&&c.wa_token)return c.airindia_flow_id;
-  if(Date.now()-(_airFlowFailedAt.get(String(clientId))||0)<3600000)return '';
-  const missing=[['client waba_id',c.waba_id],['client wa_token',c.wa_token],['client wa_phone_id',c.wa_phone_id],
-    ['secret NATIVE_FORMS_PUBLIC_KEY_PEM',env.NATIVE_FORMS_PUBLIC_KEY_PEM],['secret NATIVE_FORMS_PRIVATE_KEY_PEM',env.NATIVE_FORMS_PRIVATE_KEY_PEM],
-    ['secret META_APP_SECRET',env.META_APP_SECRET],['var WORKER_BASE_URL',env.WORKER_BASE_URL]].filter(([,v])=>!String(v||'').trim()).map(([k])=>k);
+// Forms set up by this worker instance, so a failed save never means creating the form again.
+const _airFlowCache=new Map();
+function airCreds(c,inboxId=''){
+  return (inboxId?resolveMetaCredentials(c,{inbox_id:inboxId}):null)||resolveMetaCredentials(c,{})||
+    (c.wa_token&&c.wa_phone_id?{waba_id:c.waba_id,wa_phone_id:c.wa_phone_id,wa_token:c.wa_token,legacy:true}:null);
+}
+function airFlowMap(c,clientId=''){
+  let m={};try{m=typeof c.airindia_flows==='string'?JSON.parse(c.airindia_flows||'{}'):(c.airindia_flows||{});}catch(e){m={};}
+  if(!m||typeof m!=='object')m={};
+  // Forms set up before per-account storage.
+  if(c.airindia_flow_id&&c.waba_id&&!m[c.waba_id])m[c.waba_id]={id:String(c.airindia_flow_id),ver:String(c.airindia_flow_ver||'')};
+  for(const [k,v] of _airFlowCache)if(k.startsWith(`${clientId||c.Id||c.id||''}:`)){const w=k.slice(k.indexOf(':')+1);if(!m[w]||String(m[w].ver)!==String(v.ver)||!(m[w].phones||[]).length)m[w]=v;}
+  return m;
+}
+// Saves the client's forms (best-effort: a failed save is reported, never blocks the form).
+async function airSaveFlows(env,clientId,c,map){
+  c.airindia_flows=JSON.stringify(map);
+  for(const [w,v] of Object.entries(map))_airFlowCache.set(`${clientId||c.Id||c.id}:${w}`,v);
+  try{await ensureClientColumns(env,['airindia_flows']);await patchClientFields(env,clientId,{airindia_flows:JSON.stringify(map)});}
+  catch(e){await reportOpsError(env,'Airindia — saving the WhatsApp form id failed (the form still works)',e,{clientId}).catch(()=>{});}
+}
+// What the form still needs (empty = ready to set up).
+export function airFormMissing(env,c,cr){
+  return [['WhatsApp Cloud API connected (Settings → Channels)',cr?.wa_token&&cr?.wa_phone_id],['WhatsApp Business Account ID (waba_id) on the connected number',cr?.waba_id],
+    ['Worker secret NATIVE_FORMS_PUBLIC_KEY_PEM',env.NATIVE_FORMS_PUBLIC_KEY_PEM],['Worker secret NATIVE_FORMS_PRIVATE_KEY_PEM',env.NATIVE_FORMS_PRIVATE_KEY_PEM],
+    ['Worker secret META_APP_SECRET',env.META_APP_SECRET],['Worker variable WORKER_BASE_URL',env.WORKER_BASE_URL]].filter(([,v])=>!String(v||'').trim()).map(([k])=>k);
+}
+async function airFormNote(env,clientId,c,error){
+  const v=error?`${new Date().toISOString().slice(0,16).replace('T',' ')} UTC — ${String(error).slice(0,400)}`:'';
+  if(String(c.airindia_form_error||'')===v)return;
+  c.airindia_form_error=v;
+  await ensureClientColumns(env,['airindia_form_error']).catch(()=>{});
+  await patchClientFields(env,clientId,{airindia_form_error:v}).catch(()=>{});
+}
+// {flowId, creds} when the form can be sent; {error} otherwise. force skips the 1-hour pause after
+// a failure (the "Set up now" button).
+async function airEnsureFlow(env,c,clientId,inboxId='',{force=false}={}){
+  const cr=airCreds(c,inboxId);
+  const map=airFlowMap(c,clientId),have=cr?.waba_id?map[cr.waba_id]:null;
+  const G='https://graph.facebook.com/v21.0';
+  // The encryption key belongs to the phone number (Meta: POST /{phone-number-id}/whatsapp_business_encryption).
+  const registerKey=async()=>{
+    const r=await fetch(`${G}/${cr.wa_phone_id}/whatsapp_business_encryption`,{method:'POST',headers:{Authorization:`Bearer ${cr.wa_token}`,'Content-Type':'application/x-www-form-urlencoded'},
+      body:new URLSearchParams({business_public_key:env.NATIVE_FORMS_PUBLIC_KEY_PEM})});
+    if(!r.ok){const t=await r.text().catch(()=>'');let m='';try{m=JSON.parse(t)?.error?.error_user_msg||JSON.parse(t)?.error?.message||'';}catch(e){}throw new Error(`Registering the encryption key: ${m||('HTTP '+r.status+' '+t.slice(0,200))}`);}
+  };
+  if(have?.id&&String(have.ver)===AIR_FORM_VERSION&&cr?.wa_token&&cr?.wa_phone_id){
+    if((have.phones||[]).includes(String(cr.wa_phone_id))||!env.NATIVE_FORMS_PUBLIC_KEY_PEM)return {flowId:have.id,creds:cr};
+    try{
+      await registerKey();
+      map[cr.waba_id]={...have,phones:[...(have.phones||[]),String(cr.wa_phone_id)]};
+      await airSaveFlows(env,clientId,c,map);
+      return {flowId:have.id,creds:cr};
+    }catch(e){
+      await airFormNote(env,clientId,c,e.message);
+      await reportOpsError(env,'Airindia — WhatsApp travel form key for this number failed',e,{clientId});
+      return {error:e.message};
+    }
+  }
+  const key=`${clientId}:${cr?.waba_id||''}`;
+  if(!force&&Date.now()-(_airFlowFailedAt.get(key)||0)<3600000)return {error:c.airindia_form_error||'Setup failed recently — retrying within the hour.'};
+  const missing=airFormMissing(env,c,cr);
   if(missing.length){
-    _airFlowFailedAt.set(String(clientId),Date.now());
-    await reportOpsError(env,'Airindia — WhatsApp travel form not available (the questions go out as a message instead)',new Error('Missing: '+missing.join(', ')),{clientId});
-    return '';
+    const error='Missing: '+missing.join('; ');
+    _airFlowFailedAt.set(key,Date.now());
+    await airFormNote(env,clientId,c,error);
+    await reportOpsError(env,'Airindia — WhatsApp travel form not available (the questions go out as a message instead)',new Error(error),{clientId});
+    return {error};
   }
   try{
-    const G='https://graph.facebook.com/v18.0',auth={Authorization:`Bearer ${c.wa_token}`};
-    const keyR=await fetch(`${G}/${c.waba_id}/whatsapp_business_encryption`,{method:'POST',headers:{...auth,'Content-Type':'application/x-www-form-urlencoded'},
-      body:new URLSearchParams({business_public_key:env.NATIVE_FORMS_PUBLIC_KEY_PEM})});
-    if(!keyR.ok)throw new Error('encryption key: HTTP '+keyR.status+' '+(await keyR.text().catch(()=>'')).slice(0,200));
-    const createR=await fetch(`${G}/${c.waba_id}/flows`,{method:'POST',headers:{...auth,'Content-Type':'application/json'},
-      body:JSON.stringify({name:`leadvyne-airindia-${clientId}-v${AIR_FORM_VERSION}`,categories:['LEAD_GENERATION'],endpoint_uri:`${env.WORKER_BASE_URL}/native-forms/endpoint`})});
+    const auth={Authorization:`Bearer ${cr.wa_token}`};
+    const meta=async(step,r)=>{const t=await r.text().catch(()=>'');let m='';try{m=JSON.parse(t)?.error?.error_user_msg||JSON.parse(t)?.error?.message||'';}catch(e){}return new Error(`${step}: ${m||('HTTP '+r.status+' '+t.slice(0,200))}`);};
+    await registerKey();
+    const createR=await fetch(`${G}/${cr.waba_id}/flows`,{method:'POST',headers:{...auth,'Content-Type':'application/json'},
+      body:JSON.stringify({name:`leadvyne-airindia-${clientId}-v${AIR_FORM_VERSION}-${Date.now().toString(36)}`,categories:['LEAD_GENERATION'],endpoint_uri:`${String(env.WORKER_BASE_URL).replace(/\/$/,'')}/native-forms/endpoint`})});
+    if(!createR.ok)throw await meta('Creating the form',createR);
     const created=await createR.json().catch(()=>({}));
-    if(!createR.ok||!created.id)throw new Error('create flow: '+(created?.error?.message||'HTTP '+createR.status));
+    if(!created.id)throw new Error('Creating the form: no id returned');
     const fd=new FormData();
     fd.append('file',new Blob([JSON.stringify(airFormFlowJson())],{type:'application/json'}),'flow.json');
     fd.append('name','flow.json');fd.append('asset_type','FLOW_JSON');
     const assetR=await fetch(`${G}/${created.id}/assets`,{method:'POST',headers:auth,body:fd});
-    if(!assetR.ok)throw new Error('upload flow: HTTP '+assetR.status+' '+(await assetR.text().catch(()=>'')).slice(0,200));
+    if(!assetR.ok)throw await meta('Uploading the form',assetR);
+    const up=await assetR.json().catch(()=>({}));
+    if(Array.isArray(up.validation_errors)&&up.validation_errors.length)throw new Error('Form rejected by Meta: '+up.validation_errors.map(v=>v.message||v.error).join('; ').slice(0,300));
     const pubR=await fetch(`${G}/${created.id}/publish`,{method:'POST',headers:auth});
-    if(!pubR.ok)throw new Error('publish flow: HTTP '+pubR.status+' '+(await pubR.text().catch(()=>'')).slice(0,200));
-    await ensureClientColumns(env,['airindia_flow_id','airindia_flow_ver']);
-    await patchClientFields(env,clientId,{airindia_flow_id:String(created.id),airindia_flow_ver:AIR_FORM_VERSION});
-    c.airindia_flow_id=String(created.id);c.airindia_flow_ver=AIR_FORM_VERSION;
-    return c.airindia_flow_id;
+    if(!pubR.ok)throw await meta('Publishing the form',pubR);
+    map[cr.waba_id]={id:String(created.id),ver:AIR_FORM_VERSION,phones:[String(cr.wa_phone_id)]};
+    await airSaveFlows(env,clientId,c,map);
+    _airFlowFailedAt.delete(key);
+    await airFormNote(env,clientId,c,'');
+    return {flowId:String(created.id),creds:cr};
   }catch(e){
-    _airFlowFailedAt.set(String(clientId),Date.now());
+    _airFlowFailedAt.set(key,Date.now());
+    await airFormNote(env,clientId,c,e.message||String(e));
     await reportOpsError(env,'Airindia — WhatsApp travel form could not be set up (the questions go out as a message instead)',e,{clientId});
-    return '';
+    return {error:e.message||String(e)};
   }
+}
+// GET  /live-travel/airindia/form → {ready, flow_id, missing[], last_error}
+// POST /live-travel/airindia/form → sets the form up now (no 1-hour wait) and returns the same.
+async function handleAirFormStatus(request,env){
+  const auth=await ltAuth(request,env); if(!auth)return json({error:'Invalid or expired session'},401);
+  const c=await getClientById(env,auth.cid);
+  if(!c)return json({error:'Client not found'},404);
+  const cr=airCreds(c,'');
+  if(request.method==='POST'){
+    const r=await airEnsureFlow(env,c,auth.cid,'',{force:true});
+    return json({ready:!!r.flowId,flow_id:r.flowId||'',missing:airFormMissing(env,c,airCreds(c,'')),last_error:r.error||'',waba_id:cr?.waba_id||''});
+  }
+  const have=cr?.waba_id?airFlowMap(c,auth.cid)[cr.waba_id]:null;
+  const ready=!!(have?.id&&String(have.ver)===AIR_FORM_VERSION);
+  return json({ready,flow_id:ready?have.id:'',missing:airFormMissing(env,c,cr),last_error:ready?'':String(c.airindia_form_error||''),waba_id:cr?.waba_id||''});
 }
 export function airFlowToken({clientId,convId,phone,inboxId=''}){
   return btoa(JSON.stringify({k:'air',clientId:String(clientId),convId:convId?String(convId):null,phone:String(phone||''),inbox:inboxId?String(inboxId):''})).replace(/=+$/,'');
 }
 // Sends the form (or its text version). Returns the text the customer saw.
 async function airSendForm(env,c,clientId,convId,phone,inboxId,{note=''}={}){
-  const flowId=phone?await airEnsureFlow(env,c,clientId):'';
+  const {flowId,creds}=phone?await airEnsureFlow(env,c,clientId,inboxId):{};
   const invite=(note?note+'\n\n':'')+airFormInviteText();
   if(flowId&&c.bot_reply_disabled!=='Yes'){
     try{
-      const r=await fetch(`https://graph.facebook.com/v18.0/${c.wa_phone_id}/messages`,{method:'POST',
-        headers:{Authorization:`Bearer ${c.wa_token}`,'Content-Type':'application/json'},
+      const r=await fetch(`https://graph.facebook.com/v21.0/${creds.wa_phone_id}/messages`,{method:'POST',
+        headers:{Authorization:`Bearer ${creds.wa_token}`,'Content-Type':'application/json'},
         body:JSON.stringify({messaging_product:'whatsapp',to:String(phone).replace(/[^\d]/g,''),type:'interactive',interactive:{
           type:'flow',body:{text:invite.slice(0,1024)},
           action:{name:'flow',parameters:{flow_message_version:'3',flow_token:airFlowToken({clientId,convId,phone,inboxId}),
@@ -26677,7 +26758,9 @@ async function airSendForm(env,c,clientId,convId,phone,inboxId,{note=''}={}){
           body:JSON.stringify({content:'📝 Travel Details form sent to the customer.',message_type:'outgoing',private:true})}).catch(()=>{});
         return invite;
       }
-      await reportOpsError(env,'Airindia — WhatsApp travel form send refused (sent as a message instead)',new Error(`HTTP ${r.status} ${(await r.text().catch(()=>'')).slice(0,300)}`),{clientId});
+      const err=`Sending the form: HTTP ${r.status} ${(await r.text().catch(()=>'')).slice(0,300)}`;
+      await airFormNote(env,clientId,c,err);
+      await reportOpsError(env,'Airindia — WhatsApp travel form send refused (sent as a message instead)',new Error(err),{clientId});
     }catch(e){await reportOpsError(env,'Airindia — WhatsApp travel form send failed',e,{clientId});}
   }
   const text=(note?note+'\n\n':'')+airFormTextFallback();
@@ -31258,7 +31341,8 @@ async function engineTtsWithFallback(env, text, langCode, provider){
    NATIVE_FORMS_PUBLIC_KEY_PEM) — nothing in Meta's spec requires a distinct key per WABA, and
    reusing one avoids storing a private key per client in NocoDB (a materially weaker secrets store
    than Worker secrets). handleNativeFormSync uploads the shared public key to each client's own
-   WABA (POST /{waba_id}/whatsapp_business_encryption) the first time that client turns this on.
+   phone number (POST /{phone_number_id}/whatsapp_business_encryption — the key is per number) the
+   first time that client turns this on.
 
    **Not verified against a live Meta call** — the crypto (RSA-OAEP key unwrap, AES-128-GCM
    payload decrypt/encrypt with the response IV flipped per byte, the ping/data_exchange contract)
@@ -31344,12 +31428,12 @@ async function handleNativeFormSync(request, env){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
   const c=await getClientById(env, payload.cid);
-  if(!c?.waba_id||!c?.wa_token) return json({error:'WhatsApp Business Account is not connected for this account — connect it from Settings → Channels first.'}, 400);
+  if(!c?.waba_id||!c?.wa_token||!c?.wa_phone_id) return json({error:'WhatsApp Business Account is not connected for this account — connect it from Settings → Channels first.'}, 400);
   if(!env.NATIVE_FORMS_PUBLIC_KEY_PEM||!env.NATIVE_FORMS_PRIVATE_KEY_PEM) return json({error:'Native Forms encryption keys are not configured on the server.'}, 500);
   const qualQuestions=engineParseJsonField(c.qual_questions, []);
   if(!qualQuestions.length) return json({error:'Add at least one qualifying question first.'}, 400);
 
-  const keyR=await fetch(`https://graph.facebook.com/v18.0/${c.waba_id}/whatsapp_business_encryption`, {
+  const keyR=await fetch(`https://graph.facebook.com/v18.0/${c.wa_phone_id}/whatsapp_business_encryption`, {
     method:'POST', headers:{Authorization:`Bearer ${c.wa_token}`, 'Content-Type':'application/x-www-form-urlencoded'},
     body:new URLSearchParams({business_public_key:env.NATIVE_FORMS_PUBLIC_KEY_PEM})
   });
@@ -45646,7 +45730,7 @@ async function hospRv1EnsureFlow(env, c, clientId){
   }
   try{
     const G='https://graph.facebook.com/v18.0', auth={Authorization:`Bearer ${c.wa_token}`};
-    const keyR=await fetch(`${G}/${c.waba_id}/whatsapp_business_encryption`, {method:'POST', headers:{...auth, 'Content-Type':'application/x-www-form-urlencoded'},
+    const keyR=await fetch(`${G}/${c.wa_phone_id}/whatsapp_business_encryption`, {method:'POST', headers:{...auth, 'Content-Type':'application/x-www-form-urlencoded'},
       body:new URLSearchParams({business_public_key:env.NATIVE_FORMS_PUBLIC_KEY_PEM})});
     if(!keyR.ok) throw new Error('encryption key: HTTP '+keyR.status+' '+(await keyR.text().catch(()=>'')).slice(0,200));
     const createR=await fetch(`${G}/${c.waba_id}/flows`, {method:'POST', headers:{...auth, 'Content-Type':'application/json'},
@@ -50326,6 +50410,7 @@ export default {
       else if(url.pathname==='/live-travel/whatsapp-menu' && ['GET','PUT'].includes(request.method)){ res=await handleLtWhatsappMenu(request,env); }
       else if(url.pathname==='/live-travel/travel-flow' && ['GET','PUT'].includes(request.method)){ res=await handleLtTravelFlow(request,env); }
       else if(url.pathname==='/live-travel/travel-settings' && ['GET','PUT'].includes(request.method)){ res=await handleLtTravelSettings(request,env); }
+      else if(url.pathname==='/live-travel/airindia/form' && ['GET','POST'].includes(request.method)){ res=await handleAirFormStatus(request,env); }
       // 📲 Travel CRM tools (travel-crm.js): the account's WhatsApp numbers, and replies typed in the
       // WhatsApp Business app (Meta smb_message_echoes — signature-verified, travel CRM accounts only).
       else if(url.pathname==='/travel-crm/numbers' && request.method==='GET'){ res=await handleTravelCrmNumbers(request,env); }
