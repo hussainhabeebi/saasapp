@@ -9,6 +9,7 @@ test('answer is sent first, then a short picker with the product options', async
   const sent = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, opts = {}) => {
+    if ((opts.method || 'GET') === 'GET') return new Response('{"payload":[]}', { status: 200 }); // the staff-already-replied check
     const body = opts.body instanceof FormData ? Object.fromEntries(opts.body) : JSON.parse(opts.body || '{}');
     sent.push({ url: String(url), body });
     return new Response('{}', { status: 200 });
