@@ -2967,78 +2967,111 @@ function bcStageLabel(id){
 }
 
 // ── LEADS ──
+// Leads load in pages so the lists show up straight away: the newest 250 first, then the rest
+// 1000 at a time (up to 3 requests at once), each page added to the lists as it arrives. The
+// server caps one request at 1000 rows (leads-d1.js MAX_LIMIT / NocoDB's default).
+let _leadsLoading=false, _leadsTotal=0, _leadsPresetsApplied=false, _metaSelectAllLive=false, _dmSelectAllLive=false;
 async function loadLeads(){
+  const leadsTable=clientRecord.nocodb_leads_table||CONFIG.LEADS_TABLE_ID;
+  const base=`${CONFIG.NOCODB_BASE}/api/v2/tables/${leadsTable}/records?where=(ClientId,eq,${clientId})&sort=-Date`;
+  const FIRST=250, PAGE=1000, MAX=50000, PARALLEL=3;
+  const seen=new Set();
+  allLeads=[];
+  const add=rows=>{ for(const l of rows){ if(l&&!seen.has(l.Id)){ seen.add(l.Id); allLeads.push(l); } } };
+  _leadsLoading=true;
   try{
-    const leadsTable=clientRecord.nocodb_leads_table||CONFIG.LEADS_TABLE_ID;
-    // Paged: the server caps one request at 1000 rows (leads-d1.js MAX_LIMIT / NocoDB's default),
-    // so the old single limit=5000 request silently left every audience at ~1000 leads.
-    const base=`${CONFIG.NOCODB_BASE}/api/v2/tables/${leadsTable}/records?where=(ClientId,eq,${clientId})&sort=-Date`;
-    const PAGE=1000, MAX=50000, list=[];
-    for(let offset=0; list.length<MAX;){
-      const data=await ncGet(`${base}&limit=${PAGE}&offset=${offset}`);
-      const rows=data.list||[];
-      list.push(...rows); offset+=rows.length;
-      if(!rows.length||data.pageInfo?.isLastPage||(!data.pageInfo&&rows.length<PAGE)) break;
+    const first=await ncGet(`${base}&limit=${FIRST}&offset=0`);
+    const rows=first.list||[];
+    add(rows);
+    _leadsTotal=Number(first.pageInfo?.totalRows)||0;
+    let done=!rows.length||!!first.pageInfo?.isLastPage||(!first.pageInfo&&rows.length<FIRST);
+    refreshLeadViews();
+    let offset=rows.length;
+    while(!done&&allLeads.length<MAX){
+      // With a known total, fetch several pages at once; otherwise one at a time until a short page.
+      const offsets=[];
+      for(let k=0;k<(_leadsTotal?PARALLEL:1);k++){ const o=offset+k*PAGE; if(_leadsTotal&&o>=_leadsTotal) break; offsets.push(o); }
+      if(!offsets.length) break;
+      const pages=await Promise.all(offsets.map(o=>ncGet(`${base}&limit=${PAGE}&offset=${o}`)));
+      for(const d of pages){ const r=d.list||[]; add(r); if(r.length<PAGE||d.pageInfo?.isLastPage) done=true; }
+      offset+=offsets.length*PAGE;
+      refreshLeadViews();
     }
-    const seenIds=new Set();
-    allLeads=list.filter(l=>!seenIds.has(l.Id)&&seenIds.add(l.Id));
+  }catch(e){ console.error('loadLeads',e); }
+  _leadsLoading=false;
+  refreshLeadViews();
+  try{ renderClassificationTab(); }catch(e){}
+}
+// Everything that reads allLeads, re-run as each page arrives.
+function refreshLeadViews(){
+  try{
     updateSidebarStats();
-    renderClassificationTab();
-
-    // Populate stage/brand/category/country filters
-    const stages=[...new Set(allLeads.map(l=>l.Stage).filter(Boolean))].sort();
-    knownStages=stages;
-    const brands=[...new Set(allLeads.map(l=>l.Brand).filter(Boolean))].sort();
-    const productCategories=[...new Set(allLeads.map(l=>l.ProductCategory).filter(Boolean))].sort();
-    const countries=[...new Set(allLeads.map(l=>l.Country).filter(Boolean))].sort();
-    const populate=(id,values)=>{
-      const sf=$id(id);
-      if(!sf) return;
-      while(sf.options.length>1) sf.remove(1);
-      values.forEach(v=>{ const o=document.createElement('option');o.value=v;o.textContent=v;sf.appendChild(o); });
-    };
-    populate('dmStageFilter',stages); populate('metaStageFilter',stages); populate('modalStageFilter',stages);
-    // Stage options read as their pipeline label; the value stays the stage id the filter matches.
-    ['dmStageFilter','metaStageFilter','modalStageFilter'].forEach(id=>{ const sf=$id(id); if(sf) [...sf.options].slice(1).forEach(o=>{ o.textContent=bcStageLabel(o.value); }); });
-    if(bcTravelOn()){
-      const cats=bcTravelCategories();
-      populate('dmTravelCatFilter',cats); populate('metaTravelCatFilter',cats);
-      const counts={}; allLeads.forEach(l=>{ const k=bcTravelStatusOf(l); counts[k]=(counts[k]||0)+1; });
-      ['dmTravelStatusFilter','metaTravelStatusFilter'].forEach(id=>{
-        const sf=$id(id); if(!sf) return;
-        while(sf.options.length>1) sf.remove(1);
-        BC_TRAVEL_STATUSES.forEach(([k,label])=>{ const o=document.createElement('option'); o.value=k; o.textContent=`${label} (${counts[k]||0})`; sf.appendChild(o); });
-      });
-    }
-    populate('dmBrandFilter',brands); populate('metaBrandFilter',brands);
-    populate('dmProductCategoryFilter',productCategories); populate('metaProductCategoryFilter',productCategories);
-    populate('dmCountryFilter',countries); populate('metaCountryFilter',countries);
-    // Lead owner (assigned agent email) — de-duplicated case-insensitively, plus an "Unassigned" option.
-    const ownerMap=new Map();
-    allLeads.forEach(l=>{ const o=String(l.Owner||'').trim(); if(o&&!ownerMap.has(o.toLowerCase())) ownerMap.set(o.toLowerCase(),o); });
-    const owners=[...ownerMap.values()].sort((a,b)=>a.localeCompare(b));
-    ['dmOwnerFilter','metaOwnerFilter'].forEach(id=>{
+    populateLeadFilters();
+    if(!_leadsPresetsApplied){ _leadsPresetsApplied=true; applyFilterPresetsFromUrl(); }
+    // "Select all" pressed while leads were still loading also takes the ones that arrive later.
+    filterDmLeads(); if(_dmSelectAllLive){ dmFilteredLeads.forEach(l=>dmSelectedIds.add(String(l.Id))); renderDmLeads(); }
+    filterMetaLeads(); if(_metaSelectAllLive){ metaFilteredLeads.forEach(l=>metaSelectedIds.add(String(l.Id))); renderMetaLeads(); }
+  }catch(e){ console.error('refreshLeadViews',e); }
+}
+function leadsLoadingNote(){
+  return _leadsLoading?` · loading… ${allLeads.length.toLocaleString()}${_leadsTotal?' of '+_leadsTotal.toLocaleString():''}`:'';
+}
+function populateLeadFilters(){
+  // Populate stage/brand/category/country filters
+  const stages=[...new Set(allLeads.map(l=>l.Stage).filter(Boolean))].sort();
+  knownStages=stages;
+  const brands=[...new Set(allLeads.map(l=>l.Brand).filter(Boolean))].sort();
+  const productCategories=[...new Set(allLeads.map(l=>l.ProductCategory).filter(Boolean))].sort();
+  const countries=[...new Set(allLeads.map(l=>l.Country).filter(Boolean))].sort();
+  // Rebuilt as more leads load — keeps whatever is selected.
+  const populate=(id,values)=>{
+    const sf=$id(id);
+    if(!sf) return;
+    const prev=sf.value;
+    while(sf.options.length>1) sf.remove(1);
+    values.forEach(v=>{ const o=document.createElement('option');o.value=v;o.textContent=v;sf.appendChild(o); });
+    if(prev&&[...sf.options].some(o=>o.value===prev)) sf.value=prev;
+  };
+  populate('dmStageFilter',stages); populate('metaStageFilter',stages); populate('modalStageFilter',stages);
+  // Stage options read as their pipeline label; the value stays the stage id the filter matches.
+  ['dmStageFilter','metaStageFilter','modalStageFilter'].forEach(id=>{ const sf=$id(id); if(sf) [...sf.options].slice(1).forEach(o=>{ o.textContent=bcStageLabel(o.value); }); });
+  if(bcTravelOn()){
+    const cats=bcTravelCategories();
+    populate('dmTravelCatFilter',cats); populate('metaTravelCatFilter',cats);
+    const counts={}; allLeads.forEach(l=>{ const k=bcTravelStatusOf(l); counts[k]=(counts[k]||0)+1; });
+    ['dmTravelStatusFilter','metaTravelStatusFilter'].forEach(id=>{
       const sf=$id(id); if(!sf) return;
       const prev=sf.value;
-      populate(id,owners);
-      if(allLeads.some(l=>!String(l.Owner||'').trim())){ const o=document.createElement('option');o.value=OWNER_UNASSIGNED;o.textContent='Unassigned';sf.appendChild(o); }
-      if([...sf.options].some(o=>o.value===prev)) sf.value=prev;
+      while(sf.options.length>1) sf.remove(1);
+      BC_TRAVEL_STATUSES.forEach(([k,label])=>{ const o=document.createElement('option'); o.value=k; o.textContent=`${label} (${counts[k]||0})`; sf.appendChild(o); });
+      if(prev) sf.value=prev;
     });
+  }
+  populate('dmBrandFilter',brands); populate('metaBrandFilter',brands);
+  populate('dmProductCategoryFilter',productCategories); populate('metaProductCategoryFilter',productCategories);
+  populate('dmCountryFilter',countries); populate('metaCountryFilter',countries);
+  // Lead owner (assigned agent email) — de-duplicated case-insensitively, plus an "Unassigned" option.
+  const ownerMap=new Map();
+  allLeads.forEach(l=>{ const o=String(l.Owner||'').trim(); if(o&&!ownerMap.has(o.toLowerCase())) ownerMap.set(o.toLowerCase(),o); });
+  const owners=[...ownerMap.values()].sort((a,b)=>a.localeCompare(b));
+  ['dmOwnerFilter','metaOwnerFilter'].forEach(id=>{
+    const sf=$id(id); if(!sf) return;
+    const prev=sf.value;
+    populate(id,owners);
+    if(allLeads.some(l=>!String(l.Owner||'').trim())){ const o=document.createElement('option');o.value=OWNER_UNASSIGNED;o.textContent='Unassigned';sf.appendChild(o); }
+    if([...sf.options].some(o=>o.value===prev)) sf.value=prev;
+  });
 
-    // Real Estate module fields (only populated/visible for real_estate clients — see initApp).
-    const reProjects=[...new Set(allLeads.map(l=>l.re_project).filter(Boolean))].sort();
-    const reZones=[...new Set(allLeads.map(l=>l.re_zone).filter(Boolean))].sort();
-    const reUrgencies=[...new Set(allLeads.map(l=>l.re_urgency).filter(Boolean))].sort();
-    const reSources=[...new Set(allLeads.map(l=>l.re_source).filter(Boolean))].sort();
-    populate('dmReProjectFilter',reProjects); populate('metaReProjectFilter',reProjects);
-    populate('dmReZoneFilter',reZones); populate('metaReZoneFilter',reZones);
-    populate('dmReUrgencyFilter',reUrgencies); populate('metaReUrgencyFilter',reUrgencies);
-    populate('dmReSourceFilter',reSources); populate('metaReSourceFilter',reSources);
+  // Real Estate module fields (only populated/visible for real_estate clients — see initApp).
+  const reProjects=[...new Set(allLeads.map(l=>l.re_project).filter(Boolean))].sort();
+  const reZones=[...new Set(allLeads.map(l=>l.re_zone).filter(Boolean))].sort();
+  const reUrgencies=[...new Set(allLeads.map(l=>l.re_urgency).filter(Boolean))].sort();
+  const reSources=[...new Set(allLeads.map(l=>l.re_source).filter(Boolean))].sort();
+  populate('dmReProjectFilter',reProjects); populate('metaReProjectFilter',reProjects);
+  populate('dmReZoneFilter',reZones); populate('metaReZoneFilter',reZones);
+  populate('dmReUrgencyFilter',reUrgencies); populate('metaReUrgencyFilter',reUrgencies);
+  populate('dmReSourceFilter',reSources); populate('metaReSourceFilter',reSources);
 
-    applyFilterPresetsFromUrl();
-    filterDmLeads();
-    filterMetaLeads();
-  }catch(e){ console.error('loadLeads',e); }
 }
 
 // B2B module deep-link: broadcast.html?stage=X&brand=Y&country=Z (from Smart Lists / Analytics
@@ -3116,7 +3149,7 @@ function filterDmLeads(){
 
   const total24h=allLeads.filter(l=>within24h(l.LastMsgAt)).length;
   $id('dm24hCount').textContent=total24h+' within 24h';
-  $id('dmTotalCount').textContent=allLeads.length+' total';
+  $id('dmTotalCount').textContent=allLeads.length.toLocaleString()+' total'+leadsLoadingNote();
   $id('dmNo24h').style.display=total24h===0?'':'none';
 
   renderDmLeads();
@@ -3124,7 +3157,7 @@ function filterDmLeads(){
 
 function renderDmLeads(){
   const tbody=$id('dmLeadsTbody');
-  tbody.innerHTML=dmFilteredLeads.map(l=>{
+  tbody.innerHTML=dmFilteredLeads.slice(0,_dmShown).map(l=>{
     const chk=dmSelectedIds.has(String(l.Id));
     const in24=within24h(l.LastMsgAt);
     const ago=timeSince(l.LastMsgAt);
@@ -3137,14 +3170,26 @@ function renderDmLeads(){
       <td style="font-size:12px;color:var(--muted)">${ago}</td>
       <td>${in24?'<span class="in24-badge">✓ 24h</span>':'<span style="font-size:11px;color:var(--muted)">expired</span>'}</td>
     </tr>`;
-  }).join('');
+  }).join('')+showMoreRow(dmFilteredLeads.length,_dmShown,7,'dm');
   updateDmSelBar();
 }
 
+// Only the first 300 rows of a list are drawn (8000 table rows make the page slow); "Show more"
+// draws the next 300. Select all still selects every lead that matches the filters.
+const LEAD_ROWS_STEP=300;
+let _metaShown=LEAD_ROWS_STEP, _dmShown=LEAD_ROWS_STEP;
+function showMoreRow(total, shown, cols, which){
+  if(total<=shown) return '';
+  return `<tr><td colspan="${cols}" style="text-align:center;padding:10px"><button class="btn btn-ghost btn-sm" onclick="showMoreLeads('${which}')">Show ${Math.min(LEAD_ROWS_STEP,total-shown)} more</button> <span style="font-size:12px;color:var(--muted)">showing ${shown.toLocaleString()} of ${total.toLocaleString()} — Select all takes all ${total.toLocaleString()}</span></td></tr>`;
+}
+function showMoreLeads(which){
+  if(which==='meta'){ _metaShown+=LEAD_ROWS_STEP; renderMetaLeads(); }
+  else{ _dmShown+=LEAD_ROWS_STEP; renderDmLeads(); }
+}
 function toggleDmLead(el){ const id=el.dataset.id; if(el.checked)dmSelectedIds.add(id);else dmSelectedIds.delete(id); updateDmSelBar(); }
-function toggleAllDm(el){ dmFilteredLeads.forEach(l=>{ if(el.checked)dmSelectedIds.add(String(l.Id));else dmSelectedIds.delete(String(l.Id)); }); renderDmLeads(); }
-function selectAllDm(){ dmFilteredLeads.forEach(l=>dmSelectedIds.add(String(l.Id))); renderDmLeads(); }
-function selectNoneDm(){ dmSelectedIds.clear(); renderDmLeads(); }
+function toggleAllDm(el){ _dmSelectAllLive=el.checked&&_leadsLoading; dmFilteredLeads.forEach(l=>{ if(el.checked)dmSelectedIds.add(String(l.Id));else dmSelectedIds.delete(String(l.Id)); }); renderDmLeads(); }
+function selectAllDm(){ _dmSelectAllLive=_leadsLoading; dmFilteredLeads.forEach(l=>dmSelectedIds.add(String(l.Id))); renderDmLeads(); }
+function selectNoneDm(){ _dmSelectAllLive=false; dmSelectedIds.clear(); renderDmLeads(); }
 function updateDmSelBar(){ const n=dmSelectedIds.size; $id('dmSelBar').classList.toggle('hidden',n===0); $id('dmSelCount').textContent=n+' selected'; }
 
 // ── META LEADS ──
@@ -3221,7 +3266,7 @@ function filterMetaLeads(){
 
 function renderMetaLeads(){
   const tbody=$id('metaLeadsTbody');
-  tbody.innerHTML=metaFilteredLeads.map(l=>{
+  tbody.innerHTML=metaFilteredLeads.slice(0,_metaShown).map(l=>{
     const chk=metaSelectedIds.has(String(l.Id));
     const scoreColor=l.Score==='Hot'?'#DC2626':l.Score==='Warm'?'#B45309':'#637870';
     const ago=timeSince(l.LastMsgAt||l.Date);
@@ -3235,16 +3280,16 @@ function renderMetaLeads(){
       <td style="font-size:12px;color:var(--muted);white-space:nowrap">${l.Date?timeSince(l.Date):'—'}</td>
       <td style="font-size:12px;color:var(--muted)">${ago}</td>
     </tr>`;
-  }).join('');
-  $id('metaLeadCountChip').textContent=metaFilteredLeads.length+' leads'+(_metaHiddenNoMobile?` · ${_metaHiddenNoMobile} hidden (no valid mobile number)`:'');
+  }).join('')+showMoreRow(metaFilteredLeads.length,_metaShown,8,'meta');
+  $id('metaLeadCountChip').textContent=metaFilteredLeads.length.toLocaleString()+' leads'+(_metaHiddenNoMobile?` · ${_metaHiddenNoMobile.toLocaleString()} hidden (no valid mobile number)`:'')+leadsLoadingNote();
   $id('metaLeadCountChip').title=_metaHiddenNoMobile?'Leads whose phone is missing, a landline or not a complete mobile number with country code are not shown and are never sent to.':'';
   updateMetaSelBar();
 }
 
 function toggleMetaLead(el){ const id=el.dataset.id; if(el.checked)metaSelectedIds.add(id);else metaSelectedIds.delete(id); updateMetaSelBar(); }
-function toggleAllMeta(el){ metaFilteredLeads.forEach(l=>{ if(el.checked)metaSelectedIds.add(String(l.Id));else metaSelectedIds.delete(String(l.Id)); }); renderMetaLeads(); }
-function selectAllMeta(){ metaFilteredLeads.forEach(l=>metaSelectedIds.add(String(l.Id))); renderMetaLeads(); }
-function selectNoneMeta(){ metaSelectedIds.clear(); renderMetaLeads(); }
+function toggleAllMeta(el){ _metaSelectAllLive=el.checked&&_leadsLoading; metaFilteredLeads.forEach(l=>{ if(el.checked)metaSelectedIds.add(String(l.Id));else metaSelectedIds.delete(String(l.Id)); }); renderMetaLeads(); }
+function selectAllMeta(){ _metaSelectAllLive=_leadsLoading; metaFilteredLeads.forEach(l=>metaSelectedIds.add(String(l.Id))); renderMetaLeads(); }
+function selectNoneMeta(){ _metaSelectAllLive=false; metaSelectedIds.clear(); renderMetaLeads(); }
 function updateMetaSelBar(){
   const n=metaSelectedIds.size; $id('metaSelBar').classList.toggle('hidden',n===0); $id('metaSelCount').textContent=n+' selected';
   if(_tplSending) return;
