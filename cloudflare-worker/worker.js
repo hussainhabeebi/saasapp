@@ -34,6 +34,7 @@ import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow
 import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsrSettings,dsrNormalizeSettings,dsrSettingsPatch,dsrMatch,dsrMatchAll,dsrRotationKey,dsrPickRoundRobin,dsrDestinationLabel,dsrCustomerText,dsrChatButton,dsrStaffAlertParams,dsrStaffAlertText,dsrCustomerTemplateParams,dsrNoteText,dsrStaffLocations,dsrLocationAllowed} from './dest-staff-routing.js';
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
+import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
 import {LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine} from './live-travel-wa-menu.js';
 import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyContextLines,taResortLeadCategory,taPropertyFolderId,TA_PROPERTY_FOLDER_SEND_EXPLICIT,TA_PROPERTY_FOLDER_SEND_VOLUNTEERED,taPropertiesSorted} from './ta-properties.js';
@@ -24911,6 +24912,10 @@ export const LT_TRAVEL_SETTINGS_DEFAULTS={itin_share_pdf:false,itin_auto_images:
   // 'greeting' = "Greetings only": the Flyindo welcome once (lt_flyindo_greeting_text, blank = the
   // default), then the chat is the team's and the bot stays silent for that customer.
   lt_chat_style:'',lt_flyindo_destinations:null,lt_flyindo_agency_name:'',lt_flyindo_child_ages:true,lt_flyindo_ai:true,lt_flyindo_greeting_text:'',
+  // 'airindia' (airindia-flow.js): greeting + Menu → Booking → Travel Details form → "Continue booking"
+  // on the agency's portal (lt_airindia_portal_url, blank = the team takes the details); the
+  // assistant's name in the greeting (blank = AI.g).
+  lt_airindia_portal_url:'',lt_airindia_bot_name:'',
   // Contextual answers (Travel Settings → Itineraries): a follow-up such as "is it including flight
   // ticket?" right after a package is answered from THAT package's inclusions, and the flight
   // question that follows asks only where the customer flies from (the package is the destination).
@@ -24962,6 +24967,8 @@ export function ltTravelSettingsNormalize(raw={}){
     lt_flyindo_child_ages:ltYesNo(raw?.lt_flyindo_child_ages,d.lt_flyindo_child_ages),
     lt_flyindo_ai:ltYesNo(raw?.lt_flyindo_ai,d.lt_flyindo_ai),
     lt_flyindo_greeting_text:String(raw?.lt_flyindo_greeting_text||'').replace(/\r/g,'').trim().slice(0,GREETING_TEXT_MAX),
+    lt_airindia_portal_url:ltPayQrUrl(raw?.lt_airindia_portal_url),
+    lt_airindia_bot_name:String(raw?.lt_airindia_bot_name||'').replace(/\s+/g,' ').trim().slice(0,30),
     lt_contextual_answers:ltYesNo(raw?.lt_contextual_answers,d.lt_contextual_answers),
     lt_flows_enabled:ltYesNo(raw?.lt_flows_enabled,d.lt_flows_enabled),
     ...Object.fromEntries([...LT_TRAVEL_OPTIONAL_KEYS,...LT_FARE_PICK_KEYS].map(k=>[k,ltYesNo(raw?.[k],d[k])])),
@@ -24984,7 +24991,7 @@ async function ltTravelSettingsSave(env,clientId,settings,email=''){
     .bind(Number(clientId),'{}',email,ltNow(),JSON.stringify(settings)).run();
   const yn=v=>v?'Yes':'No';
   try{
-    await ensureClientColumns(env,Object.keys(LT_TRAVEL_SETTINGS_DEFAULTS).filter(k=>!k.startsWith('lt_flyindo_')&&k!=='lt_flows_enabled'));
+    await ensureClientColumns(env,Object.keys(LT_TRAVEL_SETTINGS_DEFAULTS).filter(k=>!k.startsWith('lt_flyindo_')&&!k.startsWith('lt_airindia_')&&k!=='lt_flows_enabled'));
     await patchClientFields(env,clientId,{lt_chat_style:settings.lt_chat_style,itin_share_pdf:yn(settings.itin_share_pdf),itin_auto_images:yn(settings.itin_auto_images),lt_show_fares:yn(settings.lt_show_fares),lt_fare_options:String(settings.lt_fare_options),lt_fare_style:settings.lt_fare_style,lt_online_booking:yn(settings.lt_online_booking),lt_contextual_answers:yn(settings.lt_contextual_answers),...Object.fromEntries([...LT_TRAVEL_OPTIONAL_KEYS,...LT_FARE_PICK_KEYS].map(k=>[k,yn(settings[k])])),...Object.fromEntries(LT_PAY_QR_KEYS.map(k=>[k,settings[k]])),lt_min_markup_pax:String(settings.lt_min_markup_pax||0),lt_min_markup_currency:settings.lt_min_markup_currency||''});
   }catch(e){}
 }
@@ -25003,7 +25010,9 @@ async function handleLtTravelSettings(request,env){
   if('lt_fare_options' in body){const n=Number(body.lt_fare_options);if(!Number.isInteger(n)||n<1||n>LT_FARE_OPTIONS_MAX)return json({error:`lt_fare_options must be a whole number from 1 to ${LT_FARE_OPTIONS_MAX}`},400);}
   for(const k of ['lt_pay_qr_1_url','lt_pay_qr_2_url'])if(k in body&&String(body[k]||'').trim()&&!ltPayQrUrl(body[k]))return json({error:`${k} must be an https:// link (Google Drive or a direct image link)`},400);
   for(const k of ['lt_pay_qr_1_label','lt_pay_qr_2_label'])if(k in body&&typeof body[k]!=='string')return json({error:`${k} must be text`},400);
-  if('lt_chat_style' in body&&!['',...CHAT_STYLES].includes(String(body.lt_chat_style||'')))return json({error:`lt_chat_style must be "", "${FLYINDO_STYLE}", "${GREETING_STYLE}" or "resorts_v1"`},400);
+  if('lt_chat_style' in body&&!['',...CHAT_STYLES].includes(String(body.lt_chat_style||'')))return json({error:`lt_chat_style must be "", "${FLYINDO_STYLE}", "${GREETING_STYLE}", "resorts_v1" or "airindia"`},400);
+  if('lt_airindia_portal_url' in body&&String(body.lt_airindia_portal_url||'').trim()&&!ltPayQrUrl(body.lt_airindia_portal_url))return json({error:'lt_airindia_portal_url must be an https:// link'},400);
+  if('lt_airindia_bot_name' in body&&typeof body.lt_airindia_bot_name!=='string')return json({error:'lt_airindia_bot_name must be text'},400);
   if('lt_flyindo_greeting_text' in body&&typeof body.lt_flyindo_greeting_text!=='string')return json({error:'lt_flyindo_greeting_text must be text'},400);
   for(const k of ['lt_flyindo_child_ages','lt_flyindo_ai'])if(k in body&&typeof body[k]!=='boolean')return json({error:`${k} must be true or false`},400);
   if('lt_flyindo_agency_name' in body&&typeof body.lt_flyindo_agency_name!=='string')return json({error:'lt_flyindo_agency_name must be text'},400);
@@ -26571,6 +26580,242 @@ export function engineGreetingOnlyTurn(env,c,clientId,state,userText){
   return {turn:{route:'human',next:'human_handover',preserveCrmStage:false,intent:'FLOW_ENTRY',lang,text:reply,historyUserText:text,
     qualAnswers:state.qualAnswers||{},
     deliver:async()=>{await engineDeliverReply(env,c,clientId,state.convId,reply,{mediaType:'text',langCode:lang});await engineSendHandoverLabel(c,state.convId);return null;}}};
+}
+
+// ── Airindia chat style (airindia-flow.js): greeting + Menu → Booking → "Travel Details" form →
+// checkout link on the agency's portal. Per-chat progress in D1 for 24 h, like Flyindo.
+async function airEnsureSchema(env){
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS lt_airindia_state (client_id INTEGER NOT NULL, phone TEXT NOT NULL, state_json TEXT NOT NULL DEFAULT '{}', expires_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (client_id,phone))`).run();
+}
+async function airLoad(env,clientId,phone){
+  if(!phone)return null;
+  await airEnsureSchema(env);
+  const row=await env.DB.prepare(`SELECT state_json FROM lt_airindia_state WHERE client_id=? AND phone=? AND expires_at>?`).bind(Number(clientId),String(phone),new Date().toISOString()).first();
+  return row?ltJson(row.state_json,null):null;
+}
+async function airSave(env,clientId,phone,st){
+  if(!phone)return;
+  await airEnsureSchema(env);
+  const now=new Date();
+  await env.DB.prepare(`INSERT INTO lt_airindia_state (client_id,phone,state_json,expires_at,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(client_id,phone) DO UPDATE SET state_json=excluded.state_json,expires_at=excluded.expires_at,updated_at=excluded.updated_at`)
+    .bind(Number(clientId),String(phone),JSON.stringify(st),new Date(now.getTime()+AIR_STATE_TTL_MS).toISOString(),now.toISOString()).run();
+}
+async function airClear(env,clientId,phone){
+  if(phone)await env.DB.prepare(`DELETE FROM lt_airindia_state WHERE client_id=? AND phone=?`).bind(Number(clientId),String(phone)).run().catch(()=>{});
+}
+// One AI call: answers only from the bot prompt + knowledge base, two lines at most.
+// {known:false} = not covered (the bot then stays quiet); null = the AI is unavailable.
+async function airAiTurn(env,c,state,text,lang){
+  const p=airBuildAiPrompt({text,agency:c.lt_flyindo_agency_name||c.client_name||'',mainPrompt:c.main_prompt||'',kb:engineSelectKb(c.kb_summary||'','QUESTION'),
+    history:state.activeHistory||state.history||[],langName:ENGINE_LANG_NAMES[lang]||lang});
+  const system=engineWithContacts(p.system,await bcForBot(env,c).catch(()=>null));
+  const raw=await engineGeminiGenerateWithFallback(env,c,system,p.user,{json:true,maxOutputTokens:300,temperature:0.2,caller:'airindia'}).catch(()=>null);
+  const ai=airParseAiReply(raw);
+  if(ai?.known)ai.answer=airTwoLines(await engineGuardContacts(env,c,ai.answer,system,p.user));
+  return ai;
+}
+// The "Travel Details" WhatsApp form (same encrypted endpoint as Native Forms), created and
+// published for the client on first use. '' when it can't be (the questions then go as a message).
+const _airFlowFailedAt=new Map();
+async function airEnsureFlow(env,c,clientId){
+  if(c.airindia_flow_id&&String(c.airindia_flow_ver||'')===AIR_FORM_VERSION&&c.wa_phone_id&&c.wa_token)return c.airindia_flow_id;
+  if(Date.now()-(_airFlowFailedAt.get(String(clientId))||0)<3600000)return '';
+  const missing=[['client waba_id',c.waba_id],['client wa_token',c.wa_token],['client wa_phone_id',c.wa_phone_id],
+    ['secret NATIVE_FORMS_PUBLIC_KEY_PEM',env.NATIVE_FORMS_PUBLIC_KEY_PEM],['secret NATIVE_FORMS_PRIVATE_KEY_PEM',env.NATIVE_FORMS_PRIVATE_KEY_PEM],
+    ['secret META_APP_SECRET',env.META_APP_SECRET],['var WORKER_BASE_URL',env.WORKER_BASE_URL]].filter(([,v])=>!String(v||'').trim()).map(([k])=>k);
+  if(missing.length){
+    _airFlowFailedAt.set(String(clientId),Date.now());
+    await reportOpsError(env,'Airindia — WhatsApp travel form not available (the questions go out as a message instead)',new Error('Missing: '+missing.join(', ')),{clientId});
+    return '';
+  }
+  try{
+    const G='https://graph.facebook.com/v18.0',auth={Authorization:`Bearer ${c.wa_token}`};
+    const keyR=await fetch(`${G}/${c.waba_id}/whatsapp_business_encryption`,{method:'POST',headers:{...auth,'Content-Type':'application/x-www-form-urlencoded'},
+      body:new URLSearchParams({business_public_key:env.NATIVE_FORMS_PUBLIC_KEY_PEM})});
+    if(!keyR.ok)throw new Error('encryption key: HTTP '+keyR.status+' '+(await keyR.text().catch(()=>'')).slice(0,200));
+    const createR=await fetch(`${G}/${c.waba_id}/flows`,{method:'POST',headers:{...auth,'Content-Type':'application/json'},
+      body:JSON.stringify({name:`leadvyne-airindia-${clientId}-v${AIR_FORM_VERSION}`,categories:['LEAD_GENERATION'],endpoint_uri:`${env.WORKER_BASE_URL}/native-forms/endpoint`})});
+    const created=await createR.json().catch(()=>({}));
+    if(!createR.ok||!created.id)throw new Error('create flow: '+(created?.error?.message||'HTTP '+createR.status));
+    const fd=new FormData();
+    fd.append('file',new Blob([JSON.stringify(airFormFlowJson())],{type:'application/json'}),'flow.json');
+    fd.append('name','flow.json');fd.append('asset_type','FLOW_JSON');
+    const assetR=await fetch(`${G}/${created.id}/assets`,{method:'POST',headers:auth,body:fd});
+    if(!assetR.ok)throw new Error('upload flow: HTTP '+assetR.status+' '+(await assetR.text().catch(()=>'')).slice(0,200));
+    const pubR=await fetch(`${G}/${created.id}/publish`,{method:'POST',headers:auth});
+    if(!pubR.ok)throw new Error('publish flow: HTTP '+pubR.status+' '+(await pubR.text().catch(()=>'')).slice(0,200));
+    await ensureClientColumns(env,['airindia_flow_id','airindia_flow_ver']);
+    await patchClientFields(env,clientId,{airindia_flow_id:String(created.id),airindia_flow_ver:AIR_FORM_VERSION});
+    c.airindia_flow_id=String(created.id);c.airindia_flow_ver=AIR_FORM_VERSION;
+    return c.airindia_flow_id;
+  }catch(e){
+    _airFlowFailedAt.set(String(clientId),Date.now());
+    await reportOpsError(env,'Airindia — WhatsApp travel form could not be set up (the questions go out as a message instead)',e,{clientId});
+    return '';
+  }
+}
+export function airFlowToken({clientId,convId,phone,inboxId=''}){
+  return btoa(JSON.stringify({k:'air',clientId:String(clientId),convId:convId?String(convId):null,phone:String(phone||''),inbox:inboxId?String(inboxId):''})).replace(/=+$/,'');
+}
+// Sends the form (or its text version). Returns the text the customer saw.
+async function airSendForm(env,c,clientId,convId,phone,inboxId,{note=''}={}){
+  const flowId=phone?await airEnsureFlow(env,c,clientId):'';
+  const invite=(note?note+'\n\n':'')+airFormInviteText();
+  if(flowId&&c.bot_reply_disabled!=='Yes'){
+    try{
+      const r=await fetch(`https://graph.facebook.com/v18.0/${c.wa_phone_id}/messages`,{method:'POST',
+        headers:{Authorization:`Bearer ${c.wa_token}`,'Content-Type':'application/json'},
+        body:JSON.stringify({messaging_product:'whatsapp',to:String(phone).replace(/[^\d]/g,''),type:'interactive',interactive:{
+          type:'flow',body:{text:invite.slice(0,1024)},
+          action:{name:'flow',parameters:{flow_message_version:'3',flow_token:airFlowToken({clientId,convId,phone,inboxId}),
+            flow_id:flowId,flow_cta:'Book now',flow_action:'navigate',flow_action_payload:{screen:AIR_FORM_SCREEN}}}}})});
+      if(r.ok){
+        if(convId)await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`,{method:'POST',
+          headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},
+          body:JSON.stringify({content:'📝 Travel Details form sent to the customer.',message_type:'outgoing',private:true})}).catch(()=>{});
+        return invite;
+      }
+      await reportOpsError(env,'Airindia — WhatsApp travel form send refused (sent as a message instead)',new Error(`HTTP ${r.status} ${(await r.text().catch(()=>'')).slice(0,300)}`),{clientId});
+    }catch(e){await reportOpsError(env,'Airindia — WhatsApp travel form send failed',e,{clientId});}
+  }
+  const text=(note?note+'\n\n':'')+airFormTextFallback();
+  if(convId)await engineDeliverReply(env,c,clientId,convId,text,{mediaType:'text'});
+  return text;
+}
+// The checkout step: the details with a "Continue booking" button to the portal. No portal link
+// saved → the details go to the team instead (handover). Returns the text sent.
+async function airSendCheckout(env,c,clientId,convId,phone,inboxId,f,lang){
+  const link=airPortalLink(c.lt_airindia_portal_url,f,{phone,clientId});
+  const text=airCheckoutText(f,{hasLink:!!link});
+  if(link)await engineSendTravelCheckoutCta(env,c,clientId,convId,phone,link,inboxId,{text,button:'Continue booking'});
+  else if(convId){await engineDeliverReply(env,c,clientId,convId,text,{mediaType:'text',langCode:lang});await engineSendHandoverLabel(c,convId).catch(()=>{});}
+  return {text,link};
+}
+// Travel Settings → Chat Style "Airindia". Returns null when the style is off (or for opt-out words,
+// media, or a chat already with the team unless the customer starts again); {turn} for a reply;
+// {silent:true} when the bot stays quiet (a question the prompt / knowledge base doesn't cover, and
+// every typed message after it until a flow option is tapped); {introAction} to hand over.
+export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,userText,mediaType){
+  if(!airIsStyle(c)||mediaType!=='text')return null;
+  const text=String(userText||'').trim();
+  if(!text||ENGINE_OPT_OUT_WORDS.includes(text.toLowerCase()))return null;
+  const convId=state.convId,today=new Date(),human=c.handover_enabled!=='No';
+  const lang=engineScriptLang(text)||engineSessionLanguage(state?.activeHistory,text,c.language||'en')||c.language||'en';
+  const agency=c.lt_flyindo_agency_name||c.client_name||'';
+  let st=await airLoad(env,clientId,phone).catch(()=>null);
+  // Handed to the team (an agent request, or details with no portal link): theirs until the
+  // customer starts again with "hi" / "menu" or taps a flow option.
+  if(!st&&(state.stage==='human_handover'||state.lead?.Handover==='Yes')&&!airIsMenuWord(text)&&!airTapValue(text,{human}))return null;
+  const d=airDecide(st,text,{human,today});
+  const base={route:'travel_airindia',next:state.stage||'new',preserveCrmStage:true,lang,historyUserText:text,qualAnswers:state.qualAnswers||{}};
+  const picker=(t,rows,o={})=>()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,t,rows,o);
+  const backTurn=async(answer,step)=>{
+    await airSave(env,clientId,phone,{step:step||'menu',muted:false});
+    const t=`${answer}\n\nTap below to continue 👇`;
+    return {turn:{...base,text:t,deliver:picker(t,airBackRows())}};
+  };
+  switch(d.type){
+    case 'welcome':{
+      await airSave(env,clientId,phone,{step:'menu',muted:false});
+      const t=d.resume?'How can I help you? Tap *Menu* to choose a topic or simply enter your question. 👇':airWelcomeText(agency,c.lt_airindia_bot_name);
+      return {turn:{...base,text:t,deliver:picker(t,airMenuRows({human}),{button:'Menu',section:'Topics'})}};
+    }
+    case 'booking':{
+      await airSave(env,clientId,phone,{step:'booking',muted:false});
+      return {turn:{...base,text:AIR_BOOKING_TEXT,deliver:picker(AIR_BOOKING_TEXT,airBookingRows())}};
+    }
+    case 'form':{
+      await airSave(env,clientId,phone,{step:'form',muted:false});
+      const turn={...base,text:''};
+      turn.deliver=async()=>{turn.text=await airSendForm(env,c,clientId,convId,phone,inboxId);return null;};
+      return {turn};
+    }
+    case 'agent':
+      await airClear(env,clientId,phone);
+      return {introAction:{text:'Talk to a human',intent:'WANTS_HUMAN',customerLanguage:lang}};
+    case 'topic':{
+      const topic=AIR_TOPICS[d.key];
+      const ai=await airAiTurn(env,c,state,topic.question,lang).catch(()=>null);
+      const answer=ai?.known?ai.answer:`For *${topic.title.replace(/^\S+\s/,'')}*, our team will share the details with you here shortly. 😊`;
+      return backTurn(answer,st?.step);
+    }
+    case 'details':{
+      const f=d.details,miss=airMissing(f,today);
+      if(miss.length){
+        await airSave(env,clientId,phone,{step:'form',muted:false});
+        const t=airMissingText(miss,f);
+        return {turn:{...base,text:t}};
+      }
+      await airSave(env,clientId,phone,{step:'menu',muted:false});
+      const qual={...(state.qualAnswers||{}),...airQualAnswers(f)};
+      const hasLink=!!airPortalLink(c.lt_airindia_portal_url,f,{phone,clientId});
+      const turn={...base,text:airCheckoutText(f,{hasLink}),qualAnswers:qual,intent:'BOOKING',serviceCategory:'Flight Ticket',tripRequest:{complete:true,force:true,notes:airSummaryLines(f),service:'Flight Ticket'},
+        ...(hasLink?{}:{route:'human',next:'human_handover',preserveCrmStage:false}),
+        deliver:async()=>{await airSendCheckout(env,c,clientId,convId,phone,inboxId,f,lang);return null;}};
+      return {turn};
+    }
+    case 'silent':
+      return {silent:true};
+    default:{
+      const ai=await airAiTurn(env,c,state,text,lang).catch(()=>null);
+      if(ai?.agent&&human){await airClear(env,clientId,phone);return {introAction:{text:'Talk to a human',intent:'WANTS_HUMAN',customerLanguage:lang}};}
+      if(ai?.book){
+        await airSave(env,clientId,phone,{step:'form',muted:false});
+        const turn={...base,text:''};
+        turn.deliver=async()=>{turn.text=await airSendForm(env,c,clientId,convId,phone,inboxId);return null;};
+        return {turn};
+      }
+      if(ai?.known)return backTurn(ai.answer,st?.step);
+      // AI unavailable: show the menu again rather than going quiet.
+      if(!ai){
+        await airSave(env,clientId,phone,{step:'menu',muted:false});
+        const t='Please choose a topic from the *Menu* 👇';
+        return {turn:{...base,text:t,deliver:picker(t,airMenuRows({human}),{button:'Menu',section:'Topics'})}};
+      }
+      // Not covered by the prompt / knowledge base: no reply, quiet until a flow option is tapped.
+      await airSave(env,clientId,phone,{...(st||{step:'menu'}),muted:true});
+      return {silent:true};
+    }
+  }
+}
+// The "Travel Details" form came back (handleNativeFormEndpoint): incomplete → say what's missing
+// and send the form again; complete → the details are saved on the lead (and a trip on Trips) and
+// the customer gets the checkout link (or, with no portal link, the team gets the chat).
+export async function airFormSubmitted(env,c,clientId,{phone,convId,inboxId=''},raw){
+  const today=new Date();
+  const f=airCleanDetails(raw||{},today),miss=airMissing(f,today);
+  const state=await engineGetLeadState(env,clientId,phone,'Phone');
+  state.phone=phone;state.convId=convId||state.lead?.ConversationID||null;
+  const lang=state.lead?.Language||c.language||'en';
+  const now=new Date().toISOString();
+  const history=(state.history||[]).slice();
+  history.push({role:'user',content:`📝 Travel details: ${airSummaryLines(f).join(' · ')}`,ts:now});
+  let text,handover=false;
+  if(miss.length){
+    text=await airSendForm(env,c,clientId,state.convId,phone,inboxId,{note:airMissingText(miss,f)});
+    await airSave(env,clientId,phone,{step:'form',muted:false});
+  }else{
+    const sent=await airSendCheckout(env,c,clientId,state.convId,phone,inboxId,f,lang);
+    text=sent.text;handover=!sent.link;
+    await airSave(env,clientId,phone,{step:'menu',muted:false});
+  }
+  history.push({role:'assistant',content:text,ts:now});
+  const qual=miss.length?(state.qualAnswers||{}):{...(state.qualAnswers||{}),...airQualAnswers(f)};
+  const leadBody={ClientId:String(clientId),Phone:phone||state.lead?.Phone||'',ConversationID:state.convId,Channel:'whatsapp',
+    QualAnswers:JSON.stringify(qual),ConvHistory:JSON.stringify(history.slice(-40)),LastMsgAt:now,
+    ...(handover?{Stage:'human_handover',Handover:'Yes'}:{})};
+  const leadId=await engineUpsertLead(env,state.leadId?'PATCH':'POST',state.leadId,leadBody);
+  if(!leadId)return;
+  await d1InsertLeadMessage(env,leadId,clientId,{role:'assistant',sender_type:'bot',content:text,ts:now}).catch(()=>{});
+  if(handover&&state.stage!=='human_handover')await engineJournalStageChange(env,clientId,leadId,state.stage,'human_handover').catch(()=>{});
+  if(!miss.length){
+    const trip=await tripRequestSync(env,c,clientId,leadId,state,leadBody,qual,{complete:true,force:true,notes:airSummaryLines(f),service:'Flight Ticket'})
+      .catch(e=>{reportOpsError(env,'Airindia — trip from the travel form failed',e,{clientId,leadId}).catch(()=>{});return null;});
+    await engineMaybeSendHotLeadAlert(env,c,clientId,leadId,state.lead,leadBody,{inboxId:state.lead?.InboxId||inboxId||null,...(trip?.alert?{reason:'trip_request',detail:trip.alert}:{})}).catch(()=>{});
+    if(trip?.tripId)await engineBroadcastUpdate(env,clientId,{type:'trip_request',lead_id:leadId,trip_id:trip.tripId,created:!!trip.created,complete:true,
+      lead_name:state.lead?.Name||phone||'',summary:trip.summary||'',owner:trip.owner||'',at:now}).catch(()=>{});
+  }
+  await engineBroadcastUpdate(env,clientId,{type:'message',lead_id:leadId,channel:'whatsapp',at:now}).catch(()=>{});
 }
 
 // ── Travel flows (travel-flows.js): AI-first booking flows from Travel Settings → 🧩 Flows. ──
@@ -31100,6 +31345,14 @@ async function handleNativeFormEndpoint(request, env){
       return respond({version:'3.0', screen:'SUCCESS', data:{extension_message_response:{params:{flow_token:decrypted.flow_token||''}}}});
     }
 
+    // Airindia "Travel Details" form: the checkout link (or the team) — airFormSubmitted.
+    if(flowMeta.k==='air'){
+      const cc={...c, ...await ltTravelSettingsStored(env, clientId, c).catch(()=>({}))};
+      await airFormSubmitted(env, cc, clientId, {phone:flowMeta.phone, convId:flowMeta.convId, inboxId:flowMeta.inbox||''}, decrypted.data||{})
+        .catch(e=>reportOpsError(env, 'Airindia — travel form submission failed', e, {clientId}));
+      return respond({version:'3.0', screen:'SUCCESS', data:{extension_message_response:{params:{flow_token:decrypted.flow_token||''}}}});
+    }
+
     // Hillora stay details form: handover + "Chat with Staff" button, then the bot is silent.
     if(flowMeta.k==='hillora'){
       const dec=v=>{ try{ return decodeURIComponent(v||''); }catch(e){ return ''; } };
@@ -33902,6 +34155,22 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         await shTurn.after(leadId||state.leadId).catch(e=>reportOpsError(env,'Sahara turn save failed',e,{clientId}));
         return json({ok:true,route:shTurn.turn.route==='human'?'sahara_handover':'sahara',sent:c.bot_reply_disabled!=='Yes'});
       }
+    }
+    // Travel Settings → Chat Style "Airindia": greeting + Menu → Booking → Travel Details form →
+    // checkout on the portal. A question the prompt / knowledge base doesn't cover gets no reply
+    // (saved to Chats for the team) until the customer taps a flow option or says "menu".
+    if(!introAction){
+      const airTurn=await engineHandleAirIndia(env,c,clientId,state,phone,parsed.inboxId,userText,mediaType).catch(e=>{reportOpsError(env,'Airindia flow failed',e,{clientId}).catch(()=>{});return null;});
+      if(airTurn?.silent){
+        await engineCollectLeadWithoutReply(env,c,clientId,body,state,parsed,text);
+        await logEngineSkip(env,clientId,phone,convId,'airindia-not-in-kb','question not covered by the prompt or knowledge base — no reply until a flow option is tapped');
+        return json({ok:true,skipped:'airindia-not-in-kb',lead_collected:true});
+      }
+      if(airTurn?.turn){
+        await enginePersistFirstGreetingTurn(env,c,clientId,state,airTurn.turn.historyUserText||userText,messageId,isNewLead,airTurn.turn,startMs,mediaType,ctx);
+        return json({ok:true,route:airTurn.turn.route,sent:c.bot_reply_disabled!=='Yes'});
+      }
+      if(airTurn?.introAction){introAction=airTurn.introAction;userText=introAction.text;}
     }
     // Travel Settings → 🧩 Flows: a published flow whose keyword or package this message matches
     // (or a chat already in one) — AI-first, so side questions are still answered. Runs before
