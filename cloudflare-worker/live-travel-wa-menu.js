@@ -498,3 +498,30 @@ export function ltPortalRows(source,records,{today=new Date().toISOString().slic
   }
   return rows;
 }
+
+// ── Typed visa questions ("Dubai visa", "visit visa 60 days price") ─────────────────────────────
+// Answered with the Visa Catalogue — the same rows the menu's 🛂 Visa Services lists — so a
+// customer who types gets exactly what a customer who taps gets.
+const VISA_ASK_RE=/\b(?:visas?|vısa|e-?visa)\b|വിസ|ویزا|تأشيرة|वीज़ा|वीसा/i;
+const VISA_STOP=new Set(['visa','visas','evisa','visit','visiting','tourist','tourism','price','prices','rate','rates','cost','fee','fees','charge','charges','how','much','what','which','the','for','and','with','need','needed','want','looking','details','detail','info','information','available','availability','please','pls','plz','can','you','get','give','send','tell','about','any','have','there','single','multiple','multi','entry','entries','days','day','month','months','year','new','apply','processing','time','required','documents','docs','from','to','in','is','are','do','does','my','me','i','a','an','of','on','it','its','we','our','your','kitna','ethra','evide','undo','und','venam','details?']);
+export function ltVisaAsk(text){
+  const t=String(text||'').trim();
+  if(!t||t.length>120)return false;
+  if(/\b(?:tickets?|flights?|fares?|air\s*fare)\b/i.test(t))return false; // "visa with ticket" → the flight search
+  return VISA_ASK_RE.test(t);
+}
+// rows: ltPortalListings rows for 'visas'. Returns {rows, matched, words}: the visas whose title or
+// description holds every place word typed (and the stay, when "30 days" / "60 days" is given);
+// all visas when nothing specific was typed; matched=false when the words found nothing.
+export function ltVisaMatchRows(rows, text){
+  const list=Array.isArray(rows)?rows:[];
+  const low=String(text||'').toLowerCase();
+  const stay=(low.match(/\b(\d{1,3})\s*(?:days?|d)\b/)||[])[1]||'';
+  const words=low.replace(/[^\p{L}\p{N}\s]/gu,' ').split(/\s+/).filter(w=>w.length>=3&&!/^\d+$/.test(w)&&!VISA_STOP.has(w));
+  const hay=r=>`${r.title||''} ${r.description||''}`.toLowerCase();
+  let out=list;
+  if(stay)out=out.filter(r=>new RegExp(`\\b${stay}\\s*days?\\b`).test(hay(r)));
+  const byWords=words.length?out.filter(r=>words.some(w=>hay(r).includes(w))):out;
+  if(words.length&&!byWords.length)return {rows:list,matched:false,words};
+  return {rows:byWords.length?byWords:list,matched:byWords.length>0||!stay,words};
+}

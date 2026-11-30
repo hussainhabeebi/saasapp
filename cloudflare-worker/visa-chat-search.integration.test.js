@@ -1,0 +1,94 @@
+// Typed visa questions in a travel agency's WhatsApp chat ("Dubai visa", "visa 60 days price")
+// are answered with the Visa Catalogue — the same rows the menu's 🛂 Visa Services lists — and a
+// tap shows that visa's details. In-memory D1, NocoDB / Meta / Chatwoot stubbed.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import worker, { engineHandleTravelMenu } from './worker.js';
+import { ltVisaAsk, ltVisaMatchRows } from './live-travel-wa-menu.js';
+
+class D1Statement {
+  constructor(db,sql,args=[]){this.db=db;this.sql=sql;this.args=args;}
+  bind(...args){return new D1Statement(this.db,this.sql,args);}
+  async run(){const r=this.db.prepare(this.sql).run(...this.args);return {success:true,meta:{last_row_id:Number(r.lastInsertRowid),changes:r.changes}};}
+  async first(){return this.db.prepare(this.sql).get(...this.args)||null;}
+  async all(){return {results:this.db.prepare(this.sql).all(...this.args)};}
+}
+class D1Database {
+  constructor(){this.db=new DatabaseSync(':memory:');for(const f of ['0069_live_travel_agency','0070_live_travel_client_credentials','0074_live_travel_credentials_reapply','0080_live_travel_poomas'])this.db.exec(readFileSync(new URL(`./migrations/${f}.sql`,import.meta.url),'utf8'));}
+  prepare(sql){return new D1Statement(this.db,sql);}
+  async batch(statements){return Promise.all(statements.map(statement=>statement.run()));}
+}
+async function token(secret,cid=7,email='agent@example.com'){
+  const body=btoa(JSON.stringify({cid:String(cid),email,exp:Math.floor(Date.now()/1000)+3600}));
+  const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  const sig=await crypto.subtle.sign('HMAC',key,new TextEncoder().encode(body));
+  return `${body}.${btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}`;
+}
+
+test('which messages are visa questions, and which visas they ask for', ()=>{
+  assert.equal(ltVisaAsk('Dubai visa'), true);
+  assert.equal(ltVisaAsk('visit visa 60 days price?'), true);
+  assert.equal(ltVisaAsk('വിസ ഉണ്ടോ'), true);
+  assert.equal(ltVisaAsk('visa with flight ticket'), false, 'a ticket question stays with the flight search');
+  assert.equal(ltVisaAsk('hello'), false);
+  const rows=[{id:'1',title:'DUBAI Single Entry Visa',description:'60 Days · AED 460'},{id:'2',title:'DUBAI Single Entry Visa',description:'30 Days · AED 350'},
+    {id:'3',title:'SALAM AIR SHARJAH Single Entry Visa',description:'30 Days · AED 1,550'}];
+  assert.deepEqual(ltVisaMatchRows(rows,'Dubai visa').rows.map(r=>r.id), ['1','2']);
+  assert.deepEqual(ltVisaMatchRows(rows,'dubai visa 60 days price').rows.map(r=>r.id), ['1']);
+  assert.deepEqual(ltVisaMatchRows(rows,'sharjah visa').rows.map(r=>r.id), ['3']);
+  assert.deepEqual(ltVisaMatchRows(rows,'visa').rows.map(r=>r.id), ['1','2','3']);
+  const none=ltVisaMatchRows(rows,'oman visa');
+  assert.equal(none.matched, false);
+  assert.equal(none.rows.length, 3, 'nothing matched → everything we offer');
+});
+
+test('chat: "Dubai visa" lists the Visa Catalogue\'s Dubai visas; a tap shows the details', async()=>{
+  const DB=new D1Database(),env={DB,SESSION_SIGNING_KEY:'integration-secret',NOCODB_BASE:'https://nc.test',NOCODB_TOKEN:'nc'},session=await token(env.SESSION_SIGNING_KEY);
+  DB.db.exec(`CREATE TABLE attest_services (id INTEGER PRIMARY KEY, client_id INTEGER, name TEXT, service_type TEXT, country TEXT, fee REAL, currency TEXT, turnaround_time TEXT, required_docs TEXT, status TEXT)`);
+  const visas=[
+    {Id:1,client_id:'7',visa_country:'DUBAI',visa_type:'single_entry',duration:'60_days',adult_price:460,currency:'AED',processing_time:'1-3 Working Days',entry_type:'VISIT VISA',required_documents:'Passport\nPhoto',status:'active'},
+    {Id:2,client_id:'7',visa_country:'DUBAI',visa_type:'single_entry',duration:'30_days',adult_price:350,currency:'AED',processing_time:'1-3 Working Days',entry_type:'VISIT VISA',status:'active'},
+    {Id:3,client_id:'7',visa_country:'SALAM AIR SHARJAH',visa_type:'single_entry',duration:'30_days',adult_price:1550,currency:'AED',entry_type:'Visit Visa Change By Flight',status:'active'},
+    {Id:4,client_id:'7',visa_country:'OLD OMAN',visa_type:'single_entry',duration:'30_days',adult_price:99,currency:'AED',status:'inactive'},
+  ];
+  const realFetch=globalThis.fetch,meta=[];
+  globalThis.fetch=async(url,opts={})=>{
+    const u=String(url);
+    if(u.startsWith('https://nc.test/api/v2/tables/tvi/'))return Response.json({list:visas});
+    if(u.startsWith('https://nc.test/api/v2/tables/'))return Response.json({list:[]});
+    if(u.startsWith('https://graph.facebook.com/')){meta.push(JSON.parse(opts.body));return new Response('{}');}
+    if(u.startsWith('https://cw.test/'))return new Response('{"id":1}');
+    return new Response('{}',{status:404});
+  };
+  try{
+    const call=(path,method,body)=>worker.fetch(new Request(`https://worker.test${path}`,{method,headers:{Authorization:`Bearer ${session}`,'Content-Type':'application/json'},body:body&&JSON.stringify(body)}),env,{}).then(r=>r.json());
+    const cur=await call('/live-travel/whatsapp-menu','GET');
+    await call('/live-travel/whatsapp-menu','PUT',{menu:{...cur.menu,enabled:true}});
+    const c={Id:7,travel_flow_enabled:'Yes',ta_table_ids:JSON.stringify({packages:'tpk',visas:'tvi',umrah_groups:'tum'}),industry:'travel',client_name:'Tripcod',language:'en',chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
+    const phone='+919778488122',state={convId:'55',stage:'new'};
+
+    let r=await engineHandleTravelMenu(env,c,7,state,phone,'','Dubai visa price?','text',false);
+    assert.equal(r.turn.text,'🛂 We have 2 Dubai visas 👇\nTap *View list* for details.');
+    assert.equal(r.turn.serviceCategory,'Visa');
+    await r.turn.deliver();
+    const list=meta.at(-1).interactive;
+    assert.equal(list.type,'list');
+    const ids=list.action.sections[0].rows.map(x=>x.id);
+    assert.deepEqual(ids,['TPORTAL:visas:1','TPORTAL:visas:2']);
+    assert.match(list.action.sections[0].rows[0].description,/60 days/i);
+
+    // The tap → that visa's details, exactly as from the menu.
+    r=await engineHandleTravelMenu(env,c,7,state,phone,'',ids[0],'text',false);
+    assert.match(r.turn.text,/🛂 \*DUBAI Single Entry visa\*/);
+    assert.match(r.turn.text,/AED 460/);
+
+    // Nothing specific → every active visa (never an inactive one).
+    r=await engineHandleTravelMenu(env,c,7,state,phone,'','visa','text',false);
+    assert.equal(r.turn.text,'🛂 We have 3 visas 👇\nTap *View list* for details.');
+    // A place we don't list → what we do offer.
+    r=await engineHandleTravelMenu(env,c,7,state,phone,'','Japan visa','text',false);
+    assert.match(r.turn.text,/^We don't have that visa listed/);
+  }finally{ globalThis.fetch=realFetch; }
+});

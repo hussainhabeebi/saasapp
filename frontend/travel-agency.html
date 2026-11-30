@@ -1998,7 +1998,7 @@ function renderTaPackages() {
     </div>
   </div>
   <div style="display:flex;gap:8px;margin-bottom:18px;flex-wrap:wrap">
-    ${['','tour','umrah','hajj','hotel','visa','custom'].map((t,i)=>`<button class="pkg-filter-pill${i===0?' active':''}" onclick="filterPkgs('${t}')" id="pkgF_${t||'all'}">${t?cap(t):'All'}</button>`).join('')}
+    ${['','tour','umrah','hajj','hotel','visa','custom'].map((t,i)=>`<button class="pkg-filter-pill${i===0?' active':''}" onclick="filterPkgs('${t}')" id="pkgF_${t||'all'}">${t?cap(t):'All'}${t==='visa'?` (${pkgVisaItems().length})`:''}</button>`).join('')}
     <span style="width:1px;background:var(--line);margin:0 4px"></span>
     ${Object.entries(PKG_REGIONS).map(([k,r])=>`<button class="pkg-filter-pill" onclick="filterPkgs('region:${k}')" id="pkgF_region_${k}">${r.emoji} ${r.label} (${_taPackages.filter(p=>pkgRegion(p)===k).length})</button>`).join('')}
   </div>
@@ -2034,12 +2034,40 @@ function renderPkgCard(p) {
   </div>`;
 }
 
+// The Visa tab is the Visa Catalogue itself (same list the WhatsApp bot and menu use), plus any
+// older packages saved with the type "Visa Package" — so the two screens can never disagree.
+function pkgVisaItems(){
+  return [..._taVisas.map(v=>({kind:'visa',v})),..._taPackages.filter(p=>p.type==='visa').map(p=>({kind:'pkg',p}))];
+}
+function renderVisaPkgCard(v){
+  const color=pkgTypeColor('visa');
+  const title=[v.visa_country,VISA_TYPE_LABELS[v.visa_type]||v.visa_type].filter(Boolean).join(' · ');
+  return `
+  <div class="pkg-card" style="--pkg-accent:${color};--pkg-accent-soft:${color}1a" onclick="openVisaModal('${v.Id}')" data-visa-id="${esc(String(v.Id))}">
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:10px">
+      <span style="display:flex;gap:4px;flex-wrap:wrap"><span class="pkg-type-badge">visa</span>${v.status==='inactive'?'<span class="pkg-type-badge" style="background:#FEE2E2;color:#991B1B">inactive</span>':''}</span>
+      <span style="font-size:10.5px;color:var(--muted)" title="Edited in 🛂 Visa Catalogue">🛂 Visa Catalogue</span>
+    </div>
+    <div class="pkg-name">${esc(title||'—')}</div>
+    <div class="pkg-meta">${esc(VISA_DURATION_LABELS[v.duration]||v.duration||'—')} · ${esc(v.entry_type||'—')}${v.processing_time?` · ⏱️ ${esc(v.processing_time)}`:''}</div>
+    <div style="display:flex;align-items:baseline;gap:4px;margin-top:auto">
+      <span class="pkg-price">${esc(v.currency||'AED')} ${(parseFloat(v.adult_price)||0).toLocaleString()}</span>
+      <span class="pkg-price-sub">/ adult</span>
+    </div>
+  </div>`;
+}
 function filterPkgs(type) {
   document.querySelectorAll('[id^="pkgF_"]').forEach(b=>b.classList.remove('active'));
   const active=$id('pkgF_'+(type||'all').replace(':','_'));
   if(active) active.classList.add('active');
   const grid=$id('pkgGrid');if(!grid)return;
   const region=String(type||'').startsWith('region:')?type.slice(7):'';
+  if(type==='visa'){
+    const items=pkgVisaItems();
+    grid.innerHTML=`<div style="grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12.5px;color:var(--muted)"><span>🛂 These are your <b>Visa Catalogue</b> visas — the same list your WhatsApp bot and menu offer. Add or edit them here or in Visa Catalogue.</span><button class="btn btn-primary btn-sm" onclick="openVisaModal()">+ New Visa</button></div>`
+      +(items.length?items.map(x=>x.kind==='visa'?renderVisaPkgCard(x.v):renderPkgCard(x.p)).join(''):'<div style="grid-column:1/-1;text-align:center;padding:40px;color:var(--muted);font-size:13px">No visas yet — tap <b>+ New Visa</b>.</div>');
+    return;
+  }
   const filtered=region?_taPackages.filter(p=>pkgRegion(p)===region):type?_taPackages.filter(p=>p.type===type):_taPackages;
   grid.innerHTML=filtered.length?filtered.map(p=>renderPkgCard(p)).join(''):'<div style="grid-column:1/-1;text-align:center;padding:40px;color:var(--muted);font-size:13px">No packages in this category</div>';
 }
@@ -4170,14 +4198,20 @@ async function saveVisa(){
   try{
     await taEnsureColumns('visas');
     if(_editVisaId) await taUpdate('visas',_editVisaId,v); else await taCreate('visas',v);
-    msg.textContent='✓ Saved';_taLoaded=false;setTimeout(async()=>{closeModal('modalVisa');await taLoad(['visas']);renderAgencySubPage('visas');},600);
+    msg.textContent='✓ Saved';_taLoaded=false;setTimeout(async()=>{closeModal('modalVisa');await taLoad(['visas']);taAfterVisaChange();},600);
   }catch(e){msg.textContent='Error: '+e.message;msg.className='save-msg err';}
   finally{btn.disabled=false;}
 }
 
+// After a visa is saved or deleted: back to the page it was opened from (Visa Catalogue, or
+// Package Catalogue's Visa tab).
+function taAfterVisaChange(){
+  if(_taPage==='packages'){renderAgencySubPage('packages');filterPkgs('visa');}
+  else renderAgencySubPage('visas');
+}
 async function deleteVisa(id){
   if(!confirm('Delete this visa?'))return;
-  await taDeleteRow('visas',id);_taLoaded=false;await taLoad(['visas']);renderAgencySubPage('visas');
+  await taDeleteRow('visas',id);_taLoaded=false;await taLoad(['visas']);taAfterVisaChange();
 }
 
 /* ── TA: GROUP FARE ── */

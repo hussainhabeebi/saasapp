@@ -36,7 +36,7 @@ import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestin
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
 import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airHumanNote,airChosenReminderText,airSameQuestion,airHandoverText,AIR_RESUME_TEXT} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
-import {LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine} from './live-travel-wa-menu.js';
+import {LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine,ltVisaAsk,ltVisaMatchRows} from './live-travel-wa-menu.js';
 import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyContextLines,taResortLeadCategory,taPropertyFolderId,TA_PROPERTY_FOLDER_SEND_EXPLICIT,TA_PROPERTY_FOLDER_SEND_VOLUNTEERED,taPropertiesSorted} from './ta-properties.js';
 import {TA_PKG_PREFIX,TA_PKG_PDF_PREFIX,TA_PKG_ENQUIRE_PREFIX,taFindPackageInText,taPackagesForLocation,taPackageHasMedia,taPackageMediaItems,taMoney,taPackagePrice,taPackageFollowUp,taMatchItinerary,taPackageItineraryText,taBuildItineraryPdf,taFetchItineraryAssets,taItineraryPdfName,taPrepareImage,TA_PKG_REGIONS,TA_PKG_REGION_PREFIX,taPackageRegion,taPackageRegionCounts,taRegionInText,taPackagesNamedInText,taPackageListRows,taPackagesByKeyword,taPackageKeywords} from './travel-itinerary.js';
 import {travelStaleProcessClient,travelAutoFollowupOn} from './travel-status-auto.js';
@@ -27320,7 +27320,9 @@ async function handleLtTravelFlows(request,env,sub=''){
 export async function engineHandleTravelMenu(env,c,clientId,state,phone,inboxId,userText,mediaType,isNewLead){
   if(mediaType!=='text'||!ltTravelFlowOn(c))return null;
   const text=String(userText||'').trim();
-  if(!text||text.length>60)return null;
+  // A typed visa question may be longer than a menu word ("dubai visit visa 60 days price?").
+  const visaAsk=ltVisaAsk(text);
+  if(!text||(text.length>60&&!visaAsk))return null;
   const upper=text.toUpperCase(),tapped=upper.startsWith(LT_MENU_VALUE_PREFIX),wantsMenu=ltMenuIsMenuRequest(text),greeting=ltMenuIsGreeting(text);
   const portalTap=/^(TPORTAL|TENQUIRE):([a-z_]+):(.+)$/i.exec(text);
   const wantsAgent=/^(?:👤\s*)?talk\s+to\s+(?:an?\s+)?(?:agent|human|person|team)$/i.test(text);
@@ -27356,6 +27358,25 @@ export async function engineHandleTravelMenu(env,c,clientId,state,phone,inboxId,
       buttons:[{title:'✅ Enquire Now',value:`${LT_ENQUIRE_PREFIX}${source}:${row.id}`},...help].slice(0,3)}};
   }
   const item=ltMenuMatch(menu,text);
+  // A typed visa question → the matching visas from the Visa Catalogue (the menu's 🛂 Visa
+  // Services rows); a tap on one shows its details (the TPORTAL tap above).
+  if(!item&&visaAsk&&!tapped&&!wantsMenu&&!greeting){
+    const vItem=ltMenuVisibleItems(menu).find(i=>i.action==='portal'&&i.source==='visas');
+    const all=vItem?await ltPortalListings(env,c,clientId,'visas',cache):[];
+    if(all.length){
+      await ltClearChatSearchDraft(env,clientId,phone).catch(()=>{});
+      const m=ltVisaMatchRows(all,text),rows=m.rows.slice(0,10);
+      const label=m.matched&&m.words.length?m.words.slice(0,2).map(w=>w[0].toUpperCase()+w.slice(1)).join(' ')+' ':'';
+      const reply=!m.matched
+        ?`We don't have that visa listed 🙏 Here's what we offer 👇\nTap *View list* for details.`
+        :`🛂 We have ${rows.length===1?`1 ${label}visa`:`${rows.length} ${label}visas`} 👇\nTap *View list* for details.`;
+      const options=rows.map(r=>({title:r.title,value:`${LT_PORTAL_PREFIX}visas:${r.id}`,description:r.description}));
+      const interactive={type:'list',body:{text:reply.slice(0,1024)},action:{button:'View list',sections:[{title:'Visas',
+        rows:options.map(o=>({id:o.value,title:engineTruncateButtonTitle(o.title,24),...(o.description?{description:engineTruncateButtonTitle(o.description,72)}:{})}))}]}};
+      return {turn:{route:'travel_menu',next:state.stage||'new',preserveCrmStage:true,lang,buttons:[],text:reply,serviceCategory:vItem.category||'Visa',historyUserText:text,
+        deliver:()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,reply,options,{interactive})}};
+    }
+  }
   if(!item&&!tapped&&!wantsMenu&&!greeting)return null;
   // Any menu choice other than flights ends an open flight-search draft, so a visa or package
   // answer is never read as a route.
