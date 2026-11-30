@@ -98,3 +98,19 @@ test('learned corrections are listed and can be switched off or deleted', async 
   await page.evaluate(() => bqCorrectionDelete(2));
   await expect(list).not.toContainText('Shall I book 12 Dec?');
 });
+
+test('changing a switch saves at once without pressing Save, and keeps other settings', async ({ page }) => {
+  await setup(page, { bp_empathy: true });
+  // @ts-ignore
+  await page.evaluate(() => populateBotBehaviorPage());
+  await page.evaluate(() => {
+    const sel = document.getElementById('cfg_bq_facts_only');
+    sel.value = 'Yes'; sel.dispatchEvent(new Event('change'));
+  });
+  // @ts-ignore
+  await expect.poll(() => page.evaluate(() => window.__saved.length)).toBe(1);
+  // @ts-ignore
+  const saved = JSON.parse((await page.evaluate(() => window.__saved))[0].bot_config);
+  expect(saved).toEqual({ bq_facts_only: true, bp_empathy: true });
+  await expect.poll(() => page.evaluate(() => document.querySelector('#cfg_bq_facts_only + .save-msg').textContent)).toBe('✓ Saved');
+});
