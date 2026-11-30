@@ -2915,9 +2915,18 @@ function updateListTplPill(){
 async function loadLeads(){
   try{
     const leadsTable=clientRecord.nocodb_leads_table||CONFIG.LEADS_TABLE_ID;
-    const url=`${CONFIG.NOCODB_BASE}/api/v2/tables/${leadsTable}/records?where=(ClientId,eq,${clientId})&limit=5000&sort=-Date`;
-    const data=await ncGet(url);
-    allLeads=data.list||[];
+    // Paged: the server caps one request at 1000 rows (leads-d1.js MAX_LIMIT / NocoDB's default),
+    // so the old single limit=5000 request silently left every audience at ~1000 leads.
+    const base=`${CONFIG.NOCODB_BASE}/api/v2/tables/${leadsTable}/records?where=(ClientId,eq,${clientId})&sort=-Date`;
+    const PAGE=1000, MAX=50000, list=[];
+    for(let offset=0; list.length<MAX;){
+      const data=await ncGet(`${base}&limit=${PAGE}&offset=${offset}`);
+      const rows=data.list||[];
+      list.push(...rows); offset+=rows.length;
+      if(!rows.length||data.pageInfo?.isLastPage||(!data.pageInfo&&rows.length<PAGE)) break;
+    }
+    const seenIds=new Set();
+    allLeads=list.filter(l=>!seenIds.has(l.Id)&&seenIds.add(l.Id));
     updateSidebarStats();
     renderClassificationTab();
 
