@@ -18778,14 +18778,15 @@ function renderBillingPlanList(){
     else renderRzpLinkList(wrap);
     return;
   }
-  const plans=(_billingPlansCache||[]).filter(p=>(p.currency||'').toUpperCase()===_billingCurrency);
+  const plans=(_billingPlansCache||[]).filter(p=>(p.currency||'').toUpperCase()===_billingCurrency)
+    .sort((a,b)=>(a.unit_amount||0)-(b.unit_amount||0));
   if(!plans.length){ wrap.innerHTML=`<div class="s-note">No plans available in ${esc(_billingCurrency)} right now.</div>`; return; }
   wrap.innerHTML=plans.map(p=>{
     const amount=((p.unit_amount||0)/100).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
     const period=p.interval?`/${p.interval_count>1?p.interval_count+' ':''}${p.interval}`:'';
     return `<div class="card" style="padding:12px 14px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:10px">
       <div><strong>${esc(p.name)}</strong><div class="s-note">${esc((p.currency||'').toUpperCase())} ${amount}${esc(period)}</div></div>
-      <button class="save-btn" onclick="subscribeToPlan('${esc(p.price_id)}')">Subscribe</button>
+      <button class="save-btn" onclick="subscribeToPlan('${escAttr(p.price_id)}', this)">Subscribe</button>
     </div>`;
   }).join('');
 }
@@ -18798,18 +18799,27 @@ function requireBillingEmailOrExplain(){
   if(field) field.focus();
   return false;
 }
-async function subscribeToPlan(price_id){
+// Shared by the plan list's Subscribe and Compare plans' Choose (billingChoosePlan) — same Stripe
+// Checkout either way. Feedback lands next to whichever button was clicked, not off-screen.
+async function subscribeToPlan(price_id, btn){
   const wrap=$id('billingPricingTableWrap');
+  const host=btn?.closest('.bp-tier')||wrap;
+  const note=html=>{ host.querySelector(':scope > .bp-sub-note')?.remove(); host.insertAdjacentHTML('beforeend', `<div class="s-note bp-sub-note" style="margin-top:6px">${html}</div>`); };
   if(!requireBillingEmailOrExplain()){
-    wrap.insertAdjacentHTML('beforeend', '<div class="s-note">Set your Billing Email in Company Profile above first — that\'s the address your Stripe account and invoices will use.</div>');
+    note('Set your Billing Email in Company &amp; GST details below first — that\'s the address your Stripe account and invoices will use.');
     return;
   }
+  const label=btn?.textContent;
+  if(btn){ btn.disabled=true; btn.textContent='Opening checkout…'; }
   try{
     const r=await fetch(`${CONFIG.WORKER_BASE}/billing/checkout-subscription`,{method:'POST',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify({price_id})});
     const data=await r.json();
     if(!r.ok) throw new Error(data.error||'HTTP '+r.status);
     window.location.href=data.url;
-  }catch(e){ wrap.insertAdjacentHTML('beforeend', `<div class="s-note">Error: ${esc(e.message)}</div>`); }
+  }catch(e){
+    if(btn){ btn.disabled=false; btn.textContent=label; }
+    note(`Error: ${esc(e.message)}`);
+  }
 }
 
 const BILLING_PAST_DUE_COPY={
@@ -19156,7 +19166,7 @@ async function billingChoosePlan(tierKey, btn){
   if(price.gateway==='razorpay_link'){ window.open(price.link, '_blank', 'noopener'); return; }
   if(!billingHasActivePlan(clientRecord)){
     if(price.gateway==='razorpay') return subscribeRazorpay(price.id, btn);
-    return subscribeToPlan(price.id);
+    return subscribeToPlan(price.id, btn);
   }
   if(provider==='manual') return billingScrollTo('billingHelpCard');
   const tiers=_billingOverview.tiers, cur=tiers.findIndex(x=>x.key===_billingOverview.plan?.tier);

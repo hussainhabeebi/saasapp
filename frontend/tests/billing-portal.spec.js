@@ -191,3 +191,31 @@ test('non-Indian new customer: AED is picked automatically and Choose goes to St
   await page.waitForURL('https://checkout.stripe.com/c/pay/cs_1');
   expect(calls.find((c) => c.path === '/billing/checkout-subscription').body).toEqual({ price_id: 'price_s_aed' });
 });
+
+test('Compare plans Choose and the plan list Subscribe open the same Stripe checkout; errors show on the clicked card', async ({ page }) => {
+  const plans = [
+    { price_id: 'price_s_aed', name: 'Standard', unit_amount: 9900, currency: 'aed', interval: 'month', interval_count: 1 },
+    { price_id: 'price_b_aed', name: 'Basic', unit_amount: 4900, currency: 'aed', interval: 'month', interval_count: 1 },
+  ];
+  const calls = await setup(page, { Id: 7 }, (p) => {
+    if (p === '/billing/portal/overview') return { json: overview({ provider: '', status: '', has_plan: false, status_info: { label: 'No plan', tone: 'off' }, plan: { name: '', tier: '', tier_label: 'Legacy' }, payment_method: null, suggested_currency: 'AED' }) };
+    if (p === '/billing/razorpay/plans') return { json: { ok: true, enabled: true, plans: [] } };
+    if (p === '/billing/plans') return { json: { ok: true, plans } };
+    if (p === '/billing/checkout-subscription') return { json: { ok: true, url: 'https://checkout.stripe.com/c/pay/cs_2' } };
+    return null;
+  });
+  // Sorted by price, like Compare plans.
+  await expect(page.locator('#billingPricingTableWrap strong').first()).toHaveText('Basic');
+  // No billing email yet: the warning shows on the card that was clicked, nothing is sent.
+  const std = page.locator('#billingCompare .bp-tier').nth(1);
+  await std.getByRole('button', { name: 'Choose' }).click();
+  await expect(std.locator('.bp-sub-note')).toContainText('Billing Email');
+  expect(calls.some((c) => c.path === '/billing/checkout-subscription')).toBe(false);
+  // With an email, Choose sends the same price id the list's Subscribe does.
+  await page.evaluate(() => { /* @ts-ignore */ clientRecord.billing_email = 'b@acme.ae'; });
+  await page.route('https://checkout.stripe.com/**', (r) => r.fulfill({ contentType: 'text/html', body: 'stripe' }));
+  await std.getByRole('button', { name: 'Choose' }).click();
+  await page.waitForURL('https://checkout.stripe.com/c/pay/cs_2');
+  const listPrice = plans.find((p) => p.name === 'Standard').price_id;
+  expect(calls.find((c) => c.path === '/billing/checkout-subscription').body).toEqual({ price_id: listPrice });
+});
