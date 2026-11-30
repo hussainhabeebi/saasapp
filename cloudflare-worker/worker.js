@@ -34,7 +34,7 @@ import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow
 import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsrSettings,dsrNormalizeSettings,dsrSettingsPatch,dsrMatch,dsrMatchAll,dsrRotationKey,dsrPickRoundRobin,dsrDestinationLabel,dsrCustomerText,dsrChatButton,dsrStaffAlertParams,dsrStaffAlertText,dsrCustomerTemplateParams,dsrNoteText,dsrStaffLocations,dsrLocationAllowed} from './dest-staff-routing.js';
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
-import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airHumanNote,airChosenReminderText,airSameQuestion,airHandoverText,AIR_RESUME_TEXT} from './airindia-flow.js';
+import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airHumanNote,airChosenReminderText,airSameQuestion,airHandoverText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
 import {LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine,ltVisaAsk,ltVisaMatchRows} from './live-travel-wa-menu.js';
 import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyContextLines,taResortLeadCategory,taPropertyFolderId,TA_PROPERTY_FOLDER_SEND_EXPLICIT,TA_PROPERTY_FOLDER_SEND_VOLUNTEERED,taPropertiesSorted} from './ta-properties.js';
@@ -26607,8 +26607,11 @@ async function airClear(env,clientId,phone){
 }
 // One AI call: answers only from the bot prompt + knowledge base, two lines at most.
 // {known:false} = not covered (the bot then stays quiet); null = the AI is unavailable.
-async function airAiTurn(env,c,state,text,lang){
-  const p=airBuildAiPrompt({text,agency:c.lt_flyindo_agency_name||c.client_name||'',mainPrompt:c.main_prompt||'',kb:engineSelectKb(c.kb_summary||'','QUESTION'),
+async function airAiTurn(env,c,state,text,lang,clientId=c.Id){
+  // The agency's live catalogue (packages, Umrah groups, visas, cars, fares) — the same list the
+  // normal bot answers travel questions from — so a product question is never "out of scope".
+  const catalogue=await engineBuildTravelContext(env,c,clientId).catch(()=>'');
+  const p=airBuildAiPrompt({text,agency:c.lt_flyindo_agency_name||c.client_name||'',mainPrompt:c.main_prompt||'',kb:engineSelectKb(c.kb_summary||'','QUESTION'),catalogue,
     history:state.activeHistory||state.history||[],langName:ENGINE_LANG_NAMES[lang]||lang});
   const system=engineWithContacts(p.system,await bcForBot(env,c).catch(()=>null));
   const raw=await engineGeminiGenerateWithFallback(env,c,system,p.user,{json:true,maxOutputTokens:300,temperature:0.2,caller:'airindia'}).catch(()=>null);
@@ -26929,7 +26932,45 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
       return null;
     }}};
   };
+  // Catalogue lists (Visa Catalogue, packages, Umrah groups, attestation, cars, fares): the same
+  // rows and detail cards as the travel menu's lists. A typed product question gets the matching
+  // items; nothing specific → everything in that list.
+  const catalogueTurn=async(source)=>{
+    const meta=LT_PORTAL_SOURCES[source];
+    if(!meta)return null;
+    const all=await ltPortalListings(env,c,clientId,source,new Map()).catch(()=>[]);
+    if(!all.length)return null;
+    let rows=all,matched=true,words=[];
+    if(source==='packages'){
+      const pk=await taReadRecords(env,c,clientId,'packages').catch(()=>[]);
+      const hit=taPackagesByKeyword(pk,text);
+      const one=hit.length?null:taFindPackageInText(pk,text);
+      const ids=new Set((hit.length?hit:one?[one]:[]).map(p=>taPkgId(p)));
+      if(ids.size)rows=all.filter(r=>ids.has(r.id));
+    }else{
+      ({rows,matched,words}=ltVisaMatchRows(all,text));
+    }
+    rows=(rows.length?rows:all).slice(0,10);
+    await airSave(env,clientId,phone,{...keep,t:stamp});
+    const label=source==='visas'&&matched&&words.length?words.slice(0,2).map(w=>w[0].toUpperCase()+w.slice(1)).join(' ')+' ':'';
+    const noun=meta.noun,many=noun.endsWith('s')?noun:`${noun}s`;
+    const reply=!matched
+      ?`We don't have that listed 🙏 Here's what we offer 👇\nTap *View list* for details.`
+      :`${meta.emoji} We have ${rows.length===1?`1 ${label}${noun}`:`${rows.length} ${label}${many}`} 👇\nTap *View list* for details.`;
+    const options=rows.map(r=>({title:r.title,value:`${LT_PORTAL_PREFIX}${source}:${r.id}`,description:r.description}));
+    const interactive={type:'list',body:{text:reply.slice(0,1024)},action:{button:'View list',sections:[{title:engineTruncateButtonTitle(meta.label,24),
+      rows:options.map(o=>({id:o.value,title:engineTruncateButtonTitle(o.title,24),...(o.description?{description:engineTruncateButtonTitle(o.description,72)}:{})}))}]}};
+    return {turn:{...base,text:reply,serviceCategory:meta.category,deliver:()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,reply,options,{interactive})}};
+  };
   switch(d.type){
+    case 'portal':{
+      const meta=LT_PORTAL_SOURCES[d.source];
+      const row=meta?(await ltPortalListings(env,c,clientId,d.source,new Map()).catch(()=>[])).find(r=>r.id===d.id):null;
+      if(!row)return backTurn(`Sorry, that ${meta?.noun||'item'} is no longer available 🙏`);
+      const turn=await backTurn(row.detail||row.title);
+      turn.turn.serviceCategory=meta.category;
+      return turn;
+    }
     case 'welcome':{
       await airSave(env,clientId,phone,{step:'menu',muted:false});
       const t=d.resume?'How can I help? Tap *Menu* or just ask 👇':airWelcomeText(agency,c.lt_airindia_bot_name);
@@ -26949,7 +26990,7 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
       return handoverTurn();
     case 'topic':{
       const topic=AIR_TOPICS[d.key];
-      const ai=await airAiTurn(env,c,state,topic.question,lang).catch(()=>null);
+      const ai=await airAiTurn(env,c,state,topic.question,lang,clientId).catch(()=>null);
       const answer=ai?.known?ai.answer:'Our staff will share the details shortly 🙏';
       return backTurn(answer);
     }
@@ -27000,7 +27041,15 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
         deliver:async()=>{await airSendCheckout(env,c,clientId,convId,phone,inboxId,f,lang,{note});return null;}}};
     }
     default:{
-      const ai=await airAiTurn(env,c,state,text,lang).catch(()=>null);
+      // A product question → that catalogue's list (visas share the travel menu's matcher).
+      const src=ltVisaAsk(text)?'visas':airCatalogueAsk(text);
+      if(src){const t=await catalogueTurn(src);if(t)return t;}
+      if(!src){
+        // A package named by its keywords ("Baku trip", "Kashmir honeymoon") → that package.
+        const pk=await taReadRecords(env,c,clientId,'packages').catch(()=>[]);
+        if(pk.length&&(taPackagesByKeyword(pk,text).length||taFindPackageInText(pk,text))){const t=await catalogueTurn('packages');if(t)return t;}
+      }
+      const ai=await airAiTurn(env,c,state,text,lang,clientId).catch(()=>null);
       if(ai?.agent&&human)return handoverTurn();
       if(ai?.book){
         await airSave(env,clientId,phone,{step:'form',muted:false});
@@ -27012,7 +27061,7 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
       // Not covered by the prompt / knowledge base (or the AI is unavailable): the same question
       // again → silent handover; otherwise no answer, the team is told, and the flow comes back.
       if(human&&st?.lastUnknown&&airSameQuestion(text,st.lastUnknown))return {silent:true,handover:true};
-      return humanTurn(ai?.topic||"");
+      return humanTurn(ai?.topic||airTopicFromText(text));
     }
   }
 }

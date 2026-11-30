@@ -92,3 +92,62 @@ test('chat: "Dubai visa" lists the Visa Catalogue\'s Dubai visas; a tap shows th
     assert.match(r.turn.text,/^We don't have that visa listed/);
   }finally{ globalThis.fetch=realFetch; }
 });
+
+test('Airindia chat style: catalogue questions get the catalogue, never "our team will connect"', async()=>{
+  const { engineHandleAirIndia } = await import('./worker.js');
+  const DB=new D1Database(),env={DB,NOCODB_BASE:'https://nc.test',NOCODB_TOKEN:'nc',GEMINI_API_KEY:'k',AIRINDIA_FLOW_DELAY_MS:5};
+  const visas=[
+    {Id:1,client_id:'7',visa_country:'DUBAI',visa_type:'single_entry',duration:'60_days',adult_price:460,currency:'AED',processing_time:'1-3 Working Days',entry_type:'VISIT VISA',required_documents:'Passport\nPhoto',status:'active'},
+    {Id:2,client_id:'7',visa_country:'DUBAI',visa_type:'single_entry',duration:'30_days',adult_price:350,currency:'AED',entry_type:'VISIT VISA',status:'active'},
+    {Id:3,client_id:'7',visa_country:'SALAM AIR SHARJAH',visa_type:'single_entry',duration:'30_days',adult_price:1550,currency:'AED',status:'active'},
+  ];
+  const packages=[{Id:9,client_id:'7',name:'Baku 4N/5D',destination:'Baku',nights:4,currency:'AED',sell_price:1999,keywords:'baku, azerbaijan',inclusions:'["Flights","Hotel"]'}];
+  const realFetch=globalThis.fetch,meta=[],chatwoot=[],prompts=[];
+  let aiReply={known:false,answer:'',topic:'',book:false,agent:false};
+  globalThis.fetch=async(url,opts={})=>{
+    const u=String(url);
+    if(u.includes('generativelanguage.googleapis.com')){prompts.push(String(opts.body||''));return Response.json({candidates:[{content:{parts:[{text:JSON.stringify(aiReply)}]}}]});}
+    if(u.startsWith('https://nc.test/api/v2/tables/tvi/'))return Response.json({list:visas});
+    if(u.startsWith('https://nc.test/api/v2/tables/tpk/'))return Response.json({list:packages});
+    if(u.startsWith('https://nc.test/api/v2/tables/'))return Response.json({list:[]});
+    if(u.startsWith('https://graph.facebook.com/')){meta.push(JSON.parse(opts.body));return new Response('{}');}
+    if(u.startsWith('https://cw.test/')){const b=opts.body;chatwoot.push(typeof b==='string'?b:(b?.get?String(b.get('content')||''):''));return new Response('{"id":1}');}
+    return new Response('{}',{status:404});
+  };
+  try{
+    const c={Id:7,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',ta_table_ids:JSON.stringify({packages:'tpk',visas:'tvi',umrah_groups:'tum'}),
+      chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
+    const phone='+919778400001',state={convId:'61',stage:'new'};
+
+    // The screenshot: the very first message is a visa question → the Dubai visas, not a bare welcome.
+    let r=await engineHandleAirIndia(env,c,7,state,phone,'','Dubai visa details pls','text');
+    assert.equal(r.turn.text,'🛂 We have 2 Dubai visas 👇\nTap *View list* for details.');
+    assert.equal(prompts.length,0,'answered from the catalogue, no AI call');
+    await r.turn.deliver();
+    const rows=meta.at(-1).interactive.action.sections[0].rows;
+    assert.deepEqual(rows.map(x=>x.id),['TPORTAL:visas:1','TPORTAL:visas:2']);
+
+    // The tap → that visa's details now, the menu 5 seconds later.
+    r=await engineHandleAirIndia(env,c,7,state,phone,'',rows[0].id,'text');
+    assert.match(r.turn.text,/🛂 \*DUBAI Single Entry visa\*/);
+    assert.match(r.turn.text,/AED 460/);
+    const cw=chatwoot.length;
+    await r.turn.deliver();
+    assert.ok(chatwoot.slice(cw).some(b=>b.includes('AED 460')));
+
+    // A package named by its keywords → that package.
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','baku trip price?','text');
+    assert.match(r.turn.text,/^🏝️ We have 1 package 👇/);
+
+    // Anything else goes to the AI with the whole catalogue in its instructions.
+    aiReply={known:true,answer:'Our Baku 4N/5D is AED 1,999 per person.',topic:'Baku price',book:false,agent:false};
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','do you give student discounts?','text');
+    assert.match(prompts.at(-1),/Our products/);
+    assert.match(prompts.at(-1),/DUBAI/);
+
+    // Out of scope with no AI topic → the topic is taken from the message.
+    aiReply={known:false,answer:'',topic:'',book:false,agent:false};
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','canton fair details pls','text');
+    assert.equal(r.turn.text,'Our team will connect with you about *canton fair details* shortly 🙏');
+  }finally{ globalThis.fetch=realFetch; }
+});
