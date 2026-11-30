@@ -61,13 +61,15 @@ function rzpMethod(sub){
 // Every tier with its limits, included modules and the price it sells for per currency. INR is
 // only ever sold through Razorpay plans and AED/other currencies through Stripe — a Stripe INR
 // price is never offered, so Indian customers are always debited via Razorpay.
-export function buildTierCatalog(planTiers, planGatedModules, rzpPlans, stripePrices, useRazorpay){
+export function buildTierCatalog(planTiers, planGatedModules, rzpPlans, stripePrices, useRazorpay, tierForAmount){
   const out=Object.entries(planTiers).map(([key, t])=>({key, label:t.label, max_users:t.max_users, max_channels:t.max_channels,
     modules:t.modules.map(m=>planGatedModules[m]||m), prices:{}}));
   const byKey=Object.fromEntries(out.map(t=>[t.key, t]));
   for(const p of stripePrices||[]){
-    const tier=guessPlanTier(planTiers, p.name, p.metadata);
+    if(p.active===false) continue;
     const cur=String(p.currency||'').toUpperCase();
+    // A product name that doesn't say its tier still matches by its list amount (AED 99 → Basic …).
+    const tier=guessPlanTier(planTiers, p.name, p.metadata)||(tierForAmount?tierForAmount(p.unit_amount, cur):'');
     if(!byKey[tier]||!STRIPE_INTERVAL[p.interval]) continue;
     if(cur==='INR') continue;
     if(!byKey[tier].prices[cur]) byKey[tier].prices[cur]={amount:p.unit_amount, currency:cur, period:STRIPE_INTERVAL[p.interval], interval_count:p.interval_count||1, gateway:'stripe', id:p.price_id};
@@ -79,7 +81,18 @@ export function buildTierCatalog(planTiers, planGatedModules, rzpPlans, stripePr
   return out;
 }
 
-async function overview(env, deps, cid){
+// Which currency a customer without a plan should see first: INR (Razorpay) for Indian accounts —
+// a GSTIN, an Indian state, a +91 number, or browsing from India — AED (Stripe) for everyone else.
+export function suggestedCurrency(c, requestCountry){
+  if(String(c?.gstin||'').trim()) return 'INR';
+  const phone=String(c?.support_phone||c?.phone||'').replace(/[^\d+]/g, '');
+  if(/^(\+91|0091)\d{10}$/.test(phone)||/^91\d{10}$/.test(phone)) return 'INR';
+  if(phone.length>=11 && /^\+/.test(phone)) return 'AED';
+  if(String(requestCountry||'').toUpperCase()==='IN') return 'INR';
+  return requestCountry?'AED':'';
+}
+
+async function overview(env, deps, cid, requestCountry){
   const c=await deps.getClientById(env, cid);
   if(!c) return null;
   const provider=providerOf(c);
@@ -128,7 +141,8 @@ async function overview(env, deps, cid){
     has_plan:!!provider && !['canceled','incomplete_expired',''].includes(status) && !(provider==='razorpay' && ['created',...RZP_TERMINAL].includes(c.razorpay_status)),
     plan, renews_at:c.plan_renews_at||'', cancel_at_period_end:c.plan_cancel_at_period_end==='Yes', trial_end:trialEnd,
     payment_method:method,
-    tiers:buildTierCatalog(deps.planTiers, deps.planGatedModules, rzpPlans, stripePrices, useRzp),
+    tiers:buildTierCatalog(deps.planTiers, deps.planGatedModules, rzpPlans, stripePrices, useRzp, deps.planTierForAmount),
+    suggested_currency:suggestedCurrency(c, requestCountry),
     gst:{gstin:c.gstin||'', billing_state:c.billing_state||''},
     support:deps.supportContacts(env),
   };
@@ -310,7 +324,7 @@ export async function billingPortalHandleRoute(request, env, deps, url){
   if(!payload) return json({error:'Invalid or expired session'}, 401);
 
   if(p==='/billing/portal/overview' && m==='GET'){
-    const d=await overview(env, deps, payload.cid);
+    const d=await overview(env, deps, payload.cid, request.cf?.country||request.headers.get('cf-ipcountry')||'');
     return d?json(d):json({error:'Client not found'}, 404);
   }
   if(p==='/billing/portal/invoices' && m==='GET') return json({ok:true, invoices:await invoices(env, deps, payload.cid)});
@@ -327,7 +341,8 @@ export async function billingPortalHandleRoute(request, env, deps, url){
   if(p==='/billing/portal/stripe-change' && m==='POST'){
     const {price_id}=await request.json().catch(()=>({}));
     if(!deps.stripeConfigured(env)) return json({error:'Stripe is not configured on the server.'}, 500);
-    const allowed=(env.STRIPE_PLAN_PRICE_IDS||'').split(',').map(s=>s.trim()).filter(Boolean);
+    const allowed=deps.stripeAllowedPlanPriceIds?await deps.stripeAllowedPlanPriceIds(env)
+      :(env.STRIPE_PLAN_PRICE_IDS||'').split(',').map(s=>s.trim()).filter(Boolean);
     if(!allowed.includes(price_id)) return json({error:'Unknown plan.'}, 400);
     const c=await deps.getClientById(env, payload.cid);
     if(!c?.stripe_customer_id||!c.stripe_subscription_id) return json({error:'No card subscription to change.'}, 400);

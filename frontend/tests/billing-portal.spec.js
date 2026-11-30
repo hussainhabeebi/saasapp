@@ -174,3 +174,20 @@ test('no plan: compare plans lets a new customer choose, sticky says Choose a pl
   await page.waitForURL('https://rzp.io/i/new');
   expect(calls.find((c) => c.path === '/billing/razorpay/subscribe').body).toEqual({ plan_id: 'plan_std' });
 });
+
+test('non-Indian new customer: AED is picked automatically and Choose goes to Stripe Checkout', async ({ page }) => {
+  const calls = await setup(page, { Id: 7, billing_email: 'b@acme.ae' }, (p) => {
+    if (p === '/billing/portal/overview') return { json: overview({ provider: '', status: '', has_plan: false, status_info: { label: 'No plan', tone: 'off' }, plan: { name: '', tier: '', tier_label: 'Legacy' }, payment_method: null, suggested_currency: 'AED' }) };
+    if (p === '/billing/razorpay/plans') return { json: { ok: true, enabled: true, plans: [] } };
+    if (p === '/billing/plans') return { json: { ok: true, plans: [] } };
+    if (p === '/billing/checkout-subscription') return { json: { ok: true, url: 'https://checkout.stripe.com/c/pay/cs_1' } };
+    return null;
+  });
+  await page.route('https://checkout.stripe.com/**', (r) => r.fulfill({ contentType: 'text/html', body: 'stripe' }));
+  await expect(page.locator('#billingCompareNote')).toContainText('Prices in AED');
+  const std = page.locator('#billingCompare .bp-tier').nth(1);
+  await expect(std).toContainText('AED 99');
+  await std.getByRole('button', { name: 'Choose' }).click();
+  await page.waitForURL('https://checkout.stripe.com/c/pay/cs_1');
+  expect(calls.find((c) => c.path === '/billing/checkout-subscription').body).toEqual({ price_id: 'price_s_aed' });
+});

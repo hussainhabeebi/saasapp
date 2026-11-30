@@ -18,7 +18,7 @@ import {H3_NAV,H3_OTHER_LOCATION,h3IsStyle,h3LocationStepOn,h3LocKey,h3Locations
 import {ceoHandleRoute,ceoRunForAllClients} from './ceo-bot.js';
 import {FOUR_L_STYLE,FOUR_L_MAX_PHOTOS,fourLProductSizes,fourLAskedSizes,fourLStripSizes,fourLSizeCheck,fourLSizeReply,fourLSizeLabels,fourLProductsWithSizes,fourLProductsNamedIn,fourLProductImages,fourLPhotoCaption,fourLCardText,fourLFindProducts,fourLDedupeItems,fourLVariantTitle,fourLProductCard,fourLCheckoutText,fourLIsStyle,ecomStyleIsBabyCare,fourLDecide,fourLHandoffText,fourLExtraKeywords,fourLAgentLabel} from './four-l.js';
 import {buildHealthReport,healthOverall,healthRecurringIssues,healthCriticalAlerts,healthSummaryLine} from './health-report.js';
-import {rzpHandleRoute,logBillingEvent} from './razorpay-billing.js';
+import {rzpHandleRoute,logBillingEvent,guessPlanTier} from './razorpay-billing.js';
 import {billingPortalHandleRoute} from './billing-portal.js';
 import {aiReplyGate,aiReplyEnrollNew,aiReleaseChannel,aiCanTurnOnChannel,aiReplyStatus,aiAdminAction,aiAdminLog} from './ai-reply-access.js';
 import {accLedgerHandleRoute,accLedgerRunDaily,accLedgerOnExpenseCreated,accLedgerOnPaymentLinkPaid} from './accounting-ledger.js';
@@ -126,6 +126,14 @@ const PLAN_TIERS = {
   business_intelligence:{ label:'Business Intelligence', max_users:8, max_channels:5, modules:['appt_enabled','b2b_enabled','ta_enabled','recruit_enabled','hospitality_enabled','hospitality_pro_enabled','real_estate_enabled','matrimonial_enabled','ev_charging_enabled'] },
   marketing_pro:{ label:'Enterprise', max_users:15, max_channels:10, modules:['appt_enabled','b2b_enabled','ta_enabled','recruit_enabled','hospitality_enabled','hospitality_pro_enabled','real_estate_enabled','matrimonial_enabled','ev_charging_enabled'] }
 };
+// Monthly AED list price per tier (fils) — what Stripe sells each tier for in AED. Also matches a
+// Stripe AED price to its tier by amount when its product name doesn't say which tier it is.
+// Keep in step with CONFIG.BILLING_PRICE_LIST in dashboard.html.
+const PLAN_TIER_AED_PRICES = { basic:9900, standard:19900, business_intelligence:29900, marketing_pro:39900 };
+function planTierForAmount(amount, currency){
+  if(String(currency||'').toUpperCase()!=='AED') return '';
+  return Object.keys(PLAN_TIER_AED_PRICES).find(t=>PLAN_TIER_AED_PRICES[t]===Number(amount))||'';
+}
 // Human labels for the module fields PLAN_TIERS.modules refers to — shared by /billing/plan-status
 // (so dashboard.html can render a modules grid without hardcoding this list twice) and the
 // passthrough's upgrade-required error message.
@@ -10565,21 +10573,13 @@ async function handleBillingPlans(request, env){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
   if(!env.STRIPE_SECRET_KEY) return json({error:'Stripe is not configured on the server.'}, 500);
-  const ids=(env.STRIPE_PLAN_PRICE_IDS||'').split(',').map(s=>s.trim()).filter(id=>id && !id.startsWith('REPLACE_'));
   const plans=[];
-  for(const price_id of ids){
-    const {ok, data}=await stripeFetch(env, 'GET', `prices/${price_id}`, {expand:['product']});
-    if(!ok||!data?.id||data.active===false) continue;
+  for(const data of await stripePlanPrices(env)){
+    if(!data.active) continue;
     // INR is billed through Razorpay only (razorpay-billing.js) — never offer a Stripe INR price.
     if(String(data.currency||'').toLowerCase()==='inr') continue;
-    plans.push({
-      price_id:data.id,
-      name:data.nickname||data.product?.name||data.id,
-      unit_amount:data.unit_amount,
-      currency:data.currency,
-      interval:data.recurring?.interval||'',
-      interval_count:data.recurring?.interval_count||1
-    });
+    plans.push({price_id:data.price_id, name:data.name, unit_amount:data.unit_amount, currency:data.currency,
+      interval:data.interval, interval_count:data.interval_count});
   }
   return json({ok:true, plans});
 }
@@ -10589,8 +10589,7 @@ async function handleBillingCheckoutSubscription(request, env){
   if(!payload) return json({error:'Invalid or expired session'}, 401);
   if(!env.STRIPE_SECRET_KEY) return json({error:'Stripe is not configured on the server.'}, 500);
   const {price_id}=await request.json().catch(()=>({}));
-  const allowed=(env.STRIPE_PLAN_PRICE_IDS||'').split(',').map(s=>s.trim()).filter(Boolean);
-  if(!price_id||!allowed.includes(price_id)) return json({error:'Unknown plan.'}, 400);
+  if(!price_id||!(await stripeAllowedPlanPriceIds(env)).includes(price_id)) return json({error:'Unknown plan.'}, 400);
   const priceRes=await stripeFetch(env, 'GET', `prices/${price_id}`);
   if(String(priceRes.data?.currency||'').toLowerCase()==='inr')
     return json({error:'INR plans are billed through Razorpay — choose INR on the Billing page to pay with UPI / Indian cards / net-banking.'}, 400);
@@ -10817,11 +10816,19 @@ async function syncSubscriptionFields(env, clientId, sub){
   const periodEnd=item?.current_period_end||sub.current_period_end;
   // A price without a nickname used to be saved as its raw id (price_1Tq…); use the product name.
   let planName=price?.nickname||(typeof price?.product==='object'?price.product?.name:'')||'';
-  if(!planName && price?.id){
+  let productMeta=typeof price?.product==='object'?(price.product?.metadata||{}):null;
+  if((!planName||!productMeta) && price?.id){
     const r=await stripeFetch(env, 'GET', `prices/${price.id}`, {expand:['product']}).catch(()=>null);
-    planName=r?.ok?(r.data?.nickname||r.data?.product?.name||''):'';
+    if(!planName) planName=r?.ok?(r.data?.nickname||r.data?.product?.name||''):'';
+    productMeta=r?.ok?(r.data?.product?.metadata||{}):{};
   }
+  // Paid/trialing on a price that maps to a tier → apply that tier's limits, as razorpay-billing.js
+  // does. Never cleared on cancel: an empty plan_tier means "legacy, unlimited".
+  const tier=price?guessPlanTier(PLAN_TIERS, planName, {...(productMeta||{}), ...(price.metadata||{})})||planTierForAmount(price.unit_amount, price.currency):'';
+  const tierPatch=tier && ['active','trialing','past_due'].includes(sub.status)?{plan_tier:tier}:{};
+  if(tierPatch.plan_tier) await ensureClientColumns(env, ['plan_tier']);
   await patchClientFields(env, clientId, {
+    ...tierPatch,
     billing_provider:'stripe',
     stripe_subscription_id:sub.id,
     plan_status:sub.status,
@@ -11149,17 +11156,73 @@ async function listAllClientRecords(env){
 }
 // The live Stripe plan prices (STRIPE_PLAN_PRICE_IDS) with metadata — the source the Razorpay
 // "Import from Stripe" button copies, and what the admin overview prices Stripe MRR with.
+function stripePriceRow(data, extraMeta){
+  return {price_id:data.id, name:data.nickname||data.product?.name||data.id, unit_amount:data.unit_amount, currency:data.currency,
+    interval:data.recurring?.interval||'', interval_count:data.recurring?.interval_count||1, active:data.active!==false,
+    metadata:{...(data.product?.metadata||{}), ...(data.metadata||{}), ...(extraMeta||{})}};
+}
+// AED plan prices on Stripe, one per tier, found by lookup_key (lv_plan_<tier>_aed_monthly) — so a
+// tier sells in AED through Stripe Checkout without its price id having to be pasted into
+// STRIPE_PLAN_PRICE_IDS. ensureStripeAedPlanPrices creates any that are missing (idempotent: the
+// product id and lookup_key are fixed, so a second run or a race finds the first one's objects).
+const STRIPE_AED_LOOKUP=tier=>`lv_plan_${tier}_aed_monthly`;
+async function stripeAedLookupPrices(env){
+  const tiers=Object.keys(PLAN_TIER_AED_PRICES);
+  const {ok, data}=await stripeFetch(env, 'GET', 'prices', {lookup_keys:tiers.map(STRIPE_AED_LOOKUP), active:'true', expand:['data.product'], limit:100});
+  if(!ok) return [];
+  return (data?.data||[]).map(p=>{
+    const tier=tiers.find(t=>STRIPE_AED_LOOKUP(t)===p.lookup_key);
+    return tier?stripePriceRow(p, {plan_tier:tier}):null;
+  }).filter(Boolean);
+}
+async function ensureStripeAedPlanPrices(env){
+  if(!env.STRIPE_SECRET_KEY) return {ok:false, error:'Stripe is not configured on the server.'};
+  const existing=await stripeAedLookupPrices(env);
+  const created=[], errors=[];
+  for(const [tier, amount] of Object.entries(PLAN_TIER_AED_PRICES)){
+    if(existing.some(p=>p.metadata.plan_tier===tier)) continue;
+    const productId=`lv_plan_${tier}`;
+    let prod=await stripeFetch(env, 'GET', `products/${productId}`);
+    if(!prod.ok) prod=await stripeFetch(env, 'POST', 'products', {id:productId, name:`Leadvyne ${PLAN_TIERS[tier].label}`, metadata:{plan_tier:tier}});
+    if(!prod.ok){ errors.push(`${tier}: ${prod.data?.error?.message||'product failed'}`); continue; }
+    const price=await stripeFetch(env, 'POST', 'prices', {product:productId, currency:'aed', unit_amount:amount,
+      recurring:{interval:'month'}, lookup_key:STRIPE_AED_LOOKUP(tier), nickname:PLAN_TIERS[tier].label, metadata:{plan_tier:tier}});
+    if(price.ok) created.push({tier, price_id:price.data.id});
+    else errors.push(`${tier}: ${price.data?.error?.message||'price failed'}`);
+  }
+  return {ok:!errors.length, created, errors};
+}
+// Once per isolate: if a tier has no AED Stripe price at all, create the missing ones, so the
+// Billing page's AED "Choose" buttons go to Stripe Checkout instead of "Talk to us".
+let _stripeAedEnsured=null;
 async function stripePlanPrices(env){
   if(!env.STRIPE_SECRET_KEY) return [];
   const ids=(env.STRIPE_PLAN_PRICE_IDS||'').split(',').map(s=>s.trim()).filter(id=>id && !id.startsWith('REPLACE_'));
-  const rows=await Promise.all(ids.map(async price_id=>{
-    const {ok, data}=await stripeFetch(env, 'GET', `prices/${price_id}`, {expand:['product']});
-    if(!ok||!data?.id) return null;
-    return {price_id:data.id, name:data.nickname||data.product?.name||data.id, unit_amount:data.unit_amount, currency:data.currency,
-      interval:data.recurring?.interval||'', interval_count:data.recurring?.interval_count||1, active:data.active!==false,
-      metadata:{...(data.product?.metadata||{}), ...(data.metadata||{})}};
-  }));
-  return rows.filter(Boolean);
+  const fetchAll=async()=>{
+    const [rows, lookup]=await Promise.all([
+      Promise.all(ids.map(async price_id=>{
+        const {ok, data}=await stripeFetch(env, 'GET', `prices/${price_id}`, {expand:['product']});
+        return ok&&data?.id?stripePriceRow(data):null;
+      })),
+      stripeAedLookupPrices(env).catch(()=>[]),
+    ]);
+    const out=rows.filter(Boolean);
+    for(const p of lookup) if(!out.some(x=>x.price_id===p.price_id)) out.push(p);
+    return out;
+  };
+  let out=await fetchAll();
+  const aedTiers=new Set(out.filter(p=>p.active && String(p.currency).toLowerCase()==='aed').map(p=>p.metadata.plan_tier||guessPlanTier(PLAN_TIERS, p.name, p.metadata)||planTierForAmount(p.unit_amount, 'AED')));
+  if(!_stripeAedEnsured && Object.keys(PLAN_TIER_AED_PRICES).some(t=>!aedTiers.has(t))){
+    _stripeAedEnsured=ensureStripeAedPlanPrices(env).catch(e=>({ok:false, errors:[String(e?.message||e)]}));
+    const r=await _stripeAedEnsured;
+    if(r.created?.length) out=await fetchAll();
+    else if(!r.ok) console.warn('ensureStripeAedPlanPrices:', (r.errors||[r.error]).join('; '));
+  }
+  return out;
+}
+// Every price id a customer may check out with: STRIPE_PLAN_PRICE_IDS plus the AED lookup-key prices.
+async function stripeAllowedPlanPriceIds(env){
+  return (await stripePlanPrices(env)).filter(p=>p.active).map(p=>p.price_id);
 }
 // Billing page → "Already paid via a link?" — a Stripe subscription started outside our checkout
 // (a payment link) linked by its ID. billing_provider is set first: syncSubscriptionFields skips
@@ -11173,7 +11236,7 @@ async function linkStripeSubscription(env, clientId, sub){
 }
 const BILLING_PORTAL_DEPS={
   json, requireSession, requireAdminSession, getClientById, findClientByField, stripeFetch, stripeConfigured:env=>!!env.STRIPE_SECRET_KEY, stripePlanPrices,
-  planTiers:PLAN_TIERS, planGatedModules:PLAN_GATED_MODULES,
+  planTiers:PLAN_TIERS, planGatedModules:PLAN_GATED_MODULES, planTierForAmount, stripeAllowedPlanPriceIds,
   // Billing page → "Need help with billing?" — either can be left unset to hide that button.
   supportContacts:env=>({email:env.BILLING_SUPPORT_EMAIL||'', whatsapp:String(env.BILLING_SUPPORT_WHATSAPP||'').replace(/\D/g,'')}),
   linkStripeSubscription, rzpDeps:()=>RZP_DEPS,
@@ -50027,6 +50090,7 @@ export default {
       else if(url.pathname==='/ecom/order-phones' && request.method==='GET'){ res=await handleEcomOrderPhones(request, env); }
       else if(url.pathname==='/billing/usage' && request.method==='GET'){ res=await handleBillingUsage(request, env); }
       else if(url.pathname==='/billing/plans' && request.method==='GET'){ res=await handleBillingPlans(request, env); }
+      else if(url.pathname==='/admin/billing/stripe/ensure-aed-prices' && request.method==='POST'){ res=await requireAdminSession(request, env)?json(await ensureStripeAedPlanPrices(env)):json({error:'Invalid or expired admin session'}, 401); }
       else if(url.pathname==='/billing/checkout-subscription' && request.method==='POST'){ res=await handleBillingCheckoutSubscription(request, env); }
       else if(url.pathname==='/billing/portal' && request.method==='GET'){ res=await handleBillingPortal(request, env); }
       else if(url.pathname==='/billing/confirm-session' && request.method==='GET'){ res=await handleBillingConfirmSession(request, env); }
