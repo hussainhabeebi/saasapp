@@ -12,6 +12,7 @@ import {hsHandleTurn,hsHandleRoute,hsRunForAllClients,hsIcalExportRoute,hsBalanc
 import {hiHandleRoute,hiRunDue} from './hospitality-import.js';
 import {HILLORA_CHAT_BUTTON,HILLORA_UNITS_PROMPT,HILLORA_WAITING,HILLORA_LISTED,HILLORA_PAYING,HILLORA_OPTIONS_HEADER,HILLORA_SELECT_PROMPT,HILLORA_MAX_OPTIONS,HILLORA_PAID_TEXT,hilloraIsStyle,hilloraDecide,hilloraUnitPage,hilloraUnitDetailsText,hilloraPhotoUrls,hilloraIntroText,hilloraUnitQuestionsText,hilloraAskMissingText,hilloraMissing,hilloraThanksText,hilloraStaffLink,hilloraCleanDetails,hilloraParseDetails,hilloraIsDetailsReply,hilloraMergeDetails,hilloraDetailsFromQual,hilloraQual,hilloraSummaryLines,hilloraHandoverLiftable,hilloraReleasePatch,hilloraParty,hilloraFits,hilloraQuote,hilloraOrderOptions,hilloraOptionText,hilloraOptionRows,hilloraNoOptionsText,hilloraGuestsText,hilloraBookingDetailsText,hilloraConfirmedText,hilloraBookingRef,hilloraVoucherName,hilloraVoucherNotes,hilloraBuildVoucherPdf,hilloraAiContextText} from './hospitality-hillora.js';
 import {wsHandleRoute,wsRunDue} from './website-sync.js';
+import {hrEnsureSchema,hrHandleRoute,hrIsRoute,hrOnAppointmentChange,hrOnAppointmentDelete,hrRunForAllClients} from './healthcare-recall.js';
 import {SAHARA_LANG_NAMES,SAHARA_CATEGORY_LABELS,saharaIsStyle,saharaDecide,saharaText,saharaAttachmentKind,saharaInOfficeHours,saharaInsuranceText,saharaCardSummary,saharaCardLabels,saharaRating,saharaRatingOptions,saharaPromptRules,saharaNotInDataReply} from './healthcare-sahara.js';
 import {RV1_FORM_SCREEN,RV1_FORM_VERSION,rv1FormFlowJson,rv1FormInviteText,rv1FormTextFallback,rv1ThanksText,rv1ParseTripDetails,rv1CleanTripDetails,rv1DetailsInText,rv1IsDetailsReply,rv1TripQual,rv1TripNotes,rv1IsStyle,rv1Active,rv1IntroText,rv1Decide,rv1AiCandidates,rv1StripPrices,rv1AiContext} from './hospitality-resorts-v1.js';
 import {H3_NAV,H3_OTHER_LOCATION,h3IsStyle,h3LocationStepOn,h3LocKey,h3Locations,h3UseLocationStep,h3PropertiesIn,h3RoomsOf,h3PropertyDesc,h3RoomDesc,h3RoomCaption,h3LocationTitle,h3PageRows,h3RoomRowDesc,h3PriceText,h3PropertyFromPrice,h3MentionsName,h3Decide,h3Resolve,h3AiCandidates,h3PickCandidate,h3StripPrices} from './hospitality-h3.js';
@@ -46980,7 +46981,9 @@ const hcServicesCrud=reCrud('healthcare_services', [
   {key:'image_url_3', type:'text', maxLen:1000}, {key:'image_url_4', type:'text', maxLen:1000},
   {key:'image_url_5', type:'text', maxLen:1000}, {key:'audio_url', type:'text', maxLen:1000},
   {key:'video_url', type:'text', maxLen:1000}, {key:'pdf_url', type:'text', maxLen:1000},
-  {key:'status', type:'text', maxLen:30}, {key:'updated_at', type:'text', maxLen:40}
+  {key:'status', type:'text', maxLen:30}, {key:'updated_at', type:'text', maxLen:40},
+  // Follow-up after a completed visit: 0 = account default, -1 = none, N = days (healthcare-recall.js).
+  {key:'recall_days', type:'number'}
 ]);
 const hcSchedulesCrud=reCrud('healthcare_doctor_schedules', [
   {key:'doctor_id', type:'number', required:true}, {key:'weekday', type:'number'},
@@ -47355,6 +47358,26 @@ async function hcDispatchJobs(env,jobs){
   // this path keeps appointment CRUD usable during local tests or a staggered deployment.
   for(const job of jobs) await hcProcessQueueJob(env,job);
 }
+// Healthcare follow-ups / campaigns (healthcare-recall.js): an approved Meta template with plain
+// body variables, or — without one — a Chatwoot text into the patient's existing conversation.
+async function hcSendPlainTemplate(env,c,phone,templateName,language,values,source){
+  if(!c?.wa_phone_id||!c?.wa_token) throw new Error('WhatsApp Business API is not connected');
+  const to=String(phone||'').replace(/\D/g,''); if(!to) throw new Error('No valid phone number');
+  const template={name:templateName,language:{code:language||'en'}};
+  if(values?.length) template.components=[{type:'body',parameters:values.map(text=>({type:'text',text:String(text||'-')}))}];
+  const r=await fetch(`https://graph.facebook.com/v18.0/${c.wa_phone_id}/messages`,{method:'POST',headers:{Authorization:`Bearer ${c.wa_token}`,'Content-Type':'application/json'},
+    body:JSON.stringify({messaging_product:'whatsapp',to,type:'template',template})});
+  const data=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(data?.error?.message||`WhatsApp template HTTP ${r.status}`);
+  await logWaTemplateSend(env,c.Id,source||'healthcare',{template:templateName,phone:to}).catch(()=>null);
+}
+async function hcSendPlainText(env,c,clientId,phone,text){
+  const convId=await apptFindConversation(env,c,clientId,phone);
+  if(!convId) throw new Error('No chat found for this patient. Set an approved WhatsApp template to reach patients who have not messaged you.');
+  if(!await engineSendChatwootReply(env,c,clientId,convId,text)) throw new Error('Chatwoot did not accept the message');
+}
+const HR_DEPS={json,getClientById,reportOpsError,auth:(request,env)=>hcRequireSessionClient(request,env),clientTz:c=>hcClientTimezone(c),
+  sendTemplate:hcSendPlainTemplate,sendText:hcSendPlainText};
 async function hcSendMetaAppointmentTemplate(env,c,row,templateName,language,kind){
   if(!c?.wa_phone_id||!c?.wa_token) throw new Error('WhatsApp Business API is not connected');
   const phone=String(row.patient_phone||'').replace(/\D/g,'');
@@ -47619,15 +47642,18 @@ async function handleHcAppointmentUpdate(request,env){
   catch(e){ if(/unique|constraint/i.test(String(e?.message||e))) return json({error:'That time was just booked. Please select another slot.'},409); throw e; }
   let row=await hcAppointmentRow(env,auth.payload.cid,b.id);
   const automation=await hcQueueAppointmentAutomation(env,row,existing,'upsert');
+  // Completed → schedule the post-visit follow-up (30/40 days…); un-completed → cancel it.
+  const recall=await hrOnAppointmentChange(env,row,existing).catch(e=>{ reportOpsError(env,'healthcare recall schedule',e,{clientId:auth.payload.cid}); return null; });
   // Sahara: same-day thank-you + rating request once the visit is marked completed.
   if(row?.status==='completed' && existing.status!=='completed') await saharaSendRatingRequest(env,auth.c,auth.payload.cid,row).catch(e=>reportOpsError(env,'Sahara rating request',e,{clientId:auth.payload.cid}));
-  return json({...row,automation});
+  return json({...row,automation,recall});
 }
 async function handleHcAppointmentDelete(request,env){
   const auth=await hcRequireSessionClient(request,env); if(!auth) return json({error:'Invalid or expired session'},401);
   const b=await request.json().catch(()=>({})), row=await hcAppointmentRow(env,auth.payload.cid,b.id);
   if(!row) return json({error:'Not found'},404);
   await hcQueueAppointmentAutomation(env,row,row,'delete');
+  await hrOnAppointmentDelete(env,row).catch(()=>null);
   await env.DB.prepare(`DELETE FROM healthcare_appointments WHERE id=? AND client_id=?`).bind(Number(b.id),Number(auth.payload.cid)).run();
   return json({ok:true});
 }
@@ -49695,7 +49721,7 @@ export default {
 
     let res;
     try{
-      if(url.pathname.startsWith('/healthcare/')||url.pathname.startsWith('/hc/book')) await hcEnsureOperationsSchema(env);
+      if(url.pathname.startsWith('/healthcare/')||url.pathname.startsWith('/hc/book')){ await hcEnsureOperationsSchema(env); if(url.pathname.startsWith('/healthcare/')) await hrEnsureSchema(env); }
       if(url.pathname.startsWith('/pm/')) await pmEnsureAutomationSchema(env);
       if(url.pathname==='/health'){ res=json({
         ok:true,
@@ -50315,6 +50341,8 @@ export default {
       else if(url.pathname==='/re/documents' && request.method==='POST'){ res=await reDocumentsCrud.create(request, env); }
       else if(url.pathname==='/re/documents' && request.method==='DELETE'){ res=await reDocumentsCrud.del(request, env); }
       else if(url.pathname==='/re/analytics' && request.method==='GET'){ res=await handleReAnalytics(request, env); }
+      // Healthcare → 🔁 Follow-ups (post-visit recall) and 📣 Campaigns — healthcare-recall.js.
+      else if(hrIsRoute(url.pathname)){ res=await hrHandleRoute(request, env, url, HR_DEPS); }
       else if(url.pathname==='/healthcare/departments' && request.method==='GET'){ res=await hcDepartmentsCrud.list(request, env); }
       else if(url.pathname==='/healthcare/departments' && request.method==='POST'){ res=await hcDepartmentsCrud.create(request, env); }
       else if(url.pathname==='/healthcare/departments' && request.method==='PATCH'){ res=await hcDepartmentsCrud.update(request, env); }
@@ -50549,6 +50577,8 @@ export default {
       ctx.waitUntil(runHilloraHandoverReleaseForAllClients(env).catch(e=>reportOpsError(env, 'hillora handover release', e)));
       // Sahara: open Handover cards no one claimed in time page the owner (healthcare-sahara.js).
       ctx.waitUntil(runSaharaEscalationsForAllClients(env).catch(e=>reportOpsError(env, 'sahara escalations', e)));
+      // Healthcare post-visit follow-ups due today + patient campaigns being sent (healthcare-recall.js).
+      ctx.waitUntil(hrRunForAllClients(env, HR_DEPS).catch(e=>reportOpsError(env, 'healthcare recall sweep', e)));
       // Leads with no owner → the round-robin pool (Settings → 🔀 Lead Routing) — see runAssignUnassignedForAllClients.
       ctx.waitUntil(runAssignUnassignedForAllClients(env));
       ctx.waitUntil(runAutomationFlowsForAllClients(env)); ctx.waitUntil(sweepReviewRequests(env)); ctx.waitUntil(runClassicFollowupsForAllClients(env));

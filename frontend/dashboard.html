@@ -6248,10 +6248,15 @@ const ROLES = {
     <div class="form-group"><label class="form-label">Service</label>
       <select class="form-input" id="apService"><option value="">— No specific service —</option></select>
     </div>
+    <!-- Healthcare accounts: doctor + a real free slot from the doctor's schedule (healthcare/availability). -->
+    <div class="form-group" id="apDoctorWrap" style="display:none"><label class="form-label">Doctor</label>
+      <select class="form-input" id="apDoctor"><option value="">— Choose doctor —</option></select>
+    </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
       <div class="form-group"><label class="form-label">Date</label><input class="form-input" type="date" id="apDate"></div>
-      <div class="form-group"><label class="form-label">Time</label><input class="form-input" type="time" id="apTime"></div>
+      <div class="form-group"><label class="form-label">Time</label><input class="form-input" type="time" id="apTime"><select class="form-input" id="apSlot" style="display:none"></select></div>
     </div>
+    <div class="s-note" id="apSlotHint" style="margin:-4px 0 10px"></div>
     <div class="form-group"><label class="form-label">Status</label>
       <select class="form-input" id="apStatus">
         <option value="requested">Requested</option>
@@ -8363,8 +8368,17 @@ function renderRealEstate(){
 // same reason (its /healthcare/* Worker routes are bearer-token session-gated).
 function renderHealthcare(){
   const frame=$id('healthcareFrame');
-  if(frame && !frame.getAttribute('src')) frame.src=`healthcare.html?client=${clientId}&token=${encodeURIComponent(sessionToken)}&embed=1`;
+  // &ecom=1 shows the Healthcare → Shop tab when the E-commerce module is switched on too.
+  const ecom=clientRecord?.ecom_enabled==='Yes'?'&ecom=1':'';
+  if(frame && !frame.getAttribute('src')) frame.src=`healthcare.html?client=${clientId}&token=${encodeURIComponent(sessionToken)}&embed=1${ecom}`;
 }
+// healthcare.html asks to open another module (Shop → E-commerce products/orders, Campaigns → lead Campaigns).
+window.addEventListener('message', e=>{
+  if(e.origin!==location.origin || e.data?.source!=='lv-healthcare' || e.data.type!=='navigate') return;
+  const page=e.data.page;
+  if(page==='ecommerce'){ const sub=['products','orders'].includes(e.data.sub)?e.data.sub:''; renderEcommerce(sub); navigate('ecommerce'); }
+  else if(page==='broadcast') navigate('broadcast');
+});
 
 function renderMatrimonial(){
   const frame=$id('matrimonialFrame');
@@ -25820,6 +25834,7 @@ function openAddAppt(){
   $id('apptModalTitle').textContent='New Appointment';
   ['apCustomerName','apCustomerPhone','apNotes'].forEach(id=>$id(id).value='');
   $id('apDate').value=TODAY; $id('apTime').value=''; $id('apStatus').value='requested';
+  hcApptModalMode(false);
   const sel=$id('apService');
   sel.innerHTML='<option value="">— No specific service —</option>'+_apptServices.filter(s=>s.status!=='inactive').map(s=>`<option value="${s.Id}">${esc(s.name||'Untitled')}</option>`).join('');
   $id('apptModalMsg').textContent='';
@@ -25836,7 +25851,50 @@ function openEditAppt(id){
   const sel=$id('apService');
   sel.innerHTML='<option value="">— No specific service —</option>'+_apptServices.filter(s=>s.status!=='inactive'||String(s.Id)===String(b.service_id)).map(s=>`<option value="${s.Id}"${String(s.Id)===String(b.service_id)?' selected':''}>${esc(s.name||'Untitled')}</option>`).join('');
   $id('apptModalMsg').textContent='';
+  hcApptModalMode(isHcAppt(), b);
   openModal('modalAppt');
+}
+
+// Healthcare accounts edit the doctor too, and pick the time from the doctor's real free slots, so a
+// changed doctor/date can't be saved into a clash (the Worker re-checks the slot on save anyway).
+// Lab-test services have no doctor and keep the plain time field, as in the Healthcare tab.
+let _hcApptDoctors=null, _hcApptEditing=null;
+function hcApptIsLab(){ return _apptServices.find(s=>String(s.Id)===$id('apService').value)?.service_type==='lab_test'; }
+async function hcApptModalMode(on, b){
+  _hcApptEditing=on?b:null;
+  const lab=on&&hcApptIsLab();
+  $id('apDoctorWrap').style.display=on&&!lab?'':'none';
+  $id('apSlot').style.display=on&&!lab?'':'none';
+  $id('apTime').style.display=on&&!lab?'none':'';
+  $id('apSlotHint').textContent='';
+  if(!on) return;
+  if(!_hcApptDoctors){
+    const r=await fetch(`${CONFIG.WORKER_BASE}/healthcare/doctors`,{headers:ncAuthHeaders()}).then(r=>r.json()).catch(()=>({list:[]}));
+    _hcApptDoctors=r.list||[];
+  }
+  const d=$id('apDoctor');
+  d.innerHTML='<option value="">— Choose doctor —</option>'+_hcApptDoctors.filter(x=>x.status==='active'||String(x.id)===String(b?.doctor_id)).map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('');
+  d.value=b?.doctor_id?String(b.doctor_id):'';
+  d.onchange=$id('apDate').onchange=()=>hcApptLoadSlots();
+  $id('apService').onchange=()=>hcApptModalMode(true,_hcApptEditing);
+  await hcApptLoadSlots();
+}
+async function hcApptLoadSlots(){
+  const b=_hcApptEditing; if(!b||hcApptIsLab()) return;
+  const sel=$id('apSlot'), hint=$id('apSlotHint'), doc=$id('apDoctor').value, date=$id('apDate').value;
+  const keep=String(doc)===String(b.doctor_id)&&date===b.appointment_date?b.start_time:'';
+  if(!doc||!date){ sel.innerHTML='<option value="">Choose doctor and date</option>'; return; }
+  hint.textContent='Checking the doctor\'s free slots…';
+  try{
+    const r=await fetch(`${CONFIG.WORKER_BASE}/healthcare/availability?doctor_id=${doc}&date=${date}&service_id=${$id('apService').value||0}&appointment_id=${b.id||0}`,{headers:ncAuthHeaders()});
+    const x=await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(x.error||r.statusText);
+    const list=x.list||[];
+    sel.innerHTML='<option value="">Choose time</option>'+list.map(t=>`<option value="${t.start_time}">${t.start_time}–${t.end_time}</option>`).join('');
+    if(keep&&!list.some(t=>t.start_time===keep)) sel.insertAdjacentHTML('beforeend',`<option value="${keep}">${keep} (current)</option>`);
+    sel.value=keep||'';
+    hint.textContent=list.length?`${list.length} free slot${list.length===1?'':'s'}`:'No free slots for this doctor on this date.';
+  }catch(e){ hint.textContent='Could not load slots: '+e.message; }
 }
 
 async function saveApptFromModal(){
@@ -25855,12 +25913,14 @@ async function saveApptFromModal(){
         patient_name:$id('apCustomerName').value.trim()||existing?.patient_name||'',
         patient_phone:phone,
         service_id:svcId?Number(svcId):existing?.service_id||0,
-        doctor_id:existing?.doctor_id||0,
+        doctor_id:hcApptIsLab()?0:(Number($id('apDoctor').value)||existing?.doctor_id||0),
         appointment_date:$id('apDate').value||existing?.appointment_date||'',
-        start_time:$id('apTime').value||existing?.start_time||'',
+        start_time:(hcApptIsLab()?$id('apTime').value:$id('apSlot').value)||'',
         status:$id('apStatus').value,
         notes:$id('apNotes').value.trim(),
       };
+      if(!hcBody.start_time){ msg.textContent='Choose a time.'; msg.className='save-msg err'; return; }
+      if(!hcApptIsLab()&&!hcBody.doctor_id){ msg.textContent='Choose a doctor.'; msg.className='save-msg err'; return; }
       const r=await fetch(`${CONFIG.WORKER_BASE}/healthcare/appointments`,{method:'PATCH',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify(hcBody)});
       if(!r.ok){const e=await r.json().catch(()=>({}));throw new Error(e.error||r.statusText);}
     } else {
