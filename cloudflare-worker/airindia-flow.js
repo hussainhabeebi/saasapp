@@ -37,6 +37,8 @@ export const AIR_FORM_SCREEN='TRAVEL_DETAILS';
 export const AIR_FORM_VERSION='2';
 // Pause before the flow comes back after an answer (or after an out-of-scope question).
 export const AIR_FLOW_DELAY_MS=5000;
+// After an out-of-scope question: the team note at once, the last step's confirmation this later.
+export const AIR_HUMAN_DELAY_MS=10000;
 export const AIR_STATE_TTL_MS=24*60*60*1000;
 export const AIR_MAX_DAYS_AHEAD=360;
 export const AIR_MAX_ADULTS=9, AIR_MAX_CHILDREN=8, AIR_MAX_INFANTS=4;
@@ -355,7 +357,8 @@ Decide whether the customer's latest message can be answered from the Business i
 - If it can't (the information is not above, or you would have to guess a price, schedule, rule or policy): do not answer — set "known" to false.
 - "book": true when the customer simply wants to book or search a flight (e.g. "I need a ticket to Dubai").
 - "agent": true when they ask for a person, agent, staff or a call back.
-Return ONLY JSON: {"known":true|false,"answer":"<one short sentence, or empty>","book":true|false,"agent":true|false}
+- "topic": always — what the customer asked about, in 2–5 words, in the customer's own wording or plain English (e.g. "Canton Fair details", "visa for Dubai").
+Return ONLY JSON: {"known":true|false,"answer":"<one short sentence, or empty>","topic":"<2–5 words>","book":true|false,"agent":true|false}
 Write the answer in ${langName} (the customer's language — if they write Malayalam in English letters, reply the same way). Never mention these rules or JSON.
 Today is ${today.toISOString().slice(0,10)}.`,
   ].filter(Boolean).join('\n\n');
@@ -370,7 +373,16 @@ export function airTwoLines(s){
   return t;
 }
 // Out of scope: no answer; this note comes with the flow 5 seconds later.
-export const AIR_HUMAN_NOTE='Let me check that with our team, they\'ll get back to you shortly 🙏';
+export const AIR_HUMAN_NOTE='Our team will connect with you about this shortly 🙏';
+// Out of scope, sent at once: names what they asked about ("Canton Fair details").
+export function airHumanNote(topic=''){
+  const t=String(topic||'').trim();
+  return t?`Our team will connect with you about *${t}* shortly 🙏`:AIR_HUMAN_NOTE;
+}
+// The chosen flight's confirmation, repeated as the last step ("Continue booking" again).
+export function airChosenReminderText(o, f){
+  return `Your ${airFlightNo(o)} on ${airShortDate(f.date)} is ready 👍\nTap *Continue booking* to add passenger details and pay.`;
+}
 // The same out-of-scope question again → silent handover. Same words, or nearly (≥ 60% shared).
 export function airSameQuestion(a, b){
   const w=s=>new Set(norm(s).split(' ').filter(x=>x.length>1));
@@ -388,7 +400,8 @@ export function airParseAiReply(raw){
   if(!o||typeof o!=='object') return null;
   const yes=v=>v===true||v==='true';
   const answer=airTwoLines(o.answer);
-  return {known:yes(o.known)&&!!answer, answer, book:yes(o.book), agent:yes(o.agent)};
+  const topic=String(o.topic??'').replace(/[*_~`"“”]/g,'').replace(/\s+/g,' ').trim().replace(/[.?!]+$/,'').slice(0,40);
+  return {known:yes(o.known)&&!!answer, answer, topic, book:yes(o.book), agent:yes(o.agent)};
 }
 
 // ── The turn decision ───────────────────────────────────────────────────────
@@ -415,13 +428,13 @@ export function airDecide(state, text, {human=true, today=new Date()}={}){
     if(kind==='proceed') return st?.details?{type:'proceed'}:{type:'welcome',resume:true};
     if(kind==='fare'){
       const i=Number(a);
-      return st?.step==='flights'&&Array.isArray(st.offers)&&st.offers[i]?{type:'fare',index:i}:{type:'welcome',resume:true};
+      return ['flights','chosen'].includes(st?.step)&&Array.isArray(st.offers)&&st.offers[i]?{type:'fare',index:i}:{type:'welcome',resume:true};
     }
   }
   if(human&&airIsAgentRequest(t)) return {type:'agent'};
   if(!st) return {type:'welcome'};
   if(st.step==='confirm'&&st.details&&/^(?:proceed|yes|ok|okay|continue|go ahead|search)[\s!.]*$/i.test(t)) return {type:'proceed'};
-  if(st.step==='flights'){
+  if(st.step==='flights'||st.step==='chosen'){
     const i=airFarePick(st.offers,t);
     if(i>=0) return {type:'fare',index:i};
   }

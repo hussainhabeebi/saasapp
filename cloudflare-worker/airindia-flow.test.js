@@ -65,7 +65,8 @@ describe('decisions', ()=>{
     assert.equal(airTapValue('📋 Main menu'), 'AIR:menu');
   });
   test('AI replies: two lines at most, unknown when empty', ()=>{
-    assert.deepEqual(airParseAiReply('{"known":true,"answer":"Line 1\\nLine 2\\nLine 3","book":false,"agent":false}'), {known:true,answer:'Line 1\nLine 2',book:false,agent:false});
+    assert.deepEqual(airParseAiReply('{"known":true,"answer":"Line 1\\nLine 2\\nLine 3","book":false,"agent":false}'), {known:true,answer:'Line 1\nLine 2',topic:'',book:false,agent:false});
+    assert.equal(airParseAiReply('{"known":false,"answer":"","topic":"Canton Fair details.","book":false,"agent":false}').topic, 'Canton Fair details');
     assert.equal(airParseAiReply('{"known":true,"answer":""}').known, false);
     assert.equal(airParseAiReply('{"known":false,"answer":"x"}').known, false);
     assert.equal(airParseAiReply('nope'), null);
@@ -139,15 +140,16 @@ test('worker: greeting → Booking → form → search card → portal; short an
     const sent=chatwoot.slice(cw).map(x=>x.body).join('\n');
     assert.ok(sent.indexOf('30 kg')>=0 && sent.indexOf('30 kg')<sent.indexOf('where from'), 'answer first, then the form again');
 
-    // Out of scope: no answer; "our team will answer" + the flow 5 seconds later; the team gets a note.
-    aiReply={known:false,answer:'',book:false,agent:false};
+    // Out of scope: no answer; at once "our team will connect with you about <topic>", then the
+    // last step (here the form) again 10 seconds later; the team gets a note.
+    aiReply={known:false,answer:'',topic:'night lounge',book:false,agent:false};
     cw=chatwoot.length;
     r=await engineHandleAirIndia(env,c,9,state,phone,'','is the lounge open at night?','text');
-    assert.equal(r.turn.text, "Let me check that with our team, they'll get back to you shortly 🙏");
+    assert.equal(r.turn.text, 'Our team will connect with you about *night lounge* shortly 🙏');
     await r.turn.deliver();
     const after=chatwoot.slice(cw).map(x=>x.body).join('\n');
     assert.match(after, /Question for the team.*lounge/);
-    assert.match(after, /Let me check that with our team[\s\S]*where from/);
+    assert.ok(after.indexOf('night lounge')<after.indexOf('where from'), 'the team note first, then the step');
     assert.doesNotMatch(after, /lounge is/i, 'no answer to it');
 
     // The same question again → silent handover: no reply, no flow.
@@ -161,7 +163,7 @@ test('worker: greeting → Booking → form → search card → portal; short an
     r=await engineHandleAirIndia(env,c,9,state,phone,'','do you sell travel insurance?','text');
     await r.turn.deliver();
     r=await engineHandleAirIndia(env,c,9,state,phone,'','can I bring my cat on board','text');
-    assert.match(r.turn.text, /Let me check that with our team/);
+    assert.match(r.turn.text, /^Our team will connect with you about/);
     await r.turn.deliver();
 
     // A new message within the 5 seconds cancels the delayed flow message.

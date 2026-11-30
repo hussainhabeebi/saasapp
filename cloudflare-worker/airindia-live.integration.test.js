@@ -76,6 +76,22 @@ test('Airindia: Yes, check → short flight list (non-stop first) → choose →
     assert.equal(cta.action.parameters.display_text,'Continue booking');
     assert.match(cta.action.parameters.url,/fareId=FARE-1/);
 
+    // Out of scope after choosing a flight: the team note at once, then — 10 seconds later — the
+    // chosen flight's "Continue booking" again (not the flight list).
+    const ai={known:false,answer:'',topic:'Canton Fair details',book:false,agent:false};
+    const realF=globalThis.fetch;
+    globalThis.fetch=async(url,opts)=>String(url).includes('generativelanguage.googleapis.com')?Response.json({candidates:[{content:{parts:[{text:JSON.stringify(ai)}]}}]}):realF(url,opts);
+    r=await engineHandleAirIndia({...env,GEMINI_API_KEY:'k',AIRINDIA_HUMAN_DELAY_MS:5},c,7,state,phone,'','Cantan fair details ayakkumo','text');
+    globalThis.fetch=realF;
+    assert.equal(r.turn.text,'Our team will connect with you about *Canton Fair details* shortly 🙏');
+    const m0=meta.length;
+    await r.turn.deliver();
+    const again=meta.slice(m0).map(x=>x.interactive).filter(Boolean);
+    assert.equal(again.length,1);
+    assert.equal(again[0].type,'cta_url');
+    assert.equal(again[0].body.text,`Your AI 6537 on ${day} is ready 👍\nTap *Continue booking* to add passenger details and pay.`);
+    assert.match(again[0].action.parameters.url,/fareId=FARE-1/);
+
     // A typed flight number works too.
     r=await engineHandleAirIndia(env,c,7,state,phone,'','EK533','text');
     assert.match(r.turn.text,/^Great choice 👍 EK 533, 04:00–11:00/);
