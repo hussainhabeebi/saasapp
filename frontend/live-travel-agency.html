@@ -473,9 +473,10 @@ async function renderChatStyle(){
 <p class="sub">💬 Every message is short and reads like your staff typing on WhatsApp — never like a bot.</p>
 <p class="sub">1️⃣ A new chat gets a short hello with a <b>Menu</b> button: Booking, Baggage, Check-in &amp; documents, Manage booking, Talk to an agent.<br>2️⃣ <b>Booking → Book a flight</b> opens the <b>Travel Details</b> form: origin, destination, departure date, adults (12+), children (2–11) and infants (&lt;2).<br>3️⃣ A short <b>✈️ Your trip</b> card repeats them — <i>“Shall I check flights for you?”</i> <b>Yes, check</b> / <b>Change details</b>. The details are saved on the lead (and on Trips).<br>4️⃣ <b>Yes, check</b> searches your connected flight suppliers (Flights → Suppliers) and sends one short message: the flights one per line (non-stop first) and <i>“Which one should I book?”</i><br>5️⃣ The chosen flight gets a <b>Continue booking</b> button to add passengers and pay. With no live fares the button opens your booking portal below with the search filled in.</p>
 <p class="sub">🤖 Questions are answered <b>only from your bot prompt and knowledge base</b>, in one short casual sentence. <b>5 seconds later</b> the step they were on comes again.</p>
-<p class="sub">❓ A question your prompt and knowledge base don't cover gets <b>no answer</b>. 5 seconds later: <i>“Let me check that with our team, they'll get back to you shortly 🙏”</i> with the step again, and your team gets a private note in Chats. If they ask <b>the same question again</b>, the chat is handed to your team <b>silently</b>.</p>
+<p class="sub">❓ A question your prompt and knowledge base don't cover gets <b>no answer</b>. Straight away the customer reads <i>“Our team will connect with you about <b>Canton Fair details</b> shortly 🙏”</i> (naming what they asked), and your team gets a private note in Chats. <b>10 seconds later</b> the step they were on is confirmed again — e.g. after choosing a flight, <i>“Your IndiGo 1473 on 5 Dec is ready 👍”</i> with <b>Continue booking</b>. If they ask <b>the same question again</b>, the chat is handed to your team <b>silently</b>.</p>
 <p class="sub">👤 <b>Talk to an agent</b> (or no portal link and no live fares): the customer gets your <b>handover message</b> — by default <i>“Sure 👍 Our staff will call you shortly 📞”</i> (in Malayalam for customers writing in Malayalam) — and the chat goes to your team. The bot stays silent until your team hands it back.</p>
 <p class="sub">The form is a WhatsApp form when your WhatsApp Cloud API is connected; otherwise the same questions go as a message and the customer's typed reply is read.</p>
+<div class="card" style="margin:10px 0;padding:10px 12px"><b>📝 WhatsApp form status</b> <button class="btn sm" onclick="airFormCheck(false)">Check</button> <button class="btn sm primary" id="airFormSetup" onclick="airFormCheck(true)">Set up now</button><div id="airFormStatus" class="sub" style="margin-top:6px">—</div></div>
 <div class="formgrid" style="margin-top:10px">
 <div class="field span2"><label>Booking portal link</label><input id="airPortal" maxlength="500" placeholder="https://book.youragency.com/flights" value="${esc(fly.portal)}" oninput="flySet('portal',this.value)"><span class="sub">The search is added as <code>?origin=CCJ&amp;destination=DXB&amp;date=2026-12-05&amp;adults=1&amp;children=0&amp;infants=0</code>, or use <code>{origin}</code> <code>{destination}</code> <code>{date}</code> <code>{adults}</code> <code>{children}</code> <code>{infants}</code> in the link. Leave empty to have your team send the fares instead (the chat is handed over).</span></div>
 <div class="field span2"><label>Staff name in the greeting (optional)</label><input id="airBot" maxlength="30" placeholder="e.g. Anu" value="${esc(fly.bot)}" oninput="flySet('bot',this.value)"></div>
@@ -494,9 +495,26 @@ async function renderChatStyle(){
 <div style="display:flex;gap:10px;align-items:center;margin-top:14px"><button class="btn primary" id="flySave" onclick="saveChatStyle()">Save chat style</button><span class="sub" id="flyMsg"></span></div>
 </div><div><div class="wmphone"><div class="wmbar">${esc(fly.agency||'Your agency')}<span id="flyPreviewTitle">Preview · ${flyStyleLabel(fly.style)}</span></div><div class="wmchat" id="flyPreview"></div></div></div></div>`;
   flyRenderDests();flyPreview();
+  if(fly.style==='airindia')airFormCheck(false);
+}
+// Airindia: is the native "Travel Details" WhatsApp form ready? (worker /live-travel/airindia/form)
+async function airFormCheck(setup){
+  const el=$('airFormStatus');if(!el)return;
+  const b=$('airFormSetup');if(b)b.disabled=true;
+  el.innerHTML=`<span class="spinner"></span> ${setup?'Setting up the WhatsApp form with Meta…':'Checking…'}`;
+  try{
+    const r=await api('/live-travel/airindia/form',setup?{method:'POST'}:{});
+    el.innerHTML=r.ready
+      ?`<span class="badge ok">✓ Ready</span> Customers get the Travel Details form.${r.flow_id?` <span class="sub">(form ${esc(r.flow_id)})</span>`:''}`
+      :`<span class="badge bad">✗ Not ready</span> Customers get the questions as a text message.`
+        +(r.missing?.length?`<br><b>Missing:</b><br>${r.missing.map(m=>'• '+esc(m)).join('<br>')}`:'')
+        +(r.last_error?`<br><b>Last problem:</b> ${esc(r.last_error)}`:'')
+        +(!r.missing?.length&&!r.last_error?'<br>Tap <b>Set up now</b> to create the form.':'');
+  }catch(e){el.textContent='Error: '+e.message}
+  finally{if(b)b.disabled=false}
 }
 function flyStyleLabel(v){return v==='greeting'?'Greetings only':v==='resorts_v1'?'Resorts V1':v==='airindia'?'Airindia':'Flyindo booking flow'}
-function flySet(k,v){fly[k]=v;if(k==='style'){const o=$('flyOpts');if(o){o.style.opacity=v==='flyindo'?'1':'.55';o.style.display=v==='greeting'||v==='resorts_v1'||v==='airindia'?'none':''}const g=$('greetOpts');if(g)g.style.display=v==='greeting'?'':'none';const r=$('rv1Opts');if(r)r.style.display=v==='resorts_v1'?'':'none';const a=$('airOpts');if(a)a.style.display=v==='airindia'?'':'none';const t=$('flyPreviewTitle');if(t)t.textContent='Preview · '+flyStyleLabel(v)}flyPreview()}
+function flySet(k,v){fly[k]=v;if(k==='style'){const o=$('flyOpts');if(o){o.style.opacity=v==='flyindo'?'1':'.55';o.style.display=v==='greeting'||v==='resorts_v1'||v==='airindia'?'none':''}const g=$('greetOpts');if(g)g.style.display=v==='greeting'?'':'none';const r=$('rv1Opts');if(r)r.style.display=v==='resorts_v1'?'':'none';const a=$('airOpts');if(a)a.style.display=v==='airindia'?'':'none';if(v==='airindia')airFormCheck(false);const t=$('flyPreviewTitle');if(t)t.textContent='Preview · '+flyStyleLabel(v)}flyPreview()}
 // Same text as greetingOnlyText in the worker (flyindo-flow.js).
 function greetDefault(agency){return `Hello! 👋 Welcome to *${agency}*!\nWe're happy to help you plan your next trip. 🌍\n\nWhere would you like to travel today?\n\nOur travel consultant will reply to you shortly. 😊`}
 function flyRenderDests(){
@@ -530,10 +548,11 @@ function flyPreview(){
 <div class="wmbubble out">How much baggage can I take?</div>
 <div class="wmbubble in">Economy fares include <b>30 kg</b> checked baggage.</div>
 <div style="text-align:center;margin:8px 0"><span class="sub">⏱️ 5 seconds later — the step again</span></div><div class="wmbubble in">Anything else? Tap <b>Menu</b> 👇</div>${list('Menu')}
-<div class="wmbubble out">Is the lounge open at night?</div>
-<div style="text-align:center;margin:8px 0"><span class="sub">Not in your prompt / knowledge base → no answer · ⏱️ 5 seconds later</span></div>
-<div class="wmbubble in">Let me check that with our team, they'll get back to you shortly 🙏</div><div class="wmbubble in">Anything else? Tap <b>Menu</b> 👇</div>${list('Menu')}
-<div class="wmbubble out">Is the lounge open at night??</div>
+<div class="wmbubble out">Cantan fair details ayakkumo</div>
+<div class="wmbubble in">Our team will connect with you about <b>Canton Fair details</b> shortly 🙏</div>
+<div style="text-align:center;margin:8px 0"><span class="sub">Not in your prompt / knowledge base → no answer · ⏱️ 10 seconds later, the last step again</span></div>
+<div class="wmbubble in">Your AI 6537 on 5 Dec is ready 👍<br>Tap <b>Continue booking</b> to add passenger details and pay.</div><div class="wmbtn">🔗 Continue booking</div>
+<div class="wmbubble out">Cantan fair details ayakkumo</div>
 <div style="text-align:center;margin:8px 0"><span class="badge ok">Same question again → 👤 handed to your team · 🤫 bot silent</span></div>
 <div class="wmbubble out">Talk to an agent</div>
 <div class="wmbubble in">${esc(handover)}</div>

@@ -65,7 +65,8 @@ describe('decisions', ()=>{
     assert.equal(airTapValue('📋 Main menu'), 'AIR:menu');
   });
   test('AI replies: two lines at most, unknown when empty', ()=>{
-    assert.deepEqual(airParseAiReply('{"known":true,"answer":"Line 1\\nLine 2\\nLine 3","book":false,"agent":false}'), {known:true,answer:'Line 1\nLine 2',book:false,agent:false});
+    assert.deepEqual(airParseAiReply('{"known":true,"answer":"Line 1\\nLine 2\\nLine 3","book":false,"agent":false}'), {known:true,answer:'Line 1\nLine 2',topic:'',book:false,agent:false});
+    assert.equal(airParseAiReply('{"known":false,"answer":"","topic":"Canton Fair details.","book":false,"agent":false}').topic, 'Canton Fair details');
     assert.equal(airParseAiReply('{"known":true,"answer":""}').known, false);
     assert.equal(airParseAiReply('{"known":false,"answer":"x"}').known, false);
     assert.equal(airParseAiReply('nope'), null);
@@ -139,15 +140,16 @@ test('worker: greeting → Booking → form → search card → portal; short an
     const sent=chatwoot.slice(cw).map(x=>x.body).join('\n');
     assert.ok(sent.indexOf('30 kg')>=0 && sent.indexOf('30 kg')<sent.indexOf('where from'), 'answer first, then the form again');
 
-    // Out of scope: no answer; "our team will answer" + the flow 5 seconds later; the team gets a note.
-    aiReply={known:false,answer:'',book:false,agent:false};
+    // Out of scope: no answer; at once "our team will connect with you about <topic>", then the
+    // last step (here the form) again 10 seconds later; the team gets a note.
+    aiReply={known:false,answer:'',topic:'night lounge',book:false,agent:false};
     cw=chatwoot.length;
     r=await engineHandleAirIndia(env,c,9,state,phone,'','is the lounge open at night?','text');
-    assert.equal(r.turn.text, "Let me check that with our team, they'll get back to you shortly 🙏");
+    assert.equal(r.turn.text, 'Our team will connect with you about *night lounge* shortly 🙏');
     await r.turn.deliver();
     const after=chatwoot.slice(cw).map(x=>x.body).join('\n');
     assert.match(after, /Question for the team.*lounge/);
-    assert.match(after, /Let me check that with our team[\s\S]*where from/);
+    assert.ok(after.indexOf('night lounge')<after.indexOf('where from'), 'the team note first, then the step');
     assert.doesNotMatch(after, /lounge is/i, 'no answer to it');
 
     // The same question again → silent handover: no reply, no flow.
@@ -161,7 +163,7 @@ test('worker: greeting → Booking → form → search card → portal; short an
     r=await engineHandleAirIndia(env,c,9,state,phone,'','do you sell travel insurance?','text');
     await r.turn.deliver();
     r=await engineHandleAirIndia(env,c,9,state,phone,'','can I bring my cat on board','text');
-    assert.match(r.turn.text, /Let me check that with our team/);
+    assert.match(r.turn.text, /^Our team will connect with you about/);
     await r.turn.deliver();
 
     // A new message within the 5 seconds cancels the delayed flow message.
@@ -223,5 +225,44 @@ test('worker: greeting → Booking → form → search card → portal; short an
     r=await engineHandleAirIndia(env,{...c,lt_airindia_portal_url:''},9,state,phone,'','AIR:proceed','text');
     assert.equal(r.turn.next, 'human_handover');
     assert.equal(r.turn.text, 'Sure 👍 Our staff will call you shortly 📞');
+  }finally{ globalThis.fetch=realFetch; }
+});
+
+test('worker: the Travel Details form uses the inbox\'s WhatsApp credentials and registers the key on the phone number', async()=>{
+  const env={DB:new D1Database(),NATIVE_FORMS_PUBLIC_KEY_PEM:'-----BEGIN PUBLIC KEY-----\nX\n-----END PUBLIC KEY-----',NATIVE_FORMS_PRIVATE_KEY_PEM:'p',META_APP_SECRET:'s',WORKER_BASE_URL:'https://w.test'};
+  const realFetch=globalThis.fetch,calls=[];
+  globalThis.fetch=async(url,opts={})=>{
+    const u=String(url);
+    calls.push({u,method:opts.method||'GET',body:opts.body});
+    if(u.includes('/whatsapp_business_encryption'))return Response.json({success:true});
+    if(u.endsWith('/WABA9/flows'))return Response.json({id:'FLOW77'});
+    if(u.endsWith('/FLOW77/assets'))return Response.json({success:true,validation_errors:[]});
+    if(u.endsWith('/FLOW77/publish'))return Response.json({success:true});
+    if(u.includes('/PHONE9/messages'))return Response.json({messages:[{id:'m1'}]});
+    if(u.startsWith('https://cw.test/'))return new Response('{"id":1}');
+    return new Response('{}',{status:404});
+  };
+  try{
+    // No client-level wa_* fields: WhatsApp connect stored them per inbox.
+    const c={Id:11,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',
+      meta_channel_credentials:JSON.stringify([{inbox_id:'5',waba_id:'WABA9',wa_phone_id:'PHONE9',wa_token:'TOK9'}])};
+    const phone='+919778488122',state={convId:'99',stage:'new'};
+    await engineHandleAirIndia(env,c,11,state,phone,'5','hi','text');
+    const r=await engineHandleAirIndia(env,c,11,state,phone,'5','✈️ Book a flight','text');
+    await r.turn.deliver();
+    assert.equal(r.turn.text, 'Sure 😊 Tap *Book now* and fill in your travel details.');
+    assert.ok(calls.some(x=>x.u.endsWith('/PHONE9/whatsapp_business_encryption')), 'key registered on the phone number');
+    assert.ok(!calls.some(x=>x.u.includes('/WABA9/whatsapp_business_encryption')), 'never on the WABA');
+    const send=calls.find(x=>x.u.endsWith('/PHONE9/messages'));
+    const body=JSON.parse(send.body);
+    assert.equal(body.interactive.type,'flow');
+    assert.equal(body.interactive.action.parameters.flow_id,'FLOW77');
+    assert.equal(body.interactive.action.parameters.flow_cta,'Book now');
+    // The form is remembered for this WhatsApp account: the next customer gets it without a new setup.
+    const created=calls.filter(x=>x.u.endsWith('/WABA9/flows')).length;
+    await engineHandleAirIndia(env,c,11,state,'+919800000077','5','hi','text');
+    const r2=await engineHandleAirIndia(env,c,11,state,'+919800000077','5','AIR:book','text');
+    await r2.turn.deliver();
+    assert.equal(calls.filter(x=>x.u.endsWith('/WABA9/flows')).length, created);
   }finally{ globalThis.fetch=realFetch; }
 });
