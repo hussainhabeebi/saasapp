@@ -28,7 +28,9 @@ export const GREETING_STYLE='greeting';
 // Chat Style "Resorts V1": the guided Resorts & Hotels flow (hospitality-resorts-v1.js) —
 // locations → resorts → photos, details & price range → Book (handover, then silent).
 export const RESORTS_V1_STYLE='resorts_v1';
-export const CHAT_STYLES=[FLYINDO_STYLE,GREETING_STYLE,RESORTS_V1_STYLE];
+// Chat Style "Airindia": menu → booking → Travel Details form → checkout on the portal (airindia-flow.js).
+export const AIRINDIA_STYLE='airindia';
+export const CHAT_STYLES=[FLYINDO_STYLE,GREETING_STYLE,RESORTS_V1_STYLE,AIRINDIA_STYLE];
 export const GREETING_TEXT_MAX=1000;
 export const FLYINDO_MAX_DESTINATIONS=10;
 export const FLYINDO_MAX_DAYS_AHEAD=550;   // ~18 months

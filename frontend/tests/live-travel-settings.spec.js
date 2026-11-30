@@ -168,3 +168,43 @@ test('Chat Style: Resorts V1 for travel agencies — explained, previewed and sa
   await page.getByRole('button', { name: /^Save/ }).first().click();
   await expect.poll(() => saved?.lt_chat_style).toBe('resorts_v1');
 });
+
+test('Chat Style: Airindia — menu, Travel Details form and portal checkout, saved with the portal link', async ({ page }) => {
+  let saved = null;
+  await page.route('**/*', async (route) => {
+    const url = route.request().url();
+    if (url.startsWith('file://')) return route.continue();
+    if (url.endsWith('/live-travel/bootstrap')) return route.fulfill({ json: bootstrap });
+    if (url.endsWith('/live-travel/travel-settings')) {
+      if (route.request().method() === 'PUT') { saved = JSON.parse(route.request().postData() || '{}'); return route.fulfill({ json: { ...saved } }); }
+      return route.fulfill({ json: { lt_chat_style: '' } });
+    }
+    return route.abort();
+  });
+  await page.goto(pageUrl);
+  await page.getByRole('button', { name: '⚙️ Travel Settings' }).click();
+  await page.getByRole('button', { name: '🧭 Chat Style' }).click();
+  await expect(page.locator('#airOpts')).toBeHidden();
+  await page.locator('input[name="flyStyle"][value="airindia"]').check();
+  await expect(page.locator('#airOpts')).toBeVisible();
+  await expect(page.locator('#flyOpts')).toBeHidden();
+  await expect(page.locator('#flyPreviewTitle')).toHaveText('Preview · Airindia');
+  await expect(page.locator('#flyPreview')).toContainText("Greetings! I'm AI.g");
+  await expect(page.locator('#flyPreview')).toContainText('Travel Details');
+  await page.locator('#airBot').fill('Maya');
+  await page.locator('#airPortal').fill('http://insecure.test');
+  await page.getByRole('button', { name: /^Save/ }).first().click();
+  await expect(page.locator('#flyMsg')).toContainText('https://');
+  await expect(page.locator('#flyPreview')).toContainText('Flight Search Details');
+  await expect(page.locator('#flyPreview')).toContainText('—— Non-Stop Flights ——');
+  await expect(page.locator('#flyPreview')).toContainText('Please select from the options above.');
+  await expect(page.locator('#flyPreview')).toContainText('Our team will answer your last question here shortly.');
+  await expect(page.locator('#airOpts')).toContainText('the same question again');
+  await page.locator('#airPortal').fill('https://book.abc.test/flights');
+  await expect(page.locator('#flyPreview')).toContainText('opens your booking portal');
+  await expect(page.locator('#flyPreview')).toContainText("Greetings! I'm Maya");
+  await page.getByRole('button', { name: /^Save/ }).first().click();
+  await expect.poll(() => saved?.lt_chat_style).toBe('airindia');
+  expect(saved.lt_airindia_portal_url).toBe('https://book.abc.test/flights');
+  expect(saved.lt_airindia_bot_name).toBe('Maya');
+});
