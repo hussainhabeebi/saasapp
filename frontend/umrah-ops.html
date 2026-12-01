@@ -130,7 +130,7 @@ $('ov').addEventListener('click',e=>{ if(e.target.id==='ov') closeModal(); });
 document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&$('ov').classList.contains('open')) closeModal(); });
 const VISA_LBL={pending:'Pending',submitted:'Submitted',awaiting:'Awaiting visa',received:'Received',rejected:'Rejected',cancelled:'Cancelled'};
 const visaPill=s=>`<span class="pill ${s==='received'?'g':['rejected','cancelled'].includes(s)?'r':s==='pending'?'m':'a'}">${esc(VISA_LBL[s]||s)}</span>`;
-const payPill=p=>!p?'':`<span class="pill ${['paid','overpaid','credit'].includes(p.status)?'g':p.status==='partial'?'a':'r'}">${esc(cap(p.status))}${p.balance>0?' · '+esc(money(p.balance)):''}</span>`;
+const payPill=p=>!p?'':`<span class="pill ${['paid','overpaid','credit'].includes(p.status)?'g':p.status==='partial'?'a':'r'}">${esc(cap(p.status))}${p.balance>0?' · '+esc(money(p.balance)):p.status==='overpaid'&&p.credit>0?' · +'+esc(money(p.credit)):''}</span>`;
 const delPill=s=>`<span class="pill ${s==='sent'?'g':s==='on_hold'?'r':'m'}">${esc(s==='sent'?'Sent':s==='on_hold'?'On hold':'Not sent')}</span>`;
 const bkPill=s=>`<span class="pill ${s==='confirmed'?'g':s==='hold'?'a':s==='waitlist'?'':'r'}">${esc(s==='waitlist'?'Waiting list':cap(s))}</span>`;
 
@@ -534,10 +534,10 @@ async function printConfirmation(id){
     ${bk.discount?`<tr><th>Discount</th><td class="r">− ${esc(money(bk.discount))}</td></tr>`:''}<tr><th>Total</th><td class="r"><b>${esc(money(r.pay.total))}</b></td></tr><tr><th>Paid</th><td class="r">${esc(money(r.pay.net))}</td></tr><tr><th>Balance</th><td class="r"><b>${esc(money(r.pay.balance))}</b></td></tr></table>
     ${d.itinerary?`<h3>Itinerary</h3><div style="white-space:pre-wrap">${esc(d.itinerary)}</div>`:''}`);
 }
-function refundForm(type,id,net){
+function refundForm(type,id,net,deduction=0,reason=''){
   openModal(`<div class="mh"><h3>Request refund</h3><button class="btn sm" onclick="closeModal()">✕</button></div><div class="mb" id="rfF"><div class="fg">
-    <label class="f">Amount received<input value="${esc(money(net))}" disabled></label>${fld('deduction','Non-refundable deduction','0','number','min="0" step="0.01"')}${fld('deduction_reason','Deduction reason','')}
-    ${S.can.view_costs?fld('supplier_refund_expected','Supplier refund expected','','number','min="0" step="0.01"'):''}<label class="f wide">Reason<input name="reason" placeholder="Visa rejected, customer cancelled…"></label></div>
+    <label class="f">Amount received<input value="${esc(money(net))}" disabled></label>${fld('deduction','Non-refundable deduction',deduction,'number','min="0" step="0.01"')}${fld('deduction_reason','Deduction reason',deduction?'Visa price kept':'')}
+    ${S.can.view_costs?fld('supplier_refund_expected','Supplier refund expected','','number','min="0" step="0.01"'):''}<label class="f wide">Reason<input name="reason" value="${esc(reason)}" placeholder="Visa rejected, customer cancelled…"></label></div>
     <div class="sub" style="margin-top:8px">Goes to a manager for approval, then Accounts pays it out. Nothing is deleted.</div><div class="err" id="rfErr"></div></div>
     <div class="mf"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn p" onclick="saveRefund('${type}',${id})">Request</button></div>`,true);
 }
@@ -582,7 +582,7 @@ async function viewVisas(){
     <td>${visaPill(v.visa_status)}${v.instant?' <span class="pill">instant</span>':''}${v.rejection_reason?`<div class="issues">${esc(v.rejection_reason)}</div>`:''}</td>
     <td>${payPill(v.pay)}${v.pay.via_booking?'<div class="muted">via booking</div>':''}</td><td>${delPill(v.delivery_status)}${v.sent_at?`<div class="muted">${esc(fdt(v.sent_at))}</div>`:''}</td>
     <td class="mono">${esc(v.visa_number||'')}${v.has_file?' 📎':''}</td><td class="mono">${esc(v.booking_ref||'')}${v.invoice_no?'<div>🧾 '+esc(v.invoice_no)+'</div>':''}${v.b2b_account?'<div class="muted" style="font-family:var(--body)">🏢 '+esc(v.b2b_account)+'</div>':''}</td>
-    <td style="white-space:nowrap"><button class="btn sm" onclick="visaOpen(${v.id})">Open</button></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">No applications here.</div>'}</div>`;
+    <td style="white-space:nowrap"><button class="btn sm" onclick="visaOpen(${v.id})">Open</button>${S.can.visas_create&&!v.booking_id?` <button class="btn sm" title="Edit price" onclick="visaEdit(${v.id})">Edit</button>`:''}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">No applications here.</div>'}</div>`;
 }
 async function visaForm(){
   const agentSel=ufOnUi()?await ufAgentSelect('agent_id',''):'';
@@ -604,6 +604,20 @@ async function saveVisa(force){
   try{ const r=await api('POST','/umrah-ops/visas',{...base,applicants}); closeModal(); toast(`${r.visas.length} application${r.visas.length>1?'s':''} created`); render(); }
   catch(e){ $('vErr').innerHTML=esc(e.message)+(e.data?.credit&&ufCanUi('credit_override')?` <button class="btn sm" onclick="saveVisa('credit')">Override credit limit</button>`:''); }
 }
+function visaEdit(id){
+  const v=S.visas.find(x=>x.id===id); if(!v) return;
+  openModal(`<div class="mh"><h3>Edit price · ${esc(v.ref)}</h3><button class="btn sm" onclick="closeModal()">✕</button></div><div class="mb">
+    <div class="sub">${esc(v.full_name)} · ${esc(v.visa_type||'')}. Payments already taken are kept; the balance is recalculated.</div>
+    <div class="fg" id="veF">${fld('price','Selling price',v.price,'number','min="0" step="0.01"')}${fld('discount','Discount',v.discount,'number','min="0" step="0.01"')}${S.can.view_costs?fld('cost','Supplier cost',v.cost,'number','min="0" step="0.01"'):''}</div>
+    <div class="sub" id="vePrev" style="margin-top:8px"></div><div class="err" id="veErr"></div></div>
+    <div class="mf"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn p" onclick="visaSaveEdit(${v.id})">Save</button></div>`);
+  const prev=()=>{ const f=formData($('veF')), t=Math.max(0,(Number(f.price)||0)-(Number(f.discount)||0)), paid=v.pay?.net||0, d=Math.round((t-paid)*100)/100;
+    $('vePrev').innerHTML=`New total <b>${esc(money(t))}</b> · paid ${esc(money(paid))} → ${d>0?`<span class="pill r">Unpaid · ${esc(money(d))}</span>`:d<0?`<span class="pill g">Overpaid · +${esc(money(-d))}</span>`:'<span class="pill g">Paid</span>'}`; };
+  $('veF').addEventListener('input',prev); prev();
+}
+async function visaSaveEdit(id){
+  try{ await api('PATCH','/umrah-ops/visas',{...formData($('veF')),id}); closeModal(); toast('Price updated'); render(); }catch(e){ $('veErr').textContent=e.message; }
+}
 function visaOpen(id){
   const v=S.visas.find(x=>x.id===id); if(!v) return;
   const proc=S.can.visas_process, closed=['rejected','cancelled'].includes(v.visa_status);
@@ -619,8 +633,10 @@ function visaOpen(id){
     ${proc&&v.visa_status==='received'?`<h3 style="margin-top:16px">Deliver to customer</h3><div class="fg"><label class="f">WhatsApp number<input id="vPhone" value="${esc(v.phone||'')}"></label></div>
       <div class="row" style="margin-top:8px"><button class="btn sm" onclick="visaWa(${v.id})">💬 Open WhatsApp message</button><button class="btn p sm" onclick="visaDeliver(${v.id},'sent','whatsapp')">Mark sent (WhatsApp)</button><button class="btn sm" onclick="visaDeliver(${v.id},'sent','email')">Mark sent (email)</button>${v.delivery_status!=='on_hold'?`<button class="btn sm" onclick="visaDeliver(${v.id},'on_hold')">Put on hold</button>`:`<button class="btn sm" onclick="visaDeliver(${v.id},'not_sent')">Release hold</button>`}</div>
       ${v.pay.balance>0?`<div class="issues" style="margin-top:6px">Unpaid balance ${esc(money(v.pay.balance))} — ${S.can.visa_release_unpaid?'you can release it as a manager.':'a manager must approve sending it.'}</div>`:''}`:''}
+    ${!v.booking_id&&v.pay.status==='overpaid'?`<div class="issues" style="margin-top:12px">Customer paid ${esc(money(v.pay.net))} against a price of ${esc(money(v.pay.total))} — ${esc(money(v.pay.credit))} extra. Correct the price if it was entered too low, or refund the difference.
+      <div class="row" style="margin-top:6px">${S.can.visas_create?`<button class="btn sm" onclick="visaEdit(${v.id})">Correct price</button>`:''}${S.can.refund_request?`<button class="btn sm" onclick="refundForm('visa',${v.id},${v.pay.net},${v.pay.total},'Overpayment')">Refund ${esc(money(v.pay.credit))}</button>`:''}</div></div>`:''}
     <div class="err" id="vdErr"></div></div>
-    <div class="mf">${!v.booking_id&&S.can.receipts&&!closed?`<button class="btn" onclick="payForm('visa',${v.id},${v.pay.balance})">+ Take payment</button>`:''}
+    <div class="mf">${!v.booking_id&&S.can.visas_create?`<button class="btn" onclick="visaEdit(${v.id})">Edit price</button>`:''}${!v.booking_id&&S.can.receipts&&!closed?`<button class="btn" onclick="payForm('visa',${v.id},${v.pay.balance})">+ Take payment</button>`:''}
       ${!v.booking_id&&v.pay.net>0&&S.can.refund_request?`<button class="btn" onclick="refundForm('visa',${v.id},${v.pay.net})">Request refund</button>`:''}
       ${v.visa_status==='rejected'&&proc?`<button class="btn p" onclick="visaResubmit(${v.id})">Resubmit as new attempt</button>`:''}
       <button class="btn" onclick="showAudit('visa',${v.id})">History</button><button class="btn" onclick="closeModal()">Close</button></div>`);
