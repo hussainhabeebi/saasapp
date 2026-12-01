@@ -1,3 +1,4 @@
+import {plusConfig} from './umrah-plus.js';
 /* ═══════════════════════════════════════════════════════════════════════════
    🕌 UMRAH & VISA OPS — an add-on module of the Travel Agency module.
    Off for every account until it is activated in Travel Agency → 🧩 Modules
@@ -63,6 +64,7 @@ export function uoConfig(c){
     visa_types:list(cfg.visa_types,UO_DEFAULT_CONFIG.visa_types),
     payment_methods:list(cfg.payment_methods,UO_DEFAULT_CONFIG.payment_methods,30),
     roles,
+    plus:plusConfig(cfg.plus),
   };
 }
 
@@ -211,6 +213,10 @@ export function uoCleanPassenger(p,i=0){
     visa_price:p?.visa_price===''||p?.visa_price==null?null:posMoney(p.visa_price),
     qid:clip(p?.qid,20),
     qid_expiry:uoDay(p?.qid_expiry),
+    // Emergency information for the Ameer on trip day.
+    blood_group:['','A+','A-','B+','B-','AB+','AB-','O+','O-'].includes(p?.blood_group)?p.blood_group:'',
+    emergency_contact:clip(p?.emergency_contact,80),
+    medical_notes:clip(p?.medical_notes,300),
     phone:clip(p?.phone,30),
     seat_no:clip(p?.seat_no,8),
     room:clip(p?.room,30),

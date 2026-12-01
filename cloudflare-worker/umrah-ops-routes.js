@@ -48,6 +48,7 @@ import {ufOn,ufCanMap,ufAgentRate} from './umrah-finance.js';
 import {handleUmrahFinance,ufPrepareAgentSale,ufAgent,ufInvoicedMap} from './umrah-finance-routes.js';
 import {upOn} from './umrah-pro.js';
 import {handleUmrahPro,upOnEvent} from './umrah-pro-routes.js';
+import {handleUmrahPlus,handleUmrahPublic} from './umrah-plus-routes.js';
 
 const J=(s,d)=>{ try{ return s?JSON.parse(s):d; }catch(e){ return d; } };
 const nowIso=()=>new Date().toISOString();
@@ -300,8 +301,10 @@ async function editBooking(env,cid,by,role,body){
     for(const p of px.passengers){
       const {id,seq,full_name,passport_no,status,...rest}=p;
       if(id){
+        // Documents received and trip-day check-ins are kept by their own routes, not the edit form.
+        const prevP=existing.find(x=>x.id===id)||{}, keep={...(prevP.docs?{docs:prevP.docs}:{}),...(prevP.checkins?{checkins:prevP.checkins}:{})};
         stmts.push(env.DB.prepare(`UPDATE uo_passengers SET full_name=?, passport_no=?, phone_key=?, data_json=?, updated_at=? WHERE id=? AND client_id=? AND booking_id=? AND ${G}`)
-          .bind(full_name,passport_no,uoPhoneKey(p.phone),JSON.stringify(rest),ts,id,cid,bk.id));
+          .bind(full_name,passport_no,uoPhoneKey(p.phone),JSON.stringify({...rest,...keep}),ts,id,cid,bk.id));
         // Keep the linked visa's applicant details, type and price in step with the traveller.
         const vPrice=p.visa_price!=null?uoMoney(p.visa_price):uoMoney(bk.rates?.visa_rate);
         stmts.push(env.DB.prepare(`UPDATE uo_visas SET full_name=?, passport_no=?, data_json=json_set(data_json,'$.price',?${p.visa_type?",'$.visa_type',?":''}), updated_at=? WHERE client_id=? AND passenger_id=? AND visa_status IN ('pending','submitted','awaiting') AND ${G}`)
@@ -429,6 +432,11 @@ async function bookingAgentId(env,cid,bookingId){
 /* ── the handler ── */
 export async function handleUmrahOps(request,env,deps){
   const {requireSession,getClientById,ensureClientColumns,patchClientFields,json}=deps;
+  // 🔗 The customer's private trip link: no login, a random token per booking.
+  if(new URL(request.url).pathname.startsWith('/umrah-ops/public/')){
+    if(env.DB) await uoEnsureSchema(env);
+    return handleUmrahPublic(request,env,deps,{uoOn,loadDepartureBundle,uoPaymentSummary,uoConfig});
+  }
   const payload=await requireSession(request,env);
   if(!payload) return json({error:'Invalid or expired session'},401);
   const c=await getClientById(env,payload.cid).catch(()=>null);
@@ -471,6 +479,28 @@ export async function handleUmrahOps(request,env,deps){
   const ts=nowIso();
   if(path.startsWith('/umrah-ops/fin/')) return handleUmrahFinance(request,env,{c,cid,by,role,cfg,json,path,method,q,body});
   if(path.startsWith('/umrah-ops/pro/')) return handleUmrahPro(request,env,{c,cid,by,role,cfg,json,path,method,q,body,deps});
+  const loadVisa=async id=>rowVisa(await env.DB.prepare(`SELECT * FROM uo_visas WHERE id=? AND client_id=?`).bind(Number(id)||0,cid).first());
+  const visaData=async id=>J((await env.DB.prepare(`SELECT data_json FROM uo_visas WHERE id=?`).bind(id).first())?.data_json,{});
+  // Visa status change — shared by the single-visa route and batch updates.
+  const visaStatusChange=async(id,b)=>{
+    const v=await loadVisa(id); if(!v) return {error:'Visa not found',status:404};
+    const data=await visaData(v.id);
+    const fields={visa_number:b.visa_number??data.visa_number, rejection_reason:b.rejection_reason??data.rejection_reason};
+    const t=uoVisaTransition(v.visa_status,b.status,fields); if(t.error) return {error:t.error};
+    const next={...data};
+    for(const k of ['visa_number','valid_until','app_ref','rejection_reason','refundable_amount','supplier_refund_expected','notes']) if(k in b) next[k]=k.includes('amount')||k.includes('expected')?uoMoney(b[k]):String(b[k]??'').slice(0,300);
+    if(b.valid_until!=null) next.valid_until=uoDay(b.valid_until);
+    const tsKey=UO_VISA_TS[b.status]; if(tsKey && b.status!==v.visa_status){ next[tsKey]=ts; next[tsKey.replace('_at','_by')]=by; }
+    if(b.status==='received' && !next.submitted_at) next.instant=true;
+    await env.DB.prepare(`UPDATE uo_visas SET visa_status=?, data_json=?, updated_by=?, updated_at=? WHERE id=?`).bind(b.status,JSON.stringify(next),by,ts,v.id).run();
+    if(b.status==='received' && v.visa_status!=='received') await upOnEvent(env,c,cid,deps.waSend,'visa_received',{visa_id:v.id},cfg.currency);
+    await audit(env,cid,'visa',v.id,'status',`${v.visa_status} → ${b.status}${b.status==='rejected'?` (${fields.rejection_reason})`:''}`,by);
+    return {visa:hideCosts(await loadVisa(v.id),role)};
+  };
+  if(path.startsWith('/umrah-ops/plus/')){
+    const r=await handleUmrahPlus({env,cid,by,role,cfg,c,json,path,method,q,body,ts,uoCan,deny,fail,audit,loadDepartureBundle,closedTrip,rowPax,bookingAction,visaStatusChange});
+    return r||json({error:'Not found'},404);
+  }
 
   /* overview / dashboard */
   if(path==='/umrah-ops/overview' && method==='GET'){
@@ -776,7 +806,7 @@ export async function handleUmrahOps(request,env,deps){
     const where=queue==='closed'?`visa_status IN ('rejected','cancelled')`:queue==='all'?'1=1':`visa_status NOT IN ('rejected','cancelled') AND NOT (visa_status='received' AND delivery_status='sent')`;
     const raw=String(q.get('q')||'').trim();
     const like=raw?`%${raw.replace(/[%_]/g,'')}%`:'';
-    const {results}=await env.DB.prepare(`SELECT * FROM uo_visas WHERE client_id=? AND ${where}${like?' AND (full_name LIKE ? OR passport_no LIKE ? OR ref LIKE ?)':''} ORDER BY id DESC LIMIT 500`).bind(...[cid,...(like?[like,`%${uoPassportKey(raw)||'~'}%`,like]:[])]).all();
+    const {results}=await env.DB.prepare(`SELECT * FROM uo_visas WHERE client_id=? AND ${where}${like?` AND (full_name LIKE ? OR passport_no LIKE ? OR ref LIKE ? OR json_extract(data_json,'$.batch_ref') LIKE ?)`:''} ORDER BY id DESC LIMIT 500`).bind(...[cid,...(like?[like,`%${uoPassportKey(raw)||'~'}%`,like,like]:[])]).all();
     const visas=(results||[]).map(rowVisa);
     // Payment per visa: booking-linked visas share their booking's payment state.
     const bIds=[...new Set(visas.filter(v=>v.booking_id).map(v=>Number(v.booking_id)))], vIds=visas.filter(v=>!v.booking_id).map(v=>Number(v.id));
@@ -819,8 +849,6 @@ export async function handleUmrahOps(request,env,deps){
     }
     return json({visas:created});
   }
-  const loadVisa=async id=>rowVisa(await env.DB.prepare(`SELECT * FROM uo_visas WHERE id=? AND client_id=?`).bind(Number(id)||0,cid).first());
-  const visaData=async id=>J((await env.DB.prepare(`SELECT data_json FROM uo_visas WHERE id=?`).bind(id).first())?.data_json,{});
   if(path==='/umrah-ops/visas' && method==='PATCH'){
     if(!uoCan(role,'visas_create')) return deny();
     const v=await loadVisa(body.id); if(!v) return json({error:'Visa not found'},404);
@@ -839,19 +867,8 @@ export async function handleUmrahOps(request,env,deps){
   }
   if(path==='/umrah-ops/visas/status' && method==='POST'){
     if(!uoCan(role,'visas_process')) return deny();
-    const v=await loadVisa(body.id); if(!v) return json({error:'Visa not found'},404);
-    const data=await visaData(v.id);
-    const fields={visa_number:body.visa_number??data.visa_number, rejection_reason:body.rejection_reason??data.rejection_reason};
-    const t=uoVisaTransition(v.visa_status,body.status,fields); if(t.error) return json({error:t.error},400);
-    const next={...data};
-    for(const k of ['visa_number','valid_until','app_ref','rejection_reason','refundable_amount','supplier_refund_expected','notes']) if(k in body) next[k]=k.includes('amount')||k.includes('expected')?uoMoney(body[k]):String(body[k]??'').slice(0,300);
-    if(body.valid_until!=null) next.valid_until=uoDay(body.valid_until);
-    const tsKey=UO_VISA_TS[body.status]; if(tsKey && body.status!==v.visa_status){ next[tsKey]=ts; next[tsKey.replace('_at','_by')]=by; }
-    if(body.status==='received' && !next.submitted_at) next.instant=true;
-    await env.DB.prepare(`UPDATE uo_visas SET visa_status=?, data_json=?, updated_by=?, updated_at=? WHERE id=?`).bind(body.status,JSON.stringify(next),by,ts,v.id).run();
-    if(body.status==='received' && v.visa_status!=='received') await upOnEvent(env,c,cid,deps.waSend,'visa_received',{visa_id:v.id},cfg.currency);
-    await audit(env,cid,'visa',v.id,'status',`${v.visa_status} → ${body.status}${body.status==='rejected'?` (${fields.rejection_reason})`:''}`,by);
-    return json({visa:hideCosts(await loadVisa(v.id),role)});
+    const r=await visaStatusChange(body.id,body);
+    return r.error?json({error:r.error},r.status||400):json(r);
   }
   if(path==='/umrah-ops/visas/delivery' && method==='POST'){
     if(!uoCan(role,'visas_process')) return deny();

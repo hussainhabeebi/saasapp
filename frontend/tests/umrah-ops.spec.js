@@ -548,6 +548,10 @@ test('Cross-links: booking ↔ visa ↔ trip ↔ receipt ↔ refund all open eac
   // Payments tab: receipt "For" → booking; refund "For" → booking.
   await page.locator('#bkTable tbody tr').first().click();
   await page.click('#modal button:has-text("Request refund")');
+  // The cancellation policy pre-fills the deduction (trip already departed → 100%); staff can override it.
+  await expect(page.locator('#rfF [name=deduction]')).toHaveValue('100');
+  await expect(page.locator('#rfF [name=deduction_reason]')).toHaveValue(/Cancellation policy: 0 days before departure → 100%/);
+  await page.locator('#rfF [name=deduction]').fill('0');
   await page.locator('#rfF [name=reason]').fill('Customer cancelled');
   await page.click('#modal button:text-is("Request")');
   await expect(page.locator('#modal')).toBeHidden();
@@ -616,6 +620,134 @@ test('Family groups: link separate bookings as one family, from the table, the p
   const ex = await page.evaluate(async () => api('GET', `/umrah-ops/export?departure_id=${S.depId}&kind=seats`));
   expect(ex.columns).toContain('Family group');
   expect(ex.rows.filter(r => r.includes('FATHIMA SOOPPY family')).length).toBe(3);
+});
+
+async function quickBooking(page, travellers, phone = '55501111') {
+  await page.click('button:has-text("+ New booking")');
+  await page.locator('#bkHead [name=main_phone]').fill(phone);
+  for (let i = 0; i < travellers.length; i++) {
+    if (i) await page.click('button:has-text("+ Add traveller")');
+    const c = page.locator(`#pxList .px[data-i="${i}"]`);
+    for (const [k, v] of Object.entries(travellers[i])) {
+      const el = c.locator(`[data-k=${k}]`);
+      if (await el.evaluate(e => e.tagName) === 'SELECT') await el.selectOption(v); else await el.fill(v);
+    }
+  }
+  await page.click('#bkSave');
+  await expect(page.locator('#modal .mh h3')).toContainText('UB-');
+}
+
+test('Policies: deposit rule, documents, guardian check, cancellation pre-fill, customer link and feedback', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes', client_name: 'Al Test Tours' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await page.click('#tabs >> text=⚙️ Settings');
+  await page.locator('#plusF [name=p_deposit]').fill('300');
+  await page.locator('#p_docs').fill('Passport copy, Photo');
+  await page.click('button:has-text("Save policies")');
+  await expect(page.locator('#toast')).toContainText('Settings saved');
+  await newDeparture(page);
+  await quickBooking(page, [{ full_name: 'SARA ALI', gender: 'female', dob: '1990-01-01' }, { full_name: 'LITTLE ONE', dob: '2016-05-05', pax_type: 'child' }]);
+  // Documents: tick Photo for Sara.
+  await expect(page.locator('#modal')).toContainText('○ Photo');
+  await page.locator('#modal tr', { hasText: '○ Passport copy' }).first().locator('button:has-text("Photo")').click();
+  await expect(page.locator('#modal button:has-text("✓ Photo")')).toHaveCount(1);
+  await page.click('#modal .mh button:has-text("✕")');
+  await quickBooking(page, [{ full_name: 'ALONE KID', dob: '2012-02-02' }], '55502222');
+  await expect(page.locator('#modal')).toContainText('Under 18 with no adult');
+  await page.click('#modal .mh button:has-text("✕")');
+  // Trip page: deposit due pills, documents and guardian count in the summary.
+  await expect(page.locator('#bkTable tbody tr', { hasText: 'SARA ALI' })).toContainText('Deposit QAR 600 by');
+  await expect(page.locator('#depSum')).toContainText('1 / 6');
+  await expect(page.locator('#depSum')).toContainText('1 minor without an adult');
+  // Cancellation policy pre-fills the refund deduction (trip already departed → 100%).
+  await page.locator('#bkTable tbody tr', { hasText: 'SARA ALI' }).click();
+  await page.click('#modal button:has-text("+ Take payment")');
+  await page.locator('#payF [name=amount]').fill('600');
+  await page.locator('#payF [name=method]').selectOption({ index: 0 });
+  const pop = page.waitForEvent('popup'); await page.click('#modal button:has-text("Save & print receipt")'); await (await pop).close();
+  await page.click('#modal button:has-text("Request refund")');
+  await expect(page.locator('#rfF [name=deduction]')).toHaveValue('600');
+  await page.click('#modal button:has-text("Cancel")');
+  // Customer link → the customer's page (no login), then feedback.
+  await page.locator('#bkTable tbody tr', { hasText: 'SARA ALI' }).click();
+  const dlg = page.waitForEvent('dialog');
+  await page.click('#modal button:has-text("Copy link")');
+  const d = await dlg; const url = d.defaultValue(); await d.accept();
+  expect(url).toMatch(/umrah-trip\.html\?t=[0-9a-f]{32}$/);
+  await page.goto(url);
+  await expect(page.locator('h1')).toContainText('Umrah');
+  await expect(page.locator('#pay')).toContainText('600');
+  await expect(page.locator('#travellers')).toContainText('LITTLE ONE');
+  await expect(page.locator('#travellers')).toContainText('Still needed: Passport copy');
+  await page.locator('.stars[data-k=overall] button[data-n="5"]').click();
+  await page.locator('#fbText').fill('Excellent Ameer');
+  await page.click('button:has-text("Send feedback")');
+  await expect(page.locator('#fbMsg')).toContainText('Thank you');
+  // Back in the app: feedback on the trip and the invite-again list.
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await page.click('#tabs >> text=📈 Insights');
+  await expect(page.locator('#insRebook')).toContainText('SARA ALI');
+  await page.locator('#insTrips a.xl').first().click();
+  await expect(page.locator('#tripFeedback')).toContainText('Excellent Ameer');
+});
+
+test('Rooms board, trip-day check-in, visa batch, daily cash-up and insights', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await newDeparture(page);
+  await quickBooking(page, [{ full_name: 'HUSBAND', gender: 'male', blood_group: 'O+', medical_notes: 'Diabetic' }, { full_name: 'WIFE', gender: 'female' }]);
+  await page.click('#modal button:has-text("+ Take payment")');
+  await page.locator('#payF [name=amount]').fill('500');
+  await page.locator('#payF [name=method]').selectOption('Cash');
+  const pop = page.waitForEvent('popup'); await page.click('#modal button:has-text("Save & print receipt")'); await (await pop).close();
+  await page.click('#modal .mh button:has-text("✕")');
+  await quickBooking(page, [{ full_name: 'SOLO MAN', gender: 'male' }], '55503333');
+  await page.click('#modal .mh button:has-text("✕")');
+  // Rooms: auto-allocate keeps the couple together, the solo man separate; save.
+  await page.click('button:has-text("🛏️ Rooms")');
+  await page.click('button:has-text("Auto-allocate")');
+  await expect(page.locator('#rbFree')).toContainText('Everyone has a room');
+  await expect(page.locator('#rbRooms [data-room]')).toHaveCount(2);
+  await expect(page.locator('#rbWarn')).toBeEmpty();
+  await page.click('button:has-text("Save rooms")');
+  await expect(page.locator('#toast')).toContainText('Rooms saved');
+  await page.locator('#bkTable tbody tr', { hasText: 'HUSBAND' }).click();
+  await expect(page.locator('#modal')).toContainText('R01');
+  await page.click('#modal .mh button:has-text("✕")');
+  // Trip day: headcount, emergency info, check one in.
+  await page.click('button:has-text("📱 Trip day")');
+  await expect(page.locator('#tdCount')).toHaveText('0 / 3 checked in');
+  await expect(page.locator('#tdBody')).toContainText('🩸 O+');
+  await expect(page.locator('#tdBody')).toContainText('Diabetic');
+  await page.locator('#tdBody tr', { hasText: 'HUSBAND' }).locator('input[type=checkbox]').check();
+  await expect(page.locator('#tdCount')).toHaveText('1 / 3 checked in');
+  await page.locator('#tdBody label:has-text("Missing only") input').check();
+  await expect(page.locator('#tdBody tbody tr')).toHaveCount(2);
+  await page.click('#modal button:has-text("Done")');
+  // Visas: submit two as a batch.
+  await page.click('#tabs >> text=🛂 Visas');
+  const boxes = page.locator('[data-vsel]');
+  await boxes.nth(0).check(); await boxes.nth(1).check();
+  await expect(page.locator('#vBulk')).toContainText('2 selected');
+  const answers = ['B-TEST-1', 'Route Map'];
+  page.on('dialog', dd => dd.accept(answers.shift()));
+  await page.click('button:has-text("Submit as batch")');
+  await expect(page.locator('#app tbody tr')).toHaveCount(2);
+  await expect(page.locator('#app tbody tr').first()).toContainText('📦 B-TEST-1');
+  await expect(page.locator('#app tbody tr').first()).toContainText('Route Map');
+  await expect(page.locator('#app tbody tr').first()).toContainText('Submitted');
+  page.removeAllListeners('dialog');
+  // Cash-up: expected cash 500, counted 480 → short.
+  await page.click('#tabs >> text=💳 Payments');
+  await expect(page.locator('#cashup')).toContainText('QAR 500');
+  await page.locator('#cashup [data-cu="Cash"]').fill('480');
+  await page.locator('#cuNote').fill('20 short');
+  await page.click('button:has-text("Sign off the day")');
+  await expect(page.locator('#cashup')).toContainText('Cash short QAR 20');
+  // Insights: trip compared, staff row.
+  await page.click('#tabs >> text=📈 Insights');
+  await expect(page.locator('#insTrips')).toContainText('3/');
+  await expect(page.locator('#insStaff')).toContainText('boss@x.com');
 });
 
 test('Modules: Umrah Finance has its own switch, offered only once Umrah Ops is on', async ({ page }) => {
