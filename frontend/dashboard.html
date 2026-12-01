@@ -5103,7 +5103,8 @@ const ROLES = {
               </div>
               <div class="bp-meters">
                 <div class="bp-meter-row"><div class="bp-meter-head"><span>Users</span><b id="planUsageUsers">—</b></div><div class="bp-meter"><span id="planUsageUsersBar"></span></div></div>
-                <div class="bp-meter-row"><div class="bp-meter-head"><span>Channels</span><b id="planUsageChannels">—</b></div><div class="bp-meter"><span id="planUsageChannelsBar"></span></div></div>
+                <div class="bp-meter-row"><div class="bp-meter-head"><span>WhatsApp numbers</span><b id="planUsageWhatsapp">—</b></div><div class="bp-meter"><span id="planUsageWhatsappBar"></span></div></div>
+                <div class="bp-meter-row"><div class="bp-meter-head"><span>Other channels</span><b id="planUsageChannels">—</b></div><div class="bp-meter"><span id="planUsageChannelsBar"></span></div></div>
                 <div class="bp-meter-row"><div class="bp-meter-head"><span>Leads this month</span><b id="planUsageLeads">—</b></div><div class="bp-meter"><span id="planUsageLeadsBar"></span></div></div>
               </div>
               <div id="planLimitNote" class="bp-alert warn" style="display:none;margin-top:10px"></div>
@@ -17167,7 +17168,7 @@ function renderWaNumbersList(status){
     const legacy=clientRecord.wa_display_phone||(clientRecord.wa_phone_id?'Phone number ID '+clientRecord.wa_phone_id:'WABA '+(clientRecord.waba_id||''));
     list.innerHTML=row(legacy, '', false, true);
   }
-  const lim=status.channel_limit;
+  const lim=status.whatsapp_limit;
   const btn=$id('chWaAddMoreBtn'), note=$id('chWaLimitNote');
   const full=!!(lim && lim.max!=null && lim.used>=lim.max);
   if(btn){ btn.disabled=full; btn.style.opacity=full?'0.5':''; }
@@ -17175,8 +17176,8 @@ function renderWaNumbersList(status){
     if(lim && lim.max!=null){
       note.style.display='block';
       note.innerHTML=full
-        ?`Your ${esc(lim.plan)} plan includes ${lim.max} channel${lim.max===1?'':'s'} and all are in use. Upgrade your plan to add another WhatsApp number.`
-        :`${lim.used} of ${lim.max} channels on your ${esc(lim.plan)} plan in use.`;
+        ?`Your ${esc(lim.plan)} plan includes ${lim.max} WhatsApp number${lim.max===1?'':'s'} and all are in use. Upgrade your plan to add another.`
+        :`${lim.used} of ${lim.max} WhatsApp number${lim.max===1?'':'s'} on your ${esc(lim.plan)} plan in use.`;
     }else note.style.display='none';
   }
 }
@@ -18983,14 +18984,16 @@ async function loadBillingPlanStatus(){
     };
     const uPct=d.limits?meter(d.usage.users, d.limits.max_users, 'planUsageUsers', 'planUsageUsersBar'):meter(d.usage.users, 0, 'planUsageUsers', 'planUsageUsersBar');
     const cPct=d.limits?meter(d.usage.channels, d.limits.max_channels, 'planUsageChannels', 'planUsageChannelsBar'):meter(d.usage.channels, 0, 'planUsageChannels', 'planUsageChannelsBar');
+    // WhatsApp numbers have their own allowance; "Other channels" is website/email/SMS/etc.
+    const wPct=meter(Number(d.usage.whatsapp)||0, Number(d.limits?.max_whatsapp)||0, 'planUsageWhatsapp', 'planUsageWhatsappBar');
     // Soft allowance — never blocks; leads beyond it are still captured (see _leadSoftLimitBanner).
     const lMax=Number(d.limits?.soft_leads_month)||0;
     meter(_leadsThisMonth, lMax, 'planUsageLeads', 'planUsageLeadsBar');
     if(lMax) $id('planUsageLeads').textContent=`${_leadsThisMonth.toLocaleString()} of ${lMax.toLocaleString()} (soft)`;
     _planStatus=d;
     const note=$id('planLimitNote');
-    const full=[uPct>=100&&'users', cPct>=100&&'channels'].filter(Boolean);
-    const near=[uPct>=80&&uPct<100&&'users', cPct>=80&&cPct<100&&'channels'].filter(Boolean);
+    const full=[uPct>=100&&'users', wPct>=100&&'WhatsApp numbers', cPct>=100&&'other channels'].filter(Boolean);
+    const near=[uPct>=80&&uPct<100&&'users', wPct>=80&&wPct<100&&'WhatsApp numbers', cPct>=80&&cPct<100&&'other channels'].filter(Boolean);
     if(full.length||near.length){
       note.innerHTML=`<div>${full.length?`You've reached your plan's limit for <b>${full.join(' and ')}</b>.`:`You're close to your plan's limit for <b>${near.join(' and ')}</b>.`} Upgrade to add more.</div><button class="bp-btn" onclick="billingScrollTo('billingCompareCard')">See plans</button>`;
       note.className='bp-alert '+(full.length?'bad':'warn'); note.style.display='flex';
@@ -19259,7 +19262,8 @@ function renderBillingCompare(){
       <div class="bp-tier-price">${price?`${billingMoney(price.amount, price.currency)}<small>${esc(billingPeriodLabel(price.period, price.interval_count))}</small>`:'<small>Contact us</small>'}</div>
       <ul>
         <li>👥 ${t.max_users} user${t.max_users===1?'':'s'}</li>
-        <li>🔌 ${t.max_channels} channel${t.max_channels===1?'':'s'}</li>
+        ${t.max_whatsapp?`<li>💬 ${t.max_whatsapp} WhatsApp number${t.max_whatsapp===1?'':'s'}</li>`:''}
+        <li>🔌 ${t.max_channels} ${t.max_whatsapp?'other ':''}channel${t.max_channels===1?'':'s'}</li>
         ${allModules.map(m=>`<li class="${t.modules.includes(m)?'':'no'}">${t.modules.includes(m)?'✓':'—'} ${esc(m)}</li>`).join('')}
       </ul>
       ${btn}

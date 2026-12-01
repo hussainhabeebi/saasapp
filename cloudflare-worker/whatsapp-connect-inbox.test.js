@@ -3,7 +3,7 @@
 // also on the first try right after signup, when the KV-cached row doesn't have the Chatwoot account yet.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { handleChannelsWhatsappConnect, handleChannelsMetaConfig } from './worker.js';
+import { handleChannelsWhatsappConnect, handleChannelsMetaConfig, splitChannelCounts } from './worker.js';
 
 const env={SESSION_SIGNING_KEY:'test-key', NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'nc', META_APP_ID:'app', META_APP_SECRET:'sec'};
 async function session(cid, email){
@@ -19,9 +19,9 @@ async function connect(extra={phone_number_id:'P1'}, base={code:'c0de', waba_id:
 }
 
 const realFetch=globalThis.fetch;
-let client, inboxCreates, graphCalls, phoneNumbers, grantedScopes;
+let client, inboxCreates, graphCalls, phoneNumbers, grantedScopes, existingInboxes;
 beforeEach(()=>{
-  inboxCreates=[]; graphCalls=[]; phoneNumbers=[{id:'P1', display_phone_number:'+971 56 984 1511'}]; grantedScopes=[{scope:'whatsapp_business_management', target_ids:['W1']},{scope:'whatsapp_business_messaging', target_ids:['W1']}]; delete env.META_GRAPH_VERSION;
+  existingInboxes=[]; inboxCreates=[]; graphCalls=[]; phoneNumbers=[{id:'P1', display_phone_number:'+971 56 984 1511'}]; grantedScopes=[{scope:'whatsapp_business_management', target_ids:['W1']},{scope:'whatsapp_business_messaging', target_ids:['W1']}]; delete env.META_GRAPH_VERSION;
   client={Id:7, client_name:'Citadel', authentik_email:'cit@x.com', signup_flow:'v2',
     chatwoot_base:'https://cw.test', chatwoot_account_id:'95', chatwoot_token:'tok', chatwoot_user_id:'209'};
   globalThis.fetch=async(url, init={})=>{
@@ -40,7 +40,7 @@ beforeEach(()=>{
     if(url.includes('graph.facebook.com') && url.includes('/debug_token')) return ok({data:{granular_scopes:grantedScopes}});
     if(url.includes('graph.facebook.com') && url.includes('display_phone_number')) return ok({display_phone_number:'+91 90000 00000'});
     if(url==='https://cw.test/api/v1/accounts/95/inboxes' && method==='POST'){ inboxCreates.push(body); return ok({id:4320+inboxCreates.length, name:body.name}); }
-    if(url==='https://cw.test/api/v1/accounts/95/inboxes') return ok({payload:[]});
+    if(url==='https://cw.test/api/v1/accounts/95/inboxes') return ok({payload:existingInboxes});
     throw new Error('unexpected fetch '+method+' '+url);
   };
 });
@@ -192,4 +192,28 @@ test('the settings route gives the dashboard app id, configuration id and versio
   const d=await r.json();
   assert.deepEqual(d, {app_id:'958889290317772', config_id:'1628996898332605', api_version:'v26.0'});
   assert.ok(!JSON.stringify(d).includes('shh'));
+});
+
+test('WhatsApp numbers have their own plan limit: a website widget does not use up the Basic plan\'s WhatsApp slot', async()=>{
+  client.plan_tier='basic';
+  existingInboxes=[{id:1, channel_type:'Channel::WebWidget'}];
+  const {status}=await connect();
+  assert.equal(status, 200);
+  assert.equal(inboxCreates.length, 1);
+});
+
+test('the WhatsApp limit is enforced on its own', async()=>{
+  client.plan_tier='basic';
+  existingInboxes=[{id:1, channel_type:'Channel::Whatsapp'}];
+  const {status, data}=await connect({phone_number_id:'P2'});
+  assert.equal(status, 402);
+  assert.match(data.error, /1 WhatsApp number\./);
+  assert.equal(inboxCreates.length, 0);
+  client.plan_tier='standard';
+  assert.equal((await connect({phone_number_id:'P2'})).status, 200, 'Standard allows 2 numbers');
+});
+
+test('splitChannelCounts separates WhatsApp from every other channel', ()=>{
+  assert.deepEqual(splitChannelCounts([{channel_type:'Channel::Whatsapp'},{channel_type:'Channel::WebWidget'},{channel_type:'Channel::Email'}]), {whatsapp:1, other:2});
+  assert.deepEqual(splitChannelCounts(null), {whatsapp:0, other:0});
 });
