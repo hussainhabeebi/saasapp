@@ -519,6 +519,47 @@ test('Booking: each traveller picks a visa type and a customer-specific visa pri
   await expect(page.locator('#app tbody tr', { hasText: 'ALI AHMED' })).toContainText('Saudi multiple entry');
 });
 
+test('Cross-links: booking ↔ visa ↔ trip ↔ receipt ↔ refund all open each other', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await newDeparture(page);
+  await page.click('button:has-text("+ New booking")');
+  await page.locator('#bkHead [name=main_phone]').fill('55501111');
+  await page.locator('#pxList .px[data-i="0"] [data-k=full_name]').fill('LINK TEST');
+  await page.click('#bkSave');
+  await expect(page.locator('#modal')).toContainText('UB-000001');
+  // Take a payment so there is a receipt to link from.
+  await page.click('#modal button:has-text("+ Take payment")');
+  await page.locator('#payF [name=amount]').fill('100');
+  await page.locator('#payF [name=method]').selectOption({ index: 0 });
+  const pop = page.waitForEvent('popup'); await page.click('#modal button:has-text("Save & print receipt")'); await (await pop).close();
+  await expect(page.locator('#modal')).toContainText('UB-000001');
+  // Booking → its visa application.
+  await page.click('#modal a.xl:has-text("UV-")');
+    await expect(page.locator('#modal .mh h3')).toContainText('LINK TEST');
+  // Visa → back to its booking (and trip).
+  await page.click('#modal a.xl:has-text("UB-000001") >> nth=0');
+  await expect(page.locator('#modal .mh h3')).toContainText('UB-000001');
+  await expect(page.locator('#depSum')).toBeVisible();
+  // Booking → trip.
+  await page.click('#modal .sub a.xl');
+  await expect(page.locator('#modal')).toBeHidden();
+  await expect(page.locator('#bkTable')).toContainText('LINK TEST');
+  // Payments tab: receipt "For" → booking; refund "For" → booking.
+  await page.locator('#bkTable tbody tr').first().click();
+  await page.click('#modal button:has-text("Request refund")');
+  await page.locator('#rfF [name=reason]').fill('Customer cancelled');
+  await page.click('#modal button:text-is("Request")');
+  await expect(page.locator('#modal')).toBeHidden();
+  await page.click('#tabs >> text=💳 Payments');
+  await page.click('h3:has-text("Receipts") ~ div a.xl:has-text("UB-000001")');
+  await expect(page.locator('#modal .mh h3')).toContainText('UB-000001');
+  await page.click('#modal .mh button:has-text("✕")');
+  await page.click('#tabs >> text=💳 Payments');
+  await page.click('h3:has-text("Refunds to action") ~ div a.xl');
+  await expect(page.locator('#modal .mh h3')).toContainText('UB-000001');
+});
+
 test('Modules: Umrah Finance has its own switch, offered only once Umrah Ops is on', async ({ page }) => {
   const client = await backend(page);
   await page.goto(TA, { waitUntil: 'domcontentloaded' });
