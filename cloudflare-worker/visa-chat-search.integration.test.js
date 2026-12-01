@@ -97,10 +97,13 @@ test('Airindia chat style: catalogue questions get the catalogue, never "our tea
   const { engineHandleAirIndia } = await import('./worker.js');
   const DB=new D1Database(),env={DB,NOCODB_BASE:'https://nc.test',NOCODB_TOKEN:'nc',GEMINI_API_KEY:'k',AIRINDIA_FLOW_DELAY_MS:5};
   const visas=[
-    {Id:1,client_id:'7',visa_country:'DUBAI',visa_type:'single_entry',duration:'60_days',adult_price:460,currency:'AED',processing_time:'1-3 Working Days',entry_type:'VISIT VISA',required_documents:'Passport\nPhoto',status:'active'},
+    {Id:1,client_id:'7',visa_country:'DUBAI',visa_type:'single_entry',duration:'60_days',adult_price:460,currency:'AED',processing_time:'1-3 Working Days',entry_type:'VISIT VISA',required_documents:'Passport\nPhoto',status:'active',
+      image_url:'https://files.test/dubai.jpg',video_url:'https://files.test/dubai.mp4',pdf_url:'https://files.test/dubai.pdf'},
     {Id:2,client_id:'7',visa_country:'DUBAI',visa_type:'single_entry',duration:'30_days',adult_price:350,currency:'AED',entry_type:'VISIT VISA',status:'active'},
     {Id:3,client_id:'7',visa_country:'SALAM AIR SHARJAH',visa_type:'single_entry',duration:'30_days',adult_price:1550,currency:'AED',status:'active'},
   ];
+  const files={'https://files.test/dubai.jpg':['image/jpeg','JPEGDATA'],'https://files.test/dubai.mp4':['video/mp4','MP4DATA'],'https://files.test/dubai.pdf':['application/pdf','%PDF-1.4 x']};
+  const attachments=[];
   const packages=[{Id:9,client_id:'7',name:'Baku 4N/5D',destination:'Baku',nights:4,currency:'AED',sell_price:1999,keywords:'baku, azerbaijan',inclusions:'["Flights","Hotel"]'}];
   const realFetch=globalThis.fetch,meta=[],chatwoot=[],prompts=[];
   let aiReply={known:false,answer:'',topic:'',book:false,agent:false};
@@ -111,7 +114,8 @@ test('Airindia chat style: catalogue questions get the catalogue, never "our tea
     if(u.startsWith('https://nc.test/api/v2/tables/tpk/'))return Response.json({list:packages});
     if(u.startsWith('https://nc.test/api/v2/tables/'))return Response.json({list:[]});
     if(u.startsWith('https://graph.facebook.com/')){meta.push(JSON.parse(opts.body));return new Response('{}');}
-    if(u.startsWith('https://cw.test/')){const b=opts.body;chatwoot.push(typeof b==='string'?b:(b?.get?String(b.get('content')||''):''));return new Response('{"id":1}');}
+    if(files[u])return new Response(files[u][1],{headers:{'content-type':files[u][0]}});
+    if(u.startsWith('https://cw.test/')){const b=opts.body;const f=b?.get?.('attachments[]');if(f)attachments.push({name:f.name,type:f.type});chatwoot.push(typeof b==='string'?b:(b?.get?String(b.get('content')||''):''));return new Response('{"id":1}');}
     return new Response('{}',{status:404});
   };
   try{
@@ -133,7 +137,12 @@ test('Airindia chat style: catalogue questions get the catalogue, never "our tea
     assert.match(r.turn.text,/AED 460/);
     const cw=chatwoot.length;
     await r.turn.deliver();
-    assert.ok(chatwoot.slice(cw).some(b=>b.includes('AED 460')));
+    // The visa's photo, video and PDF go first, then its details.
+    assert.deepEqual(attachments.map(a=>a.type),['image/jpeg','video/mp4','application/pdf']);
+    assert.deepEqual(attachments.map(a=>a.name),['photo.jpg','video.mp4','DUBAI-Single-Entry-Visa.pdf']);
+    const sentNow=chatwoot.slice(cw);
+    assert.equal(sentNow[0],'*DUBAI Single Entry Visa*','the first file carries the name');
+    assert.ok(sentNow.findIndex(b=>b.includes('AED 460'))>2,'details after the files');
 
     // A package named by its keywords → that package.
     r=await engineHandleAirIndia(env,c,7,state,phone,'','baku trip price?','text');
@@ -145,9 +154,9 @@ test('Airindia chat style: catalogue questions get the catalogue, never "our tea
     assert.match(prompts.at(-1),/Our products/);
     assert.match(prompts.at(-1),/DUBAI/);
 
-    // Out of scope with no AI topic → the topic is taken from the message.
+    // Out of scope → no reply; the bot waits for the next question.
     aiReply={known:false,answer:'',topic:'',book:false,agent:false};
     r=await engineHandleAirIndia(env,c,7,state,phone,'','canton fair details pls','text');
-    assert.equal(r.turn.text,'Our team will connect with you about *canton fair details* shortly 🙏');
+    assert.deepEqual(r,{silent:true,reason:'not-in-scope'});
   }finally{ globalThis.fetch=realFetch; }
 });

@@ -34,7 +34,7 @@ import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow
 import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsrSettings,dsrNormalizeSettings,dsrSettingsPatch,dsrMatch,dsrMatchAll,dsrRotationKey,dsrPickRoundRobin,dsrDestinationLabel,dsrCustomerText,dsrChatButton,dsrStaffAlertParams,dsrStaffAlertText,dsrCustomerTemplateParams,dsrNoteText,dsrStaffLocations,dsrLocationAllowed} from './dest-staff-routing.js';
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
-import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airHumanNote,airChosenReminderText,airSameQuestion,airHandoverText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText} from './airindia-flow.js';
+import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
 import {LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine,ltVisaAsk,ltVisaMatchRows} from './live-travel-wa-menu.js';
 import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyContextLines,taResortLeadCategory,taPropertyFolderId,TA_PROPERTY_FOLDER_SEND_EXPLICIT,TA_PROPERTY_FOLDER_SEND_VOLUNTEERED,taPropertiesSorted} from './ta-properties.js';
@@ -26073,6 +26073,14 @@ async function taSendPackageMediaItem(env,c,convId,item){
     if(item.kind==='image'){
       blob=await hospitalityFetchMediaBlob(env,item.url,false);
       if(blob)filename=/png/.test(blob.type)?'photo.png':'photo.jpg';
+    }else if(item.kind==='video'){
+      // A Drive video (the full file) or a direct https link; WhatsApp takes mp4 / 3gp up to 16 MB.
+      let raw=driveFileId(item.url)?await hospitalityFetchMediaBlob(env,item.url,true):null;
+      if(!raw&&!driveFileId(item.url)){const r=await fetch(item.url).catch(()=>null);raw=r?.ok?await r.blob():null;}
+      const type=String(raw?.type||'').split(';')[0].trim().toLowerCase();
+      const isVideo=/^video\/(mp4|3gpp)$/.test(type)||(/\.(mp4|3gp)(\?|$)/i.test(item.url)&&(!type||type==='application/octet-stream'));
+      if(raw&&isVideo&&raw.size<=16*1024*1024){blob=new Blob([raw],{type:/3gp/.test(type)?'video/3gpp':'video/mp4'});filename=/3gp/.test(type)?'video.3gp':'video.mp4';}
+      else if(raw&&raw.size)await reportOpsError(env,'Catalogue video — not an mp4/3gp up to 16 MB (sent as a link instead)',new Error(`${raw.size} bytes, type ${type||'unknown'}`),{url:item.url}).catch(()=>{});
     }else{
       // Drive often labels a PDF application/octet-stream, so the file's own %PDF header decides.
       const fileId=driveFileId(item.url);
@@ -26144,7 +26152,7 @@ async function taDeliverPackageMedia(env,c,clientId,convId,pkgs,{explicit=false,
       else failed.push(item);
     }
     if(failed.length){
-      const lines=failed.map(i=>`${i.kind==='pdf'?'📄 Brochure':'📷 Photo'}: ${i.url}`);
+      const lines=failed.map(i=>`${i.kind==='pdf'?'📄 Brochure':i.kind==='video'?'🎬 Video':'📷 Photo'}: ${i.url}`);
       await engineSendChatwootReply(env,c,clientId,convId,`${failed[0].caption?`${failed[0].caption}\n\n`:`*${String(p.name||'').trim()}*\n`}${lines.join('\n')}`);
       any=true;
     }
@@ -26857,6 +26865,21 @@ async function airSendStep(env,c,clientId,convId,phone,inboxId,st,{note='',human
   await ltSendPicker(env,c,clientId,convId,phone,inboxId,t,airMenuRows({human}),{button:'Menu',section:'Topics'});
   return t;
 }
+// A catalogue item's photos / video / PDF into the chat (the first carries the item's name). A file
+// that can't be fetched (not shared publicly, too large, wrong type) goes as its link instead.
+async function airSendCatalogueMedia(env,c,clientId,convId,row){
+  if(c.bot_reply_disabled==='Yes')return false;
+  const failed=[];
+  for(const [i,item] of (row.media||[]).entries()){
+    const ok=await taSendPackageMediaItem(env,c,convId,{...item,...(i===0?{caption:`*${row.title}*`}:{})}).catch(()=>false);
+    if(!ok)failed.push(item);
+  }
+  if(failed.length){
+    const label={image:'📷 Photo',video:'🎬 Video',pdf:'📄 PDF'};
+    await engineSendChatwootReply(env,c,clientId,convId,`*${row.title}*\n${failed.map(x=>`${label[x.kind]||'🔗'}: ${x.url}`).join('\n')}`).catch(()=>{});
+  }
+  return true;
+}
 // Runs fn after AIR_FLOW_DELAY_MS (env.AIRINDIA_FLOW_DELAY_MS overrides it) — in the background
 // when the request context allows it, so the webhook answers at once. Skipped when the customer
 // sent something else in between (the saved state's stamp changed).
@@ -26871,29 +26894,13 @@ function airLater(env,ctx,clientId,phone,stamp,fn,{human=false}={}){
   if(ctx?.waitUntil){ctx.waitUntil(p);return null;}
   return p;
 }
-// The same out-of-scope question asked again: the chat goes to the team without a word — no
-// answer and no flow (the bot stays silent for this customer while the chat is handed over).
-export async function airSilentHandover(env,c,clientId,state,convId,question){
-  await airClear(env,clientId,state.phone);
-  const leadId=state.leadId;
-  if(leadId){
-    await ensureLeadsColumns(env,['HandoverAt']).catch(()=>{});
-    await engineUpsertLead(env,'PATCH',leadId,{Stage:'human_handover',Handover:'Yes',HandoverAt:new Date().toISOString()}).catch(()=>{});
-    if(state.stage!=='human_handover')await engineJournalStageChange(env,clientId,leadId,state.stage,'human_handover').catch(()=>{});
-  }
-  if(convId){
-    await engineSendHandoverLabel(c,convId).catch(()=>{});
-    if(c.chatwoot_base)await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`,{method:'POST',
-      headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},
-      body:JSON.stringify({content:`🙋 Customer asked again (not in the bot's prompt / knowledge base): "${String(question||'').slice(0,300)}" — handed to the team, the bot is silent for this chat.`,message_type:'outgoing',private:true})}).catch(()=>{});
-  }
-}
 // Travel Settings → Chat Style "Airindia". Returns null when the style is off (or for opt-out words
-// or media); {turn} for a reply; {silent:true} for no reply (a chat with the team), with
-// handover:true when this message hands the chat over silently; {introAction} to hand over.
-// Questions: a short answer, then the current step again 5 seconds later. Out of scope: no answer,
-// then "our team will answer your last question" + the current step 5 seconds later; the same
-// question again → silent handover.
+// or media); {turn} for a reply; {silent:true} for no reply (a chat with the team, or
+// reason:'not-in-scope'); {introAction} to hand over.
+// Questions: a short answer from the prompt, knowledge base and catalogues, then the current step
+// again 5 seconds later. Out of scope: no reply at all — the bot waits for the next question and
+// the team gets a private note. A catalogue item tapped from a list: its photos, video and PDF,
+// then its details.
 export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,userText,mediaType,ctx=null){
   // A voice note arrives here as its transcript and is answered like a typed message; a failed /
   // silent recording (a SYSTEM NOTE, not the customer's words) is left to the normal bot.
@@ -26929,20 +26936,6 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
     const t=airHandoverText(lang,c.lt_airindia_handover_text);
     return {turn:{...base,route:'human',next:'human_handover',preserveCrmStage:false,intent:'WANTS_HUMAN',text:t,
       deliver:async()=>{await engineDeliverReply(env,c,clientId,convId,t,{mediaType:'text',langCode:lang});await engineSendHandoverLabel(c,convId);return null;}}};
-  };
-  // Out of scope: no answer — at once "our team will connect with you about <topic>", then the
-  // last step's confirmation AIR_HUMAN_DELAY_MS (10 s) later.
-  const humanTurn=async(topic='')=>{
-    await airSave(env,clientId,phone,{...keep,t:stamp,lastUnknown:text});
-    const note=airHumanNote(topic);
-    return {turn:{...base,text:note,deliver:async()=>{
-      await engineDeliverReply(env,c,clientId,convId,note,{mediaType:'text',langCode:lang});
-      if(convId&&c.chatwoot_base)await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`,{method:'POST',
-        headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},
-        body:JSON.stringify({content:`❓ Question for the team (not in the bot's prompt / knowledge base): "${text.slice(0,300)}"`,message_type:'outgoing',private:true})}).catch(()=>{});
-      await airLater(env,ctx,clientId,phone,stamp,now=>airSendStep(env,c,clientId,convId,phone,inboxId,now,{human,lang}),{human:true});
-      return null;
-    }}};
   };
   // Catalogue lists (Visa Catalogue, packages, Umrah groups, attestation, cars, fares): the same
   // rows and detail cards as the travel menu's lists. A typed product question gets the matching
@@ -26981,6 +26974,11 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
       if(!row)return backTurn(`Sorry, that ${meta?.noun||'item'} is no longer available 🙏`);
       const turn=await backTurn(row.detail||row.title);
       turn.turn.serviceCategory=meta.category;
+      // The item's own photos, video and PDF go first, then its details text, then the flow.
+      if(row.media?.length&&convId){
+        const sendText=turn.turn.deliver;
+        turn.turn.deliver=async()=>{await airSendCatalogueMedia(env,c,clientId,convId,row);return sendText();};
+      }
       return turn;
     }
     case 'welcome':{
@@ -27070,10 +27068,13 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
         return {turn};
       }
       if(ai?.known)return backTurn(ai.answer);
-      // Not covered by the prompt / knowledge base (or the AI is unavailable): the same question
-      // again → silent handover; otherwise no answer, the team is told, and the flow comes back.
-      if(human&&st?.lastUnknown&&airSameQuestion(text,st.lastUnknown))return {silent:true,handover:true};
-      return humanTurn(ai?.topic||airTopicFromText(text));
+      // Not covered by the prompt, knowledge base or catalogues (or the AI is unavailable): no
+      // reply at all — the bot waits for the next question. The team gets a private note in Chats.
+      await airSave(env,clientId,phone,{...keep,t:stamp,lastUnknown:text});
+      if(convId&&c.chatwoot_base)await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`,{method:'POST',
+        headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},
+        body:JSON.stringify({content:`❓ Not answered by the bot (not in its prompt, knowledge base or catalogues): "${text.slice(0,300)}"${ai?.topic?` — topic: ${ai.topic}`:''}`,message_type:'outgoing',private:true})}).catch(()=>{});
+      return {silent:true,reason:'not-in-scope'};
     }
   }
 }
@@ -34531,11 +34532,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       const airTurn=await engineHandleAirIndia(env,c,clientId,state,phone,parsed.inboxId,userText,mediaType,ctx).catch(e=>{reportOpsError(env,'Airindia flow failed',e,{clientId}).catch(()=>{});return null;});
       if(airTurn?.silent){
         await engineCollectLeadWithoutReply(env,c,clientId,body,state,parsed,text);
-        if(airTurn.handover){
-          state.phone=state.phone||phone;
-          await airSilentHandover(env,c,clientId,state,convId,userText);
-          await logEngineSkip(env,clientId,phone,convId,'airindia-repeat-question','the same out-of-scope question again — silent handover to the team');
-          return json({ok:true,skipped:'airindia-repeat-question',lead_collected:true,handover:true});
+        if(airTurn.reason==='not-in-scope'){
+          await logEngineSkip(env,clientId,phone,convId,'airindia-not-in-scope','not in the prompt, knowledge base or catalogues — no reply, waiting for the next question (team note added)');
+          return json({ok:true,skipped:'airindia-not-in-scope',lead_collected:true});
         }
         await logEngineSkip(env,clientId,phone,convId,'airindia-handed-over','chat is with the team — saved to Chats, no bot reply');
         return json({ok:true,skipped:'airindia-handed-over',lead_collected:true});

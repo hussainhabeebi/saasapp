@@ -96,7 +96,7 @@ class D1Statement {
 }
 class D1Database { constructor(){this.db=new DatabaseSync(':memory:');} prepare(sql){return new D1Statement(this.db,sql);} }
 
-test('worker: greeting → Booking → form → search card → portal; short answers, out-of-scope note, repeat → silent handover', async()=>{
+test('worker: greeting → Booking → form → search card → portal; short answers; out of scope → silent', async()=>{
   const env={DB:new D1Database(),GEMINI_API_KEY:'k',AIRINDIA_FLOW_DELAY_MS:5},realFetch=globalThis.fetch,meta=[],chatwoot=[],prompts=[];
   let aiReply=null;
   globalThis.fetch=async(url,opts={})=>{
@@ -140,31 +140,24 @@ test('worker: greeting → Booking → form → search card → portal; short an
     const sent=chatwoot.slice(cw).map(x=>x.body).join('\n');
     assert.ok(sent.indexOf('30 kg')>=0 && sent.indexOf('30 kg')<sent.indexOf('where from'), 'answer first, then the form again');
 
-    // Out of scope: no answer; at once "our team will connect with you about <topic>", then the
-    // last step (here the form) again 10 seconds later; the team gets a note.
+    // Out of scope: no reply at all — the bot waits for the next question; the team gets a private note.
     aiReply={known:false,answer:'',topic:'night lounge',book:false,agent:false};
     cw=chatwoot.length;
     r=await engineHandleAirIndia(env,c,9,state,phone,'','is the lounge open at night?','text');
-    assert.equal(r.turn.text, 'Our team will connect with you about *night lounge* shortly 🙏');
-    await r.turn.deliver();
-    const after=chatwoot.slice(cw).map(x=>x.body).join('\n');
-    assert.match(after, /Question for the team.*lounge/);
-    assert.ok(after.indexOf('night lounge')<after.indexOf('where from'), 'the team note first, then the step');
-    assert.doesNotMatch(after, /lounge is/i, 'no answer to it');
-
-    // The same question again → silent handover: no reply, no flow.
+    assert.deepEqual(r, {silent:true,reason:'not-in-scope'});
+    const note=chatwoot.slice(cw).map(x=>x.body).join('\n');
+    assert.match(note, /Not answered by the bot.*lounge.*topic: night lounge/);
+    assert.match(chatwoot.at(-1).body, /"private":true/);
+    // Asked again: still silent — never handed over, so the next in-scope question is answered.
     r=await engineHandleAirIndia(env,c,9,state,phone,'','Is the lounge open at night??','text');
-    assert.deepEqual(r, {silent:true,handover:true});
-    // ...and once the chat is with the team, nothing more from the bot.
+    assert.deepEqual(r, {silent:true,reason:'not-in-scope'});
+    aiReply={known:true,answer:'Yes, 30 kg checked baggage.',book:false,agent:false};
+    r=await engineHandleAirIndia(env,c,9,state,phone,'','and baggage?','text');
+    assert.equal(r.turn.text, 'Yes, 30 kg checked baggage.');
+    await r.turn.deliver();
+    // Once the chat is with the team, nothing from the bot.
     assert.deepEqual(await engineHandleAirIndia(env,c,9,{...state,stage:'human_handover'},phone,'','hi','text'), {silent:true});
-
-    // A different out-of-scope question after a first one is not a repeat.
     await engineHandleAirIndia(env,c,9,state,phone,'','AIR:book','text');
-    r=await engineHandleAirIndia(env,c,9,state,phone,'','do you sell travel insurance?','text');
-    await r.turn.deliver();
-    r=await engineHandleAirIndia(env,c,9,state,phone,'','can I bring my cat on board','text');
-    assert.match(r.turn.text, /^Our team will connect with you about/);
-    await r.turn.deliver();
 
     // A new message within the 5 seconds cancels the delayed flow message.
     const slow={...env,AIRINDIA_FLOW_DELAY_MS:40};

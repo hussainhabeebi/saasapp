@@ -240,7 +240,7 @@ export function taPackageListRows(packages,prefix=TA_PKG_PREFIX){
 // Photos and the agency's own PDF brochure set on a package (dashboard → Packages → Photos & PDF
 // for WhatsApp), in send order. `full` false keeps only the cover photo — used when several
 // packages for one destination go out together, so the chat isn't flooded.
-export const TA_PKG_MEDIA_FIELDS=['image_url','image_url_2','image_url_3','pdf_url'];
+export const TA_PKG_MEDIA_FIELDS=['image_url','image_url_2','image_url_3','video_url','pdf_url'];
 export function taPackageHasMedia(p){
   return TA_PKG_MEDIA_FIELDS.some(f=>String(p?.[f]||'').trim());
 }
@@ -250,6 +250,9 @@ export function taPackageMediaItems(p,{images=true,pdf=true,full=true}={}){
     const url=String(p?.[f]||'').trim();
     if(url&&(full||!items.length))items.push({kind:'image',url});
   });
+  // The package video (mp4, up to 16 MB) goes with the full gallery, before the brochure.
+  const videoUrl=String(p?.video_url||'').trim();
+  if(images&&full&&/^https:\/\//i.test(videoUrl))items.push({kind:'video',url:videoUrl});
   const pdfUrl=String(p?.pdf_url||'').trim();
   if(pdf&&pdfUrl)items.push({kind:'pdf',url:pdfUrl,filename:`${String(p?.name||'package').trim().replace(/[^\p{L}\p{N}]+/gu,'-').replace(/^-|-$/g,'').slice(0,60)||'package'}.pdf`});
   if(items.length)items[0].caption=taPackageCaption(p);
