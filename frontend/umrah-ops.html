@@ -100,6 +100,7 @@ tr.click{cursor:pointer}tr.click:hover td{background:#F5FAFF}
 <script src="umrah-ops-xlsx.js?v=1"></script>
 <script src="umrah-finance-ui.js?v=1"></script>
 <script src="umrah-pro-ui.js?v=1"></script>
+<script src="umrah-plus-ui.js?v=1"></script>
 <script>
 const WORKER_BASE='https://leadvyne-api-proxy.leadvyne.workers.dev';
 const params=new URLSearchParams(location.search);
@@ -136,7 +137,7 @@ const delPill=s=>`<span class="pill ${s==='sent'?'g':s==='on_hold'?'r':'m'}">${e
 const bkPill=s=>`<span class="pill ${s==='confirmed'?'g':s==='hold'?'a':s==='waitlist'?'':'r'}">${esc(s==='waitlist'?'Waiting list':cap(s))}</span>`;
 
 /* ── shell ── */
-const CORE_TABS=[['dashboard','📊 Dashboard'],['departures','🚌 Departures'],['visas','🛂 Visas'],['payments','💳 Payments & Refunds']];
+const CORE_TABS=[['dashboard','📊 Dashboard'],['departures','🚌 Departures'],['visas','🛂 Visas'],['payments','💳 Payments & Refunds'],['insights','📈 Insights']];
 // 💼 Umrah Finance tabs (umrah-finance-ui.js) appear only while that module is on.
 const allTabs=()=>[...CORE_TABS,...(typeof UF_TABS==='function'?UF_TABS():[]),...(typeof UP_TABS==='function'?UP_TABS():[]),['settings','⚙️ Settings']];
 function renderTabs(){
@@ -151,6 +152,7 @@ async function render(){
     else if(S.tab==='departures') app.innerHTML=S.depId?await viewDeparture():await viewDepartures();
     else if(S.tab==='visas') app.innerHTML=await viewVisas();
     else if(S.tab==='payments') app.innerHTML=await viewPayments();
+    else if(S.tab==='insights') app.innerHTML=await plusInsights();
     else if(S.tab==='settings') app.innerHTML=viewSettings();
     else if(['agents','invoices','suppliers','reports'].includes(S.tab)) app.innerHTML=await ufView(S.tab);
     else if(['analytics','pro'].includes(S.tab)) app.innerHTML=await upView(S.tab);
@@ -203,6 +205,7 @@ async function viewDashboard(){
     <label class="f">To<input type="date" value="${esc(S.to||addDays(today(),120))}" onchange="S.to=this.value;render()"></label>
     <label class="f">Package<select onchange="S.pkg=this.value;render()"><option value="">All packages</option>${pk.map(p=>`<option${p===S.pkg?' selected':''}>${esc(p)}</option>`).join('')}</select></label></div>
   ${await upAlertsCard(true)}
+  ${await plusAlertsCard()}
   <div class="grid">
     <button class="stat" onclick="go('departures')"><div class="l">Departures</div><div class="v">${D.length}</div><div class="s">${full} bus${full===1?'':'es'} full</div></button>
     <button class="stat" onclick="go('departures')"><div class="l">Seats sold / allocated</div><div class="v">${t('confirmed')}/${t('allocated')}</div><div class="s">${t('available')} available · ${t('held')} held</div></button>
@@ -241,7 +244,7 @@ async function viewDepartures(){
 function openDep(id){ S.tab='departures'; S.depId=id; S.busFilter=''; renderTabs(); render(); }
 async function loadDep(){ S.dep=await api('GET','/umrah-ops/departure?id='+S.depId); return S.dep; }
 async function viewDeparture(){
-  const B=await loadDep(), d=B.departure;
+  const [B]=await Promise.all([loadDep(),plusLoadTrip(S.depId)]), d=B.departure;
   const bus=S.busFilter?B.buses.find(b=>String(b.id)===String(S.busFilter)):null;
   const scoped=B.bookings.filter(b=>!bus||Number(b.bus_id)===Number(bus.id));
   const nCancelled=scoped.filter(b=>b.status==='cancelled').length;
@@ -252,10 +255,11 @@ async function viewDeparture(){
   bookings.sort((a,b)=>(order[a.status]-order[b.status])||ordKey(a).localeCompare(ordKey(b))||String(a.ref).localeCompare(String(b.ref)));
   const closed=!!d.closed_at, ended=(d.return_date||d.depart_date)<=today();
   const pick=S.can.bookings&&!closed; S.famSel=new Set();
-  const exp=[['manifest','Passenger manifest'],['seats','Seat / family list'],['rooming','Hotel rooming list'],['pending','Pending visa / payment'],['final','Final departure list'],...(S.can.export_financial?[['internal','Trip sheet (internal, with money)'],['summary','Trip summary (profit)']]:[])];
+  const exp=[['manifest','Passenger manifest'],['seats','Seat / family list'],['rooming','Hotel rooming list'],['pending','Pending visa / payment'],['final','Final departure list'],['emergency','Emergency & medical list (Ameer)'],['documents','Documents checklist'],...(S.can.export_financial?[['internal','Trip sheet (internal, with money)'],['summary','Trip summary (profit)']]:[])];
   return `<div class="row" style="margin-bottom:10px"><button class="btn sm" onclick="S.depId=null;render()">← All departures</button><span class="sp"></span>
     ${S.can.departures&&!closed?`<button class="btn" onclick="depForm(${d.id})">✏️ Edit departure</button><button class="btn" onclick="busForm(${d.id})">+ Add bus</button>`:''}
     ${upOnUi()?`<button class="btn" onclick="upIdCards(${d.id},S.busFilter||0)">🪪 ID cards</button>`:''}
+    ${!closed&&(S.can.departures||S.can.bookings)?`<button class="btn" onclick="plusRooms()">🛏️ Rooms</button>`:''}<button class="btn" onclick="plusTripDay()">📱 Trip day</button>
     ${S.can.trip_close&&!closed&&ended?`<button class="btn" onclick="closeTrip(${d.id})">🔒 Close trip</button>`:''}
     ${S.can.bookings&&!closed?`<button class="btn" onclick="importForm()">⬆️ Import sheet</button><button class="btn p" onclick="bookingForm()">+ New booking</button>`:''}</div>
   ${closed?closedBanner(d):''}
@@ -277,6 +281,7 @@ async function viewDeparture(){
   ${B.buses.length>1?`<div class="row" style="margin-bottom:10px" id="busSwitch"><span class="muted">View:</span><button class="btn sm${!bus?' p':''}" onclick="S.busFilter='';render()">Whole trip</button>${B.buses.map(b=>`<button class="btn sm${bus&&bus.id===b.id?' p':''}" onclick="S.busFilter='${b.id}';render()">${esc(b.label)}</button>`).join('')}</div>`:''}
   ${depSummary(B,scoped,bus)}
   ${balanceDue(B,scoped)}
+  ${plusFeedbackCard()}
   <div class="card"><div class="row" style="margin-bottom:10px"><h3 style="margin:0;flex:1">Bookings ${bus?'· '+esc(bus.label):''} <span class="muted" style="font-weight:500">(${bookings.filter(b=>b.status==='confirmed').length} confirmed)</span>${nCancelled?` <button class="btn sm" style="margin-left:8px" onclick="S.showCancelled=!S.showCancelled;render()">${S.showCancelled?'Hide':'Show'} cancelled (${nCancelled})</button>`:''}</h3>
     ${pick?`<button class="btn sm" id="famBtn" style="display:none" onclick="linkFamily()">👪 Link as family</button>`:''}
     <select style="width:auto" id="expKind">${exp.map(([k,l])=>`<option value="${k}">${esc(l)}</option>`).join('')}</select>
@@ -286,7 +291,7 @@ async function viewDeparture(){
       return `<tr class="click" onclick="openBooking(${bk.id})"${bk.family_key?` style="box-shadow:inset 3px 0 0 var(--accent)"`:''}>${pick?`<td onclick="event.stopPropagation()">${bk.status!=='cancelled'?`<input type="checkbox" data-fam="${bk.id}" onchange="famPick(${bk.id},this.checked)">`:''}</td>`:''}<td class="mono"><b>${esc(bk.ref)}</b>${bk.family_key?`<div class="muted" style="font-family:var(--body)" title="Linked family group">👪 ${esc(bk.family_name||'Family')}</div>`:''}</td><td>${esc(bk.main_name||'')}<div class="muted">${esc(bk.main_phone||'')}${bk.b2b_account?' · '+esc(bk.b2b_account):''}</div></td>
       <td>${esc(b2?.label||'')}</td><td>${bk.pax} · ${bk.seats}<div class="muted">${esc(cap(bk.group_type||''))}</div></td>
       <td style="max-width:260px">${ps.map(p=>esc(p.full_name)).join(', ')}${vp?`<div class="issues">${vp} visa${vp>1?'s':''} pending</div>`:''}</td>
-      <td>${bkPill(bk.status)}${bk.status==='hold'?`<div class="muted">until ${esc(fdt(bk.hold_expires_at))}</div>`:''}</td><td>${bk.status==='cancelled'?'':payPill(bk.pay)}${bk.discount&&bk.status!=='cancelled'?`<div class="muted">discount ${esc(money(bk.discount))}</div>`:''}</td>
+      <td>${bkPill(bk.status)}${bk.status==='hold'?`<div class="muted">until ${esc(fdt(bk.hold_expires_at))}</div>`:''}</td><td>${bk.status==='cancelled'?'':payPill(bk.pay)}${bk.discount&&bk.status!=='cancelled'?`<div class="muted">discount ${esc(money(bk.discount))}</div>`:''}${plusRulePill(bk)}</td>
       <td>${bk.ready_confirmed_at?'<span class="pill g">Ready</span>':''}</td>
       <td>${bk.status!=='cancelled'&&S.can.bookings&&!closed?`<button class="btn sm" title="Edit travellers, discount or surcharge" onclick="event.stopPropagation();bookingForm(${bk.id})">Edit</button>`:''}</td></tr>`; }).join('')}</tbody></table></div>`:'<div class="empty">No bookings yet.</div>'}</div>
   ${await ufTripCard(d.id)}`;
@@ -314,6 +319,7 @@ function depSummary(B,list,bus){
     ${box('Seats',`${st.allocated-st.available} / ${st.allocated}`,`${st.available} free · ${st.held} held`)}
     ${box('Visas',`${visRec} / ${visReq.length}`,`${visReq.length-visRec} pending · ${n(p=>p.visa_need==='existing')} own visa`)}
     ${box('Ready to travel',`${ready} / ${cnt('confirmed')}`,'confirmed bookings')}
+    ${plusSummaryBoxes(box)}
     ${box('Billed',esc(money(billed)),disc?`after ${esc(money(disc))} discount`:'')}
     ${box('Received',esc(money(recv)),credit?`${esc(money(credit))} overpaid`:'')}
     ${box('Balance due',`<span style="color:${bal?'var(--red)':'var(--green)'}">${esc(money(bal))}</span>`,`${sold.filter(b=>(b.pay?.balance||0)>0).length} bookings unpaid`)}
@@ -354,9 +360,9 @@ function balanceDue(B,list){
   const d=B.departure, days=Math.round((new Date(d.depart_date+'T00:00:00Z')-new Date(today()+'T00:00:00Z'))/864e5);
   const when=days>0?`departs in ${days} day${days===1?'':'s'}`:days===0?'departs today':'already departed';
   const total=due.reduce((s,b)=>s+b.pay.balance,0);
-  return `<div class="card" id="balDue"><div class="row" style="margin-bottom:8px"><h3 style="margin:0;flex:1">💰 Balance due <span class="muted" style="font-weight:500">${due.length} booking${due.length>1?'s':''} · ${esc(money(total))} · ${when}</span></h3><button class="btn sm" onclick="copyDue()">📋 Copy list</button></div>
+  return `<div class="card" id="balDue"><div class="row" style="margin-bottom:8px"><h3 style="margin:0;flex:1">💰 Balance due <span class="muted" style="font-weight:500">${due.length} booking${due.length>1?'s':''} · ${esc(money(total))} · ${when}</span></h3>${plusReleaseBtn(list)}<button class="btn sm" onclick="copyDue()">📋 Copy list</button></div>
     <div class="tw"><table><thead><tr><th>Ref</th><th>Contact</th><th>Balance</th><th>Last reminder</th><th></th></tr></thead><tbody>
-    ${due.map(b=>`<tr><td class="mono">${lnk(b.ref,`openBooking(${b.id})`)}</td><td>${esc(b.main_name||'')}<div class="muted">${esc(b.main_phone||'no mobile')}${b.b2b_account?' · 🏢 '+esc(b.b2b_account):''}</div></td><td><b style="color:var(--red)">${esc(money(b.pay.balance))}</b><div class="muted">of ${esc(money(b.pay.total))}</div></td>
+    ${due.map(b=>`<tr><td class="mono">${lnk(b.ref,`openBooking(${b.id})`)}</td><td>${esc(b.main_name||'')}<div class="muted">${esc(b.main_phone||'no mobile')}${b.b2b_account?' · 🏢 '+esc(b.b2b_account):''}</div></td><td><b style="color:var(--red)">${esc(money(b.pay.balance))}</b><div class="muted">of ${esc(money(b.pay.total))}</div>${plusRulePill(b)}</td>
       <td>${b.reminded_at?`${esc(fdt(b.reminded_at))}<div class="muted">${b.reminders||1}× · ${esc(b.reminded_by||'')}</div>`:'<span class="muted">Not yet</span>'}</td>
       <td style="white-space:nowrap">${b.main_phone?`<button class="btn sm" onclick="remindWa(${b.id})">💬 Remind</button>`:''}</td></tr>`).join('')}</tbody></table></div></div>`;
 }
@@ -445,7 +451,7 @@ async function saveBus(depId,busId){ const f=formData($('busF')); try{ await api
 async function delBus(id){ if(!confirm('Remove this bus?')) return; try{ await api('DELETE','/umrah-ops/buses',{id}); closeModal(); render(); }catch(e){ $('busErr').textContent=e.message; } }
 
 /* ── booking form ── */
-const PX_FIELDS=['id','full_name','passport_no','passport_expiry','nationality','gender','dob','relationship','pax_type','chargeable','needs_seat','visa_need','visa_type','visa_price','visa_number','phone','qid','qid_expiry','seat_no','room','room_type','notes','pp_profile_id'];
+const PX_FIELDS=['id','full_name','passport_no','passport_expiry','nationality','gender','dob','relationship','pax_type','chargeable','needs_seat','visa_need','visa_type','visa_price','visa_number','phone','qid','qid_expiry','blood_group','emergency_contact','medical_notes','seat_no','room','room_type','notes','pp_profile_id'];
 let BF=null;
 function pxCard(p,i){
   return `<div class="px" data-i="${i}"><div class="ph">Traveller ${i+1}<span class="sp"></span>${upScanButton(i)}<span style="position:relative"><input placeholder="🔎 Find earlier traveller (name / passport / mobile)" style="width:290px" oninput="findTraveller(this,${i})"></span>${BF.px.length>1?`<button class="btn sm d" onclick="pxRemove(${i})">Remove</button>`:''}</div>
@@ -463,6 +469,7 @@ function pxCard(p,i){
   <label class="f">Visa price (${esc(cur())})<input type="number" min="0" step="0.01" data-k="visa_price" value="${esc(p.visa_price??'')}" placeholder="${esc(BF.rates.visa_rate??'')} (trip rate)" oninput="bfPrice()"></label>`:''}
   ${(p.visa_need||'required')==='existing'?`<label class="f">Existing visa no.<input data-k="visa_number" value="${esc(p.visa_number||'')}"></label>`:''}
   <label class="f">Mobile<input data-k="phone" value="${esc(p.phone||'')}"></label><label class="f">QID<input data-k="qid" value="${esc(p.qid||'')}"></label><label class="f">QID expiry<input type="date" data-k="qid_expiry" value="${esc(p.qid_expiry||'')}"></label>
+  <label class="f">Blood group<select data-k="blood_group">${['','A+','A-','B+','B-','AB+','AB-','O+','O-'].map(v=>`<option${(p.blood_group||'')===v?' selected':''} value="${v}">${v||'—'}</option>`).join('')}</select></label><label class="f">Emergency contact<input data-k="emergency_contact" value="${esc(p.emergency_contact||'')}" placeholder="Name and phone"></label><label class="f" style="grid-column:span 2">Medical notes<input data-k="medical_notes" value="${esc(p.medical_notes||'')}" placeholder="Allergies, medication, wheelchair…"></label>
   <label class="f">Seat no.<input data-k="seat_no" value="${esc(p.seat_no||'')}"></label><label class="f">Room<input data-k="room" value="${esc(p.room||'')}"></label>
   <label class="f">Room type<select data-k="room_type">${['','sharing','family','double','triple','quad'].map(v=>`<option value="${v}"${p.room_type===v?' selected':''}>${v?cap(v):'—'}</option>`).join('')}</select></label>
   </div></div>`;
@@ -579,14 +586,15 @@ async function openBooking(id){
       <td class="mono">${esc(p.passport_no||'—')}<div class="muted">${p.passport_expiry?'exp '+esc(fdate(p.passport_expiry)):''}</div></td>
       <td>${esc(cap(p.pax_type))}${p.chargeable?'':' <span class="pill m">free</span>'}${p.needs_seat?'':' <span class="pill m">no seat</span>'}</td><td>${esc(p.seat_no||'')} ${esc(p.room||'')}</td>
       <td>${p.visa_need==='required'?(v?`${visaPill(v.visa_status)} ${lnk(v.ref,`gotoVisa(${v.id},'${esc(v.ref)}')`,'Open visa application')} <span class="mono">${esc(v.visa_number||'')}</span><div class="muted">${esc(v.visa_type||'')} · ${esc(money(v.price))}</div>`:'—'):p.visa_need==='existing'?`Existing <span class="mono">${esc(p.visa_number||'')}</span>`:'Not needed'}</td>
-      <td class="issues">${p.status==='cancelled'?'':esc(iss.join(', '))}</td></tr>`; }).join('')}</tbody></table></div>
+      <td class="issues">${p.status==='cancelled'?'':esc(iss.join(', '))}${p.status==='cancelled'?'':plusGuardian(p.id)}</td></tr>
+      ${p.status==='cancelled'||!plusTrip()?'':`<tr><td></td><td colspan="6" style="border-top:0;padding-top:0">${plusDocChips(p,bk.id,live&&S.can.bookings)}</td></tr>`}`; }).join('')}</tbody></table></div>
     <div class="row" style="align-items:flex-start;margin-top:14px;gap:20px">
       <div style="flex:1;min-width:280px"><h3>💳 Payments ${payPill(pay)}</h3>
         ${r.payments.length?`<table><tbody>${r.payments.map(p=>`<tr style="${p.reversed_at||p.kind==='reversal'?'color:var(--muted)':''}"><td class="mono">${esc(p.receipt_no)}</td><td>${esc(fdate(p.paid_on))}</td><td>${esc(p.kind==='receipt'?p.method:cap(p.kind)+' · '+p.method)}${p.reference?' · '+esc(p.reference):''}</td><td style="text-align:right">${p.kind==='refund'?'− ':''}${esc(money(p.amount))}</td>
           <td>${p.kind==='receipt'&&!p.reversed_at?`<button class="btn sm" onclick='printReceipt(${js({...p,target_label:bk.ref,customer:bk.main_name,phone:bk.main_phone})})'>Receipt</button>${can.reverse&&!locked?` <button class="btn sm d" onclick="reversePay(${p.id},${bk.id})">Reverse</button>`:''}`:p.reversed_at?'<span class="pill m">reversed</span>':''}</td></tr>`).join('')}</tbody></table>`:'<div class="muted">No payments yet.</div>'}
         ${live&&can.receipts?`<button class="btn p sm" style="margin-top:8px" onclick="payForm('booking',${bk.id},${pay.balance})">+ Take payment</button>`:''}
         ${r.refunds.length?`<div style="margin-top:10px">${r.refunds.map(f=>`<div class="muted">Refund ${esc(money(f.amount))} (${esc(money(f.original))} − ${esc(money(f.deduction))}) · <span class="pill ${f.status==='paid'?'g':f.status==='rejected'?'r':'a'}">${esc(cap(f.status))}</span></div>`).join('')}</div>`:''}
-        ${!locked&&pay.net>0&&can.refund_request&&!r.refunds.some(f=>['requested','approved'].includes(f.status))?`<button class="btn sm" style="margin-top:8px" onclick="refundForm('booking',${bk.id},${pay.net})">Request refund</button>`:''}
+        ${!locked&&pay.net>0&&can.refund_request&&!r.refunds.some(f=>['requested','approved'].includes(f.status))?`<button class="btn sm" style="margin-top:8px" onclick="plusRefund(${bk.id},${pay.net},${bk.visa_amount||0},'${esc(r.departure?.depart_date||today())}')">Request refund</button>`:''}
       </div>
       <div class="sum" style="margin:0"><span>Packages (${bk.chargeable} chargeable)</span><b>${esc(money(bk.package_amount))}</b><span>Visas (${bk.visas})</span><b>${esc(money(bk.visa_amount))}</b>
         ${bk.surcharge?`<span>Surcharge</span><b>${esc(money(bk.surcharge))}</b>`:''}${bk.discount?`<span>Discount</span><b>− ${esc(money(bk.discount))}</b>`:''}
@@ -604,7 +612,7 @@ async function openBooking(id){
     ${live&&S.can.bookings&&['confirmed','hold'].includes(bk.status)?`<button class="btn" onclick="bkAct(${bk.id},'waitlist')">Move to waiting list</button>`:''}
     ${live&&S.can.bookings&&otherBuses.length?`<select id="trBus" style="width:auto"><option value="">Transfer to…</option>${otherBuses.map(b=>`<option value="${b.id}">${esc(b.label)} (${b.stats.available} free)</option>`).join('')}</select><button class="btn" onclick="bkAct(${bk.id},'transfer')">Transfer</button>`:''}
     ${live&&can.readiness&&bk.status==='confirmed'?(bk.ready_confirmed_at?`<button class="btn" onclick="bkAct(${bk.id},'readiness',{undo:true})">Undo ready</button>`:`<button class="btn" onclick="bkAct(${bk.id},'readiness')">✅ Confirm ready to travel</button>`):''}
-    <button class="btn" onclick="printConfirmation(${bk.id})">🖨️ Confirmation</button>
+    <button class="btn" onclick="printConfirmation(${bk.id})">🖨️ Confirmation</button>${plusPopupButtons({...bk,passengers:ps},live)}
     <button class="btn" onclick="showAudit('booking',${bk.id})">History</button>
     ${live&&S.can.bookings?`<span class="sp"></span><button class="btn d" onclick="bkAct(${bk.id},'cancel')">Cancel booking</button>`:''}
   </div>`);
@@ -682,6 +690,7 @@ async function viewPayments(){
   return `<div class="row" style="margin-bottom:12px"><div><h2>Payments &amp; refunds</h2><div class="sub" style="margin:0">Receipts are never deleted — a wrong one is reversed and stays on record.</div></div><span class="sp"></span>
     <label class="f">From<input type="date" value="${from}" onchange="S.pfrom=this.value;render()"></label><label class="f">To<input type="date" value="${to}" onchange="S.pto=this.value;render()"></label>
     <button class="btn" onclick='exportRows("collections-${from}-${to}","Collections ${from} – ${to}",["Receipt","Date","Kind","For","Method","Reference","Amount","By","Reversed"],${js(p.payments.map(x=>[x.receipt_no,x.paid_on,x.kind,x.target_label||x.target_type+" "+x.target_id,x.method,x.reference||"",x.kind==="refund"?-x.amount:x.amount,x.created_by,x.reversed_at?"yes":""]))},"xlsx")'>⬇️ Excel</button></div>
+  ${await plusCashupCard()}
   <div class="grid">${Object.entries(byM).map(([m,a])=>`<div class="stat" style="cursor:default"><div class="l">${esc(m)}</div><div class="v" style="font-size:18px">${esc(money(a))}</div></div>`).join('')||'<div class="muted">No collections in this period.</div>'}</div>
   <div class="card"><h3>Refunds to action (${open.length})</h3>${open.length?`<div class="tw"><table><thead><tr><th>For</th><th>Received</th><th>Deduction</th><th>Refund</th><th>Reason</th><th>Status</th><th>Requested</th><th></th></tr></thead><tbody>${rows(open)}</tbody></table></div>`:'<div class="muted">Nothing waiting.</div>'}</div>
   <div class="card"><h3>Receipts ${esc(fdate(from))} – ${esc(fdate(to))}</h3>${p.err?`<div class="muted">${esc(p.err)}</div>`:p.payments.length?`<div class="tw"><table><thead><tr><th>No.</th><th>Date</th><th>For</th><th>Method</th><th>Reference</th><th>Amount</th><th>By</th><th></th></tr></thead><tbody>
@@ -699,15 +708,17 @@ async function rfAct(id,action,amount){
 
 /* ── visas ── */
 async function viewVisas(){
+  PL.vsel.clear();
   const r=await api('GET',`/umrah-ops/visas?queue=${S.vq}&q=${encodeURIComponent(S.vqs||'')}`);
   S.visas=r.visas;
   return `<div class="row" style="margin-bottom:12px"><div><h2>Visa applications</h2><div class="sub" style="margin:0">Visa, payment and delivery are tracked separately. A visa sold with a package is paid through its booking.</div></div><span class="sp"></span>
     ${S.can.visas_create?'<button class="btn p" onclick="visaForm()">+ New visa application</button>':''}</div>
   <div class="row" style="margin-bottom:10px">${[['active','Active queue'],['closed','Rejected / cancelled'],['all','All']].map(([k,l])=>`<button class="btn sm${S.vq===k?' p':''}" onclick="S.vq='${k}';render()">${l}</button>`).join('')}
     <input placeholder="Search name, passport or ref" value="${esc(S.vqs||'')}" style="max-width:280px" onkeydown="if(event.key==='Enter'){S.vqs=this.value;render()}"></div>
-  <div class="card">${r.visas.length?`<div class="tw"><table><thead><tr><th>Ref</th><th>Applicant</th><th>Type</th><th>Visa status</th><th>Payment</th><th>Delivery</th><th>Visa no.</th><th>Booking</th><th></th></tr></thead><tbody>
-  ${r.visas.map(v=>`<tr><td class="mono">${esc(v.ref)}${v.attempt_of?`<div class="muted">${lnk('re-attempt',`gotoVisa(${v.attempt_of})`,'Open the earlier attempt')}</div>`:''}</td><td><b>${esc(v.full_name)}</b><div class="muted mono">${esc(v.passport_no||'')} ${esc(v.nationality||'')}</div></td>
-    <td>${esc(v.visa_type||'')}<div class="muted">${esc(v.supplier||'')}${v.b2b_account?' · '+esc(v.b2b_account):''}</div></td>
+  <div class="row" id="vBulk" style="display:none;gap:8px;margin-bottom:8px;align-items:center"></div>
+  <div class="card">${r.visas.length?`<div class="tw"><table><thead><tr>${plusVisaHead()}<th>Ref</th><th>Applicant</th><th>Type</th><th>Visa status</th><th>Payment</th><th>Delivery</th><th>Visa no.</th><th>Booking</th><th></th></tr></thead><tbody>
+  ${r.visas.map(v=>`<tr>${plusVisaCheck(v)}<td class="mono">${esc(v.ref)}${v.attempt_of?`<div class="muted">${lnk('re-attempt',`gotoVisa(${v.attempt_of})`,'Open the earlier attempt')}</div>`:''}</td><td><b>${esc(v.full_name)}</b><div class="muted mono">${esc(v.passport_no||'')} ${esc(v.nationality||'')}</div></td>
+    <td>${esc(v.visa_type||'')}<div class="muted">${esc(v.supplier||'')}${v.b2b_account?' · '+esc(v.b2b_account):''}${v.batch_ref?` · 📦 ${lnk(v.batch_ref,`S.vqs='${esc(v.batch_ref)}';S.vq='all';render()`,'Show this batch')}`:''}</div></td>
     <td>${visaPill(v.visa_status)}${v.instant?' <span class="pill">instant</span>':''}${v.rejection_reason?`<div class="issues">${esc(v.rejection_reason)}</div>`:''}</td>
     <td>${payPill(v.pay)}${v.pay.via_booking?'<div class="muted">via booking</div>':''}</td><td>${delPill(v.delivery_status)}${v.sent_at?`<div class="muted">${esc(fdt(v.sent_at))}</div>`:''}</td>
     <td class="mono">${esc(v.visa_number||'')}${v.has_file?' 📎':''}</td><td class="mono">${v.booking_id?lnk(v.booking_ref||'booking',`gotoBooking(${v.booking_id})`,'Open booking'):''}${v.invoice_no?'<div>🧾 '+(v.agent_id?lnk(v.invoice_no,`gotoAgent(${v.agent_id})`):esc(v.invoice_no))+'</div>':''}${v.b2b_account?'<div class="muted" style="font-family:var(--body)">🏢 '+agentLnk(v.agent_id,v.b2b_account)+'</div>':''}</td>
@@ -972,12 +983,13 @@ function viewSettings(){
     <h3 style="margin-top:18px">Defaults</h3><div class="fg">${fld('currency','Currency',c.currency)}${fld('hold_minutes','Seat hold (minutes)',c.hold_minutes,'number','min="5"')}${fld('standard_target','Standard bus target (own pax)',c.standard_target,'number','min="0"')}${fld('vip_target','VIP bus target',c.vip_target,'number','min="0"')}</div>
     <div class="fg" style="margin-top:10px"><label class="f wide">Packages (comma separated)<input name="packages" value="${esc(c.packages.join(', '))}"></label><label class="f wide">Visa types<input name="visa_types" value="${esc(c.visa_types.join(', '))}"></label><label class="f wide">Payment methods<input name="payment_methods" value="${esc(c.payment_methods.join(', '))}"></label></div>
     <div class="row" style="margin-top:12px"><button class="btn p" onclick="saveSettings()">Save settings</button><span class="err" id="setErr"></span></div></div>
+  ${plusSettingsHtml()}
   <div class="card"><div class="row"><h3 style="margin:0;flex:1">Activity log</h3><button class="btn sm" onclick="showAudit('','')">Open</button></div></div>`;
 }
 async function saveSettings(){
   const f=formData($('setF')); const roles={}; document.querySelectorAll('[data-role]').forEach(s=>{ if(s.value!=='sales') roles[s.dataset.role]=s.value; });
   const list=s=>String(s||'').split(',').map(x=>x.trim()).filter(Boolean);
-  try{ S.settings=await api('PUT','/umrah-ops/settings',{config:{currency:f.currency,hold_minutes:f.hold_minutes,standard_target:f.standard_target,vip_target:f.vip_target,packages:list(f.packages),visa_types:list(f.visa_types),payment_methods:list(f.payment_methods),roles}});
+  try{ S.settings=await api('PUT','/umrah-ops/settings',{config:{currency:f.currency,hold_minutes:f.hold_minutes,standard_target:f.standard_target,vip_target:f.vip_target,packages:list(f.packages),visa_types:list(f.visa_types),payment_methods:list(f.payment_methods),roles,...(plusSettingsRead()?{plus:plusSettingsRead()}:{})}});
     S.cfg=S.settings.config; toast('Settings saved'); render(); }catch(e){ $('setErr').textContent=e.message; }
 }
 init();

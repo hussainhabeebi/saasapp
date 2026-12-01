@@ -1,3 +1,4 @@
+import {plusConfig} from './umrah-plus.js';
 /* ═══════════════════════════════════════════════════════════════════════════
    🕌 UMRAH & VISA OPS — an add-on module of the Travel Agency module.
    Off for every account until it is activated in Travel Agency → 🧩 Modules
@@ -63,6 +64,7 @@ export function uoConfig(c){
     visa_types:list(cfg.visa_types,UO_DEFAULT_CONFIG.visa_types),
     payment_methods:list(cfg.payment_methods,UO_DEFAULT_CONFIG.payment_methods,30),
     roles,
+    plus:plusConfig(cfg.plus),
   };
 }
 
@@ -211,6 +213,10 @@ export function uoCleanPassenger(p,i=0){
     visa_price:p?.visa_price===''||p?.visa_price==null?null:posMoney(p.visa_price),
     qid:clip(p?.qid,20),
     qid_expiry:uoDay(p?.qid_expiry),
+    // Emergency information for the Ameer on trip day.
+    blood_group:['','A+','A-','B+','B-','AB+','AB-','O+','O-'].includes(p?.blood_group)?p.blood_group:'',
+    emergency_contact:clip(p?.emergency_contact,80),
+    medical_notes:clip(p?.medical_notes,300),
     phone:clip(p?.phone,30),
     seat_no:clip(p?.seat_no,8),
     room:clip(p?.room,30),
@@ -400,11 +406,13 @@ export const UO_EXPORT_KINDS={
   pending:{title:'Pending visa / payment list', financial:false},
   final:{title:'Final departure list', financial:false},
   summary:{title:'Trip summary', financial:true},
+  emergency:{title:'Emergency & medical list', financial:false},
+  documents:{title:'Documents checklist', financial:false},
 };
 const cap=s=>s?s.charAt(0).toUpperCase()+s.slice(1):'';
 // One row per traveller, grouped by booking. Booking-level money (package / visa / paid / balance)
 // is written on the first row of each booking only, so a column total is the real total.
-export function uoTripSheet(kind,{departure,buses,bookings,passengers,visas,payBy}){
+export function uoTripSheet(kind,{departure,buses,bookings,passengers,visas,payBy,docTypes=[]}){
   const K=UO_EXPORT_KINDS[kind]; if(!K) return {error:'Unknown export.'};
   const busById=new Map(buses.map(b=>[Number(b.id),b]));
   const visaByP=new Map(visas.filter(v=>v.passenger_id&&!['rejected','cancelled'].includes(v.visa_status)).map(v=>[Number(v.passenger_id),v]));
@@ -430,6 +438,16 @@ export function uoTripSheet(kind,{departure,buses,bookings,passengers,visas,payB
     const rows=[]; let sl=0;
     for(const b of live){ const ps=paxOf(b); ps.forEach((p,i)=>rows.push([++sl, p.seat_no||'', p.full_name, i===0?b.ref:'', i===0?ps.length:'', i===0?cap(b.group_type):'', i===0?(b.family_name||''):'', cap(p.relationship), cap(p.pax_type), p.needs_seat?'Yes':'No (lap)', busLabel(b)])); }
     return {title, columns:['Sl. No.','Seat','Full name','Booking ref','Group size','Family / bachelor','Family group','Relationship','Adult / child / infant','Needs seat','Bus'], rows};
+  }
+  if(kind==='emergency'){
+    const rows=[]; let sl=0;
+    for(const b of live) for(const p of paxOf(b)) rows.push([++sl, p.full_name, p.seat_no||'', p.room||'', p.blood_group||'', p.medical_notes||'', p.emergency_contact||'', p.phone||b.main_phone||'', b.ref, b.family_name||'', busLabel(b)]);
+    return {title, columns:['Sl. No.','Full name','Seat','Room','Blood group','Medical notes','Emergency contact','Mobile','Booking ref','Family group','Bus'], rows};
+  }
+  if(kind==='documents'){
+    const rows=[]; let sl=0;
+    for(const b of live) for(const p of paxOf(b)){ const d=p.docs||{}; rows.push([++sl, p.full_name, b.ref, b.main_phone||p.phone||'', ...docTypes.map(t=>d[t]?'✓':'—'), docTypes.filter(t=>!d[t]).join(', ')]); }
+    return {title, columns:['Sl. No.','Full name','Booking ref','Contact',...docTypes,'Missing'], rows};
   }
   if(kind==='pending'){
     const rows=[]; let sl=0;

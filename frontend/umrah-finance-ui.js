@@ -219,6 +219,9 @@ async function ufTripCard(depId){
     <tr><td><b>Sales</b> (${r.pax} pax, ${r.visas} visas)</td><td colspan="3"><b>${esc(money(r.sales))}</b></td></tr>
     ${r.rows.map(x=>`<tr><td>${esc(x.label)}</td><td>${esc(money(x.estimate))}</td><td>${x.actual==null?'—':esc(money(x.actual))}</td><td>${esc(money(x.used))} <span class="pill ${x.source==='actual'?'g':'m'}">${x.source}</span></td></tr>`).join('')}
     <tr style="font-weight:700"><td>Gross profit</td><td>${esc(money(r.estimated_profit))}</td><td></td><td>${esc(money(r.profit))}</td></tr></tbody></table></div>
+    ${(r.payables||[]).length?`<h3 style="margin-top:12px">Owed to suppliers for this trip</h3><div class="tw" id="tripPayables"><table><thead><tr><th>Supplier</th><th>Billed</th><th>Paid</th><th>Credits</th><th>Still owed</th></tr></thead><tbody>
+      ${r.payables.map(x=>`<tr><td>${typeof lnk==='function'?lnk(x.supplier,`go('suppliers');UF.supId=${x.supplier_id};render()`):esc(x.supplier)}</td><td>${esc(money(x.billed))}</td><td>${esc(money(x.paid))}</td><td>${esc(money(x.credits))}</td><td><b style="color:${x.owed>0?'var(--red)':'var(--green)'}">${esc(money(x.owed))}</b></td></tr>`).join('')}
+      <tr style="font-weight:700"><td>Total</td><td>${esc(money(r.payables.reduce((s,x)=>s+x.billed,0)))}</td><td>${esc(money(r.payables.reduce((s,x)=>s+x.paid,0)))}</td><td>${esc(money(r.payables.reduce((s,x)=>s+x.credits,0)))}</td><td>${esc(money(r.payables.reduce((s,x)=>s+x.owed,0)))}</td></tr></tbody></table></div>`:''}
     <div class="muted" style="font-size:12px;margin-top:6px">Hamla due: ${esc(money(r.hamla.due))} (${r.hamla.basis==='per pax'?`${r.hamla.pax} × ${esc(money(r.hamla.rate))}`:'per trip'}).${r.bills.length?' Bills: '+r.bills.filter(b=>!b.reversed_at).map(b=>`${esc(b.no)} ${esc(b.supplier)} ${esc(money(b.amount))}`).join(' · '):''}</div></div>`;
 }
 
