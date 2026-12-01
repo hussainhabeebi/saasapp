@@ -54,7 +54,7 @@ function plusSummaryBoxes(box){
 }
 
 /* ── customer link, travel pack, WhatsApp requests ── */
-async function plusLink(bkId){ const r=await api('POST','/umrah-ops/plus/share',{booking_id:bkId}); return new URL('umrah-trip.html?t='+r.token,location.href).href; }
+async function plusLink(bkId){ const r=await api('POST','/umrah-ops/plus/share',{booking_id:bkId}); return r.url||new URL('umrah-trip.html?t='+r.token,location.href).href; }
 async function plusShare(bkId,how){
   try{ const url=await plusLink(bkId), bk=S.dep.bookings.find(b=>b.id===bkId)||{}, d=S.dep.departure;
     if(how==='copy'){ await navigator.clipboard?.writeText(url).catch(()=>{}); prompt('Customer link (copied):',url); return; }
@@ -158,7 +158,7 @@ function plusTripDayDraw(){
     <b id="tdCount" style="font-size:18px;color:${n===pax.length?'var(--green)':'var(--red)'}">${n} / ${pax.length} checked in</b></div>
     <div class="tw"><table><thead><tr><th></th><th>Traveller</th><th>Seat</th><th>Phone</th><th>Emergency</th></tr></thead><tbody>
     ${list.map(p=>{ const ph=p.phone||p.b.main_phone||''; return `<tr${on(p)?'':' style="background:#FEF2F2"'}><td><input type="checkbox" data-td="${p.id}" style="width:22px;height:22px" ${on(p)?'checked':''} onchange="plusCheck(${p.id},this.checked)"></td>
-      <td><b>${esc(p.full_name)}</b><div class="muted">${esc(p.b.ref)} ${esc(p.b.family_name||'')}</div></td><td>${esc(p.seat_no||'')}</td><td>${ph?`<a href="tel:${esc(ph)}">${esc(ph)}</a>`:''}</td>
+      <td><b>${esc(p.full_name)}</b><div class="muted">${lnk(p.b.ref,`openBooking(${p.b.id})`,'Open booking')} ${esc(p.b.family_name||'')}</div></td><td>${esc(p.seat_no||'')}</td><td>${ph?`<a href="tel:${esc(ph)}">${esc(ph)}</a>`:''}</td>
       <td style="font-size:12px">${p.blood_group?`🩸 ${esc(p.blood_group)} `:''}${p.emergency_contact?`☎️ ${esc(p.emergency_contact)} `:''}${p.medical_notes?`<div class="issues">${esc(p.medical_notes)}</div>`:''}</td></tr>`; }).join('')||'<tr><td colspan="5" class="muted">Everyone is checked in ✓</td></tr>'}</tbody></table></div>`;
 }
 async function plusCheck(pid,on){
@@ -179,7 +179,18 @@ function plusVisaBar(){
 async function plusVisaBatch(){
   const ref=prompt('Batch reference:',`B-${today().replace(/-/g,'')}`); if(!ref) return;
   const sup=prompt('Supplier for this batch (optional):','');
-  try{ const r=await api('POST','/umrah-ops/plus/visas/bulk',{ids:[...PL.vsel],status:'submitted',batch_ref:ref,supplier:sup||''}); PL.vsel.clear(); toast(`${r.done} submitted in ${ref}${r.failed?` · ${r.failed} skipped (${r.results.filter(x=>x.error).map(x=>x.ref+': '+x.error).join('; ')})`:''}`,6000); S.vqs=ref; S.vq='all'; render(); }catch(e){ toast(e.message,5000); }
+  const ids=[...PL.vsel], cost=(S.visas||[]).filter(v=>ids.includes(v.id)).reduce((s,v)=>s+(Number(v.cost)||0),0);
+  try{ const r=await api('POST','/umrah-ops/plus/visas/bulk',{ids,status:'submitted',batch_ref:ref,supplier:sup||''}); PL.vsel.clear(); toast(`${r.done} submitted in ${ref}${r.failed?` · ${r.failed} skipped (${r.results.filter(x=>x.error).map(x=>x.ref+': '+x.error).join('; ')})`:''}`,6000);
+    await plusBatchBill(ref,sup,cost,r.results.filter(x=>x.ok).map(x=>x.ref));
+    S.vqs=ref; S.vq='all'; render(); }catch(e){ toast(e.message,5000); }
+}
+// 💼 Finance on: post the batch's visa cost as a bill to the supplier, so payables and trip profit include it.
+async function plusBatchBill(ref,sup,cost,refs){
+  if(!sup||!(cost>0)||typeof ufOnUi!=='function'||!ufOnUi()||!(typeof ufCanUi==='function'&&ufCanUi('supplier_txns'))) return;
+  let sups=[]; try{ sups=(await api('GET','/umrah-ops/fin/suppliers')).suppliers; }catch(e){ return; }
+  const s=sups.find(x=>x.name.trim().toLowerCase()===sup.trim().toLowerCase()); if(!s) return;
+  if(!confirm(`Post a supplier bill of ${money(cost)} to ${s.name} for batch ${ref}?`)) return;
+  try{ await api('POST','/umrah-ops/fin/supplier-txns',{supplier_id:s.id,kind:'bill',amount:cost,category:'visa',reference:ref,note:`Visa batch ${ref}: ${refs.join(', ')}`}); toast(`Bill posted to ${s.name}`); }catch(e){ toast(e.message,5000); }
 }
 async function plusVisaBulkStatus(){
   const st=$('vBulkSt').value; if(!st) return;
@@ -198,7 +209,8 @@ async function plusCashupCard(){
   return `<div class="card" id="cashup"><div class="row" style="margin-bottom:8px"><h3 style="margin:0;flex:1">🧾 Daily cash-up</h3><label class="f">Day<input type="date" value="${date}" onchange="PL.cash=this.value;render()"></label></div>
     ${r.rows.length?`<div class="tw"><table><thead><tr><th>Staff</th>${methods.filter(m=>r.expected[m]!=null).map(m=>`<th>${esc(m)}</th>`).join('')}</tr></thead><tbody>
       ${staff.map(s=>`<tr><td>${esc(s)}</td>${methods.filter(m=>r.expected[m]!=null).map(m=>`<td>${esc(cell(s,m))}</td>`).join('')}</tr>`).join('')}
-      <tr style="font-weight:700"><td>Expected</td>${methods.filter(m=>r.expected[m]!=null).map(m=>`<td>${esc(money(r.expected[m]))}</td>`).join('')}</tr></tbody></table></div>`:'<div class="muted">No receipts recorded on this day.</div>'}
+      ${Object.keys(r.payouts||{}).length?`<tr><td>Paid to suppliers ${typeof UF!=='undefined'?lnk('(Finance)',"go('suppliers')"):''}</td>${methods.filter(m=>r.expected[m]!=null).map(m=>`<td>${r.payouts[m]?'− '+esc(money(r.payouts[m])):''}</td>`).join('')}</tr>`:''}
+      <tr style="font-weight:700"><td>Expected in hand</td>${methods.filter(m=>r.expected[m]!=null).map(m=>`<td>${esc(money(r.expected[m]))}</td>`).join('')}</tr></tbody></table></div>`:'<div class="muted">No receipts recorded on this day.</div>'}
     ${so?`<div class="${Object.values(so.variance||{}).some(v=>v)?'issues':'muted'}" style="margin-top:8px">✅ Signed off by ${esc(so.signed_by)} at ${esc(fdt(so.signed_at))}. ${Object.entries(so.variance||{}).filter(([,v])=>v).map(([k,v])=>`${esc(k)} ${v>0?'over':'short'} ${esc(money(Math.abs(v)))}`).join(' · ')||'Balanced.'}${so.note?' — '+esc(so.note):''}</div>`:''}
     ${r.can_sign?`<div class="fg" id="cuF" style="margin-top:10px">${methods.filter(m=>r.expected[m]!=null||so?.counted?.[m]!=null).map(m=>`<label class="f">Counted ${esc(m)}<input type="number" step="0.01" data-cu="${esc(m)}" value="${so?.counted?.[m]??r.expected[m]??''}"></label>`).join('')}<label class="f wide">Note<input id="cuNote" value="${esc(so?.note||'')}"></label></div>
       <div class="row" style="margin-top:8px"><button class="btn p sm" onclick="plusCashupSign('${date}')">${so?'Update sign-off':'Sign off the day'}</button></div>`:''}</div>`;
@@ -223,7 +235,7 @@ async function plusInsights(){
   <div class="card" id="insStaff"><h3>👤 Staff performance</h3>${tbl(['Staff','Bookings','Pax','Revenue','Discounts given','Collected','Outstanding','Overdue','Cancelled'],
     s.staff.map(x=>[esc(x.key),x.bookings,x.pax,esc(money(x.revenue)),`${esc(money(x.discount))} <span class="muted">(${x.discount_rate}%)</span>`,pct(x.collection_rate),esc(money(x.balance)),x.overdue,pct(x.cancel_rate)]))}</div>
   <div class="card" id="insAgents"><h3>🏢 Agent scorecard</h3>${tbl(['Agent','Bookings','Pax','Revenue','Discounts','Collected','Outstanding','Overdue','Cancelled'],
-    s.agents.map(x=>[esc(x.key),x.bookings,x.pax,esc(money(x.revenue)),esc(money(x.discount)),pct(x.collection_rate),esc(money(x.balance)),x.overdue,pct(x.cancel_rate)]))}</div>`}
+    s.agents.map(x=>[x.agent_id&&typeof agentLnk==='function'?agentLnk(x.agent_id,x.key):esc(x.key),x.bookings,x.pax,esc(money(x.revenue)),esc(money(x.discount)),pct(x.collection_rate),esc(money(x.balance)),x.overdue,pct(x.cancel_rate)]))}</div>`}
   <div class="card" id="insRebook"><h3>💌 Invite again <span class="muted" style="font-weight:500">customers who rated their trip 4★ or more</span></h3>${tbl(['Customer','Last trip','Rating','Comment',''],
     rb.customers.map(c=>[`<b>${esc(c.name)}</b><div class="muted">${esc(c.phone)}</div>`,`${esc(c.package)} ${esc(fdate(c.depart_date))} ${lnk(c.ref,`gotoBooking(${c.booking_id})`)}`,'★'.repeat(c.rating),esc(c.comment),c.phone?`<button class="btn sm" onclick="plusInvite('${esc(c.phone)}','${esc(c.name).replace(/'/g,'')}')">💬 Invite</button>`:'']))}</div>`;
 }
@@ -240,7 +252,9 @@ function plusSettingsHtml(){
     <div class="fg" style="margin-top:10px"><label class="f wide">Cancellation policy — one line per tier: days before departure = % deducted (add "+visa" to keep the visa fee)<textarea id="p_cancel" rows="4">${esc((p.cancel_policy||[]).map(t=>`${t.days} = ${t.pct}%${t.visa?' +visa':''}`).join('\n'))}</textarea></label>
       <label class="f wide">Documents to collect (comma separated)<input id="p_docs" value="${esc((p.doc_types||[]).join(', '))}"></label>
       <label class="f wide">Trip-day check-in points (comma separated)<input id="p_points" value="${esc((p.checkin_points||[]).join(', '))}"></label>
-      <label class="f wide">Travel pack checklist (one item per line)<textarea id="p_pack" rows="4">${esc(p.pack_notes||'')}</textarea></label></div>
+      <label class="f wide">Travel pack checklist (one item per line)<textarea id="p_pack" rows="4">${esc(p.pack_notes||'')}</textarea></label>
+      <label class="f chk wide"><input type="checkbox" id="p_docs_ready"${p.docs_block_ready?' checked':''}> Missing documents stop “Confirm ready to travel”</label>
+      <label class="f wide">Customer page address (used in automatic WhatsApp messages as {link})<input id="p_trip_url" value="${esc(p.trip_url||(/^https?:/.test(location.href)?new URL('umrah-trip.html',location.href).href:''))}" placeholder="https://your-site/umrah-trip.html"></label></div>
     <div class="row" style="margin-top:12px"><button class="btn p" onclick="saveSettings()">Save policies</button></div></div>`;
 }
 function plusSettingsRead(){
@@ -248,5 +262,14 @@ function plusSettingsRead(){
   const list=s=>String(s||'').split(',').map(x=>x.trim()).filter(Boolean);
   const cancel=String($('p_cancel').value).split('\n').map(l=>l.match(/^\s*(\d+)\s*[=:]\s*(\d+)\s*%?\s*(\+\s*visa)?/i)).filter(Boolean).map(m=>({days:+m[1],pct:+m[2],visa:!!m[3]}));
   const v=n=>document.querySelector(`#plusF [name=${n}]`).value;
-  return {deposit_per_pax:v('p_deposit'),deposit_hours:v('p_deposit_hours'),full_pay_days:v('p_full_days'),guardian_age:v('p_guardian'),cancel_policy:cancel,doc_types:list($('p_docs').value),checkin_points:list($('p_points').value),pack_notes:$('p_pack').value};
+  return {deposit_per_pax:v('p_deposit'),deposit_hours:v('p_deposit_hours'),full_pay_days:v('p_full_days'),guardian_age:v('p_guardian'),cancel_policy:cancel,doc_types:list($('p_docs').value),checkin_points:list($('p_points').value),pack_notes:$('p_pack').value,docs_block_ready:$('p_docs_ready').checked,trip_url:$('p_trip_url').value.trim()};
 }
+
+/* ── ⚠️ needs attention (dashboard) ── */
+async function plusAlertsCard(){
+  let r; try{ r=await api('GET','/umrah-ops/plus/alerts'); }catch(e){ return ''; }
+  if(!r.alerts.length) return '';
+  const ic={bad:'🔴',warn:'🟠',info:'🔵'};
+  return `<div class="card" id="plusAlerts"><h3 style="margin-top:0">⚠️ Needs attention</h3>${r.alerts.slice(0,25).map((a,i)=>`<div style="padding:4px 0;border-top:${i?'1px solid var(--line)':'0'}">${ic[a.level]||''} ${lnk(a.text,`plusGo(${js(a.go||{}).replace(/"/g,"'")})`)}</div>`).join('')}</div>`;
+}
+function plusGo(g){ if(g.cash) PL.cash=g.cash; if(g.depId) return gotoTrip(g.depId); if(g.tab) go(g.tab); }

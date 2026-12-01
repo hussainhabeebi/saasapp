@@ -144,6 +144,9 @@ export const UP_WA_EVENTS={
   visa_received:{label:'Visa received',text:'Assalamu alaikum {name}, your {visa_type} visa is ready (no. {visa_number}). We will share the copy shortly — {agency}.'},
   departure_reminder:{label:'Departure reminder',days:2,text:'Assalamu alaikum {name}, reminder: your {package} Umrah departs on {date} at {time} from {pickup}. Please report by {report_time}. Ameer: {ameer} {ameer_phone}. — {agency}'},
   balance_reminder:{label:'Balance reminder',days:7,text:'Assalamu alaikum {name}, your booking {ref} for {date} has a balance of {balance}. Kindly settle before departure — {agency}.'},
+  // Policies (umrah-plus.js): sent by the daily run. {link} is the customer's private trip page (Settings → Policies → customer page address).
+  deposit_reminder:{label:'Deposit overdue reminder',text:'Assalamu alaikum {name}, the deposit of {deposit} for booking {ref} ({package}, {date}) is now due. Kindly pay to keep your seats. Details: {link} — {agency}.'},
+  feedback_request:{label:'Feedback request (days after return)',days:1,text:'Assalamu alaikum {name}, we hope your {package} Umrah was blessed. Please rate your trip: {link} — {agency}.'},
 };
 export function upWaConfig(raw){
   const r=raw&&typeof raw==='object'?raw:{};

@@ -29,6 +29,8 @@ export const PLUS_DEFAULTS={
   guardian_age:18,
   pack_notes:'Carry your original passport and QID.\nMen: two sets of Ihram. Women: modest clothing and comfortable shoes.\nKeep medicines in your hand luggage with a copy of the prescription.\nSave the Ameer\'s number and keep your phone charged.',
   checkin_points:['Departure','Makkah → Madinah','Return'],
+  docs_block_ready:false,     // missing documents stop "ready to travel"
+  trip_url:'',                // address of umrah-trip.html, for links sent automatically
 };
 
 export function plusConfig(raw){
@@ -47,6 +49,8 @@ export function plusConfig(raw){
     guardian_age:int(p.guardian_age??PLUS_DEFAULTS.guardian_age,0,25,18),
     pack_notes:clip(p.pack_notes??PLUS_DEFAULTS.pack_notes,2000),
     checkin_points:list(p.checkin_points,PLUS_DEFAULTS.checkin_points,40,8),
+    docs_block_ready:p.docs_block_ready===true||p.docs_block_ready==='true',
+    trip_url:/^https?:\/\/[^\s<>"]+$/i.test(String(p.trip_url||''))?String(p.trip_url).slice(0,300):'',
   };
 }
 
@@ -147,8 +151,8 @@ export function plusSeason(trips){
   });
   const by=(keyOf)=>{ const map=new Map();
     for(const {bookings} of trips) for(const b of bookings){ if(b.status==='expired') continue; const k=keyOf(b); if(!k) continue;
-      if(!map.has(k)) map.set(k,{key:k,bookings:0,pax:0,revenue:0,discount:0,collected:0,balance:0,cancelled:0,overdue:0});
-      const x=map.get(k);
+      if(!map.has(k)) map.set(k,{key:k,agent_id:null,bookings:0,pax:0,revenue:0,discount:0,collected:0,balance:0,cancelled:0,overdue:0});
+      const x=map.get(k); if(b.agent_id) x.agent_id=Number(b.agent_id);
       if(b.status==='cancelled'){ x.cancelled++; continue; }
       if(b.status!=='confirmed') continue;
       x.bookings++; x.pax+=Number(b.pax)||0; x.revenue+=Number(b.pay?.total??b.total)||0; x.discount+=Number(b.discount)||0;

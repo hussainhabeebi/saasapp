@@ -750,6 +750,44 @@ test('Rooms board, trip-day check-in, visa batch, daily cash-up and insights', a
   await expect(page.locator('#insStaff')).toContainText('boss@x.com');
 });
 
+test('Connected: dashboard alerts open the trip, new exports, visa batch posts a Finance supplier bill', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes', umrah_finance_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  // A trip in 5 days with a child travelling alone and nobody in a room.
+  const soon = await page.evaluate(() => addDays(today(), 5));
+  await page.click('text=🚌 Departures');
+  await page.click('button:has-text("+ New departure")');
+  await page.locator('#depF [name=depart_date]').fill(soon);
+  await page.locator('#depF [name=rate_adult]').fill('650');
+  await page.locator('#depF [name=visa_rate]').fill('450');
+  await page.locator('#depF [name=visa_cost]').fill('300').catch(() => {});
+  await page.click('#modal button:has-text("Save")');
+  await expect(page.locator('#app')).toContainText('free of');
+  await quickBooking(page, [{ full_name: 'CHILD ONLY', pax_type: 'child' }, { full_name: 'SECOND CHILD', pax_type: 'child' }]);
+  await page.click('#modal .mh button:has-text("✕")');
+  // New exports are offered.
+  await expect(page.locator('#expKind option[value=emergency]')).toHaveCount(1);
+  await expect(page.locator('#expKind option[value=documents]')).toHaveCount(1);
+  // Dashboard: needs-attention items link to the trip.
+  await page.click('#tabs >> text=📊 Dashboard');
+  await expect(page.locator('#plusAlerts')).toContainText('minor(s) with no adult');
+  await page.locator('#plusAlerts a.xl', { hasText: 'without a room' }).click();
+  await expect(page.locator('#bkTable')).toContainText('CHILD ONLY');
+  // Finance supplier, then a visa batch to that supplier → offer to post the bill.
+  await page.evaluate(async () => api('POST', '/umrah-ops/fin/suppliers', { name: 'Route Map', type: 'visa' }));
+  await page.click('#tabs >> text=🛂 Visas');
+  await page.locator('[data-vsel]').nth(0).check(); await page.locator('[data-vsel]').nth(1).check();
+  const answers = ['B-FIN-1', 'Route Map'];
+  let confirmText = '';
+  page.on('dialog', dd => { if (dd.type() === 'confirm') { confirmText = dd.message(); dd.accept(); } else dd.accept(answers.shift()); });
+  await page.click('button:has-text("Submit as batch")');
+  await expect(page.locator('#toast')).toContainText('Bill posted to Route Map');
+  expect(confirmText).toContain('for batch B-FIN-1');
+  const sup = await page.evaluate(async () => (await api('GET', '/umrah-ops/fin/suppliers')).suppliers.find(s => s.name === 'Route Map'));
+  expect(sup.bills).toBeGreaterThan(0);
+  page.removeAllListeners('dialog');
+});
+
 test('Modules: Umrah Finance has its own switch, offered only once Umrah Ops is on', async ({ page }) => {
   const client = await backend(page);
   await page.goto(TA, { waitUntil: 'domcontentloaded' });

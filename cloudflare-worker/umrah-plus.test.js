@@ -139,3 +139,70 @@ test('routes: rooms, check-in, batch visas, season and cash-up', async ()=>{
   assert.deepEqual(so.variance,{Cash:-20,Card:0});
   assert.equal((await call('acc@x.com','GET','/umrah-ops/plus/cashup')).body.signoff.signed_by,'acc@x.com');
 });
+
+/* ── connected to the other modules ── */
+test('connected: readiness, exports, Finance (close check, actual costs, cash-up payouts) and alerts', async ()=>{
+  const t=umrahTestEnv({umrah_ops_enabled:'Yes', umrah_finance_enabled:'Yes'});
+  const {call,env}=t;
+  await call('boss@x.com','PUT','/umrah-ops/settings',{config:{plus:{doc_types:['Photo'],docs_block_ready:true}}});
+  const d=(await call('ops@x.com','POST','/umrah-ops/departures',{package:'7 days',depart_date:'2026-01-10',return_date:'2026-01-15',rate_adult:1000,visa_rate:0,cost_per_pax:400,buses:[{allocated:20}]})).body.departure;
+  const bus=(await call('ops@x.com','GET',`/umrah-ops/departure?id=${d.id}`)).body.buses[0];
+  const bk=(await call('sales@x.com','POST','/umrah-ops/bookings',{departure_id:d.id,bus_id:bus.id,main_phone:'55501111',passengers:[{full_name:'Kid Alone',dob:'2015-01-01',visa_need:'none',passport_no:'K1',passport_expiry:'2030-01-01',nationality:'IN',gender:'male'}]})).body.booking;
+  // Readiness: guardian and the document both block "ready to travel".
+  const rd=(await call('ops@x.com','GET',`/umrah-ops/booking?id=${bk.id}`)).body.readiness;
+  assert.ok(rd.issues.some(i=>/Under 18 with no adult/.test(i)), rd.issues.join('|'));
+  assert.ok(rd.issues.some(i=>/Photo not received/.test(i)));
+  // Exports: emergency list and documents checklist.
+  const pid=(await call('ops@x.com','GET',`/umrah-ops/booking?id=${bk.id}`)).body.passengers[0].id;
+  await call('sales@x.com','POST','/umrah-ops/plus/docs',{passenger_id:pid,doc:'Photo',on:true});
+  const ex=(await call('ops@x.com','GET',`/umrah-ops/export?departure_id=${d.id}&kind=documents`)).body;
+  assert.deepEqual(ex.columns.slice(-2),['Photo','Missing']); assert.equal(ex.rows[0].at(-2),'✓');
+  assert.ok((await call('ops@x.com','GET',`/umrah-ops/export?departure_id=${d.id}&kind=emergency`)).body.columns.includes('Blood group'));
+  // Finance: a supplier bill for the trip → actual cost in Insights, owed in the close check; a cash payout in the cash-up.
+  const sup=(await call('boss@x.com','POST','/umrah-ops/fin/suppliers',{name:'Hotel Co',type:'hotel'})).body.supplier;
+  assert.ok(sup, 'supplier created');
+  assert.equal((await call('boss@x.com','POST','/umrah-ops/fin/supplier-txns',{supplier_id:sup.id,kind:'bill',amount:700,category:'hotel',departure_id:d.id})).status,200);
+  await call('acc@x.com','POST','/umrah-ops/payments',{target_type:'booking',target_id:bk.id,amount:1000,method:'Cash'});
+  await call('boss@x.com','POST','/umrah-ops/fin/supplier-txns',{supplier_id:sup.id,kind:'payment',amount:300,method:'Cash',departure_id:d.id});
+  const s=(await call('acc@x.com','GET','/umrah-ops/plus/season?from=2026-01-01&to=2026-12-31')).body;
+  assert.equal(s.trips[0].cost,700); assert.equal(s.trips[0].profit,300);
+  const cu=(await call('acc@x.com','GET','/umrah-ops/plus/cashup')).body;
+  assert.deepEqual([cu.expected.Cash,cu.payouts.Cash],[700,300]);
+  const chk=(await call('boss@x.com','POST','/umrah-ops/departures/close',{id:d.id,action:'check'})).body;
+  assert.ok(chk.checks.some(c=>/400 still owed to suppliers/.test(c)), chk.checks.join('|'));
+  // Alerts: the minor without an adult (trip already departed → not listed); a future trip with an overdue deposit is.
+  await call('boss@x.com','PUT','/umrah-ops/settings',{config:{plus:{doc_types:['Photo'],deposit_per_pax:100,deposit_hours:1}}});
+  const soon=new Date(Date.now()+5*864e5).toISOString().slice(0,10);
+  const d2=(await call('ops@x.com','POST','/umrah-ops/departures',{package:'5 days',depart_date:soon,rate_adult:500,buses:[{allocated:10}]})).body.departure;
+  const b2=(await call('ops@x.com','GET',`/umrah-ops/departure?id=${d2.id}`)).body.buses[0];
+  await call('sales@x.com','POST','/umrah-ops/bookings',{departure_id:d2.id,bus_id:b2.id,main_phone:'55502222',passengers:[{full_name:'Child Only',pax_type:'child'}]});
+  env.DB.raw.exec(`UPDATE uo_bookings SET created_at='2025-01-01T00:00:00Z' WHERE departure_id=${d2.id}`);
+  const al=(await call('boss@x.com','GET','/umrah-ops/plus/alerts')).body.alerts.map(a=>a.text);
+  assert.ok(al.some(a=>/deposit overdue/.test(a)), al.join('|'));
+  assert.ok(al.some(a=>/minor\(s\) with no adult/.test(a)));
+  assert.ok(al.some(a=>/documents missing/.test(a)));
+  assert.ok(al.some(a=>/without a room/.test(a)));
+});
+
+test('connected: Pro WhatsApp — deposit reminder and feedback request carry the customer link', async ()=>{
+  const sent=[];
+  const t=umrahTestEnv({umrah_ops_enabled:'Yes', umrah_pro_enabled:'Yes', client_name:'Al Test Tours'},{waSend:async(e,c,cid,body)=>{ sent.push(body); return 'wamid.'+sent.length; }});
+  const {call,env,client,deps}=t;
+  const {upRunReminders}=await import('./umrah-pro-routes.js');
+  await call('boss@x.com','PUT','/umrah-ops/settings',{config:{plus:{deposit_per_pax:200,deposit_hours:1,trip_url:'https://app.example.com/umrah-trip.html'}}});
+  await call('boss@x.com','PUT','/umrah-ops/pro/wa',{config:{enabled:true,events:{deposit_reminder:{on:true},feedback_request:{on:true,days:1}}}});
+  const today=new Date().toISOString().slice(0,10), yday=new Date(Date.now()-864e5).toISOString().slice(0,10), later=new Date(Date.now()+20*864e5).toISOString().slice(0,10);
+  const mk=async(depart,ret,phone)=>{ const d=(await call('ops@x.com','POST','/umrah-ops/departures',{package:'7 days',depart_date:depart,return_date:ret,rate_adult:800,buses:[{allocated:10}]})).body.departure;
+    const bus=(await call('ops@x.com','GET',`/umrah-ops/departure?id=${d.id}`)).body.buses[0];
+    return (await call('sales@x.com','POST','/umrah-ops/bookings',{departure_id:d.id,bus_id:bus.id,main_name:'Cust',main_phone:phone,wa_consent:true,passengers:[{full_name:'Cust'}]})).body.booking; };
+  await mk(later,'','55501111');                                   // future trip, deposit unpaid
+  await mk(new Date(Date.now()-6*864e5).toISOString().slice(0,10),yday,'55502222'); // returned yesterday
+  env.DB.raw.exec(`UPDATE uo_bookings SET created_at='2025-01-01T00:00:00Z'`);
+  const r=await upRunReminders(env,client,7,deps.waSend,'QAR',today);
+  assert.equal(r.sent,2,JSON.stringify(sent));
+  const txt=sent.map(b=>JSON.stringify(b)).join(' ');
+  assert.match(txt,/deposit of QAR 200/);
+  assert.match(txt,/https:\/\/app\.example\.com\/umrah-trip\.html\?t=[0-9a-f]{32}/);
+  assert.match(txt,/please rate your trip/i);
+  assert.equal((await upRunReminders(env,client,7,deps.waSend,'QAR',today)).sent,0, 'each is sent once');
+});

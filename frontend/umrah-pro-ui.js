@@ -123,7 +123,7 @@ function upPrintCards(){
   const w=window.open('','_blank'); if(!w) return toast('Allow pop-ups to print.');
   const card=c=>`<div class="c"><div class="h">${esc(a.name||'')}<span>${esc(d.package)} · ${esc(fdate(d.depart_date))}</span></div><div class="b">
     <div class="p">${UP.photos[c.passenger_id]?`<img src="${UP.photos[c.passenger_id]}">`:'<div class="np">PHOTO</div>'}</div>
-    <div class="t"><div class="n">${esc(c.full_name)}</div><div>Passport <b>${esc(c.passport_no||'—')}</b></div><div>${esc(c.nationality||'')} ${c.gender?'· '+esc(cap(c.gender)):''}</div><div>Group <b>${esc(c.ref)}</b> · ${esc(c.bus)}${c.seat?' · seat '+esc(c.seat):''}${c.room?' · room '+esc(c.room):''}</div>
+    <div class="t"><div class="n">${esc(c.full_name)}</div><div>Passport <b>${esc(c.passport_no||'—')}</b></div><div>${esc(c.nationality||'')} ${c.gender?'· '+esc(cap(c.gender)):''}</div><div>Group <b>${esc(c.ref)}</b> · ${esc(c.bus)}${c.seat?' · seat '+esc(c.seat):''}${c.room?' · room '+esc(c.room):''}</div>${c.blood_group?`<div>Blood group <b>${esc(c.blood_group)}</b></div>`:''}
     <div class="s">Makkah: ${esc(d.makkah_hotel||'—')}<br>Madinah: ${esc(d.madinah_hotel||'—')}</div></div></div>
     <div class="f">Ameer ${esc(d.ameer||'')} ${esc(d.ameer_phone||'')} · Guide ${esc(d.guide||'')} ${esc(d.guide_phone||'')}<br>Emergency ${esc(c.emergency||'')} · Office ${esc(a.phone||'')}</div></div>`;
   w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>ID cards</title><style>@page{size:A4;margin:10mm}body{font:10px Arial,sans-serif;margin:0}.g{display:grid;grid-template-columns:1fr 1fr;gap:6mm}.c{border:1.5px solid #0369A1;border-radius:3mm;height:62mm;overflow:hidden;page-break-inside:avoid;display:flex;flex-direction:column}

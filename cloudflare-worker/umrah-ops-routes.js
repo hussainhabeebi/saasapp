@@ -49,6 +49,7 @@ import {handleUmrahFinance,ufPrepareAgentSale,ufAgent,ufInvoicedMap} from './umr
 import {upOn} from './umrah-pro.js';
 import {handleUmrahPro,upOnEvent} from './umrah-pro-routes.js';
 import {handleUmrahPlus,handleUmrahPublic} from './umrah-plus-routes.js';
+import {plusGuardianIssues,plusDocsMissing} from './umrah-plus.js';
 
 const J=(s,d)=>{ try{ return s?JSON.parse(s):d; }catch(e){ return d; } };
 const nowIso=()=>new Date().toISOString();
@@ -415,7 +416,20 @@ async function readinessOf(env,cid,bk,c={}){
   const pay=uoPaymentSummary(bk.total,await payFor(env,cid,'booking',bk.id));
   // A B2B agent on credit settles by invoice — an open balance doesn't stop travel.
   const onCredit=bk.agent_id && await creditOk(env,cid,c,bk.agent_id);
-  return uoBookingReadiness(bk,(ps||[]).map(rowPax),vmap,dep,onCredit?null:pay);
+  const r=uoBookingReadiness(bk,(ps||[]).map(rowPax),vmap,dep,onCredit?null:pay);
+  // Policies (umrah-plus.js): minors need an adult in the booking or its linked family; documents if the setting says so.
+  const pc=uoConfig(c).plus, mine=(ps||[]).map(rowPax).filter(p=>p.status!=='cancelled');
+  let pool=mine.map(p=>({...p,family_key:bk.family_key||''}));
+  if(bk.family_key){ const {results:fam}=await env.DB.prepare(`SELECT p.* FROM uo_passengers p JOIN uo_bookings b ON b.id=p.booking_id WHERE p.client_id=? AND b.departure_id=? AND b.id<>? AND b.status<>'cancelled' AND json_extract(b.data_json,'$.family_key')=?`).bind(cid,bk.departure_id,bk.id,bk.family_key).all();
+    pool=pool.concat((fam||[]).map(rowPax).map(p=>({...p,family_key:bk.family_key}))); }
+  const g=plusGuardianIssues(pool,pc.guardian_age,dep?.depart_date);
+  for(const p of mine){
+    const extra=[...(g.has(Number(p.id))?[g.get(Number(p.id))]:[]), ...(pc.docs_block_ready?plusDocsMissing(p,pc.doc_types).map(t=>`${t} not received`):[])];
+    if(!extra.length) continue;
+    const row=r.passengers.find(x=>Number(x.id)===Number(p.id)); if(row) row.issues.push(...extra);
+    r.issues.push(...extra.map(x=>`${p.full_name}: ${x}`)); r.ready=false;
+  }
+  return r;
 }
 
 // Umrah Finance: does this agent buy on credit (visa release / travel without paying first)?
@@ -569,6 +583,10 @@ export async function handleUmrahOps(request,env,deps){
     if(openRf) checks.push(`${openRf} refund(s) still waiting for approval or payout`);
     const pend=live.filter(b=>['hold','waitlist'].includes(b.status)); if(pend.length) checks.push(`${pend.length} booking(s) still on hold or the waiting list`);
     const vp=B.visas.filter(v=>['pending','submitted','awaiting'].includes(v.visa_status)); if(vp.length) checks.push(`${vp.length} visa(s) still in process`);
+    // 💼 Finance on: money still owed to suppliers for this trip.
+    if(ufOn(c)){ try{ const {results:tx}=await env.DB.prepare(`SELECT kind, SUM(amount) s FROM uo_supplier_txns WHERE client_id=? AND departure_id=? AND reversed_at='' GROUP BY kind`).bind(cid,d.id).all();
+      const k=n=>Number((tx||[]).find(x=>x.kind===n)?.s)||0, owed=uoMoney(k('bill')-k('payment')-k('advance')-k('credit'));
+      if(owed>0) checks.push(`${owed} still owed to suppliers for this trip (Finance → Suppliers)`); final.supplier_owed=owed; }catch(e){} }
     const show=uoCan(role,'view_costs')?final:hideCosts({final},role).final;
     if(body.action==='check') return json({checks, final:show});
     if(checks.length&&!body.force) return json({error:'Some items are still open.', checks, final:show},409);
@@ -1063,7 +1081,7 @@ export async function handleUmrahOps(request,env,deps){
     if(!B) return json({error:'Departure not found'},404);
     const busId=Number(q.get('bus_id'))||0;
     const scope=busId?{...B, buses:B.buses.filter(b=>Number(b.id)===busId), bookings:B.bookings.filter(b=>Number(b.bus_id)===busId)}:B;
-    const out=uoTripSheet(kind,scope);
+    const out=uoTripSheet(kind,{...scope,docTypes:cfg.plus.doc_types});
     if(out.error) return json({error:out.error},400);
     await audit(env,cid,'departure',B.departure.id,'exported',`${K.title}${busId?' · bus '+busId:''}`,by);
     return json({...out, kind, filename:`${kind}-${B.departure.depart_date}-${(B.departure.package||'').replace(/\W+/g,'_')}`});
