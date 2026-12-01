@@ -207,12 +207,13 @@ test('Chat Style: Airindia — menu, Travel Details form and portal checkout, sa
   await expect(page.locator('#flyPreview')).toContainText('Shall I check flights for you?');
   await expect(page.locator('#flyPreview')).toContainText('1. AI 6537 · 08:50–11:35 · Non-stop');
   await expect(page.locator('#flyPreview')).toContainText('Which one should I book?');
-  await expect(page.locator('#flyPreview')).toContainText('Our team will connect with you about Canton Fair details shortly');
-  await expect(page.locator('#flyPreview')).toContainText('is ready 👍');
+  await expect(page.locator('#flyPreview')).toContainText('We have 2 Dubai visas');
+  await expect(page.locator('#flyPreview')).toContainText('no reply');
   await expect(page.locator('#flyPreview')).toContainText('Our staff will call you shortly');
   await page.locator('#airHandover').fill('Nammude staff ippo vilikkum 📞');
   await expect(page.locator('#flyPreview')).toContainText('Nammude staff ippo vilikkum 📞');
-  await expect(page.locator('#airOpts')).toContainText('the same question again');
+  await expect(page.locator('#airOpts')).toContainText('photos, video and PDF');
+  await expect(page.locator('#airOpts')).toContainText('no reply at all');
   await page.locator('#airPortal').fill('https://book.abc.test/flights');
   await expect(page.locator('#flyPreview')).toContainText('opens your booking portal');
   await expect(page.locator('#flyPreview')).toContainText("I'm Maya from");

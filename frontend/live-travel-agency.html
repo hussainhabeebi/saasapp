@@ -472,8 +472,8 @@ async function renderChatStyle(){
 <div class="card" id="airOpts" style="${fly.style==='airindia'?'':'display:none'}"><h3>✈️ Airindia</h3>
 <p class="sub">💬 Every message is short and reads like your staff typing on WhatsApp — never like a bot.</p>
 <p class="sub">1️⃣ A new chat gets a short hello with a <b>Menu</b> button: Booking, Baggage, Check-in &amp; documents, Manage booking, Talk to an agent.<br>2️⃣ <b>Booking → Book a flight</b> opens the <b>Travel Details</b> form: origin, destination, departure date, adults (12+), children (2–11) and infants (&lt;2).<br>3️⃣ A short <b>✈️ Your trip</b> card repeats them — <i>“Shall I check flights for you?”</i> <b>Yes, check</b> / <b>Change details</b>. The details are saved on the lead (and on Trips).<br>4️⃣ <b>Yes, check</b> searches your connected flight suppliers (Flights → Suppliers) and sends one short message: the flights one per line (non-stop first) and <i>“Which one should I book?”</i><br>5️⃣ The chosen flight gets a <b>Continue booking</b> button to add passengers and pay. With no live fares the button opens your booking portal below with the search filled in.</p>
-<p class="sub">🤖 Questions are answered <b>only from your bot prompt and knowledge base</b>, in one short casual sentence. <b>5 seconds later</b> the step they were on comes again.</p>
-<p class="sub">❓ A question your prompt and knowledge base don't cover gets <b>no answer</b>. Straight away the customer reads <i>“Our team will connect with you about <b>Canton Fair details</b> shortly 🙏”</i> (naming what they asked), and your team gets a private note in Chats. <b>10 seconds later</b> the step they were on is confirmed again — e.g. after choosing a flight, <i>“Your IndiGo 1473 on 5 Dec is ready 👍”</i> with <b>Continue booking</b>. If they ask <b>the same question again</b>, the chat is handed to your team <b>silently</b>.</p>
+<p class="sub">🤖 Questions (typed or voice notes) are answered <b>only from your bot prompt, knowledge base and catalogues</b>. A product question gets that catalogue's list; an item opened from it comes with its <b>photos, video and PDF</b> (set them on each package, visa, Umrah group or fare), then its details. Anything else gets one short casual sentence, and <b>5 seconds later</b> the step they were on comes again.</p>
+<p class="sub">🤫 A question your prompt, knowledge base and catalogues don't cover gets <b>no reply at all</b> — the bot stays silent and waits for the next question, and your team gets a private note in Chats to answer it.</p>
 <p class="sub">👤 <b>Talk to an agent</b> (or no portal link and no live fares): the customer gets your <b>handover message</b> — by default <i>“Sure 👍 Our staff will call you shortly 📞”</i> (in Malayalam for customers writing in Malayalam) — and the chat goes to your team. The bot stays silent until your team hands it back.</p>
 <p class="sub">The form is a WhatsApp form when your WhatsApp Cloud API is connected; otherwise the same questions go as a message and the customer's typed reply is read.</p>
 <div class="card" style="margin:10px 0;padding:10px 12px"><b>📝 WhatsApp form status</b> <button class="btn sm" onclick="airFormCheck(false)">Check</button> <button class="btn sm primary" id="airFormSetup" onclick="airFormCheck(true)">Set up now</button><div id="airFormStatus" class="sub" style="margin-top:6px">—</div></div>
@@ -548,12 +548,13 @@ function flyPreview(){
 <div class="wmbubble out">How much baggage can I take?</div>
 <div class="wmbubble in">Economy fares include <b>30 kg</b> checked baggage.</div>
 <div style="text-align:center;margin:8px 0"><span class="sub">⏱️ 5 seconds later — the step again</span></div><div class="wmbubble in">Anything else? Tap <b>Menu</b> 👇</div>${list('Menu')}
+<div class="wmbubble out">Dubai visa details pls</div>
+<div class="wmbubble in">🛂 We have 2 Dubai visas 👇<br>Tap <b>View list</b> for details.</div>${list('View list')}
+<div class="wmbubble out">DUBAI Single Entry Visa</div>
+<div style="text-align:center;margin:8px 0"><span class="sub">📷 Photos · 🎬 Video · 📄 PDF — then the details</span></div>
+<div class="wmbubble in">🛂 <b>DUBAI Single Entry visa</b><br>📅 Stay: 60 days · 💰 <b>AED 460</b> adult</div>
 <div class="wmbubble out">Cantan fair details ayakkumo</div>
-<div class="wmbubble in">Our team will connect with you about <b>Canton Fair details</b> shortly 🙏</div>
-<div style="text-align:center;margin:8px 0"><span class="sub">Not in your prompt / knowledge base → no answer · ⏱️ 10 seconds later, the last step again</span></div>
-<div class="wmbubble in">Your AI 6537 on 5 Dec is ready 👍<br>Tap <b>Continue booking</b> to add passenger details and pay.</div><div class="wmbtn">🔗 Continue booking</div>
-<div class="wmbubble out">Cantan fair details ayakkumo</div>
-<div style="text-align:center;margin:8px 0"><span class="badge ok">Same question again → 👤 handed to your team · 🤫 bot silent</span></div>
+<div style="text-align:center;margin:8px 0"><span class="badge ok">Not in your prompt / knowledge base / catalogues → 🤫 no reply · 📝 note for your team</span></div>
 <div class="wmbubble out">Talk to an agent</div>
 <div class="wmbubble in">${esc(handover)}</div>
 <div style="text-align:center;margin:8px 0"><span class="badge ok">👤 Handed to your team · 🤫 bot silent</span></div>`;

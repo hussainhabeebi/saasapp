@@ -370,6 +370,7 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
         <div class="form-group"><label class="form-label">Photo 2</label><input class="form-input" id="pkgImage2" placeholder="https://drive.google.com/file/d/…"></div>
         <div class="form-group"><label class="form-label">Photo 3</label><input class="form-input" id="pkgImage3" placeholder="https://drive.google.com/file/d/…"></div>
         <div class="form-group"><label class="form-label">PDF Brochure</label><input class="form-input" id="pkgPdfUrl" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group"><label class="form-label">Video (mp4, up to 16 MB)</label><input class="form-input" id="pkgVideoUrl" placeholder="https://drive.google.com/file/d/…"></div>
       </div>
     </div>
     <div class="modal-footer">
@@ -519,6 +520,12 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
         <div class="form-group" style="grid-column:1/-1"><label class="form-label">Not Included (one per line)</label><textarea class="form-input" id="visaNotIncluded" rows="2" placeholder="Flight tickets&#10;Personal expenses"></textarea></div>
         <div class="form-group" style="grid-column:1/-1"><label class="form-label">Required Documents</label><textarea class="form-input" id="visaRequiredDocs" rows="3" placeholder="Passport copy&#10;Photo&#10;Bank statement"></textarea></div>
         <div class="form-group" style="grid-column:1/-1"><label class="form-label">Notes</label><textarea class="form-input" id="visaNotes" rows="2" placeholder="e.g. Border crossing at Oman Hatta, return the same day"></textarea></div>
+        <div class="form-group" style="grid-column:1/-1;margin-bottom:0"><label class="form-label">Photos, video &amp; PDF for WhatsApp</label><div style="font-size:11.5px;color:var(--muted)">Google Drive file links shared as "Anyone with the link can view" (or direct links). When a customer opens this item in WhatsApp, the bot sends these with its details. Video: mp4, up to 16 MB.</div></div>
+        <div class="form-group"><label class="form-label">Photo 1</label><input class="form-input" id="visaMediaImg1" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group"><label class="form-label">Photo 2</label><input class="form-input" id="visaMediaImg2" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group"><label class="form-label">Photo 3</label><input class="form-input" id="visaMediaImg3" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group"><label class="form-label">Video</label><input class="form-input" id="visaMediaVideo" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group" style="grid-column:1/-1"><label class="form-label">PDF</label><input class="form-input" id="visaMediaPdf" placeholder="https://drive.google.com/file/d/…"></div>
       </div>
     </div>
     <div class="modal-footer">
@@ -549,6 +556,12 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
         <div class="form-group"><label class="form-label">Fare Type</label><select class="form-input" id="gfFareType"><option value="refundable">Refundable</option><option value="non_refundable">Non-Refundable</option></select></div>
         <div class="form-group"><label class="form-label">Status</label><select class="form-input" id="gfStatus"><option value="available">Available</option><option value="limited">Limited</option><option value="closed">Closed</option></select></div>
         <div class="form-group" style="grid-column:1/-1"><label class="form-label">Remarks / Notes</label><textarea class="form-input" id="gfRemarks" rows="2"></textarea></div>
+        <div class="form-group" style="grid-column:1/-1;margin-bottom:0"><label class="form-label">Photos, video &amp; PDF for WhatsApp</label><div style="font-size:11.5px;color:var(--muted)">Google Drive file links shared as "Anyone with the link can view" (or direct links). When a customer opens this item in WhatsApp, the bot sends these with its details. Video: mp4, up to 16 MB.</div></div>
+        <div class="form-group"><label class="form-label">Photo 1</label><input class="form-input" id="gfMediaImg1" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group"><label class="form-label">Photo 2</label><input class="form-input" id="gfMediaImg2" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group"><label class="form-label">Photo 3</label><input class="form-input" id="gfMediaImg3" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group"><label class="form-label">Video</label><input class="form-input" id="gfMediaVideo" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group" style="grid-column:1/-1"><label class="form-label">PDF</label><input class="form-input" id="gfMediaPdf" placeholder="https://drive.google.com/file/d/…"></div>
       </div>
     </div>
     <div class="modal-footer">
@@ -581,6 +594,12 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
         <div class="form-group"><label class="form-label">Fare Valid Until</label><input class="form-input" type="date" id="sfValidUntil"></div>
         <div class="form-group"><label class="form-label">Status</label><select class="form-input" id="sfStatus"><option value="available">Available</option><option value="limited">Limited</option><option value="closed">Closed</option></select></div>
         <div class="form-group" style="grid-column:1/-1"><label class="form-label">Remarks / Notes</label><textarea class="form-input" id="sfRemarks" rows="2"></textarea></div>
+        <div class="form-group" style="grid-column:1/-1;margin-bottom:0"><label class="form-label">Photos, video &amp; PDF for WhatsApp</label><div style="font-size:11.5px;color:var(--muted)">Google Drive file links shared as "Anyone with the link can view" (or direct links). When a customer opens this item in WhatsApp, the bot sends these with its details. Video: mp4, up to 16 MB.</div></div>
+        <div class="form-group"><label class="form-label">Photo 1</label><input class="form-input" id="sfMediaImg1" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group"><label class="form-label">Photo 2</label><input class="form-input" id="sfMediaImg2" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group"><label class="form-label">Photo 3</label><input class="form-input" id="sfMediaImg3" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group"><label class="form-label">Video</label><input class="form-input" id="sfMediaVideo" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group" style="grid-column:1/-1"><label class="form-label">PDF</label><input class="form-input" id="sfMediaPdf" placeholder="https://drive.google.com/file/d/…"></div>
       </div>
     </div>
     <div class="modal-footer">
@@ -632,6 +651,12 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
         <div class="form-group"><label class="form-label">Madinah Nights</label><input class="form-input" type="number" id="umrahMadinahNights" placeholder="3"></div>
         <div class="form-group" style="grid-column:1/-1"><label class="form-label">Transport</label><input class="form-input" id="umrahTransport" placeholder="Bus, Flight details etc."></div>
         <div class="form-group" style="grid-column:1/-1"><label class="form-label">Notes</label><textarea class="form-input" id="umrahNotes" rows="2"></textarea></div>
+        <div class="form-group" style="grid-column:1/-1;margin-bottom:0"><label class="form-label">Photos, video &amp; PDF for WhatsApp</label><div style="font-size:11.5px;color:var(--muted)">Google Drive file links shared as "Anyone with the link can view" (or direct links). When a customer opens this item in WhatsApp, the bot sends these with its details. Video: mp4, up to 16 MB.</div></div>
+        <div class="form-group"><label class="form-label">Photo 1</label><input class="form-input" id="umrahMediaImg1" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group"><label class="form-label">Photo 2</label><input class="form-input" id="umrahMediaImg2" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group"><label class="form-label">Photo 3</label><input class="form-input" id="umrahMediaImg3" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group"><label class="form-label">Video</label><input class="form-input" id="umrahMediaVideo" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group" style="grid-column:1/-1"><label class="form-label">PDF</label><input class="form-input" id="umrahMediaPdf" placeholder="https://drive.google.com/file/d/…"></div>
       </div>
     </div>
     <div class="modal-footer">
@@ -1343,7 +1368,7 @@ const TA_ADDED_COLUMNS={
   packages:[
     {title:'child_price',uidt:'Decimal'},{title:'child_nobed_price',uidt:'Decimal'},{title:'infant_price',uidt:'Decimal'},
     {title:'image_url',uidt:'LongText'},{title:'image_url_2',uidt:'LongText'},{title:'image_url_3',uidt:'LongText'},
-    {title:'pdf_url',uidt:'LongText'},
+    {title:'pdf_url',uidt:'LongText'},{title:'video_url',uidt:'LongText'},
     // 'international' | 'domestic' | '' — the WhatsApp bot asks which kind first and lists only those.
     {title:'region',uidt:'SingleLineText'},
     // Comma-separated phrases ("ladies only, women only") — a WhatsApp message containing one gets
@@ -1352,7 +1377,12 @@ const TA_ADDED_COLUMNS={
   ],
   visas:[
     {title:'services_included',uidt:'LongText'},{title:'not_included',uidt:'LongText'},{title:'notes',uidt:'LongText'},
+    ...['image_url','image_url_2','image_url_3','video_url','pdf_url'].map(title=>({title,uidt:'LongText'})),
   ],
+  // Photos, video & PDF the WhatsApp bot sends with the item (TA_MEDIA_FIELDS).
+  umrah_groups:['image_url','image_url_2','image_url_3','video_url','pdf_url'].map(title=>({title,uidt:'LongText'})),
+  group_fares:['image_url','image_url_2','image_url_3','video_url','pdf_url'].map(title=>({title,uidt:'LongText'})),
+  special_fares:['image_url','image_url_2','image_url_3','video_url','pdf_url'].map(title=>({title,uidt:'LongText'})),
   itineraries:[
     {title:'nights',uidt:'Number'},{title:'departure_city',uidt:'SingleLineText'},
     {title:'hotel_category',uidt:'SingleLineText'},{title:'meal_plan',uidt:'SingleLineText'},
@@ -2074,7 +2104,21 @@ function filterPkgs(type) {
 
 let _editPkgId=null;
 // Package photos / brochure the bot forwards into WhatsApp (worker.js taDeliverPackageMedia).
-const PKG_MEDIA_INPUTS=[['image_url','pkgImage1','Photo 1'],['image_url_2','pkgImage2','Photo 2'],['image_url_3','pkgImage3','Photo 3'],['pdf_url','pkgPdfUrl','PDF Brochure']];
+const PKG_MEDIA_INPUTS=[['image_url','pkgImage1','Photo 1'],['image_url_2','pkgImage2','Photo 2'],['image_url_3','pkgImage3','Photo 3'],['pdf_url','pkgPdfUrl','PDF Brochure'],['video_url','pkgVideoUrl','Video']];
+// The same files on the other catalogues (Visa, Umrah groups, group / special fares): sent by the
+// WhatsApp bot with the item's details (worker: live-travel-wa-menu.js ltCatalogueMedia).
+const TA_MEDIA_FIELDS=[['image_url','Img1','Photo 1'],['image_url_2','Img2','Photo 2'],['image_url_3','Img3','Photo 3'],['video_url','Video','Video'],['pdf_url','Pdf','PDF']];
+function taFillMedia(prefix,rec){ TA_MEDIA_FIELDS.forEach(([f,suf])=>{ const el=$id(prefix+suf); if(el) el.value=rec?.[f]||''; }); }
+// Copies the links into obj; returns an error message for a bad link, '' when fine.
+function taCollectMedia(prefix,obj){
+  for(const [f,suf,label] of TA_MEDIA_FIELDS){
+    const el=$id(prefix+suf); if(!el) continue;
+    obj[f]=el.value.trim();
+    const err=pkgMediaUrlError(label,obj[f]);
+    if(err) return err;
+  }
+  return '';
+}
 // Same checks as the Resorts & Hotels links (ta-properties.js taPropertyMediaUrlError): a Drive
 // folder or a Drive link with no file id can't be forwarded, so it's caught here at save time.
 function pkgMediaUrlError(label,url){
@@ -4186,6 +4230,7 @@ function openVisaModal(id){
   $id('visaRequiredDocs').value=v.required_documents||'';
   $id('visaNotIncluded').value=v.not_included||''; $id('visaNotes').value=v.notes||'';
   visaRenderServiceRows(visaServicesList(v));
+  taFillMedia('visaMedia',v);
   openModal('modalVisa');
 }
 
@@ -4195,6 +4240,7 @@ async function saveVisa(){
   const v={visa_country:$id('visaCountry').value.trim(),visa_type:$id('visaType').value,duration:$id('visaDuration').value,adult_price:parseFloat($id('visaAdultPrice').value)||0,child_price:parseFloat($id('visaChildPrice').value)||0,currency:$id('visaCurrency').value,required_documents:$id('visaRequiredDocs').value.trim(),processing_time:$id('visaProcessingTime').value.trim(),visa_validity:$id('visaValidity').value.trim(),entry_type:$id('visaEntryType').value.trim(),status:$id('visaStatus').value,
     services_included:JSON.stringify(visaCollectServices()),not_included:$id('visaNotIncluded').value.trim(),notes:$id('visaNotes').value.trim()};
   if(!v.visa_country){msg.textContent='Visa country required';msg.className='save-msg err';btn.disabled=false;return;}
+  {const err=taCollectMedia('visaMedia',v);if(err){msg.textContent=err;msg.className='save-msg err';btn.disabled=false;return;}}
   try{
     await taEnsureColumns('visas');
     if(_editVisaId) await taUpdate('visas',_editVisaId,v); else await taCreate('visas',v);
@@ -4268,6 +4314,7 @@ function openGroupFareModal(id){
   $id('gfBaggage').value=g.baggage_allowance||''; $id('gfCabinClass').value=g.cabin_class||'economy';
   $id('gfFareType').value=g.fare_type||'refundable'; $id('gfStatus').value=g.status||'available';
   $id('gfRemarks').value=g.remarks||'';
+  taFillMedia('gfMedia',g);
   openModal('modalGroupFare');
 }
 
@@ -4276,7 +4323,9 @@ async function saveGroupFare(){
   btn.disabled=true;msg.textContent='';msg.className='save-msg';
   const g={sector:$id('gfSector').value.trim(),airline:$id('gfAirline').value.trim(),flight_number:$id('gfFlightNumber').value.trim(),departure_date:$id('gfDepDate').value,departure_time:$id('gfDepTime').value,arrival_time:$id('gfArrTime').value,fare_price:parseFloat($id('gfPrice').value)||0,currency:$id('gfCurrency').value,available_seats:parseInt($id('gfSeats').value)||0,booking_deadline:$id('gfDeadline').value,baggage_allowance:$id('gfBaggage').value.trim(),cabin_class:$id('gfCabinClass').value,fare_type:$id('gfFareType').value,status:$id('gfStatus').value,remarks:$id('gfRemarks').value.trim()};
   if(!g.sector){msg.textContent='Sector required';msg.className='save-msg err';btn.disabled=false;return;}
+  {const err=taCollectMedia('gfMedia',g);if(err){msg.textContent=err;msg.className='save-msg err';btn.disabled=false;return;}}
   try{
+    await taEnsureColumns('group_fares');
     if(_editGroupFareId) await taUpdate('group_fares',_editGroupFareId,g); else await taCreate('group_fares',g);
     msg.textContent='✓ Saved';_taLoaded=false;setTimeout(async()=>{closeModal('modalGroupFare');await taLoad(['group_fares']);renderAgencySubPage('groupfares');},600);
   }catch(e){msg.textContent='Error: '+e.message;msg.className='save-msg err';}
@@ -4343,6 +4392,7 @@ function openSpecialFareModal(id){
   $id('sfSeats').value=s.available_seats||''; $id('sfDeadline').value=s.booking_deadline||'';
   $id('sfValidUntil').value=s.fare_valid_until||''; $id('sfStatus').value=s.status||'available';
   $id('sfRemarks').value=s.remarks||'';
+  taFillMedia('sfMedia',s);
   openModal('modalSpecialFare');
 }
 
@@ -4351,7 +4401,9 @@ async function saveSpecialFare(){
   btn.disabled=true;msg.textContent='';msg.className='save-msg';
   const s={sector:$id('sfSector').value.trim(),from_city:$id('sfFrom').value.trim(),to_city:$id('sfTo').value.trim(),airline:$id('sfAirline').value.trim(),flight_number:$id('sfFlightNumber').value.trim(),departure_date:$id('sfDepDate').value,return_date:$id('sfRetDate').value,fare_price:parseFloat($id('sfPrice').value)||0,currency:$id('sfCurrency').value,cabin_class:$id('sfCabinClass').value,baggage_allowance:$id('sfBaggage').value.trim(),fare_type:$id('sfFareType').value,available_seats:parseInt($id('sfSeats').value)||0,booking_deadline:$id('sfDeadline').value,fare_valid_until:$id('sfValidUntil').value,status:$id('sfStatus').value,remarks:$id('sfRemarks').value.trim()};
   if(!s.sector){msg.textContent='Sector required';msg.className='save-msg err';btn.disabled=false;return;}
+  {const err=taCollectMedia('sfMedia',s);if(err){msg.textContent=err;msg.className='save-msg err';btn.disabled=false;return;}}
   try{
+    await taEnsureColumns('special_fares');
     if(_editSpecialFareId) await taUpdate('special_fares',_editSpecialFareId,s); else await taCreate('special_fares',s);
     msg.textContent='✓ Saved';_taLoaded=false;setTimeout(async()=>{closeModal('modalSpecialFare');await taLoad(['special_fares']);renderAgencySubPage('specialfares');},600);
   }catch(e){msg.textContent='Error: '+e.message;msg.className='save-msg err';}
@@ -4422,6 +4474,7 @@ function openUmrahModal(id){
   $id('umrahMakkahNights').value=g.makkah_nights||''; $id('umrahMadinahNights').value=g.madinah_nights||'';
   $id('umrahTransport').value=g.transport||''; $id('umrahPrice').value=g.price_per_pax||'';
   $id('umrahNotes').value=g.notes||'';
+  taFillMedia('umrahMedia',g);
   openModal('modalUmrah');
 }
 
@@ -4431,7 +4484,9 @@ async function saveUmrah(){
   const existing=_editUmrahId?(_taUmrahGroups.find(x=>String(x.Id)===String(_editUmrahId))||{}):{};
   const g={name:$id('umrahName').value.trim(),departure_date:$id('umrahDep').value,return_date:$id('umrahRet').value,seats:parseInt($id('umrahSeats').value)||0,makkah_hotel:$id('umrahMakkahHotel').value.trim(),madinah_hotel:$id('umrahMadinahHotel').value.trim(),makkah_nights:parseInt($id('umrahMakkahNights').value)||0,madinah_nights:parseInt($id('umrahMadinahNights').value)||0,transport:$id('umrahTransport').value.trim(),price_per_pax:parseFloat($id('umrahPrice').value)||0,notes:$id('umrahNotes').value.trim(),pilgrims:JSON.stringify(existing.pilgrims||[]),created_at:existing.created_at||new Date().toISOString().slice(0,10)};
   if(!g.name){msg.textContent='Group name required';msg.className='save-msg err';btn.disabled=false;return;}
+  {const err=taCollectMedia('umrahMedia',g);if(err){msg.textContent=err;msg.className='save-msg err';btn.disabled=false;return;}}
   try{
+    await taEnsureColumns('umrah_groups');
     if(_editUmrahId) await taUpdate('umrah_groups',_editUmrahId,g); else await taCreate('umrah_groups',g);
     msg.textContent='✓ Saved';_taLoaded=false;setTimeout(async()=>{closeModal('modalUmrah');await taLoad(['umrah_groups']);renderAgencySubPage('umrah');},600);
   }catch(e){msg.textContent='Error: '+e.message;msg.className='save-msg err';}

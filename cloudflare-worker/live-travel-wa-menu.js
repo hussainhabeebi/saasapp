@@ -425,6 +425,18 @@ const CLOSED=/^(?:inactive|sold[_ -]?out|closed|expired|cancelled|canceled|full|
 // Raw Travel Portal records → menu rows {id,title,description,detail}. Only what a customer can
 // still buy is listed: no inactive visas, past or full Umrah groups, departed or closed fares,
 // cars out on hire (outCarIds), and nothing without a name. today = 'YYYY-MM-DD'.
+// A catalogue item's own files for WhatsApp (Travel Agency → each catalogue's "Photos & files for
+// WhatsApp"): up to 3 photos, a video and a PDF, in send order. Only https links.
+export const LT_MEDIA_FIELDS=[['image_url','image'],['image_url_2','image'],['image_url_3','image'],['video_url','video'],['pdf_url','pdf']];
+export function ltCatalogueMedia(r,name=''){
+  const out=[];
+  for(const [f,kind] of LT_MEDIA_FIELDS){
+    const url=String(r?.[f]||'').trim();
+    if(!/^https:\/\/\S+$/i.test(url))continue;
+    out.push({kind,url,...(kind==='pdf'?{filename:`${String(name||'details').replace(/[^\p{L}\p{N}]+/gu,'-').replace(/^-|-$/g,'').slice(0,60)||'details'}.pdf`}:{})});
+  }
+  return out;
+}
 export function ltPortalRows(source,records,{today=new Date().toISOString().slice(0,10),outCarIds=new Set()}={}){
   const rows=[];
   for(const r of records||[]){
@@ -489,7 +501,10 @@ export function ltPortalRows(source,records,{today=new Date().toISOString().slic
           join(r.cabin_class,r.fare_type),r.baggage_allowance?`🧳 ${r.baggage_allowance}`:'',r.available_seats?`💺 ${r.available_seats} seats left`:'',
           price?`💰 *${price}* per person`:'',r.booking_deadline?`⏳ Book by ${shortDate(r.booking_deadline)}`:'',r.remarks?`\n${String(r.remarks).slice(0,300)}`:''].filter(Boolean).join('\n')};
     }
-    if(row)rows.push({id,title:clip(row.title,60),description:clip(row.description,72),detail:row.detail,...(row.region!==undefined?{region:row.region}:{})});
+    if(row){
+      const media=ltCatalogueMedia(r,row.title);
+      rows.push({id,title:clip(row.title,60),description:clip(row.description,72),detail:row.detail,...(row.region!==undefined?{region:row.region}:{}),...(media.length?{media}:{})});
+    }
   }
   // Packages sharing a name ("INTERNATIONAL TOUR") get told apart by destination and nights.
   if(source==='packages'){

@@ -20,11 +20,11 @@
                       passengers and pay. Without live fares (none connected, nothing found) the
                       button opens the agency's booking portal with the search filled in instead.
 
-   Typed questions anywhere: the AI answers ONLY from the bot prompt and knowledge base, in one short
-   sentence, and 5 seconds later the customer's current step comes again as the next message. A
-   question they don't cover gets no answer: 5 seconds later "Our team will answer your last
-   question here shortly" and the current step; the team gets a note. The same question asked again
-   hands the chat to the team silently — no reply and no flow from then on.
+   Typed questions anywhere (or voice notes, as their transcript): answered ONLY from the bot prompt,
+   knowledge base and the agency's catalogues — a product question gets that catalogue's list, and an
+   item tapped from it comes with its photos, video and PDF; anything else gets one short sentence,
+   then the customer's current step again 5 seconds later. A question none of them cover gets no
+   reply at all: the bot waits for the next question, and the team gets a private note.
    Pure (no I/O) — storage, the AI call, the form and WhatsApp sends live in worker.js.
    ═══════════════════════════════════════════════════════════════════════════ */
 
