@@ -5,6 +5,7 @@ import { test, expect } from '@playwright/test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import zlib from 'node:zlib';
 import { handleUmrahOps } from '../../cloudflare-worker/umrah-ops-routes.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -229,6 +230,138 @@ test('Visas: the small Edit button changes a standalone visa\'s price and the ba
   await page.click('#modal button:has-text("Save")');
   await expect(page.locator('#app tbody tr')).toContainText('Paid');
   await expect(page.locator('#app tbody tr')).not.toContainText('Overpaid');
+});
+
+// A real (deflate-compressed) .xlsx, the way Excel saves it: shared strings, a title row above the header.
+function xlsx(rows) {
+  const strs = [], si = v => { let i = strs.indexOf(v); if (i < 0) { strs.push(v); i = strs.length - 1; } return i; };
+  const col = i => String.fromCharCode(65 + i), xe = v => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const sheet = `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rows.map((r, ri) => r ? `<row r="${ri + 1}">${r.map((v, ci) => v === '' ? '' : typeof v === 'number' ? `<c r="${col(ci)}${ri + 1}"><v>${v}</v></c>` : `<c r="${col(ci)}${ri + 1}" t="s"><v>${si(v)}</v></c>`).join('')}</row>` : '').join('')}</sheetData></worksheet>`;
+  const files = {
+    '[Content_Types].xml': '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
+    'xl/workbook.xml': '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Trip" sheetId="1" r:id="rId7"/></sheets></workbook>',
+    'xl/_rels/workbook.xml.rels': '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId7" Type="worksheet" Target="worksheets/trip.xml"/></Relationships>',
+    'xl/worksheets/trip.xml': sheet,
+    'xl/sharedStrings.xml': `<?xml version="1.0"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${strs.map(v => `<si><t>${xe(v)}</t></si>`).join('')}</sst>`,
+  };
+  const parts = [], central = []; let off = 0;
+  for (const [name, text] of Object.entries(files)) {
+    const nm = Buffer.from(name), raw = Buffer.from(text), data = zlib.deflateRawSync(raw), crc = zlib.crc32 ? zlib.crc32(raw) : 0;
+    const h = Buffer.alloc(30); h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(8, 8); h.writeUInt32LE(crc, 14); h.writeUInt32LE(data.length, 18); h.writeUInt32LE(raw.length, 22); h.writeUInt16LE(nm.length, 26);
+    const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(8, 10); c.writeUInt32LE(crc, 16); c.writeUInt32LE(data.length, 20); c.writeUInt32LE(raw.length, 24); c.writeUInt16LE(nm.length, 28); c.writeUInt32LE(off, 42);
+    parts.push(h, nm, data); central.push(c, nm); off += 30 + nm.length + data.length;
+  }
+  const cd = Buffer.concat(central), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(Object.keys(files).length, 8); end.writeUInt16LE(Object.keys(files).length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(off, 16);
+  return Buffer.concat([...parts, cd, end]);
+}
+
+async function newDeparture(page) {
+  await page.click('text=🚌 Departures');
+  await page.click('button:has-text("+ New departure")');
+  const f = page.locator('#depF');
+  await f.locator('[name=depart_date]').fill('2026-11-30');
+  await f.locator('[name=rate_adult]').fill('650');
+  await f.locator('[name=visa_rate]').fill('450');
+  await page.click('#modal button:has-text("Save")');
+  await expect(page.locator('#app')).toContainText('free of');
+}
+
+test('Import: an Excel trip sheet with a title row, totals and a Family column is imported in sheet order', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await newDeparture(page);
+  const buf = xlsx([
+    ['AL QSWAA — 30 NOV TRIP'],
+    null,
+    ['Sr', 'Name', 'Passport No', 'Passport Expiry', 'Nationality', 'Mobile', 'Family / bachelor', 'Visa price', 'Group No'],
+    [1, 'JAFAR SATHIK', 'M1234567', 47000, 'INDIA', '55001122', 'Family', 450, 'F1'],
+    [2, 'NISVAN FATHIMA', 'M7654321', '12/05/2030', 'INDIA', '', 'Family', 450, 'F1'],
+    [3, 'EYAD HAYTHAM', 'K1111111', 47500, 'SUDAN', '55003344', 'Bachelor', 450, 'B1'],
+    [4, 'ZUHARA USMAN', 'AN708990', 47600, 'INDIA', '55005566', 'Family', 450, 'F2'],
+    ['', 'Pipeline Value (Active)', '', '', '', '', '', 1800, ''],
+    ['', 'Weighted Forecast', '', '', '', '', '', 900, ''],
+  ]);
+  await page.click('button:has-text("Import sheet")');
+  await page.locator('#impFileIn').setInputFiles({ name: 'trip.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: buf });
+  // Header found below the title; "Family / bachelor" is not used as the group key, "Visa price" is not a visa number.
+  await expect(page.locator('#impHr')).toHaveValue('2');
+  await expect(page.locator('#impMap [data-f=group]')).toHaveValue('8');
+  await expect(page.locator('#impMap [data-f=visa_number]')).toHaveValue('-1');
+  await expect(page.locator('#impMap [data-f=phone]')).toHaveValue('5');
+  // Preview: 3 bookings in sheet order, totals rows flagged and unticked.
+  const rows = page.locator('#impRows tr');
+  await expect(rows).toHaveCount(5);
+  await expect(rows.nth(0)).toContainText('JAFAR SATHIK');
+  await expect(rows.nth(0)).toContainText('4–5');
+  await expect(rows.nth(3)).toContainText('looks like a total');
+  await expect(rows.nth(3).locator('input')).not.toBeChecked();
+  await expect(page.locator('#impCount')).toHaveText('3 bookings · 4 travellers will be imported');
+  await page.click('#impGo');
+  await expect(page.locator('#impErr')).toContainText('3 bookings created');
+  await page.click('#modal button:has-text("Cancel")');
+  const bk = page.locator('#app tbody tr');
+  await expect(bk).toHaveCount(3);
+  await expect(bk.nth(0)).toContainText('UB-000001');
+  await expect(bk.nth(0)).toContainText('JAFAR SATHIK, NISVAN FATHIMA');
+  await expect(bk.nth(2)).toContainText('ZUHARA USMAN');
+  await expect(page.locator('#app')).not.toContainText('Pipeline Value');
+  // Passport expiry from the Excel date serial (47000 → 4 Sep 2028).
+  await bk.nth(0).click();
+  await expect(page.locator('#modal')).toContainText(/exp 04 Sept? 2028/);
+});
+
+test('Departure: summary per trip and per bus, Edit button with discount, cancelled hidden', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await newDeparture(page);
+  await page.click('button:has-text("+ Add bus")');
+  await page.locator('#busF [name=label]').fill('Bus 2');
+  await page.click('#modal button:has-text("Save")');
+  const book = async (names, bus) => {
+    await page.click('button:has-text("+ New booking")');
+    if (bus) { const sel = page.locator('#bkHead [name=bus_id]'); await sel.selectOption(await sel.locator('option', { hasText: bus }).getAttribute('value')); }
+    for (let i = 0; i < names.length; i++) {
+      if (i) await page.click('button:has-text("+ Add traveller")');
+      await page.locator(`#pxList .px[data-i="${i}"] [data-k=full_name]`).fill(names[i]);
+      await page.locator(`#pxList .px[data-i="${i}"] [data-k=passport_no]`).fill('P' + names[i]);
+    }
+    await page.click('#bkSave');
+    await expect(page.locator('#modal')).toContainText('UB-');
+    await page.click('#modal .mh button:has-text("✕")');
+  };
+  await book(['Ali', 'Sara']);
+  await book(['Omar'], 'Bus 2');
+  await book(['Junk']);
+  // Cancel the junk booking: it disappears behind a toggle.
+  await page.locator('#app tbody tr', { hasText: 'Junk' }).click();
+  page.once('dialog', d => d.accept('test'));
+  await page.click('#modal button:has-text("Cancel booking")');
+  await page.locator('#modal .mh button:has-text("✕")').click().catch(() => {});
+  await expect(page.locator('#app tbody tr')).toHaveCount(2);
+  await page.click('button:has-text("Show cancelled (1)")');
+  await expect(page.locator('#app tbody tr')).toHaveCount(3);
+  await page.click('button:has-text("Hide cancelled")');
+  // Whole-trip summary: 3 travellers, 3 × (650 + 450) billed.
+  await expect(page.locator('#depSum')).toContainText('Whole trip');
+  await expect(page.locator('#depSum')).toContainText('Travellers3');
+  await expect(page.locator('#depSum')).toContainText('QAR 3,300');
+  // One bus at a time.
+  await page.click('#busSwitch button:has-text("Bus 2")');
+  await expect(page.locator('#depSum')).toContainText('Summary · Bus 2');
+  await expect(page.locator('#depSum')).toContainText('Travellers1');
+  await expect(page.locator('#depSum')).toContainText('QAR 1,100');
+  await expect(page.locator('#app tbody tr')).toHaveCount(1);
+  await page.click('#busSwitch button:has-text("Whole trip")');
+  // Discount from the row's Edit button.
+  await page.locator('#app tbody tr', { hasText: 'Ali' }).locator('button:has-text("Edit")').click();
+  await page.locator('#bkHead [name=discount]').fill('200');
+  await page.click('#bkSave');
+  await expect(page.locator('#modal')).toContainText('− QAR 200');
+  await page.click('#modal .mh button:has-text("✕")');
+  await expect(page.locator('#app tbody tr', { hasText: 'Ali' })).toContainText('discount QAR 200');
+  await expect(page.locator('#depSum')).toContainText('QAR 3,100');
+  await expect(page.locator('#depSum')).toContainText('after QAR 200 discount');
 });
 
 test('Modules: Umrah Finance has its own switch, offered only once Umrah Ops is on', async ({ page }) => {
