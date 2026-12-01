@@ -440,6 +440,18 @@ export function airTopicFromText(text){
   return t.length>40?t.slice(0,40).replace(/\s+\S*$/,''):t;
 }
 
+// ── Unknown questions → the assigned teammate's WhatsApp ───────────────────
+// The first unknown question is silent. A second one in the same chat: 60 seconds later, unless a
+// teammate has replied in the chat by then, one short message with the assigned teammate's
+// WhatsApp link (once per chat).
+export const AIR_STAFF_WAIT_MS=60000;
+export function airStaffLinkText(staffName=''){
+  const first=String(staffName||'').trim().split(/\s+/)[0];
+  const who=first&&!first.includes('@')?first:'';
+  return who?`Sorry for the wait 🙏 ${who} from our team can help you with this — chat directly 👇`:'Sorry for the wait 🙏 Our team can help you with this — chat directly 👇';
+}
+export const AIR_STAFF_NO_LINK_TEXT='Sorry for the wait 🙏 Our team will reply to you here shortly.';
+
 // ── The turn decision ───────────────────────────────────────────────────────
 // state: {step:'menu'|'booking'|'form'|'confirm'|'flights', details?, offers?, lastUnknown?, t?}.
 // Returns what to do with a message:
