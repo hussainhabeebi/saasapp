@@ -26669,8 +26669,9 @@ async function airEnsureFlow(env,c,clientId,inboxId='',{force=false}={}){
   // The encryption key belongs to the phone number (Meta: POST /{phone-number-id}/whatsapp_business_encryption).
   const registerKey=async()=>{
     const r=await fetch(`${G}/${cr.wa_phone_id}/whatsapp_business_encryption`,{method:'POST',headers:{Authorization:`Bearer ${cr.wa_token}`,'Content-Type':'application/x-www-form-urlencoded'},
-      body:new URLSearchParams({business_public_key:env.NATIVE_FORMS_PUBLIC_KEY_PEM})});
-    if(!r.ok){const t=await r.text().catch(()=>'');let m='';try{m=JSON.parse(t)?.error?.error_user_msg||JSON.parse(t)?.error?.message||'';}catch(e){}throw new Error(`Registering the encryption key: ${m||('HTTP '+r.status+' '+t.slice(0,200))}`);}
+      body:new URLSearchParams({business_public_key:nativeFormsPublicPem(env.NATIVE_FORMS_PUBLIC_KEY_PEM)})});
+    if(!r.ok){const t=await r.text().catch(()=>'');let m='';try{m=JSON.parse(t)?.error?.error_user_msg||JSON.parse(t)?.error?.message||'';}catch(e){}
+      throw new Error(`Registering the encryption key: ${m||('HTTP '+r.status+' '+t.slice(0,200))}${/invalid parameter/i.test(m)?' — Meta did not accept the public key. Check that NATIVE_FORMS_PUBLIC_KEY_PEM is the whole native_forms_public.pem file (2048-bit RSA, "BEGIN PUBLIC KEY").':''}`);}
   };
   if(have?.id&&String(have.ver)===AIR_FORM_VERSION&&cr?.wa_token&&cr?.wa_phone_id){
     if((have.phones||[]).includes(String(cr.wa_phone_id))||!env.NATIVE_FORMS_PUBLIC_KEY_PEM)return {flowId:have.id,creds:cr};
@@ -26688,6 +26689,8 @@ async function airEnsureFlow(env,c,clientId,inboxId='',{force=false}={}){
   const key=`${clientId}:${cr?.waba_id||''}`;
   if(!force&&Date.now()-(_airFlowFailedAt.get(key)||0)<3600000)return {error:c.airindia_form_error||'Setup failed recently — retrying within the hour.'};
   const missing=airFormMissing(env,c,cr);
+  const keyProblem=missing.length?'':await nativeFormsKeyProblem(env).catch(()=>'');
+  if(keyProblem)missing.push(keyProblem);
   if(missing.length){
     const error='Missing: '+missing.join('; ');
     _airFlowFailedAt.set(key,Date.now());
@@ -26734,11 +26737,17 @@ async function handleAirFormStatus(request,env){
   const cr=airCreds(c,'');
   if(request.method==='POST'){
     const r=await airEnsureFlow(env,c,auth.cid,'',{force:true});
-    return json({ready:!!r.flowId,flow_id:r.flowId||'',missing:airFormMissing(env,c,airCreds(c,'')),last_error:r.error||'',waba_id:cr?.waba_id||''});
+    const missing=airFormMissing(env,c,airCreds(c,''));
+    const keyProblem=await nativeFormsKeyProblem(env).catch(()=>'');
+    if(keyProblem&&!missing.includes(keyProblem))missing.push(keyProblem);
+    return json({ready:!!r.flowId,flow_id:r.flowId||'',missing,last_error:r.error||'',waba_id:cr?.waba_id||''});
   }
   const have=cr?.waba_id?airFlowMap(c,auth.cid)[cr.waba_id]:null;
   const ready=!!(have?.id&&String(have.ver)===AIR_FORM_VERSION);
-  return json({ready,flow_id:ready?have.id:'',missing:airFormMissing(env,c,cr),last_error:ready?'':String(c.airindia_form_error||''),waba_id:cr?.waba_id||''});
+  const missing=airFormMissing(env,c,cr);
+  const keyProblem=await nativeFormsKeyProblem(env).catch(()=>'');
+  if(keyProblem)missing.push(keyProblem);
+  return json({ready,flow_id:ready?have.id:'',missing,last_error:ready?'':String(c.airindia_form_error||''),waba_id:cr?.waba_id||''});
 }
 export function airFlowToken({clientId,convId,phone,inboxId=''}){
   return btoa(JSON.stringify({k:'air',clientId:String(clientId),convId:convId?String(convId):null,phone:String(phone||''),inbox:inboxId?String(inboxId):''})).replace(/=+$/,'');
@@ -31480,12 +31489,39 @@ function engineBuildNativeFormFlowJson(qualQuestions){
   };
 }
 
+// A PEM key's base64 body however the secret was pasted: on one line, line breaks turned into
+// spaces or a literal "\n", wrapped in quotes. Meta rejects a public key that isn't laid out
+// exactly (header, 64-character lines, footer) with "(#100) Invalid parameter".
+export function nativeFormsPemBody(pem, label){
+  return String(pem||'').replace(/\\[nr]/g,'\n').replace(new RegExp(`-----\\s*(?:BEGIN|END)\\s+${label}\\s*-----`,'gi'),'').replace(/[^A-Za-z0-9+/=]/g,'');
+}
+export function nativeFormsPublicPem(pem){
+  const b=nativeFormsPemBody(pem,'PUBLIC KEY');
+  return b?`-----BEGIN PUBLIC KEY-----\n${b.match(/.{1,64}/g).join('\n')}\n-----END PUBLIC KEY-----`:'';
+}
 async function engineImportNativeFormsPrivateKey(env){
-  const pem=(env.NATIVE_FORMS_PRIVATE_KEY_PEM||'').trim();
-  if(!pem) return null;
-  const b64=pem.replace(/-----BEGIN PRIVATE KEY-----/,'').replace(/-----END PRIVATE KEY-----/,'').replace(/\s+/g,'');
+  if(!String(env.NATIVE_FORMS_PRIVATE_KEY_PEM||'').trim()) return null;
+  const b64=nativeFormsPemBody(env.NATIVE_FORMS_PRIVATE_KEY_PEM,'PRIVATE KEY');
   const der=Uint8Array.from(atob(b64), ch=>ch.charCodeAt(0));
   return crypto.subtle.importKey('pkcs8', der, {name:'RSA-OAEP', hash:'SHA-256'}, false, ['decrypt']);
+}
+// '' when the two Native Forms secrets are a working pair; otherwise what is wrong, in plain words.
+export async function nativeFormsKeyProblem(env){
+  const pub=String(env.NATIVE_FORMS_PUBLIC_KEY_PEM||''),priv=String(env.NATIVE_FORMS_PRIVATE_KEY_PEM||'');
+  if(!pub.trim()||!priv.trim()) return '';
+  if(/BEGIN\s+RSA\s+PRIVATE\s+KEY/i.test(priv)) return 'NATIVE_FORMS_PRIVATE_KEY_PEM is in the old "BEGIN RSA PRIVATE KEY" format — create it with: openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out native_forms_private.pem';
+  if(/PRIVATE\s+KEY/i.test(pub)) return 'NATIVE_FORMS_PUBLIC_KEY_PEM holds a private key — paste the PUBLIC key (native_forms_public.pem) there';
+  let pk,sk;
+  try{ pk=await crypto.subtle.importKey('spki', Uint8Array.from(atob(nativeFormsPemBody(pub,'PUBLIC KEY')), ch=>ch.charCodeAt(0)), {name:'RSA-OAEP', hash:'SHA-256'}, false, ['encrypt']); }
+  catch(e){ return 'NATIVE_FORMS_PUBLIC_KEY_PEM is not a valid public key — paste the whole native_forms_public.pem file, from -----BEGIN to -----END'; }
+  try{ sk=await engineImportNativeFormsPrivateKey(env); }
+  catch(e){ return 'NATIVE_FORMS_PRIVATE_KEY_PEM is not a valid private key — paste the whole native_forms_private.pem file, from -----BEGIN to -----END'; }
+  try{
+    const ct=await crypto.subtle.encrypt({name:'RSA-OAEP'}, pk, new TextEncoder().encode('ok'));
+    const pt=await crypto.subtle.decrypt({name:'RSA-OAEP'}, sk, ct);
+    if(new TextDecoder().decode(pt)!=='ok') throw new Error('mismatch');
+  }catch(e){ return 'The public and private keys are not a pair — save both from the same key pair'; }
+  return '';
 }
 function engineFlipBytes(bytes){ const out=new Uint8Array(bytes.length); for(let i=0;i<bytes.length;i++) out[i]=bytes[i]^0xFF; return out; }
 function engineB64ToBytes(b64){ const bin=atob(b64); const arr=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) arr[i]=bin.charCodeAt(i); return arr; }
@@ -31522,7 +31558,7 @@ async function handleNativeFormSync(request, env){
 
   const keyR=await fetch(`https://graph.facebook.com/v18.0/${c.wa_phone_id}/whatsapp_business_encryption`, {
     method:'POST', headers:{Authorization:`Bearer ${c.wa_token}`, 'Content-Type':'application/x-www-form-urlencoded'},
-    body:new URLSearchParams({business_public_key:env.NATIVE_FORMS_PUBLIC_KEY_PEM})
+    body:new URLSearchParams({business_public_key:nativeFormsPublicPem(env.NATIVE_FORMS_PUBLIC_KEY_PEM)})
   });
   if(!keyR.ok){
     const errBody=await keyR.text().catch(()=>'');
@@ -45831,7 +45867,7 @@ async function hospRv1EnsureFlow(env, c, clientId){
   try{
     const G='https://graph.facebook.com/v18.0', auth={Authorization:`Bearer ${c.wa_token}`};
     const keyR=await fetch(`${G}/${c.wa_phone_id}/whatsapp_business_encryption`, {method:'POST', headers:{...auth, 'Content-Type':'application/x-www-form-urlencoded'},
-      body:new URLSearchParams({business_public_key:env.NATIVE_FORMS_PUBLIC_KEY_PEM})});
+      body:new URLSearchParams({business_public_key:nativeFormsPublicPem(env.NATIVE_FORMS_PUBLIC_KEY_PEM)})});
     if(!keyR.ok) throw new Error('encryption key: HTTP '+keyR.status+' '+(await keyR.text().catch(()=>'')).slice(0,200));
     const createR=await fetch(`${G}/${c.waba_id}/flows`, {method:'POST', headers:{...auth, 'Content-Type':'application/json'},
       body:JSON.stringify({name:`leadvyne-resorts-v1-${clientId}-v${RV1_FORM_VERSION}`, categories:['LEAD_GENERATION'], endpoint_uri:`${env.WORKER_BASE_URL}/native-forms/endpoint`})});
