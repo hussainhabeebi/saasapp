@@ -206,6 +206,9 @@ export function uoCleanPassenger(p,i=0){
     needs_seat:p?.needs_seat==null?pax_type!=='infant':!!p.needs_seat&&p.needs_seat!=='false'&&p.needs_seat!==0,
     visa_need:UO_VISA_NEEDS.includes(p?.visa_need)?p.visa_need:'required',
     visa_number:clip(p?.visa_number,40),
+    // Visa type and selling price for this traveller (blank price = the trip's / agent's visa rate).
+    visa_type:clip(p?.visa_type,60),
+    visa_price:p?.visa_price===''||p?.visa_price==null?null:posMoney(p.visa_price),
     qid:clip(p?.qid,20),
     qid_expiry:uoDay(p?.qid_expiry),
     phone:clip(p?.phone,30),
@@ -253,8 +256,8 @@ export function uoBookingPrice(passengers,dep,{discount=0,surcharge=0,override_t
   const rate=t=>t==='adult'?uoMoney(dep?.rate_adult):t==='child'?uoMoney(dep?.rate_child||dep?.rate_adult):uoMoney(dep?.rate_infant);
   const chargeableList=active.filter(p=>p.chargeable);
   const package_amount=uoMoney(chargeableList.reduce((s,p)=>s+rate(p.pax_type),0));
-  const visas=active.filter(p=>p.visa_need==='required').length;
-  const visa_amount=uoMoney(visas*uoMoney(dep?.visa_rate));
+  const visaList=active.filter(p=>p.visa_need==='required'), visas=visaList.length;
+  const visa_amount=uoMoney(visaList.reduce((s,p)=>s+(p.visa_price!=null?uoMoney(p.visa_price):uoMoney(dep?.visa_rate)),0));
   const computed=uoMoney(package_amount+visa_amount+uoMoney(surcharge)-uoMoney(discount));
   const total=override_total!=null?uoMoney(override_total):Math.max(0,computed);
   return {adults:n('adult'), children:n('child'), infants:n('infant'), pax:active.length,
@@ -405,7 +408,10 @@ export function uoTripSheet(kind,{departure,buses,bookings,passengers,visas,payB
   const K=UO_EXPORT_KINDS[kind]; if(!K) return {error:'Unknown export.'};
   const busById=new Map(buses.map(b=>[Number(b.id),b]));
   const visaByP=new Map(visas.filter(v=>v.passenger_id&&!['rejected','cancelled'].includes(v.visa_status)).map(v=>[Number(v.passenger_id),v]));
-  const live=bookings.filter(b=>b.status==='confirmed').sort((a,b)=>String(a.ref).localeCompare(String(b.ref)));
+  // Linked family bookings stay next to each other (ordered by the family's first booking ref).
+  const famFirst=new Map(); for(const b of [...bookings].sort((a,b)=>String(a.ref).localeCompare(String(b.ref)))) if(b.family_key&&!famFirst.has(b.family_key)) famFirst.set(b.family_key,String(b.ref));
+  const ordKey=b=>(b.family_key&&famFirst.get(b.family_key))||String(b.ref);
+  const live=bookings.filter(b=>b.status==='confirmed').sort((a,b)=>ordKey(a).localeCompare(ordKey(b))||String(a.ref).localeCompare(String(b.ref)));
   const paxOf=b=>passengers.filter(p=>Number(p.booking_id)===Number(b.id)&&p.status!=='cancelled').sort((x,y)=>(x.seq||0)-(y.seq||0));
   const busLabel=b=>{ const bus=busById.get(Number(b.bus_id)); return bus?(bus.label+(bus.registration?` (${bus.registration})`:'')):''; };
   const title=`${K.title} — ${departure.package} ${departure.depart_date}${buses.length===1?' · '+busLabel({bus_id:buses[0].id}):''}`;
@@ -422,8 +428,8 @@ export function uoTripSheet(kind,{departure,buses,bookings,passengers,visas,payB
   }
   if(kind==='seats'){
     const rows=[]; let sl=0;
-    for(const b of live){ const ps=paxOf(b); ps.forEach((p,i)=>rows.push([++sl, p.seat_no||'', p.full_name, i===0?b.ref:'', i===0?ps.length:'', i===0?cap(b.group_type):'', cap(p.relationship), cap(p.pax_type), p.needs_seat?'Yes':'No (lap)', busLabel(b)])); }
-    return {title, columns:['Sl. No.','Seat','Full name','Booking ref','Group size','Family / bachelor','Relationship','Adult / child / infant','Needs seat','Bus'], rows};
+    for(const b of live){ const ps=paxOf(b); ps.forEach((p,i)=>rows.push([++sl, p.seat_no||'', p.full_name, i===0?b.ref:'', i===0?ps.length:'', i===0?cap(b.group_type):'', i===0?(b.family_name||''):'', cap(p.relationship), cap(p.pax_type), p.needs_seat?'Yes':'No (lap)', busLabel(b)])); }
+    return {title, columns:['Sl. No.','Seat','Full name','Booking ref','Group size','Family / bachelor','Family group','Relationship','Adult / child / infant','Needs seat','Bus'], rows};
   }
   if(kind==='pending'){
     const rows=[]; let sl=0;

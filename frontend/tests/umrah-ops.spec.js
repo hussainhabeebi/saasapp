@@ -477,6 +477,147 @@ test('Balance due list with logged WhatsApp reminders; closing a trip locks it u
   await expect(page.locator('button:has-text("+ New booking")')).toHaveCount(1);
 });
 
+test('Booking: each traveller picks a visa type and a customer-specific visa price', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await newDeparture(page); // adult 650, visa 450
+  await page.click('button:has-text("+ New booking")');
+  const c0 = page.locator('#pxList .px[data-i="0"]');
+  await c0.locator('[data-k=full_name]').fill('SARA SHOUKATH ALI');
+  await expect(c0.locator('[data-k=visa_type]')).toHaveValue('Saudi Umrah');
+  await expect(c0.locator('[data-k=visa_price]')).toHaveAttribute('placeholder', /450/);
+  await c0.locator('[data-k=visa_price]').fill('380');
+  await page.click('button:has-text("+ Add traveller")');
+  const c1 = page.locator('#pxList .px[data-i="1"]');
+  await c1.locator('[data-k=full_name]').fill('ALI AHMED');
+  await c1.locator('[data-k=visa_type]').selectOption('Saudi multiple entry');
+  await c1.locator('[data-k=visa_price]').fill('550');
+  // A traveller who already has a visa: no type / price, existing visa no. instead.
+  await page.click('button:has-text("+ Add traveller")');
+  const c2 = page.locator('#pxList .px[data-i="2"]');
+  await c2.locator('[data-k=full_name]').fill('OWN VISA');
+  await c2.locator('[data-k=visa_need]').selectOption('existing');
+  await expect(c2.locator('[data-k=visa_price]')).toHaveCount(0);
+  await expect(c2.locator('[data-k=visa_number]')).toHaveCount(1);
+  // 3 × 650 + 380 + 550
+  await expect(page.locator('#bkSum')).toContainText('1 × Saudi Umrah @ QAR 380');
+  await expect(page.locator('#bkSum')).toContainText('1 × Saudi multiple entry @ QAR 550');
+  await expect(page.locator('#bkSum')).toContainText('QAR 2,880');
+  await page.click('#bkSave');
+  await expect(page.locator('#modal')).toContainText('Saudi Umrah · QAR 380');
+  await expect(page.locator('#modal')).toContainText('Saudi multiple entry · QAR 550');
+  await expect(page.locator('#modal')).toContainText('QAR 2,880');
+  // Change the price later: booking total and the linked visa application follow.
+  await page.click('#modal button:has-text("Edit booking / discount")');
+  await page.locator('#pxList .px[data-i="0"] [data-k=visa_price]').fill('');
+  await expect(page.locator('#bkSum')).toContainText('1 × Saudi Umrah @ QAR 450');
+  await page.click('#bkSave');
+  await expect(page.locator('#modal')).toContainText('Saudi Umrah · QAR 450');
+  await expect(page.locator('#modal')).toContainText('QAR 2,950');
+  await page.click('#modal .mh button:has-text("✕")');
+  await page.click('text=🛂 Visas');
+  await expect(page.locator('#app tbody tr', { hasText: 'ALI AHMED' })).toContainText('Saudi multiple entry');
+});
+
+test('Cross-links: booking ↔ visa ↔ trip ↔ receipt ↔ refund all open each other', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await newDeparture(page);
+  await page.click('button:has-text("+ New booking")');
+  await page.locator('#bkHead [name=main_phone]').fill('55501111');
+  await page.locator('#pxList .px[data-i="0"] [data-k=full_name]').fill('LINK TEST');
+  await page.click('#bkSave');
+  await expect(page.locator('#modal')).toContainText('UB-000001');
+  // Take a payment so there is a receipt to link from.
+  await page.click('#modal button:has-text("+ Take payment")');
+  await page.locator('#payF [name=amount]').fill('100');
+  await page.locator('#payF [name=method]').selectOption({ index: 0 });
+  const pop = page.waitForEvent('popup'); await page.click('#modal button:has-text("Save & print receipt")'); await (await pop).close();
+  await expect(page.locator('#modal')).toContainText('UB-000001');
+  // Booking → its visa application.
+  await page.click('#modal a.xl:has-text("UV-")');
+    await expect(page.locator('#modal .mh h3')).toContainText('LINK TEST');
+  // Visa → back to its booking (and trip).
+  await page.click('#modal a.xl:has-text("UB-000001") >> nth=0');
+  await expect(page.locator('#modal .mh h3')).toContainText('UB-000001');
+  await expect(page.locator('#depSum')).toBeVisible();
+  // Booking → trip.
+  await page.click('#modal .sub a.xl');
+  await expect(page.locator('#modal')).toBeHidden();
+  await expect(page.locator('#bkTable')).toContainText('LINK TEST');
+  // Payments tab: receipt "For" → booking; refund "For" → booking.
+  await page.locator('#bkTable tbody tr').first().click();
+  await page.click('#modal button:has-text("Request refund")');
+  await page.locator('#rfF [name=reason]').fill('Customer cancelled');
+  await page.click('#modal button:text-is("Request")');
+  await expect(page.locator('#modal')).toBeHidden();
+  await page.click('#tabs >> text=💳 Payments');
+  await page.click('h3:has-text("Receipts") ~ div a.xl:has-text("UB-000001")');
+  await expect(page.locator('#modal .mh h3')).toContainText('UB-000001');
+  await page.click('#modal .mh button:has-text("✕")');
+  await page.click('#tabs >> text=💳 Payments');
+  await page.click('h3:has-text("Refunds to action") ~ div a.xl');
+  await expect(page.locator('#modal .mh h3')).toContainText('UB-000001');
+});
+
+test('Family groups: link separate bookings as one family, from the table, the popup and the import', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await newDeparture(page);
+  // Import with "separate bookings, linked as one family".
+  const buf = xlsx([
+    ['Family / Group No', 'Full name', 'Passport No', 'Mobile'],
+    ['F1', 'FATHIMA SOOPPY', 'A1000001', '+974 5550 1111'],
+    ['F1', 'RASHID KOOTTAKKAL', 'A1000002', '+974 5550 2222'],
+    ['B1', 'SOLO TRAVELLER', 'A1000003', '+974 5550 3333'],
+    ['B2', 'SECOND SOLO', 'A1000004', '+974 5550 4444'],
+  ]);
+  await page.click('button:has-text("Import sheet")');
+  await page.locator('#impFileIn').setInputFiles({ name: 'fam.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: buf });
+  await expect(page.locator('#impMap [data-f=group]')).toHaveValue('0');
+  await page.locator('#impMode').selectOption('link');
+  await expect(page.locator('#impCount')).toHaveText('4 bookings · 4 travellers will be imported · 1 family linked');
+  await page.click('#impGo');
+  await expect(page.locator('#impErr')).toContainText('4 bookings created · 1 family linked');
+  await page.click('#modal button:has-text("Cancel")');
+  const rows = page.locator('#bkTable tbody tr');
+  await expect(rows).toHaveCount(4);
+  await expect(rows.nth(0)).toContainText('👪 FATHIMA SOOPPY family');
+  await expect(rows.nth(1)).toContainText('👪 FATHIMA SOOPPY family');
+  await expect(page.locator('#depSum')).toContainText('1 linked family');
+  // Popup shows who they travel with, as links.
+  await rows.nth(0).click();
+  await expect(page.locator('#bkFamily')).toContainText('travelling with');
+  await expect(page.locator('#bkFamily')).toContainText('RASHID KOOTTAKKAL');
+  await page.click('#modal .mh button:has-text("✕")');
+  // Link the two solos from the table's tick-boxes.
+  await page.locator('#bkTable tbody tr', { hasText: 'SOLO TRAVELLER' }).locator('[data-fam]').check();
+  await expect(page.locator('#famBtn')).toBeHidden();
+  await page.locator('#bkTable tbody tr', { hasText: 'SECOND SOLO' }).locator('[data-fam]').check();
+  page.once('dialog', d => d.accept('Solo cousins'));
+  await page.click('#famBtn:has-text("Link 2 as family")');
+  await expect(page.locator('#bkTable tbody tr', { hasText: 'SECOND SOLO' })).toContainText('👪 Solo cousins');
+  await expect(page.locator('#depSum')).toContainText('2 linked families');
+  // Unlink one: a family of one is released too.
+  await page.locator('#bkTable tbody tr', { hasText: 'SECOND SOLO' }).click();
+  page.once('dialog', d => d.accept());
+  await page.click('#bkFamily button:has-text("Unlink")');
+  await expect(page.locator('#bkFamily')).toContainText('Same family as');
+  await page.click('#modal .mh button:has-text("✕")');
+  await expect(page.locator('#bkTable')).not.toContainText('Solo cousins');
+  // Link from the popup's "Same family as" picker into the existing family.
+  await page.locator('#bkTable tbody tr', { hasText: 'SOLO TRAVELLER' }).click();
+  const v = await page.locator('#famWith option', { hasText: 'FATHIMA SOOPPY' }).first().getAttribute('value');
+  await page.locator('#famWith').selectOption(v);
+  page.once('dialog', d => d.accept());
+  await page.click('#bkFamily button:has-text("Link")');
+  await expect(page.locator('#bkTable tbody tr', { hasText: 'SOLO TRAVELLER' })).toContainText('👪 FATHIMA SOOPPY family');
+  // Seat / family list export carries the family group.
+  const ex = await page.evaluate(async () => api('GET', `/umrah-ops/export?departure_id=${S.depId}&kind=seats`));
+  expect(ex.columns).toContain('Family group');
+  expect(ex.rows.filter(r => r.includes('FATHIMA SOOPPY family')).length).toBe(3);
+});
+
 test('Modules: Umrah Finance has its own switch, offered only once Umrah Ops is on', async ({ page }) => {
   const client = await backend(page);
   await page.goto(TA, { waitUntil: 'domcontentloaded' });

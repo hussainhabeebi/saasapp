@@ -61,6 +61,7 @@ th{text-align:left;font-size:11.5px;color:var(--muted);font-weight:600;padding:8
 td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
 tr.click{cursor:pointer}tr.click:hover td{background:#F5FAFF}
 .tw{overflow-x:auto}
+.xl{color:var(--accent-ink,var(--accent));text-decoration:none;border-bottom:1px dotted currentColor;cursor:pointer}.xl:hover{border-bottom-style:solid}
 .pill{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent-ink);white-space:nowrap}
 .pill.g{background:var(--green-soft);color:var(--green)}.pill.r{background:var(--red-soft);color:var(--red)}.pill.a{background:var(--amber-soft);color:var(--amber)}.pill.m{background:#EEF2F6;color:#475569}
 .bar{height:8px;border-radius:6px;background:#EEF2F6;overflow:hidden;display:flex;min-width:90px}
@@ -246,8 +247,11 @@ async function viewDeparture(){
   const nCancelled=scoped.filter(b=>b.status==='cancelled').length;
   const bookings=scoped.filter(b=>S.showCancelled||b.status!=='cancelled');
   const order={confirmed:0,hold:1,waitlist:2,expired:3,cancelled:4};
-  bookings.sort((a,b)=>(order[a.status]-order[b.status])||String(a.ref).localeCompare(String(b.ref)));
+  const famFirst=new Map(); for(const b of [...B.bookings].sort((a,b)=>String(a.ref).localeCompare(String(b.ref)))) if(b.family_key&&!famFirst.has(b.family_key)) famFirst.set(b.family_key,String(b.ref));
+  const ordKey=b=>(b.family_key&&famFirst.get(b.family_key))||String(b.ref);
+  bookings.sort((a,b)=>(order[a.status]-order[b.status])||ordKey(a).localeCompare(ordKey(b))||String(a.ref).localeCompare(String(b.ref)));
   const closed=!!d.closed_at, ended=(d.return_date||d.depart_date)<=today();
+  const pick=S.can.bookings&&!closed; S.famSel=new Set();
   const exp=[['manifest','Passenger manifest'],['seats','Seat / family list'],['rooming','Hotel rooming list'],['pending','Pending visa / payment'],['final','Final departure list'],...(S.can.export_financial?[['internal','Trip sheet (internal, with money)'],['summary','Trip summary (profit)']]:[])];
   return `<div class="row" style="margin-bottom:10px"><button class="btn sm" onclick="S.depId=null;render()">← All departures</button><span class="sp"></span>
     ${S.can.departures&&!closed?`<button class="btn" onclick="depForm(${d.id})">✏️ Edit departure</button><button class="btn" onclick="busForm(${d.id})">+ Add bus</button>`:''}
@@ -274,11 +278,12 @@ async function viewDeparture(){
   ${depSummary(B,scoped,bus)}
   ${balanceDue(B,scoped)}
   <div class="card"><div class="row" style="margin-bottom:10px"><h3 style="margin:0;flex:1">Bookings ${bus?'· '+esc(bus.label):''} <span class="muted" style="font-weight:500">(${bookings.filter(b=>b.status==='confirmed').length} confirmed)</span>${nCancelled?` <button class="btn sm" style="margin-left:8px" onclick="S.showCancelled=!S.showCancelled;render()">${S.showCancelled?'Hide':'Show'} cancelled (${nCancelled})</button>`:''}</h3>
+    ${pick?`<button class="btn sm" id="famBtn" style="display:none" onclick="linkFamily()">👪 Link as family</button>`:''}
     <select style="width:auto" id="expKind">${exp.map(([k,l])=>`<option value="${k}">${esc(l)}</option>`).join('')}</select>
     <button class="btn p" onclick="doExport('xlsx')">⬇️ Excel</button><button class="btn" onclick="doExport('csv')">CSV</button><button class="btn" onclick="doExport('print')">🖨️ Print / PDF</button></div>
-    ${bookings.length?`<div class="tw"><table id="bkTable"><thead><tr><th>Ref</th><th>Main contact</th><th>Bus</th><th>Pax · seats</th><th>Travellers</th><th>Status</th><th>Payment</th><th>Ready</th><th></th></tr></thead><tbody>
+    ${bookings.length?`<div class="tw"><table id="bkTable"><thead><tr>${pick?'<th title="Tick bookings to link as one family"></th>':''}<th>Ref</th><th>Main contact</th><th>Bus</th><th>Pax · seats</th><th>Travellers</th><th>Status</th><th>Payment</th><th>Ready</th><th></th></tr></thead><tbody>
     ${bookings.map(bk=>{ const ps=bk.passengers.filter(p=>p.status!=='cancelled'); const vp=ps.filter(p=>p.visa_need==='required'&&p.visa?.visa_status!=='received').length; const b2=B.buses.find(x=>x.id===bk.bus_id);
-      return `<tr class="click" onclick="openBooking(${bk.id})"><td class="mono"><b>${esc(bk.ref)}</b></td><td>${esc(bk.main_name||'')}<div class="muted">${esc(bk.main_phone||'')}${bk.b2b_account?' · '+esc(bk.b2b_account):''}</div></td>
+      return `<tr class="click" onclick="openBooking(${bk.id})"${bk.family_key?` style="box-shadow:inset 3px 0 0 var(--accent)"`:''}>${pick?`<td onclick="event.stopPropagation()">${bk.status!=='cancelled'?`<input type="checkbox" data-fam="${bk.id}" onchange="famPick(${bk.id},this.checked)">`:''}</td>`:''}<td class="mono"><b>${esc(bk.ref)}</b>${bk.family_key?`<div class="muted" style="font-family:var(--body)" title="Linked family group">👪 ${esc(bk.family_name||'Family')}</div>`:''}</td><td>${esc(bk.main_name||'')}<div class="muted">${esc(bk.main_phone||'')}${bk.b2b_account?' · '+esc(bk.b2b_account):''}</div></td>
       <td>${esc(b2?.label||'')}</td><td>${bk.pax} · ${bk.seats}<div class="muted">${esc(cap(bk.group_type||''))}</div></td>
       <td style="max-width:260px">${ps.map(p=>esc(p.full_name)).join(', ')}${vp?`<div class="issues">${vp} visa${vp>1?'s':''} pending</div>`:''}</td>
       <td>${bkPill(bk.status)}${bk.status==='hold'?`<div class="muted">until ${esc(fdt(bk.hold_expires_at))}</div>`:''}</td><td>${bk.status==='cancelled'?'':payPill(bk.pay)}${bk.discount&&bk.status!=='cancelled'?`<div class="muted">discount ${esc(money(bk.discount))}</div>`:''}</td>
@@ -304,7 +309,7 @@ function depSummary(B,list,bus){
       return pax*(+r.cost_per_pax||0)+pax*(+r.hamla_share_per_pax||0)+vis*(+r.visa_cost||0); });
     profit=box('Est. profit',esc(money(billed-c)),`cost ${esc(money(c))}`); }
   return `<div class="card" id="depSum"><h3 style="margin-top:0">Summary · ${bus?esc(bus.label):'Whole trip'}</h3><div class="grid" style="margin-bottom:0">
-    ${box('Bookings',cnt('confirmed')+cnt('hold'),`${cnt('confirmed')} confirmed · ${cnt('hold')} on hold · ${cnt('waitlist')} waiting`)}
+    ${box('Bookings',cnt('confirmed')+cnt('hold'),`${cnt('confirmed')} confirmed · ${cnt('hold')} on hold · ${cnt('waitlist')} waiting${new Set(sold.map(b=>b.family_key).filter(Boolean)).size?`<br>👪 ${new Set(sold.map(b=>b.family_key).filter(Boolean)).size} linked famil${new Set(sold.map(b=>b.family_key).filter(Boolean)).size>1?'ies':'y'}`:''}`)}
     ${box('Travellers',px.length,`${n(p=>p.pax_type==='adult')} adults · ${n(p=>p.pax_type==='child')} children · ${n(p=>p.pax_type==='infant')} infants<br>${n(p=>p.gender==='male')} male · ${n(p=>p.gender==='female')} female`)}
     ${box('Seats',`${st.allocated-st.available} / ${st.allocated}`,`${st.available} free · ${st.held} held`)}
     ${box('Visas',`${visRec} / ${visReq.length}`,`${visReq.length-visRec} pending · ${n(p=>p.visa_need==='existing')} own visa`)}
@@ -351,7 +356,7 @@ function balanceDue(B,list){
   const total=due.reduce((s,b)=>s+b.pay.balance,0);
   return `<div class="card" id="balDue"><div class="row" style="margin-bottom:8px"><h3 style="margin:0;flex:1">💰 Balance due <span class="muted" style="font-weight:500">${due.length} booking${due.length>1?'s':''} · ${esc(money(total))} · ${when}</span></h3><button class="btn sm" onclick="copyDue()">📋 Copy list</button></div>
     <div class="tw"><table><thead><tr><th>Ref</th><th>Contact</th><th>Balance</th><th>Last reminder</th><th></th></tr></thead><tbody>
-    ${due.map(b=>`<tr><td class="mono">${esc(b.ref)}</td><td>${esc(b.main_name||'')}<div class="muted">${esc(b.main_phone||'no mobile')}${b.b2b_account?' · 🏢 '+esc(b.b2b_account):''}</div></td><td><b style="color:var(--red)">${esc(money(b.pay.balance))}</b><div class="muted">of ${esc(money(b.pay.total))}</div></td>
+    ${due.map(b=>`<tr><td class="mono">${lnk(b.ref,`openBooking(${b.id})`)}</td><td>${esc(b.main_name||'')}<div class="muted">${esc(b.main_phone||'no mobile')}${b.b2b_account?' · 🏢 '+esc(b.b2b_account):''}</div></td><td><b style="color:var(--red)">${esc(money(b.pay.balance))}</b><div class="muted">of ${esc(money(b.pay.total))}</div></td>
       <td>${b.reminded_at?`${esc(fdt(b.reminded_at))}<div class="muted">${b.reminders||1}× · ${esc(b.reminded_by||'')}</div>`:'<span class="muted">Not yet</span>'}</td>
       <td style="white-space:nowrap">${b.main_phone?`<button class="btn sm" onclick="remindWa(${b.id})">💬 Remind</button>`:''}</td></tr>`).join('')}</tbody></table></div></div>`;
 }
@@ -368,6 +373,30 @@ function copyDue(){
   const t=[`Balance due — ${d.package} ${fdate(d.depart_date)}${bus?' · '+bus.label:''}`,...due.map(b=>`${b.ref} · ${b.main_name||''} · ${b.main_phone||''} · ${money(b.pay.balance)}`),`Total: ${money(due.reduce((s,b)=>s+b.pay.balance,0))}`].join('\n');
   navigator.clipboard?.writeText(t).then(()=>toast('Copied')).catch(()=>toast('Copy failed'));
 }
+
+/* ── 👪 Family groups: separate bookings (each pays its own) linked as one family on a trip ── */
+function famPick(id,on){ on?S.famSel.add(id):S.famSel.delete(id); const b=$('famBtn'); if(b){ b.style.display=S.famSel.size>=2?'':'none'; b.textContent=`👪 Link ${S.famSel.size} as family`; } }
+async function linkFamily(ids=[...S.famSel]){
+  const list=ids.map(id=>S.dep.bookings.find(b=>b.id===id)).filter(Boolean);
+  const have=list.find(b=>b.family_name)?.family_name;
+  const name=prompt(`Family name for ${list.map(b=>b.ref).join(', ')}:`,have||`${list[0]?.main_name||''} family`); if(name===null) return;
+  try{ const r=await api('POST','/umrah-ops/bookings/family',{ids,name}); toast(`${r.family_name}: ${r.bookings.length} bookings linked`); render(); }catch(e){ toast(e.message,5000); }
+}
+async function unlinkFamily(id){
+  if(!confirm('Remove this booking from its family group? Payments and travellers stay as they are.')) return;
+  try{ await api('POST','/umrah-ops/bookings/family',{id,unlink:true}); toast('Removed from family'); closeModal(); await render(); openBooking(id); }catch(e){ toast(e.message,5000); }
+}
+
+/* ── 🔗 Cross-links: every reference opens the record it names (booking ↔ trip ↔ visa ↔ receipt ↔ refund ↔ agent) ── */
+const lnk=(label,call,title='')=>`<a href="#" class="xl"${title?` title="${esc(title)}"`:''} onclick="event.stopPropagation();${call};return false">${esc(label)}</a>`;
+async function gotoBooking(id){
+  try{ const r=await api('GET','/umrah-ops/booking?id='+id); closeModal(); S.tab='departures'; S.depId=r.booking.departure_id; S.busFilter=''; renderTabs(); await render(); openBooking(id); }catch(e){ toast(e.message); }
+}
+async function gotoTrip(depId){ closeModal(); S.tab='departures'; S.depId=depId; S.busFilter=''; renderTabs(); await render(); try{ window.scrollTo(0,0); }catch(e){} }
+async function gotoVisa(id,ref){ closeModal(); S.tab='visas'; S.vq='all'; S.vqs=ref||''; renderTabs(); await render(); if(S.visas?.some(v=>v.id===id)) visaOpen(id); }
+async function gotoAgent(id){ if(typeof UF==='undefined') return; closeModal(); S.tab='agents'; UF.agentId=id; renderTabs(); await render(); }
+const gotoTarget=(type,id,ref)=>type==='visa'?gotoVisa(id,ref):gotoBooking(id);
+const agentLnk=(id,name)=>id&&typeof UF!=='undefined'?lnk(name||'agent',`gotoAgent(${Number(id)})`,'Open agent account'):esc(name||'');
 
 /* ── departure + bus forms ── */
 function fld(name,label,val,type='text',extra=''){ return `<label class="f">${esc(label)}<input name="${name}" type="${type}" value="${esc(val??'')}" ${extra}></label>`; }
@@ -416,7 +445,7 @@ async function saveBus(depId,busId){ const f=formData($('busF')); try{ await api
 async function delBus(id){ if(!confirm('Remove this bus?')) return; try{ await api('DELETE','/umrah-ops/buses',{id}); closeModal(); render(); }catch(e){ $('busErr').textContent=e.message; } }
 
 /* ── booking form ── */
-const PX_FIELDS=['id','full_name','passport_no','passport_expiry','nationality','gender','dob','relationship','pax_type','chargeable','needs_seat','visa_need','visa_number','phone','qid','qid_expiry','seat_no','room','room_type','notes','pp_profile_id'];
+const PX_FIELDS=['id','full_name','passport_no','passport_expiry','nationality','gender','dob','relationship','pax_type','chargeable','needs_seat','visa_need','visa_type','visa_price','visa_number','phone','qid','qid_expiry','seat_no','room','room_type','notes','pp_profile_id'];
 let BF=null;
 function pxCard(p,i){
   return `<div class="px" data-i="${i}"><div class="ph">Traveller ${i+1}<span class="sp"></span>${upScanButton(i)}<span style="position:relative"><input placeholder="🔎 Find earlier traveller (name / passport / mobile)" style="width:290px" oninput="findTraveller(this,${i})"></span>${BF.px.length>1?`<button class="btn sm d" onclick="pxRemove(${i})">Remove</button>`:''}</div>
@@ -429,13 +458,16 @@ function pxCard(p,i){
   <label class="f">Adult / child / infant<select data-k="pax_type" onchange="pxType(${i},this.value)">${['adult','child','infant'].map(v=>`<option value="${v}"${(p.pax_type||'adult')===v?' selected':''}>${cap(v)}</option>`).join('')}</select></label>
   <label class="f chk"><input type="checkbox" data-k="chargeable"${p.chargeable!==false?' checked':''} onchange="bfPrice()"> Chargeable package</label>
   <label class="f chk"><input type="checkbox" data-k="needs_seat"${p.needs_seat!==false?' checked':''} onchange="bfPrice()"> Needs a seat</label>
-  <label class="f">Visa<select data-k="visa_need" onchange="bfPrice()">${[['required','Required (we apply)'],['existing','Has visa already'],['none','Not needed']].map(([v,l])=>`<option value="${v}"${(p.visa_need||'required')===v?' selected':''}>${l}</option>`).join('')}</select></label>
-  <label class="f">Existing visa no.<input data-k="visa_number" value="${esc(p.visa_number||'')}"></label>
+  <label class="f">Visa<select data-k="visa_need" onchange="pxRead();pxRender()">${[['required','Required (we apply)'],['existing','Has visa already'],['none','Not needed']].map(([v,l])=>`<option value="${v}"${(p.visa_need||'required')===v?' selected':''}>${l}</option>`).join('')}</select></label>
+  ${(p.visa_need||'required')==='required'?`<label class="f">Visa type<select data-k="visa_type">${pxVisaTypes(p.visa_type).map(v=>`<option value="${esc(v)}"${(p.visa_type||S.dep?.departure?.default_visa_type||'Saudi Umrah')===v?' selected':''}>${esc(v)}</option>`).join('')}</select></label>
+  <label class="f">Visa price (${esc(cur())})<input type="number" min="0" step="0.01" data-k="visa_price" value="${esc(p.visa_price??'')}" placeholder="${esc(BF.rates.visa_rate??'')} (trip rate)" oninput="bfPrice()"></label>`:''}
+  ${(p.visa_need||'required')==='existing'?`<label class="f">Existing visa no.<input data-k="visa_number" value="${esc(p.visa_number||'')}"></label>`:''}
   <label class="f">Mobile<input data-k="phone" value="${esc(p.phone||'')}"></label><label class="f">QID<input data-k="qid" value="${esc(p.qid||'')}"></label><label class="f">QID expiry<input type="date" data-k="qid_expiry" value="${esc(p.qid_expiry||'')}"></label>
   <label class="f">Seat no.<input data-k="seat_no" value="${esc(p.seat_no||'')}"></label><label class="f">Room<input data-k="room" value="${esc(p.room||'')}"></label>
   <label class="f">Room type<select data-k="room_type">${['','sharing','family','double','triple','quad'].map(v=>`<option value="${v}"${p.room_type===v?' selected':''}>${v?cap(v):'—'}</option>`).join('')}</select></label>
   </div></div>`;
 }
+function pxVisaTypes(cur){ return [...new Set([S.dep?.departure?.default_visa_type,...(S.cfg.visa_types||[]),cur].filter(Boolean))]; }
 function pxRead(){ document.querySelectorAll('#pxList .px').forEach(card=>{ const i=Number(card.dataset.i); const p=BF.px[i]; card.querySelectorAll('[data-k]').forEach(el=>{ p[el.dataset.k]=el.type==='checkbox'?el.checked:el.value; }); }); }
 function pxRender(){ $('pxList').innerHTML=BF.px.map(pxCard).join(''); $('pxList').querySelectorAll('input,select').forEach(el=>el.addEventListener('input',()=>bfPrice())); bfPrice(); }
 function pxAdd(){ pxRead(); BF.px.push({pax_type:'adult',visa_need:'required',relationship:''}); pxRender(); }
@@ -447,11 +479,13 @@ function bfPrice(){
   const r=BF.rates, ps=BF.px;
   const rate=t=>t==='adult'?+r.rate_adult||0:t==='child'?+(r.rate_child||r.rate_adult)||0:+r.rate_infant||0;
   const pk=ps.filter(p=>p.chargeable).reduce((s,p)=>s+rate(p.pax_type||'adult'),0);
-  const vis=ps.filter(p=>(p.visa_need||'required')==='required').length;
-  const va=vis*(+r.visa_rate||0);
+  const vl=ps.filter(p=>(p.visa_need||'required')==='required'), vis=vl.length;
+  const vp=p=>p.visa_price!==''&&p.visa_price!=null?+p.visa_price:(+r.visa_rate||0);
+  const va=vl.reduce((s,p)=>s+vp(p),0);
+  const vLines=Object.entries(vl.reduce((m,p)=>{ const k=`${p.visa_type||S.dep?.departure?.default_visa_type||'Visa'} @ ${money(vp(p))}`; m[k]=(m[k]||0)+1; return m; },{}));
   const tot=Math.max(0,pk+va+(+f.surcharge||0)-(+f.discount||0));
   const final=f.override_total!==''&&f.override_total!=null?+f.override_total:tot;
-  $('bkSum').innerHTML=`<span>Travellers / seats</span><b>${ps.length} / ${ps.filter(p=>p.needs_seat).length}</b><span>Packages (${ps.filter(p=>p.chargeable).length} chargeable)</span><b>${esc(money(pk))}</b><span>Visas (${vis} × ${esc(money(r.visa_rate))})</span><b>${esc(money(va))}</b>
+  $('bkSum').innerHTML=`<span>Travellers / seats</span><b>${ps.length} / ${ps.filter(p=>p.needs_seat).length}</b><span>Packages (${ps.filter(p=>p.chargeable).length} chargeable)</span><b>${esc(money(pk))}</b><span>Visas (${vis})${vLines.length?`<div class="muted" style="font-size:11px">${vLines.map(([k,n])=>`${n} × ${esc(k)}`).join('<br>')}</div>`:''}</span><b>${esc(money(va))}</b>
     ${+f.surcharge?`<span>Room surcharge</span><b>${esc(money(f.surcharge))}</b>`:''}${+f.discount?`<span>Discount</span><b>− ${esc(money(f.discount))}</b>`:''}
     <span style="font-weight:700">Total</span><b style="font-size:16px">${esc(money(final))}${final!==tot?` <span class="pill a">override</span>`:''}</b>`;
 }
@@ -534,13 +568,17 @@ async function openBooking(id){
   const otherBuses=(S.dep?.buses||[]).filter(b=>b.id!==bk.bus_id);
   openModal(`<div class="mh"><h3>${esc(bk.ref)} · ${esc(bk.main_name||'')}</h3>${bkPill(bk.status)}${bk.ready_confirmed_at?'<span class="pill g">Ready to travel</span>':''}<button class="btn sm" onclick="closeModal()">✕</button></div>
   <div class="mb">
-    ${locked?'<div class="issues" style="margin-bottom:8px">🔒 This trip is closed — read only.</div>':''}<div class="sub">${esc(r.departure?.package||'')} ${esc(fdate(r.departure?.depart_date))} · ${esc(r.bus?.label||'')} · ${esc(cap(bk.group_type||''))} · ${bk.pax} pax / ${bk.seats} seats · staff ${esc(bk.staff||'')}${bk.source?' · '+esc(bk.source):''}${bk.b2b_account?' · 🏢 '+esc(bk.b2b_account):''}${bk.invoice_no?' · 🧾 '+esc(bk.invoice_no):''}${bk.status==='hold'?` · hold until ${esc(fdt(bk.hold_expires_at))}`:''}</div>
+    ${locked?'<div class="issues" style="margin-bottom:8px">🔒 This trip is closed — read only.</div>':''}
+    ${(()=>{ const sib=(S.dep?.bookings||[]).filter(b=>b.departure_id===bk.departure_id&&b.id!==bk.id&&b.status!=='cancelled');
+      const fam=bk.family_key?sib.filter(b=>b.family_key===bk.family_key):[];
+      if(bk.family_key) return `<div class="card" id="bkFamily" style="padding:8px 12px;margin-bottom:8px">👪 <b>${esc(bk.family_name||'Family')}</b> · travelling with ${fam.map(b=>lnk(`${b.ref} ${b.main_name||''}`,`openBooking(${b.id})`)).join(', ')||'—'}${live&&S.can.bookings?` <button class="btn sm" style="margin-left:8px" onclick="unlinkFamily(${bk.id})">Unlink</button>`:''}</div>`;
+      return live&&S.can.bookings&&sib.length?`<div class="row" id="bkFamily" style="margin-bottom:8px"><span class="muted">👪 Same family as</span><select id="famWith" style="width:auto"><option value="">choose a booking…</option>${sib.map(b=>`<option value="${b.id}">${esc(b.ref)} · ${esc(b.main_name||'')}${b.family_name?' ('+esc(b.family_name)+')':''}</option>`).join('')}</select><button class="btn sm" onclick="const w=+$('famWith').value; if(w){ closeModal(); linkFamily([${bk.id},w]); }">Link</button></div>`:''; })()}<div class="sub">${lnk(`${r.departure?.package||''} ${fdate(r.departure?.depart_date)}`,`gotoTrip(${bk.departure_id})`,'Open the trip')} · ${esc(r.bus?.label||'')} · ${esc(cap(bk.group_type||''))} · ${bk.pax} pax / ${bk.seats} seats · staff ${esc(bk.staff||'')}${bk.source?' · '+esc(bk.source):''}${bk.b2b_account?' · 🏢 '+agentLnk(bk.agent_id,bk.b2b_account):''}${bk.invoice_no?' · 🧾 '+(bk.agent_id?lnk(bk.invoice_no,`gotoAgent(${bk.agent_id})`,'Open agent invoices'):esc(bk.invoice_no)):''}${bk.status==='hold'?` · hold until ${esc(fdt(bk.hold_expires_at))}`:''}</div>
     <div class="tw"><table><thead><tr><th>#</th><th>Name</th><th>Passport</th><th>Type</th><th>Seat / room</th><th>Visa</th><th>Missing</th></tr></thead><tbody>
     ${ps.map((p,i)=>{ const v=vByP.get(p.id); const iss=r.readiness.passengers.find(x=>x.id===p.id)?.issues||[];
       return `<tr style="${p.status==='cancelled'?'opacity:.45;text-decoration:line-through':''}"><td>${i+1}</td><td><b>${esc(p.full_name)}</b><div class="muted">${esc(cap(p.relationship||''))} ${esc(p.nationality||'')} ${esc(cap(p.gender||''))} ${p.dob?esc(fdate(p.dob)):''}</div></td>
       <td class="mono">${esc(p.passport_no||'—')}<div class="muted">${p.passport_expiry?'exp '+esc(fdate(p.passport_expiry)):''}</div></td>
       <td>${esc(cap(p.pax_type))}${p.chargeable?'':' <span class="pill m">free</span>'}${p.needs_seat?'':' <span class="pill m">no seat</span>'}</td><td>${esc(p.seat_no||'')} ${esc(p.room||'')}</td>
-      <td>${p.visa_need==='required'?(v?`${visaPill(v.visa_status)} <span class="mono">${esc(v.visa_number||'')}</span>`:'—'):p.visa_need==='existing'?`Existing <span class="mono">${esc(p.visa_number||'')}</span>`:'Not needed'}</td>
+      <td>${p.visa_need==='required'?(v?`${visaPill(v.visa_status)} ${lnk(v.ref,`gotoVisa(${v.id},'${esc(v.ref)}')`,'Open visa application')} <span class="mono">${esc(v.visa_number||'')}</span><div class="muted">${esc(v.visa_type||'')} · ${esc(money(v.price))}</div>`:'—'):p.visa_need==='existing'?`Existing <span class="mono">${esc(p.visa_number||'')}</span>`:'Not needed'}</td>
       <td class="issues">${p.status==='cancelled'?'':esc(iss.join(', '))}</td></tr>`; }).join('')}</tbody></table></div>
     <div class="row" style="align-items:flex-start;margin-top:14px;gap:20px">
       <div style="flex:1;min-width:280px"><h3>💳 Payments ${payPill(pay)}</h3>
@@ -639,7 +677,7 @@ async function viewPayments(){
   const live=p.payments.filter(x=>!x.reversed_at&&x.kind!=='reversal');
   const byM={}; live.forEach(x=>{ byM[x.method]=(byM[x.method]||0)+(x.kind==='refund'?-x.amount:x.amount); });
   const open=r.refunds.filter(f=>['requested','approved'].includes(f.status));
-  const rows=list=>list.map(f=>`<tr><td>${esc(f.label)}</td><td>${esc(money(f.original))}</td><td>${esc(money(f.deduction))}</td><td><b>${esc(money(f.amount))}</b></td><td>${esc(f.reason||'')}</td><td><span class="pill ${f.status==='paid'?'g':f.status==='rejected'?'r':'a'}">${esc(cap(f.status))}</span></td><td>${esc(f.created_by)}<div class="muted">${esc(fdt(f.created_at))}</div></td>
+  const rows=list=>list.map(f=>`<tr><td>${lnk(f.label||f.target_type,`gotoTarget('${f.target_type}',${f.target_id})`)}</td><td>${esc(money(f.original))}</td><td>${esc(money(f.deduction))}</td><td><b>${esc(money(f.amount))}</b></td><td>${esc(f.reason||'')}</td><td><span class="pill ${f.status==='paid'?'g':f.status==='rejected'?'r':'a'}">${esc(cap(f.status))}</span></td><td>${esc(f.created_by)}<div class="muted">${esc(fdt(f.created_at))}</div></td>
     <td>${f.status==='requested'&&r.can.refund_approve?`<button class="btn sm p" onclick="rfAct(${f.id},'approve',${f.amount})">Approve</button> <button class="btn sm d" onclick="rfAct(${f.id},'reject')">Reject</button>`:''}${f.status==='approved'&&r.can.refund_pay?`<button class="btn sm p" onclick="rfAct(${f.id},'pay')">Pay out</button>`:''}${f.credit_note?`<span class="mono">${esc(f.credit_note)}</span>`:''}</td></tr>`).join('');
   return `<div class="row" style="margin-bottom:12px"><div><h2>Payments &amp; refunds</h2><div class="sub" style="margin:0">Receipts are never deleted — a wrong one is reversed and stays on record.</div></div><span class="sp"></span>
     <label class="f">From<input type="date" value="${from}" onchange="S.pfrom=this.value;render()"></label><label class="f">To<input type="date" value="${to}" onchange="S.pto=this.value;render()"></label>
@@ -647,7 +685,7 @@ async function viewPayments(){
   <div class="grid">${Object.entries(byM).map(([m,a])=>`<div class="stat" style="cursor:default"><div class="l">${esc(m)}</div><div class="v" style="font-size:18px">${esc(money(a))}</div></div>`).join('')||'<div class="muted">No collections in this period.</div>'}</div>
   <div class="card"><h3>Refunds to action (${open.length})</h3>${open.length?`<div class="tw"><table><thead><tr><th>For</th><th>Received</th><th>Deduction</th><th>Refund</th><th>Reason</th><th>Status</th><th>Requested</th><th></th></tr></thead><tbody>${rows(open)}</tbody></table></div>`:'<div class="muted">Nothing waiting.</div>'}</div>
   <div class="card"><h3>Receipts ${esc(fdate(from))} – ${esc(fdate(to))}</h3>${p.err?`<div class="muted">${esc(p.err)}</div>`:p.payments.length?`<div class="tw"><table><thead><tr><th>No.</th><th>Date</th><th>For</th><th>Method</th><th>Reference</th><th>Amount</th><th>By</th><th></th></tr></thead><tbody>
-    ${p.payments.map(x=>`<tr style="${x.reversed_at||x.kind==='reversal'?'color:var(--muted)':''}"><td class="mono">${esc(x.receipt_no)}</td><td>${esc(fdate(x.paid_on))}</td><td>${esc(x.target_label||'')}${x.kind!=='receipt'?' <span class="pill m">'+esc(x.kind)+'</span>':''}</td><td>${esc(x.method)}</td><td>${esc(x.reference||'')}</td><td>${x.kind==='refund'?'− ':''}${esc(money(Math.abs(x.amount)))}</td><td>${esc(x.created_by)}</td>
+    ${p.payments.map(x=>`<tr style="${x.reversed_at||x.kind==='reversal'?'color:var(--muted)':''}"><td class="mono">${esc(x.receipt_no)}</td><td>${esc(fdate(x.paid_on))}</td><td>${x.target_id?lnk(x.target_label||x.target_type,`gotoTarget('${x.target_type}',${x.target_id},'${esc(x.target_label||'')}')`):esc(x.target_label||'')}${x.kind!=='receipt'?' <span class="pill m">'+esc(x.kind)+'</span>':''}</td><td>${esc(x.method)}</td><td>${esc(x.reference||'')}</td><td>${x.kind==='refund'?'− ':''}${esc(money(Math.abs(x.amount)))}</td><td>${esc(x.created_by)}</td>
     <td>${x.kind==='receipt'&&!x.reversed_at?`<button class="btn sm" onclick='printReceipt(${js(x)})'>Receipt</button>`:x.reversed_at?'<span class="pill m">reversed</span>':''}</td></tr>`).join('')}</tbody></table></div>`:'<div class="muted">No receipts.</div>'}</div>
   <div class="card"><h3>Refund register</h3>${r.refunds.length?`<div class="tw"><table><thead><tr><th>For</th><th>Received</th><th>Deduction</th><th>Refund</th><th>Reason</th><th>Status</th><th>Requested</th><th></th></tr></thead><tbody>${rows(r.refunds)}</tbody></table></div>`:'<div class="muted">No refunds.</div>'}</div>`;
 }
@@ -668,11 +706,11 @@ async function viewVisas(){
   <div class="row" style="margin-bottom:10px">${[['active','Active queue'],['closed','Rejected / cancelled'],['all','All']].map(([k,l])=>`<button class="btn sm${S.vq===k?' p':''}" onclick="S.vq='${k}';render()">${l}</button>`).join('')}
     <input placeholder="Search name, passport or ref" value="${esc(S.vqs||'')}" style="max-width:280px" onkeydown="if(event.key==='Enter'){S.vqs=this.value;render()}"></div>
   <div class="card">${r.visas.length?`<div class="tw"><table><thead><tr><th>Ref</th><th>Applicant</th><th>Type</th><th>Visa status</th><th>Payment</th><th>Delivery</th><th>Visa no.</th><th>Booking</th><th></th></tr></thead><tbody>
-  ${r.visas.map(v=>`<tr><td class="mono">${esc(v.ref)}${v.attempt_of?'<div class="muted">re-attempt</div>':''}</td><td><b>${esc(v.full_name)}</b><div class="muted mono">${esc(v.passport_no||'')} ${esc(v.nationality||'')}</div></td>
+  ${r.visas.map(v=>`<tr><td class="mono">${esc(v.ref)}${v.attempt_of?`<div class="muted">${lnk('re-attempt',`gotoVisa(${v.attempt_of})`,'Open the earlier attempt')}</div>`:''}</td><td><b>${esc(v.full_name)}</b><div class="muted mono">${esc(v.passport_no||'')} ${esc(v.nationality||'')}</div></td>
     <td>${esc(v.visa_type||'')}<div class="muted">${esc(v.supplier||'')}${v.b2b_account?' · '+esc(v.b2b_account):''}</div></td>
     <td>${visaPill(v.visa_status)}${v.instant?' <span class="pill">instant</span>':''}${v.rejection_reason?`<div class="issues">${esc(v.rejection_reason)}</div>`:''}</td>
     <td>${payPill(v.pay)}${v.pay.via_booking?'<div class="muted">via booking</div>':''}</td><td>${delPill(v.delivery_status)}${v.sent_at?`<div class="muted">${esc(fdt(v.sent_at))}</div>`:''}</td>
-    <td class="mono">${esc(v.visa_number||'')}${v.has_file?' 📎':''}</td><td class="mono">${esc(v.booking_ref||'')}${v.invoice_no?'<div>🧾 '+esc(v.invoice_no)+'</div>':''}${v.b2b_account?'<div class="muted" style="font-family:var(--body)">🏢 '+esc(v.b2b_account)+'</div>':''}</td>
+    <td class="mono">${esc(v.visa_number||'')}${v.has_file?' 📎':''}</td><td class="mono">${v.booking_id?lnk(v.booking_ref||'booking',`gotoBooking(${v.booking_id})`,'Open booking'):''}${v.invoice_no?'<div>🧾 '+(v.agent_id?lnk(v.invoice_no,`gotoAgent(${v.agent_id})`):esc(v.invoice_no))+'</div>':''}${v.b2b_account?'<div class="muted" style="font-family:var(--body)">🏢 '+agentLnk(v.agent_id,v.b2b_account)+'</div>':''}</td>
     <td style="white-space:nowrap"><button class="btn sm" onclick="visaOpen(${v.id})">Open</button>${S.can.visas_create&&!v.booking_id?` <button class="btn sm" title="Edit name, passport, visa type or price" onclick="visaEdit(${v.id})">Edit</button>`:''}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">No applications here.</div>'}</div>`;
 }
 async function visaForm(){
@@ -719,7 +757,8 @@ function visaOpen(id){
   const steps=['pending','submitted','awaiting','received'];
   openModal(`<div class="mh"><h3>${esc(v.ref)} · ${esc(v.full_name)}</h3>${visaPill(v.visa_status)} ${delPill(v.delivery_status)}<button class="btn sm" onclick="closeModal()">✕</button></div><div class="mb">
     <div class="fg" style="font-size:13px"><div><span class="muted">Type</span><br>${esc(v.visa_type||'')}</div><div><span class="muted">Passport</span><br><span class="mono">${esc(v.passport_no||'—')}</span> ${v.passport_expiry?'exp '+esc(fdate(v.passport_expiry)):''}</div>
-      <div><span class="muted">Payment</span><br>${payPill(v.pay)} ${v.pay.via_booking?'(booking '+esc(v.booking_ref)+')':''}</div><div><span class="muted">Booked</span><br>${esc(fdate(v.booked_on||v.created_at))}</div>
+      <div><span class="muted">Payment</span><br>${payPill(v.pay)} ${v.pay.via_booking?'(booking '+lnk(v.booking_ref||'',`gotoBooking(${v.booking_id})`)+')':''}</div>
+      ${v.booking_id?`<div><span class="muted">Booking</span><br>${lnk(v.booking_ref||'Open',`gotoBooking(${v.booking_id})`,'Open booking and trip')}</div>`:''}${v.attempt_of?`<div><span class="muted">Earlier attempt</span><br>${lnk('Open',`gotoVisa(${v.attempt_of})`)}</div>`:''}${v.b2b_account?`<div><span class="muted">B2B agent</span><br>${agentLnk(v.agent_id,v.b2b_account)}</div>`:''}<div><span class="muted">Booked</span><br>${esc(fdate(v.booked_on||v.created_at))}</div>
       ${v.submitted_at?`<div><span class="muted">Submitted</span><br>${esc(fdt(v.submitted_at))}</div>`:''}${v.received_at?`<div><span class="muted">Received</span><br>${esc(fdt(v.received_at))}</div>`:''}${v.sent_at?`<div><span class="muted">Sent</span><br>${esc(fdt(v.sent_at))} by ${esc(v.sent_by||'')} ${esc(v.sent_via||'')}</div>`:''}</div>
     ${proc&&!closed?`<h3 style="margin-top:16px">Update visa status</h3><div class="fg" id="vsF">${sel('status','Status',v.visa_status,[...steps.map(s=>[s,VISA_LBL[s]]),['rejected','Rejected'],['cancelled','Cancelled']])}${fld('visa_number','Visa number',v.visa_number)}${fld('valid_until','Valid until',v.valid_until,'date')}${fld('app_ref','Application ref',v.app_ref)}
       ${fld('rejection_reason','Rejection reason',v.rejection_reason)}${fld('refundable_amount','Refundable amount',v.refundable_amount,'number','min="0"')}${S.can.view_costs?fld('supplier_refund_expected','Supplier refund expected',v.supplier_refund_expected,'number','min="0"'):''}</div>
@@ -774,7 +813,7 @@ async function doExport(fmt,kind=$('expKind').value){
 }
 
 /* ── import an existing passenger sheet (Excel .xlsx or CSV) ── */
-const IMP_FIELDS=[['full_name','Full name *'],['passport_no','Passport no.'],['passport_expiry','Passport expiry'],['nationality','Nationality'],['gender','Gender'],['dob','Date of birth'],['phone','Mobile'],['visa_number','Visa no.'],['relationship','Relationship'],['pax_type','Adult/child/infant'],['group','Group / booking key']];
+const IMP_FIELDS=[['full_name','Full name *'],['passport_no','Passport no.'],['passport_expiry','Passport expiry'],['nationality','Nationality'],['gender','Gender'],['dob','Date of birth'],['phone','Mobile'],['visa_number','Visa no.'],['relationship','Relationship'],['pax_type','Adult/child/infant'],['group','Family / group no.']];
 let IMP=null;
 function parseCsv(t){ const rows=[]; let row=[],c='',q=false; t=String(t).replace(/^﻿/,'');
   for(let i=0;i<t.length;i++){ const ch=t[i]; if(q){ if(ch==='"'){ if(t[i+1]==='"'){c+='"';i++;} else q=false; } else c+=ch; } else if(ch==='"') q=true; else if(ch===','){row.push(c);c='';} else if(ch==='\n'||ch==='\r'){ if(ch==='\r'&&t[i+1]==='\n') i++; row.push(c); rows.push(row); row=[]; c=''; } else c+=ch; }
@@ -812,14 +851,15 @@ async function readXlsx(buf){
   return Array.from(rows,r=>r||[]);
 }
 const IMP_TESTS={full_name:/name/,passport_no:/^(?!.*(name|exp|valid)).*(passport|pp\s*no)/,passport_expiry:/exp|valid/,nationality:/national/,gender:/gender|sex/,dob:/birth|dob/,
-  phone:/mobile|phone|whats|contact\s*no/,visa_number:/visa\s*(no|num|#)/,relationship:/relation/,pax_type:/pax\s*type|adult|child|category/,group:/group\s*(key|no|id|#)|booking\s*(ref|no|id|#)|family\s*(no|id|code|#)|^ref/};
+  phone:/mobile|phone|whats|contact\s*no/,visa_number:/visa\s*(no|num|#)/,relationship:/relation/,pax_type:/pax\s*type|adult|child|category/,group:/group\s*(key|no|id|#)|booking\s*(ref|no|id|#)|family\s*(no|id|code|#)|family\s*\/\s*group|^family$|^group$|^ref/};
 // Rows that are clearly totals / notes, not travellers.
 const IMP_JUNK=/\b(total|sub\s*total|grand|sum|count|average|avg|forecast|pipeline|weighted|balance|amount|remarks?|notes?)\b/i;
 function importForm(){
   openModal(`<div class="mh"><h3>Import passengers from a sheet</h3><button class="btn sm" onclick="closeModal()">✕</button></div><div class="mb">
     <div class="sub">Pick your Excel trip sheet (<b>.xlsx</b>) or a CSV. Check the header row and the column matching, then untick any row that isn't a traveller. Rows with the same group key become one booking; bookings are created in sheet order.</div>
     <div class="fg"><label class="f">Bus${'<select id="impBus">'+S.dep.buses.map(b=>`<option value="${b.id}"${String(S.busFilter)===String(b.id)?' selected':''}>${esc(b.label)} (${b.stats.available} free)</option>`).join('')+'</select>'}</label><label class="f">Excel or CSV file<input type="file" id="impFileIn" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onchange="impFile(this.files[0])"></label></div>
-    <div class="row" style="margin-top:8px"><button class="btn sm" onclick="impTemplate()">⬇️ Download import template</button><span class="muted" style="font-size:12px">One row per traveller · same Group No = one booking · dates as DD/MM/YYYY</span></div>
+    <div class="row" style="margin-top:8px"><button class="btn sm" onclick="impTemplate()">⬇️ Download import template</button><span class="muted" style="font-size:12px">One row per traveller · give a family the same Family / Group No · dates as DD/MM/YYYY</span></div>
+    <div class="fg" style="margin-top:8px"><label class="f wide">Rows with the same Family / Group No<select id="impMode" onchange="if(IMP?.groups) impPreviewRows()"><option value="one">One booking for the whole family (one payment)</option><option value="link">Separate bookings, linked as one family (each pays their own)</option></select></label></div>
     <div id="impMap" style="margin-top:12px"></div><div id="impPrev" style="margin-top:12px"></div><div class="err" id="impErr"></div></div>
     <div class="mf"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn p" id="impGo" disabled onclick="impRun()">Import</button></div>`);
 }
@@ -874,8 +914,10 @@ function impPreviewRows(){
   $('impRows').innerHTML=IMP.groups.map((g,i)=>`<tr style="${g.on?'':'opacity:.5'}"><td><input type="checkbox" data-g="${i}"${g.on?' checked':''} onchange="IMP.groups[${i}].on=this.checked;impPreviewRows()"></td>
     <td class="mono">${g.rows.length>1?g.rows[0]+'–'+g.rows[g.rows.length-1]:g.rows[0]}</td><td><b>${esc(g.ps[0].full_name)}</b>${g.junk?' <span class="pill r">looks like a total / note</span>':''}</td>
     <td>${g.ps.length}${g.ps.length>1?'<div class="muted">'+esc(g.ps.slice(1).map(p=>p.full_name).join(', '))+'</div>':''}</td><td class="mono">${g.ps.filter(p=>p.passport_no).map(p=>`${esc(p.passport_no)}${p.dup?.sheet?` <span class="pill r">also in row ${p.dup.sheet}</span>`:''}${p.dup?.same?` <span class="pill r">already on this trip · ${esc(p.dup.same)}</span>`:''}${p.dup?.other?` <span class="pill a">also booked: ${esc(p.dup.other)}</span>`:''}`).join('<br>')}</td><td class="mono">${esc(g.ps.find(p=>p.phone)?.phone||'')}</td></tr>`).join('');
-  const on=IMP.groups.filter(g=>g.on);
-  $('impCount').textContent=`${on.length} booking${on.length===1?'':'s'} · ${on.reduce((s,g)=>s+g.ps.length,0)} travellers will be imported`;
+  const on=IMP.groups.filter(g=>g.on), np=on.reduce((s,g)=>s+g.ps.length,0);
+  if($('impMode')?.value==='link'){ const fam=on.filter(g=>g.ps.length>1).length;
+    $('impCount').textContent=`${np} booking${np===1?'':'s'} · ${np} travellers will be imported${fam?` · ${fam} famil${fam>1?'ies':'y'} linked`:''}`; }
+  else $('impCount').textContent=`${on.length} booking${on.length===1?'':'s'} · ${np} travellers will be imported`;
   $('impGo').disabled=!on.length;
 }
 const ppKey=v=>String(v||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
@@ -894,7 +936,7 @@ async function impDupCheck(list){
   impPreviewRows();
 }
 function impTemplate(){
-  const cols=['Group No','Full name (as in passport)','Passport No','Passport Expiry','Nationality','Gender','Date of Birth','Mobile','Relationship','Pax type (adult / child / infant)','Visa No (if already issued)'];
+  const cols=['Family / Group No','Full name (as in passport)','Passport No','Passport Expiry','Nationality','Gender','Date of Birth','Mobile','Relationship','Pax type (adult / child / infant)','Visa No (if already issued)'];
   const rows=[['F1','MOHAMMED ABDUL RAHMAN','N1234567','15/08/2031','INDIA','Male','01/01/1985','+974 5550 1111','Main','Adult',''],
     ['F1','FATHIMA MOHAMMED','N7654321','20/03/2030','INDIA','Female','05/06/1990','','Wife','Adult',''],
     ['F1','AYAAN MOHAMMED','P1112223','10/10/2029','INDIA','Male','12/02/2018','','Son','Child',''],
@@ -904,11 +946,19 @@ function impTemplate(){
 async function impRun(){
   const sel=IMP.groups.filter(g=>g.on);
   if(sel.length>200){ $('impErr').textContent='Import at most 200 bookings at a time — untick some rows and run it again.'; return; }
-  const list=sel.map(g=>({main_name:g.ps[0].full_name, main_phone:g.ps.find(p=>p.phone)?.phone||'', group_type:g.ps.length>1?'family':'bachelor', source:'Import', passengers:g.ps}));
+  // "link" mode: one booking per traveller; travellers sharing a Family No are linked as a family afterwards.
+  const linkMode=$('impMode')?.value==='link', list=[], rowOf=[], famOf=[];
+  sel.forEach((g,gi)=>{ const ph=g.ps.find(p=>p.phone)?.phone||'';
+    if(linkMode) g.ps.forEach((p,pi)=>{ list.push({main_name:p.full_name, main_phone:p.phone||ph, group_type:g.ps.length>1?'family':'bachelor', source:'Import', passengers:[{...p,relationship:p.relationship||(pi===0?'main':'')}]}); rowOf.push(g.rows[pi]??g.rows[0]); famOf.push(gi); });
+    else { list.push({main_name:g.ps[0].full_name, main_phone:ph, group_type:g.ps.length>1?'family':'bachelor', source:'Import', passengers:g.ps}); rowOf.push(g.rows[0]); famOf.push(gi); } });
+  if(list.length>200){ $('impErr').textContent='Import at most 200 bookings at a time — untick some rows and run it again.'; return; }
   $('impGo').disabled=true; $('impErr').textContent=`Importing ${list.length} bookings…`;
   try{ const r=await api('POST','/umrah-ops/bookings/import',{departure_id:S.depId,bus_id:$('impBus').value,groups:list});
     const bad=r.results.filter(x=>x.error);
-    $('impErr').innerHTML=`${r.created} booking${r.created===1?'':'s'} created${bad.length?`, ${bad.length} not imported:<br>${bad.slice(0,15).map(b=>`• Row ${sel[b.row]?.rows[0]} ${esc(list[b.row]?.main_name||'')} — ${esc(b.error)}`).join('<br>')}`:'.'}`;
+    let linked=0;
+    if(linkMode){ const by=new Map(); r.results.forEach(x=>{ if(x.id){ const k=famOf[x.row]; (by.get(k)||by.set(k,[]).get(k)).push(x.id); } });
+      for(const [gi,ids] of by) if(ids.length>1){ try{ await api('POST','/umrah-ops/bookings/family',{ids,name:`${sel[gi].ps[0].full_name} family`}); linked++; }catch(e){} } }
+    $('impErr').innerHTML=`${r.created} booking${r.created===1?'':'s'} created${linked?` · ${linked} famil${linked>1?'ies':'y'} linked`:''}${bad.length?`, ${bad.length} not imported:<br>${bad.slice(0,15).map(b=>`• Row ${rowOf[b.row]} ${esc(list[b.row]?.main_name||'')} — ${esc(b.error)}`).join('<br>')}`:'.'}`;
     render();
   }catch(e){ $('impErr').textContent=e.message; $('impGo').disabled=false; }
 }
