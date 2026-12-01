@@ -12,16 +12,16 @@ async function session(cid, email){
   const sig=await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body));
   return `${body}.${btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}`;
 }
-async function connect(extra={phone_number_id:'P1'}){
-  const req=new Request('https://w.test/channels/whatsapp/connect', {method:'POST', headers:{Authorization:'Bearer '+await session(7,'cit@x.com')}, body:JSON.stringify({code:'c0de', waba_id:'W1', ...extra})});
+async function connect(extra={phone_number_id:'P1'}, base={code:'c0de', waba_id:'W1'}){
+  const req=new Request('https://w.test/channels/whatsapp/connect', {method:'POST', headers:{Authorization:'Bearer '+await session(7,'cit@x.com')}, body:JSON.stringify({...base, ...extra})});
   const r=await handleChannelsWhatsappConnect(req, env);
   return {status:r.status, data:await r.json()};
 }
 
 const realFetch=globalThis.fetch;
-let client, inboxCreates, graphCalls, phoneNumbers;
+let client, inboxCreates, graphCalls, phoneNumbers, grantedScopes;
 beforeEach(()=>{
-  inboxCreates=[]; graphCalls=[]; phoneNumbers=[{id:'P1', display_phone_number:'+971 56 984 1511'}]; delete env.META_GRAPH_VERSION;
+  inboxCreates=[]; graphCalls=[]; phoneNumbers=[{id:'P1', display_phone_number:'+971 56 984 1511'}]; grantedScopes=[{scope:'whatsapp_business_management', target_ids:['W1']},{scope:'whatsapp_business_messaging', target_ids:['W1']}]; delete env.META_GRAPH_VERSION;
   client={Id:7, client_name:'Citadel', authentik_email:'cit@x.com', signup_flow:'v2',
     chatwoot_base:'https://cw.test', chatwoot_account_id:'95', chatwoot_token:'tok', chatwoot_user_id:'209'};
   globalThis.fetch=async(url, init={})=>{
@@ -36,6 +36,8 @@ beforeEach(()=>{
     if(url.includes('graph.facebook.com') && url.includes('/oauth/access_token')) return ok({access_token:'META_TOKEN'});
     if(url.includes('graph.facebook.com') && url.includes('/W1/phone_numbers')) return ok({data:phoneNumbers});
     if(url.includes('graph.facebook.com') && url.includes('/subscribed_apps')) return ok({success:true});
+    if(url.includes('graph.facebook.com') && url.includes('/register')) return ok({success:true});
+    if(url.includes('graph.facebook.com') && url.includes('/debug_token')) return ok({data:{granular_scopes:grantedScopes}});
     if(url.includes('graph.facebook.com') && url.includes('display_phone_number')) return ok({display_phone_number:'+91 90000 00000'});
     if(url==='https://cw.test/api/v1/accounts/95/inboxes' && method==='POST'){ inboxCreates.push(body); return ok({id:4321, name:body.name}); }
     if(url==='https://cw.test/api/v1/accounts/95/inboxes') return ok({payload:[]});
@@ -103,11 +105,53 @@ test('coexistence with several numbers on the account is refused rather than gue
   assert.equal(inboxCreates.length, 0);
 });
 
-test('a new number still needs its phone number id, and subscribes exactly as before', async()=>{
-  assert.equal((await connect({})).status, 400);
+test('a new number subscribes exactly as before and is registered so it isn\'t left Pending', async()=>{
   await connect();
   const sub=graphCalls.find(c=>c.url.includes('/subscribed_apps'));
   assert.equal(sub.body, null, 'no body — same request as before');
+  const reg=graphCalls.find(c=>c.url.includes('/P1/register'));
+  assert.equal(reg.method, 'POST');
+  assert.equal(reg.body.messaging_product, 'whatsapp');
+  assert.match(reg.body.pin, /^\d{6}$/);
+});
+
+test('coexistence numbers are never re-registered (they stay on the WhatsApp Business app)', async()=>{
+  await connect({is_coexistence:true});
+  assert.ok(!graphCalls.some(c=>c.url.includes('/register')));
+});
+
+test('only the code reached the page (FINISH_ONLY_WABA / window closed early): account and number are found from the token', async()=>{
+  const {status, data}=await connect({}, {code:'c0de'});
+  assert.equal(status, 200);
+  assert.equal(data.waba_id, 'W1');
+  assert.equal(data.wa_phone_id, 'P1');
+  assert.equal(inboxCreates.length, 1);
+  assert.equal(client.chatwoot_inbox_id, '4321');
+});
+
+test('a business account id without a phone number id: the single number is looked up', async()=>{
+  const {status, data}=await connect({});
+  assert.equal(status, 200);
+  assert.equal(data.wa_phone_id, 'P1');
+});
+
+test('no number on the account yet gives a clear error instead of an orphan', async()=>{
+  phoneNumbers=[];
+  const {status, data}=await connect({});
+  assert.equal(status, 502);
+  assert.match(data.error, /No phone number/);
+  assert.equal(inboxCreates.length, 0);
+});
+
+test('an ambiguous token (several business accounts granted, none sent) is refused rather than guessing', async()=>{
+  grantedScopes=[{scope:'whatsapp_business_management', target_ids:['W1','W2']}];
+  const {status}=await connect({}, {code:'c0de'});
+  assert.equal(status, 502);
+  assert.equal(inboxCreates.length, 0);
+});
+
+test('the code is still required', async()=>{
+  assert.equal((await connect({}, {waba_id:'W1'})).status, 400);
 });
 
 test('Meta API version comes from Cloudflare (META_GRAPH_VERSION), v18.0 when not set', async()=>{

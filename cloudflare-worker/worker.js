@@ -8372,6 +8372,17 @@ export function metaGraphVersion(env){ const v=String(env?.META_GRAPH_VERSION||'
 export function handleChannelsMetaConfig(request, env){
   return json({app_id:env.META_APP_ID?String(env.META_APP_ID):null, config_id:env.META_WHATSAPP_CONFIG_ID?String(env.META_WHATSAPP_CONFIG_ID):null, api_version:metaGraphVersion(env)});
 }
+// The WhatsApp Business Account(s) the customer granted in Embedded Signup, read off the user token's
+// granular scopes. Only returns one when it's unambiguous.
+async function metaWabaIdFromToken(env, G, token){
+  try{
+    const r=await fetch(`${G}/debug_token?input_token=${encodeURIComponent(token)}`, {headers:{Authorization:`Bearer ${env.META_APP_ID}|${env.META_APP_SECRET}`}});
+    const d=await r.json().catch(()=>({}));
+    const ids=new Set();
+    for(const scope of (d?.data?.granular_scopes||[])) if(scope?.scope==='whatsapp_business_management'||scope?.scope==='whatsapp_business_messaging') for(const id of (scope.target_ids||[])) ids.add(String(id));
+    return ids.size===1?[...ids][0]:'';
+  }catch(e){ return ''; }
+}
 export async function handleChannelsWhatsappConnect(request, env){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
@@ -8379,8 +8390,13 @@ export async function handleChannelsWhatsappConnect(request, env){
   let {code, waba_id, phone_number_id, is_coexistence}=await request.json().catch(()=>({}));
   // Coexistence (a number that stays on the WhatsApp Business app): Meta's finish event carries only
   // the business account id — the number is looked up below, after the token exchange.
+  // waba_id / phone_number_id come from Meta's postMessage session info, which doesn't always reach
+  // the page (FINISH_ONLY_WABA, the window closed on the "Add payment method" screen, a dropped
+  // message). Only the code is required: anything missing is discovered from the token below, so a
+  // signup Meta already completed is never left orphaned.
   const coexist=is_coexistence===true;
-  if(!code||!waba_id||(!phone_number_id&&!coexist)) return json({error:'code, waba_id and phone_number_id are required'}, 400);
+  waba_id=waba_id?String(waba_id):''; phone_number_id=phone_number_id?String(phone_number_id):'';
+  if(!code) return json({error:'code is required'}, 400);
   const G=`https://graph.facebook.com/${metaGraphVersion(env)}`;
   let c=await getClientById(env, payload.cid);
   // Signup flow v2 connects WhatsApp from Welcome Setup seconds after signup created the Chatwoot
@@ -8388,7 +8404,7 @@ export async function handleChannelsWhatsappConnect(request, env){
   // refusing with "Connect a Chatwoot account first".
   if(isSignupFlowV2(c) && (!c.chatwoot_account_id||!c.chatwoot_token||!c.chatwoot_base)) c=(await getClientByIdFresh(env, payload.cid).catch(()=>null))||c;
   if(!c?.chatwoot_account_id||!c?.chatwoot_token||!c?.chatwoot_base) return json({error:'Connect a Chatwoot account first.'}, 400);
-  const collision=await findOtherClientByField(env, 'waba_id', waba_id, payload.cid) || (phone_number_id?await findOtherClientByField(env, 'wa_phone_id', phone_number_id, payload.cid):null);
+  const collision=(waba_id?await findOtherClientByField(env, 'waba_id', waba_id, payload.cid):null) || (phone_number_id?await findOtherClientByField(env, 'wa_phone_id', phone_number_id, payload.cid):null);
   if(collision) return json({error:'This WhatsApp Business Account / number is already connected to a different client.'}, 409);
 
   const planLimits=getPlanLimits(c.plan_tier);
@@ -8404,16 +8420,33 @@ export async function handleChannelsWhatsappConnect(request, env){
   if(!tokenR.ok||!tokenData.access_token) return json({error:'Meta token exchange failed: '+(tokenData?.error?.message||('HTTP '+tokenR.status))}, 502);
   const wa_token=tokenData.access_token;
 
-  // Coexistence: find the number on this business account (as Chatwoot does — only when there's
+  // No business account id from the page: the token's granted whatsapp_business_management scope
+  // lists exactly the accounts the customer picked in Meta's window.
+  if(!waba_id){
+    waba_id=await metaWabaIdFromToken(env, G, wa_token);
+    if(!waba_id) return json({error:'Meta did not share a WhatsApp Business Account with this app. Click Connect WhatsApp again and pick your business account and number.'}, 502);
+    const taken=await findOtherClientByField(env, 'waba_id', waba_id, payload.cid);
+    if(taken) return json({error:'This WhatsApp Business Account / number is already connected to a different client.'}, 409);
+  }
+
+  // Find the number on this business account (as Chatwoot does for coexistence — only when there's
   // exactly one, so the wrong number is never connected).
   if(!phone_number_id){
     const nr=await fetch(`${G}/${waba_id}/phone_numbers?fields=id,display_phone_number`, {headers:{Authorization:`Bearer ${wa_token}`}});
     const nd=await nr.json().catch(()=>({}));
     const nums=nd?.data||[];
-    if(!nr.ok||nums.length!==1) return json({error:nums.length>1?'This WhatsApp Business Account has several numbers — please connect from Meta Business Manager or contact support.':'Could not find the WhatsApp number on this account: '+(nd?.error?.message||('HTTP '+nr.status))}, 502);
+    if(!nr.ok||nums.length!==1) return json({error:nums.length>1?'This WhatsApp Business Account has several numbers — please connect from Meta Business Manager or contact support.':(nr.ok?'No phone number is on this WhatsApp Business Account yet. Click Connect WhatsApp again and add your number in Meta\'s window.':'Could not find the WhatsApp number on this account: '+(nd?.error?.message||('HTTP '+nr.status)))}, 502);
     phone_number_id=String(nums[0].id);
     const taken=await findOtherClientByField(env, 'wa_phone_id', phone_number_id, payload.cid);
     if(taken) return json({error:'This WhatsApp Business Account / number is already connected to a different client.'}, 409);
+  }
+
+  // A new Cloud API number stays "Pending" (can't send or receive) until it's registered — Chatwoot's
+  // own embedded signup does this too. Best-effort: an already-registered number just errors here.
+  // Never for coexistence — that number stays registered on the WhatsApp Business app.
+  if(!coexist){
+    const pin=String(100000+(crypto.getRandomValues(new Uint32Array(1))[0]%900000));
+    await fetch(`${G}/${phone_number_id}/register`, {method:'POST', headers:{Authorization:`Bearer ${wa_token}`, 'Content-Type':'application/json'}, body:JSON.stringify({messaging_product:'whatsapp', pin})}).catch(()=>{});
   }
 
   // Best-effort — a failure here shouldn't block the connection; it can be re-subscribed from Meta Business Manager.

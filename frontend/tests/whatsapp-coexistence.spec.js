@@ -72,3 +72,27 @@ test('Meta app id, configuration id and version come from the Worker settings', 
   });
   expect(got).toEqual({ app: '111', cfg: '222', v: 'v26.0' });
 });
+
+test('only the login code arrives (no session info from Meta): it still finishes instead of leaving an orphan', async ({ page }) => {
+  const posted = await setup(page);
+  await page.evaluate(() => {
+    // @ts-ignore
+    _waSignupData = { code: 'c0de', msgElId: 'wsWaMsg', context: 'welcome' };
+    // @ts-ignore
+    _maybeFinishWaSignup();
+  });
+  expect(posted.length).toBe(0);
+  await expect.poll(() => posted.length, { timeout: 8000 }).toBe(1);
+  expect(posted[0]).toEqual({ code: 'c0de', waba_id: '', phone_number_id: '' });
+});
+
+test('FINISH_ONLY_WABA (business account without a number id) is no longer ignored', async ({ page }) => {
+  const posted = await setup(page);
+  await page.evaluate(() => {
+    // @ts-ignore
+    _waSignupData = { code: 'c0de', msgElId: 'wsWaMsg', context: 'welcome' };
+    window.dispatchEvent(new MessageEvent('message', { origin: 'https://www.facebook.com', data: JSON.stringify({ type: 'WA_EMBEDDED_SIGNUP', event: 'FINISH_ONLY_WABA', data: { waba_id: 'W9' } }) }));
+  });
+  await expect.poll(() => posted.length).toBe(1);
+  expect(posted[0]).toEqual({ code: 'c0de', waba_id: 'W9', phone_number_id: '' });
+});

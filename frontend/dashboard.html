@@ -17033,22 +17033,42 @@ window.addEventListener('message', (event)=>{
   if(typeof event.origin!=='string'||!event.origin.endsWith('facebook.com')) return;
   let data;
   try{ data=JSON.parse(event.data); }catch(e){ return; }
+  if(data?.type!=='WA_EMBEDDED_SIGNUP') return;
   // FINISH = a new number; FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING = a number that stays on the
-  // WhatsApp Business app (coexistence) — Meta sends only the business account id for that one.
-  if(data?.type==='WA_EMBEDDED_SIGNUP' && (data.event==='FINISH' || data.event==='FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING')){
-    _waSignupData.waba_id=data.data?.waba_id;
+  // WhatsApp Business app (coexistence) — Meta sends only the business account id for that one;
+  // FINISH_ONLY_WABA = business account created/picked without a number in this window.
+  if(String(data.event||'').startsWith('FINISH')){
+    _waSignupData.waba_id=data.data?.waba_id||'';
     _waSignupData.phone_number_id=data.data?.phone_number_id||'';
     _waSignupData.is_coexistence=data.event==='FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING';
+    _waSignupData.session_done=true;
     _maybeFinishWaSignup();
+  }else if(data.event==='ERROR' && _waSignupData.msgElId){
+    const m=$id(_waSignupData.msgElId);
+    if(m) m.textContent='Meta reported an error: '+(data.data?.error_message||'unknown error');
   }
 });
 
-function _maybeFinishWaSignup(){
-  if(_waSignupData.code && _waSignupData.waba_id && (_waSignupData.phone_number_id || _waSignupData.is_coexistence)){
-    const {code, waba_id, phone_number_id, msgElId, context, is_coexistence}=_waSignupData;
-    _waSignupData={};
-    completeWaConnect(code, waba_id, phone_number_id, msgElId, context, !!is_coexistence);
+// Meta's session info (waba_id / phone_number_id) usually arrives before the login code, but not
+// always — it's skipped for FINISH_ONLY_WABA variants, or lost when the window is closed on the
+// "Add payment method" screen. The Meta assets already exist by then, so once the code is here we
+// wait briefly for the session info and then finish anyway: the Worker discovers the account and
+// number from the token. Never leaves a completed Meta signup orphaned without telling the Worker.
+const WA_SESSION_INFO_WAIT_MS=4000;
+let _waFinishTimer=null;
+function _maybeFinishWaSignup(force){
+  if(!_waSignupData.code) return;
+  const ready=_waSignupData.session_done || (_waSignupData.waba_id && (_waSignupData.phone_number_id || _waSignupData.is_coexistence));
+  if(!ready && !force){
+    if(!_waFinishTimer) _waFinishTimer=setTimeout(()=>{ _waFinishTimer=null; _maybeFinishWaSignup(true); }, WA_SESSION_INFO_WAIT_MS);
+    const m=_waSignupData.msgElId&&$id(_waSignupData.msgElId);
+    if(m) m.textContent='Connecting WhatsApp…';
+    return;
   }
+  if(_waFinishTimer){ clearTimeout(_waFinishTimer); _waFinishTimer=null; }
+  const {code, waba_id, phone_number_id, msgElId, context, is_coexistence}=_waSignupData;
+  _waSignupData={};
+  completeWaConnect(code, waba_id||'', phone_number_id||'', msgElId, context, !!is_coexistence);
 }
 
 // Fires right after a fresh signup logs in — creates the Chatwoot account/user via the Platform
@@ -18541,6 +18561,8 @@ function connectWhatsApp(msgElId, context){
   const msg=$id(msgElId);
   if(!window.FB){ msg.textContent='Facebook SDK still loading — try again in a moment.'; return; }
   msg.textContent='';
+  if(_waFinishTimer){ clearTimeout(_waFinishTimer); _waFinishTimer=null; }
+  _waSignupData={};
   _waSignupData.msgElId=msgElId;
   _waSignupData.context=context||'channels';
   FB.login((response)=>{
