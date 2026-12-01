@@ -213,7 +213,8 @@ test('Chat Style: Airindia — menu, Travel Details form and portal checkout, sa
   await page.locator('#airHandover').fill('Nammude staff ippo vilikkum 📞');
   await expect(page.locator('#flyPreview')).toContainText('Nammude staff ippo vilikkum 📞');
   await expect(page.locator('#airOpts')).toContainText('photos, video and PDF');
-  await expect(page.locator('#airOpts')).toContainText('no reply at all');
+  await expect(page.locator('#airOpts')).toContainText('60 seconds');
+  await expect(page.locator('#flyPreview')).toContainText('Chat with Saheer');
   await page.locator('#airPortal').fill('https://book.abc.test/flights');
   await expect(page.locator('#flyPreview')).toContainText('opens your booking portal');
   await expect(page.locator('#flyPreview')).toContainText("I'm Maya from");

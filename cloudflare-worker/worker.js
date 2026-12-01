@@ -34,7 +34,7 @@ import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow
 import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsrSettings,dsrNormalizeSettings,dsrSettingsPatch,dsrMatch,dsrMatchAll,dsrRotationKey,dsrPickRoundRobin,dsrDestinationLabel,dsrCustomerText,dsrChatButton,dsrStaffAlertParams,dsrStaffAlertText,dsrCustomerTemplateParams,dsrNoteText,dsrStaffLocations,dsrLocationAllowed} from './dest-staff-routing.js';
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
-import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText} from './airindia-flow.js';
+import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
 import {LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine,ltVisaAsk,ltVisaMatchRows} from './live-travel-wa-menu.js';
 import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyContextLines,taResortLeadCategory,taPropertyFolderId,TA_PROPERTY_FOLDER_SEND_EXPLICIT,TA_PROPERTY_FOLDER_SEND_VOLUNTEERED,taPropertiesSorted} from './ta-properties.js';
@@ -26894,6 +26894,61 @@ function airLater(env,ctx,clientId,phone,stamp,fn,{human=false}={}){
   if(ctx?.waitUntil){ctx.waitUntil(p);return null;}
   return p;
 }
+// The assigned teammate for a chat: the lead's owner (or the destination teammate), with their
+// WhatsApp number from Destination Staff Routing or Settings → Team. null without a number.
+function airAssignedStaff(c,lead){
+  const email=String(lead?.DsrStaff||lead?.Owner||'').trim().toLowerCase();
+  if(!email)return null;
+  const phone=dsrSettings(c).rules?.[email]?.phone||parseTeamWhatsapp(c)[email]||'';
+  return phone?{email,name:staffDisplayName(c,email),phone}:null;
+}
+// Waits AIR_STAFF_WAIT_MS (env.AIRINDIA_STAFF_WAIT_MS overrides it), then airStaffLinkRun — on the
+// client's Durable Object alarm (a 60 s wait outlives a request), else in this request.
+async function airScheduleStaffLink(env,ctx,payload,c=null){
+  const ms=Math.max(0,Number(env.AIRINDIA_STAFF_WAIT_MS??AIR_STAFF_WAIT_MS));
+  if(env.CLIENT_UPDATES&&ms>=1000){
+    try{
+      const id=env.CLIENT_UPDATES.idFromName(String(payload.clientId));
+      const r=await env.CLIENT_UPDATES.get(id).fetch('https://internal/later',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({kind:'air_staff_link',key:`air_staff:${payload.phone}`,dueAt:Date.now()+ms,payload})});
+      if(r.ok)return;
+    }catch(e){await reportOpsError(env,'Airindia — scheduling the staff link failed (running it in this request)',e,{clientId:payload.clientId}).catch(()=>{});}
+  }
+  const p=new Promise(r=>setTimeout(r,ms)).then(()=>airStaffLinkRun(env,payload,c)).catch(e=>reportOpsError(env,'Airindia — staff link failed',e,{clientId:payload.clientId}).catch(()=>{}));
+  if(ctx?.waitUntil)ctx.waitUntil(p);else await p;
+}
+// 60 s after a second unknown question: nothing if the customer wrote again since (that message's
+// own turn decides), if a teammate replied in the chat, or the chat is with the team; otherwise one
+// short message with the assigned teammate's WhatsApp link (a plain "our team will reply" without one).
+export async function airStaffLinkRun(env,{clientId,phone,convId,inboxId='',stamp,since},cIn=null){
+  const base=cIn||await getClientById(env,clientId);
+  if(!base||!convId)return false;
+  const c=cIn||{...base,...await ltTravelSettingsStored(env,clientId,base).catch(()=>({}))};
+  if(!airIsStyle(c)||c.bot_reply_disabled==='Yes')return false;
+  const st=await airLoad(env,clientId,phone).catch(()=>null);
+  if(!st||st.t!==stamp||st.staffLinkSent)return false;
+  const state=await engineGetLeadState(env,clientId,phone,'Phone');
+  if(state.stage==='human_handover'||state.lead?.Handover==='Yes')return false;
+  if(state.leadId){
+    const sinceIso=new Date(Number(st.unknownSince)||Number(since)||Date.now()).toISOString();
+    const staffReplied=await env.DB.prepare(`SELECT 1 AS x FROM lead_messages WHERE lead_id=? AND sender_type='agent' AND ts>=? LIMIT 1`).bind(Number(state.leadId),sinceIso).first().catch(()=>null);
+    if(staffReplied)return false;
+  }
+  await airSave(env,clientId,phone,{...st,staffLinkSent:true});
+  const staff=airAssignedStaff(c,state.lead);
+  const btn=staff?dsrChatButton({staffName:staff.name,staffPhone:staff.phone,business:c.lt_flyindo_agency_name||c.client_name||''}):null;
+  if(btn){
+    const text=airStaffLinkText(staff.name);
+    await engineSendDsrChatButton(env,c,clientId,convId,phone,inboxId,{...btn,text});
+  }else{
+    await engineDeliverReply(env,c,clientId,convId,AIR_STAFF_NO_LINK_TEXT,{mediaType:'text'});
+    await engineSendHandoverLabel(c,convId).catch(()=>{});
+  }
+  if(c.chatwoot_base)await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`,{method:'POST',
+    headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},
+    body:JSON.stringify({content:btn?`📲 The customer asked questions the bot can't answer — they got ${staff.name}'s WhatsApp link (+${staff.phone}).`:`📲 The customer asked questions the bot can't answer and nobody is assigned with a WhatsApp number — please reply here.`,message_type:'outgoing',private:true})}).catch(()=>{});
+  return true;
+}
 // Travel Settings → Chat Style "Airindia". Returns null when the style is off (or for opt-out words
 // or media); {turn} for a reply; {silent:true} for no reply (a chat with the team, or
 // reason:'not-in-scope'); {introAction} to hand over.
@@ -27070,7 +27125,12 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
       if(ai?.known)return backTurn(ai.answer);
       // Not covered by the prompt, knowledge base or catalogues (or the AI is unavailable): no
       // reply at all — the bot waits for the next question. The team gets a private note in Chats.
-      await airSave(env,clientId,phone,{...keep,t:stamp,lastUnknown:text});
+      // From the second such question: 60 s later, unless a teammate replied, the assigned
+      // teammate's WhatsApp link (airStaffLinkRun) — once per chat.
+      const unknownCount=(Number(st?.unknownCount)||0)+1;
+      await airSave(env,clientId,phone,{...keep,t:stamp,lastUnknown:text,unknownCount,...(unknownCount===2||!keep.unknownSince?{unknownSince:Date.now()}:{})});
+      if(unknownCount>=2&&!st?.staffLinkSent&&human)
+        await airScheduleStaffLink(env,ctx,{clientId:String(clientId),phone,convId:convId?String(convId):'',inboxId:inboxId?String(inboxId):'',stamp,since:Date.now()},c);
       if(convId&&c.chatwoot_base)await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`,{method:'POST',
         headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},
         body:JSON.stringify({content:`❓ Not answered by the bot (not in its prompt, knowledge base or catalogues): "${text.slice(0,300)}"${ai?.topic?` — topic: ${ai.topic}`:''}`,message_type:'outgoing',private:true})}).catch(()=>{});
@@ -50364,6 +50424,17 @@ export class ClientUpdatesHub{
       await this.state.storage.setAlarm(nextDue);
       return json({ok:true,accepted:true,aggregation_ms:ENGINE_MESSAGE_AGGREGATION_MS});
     }
+    // A job to run once, a while from now (Airindia: the staff WhatsApp link 60 s after a second
+    // unanswered question). Same alarm as the message buffers; a newer job with the same key replaces it.
+    if(request.method==='POST' && url.pathname==='/later'){
+      const job=await request.json().catch(()=>null);
+      if(!job?.kind||!job?.key||!(Number(job.dueAt)>0)) return new Response('invalid',{status:400});
+      const jobs=await this.state.storage.get('laterJobs')||{};
+      jobs[String(job.key)]={kind:job.kind,dueAt:Number(job.dueAt),payload:job.payload||{}};
+      await this.state.storage.put('laterJobs',jobs);
+      await this.scheduleAlarm();
+      return json({ok:true,scheduled:true});
+    }
     if(request.method==='POST' && url.pathname==='/broadcast'){
       const body=await request.text();
       for(const ws of this.state.getWebSockets()){
@@ -50413,6 +50484,12 @@ export class ClientUpdatesHub{
       try{ other.send(out); }catch(e){}
     }
   }
+  // The next alarm: the earliest message buffer or later-job still waiting.
+  async scheduleAlarm(){
+    const buffers=await this.state.storage.get('messageBuffers')||{},jobs=await this.state.storage.get('laterJobs')||{};
+    const dues=[...Object.values(buffers),...Object.values(jobs)].map(x=>Number(x.dueAt)).filter(n=>n>0);
+    if(dues.length) await this.state.storage.setAlarm(Math.min(...dues));
+  }
   async alarm(){
     const now=Date.now();
     const buffers=await this.state.storage.get('messageBuffers')||{};
@@ -50421,8 +50498,16 @@ export class ClientUpdatesHub{
       if(Number(value.dueAt)<=now+100){ due.push(value); delete buffers[key]; }
     }
     await this.state.storage.put('messageBuffers',buffers);
-    const remaining=Object.values(buffers);
-    if(remaining.length) await this.state.storage.setAlarm(Math.min(...remaining.map(x=>Number(x.dueAt)||now+ENGINE_MESSAGE_AGGREGATION_MS)));
+    const jobs=await this.state.storage.get('laterJobs')||{},dueJobs=[];
+    for(const [key,job] of Object.entries(jobs)){
+      if(Number(job.dueAt)<=now+100){ dueJobs.push(job); delete jobs[key]; }
+    }
+    await this.state.storage.put('laterJobs',jobs);
+    await this.scheduleAlarm();
+    await Promise.all(dueJobs.map(async job=>{
+      try{ if(job.kind==='air_staff_link') await airStaffLinkRun(this.env,job.payload); }
+      catch(e){ await reportOpsError(this.env,'scheduled job failed',e,{kind:job.kind}); }
+    }));
     await Promise.all(due.map(async group=>{
       const body=engineCombineBufferedChatwootBodies(group.items);
       const secret=group.items?.[group.items.length-1]?.secret;
