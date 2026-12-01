@@ -716,7 +716,7 @@ export async function handleUmrahOps(request,env,deps){
     const {full_name,passport_no,...rest}=r.visa;
     const total=v.booking_id?0:uoMoney((rest.price||0)-(rest.discount||0));
     await env.DB.prepare(`UPDATE uo_visas SET full_name=?, passport_no=?, total=?, data_json=?, updated_by=?, updated_at=? WHERE id=?`).bind(full_name,passport_no||'',total,JSON.stringify(rest),by,ts,v.id).run();
-    const changed=['price','discount','cost','visa_number','supplier'].filter(k=>String(prev[k]??'')!==String(rest[k]??'')).map(k=>`${k}: ${prev[k]??''}→${rest[k]??''}`);
+    const changed=['full_name','passport_no','passport_expiry','nationality','gender','dob','qid','phone','visa_type','price','discount','cost','visa_number','supplier'].filter(k=>String(prev[k]??'')!==String(r.visa[k]??'')).map(k=>`${k}: ${prev[k]??''}→${r.visa[k]??''}`);
     await audit(env,cid,'visa',v.id,'edited',changed.join(' · ')||'details',by);
     return json({visa:hideCosts(await loadVisa(v.id),role)});
   }

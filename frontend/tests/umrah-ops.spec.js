@@ -188,11 +188,23 @@ test('Visas: the small Edit button changes a standalone visa\'s price and the ba
   await expect(page.locator('#veF [name=price]')).toHaveValue('550');
   await page.locator('#veF [name=price]').fill('600');
   await page.locator('#veF [name=discount]').fill('25');
+  // Applicant and visa details are edited in the same form.
+  await expect(page.locator('#veF [name=full_name]')).toHaveValue('Zuhara Usman');
+  await page.locator('#veF [name=full_name]').fill('ZUHARA USMAN K');
+  await page.locator('#veF [name=passport_no]').fill('an708990');
+  await page.locator('#veF [name=nationality]').fill('INDIA');
+  const types = await page.locator('#veF [name=visa_type] option').allTextContents();
+  await page.locator('#veF [name=visa_type]').selectOption(types[types.length - 1]);
   await page.click('#modal button:has-text("Save")');
   await expect(page.locator('#app tbody tr')).toContainText('575');
+  await expect(page.locator('#app tbody tr')).toContainText('ZUHARA USMAN K');
+  await expect(page.locator('#app tbody tr')).toContainText('AN708990 INDIA');
+  await expect(page.locator('#app tbody tr')).toContainText(types[types.length - 1]);
   await page.click('#app tbody tr button:has-text("Open")');
   await page.click('#modal button:has-text("History")');
   await expect(page.locator('#modal')).toContainText('price: 550→600');
+  await expect(page.locator('#modal')).toContainText('full_name: Zuhara Usman→ZUHARA USMAN K');
+  await expect(page.locator('#modal')).toContainText('passport_no: →AN708990');
   await page.click('#modal button:has-text("✕")');
   // Customer pays 700 → Overpaid by 125; the popup offers to correct the price or refund the extra.
   await page.click('#app tbody tr button:has-text("Open")');
