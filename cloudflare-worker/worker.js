@@ -6,7 +6,7 @@ import {hpEnabled,hpHandleTurn,hpHandleRoute,hpRunForAllClients,hpRazorpayLink,h
 import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPhotoAskAsEnglish,rqKnownState,rqPromptBlock,rqUsedUnknownReply,rqIsOpenerText,rqBotRepliedWithin,rqIsRecentDuplicate,rqFallbackReply,rqFallbackButtons,rqWelcomeBack,rqIsGreetingOnly,rqNormText,RQ_BURST_WAIT_MS,RQ_DEDUPE_WINDOW_MS,RQ_OPENER_WINDOW_MS,
   rqIsDontUnderstand,rqLastBotWasStuck,rqIsNoReplyNeeded,rqHandoverText,rqCheckingText,rqMissedTopic,rqIsRepeatQuestion,rqSorryText} from './reply-quality.js';
 import {bhSettings,bhShouldHandOff,bhHandoffMessage,bhPickPerson} from './buyer-handoff.js';
-import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT,bpOfficeConfig,bpOfficeHoursHold,bpHourLabel,bpAgentConfig,bpAgentPromptBlock,bpSmartConfig,bpAckReaction,bpPickQuoteTarget,BP_CHECK_RULE,bpExtractCheck,bpCheckReply,bpVoiceSampleOk,bpCleanVoiceText,bpVoicePromptBlock,BP_VOICE_MAX_AUTO,BP_VOICE_MAX_MANUAL,BP_VOICE_DESCRIBE_PROMPT,bpDedupeParts,bpStrictConfig,bpStrictMediaReply} from './bot-persona.js';
+import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT,bpOfficeConfig,bpOfficeHoursHold,bpHourLabel,bpAgentConfig,bpAgentPromptBlock,bpSmartConfig,bpAckReaction,bpPickQuoteTarget,BP_CHECK_RULE,bpExtractCheck,bpCheckReply,bpVoiceSampleOk,bpCleanVoiceText,bpVoicePromptBlock,BP_VOICE_MAX_AUTO,BP_VOICE_MAX_MANUAL,BP_VOICE_DESCRIBE_PROMPT,bpDedupeParts,bpStrictConfig,bpStrictMediaReply,bpIsSilentReply} from './bot-persona.js';
 import {bqConfig,bqPromptBlock,bqMergeFacts,bqOpenMemory,bqMemoryJson,bqReturningLine,bqExtractTags,bqHandoverTrigger,bqHandoverReply,bqStaffNote,bqFailedTwice,bqDropRepeatAsk,bqIsDeadEndReply,bqNextStepButtons,bqCorrectionPair,bqPickCorrections,BQ_CORRECTIONS_MAX,bqLimitsConfig,bqLimitHit,bqDayKey,bqLimitNote,bqScoreChats,bqScoreSummary,bqWeakestChats,bqMaskPhone} from './bot-quality.js';
 import {trConfig,trMenuText,trIsFareAsk,trDetectKind,trExtractPrompt,trParseExtraction,trMergeSlots,trNextMissing,trQuestion,trSummary,trConfirmText,trConfirmButtons,trIsYes,trIsChange,trWaitText,trDocKind,trDocReply,trRecentChat,TR_SORRY,trSlotButtons} from './travel-bot.js';
 import {hsHandleTurn,hsHandleRoute,hsRunForAllClients,hsIcalExportRoute,hsBalancePaid} from './hospitality-suite.js';
@@ -29584,6 +29584,7 @@ async function engineCallLlmAvoidingRepeat(env, c, systemPrompt, userText, maxTo
   if(!reply || reply==='One moment 🙏') return reply;
   const bp=bpConfig(c);
   if(!bp.ban_phrases && !bp.one_question && !bp.calm_punctuation && !bp.strict_relevance) return reply;
+  if(bp.silent_unknown && bpIsSilentReply(reply)) return reply;
   const polished=bpPolishReply(bp, reply, {botSpoke:!!lastBotMsg});
   if(polished!==reply) botTrace(c,'human_like_cleanup',{before:reply,after:polished});
   return polished;
@@ -30032,6 +30033,8 @@ function engineFormatBotText(c, text){
 export async function engineSendChatwootReply(env, c, clientId, convId, text, {inReplyTo=''}={}){
   // 🧠 "Let me check" is on: a CHECK: line that skipped engineDeliverReply is never sent.
   if(typeof text==='string' && bpSmartConfig(c).let_me_check) text=bpExtractCheck(text).text;
+  // 🧑 Silent for unknown questions: the AI's SILENT answer never reaches the customer.
+  if(typeof text==='string' && bpConfig(c).silent_unknown && bpIsSilentReply(text)) return false;
   if(typeof text==='string') text=engineFormatBotText(c, text);
   const trimmed=engineStripPromptLeak((typeof text==='string'?text:(text==null?'':String(text))).trim());
   if(!c.chatwoot_base||!c.chatwoot_account_id||!c.chatwoot_token||!convId||!trimmed){
@@ -32227,6 +32230,12 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
   }
   const raw=(typeof replyText==='string'?replyText:(replyText==null?'':String(replyText))).trim();
   // Last line of defence for replies that never went through engineCallLlm — see engineStripPromptLeak.
+  // 🧑 Silent for unknown questions — a SILENT reply from any other AI path is never sent.
+  if(raw && bpConfig(c).silent_unknown && bpIsSilentReply(raw)){
+    botTrace(c,'bp_silent_unknown',{draft:raw});
+    await logEngineSkip(env, clientId, null, convId, 'silent-unknown', 'Silent for unknown questions — reply not sent; waiting for the next question').catch(()=>{});
+    return false;
+  }
   const trimmed=engineStripPromptLeak(raw);
   if(trimmed!==raw) await reportOpsError(env, 'engineDeliverReply — outgoing reply recited the system prompt; leaked part removed', new Error(raw.slice(trimmed.length, trimmed.length+300)), {clientId, convId});
   if(!trimmed) return;
@@ -37018,7 +37027,17 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       // 🛡️ Facts only: every route's reply goes through the invented-price check, not just Ecom.
       const ecomPriceGuard=(routing.route==='ecom_faq' ? enginePriceGuardOpts(c, sysPrompt, userText, replyLang) : undefined)
         || (_bq.facts_only ? {priceSource:`${sysPrompt}\n${userText||''}`, replyLang} : undefined);
+      bpSilentTurn: {
       let reply=await engineCallLlmAvoidingRepeat(env, c, sysPrompt, userText, 300, state.botMsgs?.[state.botMsgs.length-1], ecomAllowedLinks, ecomPriceGuard);
+      // 🧑 Human-like chat → Silent for unknown questions: the AI wrote SILENT (out of scope / not in
+      // our information) — nothing is sent, no fallback, menu, media or handover; the bot waits for
+      // the customer's next question.
+      if(reply && bpConfig(c).silent_unknown && bpIsSilentReply(reply)){
+        routing.reply=''; sentText='';
+        botTrace(c,'bp_silent_unknown',{draft:reply});
+        await logEngineSkip(env, clientId, null, convId, 'silent-unknown', 'Silent for unknown questions — out of scope or not in the bot\'s information; waiting for the next question').catch(()=>{});
+        break bpSilentTurn;
+      }
       // Reply Quality → AI-error path: one retry before anything goes to the customer.
       let _rqAiError=false, _rqUsedFallback=false;
       if((!reply||reply.trim()==='One moment 🙏') && _rq.ai_error_path && mediaType!=='voice'){
@@ -37261,6 +37280,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         if(resortCategory&&!routing.serviceCategory){ routing.serviceCategory=resortCategory; await ensureLeadsColumns(env,['ServiceCategory']).catch(()=>{}); }
       }
       if(c.google_maps_url&&c.google_maps_url.trim()&&isLocationDirectionsQuery(userText)) await engineSendGoogleMapsButton(env,c,clientId,convId,phone,state.inboxId).catch(()=>{});
+      } // bpSilentTurn
     } else if(routing.route==='objection'){
       const sysPrompt=engineBuildObjectionSystemPrompt(c, state, routing.objectionCategory, replyLang);
       let reply=await engineCallLlmAvoidingRepeat(env, c, sysPrompt, userText, 300, state.botMsgs?.[state.botMsgs.length-1]);
