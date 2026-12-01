@@ -582,7 +582,7 @@ async function viewVisas(){
     <td>${visaPill(v.visa_status)}${v.instant?' <span class="pill">instant</span>':''}${v.rejection_reason?`<div class="issues">${esc(v.rejection_reason)}</div>`:''}</td>
     <td>${payPill(v.pay)}${v.pay.via_booking?'<div class="muted">via booking</div>':''}</td><td>${delPill(v.delivery_status)}${v.sent_at?`<div class="muted">${esc(fdt(v.sent_at))}</div>`:''}</td>
     <td class="mono">${esc(v.visa_number||'')}${v.has_file?' 📎':''}</td><td class="mono">${esc(v.booking_ref||'')}${v.invoice_no?'<div>🧾 '+esc(v.invoice_no)+'</div>':''}${v.b2b_account?'<div class="muted" style="font-family:var(--body)">🏢 '+esc(v.b2b_account)+'</div>':''}</td>
-    <td style="white-space:nowrap"><button class="btn sm" onclick="visaOpen(${v.id})">Open</button></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">No applications here.</div>'}</div>`;
+    <td style="white-space:nowrap"><button class="btn sm" onclick="visaOpen(${v.id})">Open</button>${S.can.visas_create&&!v.booking_id?` <button class="btn sm" title="Edit price" onclick="visaEdit(${v.id})">Edit</button>`:''}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">No applications here.</div>'}</div>`;
 }
 async function visaForm(){
   const agentSel=ufOnUi()?await ufAgentSelect('agent_id',''):'';
@@ -603,6 +603,17 @@ async function saveVisa(force){
   const applicants=[...document.querySelectorAll('.vapp')].map(formData).filter(a=>a.full_name.trim());
   try{ const r=await api('POST','/umrah-ops/visas',{...base,applicants}); closeModal(); toast(`${r.visas.length} application${r.visas.length>1?'s':''} created`); render(); }
   catch(e){ $('vErr').innerHTML=esc(e.message)+(e.data?.credit&&ufCanUi('credit_override')?` <button class="btn sm" onclick="saveVisa('credit')">Override credit limit</button>`:''); }
+}
+function visaEdit(id){
+  const v=S.visas.find(x=>x.id===id); if(!v) return;
+  openModal(`<div class="mh"><h3>Edit price · ${esc(v.ref)}</h3><button class="btn sm" onclick="closeModal()">✕</button></div><div class="mb">
+    <div class="sub">${esc(v.full_name)} · ${esc(v.visa_type||'')}. Payments already taken are kept; the balance is recalculated.</div>
+    <div class="fg" id="veF">${fld('price','Selling price',v.price,'number','min="0" step="0.01"')}${fld('discount','Discount',v.discount,'number','min="0" step="0.01"')}${S.can.view_costs?fld('cost','Supplier cost',v.cost,'number','min="0" step="0.01"'):''}</div>
+    <div class="err" id="veErr"></div></div>
+    <div class="mf"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn p" onclick="visaSaveEdit(${v.id})">Save</button></div>`);
+}
+async function visaSaveEdit(id){
+  try{ await api('PATCH','/umrah-ops/visas',{...formData($('veF')),id}); closeModal(); toast('Price updated'); render(); }catch(e){ $('veErr').textContent=e.message; }
 }
 function visaOpen(id){
   const v=S.visas.find(x=>x.id===id); if(!v) return;

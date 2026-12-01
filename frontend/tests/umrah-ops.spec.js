@@ -175,6 +175,26 @@ test.describe('travel workspace nav', () => {
   });
 });
 
+test('Visas: the small Edit button changes a standalone visa\'s price and the balance follows', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await page.click('text=🛂 Visas');
+  await page.click('button:has-text("+ New visa application")');
+  await page.locator('#vF [name=price]').fill('550');
+  await page.locator('.vapp').first().locator('[name=full_name]').fill('Zuhara Usman');
+  await page.click('#modal button:has-text("Create")');
+  await expect(page.locator('#app tbody tr')).toContainText('550');
+  await page.click('#app tbody tr button:has-text("Edit")');
+  await expect(page.locator('#veF [name=price]')).toHaveValue('550');
+  await page.locator('#veF [name=price]').fill('600');
+  await page.locator('#veF [name=discount]').fill('25');
+  await page.click('#modal button:has-text("Save")');
+  await expect(page.locator('#app tbody tr')).toContainText('575');
+  await page.click('#app tbody tr button:has-text("Open")');
+  await page.click('#modal button:has-text("History")');
+  await expect(page.locator('#modal')).toContainText('price: 550→600');
+});
+
 test('Modules: Umrah Finance has its own switch, offered only once Umrah Ops is on', async ({ page }) => {
   const client = await backend(page);
   await page.goto(TA, { waitUntil: 'domcontentloaded' });
