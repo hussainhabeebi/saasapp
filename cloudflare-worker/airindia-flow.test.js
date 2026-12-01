@@ -229,7 +229,12 @@ test('worker: greeting → Booking → form → search card → portal; short an
 });
 
 test('worker: the Travel Details form uses the inbox\'s WhatsApp credentials and registers the key on the phone number', async()=>{
-  const env={DB:new D1Database(),NATIVE_FORMS_PUBLIC_KEY_PEM:'-----BEGIN PUBLIC KEY-----\nX\n-----END PUBLIC KEY-----',NATIVE_FORMS_PRIVATE_KEY_PEM:'p',META_APP_SECRET:'s',WORKER_BASE_URL:'https://w.test'};
+  // A real key pair: the setup checks the two keys belong together before calling Meta.
+  const kp=await crypto.subtle.generateKey({name:'RSA-OAEP',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['encrypt','decrypt']);
+  const pemOf=(label,buf)=>`-----BEGIN ${label}-----\n${btoa(String.fromCharCode(...new Uint8Array(buf))).match(/.{1,64}/g).join('\n')}\n-----END ${label}-----`;
+  const pubPem=pemOf('PUBLIC KEY',await crypto.subtle.exportKey('spki',kp.publicKey));
+  // Saved with its line breaks lost (one line) — the key Meta gets is still the exact PEM.
+  const env={DB:new D1Database(),NATIVE_FORMS_PUBLIC_KEY_PEM:pubPem.replace(/\n/g,' '),NATIVE_FORMS_PRIVATE_KEY_PEM:pemOf('PRIVATE KEY',await crypto.subtle.exportKey('pkcs8',kp.privateKey)),META_APP_SECRET:'s',WORKER_BASE_URL:'https://w.test'};
   const realFetch=globalThis.fetch,calls=[];
   globalThis.fetch=async(url,opts={})=>{
     const u=String(url);
@@ -252,6 +257,8 @@ test('worker: the Travel Details form uses the inbox\'s WhatsApp credentials and
     await r.turn.deliver();
     assert.equal(r.turn.text, 'Sure 😊 Tap *Book now* and fill in your travel details.');
     assert.ok(calls.some(x=>x.u.endsWith('/PHONE9/whatsapp_business_encryption')), 'key registered on the phone number');
+    const keyCall=calls.find(x=>x.u.endsWith('/PHONE9/whatsapp_business_encryption'));
+    assert.equal(new URLSearchParams(String(keyCall.body)).get('business_public_key'), pubPem, 'the exact PEM layout Meta accepts');
     assert.ok(!calls.some(x=>x.u.includes('/WABA9/whatsapp_business_encryption')), 'never on the WABA');
     const send=calls.find(x=>x.u.endsWith('/PHONE9/messages'));
     const body=JSON.parse(send.body);
