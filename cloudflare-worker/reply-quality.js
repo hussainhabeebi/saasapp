@@ -320,6 +320,17 @@ export function rqIsRecentDuplicate(text, recent=[], nowMs=Date.now(), windowMs=
   return (recent||[]).some(r=>r && rqNormText(r.text)===n && nowMs-Number(r.at||0)<windowMs);
 }
 
+// A repeated reply that is a question, sent at least RQ_REPEAT_MIN_GAP_MS after the first one: the
+// customer answered in between and the bot is asking again. (Two turns racing send seconds apart.)
+export const RQ_REPEAT_MIN_GAP_MS=8000;
+export function rqIsRepeatQuestion(text, prevAt, nowMs=Date.now()){
+  const t=String(text||'').trim();
+  if(!/[?？؟]\s*\S{0,4}$/.test(t)) return false;
+  return Number(prevAt)>0&&nowMs-Number(prevAt)>=RQ_REPEAT_MIN_GAP_MS;
+}
+const RQ_SORRY={en:'Sorry, I didn\'t catch that 🙂',ml:'ക്ഷമിക്കണം, മനസ്സിലായില്ല 🙂',ta:'மன்னிக்கவும், புரியவில்லை 🙂',hi:'माफ़ कीजिए, समझ नहीं पाया 🙂',ar:'عذراً، لم أفهم 🙂'};
+export function rqSorryText(lang='en'){ return RQ_SORRY[String(lang||'en').slice(0,2).toLowerCase()]||RQ_SORRY.en; }
+
 // ── Stuck turns (dead-end fallbacks) ─────────────────────────────────────────────────────────────
 // A bot reply that only says "I didn't understand" — the built-in fallback or the AI's own words,
 // in English, Tamil, Malayalam or Hindi (the Nanthana chat: "…புரியவில்லை…" twice in a row).

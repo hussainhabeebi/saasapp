@@ -91,10 +91,12 @@ const SLOT_HELP={
 };
 export function trExtractPrompt(kind){
   const keys=[...(TR_SLOTS[kind]||TR_SLOTS.flight), ...(kind==='flight'?['return_date']:[]), ...(kind==='package'?['budget']:[])];
-  return `Extract travel booking details from the customer's WhatsApp message (it may be English, Tamil, Malayalam, Hindi, or Tamil/Malayalam written in English letters). Use the recent conversation only to resolve short answers like "2" or "next week" to the question the agent just asked.
+  return `Extract travel booking details from the customer's WhatsApp message (it may be English, Tamil, Malayalam, Hindi, or Tamil/Malayalam written in English letters; a voice note arrives as its transcript and may have small transcription errors). Use the recent conversation (the customer's, the bot's and staff messages) to understand short or follow-up answers — "2", "next week", "no need", "not coming back" — as answers to the question just asked.
 Return ONLY compact JSON with any of these keys that the customer actually gave — leave a key out when it wasn't given, never guess:
 ${keys.map(k=>`- ${k}: ${SLOT_HELP[k]||k}`).join('\n')}
-Write city and country names in English (e.g. "Trichy", "Dubai", "Saudi Arabia").`;
+Write city and country names in English (e.g. "Trichy", "Dubai", "Saudi Arabia").${kind==='flight'?`
+If the customer says they don't need the return / aren't coming back / only going (in any language), trip_type is "one_way".
+If they give several departure cities to compare ("Bangalore, or else Kozhikode or Kochi — whichever is cheaper"), put them all in "from" separated by " / ".`:''}`;
 }
 export function trParseExtraction(raw, kind){
   let o=null;
@@ -119,6 +121,20 @@ const QUESTIONS={
   country:'Which country is the visa for? 🛂', visa_type:'Which visa — visit, tourist, employment or business?', nationality:'What is the passport nationality?',
   travel_date:'When are you planning to travel? 📅', destination:'Which destination are you looking at? 🏝️',
 };
+// Asked again after an answer that didn't give it: an apology first (so it never reads as the
+// bot ignoring them — and never as a duplicate of the last message), with tap options when there are
+// fixed answers.
+export const TR_SORRY='Sorry, I didn\'t catch that 🙂';
+export function trSlotButtons(kind, slot){
+  if(kind==='flight'&&slot==='trip_type') return [{title:'One-way',value:'one way'},{title:'Return',value:'return'}];
+  if(kind==='umrah'&&slot==='room_sharing') return [{title:'Double',value:'double'},{title:'Triple',value:'triple'},{title:'Quad',value:'quad'}];
+  return [];
+}
+// Recent chat for the extraction prompt: the last few turns, staff replies marked as staff.
+export function trRecentChat(history=[], n=6){
+  return (history||[]).filter(m=>m&&String(m.content??m.text??'').trim()).slice(-n)
+    .map(m=>`${m.role==='assistant'?(m.by==='agent'?'Staff':m.by==='template'?'Business (template)':'Bot'):'Customer'}: ${String(m.content??m.text).replace(/\s+/g,' ').slice(0,300)}`).join('\n');
+}
 export function trQuestion(kind, slot){
   if(kind==='umrah' && slot==='from') return 'Which city will you start from?';
   if(kind==='umrah' && slot==='pax') return 'How many people are travelling?';
