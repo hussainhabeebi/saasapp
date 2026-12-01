@@ -3234,6 +3234,11 @@ const ROLES = {
                   <select class="form-input" id="cfgBpStrictWait"><option value="10">10 seconds</option><option value="20">20 seconds</option><option value="30">30 seconds</option><option value="0">Don’t wait</option></select></div>
               </div>
             </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)" id="bpSilentBlock">
+              <label class="form-label">🤫 Silent for unknown questions</label>
+              <div class="s-note">A question outside your business (general knowledge, news, other companies…) or one your bot information doesn’t answer gets no reply at all — no guess, no “let me check”, no handover. The bot simply waits for the customer’s next question. Greetings, thanks and short questions about your services are still answered. Not included in “Turn all on”.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bp_silent_unknown"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
             <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px">
               <button class="save-btn" id="saveBotPersona">Save</button>
               <span class="save-msg" id="saveBotPersonaMsg"></span>
@@ -3242,7 +3247,7 @@ const ROLES = {
         </div>
 
         <!-- Persona & Tone → extra switches (cloudflare-worker/bot-persona.js bpOfficeConfig / bpAgentConfig).
-             Separate from the fourteen Human-like chat switches: both are off until the account turns them on. -->
+             Separate from the fifteen Human-like chat switches: both are off until the account turns them on. -->
         <div class="card" style="margin-bottom:14px" id="bpOfficeCard">
           <div class="settings-section" style="margin-bottom:0">
             <div class="s-head">🕔 Office hours &amp; WhatsApp agent</div>
@@ -16288,10 +16293,12 @@ const TR_TOGGLE_KEYS=['tr_fallback_menu','tr_fare_collect','tr_doc_detect'];
 // Settings → Persona & Tone → 🧑 Human-like chat (cloudflare-worker/bot-persona.js). Same shape as
 // Reply Quality: a bot_config boolean per switch, deleted when off.
 const BP_TOGGLE_KEYS=['bp_split_messages','bp_ban_phrases','bp_calm_punctuation','bp_mirror_customer','bp_answer_first','bp_one_question',
-  'bp_read_typing','bp_human_hours','bp_refer_back','bp_empathy','bp_back_off','bp_media_guard','bp_previous_answers','bp_strict_relevance'];
-// 🎯 Reply only when needed hands photos to the team, so "Turn all on" leaves it as it is.
+  'bp_read_typing','bp_human_hours','bp_refer_back','bp_empathy','bp_back_off','bp_media_guard','bp_previous_answers','bp_strict_relevance','bp_silent_unknown'];
+// 🎯 Reply only when needed hands photos to the team and 🤫 Silent for unknown questions leaves some
+// messages unanswered, so "Turn all on" leaves both as they are.
+const BP_APPLY_ALL_SKIP=['bp_strict_relevance','bp_silent_unknown'];
 function bpApplyAll(){
-  BP_TOGGLE_KEYS.filter(key=>key!=='bp_strict_relevance').forEach(key=>{ $id('cfg_'+key).value='Yes'; });
+  BP_TOGGLE_KEYS.filter(key=>!BP_APPLY_ALL_SKIP.includes(key)).forEach(key=>{ $id('cfg_'+key).value='Yes'; });
   $id('saveBotPersonaMsg').textContent='All switches selected — press Save';
 }
 $id('saveBotPersona').addEventListener('click',async()=>{
