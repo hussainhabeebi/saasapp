@@ -83,6 +83,7 @@ export const UO_CAN={
   refund_approve:['manager'],
   refund_pay:['manager','accounts'],
   price_override:['manager'],
+  trip_close:['manager'],
   export_manifest:ALL,
   export_financial:['manager','accounts'],
   readiness:['manager','operations'],
