@@ -193,6 +193,30 @@ test('Visas: the small Edit button changes a standalone visa\'s price and the ba
   await page.click('#app tbody tr button:has-text("Open")');
   await page.click('#modal button:has-text("History")');
   await expect(page.locator('#modal')).toContainText('price: 550→600');
+  await page.click('#modal button:has-text("✕")');
+  // Customer pays 700 → Overpaid by 125; the popup offers to correct the price or refund the extra.
+  await page.click('#app tbody tr button:has-text("Open")');
+  await page.click('#modal button:has-text("+ Take payment")');
+  await page.locator('#payF [name=amount]').fill('700');
+  await page.locator('#payF [name=method]').selectOption({ index: 0 });
+  const popup = page.waitForEvent('popup');
+  await page.click('#modal button:has-text("Save & print receipt")');
+  await (await popup).close();
+  await expect(page.locator('#app tbody tr')).toContainText('Overpaid · +QAR 125');
+  await page.click('#app tbody tr button:has-text("Open")');
+  await expect(page.locator('#modal')).toContainText('QAR 125 extra');
+  await page.click('#modal button:has-text("Refund QAR 125")');
+  await expect(page.locator('#rfF [name=deduction]')).toHaveValue('575');
+  await page.click('#modal button:has-text("Cancel")');
+  // Correcting the price instead: the form previews the result before saving.
+  await page.click('#app tbody tr button:has-text("Open")');
+  await page.click('#modal button:has-text("Correct price")');
+  await page.locator('#veF [name=price]').fill('725');
+  await expect(page.locator('#vePrev')).toContainText('Paid');
+  await expect(page.locator('#vePrev')).not.toContainText('Overpaid');
+  await page.click('#modal button:has-text("Save")');
+  await expect(page.locator('#app tbody tr')).toContainText('Paid');
+  await expect(page.locator('#app tbody tr')).not.toContainText('Overpaid');
 });
 
 test('Modules: Umrah Finance has its own switch, offered only once Umrah Ops is on', async ({ page }) => {
