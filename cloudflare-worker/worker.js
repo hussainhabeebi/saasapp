@@ -8382,6 +8382,162 @@ export function metaGraphVersion(env){ const v=String(env?.META_GRAPH_VERSION||'
 export function handleChannelsMetaConfig(request, env){
   return json({app_id:env.META_APP_ID?String(env.META_APP_ID):null, config_id:env.META_WHATSAPP_CONFIG_ID?String(env.META_WHATSAPP_CONFIG_ID):null, api_version:metaGraphVersion(env)});
 }
+// The steps after Meta access is in hand, shared by Embedded Signup (customer's own token) and the
+// admin "Recover WhatsApp" flow (Onshope's System User token): register a new number, subscribe the
+// app, create the client's Chatwoot WhatsApp inbox, wire the engine webhook, save the credentials.
+// Returns {inbox_id, display_phone} or {error, status}.
+async function finishWhatsappInbox(env, c, clientId, G, {waba_id, phone_number_id, wa_token, coexist=false, register}){
+  // A new Cloud API number stays "Pending" (can't send or receive) until it's registered — Chatwoot's
+  // own embedded signup does this too. Best-effort: an already-registered number just errors here.
+  // Never for coexistence — that number stays registered on the WhatsApp Business app.
+  if(!coexist && register!==false){
+    const pin=String(100000+(crypto.getRandomValues(new Uint32Array(1))[0]%900000));
+    await fetch(`${G}/${phone_number_id}/register`, {method:'POST', headers:{Authorization:`Bearer ${wa_token}`, 'Content-Type':'application/json'}, body:JSON.stringify({messaging_product:'whatsapp', pin})}).catch(()=>{});
+  }
+
+  // Best-effort — a failure here shouldn't block the connection; it can be re-subscribed from Meta Business Manager.
+  // Coexistence also subscribes smb_message_echoes, so replies the business sends from the WhatsApp
+  // Business app on the phone reach Chatwoot (and the bot treats them as a person replying).
+  await fetch(`${G}/${waba_id}/subscribed_apps`, coexist
+    ?{method:'POST', headers:{Authorization:`Bearer ${wa_token}`, 'Content-Type':'application/json'}, body:JSON.stringify({subscribed_fields:['messages','smb_message_echoes']})}
+    :{method:'POST', headers:{Authorization:`Bearer ${wa_token}`}}).catch(()=>{});
+
+  const phoneR=await fetch(`${G}/${phone_number_id}?fields=display_phone_number`, {headers:{Authorization:`Bearer ${wa_token}`}});
+  const phoneData=await phoneR.json().catch(()=>({}));
+  const phone_number=phoneData?.display_phone_number||'';
+
+  const inboxR=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/inboxes`, {
+    method:'POST', headers:{api_access_token:c.chatwoot_token, 'Content-Type':'application/json'},
+    body:JSON.stringify({
+      name:`WhatsApp${phone_number?' - '+phone_number:''}`,
+      channel:{type:'whatsapp', phone_number, provider:'whatsapp_cloud', provider_config:{business_account_id:waba_id, phone_number_id, api_key:wa_token}}
+    })
+  });
+  const inbox=await inboxR.json().catch(()=>({}));
+  if(!inboxR.ok||!inbox?.id) return {error:'Chatwoot inbox creation failed: '+(inbox?.message||('HTTP '+inboxR.status)), status:502};
+
+  // Best-effort — wires this Worker's /engine/webhook onto the new inbox (see
+  // engineSyncChatwootWebhook) so no manual paste-in-Chatwoot step is needed, for every industry.
+  // If this fails, it can still be added/fixed from Chatwoot's own UI, or re-synced later by
+  // resaving any Settings field (handleNocodbPassthrough re-checks it on every CLIENTS PATCH).
+  await engineSyncChatwootWebhook(env, {...c, chatwoot_inbox_id:String(inbox.id)});
+
+  // wa_phone_id is Meta's internal phone-number-id (needed for API calls), not something a
+  // customer can dial — wa_display_phone is the actual number (e.g. "+91 94969 71950") and is
+  // what the public storefront's "Order on WhatsApp" links use, so they open the exact same
+  // WhatsApp thread this bot/inbox replies from instead of a different, unrelated number.
+  await ensureClientColumns(env, [META_CHANNEL_CREDENTIALS_FIELD]);
+  const credential={inbox_id:String(inbox.id),waba_id,wa_token,wa_phone_id:phone_number_id,display_phone:phone_number};
+  const patch={[META_CHANNEL_CREDENTIALS_FIELD]:JSON.stringify(mergeMetaChannelCredential(c,credential))};
+  // Keep legacy fields pinned to the first connection so old callers and single-channel accounts
+  // behave exactly as before. New callers select from the per-inbox map.
+  if(!c.chatwoot_inbox_id) Object.assign(patch,{chatwoot_inbox_id:String(inbox.id),waba_id,wa_token,wa_phone_id:phone_number_id,wa_display_phone:phone_number});
+  await patchClientFields(env, clientId, patch);
+  return {inbox_id:String(inbox.id), display_phone:phone_number};
+}
+
+/* ── Admin: Recover WhatsApp ──────────────────────────────────────────────
+   A customer can finish Meta's Embedded Signup window without this app ever getting the one-time
+   code (window closed early, a lost message) — Meta then shares their WhatsApp Business Account
+   with Onshope's business, but no inbox is created: an orphan. The code can't be recovered, so this
+   uses Onshope's own System User token instead (Cloudflare secrets META_SYSTEM_USER_TOKEN and
+   META_BUSINESS_ID) to list every account customers have shared and connect one to a client.
+   Admin-only on purpose: that token sees every customer's shared account. ── */
+function adminWaConfigError(env){
+  if(!env.META_SYSTEM_USER_TOKEN||!env.META_BUSINESS_ID) return 'Set the META_SYSTEM_USER_TOKEN and META_BUSINESS_ID Worker secrets (Onshope\'s System User token and Business ID from Meta Business Settings) to use Recover WhatsApp.';
+  return '';
+}
+// phone number id / business account id → {client_id, client_name}, across every client, including
+// secondary numbers kept in meta_channel_credentials.
+async function waOwnershipIndex(env){
+  const phones={}, wabas={};
+  for(let offset=0; offset<10000; offset+=200){
+    const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records?limit=200&offset=${offset}`);
+    if(!r.ok) throw new Error('Failed to load clients: HTTP '+r.status);
+    const data=await r.json().catch(()=>({}));
+    const list=data?.list||[];
+    for(const c of list){
+      const who={client_id:c.Id, client_name:c.client_name||`Client ${c.Id}`};
+      if(c.wa_phone_id) phones[String(c.wa_phone_id)]=who;
+      if(c.waba_id) wabas[String(c.waba_id)]=who;
+      for(const x of parseMetaChannelCredentials(c)){
+        if(x.wa_phone_id) phones[String(x.wa_phone_id)]=who;
+        if(x.waba_id) wabas[String(x.waba_id)]=who;
+      }
+    }
+    if(list.length<200 || data?.pageInfo?.isLastPage) break;
+  }
+  return {phones, wabas};
+}
+async function metaGetJson(url, token){
+  const r=await fetch(url, {headers:{Authorization:`Bearer ${token}`}});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(d?.error?.message||('HTTP '+r.status));
+  return d;
+}
+const WA_PHONE_FIELDS='id,display_phone_number,verified_name,status,platform_type,is_on_biz_app,code_verification_status';
+// GET /admin/whatsapp/shared-accounts — every WhatsApp Business Account customers shared with
+// Onshope, each number marked with the client it's connected to (or none = orphaned).
+export async function handleAdminWaSharedAccounts(request, env){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  const cfgErr=adminWaConfigError(env); if(cfgErr) return json({error:cfgErr}, 400);
+  const G=`https://graph.facebook.com/${metaGraphVersion(env)}`, T=env.META_SYSTEM_USER_TOKEN;
+  let wabas=[];
+  try{
+    let next=`${G}/${encodeURIComponent(env.META_BUSINESS_ID)}/client_whatsapp_business_accounts?fields=id,name,owner_business_info&limit=100`;
+    for(let i=0; next && i<20; i++){ const d=await metaGetJson(next, T); wabas.push(...(d.data||[])); next=d?.paging?.next||''; }
+  }catch(e){ return json({error:'Meta: could not list shared WhatsApp accounts — '+e.message}, 502); }
+  let own;
+  try{ own=await waOwnershipIndex(env); }catch(e){ return json({error:e.message}, 502); }
+  const accounts=await Promise.all(wabas.map(async w=>{
+    let numbers=[], error='';
+    try{ numbers=(await metaGetJson(`${G}/${w.id}/phone_numbers?fields=${WA_PHONE_FIELDS}&limit=100`, T)).data||[]; }
+    catch(e){ error=e.message; }
+    return {waba_id:String(w.id), name:w.name||'', owner_business:w.owner_business_info?.name||'', connected_to:own.wabas[String(w.id)]||null, error,
+      numbers:numbers.map(n=>({phone_number_id:String(n.id), display_phone:n.display_phone_number||'', verified_name:n.verified_name||'', status:n.status||'', platform_type:n.platform_type||'', on_business_app:!!n.is_on_biz_app, connected_to:own.phones[String(n.id)]||null}))};
+  }));
+  return json({ok:true, accounts});
+}
+// POST /admin/whatsapp/recover {client_id, waba_id, phone_number_id} — connects a shared number to
+// a client exactly as Embedded Signup would have, using Onshope's System User token.
+export async function handleAdminWaRecover(request, env){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  const cfgErr=adminWaConfigError(env); if(cfgErr) return json({error:cfgErr}, 400);
+  const body=await request.json().catch(()=>({}));
+  const clientId=Number(body.client_id), waba_id=String(body.waba_id||''), phone_number_id=String(body.phone_number_id||'');
+  if(!clientId||!waba_id||!phone_number_id) return json({error:'client_id, waba_id and phone_number_id are required'}, 400);
+  const G=`https://graph.facebook.com/${metaGraphVersion(env)}`, T=env.META_SYSTEM_USER_TOKEN;
+  const c=await getClientByIdFresh(env, clientId).catch(()=>null);
+  if(!c) return json({error:'Client not found'}, 404);
+  if(!c.chatwoot_account_id||!c.chatwoot_token||!c.chatwoot_base) return json({error:'This client has no Chatwoot account yet — create it first (Settings → Channels → Create Chatwoot Account).'}, 400);
+  if(clientHasWaPhone(c, phone_number_id)) return json({error:'This number is already connected to this client.'}, 409);
+  let own;
+  try{ own=await waOwnershipIndex(env); }catch(e){ return json({error:e.message}, 502); }
+  const taken=own.phones[phone_number_id];
+  if(taken && String(taken.client_id)!==String(clientId)) return json({error:`This number is already connected to ${taken.client_name} (#${taken.client_id}).`}, 409);
+
+  // The number must really be on that business account, as Onshope's token sees it.
+  let number;
+  try{ number=((await metaGetJson(`${G}/${waba_id}/phone_numbers?fields=${WA_PHONE_FIELDS}&limit=100`, T)).data||[]).find(n=>String(n.id)===phone_number_id); }
+  catch(e){ return json({error:'Meta: could not read this WhatsApp account with Onshope\'s System User token — '+e.message}, 502); }
+  if(!number) return json({error:'That phone number is not on this WhatsApp Business Account.'}, 400);
+
+  // Best-effort: give Onshope's System User full control of the account, so its token can message.
+  let assigned=false;
+  try{
+    const me=await metaGetJson(`${G}/me?fields=id`, T);
+    const ar=await fetch(`${G}/${waba_id}/assigned_users?user=${encodeURIComponent(me.id)}&tasks=${encodeURIComponent('["MANAGE"]')}`, {method:'POST', headers:{Authorization:`Bearer ${T}`}});
+    assigned=ar.ok;
+  }catch(e){}
+
+  const coexist=!!number.is_on_biz_app;
+  // Register only a number that isn't on Cloud API yet; never one on the WhatsApp Business app.
+  const register=!coexist && number.platform_type!=='CLOUD_API';
+  const done=await finishWhatsappInbox(env, c, clientId, G, {waba_id, phone_number_id, wa_token:T, coexist, register});
+  if(done.error) return json({error:done.error}, done.status||502);
+  return json({ok:true, client_id:clientId, chatwoot_inbox_id:done.inbox_id, waba_id, wa_phone_id:phone_number_id, display_phone:done.display_phone||number.display_phone_number||'', registered:register, coexistence:coexist, system_user_assigned:assigned});
+}
+
 // True when this client already has this Meta phone number connected (any of its WhatsApp inboxes) —
 // connecting it again would only create a duplicate Chatwoot inbox for the same number.
 function clientHasWaPhone(c, phoneId){
@@ -8459,53 +8615,9 @@ export async function handleChannelsWhatsappConnect(request, env){
     if(clientHasWaPhone(c, phone_number_id)) return json({error:WA_ALREADY_CONNECTED}, 409);
   }
 
-  // A new Cloud API number stays "Pending" (can't send or receive) until it's registered — Chatwoot's
-  // own embedded signup does this too. Best-effort: an already-registered number just errors here.
-  // Never for coexistence — that number stays registered on the WhatsApp Business app.
-  if(!coexist){
-    const pin=String(100000+(crypto.getRandomValues(new Uint32Array(1))[0]%900000));
-    await fetch(`${G}/${phone_number_id}/register`, {method:'POST', headers:{Authorization:`Bearer ${wa_token}`, 'Content-Type':'application/json'}, body:JSON.stringify({messaging_product:'whatsapp', pin})}).catch(()=>{});
-  }
-
-  // Best-effort — a failure here shouldn't block the connection; it can be re-subscribed from Meta Business Manager.
-  // Coexistence also subscribes smb_message_echoes, so replies the business sends from the WhatsApp
-  // Business app on the phone reach Chatwoot (and the bot treats them as a person replying).
-  await fetch(`${G}/${waba_id}/subscribed_apps`, coexist
-    ?{method:'POST', headers:{Authorization:`Bearer ${wa_token}`, 'Content-Type':'application/json'}, body:JSON.stringify({subscribed_fields:['messages','smb_message_echoes']})}
-    :{method:'POST', headers:{Authorization:`Bearer ${wa_token}`}}).catch(()=>{});
-
-  const phoneR=await fetch(`${G}/${phone_number_id}?fields=display_phone_number`, {headers:{Authorization:`Bearer ${wa_token}`}});
-  const phoneData=await phoneR.json().catch(()=>({}));
-  const phone_number=phoneData?.display_phone_number||'';
-
-  const inboxR=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/inboxes`, {
-    method:'POST', headers:{api_access_token:c.chatwoot_token, 'Content-Type':'application/json'},
-    body:JSON.stringify({
-      name:`WhatsApp${phone_number?' - '+phone_number:''}`,
-      channel:{type:'whatsapp', phone_number, provider:'whatsapp_cloud', provider_config:{business_account_id:waba_id, phone_number_id, api_key:wa_token}}
-    })
-  });
-  const inbox=await inboxR.json().catch(()=>({}));
-  if(!inboxR.ok||!inbox?.id) return json({error:'Chatwoot inbox creation failed: '+(inbox?.message||('HTTP '+inboxR.status))}, 502);
-
-  // Best-effort — wires this Worker's /engine/webhook onto the new inbox (see
-  // engineSyncChatwootWebhook) so no manual paste-in-Chatwoot step is needed, for every industry.
-  // If this fails, it can still be added/fixed from Chatwoot's own UI, or re-synced later by
-  // resaving any Settings field (handleNocodbPassthrough re-checks it on every CLIENTS PATCH).
-  await engineSyncChatwootWebhook(env, {...c, chatwoot_inbox_id:String(inbox.id)});
-
-  // wa_phone_id is Meta's internal phone-number-id (needed for API calls), not something a
-  // customer can dial — wa_display_phone is the actual number (e.g. "+91 94969 71950") and is
-  // what the public storefront's "Order on WhatsApp" links use, so they open the exact same
-  // WhatsApp thread this bot/inbox replies from instead of a different, unrelated number.
-  await ensureClientColumns(env, [META_CHANNEL_CREDENTIALS_FIELD]);
-  const credential={inbox_id:String(inbox.id),waba_id,wa_token,wa_phone_id:phone_number_id,display_phone:phone_number};
-  const patch={[META_CHANNEL_CREDENTIALS_FIELD]:JSON.stringify(mergeMetaChannelCredential(c,credential))};
-  // Keep legacy fields pinned to the first connection so old callers and single-channel accounts
-  // behave exactly as before. New callers select from the per-inbox map.
-  if(!c.chatwoot_inbox_id) Object.assign(patch,{chatwoot_inbox_id:String(inbox.id),waba_id,wa_token,wa_phone_id:phone_number_id,wa_display_phone:phone_number});
-  await patchClientFields(env, payload.cid, patch);
-  return json({ok:true, chatwoot_inbox_id:String(inbox.id), waba_id, wa_phone_id:phone_number_id});
+  const done=await finishWhatsappInbox(env, c, payload.cid, G, {waba_id, phone_number_id, wa_token, coexist});
+  if(done.error) return json({error:done.error}, done.status||502);
+  return json({ok:true, chatwoot_inbox_id:done.inbox_id, waba_id, wa_phone_id:phone_number_id});
 }
 
 // POST /channels/whatsapp/extract-meta-creds
@@ -50903,6 +51015,8 @@ export default {
       else if(url.pathname==='/admin/clients-billing' && request.method==='GET'){ res=await handleAdminClientsBilling(request, env); }
       else if(url.pathname==='/admin/clients/health-run' && request.method==='POST'){ res=await handleAdminClientHealthRun(request, env); }
       else if(url.pathname==='/admin/clients/delete' && request.method==='POST'){ res=await handleAdminClientDelete(request, env); }
+      else if(url.pathname==='/admin/whatsapp/shared-accounts' && request.method==='GET'){ res=await handleAdminWaSharedAccounts(request, env); }
+      else if(url.pathname==='/admin/whatsapp/recover' && request.method==='POST'){ res=await handleAdminWaRecover(request, env); }
       else if(url.pathname==='/admin/backfill-engine-webhooks' && request.method==='POST'){ res=await handleAdminBackfillEngineWebhooks(request, env); }
       else if(url.pathname==='/admin/billing-refresh' && request.method==='POST'){ res=await handleAdminBillingRefresh(request, env); }
       else if(url.pathname==='/admin/billing-portal-link' && request.method==='POST'){ res=await handleAdminBillingPortalLink(request, env); }
