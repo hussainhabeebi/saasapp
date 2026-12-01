@@ -408,7 +408,10 @@ export function uoTripSheet(kind,{departure,buses,bookings,passengers,visas,payB
   const K=UO_EXPORT_KINDS[kind]; if(!K) return {error:'Unknown export.'};
   const busById=new Map(buses.map(b=>[Number(b.id),b]));
   const visaByP=new Map(visas.filter(v=>v.passenger_id&&!['rejected','cancelled'].includes(v.visa_status)).map(v=>[Number(v.passenger_id),v]));
-  const live=bookings.filter(b=>b.status==='confirmed').sort((a,b)=>String(a.ref).localeCompare(String(b.ref)));
+  // Linked family bookings stay next to each other (ordered by the family's first booking ref).
+  const famFirst=new Map(); for(const b of [...bookings].sort((a,b)=>String(a.ref).localeCompare(String(b.ref)))) if(b.family_key&&!famFirst.has(b.family_key)) famFirst.set(b.family_key,String(b.ref));
+  const ordKey=b=>(b.family_key&&famFirst.get(b.family_key))||String(b.ref);
+  const live=bookings.filter(b=>b.status==='confirmed').sort((a,b)=>ordKey(a).localeCompare(ordKey(b))||String(a.ref).localeCompare(String(b.ref)));
   const paxOf=b=>passengers.filter(p=>Number(p.booking_id)===Number(b.id)&&p.status!=='cancelled').sort((x,y)=>(x.seq||0)-(y.seq||0));
   const busLabel=b=>{ const bus=busById.get(Number(b.bus_id)); return bus?(bus.label+(bus.registration?` (${bus.registration})`:'')):''; };
   const title=`${K.title} — ${departure.package} ${departure.depart_date}${buses.length===1?' · '+busLabel({bus_id:buses[0].id}):''}`;
@@ -425,8 +428,8 @@ export function uoTripSheet(kind,{departure,buses,bookings,passengers,visas,payB
   }
   if(kind==='seats'){
     const rows=[]; let sl=0;
-    for(const b of live){ const ps=paxOf(b); ps.forEach((p,i)=>rows.push([++sl, p.seat_no||'', p.full_name, i===0?b.ref:'', i===0?ps.length:'', i===0?cap(b.group_type):'', cap(p.relationship), cap(p.pax_type), p.needs_seat?'Yes':'No (lap)', busLabel(b)])); }
-    return {title, columns:['Sl. No.','Seat','Full name','Booking ref','Group size','Family / bachelor','Relationship','Adult / child / infant','Needs seat','Bus'], rows};
+    for(const b of live){ const ps=paxOf(b); ps.forEach((p,i)=>rows.push([++sl, p.seat_no||'', p.full_name, i===0?b.ref:'', i===0?ps.length:'', i===0?cap(b.group_type):'', i===0?(b.family_name||''):'', cap(p.relationship), cap(p.pax_type), p.needs_seat?'Yes':'No (lap)', busLabel(b)])); }
+    return {title, columns:['Sl. No.','Seat','Full name','Booking ref','Group size','Family / bachelor','Family group','Relationship','Adult / child / infant','Needs seat','Bus'], rows};
   }
   if(kind==='pending'){
     const rows=[]; let sl=0;

@@ -560,6 +560,64 @@ test('Cross-links: booking ↔ visa ↔ trip ↔ receipt ↔ refund all open eac
   await expect(page.locator('#modal .mh h3')).toContainText('UB-000001');
 });
 
+test('Family groups: link separate bookings as one family, from the table, the popup and the import', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await newDeparture(page);
+  // Import with "separate bookings, linked as one family".
+  const buf = xlsx([
+    ['Family / Group No', 'Full name', 'Passport No', 'Mobile'],
+    ['F1', 'FATHIMA SOOPPY', 'A1000001', '+974 5550 1111'],
+    ['F1', 'RASHID KOOTTAKKAL', 'A1000002', '+974 5550 2222'],
+    ['B1', 'SOLO TRAVELLER', 'A1000003', '+974 5550 3333'],
+    ['B2', 'SECOND SOLO', 'A1000004', '+974 5550 4444'],
+  ]);
+  await page.click('button:has-text("Import sheet")');
+  await page.locator('#impFileIn').setInputFiles({ name: 'fam.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: buf });
+  await expect(page.locator('#impMap [data-f=group]')).toHaveValue('0');
+  await page.locator('#impMode').selectOption('link');
+  await expect(page.locator('#impCount')).toHaveText('4 bookings · 4 travellers will be imported · 1 family linked');
+  await page.click('#impGo');
+  await expect(page.locator('#impErr')).toContainText('4 bookings created · 1 family linked');
+  await page.click('#modal button:has-text("Cancel")');
+  const rows = page.locator('#bkTable tbody tr');
+  await expect(rows).toHaveCount(4);
+  await expect(rows.nth(0)).toContainText('👪 FATHIMA SOOPPY family');
+  await expect(rows.nth(1)).toContainText('👪 FATHIMA SOOPPY family');
+  await expect(page.locator('#depSum')).toContainText('1 linked family');
+  // Popup shows who they travel with, as links.
+  await rows.nth(0).click();
+  await expect(page.locator('#bkFamily')).toContainText('travelling with');
+  await expect(page.locator('#bkFamily')).toContainText('RASHID KOOTTAKKAL');
+  await page.click('#modal .mh button:has-text("✕")');
+  // Link the two solos from the table's tick-boxes.
+  await page.locator('#bkTable tbody tr', { hasText: 'SOLO TRAVELLER' }).locator('[data-fam]').check();
+  await expect(page.locator('#famBtn')).toBeHidden();
+  await page.locator('#bkTable tbody tr', { hasText: 'SECOND SOLO' }).locator('[data-fam]').check();
+  page.once('dialog', d => d.accept('Solo cousins'));
+  await page.click('#famBtn:has-text("Link 2 as family")');
+  await expect(page.locator('#bkTable tbody tr', { hasText: 'SECOND SOLO' })).toContainText('👪 Solo cousins');
+  await expect(page.locator('#depSum')).toContainText('2 linked families');
+  // Unlink one: a family of one is released too.
+  await page.locator('#bkTable tbody tr', { hasText: 'SECOND SOLO' }).click();
+  page.once('dialog', d => d.accept());
+  await page.click('#bkFamily button:has-text("Unlink")');
+  await expect(page.locator('#bkFamily')).toContainText('Same family as');
+  await page.click('#modal .mh button:has-text("✕")');
+  await expect(page.locator('#bkTable')).not.toContainText('Solo cousins');
+  // Link from the popup's "Same family as" picker into the existing family.
+  await page.locator('#bkTable tbody tr', { hasText: 'SOLO TRAVELLER' }).click();
+  const v = await page.locator('#famWith option', { hasText: 'FATHIMA SOOPPY' }).first().getAttribute('value');
+  await page.locator('#famWith').selectOption(v);
+  page.once('dialog', d => d.accept());
+  await page.click('#bkFamily button:has-text("Link")');
+  await expect(page.locator('#bkTable tbody tr', { hasText: 'SOLO TRAVELLER' })).toContainText('👪 FATHIMA SOOPPY family');
+  // Seat / family list export carries the family group.
+  const ex = await page.evaluate(async () => api('GET', `/umrah-ops/export?departure_id=${S.depId}&kind=seats`));
+  expect(ex.columns).toContain('Family group');
+  expect(ex.rows.filter(r => r.includes('FATHIMA SOOPPY family')).length).toBe(3);
+});
+
 test('Modules: Umrah Finance has its own switch, offered only once Umrah Ops is on', async ({ page }) => {
   const client = await backend(page);
   await page.goto(TA, { waitUntil: 'domcontentloaded' });

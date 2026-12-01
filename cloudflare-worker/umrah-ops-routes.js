@@ -13,6 +13,8 @@
    POST /umrah-ops/bookings/action {id, action: confirm|hold|waitlist|cancel|transfer|readiness}
    POST /umrah-ops/bookings/import {departure_id, bus_id, groups:[…]}
    POST /umrah-ops/bookings/remind {id, channel}  logs a balance reminder sent by staff
+   POST /umrah-ops/bookings/family {ids, name} | {id, unlink:true}
+        Links separate bookings on one trip as a family group (money stays per booking).
    POST /umrah-ops/passports/check {passports, departure_id}  → bookings on current / upcoming trips
    POST /umrah-ops/departures/close {id, action:'check'|'close'|'reopen', note, force}
         A closed trip (after return) is read-only: no booking, payment or refund changes until a
@@ -667,6 +669,41 @@ export async function handleUmrahOps(request,env,deps){
     await env.DB.prepare(`UPDATE uo_bookings SET data_json=? WHERE id=?`).bind(JSON.stringify(data),row.id).run();
     await audit(env,cid,'booking',row.id,'balance_reminder',`${String(body.channel||'whatsapp').slice(0,20)}${body.balance!=null?' · balance '+uoMoney(body.balance):''}`,by);
     return json({ok:true, reminded_at:ts, reminders:data.reminders});
+  }
+  if(path==='/umrah-ops/bookings/family' && method==='POST'){
+    if(!uoCan(role,'bookings')) return deny();
+    const load=async ids=>((await env.DB.prepare(`SELECT id, ref, departure_id, status, data_json FROM uo_bookings WHERE client_id=? AND id IN (${ids.map(()=>'?').join(',')})`).bind(cid,...ids).all()).results||[]).map(r=>({...r,data:J(r.data_json,{})}));
+    const save=(r,data,action,detail)=>[env.DB.prepare(`UPDATE uo_bookings SET data_json=?, rev=rev+1, updated_by=?, updated_at=? WHERE id=?`).bind(JSON.stringify(data),by,ts,r.id), auditStmt(env,cid,'booking',r.id,action,detail,by)];
+    if(body.unlink){
+      const [r]=await load([Number(body.id)||0]); if(!r) return json({error:'Booking not found'},404);
+      { const lk=await closedTrip(env,cid,{departureId:r.departure_id}); if(lk) return fail(lk); }
+      const key=r.data.family_key; if(!key) return json({error:'This booking is not in a family group.'},400);
+      const {results:rest}=await env.DB.prepare(`SELECT id, ref, data_json FROM uo_bookings WHERE client_id=? AND departure_id=? AND id<>? AND json_extract(data_json,'$.family_key')=?`).bind(cid,r.departure_id,r.id,key).all();
+      const strip=d=>{ const o={...d}; delete o.family_key; delete o.family_name; return o; };
+      const stmts=save(r,strip(r.data),'family_unlinked',r.data.family_name||key);
+      // A family of one is no family: release the last member too.
+      if((rest||[]).length===1){ const x=rest[0]; stmts.push(...save(x,strip(J(x.data_json,{})),'family_unlinked',r.data.family_name||key)); }
+      await env.DB.batch(stmts);
+      return json({ok:true});
+    }
+    const ids=[...new Set((Array.isArray(body.ids)?body.ids:[]).map(Number).filter(Boolean))].slice(0,50);
+    if(ids.length<2) return json({error:'Pick at least two bookings to link as a family.'},400);
+    let rows=await load(ids);
+    if(rows.length!==ids.length) return json({error:'Booking not found'},404);
+    const depId=Number(rows[0].departure_id);
+    if(rows.some(r=>Number(r.departure_id)!==depId)) return json({error:'A family group can only link bookings on the same trip.'},400);
+    if(rows.some(r=>r.status==='cancelled')) return json({error:'A cancelled booking can\'t be linked.'},400);
+    { const lk=await closedTrip(env,cid,{departureId:depId}); if(lk) return fail(lk); }
+    // Bookings already in families: their whole families join this one.
+    const keys=[...new Set(rows.map(r=>r.data.family_key).filter(Boolean))];
+    if(keys.length){ const {results:more}=await env.DB.prepare(`SELECT id FROM uo_bookings WHERE client_id=? AND departure_id=? AND status<>'cancelled' AND json_extract(data_json,'$.family_key') IN (${keys.map(()=>'?').join(',')})`).bind(cid,depId,...keys).all();
+      const extra=(more||[]).map(m=>Number(m.id)).filter(i=>!ids.includes(i)); if(extra.length) rows=rows.concat(await load(extra)); }
+    rows.sort((a,b)=>String(a.ref).localeCompare(String(b.ref)));
+    const key=keys[0]||`FAM-${pad(await nextNo(env,cid,'family'),4)}`;
+    const name=String(body.name||'').trim().slice(0,80)||rows.find(r=>r.data.family_name)?.data.family_name||`${rows[0].data.main_name||rows[0].ref} family`;
+    const refs=rows.map(r=>r.ref).join(', ');
+    await env.DB.batch(rows.flatMap(r=>save(r,{...r.data,family_key:key,family_name:name,group_type:'family'},'family_linked',`${name} · ${refs}`)));
+    return json({ok:true, family_key:key, family_name:name, bookings:rows.map(r=>({id:r.id,ref:r.ref}))});
   }
   if(path==='/umrah-ops/passports/check' && method==='POST'){
     if(!uoCan(role,'bookings')) return deny();
