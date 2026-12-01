@@ -416,7 +416,7 @@ async function saveBus(depId,busId){ const f=formData($('busF')); try{ await api
 async function delBus(id){ if(!confirm('Remove this bus?')) return; try{ await api('DELETE','/umrah-ops/buses',{id}); closeModal(); render(); }catch(e){ $('busErr').textContent=e.message; } }
 
 /* ── booking form ── */
-const PX_FIELDS=['id','full_name','passport_no','passport_expiry','nationality','gender','dob','relationship','pax_type','chargeable','needs_seat','visa_need','visa_number','phone','qid','qid_expiry','seat_no','room','room_type','notes','pp_profile_id'];
+const PX_FIELDS=['id','full_name','passport_no','passport_expiry','nationality','gender','dob','relationship','pax_type','chargeable','needs_seat','visa_need','visa_type','visa_price','visa_number','phone','qid','qid_expiry','seat_no','room','room_type','notes','pp_profile_id'];
 let BF=null;
 function pxCard(p,i){
   return `<div class="px" data-i="${i}"><div class="ph">Traveller ${i+1}<span class="sp"></span>${upScanButton(i)}<span style="position:relative"><input placeholder="🔎 Find earlier traveller (name / passport / mobile)" style="width:290px" oninput="findTraveller(this,${i})"></span>${BF.px.length>1?`<button class="btn sm d" onclick="pxRemove(${i})">Remove</button>`:''}</div>
@@ -429,13 +429,16 @@ function pxCard(p,i){
   <label class="f">Adult / child / infant<select data-k="pax_type" onchange="pxType(${i},this.value)">${['adult','child','infant'].map(v=>`<option value="${v}"${(p.pax_type||'adult')===v?' selected':''}>${cap(v)}</option>`).join('')}</select></label>
   <label class="f chk"><input type="checkbox" data-k="chargeable"${p.chargeable!==false?' checked':''} onchange="bfPrice()"> Chargeable package</label>
   <label class="f chk"><input type="checkbox" data-k="needs_seat"${p.needs_seat!==false?' checked':''} onchange="bfPrice()"> Needs a seat</label>
-  <label class="f">Visa<select data-k="visa_need" onchange="bfPrice()">${[['required','Required (we apply)'],['existing','Has visa already'],['none','Not needed']].map(([v,l])=>`<option value="${v}"${(p.visa_need||'required')===v?' selected':''}>${l}</option>`).join('')}</select></label>
-  <label class="f">Existing visa no.<input data-k="visa_number" value="${esc(p.visa_number||'')}"></label>
+  <label class="f">Visa<select data-k="visa_need" onchange="pxRead();pxRender()">${[['required','Required (we apply)'],['existing','Has visa already'],['none','Not needed']].map(([v,l])=>`<option value="${v}"${(p.visa_need||'required')===v?' selected':''}>${l}</option>`).join('')}</select></label>
+  ${(p.visa_need||'required')==='required'?`<label class="f">Visa type<select data-k="visa_type">${pxVisaTypes(p.visa_type).map(v=>`<option value="${esc(v)}"${(p.visa_type||S.dep?.departure?.default_visa_type||'Saudi Umrah')===v?' selected':''}>${esc(v)}</option>`).join('')}</select></label>
+  <label class="f">Visa price (${esc(cur())})<input type="number" min="0" step="0.01" data-k="visa_price" value="${esc(p.visa_price??'')}" placeholder="${esc(BF.rates.visa_rate??'')} (trip rate)" oninput="bfPrice()"></label>`:''}
+  ${(p.visa_need||'required')==='existing'?`<label class="f">Existing visa no.<input data-k="visa_number" value="${esc(p.visa_number||'')}"></label>`:''}
   <label class="f">Mobile<input data-k="phone" value="${esc(p.phone||'')}"></label><label class="f">QID<input data-k="qid" value="${esc(p.qid||'')}"></label><label class="f">QID expiry<input type="date" data-k="qid_expiry" value="${esc(p.qid_expiry||'')}"></label>
   <label class="f">Seat no.<input data-k="seat_no" value="${esc(p.seat_no||'')}"></label><label class="f">Room<input data-k="room" value="${esc(p.room||'')}"></label>
   <label class="f">Room type<select data-k="room_type">${['','sharing','family','double','triple','quad'].map(v=>`<option value="${v}"${p.room_type===v?' selected':''}>${v?cap(v):'—'}</option>`).join('')}</select></label>
   </div></div>`;
 }
+function pxVisaTypes(cur){ return [...new Set([S.dep?.departure?.default_visa_type,...(S.cfg.visa_types||[]),cur].filter(Boolean))]; }
 function pxRead(){ document.querySelectorAll('#pxList .px').forEach(card=>{ const i=Number(card.dataset.i); const p=BF.px[i]; card.querySelectorAll('[data-k]').forEach(el=>{ p[el.dataset.k]=el.type==='checkbox'?el.checked:el.value; }); }); }
 function pxRender(){ $('pxList').innerHTML=BF.px.map(pxCard).join(''); $('pxList').querySelectorAll('input,select').forEach(el=>el.addEventListener('input',()=>bfPrice())); bfPrice(); }
 function pxAdd(){ pxRead(); BF.px.push({pax_type:'adult',visa_need:'required',relationship:''}); pxRender(); }
@@ -447,11 +450,13 @@ function bfPrice(){
   const r=BF.rates, ps=BF.px;
   const rate=t=>t==='adult'?+r.rate_adult||0:t==='child'?+(r.rate_child||r.rate_adult)||0:+r.rate_infant||0;
   const pk=ps.filter(p=>p.chargeable).reduce((s,p)=>s+rate(p.pax_type||'adult'),0);
-  const vis=ps.filter(p=>(p.visa_need||'required')==='required').length;
-  const va=vis*(+r.visa_rate||0);
+  const vl=ps.filter(p=>(p.visa_need||'required')==='required'), vis=vl.length;
+  const vp=p=>p.visa_price!==''&&p.visa_price!=null?+p.visa_price:(+r.visa_rate||0);
+  const va=vl.reduce((s,p)=>s+vp(p),0);
+  const vLines=Object.entries(vl.reduce((m,p)=>{ const k=`${p.visa_type||S.dep?.departure?.default_visa_type||'Visa'} @ ${money(vp(p))}`; m[k]=(m[k]||0)+1; return m; },{}));
   const tot=Math.max(0,pk+va+(+f.surcharge||0)-(+f.discount||0));
   const final=f.override_total!==''&&f.override_total!=null?+f.override_total:tot;
-  $('bkSum').innerHTML=`<span>Travellers / seats</span><b>${ps.length} / ${ps.filter(p=>p.needs_seat).length}</b><span>Packages (${ps.filter(p=>p.chargeable).length} chargeable)</span><b>${esc(money(pk))}</b><span>Visas (${vis} × ${esc(money(r.visa_rate))})</span><b>${esc(money(va))}</b>
+  $('bkSum').innerHTML=`<span>Travellers / seats</span><b>${ps.length} / ${ps.filter(p=>p.needs_seat).length}</b><span>Packages (${ps.filter(p=>p.chargeable).length} chargeable)</span><b>${esc(money(pk))}</b><span>Visas (${vis})${vLines.length?`<div class="muted" style="font-size:11px">${vLines.map(([k,n])=>`${n} × ${esc(k)}`).join('<br>')}</div>`:''}</span><b>${esc(money(va))}</b>
     ${+f.surcharge?`<span>Room surcharge</span><b>${esc(money(f.surcharge))}</b>`:''}${+f.discount?`<span>Discount</span><b>− ${esc(money(f.discount))}</b>`:''}
     <span style="font-weight:700">Total</span><b style="font-size:16px">${esc(money(final))}${final!==tot?` <span class="pill a">override</span>`:''}</b>`;
 }
@@ -540,7 +545,7 @@ async function openBooking(id){
       return `<tr style="${p.status==='cancelled'?'opacity:.45;text-decoration:line-through':''}"><td>${i+1}</td><td><b>${esc(p.full_name)}</b><div class="muted">${esc(cap(p.relationship||''))} ${esc(p.nationality||'')} ${esc(cap(p.gender||''))} ${p.dob?esc(fdate(p.dob)):''}</div></td>
       <td class="mono">${esc(p.passport_no||'—')}<div class="muted">${p.passport_expiry?'exp '+esc(fdate(p.passport_expiry)):''}</div></td>
       <td>${esc(cap(p.pax_type))}${p.chargeable?'':' <span class="pill m">free</span>'}${p.needs_seat?'':' <span class="pill m">no seat</span>'}</td><td>${esc(p.seat_no||'')} ${esc(p.room||'')}</td>
-      <td>${p.visa_need==='required'?(v?`${visaPill(v.visa_status)} <span class="mono">${esc(v.visa_number||'')}</span>`:'—'):p.visa_need==='existing'?`Existing <span class="mono">${esc(p.visa_number||'')}</span>`:'Not needed'}</td>
+      <td>${p.visa_need==='required'?(v?`${visaPill(v.visa_status)} <span class="mono">${esc(v.visa_number||'')}</span><div class="muted">${esc(v.visa_type||'')} · ${esc(money(v.price))}</div>`:'—'):p.visa_need==='existing'?`Existing <span class="mono">${esc(p.visa_number||'')}</span>`:'Not needed'}</td>
       <td class="issues">${p.status==='cancelled'?'':esc(iss.join(', '))}</td></tr>`; }).join('')}</tbody></table></div>
     <div class="row" style="align-items:flex-start;margin-top:14px;gap:20px">
       <div style="flex:1;min-width:280px"><h3>💳 Payments ${payPill(pay)}</h3>

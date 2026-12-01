@@ -173,7 +173,7 @@ function paxInsertStmt(env,cid,ref,depId,p,ts){
 }
 function visaFromPaxStmt(env,cid,bookingRef,seq,vref,p,dep,by,ts){
   const data={nationality:p.nationality,gender:p.gender,dob:p.dob,passport_expiry:p.passport_expiry,qid:p.qid,qid_expiry:p.qid_expiry,phone:p.phone,
-    visa_type:dep.default_visa_type||'Saudi Umrah', price:uoMoney(dep.visa_rate), cost:uoMoney(dep.visa_cost), discount:0, in_package:true, booked_on:todayIso()};
+    visa_type:p.visa_type||dep.default_visa_type||'Saudi Umrah', price:p.visa_price!=null?uoMoney(p.visa_price):uoMoney(dep.visa_rate), cost:uoMoney(dep.visa_cost), discount:0, in_package:true, booked_on:todayIso()};
   return env.DB.prepare(`INSERT INTO uo_visas (client_id, ref, booking_id, passenger_id, visa_status, delivery_status, full_name, passport_no, total, data_json, created_by, created_at, updated_by, updated_at)
     SELECT ?, ?, b.id, p.id, 'pending', 'not_sent', ?, ?, 0, ?, ?, ?, ?, ? FROM uo_passengers p JOIN uo_bookings b ON b.id=p.booking_id WHERE b.client_id=? AND b.ref=? AND p.seq=? AND p.status='active'`)
     .bind(cid,vref,p.full_name,p.passport_no,JSON.stringify(data),by,ts,by,ts,cid,bookingRef,seq);
@@ -300,8 +300,10 @@ async function editBooking(env,cid,by,role,body){
       if(id){
         stmts.push(env.DB.prepare(`UPDATE uo_passengers SET full_name=?, passport_no=?, phone_key=?, data_json=?, updated_at=? WHERE id=? AND client_id=? AND booking_id=? AND ${G}`)
           .bind(full_name,passport_no,uoPhoneKey(p.phone),JSON.stringify(rest),ts,id,cid,bk.id));
-        // Keep the linked visa's applicant details in step with the traveller.
-        stmts.push(env.DB.prepare(`UPDATE uo_visas SET full_name=?, passport_no=?, updated_at=? WHERE client_id=? AND passenger_id=? AND visa_status IN ('pending','submitted','awaiting') AND ${G}`).bind(full_name,passport_no,ts,cid,id));
+        // Keep the linked visa's applicant details, type and price in step with the traveller.
+        const vPrice=p.visa_price!=null?uoMoney(p.visa_price):uoMoney(bk.rates?.visa_rate);
+        stmts.push(env.DB.prepare(`UPDATE uo_visas SET full_name=?, passport_no=?, data_json=json_set(data_json,'$.price',?${p.visa_type?",'$.visa_type',?":''}), updated_at=? WHERE client_id=? AND passenger_id=? AND visa_status IN ('pending','submitted','awaiting') AND ${G}`)
+          .bind(full_name,passport_no,vPrice,...(p.visa_type?[p.visa_type]:[]),ts,cid,id));
       }else{
         const s=nextSeq++;
         stmts.push(env.DB.prepare(`INSERT INTO uo_passengers (client_id, booking_id, departure_id, seq, status, full_name, passport_no, phone_key, data_json, created_at, updated_at) SELECT ?,?,?,?, 'active', ?,?,?,?,?,? WHERE ${G}`)

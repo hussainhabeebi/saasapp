@@ -206,6 +206,9 @@ export function uoCleanPassenger(p,i=0){
     needs_seat:p?.needs_seat==null?pax_type!=='infant':!!p.needs_seat&&p.needs_seat!=='false'&&p.needs_seat!==0,
     visa_need:UO_VISA_NEEDS.includes(p?.visa_need)?p.visa_need:'required',
     visa_number:clip(p?.visa_number,40),
+    // Visa type and selling price for this traveller (blank price = the trip's / agent's visa rate).
+    visa_type:clip(p?.visa_type,60),
+    visa_price:p?.visa_price===''||p?.visa_price==null?null:posMoney(p.visa_price),
     qid:clip(p?.qid,20),
     qid_expiry:uoDay(p?.qid_expiry),
     phone:clip(p?.phone,30),
@@ -253,8 +256,8 @@ export function uoBookingPrice(passengers,dep,{discount=0,surcharge=0,override_t
   const rate=t=>t==='adult'?uoMoney(dep?.rate_adult):t==='child'?uoMoney(dep?.rate_child||dep?.rate_adult):uoMoney(dep?.rate_infant);
   const chargeableList=active.filter(p=>p.chargeable);
   const package_amount=uoMoney(chargeableList.reduce((s,p)=>s+rate(p.pax_type),0));
-  const visas=active.filter(p=>p.visa_need==='required').length;
-  const visa_amount=uoMoney(visas*uoMoney(dep?.visa_rate));
+  const visaList=active.filter(p=>p.visa_need==='required'), visas=visaList.length;
+  const visa_amount=uoMoney(visaList.reduce((s,p)=>s+(p.visa_price!=null?uoMoney(p.visa_price):uoMoney(dep?.visa_rate)),0));
   const computed=uoMoney(package_amount+visa_amount+uoMoney(surcharge)-uoMoney(discount));
   const total=override_total!=null?uoMoney(override_total):Math.max(0,computed);
   return {adults:n('adult'), children:n('child'), infants:n('infant'), pax:active.length,

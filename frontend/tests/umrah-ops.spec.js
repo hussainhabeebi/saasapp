@@ -477,6 +477,48 @@ test('Balance due list with logged WhatsApp reminders; closing a trip locks it u
   await expect(page.locator('button:has-text("+ New booking")')).toHaveCount(1);
 });
 
+test('Booking: each traveller picks a visa type and a customer-specific visa price', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await newDeparture(page); // adult 650, visa 450
+  await page.click('button:has-text("+ New booking")');
+  const c0 = page.locator('#pxList .px[data-i="0"]');
+  await c0.locator('[data-k=full_name]').fill('SARA SHOUKATH ALI');
+  await expect(c0.locator('[data-k=visa_type]')).toHaveValue('Saudi Umrah');
+  await expect(c0.locator('[data-k=visa_price]')).toHaveAttribute('placeholder', /450/);
+  await c0.locator('[data-k=visa_price]').fill('380');
+  await page.click('button:has-text("+ Add traveller")');
+  const c1 = page.locator('#pxList .px[data-i="1"]');
+  await c1.locator('[data-k=full_name]').fill('ALI AHMED');
+  await c1.locator('[data-k=visa_type]').selectOption('Saudi multiple entry');
+  await c1.locator('[data-k=visa_price]').fill('550');
+  // A traveller who already has a visa: no type / price, existing visa no. instead.
+  await page.click('button:has-text("+ Add traveller")');
+  const c2 = page.locator('#pxList .px[data-i="2"]');
+  await c2.locator('[data-k=full_name]').fill('OWN VISA');
+  await c2.locator('[data-k=visa_need]').selectOption('existing');
+  await expect(c2.locator('[data-k=visa_price]')).toHaveCount(0);
+  await expect(c2.locator('[data-k=visa_number]')).toHaveCount(1);
+  // 3 × 650 + 380 + 550
+  await expect(page.locator('#bkSum')).toContainText('1 × Saudi Umrah @ QAR 380');
+  await expect(page.locator('#bkSum')).toContainText('1 × Saudi multiple entry @ QAR 550');
+  await expect(page.locator('#bkSum')).toContainText('QAR 2,880');
+  await page.click('#bkSave');
+  await expect(page.locator('#modal')).toContainText('Saudi Umrah · QAR 380');
+  await expect(page.locator('#modal')).toContainText('Saudi multiple entry · QAR 550');
+  await expect(page.locator('#modal')).toContainText('QAR 2,880');
+  // Change the price later: booking total and the linked visa application follow.
+  await page.click('#modal button:has-text("Edit booking / discount")');
+  await page.locator('#pxList .px[data-i="0"] [data-k=visa_price]').fill('');
+  await expect(page.locator('#bkSum')).toContainText('1 × Saudi Umrah @ QAR 450');
+  await page.click('#bkSave');
+  await expect(page.locator('#modal')).toContainText('Saudi Umrah · QAR 450');
+  await expect(page.locator('#modal')).toContainText('QAR 2,950');
+  await page.click('#modal .mh button:has-text("✕")');
+  await page.click('text=🛂 Visas');
+  await expect(page.locator('#app tbody tr', { hasText: 'ALI AHMED' })).toContainText('Saudi multiple entry');
+});
+
 test('Modules: Umrah Finance has its own switch, offered only once Umrah Ops is on', async ({ page }) => {
   const client = await backend(page);
   await page.goto(TA, { waitUntil: 'domcontentloaded' });
