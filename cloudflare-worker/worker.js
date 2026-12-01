@@ -8372,6 +8372,14 @@ export function metaGraphVersion(env){ const v=String(env?.META_GRAPH_VERSION||'
 export function handleChannelsMetaConfig(request, env){
   return json({app_id:env.META_APP_ID?String(env.META_APP_ID):null, config_id:env.META_WHATSAPP_CONFIG_ID?String(env.META_WHATSAPP_CONFIG_ID):null, api_version:metaGraphVersion(env)});
 }
+// True when this client already has this Meta phone number connected (any of its WhatsApp inboxes) —
+// connecting it again would only create a duplicate Chatwoot inbox for the same number.
+function clientHasWaPhone(c, phoneId){
+  if(!phoneId) return false;
+  const id=String(phoneId);
+  return String(c?.wa_phone_id||'')===id || parseMetaChannelCredentials(c).some(x=>String(x.wa_phone_id||'')===id);
+}
+const WA_ALREADY_CONNECTED='This WhatsApp number is already connected to your account. To add a different number, pick or add that number in Meta\'s window.';
 // The WhatsApp Business Account(s) the customer granted in Embedded Signup, read off the user token's
 // granular scopes. Only returns one when it's unambiguous.
 async function metaWabaIdFromToken(env, G, token){
@@ -8406,6 +8414,7 @@ export async function handleChannelsWhatsappConnect(request, env){
   if(!c?.chatwoot_account_id||!c?.chatwoot_token||!c?.chatwoot_base) return json({error:'Connect a Chatwoot account first.'}, 400);
   const collision=(waba_id?await findOtherClientByField(env, 'waba_id', waba_id, payload.cid):null) || (phone_number_id?await findOtherClientByField(env, 'wa_phone_id', phone_number_id, payload.cid):null);
   if(collision) return json({error:'This WhatsApp Business Account / number is already connected to a different client.'}, 409);
+  if(clientHasWaPhone(c, phone_number_id)) return json({error:WA_ALREADY_CONNECTED}, 409);
 
   const planLimits=getPlanLimits(c.plan_tier);
   if(planLimits){
@@ -8439,6 +8448,7 @@ export async function handleChannelsWhatsappConnect(request, env){
     phone_number_id=String(nums[0].id);
     const taken=await findOtherClientByField(env, 'wa_phone_id', phone_number_id, payload.cid);
     if(taken) return json({error:'This WhatsApp Business Account / number is already connected to a different client.'}, 409);
+    if(clientHasWaPhone(c, phone_number_id)) return json({error:WA_ALREADY_CONNECTED}, 409);
   }
 
   // A new Cloud API number stays "Pending" (can't send or receive) until it's registered — Chatwoot's
@@ -8677,7 +8687,11 @@ async function handleChannelsStatus(request, env){
   const summaries=Object.fromEntries(metaCredentialSummary(credentialState).map(x=>[String(x.inbox_id),x]));
   const inboxes=rawInboxes.map(ib=>({id:ib.id,name:ib.name,channel_type:ib.channel_type,...(ib.channel_type==='Channel::Whatsapp'?{phone_number:summaries[String(ib.id)]?.display_phone||ib.phone_number||'',meta_credentials:summaries[String(ib.id)]||{configured:false,has_phone_id:false,has_waba_id:false,display_phone:''}}:{})}));
   const has_whatsapp=inboxes.some(ib=>ib.channel_type==='Channel::Whatsapp');
-  return json({ok:true, account:{chatwoot_base:c.chatwoot_base, chatwoot_account_id:c.chatwoot_account_id}, inboxes, has_whatsapp});
+  // Plan channel allowance (same count the connect/create routes enforce), so the page can say how
+  // many more numbers fit before offering "Add another WhatsApp number". null = no plan limit.
+  const planLimits=getPlanLimits(c.plan_tier);
+  const channel_limit=planLimits?{plan:planLimits.label, max:planLimits.max_channels, used:rawInboxes.length}:null;
+  return json({ok:true, account:{chatwoot_base:c.chatwoot_base, chatwoot_account_id:c.chatwoot_account_id}, inboxes, has_whatsapp, channel_limit});
 }
 
 async function handleChannelsWhatsappProfileGet(request, env){

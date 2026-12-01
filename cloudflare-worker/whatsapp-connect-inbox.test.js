@@ -39,7 +39,7 @@ beforeEach(()=>{
     if(url.includes('graph.facebook.com') && url.includes('/register')) return ok({success:true});
     if(url.includes('graph.facebook.com') && url.includes('/debug_token')) return ok({data:{granular_scopes:grantedScopes}});
     if(url.includes('graph.facebook.com') && url.includes('display_phone_number')) return ok({display_phone_number:'+91 90000 00000'});
-    if(url==='https://cw.test/api/v1/accounts/95/inboxes' && method==='POST'){ inboxCreates.push(body); return ok({id:4321, name:body.name}); }
+    if(url==='https://cw.test/api/v1/accounts/95/inboxes' && method==='POST'){ inboxCreates.push(body); return ok({id:4320+inboxCreates.length, name:body.name}); }
     if(url==='https://cw.test/api/v1/accounts/95/inboxes') return ok({payload:[]});
     throw new Error('unexpected fetch '+method+' '+url);
   };
@@ -150,6 +150,30 @@ test('an ambiguous token (several business accounts granted, none sent) is refus
   assert.equal(inboxCreates.length, 0);
 });
 
+test('connecting a second, different number adds a second inbox and keeps the first as primary', async()=>{
+  await connect();
+  phoneNumbers=[{id:'P2', display_phone_number:'+971 50 000 0002'}];
+  const {status, data}=await connect({phone_number_id:'P2'});
+  assert.equal(status, 200);
+  assert.equal(inboxCreates.length, 2);
+  assert.equal(data.wa_phone_id, 'P2');
+  assert.equal(client.wa_phone_id, 'P1', 'primary number unchanged');
+  const creds=JSON.parse(client.meta_channel_credentials);
+  assert.deepEqual(creds.map(x=>x.wa_phone_id).sort(), ['P1','P2']);
+});
+
+test('connecting the same number again is refused instead of creating a duplicate inbox', async()=>{
+  await connect();
+  const {status, data}=await connect();
+  assert.equal(status, 409);
+  assert.match(data.error, /already connected to your account/);
+  assert.equal(inboxCreates.length, 1);
+  // also when the number is only found by lookup
+  const again=await connect({}, {code:'c0de'});
+  assert.equal(again.status, 409);
+  assert.equal(inboxCreates.length, 1);
+});
+
 test('the code is still required', async()=>{
   assert.equal((await connect({}, {waba_id:'W1'})).status, 400);
 });
@@ -157,7 +181,7 @@ test('the code is still required', async()=>{
 test('Meta API version comes from Cloudflare (META_GRAPH_VERSION), v18.0 when not set', async()=>{
   await connect();
   assert.ok(graphCalls.every(c=>c.url.includes('/v18.0/')));
-  graphCalls=[]; inboxCreates=[]; delete client.chatwoot_inbox_id;
+  graphCalls=[]; inboxCreates=[]; delete client.chatwoot_inbox_id; delete client.wa_phone_id; delete client.meta_channel_credentials;
   env.META_GRAPH_VERSION='v26.0';
   await connect();
   assert.ok(graphCalls.length && graphCalls.every(c=>c.url.includes('/v26.0/')));

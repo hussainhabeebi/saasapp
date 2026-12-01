@@ -4276,9 +4276,11 @@ const ROLES = {
               <span class="save-msg" id="chConnectWaMsg"></span>
             </div>
             <div id="chWaDone" style="display:none">
-              <div class="s-note">✅ WhatsApp connected — phone number ID <span id="chWaPhoneDisplay"></span></div>
-              <button class="save-btn" style="margin-top:8px" onclick="connectWhatsApp()">Add another WhatsApp number</button>
+              <div class="s-note">✅ WhatsApp connected. You can connect several WhatsApp Business numbers — each one gets its own inbox in Chatwoot and its own row under Connected Channels.</div>
+              <div id="chWaNumbersList" style="display:flex;flex-direction:column;gap:6px;margin:8px 0"></div>
+              <button class="save-btn" id="chWaAddMoreBtn" style="margin-top:4px" onclick="connectWhatsApp('chConnectWaMoreMsg')">+ Add another WhatsApp number</button>
               <span class="save-msg" id="chConnectWaMoreMsg"></span>
+              <div class="s-note" id="chWaLimitNote" style="margin-top:6px;display:none"></div>
             </div>
             <details style="margin-top:12px">
               <summary style="cursor:pointer;font-weight:600;color:var(--muted)">Already have WhatsApp connected another way? Wire Meta credentials directly</summary>
@@ -17121,7 +17123,7 @@ function renderChannelsPage(){
   $id('chWaSection').style.display=hasAccount?'block':'none';
   $id('chWaPending').style.display=hasWa?'none':'block';
   $id('chWaDone').style.display=hasWa?'block':'none';
-  if(hasWa) $id('chWaPhoneDisplay').textContent=clientRecord.wa_phone_id||('WABA '+(clientRecord.waba_id||''));
+  if(hasWa) renderWaNumbersList(status);
   $id('chManualWabaId').value=clientRecord.waba_id||'';
   $id('chManualWaToken').value='';
   $id('chManualWaPhoneId').value=clientRecord.wa_phone_id||'';
@@ -17144,6 +17146,39 @@ function renderChannelsPage(){
 
   $id('chWaProfilePicSection').style.display=hasWa?'block':'none';
   if(hasWa && !_waProfilePicLoaded){ _waProfilePicLoaded=true; loadWaProfilePicture(); }
+}
+
+// Settings → Channels: every connected WhatsApp number (one Chatwoot WhatsApp inbox each), plus the
+// plan's channel allowance for "+ Add another WhatsApp number". Falls back to the single legacy
+// number when Chatwoot's inbox list couldn't be read.
+function renderWaNumbersList(status){
+  const list=$id('chWaNumbersList');
+  if(!list) return;
+  const wa=(status.inboxes||[]).filter(ib=>ib.channel_type==='Channel::Whatsapp');
+  const primary=String(clientRecord.chatwoot_inbox_id||'');
+  const row=(phone, name, primaryFlag, ok)=>`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg-soft)">`+
+    `<span>💬</span><b>${esc(phone||'Number pending')}</b>`+
+    (name?`<span style="color:var(--muted);font-size:12px">${esc(name)}</span>`:'')+
+    (primaryFlag?`<span style="font-size:11px;padding:1px 6px;border-radius:6px;background:var(--line)">Primary</span>`:'')+
+    `<span style="margin-left:auto;font-size:12px;color:${ok?'var(--green,#16a34a)':'var(--muted)'}">${ok?'Meta connected':'Meta credentials not detected'}</span></div>`;
+  if(wa.length){
+    list.innerHTML=wa.map(ib=>row(chFormatPhone(ib.phone_number||ib.meta_credentials?.display_phone||''), ib.name, wa.length>1&&String(ib.id)===primary, !!ib.meta_credentials?.configured)).join('');
+  }else{
+    const legacy=clientRecord.wa_display_phone||(clientRecord.wa_phone_id?'Phone number ID '+clientRecord.wa_phone_id:'WABA '+(clientRecord.waba_id||''));
+    list.innerHTML=row(legacy, '', false, true);
+  }
+  const lim=status.channel_limit;
+  const btn=$id('chWaAddMoreBtn'), note=$id('chWaLimitNote');
+  const full=!!(lim && lim.max!=null && lim.used>=lim.max);
+  if(btn){ btn.disabled=full; btn.style.opacity=full?'0.5':''; }
+  if(note){
+    if(lim && lim.max!=null){
+      note.style.display='block';
+      note.innerHTML=full
+        ?`Your ${esc(lim.plan)} plan includes ${lim.max} channel${lim.max===1?'':'s'} and all are in use. Upgrade your plan to add another WhatsApp number.`
+        :`${lim.used} of ${lim.max} channels on your ${esc(lim.plan)} plan in use.`;
+    }else note.style.display='none';
+  }
 }
 
 async function chWorkerGet(path){const r=await fetch(`${CONFIG.WORKER_BASE}${path}`,{headers:ncAuthHeaders()});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'HTTP '+r.status);return d;}
