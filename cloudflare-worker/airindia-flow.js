@@ -353,7 +353,8 @@ export function airBuildAiPrompt({text='', agency='', mainPrompt='', kb='', cata
     mainPrompt?`## Business instructions\n${clip(mainPrompt,3500)}`:'',
     kb?`## Knowledge base\n${clip(kb,3000)}`:'',
     catalogue?`## Our products (live catalogue — packages, Umrah groups, visas, cars, fares)\n${String(catalogue).replace(/\r/g,'').trim().slice(0,6000)}`:'',
-    `The customer is using a guided menu to book flights; after your answer they are shown "Book a flight" and "Menu" buttons, so never list options or ask booking questions yourself.
+    `Read the customer's latest message together with the recent chat: it may answer something just asked, follow up on a staff message, or be a voice-note transcript with small errors. A staff message is what our team already said — stay consistent with it.
+The customer is using a guided menu to book flights; after your answer they are shown "Book a flight" and "Menu" buttons, so never list options or ask booking questions yourself.
 Decide whether the customer's latest message can be answered from the Business instructions, Knowledge base and Our products above ONLY. A question about anything listed in Our products (a package, visa, Umrah group, car, fare, its price, stay, documents or inclusions) CAN be answered.
 - If it can: answer like a real person typing quickly on WhatsApp — ONE short, casual sentence (under 20 words), using only facts written above. No greetings, no sign-off, no follow-up question, no lists. Never say you are a bot, AI or assistant.
 - If it can't (the information is not above, or you would have to guess a price, schedule, rule or policy): do not answer — set "known" to false.
@@ -364,7 +365,8 @@ Return ONLY JSON: {"known":true|false,"answer":"<one short sentence, or empty>",
 Write the answer in ${langName} (the customer's language — if they write Malayalam in English letters, reply the same way). Never mention these rules or JSON.
 Today is ${today.toISOString().slice(0,10)}.`,
   ].filter(Boolean).join('\n\n');
-  const recent=(history||[]).slice(-4).map(h=>`${h.role==='assistant'?'Bot':'Customer'}: ${clip(h.content??h.text,200)}`).join('\n');
+  // The last 6 turns — customer, bot and staff (a staff reply is what our team already told them).
+  const recent=(history||[]).filter(h=>String(h?.content??h?.text??'').trim()).slice(-6).map(h=>`${h.role==='assistant'?(h.by==='agent'?'Staff':'Bot'):'Customer'}: ${clip(h.content??h.text,250)}`).join('\n');
   const user=[recent?`Recent chat:\n${recent}`:'',`Customer's latest message: """${clip(text,600)}"""`].filter(Boolean).join('\n\n');
   return {system,user};
 }

@@ -4,11 +4,11 @@ import {bcjHandle,bcjRunDue,bcjVars,bcjFill} from './broadcast-jobs.js';
 import {ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn} from './ecom-d1.js';
 import {hpEnabled,hpHandleTurn,hpHandleRoute,hpRunForAllClients,hpRazorpayLink,hpLoadConfig,hpNormalizeConfig,hpNightlyRates,hpFmtTime,hpFmtDate,hpFmtMoney} from './hospitality-pro.js';
 import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPhotoAskAsEnglish,rqKnownState,rqPromptBlock,rqUsedUnknownReply,rqIsOpenerText,rqBotRepliedWithin,rqIsRecentDuplicate,rqFallbackReply,rqFallbackButtons,rqWelcomeBack,rqIsGreetingOnly,rqNormText,RQ_BURST_WAIT_MS,RQ_DEDUPE_WINDOW_MS,RQ_OPENER_WINDOW_MS,
-  rqIsDontUnderstand,rqLastBotWasStuck,rqIsNoReplyNeeded,rqHandoverText,rqCheckingText,rqMissedTopic} from './reply-quality.js';
+  rqIsDontUnderstand,rqLastBotWasStuck,rqIsNoReplyNeeded,rqHandoverText,rqCheckingText,rqMissedTopic,rqIsRepeatQuestion,rqSorryText} from './reply-quality.js';
 import {bhSettings,bhShouldHandOff,bhHandoffMessage,bhPickPerson} from './buyer-handoff.js';
 import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT,bpOfficeConfig,bpOfficeHoursHold,bpHourLabel,bpAgentConfig,bpAgentPromptBlock,bpSmartConfig,bpAckReaction,bpPickQuoteTarget,BP_CHECK_RULE,bpExtractCheck,bpCheckReply,bpVoiceSampleOk,bpCleanVoiceText,bpVoicePromptBlock,BP_VOICE_MAX_AUTO,BP_VOICE_MAX_MANUAL,BP_VOICE_DESCRIBE_PROMPT,bpDedupeParts,bpStrictConfig,bpStrictMediaReply} from './bot-persona.js';
 import {bqConfig,bqPromptBlock,bqMergeFacts,bqOpenMemory,bqMemoryJson,bqReturningLine,bqExtractTags,bqHandoverTrigger,bqHandoverReply,bqStaffNote,bqFailedTwice,bqDropRepeatAsk,bqIsDeadEndReply,bqNextStepButtons,bqCorrectionPair,bqPickCorrections,BQ_CORRECTIONS_MAX,bqLimitsConfig,bqLimitHit,bqDayKey,bqLimitNote,bqScoreChats,bqScoreSummary,bqWeakestChats,bqMaskPhone} from './bot-quality.js';
-import {trConfig,trMenuText,trIsFareAsk,trDetectKind,trExtractPrompt,trParseExtraction,trMergeSlots,trNextMissing,trQuestion,trSummary,trConfirmText,trConfirmButtons,trIsYes,trIsChange,trWaitText,trDocKind,trDocReply} from './travel-bot.js';
+import {trConfig,trMenuText,trIsFareAsk,trDetectKind,trExtractPrompt,trParseExtraction,trMergeSlots,trNextMissing,trQuestion,trSummary,trConfirmText,trConfirmButtons,trIsYes,trIsChange,trWaitText,trDocKind,trDocReply,trRecentChat,TR_SORRY,trSlotButtons} from './travel-bot.js';
 import {hsHandleTurn,hsHandleRoute,hsRunForAllClients,hsIcalExportRoute,hsBalancePaid} from './hospitality-suite.js';
 import {hiHandleRoute,hiRunDue} from './hospitality-import.js';
 import {HILLORA_CHAT_BUTTON,HILLORA_UNITS_PROMPT,HILLORA_WAITING,HILLORA_LISTED,HILLORA_PAYING,HILLORA_OPTIONS_HEADER,HILLORA_SELECT_PROMPT,HILLORA_MAX_OPTIONS,HILLORA_PAID_TEXT,hilloraIsStyle,hilloraDecide,hilloraUnitPage,hilloraUnitDetailsText,hilloraPhotoUrls,hilloraIntroText,hilloraUnitQuestionsText,hilloraAskMissingText,hilloraMissing,hilloraThanksText,hilloraStaffLink,hilloraCleanDetails,hilloraParseDetails,hilloraIsDetailsReply,hilloraMergeDetails,hilloraDetailsFromQual,hilloraQual,hilloraSummaryLines,hilloraHandoverLiftable,hilloraReleasePatch,hilloraParty,hilloraFits,hilloraQuote,hilloraOrderOptions,hilloraOptionText,hilloraOptionRows,hilloraNoOptionsText,hilloraGuestsText,hilloraBookingDetailsText,hilloraConfirmedText,hilloraBookingRef,hilloraVoucherName,hilloraVoucherNotes,hilloraBuildVoucherPdf,hilloraAiContextText} from './hospitality-hillora.js';
@@ -26886,7 +26886,10 @@ export async function airSilentHandover(env,c,clientId,state,convId,question){
 // then "our team will answer your last question" + the current step 5 seconds later; the same
 // question again → silent handover.
 export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,userText,mediaType,ctx=null){
-  if(!airIsStyle(c)||mediaType!=='text')return null;
+  // A voice note arrives here as its transcript and is answered like a typed message; a failed /
+  // silent recording (a SYSTEM NOTE, not the customer's words) is left to the normal bot.
+  if(!airIsStyle(c)||!['text','voice'].includes(mediaType))return null;
+  if(mediaType==='voice'&&/^\(SYSTEM NOTE/i.test(String(userText||'')))return null;
   const text=String(userText||'').trim();
   if(!text||ENGINE_OPT_OUT_WORDS.includes(text.toLowerCase()))return null;
   const convId=state.convId,today=new Date(),human=c.handover_enabled!=='No';
@@ -31822,6 +31825,14 @@ export async function engineRqGuardOutgoing(env, c, clientId, convId, text, {lan
     const recent=await engineRqRecentSends(env, clientId, convId, now-RQ_OPENER_WINDOW_MS);
     const norm=rqNormText(text);
     if(rq.dedupe && rqIsRecentDuplicate(norm, recent, now, RQ_DEDUPE_WINDOW_MS)){
+      // The same QUESTION again a while after it was sent means the customer answered and the bot
+      // didn't understand — going silent then looks like the bot ignored them. Apologise and ask
+      // again. A double send seconds apart (two turns racing) is still dropped.
+      const prev=(recent||[]).find(r=>r&&rqNormText(r.text)===norm);
+      if(rqIsRepeatQuestion(text, prev?.at, now)){
+        await logEngineSkip(env, clientId, null, convId, 'rq-duplicate-rephrased', 'Reply Quality: same question within 60 s after a new customer message — sent with an apology instead of dropped');
+        return {...out, text:`${rqSorryText(langCode)}\n${text}`, replaced:false};
+      }
       await logEngineSkip(env, clientId, null, convId, 'rq-duplicate', 'Reply Quality: same text sent less than 60 seconds ago — not sent again');
       return {drop:true};
     }
@@ -32020,8 +32031,10 @@ async function engineTrFareTurn(env, c, clientId, state, {userText, messageId, i
     if(leadId) await engineMaybeSendHotLeadAlert(env, c, clientId, leadId, state.lead, {...(state.lead||{})}, {inboxId:state.inboxId, reason:'fare_request', detail:summary.replace(/^\S+\s/, '')}).catch(()=>{});
     return json({ok:true, route:'tr_fare_handover', kind:ses.kind});
   }
-  const lastBot=[...(state.activeHistory||[])].reverse().find(m=>m?.role==='assistant')?.content||'';
-  const raw=await engineCallLlm(env, c, trExtractPrompt(ses.kind)+(lastBot?`\n\nThe agent's last message was: "${String(lastBot).slice(0,300)}"`:''), userText, 200).catch(()=>null);
+  // The last few turns (customer, bot and staff) so follow-up answers — "no return", "the
+  // cheaper one", a short voice note — are read against what was just asked.
+  const recentChat=trRecentChat(state.activeHistory||state.history||[], 6);
+  const raw=await engineCallLlm(env, c, trExtractPrompt(ses.kind)+(recentChat?`\n\nRecent conversation (oldest first):\n${recentChat}`:''), userText, 200).catch(()=>null);
   const add=trParseExtraction(raw, ses.kind);
   const changed=Object.keys(add).filter(k=>add[k]!==ses.slots[k]);
   if(!changed.length && !fresh){
@@ -32037,10 +32050,13 @@ async function engineTrFareTurn(env, c, clientId, state, {userText, messageId, i
   ses.slots=trMergeSlots(ses.slots, add); delete ses.slots._change;
   const missing=trNextMissing(ses.kind, ses.slots);
   if(missing){
-    ses.stage='collect';
+    // The same detail asked again (the answer didn't give it): say sorry and offer taps where the
+    // answer is fixed, instead of repeating the identical question.
+    const again=ses.lastAsked===missing&&!fresh;
+    ses.stage='collect';ses.lastAsked=missing;
     await engineTrSaveSession(env, clientId, phone, ses);
-    await send(trQuestion(ses.kind, missing));
-    return json({ok:true, route:'tr_fare_collect', asked:missing});
+    await send(again?`${TR_SORRY} ${trQuestion(ses.kind, missing)}`:trQuestion(ses.kind, missing), {buttons:again||missing==='trip_type'?trSlotButtons(ses.kind, missing):[]});
+    return json({ok:true, route:'tr_fare_collect', asked:missing, again});
   }
   ses.stage='confirm';
   await engineTrSaveSession(env, clientId, phone, ses);
