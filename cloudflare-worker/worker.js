@@ -55,6 +55,7 @@ import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
 import {MT_MEDIA_TYPES,mtBuildStandardComponents,mtBuildCarouselComponents,mtBuildSendComponents,mtPreviewText,mtTemplateShape,mtMediaKey,mtMediaKeyValid} from './wa-media-templates.js';
 import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
 import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty} from './leads-d1.js';
+import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune} from './nc-read-copy.js';
 import {LT_FX_CODES,LT_FX_CURRENCIES,LT_FX_ROUNDING_MODES,ltFxCode,ltFxApplyToOffer,ltFxContext,ltFxRates,ltFxNextSlot,LT_FX_MAX_REFRESHES_PER_DAY,ltFxRefreshIfStale,ltFxSettings,ltFxSaveSettings,ltFxEnsureSettingsTable,ltFxRate,ltFxRateTable,ltFxPoomasContext,ltFxDriftPct,ltFxFormat,ltFxCurrencyFromPhone,ltFxCurrencyFromText} from './live-travel-fx.js';
 // ── WHAT THIS IS ─────────────────────────────────────────────────────────────
 // Thin API proxy, hosted on Cloudflare Workers instead of a self-hosted container
@@ -218,6 +219,8 @@ function corsHeaders(origin, env){
     headers['Access-Control-Allow-Origin']=origin;
     headers['Access-Control-Allow-Headers']='Content-Type, Authorization';
     headers['Access-Control-Allow-Methods']='GET, POST, PUT, PATCH, DELETE, OPTIONS';
+    // A NocoDB read answered from its D1 copy (nc-read-copy.js) says so, so the page can show it.
+    headers['Access-Control-Expose-Headers']='x-nc-copy';
   }
   return headers;
 }
@@ -2754,11 +2757,25 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
   // from D1 (leads-d1.js); null = everyone else, and anything D1 can't answer → NocoDB as before.
   const upstream=`${upstreamPath}${qs?'?'+qs:''}`;
   const ldHit=await ldServe(env, LD_DEPS, upstream, method, body).catch(()=>null);
-  let r=ldHit||await ncHttp(`${env.NOCODB_BASE}/${upstream}`, {
-    method,
-    headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
-    body
-  });
+  // NocoDB not answering a read (502/503/504, timeout, connection refused) → the last good copy
+  // of this exact read from D1 (nc-read-copy.js) instead of failing the page.
+  const copyable=!ldHit && nccEligible(method, upstreamPath);
+  let r;
+  try{
+    r=ldHit||await ncHttp(`${env.NOCODB_BASE}/${upstream}`, {
+      method,
+      headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
+      body
+    });
+  }catch(e){
+    if(!copyable) throw e;
+    console.error('[nocodb] passthrough read failed:', e.message);
+    r=new Response(JSON.stringify({msg:'NocoDB is not reachable'}), {status:503, headers:{'Content-Type':'application/json'}});
+  }
+  if(copyable && nccShouldServe(r.status)){
+    const copy=await nccLoad(env, payload.cid, upstream);
+    if(copy) return nccResponse(copy);
+  }
   // The origin stamp must never cost the lead: NocoDB refusing it (the columns couldn't be
   // created on this base) → save the row as the dashboard sent it.
   if(!r.ok && unstampedBody!==null){
@@ -2874,6 +2891,10 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
     }catch(e){}
   }
 
+  if(copyable && r.ok){
+    const p=nccSave(env, payload.cid, upstream, data);
+    if(ctx?.waitUntil) ctx.waitUntil(p); else await p;
+  }
   return new Response(data, {status:r.status, headers:{'Content-Type':'application/json'}});
 }
 
@@ -51384,6 +51405,7 @@ export default {
   async scheduled(event, env, ctx){
     if(event.cron==='0 2 * * *'){
       ctx.waitUntil(runDailyHealthCheckForAllClients(env));
+      ctx.waitUntil(nccPrune(env)); // NocoDB read copies nobody refreshed in 30 days (nc-read-copy.js)
       // Health Check fixes the account switched on (old overdue tasks, guard cleanup) — health-fixes.js.
       ctx.waitUntil(hfRunDaily(env).catch(e=>reportOpsError(env, 'health fixes daily', e))); ctx.waitUntil(runWaShopDailySyncForAllClients(env).catch(e=>reportOpsError(env, 'wa shop daily sync', e))); ctx.waitUntil(runPipelineFollowupsForAllClients(env)); ctx.waitUntil(runCalendarEventsForAllClients(env));
       // Financial Planning — monthly generation self-gates internally on the 1st of the month
