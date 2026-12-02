@@ -95,7 +95,7 @@ test('chat: "Dubai visa" lists the Visa Catalogue\'s Dubai visas; a tap shows th
 
 test('Airindia chat style: catalogue questions get the catalogue, never "our team will connect"', async()=>{
   const { engineHandleAirIndia } = await import('./worker.js');
-  const DB=new D1Database(),env={DB,NOCODB_BASE:'https://nc.test',NOCODB_TOKEN:'nc',GEMINI_API_KEY:'k',AIRINDIA_FLOW_DELAY_MS:5};
+  const DB=new D1Database(),env={DB,NOCODB_BASE:'https://nc.test',NOCODB_TOKEN:'nc',GEMINI_API_KEY:'k',AIRINDIA_FLOW_DELAY_MS:5,AIRINDIA_MEDIA_GAP_MS:0};
   const visas=[
     {Id:1,client_id:'7',visa_country:'DUBAI',visa_type:'single_entry',duration:'60_days',adult_price:460,currency:'AED',processing_time:'1-3 Working Days',entry_type:'VISIT VISA',required_documents:'Passport\nPhoto',status:'active',
       image_url:'https://files.test/dubai.jpg',video_url:'https://files.test/dubai.mp4',pdf_url:'https://files.test/dubai.pdf'},
@@ -142,7 +142,10 @@ test('Airindia chat style: catalogue questions get the catalogue, never "our tea
     assert.deepEqual(attachments.map(a=>a.name),['photo.jpg','video.mp4','DUBAI-Single-Entry-Visa.pdf']);
     const sentNow=chatwoot.slice(cw);
     assert.equal(sentNow[0],'*DUBAI Single Entry Visa*','the first file carries the name');
-    assert.ok(sentNow.findIndex(b=>b.includes('AED 460'))>2,'details after the files');
+    // The details ride as the PDF's caption — they arrive with the file, not as a separate message.
+    assert.match(sentNow[2],/^🛂 \*DUBAI Single Entry visa\*[\s\S]*AED 460/);
+    assert.equal(sentNow.filter(b=>b.includes('AED 460')).length,1,'sent once');
+    assert.equal(sentNow.at(-1),'Would you like to book this? 👇','the booking question comes last');
 
     // A package named by its keywords → that package.
     r=await engineHandleAirIndia(env,c,7,state,phone,'','baku trip price?','text');
@@ -163,19 +166,21 @@ test('Airindia chat style: catalogue questions get the catalogue, never "our tea
 
 test('Airindia: a package books through its booking link when it has one, else manually through the team', async()=>{
   const { engineHandleAirIndia } = await import('./worker.js');
-  const DB=new D1Database(),env={DB,NOCODB_BASE:'https://nc.test',NOCODB_TOKEN:'nc',GEMINI_API_KEY:'k',AIRINDIA_FLOW_DELAY_MS:5};
+  const DB=new D1Database(),env={DB,NOCODB_BASE:'https://nc.test',NOCODB_TOKEN:'nc',GEMINI_API_KEY:'k',AIRINDIA_FLOW_DELAY_MS:5,AIRINDIA_MEDIA_GAP_MS:0};
   const packages=[
     {Id:9,client_id:'7',name:'Baku 4N/5D',destination:'Baku',nights:4,currency:'AED',sell_price:1999,keywords:'baku',booking_url:'https://book.tripcod.test/baku'},
-    {Id:10,client_id:'7',name:'Desert Safari',destination:'Dubai',nights:0,currency:'AED',sell_price:150,keywords:'desert safari, safari'},
+    {Id:10,client_id:'7',name:'Desert Safari',destination:'Dubai',nights:0,currency:'AED',sell_price:150,keywords:'desert safari, safari',
+      notes:'Pickup 3 PM from Dubai hotels. Dune bashing, camel ride, BBQ dinner and tanoura show.',pdf_url:'https://files.test/safari.pdf'},
   ];
-  const realFetch=globalThis.fetch,meta=[],chatwoot=[];
+  const realFetch=globalThis.fetch,meta=[],chatwoot=[],files=[];
   globalThis.fetch=async(url,opts={})=>{
     const u=String(url);
+    if(u==='https://files.test/safari.pdf')return new Response('%PDF-1.4 safari',{headers:{'content-type':'application/pdf'}});
     if(u.includes('generativelanguage.googleapis.com'))return Response.json({candidates:[{content:{parts:[{text:'{"known":false,"answer":"","book":false,"agent":false}'}]}}]});
     if(u.startsWith('https://nc.test/api/v2/tables/tpk/'))return Response.json({list:packages});
     if(u.startsWith('https://nc.test/api/v2/tables/'))return Response.json({list:[]});
     if(u.startsWith('https://graph.facebook.com/')){meta.push(JSON.parse(opts.body));return new Response('{}');}
-    if(u.startsWith('https://cw.test/')){const b=opts.body;chatwoot.push(typeof b==='string'?b:(b?.get?String(b.get('content')||''):''));return new Response('{"id":1}');}
+    if(u.startsWith('https://cw.test/')){const b=opts.body;const f=b?.get?.('attachments[]');if(f)files.push({name:f.name,caption:String(b.get('content')||'')});chatwoot.push(typeof b==='string'?b:(b?.get?String(b.get('content')||''):''));return new Response('{"id":1}');}
     return new Response('{}',{status:404});
   };
   try{
@@ -207,6 +212,11 @@ test('Airindia: a package books through its booking link when it has one, else m
     assert.equal(meta.slice(m0).filter(m=>m.interactive?.type==='cta_url').length,0,'no booking link to open');
     // ✅ Book Now / 📋 Menu go out as quick-reply buttons under the question.
     assert.ok(chatwoot.slice(c0).includes('Would you like to book this? 👇'));
+    // The package's description (Notes) goes with the PDF, as its caption.
+    assert.equal(files.length,1);
+    assert.equal(files[0].name,'Desert-Safari.pdf');
+    assert.match(files[0].caption,/^🏝️ \*Desert Safari\*[\s\S]*Pickup 3 PM from Dubai hotels\. Dune bashing, camel ride, BBQ dinner and tanoura show\./);
+    assert.equal(chatwoot.slice(c0).filter(b=>b.includes('Dune bashing')).length,1,'not sent twice');
     const bookId='TENQUIRE:packages:10';
     r=await engineHandleAirIndia(env,c,7,state,phone,'',bookId,'text');
     assert.equal(r.turn.text,'👍 Great choice — *Desert Safari*.\nPlease send your travel date, number of travellers (adults / children) and your full name.');

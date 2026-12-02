@@ -26965,18 +26965,27 @@ async function airSendStep(env,c,clientId,convId,phone,inboxId,st,{note='',human
 }
 // A catalogue item's photos / video / PDF into the chat (the first carries the item's name). A file
 // that can't be fetched (not shared publicly, too large, wrong type) goes as its link instead.
-async function airSendCatalogueMedia(env,c,clientId,convId,row){
-  if(c.bot_reply_disabled==='Yes')return false;
-  const failed=[];
-  for(const [i,item] of (row.media||[]).entries()){
-    const ok=await taSendPackageMediaItem(env,c,convId,{...item,...(i===0?{caption:`*${row.title}*`}:{})}).catch(()=>false);
+// The item's details (description) ride as the caption of its PDF — or, with no PDF, of its first
+// photo / video — so they always arrive with the file (WhatsApp captions hold 1024 characters).
+// Returns {sent, captioned}: captioned=true when the details went out as a caption.
+async function airSendCatalogueMedia(env,c,clientId,convId,row,{details=''}={}){
+  if(c.bot_reply_disabled==='Yes')return {sent:false,captioned:false};
+  const media=row.media||[];
+  const capIdx=media.findIndex(m=>m.kind==='pdf')>=0?media.findIndex(m=>m.kind==='pdf'):0;
+  const cap=String(details||'').trim();
+  const capFits=cap&&cap.length<=1024;
+  const failed=[];let captioned=false;
+  for(const [i,item] of media.entries()){
+    const caption=i===capIdx&&capFits?cap:i===0?`*${row.title}*`:'';
+    const ok=await taSendPackageMediaItem(env,c,convId,{...item,...(caption?{caption}:{})}).catch(()=>false);
+    if(ok&&i===capIdx&&capFits)captioned=true;
     if(!ok)failed.push(item);
   }
   if(failed.length){
     const label={image:'📷 Photo',video:'🎬 Video',pdf:'📄 PDF'};
     await engineSendChatwootReply(env,c,clientId,convId,`*${row.title}*\n${failed.map(x=>`${label[x.kind]||'🔗'}: ${x.url}`).join('\n')}`).catch(()=>{});
   }
-  return true;
+  return {sent:true,captioned};
 }
 // Runs fn after AIR_FLOW_DELAY_MS (env.AIRINDIA_FLOW_DELAY_MS overrides it) — in the background
 // when the request context allows it, so the webhook answers at once. Skipped when the customer
@@ -27137,8 +27146,14 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
       // Its photos, video and PDF, then its details, then how to book: the package's own booking
       // link when it has one, else ✅ Book Now (the booking details, then the team).
       return {turn:{...base,text:detail,serviceCategory:meta.category,deliver:async()=>{
-        if(row.media?.length&&convId)await airSendCatalogueMedia(env,c,clientId,convId,row);
-        await engineDeliverReply(env,c,clientId,convId,detail,{mediaType:'text',langCode:lang});
+        // The details go as the PDF's caption (or the first photo / video's); as a message only
+        // when there is no file, the caption is too long, or that file couldn't be sent.
+        // WhatsApp delivers uploaded files more slowly than text: each text after the files waits a
+        // moment, so neither the details nor the booking question arrive before the PDF / video.
+        const gap=()=>new Promise(r=>setTimeout(r,Math.max(0,Number(env.AIRINDIA_MEDIA_GAP_MS??4000))));
+        const m=row.media?.length&&convId?await airSendCatalogueMedia(env,c,clientId,convId,row,{details:detail}):{captioned:false};
+        if(!m.captioned){if(row.media?.length)await gap();await engineDeliverReply(env,c,clientId,convId,detail,{mediaType:'text',langCode:lang});}
+        if(row.media?.length)await gap();
         if(bookUrl)await engineSendTravelCheckoutCta(env,c,clientId,convId,phone,bookUrl,inboxId,taPackageBookingCta(pkg));
         else await ltSendPicker(env,c,clientId,convId,phone,inboxId,AIR_BOOK_PROMPT,[{title:'✅ Book Now',value:`${LT_ENQUIRE_PREFIX}${d.source}:${row.id}`},{title:'📋 Menu',value:`${AIR_PREFIX}menu`}]);
         return null;
