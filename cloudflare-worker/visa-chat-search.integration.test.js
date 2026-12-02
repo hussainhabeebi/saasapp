@@ -160,3 +160,64 @@ test('Airindia chat style: catalogue questions get the catalogue, never "our tea
     assert.deepEqual(r,{silent:true,reason:'not-in-scope'});
   }finally{ globalThis.fetch=realFetch; }
 });
+
+test('Airindia: a package books through its booking link when it has one, else manually through the team', async()=>{
+  const { engineHandleAirIndia } = await import('./worker.js');
+  const DB=new D1Database(),env={DB,NOCODB_BASE:'https://nc.test',NOCODB_TOKEN:'nc',GEMINI_API_KEY:'k',AIRINDIA_FLOW_DELAY_MS:5};
+  const packages=[
+    {Id:9,client_id:'7',name:'Baku 4N/5D',destination:'Baku',nights:4,currency:'AED',sell_price:1999,keywords:'baku',booking_url:'https://book.tripcod.test/baku'},
+    {Id:10,client_id:'7',name:'Desert Safari',destination:'Dubai',nights:0,currency:'AED',sell_price:150,keywords:'desert safari, safari'},
+  ];
+  const realFetch=globalThis.fetch,meta=[],chatwoot=[];
+  globalThis.fetch=async(url,opts={})=>{
+    const u=String(url);
+    if(u.includes('generativelanguage.googleapis.com'))return Response.json({candidates:[{content:{parts:[{text:'{"known":false,"answer":"","book":false,"agent":false}'}]}}]});
+    if(u.startsWith('https://nc.test/api/v2/tables/tpk/'))return Response.json({list:packages});
+    if(u.startsWith('https://nc.test/api/v2/tables/'))return Response.json({list:[]});
+    if(u.startsWith('https://graph.facebook.com/')){meta.push(JSON.parse(opts.body));return new Response('{}');}
+    if(u.startsWith('https://cw.test/')){const b=opts.body;chatwoot.push(typeof b==='string'?b:(b?.get?String(b.get('content')||''):''));return new Response('{"id":1}');}
+    return new Response('{}',{status:404});
+  };
+  try{
+    const c={Id:7,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',ta_table_ids:JSON.stringify({packages:'tpk',visas:'tvi',umrah_groups:'tum'}),
+      chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
+    const state={convId:'61',stage:'new'};
+
+    // With a booking link: the package details, then a Book Now button that opens the link.
+    let phone='+919778400101';
+    await engineHandleAirIndia(env,c,7,state,phone,'','hi','text');
+    let r=await engineHandleAirIndia(env,c,7,state,phone,'','TPORTAL:packages:9','text');
+    await r.turn.deliver();
+    let cta=meta.at(-1).interactive;
+    assert.equal(cta.type,'cta_url');
+    assert.equal(cta.action.parameters.display_text,'Book Now');
+    assert.equal(cta.action.parameters.url,'https://book.tripcod.test/baku');
+    // "I want to book" right after → the same link.
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','I want to book','text');
+    assert.equal(r.turn.intent,'BOOKING');
+    await r.turn.deliver();
+    assert.equal(meta.at(-1).interactive.action.parameters.url,'https://book.tripcod.test/baku');
+
+    // Without a link: ✅ Book Now → the booking details → the team (handover + trip + note).
+    phone='+919778400102';
+    await engineHandleAirIndia(env,c,7,state,phone,'','hi','text');
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','TPORTAL:packages:10','text');
+    const m0=meta.length,c0=chatwoot.length;
+    await r.turn.deliver();
+    assert.equal(meta.slice(m0).filter(m=>m.interactive?.type==='cta_url').length,0,'no booking link to open');
+    // ✅ Book Now / 📋 Menu go out as quick-reply buttons under the question.
+    assert.ok(chatwoot.slice(c0).includes('Would you like to book this? 👇'));
+    const bookId='TENQUIRE:packages:10';
+    r=await engineHandleAirIndia(env,c,7,state,phone,'',bookId,'text');
+    assert.equal(r.turn.text,'👍 Great choice — *Desert Safari*.\nPlease send your travel date, number of travellers (adults / children) and your full name.');
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','12 Dec, 2 adults 1 child, Farhan','text');
+    assert.equal(r.turn.text,'Thanks 👍 Our team will confirm availability and the final price for *Desert Safari* here shortly.');
+    assert.equal(r.turn.next,'human_handover');
+    assert.equal(r.turn.qualAnswers.booking_item,'Desert Safari');
+    assert.equal(r.turn.qualAnswers.destination,'Dubai');
+    assert.ok(r.turn.tripRequest,'filed as a trip request');
+    const cw=chatwoot.length;
+    await r.turn.deliver();
+    assert.ok(chatwoot.slice(cw).some(b=>/Booking request — Desert Safari[\s\S]*Farhan/.test(b)),'private note for the team');
+  }finally{ globalThis.fetch=realFetch; }
+});

@@ -452,6 +452,22 @@ export function airStaffLinkText(staffName=''){
 }
 export const AIR_STAFF_NO_LINK_TEXT='Sorry for the wait 🙏 Our team will reply to you here shortly.';
 
+// ── Booking a catalogue item ────────────────────────────────────────────────
+// "I want to book", "book this", "booking cheyyanam" … (not a flight route — that is the form).
+export function airIsBookIntent(text){
+  const t=String(text||'').trim();
+  if(!t||t.length>80) return false;
+  if(/\b(?:flight|ticket|fare)s?\b/i.test(t)) return false;
+  return /\b(?:book(?:ing)?|reserve|confirm)\b|ബുക്ക്/i.test(t);
+}
+export const AIR_BOOK_PROMPT='Would you like to book this? 👇';
+export function airEnquiryAskText(title){
+  return `👍 Great choice — *${title}*.\nPlease send your travel date, number of travellers (adults / children) and your full name.`;
+}
+export function airEnquiryDoneText(title){
+  return `Thanks 👍 Our team will confirm availability and the final price for *${title}* here shortly.`;
+}
+
 // ── The turn decision ───────────────────────────────────────────────────────
 // state: {step:'menu'|'booking'|'form'|'confirm'|'flights', details?, offers?, lastUnknown?, t?}.
 // Returns what to do with a message:
@@ -463,8 +479,9 @@ export function airDecide(state, text, {human=true, today=new Date()}={}){
   const st=state||null;
   if(airIsMenuWord(t)) return {type:'welcome'};
   // A catalogue item tapped from a list (visas, packages, Umrah groups …) → its details.
-  const portal=/^TPORTAL:([a-z_]+):(.+)$/i.exec(t);
-  if(portal) return {type:'portal',source:portal[1].toLowerCase(),id:portal[2]};
+  // ✅ Book Now under an item (TENQUIRE) → book it: its booking link, else the booking details.
+  const portal=/^(TPORTAL|TENQUIRE):([a-z_]+):(.+)$/i.exec(t);
+  if(portal) return {type:portal[1].toUpperCase()==='TENQUIRE'?'enquire':'portal',source:portal[2].toLowerCase(),id:portal[3]};
   const tap=airTapValue(t,{human});
   // A new chat: a greeting gets the welcome; a person request hands over; a question is answered
   // (the catalogues, then the AI) — never ignored behind a bare welcome.
@@ -487,6 +504,10 @@ export function airDecide(state, text, {human=true, today=new Date()}={}){
   }
   if(human&&airIsAgentRequest(t)) return {type:'agent'};
   if(!st) return {type:'welcome'};
+  // After ✅ Book Now (no booking link): the customer's reply is their booking details.
+  if(st.step==='enquiry'&&st.enquiry) return {type:'enquiry_details'};
+  // "I want to book" right after viewing an item → book that item.
+  if(st.lastItem&&airIsBookIntent(t)) return {type:'enquire',source:st.lastItem.source,id:st.lastItem.id};
   if(st.step==='confirm'&&st.details&&/^(?:proceed|yes|ok|okay|continue|go ahead|search)[\s!.]*$/i.test(t)) return {type:'proceed'};
   if(st.step==='flights'||st.step==='chosen'){
     const i=airFarePick(st.offers,t);
