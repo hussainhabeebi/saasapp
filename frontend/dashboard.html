@@ -3872,6 +3872,14 @@ const ROLES = {
       </div>
     </div>
 
+    <div class="page s-page hidden" id="pageInboxpro">
+      <nav class="s-nav" aria-label="Settings"></nav>
+      <div class="page-pad s-content">
+        <div class="s-page-head"><h1 class="s-page-title">Inbox Pro</h1><p class="s-page-desc">Make Leadvyne your main WhatsApp inbox — direct messaging, auto-assignment, hours, automation, CSAT and reports.</p></div>
+        <div id="inboxProRoot"></div>
+      </div>
+    </div>
+
     <div class="page s-page hidden" id="pageVoice">
       <nav class="s-nav" aria-label="Settings"></nav>
       <div class="page-pad s-content">
@@ -6714,7 +6722,7 @@ document.addEventListener('click',closeProfileMenu);
 document.addEventListener('keydown',e=>{ if(e.key==='Escape') closeProfileMenu(); });
 
 /* ── NAVIGATION ── */
-const SETTINGS_GROUP=['settings','peoplecontacts','usermanagement','notifications','aipersona','knowledgebase','botbehavior','aiquality','voice','pipeline','playbook','sfollowups','ordering','channels','integrations','industrysettings','modules','advanced','logs']; // shown as one "Settings" tab with an internal sub-nav — billing promoted to its own top-level tab
+const SETTINGS_GROUP=['settings','peoplecontacts','usermanagement','notifications','aipersona','knowledgebase','botbehavior','aiquality','voice','pipeline','playbook','sfollowups','ordering','channels','inboxpro','integrations','industrysettings','modules','advanced','logs']; // shown as one "Settings" tab with an internal sub-nav — billing promoted to its own top-level tab
 // Quotation no longer has its own nav entry — it's opened from a specific lead on the Human
 // Deals page (openQuoteFor()) instead, so it highlights that tab rather than nothing at all.
 const HUMANDEALS_GROUP=['humandeals','quotation'];
@@ -6745,6 +6753,7 @@ const SETTINGS_ICONS={
   briefcase:'<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2M2 13h20"/>',
   activity:'<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
   list:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  inbox:'<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z"/>',
 };
 function settingsIcon(name){ return `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SETTINGS_ICONS[name]||''}</svg>`; }
 function industryHasSettings(){
@@ -6774,6 +6783,7 @@ const SETTINGS_NAV=[
   ]},
   {group:'Connections', items:[
     {key:'channels',        label:'Channels',              icon:'plug'},
+    {key:'inboxpro',        label:'Inbox Pro',             icon:'inbox'},
     {key:'integrations',    label:'Integrations',          icon:'puzzle'},
   ]},
   {group:'Industry', items:[
@@ -6819,6 +6829,7 @@ const SETTINGS_INIT={
   sfollowups:      ()=>[populateSettings, voiceInit],
   ordering:        ()=>[populateSettings, mtgInit],
   channels:        ()=>[channelsInit],
+  inboxpro:        ()=>[inboxProInit],
   integrations:    ()=>[integrationsInit],
   industrysettings:()=>[populateSettings, populateBotBehaviorPage, renderShopifyStatus, industrySettingsInit],
   modules:         ()=>[populateModulesPage],
@@ -6826,6 +6837,13 @@ const SETTINGS_INIT={
   logs:            ()=>[logsInit],
   billing:         ()=>[billingInit],
 };
+// Settings → Inbox Pro (inbox-pro-ui.js). Off by default; turning it off restores the Chatwoot route.
+function inboxProInit(){
+  if(!window.InboxProUI) return;
+  return window.InboxProUI.mount($id('inboxProRoot'), {worker:CONFIG.WORKER_BASE, token:sessionToken, toast:(m)=>showToast(m)});
+}
+// A tapped Inbox Pro alert (sw.js) focuses this tab and opens the lead.
+if('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e=>{ if(e.data?.type==='ip-open-lead'&&typeof openLeadFromAlert==='function') openLeadFromAlert(Number(e.data.lead_id)); });
 function runSettingsInit(page){
   for(const fn of (SETTINGS_INIT[page]?.()||[])){
     try{ const r=fn(); if(r&&typeof r.catch==='function') r.catch(e=>console.error('settings init',page,fn.name,e)); }
@@ -26768,6 +26786,7 @@ async function deleteHospBooking(id){
 <script src="staff-performance.js?v=1"></script>
 <script src="ads-report.js?v=4"></script>
 <script src="people-contacts.js?v=4"></script>
+<script src="inbox-pro-ui.js?v=1"></script>
 <script>
 
 /* ── PWA install prompt ──

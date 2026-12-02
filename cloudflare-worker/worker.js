@@ -26,7 +26,11 @@ import {accLedgerHandleRoute,accLedgerRunDaily,accLedgerOnExpenseCreated,accLedg
 import {shopifySyncHandleRoute,shopifySyncOnWebhook,SHOPIFY_SYNC_WEBHOOK_TOPICS,shopifySettings,shopifyEcomProductPlan,shopifyEcomOrderPlan,shopifyFlowVariants,shopifyFlowOrders} from './shopify-sync.js';
 import {shopFlowParse,shopFlowIsGreeting,shopFlowIsTrackRequest,shopFlowOrderNumber,shopFlowIsPurchaseIntent,shopFlowInStock,shopFlowMoney,shopFlowMenuItems,shopFlowFindCategory,shopFlowCategoryProducts,shopFlowFindProduct,shopFlowProductHandle,shopFlowSizeOptions,shopFlowMatchOption,shopFlowCartLink,shopFlowProductCaption,shopFlowPhoneKey,shopFlowOrderSummary,shopFlowCustomerOrders,shopFlowProductId} from './shopify-flow.js';
 import {waShopHandleRoute,waShopMaybeSendCatalog,waShopDailySync,waShopLoadClient,waShopOnInbound,WA_SHOP_CONFIG_FIELD} from './wa-commerce.js';
-import {chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp} from './chats-v2.js';
+import {chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd} from './chats-v2.js';
+import {ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron} from './inbox-pro.js';
+// Inbox Pro: answers Chatwoot API calls for Leadvyne-direct WhatsApp conversations (a reserved id
+// range only — every other request goes to the network unchanged). See inbox-pro.js.
+ipInstallFetch();
 import {FV3_PROPOSAL_STAGE,FV3_MEETING_STAGE,fv3HandleRoute,fv3RunForAllClients,fv3IsEnabled,fv3OnInbound,fv3SaveSettings,fv3EnsureSchema,fv3GetSettings,fv3RunClient,fv3Schedule,fv3DeliveryStatus} from './followup-v3.js';
 import {marHandleRoute,marRunDue,marPurchaseLabels,marHasPurchaseLabel,marAdCode,marCapiFunnelSettings,marPublicPixel} from './meta-ads-report.js';
 import {tmLeadLevel,tmChannelPerms,tmApplyChannelPerms,tmLeadWriteRefusal,TM_ROLE_KEYS,TM_MODULE_KEYS,TM_BULK_MAX,TM_EMAIL_RE,tmEmail,tmTeamEmails,tmJson,tmIsOwner,tmRoleOf,tmCanManage,tmIsOrphanAccount,tmEmailMessage,tmMemberView,tmMembers,tmApplyMemberUpdate,tmParseBulk,tmAuditText} from './team-admin.js';
@@ -2971,6 +2975,8 @@ export async function d1InsertLeadMessage(env, leadId, clientId, msg){
   // Chats v2 list row + live delta — only when a row actually landed (not a replayed duplicate).
   if(v2&&res?.meta?.changes){
     try{ await chatsV2AfterInsert(env, leadId, clientId, {...leadMessageNormalize(msg), ts:msg.ts||new Date().toISOString()}, res.meta.last_row_id, {broadcast:engineBroadcastUpdate}); }catch(e){}
+    // Inbox Pro: automation rules, auto-assign, away reply, push (no-op unless the account has it on).
+    if(msg?.role==='user') try{ await ipAfterMessage(env, IP_DEPS, clientId, leadId, {...leadMessageNormalize(msg)}); }catch(e){}
   }
 }
 // Many rows in one D1 round trip (env.DB.batch) instead of one INSERT per message. If a batch
@@ -2996,6 +3002,7 @@ export async function d1InsertLeadMessages(env, leadId, clientId, msgs, {seed=fa
   }
   if(v2&&latest){
     try{ await chatsV2AfterInsert(env, leadId, clientId, {...leadMessageNormalize(latest.msg), ts:latest.ts||new Date().toISOString()}, latest.id, {seed, broadcast:engineBroadcastUpdate}); }catch(e){}
+    if(!seed&&latest.msg?.role==='user') try{ await ipAfterMessage(env, IP_DEPS, clientId, leadId, {...leadMessageNormalize(latest.msg)}); }catch(e){}
   }
 }
 
@@ -34397,6 +34404,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
   try{
     const parsed=engineParseChatwootPayload(body);
     if(!parsed){ await logEngineSkip(env, clientId, null, null, 'not-actionable', engineChatwootPayloadSkipReason(body)); return json({ok:true, skipped:'not-actionable'}); }
+    // Inbox Pro: a tap on the satisfaction-survey buttons is recorded, not answered by the bot.
+    const ipHandled=await ipBeforeEngine(env, IP_DEPS, c, parsed).catch(()=>null);
+    if(ipHandled){ await logEngineSkip(env, clientId, parsed.phone, parsed.convId, `inbox-pro-${ipHandled}`); return json({ok:true, handled:`inbox-pro-${ipHandled}`}); }
     const {convId, name, mediaType, mediaUrl}=parsed;
     let text=parsed.text;
     phone=parsed.phone;
@@ -45308,6 +45318,8 @@ async function runWaShopDailySyncForAllClients(env){
 }
 const CHATS_V2_DEPS={
   json, requireSession, getClientById, ncFetch, ensureLeadsColumns,
+  // Inbox Pro: audit log, CSAT on resolve, push for assignment (inbox-pro.js; no-op when off).
+  afterAct:(env, c, cid, op, args, rows, actor, o)=>ipAfterAct(env, IP_DEPS, c, cid, op, args, rows, actor, o),
   // 📝 Internal notes need a long-text NotesList on the Leads table (created once if missing).
   ensureNotesColumn:async env=>{ const {names}=await ncTableMeta(env, DEFAULT_LEADS_TABLE); await ncEnsureField(env, DEFAULT_LEADS_TABLE, names, 'NotesList', 'LongText'); },
   // A label added in Chats that marks a purchase → Purchase to Meta (capiPurchaseFromLabels).
@@ -45361,6 +45373,48 @@ const CHATS_V2_DEPS={
     await d1InsertLeadMessages(env, leadId, cid, stamped, {seed:true});
     await chatsV2ApplyLeadPatch(env, leadId, lead, {});
     return lead;
+  },
+};
+// Inbox Pro (inbox-pro.js) — Leadvyne as the main WhatsApp inbox, per client, off by default.
+const IP_DEPS={
+  json, requireSession, getClientById,
+  access:(c, email)=>chatsV2Access(c, email),
+  agents:c=>chatsV2Agents(c),
+  creds:(env, c)=>resolveOrDetectMetaCredentials(env, c, c.Id, {inbox_id:c.chatwoot_inbox_id}),
+  clientForPhoneNumberId:(env, pid)=>travelCrmEchoDeps(env).clientForPhoneNumberId(pid),
+  verifySig:verifyWebhookSignature,
+  // An inbound WhatsApp message, shaped like Chatwoot's webhook, into the same bot entry point
+  // (burst aggregation included) a Chatwoot delivery uses.
+  deliverInbound:(env, c, body, ctx)=>{
+    const secret=c.engine_webhook_secret;
+    if(!secret) return null;
+    return handleEngineWebhookBuffered(new Request(`https://internal/engine/webhook/${secret}`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}), env, secret, ctx);
+  },
+  // An outgoing message's message_created event (what Chatwoot would echo back).
+  deliverEcho:(env, c, body, ctx)=>{
+    const secret=c.engine_webhook_secret;
+    if(!secret) return null;
+    return handleEngineWebhook(new Request(`https://internal/engine/webhook/${secret}`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}), env, secret, ctx);
+  },
+  status:(env, cid, info)=>chatsV2MessageStatus(env, cid, info, {broadcast:engineBroadcastUpdate}),
+  followupStatus:(env, body)=>fv3DeliveryStatus(env, body),
+  echoes:(env, body)=>travelCrmProcessEchoes(body, travelCrmEchoDeps(env)),
+  // Automation and auto-assign act through Chats v2 (so NocoDB, the timeline and open tabs stay in
+  // step) as the account owner, named in the timeline.
+  act:(env, c, ids, op, args, actorName)=>chatsV2Act(env, CHATS_V2_DEPS, {cid:c.Id, email:c.authentik_email}, c, chatsV2Access(c, c.authentik_email), {op, ids, args}, {actorName, automated:true}),
+  broadcast:engineBroadcastUpdate,
+  sendText:(c, convId, text)=>cwSendText(c, convId, text),
+  sendQuick:(env, c, convId, text, items)=>engineSendChatwootQuickReply(env, c, c.Id, convId, text, items),
+  addNoteForLead:async (env, c, leadId, text)=>{
+    const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${Number(leadId)}`);
+    const lead=r.ok?await r.json().catch(()=>null):null;
+    if(lead&&String(lead.ClientId)===String(c.Id)) await chatsV2NoteAdd(env, CHATS_V2_DEPS, c.Id, lead, {text:String(text).slice(0, 4000), email:'', name:'Leadvyne'});
+  },
+  // A private note the bot writes on a direct conversation (handover summaries…) becomes an
+  // internal note in Chats, where the team now works.
+  addNote:async (env, c, convId, text)=>{
+    const row=await env.DB.prepare('SELECT lead_id FROM conversations WHERE client_id=? AND conv_id=? LIMIT 1').bind(Number(c.Id), String(convId)).first().catch(()=>null);
+    if(row?.lead_id) await IP_DEPS.addNoteForLead(env, c, row.lead_id, text);
   },
 };
 // Follow-up V3 (followup-v3.js) helpers.
@@ -49991,7 +50045,7 @@ export function ltPoomasEnabledAfterSettingsSave(body={},existing=null){
 // customer reply, and respects the client's quiet-hours window — replacing the 15-min cron sweep
 // entirely for opted-in clients. The cron skips these clients at its own gate (below).
 export class LeadFollowupAgent{
-  constructor(state, env){ this.state=state; this.env=env; }
+  constructor(state, env){ this.state=state; this.env=env; ipBind(env, IP_DEPS); }
 
   async fetch(request){
     const url=new URL(request.url);
@@ -50613,7 +50667,7 @@ async function handleEngineWebhookBuffered(request,env,secret,ctx=null){
 }
 
 export class ClientUpdatesHub{
-  constructor(state, env){ this.state=state; this.env=env; }
+  constructor(state, env){ this.state=state; this.env=env; ipBind(env, IP_DEPS); }
   async fetch(request){
     const url=new URL(request.url);
     if(request.method==='POST' && url.pathname==='/aggregate'){
@@ -50759,6 +50813,7 @@ async function engineBroadcastUpdate(env, clientId, eventObj){
 
 export default {
   async fetch(request, env, ctx){
+    ipBind(env, IP_DEPS);
     const url=new URL(request.url);
     const origin=request.headers.get('Origin');
     const cors=corsHeaders(origin, env);
@@ -51347,6 +51402,8 @@ export default {
       // own WhatsApp webhook (/ceo/wa/webhook/<key>), which is Meta-signature-verified instead.
       else if(url.pathname.startsWith('/ceo/')){ res=await ceoHandleRoute(request, env, CEO_DEPS, url, ctx); }
       else if(url.pathname.startsWith('/chats/v2/')){ res=await chatsV2HandleRoute(request, env, CHATS_V2_DEPS, url, ctx); }
+      // Inbox Pro — settings, availability, teams, rules, reports, push, and the direct WhatsApp webhook.
+      else if(url.pathname.startsWith('/inbox-pro/')){ res=await ipHandleRoute(request, env, IP_DEPS, url, ctx); }
       else if(url.pathname==='/followups/meta-status'){
         if(request.method==='GET'){
           res=env.META_FOLLOWUP_VERIFY_TOKEN && url.searchParams.get('hub.mode')==='subscribe' && url.searchParams.get('hub.verify_token')===env.META_FOLLOWUP_VERIFY_TOKEN
@@ -51564,6 +51621,7 @@ export default {
   // Healthcare and Projects use separate queues and DLQs, but share the Worker's Queue entrypoint.
   // Each handler retries messages independently and persists exhausted jobs for dashboard health.
   async queue(batch,env,ctx){
+    ipBind(env, IP_DEPS);
     const isProjectQueue=String(batch.queue||'').startsWith('leadvyne-project-');
     ctx.waitUntil(isProjectQueue?pmHandleQueueBatch(batch,env):hcHandleQueueBatch(batch,env));
   },
@@ -51579,6 +51637,7 @@ export default {
   // Shopify abandoned-cart sweep (the trailing `else`, since it's the only schedule left once the
   // other three are matched explicitly).
   async scheduled(event, env, ctx){
+    ipBind(env, IP_DEPS);
     if(event.cron==='0 2 * * *'){
       ctx.waitUntil(runDailyHealthCheckForAllClients(env));
       ctx.waitUntil(nccPrune(env)); // NocoDB read copies nobody refreshed in 30 days (nc-read-copy.js)
@@ -51688,7 +51747,9 @@ export default {
     // Template Broadcast jobs (broadcast-jobs.js): sends whichever job's next batch is due — the
     // 5-minute break between batches needs finer than the 15-minute tick. Cheap when idle: one
     // indexed D1 query.
-    else if(event.cron==='* * * * *'){ ctx.waitUntil(bcjRunDue(env, bcjDeps(env)).catch(e=>reportOpsError(env, 'broadcast jobs', e))); }
+    else if(event.cron==='* * * * *'){ ctx.waitUntil(bcjRunDue(env, bcjDeps(env)).catch(e=>reportOpsError(env, 'broadcast jobs', e)));
+      // Inbox Pro: queued reply echoes, auto-assign for chats handed over mid-turn, push cleanup.
+      ctx.waitUntil(ipCron(env, IP_DEPS, ctx).catch(e=>reportOpsError(env, 'inbox pro cron', e))); }
     else if(event.cron==='0 9 * * 1'){ ctx.waitUntil(runWeeklyOwnerDigest(env)); ctx.waitUntil(runWeeklyCustomerValueUpdate(env)); ctx.waitUntil(runRqWeeklyMissedDigest(env)); }
     else{ ctx.waitUntil(sweepAbandonedShopifyCheckouts(env)); ctx.waitUntil(ldDrain(env, LD_DEPS).catch(e=>reportOpsError(env, 'fast leads drain', e)));
       // Worker copy of the Clients table (clients-d1.js) — the fallback when NocoDB doesn't answer.
