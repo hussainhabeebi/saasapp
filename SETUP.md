@@ -9905,6 +9905,28 @@ the request goes to NocoDB exactly as before).
   or array); DELETE. A list query without a top-level `(client_id,eq,X)` isn't answered from D1.
 - Status: `GET /ecom/fast-ecom?client_id=` (rows, backup waiting/failed). Products: next phase.
 
+## 📦 Catalogue in D1 (Travel Agency ta_* tables: D1 primary, NocoDB backup)
+
+Same engine as Fast Ecom (`cloudflare-worker/ecom-d1.js`, kinds in `EC_CATALOGUE_KINDS`): packages,
+bookings, cases, itineraries, umrah_groups, cars, car_bookings, visas, group_fares, special_fares.
+
+- **Switched on automatically** for every account with `ta_enabled=Yes`: when Catalogue
+  (travel-agency.html) opens it calls `POST /catalogue/fast-store`, and the 15-minute cron
+  (`catalogueD1Sweep`) switches on up to 10 more accounts per run from `clients_mirror`.
+  `GET /catalogue/fast-store` shows each list's state, row count and backup queue.
+- **Copy first:** state `backfilling` copies the account's NocoDB rows (two passes) while
+  everything keeps reading and writing NocoDB; writes made meanwhile through the dashboard
+  passthrough are mirrored by `ecAfter`. Then the account switches to `on` — no switching back.
+- **On:** the dashboard `/nocodb/*` passthrough and the Worker's own `ncFetch` answer these
+  tables from D1. Saves land in D1 and are copied to NocoDB after the response (outbox, in order
+  per row, retried with backoff; refused changes are reported through `reportOpsError`). Rows
+  created in D1 have ids from 1,000,000,000; their NocoDB copy records it in `fast_ecom_id`.
+- **Strict:** for an account that is on, a Catalogue request D1 can't answer (a list not filtered
+  by `client_id`, an unknown row, a record over 1.9 MB) is refused, never answered from the NocoDB
+  backup, and an account can only see or change its own rows.
+- NocoDB is a backup only for these tables: editing them directly in NocoDB (or via
+  `/admin/nocodb/`) does not reach D1.
+
 ## WhatsApp connect: Meta settings in Cloudflare, and coexistence
 
 **Meta app settings** for Leadvyne's Connect WhatsApp (Welcome Setup, Channels) live in the Worker's

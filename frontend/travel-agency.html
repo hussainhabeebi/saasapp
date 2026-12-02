@@ -1138,6 +1138,9 @@ async function init(){
       $id('app').innerHTML='<div class="empty-state" style="padding:60px"><div class="empty-icon">✈️</div>The Travel Agency module isn\'t enabled for this account. Ask your admin to enable it in Settings → Modules.</div>';
       return;
     }
+    // 📦 Catalogue lives in D1 (worker ecom-d1.js): opening the page switches this account over if it
+    // isn't yet — the Worker copies the existing rows in the background; nothing here waits for it.
+    fetch(`${WORKER_BASE}/catalogue/fast-store`,{method:'POST',headers:ncAuthHeaders()}).catch(()=>{});
     const cached=isEmbedded?cachedDashboardLeads():null;
     if(cached) allLeads=cached;
     // Leads and the ta_* tables load in parallel; with a cached copy of leads the page renders as
