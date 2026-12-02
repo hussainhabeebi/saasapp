@@ -237,6 +237,19 @@ export function taPackageListRows(packages,prefix=TA_PKG_PREFIX){
   });
 }
 
+// The package's own online booking page (dashboard → Packages → Booking link): when set, the
+// bot's ✅ Book Now opens it directly instead of asking for date / travellers / name. Only a full
+// http(s) link counts; anything else → ''.
+export function taPackageBookingUrl(p){
+  const url=String(p?.booking_url||'').trim();
+  if(!/^https?:\/\/[^\s/$.?#][^\s]*$/i.test(url)||url.length>1000)return '';
+  return url;
+}
+export function taPackageBookingCta(p){
+  const name=String(p?.name||'').trim();
+  return {text:`✅ Book *${name}* directly online — choose your date, add travellers and confirm in a few taps.\n\nTap the button below 👇`,button:'Book Now'};
+}
+
 // Photos and the agency's own PDF brochure set on a package (dashboard → Packages → Photos & PDF
 // for WhatsApp), in send order. `full` false keeps only the cover photo — used when several
 // packages for one destination go out together, so the chat isn't flooded.

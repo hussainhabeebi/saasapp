@@ -365,6 +365,7 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
         <div class="form-group" style="grid-column:1/-1"><label class="form-label">Inclusions (one per line)</label><textarea class="form-input" id="pkgInclusions" rows="4" placeholder="Visa&#10;Return flights&#10;4-star hotel&#10;Airport transfers"></textarea></div>
         <div class="form-group" style="grid-column:1/-1"><label class="form-label">Exclusions (one per line)</label><textarea class="form-input" id="pkgExclusions" rows="3" placeholder="Travel insurance&#10;Personal expenses"></textarea></div>
         <div class="form-group" style="grid-column:1/-1"><label class="form-label">Notes</label><textarea class="form-input" id="pkgNotes" rows="2"></textarea></div>
+        <div class="form-group" style="grid-column:1/-1"><label class="form-label">🔗 Booking link</label><input class="form-input" id="pkgBookingUrl" placeholder="https://youragency.com/book/dubai-5n"><div style="font-size:11.5px;color:var(--muted);margin-top:4px">Optional. When set, the WhatsApp bot's <b>✅ Book Now</b> opens this page directly so the customer can book online — no questions about date or travellers first. Leave empty to keep taking bookings in the chat.</div></div>
         <div class="form-group" style="grid-column:1/-1;margin-bottom:0"><label class="form-label">Photos &amp; PDF for WhatsApp</label><div style="font-size:11.5px;color:var(--muted)">Paste Google Drive file links shared as "Anyone with the link can view" (or any direct image / PDF link). When a lead names this package, its destination, or picks it from the menu, the bot sends these straight into the chat.</div></div>
         <div class="form-group"><label class="form-label">Photo 1 (cover)</label><input class="form-input" id="pkgImage1" placeholder="https://drive.google.com/file/d/…"></div>
         <div class="form-group"><label class="form-label">Photo 2</label><input class="form-input" id="pkgImage2" placeholder="https://drive.google.com/file/d/…"></div>
@@ -1374,6 +1375,9 @@ const TA_ADDED_COLUMNS={
     // Comma-separated phrases ("ladies only, women only") — a WhatsApp message containing one gets
     // this exact package (worker: travel-itinerary.js taPackagesByKeyword).
     {title:'keywords',uidt:'LongText'},
+    // The package's own online booking page — the WhatsApp bot's ✅ Book Now opens it directly
+    // (worker: travel-itinerary.js taPackageBookingUrl).
+    {title:'booking_url',uidt:'LongText'},
   ],
   visas:[
     {title:'services_included',uidt:'LongText'},{title:'not_included',uidt:'LongText'},{title:'notes',uidt:'LongText'},
@@ -2053,7 +2057,7 @@ function renderPkgCard(p) {
       </div>
     </div>
     <div class="pkg-name">${esc(p.name||'—')}</div>
-    <div class="pkg-meta">${esc(p.destination||'—')} · ${p.nights||0} nights · ${p.pax_min||1}–${p.pax_max||99} pax${p.image_url||p.image_url_2||p.image_url_3?' · 📷':''}${p.pdf_url?' · 📄':''}</div>
+    <div class="pkg-meta">${esc(p.destination||'—')} · ${p.nights||0} nights · ${p.pax_min||1}–${p.pax_max||99} pax${p.image_url||p.image_url_2||p.image_url_3?' · 📷':''}${p.pdf_url?' · 📄':''}${String(p.booking_url||'').trim()?' · 🔗 Direct booking':''}</div>
     ${String(p.keywords||'').trim()?`<div style="font-size:11px;color:var(--muted);margin:-4px 0 8px" title="WhatsApp keywords">🔑 ${esc(String(p.keywords).slice(0,60))}${String(p.keywords).length>60?'…':''}</div>`:''}
     ${inc.length ? `<div style="margin-bottom:12px">${inc.map(x=>`<div style="font-size:11.5px;color:var(--muted);display:flex;align-items:center;gap:5px;margin-bottom:3px">✓ ${esc(x)}</div>`).join('')}${incArr.length>3?`<div style="font-size:11px;color:var(--accent-ink)">+${incArr.length-3} more</div>`:''}</div>` : ''}
     <div style="display:flex;align-items:baseline;gap:4px;margin-top:auto">
@@ -2147,6 +2151,7 @@ function openPkgModal(id){
   $id('pkgInclusions').value=safeJson(p.inclusions,p.inclusions instanceof Array?p.inclusions:[]).join('\n');
   $id('pkgExclusions').value=safeJson(p.exclusions,p.exclusions instanceof Array?p.exclusions:[]).join('\n');
   $id('pkgNotes').value=p.notes||'';
+  $id('pkgBookingUrl').value=p.booking_url||'';
   PKG_MEDIA_INPUTS.forEach(([f,elId])=>{ $id(elId).value=p[f]||''; });
   openModal('modalPkg');
 }
@@ -2158,6 +2163,8 @@ async function savePkg(){
   const exc=$id('pkgExclusions').value.split('\n').map(s=>s.trim()).filter(Boolean);
   const p={name:$id('pkgName').value.trim(),type:$id('pkgType').value,region:$id('pkgRegion').value,keywords:$id('pkgKeywords').value.split(',').map(k=>k.trim()).filter(Boolean).join(', '),destination:$id('pkgDest').value.trim(),nights:parseInt($id('pkgNights').value)||0,pax_min:parseInt($id('pkgPaxMin').value)||1,pax_max:parseInt($id('pkgPaxMax').value)||99,currency:$id('pkgCurrency').value,base_price:parseFloat($id('pkgBasePrice').value)||0,sell_price:parseFloat($id('pkgSellPrice').value)||0,child_price:parseFloat($id('pkgChildPrice').value)||0,child_nobed_price:parseFloat($id('pkgChildNoBedPrice').value)||0,infant_price:parseFloat($id('pkgInfantPrice').value)||0,inclusions:JSON.stringify(inc),exclusions:JSON.stringify(exc),notes:$id('pkgNotes').value.trim()};
   if(!p.name){msg.textContent='Name required';msg.className='save-msg err';btn.disabled=false;return;}
+  p.booking_url=$id('pkgBookingUrl').value.trim();
+  if(p.booking_url&&!/^https?:\/\/[^\s/$.?#][^\s]*$/i.test(p.booking_url)){msg.textContent='Booking link: paste a full link starting with https://';msg.className='save-msg err';btn.disabled=false;return;}
   for(const [f,elId,label] of PKG_MEDIA_INPUTS){
     p[f]=$id(elId).value.trim();
     const err=pkgMediaUrlError(label,p[f]);
