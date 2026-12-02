@@ -1,7 +1,7 @@
 import {cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete} from './clients-d1.js';
 import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbox.js';
 import {bcjHandle,bcjRunDue,bcjVars,bcjFill} from './broadcast-jobs.js';
-import {ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn} from './ecom-d1.js';
+import {ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS} from './ecom-d1.js';
 import {hpEnabled,hpHandleTurn,hpHandleRoute,hpRunForAllClients,hpRazorpayLink,hpLoadConfig,hpNormalizeConfig,hpNightlyRates,hpFmtTime,hpFmtDate,hpFmtMoney} from './hospitality-pro.js';
 import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPhotoAskAsEnglish,rqKnownState,rqPromptBlock,rqUsedUnknownReply,rqIsOpenerText,rqBotRepliedWithin,rqIsRecentDuplicate,rqFallbackReply,rqFallbackButtons,rqWelcomeBack,rqIsGreetingOnly,rqNormText,RQ_BURST_WAIT_MS,RQ_DEDUPE_WINDOW_MS,RQ_OPENER_WINDOW_MS,
   rqIsDontUnderstand,rqLastBotWasStuck,rqIsNoReplyNeeded,rqHandoverText,rqCheckingText,rqMissedTopic,rqIsRepeatQuestion,rqSorryText} from './reply-quality.js';
@@ -55,6 +55,7 @@ import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
 import {MT_MEDIA_TYPES,mtBuildStandardComponents,mtBuildCarouselComponents,mtBuildSendComponents,mtPreviewText,mtTemplateShape,mtMediaKey,mtMediaKeyValid} from './wa-media-templates.js';
 import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
 import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty} from './leads-d1.js';
+import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune} from './nc-read-copy.js';
 import {LT_FX_CODES,LT_FX_CURRENCIES,LT_FX_ROUNDING_MODES,ltFxCode,ltFxApplyToOffer,ltFxContext,ltFxRates,ltFxNextSlot,LT_FX_MAX_REFRESHES_PER_DAY,ltFxRefreshIfStale,ltFxSettings,ltFxSaveSettings,ltFxEnsureSettingsTable,ltFxRate,ltFxRateTable,ltFxPoomasContext,ltFxDriftPct,ltFxFormat,ltFxCurrencyFromPhone,ltFxCurrencyFromText} from './live-travel-fx.js';
 // ── WHAT THIS IS ─────────────────────────────────────────────────────────────
 // Thin API proxy, hosted on Cloudflare Workers instead of a self-hosted container
@@ -218,6 +219,8 @@ function corsHeaders(origin, env){
     headers['Access-Control-Allow-Origin']=origin;
     headers['Access-Control-Allow-Headers']='Content-Type, Authorization';
     headers['Access-Control-Allow-Methods']='GET, POST, PUT, PATCH, DELETE, OPTIONS';
+    // A NocoDB read answered from its D1 copy (nc-read-copy.js) says so, so the page can show it.
+    headers['Access-Control-Expose-Headers']='x-nc-copy';
   }
   return headers;
 }
@@ -484,7 +487,7 @@ async function ncRawFetch(env, path, {method='GET', body, timeoutMs}={}){
 // NocoDB is their backup, written through this (straight to NocoDB, never back into ecServe).
 const EC_DEPS={rawFetch:ncRawFetch,
   ensureColumn:(env, tableId, name)=>ncEnsureColumnProbed(env, tableId, name, 'Number'),
-  onFailed:(env, ob, res)=>reportOpsError(env, 'Fast Ecom — NocoDB backup refused a change', new Error(`HTTP ${res.status} ${String(res.error||'').slice(0,300)}`), {clientId:ob.client_id, kind:ob.kind, rowId:ob.row_id, op:ob.op})};
+  onFailed:(env, ob, res)=>reportOpsError(env, `${String(ob.kind).startsWith('ta_')?'Catalogue (D1)':'Fast Ecom'} — NocoDB backup refused a change`, new Error(`HTTP ${res.status} ${String(res.error||'').slice(0,300)}`), {clientId:ob.client_id, kind:ob.kind, rowId:ob.row_id, op:ob.op})};
 // Every NocoDB call in this Worker. For a client with ⚡ Fast Leads on (Integrations), Leads-table
 // reads and edits are answered from D1 first (leads-d1.js); everything else — and every client
 // without it — goes to NocoDB exactly as before.
@@ -2753,12 +2756,31 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
   // ⚡ Fast Leads (Integrations): Leads reads / edits of a client that switched it on are answered
   // from D1 (leads-d1.js); null = everyone else, and anything D1 can't answer → NocoDB as before.
   const upstream=`${upstreamPath}${qs?'?'+qs:''}`;
+  // 📦 Catalogue / ⚡ Fast Ecom tables of an account that is on: D1 is the store (ecom-d1.js) —
+  // answered here, only ever with this account's own rows; the NocoDB backup copy follows after
+  // the response.
+  const ecHit=await ecServe(env, EC_DEPS, upstream, method, body, {clientId:payload.cid, waitUntil:ctx?.waitUntil?ctx.waitUntil.bind(ctx):null}).catch(()=>null);
+  if(ecHit) return new Response(await ecHit.text(), {status:ecHit.status, headers:{'Content-Type':'application/json', 'x-store':'d1'}});
   const ldHit=await ldServe(env, LD_DEPS, upstream, method, body).catch(()=>null);
-  let r=ldHit||await ncHttp(`${env.NOCODB_BASE}/${upstream}`, {
-    method,
-    headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
-    body
-  });
+  // NocoDB not answering a read (502/503/504, timeout, connection refused) → the last good copy
+  // of this exact read from D1 (nc-read-copy.js) instead of failing the page.
+  const copyable=!ldHit && nccEligible(method, upstreamPath);
+  let r;
+  try{
+    r=ldHit||await ncHttp(`${env.NOCODB_BASE}/${upstream}`, {
+      method,
+      headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
+      body
+    });
+  }catch(e){
+    if(!copyable) throw e;
+    console.error('[nocodb] passthrough read failed:', e.message);
+    r=new Response(JSON.stringify({msg:'NocoDB is not reachable'}), {status:503, headers:{'Content-Type':'application/json'}});
+  }
+  if(copyable && nccShouldServe(r.status)){
+    const copy=await nccLoad(env, payload.cid, upstream);
+    if(copy) return nccResponse(copy);
+  }
   // The origin stamp must never cost the lead: NocoDB refusing it (the columns couldn't be
   // created on this base) → save the row as the dashboard sent it.
   if(!r.ok && unstampedBody!==null){
@@ -2766,6 +2788,8 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
     r=await ncHttp(`${env.NOCODB_BASE}/${upstream}`, {method, headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'}, body});
   }
   if(!ldHit){ await ldAfter(env, LD_DEPS, upstream, method, body, r); r=await ldOverlay(env, LD_DEPS, upstream, method, r); }
+  // An account whose Catalogue is still being copied into D1: its writes are mirrored there too.
+  if(!ldHit && method!=='GET') await ecAfter(env, EC_DEPS, upstream, method, body, r);
   let data=await r.text();
   if(r.ok && ownerChanges?.length){
     const p=getClientById(env, payload.cid).then(cl=>notifyLeadsAssigned(env, cl, payload.cid, ownerChanges, payload.email)).catch(()=>{});
@@ -2874,6 +2898,10 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
     }catch(e){}
   }
 
+  if(copyable && r.ok){
+    const p=nccSave(env, payload.cid, upstream, data);
+    if(ctx?.waitUntil) ctx.waitUntil(p); else await p;
+  }
   return new Response(data, {status:r.status, headers:{'Content-Type':'application/json'}});
 }
 
@@ -11477,6 +11505,59 @@ export async function handleFastEcomEnable(request, env){
   const r=await ecEnable(env, EC_DEPS, clientId, 'orders', tableId, {by:a.payload.email||''});
   if(!r.ok) return json({error:r.error||'Could not switch on Fast Ecom.'}, 500);
   return json({ok:true, state:r.state, status:await ecStatus(env, clientId)});
+}
+// ── 📦 Catalogue in D1 ───────────────────────────────────────────────────────────────────────────
+// Every Travel Agency account's ta_* tables (packages, bookings, visas …) move to D1 as their
+// primary store (ecom-d1.js, EC_CATALOGUE_KINDS); NocoDB keeps a backup copy. Switched on
+// automatically: when the Catalogue page opens (POST /catalogue/fast-store) and by the 15-minute
+// sweep below for accounts nobody opens. Existing rows are copied first (state "backfilling",
+// everything keeps working from NocoDB meanwhile); there is no switching back.
+function catalogueTables(c){
+  let ids={}; try{ ids=JSON.parse(c?.ta_table_ids||'{}')||{}; }catch(e){}
+  return Object.entries(EC_CATALOGUE_KINDS).map(([key, kind])=>({key, kind, tableId:String(ids[key]||'')})).filter(t=>/^[A-Za-z0-9_]+$/.test(t.tableId));
+}
+async function catalogueD1Enable(env, c, by=''){
+  const out={};
+  for(const t of catalogueTables(c)){
+    const r=await ecEnable(env, EC_DEPS, String(c.Id), t.kind, t.tableId, {by}).catch(e=>({ok:false, error:e?.message||String(e)}));
+    out[t.key]=r.ok?r.state:'off';
+    if(!r.ok) console.error('[catalogue-d1] enable', c.Id, t.kind, r.error);
+  }
+  return out;
+}
+async function catalogueStatus(env, clientId){
+  const st=await ecStatus(env, clientId);
+  const out={};
+  for(const [key, kind] of Object.entries(EC_CATALOGUE_KINDS)) if(st[kind]) out[key]=st[kind];
+  return out;
+}
+async function handleCatalogueFastStore(request, env, ctx){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Please log in again.'}, 401);
+  const c=await getClientById(env, payload.cid);
+  if(!c) return json({error:'Client not found'}, 404);
+  if(request.method==='POST'){
+    if(c.ta_enabled!=='Yes') return json({ok:true, status:await catalogueStatus(env, payload.cid)});
+    // The first copy step reads NocoDB, so it runs behind the response.
+    const job=catalogueD1Enable(env, c, payload.email||'').catch(e=>reportOpsError(env, 'catalogue d1 enable', e, {clientId:payload.cid}));
+    if(ctx?.waitUntil) ctx.waitUntil(job); else await job;
+  }
+  return json({ok:true, status:await catalogueStatus(env, payload.cid)});
+}
+// 15-minute sweep: accounts with the Travel Agency module that aren't on yet (from the Worker's
+// copy of the Clients table), a few per run.
+async function catalogueD1Sweep(env, {perRun=10}={}){
+  if(!env.DB) return 0;
+  const {results}=await env.DB.prepare(`SELECT row_json FROM clients_mirror WHERE row_json LIKE '%ta_table_ids%' AND row_json LIKE '%"ta_enabled":"Yes"%'`).all().catch(()=>({results:[]}));
+  const known=new Set(((await env.DB.prepare(`SELECT DISTINCT client_id FROM ecom_d1_clients WHERE substr(kind,1,3)='ta_'`).all().catch(()=>({results:[]}))).results||[]).map(r=>String(r.client_id)));
+  let n=0;
+  for(const row of results||[]){
+    let c=null; try{ c=JSON.parse(row.row_json); }catch(e){}
+    if(!c?.Id || known.has(String(c.Id)) || c.ta_enabled!=='Yes' || !catalogueTables(c).length) continue;
+    await catalogueD1Enable(env, c, 'auto');
+    if(++n>=perRun) break;
+  }
+  return n;
 }
 // New signups (signup_flow v2) start with Fast Ecom on: nothing to copy yet, D1 primary from order one.
 async function fastEcomForNewSignup(env, clientId){
@@ -50767,6 +50848,7 @@ export default {
       else if(url.pathname==='/gsheet/sync' && request.method==='POST'){ res=await handleGsheetSync(request, env); }
       else if(url.pathname==='/ecom/client' && request.method==='GET'){ res=await handleEcomClientGet(request, env); }
       else if(url.pathname==='/ecom/fast-ecom' && request.method==='GET'){ res=await handleFastEcomStatus(request, env); }
+      else if(url.pathname==='/catalogue/fast-store' && (request.method==='GET'||request.method==='POST')){ res=await handleCatalogueFastStore(request, env, ctx); }
       else if(url.pathname==='/channels/meta-config' && request.method==='GET'){ res=handleChannelsMetaConfig(request, env); }
       else if(url.pathname==='/ecom/fast-ecom' && request.method==='POST'){ res=await handleFastEcomEnable(request, env); }
       else if(url.pathname==='/ecom/client' && request.method==='PATCH'){ res=await handleEcomClientUpdate(request, env); }
@@ -51384,6 +51466,7 @@ export default {
   async scheduled(event, env, ctx){
     if(event.cron==='0 2 * * *'){
       ctx.waitUntil(runDailyHealthCheckForAllClients(env));
+      ctx.waitUntil(nccPrune(env)); // NocoDB read copies nobody refreshed in 30 days (nc-read-copy.js)
       // Health Check fixes the account switched on (old overdue tasks, guard cleanup) — health-fixes.js.
       ctx.waitUntil(hfRunDaily(env).catch(e=>reportOpsError(env, 'health fixes daily', e))); ctx.waitUntil(runWaShopDailySyncForAllClients(env).catch(e=>reportOpsError(env, 'wa shop daily sync', e))); ctx.waitUntil(runPipelineFollowupsForAllClients(env)); ctx.waitUntil(runCalendarEventsForAllClients(env));
       // Financial Planning — monthly generation self-gates internally on the 1st of the month
@@ -51429,7 +51512,9 @@ export default {
       // Bot replies queued while Chatwoot was unavailable (chatwoot-outbox.js).
       ctx.waitUntil(runChatwootOutboxDrain(env).catch(e=>reportOpsError(env, 'chatwoot outbox drain', e)));
       // ⚡ Fast Ecom — copy steps for clients switching on, and D1 → NocoDB backup (ecom-d1.js).
-      ctx.waitUntil(ecRunCron(env, EC_DEPS).catch(e=>reportOpsError(env, 'fast ecom cron', e)));
+      // 📦 Catalogue accounts not on D1 yet are switched on first, then copied by the same run.
+      ctx.waitUntil(catalogueD1Sweep(env).catch(e=>reportOpsError(env, 'catalogue d1 sweep', e))
+        .then(()=>ecRunCron(env, EC_DEPS)).catch(e=>reportOpsError(env, 'fast ecom cron', e)));
       // Chats v2 "Schedule message" — sends whatever is due (15-minute granularity).
       ctx.waitUntil(chatsV2RunScheduled(env, CHATS_V2_DEPS).catch(e=>reportOpsError(env, 'chats scheduled messages', e)));
       // Leadvyne v2 reply-gap nudge — see engineV2NudgeDue.
