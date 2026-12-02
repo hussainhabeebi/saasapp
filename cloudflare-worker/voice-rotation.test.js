@@ -69,3 +69,44 @@ test('voice summary transcript labels turns and keeps the most recent ones withi
   ],70);
   assert.equal(trimmed,'Business: '+'b'.repeat(50));
 });
+
+test('live voice reply sends the client Sarvam key to Sarvam, then serves repeats from cache',async()=>{
+  const {engineLiveVoiceAudio}=await import('./worker.js');
+  const calls=[];
+  const tts=async(_env,text,lang,key,timeoutMs)=>{ calls.push({text,lang,key,timeoutMs}); return new Uint8Array(300).buffer; };
+  const env={SARVAM_API_KEY:'worker-key'};
+  const c={sarvam_api_key:'client-key'};
+  const first=await engineLiveVoiceAudio(env,c,7,'Our clinic opens at nine tomorrow.','hi',{tts});
+  assert.equal(first.provider,'sarvam');
+  assert.equal(first.keySource,'client');
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].key,'client-key');
+  assert.equal(calls[0].lang,'hi-IN');
+  assert.ok(calls[0].timeoutMs>0 && calls[0].timeoutMs<=10000);
+  const second=await engineLiveVoiceAudio(env,c,7,'Our clinic opens at nine tomorrow.','hi',{tts});
+  assert.equal(second.provider,'cache');
+  assert.equal(calls.length,1);
+});
+
+test('live voice reply never speaks links or prices and skips unsupported languages',async()=>{
+  const {engineLiveVoiceAudio}=await import('./worker.js');
+  const spoken=[];
+  const tts=async(_env,text)=>{ spoken.push(text); return new Uint8Array(300).buffer; };
+  const c={sarvam_api_key:'client-key'};
+  await engineLiveVoiceAudio({},c,7,'The package is ₹4,500 — book at https://example.com/x today.','en',{tts});
+  assert.equal(spoken.length,1);
+  assert.ok(!/https?:|4,500|₹/.test(spoken[0]));
+  assert.equal(await engineLiveVoiceAudio({},c,7,'مرحبا','ar',{tts}),null);
+});
+
+test('live voice reply falls back to text when no Sarvam key is usable or Sarvam is too slow',async()=>{
+  const {engineLiveVoiceAudio}=await import('./worker.js');
+  const neverCalled=async()=>{ throw new Error('should not call Sarvam'); };
+  // Platform key with no D1 quota table available → fail closed to text.
+  assert.equal(await engineLiveVoiceAudio({SARVAM_API_KEY:'worker-key'},{},7,'Unique reply one.','ml',{tts:neverCalled}),null);
+  assert.equal(await engineLiveVoiceAudio({},{},7,'Unique reply two.','ml',{tts:neverCalled}),null);
+  const started=Date.now();
+  const slow=()=>new Promise(()=>{});
+  assert.equal(await engineLiveVoiceAudio({},{sarvam_api_key:'client-key'},7,'Unique reply three.','ml',{tts:slow,budgetMs:30}),null);
+  assert.ok(Date.now()-started<500);
+});

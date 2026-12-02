@@ -6853,7 +6853,7 @@ async function sendFollowupLadderStep(env, c, lead, step, stepCfg, opts={}){
     if(c.voice_followup_enabled==='Yes' && !opts.attachment){
       const bcp47=ENGINE_TTS_LANG_MAP[(opts.lang||lead.Language||c.language||'en').toLowerCase()];
       if(bcp47){
-        const audioBuf=await engineTtsWithFallback(env, sentText, (opts.lang||lead.Language||c.language||'en'), c.voice_tts_provider);
+        const audioBuf=await engineTtsWithFallback(env, sentText, (opts.lang||lead.Language||c.language||'en'), c.voice_tts_provider, c);
         if(audioBuf){
           const vfd=new FormData();
           vfd.append('content', engineExtractLinkPriceCaption(sentText));
@@ -31072,6 +31072,64 @@ async function engineClaimSarvamCredential(env, c, clientId){
   }
 }
 
+// ── LIVE VOICE-TO-VOICE (Settings → Voice) ───────────────────────────────────────────────────
+// A customer's voice note is answered with a Sarvam voice note: cached audio first, then Sarvam
+// with the client's own key (CLIENTS.sarvam_api_key) or, when blank, the Worker SARVAM_API_KEY
+// under the daily quota. Anything not ready within ENGINE_LIVE_VOICE_BUDGET_MS → text reply.
+const ENGINE_LIVE_VOICE_BUDGET_MS=10000;
+const ENGINE_LIVE_VOICE_MAX_CHARS=500;   // engineSarvamTts's own text cap
+const ENGINE_VOICE_CACHE_MAX=50;
+const ENGINE_VOICE_CACHE=new Map();      // `${bcp47}|${text}` → ArrayBuffer, per isolate
+
+export function engineVoiceCacheGet(bcp47, text){
+  const k=`${bcp47}|${text}`;
+  const hit=ENGINE_VOICE_CACHE.get(k);
+  if(!hit) return null;
+  ENGINE_VOICE_CACHE.delete(k); ENGINE_VOICE_CACHE.set(k, hit);
+  return hit;
+}
+export function engineVoiceCachePut(bcp47, text, audio){
+  if(!audio) return;
+  const k=`${bcp47}|${text}`;
+  ENGINE_VOICE_CACHE.delete(k); ENGINE_VOICE_CACHE.set(k, audio);
+  while(ENGINE_VOICE_CACHE.size>ENGINE_VOICE_CACHE_MAX) ENGINE_VOICE_CACHE.delete(ENGINE_VOICE_CACHE.keys().next().value);
+}
+
+// The text a live voice reply speaks, or '' when this reply can't be voiced. A reply short
+// enough is spoken in full (links/prices stripped — they go in the caption); a longer one is
+// condensed by engineBuildSpokenReply and the full text is also sent (fullTextToo).
+async function engineLiveVoiceScript(env, c, replyText, langCode){
+  const clean=enginePreprocessTtsText(String(replyText||'')
+    .replace(/https?:\/\/\S+/g,'')
+    .replace(/(?:AED|USD|INR|EUR|GBP|₹|\$|€|£)\s?[\d,]+(?:\.\d+)?/gi,'')).replace(/\s{2,}/g,' ').trim();
+  if(!clean) return {text:'', fullTextToo:false};
+  if(clean.length<=ENGINE_LIVE_VOICE_MAX_CHARS) return {text:clean, fullTextToo:false};
+  const spoken=enginePreprocessTtsText(await engineBuildSpokenReply(env, c, replyText, langCode).catch(()=>'')||'');
+  return {text:spoken.slice(0,ENGINE_LIVE_VOICE_MAX_CHARS), fullTextToo:true};
+}
+
+// Returns {audio, provider:'cache'|'sarvam', fullTextToo} or null (→ send text).
+export async function engineLiveVoiceAudio(env, c, clientId, replyText, langCode, {budgetMs=ENGINE_LIVE_VOICE_BUDGET_MS, tts=engineSarvamTts}={}){
+  const bcp47=ENGINE_TTS_LANG_MAP[String(langCode||'').toLowerCase()];
+  if(!bcp47) return null;
+  const started=Date.now();
+  const run=async()=>{
+    const script=await engineLiveVoiceScript(env, c, replyText, langCode);
+    if(!script.text) return null;
+    const cached=engineVoiceCacheGet(bcp47, script.text);
+    if(cached) return {audio:cached, provider:'cache', fullTextToo:script.fullTextToo};
+    const credential=await engineClaimSarvamCredential(env, c, clientId);
+    if(!credential) return null;
+    const remaining=budgetMs-(Date.now()-started);
+    if(remaining<=0) return null;
+    const audio=await tts(env, script.text, bcp47, credential.apiKey, remaining);
+    if(!audio) return null;
+    engineVoiceCachePut(bcp47, script.text, audio);
+    return {audio, provider:'sarvam', keySource:credential.source, fullTextToo:script.fullTextToo};
+  };
+  return engineWithDeadline(run().catch(()=>null), budgetMs);
+}
+
 export async function engineWithDeadline(promise, deadlineMs){
   let timer;
   try{
@@ -31118,8 +31176,8 @@ function enginePreprocessTtsText(text){
 }
 
 /* ── END-OF-SESSION VOICE SUMMARY ─────────────────────────────────────────────────────────────
-   Live replies are always text (a customer's voice note is transcribed and answered in text, see
-   engineDeliverReply). When the customer sent at least one voice note in Malayalam or Hindi, the
+   Live replies to a voice note go out as a Sarvam voice note when possible (engineLiveVoiceAudio,
+   engineDeliverReply), otherwise as text. Independently, when the customer sent at least one voice note in Malayalam or Hindi, the
    conversation is tracked in D1 voice_summary_sessions; once it has been idle for
    VOICE_SUMMARY_IDLE_MS the 15-minute cron writes a short spoken summary with Gemini and queues it on the
    self-hosted voice service (render-pipeline POST /tts-jobs: AI4Bharat Indic Parler-TTS primary,
@@ -31555,7 +31613,8 @@ export async function engineHedgeAi4BharatTts(ai4bharatCall, sarvamCall, hedgeMs
   }
 }
 
-async function engineTtsWithFallback(env, text, langCode, provider){
+async function engineTtsWithFallback(env, text, langCode, provider, c=null){
+  const sarvamKey=engineResolveSarvamApiKey(env, c); // client's Settings → Voice key first, then the Worker key
   const iso=(langCode||'').toLowerCase();
   const bcp47=ENGINE_TTS_LANG_MAP[iso];
   const mode=(provider||'').toLowerCase();
@@ -31564,11 +31623,11 @@ async function engineTtsWithFallback(env, text, langCode, provider){
   if(mode==='ai4bharat'){
     return engineHedgeAi4BharatTts(
       ()=>engineAi4BharatTts(env, text, iso),
-      ()=>bcp47?engineSarvamTts(env, text, bcp47):null
+      ()=>bcp47?engineSarvamTts(env, text, bcp47, sarvamKey):null
     );
   }
   if(bcp47){
-    const sarvamBuf=await engineSarvamTts(env, text, bcp47);
+    const sarvamBuf=await engineSarvamTts(env, text, bcp47, sarvamKey);
     if(sarvamBuf) return sarvamBuf;
   }
   if(mode==='sarvam') return null;
@@ -31959,9 +32018,8 @@ function engineExtractLinkPriceCaption(replyText){
 // Single reply-delivery dispatcher for handleEngineWebhook — every route (human/qualify/FAQ/
 // objection/order-detected) sends its final reply through here instead of calling
 // engineSendChatwootReply/engineSendChatwootImageReply directly, so delivery is one code path
-// instead of eight near-duplicate branches. Voice-note turns get a normal text reply here;
-// their spoken reply is a single summary sent after the chat goes idle (see
-// runVoiceSummariesForAllClients), so a slow self-hosted voice model never delays a live reply.
+// instead of eight near-duplicate branches. Voice-note turns get a Sarvam voice reply here when
+// one is ready within 10 seconds (engineLiveVoiceAudio), otherwise the normal text reply.
 // ── Reply Quality (Settings → Bot Behavior → 🛠️ Reply Quality, reply-quality.js) ──────────────────
 // D1 side of the toggles: a short log of what the bot sent per conversation (60-second duplicate
 // drop, "opener at most once per 24 h") and the soft opt-out marker. Tables are created lazily and
@@ -32434,6 +32492,22 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
   // reply sent as 2-3 short messages with typing between them (split switch). Photo captions stay whole.
   const bp=bpConfig(c);
   if(bp.read_typing) await engineBpPauseBeforeReply(env, c, convId, finalText);
+  // Settings → Voice: a voice note is answered with a voice note (engineLiveVoiceAudio — cache,
+  // then Sarvam with the client's key or the platform key). Replies with a photo or buttons stay
+  // text, and so does anything Sarvam can't produce within 10 seconds.
+  if(mediaType==='voice' && !imageUrl && !(quickReplies && quickReplies.length)){
+    const voice=await engineLiveVoiceAudio(env, c, clientId, finalText, langCode||c.language||'en');
+    if(voice?.audio){
+      const caption=voice.fullTextToo?'':engineExtractLinkPriceCaption(finalText);
+      const sentVoice=await engineSendChatwootAudioReply(env, c, clientId, convId, voice.audio, caption, null);
+      botTrace(c,'voice_reply',{provider:voice.provider, key:voice.keySource||'', sent:!!sentVoice});
+      if(sentVoice){
+        await botLogReply(env, c, clientId, convId, finalText, {kind:'voice'});
+        engineBpRememberSent(convId, finalText);
+        if(!voice.fullTextToo) return true;
+      }
+    }
+  }
   if(bp.split_messages && !imageUrl){
     // 🧠 Understand previous answers: a part that repeats an earlier part, or a message this chat
     // already got from us, is not sent again.
@@ -32449,8 +32523,6 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
       }
     }
   }
-  // Voice notes are transcribed and answered in text like any other message. The spoken reply is
-  // one end-of-session summary instead (engineTrackVoiceSummarySession / runVoiceSummariesForAllClients).
   if(imageUrl) return engineSendChatwootImageReply(env, c, clientId, convId, imageUrl, finalText);
   if(quickReplies && quickReplies.length) return engineSendChatwootQuickReply(env, c, clientId, convId, finalText, quickReplies);
   return engineSendChatwootReply(env, c, clientId, convId, finalText, {inReplyTo:quoteId});
