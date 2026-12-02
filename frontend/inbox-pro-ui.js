@@ -124,6 +124,7 @@
       <div class="ipx-note">Off = Inbox Pro features on top of the classic Chatwoot route.</div>
       ${st.enabled&&c.wa_direct&&admin()?'<div class="ipx-row"><button class="ipx-btn" id="ipxReconnect">↻ Reconnect / re-check</button></div>':''}
       ${manual}`)+
+      (st.enabled&&admin()?'<div id="ipxHealth"></div>':'')+
       card('🔔 Alerts', `
       <div class="s-note">Push alerts reach this phone or computer even when Leadvyne is closed (Android app and Chrome, Edge, Firefox, Safari 16.4+).</div>
       <div class="ipx-row"><button class="save-btn" id="ipxPush">Enable alerts on this device</button><button class="ipx-btn" id="ipxPushTest">Send a test</button></div>
@@ -138,6 +139,7 @@
         const r=await api('/inbox-pro/settings', {method:'PUT', body:JSON.stringify({enabled:want})});
         S.settings={...S.settings, enabled:r.enabled, config:r.config, direct:{...S.settings.direct, ...r.direct}};
         S.settings=await api('/inbox-pro/settings');
+        S.health=r.health||null;
         toast(want?(r.direct?.status==='on'?'Inbox Pro is on — WhatsApp now comes straight to Leadvyne':'Inbox Pro is on'):'Inbox Pro is off — back to the classic route');
       }catch(err){ toast(err.message, 'error'); }
       render();
@@ -153,10 +155,29 @@
     const cf=body.querySelector('#ipxConfirm');
     if(cf) cf.onclick=async()=>{ try{ await api('/inbox-pro/direct/confirm', {method:'POST', body:'{}'}); S.settings=await api('/inbox-pro/settings'); toast('Marked as connected'); }catch(err){ toast(err.message, 'error'); } render(); };
     body.querySelectorAll('[data-copy]').forEach(b=>b.onclick=()=>{ const t=document.getElementById(b.dataset.copy)?.textContent||''; navigator.clipboard?.writeText(t).then(()=>toast('Copied')); });
+    const hb=body.querySelector('#ipxHealth');
+    if(hb) renderHealth(hb);
     const inb=body.querySelector('#ipxInbound');
     if(inb) inb.onchange=()=>saveConfig('notify', {...S.settings.config.notify, inbound:inb.value}).catch(err=>toast(err.message, 'error'));
     body.querySelector('#ipxPush').onclick=()=>InboxProPush.enable(S.worker, S.token).then(ok=>toast(ok?'Alerts are on for this device':'Alerts were not allowed in this browser', ok?'ok':'error'));
     body.querySelector('#ipxPushTest').onclick=()=>api('/inbox-pro/push/test', {method:'POST', body:'{}'}).then(d=>toast(d.sent?'Test sent':'No device of yours has alerts on yet — press “Enable alerts” first')).catch(err=>toast(err.message, 'error'));
+  }
+
+  // Readiness: every secret, credential and webhook the direct route needs, checked live by the
+  // worker (and repaired where it can: webhook pointed back, app subscribed, token re-read).
+  async function renderHealth(box, {repair=false}={}){
+    const icon={ok:'✅', warn:'⚠️', error:'❌'};
+    const paint=h=>{
+      const head=h.level==='ok'?'<span class="ipx-chip ok">All set</span>':h.level==='warn'?'<span class="ipx-chip warn">Working — a few things to improve</span>':'<span class="ipx-chip bad">Needs attention</span>';
+      box.innerHTML=card(`🩺 Readiness ${head}`, `<div class="s-note">Checked ${e(new Date(h.at).toLocaleString())}. Leadvyne re-checks every hour and fixes what it can by itself; the account owner gets an alert if something needs a person.</div>
+        <div class="ipx-scroll"><table class="ipx-table">${h.checks.map(x=>`<tr><td style="width:26px">${icon[x.level]||''}</td><td><b>${e(x.label)}</b><div class="ipx-note">${e(x.detail)}</div>${x.fix&&x.level!=='ok'?`<div class="ipx-note" style="color:var(--warn,#9A5B12)">${e(x.fix)}</div>`:''}</td></tr>`).join('')}</table></div>
+        <div class="ipx-row"><button class="ipx-btn" id="ipxHealthRun">↻ Re-check &amp; repair</button></div>`);
+      box.querySelector('#ipxHealthRun').onclick=()=>renderHealth(box, {repair:true});
+    };
+    if(S.health&&!repair){ paint(S.health); S.health=null; return; }
+    box.innerHTML=card('🩺 Readiness', `<div class="s-note">${repair?'Checking and repairing':'Checking'} WhatsApp token, webhook, app subscription and server secrets…</div>`);
+    try{ paint(await api('/inbox-pro/health', repair?{method:'POST', body:JSON.stringify({repair:true})}:{})); if(repair){ S.settings=await api('/inbox-pro/settings'); } }
+    catch(err){ box.innerHTML=card('🩺 Readiness', `<div class="s-note">Could not check: ${e(err.message)}</div>`); }
   }
 
   // ── Assignment & Teams ──

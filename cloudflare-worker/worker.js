@@ -45381,6 +45381,37 @@ const IP_DEPS={
   access:(c, email)=>chatsV2Access(c, email),
   agents:c=>chatsV2Agents(c),
   creds:(env, c)=>resolveOrDetectMetaCredentials(env, c, c.Id, {inbox_id:c.chatwoot_inbox_id}),
+  // Meta rejected the stored token: read the current one from the Chatwoot WhatsApp inbox (where a
+  // reconnect rotates it) and save it, then fall back to the usual lookup.
+  refreshCreds:async (env, c)=>{
+    const inboxId=String(c.chatwoot_inbox_id||'');
+    const cur=resolveMetaCredentials(c, {inbox_id:inboxId});
+    if(inboxId&&c.chatwoot_base&&c.chatwoot_account_id&&c.chatwoot_token){
+      try{
+        const r=await fetch(`${String(c.chatwoot_base).replace(/\/+$/,'')}/api/v1/accounts/${c.chatwoot_account_id}/inboxes/${inboxId}`, {headers:{api_access_token:c.chatwoot_token}});
+        if(r.ok){
+          const fresh=metaCredentialFromInbox(await r.json().catch(()=>({})), inboxId);
+          if(fresh.wa_token&&fresh.wa_token!==cur?.wa_token){
+            const next={...(cur||{}), ...Object.fromEntries(Object.entries(fresh).filter(([, v])=>v)), inbox_id:inboxId};
+            delete next.legacy;
+            const list=JSON.stringify(mergeMetaChannelCredential(c, next));
+            await ensureClientColumns(env, [META_CHANNEL_CREDENTIALS_FIELD]);
+            await patchClientFields(env, c.Id, {[META_CHANNEL_CREDENTIALS_FIELD]:list});
+            c[META_CHANNEL_CREDENTIALS_FIELD]=list;
+            if(next.wa_phone_id) return next;
+          }
+        }
+      }catch(e){ console.error('[inbox-pro] refresh creds', e?.message||e); }
+    }
+    return resolveOrDetectMetaCredentials(env, c, c.Id, {inbox_id:inboxId});
+  },
+  // Direct WhatsApp feeds the Leadvyne bot engine. Accounts on it get their routing secret created
+  // if it is missing; accounts still on the older n8n flow (webhook_url, no engine) are not moved.
+  ensureEngine:async (env, c)=>{
+    if(c.engine_webhook_secret) return true;
+    if(c.webhook_url) return false;
+    return !!await engineEnsureWebhookSecret(env, c);
+  },
   clientForPhoneNumberId:(env, pid)=>travelCrmEchoDeps(env).clientForPhoneNumberId(pid),
   verifySig:verifyWebhookSignature,
   // An inbound WhatsApp message, shaped like Chatwoot's webhook, into the same bot entry point

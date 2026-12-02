@@ -193,6 +193,7 @@ async function audit(env, cid, actor, action, leadId=null, detail=''){
 
 // ── Credentials ──────────────────────────────────────────────────────────────────────────────────
 const credCache=new Map();
+export function ipCredsForget(cid){ credCache.delete(Number(cid)); }
 async function creds(env, deps, c){
   const k=Number(c?.Id);
   const hit=credCache.get(k);
@@ -200,6 +201,23 @@ async function creds(env, deps, c){
   const v=await deps.creds(env, c).catch(()=>null);
   if(v?.wa_phone_id&&v?.wa_token) credCache.set(k, {at:Date.now(), v});
   return v;
+}
+// Meta said the token is expired / revoked (code 190): re-read it from the account's WhatsApp
+// channel (a reconnect in Chatwoot or Settings → Channels rotates it) instead of failing.
+async function credsRefresh(env, deps, c){
+  credCache.delete(Number(c?.Id));
+  const v=await (deps.refreshCreds||deps.creds)(env, c).catch(()=>null);
+  if(v?.wa_phone_id&&v?.wa_token) credCache.set(Number(c?.Id), {at:Date.now(), v});
+  return v;
+}
+// A Graph call with one retry on a fresh token when Meta rejects the current one.
+async function graphAuthed(env, deps, c, cr, path, opts){
+  let res=await graphJson(typeof path==='function'?path(cr):path, cr.wa_token, opts);
+  if(!res.ok&&res.code===190){
+    const fresh=await credsRefresh(env, deps, c);
+    if(fresh?.wa_token&&fresh.wa_token!==cr.wa_token){ cr=fresh; res=await graphJson(typeof path==='function'?path(cr):path, cr.wa_token, opts); }
+  }
+  return {res, cr};
 }
 const graphHeaders=t=>({Authorization:`Bearer ${t}`, 'Content-Type':'application/json'});
 async function graphJson(path, token, {method='GET', body}={}){
@@ -434,7 +452,7 @@ async function ipSendFromChatwootBody(env, deps, c, conv, body){
     if(deps.addNote) await deps.addNote(env, c, conv.conv_id, String(body.content||'')).catch(()=>{});
     return jres({id, content:body.content||'', private:true, message_type:1, created_at:Math.floor(Date.now()/1000), conversation_id:conv.conv_id});
   }
-  const cr=await creds(env, deps, c);
+  let cr=await creds(env, deps, c);
   if(!cr?.wa_phone_id||!cr?.wa_token) return jres({error:'WhatsApp credentials are not set for this account (Settings → Channels).'}, 422);
   let replyTo='';
   const irt=body?.content_attributes?.in_reply_to;
@@ -459,7 +477,8 @@ async function ipSendFromChatwootBody(env, deps, c, conv, body){
   if(!sends.length) return jres({error:'Nothing to send'}, 422);
   let last=null;
   for(const s of sends){
-    const res=await graphJson(`${cr.wa_phone_id}/messages`, cr.wa_token, {method:'POST', body:{messaging_product:'whatsapp', recipient_type:'individual', to:conv.phone, ...s.payload}});
+    const sent=await graphAuthed(env, deps, c, cr, x=>`${x.wa_phone_id}/messages`, {method:'POST', body:{messaging_product:'whatsapp', recipient_type:'individual', to:conv.phone, ...s.payload}});
+    const res=sent.res; cr=sent.cr;
     if(!res.ok){
       const outside=res.code===131047||/24 hour|re-engagement/i.test(res.error);
       const msg=outside?'The 24-hour reply window has closed — send an approved template instead.':`WhatsApp refused the message: ${res.error}`;
@@ -508,6 +527,14 @@ async function ipDrainEchoes(env, deps, {limit=25, ctx=null}={}){
 }
 
 // ── Meta webhook (inbound messages + delivery statuses) ──────────────────────────────────────────
+export function ipAppSecrets(env){
+  return [...new Set([env?.META_APP_SECRET, ...String(env?.INBOX_PRO_APP_SECRETS||'').split(',')].map(x=>String(x||'').trim()).filter(Boolean))];
+}
+export function ipPayloadPhoneIds(body){
+  const out=new Set();
+  for(const e of body?.entry||[]) for(const ch of e?.changes||[]){ const p=String(ch?.value?.metadata?.phone_number_id||''); if(p) out.add(p); }
+  return [...out];
+}
 async function clientForPhoneId(env, deps, pid){
   const r=await env.DB.prepare('SELECT client_id FROM ip_settings WHERE wa_phone_id=? LIMIT 1').bind(String(pid)).first().catch(()=>null);
   if(r?.client_id) return deps.getClientById(env, r.client_id);
@@ -523,8 +550,19 @@ async function ipWebhook(request, env, deps, url, ctx, key){
   }
   if(request.method!=='POST') return jres({error:'Method not allowed'}, 405);
   const raw=await request.text();
-  if(!await deps.verifySig(env.META_APP_SECRET, raw, request.headers.get('x-hub-signature-256'))) return jres({error:'Invalid signature'}, 403);
-  let body; try{ body=JSON.parse(raw); }catch(e){ return jres({error:'Invalid JSON'}, 400); }
+  const sigHeader=request.headers.get('x-hub-signature-256')||'';
+  let signed=false;
+  for(const secret of ipAppSecrets(env)) if(await deps.verifySig(secret, raw, sigHeader)){ signed=true; break; }
+  let body; try{ body=JSON.parse(raw); }catch(e){ return jres({error:signed?'Invalid JSON':'Invalid signature'}, signed?400:403); }
+  if(!signed){
+    // Meta signs with the secret of the app that owns the WhatsApp token — often the app Chatwoot
+    // was connected with, not Leadvyne's. The private key in this account's callback URL then
+    // proves the delivery, and only for that account's own number.
+    const row=key&&key.length>=16?await env.DB.prepare('SELECT client_id, wa_phone_id FROM ip_settings WHERE hook_key=?').bind(key).first().catch(()=>null):null;
+    const pids=ipPayloadPhoneIds(body);
+    if(!row?.wa_phone_id||!pids.length||pids.some(p=>p!==String(row.wa_phone_id))) return jres({error:'Invalid signature'}, 403);
+  }
+  body.__ip_signed=signed;
   const origin=env.INBOX_PRO_PUBLIC_URL||env.PUBLIC_WORKER_URL||url.origin;
   const work=ipProcessWebhook(env, deps, body, raw, request.headers.get('x-hub-signature-256')||'', origin, ctx)
     .catch(e=>console.error('[inbox-pro] webhook', e?.message||e));
@@ -549,6 +587,7 @@ export async function ipProcessWebhook(env, deps, body, raw, sig, origin, ctx){
         if(c?.chatwoot_base) await forwardToChatwoot(c, v, raw, sig).catch(e=>console.error('[inbox-pro] forward', e?.message||e));
         continue;
       }
+      await kvSet(env, `hook:${c.Id}`, JSON.stringify({at:Date.now(), signed:body.__ip_signed!==false})).catch(()=>{});
       // Meta is delivering here, so a number set up by hand (or still "pending") is connected.
       if(st.direct_status!=='on'){ await saveSettings(env, c.Id, {direct_status:'on', direct_error:'', updated_at:nowIso()}); await audit(env, c.Id, 'meta', 'direct.on', null, 'First delivery received'); }
       if(v.statuses?.length){
@@ -621,7 +660,15 @@ async function saveSettings(env, cid, fields){
 export async function ipDirectConnect(env, deps, c, origin, actor=''){
   const cid=Number(c.Id);
   const st=await ipState(env, cid);
-  const cr=await deps.creds(env, c).catch(()=>null);
+  // Everything the direct route depends on, fetched / created now so the first message works.
+  const block=await ipDirectPrereqs(env, deps, c);
+  if(block){
+    await saveSettings(env, cid, {direct_status:'error', direct_error:block, updated_at:nowIso()});
+    await audit(env, cid, actor, 'direct.connect_failed', null, block);
+    return {status:'error', error:block};
+  }
+  credCache.delete(cid);
+  let cr=await creds(env, deps, c);
   if(!cr?.wa_phone_id||!cr?.wa_token){
     await saveSettings(env, cid, {direct_status:'error', direct_error:'WhatsApp phone number id / token not found for this account. Connect WhatsApp in Settings → Channels first.', updated_at:nowIso()});
     return {status:'error'};
@@ -630,8 +677,17 @@ export async function ipDirectConnect(env, deps, c, origin, actor=''){
   const hookUrl=`${String(origin).replace(/\/+$/,'')}/inbox-pro/wa/webhook/${hookKey}`;
   // Saved before calling Meta: Meta checks the URL (GET + verify token) while we wait.
   await saveSettings(env, cid, {hook_key:hookKey, verify_token:verify, wa_phone_id:String(cr.wa_phone_id), display_phone:String(cr.display_phone||''), direct_status:'pending', direct_error:'', updated_at:nowIso()});
-  const info=await graphJson(`${cr.wa_phone_id}?fields=display_phone_number,webhook_configuration`, cr.wa_token);
-  const prev=String(info.data?.webhook_configuration?.phone_number||'');
+  await kvSet(env, `hookbase:${cid}`, String(origin).replace(/\/+$/,'')).catch(()=>{});
+  const probe=await graphAuthed(env, deps, c, cr, x=>`${x.wa_phone_id}?fields=display_phone_number,webhook_configuration`);
+  const info=probe.res; cr=probe.cr;
+  if(!info.ok){
+    const why=info.code===190?'The WhatsApp access token has expired or was revoked. Reconnect WhatsApp (Settings → Channels or Chatwoot), then press Reconnect.':`Meta refused access to the number: ${info.error}`;
+    await saveSettings(env, cid, {direct_status:'error', direct_error:why, updated_at:nowIso()});
+    await audit(env, cid, actor, 'direct.connect_failed', null, why);
+    return {status:'error', error:why};
+  }
+  const prevRaw=String(info.data?.webhook_configuration?.phone_number||'');
+  const prev=prevRaw.includes('/inbox-pro/wa/webhook/')?st.prev_override||'':prevRaw;
   if(cr.waba_id) await graphJson(`${cr.waba_id}/subscribed_apps`, cr.wa_token, {method:'POST', body:{}}).catch(()=>{});
   const set=await graphJson(cr.wa_phone_id, cr.wa_token, {method:'POST', body:{webhook_configuration:{override_callback_uri:hookUrl, verify_token:verify}}});
   if(!set.ok){
@@ -640,7 +696,7 @@ export async function ipDirectConnect(env, deps, c, origin, actor=''){
     await audit(env, cid, actor, 'direct.connect_failed', null, set.error);
     return {status:'manual', hook_url:hookUrl, verify_token:verify, error:set.error};
   }
-  await saveSettings(env, cid, {direct_status:'on', direct_error:'', prev_override:prev===hookUrl?'':prev, display_phone:String(info.data?.display_phone_number||cr.display_phone||''), updated_at:nowIso()});
+  await saveSettings(env, cid, {direct_status:'on', direct_error:'', prev_override:prev, display_phone:String(info.data?.display_phone_number||cr.display_phone||''), updated_at:nowIso()});
   await audit(env, cid, actor, 'direct.on', null, `WhatsApp ${info.data?.display_phone_number||cr.wa_phone_id} now delivers straight to Leadvyne`);
   return {status:'on', hook_url:hookUrl};
 }
@@ -650,7 +706,7 @@ export async function ipDirectDisconnect(env, deps, c, actor=''){
   const cr=await deps.creds(env, c).catch(()=>null);
   let error='';
   if(cr?.wa_phone_id&&cr?.wa_token&&st.direct_status!=='off'){
-    const res=await graphJson(cr.wa_phone_id, cr.wa_token, {method:'POST', body:{webhook_configuration:{override_callback_uri:st.prev_override||''}}});
+    const {res}=await graphAuthed(env, deps, c, cr, x=>x.wa_phone_id, {method:'POST', body:{webhook_configuration:{override_callback_uri:st.prev_override||''}}});
     if(!res.ok) error=res.error;
   }
   // Even when Meta keeps calling Leadvyne, the webhook forwards every delivery to Chatwoot once
@@ -658,6 +714,135 @@ export async function ipDirectDisconnect(env, deps, c, actor=''){
   await saveSettings(env, cid, {direct_status:'off', direct_error:error?`Meta still points at Leadvyne (${error}); messages are being forwarded to Chatwoot.`:'', updated_at:nowIso()});
   await audit(env, cid, actor, 'direct.off', null, error||'Restored the previous WhatsApp webhook (Chatwoot)');
   return {status:'off', error};
+}
+
+// ── Readiness: everything the direct route needs, fetched, checked and repaired ─────────────────
+// What must be true before Leadvyne can take over a number. Returns a reason to stop, or ''.
+async function ipDirectPrereqs(env, deps, c){
+  if(!(c.chatwoot_base&&c.chatwoot_account_id&&c.chatwoot_token))
+    return 'Chatwoot is not connected for this account. Inbox Pro keeps Chatwoot for Instagram and other channels and for switching back, so connect it in Settings → Channels first.';
+  const engine=deps.ensureEngine?await deps.ensureEngine(env, c).catch(()=>false):!!c.engine_webhook_secret;
+  if(!engine) return 'This account\'s bot still runs on the older automation flow (n8n). Direct WhatsApp needs the Leadvyne bot engine — reconnect Chatwoot in Settings → Channels to move to it.';
+  return '';
+}
+const HOOK_PATH='/inbox-pro/wa/webhook/';
+function ipDefaultBase(env){ return String(env?.INBOX_PRO_PUBLIC_URL||env?.PUBLIC_WORKER_URL||'https://leadvyne-api-proxy.leadvyne.workers.dev').replace(/\/+$/,''); }
+const ago=ms=>{ const s=Math.round((Date.now()-ms)/1000); return s<90?'just now':s<5400?`${Math.round(s/60)} min ago`:s<172800?`${Math.round(s/3600)} h ago`:`${Math.round(s/86400)} days ago`; };
+// Checks (and with repair:true fixes) every piece in turn. Levels: ok / warn / error.
+export async function ipReadiness(env, deps, c, origin, {repair=false}={}){
+  await ipEnsure(env);
+  const cid=Number(c.Id);
+  const st=await ipState(env, cid);
+  const wantDirect=!!(st.enabled&&st.config.wa_direct);
+  const checks=[];
+  const add=(key, label, level, detail, fix='')=>checks.push({key, label, level, detail, fix});
+  const base=String((await kvGet(env, `hookbase:${cid}`))?.v||origin||ipDefaultBase(env)).replace(/\/+$/,'');
+
+  // Platform
+  const secrets=ipAppSecrets(env);
+  add('app_secret', 'Message signature check', secrets.length?'ok':'warn',
+    secrets.length?'Meta deliveries are signature-checked; anything else must come through this account\'s private webhook link':'No Meta app secret on the server — deliveries are accepted only through this account\'s private webhook link',
+    secrets.length?'':'Add META_APP_SECRET to the worker secrets.');
+  add('signing_key', 'Secure media links', env.SESSION_SIGNING_KEY?'ok':'warn', env.SESSION_SIGNING_KEY?'Photos, voice notes and documents get signed private links':'Using a fallback key for media links', env.SESSION_SIGNING_KEY?'':'Set SESSION_SIGNING_KEY in the worker secrets.');
+  add('public_url', 'Webhook address', /^https:\/\//.test(base)?'ok':'error', base+HOOK_PATH+'…', /^https:\/\//.test(base)?'':'Set INBOX_PRO_PUBLIC_URL to the worker\'s https address.');
+
+  // Account plumbing
+  const cw=!!(c.chatwoot_base&&c.chatwoot_account_id&&c.chatwoot_token);
+  add('chatwoot', 'Chatwoot (Instagram, other channels, switching back)', cw?'ok':(wantDirect?'error':'warn'), cw?'Connected':'Not connected', cw?'':'Connect Chatwoot in Settings → Channels.');
+  const engine=deps.ensureEngine?await deps.ensureEngine(env, c).catch(()=>false):!!c.engine_webhook_secret;
+  add('engine', 'Bot and Chats delivery', engine?'ok':(wantDirect?'error':'warn'), engine?'Incoming WhatsApp messages reach your bot, Chats and automations':'This account still uses the older automation flow (n8n)', engine?'':'Reconnect Chatwoot in Settings → Channels to move to the Leadvyne bot engine.');
+
+  // WhatsApp number, token, app, webhook
+  credCache.delete(cid);
+  let cr=await creds(env, deps, c);
+  let info=null;
+  if(!cr?.wa_phone_id||!cr?.wa_token){
+    const fresh=await credsRefresh(env, deps, c);
+    if(fresh?.wa_phone_id&&fresh?.wa_token) cr=fresh;
+  }
+  if(!cr?.wa_phone_id||!cr?.wa_token){
+    add('wa_creds', 'WhatsApp number and token', 'error', 'Not found for this account — Leadvyne reads them from your WhatsApp channel', 'Connect WhatsApp in Settings → Channels (or in Chatwoot), then press Re-check.');
+  }else{
+    const probe=await graphAuthed(env, deps, c, cr, x=>`${x.wa_phone_id}?fields=display_phone_number,verified_name,quality_rating,webhook_configuration`);
+    info=probe.res; cr=probe.cr;
+    if(!info.ok){
+      add('wa_creds', 'WhatsApp number and token', 'error', info.code===190?'The access token has expired or was revoked':`Meta refused access: ${info.error}`, 'Reconnect WhatsApp in Settings → Channels (or update the token in Chatwoot), then press Re-check.');
+    }else{
+      const d=info.data||{};
+      add('wa_creds', 'WhatsApp number and token', 'ok', [d.display_phone_number, d.verified_name, d.quality_rating&&`quality ${String(d.quality_rating).toLowerCase()}`].filter(Boolean).join(' · ')||'Valid');
+      if(!st.display_phone&&d.display_phone_number&&st.hook_key) await saveSettings(env, cid, {display_phone:String(d.display_phone_number)}).catch(()=>{});
+      // Which Meta app the token belongs to and when it expires.
+      if(env.META_APP_ID&&secrets.length){
+        const dbg=await graphJson(`debug_token?input_token=${encodeURIComponent(cr.wa_token)}`, `${env.META_APP_ID}|${env.META_APP_SECRET||secrets[0]}`);
+        const t=dbg.data?.data;
+        if(t){
+          const exp=Number(t.expires_at||0)*1000;
+          const days=exp?Math.floor((exp-Date.now())/864e5):null;
+          add('token_life', 'Token lifetime', days==null?'ok':days<7?(days<1?'error':'warn'):'ok', days==null?'Does not expire (system user token)':`Expires in ${days} day${days===1?'':'s'}`, days!=null&&days<7?'Replace it with a permanent system-user token in Settings → Channels.':'');
+          if(String(t.app_id||'')&&String(t.app_id)!==String(env.META_APP_ID)) add('token_app', 'Meta app', 'ok', 'The number is connected through another Meta app (e.g. the one Chatwoot uses); deliveries are verified with this account\'s private webhook link');
+        }
+      }
+      // The WhatsApp Business Account must have the app subscribed, or Meta delivers nothing.
+      if(cr.waba_id){
+        const subs=await graphJson(`${cr.waba_id}/subscribed_apps`, cr.wa_token);
+        let n=subs.ok?(subs.data?.data||[]).length:-1;
+        if(n===0&&repair){ const r=await graphJson(`${cr.waba_id}/subscribed_apps`, cr.wa_token, {method:'POST', body:{}}); if(r.ok) n=1; }
+        add('waba', 'Business account subscription', n>0?'ok':n===0?(wantDirect?'error':'warn'):'warn', n>0?'Meta sends this business account\'s events to the app':n===0?'No app is subscribed to the business account':`Could not check: ${subs.error}`, n===0?'Press Re-check & repair.':'');
+      }else add('waba', 'Business account subscription', 'warn', 'Business account id not found, so the subscription could not be checked');
+
+      // Where Meta sends this number's messages right now.
+      const now=String(d.webhook_configuration?.phone_number||'');
+      const ours=!!st.hook_key&&now.endsWith(HOOK_PATH+st.hook_key);
+      if(wantDirect&&st.direct_status!=='off'){
+        if(ours) add('webhook', 'Webhook', 'ok', 'Meta sends this number\'s messages straight to Leadvyne');
+        else{
+          let fixed=false;
+          if(repair&&st.hook_key&&st.verify_token){
+            const r=await graphJson(cr.wa_phone_id, cr.wa_token, {method:'POST', body:{webhook_configuration:{override_callback_uri:`${base}${HOOK_PATH}${st.hook_key}`, verify_token:st.verify_token}}});
+            fixed=r.ok;
+            if(fixed){
+              if(now&&!now.includes(HOOK_PATH)) await saveSettings(env, cid, {prev_override:now});
+              if(st.direct_status!=='on'&&st.direct_status!=='manual') await saveSettings(env, cid, {direct_status:'pending', direct_error:'', updated_at:nowIso()});
+              await audit(env, cid, 'health', 'direct.repaired', null, `Webhook pointed back to Leadvyne (was ${now||'the app default'})`);
+            }
+          }
+          add('webhook', 'Webhook', fixed?'ok':(st.direct_status==='manual'?'warn':'error'), fixed?'Was pointing elsewhere — pointed back to Leadvyne':`Meta sends this number's messages to ${now?new URL(now).host:'the app\'s default webhook'}`, fixed?'':'Press Re-check & repair, or set the callback URL by hand (Overview).');
+        }
+      }else add('webhook', 'Webhook', 'ok', ours?'Still pointing at Leadvyne — every delivery is passed on to Chatwoot':`Through Chatwoot (classic route)`);
+    }
+  }
+
+  // Deliveries actually arriving
+  if(wantDirect){
+    const last=parse((await kvGet(env, `hook:${cid}`))?.v, null);
+    add('deliveries', 'Messages arriving', last?.at?'ok':'warn', last?.at?`Last delivery from Meta ${ago(last.at)}${last.signed===false?' (verified by private link)':''}`:'No message received through Leadvyne yet', last?.at?'':'Send a WhatsApp message to the number to test.');
+  }
+  add('media', 'Media storage', mediaBucket(env)?'ok':'warn', mediaBucket(env)?'Photos and files are kept in Leadvyne storage':'Media is fetched from Meta each time (Meta keeps it for 30 days)', mediaBucket(env)?'':'Bind an R2 bucket as INBOX_PRO_MEDIA.');
+  try{ await vapidKeys(env); add('push', 'Push alerts', 'ok', 'Ready'); }catch(e){ add('push', 'Push alerts', 'warn', 'Could not create push keys'); }
+
+  const level=checks.some(x=>x.level==='error')?'error':checks.some(x=>x.level==='warn')?'warn':'ok';
+  const out={level, checks, at:nowIso(), repaired:repair};
+  await kvSet(env, `health:${cid}`, JSON.stringify(out)).catch(()=>{});
+  return out;
+}
+// Hourly per account (a few per tick): re-check, repair what can be repaired, alert the owner once
+// when something needs a person.
+async function ipHealthSweep(env, deps){
+  const {results}=await env.DB.prepare(`SELECT s.client_id, k.v hv, k.at hat FROM ip_settings s LEFT JOIN ip_kv k ON k.k='health:'||s.client_id
+    WHERE s.enabled=1 AND s.direct_status<>'off' ORDER BY COALESCE(k.at,0) LIMIT 3`).all().catch(()=>({results:[]}));
+  for(const r of results||[]){
+    if(r.hat&&Date.now()-Number(r.hat)<60*60*1000) continue;
+    const c=await deps.getClientById(env, r.client_id).catch(()=>null);
+    if(!c) continue;
+    const prev=parse(r.hv, null);
+    const h=await ipReadiness(env, deps, c, ipDefaultBase(env), {repair:true}).catch(e=>{ console.error('[inbox-pro] health', e?.message||e); return null; });
+    if(!h) continue;
+    if(h.level==='error'&&prev?.level!=='error'){
+      const bad=h.checks.filter(x=>x.level==='error').map(x=>x.label).join(', ');
+      await audit(env, r.client_id, 'health', 'health.alert', null, bad);
+      if(c.authentik_email) await notifyPeople(env, deps, c, [lc(c.authentik_email)], {title:'Inbox Pro needs attention', body:`${bad} — open Settings → Inbox Pro`}).catch(()=>{});
+    }
+  }
 }
 
 // ── Agents, teams, availability ──────────────────────────────────────────────────────────────────
@@ -946,6 +1131,7 @@ export async function ipCron(env, deps, ctx){
     for(const row of open||[]) await autoAssign(env, deps, c, row, cfg, {reason:'waiting'}).catch(()=>{});
   }
   await env.DB.prepare('DELETE FROM ip_push_queue WHERE created_at<?').bind(Date.now()-2*864e5).run().catch(()=>{});
+  await ipHealthSweep(env, deps).catch(e=>console.error('[inbox-pro] health sweep', e?.message||e));
 }
 
 // ── Reports ──────────────────────────────────────────────────────────────────────────────────────
@@ -1134,8 +1320,19 @@ export async function ipHandleRoute(request, env, deps, url, ctx=null){
       if(wantDirect&&(!hasDirect||body.reconnect)) direct=await ipDirectConnect(env, deps, c, origin, me);
       else if(!wantDirect&&st.direct_status&&st.direct_status!=='off') direct=await ipDirectDisconnect(env, deps, c, me);
       if(deps.broadcast) await deps.broadcast(env, cid, {type:'cfg'}).catch(()=>{});
+      // Switching on (or reconnecting) checks every piece right away and repairs what it can.
+      const health=enabled&&(enabled!==st.enabled||body.reconnect||config.wa_direct!==st.config.wa_direct)?await ipReadiness(env, deps, c, origin, {repair:true}).catch(()=>null):null;
       const now=await ipState(env, cid);
-      return deps.json({ok:true, enabled:now.enabled, config:now.config, direct:{...direct, status:now.direct_status, error:now.direct_error, phone:now.display_phone}});
+      return deps.json({ok:true, enabled:now.enabled, config:now.config, direct:{...direct, status:now.direct_status, error:now.direct_error, phone:now.display_phone}, health});
+    }
+    if(path==='/inbox-pro/health'&&(method==='GET'||method==='POST')){
+      // GET: last result (re-checked when older than 10 minutes). POST {repair}: check now.
+      adminOnly();
+      if(method==='GET'){
+        const got=parse((await kvGet(env, `health:${cid}`))?.v, null);
+        if(got&&Date.now()-Date.parse(got.at)<10*60*1000) return deps.json(got);
+      }
+      return deps.json(await ipReadiness(env, deps, c, origin, {repair:method==='POST'&&body?.repair!==false}));
     }
     if(path==='/inbox-pro/direct/confirm'&&method==='POST'){
       // After setting the webhook by hand in Meta: mark the number as delivering to Leadvyne.

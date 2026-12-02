@@ -8,7 +8,7 @@ import {
   IP_CONV_BASE, IP_MSG_BASE, ipConfig, ipSanitizeConfig, ipInterceptTarget, ipChatwootToGraph, ipMetaToChatwootBody, ipMetaMessageText,
   ipInHours, ipRuleMatches, ipPickAgent, ipCsatScore, ipNextStatus, ipReportCompute, ipVapidJwt, b64url, ipSanitizeRule,
   ipInstallFetch, ipBind, ipEnsure, ipState, ipStateForget, ipConvFor, ipProcessWebhook, ipHandleRoute, ipAfterMessage, ipBeforeEngine, ipAfterAct,
-  ipIsDirectConvId,
+  ipIsDirectConvId, ipReadiness, ipCron, ipAppSecrets, ipCredsForget,
 } from './inbox-pro.js';
 import { engineParseChatwootPayload } from './worker.js';
 
@@ -78,6 +78,7 @@ async function fresh(client=CLIENT){
   deps=makeDeps(client);
   ipBind(env, deps);
   ipStateForget(CID);
+  ipCredsForget(CID);
   assert.equal(await ipEnsure(env), true);
   calls=[];
   graph=async (url, init)=>{
@@ -412,5 +413,87 @@ describe('pro inbox features', ()=>{
     const ag=await (await ipHandleRoute(req('/inbox-pro/agents', {who:SHAFNA}), env, deps, new URL('https://api.example.com/inbox-pro/agents'))).json();
     assert.equal(ag.agents.find(a=>a.email===SHAFNA).status, 'busy');
     assert.equal(ag.agents.find(a=>a.email===RAHUL).status, 'offline');
+  });
+});
+
+describe('smooth switch-on: secrets, webhook and credentials', ()=>{
+  beforeEach(()=>fresh());
+  const hookReq=(key, body, sig='')=>{
+    const u=`https://api.example.com/inbox-pro/wa/webhook/${key}`;
+    return ipHandleRoute(new Request(u, {method:'POST', headers:{'Content-Type':'application/json', ...(sig?{'x-hub-signature-256':sig}:{})}, body:JSON.stringify(body)}), env, deps, new URL(u));
+  };
+  test('deliveries signed by another Meta app are accepted through the private link, only for its own number', async ()=>{
+    deps.verifySig=async ()=>false; // signed with an app secret Leadvyne does not have
+    db.prepare(`INSERT INTO ip_settings (client_id, enabled, config, direct_status, wa_phone_id, hook_key, verify_token) VALUES (?,?,?,?,?,?,?)`)
+      .run(CID, 1, '{}', 'on', 'PHONE1', 'K'.repeat(24), 'VT');
+    ipStateForget(CID);
+    const ok=metaBody([{from:'919999988888', id:'wamid.K1', type:'text', text:{body:'Hello'}}]);
+    let r=await hookReq('K'.repeat(24), ok, 'sha256=other');
+    assert.equal(r.status, 200);
+    assert.equal(delivered.length, 1);
+    const last=JSON.parse(db.prepare(`SELECT v FROM ip_kv WHERE k='hook:${CID}'`).get().v);
+    assert.equal(last.signed, false);
+    // another number through this link, a wrong key, or no key: refused
+    const wrong=JSON.parse(JSON.stringify(ok)); wrong.entry[0].changes[0].value.metadata.phone_number_id='PHONE9';
+    assert.equal((await hookReq('K'.repeat(24), wrong, 'sha256=x')).status, 403);
+    assert.equal((await hookReq('Z'.repeat(24), ok, 'sha256=x')).status, 403);
+    assert.equal(delivered.length, 1);
+  });
+  test('extra app secrets are tried in turn', ()=>{
+    assert.deepEqual(ipAppSecrets({META_APP_SECRET:'a', INBOX_PRO_APP_SECRETS:' b ,a,,c'}), ['a', 'b', 'c']);
+  });
+  test('an expired token is refreshed from the channel and the reply still goes out', async ()=>{
+    await enable();
+    let token='OLD';
+    deps.creds=async ()=>({...CREDS, wa_token:token});
+    deps.refreshCreds=async ()=>{ token='NEW'; return {...CREDS, wa_token:'NEW'}; };
+    graph=async (url, init)=>{
+      if(init?.headers?.Authorization==='Bearer OLD') return Response.json({error:{message:'Session has expired', code:190}}, {status:401});
+      return Response.json({messages:[{id:'wamid.R1'}]});
+    };
+    const conv=await ipConvFor(env, CID, '919999988888', 'Asha');
+    const r=await fetch(`https://cw.example.com/api/v1/accounts/3/conversations/${conv.conv_id}/messages`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({content:'Hi', message_type:'outgoing'})});
+    assert.equal(r.status, 200);
+    const sends=calls.filter(c=>c.url.endsWith('/PHONE1/messages'));
+    assert.deepEqual(sends.map(c=>c.init.headers.Authorization), ['Bearer OLD', 'Bearer NEW']);
+  });
+  test('switching on creates the bot routing secret when missing; an n8n account is stopped with a clear reason', async ()=>{
+    let made=0;
+    deps.ensureEngine=async (env, c)=>{ if(c.webhook_url) return false; made++; return true; };
+    let d=await (await ipHandleRoute(req('/inbox-pro/settings', {method:'PUT', body:{enabled:true}}), env, deps, new URL('https://api.example.com/inbox-pro/settings'))).json();
+    assert.equal(d.direct.status, 'on');
+    assert.ok(made>=1);
+    assert.ok(d.health&&Array.isArray(d.health.checks));
+    await fresh({...CLIENT, engine_webhook_secret:'', webhook_url:'https://n8n.example.com/hook'});
+    deps.ensureEngine=async (env, c)=>!c.webhook_url;
+    d=await (await ipHandleRoute(req('/inbox-pro/settings', {method:'PUT', body:{enabled:true}}), env, deps, new URL('https://api.example.com/inbox-pro/settings'))).json();
+    assert.equal(d.direct.status, 'error');
+    assert.match(d.direct.error, /n8n/);
+    assert.equal(calls.filter(c=>c.url==='https://graph.facebook.com/v24.0/PHONE1'&&c.init.method==='POST').length, 0, 'Meta is not touched');
+  });
+  test('readiness repairs a webhook that drifted away and subscribes the app; the hourly sweep alerts once', async ()=>{
+    await enable();
+    let pointed='https://cw.example.com/webhooks/whatsapp/+919847000000', subscribed=false;
+    graph=async (url, init)=>{
+      if(url.includes('fields=display_phone_number')) return Response.json({display_phone_number:'+91 98470 00000', verified_name:'Acme', quality_rating:'GREEN', webhook_configuration:{phone_number:pointed}});
+      if(url.endsWith('/WABA1/subscribed_apps')){ if(init?.method==='POST'){ subscribed=true; return Response.json({success:true}); } return Response.json({data:subscribed?[{id:'1'}]:[]}); }
+      if(url.endsWith('/PHONE1')&&init?.method==='POST'){ pointed=JSON.parse(init.body).webhook_configuration.override_callback_uri; return Response.json({success:true}); }
+      return Response.json({});
+    };
+    const h=await ipReadiness(env, deps, {...CLIENT}, 'https://api.example.com', {repair:true});
+    assert.equal(h.checks.find(x=>x.key==='webhook').level, 'ok');
+    assert.equal(pointed, 'https://api.example.com/inbox-pro/wa/webhook/HOOK');
+    assert.equal(subscribed, true);
+    assert.equal(db.prepare('SELECT prev_override FROM ip_settings').get().prev_override, 'https://cw.example.com/webhooks/whatsapp/+919847000000');
+    assert.equal(h.checks.find(x=>x.key==='wa_creds').detail, '+91 98470 00000 · Acme · quality green');
+    // token revoked: the sweep flags an error and audits one alert, not one per run
+    graph=async ()=>Response.json({error:{message:'expired', code:190}}, {status:401});
+    db.prepare(`DELETE FROM ip_kv WHERE k='health:${CID}'`).run();
+    await ipCron(env, deps, null);
+    db.prepare(`UPDATE ip_kv SET at=0 WHERE k='health:${CID}'`).run();
+    await ipCron(env, deps, null);
+    const alerts=db.prepare(`SELECT detail FROM ip_audit WHERE action='health.alert'`).all();
+    assert.equal(alerts.length, 1);
+    assert.match(alerts[0].detail, /WhatsApp number and token/);
   });
 });

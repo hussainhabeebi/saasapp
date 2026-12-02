@@ -10152,3 +10152,15 @@ Settings → Connections → **Inbox Pro**.
   `INBOX_PRO_MEDIA` (R2 bucket for media; falls back to `ECOM_CATEGORY_MEDIA`). The account's
   Chatwoot fields stay filled in — other channels and some send paths still read them.
 - Tables are created on first use (`ip_*` in D1). The every-minute cron runs `ipCron`.
+- **Switch-on is self-configuring.** Turning it on reads the WhatsApp number id, WABA id and token
+  from the account's WhatsApp channel (Chatwoot inbox), creates the bot routing secret if the account
+  has none, subscribes the app to the WABA, sets the webhook override, then runs the readiness check
+  (Settings → Inbox Pro → Overview → 🩺 Readiness). Accounts still on the n8n flow (`webhook_url`, no
+  engine) are stopped with a clear reason instead of switching.
+- **Signatures.** Deliveries are checked against `META_APP_SECRET` and any extra secrets in
+  `INBOX_PRO_APP_SECRETS` (comma-separated, for numbers connected through another Meta app, e.g.
+  Chatwoot's). If none matches, the delivery is accepted only on the account's private callback URL
+  and only for that account's own number.
+- **Self-healing.** On a Meta "token expired" (code 190) the token is re-read from the channel and the
+  call retried once. Hourly, each Inbox Pro account is re-checked: the webhook is pointed back if it
+  drifted, the app re-subscribed, and the owner gets one push alert when something needs a person.
