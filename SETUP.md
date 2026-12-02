@@ -71,7 +71,7 @@ One table holding every client's config. Read with your **master** NocoDB token.
 | plan_message_limit | Number (optional, from the Price's `message_limit` metadata) |
 | wa_credits_balance | Number (running balance from WhatsApp-credit add-on purchases) |
 | voice_addon_active | Single line ("Yes"/"No") |
-| sarvam_api_key | Single line, secret — optional client-level Sarvam credential in Settings → Voice. Never returned by `safeClient`; when blank, live voice replies use the Worker-level `SARVAM_API_KEY`. |
+| sarvam_api_key | Single line, secret — client-level Sarvam credential in Settings → Voice. Never returned by `safeClient`. Live voice-to-voice replies use ONLY this key; when blank, voice notes are answered in text (the Worker-level `SARVAM_API_KEY` is not used for them). |
 | voice_reply_enabled | Legacy field, no longer used for live voice-to-voice replies. Incoming voice notes now automatically receive cache → Sarvam → text fallback. |
 | voice_tts_provider | Legacy/testing field retained for non-live paths only. It is no longer shown in client Voice settings or read by live voice-to-voice delivery. |
 | plan_cancel_at_period_end | Single line ("Yes"/"No" — customer canceled from the Portal but keeps access until `plan_renews_at`) |
