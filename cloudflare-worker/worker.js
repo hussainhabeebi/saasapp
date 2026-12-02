@@ -38,7 +38,7 @@ import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
 import {LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine,ltVisaAsk,ltVisaMatchRows} from './live-travel-wa-menu.js';
 import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyContextLines,taResortLeadCategory,taPropertyFolderId,TA_PROPERTY_FOLDER_SEND_EXPLICIT,TA_PROPERTY_FOLDER_SEND_VOLUNTEERED,taPropertiesSorted} from './ta-properties.js';
-import {TA_PKG_PREFIX,TA_PKG_PDF_PREFIX,TA_PKG_ENQUIRE_PREFIX,taFindPackageInText,taPackagesForLocation,taPackageHasMedia,taPackageMediaItems,taMoney,taPackagePrice,taPackageFollowUp,taMatchItinerary,taPackageItineraryText,taBuildItineraryPdf,taFetchItineraryAssets,taItineraryPdfName,taPrepareImage,TA_PKG_REGIONS,TA_PKG_REGION_PREFIX,taPackageRegion,taPackageRegionCounts,taRegionInText,taPackagesNamedInText,taPackageListRows,taPackagesByKeyword,taPackageKeywords} from './travel-itinerary.js';
+import {TA_PKG_PREFIX,TA_PKG_PDF_PREFIX,TA_PKG_ENQUIRE_PREFIX,taFindPackageInText,taPackagesForLocation,taPackageHasMedia,taPackageMediaItems,taMoney,taPackagePrice,taPackageFollowUp,taMatchItinerary,taPackageItineraryText,taBuildItineraryPdf,taFetchItineraryAssets,taItineraryPdfName,taPrepareImage,TA_PKG_REGIONS,TA_PKG_REGION_PREFIX,taPackageRegion,taPackageRegionCounts,taRegionInText,taPackagesNamedInText,taPackageListRows,taPackagesByKeyword,taPackageKeywords,taPackageBookingUrl,taPackageBookingCta} from './travel-itinerary.js';
 import {travelStaleProcessClient,travelAutoFollowupOn} from './travel-status-auto.js';
 import {handleUmrahOps} from './umrah-ops-routes.js';
 import {upRunReminders} from './umrah-pro-routes.js';
@@ -26277,9 +26277,16 @@ export async function engineHandleTravelPackage(env,c,clientId,state,userText,me
     if(next)tppSeats=next.scarcity?`\n\n🔥 Only *${next.seats_left} seat${next.seats_left===1?'':'s'}* left for ${next.depart_date}.`:`\n\n📅 Next departure: *${next.depart_date}* — ${next.seats_left} seats available.`;
   }
   const bookBtn={title:'✅ Book Now',value:TA_PKG_ENQUIRE_PREFIX+id};
+  // The package's own booking link (dashboard → Packages → Booking link): ✅ Book Now becomes a
+  // WhatsApp button that opens it — direct booking, no date / travellers / name questions first.
+  const bookUrl=taPackageBookingUrl(pkg),bookCta=taPackageBookingCta(pkg);
+  const sendBookLink=()=>engineSendTravelCheckoutCta(env,c,clientId,convId,phone,bookUrl,state.inboxId,bookCta);
   // Destination Staff Routing: the package's details still go out, then the teammate takes over.
   const pkgDest=String(pkg.destination||'').split(/[,/&;|]/)[0].trim();
   base.dsr={kind:'package',destination:pkgDest||name,names:[name,String(pkg.destination||'')],keepReply:true};
+  if(mode==='enquire'&&bookUrl){
+    return {turn:{...base,intent:'BOOKING',historyUserText:`Book: ${name}`,text:`${bookCta.text}\n${bookUrl}`,deliver:sendBookLink}};
+  }
   if(mode==='enquire'){
     return {turn:{...base,intent:'BOOKING',historyUserText:`Book: ${name}`,
       text:`👍 Great choice — *${name}*.\n\nPlease send:\n• your travel date\n• number of travellers (adults / children)\n• your full name\n\nOur team will confirm availability and the final price here on WhatsApp.`,buttons:human}};
@@ -26293,15 +26300,18 @@ export async function engineHandleTravelPackage(env,c,clientId,state,userText,me
         const own=String(pkg.pdf_url||'').trim()?await taDeliverPackageMedia(env,c,clientId,convId,[pkg],{explicit:true,images:false}):false;
         const sent=own||await taSendItineraryPdf(env,c,clientId,convId,pkg,itin);
         if(!sent)await engineSendChatwootReply(env,c,clientId,convId,`Sorry, we couldn't create the PDF right now. Here are the details:\n\n${taPackageItineraryText(pkg,itin)}`);
+        if(bookUrl)return sendBookLink();
         return engineSendChatwootQuickReply(env,c,clientId,convId,prompt,[bookBtn,...human]);
       }}};
   }
   const details=taPackageItineraryText(pkg,itin)+tppSeats;
-  const buttons=[{title:'📄 PDF Itinerary',value:TA_PKG_PDF_PREFIX+id},bookBtn,...human].slice(0,3);
+  const buttons=[{title:'📄 PDF Itinerary',value:TA_PKG_PDF_PREFIX+id},...(bookUrl?[]:[bookBtn]),...human].slice(0,3);
   return {turn:{...base,historyUserText:tap?name:text,text:details,
     deliver:async()=>{
       await taDeliverPackageMedia(env,c,clientId,convId,[pkg],{explicit:!!tap,leadId});
-      return taDeliverWithButtons(env,c,clientId,convId,details,buttons,'Would you like this itinerary as a PDF, or shall we book it for you?');
+      if(!bookUrl)return taDeliverWithButtons(env,c,clientId,convId,details,buttons,'Would you like this itinerary as a PDF, or shall we book it for you?');
+      await taDeliverWithButtons(env,c,clientId,convId,details,buttons,'Would you like this itinerary as a PDF, or to talk to our team?');
+      return sendBookLink();
     }}};
 }
 
@@ -27461,18 +27471,26 @@ export async function engineHandleTravelMenu(env,c,clientId,state,phone,inboxId,
     const row=(await ltPortalListings(env,c,clientId,source,cache)).find(r=>r.id===portalTap[3]);
     const base={route:'travel_menu',next:state.stage||'new',preserveCrmStage:true,lang,serviceCategory:owner?.category||meta.category};
     if(!row)return {turn:{...base,text:`Sorry, that ${meta.noun} is no longer available. Tap *${menu.button_label}* to see what we have now.`,buttons:help}};
+    const portalPkg=source==='packages'?(await taReadRecords(env,c,clientId,'packages')).find(p=>taPkgId(p)===row.id):null;
+    const portalBookUrl=taPackageBookingUrl(portalPkg),portalBookCta=taPackageBookingCta(portalPkg);
+    const sendPortalBookLink=()=>engineSendTravelCheckoutCta(env,c,clientId,convId,phone,portalBookUrl,inboxId,portalBookCta);
+    if(portalTap[1].toUpperCase()==='TENQUIRE'&&portalBookUrl)
+      return {turn:{...base,intent:'BOOKING',historyUserText:`Book: ${row.title}`,text:`${portalBookCta.text}\n${portalBookUrl}`,deliver:sendPortalBookLink}};
     if(portalTap[1].toUpperCase()==='TENQUIRE')
       return {turn:{...base,intent:'BOOKING',historyUserText:`Enquire: ${row.title}`,
         text:`👍 Great choice — *${row.title}*.\n\nPlease send:\n• your travel date\n• number of travellers (adults / children)\n• your full name\n\nOur team will confirm availability and the final price here on WhatsApp.`,buttons:help}};
     if(source==='packages'){
-      const pkg=(await taReadRecords(env,c,clientId,'packages')).find(p=>taPkgId(p)===row.id);
+      const pkg=portalPkg;
       if(pkg){
-        const details=`${taPackageItineraryText(pkg,taMatchItinerary(pkg,await taReadRecords(env,c,clientId,'itineraries')))}\n\nWould you like to book this package?`;
-        const buttons=[{title:'✅ Enquire Now',value:`${LT_ENQUIRE_PREFIX}${source}:${row.id}`},{title:'📄 PDF Itinerary',value:TA_PKG_PDF_PREFIX+row.id},help[0]];
-        // Picked from the menu → the package's photos and PDF brochure go with its details.
+        const details=`${taPackageItineraryText(pkg,taMatchItinerary(pkg,await taReadRecords(env,c,clientId,'itineraries')))}${portalBookUrl?'':'\n\nWould you like to book this package?'}`;
+        const buttons=[...(portalBookUrl?[]:[{title:'✅ Enquire Now',value:`${LT_ENQUIRE_PREFIX}${source}:${row.id}`}]),{title:'📄 PDF Itinerary',value:TA_PKG_PDF_PREFIX+row.id},help[0]].filter(Boolean);
+        // Picked from the menu → the package's photos and PDF brochure go with its details; with a
+        // booking link, a ✅ Book Now button that opens it follows.
         return {turn:{...base,historyUserText:row.title,text:details,deliver:async()=>{
           await taDeliverPackageMedia(env,c,clientId,convId,[pkg],{explicit:true});
-          return taDeliverWithButtons(env,c,clientId,convId,details,buttons,'Would you like to book this package?');
+          if(!portalBookUrl)return taDeliverWithButtons(env,c,clientId,convId,details,buttons,'Would you like to book this package?');
+          await taDeliverWithButtons(env,c,clientId,convId,details,buttons,'Would you like the PDF itinerary, or to talk to our team?');
+          return sendPortalBookLink();
         }}};
       }
     }
