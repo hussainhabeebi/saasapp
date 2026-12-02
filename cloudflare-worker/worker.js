@@ -34,7 +34,7 @@ import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow
 import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsrSettings,dsrNormalizeSettings,dsrSettingsPatch,dsrMatch,dsrMatchAll,dsrRotationKey,dsrPickRoundRobin,dsrDestinationLabel,dsrCustomerText,dsrChatButton,dsrStaffAlertParams,dsrStaffAlertText,dsrCustomerTemplateParams,dsrNoteText,dsrStaffLocations,dsrLocationAllowed} from './dest-staff-routing.js';
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
-import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT} from './airindia-flow.js';
+import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
 import {LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine,ltVisaAsk,ltVisaMatchRows} from './live-travel-wa-menu.js';
 import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyContextLines,taResortLeadCategory,taPropertyFolderId,TA_PROPERTY_FOLDER_SEND_EXPLICIT,TA_PROPERTY_FOLDER_SEND_VOLUNTEERED,taPropertiesSorted} from './ta-properties.js';
@@ -27113,19 +27113,62 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
       rows:options.map(o=>({id:o.value,title:engineTruncateButtonTitle(o.title,24),...(o.description?{description:engineTruncateButtonTitle(o.description,72)}:{})}))}]}};
     return {turn:{...base,text:reply,serviceCategory:meta.category,deliver:()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,reply,options,{interactive})}};
   };
+  // A package's own booking link (dashboard → Packages → Booking link); '' for anything else.
+  const airItemBooking=async(source,id)=>{
+    if(source!=='packages')return {bookUrl:'',pkg:null};
+    const pkg=(await taReadRecords(env,c,clientId,'packages').catch(()=>[])).find(p=>taPkgId(p)===String(id))||null;
+    return {bookUrl:pkg?taPackageBookingUrl(pkg):'',pkg};
+  };
   switch(d.type){
     case 'portal':{
       const meta=LT_PORTAL_SOURCES[d.source];
       const row=meta?(await ltPortalListings(env,c,clientId,d.source,new Map()).catch(()=>[])).find(r=>r.id===d.id):null;
       if(!row)return backTurn(`Sorry, that ${meta?.noun||'item'} is no longer available 🙏`);
-      const turn=await backTurn(row.detail||row.title);
-      turn.turn.serviceCategory=meta.category;
-      // The item's own photos, video and PDF go first, then its details text, then the flow.
-      if(row.media?.length&&convId){
-        const sendText=turn.turn.deliver;
-        turn.turn.deliver=async()=>{await airSendCatalogueMedia(env,c,clientId,convId,row);return sendText();};
+      const {bookUrl,pkg}=await airItemBooking(d.source,row.id);
+      await airSave(env,clientId,phone,{...keep,t:stamp,lastItem:{source:d.source,id:row.id,title:row.title}});
+      const detail=row.detail||row.title;
+      // Its photos, video and PDF, then its details, then how to book: the package's own booking
+      // link when it has one, else ✅ Book Now (the booking details, then the team).
+      return {turn:{...base,text:detail,serviceCategory:meta.category,deliver:async()=>{
+        if(row.media?.length&&convId)await airSendCatalogueMedia(env,c,clientId,convId,row);
+        await engineDeliverReply(env,c,clientId,convId,detail,{mediaType:'text',langCode:lang});
+        if(bookUrl)await engineSendTravelCheckoutCta(env,c,clientId,convId,phone,bookUrl,inboxId,taPackageBookingCta(pkg));
+        else await ltSendPicker(env,c,clientId,convId,phone,inboxId,AIR_BOOK_PROMPT,[{title:'✅ Book Now',value:`${LT_ENQUIRE_PREFIX}${d.source}:${row.id}`},{title:'📋 Menu',value:`${AIR_PREFIX}menu`}]);
+        return null;
+      }}};
+    }
+    case 'enquire':{
+      const meta=LT_PORTAL_SOURCES[d.source];
+      const row=meta?(await ltPortalListings(env,c,clientId,d.source,new Map()).catch(()=>[])).find(r=>r.id===d.id):null;
+      if(!row)return backTurn(`Sorry, that ${meta?.noun||'item'} is no longer available 🙏`);
+      const {bookUrl,pkg}=await airItemBooking(d.source,row.id);
+      if(bookUrl){
+        // Booking link: book online directly.
+        await airSave(env,clientId,phone,{...keep,t:stamp,lastItem:{source:d.source,id:row.id,title:row.title}});
+        const cta=taPackageBookingCta(pkg);
+        return {turn:{...base,intent:'BOOKING',serviceCategory:meta.category,historyUserText:`Book: ${row.title}`,text:`${cta.text}\n${bookUrl}`,
+          deliver:async()=>{await engineSendTravelCheckoutCta(env,c,clientId,convId,phone,bookUrl,inboxId,cta);return null;}}};
       }
-      return turn;
+      // No link: manual booking — ask for the details; the reply goes to the team.
+      await airSave(env,clientId,phone,{...keep,t:stamp,step:'enquiry',prevStep:keep.step==='enquiry'?(keep.prevStep||'menu'):keep.step,
+        enquiry:{source:d.source,id:row.id,title:row.title,destination:String(pkg?.destination||'')},lastItem:{source:d.source,id:row.id,title:row.title}});
+      return {turn:{...base,intent:'BOOKING',serviceCategory:meta.category,historyUserText:`Book: ${row.title}`,text:airEnquiryAskText(row.title)}};
+    }
+    case 'enquiry_details':{
+      const e=st.enquiry,meta=LT_PORTAL_SOURCES[e.source]||{};
+      await airSave(env,clientId,phone,{...keep,step:keep.prevStep||'menu',enquiry:null,prevStep:null});
+      const t=airEnquiryDoneText(e.title);
+      const qual={...(state.qualAnswers||{}),booking_item:e.title,booking_details:text.slice(0,500),...(e.destination?{destination:e.destination}:{})};
+      return {turn:{...base,route:'human',next:'human_handover',preserveCrmStage:false,intent:'BOOKING',serviceCategory:meta.category||'Package',text:t,qualAnswers:qual,
+        ...(e.destination?{tripRequest:{complete:true,force:true,notes:[`Booking request: ${e.title}`,`Customer: ${text.slice(0,300)}`],service:meta.category||'Package'}}:{}),
+        deliver:async()=>{
+          await engineDeliverReply(env,c,clientId,convId,t,{mediaType:'text',langCode:lang});
+          await engineSendHandoverLabel(c,convId).catch(()=>{});
+          if(convId&&c.chatwoot_base)await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`,{method:'POST',
+            headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},
+            body:JSON.stringify({content:`📝 Booking request — ${e.title}\nCustomer: ${text.slice(0,500)}\nPlease confirm availability and the final price.`,message_type:'outgoing',private:true})}).catch(()=>{});
+          return null;
+        }}};
     }
     case 'welcome':{
       await airSave(env,clientId,phone,{step:'menu',muted:false});
