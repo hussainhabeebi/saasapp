@@ -102,8 +102,10 @@ test('live voice reply never speaks links or prices and skips unsupported langua
 test('live voice reply falls back to text when no Sarvam key is usable or Sarvam is too slow',async()=>{
   const {engineLiveVoiceAudio}=await import('./worker.js');
   const neverCalled=async()=>{ throw new Error('should not call Sarvam'); };
-  // Platform key with no D1 quota table available → fail closed to text.
-  assert.equal(await engineLiveVoiceAudio({SARVAM_API_KEY:'worker-key'},{},7,'Unique reply one.','ml',{tts:neverCalled}),null);
+  // Platform key is never used for voice-to-voice, even with a quota table available.
+  const db={prepare:()=>{ throw new Error('quota should not be touched'); }};
+  assert.equal(await engineLiveVoiceAudio({SARVAM_API_KEY:'worker-key',DB:db},{},7,'Unique reply one.','ml',{tts:neverCalled}),null);
+  assert.equal(await engineLiveVoiceAudio({SARVAM_API_KEY:'worker-key'},{sarvam_api_key:'  '},7,'Unique reply four.','ml',{tts:neverCalled}),null);
   assert.equal(await engineLiveVoiceAudio({},{},7,'Unique reply two.','ml',{tts:neverCalled}),null);
   const started=Date.now();
   const slow=()=>new Promise(()=>{});

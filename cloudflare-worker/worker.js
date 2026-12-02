@@ -31074,8 +31074,8 @@ async function engineClaimSarvamCredential(env, c, clientId){
 
 // ── LIVE VOICE-TO-VOICE (Settings → Voice) ───────────────────────────────────────────────────
 // A customer's voice note is answered with a Sarvam voice note: cached audio first, then Sarvam
-// with the client's own key (CLIENTS.sarvam_api_key) or, when blank, the Worker SARVAM_API_KEY
-// under the daily quota. Anything not ready within ENGINE_LIVE_VOICE_BUDGET_MS → text reply.
+// with the client's own key (CLIENTS.sarvam_api_key) ONLY — the Worker SARVAM_API_KEY is never
+// used here. No client key, or nothing ready within ENGINE_LIVE_VOICE_BUDGET_MS → text reply.
 const ENGINE_LIVE_VOICE_BUDGET_MS=10000;
 const ENGINE_LIVE_VOICE_MAX_CHARS=500;   // engineSarvamTts's own text cap
 const ENGINE_VOICE_CACHE_MAX=50;
@@ -31111,21 +31111,21 @@ async function engineLiveVoiceScript(env, c, replyText, langCode){
 // Returns {audio, provider:'cache'|'sarvam', fullTextToo} or null (→ send text).
 export async function engineLiveVoiceAudio(env, c, clientId, replyText, langCode, {budgetMs=ENGINE_LIVE_VOICE_BUDGET_MS, tts=engineSarvamTts}={}){
   const bcp47=ENGINE_TTS_LANG_MAP[String(langCode||'').toLowerCase()];
-  if(!bcp47) return null;
+  if(!bcp47 || !String(c?.sarvam_api_key||'').trim()) return null; // client key only
   const started=Date.now();
   const run=async()=>{
     const script=await engineLiveVoiceScript(env, c, replyText, langCode);
     if(!script.text) return null;
     const cached=engineVoiceCacheGet(bcp47, script.text);
     if(cached) return {audio:cached, provider:'cache', fullTextToo:script.fullTextToo};
-    const credential=await engineClaimSarvamCredential(env, c, clientId);
-    if(!credential) return null;
+    const clientKey=String(c?.sarvam_api_key||'').trim();
+    if(!clientKey) return null;
     const remaining=budgetMs-(Date.now()-started);
     if(remaining<=0) return null;
-    const audio=await tts(env, script.text, bcp47, credential.apiKey, remaining);
+    const audio=await tts(env, script.text, bcp47, clientKey, remaining);
     if(!audio) return null;
     engineVoiceCachePut(bcp47, script.text, audio);
-    return {audio, provider:'sarvam', keySource:credential.source, fullTextToo:script.fullTextToo};
+    return {audio, provider:'sarvam', keySource:'client', fullTextToo:script.fullTextToo};
   };
   return engineWithDeadline(run().catch(()=>null), budgetMs);
 }
@@ -32493,7 +32493,7 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
   const bp=bpConfig(c);
   if(bp.read_typing) await engineBpPauseBeforeReply(env, c, convId, finalText);
   // Settings → Voice: a voice note is answered with a voice note (engineLiveVoiceAudio — cache,
-  // then Sarvam with the client's key or the platform key). Replies with a photo or buttons stay
+  // then Sarvam with the client's own key only; no client key → text). Replies with a photo or buttons stay
   // text, and so does anything Sarvam can't produce within 10 seconds.
   if(mediaType==='voice' && !imageUrl && !(quickReplies && quickReplies.length)){
     const voice=await engineLiveVoiceAudio(env, c, clientId, finalText, langCode||c.language||'en');

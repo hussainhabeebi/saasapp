@@ -3877,16 +3877,16 @@ const ROLES = {
       <div class="page-pad s-content">
         <div class="s-page-head"><h1 class="s-page-title">Voice</h1><p class="s-page-desc">Let the assistant reply to voice notes with voice.</p></div>
         <!-- Voice-to-voice is automatic for inbound voice notes. Sarvam is the only live provider;
-             this card stores an optional per-client key without ever reading it back into the
-             browser. A blank client key uses the Worker-level SARVAM_API_KEY. -->
+             this card stores the per-client key without ever reading it back into the browser.
+             Voice replies use ONLY this client key — blank means text replies. -->
         <div class="card" style="margin-bottom:14px">
           <div class="settings-section" style="margin-bottom:0">
             <div class="s-head">🎙️ Voice-to-Voice Replies</div>
-            <div class="s-note">Automatic for incoming voice notes: cached audio first, then Sarvam. If voice is unavailable after 10 seconds, the customer receives the text answer. Add a client Sarvam API key below, or leave it empty to use Leadvyne's platform key.</div>
+            <div class="s-note">Automatic for incoming voice notes: cached audio first, then Sarvam. If voice is unavailable after 10 seconds, the customer receives the text answer. Voice replies use only the client Sarvam API key below — without one, voice notes are answered in text.</div>
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
               <input class="form-input" id="cfgSarvamApiKey" type="password" autocomplete="new-password" placeholder="Enter client Sarvam API key" style="max-width:360px">
               <button class="save-btn" onclick="saveSarvamApiKey()">Save key</button>
-              <button class="save-btn" onclick="clearSarvamApiKey()">Use platform key</button>
+              <button class="save-btn" onclick="clearSarvamApiKey()">Remove key</button>
               <span class="save-msg" id="saveSarvamApiKeyMsg"></span>
             </div>
             <div class="s-note" id="sarvamApiKeyStatus" style="margin-top:10px">Checking configuration…</div>
@@ -18268,14 +18268,14 @@ async function loadVoiceSettings(){
     const r=await fetch(`${CONFIG.WORKER_BASE}/voice/settings`,{headers:ncAuthHeaders()});
     const data=await r.json();
     if(!r.ok) throw new Error(data.error||'Could not load voice settings');
-    status.textContent=data.client_key_configured?'Client Sarvam key configured.':(data.worker_fallback_available?'Using Leadvyne platform Sarvam key.':'No Sarvam key configured — voice will fall back to text.');
+    status.textContent=data.client_key_configured?'Client Sarvam key configured.':'No client Sarvam key — voice notes are answered in text.';
   }catch(e){ status.textContent='Could not check Sarvam configuration: '+e.message; }
 }
 
 async function saveSarvamApiKey(){
   const input=$id('cfgSarvamApiKey'),msg=$id('saveSarvamApiKeyMsg');
   const apiKey=input.value.trim();
-  if(!apiKey){ msg.textContent='Enter a key, or choose Use platform key.';msg.className='save-msg err';return; }
+  if(!apiKey){ msg.textContent='Enter a Sarvam API key.';msg.className='save-msg err';return; }
   input.disabled=true;msg.textContent='Saving…';msg.className='save-msg';
   try{
     const r=await fetch(`${CONFIG.WORKER_BASE}/voice/settings`,{method:'POST',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify({api_key:apiKey})});
@@ -18291,7 +18291,7 @@ async function clearSarvamApiKey(){
   try{
     const r=await fetch(`${CONFIG.WORKER_BASE}/voice/settings`,{method:'POST',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify({api_key:''})});
     const data=await r.json(); if(!r.ok) throw new Error(data.error||'Save failed');
-    input.value='';msg.textContent='✓ Platform key selected';await loadVoiceSettings();
+    input.value='';msg.textContent='✓ Key removed';await loadVoiceSettings();
   }catch(e){ msg.textContent='Error: '+e.message;msg.className='save-msg err'; }
   finally{ input.disabled=false;setTimeout(()=>msg.textContent='',4000); }
 }
