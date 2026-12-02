@@ -853,7 +853,9 @@ async function ncPatchLeads(env, deps, patches){
 
 const ACT_OPS=['mark_read','mark_unread','resolve','reopen','snooze','pending','assign','handler','pin','labels','label_add','label_remove','priority','share'];
 
-export async function chatsV2Act(env, deps, payload, c, acc, body){
+// opts (internal callers only, never from a request): {actorName, automated} — Inbox Pro's
+// auto-assign and automation rules act as the account owner but are named in the chat's timeline.
+export async function chatsV2Act(env, deps, payload, c, acc, body, opts={}){
   const op=String(body.op||'');
   if(!ACT_OPS.includes(op)) throw Object.assign(new Error('Unknown action'), {status:400});
   const ids=[...new Set((Array.isArray(body.ids)?body.ids:[body.lead_id]).map(Number).filter(Boolean))].slice(0,100);
@@ -867,7 +869,7 @@ export async function chatsV2Act(env, deps, payload, c, acc, body){
   const now=new Date().toISOString();
   const agents=chatsV2Agents(c);
   const nameOf=e=>agents.find(a=>a.email===lc(e))?.name||e;
-  const actor={email:acc.me, name:nameOf(acc.me)||'Team'};
+  const actor={email:acc.me, name:opts.actorName||nameOf(acc.me)||'Team'};
   const a=body.args||{};
   const events=[];
   const d1=[]; // [sql, vals] per row
@@ -960,6 +962,9 @@ export async function chatsV2Act(env, deps, payload, c, acc, body){
   }
   // Teammates just added to a chat hear about it (live alert + email).
   if(shareAdds.length&&deps.onShared) try{ await deps.onShared(env, c, cid, shareAdds, acc.me); }catch(e){}
+  // Inbox Pro (inbox-pro.js ipAfterAct): audit log, CSAT on resolve, push for assignment. A no-op
+  // for accounts without Inbox Pro; never fails the action.
+  if(deps.afterAct) try{ await deps.afterAct(env, c, cid, op, a, rows, acc.me, {automated:!!opts.automated}); }catch(e){}
   return {rows:fresh, events:evOut};
 }
 
