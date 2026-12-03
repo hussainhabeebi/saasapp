@@ -54,7 +54,7 @@ import {taAiItinerary} from './travel-ai-itinerary.js';
 import {hospAiList,HOSP_AI_BROCHURE_MAX,hospAiAgencyPriceHint,hospAiBrochurePhotoList,hospAiBrochurePdfName,hospAiPrice,hospAiPriceLine,hospAiPriceHint,HOSP_AI_PRICE_FOOTNOTE,hospAiParseId,hospAiAgencyProperty,hospAiAgencyRooms,hospAiItinerary,hospAiNights,hospAiDate,hospAiCheckOut,hospAiPhotos,hospAiStayPkg,hospAiStayFacts,hospAiPdfName,HOSP_AI_FOOTNOTE} from './hospitality-ai-itinerary.js';
 import {PC_IMAGE_FIELDS,PC_MEDIA_RESEND_WINDOW_MS,pcVideoLinkText,pcIsOn,pcCleanItem,pcPhotos,pcFindItemsInText,pcItemCard,pcItemCardMessages,pcMediaPlan,pcContextBlock,pcTranscript,pcSelection,pcProposalDraft,pcCleanProposal,pcProposalTotals,pcProposalPdfName,pcBuildProposalPdf,pcCleanCustomer,pcProposalStatus,pcProposalRef,pcProposalValidUntil,PC_PROPOSAL_STATUSES,PC_PROPOSAL_TEMPLATE,pcProposalTemplateParams,pcProposalTemplateText,pcShareToken,pcIsPreviewBot} from './product-catalog.js';
 import {ppIsOn,PP_DOC_TYPES,PP_MAX_DOCS,ppCleanProfile,ppCleanDocument,ppDocStatus,ppRemindersDue,ppTravelCheck,ppNextOccurrence,ppAge,ppMask,ppFullName,ppPhoneKey,ppToday,ppDaysBetween,ppReminderMessage,ppDigestHtml} from './passenger-profiles.js';
-import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource,bcFindInventedContact,bcStripInvented,bcCorrection,bcContactCard,bcLogoForPages,bcLogoForPdf,bcIsContactRequest} from './business-contacts.js';
+import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource,bcFindInventedContact,bcStripInvented,bcCorrection,bcContactCard,bcLogoForPages,bcLogoForPdf,bcIsContactRequest,bcContactAskOnly,bcContactReply} from './business-contacts.js';
 import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
 import {MT_MEDIA_TYPES,mtBuildStandardComponents,mtBuildCarouselComponents,mtBuildSendComponents,mtPreviewText,mtTemplateShape,mtMediaKey,mtMediaKeyValid} from './wa-media-templates.js';
 import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
@@ -3635,11 +3635,53 @@ export async function engineRecordStaffReply(env, c, clientId, body){
   }
   const {results}=await env.DB.prepare(`SELECT content, sender_type FROM lead_messages WHERE lead_id=? AND role='assistant' ORDER BY ts DESC LIMIT 6`)
     .bind(Number(lead.Id)).all().catch(()=>({results:[]}));
-  if(!engineIsHumanAgentMessage(body, lead.ConvHistory, results)) return false;
   const n=engineNormText(body.content);
-  if((results||[]).some(r=>{ const x=engineNormText(r.content); return x && (x===n || (n.length>=20 && x.includes(n)) || n.endsWith(x)); })) return false;
+  const inThread=(results||[]).some(r=>{ const x=engineNormText(r.content); return x && (x===n || (n.length>=20 && x.includes(n)) || n.endsWith(x)); });
+  // The bot's own message (one part of a split reply, the contact card after an answer) whose turn
+  // hasn't written the thread yet: shown as the bot, never as a teammate. engineDropBotPartRows
+  // removes it again if the turn's full reply (which contains it) is written afterwards.
+  if(engineIsBotEcho(body.content, await engineRecentBotSends(env, clientId, body?.conversation?.id))){
+    if(inThread) return false;
+    await d1InsertLeadMessage(env, lead.Id, clientId, {role:'assistant', sender_type:'bot', content:String(body.content||'').trim(), ts:new Date().toISOString(), ...(cwId?{cw_id:cwId}:{})});
+    return true;
+  }
+  if(!engineIsHumanAgentMessage(body, lead.ConvHistory, results)) return false;
+  if(inThread) return false;
   await d1InsertLeadMessage(env, lead.Id, clientId, {role:'assistant', content:String(body.content||'').trim(), ts:new Date().toISOString(), ...engineStaffSender(body, c), ...(cwId?{cw_id:cwId}:{})});
   return true;
+}
+// What this bot sent to a chat in the last 30 minutes, each split part on its own. bot_reply_log
+// gets a row the moment Chatwoot accepts each send (engineSendChatwootReplyPart), so the bot's own
+// messages coming back through the webhook are recognised even while its turn is still running —
+// the turn writes ConvHistory and the Chats thread only at its end, which with human-like pauses
+// and typing between split parts can be later than the webhook's 8-second wait (a split contact
+// reply showed twice in Chats: once per part under the Chatwoot user's name, once as "AI Bot").
+async function engineRecentBotSends(env, clientId, convId){
+  if(!convId) return [];
+  const since=new Date(Date.now()-BP_SENT_MS).toISOString();
+  const {results}=env?.DB
+    ? await env.DB.prepare(`SELECT reply FROM bot_reply_log WHERE client_id=? AND conv_id=? AND ok=1 AND created_at>? ORDER BY id DESC LIMIT 20`)
+      .bind(Number(clientId)||0, String(convId), since).all().catch(()=>({results:[]}))
+    : {results:[]};
+  return [...(results||[]).map(r=>r.reply), ...engineBpRecentSent(convId)].filter(Boolean);
+}
+export function engineIsBotEcho(text, botSends){
+  const n=engineNormText(text);
+  return !!n && (botSends||[]).some(t=>engineNormText(t)===n);
+}
+// The turn's full reply is about to be written to the Chats thread: the bot rows the webhook added
+// for its parts while the turn was running (engineRecordStaffReply / engineV2HandleStaffMessage)
+// go, so the reply shows once.
+export async function engineDropBotPartRows(env, leadId, reply, sinceIso){
+  // Sends are converted to WhatsApp formatting (engineFormatBotText), so * _ ~ ` marks are ignored.
+  const norm=t=>engineNormText(String(t||'').replace(/[*_~`]/g, ''));
+  const full=norm(reply);
+  if(!env?.DB || !leadId || !full) return 0;
+  const {results}=await env.DB.prepare(`SELECT id, content FROM lead_messages WHERE lead_id=? AND role='assistant' AND sender_type='bot' AND ts>=?`)
+    .bind(Number(leadId), String(sinceIso)).all().catch(()=>({results:[]}));
+  const ids=(results||[]).filter(r=>{ const x=norm(r.content); return x && full.includes(x); }).map(r=>Number(r.id));
+  for(const id of ids) await env.DB.prepare('DELETE FROM lead_messages WHERE id=?').bind(id).run().catch(()=>{});
+  return ids.length;
 }
 // `c` (optional): with 📲 Travel CRM tools on, a reply with no Chatwoot sender — one typed in the
 // WhatsApp Business app on the phone and echoed into Chatwoot — is labelled as such in Chats.
@@ -30244,37 +30286,51 @@ async function engineCallLlmAvoidingRepeatRaw(env, c, systemPrompt, userText, ma
   botTrace(c,'ai_final',{retry:!retryReply||retryReply==='One moment 🙏'?'retry failed — kept the first draft':'used the regenerated reply',reply:out});
   return out;
 }
-// People & Contacts: the reply to "contact number" / "talk to a staff member" — a translated lead-in
-// plus the contact lines copied from settings. '' when the message isn't a contact request or
-// nothing is saved, so the normal reply runs instead.
+// People & Contacts: the reply to "contact number" / "talk to a staff member" — one message that
+// reads like a person ("Of course! Askhay from our Tech support team will be happy to help you 😊")
+// with the number/email copied from settings. '' when the message isn't only a contact request or
+// nothing is saved, so the normal reply runs instead. A message that also asks something else
+// ("price of the gold plan? and your number") is answered by the AI first and the contact follows
+// (engineSendContactAfterAnswer). Other languages: a translated lead-in plus the saved card.
 async function engineContactRequestReply(env, c, userText, replyLang){
   try{
-    if(!bcIsContactRequest(userText)) return '';
-    const card=bcContactCard(await bcForContactCard(env, c), userText);
-    if(!card) return '';
-    let lead='Sure! Here is who to contact:';
+    if(!bcIsContactRequest(userText) || !bcContactAskOnly(userText)) return '';
+    const data=await bcForContactCard(env, c);
     if(replyLang && replyLang!=='en'){
+      const card=bcContactCard(data, userText);
+      if(!card) return '';
+      let lead='Of course! Here is who can help you 😊';
       const t=await engineLocalizeReply(env, c, lead, replyLang).catch(()=>null);
       if(t && !/\d/.test(t) && t.length<200) lead=t;
+      return `${lead}\n${card}`;
     }
-    return `${lead}\n\n${card}`;
+    const r=bcContactReply(data, userText);
+    return r?`${r.lead}\n${r.lines}`:'';
   }catch(e){ await reportOpsError(env, 'engineContactRequestReply', e, {clientId:c?.Id}).catch(()=>{}); return ''; }
 }
 // People & Contacts: after a hand-over, a second fixed message with the contact for the department
 // the customer's message is about (else the default). Only the short lead-in is translated; the
 // contact lines are copied from settings as saved. Sent as text (numbers read badly as voice) and
 // kept out of ConvHistory, so the hand-over loop checks still see the hand-over text unchanged.
-async function engineSendHandoverContact(env, c, clientId, convId, userText, replyLang, ctx){
+async function engineSendHandoverContact(env, c, clientId, convId, userText, replyLang, ctx, lead='You can also reach the right person directly:'){
   try{
     const card=bcContactCard(await bcForContactCard(env, c), userText);
     if(!card) return false;
-    let lead='You can also reach the right person directly:';
     if(replyLang && replyLang!=='en'){
       const t=await engineLocalizeReply(env, c, lead, replyLang).catch(()=>null);
       if(t && !/\d/.test(t) && t.length<200) lead=t;
     }
-    return await engineDeliverReply(env, c, clientId, convId, `${lead}\n\n${card}`, {mediaType:'text', langCode:replyLang, ctx});
+    // One line break, not a blank line: with "split long replies" on, a blank line would send the
+    // lead-in and the contact as two separate WhatsApp messages.
+    return await engineDeliverReply(env, c, clientId, convId, `${lead}\n${card}`, {mediaType:'text', langCode:replyLang, ctx});
   }catch(e){ await reportOpsError(env, 'engineSendHandoverContact', e, {clientId}).catch(()=>{}); return false; }
+}
+// People & Contacts: a message that asks something AND asks for a contact ("price of the gold plan?
+// and send your number") — once the AI has answered the question, the contact follows as its own
+// short message, so the customer gets the answer first instead of only a phone number.
+async function engineSendContactAfterAnswer(env, c, clientId, convId, userText, replyLang, ctx){
+  if(!bcIsContactRequest(userText) || bcContactAskOnly(userText)) return false;
+  return engineSendHandoverContact(env, c, clientId, convId, userText, replyLang, ctx, 'And if you’d like to talk to someone directly 😊');
 }
 // The bot prompt with the People & Contacts section after it ('' section when nothing is saved).
 function engineWithContacts(systemPrompt, contacts){
@@ -34293,6 +34349,8 @@ async function engineTrackHumanAgentReply(env, clientId, body, at, c=null){
   if(!lead?.Id) return;
   const {results}=await env.DB.prepare(`SELECT content, sender_type FROM lead_messages WHERE lead_id=? AND role='assistant' ORDER BY ts DESC LIMIT 6`)
     .bind(Number(lead.Id)).all().catch(()=>({results:[]}));
+  // The bot's own split part / contact card is never a person replying (no LastAgentMsgAt, no 4L take-over).
+  if(engineIsBotEcho(body.content, await engineRecentBotSends(env, clientId, convId))) return;
   if(!engineIsHumanAgentMessage(body, lead.ConvHistory, results)) return;
   await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:{Id:Number(lead.Id), LastAgentMsgAt:at}});
   // 🧠 Smarter WhatsApp agent → learn our voice: every reply a person on the team types is a sample.
@@ -34314,6 +34372,18 @@ async function engineV2HandleStaffMessage(env, c, clientId, body){
   const lead=await engineLeadForChatwootBody(env, clientId, body);
   if(!lead?.Id) return;
   const now=new Date().toISOString();
+  // The bot's own message (a split part, the contact card) is not a staff message: shown in Chats as
+  // the bot unless already there, and kept out of ConvHistory (the turn writes its own reply there).
+  if(engineIsBotEcho(body.content, await engineRecentBotSends(env, clientId, convId))){
+    const {results}=await env.DB.prepare(`SELECT content FROM lead_messages WHERE lead_id=? AND role='assistant' ORDER BY ts DESC LIMIT 6`)
+      .bind(Number(lead.Id)).all().catch(()=>({results:[]}));
+    const n=engineNormText(body.content);
+    if(!(results||[]).some(r=>{ const x=engineNormText(r.content); return x && (x===n || x.includes(n)); })){
+      const cwId=Number(body?.id)||0;
+      await d1InsertLeadMessage(env, lead.Id, clientId, {role:'assistant', sender_type:'bot', content:String(body.content||'').trim(), ts:now, ...(cwId?{cw_id:cwId}:{})});
+    }
+    return;
+  }
   // 🧠 Understand previous answers: a short part of the bot's own split reply echoing back is not a
   // staff message (split parts are at least 12 characters — bpSplitReply).
   const bpPrev=bpConfig(c).previous_answers;
@@ -38014,6 +38084,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       routing.quickReplies=quickReplies?.length ? sentReply : null;
       if(c.google_maps_url&&c.google_maps_url.trim()&&isLocationDirectionsQuery(userText)) await engineSendGoogleMapsButton(env,c,clientId,convId,phone,state.inboxId).catch(()=>{});
     }
+    // People & Contacts: the question was answered above — now the contact they also asked for.
+    if(!orderHandledInline && !contactReply && sentText && !['human','drop'].includes(routing.route))
+      await engineSendContactAfterAnswer(env, c, clientId, convId, userText, replyLang, ctx).catch(()=>{});
 
     // Shopify-style flow: after an AI answer (or a product matched by name), back to the flow.
     const _otherFlowStage=/^(?:order_collect|chat_order|fashion_order_|elec_order_|baby_)/.test(String(routing.next||state.stage||''));
@@ -38083,6 +38156,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
          ...(routing.userAttachment?{attachment:routing.userAttachment}:{})});
       // No `media` here: the photo itself was posted to Chatwoot and is recorded from its
       // outgoing message_created webhook (engineRecordOutgoingChatwootMedia).
+      // Split parts the webhook already showed as the bot while this turn ran → replaced by the full reply.
+      if(routing.reply) await engineDropBotPartRows(env, resolvedLeadId, routing.reply, userTs).catch(()=>{});
       if(routing.reply) await d1InsertLeadMessage(env, resolvedLeadId, clientId,
         {role:'assistant', sender_type:'bot', content:routing.reply, ts:botTs,
          ...(routing.quickReplies?.length?{options:routing.quickReplies}:{})});

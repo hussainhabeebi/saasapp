@@ -106,7 +106,7 @@ test('logo: uploaded logo first, http Quotation logo as fallback, data URIs kept
   assert.equal(bcNormalize({identity:{logo_print_url:'https://w/p.jpg'}}).data.identity.logo_print_url, 'https://w/p.jpg');
 });
 
-import { bcIsContactRequest } from './business-contacts.js';
+import { bcIsContactRequest, bcContactAskOnly, bcContactReply } from './business-contacts.js';
 
 test('contact requests from the screenshot (and other languages) are recognised', () => {
   for(const t of ["I'm in dubai give me a staff member contact", 'Contact number', 'Talk to human', 'I want to talk to staff member',
@@ -117,6 +117,22 @@ test('contact requests from the screenshot (and other languages) are recognised'
 test('ordinary messages and customers sharing their own number are not contact requests', () => {
   for(const t of ['Bali package price?', 'my number is 9846012345', 'call me on +971 50 123 4567', 'I will contact you later', 'Hi', 'Do you have visa for Thailand?', ''])
     assert.equal(bcIsContactRequest(t), false, t);
+});
+
+test('a product question that only names WhatsApp / phone / mobile / agent is not a contact request', () => {
+  // Real case: this got the contact card instead of an answer, because "WhatsApp" alone matched.
+  for(const t of ['What is the cost of WhatsApp Business API Platform without AI Replay?', 'Does it work with WhatsApp?',
+    'Does it support WhatsApp?', 'Can I use it on mobile?', 'Mobile app available?', 'WhatsApp API pricing',
+    'Do you have an AI agent feature?', 'Do you have agents?', 'Is there a human handover option?', 'How many staff can use it?',
+    'Phone case price?', 'Do you have email support?', 'Can I send email from the platform?', 'Do you have a contact form integration?',
+    'Can I get a number for my business?', 'I need the number of users allowed', 'Do you have WhatsApp number verification?'])
+    assert.equal(bcIsContactRequest(t), false, t);
+});
+
+test('real asks for a contact are still recognised', () => {
+  for(const t of ['Can I get your contact number?', 'what is your whatsapp number', 'give me your WhatsApp number', 'share contact details',
+    'need the phone number', 'I want to talk to someone', 'connect me with your team', 'customer care number', 'Contact?', 'Human please', 'Agent'])
+    assert.equal(bcIsContactRequest(t), true, t);
 });
 
 test('a contact request gets the default card when no department word matches', () => {
@@ -149,4 +165,31 @@ test('company profile: tagline, bio with line breaks, licence and brand colour',
   // An empty profile never wipes the PDF address or colour set elsewhere.
   const empty=bcClientFields(bcNormalize({identity:{}}).data);
   assert.equal('quote_footer_address' in empty, false); assert.equal('brand_color' in empty, false); assert.equal('business_name' in empty, false);
+});
+
+test('only the ask → the fixed contact reply; a question plus the ask → the AI answers first', () => {
+  for(const t of ['Contact number', 'Contact?', "I'm in dubai give me a staff member contact", 'can you please send me your whatsapp number sir',
+    'Contact number for Bali package', 'I want to talk to someone', 'നിങ്ങളുടെ നമ്പർ തരൂ', 'ممكن رقم الهاتف'])
+    assert.equal(bcContactAskOnly(t), true, t);
+  for(const t of ['What is the cost of the gold plan? also send your number', 'Does the API support broadcast campaigns? give me your contact',
+    'How long does the visa take, and can I talk to someone'])
+    assert.equal(bcContactAskOnly(t), false, t);
+});
+
+test('the contact reply reads like a person: who will help, then only the saved number', () => {
+  const tech={departments:[{name:'Tech support', person:'Askhay', phone:'+91 92920 78140', whatsapp:true, public:true, is_default:true}]};
+  const r=bcContactReply(tech, 'Contact number');
+  assert.match(r.lead, /Askhay from our Tech support team/);
+  assert.doesNotMatch(r.lead, /Here is who to contact/);
+  assert.equal(r.lines, '📞 +91 92920 78140 (call or WhatsApp)');
+  // The wording changes with the message, so asking again doesn't get the very same sentence.
+  const leads=new Set(['Contact number', 'can I get your number', 'talk to someone', 'phone no pls', 'Human please'].map(t=>bcContactReply(tech, t).lead));
+  assert.ok(leads.size>=2, [...leads].join(' | '));
+  for(const l of leads) assert.match(l, /^(Of course|Sure|Happy to help)! /);
+  // No person saved / the name already ends in "team" / only the main details.
+  assert.match(bcContactReply({departments:[{name:'Sales', phone:'+971 52 931 9100', public:true}]}, 'Contact number').lead, /our Sales team/i);
+  assert.doesNotMatch(bcContactReply({departments:[{name:'Support team', email:'help@x.com', public:true}]}, 'Contact number').lead, /team team/);
+  assert.equal(bcContactReply({identity:{official_name:'Acme', phone:'+91 98470 00000'}}, 'Contact number').lines, '🏢 Acme\n📞 +91 98470 00000');
+  assert.equal(bcContactReply({identity:{}}, 'Contact number'), null);
+  assert.equal(bcContactReply({...tech, handover_contact:false}, 'Contact number'), null);
 });
