@@ -334,3 +334,52 @@ async function visaToTripSave(){
     toast(`Booking ${r.booking.ref} created (${r.booking.status})`); closeModal(); gotoBooking(r.booking.id);
   }catch(e){ $('ttErr').innerHTML=esc(e.message)+(e.data?.full?` <button class="btn sm" onclick="document.querySelector('#ttF [name=mode]').value='waitlist';visaToTripSave()">Put on waiting list</button>`:''); $('ttGo').disabled=false; }
 }
+
+/* ── 🏢 company letterheads ── */
+async function plusLhLoad(){ try{ S.lh=await api('GET','/umrah-ops/plus/letterheads'); }catch(e){ S.lh={list:[],default_id:''}; } return S.lh; }
+// Chooser for which company a printed document is from. Its own overlay, so it never replaces an open popup.
+function plusLhPick(title,body){
+  const L=S.lh.list, def=PL.lhLast||S.lh.default_id;
+  const ordered=[...L.filter(x=>x.id===def),...L.filter(x=>x.id!==def)];
+  document.getElementById('lhPick')?.remove();
+  const el=document.createElement('div'); el.id='lhPick';
+  el.style.cssText='position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:9999';
+  el.innerHTML=`<div class="card" style="max-width:420px;width:calc(100% - 32px);margin:0"><h3 style="margin-top:0">Print “${esc(title)}” as</h3>
+    ${ordered.map(x=>`<button class="btn" data-lh="${esc(x.id)}" style="display:flex;gap:10px;align-items:center;width:100%;margin:6px 0;text-align:left;border-left:4px solid ${esc(x.color||'#0369A1')}">${x.logo?`<img src="${x.logo}" alt="" style="height:28px;max-width:70px;object-fit:contain">`:''}<span><b>${esc(x.name)}</b>${x.id===S.lh.default_id?' <span class="pill">default</span>':''}<br><span class="muted" style="font-size:12px">${esc((x.address||'').split('\n')[0])}</span></span></button>`).join('')}
+    <div class="row" style="margin-top:6px"><span class="sp"></span><button class="btn sm" data-cancel>Cancel</button></div></div>`;
+  el.onclick=e=>{ const b=e.target.closest('[data-lh]'); if(b){ PL.lhLast=b.dataset.lh; el.remove(); printDocRaw(title,body,L.find(x=>x.id===b.dataset.lh)); } else if(e.target===el||e.target.closest('[data-cancel]')) el.remove(); };
+  document.body.appendChild(el);
+}
+async function plusLhMount(){
+  const card=$('lhCard'); if(!card) return;
+  await plusLhLoad(); PL.lhEdit=JSON.parse(JSON.stringify(S.lh)); plusLhDraw();
+}
+function plusLhDraw(){
+  const card=$('lhCard'); if(!card) return; const E=PL.lhEdit, can=S.can.settings;
+  card.innerHTML=`<h3>🏢 Company letterheads</h3><div class="sub">The company, logo and address printed on receipts, booking confirmations, invoices, statements and travel packs. With two or more, staff choose one each time they print.</div>
+    ${E.list.map((x,i)=>`<div class="card" style="margin:8px 0;border-left:4px solid ${esc(x.color||'#0369A1')}" data-lhi="${i}"><div class="row"><b style="flex:1">${esc(x.name||'New company')}</b>
+      <label class="f chk"><input type="radio" name="lhDefault" ${E.default_id===x.id?'checked':''} onchange="PL.lhEdit.default_id='${esc(x.id)}'"> Default</label>${can?`<button class="btn sm d" onclick="PL.lhEdit.list.splice(${i},1);plusLhDraw()">Remove</button>`:''}</div>
+      <div class="fg">${[['name','Company name'],['phone','Phone'],['email','Email'],['website','Website'],['reg','CR / licence / VAT no.']].map(([k,l])=>`<label class="f">${l}<input data-k="${k}" value="${esc(x[k]||'')}"></label>`).join('')}
+        <label class="f">Colour<input type="color" data-k="color" value="${esc(x.color||'#0369A1')}"></label>
+        <label class="f wide">Address<textarea data-k="address" rows="2">${esc(x.address||'')}</textarea></label><label class="f wide">Footer line (optional)<input data-k="footer" value="${esc(x.footer||'')}"></label>
+        <div class="f wide" style="display:flex;gap:10px;align-items:center">${x.logo?`<img src="${x.logo}" alt="logo" style="height:48px;max-width:160px;object-fit:contain;border:1px solid var(--line);border-radius:6px;padding:4px;background:#fff">`:'<span class="muted">No logo</span>'}
+          <label class="btn sm">⬆️ ${x.logo?'Change':'Upload'} logo<input type="file" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="plusLhLogo(${i},this.files[0])"></label>${x.logo?`<button class="btn sm" onclick="plusLhRead();PL.lhEdit.list[${i}].logo='';plusLhDraw()">Remove logo</button>`:''}</div></div></div>`).join('')||'<div class="muted" style="margin:8px 0">No letterheads yet — documents print with the account name.</div>'}
+    ${can?`<div class="row" style="margin-top:8px"><button class="btn sm" onclick="plusLhRead();PL.lhEdit.list.push({id:'lh'+Date.now().toString(36),name:'',color:'#0369A1'});plusLhDraw()">+ Add company</button><span class="sp"></span><button class="btn p" onclick="plusLhSave()">Save letterheads</button></div><div class="err" id="lhErr"></div>`:''}`;
+}
+function plusLhRead(){ document.querySelectorAll('#lhCard [data-lhi]').forEach(c=>{ const x=PL.lhEdit.list[+c.dataset.lhi]; c.querySelectorAll('[data-k]').forEach(i=>x[i.dataset.k]=i.value); }); }
+// Logos are shrunk in the browser (max 480 × 200) so they print instantly and stay small.
+async function plusLhLogo(i,file){
+  if(!file) return; plusLhRead();
+  try{
+    const url=await new Promise((res,rej)=>{ const fr=new FileReader(); fr.onload=()=>res(fr.result); fr.onerror=rej; fr.readAsDataURL(file); });
+    const img=await new Promise((res,rej)=>{ const im=new Image(); im.onload=()=>res(im); im.onerror=()=>rej(new Error('That file is not an image.')); im.src=url; });
+    const k=Math.min(1,480/img.width,200/img.height), cv=document.createElement('canvas'); cv.width=Math.max(1,Math.round(img.width*k)); cv.height=Math.max(1,Math.round(img.height*k));
+    cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);
+    let out=cv.toDataURL('image/png'); if(out.length>300000) out=cv.toDataURL('image/jpeg',.85);
+    PL.lhEdit.list[i].logo=out; plusLhDraw();
+  }catch(e){ toast(e.message||'Could not read the logo.'); }
+}
+async function plusLhSave(){
+  plusLhRead();
+  try{ S.lh=await api('POST','/umrah-ops/plus/letterheads',PL.lhEdit); PL.lhEdit=JSON.parse(JSON.stringify(S.lh)); toast('Letterheads saved'); plusLhDraw(); }catch(e){ $('lhErr').textContent=e.message; }
+}

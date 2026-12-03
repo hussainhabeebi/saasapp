@@ -512,8 +512,9 @@ export async function handleUmrahOps(request,env,deps){
     return {visa:hideCosts(await loadVisa(v.id),role)};
   };
   if(path.startsWith('/umrah-ops/plus/')){
-    const r=await handleUmrahPlus({env,cid,by,role,cfg,c,json,path,method,q,body,ts,uoCan,deny,fail,audit,loadDepartureBundle,closedTrip,rowPax,bookingAction,visaStatusChange});
-    return r||json({error:'Not found'},404);
+    try{ const r=await handleUmrahPlus({env,cid,by,role,cfg,c,json,path,method,q,body,ts,uoCan,deny,fail,audit,loadDepartureBundle,closedTrip,rowPax,bookingAction,visaStatusChange});
+      return r||json({error:'Not found'},404); }
+    catch(e){ if(e.status) return json({error:e.message},e.status); throw e; }
   }
 
   /* overview / dashboard */

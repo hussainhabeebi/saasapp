@@ -839,6 +839,51 @@ test('Visa application: read passport into the form, read the visa copy on uploa
   await expect(page.locator('#modal button:has-text("Add to a trip")')).toHaveCount(0);
 });
 
+test('Letterheads: two companies with logos; staff choose one when printing a receipt or confirmation', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+  await page.click('#tabs >> text=⚙️ Settings');
+  await expect(page.locator('#lhCard')).toContainText('No letterheads yet');
+  for (const [i, name, addr] of [[0, 'Al Qswaa Global Tours', 'Bldg 12, Doha'], [1, 'Al Manaseek Hajj & Umrah', 'Street 5, Al Sadd']]) {
+    await page.click('#lhCard button:has-text("+ Add company")');
+    const c = page.locator(`#lhCard [data-lhi="${i}"]`);
+    await c.locator('[data-k=name]').fill(name);
+    await c.locator('[data-k=address]').fill(addr);
+    await c.locator('[data-k=phone]').fill('+974 4000 000' + i);
+    await c.locator('input[type=file]').setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: png });
+    await expect(c.locator('img')).toHaveCount(1);
+  }
+  await page.locator('#lhCard [data-lhi="1"] [name=lhDefault]').check();
+  await page.click('button:has-text("Save letterheads")');
+  await expect(page.locator('#toast')).toContainText('Letterheads saved');
+  // A booking with a payment → the receipt asks which company.
+  await newDeparture(page);
+  await quickBooking(page, [{ full_name: 'JAFAR SATHIK' }]);
+  await page.click('#modal button:has-text("+ Take payment")');
+  await page.locator('#payF [name=amount]').fill('500');
+  await page.locator('#payF [name=method]').selectOption({ index: 0 });
+  await page.click('#modal button:has-text("Save & print receipt")');
+  await expect(page.locator('#lhPick button[data-lh]').first()).toContainText('Al Manaseek'); // default first
+  let pop = page.waitForEvent('popup');
+  await page.click('#lhPick button:has-text("Al Qswaa Global Tours")');
+  let doc = await pop;
+  await expect(doc.locator('h1')).toHaveText('Al Qswaa Global Tours');
+  await expect(doc.locator('body')).toContainText('Bldg 12, Doha');
+  await expect(doc.locator('.hd img')).toHaveCount(1);
+  await expect(doc.locator('body')).toContainText('Receipt RC-');
+  await doc.close();
+  // Booking confirmation, this time from Al Manaseek.
+  await page.click('#modal button:has-text("Confirmation")');
+  pop = page.waitForEvent('popup');
+  await page.click('#lhPick button:has-text("Al Manaseek")');
+  doc = await pop;
+  await expect(doc.locator('h1')).toHaveText('Al Manaseek Hajj & Umrah');
+  await expect(doc.locator('body')).toContainText('Street 5, Al Sadd');
+  await expect(doc.locator('body')).toContainText('Booking confirmation UB-000001');
+  await doc.close();
+});
+
 test('Modules: Umrah Finance has its own switch, offered only once Umrah Ops is on', async ({ page }) => {
   const client = await backend(page);
   await page.goto(TA, { waitUntil: 'domcontentloaded' });

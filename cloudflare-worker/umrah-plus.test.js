@@ -206,3 +206,16 @@ test('connected: Pro WhatsApp — deposit reminder and feedback request carry th
   assert.match(txt,/please rate your trip/i);
   assert.equal((await upRunReminders(env,client,7,deps.waSend,'QAR',today)).sent,0, 'each is sent once');
 });
+
+test('letterheads: managers save companies with a logo; bad logos are refused', async ()=>{
+  const {call}=umrahTestEnv({umrah_ops_enabled:'Yes'});
+  assert.deepEqual((await call('sales@x.com','GET','/umrah-ops/plus/letterheads')).body,{list:[],default_id:''});
+  const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+  const list=[{id:'qswaa',name:'Al Qswaa Global Tours',address:'Doha',logo:png},{id:'manaseek',name:'Al Manaseek',color:'#0F6E56'}];
+  assert.equal((await call('sales@x.com','POST','/umrah-ops/plus/letterheads',{list})).status,403);
+  const r=await call('boss@x.com','POST','/umrah-ops/plus/letterheads',{list,default_id:'manaseek'});
+  assert.equal(r.status,200); assert.equal(r.body.default_id,'manaseek'); assert.equal(r.body.list[0].logo,png); assert.equal(r.body.list[0].color,'#0369A1');
+  assert.equal((await call('sales@x.com','GET','/umrah-ops/plus/letterheads')).body.list.length,2);
+  const bad=await call('boss@x.com','POST','/umrah-ops/plus/letterheads',{list:[{name:'X',logo:'data:text/html;base64,PHNjcmlwdD4='}]});
+  assert.equal(bad.status,400); assert.match(bad.body.error,/PNG, JPG or WebP/);
+});

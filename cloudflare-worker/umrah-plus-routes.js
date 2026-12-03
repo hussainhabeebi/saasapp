@@ -14,6 +14,7 @@
    POST /umrah-ops/plus/visas/link {visa_ids, booking_id}   standalone visa customer added to a trip
    GET  /umrah-ops/plus/season?from=&to=          trips compared, staff performance, agent scorecard
    GET  /umrah-ops/plus/rebook                    past customers who rated the trip 4+ (invite again)
+   GET|POST /umrah-ops/plus/letterheads           companies printed on receipts, confirmations, invoices (logo, address…)
    GET  /umrah-ops/plus/alerts                    needs attention: deposits, documents, minors, rooms, cash-up, feedback
    GET  /umrah-ops/plus/cashup?date=              receipts by staff × method for the day (less supplier payouts) + sign-off
    POST /umrah-ops/plus/cashup {date, counted, note}
@@ -34,6 +35,7 @@ async function plusSchema(env){
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS uo_share (token TEXT PRIMARY KEY, client_id INTEGER NOT NULL, booking_id INTEGER NOT NULL, created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`),
     env.DB.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS uq_uo_share_booking ON uo_share(client_id, booking_id)`),
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS uo_feedback (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, booking_id INTEGER NOT NULL, departure_id INTEGER NOT NULL, data_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, UNIQUE(client_id, booking_id))`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS uo_letterheads (client_id INTEGER PRIMARY KEY, data_json TEXT NOT NULL DEFAULT '{}', updated_by TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '')`),
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS uo_cashup (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, date TEXT NOT NULL, data_json TEXT NOT NULL DEFAULT '{}', signed_by TEXT NOT NULL DEFAULT '', signed_at TEXT NOT NULL, UNIQUE(client_id, date))`),
   ]);
   _ensured.add(env.DB);
@@ -244,6 +246,23 @@ export async function handleUmrahPlus(ctx){
     const {results}=await env.DB.prepare(`SELECT f.data_json AS f, f.created_at AS at, b.id, b.ref, b.data_json AS b, d.package, d.depart_date FROM uo_feedback f JOIN uo_bookings b ON b.id=f.booking_id JOIN uo_departures d ON d.id=f.departure_id WHERE f.client_id=? ORDER BY f.id DESC LIMIT 300`).bind(cid).all();
     const rows=(results||[]).map(r=>{ const f=J(r.f,{}), b=J(r.b,{}); return {booking_id:r.id, ref:r.ref, name:b.main_name||'', phone:b.main_phone||'', package:r.package, depart_date:r.depart_date, rating:f.ratings?.overall||0, comment:f.comment||'', at:r.at}; });
     return json({customers:rows.filter(r=>r.rating>=4)});
+  }
+  if(path==='/umrah-ops/plus/letterheads'){
+    if(method==='GET'){ const r=await env.DB.prepare(`SELECT data_json FROM uo_letterheads WHERE client_id=?`).bind(cid).first(); return json({...{list:[],default_id:''},...J(r?.data_json,{})}); }
+    if(method!=='POST') return json({error:'Method not allowed'},405);
+    if(!uoCan(role,'settings')) return json({error:'Only a manager can change letterheads.'},403);
+    const clip=(v,n)=>String(v??'').trim().slice(0,n);
+    const list=(Array.isArray(body.list)?body.list:[]).slice(0,8).map((x,i)=>{
+      const logo=String(x?.logo||'');
+      if(logo&&(!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(logo)||logo.length>400000)) throw Object.assign(new Error(`Logo for ${clip(x?.name,60)||'company '+(i+1)} must be a PNG, JPG or WebP under 300 KB.`),{status:400});
+      return {id:clip(x?.id,20).replace(/[^\w-]/g,'')||'lh'+(i+1)+Date.now().toString(36), name:clip(x?.name,120), address:clip(x?.address,300), phone:clip(x?.phone,60), email:clip(x?.email,120),
+        website:clip(x?.website,120), reg:clip(x?.reg,120), footer:clip(x?.footer,300), color:/^#[0-9a-f]{6}$/i.test(String(x?.color||''))?x.color:'#0369A1', logo};
+    }).filter(x=>x.name);
+    const ids=list.map(x=>x.id); if(new Set(ids).size!==ids.length) return json({error:'Two letterheads have the same id.'},400);
+    const data={list, default_id:ids.includes(body.default_id)?body.default_id:(ids[0]||'')};
+    await env.DB.prepare(`INSERT INTO uo_letterheads (client_id, data_json, updated_by, updated_at) VALUES (?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET data_json=excluded.data_json, updated_by=excluded.updated_by, updated_at=excluded.updated_at`).bind(cid,JSON.stringify(data),by,ts).run();
+    await audit(env,cid,'settings',null,'letterheads',list.map(x=>x.name).join(', ')||'none',by);
+    return json(data);
   }
   if(path==='/umrah-ops/plus/alerts' && method==='GET'){
     const today=todayIso(), out=[], add=(level,text,go)=>out.push({level,text,go});

@@ -153,7 +153,7 @@ async function render(){
     else if(S.tab==='visas') app.innerHTML=await viewVisas();
     else if(S.tab==='payments') app.innerHTML=await viewPayments();
     else if(S.tab==='insights') app.innerHTML=await plusInsights();
-    else if(S.tab==='settings') app.innerHTML=viewSettings();
+    else if(S.tab==='settings'){ app.innerHTML=viewSettings(); plusLhMount(); }
     else if(['agents','invoices','suppliers','reports'].includes(S.tab)) app.innerHTML=await ufView(S.tab);
     else if(['analytics','pro'].includes(S.tab)) app.innerHTML=await upView(S.tab);
   }catch(e){ app.innerHTML=`<div class="card empty">⚠️ ${esc(e.message)}</div>`; }
@@ -172,6 +172,7 @@ async function init(){
     return;
   }
   S.can=S.settings.can; S.cfg=S.settings.config;
+  plusLhLoad();
   $('roleLbl').textContent=`${S.settings.me} · ${S.settings.role_label}`;
   const t=params.get('tab'); if(allTabs().some(([k])=>k===t)) S.tab=t;
   renderTabs(); render();
@@ -643,11 +644,21 @@ async function savePay(type,id){
 }
 async function reversePay(pid,bkId){ const why=prompt('Reason for reversing this receipt? (it stays on record, marked reversed)'); if(!why) return;
   try{ await api('POST','/umrah-ops/payments/reverse',{id:pid,reason:why}); toast('Receipt reversed'); await render(); if(bkId) openBooking(bkId); }catch(e){ toast(e.message); } }
+// 🏢 Letterheads (Settings → Company letterheads): with two or more companies, staff pick which one the document is from.
 function printDoc(title,body){
+  const L=S.lh?.list||[];
+  if(L.length<2) return printDocRaw(title,body,L[0]||null);
+  plusLhPick(title,body);
+}
+function printDocRaw(title,body,lh){
   const w=window.open('','_blank'); if(!w){ toast('Allow pop-ups to print.'); return; }
-  const biz=S.settings.business||{};
-  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{font:13px/1.45 Arial,sans-serif;color:#111;margin:28px}h1{font-size:20px;margin:0}table{border-collapse:collapse;width:100%;margin-top:12px}th,td{border:1px solid #ccc;padding:6px 8px;text-align:left;font-size:12px}th{background:#f1f5f9}.hd{display:flex;justify-content:space-between;border-bottom:2px solid #0369A1;padding-bottom:10px;margin-bottom:14px}.r{text-align:right}@media print{button{display:none}}</style></head><body>
-    <div class="hd"><div><h1>${esc(biz.name||'')}</h1><div>${esc(biz.phone||'')}</div></div><div class="r"><b>${esc(title)}</b><div>${esc(fdate(today()))}</div></div></div>${body}
+  const biz=S.settings.business||{}, col=lh?.color||'#0369A1';
+  const head=lh?`<div style="display:flex;gap:14px;align-items:center">${lh.logo?`<img src="${lh.logo}" alt="" style="max-height:70px;max-width:190px;object-fit:contain">`:''}<div><h1>${esc(lh.name)}</h1>
+      ${lh.address?`<div>${esc(lh.address).replace(/\n/g,'<br>')}</div>`:''}<div>${[lh.phone,lh.email,lh.website].filter(Boolean).map(esc).join(' · ')}</div>${lh.reg?`<div>${esc(lh.reg)}</div>`:''}</div></div>`
+    :`<div><h1>${esc(biz.name||'')}</h1><div>${esc(biz.phone||'')}</div></div>`;
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{font:13px/1.45 Arial,sans-serif;color:#111;margin:28px}h1{font-size:20px;margin:0;color:${col}}table{border-collapse:collapse;width:100%;margin-top:12px}th,td{border:1px solid #ccc;padding:6px 8px;text-align:left;font-size:12px}th{background:#f1f5f9}.hd{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid ${col};padding-bottom:10px;margin-bottom:14px}.r{text-align:right}.ft{margin-top:28px;padding-top:8px;border-top:1px solid #ddd;color:#555;font-size:11px;text-align:center}@media print{button{display:none}}</style></head><body>
+    <div class="hd">${head}<div class="r"><b>${esc(title)}</b><div>${esc(fdate(today()))}</div></div></div>${body}
+    ${lh&&(lh.footer||lh.address)?`<div class="ft">${esc(lh.footer||[lh.name,lh.address].filter(Boolean).join(' · '))}</div>`:''}
     <p style="margin-top:30px"><button onclick="print()">Print / Save as PDF</button></p></body></html>`);
   w.document.close();
 }
@@ -986,6 +997,7 @@ function viewSettings(){
     <h3 style="margin-top:18px">Defaults</h3><div class="fg">${fld('currency','Currency',c.currency)}${fld('hold_minutes','Seat hold (minutes)',c.hold_minutes,'number','min="5"')}${fld('standard_target','Standard bus target (own pax)',c.standard_target,'number','min="0"')}${fld('vip_target','VIP bus target',c.vip_target,'number','min="0"')}</div>
     <div class="fg" style="margin-top:10px"><label class="f wide">Packages (comma separated)<input name="packages" value="${esc(c.packages.join(', '))}"></label><label class="f wide">Visa types<input name="visa_types" value="${esc(c.visa_types.join(', '))}"></label><label class="f wide">Payment methods<input name="payment_methods" value="${esc(c.payment_methods.join(', '))}"></label></div>
     <div class="row" style="margin-top:12px"><button class="btn p" onclick="saveSettings()">Save settings</button><span class="err" id="setErr"></span></div></div>
+  <div class="card" id="lhCard"><h3>🏢 Company letterheads</h3><div class="muted">Loading…</div></div>
   ${plusSettingsHtml()}
   <div class="card"><div class="row"><h3 style="margin:0;flex:1">Activity log</h3><button class="btn sm" onclick="showAudit('','')">Open</button></div></div>`;
 }
