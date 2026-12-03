@@ -15,6 +15,8 @@
    GET  /umrah-ops/plus/season?from=&to=          trips compared, staff performance, agent scorecard
    GET  /umrah-ops/plus/rebook                    past customers who rated the trip 4+ (invite again)
    GET|POST /umrah-ops/plus/letterheads           companies printed on receipts, confirmations, invoices (logo, address…)
+   GET|POST /umrah-ops/plus/accounting {enabled, since, methods}   link to the Accounting ledger (umrah-accounting.js)
+   POST /umrah-ops/plus/accounting/sync           re-derive the ledger now
    GET  /umrah-ops/plus/alerts                    needs attention: deposits, documents, minors, rooms, cash-up, feedback
    GET  /umrah-ops/plus/cashup?date=              receipts by staff × method for the day (less supplier payouts) + sign-off
    POST /umrah-ops/plus/cashup {date, counted, note}
@@ -22,6 +24,8 @@
    POST /umrah-ops/public/feedback {t, ratings, comment}   after departure, one per booking ── */
 import {plusConfig,plusPayRule,plusGuardianIssues,plusDocsMissing,plusAutoRooms,plusRoomWarnings,plusSeason,plusAddDays} from './umrah-plus.js';
 import {ufOn,ufTripProfit} from './umrah-finance.js';
+import {accLedgerEnsureSchema,getSettings,ensureCoa,ledgerSync} from './accounting-core.js';
+import {umrahAccLink,umrahAccSaveLink,umrahAccEnsureCoa,UMRAH_COA,UMRAH_SOURCE_LABELS} from './umrah-accounting.js';
 
 const J=(s,d)=>{ try{ return s?JSON.parse(s):d; }catch(e){ return d; } };
 const m2=n=>Math.round((Number(n)||0)*100)/100;
@@ -263,6 +267,32 @@ export async function handleUmrahPlus(ctx){
     await env.DB.prepare(`INSERT INTO uo_letterheads (client_id, data_json, updated_by, updated_at) VALUES (?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET data_json=excluded.data_json, updated_by=excluded.updated_by, updated_at=excluded.updated_at`).bind(cid,JSON.stringify(data),by,ts).run();
     await audit(env,cid,'settings',null,'letterheads',list.map(x=>x.name).join(', ')||'none',by);
     return json(data);
+  }
+  if(path.startsWith('/umrah-ops/plus/accounting')){
+    if(!uoCan(role,'export_financial')&&!uoCan(role,'settings')) return json({error:'Only management or accounts can use the accounting link.'},403);
+    await accLedgerEnsureSchema(env);
+    // A fresh book starts in the Umrah currency (the ledger would otherwise default to INR).
+    await env.DB.prepare(`INSERT OR IGNORE INTO acc_settings (client_id, base_currency, updated_at) VALUES (?,?,?)`).bind(cid,cfg.currency,ts).run();
+    const settings=await getSettings(env,cid);
+    const sync=async()=>{ const r=await ledgerSync(env,cid,by,settings); return {posted:r.posted, reposted:r.reposted, voided:r.voided, warnings:(r.warnings||[]).filter(w=>w.kind==='umrah'||/^(Umrah|Visa|Trip|Travel|B2B|Cash-up)/.test(String(w.message))).map(w=>w.message)}; };
+    if(path==='/umrah-ops/plus/accounting/sync' && method==='POST'){ const link=await umrahAccLink(env,cid); if(!link.enabled) return json({error:'Switch on the accounting link first.'},400); return json(await sync()); }
+    if(method==='POST'){
+      if(!uoCan(role,'settings')) return json({error:'Only a manager can change the accounting link.'},403);
+      const link=await umrahAccSaveLink(env,cid,{enabled:body.enabled===true,since:body.since,methods:body.methods},by);
+      let added=0; if(link.enabled){ await ensureCoa(env,cid,settings); added=await umrahAccEnsureCoa(env,cid); }
+      await audit(env,cid,'settings',null,'accounting_link',`${link.enabled?'on':'off'}${link.since?' from '+link.since:''}${added?` · ${added} travel accounts added`:''}`,by);
+      return json({link, accounts_added:added, sync:await sync()});
+    }
+    const link=await umrahAccLink(env,cid);
+    const acc=((await env.DB.prepare(`SELECT id, code, name, type, subtype, system_key FROM acc_accounts WHERE client_id=? AND is_active=1 ORDER BY code`).bind(cid).all()).results)||[];
+    const {results:sum}=await env.DB.prepare(`SELECT source_type, COUNT(*) n, SUM(total) t FROM acc_journals WHERE client_id=? AND status='posted' AND source_type LIKE 'umrah_%' GROUP BY source_type`).bind(cid).all();
+    const keys=UMRAH_COA.map(r=>r[4]).concat(['AR','AP']);
+    const {results:bal}=await env.DB.prepare(`SELECT a.system_key k, a.code, a.name, a.type, SUM(l.debit) d, SUM(l.credit) c FROM acc_journal_lines l JOIN acc_journals j ON j.id=l.journal_id JOIN acc_accounts a ON a.id=l.account_id
+      WHERE l.client_id=? AND j.status='posted' AND a.system_key IN (${keys.map(()=>'?').join(',')}) GROUP BY a.id`).bind(cid,...keys).all();
+    return json({link, currency:{books:settings.base_currency, umrah:cfg.currency}, lock_date:settings.lock_date||'',
+      pay_accounts:acc.filter(a=>a.type==='asset'&&['cash','bank'].includes(a.subtype)).map(a=>({id:a.id,code:a.code,name:a.name})),
+      entries:(sum||[]).map(r=>({type:r.source_type,label:UMRAH_SOURCE_LABELS[r.source_type]||r.source_type,count:r.n,total:m2(r.t)})),
+      balances:(bal||[]).map(r=>({key:r.k,code:r.code,name:r.name,balance:m2(['asset','expense'].includes(r.type)?(r.d-r.c):(r.c-r.d))}))});
   }
   if(path==='/umrah-ops/plus/alerts' && method==='GET'){
     const today=todayIso(), out=[], add=(level,text,go)=>out.push({level,text,go});

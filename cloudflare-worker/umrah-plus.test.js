@@ -219,3 +219,54 @@ test('letterheads: managers save companies with a logo; bad logos are refused', 
   const bad=await call('boss@x.com','POST','/umrah-ops/plus/letterheads',{list:[{name:'X',logo:'data:text/html;base64,PHNjcmlwdD4='}]});
   assert.equal(bad.status,400); assert.match(bad.body.error,/PNG, JPG or WebP/);
 });
+
+test('accounting link: Umrah money flows into the double-entry ledger, balanced, revenue on the travel date', async ()=>{
+  const {call,env}=umrahTestEnv({umrah_ops_enabled:'Yes', umrah_finance_enabled:'Yes'});
+  const day=n=>new Date(Date.now()+n*864e5).toISOString().slice(0,10);
+  const mkTrip=async(date)=>{ const d=(await call('ops@x.com','POST','/umrah-ops/departures',{package:'7 days',depart_date:date,rate_adult:800,visa_rate:200,buses:[{allocated:20}]})).body.departure;
+    return {d, bus:(await call('ops@x.com','GET',`/umrah-ops/departure?id=${d.id}`)).body.buses[0]}; };
+  const book=async(t,name,pp)=>(await call('sales@x.com','POST','/umrah-ops/bookings',{departure_id:t.d.id,bus_id:t.bus.id,main_name:name,passengers:[{full_name:name,passport_no:pp}]})).body.booking;
+  const pay=(type,id,amount,method,paid_on)=>call('acc@x.com','POST','/umrah-ops/payments',{target_type:type,target_id:id,amount,method,paid_on});
+  const A=await mkTrip('2026-01-10'), B=await mkTrip(day(30));
+  const a1=await book(A,'Departed Customer','P1'), a2=await book(A,'Cancelled Customer','P2'), b1=await book(B,'Future Customer','P3');
+  assert.equal(a1.total,1000);
+  await pay('booking',a1.id,600,'Cash','2026-01-01'); await pay('booking',a1.id,400,'Card','2026-01-20');
+  await pay('booking',b1.id,200,'Cash',day(0));
+  await pay('booking',a2.id,300,'Cash','2026-01-02');
+  assert.equal((await call('boss@x.com','POST','/umrah-ops/bookings/action',{id:a2.id,action:'cancel',reason:'changed plans'})).status,200);
+  const rf=(await call('sales@x.com','POST','/umrah-ops/refunds',{target_type:'booking',target_id:a2.id,deduction:100,reason:'cancelled'})).body.refund;
+  await call('boss@x.com','POST','/umrah-ops/refunds/action',{id:rf.id,action:'approve'});
+  await call('acc@x.com','POST','/umrah-ops/refunds/action',{id:rf.id,action:'pay',method:'Cash'});
+  const v=(await call('sales@x.com','POST','/umrah-ops/visas',{visa_type:'Saudi Umrah',price:450,applicants:[{full_name:'Visa Only',passport_no:'V1'}]})).body.visas[0];
+  await pay('visa',v.id,450,'Cash',day(0));
+  const sup=(await call('boss@x.com','POST','/umrah-ops/fin/suppliers',{name:'Hotel Co',type:'hotel'})).body.supplier;
+  await call('boss@x.com','POST','/umrah-ops/fin/supplier-txns',{supplier_id:sup.id,kind:'bill',amount:300,category:'hotel',departure_id:B.d.id,date:day(0)});
+  await call('boss@x.com','POST','/umrah-ops/fin/supplier-txns',{supplier_id:sup.id,kind:'bill',amount:500,category:'hotel',departure_id:A.d.id,date:'2026-01-05'});
+  await call('boss@x.com','POST','/umrah-ops/fin/supplier-txns',{supplier_id:sup.id,kind:'payment',amount:200,method:'Cash',date:day(0)});
+  const cu=(await call('acc@x.com','GET','/umrah-ops/plus/cashup')).body;
+  await call('acc@x.com','POST','/umrah-ops/plus/cashup',{counted:{...cu.expected,Cash:cu.expected.Cash-10}});
+  // Off until switched on; sales can't see it; only a manager switches it on.
+  assert.equal((await call('sales@x.com','GET','/umrah-ops/plus/accounting')).status,403);
+  assert.equal((await call('acc@x.com','GET','/umrah-ops/plus/accounting')).body.link.enabled,false);
+  assert.equal((await call('acc@x.com','POST','/umrah-ops/plus/accounting',{enabled:true})).status,403);
+  const on=(await call('boss@x.com','POST','/umrah-ops/plus/accounting',{enabled:true})).body;
+  assert.equal(on.accounts_added,8, JSON.stringify(on)); assert.ok(on.sync.posted>0); assert.deepEqual(on.sync.warnings,[]);
+  const g=(await call('acc@x.com','GET','/umrah-ops/plus/accounting')).body;
+  assert.equal(g.currency.books,'QAR');
+  const bal=Object.fromEntries(g.balances.map(b=>[b.key,b.balance]));
+  assert.deepEqual({TOUR_REV:bal.TOUR_REV, VISA_REV:bal.VISA_REV, CANCEL_INCOME:bal.CANCEL_INCOME, TRAVEL_DEPOSITS:bal.TRAVEL_DEPOSITS, TRAVEL_PREPAID:bal.TRAVEL_PREPAID, TOUR_COST:bal.TOUR_COST, AP:bal.AP, CASH_SHORT:bal.CASH_SHORT, AR:bal.AR||0},
+    {TOUR_REV:800, VISA_REV:650, CANCEL_INCOME:100, TRAVEL_DEPOSITS:200, TRAVEL_PREPAID:300, TOUR_COST:500, AP:600, CASH_SHORT:10, AR:0});
+  // Every Umrah entry balances.
+  const tb=env.DB.raw.prepare(`SELECT ROUND(SUM(l.debit),2) d, ROUND(SUM(l.credit),2) c FROM acc_journal_lines l JOIN acc_journals j ON j.id=l.journal_id WHERE j.status='posted' AND j.source_type LIKE 'umrah_%'`).get();
+  assert.equal(tb.d,tb.c);
+  // Derived: reversing a receipt voids its effect on the next sync.
+  const rc=(await call('acc@x.com','GET',`/umrah-ops/payments?target_type=booking&target_id=${b1.id}`)).body.payments[0];
+  await call('acc@x.com','POST','/umrah-ops/payments/reverse',{id:rc.id,reason:'bounced'});
+  await call('acc@x.com','POST','/umrah-ops/plus/accounting/sync',{});
+  const g2=(await call('acc@x.com','GET','/umrah-ops/plus/accounting')).body;
+  assert.equal(g2.balances.find(b=>b.key==='TRAVEL_DEPOSITS').balance,0);
+  // "Post from" date: earlier Umrah transactions are left out.
+  await call('boss@x.com','POST','/umrah-ops/plus/accounting',{enabled:true,since:'2026-06-01'});
+  const g3=(await call('acc@x.com','GET','/umrah-ops/plus/accounting')).body;
+  assert.equal(g3.balances.find(b=>b.key==='TOUR_REV')?.balance||0,0);
+});

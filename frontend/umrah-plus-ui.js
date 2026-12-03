@@ -383,3 +383,34 @@ async function plusLhSave(){
   plusLhRead();
   try{ S.lh=await api('POST','/umrah-ops/plus/letterheads',PL.lhEdit); PL.lhEdit=JSON.parse(JSON.stringify(S.lh)); toast('Letterheads saved'); plusLhDraw(); }catch(e){ $('lhErr').textContent=e.message; }
 }
+
+/* ── 📒 accounting link: Umrah money → the Accounting module's double-entry ledger ── */
+async function plusAccCard(){
+  if(!S.can.export_financial&&!S.can.settings) return '';
+  let r; try{ r=await api('GET','/umrah-ops/plus/accounting'); }catch(e){ return ''; }
+  PL.acc=r; const L=r.link, edit=S.can.settings;
+  const methods=[...new Set([...(S.cfg.payment_methods||[]),...Object.keys(L.methods||{})])];
+  const bal=Object.fromEntries((r.balances||[]).map(b=>[b.key,b]));
+  const show=[['TRAVEL_DEPOSITS','Customer deposits (trips not yet travelled)'],['AR','Receivable'],['TOUR_REV','Tour package revenue'],['VISA_REV','Visa revenue'],['CANCEL_INCOME','Cancellation charges kept'],['TRAVEL_PREPAID','Prepaid trip costs'],['TOUR_COST','Tour costs'],['VISA_COST','Visa costs'],['AP','Payable'],['CASH_SHORT','Cash over / short']];
+  return `<div class="card" id="accLink"><div class="row" style="margin-bottom:6px"><h3 style="margin:0;flex:1">📒 Accounting link ${L.enabled?'<span class="pill g">On</span>':'<span class="pill m">Off</span>'}</h3>${L.enabled?`<button class="btn sm" onclick="plusAccSync()">🔄 Sync now</button>`:''}</div>
+    <div class="sub">Posts Umrah & Visa Ops money into the Accounting module's books automatically: receipts and refunds, trip sales on the departure date (deposits held until then), visa sales, cancellation charges, B2B agent receipts, supplier bills and payments (prepaid until the trip departs) and cash-up differences. Entries update themselves when a record changes, and locked periods are respected.</div>
+    ${r.currency.books!==r.currency.umrah?`<div class="issues" style="margin:6px 0">⚠️ The books are in ${esc(r.currency.books)} but Umrah Ops uses ${esc(r.currency.umrah)}. Amounts are posted as they are — set the books' currency in Accounting → Settings first.</div>`:''}
+    <div class="fg" id="accF" style="margin-top:8px"><label class="f chk"><input type="checkbox" id="accOn" ${L.enabled?'checked':''} ${edit?'':'disabled'}> Post to the books</label>
+      <label class="f">Post from (optional)<input type="date" id="accSince" value="${esc(L.since||'')}" ${edit?'':'disabled'} title="Earlier transactions are left to the books as they are"></label>
+      ${methods.map(m=>`<label class="f">${esc(m)} goes to<select data-accm="${esc(m)}" ${edit?'':'disabled'}><option value="">${/^cash$/i.test(m)?'Cash in Hand (default)':'Undeposited Funds (default)'}</option>${r.pay_accounts.map(a=>`<option value="${a.id}"${String(L.methods?.[m])===String(a.id)?' selected':''}>${esc(a.code)} · ${esc(a.name)}</option>`).join('')}</select></label>`).join('')}</div>
+    ${edit?`<div class="row" style="margin-top:8px"><button class="btn p sm" onclick="plusAccSave()">Save</button><span class="muted" style="font-size:12px">Saving adds the travel accounts (deposits, tour / visa revenue and costs, prepaid trip costs, cancellation charges, cash over / short) to the chart of accounts.</span></div>`:''}
+    <div id="accMsg" class="muted" style="margin-top:6px"></div>
+    ${L.enabled&&(r.entries||[]).length?`<div class="row" style="align-items:flex-start;gap:16px;margin-top:10px"><div style="flex:1;min-width:260px"><b>In the books</b><table><tbody>${show.filter(([k])=>bal[k]).map(([k,l])=>`<tr><td>${esc(l)} <span class="muted">${esc(bal[k].code)}</span></td><td style="text-align:right">${esc(money(bal[k].balance))}</td></tr>`).join('')}</tbody></table></div>
+      <div style="flex:1;min-width:240px"><b>Entries posted</b><table><tbody>${r.entries.map(x=>`<tr><td>${esc(x.label)}</td><td style="text-align:right">${x.count}</td><td style="text-align:right">${esc(money(x.total))}</td></tr>`).join('')}</tbody></table>${r.lock_date?`<div class="muted" style="font-size:12px">Books locked up to ${esc(fdate(r.lock_date))}.</div>`:''}</div></div>`:''}</div>`;
+}
+async function plusAccSave(){
+  const methods={}; document.querySelectorAll('[data-accm]').forEach(s=>{ if(s.value) methods[s.dataset.accm]=+s.value; });
+  try{ const r=await api('POST','/umrah-ops/plus/accounting',{enabled:$('accOn').checked,since:$('accSince').value,methods});
+    toast(r.link.enabled?`Linked — ${r.sync.posted} posted, ${r.sync.reposted} updated${r.accounts_added?`, ${r.accounts_added} accounts added`:''}`:'Accounting link off',5000);
+    await render(); if(r.sync?.warnings?.length&&$('accMsg')) $('accMsg').innerHTML=`<span class="issues">${r.sync.warnings.map(esc).join('<br>')}</span>`;
+  }catch(e){ $('accMsg').textContent=e.message; }
+}
+async function plusAccSync(){
+  try{ const r=await api('POST','/umrah-ops/plus/accounting/sync',{}); toast(`Books updated — ${r.posted} posted, ${r.reposted} updated, ${r.voided} voided`,5000); await render();
+    if(r.warnings?.length&&$('accMsg')) $('accMsg').innerHTML=`<span class="issues">${r.warnings.map(esc).join('<br>')}</span>`; }catch(e){ toast(e.message,5000); }
+}

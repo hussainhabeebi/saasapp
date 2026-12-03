@@ -22,7 +22,7 @@ function d1() {
     const st = db.prepare(sql);
     if (mode === 'first') { const r = st.get(...norm(args)); return r ? { ...r } : null; }
     if (mode === 'all') return { results: st.all(...norm(args)).map(r => ({ ...r })) };
-    const r = st.run(...norm(args)); return { meta: { changes: Number(r.changes) } };
+    const r = st.run(...norm(args)); return { meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } };
   };
   const stmt = (sql, args = []) => ({ sql, args, bind: (...a) => stmt(sql, a), first: async () => exec(sql, args, 'first'), all: async () => exec(sql, args, 'all'), run: async () => exec(sql, args, 'run') });
   return { prepare: sql => stmt(sql), batch: async list => { db.exec('BEGIN'); try { const o = list.map(s => exec(s.sql, s.args, 'run')); db.exec('COMMIT'); return o; } catch (e) { db.exec('ROLLBACK'); throw e; } } };
@@ -882,6 +882,29 @@ test('Letterheads: two companies with logos; staff choose one when printing a re
   await expect(doc.locator('body')).toContainText('Street 5, Al Sadd');
   await expect(doc.locator('body')).toContainText('Booking confirmation UB-000001');
   await doc.close();
+});
+
+test('Accounting link: switch on from Payments, entries and balances appear, sync updates them', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await newDeparture(page);   // departed 30 Nov → revenue recognised
+  await quickBooking(page, [{ full_name: 'BOOKS TEST' }]);
+  await page.click('#modal button:has-text("+ Take payment")');
+  await page.locator('#payF [name=amount]').fill('1100');
+  await page.locator('#payF [name=method]').selectOption('Cash');
+  const pop = page.waitForEvent('popup'); await page.click('#modal button:has-text("Save & print receipt")'); await (await pop).close();
+  await page.click('#modal .mh button:has-text("✕")');
+  await page.click('#tabs >> text=💳 Payments');
+  await expect(page.locator('#accLink')).toContainText('Off');
+  await page.locator('#accOn').check();
+  await page.click('#accLink button:has-text("Save")');
+  await expect(page.locator('#toast')).toContainText('Linked');
+  await expect(page.locator('#accLink')).toContainText('On');
+  await expect(page.locator('#accLink')).toContainText('Tour package revenue');
+  await expect(page.locator('#accLink')).toContainText('Visa revenue');
+  await expect(page.locator('#accLink')).toContainText('Umrah trip sale');
+  await page.click('#accLink button:has-text("Sync now")');
+  await expect(page.locator('#toast')).toContainText('Books updated');
 });
 
 test('Modules: Umrah Finance has its own switch, offered only once Umrah Ops is on', async ({ page }) => {
