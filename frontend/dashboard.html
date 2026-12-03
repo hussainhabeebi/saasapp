@@ -4289,9 +4289,11 @@ const ROLES = {
               <span class="save-msg" id="chConnectWaMsg"></span>
             </div>
             <div id="chWaDone" style="display:none">
-              <div class="s-note">✅ WhatsApp connected — phone number ID <span id="chWaPhoneDisplay"></span></div>
-              <button class="save-btn" style="margin-top:8px" onclick="connectWhatsApp()">Add another WhatsApp number</button>
+              <div class="s-note">✅ WhatsApp connected. You can connect several WhatsApp Business numbers — each one gets its own inbox in Chatwoot and its own row under Connected Channels.</div>
+              <div id="chWaNumbersList" style="display:flex;flex-direction:column;gap:6px;margin:8px 0"></div>
+              <button class="save-btn" id="chWaAddMoreBtn" style="margin-top:4px" onclick="connectWhatsApp('chConnectWaMoreMsg')">+ Add another WhatsApp number</button>
               <span class="save-msg" id="chConnectWaMoreMsg"></span>
+              <div class="s-note" id="chWaLimitNote" style="margin-top:6px;display:none"></div>
             </div>
             <details style="margin-top:12px">
               <summary style="cursor:pointer;font-weight:600;color:var(--muted)">Already have WhatsApp connected another way? Wire Meta credentials directly</summary>
@@ -5114,7 +5116,8 @@ const ROLES = {
               </div>
               <div class="bp-meters">
                 <div class="bp-meter-row"><div class="bp-meter-head"><span>Users</span><b id="planUsageUsers">—</b></div><div class="bp-meter"><span id="planUsageUsersBar"></span></div></div>
-                <div class="bp-meter-row"><div class="bp-meter-head"><span>Channels</span><b id="planUsageChannels">—</b></div><div class="bp-meter"><span id="planUsageChannelsBar"></span></div></div>
+                <div class="bp-meter-row"><div class="bp-meter-head"><span>WhatsApp numbers</span><b id="planUsageWhatsapp">—</b></div><div class="bp-meter"><span id="planUsageWhatsappBar"></span></div></div>
+                <div class="bp-meter-row"><div class="bp-meter-head"><span>Other channels</span><b id="planUsageChannels">—</b></div><div class="bp-meter"><span id="planUsageChannelsBar"></span></div></div>
                 <div class="bp-meter-row"><div class="bp-meter-head"><span>Leads this month</span><b id="planUsageLeads">—</b></div><div class="bp-meter"><span id="planUsageLeadsBar"></span></div></div>
               </div>
               <div id="planLimitNote" class="bp-alert warn" style="display:none;margin-top:10px"></div>
@@ -17058,22 +17061,42 @@ window.addEventListener('message', (event)=>{
   if(typeof event.origin!=='string'||!event.origin.endsWith('facebook.com')) return;
   let data;
   try{ data=JSON.parse(event.data); }catch(e){ return; }
+  if(data?.type!=='WA_EMBEDDED_SIGNUP') return;
   // FINISH = a new number; FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING = a number that stays on the
-  // WhatsApp Business app (coexistence) — Meta sends only the business account id for that one.
-  if(data?.type==='WA_EMBEDDED_SIGNUP' && (data.event==='FINISH' || data.event==='FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING')){
-    _waSignupData.waba_id=data.data?.waba_id;
+  // WhatsApp Business app (coexistence) — Meta sends only the business account id for that one;
+  // FINISH_ONLY_WABA = business account created/picked without a number in this window.
+  if(String(data.event||'').startsWith('FINISH')){
+    _waSignupData.waba_id=data.data?.waba_id||'';
     _waSignupData.phone_number_id=data.data?.phone_number_id||'';
     _waSignupData.is_coexistence=data.event==='FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING';
+    _waSignupData.session_done=true;
     _maybeFinishWaSignup();
+  }else if(data.event==='ERROR' && _waSignupData.msgElId){
+    const m=$id(_waSignupData.msgElId);
+    if(m) m.textContent='Meta reported an error: '+(data.data?.error_message||'unknown error');
   }
 });
 
-function _maybeFinishWaSignup(){
-  if(_waSignupData.code && _waSignupData.waba_id && (_waSignupData.phone_number_id || _waSignupData.is_coexistence)){
-    const {code, waba_id, phone_number_id, msgElId, context, is_coexistence}=_waSignupData;
-    _waSignupData={};
-    completeWaConnect(code, waba_id, phone_number_id, msgElId, context, !!is_coexistence);
+// Meta's session info (waba_id / phone_number_id) usually arrives before the login code, but not
+// always — it's skipped for FINISH_ONLY_WABA variants, or lost when the window is closed on the
+// "Add payment method" screen. The Meta assets already exist by then, so once the code is here we
+// wait briefly for the session info and then finish anyway: the Worker discovers the account and
+// number from the token. Never leaves a completed Meta signup orphaned without telling the Worker.
+const WA_SESSION_INFO_WAIT_MS=4000;
+let _waFinishTimer=null;
+function _maybeFinishWaSignup(force){
+  if(!_waSignupData.code) return;
+  const ready=_waSignupData.session_done || (_waSignupData.waba_id && (_waSignupData.phone_number_id || _waSignupData.is_coexistence));
+  if(!ready && !force){
+    if(!_waFinishTimer) _waFinishTimer=setTimeout(()=>{ _waFinishTimer=null; _maybeFinishWaSignup(true); }, WA_SESSION_INFO_WAIT_MS);
+    const m=_waSignupData.msgElId&&$id(_waSignupData.msgElId);
+    if(m) m.textContent='Connecting WhatsApp…';
+    return;
   }
+  if(_waFinishTimer){ clearTimeout(_waFinishTimer); _waFinishTimer=null; }
+  const {code, waba_id, phone_number_id, msgElId, context, is_coexistence}=_waSignupData;
+  _waSignupData={};
+  completeWaConnect(code, waba_id||'', phone_number_id||'', msgElId, context, !!is_coexistence);
 }
 
 // Fires right after a fresh signup logs in — creates the Chatwoot account/user via the Platform
@@ -17126,7 +17149,7 @@ function renderChannelsPage(){
   $id('chWaSection').style.display=hasAccount?'block':'none';
   $id('chWaPending').style.display=hasWa?'none':'block';
   $id('chWaDone').style.display=hasWa?'block':'none';
-  if(hasWa) $id('chWaPhoneDisplay').textContent=clientRecord.wa_phone_id||('WABA '+(clientRecord.waba_id||''));
+  if(hasWa) renderWaNumbersList(status);
   $id('chManualWabaId').value=clientRecord.waba_id||'';
   $id('chManualWaToken').value='';
   $id('chManualWaPhoneId').value=clientRecord.wa_phone_id||'';
@@ -17149,6 +17172,39 @@ function renderChannelsPage(){
 
   $id('chWaProfilePicSection').style.display=hasWa?'block':'none';
   if(hasWa && !_waProfilePicLoaded){ _waProfilePicLoaded=true; loadWaProfilePicture(); }
+}
+
+// Settings → Channels: every connected WhatsApp number (one Chatwoot WhatsApp inbox each), plus the
+// plan's channel allowance for "+ Add another WhatsApp number". Falls back to the single legacy
+// number when Chatwoot's inbox list couldn't be read.
+function renderWaNumbersList(status){
+  const list=$id('chWaNumbersList');
+  if(!list) return;
+  const wa=(status.inboxes||[]).filter(ib=>ib.channel_type==='Channel::Whatsapp');
+  const primary=String(clientRecord.chatwoot_inbox_id||'');
+  const row=(phone, name, primaryFlag, ok)=>`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg-soft)">`+
+    `<span>💬</span><b>${esc(phone||'Number pending')}</b>`+
+    (name?`<span style="color:var(--muted);font-size:12px">${esc(name)}</span>`:'')+
+    (primaryFlag?`<span style="font-size:11px;padding:1px 6px;border-radius:6px;background:var(--line)">Primary</span>`:'')+
+    `<span style="margin-left:auto;font-size:12px;color:${ok?'var(--green,#16a34a)':'var(--muted)'}">${ok?'Meta connected':'Meta credentials not detected'}</span></div>`;
+  if(wa.length){
+    list.innerHTML=wa.map(ib=>row(chFormatPhone(ib.phone_number||ib.meta_credentials?.display_phone||''), ib.name, wa.length>1&&String(ib.id)===primary, !!ib.meta_credentials?.configured)).join('');
+  }else{
+    const legacy=clientRecord.wa_display_phone||(clientRecord.wa_phone_id?'Phone number ID '+clientRecord.wa_phone_id:'WABA '+(clientRecord.waba_id||''));
+    list.innerHTML=row(legacy, '', false, true);
+  }
+  const lim=status.whatsapp_limit;
+  const btn=$id('chWaAddMoreBtn'), note=$id('chWaLimitNote');
+  const full=!!(lim && lim.max!=null && lim.used>=lim.max);
+  if(btn){ btn.disabled=full; btn.style.opacity=full?'0.5':''; }
+  if(note){
+    if(lim && lim.max!=null){
+      note.style.display='block';
+      note.innerHTML=full
+        ?`Your ${esc(lim.plan)} plan includes ${lim.max} WhatsApp number${lim.max===1?'':'s'} and all are in use. Upgrade your plan to add another.`
+        :`${lim.used} of ${lim.max} WhatsApp number${lim.max===1?'':'s'} on your ${esc(lim.plan)} plan in use.`;
+    }else note.style.display='none';
+  }
 }
 
 async function chWorkerGet(path){const r=await fetch(`${CONFIG.WORKER_BASE}${path}`,{headers:ncAuthHeaders()});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'HTTP '+r.status);return d;}
@@ -18571,6 +18627,8 @@ function connectWhatsApp(msgElId, context){
   const msg=$id(msgElId);
   if(!window.FB){ msg.textContent='Facebook SDK still loading — try again in a moment.'; return; }
   msg.textContent='';
+  if(_waFinishTimer){ clearTimeout(_waFinishTimer); _waFinishTimer=null; }
+  _waSignupData={};
   _waSignupData.msgElId=msgElId;
   _waSignupData.context=context||'channels';
   FB.login((response)=>{
@@ -18956,14 +19014,16 @@ async function loadBillingPlanStatus(){
     };
     const uPct=d.limits?meter(d.usage.users, d.limits.max_users, 'planUsageUsers', 'planUsageUsersBar'):meter(d.usage.users, 0, 'planUsageUsers', 'planUsageUsersBar');
     const cPct=d.limits?meter(d.usage.channels, d.limits.max_channels, 'planUsageChannels', 'planUsageChannelsBar'):meter(d.usage.channels, 0, 'planUsageChannels', 'planUsageChannelsBar');
+    // WhatsApp numbers have their own allowance; "Other channels" is website/email/SMS/etc.
+    const wPct=meter(Number(d.usage.whatsapp)||0, Number(d.limits?.max_whatsapp)||0, 'planUsageWhatsapp', 'planUsageWhatsappBar');
     // Soft allowance — never blocks; leads beyond it are still captured (see _leadSoftLimitBanner).
     const lMax=Number(d.limits?.soft_leads_month)||0;
     meter(_leadsThisMonth, lMax, 'planUsageLeads', 'planUsageLeadsBar');
     if(lMax) $id('planUsageLeads').textContent=`${_leadsThisMonth.toLocaleString()} of ${lMax.toLocaleString()} (soft)`;
     _planStatus=d;
     const note=$id('planLimitNote');
-    const full=[uPct>=100&&'users', cPct>=100&&'channels'].filter(Boolean);
-    const near=[uPct>=80&&uPct<100&&'users', cPct>=80&&cPct<100&&'channels'].filter(Boolean);
+    const full=[uPct>=100&&'users', wPct>=100&&'WhatsApp numbers', cPct>=100&&'other channels'].filter(Boolean);
+    const near=[uPct>=80&&uPct<100&&'users', wPct>=80&&wPct<100&&'WhatsApp numbers', cPct>=80&&cPct<100&&'other channels'].filter(Boolean);
     if(full.length||near.length){
       note.innerHTML=`<div>${full.length?`You've reached your plan's limit for <b>${full.join(' and ')}</b>.`:`You're close to your plan's limit for <b>${near.join(' and ')}</b>.`} Upgrade to add more.</div><button class="bp-btn" onclick="billingScrollTo('billingCompareCard')">See plans</button>`;
       note.className='bp-alert '+(full.length?'bad':'warn'); note.style.display='flex';
@@ -19232,7 +19292,8 @@ function renderBillingCompare(){
       <div class="bp-tier-price">${price?`${billingMoney(price.amount, price.currency)}<small>${esc(billingPeriodLabel(price.period, price.interval_count))}</small>`:'<small>Contact us</small>'}</div>
       <ul>
         <li>👥 ${t.max_users} user${t.max_users===1?'':'s'}</li>
-        <li>🔌 ${t.max_channels} channel${t.max_channels===1?'':'s'}</li>
+        ${t.max_whatsapp?`<li>💬 ${t.max_whatsapp} WhatsApp number${t.max_whatsapp===1?'':'s'}</li>`:''}
+        <li>🔌 ${t.max_channels} ${t.max_whatsapp?'other ':''}channel${t.max_channels===1?'':'s'}</li>
         ${allModules.map(m=>`<li class="${t.modules.includes(m)?'':'no'}">${t.modules.includes(m)?'✓':'—'} ${esc(m)}</li>`).join('')}
       </ul>
       ${btn}
