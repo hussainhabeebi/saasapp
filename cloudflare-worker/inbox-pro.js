@@ -161,6 +161,7 @@ const SCHEMA=[
     lead_id INTEGER, created_at INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS ix_ip_push_queue ON ip_push_queue(sub_id, id)`,
   `CREATE TABLE IF NOT EXISTS ip_kv (k TEXT PRIMARY KEY, v TEXT NOT NULL, at INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE TABLE IF NOT EXISTS ip_mirror_queue (msg_id INTEGER PRIMARY KEY, client_id INTEGER NOT NULL, due_at INTEGER NOT NULL)`,
 ];
 const ready=new WeakMap();
 export function ipEnsure(env){
@@ -521,6 +522,7 @@ async function ipSendFromChatwootBody(env, deps, c, conv, body){
       content_type:body.content_type||'text', attrs:body.content_attributes||null});
     if(id){
       await env.DB.prepare('INSERT OR IGNORE INTO ip_echo_queue (msg_id, client_id, due_at) VALUES (?,?,?)').bind(id, cid, Date.now()+10*1000).run().catch(()=>{});
+      await mirrorLater(env, cid, id);
       last={id, wamid, content:s.content, media:s.media};
     }
   }
@@ -528,6 +530,57 @@ async function ipSendFromChatwootBody(env, deps, c, conv, body){
   return jres({id:last?.id||0, content:last?.content||'', message_type:1, private:false, status:'sent', source_id:last?.wamid||'', conversation_id:conv.conv_id,
     created_at:Math.floor(Date.now()/1000), content_type:body.content_type||'text', content_attributes:body.content_attributes||{},
     attachments:mediaUrl?[{file_type:FILE_TYPE[last.media.type]||'file', data_url:mediaUrl}]:[]});
+}
+
+// ── Chats thread for direct conversations ───────────────────────────────────────────────────────
+// Through Chatwoot, a message the bot didn't write to the Chats thread itself (flight picks,
+// checkout steps, …) was filled in later from Chatwoot's copy of the conversation. A direct
+// conversation has no Chatwoot copy, so every direct message is checked once the bot's turn is
+// done and added to the lead's thread if it isn't there yet (deps.mirrorMessage dedupes).
+export const IP_MIRROR_DELAY_MS=75*1000;
+async function mirrorLater(env, cid, msgId){
+  if(!msgId) return;
+  await env.DB.prepare('INSERT OR IGNORE INTO ip_mirror_queue (msg_id, client_id, due_at) VALUES (?,?,?)').bind(msgId, cid, Date.now()+IP_MIRROR_DELAY_MS).run().catch(()=>{});
+}
+export async function ipDrainMirror(env, deps, {limit=50, now=Date.now()}={}){
+  if(!deps.mirrorMessage||!await ipEnsure(env)) return 0;
+  const {results}=await env.DB.prepare('SELECT q.msg_id, m.* FROM ip_mirror_queue q JOIN ip_msgs m ON m.id=q.msg_id-? WHERE q.due_at<=? ORDER BY q.msg_id LIMIT ?')
+    .bind(IP_MSG_BASE, now, limit).all().catch(()=>({results:[]}));
+  let n=0;
+  const clients=new Map();
+  for(const row of results||[]){
+    const claimed=await env.DB.prepare('DELETE FROM ip_mirror_queue WHERE msg_id=?').bind(row.msg_id).run().catch(()=>null);
+    if(!claimed?.meta?.changes) continue;
+    try{
+      if(row.private||row.status==='failed') continue;
+      if(!clients.has(row.client_id)) clients.set(row.client_id, await deps.getClientById(env, row.client_id).catch(()=>null));
+      const c=clients.get(row.client_id), conv=await convById(env, row.conv_id);
+      if(!c||!conv) continue;
+      const attrs=parse(row.attrs, {})||{};
+      const options=(Array.isArray(attrs.items)?attrs.items:[]).map(i=>String(i?.title||i?.value||'')).filter(Boolean);
+      const media=parse(row.media, null);
+      const mediaUrl=media?await rowMediaUrl(env, row.client_id, row, conv.inbox_id):'';
+      const added=await deps.mirrorMessage(env, c, {dir:row.dir, phone:conv.phone, name:conv.name||'', content:row.content||'', kind:row.kind||'text',
+        media:media?{type:media.type, mime:media.mime||'', filename:media.filename||'', url:mediaUrl}:null, at:Number(row.created_at)*1000, msg_id:IP_MSG_BASE+Number(row.id), options});
+      if(added) n++;
+      if(row.dir==='in') await logReplyTime(env, deps, c, conv, row);
+    }catch(e){ console.error('[inbox-pro] mirror', e?.message||e); }
+  }
+  return n;
+}
+// Settings → Conversation Logs: how long the customer waited for the first reply on a direct number.
+async function logReplyTime(env, deps, c, conv, row){
+  if(!deps.logRoute) return;
+  const inAt=Number(row.created_at);
+  const out=await env.DB.prepare(`SELECT id, created_at FROM ip_msgs WHERE conv_id=? AND dir='out' AND private=0 AND id>? ORDER BY id LIMIT 1`).bind(row.conv_id, row.id).first().catch(()=>null);
+  // The customer kept typing: the reply time is logged once, for their last message before it.
+  const later=await env.DB.prepare(`SELECT id FROM ip_msgs WHERE conv_id=? AND dir='in' AND id>?${out?' AND id<?':''} LIMIT 1`).bind(row.conv_id, row.id, ...(out?[out.id]:[])).first().catch(()=>null);
+  if(later) return;
+  const secs=out?Math.max(0, Number(out.created_at)-inAt):null;
+  const wait=deps.burstWaitMs?Math.round(Number(await deps.burstWaitMs(c).catch(()=>0))/1000):0;
+  const detail=secs==null?'No reply sent within 75 s of the customer\'s message'
+    :`First reply ${secs} s after the customer's message${wait?` (includes up to ${wait} s waiting for the customer to finish typing — Settings → Bot reply → burst wait)`:''}`;
+  await deps.logRoute(env, Number(c.Id), conv.phone, conv.conv_id, 'inbox-pro-reply-time', detail).catch(()=>{});
 }
 
 // The same message_created event Chatwoot would send for an outgoing message, so the engine's
@@ -701,6 +754,7 @@ async function ipInbound(env, deps, c, m, contacts, origin, ctx, inbox=''){
   const msgId=await msgInsert(env, {client_id:cid, conv_id:conv.conv_id, dir:'in', wamid:m.id, kind:media?media.type:m.type, content:text, media, status:'', at});
   if(!msgId) return; // Meta redelivered a message we already have
   await env.DB.prepare('UPDATE ip_convs SET last_in_wamid=?, last_in_at=? WHERE id=?').bind(m.id, Date.now(), conv.id).run().catch(()=>{});
+  await mirrorLater(env, cid, msgId);
   const mediaUrl=media?await ipMediaUrl(env, origin, cid, media.id, conv.inbox_id):'';
   const body=ipMetaToChatwootBody({c, conv, msg:m, msgId, contactName, mediaUrl, mediaMime:media?.mime||''});
   if(!body.content&&!body.attachments.length) return;
@@ -1343,6 +1397,7 @@ export async function ipAfterAct(env, deps, c, cid, op, args, rows, actor, {auto
 export async function ipCron(env, deps, ctx){
   if(!await ipEnsure(env)) return;
   await ipDrainEchoes(env, deps, {ctx, limit:50});
+  await ipDrainMirror(env, deps, {limit:50}).catch(e=>console.error('[inbox-pro] mirror', e?.message||e));
   // Chats the bot handed to a person after its message was written: assign them now.
   const {results}=await env.DB.prepare(`SELECT client_id, config FROM ip_settings WHERE enabled=1`).all().catch(()=>({results:[]}));
   for(const s of results||[]){

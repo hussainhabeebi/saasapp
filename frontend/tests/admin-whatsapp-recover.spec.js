@@ -18,7 +18,7 @@ const ACCOUNTS = [
     numbers: [{ phone_number_id: 'P2', display_phone: '+971 50 000 0002', connected_to: { client_id: 2, client_name: 'Other Co' } }] },
 ];
 
-async function login(page) {
+async function login(page, { listError = false } = {}) {
   const calls = [];
   await page.route('**/*', async (route) => {
     const req = route.request(), url = req.url();
@@ -29,7 +29,12 @@ async function login(page) {
     if (p === '/admin/login') return route.fulfill({ json: { session_token: 'adm' } });
     if (p.includes('/tables/mxl33bg4wi70fqj/records')) return route.fulfill({ json: { list: CLIENTS, pageInfo: { isLastPage: true } } });
     if (p.includes('/tables/')) return route.fulfill({ json: { list: [] } });
-    if (p === '/admin/whatsapp/shared-accounts') return route.fulfill({ json: { ok: true, accounts: ACCOUNTS } });
+    if (p === '/admin/whatsapp/shared-accounts') {
+      const id = new URL(url).searchParams.get('waba_id');
+      if (id) return route.fulfill({ json: { ok: true, accounts: ACCOUNTS.filter(a => a.waba_id === id) } });
+      if (listError) return route.fulfill({ status: 502, json: { error: 'Meta: could not list shared WhatsApp accounts — (#200) Requires business_management permission to manage the object', needs_business_management: true } });
+      return route.fulfill({ json: { ok: true, accounts: ACCOUNTS } });
+    }
     if (p === '/admin/whatsapp/recover') return route.fulfill({ json: { ok: true, chatwoot_inbox_id: '501', display_phone: '+966 50 000 0001', system_user_assigned: true } });
     return route.fulfill({ json: { ok: true } });
   });
@@ -69,4 +74,15 @@ test('filter narrows by phone digits or business name', async ({ page }) => {
   await page.locator('#warec-search').fill('sky safari');
   await expect(page.locator('#warec-body')).toContainText('+966 50 000 0001');
   await expect(page.locator('#warec-body')).not.toContainText('+971');
+});
+
+test('without business_management the list fails but one account can be looked up by WABA ID', async ({ page }) => {
+  await login(page, { listError: true });
+  await page.locator('#card-1 [data-warec]').click();
+  const body = page.locator('#warec-body');
+  await expect(body).toContainText('business_management');
+  await page.locator('#warec-waba').fill('W1');
+  await page.locator('#warec-waba-go').click();
+  await expect(body).toContainText('+966 50 000 0001');
+  await expect(page.locator('[data-warec-go="W1|P1"]')).toBeVisible();
 });

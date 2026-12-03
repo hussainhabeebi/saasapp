@@ -581,6 +581,11 @@ body{font-family:var(--body);background:var(--bg);color:var(--ink);min-height:10
         <label class="small" style="display:flex;gap:.3rem;align-items:center"><input type="checkbox" id="warec-orphans" checked> Not connected only</label>
         <button class="btn-mini" id="warec-reload">↻ Reload</button>
       </div>
+      <div class="filter-bar">
+        <input type="search" id="warec-waba" inputmode="numeric" placeholder="Look up one account by WABA ID (from the customer or Meta)…" style="flex:1;min-width:180px">
+        <button class="btn-mini" id="warec-waba-go">🔍 Look up</button>
+      </div>
+      <div id="warec-warn"></div>
       <div id="warec-body"></div>
     </div>
   </div>
@@ -1545,6 +1550,26 @@ waRecOverlay.addEventListener('click', e => { if (e.target === waRecOverlay) { w
 document.getElementById('warec-search').addEventListener('input', renderWaRecover);
 document.getElementById('warec-orphans').addEventListener('change', renderWaRecover);
 document.getElementById('warec-reload').addEventListener('click', () => loadWaRecover());
+document.getElementById('warec-waba-go').addEventListener('click', lookupWaba);
+document.getElementById('warec-waba').addEventListener('keydown', e => { if (e.key === 'Enter') lookupWaba(); });
+function waRecWarn(text) {
+  document.getElementById('warec-warn').innerHTML = text ? `<div class="check-row warn"><span>⚠️</span><div class="check-main small">${escHtml(text)}</div></div>` : '';
+}
+// One WhatsApp account by its id — works even when the full list can't be read.
+async function lookupWaba() {
+  const id = document.getElementById('warec-waba').value.trim();
+  if (!id) return;
+  const btn = document.getElementById('warec-waba-go');
+  btn.disabled = true; btn.textContent = 'Looking up…';
+  try {
+    const found = (await adminApi('/admin/whatsapp/shared-accounts?waba_id=' + encodeURIComponent(id))).accounts || [];
+    waRecAccounts = [...found, ...(waRecAccounts || []).filter(a => !found.some(f => f.waba_id === a.waba_id))];
+    document.getElementById('warec-orphans').checked = false;
+    document.getElementById('warec-search').value = '';
+    renderWaRecover();
+  } catch (e) { alert(e.message); }
+  finally { btn.disabled = false; btn.textContent = '🔍 Look up'; }
+}
 
 function openWaRecoverModal(clientId) {
   const c = allClients.find(x => x.Id == clientId);
@@ -1558,10 +1583,13 @@ async function loadWaRecover() {
   const body = document.getElementById('warec-body');
   body.innerHTML = '<div class="muted small" style="padding:1rem 0">Loading shared WhatsApp accounts from Meta…</div>';
   try {
-    waRecAccounts = (await adminApi('/admin/whatsapp/shared-accounts')).accounts || [];
+    const d = await adminApi('/admin/whatsapp/shared-accounts');
+    waRecAccounts = d.accounts || [];
+    waRecWarn(d.warning || '');
     renderWaRecover();
   } catch (e) {
     waRecAccounts = null;
+    waRecWarn('');
     body.innerHTML = `<div class="check-row fail"><span>✖</span><div class="check-main">${escHtml(e.message)}</div></div>`;
   }
 }
