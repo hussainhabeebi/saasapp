@@ -15,6 +15,9 @@
    updates", each event at most once per booking (uo_wa_log is unique per event + target). ── */
 import {uoMoney,uoDay,uoPaymentSummary,uoCan,uoPassengerIssues,uoBusTarget} from './umrah-ops.js';
 import {ufOn} from './umrah-finance.js';
+import {uoConfig} from './umrah-ops.js';
+import {plusPayRule} from './umrah-plus.js';
+import {plusShareToken,plusTripLink} from './umrah-plus-routes.js';
 import {upOn,upSeatLayout,upValidateSeats,upAutoSeat,upMergePassport,upCheckVisa,upParseAiJson,UP_PASSPORT_PROMPT,UP_VISA_PROMPT,
   upWaConfig,upWaMessage,upPhone,UP_WA_EVENTS,upDays,upMedian} from './umrah-pro.js';
 
@@ -65,8 +68,11 @@ async function bookingVars(env,cid,bk,c,cfgCurrency){
   const pay=uoPaymentSummary(bk.total,pays);
   const m=n=>`${cfgCurrency} ${Number(n||0).toLocaleString('en-US',{maximumFractionDigits:2})}`;
   return {vars:{name:bk.main_name||'', ref:bk.ref, package:d.package||'', date:d.depart_date||'', time:d.depart_time||'', report_time:d.report_time||'', pickup:d.pickup||'',
-    ameer:d.ameer_name||'', ameer_phone:d.ameer_phone||'', guide:d.guide_name||'', guide_phone:d.guide_phone||'', balance:m(pay.balance), total:m(pay.total), agency:agencyName(c)}, pay, dep:d};
+    ameer:d.ameer_name||'', ameer_phone:d.ameer_phone||'', guide:d.guide_name||'', guide_phone:d.guide_phone||'', balance:m(pay.balance), total:m(pay.total), agency:agencyName(c),
+    link:await tripLink(env,cid,bk.id,c)}, pay, dep:d};
 }
+// {link}: the booking's customer page — only when the customer page address is set in Settings → Policies.
+async function tripLink(env,cid,bookingId,c){ const pc=uoConfig(c).plus; if(!pc.trip_url) return ''; try{ return plusTripLink(pc,(await plusShareToken(env,cid,bookingId)).token); }catch(e){ return ''; } }
 export async function upOnEvent(env,c,cid,waSend,event,data,currency='QAR'){
   try{
     if(!upOn(c)||!env.DB) return;
@@ -115,6 +121,22 @@ export async function upRunReminders(env,c,cid,waSend,currency='QAR',today=today
       if(bk.agent_id && ufOn(c)){ const a=await env.DB.prepare(`SELECT data_json FROM uo_agents WHERE id=?`).bind(bk.agent_id).first().catch(()=>null); credit=J(a?.data_json,{}).allow_credit!==false; }
       if(!credit){ const x=await waSendOnce(env,c,cid,waSend,'balance_reminder',`bal:${bk.id}`,bk.main_phone,vars); if(x.sent) sent++; if(x.error) failed++; }
     }
+  }
+  // Policies: deposit overdue reminders and feedback requests after return.
+  const pc=uoConfig(c).plus, depR=cfg.events.deposit_reminder, fbR=cfg.events.feedback_request;
+  if(depR?.on && pc.deposit_per_pax>0){
+    const {results:open}=await env.DB.prepare(`SELECT b.*, d.depart_date FROM uo_bookings b JOIN uo_departures d ON d.id=b.departure_id WHERE b.client_id=? AND b.status='confirmed' AND d.depart_date>=?`).bind(cid,today).all();
+    for(const r of open||[]){ const bk={...J(r.data_json,{}),...r}; if(!bk.wa_consent) continue;
+      const {vars,pay}=await bookingVars(env,cid,bk,c,currency); const rule=plusPayRule(bk,pay,{depart_date:r.depart_date},pc);
+      if(rule.status!=='deposit_overdue') continue;
+      const x=await waSendOnce(env,c,cid,waSend,'deposit_reminder',`deposit:${bk.id}`,bk.main_phone,{...vars,deposit:`${currency} ${Number(rule.deposit).toLocaleString('en-US')}`}); if(x.sent) sent++; if(x.error) failed++; }
+  }
+  if(fbR?.on){
+    const back=addDays(today,-(fbR.days||0));
+    const {results:done}=await env.DB.prepare(`SELECT b.* FROM uo_bookings b JOIN uo_departures d ON d.id=b.departure_id WHERE b.client_id=? AND b.status='confirmed' AND COALESCE(NULLIF(d.return_date,''),d.depart_date)=?`).bind(cid,back).all();
+    for(const r of done||[]){ const bk={...J(r.data_json,{}),...r}; if(!bk.wa_consent) continue;
+      const {vars}=await bookingVars(env,cid,bk,c,currency); if(!vars.link) continue;
+      const x=await waSendOnce(env,c,cid,waSend,'feedback_request',`fb:${bk.id}`,bk.main_phone,vars); if(x.sent) sent++; if(x.error) failed++; }
   }
   return {sent, failed};
 }
@@ -217,7 +239,7 @@ export async function handleUmrahPro(request,env,{c,cid,by,role,cfg,json,path,me
     const busId=Number(q.get('bus_id'))||0;
     const {results}=await env.DB.prepare(`SELECT p.*, b.ref, b.bus_id, b.data_json AS b_json, bu.label AS bus_label FROM uo_passengers p JOIN uo_bookings b ON b.id=p.booking_id JOIN uo_buses bu ON bu.id=b.bus_id WHERE p.client_id=? AND b.departure_id=? AND b.status='confirmed' AND p.status='active'${busId?' AND b.bus_id=?':''} ORDER BY b.id, p.seq`).bind(...[cid,dep.id,...(busId?[busId]:[])]).all();
     const cards=(results||[]).map(r=>{ const p=J(r.data_json,{}), b=J(r.b_json,{}); return {passenger_id:r.id, full_name:r.full_name, passport_no:r.passport_no, nationality:p.nationality||'', gender:p.gender||'', dob:p.dob||'',
-      ref:r.ref, bus:r.bus_label, seat:p.seat_no||'', room:p.room||'', emergency:b.main_phone||'', group_leader:b.main_name||'', has_photo:!!p.photo_key}; });
+      ref:r.ref, bus:r.bus_label, seat:p.seat_no||'', room:p.room||'', blood_group:p.blood_group||'', medical:p.medical_notes||'', emergency:p.emergency_contact||b.main_phone||'', group_leader:b.main_name||'', has_photo:!!p.photo_key}; });
     return json({departure:{package:d.package,depart_date:d.depart_date,return_date:d.return_date,code:d.code,makkah_hotel:d.makkah_hotel||'',madinah_hotel:d.madinah_hotel||'',ameer:d.ameer_name||'',ameer_phone:d.ameer_phone||'',guide:d.guide_name||'',guide_phone:d.guide_phone||'',hamla:d.hamla||''},
       agency:{name:agencyName(c), phone:c.business_phone||c.phone||''}, cards});
   }

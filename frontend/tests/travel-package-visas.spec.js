@@ -39,3 +39,29 @@ test('Package Catalogue → Visa shows the Visa Catalogue', async ({ page }) => 
   await grid.locator('[data-visa-id="11"]').click();
   await expect(page.locator('#visaCountry')).toHaveValue('DUBAI');
 });
+
+test('Visa, Umrah group, group fare and special fare forms take photos, video and PDF for WhatsApp', async ({ page }) => {
+  await page.route('**/*', (route) => (route.request().url().startsWith('file://') ? route.continue() : route.abort()));
+  await page.goto(pageUrl);
+  await page.waitForFunction(() => typeof openVisaModal === 'function');
+  const out = await page.evaluate(() => {
+    // @ts-ignore
+    _taVisas = [{ Id: 11, visa_country: 'DUBAI', image_url: 'https://drive.google.com/file/d/AAA/view', video_url: 'https://x.test/v.mp4', pdf_url: 'https://x.test/a.pdf' }];
+    // @ts-ignore
+    openVisaModal('11');
+    const filled = ['visaMediaImg1', 'visaMediaVideo', 'visaMediaPdf'].map((id) => document.getElementById(id).value);
+    const v = {};
+    // @ts-ignore
+    const ok = taCollectMedia('visaMedia', v);
+    document.getElementById('visaMediaImg2').value = 'https://drive.google.com/drive/folders/XYZ';
+    // @ts-ignore
+    const bad = taCollectMedia('visaMedia', {});
+    return { filled, ok, v, bad,
+      forms: ['umrahMediaImg1', 'gfMediaVideo', 'sfMediaPdf', 'pkgVideoUrl'].map((id) => !!document.getElementById(id)) };
+  });
+  expect(out.filled).toEqual(['https://drive.google.com/file/d/AAA/view', 'https://x.test/v.mp4', 'https://x.test/a.pdf']);
+  expect(out.ok).toBe('');
+  expect(out.v).toMatchObject({ image_url: 'https://drive.google.com/file/d/AAA/view', video_url: 'https://x.test/v.mp4', pdf_url: 'https://x.test/a.pdf' });
+  expect(out.bad).toMatch(/not a folder/);
+  expect(out.forms).toEqual([true, true, true, true]);
+});

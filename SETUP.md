@@ -71,7 +71,7 @@ One table holding every client's config. Read with your **master** NocoDB token.
 | plan_message_limit | Number (optional, from the Price's `message_limit` metadata) |
 | wa_credits_balance | Number (running balance from WhatsApp-credit add-on purchases) |
 | voice_addon_active | Single line ("Yes"/"No") |
-| sarvam_api_key | Single line, secret — optional client-level Sarvam credential in Settings → Voice. Never returned by `safeClient`; when blank, live voice replies use the Worker-level `SARVAM_API_KEY`. |
+| sarvam_api_key | Single line, secret — client-level Sarvam credential in Settings → Voice. Never returned by `safeClient`. Live voice-to-voice replies use ONLY this key; when blank, voice notes are answered in text (the Worker-level `SARVAM_API_KEY` is not used for them). |
 | voice_reply_enabled | Legacy field, no longer used for live voice-to-voice replies. Incoming voice notes now automatically receive cache → Sarvam → text fallback. |
 | voice_tts_provider | Legacy/testing field retained for non-live paths only. It is no longer shown in client Voice settings or read by live voice-to-voice delivery. |
 | plan_cancel_at_period_end | Single line ("Yes"/"No" — customer canceled from the Portal but keeps access until `plan_renews_at`) |
@@ -9905,6 +9905,28 @@ the request goes to NocoDB exactly as before).
   or array); DELETE. A list query without a top-level `(client_id,eq,X)` isn't answered from D1.
 - Status: `GET /ecom/fast-ecom?client_id=` (rows, backup waiting/failed). Products: next phase.
 
+## 📦 Catalogue in D1 (Travel Agency ta_* tables: D1 primary, NocoDB backup)
+
+Same engine as Fast Ecom (`cloudflare-worker/ecom-d1.js`, kinds in `EC_CATALOGUE_KINDS`): packages,
+bookings, cases, itineraries, umrah_groups, cars, car_bookings, visas, group_fares, special_fares.
+
+- **Switched on automatically** for every account with `ta_enabled=Yes`: when Catalogue
+  (travel-agency.html) opens it calls `POST /catalogue/fast-store`, and the 15-minute cron
+  (`catalogueD1Sweep`) switches on up to 10 more accounts per run from `clients_mirror`.
+  `GET /catalogue/fast-store` shows each list's state, row count and backup queue.
+- **Copy first:** state `backfilling` copies the account's NocoDB rows (two passes) while
+  everything keeps reading and writing NocoDB; writes made meanwhile through the dashboard
+  passthrough are mirrored by `ecAfter`. Then the account switches to `on` — no switching back.
+- **On:** the dashboard `/nocodb/*` passthrough and the Worker's own `ncFetch` answer these
+  tables from D1. Saves land in D1 and are copied to NocoDB after the response (outbox, in order
+  per row, retried with backoff; refused changes are reported through `reportOpsError`). Rows
+  created in D1 have ids from 1,000,000,000; their NocoDB copy records it in `fast_ecom_id`.
+- **Strict:** for an account that is on, a Catalogue request D1 can't answer (a list not filtered
+  by `client_id`, an unknown row, a record over 1.9 MB) is refused, never answered from the NocoDB
+  backup, and an account can only see or change its own rows.
+- NocoDB is a backup only for these tables: editing them directly in NocoDB (or via
+  `/admin/nocodb/`) does not reach D1.
+
 ## WhatsApp connect: Meta settings in Cloudflare, and coexistence
 
 **Meta app settings** for Leadvyne's Connect WhatsApp (Welcome Setup, Channels) live in the Worker's
@@ -10106,3 +10128,39 @@ is kept in `ai_reply_access_log` with its reason. Clients see their status in Ch
 
 Deploy: `wrangler d1 migrations apply leadvyne-d1 --remote` (migrations/0142_ai_reply_access.sql;
 the Worker also creates the tables on first use), then `wrangler deploy`.
+
+## 📥 Inbox Pro (`cloudflare-worker/inbox-pro.js`, `frontend/inbox-pro-ui.js`, `frontend/inbox-pro-chats.js`)
+
+Per-account add-on, **off by default** — accounts that don't switch it on behave exactly as before.
+Settings → Connections → **Inbox Pro**.
+
+- **Direct WhatsApp.** When on, Leadvyne sets a per-number webhook override in Meta
+  (`POST /{phone_number_id}` → `webhook_configuration.override_callback_uri`) pointing at
+  `/inbox-pro/wa/webhook/<key>`. Customer messages come straight to Leadvyne and replies go straight
+  to the Graph API; Chatwoot is no longer in the WhatsApp path (it stays for Instagram and other
+  channels). If Meta refuses the override, the page shows the callback URL and verify token to set by
+  hand. The first delivery marks the number connected.
+- **Revert.** Switching Inbox Pro (or Direct WhatsApp) off restores the number's previous override,
+  so WhatsApp goes back through Chatwoot. Any delivery that still reaches Leadvyne while off is
+  forwarded to Chatwoot. Teams, rules and history are kept.
+- **Features:** auto-assignment (least busy online teammate, only unassigned chats), teams,
+  availability (Online / Busy / Offline on Chats), business hours + away reply (only when no bot is
+  answering), automation rules (run through the normal Chats actions), CSAT on resolve, push alerts
+  (empty Web Push; `sw.js` fetches the text), activity log, reports.
+- **Needs:** `META_APP_SECRET` (signature check on direct webhooks) and `SESSION_SIGNING_KEY`
+  (media links). Optional: `INBOX_PRO_PUBLIC_URL` (worker's public URL for the callback/media links),
+  `INBOX_PRO_MEDIA` (R2 bucket for media; falls back to `ECOM_CATEGORY_MEDIA`). The account's
+  Chatwoot fields stay filled in — other channels and some send paths still read them.
+- Tables are created on first use (`ip_*` in D1). The every-minute cron runs `ipCron`.
+- **Switch-on is self-configuring.** Turning it on reads the WhatsApp number id, WABA id and token
+  from the account's WhatsApp channel (Chatwoot inbox), creates the bot routing secret if the account
+  has none, subscribes the app to the WABA, sets the webhook override, then runs the readiness check
+  (Settings → Inbox Pro → Overview → 🩺 Readiness). Accounts still on the n8n flow (`webhook_url`, no
+  engine) are stopped with a clear reason instead of switching.
+- **Signatures.** Deliveries are checked against `META_APP_SECRET` and any extra secrets in
+  `INBOX_PRO_APP_SECRETS` (comma-separated, for numbers connected through another Meta app, e.g.
+  Chatwoot's). If none matches, the delivery is accepted only on the account's private callback URL
+  and only for that account's own number.
+- **Self-healing.** On a Meta "token expired" (code 190) the token is re-read from the channel and the
+  call retried once. Hourly, each Inbox Pro account is re-checked: the webhook is pointed back if it
+  drifted, the app re-subscribed, and the owner gets one push alert when something needs a person.

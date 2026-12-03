@@ -329,6 +329,7 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
     <button class="ta-tab" style="color:#d92d20;font-weight:800" onclick="openLiveAgency()">🔴 Live Agency</button>
   </div>
   <div id="taMissingTablesBanner" style="display:none"></div>
+  <div id="taLoadBanner" style="display:none"></div>
 
   <main>
   <div class="inner">
@@ -365,11 +366,13 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
         <div class="form-group" style="grid-column:1/-1"><label class="form-label">Inclusions (one per line)</label><textarea class="form-input" id="pkgInclusions" rows="4" placeholder="Visa&#10;Return flights&#10;4-star hotel&#10;Airport transfers"></textarea></div>
         <div class="form-group" style="grid-column:1/-1"><label class="form-label">Exclusions (one per line)</label><textarea class="form-input" id="pkgExclusions" rows="3" placeholder="Travel insurance&#10;Personal expenses"></textarea></div>
         <div class="form-group" style="grid-column:1/-1"><label class="form-label">Notes</label><textarea class="form-input" id="pkgNotes" rows="2"></textarea></div>
+        <div class="form-group" style="grid-column:1/-1"><label class="form-label">🔗 Booking link</label><input class="form-input" id="pkgBookingUrl" placeholder="https://youragency.com/book/dubai-5n"><div style="font-size:11.5px;color:var(--muted);margin-top:4px">Optional. When set, the WhatsApp bot's <b>✅ Book Now</b> opens this page directly so the customer can book online — no questions about date or travellers first. Leave empty to keep taking bookings in the chat.</div></div>
         <div class="form-group" style="grid-column:1/-1;margin-bottom:0"><label class="form-label">Photos &amp; PDF for WhatsApp</label><div style="font-size:11.5px;color:var(--muted)">Paste Google Drive file links shared as "Anyone with the link can view" (or any direct image / PDF link). When a lead names this package, its destination, or picks it from the menu, the bot sends these straight into the chat.</div></div>
         <div class="form-group"><label class="form-label">Photo 1 (cover)</label><input class="form-input" id="pkgImage1" placeholder="https://drive.google.com/file/d/…"></div>
         <div class="form-group"><label class="form-label">Photo 2</label><input class="form-input" id="pkgImage2" placeholder="https://drive.google.com/file/d/…"></div>
         <div class="form-group"><label class="form-label">Photo 3</label><input class="form-input" id="pkgImage3" placeholder="https://drive.google.com/file/d/…"></div>
         <div class="form-group"><label class="form-label">PDF Brochure</label><input class="form-input" id="pkgPdfUrl" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group"><label class="form-label">Video (mp4, up to 16 MB)</label><input class="form-input" id="pkgVideoUrl" placeholder="https://drive.google.com/file/d/…"></div>
       </div>
     </div>
     <div class="modal-footer">
@@ -519,6 +522,12 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
         <div class="form-group" style="grid-column:1/-1"><label class="form-label">Not Included (one per line)</label><textarea class="form-input" id="visaNotIncluded" rows="2" placeholder="Flight tickets&#10;Personal expenses"></textarea></div>
         <div class="form-group" style="grid-column:1/-1"><label class="form-label">Required Documents</label><textarea class="form-input" id="visaRequiredDocs" rows="3" placeholder="Passport copy&#10;Photo&#10;Bank statement"></textarea></div>
         <div class="form-group" style="grid-column:1/-1"><label class="form-label">Notes</label><textarea class="form-input" id="visaNotes" rows="2" placeholder="e.g. Border crossing at Oman Hatta, return the same day"></textarea></div>
+        <div class="form-group" style="grid-column:1/-1;margin-bottom:0"><label class="form-label">Photos, video &amp; PDF for WhatsApp</label><div style="font-size:11.5px;color:var(--muted)">Google Drive file links shared as "Anyone with the link can view" (or direct links). When a customer opens this item in WhatsApp, the bot sends these with its details. Video: mp4, up to 16 MB.</div></div>
+        <div class="form-group"><label class="form-label">Photo 1</label><input class="form-input" id="visaMediaImg1" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group"><label class="form-label">Photo 2</label><input class="form-input" id="visaMediaImg2" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group"><label class="form-label">Photo 3</label><input class="form-input" id="visaMediaImg3" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group"><label class="form-label">Video</label><input class="form-input" id="visaMediaVideo" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group" style="grid-column:1/-1"><label class="form-label">PDF</label><input class="form-input" id="visaMediaPdf" placeholder="https://drive.google.com/file/d/…"></div>
       </div>
     </div>
     <div class="modal-footer">
@@ -549,6 +558,12 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
         <div class="form-group"><label class="form-label">Fare Type</label><select class="form-input" id="gfFareType"><option value="refundable">Refundable</option><option value="non_refundable">Non-Refundable</option></select></div>
         <div class="form-group"><label class="form-label">Status</label><select class="form-input" id="gfStatus"><option value="available">Available</option><option value="limited">Limited</option><option value="closed">Closed</option></select></div>
         <div class="form-group" style="grid-column:1/-1"><label class="form-label">Remarks / Notes</label><textarea class="form-input" id="gfRemarks" rows="2"></textarea></div>
+        <div class="form-group" style="grid-column:1/-1;margin-bottom:0"><label class="form-label">Photos, video &amp; PDF for WhatsApp</label><div style="font-size:11.5px;color:var(--muted)">Google Drive file links shared as "Anyone with the link can view" (or direct links). When a customer opens this item in WhatsApp, the bot sends these with its details. Video: mp4, up to 16 MB.</div></div>
+        <div class="form-group"><label class="form-label">Photo 1</label><input class="form-input" id="gfMediaImg1" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group"><label class="form-label">Photo 2</label><input class="form-input" id="gfMediaImg2" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group"><label class="form-label">Photo 3</label><input class="form-input" id="gfMediaImg3" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group"><label class="form-label">Video</label><input class="form-input" id="gfMediaVideo" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group" style="grid-column:1/-1"><label class="form-label">PDF</label><input class="form-input" id="gfMediaPdf" placeholder="https://drive.google.com/file/d/…"></div>
       </div>
     </div>
     <div class="modal-footer">
@@ -581,6 +596,12 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
         <div class="form-group"><label class="form-label">Fare Valid Until</label><input class="form-input" type="date" id="sfValidUntil"></div>
         <div class="form-group"><label class="form-label">Status</label><select class="form-input" id="sfStatus"><option value="available">Available</option><option value="limited">Limited</option><option value="closed">Closed</option></select></div>
         <div class="form-group" style="grid-column:1/-1"><label class="form-label">Remarks / Notes</label><textarea class="form-input" id="sfRemarks" rows="2"></textarea></div>
+        <div class="form-group" style="grid-column:1/-1;margin-bottom:0"><label class="form-label">Photos, video &amp; PDF for WhatsApp</label><div style="font-size:11.5px;color:var(--muted)">Google Drive file links shared as "Anyone with the link can view" (or direct links). When a customer opens this item in WhatsApp, the bot sends these with its details. Video: mp4, up to 16 MB.</div></div>
+        <div class="form-group"><label class="form-label">Photo 1</label><input class="form-input" id="sfMediaImg1" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group"><label class="form-label">Photo 2</label><input class="form-input" id="sfMediaImg2" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group"><label class="form-label">Photo 3</label><input class="form-input" id="sfMediaImg3" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group"><label class="form-label">Video</label><input class="form-input" id="sfMediaVideo" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group" style="grid-column:1/-1"><label class="form-label">PDF</label><input class="form-input" id="sfMediaPdf" placeholder="https://drive.google.com/file/d/…"></div>
       </div>
     </div>
     <div class="modal-footer">
@@ -632,6 +653,12 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
         <div class="form-group"><label class="form-label">Madinah Nights</label><input class="form-input" type="number" id="umrahMadinahNights" placeholder="3"></div>
         <div class="form-group" style="grid-column:1/-1"><label class="form-label">Transport</label><input class="form-input" id="umrahTransport" placeholder="Bus, Flight details etc."></div>
         <div class="form-group" style="grid-column:1/-1"><label class="form-label">Notes</label><textarea class="form-input" id="umrahNotes" rows="2"></textarea></div>
+        <div class="form-group" style="grid-column:1/-1;margin-bottom:0"><label class="form-label">Photos, video &amp; PDF for WhatsApp</label><div style="font-size:11.5px;color:var(--muted)">Google Drive file links shared as "Anyone with the link can view" (or direct links). When a customer opens this item in WhatsApp, the bot sends these with its details. Video: mp4, up to 16 MB.</div></div>
+        <div class="form-group"><label class="form-label">Photo 1</label><input class="form-input" id="umrahMediaImg1" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group"><label class="form-label">Photo 2</label><input class="form-input" id="umrahMediaImg2" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group"><label class="form-label">Photo 3</label><input class="form-input" id="umrahMediaImg3" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group"><label class="form-label">Video</label><input class="form-input" id="umrahMediaVideo" placeholder="https://drive.google.com/file/d/…"></div>
+        <div class="form-group" style="grid-column:1/-1"><label class="form-label">PDF</label><input class="form-input" id="umrahMediaPdf" placeholder="https://drive.google.com/file/d/…"></div>
       </div>
     </div>
     <div class="modal-footer">
@@ -988,7 +1015,29 @@ function showMsg(id,msg,duration){ const el=$id(id); if(!el)return; el.textConte
 
 /* ═══════════════ NOCODB API (via the Cloudflare Worker proxy) ═══════════════ */
 function ncAuthHeaders(extra){ return {'Authorization':'Bearer '+sessionToken, ...extra}; }
-async function ncGet(url){ const r=await fetch(url,{headers:ncAuthHeaders()}); if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); }
+// Reads retry twice when the server is briefly unavailable (502/503/504 or no connection) before
+// giving up. A read the Worker answered from its saved D1 copy (NocoDB down) carries x-nc-copy,
+// noted so the page can say it is showing saved data.
+const NC_RETRY_STATUS=new Set([502,503,504]);
+let _ncCopyAt='';
+async function ncGet(url){
+  let last=null;
+  for(let attempt=0; attempt<3; attempt++){
+    if(attempt) await new Promise(res=>setTimeout(res, attempt===1?700:1800));
+    let r;
+    try{ r=await fetch(url,{headers:ncAuthHeaders()}); }
+    catch(e){ last=Object.assign(new Error('Could not reach the server — check your connection and try again.'),{status:0}); continue; }
+    if(r.ok){
+      const at=r.headers.get('x-nc-copy');
+      if(at && (!_ncCopyAt || at<_ncCopyAt)) _ncCopyAt=at;
+      return r.json();
+    }
+    last=Object.assign(new Error(await ncErrorText(r)),{status:r.status});
+    if(!NC_RETRY_STATUS.has(r.status)) throw last;
+  }
+  if(NC_RETRY_STATUS.has(last.status)) last.message=`The database server isn't answering right now (HTTP ${last.status}). Please try again in a minute.`;
+  throw last;
+}
 async function ncPatch(url,body){ const r=await fetch(url,{method:'PATCH',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify(body)}); if(!r.ok) throw new Error(await ncErrorText(r)); return r.json(); }
 // "HTTP 422: <NocoDB's message>" so a rejected save says why; a 404 stays bare "HTTP 404"
 // because taWithRepair matches on it to re-check the table ids.
@@ -1031,10 +1080,13 @@ async function loadLeads(){
     const have=new Set((meta.columns||[]).map(c=>c.title));
     if(have.size) extra=TA_LEAD_EXTRA_FIELDS.filter(f=>have.has(f));
   }catch(e){}
+  // An outage (no answer / 5xx) isn't a field-list problem — don't retry it two more ways.
+  const outage=e=>!e.status||e.status>=500;
   try{ data=await ncGet(`${base}&fields=${encodeURIComponent([...TA_LEAD_FIELDS,...extra].join(','))}`); }
   catch(e){
+    if(outage(e)) throw e;
     try{ data=await ncGet(`${base}&fields=${encodeURIComponent(TA_LEAD_FIELDS.join(','))}`); }
-    catch(e2){ data=await ncGet(base); }
+    catch(e2){ if(outage(e2)) throw e2; data=await ncGet(base); }
   }
   allLeads=data.list||[];
 }
@@ -1086,13 +1138,17 @@ async function init(){
       $id('app').innerHTML='<div class="empty-state" style="padding:60px"><div class="empty-icon">✈️</div>The Travel Agency module isn\'t enabled for this account. Ask your admin to enable it in Settings → Modules.</div>';
       return;
     }
+    // 📦 Catalogue lives in D1 (worker ecom-d1.js): opening the page switches this account over if it
+    // isn't yet — the Worker copies the existing rows in the background; nothing here waits for it.
+    fetch(`${WORKER_BASE}/catalogue/fast-store`,{method:'POST',headers:ncAuthHeaders()}).catch(()=>{});
     const cached=isEmbedded?cachedDashboardLeads():null;
     if(cached) allLeads=cached;
     // Leads and the ta_* tables load in parallel; with a cached copy of leads the page renders as
     // soon as the ta_* tables arrive and the fresh leads replace the cache in the background.
-    const leadsReady=loadLeads();
+    // Leads failing to load (server busy) leaves the rest of the module usable — the notice says so.
+    const leadsReady=loadLeads().then(()=>{ _taLeadsFailed=false; if(_ncCopyAt) taUpdateLoadBanner(); },e=>{ _taLeadsFailed=true; console.warn('Leads failed to load',e); taUpdateLoadBanner(); });
     if(!cached) await leadsReady;
-    else leadsReady.then(()=>{ if(_taReady && ['dashboard','itineraries'].includes(_taPage)) renderAgencySubPage(_taPage); }).catch(()=>{});
+    else leadsReady.then(()=>{ if(_taReady && ['dashboard','itineraries'].includes(_taPage)) renderAgencySubPage(_taPage); });
     if(!taTablesReady()){
       $id('agencyContent').innerHTML=renderTaSetupNeeded();
       document.querySelectorAll('.ta-tab').forEach(t=>t.classList.remove('active'));
@@ -1106,17 +1162,18 @@ async function init(){
       taUpdateMissingBanner();
       _taFreshPromise=taLoad();
       _taFreshPromise.then(()=>{ if(!document.querySelector('.modal.open')) renderAgencySubPage(_taPage); })
-        .catch(e=>console.warn('Travel Agency refresh failed',e));
+        .catch(e=>{ console.warn('Travel Agency refresh failed',e); _taStale=Object.keys(TA_SOURCES); taUpdateLoadBanner(); });
       if(_taPendingNew){ _taPendingNew = false; taOpenNew(_taPage); }
       return;
     }
     await taLoad();
     taUpdateMissingBanner();
+    taUpdateLoadBanner();
     _taReady = true;
     renderAgencySubPage(_taPage);
     if(_taPendingNew){ _taPendingNew = false; taOpenNew(_taPage); }
   }catch(e){
-    $id('app').innerHTML=`<div class="empty-state" style="padding:60px"><div class="empty-icon">⚠️</div>Failed to load: ${esc(e.message)}</div>`;
+    $id('app').innerHTML=`<div class="empty-state" style="padding:60px"><div class="empty-icon">⚠️</div>Failed to load: ${esc(e.message)}<div style="margin-top:14px"><button class="btn btn-primary btn-sm" onclick="location.reload()">Try again</button></div></div>`;
   }
 }
 
@@ -1343,16 +1400,24 @@ const TA_ADDED_COLUMNS={
   packages:[
     {title:'child_price',uidt:'Decimal'},{title:'child_nobed_price',uidt:'Decimal'},{title:'infant_price',uidt:'Decimal'},
     {title:'image_url',uidt:'LongText'},{title:'image_url_2',uidt:'LongText'},{title:'image_url_3',uidt:'LongText'},
-    {title:'pdf_url',uidt:'LongText'},
+    {title:'pdf_url',uidt:'LongText'},{title:'video_url',uidt:'LongText'},
     // 'international' | 'domestic' | '' — the WhatsApp bot asks which kind first and lists only those.
     {title:'region',uidt:'SingleLineText'},
     // Comma-separated phrases ("ladies only, women only") — a WhatsApp message containing one gets
     // this exact package (worker: travel-itinerary.js taPackagesByKeyword).
     {title:'keywords',uidt:'LongText'},
+    // The package's own online booking page — the WhatsApp bot's ✅ Book Now opens it directly
+    // (worker: travel-itinerary.js taPackageBookingUrl).
+    {title:'booking_url',uidt:'LongText'},
   ],
   visas:[
     {title:'services_included',uidt:'LongText'},{title:'not_included',uidt:'LongText'},{title:'notes',uidt:'LongText'},
+    ...['image_url','image_url_2','image_url_3','video_url','pdf_url'].map(title=>({title,uidt:'LongText'})),
   ],
+  // Photos, video & PDF the WhatsApp bot sends with the item (TA_MEDIA_FIELDS).
+  umrah_groups:['image_url','image_url_2','image_url_3','video_url','pdf_url'].map(title=>({title,uidt:'LongText'})),
+  group_fares:['image_url','image_url_2','image_url_3','video_url','pdf_url'].map(title=>({title,uidt:'LongText'})),
+  special_fares:['image_url','image_url_2','image_url_3','video_url','pdf_url'].map(title=>({title,uidt:'LongText'})),
   itineraries:[
     {title:'nights',uidt:'Number'},{title:'departure_city',uidt:'SingleLineText'},
     {title:'hotel_category',uidt:'SingleLineText'},{title:'meal_plan',uidt:'SingleLineText'},
@@ -1582,18 +1647,63 @@ const TA_SOURCES={
   visas:{get:()=>taFetch('visas'),set:v=>{_taVisas=v;},cur:()=>_taVisas},
   group_fares:{get:()=>taFetch('group_fares'),set:v=>{_taGroupFares=v;},cur:()=>_taGroupFares},
   special_fares:{get:()=>taFetch('special_fares'),set:v=>{_taSpecialFares=v;},cur:()=>_taSpecialFares},
-  attest:{get:()=>fetch(`${WORKER_BASE}/attest/services?client_id=${clientId}&include_inactive=true`).then(r=>r.json()).then(d=>d.list||[]).catch(()=>[]),set:v=>{_attestServices=v;},cur:()=>_attestServices},
-  properties:{get:()=>fetch(`${WORKER_BASE}/ta/properties?client_id=${clientId}&include_inactive=true`).then(r=>r.json()).then(d=>d.list||[]).catch(()=>[]),set:v=>{_taProperties=v;},cur:()=>_taProperties},
+  attest:{get:()=>taWorkerList(`${WORKER_BASE}/attest/services?client_id=${clientId}&include_inactive=true`),set:v=>{_attestServices=v;},cur:()=>_attestServices},
+  properties:{get:()=>taWorkerList(`${WORKER_BASE}/ta/properties?client_id=${clientId}&include_inactive=true`),set:v=>{_taProperties=v;},cur:()=>_taProperties},
 };
+// A Worker list route: [] when the feature has nothing for this account (4xx), but an outage
+// (5xx / no answer) is an error, so taLoad keeps the last copy instead of showing an empty list.
+async function taWorkerList(url){
+  let r;
+  try{ r=await fetch(url); }catch(e){ throw new Error('Could not reach the server'); }
+  if(r.status>=500) throw new Error('HTTP '+r.status);
+  const d=await r.json().catch(()=>({}));
+  return r.ok?(d.list||[]):[];
+}
+// One list failing (server busy) no longer fails them all: the ones that loaded are shown, the
+// ones that didn't keep their last loaded copy and are named in the notice (taUpdateLoadBanner).
+// Only a first load with nothing at all to show is an error.
+let _taStale=[], _taEverLoaded=false, _taLeadsFailed=false;
 async function taLoad(keys){
   if(!taTablesReady())return;
   const want=keys&&keys.length?keys.filter(k=>TA_SOURCES[k]):Object.keys(TA_SOURCES);
-  const lists=await Promise.all(want.map(k=>TA_SOURCES[k].get()));
-  want.forEach((k,i)=>TA_SOURCES[k].set(lists[i]));
+  const results=await Promise.allSettled(want.map(k=>TA_SOURCES[k].get()));
+  const failed=[];
+  want.forEach((k,i)=>{
+    if(results[i].status==='fulfilled') TA_SOURCES[k].set(results[i].value);
+    else{ failed.push(k); console.warn(`Travel Agency: ${k} failed to load`, results[i].reason); }
+  });
+  _taStale=[..._taStale.filter(k=>!want.includes(k)), ...failed];
+  if(failed.length===want.length && !_taEverLoaded){ taUpdateLoadBanner(); throw results[0].reason; }
+  _taEverLoaded=true;
   _taLoaded=true;
   _taFresh=true;
-  taSaveSnapshot();
+  taSaveSnapshot(failed);
   sendTaBadgeCount();
+  taUpdateLoadBanner();
+}
+const TA_SOURCE_LABELS={packages:'Packages',bookings:'Bookings',cases:'Services',itineraries:'Itineraries',umrah_groups:'Umrah groups',cars:'Cars',car_bookings:'Car bookings',visas:'Visas',group_fares:'Group fares',special_fares:'Special fares',attest:'Attestation',properties:'Properties'};
+function taUpdateLoadBanner(){
+  const el=$id('taLoadBanner');
+  if(!el) return;
+  const parts=[];
+  if(_taStale.length) parts.push(`Couldn't refresh <b>${_taStale.map(k=>esc(TA_SOURCE_LABELS[k]||k)).join(', ')}</b> — showing the last loaded copy.`);
+  if(_taLeadsFailed) parts.push(`Leads couldn't be loaded.`);
+  if(_ncCopyAt){
+    const t=new Date(_ncCopyAt);
+    parts.push(`The database server isn't answering, so some lists show the copy saved ${isNaN(t)?'earlier':esc(t.toLocaleString())}. Changes can't be saved until it's back.`);
+  }
+  if(!parts.length){ el.style.display='none'; el.innerHTML=''; return; }
+  el.style.cssText='display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#FEF3C7;border-bottom:1px solid #F59E0B;padding:10px 16px;font-size:12.5px;color:#92400E';
+  el.innerHTML=`<span>⚠️ ${parts.join(' ')}</span><button class="btn btn-primary btn-sm" onclick="taRetryLoad(this)">Try again</button>`;
+}
+async function taRetryLoad(btn){
+  if(btn){ btn.disabled=true; btn.textContent='Loading…'; }
+  _ncCopyAt='';
+  const jobs=[taLoad().catch(()=>{})];
+  if(_taLeadsFailed) jobs.push(loadLeads().then(()=>{ _taLeadsFailed=false; },()=>{}));
+  await Promise.all(jobs);
+  taUpdateLoadBanner();
+  if(_taReady && !document.querySelector('.modal.open')) renderAgencySubPage(_taPage);
 }
 
 // Last loaded copy of every list, per account, so reopening the module paints at once while the
@@ -1603,10 +1713,13 @@ async function taLoad(keys){
 let _taFresh=false, _taFreshPromise=null;
 const TA_SNAPSHOT_VERSION=1;
 function taSnapshotKey(){ return `ta_snapshot_v${TA_SNAPSHOT_VERSION}_${clientId}`; }
-function taSaveSnapshot(){
+function taSaveSnapshot(keep){
   try{
+    // Lists that failed this time keep what the last snapshot had for them.
+    const prev=keep&&keep.length?(JSON.parse(localStorage.getItem(taSnapshotKey())||'null')?.data||{}):{};
     const data={};
     for(const k of Object.keys(TA_SOURCES)){
+      if(keep&&keep.includes(k)&&prev[k]){ data[k]=prev[k]; continue; }
       const v=TA_SOURCES[k].cur();
       data[k]=k==='itineraries'?v.map(r=>{const {logo_url,...rest}=r;return {...rest,days:JSON.stringify(r.days||[])};}):k==='umrah_groups'?v.map(r=>({...r,pilgrims:JSON.stringify(r.pilgrims||[])})):v;
     }
@@ -1618,6 +1731,7 @@ function taApplySnapshot(){
     const snap=JSON.parse(localStorage.getItem(taSnapshotKey())||'null');
     if(!snap||!snap.data||Date.now()-snap.at>7*86400000) return false;
     for(const k of Object.keys(TA_SOURCES)) if(Array.isArray(snap.data[k])) TA_SOURCES[k].set(snap.data[k]);
+    _taEverLoaded=true;
     return true;
   }catch(e){ return false; }
 }
@@ -2023,7 +2137,7 @@ function renderPkgCard(p) {
       </div>
     </div>
     <div class="pkg-name">${esc(p.name||'—')}</div>
-    <div class="pkg-meta">${esc(p.destination||'—')} · ${p.nights||0} nights · ${p.pax_min||1}–${p.pax_max||99} pax${p.image_url||p.image_url_2||p.image_url_3?' · 📷':''}${p.pdf_url?' · 📄':''}</div>
+    <div class="pkg-meta">${esc(p.destination||'—')} · ${p.nights||0} nights · ${p.pax_min||1}–${p.pax_max||99} pax${p.image_url||p.image_url_2||p.image_url_3?' · 📷':''}${p.pdf_url?' · 📄':''}${String(p.booking_url||'').trim()?' · 🔗 Direct booking':''}</div>
     ${String(p.keywords||'').trim()?`<div style="font-size:11px;color:var(--muted);margin:-4px 0 8px" title="WhatsApp keywords">🔑 ${esc(String(p.keywords).slice(0,60))}${String(p.keywords).length>60?'…':''}</div>`:''}
     ${inc.length ? `<div style="margin-bottom:12px">${inc.map(x=>`<div style="font-size:11.5px;color:var(--muted);display:flex;align-items:center;gap:5px;margin-bottom:3px">✓ ${esc(x)}</div>`).join('')}${incArr.length>3?`<div style="font-size:11px;color:var(--accent-ink)">+${incArr.length-3} more</div>`:''}</div>` : ''}
     <div style="display:flex;align-items:baseline;gap:4px;margin-top:auto">
@@ -2074,7 +2188,21 @@ function filterPkgs(type) {
 
 let _editPkgId=null;
 // Package photos / brochure the bot forwards into WhatsApp (worker.js taDeliverPackageMedia).
-const PKG_MEDIA_INPUTS=[['image_url','pkgImage1','Photo 1'],['image_url_2','pkgImage2','Photo 2'],['image_url_3','pkgImage3','Photo 3'],['pdf_url','pkgPdfUrl','PDF Brochure']];
+const PKG_MEDIA_INPUTS=[['image_url','pkgImage1','Photo 1'],['image_url_2','pkgImage2','Photo 2'],['image_url_3','pkgImage3','Photo 3'],['pdf_url','pkgPdfUrl','PDF Brochure'],['video_url','pkgVideoUrl','Video']];
+// The same files on the other catalogues (Visa, Umrah groups, group / special fares): sent by the
+// WhatsApp bot with the item's details (worker: live-travel-wa-menu.js ltCatalogueMedia).
+const TA_MEDIA_FIELDS=[['image_url','Img1','Photo 1'],['image_url_2','Img2','Photo 2'],['image_url_3','Img3','Photo 3'],['video_url','Video','Video'],['pdf_url','Pdf','PDF']];
+function taFillMedia(prefix,rec){ TA_MEDIA_FIELDS.forEach(([f,suf])=>{ const el=$id(prefix+suf); if(el) el.value=rec?.[f]||''; }); }
+// Copies the links into obj; returns an error message for a bad link, '' when fine.
+function taCollectMedia(prefix,obj){
+  for(const [f,suf,label] of TA_MEDIA_FIELDS){
+    const el=$id(prefix+suf); if(!el) continue;
+    obj[f]=el.value.trim();
+    const err=pkgMediaUrlError(label,obj[f]);
+    if(err) return err;
+  }
+  return '';
+}
 // Same checks as the Resorts & Hotels links (ta-properties.js taPropertyMediaUrlError): a Drive
 // folder or a Drive link with no file id can't be forwarded, so it's caught here at save time.
 function pkgMediaUrlError(label,url){
@@ -2103,6 +2231,7 @@ function openPkgModal(id){
   $id('pkgInclusions').value=safeJson(p.inclusions,p.inclusions instanceof Array?p.inclusions:[]).join('\n');
   $id('pkgExclusions').value=safeJson(p.exclusions,p.exclusions instanceof Array?p.exclusions:[]).join('\n');
   $id('pkgNotes').value=p.notes||'';
+  $id('pkgBookingUrl').value=p.booking_url||'';
   PKG_MEDIA_INPUTS.forEach(([f,elId])=>{ $id(elId).value=p[f]||''; });
   openModal('modalPkg');
 }
@@ -2114,6 +2243,8 @@ async function savePkg(){
   const exc=$id('pkgExclusions').value.split('\n').map(s=>s.trim()).filter(Boolean);
   const p={name:$id('pkgName').value.trim(),type:$id('pkgType').value,region:$id('pkgRegion').value,keywords:$id('pkgKeywords').value.split(',').map(k=>k.trim()).filter(Boolean).join(', '),destination:$id('pkgDest').value.trim(),nights:parseInt($id('pkgNights').value)||0,pax_min:parseInt($id('pkgPaxMin').value)||1,pax_max:parseInt($id('pkgPaxMax').value)||99,currency:$id('pkgCurrency').value,base_price:parseFloat($id('pkgBasePrice').value)||0,sell_price:parseFloat($id('pkgSellPrice').value)||0,child_price:parseFloat($id('pkgChildPrice').value)||0,child_nobed_price:parseFloat($id('pkgChildNoBedPrice').value)||0,infant_price:parseFloat($id('pkgInfantPrice').value)||0,inclusions:JSON.stringify(inc),exclusions:JSON.stringify(exc),notes:$id('pkgNotes').value.trim()};
   if(!p.name){msg.textContent='Name required';msg.className='save-msg err';btn.disabled=false;return;}
+  p.booking_url=$id('pkgBookingUrl').value.trim();
+  if(p.booking_url&&!/^https?:\/\/[^\s/$.?#][^\s]*$/i.test(p.booking_url)){msg.textContent='Booking link: paste a full link starting with https://';msg.className='save-msg err';btn.disabled=false;return;}
   for(const [f,elId,label] of PKG_MEDIA_INPUTS){
     p[f]=$id(elId).value.trim();
     const err=pkgMediaUrlError(label,p[f]);
@@ -4186,6 +4317,7 @@ function openVisaModal(id){
   $id('visaRequiredDocs').value=v.required_documents||'';
   $id('visaNotIncluded').value=v.not_included||''; $id('visaNotes').value=v.notes||'';
   visaRenderServiceRows(visaServicesList(v));
+  taFillMedia('visaMedia',v);
   openModal('modalVisa');
 }
 
@@ -4195,6 +4327,7 @@ async function saveVisa(){
   const v={visa_country:$id('visaCountry').value.trim(),visa_type:$id('visaType').value,duration:$id('visaDuration').value,adult_price:parseFloat($id('visaAdultPrice').value)||0,child_price:parseFloat($id('visaChildPrice').value)||0,currency:$id('visaCurrency').value,required_documents:$id('visaRequiredDocs').value.trim(),processing_time:$id('visaProcessingTime').value.trim(),visa_validity:$id('visaValidity').value.trim(),entry_type:$id('visaEntryType').value.trim(),status:$id('visaStatus').value,
     services_included:JSON.stringify(visaCollectServices()),not_included:$id('visaNotIncluded').value.trim(),notes:$id('visaNotes').value.trim()};
   if(!v.visa_country){msg.textContent='Visa country required';msg.className='save-msg err';btn.disabled=false;return;}
+  {const err=taCollectMedia('visaMedia',v);if(err){msg.textContent=err;msg.className='save-msg err';btn.disabled=false;return;}}
   try{
     await taEnsureColumns('visas');
     if(_editVisaId) await taUpdate('visas',_editVisaId,v); else await taCreate('visas',v);
@@ -4268,6 +4401,7 @@ function openGroupFareModal(id){
   $id('gfBaggage').value=g.baggage_allowance||''; $id('gfCabinClass').value=g.cabin_class||'economy';
   $id('gfFareType').value=g.fare_type||'refundable'; $id('gfStatus').value=g.status||'available';
   $id('gfRemarks').value=g.remarks||'';
+  taFillMedia('gfMedia',g);
   openModal('modalGroupFare');
 }
 
@@ -4276,7 +4410,9 @@ async function saveGroupFare(){
   btn.disabled=true;msg.textContent='';msg.className='save-msg';
   const g={sector:$id('gfSector').value.trim(),airline:$id('gfAirline').value.trim(),flight_number:$id('gfFlightNumber').value.trim(),departure_date:$id('gfDepDate').value,departure_time:$id('gfDepTime').value,arrival_time:$id('gfArrTime').value,fare_price:parseFloat($id('gfPrice').value)||0,currency:$id('gfCurrency').value,available_seats:parseInt($id('gfSeats').value)||0,booking_deadline:$id('gfDeadline').value,baggage_allowance:$id('gfBaggage').value.trim(),cabin_class:$id('gfCabinClass').value,fare_type:$id('gfFareType').value,status:$id('gfStatus').value,remarks:$id('gfRemarks').value.trim()};
   if(!g.sector){msg.textContent='Sector required';msg.className='save-msg err';btn.disabled=false;return;}
+  {const err=taCollectMedia('gfMedia',g);if(err){msg.textContent=err;msg.className='save-msg err';btn.disabled=false;return;}}
   try{
+    await taEnsureColumns('group_fares');
     if(_editGroupFareId) await taUpdate('group_fares',_editGroupFareId,g); else await taCreate('group_fares',g);
     msg.textContent='✓ Saved';_taLoaded=false;setTimeout(async()=>{closeModal('modalGroupFare');await taLoad(['group_fares']);renderAgencySubPage('groupfares');},600);
   }catch(e){msg.textContent='Error: '+e.message;msg.className='save-msg err';}
@@ -4343,6 +4479,7 @@ function openSpecialFareModal(id){
   $id('sfSeats').value=s.available_seats||''; $id('sfDeadline').value=s.booking_deadline||'';
   $id('sfValidUntil').value=s.fare_valid_until||''; $id('sfStatus').value=s.status||'available';
   $id('sfRemarks').value=s.remarks||'';
+  taFillMedia('sfMedia',s);
   openModal('modalSpecialFare');
 }
 
@@ -4351,7 +4488,9 @@ async function saveSpecialFare(){
   btn.disabled=true;msg.textContent='';msg.className='save-msg';
   const s={sector:$id('sfSector').value.trim(),from_city:$id('sfFrom').value.trim(),to_city:$id('sfTo').value.trim(),airline:$id('sfAirline').value.trim(),flight_number:$id('sfFlightNumber').value.trim(),departure_date:$id('sfDepDate').value,return_date:$id('sfRetDate').value,fare_price:parseFloat($id('sfPrice').value)||0,currency:$id('sfCurrency').value,cabin_class:$id('sfCabinClass').value,baggage_allowance:$id('sfBaggage').value.trim(),fare_type:$id('sfFareType').value,available_seats:parseInt($id('sfSeats').value)||0,booking_deadline:$id('sfDeadline').value,fare_valid_until:$id('sfValidUntil').value,status:$id('sfStatus').value,remarks:$id('sfRemarks').value.trim()};
   if(!s.sector){msg.textContent='Sector required';msg.className='save-msg err';btn.disabled=false;return;}
+  {const err=taCollectMedia('sfMedia',s);if(err){msg.textContent=err;msg.className='save-msg err';btn.disabled=false;return;}}
   try{
+    await taEnsureColumns('special_fares');
     if(_editSpecialFareId) await taUpdate('special_fares',_editSpecialFareId,s); else await taCreate('special_fares',s);
     msg.textContent='✓ Saved';_taLoaded=false;setTimeout(async()=>{closeModal('modalSpecialFare');await taLoad(['special_fares']);renderAgencySubPage('specialfares');},600);
   }catch(e){msg.textContent='Error: '+e.message;msg.className='save-msg err';}
@@ -4422,6 +4561,7 @@ function openUmrahModal(id){
   $id('umrahMakkahNights').value=g.makkah_nights||''; $id('umrahMadinahNights').value=g.madinah_nights||'';
   $id('umrahTransport').value=g.transport||''; $id('umrahPrice').value=g.price_per_pax||'';
   $id('umrahNotes').value=g.notes||'';
+  taFillMedia('umrahMedia',g);
   openModal('modalUmrah');
 }
 
@@ -4431,7 +4571,9 @@ async function saveUmrah(){
   const existing=_editUmrahId?(_taUmrahGroups.find(x=>String(x.Id)===String(_editUmrahId))||{}):{};
   const g={name:$id('umrahName').value.trim(),departure_date:$id('umrahDep').value,return_date:$id('umrahRet').value,seats:parseInt($id('umrahSeats').value)||0,makkah_hotel:$id('umrahMakkahHotel').value.trim(),madinah_hotel:$id('umrahMadinahHotel').value.trim(),makkah_nights:parseInt($id('umrahMakkahNights').value)||0,madinah_nights:parseInt($id('umrahMadinahNights').value)||0,transport:$id('umrahTransport').value.trim(),price_per_pax:parseFloat($id('umrahPrice').value)||0,notes:$id('umrahNotes').value.trim(),pilgrims:JSON.stringify(existing.pilgrims||[]),created_at:existing.created_at||new Date().toISOString().slice(0,10)};
   if(!g.name){msg.textContent='Group name required';msg.className='save-msg err';btn.disabled=false;return;}
+  {const err=taCollectMedia('umrahMedia',g);if(err){msg.textContent=err;msg.className='save-msg err';btn.disabled=false;return;}}
   try{
+    await taEnsureColumns('umrah_groups');
     if(_editUmrahId) await taUpdate('umrah_groups',_editUmrahId,g); else await taCreate('umrah_groups',g);
     msg.textContent='✓ Saved';_taLoaded=false;setTimeout(async()=>{closeModal('modalUmrah');await taLoad(['umrah_groups']);renderAgencySubPage('umrah');},600);
   }catch(e){msg.textContent='Error: '+e.message;msg.className='save-msg err';}

@@ -23,7 +23,16 @@
 // parenthesised groups), sort, fields, limit, offset; GET one by id; POST/PATCH (object or array);
 // DELETE (array of {Id}). A list query without a top-level (client_id,eq,X) is not answered here.
 
-export const EC_KINDS=['orders','products'];
+// 📦 Catalogue (Travel Agency module — travel-agency.html) uses the same store for its ta_* tables:
+// D1 primary for every account that has the module, switched on automatically (worker.js
+// catalogueD1Sweep / POST /catalogue/fast-store). For these kinds a request this file can't
+// answer for an "on" account is refused rather than sent to the NocoDB backup, so the two never
+// split (see strict below).
+export const EC_CATALOGUE_KINDS={packages:'ta_packages', bookings:'ta_bookings', cases:'ta_cases', itineraries:'ta_itineraries',
+  umrah_groups:'ta_umrah_groups', cars:'ta_cars', car_bookings:'ta_car_bookings', visas:'ta_visas', group_fares:'ta_group_fares', special_fares:'ta_special_fares'};
+const CATALOGUE=new Set(Object.values(EC_CATALOGUE_KINDS));
+export const EC_KINDS=['orders','products', ...CATALOGUE];
+const MAX_ROW_JSON=1_900_000;                      // D1 rows top out at 2 MB
 export const EC_FIRST_ID=1_000_000_000;            // ids of rows created in D1 start here (NocoDB's never get near)
 const DEFAULT_LIMIT=25, MAX_LIMIT=1000, MAX_TRIES=12;
 const COPY_PAGE=200, COPY_PAGES_PER_RUN=25, SWITCH_AFTER_MS=2*60*1000, CACHE_MS=60*1000;
@@ -158,7 +167,12 @@ async function enqueue(env, kind, row, op, fields){
 }
 
 // ── Serving (D1 primary) ─────────────────────────────────────────────────────────────────────────
-export async function ecServe(env, deps, path, method, bodyStr){
+// opts.clientId: the signed-in account (the dashboard's /nocodb/* passthrough) — its requests may
+// only read or change that account's own rows here.
+const tooBig=data=>JSON.stringify(data).length>MAX_ROW_JSON;
+const TOO_BIG={msg:'This record is too large to save (over 1.9 MB) — use photo/PDF links instead of pasting files into it.'};
+export async function ecServe(env, deps, path, method, bodyStr, opts={}){
+  let strict=false;
   try{
     if(!env?.DB) return null;
     const p=ecParsePath(path);
@@ -167,19 +181,26 @@ export async function ecServe(env, deps, path, method, bodyStr){
     const kind=cl.tables.get(p.tableId);
     if(!kind) return null;                                            // not a Fast Ecom table at all
     const on=cid=>cl.state.get(`${cid}|${kind}`)?.state==='on';
+    const asClient=opts.clientId!=null?String(opts.clientId):null;
+    // Catalogue: for an account that is on, never fall through to the NocoDB backup.
+    strict=CATALOGUE.has(kind) && !!asClient && on(asClient);
+    const refuse=(msg, status=400)=>strict?resp({msg, error:msg}, status):null;
     const m=String(method||'GET').toUpperCase();
-    let body=null; try{ body=bodyStr?JSON.parse(bodyStr):null; }catch(e){ return null; }
+    let body=null; try{ body=bodyStr?JSON.parse(bodyStr):null; }catch(e){ return refuse('The request body is not valid JSON.'); }
 
     if(m==='GET' && p.id!=null){
       const r=await rowById(env, kind, p.id);
-      if(!r || !on(r.client_id)) return null;
+      if(r && asClient && String(r.client_id)!==asClient && (on(r.client_id)||strict)) return resp({msg:'Record not found'}, 404);
+      if(!r || !on(r.client_id)) return strict?resp({msg:'Record not found'}, 404):null;
       if(r.deleted) return resp({msg:'Record not found'}, 404);
       const f=p.qs.get('fields'); return resp(pick(ecToRecord(r), f?f.split(',').map(x=>x.trim()):null));
     }
     if(m==='GET'){
-      let tree; try{ tree=ecParseWhere(p.qs.get('where')); }catch(e){ console.error('[fast-ecom]', e.message); return null; }
+      let tree; try{ tree=ecParseWhere(p.qs.get('where')); }catch(e){ console.error('[fast-ecom]', e.message); return refuse('This filter is not supported.'); }
       const cid=ecWhereClient(tree);
-      if(!cid || !on(cid)) return null;
+      if(asClient && cid && cid!==asClient && (on(cid)||strict)) return resp({msg:'client_id mismatch'}, 403);
+      if(!cid) return refuse('A list must be filtered by (client_id,eq,…).');
+      if(!on(cid)) return null;
       const args=[kind, p.tableId];
       const cond=sqlOf(tree, args);
       const limit=Math.max(1, Math.min(MAX_LIMIT, parseInt(p.qs.get('limit')||DEFAULT_LIMIT, 10)||DEFAULT_LIMIT));
@@ -193,9 +214,11 @@ export async function ecServe(env, deps, path, method, bodyStr){
     }
     if(m==='POST' && p.id==null){
       const rows=[].concat(body||[]);
-      if(!rows.length) return null;
+      if(!rows.length) return refuse('Nothing to save.');
       const cid=String(rows[0]?.client_id??'');
-      if(!cid || !on(cid) || rows.some(x=>String(x?.client_id??'')!==cid)) return null;
+      if(asClient && rows.some(x=>String(x?.client_id??'')!==asClient) && (on(cid)||strict)) return resp({msg:'client_id mismatch'}, 403);
+      if(!cid || !on(cid) || rows.some(x=>String(x?.client_id??'')!==cid)) return refuse('Every row must carry this account\'s client_id.');
+      if(rows.some(x=>tooBig(strip(x)))) return resp(TOO_BIG, 413);
       const ids=await nextIds(env, kind, rows.length);
       const t=nowIso();
       for(let k=0; k<rows.length; k++){
@@ -205,15 +228,23 @@ export async function ecServe(env, deps, path, method, bodyStr){
           .bind(kind, ids[k], cid, p.tableId, JSON.stringify(data), t, t).run();
         await enqueue(env, kind, row, 'insert', data);
       }
-      await ecDrainRows(env, deps, kind, ids);
+      await drainAfter(env, deps, kind, ids, opts);
       return resp(Array.isArray(body)?ids.map(Id=>({Id})):{Id:ids[0]});
     }
     if((m==='PATCH'||m==='DELETE') && p.id==null){
       const items=[].concat(body||[]).filter(x=>x&&x.Id!=null);
-      if(!items.length) return null;
+      if(!items.length) return refuse('No Id given.');
       const found=[];
-      for(const it of items){ const r=await rowById(env, kind, it.Id); if(!r) return null; found.push(r); }
-      if(found.some(r=>!on(r.client_id))) return null;
+      for(const it of items){ const r=await rowById(env, kind, it.Id); if(!r) return strict?resp({msg:'Record not found'}, 404):null; found.push(r); }
+      if(asClient && found.some(r=>String(r.client_id)!==asClient) && (strict||found.some(r=>on(r.client_id)))) return resp({msg:'Record not found'}, 404);
+      if(found.some(r=>!on(r.client_id))) return refuse('Record not found', 404);
+      if(m==='PATCH'){
+        if(strict && found.some(r=>r.deleted)) return resp({msg:'Record not found'}, 404);
+        for(let k=0; k<items.length; k++){
+          let cur={}; try{ cur=JSON.parse(found[k].data_json||'{}'); }catch(e){}
+          if(tooBig({...cur, ...strip(items[k])})) return resp(TOO_BIG, 413);
+        }
+      }
       const t=nowIso();
       for(let k=0; k<items.length; k++){
         const r=found[k];
@@ -227,15 +258,16 @@ export async function ecServe(env, deps, path, method, bodyStr){
           await enqueue(env, kind, r, 'delete', {});
         }
       }
-      await ecDrainRows(env, deps, kind, found.map(r=>Number(r.id)));
+      await drainAfter(env, deps, kind, found.map(r=>Number(r.id)), opts);
       return resp(Array.isArray(body)?items.map(x=>({Id:Number(x.Id)})):{Id:Number(items[0].Id)});
     }
-    return null;
+    return strict?resp({msg:'This request is not supported.'}, 400):null;
   }catch(e){
     // Never break a request over Fast Ecom itself — but for an "on" client, falling back to NocoDB
-    // would read/write the backup, so this is logged loudly.
+    // would read/write the backup, so this is logged loudly. Catalogue (strict) gets an error
+    // instead: a write landing only in the backup would look lost.
     console.error('[fast-ecom] serve failed:', e?.message||e, method, String(path).split('?')[0]);
-    return null;
+    return strict?resp({msg:'Saving to the database failed — please try again.'}, 503):null;
   }
 }
 
@@ -274,9 +306,11 @@ export async function ecAfter(env, deps, path, method, bodyStr, res){
   }catch(e){ console.error('[fast-ecom] after', e?.message||e); }
 }
 // A row as NocoDB has it → D1 (id = NocoDB Id, so existing orders keep their numbers).
+const isoOf=(v, dflt)=>{ const ms=Date.parse(String(v||'')); return Number.isFinite(ms)?new Date(ms).toISOString():dflt; };
 async function upsertCopy(env, kind, tableId, rec, fromWrite=false){
   const id=Number(rec.Id); if(!id) return;
   const t=nowIso();
+  rec={...rec, CreatedAt:isoOf(rec.CreatedAt, t), UpdatedAt:isoOf(rec.UpdatedAt, t)};
   await env.DB.prepare(`INSERT INTO ecom_d1_rows (kind, id, client_id, table_id, nocodb_id, data_json, created_at, updated_at, deleted) VALUES (?,?,?,?,?,?,?,?,0)
     ON CONFLICT(kind, id) DO UPDATE SET client_id=excluded.client_id, table_id=excluded.table_id, nocodb_id=excluded.nocodb_id, data_json=excluded.data_json, updated_at=excluded.updated_at, deleted=0`)
     .bind(kind, id, String(rec.client_id??''), tableId, id, JSON.stringify(strip(rec)), String(rec.CreatedAt||t), String(rec.UpdatedAt||t)).run();
@@ -288,6 +322,10 @@ export async function ecEnable(env, deps, clientId, kind, tableId, {by='', newCl
   if(!EC_KINDS.includes(kind) || !tableId || !await ecEnsure(env)) return {ok:false, error:'Fast Ecom is not available.'};
   const cur=await env.DB.prepare(`SELECT state FROM ecom_d1_clients WHERE client_id=? AND kind=?`).bind(String(clientId), kind).first();
   if(cur) return {ok:true, state:cur.state};
+  // Row ids are unique per kind, so every account of a kind must share one NocoDB table (they do —
+  // ta_* / orders are shared tables). Another table for the same kind stays on NocoDB.
+  const other=await env.DB.prepare(`SELECT table_id FROM ecom_d1_clients WHERE kind=? AND table_id<>? LIMIT 1`).bind(kind, String(tableId)).first();
+  if(other) return {ok:false, error:`Another ${kind} table is already in use (${other.table_id}).`};
   const t=nowIso();
   await env.DB.prepare(`INSERT INTO ecom_d1_clients (client_id, kind, table_id, state, enabled_at, enabled_by, switched_at) VALUES (?,?,?,?,?,?,?)`)
     .bind(String(clientId), kind, String(tableId), newClient?'on':'backfilling', t, String(by), newClient?t:null).run();
@@ -416,6 +454,12 @@ async function drain(env, deps, {rowIds=null, kind=null, limit=50, timeoutMs=200
     }
   }
   return out;
+}
+// opts.waitUntil (the dashboard passthrough): copy to NocoDB after the response, so a slow NocoDB
+// never holds up a save; otherwise right away with a short time limit.
+async function drainAfter(env, deps, kind, ids, opts){
+  if(opts?.waitUntil){ opts.waitUntil(ecDrainRows(env, deps, kind, ids)); return; }
+  await ecDrainRows(env, deps, kind, ids);
 }
 // Right after a write: try to copy just those rows to NocoDB now (short time limit); anything that
 // doesn't go through stays queued for the cron.

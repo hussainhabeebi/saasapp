@@ -1,4 +1,4 @@
-const CACHE = 'lv-v18';
+const CACHE = 'lv-v19';
 const OFFLINE_URL = '/offline.html';
 const ASSETS = [
   OFFLINE_URL,
@@ -58,4 +58,40 @@ self.addEventListener('fetch', e => {
       return res;
     }).catch(() => cached))
   );
+});
+
+// Inbox Pro alerts. Pushes arrive empty (no message text goes through the push service); the
+// service worker asks Leadvyne what to show for this device's subscription.
+const IP_WORKER = 'https://leadvyne-api-proxy.leadvyne.workers.dev';
+self.addEventListener('push', e => {
+  e.waitUntil((async () => {
+    let items = [];
+    try {
+      const sub = await self.registration.pushManager.getSubscription();
+      if (sub) {
+        const r = await fetch(IP_WORKER + '/inbox-pro/push/pending', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ endpoint: sub.endpoint }) });
+        items = ((await r.json().catch(() => ({}))).items) || [];
+      }
+    } catch (_) {}
+    // Browsers require a visible notification for every push.
+    if (!items.length) items = [{ title: 'Leadvyne', body: 'New activity in your inbox' }];
+    await Promise.all(items.slice(0, 5).map((it, i) => self.registration.showNotification(it.title || 'Leadvyne', {
+      body: it.body || '', tag: it.lead_id ? 'lead-' + it.lead_id : 'ip-' + Date.now() + '-' + i, renotify: true,
+      icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: { lead_id: it.lead_id || null }
+    })));
+  })());
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const lead = e.notification.data && e.notification.data.lead_id;
+  const target = new URL(lead ? 'dashboard.html?lead=' + encodeURIComponent(lead) : 'dashboard.html', self.registration.scope).href;
+  e.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const w of wins) {
+      if (/\/(dashboard|chats)\.html/.test(w.url)) {
+        try { await w.focus(); if (lead) w.postMessage({ type: 'ip-open-lead', lead_id: lead }); return; } catch (_) {}
+      }
+    }
+    await self.clients.openWindow(target);
+  })());
 });

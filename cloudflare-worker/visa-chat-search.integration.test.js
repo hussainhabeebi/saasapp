@@ -97,10 +97,13 @@ test('Airindia chat style: catalogue questions get the catalogue, never "our tea
   const { engineHandleAirIndia } = await import('./worker.js');
   const DB=new D1Database(),env={DB,NOCODB_BASE:'https://nc.test',NOCODB_TOKEN:'nc',GEMINI_API_KEY:'k',AIRINDIA_FLOW_DELAY_MS:5};
   const visas=[
-    {Id:1,client_id:'7',visa_country:'DUBAI',visa_type:'single_entry',duration:'60_days',adult_price:460,currency:'AED',processing_time:'1-3 Working Days',entry_type:'VISIT VISA',required_documents:'Passport\nPhoto',status:'active'},
+    {Id:1,client_id:'7',visa_country:'DUBAI',visa_type:'single_entry',duration:'60_days',adult_price:460,currency:'AED',processing_time:'1-3 Working Days',entry_type:'VISIT VISA',required_documents:'Passport\nPhoto',status:'active',
+      image_url:'https://files.test/dubai.jpg',video_url:'https://files.test/dubai.mp4',pdf_url:'https://files.test/dubai.pdf'},
     {Id:2,client_id:'7',visa_country:'DUBAI',visa_type:'single_entry',duration:'30_days',adult_price:350,currency:'AED',entry_type:'VISIT VISA',status:'active'},
     {Id:3,client_id:'7',visa_country:'SALAM AIR SHARJAH',visa_type:'single_entry',duration:'30_days',adult_price:1550,currency:'AED',status:'active'},
   ];
+  const files={'https://files.test/dubai.jpg':['image/jpeg','JPEGDATA'],'https://files.test/dubai.mp4':['video/mp4','MP4DATA'],'https://files.test/dubai.pdf':['application/pdf','%PDF-1.4 x']};
+  const attachments=[];
   const packages=[{Id:9,client_id:'7',name:'Baku 4N/5D',destination:'Baku',nights:4,currency:'AED',sell_price:1999,keywords:'baku, azerbaijan',inclusions:'["Flights","Hotel"]'}];
   const realFetch=globalThis.fetch,meta=[],chatwoot=[],prompts=[];
   let aiReply={known:false,answer:'',topic:'',book:false,agent:false};
@@ -111,7 +114,8 @@ test('Airindia chat style: catalogue questions get the catalogue, never "our tea
     if(u.startsWith('https://nc.test/api/v2/tables/tpk/'))return Response.json({list:packages});
     if(u.startsWith('https://nc.test/api/v2/tables/'))return Response.json({list:[]});
     if(u.startsWith('https://graph.facebook.com/')){meta.push(JSON.parse(opts.body));return new Response('{}');}
-    if(u.startsWith('https://cw.test/')){const b=opts.body;chatwoot.push(typeof b==='string'?b:(b?.get?String(b.get('content')||''):''));return new Response('{"id":1}');}
+    if(files[u])return new Response(files[u][1],{headers:{'content-type':files[u][0]}});
+    if(u.startsWith('https://cw.test/')){const b=opts.body;const f=b?.get?.('attachments[]');if(f)attachments.push({name:f.name,type:f.type});chatwoot.push(typeof b==='string'?b:(b?.get?String(b.get('content')||''):''));return new Response('{"id":1}');}
     return new Response('{}',{status:404});
   };
   try{
@@ -133,7 +137,12 @@ test('Airindia chat style: catalogue questions get the catalogue, never "our tea
     assert.match(r.turn.text,/AED 460/);
     const cw=chatwoot.length;
     await r.turn.deliver();
-    assert.ok(chatwoot.slice(cw).some(b=>b.includes('AED 460')));
+    // The visa's photo, video and PDF go first, then its details.
+    assert.deepEqual(attachments.map(a=>a.type),['image/jpeg','video/mp4','application/pdf']);
+    assert.deepEqual(attachments.map(a=>a.name),['photo.jpg','video.mp4','DUBAI-Single-Entry-Visa.pdf']);
+    const sentNow=chatwoot.slice(cw);
+    assert.equal(sentNow[0],'*DUBAI Single Entry Visa*','the first file carries the name');
+    assert.ok(sentNow.findIndex(b=>b.includes('AED 460'))>2,'details after the files');
 
     // A package named by its keywords → that package.
     r=await engineHandleAirIndia(env,c,7,state,phone,'','baku trip price?','text');
@@ -145,9 +154,70 @@ test('Airindia chat style: catalogue questions get the catalogue, never "our tea
     assert.match(prompts.at(-1),/Our products/);
     assert.match(prompts.at(-1),/DUBAI/);
 
-    // Out of scope with no AI topic → the topic is taken from the message.
+    // Out of scope → no reply; the bot waits for the next question.
     aiReply={known:false,answer:'',topic:'',book:false,agent:false};
     r=await engineHandleAirIndia(env,c,7,state,phone,'','canton fair details pls','text');
-    assert.equal(r.turn.text,'Our team will connect with you about *canton fair details* shortly 🙏');
+    assert.deepEqual(r,{silent:true,reason:'not-in-scope'});
+  }finally{ globalThis.fetch=realFetch; }
+});
+
+test('Airindia: a package books through its booking link when it has one, else manually through the team', async()=>{
+  const { engineHandleAirIndia } = await import('./worker.js');
+  const DB=new D1Database(),env={DB,NOCODB_BASE:'https://nc.test',NOCODB_TOKEN:'nc',GEMINI_API_KEY:'k',AIRINDIA_FLOW_DELAY_MS:5};
+  const packages=[
+    {Id:9,client_id:'7',name:'Baku 4N/5D',destination:'Baku',nights:4,currency:'AED',sell_price:1999,keywords:'baku',booking_url:'https://book.tripcod.test/baku'},
+    {Id:10,client_id:'7',name:'Desert Safari',destination:'Dubai',nights:0,currency:'AED',sell_price:150,keywords:'desert safari, safari'},
+  ];
+  const realFetch=globalThis.fetch,meta=[],chatwoot=[];
+  globalThis.fetch=async(url,opts={})=>{
+    const u=String(url);
+    if(u.includes('generativelanguage.googleapis.com'))return Response.json({candidates:[{content:{parts:[{text:'{"known":false,"answer":"","book":false,"agent":false}'}]}}]});
+    if(u.startsWith('https://nc.test/api/v2/tables/tpk/'))return Response.json({list:packages});
+    if(u.startsWith('https://nc.test/api/v2/tables/'))return Response.json({list:[]});
+    if(u.startsWith('https://graph.facebook.com/')){meta.push(JSON.parse(opts.body));return new Response('{}');}
+    if(u.startsWith('https://cw.test/')){const b=opts.body;chatwoot.push(typeof b==='string'?b:(b?.get?String(b.get('content')||''):''));return new Response('{"id":1}');}
+    return new Response('{}',{status:404});
+  };
+  try{
+    const c={Id:7,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',ta_table_ids:JSON.stringify({packages:'tpk',visas:'tvi',umrah_groups:'tum'}),
+      chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
+    const state={convId:'61',stage:'new'};
+
+    // With a booking link: the package details, then a Book Now button that opens the link.
+    let phone='+919778400101';
+    await engineHandleAirIndia(env,c,7,state,phone,'','hi','text');
+    let r=await engineHandleAirIndia(env,c,7,state,phone,'','TPORTAL:packages:9','text');
+    await r.turn.deliver();
+    let cta=meta.at(-1).interactive;
+    assert.equal(cta.type,'cta_url');
+    assert.equal(cta.action.parameters.display_text,'Book Now');
+    assert.equal(cta.action.parameters.url,'https://book.tripcod.test/baku');
+    // "I want to book" right after → the same link.
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','I want to book','text');
+    assert.equal(r.turn.intent,'BOOKING');
+    await r.turn.deliver();
+    assert.equal(meta.at(-1).interactive.action.parameters.url,'https://book.tripcod.test/baku');
+
+    // Without a link: ✅ Book Now → the booking details → the team (handover + trip + note).
+    phone='+919778400102';
+    await engineHandleAirIndia(env,c,7,state,phone,'','hi','text');
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','TPORTAL:packages:10','text');
+    const m0=meta.length,c0=chatwoot.length;
+    await r.turn.deliver();
+    assert.equal(meta.slice(m0).filter(m=>m.interactive?.type==='cta_url').length,0,'no booking link to open');
+    // ✅ Book Now / 📋 Menu go out as quick-reply buttons under the question.
+    assert.ok(chatwoot.slice(c0).includes('Would you like to book this? 👇'));
+    const bookId='TENQUIRE:packages:10';
+    r=await engineHandleAirIndia(env,c,7,state,phone,'',bookId,'text');
+    assert.equal(r.turn.text,'👍 Great choice — *Desert Safari*.\nPlease send your travel date, number of travellers (adults / children) and your full name.');
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','12 Dec, 2 adults 1 child, Farhan','text');
+    assert.equal(r.turn.text,'Thanks 👍 Our team will confirm availability and the final price for *Desert Safari* here shortly.');
+    assert.equal(r.turn.next,'human_handover');
+    assert.equal(r.turn.qualAnswers.booking_item,'Desert Safari');
+    assert.equal(r.turn.qualAnswers.destination,'Dubai');
+    assert.ok(r.turn.tripRequest,'filed as a trip request');
+    const cw=chatwoot.length;
+    await r.turn.deliver();
+    assert.ok(chatwoot.slice(cw).some(b=>/Booking request — Desert Safari[\s\S]*Farhan/.test(b)),'private note for the team');
   }finally{ globalThis.fetch=realFetch; }
 });

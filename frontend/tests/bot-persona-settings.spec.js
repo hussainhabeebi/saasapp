@@ -1,4 +1,4 @@
-// Settings → Persona & Tone → 🧑 Human-like chat: fourteen bot_config switches (cloudflare-worker/bot-persona.js).
+// Settings → Persona & Tone → 🧑 Human-like chat: fifteen bot_config switches (cloudflare-worker/bot-persona.js).
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dashboardUrl = 'file://' + path.resolve(__dirname, '../dashboard.html');
 const KEYS = ['bp_split_messages', 'bp_ban_phrases', 'bp_calm_punctuation', 'bp_mirror_customer', 'bp_answer_first', 'bp_one_question',
-  'bp_read_typing', 'bp_human_hours', 'bp_refer_back', 'bp_empathy', 'bp_back_off', 'bp_media_guard', 'bp_previous_answers', 'bp_strict_relevance'];
+  'bp_read_typing', 'bp_human_hours', 'bp_refer_back', 'bp_empathy', 'bp_back_off', 'bp_media_guard', 'bp_previous_answers', 'bp_strict_relevance', 'bp_silent_unknown'];
 
 async function setup(page, botConfig) {
   await page.route('**/*', route => new URL(route.request().url()).protocol === 'file:' ? route.continue() : route.fulfill({ json: { list: [] } }));
@@ -21,14 +21,14 @@ async function setup(page, botConfig) {
   }, botConfig);
 }
 
-test('the card lists all fourteen switches, off by default', async ({ page }) => {
+test('the card lists all fifteen switches, off by default', async ({ page }) => {
   await setup(page, {});
   const card = page.locator('#bpCard');
   await expect(card).toContainText('🧑 Human-like chat');
   for (const key of KEYS) await expect(card.locator('#cfg_' + key)).toHaveValue('No');
   await expect(card).toContainText('Sunday');
   // @ts-ignore — the dashboard script with the new handlers parsed and ran
-  expect(await page.evaluate(() => typeof bpApplyAll === 'function' && Array.isArray(BP_TOGGLE_KEYS) && BP_TOGGLE_KEYS.length)).toBe(14);
+  expect(await page.evaluate(() => typeof bpApplyAll === 'function' && Array.isArray(BP_TOGGLE_KEYS) && BP_TOGGLE_KEYS.length)).toBe(15);
 });
 
 test('saved switches load, and Save keeps other bot settings', async ({ page }) => {
@@ -54,7 +54,8 @@ test('"Turn all on" selects every switch', async ({ page }) => {
   await setup(page, {});
   // @ts-ignore
   await page.evaluate(() => bpApplyAll());
-  for (const key of KEYS.filter(k => k !== 'bp_strict_relevance')) await expect(page.locator('#cfg_' + key)).toHaveValue('Yes');
+  for (const key of KEYS.filter(k => k !== 'bp_strict_relevance' && k !== 'bp_silent_unknown')) await expect(page.locator('#cfg_' + key)).toHaveValue('Yes');
+  await expect(page.locator('#cfg_bp_silent_unknown')).toHaveValue('No');
   // 🎯 Reply only when needed hands photos to the team — never switched on by "Turn all on".
   await expect(page.locator('#cfg_bp_strict_relevance')).toHaveValue('No');
   await expect(page.locator('#saveBotPersonaMsg')).toContainText('press Save');
@@ -88,4 +89,17 @@ test('🎯 Reply only when needed saves its photo reply and wait options', async
   // @ts-ignore
   saved = JSON.parse((await page.evaluate(() => window.__saved))[1].bot_config);
   expect(saved).toEqual({ bp_strict_relevance: true, bp_strict_wait_s: 0, bp_strict_media_reply: 'silent', rq_dedupe: true });
+});
+
+test('🤫 Silent for unknown questions saves as bp_silent_unknown and loads back', async ({ page }) => {
+  await setup(page, { bp_silent_unknown: true });
+  // @ts-ignore
+  await page.evaluate(() => populateBotBehaviorPage());
+  await expect(page.locator('#cfg_bp_silent_unknown')).toHaveValue('Yes');
+  await expect(page.locator('#bpSilentBlock')).toContainText('Silent for unknown questions');
+  await page.evaluate(() => { document.getElementById('cfg_bp_silent_unknown').value = 'No'; document.getElementById('saveBotPersona').click(); });
+  // @ts-ignore
+  await expect.poll(() => page.evaluate(() => window.__saved.length)).toBe(1);
+  // @ts-ignore
+  expect(JSON.parse((await page.evaluate(() => window.__saved))[0].bot_config)).toEqual({});
 });

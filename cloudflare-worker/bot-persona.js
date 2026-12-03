@@ -1,5 +1,5 @@
 // ── Human-like chat (Settings → Persona & Tone → 🧑 Human-like chat) ─────────────────────────────
-// Fourteen separate bot_config toggles that make bot replies read like a person typing on WhatsApp.
+// Fifteen separate bot_config toggles that make bot replies read like a person typing on WhatsApp.
 // Every one is OFF unless the account switches it on, so an existing account's bot behaves exactly as
 // before. The module is pure (no worker.js imports) so each rule is unit-tested on its own;
 // worker.js and followup-v3.js do the wiring.
@@ -27,9 +27,12 @@
 //                        unclear, answer only what was asked, one welcome only, and wait for the
 //                        customer to finish a burst of messages (bp_strict_wait_s, default 20 s).
 //                        Options: bp_strict_media_reply 'silent' = no "received" line for a photo.
+//   bp_silent_unknown    "Silent for unknown questions": a question outside the business, or one the
+//                        bot's information does not answer, gets no reply at all; the bot waits for
+//                        the customer's next question. The AI writes SILENT, which is never sent.
 
 export const BP_TOGGLES=['bp_split_messages','bp_ban_phrases','bp_calm_punctuation','bp_mirror_customer','bp_answer_first','bp_one_question',
-  'bp_read_typing','bp_human_hours','bp_refer_back','bp_empathy','bp_back_off','bp_media_guard','bp_previous_answers','bp_strict_relevance'];
+  'bp_read_typing','bp_human_hours','bp_refer_back','bp_empathy','bp_back_off','bp_media_guard','bp_previous_answers','bp_strict_relevance','bp_silent_unknown'];
 
 export const BP_HUMAN_HOURS_START=9;   // first local hour a follow-up may go out
 export const BP_HUMAN_HOURS_END=20;    // follow-ups stop at 8 PM local time
@@ -61,6 +64,7 @@ export const BP_RULES={
   empathy:'EMPATHY: If the customer is upset or reports a problem (complaint, delay, damaged or wrong item, refund, payment issue), start by acknowledging it in a few words ("Oh no, sorry about that"), then help fix it. No selling, offers or upsell in that reply.',
   previous_answers:'KNOW WHAT WAS ALREADY SAID: Before you write, read every earlier message from our side in the Recent Conversation (your own replies, each short message of a reply that was sent in parts, staff messages and any brochure or file already sent). Build on them: never send the same answer again, never re-introduce yourself or re-send a welcome, and keep prices and details consistent with what was said. If the customer asks again something that was already answered, do not repeat that answer word for word: say it was shared above (e.g. "I sent the brochure above"), add only what is new or more specific, or ask what part is unclear.',
   strict_relevance:'REPLY ONLY WHEN NEEDED: (1) Answer only what the customer asked in this message. Do not add offers, menus, booking steps ("book option 1"), payment or safety warnings, or other services they did not ask about. Two short lines are enough. (2) If the message is unclear or only a few words (e.g. "Emirates ID", "visa", "price"), do not guess: ask ONE short question with 2-3 likely options from our services (e.g. "Is this for a visa, an Emirates ID renewal or a ticket?") and write nothing else. (3) Never ask the customer to send or resend a photo, ID, passport, visa copy or any document, and never say you could not see or open something they sent; our team checks files. (4) If our side has already sent any message in this chat, do not greet or welcome again ("Hi, welcome to …", "How can I help you today?"): reply directly.',
+  silent_unknown:'STAY SILENT WHEN YOU DO NOT KNOW: If the customer\'s message is a question that has nothing to do with our business (general knowledge, news, maths, coding, other companies, personal advice, jokes), or asks about our business something the information above does not answer, do not guess, do not apologise, do not say you will check and do not hand over: write only the single word SILENT and nothing else. That reply is never sent; the bot simply waits for the customer\'s next question. This rule comes before "WHEN UNSURE, CHECK". Greetings, thanks, "ok", short or unclear messages that may be about our services, and anything the information above does answer are NOT unknown: reply to those normally.',
   back_off:'DON\'T PUSH: If the customer replies coldly or briefly ("ok", "will check", "later", "not now", "hmm"), or says they will decide later, do not push or repeat the offer. Reply with one short friendly line, ask nothing, and leave the door open. Mention an offer or next step at most once every two or three replies.',
 };
 
@@ -261,11 +265,19 @@ export function bpOneQuestion(text){
 export function bpPolishReply(cfg, text, {botSpoke=false}={}){
   let t=String(text||'');
   if(!cfg?.any || !t.trim()) return t;
+  if(cfg.silent_unknown && bpIsSilentReply(t)) return t;
   if(cfg.strict_relevance){ t=bpStripResendAsk(t); if(botSpoke) t=bpStripRepeatGreeting(t); }
   if(cfg.ban_phrases) t=bpStripBotPhrases(t);
   if(cfg.one_question) t=bpOneQuestion(t);
   if(cfg.calm_punctuation) t=bpCalmPunctuation(t);
   return t.trim()||String(text||'').trim();
+}
+
+// ── Silent for unknown questions (bp_silent_unknown) ─────────────────────────────────────────────
+// The AI's "say nothing" answer: a line that is only SILENT (any case, optional [ ] * . : around it).
+const SILENT_LINE_RE=/^[ \t]*[\[(]{0,2}[ \t]*\**[ \t]*SILENT[ \t]*\**[ \t]*[\])]{0,2}[ \t]*[.:!]?[ \t]*$/im;
+export function bpIsSilentReply(text){
+  return SILENT_LINE_RE.test(String(text||''));
 }
 
 // ── Reply only when needed (bp_strict_relevance) ─────────────────────────────────────────────────

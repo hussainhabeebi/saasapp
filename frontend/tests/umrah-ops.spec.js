@@ -5,6 +5,8 @@ import { test, expect } from '@playwright/test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import zlib from 'node:zlib';
+import fs from 'node:fs';
 import { handleUmrahOps } from '../../cloudflare-worker/umrah-ops-routes.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -173,6 +175,617 @@ test.describe('travel workspace nav', () => {
     await open(page, { industry: 'travel', ta_enabled: 'No', umrah_ops_enabled: 'Yes' });
     await expect(page.locator('#travelNav .dnTab[data-page="tvumrahops"]')).toHaveCount(0);
   });
+});
+
+test('Visas: the small Edit button changes a standalone visa\'s price and the balance follows', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await page.click('text=🛂 Visas');
+  await page.click('button:has-text("+ New visa application")');
+  await page.locator('#vF [name=price]').fill('550');
+  await page.locator('.vapp').first().locator('[name=full_name]').fill('Zuhara Usman');
+  await page.click('#modal button:has-text("Create")');
+  await expect(page.locator('#app tbody tr')).toContainText('550');
+  await page.click('#app tbody tr button:has-text("Edit")');
+  await expect(page.locator('#veF [name=price]')).toHaveValue('550');
+  await page.locator('#veF [name=price]').fill('600');
+  await page.locator('#veF [name=discount]').fill('25');
+  // Applicant and visa details are edited in the same form.
+  await expect(page.locator('#veF [name=full_name]')).toHaveValue('Zuhara Usman');
+  await page.locator('#veF [name=full_name]').fill('ZUHARA USMAN K');
+  await page.locator('#veF [name=passport_no]').fill('an708990');
+  await page.locator('#veF [name=nationality]').fill('INDIA');
+  const types = await page.locator('#veF [name=visa_type] option').allTextContents();
+  await page.locator('#veF [name=visa_type]').selectOption(types[types.length - 1]);
+  await page.click('#modal button:has-text("Save")');
+  await expect(page.locator('#app tbody tr')).toContainText('575');
+  await expect(page.locator('#app tbody tr')).toContainText('ZUHARA USMAN K');
+  await expect(page.locator('#app tbody tr')).toContainText('AN708990 INDIA');
+  await expect(page.locator('#app tbody tr')).toContainText(types[types.length - 1]);
+  await page.click('#app tbody tr button:has-text("Open")');
+  await page.click('#modal button:has-text("History")');
+  await expect(page.locator('#modal')).toContainText('price: 550→600');
+  await expect(page.locator('#modal')).toContainText('full_name: Zuhara Usman→ZUHARA USMAN K');
+  await expect(page.locator('#modal')).toContainText('passport_no: →AN708990');
+  await page.click('#modal button:has-text("✕")');
+  // Customer pays 700 → Overpaid by 125; the popup offers to correct the price or refund the extra.
+  await page.click('#app tbody tr button:has-text("Open")');
+  await page.click('#modal button:has-text("+ Take payment")');
+  await page.locator('#payF [name=amount]').fill('700');
+  await page.locator('#payF [name=method]').selectOption({ index: 0 });
+  const popup = page.waitForEvent('popup');
+  await page.click('#modal button:has-text("Save & print receipt")');
+  await (await popup).close();
+  await expect(page.locator('#app tbody tr')).toContainText('Overpaid · +QAR 125');
+  await page.click('#app tbody tr button:has-text("Open")');
+  await expect(page.locator('#modal')).toContainText('QAR 125 extra');
+  await page.click('#modal button:has-text("Refund QAR 125")');
+  await expect(page.locator('#rfF [name=deduction]')).toHaveValue('575');
+  await page.click('#modal button:has-text("Cancel")');
+  // Correcting the price instead: the form previews the result before saving.
+  await page.click('#app tbody tr button:has-text("Open")');
+  await page.click('#modal button:has-text("Correct price")');
+  await page.locator('#veF [name=price]').fill('725');
+  await expect(page.locator('#vePrev')).toContainText('Paid');
+  await expect(page.locator('#vePrev')).not.toContainText('Overpaid');
+  await page.click('#modal button:has-text("Save")');
+  await expect(page.locator('#app tbody tr')).toContainText('Paid');
+  await expect(page.locator('#app tbody tr')).not.toContainText('Overpaid');
+});
+
+// A real (deflate-compressed) .xlsx, the way Excel saves it: shared strings, a title row above the header.
+function xlsx(rows) {
+  const strs = [], si = v => { let i = strs.indexOf(v); if (i < 0) { strs.push(v); i = strs.length - 1; } return i; };
+  const col = i => String.fromCharCode(65 + i), xe = v => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const sheet = `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rows.map((r, ri) => r ? `<row r="${ri + 1}">${r.map((v, ci) => v === '' ? '' : typeof v === 'number' ? `<c r="${col(ci)}${ri + 1}"><v>${v}</v></c>` : `<c r="${col(ci)}${ri + 1}" t="s"><v>${si(v)}</v></c>`).join('')}</row>` : '').join('')}</sheetData></worksheet>`;
+  const files = {
+    '[Content_Types].xml': '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
+    'xl/workbook.xml': '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Trip" sheetId="1" r:id="rId7"/></sheets></workbook>',
+    'xl/_rels/workbook.xml.rels': '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId7" Type="worksheet" Target="worksheets/trip.xml"/></Relationships>',
+    'xl/worksheets/trip.xml': sheet,
+    'xl/sharedStrings.xml': `<?xml version="1.0"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${strs.map(v => `<si><t>${xe(v)}</t></si>`).join('')}</sst>`,
+  };
+  const parts = [], central = []; let off = 0;
+  for (const [name, text] of Object.entries(files)) {
+    const nm = Buffer.from(name), raw = Buffer.from(text), data = zlib.deflateRawSync(raw), crc = zlib.crc32 ? zlib.crc32(raw) : 0;
+    const h = Buffer.alloc(30); h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(8, 8); h.writeUInt32LE(crc, 14); h.writeUInt32LE(data.length, 18); h.writeUInt32LE(raw.length, 22); h.writeUInt16LE(nm.length, 26);
+    const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(8, 10); c.writeUInt32LE(crc, 16); c.writeUInt32LE(data.length, 20); c.writeUInt32LE(raw.length, 24); c.writeUInt16LE(nm.length, 28); c.writeUInt32LE(off, 42);
+    parts.push(h, nm, data); central.push(c, nm); off += 30 + nm.length + data.length;
+  }
+  const cd = Buffer.concat(central), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(Object.keys(files).length, 8); end.writeUInt16LE(Object.keys(files).length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(off, 16);
+  return Buffer.concat([...parts, cd, end]);
+}
+
+async function newDeparture(page) {
+  await page.click('text=🚌 Departures');
+  await page.click('button:has-text("+ New departure")');
+  const f = page.locator('#depF');
+  await f.locator('[name=depart_date]').fill('2026-11-30');
+  await f.locator('[name=rate_adult]').fill('650');
+  await f.locator('[name=visa_rate]').fill('450');
+  await page.click('#modal button:has-text("Save")');
+  await expect(page.locator('#app')).toContainText('free of');
+}
+
+test('Import: an Excel trip sheet with a title row, totals and a Family column is imported in sheet order', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await newDeparture(page);
+  const buf = xlsx([
+    ['AL QSWAA — 30 NOV TRIP'],
+    null,
+    ['Sr', 'Name', 'Passport No', 'Passport Expiry', 'Nationality', 'Mobile', 'Family / bachelor', 'Visa price', 'Group No'],
+    [1, 'JAFAR SATHIK', 'M1234567', 47000, 'INDIA', '55001122', 'Family', 450, 'F1'],
+    [2, 'NISVAN FATHIMA', 'M7654321', '12/05/2030', 'INDIA', '', 'Family', 450, 'F1'],
+    [3, 'EYAD HAYTHAM', 'K1111111', 47500, 'SUDAN', '55003344', 'Bachelor', 450, 'B1'],
+    [4, 'ZUHARA USMAN', 'AN708990', 47600, 'INDIA', '55005566', 'Family', 450, 'F2'],
+    ['', 'Pipeline Value (Active)', '', '', '', '', '', 1800, ''],
+    ['', 'Weighted Forecast', '', '', '', '', '', 900, ''],
+  ]);
+  await page.click('button:has-text("Import sheet")');
+  await page.locator('#impFileIn').setInputFiles({ name: 'trip.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: buf });
+  // Header found below the title; "Family / bachelor" is not used as the group key, "Visa price" is not a visa number.
+  await expect(page.locator('#impHr')).toHaveValue('2');
+  await expect(page.locator('#impMap [data-f=group]')).toHaveValue('8');
+  await expect(page.locator('#impMap [data-f=visa_number]')).toHaveValue('-1');
+  await expect(page.locator('#impMap [data-f=phone]')).toHaveValue('5');
+  // Preview: 3 bookings in sheet order, totals rows flagged and unticked.
+  const rows = page.locator('#impRows tr');
+  await expect(rows).toHaveCount(5);
+  await expect(rows.nth(0)).toContainText('JAFAR SATHIK');
+  await expect(rows.nth(0)).toContainText('4–5');
+  await expect(rows.nth(3)).toContainText('looks like a total');
+  await expect(rows.nth(3).locator('input')).not.toBeChecked();
+  await expect(page.locator('#impCount')).toHaveText('3 bookings · 4 travellers will be imported');
+  await page.click('#impGo');
+  await expect(page.locator('#impErr')).toContainText('3 bookings created');
+  await page.click('#modal button:has-text("Cancel")');
+  const bk = page.locator('#bkTable tbody tr');
+  await expect(bk).toHaveCount(3);
+  await expect(bk.nth(0)).toContainText('UB-000001');
+  await expect(bk.nth(0)).toContainText('JAFAR SATHIK, NISVAN FATHIMA');
+  await expect(bk.nth(2)).toContainText('ZUHARA USMAN');
+  await expect(page.locator('#app')).not.toContainText('Pipeline Value');
+  // Passport expiry from the Excel date serial (47000 → 4 Sep 2028).
+  await bk.nth(0).click();
+  await expect(page.locator('#modal')).toContainText(/exp 04 Sept? 2028/);
+});
+
+test('Departure: summary per trip and per bus, Edit button with discount, cancelled hidden', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await newDeparture(page);
+  await page.click('button:has-text("+ Add bus")');
+  await page.locator('#busF [name=label]').fill('Bus 2');
+  await page.click('#modal button:has-text("Save")');
+  const book = async (names, bus) => {
+    await page.click('button:has-text("+ New booking")');
+    if (bus) { const sel = page.locator('#bkHead [name=bus_id]'); await sel.selectOption(await sel.locator('option', { hasText: bus }).getAttribute('value')); }
+    for (let i = 0; i < names.length; i++) {
+      if (i) await page.click('button:has-text("+ Add traveller")');
+      await page.locator(`#pxList .px[data-i="${i}"] [data-k=full_name]`).fill(names[i]);
+      await page.locator(`#pxList .px[data-i="${i}"] [data-k=passport_no]`).fill('P' + names[i]);
+    }
+    await page.click('#bkSave');
+    await expect(page.locator('#modal')).toContainText('UB-');
+    await page.click('#modal .mh button:has-text("✕")');
+  };
+  await book(['Ali', 'Sara']);
+  await book(['Omar'], 'Bus 2');
+  await book(['Junk']);
+  // Cancel the junk booking: it disappears behind a toggle.
+  await page.locator('#bkTable tbody tr', { hasText: 'Junk' }).click();
+  page.once('dialog', d => d.accept('test'));
+  await page.click('#modal button:has-text("Cancel booking")');
+  await page.locator('#modal .mh button:has-text("✕")').click().catch(() => {});
+  await expect(page.locator('#bkTable tbody tr')).toHaveCount(2);
+  await page.click('button:has-text("Show cancelled (1)")');
+  await expect(page.locator('#bkTable tbody tr')).toHaveCount(3);
+  await page.click('button:has-text("Hide cancelled")');
+  // Whole-trip summary: 3 travellers, 3 × (650 + 450) billed.
+  await expect(page.locator('#depSum')).toContainText('Whole trip');
+  await expect(page.locator('#depSum')).toContainText('Travellers3');
+  await expect(page.locator('#depSum')).toContainText('QAR 3,300');
+  // One bus at a time.
+  await page.click('#busSwitch button:has-text("Bus 2")');
+  await expect(page.locator('#depSum')).toContainText('Summary · Bus 2');
+  await expect(page.locator('#depSum')).toContainText('Travellers1');
+  await expect(page.locator('#depSum')).toContainText('QAR 1,100');
+  await expect(page.locator('#bkTable tbody tr')).toHaveCount(1);
+  await page.click('#busSwitch button:has-text("Whole trip")');
+  // Discount from the row's Edit button.
+  await page.locator('#bkTable tbody tr', { hasText: 'Ali' }).locator('button:has-text("Edit")').click();
+  await page.locator('#bkHead [name=discount]').fill('200');
+  await page.click('#bkSave');
+  await expect(page.locator('#modal')).toContainText('− QAR 200');
+  await page.click('#modal .mh button:has-text("✕")');
+  await expect(page.locator('#bkTable tbody tr', { hasText: 'Ali' })).toContainText('discount QAR 200');
+  await expect(page.locator('#depSum')).toContainText('QAR 3,100');
+  await expect(page.locator('#depSum')).toContainText('after QAR 200 discount');
+});
+
+test('Import template round-trips, and duplicate passports are flagged before import', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await newDeparture(page);
+  await page.click('button:has-text("Import sheet")');
+  const dl = page.waitForEvent('download');
+  await page.click('button:has-text("Download import template")');
+  const file = await dl;
+  expect(file.suggestedFilename()).toBe('Umrah import template.xlsx');
+  const tpl = fs.readFileSync(await file.path());
+  // The template maps itself: every column is recognised.
+  await page.locator('#impFileIn').setInputFiles({ name: 'tpl.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: tpl });
+  await expect(page.locator('#impHr')).toHaveValue('0');
+  for (const [f, i] of [['group', 0], ['full_name', 1], ['passport_no', 2], ['passport_expiry', 3], ['nationality', 4], ['gender', 5], ['dob', 6], ['phone', 7], ['relationship', 8], ['pax_type', 9], ['visa_number', 10]])
+    await expect(page.locator(`#impMap [data-f=${f}]`)).toHaveValue(String(i));
+  await expect(page.locator('#impCount')).toHaveText('2 bookings · 4 travellers will be imported');
+  await page.click('#impGo');
+  await expect(page.locator('#impErr')).toContainText('2 bookings created');
+  await page.click('#modal button:has-text("Cancel")');
+  await page.locator('#bkTable tbody tr').first().click();
+  await expect(page.locator('#modal')).toContainText('AYAAN MOHAMMED');
+  await expect(page.locator('#modal')).toContainText('Child');
+  await page.click('#modal .mh button:has-text("✕")');
+  // Same sheet again, plus one passport typed twice: already-booked and repeated rows start unticked.
+  const again = xlsx([
+    ['Group No', 'Full name', 'Passport No', 'Mobile'],
+    ['F1', 'MOHAMMED ABDUL RAHMAN', 'N1234567', '+974 5550 1111'],
+    ['X1', 'NEW PERSON', 'Z5555555', '+974 5550 3333'],
+    ['X2', 'NEW PERSON AGAIN', 'z555 5555', '+974 5550 4444'],
+  ]);
+  await page.click('button:has-text("Import sheet")');
+  await page.locator('#impFileIn').setInputFiles({ name: 'again.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: again });
+  const rows = page.locator('#impRows tr');
+  await expect(rows.nth(0)).toContainText('already on this trip · UB-000001');
+  await expect(rows.nth(0).locator('input')).not.toBeChecked();
+  await expect(rows.nth(1).locator('input')).toBeChecked();
+  await expect(rows.nth(2)).toContainText('also in row 3');
+  await expect(rows.nth(2).locator('input')).not.toBeChecked();
+  await expect(page.locator('#impCount')).toHaveText('1 booking · 1 travellers will be imported');
+  await page.click('#modal button:has-text("Cancel")');
+  // On another upcoming trip the same passport is a warning only.
+  await page.click('button:has-text("← All departures")');
+  await page.click('button:has-text("+ New departure")');
+  await page.locator('#depF [name=depart_date]').fill('2027-01-10');
+  await page.click('#modal button:has-text("Save")');
+  await expect(page.locator('#app')).toContainText('free of');
+  await page.click('button:has-text("Import sheet")');
+  await page.locator('#impFileIn').setInputFiles({ name: 'again.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: again });
+  await expect(rows.nth(0)).toContainText('also booked:');
+  await expect(rows.nth(0)).toContainText('UB-000001');
+  await expect(rows.nth(0).locator('input')).toBeChecked();
+});
+
+test('Balance due list with logged WhatsApp reminders; closing a trip locks it until a manager reopens it', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await page.evaluate(() => { const o = window.open; window.open = (u, ...a) => { if (String(u).startsWith('https://wa.me/')) { window._wa = u; return null; } return o.call(window, u, ...a); }; });
+  await page.click('text=🚌 Departures');
+  await page.click('button:has-text("+ New departure")');
+  await page.locator('#depF [name=depart_date]').fill('2026-01-10');
+  await page.locator('#depF [name=return_date]').fill('2026-01-15');
+  await page.locator('#depF [name=rate_adult]').fill('650');
+  await page.click('#modal button:has-text("Save")');
+  await expect(page.locator('#app')).toContainText('free of');
+  for (const [n, ph] of [['Ali', '55501111'], ['Omar', '55502222']]) {
+    await page.click('button:has-text("+ New booking")');
+    await page.locator('#bkHead [name=main_phone]').fill(ph);
+    await page.locator('#pxList .px[data-i="0"] [data-k=full_name]').fill(n);
+    await page.locator('#pxList .px[data-i="0"] [data-k=passport_no]').fill('P' + n);
+    await page.click('#bkSave');
+    await expect(page.locator('#modal')).toContainText('UB-');
+    await page.click('#modal .mh button:has-text("✕")');
+  }
+  // Omar pays in full; Ali still owes.
+  await page.locator('#bkTable tbody tr', { hasText: 'Omar' }).first().click();
+  await page.click('#modal button:has-text("+ Take payment")');
+  await page.locator('#payF [name=method]').selectOption({ index: 0 });
+  const pop = page.waitForEvent('popup').catch(() => null);
+  await page.click('#modal button:has-text("Save & print receipt")');
+  await pop;
+  await expect(page.locator('#modal')).toContainText('Payments Paid');
+  await page.click('#modal .mh button:has-text("✕")');
+  await expect(page.locator('#balDue')).toContainText('1 booking');
+  await expect(page.locator('#balDue')).not.toContainText('Omar');
+  await page.locator('#balDue tr', { hasText: 'Ali' }).locator('button:has-text("Remind")').click();
+  await expect(page.locator('#balDue tr', { hasText: 'Ali' })).toContainText('1×');
+  const wa = await page.evaluate(() => window._wa);
+  expect(wa).toContain('https://wa.me/97455501111?text=');
+  expect(decodeURIComponent(wa)).toContain('has a balance of QAR');
+  // Close: the open balance is listed, the manager closes anyway.
+  await page.click('button:has-text("Close trip")');
+  await expect(page.locator('#closeChecks')).toContainText('1 booking(s) still owe');
+  await page.locator('#closeNote').fill('Ali to pay in office');
+  await page.click('#modal button:has-text("Close anyway")');
+  await expect(page.locator('#tripClosed')).toContainText('Trip closed');
+  await expect(page.locator('#tripClosed')).toContainText('received QAR');
+  await expect(page.locator('button:has-text("+ New booking")')).toHaveCount(0);
+  await expect(page.locator('#app tbody tr button:has-text("Edit")')).toHaveCount(0);
+  await page.locator('#bkTable tbody tr', { hasText: 'Ali' }).first().click();
+  await expect(page.locator('#modal')).toContainText('This trip is closed');
+  await expect(page.locator('#modal button:has-text("+ Take payment")')).toHaveCount(0);
+  await page.click('#modal .mh button:has-text("✕")');
+  // The server refuses changes too.
+  const err = await page.evaluate(async () => { try { await api('POST', '/umrah-ops/payments', { target_type: 'booking', target_id: S.dep.bookings[0].id, amount: 10, method: S.cfg.payment_methods[0] }); return ''; } catch (e) { return e.message; } });
+  expect(err).toContain('trip is closed');
+  // Reopen with a reason.
+  page.once('dialog', d => d.accept('Late payment to record'));
+  await page.click('#tripClosed button:has-text("Reopen")');
+  await expect(page.locator('#tripClosed')).toHaveCount(0);
+  await expect(page.locator('button:has-text("+ New booking")')).toHaveCount(1);
+});
+
+test('Booking: each traveller picks a visa type and a customer-specific visa price', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await newDeparture(page); // adult 650, visa 450
+  await page.click('button:has-text("+ New booking")');
+  const c0 = page.locator('#pxList .px[data-i="0"]');
+  await c0.locator('[data-k=full_name]').fill('SARA SHOUKATH ALI');
+  await expect(c0.locator('[data-k=visa_type]')).toHaveValue('Saudi Umrah');
+  await expect(c0.locator('[data-k=visa_price]')).toHaveAttribute('placeholder', /450/);
+  await c0.locator('[data-k=visa_price]').fill('380');
+  await page.click('button:has-text("+ Add traveller")');
+  const c1 = page.locator('#pxList .px[data-i="1"]');
+  await c1.locator('[data-k=full_name]').fill('ALI AHMED');
+  await c1.locator('[data-k=visa_type]').selectOption('Saudi multiple entry');
+  await c1.locator('[data-k=visa_price]').fill('550');
+  // A traveller who already has a visa: no type / price, existing visa no. instead.
+  await page.click('button:has-text("+ Add traveller")');
+  const c2 = page.locator('#pxList .px[data-i="2"]');
+  await c2.locator('[data-k=full_name]').fill('OWN VISA');
+  await c2.locator('[data-k=visa_need]').selectOption('existing');
+  await expect(c2.locator('[data-k=visa_price]')).toHaveCount(0);
+  await expect(c2.locator('[data-k=visa_number]')).toHaveCount(1);
+  // 3 × 650 + 380 + 550
+  await expect(page.locator('#bkSum')).toContainText('1 × Saudi Umrah @ QAR 380');
+  await expect(page.locator('#bkSum')).toContainText('1 × Saudi multiple entry @ QAR 550');
+  await expect(page.locator('#bkSum')).toContainText('QAR 2,880');
+  await page.click('#bkSave');
+  await expect(page.locator('#modal')).toContainText('Saudi Umrah · QAR 380');
+  await expect(page.locator('#modal')).toContainText('Saudi multiple entry · QAR 550');
+  await expect(page.locator('#modal')).toContainText('QAR 2,880');
+  // Change the price later: booking total and the linked visa application follow.
+  await page.click('#modal button:has-text("Edit booking / discount")');
+  await page.locator('#pxList .px[data-i="0"] [data-k=visa_price]').fill('');
+  await expect(page.locator('#bkSum')).toContainText('1 × Saudi Umrah @ QAR 450');
+  await page.click('#bkSave');
+  await expect(page.locator('#modal')).toContainText('Saudi Umrah · QAR 450');
+  await expect(page.locator('#modal')).toContainText('QAR 2,950');
+  await page.click('#modal .mh button:has-text("✕")');
+  await page.click('text=🛂 Visas');
+  await expect(page.locator('#app tbody tr', { hasText: 'ALI AHMED' })).toContainText('Saudi multiple entry');
+});
+
+test('Cross-links: booking ↔ visa ↔ trip ↔ receipt ↔ refund all open each other', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await newDeparture(page);
+  await page.click('button:has-text("+ New booking")');
+  await page.locator('#bkHead [name=main_phone]').fill('55501111');
+  await page.locator('#pxList .px[data-i="0"] [data-k=full_name]').fill('LINK TEST');
+  await page.click('#bkSave');
+  await expect(page.locator('#modal')).toContainText('UB-000001');
+  // Take a payment so there is a receipt to link from.
+  await page.click('#modal button:has-text("+ Take payment")');
+  await page.locator('#payF [name=amount]').fill('100');
+  await page.locator('#payF [name=method]').selectOption({ index: 0 });
+  const pop = page.waitForEvent('popup'); await page.click('#modal button:has-text("Save & print receipt")'); await (await pop).close();
+  await expect(page.locator('#modal')).toContainText('UB-000001');
+  // Booking → its visa application.
+  await page.click('#modal a.xl:has-text("UV-")');
+    await expect(page.locator('#modal .mh h3')).toContainText('LINK TEST');
+  // Visa → back to its booking (and trip).
+  await page.click('#modal a.xl:has-text("UB-000001") >> nth=0');
+  await expect(page.locator('#modal .mh h3')).toContainText('UB-000001');
+  await expect(page.locator('#depSum')).toBeVisible();
+  // Booking → trip.
+  await page.click('#modal .sub a.xl');
+  await expect(page.locator('#modal')).toBeHidden();
+  await expect(page.locator('#bkTable')).toContainText('LINK TEST');
+  // Payments tab: receipt "For" → booking; refund "For" → booking.
+  await page.locator('#bkTable tbody tr').first().click();
+  await page.click('#modal button:has-text("Request refund")');
+  // The cancellation policy pre-fills the deduction (trip already departed → 100%); staff can override it.
+  await expect(page.locator('#rfF [name=deduction]')).toHaveValue('100');
+  await expect(page.locator('#rfF [name=deduction_reason]')).toHaveValue(/Cancellation policy: 0 days before departure → 100%/);
+  await page.locator('#rfF [name=deduction]').fill('0');
+  await page.locator('#rfF [name=reason]').fill('Customer cancelled');
+  await page.click('#modal button:text-is("Request")');
+  await expect(page.locator('#modal')).toBeHidden();
+  await page.click('#tabs >> text=💳 Payments');
+  await page.click('h3:has-text("Receipts") ~ div a.xl:has-text("UB-000001")');
+  await expect(page.locator('#modal .mh h3')).toContainText('UB-000001');
+  await page.click('#modal .mh button:has-text("✕")');
+  await page.click('#tabs >> text=💳 Payments');
+  await page.click('h3:has-text("Refunds to action") ~ div a.xl');
+  await expect(page.locator('#modal .mh h3')).toContainText('UB-000001');
+});
+
+test('Family groups: link separate bookings as one family, from the table, the popup and the import', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await newDeparture(page);
+  // Import with "separate bookings, linked as one family".
+  const buf = xlsx([
+    ['Family / Group No', 'Full name', 'Passport No', 'Mobile'],
+    ['F1', 'FATHIMA SOOPPY', 'A1000001', '+974 5550 1111'],
+    ['F1', 'RASHID KOOTTAKKAL', 'A1000002', '+974 5550 2222'],
+    ['B1', 'SOLO TRAVELLER', 'A1000003', '+974 5550 3333'],
+    ['B2', 'SECOND SOLO', 'A1000004', '+974 5550 4444'],
+  ]);
+  await page.click('button:has-text("Import sheet")');
+  await page.locator('#impFileIn').setInputFiles({ name: 'fam.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: buf });
+  await expect(page.locator('#impMap [data-f=group]')).toHaveValue('0');
+  await page.locator('#impMode').selectOption('link');
+  await expect(page.locator('#impCount')).toHaveText('4 bookings · 4 travellers will be imported · 1 family linked');
+  await page.click('#impGo');
+  await expect(page.locator('#impErr')).toContainText('4 bookings created · 1 family linked');
+  await page.click('#modal button:has-text("Cancel")');
+  const rows = page.locator('#bkTable tbody tr');
+  await expect(rows).toHaveCount(4);
+  await expect(rows.nth(0)).toContainText('👪 FATHIMA SOOPPY family');
+  await expect(rows.nth(1)).toContainText('👪 FATHIMA SOOPPY family');
+  await expect(page.locator('#depSum')).toContainText('1 linked family');
+  // Popup shows who they travel with, as links.
+  await rows.nth(0).click();
+  await expect(page.locator('#bkFamily')).toContainText('travelling with');
+  await expect(page.locator('#bkFamily')).toContainText('RASHID KOOTTAKKAL');
+  await page.click('#modal .mh button:has-text("✕")');
+  // Link the two solos from the table's tick-boxes.
+  await page.locator('#bkTable tbody tr', { hasText: 'SOLO TRAVELLER' }).locator('[data-fam]').check();
+  await expect(page.locator('#famBtn')).toBeHidden();
+  await page.locator('#bkTable tbody tr', { hasText: 'SECOND SOLO' }).locator('[data-fam]').check();
+  page.once('dialog', d => d.accept('Solo cousins'));
+  await page.click('#famBtn:has-text("Link 2 as family")');
+  await expect(page.locator('#bkTable tbody tr', { hasText: 'SECOND SOLO' })).toContainText('👪 Solo cousins');
+  await expect(page.locator('#depSum')).toContainText('2 linked families');
+  // Unlink one: a family of one is released too.
+  await page.locator('#bkTable tbody tr', { hasText: 'SECOND SOLO' }).click();
+  page.once('dialog', d => d.accept());
+  await page.click('#bkFamily button:has-text("Unlink")');
+  await expect(page.locator('#bkFamily')).toContainText('Same family as');
+  await page.click('#modal .mh button:has-text("✕")');
+  await expect(page.locator('#bkTable')).not.toContainText('Solo cousins');
+  // Link from the popup's "Same family as" picker into the existing family.
+  await page.locator('#bkTable tbody tr', { hasText: 'SOLO TRAVELLER' }).click();
+  const v = await page.locator('#famWith option', { hasText: 'FATHIMA SOOPPY' }).first().getAttribute('value');
+  await page.locator('#famWith').selectOption(v);
+  page.once('dialog', d => d.accept());
+  await page.click('#bkFamily button:has-text("Link")');
+  await expect(page.locator('#bkTable tbody tr', { hasText: 'SOLO TRAVELLER' })).toContainText('👪 FATHIMA SOOPPY family');
+  // Seat / family list export carries the family group.
+  const ex = await page.evaluate(async () => api('GET', `/umrah-ops/export?departure_id=${S.depId}&kind=seats`));
+  expect(ex.columns).toContain('Family group');
+  expect(ex.rows.filter(r => r.includes('FATHIMA SOOPPY family')).length).toBe(3);
+});
+
+async function quickBooking(page, travellers, phone = '55501111') {
+  await page.click('button:has-text("+ New booking")');
+  await page.locator('#bkHead [name=main_phone]').fill(phone);
+  for (let i = 0; i < travellers.length; i++) {
+    if (i) await page.click('button:has-text("+ Add traveller")');
+    const c = page.locator(`#pxList .px[data-i="${i}"]`);
+    for (const [k, v] of Object.entries(travellers[i])) {
+      const el = c.locator(`[data-k=${k}]`);
+      if (await el.evaluate(e => e.tagName) === 'SELECT') await el.selectOption(v); else await el.fill(v);
+    }
+  }
+  await page.click('#bkSave');
+  await expect(page.locator('#modal .mh h3')).toContainText('UB-');
+}
+
+test('Policies: deposit rule, documents, guardian check, cancellation pre-fill, customer link and feedback', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes', client_name: 'Al Test Tours' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await page.click('#tabs >> text=⚙️ Settings');
+  await page.locator('#plusF [name=p_deposit]').fill('300');
+  await page.locator('#p_docs').fill('Passport copy, Photo');
+  await page.click('button:has-text("Save policies")');
+  await expect(page.locator('#toast')).toContainText('Settings saved');
+  await newDeparture(page);
+  await quickBooking(page, [{ full_name: 'SARA ALI', gender: 'female', dob: '1990-01-01' }, { full_name: 'LITTLE ONE', dob: '2016-05-05', pax_type: 'child' }]);
+  // Documents: tick Photo for Sara.
+  await expect(page.locator('#modal')).toContainText('○ Photo');
+  await page.locator('#modal tr', { hasText: '○ Passport copy' }).first().locator('button:has-text("Photo")').click();
+  await expect(page.locator('#modal button:has-text("✓ Photo")')).toHaveCount(1);
+  await page.click('#modal .mh button:has-text("✕")');
+  await quickBooking(page, [{ full_name: 'ALONE KID', dob: '2012-02-02' }], '55502222');
+  await expect(page.locator('#modal')).toContainText('Under 18 with no adult');
+  await page.click('#modal .mh button:has-text("✕")');
+  // Trip page: deposit due pills, documents and guardian count in the summary.
+  await expect(page.locator('#bkTable tbody tr', { hasText: 'SARA ALI' })).toContainText('Deposit QAR 600 by');
+  await expect(page.locator('#depSum')).toContainText('1 / 6');
+  await expect(page.locator('#depSum')).toContainText('1 minor without an adult');
+  // Cancellation policy pre-fills the refund deduction (trip already departed → 100%).
+  await page.locator('#bkTable tbody tr', { hasText: 'SARA ALI' }).click();
+  await page.click('#modal button:has-text("+ Take payment")');
+  await page.locator('#payF [name=amount]').fill('600');
+  await page.locator('#payF [name=method]').selectOption({ index: 0 });
+  const pop = page.waitForEvent('popup'); await page.click('#modal button:has-text("Save & print receipt")'); await (await pop).close();
+  await page.click('#modal button:has-text("Request refund")');
+  await expect(page.locator('#rfF [name=deduction]')).toHaveValue('600');
+  await page.click('#modal button:has-text("Cancel")');
+  // Customer link → the customer's page (no login), then feedback.
+  await page.locator('#bkTable tbody tr', { hasText: 'SARA ALI' }).click();
+  const dlg = page.waitForEvent('dialog');
+  await page.click('#modal button:has-text("Copy link")');
+  const d = await dlg; const url = d.defaultValue(); await d.accept();
+  expect(url).toMatch(/umrah-trip\.html\?t=[0-9a-f]{32}$/);
+  await page.goto(url);
+  await expect(page.locator('h1')).toContainText('Umrah');
+  await expect(page.locator('#pay')).toContainText('600');
+  await expect(page.locator('#travellers')).toContainText('LITTLE ONE');
+  await expect(page.locator('#travellers')).toContainText('Still needed: Passport copy');
+  await page.locator('.stars[data-k=overall] button[data-n="5"]').click();
+  await page.locator('#fbText').fill('Excellent Ameer');
+  await page.click('button:has-text("Send feedback")');
+  await expect(page.locator('#fbMsg')).toContainText('Thank you');
+  // Back in the app: feedback on the trip and the invite-again list.
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await page.click('#tabs >> text=📈 Insights');
+  await expect(page.locator('#insRebook')).toContainText('SARA ALI');
+  await page.locator('#insTrips a.xl').first().click();
+  await expect(page.locator('#tripFeedback')).toContainText('Excellent Ameer');
+});
+
+test('Rooms board, trip-day check-in, visa batch, daily cash-up and insights', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await newDeparture(page);
+  await quickBooking(page, [{ full_name: 'HUSBAND', gender: 'male', blood_group: 'O+', medical_notes: 'Diabetic' }, { full_name: 'WIFE', gender: 'female' }]);
+  await page.click('#modal button:has-text("+ Take payment")');
+  await page.locator('#payF [name=amount]').fill('500');
+  await page.locator('#payF [name=method]').selectOption('Cash');
+  const pop = page.waitForEvent('popup'); await page.click('#modal button:has-text("Save & print receipt")'); await (await pop).close();
+  await page.click('#modal .mh button:has-text("✕")');
+  await quickBooking(page, [{ full_name: 'SOLO MAN', gender: 'male' }], '55503333');
+  await page.click('#modal .mh button:has-text("✕")');
+  // Rooms: auto-allocate keeps the couple together, the solo man separate; save.
+  await page.click('button:has-text("🛏️ Rooms")');
+  await page.click('button:has-text("Auto-allocate")');
+  await expect(page.locator('#rbFree')).toContainText('Everyone has a room');
+  await expect(page.locator('#rbRooms [data-room]')).toHaveCount(2);
+  await expect(page.locator('#rbWarn')).toBeEmpty();
+  await page.click('button:has-text("Save rooms")');
+  await expect(page.locator('#toast')).toContainText('Rooms saved');
+  await page.locator('#bkTable tbody tr', { hasText: 'HUSBAND' }).click();
+  await expect(page.locator('#modal')).toContainText('R01');
+  await page.click('#modal .mh button:has-text("✕")');
+  // Trip day: headcount, emergency info, check one in.
+  await page.click('button:has-text("📱 Trip day")');
+  await expect(page.locator('#tdCount')).toHaveText('0 / 3 checked in');
+  await expect(page.locator('#tdBody')).toContainText('🩸 O+');
+  await expect(page.locator('#tdBody')).toContainText('Diabetic');
+  await page.locator('#tdBody tr', { hasText: 'HUSBAND' }).locator('input[type=checkbox]').check();
+  await expect(page.locator('#tdCount')).toHaveText('1 / 3 checked in');
+  await page.locator('#tdBody label:has-text("Missing only") input').check();
+  await expect(page.locator('#tdBody tbody tr')).toHaveCount(2);
+  await page.click('#modal button:has-text("Done")');
+  // Visas: submit two as a batch.
+  await page.click('#tabs >> text=🛂 Visas');
+  const boxes = page.locator('[data-vsel]');
+  await boxes.nth(0).check(); await boxes.nth(1).check();
+  await expect(page.locator('#vBulk')).toContainText('2 selected');
+  const answers = ['B-TEST-1', 'Route Map'];
+  page.on('dialog', dd => dd.accept(answers.shift()));
+  await page.click('button:has-text("Submit as batch")');
+  await expect(page.locator('#app tbody tr')).toHaveCount(2);
+  await expect(page.locator('#app tbody tr').first()).toContainText('📦 B-TEST-1');
+  await expect(page.locator('#app tbody tr').first()).toContainText('Route Map');
+  await expect(page.locator('#app tbody tr').first()).toContainText('Submitted');
+  page.removeAllListeners('dialog');
+  // Cash-up: expected cash 500, counted 480 → short.
+  await page.click('#tabs >> text=💳 Payments');
+  await expect(page.locator('#cashup')).toContainText('QAR 500');
+  await page.locator('#cashup [data-cu="Cash"]').fill('480');
+  await page.locator('#cuNote').fill('20 short');
+  await page.click('button:has-text("Sign off the day")');
+  await expect(page.locator('#cashup')).toContainText('Cash short QAR 20');
+  // Insights: trip compared, staff row.
+  await page.click('#tabs >> text=📈 Insights');
+  await expect(page.locator('#insTrips')).toContainText('3/');
+  await expect(page.locator('#insStaff')).toContainText('boss@x.com');
+});
+
+test('Connected: dashboard alerts open the trip, new exports, visa batch posts a Finance supplier bill', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes', umrah_finance_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  // A trip in 5 days with a child travelling alone and nobody in a room.
+  const soon = await page.evaluate(() => addDays(today(), 5));
+  await page.click('text=🚌 Departures');
+  await page.click('button:has-text("+ New departure")');
+  await page.locator('#depF [name=depart_date]').fill(soon);
+  await page.locator('#depF [name=rate_adult]').fill('650');
+  await page.locator('#depF [name=visa_rate]').fill('450');
+  await page.locator('#depF [name=visa_cost]').fill('300').catch(() => {});
+  await page.click('#modal button:has-text("Save")');
+  await expect(page.locator('#app')).toContainText('free of');
+  await quickBooking(page, [{ full_name: 'CHILD ONLY', pax_type: 'child' }, { full_name: 'SECOND CHILD', pax_type: 'child' }]);
+  await page.click('#modal .mh button:has-text("✕")');
+  // New exports are offered.
+  await expect(page.locator('#expKind option[value=emergency]')).toHaveCount(1);
+  await expect(page.locator('#expKind option[value=documents]')).toHaveCount(1);
+  // Dashboard: needs-attention items link to the trip.
+  await page.click('#tabs >> text=📊 Dashboard');
+  await expect(page.locator('#plusAlerts')).toContainText('minor(s) with no adult');
+  await page.locator('#plusAlerts a.xl', { hasText: 'without a room' }).click();
+  await expect(page.locator('#bkTable')).toContainText('CHILD ONLY');
+  // Finance supplier, then a visa batch to that supplier → offer to post the bill.
+  await page.evaluate(async () => api('POST', '/umrah-ops/fin/suppliers', { name: 'Route Map', type: 'visa' }));
+  await page.click('#tabs >> text=🛂 Visas');
+  await page.locator('[data-vsel]').nth(0).check(); await page.locator('[data-vsel]').nth(1).check();
+  const answers = ['B-FIN-1', 'Route Map'];
+  let confirmText = '';
+  page.on('dialog', dd => { if (dd.type() === 'confirm') { confirmText = dd.message(); dd.accept(); } else dd.accept(answers.shift()); });
+  await page.click('button:has-text("Submit as batch")');
+  await expect(page.locator('#toast')).toContainText('Bill posted to Route Map');
+  expect(confirmText).toContain('for batch B-FIN-1');
+  const sup = await page.evaluate(async () => (await api('GET', '/umrah-ops/fin/suppliers')).suppliers.find(s => s.name === 'Route Map'));
+  expect(sup.bills).toBeGreaterThan(0);
+  page.removeAllListeners('dialog');
 });
 
 test('Modules: Umrah Finance has its own switch, offered only once Umrah Ops is on', async ({ page }) => {

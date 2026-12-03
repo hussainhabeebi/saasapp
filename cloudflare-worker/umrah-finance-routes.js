@@ -426,7 +426,13 @@ export async function handleUmrahFinance(request,env,{c,cid,by,role,cfg,json,pat
     const dep={...J(r.data_json,{}),id:r.id,package:r.package,depart_date:r.depart_date};
     const d=(await tripData([dep.id])).get(dep.id);
     const sups=new Map((((await env.DB.prepare(`SELECT id, name FROM uo_suppliers WHERE client_id=?`).bind(cid).all()).results)||[]).map(s=>[s.id,s.name]));
-    return json({...ufTripProfit({...d,dep}), pax:d.pax, visas:d.visas, hamla:ufHamlaDue(dep,d.pax), bills:d.bills.map(b=>({...b,supplier:sups.get(b.supplier_id)||''}))});
+    // Supplier payables for this trip: bills, payments / advances and credits tagged to it, per supplier.
+    const {results:tx}=await env.DB.prepare(`SELECT supplier_id, kind, amount FROM uo_supplier_txns WHERE client_id=? AND departure_id=? AND reversed_at=''`).bind(cid,dep.id).all();
+    const pm=new Map();
+    for(const t of tx||[]){ const k=Number(t.supplier_id); if(!pm.has(k)) pm.set(k,{supplier_id:k, supplier:sups.get(k)||'', billed:0, paid:0, credits:0});
+      const x=pm.get(k); if(t.kind==='bill') x.billed+=uoMoney(t.amount); else if(t.kind==='credit') x.credits+=uoMoney(t.amount); else x.paid+=uoMoney(t.amount); }
+    const payables=[...pm.values()].map(x=>({...x, billed:uoMoney(x.billed), paid:uoMoney(x.paid), credits:uoMoney(x.credits), owed:uoMoney(x.billed-x.paid-x.credits)}));
+    return json({...ufTripProfit({...d,dep}), pax:d.pax, visas:d.visas, hamla:ufHamlaDue(dep,d.pax), bills:d.bills.map(b=>({...b,supplier:sups.get(b.supplier_id)||''})), payables});
   }
   if(path==='/umrah-ops/fin/hamla' && method==='GET'){
     if(!ufCan(role,'reports')) return deny();

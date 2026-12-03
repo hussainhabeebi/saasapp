@@ -3234,6 +3234,11 @@ const ROLES = {
                   <select class="form-input" id="cfgBpStrictWait"><option value="10">10 seconds</option><option value="20">20 seconds</option><option value="30">30 seconds</option><option value="0">Don’t wait</option></select></div>
               </div>
             </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)" id="bpSilentBlock">
+              <label class="form-label">🤫 Silent for unknown questions</label>
+              <div class="s-note">A question outside your business (general knowledge, news, other companies…) or one your bot information doesn’t answer gets no reply at all — no guess, no “let me check”, no handover. The bot simply waits for the customer’s next question. Greetings, thanks and short questions about your services are still answered. Not included in “Turn all on”.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_bp_silent_unknown"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
             <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px">
               <button class="save-btn" id="saveBotPersona">Save</button>
               <span class="save-msg" id="saveBotPersonaMsg"></span>
@@ -3242,7 +3247,7 @@ const ROLES = {
         </div>
 
         <!-- Persona & Tone → extra switches (cloudflare-worker/bot-persona.js bpOfficeConfig / bpAgentConfig).
-             Separate from the fourteen Human-like chat switches: both are off until the account turns them on. -->
+             Separate from the fifteen Human-like chat switches: both are off until the account turns them on. -->
         <div class="card" style="margin-bottom:14px" id="bpOfficeCard">
           <div class="settings-section" style="margin-bottom:0">
             <div class="s-head">🕔 Office hours &amp; WhatsApp agent</div>
@@ -3867,21 +3872,29 @@ const ROLES = {
       </div>
     </div>
 
+    <div class="page s-page hidden" id="pageInboxpro">
+      <nav class="s-nav" aria-label="Settings"></nav>
+      <div class="page-pad s-content">
+        <div class="s-page-head"><h1 class="s-page-title">Inbox Pro</h1><p class="s-page-desc">Make Leadvyne your main WhatsApp inbox — direct messaging, auto-assignment, hours, automation, CSAT and reports.</p></div>
+        <div id="inboxProRoot"></div>
+      </div>
+    </div>
+
     <div class="page s-page hidden" id="pageVoice">
       <nav class="s-nav" aria-label="Settings"></nav>
       <div class="page-pad s-content">
         <div class="s-page-head"><h1 class="s-page-title">Voice</h1><p class="s-page-desc">Let the assistant reply to voice notes with voice.</p></div>
         <!-- Voice-to-voice is automatic for inbound voice notes. Sarvam is the only live provider;
-             this card stores an optional per-client key without ever reading it back into the
-             browser. A blank client key uses the Worker-level SARVAM_API_KEY. -->
+             this card stores the per-client key without ever reading it back into the browser.
+             Voice replies use ONLY this client key — blank means text replies. -->
         <div class="card" style="margin-bottom:14px">
           <div class="settings-section" style="margin-bottom:0">
             <div class="s-head">🎙️ Voice-to-Voice Replies</div>
-            <div class="s-note">Automatic for incoming voice notes: cached audio first, then Sarvam. If voice is unavailable after 10 seconds, the customer receives the text answer. Add a client Sarvam API key below, or leave it empty to use Leadvyne's platform key.</div>
+            <div class="s-note">Automatic for incoming voice notes: cached audio first, then Sarvam. If voice is unavailable after 10 seconds, the customer receives the text answer. Voice replies use only the client Sarvam API key below — without one, voice notes are answered in text.</div>
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
               <input class="form-input" id="cfgSarvamApiKey" type="password" autocomplete="new-password" placeholder="Enter client Sarvam API key" style="max-width:360px">
               <button class="save-btn" onclick="saveSarvamApiKey()">Save key</button>
-              <button class="save-btn" onclick="clearSarvamApiKey()">Use platform key</button>
+              <button class="save-btn" onclick="clearSarvamApiKey()">Remove key</button>
               <span class="save-msg" id="saveSarvamApiKeyMsg"></span>
             </div>
             <div class="s-note" id="sarvamApiKeyStatus" style="margin-top:10px">Checking configuration…</div>
@@ -6712,7 +6725,7 @@ document.addEventListener('click',closeProfileMenu);
 document.addEventListener('keydown',e=>{ if(e.key==='Escape') closeProfileMenu(); });
 
 /* ── NAVIGATION ── */
-const SETTINGS_GROUP=['settings','peoplecontacts','usermanagement','notifications','aipersona','knowledgebase','botbehavior','aiquality','voice','pipeline','playbook','sfollowups','ordering','channels','integrations','industrysettings','modules','advanced','logs']; // shown as one "Settings" tab with an internal sub-nav — billing promoted to its own top-level tab
+const SETTINGS_GROUP=['settings','peoplecontacts','usermanagement','notifications','aipersona','knowledgebase','botbehavior','aiquality','voice','pipeline','playbook','sfollowups','ordering','channels','inboxpro','integrations','industrysettings','modules','advanced','logs']; // shown as one "Settings" tab with an internal sub-nav — billing promoted to its own top-level tab
 // Quotation no longer has its own nav entry — it's opened from a specific lead on the Human
 // Deals page (openQuoteFor()) instead, so it highlights that tab rather than nothing at all.
 const HUMANDEALS_GROUP=['humandeals','quotation'];
@@ -6743,6 +6756,7 @@ const SETTINGS_ICONS={
   briefcase:'<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2M2 13h20"/>',
   activity:'<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
   list:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  inbox:'<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z"/>',
 };
 function settingsIcon(name){ return `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SETTINGS_ICONS[name]||''}</svg>`; }
 function industryHasSettings(){
@@ -6772,6 +6786,7 @@ const SETTINGS_NAV=[
   ]},
   {group:'Connections', items:[
     {key:'channels',        label:'Channels',              icon:'plug'},
+    {key:'inboxpro',        label:'Inbox Pro',             icon:'inbox'},
     {key:'integrations',    label:'Integrations',          icon:'puzzle'},
   ]},
   {group:'Industry', items:[
@@ -6817,6 +6832,7 @@ const SETTINGS_INIT={
   sfollowups:      ()=>[populateSettings, voiceInit],
   ordering:        ()=>[populateSettings, mtgInit],
   channels:        ()=>[channelsInit],
+  inboxpro:        ()=>[inboxProInit],
   integrations:    ()=>[integrationsInit],
   industrysettings:()=>[populateSettings, populateBotBehaviorPage, renderShopifyStatus, industrySettingsInit],
   modules:         ()=>[populateModulesPage],
@@ -6824,6 +6840,13 @@ const SETTINGS_INIT={
   logs:            ()=>[logsInit],
   billing:         ()=>[billingInit],
 };
+// Settings → Inbox Pro (inbox-pro-ui.js). Off by default; turning it off restores the Chatwoot route.
+function inboxProInit(){
+  if(!window.InboxProUI) return;
+  return window.InboxProUI.mount($id('inboxProRoot'), {worker:CONFIG.WORKER_BASE, token:sessionToken, toast:(m)=>showToast(m)});
+}
+// A tapped Inbox Pro alert (sw.js) focuses this tab and opens the lead.
+if('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e=>{ if(e.data?.type==='ip-open-lead'&&typeof openLeadFromAlert==='function') openLeadFromAlert(Number(e.data.lead_id)); });
 function runSettingsInit(page){
   for(const fn of (SETTINGS_INIT[page]?.()||[])){
     try{ const r=fn(); if(r&&typeof r.catch==='function') r.catch(e=>console.error('settings init',page,fn.name,e)); }
@@ -16291,10 +16314,12 @@ const TR_TOGGLE_KEYS=['tr_fallback_menu','tr_fare_collect','tr_doc_detect'];
 // Settings → Persona & Tone → 🧑 Human-like chat (cloudflare-worker/bot-persona.js). Same shape as
 // Reply Quality: a bot_config boolean per switch, deleted when off.
 const BP_TOGGLE_KEYS=['bp_split_messages','bp_ban_phrases','bp_calm_punctuation','bp_mirror_customer','bp_answer_first','bp_one_question',
-  'bp_read_typing','bp_human_hours','bp_refer_back','bp_empathy','bp_back_off','bp_media_guard','bp_previous_answers','bp_strict_relevance'];
-// 🎯 Reply only when needed hands photos to the team, so "Turn all on" leaves it as it is.
+  'bp_read_typing','bp_human_hours','bp_refer_back','bp_empathy','bp_back_off','bp_media_guard','bp_previous_answers','bp_strict_relevance','bp_silent_unknown'];
+// 🎯 Reply only when needed hands photos to the team and 🤫 Silent for unknown questions leaves some
+// messages unanswered, so "Turn all on" leaves both as they are.
+const BP_APPLY_ALL_SKIP=['bp_strict_relevance','bp_silent_unknown'];
 function bpApplyAll(){
-  BP_TOGGLE_KEYS.filter(key=>key!=='bp_strict_relevance').forEach(key=>{ $id('cfg_'+key).value='Yes'; });
+  BP_TOGGLE_KEYS.filter(key=>!BP_APPLY_ALL_SKIP.includes(key)).forEach(key=>{ $id('cfg_'+key).value='Yes'; });
   $id('saveBotPersonaMsg').textContent='All switches selected — press Save';
 }
 $id('saveBotPersona').addEventListener('click',async()=>{
@@ -18317,14 +18342,14 @@ async function loadVoiceSettings(){
     const r=await fetch(`${CONFIG.WORKER_BASE}/voice/settings`,{headers:ncAuthHeaders()});
     const data=await r.json();
     if(!r.ok) throw new Error(data.error||'Could not load voice settings');
-    status.textContent=data.client_key_configured?'Client Sarvam key configured.':(data.worker_fallback_available?'Using Leadvyne platform Sarvam key.':'No Sarvam key configured — voice will fall back to text.');
+    status.textContent=data.client_key_configured?'Client Sarvam key configured.':'No client Sarvam key — voice notes are answered in text.';
   }catch(e){ status.textContent='Could not check Sarvam configuration: '+e.message; }
 }
 
 async function saveSarvamApiKey(){
   const input=$id('cfgSarvamApiKey'),msg=$id('saveSarvamApiKeyMsg');
   const apiKey=input.value.trim();
-  if(!apiKey){ msg.textContent='Enter a key, or choose Use platform key.';msg.className='save-msg err';return; }
+  if(!apiKey){ msg.textContent='Enter a Sarvam API key.';msg.className='save-msg err';return; }
   input.disabled=true;msg.textContent='Saving…';msg.className='save-msg';
   try{
     const r=await fetch(`${CONFIG.WORKER_BASE}/voice/settings`,{method:'POST',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify({api_key:apiKey})});
@@ -18340,7 +18365,7 @@ async function clearSarvamApiKey(){
   try{
     const r=await fetch(`${CONFIG.WORKER_BASE}/voice/settings`,{method:'POST',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify({api_key:''})});
     const data=await r.json(); if(!r.ok) throw new Error(data.error||'Save failed');
-    input.value='';msg.textContent='✓ Platform key selected';await loadVoiceSettings();
+    input.value='';msg.textContent='✓ Key removed';await loadVoiceSettings();
   }catch(e){ msg.textContent='Error: '+e.message;msg.className='save-msg err'; }
   finally{ input.disabled=false;setTimeout(()=>msg.textContent='',4000); }
 }
@@ -26822,6 +26847,7 @@ async function deleteHospBooking(id){
 <script src="staff-performance.js?v=1"></script>
 <script src="ads-report.js?v=4"></script>
 <script src="people-contacts.js?v=4"></script>
+<script src="inbox-pro-ui.js?v=2"></script>
 <script>
 
 /* ── PWA install prompt ──

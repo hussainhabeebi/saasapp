@@ -299,12 +299,13 @@ function extractLinkPriceCaption(text) {
   return parts.join('  ');
 }
 
-async function sarvamTts(text, targetLangCode) {
-  if (!SARVAM_API_KEY || !text || !targetLangCode) return null;
+// apiKey: the client's own Settings → Voice key when set, else this container's SARVAM_API_KEY.
+async function sarvamTts(text, targetLangCode, apiKey = SARVAM_API_KEY) {
+  if (!apiKey || !text || !targetLangCode) return null;
   try {
     const r = await fetch('https://api.sarvam.ai/text-to-speech', {
       method: 'POST',
-      headers: { 'api-subscription-key': SARVAM_API_KEY, 'Content-Type': 'application/json' },
+      headers: { 'api-subscription-key': apiKey, 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: text.slice(0, 500), target_language_code: targetLangCode, speaker: TTS_SPEAKER, model: 'bulbul:v2', speech_sample_rate: 16000, output_audio_codec: 'opus' }),
     });
     if (!r.ok) { console.warn(`  [sarvamTts] HTTP ${r.status}`); return null; }
@@ -357,12 +358,12 @@ async function ai4BharatTts(text, isoLangCode) {
 // `provider` is client.voice_tts_provider (Settings → Voice → TTS Provider (testing)) — blank
 // means this normal auto behavior; 'ai4bharat' forces the standby directly (for testing it against
 // real traffic without touching the shared SARVAM_API_KEY); 'sarvam' skips the standby.
-async function ttsWithFallback(text, isoLangCode, provider) {
+async function ttsWithFallback(text, isoLangCode, provider, sarvamApiKey = '') {
   const bcp47 = TTS_LANG_MAP[isoLangCode];
   const mode = (provider || '').toLowerCase();
   if (mode === 'ai4bharat') return ai4BharatTts(text, isoLangCode);
   if (bcp47) {
-    const sarvamBuf = await sarvamTts(text, bcp47);
+    const sarvamBuf = await sarvamTts(text, bcp47, String(sarvamApiKey || '').trim() || SARVAM_API_KEY);
     if (sarvamBuf) return sarvamBuf;
   }
   if (mode === 'sarvam') return null;
@@ -377,7 +378,7 @@ async function ttsWithFallback(text, isoLangCode, provider) {
 async function sendVoiceMessage(client, convId, text, leadLanguage) {
   const isoLangCode = (leadLanguage || client.language || 'en').toLowerCase();
   if (!TTS_LANG_MAP[isoLangCode] && !AI4BHARAT_TTS_LANGS.has(isoLangCode)) return false; // unsupported by either provider, same scope limit as the live-reply pipeline
-  const audioBuf = await ttsWithFallback(text, isoLangCode, client.voice_tts_provider);
+  const audioBuf = await ttsWithFallback(text, isoLangCode, client.voice_tts_provider, client.sarvam_api_key);
   if (!audioBuf) return false;
   try {
     const fd = new FormData();

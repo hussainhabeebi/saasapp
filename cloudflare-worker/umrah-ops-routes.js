@@ -12,6 +12,13 @@
    GET  /umrah-ops/booking?id=                  POST|PATCH /umrah-ops/bookings
    POST /umrah-ops/bookings/action {id, action: confirm|hold|waitlist|cancel|transfer|readiness}
    POST /umrah-ops/bookings/import {departure_id, bus_id, groups:[…]}
+   POST /umrah-ops/bookings/remind {id, channel}  logs a balance reminder sent by staff
+   POST /umrah-ops/bookings/family {ids, name} | {id, unlink:true}
+        Links separate bookings on one trip as a family group (money stays per booking).
+   POST /umrah-ops/passports/check {passports, departure_id}  → bookings on current / upcoming trips
+   POST /umrah-ops/departures/close {id, action:'check'|'close'|'reopen', note, force}
+        A closed trip (after return) is read-only: no booking, payment or refund changes until a
+        manager reopens it. Closing stores the final figures on the departure.
    GET  /umrah-ops/travellers/search?q=         GET /umrah-ops/travellers/pick?src=&id=
    GET  /umrah-ops/visas?queue=active|closed|all&q=   POST|PATCH /umrah-ops/visas
    POST /umrah-ops/visas/status | /visas/delivery | /visas/resubmit
@@ -41,6 +48,8 @@ import {ufOn,ufCanMap,ufAgentRate} from './umrah-finance.js';
 import {handleUmrahFinance,ufPrepareAgentSale,ufAgent,ufInvoicedMap} from './umrah-finance-routes.js';
 import {upOn} from './umrah-pro.js';
 import {handleUmrahPro,upOnEvent} from './umrah-pro-routes.js';
+import {handleUmrahPlus,handleUmrahPublic} from './umrah-plus-routes.js';
+import {plusGuardianIssues,plusDocsMissing} from './umrah-plus.js';
 
 const J=(s,d)=>{ try{ return s?JSON.parse(s):d; }catch(e){ return d; } };
 const nowIso=()=>new Date().toISOString();
@@ -108,6 +117,7 @@ function hideCosts(o,role){
   for(const k of UO_COST_FIELDS) delete c[k];
   delete c.cost; delete c.profit; delete c.supplier_refund_expected;
   if(c.rates) c.rates=hideCosts(c.rates,role);
+  if(c.final){ c.final={...c.final}; delete c.final.cost; delete c.final.profit; }
   return c;
 }
 
@@ -131,6 +141,14 @@ async function loadDepartureBundle(env,cid,depId){
   const pays=(pay.results||[]).map(rowPay);
   const payBy=new Map(bookings.map(bk=>[Number(bk.id),uoPaymentSummary(bk.total,pays.filter(x=>Number(x.target_id)===Number(bk.id)))]));
   return {departure:dep,buses,bookings,passengers,visas,payBy};
+}
+// 🔒 Closed trip guard: {error,status} when the departure (or the booking's departure) is closed.
+async function closedTrip(env,cid,{departureId,bookingId}){
+  let depId=Number(departureId)||0;
+  if(!depId&&bookingId) depId=Number((await env.DB.prepare(`SELECT departure_id FROM uo_bookings WHERE id=? AND client_id=?`).bind(Number(bookingId)||0,cid).first())?.departure_id)||0;
+  if(!depId) return null;
+  const d=await env.DB.prepare(`SELECT data_json FROM uo_departures WHERE id=? AND client_id=?`).bind(depId,cid).first();
+  return J(d?.data_json,{}).closed_at?{error:'This trip is closed — a manager must reopen it before anything changes.',status:423}:null;
 }
 // Visa payment: a visa sold inside a booking is paid through that booking (one sale, not two).
 async function visaPay(env,cid,v){
@@ -159,7 +177,7 @@ function paxInsertStmt(env,cid,ref,depId,p,ts){
 }
 function visaFromPaxStmt(env,cid,bookingRef,seq,vref,p,dep,by,ts){
   const data={nationality:p.nationality,gender:p.gender,dob:p.dob,passport_expiry:p.passport_expiry,qid:p.qid,qid_expiry:p.qid_expiry,phone:p.phone,
-    visa_type:dep.default_visa_type||'Saudi Umrah', price:uoMoney(dep.visa_rate), cost:uoMoney(dep.visa_cost), discount:0, in_package:true, booked_on:todayIso()};
+    visa_type:p.visa_type||dep.default_visa_type||'Saudi Umrah', price:p.visa_price!=null?uoMoney(p.visa_price):uoMoney(dep.visa_rate), cost:uoMoney(dep.visa_cost), discount:0, in_package:true, booked_on:todayIso()};
   return env.DB.prepare(`INSERT INTO uo_visas (client_id, ref, booking_id, passenger_id, visa_status, delivery_status, full_name, passport_no, total, data_json, created_by, created_at, updated_by, updated_at)
     SELECT ?, ?, b.id, p.id, 'pending', 'not_sent', ?, ?, 0, ?, ?, ?, ?, ? FROM uo_passengers p JOIN uo_bookings b ON b.id=p.booking_id WHERE b.client_id=? AND b.ref=? AND p.seq=? AND p.status='active'`)
     .bind(cid,vref,p.full_name,p.passport_no,JSON.stringify(data),by,ts,by,ts,cid,bookingRef,seq);
@@ -284,10 +302,14 @@ async function editBooking(env,cid,by,role,body){
     for(const p of px.passengers){
       const {id,seq,full_name,passport_no,status,...rest}=p;
       if(id){
+        // Documents received and trip-day check-ins are kept by their own routes, not the edit form.
+        const prevP=existing.find(x=>x.id===id)||{}, keep={...(prevP.docs?{docs:prevP.docs}:{}),...(prevP.checkins?{checkins:prevP.checkins}:{})};
         stmts.push(env.DB.prepare(`UPDATE uo_passengers SET full_name=?, passport_no=?, phone_key=?, data_json=?, updated_at=? WHERE id=? AND client_id=? AND booking_id=? AND ${G}`)
-          .bind(full_name,passport_no,uoPhoneKey(p.phone),JSON.stringify(rest),ts,id,cid,bk.id));
-        // Keep the linked visa's applicant details in step with the traveller.
-        stmts.push(env.DB.prepare(`UPDATE uo_visas SET full_name=?, passport_no=?, updated_at=? WHERE client_id=? AND passenger_id=? AND visa_status IN ('pending','submitted','awaiting') AND ${G}`).bind(full_name,passport_no,ts,cid,id));
+          .bind(full_name,passport_no,uoPhoneKey(p.phone),JSON.stringify({...rest,...keep}),ts,id,cid,bk.id));
+        // Keep the linked visa's applicant details, type and price in step with the traveller.
+        const vPrice=p.visa_price!=null?uoMoney(p.visa_price):uoMoney(bk.rates?.visa_rate);
+        stmts.push(env.DB.prepare(`UPDATE uo_visas SET full_name=?, passport_no=?, data_json=json_set(data_json,'$.price',?${p.visa_type?",'$.visa_type',?":''}), updated_at=? WHERE client_id=? AND passenger_id=? AND visa_status IN ('pending','submitted','awaiting') AND ${G}`)
+          .bind(full_name,passport_no,vPrice,...(p.visa_type?[p.visa_type]:[]),ts,cid,id));
       }else{
         const s=nextSeq++;
         stmts.push(env.DB.prepare(`INSERT INTO uo_passengers (client_id, booking_id, departure_id, seq, status, full_name, passport_no, phone_key, data_json, created_at, updated_at) SELECT ?,?,?,?, 'active', ?,?,?,?,?,? WHERE ${G}`)
@@ -394,7 +416,20 @@ async function readinessOf(env,cid,bk,c={}){
   const pay=uoPaymentSummary(bk.total,await payFor(env,cid,'booking',bk.id));
   // A B2B agent on credit settles by invoice — an open balance doesn't stop travel.
   const onCredit=bk.agent_id && await creditOk(env,cid,c,bk.agent_id);
-  return uoBookingReadiness(bk,(ps||[]).map(rowPax),vmap,dep,onCredit?null:pay);
+  const r=uoBookingReadiness(bk,(ps||[]).map(rowPax),vmap,dep,onCredit?null:pay);
+  // Policies (umrah-plus.js): minors need an adult in the booking or its linked family; documents if the setting says so.
+  const pc=uoConfig(c).plus, mine=(ps||[]).map(rowPax).filter(p=>p.status!=='cancelled');
+  let pool=mine.map(p=>({...p,family_key:bk.family_key||''}));
+  if(bk.family_key){ const {results:fam}=await env.DB.prepare(`SELECT p.* FROM uo_passengers p JOIN uo_bookings b ON b.id=p.booking_id WHERE p.client_id=? AND b.departure_id=? AND b.id<>? AND b.status<>'cancelled' AND json_extract(b.data_json,'$.family_key')=?`).bind(cid,bk.departure_id,bk.id,bk.family_key).all();
+    pool=pool.concat((fam||[]).map(rowPax).map(p=>({...p,family_key:bk.family_key}))); }
+  const g=plusGuardianIssues(pool,pc.guardian_age,dep?.depart_date);
+  for(const p of mine){
+    const extra=[...(g.has(Number(p.id))?[g.get(Number(p.id))]:[]), ...(pc.docs_block_ready?plusDocsMissing(p,pc.doc_types).map(t=>`${t} not received`):[])];
+    if(!extra.length) continue;
+    const row=r.passengers.find(x=>Number(x.id)===Number(p.id)); if(row) row.issues.push(...extra);
+    r.issues.push(...extra.map(x=>`${p.full_name}: ${x}`)); r.ready=false;
+  }
+  return r;
 }
 
 // Umrah Finance: does this agent buy on credit (visa release / travel without paying first)?
@@ -411,6 +446,11 @@ async function bookingAgentId(env,cid,bookingId){
 /* ── the handler ── */
 export async function handleUmrahOps(request,env,deps){
   const {requireSession,getClientById,ensureClientColumns,patchClientFields,json}=deps;
+  // 🔗 The customer's private trip link: no login, a random token per booking.
+  if(new URL(request.url).pathname.startsWith('/umrah-ops/public/')){
+    if(env.DB) await uoEnsureSchema(env);
+    return handleUmrahPublic(request,env,deps,{uoOn,loadDepartureBundle,uoPaymentSummary,uoConfig});
+  }
   const payload=await requireSession(request,env);
   if(!payload) return json({error:'Invalid or expired session'},401);
   const c=await getClientById(env,payload.cid).catch(()=>null);
@@ -453,6 +493,28 @@ export async function handleUmrahOps(request,env,deps){
   const ts=nowIso();
   if(path.startsWith('/umrah-ops/fin/')) return handleUmrahFinance(request,env,{c,cid,by,role,cfg,json,path,method,q,body});
   if(path.startsWith('/umrah-ops/pro/')) return handleUmrahPro(request,env,{c,cid,by,role,cfg,json,path,method,q,body,deps});
+  const loadVisa=async id=>rowVisa(await env.DB.prepare(`SELECT * FROM uo_visas WHERE id=? AND client_id=?`).bind(Number(id)||0,cid).first());
+  const visaData=async id=>J((await env.DB.prepare(`SELECT data_json FROM uo_visas WHERE id=?`).bind(id).first())?.data_json,{});
+  // Visa status change — shared by the single-visa route and batch updates.
+  const visaStatusChange=async(id,b)=>{
+    const v=await loadVisa(id); if(!v) return {error:'Visa not found',status:404};
+    const data=await visaData(v.id);
+    const fields={visa_number:b.visa_number??data.visa_number, rejection_reason:b.rejection_reason??data.rejection_reason};
+    const t=uoVisaTransition(v.visa_status,b.status,fields); if(t.error) return {error:t.error};
+    const next={...data};
+    for(const k of ['visa_number','valid_until','app_ref','rejection_reason','refundable_amount','supplier_refund_expected','notes']) if(k in b) next[k]=k.includes('amount')||k.includes('expected')?uoMoney(b[k]):String(b[k]??'').slice(0,300);
+    if(b.valid_until!=null) next.valid_until=uoDay(b.valid_until);
+    const tsKey=UO_VISA_TS[b.status]; if(tsKey && b.status!==v.visa_status){ next[tsKey]=ts; next[tsKey.replace('_at','_by')]=by; }
+    if(b.status==='received' && !next.submitted_at) next.instant=true;
+    await env.DB.prepare(`UPDATE uo_visas SET visa_status=?, data_json=?, updated_by=?, updated_at=? WHERE id=?`).bind(b.status,JSON.stringify(next),by,ts,v.id).run();
+    if(b.status==='received' && v.visa_status!=='received') await upOnEvent(env,c,cid,deps.waSend,'visa_received',{visa_id:v.id},cfg.currency);
+    await audit(env,cid,'visa',v.id,'status',`${v.visa_status} → ${b.status}${b.status==='rejected'?` (${fields.rejection_reason})`:''}`,by);
+    return {visa:hideCosts(await loadVisa(v.id),role)};
+  };
+  if(path.startsWith('/umrah-ops/plus/')){
+    const r=await handleUmrahPlus({env,cid,by,role,cfg,c,json,path,method,q,body,ts,uoCan,deny,fail,audit,loadDepartureBundle,closedTrip,rowPax,bookingAction,visaStatusChange});
+    return r||json({error:'Not found'},404);
+  }
 
   /* overview / dashboard */
   if(path==='/umrah-ops/overview' && method==='GET'){
@@ -489,6 +551,50 @@ export async function handleUmrahOps(request,env,deps){
   }
 
   /* departures */
+  if(path==='/umrah-ops/departures/close' && method==='POST'){
+    if(!uoCan(role,'trip_close')) return json({error:'Only a manager can close or reopen a trip.'},403);
+    const B=await loadDepartureBundle(env,cid,body.id); if(!B) return json({error:'Departure not found'},404);
+    const d=B.departure, raw=J((await env.DB.prepare(`SELECT data_json FROM uo_departures WHERE id=?`).bind(d.id).first())?.data_json,{});
+    const note=String(body.note||'').trim().slice(0,300);
+    if(body.action==='reopen'){
+      if(!raw.closed_at) return json({error:'This trip is not closed.'},400);
+      if(!note) return json({error:'Give the reason for reopening.'},400);
+      const st=raw.status_before_close||'departed';
+      for(const k of ['closed_at','closed_by','close_note','status_before_close','final']) delete raw[k];
+      await env.DB.prepare(`UPDATE uo_departures SET status=?, data_json=?, updated_by=?, updated_at=? WHERE id=?`).bind(st,JSON.stringify(raw),by,ts,d.id).run();
+      await audit(env,cid,'departure',d.id,'reopened',note,by);
+      return json({ok:true});
+    }
+    if(raw.closed_at) return json({error:'This trip is already closed.'},400);
+    const end=d.return_date||d.depart_date;
+    if(end>todayIso()) return json({error:`This trip returns on ${end} — close it after it returns.`},400);
+    const live=B.bookings.filter(b=>b.status!=='cancelled'), sold=live.filter(b=>b.status==='confirmed'), pay=b=>B.payBy.get(Number(b.id))||{};
+    const sum=(list,f)=>uoMoney(list.reduce((s,b)=>s+(Number(f(b))||0),0));
+    const pxOf=b=>B.passengers.filter(p=>Number(p.booking_id)===Number(b.id)&&p.status!=='cancelled');
+    const cost=sum(sold,b=>{ const r=b.rates||d, ps=pxOf(b), vis=ps.filter(p=>p.visa_need==='required').length;
+      return ps.length*((Number(r.cost_per_pax)||0)+(Number(r.hamla_share_per_pax)||0))+vis*(Number(r.visa_cost)||0); });
+    const billed=sum(sold,b=>pay(b).total);
+    const final={bookings:sold.length, pax:sold.reduce((s,b)=>s+pxOf(b).length,0), billed, received:sum(sold,b=>pay(b).net), balance:sum(sold,b=>pay(b).balance), credit:sum(sold,b=>pay(b).credit), cost, profit:uoMoney(billed-cost)};
+    const ids=live.map(b=>Number(b.id));
+    const openRf=ids.length?Number((await env.DB.prepare(`SELECT COUNT(*) n FROM uo_refunds WHERE client_id=? AND target_type='booking' AND status IN ('requested','approved') AND target_id IN (${ids.join(',')})`).bind(cid).first())?.n)||0:0;
+    const checks=[];
+    const unpaid=sold.filter(b=>pay(b).balance>0); if(unpaid.length) checks.push(`${unpaid.length} booking(s) still owe ${final.balance} in total`);
+    const over=sold.filter(b=>pay(b).credit>0); if(over.length) checks.push(`${over.length} booking(s) overpaid by ${final.credit} — refund or keep as credit`);
+    if(openRf) checks.push(`${openRf} refund(s) still waiting for approval or payout`);
+    const pend=live.filter(b=>['hold','waitlist'].includes(b.status)); if(pend.length) checks.push(`${pend.length} booking(s) still on hold or the waiting list`);
+    const vp=B.visas.filter(v=>['pending','submitted','awaiting'].includes(v.visa_status)); if(vp.length) checks.push(`${vp.length} visa(s) still in process`);
+    // 💼 Finance on: money still owed to suppliers for this trip.
+    if(ufOn(c)){ try{ const {results:tx}=await env.DB.prepare(`SELECT kind, SUM(amount) s FROM uo_supplier_txns WHERE client_id=? AND departure_id=? AND reversed_at='' GROUP BY kind`).bind(cid,d.id).all();
+      const k=n=>Number((tx||[]).find(x=>x.kind===n)?.s)||0, owed=uoMoney(k('bill')-k('payment')-k('advance')-k('credit'));
+      if(owed>0) checks.push(`${owed} still owed to suppliers for this trip (Finance → Suppliers)`); final.supplier_owed=owed; }catch(e){} }
+    const show=uoCan(role,'view_costs')?final:hideCosts({final},role).final;
+    if(body.action==='check') return json({checks, final:show});
+    if(checks.length&&!body.force) return json({error:'Some items are still open.', checks, final:show},409);
+    Object.assign(raw,{closed_at:ts, closed_by:by, close_note:note, status_before_close:d.status, final:{...final, closed_on:todayIso()}});
+    await env.DB.prepare(`UPDATE uo_departures SET status='completed', data_json=?, updated_by=?, updated_at=? WHERE id=?`).bind(JSON.stringify(raw),by,ts,d.id).run();
+    await audit(env,cid,'departure',d.id,'closed',`billed ${final.billed} · received ${final.received} · balance ${final.balance} · profit ${final.profit}${checks.length?' · closed with open items: '+checks.join('; '):''}${note?' · '+note:''}`,by);
+    return json({ok:true, final:show});
+  }
   if(path==='/umrah-ops/departures'){
     if(!uoCan(role,'departures')) return deny();
     if(method==='POST'){
@@ -510,6 +616,7 @@ export async function handleUmrahOps(request,env,deps){
     const cur=rowDep(await env.DB.prepare(`SELECT * FROM uo_departures WHERE id=? AND client_id=?`).bind(Number(body.id)||0,cid).first());
     if(!cur) return json({error:'Departure not found'},404);
     if(method==='PATCH'){
+      if(cur.closed_at) return json({error:'This trip is closed — reopen it first.'},423);
       const {id,updated_at,updated_by,...prev}=cur;
       const r=uoCleanDeparture(body,prev); if(r.error) return json({error:r.error},400);
       const {code,package:pk,depart_date,return_date,status,...rest}=r.departure;
@@ -531,6 +638,7 @@ export async function handleUmrahOps(request,env,deps){
     if(method==='POST'){
       const dep=await env.DB.prepare(`SELECT id FROM uo_departures WHERE id=? AND client_id=?`).bind(Number(body.departure_id)||0,cid).first();
       if(!dep) return json({error:'Departure not found'},404);
+      { const lk=await closedTrip(env,cid,{departureId:dep.id}); if(lk) return fail(lk); }
       const r=uoCleanBus(body); if(r.error) return json({error:r.error},400);
       const {label,bus_type,capacity,allocated,...rest}=r.bus;
       const row=await env.DB.prepare(`INSERT INTO uo_buses (client_id, departure_id, label, bus_type, capacity, allocated, data_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?) RETURNING *`).bind(cid,dep.id,label,bus_type,capacity,allocated,JSON.stringify(rest),ts,ts).first();
@@ -539,6 +647,7 @@ export async function handleUmrahOps(request,env,deps){
     }
     const cur=rowBus(await env.DB.prepare(`SELECT * FROM uo_buses WHERE id=? AND client_id=?`).bind(Number(body.id)||0,cid).first());
     if(!cur) return json({error:'Bus not found'},404);
+    { const lk=await closedTrip(env,cid,{departureId:cur.departure_id}); if(lk) return fail(lk); }
     if(method==='PATCH'){
       const {id,departure_id,...prev}=cur;
       const r=uoCleanBus(body,prev); if(r.error) return json({error:r.error},400);
@@ -590,13 +699,69 @@ export async function handleUmrahOps(request,env,deps){
   }
   if(path==='/umrah-ops/bookings' && method==='PATCH'){
     if(!uoCan(role,'bookings')) return deny();
+    const lk=await closedTrip(env,cid,{bookingId:body.id}); if(lk) return fail(lk);
     const r=await editBooking(env,cid,by,role,body);
     return r.error?fail(r):json({ok:true});
   }
   if(path==='/umrah-ops/bookings/action' && method==='POST'){
     if(!uoCan(role,'bookings') && body.action!=='readiness') return deny();
+    const lk=await closedTrip(env,cid,{bookingId:body.id}); if(lk) return fail(lk);
     const r=await bookingAction(env,cid,by,role,cfg,body,c);
     return r.error?fail(r):json({ok:true});
+  }
+  if(path==='/umrah-ops/bookings/remind' && method==='POST'){
+    if(!uoCan(role,'bookings')&&!uoCan(role,'receipts')) return deny();
+    const row=await env.DB.prepare(`SELECT id, data_json FROM uo_bookings WHERE id=? AND client_id=?`).bind(Number(body.id)||0,cid).first();
+    if(!row) return json({error:'Booking not found'},404);
+    const data=J(row.data_json,{}); data.reminded_at=ts; data.reminded_by=by; data.reminders=(Number(data.reminders)||0)+1;
+    await env.DB.prepare(`UPDATE uo_bookings SET data_json=? WHERE id=?`).bind(JSON.stringify(data),row.id).run();
+    await audit(env,cid,'booking',row.id,'balance_reminder',`${String(body.channel||'whatsapp').slice(0,20)}${body.balance!=null?' · balance '+uoMoney(body.balance):''}`,by);
+    return json({ok:true, reminded_at:ts, reminders:data.reminders});
+  }
+  if(path==='/umrah-ops/bookings/family' && method==='POST'){
+    if(!uoCan(role,'bookings')) return deny();
+    const load=async ids=>((await env.DB.prepare(`SELECT id, ref, departure_id, status, data_json FROM uo_bookings WHERE client_id=? AND id IN (${ids.map(()=>'?').join(',')})`).bind(cid,...ids).all()).results||[]).map(r=>({...r,data:J(r.data_json,{})}));
+    const save=(r,data,action,detail)=>[env.DB.prepare(`UPDATE uo_bookings SET data_json=?, rev=rev+1, updated_by=?, updated_at=? WHERE id=?`).bind(JSON.stringify(data),by,ts,r.id), auditStmt(env,cid,'booking',r.id,action,detail,by)];
+    if(body.unlink){
+      const [r]=await load([Number(body.id)||0]); if(!r) return json({error:'Booking not found'},404);
+      { const lk=await closedTrip(env,cid,{departureId:r.departure_id}); if(lk) return fail(lk); }
+      const key=r.data.family_key; if(!key) return json({error:'This booking is not in a family group.'},400);
+      const {results:rest}=await env.DB.prepare(`SELECT id, ref, data_json FROM uo_bookings WHERE client_id=? AND departure_id=? AND id<>? AND json_extract(data_json,'$.family_key')=?`).bind(cid,r.departure_id,r.id,key).all();
+      const strip=d=>{ const o={...d}; delete o.family_key; delete o.family_name; return o; };
+      const stmts=save(r,strip(r.data),'family_unlinked',r.data.family_name||key);
+      // A family of one is no family: release the last member too.
+      if((rest||[]).length===1){ const x=rest[0]; stmts.push(...save(x,strip(J(x.data_json,{})),'family_unlinked',r.data.family_name||key)); }
+      await env.DB.batch(stmts);
+      return json({ok:true});
+    }
+    const ids=[...new Set((Array.isArray(body.ids)?body.ids:[]).map(Number).filter(Boolean))].slice(0,50);
+    if(ids.length<2) return json({error:'Pick at least two bookings to link as a family.'},400);
+    let rows=await load(ids);
+    if(rows.length!==ids.length) return json({error:'Booking not found'},404);
+    const depId=Number(rows[0].departure_id);
+    if(rows.some(r=>Number(r.departure_id)!==depId)) return json({error:'A family group can only link bookings on the same trip.'},400);
+    if(rows.some(r=>r.status==='cancelled')) return json({error:'A cancelled booking can\'t be linked.'},400);
+    { const lk=await closedTrip(env,cid,{departureId:depId}); if(lk) return fail(lk); }
+    // Bookings already in families: their whole families join this one.
+    const keys=[...new Set(rows.map(r=>r.data.family_key).filter(Boolean))];
+    if(keys.length){ const {results:more}=await env.DB.prepare(`SELECT id FROM uo_bookings WHERE client_id=? AND departure_id=? AND status<>'cancelled' AND json_extract(data_json,'$.family_key') IN (${keys.map(()=>'?').join(',')})`).bind(cid,depId,...keys).all();
+      const extra=(more||[]).map(m=>Number(m.id)).filter(i=>!ids.includes(i)); if(extra.length) rows=rows.concat(await load(extra)); }
+    rows.sort((a,b)=>String(a.ref).localeCompare(String(b.ref)));
+    const key=keys[0]||`FAM-${pad(await nextNo(env,cid,'family'),4)}`;
+    const name=String(body.name||'').trim().slice(0,80)||rows.find(r=>r.data.family_name)?.data.family_name||`${rows[0].data.main_name||rows[0].ref} family`;
+    const refs=rows.map(r=>r.ref).join(', ');
+    await env.DB.batch(rows.flatMap(r=>save(r,{...r.data,family_key:key,family_name:name,group_type:'family'},'family_linked',`${name} · ${refs}`)));
+    return json({ok:true, family_key:key, family_name:name, bookings:rows.map(r=>({id:r.id,ref:r.ref}))});
+  }
+  if(path==='/umrah-ops/passports/check' && method==='POST'){
+    if(!uoCan(role,'bookings')) return deny();
+    const keys=[...new Set((Array.isArray(body.passports)?body.passports:[]).map(uoPassportKey).filter(Boolean))].slice(0,1000);
+    const today=todayIso(), dep=Number(body.departure_id)||0, matches=[];
+    for(let i=0;i<keys.length;i+=90){ const ch=keys.slice(i,i+90);
+      const {results}=await env.DB.prepare(`SELECT p.passport_no, p.full_name, b.ref, b.status, d.id dep_id, d.package, d.depart_date FROM uo_passengers p JOIN uo_bookings b ON b.id=p.booking_id JOIN uo_departures d ON d.id=p.departure_id
+        WHERE p.client_id=? AND p.status='active' AND b.status<>'cancelled' AND d.status<>'cancelled' AND (d.id=? OR d.depart_date>=? OR COALESCE(NULLIF(d.return_date,''),date(d.depart_date,'+30 days'))>=?) AND p.passport_no IN (${ch.map(()=>'?').join(',')})`).bind(cid,dep,today,today,...ch).all();
+      matches.push(...(results||[]).map(r=>({...r, same_trip:Number(r.dep_id)===dep}))); }
+    return json({matches});
   }
   if(path==='/umrah-ops/bookings/import' && method==='POST'){
     if(!uoCan(role,'bookings')) return deny();
@@ -659,7 +824,7 @@ export async function handleUmrahOps(request,env,deps){
     const where=queue==='closed'?`visa_status IN ('rejected','cancelled')`:queue==='all'?'1=1':`visa_status NOT IN ('rejected','cancelled') AND NOT (visa_status='received' AND delivery_status='sent')`;
     const raw=String(q.get('q')||'').trim();
     const like=raw?`%${raw.replace(/[%_]/g,'')}%`:'';
-    const {results}=await env.DB.prepare(`SELECT * FROM uo_visas WHERE client_id=? AND ${where}${like?' AND (full_name LIKE ? OR passport_no LIKE ? OR ref LIKE ?)':''} ORDER BY id DESC LIMIT 500`).bind(...[cid,...(like?[like,`%${uoPassportKey(raw)||'~'}%`,like]:[])]).all();
+    const {results}=await env.DB.prepare(`SELECT * FROM uo_visas WHERE client_id=? AND ${where}${like?` AND (full_name LIKE ? OR passport_no LIKE ? OR ref LIKE ? OR json_extract(data_json,'$.batch_ref') LIKE ?)`:''} ORDER BY id DESC LIMIT 500`).bind(...[cid,...(like?[like,`%${uoPassportKey(raw)||'~'}%`,like,like]:[])]).all();
     const visas=(results||[]).map(rowVisa);
     // Payment per visa: booking-linked visas share their booking's payment state.
     const bIds=[...new Set(visas.filter(v=>v.booking_id).map(v=>Number(v.booking_id)))], vIds=visas.filter(v=>!v.booking_id).map(v=>Number(v.id));
@@ -702,8 +867,6 @@ export async function handleUmrahOps(request,env,deps){
     }
     return json({visas:created});
   }
-  const loadVisa=async id=>rowVisa(await env.DB.prepare(`SELECT * FROM uo_visas WHERE id=? AND client_id=?`).bind(Number(id)||0,cid).first());
-  const visaData=async id=>J((await env.DB.prepare(`SELECT data_json FROM uo_visas WHERE id=?`).bind(id).first())?.data_json,{});
   if(path==='/umrah-ops/visas' && method==='PATCH'){
     if(!uoCan(role,'visas_create')) return deny();
     const v=await loadVisa(body.id); if(!v) return json({error:'Visa not found'},404);
@@ -716,25 +879,14 @@ export async function handleUmrahOps(request,env,deps){
     const {full_name,passport_no,...rest}=r.visa;
     const total=v.booking_id?0:uoMoney((rest.price||0)-(rest.discount||0));
     await env.DB.prepare(`UPDATE uo_visas SET full_name=?, passport_no=?, total=?, data_json=?, updated_by=?, updated_at=? WHERE id=?`).bind(full_name,passport_no||'',total,JSON.stringify(rest),by,ts,v.id).run();
-    const changed=['price','discount','cost','visa_number','supplier'].filter(k=>String(prev[k]??'')!==String(rest[k]??'')).map(k=>`${k}: ${prev[k]??''}→${rest[k]??''}`);
+    const changed=['full_name','passport_no','passport_expiry','nationality','gender','dob','qid','phone','visa_type','price','discount','cost','visa_number','supplier'].filter(k=>String(prev[k]??'')!==String(r.visa[k]??'')).map(k=>`${k}: ${prev[k]??''}→${r.visa[k]??''}`);
     await audit(env,cid,'visa',v.id,'edited',changed.join(' · ')||'details',by);
     return json({visa:hideCosts(await loadVisa(v.id),role)});
   }
   if(path==='/umrah-ops/visas/status' && method==='POST'){
     if(!uoCan(role,'visas_process')) return deny();
-    const v=await loadVisa(body.id); if(!v) return json({error:'Visa not found'},404);
-    const data=await visaData(v.id);
-    const fields={visa_number:body.visa_number??data.visa_number, rejection_reason:body.rejection_reason??data.rejection_reason};
-    const t=uoVisaTransition(v.visa_status,body.status,fields); if(t.error) return json({error:t.error},400);
-    const next={...data};
-    for(const k of ['visa_number','valid_until','app_ref','rejection_reason','refundable_amount','supplier_refund_expected','notes']) if(k in body) next[k]=k.includes('amount')||k.includes('expected')?uoMoney(body[k]):String(body[k]??'').slice(0,300);
-    if(body.valid_until!=null) next.valid_until=uoDay(body.valid_until);
-    const tsKey=UO_VISA_TS[body.status]; if(tsKey && body.status!==v.visa_status){ next[tsKey]=ts; next[tsKey.replace('_at','_by')]=by; }
-    if(body.status==='received' && !next.submitted_at) next.instant=true;
-    await env.DB.prepare(`UPDATE uo_visas SET visa_status=?, data_json=?, updated_by=?, updated_at=? WHERE id=?`).bind(body.status,JSON.stringify(next),by,ts,v.id).run();
-    if(body.status==='received' && v.visa_status!=='received') await upOnEvent(env,c,cid,deps.waSend,'visa_received',{visa_id:v.id},cfg.currency);
-    await audit(env,cid,'visa',v.id,'status',`${v.visa_status} → ${body.status}${body.status==='rejected'?` (${fields.rejection_reason})`:''}`,by);
-    return json({visa:hideCosts(await loadVisa(v.id),role)});
+    const r=await visaStatusChange(body.id,body);
+    return r.error?json({error:r.error},r.status||400):json(r);
   }
   if(path==='/umrah-ops/visas/delivery' && method==='POST'){
     if(!uoCan(role,'visas_process')) return deny();
@@ -816,6 +968,7 @@ export async function handleUmrahOps(request,env,deps){
     if(p.target_type==='booking'){
       const bk=await env.DB.prepare(`SELECT id, ref, total, status FROM uo_bookings WHERE id=? AND client_id=?`).bind(p.target_id,cid).first();
       if(!bk) return json({error:'Booking not found'},404);
+      { const lk=await closedTrip(env,cid,{bookingId:bk.id}); if(lk) return fail(lk); }
       total=bk.total; label=bk.ref;
     }else{
       const v=await loadVisa(p.target_id); if(!v) return json({error:'Visa not found'},404);
@@ -838,6 +991,7 @@ export async function handleUmrahOps(request,env,deps){
     const p=rowPay(await env.DB.prepare(`SELECT * FROM uo_payments WHERE id=? AND client_id=?`).bind(Number(body.id)||0,cid).first());
     if(!p) return json({error:'Payment not found'},404);
     if(p.reversed_at||p.reverses_id) return json({error:'Already reversed.'},400);
+    if(p.target_type==='booking'){ const lk=await closedTrip(env,cid,{bookingId:p.target_id}); if(lk) return fail(lk); }
     const no=refOf('reversal',await nextNo(env,cid,'reversal'));
     const res=await env.DB.batch([
       env.DB.prepare(`UPDATE uo_payments SET reversed_at=?, reversed_by=? WHERE id=? AND reversed_at=''`).bind(ts,by,p.id),
@@ -864,7 +1018,8 @@ export async function handleUmrahOps(request,env,deps){
     if(!uoCan(role,'refund_request')) return deny();
     const type=body.target_type==='visa'?'visa':'booking', id=Number(body.target_id)||0;
     let total;
-    if(type==='booking'){ const b=await env.DB.prepare(`SELECT total FROM uo_bookings WHERE id=? AND client_id=?`).bind(id,cid).first(); if(!b) return json({error:'Booking not found'},404); total=b.total; }
+    if(type==='booking'){ const b=await env.DB.prepare(`SELECT total FROM uo_bookings WHERE id=? AND client_id=?`).bind(id,cid).first(); if(!b) return json({error:'Booking not found'},404); total=b.total;
+      const lk=await closedTrip(env,cid,{bookingId:id}); if(lk) return fail(lk); }
     else{ const v=await loadVisa(id); if(!v) return json({error:'Visa not found'},404); if(v.booking_id) return json({error:'This visa was paid through its booking — raise the refund on the booking.'},400); total=v.total; }
     const pay=uoPaymentSummary(total,await payFor(env,cid,type,id));
     const open=await env.DB.prepare(`SELECT COUNT(*) n FROM uo_refunds WHERE client_id=? AND target_type=? AND target_id=? AND status IN ('requested','approved')`).bind(cid,type,id).first();
@@ -881,6 +1036,7 @@ export async function handleUmrahOps(request,env,deps){
   if(path==='/umrah-ops/refunds/action' && method==='POST'){
     const rf=rowRefund(await env.DB.prepare(`SELECT * FROM uo_refunds WHERE id=? AND client_id=?`).bind(Number(body.id)||0,cid).first());
     if(!rf) return json({error:'Refund not found'},404);
+    if(rf.target_type==='booking'){ const lk=await closedTrip(env,cid,{bookingId:rf.target_id}); if(lk) return fail(lk); }
     const to={approve:'approved',reject:'rejected',pay:'paid',supplier:rf.status}[body.action];
     if(!to) return json({error:'Unknown action'},400);
     const data=J((await env.DB.prepare(`SELECT data_json FROM uo_refunds WHERE id=?`).bind(rf.id).first())?.data_json,{});
@@ -925,7 +1081,7 @@ export async function handleUmrahOps(request,env,deps){
     if(!B) return json({error:'Departure not found'},404);
     const busId=Number(q.get('bus_id'))||0;
     const scope=busId?{...B, buses:B.buses.filter(b=>Number(b.id)===busId), bookings:B.bookings.filter(b=>Number(b.bus_id)===busId)}:B;
-    const out=uoTripSheet(kind,scope);
+    const out=uoTripSheet(kind,{...scope,docTypes:cfg.plus.doc_types});
     if(out.error) return json({error:out.error},400);
     await audit(env,cid,'departure',B.departure.id,'exported',`${K.title}${busId?' · bus '+busId:''}`,by);
     return json({...out, kind, filename:`${kind}-${B.departure.depart_date}-${(B.departure.package||'').replace(/\W+/g,'_')}`});

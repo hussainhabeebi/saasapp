@@ -1,12 +1,12 @@
 import {cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete} from './clients-d1.js';
 import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbox.js';
 import {bcjHandle,bcjRunDue,bcjVars,bcjFill} from './broadcast-jobs.js';
-import {ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn} from './ecom-d1.js';
+import {ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS} from './ecom-d1.js';
 import {hpEnabled,hpHandleTurn,hpHandleRoute,hpRunForAllClients,hpRazorpayLink,hpLoadConfig,hpNormalizeConfig,hpNightlyRates,hpFmtTime,hpFmtDate,hpFmtMoney} from './hospitality-pro.js';
 import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPhotoAskAsEnglish,rqKnownState,rqPromptBlock,rqUsedUnknownReply,rqIsOpenerText,rqBotRepliedWithin,rqIsRecentDuplicate,rqFallbackReply,rqFallbackButtons,rqWelcomeBack,rqIsGreetingOnly,rqNormText,RQ_BURST_WAIT_MS,RQ_DEDUPE_WINDOW_MS,RQ_OPENER_WINDOW_MS,
   rqIsDontUnderstand,rqLastBotWasStuck,rqIsNoReplyNeeded,rqHandoverText,rqCheckingText,rqMissedTopic,rqIsRepeatQuestion,rqSorryText} from './reply-quality.js';
 import {bhSettings,bhShouldHandOff,bhHandoffMessage,bhPickPerson} from './buyer-handoff.js';
-import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT,bpOfficeConfig,bpOfficeHoursHold,bpHourLabel,bpAgentConfig,bpAgentPromptBlock,bpSmartConfig,bpAckReaction,bpPickQuoteTarget,BP_CHECK_RULE,bpExtractCheck,bpCheckReply,bpVoiceSampleOk,bpCleanVoiceText,bpVoicePromptBlock,BP_VOICE_MAX_AUTO,BP_VOICE_MAX_MANUAL,BP_VOICE_DESCRIBE_PROMPT,bpDedupeParts,bpStrictConfig,bpStrictMediaReply} from './bot-persona.js';
+import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT,bpOfficeConfig,bpOfficeHoursHold,bpHourLabel,bpAgentConfig,bpAgentPromptBlock,bpSmartConfig,bpAckReaction,bpPickQuoteTarget,BP_CHECK_RULE,bpExtractCheck,bpCheckReply,bpVoiceSampleOk,bpCleanVoiceText,bpVoicePromptBlock,BP_VOICE_MAX_AUTO,BP_VOICE_MAX_MANUAL,BP_VOICE_DESCRIBE_PROMPT,bpDedupeParts,bpStrictConfig,bpStrictMediaReply,bpIsSilentReply} from './bot-persona.js';
 import {bqConfig,bqPromptBlock,bqMergeFacts,bqOpenMemory,bqMemoryJson,bqReturningLine,bqExtractTags,bqHandoverTrigger,bqHandoverReply,bqStaffNote,bqFailedTwice,bqDropRepeatAsk,bqIsDeadEndReply,bqNextStepButtons,bqCorrectionPair,bqPickCorrections,BQ_CORRECTIONS_MAX,bqLimitsConfig,bqLimitHit,bqDayKey,bqLimitNote,bqScoreChats,bqScoreSummary,bqWeakestChats,bqMaskPhone} from './bot-quality.js';
 import {trConfig,trMenuText,trIsFareAsk,trDetectKind,trExtractPrompt,trParseExtraction,trMergeSlots,trNextMissing,trQuestion,trSummary,trConfirmText,trConfirmButtons,trIsYes,trIsChange,trWaitText,trDocKind,trDocReply,trRecentChat,TR_SORRY,trSlotButtons} from './travel-bot.js';
 import {hsHandleTurn,hsHandleRoute,hsRunForAllClients,hsIcalExportRoute,hsBalancePaid} from './hospitality-suite.js';
@@ -26,7 +26,11 @@ import {accLedgerHandleRoute,accLedgerRunDaily,accLedgerOnExpenseCreated,accLedg
 import {shopifySyncHandleRoute,shopifySyncOnWebhook,SHOPIFY_SYNC_WEBHOOK_TOPICS,shopifySettings,shopifyEcomProductPlan,shopifyEcomOrderPlan,shopifyFlowVariants,shopifyFlowOrders} from './shopify-sync.js';
 import {shopFlowParse,shopFlowIsGreeting,shopFlowIsTrackRequest,shopFlowOrderNumber,shopFlowIsPurchaseIntent,shopFlowInStock,shopFlowMoney,shopFlowMenuItems,shopFlowFindCategory,shopFlowCategoryProducts,shopFlowFindProduct,shopFlowProductHandle,shopFlowSizeOptions,shopFlowMatchOption,shopFlowCartLink,shopFlowProductCaption,shopFlowPhoneKey,shopFlowOrderSummary,shopFlowCustomerOrders,shopFlowProductId} from './shopify-flow.js';
 import {waShopHandleRoute,waShopMaybeSendCatalog,waShopDailySync,waShopLoadClient,waShopOnInbound,WA_SHOP_CONFIG_FIELD} from './wa-commerce.js';
-import {chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp} from './chats-v2.js';
+import {chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd} from './chats-v2.js';
+import {ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron} from './inbox-pro.js';
+// Inbox Pro: answers Chatwoot API calls for Leadvyne-direct WhatsApp conversations (a reserved id
+// range only — every other request goes to the network unchanged). See inbox-pro.js.
+ipInstallFetch();
 import {FV3_PROPOSAL_STAGE,FV3_MEETING_STAGE,fv3HandleRoute,fv3RunForAllClients,fv3IsEnabled,fv3OnInbound,fv3SaveSettings,fv3EnsureSchema,fv3GetSettings,fv3RunClient,fv3Schedule,fv3DeliveryStatus} from './followup-v3.js';
 import {marHandleRoute,marRunDue,marPurchaseLabels,marHasPurchaseLabel,marAdCode,marCapiFunnelSettings,marPublicPixel} from './meta-ads-report.js';
 import {tmLeadLevel,tmChannelPerms,tmApplyChannelPerms,tmLeadWriteRefusal,TM_ROLE_KEYS,TM_MODULE_KEYS,TM_BULK_MAX,TM_EMAIL_RE,tmEmail,tmTeamEmails,tmJson,tmIsOwner,tmRoleOf,tmCanManage,tmIsOrphanAccount,tmEmailMessage,tmMemberView,tmMembers,tmApplyMemberUpdate,tmParseBulk,tmAuditText} from './team-admin.js';
@@ -34,11 +38,11 @@ import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow
 import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsrSettings,dsrNormalizeSettings,dsrSettingsPatch,dsrMatch,dsrMatchAll,dsrRotationKey,dsrPickRoundRobin,dsrDestinationLabel,dsrCustomerText,dsrChatButton,dsrStaffAlertParams,dsrStaffAlertText,dsrCustomerTemplateParams,dsrNoteText,dsrStaffLocations,dsrLocationAllowed} from './dest-staff-routing.js';
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
-import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airHumanNote,airChosenReminderText,airSameQuestion,airHandoverText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText} from './airindia-flow.js';
+import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
 import {LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine,ltVisaAsk,ltVisaMatchRows} from './live-travel-wa-menu.js';
 import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyContextLines,taResortLeadCategory,taPropertyFolderId,TA_PROPERTY_FOLDER_SEND_EXPLICIT,TA_PROPERTY_FOLDER_SEND_VOLUNTEERED,taPropertiesSorted} from './ta-properties.js';
-import {TA_PKG_PREFIX,TA_PKG_PDF_PREFIX,TA_PKG_ENQUIRE_PREFIX,taFindPackageInText,taPackagesForLocation,taPackageHasMedia,taPackageMediaItems,taMoney,taPackagePrice,taPackageFollowUp,taMatchItinerary,taPackageItineraryText,taBuildItineraryPdf,taFetchItineraryAssets,taItineraryPdfName,taPrepareImage,TA_PKG_REGIONS,TA_PKG_REGION_PREFIX,taPackageRegion,taPackageRegionCounts,taRegionInText,taPackagesNamedInText,taPackageListRows,taPackagesByKeyword,taPackageKeywords} from './travel-itinerary.js';
+import {TA_PKG_PREFIX,TA_PKG_PDF_PREFIX,TA_PKG_ENQUIRE_PREFIX,taFindPackageInText,taPackagesForLocation,taPackageHasMedia,taPackageMediaItems,taMoney,taPackagePrice,taPackageFollowUp,taMatchItinerary,taPackageItineraryText,taBuildItineraryPdf,taFetchItineraryAssets,taItineraryPdfName,taPrepareImage,TA_PKG_REGIONS,TA_PKG_REGION_PREFIX,taPackageRegion,taPackageRegionCounts,taRegionInText,taPackagesNamedInText,taPackageListRows,taPackagesByKeyword,taPackageKeywords,taPackageBookingUrl,taPackageBookingCta} from './travel-itinerary.js';
 import {travelStaleProcessClient,travelAutoFollowupOn} from './travel-status-auto.js';
 import {handleUmrahOps} from './umrah-ops-routes.js';
 import {upRunReminders} from './umrah-pro-routes.js';
@@ -55,6 +59,7 @@ import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
 import {MT_MEDIA_TYPES,mtBuildStandardComponents,mtBuildCarouselComponents,mtBuildSendComponents,mtPreviewText,mtTemplateShape,mtMediaKey,mtMediaKeyValid} from './wa-media-templates.js';
 import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
 import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty} from './leads-d1.js';
+import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune} from './nc-read-copy.js';
 import {LT_FX_CODES,LT_FX_CURRENCIES,LT_FX_ROUNDING_MODES,ltFxCode,ltFxApplyToOffer,ltFxContext,ltFxRates,ltFxNextSlot,LT_FX_MAX_REFRESHES_PER_DAY,ltFxRefreshIfStale,ltFxSettings,ltFxSaveSettings,ltFxEnsureSettingsTable,ltFxRate,ltFxRateTable,ltFxPoomasContext,ltFxDriftPct,ltFxFormat,ltFxCurrencyFromPhone,ltFxCurrencyFromText} from './live-travel-fx.js';
 // ── WHAT THIS IS ─────────────────────────────────────────────────────────────
 // Thin API proxy, hosted on Cloudflare Workers instead of a self-hosted container
@@ -228,6 +233,8 @@ function corsHeaders(origin, env){
     headers['Access-Control-Allow-Origin']=origin;
     headers['Access-Control-Allow-Headers']='Content-Type, Authorization';
     headers['Access-Control-Allow-Methods']='GET, POST, PUT, PATCH, DELETE, OPTIONS';
+    // A NocoDB read answered from its D1 copy (nc-read-copy.js) says so, so the page can show it.
+    headers['Access-Control-Expose-Headers']='x-nc-copy';
   }
   return headers;
 }
@@ -494,7 +501,7 @@ async function ncRawFetch(env, path, {method='GET', body, timeoutMs}={}){
 // NocoDB is their backup, written through this (straight to NocoDB, never back into ecServe).
 const EC_DEPS={rawFetch:ncRawFetch,
   ensureColumn:(env, tableId, name)=>ncEnsureColumnProbed(env, tableId, name, 'Number'),
-  onFailed:(env, ob, res)=>reportOpsError(env, 'Fast Ecom — NocoDB backup refused a change', new Error(`HTTP ${res.status} ${String(res.error||'').slice(0,300)}`), {clientId:ob.client_id, kind:ob.kind, rowId:ob.row_id, op:ob.op})};
+  onFailed:(env, ob, res)=>reportOpsError(env, `${String(ob.kind).startsWith('ta_')?'Catalogue (D1)':'Fast Ecom'} — NocoDB backup refused a change`, new Error(`HTTP ${res.status} ${String(res.error||'').slice(0,300)}`), {clientId:ob.client_id, kind:ob.kind, rowId:ob.row_id, op:ob.op})};
 // Every NocoDB call in this Worker. For a client with ⚡ Fast Leads on (Integrations), Leads-table
 // reads and edits are answered from D1 first (leads-d1.js); everything else — and every client
 // without it — goes to NocoDB exactly as before.
@@ -2763,12 +2770,31 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
   // ⚡ Fast Leads (Integrations): Leads reads / edits of a client that switched it on are answered
   // from D1 (leads-d1.js); null = everyone else, and anything D1 can't answer → NocoDB as before.
   const upstream=`${upstreamPath}${qs?'?'+qs:''}`;
+  // 📦 Catalogue / ⚡ Fast Ecom tables of an account that is on: D1 is the store (ecom-d1.js) —
+  // answered here, only ever with this account's own rows; the NocoDB backup copy follows after
+  // the response.
+  const ecHit=await ecServe(env, EC_DEPS, upstream, method, body, {clientId:payload.cid, waitUntil:ctx?.waitUntil?ctx.waitUntil.bind(ctx):null}).catch(()=>null);
+  if(ecHit) return new Response(await ecHit.text(), {status:ecHit.status, headers:{'Content-Type':'application/json', 'x-store':'d1'}});
   const ldHit=await ldServe(env, LD_DEPS, upstream, method, body).catch(()=>null);
-  let r=ldHit||await ncHttp(`${env.NOCODB_BASE}/${upstream}`, {
-    method,
-    headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
-    body
-  });
+  // NocoDB not answering a read (502/503/504, timeout, connection refused) → the last good copy
+  // of this exact read from D1 (nc-read-copy.js) instead of failing the page.
+  const copyable=!ldHit && nccEligible(method, upstreamPath);
+  let r;
+  try{
+    r=ldHit||await ncHttp(`${env.NOCODB_BASE}/${upstream}`, {
+      method,
+      headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
+      body
+    });
+  }catch(e){
+    if(!copyable) throw e;
+    console.error('[nocodb] passthrough read failed:', e.message);
+    r=new Response(JSON.stringify({msg:'NocoDB is not reachable'}), {status:503, headers:{'Content-Type':'application/json'}});
+  }
+  if(copyable && nccShouldServe(r.status)){
+    const copy=await nccLoad(env, payload.cid, upstream);
+    if(copy) return nccResponse(copy);
+  }
   // The origin stamp must never cost the lead: NocoDB refusing it (the columns couldn't be
   // created on this base) → save the row as the dashboard sent it.
   if(!r.ok && unstampedBody!==null){
@@ -2776,6 +2802,8 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
     r=await ncHttp(`${env.NOCODB_BASE}/${upstream}`, {method, headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'}, body});
   }
   if(!ldHit){ await ldAfter(env, LD_DEPS, upstream, method, body, r); r=await ldOverlay(env, LD_DEPS, upstream, method, r); }
+  // An account whose Catalogue is still being copied into D1: its writes are mirrored there too.
+  if(!ldHit && method!=='GET') await ecAfter(env, EC_DEPS, upstream, method, body, r);
   let data=await r.text();
   if(r.ok && ownerChanges?.length){
     const p=getClientById(env, payload.cid).then(cl=>notifyLeadsAssigned(env, cl, payload.cid, ownerChanges, payload.email)).catch(()=>{});
@@ -2884,6 +2912,10 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
     }catch(e){}
   }
 
+  if(copyable && r.ok){
+    const p=nccSave(env, payload.cid, upstream, data);
+    if(ctx?.waitUntil) ctx.waitUntil(p); else await p;
+  }
   return new Response(data, {status:r.status, headers:{'Content-Type':'application/json'}});
 }
 
@@ -2953,6 +2985,8 @@ export async function d1InsertLeadMessage(env, leadId, clientId, msg){
   // Chats v2 list row + live delta — only when a row actually landed (not a replayed duplicate).
   if(v2&&res?.meta?.changes){
     try{ await chatsV2AfterInsert(env, leadId, clientId, {...leadMessageNormalize(msg), ts:msg.ts||new Date().toISOString()}, res.meta.last_row_id, {broadcast:engineBroadcastUpdate}); }catch(e){}
+    // Inbox Pro: automation rules, auto-assign, away reply, push (no-op unless the account has it on).
+    if(msg?.role==='user') try{ await ipAfterMessage(env, IP_DEPS, clientId, leadId, {...leadMessageNormalize(msg)}); }catch(e){}
   }
 }
 // Many rows in one D1 round trip (env.DB.batch) instead of one INSERT per message. If a batch
@@ -2978,6 +3012,7 @@ export async function d1InsertLeadMessages(env, leadId, clientId, msgs, {seed=fa
   }
   if(v2&&latest){
     try{ await chatsV2AfterInsert(env, leadId, clientId, {...leadMessageNormalize(latest.msg), ts:latest.ts||new Date().toISOString()}, latest.id, {seed, broadcast:engineBroadcastUpdate}); }catch(e){}
+    if(!seed&&latest.msg?.role==='user') try{ await ipAfterMessage(env, IP_DEPS, clientId, leadId, {...leadMessageNormalize(latest.msg)}); }catch(e){}
   }
 }
 
@@ -6835,7 +6870,7 @@ async function sendFollowupLadderStep(env, c, lead, step, stepCfg, opts={}){
     if(c.voice_followup_enabled==='Yes' && !opts.attachment){
       const bcp47=ENGINE_TTS_LANG_MAP[(opts.lang||lead.Language||c.language||'en').toLowerCase()];
       if(bcp47){
-        const audioBuf=await engineTtsWithFallback(env, sentText, (opts.lang||lead.Language||c.language||'en'), c.voice_tts_provider);
+        const audioBuf=await engineTtsWithFallback(env, sentText, (opts.lang||lead.Language||c.language||'en'), c.voice_tts_provider, c);
         if(audioBuf){
           const vfd=new FormData();
           vfd.append('content', engineExtractLinkPriceCaption(sentText));
@@ -11646,6 +11681,59 @@ export async function handleFastEcomEnable(request, env){
   const r=await ecEnable(env, EC_DEPS, clientId, 'orders', tableId, {by:a.payload.email||''});
   if(!r.ok) return json({error:r.error||'Could not switch on Fast Ecom.'}, 500);
   return json({ok:true, state:r.state, status:await ecStatus(env, clientId)});
+}
+// ── 📦 Catalogue in D1 ───────────────────────────────────────────────────────────────────────────
+// Every Travel Agency account's ta_* tables (packages, bookings, visas …) move to D1 as their
+// primary store (ecom-d1.js, EC_CATALOGUE_KINDS); NocoDB keeps a backup copy. Switched on
+// automatically: when the Catalogue page opens (POST /catalogue/fast-store) and by the 15-minute
+// sweep below for accounts nobody opens. Existing rows are copied first (state "backfilling",
+// everything keeps working from NocoDB meanwhile); there is no switching back.
+function catalogueTables(c){
+  let ids={}; try{ ids=JSON.parse(c?.ta_table_ids||'{}')||{}; }catch(e){}
+  return Object.entries(EC_CATALOGUE_KINDS).map(([key, kind])=>({key, kind, tableId:String(ids[key]||'')})).filter(t=>/^[A-Za-z0-9_]+$/.test(t.tableId));
+}
+async function catalogueD1Enable(env, c, by=''){
+  const out={};
+  for(const t of catalogueTables(c)){
+    const r=await ecEnable(env, EC_DEPS, String(c.Id), t.kind, t.tableId, {by}).catch(e=>({ok:false, error:e?.message||String(e)}));
+    out[t.key]=r.ok?r.state:'off';
+    if(!r.ok) console.error('[catalogue-d1] enable', c.Id, t.kind, r.error);
+  }
+  return out;
+}
+async function catalogueStatus(env, clientId){
+  const st=await ecStatus(env, clientId);
+  const out={};
+  for(const [key, kind] of Object.entries(EC_CATALOGUE_KINDS)) if(st[kind]) out[key]=st[kind];
+  return out;
+}
+async function handleCatalogueFastStore(request, env, ctx){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Please log in again.'}, 401);
+  const c=await getClientById(env, payload.cid);
+  if(!c) return json({error:'Client not found'}, 404);
+  if(request.method==='POST'){
+    if(c.ta_enabled!=='Yes') return json({ok:true, status:await catalogueStatus(env, payload.cid)});
+    // The first copy step reads NocoDB, so it runs behind the response.
+    const job=catalogueD1Enable(env, c, payload.email||'').catch(e=>reportOpsError(env, 'catalogue d1 enable', e, {clientId:payload.cid}));
+    if(ctx?.waitUntil) ctx.waitUntil(job); else await job;
+  }
+  return json({ok:true, status:await catalogueStatus(env, payload.cid)});
+}
+// 15-minute sweep: accounts with the Travel Agency module that aren't on yet (from the Worker's
+// copy of the Clients table), a few per run.
+async function catalogueD1Sweep(env, {perRun=10}={}){
+  if(!env.DB) return 0;
+  const {results}=await env.DB.prepare(`SELECT row_json FROM clients_mirror WHERE row_json LIKE '%ta_table_ids%' AND row_json LIKE '%"ta_enabled":"Yes"%'`).all().catch(()=>({results:[]}));
+  const known=new Set(((await env.DB.prepare(`SELECT DISTINCT client_id FROM ecom_d1_clients WHERE substr(kind,1,3)='ta_'`).all().catch(()=>({results:[]}))).results||[]).map(r=>String(r.client_id)));
+  let n=0;
+  for(const row of results||[]){
+    let c=null; try{ c=JSON.parse(row.row_json); }catch(e){}
+    if(!c?.Id || known.has(String(c.Id)) || c.ta_enabled!=='Yes' || !catalogueTables(c).length) continue;
+    await catalogueD1Enable(env, c, 'auto');
+    if(++n>=perRun) break;
+  }
+  return n;
 }
 // New signups (signup_flow v2) start with Fast Ecom on: nothing to copy yet, D1 primary from order one.
 async function fastEcomForNewSignup(env, clientId){
@@ -26242,6 +26330,14 @@ async function taSendPackageMediaItem(env,c,convId,item){
     if(item.kind==='image'){
       blob=await hospitalityFetchMediaBlob(env,item.url,false);
       if(blob)filename=/png/.test(blob.type)?'photo.png':'photo.jpg';
+    }else if(item.kind==='video'){
+      // A Drive video (the full file) or a direct https link; WhatsApp takes mp4 / 3gp up to 16 MB.
+      let raw=driveFileId(item.url)?await hospitalityFetchMediaBlob(env,item.url,true):null;
+      if(!raw&&!driveFileId(item.url)){const r=await fetch(item.url).catch(()=>null);raw=r?.ok?await r.blob():null;}
+      const type=String(raw?.type||'').split(';')[0].trim().toLowerCase();
+      const isVideo=/^video\/(mp4|3gpp)$/.test(type)||(/\.(mp4|3gp)(\?|$)/i.test(item.url)&&(!type||type==='application/octet-stream'));
+      if(raw&&isVideo&&raw.size<=16*1024*1024){blob=new Blob([raw],{type:/3gp/.test(type)?'video/3gpp':'video/mp4'});filename=/3gp/.test(type)?'video.3gp':'video.mp4';}
+      else if(raw&&raw.size)await reportOpsError(env,'Catalogue video — not an mp4/3gp up to 16 MB (sent as a link instead)',new Error(`${raw.size} bytes, type ${type||'unknown'}`),{url:item.url}).catch(()=>{});
     }else{
       // Drive often labels a PDF application/octet-stream, so the file's own %PDF header decides.
       const fileId=driveFileId(item.url);
@@ -26313,7 +26409,7 @@ async function taDeliverPackageMedia(env,c,clientId,convId,pkgs,{explicit=false,
       else failed.push(item);
     }
     if(failed.length){
-      const lines=failed.map(i=>`${i.kind==='pdf'?'📄 Brochure':'📷 Photo'}: ${i.url}`);
+      const lines=failed.map(i=>`${i.kind==='pdf'?'📄 Brochure':i.kind==='video'?'🎬 Video':'📷 Photo'}: ${i.url}`);
       await engineSendChatwootReply(env,c,clientId,convId,`${failed[0].caption?`${failed[0].caption}\n\n`:`*${String(p.name||'').trim()}*\n`}${lines.join('\n')}`);
       any=true;
     }
@@ -26438,9 +26534,16 @@ export async function engineHandleTravelPackage(env,c,clientId,state,userText,me
     if(next)tppSeats=next.scarcity?`\n\n🔥 Only *${next.seats_left} seat${next.seats_left===1?'':'s'}* left for ${next.depart_date}.`:`\n\n📅 Next departure: *${next.depart_date}* — ${next.seats_left} seats available.`;
   }
   const bookBtn={title:'✅ Book Now',value:TA_PKG_ENQUIRE_PREFIX+id};
+  // The package's own booking link (dashboard → Packages → Booking link): ✅ Book Now becomes a
+  // WhatsApp button that opens it — direct booking, no date / travellers / name questions first.
+  const bookUrl=taPackageBookingUrl(pkg),bookCta=taPackageBookingCta(pkg);
+  const sendBookLink=()=>engineSendTravelCheckoutCta(env,c,clientId,convId,phone,bookUrl,state.inboxId,bookCta);
   // Destination Staff Routing: the package's details still go out, then the teammate takes over.
   const pkgDest=String(pkg.destination||'').split(/[,/&;|]/)[0].trim();
   base.dsr={kind:'package',destination:pkgDest||name,names:[name,String(pkg.destination||'')],keepReply:true};
+  if(mode==='enquire'&&bookUrl){
+    return {turn:{...base,intent:'BOOKING',historyUserText:`Book: ${name}`,text:`${bookCta.text}\n${bookUrl}`,deliver:sendBookLink}};
+  }
   if(mode==='enquire'){
     return {turn:{...base,intent:'BOOKING',historyUserText:`Book: ${name}`,
       text:`👍 Great choice — *${name}*.\n\nPlease send:\n• your travel date\n• number of travellers (adults / children)\n• your full name\n\nOur team will confirm availability and the final price here on WhatsApp.`,buttons:human}};
@@ -26454,15 +26557,18 @@ export async function engineHandleTravelPackage(env,c,clientId,state,userText,me
         const own=String(pkg.pdf_url||'').trim()?await taDeliverPackageMedia(env,c,clientId,convId,[pkg],{explicit:true,images:false}):false;
         const sent=own||await taSendItineraryPdf(env,c,clientId,convId,pkg,itin);
         if(!sent)await engineSendChatwootReply(env,c,clientId,convId,`Sorry, we couldn't create the PDF right now. Here are the details:\n\n${taPackageItineraryText(pkg,itin)}`);
+        if(bookUrl)return sendBookLink();
         return engineSendChatwootQuickReply(env,c,clientId,convId,prompt,[bookBtn,...human]);
       }}};
   }
   const details=taPackageItineraryText(pkg,itin)+tppSeats;
-  const buttons=[{title:'📄 PDF Itinerary',value:TA_PKG_PDF_PREFIX+id},bookBtn,...human].slice(0,3);
+  const buttons=[{title:'📄 PDF Itinerary',value:TA_PKG_PDF_PREFIX+id},...(bookUrl?[]:[bookBtn]),...human].slice(0,3);
   return {turn:{...base,historyUserText:tap?name:text,text:details,
     deliver:async()=>{
       await taDeliverPackageMedia(env,c,clientId,convId,[pkg],{explicit:!!tap,leadId});
-      return taDeliverWithButtons(env,c,clientId,convId,details,buttons,'Would you like this itinerary as a PDF, or shall we book it for you?');
+      if(!bookUrl)return taDeliverWithButtons(env,c,clientId,convId,details,buttons,'Would you like this itinerary as a PDF, or shall we book it for you?');
+      await taDeliverWithButtons(env,c,clientId,convId,details,buttons,'Would you like this itinerary as a PDF, or to talk to our team?');
+      return sendBookLink();
     }}};
 }
 
@@ -26838,8 +26944,9 @@ async function airEnsureFlow(env,c,clientId,inboxId='',{force=false}={}){
   // The encryption key belongs to the phone number (Meta: POST /{phone-number-id}/whatsapp_business_encryption).
   const registerKey=async()=>{
     const r=await fetch(`${G}/${cr.wa_phone_id}/whatsapp_business_encryption`,{method:'POST',headers:{Authorization:`Bearer ${cr.wa_token}`,'Content-Type':'application/x-www-form-urlencoded'},
-      body:new URLSearchParams({business_public_key:env.NATIVE_FORMS_PUBLIC_KEY_PEM})});
-    if(!r.ok){const t=await r.text().catch(()=>'');let m='';try{m=JSON.parse(t)?.error?.error_user_msg||JSON.parse(t)?.error?.message||'';}catch(e){}throw new Error(`Registering the encryption key: ${m||('HTTP '+r.status+' '+t.slice(0,200))}`);}
+      body:new URLSearchParams({business_public_key:nativeFormsPublicPem(env.NATIVE_FORMS_PUBLIC_KEY_PEM)})});
+    if(!r.ok){const t=await r.text().catch(()=>'');let m='';try{m=JSON.parse(t)?.error?.error_user_msg||JSON.parse(t)?.error?.message||'';}catch(e){}
+      throw new Error(`Registering the encryption key: ${m||('HTTP '+r.status+' '+t.slice(0,200))}${/invalid parameter/i.test(m)?' — Meta did not accept the public key. Check that NATIVE_FORMS_PUBLIC_KEY_PEM is the whole native_forms_public.pem file (2048-bit RSA, "BEGIN PUBLIC KEY").':''}`);}
   };
   if(have?.id&&String(have.ver)===AIR_FORM_VERSION&&cr?.wa_token&&cr?.wa_phone_id){
     if((have.phones||[]).includes(String(cr.wa_phone_id))||!env.NATIVE_FORMS_PUBLIC_KEY_PEM)return {flowId:have.id,creds:cr};
@@ -26857,6 +26964,8 @@ async function airEnsureFlow(env,c,clientId,inboxId='',{force=false}={}){
   const key=`${clientId}:${cr?.waba_id||''}`;
   if(!force&&Date.now()-(_airFlowFailedAt.get(key)||0)<3600000)return {error:c.airindia_form_error||'Setup failed recently — retrying within the hour.'};
   const missing=airFormMissing(env,c,cr);
+  const keyProblem=missing.length?'':await nativeFormsKeyProblem(env).catch(()=>'');
+  if(keyProblem)missing.push(keyProblem);
   if(missing.length){
     const error='Missing: '+missing.join('; ');
     _airFlowFailedAt.set(key,Date.now());
@@ -26903,11 +27012,17 @@ async function handleAirFormStatus(request,env){
   const cr=airCreds(c,'');
   if(request.method==='POST'){
     const r=await airEnsureFlow(env,c,auth.cid,'',{force:true});
-    return json({ready:!!r.flowId,flow_id:r.flowId||'',missing:airFormMissing(env,c,airCreds(c,'')),last_error:r.error||'',waba_id:cr?.waba_id||''});
+    const missing=airFormMissing(env,c,airCreds(c,''));
+    const keyProblem=await nativeFormsKeyProblem(env).catch(()=>'');
+    if(keyProblem&&!missing.includes(keyProblem))missing.push(keyProblem);
+    return json({ready:!!r.flowId,flow_id:r.flowId||'',missing,last_error:r.error||'',waba_id:cr?.waba_id||''});
   }
   const have=cr?.waba_id?airFlowMap(c,auth.cid)[cr.waba_id]:null;
   const ready=!!(have?.id&&String(have.ver)===AIR_FORM_VERSION);
-  return json({ready,flow_id:ready?have.id:'',missing:airFormMissing(env,c,cr),last_error:ready?'':String(c.airindia_form_error||''),waba_id:cr?.waba_id||''});
+  const missing=airFormMissing(env,c,cr);
+  const keyProblem=await nativeFormsKeyProblem(env).catch(()=>'');
+  if(keyProblem)missing.push(keyProblem);
+  return json({ready,flow_id:ready?have.id:'',missing,last_error:ready?'':String(c.airindia_form_error||''),waba_id:cr?.waba_id||''});
 }
 export function airFlowToken({clientId,convId,phone,inboxId=''}){
   return btoa(JSON.stringify({k:'air',clientId:String(clientId),convId:convId?String(convId):null,phone:String(phone||''),inbox:inboxId?String(inboxId):''})).replace(/=+$/,'');
@@ -27017,6 +27132,21 @@ async function airSendStep(env,c,clientId,convId,phone,inboxId,st,{note='',human
   await ltSendPicker(env,c,clientId,convId,phone,inboxId,t,airMenuRows({human}),{button:'Menu',section:'Topics'});
   return t;
 }
+// A catalogue item's photos / video / PDF into the chat (the first carries the item's name). A file
+// that can't be fetched (not shared publicly, too large, wrong type) goes as its link instead.
+async function airSendCatalogueMedia(env,c,clientId,convId,row){
+  if(c.bot_reply_disabled==='Yes')return false;
+  const failed=[];
+  for(const [i,item] of (row.media||[]).entries()){
+    const ok=await taSendPackageMediaItem(env,c,convId,{...item,...(i===0?{caption:`*${row.title}*`}:{})}).catch(()=>false);
+    if(!ok)failed.push(item);
+  }
+  if(failed.length){
+    const label={image:'📷 Photo',video:'🎬 Video',pdf:'📄 PDF'};
+    await engineSendChatwootReply(env,c,clientId,convId,`*${row.title}*\n${failed.map(x=>`${label[x.kind]||'🔗'}: ${x.url}`).join('\n')}`).catch(()=>{});
+  }
+  return true;
+}
 // Runs fn after AIR_FLOW_DELAY_MS (env.AIRINDIA_FLOW_DELAY_MS overrides it) — in the background
 // when the request context allows it, so the webhook answers at once. Skipped when the customer
 // sent something else in between (the saved state's stamp changed).
@@ -27031,29 +27161,68 @@ function airLater(env,ctx,clientId,phone,stamp,fn,{human=false}={}){
   if(ctx?.waitUntil){ctx.waitUntil(p);return null;}
   return p;
 }
-// The same out-of-scope question asked again: the chat goes to the team without a word — no
-// answer and no flow (the bot stays silent for this customer while the chat is handed over).
-export async function airSilentHandover(env,c,clientId,state,convId,question){
-  await airClear(env,clientId,state.phone);
-  const leadId=state.leadId;
-  if(leadId){
-    await ensureLeadsColumns(env,['HandoverAt']).catch(()=>{});
-    await engineUpsertLead(env,'PATCH',leadId,{Stage:'human_handover',Handover:'Yes',HandoverAt:new Date().toISOString()}).catch(()=>{});
-    if(state.stage!=='human_handover')await engineJournalStageChange(env,clientId,leadId,state.stage,'human_handover').catch(()=>{});
+// The assigned teammate for a chat: the lead's owner (or the destination teammate), with their
+// WhatsApp number from Destination Staff Routing or Settings → Team. null without a number.
+function airAssignedStaff(c,lead){
+  const email=String(lead?.DsrStaff||lead?.Owner||'').trim().toLowerCase();
+  if(!email)return null;
+  const phone=dsrSettings(c).rules?.[email]?.phone||parseTeamWhatsapp(c)[email]||'';
+  return phone?{email,name:staffDisplayName(c,email),phone}:null;
+}
+// Waits AIR_STAFF_WAIT_MS (env.AIRINDIA_STAFF_WAIT_MS overrides it), then airStaffLinkRun — on the
+// client's Durable Object alarm (a 60 s wait outlives a request), else in this request.
+async function airScheduleStaffLink(env,ctx,payload,c=null){
+  const ms=Math.max(0,Number(env.AIRINDIA_STAFF_WAIT_MS??AIR_STAFF_WAIT_MS));
+  if(env.CLIENT_UPDATES&&ms>=1000){
+    try{
+      const id=env.CLIENT_UPDATES.idFromName(String(payload.clientId));
+      const r=await env.CLIENT_UPDATES.get(id).fetch('https://internal/later',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({kind:'air_staff_link',key:`air_staff:${payload.phone}`,dueAt:Date.now()+ms,payload})});
+      if(r.ok)return;
+    }catch(e){await reportOpsError(env,'Airindia — scheduling the staff link failed (running it in this request)',e,{clientId:payload.clientId}).catch(()=>{});}
   }
-  if(convId){
+  const p=new Promise(r=>setTimeout(r,ms)).then(()=>airStaffLinkRun(env,payload,c)).catch(e=>reportOpsError(env,'Airindia — staff link failed',e,{clientId:payload.clientId}).catch(()=>{}));
+  if(ctx?.waitUntil)ctx.waitUntil(p);else await p;
+}
+// 60 s after a second unknown question: nothing if the customer wrote again since (that message's
+// own turn decides), if a teammate replied in the chat, or the chat is with the team; otherwise one
+// short message with the assigned teammate's WhatsApp link (a plain "our team will reply" without one).
+export async function airStaffLinkRun(env,{clientId,phone,convId,inboxId='',stamp,since},cIn=null){
+  const base=cIn||await getClientById(env,clientId);
+  if(!base||!convId)return false;
+  const c=cIn||{...base,...await ltTravelSettingsStored(env,clientId,base).catch(()=>({}))};
+  if(!airIsStyle(c)||c.bot_reply_disabled==='Yes')return false;
+  const st=await airLoad(env,clientId,phone).catch(()=>null);
+  if(!st||st.t!==stamp||st.staffLinkSent)return false;
+  const state=await engineGetLeadState(env,clientId,phone,'Phone');
+  if(state.stage==='human_handover'||state.lead?.Handover==='Yes')return false;
+  if(state.leadId){
+    const sinceIso=new Date(Number(st.unknownSince)||Number(since)||Date.now()).toISOString();
+    const staffReplied=await env.DB.prepare(`SELECT 1 AS x FROM lead_messages WHERE lead_id=? AND sender_type='agent' AND ts>=? LIMIT 1`).bind(Number(state.leadId),sinceIso).first().catch(()=>null);
+    if(staffReplied)return false;
+  }
+  await airSave(env,clientId,phone,{...st,staffLinkSent:true});
+  const staff=airAssignedStaff(c,state.lead);
+  const btn=staff?dsrChatButton({staffName:staff.name,staffPhone:staff.phone,business:c.lt_flyindo_agency_name||c.client_name||''}):null;
+  if(btn){
+    const text=airStaffLinkText(staff.name);
+    await engineSendDsrChatButton(env,c,clientId,convId,phone,inboxId,{...btn,text});
+  }else{
+    await engineDeliverReply(env,c,clientId,convId,AIR_STAFF_NO_LINK_TEXT,{mediaType:'text'});
     await engineSendHandoverLabel(c,convId).catch(()=>{});
-    if(c.chatwoot_base)await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`,{method:'POST',
-      headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},
-      body:JSON.stringify({content:`🙋 Customer asked again (not in the bot's prompt / knowledge base): "${String(question||'').slice(0,300)}" — handed to the team, the bot is silent for this chat.`,message_type:'outgoing',private:true})}).catch(()=>{});
   }
+  if(c.chatwoot_base)await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`,{method:'POST',
+    headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},
+    body:JSON.stringify({content:btn?`📲 The customer asked questions the bot can't answer — they got ${staff.name}'s WhatsApp link (+${staff.phone}).`:`📲 The customer asked questions the bot can't answer and nobody is assigned with a WhatsApp number — please reply here.`,message_type:'outgoing',private:true})}).catch(()=>{});
+  return true;
 }
 // Travel Settings → Chat Style "Airindia". Returns null when the style is off (or for opt-out words
-// or media); {turn} for a reply; {silent:true} for no reply (a chat with the team), with
-// handover:true when this message hands the chat over silently; {introAction} to hand over.
-// Questions: a short answer, then the current step again 5 seconds later. Out of scope: no answer,
-// then "our team will answer your last question" + the current step 5 seconds later; the same
-// question again → silent handover.
+// or media); {turn} for a reply; {silent:true} for no reply (a chat with the team, or
+// reason:'not-in-scope'); {introAction} to hand over.
+// Questions: a short answer from the prompt, knowledge base and catalogues, then the current step
+// again 5 seconds later. Out of scope: no reply at all — the bot waits for the next question and
+// the team gets a private note. A catalogue item tapped from a list: its photos, video and PDF,
+// then its details.
 export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,userText,mediaType,ctx=null){
   // A voice note arrives here as its transcript and is answered like a typed message; a failed /
   // silent recording (a SYSTEM NOTE, not the customer's words) is left to the normal bot.
@@ -27090,20 +27259,6 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
     return {turn:{...base,route:'human',next:'human_handover',preserveCrmStage:false,intent:'WANTS_HUMAN',text:t,
       deliver:async()=>{await engineDeliverReply(env,c,clientId,convId,t,{mediaType:'text',langCode:lang});await engineSendHandoverLabel(c,convId);return null;}}};
   };
-  // Out of scope: no answer — at once "our team will connect with you about <topic>", then the
-  // last step's confirmation AIR_HUMAN_DELAY_MS (10 s) later.
-  const humanTurn=async(topic='')=>{
-    await airSave(env,clientId,phone,{...keep,t:stamp,lastUnknown:text});
-    const note=airHumanNote(topic);
-    return {turn:{...base,text:note,deliver:async()=>{
-      await engineDeliverReply(env,c,clientId,convId,note,{mediaType:'text',langCode:lang});
-      if(convId&&c.chatwoot_base)await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`,{method:'POST',
-        headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},
-        body:JSON.stringify({content:`❓ Question for the team (not in the bot's prompt / knowledge base): "${text.slice(0,300)}"`,message_type:'outgoing',private:true})}).catch(()=>{});
-      await airLater(env,ctx,clientId,phone,stamp,now=>airSendStep(env,c,clientId,convId,phone,inboxId,now,{human,lang}),{human:true});
-      return null;
-    }}};
-  };
   // Catalogue lists (Visa Catalogue, packages, Umrah groups, attestation, cars, fares): the same
   // rows and detail cards as the travel menu's lists. A typed product question gets the matching
   // items; nothing specific → everything in that list.
@@ -27134,14 +27289,62 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
       rows:options.map(o=>({id:o.value,title:engineTruncateButtonTitle(o.title,24),...(o.description?{description:engineTruncateButtonTitle(o.description,72)}:{})}))}]}};
     return {turn:{...base,text:reply,serviceCategory:meta.category,deliver:()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,reply,options,{interactive})}};
   };
+  // A package's own booking link (dashboard → Packages → Booking link); '' for anything else.
+  const airItemBooking=async(source,id)=>{
+    if(source!=='packages')return {bookUrl:'',pkg:null};
+    const pkg=(await taReadRecords(env,c,clientId,'packages').catch(()=>[])).find(p=>taPkgId(p)===String(id))||null;
+    return {bookUrl:pkg?taPackageBookingUrl(pkg):'',pkg};
+  };
   switch(d.type){
     case 'portal':{
       const meta=LT_PORTAL_SOURCES[d.source];
       const row=meta?(await ltPortalListings(env,c,clientId,d.source,new Map()).catch(()=>[])).find(r=>r.id===d.id):null;
       if(!row)return backTurn(`Sorry, that ${meta?.noun||'item'} is no longer available 🙏`);
-      const turn=await backTurn(row.detail||row.title);
-      turn.turn.serviceCategory=meta.category;
-      return turn;
+      const {bookUrl,pkg}=await airItemBooking(d.source,row.id);
+      await airSave(env,clientId,phone,{...keep,t:stamp,lastItem:{source:d.source,id:row.id,title:row.title}});
+      const detail=row.detail||row.title;
+      // Its photos, video and PDF, then its details, then how to book: the package's own booking
+      // link when it has one, else ✅ Book Now (the booking details, then the team).
+      return {turn:{...base,text:detail,serviceCategory:meta.category,deliver:async()=>{
+        if(row.media?.length&&convId)await airSendCatalogueMedia(env,c,clientId,convId,row);
+        await engineDeliverReply(env,c,clientId,convId,detail,{mediaType:'text',langCode:lang});
+        if(bookUrl)await engineSendTravelCheckoutCta(env,c,clientId,convId,phone,bookUrl,inboxId,taPackageBookingCta(pkg));
+        else await ltSendPicker(env,c,clientId,convId,phone,inboxId,AIR_BOOK_PROMPT,[{title:'✅ Book Now',value:`${LT_ENQUIRE_PREFIX}${d.source}:${row.id}`},{title:'📋 Menu',value:`${AIR_PREFIX}menu`}]);
+        return null;
+      }}};
+    }
+    case 'enquire':{
+      const meta=LT_PORTAL_SOURCES[d.source];
+      const row=meta?(await ltPortalListings(env,c,clientId,d.source,new Map()).catch(()=>[])).find(r=>r.id===d.id):null;
+      if(!row)return backTurn(`Sorry, that ${meta?.noun||'item'} is no longer available 🙏`);
+      const {bookUrl,pkg}=await airItemBooking(d.source,row.id);
+      if(bookUrl){
+        // Booking link: book online directly.
+        await airSave(env,clientId,phone,{...keep,t:stamp,lastItem:{source:d.source,id:row.id,title:row.title}});
+        const cta=taPackageBookingCta(pkg);
+        return {turn:{...base,intent:'BOOKING',serviceCategory:meta.category,historyUserText:`Book: ${row.title}`,text:`${cta.text}\n${bookUrl}`,
+          deliver:async()=>{await engineSendTravelCheckoutCta(env,c,clientId,convId,phone,bookUrl,inboxId,cta);return null;}}};
+      }
+      // No link: manual booking — ask for the details; the reply goes to the team.
+      await airSave(env,clientId,phone,{...keep,t:stamp,step:'enquiry',prevStep:keep.step==='enquiry'?(keep.prevStep||'menu'):keep.step,
+        enquiry:{source:d.source,id:row.id,title:row.title,destination:String(pkg?.destination||'')},lastItem:{source:d.source,id:row.id,title:row.title}});
+      return {turn:{...base,intent:'BOOKING',serviceCategory:meta.category,historyUserText:`Book: ${row.title}`,text:airEnquiryAskText(row.title)}};
+    }
+    case 'enquiry_details':{
+      const e=st.enquiry,meta=LT_PORTAL_SOURCES[e.source]||{};
+      await airSave(env,clientId,phone,{...keep,step:keep.prevStep||'menu',enquiry:null,prevStep:null});
+      const t=airEnquiryDoneText(e.title);
+      const qual={...(state.qualAnswers||{}),booking_item:e.title,booking_details:text.slice(0,500),...(e.destination?{destination:e.destination}:{})};
+      return {turn:{...base,route:'human',next:'human_handover',preserveCrmStage:false,intent:'BOOKING',serviceCategory:meta.category||'Package',text:t,qualAnswers:qual,
+        ...(e.destination?{tripRequest:{complete:true,force:true,notes:[`Booking request: ${e.title}`,`Customer: ${text.slice(0,300)}`],service:meta.category||'Package'}}:{}),
+        deliver:async()=>{
+          await engineDeliverReply(env,c,clientId,convId,t,{mediaType:'text',langCode:lang});
+          await engineSendHandoverLabel(c,convId).catch(()=>{});
+          if(convId&&c.chatwoot_base)await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`,{method:'POST',
+            headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},
+            body:JSON.stringify({content:`📝 Booking request — ${e.title}\nCustomer: ${text.slice(0,500)}\nPlease confirm availability and the final price.`,message_type:'outgoing',private:true})}).catch(()=>{});
+          return null;
+        }}};
     }
     case 'welcome':{
       await airSave(env,clientId,phone,{step:'menu',muted:false});
@@ -27230,10 +27433,18 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
         return {turn};
       }
       if(ai?.known)return backTurn(ai.answer);
-      // Not covered by the prompt / knowledge base (or the AI is unavailable): the same question
-      // again → silent handover; otherwise no answer, the team is told, and the flow comes back.
-      if(human&&st?.lastUnknown&&airSameQuestion(text,st.lastUnknown))return {silent:true,handover:true};
-      return humanTurn(ai?.topic||airTopicFromText(text));
+      // Not covered by the prompt, knowledge base or catalogues (or the AI is unavailable): no
+      // reply at all — the bot waits for the next question. The team gets a private note in Chats.
+      // From the second such question: 60 s later, unless a teammate replied, the assigned
+      // teammate's WhatsApp link (airStaffLinkRun) — once per chat.
+      const unknownCount=(Number(st?.unknownCount)||0)+1;
+      await airSave(env,clientId,phone,{...keep,t:stamp,lastUnknown:text,unknownCount,...(unknownCount===2||!keep.unknownSince?{unknownSince:Date.now()}:{})});
+      if(unknownCount>=2&&!st?.staffLinkSent&&human)
+        await airScheduleStaffLink(env,ctx,{clientId:String(clientId),phone,convId:convId?String(convId):'',inboxId:inboxId?String(inboxId):'',stamp,since:Date.now()},c);
+      if(convId&&c.chatwoot_base)await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`,{method:'POST',
+        headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},
+        body:JSON.stringify({content:`❓ Not answered by the bot (not in its prompt, knowledge base or catalogues): "${text.slice(0,300)}"${ai?.topic?` — topic: ${ai.topic}`:''}`,message_type:'outgoing',private:true})}).catch(()=>{});
+      return {silent:true,reason:'not-in-scope'};
     }
   }
 }
@@ -27560,18 +27771,26 @@ export async function engineHandleTravelMenu(env,c,clientId,state,phone,inboxId,
     const row=(await ltPortalListings(env,c,clientId,source,cache)).find(r=>r.id===portalTap[3]);
     const base={route:'travel_menu',next:state.stage||'new',preserveCrmStage:true,lang,serviceCategory:owner?.category||meta.category};
     if(!row)return {turn:{...base,text:`Sorry, that ${meta.noun} is no longer available. Tap *${menu.button_label}* to see what we have now.`,buttons:help}};
+    const portalPkg=source==='packages'?(await taReadRecords(env,c,clientId,'packages')).find(p=>taPkgId(p)===row.id):null;
+    const portalBookUrl=taPackageBookingUrl(portalPkg),portalBookCta=taPackageBookingCta(portalPkg);
+    const sendPortalBookLink=()=>engineSendTravelCheckoutCta(env,c,clientId,convId,phone,portalBookUrl,inboxId,portalBookCta);
+    if(portalTap[1].toUpperCase()==='TENQUIRE'&&portalBookUrl)
+      return {turn:{...base,intent:'BOOKING',historyUserText:`Book: ${row.title}`,text:`${portalBookCta.text}\n${portalBookUrl}`,deliver:sendPortalBookLink}};
     if(portalTap[1].toUpperCase()==='TENQUIRE')
       return {turn:{...base,intent:'BOOKING',historyUserText:`Enquire: ${row.title}`,
         text:`👍 Great choice — *${row.title}*.\n\nPlease send:\n• your travel date\n• number of travellers (adults / children)\n• your full name\n\nOur team will confirm availability and the final price here on WhatsApp.`,buttons:help}};
     if(source==='packages'){
-      const pkg=(await taReadRecords(env,c,clientId,'packages')).find(p=>taPkgId(p)===row.id);
+      const pkg=portalPkg;
       if(pkg){
-        const details=`${taPackageItineraryText(pkg,taMatchItinerary(pkg,await taReadRecords(env,c,clientId,'itineraries')))}\n\nWould you like to book this package?`;
-        const buttons=[{title:'✅ Enquire Now',value:`${LT_ENQUIRE_PREFIX}${source}:${row.id}`},{title:'📄 PDF Itinerary',value:TA_PKG_PDF_PREFIX+row.id},help[0]];
-        // Picked from the menu → the package's photos and PDF brochure go with its details.
+        const details=`${taPackageItineraryText(pkg,taMatchItinerary(pkg,await taReadRecords(env,c,clientId,'itineraries')))}${portalBookUrl?'':'\n\nWould you like to book this package?'}`;
+        const buttons=[...(portalBookUrl?[]:[{title:'✅ Enquire Now',value:`${LT_ENQUIRE_PREFIX}${source}:${row.id}`}]),{title:'📄 PDF Itinerary',value:TA_PKG_PDF_PREFIX+row.id},help[0]].filter(Boolean);
+        // Picked from the menu → the package's photos and PDF brochure go with its details; with a
+        // booking link, a ✅ Book Now button that opens it follows.
         return {turn:{...base,historyUserText:row.title,text:details,deliver:async()=>{
           await taDeliverPackageMedia(env,c,clientId,convId,[pkg],{explicit:true});
-          return taDeliverWithButtons(env,c,clientId,convId,details,buttons,'Would you like to book this package?');
+          if(!portalBookUrl)return taDeliverWithButtons(env,c,clientId,convId,details,buttons,'Would you like to book this package?');
+          await taDeliverWithButtons(env,c,clientId,convId,details,buttons,'Would you like the PDF itinerary, or to talk to our team?');
+          return sendPortalBookLink();
         }}};
       }
     }
@@ -29743,6 +29962,7 @@ async function engineCallLlmAvoidingRepeat(env, c, systemPrompt, userText, maxTo
   if(!reply || reply==='One moment 🙏') return reply;
   const bp=bpConfig(c);
   if(!bp.ban_phrases && !bp.one_question && !bp.calm_punctuation && !bp.strict_relevance) return reply;
+  if(bp.silent_unknown && bpIsSilentReply(reply)) return reply;
   const polished=bpPolishReply(bp, reply, {botSpoke:!!lastBotMsg});
   if(polished!==reply) botTrace(c,'human_like_cleanup',{before:reply,after:polished});
   return polished;
@@ -30191,6 +30411,8 @@ function engineFormatBotText(c, text){
 export async function engineSendChatwootReply(env, c, clientId, convId, text, {inReplyTo=''}={}){
   // 🧠 "Let me check" is on: a CHECK: line that skipped engineDeliverReply is never sent.
   if(typeof text==='string' && bpSmartConfig(c).let_me_check) text=bpExtractCheck(text).text;
+  // 🧑 Silent for unknown questions: the AI's SILENT answer never reaches the customer.
+  if(typeof text==='string' && bpConfig(c).silent_unknown && bpIsSilentReply(text)) return false;
   if(typeof text==='string') text=engineFormatBotText(c, text);
   const trimmed=engineStripPromptLeak((typeof text==='string'?text:(text==null?'':String(text))).trim());
   if(!c.chatwoot_base||!c.chatwoot_account_id||!c.chatwoot_token||!convId||!trimmed){
@@ -31069,6 +31291,64 @@ async function engineClaimSarvamCredential(env, c, clientId){
   }
 }
 
+// ── LIVE VOICE-TO-VOICE (Settings → Voice) ───────────────────────────────────────────────────
+// A customer's voice note is answered with a Sarvam voice note: cached audio first, then Sarvam
+// with the client's own key (CLIENTS.sarvam_api_key) ONLY — the Worker SARVAM_API_KEY is never
+// used here. No client key, or nothing ready within ENGINE_LIVE_VOICE_BUDGET_MS → text reply.
+const ENGINE_LIVE_VOICE_BUDGET_MS=10000;
+const ENGINE_LIVE_VOICE_MAX_CHARS=500;   // engineSarvamTts's own text cap
+const ENGINE_VOICE_CACHE_MAX=50;
+const ENGINE_VOICE_CACHE=new Map();      // `${bcp47}|${text}` → ArrayBuffer, per isolate
+
+export function engineVoiceCacheGet(bcp47, text){
+  const k=`${bcp47}|${text}`;
+  const hit=ENGINE_VOICE_CACHE.get(k);
+  if(!hit) return null;
+  ENGINE_VOICE_CACHE.delete(k); ENGINE_VOICE_CACHE.set(k, hit);
+  return hit;
+}
+export function engineVoiceCachePut(bcp47, text, audio){
+  if(!audio) return;
+  const k=`${bcp47}|${text}`;
+  ENGINE_VOICE_CACHE.delete(k); ENGINE_VOICE_CACHE.set(k, audio);
+  while(ENGINE_VOICE_CACHE.size>ENGINE_VOICE_CACHE_MAX) ENGINE_VOICE_CACHE.delete(ENGINE_VOICE_CACHE.keys().next().value);
+}
+
+// The text a live voice reply speaks, or '' when this reply can't be voiced. A reply short
+// enough is spoken in full (links/prices stripped — they go in the caption); a longer one is
+// condensed by engineBuildSpokenReply and the full text is also sent (fullTextToo).
+async function engineLiveVoiceScript(env, c, replyText, langCode){
+  const clean=enginePreprocessTtsText(String(replyText||'')
+    .replace(/https?:\/\/\S+/g,'')
+    .replace(/(?:AED|USD|INR|EUR|GBP|₹|\$|€|£)\s?[\d,]+(?:\.\d+)?/gi,'')).replace(/\s{2,}/g,' ').trim();
+  if(!clean) return {text:'', fullTextToo:false};
+  if(clean.length<=ENGINE_LIVE_VOICE_MAX_CHARS) return {text:clean, fullTextToo:false};
+  const spoken=enginePreprocessTtsText(await engineBuildSpokenReply(env, c, replyText, langCode).catch(()=>'')||'');
+  return {text:spoken.slice(0,ENGINE_LIVE_VOICE_MAX_CHARS), fullTextToo:true};
+}
+
+// Returns {audio, provider:'cache'|'sarvam', fullTextToo} or null (→ send text).
+export async function engineLiveVoiceAudio(env, c, clientId, replyText, langCode, {budgetMs=ENGINE_LIVE_VOICE_BUDGET_MS, tts=engineSarvamTts}={}){
+  const bcp47=ENGINE_TTS_LANG_MAP[String(langCode||'').toLowerCase()];
+  if(!bcp47 || !String(c?.sarvam_api_key||'').trim()) return null; // client key only
+  const started=Date.now();
+  const run=async()=>{
+    const script=await engineLiveVoiceScript(env, c, replyText, langCode);
+    if(!script.text) return null;
+    const cached=engineVoiceCacheGet(bcp47, script.text);
+    if(cached) return {audio:cached, provider:'cache', fullTextToo:script.fullTextToo};
+    const clientKey=String(c?.sarvam_api_key||'').trim();
+    if(!clientKey) return null;
+    const remaining=budgetMs-(Date.now()-started);
+    if(remaining<=0) return null;
+    const audio=await tts(env, script.text, bcp47, clientKey, remaining);
+    if(!audio) return null;
+    engineVoiceCachePut(bcp47, script.text, audio);
+    return {audio, provider:'sarvam', keySource:'client', fullTextToo:script.fullTextToo};
+  };
+  return engineWithDeadline(run().catch(()=>null), budgetMs);
+}
+
 export async function engineWithDeadline(promise, deadlineMs){
   let timer;
   try{
@@ -31115,8 +31395,8 @@ function enginePreprocessTtsText(text){
 }
 
 /* ── END-OF-SESSION VOICE SUMMARY ─────────────────────────────────────────────────────────────
-   Live replies are always text (a customer's voice note is transcribed and answered in text, see
-   engineDeliverReply). When the customer sent at least one voice note in Malayalam or Hindi, the
+   Live replies to a voice note go out as a Sarvam voice note when possible (engineLiveVoiceAudio,
+   engineDeliverReply), otherwise as text. Independently, when the customer sent at least one voice note in Malayalam or Hindi, the
    conversation is tracked in D1 voice_summary_sessions; once it has been idle for
    VOICE_SUMMARY_IDLE_MS the 15-minute cron writes a short spoken summary with Gemini and queues it on the
    self-hosted voice service (render-pipeline POST /tts-jobs: AI4Bharat Indic Parler-TTS primary,
@@ -31552,7 +31832,8 @@ export async function engineHedgeAi4BharatTts(ai4bharatCall, sarvamCall, hedgeMs
   }
 }
 
-async function engineTtsWithFallback(env, text, langCode, provider){
+async function engineTtsWithFallback(env, text, langCode, provider, c=null){
+  const sarvamKey=engineResolveSarvamApiKey(env, c); // client's Settings → Voice key first, then the Worker key
   const iso=(langCode||'').toLowerCase();
   const bcp47=ENGINE_TTS_LANG_MAP[iso];
   const mode=(provider||'').toLowerCase();
@@ -31561,11 +31842,11 @@ async function engineTtsWithFallback(env, text, langCode, provider){
   if(mode==='ai4bharat'){
     return engineHedgeAi4BharatTts(
       ()=>engineAi4BharatTts(env, text, iso),
-      ()=>bcp47?engineSarvamTts(env, text, bcp47):null
+      ()=>bcp47?engineSarvamTts(env, text, bcp47, sarvamKey):null
     );
   }
   if(bcp47){
-    const sarvamBuf=await engineSarvamTts(env, text, bcp47);
+    const sarvamBuf=await engineSarvamTts(env, text, bcp47, sarvamKey);
     if(sarvamBuf) return sarvamBuf;
   }
   if(mode==='sarvam') return null;
@@ -31649,12 +31930,39 @@ function engineBuildNativeFormFlowJson(qualQuestions){
   };
 }
 
+// A PEM key's base64 body however the secret was pasted: on one line, line breaks turned into
+// spaces or a literal "\n", wrapped in quotes. Meta rejects a public key that isn't laid out
+// exactly (header, 64-character lines, footer) with "(#100) Invalid parameter".
+export function nativeFormsPemBody(pem, label){
+  return String(pem||'').replace(/\\[nr]/g,'\n').replace(new RegExp(`-----\\s*(?:BEGIN|END)\\s+${label}\\s*-----`,'gi'),'').replace(/[^A-Za-z0-9+/=]/g,'');
+}
+export function nativeFormsPublicPem(pem){
+  const b=nativeFormsPemBody(pem,'PUBLIC KEY');
+  return b?`-----BEGIN PUBLIC KEY-----\n${b.match(/.{1,64}/g).join('\n')}\n-----END PUBLIC KEY-----`:'';
+}
 async function engineImportNativeFormsPrivateKey(env){
-  const pem=(env.NATIVE_FORMS_PRIVATE_KEY_PEM||'').trim();
-  if(!pem) return null;
-  const b64=pem.replace(/-----BEGIN PRIVATE KEY-----/,'').replace(/-----END PRIVATE KEY-----/,'').replace(/\s+/g,'');
+  if(!String(env.NATIVE_FORMS_PRIVATE_KEY_PEM||'').trim()) return null;
+  const b64=nativeFormsPemBody(env.NATIVE_FORMS_PRIVATE_KEY_PEM,'PRIVATE KEY');
   const der=Uint8Array.from(atob(b64), ch=>ch.charCodeAt(0));
   return crypto.subtle.importKey('pkcs8', der, {name:'RSA-OAEP', hash:'SHA-256'}, false, ['decrypt']);
+}
+// '' when the two Native Forms secrets are a working pair; otherwise what is wrong, in plain words.
+export async function nativeFormsKeyProblem(env){
+  const pub=String(env.NATIVE_FORMS_PUBLIC_KEY_PEM||''),priv=String(env.NATIVE_FORMS_PRIVATE_KEY_PEM||'');
+  if(!pub.trim()||!priv.trim()) return '';
+  if(/BEGIN\s+RSA\s+PRIVATE\s+KEY/i.test(priv)) return 'NATIVE_FORMS_PRIVATE_KEY_PEM is in the old "BEGIN RSA PRIVATE KEY" format — create it with: openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out native_forms_private.pem';
+  if(/PRIVATE\s+KEY/i.test(pub)) return 'NATIVE_FORMS_PUBLIC_KEY_PEM holds a private key — paste the PUBLIC key (native_forms_public.pem) there';
+  let pk,sk;
+  try{ pk=await crypto.subtle.importKey('spki', Uint8Array.from(atob(nativeFormsPemBody(pub,'PUBLIC KEY')), ch=>ch.charCodeAt(0)), {name:'RSA-OAEP', hash:'SHA-256'}, false, ['encrypt']); }
+  catch(e){ return 'NATIVE_FORMS_PUBLIC_KEY_PEM is not a valid public key — paste the whole native_forms_public.pem file, from -----BEGIN to -----END'; }
+  try{ sk=await engineImportNativeFormsPrivateKey(env); }
+  catch(e){ return 'NATIVE_FORMS_PRIVATE_KEY_PEM is not a valid private key — paste the whole native_forms_private.pem file, from -----BEGIN to -----END'; }
+  try{
+    const ct=await crypto.subtle.encrypt({name:'RSA-OAEP'}, pk, new TextEncoder().encode('ok'));
+    const pt=await crypto.subtle.decrypt({name:'RSA-OAEP'}, sk, ct);
+    if(new TextDecoder().decode(pt)!=='ok') throw new Error('mismatch');
+  }catch(e){ return 'The public and private keys are not a pair — save both from the same key pair'; }
+  return '';
 }
 function engineFlipBytes(bytes){ const out=new Uint8Array(bytes.length); for(let i=0;i<bytes.length;i++) out[i]=bytes[i]^0xFF; return out; }
 function engineB64ToBytes(b64){ const bin=atob(b64); const arr=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) arr[i]=bin.charCodeAt(i); return arr; }
@@ -31691,7 +31999,7 @@ async function handleNativeFormSync(request, env){
 
   const keyR=await fetch(`https://graph.facebook.com/v18.0/${c.wa_phone_id}/whatsapp_business_encryption`, {
     method:'POST', headers:{Authorization:`Bearer ${c.wa_token}`, 'Content-Type':'application/x-www-form-urlencoded'},
-    body:new URLSearchParams({business_public_key:env.NATIVE_FORMS_PUBLIC_KEY_PEM})
+    body:new URLSearchParams({business_public_key:nativeFormsPublicPem(env.NATIVE_FORMS_PUBLIC_KEY_PEM)})
   });
   if(!keyR.ok){
     const errBody=await keyR.text().catch(()=>'');
@@ -31929,9 +32237,8 @@ function engineExtractLinkPriceCaption(replyText){
 // Single reply-delivery dispatcher for handleEngineWebhook — every route (human/qualify/FAQ/
 // objection/order-detected) sends its final reply through here instead of calling
 // engineSendChatwootReply/engineSendChatwootImageReply directly, so delivery is one code path
-// instead of eight near-duplicate branches. Voice-note turns get a normal text reply here;
-// their spoken reply is a single summary sent after the chat goes idle (see
-// runVoiceSummariesForAllClients), so a slow self-hosted voice model never delays a live reply.
+// instead of eight near-duplicate branches. Voice-note turns get a Sarvam voice reply here when
+// one is ready within 10 seconds (engineLiveVoiceAudio), otherwise the normal text reply.
 // ── Reply Quality (Settings → Bot Behavior → 🛠️ Reply Quality, reply-quality.js) ──────────────────
 // D1 side of the toggles: a short log of what the bot sent per conversation (60-second duplicate
 // drop, "opener at most once per 24 h") and the soft opt-out marker. Tables are created lazily and
@@ -32359,6 +32666,12 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
   }
   const raw=(typeof replyText==='string'?replyText:(replyText==null?'':String(replyText))).trim();
   // Last line of defence for replies that never went through engineCallLlm — see engineStripPromptLeak.
+  // 🧑 Silent for unknown questions — a SILENT reply from any other AI path is never sent.
+  if(raw && bpConfig(c).silent_unknown && bpIsSilentReply(raw)){
+    botTrace(c,'bp_silent_unknown',{draft:raw});
+    await logEngineSkip(env, clientId, null, convId, 'silent-unknown', 'Silent for unknown questions — reply not sent; waiting for the next question').catch(()=>{});
+    return false;
+  }
   const trimmed=engineStripPromptLeak(raw);
   if(trimmed!==raw) await reportOpsError(env, 'engineDeliverReply — outgoing reply recited the system prompt; leaked part removed', new Error(raw.slice(trimmed.length, trimmed.length+300)), {clientId, convId});
   if(!trimmed) return;
@@ -32398,6 +32711,22 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
   // reply sent as 2-3 short messages with typing between them (split switch). Photo captions stay whole.
   const bp=bpConfig(c);
   if(bp.read_typing) await engineBpPauseBeforeReply(env, c, convId, finalText);
+  // Settings → Voice: a voice note is answered with a voice note (engineLiveVoiceAudio — cache,
+  // then Sarvam with the client's own key only; no client key → text). Replies with a photo or buttons stay
+  // text, and so does anything Sarvam can't produce within 10 seconds.
+  if(mediaType==='voice' && !imageUrl && !(quickReplies && quickReplies.length)){
+    const voice=await engineLiveVoiceAudio(env, c, clientId, finalText, langCode||c.language||'en');
+    if(voice?.audio){
+      const caption=voice.fullTextToo?'':engineExtractLinkPriceCaption(finalText);
+      const sentVoice=await engineSendChatwootAudioReply(env, c, clientId, convId, voice.audio, caption, null);
+      botTrace(c,'voice_reply',{provider:voice.provider, key:voice.keySource||'', sent:!!sentVoice});
+      if(sentVoice){
+        await botLogReply(env, c, clientId, convId, finalText, {kind:'voice'});
+        engineBpRememberSent(convId, finalText);
+        if(!voice.fullTextToo) return true;
+      }
+    }
+  }
   if(bp.split_messages && !imageUrl){
     // 🧠 Understand previous answers: a part that repeats an earlier part, or a message this chat
     // already got from us, is not sent again.
@@ -32413,8 +32742,6 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
       }
     }
   }
-  // Voice notes are transcribed and answered in text like any other message. The spoken reply is
-  // one end-of-session summary instead (engineTrackVoiceSummarySession / runVoiceSummariesForAllClients).
   if(imageUrl) return engineSendChatwootImageReply(env, c, clientId, convId, imageUrl, finalText);
   if(quickReplies && quickReplies.length) return engineSendChatwootQuickReply(env, c, clientId, convId, finalText, quickReplies);
   return engineSendChatwootReply(env, c, clientId, convId, finalText, {inReplyTo:quoteId});
@@ -34246,6 +34573,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
   try{
     const parsed=engineParseChatwootPayload(body);
     if(!parsed){ await logEngineSkip(env, clientId, null, null, 'not-actionable', engineChatwootPayloadSkipReason(body)); return json({ok:true, skipped:'not-actionable'}); }
+    // Inbox Pro: a tap on the satisfaction-survey buttons is recorded, not answered by the bot.
+    const ipHandled=await ipBeforeEngine(env, IP_DEPS, c, parsed).catch(()=>null);
+    if(ipHandled){ await logEngineSkip(env, clientId, parsed.phone, parsed.convId, `inbox-pro-${ipHandled}`); return json({ok:true, handled:`inbox-pro-${ipHandled}`}); }
     const {convId, name, mediaType, mediaUrl}=parsed;
     let text=parsed.text;
     phone=parsed.phone;
@@ -34664,11 +34994,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       const airTurn=await engineHandleAirIndia(env,c,clientId,state,phone,parsed.inboxId,userText,mediaType,ctx).catch(e=>{reportOpsError(env,'Airindia flow failed',e,{clientId}).catch(()=>{});return null;});
       if(airTurn?.silent){
         await engineCollectLeadWithoutReply(env,c,clientId,body,state,parsed,text);
-        if(airTurn.handover){
-          state.phone=state.phone||phone;
-          await airSilentHandover(env,c,clientId,state,convId,userText);
-          await logEngineSkip(env,clientId,phone,convId,'airindia-repeat-question','the same out-of-scope question again — silent handover to the team');
-          return json({ok:true,skipped:'airindia-repeat-question',lead_collected:true,handover:true});
+        if(airTurn.reason==='not-in-scope'){
+          await logEngineSkip(env,clientId,phone,convId,'airindia-not-in-scope','not in the prompt, knowledge base or catalogues — no reply, waiting for the next question (team note added)');
+          return json({ok:true,skipped:'airindia-not-in-scope',lead_collected:true});
         }
         await logEngineSkip(env,clientId,phone,convId,'airindia-handed-over','chat is with the team — saved to Chats, no bot reply');
         return json({ok:true,skipped:'airindia-handed-over',lead_collected:true});
@@ -37152,7 +37480,17 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       // 🛡️ Facts only: every route's reply goes through the invented-price check, not just Ecom.
       const ecomPriceGuard=(routing.route==='ecom_faq' ? enginePriceGuardOpts(c, sysPrompt, userText, replyLang) : undefined)
         || (_bq.facts_only ? {priceSource:`${sysPrompt}\n${userText||''}`, replyLang} : undefined);
+      bpSilentTurn: {
       let reply=await engineCallLlmAvoidingRepeat(env, c, sysPrompt, userText, 300, state.botMsgs?.[state.botMsgs.length-1], ecomAllowedLinks, ecomPriceGuard);
+      // 🧑 Human-like chat → Silent for unknown questions: the AI wrote SILENT (out of scope / not in
+      // our information) — nothing is sent, no fallback, menu, media or handover; the bot waits for
+      // the customer's next question.
+      if(reply && bpConfig(c).silent_unknown && bpIsSilentReply(reply)){
+        routing.reply=''; sentText='';
+        botTrace(c,'bp_silent_unknown',{draft:reply});
+        await logEngineSkip(env, clientId, null, convId, 'silent-unknown', 'Silent for unknown questions — out of scope or not in the bot\'s information; waiting for the next question').catch(()=>{});
+        break bpSilentTurn;
+      }
       // Reply Quality → AI-error path: one retry before anything goes to the customer.
       let _rqAiError=false, _rqUsedFallback=false;
       if((!reply||reply.trim()==='One moment 🙏') && _rq.ai_error_path && mediaType!=='voice'){
@@ -37395,6 +37733,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         if(resortCategory&&!routing.serviceCategory){ routing.serviceCategory=resortCategory; await ensureLeadsColumns(env,['ServiceCategory']).catch(()=>{}); }
       }
       if(c.google_maps_url&&c.google_maps_url.trim()&&isLocationDirectionsQuery(userText)) await engineSendGoogleMapsButton(env,c,clientId,convId,phone,state.inboxId).catch(()=>{});
+      } // bpSilentTurn
     } else if(routing.route==='objection'){
       const sysPrompt=engineBuildObjectionSystemPrompt(c, state, routing.objectionCategory, replyLang);
       let reply=await engineCallLlmAvoidingRepeat(env, c, sysPrompt, userText, 300, state.botMsgs?.[state.botMsgs.length-1]);
@@ -45148,6 +45487,8 @@ async function runWaShopDailySyncForAllClients(env){
 }
 const CHATS_V2_DEPS={
   json, requireSession, getClientById, ncFetch, ensureLeadsColumns,
+  // Inbox Pro: audit log, CSAT on resolve, push for assignment (inbox-pro.js; no-op when off).
+  afterAct:(env, c, cid, op, args, rows, actor, o)=>ipAfterAct(env, IP_DEPS, c, cid, op, args, rows, actor, o),
   // 📝 Internal notes need a long-text NotesList on the Leads table (created once if missing).
   ensureNotesColumn:async env=>{ const {names}=await ncTableMeta(env, DEFAULT_LEADS_TABLE); await ncEnsureField(env, DEFAULT_LEADS_TABLE, names, 'NotesList', 'LongText'); },
   // A label added in Chats that marks a purchase → Purchase to Meta (capiPurchaseFromLabels).
@@ -45201,6 +45542,79 @@ const CHATS_V2_DEPS={
     await d1InsertLeadMessages(env, leadId, cid, stamped, {seed:true});
     await chatsV2ApplyLeadPatch(env, leadId, lead, {});
     return lead;
+  },
+};
+// Inbox Pro (inbox-pro.js) — Leadvyne as the main WhatsApp inbox, per client, off by default.
+const IP_DEPS={
+  json, requireSession, getClientById,
+  access:(c, email)=>chatsV2Access(c, email),
+  agents:c=>chatsV2Agents(c),
+  creds:(env, c)=>resolveOrDetectMetaCredentials(env, c, c.Id, {inbox_id:c.chatwoot_inbox_id}),
+  // Meta rejected the stored token: read the current one from the Chatwoot WhatsApp inbox (where a
+  // reconnect rotates it) and save it, then fall back to the usual lookup.
+  refreshCreds:async (env, c)=>{
+    const inboxId=String(c.chatwoot_inbox_id||'');
+    const cur=resolveMetaCredentials(c, {inbox_id:inboxId});
+    if(inboxId&&c.chatwoot_base&&c.chatwoot_account_id&&c.chatwoot_token){
+      try{
+        const r=await fetch(`${String(c.chatwoot_base).replace(/\/+$/,'')}/api/v1/accounts/${c.chatwoot_account_id}/inboxes/${inboxId}`, {headers:{api_access_token:c.chatwoot_token}});
+        if(r.ok){
+          const fresh=metaCredentialFromInbox(await r.json().catch(()=>({})), inboxId);
+          if(fresh.wa_token&&fresh.wa_token!==cur?.wa_token){
+            const next={...(cur||{}), ...Object.fromEntries(Object.entries(fresh).filter(([, v])=>v)), inbox_id:inboxId};
+            delete next.legacy;
+            const list=JSON.stringify(mergeMetaChannelCredential(c, next));
+            await ensureClientColumns(env, [META_CHANNEL_CREDENTIALS_FIELD]);
+            await patchClientFields(env, c.Id, {[META_CHANNEL_CREDENTIALS_FIELD]:list});
+            c[META_CHANNEL_CREDENTIALS_FIELD]=list;
+            if(next.wa_phone_id) return next;
+          }
+        }
+      }catch(e){ console.error('[inbox-pro] refresh creds', e?.message||e); }
+    }
+    return resolveOrDetectMetaCredentials(env, c, c.Id, {inbox_id:inboxId});
+  },
+  // Direct WhatsApp feeds the Leadvyne bot engine. Accounts on it get their routing secret created
+  // if it is missing; accounts still on the older n8n flow (webhook_url, no engine) are not moved.
+  ensureEngine:async (env, c)=>{
+    if(c.engine_webhook_secret) return true;
+    if(c.webhook_url) return false;
+    return !!await engineEnsureWebhookSecret(env, c);
+  },
+  clientForPhoneNumberId:(env, pid)=>travelCrmEchoDeps(env).clientForPhoneNumberId(pid),
+  verifySig:verifyWebhookSignature,
+  // An inbound WhatsApp message, shaped like Chatwoot's webhook, into the same bot entry point
+  // (burst aggregation included) a Chatwoot delivery uses.
+  deliverInbound:(env, c, body, ctx)=>{
+    const secret=c.engine_webhook_secret;
+    if(!secret) return null;
+    return handleEngineWebhookBuffered(new Request(`https://internal/engine/webhook/${secret}`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}), env, secret, ctx);
+  },
+  // An outgoing message's message_created event (what Chatwoot would echo back).
+  deliverEcho:(env, c, body, ctx)=>{
+    const secret=c.engine_webhook_secret;
+    if(!secret) return null;
+    return handleEngineWebhook(new Request(`https://internal/engine/webhook/${secret}`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}), env, secret, ctx);
+  },
+  status:(env, cid, info)=>chatsV2MessageStatus(env, cid, info, {broadcast:engineBroadcastUpdate}),
+  followupStatus:(env, body)=>fv3DeliveryStatus(env, body),
+  echoes:(env, body)=>travelCrmProcessEchoes(body, travelCrmEchoDeps(env)),
+  // Automation and auto-assign act through Chats v2 (so NocoDB, the timeline and open tabs stay in
+  // step) as the account owner, named in the timeline.
+  act:(env, c, ids, op, args, actorName)=>chatsV2Act(env, CHATS_V2_DEPS, {cid:c.Id, email:c.authentik_email}, c, chatsV2Access(c, c.authentik_email), {op, ids, args}, {actorName, automated:true}),
+  broadcast:engineBroadcastUpdate,
+  sendText:(c, convId, text)=>cwSendText(c, convId, text),
+  sendQuick:(env, c, convId, text, items)=>engineSendChatwootQuickReply(env, c, c.Id, convId, text, items),
+  addNoteForLead:async (env, c, leadId, text)=>{
+    const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${Number(leadId)}`);
+    const lead=r.ok?await r.json().catch(()=>null):null;
+    if(lead&&String(lead.ClientId)===String(c.Id)) await chatsV2NoteAdd(env, CHATS_V2_DEPS, c.Id, lead, {text:String(text).slice(0, 4000), email:'', name:'Leadvyne'});
+  },
+  // A private note the bot writes on a direct conversation (handover summaries…) becomes an
+  // internal note in Chats, where the team now works.
+  addNote:async (env, c, convId, text)=>{
+    const row=await env.DB.prepare('SELECT lead_id FROM conversations WHERE client_id=? AND conv_id=? LIMIT 1').bind(Number(c.Id), String(convId)).first().catch(()=>null);
+    if(row?.lead_id) await IP_DEPS.addNoteForLead(env, c, row.lead_id, text);
   },
 };
 // Follow-up V3 (followup-v3.js) helpers.
@@ -46000,7 +46414,7 @@ async function hospRv1EnsureFlow(env, c, clientId){
   try{
     const G='https://graph.facebook.com/v18.0', auth={Authorization:`Bearer ${c.wa_token}`};
     const keyR=await fetch(`${G}/${c.wa_phone_id}/whatsapp_business_encryption`, {method:'POST', headers:{...auth, 'Content-Type':'application/x-www-form-urlencoded'},
-      body:new URLSearchParams({business_public_key:env.NATIVE_FORMS_PUBLIC_KEY_PEM})});
+      body:new URLSearchParams({business_public_key:nativeFormsPublicPem(env.NATIVE_FORMS_PUBLIC_KEY_PEM)})});
     if(!keyR.ok) throw new Error('encryption key: HTTP '+keyR.status+' '+(await keyR.text().catch(()=>'')).slice(0,200));
     const createR=await fetch(`${G}/${c.waba_id}/flows`, {method:'POST', headers:{...auth, 'Content-Type':'application/json'},
       body:JSON.stringify({name:`leadvyne-resorts-v1-${clientId}-v${RV1_FORM_VERSION}`, categories:['LEAD_GENERATION'], endpoint_uri:`${env.WORKER_BASE_URL}/native-forms/endpoint`})});
@@ -49831,7 +50245,7 @@ export function ltPoomasEnabledAfterSettingsSave(body={},existing=null){
 // customer reply, and respects the client's quiet-hours window — replacing the 15-min cron sweep
 // entirely for opted-in clients. The cron skips these clients at its own gate (below).
 export class LeadFollowupAgent{
-  constructor(state, env){ this.state=state; this.env=env; }
+  constructor(state, env){ this.state=state; this.env=env; ipBind(env, IP_DEPS); }
 
   async fetch(request){
     const url=new URL(request.url);
@@ -50453,7 +50867,7 @@ async function handleEngineWebhookBuffered(request,env,secret,ctx=null){
 }
 
 export class ClientUpdatesHub{
-  constructor(state, env){ this.state=state; this.env=env; }
+  constructor(state, env){ this.state=state; this.env=env; ipBind(env, IP_DEPS); }
   async fetch(request){
     const url=new URL(request.url);
     if(request.method==='POST' && url.pathname==='/aggregate'){
@@ -50477,6 +50891,17 @@ export class ClientUpdatesHub{
       const nextDue=Math.min(...Object.values(buffers).map(x=>Number(x.dueAt)||now));
       await this.state.storage.setAlarm(nextDue);
       return json({ok:true,accepted:true,aggregation_ms:ENGINE_MESSAGE_AGGREGATION_MS});
+    }
+    // A job to run once, a while from now (Airindia: the staff WhatsApp link 60 s after a second
+    // unanswered question). Same alarm as the message buffers; a newer job with the same key replaces it.
+    if(request.method==='POST' && url.pathname==='/later'){
+      const job=await request.json().catch(()=>null);
+      if(!job?.kind||!job?.key||!(Number(job.dueAt)>0)) return new Response('invalid',{status:400});
+      const jobs=await this.state.storage.get('laterJobs')||{};
+      jobs[String(job.key)]={kind:job.kind,dueAt:Number(job.dueAt),payload:job.payload||{}};
+      await this.state.storage.put('laterJobs',jobs);
+      await this.scheduleAlarm();
+      return json({ok:true,scheduled:true});
     }
     if(request.method==='POST' && url.pathname==='/broadcast'){
       const body=await request.text();
@@ -50527,6 +50952,12 @@ export class ClientUpdatesHub{
       try{ other.send(out); }catch(e){}
     }
   }
+  // The next alarm: the earliest message buffer or later-job still waiting.
+  async scheduleAlarm(){
+    const buffers=await this.state.storage.get('messageBuffers')||{},jobs=await this.state.storage.get('laterJobs')||{};
+    const dues=[...Object.values(buffers),...Object.values(jobs)].map(x=>Number(x.dueAt)).filter(n=>n>0);
+    if(dues.length) await this.state.storage.setAlarm(Math.min(...dues));
+  }
   async alarm(){
     const now=Date.now();
     const buffers=await this.state.storage.get('messageBuffers')||{};
@@ -50535,8 +50966,16 @@ export class ClientUpdatesHub{
       if(Number(value.dueAt)<=now+100){ due.push(value); delete buffers[key]; }
     }
     await this.state.storage.put('messageBuffers',buffers);
-    const remaining=Object.values(buffers);
-    if(remaining.length) await this.state.storage.setAlarm(Math.min(...remaining.map(x=>Number(x.dueAt)||now+ENGINE_MESSAGE_AGGREGATION_MS)));
+    const jobs=await this.state.storage.get('laterJobs')||{},dueJobs=[];
+    for(const [key,job] of Object.entries(jobs)){
+      if(Number(job.dueAt)<=now+100){ dueJobs.push(job); delete jobs[key]; }
+    }
+    await this.state.storage.put('laterJobs',jobs);
+    await this.scheduleAlarm();
+    await Promise.all(dueJobs.map(async job=>{
+      try{ if(job.kind==='air_staff_link') await airStaffLinkRun(this.env,job.payload); }
+      catch(e){ await reportOpsError(this.env,'scheduled job failed',e,{kind:job.kind}); }
+    }));
     await Promise.all(due.map(async group=>{
       const body=engineCombineBufferedChatwootBodies(group.items);
       const secret=group.items?.[group.items.length-1]?.secret;
@@ -50574,6 +51013,7 @@ async function engineBroadcastUpdate(env, clientId, eventObj){
 
 export default {
   async fetch(request, env, ctx){
+    ipBind(env, IP_DEPS);
     const url=new URL(request.url);
     const origin=request.headers.get('Origin');
     const cors=corsHeaders(origin, env);
@@ -50778,6 +51218,7 @@ export default {
       else if(url.pathname==='/gsheet/sync' && request.method==='POST'){ res=await handleGsheetSync(request, env); }
       else if(url.pathname==='/ecom/client' && request.method==='GET'){ res=await handleEcomClientGet(request, env); }
       else if(url.pathname==='/ecom/fast-ecom' && request.method==='GET'){ res=await handleFastEcomStatus(request, env); }
+      else if(url.pathname==='/catalogue/fast-store' && (request.method==='GET'||request.method==='POST')){ res=await handleCatalogueFastStore(request, env, ctx); }
       else if(url.pathname==='/channels/meta-config' && request.method==='GET'){ res=handleChannelsMetaConfig(request, env); }
       else if(url.pathname==='/ecom/fast-ecom' && request.method==='POST'){ res=await handleFastEcomEnable(request, env); }
       else if(url.pathname==='/ecom/client' && request.method==='PATCH'){ res=await handleEcomClientUpdate(request, env); }
@@ -51163,6 +51604,8 @@ export default {
       // own WhatsApp webhook (/ceo/wa/webhook/<key>), which is Meta-signature-verified instead.
       else if(url.pathname.startsWith('/ceo/')){ res=await ceoHandleRoute(request, env, CEO_DEPS, url, ctx); }
       else if(url.pathname.startsWith('/chats/v2/')){ res=await chatsV2HandleRoute(request, env, CHATS_V2_DEPS, url, ctx); }
+      // Inbox Pro — settings, availability, teams, rules, reports, push, and the direct WhatsApp webhook.
+      else if(url.pathname.startsWith('/inbox-pro/')){ res=await ipHandleRoute(request, env, IP_DEPS, url, ctx); }
       else if(url.pathname==='/followups/meta-status'){
         if(request.method==='GET'){
           res=env.META_FOLLOWUP_VERIFY_TOKEN && url.searchParams.get('hub.mode')==='subscribe' && url.searchParams.get('hub.verify_token')===env.META_FOLLOWUP_VERIFY_TOKEN
@@ -51380,6 +51823,7 @@ export default {
   // Healthcare and Projects use separate queues and DLQs, but share the Worker's Queue entrypoint.
   // Each handler retries messages independently and persists exhausted jobs for dashboard health.
   async queue(batch,env,ctx){
+    ipBind(env, IP_DEPS);
     const isProjectQueue=String(batch.queue||'').startsWith('leadvyne-project-');
     ctx.waitUntil(isProjectQueue?pmHandleQueueBatch(batch,env):hcHandleQueueBatch(batch,env));
   },
@@ -51395,8 +51839,10 @@ export default {
   // Shopify abandoned-cart sweep (the trailing `else`, since it's the only schedule left once the
   // other three are matched explicitly).
   async scheduled(event, env, ctx){
+    ipBind(env, IP_DEPS);
     if(event.cron==='0 2 * * *'){
       ctx.waitUntil(runDailyHealthCheckForAllClients(env));
+      ctx.waitUntil(nccPrune(env)); // NocoDB read copies nobody refreshed in 30 days (nc-read-copy.js)
       // Health Check fixes the account switched on (old overdue tasks, guard cleanup) — health-fixes.js.
       ctx.waitUntil(hfRunDaily(env).catch(e=>reportOpsError(env, 'health fixes daily', e))); ctx.waitUntil(runWaShopDailySyncForAllClients(env).catch(e=>reportOpsError(env, 'wa shop daily sync', e))); ctx.waitUntil(runPipelineFollowupsForAllClients(env)); ctx.waitUntil(runCalendarEventsForAllClients(env));
       // Financial Planning — monthly generation self-gates internally on the 1st of the month
@@ -51442,7 +51888,9 @@ export default {
       // Bot replies queued while Chatwoot was unavailable (chatwoot-outbox.js).
       ctx.waitUntil(runChatwootOutboxDrain(env).catch(e=>reportOpsError(env, 'chatwoot outbox drain', e)));
       // ⚡ Fast Ecom — copy steps for clients switching on, and D1 → NocoDB backup (ecom-d1.js).
-      ctx.waitUntil(ecRunCron(env, EC_DEPS).catch(e=>reportOpsError(env, 'fast ecom cron', e)));
+      // 📦 Catalogue accounts not on D1 yet are switched on first, then copied by the same run.
+      ctx.waitUntil(catalogueD1Sweep(env).catch(e=>reportOpsError(env, 'catalogue d1 sweep', e))
+        .then(()=>ecRunCron(env, EC_DEPS)).catch(e=>reportOpsError(env, 'fast ecom cron', e)));
       // Chats v2 "Schedule message" — sends whatever is due (15-minute granularity).
       ctx.waitUntil(chatsV2RunScheduled(env, CHATS_V2_DEPS).catch(e=>reportOpsError(env, 'chats scheduled messages', e)));
       // Leadvyne v2 reply-gap nudge — see engineV2NudgeDue.
@@ -51501,7 +51949,9 @@ export default {
     // Template Broadcast jobs (broadcast-jobs.js): sends whichever job's next batch is due — the
     // 5-minute break between batches needs finer than the 15-minute tick. Cheap when idle: one
     // indexed D1 query.
-    else if(event.cron==='* * * * *'){ ctx.waitUntil(bcjRunDue(env, bcjDeps(env)).catch(e=>reportOpsError(env, 'broadcast jobs', e))); }
+    else if(event.cron==='* * * * *'){ ctx.waitUntil(bcjRunDue(env, bcjDeps(env)).catch(e=>reportOpsError(env, 'broadcast jobs', e)));
+      // Inbox Pro: queued reply echoes, auto-assign for chats handed over mid-turn, push cleanup.
+      ctx.waitUntil(ipCron(env, IP_DEPS, ctx).catch(e=>reportOpsError(env, 'inbox pro cron', e))); }
     else if(event.cron==='0 9 * * 1'){ ctx.waitUntil(runWeeklyOwnerDigest(env)); ctx.waitUntil(runWeeklyCustomerValueUpdate(env)); ctx.waitUntil(runRqWeeklyMissedDigest(env)); }
     else{ ctx.waitUntil(sweepAbandonedShopifyCheckouts(env)); ctx.waitUntil(ldDrain(env, LD_DEPS).catch(e=>reportOpsError(env, 'fast leads drain', e)));
       // Worker copy of the Clients table (clients-d1.js) — the fallback when NocoDB doesn't answer.
