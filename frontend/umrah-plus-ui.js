@@ -236,6 +236,7 @@ async function plusInsights(){
     s.staff.map(x=>[esc(x.key),x.bookings,x.pax,esc(money(x.revenue)),`${esc(money(x.discount))} <span class="muted">(${x.discount_rate}%)</span>`,pct(x.collection_rate),esc(money(x.balance)),x.overdue,pct(x.cancel_rate)]))}</div>
   <div class="card" id="insAgents"><h3>🏢 Agent scorecard</h3>${tbl(['Agent','Bookings','Pax','Revenue','Discounts','Collected','Outstanding','Overdue','Cancelled'],
     s.agents.map(x=>[x.agent_id&&typeof agentLnk==='function'?agentLnk(x.agent_id,x.key):esc(x.key),x.bookings,x.pax,esc(money(x.revenue)),esc(money(x.discount)),pct(x.collection_rate),esc(money(x.balance)),x.overdue,pct(x.cancel_rate)]))}</div>`}
+  ${await plusTripPlSection(from,to)}
   <div class="card" id="insRebook"><h3>💌 Invite again <span class="muted" style="font-weight:500">customers who rated their trip 4★ or more</span></h3>${tbl(['Customer','Last trip','Rating','Comment',''],
     rb.customers.map(c=>[`<b>${esc(c.name)}</b><div class="muted">${esc(c.phone)}</div>`,`${esc(c.package)} ${esc(fdate(c.depart_date))} ${lnk(c.ref,`gotoBooking(${c.booking_id})`)}`,'★'.repeat(c.rating),esc(c.comment),c.phone?`<button class="btn sm" onclick="plusInvite('${esc(c.phone)}','${esc(c.name).replace(/'/g,'')}')">💬 Invite</button>`:'']))}</div>`;
 }
@@ -417,3 +418,54 @@ async function plusAccSync(){
 }
 
 async function plusAccCurrency(){ try{ const r=await api('POST','/umrah-ops/plus/accounting/currency',{}); toast(`Books now in ${r.currency}`); render(); }catch(e){ toast(e.message,6000); } }
+
+/* ── 📒 trip P&L from the books (cost centre = trip) ── */
+const plMoney=(n,c)=>`${c||cur()} ${Number(n||0).toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:2})}`;
+async function plusTripPlSection(from,to){
+  if(!S.can.export_financial) return '';
+  let r; try{ r=await api('GET',`/umrah-ops/plus/trip-pl?from=${from}&to=${to}`); }
+  catch(e){ return `<div class="card" id="insTripPl"><h3>📒 Trip P&amp;L (from the books)</h3><div class="muted">${esc(e.message)}</div></div>`; }
+  PL.tpl=r; const c=r.currency, T=r.totals, o=r.other;
+  const row=t=>`<tr class="click" onclick="plusTripPlOpen(${t.departure_id})"><td>${esc(t.code)} ${esc(t.package)}<div class="muted">${esc(fdate(t.depart_date))} · ${t.departed?'travelled':'upcoming'}</div></td><td>${t.pax}</td>
+    <td>${esc(plMoney(t.revenue_total,c))}</td><td>${esc(plMoney(t.cost_total,c))}</td><td><b style="color:${t.profit<0?'var(--red)':'inherit'}">${esc(plMoney(t.profit,c))}</b></td><td>${t.revenue_total?t.margin+'%':'—'}</td><td>${t.pax?esc(plMoney(t.profit_per_pax,c)):'—'}</td>
+    <td>${t.deposits_held?esc(plMoney(t.deposits_held,c)):'—'}</td><td>${t.prepaid?esc(plMoney(t.prepaid,c)):'—'}</td></tr>`;
+  return `<div class="card" id="insTripPl"><div class="row" style="margin-bottom:6px"><h3 style="margin:0;flex:1">📒 Trip P&amp;L (from the books)</h3><button class="btn sm" onclick="plusTripPlExport()">⬇️ Excel</button></div>
+    <div class="sub">Posted ledger entries per trip: revenue is recognised on the departure date; deposits and prepaid costs show what is held for upcoming trips. To book an extra cost or income to a trip in Accounting, post a manual journal with <b>Branch = trip code</b>. Click a trip for its accounts and journals.</div>
+    ${r.trips.length?`<div class="tw"><table><thead><tr><th>Trip</th><th>Pax</th><th>Revenue</th><th>Costs</th><th>Gross profit</th><th>Margin</th><th>Profit / pax</th><th>Deposits held</th><th>Prepaid costs</th></tr></thead><tbody>
+      ${r.trips.map(row).join('')}
+      <tr style="font-weight:700"><td>Total trips</td><td>${T.pax}</td><td>${esc(plMoney(T.revenue,c))}</td><td>${esc(plMoney(T.costs,c))}</td><td>${esc(plMoney(T.profit,c))}</td><td>${T.revenue?Math.round(T.profit*1000/T.revenue)/10+'%':'—'}</td><td></td><td>${esc(plMoney(T.deposits_held,c))}</td><td>${esc(plMoney(T.prepaid,c))}</td></tr>
+      ${o.visa.revenue||o.visa.costs?`<tr><td>Visas without a trip</td><td></td><td>${esc(plMoney(o.visa.revenue,c))}</td><td>${esc(plMoney(o.visa.costs,c))}</td><td>${esc(plMoney(o.visa.revenue-o.visa.costs,c))}</td><td colspan="4"></td></tr>`:''}
+      ${o.unlinked.revenue||o.unlinked.costs?`<tr><td>Not linked to a trip <span class="muted">(cash-up, untagged)</span></td><td></td><td>${esc(plMoney(o.unlinked.revenue,c))}</td><td>${esc(plMoney(o.unlinked.costs,c))}</td><td>${esc(plMoney(o.unlinked.revenue-o.unlinked.costs,c))}</td><td colspan="4"></td></tr>`:''}
+      </tbody></table></div>`:'<div class="muted">No trips in this period.</div>'}</div>`;
+}
+function plusTripPlExport(){
+  const r=PL.tpl; if(!r) return;
+  const rows=r.trips.map(t=>[t.code,t.package,t.depart_date,t.departed?'Travelled':'Upcoming',t.pax,t.revenue_total,t.cost_total,t.profit,t.margin,t.profit_per_pax,t.deposits_held,t.prepaid]);
+  rows.push(['Total','','','',r.totals.pax,r.totals.revenue,r.totals.costs,r.totals.profit,'','',r.totals.deposits_held,r.totals.prepaid]);
+  if(r.other){ rows.push(['Visas without a trip','','','','',r.other.visa.revenue,r.other.visa.costs,m2c(r.other.visa.revenue-r.other.visa.costs),'','','','']);
+    rows.push(['Not linked to a trip','','','','',r.other.unlinked.revenue,r.other.unlinked.costs,m2c(r.other.unlinked.revenue-r.other.unlinked.costs),'','','','']); }
+  exportRows(`trip-pl-${r.from}-${r.to}`,`Trip P&L ${r.from} – ${r.to} (${r.currency})`,['Trip','Package','Departure','Status','Pax','Revenue','Costs','Gross profit','Margin %','Profit / pax','Deposits held','Prepaid costs'],rows,'xlsx');
+}
+const m2c=n=>Math.round((Number(n)||0)*100)/100;
+async function plusTripPlOpen(depId){
+  let r; try{ r=await api('GET','/umrah-ops/plus/trip-pl?departure_id='+depId); }catch(e){ return toast(e.message,5000); }
+  const t=r.trips[0], c=r.currency; if(!t) return;
+  const acc=(l,title)=>`<h3 style="margin-top:12px">${title}</h3>${l.length?`<table><tbody>${l.map(x=>`<tr><td>${esc(x.code)} · ${esc(x.name)}</td><td style="text-align:right">${esc(plMoney(x.amount,c))}</td></tr>`).join('')}</tbody></table>`:'<div class="muted">None posted.</div>'}`;
+  openModal(`<div class="mh"><h3>📒 P&amp;L · ${esc(t.code)} ${esc(t.package)} ${esc(fdate(t.depart_date))}</h3><button class="btn sm" onclick="closeModal()">✕</button></div><div class="mb" id="tplBody">
+    <div class="sum" style="max-width:none"><span>Revenue</span><b>${esc(plMoney(t.revenue_total,c))}</b><span>Costs</span><b>− ${esc(plMoney(t.cost_total,c))}</b><span style="font-weight:700">Gross profit</span><b>${esc(plMoney(t.profit,c))}${t.revenue_total?` <span class="muted">(${t.margin}%)</span>`:''}</b>
+      ${t.pax?`<span>Per traveller (${t.pax})</span><b>${esc(plMoney(t.profit_per_pax,c))}</b>`:''}${t.deposits_held?`<span>Deposits held</span><b>${esc(plMoney(t.deposits_held,c))}</b>`:''}${t.prepaid?`<span>Prepaid costs</span><b>${esc(plMoney(t.prepaid,c))}</b>`:''}</div>
+    ${!t.departed?'<div class="issues" style="margin-top:8px">This trip has not departed yet — revenue and its costs are recognised on the departure date.</div>':''}
+    ${acc(t.revenue,'Revenue by account')}${acc(t.costs,'Costs by account')}
+    <h3 style="margin-top:12px">Journals</h3>${(t.journals||[]).length?`<div class="tw"><table><thead><tr><th>No.</th><th>Date</th><th>Source</th><th>Memo</th><th style="text-align:right">Effect on profit</th></tr></thead><tbody>${t.journals.map(j=>`<tr><td class="mono">${j.entry_no}</td><td>${esc(fdate(j.date))}</td><td>${esc(j.source)}</td><td>${esc(j.memo||'')}</td><td style="text-align:right;color:${j.amount<0?'var(--red)':'inherit'}">${esc(plMoney(j.amount,c))}</td></tr>`).join('')}</tbody></table></div>`:'<div class="muted">No profit-and-loss journals yet.</div>'}</div>
+    <div class="mf"><button class="btn" onclick="gotoTrip(${t.departure_id})">Open the trip</button><button class="btn" onclick="closeModal()">Close</button></div>`);
+}
+async function plusTripPlCard(depId){
+  if(!S.can.export_financial) return '';
+  let r; try{ r=await api('GET','/umrah-ops/plus/trip-pl?departure_id='+depId); }catch(e){ return ''; }
+  const t=r.trips[0], c=r.currency; if(!t) return '';
+  return `<div class="card" id="tripPl"><div class="row"><h3 style="margin:0;flex:1">📒 Trip P&amp;L (from the books)</h3><button class="btn sm" onclick="plusTripPlOpen(${depId})">Accounts &amp; journals</button></div>
+    <div class="row" style="gap:22px;margin-top:8px"><div><span class="muted">Revenue</span><br><b>${esc(plMoney(t.revenue_total,c))}</b></div><div><span class="muted">Costs</span><br><b>${esc(plMoney(t.cost_total,c))}</b></div>
+    <div><span class="muted">Gross profit</span><br><b style="color:${t.profit<0?'var(--red)':'var(--green)'}">${esc(plMoney(t.profit,c))}</b>${t.revenue_total?` <span class="muted">${t.margin}%</span>`:''}</div>
+    ${t.pax?`<div><span class="muted">Per traveller</span><br><b>${esc(plMoney(t.profit_per_pax,c))}</b></div>`:''}${t.deposits_held?`<div><span class="muted">Deposits held</span><br><b>${esc(plMoney(t.deposits_held,c))}</b></div>`:''}${t.prepaid?`<div><span class="muted">Prepaid costs</span><br><b>${esc(plMoney(t.prepaid,c))}</b></div>`:''}</div>
+    ${!t.departed?'<div class="muted" style="font-size:12px;margin-top:6px">Upcoming trip — revenue and costs post on the departure date.</div>':''}</div>`;
+}

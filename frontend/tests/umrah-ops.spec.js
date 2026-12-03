@@ -918,6 +918,30 @@ test('Single currency: the CRM deal currency drives Umrah Ops screens and settin
   await expect(page.locator('#setF')).toContainText('From CRM Settings → Deal currency');
 });
 
+test('Trip P&L from the books: Insights table, drill-down, trip card', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await newDeparture(page);   // departed 30 Nov: 650 package + 450 visa
+  await quickBooking(page, [{ full_name: 'PL TEST' }]);
+  await page.click('#modal .mh button:has-text("✕")');
+  await page.click('#tabs >> text=📈 Insights');
+  await expect(page.locator('#insTripPl')).toContainText('Switch on the accounting link');
+  await page.click('#tabs >> text=💳 Payments');
+  await page.locator('#accOn').check();
+  await page.click('#accLink button:has-text("Save")');
+  await expect(page.locator('#toast')).toContainText('Linked');
+  await page.click('#tabs >> text=📈 Insights');
+  const row = page.locator('#insTripPl tbody tr').first();
+  await expect(row).toContainText('QAR 1,100');      // revenue
+  await expect(row).toContainText('100%');           // no costs yet
+  await row.click();
+  await expect(page.locator('#tplBody')).toContainText('4300 · Tour Package Revenue');
+  await expect(page.locator('#tplBody')).toContainText('4310 · Visa Service Revenue');
+  await expect(page.locator('#tplBody')).toContainText('Umrah trip sale');
+  await page.click('#modal button:has-text("Open the trip")');
+  await expect(page.locator('#tripPl')).toContainText('QAR 1,100');
+});
+
 test('Modules: Umrah Finance has its own switch, offered only once Umrah Ops is on', async ({ page }) => {
   const client = await backend(page);
   await page.goto(TA, { waitUntil: 'domcontentloaded' });

@@ -17,6 +17,7 @@
    GET|POST /umrah-ops/plus/letterheads           companies printed on receipts, confirmations, invoices (logo, address…)
    GET|POST /umrah-ops/plus/accounting {enabled, since, methods}   link to the Accounting ledger (umrah-accounting.js)
    POST /umrah-ops/plus/accounting/sync           re-derive the ledger now
+   GET  /umrah-ops/plus/trip-pl?from=&to=&departure_id=   profit & loss per trip (cost centre) from posted ledger lines
    GET  /umrah-ops/plus/alerts                    needs attention: deposits, documents, minors, rooms, cash-up, feedback
    GET  /umrah-ops/plus/cashup?date=              receipts by staff × method for the day (less supplier payouts) + sign-off
    POST /umrah-ops/plus/cashup {date, counted, note}
@@ -302,6 +303,62 @@ export async function handleUmrahPlus(ctx){
       pay_accounts:acc.filter(a=>a.type==='asset'&&['cash','bank'].includes(a.subtype)).map(a=>({id:a.id,code:a.code,name:a.name})),
       entries:(sum||[]).map(r=>({type:r.source_type,label:UMRAH_SOURCE_LABELS[r.source_type]||r.source_type,count:r.n,total:m2(r.t)})),
       balances:(bal||[]).map(r=>({key:r.k,code:r.code,name:r.name,balance:m2(['asset','expense'].includes(r.type)?(r.d-r.c):(r.c-r.d))}))});
+  }
+  // 📒 Trip P&L: posted ledger lines grouped by trip. A journal belongs to a trip through its Umrah
+  // source (booking ref, supplier entry, receipt, cost release) or, for manual journals, Branch = trip code.
+  if(path==='/umrah-ops/plus/trip-pl' && method==='GET'){
+    if(!uoCan(role,'export_financial')) return json({error:'Only management or accounts can see trip profit and loss.'},403);
+    const link=await umrahAccLink(env,cid);
+    if(!link.enabled) return json({error:'Switch on the accounting link (Payments & Refunds → Accounting link) to build trip P&L from the books.',link_off:true},400);
+    await accLedgerEnsureSchema(env);
+    const one=Number(q.get('departure_id'))||0, from=day(q.get('from'))||plusAddDays(todayIso(),-365), to=day(q.get('to'))||plusAddDays(todayIso(),180);
+    const rows=async(sql,...b)=>((await env.DB.prepare(sql).bind(cid,...b).all()).results)||[];
+    const deps=one?await rows(`SELECT id, code, package, depart_date, return_date, status FROM uo_departures WHERE client_id=? AND id=?`,one)
+      :await rows(`SELECT id, code, package, depart_date, return_date, status FROM uo_departures WHERE client_id=? AND depart_date>=? AND depart_date<=? AND status<>'cancelled' ORDER BY depart_date`,from,to);
+    const depSet=new Map(deps.map(d=>[Number(d.id),d])), byCode=new Map(deps.filter(d=>d.code).map(d=>[String(d.code),Number(d.id)]));
+    const bk=await rows(`SELECT id, ref, departure_id, status, pax FROM uo_bookings WHERE client_id=?`);
+    const bkRef=new Map(bk.map(b=>[b.ref,Number(b.departure_id)])), bkId=new Map(bk.map(b=>[Number(b.id),Number(b.departure_id)]));
+    const pays=await rows(`SELECT receipt_no, target_type, target_id FROM uo_payments WHERE client_id=?`);
+    const payDep=new Map(pays.filter(p=>p.target_type==='booking').map(p=>[p.receipt_no,bkId.get(Number(p.target_id))]));
+    let txDep=new Map(); try{ txDep=new Map((await rows(`SELECT no, departure_id FROM uo_supplier_txns WHERE client_id=? AND departure_id IS NOT NULL`)).map(t=>[t.no,Number(t.departure_id)])); }catch(e){}
+    const resolve=j=>{
+      if(['umrah_sale','umrah_deposit_apply','umrah_cancel'].includes(j.source_type)) return bkRef.get(j.source_ref);
+      if(j.source_type==='umrah_cost_release') return Number(String(j.source_ref).replace('dep-',''));
+      if(['umrah_supplier_bill','umrah_supplier_payment'].includes(j.source_type)) return txDep.get(j.source_ref);
+      if(j.source_type==='umrah_receipt') return payDep.get(j.source_ref);
+      return j.branch&&byCode.has(String(j.branch))?byCode.get(String(j.branch)):null;
+    };
+    const codes=[...byCode.keys()];
+    const lines=await rows(`SELECT j.id jid, j.entry_no, j.entry_date, j.memo, j.source_type, j.source_ref, j.branch, l.debit, l.credit, a.code, a.name, a.type, a.system_key FROM acc_journals j JOIN acc_journal_lines l ON l.journal_id=j.id JOIN acc_accounts a ON a.id=l.account_id
+      WHERE j.client_id=? AND j.status='posted' AND (j.source_type LIKE 'umrah_%'${codes.length?` OR j.branch IN (${codes.map(()=>'?').join(',')})`:''})`,...codes);
+    const T=new Map(), other={visa:{revenue:0,cost:0}, unlinked:{revenue:0,cost:0}};
+    const get=id=>{ if(!T.has(id)){ const d=depSet.get(id); T.set(id,{departure_id:id, code:d.code||'', package:d.package, depart_date:d.depart_date, return_date:d.return_date||'', status:d.status, departed:d.depart_date<=todayIso(),
+      revenue:new Map(), costs:new Map(), deposits_held:0, prepaid:0, journals:new Map()}); } return T.get(id); };
+    for(const l of lines){
+      const id=resolve(l), inc=l.type==='income', exp=l.type==='expense', amt=inc?m2(l.credit-l.debit):m2(l.debit-l.credit);
+      if(!id||!depSet.has(id)){
+        if(one||!(inc||exp)||l.entry_date<from||l.entry_date>to) continue;
+        const b=['umrah_visa','umrah_visa_cancel'].includes(l.source_type)?other.visa:other.unlinked; if(inc) b.revenue+=amt; else b.cost+=amt; continue;
+      }
+      const t=get(id);
+      if(inc||exp){ const m=inc?t.revenue:t.costs, k=`${l.code}|${l.name}`; m.set(k,m2((m.get(k)||0)+amt)); }
+      else if(l.system_key==='TRAVEL_DEPOSITS') t.deposits_held=m2(t.deposits_held+l.credit-l.debit);
+      else if(l.system_key==='TRAVEL_PREPAID') t.prepaid=m2(t.prepaid+l.debit-l.credit);
+      if(one&&(inc||exp)){ const j=t.journals.get(l.jid)||{entry_no:l.entry_no, date:l.entry_date, memo:l.memo, source:UMRAH_SOURCE_LABELS[l.source_type]||(l.source_type==='manual'?'Manual journal':l.source_type), amount:0}; j.amount=m2(j.amount+(inc?amt:-amt)); t.journals.set(l.jid,j); }
+    }
+    const pax=new Map(); for(const b of bk) if(b.status==='confirmed') pax.set(Number(b.departure_id),(pax.get(Number(b.departure_id))||0)+(Number(b.pax)||0));
+    const list=deps.map(d=>get(Number(d.id))).map(t=>{
+      const rev=[...t.revenue].map(([k,v])=>{ const [code,name]=k.split('|'); return {code,name,amount:v}; }).filter(x=>x.amount);
+      const cost=[...t.costs].map(([k,v])=>{ const [code,name]=k.split('|'); return {code,name,amount:v}; }).filter(x=>x.amount);
+      const R=m2(rev.reduce((s,x)=>s+x.amount,0)), C=m2(cost.reduce((s,x)=>s+x.amount,0)), P=m2(R-C), n=pax.get(t.departure_id)||0;
+      return {departure_id:t.departure_id, code:t.code, package:t.package, depart_date:t.depart_date, return_date:t.return_date, status:t.status, departed:t.departed, pax:n,
+        revenue:rev, costs:cost, revenue_total:R, cost_total:C, profit:P, margin:R?Math.round(P*1000/R)/10:0, profit_per_pax:n?m2(P/n):0, deposits_held:t.deposits_held, prepaid:t.prepaid,
+        ...(one?{journals:[...t.journals.values()].sort((a,b)=>a.date.localeCompare(b.date)||a.entry_no-b.entry_no)}:{})};
+    });
+    const sum=k=>m2(list.reduce((s,x)=>s+x[k],0));
+    const settings=await getSettings(env,cid);
+    return json({from, to, currency:settings.base_currency, trips:list, totals:{revenue:sum('revenue_total'), costs:sum('cost_total'), profit:sum('profit'), deposits_held:sum('deposits_held'), prepaid:sum('prepaid'), pax:sum('pax')},
+      ...(one?{}:{other:{visa:{revenue:m2(other.visa.revenue),costs:m2(other.visa.cost)}, unlinked:{revenue:m2(other.unlinked.revenue),costs:m2(other.unlinked.cost)}}})});
   }
   if(path==='/umrah-ops/plus/alerts' && method==='GET'){
     const today=todayIso(), out=[], add=(level,text,go)=>out.push({level,text,go});

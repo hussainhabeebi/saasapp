@@ -295,7 +295,8 @@ async function viewDeparture(){
       <td>${bkPill(bk.status)}${bk.status==='hold'?`<div class="muted">until ${esc(fdt(bk.hold_expires_at))}</div>`:''}</td><td>${bk.status==='cancelled'?'':payPill(bk.pay)}${bk.discount&&bk.status!=='cancelled'?`<div class="muted">discount ${esc(money(bk.discount))}</div>`:''}${plusRulePill(bk)}</td>
       <td>${bk.ready_confirmed_at?'<span class="pill g">Ready</span>':''}</td>
       <td>${bk.status!=='cancelled'&&S.can.bookings&&!closed?`<button class="btn sm" title="Edit travellers, discount or surcharge" onclick="event.stopPropagation();bookingForm(${bk.id})">Edit</button>`:''}</td></tr>`; }).join('')}</tbody></table></div>`:'<div class="empty">No bookings yet.</div>'}</div>
-  ${await ufTripCard(d.id)}`;
+  ${await ufTripCard(d.id)}
+  ${await plusTripPlCard(d.id)}`;
 }
 
 /* Trip / bus summary: what is sold, who is travelling, visas and money — for the whole trip or one bus. */

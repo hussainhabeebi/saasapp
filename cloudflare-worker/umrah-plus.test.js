@@ -304,3 +304,41 @@ test('single currency: without a CRM currency the module keeps its own (legacy) 
   const s=(await call('boss@x.com','GET','/umrah-ops/settings')).body;
   assert.equal(s.config.currency,'QAR'); assert.equal(s.config.currency_source,'umrah');
 });
+
+test('trip P&L from the ledger: revenue, costs, profit per trip; deposits and prepaid for upcoming trips; manual journal tagged by trip code', async ()=>{
+  const {call,env}=umrahTestEnv({umrah_ops_enabled:'Yes', umrah_finance_enabled:'Yes'});
+  const day=n=>new Date(Date.now()+n*864e5).toISOString().slice(0,10);
+  const mkTrip=async(date)=>{ const d=(await call('ops@x.com','POST','/umrah-ops/departures',{package:'7 days',depart_date:date,rate_adult:800,visa_rate:200,buses:[{allocated:20}]})).body.departure;
+    return {d, bus:(await call('ops@x.com','GET',`/umrah-ops/departure?id=${d.id}`)).body.buses[0]}; };
+  const book=async(t,name,pp)=>(await call('sales@x.com','POST','/umrah-ops/bookings',{departure_id:t.d.id,bus_id:t.bus.id,main_name:name,passengers:[{full_name:name,passport_no:pp}]})).body.booking;
+  const pay=(type,id,amount,paid_on)=>call('acc@x.com','POST','/umrah-ops/payments',{target_type:type,target_id:id,amount,method:'Cash',paid_on});
+  assert.equal((await call('acc@x.com','GET','/umrah-ops/plus/trip-pl')).body.link_off,true);
+  const A=await mkTrip('2026-01-10'), B=await mkTrip(day(30));
+  const a1=await book(A,'One','P1'), a2=await book(A,'Two','P2'), b1=await book(B,'Three','P3');
+  await pay('booking',a1.id,600,'2026-01-01'); await pay('booking',a1.id,400,'2026-01-20'); await pay('booking',b1.id,200,day(0)); await pay('booking',a2.id,300,'2026-01-02');
+  await call('boss@x.com','POST','/umrah-ops/bookings/action',{id:a2.id,action:'cancel',reason:'x'});
+  const rf=(await call('sales@x.com','POST','/umrah-ops/refunds',{target_type:'booking',target_id:a2.id,deduction:100,reason:'x'})).body.refund;
+  await call('boss@x.com','POST','/umrah-ops/refunds/action',{id:rf.id,action:'approve'}); await call('acc@x.com','POST','/umrah-ops/refunds/action',{id:rf.id,action:'pay',method:'Cash'});
+  const v=(await call('sales@x.com','POST','/umrah-ops/visas',{visa_type:'Saudi Umrah',price:450,applicants:[{full_name:'Visa Only',passport_no:'V1'}]})).body.visas[0];
+  const sup=(await call('boss@x.com','POST','/umrah-ops/fin/suppliers',{name:'Hotel Co',type:'hotel'})).body.supplier;
+  await call('boss@x.com','POST','/umrah-ops/fin/supplier-txns',{supplier_id:sup.id,kind:'bill',amount:500,category:'hotel',departure_id:A.d.id,date:'2026-01-05'});
+  await call('boss@x.com','POST','/umrah-ops/fin/supplier-txns',{supplier_id:sup.id,kind:'bill',amount:300,category:'hotel',departure_id:B.d.id,date:day(0)});
+  await call('boss@x.com','POST','/umrah-ops/plus/accounting',{enabled:true});
+  // An accountant books a guide tip to trip A in Accounting: manual journal with Branch = trip code.
+  const core=await import('./accounting-core.js'); const settings=await core.getSettings(env,7), ctx=await core.loadAccountContext(env,7,settings);
+  await core.insertJournal(env,7,settings,ctx,{date:'2026-01-12',memo:'Guide tip',branch:A.d.code,actor:'acc@x.com',lines:[{account_id:ctx.byKey.TOUR_COST,debit:50},{account_id:ctx.byKey.CASH,credit:50}]});
+  assert.equal((await call('sales@x.com','GET','/umrah-ops/plus/trip-pl')).status,403);
+  const r=(await call('acc@x.com','GET','/umrah-ops/plus/trip-pl?from=2026-01-01&to=2027-12-31')).body;
+  const a=r.trips.find(t=>t.departure_id===A.d.id), b=r.trips.find(t=>t.departure_id===B.d.id);
+  const by=list=>Object.fromEntries(list.map(x=>[x.code,x.amount]));
+  assert.deepEqual(by(a.revenue),{'4300':800,'4310':200,'4320':100});
+  assert.deepEqual(by(a.costs),{'5300':550});
+  assert.deepEqual([a.revenue_total,a.cost_total,a.profit,a.margin,a.pax,a.profit_per_pax,a.deposits_held,a.prepaid],[1100,550,550,50,1,550,0,0]);
+  assert.deepEqual([b.revenue_total,b.cost_total,b.deposits_held,b.prepaid,b.departed],[0,0,200,300,false]);
+  assert.deepEqual(r.other.visa,{revenue:450,costs:0});
+  assert.equal(r.totals.profit,550);
+  // Drill-down: the journals behind trip A, including the manual one.
+  const one=(await call('acc@x.com','GET',`/umrah-ops/plus/trip-pl?departure_id=${A.d.id}`)).body.trips[0];
+  assert.ok(one.journals.some(j=>j.memo==='Guide tip'&&j.amount===-50&&j.source==='Manual journal'));
+  assert.ok(one.journals.some(j=>j.source==='Umrah trip sale'&&j.amount===1000));
+});
