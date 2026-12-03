@@ -12981,7 +12981,17 @@ async function uoWaSend(env, c, clientId, graphBody){
   if(graphBody.type==='template') await logWaTemplateSend(env, clientId, 'umrah_ops', {template:graphBody.template?.name||'', phone:graphBody.to});
   return d?.messages?.[0]?.id||'';
 }
-const UO_DEPS={requireSession, getClientById, ensureClientColumns, patchClientFields, json, gemini:uoGeminiRead, waSend:uoWaSend};
+// Umrah & Visa Ops reads the account D1-first: KV cache → the Worker's D1 copy (clients_mirror, kept
+// current on every read and every save made through this Worker, plus the 20-minute sync) → NocoDB
+// only when neither has it. Every Umrah screen makes several calls, so NocoDB was the slow part.
+async function getClientByIdD1First(env, clientId){
+  const cached=await kvGetClient(env,clientId);
+  if(cached) return cached;
+  const copy=await cmGet(env, clientId);
+  if(copy){ await kvSetClient(env,copy); return copy; }
+  return getClientByIdFresh(env, clientId);
+}
+const UO_DEPS={requireSession, getClientById:getClientByIdD1First, ensureClientColumns, patchClientFields, json, gemini:uoGeminiRead, waSend:uoWaSend};
 // Daily (2am cron): departure and balance WhatsApp reminders for accounts with Umrah Pro tools on.
 async function runUmrahProRemindersForAllClients(env){
   if(!env.DB) return;
