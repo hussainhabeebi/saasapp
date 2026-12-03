@@ -585,6 +585,10 @@ body{font-family:var(--body);background:var(--bg);color:var(--ink);min-height:10
         <input type="search" id="warec-waba" inputmode="numeric" placeholder="Look up one account by WABA ID (from the customer or Meta)…" style="flex:1;min-width:180px">
         <button class="btn-mini" id="warec-waba-go">🔍 Look up</button>
       </div>
+      <div class="filter-bar" style="align-items:flex-start">
+        <button class="btn-mini" id="warec-fix" title="Points this client's WhatsApp numbers' incoming messages at their Chatwoot inboxes">🔧 Fix incoming messages for this client</button>
+        <div id="warec-fix-result" class="small" style="flex:1;min-width:200px"></div>
+      </div>
       <div id="warec-warn"></div>
       <div id="warec-body"></div>
     </div>
@@ -1550,6 +1554,26 @@ waRecOverlay.addEventListener('click', e => { if (e.target === waRecOverlay) { w
 document.getElementById('warec-search').addEventListener('input', renderWaRecover);
 document.getElementById('warec-orphans').addEventListener('change', renderWaRecover);
 document.getElementById('warec-reload').addEventListener('click', () => loadWaRecover());
+document.getElementById('warec-fix').addEventListener('click', fixWaDelivery);
+
+// Numbers connected (or recovered) before incoming messages were pointed at Chatwoot: sets each
+// WhatsApp inbox's number to plain E.164 and the account's webhook to that inbox.
+async function fixWaDelivery() {
+  const btn = document.getElementById('warec-fix'), out = document.getElementById('warec-fix-result');
+  btn.disabled = true; out.textContent = 'Fixing…';
+  try {
+    const d = await adminApi('/admin/whatsapp/fix-delivery', { method: 'POST', body: { client_id: Number(waRecClientId) } });
+    out.innerHTML = (d.results || []).map(r => {
+      const bits = [];
+      if (r.phone_fixed) bits.push('number set to ' + escHtml(r.phone));
+      if (r.phone_error) bits.push(escHtml(r.phone_error));
+      bits.push(r.webhook ? 'incoming messages → ' + escHtml(r.webhook) : escHtml(r.webhook_note || r.error || 'not changed'));
+      return `<div>${r.ok ? '✅' : '⚠️'} <b>${escHtml(r.name || 'Inbox ' + r.inbox_id)}</b> — ${bits.join(' · ')}</div>`;
+    }).join('') + (d.ok ? '<div class="muted">Send a WhatsApp message to the number now — it should appear in the Chatwoot inbox.</div>' : '');
+  } catch (e) {
+    out.innerHTML = `<span style="color:#991b1b">✖ ${escHtml(e.message)}</span>`;
+  } finally { btn.disabled = false; }
+}
 document.getElementById('warec-waba-go').addEventListener('click', lookupWaba);
 document.getElementById('warec-waba').addEventListener('keydown', e => { if (e.key === 'Enter') lookupWaba(); });
 function waRecWarn(text) {
@@ -1576,6 +1600,7 @@ function openWaRecoverModal(clientId) {
   waRecClientId = clientId;
   document.getElementById('warec-modal-title').textContent = `Recover WhatsApp → ${c?.client_name || 'Client #' + clientId}`;
   document.getElementById('warec-search').value = '';
+  document.getElementById('warec-fix-result').textContent = '';
   waRecOverlay.classList.remove('hidden');
   if (waRecAccounts) renderWaRecover(); else loadWaRecover();
 }

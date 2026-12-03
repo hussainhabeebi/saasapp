@@ -41,6 +41,7 @@ beforeEach(()=>{
     if(url.includes('graph.facebook.com') && url.includes('display_phone_number')) return ok({display_phone_number:'+91 90000 00000'});
     if(url==='https://cw.test/api/v1/accounts/95/inboxes' && method==='POST'){ inboxCreates.push(body); return ok({id:4320+inboxCreates.length, name:body.name}); }
     if(url==='https://cw.test/api/v1/accounts/95/inboxes') return ok({payload:existingInboxes});
+    if(/^https:\/\/cw\.test\/api\/v1\/accounts\/95\/inboxes\/\d+$/.test(url)) return ok({id:Number(url.split('/').pop()), provider_config:{webhook_verify_token:'VT'}});
     throw new Error('unexpected fetch '+method+' '+url);
   };
 });
@@ -105,10 +106,12 @@ test('coexistence with several numbers on the account is refused rather than gue
   assert.equal(inboxCreates.length, 0);
 });
 
-test('a new number subscribes exactly as before and is registered so it isn\'t left Pending', async()=>{
+test('a new number points its webhook at the Chatwoot inbox and is registered so it isn\'t left Pending', async()=>{
   await connect();
   const sub=graphCalls.find(c=>c.url.includes('/subscribed_apps'));
-  assert.equal(sub.body, null, 'no body — same request as before');
+  assert.deepEqual(sub.body, {override_callback_uri:'https://cw.test/webhooks/whatsapp/+919000000000', verify_token:'VT'});
+  assert.equal(inboxCreates[0].channel.phone_number, '+919000000000', 'plain E.164 — Chatwoot matches webhooks on it');
+  assert.equal(inboxCreates[0].name, 'WhatsApp - +91 90000 00000', 'name keeps the readable number');
   const reg=graphCalls.find(c=>c.url.includes('/P1/register'));
   assert.equal(reg.method, 'POST');
   assert.equal(reg.body.messaging_product, 'whatsapp');
@@ -216,4 +219,11 @@ test('the WhatsApp limit is enforced on its own', async()=>{
 test('splitChannelCounts separates WhatsApp from every other channel', ()=>{
   assert.deepEqual(splitChannelCounts([{channel_type:'Channel::Whatsapp'},{channel_type:'Channel::WebWidget'},{channel_type:'Channel::Email'}]), {whatsapp:1, other:2});
   assert.deepEqual(splitChannelCounts(null), {whatsapp:0, other:0});
+});
+
+test('WhatsApp Shop cart relay on: its webhook override is left alone', async()=>{
+  client.wa_shop_config=JSON.stringify({carts:true});
+  await connect();
+  const subs=graphCalls.filter(c=>c.url.includes('/subscribed_apps'));
+  assert.ok(subs.every(c=>!c.body?.override_callback_uri));
 });

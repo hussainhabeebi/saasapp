@@ -8417,6 +8417,41 @@ export function metaGraphVersion(env){ const v=String(env?.META_GRAPH_VERSION||'
 export function handleChannelsMetaConfig(request, env){
   return json({app_id:env.META_APP_ID?String(env.META_APP_ID):null, config_id:env.META_WHATSAPP_CONFIG_ID?String(env.META_WHATSAPP_CONFIG_ID):null, api_version:metaGraphVersion(env)});
 }
+// "+966 53 765 8988" → "+966537658988" (what Chatwoot stores and matches webhooks on).
+export function waE164(phone){ const d=String(phone||'').replace(/\D/g,'').replace(/^00/,''); return d?'+'+d:''; }
+// Chatwoot's per-number WhatsApp Cloud webhook for a channel.
+export function chatwootWaWebhookUrl(c, phoneE164){ return c?.chatwoot_base&&phoneE164?`${String(c.chatwoot_base).replace(/\/$/,'')}/webhooks/whatsapp/${phoneE164}`:''; }
+// Subscribes the app to this WhatsApp Business Account and, like Chatwoot's own Embedded Signup,
+// overrides the account's webhook URL to the Chatwoot inbox (with that inbox's webhook verify
+// token) — otherwise Meta delivers incoming messages to the app's default webhook, which may not be
+// Chatwoot at all, and nothing reaches the inbox. Skipped when WhatsApp Shop carts are on for this
+// account: its relay owns the override and already forwards everything to Chatwoot first.
+// Coexistence also subscribes smb_message_echoes, so replies sent from the WhatsApp Business app on
+// the phone reach Chatwoot (and the bot treats them as a person replying).
+// Returns {override:true} | {override:false, reason}.
+async function pointWabaAtChatwoot(env, G, c, {waba_id, wa_token, inbox_id, phone_e164, coexist=false}){
+  const auth={Authorization:`Bearer ${wa_token}`, 'Content-Type':'application/json'};
+  const plain=async()=>{ await fetch(`${G}/${waba_id}/subscribed_apps`, coexist?{method:'POST', headers:auth, body:JSON.stringify({subscribed_fields:['messages','smb_message_echoes']})}:{method:'POST', headers:{Authorization:`Bearer ${wa_token}`}}).catch(()=>{}); };
+  try{
+    let shop={}; try{ shop=JSON.parse(c?.[WA_SHOP_CONFIG_FIELD]||'{}')||{}; }catch(e){}
+    if(shop.carts===true && (!shop.inbox_id || String(shop.inbox_id)===String(inbox_id))){ await plain(); return {override:false, reason:'WhatsApp Shop cart relay is on — it forwards messages to Chatwoot itself'}; }
+    const url=chatwootWaWebhookUrl(c, phone_e164);
+    let verify='';
+    if(url){
+      const ir=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/inboxes/${inbox_id}`, {headers:{api_access_token:c.chatwoot_token}});
+      const d=await ir.json().catch(()=>({}));
+      const inbox=d?.payload?.id?d.payload:d;
+      const cfg=inbox?.provider_config||inbox?.channel?.provider_config||{};
+      verify=String(cfg.webhook_verify_token||'');
+    }
+    if(!url||!verify){ await plain(); return {override:false, reason:'Chatwoot did not return this inbox\'s webhook verify token'}; }
+    const r=await fetch(`${G}/${waba_id}/subscribed_apps`, {method:'POST', headers:auth, body:JSON.stringify({override_callback_uri:url, verify_token:verify, ...(coexist?{subscribed_fields:['messages','smb_message_echoes']}:{})})});
+    const rd=await r.json().catch(()=>({}));
+    if(!r.ok){ await plain(); return {override:false, reason:'Meta refused the webhook URL: '+(rd?.error?.message||('HTTP '+r.status))}; }
+    return {override:true, url};
+  }catch(e){ await plain(); return {override:false, reason:e.message}; }
+}
+
 // The steps after Meta access is in hand, shared by Embedded Signup (customer's own token) and the
 // admin "Recover WhatsApp" flow (Onshope's System User token): register a new number, subscribe the
 // app, create the client's Chatwoot WhatsApp inbox, wire the engine webhook, save the credentials.
@@ -8430,26 +8465,26 @@ async function finishWhatsappInbox(env, c, clientId, G, {waba_id, phone_number_i
     await fetch(`${G}/${phone_number_id}/register`, {method:'POST', headers:{Authorization:`Bearer ${wa_token}`, 'Content-Type':'application/json'}, body:JSON.stringify({messaging_product:'whatsapp', pin})}).catch(()=>{});
   }
 
-  // Best-effort — a failure here shouldn't block the connection; it can be re-subscribed from Meta Business Manager.
-  // Coexistence also subscribes smb_message_echoes, so replies the business sends from the WhatsApp
-  // Business app on the phone reach Chatwoot (and the bot treats them as a person replying).
-  await fetch(`${G}/${waba_id}/subscribed_apps`, coexist
-    ?{method:'POST', headers:{Authorization:`Bearer ${wa_token}`, 'Content-Type':'application/json'}, body:JSON.stringify({subscribed_fields:['messages','smb_message_echoes']})}
-    :{method:'POST', headers:{Authorization:`Bearer ${wa_token}`}}).catch(()=>{});
-
   const phoneR=await fetch(`${G}/${phone_number_id}?fields=display_phone_number`, {headers:{Authorization:`Bearer ${wa_token}`}});
   const phoneData=await phoneR.json().catch(()=>({}));
   const phone_number=phoneData?.display_phone_number||'';
 
+  // Chatwoot matches incoming webhooks to the channel by "+<digits>" (Meta's metadata
+  // display_phone_number has no spaces) — so the channel's phone_number must be plain E.164, never
+  // Meta's formatted "+966 53 765 8988", or every incoming message is silently dropped.
   const inboxR=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/inboxes`, {
     method:'POST', headers:{api_access_token:c.chatwoot_token, 'Content-Type':'application/json'},
     body:JSON.stringify({
       name:`WhatsApp${phone_number?' - '+phone_number:''}`,
-      channel:{type:'whatsapp', phone_number, provider:'whatsapp_cloud', provider_config:{business_account_id:waba_id, phone_number_id, api_key:wa_token}}
+      channel:{type:'whatsapp', phone_number:waE164(phone_number), provider:'whatsapp_cloud', provider_config:{business_account_id:waba_id, phone_number_id, api_key:wa_token}}
     })
   });
   const inbox=await inboxR.json().catch(()=>({}));
   if(!inboxR.ok||!inbox?.id) return {error:'Chatwoot inbox creation failed: '+(inbox?.message||('HTTP '+inboxR.status)), status:502};
+
+  // Best-effort — point this account's incoming messages at the new Chatwoot inbox. A failure
+  // here shouldn't block the connection; admin → Recover WhatsApp → "Fix incoming messages" retries it.
+  await pointWabaAtChatwoot(env, G, c, {waba_id, wa_token, inbox_id:String(inbox.id), phone_e164:waE164(phone_number), coexist});
 
   // Best-effort — wires this Worker's /engine/webhook onto the new inbox (see
   // engineSyncChatwootWebhook) so no manual paste-in-Chatwoot step is needed, for every industry.
@@ -8600,6 +8635,49 @@ export async function handleAdminWaRecover(request, env){
   const done=await finishWhatsappInbox(env, c, clientId, G, {waba_id, phone_number_id, wa_token:T, coexist, register});
   if(done.error) return json({error:done.error}, done.status||502);
   return json({ok:true, client_id:clientId, chatwoot_inbox_id:done.inbox_id, waba_id, wa_phone_id:phone_number_id, display_phone:done.display_phone||number.display_phone_number||'', registered:register, coexistence:coexist, system_user_assigned:assigned});
+}
+
+// POST /admin/whatsapp/fix-delivery {client_id} — for numbers connected before incoming messages
+// were pointed at Chatwoot: for every WhatsApp inbox of the client, sets the Chatwoot channel's
+// phone number to plain E.164 and points the WhatsApp account's webhook at that inbox.
+export async function handleAdminWaFixDelivery(request, env){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  const body=await request.json().catch(()=>({}));
+  const clientId=Number(body.client_id);
+  const c=clientId?await getClientByIdFresh(env, clientId).catch(()=>null):null;
+  if(!c) return json({error:'Client not found'}, 404);
+  if(!c.chatwoot_account_id||!c.chatwoot_token||!c.chatwoot_base) return json({error:'This client has no Chatwoot account.'}, 400);
+  const G=`https://graph.facebook.com/${metaGraphVersion(env)}`;
+  const H={api_access_token:c.chatwoot_token, 'Content-Type':'application/json'};
+  const lr=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/inboxes`, {headers:H});
+  const ld=await lr.json().catch(()=>({}));
+  if(!lr.ok) return json({error:'Could not load Chatwoot inboxes: HTTP '+lr.status}, 502);
+  const wa=(ld?.payload||ld?.data?.payload||[]).filter(ib=>ib.channel_type==='Channel::Whatsapp');
+  if(!wa.length) return json({error:'This client has no WhatsApp inbox in Chatwoot.'}, 400);
+  const results=[];
+  for(const ib of wa){
+    const res={inbox_id:String(ib.id), name:ib.name||''};
+    try{
+      const ir=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/inboxes/${ib.id}`, {headers:H});
+      const fromInbox=metaCredentialFromInbox(await ir.json().catch(()=>({})), ib.id);
+      const saved=resolveMetaCredentials(c, {inbox_id:String(ib.id)})||{};
+      const waba_id=fromInbox.waba_id||saved.waba_id, wa_token=fromInbox.wa_token||saved.wa_token||env.META_SYSTEM_USER_TOKEN, phone_id=fromInbox.wa_phone_id||saved.wa_phone_id;
+      if(!waba_id||!wa_token||!phone_id){ results.push({...res, ok:false, error:'Meta credentials for this inbox are unknown.'}); continue; }
+      let pn={};
+      try{ pn=await metaGetJson(`${G}/${phone_id}?fields=display_phone_number,is_on_biz_app`, wa_token); }catch(e){ results.push({...res, ok:false, error:'Meta: '+e.message}); continue; }
+      const e164=waE164(pn.display_phone_number||ib.phone_number);
+      res.phone=e164;
+      if(String(ib.phone_number||'')!==e164){
+        const ur=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/inboxes/${ib.id}`, {method:'PATCH', headers:H, body:JSON.stringify({channel:{phone_number:e164}})});
+        res.phone_fixed=ur.ok;
+        if(!ur.ok){ const ud=await ur.json().catch(()=>({})); res.phone_error='Chatwoot refused the phone number change: '+(ud?.message||ud?.error||('HTTP '+ur.status)); }
+      }
+      const pt=await pointWabaAtChatwoot(env, G, c, {waba_id, wa_token, inbox_id:String(ib.id), phone_e164:e164, coexist:!!pn.is_on_biz_app});
+      Object.assign(res, {ok:pt.override && !res.phone_error, webhook:pt.override?pt.url:'', webhook_note:pt.override?'':pt.reason});
+    }catch(e){ Object.assign(res, {ok:false, error:e.message}); }
+    results.push(res);
+  }
+  return json({ok:results.every(r=>r.ok), results});
 }
 
 // True when this client already has this Meta phone number connected (any of its WhatsApp inboxes) —
@@ -51546,6 +51624,7 @@ export default {
       else if(url.pathname==='/admin/clients/delete' && request.method==='POST'){ res=await handleAdminClientDelete(request, env); }
       else if(url.pathname==='/admin/whatsapp/shared-accounts' && request.method==='GET'){ res=await handleAdminWaSharedAccounts(request, env); }
       else if(url.pathname==='/admin/whatsapp/recover' && request.method==='POST'){ res=await handleAdminWaRecover(request, env); }
+      else if(url.pathname==='/admin/whatsapp/fix-delivery' && request.method==='POST'){ res=await handleAdminWaFixDelivery(request, env); }
       else if(url.pathname==='/admin/backfill-engine-webhooks' && request.method==='POST'){ res=await handleAdminBackfillEngineWebhooks(request, env); }
       else if(url.pathname==='/admin/billing-refresh' && request.method==='POST'){ res=await handleAdminBillingRefresh(request, env); }
       else if(url.pathname==='/admin/billing-portal-link' && request.method==='POST'){ res=await handleAdminBillingPortalLink(request, env); }
