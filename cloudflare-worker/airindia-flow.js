@@ -452,6 +452,86 @@ export function airStaffLinkText(staffName=''){
 }
 export const AIR_STAFF_NO_LINK_TEXT='Sorry for the wait 🙏 Our team will reply to you here shortly.';
 
+// ── Recognising catalogue items in what the customer types ─────────────────
+// entries: [{source, id, title, terms:[names]}] — every catalogue row (packages, visas, Umrah
+// groups, fares, cars, attestation). A message is matched against each item's names word by word,
+// tolerating spelling mistakes ("dezert safari", "kalba fam"); filler words never match.
+// Returns null (nothing), {sure:entry} (one clear item) or {options:[entries], typo:boolean}
+// (doubtful — ask with buttons).
+const MATCH_FILLER=new Set(('a an the and or of to in on at for from with by is are was be do does did i me my we our you your it this that these those '+
+  'pls plz please kindly details detail info information price prices rate rates cost how much what which when where any available availability '+
+  'send share give tell want need like book booking about package packages tour tours trip trips holiday holidays visa visas umrah group groups fare fares '+
+  'ticket tickets plan plans offer offers new hi hello sir madam bro ok okay yes no can could will would should get show more full day days night nights '+
+  'person per pax adult adults child children kid kids cheap cheapest best rent rental car cars service services').split(/\s+/));
+const mNorm=s=>String(s||'').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+const mWords=s=>mNorm(s).split(' ').filter(w=>w&&(w.length>=3||/\d/.test(w)));
+function editDistance(a,b){
+  if(Math.abs(a.length-b.length)>2) return 9;
+  const d=Array.from({length:a.length+1},(_,i)=>[i,...Array(b.length).fill(0)]);
+  for(let j=1;j<=b.length;j++) d[0][j]=j;
+  for(let i=1;i<=a.length;i++) for(let j=1;j<=b.length;j++){
+    d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1));
+    if(i>1&&j>1&&a[i-1]===b[j-2]&&a[i-2]===b[j-1]) d[i][j]=Math.min(d[i][j],d[i-2][j-2]+1);
+  }
+  return d[a.length][b.length];
+}
+// 1 = the same word, 0.8 = a likely misspelling (1 edit from 4 letters, 2 from 8), else 0.
+function wordScore(w,t){
+  if(w===t) return 1;
+  if(w.length<4||t.length<4) return 0;
+  if((w.length>=5&&t.startsWith(w))||(t.length>=5&&w.startsWith(t))) return 0.8;
+  const dist=editDistance(w,t);
+  return dist<=(Math.min(w.length,t.length)>=8?2:1)?0.8:0;
+}
+export function airMatchCatalogue(entries, text){
+  const said=[...new Set(mWords(text).filter(w=>!MATCH_FILLER.has(w)))];
+  if(!said.length) return null;
+  const scored=[];
+  for(const e of entries||[]){
+    const terms=(e.terms&&e.terms.length?e.terms:[e.title]).map(t=>mWords(t).filter(w=>!MATCH_FILLER.has(w))).filter(t=>t.length);
+    if(!terms.length) continue;
+    // Best single name: how much of it was said (a misspelling counts 0.8).
+    let termBest=0,anyFuzzy=false;
+    for(const tw of terms){
+      let sum=0,hits=0;
+      for(const t of tw){const ws=Math.max(0,...said.map(w=>wordScore(w,t)));if(ws>0){sum+=ws;hits++;}}
+      if(!hits) continue;
+      // A place / name word of 5+ letters said on its own ("sharjah" in "SALAM AIR SHARJAH",
+      // or misspelt: "safri") is enough to be a candidate.
+      const longExact=tw.some(t=>t.length>=5&&said.includes(t));
+      const longFuzzy=tw.some(t=>t.length>=5&&said.some(w=>wordScore(w,t)>0));
+      termBest=Math.max(termBest,sum/tw.length,longExact?0.6:longFuzzy?0.5:0);
+    }
+    if(termBest<0.5) continue;
+    // How many of the customer's words this item explains, across all its names.
+    const all=terms.flat();
+    let covered=0,exactHits=0;
+    for(const w of said){
+      const ws=Math.max(0,...all.map(t=>wordScore(w,t)));
+      if(ws>0){covered++;if(ws===1)exactHits++;else anyFuzzy=true;}
+    }
+    // Every word of its title was said (exactly): the customer named this very item.
+    const titleWords=mWords(e.title).filter(w=>!MATCH_FILLER.has(w));
+    const titleFull=titleWords.length>0&&titleWords.every(t=>said.includes(t));
+    scored.push({e,covered,exactHits,termBest,titleFull,anyFuzzy});
+  }
+  if(!scored.length) return null;
+  scored.sort((a,b)=>b.covered-a.covered||(b.titleFull-a.titleFull)||b.termBest-a.termBest);
+  const top=scored[0];
+  const close=scored.filter(x=>x.covered===top.covered);
+  if(close.length===1){
+    // The only item that fits: sure when matched exactly or on 2+ words; a lone misspelling → ask.
+    return top.exactHits>=1||top.covered>=2?{sure:top.e}:{options:[top.e],typo:true};
+  }
+  const named=close.filter(x=>x.titleFull);
+  if(named.length===1) return {sure:named[0].e};
+  return {options:close.slice(0,10).map(x=>x.e),typo:false};
+}
+export function airMatchQuestion(options, typo){
+  if(options.length===1) return `Did you mean *${options[0].title}*? 👇`;
+  return 'Which one do you mean? 👇';
+}
+
 // ── Booking a catalogue item ────────────────────────────────────────────────
 // "I want to book", "book this", "booking cheyyanam" … (not a flight route — that is the form).
 export function airIsBookIntent(text){
