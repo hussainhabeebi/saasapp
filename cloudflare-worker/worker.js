@@ -12990,7 +12990,8 @@ async function runUmrahProRemindersForAllClients(env){
     try{
       const c=await getClientById(env,client_id).catch(()=>null);
       if(!upOn(c)) continue;
-      let cur='QAR'; try{ cur=JSON.parse(c.umrah_ops_config||'{}').currency||'QAR'; }catch(e){}
+      // One currency per account: the CRM's deal currency, else the module's own (legacy) value.
+      let cur=String(c.deal_currency||'').trim().toUpperCase(); if(!cur){ try{ cur=JSON.parse(c.umrah_ops_config||'{}').currency||''; }catch(e){} } cur=cur||'QAR';
       await upRunReminders(env,c,Number(client_id),uoWaSend,cur);
     }catch(e){ await reportOpsError(env,'Umrah Pro — daily reminders failed',e,{clientId:client_id}).catch(()=>{}); }
   }

@@ -275,6 +275,14 @@ export async function handleUmrahPlus(ctx){
     await env.DB.prepare(`INSERT OR IGNORE INTO acc_settings (client_id, base_currency, updated_at) VALUES (?,?,?)`).bind(cid,cfg.currency,ts).run();
     const settings=await getSettings(env,cid);
     const sync=async()=>{ const r=await ledgerSync(env,cid,by,settings); return {posted:r.posted, reposted:r.reposted, voided:r.voided, warnings:(r.warnings||[]).filter(w=>w.kind==='umrah'||/^(Umrah|Visa|Trip|Travel|B2B|Cash-up)/.test(String(w.message))).map(w=>w.message)}; };
+    if(path==='/umrah-ops/plus/accounting/currency' && method==='POST'){
+      if(!uoCan(role,'settings')) return json({error:'Only a manager can change the books\' currency.'},403);
+      const n=await env.DB.prepare(`SELECT COUNT(*) n FROM acc_journals WHERE client_id=? AND status='posted'`).bind(cid).first();
+      if(Number(n?.n)) return json({error:`The books already have ${n.n} posted entries in ${settings.base_currency} — change the currency in Accounting → Settings with your accountant.`},409);
+      await env.DB.prepare(`UPDATE acc_settings SET base_currency=?, updated_at=? WHERE client_id=?`).bind(cfg.currency,ts,cid).run();
+      await audit(env,cid,'settings',null,'books_currency',`${settings.base_currency} → ${cfg.currency} (CRM currency)`,by);
+      return json({ok:true, currency:cfg.currency});
+    }
     if(path==='/umrah-ops/plus/accounting/sync' && method==='POST'){ const link=await umrahAccLink(env,cid); if(!link.enabled) return json({error:'Switch on the accounting link first.'},400); return json(await sync()); }
     if(method==='POST'){
       if(!uoCan(role,'settings')) return json({error:'Only a manager can change the accounting link.'},403);
@@ -289,7 +297,8 @@ export async function handleUmrahPlus(ctx){
     const keys=UMRAH_COA.map(r=>r[4]).concat(['AR','AP']);
     const {results:bal}=await env.DB.prepare(`SELECT a.system_key k, a.code, a.name, a.type, SUM(l.debit) d, SUM(l.credit) c FROM acc_journal_lines l JOIN acc_journals j ON j.id=l.journal_id JOIN acc_accounts a ON a.id=l.account_id
       WHERE l.client_id=? AND j.status='posted' AND a.system_key IN (${keys.map(()=>'?').join(',')}) GROUP BY a.id`).bind(cid,...keys).all();
-    return json({link, currency:{books:settings.base_currency, umrah:cfg.currency}, lock_date:settings.lock_date||'',
+    const posted=Number((await env.DB.prepare(`SELECT COUNT(*) n FROM acc_journals WHERE client_id=? AND status='posted'`).bind(cid).first())?.n)||0;
+    return json({link, currency:{books:settings.base_currency, umrah:cfg.currency, crm:cfg.currency_source==='crm', books_empty:!posted}, lock_date:settings.lock_date||'',
       pay_accounts:acc.filter(a=>a.type==='asset'&&['cash','bank'].includes(a.subtype)).map(a=>({id:a.id,code:a.code,name:a.name})),
       entries:(sum||[]).map(r=>({type:r.source_type,label:UMRAH_SOURCE_LABELS[r.source_type]||r.source_type,count:r.n,total:m2(r.t)})),
       balances:(bal||[]).map(r=>({key:r.k,code:r.code,name:r.name,balance:m2(['asset','expense'].includes(r.type)?(r.d-r.c):(r.c-r.d))}))});

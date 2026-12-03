@@ -907,6 +907,17 @@ test('Accounting link: switch on from Payments, entries and balances appear, syn
   await expect(page.locator('#toast')).toContainText('Books updated');
 });
 
+test('Single currency: the CRM deal currency drives Umrah Ops screens and settings', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes', deal_currency: 'SAR' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await newDeparture(page);
+  await expect(page.locator('#app')).toContainText('SAR 650');
+  await expect(page.locator('#app')).not.toContainText('QAR');
+  await page.click('#tabs >> text=⚙️ Settings');
+  await expect(page.locator('#setF [name=currency]')).toHaveValue('SAR');
+  await expect(page.locator('#setF')).toContainText('From CRM Settings → Deal currency');
+});
+
 test('Modules: Umrah Finance has its own switch, offered only once Umrah Ops is on', async ({ page }) => {
   const client = await backend(page);
   await page.goto(TA, { waitUntil: 'domcontentloaded' });

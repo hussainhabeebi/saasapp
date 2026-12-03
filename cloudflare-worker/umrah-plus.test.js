@@ -270,3 +270,37 @@ test('accounting link: Umrah money flows into the double-entry ledger, balanced,
   const g3=(await call('acc@x.com','GET','/umrah-ops/plus/accounting')).body;
   assert.equal(g3.balances.find(b=>b.key==='TOUR_REV')?.balance||0,0);
 });
+
+test('single currency: the CRM deal currency is used everywhere; changing it in Umrah changes the CRM; books align only while empty', async ()=>{
+  const {call,client,env}=umrahTestEnv({umrah_ops_enabled:'Yes', deal_currency:'SAR', umrah_ops_config:JSON.stringify({currency:'QAR',roles:{'ops@x.com':'operations','acc@x.com':'accounts','mgr@x.com':'manager'}})});
+  const s=(await call('boss@x.com','GET','/umrah-ops/settings')).body;
+  assert.equal(s.config.currency,'SAR'); assert.equal(s.config.currency_source,'crm');
+  // Receipts are written and worded in the CRM currency.
+  const d=(await call('ops@x.com','POST','/umrah-ops/departures',{package:'7 days',depart_date:'2027-03-01',rate_adult:1000,buses:[{allocated:10}]})).body.departure;
+  const bus=(await call('ops@x.com','GET',`/umrah-ops/departure?id=${d.id}`)).body.buses[0];
+  const bk=(await call('sales@x.com','POST','/umrah-ops/bookings',{departure_id:d.id,bus_id:bus.id,passengers:[{full_name:'A'}]})).body.booking;
+  const p=(await call('sales@x.com','POST','/umrah-ops/payments',{target_type:'booking',target_id:bk.id,amount:1000,method:'Cash'})).body.payment;
+  assert.match(p.in_words,/Saudi Riyals/);
+  // Customer page shows the same currency.
+  const tok=(await call('sales@x.com','POST','/umrah-ops/plus/share',{booking_id:bk.id})).body.token;
+  assert.equal((await call('','GET',`/umrah-ops/public/trip?t=${tok}`)).body.agency.currency,'SAR');
+  // A manager who isn't the owner / admin can't change the account currency; the owner can, and the CRM follows.
+  assert.equal((await call('mgr@x.com','PUT','/umrah-ops/settings',{config:{currency:'AED'}})).status,403);
+  const put=await call('boss@x.com','PUT','/umrah-ops/settings',{config:{currency:'aed'}});
+  assert.equal(put.status,200,JSON.stringify(put.body)); assert.equal(client.deal_currency,'AED'); assert.equal(put.body.config.currency,'AED');
+  // Books created elsewhere in INR: aligned to the CRM currency while nothing is posted, refused after.
+  const {accLedgerEnsureSchema}=await import('./accounting-core.js'); await accLedgerEnsureSchema(env);
+  env.DB.raw.exec(`INSERT INTO acc_settings (client_id, base_currency, updated_at) VALUES (7,'INR','x')`);
+  const g=(await call('boss@x.com','GET','/umrah-ops/plus/accounting')).body;
+  assert.deepEqual([g.currency.books,g.currency.umrah,g.currency.books_empty],['INR','AED',true]);
+  assert.equal((await call('boss@x.com','POST','/umrah-ops/plus/accounting/currency',{})).body.currency,'AED');
+  assert.equal((await call('boss@x.com','GET','/umrah-ops/plus/accounting')).body.currency.books,'AED');
+  await call('boss@x.com','POST','/umrah-ops/plus/accounting',{enabled:true});
+  assert.equal((await call('boss@x.com','POST','/umrah-ops/plus/accounting/currency',{})).status,409);
+});
+
+test('single currency: without a CRM currency the module keeps its own (legacy) value', async ()=>{
+  const {call}=umrahTestEnv({umrah_ops_enabled:'Yes'});
+  const s=(await call('boss@x.com','GET','/umrah-ops/settings')).body;
+  assert.equal(s.config.currency,'QAR'); assert.equal(s.config.currency_source,'umrah');
+});

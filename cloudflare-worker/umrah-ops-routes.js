@@ -37,7 +37,7 @@
    booked twice on the same departure. Nothing financial is ever deleted: receipts are reversed,
    bookings are cancelled. ── */
 import {
-  uoOn,uoAvailable,uoConfig,uoRoleFor,uoCan,uoCanMap,uoCanActivate,uoSettingsPatch,UO_ROLE_LABELS,UO_ROLES,
+  uoOn,uoAvailable,uoConfig,uoCurrency,uoRoleFor,uoCan,uoCanMap,uoCanActivate,uoSettingsPatch,UO_ROLE_LABELS,UO_ROLES,
   uoCleanDeparture,uoCleanBus,uoBusStats,uoBusTarget,UO_COST_FIELDS,
   uoCleanPassengers,uoCleanBookingHead,uoBookingPrice,
   uoCleanPayment,uoPaymentSummary,uoRefundCalc,UO_REFUND_FLOW,
@@ -475,9 +475,14 @@ export async function handleUmrahOps(request,env,deps){
       || (('pro_enabled' in body) && ((body.pro_enabled===true||body.pro_enabled==='Yes')!==upOn(c)));
     if(switching && !uoCanActivate(c,payload.email)) return json({error:'Only the account owner or an admin can turn this module on or off.'},403);
     if(!switching && !uoCan(role,'settings')) return json({error:'Only a manager can change these settings.'},403);
+    // Currency is the CRM's (deal_currency): changing it here changes it for the whole account.
+    const newCur=String(body.config?.currency??'').trim().toUpperCase().slice(0,6);
+    const curChange=/^[A-Z]{3}$/.test(newCur)&&newCur!==uoConfig(c).currency;
+    if(curChange && !uoCanActivate(c,payload.email)) return json({error:'The currency is the CRM\'s — only the account owner or an admin can change it (CRM Settings → Deal currency).'},403);
     const out=uoSettingsPatch({enabled:('enabled' in body)?body.enabled:uoOn(c), config:body.config, ...(('finance_enabled' in body)?{finance_enabled:body.finance_enabled}:{}), ...(('pro_enabled' in body)?{pro_enabled:body.pro_enabled}:{})},c);
     if(out.error) return json({error:out.error},400);
     await ensureClientColumns(env,['umrah_ops_enabled','umrah_ops_config',...('umrah_finance_enabled' in out.fields?['umrah_finance_enabled']:[]),...('umrah_pro_enabled' in out.fields?['umrah_pro_enabled']:[])]);
+    if(curChange){ out.fields.deal_currency=newCur; await ensureClientColumns(env,['deal_currency']); }
     await patchClientFields(env,payload.cid,out.fields);
     if(env.DB && switching){ await uoEnsureSchema(env).catch(()=>{}); await audit(env,cid,'module',null,`Umrah Ops ${out.fields.umrah_ops_enabled==='Yes'?'on':'off'}${'umrah_finance_enabled' in out.fields?` · Finance ${out.fields.umrah_finance_enabled==='Yes'?'on':'off'}`:''}${'umrah_pro_enabled' in out.fields?` · Pro ${out.fields.umrah_pro_enabled==='Yes'?'on':'off'}`:''}`,'',by); }
     return json(view({...c,...out.fields}));

@@ -47,6 +47,12 @@ export const UO_DEFAULT_CONFIG={
   payment_methods:['Cash','Fawran','Bank transfer','Card','Cheque'],
   roles:{},
 };
+export function uoCurrency(c,cfg){
+  const crm=String(c?.deal_currency||'').trim().toUpperCase().slice(0,6);
+  if(crm) return crm;
+  let own=cfg?.currency; if(own==null){ try{ own=JSON.parse(c?.umrah_ops_config||'{}').currency; }catch(e){} }
+  return clip(own||UO_DEFAULT_CONFIG.currency,6).toUpperCase()||'QAR';
+}
 export function uoConfig(c){
   let cfg={}; try{ cfg=JSON.parse(c?.umrah_ops_config||'{}')||{}; }catch(e){ cfg={}; }
   const list=(v,d,n=60)=>{ const a=Array.isArray(v)?[...new Set(v.map(x=>clip(x,n)).filter(Boolean))].slice(0,40):[]; return a.length?a:d.slice(); };
@@ -56,7 +62,10 @@ export function uoConfig(c){
     if(em.includes('@') && UO_ROLES.includes(r)) roles[em]=r;
   }
   return {
-    currency:clip(cfg.currency||UO_DEFAULT_CONFIG.currency,6).toUpperCase()||'QAR',
+    // One currency for the whole account: the CRM's deal currency (CRM Settings). The module's own
+    // stored value is only a fallback for accounts that never set one in the CRM.
+    currency:uoCurrency(c,cfg),
+    currency_source:String(c?.deal_currency||'').trim()?'crm':'umrah',
     hold_minutes:int(cfg.hold_minutes??UO_DEFAULT_CONFIG.hold_minutes,5,7*24*60),
     standard_target:int(cfg.standard_target??UO_DEFAULT_CONFIG.standard_target,0,500),
     vip_target:int(cfg.vip_target??UO_DEFAULT_CONFIG.vip_target,0,500),
