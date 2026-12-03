@@ -119,6 +119,22 @@ test('ordinary messages and customers sharing their own number are not contact r
     assert.equal(bcIsContactRequest(t), false, t);
 });
 
+test('a product question that only names WhatsApp / phone / mobile / agent is not a contact request', () => {
+  // Real case: this got the contact card instead of an answer, because "WhatsApp" alone matched.
+  for(const t of ['What is the cost of WhatsApp Business API Platform without AI Replay?', 'Does it work with WhatsApp?',
+    'Does it support WhatsApp?', 'Can I use it on mobile?', 'Mobile app available?', 'WhatsApp API pricing',
+    'Do you have an AI agent feature?', 'Do you have agents?', 'Is there a human handover option?', 'How many staff can use it?',
+    'Phone case price?', 'Do you have email support?', 'Can I send email from the platform?', 'Do you have a contact form integration?',
+    'Can I get a number for my business?', 'I need the number of users allowed', 'Do you have WhatsApp number verification?'])
+    assert.equal(bcIsContactRequest(t), false, t);
+});
+
+test('real asks for a contact are still recognised', () => {
+  for(const t of ['Can I get your contact number?', 'what is your whatsapp number', 'give me your WhatsApp number', 'share contact details',
+    'need the phone number', 'I want to talk to someone', 'connect me with your team', 'customer care number', 'Contact?', 'Human please', 'Agent'])
+    assert.equal(bcIsContactRequest(t), true, t);
+});
+
 test('a contact request gets the default card when no department word matches', () => {
   assert.equal(bcContactCard(data, 'Contact number'), '👤 Sales — Rahul\n📞 +971 52 931 9100 (call / WhatsApp)');
 });

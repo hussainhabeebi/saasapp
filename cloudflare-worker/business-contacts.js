@@ -293,20 +293,35 @@ export function bcLogoForPdf(data,c){
 // ── Contact requests (answered from settings, not by the AI) ────────────────────────────────
 // "Contact number", "give me a staff member contact", "talk to human", "നമ്പർ തരൂ"… — a customer
 // asking how to reach a person. A message that carries a phone number is the customer sharing
-// their own, not asking for ours.
+// their own, not asking for ours. A product word on its own ("WhatsApp API price?", "works on
+// mobile?", "AI agent feature?") is a question about the product, not a contact request: it needs
+// an ask ("your number", "give me the contact", "talk to someone") or a short message made of the
+// ask alone ("Contact number", "Human please").
+// "phone number", "WhatsApp no", "contact details", "your number", "email id" — but not
+// "WhatsApp number verification", "a number for my business", "number of users" or "email support".
+const NOT_PRODUCT='(?!\\s+(?:verification|verify|api|integration|feature|marketing|broadcast|campaign|bot|business|limit|format|change|update|form|support|template|list|sync|import|migration|porting)\\b)';
+const CONTACT_NOUN='(?:(?:contact|phone|mobile|cell|whats ?app|telephone)\\s*(?:no\\.?|number|num|details?|info)\\b|(?:your|ur|yr|the|any)\\s+(?:contact|number)\\b(?!\\s+of\\b)|e-?mail\\s+(?:id|address)\\b|mail id\\b)'+NOT_PRODUCT;
 const ASK_RE=[
-  /\b(?:contact|phone|mobile|cell|whats ?app|telephone|tel)\s*(?:no\.?|number|num|details?|info)?\b/i,
-  /\b(?:number|no\.)\s*(?:pls|please|plz|share|send|give)\b|\b(?:give|send|share|need|want|get)\b[^.?!]{0,30}\b(?:number|contact|phone|email|mail id)\b/i,
-  /\b(?:talk|speak|chat|connect|call)\s+(?:to|with)\s+(?:a\s+|an\s+|your\s+|the\s+|some\s+)?(?:human|person|staff|agent|someone|somebody|team|manager|representative|executive|advisor|real person)\b/i,
-  /\b(?:human|staff member|staff|agent|representative|customer care|helpline|office number|executive)\b/i,
+  // "your WhatsApp", "ur number", "office phone no", "staff member contact"
+  new RegExp('\\b(?:your|ur|yr|office|shop|store|company|staff(?: member)?)\\s+(?:contact|phone|mobile|cell|whats ?app|telephone|number|no\\.|e-?mail|mail id)\\b'+NOT_PRODUCT,'i'),
+  // "number pls", "give me a staff member contact", "need the phone number", "send your email"
+  /\b(?:number|no\.)\s*(?:pls|please|plz)\b/i,
+  new RegExp('\\b(?:give|send|share|need|want|get)\\b[^.?!]{0,30}\\b'+CONTACT_NOUN,'i'),
+  /\b(?:talk|speak|chat|connect|call)\s+(?:me\s+)?(?:to|with)\s+(?:a\s+|an\s+|your\s+|the\s+|some\s+)?(?:human|person|staff|agent|someone|somebody|team|manager|representative|executive|advisor|real person|owner)\b/i,
+  /\b(?:customer care|helpline|office number|contact person)\b/i,
   /(?:നമ്പർ|നമ്പര്|നംബർ|ബന്ധപ്പെട|കോൺടാക്ട|കോണ്ടാക്ട|വിളിക്ക|സ്റ്റാഫ്|ആളുമായി)/u,
   /(?:رقم|اتصال|تواصل|موظف|الهاتف)/u,
   /(?:नंबर|नम्बर|संपर्क|कॉन्टैक्ट|फोन|स्टाफ)/u,
 ];
+// A message of a few words that is only the ask: "Contact number", "Contact?", "Phone no pls",
+// "Human please", "Agent". Not a question about the product ("Do you have agents?", "Phone case price?").
+const SHORT_ASK_RE=/\b(?:contact|human|staff|agent|representative|executive|manager|(?:phone|mobile|cell|whats ?app)\s*(?:no\.?|number|num))\b/i;
+const SHORT_NOT_RE=/^(?:do|does|did|is|are|can|could|will|would|what|which|how|why|when|where)\b|\b(?:price|cost|rate|fee|charges?|pricing|how much|plan|case|cover|charger)\b/i;
 const NOT_ASK_RE=/\b(?:i(?:'ll| will)\s+(?:contact|call)|will call you|contact you|call you back|contact lens|my (?:number|phone|mobile|contact|whatsapp)(?:\s+(?:no\.?|number))?\s+is)\b/i;
 export function bcIsContactRequest(text){
   const t=String(text||'').trim();
   if(!t||t.length>300) return false;
   if(bcPhonesIn(t).length||NOT_ASK_RE.test(t)) return false;
-  return ASK_RE.some(re=>re.test(t));
+  if(ASK_RE.some(re=>re.test(t))) return true;
+  return t.split(/\s+/).length<=4 && SHORT_ASK_RE.test(t) && !SHORT_NOT_RE.test(t);
 }
