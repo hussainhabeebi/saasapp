@@ -8,7 +8,7 @@ import {
   IP_CONV_BASE, IP_MSG_BASE, ipConfig, ipSanitizeConfig, ipInterceptTarget, ipChatwootToGraph, ipMetaToChatwootBody, ipMetaMessageText,
   ipInHours, ipRuleMatches, ipPickAgent, ipCsatScore, ipNextStatus, ipReportCompute, ipVapidJwt, b64url, ipSanitizeRule,
   ipInstallFetch, ipBind, ipEnsure, ipState, ipStateForget, ipConvFor, ipProcessWebhook, ipHandleRoute, ipAfterMessage, ipBeforeEngine, ipAfterAct,
-  ipIsDirectConvId, ipReadiness, ipCron, ipAppSecrets, ipCredsForget, ipNoteChatwootDelivery, ipChannels, IP_OVERRIDE_RETRY, ipDrainMirror, IP_MIRROR_DELAY_MS,
+  ipIsDirectConvId, ipReadiness, ipCron, ipAppSecrets, ipCredsForget, ipNoteChatwootDelivery, ipChannels, IP_OVERRIDE_RETRY, ipDrainMirror, IP_MIRROR_DELAY_MS, ipDirectRecent,
 } from './inbox-pro.js';
 import { engineParseChatwootPayload } from './worker.js';
 
@@ -252,7 +252,7 @@ describe('direct messages reach the Chats thread', ()=>{
   test('each direct message is handed to the thread after the bot turn, and the reply time is logged', async ()=>{
     await enable();
     const mirrored=[], logs=[];
-    deps.mirrorMessage=async (env, c, m)=>{ mirrored.push(m); return true; };
+    deps.mirrorMessage=async (env, c, m, {dry=false}={})=>{ if(dry) return {lead_id:5, seen:mirrored.some(x=>x.msg_id===m.msg_id), added:false}; mirrored.push(m); return {lead_id:5, seen:false, added:true}; };
     deps.logRoute=async (env, cid, phone, convId, reason, detail)=>{ logs.push({reason, detail}); };
     deps.burstWaitMs=async ()=>20000;
     const t=Math.floor(Date.now()/1000);
@@ -268,6 +268,26 @@ describe('direct messages reach the Chats thread', ()=>{
     const rt=logs.find(l=>l.reason==='inbox-pro-reply-time');
     assert.match(rt.detail, /First reply \d+ s after .*up to 20 s waiting/);
     assert.equal(await ipDrainMirror(env, deps, {now:Date.now()+IP_MIRROR_DELAY_MS+1000}), 0); // once only
+    assert.match(rt.detail, /WhatsApp → Leadvyne \d+ s · Leadvyne → bot \d+ s · bot \d+ s/);
+    // Settings → Recent direct messages: both shown as in Chats, the customer's with its timing.
+    const recent=await ipDirectRecent(env, deps, CLIENT);
+    assert.deepEqual(recent.messages.map(m=>[m.dir, m.in_chats, m.lead_id]), [['out', true, 5], ['in', true, 5]]);
+    assert.match(recent.messages[1].timing, /First reply/);
+    assert.equal(recent.burst_wait_s, 20);
+  });
+  test('"Add missing to Chats" adds messages the queue never covered', async ()=>{
+    await enable();
+    const mirrored=[];
+    deps.mirrorMessage=async (env, c, m, {dry=false}={})=>{ if(dry) return {lead_id:9, seen:mirrored.some(x=>x.msg_id===m.msg_id), added:false}; mirrored.push(m); return {lead_id:9, seen:false, added:true}; };
+    const old=Math.floor(Date.now()/1000)-600;
+    const body=metaBody([{from:'919999988888', id:'wamid.OLD', type:'text', text:{body:'Earlier message'}, timestamp:String(old)}]);
+    await ipProcessWebhook(env, deps, body, JSON.stringify(body), '', 'https://api.example.com', null);
+    db.prepare('DELETE FROM ip_mirror_queue').run();
+    let r=await ipDirectRecent(env, deps, CLIENT);
+    assert.equal(r.messages[0].in_chats, false);
+    r=await ipDirectRecent(env, deps, CLIENT, {sync:true});
+    assert.equal(r.added, 1);
+    assert.equal(r.messages[0].in_chats, true);
   });
 });
 
