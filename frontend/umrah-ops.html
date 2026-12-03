@@ -153,7 +153,7 @@ async function render(){
     else if(S.tab==='visas') app.innerHTML=await viewVisas();
     else if(S.tab==='payments') app.innerHTML=await viewPayments();
     else if(S.tab==='insights') app.innerHTML=await plusInsights();
-    else if(S.tab==='settings') app.innerHTML=viewSettings();
+    else if(S.tab==='settings'){ app.innerHTML=viewSettings(); plusLhMount(); }
     else if(['agents','invoices','suppliers','reports'].includes(S.tab)) app.innerHTML=await ufView(S.tab);
     else if(['analytics','pro'].includes(S.tab)) app.innerHTML=await upView(S.tab);
   }catch(e){ app.innerHTML=`<div class="card empty">⚠️ ${esc(e.message)}</div>`; }
@@ -172,6 +172,7 @@ async function init(){
     return;
   }
   S.can=S.settings.can; S.cfg=S.settings.config;
+  plusLhLoad();
   $('roleLbl').textContent=`${S.settings.me} · ${S.settings.role_label}`;
   const t=params.get('tab'); if(allTabs().some(([k])=>k===t)) S.tab=t;
   renderTabs(); render();
@@ -294,7 +295,8 @@ async function viewDeparture(){
       <td>${bkPill(bk.status)}${bk.status==='hold'?`<div class="muted">until ${esc(fdt(bk.hold_expires_at))}</div>`:''}</td><td>${bk.status==='cancelled'?'':payPill(bk.pay)}${bk.discount&&bk.status!=='cancelled'?`<div class="muted">discount ${esc(money(bk.discount))}</div>`:''}${plusRulePill(bk)}</td>
       <td>${bk.ready_confirmed_at?'<span class="pill g">Ready</span>':''}</td>
       <td>${bk.status!=='cancelled'&&S.can.bookings&&!closed?`<button class="btn sm" title="Edit travellers, discount or surcharge" onclick="event.stopPropagation();bookingForm(${bk.id})">Edit</button>`:''}</td></tr>`; }).join('')}</tbody></table></div>`:'<div class="empty">No bookings yet.</div>'}</div>
-  ${await ufTripCard(d.id)}`;
+  ${await ufTripCard(d.id)}
+  ${await plusTripPlCard(d.id)}`;
 }
 
 /* Trip / bus summary: what is sold, who is travelling, visas and money — for the whole trip or one bus. */
@@ -579,7 +581,7 @@ async function openBooking(id){
     ${(()=>{ const sib=(S.dep?.bookings||[]).filter(b=>b.departure_id===bk.departure_id&&b.id!==bk.id&&b.status!=='cancelled');
       const fam=bk.family_key?sib.filter(b=>b.family_key===bk.family_key):[];
       if(bk.family_key) return `<div class="card" id="bkFamily" style="padding:8px 12px;margin-bottom:8px">👪 <b>${esc(bk.family_name||'Family')}</b> · travelling with ${fam.map(b=>lnk(`${b.ref} ${b.main_name||''}`,`openBooking(${b.id})`)).join(', ')||'—'}${live&&S.can.bookings?` <button class="btn sm" style="margin-left:8px" onclick="unlinkFamily(${bk.id})">Unlink</button>`:''}</div>`;
-      return live&&S.can.bookings&&sib.length?`<div class="row" id="bkFamily" style="margin-bottom:8px"><span class="muted">👪 Same family as</span><select id="famWith" style="width:auto"><option value="">choose a booking…</option>${sib.map(b=>`<option value="${b.id}">${esc(b.ref)} · ${esc(b.main_name||'')}${b.family_name?' ('+esc(b.family_name)+')':''}</option>`).join('')}</select><button class="btn sm" onclick="const w=+$('famWith').value; if(w){ closeModal(); linkFamily([${bk.id},w]); }">Link</button></div>`:''; })()}<div class="sub">${lnk(`${r.departure?.package||''} ${fdate(r.departure?.depart_date)}`,`gotoTrip(${bk.departure_id})`,'Open the trip')} · ${esc(r.bus?.label||'')} · ${esc(cap(bk.group_type||''))} · ${bk.pax} pax / ${bk.seats} seats · staff ${esc(bk.staff||'')}${bk.source?' · '+esc(bk.source):''}${bk.b2b_account?' · 🏢 '+agentLnk(bk.agent_id,bk.b2b_account):''}${bk.invoice_no?' · 🧾 '+(bk.agent_id?lnk(bk.invoice_no,`gotoAgent(${bk.agent_id})`,'Open agent invoices'):esc(bk.invoice_no)):''}${bk.status==='hold'?` · hold until ${esc(fdt(bk.hold_expires_at))}`:''}</div>
+      return live&&S.can.bookings&&sib.length?`<div class="row" id="bkFamily" style="margin-bottom:8px"><span class="muted">👪 Same family as</span><select id="famWith" style="width:auto"><option value="">choose a booking…</option>${sib.map(b=>`<option value="${b.id}">${esc(b.ref)} · ${esc(b.main_name||'')}${b.family_name?' ('+esc(b.family_name)+')':''}</option>`).join('')}</select><button class="btn sm" onclick="const w=+$('famWith').value; if(w){ closeModal(); linkFamily([${bk.id},w]); }">Link</button></div>`:''; })()}<div class="sub">${lnk(`${r.departure?.package||''} ${fdate(r.departure?.depart_date)}`,`gotoTrip(${bk.departure_id})`,'Open the trip')} · ${esc(r.bus?.label||'')} · ${esc(cap(bk.group_type||''))} · ${bk.pax} pax / ${bk.seats} seats · staff ${esc(bk.staff||'')}${bk.source?' · '+esc(bk.source):''}${bk.b2b_account?' · 🏢 '+agentLnk(bk.agent_id,bk.b2b_account):''}${(bk.linked_visas||[]).length?' · 🛂 visas '+bk.linked_visas.map(x=>lnk(x.ref,`gotoVisa(${x.id},'${esc(x.ref)}')`,'Visa handled separately')).join(', '):''}${bk.invoice_no?' · 🧾 '+(bk.agent_id?lnk(bk.invoice_no,`gotoAgent(${bk.agent_id})`,'Open agent invoices'):esc(bk.invoice_no)):''}${bk.status==='hold'?` · hold until ${esc(fdt(bk.hold_expires_at))}`:''}</div>
     <div class="tw"><table><thead><tr><th>#</th><th>Name</th><th>Passport</th><th>Type</th><th>Seat / room</th><th>Visa</th><th>Missing</th></tr></thead><tbody>
     ${ps.map((p,i)=>{ const v=vByP.get(p.id); const iss=r.readiness.passengers.find(x=>x.id===p.id)?.issues||[];
       return `<tr style="${p.status==='cancelled'?'opacity:.45;text-decoration:line-through':''}"><td>${i+1}</td><td><b>${esc(p.full_name)}</b><div class="muted">${esc(cap(p.relationship||''))} ${esc(p.nationality||'')} ${esc(cap(p.gender||''))} ${p.dob?esc(fdate(p.dob)):''}</div></td>
@@ -643,12 +645,39 @@ async function savePay(type,id){
 }
 async function reversePay(pid,bkId){ const why=prompt('Reason for reversing this receipt? (it stays on record, marked reversed)'); if(!why) return;
   try{ await api('POST','/umrah-ops/payments/reverse',{id:pid,reason:why}); toast('Receipt reversed'); await render(); if(bkId) openBooking(bkId); }catch(e){ toast(e.message); } }
+// 🏢 Letterheads (Settings → Company letterheads): with two or more companies, staff pick which one the document is from.
 function printDoc(title,body){
+  const L=S.lh?.list||[];
+  if(L.length<2) return printDocRaw(title,body,L[0]||null);
+  plusLhPick(title,body);
+}
+function printDocRaw(title,body,lh){
   const w=window.open('','_blank'); if(!w){ toast('Allow pop-ups to print.'); return; }
-  const biz=S.settings.business||{};
-  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{font:13px/1.45 Arial,sans-serif;color:#111;margin:28px}h1{font-size:20px;margin:0}table{border-collapse:collapse;width:100%;margin-top:12px}th,td{border:1px solid #ccc;padding:6px 8px;text-align:left;font-size:12px}th{background:#f1f5f9}.hd{display:flex;justify-content:space-between;border-bottom:2px solid #0369A1;padding-bottom:10px;margin-bottom:14px}.r{text-align:right}@media print{button{display:none}}</style></head><body>
-    <div class="hd"><div><h1>${esc(biz.name||'')}</h1><div>${esc(biz.phone||'')}</div></div><div class="r"><b>${esc(title)}</b><div>${esc(fdate(today()))}</div></div></div>${body}
-    <p style="margin-top:30px"><button onclick="print()">Print / Save as PDF</button></p></body></html>`);
+  const biz=S.settings.business||{}, col=lh?.color||'#0369A1', design=lh&&S.lhPages?.[lh.id];
+  const base=`body{font:13px/1.45 Arial,sans-serif;color:#111}h1{font-size:20px;margin:0;color:${col}}table{border-collapse:collapse;width:100%;margin-top:12px}th,td{border:1px solid #ccc;padding:6px 8px;text-align:left;font-size:12px}th{background:#f1f5f9}.hd{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid ${col};padding-bottom:10px;margin-bottom:14px}.r{text-align:right}.ft{margin-top:28px;padding-top:8px;border-top:1px solid #ddd;color:#555;font-size:11px;text-align:center}@media print{button{display:none}}`;
+  const titleBlock=`<div class="r"><b>${esc(title)}</b><div>${esc(fdate(today()))}</div></div>`;
+  const btn=`<p style="margin-top:30px"><button onclick="print()">Print / Save as PDF</button></p>`;
+  if(design){
+    // 📄 Uploaded letterhead (made from the company's PDF / Word file): printed behind every page; the
+    // repeating table header / footer keep the design's top and bottom free on each page.
+    const mt=lh.mt??45, mb=lh.mb??30, ms=lh.ms??15;
+    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>${base}
+      @page{size:A4;margin:0}html,body{margin:0}body{padding:0 ${ms}mm;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+      .lhbg{position:fixed;top:0;left:0;width:210mm;height:297mm;z-index:-1}
+      table.lhwrap{margin:0;width:100%}table.lhwrap>thead>tr>td,table.lhwrap>tfoot>tr>td,table.lhwrap>tbody>tr>td{border:0;padding:0}
+      @media screen{body{width:210mm;min-height:297mm;margin:0 auto;box-sizing:border-box;position:relative;box-shadow:0 0 12px rgba(0,0,0,.2)}.lhbg{position:absolute}}</style></head><body>
+      <img class="lhbg" src="${design}" alt="">
+      <table class="lhwrap"><thead><tr><td><div style="height:${mt}mm"></div></td></tr></thead><tfoot><tr><td><div style="height:${mb}mm"></div></td></tr></tfoot>
+      <tbody><tr><td><div class="hd" style="border-bottom:0;justify-content:flex-end;margin-bottom:6px">${titleBlock}</div>${body}${btn}</td></tr></tbody></table></body></html>`);
+    w.document.close(); return;
+  }
+  const head=lh?`<div style="display:flex;gap:14px;align-items:center">${lh.logo?`<img src="${lh.logo}" alt="" style="max-height:70px;max-width:190px;object-fit:contain">`:''}<div><h1>${esc(lh.name)}</h1>
+      ${lh.address?`<div>${esc(lh.address).replace(/\n/g,'<br>')}</div>`:''}<div>${[lh.phone,lh.email,lh.website].filter(Boolean).map(esc).join(' · ')}</div>${lh.reg?`<div>${esc(lh.reg)}</div>`:''}</div></div>`
+    :`<div><h1>${esc(biz.name||'')}</h1><div>${esc(biz.phone||'')}</div></div>`;
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>${base}body{margin:28px}</style></head><body>
+    <div class="hd">${head}${titleBlock}</div>${body}
+    ${lh&&(lh.footer||lh.address)?`<div class="ft">${esc(lh.footer||[lh.name,lh.address].filter(Boolean).join(' · '))}</div>`:''}
+    ${btn}</body></html>`);
   w.document.close();
 }
 function printReceipt(p){
@@ -691,6 +720,7 @@ async function viewPayments(){
     <label class="f">From<input type="date" value="${from}" onchange="S.pfrom=this.value;render()"></label><label class="f">To<input type="date" value="${to}" onchange="S.pto=this.value;render()"></label>
     <button class="btn" onclick='exportRows("collections-${from}-${to}","Collections ${from} – ${to}",["Receipt","Date","Kind","For","Method","Reference","Amount","By","Reversed"],${js(p.payments.map(x=>[x.receipt_no,x.paid_on,x.kind,x.target_label||x.target_type+" "+x.target_id,x.method,x.reference||"",x.kind==="refund"?-x.amount:x.amount,x.created_by,x.reversed_at?"yes":""]))},"xlsx")'>⬇️ Excel</button></div>
   ${await plusCashupCard()}
+  ${await plusAccCard()}
   <div class="grid">${Object.entries(byM).map(([m,a])=>`<div class="stat" style="cursor:default"><div class="l">${esc(m)}</div><div class="v" style="font-size:18px">${esc(money(a))}</div></div>`).join('')||'<div class="muted">No collections in this period.</div>'}</div>
   <div class="card"><h3>Refunds to action (${open.length})</h3>${open.length?`<div class="tw"><table><thead><tr><th>For</th><th>Received</th><th>Deduction</th><th>Refund</th><th>Reason</th><th>Status</th><th>Requested</th><th></th></tr></thead><tbody>${rows(open)}</tbody></table></div>`:'<div class="muted">Nothing waiting.</div>'}</div>
   <div class="card"><h3>Receipts ${esc(fdate(from))} – ${esc(fdate(to))}</h3>${p.err?`<div class="muted">${esc(p.err)}</div>`:p.payments.length?`<div class="tw"><table><thead><tr><th>No.</th><th>Date</th><th>For</th><th>Method</th><th>Reference</th><th>Amount</th><th>By</th><th></th></tr></thead><tbody>
@@ -721,7 +751,7 @@ async function viewVisas(){
     <td>${esc(v.visa_type||'')}<div class="muted">${esc(v.supplier||'')}${v.b2b_account?' · '+esc(v.b2b_account):''}${v.batch_ref?` · 📦 ${lnk(v.batch_ref,`S.vqs='${esc(v.batch_ref)}';S.vq='all';render()`,'Show this batch')}`:''}</div></td>
     <td>${visaPill(v.visa_status)}${v.instant?' <span class="pill">instant</span>':''}${v.rejection_reason?`<div class="issues">${esc(v.rejection_reason)}</div>`:''}</td>
     <td>${payPill(v.pay)}${v.pay.via_booking?'<div class="muted">via booking</div>':''}</td><td>${delPill(v.delivery_status)}${v.sent_at?`<div class="muted">${esc(fdt(v.sent_at))}</div>`:''}</td>
-    <td class="mono">${esc(v.visa_number||'')}${v.has_file?' 📎':''}</td><td class="mono">${v.booking_id?lnk(v.booking_ref||'booking',`gotoBooking(${v.booking_id})`,'Open booking'):''}${v.invoice_no?'<div>🧾 '+(v.agent_id?lnk(v.invoice_no,`gotoAgent(${v.agent_id})`):esc(v.invoice_no))+'</div>':''}${v.b2b_account?'<div class="muted" style="font-family:var(--body)">🏢 '+agentLnk(v.agent_id,v.b2b_account)+'</div>':''}</td>
+    <td class="mono">${esc(v.visa_number||'')}${v.has_file?' 📎':''}</td><td class="mono">${v.booking_id?lnk(v.booking_ref||'booking',`gotoBooking(${v.booking_id})`,'Open booking'):''}${v.trip_booking_id?`🚌 ${lnk(v.trip_booking_ref||'trip',`gotoBooking(${v.trip_booking_id})`,'On trip')}`:''}${v.invoice_no?'<div>🧾 '+(v.agent_id?lnk(v.invoice_no,`gotoAgent(${v.agent_id})`):esc(v.invoice_no))+'</div>':''}${v.b2b_account?'<div class="muted" style="font-family:var(--body)">🏢 '+agentLnk(v.agent_id,v.b2b_account)+'</div>':''}</td>
     <td style="white-space:nowrap"><button class="btn sm" onclick="visaOpen(${v.id})">Open</button>${S.can.visas_create&&!v.booking_id?` <button class="btn sm" title="Edit name, passport, visa type or price" onclick="visaEdit(${v.id})">Edit</button>`:''}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">No applications here.</div>'}</div>`;
 }
 async function visaForm(){
@@ -736,7 +766,7 @@ async function visaForm(){
   if(ag&&pr) ag.addEventListener('change',()=>{ if(ag.value){ pr.value=''; pr.placeholder='Agent\'s agreed rate'; } else pr.placeholder=''; });
 }
 function vAddApp(){ const el=document.createElement('div'); el.className='fg vapp'; el.style.marginBottom='8px';
-  el.innerHTML=`${fld('full_name','Full name as per passport','')}${fld('passport_no','Passport no.','')}${fld('passport_expiry','Passport expiry','','date')}${fld('nationality','Nationality','')}${sel('gender','Gender','',[['','—'],['male','Male'],['female','Female']])}${fld('dob','Date of birth','','date')}${fld('qid','QID','')}`;
+  el.innerHTML=`${vScanBtn()}${fld('full_name','Full name as per passport','')}${fld('passport_no','Passport no.','')}${fld('passport_expiry','Passport expiry','','date')}${fld('nationality','Nationality','')}${sel('gender','Gender','',[['','—'],['male','Male'],['female','Female']])}${fld('dob','Date of birth','','date')}${fld('qid','QID','')}`;
   $('vApps').appendChild(el); }
 async function saveVisa(force){
   const base={...formData($('vF')),...(force==='credit'?{credit_override:true}:{})}; document.querySelectorAll('.vapp [name]').forEach(el=>delete base[el.name]);
@@ -769,7 +799,7 @@ function visaOpen(id){
   openModal(`<div class="mh"><h3>${esc(v.ref)} · ${esc(v.full_name)}</h3>${visaPill(v.visa_status)} ${delPill(v.delivery_status)}<button class="btn sm" onclick="closeModal()">✕</button></div><div class="mb">
     <div class="fg" style="font-size:13px"><div><span class="muted">Type</span><br>${esc(v.visa_type||'')}</div><div><span class="muted">Passport</span><br><span class="mono">${esc(v.passport_no||'—')}</span> ${v.passport_expiry?'exp '+esc(fdate(v.passport_expiry)):''}</div>
       <div><span class="muted">Payment</span><br>${payPill(v.pay)} ${v.pay.via_booking?'(booking '+lnk(v.booking_ref||'',`gotoBooking(${v.booking_id})`)+')':''}</div>
-      ${v.booking_id?`<div><span class="muted">Booking</span><br>${lnk(v.booking_ref||'Open',`gotoBooking(${v.booking_id})`,'Open booking and trip')}</div>`:''}${v.attempt_of?`<div><span class="muted">Earlier attempt</span><br>${lnk('Open',`gotoVisa(${v.attempt_of})`)}</div>`:''}${v.b2b_account?`<div><span class="muted">B2B agent</span><br>${agentLnk(v.agent_id,v.b2b_account)}</div>`:''}<div><span class="muted">Booked</span><br>${esc(fdate(v.booked_on||v.created_at))}</div>
+      ${v.booking_id?`<div><span class="muted">Booking</span><br>${lnk(v.booking_ref||'Open',`gotoBooking(${v.booking_id})`,'Open booking and trip')}</div>`:''}${v.trip_booking_id?`<div><span class="muted">On trip</span><br>🚌 ${lnk(v.trip_booking_ref||'Open',`gotoBooking(${v.trip_booking_id})`,'Open the trip booking')}</div>`:''}${v.attempt_of?`<div><span class="muted">Earlier attempt</span><br>${lnk('Open',`gotoVisa(${v.attempt_of})`)}</div>`:''}${v.b2b_account?`<div><span class="muted">B2B agent</span><br>${agentLnk(v.agent_id,v.b2b_account)}</div>`:''}<div><span class="muted">Booked</span><br>${esc(fdate(v.booked_on||v.created_at))}</div>
       ${v.submitted_at?`<div><span class="muted">Submitted</span><br>${esc(fdt(v.submitted_at))}</div>`:''}${v.received_at?`<div><span class="muted">Received</span><br>${esc(fdt(v.received_at))}</div>`:''}${v.sent_at?`<div><span class="muted">Sent</span><br>${esc(fdt(v.sent_at))} by ${esc(v.sent_by||'')} ${esc(v.sent_via||'')}</div>`:''}</div>
     ${proc&&!closed?`<h3 style="margin-top:16px">Update visa status</h3><div class="fg" id="vsF">${sel('status','Status',v.visa_status,[...steps.map(s=>[s,VISA_LBL[s]]),['rejected','Rejected'],['cancelled','Cancelled']])}${fld('visa_number','Visa number',v.visa_number)}${fld('valid_until','Valid until',v.valid_until,'date')}${fld('app_ref','Application ref',v.app_ref)}
       ${fld('rejection_reason','Rejection reason',v.rejection_reason)}${fld('refundable_amount','Refundable amount',v.refundable_amount,'number','min="0"')}${S.can.view_costs?fld('supplier_refund_expected','Supplier refund expected',v.supplier_refund_expected,'number','min="0"'):''}</div>
@@ -781,7 +811,7 @@ function visaOpen(id){
     ${!v.booking_id&&v.pay.status==='overpaid'?`<div class="issues" style="margin-top:12px">Customer paid ${esc(money(v.pay.net))} against a price of ${esc(money(v.pay.total))} — ${esc(money(v.pay.credit))} extra. Correct the price if it was entered too low, or refund the difference.
       <div class="row" style="margin-top:6px">${S.can.visas_create?`<button class="btn sm" onclick="visaEdit(${v.id})">Correct price</button>`:''}${S.can.refund_request?`<button class="btn sm" onclick="refundForm('visa',${v.id},${v.pay.net},${v.pay.total},'Overpayment')">Refund ${esc(money(v.pay.credit))}</button>`:''}</div></div>`:''}
     <div class="err" id="vdErr"></div></div>
-    <div class="mf">${!v.booking_id&&S.can.visas_create?`<button class="btn" onclick="visaEdit(${v.id})">Edit</button>`:''}${!v.booking_id&&S.can.receipts&&!closed?`<button class="btn" onclick="payForm('visa',${v.id},${v.pay.balance})">+ Take payment</button>`:''}
+    <div class="mf">${!v.booking_id&&!v.trip_booking_id&&S.can.bookings&&!closed?`<button class="btn" onclick="visaToTrip(${v.id})">🚌 Add to a trip</button>`:''}${!v.booking_id&&S.can.visas_create?`<button class="btn" onclick="visaEdit(${v.id})">Edit</button>`:''}${!v.booking_id&&S.can.receipts&&!closed?`<button class="btn" onclick="payForm('visa',${v.id},${v.pay.balance})">+ Take payment</button>`:''}
       ${!v.booking_id&&v.pay.net>0&&S.can.refund_request?`<button class="btn" onclick="refundForm('visa',${v.id},${v.pay.net})">Request refund</button>`:''}
       ${v.visa_status==='rejected'&&proc?`<button class="btn p" onclick="visaResubmit(${v.id})">Resubmit as new attempt</button>`:''}
       <button class="btn" onclick="showAudit('visa',${v.id})">History</button><button class="btn" onclick="closeModal()">Close</button></div>`);
@@ -791,7 +821,10 @@ async function visaDeliver(id,status,channel){ try{ await api('POST','/umrah-ops
 async function visaResubmit(id){ try{ await api('POST','/umrah-ops/visas/resubmit',{id}); toast('New attempt created'); closeModal(); S.vq='active'; render(); }catch(e){ $('vdErr').textContent=e.message; } }
 async function visaUpload(id,file){
   if(!file) return; if(file.size>5*1024*1024) return toast('File is larger than 5 MB.');
-  try{ await api('PUT',`/umrah-ops/visas/file?id=${id}&name=${encodeURIComponent(file.name)}`,file,file.type||'application/pdf'); toast('Visa copy uploaded'); closeModal(); await render(); visaOpen(id); }catch(e){ $('vdErr').textContent=e.message; }
+  try{ await api('PUT',`/umrah-ops/visas/file?id=${id}&name=${encodeURIComponent(file.name)}`,file,file.type||'application/pdf'); toast('Visa copy uploaded'); closeModal(); await render(); visaOpen(id);
+    // 🧰 Pro + AI reading: read the copy straight away — visa number and validity filled, status set to Received for staff to confirm.
+    if(upOnUi()&&S.settings.ai_reading&&$('vsF')){ toast('Reading the visa copy…',6000); await upReadVisa(id); const f=$('vsF'); if(f&&f.querySelector('[name=visa_number]').value){ f.querySelector('[name=status]').value='received'; } }
+  }catch(e){ $('vdErr').textContent=e.message; }
 }
 async function visaFile(id){
   try{ const r=await fetch(`${WORKER_BASE}/umrah-ops/visas/file?id=${id}`,{headers:{Authorization:'Bearer '+token}}); if(!r.ok) throw new Error((await r.json().catch(()=>({}))).error||'HTTP '+r.status);
@@ -980,9 +1013,10 @@ function viewSettings(){
   return `<h2>Settings</h2><div class="sub">Who can do what inside Umrah &amp; Visa Ops, and the lists used in forms.</div>
   <div class="card" id="setF"><h3>Roles</h3><div class="sub">Management: everything incl. costs, price overrides, approvals and audit. Operations: departures, visa processing, documents, manifests. Sales: bookings, visa entry, receipts — no costs or profit. Accounts: receipts, reversals, refund payouts, financial exports. The account owner and CRM admins are always Management.</div>
     ${team.length?`<table style="max-width:560px"><tbody>${team.map(e=>`<tr><td>${esc(e)}</td><td><select data-role="${esc(e)}">${S.settings.roles.map(r=>`<option value="${r}"${(c.roles[e]||'sales')===r?' selected':''}>${esc(S.settings.role_labels[r])}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table>`:'<div class="muted">No team members yet — add them in the CRM\'s Team settings.</div>'}
-    <h3 style="margin-top:18px">Defaults</h3><div class="fg">${fld('currency','Currency',c.currency)}${fld('hold_minutes','Seat hold (minutes)',c.hold_minutes,'number','min="5"')}${fld('standard_target','Standard bus target (own pax)',c.standard_target,'number','min="0"')}${fld('vip_target','VIP bus target',c.vip_target,'number','min="0"')}</div>
+    <h3 style="margin-top:18px">Defaults</h3><div class="fg"><label class="f" title="One currency for the whole account">Currency (CRM — whole account)<input name="currency" value="${esc(c.currency)}" maxlength="3" style="text-transform:uppercase"${S.settings.can_activate?'':' disabled'}><span class="muted" style="font-size:11px">${c.currency_source==='crm'?'From CRM Settings → Deal currency.':'Not set in the CRM yet — saving makes it the CRM currency.'}${S.settings.can_activate?' Changing it changes the CRM too.':' Only the owner or an admin can change it.'}</span></label>${fld('hold_minutes','Seat hold (minutes)',c.hold_minutes,'number','min="5"')}${fld('standard_target','Standard bus target (own pax)',c.standard_target,'number','min="0"')}${fld('vip_target','VIP bus target',c.vip_target,'number','min="0"')}</div>
     <div class="fg" style="margin-top:10px"><label class="f wide">Packages (comma separated)<input name="packages" value="${esc(c.packages.join(', '))}"></label><label class="f wide">Visa types<input name="visa_types" value="${esc(c.visa_types.join(', '))}"></label><label class="f wide">Payment methods<input name="payment_methods" value="${esc(c.payment_methods.join(', '))}"></label></div>
     <div class="row" style="margin-top:12px"><button class="btn p" onclick="saveSettings()">Save settings</button><span class="err" id="setErr"></span></div></div>
+  <div class="card" id="lhCard"><h3>🏢 Company letterheads</h3><div class="muted">Loading…</div></div>
   ${plusSettingsHtml()}
   <div class="card"><div class="row"><h3 style="margin:0;flex:1">Activity log</h3><button class="btn sm" onclick="showAudit('','')">Open</button></div></div>`;
 }

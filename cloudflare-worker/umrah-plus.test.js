@@ -206,3 +206,154 @@ test('connected: Pro WhatsApp — deposit reminder and feedback request carry th
   assert.match(txt,/please rate your trip/i);
   assert.equal((await upRunReminders(env,client,7,deps.waSend,'QAR',today)).sent,0, 'each is sent once');
 });
+
+test('letterheads: managers save companies with a logo; bad logos are refused', async ()=>{
+  const {call}=umrahTestEnv({umrah_ops_enabled:'Yes'});
+  assert.deepEqual((await call('sales@x.com','GET','/umrah-ops/plus/letterheads')).body,{list:[],default_id:''});
+  const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+  const list=[{id:'qswaa',name:'Al Qswaa Global Tours',address:'Doha',logo:png},{id:'manaseek',name:'Al Manaseek',color:'#0F6E56'}];
+  assert.equal((await call('sales@x.com','POST','/umrah-ops/plus/letterheads',{list})).status,403);
+  const r=await call('boss@x.com','POST','/umrah-ops/plus/letterheads',{list,default_id:'manaseek'});
+  assert.equal(r.status,200); assert.equal(r.body.default_id,'manaseek'); assert.equal(r.body.list[0].logo,png); assert.equal(r.body.list[0].color,'#0369A1');
+  assert.equal((await call('sales@x.com','GET','/umrah-ops/plus/letterheads')).body.list.length,2);
+  const bad=await call('boss@x.com','POST','/umrah-ops/plus/letterheads',{list:[{name:'X',logo:'data:text/html;base64,PHNjcmlwdD4='}]});
+  assert.equal(bad.status,400); assert.match(bad.body.error,/PNG, JPG or WebP/);
+});
+
+test('accounting link: Umrah money flows into the double-entry ledger, balanced, revenue on the travel date', async ()=>{
+  const {call,env}=umrahTestEnv({umrah_ops_enabled:'Yes', umrah_finance_enabled:'Yes'});
+  const day=n=>new Date(Date.now()+n*864e5).toISOString().slice(0,10);
+  const mkTrip=async(date)=>{ const d=(await call('ops@x.com','POST','/umrah-ops/departures',{package:'7 days',depart_date:date,rate_adult:800,visa_rate:200,buses:[{allocated:20}]})).body.departure;
+    return {d, bus:(await call('ops@x.com','GET',`/umrah-ops/departure?id=${d.id}`)).body.buses[0]}; };
+  const book=async(t,name,pp)=>(await call('sales@x.com','POST','/umrah-ops/bookings',{departure_id:t.d.id,bus_id:t.bus.id,main_name:name,passengers:[{full_name:name,passport_no:pp}]})).body.booking;
+  const pay=(type,id,amount,method,paid_on)=>call('acc@x.com','POST','/umrah-ops/payments',{target_type:type,target_id:id,amount,method,paid_on});
+  const A=await mkTrip('2026-01-10'), B=await mkTrip(day(30));
+  const a1=await book(A,'Departed Customer','P1'), a2=await book(A,'Cancelled Customer','P2'), b1=await book(B,'Future Customer','P3');
+  assert.equal(a1.total,1000);
+  await pay('booking',a1.id,600,'Cash','2026-01-01'); await pay('booking',a1.id,400,'Card','2026-01-20');
+  await pay('booking',b1.id,200,'Cash',day(0));
+  await pay('booking',a2.id,300,'Cash','2026-01-02');
+  assert.equal((await call('boss@x.com','POST','/umrah-ops/bookings/action',{id:a2.id,action:'cancel',reason:'changed plans'})).status,200);
+  const rf=(await call('sales@x.com','POST','/umrah-ops/refunds',{target_type:'booking',target_id:a2.id,deduction:100,reason:'cancelled'})).body.refund;
+  await call('boss@x.com','POST','/umrah-ops/refunds/action',{id:rf.id,action:'approve'});
+  await call('acc@x.com','POST','/umrah-ops/refunds/action',{id:rf.id,action:'pay',method:'Cash'});
+  const v=(await call('sales@x.com','POST','/umrah-ops/visas',{visa_type:'Saudi Umrah',price:450,applicants:[{full_name:'Visa Only',passport_no:'V1'}]})).body.visas[0];
+  await pay('visa',v.id,450,'Cash',day(0));
+  const sup=(await call('boss@x.com','POST','/umrah-ops/fin/suppliers',{name:'Hotel Co',type:'hotel'})).body.supplier;
+  await call('boss@x.com','POST','/umrah-ops/fin/supplier-txns',{supplier_id:sup.id,kind:'bill',amount:300,category:'hotel',departure_id:B.d.id,date:day(0)});
+  await call('boss@x.com','POST','/umrah-ops/fin/supplier-txns',{supplier_id:sup.id,kind:'bill',amount:500,category:'hotel',departure_id:A.d.id,date:'2026-01-05'});
+  await call('boss@x.com','POST','/umrah-ops/fin/supplier-txns',{supplier_id:sup.id,kind:'payment',amount:200,method:'Cash',date:day(0)});
+  const cu=(await call('acc@x.com','GET','/umrah-ops/plus/cashup')).body;
+  await call('acc@x.com','POST','/umrah-ops/plus/cashup',{counted:{...cu.expected,Cash:cu.expected.Cash-10}});
+  // Off until switched on; sales can't see it; only a manager switches it on.
+  assert.equal((await call('sales@x.com','GET','/umrah-ops/plus/accounting')).status,403);
+  assert.equal((await call('acc@x.com','GET','/umrah-ops/plus/accounting')).body.link.enabled,false);
+  assert.equal((await call('acc@x.com','POST','/umrah-ops/plus/accounting',{enabled:true})).status,403);
+  const on=(await call('boss@x.com','POST','/umrah-ops/plus/accounting',{enabled:true})).body;
+  assert.equal(on.accounts_added,8, JSON.stringify(on)); assert.ok(on.sync.posted>0); assert.deepEqual(on.sync.warnings,[]);
+  const g=(await call('acc@x.com','GET','/umrah-ops/plus/accounting')).body;
+  assert.equal(g.currency.books,'QAR');
+  const bal=Object.fromEntries(g.balances.map(b=>[b.key,b.balance]));
+  assert.deepEqual({TOUR_REV:bal.TOUR_REV, VISA_REV:bal.VISA_REV, CANCEL_INCOME:bal.CANCEL_INCOME, TRAVEL_DEPOSITS:bal.TRAVEL_DEPOSITS, TRAVEL_PREPAID:bal.TRAVEL_PREPAID, TOUR_COST:bal.TOUR_COST, AP:bal.AP, CASH_SHORT:bal.CASH_SHORT, AR:bal.AR||0},
+    {TOUR_REV:800, VISA_REV:650, CANCEL_INCOME:100, TRAVEL_DEPOSITS:200, TRAVEL_PREPAID:300, TOUR_COST:500, AP:600, CASH_SHORT:10, AR:0});
+  // Every Umrah entry balances.
+  const tb=env.DB.raw.prepare(`SELECT ROUND(SUM(l.debit),2) d, ROUND(SUM(l.credit),2) c FROM acc_journal_lines l JOIN acc_journals j ON j.id=l.journal_id WHERE j.status='posted' AND j.source_type LIKE 'umrah_%'`).get();
+  assert.equal(tb.d,tb.c);
+  // Derived: reversing a receipt voids its effect on the next sync.
+  const rc=(await call('acc@x.com','GET',`/umrah-ops/payments?target_type=booking&target_id=${b1.id}`)).body.payments[0];
+  await call('acc@x.com','POST','/umrah-ops/payments/reverse',{id:rc.id,reason:'bounced'});
+  await call('acc@x.com','POST','/umrah-ops/plus/accounting/sync',{});
+  const g2=(await call('acc@x.com','GET','/umrah-ops/plus/accounting')).body;
+  assert.equal(g2.balances.find(b=>b.key==='TRAVEL_DEPOSITS').balance,0);
+  // "Post from" date: earlier Umrah transactions are left out.
+  await call('boss@x.com','POST','/umrah-ops/plus/accounting',{enabled:true,since:'2026-06-01'});
+  const g3=(await call('acc@x.com','GET','/umrah-ops/plus/accounting')).body;
+  assert.equal(g3.balances.find(b=>b.key==='TOUR_REV')?.balance||0,0);
+});
+
+test('single currency: the CRM deal currency is used everywhere; changing it in Umrah changes the CRM; books align only while empty', async ()=>{
+  const {call,client,env}=umrahTestEnv({umrah_ops_enabled:'Yes', deal_currency:'SAR', umrah_ops_config:JSON.stringify({currency:'QAR',roles:{'ops@x.com':'operations','acc@x.com':'accounts','mgr@x.com':'manager'}})});
+  const s=(await call('boss@x.com','GET','/umrah-ops/settings')).body;
+  assert.equal(s.config.currency,'SAR'); assert.equal(s.config.currency_source,'crm');
+  // Receipts are written and worded in the CRM currency.
+  const d=(await call('ops@x.com','POST','/umrah-ops/departures',{package:'7 days',depart_date:'2027-03-01',rate_adult:1000,buses:[{allocated:10}]})).body.departure;
+  const bus=(await call('ops@x.com','GET',`/umrah-ops/departure?id=${d.id}`)).body.buses[0];
+  const bk=(await call('sales@x.com','POST','/umrah-ops/bookings',{departure_id:d.id,bus_id:bus.id,passengers:[{full_name:'A'}]})).body.booking;
+  const p=(await call('sales@x.com','POST','/umrah-ops/payments',{target_type:'booking',target_id:bk.id,amount:1000,method:'Cash'})).body.payment;
+  assert.match(p.in_words,/Saudi Riyals/);
+  // Customer page shows the same currency.
+  const tok=(await call('sales@x.com','POST','/umrah-ops/plus/share',{booking_id:bk.id})).body.token;
+  assert.equal((await call('','GET',`/umrah-ops/public/trip?t=${tok}`)).body.agency.currency,'SAR');
+  // A manager who isn't the owner / admin can't change the account currency; the owner can, and the CRM follows.
+  assert.equal((await call('mgr@x.com','PUT','/umrah-ops/settings',{config:{currency:'AED'}})).status,403);
+  const put=await call('boss@x.com','PUT','/umrah-ops/settings',{config:{currency:'aed'}});
+  assert.equal(put.status,200,JSON.stringify(put.body)); assert.equal(client.deal_currency,'AED'); assert.equal(put.body.config.currency,'AED');
+  // Books created elsewhere in INR: aligned to the CRM currency while nothing is posted, refused after.
+  const {accLedgerEnsureSchema}=await import('./accounting-core.js'); await accLedgerEnsureSchema(env);
+  env.DB.raw.exec(`INSERT INTO acc_settings (client_id, base_currency, updated_at) VALUES (7,'INR','x')`);
+  const g=(await call('boss@x.com','GET','/umrah-ops/plus/accounting')).body;
+  assert.deepEqual([g.currency.books,g.currency.umrah,g.currency.books_empty],['INR','AED',true]);
+  assert.equal((await call('boss@x.com','POST','/umrah-ops/plus/accounting/currency',{})).body.currency,'AED');
+  assert.equal((await call('boss@x.com','GET','/umrah-ops/plus/accounting')).body.currency.books,'AED');
+  await call('boss@x.com','POST','/umrah-ops/plus/accounting',{enabled:true});
+  assert.equal((await call('boss@x.com','POST','/umrah-ops/plus/accounting/currency',{})).status,409);
+});
+
+test('single currency: without a CRM currency the module keeps its own (legacy) value', async ()=>{
+  const {call}=umrahTestEnv({umrah_ops_enabled:'Yes'});
+  const s=(await call('boss@x.com','GET','/umrah-ops/settings')).body;
+  assert.equal(s.config.currency,'QAR'); assert.equal(s.config.currency_source,'umrah');
+});
+
+test('trip P&L from the ledger: revenue, costs, profit per trip; deposits and prepaid for upcoming trips; manual journal tagged by trip code', async ()=>{
+  const {call,env}=umrahTestEnv({umrah_ops_enabled:'Yes', umrah_finance_enabled:'Yes'});
+  const day=n=>new Date(Date.now()+n*864e5).toISOString().slice(0,10);
+  const mkTrip=async(date)=>{ const d=(await call('ops@x.com','POST','/umrah-ops/departures',{package:'7 days',depart_date:date,rate_adult:800,visa_rate:200,buses:[{allocated:20}]})).body.departure;
+    return {d, bus:(await call('ops@x.com','GET',`/umrah-ops/departure?id=${d.id}`)).body.buses[0]}; };
+  const book=async(t,name,pp)=>(await call('sales@x.com','POST','/umrah-ops/bookings',{departure_id:t.d.id,bus_id:t.bus.id,main_name:name,passengers:[{full_name:name,passport_no:pp}]})).body.booking;
+  const pay=(type,id,amount,paid_on)=>call('acc@x.com','POST','/umrah-ops/payments',{target_type:type,target_id:id,amount,method:'Cash',paid_on});
+  assert.equal((await call('acc@x.com','GET','/umrah-ops/plus/trip-pl')).body.link_off,true);
+  const A=await mkTrip('2026-01-10'), B=await mkTrip(day(30));
+  const a1=await book(A,'One','P1'), a2=await book(A,'Two','P2'), b1=await book(B,'Three','P3');
+  await pay('booking',a1.id,600,'2026-01-01'); await pay('booking',a1.id,400,'2026-01-20'); await pay('booking',b1.id,200,day(0)); await pay('booking',a2.id,300,'2026-01-02');
+  await call('boss@x.com','POST','/umrah-ops/bookings/action',{id:a2.id,action:'cancel',reason:'x'});
+  const rf=(await call('sales@x.com','POST','/umrah-ops/refunds',{target_type:'booking',target_id:a2.id,deduction:100,reason:'x'})).body.refund;
+  await call('boss@x.com','POST','/umrah-ops/refunds/action',{id:rf.id,action:'approve'}); await call('acc@x.com','POST','/umrah-ops/refunds/action',{id:rf.id,action:'pay',method:'Cash'});
+  const v=(await call('sales@x.com','POST','/umrah-ops/visas',{visa_type:'Saudi Umrah',price:450,applicants:[{full_name:'Visa Only',passport_no:'V1'}]})).body.visas[0];
+  const sup=(await call('boss@x.com','POST','/umrah-ops/fin/suppliers',{name:'Hotel Co',type:'hotel'})).body.supplier;
+  await call('boss@x.com','POST','/umrah-ops/fin/supplier-txns',{supplier_id:sup.id,kind:'bill',amount:500,category:'hotel',departure_id:A.d.id,date:'2026-01-05'});
+  await call('boss@x.com','POST','/umrah-ops/fin/supplier-txns',{supplier_id:sup.id,kind:'bill',amount:300,category:'hotel',departure_id:B.d.id,date:day(0)});
+  await call('boss@x.com','POST','/umrah-ops/plus/accounting',{enabled:true});
+  // An accountant books a guide tip to trip A in Accounting: manual journal with Branch = trip code.
+  const core=await import('./accounting-core.js'); const settings=await core.getSettings(env,7), ctx=await core.loadAccountContext(env,7,settings);
+  await core.insertJournal(env,7,settings,ctx,{date:'2026-01-12',memo:'Guide tip',branch:A.d.code,actor:'acc@x.com',lines:[{account_id:ctx.byKey.TOUR_COST,debit:50},{account_id:ctx.byKey.CASH,credit:50}]});
+  assert.equal((await call('sales@x.com','GET','/umrah-ops/plus/trip-pl')).status,403);
+  const r=(await call('acc@x.com','GET','/umrah-ops/plus/trip-pl?from=2026-01-01&to=2027-12-31')).body;
+  const a=r.trips.find(t=>t.departure_id===A.d.id), b=r.trips.find(t=>t.departure_id===B.d.id);
+  const by=list=>Object.fromEntries(list.map(x=>[x.code,x.amount]));
+  assert.deepEqual(by(a.revenue),{'4300':800,'4310':200,'4320':100});
+  assert.deepEqual(by(a.costs),{'5300':550});
+  assert.deepEqual([a.revenue_total,a.cost_total,a.profit,a.margin,a.pax,a.profit_per_pax,a.deposits_held,a.prepaid],[1100,550,550,50,1,550,0,0]);
+  assert.deepEqual([b.revenue_total,b.cost_total,b.deposits_held,b.prepaid,b.departed],[0,0,200,300,false]);
+  assert.deepEqual(r.other.visa,{revenue:450,costs:0});
+  assert.equal(r.totals.profit,550);
+  // Drill-down: the journals behind trip A, including the manual one.
+  const one=(await call('acc@x.com','GET',`/umrah-ops/plus/trip-pl?departure_id=${A.d.id}`)).body.trips[0];
+  assert.ok(one.journals.some(j=>j.memo==='Guide tip'&&j.amount===-50&&j.source==='Manual journal'));
+  assert.ok(one.journals.some(j=>j.source==='Umrah trip sale'&&j.amount===1000));
+});
+
+test('letterhead design: an uploaded page image per letterhead, with print margins; removed with its letterhead', async ()=>{
+  const {call}=umrahTestEnv({umrah_ops_enabled:'Yes'});
+  const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+  await call('boss@x.com','POST','/umrah-ops/plus/letterheads',{list:[{id:'qswaa',name:'Al Qswaa',mt:55,mb:25,ms:12},{id:'manaseek',name:'Al Manaseek'}]});
+  assert.equal((await call('sales@x.com','POST','/umrah-ops/plus/letterheads/page',{id:'qswaa',data:png})).status,403);
+  assert.equal((await call('boss@x.com','POST','/umrah-ops/plus/letterheads/page',{id:'qswaa',data:'data:application/pdf;base64,JVBERi0='})).status,400);
+  assert.equal((await call('boss@x.com','POST','/umrah-ops/plus/letterheads/page',{id:'qswaa',data:png})).status,200);
+  const g=(await call('sales@x.com','GET','/umrah-ops/plus/letterheads')).body;
+  assert.deepEqual(g.list.map(x=>[x.id,x.has_page,x.mt,x.mb,x.ms]),[['qswaa',true,55,25,12],['manaseek',false,45,30,15]]);
+  assert.equal((await call('sales@x.com','GET','/umrah-ops/plus/letterheads/page?id=qswaa')).body.data,png);
+  // Removing the letterhead removes its design.
+  await call('boss@x.com','POST','/umrah-ops/plus/letterheads',{list:[{id:'manaseek',name:'Al Manaseek'}]});
+  assert.equal((await call('sales@x.com','GET','/umrah-ops/plus/letterheads/page?id=qswaa')).body.data,'');
+});

@@ -11,8 +11,14 @@
    POST /umrah-ops/plus/checkin {passenger_id, point, on}
    POST /umrah-ops/plus/share {booking_id}        → token for the customer link (created once)
    POST /umrah-ops/plus/visas/bulk {ids, status?, supplier?, batch_ref?}
+   POST /umrah-ops/plus/visas/link {visa_ids, booking_id}   standalone visa customer added to a trip
    GET  /umrah-ops/plus/season?from=&to=          trips compared, staff performance, agent scorecard
    GET  /umrah-ops/plus/rebook                    past customers who rated the trip 4+ (invite again)
+   GET|POST /umrah-ops/plus/letterheads/page?id= {id, data}   uploaded letterhead design (A4 image made from a PDF / Word file)
+   GET|POST /umrah-ops/plus/letterheads           companies printed on receipts, confirmations, invoices (logo, address…)
+   GET|POST /umrah-ops/plus/accounting {enabled, since, methods}   link to the Accounting ledger (umrah-accounting.js)
+   POST /umrah-ops/plus/accounting/sync           re-derive the ledger now
+   GET  /umrah-ops/plus/trip-pl?from=&to=&departure_id=   profit & loss per trip (cost centre) from posted ledger lines
    GET  /umrah-ops/plus/alerts                    needs attention: deposits, documents, minors, rooms, cash-up, feedback
    GET  /umrah-ops/plus/cashup?date=              receipts by staff × method for the day (less supplier payouts) + sign-off
    POST /umrah-ops/plus/cashup {date, counted, note}
@@ -20,6 +26,8 @@
    POST /umrah-ops/public/feedback {t, ratings, comment}   after departure, one per booking ── */
 import {plusConfig,plusPayRule,plusGuardianIssues,plusDocsMissing,plusAutoRooms,plusRoomWarnings,plusSeason,plusAddDays} from './umrah-plus.js';
 import {ufOn,ufTripProfit} from './umrah-finance.js';
+import {accLedgerEnsureSchema,getSettings,ensureCoa,ledgerSync} from './accounting-core.js';
+import {umrahAccLink,umrahAccSaveLink,umrahAccEnsureCoa,UMRAH_COA,UMRAH_SOURCE_LABELS} from './umrah-accounting.js';
 
 const J=(s,d)=>{ try{ return s?JSON.parse(s):d; }catch(e){ return d; } };
 const m2=n=>Math.round((Number(n)||0)*100)/100;
@@ -33,6 +41,8 @@ async function plusSchema(env){
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS uo_share (token TEXT PRIMARY KEY, client_id INTEGER NOT NULL, booking_id INTEGER NOT NULL, created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`),
     env.DB.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS uq_uo_share_booking ON uo_share(client_id, booking_id)`),
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS uo_feedback (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, booking_id INTEGER NOT NULL, departure_id INTEGER NOT NULL, data_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, UNIQUE(client_id, booking_id))`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS uo_letterheads (client_id INTEGER PRIMARY KEY, data_json TEXT NOT NULL DEFAULT '{}', updated_by TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '')`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS uo_lh_pages (client_id INTEGER NOT NULL, lh_id TEXT NOT NULL, data TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(client_id, lh_id))`),
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS uo_cashup (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, date TEXT NOT NULL, data_json TEXT NOT NULL DEFAULT '{}', signed_by TEXT NOT NULL DEFAULT '', signed_at TEXT NOT NULL, UNIQUE(client_id, date))`),
   ]);
   _ensured.add(env.DB);
@@ -195,6 +205,27 @@ export async function handleUmrahPlus(ctx){
     }
     return json({results, done:results.filter(r=>r.ok).length, failed:results.filter(r=>r.error).length});
   }
+  // A standalone visa customer added to a trip: the booking was made with the visa marked "existing"
+  // (no second visa charge); here the visa and the booking point at each other.
+  if(path==='/umrah-ops/plus/visas/link' && method==='POST'){
+    if(!uoCan(role,'bookings')) return deny();
+    const b=await env.DB.prepare(`SELECT id, ref, departure_id, data_json FROM uo_bookings WHERE id=? AND client_id=?`).bind(Number(body.booking_id)||0,cid).first();
+    if(!b) return json({error:'Booking not found'},404);
+    const ids=[...new Set((Array.isArray(body.visa_ids)?body.visa_ids:[]).map(Number).filter(Boolean))].slice(0,50);
+    const linked=[];
+    for(const id of ids){
+      const v=await env.DB.prepare(`SELECT id, ref, booking_id, data_json FROM uo_visas WHERE id=? AND client_id=?`).bind(id,cid).first();
+      if(!v||v.booking_id) continue;
+      const data={...J(v.data_json,{}), trip_booking_id:b.id, trip_booking_ref:b.ref, trip_departure_id:b.departure_id};
+      await env.DB.prepare(`UPDATE uo_visas SET data_json=?, updated_by=?, updated_at=? WHERE id=?`).bind(JSON.stringify(data),by,ts,v.id).run();
+      await audit(env,cid,'visa',v.id,'added_to_trip',b.ref,by);
+      linked.push({id:v.id,ref:v.ref});
+    }
+    if(linked.length){ const bd=J(b.data_json,{}); const have=new Map((bd.linked_visas||[]).map(x=>[x.id,x])); for(const x of linked) have.set(x.id,x);
+      await env.DB.prepare(`UPDATE uo_bookings SET data_json=? WHERE id=?`).bind(JSON.stringify({...bd,linked_visas:[...have.values()]}),b.id).run();
+      await audit(env,cid,'booking',b.id,'visas_linked',linked.map(x=>x.ref).join(', '),by); }
+    return json({linked});
+  }
   if(path==='/umrah-ops/plus/season' && method==='GET'){
     if(!uoCan(role,'export_financial')) return json({error:'Only management or accounts can see these figures.'},403);
     const from=day(q.get('from'))||plusAddDays(todayIso(),-365), to=day(q.get('to'))||plusAddDays(todayIso(),180);
@@ -222,6 +253,132 @@ export async function handleUmrahPlus(ctx){
     const {results}=await env.DB.prepare(`SELECT f.data_json AS f, f.created_at AS at, b.id, b.ref, b.data_json AS b, d.package, d.depart_date FROM uo_feedback f JOIN uo_bookings b ON b.id=f.booking_id JOIN uo_departures d ON d.id=f.departure_id WHERE f.client_id=? ORDER BY f.id DESC LIMIT 300`).bind(cid).all();
     const rows=(results||[]).map(r=>{ const f=J(r.f,{}), b=J(r.b,{}); return {booking_id:r.id, ref:r.ref, name:b.main_name||'', phone:b.main_phone||'', package:r.package, depart_date:r.depart_date, rating:f.ratings?.overall||0, comment:f.comment||'', at:r.at}; });
     return json({customers:rows.filter(r=>r.rating>=4)});
+  }
+  if(path==='/umrah-ops/plus/letterheads/page'){
+    const id=String((method==='GET'?q.get('id'):body.id)||'').replace(/[^\w-]/g,'').slice(0,20); if(!id) return json({error:'Which letterhead?'},400);
+    if(method==='GET'){ const r=await env.DB.prepare(`SELECT data FROM uo_lh_pages WHERE client_id=? AND lh_id=?`).bind(cid,id).first(); return json({id, data:r?.data||''}); }
+    if(!uoCan(role,'settings')) return json({error:'Only a manager can change letterheads.'},403);
+    const data=String(body.data||'');
+    if(!data){ await env.DB.prepare(`DELETE FROM uo_lh_pages WHERE client_id=? AND lh_id=?`).bind(cid,id).run(); return json({ok:true}); }
+    if(!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(data)||data.length>1800000) return json({error:'The letterhead design must be an image under about 1.3 MB (it is made from your PDF / Word file in the browser).'},400);
+    await env.DB.prepare(`INSERT INTO uo_lh_pages (client_id, lh_id, data, updated_at) VALUES (?,?,?,?) ON CONFLICT(client_id, lh_id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at`).bind(cid,id,data,ts).run();
+    await audit(env,cid,'settings',null,'letterhead_design',id,by);
+    return json({ok:true});
+  }
+  if(path==='/umrah-ops/plus/letterheads'){
+    const pages=async()=>new Set((((await env.DB.prepare(`SELECT lh_id FROM uo_lh_pages WHERE client_id=?`).bind(cid).all()).results)||[]).map(r=>r.lh_id));
+    if(method==='GET'){ const r=await env.DB.prepare(`SELECT data_json FROM uo_letterheads WHERE client_id=?`).bind(cid).first(); const d={...{list:[],default_id:''},...J(r?.data_json,{})}, pg=await pages();
+      return json({...d, list:d.list.map(x=>({...x, has_page:pg.has(x.id)}))}); }
+    if(method!=='POST') return json({error:'Method not allowed'},405);
+    if(!uoCan(role,'settings')) return json({error:'Only a manager can change letterheads.'},403);
+    const clip=(v,n)=>String(v??'').trim().slice(0,n);
+    const list=(Array.isArray(body.list)?body.list:[]).slice(0,8).map((x,i)=>{
+      const logo=String(x?.logo||'');
+      if(logo&&(!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(logo)||logo.length>400000)) throw Object.assign(new Error(`Logo for ${clip(x?.name,60)||'company '+(i+1)} must be a PNG, JPG or WebP under 300 KB.`),{status:400});
+      return {id:clip(x?.id,20).replace(/[^\w-]/g,'')||'lh'+(i+1)+Date.now().toString(36), name:clip(x?.name,120), address:clip(x?.address,300), phone:clip(x?.phone,60), email:clip(x?.email,120),
+        website:clip(x?.website,120), reg:clip(x?.reg,120), footer:clip(x?.footer,300), color:/^#[0-9a-f]{6}$/i.test(String(x?.color||''))?x.color:'#0369A1', logo,
+        // Uploaded design: blank space kept for the document (mm from the page edges).
+        mt:Math.min(150,Math.max(0,Math.round(Number(x?.mt??45)))), mb:Math.min(120,Math.max(0,Math.round(Number(x?.mb??30)))), ms:Math.min(50,Math.max(0,Math.round(Number(x?.ms??15))))};
+    }).filter(x=>x.name);
+    const ids=list.map(x=>x.id); if(new Set(ids).size!==ids.length) return json({error:'Two letterheads have the same id.'},400);
+    const data={list, default_id:ids.includes(body.default_id)?body.default_id:(ids[0]||'')};
+    await env.DB.prepare(`INSERT INTO uo_letterheads (client_id, data_json, updated_by, updated_at) VALUES (?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET data_json=excluded.data_json, updated_by=excluded.updated_by, updated_at=excluded.updated_at`).bind(cid,JSON.stringify(data),by,ts).run();
+    // Designs of removed letterheads go too.
+    const keep=new Set(ids); for(const lid of await pages()) if(!keep.has(lid)) await env.DB.prepare(`DELETE FROM uo_lh_pages WHERE client_id=? AND lh_id=?`).bind(cid,lid).run();
+    { const pg=await pages(); data.list=data.list.map(x=>({...x, has_page:pg.has(x.id)})); }
+    await audit(env,cid,'settings',null,'letterheads',list.map(x=>x.name).join(', ')||'none',by);
+    return json(data);
+  }
+  if(path.startsWith('/umrah-ops/plus/accounting')){
+    if(!uoCan(role,'export_financial')&&!uoCan(role,'settings')) return json({error:'Only management or accounts can use the accounting link.'},403);
+    await accLedgerEnsureSchema(env);
+    // A fresh book starts in the Umrah currency (the ledger would otherwise default to INR).
+    await env.DB.prepare(`INSERT OR IGNORE INTO acc_settings (client_id, base_currency, updated_at) VALUES (?,?,?)`).bind(cid,cfg.currency,ts).run();
+    const settings=await getSettings(env,cid);
+    const sync=async()=>{ const r=await ledgerSync(env,cid,by,settings); return {posted:r.posted, reposted:r.reposted, voided:r.voided, warnings:(r.warnings||[]).filter(w=>w.kind==='umrah'||/^(Umrah|Visa|Trip|Travel|B2B|Cash-up)/.test(String(w.message))).map(w=>w.message)}; };
+    if(path==='/umrah-ops/plus/accounting/currency' && method==='POST'){
+      if(!uoCan(role,'settings')) return json({error:'Only a manager can change the books\' currency.'},403);
+      const n=await env.DB.prepare(`SELECT COUNT(*) n FROM acc_journals WHERE client_id=? AND status='posted'`).bind(cid).first();
+      if(Number(n?.n)) return json({error:`The books already have ${n.n} posted entries in ${settings.base_currency} — change the currency in Accounting → Settings with your accountant.`},409);
+      await env.DB.prepare(`UPDATE acc_settings SET base_currency=?, updated_at=? WHERE client_id=?`).bind(cfg.currency,ts,cid).run();
+      await audit(env,cid,'settings',null,'books_currency',`${settings.base_currency} → ${cfg.currency} (CRM currency)`,by);
+      return json({ok:true, currency:cfg.currency});
+    }
+    if(path==='/umrah-ops/plus/accounting/sync' && method==='POST'){ const link=await umrahAccLink(env,cid); if(!link.enabled) return json({error:'Switch on the accounting link first.'},400); return json(await sync()); }
+    if(method==='POST'){
+      if(!uoCan(role,'settings')) return json({error:'Only a manager can change the accounting link.'},403);
+      const link=await umrahAccSaveLink(env,cid,{enabled:body.enabled===true,since:body.since,methods:body.methods},by);
+      let added=0; if(link.enabled){ await ensureCoa(env,cid,settings); added=await umrahAccEnsureCoa(env,cid); }
+      await audit(env,cid,'settings',null,'accounting_link',`${link.enabled?'on':'off'}${link.since?' from '+link.since:''}${added?` · ${added} travel accounts added`:''}`,by);
+      return json({link, accounts_added:added, sync:await sync()});
+    }
+    const link=await umrahAccLink(env,cid);
+    const acc=((await env.DB.prepare(`SELECT id, code, name, type, subtype, system_key FROM acc_accounts WHERE client_id=? AND is_active=1 ORDER BY code`).bind(cid).all()).results)||[];
+    const {results:sum}=await env.DB.prepare(`SELECT source_type, COUNT(*) n, SUM(total) t FROM acc_journals WHERE client_id=? AND status='posted' AND source_type LIKE 'umrah_%' GROUP BY source_type`).bind(cid).all();
+    const keys=UMRAH_COA.map(r=>r[4]).concat(['AR','AP']);
+    const {results:bal}=await env.DB.prepare(`SELECT a.system_key k, a.code, a.name, a.type, SUM(l.debit) d, SUM(l.credit) c FROM acc_journal_lines l JOIN acc_journals j ON j.id=l.journal_id JOIN acc_accounts a ON a.id=l.account_id
+      WHERE l.client_id=? AND j.status='posted' AND a.system_key IN (${keys.map(()=>'?').join(',')}) GROUP BY a.id`).bind(cid,...keys).all();
+    const posted=Number((await env.DB.prepare(`SELECT COUNT(*) n FROM acc_journals WHERE client_id=? AND status='posted'`).bind(cid).first())?.n)||0;
+    return json({link, currency:{books:settings.base_currency, umrah:cfg.currency, crm:cfg.currency_source==='crm', books_empty:!posted}, lock_date:settings.lock_date||'',
+      pay_accounts:acc.filter(a=>a.type==='asset'&&['cash','bank'].includes(a.subtype)).map(a=>({id:a.id,code:a.code,name:a.name})),
+      entries:(sum||[]).map(r=>({type:r.source_type,label:UMRAH_SOURCE_LABELS[r.source_type]||r.source_type,count:r.n,total:m2(r.t)})),
+      balances:(bal||[]).map(r=>({key:r.k,code:r.code,name:r.name,balance:m2(['asset','expense'].includes(r.type)?(r.d-r.c):(r.c-r.d))}))});
+  }
+  // 📒 Trip P&L: posted ledger lines grouped by trip. A journal belongs to a trip through its Umrah
+  // source (booking ref, supplier entry, receipt, cost release) or, for manual journals, Branch = trip code.
+  if(path==='/umrah-ops/plus/trip-pl' && method==='GET'){
+    if(!uoCan(role,'export_financial')) return json({error:'Only management or accounts can see trip profit and loss.'},403);
+    const link=await umrahAccLink(env,cid);
+    if(!link.enabled) return json({error:'Switch on the accounting link (Payments & Refunds → Accounting link) to build trip P&L from the books.',link_off:true},400);
+    await accLedgerEnsureSchema(env);
+    const one=Number(q.get('departure_id'))||0, from=day(q.get('from'))||plusAddDays(todayIso(),-365), to=day(q.get('to'))||plusAddDays(todayIso(),180);
+    const rows=async(sql,...b)=>((await env.DB.prepare(sql).bind(cid,...b).all()).results)||[];
+    const deps=one?await rows(`SELECT id, code, package, depart_date, return_date, status FROM uo_departures WHERE client_id=? AND id=?`,one)
+      :await rows(`SELECT id, code, package, depart_date, return_date, status FROM uo_departures WHERE client_id=? AND depart_date>=? AND depart_date<=? AND status<>'cancelled' ORDER BY depart_date`,from,to);
+    const depSet=new Map(deps.map(d=>[Number(d.id),d])), byCode=new Map(deps.filter(d=>d.code).map(d=>[String(d.code),Number(d.id)]));
+    const bk=await rows(`SELECT id, ref, departure_id, status, pax FROM uo_bookings WHERE client_id=?`);
+    const bkRef=new Map(bk.map(b=>[b.ref,Number(b.departure_id)])), bkId=new Map(bk.map(b=>[Number(b.id),Number(b.departure_id)]));
+    const pays=await rows(`SELECT receipt_no, target_type, target_id FROM uo_payments WHERE client_id=?`);
+    const payDep=new Map(pays.filter(p=>p.target_type==='booking').map(p=>[p.receipt_no,bkId.get(Number(p.target_id))]));
+    let txDep=new Map(); try{ txDep=new Map((await rows(`SELECT no, departure_id FROM uo_supplier_txns WHERE client_id=? AND departure_id IS NOT NULL`)).map(t=>[t.no,Number(t.departure_id)])); }catch(e){}
+    const resolve=j=>{
+      if(['umrah_sale','umrah_deposit_apply','umrah_cancel'].includes(j.source_type)) return bkRef.get(j.source_ref);
+      if(j.source_type==='umrah_cost_release') return Number(String(j.source_ref).replace('dep-',''));
+      if(['umrah_supplier_bill','umrah_supplier_payment'].includes(j.source_type)) return txDep.get(j.source_ref);
+      if(j.source_type==='umrah_receipt') return payDep.get(j.source_ref);
+      return j.branch&&byCode.has(String(j.branch))?byCode.get(String(j.branch)):null;
+    };
+    const codes=[...byCode.keys()];
+    const lines=await rows(`SELECT j.id jid, j.entry_no, j.entry_date, j.memo, j.source_type, j.source_ref, j.branch, l.debit, l.credit, a.code, a.name, a.type, a.system_key FROM acc_journals j JOIN acc_journal_lines l ON l.journal_id=j.id JOIN acc_accounts a ON a.id=l.account_id
+      WHERE j.client_id=? AND j.status='posted' AND (j.source_type LIKE 'umrah_%'${codes.length?` OR j.branch IN (${codes.map(()=>'?').join(',')})`:''})`,...codes);
+    const T=new Map(), other={visa:{revenue:0,cost:0}, unlinked:{revenue:0,cost:0}};
+    const get=id=>{ if(!T.has(id)){ const d=depSet.get(id); T.set(id,{departure_id:id, code:d.code||'', package:d.package, depart_date:d.depart_date, return_date:d.return_date||'', status:d.status, departed:d.depart_date<=todayIso(),
+      revenue:new Map(), costs:new Map(), deposits_held:0, prepaid:0, journals:new Map()}); } return T.get(id); };
+    for(const l of lines){
+      const id=resolve(l), inc=l.type==='income', exp=l.type==='expense', amt=inc?m2(l.credit-l.debit):m2(l.debit-l.credit);
+      if(!id||!depSet.has(id)){
+        if(one||!(inc||exp)||l.entry_date<from||l.entry_date>to) continue;
+        const b=['umrah_visa','umrah_visa_cancel'].includes(l.source_type)?other.visa:other.unlinked; if(inc) b.revenue+=amt; else b.cost+=amt; continue;
+      }
+      const t=get(id);
+      if(inc||exp){ const m=inc?t.revenue:t.costs, k=`${l.code}|${l.name}`; m.set(k,m2((m.get(k)||0)+amt)); }
+      else if(l.system_key==='TRAVEL_DEPOSITS') t.deposits_held=m2(t.deposits_held+l.credit-l.debit);
+      else if(l.system_key==='TRAVEL_PREPAID') t.prepaid=m2(t.prepaid+l.debit-l.credit);
+      if(one&&(inc||exp)){ const j=t.journals.get(l.jid)||{entry_no:l.entry_no, date:l.entry_date, memo:l.memo, source:UMRAH_SOURCE_LABELS[l.source_type]||(l.source_type==='manual'?'Manual journal':l.source_type), amount:0}; j.amount=m2(j.amount+(inc?amt:-amt)); t.journals.set(l.jid,j); }
+    }
+    const pax=new Map(); for(const b of bk) if(b.status==='confirmed') pax.set(Number(b.departure_id),(pax.get(Number(b.departure_id))||0)+(Number(b.pax)||0));
+    const list=deps.map(d=>get(Number(d.id))).map(t=>{
+      const rev=[...t.revenue].map(([k,v])=>{ const [code,name]=k.split('|'); return {code,name,amount:v}; }).filter(x=>x.amount);
+      const cost=[...t.costs].map(([k,v])=>{ const [code,name]=k.split('|'); return {code,name,amount:v}; }).filter(x=>x.amount);
+      const R=m2(rev.reduce((s,x)=>s+x.amount,0)), C=m2(cost.reduce((s,x)=>s+x.amount,0)), P=m2(R-C), n=pax.get(t.departure_id)||0;
+      return {departure_id:t.departure_id, code:t.code, package:t.package, depart_date:t.depart_date, return_date:t.return_date, status:t.status, departed:t.departed, pax:n,
+        revenue:rev, costs:cost, revenue_total:R, cost_total:C, profit:P, margin:R?Math.round(P*1000/R)/10:0, profit_per_pax:n?m2(P/n):0, deposits_held:t.deposits_held, prepaid:t.prepaid,
+        ...(one?{journals:[...t.journals.values()].sort((a,b)=>a.date.localeCompare(b.date)||a.entry_no-b.entry_no)}:{})};
+    });
+    const sum=k=>m2(list.reduce((s,x)=>s+x[k],0));
+    const settings=await getSettings(env,cid);
+    return json({from, to, currency:settings.base_currency, trips:list, totals:{revenue:sum('revenue_total'), costs:sum('cost_total'), profit:sum('profit'), deposits_held:sum('deposits_held'), prepaid:sum('prepaid'), pax:sum('pax')},
+      ...(one?{}:{other:{visa:{revenue:m2(other.visa.revenue),costs:m2(other.visa.cost)}, unlinked:{revenue:m2(other.unlinked.revenue),costs:m2(other.unlinked.cost)}}})});
   }
   if(path==='/umrah-ops/plus/alerts' && method==='GET'){
     const today=todayIso(), out=[], add=(level,text,go)=>out.push({level,text,go});
