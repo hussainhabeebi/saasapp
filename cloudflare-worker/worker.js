@@ -45637,14 +45637,13 @@ const IP_DEPS={
   // A direct WhatsApp message (in or out) into the lead's Chats thread, unless the bot's turn
   // already wrote it there (same text, or this message's id, within two minutes). Through
   // Chatwoot these gaps were filled from Chatwoot's copy of the conversation; direct has none.
-  mirrorMessage:async (env, c, m)=>{
-    if(m.dir==='out'&&m.media) return false; // recorded from its echo (engineRecordOutgoingChatwootMedia)
+  mirrorMessage:async (env, c, m, {dry=false}={})=>{
     const clientId=Number(c.Id);
-    const lead=await engineLeadForChatwootBody(env, clientId, {conversation:{meta:{sender:{phone_number:'+'+m.phone}}}}, 'Id');
-    if(!lead?.Id) return false;
+    const leadId=m.lead_id||(await engineLeadForChatwootBody(env, clientId, {conversation:{meta:{sender:{phone_number:'+'+m.phone}}}}, 'Id'))?.Id;
+    if(!leadId) return {lead_id:null, seen:false, added:false, error:'No lead with this phone number yet'};
     const role=m.dir==='in'?'user':'assistant';
-    const {results}=await env.DB.prepare(`SELECT content, attachment, cw_id FROM lead_messages WHERE lead_id=? AND role=? AND ts>=? ORDER BY ts DESC LIMIT 60`)
-      .bind(Number(lead.Id), role, new Date(m.at-120000).toISOString()).all().catch(()=>({results:[]}));
+    const {results}=await env.DB.prepare(`SELECT content, attachment, cw_id FROM lead_messages WHERE lead_id=? AND role=? AND ts>=? AND ts<=? ORDER BY ts DESC LIMIT 80`)
+      .bind(Number(leadId), role, new Date(m.at-120000).toISOString(), new Date(m.at+10*60000).toISOString()).all().catch(()=>({results:[]}));
     const key=t=>String(t||'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
     const mine=key(m.content);
     const hasFile=a=>{ try{ return Object.keys(JSON.parse(a||'{}')||{}).length>0; }catch(e){ return false; } };
@@ -45654,18 +45653,21 @@ const IP_DEPS={
       const x=key(r.content);
       return x&&(x===mine||(Math.min(x.length, mine.length)>=6&&(x.includes(mine)||mine.includes(x))));
     });
-    if(seen) return false;
+    const out={lead_id:Number(leadId), seen, added:false};
+    // Outgoing photos/files are recorded from their echo (engineRecordOutgoingChatwootMedia).
+    if(seen||dry||(m.dir==='out'&&m.media)||(role==='assistant'&&!mine)) return out;
     const ts=new Date(m.at).toISOString();
     if(role==='user'){
       const f=m.media?.url?engineInboundMediaFields(m.media.type==='audio'?'voice':m.media.type==='image'||m.media.type==='sticker'?'image':'document', m.media.url, m.content, m.msg_id):{};
       if(f.userAttachment&&m.media.filename&&f.userAttachment.kind==='document') f.userAttachment.name=m.media.filename;
-      await d1InsertLeadMessage(env, lead.Id, clientId, {role:'user', content:m.content||'', ts, cw_id:m.msg_id,
+      await d1InsertLeadMessage(env, leadId, clientId, {role:'user', content:m.content||'', ts, cw_id:m.msg_id,
         ...(f.userMedia?{media:f.userMedia}:{}), ...(f.userAttachment?{attachment:f.userAttachment}:{})});
     }else{
-      if(!mine) return false;
-      await d1InsertLeadMessage(env, lead.Id, clientId, {role:'assistant', sender_type:'bot', content:m.content, ts, cw_id:m.msg_id, ...(m.options?.length?{options:m.options}:{})});
+      await d1InsertLeadMessage(env, leadId, clientId, {role:'assistant', sender_type:'bot', content:m.content, ts, cw_id:m.msg_id, ...(m.options?.length?{options:m.options}:{})});
     }
-    return true;
+    // Did it land? (a missing Chats table or a failed insert shows up in Settings → Inbox Pro)
+    const landed=await env.DB.prepare('SELECT 1 AS x FROM lead_messages WHERE lead_id=? AND cw_id=? LIMIT 1').bind(Number(leadId), Number(m.msg_id)).first().catch(()=>null);
+    return {...out, added:!!landed, ...(landed?{}:{error:'Could not write to the Chats thread'})};
   },
   // How long the bot waits for the customer to finish a burst of messages before answering.
   burstWaitMs:async c=>{ const strict=bpStrictConfig(c); return strict.waitMs>0?strict.waitMs:rqConfig(c).burst_wait?RQ_BURST_WAIT_MS:ENGINE_MESSAGE_AGGREGATION_MS; },
