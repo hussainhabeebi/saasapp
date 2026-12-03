@@ -273,3 +273,64 @@ async function plusAlertsCard(){
   return `<div class="card" id="plusAlerts"><h3 style="margin-top:0">⚠️ Needs attention</h3>${r.alerts.slice(0,25).map((a,i)=>`<div style="padding:4px 0;border-top:${i?'1px solid var(--line)':'0'}">${ic[a.level]||''} ${lnk(a.text,`plusGo(${js(a.go||{}).replace(/"/g,"'")})`)}</div>`).join('')}</div>`;
 }
 function plusGo(g){ if(g.cash) PL.cash=g.cash; if(g.depId) return gotoTrip(g.depId); if(g.tab) go(g.tab); }
+
+/* ── 🛂 new visa application: read the passport (Pro + AI reading) ── */
+function vScanBtn(){
+  if(typeof upOnUi==='function'&&upOnUi()&&S.settings.ai_reading) return `<div class="f wide" style="display:flex;gap:8px;align-items:center"><label class="btn sm">📷 Read passport<input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" style="display:none" onchange="vReadPassport(this)"></label><span class="muted vscan" style="font-size:12px">Photo or scan of the data page — fills the fields below.</span></div>`;
+  return `<div class="f wide muted" style="font-size:12px">📷 Passport reading: turn on Pro tools (Travel Agency → Modules) to fill these fields from a passport photo.</div>`;
+}
+async function vReadPassport(input){
+  const file=input.files[0], box=input.closest('.vapp'); if(!file||!box) return;
+  if(file.size>8*1024*1024) return toast('File is larger than 8 MB.');
+  const note=box.querySelector('.vscan'); if(note) note.textContent='Reading passport…';
+  try{
+    const r=await api('POST','/umrah-ops/pro/scan?kind=passport',file,file.type||'image/jpeg');
+    for(const k of ['full_name','passport_no','passport_expiry','nationality','dob','gender']){ const el=box.querySelector(`[name=${k}]`), v=r.fields?.[k]; if(el&&v) el.value=v; }
+    const ok=Object.keys(r.verified||{}).filter(k=>r.verified[k]);
+    if(note){ note.style.color=r.warnings?.length?'var(--amber)':'var(--green)'; note.textContent=(r.mrz_valid?'✓ Read and verified from the machine-readable zone. ':'Read — check every field against the passport. ')+(r.warnings||[]).join(' '); }
+  }catch(e){ if(note){ note.style.color='var(--red)'; note.textContent=e.message; } else toast(e.message,6000); }
+  input.value='';
+}
+
+/* ── 🚌 visa customer → an upcoming trip ── */
+async function visaToTrip(id){
+  const v=(S.visas||[]).find(x=>x.id===id); if(!v) return;
+  let ov; try{ ov=await api('GET','/umrah-ops/overview?from='+today()); }catch(e){ return toast(e.message); }
+  const deps=(ov.departures||[]).filter(d=>d.status==='open'&&d.buses.length);
+  if(!deps.length) return toast('No open upcoming trips — create a departure first.',5000);
+  const ph=String(v.phone||'').replace(/\D/g,'');
+  const rel=(S.visas||[]).filter(x=>x.id!==v.id&&!x.booking_id&&!x.trip_booking_id&&!['rejected','cancelled'].includes(x.visa_status)&&ph&&String(x.phone||'').replace(/\D/g,'')===ph);
+  PL.tt={v,deps,rel};
+  openModal(`<div class="mh"><h3>🚌 Add ${esc(v.full_name)} to a trip</h3><button class="btn sm" onclick="closeModal()">✕</button></div><div class="mb" id="ttF">
+    <div class="sub">Creates a booking on the trip. The visa stays a separate application (already priced and paid on its own), so the booking doesn't charge for it again. Both are linked.</div>
+    <div class="fg"><label class="f wide">Trip<select name="departure_id" onchange="visaToTripBus();visaToTripPrice()">${deps.map(d=>`<option value="${d.id}">${esc(fdate(d.depart_date))} · ${esc(d.package)} · ${d.totals.available} seats free</option>`).join('')}</select></label>
+      <label class="f">Bus<select name="bus_id" id="ttBus"></select></label>${sel('mode','Save as','confirm',[['confirm','Confirmed'],['hold',`Hold for ${S.cfg.hold_minutes} min`],['waitlist','Waiting list']])}
+      ${fld('main_phone','Contact mobile',v.phone||'')}</div>
+    ${rel.length?`<h3 style="margin-top:12px">Travelling with (same mobile)</h3>${rel.map(x=>`<label class="f chk"><input type="checkbox" data-rel="${x.id}" checked onchange="visaToTripPrice()"> ${esc(x.full_name)} <span class="muted">${esc(x.ref)} · ${esc(x.passport_no||'')}</span></label>`).join('')}`:''}
+    <h3 style="margin-top:12px">Price</h3><div class="fg">${fld('discount','Discount','','number','min="0" step="0.01" oninput="visaToTripPrice()"')}
+      ${S.can.price_override?`${fld('override_total','Package total (manager override)','','number','min="0" step="0.01" oninput="visaToTripPrice()"')}${fld('override_reason','Override reason','')}`:''}</div>
+    <div class="sum" id="ttSum" style="margin-top:10px"></div><div class="err" id="ttErr"></div></div>
+    <div class="mf"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn p" id="ttGo" onclick="visaToTripSave()">Create booking</button></div>`);
+  visaToTripBus(); visaToTripPrice();
+}
+const ttDep=()=>PL.tt.deps.find(d=>String(d.id)===document.querySelector('#ttF [name=departure_id]').value);
+function visaToTripBus(){ const d=ttDep(); $('ttBus').innerHTML=d.buses.map(b=>`<option value="${b.id}">${esc(b.label)} — ${b.stats.available} free</option>`).join(''); }
+function ttPeople(){ return [PL.tt.v,...PL.tt.rel.filter(x=>document.querySelector(`[data-rel="${x.id}"]`)?.checked)]; }
+function visaToTripPrice(){
+  const d=ttDep(), f=formData($('ttF')), n=ttPeople().length, pk=n*(+d.rate_adult||0), tot=Math.max(0,pk-(+f.discount||0));
+  const final=f.override_total!==''&&f.override_total!=null?+f.override_total:tot;
+  $('ttSum').innerHTML=`<span>Package (${n} × ${esc(money(d.rate_adult))})</span><b>${esc(money(pk))}</b><span>Visa</span><b class="muted">separate</b>${+f.discount?`<span>Discount</span><b>− ${esc(money(f.discount))}</b>`:''}<span style="font-weight:700">Booking total</span><b>${esc(money(final))}${final!==tot?' <span class="pill a">override</span>':''}</b>`;
+}
+async function visaToTripSave(){
+  const f=formData($('ttF')), people=ttPeople(), v=PL.tt.v;
+  const passengers=people.map((x,i)=>({full_name:x.full_name, passport_no:x.passport_no||'', passport_expiry:x.passport_expiry||'', nationality:x.nationality||'', gender:x.gender||'', dob:x.dob||'', qid:x.qid||'', phone:x.phone||'',
+    relationship:i===0?'main':'', visa_need:'existing', visa_number:x.visa_number||'', visa_type:x.visa_type||''}));
+  const body={departure_id:+f.departure_id, bus_id:+f.bus_id, mode:f.mode, main_name:v.full_name, main_phone:f.main_phone, group_type:people.length>1?'family':'bachelor', source:'Visa customer',
+    staff:S.settings.me, discount:f.discount, passengers, ...(v.agent_id?{agent_id:v.agent_id}:{b2b_account:v.b2b_account||''}),
+    ...(S.can.price_override&&f.override_total!==''?{override_total:f.override_total,override_reason:f.override_reason}:{})};
+  $('ttGo').disabled=true;
+  try{ const r=await api('POST','/umrah-ops/bookings',body);
+    await api('POST','/umrah-ops/plus/visas/link',{booking_id:r.booking.id,visa_ids:people.map(x=>x.id)});
+    toast(`Booking ${r.booking.ref} created (${r.booking.status})`); closeModal(); gotoBooking(r.booking.id);
+  }catch(e){ $('ttErr').innerHTML=esc(e.message)+(e.data?.full?` <button class="btn sm" onclick="document.querySelector('#ttF [name=mode]').value='waitlist';visaToTripSave()">Put on waiting list</button>`:''); $('ttGo').disabled=false; }
+}

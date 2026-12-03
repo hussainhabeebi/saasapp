@@ -11,6 +11,7 @@
    POST /umrah-ops/plus/checkin {passenger_id, point, on}
    POST /umrah-ops/plus/share {booking_id}        → token for the customer link (created once)
    POST /umrah-ops/plus/visas/bulk {ids, status?, supplier?, batch_ref?}
+   POST /umrah-ops/plus/visas/link {visa_ids, booking_id}   standalone visa customer added to a trip
    GET  /umrah-ops/plus/season?from=&to=          trips compared, staff performance, agent scorecard
    GET  /umrah-ops/plus/rebook                    past customers who rated the trip 4+ (invite again)
    GET  /umrah-ops/plus/alerts                    needs attention: deposits, documents, minors, rooms, cash-up, feedback
@@ -194,6 +195,27 @@ export async function handleUmrahPlus(ctx){
       results.push({id,ref:row.ref,ok:true});
     }
     return json({results, done:results.filter(r=>r.ok).length, failed:results.filter(r=>r.error).length});
+  }
+  // A standalone visa customer added to a trip: the booking was made with the visa marked "existing"
+  // (no second visa charge); here the visa and the booking point at each other.
+  if(path==='/umrah-ops/plus/visas/link' && method==='POST'){
+    if(!uoCan(role,'bookings')) return deny();
+    const b=await env.DB.prepare(`SELECT id, ref, departure_id, data_json FROM uo_bookings WHERE id=? AND client_id=?`).bind(Number(body.booking_id)||0,cid).first();
+    if(!b) return json({error:'Booking not found'},404);
+    const ids=[...new Set((Array.isArray(body.visa_ids)?body.visa_ids:[]).map(Number).filter(Boolean))].slice(0,50);
+    const linked=[];
+    for(const id of ids){
+      const v=await env.DB.prepare(`SELECT id, ref, booking_id, data_json FROM uo_visas WHERE id=? AND client_id=?`).bind(id,cid).first();
+      if(!v||v.booking_id) continue;
+      const data={...J(v.data_json,{}), trip_booking_id:b.id, trip_booking_ref:b.ref, trip_departure_id:b.departure_id};
+      await env.DB.prepare(`UPDATE uo_visas SET data_json=?, updated_by=?, updated_at=? WHERE id=?`).bind(JSON.stringify(data),by,ts,v.id).run();
+      await audit(env,cid,'visa',v.id,'added_to_trip',b.ref,by);
+      linked.push({id:v.id,ref:v.ref});
+    }
+    if(linked.length){ const bd=J(b.data_json,{}); const have=new Map((bd.linked_visas||[]).map(x=>[x.id,x])); for(const x of linked) have.set(x.id,x);
+      await env.DB.prepare(`UPDATE uo_bookings SET data_json=? WHERE id=?`).bind(JSON.stringify({...bd,linked_visas:[...have.values()]}),b.id).run();
+      await audit(env,cid,'booking',b.id,'visas_linked',linked.map(x=>x.ref).join(', '),by); }
+    return json({linked});
   }
   if(path==='/umrah-ops/plus/season' && method==='GET'){
     if(!uoCan(role,'export_financial')) return json({error:'Only management or accounts can see these figures.'},403);

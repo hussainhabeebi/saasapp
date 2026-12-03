@@ -30,7 +30,8 @@ function d1() {
 
 async function backend(page, clientExtra = {}) {
   const client = { Id: 7, client_name: 'Al Test Tours', ta_enabled: 'Yes', ta_table_ids: JSON.stringify(ids), authentik_email: 'boss@x.com', team_emails: 'boss@x.com,sales@x.com', ...clientExtra };
-  const env = { DB: d1(), GEMINI_API_KEY: 'test' };
+  const files = new Map();
+  const env = { DB: d1(), GEMINI_API_KEY: 'test', UMRAH_DOCS: { put: async (k, b, o) => files.set(k, { b, o }), get: async k => files.has(k) ? { body: files.get(k).b, httpMetadata: files.get(k).o?.httpMetadata } : null, delete: async k => files.delete(k) } };
   const deps = {
     requireSession: async req => { const t = (req.headers.get('Authorization') || '').slice(7); return t ? { cid: '7', email: t } : null; },
     getClientById: async () => client, ensureClientColumns: async () => {}, patchClientFields: async (e, id, f) => Object.assign(client, f),
@@ -786,6 +787,56 @@ test('Connected: dashboard alerts open the trip, new exports, visa batch posts a
   const sup = await page.evaluate(async () => (await api('GET', '/umrah-ops/fin/suppliers')).suppliers.find(s => s.name === 'Route Map'));
   expect(sup.bills).toBeGreaterThan(0);
   page.removeAllListeners('dialog');
+});
+
+test('Visa application: read passport into the form, read the visa copy on upload, add the customer to a trip', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes', umrah_pro_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  const later = await page.evaluate(() => addDays(today(), 30));
+  await page.click('text=🚌 Departures');
+  await page.click('button:has-text("+ New departure")');
+  await page.locator('#depF [name=depart_date]').fill(later);
+  await page.locator('#depF [name=rate_adult]').fill('650');
+  await page.click('#modal button:has-text("Save")');
+  await expect(page.locator('#app')).toContainText('free of');
+  await page.click('#tabs >> text=🛂 Visas');
+  await page.click('button:has-text("+ New visa application")');
+  await page.locator('#vF [name=phone]').fill('55509999');
+  await page.locator('#vF [name=price]').fill('450');
+  // Read the passport: the fake reader returns the ICAO specimen.
+  await page.locator('.vapp').first().locator('input[type=file]').setInputFiles({ name: 'p.jpg', mimeType: 'image/jpeg', buffer: Buffer.from([1, 2, 3]) });
+  await expect(page.locator('.vapp').first().locator('[name=full_name]')).toHaveValue('ANNA MARIA ERIKSSON');
+  await expect(page.locator('.vapp').first().locator('[name=passport_no]')).toHaveValue(/L898902C/);
+  await expect(page.locator('.vapp .vscan').first()).toContainText(/verified|check/);
+  // A second applicant on the same mobile (typed by hand).
+  await page.click('button:has-text("+ Applicant")');
+  await page.locator('.vapp').nth(1).locator('[name=full_name]').fill('HUSBAND ERIKSON');
+  await page.locator('.vapp').nth(1).locator('[name=passport_no]').fill('Z1234567');
+  await page.click('#modal button:has-text("Create")');
+  await expect(page.locator('#app tbody tr')).toHaveCount(2);
+  // Upload the visa copy → it is read straight away.
+  await page.locator('#app tbody tr', { hasText: 'ANNA MARIA ERIKSSON' }).locator('button:has-text("Open")').click();
+  await page.locator('#modal input[type=file]').setInputFiles({ name: 'visa.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') });
+  await expect(page.locator('#vdErr')).not.toBeEmpty();
+  // Add to a trip, with the husband travelling too.
+  await page.click('#modal button:has-text("Add to a trip")');
+  await expect(page.locator('#ttF')).toContainText('HUSBAND ERIKSON');
+  await expect(page.locator('#ttSum')).toContainText('2 × QAR 650');
+  await page.locator('#ttF [name=discount]').fill('100');
+  await expect(page.locator('#ttSum')).toContainText('QAR 1,200');
+  await page.click('#ttGo');
+  await expect(page.locator('#modal .mh h3')).toContainText('UB-000001');
+  await expect(page.locator('#modal')).toContainText('🛂 visas');
+  await expect(page.locator('#modal')).toContainText('QAR 1,200');   // no second visa charge
+  await expect(page.locator('#modal')).toContainText('HUSBAND ERIKSON');
+  // The visa list shows the trip booking, and it links back.
+  await page.click('#modal .mh button:has-text("✕")');
+  await page.click('#tabs >> text=🛂 Visas');
+  await expect(page.locator('#app h2')).toHaveText('Visa applications');
+  await expect(page.locator('#app tbody tr', { hasText: 'ANNA MARIA ERIKSSON' })).toContainText('🚌 UB-000001');
+  await page.locator('#app tbody tr', { hasText: 'ANNA MARIA ERIKSSON' }).locator('button:has-text("Open")').click();
+  await expect(page.locator('#modal')).toContainText('On trip');
+  await expect(page.locator('#modal button:has-text("Add to a trip")')).toHaveCount(0);
 });
 
 test('Modules: Umrah Finance has its own switch, offered only once Umrah Ops is on', async ({ page }) => {
