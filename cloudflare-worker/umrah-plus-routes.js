@@ -382,9 +382,11 @@ export async function handleUmrahPlus(ctx){
   }
   if(path==='/umrah-ops/plus/alerts' && method==='GET'){
     const today=todayIso(), out=[], add=(level,text,go)=>out.push({level,text,go});
-    const {results:ds}=await env.DB.prepare(`SELECT id FROM uo_departures WHERE client_id=? AND status IN ('open','closed','departed') AND depart_date>=? AND depart_date<=? ORDER BY depart_date LIMIT 40`).bind(cid,plusAddDays(today,-3),plusAddDays(today,60)).all();
-    for(const {id} of ds||[]){
-      const B=await loadDepartureBundle(env,cid,id); if(!B||B.departure.closed_at) continue;
+    // Trips departing in the next 30 days (and the last 3), loaded together rather than one by one.
+    const {results:ds}=await env.DB.prepare(`SELECT id FROM uo_departures WHERE client_id=? AND status IN ('open','closed','departed') AND depart_date>=? AND depart_date<=? ORDER BY depart_date LIMIT 20`).bind(cid,plusAddDays(today,-3),plusAddDays(today,30)).all();
+    const bundles=await Promise.all((ds||[]).map(({id})=>loadDepartureBundle(env,cid,id).catch(()=>null)));
+    for(const B of bundles){
+      if(!B||B.departure.closed_at) continue;
       const d=B.departure, name=`${d.depart_date} ${d.package}`, go={tab:'departures',depId:d.id}, days=Math.round((new Date(d.depart_date)-new Date(today))/864e5);
       const bmap=famOf(B), sold=B.bookings.filter(b=>['confirmed','hold'].includes(b.status));
       const rules=sold.map(b=>plusPayRule(b,B.payBy.get(Number(b.id)),d,pc));

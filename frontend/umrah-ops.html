@@ -145,8 +145,13 @@ function renderTabs(){
   $('tabs').innerHTML=allTabs().filter(([k])=>k!=='settings'||S.can.settings).map(([k,l])=>`<button class="tab${S.tab===k?' active':''}" onclick="go('${k}')">${l}</button>`).join('');
 }
 function go(tab,opts={}){ S.tab=tab; if(tab==='departures'&&!('depId' in opts)) S.depId=null; if(tab==='agents') UF.agentId=null; if(tab==='suppliers') UF.supId=null; Object.assign(S,opts); renderTabs(); render(); try{ window.scrollTo(0,0); }catch(e){} }
+// ⚡ Slow extras (alerts, Finance cards, trip P&L, cash-up…) render as placeholders, so the page shows
+// as soon as its main data is in; each placeholder is filled when its own call answers.
+const LATE=[];
+function late(fn,inline){ const id='late'+Math.random().toString(36).slice(2,9); LATE.push([id,fn]); return inline?`<span id="${id}" style="display:contents"></span>`:`<div id="${id}"></div>`; }
+function fillLate(){ for(const [id,fn] of LATE.splice(0)) Promise.resolve().then(fn).then(h=>{ const el=$(id); if(el) el.outerHTML=h||''; }).catch(()=>{ $(id)?.remove(); }); }
 async function render(){
-  const app=$('app');
+  const app=$('app'); LATE.length=0;
   try{
     if(S.tab==='dashboard') app.innerHTML=await viewDashboard();
     else if(S.tab==='departures') app.innerHTML=S.depId?await viewDeparture():await viewDepartures();
@@ -157,6 +162,7 @@ async function render(){
     else if(['agents','invoices','suppliers','reports'].includes(S.tab)) app.innerHTML=await ufView(S.tab);
     else if(['analytics','pro'].includes(S.tab)) app.innerHTML=await upView(S.tab);
   }catch(e){ app.innerHTML=`<div class="card empty">⚠️ ${esc(e.message)}</div>`; }
+  fillLate();
 }
 $('backBtn').onclick=()=>{
   if(embedded){ window.parent.postMessage({type:'ta:navigate', page:'tvtrips'}, location.origin); return; }
@@ -172,10 +178,9 @@ async function init(){
     return;
   }
   S.can=S.settings.can; S.cfg=S.settings.config;
-  plusLhLoad();
   $('roleLbl').textContent=`${S.settings.me} · ${S.settings.role_label}`;
   const t=params.get('tab'); if(allTabs().some(([k])=>k===t)) S.tab=t;
-  renderTabs(); render();
+  renderTabs(); render().then(()=>plusLhLoad());   // letterheads (and their designs) after the first screen
 }
 
 /* ── dashboard ── */
@@ -205,8 +210,8 @@ async function viewDashboard(){
     <label class="f">From<input type="date" value="${esc(S.from||today())}" onchange="S.from=this.value;render()"></label>
     <label class="f">To<input type="date" value="${esc(S.to||addDays(today(),120))}" onchange="S.to=this.value;render()"></label>
     <label class="f">Package<select onchange="S.pkg=this.value;render()"><option value="">All packages</option>${pk.map(p=>`<option${p===S.pkg?' selected':''}>${esc(p)}</option>`).join('')}</select></label></div>
-  ${await upAlertsCard(true)}
-  ${await plusAlertsCard()}
+  ${late(()=>upAlertsCard(true))}
+  ${late(()=>plusAlertsCard())}
   <div class="grid">
     <button class="stat" onclick="go('departures')"><div class="l">Departures</div><div class="v">${D.length}</div><div class="s">${full} bus${full===1?'':'es'} full</div></button>
     <button class="stat" onclick="go('departures')"><div class="l">Seats sold / allocated</div><div class="v">${t('confirmed')}/${t('allocated')}</div><div class="s">${t('available')} available · ${t('held')} held</div></button>
@@ -216,7 +221,7 @@ async function viewDashboard(){
     <button class="stat${t('balance_due')?' warn':''}" onclick="go('departures')"><div class="l">Balance due (trips)</div><div class="v" style="font-size:18px">${esc(money(t('balance_due')))}</div><div class="s">${t('unpaid_bookings')} unpaid booking${t('unpaid_bookings')===1?'':'s'}</div></button>
     <button class="stat${rf?' warn':''}" onclick="go('payments')"><div class="l">Refunds open</div><div class="v">${rf}</div><div class="s">awaiting approval / payout</div></button>
     <button class="stat" onclick="go('payments',{pfrom:today(),pto:today()})"><div class="l">Collected today</div><div class="v" style="font-size:18px">${esc(money(col))}</div><div class="s">${ov.collections_today.map(r=>esc(r.method)).join(' · ')||'no receipts yet'}</div></button>
-    ${await ufDashboardCards()}
+    ${late(()=>ufDashboardCards(),true)}
   </div>
   ${low.length?`<div class="card" style="border-color:#FCD34D;background:#FFFBEB"><b>⚠️ Low occupancy within 14 days:</b> ${low.map(d=>`<a href="#" onclick="openDep(${d.id});return false">${esc(fdate(d.depart_date))} ${esc(d.package)}</a>`).join(', ')}</div>`:''}
   <div class="card"><h3>📅 Date-wise departures</h3>${depTable(D)}</div>`;
@@ -295,8 +300,8 @@ async function viewDeparture(){
       <td>${bkPill(bk.status)}${bk.status==='hold'?`<div class="muted">until ${esc(fdt(bk.hold_expires_at))}</div>`:''}</td><td>${bk.status==='cancelled'?'':payPill(bk.pay)}${bk.discount&&bk.status!=='cancelled'?`<div class="muted">discount ${esc(money(bk.discount))}</div>`:''}${plusRulePill(bk)}</td>
       <td>${bk.ready_confirmed_at?'<span class="pill g">Ready</span>':''}</td>
       <td>${bk.status!=='cancelled'&&S.can.bookings&&!closed?`<button class="btn sm" title="Edit travellers, discount or surcharge" onclick="event.stopPropagation();bookingForm(${bk.id})">Edit</button>`:''}</td></tr>`; }).join('')}</tbody></table></div>`:'<div class="empty">No bookings yet.</div>'}</div>
-  ${await ufTripCard(d.id)}
-  ${await plusTripPlCard(d.id)}`;
+  ${late(()=>ufTripCard(d.id))}
+  ${late(()=>plusTripPlCard(d.id))}`;
 }
 
 /* Trip / bus summary: what is sold, who is travelling, visas and money — for the whole trip or one bus. */
@@ -719,8 +724,8 @@ async function viewPayments(){
   return `<div class="row" style="margin-bottom:12px"><div><h2>Payments &amp; refunds</h2><div class="sub" style="margin:0">Receipts are never deleted — a wrong one is reversed and stays on record.</div></div><span class="sp"></span>
     <label class="f">From<input type="date" value="${from}" onchange="S.pfrom=this.value;render()"></label><label class="f">To<input type="date" value="${to}" onchange="S.pto=this.value;render()"></label>
     <button class="btn" onclick='exportRows("collections-${from}-${to}","Collections ${from} – ${to}",["Receipt","Date","Kind","For","Method","Reference","Amount","By","Reversed"],${js(p.payments.map(x=>[x.receipt_no,x.paid_on,x.kind,x.target_label||x.target_type+" "+x.target_id,x.method,x.reference||"",x.kind==="refund"?-x.amount:x.amount,x.created_by,x.reversed_at?"yes":""]))},"xlsx")'>⬇️ Excel</button></div>
-  ${await plusCashupCard()}
-  ${await plusAccCard()}
+  ${late(()=>plusCashupCard())}
+  ${late(()=>plusAccCard())}
   <div class="grid">${Object.entries(byM).map(([m,a])=>`<div class="stat" style="cursor:default"><div class="l">${esc(m)}</div><div class="v" style="font-size:18px">${esc(money(a))}</div></div>`).join('')||'<div class="muted">No collections in this period.</div>'}</div>
   <div class="card"><h3>Refunds to action (${open.length})</h3>${open.length?`<div class="tw"><table><thead><tr><th>For</th><th>Received</th><th>Deduction</th><th>Refund</th><th>Reason</th><th>Status</th><th>Requested</th><th></th></tr></thead><tbody>${rows(open)}</tbody></table></div>`:'<div class="muted">Nothing waiting.</div>'}</div>
   <div class="card"><h3>Receipts ${esc(fdate(from))} – ${esc(fdate(to))}</h3>${p.err?`<div class="muted">${esc(p.err)}</div>`:p.payments.length?`<div class="tw"><table><thead><tr><th>No.</th><th>Date</th><th>For</th><th>Method</th><th>Reference</th><th>Amount</th><th>By</th><th></th></tr></thead><tbody>
