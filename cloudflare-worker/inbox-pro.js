@@ -162,6 +162,8 @@ const SCHEMA=[
   `CREATE INDEX IF NOT EXISTS ix_ip_push_queue ON ip_push_queue(sub_id, id)`,
   `CREATE TABLE IF NOT EXISTS ip_kv (k TEXT PRIMARY KEY, v TEXT NOT NULL, at INTEGER NOT NULL DEFAULT 0)`,
   `CREATE TABLE IF NOT EXISTS ip_mirror_queue (msg_id INTEGER PRIMARY KEY, client_id INTEGER NOT NULL, due_at INTEGER NOT NULL)`,
+  // When Leadvyne got a customer's message from Meta, and when it handed it to the bot.
+  `CREATE TABLE IF NOT EXISTS ip_timing (msg_id INTEGER PRIMARY KEY, received_ms INTEGER NOT NULL DEFAULT 0, handed_ms INTEGER NOT NULL DEFAULT 0)`,
 ];
 const ready=new WeakMap();
 export function ipEnsure(env){
@@ -547,40 +549,85 @@ export async function ipDrainMirror(env, deps, {limit=50, now=Date.now()}={}){
   const {results}=await env.DB.prepare('SELECT q.msg_id, m.* FROM ip_mirror_queue q JOIN ip_msgs m ON m.id=q.msg_id-? WHERE q.due_at<=? ORDER BY q.msg_id LIMIT ?')
     .bind(IP_MSG_BASE, now, limit).all().catch(()=>({results:[]}));
   let n=0;
-  const clients=new Map();
+  const clients=new Map(), leads=new Map();
   for(const row of results||[]){
     const claimed=await env.DB.prepare('DELETE FROM ip_mirror_queue WHERE msg_id=?').bind(row.msg_id).run().catch(()=>null);
     if(!claimed?.meta?.changes) continue;
     try{
-      if(row.private||row.status==='failed') continue;
       if(!clients.has(row.client_id)) clients.set(row.client_id, await deps.getClientById(env, row.client_id).catch(()=>null));
-      const c=clients.get(row.client_id), conv=await convById(env, row.conv_id);
-      if(!c||!conv) continue;
-      const attrs=parse(row.attrs, {})||{};
-      const options=(Array.isArray(attrs.items)?attrs.items:[]).map(i=>String(i?.title||i?.value||'')).filter(Boolean);
-      const media=parse(row.media, null);
-      const mediaUrl=media?await rowMediaUrl(env, row.client_id, row, conv.inbox_id):'';
-      const added=await deps.mirrorMessage(env, c, {dir:row.dir, phone:conv.phone, name:conv.name||'', content:row.content||'', kind:row.kind||'text',
-        media:media?{type:media.type, mime:media.mime||'', filename:media.filename||'', url:mediaUrl}:null, at:Number(row.created_at)*1000, msg_id:IP_MSG_BASE+Number(row.id), options});
-      if(added) n++;
-      if(row.dir==='in') await logReplyTime(env, deps, c, conv, row);
+      const c=clients.get(row.client_id);
+      if(!c) continue;
+      const out=await mirrorRow(env, deps, c, row, {leads});
+      if(out?.added) n++;
+      if(row.dir==='in'&&out?.conv) await logReplyTime(env, deps, c, out.conv, row);
     }catch(e){ console.error('[inbox-pro] mirror', e?.message||e); }
   }
   return n;
 }
+// One direct message → the lead's Chats thread (dry: only report whether it is there).
+async function mirrorRow(env, deps, c, row, {leads=new Map(), dry=false}={}){
+  if(row.private||row.status==='failed') return null;
+  const conv=await convById(env, row.conv_id);
+  if(!conv) return null;
+  const attrs=parse(row.attrs, {})||{};
+  const options=(Array.isArray(attrs.items)?attrs.items:[]).map(i=>String(i?.title||i?.value||'')).filter(Boolean);
+  const media=parse(row.media, null);
+  const mediaUrl=media&&!dry?await rowMediaUrl(env, row.client_id, row, conv.inbox_id):'';
+  const r=await deps.mirrorMessage(env, c, {dir:row.dir, phone:conv.phone, name:conv.name||'', content:row.content||'', kind:row.kind||'text',
+    media:media?{type:media.type, mime:media.mime||'', filename:media.filename||'', url:mediaUrl}:null, at:Number(row.created_at)*1000, msg_id:IP_MSG_BASE+Number(row.id), options,
+    lead_id:leads.get(conv.phone)||null}, {dry});
+  if(r?.lead_id) leads.set(conv.phone, r.lead_id);
+  return {...(r||{}), conv};
+}
+// Times for one customer message: Meta → Leadvyne, Leadvyne → bot, bot → first reply (seconds).
+async function replyTiming(env, row){
+  const inAt=Number(row.created_at)*1000;
+  const t=await env.DB.prepare('SELECT received_ms, handed_ms FROM ip_timing WHERE msg_id=?').bind(IP_MSG_BASE+Number(row.id)).first().catch(()=>null);
+  const out=await env.DB.prepare(`SELECT id, created_at FROM ip_msgs WHERE conv_id=? AND dir='out' AND private=0 AND id>? ORDER BY id LIMIT 1`).bind(row.conv_id, row.id).first().catch(()=>null);
+  const later=await env.DB.prepare(`SELECT id FROM ip_msgs WHERE conv_id=? AND dir='in' AND id>?${out?' AND id<?':''} LIMIT 1`).bind(row.conv_id, row.id, ...(out?[out.id]:[])).first().catch(()=>null);
+  const sec=ms=>Math.max(0, Math.round(ms/1000));
+  const outAt=out?Number(out.created_at)*1000:null;
+  return {superseded:!!later, total:outAt!=null?sec(outAt-inAt):null,
+    to_leadvyne:t?.received_ms?sec(t.received_ms-inAt):null,
+    to_bot:t?.received_ms&&t?.handed_ms?sec(t.handed_ms-t.received_ms):null,
+    bot:outAt!=null&&(t?.handed_ms||t?.received_ms)?sec(outAt-(t.handed_ms||t.received_ms)):null};
+}
+function timingText(tm, wait){
+  if(tm.total==null) return 'No reply sent within 75 s of the customer\'s message';
+  const parts=[tm.to_leadvyne!=null?`WhatsApp → Leadvyne ${tm.to_leadvyne} s`:'', tm.to_bot!=null?`Leadvyne → bot ${tm.to_bot} s`:'',
+    tm.bot!=null?`bot ${tm.bot} s${wait?` (incl. up to ${wait} s waiting for the customer to finish typing)`:''}`:''].filter(Boolean);
+  return `First reply ${tm.total} s after the customer's message${parts.length?' — '+parts.join(' · '):''}`;
+}
 // Settings → Conversation Logs: how long the customer waited for the first reply on a direct number.
 async function logReplyTime(env, deps, c, conv, row){
   if(!deps.logRoute) return;
-  const inAt=Number(row.created_at);
-  const out=await env.DB.prepare(`SELECT id, created_at FROM ip_msgs WHERE conv_id=? AND dir='out' AND private=0 AND id>? ORDER BY id LIMIT 1`).bind(row.conv_id, row.id).first().catch(()=>null);
-  // The customer kept typing: the reply time is logged once, for their last message before it.
-  const later=await env.DB.prepare(`SELECT id FROM ip_msgs WHERE conv_id=? AND dir='in' AND id>?${out?' AND id<?':''} LIMIT 1`).bind(row.conv_id, row.id, ...(out?[out.id]:[])).first().catch(()=>null);
-  if(later) return;
-  const secs=out?Math.max(0, Number(out.created_at)-inAt):null;
+  const tm=await replyTiming(env, row);
+  if(tm.superseded) return; // the customer kept typing — logged once, for their last message
   const wait=deps.burstWaitMs?Math.round(Number(await deps.burstWaitMs(c).catch(()=>0))/1000):0;
-  const detail=secs==null?'No reply sent within 75 s of the customer\'s message'
-    :`First reply ${secs} s after the customer's message${wait?` (includes up to ${wait} s waiting for the customer to finish typing — Settings → Bot reply → burst wait)`:''}`;
-  await deps.logRoute(env, Number(c.Id), conv.phone, conv.conv_id, 'inbox-pro-reply-time', detail).catch(()=>{});
+  await deps.logRoute(env, Number(c.Id), conv.phone, conv.conv_id, 'inbox-pro-reply-time', timingText(tm, wait)).catch(()=>{});
+}
+// Settings → Inbox Pro → Recent direct messages: each one, whether it is in Chats, and its timing.
+export async function ipDirectRecent(env, deps, c, {limit=20, sync=false}={}){
+  const cid=Number(c.Id);
+  const {results}=await env.DB.prepare(`SELECT m.* FROM ip_msgs m WHERE m.client_id=? AND m.private=0 ORDER BY m.id DESC LIMIT ?`).bind(cid, limit).all().catch(()=>({results:[]}));
+  const leads=new Map(), rows=[];
+  const wait=deps.burstWaitMs?Math.round(Number(await deps.burstWaitMs(c).catch(()=>0))/1000):0;
+  let added=0;
+  for(const row of (results||[]).reverse()){
+    let r=null, err='';
+    try{
+      // Only messages old enough for the bot's turn to have written them itself.
+      const old=Date.now()-Number(row.created_at)*1000>30*1000;
+      r=await mirrorRow(env, deps, c, row, {leads, dry:!(sync&&old)});
+      if(r?.added){ added++; await env.DB.prepare('DELETE FROM ip_mirror_queue WHERE msg_id=?').bind(IP_MSG_BASE+Number(row.id)).run().catch(()=>{}); }
+    }catch(e){ err=e?.message||String(e); }
+    const tm=row.dir==='in'?await replyTiming(env, row):null;
+    rows.push({id:IP_MSG_BASE+Number(row.id), dir:row.dir, at:new Date(Number(row.created_at)*1000).toISOString(), phone:r?.conv?.phone||'', name:r?.conv?.name||'',
+      content:clip(row.content||(row.kind!=='text'?`[${row.kind}]`:''), 140), status:row.status||'', error:row.error||'',
+      lead_id:r?.lead_id||null, in_chats:!!(r?.seen||r?.added), added:!!r?.added, check_error:err||r?.error||'',
+      timing:tm&&!tm.superseded?timingText(tm, wait):''});
+  }
+  return {messages:rows.reverse(), added, burst_wait_s:wait};
 }
 
 // The same message_created event Chatwoot would send for an outgoing message, so the engine's
@@ -650,6 +697,7 @@ async function ipWebhook(request, env, deps, url, ctx, key){
     return ok?new Response(url.searchParams.get('hub.challenge')||'', {headers:{'Content-Type':'text/plain'}}):jres({error:'Forbidden'}, 403);
   }
   if(request.method!=='POST') return jres({error:'Method not allowed'}, 405);
+  const receivedAt=Date.now();
   await ipEnsure(env);
   const raw=await request.text();
   const sigHeader=request.headers.get('x-hub-signature-256')||'';
@@ -665,6 +713,7 @@ async function ipWebhook(request, env, deps, url, ctx, key){
     if(!row?.wa_phone_id||!pids.length||pids.some(p=>p!==String(row.wa_phone_id))) return jres({error:'Invalid signature'}, 403);
   }
   body.__ip_signed=signed;
+  body.__ip_received=receivedAt;
   const origin=env.INBOX_PRO_PUBLIC_URL||env.PUBLIC_WORKER_URL||url.origin;
   const work=ipProcessWebhook(env, deps, body, raw, request.headers.get('x-hub-signature-256')||'', origin, ctx)
     .catch(e=>console.error('[inbox-pro] webhook', e?.message||e));
@@ -704,7 +753,7 @@ export async function ipProcessWebhook(env, deps, body, raw, sig, origin, ctx){
         await ipStatuses(env, deps, c, v.statuses);
         if(deps.followupStatus) await deps.followupStatus(env, {object:body.object, entry:[{...entry, changes:[change]}]}).catch(()=>{});
       }
-      for(const m of v.messages||[]) await ipInbound(env, deps, c, m, v.contacts||[], origin, ctx, inbox).catch(e=>console.error('[inbox-pro] inbound', e?.message||e));
+      for(const m of v.messages||[]) await ipInbound(env, deps, c, {...m, __received:Number(body.__ip_received)||Date.now()}, v.contacts||[], origin, ctx, inbox).catch(e=>console.error('[inbox-pro] inbound', e?.message||e));
     }
   }
   // A reply sent by the bot during this turn shows up for the engine's agent-reply tracking.
@@ -755,10 +804,12 @@ async function ipInbound(env, deps, c, m, contacts, origin, ctx, inbox=''){
   if(!msgId) return; // Meta redelivered a message we already have
   await env.DB.prepare('UPDATE ip_convs SET last_in_wamid=?, last_in_at=? WHERE id=?').bind(m.id, Date.now(), conv.id).run().catch(()=>{});
   await mirrorLater(env, cid, msgId);
+  await env.DB.prepare('INSERT OR IGNORE INTO ip_timing (msg_id, received_ms) VALUES (?,?)').bind(msgId, Number(m.__received)||Date.now()).run().catch(()=>{});
   const mediaUrl=media?await ipMediaUrl(env, origin, cid, media.id, conv.inbox_id):'';
   const body=ipMetaToChatwootBody({c, conv, msg:m, msgId, contactName, mediaUrl, mediaMime:media?.mime||''});
   if(!body.content&&!body.attachments.length) return;
   await deps.deliverInbound(env, c, body, ctx);
+  await env.DB.prepare('UPDATE ip_timing SET handed_ms=? WHERE msg_id=?').bind(Date.now(), msgId).run().catch(()=>{});
 }
 
 // ── Switching Direct WhatsApp on / off for a number ──────────────────────────────────────────────
@@ -1626,6 +1677,11 @@ export async function ipHandleRoute(request, env, deps, url, ctx=null){
         if(got&&Date.now()-Date.parse(got.at)<10*60*1000) return deps.json(got);
       }
       return deps.json(await ipReadiness(env, deps, c, origin, {repair:method==='POST'&&body?.repair!==false}));
+    }
+    if(path==='/inbox-pro/direct/recent'&&(method==='GET'||method==='POST')){
+      // GET: the last direct messages, each marked in Chats or not. POST: also add the missing ones.
+      adminOnly();
+      return deps.json({ok:true, ...await ipDirectRecent(env, deps, c, {sync:method==='POST'})});
     }
     if(path==='/inbox-pro/direct/confirm'&&method==='POST'){
       // After setting the webhook by hand in Meta: mark the number as delivering to Leadvyne.
