@@ -8517,21 +8517,50 @@ export async function handleAdminWaSharedAccounts(request, env){
   if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
   const cfgErr=adminWaConfigError(env); if(cfgErr) return json({error:cfgErr}, 400);
   const G=`https://graph.facebook.com/${metaGraphVersion(env)}`, T=env.META_SYSTEM_USER_TOKEN;
-  let wabas=[];
-  try{
-    let next=`${G}/${encodeURIComponent(env.META_BUSINESS_ID)}/client_whatsapp_business_accounts?fields=id,name,owner_business_info&limit=100`;
-    for(let i=0; next && i<20; i++){ const d=await metaGetJson(next, T); wabas.push(...(d.data||[])); next=d?.paging?.next||''; }
-  }catch(e){ return json({error:'Meta: could not list shared WhatsApp accounts — '+e.message}, 502); }
+  const url=new URL(request.url);
+  const lookup=String(url.searchParams.get('waba_id')||'').replace(/\D/g, '');
+  let wabas=[], warning='';
+  const readWaba=async id=>{ try{ return await metaGetJson(`${G}/${id}?fields=id,name,owner_business_info`, T); }catch(e){ return {id, name:'', error:e.message}; } };
+  if(lookup){
+    // One account by its WABA id (from the customer or Meta) — works without business_management.
+    wabas=[await readWaba(lookup)];
+  }else{
+    try{
+      let next=`${G}/${encodeURIComponent(env.META_BUSINESS_ID)}/client_whatsapp_business_accounts?fields=id,name,owner_business_info&limit=100`;
+      for(let i=0; next && i<20; i++){ const d=await metaGetJson(next, T); wabas.push(...(d.data||[])); next=d?.paging?.next||''; }
+    }catch(e){
+      // The full list needs business_management on the System User token. Without it, fall back to
+      // the accounts that token was granted (its whatsapp_business_management scope), and say how to fix it.
+      const needsBm=/business_management/i.test(e.message);
+      const ids=needsBm?await metaTokenWabaIds(env, G, T):[];
+      const fix='Fix in Meta Business Settings → Users → System users → the Onshope system user → Generate new token, tick business_management (with whatsapp_business_management and whatsapp_business_messaging), then update the META_SYSTEM_USER_TOKEN Worker secret.';
+      if(!ids.length) return json({error:'Meta: could not list shared WhatsApp accounts — '+e.message+(needsBm?'. '+fix+' Meanwhile, look up one account by its WABA ID below.':''), needs_business_management:needsBm}, 502);
+      wabas=await Promise.all(ids.map(readWaba));
+      warning='Showing only the WhatsApp accounts the System User token was given, not every account customers shared — the token is missing business_management. '+fix;
+    }
+  }
   let own;
   try{ own=await waOwnershipIndex(env); }catch(e){ return json({error:e.message}, 502); }
   const accounts=await Promise.all(wabas.map(async w=>{
     let numbers=[], error='';
     try{ numbers=(await metaGetJson(`${G}/${w.id}/phone_numbers?fields=${WA_PHONE_FIELDS}&limit=100`, T)).data||[]; }
     catch(e){ error=e.message; }
+    if(w.error) return {waba_id:String(w.id), name:'', owner_business:'', connected_to:own.wabas[String(w.id)]||null, error:w.error, numbers:[]};
     return {waba_id:String(w.id), name:w.name||'', owner_business:w.owner_business_info?.name||'', connected_to:own.wabas[String(w.id)]||null, error,
       numbers:numbers.map(n=>({phone_number_id:String(n.id), display_phone:n.display_phone_number||'', verified_name:n.verified_name||'', status:n.status||'', platform_type:n.platform_type||'', on_business_app:!!n.is_on_biz_app, connected_to:own.phones[String(n.id)]||null}))};
   }));
-  return json({ok:true, accounts});
+  return json({ok:true, accounts, ...(warning?{warning, needs_business_management:true}:{})});
+}
+// WhatsApp Business Account ids a token was granted (debug_token granular scopes; needs the app secret).
+async function metaTokenWabaIds(env, G, token){
+  if(!env.META_APP_ID||!env.META_APP_SECRET) return [];
+  try{
+    const r=await fetch(`${G}/debug_token?input_token=${encodeURIComponent(token)}`, {headers:{Authorization:`Bearer ${env.META_APP_ID}|${env.META_APP_SECRET}`}});
+    const d=await r.json().catch(()=>({}));
+    const ids=new Set();
+    for(const sc of (d?.data?.granular_scopes||[])) if(sc?.scope==='whatsapp_business_management'||sc?.scope==='whatsapp_business_messaging') for(const id of (sc.target_ids||[])) ids.add(String(id));
+    return [...ids].slice(0, 200);
+  }catch(e){ return []; }
 }
 // POST /admin/whatsapp/recover {client_id, waba_id, phone_number_id} — connects a shared number to
 // a client exactly as Embedded Signup would have, using Onshope's System User token.
