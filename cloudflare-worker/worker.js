@@ -27236,8 +27236,32 @@ async function airSendStep(env,c,clientId,convId,phone,inboxId,st,{note='',human
   }
   if(step==='booking'){await ltSendPicker(env,c,clientId,convId,phone,inboxId,AIR_BOOKING_TEXT,airBookingRows());return AIR_BOOKING_TEXT;}
   const t=AIR_RESUME_TEXT;
-  await ltSendPicker(env,c,clientId,convId,phone,inboxId,t,airMenuRows({human}),{button:'Menu',section:'Topics'});
+  await airSendMenu(env,c,clientId,convId,phone,inboxId,t,{human});
   return t;
+}
+// The agency's own WhatsApp menu (Travel Settings → 💬 WhatsApp Menu) when it is switched on and
+// has rows it can serve now; null otherwise (the Airindia built-in menu is used then).
+async function airAgencyMenu(env,c,clientId){
+  const menu=await ltMenuLoad(env,clientId).catch(()=>null);
+  if(!menu?.enabled)return null;
+  const avail=await ltMenuAvailability(env,c,clientId,menu,new Map()).catch(()=>null);
+  // Live Flights always: in this flow it opens the Travel Details form (live fares when connected,
+  // else the portal / the team), so it never needs the flight API to be offered.
+  const available=avail?.available?(i=>i.action==='flight_search'||avail.available(i)):null;
+  const sections=ltMenuSections(menu,available);
+  if(!sections.some(sec=>sec.rows.length))return null;
+  return {menu,sections};
+}
+// Sends text with the menu: the agency's WhatsApp menu rows, else the built-in topics.
+async function airSendMenu(env,c,clientId,convId,phone,inboxId,text,{human=true}={}){
+  const am=await airAgencyMenu(env,c,clientId);
+  if(am){
+    const options=am.sections.flatMap(sec=>sec.rows.map(r=>({title:r.title,value:r.id,...(r.description?{description:r.description}:{})})));
+    const interactive={type:'list',body:{text:String(text).slice(0,1024)},action:{button:engineTruncateButtonTitle(am.menu.button_label||'Menu',20),
+      sections:am.sections.map(sec=>({title:engineTruncateButtonTitle(sec.title,24),rows:sec.rows}))}};
+    return ltSendPicker(env,c,clientId,convId,phone,inboxId,text,options,{interactive});
+  }
+  return ltSendPicker(env,c,clientId,convId,phone,inboxId,text,airMenuRows({human}),{button:'Menu',section:'Topics'});
 }
 // A catalogue item's photos / video / PDF into the chat (the first carries the item's name). A file
 // that can't be fetched (not shared publicly, too large, wrong type) goes as its link instead.
@@ -27353,7 +27377,14 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
   // Handed to the team (agent request, repeated question, no portal link): the bot stays silent —
   // no reply and no flow — until the team hands the chat back.
   if(state.stage==='human_handover'||state.lead?.Handover==='Yes')return {silent:true};
-  const d=airDecide(st,text,{human,today});
+  // A row of the agency's WhatsApp menu (Travel Settings → 💬 WhatsApp Menu), tapped or its title
+  // typed: handled here, the way that row is set up.
+  let menuItem=null;
+  if(/^TMENU:/i.test(text)||text.length<=30){
+    const lm=await ltMenuLoad(env,clientId).catch(()=>null);
+    if(lm?.enabled){const it=ltMenuMatch(lm,text);if(it&&(/^TMENU:/i.test(text)||ltMenuRowTitle(it).toLowerCase()===text.toLowerCase()||it.title.toLowerCase()===text.toLowerCase()))menuItem=it;}
+  }
+  const d=menuItem?{type:'menu_item'}:airDecide(st,text,{human,today});
   const base={route:'travel_airindia',next:state.stage||'new',preserveCrmStage:true,lang,historyUserText:text,qualAnswers:state.qualAnswers||{}};
   const picker=(t,rows,o={})=>()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,t,rows,o);
   // A short answer now, the current step again AIR_FLOW_DELAY_MS later.
@@ -27378,13 +27409,14 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
   // Catalogue lists (Visa Catalogue, packages, Umrah groups, attestation, cars, fares): the same
   // rows and detail cards as the travel menu's lists. A typed product question gets the matching
   // items; nothing specific → everything in that list.
-  const catalogueTurn=async(source)=>{
+  const catalogueTurn=async(source,{all:everything=false}={})=>{
     const meta=LT_PORTAL_SOURCES[source];
     if(!meta)return null;
     const all=await ltPortalListings(env,c,clientId,source,new Map()).catch(()=>[]);
     if(!all.length)return null;
     let rows=all,matched=true,words=[];
-    if(source==='packages'){
+    if(everything){}
+    else if(source==='packages'){
       const pk=await taReadRecords(env,c,clientId,'packages').catch(()=>[]);
       const hit=taPackagesByKeyword(pk,text);
       const one=hit.length?null:taFindPackageInText(pk,text);
@@ -27460,6 +27492,30 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
     return {turn:{...base,text:q,deliver:()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,q,rows,interactive?{interactive}:{})}};
   };
   switch(d.type){
+    case 'menu_item':{
+      const it=menuItem,meta=LT_PORTAL_SOURCES[it.source]||{};
+      const mBase={...base,historyUserText:ltMenuRowTitle(it),serviceCategory:it.category||meta.category||''};
+      if(it.action==='flight_search'){
+        await airSave(env,clientId,phone,{step:'form',muted:false});
+        const turn={...mBase,text:''};
+        turn.deliver=async()=>{turn.text=await airSendForm(env,c,clientId,convId,phone,inboxId);return null;};
+        return {turn};
+      }
+      if(it.action==='portal'){
+        const t=await catalogueTurn(it.source,{all:true});
+        if(t){t.turn.historyUserText=mBase.historyUserText;if(mBase.serviceCategory)t.turn.serviceCategory=mBase.serviceCategory;return t;}
+        return backTurn(`We have no ${String(it.title||'items').toLowerCase()} listed right now 🙏 Tell us what you're looking for and our team will help.`);
+      }
+      if(it.action==='handover')return human?handoverTurn():backTurn(it.message||'Our team will reply here shortly 🙏');
+      if(it.action==='my_bookings')return backTurn(await ltMenuBookingsText(env,clientId,phone,state.leadId).catch(()=>'No bookings found for this number yet.'));
+      if(it.action==='link'&&it.url){
+        const msg=it.message||it.description||it.title;
+        return {turn:{...mBase,text:`${msg}\n${it.url}`,deliver:async()=>{
+          const interactive={type:'cta_url',body:{text:String(msg).slice(0,1024)},action:{name:'cta_url',parameters:{display_text:engineTruncateButtonTitle(it.button_text||'Open',20),url:it.url}}};
+          await ltSendPicker(env,c,clientId,convId,phone,inboxId,`${msg}\n${it.url}`,[],{interactive});return null;}}};
+      }
+      return backTurn(it.message||`Please tell us a little more about your ${it.title} request and our team will help you 🙂`);
+    }
     case 'portal':
       return portalTurn(d.source,d.id);
     case 'enquire':{
@@ -27505,7 +27561,7 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
       }
       await airSave(env,clientId,phone,{step:'menu',muted:false});
       const t=d.resume?'How can I help? Tap *Menu* or just ask 👇':airWelcomeText(agency,c.lt_airindia_bot_name);
-      return {turn:{...base,text:t,deliver:picker(t,airMenuRows({human}),{button:'Menu',section:'Topics'})}};
+      return {turn:{...base,text:t,deliver:()=>airSendMenu(env,c,clientId,convId,phone,inboxId,t,{human})}};
     }
     case 'booking':{
       await airSave(env,clientId,phone,{step:'booking',muted:false});
