@@ -18313,7 +18313,7 @@ async function logsInit(){
   };
   typeBadge.reply=typeBadge.replied;
   typeBadge.route=typeBadge.fallback;
-  const typeLabel={replied:'✓ Replied', reply:'✓ Replied', skipped:'⏭ Skipped', error:'✗ Error', fallback:'⚠️ Fallback reply', route:'⚠️ Came through Chatwoot'};
+  const typeLabel={replied:'✓ Replied', reply:'✓ Replied', skipped:'⏭ Skipped', error:'✗ Error', fallback:'⚠️ Fallback reply', route:'⚠️ Came through Chatwoot', timing:'⏱ Reply time'};
   // Inbox Pro accounts: which road each conversation is on (Leadvyne direct or Chatwoot).
   const viaChip=v=>v==='direct'?'<span style="font-size:11px;font-weight:600;padding:2px 8px;border-radius:20px;background:rgba(16,185,129,.12);color:#047857;border:1px solid rgba(16,185,129,.3)" title="WhatsApp straight to Leadvyne — no Chatwoot">⚡ Leadvyne direct</span>'
     :v==='chatwoot'?'<span style="font-size:11px;font-weight:600;padding:2px 8px;border-radius:20px;background:rgba(255,159,10,.12);color:#b26a00;border:1px solid rgba(255,159,10,.35)" title="This conversation runs through Chatwoot">↪ Via Chatwoot</span>':'';

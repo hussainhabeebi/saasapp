@@ -33752,6 +33752,7 @@ async function handleEngineLogsList(request, env){
       // Inbox Pro: which road the conversation is on — Leadvyne direct or Chatwoot.
       const via=r.convId?(ipIsDirectConvId(r.convId)?'direct':'chatwoot'):null;
       if(r.reason==='inbox-pro-via-chatwoot') return {...r, type:'route', via:'chatwoot', reason:'Inbox Pro: this WhatsApp message came through Chatwoot, not Leadvyne direct'};
+      if(r.reason==='inbox-pro-reply-time') return {...r, type:'timing', via:'direct', reason:'Inbox Pro: reply time on Leadvyne direct'};
       if(r.reason==='inbox-pro-duplicate') return {...r, via:'chatwoot', reason:'Inbox Pro: Chatwoot copy ignored — already answered through Leadvyne direct'};
       return via?{...r, via}:r;
     });
@@ -45633,6 +45634,41 @@ const IP_DEPS={
   logRoute:(env, cid, phone, convId, reason, detail)=>logEngineSkip(env, cid, phone, convId, reason, detail),
   // An inbound WhatsApp message, shaped like Chatwoot's webhook, into the same bot entry point
   // (burst aggregation included) a Chatwoot delivery uses.
+  // A direct WhatsApp message (in or out) into the lead's Chats thread, unless the bot's turn
+  // already wrote it there (same text, or this message's id, within two minutes). Through
+  // Chatwoot these gaps were filled from Chatwoot's copy of the conversation; direct has none.
+  mirrorMessage:async (env, c, m)=>{
+    if(m.dir==='out'&&m.media) return false; // recorded from its echo (engineRecordOutgoingChatwootMedia)
+    const clientId=Number(c.Id);
+    const lead=await engineLeadForChatwootBody(env, clientId, {conversation:{meta:{sender:{phone_number:'+'+m.phone}}}}, 'Id');
+    if(!lead?.Id) return false;
+    const role=m.dir==='in'?'user':'assistant';
+    const {results}=await env.DB.prepare(`SELECT content, attachment, cw_id FROM lead_messages WHERE lead_id=? AND role=? AND ts>=? ORDER BY ts DESC LIMIT 60`)
+      .bind(Number(lead.Id), role, new Date(m.at-120000).toISOString()).all().catch(()=>({results:[]}));
+    const key=t=>String(t||'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+    const mine=key(m.content);
+    const hasFile=a=>{ try{ return Object.keys(JSON.parse(a||'{}')||{}).length>0; }catch(e){ return false; } };
+    const seen=(results||[]).some(r=>{
+      if(Number(r.cw_id)===Number(m.msg_id)) return true;
+      if(!mine) return !!m.media&&hasFile(r.attachment);
+      const x=key(r.content);
+      return x&&(x===mine||(Math.min(x.length, mine.length)>=6&&(x.includes(mine)||mine.includes(x))));
+    });
+    if(seen) return false;
+    const ts=new Date(m.at).toISOString();
+    if(role==='user'){
+      const f=m.media?.url?engineInboundMediaFields(m.media.type==='audio'?'voice':m.media.type==='image'||m.media.type==='sticker'?'image':'document', m.media.url, m.content, m.msg_id):{};
+      if(f.userAttachment&&m.media.filename&&f.userAttachment.kind==='document') f.userAttachment.name=m.media.filename;
+      await d1InsertLeadMessage(env, lead.Id, clientId, {role:'user', content:m.content||'', ts, cw_id:m.msg_id,
+        ...(f.userMedia?{media:f.userMedia}:{}), ...(f.userAttachment?{attachment:f.userAttachment}:{})});
+    }else{
+      if(!mine) return false;
+      await d1InsertLeadMessage(env, lead.Id, clientId, {role:'assistant', sender_type:'bot', content:m.content, ts, cw_id:m.msg_id, ...(m.options?.length?{options:m.options}:{})});
+    }
+    return true;
+  },
+  // How long the bot waits for the customer to finish a burst of messages before answering.
+  burstWaitMs:async c=>{ const strict=bpStrictConfig(c); return strict.waitMs>0?strict.waitMs:rqConfig(c).burst_wait?RQ_BURST_WAIT_MS:ENGINE_MESSAGE_AGGREGATION_MS; },
   deliverInbound:(env, c, body, ctx)=>{
     const secret=c.engine_webhook_secret;
     if(!secret) return null;

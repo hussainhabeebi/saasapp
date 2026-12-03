@@ -8,7 +8,7 @@ import {
   IP_CONV_BASE, IP_MSG_BASE, ipConfig, ipSanitizeConfig, ipInterceptTarget, ipChatwootToGraph, ipMetaToChatwootBody, ipMetaMessageText,
   ipInHours, ipRuleMatches, ipPickAgent, ipCsatScore, ipNextStatus, ipReportCompute, ipVapidJwt, b64url, ipSanitizeRule,
   ipInstallFetch, ipBind, ipEnsure, ipState, ipStateForget, ipConvFor, ipProcessWebhook, ipHandleRoute, ipAfterMessage, ipBeforeEngine, ipAfterAct,
-  ipIsDirectConvId, ipReadiness, ipCron, ipAppSecrets, ipCredsForget, ipNoteChatwootDelivery, ipChannels, IP_OVERRIDE_RETRY,
+  ipIsDirectConvId, ipReadiness, ipCron, ipAppSecrets, ipCredsForget, ipNoteChatwootDelivery, ipChannels, IP_OVERRIDE_RETRY, ipDrainMirror, IP_MIRROR_DELAY_MS,
 } from './inbox-pro.js';
 import { engineParseChatwootPayload } from './worker.js';
 
@@ -244,6 +244,30 @@ describe('direct WhatsApp end to end', ()=>{
       body:JSON.stringify({content:'Handover: wants refund', message_type:'outgoing', private:true})});
     assert.deepEqual(notes, [{convId:conv.conv_id, text:'Handover: wants refund'}]);
     assert.equal(calls.filter(c=>c.url.includes('graph.facebook.com')).length, 0);
+  });
+});
+
+describe('direct messages reach the Chats thread', ()=>{
+  beforeEach(()=>fresh());
+  test('each direct message is handed to the thread after the bot turn, and the reply time is logged', async ()=>{
+    await enable();
+    const mirrored=[], logs=[];
+    deps.mirrorMessage=async (env, c, m)=>{ mirrored.push(m); return true; };
+    deps.logRoute=async (env, cid, phone, convId, reason, detail)=>{ logs.push({reason, detail}); };
+    deps.burstWaitMs=async ()=>20000;
+    const t=Math.floor(Date.now()/1000);
+    const body=metaBody([{from:'919999988888', id:'wamid.M1', type:'text', text:{body:'Option 1'}, timestamp:String(t)}]);
+    await ipProcessWebhook(env, deps, body, JSON.stringify(body), '', 'https://api.example.com', null);
+    const convId=delivered[0].conversation.id;
+    await fetch(`https://cw.example.com/api/v1/accounts/3/conversations/${convId}/messages`, {method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({content:'Flight details', content_type:'input_select', content_attributes:{items:[{title:'Proceed to Book', value:'proceed'}, {title:'New Search', value:'new'}]}, message_type:'outgoing'})});
+    assert.equal(await ipDrainMirror(env, deps), 0); // not before the bot's turn has had time to write it
+    assert.equal(await ipDrainMirror(env, deps, {now:Date.now()+IP_MIRROR_DELAY_MS+1000}), 2);
+    assert.deepEqual(mirrored.map(m=>[m.dir, m.content, m.phone]), [['in', 'Option 1', '919999988888'], ['out', 'Flight details', '919999988888']]);
+    assert.deepEqual(mirrored[1].options, ['Proceed to Book', 'New Search']);
+    const rt=logs.find(l=>l.reason==='inbox-pro-reply-time');
+    assert.match(rt.detail, /First reply \d+ s after .*up to 20 s waiting/);
+    assert.equal(await ipDrainMirror(env, deps, {now:Date.now()+IP_MIRROR_DELAY_MS+1000}), 0); // once only
   });
 });
 
