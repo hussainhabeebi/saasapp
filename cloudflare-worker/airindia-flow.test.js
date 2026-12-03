@@ -266,3 +266,27 @@ test('worker: the Travel Details form uses the inbox\'s WhatsApp credentials and
     assert.equal(calls.filter(x=>x.u.endsWith('/WABA9/flows')).length, created);
   }finally{ globalThis.fetch=realFetch; }
 });
+
+test('catalogue matching: names, keywords, destinations, misspellings; doubtful → options', async()=>{
+  const { airMatchCatalogue } = await import('./airindia-flow.js');
+  const E=[
+    {source:'packages',id:'1',title:'DESERT SAFARI BUDGET',terms:['DESERT SAFARI BUDGET','DUBAI','safari']},
+    {source:'packages',id:'2',title:'DESERT SAFARI PREMIUM',terms:['DESERT SAFARI PREMIUM','DUBAI']},
+    {source:'packages',id:'3',title:'AIR TOMB KALBA FARM',terms:['AIR TOMB KALBA FARM','KALBA']},
+    {source:'packages',id:'4',title:'Baku 4N/5D',terms:['Baku 4N/5D','Baku','azerbaijan']},
+    {source:'visas',id:'11',title:'DUBAI Single Entry Visa',terms:['DUBAI Single Entry Visa','DUBAI']},
+    {source:'visas',id:'12',title:'SALAM AIR SHARJAH Single Entry Visa',terms:['SALAM AIR SHARJAH Single Entry Visa','SALAM AIR SHARJAH']},
+  ];
+  const sure=t=>airMatchCatalogue(E,t)?.sure?.id, ask=t=>airMatchCatalogue(E,t)?.options?.map(o=>o.id);
+  assert.equal(sure('Air Tomb Kalba Farm details please'),'3');
+  assert.equal(sure('kalba fam'),'3');
+  assert.equal(sure('dezert safari budget'),'1','misspelt but clear');
+  assert.equal(sure('premium safari price'),'2');
+  assert.equal(sure('azerbaijan trip price?'),'4','a package keyword');
+  assert.equal(sure('sharjah'),'12','a place inside the name');
+  assert.deepEqual(ask('DESERT SAFARI'),['1','2']);
+  assert.deepEqual(ask('safri'),['1','2']);
+  assert.deepEqual(ask('Dubai'),['1','2','11']);
+  assert.equal(airMatchCatalogue(E,'kalbaa').typo,true);
+  for(const t of ['hello','I want to book','what is the weather','Air Arabia baggage','package details pls']) assert.equal(airMatchCatalogue(E,t),null,t);
+});

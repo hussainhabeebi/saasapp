@@ -149,7 +149,7 @@ test('Airindia chat style: catalogue questions get the catalogue, never "our tea
 
     // A package named by its keywords → that package.
     r=await engineHandleAirIndia(env,c,7,state,phone,'','baku trip price?','text');
-    assert.match(r.turn.text,/^🏝️ We have 1 package 👇/);
+    assert.match(r.turn.text,/^🏝️ \*Baku 4N\/5D\*/,'one clear match opens the package itself');
 
     // Anything else goes to the AI with the whole catalogue in its instructions.
     aiReply={known:true,answer:'Our Baku 4N/5D is AED 1,999 per person.',topic:'Baku price',book:false,agent:false};
@@ -229,5 +229,71 @@ test('Airindia: a package books through its booking link when it has one, else m
     const cw=chatwoot.length;
     await r.turn.deliver();
     assert.ok(chatwoot.slice(cw).some(b=>/Booking request — Desert Safari[\s\S]*Farhan/.test(b)),'private note for the team');
+  }finally{ globalThis.fetch=realFetch; }
+});
+
+test('Airindia: near keywords, destinations and misspellings find catalogue items; doubtful → buttons', async()=>{
+  const { engineHandleAirIndia } = await import('./worker.js');
+  const DB=new D1Database(),env={DB,NOCODB_BASE:'https://nc.test',NOCODB_TOKEN:'nc',GEMINI_API_KEY:'k',AIRINDIA_FLOW_DELAY_MS:5,AIRINDIA_MEDIA_GAP_MS:0};
+  const packages=[
+    {Id:21,client_id:'7',name:'DESERT SAFARI BUDGET',destination:'DUBAI',currency:'AED',sell_price:35},
+    {Id:22,client_id:'7',name:'DESERT SAFARI PREMIUM',destination:'DUBAI',currency:'AED',sell_price:120},
+    {Id:23,client_id:'7',name:'AIR TOMB KALBA FARM',destination:'SHARJAH',currency:'AED',sell_price:250,keywords:'kalba, farm stay'},
+  ];
+  const visas=[{Id:31,client_id:'7',visa_country:'DUBAI',visa_type:'single_entry',duration:'30_days',adult_price:350,currency:'AED',status:'active'}];
+  const realFetch=globalThis.fetch,meta=[],quick=[],prompts=[];
+  globalThis.fetch=async(url,opts={})=>{
+    const u=String(url);
+    if(u.includes('generativelanguage.googleapis.com')){prompts.push(1);return Response.json({candidates:[{content:{parts:[{text:'{"known":false,"answer":"","book":false,"agent":false}'}]}}]});}
+    if(u.startsWith('https://nc.test/api/v2/tables/tpk/'))return Response.json({list:packages});
+    if(u.startsWith('https://nc.test/api/v2/tables/tvi/'))return Response.json({list:visas});
+    if(u.startsWith('https://nc.test/api/v2/tables/'))return Response.json({list:[]});
+    if(u.startsWith('https://graph.facebook.com/')){meta.push(JSON.parse(opts.body));return new Response('{}');}
+    if(u.startsWith('https://cw.test/')){const b=opts.body;const ca=b?.get?.('content_attributes');if(ca){const j=JSON.parse(ca);if(j.items)quick.push({text:String(b.get('content')),items:j.items.map(i=>i.value)});}return new Response('{"id":1}');}
+    return new Response('{}',{status:404});
+  };
+  try{
+    const c={Id:7,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',ta_table_ids:JSON.stringify({packages:'tpk',visas:'tvi',umrah_groups:'tum'}),
+      chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
+    const state={convId:'71',stage:'new'};
+    let n=0;const fresh=()=>'+91977850'+String(++n).padStart(4,'0');
+
+    // The screenshot's first message: two safari packages fit → buttons to choose, not a bare welcome.
+    let phone=fresh();
+    let r=await engineHandleAirIndia(env,c,7,state,phone,'','DESERT SAFARI','text');
+    assert.equal(r.turn.text,'Which one do you mean? 👇');
+    await r.turn.deliver();
+    assert.deepEqual(quick.at(-1).items,['TPORTAL:packages:21','TPORTAL:packages:22','AIR:menu']);
+    // Tapping one opens it.
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','TPORTAL:packages:22','text');
+    assert.match(r.turn.text,/^🏝️ \*DESERT SAFARI PREMIUM\*/);
+
+    // Clear (even misspelt) matches open the item directly.
+    phone=fresh();await engineHandleAirIndia(env,c,7,state,phone,'','hi','text');
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','Air Tomb Kalba Farm details please','text');
+    assert.match(r.turn.text,/^🏝️ \*AIR TOMB KALBA FARM\*/);
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','premium dezert safari price?','text');
+    assert.match(r.turn.text,/^🏝️ \*DESERT SAFARI PREMIUM\*/);
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','kalba farm stay?','text');
+    assert.match(r.turn.text,/^🏝️ \*AIR TOMB KALBA FARM\*/);
+
+    // A destination several items share → choose among them (buttons; a list when more than three).
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','what do you have in Dubai?','text');
+    assert.equal(r.turn.text,'Which one do you mean? 👇');
+    await r.turn.deliver();
+    assert.deepEqual(quick.at(-1).items,['TPORTAL:packages:21','TPORTAL:packages:22','TPORTAL:visas:31']);
+
+    // A lone misspelling → "Did you mean …?"
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','kalbaa','text');
+    assert.equal(r.turn.text,'Did you mean *AIR TOMB KALBA FARM*? 👇');
+
+    // Nothing in the catalogues → the AI (and silence when it doesn't know).
+    const p0=prompts.length;
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','what is the weather tomorrow','text');
+    assert.equal(prompts.length,p0+1);
+    assert.deepEqual(r,{silent:true,reason:'not-in-scope'});
+    // A flight question isn't taken for a destination's packages.
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','Dubai flight ticket price','text');
+    assert.notEqual(r?.turn?.text,'Which one do you mean? 👇');
   }finally{ globalThis.fetch=realFetch; }
 });
