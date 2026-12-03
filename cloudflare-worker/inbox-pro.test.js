@@ -8,7 +8,7 @@ import {
   IP_CONV_BASE, IP_MSG_BASE, ipConfig, ipSanitizeConfig, ipInterceptTarget, ipChatwootToGraph, ipMetaToChatwootBody, ipMetaMessageText,
   ipInHours, ipRuleMatches, ipPickAgent, ipCsatScore, ipNextStatus, ipReportCompute, ipVapidJwt, b64url, ipSanitizeRule,
   ipInstallFetch, ipBind, ipEnsure, ipState, ipStateForget, ipConvFor, ipProcessWebhook, ipHandleRoute, ipAfterMessage, ipBeforeEngine, ipAfterAct,
-  ipIsDirectConvId, ipReadiness, ipCron, ipAppSecrets, ipCredsForget, ipNoteChatwootDelivery, ipChannels,
+  ipIsDirectConvId, ipReadiness, ipCron, ipAppSecrets, ipCredsForget, ipNoteChatwootDelivery, ipChannels, IP_OVERRIDE_RETRY,
 } from './inbox-pro.js';
 import { engineParseChatwootPayload } from './worker.js';
 
@@ -280,6 +280,26 @@ describe('settings: switching on and reverting', ()=>{
     assert.ok(s.direct.hook_url&&s.direct.verify_token);
     const staff=await ipHandleRoute(req('/inbox-pro/settings', {method:'PUT', body:{enabled:false}, who:RAHUL}), env, deps, new URL('https://api.example.com/inbox-pro/settings'));
     assert.equal(staff.status, 403);
+  });
+  test('a timed-out Meta URL check (#2200) is retried until Meta accepts', async ()=>{
+    IP_OVERRIDE_RETRY.waitMs=1;
+    let n=0;
+    graph=async (url, init)=>{
+      if(init?.method==='POST'&&url.endsWith('/PHONE1')){ n++; return n<2?Response.json({error:{code:2200, message:'(#2200) Callback verification failed with the following errors: curl_errno = 28'}}, {status:400}):Response.json({success:true}); }
+      return Response.json({});
+    };
+    const d=await (await ipHandleRoute(req('/inbox-pro/settings', {method:'PUT', body:{enabled:true}}), env, deps, new URL('https://api.example.com/inbox-pro/settings'))).json();
+    assert.ok(n>=2);
+    assert.equal(d.direct.status, 'on');
+    IP_OVERRIDE_RETRY.waitMs=2000;
+  });
+  test('the URL check is answered from the channel row', async ()=>{
+    await ipHandleRoute(req('/inbox-pro/settings', {method:'PUT', body:{enabled:true}}), env, deps, new URL('https://api.example.com/inbox-pro/settings'));
+    const ch=db.prepare('SELECT hook_key, verify_token FROM ip_channels LIMIT 1').get();
+    const u=`https://api.example.com/inbox-pro/wa/webhook/${ch.hook_key}?hub.mode=subscribe&hub.verify_token=${ch.verify_token}&hub.challenge=777`;
+    assert.equal(await (await ipHandleRoute(new Request(u), env, deps, new URL(u))).text(), '777');
+    const bad=u.replace(ch.verify_token, 'nope');
+    assert.equal((await ipHandleRoute(new Request(bad), env, deps, new URL(bad))).status, 403);
   });
 });
 

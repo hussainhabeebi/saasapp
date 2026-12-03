@@ -587,14 +587,17 @@ async function channelByHookKey(env, key){
     ||await env.DB.prepare('SELECT client_id, wa_phone_id, verify_token FROM ip_settings WHERE hook_key=? LIMIT 1').bind(key).first().catch(()=>null);
 }
 async function ipWebhook(request, env, deps, url, ctx, key){
-  await ipEnsure(env);
   if(request.method==='GET'){
+    // Meta's URL check gives us 6 s while the connect call waits on it, so answer straight from
+    // the channel row — the schema set-up only runs if the tables are not there yet.
     const token=url.searchParams.get('hub.verify_token')||'';
-    const row=await channelByHookKey(env, key);
+    let row=await channelByHookKey(env, key);
+    if(!row&&!ready.has(env.DB)){ await ipEnsure(env); row=await channelByHookKey(env, key); }
     const ok=url.searchParams.get('hub.mode')==='subscribe'&&token&&((row?.verify_token&&token===row.verify_token)||(env.INBOX_PRO_VERIFY_TOKEN&&token===env.INBOX_PRO_VERIFY_TOKEN));
-    return ok?new Response(url.searchParams.get('hub.challenge')||''):jres({error:'Forbidden'}, 403);
+    return ok?new Response(url.searchParams.get('hub.challenge')||'', {headers:{'Content-Type':'text/plain'}}):jres({error:'Forbidden'}, 403);
   }
   if(request.method!=='POST') return jres({error:'Method not allowed'}, 405);
+  await ipEnsure(env);
   const raw=await request.text();
   const sigHeader=request.headers.get('x-hub-signature-256')||'';
   let signed=false;
@@ -794,7 +797,7 @@ export async function ipChannelConnect(env, deps, c, inbox, origin, actor=''){
   const prev=prevRaw.includes(HOOK_PATH)?ch.prev_override||'':prevRaw;
   const display=String(info.data?.display_phone_number||ch.display_phone||cr.display_phone||'');
   if(cr.waba_id) await graphJson(`${cr.waba_id}/subscribed_apps`, cr.wa_token, {method:'POST', body:{}}).catch(()=>{});
-  const set=await graphJson(cr.wa_phone_id, cr.wa_token, {method:'POST', body:{webhook_configuration:{override_callback_uri:hookUrl, verify_token:verify}}});
+  const set=await ipSetOverride(cr, hookUrl, verify);
   if(!set.ok){
     const r=await fail('manual', `Meta did not accept the webhook change automatically: ${set.error}. Set it by hand (see below) or try again.`, {display_phone:display});
     return {...r, hook_url:hookUrl, verify_token:verify};
@@ -802,6 +805,20 @@ export async function ipChannelConnect(env, deps, c, inbox, origin, actor=''){
   await saveChannel(env, cid, inbox, {status:'on', error:'', prev_override:prev, display_phone:display, updated_at:nowIso()});
   await audit(env, cid, actor, 'direct.on', null, `${label} (${display||cr.wa_phone_id}) now delivers straight to Leadvyne`);
   return {inbox_id:inbox, status:'on', hook_url:hookUrl};
+}
+// Points one number's webhook at Leadvyne. Meta checks the URL (GET + verify token, 6 s limit)
+// before it accepts; the first check can land on a cold worker and time out, so a failed URL
+// check (#2200) is tried again — by then the worker is warm.
+const sleep=ms=>new Promise(r=>setTimeout(r, ms));
+export const IP_OVERRIDE_RETRY={tries:3, waitMs:2000};
+async function ipSetOverride(cr, hookUrl, verify){
+  let r;
+  for(let i=0; i<IP_OVERRIDE_RETRY.tries; i++){
+    if(i) await sleep(IP_OVERRIDE_RETRY.waitMs);
+    r=await graphJson(cr.wa_phone_id, cr.wa_token, {method:'POST', body:{webhook_configuration:{override_callback_uri:hookUrl, verify_token:verify}}});
+    if(r.ok||!(r.code===2200||/callback verification/i.test(r.error||''))) break;
+  }
+  return r;
 }
 // Gives one number back to Chatwoot (restores the webhook it had before).
 export async function ipChannelDisconnect(env, deps, c, inbox, actor=''){
@@ -937,12 +954,12 @@ export async function ipReadiness(env, deps, c, origin, {repair=false}={}){
       else{
         let fixed=false;
         if(repair&&ch.hook_key&&ch.verify_token){
-          const r=await graphJson(cr.wa_phone_id, cr.wa_token, {method:'POST', body:{webhook_configuration:{override_callback_uri:`${base}${HOOK_PATH}${ch.hook_key}`, verify_token:ch.verify_token}}});
+          const r=await ipSetOverride(cr, `${base}${HOOK_PATH}${ch.hook_key}`, ch.verify_token);
           fixed=r.ok;
           if(fixed){
             const upd={updated_at:nowIso()};
             if(now&&!now.includes(HOOK_PATH)) upd.prev_override=now;
-            if(ch.status!=='on'&&ch.status!=='manual'){ upd.status='pending'; upd.error=''; }
+            if(ch.status!=='on'){ upd.status='pending'; upd.error=''; }
             await saveChannel(env, cid, inbox, upd);
             await audit(env, cid, 'health', 'direct.repaired', null, `${L}: webhook pointed back to Leadvyne (was ${now||'the app default'})`);
           }
