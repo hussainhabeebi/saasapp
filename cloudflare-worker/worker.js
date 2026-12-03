@@ -59,7 +59,8 @@ import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
 import {MT_MEDIA_TYPES,mtBuildStandardComponents,mtBuildCarouselComponents,mtBuildSendComponents,mtPreviewText,mtTemplateShape,mtMediaKey,mtMediaKeyValid} from './wa-media-templates.js';
 import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
 import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty} from './leads-d1.js';
-import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune} from './nc-read-copy.js';
+import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLatest} from './nc-read-copy.js';
+import {travelSearch} from './travel-search.js';
 import {LT_FX_CODES,LT_FX_CURRENCIES,LT_FX_ROUNDING_MODES,ltFxCode,ltFxApplyToOffer,ltFxContext,ltFxRates,ltFxNextSlot,LT_FX_MAX_REFRESHES_PER_DAY,ltFxRefreshIfStale,ltFxSettings,ltFxSaveSettings,ltFxEnsureSettingsTable,ltFxRate,ltFxRateTable,ltFxPoomasContext,ltFxDriftPct,ltFxFormat,ltFxCurrencyFromPhone,ltFxCurrencyFromText} from './live-travel-fx.js';
 // ── WHAT THIS IS ─────────────────────────────────────────────────────────────
 // Thin API proxy, hosted on Cloudflare Workers instead of a self-hosted container
@@ -231,10 +232,10 @@ function corsHeaders(origin, env){
   const headers={};
   if(origin && allowed.includes(origin)){
     headers['Access-Control-Allow-Origin']=origin;
-    headers['Access-Control-Allow-Headers']='Content-Type, Authorization';
+    headers['Access-Control-Allow-Headers']='Content-Type, Authorization, x-nc-copy-first';
     headers['Access-Control-Allow-Methods']='GET, POST, PUT, PATCH, DELETE, OPTIONS';
     // A NocoDB read answered from its D1 copy (nc-read-copy.js) says so, so the page can show it.
-    headers['Access-Control-Expose-Headers']='x-nc-copy';
+    headers['Access-Control-Expose-Headers']='x-nc-copy, x-nc-stale';
   }
   return headers;
 }
@@ -2779,6 +2780,12 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
   // NocoDB not answering a read (502/503/504, timeout, connection refused) → the last good copy
   // of this exact read from D1 (nc-read-copy.js) instead of failing the page.
   const copyable=!ldHit && nccEligible(method, upstreamPath);
+  // ⚡ Travel screens ask for the saved copy first (x-nc-copy-first: 1): it paints at once and the
+  // page then makes the normal request for the live answer. Same key, so only this user's own rows.
+  if(copyable && request.headers.get('x-nc-copy-first')==='1'){
+    const copy=await nccLoad(env, payload.cid, upstream);
+    if(copy){ const res=nccResponse(copy); res.headers.set('x-nc-stale','1'); return res; }
+  }
   let r;
   try{
     r=ldHit||await ncHttp(`${env.NOCODB_BASE}/${upstream}`, {
@@ -12798,7 +12805,7 @@ function ppView(p,today){
 async function ppSession(request,env){
   const payload=await requireSession(request,env);
   if(!payload) return {res:json({error:'Invalid or expired session'},401)};
-  const c=await getClientById(env,payload.cid).catch(()=>null);
+  const c=await getClientByIdD1First(env,payload.cid).catch(()=>null);   // travel screen: D1 copy first
   if(!c) return {res:json({error:'Client not found'},404)};
   if(!ppIsOn(c)) return {res:json({error:'Profiles is for travel agency and hospitality accounts.'},403)};
   return {payload,c,cid:Number(payload.cid),by:String(payload.email||'owner')};
@@ -51387,6 +51394,13 @@ export default {
       else if(url.pathname==='/meta-leadgen/connect' && request.method==='POST'){ res=await handleMetaLeadgenConnect(request, env); }
       else if(url.pathname==='/meta-leadgen/disconnect' && request.method==='POST'){ res=await handleMetaLeadgenDisconnect(request, env); }
       else if(url.pathname==='/meta-leadgen/template-preset' && request.method==='POST'){ res=await handleMetaLeadgenTemplatePreset(request, env); }
+      else if(url.pathname==='/travel/search' && request.method==='GET'){
+        // 🔎 Ctrl + K in the travel workspace: one search across Trips, Umrah & Visa Ops and Travellers.
+        const p=await requireSession(request, env);
+        if(!p) res=json({error:'Invalid or expired session'},401);
+        else{ const c=await getClientByIdD1First(env,p.cid).catch(()=>null);
+          res=c?json(await travelSearch(env, Number(p.cid), c, url.searchParams.get('q')||'', {nccLatest})):json({error:'Client not found'},404); }
+      }
       else if(url.pathname==='/live-travel/bootstrap' && request.method==='GET'){ res=await handleLtBootstrap(request, env); }
       else if(url.pathname==='/live-travel/suppliers' && request.method==='PATCH'){ res=await handleLtSuppliersUpdate(request, env); }
       else if(url.pathname==='/live-travel/suppliers/health' && request.method==='GET'){ res=await handleLtSupplierHealth(request, env); }

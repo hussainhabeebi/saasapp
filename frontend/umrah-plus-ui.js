@@ -174,7 +174,7 @@ function plusVisaBar(){
   const el=$('vBulk'); if(!el) return;
   const n=PL.vsel.size;
   el.style.display=n?'flex':'none';
-  el.innerHTML=`<b>${n} selected</b><button class="btn sm p" onclick="plusVisaBatch()">📦 Submit as batch…</button><select id="vBulkSt" style="width:auto"><option value="">Set status…</option><option value="submitted">Submitted</option><option value="awaiting">Awaiting result</option></select><button class="btn sm" onclick="plusVisaBulkStatus()">Apply</button><button class="btn sm" onclick="PL.vsel.clear();render()">Clear</button>`;
+  el.innerHTML=`<b>${n} selected</b><button class="btn sm p" onclick="plusVisaBatch()">📦 Submit as batch…</button><select id="vBulkSt" style="width:auto"><option value="">Set status…</option><option value="submitted">Submitted</option><option value="awaiting">Awaiting result</option></select><button class="btn sm" onclick="plusVisaBulkStatus()">Apply</button><button class="btn sm" onclick="plusVisaOut('message')">💬 Message</button><button class="btn sm" onclick="plusVisaOut('export')">⬇️ Export</button><button class="btn sm" onclick="plusVisaOut('print')">🖨️ Print</button><button class="btn sm" onclick="PL.vsel.clear();render()">Clear</button>`;
 }
 async function plusVisaBatch(){
   const ref=prompt('Batch reference:',`B-${today().replace(/-/g,'')}`); if(!ref) return;
@@ -530,10 +530,36 @@ async function plusLhDesign(i,file){
   }catch(e){ if(msg) msg.textContent=''; toast(e.message||'Could not read this file.',6000); }
 }
 async function plusLhDesignRemove(i){
-  plusLhRead(); const x=PL.lhEdit.list[i]; if(!confirm('Remove the uploaded design? Documents print with the name / logo header again.')) return;
+  plusLhRead(); const x=PL.lhEdit.list[i]; if(!await TK.undoWait('Removing the letterhead design…')) return;
   try{ await api('POST','/umrah-ops/plus/letterheads/page',{id:x.id,data:''}); delete S.lhPages[x.id]; x.has_page=false; plusLhDraw(); }catch(e){ toast(e.message); }
 }
 function plusLhPreview(i){
   plusLhRead(); const x=PL.lhEdit.list[i];
   printDocRaw('Sample document',`<p><b>Customer name</b> · +974 5555 0000</p><table><tr><th>Item</th><th>Qty</th><th>Amount</th></tr>${[1,2,3,4,5].map(n=>`<tr><td>Sample line ${n}</td><td>1</td><td>${esc(money(100*n))}</td></tr>`).join('')}</table><p>This is where receipts, confirmations and invoices print. Adjust the top, bottom and side spaces until the text sits inside the blank area of your letterhead, then press Save letterheads.</p>`,{...x,mt:+x.mt,mb:+x.mb,ms:+x.ms});
+}
+
+/* ── bulk actions (travel-kit.js): Umrah bookings on a trip, and visa export / print / message ── */
+function plusVisaOut(kind){
+  const vs=(S.visas||[]).filter(v=>PL.vsel.has(v.id));
+  const cols=['Ref','Applicant','Passport','Nationality','Visa type','Visa status','Visa no.','Valid until','Payment','Balance','Mobile','Booking'];
+  const rows=vs.map(v=>[v.ref,v.full_name,v.passport_no||'',v.nationality||'',v.visa_type||'',v.visa_status,v.visa_number||'',v.valid_until||'',v.pay?.status||'',v.pay?.balance||0,v.phone||'',v.booking_ref||'']);
+  if(kind==='export') return TK.exportCsv(`visas-${today()}`,cols,rows);
+  if(kind==='print') return TK.print(`Visa applications (${vs.length})`,cols,rows);
+  TK.message(vs.map(v=>({name:v.full_name,phone:v.phone})),'Assalamu alaikum {name}, ',{cc:CC[cur()]||'974'});
+}
+function uoAfterRender(){
+  const tb=document.querySelector('#bkTable tbody'); if(!tb||!S.dep) return;
+  const bk=id=>S.dep.bookings.find(b=>String(b.id)===String(id));
+  const cols=['Ref','Main contact','Mobile','Pax','Seats','Status','Family','Total','Paid','Balance'];
+  const row=b=>[b.ref,b.main_name||'',b.main_phone||'',b.pax,b.seats,b.status,b.family_name||'',b.pay?.total||0,b.pay?.net||0,b.pay?.balance||0];
+  TK.bulk({root:tb, key:'uoBk'+S.depId, items:'tr:has([data-fam])', id:tr=>tr.querySelector('[data-fam]').dataset.fam, checkbox:'[data-fam]', barHost:tb.closest('.card'),
+    actions:[
+      {label:'👪 Link as family', min:2, run:ids=>linkFamily(ids.map(Number))},
+      {label:'Change status', options:[['confirm','Confirm'],['waitlist','Move to waiting list']], run:async(ids,els,to)=>{
+        let ok=0, fail=[]; for(const id of ids){ try{ await api('POST','/umrah-ops/bookings/action',{id:+id,action:to}); ok++; }catch(e){ fail.push(`${bk(id)?.ref}: ${e.message}`); } }
+        toast(`${ok} updated${fail.length?` · ${fail.length} not: ${fail.slice(0,3).join('; ')}`:''}`,6000); render(); }},
+      {label:'💬 Message', run:ids=>TK.message(ids.map(bk).map(b=>({name:b.main_name,phone:b.main_phone})),'Assalamu alaikum {name}, ',{cc:CC[cur()]||'974'}), clear:false},
+      {label:'⬇️ Export', run:ids=>TK.exportCsv(`bookings-${S.dep.departure.code||S.depId}`,cols,ids.map(bk).map(row)), clear:false},
+      {label:'🖨️ Print', run:ids=>TK.print(`Bookings — ${S.dep.departure.package} ${S.dep.departure.depart_date}`,cols,ids.map(bk).map(row)), clear:false},
+    ]});
 }

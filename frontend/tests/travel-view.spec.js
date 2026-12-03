@@ -242,3 +242,31 @@ test('travel lead form and Leads filter list every service category', async ({ p
   await page.evaluate(() => { /* @ts-ignore */ applyTheme('travel'); });
   await expect(page.locator('#fServiceCategory option')).toHaveCount(expected.length + 1);
 });
+
+test('Ctrl + K searches Trips, Umrah and Travellers and opens the record in its tab', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const searched = [];
+  await openTravel(page, { industry: 'travel', ta_enabled: 'Yes', umrah_ops_enabled: 'Yes', client_name: 'Acme Travels' });
+  await page.route('**/travel/search*', route => { searched.push(new URL(route.request().url()).searchParams.get('q'));
+    return route.fulfill({ json: { q: 'fath', groups: [
+      { key: 'umrah', label: 'Umrah bookings', items: [{ title: 'UB-000012 · Fathima Sooppy', sub: '5 days · 2026-11-30', badge: 'confirmed', open: { page: 'tvumrahops', kind: 'booking', id: 12 } }] },
+      { key: 'travellers', label: 'Travellers', items: [{ title: 'FATHIMA SOOPPY', sub: 'India · +974 5550 1111', open: { page: 'profiles', kind: 'profile', id: 3 } }] }] } }); });
+  await expect(page.locator('#tvSearchBtn')).toBeVisible();
+  await page.keyboard.press('Control+k');
+  const pal = page.locator('.tk-pal');
+  await expect(pal).toBeVisible();
+  await pal.locator('input').fill('fath');
+  await expect(pal.locator('.gh')).toHaveText(['Umrah bookings', 'Travellers']);
+  await expect(pal.locator('.it').first()).toContainText('UB-000012');
+  expect(searched).toContain('fath');
+  await page.keyboard.press('Enter');
+  await expect(pal).toHaveCount(0);
+  // The Umrah tab opens (the open request into the frame is covered in umrah-ops.spec.js: file:// pages can't share an origin here).
+  await expect(page.locator('#tvUmrahOpsFrame')).toBeVisible();
+  await expect(page.locator('#travelNav')).toContainText('Operations');
+  // Recent searches are offered next time.
+  await page.click('#tvSearchBtn');
+  await expect(page.locator('.tk-pal .gh')).toHaveText(['Recent']);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.tk-pal')).toHaveCount(0);
+});

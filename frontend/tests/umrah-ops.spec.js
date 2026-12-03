@@ -40,6 +40,7 @@ async function backend(page, clientExtra = {}) {
     waSend: async (e, c, cid, body) => { (client._wa ||= []).push(body); return 'wamid.1'; },
     json: (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'Content-Type': 'application/json' } }),
   };
+  await page.addInitScript(() => { window.TK_UNDO_MS = 80; });   // Undo window shortened for tests
   await page.route('**/*', async route => {
     const req = route.request(), url = req.url();
     if (url.startsWith('file://')) return route.continue();
@@ -599,16 +600,16 @@ test('Family groups: link separate bookings as one family, from the table, the p
   await page.click('#modal .mh button:has-text("✕")');
   // Link the two solos from the table's tick-boxes.
   await page.locator('#bkTable tbody tr', { hasText: 'SOLO TRAVELLER' }).locator('[data-fam]').check();
-  await expect(page.locator('#famBtn')).toBeHidden();
+  await expect(page.locator('.tk-bulk')).toContainText('1 selected');
+  await expect(page.locator('.tk-bulk button:has-text("Link as family")')).toHaveCount(0);
   await page.locator('#bkTable tbody tr', { hasText: 'SECOND SOLO' }).locator('[data-fam]').check();
   page.once('dialog', d => d.accept('Solo cousins'));
-  await page.click('#famBtn:has-text("Link 2 as family")');
+  await page.click('.tk-bulk button:has-text("Link as family")');
   await expect(page.locator('#bkTable tbody tr', { hasText: 'SECOND SOLO' })).toContainText('👪 Solo cousins');
   await expect(page.locator('#depSum')).toContainText('2 linked families');
   // Unlink one: a family of one is released too.
   await page.locator('#bkTable tbody tr', { hasText: 'SECOND SOLO' }).click();
-  page.once('dialog', d => d.accept());
-  await page.click('#bkFamily button:has-text("Unlink")');
+  await page.click('#bkFamily button:has-text("Unlink")');   // no "are you sure?" — an Undo toast instead
   await expect(page.locator('#bkFamily')).toContainText('Same family as');
   await page.click('#modal .mh button:has-text("✕")');
   await expect(page.locator('#bkTable')).not.toContainText('Solo cousins');
@@ -1034,6 +1035,39 @@ test('Letterhead design: a PDF and a Word (.docx) letterhead are converted to th
   expect(px.pdf[2]).toBeLessThan(40); expect(px.pdf[3]).toBeGreaterThan(70); // green band (0,102,77)
   expect(px.docxDark.slice(0, 2)).toEqual([1240, 1754]);
   expect(px.docxDark[2]).toBeGreaterThan(200); // the Word heading text was drawn
+});
+
+test('Travel kit: search result opens the booking, bulk bar on bookings, cancel can be undone', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.addInitScript(() => { window.TK_UNDO_MS = 1500; });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('html')).toHaveClass(/tk/);
+  await newDeparture(page);
+  await quickBooking(page, [{ full_name: 'KIT ONE' }]);
+  await page.click('#modal .mh button:has-text("✕")');
+  await quickBooking(page, [{ full_name: 'KIT TWO' }], '55502222');
+  await page.click('#modal .mh button:has-text("✕")');
+  // "Open this record" from the dashboard's Ctrl + K.
+  const id = await page.evaluate(() => S.dep.bookings.find(b => b.main_name === 'KIT ONE').id);
+  await page.click('#tabs >> text=🛂 Visas');
+  await page.evaluate(id => window.postMessage({ type: 'tk:open', kind: 'booking', id, nonce: 'n1' }, '*'), id);
+  await expect(page.locator('#modal .mh h3')).toContainText('UB-');
+  await page.click('#modal .mh button:has-text("✕")');
+  // Bulk bar: select both, export.
+  await page.locator('#bkTable tbody tr').nth(0).locator('[data-fam]').check();
+  await page.locator('#bkTable tbody tr').nth(1).locator('[data-fam]').check();
+  await expect(page.locator('.tk-bulk')).toContainText('2 selected');
+  const dl = page.waitForEvent('download');
+  await page.click('.tk-bulk button:has-text("Export")');
+  expect((await dl).suggestedFilename()).toMatch(/^bookings-.*\.csv$/);
+  // Cancel, then Undo: nothing changes.
+  await page.locator('#bkTable tbody tr', { hasText: 'KIT ONE' }).click();
+  page.once('dialog', d => d.accept('changed mind'));
+  await page.click('#modal button:has-text("Cancel booking")');
+  await page.click('.tk-toast button:has-text("Undo")');
+  await expect(page.locator('.tk-toast')).toContainText('Undone');
+  await expect(page.locator('#modal')).toContainText('KIT ONE');      // the booking opens again, still confirmed
+  await expect(page.locator('#modal')).not.toContainText('Cancelled');
 });
 
 test('Modules: Umrah Finance has its own switch, offered only once Umrah Ops is on', async ({ page }) => {

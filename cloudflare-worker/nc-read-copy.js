@@ -94,6 +94,18 @@ export async function nccLoad(env, clientId, reqKey){
   }catch(e){ console.error('[nc-copy] load failed:', e.message); return null; }
 }
 
+// The newest saved read whose key starts with `prefix` (e.g. one table's record lists) — used by the
+// travel search to look through a table without asking NocoDB.
+export async function nccLatest(env, clientId, prefix){
+  try{
+    if(!clientId || !prefix || !await ensure(env)) return null;
+    const row=await env.DB.prepare(`SELECT body, saved_at FROM nc_read_copies WHERE client_id=? AND req_key LIKE ? ORDER BY saved_at DESC LIMIT 1`).bind(String(clientId), prefix.replace(/[%_]/g,'')+'%').first();
+    if(!row?.body) return null;
+    const bytes=row.body instanceof Uint8Array?row.body:new Uint8Array(row.body);
+    return {text:await gunzip(bytes), savedAt:String(row.saved_at||'')};
+  }catch(e){ return null; }
+}
+
 // Response for a copy, shaped like the NocoDB answer it stands in for.
 export function nccResponse(copy){
   return new Response(copy.text, {status:200, headers:{'Content-Type':'application/json', 'x-nc-copy':copy.savedAt}});

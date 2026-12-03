@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="travel-kit.css?v=1">
 <!-- 🕌 Umrah & Visa Ops — Travel Agency add-on (cloudflare-worker/umrah-ops*.js for the server side).
      Opened from Travel Agency (its 🕌 Umrah Ops tab, or Operations → Umrah & Visa Ops in the travel
      workspace) with ?client=&token= (&embed=1 inside the dashboard). Everything it shows comes from the
@@ -104,6 +105,7 @@ tr.click{cursor:pointer}tr.click:hover td{background:#F5FAFF}
 <main id="app"><div class="skel" aria-label="Loading"><i class="t"></i><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px"><i></i><i></i><i></i><i></i></div><i class="b"></i></div></main>
 <div id="ov"><div id="modal"></div></div>
 <div class="toast" id="toast"></div>
+<script src="travel-kit.js?v=1"></script>
 <script src="umrah-ops-xlsx.js?v=1"></script>
 <script src="umrah-finance-ui.js?v=1"></script>
 <script src="umrah-pro-ui.js?v=1"></script>
@@ -177,11 +179,12 @@ async function render(){
   if(moved){ const c=VIEW_CACHE.get(key); if(c){ app.innerHTML=c; app.classList.add('stale'); } else if(!app.querySelector('.skel')) app.classList.add('stale'); }
   let html;
   try{ LATE.length=0; html=await viewHtml(); }
-  catch(e){ html=`<div class="card empty">⚠️ ${esc(e.message)}</div>`; }
+  catch(e){ html=TK.state({...TK.errorText(e),action:{label:'Try again',fn:()=>render()}}); }
   if(tok!==S.rtok){ return; }               // a newer click is already rendering
   app.innerHTML=html; app.dataset.view=key; app.classList.remove('stale');
   if(moved){ app.classList.remove('fade'); void app.offsetWidth; app.classList.add('fade'); }
-  if(!/card empty">⚠️/.test(html)) VIEW_CACHE.set(key,html);
+  if(!/tk-state err/.test(html)) VIEW_CACHE.set(key,html);
+  uoAfterRender();
   if(VIEW_CACHE.size>40) VIEW_CACHE.delete(VIEW_CACHE.keys().next().value);
   fillLate();
 }
@@ -202,6 +205,9 @@ async function init(){
   S.can=S.settings.can; S.cfg=S.settings.config;
   $('roleLbl').textContent=`${S.settings.me} · ${S.settings.role_label}`;
   const t=params.get('tab'); if(allTabs().some(([k])=>k===t)) S.tab=t;
+  // ✈️ Shared travel look, Ctrl + K, and "open this record" from the dashboard's search.
+  TK.theme(); TK.searchKey();
+  TK.onOpen(async m=>{ if(m.kind==='booking') await gotoBooking(m.id); else if(m.kind==='visa') await gotoVisa(m.id,m.ref); else if(m.kind==='trip') await gotoTrip(m.id); });
   renderTabs(); render().then(()=>plusLhLoad());   // letterheads (and their designs) after the first screen
 }
 
@@ -313,7 +319,6 @@ async function viewDeparture(){
   ${balanceDue(B,scoped)}
   ${plusFeedbackCard()}
   <div class="card"><div class="row" style="margin-bottom:10px"><h3 style="margin:0;flex:1">Bookings ${bus?'· '+esc(bus.label):''} <span class="muted" style="font-weight:500">(${bookings.filter(b=>b.status==='confirmed').length} confirmed)</span>${nCancelled?` <button class="btn sm" style="margin-left:8px" onclick="S.showCancelled=!S.showCancelled;render()">${S.showCancelled?'Hide':'Show'} cancelled (${nCancelled})</button>`:''}</h3>
-    ${pick?`<button class="btn sm" id="famBtn" style="display:none" onclick="linkFamily()">👪 Link as family</button>`:''}
     <select style="width:auto" id="expKind">${exp.map(([k,l])=>`<option value="${k}">${esc(l)}</option>`).join('')}</select>
     <button class="btn p" onclick="doExport('xlsx')">⬇️ Excel</button><button class="btn" onclick="doExport('csv')">CSV</button><button class="btn" onclick="doExport('print')">🖨️ Print / PDF</button></div>
     ${bookings.length?`<div class="tw"><table id="bkTable"><thead><tr>${pick?'<th title="Tick bookings to link as one family"></th>':''}<th>Ref</th><th>Main contact</th><th>Bus</th><th>Pax · seats</th><th>Travellers</th><th>Status</th><th>Payment</th><th>Ready</th><th></th></tr></thead><tbody>
@@ -420,7 +425,7 @@ async function linkFamily(ids=[...S.famSel]){
   try{ const r=await api('POST','/umrah-ops/bookings/family',{ids,name}); toast(`${r.family_name}: ${r.bookings.length} bookings linked`); render(); }catch(e){ toast(e.message,5000); }
 }
 async function unlinkFamily(id){
-  if(!confirm('Remove this booking from its family group? Payments and travellers stay as they are.')) return;
+  if(!await TK.undoWait('Removing this booking from its family…')) return;
   try{ await api('POST','/umrah-ops/bookings/family',{id,unlink:true}); toast('Removed from family'); closeModal(); await render(); openBooking(id); }catch(e){ toast(e.message,5000); }
 }
 
@@ -469,7 +474,7 @@ async function saveDep(id){
   try{ const r=await api(id?'PATCH':'POST','/umrah-ops/departures',id?{...f,id}:f); closeModal(); toast('Departure saved'); openDep(r.departure.id); }
   catch(e){ $('depErr').textContent=e.message; }
 }
-async function delDep(id){ if(!confirm('Delete this departure? Only possible while it has no bookings.')) return; try{ await api('DELETE','/umrah-ops/departures',{id}); closeModal(); S.depId=null; render(); }catch(e){ $('depErr').textContent=e.message; } }
+async function delDep(id){ closeModal(); if(!await TK.undoWait('Deleting this departure…')) return; try{ await api('DELETE','/umrah-ops/departures',{id}); S.depId=null; render(); }catch(e){ toast(e.message,5000); } }
 function busForm(depId,busId){
   const b=busId?S.dep.buses.find(x=>x.id===busId):{bus_type:'standard'};
   openModal(`<div class="mh"><h3>${busId?'Edit bus':'Add bus'}</h3><button class="btn sm" onclick="closeModal()">✕</button></div><div class="mb" id="busF"><div class="fg">
@@ -479,7 +484,7 @@ function busForm(depId,busId){
     <div class="mf">${busId?`<button class="btn d" onclick="delBus(${busId})">Remove bus</button><span class="sp"></span>`:''}<button class="btn" onclick="closeModal()">Cancel</button><button class="btn p" onclick="saveBus(${depId},${busId||0})">Save</button></div>`,true);
 }
 async function saveBus(depId,busId){ const f=formData($('busF')); try{ await api(busId?'PATCH':'POST','/umrah-ops/buses',busId?{...f,id:busId}:{...f,departure_id:depId}); closeModal(); render(); }catch(e){ $('busErr').textContent=e.message; } }
-async function delBus(id){ if(!confirm('Remove this bus?')) return; try{ await api('DELETE','/umrah-ops/buses',{id}); closeModal(); render(); }catch(e){ $('busErr').textContent=e.message; } }
+async function delBus(id){ closeModal(); if(!await TK.undoWait('Removing this bus…')) return; try{ await api('DELETE','/umrah-ops/buses',{id}); render(); }catch(e){ toast(e.message,5000); } }
 
 /* ── booking form ── */
 const PX_FIELDS=['id','full_name','passport_no','passport_expiry','nationality','gender','dob','relationship','pax_type','chargeable','needs_seat','visa_need','visa_type','visa_price','visa_number','phone','qid','qid_expiry','blood_group','emergency_contact','medical_notes','passport_scan_key','seat_no','room','room_type','notes','pp_profile_id'];
@@ -650,7 +655,7 @@ async function openBooking(id){
 }
 async function bkAct(id,action,extra={}){
   const body={id,action,...extra};
-  if(action==='cancel'){ const r=prompt('Reason for cancelling? (seats are released; payments stay on record — raise a refund separately)'); if(!r) return; body.reason=r; }
+  if(action==='cancel'){ const r=prompt('Reason for cancelling? (seats are released; payments stay on record — raise a refund separately)'); if(!r) return; body.reason=r; closeModal(); if(!await TK.undoWait('Cancelling the booking…')) return openBooking(id); }
   if(action==='transfer'){ body.bus_id=$('trBus')?.value; if(!body.bus_id) return toast('Choose the bus to transfer to.'); }
   try{ await api('POST','/umrah-ops/bookings/action',body); toast('Done'); await render(); openBooking(id); }
   catch(e){
