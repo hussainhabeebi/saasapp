@@ -142,17 +142,22 @@ describe('import and live capture', ()=>{
     const userTs=new Date(Date.now()-5000).toISOString();
     raw.prepare(`INSERT INTO lead_messages (lead_id, client_id, role, content, ts) VALUES (9,7,'user','What is your contact number?',?)`).run(userTs);
     const echo=(id, content)=>({id, message_type:'outgoing', content, conversation:{id:80}, sender:{type:'user', name:'Onshope'}});
+    // (a few ms apart, as in a real chat where the parts are seconds apart: the thread is unique on lead + time + role)
+    const tick=()=>new Promise(r=>setTimeout(r, 5));
     assert.equal(await engineRecordStaffReply(env, C, 7, echo(901, part1)), true);
+    await tick();
     assert.equal(await engineRecordStaffReply(env, C, 7, echo(902, part2)), true);
     assert.deepEqual(thread(9).slice(1).map(r=>[r.sender_type, r.sender_name]), [['bot', ''], ['bot', '']], 'never shown as the teammate "Onshope"');
     // The turn ends: its full reply replaces the parts.
     const full=`${part1}\n\n${part2}`;
     assert.equal(await engineDropBotPartRows(env, 9, full, userTs), 2);
-    raw.prepare(`INSERT INTO lead_messages (lead_id, client_id, role, content, ts, sender_type) VALUES (9,7,'assistant',?,?,'bot')`).run(full, new Date().toISOString());
+    // (a second earlier than the teammate's message below: the thread is unique on lead + time + role)
+    raw.prepare(`INSERT INTO lead_messages (lead_id, client_id, role, content, ts, sender_type) VALUES (9,7,'assistant',?,?,'bot')`).run(full, new Date(Date.now()-1000).toISOString());
     assert.deepEqual(thread(9).map(r=>r.content), ['What is your contact number?', full]);
     // A part that comes back after the turn wrote the thread is already there: nothing added.
     assert.equal(await engineRecordStaffReply(env, C, 7, echo(903, part2)), false);
     // A teammate typing something else is still recorded with their name.
+    await tick();
     assert.equal(await engineRecordStaffReply(env, C, 7, echo(904, 'I will call you in 5 minutes')), true);
     assert.deepEqual(thread(9).at(-1), {role:'assistant', content:'I will call you in 5 minutes', sender_type:'agent', sender_name:'Onshope'});
   });
