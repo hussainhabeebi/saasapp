@@ -342,3 +342,18 @@ test('trip P&L from the ledger: revenue, costs, profit per trip; deposits and pr
   assert.ok(one.journals.some(j=>j.memo==='Guide tip'&&j.amount===-50&&j.source==='Manual journal'));
   assert.ok(one.journals.some(j=>j.source==='Umrah trip sale'&&j.amount===1000));
 });
+
+test('letterhead design: an uploaded page image per letterhead, with print margins; removed with its letterhead', async ()=>{
+  const {call}=umrahTestEnv({umrah_ops_enabled:'Yes'});
+  const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+  await call('boss@x.com','POST','/umrah-ops/plus/letterheads',{list:[{id:'qswaa',name:'Al Qswaa',mt:55,mb:25,ms:12},{id:'manaseek',name:'Al Manaseek'}]});
+  assert.equal((await call('sales@x.com','POST','/umrah-ops/plus/letterheads/page',{id:'qswaa',data:png})).status,403);
+  assert.equal((await call('boss@x.com','POST','/umrah-ops/plus/letterheads/page',{id:'qswaa',data:'data:application/pdf;base64,JVBERi0='})).status,400);
+  assert.equal((await call('boss@x.com','POST','/umrah-ops/plus/letterheads/page',{id:'qswaa',data:png})).status,200);
+  const g=(await call('sales@x.com','GET','/umrah-ops/plus/letterheads')).body;
+  assert.deepEqual(g.list.map(x=>[x.id,x.has_page,x.mt,x.mb,x.ms]),[['qswaa',true,55,25,12],['manaseek',false,45,30,15]]);
+  assert.equal((await call('sales@x.com','GET','/umrah-ops/plus/letterheads/page?id=qswaa')).body.data,png);
+  // Removing the letterhead removes its design.
+  await call('boss@x.com','POST','/umrah-ops/plus/letterheads',{list:[{id:'manaseek',name:'Al Manaseek'}]});
+  assert.equal((await call('sales@x.com','GET','/umrah-ops/plus/letterheads/page?id=qswaa')).body.data,'');
+});

@@ -337,7 +337,13 @@ async function visaToTripSave(){
 }
 
 /* ── 🏢 company letterheads ── */
-async function plusLhLoad(){ try{ S.lh=await api('GET','/umrah-ops/plus/letterheads'); }catch(e){ S.lh={list:[],default_id:''}; } return S.lh; }
+async function plusLhLoad(){
+  try{ S.lh=await api('GET','/umrah-ops/plus/letterheads'); }catch(e){ S.lh={list:[],default_id:''}; }
+  // Uploaded designs are fetched once, so printing can open its window straight away.
+  S.lhPages=S.lhPages||{};
+  await Promise.all(S.lh.list.filter(x=>x.has_page&&!S.lhPages[x.id]).map(async x=>{ try{ S.lhPages[x.id]=(await api('GET','/umrah-ops/plus/letterheads/page?id='+encodeURIComponent(x.id))).data; }catch(e){} }));
+  return S.lh;
+}
 // Chooser for which company a printed document is from. Its own overlay, so it never replaces an open popup.
 function plusLhPick(title,body){
   const L=S.lh.list, def=PL.lhLast||S.lh.default_id;
@@ -364,7 +370,12 @@ function plusLhDraw(){
         <label class="f">Colour<input type="color" data-k="color" value="${esc(x.color||'#0369A1')}"></label>
         <label class="f wide">Address<textarea data-k="address" rows="2">${esc(x.address||'')}</textarea></label><label class="f wide">Footer line (optional)<input data-k="footer" value="${esc(x.footer||'')}"></label>
         <div class="f wide" style="display:flex;gap:10px;align-items:center">${x.logo?`<img src="${x.logo}" alt="logo" style="height:48px;max-width:160px;object-fit:contain;border:1px solid var(--line);border-radius:6px;padding:4px;background:#fff">`:'<span class="muted">No logo</span>'}
-          <label class="btn sm">⬆️ ${x.logo?'Change':'Upload'} logo<input type="file" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="plusLhLogo(${i},this.files[0])"></label>${x.logo?`<button class="btn sm" onclick="plusLhRead();PL.lhEdit.list[${i}].logo='';plusLhDraw()">Remove logo</button>`:''}</div></div></div>`).join('')||'<div class="muted" style="margin:8px 0">No letterheads yet — documents print with the account name.</div>'}
+          <label class="btn sm">⬆️ ${x.logo?'Change':'Upload'} logo<input type="file" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="plusLhLogo(${i},this.files[0])"></label>${x.logo?`<button class="btn sm" onclick="plusLhRead();PL.lhEdit.list[${i}].logo='';plusLhDraw()">Remove logo</button>`:''}</div>
+        <div class="f wide" style="border-top:1px solid var(--line);padding-top:8px"><b>📄 Letterhead design</b> <span class="muted" style="font-size:12px">— upload your printed letterhead as PDF, Word (.docx) or an image. Documents then print on it (the name / logo header above is not printed); set how much space to keep free at the top, bottom and sides.</span>
+          <div class="row" style="gap:10px;margin-top:6px;align-items:flex-start">${S.lhPages?.[x.id]?`<img src="${S.lhPages[x.id]}" alt="letterhead design" style="width:110px;border:1px solid var(--line);box-shadow:0 1px 4px rgba(0,0,0,.15)">`:''}
+            <div><div class="row" style="gap:6px">${can?`<label class="btn sm">⬆️ ${S.lhPages?.[x.id]?'Replace':'Upload'} design<input type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/png,image/jpeg" style="display:none" onchange="plusLhDesign(${i},this.files[0])"></label>`:''}
+              ${S.lhPages?.[x.id]?`<button class="btn sm" onclick="plusLhPreview(${i})">👁️ Preview</button>${can?`<button class="btn sm" onclick="plusLhDesignRemove(${i})">Remove design</button>`:''}`:''}<span class="muted lhmsg" style="font-size:12px"></span></div>
+              <div class="fg" style="margin-top:6px">${[['mt','Space at top (mm)',45],['mb','Space at bottom (mm)',30],['ms','Side margins (mm)',15]].map(([k,l,d])=>`<label class="f">${l}<input type="number" min="0" max="150" data-k="${k}" value="${esc(x[k]??d)}"></label>`).join('')}</div></div></div></div></div></div>`).join('')||'<div class="muted" style="margin:8px 0">No letterheads yet — documents print with the account name.</div>'}
     ${can?`<div class="row" style="margin-top:8px"><button class="btn sm" onclick="plusLhRead();PL.lhEdit.list.push({id:'lh'+Date.now().toString(36),name:'',color:'#0369A1'});plusLhDraw()">+ Add company</button><span class="sp"></span><button class="btn p" onclick="plusLhSave()">Save letterheads</button></div><div class="err" id="lhErr"></div>`:''}`;
 }
 function plusLhRead(){ document.querySelectorAll('#lhCard [data-lhi]').forEach(c=>{ const x=PL.lhEdit.list[+c.dataset.lhi]; c.querySelectorAll('[data-k]').forEach(i=>x[i.dataset.k]=i.value); }); }
@@ -468,4 +479,60 @@ async function plusTripPlCard(depId){
     <div><span class="muted">Gross profit</span><br><b style="color:${t.profit<0?'var(--red)':'var(--green)'}">${esc(plMoney(t.profit,c))}</b>${t.revenue_total?` <span class="muted">${t.margin}%</span>`:''}</div>
     ${t.pax?`<div><span class="muted">Per traveller</span><br><b>${esc(plMoney(t.profit_per_pax,c))}</b></div>`:''}${t.deposits_held?`<div><span class="muted">Deposits held</span><br><b>${esc(plMoney(t.deposits_held,c))}</b></div>`:''}${t.prepaid?`<div><span class="muted">Prepaid costs</span><br><b>${esc(plMoney(t.prepaid,c))}</b></div>`:''}</div>
     ${!t.departed?'<div class="muted" style="font-size:12px;margin-top:6px">Upcoming trip — revenue and costs post on the departure date.</div>':''}</div>`;
+}
+
+/* ── 📄 uploaded letterhead design: PDF / Word / image → an A4 page image (made in the browser) ── */
+const PL_LIB={pdf:'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js', pdfWorker:'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js',
+  jszip:'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js', docx:'https://cdn.jsdelivr.net/npm/docx-preview@0.3.2/dist/docx-preview.min.js', h2c:'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js'};
+function plusLib(src){ return new Promise((res,rej)=>{ const have=document.querySelector(`script[data-lib="${src}"]`); if(have){ if(have.dataset.ok) return res(); have.addEventListener('load',()=>res()); have.addEventListener('error',()=>rej(new Error('Could not load the converter — check the internet connection.'))); return; }
+  const s=document.createElement('script'); s.src=src; s.dataset.lib=src; s.onload=()=>{ s.dataset.ok='1'; res(); }; s.onerror=()=>rej(new Error('Could not load the converter — check the internet connection.')); document.head.appendChild(s); }); }
+const A4W=1240, A4H=1754; // A4 at 150 dpi
+function plusA4(src){ const cv=document.createElement('canvas'); cv.width=A4W; cv.height=A4H; const g=cv.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,A4W,A4H);
+  const k=A4W/src.width; g.drawImage(src,0,0,A4W,Math.min(A4H,src.height*k)); return cv; }
+async function plusDesignFromFile(file){
+  const name=String(file.name||'').toLowerCase();
+  if(/\.pdf$/.test(name)||file.type==='application/pdf'){
+    await plusLib(PL_LIB.pdf); pdfjsLib.GlobalWorkerOptions.workerSrc=PL_LIB.pdfWorker;
+    const doc=await pdfjsLib.getDocument({data:new Uint8Array(await file.arrayBuffer())}).promise, page=await doc.getPage(1);
+    const v1=page.getViewport({scale:1}), vp=page.getViewport({scale:A4W/v1.width});
+    const cv=document.createElement('canvas'); cv.width=Math.round(vp.width); cv.height=Math.round(vp.height);
+    const g=cv.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,cv.width,cv.height);
+    await page.render({canvasContext:g, viewport:vp}).promise; return plusA4(cv);
+  }
+  if(/\.docx$/.test(name)||/wordprocessingml/.test(file.type)){
+    await plusLib(PL_LIB.jszip); await plusLib(PL_LIB.docx); await plusLib(PL_LIB.h2c);
+    const box=document.createElement('div'); box.style.cssText='position:fixed;left:-10000px;top:0;width:794px;background:#fff'; document.body.appendChild(box);
+    try{ await docx.renderAsync(file,box,null,{inWrapper:false,breakPages:true,ignoreLastRenderedPageBreak:true,experimental:true});
+      const pg=box.querySelector('section')||box; pg.style.margin='0'; pg.style.boxShadow='none';
+      const cv=await html2canvas(pg,{scale:A4W/Math.max(1,pg.offsetWidth),backgroundColor:'#ffffff',useCORS:true,logging:false}); return plusA4(cv); }
+    finally{ box.remove(); }
+  }
+  if(/^image\//.test(file.type)){
+    const url=await new Promise((res,rej)=>{ const fr=new FileReader(); fr.onload=()=>res(fr.result); fr.onerror=rej; fr.readAsDataURL(file); });
+    const img=await new Promise((res,rej)=>{ const im=new Image(); im.onload=()=>res(im); im.onerror=()=>rej(new Error('That file is not an image.')); im.src=url; }); return plusA4(img);
+  }
+  if(/\.doc$/.test(name)) throw new Error('Old .doc files can\'t be read — in Word use File → Save As → Word Document (.docx) or PDF.');
+  throw new Error('Upload a PDF, a Word .docx or an image.');
+}
+async function plusLhDesign(i,file){
+  if(!file) return; plusLhRead();
+  const x=PL.lhEdit.list[i], msg=document.querySelectorAll('#lhCard .lhmsg')[i];
+  if(file.size>15*1024*1024) return toast('File is larger than 15 MB.');
+  if(msg) msg.textContent='Converting…';
+  try{
+    const cv=await plusDesignFromFile(file);
+    let data=cv.toDataURL('image/jpeg',.85); if(data.length>1700000) data=cv.toDataURL('image/jpeg',.6);
+    await api('POST','/umrah-ops/plus/letterheads/page',{id:x.id,data});
+    S.lhPages={...(S.lhPages||{}),[x.id]:data}; x.has_page=true;
+    if(!S.lh.list.some(l=>l.id===x.id)) toast('Design uploaded — press Save letterheads to keep this company.',5000); else toast('Letterhead design uploaded');
+    plusLhDraw();
+  }catch(e){ if(msg) msg.textContent=''; toast(e.message||'Could not read this file.',6000); }
+}
+async function plusLhDesignRemove(i){
+  plusLhRead(); const x=PL.lhEdit.list[i]; if(!confirm('Remove the uploaded design? Documents print with the name / logo header again.')) return;
+  try{ await api('POST','/umrah-ops/plus/letterheads/page',{id:x.id,data:''}); delete S.lhPages[x.id]; x.has_page=false; plusLhDraw(); }catch(e){ toast(e.message); }
+}
+function plusLhPreview(i){
+  plusLhRead(); const x=PL.lhEdit.list[i];
+  printDocRaw('Sample document',`<p><b>Customer name</b> · +974 5555 0000</p><table><tr><th>Item</th><th>Qty</th><th>Amount</th></tr>${[1,2,3,4,5].map(n=>`<tr><td>Sample line ${n}</td><td>1</td><td>${esc(money(100*n))}</td></tr>`).join('')}</table><p>This is where receipts, confirmations and invoices print. Adjust the top, bottom and side spaces until the text sits inside the blank area of your letterhead, then press Save letterheads.</p>`,{...x,mt:+x.mt,mb:+x.mb,ms:+x.ms});
 }

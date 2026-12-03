@@ -653,14 +653,31 @@ function printDoc(title,body){
 }
 function printDocRaw(title,body,lh){
   const w=window.open('','_blank'); if(!w){ toast('Allow pop-ups to print.'); return; }
-  const biz=S.settings.business||{}, col=lh?.color||'#0369A1';
+  const biz=S.settings.business||{}, col=lh?.color||'#0369A1', design=lh&&S.lhPages?.[lh.id];
+  const base=`body{font:13px/1.45 Arial,sans-serif;color:#111}h1{font-size:20px;margin:0;color:${col}}table{border-collapse:collapse;width:100%;margin-top:12px}th,td{border:1px solid #ccc;padding:6px 8px;text-align:left;font-size:12px}th{background:#f1f5f9}.hd{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid ${col};padding-bottom:10px;margin-bottom:14px}.r{text-align:right}.ft{margin-top:28px;padding-top:8px;border-top:1px solid #ddd;color:#555;font-size:11px;text-align:center}@media print{button{display:none}}`;
+  const titleBlock=`<div class="r"><b>${esc(title)}</b><div>${esc(fdate(today()))}</div></div>`;
+  const btn=`<p style="margin-top:30px"><button onclick="print()">Print / Save as PDF</button></p>`;
+  if(design){
+    // 📄 Uploaded letterhead (made from the company's PDF / Word file): printed behind every page; the
+    // repeating table header / footer keep the design's top and bottom free on each page.
+    const mt=lh.mt??45, mb=lh.mb??30, ms=lh.ms??15;
+    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>${base}
+      @page{size:A4;margin:0}html,body{margin:0}body{padding:0 ${ms}mm;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+      .lhbg{position:fixed;top:0;left:0;width:210mm;height:297mm;z-index:-1}
+      table.lhwrap{margin:0;width:100%}table.lhwrap>thead>tr>td,table.lhwrap>tfoot>tr>td,table.lhwrap>tbody>tr>td{border:0;padding:0}
+      @media screen{body{width:210mm;min-height:297mm;margin:0 auto;box-sizing:border-box;position:relative;box-shadow:0 0 12px rgba(0,0,0,.2)}.lhbg{position:absolute}}</style></head><body>
+      <img class="lhbg" src="${design}" alt="">
+      <table class="lhwrap"><thead><tr><td><div style="height:${mt}mm"></div></td></tr></thead><tfoot><tr><td><div style="height:${mb}mm"></div></td></tr></tfoot>
+      <tbody><tr><td><div class="hd" style="border-bottom:0;justify-content:flex-end;margin-bottom:6px">${titleBlock}</div>${body}${btn}</td></tr></tbody></table></body></html>`);
+    w.document.close(); return;
+  }
   const head=lh?`<div style="display:flex;gap:14px;align-items:center">${lh.logo?`<img src="${lh.logo}" alt="" style="max-height:70px;max-width:190px;object-fit:contain">`:''}<div><h1>${esc(lh.name)}</h1>
       ${lh.address?`<div>${esc(lh.address).replace(/\n/g,'<br>')}</div>`:''}<div>${[lh.phone,lh.email,lh.website].filter(Boolean).map(esc).join(' · ')}</div>${lh.reg?`<div>${esc(lh.reg)}</div>`:''}</div></div>`
     :`<div><h1>${esc(biz.name||'')}</h1><div>${esc(biz.phone||'')}</div></div>`;
-  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{font:13px/1.45 Arial,sans-serif;color:#111;margin:28px}h1{font-size:20px;margin:0;color:${col}}table{border-collapse:collapse;width:100%;margin-top:12px}th,td{border:1px solid #ccc;padding:6px 8px;text-align:left;font-size:12px}th{background:#f1f5f9}.hd{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid ${col};padding-bottom:10px;margin-bottom:14px}.r{text-align:right}.ft{margin-top:28px;padding-top:8px;border-top:1px solid #ddd;color:#555;font-size:11px;text-align:center}@media print{button{display:none}}</style></head><body>
-    <div class="hd">${head}<div class="r"><b>${esc(title)}</b><div>${esc(fdate(today()))}</div></div></div>${body}
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>${base}body{margin:28px}</style></head><body>
+    <div class="hd">${head}${titleBlock}</div>${body}
     ${lh&&(lh.footer||lh.address)?`<div class="ft">${esc(lh.footer||[lh.name,lh.address].filter(Boolean).join(' · '))}</div>`:''}
-    <p style="margin-top:30px"><button onclick="print()">Print / Save as PDF</button></p></body></html>`);
+    ${btn}</body></html>`);
   w.document.close();
 }
 function printReceipt(p){

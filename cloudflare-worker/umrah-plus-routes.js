@@ -14,6 +14,7 @@
    POST /umrah-ops/plus/visas/link {visa_ids, booking_id}   standalone visa customer added to a trip
    GET  /umrah-ops/plus/season?from=&to=          trips compared, staff performance, agent scorecard
    GET  /umrah-ops/plus/rebook                    past customers who rated the trip 4+ (invite again)
+   GET|POST /umrah-ops/plus/letterheads/page?id= {id, data}   uploaded letterhead design (A4 image made from a PDF / Word file)
    GET|POST /umrah-ops/plus/letterheads           companies printed on receipts, confirmations, invoices (logo, address…)
    GET|POST /umrah-ops/plus/accounting {enabled, since, methods}   link to the Accounting ledger (umrah-accounting.js)
    POST /umrah-ops/plus/accounting/sync           re-derive the ledger now
@@ -41,6 +42,7 @@ async function plusSchema(env){
     env.DB.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS uq_uo_share_booking ON uo_share(client_id, booking_id)`),
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS uo_feedback (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, booking_id INTEGER NOT NULL, departure_id INTEGER NOT NULL, data_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, UNIQUE(client_id, booking_id))`),
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS uo_letterheads (client_id INTEGER PRIMARY KEY, data_json TEXT NOT NULL DEFAULT '{}', updated_by TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '')`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS uo_lh_pages (client_id INTEGER NOT NULL, lh_id TEXT NOT NULL, data TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(client_id, lh_id))`),
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS uo_cashup (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, date TEXT NOT NULL, data_json TEXT NOT NULL DEFAULT '{}', signed_by TEXT NOT NULL DEFAULT '', signed_at TEXT NOT NULL, UNIQUE(client_id, date))`),
   ]);
   _ensured.add(env.DB);
@@ -252,8 +254,21 @@ export async function handleUmrahPlus(ctx){
     const rows=(results||[]).map(r=>{ const f=J(r.f,{}), b=J(r.b,{}); return {booking_id:r.id, ref:r.ref, name:b.main_name||'', phone:b.main_phone||'', package:r.package, depart_date:r.depart_date, rating:f.ratings?.overall||0, comment:f.comment||'', at:r.at}; });
     return json({customers:rows.filter(r=>r.rating>=4)});
   }
+  if(path==='/umrah-ops/plus/letterheads/page'){
+    const id=String((method==='GET'?q.get('id'):body.id)||'').replace(/[^\w-]/g,'').slice(0,20); if(!id) return json({error:'Which letterhead?'},400);
+    if(method==='GET'){ const r=await env.DB.prepare(`SELECT data FROM uo_lh_pages WHERE client_id=? AND lh_id=?`).bind(cid,id).first(); return json({id, data:r?.data||''}); }
+    if(!uoCan(role,'settings')) return json({error:'Only a manager can change letterheads.'},403);
+    const data=String(body.data||'');
+    if(!data){ await env.DB.prepare(`DELETE FROM uo_lh_pages WHERE client_id=? AND lh_id=?`).bind(cid,id).run(); return json({ok:true}); }
+    if(!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(data)||data.length>1800000) return json({error:'The letterhead design must be an image under about 1.3 MB (it is made from your PDF / Word file in the browser).'},400);
+    await env.DB.prepare(`INSERT INTO uo_lh_pages (client_id, lh_id, data, updated_at) VALUES (?,?,?,?) ON CONFLICT(client_id, lh_id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at`).bind(cid,id,data,ts).run();
+    await audit(env,cid,'settings',null,'letterhead_design',id,by);
+    return json({ok:true});
+  }
   if(path==='/umrah-ops/plus/letterheads'){
-    if(method==='GET'){ const r=await env.DB.prepare(`SELECT data_json FROM uo_letterheads WHERE client_id=?`).bind(cid).first(); return json({...{list:[],default_id:''},...J(r?.data_json,{})}); }
+    const pages=async()=>new Set((((await env.DB.prepare(`SELECT lh_id FROM uo_lh_pages WHERE client_id=?`).bind(cid).all()).results)||[]).map(r=>r.lh_id));
+    if(method==='GET'){ const r=await env.DB.prepare(`SELECT data_json FROM uo_letterheads WHERE client_id=?`).bind(cid).first(); const d={...{list:[],default_id:''},...J(r?.data_json,{})}, pg=await pages();
+      return json({...d, list:d.list.map(x=>({...x, has_page:pg.has(x.id)}))}); }
     if(method!=='POST') return json({error:'Method not allowed'},405);
     if(!uoCan(role,'settings')) return json({error:'Only a manager can change letterheads.'},403);
     const clip=(v,n)=>String(v??'').trim().slice(0,n);
@@ -261,11 +276,16 @@ export async function handleUmrahPlus(ctx){
       const logo=String(x?.logo||'');
       if(logo&&(!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(logo)||logo.length>400000)) throw Object.assign(new Error(`Logo for ${clip(x?.name,60)||'company '+(i+1)} must be a PNG, JPG or WebP under 300 KB.`),{status:400});
       return {id:clip(x?.id,20).replace(/[^\w-]/g,'')||'lh'+(i+1)+Date.now().toString(36), name:clip(x?.name,120), address:clip(x?.address,300), phone:clip(x?.phone,60), email:clip(x?.email,120),
-        website:clip(x?.website,120), reg:clip(x?.reg,120), footer:clip(x?.footer,300), color:/^#[0-9a-f]{6}$/i.test(String(x?.color||''))?x.color:'#0369A1', logo};
+        website:clip(x?.website,120), reg:clip(x?.reg,120), footer:clip(x?.footer,300), color:/^#[0-9a-f]{6}$/i.test(String(x?.color||''))?x.color:'#0369A1', logo,
+        // Uploaded design: blank space kept for the document (mm from the page edges).
+        mt:Math.min(150,Math.max(0,Math.round(Number(x?.mt??45)))), mb:Math.min(120,Math.max(0,Math.round(Number(x?.mb??30)))), ms:Math.min(50,Math.max(0,Math.round(Number(x?.ms??15))))};
     }).filter(x=>x.name);
     const ids=list.map(x=>x.id); if(new Set(ids).size!==ids.length) return json({error:'Two letterheads have the same id.'},400);
     const data={list, default_id:ids.includes(body.default_id)?body.default_id:(ids[0]||'')};
     await env.DB.prepare(`INSERT INTO uo_letterheads (client_id, data_json, updated_by, updated_at) VALUES (?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET data_json=excluded.data_json, updated_by=excluded.updated_by, updated_at=excluded.updated_at`).bind(cid,JSON.stringify(data),by,ts).run();
+    // Designs of removed letterheads go too.
+    const keep=new Set(ids); for(const lid of await pages()) if(!keep.has(lid)) await env.DB.prepare(`DELETE FROM uo_lh_pages WHERE client_id=? AND lh_id=?`).bind(cid,lid).run();
+    { const pg=await pages(); data.list=data.list.map(x=>({...x, has_page:pg.has(x.id)})); }
     await audit(env,cid,'settings',null,'letterheads',list.map(x=>x.name).join(', ')||'none',by);
     return json(data);
   }

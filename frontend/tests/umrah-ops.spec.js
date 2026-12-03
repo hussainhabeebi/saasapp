@@ -851,8 +851,8 @@ test('Letterheads: two companies with logos; staff choose one when printing a re
     await c.locator('[data-k=name]').fill(name);
     await c.locator('[data-k=address]').fill(addr);
     await c.locator('[data-k=phone]').fill('+974 4000 000' + i);
-    await c.locator('input[type=file]').setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: png });
-    await expect(c.locator('img')).toHaveCount(1);
+    await c.locator('input[type=file][accept="image/png,image/jpeg,image/webp"]').setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: png });
+    await expect(c.locator('img[alt="logo"]')).toHaveCount(1);
   }
   await page.locator('#lhCard [data-lhi="1"] [name=lhDefault]').check();
   await page.click('button:has-text("Save letterheads")');
@@ -940,6 +940,98 @@ test('Trip P&L from the books: Insights table, drill-down, trip card', async ({ 
   await expect(page.locator('#tplBody')).toContainText('Umrah trip sale');
   await page.click('#modal button:has-text("Open the trip")');
   await expect(page.locator('#tripPl')).toContainText('QAR 1,100');
+});
+
+// A tiny zip writer (deflate) for test documents, and a one-page PDF with a coloured header band.
+function zipFiles(files) {
+  const parts = [], central = []; let off = 0;
+  for (const [name, text] of Object.entries(files)) {
+    const nm = Buffer.from(name), raw = Buffer.from(text), data = zlib.deflateRawSync(raw), crc = zlib.crc32(raw);
+    const h = Buffer.alloc(30); h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(8, 8); h.writeUInt32LE(crc, 14); h.writeUInt32LE(data.length, 18); h.writeUInt32LE(raw.length, 22); h.writeUInt16LE(nm.length, 26);
+    const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(8, 10); c.writeUInt32LE(crc, 16); c.writeUInt32LE(data.length, 20); c.writeUInt32LE(raw.length, 24); c.writeUInt16LE(nm.length, 28); c.writeUInt32LE(off, 42);
+    parts.push(h, nm, data); central.push(c, nm); off += 30 + nm.length + data.length;
+  }
+  const cd = Buffer.concat(central), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(Object.keys(files).length, 8); end.writeUInt16LE(Object.keys(files).length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(off, 16);
+  return Buffer.concat([...parts, cd, end]);
+}
+function samplePdf() {
+  const stream = '0 0.4 0.3 rg 0 742 595 100 re f BT /F1 24 Tf 1 1 1 rg 40 790 Td (AL QSWAA GLOBAL TOURS) Tj ET';
+  const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+  let pdf = '%PDF-1.4\n'; const offs = [];
+  objs.forEach((o, i) => { offs.push(pdf.length); pdf += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const x = pdf.length; pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offs.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF`;
+  return Buffer.from(pdf, 'latin1');
+}
+function sampleDocx() {
+  return zipFiles({
+    '[Content_Types].xml': '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+    '_rels/.rels': '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+    'word/document.xml': '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:rPr><w:b/><w:sz w:val="48"/></w:rPr><w:t>AL MANASEEK HAJJ &amp; UMRAH</w:t></w:r></w:p><w:p><w:r><w:t>Street 5, Al Sadd, Doha</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720"/></w:sectPr></w:body></w:document>',
+  });
+}
+
+test('Letterhead design: upload an image design, set margins, documents print on it', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+  await page.click('#tabs >> text=⚙️ Settings');
+  await page.click('#lhCard button:has-text("+ Add company")');
+  const c = page.locator('#lhCard [data-lhi="0"]');
+  await c.locator('[data-k=name]').fill('Al Qswaa Global Tours');
+  await c.locator('input[type=file][accept*="docx"]').setInputFiles({ name: 'design.png', mimeType: 'image/png', buffer: png });
+  await expect(page.locator('#toast')).toContainText('press Save letterheads');
+  await expect(c.locator('img[alt="letterhead design"]')).toHaveCount(1);
+  await c.locator('[data-k=mt]').fill('60');
+  await page.click('button:has-text("Save letterheads")');
+  await expect(page.locator('#toast')).toContainText('Letterheads saved');
+  // A receipt prints on the design with 60 mm kept free at the top.
+  await newDeparture(page);
+  await quickBooking(page, [{ full_name: 'DESIGN TEST' }]);
+  await page.click('#modal button:has-text("+ Take payment")');
+  await page.locator('#payF [name=amount]').fill('100');
+  await page.locator('#payF [name=method]').selectOption({ index: 0 });
+  const pop = page.waitForEvent('popup');
+  await page.click('#modal button:has-text("Save & print receipt")');
+  const doc = await pop;
+  await expect(doc.locator('img.lhbg')).toHaveAttribute('src', /^data:image\/jpeg;base64,/);
+  await expect(doc.locator('table.lhwrap thead div')).toHaveAttribute('style', /height:60mm/);
+  await expect(doc.locator('body')).toContainText('Receipt RC-');
+  await expect(doc.locator('h1')).toHaveCount(0);   // the name / logo header is not printed over the design
+  await doc.close();
+});
+
+test('Letterhead design: a PDF and a Word (.docx) letterhead are converted to the page design', async ({ page }) => {
+  const libs = process.env.UMRAH_LIB_DIR;
+  test.skip(!libs || !fs.existsSync(libs), 'set UMRAH_LIB_DIR to a folder with pdfjs-dist, docx-preview, jszip and html2canvas installed');
+  const map = { 'pdfjs-dist@3.11.174/build/pdf.min.js': 'pdfjs-dist/build/pdf.min.js', 'pdfjs-dist@3.11.174/build/pdf.worker.min.js': 'pdfjs-dist/build/pdf.worker.min.js',
+    'jszip@3.10.1/dist/jszip.min.js': 'jszip/dist/jszip.min.js', 'docx-preview@0.3.2/dist/docx-preview.min.js': 'docx-preview/dist/docx-preview.min.js', 'html2canvas@1.4.1/dist/html2canvas.min.js': 'html2canvas/dist/html2canvas.min.js' };
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.route('https://cdn.jsdelivr.net/npm/**', route => { const k = Object.keys(map).find(k => route.request().url().endsWith(k));
+    return k ? route.fulfill({ contentType: 'application/javascript', body: fs.readFileSync(path.join(libs, 'node_modules', map[k])) }) : route.abort(); });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await page.click('#tabs >> text=⚙️ Settings');
+  for (const [i, name, file] of [[0, 'Al Qswaa', { name: 'qswaa.pdf', mimeType: 'application/pdf', buffer: samplePdf() }], [1, 'Al Manaseek', { name: 'manaseek.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: sampleDocx() }]]) {
+    await page.click('#lhCard button:has-text("+ Add company")');
+    const c = page.locator(`#lhCard [data-lhi="${i}"]`);
+    await c.locator('[data-k=name]').fill(name);
+    await c.locator('input[type=file][accept*="docx"]').setInputFiles(file);
+    await expect(c.locator('img[alt="letterhead design"]')).toHaveCount(1, { timeout: 15000 });
+  }
+  // The PDF's dark-green header band is in the image's top strip; the Word page is mostly white with dark text.
+  const px = await page.evaluate(async () => {
+    const at = async (url, x, y) => { const im = new Image(); im.src = url; await im.decode(); const cv = document.createElement('canvas'); cv.width = im.width; cv.height = im.height; const g = cv.getContext('2d'); g.drawImage(im, 0, 0); return [im.width, im.height, ...g.getImageData(x, y, 1, 1).data.slice(0, 3)]; };
+    const ids = S.lh.list.map(x => x.id).concat(PL.lhEdit.list.map(x => x.id));
+    const pages = Object.entries(S.lhPages);
+    return { pdf: await at(pages[0][1], 600, 60), docxDark: await (async () => { const im = new Image(); im.src = pages[1][1]; await im.decode(); const cv = document.createElement('canvas'); cv.width = im.width; cv.height = im.height; const g = cv.getContext('2d'); g.drawImage(im, 0, 0);
+      const d = g.getImageData(0, 0, im.width, 300).data; let dark = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 100 && d[i + 1] < 100 && d[i + 2] < 100) dark++; return [im.width, im.height, dark]; })() };
+  });
+  expect(px.pdf.slice(0, 2)).toEqual([1240, 1754]);
+  expect(px.pdf[2]).toBeLessThan(40); expect(px.pdf[3]).toBeGreaterThan(70); // green band (0,102,77)
+  expect(px.docxDark.slice(0, 2)).toEqual([1240, 1754]);
+  expect(px.docxDark[2]).toBeGreaterThan(200); // the Word heading text was drawn
 });
 
 test('Modules: Umrah Finance has its own switch, offered only once Umrah Ops is on', async ({ page }) => {
