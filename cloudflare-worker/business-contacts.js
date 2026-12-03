@@ -325,3 +325,41 @@ export function bcIsContactRequest(text){
   if(ASK_RE.some(re=>re.test(t))) return true;
   return t.split(/\s+/).length<=4 && SHORT_ASK_RE.test(t) && !SHORT_NOT_RE.test(t);
 }
+
+// ── Contact reply that reads like a person ───────────────────────────────────────────────────
+// Words that only make up the ask itself ("can you please send me your contact number sir").
+const ASK_FILLER=new Set(('a an the i im i\'m me my you your ur yr u is are am was be can could would will may might please pls plz '
+  +'kindly sir madam maam mam bro hi hello hey ok okay thanks thank yes also and or so just to for of on in at with from '
+  +'give send share need want get have has there any do does tell what whats which how where who whom reach '
+  +'contact contacts number numbers no num phone mobile cell whatsapp telephone tel details detail info email e-mail mail id address '
+  +'talk speak chat connect call calling someone somebody anyone person people human staff member agent team manager '
+  +'representative executive advisor owner real customer care helpline office directly direct possible available now').split(' '));
+// True when the message is only the ask ("Contact number", "give me a staff member contact"), false
+// when it also asks something else ("price of the gold plan? and send your number") — then the AI
+// answers that first and the contact follows. Messages in other scripts count as only the ask.
+export function bcContactAskOnly(text){
+  const t=String(text||'').toLowerCase();
+  if(/[^\x00-\x7F‘’]/.test(t.replace(/[\u{1F000}-\u{1FFFF}☀-➿️]/gu,''))) return true;
+  const rest=t.split(/[^a-z'0-9-]+/).filter(w=>w.length>=3 && !ASK_FILLER.has(w));
+  return rest.length<3;
+}
+// The fixed reply to a contact request: a warm first line naming who will help, then only the ways
+// to reach them, copied exactly from settings. The first line changes with the customer's message so
+// asking twice doesn't get the very same sentence. null when there is nothing to share.
+export function bcContactReply(data,text){
+  if(!data||data.handover_contact===false) return null;
+  const d=bcPickDepartment(data,text);
+  const pick=arr=>arr[[...String(text||'')].reduce((h,ch)=>(h*31+ch.codePointAt(0))>>>0,7)%arr.length];
+  if(d){
+    const name=String(d.name||'').trim(), person=String(d.person||'').trim();
+    const team=name?(/\bteam$/i.test(name)?`our ${name}`:`our ${name} team`):'our team';
+    const who=person?`${person} from ${team}`:team;
+    const lines=[d.phone?`📞 ${d.phone}${d.whatsapp?' (call or WhatsApp)':''}`:'',d.email?`✉️ ${d.email}`:'',d.hours?`🕘 Available ${d.hours}`:''].filter(Boolean);
+    if(!lines.length) return null;
+    const Who=who[0].toUpperCase()+who.slice(1);
+    const lead=pick([`Of course! ${Who} will be happy to help you 😊`,`Sure! You can reach ${who} directly:`,`Happy to help! ${Who} can take care of this for you:`]);
+    return {lead, lines:lines.join('\n')};
+  }
+  const card=bcContactCard(data,text);
+  return card?{lead:pick(['Of course! You can reach us here 😊','Sure! Here is how to reach us:','Happy to help! You can reach us here:']), lines:card}:null;
+}
