@@ -50869,6 +50869,8 @@ export default {
     const cors=corsHeaders(origin, env);
 
     if(request.method==='OPTIONS') return new Response(null, {status:204, headers:cors});
+    // Meta's webhook URL check for Inbox Pro numbers has a 6 s limit — answer before anything else.
+    if(request.method==='GET'&&url.pathname.startsWith('/inbox-pro/wa/webhook/')) return ipHandleRoute(request, env, IP_DEPS, url, ctx);
 
     // Returned as-is, not through the generic res.body/headers reconstruction at the bottom of
     // this function — that rebuild drops the special `webSocket` pairing a 101 response carries,
