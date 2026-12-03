@@ -142,7 +142,7 @@ async function upReadPassport(i,file){
     const r=await api('POST','/umrah-ops/pro/scan?kind=passport',file,file.type||'image/jpeg');
     pxRead(); const p=BF.px[i];
     for(const [k,v] of Object.entries(r.fields)) if(v&&['full_name','passport_no','nationality','dob','gender','passport_expiry'].includes(k)) p[k]=v;
-    p._scan={verified:r.verified,warnings:r.warnings};
+    p._scan={verified:r.verified,warnings:r.warnings}; if(r.scan_key) p.passport_scan_key=r.scan_key;
     pxRender(); toast(r.mrz_valid?'Passport read ✓ — machine-readable zone verified. Please check the details.':'Passport read — please check every field against the passport.',6000);
   }catch(e){ toast(e.message,6000); }
 }

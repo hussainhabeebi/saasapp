@@ -49,6 +49,7 @@ import {handleUmrahFinance,ufPrepareAgentSale,ufAgent,ufInvoicedMap} from './umr
 import {upOn} from './umrah-pro.js';
 import {handleUmrahPro,upOnEvent} from './umrah-pro-routes.js';
 import {handleUmrahPlus,handleUmrahPublic} from './umrah-plus-routes.js';
+import {uoTravellersFromBooking,uoTravellersFromVisa} from './umrah-travellers.js';
 import {plusGuardianIssues,plusDocsMissing} from './umrah-plus.js';
 
 const J=(s,d)=>{ try{ return s?JSON.parse(s):d; }catch(e){ return d; } };
@@ -514,6 +515,7 @@ export async function handleUmrahOps(request,env,deps){
     await env.DB.prepare(`UPDATE uo_visas SET visa_status=?, data_json=?, updated_by=?, updated_at=? WHERE id=?`).bind(b.status,JSON.stringify(next),by,ts,v.id).run();
     if(b.status==='received' && v.visa_status!=='received') await upOnEvent(env,c,cid,deps.waSend,'visa_received',{visa_id:v.id},cfg.currency);
     await audit(env,cid,'visa',v.id,'status',`${v.visa_status} → ${b.status}${b.status==='rejected'?` (${fields.rejection_reason})`:''}`,by);
+    if(b.status==='received') await uoTravellersFromVisa(env,cid,by,v.id);
     return {visa:hideCosts(await loadVisa(v.id),role)};
   };
   if(path.startsWith('/umrah-ops/plus/')){
@@ -701,12 +703,14 @@ export async function handleUmrahOps(request,env,deps){
   if(path==='/umrah-ops/bookings' && method==='POST'){
     if(!uoCan(role,'bookings')) return deny();
     const r=await createBooking(env,cid,by,role,cfg,body,c);
+    if(!r.error) await uoTravellersFromBooking(env,cid,by,r.booking.id);   // 👤 Travellers profiles + documents
     return r.error?fail(r):json(r);
   }
   if(path==='/umrah-ops/bookings' && method==='PATCH'){
     if(!uoCan(role,'bookings')) return deny();
     const lk=await closedTrip(env,cid,{bookingId:body.id}); if(lk) return fail(lk);
     const r=await editBooking(env,cid,by,role,body);
+    if(!r.error) await uoTravellersFromBooking(env,cid,by,body.id);
     return r.error?fail(r):json({ok:true});
   }
   if(path==='/umrah-ops/bookings/action' && method==='POST'){
@@ -778,6 +782,7 @@ export async function handleUmrahOps(request,env,deps){
       try{
         const r=await createBooking(env,cid,by,role,cfg,{...g, agent_id:body.agent_id, departure_id:body.departure_id, bus_id:body.bus_id, mode:body.mode==='waitlist'?'waitlist':'confirm', override_total:undefined, override_reason:undefined},c);
         results.push(r.error?{row:i,error:r.error}:{row:i,ref:r.booking.ref,id:r.booking.id});
+        if(!r.error) await uoTravellersFromBooking(env,cid,by,r.booking.id);
       }catch(e){ results.push({row:i,error:String(e.message||e).slice(0,200)}); }
     }
     return json({results, created:results.filter(r=>r.ref).length, failed:results.filter(r=>r.error).length});
@@ -871,6 +876,7 @@ export async function handleUmrahOps(request,env,deps){
       await audit(env,cid,'visa',row.id,'created',`${ref} ${v.visa_type} · ${total}`,by);
       created.push(rowVisa(row));
     }
+    for(const v of created) await uoTravellersFromVisa(env,cid,by,v.id);
     return json({visas:created});
   }
   if(path==='/umrah-ops/visas' && method==='PATCH'){
@@ -887,6 +893,7 @@ export async function handleUmrahOps(request,env,deps){
     await env.DB.prepare(`UPDATE uo_visas SET full_name=?, passport_no=?, total=?, data_json=?, updated_by=?, updated_at=? WHERE id=?`).bind(full_name,passport_no||'',total,JSON.stringify(rest),by,ts,v.id).run();
     const changed=['full_name','passport_no','passport_expiry','nationality','gender','dob','qid','phone','visa_type','price','discount','cost','visa_number','supplier'].filter(k=>String(prev[k]??'')!==String(r.visa[k]??'')).map(k=>`${k}: ${prev[k]??''}→${r.visa[k]??''}`);
     await audit(env,cid,'visa',v.id,'edited',changed.join(' · ')||'details',by);
+    await uoTravellersFromVisa(env,cid,by,v.id);
     return json({visa:hideCosts(await loadVisa(v.id),role)});
   }
   if(path==='/umrah-ops/visas/status' && method==='POST'){
@@ -950,6 +957,7 @@ export async function handleUmrahOps(request,env,deps){
       await env.DB.prepare(`UPDATE uo_visas SET file_key=?, data_json=?, updated_by=?, updated_at=? WHERE id=?`).bind(key,JSON.stringify(data),by,ts,v.id).run();
       if(old) await env.UMRAH_DOCS.delete(old).catch(()=>{});
       await audit(env,cid,'visa',v.id,'file_uploaded',data.file_name,by);
+      if(v.visa_status==='received') await uoTravellersFromVisa(env,cid,by,v.id);
       return json({visa:hideCosts(await loadVisa(v.id),role)});
     }
     return json({error:'Method not allowed'},405);

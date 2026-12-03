@@ -81,7 +81,7 @@ const TV_MORE=[
   ['departures','📅','Departures'],['tvquotes','🗺️','Quotes'],['tvpackages','📦','Packages'],['tvpkgpro','📦','Travel Packages Pro'],
   ['tvvisa','🛂','Visa & Docs'],['tvumrah','🕌','Umrah'],['tvumrahops','🚌','Umrah & Visa Ops'],['tvlive','✈️','Live Flights'],
   ['tvmodules','🧩','Travel Modules'],
-  ['tvfinance','💰','Finance'],['__classic','↩️','Classic view'],
+  ['__search','🔎','Search'],['tvfinance','💰','Finance'],['__classic','↩️','Classic view'],
 ];
 
 const TV_PREF_KEY=()=>'lv_travel_view_'+clientId;
@@ -261,7 +261,13 @@ function tvBuildDesktopNav(){
   let pushEnd=false;
   const add=el=>{ if(pushEnd){ el.classList.add('tv-end'); pushEnd=false; } nav.appendChild(el); };
   TV_NAV.forEach(item=>{
-    if(item==='end'){ pushEnd=true; return; }
+    if(item==='end'){
+      // 🔎 Search (Ctrl / ⌘ + K) sits first on the right.
+      const sb=document.createElement('button'); sb.type='button'; sb.className='tk-searchbtn tv-end'; sb.id='tvSearchBtn'; sb.title='Search travellers, refs, passports, phones (Ctrl + K)';
+      sb.innerHTML=`<span aria-hidden="true">🔎</span><span class="tv-lbl">Search</span><span class="tk-kbd">${/Mac|iPhone|iPad/.test(navigator.platform)?'⌘':'Ctrl'} K</span>`;
+      sb.addEventListener('click',tvSearchOpen); nav.appendChild(sb);
+      return;
+    }
     if(item==='sep'){
       // No divider at the start, after another divider, or right before the right-hand icons.
       const last=nav.lastElementChild;
@@ -406,6 +412,7 @@ function tvSwitch(mode){
 
 function tvGo(page){
   if(page==='__classic'){ tvSwitch('classic'); return; }
+  if(page==='__search'){ tvSearchOpen(); return; }
   navigate(page);
 }
 
@@ -854,3 +861,34 @@ window.addEventListener('message',e=>{
     if(clientRecord.industry==='travel'){ tvBuildDesktopNav(); tvBuildMobileNav(); }
   }
 });
+
+
+/* ── 🔎 Global search (Ctrl / ⌘ + K) across Trips, Umrah & Visa Ops and Travellers (worker /travel/search,
+   travel-search.js). Framed pages (travel-agency / umrah-ops / profiles / live travel) send their own
+   Ctrl + K up here as {type:'tk:search'}; a picked result opens its tab, then the record inside the frame
+   ({type:'tk:open'} — re-sent until the page has loaded and answers {type:'tk:opened'}). ── */
+const TV_FRAME_FOR={tvtrips:'agencyFrame', tvumrahops:'tvUmrahOpsFrame', profiles:'profilesFrame'};
+function tvSearchOpen(){
+  if(typeof TK==='undefined'||!isTravelView()) return;
+  TK.palette({recentKey:'tk_recent_'+clientId,
+    search:async q=>{ const r=await fetch(`${WORKER_BASE}/travel/search?q=${encodeURIComponent(q)}`,{headers:ncAuthHeaders()}); const d=await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error||'Search failed'); return d; },
+    open:tvSearchGo});
+}
+function tvSearchGo(it){
+  const o=it.open||{}; if(!o.page) return;
+  navigate(o.page);
+  const fid=TV_FRAME_FOR[o.page]; if(!fid) return;
+  const nonce=Math.random().toString(36).slice(2), until=Date.now()+20000;
+  const onAck=e=>{ if(TK.sameOrigin(e)&&e.data?.type==='tk:opened'&&e.data.nonce===nonce){ done=true; window.removeEventListener('message',onAck); } };
+  let done=false; window.addEventListener('message',onAck);
+  (function tick(){
+    if(done||Date.now()>until){ window.removeEventListener('message',onAck); return; }
+    const f=$id(fid);
+    try{ f?.contentWindow?.postMessage({type:'tk:open',kind:o.kind,id:o.id,ref:o.ref,nonce},TK.target()); }catch(e){}
+    setTimeout(tick,400);
+  })();
+}
+document.addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&String(e.key).toLowerCase()==='k'&&typeof isTravelView==='function'&&isTravelView()){ e.preventDefault(); tvSearchOpen(); }
+});
+window.addEventListener('message',e=>{ if(TK.sameOrigin(e)&&e.data?.type==='tk:search') tvSearchOpen(); });

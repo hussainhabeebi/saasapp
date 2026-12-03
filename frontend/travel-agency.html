@@ -10,6 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="travel-kit.css?v=1">
 <style>
 :root{
   --bg:#F0F9FF;--card:#FFFFFF;--ink:#0B2540;--muted:#5B7C93;
@@ -334,7 +335,7 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
   <main>
   <div class="inner">
     <div class="page-pad" id="agencyContent" style="flex:1">
-      <div style="color:var(--muted);font-size:13px;padding:40px 0;text-align:center"><span class="spinner"></span>Loading…</div>
+      <div class="tk-skel" aria-label="Loading" role="status"><i class="t"></i><div class="g"><i></i><i></i><i></i><i></i></div><i class="r"></i><i class="r"></i><i class="r"></i></div>
     </div>
   </div>
   </main>
@@ -987,6 +988,7 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
 </div>
 
 <!-- 📦 Travel Packages Pro — optional Travel Agency add-on, hidden until activated in 🧩 Modules -->
+<script src="travel-kit.js?v=1"></script>
 <script src="packages-pro-ui.js?v=1"></script>
 <script>
 const WORKER_BASE = 'https://leadvyne-api-proxy.leadvyne.workers.dev';
@@ -1129,7 +1131,10 @@ async function init(){
   if(!clientId||!sessionToken){ document.body.innerHTML='<div class="empty-state" style="padding:60px"><div class="empty-icon">🔒</div>Missing client/session — open this page from the Agency tab inside your dashboard.</div>'; return; }
   $id('app').style.display='flex';
   try{
-    clientRecord=await ncGet(`${CONFIG.NOCODB_BASE}/api/v2/tables/${CONFIG.CLIENTS_TABLE_ID}/records/${clientId}`);
+    // ⚡ Account from the Worker's saved D1 copy first (instant), the live NocoDB row right after.
+    const _crUrl=`${CONFIG.NOCODB_BASE}/api/v2/tables/${CONFIG.CLIENTS_TABLE_ID}/records/${clientId}`;
+    clientRecord=await ncGetCopyFirst(_crUrl,fresh=>{ const was=JSON.stringify([clientRecord?.ta_enabled,clientRecord?.ta_table_ids]); clientRecord=fresh; LEAD_CATEGORIES=leadCategoriesFor(clientRecord);
+      if(JSON.stringify([fresh.ta_enabled,fresh.ta_table_ids])!==was) location.reload(); });
     LEAD_CATEGORIES=leadCategoriesFor(clientRecord);
     taLoadTravelSettings();
     taUoRefreshTab();
@@ -1173,7 +1178,7 @@ async function init(){
     renderAgencySubPage(_taPage);
     if(_taPendingNew){ _taPendingNew = false; taOpenNew(_taPage); }
   }catch(e){
-    $id('app').innerHTML=`<div class="empty-state" style="padding:60px"><div class="empty-icon">⚠️</div>Failed to load: ${esc(e.message)}<div style="margin-top:14px"><button class="btn btn-primary btn-sm" onclick="location.reload()">Try again</button></div></div>`;
+    $id('app').innerHTML=`<div style="padding:30px 16px">${TK.state({...TK.errorText(e),action:{label:'Try again',fn:()=>location.reload()}})}</div>`;
   }
 }
 
@@ -1376,6 +1381,16 @@ async function taWithRepair(key,fn){
   }
 }
 
+// A read answered from the Worker's saved copy first (x-nc-copy-first); the live answer follows in the
+// background and is handed to onFresh. No saved copy yet → the normal read.
+async function ncGetCopyFirst(url,onFresh){
+  try{
+    const r=await fetch(url,{headers:ncAuthHeaders({'x-nc-copy-first':'1'})});
+    if(r.ok&&r.headers.get('x-nc-stale')==='1'){ const d=await r.json(); ncGet(url).then(f=>onFresh&&onFresh(f)).catch(()=>{}); return d; }
+    if(r.ok) return r.json();
+  }catch(e){}
+  return ncGet(url);
+}
 async function taFetch(key,limit=500,offset=0){
   if(!taTableIds()[key])return[];
   const d=await taWithRepair(key,id=>ncGet(`${CONFIG.NOCODB_BASE}/api/v2/tables/${id}/records?where=(client_id,eq,${clientId})&limit=${limit}&sort=-CreatedAt&offset=${offset}`));
@@ -2261,7 +2276,8 @@ async function savePkg(){
 }
 
 async function deletePkg(id){
-  if(!confirm('Delete this package?'))return;
+  if(typeof closeAllModals==='function') closeAllModals();
+  if(!await TK.undoWait('Deleting this package…'))return;
   await taDeleteRow('packages',id);_taLoaded=false;await taLoad(['packages']);renderAgencySubPage('packages');
 }
 
@@ -2976,7 +2992,8 @@ function duplicateItin(id){
 }
 
 async function deleteItin(id){
-  if(!confirm('Delete this itinerary?'))return;
+  if(typeof closeAllModals==='function') closeAllModals();
+  if(!await TK.undoWait('Deleting this itinerary…'))return;
   await taDeleteRow('itineraries',id);_taLoaded=false;await taLoad(['itineraries']);renderAgencySubPage('itineraries');
 }
 
@@ -4208,7 +4225,8 @@ async function saveCase(){
 }
 
 async function deleteCase(id){
-  if(!confirm('Delete this case?'))return;
+  if(typeof closeAllModals==='function') closeAllModals();
+  if(!await TK.undoWait('Deleting this case…'))return;
   await taDeleteRow('cases',id);_taLoaded=false;await taLoad(['cases']);renderAgencySubPage('services');
 }
 
@@ -4343,7 +4361,8 @@ function taAfterVisaChange(){
   else renderAgencySubPage('visas');
 }
 async function deleteVisa(id){
-  if(!confirm('Delete this visa?'))return;
+  if(typeof closeAllModals==='function') closeAllModals();
+  if(!await TK.undoWait('Deleting this visa…'))return;
   await taDeleteRow('visas',id);_taLoaded=false;await taLoad(['visas']);taAfterVisaChange();
 }
 
@@ -4420,7 +4439,8 @@ async function saveGroupFare(){
 }
 
 async function deleteGroupFare(id){
-  if(!confirm('Delete this group fare?'))return;
+  if(typeof closeAllModals==='function') closeAllModals();
+  if(!await TK.undoWait('Deleting this group fare…'))return;
   await taDeleteRow('group_fares',id);_taLoaded=false;await taLoad(['group_fares']);renderAgencySubPage('groupfares');
 }
 
@@ -4498,7 +4518,8 @@ async function saveSpecialFare(){
 }
 
 async function deleteSpecialFare(id){
-  if(!confirm('Delete this special fare?'))return;
+  if(typeof closeAllModals==='function') closeAllModals();
+  if(!await TK.undoWait('Deleting this special fare…'))return;
   await taDeleteRow('special_fares',id);_taLoaded=false;await taLoad(['special_fares']);renderAgencySubPage('specialfares');
 }
 
@@ -4581,7 +4602,8 @@ async function saveUmrah(){
 }
 
 async function deleteUmrahGroup(id){
-  if(!confirm('Delete this group?'))return;
+  if(typeof closeAllModals==='function') closeAllModals();
+  if(!await TK.undoWait('Deleting this group…'))return;
   await taDeleteRow('umrah_groups',id);_taLoaded=false;await taLoad(['umrah_groups']);renderAgencySubPage('umrah');
 }
 
@@ -4702,7 +4724,8 @@ function renderTaBookings(){
   </div>
   <div class="ta-card" style="padding:0;overflow:hidden">
     <div id="bookingList">
-      ${list.length?list.map(b=>renderBookingRow(b)).join(''):`<div style="text-align:center;padding:40px;color:var(--muted);font-size:13px">${_taBookings.length?'No trips in this view':'No trips yet. Requests from the WhatsApp booking bot appear here on their own.'}</div>`}
+      ${list.length?list.map(b=>renderBookingRow(b)).join(''):(_taBookings.length?TK.state({icon:'🔎',title:'No trips in this view',text:'Try another filter above, or show every open trip.',action:{label:'Show open trips',fn:()=>taSetTripFilter('open')}})
+        :TK.state({icon:'🎫',title:'No trips yet',text:'Requests from the WhatsApp booking bot appear here on their own — or add one now.',action:{label:'+ New quote',fn:()=>openBookingModal()}}))}
     </div>
   </div>`;
 }
@@ -4730,7 +4753,7 @@ function renderBookingRow(b){
     taTripIsRequest(b)?`<button class="ta-ta" onclick="event.stopPropagation();openBookingModal('${id}','quote')">💰 Quote</button>`:'',
   ].filter(Boolean).join('');
   return `
-  <div class="booking-row${late?' late':''}" onclick="openBookingModal('${id}')">
+  <div class="booking-row${late?' late':''}" data-id="${id}" onclick="openBookingModal('${id}')">
     <div style="width:36px;height:36px;border-radius:10px;background:var(--accent-soft);color:var(--accent-ink);display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0">${b.source==='whatsapp_bot'?'🤖':b.source==='whatsapp_chat'?'💬':'🎫'}</div>
     <div style="flex:1;min-width:0">
       <div style="font-weight:600;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(b.client_name||'—')}</div>
@@ -4835,7 +4858,8 @@ async function saveBooking(){
 }
 
 async function deleteBooking(id){
-  if(!confirm('Delete this booking?'))return;
+  if(typeof closeAllModals==='function') closeAllModals();
+  if(!await TK.undoWait('Deleting this booking…'))return;
   await taDeleteRow('bookings',id);_taLoaded=false;await taLoad(['bookings']);renderAgencySubPage('bookings');
 }
 
@@ -5023,7 +5047,8 @@ async function saveCar(){
 }
 
 async function deleteCar(id){
-  if(!confirm('Delete this car? All its bookings will remain.'))return;
+  if(typeof closeAllModals==='function') closeAllModals();
+  if(!await TK.undoWait('Deleting this car (its bookings stay)…'))return;
   await taDeleteRow('cars',id);_taLoaded=false;await taLoad(['cars', 'car_bookings']);renderAgencySubPage('cars');
 }
 
@@ -5080,7 +5105,8 @@ async function saveCarBooking(){
 }
 
 async function deleteCarBooking(id){
-  if(!confirm('Delete this booking?'))return;
+  if(typeof closeAllModals==='function') closeAllModals();
+  if(!await TK.undoWait('Deleting this booking…'))return;
   await taDeleteRow('car_bookings',id);_taLoaded=false;await taLoad(['cars', 'car_bookings']);renderAgencySubPage('cars');
 }
 
@@ -5738,7 +5764,9 @@ async function saveProperty(){
 }
 
 async function deleteProperty(){
-  if(!_editPropId||!confirm('Delete this property?'))return;
+  if(!_editPropId) return; const _pid=_editPropId;
+  if(typeof closeAllModals==='function') closeAllModals();
+  if(!await TK.undoWait('Deleting this property…'))return; _editPropId=_pid;
   await fetch(`${WORKER_BASE}/ta/properties`,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id:clientId,Id:_editPropId})});
   closeModal('modalProperty');_taLoaded=false;await taLoad(['properties']);renderAgencySubPage('properties');
 }
@@ -5873,6 +5901,32 @@ async function seedAttestDefaults(){
 /* openModal/closeModal/closeAllModals + the #overlay element (see body) — duplicated from
    dashboard.html because every TA modal (below) uses that bottom-sheet .modal/#overlay
    mechanism verbatim, not real-estate.html's simpler .modal-overlay pattern. */
+/* ✈️ Travel kit (travel-kit.js): shared look, Ctrl + K, search results opening a trip, Trips bulk actions. */
+TK.theme(); TK.searchKey();
+TK.onOpen(async m=>{
+  if(m.kind!=='trip') return;
+  for(let i=0;i<60&&!_taReady;i++) await new Promise(r=>setTimeout(r,250));
+  if(_taPage!=='bookings') renderAgencySubPage('bookings');
+  if(!_taBookings.some(b=>String(b.Id)===String(m.id))){ _taLoaded=false; await taLoad(['bookings']); renderAgencySubPage('bookings'); }
+  openBookingModal(String(m.id));
+});
+const _taRenderSub=renderAgencySubPage;
+renderAgencySubPage=function(page){ _taRenderSub(page); if(page==='bookings') taTripsBulk(); };
+function taTripsBulk(){
+  const list=$id('bookingList'); if(!list) return;
+  const trip=id=>_taBookings.find(b=>String(b.Id)===String(id));
+  const cols=['Trip','Client','Phone','Destination / package','Travel','Pax','Status','Currency','Sell price','Paid','Assigned to'];
+  const row=b=>[b.Id,b.client_name||'',b.client_phone||'',b.package_name||b.destination||'',taTripDateText(b),taTripPaxText(b),(TA_TRIP_STATUSES.find(s=>s[0]===taTripStatus(b))||[,taTripStatus(b)])[1],b.currency||'',b.sell_price||'',b.deposit||'',b.assigned_to||''];
+  const after=async()=>{ _taLoaded=false; await taLoad(['bookings']); renderAgencySubPage('bookings'); };
+  TK.bulk({root:list, key:'taTrips', items:'.booking-row', id:el=>el.dataset.id, barHost:list.parentNode.parentNode,
+    actions:[
+      {label:'Change status', options:TA_TRIP_STATUSES.map(s=>[s[0],s[1]]), run:async(ids,els,to)=>{ let ok=0, bad=[]; for(const id of ids){ const b=trip(id); if(!b) continue; try{ await taApplyTripStatus(b,to); ok++; }catch(e){ bad.push(`#${id}`); } } TK.toast(`${ok} trip${ok===1?'':'s'} updated${bad.length?` · not: ${bad.join(', ')}`:''}`); await after(); }},
+      {label:'👤 Assign to me', run:async ids=>{ const me=taMyEmail(); if(!me) return TK.toast('Sign in with your email to take trips.'); for(const id of ids){ try{ await taUpdate('bookings',Number(id),{assigned_to:me}); }catch(e){} } TK.toast(`${ids.length} assigned to you`); await after(); }},
+      {label:'💬 Message', run:ids=>TK.message(ids.map(trip).filter(Boolean).map(b=>({name:b.client_name,phone:b.client_phone})),'Hi {name}, ',{cc:''}), clear:false},
+      {label:'⬇️ Export', run:ids=>TK.exportCsv(`trips-${new Date().toISOString().slice(0,10)}`,cols,ids.map(trip).filter(Boolean).map(row)), clear:false},
+      {label:'🖨️ Print', run:ids=>TK.print(`Trips (${ids.length})`,cols,ids.map(trip).filter(Boolean).map(row)), clear:false},
+    ]});
+}
 function openModal(id){
   $id('overlay').classList.add('show');
   $id(id).classList.add('open');

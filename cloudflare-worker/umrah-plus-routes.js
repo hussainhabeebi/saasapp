@@ -27,6 +27,7 @@
 import {plusConfig,plusPayRule,plusGuardianIssues,plusDocsMissing,plusAutoRooms,plusRoomWarnings,plusSeason,plusAddDays} from './umrah-plus.js';
 import {ufOn,ufTripProfit} from './umrah-finance.js';
 import {accLedgerEnsureSchema,getSettings,ensureCoa,ledgerSync} from './accounting-core.js';
+import {uoTravellerHistory} from './umrah-travellers.js';
 import {umrahAccLink,umrahAccSaveLink,umrahAccEnsureCoa,UMRAH_COA,UMRAH_SOURCE_LABELS} from './umrah-accounting.js';
 
 const J=(s,d)=>{ try{ return s?JSON.parse(s):d; }catch(e){ return d; } };
@@ -379,6 +380,15 @@ export async function handleUmrahPlus(ctx){
     const settings=await getSettings(env,cid);
     return json({from, to, currency:settings.base_currency, trips:list, totals:{revenue:sum('revenue_total'), costs:sum('cost_total'), profit:sum('profit'), deposits_held:sum('deposits_held'), prepaid:sum('prepaid'), pax:sum('pax')},
       ...(one?{}:{other:{visa:{revenue:m2(other.visa.revenue),costs:m2(other.visa.cost)}, unlinked:{revenue:m2(other.unlinked.revenue),costs:m2(other.unlinked.cost)}}})});
+  }
+  // 👤 For the Travellers profile: this traveller's Umrah trips and visas; and stored passport scans.
+  if(path==='/umrah-ops/plus/traveller' && method==='GET') return json(await uoTravellerHistory(env,cid,q.get('profile_id')));
+  if(path==='/umrah-ops/plus/scan' && method==='GET'){
+    const key=String(q.get('key')||'');
+    if(!new RegExp(`^scans/${cid}/[0-9a-f]{24}\\.[a-z]{2,4}$`).test(key)) return json({error:'Not found'},404);
+    if(!env.UMRAH_DOCS) return json({error:'File storage is not set up.'},501);
+    const obj=await env.UMRAH_DOCS.get(key); if(!obj) return json({error:'File missing'},404);
+    return new Response(obj.body,{headers:{'Content-Type':obj.httpMetadata?.contentType||'application/octet-stream','Content-Disposition':'inline','Cache-Control':'private, max-age=3600'}});
   }
   if(path==='/umrah-ops/plus/alerts' && method==='GET'){
     const today=todayIso(), out=[], add=(level,text,go)=>out.push({level,text,go});

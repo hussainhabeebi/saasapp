@@ -204,7 +204,12 @@ export async function handleUmrahPro(request,env,{c,cid,by,role,cfg,json,path,me
     const ai=upParseAiJson(text);
     if(!ai) return json({error:'Could not read this document — try a clearer, straight photo.'},422);
     await audit(env,cid,kind,visa?.id||null,'scanned',kind==='visa'?`visa ${ai.visa_number||'?'}`:'passport read',by);
-    return json(kind==='visa'?upCheckVisa(ai,visa):upMergePassport(ai,today));
+    if(kind==='visa') return json(upCheckVisa(ai,visa));
+    // 👤 The passport copy is kept (when file storage is on) and travels to the Travellers profile.
+    let scan_key='';
+    if(env.UMRAH_DOCS){ const b=new Uint8Array(12); crypto.getRandomValues(b); scan_key=`scans/${cid}/${[...b].map(x=>x.toString(16).padStart(2,'0')).join('')}.${SCAN_TYPES[mime]===1?(mime.split('/')[1]||'bin').replace('jpeg','jpg'):'bin'}`;
+      try{ await env.UMRAH_DOCS.put(scan_key,buf,{httpMetadata:{contentType:mime}}); }catch(e){ scan_key=''; } }
+    return json({...upMergePassport(ai,today), scan_key});
   }
 
   /* photos + ID cards */

@@ -12,10 +12,12 @@ body{display:flex;flex-direction:column;overflow:hidden}.top{height:62px;backgro
 @media(max-width:900px){.side{width:70px}.nav{font-size:0;text-align:center}.nav::first-letter{font-size:20px}.grid{grid-template-columns:repeat(2,1fr)}.formgrid{grid-template-columns:repeat(2,1fr)}.supplier{grid-template-columns:1fr 1fr}.main{padding:14px}.twocol{grid-template-columns:1fr}}
 @media(max-width:520px){.brand{font-size:15px}.grid,.formgrid{grid-template-columns:1fr}.span2,.span4{grid-column:auto}.side{display:none}.offer{grid-template-columns:1fr}.price{text-align:left}.pagehead{align-items:flex-start}.actions{flex-direction:column}}
 </style>
+<link rel="stylesheet" href="travel-kit.css?v=1">
+<script src="travel-kit.js?v=1"></script>
 </head>
 <body>
 <header class="top"><div class="brand">Leadvyne<i>.</i> Travel</div><span class="live">● LIVE AGENCY</span><button class="back" onclick="goLegacy()">← Existing Agency</button></header>
-<div class="shell"><aside class="side" id="nav"></aside><main class="main" id="main"><div class="empty"><span class="spinner"></span><p>Loading Live Agency…</p></div></main></div>
+<div class="shell"><aside class="side" id="nav"></aside><main class="main" id="main"><div class="tk-skel" aria-label="Loading" role="status" style="padding:20px"><i class="t"></i><div class="g"><i></i><i></i><i></i><i></i></div><i class="b"></i></div></main></div>
 <div class="modalback" id="modal"><div class="modal"><div class="modalhd"><h2 id="modalTitle"></h2></div><div class="modalbody" id="modalBody"></div><div class="modalft" id="modalFoot"></div></div></div>
 <script>
 const WORKER_BASE='https://leadvyne-api-proxy.leadvyne.workers.dev';
@@ -301,7 +303,7 @@ function printQuote(id){const q=data.quotes.find(x=>x.id===id);if(!q)return;cons
 async function setQuote(id,status){try{await api('/live-travel/quotes',{method:'PATCH',body:JSON.stringify({id,status})});await refresh();show('quotes')}catch(e){alert(e.message)}}
 function bookingModal(quoteId){openModal('Passenger & booking record',`<div id="merr"></div><p class="sub">Create the booking record after the selected fare has been revalidated. Add the lead passenger now; more passenger tools remain available in booking details.</p><div class="formgrid"><div class="field"><label>Type</label><select id="ptype"><option value="adult">Adult</option><option value="child">Child</option><option value="infant">Infant</option></select></div><div class="field"><label>Title</label><select id="ptitle"><option>Mr</option><option>Ms</option><option>Mrs</option><option>Master</option></select></div><div class="field"><label>First name</label><input id="pfirst"></div><div class="field"><label>Last name</label><input id="plast"></div><div class="field"><label>Date of birth</label><input id="pdob" type="date"></div><div class="field"><label>Nationality</label><input id="pnat"></div><div class="field"><label>Passport number</label><input id="ppass"></div><div class="field"><label>Passport expiry</label><input id="pexp" type="date"></div></div>`,`<button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="createBooking(${quoteId})">Create booking</button>`)}
 async function createBooking(quoteId){try{const passenger={passenger_type:$('ptype').value,title:$('ptitle').value,first_name:$('pfirst').value,last_name:$('plast').value,date_of_birth:$('pdob').value,nationality:$('pnat').value,passport_number:$('ppass').value,passport_expiry:$('pexp').value};const send=confirm_fx_drift=>api('/live-travel/bookings',{method:'POST',body:JSON.stringify({quote_id:quoteId,passengers:[passenger],confirm_fx_drift})});try{await send(false)}catch(err){if(err.code!=='fx_drift'||!confirm(err.message+'\n\nBook at the quoted price anyway?'))throw err;await send(true)}closeModal();await refresh();show('bookings')}catch(e){$('merr').innerHTML=`<div class="error">${esc(e.message)}</div>`}}
-function bookingTable(list){return `<div class="tablewrap" style="margin:0"><table><thead><tr><th>Booking</th><th>Customer</th><th>PNR</th><th>Total</th><th>Payment</th><th>Status</th><th></th></tr></thead><tbody>${list.map(b=>`<tr><td><b>${esc(b.booking_ref)}</b><div class="sub">${esc(b.supplier)}</div></td><td>${esc(b.customer_name||'—')}</td><td>${esc(b.pnr||'Pending')}</td><td>${money(b.total_amount,b.currency)}</td><td>${statusBadge(b.payment_status)}<div class="sub">Due ${money(b.balance_due,b.currency)}</div></td><td>${statusBadge(b.status)}</td><td><button class="btn sm" onclick="bookingDetail(${b.id})">Open</button></td></tr>`).join('')||`<tr><td colspan="7" class="empty">No bookings yet.</td></tr>`}</tbody></table></div>`}
+function bookingTable(list){return `<div class="tablewrap" style="margin:0"><table><thead><tr><th>Booking</th><th>Customer</th><th>PNR</th><th>Total</th><th>Payment</th><th>Status</th><th></th></tr></thead><tbody>${list.map(b=>`<tr data-id="${b.id}"><td><b>${esc(b.booking_ref)}</b><div class="sub">${esc(b.supplier)}</div></td><td>${esc(b.customer_name||'—')}</td><td>${esc(b.pnr||'Pending')}</td><td>${money(b.total_amount,b.currency)}</td><td>${statusBadge(b.payment_status)}<div class="sub">Due ${money(b.balance_due,b.currency)}</div></td><td>${statusBadge(b.status)}</td><td><button class="btn sm" onclick="bookingDetail(${b.id})">Open</button></td></tr>`).join('')||`<tr><td colspan="7" class="empty">No bookings yet.</td></tr>`}</tbody></table></div>`}
 function renderBookings(){$('main').innerHTML=head('Bookings','PNR, tickets, payments and live supplier status')+bookingTable(data.bookings)}
 function customName(){const s=data.suppliers.find(x=>x.supplier==='custom');return s?supplierName(s):'Custom API'}
 function poomasBookingActions(b){
@@ -963,9 +965,37 @@ async function wmSaveMenu(){
 }
 function openModal(title,body,foot){$('modalTitle').textContent=title;$('modalBody').innerHTML=body;$('modalFoot').innerHTML=foot;$('modal').classList.add('show')}
 function closeModal(){$('modal').classList.remove('show')}
-async function refresh(redraw=true){data=await api('/live-travel/bootstrap');if(redraw)show(page)}
-async function init(){drawNav();if(!clientId||!sessionToken){$('main').innerHTML='<div class="empty">🔒 Open Live Agency from the existing Travel Agency module.</div>';return}try{await refresh()}catch(e){$('main').innerHTML=`<div class="empty"><h2>Could not open Live Agency</h2><div class="error">${esc(e.message)}</div><button class="btn" onclick="location.reload()">Retry</button></div>`}}
+// ⚡ The last data shows at once (this browser's copy) while the fresh copy loads.
+const LT_SNAP=`lv_lt_snap_${clientId}`;
+let ltShown=false;   // something real (saved or fresh) is on screen
+async function refresh(redraw=true){
+  if(redraw&&!ltShown){ try{ const c=JSON.parse(localStorage.getItem(LT_SNAP)||'null'); if(c){ data={...data,...c}; ltShown=true; show(page); } }catch(e){} }
+  data=await api('/live-travel/bootstrap'); ltShown=true; try{ localStorage.setItem(LT_SNAP,JSON.stringify(data)); }catch(e){}
+  if(redraw)show(page);
+}
+async function init(){drawNav();if(!clientId||!sessionToken){$('main').innerHTML='<div class="empty">🔒 Open Live Agency from the existing Travel Agency module.</div>';return}try{await refresh()}catch(e){ if(!ltShown) $('main').innerHTML=TK.state({...TK.errorText(e),title:'Could not open Live Agency',action:{label:'Try again',fn:()=>location.reload()}}); }}
 $('modal').addEventListener('click',e=>{if(e.target===$('modal'))closeModal()});init();
+
+/* ✈️ Travel kit: shared look, Ctrl + K, bulk actions on booking tables. */
+TK.theme(); TK.searchKey();
+(function(){
+  const _show=show;
+  show=function(p){ _show(p); ltBulk(); };
+})();
+function ltBulk(){
+  document.querySelectorAll('#main table tbody').forEach((tb,i)=>{
+    if(!tb.querySelector('tr[data-id]')) return;
+    const bk=id=>(data?.bookings||[]).find(b=>String(b.id)===String(id));
+    const cols=['Booking','Supplier','Customer','PNR','Total','Currency','Payment','Balance due','Status'];
+    const row=b=>[b.booking_ref,b.supplier,b.customer_name||'',b.pnr||'',b.total_amount,b.currency,b.payment_status,b.balance_due,b.status];
+    TK.bulk({root:tb, key:'ltBk'+i, items:'tr[data-id]', id:tr=>tr.dataset.id, place:tr=>tr.cells[0], barHost:tb.closest('.tablewrap')?.parentNode,
+      actions:[
+        {label:'💬 Message', run:ids=>TK.message(ids.map(bk).filter(Boolean).map(b=>({name:b.customer_name,phone:b.customer_phone||b.phone||''})),'Hi {name}, ',{cc:''}), clear:false},
+        {label:'⬇️ Export', run:ids=>TK.exportCsv('flight-bookings',cols,ids.map(bk).filter(Boolean).map(row)), clear:false},
+        {label:'🖨️ Print', run:ids=>TK.print(`Flight bookings (${ids.length})`,cols,ids.map(bk).filter(Boolean).map(row)), clear:false},
+      ]});
+  });
+}
 </script>
 </body>
 </html>
