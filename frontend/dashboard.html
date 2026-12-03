@@ -18256,7 +18256,11 @@ async function logsInit(){
     fallback:'background:rgba(255,159,10,.12);color:#b26a00;border:1px solid rgba(255,159,10,.35)'
   };
   typeBadge.reply=typeBadge.replied;
-  const typeLabel={replied:'✓ Replied', reply:'✓ Replied', skipped:'⏭ Skipped', error:'✗ Error', fallback:'⚠️ Fallback reply'};
+  typeBadge.route=typeBadge.fallback;
+  const typeLabel={replied:'✓ Replied', reply:'✓ Replied', skipped:'⏭ Skipped', error:'✗ Error', fallback:'⚠️ Fallback reply', route:'⚠️ Came through Chatwoot'};
+  // Inbox Pro accounts: which road each conversation is on (Leadvyne direct or Chatwoot).
+  const viaChip=v=>v==='direct'?'<span style="font-size:11px;font-weight:600;padding:2px 8px;border-radius:20px;background:rgba(16,185,129,.12);color:#047857;border:1px solid rgba(16,185,129,.3)" title="WhatsApp straight to Leadvyne — no Chatwoot">⚡ Leadvyne direct</span>'
+    :v==='chatwoot'?'<span style="font-size:11px;font-weight:600;padding:2px 8px;border-radius:20px;background:rgba(255,159,10,.12);color:#b26a00;border:1px solid rgba(255,159,10,.35)" title="This conversation runs through Chatwoot">↪ Via Chatwoot</span>':'';
   el.innerHTML=`<div style="display:flex;flex-direction:column;gap:8px">${logs.map(l=>{
     const badge=typeBadge[l.type]||typeBadge.skipped;
     const label=typeLabel[l.type]||esc(l.type);
@@ -18268,6 +18272,7 @@ async function logsInit(){
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
           <span style="font-size:13px;font-weight:600;font-family:monospace;letter-spacing:.5px">${esc(l.phone||'—')}</span>
           <span style="font-size:11px;font-weight:600;padding:2px 8px;border-radius:20px;${badge}">${label}</span>
+          ${l.type==='route'?'':viaChip(l.via)}
         </div>
         ${l.steps?logsTraceBody(l):`${l.reason?`<div style="font-size:12px;color:var(--ink);margin-bottom:2px">${esc(l.reason)}</div>`:''}
         ${l.detail?`<div style="font-size:11px;color:var(--muted)">${esc(l.detail)}</div>`:''}`}
@@ -26786,7 +26791,7 @@ async function deleteHospBooking(id){
 <script src="staff-performance.js?v=1"></script>
 <script src="ads-report.js?v=4"></script>
 <script src="people-contacts.js?v=4"></script>
-<script src="inbox-pro-ui.js?v=2"></script>
+<script src="inbox-pro-ui.js?v=3"></script>
 <script>
 
 /* ── PWA install prompt ──

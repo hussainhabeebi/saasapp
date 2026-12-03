@@ -108,22 +108,31 @@
   }
   function renderOverview(body, chip){
     const st=S.settings, d=st.direct||{}, c=st.config;
-    const manual=d.status==='manual'&&admin()?`<div class="s-note" style="margin-top:10px"><b>Set this in Meta</b> (WhatsApp Manager → your number → Webhook override, or Meta for Developers → WhatsApp → Configuration), then press “I've set it”. Leadvyne also marks it connected by itself when the first message arrives.</div>
-      <div class="ipx-row"><span style="width:110px;font-size:12px">Callback URL</span><span class="ipx-mono" id="ipxHook">${e(d.hook_url)}</span><button class="ipx-btn" data-copy="ipxHook">Copy</button></div>
-      <div class="ipx-row"><span style="width:110px;font-size:12px">Verify token</span><span class="ipx-mono" id="ipxVt">${e(d.verify_token)}</span><button class="ipx-btn" data-copy="ipxVt">Copy</button></div>
-      <div class="ipx-row"><button class="save-btn" id="ipxConfirm">I've set it</button></div>`:'';
+    const chans=st.channels||[];
+    // One row per WhatsApp number: its own switch, status and (when Meta needs it) manual step.
+    const chanRow=(ch, i)=>{
+      const live=st.enabled&&c.wa_direct;
+      const status=!live||!ch.want?'<span class="ipx-chip">Through Chatwoot</span>':directChip({status:ch.status});
+      const manual=live&&ch.want&&ch.status==='manual'&&admin()?`<div class="s-note" style="margin-top:8px"><b>Set this in Meta</b> for ${e(ch.display_phone||ch.name)} (WhatsApp Manager → the number → Webhook override, or Meta for Developers → WhatsApp → Configuration), then press “I've set it”. Leadvyne also marks it connected by itself when the first message arrives.</div>
+        <div class="ipx-row"><span style="width:110px;font-size:12px">Callback URL</span><span class="ipx-mono" id="ipxHook${i}">${e(ch.hook_url)}</span><button class="ipx-btn" data-copy="ipxHook${i}">Copy</button></div>
+        <div class="ipx-row"><span style="width:110px;font-size:12px">Verify token</span><span class="ipx-mono" id="ipxVt${i}">${e(ch.verify_token)}</span><button class="ipx-btn" data-copy="ipxVt${i}">Copy</button></div>
+        <div class="ipx-row"><button class="save-btn" data-confirm="${e(ch.inbox_id)}">I've set it</button></div>`:'';
+      return `<div class="ipx-rule"><div class="ipx-row" style="justify-content:space-between">
+          <div><b>${e(ch.name||'WhatsApp')}</b> <span class="ipx-chip">${e(ch.display_phone||'')}</span>${ch.listed===false?' <span class="ipx-note">(removed from Chatwoot)</span>':''}</div>
+          <label class="ipx-switch" title="Handle this number directly in Leadvyne"><input type="checkbox" data-chan="${e(ch.inbox_id)}" ${ch.want?'checked':''}${dis()}${!live?' disabled':''}><span></span></label></div>
+        <div class="ipx-row">${status}${live&&ch.want&&admin()&&ch.status!=='on'?`<button class="ipx-btn" data-reconnect="${e(ch.inbox_id)}">↻ Connect</button>`:''}${live&&ch.want&&admin()&&ch.status==='on'?`<button class="ipx-btn" data-reconnect="${e(ch.inbox_id)}">↻ Reconnect</button>`:''}</div>
+        ${live&&ch.want&&ch.error?`<div class="ipx-note" style="color:var(--warn,#9A5B12)">${e(ch.error)}</div>`:''}${manual}</div>`;
+    };
     body.innerHTML=card(`📥 Inbox Pro ${chip}`, `
       <div class="s-note">Makes Leadvyne your main inbox: WhatsApp messages arrive here directly and replies go straight to WhatsApp — no Chatwoot in between, so replies are faster and keep working if Chatwoot is slow. Chatwoot stays connected for Instagram and other channels. Adds auto-assignment, teams, availability, business hours, automation rules, satisfaction surveys, push alerts, an activity log and reports.</div>
       <div class="ipx-row">${sw('ipxOn', st.enabled)}<label for="ipxOn"><b>${st.enabled?'Inbox Pro is on':'Turn on Inbox Pro'}</b></label></div>
       <div class="ipx-note">Turning it off goes back to exactly how it works today — WhatsApp is pointed back at Chatwoot. Your teams, rules and reports are kept for next time.</div>
       ${admin()?'':'<div class="s-note" style="margin-top:8px">Only the account owner or an admin can change these settings.</div>'}`)+
       card('💬 Direct WhatsApp', `
-      <div class="ipx-row">${directChip(d)}${d.phone?`<span class="ipx-chip">${e(d.phone)}</span>`:''}</div>
-      ${d.error?`<div class="s-note" style="color:var(--warn,#9A5B12)">${e(d.error)}</div>`:''}
       <div class="ipx-row">${sw('ipxDirect', c.wa_direct)}<label for="ipxDirect">Send and receive WhatsApp directly through Leadvyne</label></div>
-      <div class="ipx-note">Off = Inbox Pro features on top of the classic Chatwoot route.</div>
-      ${st.enabled&&c.wa_direct&&admin()?'<div class="ipx-row"><button class="ipx-btn" id="ipxReconnect">↻ Reconnect / re-check</button></div>':''}
-      ${manual}`)+
+      <div class="ipx-note">Choose the numbers below. A number switched off stays on Chatwoot exactly as today. Off here = Inbox Pro features on top of the classic Chatwoot route for every number.</div>
+      ${chans.map(chanRow).join('')||'<div class="s-note">No WhatsApp number found — connect one in Settings → Channels.</div>'}
+      ${st.enabled&&c.wa_direct&&admin()&&chans.length>1?'<div class="ipx-row"><button class="ipx-btn" id="ipxReconnect">↻ Reconnect all</button></div>':''}`)+
       (st.enabled&&admin()?'<div id="ipxHealth"></div>':'')+
       card('🔔 Alerts', `
       <div class="s-note">Push alerts reach this phone or computer even when Leadvyne is closed (Android app and Chrome, Edge, Firefox, Safari 16.4+).</div>
@@ -140,7 +149,8 @@
         S.settings={...S.settings, enabled:r.enabled, config:r.config, direct:{...S.settings.direct, ...r.direct}};
         S.settings=await api('/inbox-pro/settings');
         S.health=r.health||null;
-        toast(want?(r.direct?.status==='on'?'Inbox Pro is on — WhatsApp now comes straight to Leadvyne':'Inbox Pro is on'):'Inbox Pro is off — back to the classic route');
+        const n=(S.settings.channels||[]).filter(x=>x.want&&x.status==='on').length;
+        toast(want?(n?`Inbox Pro is on — ${n} WhatsApp number${n===1?'':'s'} now come${n===1?'s':''} straight to Leadvyne`:'Inbox Pro is on'):'Inbox Pro is off — every number is back on Chatwoot');
       }catch(err){ toast(err.message, 'error'); }
       render();
     };
@@ -152,8 +162,24 @@
     };
     const rc=body.querySelector('#ipxReconnect');
     if(rc) rc.onclick=async()=>{ rc.disabled=true; try{ await api('/inbox-pro/settings', {method:'PUT', body:JSON.stringify({reconnect:true})}); S.settings=await api('/inbox-pro/settings'); toast('Checked'); }catch(err){ toast(err.message, 'error'); } render(); };
-    const cf=body.querySelector('#ipxConfirm');
-    if(cf) cf.onclick=async()=>{ try{ await api('/inbox-pro/direct/confirm', {method:'POST', body:'{}'}); S.settings=await api('/inbox-pro/settings'); toast('Marked as connected'); }catch(err){ toast(err.message, 'error'); } render(); };
+    body.querySelectorAll('[data-confirm]').forEach(b=>b.onclick=async()=>{ try{ await api('/inbox-pro/direct/confirm', {method:'POST', body:JSON.stringify({inbox_id:b.dataset.confirm})}); S.settings=await api('/inbox-pro/settings'); toast('Marked as connected'); }catch(err){ toast(err.message, 'error'); } render(); });
+    body.querySelectorAll('[data-reconnect]').forEach(b=>b.onclick=async()=>{
+      b.disabled=true; b.textContent='Connecting…';
+      try{ const r=await api('/inbox-pro/settings', {method:'PUT', body:JSON.stringify({reconnect_inbox:b.dataset.reconnect})}); S.health=r.health||null; S.settings=await api('/inbox-pro/settings');
+        const ch=(S.settings.channels||[]).find(x=>x.inbox_id===b.dataset.reconnect); toast(ch?.status==='on'?`${ch.display_phone||ch.name} now comes straight to Leadvyne`:'Checked — see the number for details'); }
+      catch(err){ toast(err.message, 'error'); }
+      render();
+    });
+    body.querySelectorAll('[data-chan]').forEach(i=>i.onchange=async()=>{
+      const on=i.checked, ch=(S.settings.channels||[]).find(x=>x.inbox_id===i.dataset.chan);
+      if(!on&&!confirm(`Give ${ch?.display_phone||ch?.name||'this number'} back to Chatwoot?\n\nIts messages go through Chatwoot again, as before.`)){ i.checked=true; return; }
+      i.disabled=true;
+      try{ const r=await api('/inbox-pro/settings', {method:'PUT', body:JSON.stringify({channels:{[i.dataset.chan]:on}})}); S.health=r.health||null; S.settings=await api('/inbox-pro/settings');
+        const now=(S.settings.channels||[]).find(x=>x.inbox_id===i.dataset.chan);
+        toast(on?(now?.status==='on'?`${now.display_phone||now.name} now comes straight to Leadvyne`:'Switched on — see the number for details'):`${ch?.display_phone||ch?.name} is back on Chatwoot`); }
+      catch(err){ toast(err.message, 'error'); }
+      render();
+    });
     body.querySelectorAll('[data-copy]').forEach(b=>b.onclick=()=>{ const t=document.getElementById(b.dataset.copy)?.textContent||''; navigator.clipboard?.writeText(t).then(()=>toast('Copied')); });
     const hb=body.querySelector('#ipxHealth');
     if(hb) renderHealth(hb);

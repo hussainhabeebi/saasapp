@@ -10161,6 +10161,15 @@ Settings → Connections → **Inbox Pro**.
   `INBOX_PRO_APP_SECRETS` (comma-separated, for numbers connected through another Meta app, e.g.
   Chatwoot's). If none matches, the delivery is accepted only on the account's private callback URL
   and only for that account's own number.
+- **Per WhatsApp number.** Every WhatsApp inbox (Settings → Channels) is handled on its own: its own
+  credentials, webhook link (`/inbox-pro/wa/webhook/<key>`), verify token, revert target and
+  conversations (`ip_channels`; `ip_convs` is keyed by inbox). All numbers are taken over when Inbox Pro
+  is switched on; each can be switched back to Chatwoot in Settings → Inbox Pro → Direct WhatsApp. The
+  bot sees each message under its own inbox id, so per-channel settings (AI Reply, routing) apply.
+- **Route in the logs.** Conversation Logs marks every Inbox Pro conversation ⚡ Leadvyne direct or
+  ↪ Via Chatwoot. A WhatsApp message that reaches Chatwoot for a number set to direct is logged with
+  the reason and fixed automatically (connect / repair); a Chatwoot copy of a message already answered
+  directly is dropped, so the customer gets one reply.
 - **Self-healing.** On a Meta "token expired" (code 190) the token is re-read from the channel and the
   call retried once. Hourly, each Inbox Pro account is re-checked: the webhook is pointed back if it
   drifted, the app re-subscribed, and the owner gets one push alert when something needs a person.
