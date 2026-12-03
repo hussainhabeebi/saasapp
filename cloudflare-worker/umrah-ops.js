@@ -226,6 +226,7 @@ export function uoCleanPassenger(p,i=0){
     blood_group:['','A+','A-','B+','B-','AB+','AB-','O+','O-'].includes(p?.blood_group)?p.blood_group:'',
     emergency_contact:clip(p?.emergency_contact,80),
     medical_notes:clip(p?.medical_notes,300),
+    passport_scan_key:/^scans\/\d+\/[0-9a-f]{24}\.[a-z]{2,4}$/.test(String(p?.passport_scan_key||''))?String(p.passport_scan_key):'',
     phone:clip(p?.phone,30),
     seat_no:clip(p?.seat_no,8),
     room:clip(p?.room,30),
@@ -357,6 +358,7 @@ export function uoVisaTransition(from,to,fields={}){
 }
 export function uoCleanVisa(b,prev={}){
   const o={...prev};
+  if('passport_scan_key' in b) o.passport_scan_key=/^scans\/\d+\/[0-9a-f]{24}\.[a-z]{2,4}$/.test(String(b.passport_scan_key||''))?String(b.passport_scan_key):'';
   for(const [k,n] of Object.entries({full_name:120,nationality:60,visa_type:60,supplier:80,app_ref:60,staff:120,b2b_account:120,
     visa_number:40,rejection_reason:300,notes:1000,qid:20,phone:30})) if(k in b) o[k]=clip(b[k],n);
   if('passport_no' in b) o.passport_no=uoPassportKey(b.passport_no);

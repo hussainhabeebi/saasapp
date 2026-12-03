@@ -529,6 +529,8 @@ test('Cross-links: booking ↔ visa ↔ trip ↔ receipt ↔ refund all open eac
   await page.locator('#pxList .px[data-i="0"] [data-k=full_name]').fill('LINK TEST');
   await page.click('#bkSave');
   await expect(page.locator('#modal')).toContainText('UB-000001');
+  // 👤 The traveller (main contact with a mobile) now has a Travellers profile.
+  await expect(page.locator('#modal')).toContainText('In Travellers');
   // Take a payment so there is a receipt to link from.
   await page.click('#modal button:has-text("+ Take payment")');
   await page.locator('#payF [name=amount]').fill('100');

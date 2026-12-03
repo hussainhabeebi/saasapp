@@ -287,6 +287,7 @@ async function vReadPassport(input){
   try{
     const r=await api('POST','/umrah-ops/pro/scan?kind=passport',file,file.type||'image/jpeg');
     for(const k of ['full_name','passport_no','passport_expiry','nationality','dob','gender']){ const el=box.querySelector(`[name=${k}]`), v=r.fields?.[k]; if(el&&v) el.value=v; }
+    if(r.scan_key){ const k=box.querySelector('[name=passport_scan_key]'); if(k) k.value=r.scan_key; }
     const ok=Object.keys(r.verified||{}).filter(k=>r.verified[k]);
     if(note){ note.style.color=r.warnings?.length?'var(--amber)':'var(--green)'; note.textContent=(r.mrz_valid?'✓ Read and verified from the machine-readable zone. ':'Read — check every field against the passport. ')+(r.warnings||[]).join(' '); }
   }catch(e){ if(note){ note.style.color='var(--red)'; note.textContent=e.message; } else toast(e.message,6000); }

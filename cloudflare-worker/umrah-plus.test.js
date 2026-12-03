@@ -357,3 +357,37 @@ test('letterhead design: an uploaded page image per letterhead, with print margi
   await call('boss@x.com','POST','/umrah-ops/plus/letterheads',{list:[{id:'manaseek',name:'Al Manaseek'}]});
   assert.equal((await call('sales@x.com','GET','/umrah-ops/plus/letterheads/page?id=qswaa')).body.data,'');
 });
+
+test('travellers: bookings and visas create / reuse Travellers profiles and keep passport, QID and visa there', async ()=>{
+  const {call,env}=umrahTestEnv({umrah_ops_enabled:'Yes'});
+  const d=(await call('ops@x.com','POST','/umrah-ops/departures',{package:'7 days',depart_date:'2027-02-01',rate_adult:800,visa_rate:200,buses:[{allocated:20}]})).body.departure;
+  const bus=(await call('ops@x.com','GET',`/umrah-ops/departure?id=${d.id}`)).body.buses[0];
+  const bk=(await call('sales@x.com','POST','/umrah-ops/bookings',{departure_id:d.id,bus_id:bus.id,main_name:'Jafar Sathik',main_phone:'+974 5550 1111',passengers:[
+    {full_name:'JAFAR SATHIK METHAN',passport_no:'c2443432',passport_expiry:'2031-05-01',nationality:'INDIA',gender:'male',dob:'1980-02-02',qid:'28035600001',qid_expiry:'2027-09-01',relationship:'main'},
+    {full_name:'NISVAN FATHIMA',passport_no:'R8951528',passport_expiry:'2030-01-01',relationship:'spouse'},
+    {full_name:'NO PASSPORT CHILD',pax_type:'child'}]})).body.booking;
+  const profs=env.DB.raw.prepare(`SELECT * FROM pp_profiles WHERE client_id=7 ORDER BY id`).all();
+  assert.deepEqual(profs.map(p=>p.name),['JAFAR SATHIK METHAN','NISVAN FATHIMA']);   // no passport, no mobile → no profile
+  assert.equal(profs[0].date_of_birth,'1980-02-02'); assert.equal(profs[0].phone_key,'455501111'); assert.match(profs[0].family_group,/UB-000001/);
+  assert.equal(JSON.parse(profs[0].data_json).relation,'self');
+  const docs=env.DB.raw.prepare(`SELECT type, number, expiry_date, profile_id FROM pp_documents WHERE client_id=7 ORDER BY id`).all();
+  assert.deepEqual(docs.map(x=>[x.type,x.number,x.expiry_date]),[['passport','C2443432','2031-05-01'],['residence','28035600001','2027-09-01'],['passport','R8951528','2030-01-01']]);
+  // The booking keeps the link.
+  const ps=(await call('sales@x.com','GET',`/umrah-ops/booking?id=${bk.id}`)).body.passengers;
+  assert.equal(ps[0].pp_profile_id,profs[0].id);
+  // A later visa application with the same passport reuses the profile; once received, the visa is a document.
+  const v=(await call('sales@x.com','POST','/umrah-ops/visas',{visa_type:'Saudi multiple entry',price:550,applicants:[{full_name:'Jafar S Methan',passport_no:'C2443432'}]})).body.visas[0];
+  assert.equal(env.DB.raw.prepare(`SELECT COUNT(*) n FROM pp_profiles WHERE client_id=7`).get().n,2);
+  await call('ops@x.com','POST','/umrah-ops/visas/status',{id:v.id,status:'received',visa_number:'6178780658',valid_until:'2027-12-01'});
+  const visaDoc=env.DB.raw.prepare(`SELECT * FROM pp_documents WHERE client_id=7 AND type='visa'`).get();
+  assert.equal(visaDoc.profile_id,profs[0].id); assert.equal(visaDoc.number,'6178780658'); assert.equal(JSON.parse(visaDoc.data_json).visa_country,'Saudi Arabia');
+  // Filled fields aren't overwritten by a later, different spelling.
+  assert.equal(env.DB.raw.prepare(`SELECT name FROM pp_profiles WHERE id=?`).get(profs[0].id).name,'JAFAR SATHIK METHAN');
+  // History for the Travellers profile.
+  const h=(await call('sales@x.com','GET',`/umrah-ops/plus/traveller?profile_id=${profs[0].id}`)).body;
+  assert.deepEqual(h.bookings.map(b=>b.ref),[bk.ref]);
+  // The standalone visa and the one the booking made for him (visa required on the trip).
+  assert.deepEqual(h.visas.map(x=>x.ref).sort(),[v.ref,'UV-000001'].sort());
+  // Scans only by this account's key format.
+  assert.equal((await call('sales@x.com','GET','/umrah-ops/plus/scan?key=scans/8/aaaaaaaaaaaaaaaaaaaaaaaa.jpg')).status,404);
+});
