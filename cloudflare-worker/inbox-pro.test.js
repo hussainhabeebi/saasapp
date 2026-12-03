@@ -8,7 +8,7 @@ import {
   IP_CONV_BASE, IP_MSG_BASE, ipConfig, ipSanitizeConfig, ipInterceptTarget, ipChatwootToGraph, ipMetaToChatwootBody, ipMetaMessageText,
   ipInHours, ipRuleMatches, ipPickAgent, ipCsatScore, ipNextStatus, ipReportCompute, ipVapidJwt, b64url, ipSanitizeRule,
   ipInstallFetch, ipBind, ipEnsure, ipState, ipStateForget, ipConvFor, ipProcessWebhook, ipHandleRoute, ipAfterMessage, ipBeforeEngine, ipAfterAct,
-  ipIsDirectConvId, ipReadiness, ipCron, ipAppSecrets, ipCredsForget,
+  ipIsDirectConvId, ipReadiness, ipCron, ipAppSecrets, ipCredsForget, ipNoteChatwootDelivery, ipChannels,
 } from './inbox-pro.js';
 import { engineParseChatwootPayload } from './worker.js';
 
@@ -484,7 +484,7 @@ describe('smooth switch-on: secrets, webhook and credentials', ()=>{
     assert.equal(h.checks.find(x=>x.key==='webhook').level, 'ok');
     assert.equal(pointed, 'https://api.example.com/inbox-pro/wa/webhook/HOOK');
     assert.equal(subscribed, true);
-    assert.equal(db.prepare('SELECT prev_override FROM ip_settings').get().prev_override, 'https://cw.example.com/webhooks/whatsapp/+919847000000');
+    assert.equal(db.prepare('SELECT prev_override FROM ip_channels').get().prev_override, 'https://cw.example.com/webhooks/whatsapp/+919847000000');
     assert.equal(h.checks.find(x=>x.key==='wa_creds').detail, '+91 98470 00000 · Acme · quality green');
     // token revoked: the sweep flags an error and audits one alert, not one per run
     graph=async ()=>Response.json({error:{message:'expired', code:190}}, {status:401});
@@ -494,6 +494,144 @@ describe('smooth switch-on: secrets, webhook and credentials', ()=>{
     await ipCron(env, deps, null);
     const alerts=db.prepare(`SELECT detail FROM ip_audit WHERE action='health.alert'`).all();
     assert.equal(alerts.length, 1);
-    assert.match(alerts[0].detail, /WhatsApp number and token/);
+    assert.match(alerts[0].detail, /Number and token/);
+  });
+});
+
+describe('which road a WhatsApp message took', ()=>{
+  beforeEach(()=>fresh());
+  const cwBody=(extra={})=>({message_type:'incoming', source_id:'wamid.CW1', conversation:{id:530, channel:'Channel::Whatsapp'}, inbox:{id:11}, ...extra});
+  const parsed={phone:'919999988888', convId:530, text:'Live Flights'};
+  test('Inbox Pro on but Meta still sends to Chatwoot: answered as before, marked in the logs, repair started', async ()=>{
+    db.prepare(`INSERT INTO ip_settings (client_id, enabled, config, direct_status, wa_phone_id, hook_key, verify_token) VALUES (?,?,?,?,?,?,?)`).run(CID, 1, '{}', 'manual', 'PHONE1', 'HOOK', 'VT');
+    ipStateForget(CID);
+    const logs=[]; deps.logRoute=async (env, cid, phone, convId, reason, detail)=>{ logs.push({phone, convId, reason, detail}); };
+    const waits=[]; const ctx={waitUntil:p=>waits.push(p)};
+    assert.equal(await ipNoteChatwootDelivery(env, deps, {...CLIENT}, cwBody(), parsed, ctx), 'chatwoot');
+    await Promise.all(waits);
+    assert.equal(logs.length, 1);
+    assert.equal(logs[0].reason, 'inbox-pro-via-chatwoot');
+    assert.match(logs[0].detail, /set in Meta by hand/);
+    assert.equal(db.prepare(`SELECT COUNT(*) n FROM ip_audit WHERE action='route.chatwoot'`).get().n, 1);
+    assert.equal(waits.length, 1, 'webhook repair started');
+    // next message: still marked in the logs, but no second audit / repair within 10 minutes
+    await ipNoteChatwootDelivery(env, deps, {...CLIENT}, cwBody({source_id:'wamid.CW2'}), parsed, ctx);
+    assert.equal(logs.length, 2);
+    assert.equal(db.prepare(`SELECT COUNT(*) n FROM ip_audit WHERE action='route.chatwoot'`).get().n, 1);
+  });
+  test('a Chatwoot copy of a message already answered directly is dropped (one reply, not two)', async ()=>{
+    await enable();
+    const body=metaBody([{from:'919999988888', id:'wamid.CW1', type:'text', text:{body:'Live Flights'}}]);
+    await ipProcessWebhook(env, deps, body, JSON.stringify(body), '', 'https://api.example.com', null);
+    const logs=[]; deps.logRoute=async (env, cid, phone, convId, reason)=>{ logs.push(reason); };
+    assert.equal(await ipNoteChatwootDelivery(env, deps, {...CLIENT}, cwBody(), parsed, null, {waitMs:0}), 'duplicate');
+    assert.deepEqual(logs, ['inbox-pro-duplicate']);
+    // a message the direct path never saw is answered through Chatwoot rather than lost
+    assert.equal(await ipNoteChatwootDelivery(env, deps, {...CLIENT}, cwBody({source_id:'wamid.ONLYCW'}), parsed, null, {waitMs:20, pollMs:5}), 'chatwoot');
+  });
+  test('Instagram, direct conversations and accounts without Inbox Pro are left alone', async ()=>{
+    assert.equal(await ipNoteChatwootDelivery(env, deps, {...CLIENT}, cwBody(), parsed, null), null); // Inbox Pro off
+    await enable();
+    assert.equal(await ipNoteChatwootDelivery(env, deps, {...CLIENT}, cwBody({conversation:{id:531, channel:'Channel::Instagram'}}), parsed, null), null);
+    assert.equal(await ipNoteChatwootDelivery(env, deps, {...CLIENT}, cwBody(), {...parsed, convId:IP_CONV_BASE+1}, null), null);
+  });
+});
+
+describe('each WhatsApp number on its own', ()=>{
+  // Three numbers like a real travel account: main (11), Travel Days (12), Travel Days WhatsApp (13).
+  const NUMS={'11':{wa_phone_id:'PHONE1', display_phone:'+971568066069', name:'Poomas'}, '12':{wa_phone_id:'PHONE2', display_phone:'+971551600630', name:'Poomas Travel Days'},
+    '13':{wa_phone_id:'PHONE3', display_phone:'+971581301595', name:'Poomas Travel Days WhatsApp'}};
+  let webhooks;
+  beforeEach(async ()=>{
+    await fresh();
+    deps.channels=async ()=>Object.entries(NUMS).map(([inbox_id, n])=>({inbox_id, name:n.name, display_phone:n.display_phone}));
+    deps.creds=async (env, c, inbox)=>NUMS[inbox]?{inbox_id:inbox, wa_phone_id:NUMS[inbox].wa_phone_id, wa_token:'TOK'+inbox, waba_id:'WABA1', display_phone:NUMS[inbox].display_phone}:null;
+    deps.clientForPhoneNumberId=async (env, pid)=>Object.values(NUMS).some(n=>n.wa_phone_id===pid)?{...CLIENT}:null;
+    webhooks={};
+    graph=async (url, init)=>{
+      const pid=url.split('/v24.0/')[1].split(/[/?]/)[0];
+      if(url.includes('fields=display_phone_number')) return Response.json({display_phone_number:Object.values(NUMS).find(n=>n.wa_phone_id===pid)?.display_phone, webhook_configuration:{phone_number:webhooks[pid]||`https://cw.example.com/webhooks/whatsapp/${pid}`}});
+      if(init?.method==='POST'&&/^PHONE\d$/.test(pid)&&url.endsWith(pid)){ webhooks[pid]=JSON.parse(init.body).webhook_configuration.override_callback_uri; return Response.json({success:true}); }
+      if(url.includes('/messages')) return Response.json({messages:[{id:'wamid.OUT'+calls.length}]});
+      if(url.includes('subscribed_apps')) return Response.json({data:[{id:'1'}]});
+      return Response.json({});
+    };
+  });
+  const put=body=>ipHandleRoute(req('/inbox-pro/settings', {method:'PUT', body}), env, deps, new URL('https://api.example.com/inbox-pro/settings')).then(r=>r.json());
+  const metaFor=(pid, display, id, text)=>({object:'whatsapp_business_account', entry:[{id:'WABA1', changes:[{field:'messages', value:{messaging_product:'whatsapp',
+    metadata:{phone_number_id:pid, display_phone_number:display}, contacts:[{wa_id:'919999988888', profile:{name:'Aiingo'}}], messages:[{from:'919999988888', id, type:'text', text:{body:text}}]}}]}]});
+
+  test('switching on takes over every number, each with its own webhook link', async ()=>{
+    const d=await put({enabled:true});
+    assert.deepEqual(d.channels.map(x=>[x.inbox_id, x.status]), [['11', 'on'], ['12', 'on'], ['13', 'on']]);
+    const keys=Object.values(webhooks).map(u=>u.split('/').pop());
+    assert.equal(new Set(keys).size, 3);
+    assert.match(webhooks.PHONE3, /\/inbox-pro\/wa\/webhook\//);
+  });
+  test('a message to the third number reaches the bot as that number, and the reply goes out from it', async ()=>{
+    await put({enabled:true});
+    const body=metaFor('PHONE3', '971581301595', 'wamid.T1', 'Live Flights');
+    await ipProcessWebhook(env, deps, body, JSON.stringify(body), '', 'https://api.example.com', null);
+    assert.equal(delivered.length, 1);
+    assert.equal(delivered[0].inbox.id, 13, 'per-channel settings like AI Reply apply');
+    assert.equal(delivered[0].conversation.inbox_id, 13);
+    // same customer on the main number is a separate conversation
+    const main=metaFor('PHONE1', '971568066069', 'wamid.M1', 'Hi');
+    await ipProcessWebhook(env, deps, main, JSON.stringify(main), '', 'https://api.example.com', null);
+    assert.notEqual(delivered[1].conversation.id, delivered[0].conversation.id);
+    assert.equal(delivered[1].inbox.id, 11);
+    calls=[];
+    await fetch(`https://cw.example.com/api/v1/accounts/3/conversations/${delivered[0].conversation.id}/messages`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({content:'Where are you flying from?', message_type:'outgoing'})});
+    const sent=calls.find(c=>c.url.endsWith('/messages'));
+    assert.match(sent.url, /\/PHONE3\/messages$/);
+    assert.equal(sent.init.headers.Authorization, 'Bearer TOK13');
+  });
+  test('one number switched off stays on Chatwoot; the others stay direct', async ()=>{
+    await put({enabled:true});
+    const d=await put({channels:{'12':false}});
+    assert.equal(d.channels.find(x=>x.inbox_id==='12').status, 'off');
+    assert.equal(d.channels.find(x=>x.inbox_id==='12').want, false);
+    assert.equal(webhooks.PHONE2, 'https://cw.example.com/webhooks/whatsapp/PHONE2', 'its old webhook is restored');
+    const body=metaFor('PHONE2', '971551600630', 'wamid.X', 'Hello');
+    await ipProcessWebhook(env, deps, body, JSON.stringify(body), '', 'https://api.example.com', null);
+    assert.equal(delivered.length, 0);
+    assert.ok(calls.some(c=>c.url==='https://cw.example.com/webhooks/whatsapp/+971551600630'));
+    // a Chatwoot delivery on that number is expected there — nothing logged
+    const logs=[]; deps.logRoute=async (...a)=>logs.push(a);
+    assert.equal(await ipNoteChatwootDelivery(env, deps, {...CLIENT}, {source_id:'wamid.X', conversation:{id:9, channel:'Channel::Whatsapp'}, inbox:{id:12}}, {phone:'919999988888', convId:9}, null), null);
+    assert.equal(logs.length, 0);
+  });
+  test('a number switched on but not connected yet connects itself on its next Chatwoot message', async ()=>{
+    // Inbox Pro was switched on when only the main number was set up (first release).
+    db.prepare(`INSERT INTO ip_settings (client_id, enabled, config, direct_status, wa_phone_id, hook_key, verify_token) VALUES (?,?,?,?,?,?,?)`).run(CID, 1, '{}', 'on', 'PHONE1', 'H'.repeat(24), 'VT');
+    ipStateForget(CID);
+    const logs=[]; deps.logRoute=async (env, cid, phone, convId, reason, detail)=>logs.push({reason, detail});
+    const waits=[];
+    const r=await ipNoteChatwootDelivery(env, deps, {...CLIENT}, {source_id:'wamid.CW13', conversation:{id:530, channel:'Channel::Whatsapp'}, inbox:{id:13}}, {phone:'919999988888', convId:530}, {waitUntil:p=>waits.push(p)});
+    assert.equal(r, 'chatwoot');
+    assert.match(logs[0].detail, /^Poomas Travel Days WhatsApp: This number is not switched over/);
+    await Promise.all(waits);
+    assert.match(webhooks.PHONE3, /\/inbox-pro\/wa\/webhook\//);
+    const rows=db.prepare('SELECT inbox_id, status, hook_key FROM ip_channels ORDER BY inbox_id').all();
+    assert.equal(rows.find(x=>x.inbox_id==='11').hook_key, 'H'.repeat(24), 'the main number keeps its first-release webhook link');
+    assert.equal(rows.find(x=>x.inbox_id==='13').status, 'on');
+  });
+  test('turning Inbox Pro off gives every number back to Chatwoot', async ()=>{
+    await put({enabled:true});
+    const d=await put({enabled:false});
+    assert.ok(d.channels.every(x=>x.status==='off'));
+    for(const pid of ['PHONE1', 'PHONE2', 'PHONE3']) assert.equal(webhooks[pid], `https://cw.example.com/webhooks/whatsapp/${pid}`);
+  });
+  test('first-release conversations move to the per-number table with their ids', async ()=>{
+    const raw=new DatabaseSync(':memory:');
+    raw.exec(`CREATE TABLE ip_convs (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, phone TEXT NOT NULL, name TEXT NOT NULL DEFAULT '',
+      last_in_wamid TEXT NOT NULL DEFAULT '', last_in_at INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, UNIQUE(client_id, phone));
+      INSERT INTO ip_convs (id, client_id, phone, created_at) VALUES (5, 7, '919999988888', 'x');`);
+    const e2={DB:d1(raw)};
+    assert.equal(await ipEnsure(e2), true);
+    const row=raw.prepare('SELECT id, inbox_id, phone FROM ip_convs').get();
+    assert.deepEqual({...row}, {id:5, inbox_id:'', phone:'919999988888'});
+    const conv=await ipConvFor(e2, 7, '919999988888', '', '');
+    assert.equal(conv.conv_id, IP_CONV_BASE+5);
   });
 });

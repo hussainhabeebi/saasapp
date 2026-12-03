@@ -27,7 +27,7 @@ import {shopifySyncHandleRoute,shopifySyncOnWebhook,SHOPIFY_SYNC_WEBHOOK_TOPICS,
 import {shopFlowParse,shopFlowIsGreeting,shopFlowIsTrackRequest,shopFlowOrderNumber,shopFlowIsPurchaseIntent,shopFlowInStock,shopFlowMoney,shopFlowMenuItems,shopFlowFindCategory,shopFlowCategoryProducts,shopFlowFindProduct,shopFlowProductHandle,shopFlowSizeOptions,shopFlowMatchOption,shopFlowCartLink,shopFlowProductCaption,shopFlowPhoneKey,shopFlowOrderSummary,shopFlowCustomerOrders,shopFlowProductId} from './shopify-flow.js';
 import {waShopHandleRoute,waShopMaybeSendCatalog,waShopDailySync,waShopLoadClient,waShopOnInbound,WA_SHOP_CONFIG_FIELD} from './wa-commerce.js';
 import {chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd} from './chats-v2.js';
-import {ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron} from './inbox-pro.js';
+import {ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipState} from './inbox-pro.js';
 // Inbox Pro: answers Chatwoot API calls for Leadvyne-direct WhatsApp conversations (a reserved id
 // range only — every other request goes to the network unchanged). See inbox-pro.js.
 ipInstallFetch();
@@ -33547,7 +33547,16 @@ async function handleEngineLogsList(request, env){
   // The detailed rows replace the summary "replied" rows for the same time span.
   const traceSince=traceRows.length?traceRows[traceRows.length-1].at:null;
   if(traceSince) repliedRows=repliedRows.filter(r=>new Date(r.at)<new Date(traceSince));
-  const merged=[...skipRows, ...repliedRows, ...traceRows].sort((a,b)=>new Date(b.at)-new Date(a.at)).slice(0, limit);
+  const ipOn=(await ipState(env, payload.cid).catch(()=>null))?.enabled;
+  const merged=[...skipRows, ...repliedRows, ...traceRows].sort((a,b)=>new Date(b.at)-new Date(a.at)).slice(0, limit)
+    .map(r=>{
+      if(!ipOn&&r.reason!=='inbox-pro-via-chatwoot') return r;
+      // Inbox Pro: which road the conversation is on — Leadvyne direct or Chatwoot.
+      const via=r.convId?(ipIsDirectConvId(r.convId)?'direct':'chatwoot'):null;
+      if(r.reason==='inbox-pro-via-chatwoot') return {...r, type:'route', via:'chatwoot', reason:'Inbox Pro: this WhatsApp message came through Chatwoot, not Leadvyne direct'};
+      if(r.reason==='inbox-pro-duplicate') return {...r, via:'chatwoot', reason:'Inbox Pro: Chatwoot copy ignored — already answered through Leadvyne direct'};
+      return via?{...r, via}:r;
+    });
   return json({ok:true, logs:merged});
 }
 
@@ -34404,6 +34413,10 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
   try{
     const parsed=engineParseChatwootPayload(body);
     if(!parsed){ await logEngineSkip(env, clientId, null, null, 'not-actionable', engineChatwootPayloadSkipReason(body)); return json({ok:true, skipped:'not-actionable'}); }
+    // Inbox Pro: a WhatsApp message that came through Chatwoot while the account is set to direct is
+    // logged (and the webhook repaired); a Chatwoot copy of a message already answered directly is
+    // dropped so the customer gets one reply.
+    if(await ipNoteChatwootDelivery(env, IP_DEPS, c, body, parsed, ctx).catch(()=>null)==='duplicate') return json({ok:true, skipped:'inbox-pro-duplicate'});
     // Inbox Pro: a tap on the satisfaction-survey buttons is recorded, not answered by the bot.
     const ipHandled=await ipBeforeEngine(env, IP_DEPS, c, parsed).catch(()=>null);
     if(ipHandled){ await logEngineSkip(env, clientId, parsed.phone, parsed.convId, `inbox-pro-${ipHandled}`); return json({ok:true, handled:`inbox-pro-${ipHandled}`}); }
@@ -45380,11 +45393,15 @@ const IP_DEPS={
   json, requireSession, getClientById,
   access:(c, email)=>chatsV2Access(c, email),
   agents:c=>chatsV2Agents(c),
-  creds:(env, c)=>resolveOrDetectMetaCredentials(env, c, c.Id, {inbox_id:c.chatwoot_inbox_id}),
+  // Credentials of one WhatsApp number (Chatwoot inbox); the account's main number by default.
+  creds:(env, c, inbox)=>resolveOrDetectMetaCredentials(env, c, c.Id, {inbox_id:inbox||c.chatwoot_inbox_id}),
+  // Every WhatsApp number on the account (Settings → Channels), each handled on its own.
+  channels:async (env, c)=>(await chatsInboxDirectory(c)).filter(ib=>ib.channel_type==='Channel::Whatsapp')
+    .map(ib=>({inbox_id:String(ib.id), name:ib.name||'', display_phone:ib.phone_number||''})),
   // Meta rejected the stored token: read the current one from the Chatwoot WhatsApp inbox (where a
   // reconnect rotates it) and save it, then fall back to the usual lookup.
-  refreshCreds:async (env, c)=>{
-    const inboxId=String(c.chatwoot_inbox_id||'');
+  refreshCreds:async (env, c, inbox)=>{
+    const inboxId=String(inbox||c.chatwoot_inbox_id||'');
     const cur=resolveMetaCredentials(c, {inbox_id:inboxId});
     if(inboxId&&c.chatwoot_base&&c.chatwoot_account_id&&c.chatwoot_token){
       try{
@@ -45414,6 +45431,8 @@ const IP_DEPS={
   },
   clientForPhoneNumberId:(env, pid)=>travelCrmEchoDeps(env).clientForPhoneNumberId(pid),
   verifySig:verifyWebhookSignature,
+  // A line in Settings → Conversation Logs.
+  logRoute:(env, cid, phone, convId, reason, detail)=>logEngineSkip(env, cid, phone, convId, reason, detail),
   // An inbound WhatsApp message, shaped like Chatwoot's webhook, into the same bot entry point
   // (burst aggregation included) a Chatwoot delivery uses.
   deliverInbound:(env, c, body, ctx)=>{
