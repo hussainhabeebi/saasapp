@@ -566,6 +566,35 @@ body{font-family:var(--body);background:var(--bg);color:var(--ink);min-height:10
   </div>
 </div>
 
+<!-- RECOVER WHATSAPP MODAL — connects a number Meta's Embedded Signup finished but this app never
+     received (orphaned), using Onshope's System User token. See handleAdminWaRecover in worker.js. -->
+<div id="warec-overlay" class="overlay hidden">
+  <div class="edit-modal" style="max-width:760px">
+    <div class="edit-modal-header">
+      <h2 id="warec-modal-title">Recover WhatsApp</h2>
+      <button class="btn-close" id="warec-modal-close" title="Close">✕</button>
+    </div>
+    <div class="edit-modal-body">
+      <div class="muted small" style="margin-bottom:.6rem">WhatsApp accounts customers have shared with Onshope through Connect WhatsApp. A number marked <b>Not connected</b> finished Meta's window but never reached any client — recover it into this client to create its Chatwoot inbox, register it and save its credentials.</div>
+      <div class="filter-bar">
+        <input type="search" id="warec-search" placeholder="Filter by business, account or number…" style="flex:1;min-width:180px">
+        <label class="small" style="display:flex;gap:.3rem;align-items:center"><input type="checkbox" id="warec-orphans" checked> Not connected only</label>
+        <button class="btn-mini" id="warec-reload">↻ Reload</button>
+      </div>
+      <div class="filter-bar">
+        <input type="search" id="warec-waba" inputmode="numeric" placeholder="Look up one account by WABA ID (from the customer or Meta)…" style="flex:1;min-width:180px">
+        <button class="btn-mini" id="warec-waba-go">🔍 Look up</button>
+      </div>
+      <div class="filter-bar" style="align-items:flex-start">
+        <button class="btn-mini" id="warec-fix" title="Points this client's WhatsApp numbers' incoming messages at their Chatwoot inboxes">🔧 Fix incoming messages for this client</button>
+        <div id="warec-fix-result" class="small" style="flex:1;min-width:200px"></div>
+      </div>
+      <div id="warec-warn"></div>
+      <div id="warec-body"></div>
+    </div>
+  </div>
+</div>
+
 <!-- DELETE MODAL -->
 <div id="delete-overlay" class="overlay hidden">
   <div class="edit-modal" style="max-width:520px">
@@ -1107,6 +1136,7 @@ function renderCard(c) {
       <div class="card-actions">
         <button class="btn-edit" data-id="${c.Id}">Edit</button>
         <button class="btn-edit" data-health="${c.Id}">🩺 Health</button>
+        <button class="btn-edit" data-warec="${c.Id}" title="Connect a WhatsApp number that was shared with Onshope but never reached this client">💬 Recover WhatsApp</button>
         ${toggleBtn}
         <button class="btn-icon-danger" data-delete="${c.Id}" title="Delete client">🗑</button>
         <a class="btn-view" href="dashboard.html" target="_blank">Dashboard ↗</a>
@@ -1120,6 +1150,9 @@ function attachCardListeners() {
   });
   grid.querySelectorAll('[data-health]').forEach(btn => {
     btn.addEventListener('click', () => openHealthModal(btn.dataset.health));
+  });
+  grid.querySelectorAll('[data-warec]').forEach(btn => {
+    btn.addEventListener('click', () => openWaRecoverModal(btn.dataset.warec));
   });
   grid.querySelectorAll('[data-delete]').forEach(btn => {
     btn.addEventListener('click', () => openDeleteModal(btn.dataset.delete));
@@ -1511,6 +1544,129 @@ function switchTab(tab) {
   if (tab === 'billing') loadBillingOverview();
   if (tab === 'plans') loadPlansPanel();
   if (tab === 'api') { loadApiStatus(); loadEvents(); }
+}
+
+// ── Recover WhatsApp ─────────────────────────────────────────
+const waRecOverlay = document.getElementById('warec-overlay');
+let waRecClientId = null, waRecAccounts = null;
+document.getElementById('warec-modal-close').addEventListener('click', () => { waRecOverlay.classList.add('hidden'); waRecClientId = null; });
+waRecOverlay.addEventListener('click', e => { if (e.target === waRecOverlay) { waRecOverlay.classList.add('hidden'); waRecClientId = null; } });
+document.getElementById('warec-search').addEventListener('input', renderWaRecover);
+document.getElementById('warec-orphans').addEventListener('change', renderWaRecover);
+document.getElementById('warec-reload').addEventListener('click', () => loadWaRecover());
+document.getElementById('warec-fix').addEventListener('click', fixWaDelivery);
+
+// Numbers connected (or recovered) before incoming messages were pointed at Chatwoot: sets each
+// WhatsApp inbox's number to plain E.164 and the account's webhook to that inbox.
+async function fixWaDelivery() {
+  const btn = document.getElementById('warec-fix'), out = document.getElementById('warec-fix-result');
+  btn.disabled = true; out.textContent = 'Fixing…';
+  try {
+    const d = await adminApi('/admin/whatsapp/fix-delivery', { method: 'POST', body: { client_id: Number(waRecClientId) } });
+    out.innerHTML = (d.results || []).map(r => {
+      const bits = [];
+      if (r.phone_fixed) bits.push('number set to ' + escHtml(r.phone));
+      if (r.phone_error) bits.push(escHtml(r.phone_error));
+      bits.push(r.webhook ? 'incoming messages → ' + escHtml(r.webhook) : escHtml(r.webhook_note || r.error || 'not changed'));
+      return `<div>${r.ok ? '✅' : '⚠️'} <b>${escHtml(r.name || 'Inbox ' + r.inbox_id)}</b> — ${bits.join(' · ')}</div>`;
+    }).join('') + (d.ok ? '<div class="muted">Send a WhatsApp message to the number now — it should appear in the Chatwoot inbox.</div>' : '');
+  } catch (e) {
+    out.innerHTML = `<span style="color:#991b1b">✖ ${escHtml(e.message)}</span>`;
+  } finally { btn.disabled = false; }
+}
+document.getElementById('warec-waba-go').addEventListener('click', lookupWaba);
+document.getElementById('warec-waba').addEventListener('keydown', e => { if (e.key === 'Enter') lookupWaba(); });
+function waRecWarn(text) {
+  document.getElementById('warec-warn').innerHTML = text ? `<div class="check-row warn"><span>⚠️</span><div class="check-main small">${escHtml(text)}</div></div>` : '';
+}
+// One WhatsApp account by its id — works even when the full list can't be read.
+async function lookupWaba() {
+  const id = document.getElementById('warec-waba').value.trim();
+  if (!id) return;
+  const btn = document.getElementById('warec-waba-go');
+  btn.disabled = true; btn.textContent = 'Looking up…';
+  try {
+    const found = (await adminApi('/admin/whatsapp/shared-accounts?waba_id=' + encodeURIComponent(id))).accounts || [];
+    waRecAccounts = [...found, ...(waRecAccounts || []).filter(a => !found.some(f => f.waba_id === a.waba_id))];
+    document.getElementById('warec-orphans').checked = false;
+    document.getElementById('warec-search').value = '';
+    renderWaRecover();
+  } catch (e) { alert(e.message); }
+  finally { btn.disabled = false; btn.textContent = '🔍 Look up'; }
+}
+
+function openWaRecoverModal(clientId) {
+  const c = allClients.find(x => x.Id == clientId);
+  waRecClientId = clientId;
+  document.getElementById('warec-modal-title').textContent = `Recover WhatsApp → ${c?.client_name || 'Client #' + clientId}`;
+  document.getElementById('warec-search').value = '';
+  document.getElementById('warec-fix-result').textContent = '';
+  waRecOverlay.classList.remove('hidden');
+  if (waRecAccounts) renderWaRecover(); else loadWaRecover();
+}
+async function loadWaRecover() {
+  const body = document.getElementById('warec-body');
+  body.innerHTML = '<div class="muted small" style="padding:1rem 0">Loading shared WhatsApp accounts from Meta…</div>';
+  try {
+    const d = await adminApi('/admin/whatsapp/shared-accounts');
+    waRecAccounts = d.accounts || [];
+    waRecWarn(d.warning || '');
+    renderWaRecover();
+  } catch (e) {
+    waRecAccounts = null;
+    waRecWarn('');
+    body.innerHTML = `<div class="check-row fail"><span>✖</span><div class="check-main">${escHtml(e.message)}</div></div>`;
+  }
+}
+function renderWaRecover() {
+  if (!waRecAccounts) return;
+  const q = document.getElementById('warec-search').value.trim().toLowerCase();
+  const orphansOnly = document.getElementById('warec-orphans').checked;
+  const digits = s => String(s || '').replace(/\D/g, '');
+  const rows = [];
+  for (const a of waRecAccounts) {
+    const nums = (a.numbers || []).filter(n => !orphansOnly || !n.connected_to);
+    const hay = [a.name, a.owner_business, a.waba_id].join(' ').toLowerCase();
+    const shown = q ? nums.filter(n => hay.includes(q) || (n.verified_name || '').toLowerCase().includes(q) || (digits(q) && digits(n.display_phone).includes(digits(q)))) : nums;
+    const accountMatches = !q || hay.includes(q);
+    if (!shown.length && !(a.error && accountMatches) && !(!(a.numbers || []).length && accountMatches && !orphansOnly)) continue;
+    const numRows = shown.map(n => {
+      const owner = n.connected_to;
+      const tag = owner
+        ? `<span class="muted small">Connected to <b>${escHtml(owner.client_name)}</b> (#${escHtml(owner.client_id)})</span>`
+        : '<span class="small" style="color:#b45309;font-weight:600">Not connected</span>';
+      const sameClient = owner && String(owner.client_id) === String(waRecClientId);
+      const btn = owner ? (sameClient ? '<span class="muted small">✓ this client</span>' : '')
+        : `<button class="btn-mini primary" data-warec-go="${escHtml(a.waba_id)}|${escHtml(n.phone_number_id)}">Recover into this client</button>`;
+      const extra = [n.verified_name, n.status, n.on_business_app ? 'WhatsApp Business app' : ''].filter(Boolean).map(escHtml).join(' · ');
+      return `<div class="check-row ${owner ? 'ok' : 'warn'}" style="align-items:center"><span>💬</span><div class="check-main"><b>${escHtml(n.display_phone || n.phone_number_id)}</b> ${tag}<div class="muted small">${extra}</div><div class="muted small" data-warec-msg="${escHtml(n.phone_number_id)}"></div></div>${btn}</div>`;
+    }).join('');
+    rows.push(`<div class="modal-section-label">${escHtml(a.name || 'WhatsApp account')} <span class="muted small" style="text-transform:none;letter-spacing:0">${escHtml(a.owner_business || '')} · WABA ${escHtml(a.waba_id)}</span></div>
+      ${a.error ? `<div class="check-row fail"><span>✖</span><div class="check-main">Could not read numbers: ${escHtml(a.error)}</div></div>` : ''}
+      ${numRows || (!(a.numbers || []).length && !a.error ? '<div class="muted small" style="margin-bottom:.5rem">No phone number on this account yet — the customer must add and verify one in Meta first.</div>' : '')}`);
+  }
+  const body = document.getElementById('warec-body');
+  body.innerHTML = rows.join('') || `<div class="empty-state" style="padding:1.5rem 1rem"><p>${waRecAccounts.length ? (orphansOnly ? 'No unconnected numbers' + (q ? ' match this filter' : '') + ' — untick <b>Not connected only</b> to see all.' : 'Nothing matches this filter.') : 'No WhatsApp accounts have been shared with Onshope yet.'}</p></div>`;
+  body.querySelectorAll('[data-warec-go]').forEach(b => b.addEventListener('click', () => {
+    const [waba, phone] = b.dataset.warecGo.split('|');
+    recoverWaNumber(waba, phone, b);
+  }));
+}
+async function recoverWaNumber(wabaId, phoneId, btn) {
+  const c = allClients.find(x => x.Id == waRecClientId);
+  const acct = waRecAccounts.find(a => a.waba_id === wabaId), num = acct?.numbers.find(n => n.phone_number_id === phoneId);
+  if (!confirm(`Connect ${num?.display_phone || phoneId} (${acct?.name || wabaId}) to ${c?.client_name || 'client #' + waRecClientId}?\n\nThis creates its WhatsApp inbox in that client's Chatwoot account.`)) return;
+  const msg = document.querySelector(`[data-warec-msg="${CSS.escape(phoneId)}"]`);
+  btn.disabled = true; btn.textContent = 'Connecting…';
+  try {
+    const d = await adminApi('/admin/whatsapp/recover', { method: 'POST', body: { client_id: Number(waRecClientId), waba_id: wabaId, phone_number_id: phoneId } });
+    if (num) num.connected_to = { client_id: Number(waRecClientId), client_name: c?.client_name || ('Client ' + waRecClientId) };
+    renderWaRecover();
+    alert(`✅ Connected ${d.display_phone || phoneId} — Chatwoot inbox #${d.chatwoot_inbox_id}.` + (d.system_user_assigned ? '' : `\n\n⚠️ Couldn't assign Onshope's System User to this WhatsApp account automatically. If messages don't send, add it in Meta Business Settings → WhatsApp accounts → ${acct?.name || wabaId} → People/System users (Full control).`));
+  } catch (e) {
+    btn.disabled = false; btn.textContent = 'Recover into this client';
+    if (msg) { msg.textContent = '✖ ' + e.message; msg.style.color = '#991b1b'; } else alert(e.message);
+  }
 }
 
 async function adminApi(path, { method = 'GET', body } = {}) {

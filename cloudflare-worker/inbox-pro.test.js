@@ -8,7 +8,7 @@ import {
   IP_CONV_BASE, IP_MSG_BASE, ipConfig, ipSanitizeConfig, ipInterceptTarget, ipChatwootToGraph, ipMetaToChatwootBody, ipMetaMessageText,
   ipInHours, ipRuleMatches, ipPickAgent, ipCsatScore, ipNextStatus, ipReportCompute, ipVapidJwt, b64url, ipSanitizeRule,
   ipInstallFetch, ipBind, ipEnsure, ipState, ipStateForget, ipConvFor, ipProcessWebhook, ipHandleRoute, ipAfterMessage, ipBeforeEngine, ipAfterAct,
-  ipIsDirectConvId, ipReadiness, ipCron, ipAppSecrets, ipCredsForget, ipNoteChatwootDelivery, ipChannels,
+  ipIsDirectConvId, ipReadiness, ipCron, ipAppSecrets, ipCredsForget, ipNoteChatwootDelivery, ipChannels, IP_OVERRIDE_RETRY, ipDrainMirror, IP_MIRROR_DELAY_MS, ipDirectRecent,
 } from './inbox-pro.js';
 import { engineParseChatwootPayload } from './worker.js';
 
@@ -247,6 +247,50 @@ describe('direct WhatsApp end to end', ()=>{
   });
 });
 
+describe('direct messages reach the Chats thread', ()=>{
+  beforeEach(()=>fresh());
+  test('each direct message is handed to the thread after the bot turn, and the reply time is logged', async ()=>{
+    await enable();
+    const mirrored=[], logs=[];
+    deps.mirrorMessage=async (env, c, m, {dry=false}={})=>{ if(dry) return {lead_id:5, seen:mirrored.some(x=>x.msg_id===m.msg_id), added:false}; mirrored.push(m); return {lead_id:5, seen:false, added:true}; };
+    deps.logRoute=async (env, cid, phone, convId, reason, detail)=>{ logs.push({reason, detail}); };
+    deps.burstWaitMs=async ()=>20000;
+    const t=Math.floor(Date.now()/1000);
+    const body=metaBody([{from:'919999988888', id:'wamid.M1', type:'text', text:{body:'Option 1'}, timestamp:String(t)}]);
+    await ipProcessWebhook(env, deps, body, JSON.stringify(body), '', 'https://api.example.com', null);
+    const convId=delivered[0].conversation.id;
+    await fetch(`https://cw.example.com/api/v1/accounts/3/conversations/${convId}/messages`, {method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({content:'Flight details', content_type:'input_select', content_attributes:{items:[{title:'Proceed to Book', value:'proceed'}, {title:'New Search', value:'new'}]}, message_type:'outgoing'})});
+    assert.equal(await ipDrainMirror(env, deps), 0); // not before the bot's turn has had time to write it
+    assert.equal(await ipDrainMirror(env, deps, {now:Date.now()+IP_MIRROR_DELAY_MS+1000}), 2);
+    assert.deepEqual(mirrored.map(m=>[m.dir, m.content, m.phone]), [['in', 'Option 1', '919999988888'], ['out', 'Flight details', '919999988888']]);
+    assert.deepEqual(mirrored[1].options, ['Proceed to Book', 'New Search']);
+    const rt=logs.find(l=>l.reason==='inbox-pro-reply-time');
+    assert.match(rt.detail, /First reply \d+ s after .*up to 20 s waiting/);
+    assert.equal(await ipDrainMirror(env, deps, {now:Date.now()+IP_MIRROR_DELAY_MS+1000}), 0); // once only
+    assert.match(rt.detail, /WhatsApp → Leadvyne \d+ s · Leadvyne → bot \d+ s · bot \d+ s/);
+    // Settings → Recent direct messages: both shown as in Chats, the customer's with its timing.
+    const recent=await ipDirectRecent(env, deps, CLIENT);
+    assert.deepEqual(recent.messages.map(m=>[m.dir, m.in_chats, m.lead_id]), [['out', true, 5], ['in', true, 5]]);
+    assert.match(recent.messages[1].timing, /First reply/);
+    assert.equal(recent.burst_wait_s, 20);
+  });
+  test('"Add missing to Chats" adds messages the queue never covered', async ()=>{
+    await enable();
+    const mirrored=[];
+    deps.mirrorMessage=async (env, c, m, {dry=false}={})=>{ if(dry) return {lead_id:9, seen:mirrored.some(x=>x.msg_id===m.msg_id), added:false}; mirrored.push(m); return {lead_id:9, seen:false, added:true}; };
+    const old=Math.floor(Date.now()/1000)-600;
+    const body=metaBody([{from:'919999988888', id:'wamid.OLD', type:'text', text:{body:'Earlier message'}, timestamp:String(old)}]);
+    await ipProcessWebhook(env, deps, body, JSON.stringify(body), '', 'https://api.example.com', null);
+    db.prepare('DELETE FROM ip_mirror_queue').run();
+    let r=await ipDirectRecent(env, deps, CLIENT);
+    assert.equal(r.messages[0].in_chats, false);
+    r=await ipDirectRecent(env, deps, CLIENT, {sync:true});
+    assert.equal(r.added, 1);
+    assert.equal(r.messages[0].in_chats, true);
+  });
+});
+
 describe('settings: switching on and reverting', ()=>{
   beforeEach(()=>fresh());
   test('turning Inbox Pro on points the number at Leadvyne; off restores the previous webhook', async ()=>{
@@ -280,6 +324,26 @@ describe('settings: switching on and reverting', ()=>{
     assert.ok(s.direct.hook_url&&s.direct.verify_token);
     const staff=await ipHandleRoute(req('/inbox-pro/settings', {method:'PUT', body:{enabled:false}, who:RAHUL}), env, deps, new URL('https://api.example.com/inbox-pro/settings'));
     assert.equal(staff.status, 403);
+  });
+  test('a timed-out Meta URL check (#2200) is retried until Meta accepts', async ()=>{
+    IP_OVERRIDE_RETRY.waitMs=1;
+    let n=0;
+    graph=async (url, init)=>{
+      if(init?.method==='POST'&&url.endsWith('/PHONE1')){ n++; return n<2?Response.json({error:{code:2200, message:'(#2200) Callback verification failed with the following errors: curl_errno = 28'}}, {status:400}):Response.json({success:true}); }
+      return Response.json({});
+    };
+    const d=await (await ipHandleRoute(req('/inbox-pro/settings', {method:'PUT', body:{enabled:true}}), env, deps, new URL('https://api.example.com/inbox-pro/settings'))).json();
+    assert.ok(n>=2);
+    assert.equal(d.direct.status, 'on');
+    IP_OVERRIDE_RETRY.waitMs=2000;
+  });
+  test('the URL check is answered from the channel row', async ()=>{
+    await ipHandleRoute(req('/inbox-pro/settings', {method:'PUT', body:{enabled:true}}), env, deps, new URL('https://api.example.com/inbox-pro/settings'));
+    const ch=db.prepare('SELECT hook_key, verify_token FROM ip_channels LIMIT 1').get();
+    const u=`https://api.example.com/inbox-pro/wa/webhook/${ch.hook_key}?hub.mode=subscribe&hub.verify_token=${ch.verify_token}&hub.challenge=777`;
+    assert.equal(await (await ipHandleRoute(new Request(u), env, deps, new URL(u))).text(), '777');
+    const bad=u.replace(ch.verify_token, 'nope');
+    assert.equal((await ipHandleRoute(new Request(bad), env, deps, new URL(bad))).status, 403);
   });
 });
 

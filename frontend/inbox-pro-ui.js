@@ -113,7 +113,7 @@
     const chanRow=(ch, i)=>{
       const live=st.enabled&&c.wa_direct;
       const status=!live||!ch.want?'<span class="ipx-chip">Through Chatwoot</span>':directChip({status:ch.status});
-      const manual=live&&ch.want&&ch.status==='manual'&&admin()?`<div class="s-note" style="margin-top:8px"><b>Set this in Meta</b> for ${e(ch.display_phone||ch.name)} (WhatsApp Manager → the number → Webhook override, or Meta for Developers → WhatsApp → Configuration), then press “I've set it”. Leadvyne also marks it connected by itself when the first message arrives.</div>
+      const manual=live&&ch.want&&ch.status==='manual'&&admin()?`<div class="s-note" style="margin-top:8px"><b>Press “↻ Connect” to try again</b> — Meta checks the Leadvyne link before switching ${e(ch.display_phone||ch.name)}, and a slow first check is the usual cause; Leadvyne also retries by itself every hour. <b>Don't change the Callback URL in Meta for Developers → WhatsApp → Configuration</b>: that is app-wide and would move every number (and Chatwoot) to this link. This number's link is set for it alone through Meta's API (<code>webhook_configuration.override_callback_uri</code> on the phone number id); if you set it that way yourself, press “I've set it”. Leadvyne also marks it connected when the first message arrives.</div>
         <div class="ipx-row"><span style="width:110px;font-size:12px">Callback URL</span><span class="ipx-mono" id="ipxHook${i}">${e(ch.hook_url)}</span><button class="ipx-btn" data-copy="ipxHook${i}">Copy</button></div>
         <div class="ipx-row"><span style="width:110px;font-size:12px">Verify token</span><span class="ipx-mono" id="ipxVt${i}">${e(ch.verify_token)}</span><button class="ipx-btn" data-copy="ipxVt${i}">Copy</button></div>
         <div class="ipx-row"><button class="save-btn" data-confirm="${e(ch.inbox_id)}">I've set it</button></div>`:'';
@@ -133,7 +133,7 @@
       <div class="ipx-note">Choose the numbers below. A number switched off stays on Chatwoot exactly as today. Off here = Inbox Pro features on top of the classic Chatwoot route for every number.</div>
       ${chans.map(chanRow).join('')||'<div class="s-note">No WhatsApp number found — connect one in Settings → Channels.</div>'}
       ${st.enabled&&c.wa_direct&&admin()&&chans.length>1?'<div class="ipx-row"><button class="ipx-btn" id="ipxReconnect">↻ Reconnect all</button></div>':''}`)+
-      (st.enabled&&admin()?'<div id="ipxHealth"></div>':'')+
+      (st.enabled&&admin()?'<div id="ipxHealth"></div><div id="ipxRecent"></div>':'')+
       card('🔔 Alerts', `
       <div class="s-note">Push alerts reach this phone or computer even when Leadvyne is closed (Android app and Chrome, Edge, Firefox, Safari 16.4+).</div>
       <div class="ipx-row"><button class="save-btn" id="ipxPush">Enable alerts on this device</button><button class="ipx-btn" id="ipxPushTest">Send a test</button></div>
@@ -183,6 +183,8 @@
     body.querySelectorAll('[data-copy]').forEach(b=>b.onclick=()=>{ const t=document.getElementById(b.dataset.copy)?.textContent||''; navigator.clipboard?.writeText(t).then(()=>toast('Copied')); });
     const hb=body.querySelector('#ipxHealth');
     if(hb) renderHealth(hb);
+    const rb=body.querySelector('#ipxRecent');
+    if(rb&&(S.settings.channels||[]).some(x=>x.want&&x.status!=='off')) renderRecent(rb);
     const inb=body.querySelector('#ipxInbound');
     if(inb) inb.onchange=()=>saveConfig('notify', {...S.settings.config.notify, inbound:inb.value}).catch(err=>toast(err.message, 'error'));
     body.querySelector('#ipxPush').onclick=()=>InboxProPush.enable(S.worker, S.token).then(ok=>toast(ok?'Alerts are on for this device':'Alerts were not allowed in this browser', ok?'ok':'error'));
@@ -204,6 +206,26 @@
     box.innerHTML=card('🩺 Readiness', `<div class="s-note">${repair?'Checking and repairing':'Checking'} WhatsApp token, webhook, app subscription and server secrets…</div>`);
     try{ paint(await api('/inbox-pro/health', repair?{method:'POST', body:JSON.stringify({repair:true})}:{})); if(repair){ S.settings=await api('/inbox-pro/settings'); } }
     catch(err){ box.innerHTML=card('🩺 Readiness', `<div class="s-note">Could not check: ${e(err.message)}</div>`); }
+  }
+
+  // Recent direct WhatsApp messages: is each one in the Chats thread, and where did the reply time go.
+  async function renderRecent(box, {sync=false}={}){
+    const paint=d=>{
+      const msgs=d.messages||[];
+      const missing=msgs.filter(m=>!m.in_chats).length;
+      const head=!msgs.length?'':missing?`<span class="ipx-chip warn">${missing} not in Chats</span>`:'<span class="ipx-chip ok">All in Chats</span>';
+      box.innerHTML=card(`🧾 Recent direct messages ${head}`, `<div class="s-note">The last messages on your Leadvyne-direct numbers. ✅ = in that lead's Chats thread. Each customer message shows how long the first reply took and where the time went.${d.burst_wait_s?` The bot waits up to ${d.burst_wait_s} s for the customer to finish typing before it answers.`:''}${sync&&d.added!=null?` <b>${d.added} added to Chats just now.</b>`:''}</div>
+        ${msgs.length?`<div class="ipx-scroll"><table class="ipx-table">${msgs.map(m=>`<tr>
+          <td style="width:26px">${m.in_chats?'✅':m.check_error?'❌':'⚠️'}</td>
+          <td style="white-space:nowrap">${e(new Date(m.at).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', second:'2-digit'}))}<div class="ipx-note">${m.dir==='in'?'👤 '+e(m.name||m.phone):'🤖 Reply'}</div></td>
+          <td>${e(m.content)}${m.timing?`<div class="ipx-note">⏱ ${e(m.timing)}</div>`:''}${m.check_error?`<div class="ipx-note" style="color:var(--warn,#9A5B12)">${e(m.check_error)}</div>`:''}${m.error?`<div class="ipx-note" style="color:var(--warn,#9A5B12)">WhatsApp: ${e(m.error)}</div>`:''}${m.lead_id?`<div class="ipx-note">Lead #${e(m.lead_id)}</div>`:''}</td></tr>`).join('')}</table></div>`:'<div class="s-note">No direct messages yet.</div>'}
+        <div class="ipx-row"><button class="ipx-btn" id="ipxRecentRun">↻ Refresh</button>${missing?'<button class="save-btn" id="ipxRecentSync">Add missing to Chats</button>':''}</div>`);
+      box.querySelector('#ipxRecentRun').onclick=()=>renderRecent(box);
+      const sb=box.querySelector('#ipxRecentSync'); if(sb) sb.onclick=()=>renderRecent(box, {sync:true});
+    };
+    box.innerHTML=card('🧾 Recent direct messages', `<div class="s-note">${sync?'Adding missing messages to Chats…':'Loading…'}</div>`);
+    try{ paint(await api('/inbox-pro/direct/recent', sync?{method:'POST', body:'{}'}:{})); }
+    catch(err){ box.innerHTML=card('🧾 Recent direct messages', `<div class="s-note">Could not load: ${e(err.message)}</div>`); }
   }
 
   // ── Assignment & Teams ──

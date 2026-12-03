@@ -611,7 +611,7 @@ export async function apiStatus(env, deps){
     {key:'nocodb', name:'NocoDB (client records)', configured:has('NOCODB_TOKEN'), secrets:{NOCODB_TOKEN:has('NOCODB_TOKEN'), NOCODB_BASE:has('NOCODB_BASE')}, check:nocodb},
     {key:'resend', name:'Resend (billing & invite email)', configured:has('RESEND_API_KEY'), secrets:{RESEND_API_KEY:has('RESEND_API_KEY'), BILLING_FROM_EMAIL:has('BILLING_FROM_EMAIL')}, check:resend},
     {key:'platform', name:'Platform secrets', configured:has('SESSION_SIGNING_KEY')&&has('ADMIN_PASSCODE'),
-      secrets:{SESSION_SIGNING_KEY:has('SESSION_SIGNING_KEY'), ADMIN_PASSCODE:has('ADMIN_PASSCODE'), AI_KEY_ENC_SECRET:has('AI_KEY_ENC_SECRET'), GEMINI_API_KEY:has('GEMINI_API_KEY'), META_APP_SECRET:has('META_APP_SECRET'), CHATWOOT_PLATFORM_TOKEN:has('CHATWOOT_PLATFORM_TOKEN')}},
+      secrets:{SESSION_SIGNING_KEY:has('SESSION_SIGNING_KEY'), ADMIN_PASSCODE:has('ADMIN_PASSCODE'), AI_KEY_ENC_SECRET:has('AI_KEY_ENC_SECRET'), GEMINI_API_KEY:has('GEMINI_API_KEY'), META_APP_SECRET:has('META_APP_SECRET'), META_SYSTEM_USER_TOKEN:has('META_SYSTEM_USER_TOKEN'), META_BUSINESS_ID:has('META_BUSINESS_ID'), CHATWOOT_PLATFORM_TOKEN:has('CHATWOOT_PLATFORM_TOKEN')}},
   ]};
 }
 
