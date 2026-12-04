@@ -106,3 +106,11 @@ test('signup: a 5xx is tried once more, then fails with the friendly message', a
   const r2=await provisionNewClientRecord(env, 'new@x.com');
   assert.equal(r2.rec.Id, 9);
 });
+
+test('signup and login never call the external n8n onboarding webhook', async()=>{
+  const {rec}=await provisionNewClientRecord(env, 'new@x.com');
+  assert.equal(rec.Id, 9);
+  assert.ok(!calls.some(x=>/leadvyne-onboard|n8n/.test(x.url)));
+  const src=await import('node:fs').then(fs=>fs.readFileSync(new URL('./worker.js', import.meta.url), 'utf8'));
+  assert.ok(!src.includes('leadvyne-onboard'));
+});
