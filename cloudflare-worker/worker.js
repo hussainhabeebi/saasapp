@@ -8946,13 +8946,42 @@ async function chatsInboxDirectory(c){
     const data=await r.json().catch(()=>({}));
     const raw=data?.payload||data?.data?.payload||[];
     const list=raw.map(ib=>({id:String(ib.id), name:String(ib.name||''), channel_type:String(ib.channel_type||''),
-      phone_number:ib.channel_type==='Channel::Whatsapp'?String(phones[String(ib.id)]||ib.phone_number||''):''}));
-    // A number we know about that Chatwoot did not list still gets its phone in the filter.
-    for(const ib of stored()) if(!list.some(x=>x.id===ib.id)) list.push(ib);
+      phone_number:ib.channel_type==='Channel::Whatsapp'?String(phones[String(ib.id)]||ib.phone_number||''):'', active:true}));
+    // A number we know about that Chatwoot no longer lists (removed / reconnected under a new inbox)
+    // keeps its phone so its old chats still show it, but is marked inactive: the number filter in
+    // Chats leaves it out.
+    for(const ib of stored()) if(!list.some(x=>x.id===ib.id)) list.push({...ib, active:false});
     _chatsInboxDirCache.set(key, {at:Date.now(), list});
     return list;
   }catch(e){ return hit?.list||stored(); }
   finally{ clearTimeout(t); }
+}
+
+// The Chats number filter: each inbox with ai_reply — true when the AI would answer there now
+// (bot not switched off for the account or for that number in Channels, and the AI Reply plan
+// rules allow it). Best-effort: a lookup that fails leaves the flag out rather than guessing.
+async function chatsInboxesWithAi(env, c){
+  const list=await chatsInboxDirectory(c);
+  if(!Array.isArray(list)||!list.length) return list||[];
+  let off=null, plan=null;
+  if(env?.DB){
+    try{
+      await ensureInboxAssignmentsTable(env);
+      const rows=await env.DB.prepare(`SELECT inbox_id FROM channel_inbox_assignments WHERE client_id=? AND bot_reply_disabled=1`).bind(Number(c.Id||c.id)||0).all();
+      off=new Set((rows?.results||[]).map(r=>String(r.inbox_id)));
+    }catch(e){ off=null; }
+    try{ plan=await aiReplyStatus(env, c); }catch(e){ plan=null; }
+  }
+  const globalOff=c?.bot_reply_disabled==='Yes';
+  const used=new Set((plan?.channel_ids||[]).map(String));
+  const full=plan&&plan.channel_limit!=null&&used.size>=Number(plan.channel_limit);
+  return list.map(ib=>{
+    if(globalOff) return {...ib, ai_reply:false};
+    if(off===null) return ib;
+    let on=!off.has(String(ib.id));
+    if(on&&plan&&(!plan.allowed||(full&&!used.has(String(ib.id))))) on=false;
+    return {...ib, ai_reply:on};
+  });
 }
 
 async function handleChannelsStatus(request, env){
@@ -45828,8 +45857,9 @@ const CHATS_V2_DEPS={
   // Shared access (Chats → 👥 Share): the SharedWith column, and telling the teammates just added.
   sharedReady:env=>leadsSharedWithReady(env),
   onShared:(env, c, cid, items, by)=>notifyLeadsShared(env, c, cid, items, by),
-  // Inbox tabs in Chats: connected inboxes with their name and WhatsApp number.
-  inboxes:(env, c)=>chatsInboxDirectory(c),
+  // Inbox tabs in Chats: connected inboxes with their name and WhatsApp number, whether the number
+  // is still connected (active) and whether AI Reply answers on it now (ai_reply).
+  inboxes:(env, c)=>chatsInboxesWithAi(env, c),
   syncWebhook:(env, c)=>engineSyncChatwootWebhook(env, c),
   // WhatsApp Cloud API block list (Block contact). Needs the channel's own Meta credentials.
   waBlock:async(env, c, phone, inboxId, block)=>{
