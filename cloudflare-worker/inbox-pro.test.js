@@ -625,6 +625,14 @@ describe('each WhatsApp number on its own', ()=>{
   const metaFor=(pid, display, id, text)=>({object:'whatsapp_business_account', entry:[{id:'WABA1', changes:[{field:'messages', value:{messaging_product:'whatsapp',
     metadata:{phone_number_id:pid, display_phone_number:display}, contacts:[{wa_id:'919999988888', profile:{name:'Aiingo'}}], messages:[{from:'919999988888', id, type:'text', text:{body:text}}]}}]}]});
 
+  test('an old inbox whose number moved to a new inbox is not listed again', async ()=>{
+    // Inbox 9 was +971568066069 before it was reconnected in Chatwoot as inbox 11; 8 was removed but still points at Leadvyne.
+    db.prepare(`INSERT INTO ip_channels (client_id, inbox_id, want, status, error, display_phone) VALUES (?,?,?,?,?,?)`).run(CID, '9', 1, 'error', 'taken', '+971 56 806 6069');
+    db.prepare(`INSERT INTO ip_channels (client_id, inbox_id, want, status, display_phone) VALUES (?,?,?,?,?)`).run(CID, '8', 1, 'on', '+971509702650');
+    const list=await ipChannels(env, deps, {...CLIENT});
+    assert.deepEqual(list.map(x=>[x.inbox_id, x.listed]), [['11', true], ['12', true], ['13', true], ['8', false]]);
+  });
+
   test('switching on takes over every number, each with its own webhook link', async ()=>{
     const d=await put({enabled:true});
     assert.deepEqual(d.channels.map(x=>[x.inbox_id, x.status]), [['11', 'on'], ['12', 'on'], ['13', 'on']]);

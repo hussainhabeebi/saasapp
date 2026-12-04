@@ -46361,7 +46361,8 @@ const IP_DEPS={
   // Credentials of one WhatsApp number (Chatwoot inbox); the account's main number by default.
   creds:(env, c, inbox)=>resolveOrDetectMetaCredentials(env, c, c.Id, {inbox_id:inbox||c.chatwoot_inbox_id}),
   // Every WhatsApp number on the account (Settings → Channels), each handled on its own.
-  channels:async (env, c)=>(await chatsInboxDirectory(c)).filter(ib=>ib.channel_type==='Channel::Whatsapp')
+  // Inboxes removed from Chatwoot stay in the directory (inactive) for old chats; they are not numbers.
+  channels:async (env, c)=>(await chatsInboxDirectory(c)).filter(ib=>ib.channel_type==='Channel::Whatsapp'&&ib.active!==false)
     .map(ib=>({inbox_id:String(ib.id), name:ib.name||'', display_phone:ib.phone_number||''})),
   // Meta rejected the stored token: read the current one from the Chatwoot WhatsApp inbox (where a
   // reconnect rotates it) and save it, then fall back to the usual lookup.
