@@ -1407,7 +1407,9 @@ async function handleSessionExchangeInner(request, env, timings){
     isNewSignup=true;
   } else if(rec.signup_status==='pending'){
     // Row was pre-created by POST /signup (the simplified home-page signup flow). First real
-    // login completes the onboarding: mark active and fire the onboarding webhook below.
+    // login completes the onboarding: mark it active. The Worker does all of onboarding itself — the
+    // external n8n onboarding webhook it used to call here was removed (it made a per-client n8n
+    // bot workflow the built-in engine replaces, and was the slowest step of every signup).
     isNewSignup=true;
     await loginStep(timings, 'nocodb-mark-active', patchClientFields(env, rec.Id, {signup_status:'active'}), 8000).catch(()=>{});
   }
@@ -1419,7 +1421,6 @@ async function handleSessionExchangeInner(request, env, timings){
   // /session/me resume — so it's provisioned the moment an existing client next signs in, same
   // "runs the moment a client connects" reasoning as the ig_* fields above.
   if(!ncIsUnhealthy()) await loginStep(timings, 'nocodb-ensure-columns', ensureClientColumns(env, ['cross_sell_rules']), 6000).catch(e=>console.error('[session-exchange]', e.message));
-  if(isNewSignup) await loginStep(timings, 'onboard-webhook', notifyOnboardWebhook(env, rec, email), 10000).catch(()=>{});
   // Individual verified email of whoever just logged in — distinct from the account's own
   // authentik_email when a teammate (added via team_emails) signs in to a shared client account.
   // The frontend keeps this for "assigned to me" task filtering; the Worker also keeps it (signed
@@ -1428,8 +1429,7 @@ async function handleSessionExchangeInner(request, env, timings){
   return json({session_token, client_id:String(rec.Id), client:safeClient(rec), email, isNewSignup});
 }
 
-// Fetches with a hard timeout — the external onboarding webhook below is a known-slow dependency
-// ("often times out or errors" per handleAutoProvision's own comment), and this Worker's fetch
+// Fetches with a hard timeout, for slow external dependencies. This Worker's fetch
 // handler has no ctx.waitUntil (see the "Awaited, not fire-and-forget" comment on
 // engineLogAnalytics above for the same constraint), so anything called here must be awaited to
 // completion rather than left running past the response — a bounded timeout keeps that wait from
@@ -1495,21 +1495,6 @@ export async function provisionNewClientRecord(env, email){
   await aiReplyEnrollNew(env, rec.Id).catch(e=>reportOpsError(env, 'AI Reply enroll at signup', e, {clientId:rec.Id}).catch(()=>{}));
   return {rec};
 }
-// Best-effort notification to the external n8n onboarding webhook, in case it does anything
-// beyond creating the CLIENTS row that isn't visible from this repo (SETUP.md "Conversation
-// Engine" — most industries no longer need the per-client bot workflow it used to provision, but
-// this stays a safety net until that's confirmed dead for every client). Bounded by
-// fetchWithTimeout so a slow/dead webhook can never hold up the login response the row and
-// session_token already exist regardless. Its own passcode is a Worker secret
-// (ONBOARD_WEBHOOK_PASSCODE), never sent to or stored in the browser.
-async function notifyOnboardWebhook(env, rec, email){
-  try{
-    await fetchWithTimeout('https://apps.leadvyne.com/webhook/leadvyne-onboard', {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({passcode:env.ONBOARD_WEBHOOK_PASSCODE||'', client_name:rec.client_name, authentik_email:email, language:'en', industry:'general'}),
-    }, 8000);
-  }catch(e){ /* best-effort — the account already exists and has a session regardless */ }
-}
 // /session/exchange now provisions a brand-new account inline (see handleSessionExchange), so
 // this route is no longer on the primary login path — dashboard.html doesn't call it anymore.
 // Kept as a standalone, idempotent fallback (same "verify → find-or-create → sign a session"
@@ -1538,7 +1523,6 @@ async function handleAutoProvision(request, env){
   }
 
   const session_token=await signSession(env, rec.Id, email);
-  if(isNewSignup) await notifyOnboardWebhook(env, rec, email);
 
   return json({session_token, client_id:String(rec.Id), client:safeClient(rec), email, isNewSignup});
 }
