@@ -263,7 +263,9 @@ A brand-new signup is onboarded entirely by the Worker: it creates the CLIENTS r
 webhook (`leadvyne-onboard`), which used to also create a per-client n8n bot workflow, is no longer
 called — the built-in conversation engine handles every client, and its Chatwoot webhook is
 registered when WhatsApp is connected (`engineSyncChatwootWebhook`). The `ONBOARD_WEBHOOK_PASSCODE`
-secret is no longer used and can be deleted (`wrangler secret delete ONBOARD_WEBHOOK_PASSCODE`).
+secret is no longer read by the Worker but is deliberately kept in Cloudflare for possible future
+use — do not delete it. It still unlocks the n8n `leadvyne-onboard` workflow, so keep that workflow
+deactivated, and rotate the passcode (in both places) if it may have leaked.
 
 A standalone `POST /session/auto-provision` route (`handleAutoProvision`) still exists with the
 same find-or-create shape, sharing `provisionNewClientRecord` with
