@@ -321,6 +321,8 @@ const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 const headers=extra=>({'Authorization':'Bearer '+sessionToken,...extra});
 const convId=l=>l&&(l.ConversationID||l.conv_id||l.ConversationId||l.chatwoot_conv_id||'');
+// The Worker found this contact's current Chatwoot conversation (the saved one was gone): use it from now on.
+function adoptConv(l,id){if(!l||!id||String(id)===String(convId(l)))return;for(const x of [l,leads.find(y=>String(y.Id)===String(l.Id))])if(x){x.ConversationID=String(id);if('conv_id' in x)x.conv_id=String(id)}}
 const hist=l=>{const k=String(l?.Id||'');if(k&&histCache[k])return histCache[k];try{const p=JSON.parse(l?.ConvHistory||'[]');if(k)histCache[k]=p;return p}catch{return[]}};
 const initials=l=>{const s=(who(l)||'?').trim();return (s[0]||'?').toUpperCase()};
 const isOut=m=>['assistant','bot','agent'].includes(m?.role);
@@ -1234,7 +1236,7 @@ async function sendMessage(){
  box.value='';grow(box);saveDraft(lead.Id,'');clearReply();updateAction();closePopovers();
  const msg=pushLocal(lead,{role:'assistant',content:text,...(quote?{reply_to:quote}:{})});
  msg._retry=async()=>{setMsgStatus(lead,msg,'pending');try{
-   await apiJson(WORKER+'/chat/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({conv_id:convId(lead),lead_id:lead.Id,text,...(quote?{reply_to:quote}:{})})});setMsgStatus(lead,msg,null)
+   const res=await apiJson(WORKER+'/chat/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({conv_id:convId(lead),lead_id:lead.Id,text,...(quote?{reply_to:quote}:{})})});adoptConv(lead,res?.data?.conv_id);setMsgStatus(lead,msg,null)
   }catch(e){setMsgStatus(lead,msg,'failed',e.message);toast('Not sent: '+failReason(e.message))}};
  await msg._retry();
 }
