@@ -520,6 +520,7 @@ async function ncFetch(env, path, {method='GET', body, timeoutMs}={}){
     body: bodyStr
   }, timeoutMs);
   await ldAfter(env, LD_DEPS, path, method, bodyStr, r);
+  if(r.ok) await cmAfterClientWrite(env, path, method, bodyStr);
   await ecAfter(env, EC_DEPS, path, method, bodyStr, r);
   // Lead reads D1 handed to NocoDB: lay over owner / stage / … edits NocoDB hasn't received yet.
   return ldOverlay(env, LD_DEPS, path, method, r);
@@ -885,15 +886,22 @@ async function getClientByIdFresh(env, clientId){
     let r=null;
     try{ r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records/${clientId}`, {timeoutMs:NC_CLIENT_LOOKUP_MS}); }catch(e){}
     if(r?.ok){
-      const data=await r.json();
-      await kvSetClient(env,data);
-      await cmPut(env,data);
-      return data;
+      const data=await r.json().catch(()=>null);
+      if(data?.Id){
+        await kvSetClient(env,data);
+        await cmPut(env,data);
+        return data;
+      }
     }
-    if(r && r.status<500) return null;
+    // Any refusal — not only a timeout/5xx — falls back to the Worker's copy: NocoDB answering 429
+    // (rate limit), 401/403 (token) or a 404 for a row that does exist used to surface as "Client
+    // not found" on every screen. A client deleted through the Worker is removed from the copy too
+    // (handleAdminClientDelete → cmDelete), and one deleted in NocoDB leaves it at the next sync.
+    if(r && !r.ok) console.warn('[clients-mirror] NocoDB answered HTTP', r.status, 'for client', clientId);
   }
   const copy=await cmGet(env, clientId);
   if(copy) console.warn('[clients-mirror] client', clientId, 'served from the Worker copy (NocoDB unavailable)');
+  else console.error('[client-lookup] client', clientId, 'not in NocoDB nor the Worker copy');
   return copy;
 }
 // Cached lookup by engine_webhook_secret — the hot path for every inbound WhatsApp
