@@ -1385,7 +1385,10 @@ async function handleSessionExchangeInner(request, env, timings){
   const claims=await loginStep(timings, 'authentik-userinfo-body', info.json(), 5000);
   const email=(claims.email||claims.preferred_username||'').toLowerCase();
   if(!email) return json({error:'Your Authentik account has no email set.'}, 400);
-  let rec=await loginStep(timings, 'nocodb-find-client', getClientByAuthentikEmail(env, email), 15000);
+  // Cloudflare first: the Worker's D1 copy of the Clients table answers an existing user's login;
+  // NocoDB is asked only when the copy doesn't have them (new signup, or a row not copied yet).
+  let rec=await loginStep(timings, 'd1-find-client', loginClientFromD1(env, email), 5000).catch(()=>null)
+    || await loginStep(timings, 'nocodb-find-client', getClientByAuthentikEmail(env, email), 15000);
   let isNewSignup=false;
   if(!rec||!rec.Id){
     // Added through User Management but no longer on that team (removed, deactivated, or a create
@@ -1447,13 +1450,45 @@ function deriveBusinessNameServer(email){
 export async function provisionNewClientRecord(env, email){
   const clientName=deriveBusinessNameServer(email);
   await ensureClientColumns(env, ['signup_flow']).catch(()=>{});
-  const createR=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'POST', body:{
-    client_name:clientName, authentik_email:email, language:'en', industry:'general', signup_flow:'v2',
-    bot_reply_disabled:'Yes',
-  }});
-  if(!createR.ok) return {error:'Could not create your account — please try again in a moment.', status:502};
-  const rec=await createR.json().catch(()=>null);
+  const full={client_name:clientName, authentik_email:email, language:'en', industry:'general', signup_flow:'v2', bot_reply_disabled:'Yes'};
+  const create=async body=>{
+    const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'POST', body}).catch(e=>new Response(JSON.stringify({msg:e?.message||'network error'}), {status:503}));
+    const text=r.ok?'':await r.text().catch(()=>'');
+    return {r, why:r.ok?'':`HTTP ${r.status} ${text.slice(0,300)}`.trim()};
+  };
+  // A create that timed out may still have gone through — look before trying again, so a retry
+  // can never make a second account for the same email.
+  const alreadyMade=async()=>{ try{ const row=await getClientByAuthentikEmail(env, email); return row?.Id?row:null; }catch(e){ return null; } };
+  let {r:createR, why}=await create(full);
+  let rec=null, stripped=false;
+  if(!createR.ok){
+    console.error('[signup] client create failed (try 1):', why);
+    if(createR.status>=500) rec=await alreadyMade();
+    if(!rec){
+      // 4xx: most likely a column this NocoDB base doesn't have — create with the two fields every
+      // base has, and set the rest afterwards. 5xx / no answer: the same request once more.
+      if(createR.status<500){ stripped=true; ({r:createR, why}=await create({client_name:clientName, authentik_email:email})); }
+      else { await new Promise(res=>setTimeout(res, 1500)); ({r:createR, why}=await create(full)); }
+      if(!createR.ok){
+        console.error('[signup] client create failed (try 2):', why);
+        rec=createR.status>=500?await alreadyMade():null;
+        if(!rec){
+          await reportOpsError(env, 'Signup: could not create the client account', new Error(why), {email}).catch(()=>{});
+          return {error:'Could not create your account — please try again in a moment.', status:502};
+        }
+      }
+    }
+  }
+  if(!rec) rec=await createR.json().catch(()=>null);
   if(!rec||!rec.Id) return {error:'Account created but could not be read back — try logging in again.', status:502};
+  if(stripped){
+    const rest={language:'en', industry:'general', signup_flow:'v2', bot_reply_disabled:'Yes'};
+    await patchClientFields(env, rec.Id, rest).catch(e=>reportOpsError(env, 'Signup: client created without its default fields', e, {clientId:rec.Id}).catch(()=>{}));
+    rec={...rec, ...rest};
+  }
+  // Into the Worker's D1 copy at once, so this account's next logins and lookups are answered by
+  // Cloudflare even before the 20-minute sync — and even if NocoDB is slow then.
+  await cmPut(env, {...full, ...rec});
   await fastEcomForNewSignup(env, rec.Id);
   // New accounts get the AI Reply plan rules (ai-reply-access.js): 15 free days, then per plan.
   await aiReplyEnrollNew(env, rec.Id).catch(e=>reportOpsError(env, 'AI Reply enroll at signup', e, {clientId:rec.Id}).catch(()=>{}));
@@ -1555,9 +1590,13 @@ async function handleSignup(request, env){
     bot_reply_disabled:'Yes'
   }});
   if(!createClientR.ok){
+    const why=`HTTP ${createClientR.status} ${(await createClientR.text().catch(()=>'')).slice(0,300)}`;
+    console.error('[signup] client create failed:', why);
+    await reportOpsError(env, 'Signup (home page): could not create the client account', new Error(why), {email:emailNorm}).catch(()=>{});
     await authentikApiFetch(env, `/core/users/${userId}/`, {method:'DELETE'}).catch(()=>{});
     return json({error:'Could not create your account — please try again.'}, 502);
   }
+  try{ const created=await createClientR.clone().json(); if(created?.Id) await cmPut(env, created); }catch(e){}
   // Follow-up V3 on by default for new accounts when the platform opts in (wrangler [vars]
   // FOLLOWUP_V3_NEW_CLIENTS="on"); otherwise each client switches it on in the Follow-up Engine tab.
   // Only leads that arrive after this point are enrolled, and the ladder/templates are set up by the
@@ -1793,6 +1832,17 @@ async function tmRecordLogin(env,cid,email){
 // The account a teammate was added to through User Management but is no longer on (removed,
 // deactivated, or a create that never finished). Signing in with such an email must not create a
 // brand-new empty account for them. Returns {client_id, client_name, status} or null.
+// Login lookup from the D1 copy (clients-d1.js). Every save made through this Worker — team
+// add/remove included — is merged into the copy at once; as a second guard, a teammate match is
+// not trusted when User Management's own record says that email was removed or is not active.
+async function loginClientFromD1(env, email){
+  const row=await cmByEmail(env, email);
+  if(!row?.Id) return null;
+  if(String(row.authentik_email||'').trim().toLowerCase()===String(email).toLowerCase()) return row;
+  const meta=await tmEnsureSchema(env)?await env.DB.prepare(`SELECT status FROM team_member_meta WHERE email=? AND client_id=? ORDER BY updated_at DESC LIMIT 1`).bind(tmEmail(email), Number(row.Id)).first().catch(()=>null):null;
+  if(meta&&meta.status!=='active') return null;
+  return row;
+}
 async function tmFormerTeam(env,email){
   if(!await tmEnsureSchema(env)) return null;
   const row=await env.DB.prepare(`SELECT client_id,status FROM team_member_meta WHERE email=? ORDER BY updated_at DESC LIMIT 1`).bind(tmEmail(email)).first().catch(()=>null);
@@ -3204,19 +3254,97 @@ async function chatSendTextCore(env, c, payload, body){
   // so the Chats thread renders the quote as a proper reply card.
   const quote=reply_to&&typeof reply_to==='object'?{who:String(reply_to.who||'').slice(0,40), snippet:String(reply_to.snippet||'').slice(0,200)}:null;
   const outText=quote?.snippet?`*↩️ Replying to:* "${quote.snippet}"\n\n${text}`:text;
-  const fd=new FormData();
-  fd.append('content', outText); fd.append('message_type','outgoing'); fd.append('private','false');
-  const r=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${conv_id}/messages`, {method:'POST', headers:{api_access_token:c.chatwoot_token}, body:fd});
-  if(!r.ok) throw Object.assign(new Error(await chatwootErrorText(r)), {status:502});
-  const data=await r.json().catch(()=>({}));
+  const sent=await chatSendWithRecovery(env, c, payload.cid, {convId:conv_id, leadId:lead_id, outText});
+  const data=sent.data;
   // Persist to D1 and update NocoDB LastMsgAt (frontend no longer patches ConvHistory)
   if(lead_id){
     const ts=new Date().toISOString();
-    await d1InsertLeadMessage(env, lead_id, payload.cid, {role:'assistant', content:text, ts, ...chatsAgentSender(c, payload), ...(body.sender_type?{sender_type:body.sender_type}:{}), ...(quote?.snippet?{reply_to:quote}:{}), ...(data?.id?{cw_id:Number(data.id)}:{})});
+    await d1InsertLeadMessage(env, lead_id, payload.cid, {role:'assistant', content:text, ts, ...chatsAgentSender(c, payload), ...(body.sender_type?{sender_type:body.sender_type}:{}), ...(quote?.snippet?{reply_to:quote}:{}), ...(sent.via==='chatwoot'&&data?.id?{cw_id:Number(data.id)}:{})});
     await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`,
       {method:'PATCH', body:{Id:Number(lead_id), LastMsgAt:ts}}).catch(()=>{});
   }
-  return data;
+  return {...(data||{}), conv_id:sent.conv_id, via:sent.via};
+}
+
+// A Chats reply, sent so that a dead Chatwoot conversation or a Chatwoot outage doesn't strand it:
+//   1. the lead's saved Chatwoot conversation (15 s limit);
+//   2. Chatwoot says that conversation no longer exists (404/422 — deleted, merged, or the contact
+//      started a new one after a reconnect): the contact's current conversation, found by the
+//      lead's phone, preferring the same inbox. Saved on the lead so the next send goes straight
+//      there;
+//   3. still not sent and this is a WhatsApp lead: straight to WhatsApp's Cloud API from this
+//      Worker with the channel's own Meta credentials — no Chatwoot needed.
+// A 401/403 (token / inbox membership) is a setup problem and is reported as is.
+async function chatwootPostText(c, convId, outText){
+  const fd=new FormData();
+  fd.append('content', outText); fd.append('message_type','outgoing'); fd.append('private','false');
+  try{ return await fetchWithTimeout(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`, {method:'POST', headers:{api_access_token:c.chatwoot_token}, body:fd}, 15000); }
+  catch(e){ return new Response(JSON.stringify({error:e?.name==='AbortError'?'Chatwoot did not answer in time':'Chatwoot unreachable'}), {status:504}); }
+}
+// The contact's newest Chatwoot conversation other than `deadConvId` — same inbox first.
+export async function chatwootCurrentConversationFor(c, lead, deadConvId){
+  const base=`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}`, h={headers:{api_access_token:c.chatwoot_token}};
+  const get=async path=>{ try{ const r=await fetchWithTimeout(base+path, h, 10000); return r.ok?await r.json().catch(()=>null):null; }catch(e){ return null; } };
+  const digits=String(lead?.Phone||'').replace(/\D/g,'');
+  if(digits.length<8) return 0;
+  const list=(await get(`/contacts/search?q=${encodeURIComponent(digits.slice(-10))}`))?.payload||[];
+  const contacts=list.filter(x=>String(x?.phone_number||'').replace(/\D/g,'').endsWith(digits.slice(-10)));
+  const convs=[];
+  for(const ct of contacts.slice(0, 3)){
+    for(const cv of (await get(`/contacts/${ct.id}/conversations`))?.payload||[]) if(Number(cv?.id)&&String(cv.id)!==String(deadConvId)) convs.push(cv);
+  }
+  const inbox=String(lead?.InboxId||'');
+  convs.sort((a,b)=>{
+    const sa=inbox&&String(a.inbox_id)===inbox?1:0, sb=inbox&&String(b.inbox_id)===inbox?1:0;
+    return sb-sa || (Number(b.last_activity_at)||0)-(Number(a.last_activity_at)||0);
+  });
+  return Number(convs[0]?.id)||0;
+}
+async function chatSendLoadLead(env, clientId, leadId){
+  if(!Number(leadId)) return null;
+  const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${Number(leadId)}`).catch(()=>null);
+  const lead=r?.ok?await r.json().catch(()=>null):null;
+  return lead&&String(lead.ClientId)===String(clientId)?lead:null;
+}
+export async function chatSendWithRecovery(env, c, clientId, {convId, leadId, outText}){
+  let r=await chatwootPostText(c, convId, outText);
+  if(r.ok) return {via:'chatwoot', conv_id:String(convId), data:await r.json().catch(()=>({}))};
+  const firstErr=await chatwootErrorText(r);
+  if(r.status===401||r.status===403) throw Object.assign(new Error(firstErr), {status:502});
+  const gone=r.status===404||r.status===422;
+  const lead=await chatSendLoadLead(env, clientId, leadId);
+  if(gone&&lead){
+    const fresh=await chatwootCurrentConversationFor(c, lead, convId);
+    if(fresh){
+      r=await chatwootPostText(c, fresh, outText);
+      if(r.ok){
+        const data=await r.json().catch(()=>({}));
+        await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:{Id:Number(lead.Id), ConversationID:String(fresh)}}).catch(()=>{});
+        await chatsV2ApplyLeadPatch(env, lead.Id, {ConversationID:String(fresh)}, {broadcast:engineBroadcastUpdate}).catch(()=>{});
+        console.warn('[chat-send] lead', lead.Id, 'conversation', convId, 'gone in Chatwoot — sent to', fresh, 'and saved it');
+        return {via:'chatwoot', conv_id:String(fresh), data};
+      }
+    }
+  }
+  // Straight to WhatsApp (Cloudflare → Meta). Instagram leads have no such path.
+  if(lead?.Phone&&!engineIsInstagramLeadKey(lead.Phone)){
+    const creds=await resolveOrDetectMetaCredentials(env, c, clientId, {inbox_id:lead.InboxId}).catch(()=>null);
+    if(creds?.wa_phone_id&&creds?.wa_token){
+      const to=String(lead.Phone).replace(/\D/g,'');
+      const mr=await fetchWithTimeout(`https://graph.facebook.com/v18.0/${creds.wa_phone_id}/messages`, {
+        method:'POST', headers:{Authorization:`Bearer ${creds.wa_token}`, 'Content-Type':'application/json'},
+        body:JSON.stringify({messaging_product:'whatsapp', to, type:'text', text:{body:outText}})
+      }, 15000).catch(()=>null);
+      const md=mr?await mr.json().catch(()=>({})):{};
+      if(mr?.ok){
+        console.warn('[chat-send] lead', lead.Id, 'sent directly via WhatsApp Cloud API (Chatwoot:', firstErr+')');
+        return {via:'whatsapp', conv_id:String(convId), data:{id:md?.messages?.[0]?.id||'', via:'whatsapp'}};
+      }
+      // WhatsApp's own refusal (e.g. 24-hour window) is the one worth showing.
+      throw Object.assign(new Error(md?.error?.message?`WhatsApp: ${md.error.message}${md.error.code?` (#${md.error.code})`:''}`:firstErr), {status:502});
+    }
+  }
+  throw Object.assign(new Error(gone?`${firstErr} — this chat's conversation no longer exists in Chatwoot and no other conversation was found for this contact`:firstErr), {status:502});
 }
 
 // Pin/unpin a conversation from the Chats tab (chats.js chatTogglePin) — a lightweight, team-shared
