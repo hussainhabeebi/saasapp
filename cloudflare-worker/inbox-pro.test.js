@@ -628,9 +628,12 @@ describe('each WhatsApp number on its own', ()=>{
   test('an old inbox whose number moved to a new inbox is not listed again', async ()=>{
     // Inbox 9 was +971568066069 before it was reconnected in Chatwoot as inbox 11; 8 was removed but still points at Leadvyne.
     db.prepare(`INSERT INTO ip_channels (client_id, inbox_id, want, status, error, display_phone) VALUES (?,?,?,?,?,?)`).run(CID, '9', 1, 'error', 'taken', '+971 56 806 6069');
-    db.prepare(`INSERT INTO ip_channels (client_id, inbox_id, want, status, display_phone) VALUES (?,?,?,?,?)`).run(CID, '8', 1, 'on', '+971509702650');
+    db.prepare(`INSERT INTO ip_channels (client_id, inbox_id, want, status, display_phone, wa_phone_id) VALUES (?,?,?,?,?,?)`).run(CID, '8', 1, 'on', '+971509702650', 'PHONE8');
+    // 7 failed to connect before its phone was known: nothing at Meta to give back.
+    db.prepare(`INSERT INTO ip_channels (client_id, inbox_id, want, status, error) VALUES (?,?,?,?,?)`).run(CID, '7', 1, 'error', 'taken');
     const list=await ipChannels(env, deps, {...CLIENT});
     assert.deepEqual(list.map(x=>[x.inbox_id, x.listed]), [['11', true], ['12', true], ['13', true], ['8', false]]);
+    assert.deepEqual(db.prepare(`SELECT inbox_id, status FROM ip_channels WHERE inbox_id IN ('7','9') ORDER BY inbox_id`).all().map(r=>[r.inbox_id, r.status]), [['7', 'off'], ['9', 'off']]);
   });
 
   test('switching on takes over every number, each with its own webhook link', async ()=>{
