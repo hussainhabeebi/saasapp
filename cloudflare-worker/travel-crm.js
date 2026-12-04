@@ -8,7 +8,7 @@
      • TripStatus: Upcoming / Travelling / Completed — worked out from the travel dates, and stamped
        on the lead every morning (runTravelCrmTripStatus) so a trip that has ended shows Completed
      • replies typed in the WhatsApp Business app (Meta "coexistence" smb_message_echoes) land in
-       the Chats inbox as a team reply ("WhatsApp Business app").
+       the Chats inbox as a team reply ("WhatsApp Business app") — for every account, not only travel.
    Pure logic + injected deps, so it is unit-tested without a network (travel-crm.test.js). ── */
 
 export const TCRM_APP_SENDER='📱 WhatsApp Business app';
@@ -161,7 +161,7 @@ export async function travelCrmProcessEchoes(body, deps){
   for(const e of echoes){
     if(!clients.has(e.phone_number_id)) clients.set(e.phone_number_id, await deps.clientForPhoneNumberId(e.phone_number_id).catch(()=>null));
     const c=clients.get(e.phone_number_id);
-    if(!c || !travelCrmOn(c)) continue;
+    if(!c) continue;
     const lead=await deps.leadForPhone(c.Id, e.to).catch(()=>null);
     if(!lead?.Id) continue;
     if(travelCrmEchoSeen(e.text, await deps.recentAssistant(lead.Id).catch(()=>[]))) continue;

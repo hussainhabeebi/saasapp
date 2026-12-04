@@ -9494,8 +9494,8 @@ default — while off nothing on screen changes. Code: `frontend/travel-crm.js`,
 - **Settings** — the 📲 Travel CRM tab of Travel Settings (`live-travel-agency.html`, worker
   `GET/PUT /travel-crm/settings`): on/off in `CLIENTS.travel_crm_enabled`, enquiry types and routes in
   `CLIENTS.travel_crm_config`. A save there is picked up by the surrounding dashboard straight away.
-- **WhatsApp Business app replies** (Meta coexistence) — a reply that reaches Chatwoot with no
-  sender is shown in Chats as "📱 WhatsApp Business app". If the Meta app's WhatsApp webhook points
+- **WhatsApp Business app replies** (Meta coexistence, every account — not only travel) — a reply
+  that reaches Chatwoot with no sender is shown in Chats as "📱 WhatsApp Business app". If the Meta app's WhatsApp webhook points
   at the Worker instead, subscribe it to `smb_message_echoes` at `/wa/business-echoes`: set Worker
   secret `META_WA_ECHO_VERIFY_TOKEN` (any random string; deliveries are checked with `META_APP_SECRET`).
   Each reply is added to that customer's Chats thread once and stamps `LastAgentMsgAt`.
