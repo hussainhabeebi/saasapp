@@ -1,0 +1,451 @@
+/* ── 💼 Travel Agency → Accounts: routes (rules in travel-accounts.js) ───────────────────────────────
+   Every route: session → travel-agency account (ta_enabled) → role (tfRoleFor). Client id always from
+   the session.
+   GET  /travel-acc/me                       role, what this user may do, currency, settings (managers)
+   GET  /travel-acc/overview                 money held, due, cash needs, pay list, exceptions, reminders, approvals
+   POST /travel-acc/trips/sync {trips?}      refresh trip snapshots (from the saved Trips copy, or rows sent)
+   GET  /travel-acc/trip?id=                 one trip: lines, money, summary, audit
+   POST /travel-acc/trip/meta {id, agent, branch}
+   POST /travel-acc/trip/from-quote {id}     first sale + cost line from the trip's quoted prices
+   POST /travel-acc/trip/invoice {id}        issue the next invoice number
+   POST /travel-acc/trip/close | /reopen {id}
+   POST /travel-acc/lines {...}  /lines/cancel {id, reason}
+   POST /travel-acc/money {...}  /money/cancel {id, reason}
+   GET  /travel-acc/approvals    POST /travel-acc/approvals/decide {type, id, decision, note}
+   GET  /travel-acc/suppliers    POST /travel-acc/suppliers {id?, name, …}   GET /travel-acc/supplier?id=
+   GET  /travel-acc/customer?key=
+   GET  /travel-acc/report?kind=trip_pl|profit_by|deposits|suppliers|pay_list|cash_needed|refunds|cashbook|exceptions|month_pack
+   POST /travel-acc/dayclose {date, branch, counted:{method:amount}, note}
+   GET  /travel-acc/month?m=     POST /travel-acc/month/close {month}
+   POST /travel-acc/bank/auto-match
+   GET  /travel-acc/reminders    POST /travel-acc/reminders/mark {trip_id, stage}
+   GET|POST /travel-acc/settings
+   POST /travel-acc/run-daily                (manager) the daily job now ── */
+import {J,m2,day,todayIso,addDays,tfOn,tfRoleFor,tfCan,tfCanMap,tfSettings,tfLoadSettings,tfEnsureSchema,tfSnapFromTrip,tfUpsertSnaps,tfLoad,
+  tfTripSummary,tfSupplierLedger,tfCustomerKey,tfCustomerStatement,tfReport,tfExceptions,tfMonthChecklist,tfReminderStage,tfReadyToClose,tfCancelled,tfDate,
+  TF_COA,TF_METHODS,TF_PRODUCTS} from './travel-accounts.js';
+import {accLedgerEnsureSchema,getSettings,ensureCoa,ledgerSync} from './accounting-core.js';
+
+const clip=(v,n=200)=>String(v??'').replace(/[\r\n]+/g,' ').trim().slice(0,n);
+const nowIso=()=>new Date().toISOString();
+const err=(status,message)=>Object.assign(new Error(message),{status});
+export const tfCurrency=c=>{ let cur=String(c?.deal_currency||'').trim().toUpperCase(); if(!cur){ try{ cur=JSON.parse(c?.umrah_ops_config||'{}').currency||''; }catch(e){} } return cur||'QAR'; };
+
+const audit=(env,cid,trip,entity,id,action,detail,by)=>env.DB.prepare(`INSERT INTO tf_audit (client_id, trip_id, entity, entity_id, action, detail, by, at) VALUES (?,?,?,?,?,?,?,?)`)
+  .bind(cid,trip==null?null:Number(trip),entity,id==null?null:Number(id),action,String(detail||'').slice(0,500),String(by||''),nowIso()).run().catch(()=>{});
+const PREFIX={receipt:'TR',refund:'TRF',supplier_payment:'TSP',invoice:'TINV'};
+async function nextNo(env,cid,kind){
+  await env.DB.prepare(`INSERT INTO tf_seq (client_id, kind, n) VALUES (?,?,1) ON CONFLICT(client_id, kind) DO UPDATE SET n=n+1`).bind(cid,kind).run();
+  const r=await env.DB.prepare(`SELECT n FROM tf_seq WHERE client_id=? AND kind=?`).bind(cid,kind).first();
+  return `${PREFIX[kind]||kind.toUpperCase()}-${String(r.n).padStart(5,'0')}`;
+}
+// Books locked up to this date (Accounting → lock) — money dated on/before it can't be added or changed.
+async function lockDate(env,cid){ try{ const r=await env.DB.prepare(`SELECT lock_date FROM acc_settings WHERE client_id=?`).bind(cid).first(); return day(r?.lock_date); }catch(e){ return ''; } }
+
+/* Trip snapshots: copy the latest saved Trips table (nc-read-copy) into tf_trips. */
+export async function tfSyncFromCopy(env,cid,c,nccLatest){
+  try{
+    const t=J(c?.ta_table_ids,{}).bookings; if(!t||!nccLatest) return 0;
+    const copy=await nccLatest(env,cid,`api/v2/tables/${t}/records?`); const list=J(copy?.text,{}).list||[];
+    return await tfUpsertSnaps(env,cid,list.map(tfSnapFromTrip));
+  }catch(e){ return 0; }
+}
+
+export async function handleTravelAccounts(request,env,deps){
+  const {requireSession,getClient,json,nccLatest,waSend}=deps;
+  const url=new URL(request.url), path=url.pathname, method=request.method, qp=k=>url.searchParams.get(k);
+  try{
+    const sess=await requireSession(request,env); if(!sess) return json({error:'Invalid or expired session'},401);
+    const cid=Number(sess.cid), c=await getClient(env,cid).catch(()=>null);
+    if(!c) return json({error:'Client not found'},404);
+    if(!tfOn(c)) return json({error:'Travel accounts are only for travel-agency accounts. Switch on Travel Agency first.'},403);
+    await tfEnsureSchema(env);
+    const settings=await tfLoadSettings(env,cid), by=String(sess.email||'owner').toLowerCase(), role=tfRoleFor(c,sess.email,settings);
+    const need=cap=>{ if(!tfCan(role,cap)) throw err(403,`Your role (${role}) can't do this — ask a manager.`); };
+    const body=method==='POST'||method==='PUT'?await request.json().catch(()=>({})):{};
+    const currency=tfCurrency(c), today=todayIso();
+    const load=async()=>{ await tfSyncFromCopy(env,cid,c,nccLatest); return tfLoad(env,cid); };
+    const getTrip=async id=>{ const sel=()=>env.DB.prepare(`SELECT * FROM tf_trips WHERE client_id=? AND trip_id=?`).bind(cid,Number(id)).first(); let t=await sel(); if(!t){ await tfSyncFromCopy(env,cid,c,nccLatest); t=await sel(); } if(!t) throw err(404,'Trip not found — open it once in Trips, then try again.'); return t; };
+    const editable=async(t,date)=>{
+      if(t.closed_at) throw err(409,'This trip is closed. A manager can reopen it.');
+      const lk=await lockDate(env,cid); if(date&&lk&&date<=lk) throw err(409,`The books are locked up to ${lk} — use a later date.`);
+    };
+    const supplierId=async(b)=>{
+      if(Number(b.supplier_id)>0){ const s=await env.DB.prepare(`SELECT id FROM tf_suppliers WHERE client_id=? AND id=?`).bind(cid,Number(b.supplier_id)).first(); if(!s) throw err(400,'Supplier not found.'); return s.id; }
+      const name=clip(b.supplier_name,120); if(!name) return null;
+      await env.DB.prepare(`INSERT OR IGNORE INTO tf_suppliers (client_id, name, type, created_at) VALUES (?,?,?,?)`).bind(cid,name,clip(b.product,30)||'other',nowIso()).run();
+      return (await env.DB.prepare(`SELECT id FROM tf_suppliers WHERE client_id=? AND name=?`).bind(cid,name).first()).id;
+    };
+
+    if(path==='/travel-acc/me' && method==='GET')
+      return json({role, can:tfCanMap(role), currency, methods:TF_METHODS, products:TF_PRODUCTS, branches:settings.branches, settings:tfCan(role,'settings')?settings:{vat_rate:settings.vat_rate, vat_name:settings.vat_name, vat_on:settings.vat_on, approvals:settings.approvals}, agency:c.client_name||c.business_name||''});
+
+    if(path==='/travel-acc/trips/sync' && method==='POST'){
+      let n=0; if(Array.isArray(body.trips)&&body.trips.length) n+=await tfUpsertSnaps(env,cid,body.trips.slice(0,500).map(tfSnapFromTrip));
+      else n+=await tfSyncFromCopy(env,cid,c,nccLatest);
+      return json({ok:true, updated:n});
+    }
+
+    if(path==='/travel-acc/overview' && method==='GET'){
+      const data=await load(); const sales=tfCan(role,'reports');
+      const S=new Map(data.trips.map(t=>[Number(t.trip_id),tfTripSummary(t,data.lines,data.money,settings)]));
+      const due=data.trips.filter(t=>!tfCancelled(t)).map(t=>({t,s:S.get(Number(t.trip_id))})).filter(x=>x.s.recorded&&x.s.balance>0.004);
+      const reminders=(await reminderQueue(env,cid,data,settings,today)).filter(r=>r.status!=='sent');
+      return json({currency, today,
+        deposits:tfReport('deposits',data,settings,{},today).total,
+        customer_due:m2(due.reduce((a,x)=>a+x.s.balance,0)), customer_due_count:due.length,
+        travelling_soon:due.filter(x=>tfDate(x.t)&&tfDate(x.t)<=addDays(today,14)).map(x=>({trip_id:x.t.trip_id, name:x.t.name, phone:x.t.phone, package:x.t.package, depart_date:x.t.depart_date, balance:x.s.balance})).sort((a,b)=>a.depart_date.localeCompare(b.depart_date)).slice(0,20),
+        ...(sales?{pay_list:tfReport('pay_list',data,settings,{days:settings.supplier_alert.days||7},today), cash_needed:tfReport('cash_needed',data,settings,{},today).windows,
+          suppliers_total:tfReport('suppliers',data,settings,{},today).total, exceptions:tfExceptions(data,settings,S,today).slice(0,30),
+          month:{m:today.slice(0,7), profit:tfReport('trip_pl',data,settings,{from:today.slice(0,7)+'-01',to:today},today).totals}}:{}),
+        reminders:reminders.slice(0,50), approvals:data.money.filter(m=>m.status==='pending').length+data.lines.filter(l=>l.status==='pending').length,
+        trips_ready_to_close:data.trips.filter(t=>tfReadyToClose(t,S.get(Number(t.trip_id)),data,settings,today)).length});
+    }
+
+    if(path==='/travel-acc/trips' && method==='GET'){
+      const data=await load();
+      const rows=data.trips.map(t=>({trip_id:t.trip_id, name:t.name, phone:t.phone, package:t.package, depart_date:t.depart_date, status:t.status, assigned_to:t.assigned_to, closed:!!t.closed_at, ...tfTripSummary(t,data.lines,data.money,settings)}))
+        .filter(r=>r.recorded||r.received||r.estimate||qp('all')==='1').sort((a,b)=>(b.depart_date||'').localeCompare(a.depart_date||''));
+      return json({rows});
+    }
+
+    if(path==='/travel-acc/trip' && method==='GET'){
+      const id=Number(qp('id')); let t=await env.DB.prepare(`SELECT * FROM tf_trips WHERE client_id=? AND trip_id=?`).bind(cid,id).first();
+      if(!t){ await tfSyncFromCopy(env,cid,c,nccLatest); t=await getTrip(id); }
+      const q=async sql=>((await env.DB.prepare(sql).bind(cid,id).all()).results)||[];
+      const [lines,money,au]=await Promise.all([q(`SELECT * FROM tf_lines WHERE client_id=? AND trip_id=? ORDER BY id`),q(`SELECT * FROM tf_money WHERE client_id=? AND trip_id=? ORDER BY id`),q(`SELECT * FROM tf_audit WHERE client_id=? AND trip_id=? ORDER BY id DESC LIMIT 100`)]);
+      const sup=((await env.DB.prepare(`SELECT id, name, type, phone FROM tf_suppliers WHERE client_id=? AND active=1 ORDER BY name`).bind(cid).all()).results)||[];
+      return json({trip:t, lines, money, summary:tfTripSummary(t,lines,money,settings), audit:au, suppliers:sup, customer_key:tfCustomerKey(t), lock_date:await lockDate(env,cid)});
+    }
+
+    if(path==='/travel-acc/trip/meta' && method==='POST'){
+      need('receipts'); const t=await getTrip(body.id);
+      if(branchBad(body.branch,settings)) return json({error:'Pick a branch from Settings → Branches.'},400);
+      await env.DB.prepare(`UPDATE tf_trips SET agent=?, branch=? WHERE client_id=? AND trip_id=?`).bind(clip(body.agent??t.agent,120),clip(body.branch??t.branch,40),cid,t.trip_id).run();
+      await audit(env,cid,t.trip_id,'trip',t.trip_id,'details',`agent: ${clip(body.agent??t.agent,120)||'—'}, branch: ${clip(body.branch??t.branch,40)||'—'}`,by);
+      return json({ok:true});
+    }
+
+    if(path==='/travel-acc/trip/from-quote' && method==='POST'){
+      need('sale_lines'); const t=await getTrip(body.id); await editable(t,today);
+      const n=await env.DB.prepare(`SELECT COUNT(*) n FROM tf_lines WHERE client_id=? AND trip_id=?`).bind(cid,t.trip_id).first();
+      if(Number(n?.n)) return json({error:'This trip already has money lines.'},409);
+      if(!(m2(t.quote_sell)>0)) return json({error:'The trip has no selling price in its quote.'},400);
+      const d=today, stmts=[env.DB.prepare(`INSERT INTO tf_lines (client_id, trip_id, kind, product, mode, description, amount, list_amount, line_date, status, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).bind(cid,t.trip_id,'sale','package','principal',t.package||'Trip package',m2(t.quote_sell),m2(t.quote_sell),d,'active',by,nowIso())];
+      if(m2(t.quote_cost)>0&&tfCan(role,'costs')) stmts.push(env.DB.prepare(`INSERT INTO tf_lines (client_id, trip_id, kind, product, mode, description, amount, list_amount, line_date, status, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).bind(cid,t.trip_id,'cost','package','principal','Estimated cost (from the quote) — replace with the supplier bills',m2(t.quote_cost),m2(t.quote_cost),d,'active',by,nowIso()));
+      await env.DB.batch(stmts); await audit(env,cid,t.trip_id,'trip',t.trip_id,'from_quote',`sale ${m2(t.quote_sell)}, cost ${m2(t.quote_cost)}`,by);
+      return json({ok:true});
+    }
+
+    if(path==='/travel-acc/trip/invoice' && method==='POST'){
+      need('sale_lines'); const t=await getTrip(body.id);
+      if(t.invoice_no) return json({ok:true, invoice_no:t.invoice_no, invoice_date:t.invoice_date});
+      const n=await env.DB.prepare(`SELECT COUNT(*) n FROM tf_lines WHERE client_id=? AND trip_id=? AND kind='sale' AND status='active'`).bind(cid,t.trip_id).first();
+      if(!Number(n?.n)) return json({error:'Add the sale first.'},400);
+      const no=await nextNo(env,cid,'invoice');
+      await env.DB.prepare(`UPDATE tf_trips SET invoice_no=?, invoice_date=? WHERE client_id=? AND trip_id=? AND invoice_no=''`).bind(no,today,cid,t.trip_id).run();
+      await audit(env,cid,t.trip_id,'trip',t.trip_id,'invoice',no,by);
+      const r=await getTrip(t.trip_id); return json({ok:true, invoice_no:r.invoice_no, invoice_date:r.invoice_date});
+    }
+
+    if((path==='/travel-acc/trip/close'||path==='/travel-acc/trip/reopen') && method==='POST'){
+      const t=await getTrip(body.id), close=path.endsWith('close');
+      need(close?'close_trip':'reopen_trip');
+      if(close){
+        const data=await tfLoad(env,cid), s=tfTripSummary(t,data.lines,data.money,settings);
+        if(s.balance>0.004&&!body.force) return json({error:`The customer still owes ${s.balance}. Collect it first (or a manager can close anyway).`, balance:s.balance},409);
+        if(body.force) need('reopen_trip');
+        await env.DB.prepare(`UPDATE tf_trips SET closed_at=?, closed_by=? WHERE client_id=? AND trip_id=?`).bind(nowIso(),by,cid,t.trip_id).run();
+      }else await env.DB.prepare(`UPDATE tf_trips SET closed_at='', closed_by='' WHERE client_id=? AND trip_id=?`).bind(cid,t.trip_id).run();
+      await audit(env,cid,t.trip_id,'trip',t.trip_id,close?'close':'reopen',clip(body.reason,200),by);
+      return json({ok:true});
+    }
+
+    if(path==='/travel-acc/lines' && method==='POST'){
+      const kind=body.kind==='cost'?'cost':'sale'; need(kind==='cost'?'costs':'sale_lines');
+      const t=await getTrip(body.trip_id), ld=day(body.line_date)||today; await editable(t,ld);
+      const amount=m2(body.amount), list=Math.max(amount,m2(body.list_amount||body.amount));
+      if(!(amount>0)) return json({error:'Enter an amount above 0.'},400);
+      const product=TF_PRODUCTS.includes(body.product)?body.product:'other', mode=body.mode==='agent'?'agent':'principal';
+      const sid=kind==='cost'?await supplierId(body):null;
+      if(kind==='cost'&&!sid) return json({error:'Pick or type the supplier for this cost.'},400);
+      // A discount over the limit waits for a manager.
+      const pct=list>0?(list-amount)/list*100:0, lim=Number(settings.approvals.discount_pct)||0;
+      const status=kind==='sale'&&lim&&pct>lim+1e-9&&role!=='manager'?'pending':'active';
+      const r=await env.DB.prepare(`INSERT INTO tf_lines (client_id, trip_id, kind, product, mode, description, supplier_id, amount, list_amount, foreign_vat, line_date, due_date, ref, status, created_by, created_at, decided_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .bind(cid,t.trip_id,kind,product,mode,clip(body.description,200),sid,amount,list,m2(body.foreign_vat),ld,day(body.due_date),clip(body.ref,60),status,by,nowIso(),status==='active'&&pct>0.004?by:'').run();
+      await audit(env,cid,t.trip_id,'line',r.meta.last_row_id,`add_${kind}`,`${product} ${mode} ${amount}${list>amount?` (list ${list}, discount ${m2(pct)}%)`:''}${status==='pending'?' — waiting for approval':''}`,by);
+      return json({ok:true, id:r.meta.last_row_id, status, message:status==='pending'?`Discount ${m2(pct)}% is over the ${lim}% limit — sent to a manager for approval.`:''});
+    }
+    if(path==='/travel-acc/lines/cancel' && method==='POST'){
+      need('cancel'); const reason=clip(body.reason,200); if(!reason) return json({error:'Give a reason.'},400);
+      const l=await env.DB.prepare(`SELECT * FROM tf_lines WHERE client_id=? AND id=?`).bind(cid,Number(body.id)).first(); if(!l) return json({error:'Line not found.'},404);
+      const t=await getTrip(l.trip_id); await editable(t,l.line_date);
+      if(!['active','pending'].includes(l.status)) return json({error:'Already cancelled.'},409);
+      await env.DB.prepare(`UPDATE tf_lines SET status='cancelled', reason=?, decided_by=?, decided_at=? WHERE client_id=? AND id=?`).bind(reason,by,nowIso(),cid,l.id).run();
+      await audit(env,cid,l.trip_id,'line',l.id,'cancel',`${l.kind} ${l.amount} — ${reason}`,by);
+      return json({ok:true});
+    }
+
+    if(path==='/travel-acc/money' && method==='POST'){
+      const kind=['receipt','refund','supplier_payment'].includes(body.kind)?body.kind:'';
+      if(!kind) return json({error:'Unknown money type.'},400);
+      need(kind==='receipt'?'receipts':kind==='refund'?'refunds':'supplier_payments');
+      const amount=m2(body.amount), date=day(body.date)||today, mtd=TF_METHODS.includes(body.method)?body.method:'Cash';
+      if(!(amount>0)) return json({error:'Enter an amount above 0.'},400);
+      if(date>today) return json({error:'The date can\'t be in the future.'},400);
+      if(branchBad(body.branch,settings)) return json({error:'Pick a branch from Settings → Branches.'},400);
+      let t=null, sid=null;
+      if(kind==='supplier_payment'){ sid=await supplierId(body); if(!sid) return json({error:'Pick the supplier.'},400); const lk=await lockDate(env,cid); if(lk&&date<=lk) return json({error:`The books are locked up to ${lk} — use a later date.`},409);
+        if(body.trip_id) t=await getTrip(body.trip_id); }
+      else{ t=await getTrip(body.trip_id); await editable(t,date); }
+      if(kind==='refund'){
+        const data=await tfLoad(env,cid), s=tfTripSummary(t,data.lines,data.money,settings);
+        const pendingRef=m2(data.money.filter(m=>Number(m.trip_id)===Number(t.trip_id)&&m.kind==='refund'&&m.status==='pending').reduce((a,m)=>a+m2(m.amount),0));
+        if(amount>m2(s.received-pendingRef)+0.004) return json({error:`Only ${m2(s.received-pendingRef)} has been received on this trip — a refund can't be more.`},400);
+        if(!clip(body.note,300)) return json({error:'Give the reason for the refund.'},400);
+      }
+      const over=kind==='refund'?Number(settings.approvals.refund_over):kind==='supplier_payment'?Number(settings.approvals.supplier_pay_over):0;
+      const status=over>0&&amount>over&&role!=='manager'?'pending':'posted';
+      const no=await nextNo(env,cid,kind);
+      const r=await env.DB.prepare(`INSERT INTO tf_money (client_id, no, kind, trip_id, supplier_id, amount, method, date, branch, ref, note, status, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .bind(cid,no,kind,t?t.trip_id:null,sid,amount,mtd,date,clip(body.branch,40),clip(body.ref,60),clip(body.note,300),status,by,nowIso()).run();
+      await audit(env,cid,t?.trip_id??null,'money',r.meta.last_row_id,kind,`${no} ${amount} ${mtd}${status==='pending'?' — waiting for approval':''}`,by);
+      return json({ok:true, id:r.meta.last_row_id, no, status, message:status==='pending'?`Over the ${over} limit — sent to a manager for approval.`:''});
+    }
+    if(path==='/travel-acc/money/cancel' && method==='POST'){
+      need('cancel'); const reason=clip(body.reason,200); if(!reason) return json({error:'Give a reason.'},400);
+      const m=await env.DB.prepare(`SELECT * FROM tf_money WHERE client_id=? AND id=?`).bind(cid,Number(body.id)).first(); if(!m) return json({error:'Not found.'},404);
+      if(!['posted','pending'].includes(m.status)) return json({error:'Already cancelled.'},409);
+      if(m.trip_id){ const t=await getTrip(m.trip_id); await editable(t,m.date); } else { const lk=await lockDate(env,cid); if(lk&&m.date<=lk) return json({error:`The books are locked up to ${lk}.`},409); }
+      await env.DB.prepare(`UPDATE tf_money SET status='cancelled', reason=?, decided_by=?, decided_at=? WHERE client_id=? AND id=?`).bind(reason,by,nowIso(),cid,m.id).run();
+      if(m.bank_line_id) await env.DB.prepare(`UPDATE acc_bank_recon_lines SET match_status='unmatched' WHERE client_id=? AND id=?`).bind(cid,m.bank_line_id).run().catch(()=>{});
+      await audit(env,cid,m.trip_id,'money',m.id,'cancel',`${m.no} ${m.amount} — ${reason}`,by);
+      return json({ok:true});
+    }
+
+    if(path==='/travel-acc/approvals' && method==='GET'){
+      const data=await tfLoad(env,cid), trips=new Map(data.trips.map(t=>[Number(t.trip_id),t])), sup=new Map(data.suppliers.map(s=>[Number(s.id),s.name]));
+      const T=id=>{ const t=trips.get(Number(id)); return t?{trip_id:t.trip_id, name:t.name, package:t.package}:{}; };
+      return json({rows:[
+        ...data.lines.filter(l=>l.status==='pending').map(l=>({type:'line', id:l.id, what:`Discounted sale: ${l.amount} (list ${l.list_amount}, ${m2((l.list_amount-l.amount)/l.list_amount*100)}% off)`, amount:m2(l.amount), by:l.created_by, at:l.created_at, ...T(l.trip_id)})),
+        ...data.money.filter(m=>m.status==='pending').map(m=>({type:'money', id:m.id, what:`${m.kind==='refund'?'Refund':'Supplier payment'} ${m.no}${m.supplier_id?' to '+(sup.get(Number(m.supplier_id))||''):''}${m.note?' — '+m.note:''}`, amount:m2(m.amount), by:m.created_by, at:m.created_at, ...T(m.trip_id)})),
+      ]});
+    }
+    if(path==='/travel-acc/approvals/decide' && method==='POST'){
+      need('approve'); const ok=body.decision==='approve', tbl=body.type==='line'?'tf_lines':'tf_money', to=ok?(tbl==='tf_lines'?'active':'posted'):'rejected';
+      const r=await env.DB.prepare(`UPDATE ${tbl} SET status=?, decided_by=?, decided_at=?, reason=? WHERE client_id=? AND id=? AND status='pending'`).bind(to,by,nowIso(),clip(body.note,200),cid,Number(body.id)).run();
+      if(!r.meta?.changes) return json({error:'Nothing waiting with that id.'},404);
+      const row=await env.DB.prepare(`SELECT trip_id FROM ${tbl} WHERE client_id=? AND id=?`).bind(cid,Number(body.id)).first();
+      await audit(env,cid,row?.trip_id,tbl==='tf_lines'?'line':'money',body.id,ok?'approve':'reject',clip(body.note,200),by);
+      return json({ok:true, status:to});
+    }
+
+    if(path==='/travel-acc/suppliers' && method==='GET'){
+      const data=await tfLoad(env,cid);
+      return json({rows:data.suppliers.map(s=>({...s, ...(()=>{ const x=tfSupplierLedger(s,data); return {billed:x.billed, paid:x.paid, balance:x.balance, next_due:x.open[0]?.due||''}; })()})).sort((a,b)=>a.name.localeCompare(b.name))});
+    }
+    if(path==='/travel-acc/suppliers' && method==='POST'){
+      need('suppliers'); const name=clip(body.name,120); if(!name) return json({error:'Supplier name is required.'},400);
+      const f=[name,clip(body.type,30)||'other',clip(body.phone,30),clip(body.email,120),Math.max(0,Math.min(365,Math.floor(Number(body.terms_days)||0))),m2(body.opening_balance),day(body.opening_date),body.active===false?0:1,clip(body.notes,500)];
+      try{
+        if(Number(body.id)>0){ const r=await env.DB.prepare(`UPDATE tf_suppliers SET name=?, type=?, phone=?, email=?, terms_days=?, opening_balance=?, opening_date=?, active=?, notes=? WHERE client_id=? AND id=?`).bind(...f,cid,Number(body.id)).run(); if(!r.meta?.changes) return json({error:'Supplier not found.'},404); await audit(env,cid,null,'supplier',body.id,'edit',name,by); return json({ok:true, id:Number(body.id)}); }
+        const r=await env.DB.prepare(`INSERT INTO tf_suppliers (client_id, name, type, phone, email, terms_days, opening_balance, opening_date, active, notes, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`).bind(cid,...f,nowIso()).run();
+        await audit(env,cid,null,'supplier',r.meta.last_row_id,'add',name,by); return json({ok:true, id:r.meta.last_row_id});
+      }catch(e){ if(/UNIQUE/i.test(String(e.message))) return json({error:'A supplier with this name already exists.'},409); throw e; }
+    }
+    if(path==='/travel-acc/supplier' && method==='GET'){
+      need('reports'); const s=await env.DB.prepare(`SELECT * FROM tf_suppliers WHERE client_id=? AND id=?`).bind(cid,Number(qp('id'))).first(); if(!s) return json({error:'Supplier not found.'},404);
+      return json({...tfSupplierLedger(s,await tfLoad(env,cid)), detail:s, currency});
+    }
+    if(path==='/travel-acc/customer' && method==='GET'){
+      const key=clip(qp('key'),140); if(!key) return json({error:'key required'},400);
+      return json({...tfCustomerStatement(key,await tfLoad(env,cid)), currency});
+    }
+
+    if(path==='/travel-acc/report' && method==='GET'){
+      const kind=clip(qp('kind'),30); if(kind!=='cashbook') need('reports'); else need('dayclose');
+      const p={from:qp('from'), to:qp('to'), by:qp('by'), days:qp('days'), date:qp('date'), branch:qp('branch'), month:qp('month')};
+      const out=tfReport(kind,await load(),settings,p,today);
+      if(out.error) return json(out,400);
+      return json({...out, currency, vat_name:settings.vat_name});
+    }
+
+    if(path==='/travel-acc/dayclose' && method==='POST'){
+      need('dayclose'); const d=day(body.date)||today, branch=clip(body.branch,40);
+      const lk=await lockDate(env,cid); if(lk&&d<=lk) return json({error:`The books are locked up to ${lk}.`},409);
+      const cb=tfReport('cashbook',await tfLoad(env,cid),settings,{date:d,branch},today);
+      const counted={}, variance={}; for(const mth of TF_METHODS){ if(body.counted?.[mth]===''||body.counted?.[mth]==null) continue; counted[mth]=m2(body.counted[mth]); variance[mth]=m2(counted[mth]-(cb.by_method[mth]||0)); }
+      const data={expected:cb.by_method, counted, variance, note:clip(body.note,300)};
+      await env.DB.prepare(`INSERT INTO tf_dayclose (client_id, date, branch, data_json, by, at) VALUES (?,?,?,?,?,?) ON CONFLICT(client_id, date, branch) DO UPDATE SET data_json=excluded.data_json, by=excluded.by, at=excluded.at`).bind(cid,d,branch,JSON.stringify(data),by,nowIso()).run();
+      await audit(env,cid,null,'dayclose',null,'close',`${d}${branch?' '+branch:''}: ${Object.entries(variance).filter(([,v])=>v).map(([k,v])=>`${k} ${v}`).join(', ')||'balanced'}`,by);
+      return json({ok:true, ...data});
+    }
+
+    if(path==='/travel-acc/month' && method==='GET'){
+      need('reports'); const m=/^\d{4}-\d{2}$/.test(qp('m')||'')?qp('m'):today.slice(0,7), data=await load();
+      return json({month:m, checklist:tfMonthChecklist(m,data,settings,today), closed:data.monthCloses.find(x=>x.month===m)||null, lock_date:await lockDate(env,cid)});
+    }
+    if(path==='/travel-acc/month/close' && method==='POST'){
+      need('month_close'); const m=/^\d{4}-\d{2}$/.test(body.month||'')?body.month:''; if(!m) return json({error:'Pick a month.'},400);
+      const [y,mo]=m.split('-').map(Number), end=new Date(Date.UTC(y,mo,0)).toISOString().slice(0,10);
+      if(end>=today) return json({error:'A month can be closed once it has ended.'},400);
+      const data=await load(), list=tfMonthChecklist(m,data,settings,today), open=list.filter(x=>!x.ok&&!x.soft);
+      if(open.length&&!body.force) return json({error:'Finish the checklist first.', checklist:list},409);
+      await env.DB.prepare(`INSERT INTO tf_month_close (client_id, month, data_json, by, at) VALUES (?,?,?,?,?) ON CONFLICT(client_id, month) DO UPDATE SET data_json=excluded.data_json, by=excluded.by, at=excluded.at`).bind(cid,m,JSON.stringify({checklist:list, forced:!!body.force}),by,nowIso()).run();
+      // Lock the books to the month end (never moves the lock backwards).
+      await accLedgerEnsureSchema(env); await getSettings(env,cid);
+      await env.DB.prepare(`UPDATE acc_settings SET lock_date=?, updated_at=? WHERE client_id=? AND (lock_date IS NULL OR lock_date='' OR lock_date<?)`).bind(end,nowIso(),cid,end).run();
+      await audit(env,cid,null,'month',null,'close',`${m} — books locked to ${end}${body.force?' (with open items)':''}`,by);
+      return json({ok:true, lock_date:await lockDate(env,cid)});
+    }
+
+    if(path==='/travel-acc/bank/auto-match' && method==='POST'){
+      need('bank'); return json(await bankAutoMatch(env,cid,by));
+    }
+
+    if(path==='/travel-acc/reminders' && method==='GET'){
+      const data=await load(); return json({rows:await reminderQueue(env,cid,data,settings,today), text:settings.reminders.text, agency:c.client_name||c.business_name||'', currency});
+    }
+    if(path==='/travel-acc/reminders/mark' && method==='POST'){
+      need('receipts'); const stage=clip(body.stage,10);
+      await env.DB.prepare(`INSERT INTO tf_reminders (client_id, trip_id, stage, status, detail, at) VALUES (?,?,?,'sent',?,?) ON CONFLICT(client_id, trip_id, stage) DO UPDATE SET status='sent', detail=excluded.detail, at=excluded.at`).bind(cid,Number(body.trip_id),stage,`by ${by}`,nowIso()).run();
+      await audit(env,cid,body.trip_id,'reminder',null,'sent',`${stage} (WhatsApp from the app)`,by);
+      return json({ok:true});
+    }
+
+    if(path==='/travel-acc/settings'){
+      if(method==='GET'){ need('settings'); return json({settings, currency, accounts:await accountsFor(env,cid)}); }
+      need('settings');
+      const next=tfSettings({...settings, ...body.settings});
+      await env.DB.prepare(`INSERT INTO tf_settings (client_id, data_json, updated_by, updated_at) VALUES (?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET data_json=excluded.data_json, updated_by=excluded.updated_by, updated_at=excluded.updated_at`).bind(cid,JSON.stringify(next),by,nowIso()).run();
+      let added=0, sync=null;
+      if(next.ledger){
+        await accLedgerEnsureSchema(env);
+        await env.DB.prepare(`INSERT OR IGNORE INTO acc_settings (client_id, base_currency, updated_at) VALUES (?,?,?)`).bind(cid,currency,nowIso()).run();
+        const as=await getSettings(env,cid); await ensureCoa(env,cid,as); added=await ensureTravelCoa(env,cid);
+        try{ const r=await ledgerSync(env,cid,by,as); sync={posted:r.posted, reposted:r.reposted, voided:r.voided, warnings:(r.warnings||[]).filter(w=>w.kind==='travel'||/^Trip/.test(String(w.message))).map(w=>w.message)}; }catch(e){ sync={error:String(e.message||e)}; }
+      }
+      await audit(env,cid,null,'settings',null,'save',`books ${next.ledger?'on':'off'}, VAT ${next.vat_on} ${next.vat_rate}%`,by);
+      return json({ok:true, settings:next, accounts_added:added, sync});
+    }
+
+    if(path==='/travel-acc/run-daily' && method==='POST'){
+      need('settings'); return json(await tfRunDaily(env,c,cid,{waSend,nccLatest}));
+    }
+
+    return json({error:'Not found'},404);
+  }catch(e){
+    if(e.status) return json({error:e.message},e.status);
+    return json({error:'Travel accounts: '+String(e.message||e)},500);
+  }
+}
+const branchBad=(b,settings)=>!!clip(b,40)&&settings.branches.length>0&&!settings.branches.includes(clip(b,40));
+
+async function ensureTravelCoa(env,cid){
+  const have=((await env.DB.prepare(`SELECT code, system_key FROM acc_accounts WHERE client_id=?`).bind(cid).all()).results)||[];
+  const codes=new Set(have.map(a=>a.code)), keys=new Set(have.map(a=>a.system_key).filter(Boolean)), now=nowIso();
+  const stmts=TF_COA.filter(([,,,,key])=>!keys.has(key)).map(([code,name,type,subtype,key])=>env.DB.prepare(`INSERT INTO acc_accounts (client_id, code, name, type, subtype, system_key, is_active, created_at) VALUES (?,?,?,?,?,?,1,?)`)
+    .bind(cid,codes.has(code)?`${code}.T`:code,name,type,subtype,key,now));
+  if(stmts.length) await env.DB.batch(stmts);
+  return stmts.length;
+}
+async function accountsFor(env,cid){
+  try{ return ((await env.DB.prepare(`SELECT id, code, name FROM acc_accounts WHERE client_id=? AND is_active=1 AND type='asset' AND subtype IN ('cash','bank') ORDER BY code`).bind(cid).all()).results)||[]; }catch(e){ return []; }
+}
+
+/* ── balance reminders: who is due a reminder today, and what was already sent ── */
+async function reminderQueue(env,cid,data,settings,today){
+  if(!settings.reminders.on) return [];
+  const sent=new Map((((await env.DB.prepare(`SELECT trip_id, stage, status, at FROM tf_reminders WHERE client_id=?`).bind(cid).all()).results)||[]).map(r=>[`${r.trip_id}:${r.stage}`,r]));
+  const out=[];
+  for(const t of data.trips){
+    const s=tfTripSummary(t,data.lines,data.money,settings), st=tfReminderStage(t,s,settings,today); if(!st) continue;
+    const log=sent.get(`${t.trip_id}:${st.stage}`);
+    out.push({trip_id:t.trip_id, name:t.name, phone:t.phone, package:t.package, depart_date:t.depart_date, balance:s.balance, stage:st.stage, days_left:st.days_left, status:log?.status||'to_send', at:log?.at||''});
+  }
+  return out.sort((a,b)=>a.days_left-b.days_left);
+}
+
+/* ── bank matching: card / transfer / cheque money ↔ uploaded bank statement lines ── */
+async function bankAutoMatch(env,cid,by){
+  let lines=[]; try{ lines=((await env.DB.prepare(`SELECT id, txn_date, description, amount, reference FROM acc_bank_recon_lines WHERE client_id=? AND match_status='unmatched'`).bind(cid).all()).results)||[]; }catch(e){ return {matched:0, left_bank:0, left_money:0, note:'No bank statement uploaded yet — Accounting → Bank & Cash → Reconcile.'}; }
+  const money=((await env.DB.prepare(`SELECT * FROM tf_money WHERE client_id=? AND status='posted' AND method<>'Cash' AND bank_line_id IS NULL`).bind(cid).all()).results)||[];
+  const trips=new Map((((await env.DB.prepare(`SELECT trip_id, name FROM tf_trips WHERE client_id=?`).bind(cid).all()).results)||[]).map(t=>[Number(t.trip_id),t.name]));
+  const used=new Set(), pairs=[];
+  const near=(a,b)=>Math.abs((Date.parse(a)-Date.parse(b))/86400000)<=3;
+  for(const m of money.sort((a,b)=>a.date.localeCompare(b.date))){
+    const signed=m.kind==='receipt'?m2(m.amount):-m2(m.amount);
+    const cands=lines.filter(l=>!used.has(l.id)&&Math.abs(m2(l.amount)-signed)<0.005&&day(l.txn_date)&&near(day(l.txn_date),m.date));
+    if(!cands.length) continue;
+    const txt=l=>`${l.description||''} ${l.reference||''}`.toLowerCase(), name=String(trips.get(Number(m.trip_id))||'').toLowerCase().split(/\s+/)[0]||'#';
+    const score=l=>(m.ref&&txt(l).includes(String(m.ref).toLowerCase())?4:0)+(txt(l).includes(m.no.toLowerCase())?4:0)+(name.length>2&&txt(l).includes(name)?2:0)-Math.abs((Date.parse(day(l.txn_date))-Date.parse(m.date))/86400000);
+    const best=cands.sort((a,b)=>score(b)-score(a))[0];
+    // Two equal candidates and no reference to tell them apart: leave it for a person.
+    if(cands.length>1&&score(cands[0])===score(cands[1])) continue;
+    used.add(best.id); pairs.push([m,best]);
+  }
+  for(const [m,l] of pairs){
+    await env.DB.batch([env.DB.prepare(`UPDATE tf_money SET bank_line_id=? WHERE client_id=? AND id=?`).bind(l.id,cid,m.id),
+      env.DB.prepare(`UPDATE acc_bank_recon_lines SET match_status='matched' WHERE client_id=? AND id=?`).bind(cid,l.id)]);
+    await audit(env,cid,m.trip_id,'money',m.id,'bank_match',`${m.no} ↔ bank ${l.txn_date} ${l.amount}`,by);
+  }
+  return {matched:pairs.length, left_bank:lines.length-pairs.length, left_money:money.length-pairs.length};
+}
+
+/* ── the daily job: reminders, supplier alert, auto-close ── */
+export async function tfRunDaily(env,c,cid,{waSend,nccLatest}={}){
+  await tfEnsureSchema(env);
+  const settings=await tfLoadSettings(env,cid), today=todayIso();
+  await tfSyncFromCopy(env,cid,c,nccLatest);
+  const data=await tfLoad(env,cid), cur=tfCurrency(c), money=n=>`${cur} ${Number(n||0).toLocaleString('en-US',{maximumFractionDigits:2})}`;
+  const agency=c?.client_name||c?.business_name||'', out={reminders_sent:0, reminders_queued:0, closed:0, supplier_alert:false, errors:[]};
+  const cc=(()=>{ try{ return String(JSON.parse(c?.umrah_ops_config||'{}').wa?.country_code||'974'); }catch(e){ return '974'; } })();
+  const phone=raw=>{ let d=String(raw||'').replace(/\D/g,''); if(d.startsWith('00')) d=d.slice(2); if(d.length<=8&&cc) d=cc+d; return d.length>=8?d:''; };
+  const fill=(tpl,v)=>String(tpl).replace(/\{(\w+)\}/g,(m,k)=>v[k]!=null&&v[k]!==''?String(v[k]):'—');
+  const send=async(to,text,vars)=>{
+    const r=settings.reminders;
+    const params=r.params.split(',').map(s=>s.trim()).filter(Boolean).map(p=>({type:'text',text:fill(p,vars).slice(0,1000)}));
+    const msg=r.template?{messaging_product:'whatsapp',to,type:'template',template:{name:r.template,language:{code:r.language||'en'},components:params.length?[{type:'body',parameters:params}]:[]}}:{messaging_product:'whatsapp',to,type:'text',text:{body:text}};
+    return waSend(env,c,cid,msg);
+  };
+  /* 1. balance reminders (30 / 14 / 7 days before travel by default) */
+  if(settings.reminders.on){
+    for(const r of await reminderQueue(env,cid,data,settings,today)){
+      if(r.status!=='to_send') continue;
+      const claim=await env.DB.prepare(`INSERT OR IGNORE INTO tf_reminders (client_id, trip_id, stage, status, at) VALUES (?,?,?,'queued',?)`).bind(cid,r.trip_id,r.stage,nowIso()).run();
+      if(!claim.meta?.changes) continue;
+      const vars={name:r.name, package:r.package, date:r.depart_date, balance:money(r.balance), days:r.days_left, agency};
+      const to=phone(r.phone);
+      if(waSend&&to){
+        try{ await send(to,fill(settings.reminders.text,vars),vars); await env.DB.prepare(`UPDATE tf_reminders SET status='sent', detail='WhatsApp (automatic)', at=? WHERE client_id=? AND trip_id=? AND stage=?`).bind(nowIso(),cid,r.trip_id,r.stage).run(); out.reminders_sent++; continue; }
+        catch(e){ await env.DB.prepare(`UPDATE tf_reminders SET status='queued', detail=? WHERE client_id=? AND trip_id=? AND stage=?`).bind(('Could not send: '+String(e.message||e)).slice(0,200),cid,r.trip_id,r.stage).run(); }
+      }
+      out.reminders_queued++;
+    }
+  }
+  /* 2. supplier payments due soon → one WhatsApp to the manager's number */
+  if(settings.supplier_alert.on&&settings.supplier_alert.phone&&waSend){
+    const pl=tfReport('pay_list',data,settings,{days:settings.supplier_alert.days},today);
+    if(pl.rows.length){
+      const claim=await env.DB.prepare(`INSERT OR IGNORE INTO tf_reminders (client_id, trip_id, stage, status, at) VALUES (?,0,?,'queued',?)`).bind(cid,'sup'+today,nowIso()).run();
+      if(claim.meta?.changes){
+        const text=`Supplier payments due by ${pl.until} (${money(pl.total)}):\n`+pl.rows.slice(0,15).map(b=>`• ${b.supplier}: ${money(b.open)} due ${b.due||'now'}${b.overdue?' (overdue)':''} — ${b.text}`).join('\n');
+        try{ await waSend(env,c,cid,{messaging_product:'whatsapp',to:phone(settings.supplier_alert.phone),type:'text',text:{body:text.slice(0,3900)}}); out.supplier_alert=true;
+          await env.DB.prepare(`UPDATE tf_reminders SET status='sent' WHERE client_id=? AND trip_id=0 AND stage=?`).bind(cid,'sup'+today).run(); }
+        catch(e){ out.errors.push('supplier alert: '+String(e.message||e)); }
+      }
+    }
+  }
+  /* 3. close trips that are fully settled a few days after return */
+  if(settings.auto_close.on){
+    for(const t of data.trips){
+      const s=tfTripSummary(t,data.lines,data.money,settings);
+      if(!tfReadyToClose(t,s,data,settings,today)) continue;
+      await env.DB.prepare(`UPDATE tf_trips SET closed_at=?, closed_by='auto' WHERE client_id=? AND trip_id=? AND closed_at=''`).bind(nowIso(),cid,t.trip_id).run();
+      await audit(env,cid,t.trip_id,'trip',t.trip_id,'close',`Closed automatically: returned, fully paid, suppliers settled (profit ${s.profit})`,'auto');
+      out.closed++;
+    }
+  }
+  return out;
+}

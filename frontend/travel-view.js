@@ -23,9 +23,9 @@ const TV_AGENCY_PAGES={
 };
 Object.keys(TV_AGENCY_PAGES).forEach(p=>{ PAGE_HOST[p]='agency'; });
 // Pages that need the Travel Agency module (ta_enabled) and the 'agency' module permission.
-const TV_AGENCY_GATED=new Set([...Object.keys(TV_AGENCY_PAGES),'departures','tvlive','tvumrahops']);
+const TV_AGENCY_GATED=new Set([...Object.keys(TV_AGENCY_PAGES),'departures','tvlive','tvumrahops','tvaccounts']);
 // Mobile: everything except Today / Trips (own bottom-nav buttons) lights up the More button.
-MORE_GROUP.push(...Object.keys(TV_AGENCY_PAGES).filter(p=>p!=='tvtrips'),'departures','tvlive','tvstatus','tvumrahops');
+MORE_GROUP.push(...Object.keys(TV_AGENCY_PAGES).filter(p=>p!=='tvtrips'),'departures','tvlive','tvstatus','tvumrahops','tvaccounts');
 
 // Desktop nav, grouped by how an agent works (sell → talk → operate → catalogue/money/grow) so it
 // stays on one line. Entries: {page,label,icon} a tab; {group,icon,items:[[page,label],…]} a
@@ -50,7 +50,9 @@ const TV_NAV=[
     ['tvservices','Services'],['tvattest','Attestation'],['tvgroupfares','Group Fares'],
     ['tvspecialfares','Special Fares'],['tvcars','Cars'],
   ]},
-  {page:'tvfinance', label:'Finance', icon:'wallet'},
+  {group:'Finance', icon:'wallet', items:[
+    ['tvaccounts','Trip Accounts'],['tvfinance','Quote summary'],['accounting','Accounting (books)'],
+  ]},
   {group:'Grow', icon:'trend', items:[
     ['broadcast','Campaigns'],['followups','Follow-ups'],['reports','Reports'],['team','Team'],
   ]},
@@ -81,7 +83,7 @@ const TV_MORE=[
   ['departures','📅','Departures'],['tvquotes','🗺️','Quotes'],['tvpackages','📦','Packages'],['tvpkgpro','📦','Travel Packages Pro'],
   ['tvvisa','🛂','Visa & Docs'],['tvumrah','🕌','Umrah'],['tvumrahops','🚌','Umrah & Visa Ops'],['tvlive','✈️','Live Flights'],
   ['tvmodules','🧩','Travel Modules'],
-  ['__search','🔎','Search'],['tvfinance','💰','Finance'],['__classic','↩️','Classic view'],
+  ['__search','🔎','Search'],['tvaccounts','💼','Trip Accounts'],['tvfinance','💰','Quote summary'],['__classic','↩️','Classic view'],
 ];
 
 const TV_PREF_KEY=()=>'lv_travel_view_'+clientId;
@@ -238,6 +240,11 @@ function tvEnsurePages(){
   if(!$id('pageTvumrahops')){
     const d=document.createElement('div'); d.className='page hidden tv-frame-page'; d.id='pageTvumrahops';
     d.innerHTML='<iframe id="tvUmrahOpsFrame" title="Umrah & Visa Ops" style="width:100%;height:100%;border:none;display:block"></iframe>';
+    pages.appendChild(d);
+  }
+  if(!$id('pageTvaccounts')){
+    const d=document.createElement('div'); d.className='page hidden tv-frame-page'; d.id='pageTvaccounts';
+    d.innerHTML='<iframe id="tvAccountsFrame" title="Trip Accounts" style="width:100%;height:100%;border:none;display:block"></iframe>';
     pages.appendChild(d);
   }
 }
@@ -428,6 +435,11 @@ function tvOnNavigate(page){
   else if(page==='tvumrahops'){
     const f=$id('tvUmrahOpsFrame');
     if(f && !f.getAttribute('src')) f.src=`umrah-ops.html?client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(sessionToken)}&embed=1`;
+  }
+  else if(page==='tvaccounts'){
+    // 💼 Trip Accounts (travel-accounts.html): trip money, suppliers, reports, approvals, month end.
+    const f=$id('tvAccountsFrame');
+    if(f && !f.getAttribute('src')) f.src=`travel-accounts.html?client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(sessionToken)}&embed=1`;
   }
   else if(TV_AGENCY_PAGES[page]) renderAgency(TV_AGENCY_PAGES[page],_tvNextAction);
 }
@@ -845,8 +857,10 @@ function renderDepartures(){
 window.addEventListener('message',e=>{
   if(e.origin!==location.origin) return;
   const d=e.data||{};
-  if(d.type==='ta:navigate' && typeof d.page==='string' && (d.page==='tvlive'||d.page==='tvumrahops'||TV_AGENCY_PAGES[d.page])){
+  if(d.type==='ta:navigate' && typeof d.page==='string' && (d.page==='tvlive'||d.page==='tvumrahops'||d.page==='tvaccounts'||TV_AGENCY_PAGES[d.page])){
     if(d.page==='tvumrahops' && !tvCanSee('tvumrahops')) return;
+    // A trip's "💰 Money" button: open Trip Accounts on that trip.
+    if(d.page==='tvaccounts' && Number(d.trip)>0){ tvSearchGo({open:{page:'tvaccounts',kind:'trip',id:Number(d.trip)}}); return; }
     navigate(d.page);
   }
   // Travel Agency → 🧩 Modules switched 📦 Travel Packages Pro on or off: show / hide its nav entries.
@@ -867,7 +881,7 @@ window.addEventListener('message',e=>{
    travel-search.js). Framed pages (travel-agency / umrah-ops / profiles / live travel) send their own
    Ctrl + K up here as {type:'tk:search'}; a picked result opens its tab, then the record inside the frame
    ({type:'tk:open'} — re-sent until the page has loaded and answers {type:'tk:opened'}). ── */
-const TV_FRAME_FOR={tvtrips:'agencyFrame', tvumrahops:'tvUmrahOpsFrame', profiles:'profilesFrame'};
+const TV_FRAME_FOR={tvtrips:'agencyFrame', tvumrahops:'tvUmrahOpsFrame', profiles:'profilesFrame', tvaccounts:'tvAccountsFrame'};
 function tvSearchOpen(){
   if(typeof TK==='undefined'||!isTravelView()) return;
   TK.palette({recentKey:'tk_recent_'+clientId,
