@@ -793,8 +793,13 @@ async function ipInbound(env, deps, c, m, contacts, origin, ctx, inbox=''){
   if(!phone||!m.id) return;
   if(m.type==='reaction'||m.type==='unsupported'||m.type==='system'||m.type==='request_welcome') return;
   const contactName=String((contacts||[]).find(x=>digits(x.wa_id)===phone)?.profile?.name||'');
-  // The main number keeps the '' key its first conversations were stored under.
-  const conv=await ipConvFor(env, cid, phone, contactName, String(inbox||'')===mainInbox(c)?'':inbox);
+  // Every conversation is kept under the number the customer wrote to, so replies go out from that
+  // number even after the account's main number changes. Conversations stored before under the
+  // main number's '' key are moved onto it when that number hears from the customer again.
+  inbox=String(inbox||'');
+  if(inbox&&inbox===mainInbox(c)) await env.DB.prepare(`UPDATE ip_convs SET inbox_id=? WHERE client_id=? AND inbox_id='' AND phone=?
+    AND NOT EXISTS (SELECT 1 FROM ip_convs x WHERE x.client_id=? AND x.inbox_id=? AND x.phone=?)`).bind(inbox, cid, phone, cid, inbox, phone).run().catch(()=>{});
+  const conv=await ipConvFor(env, cid, phone, contactName, inbox);
   if(!conv) return;
   const mediaObj=m[m.type]&&m[m.type].id?m[m.type]:null;
   const media=mediaObj?{id:String(mediaObj.id), type:m.type==='sticker'?'image':m.type, mime:mediaObj.mime_type||'', filename:mediaObj.filename||''}:null;

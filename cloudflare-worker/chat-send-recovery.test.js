@@ -83,6 +83,24 @@ test('a token problem (401) is reported, not worked around', async()=>{
   await assert.rejects(chatSendWithRecovery(env, c, 7, {convId:'100', leadId:55, outText:'x'}), /Chatwoot HTTP 401/);
 });
 
+test('a 404 conversation: one on another of the account\'s numbers is never used — the reply goes from the customer\'s own number', async()=>{
+  cw.convs=[{id:100, inbox_id:3, last_activity_at:5}, {id:140, inbox_id:9, last_activity_at:9}];
+  const r=await chatSendWithRecovery(env, c, 7, {convId:'100', leadId:55, outText:'x'});
+  assert.equal(r.via, 'whatsapp');
+  assert.ok(!calls.some(x=>x.url.includes('/conversations/140/')));
+  assert.ok(calls.find(x=>x.url.startsWith('https://graph.facebook.com')).url.includes('/PH1/messages'));
+});
+
+test('several numbers and no record of which one the customer wrote to: not sent from the main number', async()=>{
+  const two={...c, meta_channel_credentials:JSON.stringify([{inbox_id:'3', wa_phone_id:'PH1', wa_token:'A', waba_id:'W'}, {inbox_id:'9', wa_phone_id:'PH9', wa_token:'B', waba_id:'W'}])};
+  const blank={...lead, InboxId:''};
+  const prev=globalThis.fetch;
+  globalThis.fetch=async(url, init)=>String(url).includes('/records/55')?ok(blank):prev(url, init);
+  cw.down=true;
+  await assert.rejects(chatSendWithRecovery(env, two, 7, {convId:'100', leadId:55, outText:'x'}));
+  assert.ok(!calls.some(x=>x.url.startsWith('https://graph.facebook.com')));
+});
+
 test('signup: a refused create (unknown column) is retried with the core fields', async()=>{
   nc.createFails=[{status:400, msg:'Field bot_reply_disabled not found'}];
   const {rec, error}=await provisionNewClientRecord(env, 'new@x.com');

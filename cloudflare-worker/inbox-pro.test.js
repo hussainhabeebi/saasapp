@@ -643,6 +643,18 @@ describe('each WhatsApp number on its own', ()=>{
     assert.equal(new Set(keys).size, 3);
     assert.match(webhooks.PHONE3, /\/inbox-pro\/wa\/webhook\//);
   });
+  test('a chat kept under the main number moves onto that number, so a later change of main number does not change who replies', async ()=>{
+    await put({enabled:true});
+    db.prepare(`INSERT INTO ip_convs (client_id, inbox_id, phone, name, created_at) VALUES (?,?,?,?,?)`).run(CID, '', '919999988888', 'Aiingo', 'x');
+    const before=db.prepare(`SELECT id FROM ip_convs WHERE inbox_id=''`).get().id;
+    const main=metaFor('PHONE1', '971568066069', 'wamid.M2', 'Hi again');
+    await ipProcessWebhook(env, deps, main, JSON.stringify(main), '', 'https://api.example.com', null);
+    const rows=db.prepare(`SELECT id, inbox_id FROM ip_convs WHERE phone='919999988888'`).all();
+    assert.deepEqual(rows.map(r=>[r.id, r.inbox_id]), [[before, '11']], 'same thread, now tied to the main number itself');
+    calls=[];
+    await fetch(`https://cw.example.com/api/v1/accounts/3/conversations/${delivered[0].conversation.id}/messages`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({content:'ok', message_type:'outgoing'})});
+    assert.ok(calls.find(c=>c.url.endsWith('/messages')).url.includes('/PHONE1/'));
+  });
   test('a message to the third number reaches the bot as that number, and the reply goes out from it', async ()=>{
     await put({enabled:true});
     const body=metaFor('PHONE3', '971581301595', 'wamid.T1', 'Live Flights');
