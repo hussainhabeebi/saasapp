@@ -928,12 +928,19 @@ export async function findClientBySecret(env,secret){
   if(c) await kvSetClientIdBySecret(env,secret,c.Id);
   return c;
 }
-// A Clients-table save that went through one of the NocoDB passthroughs → merge it into the copy.
+// A Clients-table save that went through one of the NocoDB passthroughs → merge it into the copy,
+// and drop the KV copy of the row (client_cfg:{id}, 10-minute TTL). Without the KV drop, a change
+// made in Admin → Clients (Suspend/Activate, Edit → plan tier, AI Assistant, prompt…) went to NocoDB
+// but the client's dashboard (/session/me, /billing/plan-status) and its bot kept reading the
+// cached row for up to 10 minutes — the admin change looked like it hadn't reached the account.
 async function cmAfterClientWrite(env, upstreamPath, method, body){
   try{
     if(String(method).toUpperCase()!=='PATCH' || !String(upstreamPath).startsWith(`api/v2/tables/${CLIENTS_TABLE}/records`)) return;
     const rows=[].concat(JSON.parse(body||'null')).filter(x=>x&&x.Id);
-    for(const row of rows) await cmMerge(env, row.Id, row);
+    for(const row of rows){
+      await cmMerge(env, row.Id, row);
+      await kvDelClient(env, row.Id);
+    }
   }catch(e){}
 }
 // Every 20 minutes: full copy of the Clients table into D1 (clients-d1.js).
