@@ -17192,13 +17192,15 @@ function renderWaNumbersList(status){
   if(!list) return;
   const wa=(status.inboxes||[]).filter(ib=>ib.channel_type==='Channel::Whatsapp');
   const primary=String(clientRecord.chatwoot_inbox_id||'');
-  const row=(phone, name, primaryFlag, ok)=>`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg-soft)">`+
+  const row=(phone, name, primaryFlag, ok, inboxId='')=>`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg-soft)">`+
     `<span>💬</span><b>${esc(phone||'Number pending')}</b>`+
     (name?`<span style="color:var(--muted);font-size:12px">${esc(name)}</span>`:'')+
     (primaryFlag?`<span style="font-size:11px;padding:1px 6px;border-radius:6px;background:var(--line)">Primary</span>`:'')+
-    `<span style="margin-left:auto;font-size:12px;color:${ok?'var(--green,#16a34a)':'var(--muted)'}">${ok?'Meta connected':'Meta credentials not detected'}</span></div>`;
+    `<span style="margin-left:auto;font-size:12px;color:${ok?'var(--green,#16a34a)':'var(--muted)'}">${ok?'Meta connected':'Meta credentials not detected'}</span>`+
+    // Replies always go from the number the customer wrote to; the primary is for chats you start.
+    (inboxId&&!primaryFlag&&ok?`<button class="btn-ghost" style="font-size:11px;padding:2px 8px" title="New chats you start from Leadvyne go out from the primary number. Replies always go from the number the customer wrote to." onclick="chMakePrimary('${esc(String(inboxId))}',this)">Make primary</button>`:'')+`</div>`;
   if(wa.length){
-    list.innerHTML=wa.map(ib=>row(chFormatPhone(ib.phone_number||ib.meta_credentials?.display_phone||''), ib.name, wa.length>1&&String(ib.id)===primary, !!ib.meta_credentials?.configured)).join('');
+    list.innerHTML=wa.map(ib=>row(chFormatPhone(ib.phone_number||ib.meta_credentials?.display_phone||''), ib.name, wa.length>1&&String(ib.id)===primary, !!ib.meta_credentials?.configured, wa.length>1?ib.id:'')).join('');
   }else{
     const legacy=clientRecord.wa_display_phone||(clientRecord.wa_phone_id?'Phone number ID '+clientRecord.wa_phone_id:'WABA '+(clientRecord.waba_id||''));
     list.innerHTML=row(legacy, '', false, true);
@@ -17217,6 +17219,20 @@ function renderWaNumbersList(status){
   }
 }
 
+async function chMakePrimary(inboxId, btn){
+  if(!confirm('Make this the primary WhatsApp number?\n\nNew chats you start from Leadvyne will go out from it. Replies still go from the number each customer wrote to.')) return;
+  if(btn){ btn.disabled=true; btn.textContent='Saving…'; }
+  try{
+    await chWorkerPut('/channels/primary', {inbox_id:inboxId});
+    clientRecord.chatwoot_inbox_id=String(inboxId);
+    if(typeof showToast==='function') showToast('Primary number changed'); 
+    const st=await chWorkerGet('/channels/status').catch(()=>null);
+    if(st) renderWaNumbersList(st);
+  }catch(e){
+    alert('Could not change the primary number: '+e.message);
+    if(btn){ btn.disabled=false; btn.textContent='Make primary'; }
+  }
+}
 async function chWorkerGet(path){const r=await fetch(`${CONFIG.WORKER_BASE}${path}`,{headers:ncAuthHeaders()});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'HTTP '+r.status);return d;}
 async function chWorkerPut(path,body){const r=await fetch(`${CONFIG.WORKER_BASE}${path}`,{method:'PUT',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify(body)});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'HTTP '+r.status);return d;}
 

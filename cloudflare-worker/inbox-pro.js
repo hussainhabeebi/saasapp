@@ -793,8 +793,13 @@ async function ipInbound(env, deps, c, m, contacts, origin, ctx, inbox=''){
   if(!phone||!m.id) return;
   if(m.type==='reaction'||m.type==='unsupported'||m.type==='system'||m.type==='request_welcome') return;
   const contactName=String((contacts||[]).find(x=>digits(x.wa_id)===phone)?.profile?.name||'');
-  // The main number keeps the '' key its first conversations were stored under.
-  const conv=await ipConvFor(env, cid, phone, contactName, String(inbox||'')===mainInbox(c)?'':inbox);
+  // Every conversation is kept under the number the customer wrote to, so replies go out from that
+  // number even after the account's main number changes. Conversations stored before under the
+  // main number's '' key are moved onto it when that number hears from the customer again.
+  inbox=String(inbox||'');
+  if(inbox&&inbox===mainInbox(c)) await env.DB.prepare(`UPDATE ip_convs SET inbox_id=? WHERE client_id=? AND inbox_id='' AND phone=?
+    AND NOT EXISTS (SELECT 1 FROM ip_convs x WHERE x.client_id=? AND x.inbox_id=? AND x.phone=?)`).bind(inbox, cid, phone, cid, inbox, phone).run().catch(()=>{});
+  const conv=await ipConvFor(env, cid, phone, contactName, inbox);
   if(!conv) return;
   const mediaObj=m[m.type]&&m[m.type].id?m[m.type]:null;
   const media=mediaObj?{id:String(mediaObj.id), type:m.type==='sticker'?'image':m.type, mime:mediaObj.mime_type||'', filename:mediaObj.filename||''}:null;
@@ -844,7 +849,8 @@ export async function ipChannels(env, deps, c){
   // Set up before numbers were handled one by one: that setup was the main number's.
   const st=await ipState(env, cid);
   const main=mainInbox(c);
-  if(main&&!rows.has(main)&&st.hook_key){
+  // Only once: after a change of main number the new one must not inherit the old number's setup.
+  if(main&&!rows.has(main)&&st.hook_key&&![...rows.values()].some(r=>r.hook_key===st.hook_key)){
     const legacy={want:1, status:st.direct_status||'off', error:st.direct_error||'', hook_key:st.hook_key, verify_token:st.verify_token||'',
       prev_override:st.prev_override||'', wa_phone_id:st.wa_phone_id||'', display_phone:st.display_phone||'', updated_at:nowIso()};
     await saveChannel(env, cid, main, legacy);
@@ -870,6 +876,32 @@ export async function ipChannels(env, deps, c){
   }
   if(stale) await refreshSummary(env, cid).catch(()=>{});
   return out;
+}
+// The account's main (primary) number is about to change: settle everything still keyed to "the
+// main number" onto the old one by id, so its chats keep replying from it.
+export async function ipPrimaryChanging(env, deps, c){
+  const old=mainInbox(c), cid=Number(c.Id);
+  if(!old) return;
+  await ipChannels(env, deps, c).catch(()=>[]);
+  await env.DB.prepare(`UPDATE ip_convs SET inbox_id=? WHERE client_id=? AND inbox_id='' AND NOT EXISTS
+    (SELECT 1 FROM ip_convs x WHERE x.client_id=ip_convs.client_id AND x.inbox_id=? AND x.phone=ip_convs.phone)`).bind(old, cid, old).run().catch(()=>{});
+}
+// A customer's direct conversation on one of the account's numbers, when that number comes straight
+// to Leadvyne (Inbox Pro): its conversation id, created if the customer never wrote to it. null when
+// the number goes through Chatwoot.
+export async function ipDirectConvFor(env, c, phone, inbox){
+  const cid=Number(c.Id); inbox=String(inbox||'');
+  if(!inbox||!digits(phone)) return null;
+  const st=await ipState(env, cid).catch(()=>null);
+  if(!st?.enabled) return null;
+  const ch=await channelRow(env, cid, inbox);
+  if(ch?.status!=='on') return null;
+  if(inbox===mainInbox(c)){
+    const old=await env.DB.prepare(`SELECT id FROM ip_convs WHERE client_id=? AND inbox_id='' AND phone=?`).bind(cid, digits(phone)).first().catch(()=>null);
+    if(old) return IP_CONV_BASE+Number(old.id);
+  }
+  const conv=await ipConvFor(env, cid, phone, '', inbox);
+  return conv?.conv_id||null;
 }
 // ip_settings keeps a one-line summary of the numbers for the rest of the app (/me, Chats).
 const STATUS_ORDER=['on', 'pending', 'manual', 'error'];

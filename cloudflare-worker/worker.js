@@ -28,7 +28,7 @@ import {shopifySyncHandleRoute,shopifySyncOnWebhook,SHOPIFY_SYNC_WEBHOOK_TOPICS,
 import {shopFlowParse,shopFlowIsGreeting,shopFlowIsTrackRequest,shopFlowOrderNumber,shopFlowIsPurchaseIntent,shopFlowInStock,shopFlowMoney,shopFlowMenuItems,shopFlowFindCategory,shopFlowCategoryProducts,shopFlowFindProduct,shopFlowProductHandle,shopFlowSizeOptions,shopFlowMatchOption,shopFlowCartLink,shopFlowProductCaption,shopFlowPhoneKey,shopFlowOrderSummary,shopFlowCustomerOrders,shopFlowProductId} from './shopify-flow.js';
 import {waShopHandleRoute,waShopMaybeSendCatalog,waShopDailySync,waShopLoadClient,waShopOnInbound,WA_SHOP_CONFIG_FIELD} from './wa-commerce.js';
 import {chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd} from './chats-v2.js';
-import {ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipState,ipMediaUrl} from './inbox-pro.js';
+import {ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipState,ipMediaUrl,ipPrimaryChanging,ipDirectConvFor} from './inbox-pro.js';
 // Inbox Pro: answers Chatwoot API calls for Leadvyne-direct WhatsApp conversations (a reserved id
 // range only — every other request goes to the network unchanged). See inbox-pro.js.
 ipInstallFetch();
@@ -1111,6 +1111,30 @@ async function resolveOrDetectMetaCredentials(env,c,clientId,selector={}){
     await patchClientFields(env,clientId,{[META_CHANNEL_CREDENTIALS_FIELD]:JSON.stringify(mergeMetaChannelCredential(c,credential))});
     return credential;
   }catch(e){ return existing; }
+}
+// A message to a customer goes out from the number they wrote to: the lead's InboxId, which every
+// inbound message keeps current. These fill it in when a caller didn't pass it, so a send never
+// silently falls back to the account's main number while the customer waits on another one.
+export function metaHasSeveralNumbers(c){
+  const ids=new Set(parseMetaChannelCredentials(c).map(x=>String(x.wa_phone_id||`inbox:${x.inbox_id}`)));
+  if(c?.wa_phone_id&&!parseMetaChannelCredentials(c).some(x=>String(x.wa_phone_id)===String(c.wa_phone_id))) ids.add(String(c.wa_phone_id));
+  return ids.size>1;
+}
+export async function customerReplyInbox(env, clientId, {inboxId, leadId, phone}={}){
+  if(inboxId) return String(inboxId);
+  if(Number(leadId)){
+    const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${Number(leadId)}?fields=Id,ClientId,InboxId`).catch(()=>null);
+    const lead=r?.ok?await r.json().catch(()=>null):null;
+    if(lead&&String(lead.ClientId)===String(clientId)&&lead.InboxId) return String(lead.InboxId);
+  }
+  const d=String(phone||'').replace(/\D/g,'');
+  if(d.length>=8){
+    const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${encodeURIComponent(`(ClientId,eq,${clientId})~and(Phone,like,%${d.slice(-10)})`)}&fields=Id,Phone,InboxId&limit=5&sort=-LastMsgAt`).catch(()=>null);
+    const list=r?.ok?(await r.json().catch(()=>({})))?.list||[]:[];
+    const lead=list.find(l=>String(l.Phone||'').replace(/\D/g,'').slice(-10)===d.slice(-10));
+    if(lead?.InboxId) return String(lead.InboxId);
+  }
+  return '';
 }
 async function findOtherClientByField(env, field, value, excludeId){
   if(!value) return null;
@@ -2984,6 +3008,12 @@ function leadMessageNormalize(msg){
   }
   return msg;
 }
+function leadMessageMeta(msg){
+  const meta={};
+  if(Array.isArray(msg.options)&&msg.options.length) meta.options=msg.options.map(o=>String(o?.title||o?.text||o||'').slice(0,40)).filter(Boolean).slice(0,10);
+  if(msg.inbox_id) meta.inbox=String(msg.inbox_id).slice(0,20);
+  return Object.keys(meta).length?JSON.stringify(meta):'{}';
+}
 function leadMessageStmt(env, leadId, clientId, msg, v2=false){
   msg=leadMessageNormalize(msg);
   if(!msg) return null;
@@ -3008,8 +3038,9 @@ function leadMessageStmt(env, leadId, clientId, msg, v2=false){
       String(msg.sender_email||'').slice(0,140),
       String(msg.sender_name||'').slice(0,80),
       kind.slice(0,20),
-      // Quick-reply buttons the bot offered with this message, shown under the bubble in Chats.
-      Array.isArray(msg.options)&&msg.options.length?JSON.stringify({options:msg.options.map(o=>String(o?.title||o?.text||o||'').slice(0,40)).filter(Boolean).slice(0,10)}):'{}',
+      // Quick-reply buttons the bot offered with this message, shown under the bubble in Chats, and
+      // which of the account's WhatsApp numbers it came in on / went out from.
+      leadMessageMeta(msg),
       cwId,
       cwId&&msg.role==='assistant'?'sent':''
     );
@@ -3247,16 +3278,16 @@ async function chatSendTextCore(env, c, payload, body){
   // so the Chats thread renders the quote as a proper reply card.
   const quote=reply_to&&typeof reply_to==='object'?{who:String(reply_to.who||'').slice(0,40), snippet:String(reply_to.snippet||'').slice(0,200)}:null;
   const outText=quote?.snippet?`*↩️ Replying to:* "${quote.snippet}"\n\n${text}`:text;
-  const sent=await chatSendWithRecovery(env, c, payload.cid, {convId:conv_id, leadId:lead_id, outText});
+  const sent=await chatSendWithRecovery(env, c, payload.cid, {convId:conv_id, leadId:lead_id, outText, inboxId:body.inbox_id});
   const data=sent.data;
   // Persist to D1 and update NocoDB LastMsgAt (frontend no longer patches ConvHistory)
   if(lead_id){
     const ts=new Date().toISOString();
-    await d1InsertLeadMessage(env, lead_id, payload.cid, {role:'assistant', content:text, ts, ...chatsAgentSender(c, payload), ...(body.sender_type?{sender_type:body.sender_type}:{}), ...(quote?.snippet?{reply_to:quote}:{}), ...(sent.via==='chatwoot'&&data?.id?{cw_id:Number(data.id)}:{})});
+    await d1InsertLeadMessage(env, lead_id, payload.cid, {role:'assistant', content:text, ts, ...chatsAgentSender(c, payload), ...(body.sender_type?{sender_type:body.sender_type}:{}), ...(quote?.snippet?{reply_to:quote}:{}), ...(sent.via==='chatwoot'&&data?.id?{cw_id:Number(data.id)}:{}), ...(sent.inbox_id?{inbox_id:sent.inbox_id}:{})});
     await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`,
       {method:'PATCH', body:{Id:Number(lead_id), LastMsgAt:ts}}).catch(()=>{});
   }
-  return {...(data||{}), conv_id:sent.conv_id, via:sent.via};
+  return {...(data||{}), conv_id:sent.conv_id, via:sent.via, inbox_id:sent.inbox_id||''};
 }
 
 // A Chats reply, sent so that a dead Chatwoot conversation or a Chatwoot outage doesn't strand it:
@@ -3274,7 +3305,9 @@ async function chatwootPostText(c, convId, outText){
   try{ return await fetchWithTimeout(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`, {method:'POST', headers:{api_access_token:c.chatwoot_token}, body:fd}, 15000); }
   catch(e){ return new Response(JSON.stringify({error:e?.name==='AbortError'?'Chatwoot did not answer in time':'Chatwoot unreachable'}), {status:504}); }
 }
-// The contact's newest Chatwoot conversation other than `deadConvId` — same inbox first.
+// The contact's newest Chatwoot conversation other than `deadConvId` on the number the customer
+// wrote to (the lead's inbox, or a reconnected inbox with the same phone): never one on another of
+// the account's numbers, which the customer would see as a message from a stranger.
 export async function chatwootCurrentConversationFor(c, lead, deadConvId){
   const base=`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}`, h={headers:{api_access_token:c.chatwoot_token}};
   const get=async path=>{ try{ const r=await fetchWithTimeout(base+path, h, 10000); return r.ok?await r.json().catch(()=>null):null; }catch(e){ return null; } };
@@ -3287,6 +3320,12 @@ export async function chatwootCurrentConversationFor(c, lead, deadConvId){
     for(const cv of (await get(`/contacts/${ct.id}/conversations`))?.payload||[]) if(Number(cv?.id)&&String(cv.id)!==String(deadConvId)) convs.push(cv);
   }
   const inbox=String(lead?.InboxId||'');
+  if(inbox){
+    const dir=await chatsInboxDirectory(c).catch(()=>[]);
+    const phoneOf=id=>String((dir||[]).find(x=>String(x.id)===String(id))?.phone_number||'').replace(/\D/g,'');
+    const mine=phoneOf(inbox);
+    for(let i=convs.length-1;i>=0;i--) if(String(convs[i].inbox_id)!==inbox&&!(mine&&phoneOf(convs[i].inbox_id)===mine)) convs.splice(i, 1);
+  }
   convs.sort((a,b)=>{
     const sa=inbox&&String(a.inbox_id)===inbox?1:0, sb=inbox&&String(b.inbox_id)===inbox?1:0;
     return sb-sa || (Number(b.last_activity_at)||0)-(Number(a.last_activity_at)||0);
@@ -3299,9 +3338,60 @@ async function chatSendLoadLead(env, clientId, leadId){
   const lead=r?.ok?await r.json().catch(()=>null):null;
   return lead&&String(lead.ClientId)===String(clientId)?lead:null;
 }
-export async function chatSendWithRecovery(env, c, clientId, {convId, leadId, outText}){
+// A reply from a number other than the one the customer last wrote to: only numbers this customer
+// has written to (a stranger's number would only confuse them), through that number's own
+// conversation — direct (Inbox Pro) or Chatwoot — else straight to WhatsApp from it.
+async function chatSendFromNumber(env, c, clientId, lead, inboxId, outText){
+  const known=await chatLeadNumbers(env, c, lead);
+  if(!known.some(n=>n.inbox_id===inboxId)) throw Object.assign(new Error('This customer has not written to that number — reply from a number they wrote to.'), {status:400});
+  const direct=await ipDirectConvFor(env, c, lead.Phone, inboxId).catch(()=>null);
+  const conv=direct||await chatwootCurrentConversationFor(c, {...lead, InboxId:inboxId}, '');
+  if(conv){
+    const r=await chatwootPostText(c, conv, outText);
+    if(r.ok) return {via:'chatwoot', conv_id:String(conv), inbox_id:inboxId, data:await r.json().catch(()=>({}))};
+  }
+  const creds=await resolveOrDetectMetaCredentials(env, c, clientId, {inbox_id:inboxId}).catch(()=>null);
+  if(!creds?.wa_phone_id||!creds?.wa_token) throw Object.assign(new Error('That number\'s WhatsApp connection was not found — check Settings → Channels.'), {status:400});
+  const mr=await fetchWithTimeout(`https://graph.facebook.com/v18.0/${creds.wa_phone_id}/messages`, {
+    method:'POST', headers:{Authorization:`Bearer ${creds.wa_token}`, 'Content-Type':'application/json'},
+    body:JSON.stringify({messaging_product:'whatsapp', to:String(lead.Phone).replace(/\D/g,''), type:'text', text:{body:outText}})
+  }, 15000).catch(()=>null);
+  const md=mr?await mr.json().catch(()=>({})):{};
+  if(mr?.ok) return {via:'whatsapp', conv_id:'', inbox_id:inboxId, data:{id:md?.messages?.[0]?.id||'', via:'whatsapp'}};
+  throw Object.assign(new Error(md?.error?.message?`WhatsApp: ${md.error.message}${md.error.code?` (#${md.error.code})`:''}`:'WhatsApp did not accept the message'), {status:502});
+}
+// Which of the account's WhatsApp numbers this customer has written to (newest first), from the
+// number each of their messages came in on, plus the one the lead records. Each with its phone.
+export async function chatLeadNumbers(env, c, lead){
+  const seen=new Map();
+  try{
+    const {results}=await env.DB.prepare(`SELECT json_extract(meta,'$.inbox') AS inbox, MAX(ts) AS at FROM lead_messages
+      WHERE lead_id=? AND role='user' AND json_extract(meta,'$.inbox') IS NOT NULL GROUP BY inbox ORDER BY at DESC`).bind(Number(lead.Id)).all();
+    for(const r of results||[]) if(r.inbox) seen.set(String(r.inbox), String(r.at||''));
+  }catch(e){}
+  const cur=String(lead.InboxId||'');
+  if(cur&&!seen.has(cur)) seen.set(cur, '');
+  const dir=await chatsInboxDirectory(c).catch(()=>[]);
+  const out=[];
+  for(const [inbox_id, last_in_at] of seen){
+    const ib=(dir||[]).find(x=>String(x.id)===inbox_id);
+    if(ib&&ib.channel_type&&ib.channel_type!=='Channel::Whatsapp') continue;
+    out.push({inbox_id, name:String(ib?.name||''), phone:String(ib?.phone_number||''), last_in_at, active:ib?.active!==false, current:inbox_id===cur});
+  }
+  // One entry per phone: a number reconnected under a new inbox is still the same number.
+  const byPhone=new Map();
+  for(const n of out){ const k=n.phone.replace(/\D/g,'')||`inbox:${n.inbox_id}`; const prev=byPhone.get(k); if(!prev||(n.current&&!prev.current)||(n.active&&!prev.active&&!prev.current)) byPhone.set(k, n); }
+  return [...byPhone.values()];
+}
+export async function chatSendWithRecovery(env, c, clientId, {convId, leadId, outText, inboxId}){
+  // The salesperson picked which of the account's numbers to reply from (Chats "Replying from"):
+  // that number's conversation with this customer, else straight from that number.
+  if(inboxId){
+    const lead=await chatSendLoadLead(env, clientId, leadId);
+    if(lead&&String(lead.InboxId||'')!==String(inboxId)) return chatSendFromNumber(env, c, clientId, lead, String(inboxId), outText);
+  }
   let r=await chatwootPostText(c, convId, outText);
-  if(r.ok) return {via:'chatwoot', conv_id:String(convId), data:await r.json().catch(()=>({}))};
+  if(r.ok) return {via:'chatwoot', conv_id:String(convId), inbox_id:inboxId?String(inboxId):'', data:await r.json().catch(()=>({}))};
   const firstErr=await chatwootErrorText(r);
   if(r.status===401||r.status===403) throw Object.assign(new Error(firstErr), {status:502});
   const gone=r.status===404||r.status===422;
@@ -3315,12 +3405,13 @@ export async function chatSendWithRecovery(env, c, clientId, {convId, leadId, ou
         await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:{Id:Number(lead.Id), ConversationID:String(fresh)}}).catch(()=>{});
         await chatsV2ApplyLeadPatch(env, lead.Id, {ConversationID:String(fresh)}, {broadcast:engineBroadcastUpdate}).catch(()=>{});
         console.warn('[chat-send] lead', lead.Id, 'conversation', convId, 'gone in Chatwoot — sent to', fresh, 'and saved it');
-        return {via:'chatwoot', conv_id:String(fresh), data};
+        return {via:'chatwoot', conv_id:String(fresh), inbox_id:String(lead.InboxId||''), data};
       }
     }
   }
   // Straight to WhatsApp (Cloudflare → Meta). Instagram leads have no such path.
-  if(lead?.Phone&&!engineIsInstagramLeadKey(lead.Phone)){
+  // Only when it is known which number the customer wrote to (or the account has just one).
+  if(lead?.Phone&&!engineIsInstagramLeadKey(lead.Phone)&&(lead.InboxId||!metaHasSeveralNumbers(c))){
     const creds=await resolveOrDetectMetaCredentials(env, c, clientId, {inbox_id:lead.InboxId}).catch(()=>null);
     if(creds?.wa_phone_id&&creds?.wa_token){
       const to=String(lead.Phone).replace(/\D/g,'');
@@ -3331,7 +3422,7 @@ export async function chatSendWithRecovery(env, c, clientId, {convId, leadId, ou
       const md=mr?await mr.json().catch(()=>({})):{};
       if(mr?.ok){
         console.warn('[chat-send] lead', lead.Id, 'sent directly via WhatsApp Cloud API (Chatwoot:', firstErr+')');
-        return {via:'whatsapp', conv_id:String(convId), data:{id:md?.messages?.[0]?.id||'', via:'whatsapp'}};
+        return {via:'whatsapp', conv_id:String(convId), inbox_id:String(lead.InboxId||''), data:{id:md?.messages?.[0]?.id||'', via:'whatsapp'}};
       }
       // WhatsApp's own refusal (e.g. 24-hour window) is the one worth showing.
       throw Object.assign(new Error(md?.error?.message?`WhatsApp: ${md.error.message}${md.error.code?` (#${md.error.code})`:''}`:firstErr), {status:502});
@@ -3900,7 +3991,7 @@ async function handleWaTemplatesCreate(request, env){
 async function handleWaSend(request, env){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
-  const {phone, text, inbox_id}=await request.json().catch(()=>({}));
+  const {phone, text, inbox_id:askedInbox, lead_id}=await request.json().catch(()=>({}));
   if(!phone||!text) return json({error:'phone and text required'}, 400);
   if(engineIsInstagramLeadKey(phone)) return json({error:'This is an Instagram lead — reply from its Chatwoot conversation.'}, 400);
   // Meta rejects a non-string text.body with a cryptic JSON-schema error instead of a clear one —
@@ -3909,6 +4000,8 @@ async function handleWaSend(request, env){
   const textBody=typeof text==='string'?text:(text&&typeof text==='object'&&typeof text.body==='string'?text.body:null);
   if(!textBody) return json({error:'text must be a non-empty string'}, 400);
   const c=await getClientById(env, payload.cid);
+  // From the number this customer last wrote to, when the caller didn't name one.
+  const inbox_id=metaHasSeveralNumbers(c)?await customerReplyInbox(env, payload.cid, {inboxId:askedInbox, leadId:lead_id, phone}):askedInbox;
   const creds=await resolveOrDetectMetaCredentials(env,c,payload.cid,{inbox_id});
   if(!creds?.wa_phone_id||!creds?.wa_token) return json({error:'WhatsApp phone / token not configured for the selected channel.'}, 400);
   const r=await fetch(`https://graph.facebook.com/v18.0/${creds.wa_phone_id}/messages`, {
@@ -3988,12 +4081,14 @@ export function waTemplateRecipient(phone, defaultCc='91'){
 async function handleWaSendTemplate(request, env){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
-  const {phone, template_name, language, components, inbox_id, lead_id, content, buttons}=await request.json().catch(()=>({}));
+  const {phone, template_name, language, components, inbox_id:askedInbox, lead_id, content, buttons}=await request.json().catch(()=>({}));
   if(!phone||!template_name) return json({error:'phone and template_name required'}, 400);
   if(engineIsInstagramLeadKey(phone)) return json({error:'WhatsApp templates cannot be sent to an Instagram lead.'}, 400);
   const c=await getClientById(env, payload.cid);
   const to=waTemplateRecipient(phone, hotLeadAlertDefaultCc(c));
   if(!to) return json({error:`"${String(phone).slice(0,40)}" is not a valid phone number.`}, 400);
+  // From the number this customer last wrote to, when the caller didn't name one.
+  const inbox_id=metaHasSeveralNumbers(c)?await customerReplyInbox(env, payload.cid, {inboxId:askedInbox, leadId:lead_id, phone:to}):askedInbox;
   const creds=await resolveOrDetectMetaCredentials(env,c,payload.cid,{inbox_id});
   if(!creds?.wa_phone_id||!creds?.wa_token) return json({error:'WhatsApp Business API credentials were not detected for the selected channel.'}, 400);
   const r=await fetch(`https://graph.facebook.com/v18.0/${creds.wa_phone_id}/messages`, {
@@ -9456,6 +9551,54 @@ async function handleChannelsStatus(request, env){
   const channel_limit=planLimits?{plan:planLimits.label, max:planLimits.max_channels, used:counts.other}:null;
   const whatsapp_limit=planLimits?{plan:planLimits.label, max:planLimits.max_whatsapp, used:counts.whatsapp}:null;
   return json({ok:true, account:{chatwoot_base:c.chatwoot_base, chatwoot_account_id:c.chatwoot_account_id}, inboxes, has_whatsapp, channel_limit, whatsapp_limit});
+}
+
+// Chats "Replying from": the account's numbers this customer has written to, which one a reply
+// goes out from by default (the one they wrote to last), and the account's primary number.
+async function handleChatNumbers(request, env){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  const leadId=Number(new URL(request.url).searchParams.get('lead_id')||0);
+  if(!leadId) return json({error:'lead_id required'}, 400);
+  const c=await getClientById(env, payload.cid);
+  const lead=await chatSendLoadLead(env, payload.cid, leadId);
+  if(!c||!lead) return json({error:'Lead not found'}, 404);
+  if(engineIsInstagramLeadKey(lead.Phone||'')) return json({ok:true, numbers:[], current:'', primary:String(c.chatwoot_inbox_id||'')});
+  const numbers=await chatLeadNumbers(env, c, lead);
+  return json({ok:true, numbers, current:String(lead.InboxId||''), primary:String(c.chatwoot_inbox_id||'')});
+}
+// Settings → Channels "Make primary": the number that chats started from Leadvyne and anything not
+// tied to a customer's number go out from. Replies always follow the number the customer wrote to.
+async function handleChannelsPrimaryPut(request, env){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  const c=await getClientByIdFresh(env, payload.cid);
+  if(!c?.chatwoot_account_id||!c?.chatwoot_token) return json({error:'No Chatwoot account connected.'}, 400);
+  if(!seesAllChannelLeads(c, payload.email)) return json({error:'Only the account owner or an admin can change channel settings.'}, 403);
+  const inbox=String((await request.json().catch(()=>({}))).inbox_id||'');
+  if(!inbox) return json({error:'inbox_id is required'}, 400);
+  const old=String(c.chatwoot_inbox_id||'');
+  if(inbox===old) return json({ok:true, primary:inbox});
+  const r=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/inboxes`, {headers:{api_access_token:c.chatwoot_token}}).catch(()=>null);
+  const d=r?.ok?await r.json().catch(()=>({})):null;
+  if(!d) return json({error:'Could not read your inboxes from Chatwoot — try again.'}, 502);
+  const ib=(d?.payload||d?.data?.payload||[]).find(x=>String(x.id)===inbox);
+  if(!ib||ib.channel_type!=='Channel::Whatsapp') return json({error:'That is not one of your WhatsApp numbers.'}, 400);
+  const cr=await resolveOrDetectMetaCredentials(env, c, payload.cid, {inbox_id:inbox}).catch(()=>null);
+  if(!cr?.wa_token||!cr?.wa_phone_id) return json({error:'This number\'s WhatsApp connection was not detected yet — use "Re-detect credentials" for it first.'}, 400);
+  // The old primary's login lived only on the account's own fields: keep it in the per-number list.
+  let list=parseMetaChannelCredentials(c);
+  const merge=x=>{ list=mergeMetaChannelCredential({[META_CHANNEL_CREDENTIALS_FIELD]:JSON.stringify(list)}, x); };
+  if(old&&c.wa_token&&!list.some(x=>String(x.inbox_id)===old)) merge({inbox_id:old, waba_id:String(c.waba_id||''), wa_phone_id:String(c.wa_phone_id||''), wa_token:String(c.wa_token), display_phone:String(c.wa_display_phone||'')});
+  const phone=String(ib.phone_number||cr.display_phone||'');
+  merge({inbox_id:inbox, waba_id:String(cr.waba_id||''), wa_phone_id:String(cr.wa_phone_id), wa_token:String(cr.wa_token), display_phone:phone});
+  // Inbox Pro chats still keyed to "the main number" stay on the old one.
+  await ipPrimaryChanging(env, IP_DEPS, c).catch(()=>{});
+  await ensureClientColumns(env, [META_CHANNEL_CREDENTIALS_FIELD]);
+  await patchClientFields(env, payload.cid, {chatwoot_inbox_id:inbox, waba_id:String(cr.waba_id||c.waba_id||''), wa_token:String(cr.wa_token), wa_phone_id:String(cr.wa_phone_id),
+    wa_display_phone:phone, [META_CHANNEL_CREDENTIALS_FIELD]:JSON.stringify(list)});
+  _chatsInboxDirCache.delete(String(c.Id));
+  return json({ok:true, primary:inbox});
 }
 
 async function handleChannelsWhatsappProfileGet(request, env){
@@ -30370,8 +30513,8 @@ async function enginePersistFirstGreetingTurn(env,c,clientId,state,userText,mess
   if(trip?.tripId) await engineBroadcastUpdate(env,clientId,{type:'trip_request',lead_id:resolvedLeadId,trip_id:trip.tripId,created:!!trip.created,complete:!!turn.tripRequest.complete,
     lead_name:built.body.Name||state.lead?.Name||built.body.Phone||'',summary:trip.summary||'',owner:trip.owner||'',at:new Date().toISOString()}).catch(()=>{});
   if(resolvedLeadId){
-    await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:userText,ts:new Date(startMs).toISOString()});
-    await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'assistant',sender_type:'bot',content:replyText,ts:new Date().toISOString(),...(routing.quickReplies?.length?{options:routing.quickReplies}:{})});
+    await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:userText,ts:new Date(startMs).toISOString(),inbox_id:state.inboxId||''});
+    await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'assistant',sender_type:'bot',content:replyText,ts:new Date().toISOString(),inbox_id:state.inboxId||'',...(routing.quickReplies?.length?{options:routing.quickReplies}:{})});
     await engineMemoryIndexConversationTurn(env,clientId,resolvedLeadId,userText,replyText);
     if(built.body.Stage&&built.body.Stage!==state.stage) await engineJournalStageChange(env,clientId,resolvedLeadId,state.stage,built.body.Stage);
     await engineBroadcastUpdate(env,clientId,{type:'message',lead_id:resolvedLeadId,channel:state.channel||'whatsapp',at:new Date().toISOString()});
@@ -34344,7 +34487,7 @@ async function engineCollectLeadWithoutReply(env, c, clientId, body, state, pars
   const now=new Date().toISOString();
   if(state.leadId){
     const media=engineInboundMediaFields(mediaType, mediaUrl, text, msgId);
-    await d1InsertLeadMessage(env, state.leadId, clientId, {role:'user', content:text||'', ts:now,
+    await d1InsertLeadMessage(env, state.leadId, clientId, {role:'user', content:text||'', ts:now, inbox_id:state.inboxId||'',
       ...(media.userMedia?{media:media.userMedia}:{}), ...(media.userAttachment?{attachment:media.userAttachment}:{})});
   }
   // A new customer message reopens a resolved chat, same as a normal bot turn
@@ -35432,7 +35575,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       if(msgId) state.leadId=await engineClaimMessage(env, clientId, phone, state.leadId, msgId)||state.leadId;
       const now=new Date().toISOString();
       const media=engineInboundMediaFields(mediaType, mediaUrl, text, msgId);
-      await d1InsertLeadMessage(env, state.leadId, clientId, {role:'user', content:text||'', ts:now,
+      await d1InsertLeadMessage(env, state.leadId, clientId, {role:'user', content:text||'', ts:now, inbox_id:state.inboxId||'',
         ...(media.userMedia?{media:media.userMedia}:{}), ...(media.userAttachment?{attachment:media.userAttachment}:{})});
       // Leadvyne v2: ConvHistory too, so after "Hand back to bot" the bot sees both sides of what
       // happened during the takeover (the staff side lands via engineV2HandleStaffMessage).
@@ -38650,7 +38793,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       const userTs=new Date(startMs).toISOString();
       const botTs=new Date().toISOString();
       if(userText) await d1InsertLeadMessage(env, resolvedLeadId, clientId,
-        {role:'user', content:routing.historyUserText||userText, ts:userTs,
+        {role:'user', content:routing.historyUserText||userText, ts:userTs, inbox_id:state.inboxId||'',
          ...(routing.userMedia?{media:routing.userMedia}:{}),
          ...(routing.userAttachment?{attachment:routing.userAttachment}:{})});
       // No `media` here: the photo itself was posted to Chatwoot and is recorded from its
@@ -38658,7 +38801,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       // Split parts the webhook already showed as the bot while this turn ran → replaced by the full reply.
       if(routing.reply) await engineDropBotPartRows(env, resolvedLeadId, routing.reply, userTs).catch(()=>{});
       if(routing.reply) await d1InsertLeadMessage(env, resolvedLeadId, clientId,
-        {role:'assistant', sender_type:'bot', content:routing.reply, ts:botTs,
+        {role:'assistant', sender_type:'bot', content:routing.reply, ts:botTs, inbox_id:state.inboxId||'',
          ...(routing.quickReplies?.length?{options:routing.quickReplies}:{})});
     }
     if(resolvedLeadId) await engineMemoryIndexConversationTurn(env, clientId, resolvedLeadId, userText, routing.reply);
@@ -52280,6 +52423,8 @@ export default {
       else if(url.pathname==='/channels/whatsapp/manual-meta-creds' && request.method==='POST'){ res=await handleChannelsManualMetaCreds(request, env); }
       else if(url.pathname==='/channels/inbox' && request.method==='POST'){ res=await handleChannelsInboxCreate(request, env); }
       else if(url.pathname==='/channels/status' && request.method==='GET'){ res=await handleChannelsStatus(request, env); }
+      else if(url.pathname==='/channels/primary' && request.method==='PUT'){ res=await handleChannelsPrimaryPut(request, env); }
+      else if(url.pathname==='/chat/numbers' && request.method==='GET'){ res=await handleChatNumbers(request, env); }
       else if(url.pathname==='/channels/whatsapp/profile-picture' && request.method==='GET'){ res=await handleChannelsWhatsappProfileGet(request, env); }
       else if(url.pathname==='/channels/whatsapp/profile-picture' && request.method==='POST'){ res=await handleChannelsWhatsappProfilePicture(request, env); }
       else if(url.pathname==='/channels/chatwoot-sso' && request.method==='GET'){ res=await handleChannelsChatwootSso(request, env); }
