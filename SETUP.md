@@ -9500,7 +9500,10 @@ default — while off nothing on screen changes. Code: `frontend/travel-crm.js`,
   that reaches Chatwoot with no sender is shown in Chats as "📱 WhatsApp Business app". If the Meta app's WhatsApp webhook points
   at the Worker instead, subscribe it to `smb_message_echoes` at `/wa/business-echoes`: set Worker
   secret `META_WA_ECHO_VERIFY_TOKEN` (any random string; deliveries are checked with `META_APP_SECRET`).
-  Each reply is added to that customer's Chats thread once and stamps `LastAgentMsgAt`.
+  Each reply is added to that customer's Chats thread once and stamps `LastAgentMsgAt`. Photos,
+  videos, voice notes, files, stickers, locations and contact cards sent from the phone show as
+  attachments (files served and cached in R2 by `/inbox-pro/media`, with the number's own token);
+  via Chatwoot, phone-app media rows carry the same "📱 WhatsApp Business app" label.
 
 ## Live Travel Agency
 

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {
   travelCrmOn, travelCrmNormRoute, travelCrmConfig, travelCrmParseTrips, travelCrmLeadTrips, travelCrmTripStatus,
   travelCrmLeadTripStatus, travelCrmNextDate, travelCrmTripPatch, travelCrmTripStatusProcessClient, travelCrmNumbers,
-  travelCrmParseEchoes, travelCrmEchoSeen, travelCrmProcessEchoes, TCRM_APP_SENDER, TCRM_DEFAULT_ROUTES,
+  travelCrmParseEchoes, travelCrmEchoSeen, travelCrmEchoMedia, travelCrmProcessEchoes, TCRM_APP_SENDER, TCRM_DEFAULT_ROUTES,
   travelCrmSettingsView, travelCrmSettingsPatch, travelCrmTripsOn, travelCrmMergeDetection, travelCrmDetectHistory,
 } from './travel-crm.js';
 import { engineStaffSender, travelCrmDetectText, travelCrmRouteOf, TRAVEL_CRM_PARSERS, engineTravelCrmDetectLater } from './worker.js';
@@ -136,6 +136,47 @@ test('echo webhook: saved into the chat as a team reply, once', async ()=>{
   // A number no account owns is ignored.
   assert.deepEqual(await travelCrmProcessEchoes(echoBody([{...msg, text:{body:'third text'}}], 'PID9'), deps), {received:1, saved:0});
   assert.equal(travelCrmEchoSeen('', []), true);
+});
+
+test('echo webhook: photos, voice notes, files, locations and contacts sent from the phone', ()=>{
+  const at={from:'971400000000', to:'919800000001', timestamp:'1794268800'};
+  const out=travelCrmParseEchoes(echoBody([
+    {...at, id:'w.img', type:'image', image:{id:'M1', mime_type:'image/jpeg', caption:'Your ticket'}},
+    {...at, id:'w.voice', type:'audio', audio:{id:'M2', mime_type:'audio/ogg; codecs=opus', voice:true}},
+    {...at, id:'w.doc', type:'document', document:{id:'M3', mime_type:'application/pdf', filename:'visa.pdf'}},
+    {...at, id:'w.loc', type:'location', location:{latitude:25.2, longitude:55.27, name:'Office'}},
+    {...at, id:'w.card', type:'contacts', contacts:[{name:{formatted_name:'Asha'}, phones:[{phone:'+971500000001'}]}]},
+  ]));
+  assert.deepEqual(out.map(e=>e.media.kind), ['image','voice','document','location','contacts']);
+  assert.equal(out[0].text, 'Your ticket');
+  assert.deepEqual(out[0].media, {kind:'image', media_id:'M1', mime:'image/jpeg', name:''});
+  assert.equal(out[1].text, '');
+  assert.equal(out[2].media.name, 'visa.pdf');
+  assert.equal(out[3].media.url, 'https://maps.google.com/?q=25.2,55.27');
+  assert.deepEqual(out[4].media, {kind:'contacts', name:'Asha', phone:'+971500000001'});
+  assert.equal(travelCrmEchoMedia({type:'audio', audio:{id:'M9'}}).kind, 'audio');
+});
+
+test('echo webhook: a photo from the phone is saved with a viewable link, once', async ()=>{
+  const inserted=[], thread=[];
+  const deps={
+    clientForPhoneNumberId:async ()=>({Id:8, industry:'general'}),
+    leadForPhone:async ()=>({Id:41}),
+    recentAssistant:async ()=>thread,
+    mediaUrl:async (c, pid, id)=>`https://w.example/inbox-pro/media/${c.Id}.${id}.sig`,
+    insert:async (leadId, cid, msg)=>{ inserted.push(msg); thread.unshift({content:msg.content, attachment:msg.attachment?JSON.stringify(msg.attachment):null}); },
+    markAgentReply:async ()=>{},
+  };
+  const photo={from:'971400000000', to:'919800000001', id:'w.img', timestamp:'1794268800', type:'image', image:{id:'M1', mime_type:'image/jpeg'}};
+  // No caption (empty text) is still saved; the same wamid again is not.
+  assert.deepEqual(await travelCrmProcessEchoes(echoBody([photo, photo]), deps), {received:2, saved:1});
+  assert.deepEqual(inserted[0].attachment, {kind:'image', name:'', url:'https://w.example/inbox-pro/media/8.M1.sig', mime:'image/jpeg', wamid:'w.img'});
+  assert.equal(inserted[0].sender_name, TCRM_APP_SENDER);
+  // No link possible: a placeholder line instead of nothing.
+  const r=await travelCrmProcessEchoes(echoBody([{...photo, id:'w.img2', image:{id:'M2', caption:'Ticket'}}]), {...deps, mediaUrl:async ()=>''});
+  assert.equal(r.saved, 1);
+  assert.equal(inserted[1].content, '[image] Ticket');
+  assert.equal(inserted[1].attachment, undefined);
 });
 
 test('a reply echoed into Chatwoot with no sender is labelled as the WhatsApp Business app, on every account', ()=>{

@@ -28,7 +28,7 @@ import {shopifySyncHandleRoute,shopifySyncOnWebhook,SHOPIFY_SYNC_WEBHOOK_TOPICS,
 import {shopFlowParse,shopFlowIsGreeting,shopFlowIsTrackRequest,shopFlowOrderNumber,shopFlowIsPurchaseIntent,shopFlowInStock,shopFlowMoney,shopFlowMenuItems,shopFlowFindCategory,shopFlowCategoryProducts,shopFlowFindProduct,shopFlowProductHandle,shopFlowSizeOptions,shopFlowMatchOption,shopFlowCartLink,shopFlowProductCaption,shopFlowPhoneKey,shopFlowOrderSummary,shopFlowCustomerOrders,shopFlowProductId} from './shopify-flow.js';
 import {waShopHandleRoute,waShopMaybeSendCatalog,waShopDailySync,waShopLoadClient,waShopOnInbound,WA_SHOP_CONFIG_FIELD} from './wa-commerce.js';
 import {chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd} from './chats-v2.js';
-import {ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipState} from './inbox-pro.js';
+import {ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipState,ipMediaUrl} from './inbox-pro.js';
 // Inbox Pro: answers Chatwoot API calls for Leadvyne-direct WhatsApp conversations (a reserved id
 // range only — every other request goes to the network unchanged). See inbox-pro.js.
 ipInstallFetch();
@@ -3827,6 +3827,8 @@ async function engineRecordOutgoingChatwootMedia(env, clientId, body){
   if(!leadId) return;
   // A Chats-page upload is already saved (with this cw_id) by chatsRecordOutgoing.
   if(await d1HasChatwootMessage(env, leadId, rows[0].attachment.cw_id)) return;
+  // No Chatwoot sender: sent from the WhatsApp Business app on the phone (coexistence).
+  if(!body.sender) for(const r of rows){ r.sender_type='agent'; r.sender_name=TCRM_APP_SENDER; }
   await d1InsertLeadMessages(env, leadId, clientId, rows);
 }
 
@@ -22503,7 +22505,12 @@ export function travelCrmEchoDeps(env){
       return list.find(c=>parseMetaChannelCredentials(c).some(x=>String(x.wa_phone_id||'')===pid))||null;
     },
     leadForPhone:(clientId, digits)=>engineLeadForChatwootBody(env, clientId, {conversation:{meta:{sender:{phone_number:digits}}}}, 'Id'),
-    recentAssistant:async leadId=>(await env.DB.prepare(`SELECT content FROM lead_messages WHERE lead_id=? AND role='assistant' ORDER BY ts DESC LIMIT 8`).bind(Number(leadId)).all().catch(()=>({results:[]})))?.results||[],
+    recentAssistant:async leadId=>(await env.DB.prepare(`SELECT content, attachment FROM lead_messages WHERE lead_id=? AND role='assistant' ORDER BY ts DESC LIMIT 8`).bind(Number(leadId)).all().catch(()=>({results:[]})))?.results||[],
+    // Served (and cached in R2) by /inbox-pro/media with the number's own WhatsApp token.
+    mediaUrl:async (c, pid, mediaId)=>{
+      const ch=await env.DB.prepare('SELECT inbox_id FROM ip_channels WHERE client_id=? AND wa_phone_id=? LIMIT 1').bind(Number(c.Id), String(pid)).first().catch(()=>null);
+      return ipMediaUrl(env, env.INBOX_PRO_PUBLIC_URL||env.PUBLIC_WORKER_URL||'https://leadvyne-api-proxy.leadvyne.workers.dev', c.Id, mediaId, ch?.inbox_id||'');
+    },
     insert:(leadId, clientId, msg)=>d1InsertLeadMessage(env, leadId, clientId, msg),
     markAgentReply:async (leadId, ts)=>{
       await ensureLeadsColumns(env, ['LastAgentMsgAt']).catch(()=>{});
