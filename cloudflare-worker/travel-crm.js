@@ -123,8 +123,27 @@ export function travelCrmNumbers(inboxes, credentials=[]){
 }
 
 /* ── WhatsApp Business app replies (Meta coexistence: smb_message_echoes) ─────────────────────── */
-// Meta webhook body → [{phone_number_id, to, id, ts, text}] for each message the business sent from
-// the WhatsApp Business app on its phone.
+// Meta webhook body → [{phone_number_id, to, id, ts, text, media?}] for each message the business
+// sent from the WhatsApp Business app on its phone. `media` (photo, video, voice/audio, file,
+// sticker, location, contact card) becomes the Chats attachment; `text` is then its caption.
+const ECHO_FILE_KIND={image:'image', sticker:'image', video:'video', document:'document'};
+export function travelCrmEchoMedia(m){
+  const type=String(m?.type||'text'), o=m?.[type]||{};
+  if(ECHO_FILE_KIND[type]||type==='audio'){
+    if(!o.id) return null;
+    const kind=type==='audio'?(o.voice?'voice':'audio'):ECHO_FILE_KIND[type];
+    return {kind, media_id:String(o.id), mime:String(o.mime_type||''), name:String(o.filename||'').slice(0,200)};
+  }
+  if(type==='location'&&o.latitude!=null&&o.longitude!=null){
+    const lat=Number(o.latitude), lng=Number(o.longitude);
+    return {kind:'location', lat, lng, name:String(o.name||o.address||'Location').slice(0,200), url:`https://maps.google.com/?q=${lat},${lng}`};
+  }
+  if(type==='contacts'&&Array.isArray(m.contacts)&&m.contacts[0]){
+    const k=m.contacts[0];
+    return {kind:'contacts', name:String(k.name?.formatted_name||k.name?.first_name||'Contact').slice(0,120), phone:String(k.phones?.[0]?.phone||k.phones?.[0]?.wa_id||'').slice(0,40)};
+  }
+  return null;
+}
 export function travelCrmParseEchoes(body){
   const out=[];
   if(body?.object!=='whatsapp_business_account') return out;
@@ -135,10 +154,12 @@ export function travelCrmParseEchoes(body){
       const to=String(m?.to||'').replace(/\D/g,'');
       if(!pid||to.length<8) continue;
       const type=String(m.type||'text');
+      const media=type==='text'?null:travelCrmEchoMedia(m);
       const text=type==='text'?String(m.text?.body||''):
+        media?String(m[type]?.caption||''):
         (String(m[type]?.caption||'').trim() ? `[${type}] ${m[type].caption}` : `[${type}]`);
       const sec=Number(m.timestamp);
-      out.push({phone_number_id:pid, to, id:String(m.id||''), ts:new Date(Number.isFinite(sec)&&sec>0?sec*1000:Date.now()).toISOString(), text:text.trim().slice(0,4000)});
+      out.push({phone_number_id:pid, to, id:String(m.id||''), ts:new Date(Number.isFinite(sec)&&sec>0?sec*1000:Date.now()).toISOString(), text:text.trim().slice(0,4000), ...(media?{media}:{})});
     }
   }
   return out;
@@ -150,9 +171,15 @@ export function travelCrmEchoSeen(text, recent){
   if(!n) return true;
   return (recent||[]).some(r=>{ const x=normText(r?.content); return x && (x===n || (n.length>=20 && x.includes(n))); });
 }
+// Same WhatsApp message already saved? (by its wamid, kept on media rows' attachment)
+export function travelCrmEchoWamidSeen(id, recent){
+  if(!id) return false;
+  return (recent||[]).some(r=>{ let a=r?.attachment; if(typeof a==='string'){ try{ a=JSON.parse(a); }catch(e){ a=null; } } return a?.wamid===id; });
+}
 // deps.clientForPhoneNumberId(pid) → client row | null
 // deps.leadForPhone(clientId, digits) → lead {Id} | null
-// deps.recentAssistant(leadId) → [{content}] latest assistant rows
+// deps.recentAssistant(leadId) → [{content, attachment}] latest assistant rows
+// deps.mediaUrl(client, phone_number_id, media_id) → a URL Chats can open ('' when it can't)
 // deps.insert(leadId, clientId, msg); deps.markAgentReply(leadId, ts)
 export async function travelCrmProcessEchoes(body, deps){
   const echoes=travelCrmParseEchoes(body);
@@ -164,8 +191,18 @@ export async function travelCrmProcessEchoes(body, deps){
     if(!c) continue;
     const lead=await deps.leadForPhone(c.Id, e.to).catch(()=>null);
     if(!lead?.Id) continue;
-    if(travelCrmEchoSeen(e.text, await deps.recentAssistant(lead.Id).catch(()=>[]))) continue;
-    await deps.insert(lead.Id, c.Id, {role:'assistant', content:e.text, ts:e.ts, sender_type:'agent', sender_name:TCRM_APP_SENDER});
+    const recent=await deps.recentAssistant(lead.Id).catch(()=>[]);
+    const msg={role:'assistant', content:e.text, ts:e.ts, sender_type:'agent', sender_name:TCRM_APP_SENDER};
+    if(e.media){
+      if(travelCrmEchoWamidSeen(e.id, recent)) continue;
+      const {media_id, mime, ...att}=e.media;
+      if(media_id){
+        const url=deps.mediaUrl?await deps.mediaUrl(c, e.phone_number_id, media_id).catch(()=>''):'';
+        if(!url){ msg.content=e.text?`[${att.kind}] ${e.text}`:`[${att.kind}]`; }
+        else msg.attachment={...att, url, ...(mime?{mime}:{}), ...(e.id?{wamid:e.id}:{})};
+      } else msg.attachment={...att, ...(e.id?{wamid:e.id}:{})};
+    } else if(travelCrmEchoSeen(e.text, recent)) continue;
+    await deps.insert(lead.Id, c.Id, msg);
     try{ await deps.markAgentReply(lead.Id, e.ts); }catch(err){}
     saved++;
   }
