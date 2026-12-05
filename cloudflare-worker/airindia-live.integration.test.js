@@ -76,15 +76,19 @@ test('Airindia: Yes, check → short flight list (non-stop first) → choose →
     assert.equal(cta.action.parameters.display_text,'Continue booking');
     assert.match(cta.action.parameters.url,/fareId=FARE-1/);
 
-    // Out of scope after choosing a flight: no reply at all — and the chosen flight is kept.
-    const ai={known:false,answer:'',topic:'Canton Fair details',book:false,agent:false};
+    // An unknown question after choosing a flight: the flow never stops — a short nudge and the
+    // chosen flight's Continue booking again; the flight stays chosen.
+    const ai={known:false,answer:'',topic:'Canton Fair details',kind:'business',book:false,agent:false};
     const realF=globalThis.fetch;
     globalThis.fetch=async(url,opts)=>String(url).includes('generativelanguage.googleapis.com')?Response.json({candidates:[{content:{parts:[{text:JSON.stringify(ai)}]}}]}):realF(url,opts);
     const m0=meta.length;
     r=await engineHandleAirIndia({...env,GEMINI_API_KEY:'k'},c,7,state,phone,'','Cantan fair details ayakkumo','text');
     globalThis.fetch=realF;
-    assert.deepEqual(r,{silent:true,reason:'not-in-scope'});
-    assert.equal(meta.length,m0,'nothing sent to the customer');
+    assert.equal(r.turn.text,"I'll check that with our team 🙏 Let's continue with your booking 👇");
+    await r.turn.deliver();
+    const again=meta.slice(m0).map(x=>x.interactive).filter(Boolean);
+    assert.equal(again.at(-1).type,'cta_url');
+    assert.match(again.at(-1).body.text,/^Your AI 6537 on .* is ready 👍/);
 
     // A typed flight number works too.
     r=await engineHandleAirIndia(env,c,7,state,phone,'','EK533','text');

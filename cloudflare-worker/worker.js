@@ -39,7 +39,7 @@ import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow
 import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsrSettings,dsrNormalizeSettings,dsrSettingsPatch,dsrMatch,dsrMatchAll,dsrRotationKey,dsrPickRoundRobin,dsrDestinationLabel,dsrCustomerText,dsrChatButton,dsrStaffAlertParams,dsrStaffAlertText,dsrCustomerTemplateParams,dsrNoteText,dsrStaffLocations,dsrLocationAllowed} from './dest-staff-routing.js';
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
-import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airMatchQuestion} from './airindia-flow.js';
+import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airMatchQuestion,airIsFlightAsk,AIR_FLIGHT_DETAILS_ASK,AIR_FLOW_STEPS,AIR_FLOW_NUDGE_CHECK,AIR_FLOW_NUDGE} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
 import {LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine,ltVisaAsk,ltVisaMatchRows} from './live-travel-wa-menu.js';
 import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyContextLines,taResortLeadCategory,taPropertyFolderId,TA_PROPERTY_FOLDER_SEND_EXPLICIT,TA_PROPERTY_FOLDER_SEND_VOLUNTEERED,taPropertiesSorted} from './ta-properties.js';
@@ -27893,7 +27893,9 @@ async function airSearchFlights(env,c,clientId,f){
   const suppliers=await ltChatSuppliersFor(env,clientId);
   if(!suppliers.length)return null;
   const fxSettings=await ltFxSettings(env,clientId);
-  const input=ltNormalizeChatFlightRequest({origin,destination,departure_date:f.date,adults:f.adults,children:f.children,infants:f.infants,trip_type:'one_way'},fxSettings.default_currency);
+  // A return date makes it a round trip (the suppliers price both ways).
+  const input=ltNormalizeChatFlightRequest({origin,destination,departure_date:f.date,adults:f.adults,children:f.children,infants:f.infants,
+    trip_type:f.returnDate?'round_trip':'one_way',...(f.returnDate?{return_date:f.returnDate}:{})},fxSettings.default_currency);
   const fxInfo=await ltFxForClient(env,clientId,input.currency);
   const prefs=ltChatFarePrefs(c);
   const minMarkup=ltMinMarkupCtx({lt_min_markup_pax:prefs.minMarkup.amount,lt_min_markup_currency:prefs.minMarkup.currency},fxInfo,input);
@@ -27901,7 +27903,7 @@ async function airSearchFlights(env,c,clientId,f){
   const failed=searched.filter(r=>r?.error);
   if(failed.length===searched.length)throw failed[0].error;
   for(const e of failed)await reportOpsError(env,`Airindia flight search (${e.error?.supplier||'a supplier'} failed)`,e.error,{clientId}).catch(()=>{});
-  let offers=ltPreferOnlineChatOffers(ltExactRouteOffers(searched.filter(Array.isArray).flat(),origin,destination,'one_way'));
+  let offers=ltPreferOnlineChatOffers(ltExactRouteOffers(searched.filter(Array.isArray).flat(),origin,destination,input.trip_type));
   if(prefs.directOnly)offers=offers.filter(o=>ltOfferStops(o)===0);
   const top=ltBookableChatOffers(offers,'',prefs.limit,{variety:prefs.variety,onePerFlight:prefs.onePerFlight});
   return {offers:airFlightOrder(top.map(ltStoredChatOffer)),showFares:prefs.showFares};
@@ -28345,6 +28347,38 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
         return {turn};
       }
       if(ai?.known)return backTurn(ai.answer);
+      // A flight question ("How much is the flight ticket?") or a half-typed route is never left
+      // unanswered: ask for the travel details (the form step stays open for the reply).
+      if(airIsFlightAsk(text)){
+        await airSave(env,clientId,phone,{...keep,t:stamp,step:'form'});
+        return {turn:{...base,intent:'BOOKING',serviceCategory:'Air Ticket',text:AIR_FLIGHT_DETAILS_ASK}};
+      }
+      const teamNote=async(line)=>{if(convId&&c.chatwoot_base)await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`,{method:'POST',
+        headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},body:JSON.stringify({content:line,message_type:'outgoing',private:true})}).catch(()=>{});};
+      // In the middle of a booking the flow never stops: a short nudge, then the step again.
+      if(AIR_FLOW_STEPS.includes(keep.step)){
+        await airSave(env,clientId,phone,{...keep,t:stamp});
+        const nudge=ai?.kind==='business'?AIR_FLOW_NUDGE_CHECK:AIR_FLOW_NUDGE;
+        return {turn:{...base,text:nudge,deliver:async()=>{
+          if(ai?.kind==='business')await teamNote(`❓ Asked during the booking, not answered by the bot: "${text.slice(0,300)}"${ai?.topic?` — topic: ${ai.topic}`:''}`);
+          await engineDeliverReply(env,c,clientId,convId,nudge,{mediaType:'text',langCode:lang});
+          await airSendStep(env,c,clientId,convId,phone,inboxId,keep,{human,lang});
+          return null;
+        }}};
+      }
+      // Can't tell whether it is about the business: ask, with a few taps.
+      if(ai?.kind==='unclear'&&ai.clarify){
+        await airSave(env,clientId,phone,{...keep,t:stamp});
+        const rows=(ai.options.length?ai.options:['Yes, a trip','Something else']).map(o=>({title:o,value:o}));
+        if(rows.length<3)rows.push({title:'📋 Menu',value:`${AIR_PREFIX}menu`});
+        return {turn:{...base,text:ai.clarify,deliver:()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,ai.clarify,rows)}};
+      }
+      // Personal / unrelated (chit-chat, a wrong number, forwards): no reply; a quiet note only.
+      if(ai?.kind==='personal'){
+        await airSave(env,clientId,phone,{...keep,t:stamp});
+        await teamNote(`💬 Personal / unrelated message — the bot did not reply: "${text.slice(0,300)}"`);
+        return {silent:true,reason:'personal'};
+      }
       // Not covered by the prompt, knowledge base or catalogues (or the AI is unavailable): no
       // reply at all — the bot waits for the next question. The team gets a private note in Chats.
       // From the second such question: 60 s later, unless a teammate replied, the assigned
@@ -35951,6 +35985,10 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       const airTurn=await engineHandleAirIndia(env,c,clientId,state,phone,parsed.inboxId,userText,mediaType,ctx).catch(e=>{reportOpsError(env,'Airindia flow failed',e,{clientId}).catch(()=>{});return null;});
       if(airTurn?.silent){
         await engineCollectLeadWithoutReply(env,c,clientId,body,state,parsed,text);
+        if(airTurn.reason==='personal'){
+          await logEngineSkip(env,clientId,phone,convId,'airindia-personal','personal / unrelated message — no bot reply (team note added)');
+          return json({ok:true,skipped:'airindia-personal',lead_collected:true});
+        }
         if(airTurn.reason==='not-in-scope'){
           await logEngineSkip(env,clientId,phone,convId,'airindia-not-in-scope','not in the prompt, knowledge base or catalogues — no reply, waiting for the next question (team note added)');
           return json({ok:true,skipped:'airindia-not-in-scope',lead_collected:true});
