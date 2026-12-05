@@ -14,7 +14,7 @@ import {hsHandleTurn,hsHandleRoute,hsRunForAllClients,hsIcalExportRoute,hsBalanc
 import {hiHandleRoute,hiRunDue} from './hospitality-import.js';
 import {HILLORA_CHAT_BUTTON,HILLORA_UNITS_PROMPT,HILLORA_WAITING,HILLORA_LISTED,HILLORA_PAYING,HILLORA_OPTIONS_HEADER,HILLORA_SELECT_PROMPT,HILLORA_MAX_OPTIONS,HILLORA_PAID_TEXT,hilloraIsStyle,hilloraDecide,hilloraUnitPage,hilloraUnitDetailsText,hilloraPhotoUrls,hilloraIntroText,hilloraUnitQuestionsText,hilloraAskMissingText,hilloraMissing,hilloraThanksText,hilloraStaffLink,hilloraCleanDetails,hilloraParseDetails,hilloraIsDetailsReply,hilloraMergeDetails,hilloraDetailsFromQual,hilloraQual,hilloraSummaryLines,hilloraHandoverLiftable,hilloraReleasePatch,hilloraParty,hilloraFits,hilloraQuote,hilloraOrderOptions,hilloraOptionText,hilloraOptionRows,hilloraNoOptionsText,hilloraGuestsText,hilloraBookingDetailsText,hilloraConfirmedText,hilloraBookingRef,hilloraVoucherName,hilloraVoucherNotes,hilloraBuildVoucherPdf,hilloraAiContextText} from './hospitality-hillora.js';
 import {wsHandleRoute,wsRunDue} from './website-sync.js';
-import {SAHARA_LANG_NAMES,SAHARA_CATEGORY_LABELS,saharaIsStyle,saharaDecide,saharaText,saharaAttachmentKind,saharaInOfficeHours,saharaInsuranceText,saharaCardSummary,saharaCardLabels,saharaRating,saharaRatingOptions,saharaPromptRules,saharaNotInDataReply} from './healthcare-sahara.js';
+import {SAHARA_LANG_NAMES,SAHARA_CATEGORY_LABELS,saharaIsStyle,saharaDecide,saharaText,saharaAttachmentKind,saharaInOfficeHours,saharaInsuranceText,saharaCardSummary,saharaCardLabels,saharaRating,saharaRatingOptions,saharaPromptRules,saharaNotInDataReply,saharaJourneyReply,saharaJourneyOptions,saharaApptDetail,saharaSamePhone,saharaTemplateParam} from './healthcare-sahara.js';
 import {RV1_FORM_SCREEN,RV1_FORM_VERSION,rv1FormFlowJson,rv1FormInviteText,rv1FormTextFallback,rv1ThanksText,rv1ParseTripDetails,rv1CleanTripDetails,rv1DetailsInText,rv1IsDetailsReply,rv1TripQual,rv1TripNotes,rv1IsStyle,rv1Active,rv1IntroText,rv1Decide,rv1AiCandidates,rv1StripPrices,rv1AiContext} from './hospitality-resorts-v1.js';
 import {H3_NAV,H3_OTHER_LOCATION,h3IsStyle,h3LocationStepOn,h3LocKey,h3Locations,h3UseLocationStep,h3PropertiesIn,h3RoomsOf,h3PropertyDesc,h3RoomDesc,h3RoomCaption,h3LocationTitle,h3PageRows,h3RoomRowDesc,h3PriceText,h3PropertyFromPrice,h3MentionsName,h3Decide,h3Resolve,h3AiCandidates,h3PickCandidate,h3StripPrices} from './hospitality-h3.js';
 import {ceoHandleRoute,ceoRunForAllClients} from './ceo-bot.js';
@@ -48097,11 +48097,27 @@ const SAHARA_SCHEMA=[
     office_days TEXT NOT NULL DEFAULT '0,1,2,3,4,5,6', reply_minutes INTEGER NOT NULL DEFAULT 10,
     review_link TEXT NOT NULL DEFAULT '', location_url TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT ''
   )`,
+  // Follow-up reviews staff schedule after a visit ("see you again in 2 weeks"); the 15-minute cron
+  // sends the reminder on the due date, in office hours (runSaharaFollowupsForAllClients).
+  `CREATE TABLE IF NOT EXISTS healthcare_followups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, appointment_id INTEGER NOT NULL DEFAULT 0,
+    phone TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', doctor_name TEXT NOT NULL DEFAULT '',
+    service_name TEXT NOT NULL DEFAULT '', due_date TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'scheduled', sent_at TEXT NOT NULL DEFAULT '', reply TEXT NOT NULL DEFAULT '',
+    last_error TEXT NOT NULL DEFAULT '', created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_healthcare_followups_due ON healthcare_followups(status, due_date)`,
+  `CREATE INDEX IF NOT EXISTS idx_healthcare_followups_client ON healthcare_followups(client_id, status)`,
 ];
 // Directory filters ("Which doctor speaks Malayalam?", "Is there a female doctor?").
 const SAHARA_ALTERS=[
   `ALTER TABLE healthcare_doctors ADD COLUMN languages TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE healthcare_doctors ADD COLUMN gender TEXT NOT NULL DEFAULT ''`,
+  // Patient journey: "report ready" sent from a Lab card; the optional approved template used for
+  // messages outside WhatsApp's 24-hour window; where reports are collected.
+  `ALTER TABLE healthcare_handovers ADD COLUMN report_notified_at TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE healthcare_sahara_settings ADD COLUMN notify_template TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE healthcare_sahara_settings ADD COLUMN report_pickup TEXT NOT NULL DEFAULT ''`,
 ];
 const _saharaSchemaReady=new WeakMap();
 export async function saharaEnsureSchema(env){
@@ -48244,6 +48260,12 @@ export async function engineSaharaTurn(env, c, clientId, state, userText, {media
     ['p_pay','p_ins'].includes(ctx.stage)?saharaInsurers(env, clientId):[],
     saharaSettings(env, clientId),
   ]);
+  // A reply to a reminder / no-show / follow-up message (Confirm, Reschedule, Cancel, Book, Not now).
+  const jr=saharaJourneyReply(text, ctx);
+  if(jr){
+    const out=await saharaJourneyTurn(env, c, clientId, state, phone, ctx, jr, text, settings);
+    if(out) return out;
+  }
   // A rating reply after a visit.
   if(ctx.stage==='rating'){
     const r=saharaRating(text);
@@ -48338,6 +48360,233 @@ async function saharaSendRatingRequest(env, c, clientId, appt){
   await saharaSaveCtx(env, clientId, phone, {stage:'rating', rated_appt:appt.id});
 }
 
+// ── Sahara patient journey after booking (healthcare-sahara.js saharaJourneyReply) ─────────────
+// 24 h / 2 h reminders with Confirm / Reschedule / Cancel, "we missed you" after a no-show, the
+// follow-up review reminder on its due date, and "your report is ready" from a Lab card. A message
+// outside WhatsApp's 24-hour window needs an approved template (Sahara settings → notify_template,
+// one body variable holding the message); without one it goes into the patient's chat.
+async function saharaPatientLang(env, clientId, phone){
+  const ctx=await saharaGetCtx(env, clientId, phone);
+  if(ctx.lang) return ctx.lang;
+  const p=await env.DB.prepare(`SELECT language FROM healthcare_patients WHERE client_id=? AND phone=? AND language<>'' ORDER BY id DESC LIMIT 1`)
+    .bind(Number(clientId), saharaPhoneKey(phone)).first().catch(()=>null);
+  return p?.language||'en';
+}
+async function saharaMarkJourney(env, clientId, phone, kind, id){
+  await saharaSaveCtx(env, clientId, phone, {journey:{kind, id:Number(id), at:new Date().toISOString()}});
+}
+async function saharaSendQuick(env, c, clientId, convId, text, options){
+  const r=options?.length?await engineSendChatwootQuickReply(env, c, clientId, convId, text, options):await engineSendChatwootReply(env, c, clientId, convId, text);
+  if(r===false || (options?.length && r===null) || (!options?.length && !r)) throw new Error('Chatwoot did not accept the message');
+}
+// To the patient: the approved template when one is set, else their WhatsApp chat (with buttons).
+async function saharaSendToPatient(env, c, clientId, phone, text, options=null){
+  const settings=await saharaSettings(env, clientId);
+  const tpl=String(settings.notify_template||'').trim();
+  if(tpl){
+    if(!c?.wa_phone_id || !c?.wa_token) throw new Error('WhatsApp Business API is not connected');
+    const auto=await hcAutomationSettings(env, clientId);
+    const to=String(phone||'').replace(/\D/g,'');
+    if(!to) throw new Error('No valid patient phone');
+    const r=await fetch(`https://graph.facebook.com/v18.0/${c.wa_phone_id}/messages`, {method:'POST',
+      headers:{Authorization:`Bearer ${c.wa_token}`, 'Content-Type':'application/json'},
+      body:JSON.stringify({messaging_product:'whatsapp', to, type:'template', template:{name:tpl, language:{code:auto.template_language||'en'},
+        components:[{type:'body', parameters:[{type:'text', text:saharaTemplateParam(text)}]}]}})});
+    const data=await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(data?.error?.message||`WhatsApp template HTTP ${r.status}`);
+    await logWaTemplateSend(env, c.Id, 'appointments', {template:tpl, phone:to}).catch(()=>{});
+    return {via:'template'};
+  }
+  const convId=await apptFindConversation(env, c, clientId, phone);
+  if(!convId) throw new Error('No WhatsApp chat with this patient yet. Add an approved template in Sahara settings to message patients first.');
+  await saharaSendQuick(env, c, clientId, convId, text, options);
+  return {via:'chat', convId};
+}
+async function saharaSendReminder(env, c, clientId, convId, row, kind){
+  const lang=await saharaPatientLang(env, clientId, row.patient_phone);
+  const vars={name:row.patient_name||'', date:apptFormatDate(row.appointment_date), time:apptFormatTime(row.start_time), detail:saharaApptDetail(row, lang)};
+  const text=await saharaLocalize(env, c, saharaText(kind, lang, vars), lang);
+  const options=await saharaLocalizeOptions(env, c, saharaJourneyOptions('reminder', row.id, lang), lang);
+  await saharaSendQuick(env, c, clientId, convId, text, options);
+}
+// Staff marked the visit a no-show: "we missed you — book another time?" (once per appointment).
+async function saharaSendNoShow(env, c, clientId, row){
+  if(!saharaIsStyle(c) || !row?.patient_phone) return;
+  await saharaEnsureSchema(env);
+  const ctx=await saharaGetCtx(env, clientId, row.patient_phone);
+  if(Number(ctx.noshow_appt)===Number(row.id)) return;
+  const lang=ctx.lang||await saharaPatientLang(env, clientId, row.patient_phone);
+  const text=await saharaLocalize(env, c, saharaText('noshow', lang, {name:row.patient_name||'', time:apptFormatTime(row.start_time), detail:saharaApptDetail(row, lang)}), lang);
+  const options=await saharaLocalizeOptions(env, c, saharaJourneyOptions('noshow', row.id, lang), lang);
+  await saharaSendToPatient(env, c, clientId, row.patient_phone, text, options);
+  await saharaSaveCtx(env, clientId, row.patient_phone, {noshow_appt:Number(row.id), journey:{kind:'noshow', id:Number(row.id), at:new Date().toISOString()}});
+}
+async function saharaSendFollowup(env, c, fu){
+  const lang=await saharaPatientLang(env, fu.client_id, fu.phone);
+  const note=String(fu.note||'').trim();
+  const text=await saharaLocalize(env, c, saharaText('followup', lang, {name:fu.name||'', note:note?` ${note}`:'',
+    detail:saharaApptDetail({doctor_name:fu.doctor_name, service_name:fu.service_name}, lang)}), lang);
+  const options=await saharaLocalizeOptions(env, c, saharaJourneyOptions('followup', fu.id, lang), lang);
+  const r=await saharaSendToPatient(env, c, fu.client_id, fu.phone, text, options);
+  await saharaMarkJourney(env, fu.client_id, fu.phone, 'followup', fu.id);
+  return r;
+}
+
+// The patient's answer to a reminder / no-show / follow-up message. null → the regular flow.
+async function saharaJourneyTurn(env, c, clientId, state, phone, ctx, jr, text, settings){
+  const lang=ctx.lang||await saharaPatientLang(env, clientId, phone);
+  c._saharaLang=lang;
+  const tapped=/^SAHARA_APPT:/.test(String(text||'').trim());
+  const say=(key, vars={})=>saharaLocalize(env, c, saharaText(key, lang, vars), lang);
+  const reply=(body, patch={})=>({turn:{route:'faq', next:state.stage||'new', preserveCrmStage:true, intent:'APPOINTMENT', lang, text:body, historyUserText:text},
+    after:()=>saharaSaveCtx(env, clientId, phone, {journey:null, ...patch})});
+  const toBooking={stage:'p_ready', category:'patient', lang};
+  if(jr.kind==='followup'){
+    const fu=await env.DB.prepare(`SELECT * FROM healthcare_followups WHERE id=? AND client_id=?`).bind(jr.id, Number(clientId)).first().catch(()=>null);
+    if(!fu || !saharaSamePhone(fu.phone, phone)) return tapped?reply(await say('appt_gone')):null;
+    await env.DB.prepare(`UPDATE healthcare_followups SET status=?, reply=? WHERE id=?`).bind(jr.action==='book'?'booking':'declined', jr.action, fu.id).run();
+    return jr.action==='book'?reply(await say('book_yes'), toBooking):reply(await say('book_no'));
+  }
+  const row=await hcAppointmentRow(env, clientId, jr.id).catch(()=>null);
+  if(!row || !saharaSamePhone(row.patient_phone, phone)) return tapped?reply(await say('appt_gone')):null;
+  if(jr.kind==='noshow') return jr.action==='book'?reply(await say('book_yes'), toBooking):reply(await say('book_no'));
+  if(!['requested','confirmed'].includes(row.status)) return reply(await say('appt_gone'));
+  const vars={date:apptFormatDate(row.appointment_date), time:apptFormatTime(row.start_time)};
+  const now=new Date().toISOString();
+  if(jr.action==='confirm'){
+    // updated_at stays as it is, so the running reminder Workflow stays current and the 2-hour
+    // reminder still goes out.
+    await env.DB.prepare(`UPDATE healthcare_appointments SET status='confirmed' WHERE id=? AND client_id=? AND status='requested'`).bind(row.id, Number(clientId)).run();
+    await engineBroadcastUpdate(env, clientId, {type:'healthcare_appointment', id:row.id, status:'confirmed', at:now}).catch(()=>{});
+    return reply(await say('appt_confirmed', vars), {confirmed_appt:row.id});
+  }
+  if(jr.action==='cancel'){
+    const notes=`${row.notes?row.notes+'\n':''}Cancelled by the patient on WhatsApp (${now.slice(0,16).replace('T',' ')} UTC).`.slice(0,2000);
+    await env.DB.prepare(`UPDATE healthcare_appointments SET status='cancelled', notes=?, updated_at=? WHERE id=? AND client_id=?`).bind(notes, now, row.id, Number(clientId)).run();
+    // Stop the reminders and free the calendar slot. The patient gets the reply below, so no
+    // separate cancellation message is queued.
+    const base={client_id:Number(clientId), appointment_id:Number(row.id), appointment_version:now};
+    await hcDispatchJobs(env, [{...base, type:'workflow_terminate'}, {...base, type:'calendar_sync', action:'upsert'}])
+      .catch(e=>reportOpsError(env, 'Sahara patient cancel', e, {clientId, appointmentId:row.id}));
+    await engineBroadcastUpdate(env, clientId, {type:'healthcare_appointment', id:row.id, status:'cancelled', at:now}).catch(()=>{});
+    return reply(await say('appt_cancelled', vars), toBooking);
+  }
+  // Reschedule: the team picks the new slot (the current one stays booked until they do).
+  const {open, eta}=saharaEtaVars(settings, lang);
+  const body=await say('appt_reschedule', {eta});
+  const cardCtx={...ctx, name:ctx.name||row.patient_name||'', category:'patient', stage:'reschedule',
+    purpose:`Appointment #${row.id} on ${apptFormatDate(row.appointment_date)} at ${apptFormatTime(row.start_time)}${saharaApptDetail(row, 'en')} — wants a new time`};
+  return {turn:{route:'human', next:'human_handover', preserveCrmStage:false, intent:'HANDOVER', lang, text:body, historyUserText:text},
+    after:async(leadId)=>{
+      await saharaSaveCtx(env, clientId, phone, {journey:null, stage:'handed_over', category:'patient', lang});
+      await saharaCreateCard(env, c, clientId, {phone, convId:state.convId, leadId:leadId||state.leadId, ctx:cardCtx,
+        card:{category:'patient', reason:'reschedule'}, history:[...(state.history||[]), {role:'user', content:text}], lang, open});
+    }};
+}
+
+// Follow-up reminders due today (clinic time zone), sent in office hours. Runs on the 15-minute cron.
+function saharaLocalDate(tz, at){
+  try{ return new Intl.DateTimeFormat('en-CA', {timeZone:tz, year:'numeric', month:'2-digit', day:'2-digit'}).format(at); }
+  catch(e){ return at.toISOString().slice(0,10); }
+}
+export async function runSaharaFollowupsForAllClients(env, now=Date.now()){
+  if(!env?.DB) return;
+  try{ await saharaEnsureSchema(env); }catch(e){ return; }
+  const at=new Date(now);
+  const latest=new Date(now+14*3600000).toISOString().slice(0,10); // every zone's "today"
+  const {results}=await env.DB.prepare(`SELECT * FROM healthcare_followups WHERE status='scheduled' AND due_date<=? ORDER BY due_date, id LIMIT 200`)
+    .bind(latest).all().catch(()=>({results:[]}));
+  const clients=new Map();
+  for(const fu of results||[]){
+    try{
+      if(!clients.has(fu.client_id)) clients.set(fu.client_id, await getClientById(env, fu.client_id).catch(()=>null));
+      const c=clients.get(fu.client_id);
+      if(!saharaIsStyle(c)) continue;
+      if(fu.due_date>saharaLocalDate(hcClientTimezone(c), at)) continue;
+      if(!saharaInOfficeHours(await saharaSettings(env, fu.client_id), at)) continue;
+      const claim=await env.DB.prepare(`UPDATE healthcare_followups SET status='sending' WHERE id=? AND status='scheduled'`).bind(fu.id).run();
+      if(!claim?.meta?.changes) continue;
+      try{
+        await saharaSendFollowup(env, c, fu);
+        await env.DB.prepare(`UPDATE healthcare_followups SET status='sent', sent_at=?, last_error='' WHERE id=?`).bind(new Date().toISOString(), fu.id).run();
+      }catch(e){
+        await env.DB.prepare(`UPDATE healthcare_followups SET status='failed', last_error=? WHERE id=?`).bind(String(e?.message||e).slice(0,500), fu.id).run();
+      }
+    }catch(e){ await reportOpsError(env, 'runSaharaFollowups', e, {clientId:fu.client_id}); }
+  }
+}
+
+// Healthcare → Safety → Patient follow-ups (healthcare.html).
+async function handleSaharaFollowupsList(request, env){
+  const auth=await hcRequireSessionClient(request, env); if(!auth) return json({error:'Invalid or expired session'}, 401);
+  await saharaEnsureSchema(env);
+  const cid=Number(auth.payload.cid);
+  const {results}=await env.DB.prepare(`SELECT * FROM healthcare_followups WHERE client_id=?
+    ORDER BY CASE status WHEN 'failed' THEN 0 WHEN 'scheduled' THEN 1 WHEN 'sending' THEN 1 ELSE 2 END, due_date DESC, id DESC LIMIT 200`).bind(cid).all();
+  const since=new Date(Date.now()-60*86400000).toISOString().slice(0,10);
+  const {results:appts}=await env.DB.prepare(`SELECT a.id, a.patient_name, a.patient_phone, a.appointment_date, a.start_time, a.status, s.name service_name, d.name doctor_name
+    FROM healthcare_appointments a LEFT JOIN healthcare_services s ON s.id=a.service_id LEFT JOIN healthcare_doctors d ON d.id=a.doctor_id
+    WHERE a.client_id=? AND a.appointment_date>=? ORDER BY a.appointment_date DESC, a.start_time DESC LIMIT 200`).bind(cid, since).all();
+  return json({list:results||[], appointments:appts||[]});
+}
+export function saharaAddDays(date, days){
+  const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date||''));
+  if(!m) return '';
+  return new Date(Date.UTC(+m[1], +m[2]-1, +m[3]+Number(days||0))).toISOString().slice(0,10);
+}
+async function handleSaharaFollowupCreate(request, env){
+  const auth=await hcRequireSessionClient(request, env); if(!auth) return json({error:'Invalid or expired session'}, 401);
+  await saharaEnsureSchema(env);
+  const cid=Number(auth.payload.cid), b=await request.json().catch(()=>({}));
+  const row=await hcAppointmentRow(env, cid, b.appointment_id);
+  if(!row) return json({error:'Choose the visit this follow-up is for'}, 400);
+  const today=saharaLocalDate(hcClientTimezone(auth.c), new Date());
+  let due=/^\d{4}-\d{2}-\d{2}$/.test(String(b.due_date||''))?String(b.due_date):'';
+  if(!due && Number(b.days)>0) due=saharaAddDays(row.appointment_date>today?row.appointment_date:today, Math.min(730, Number(b.days)));
+  if(!due) return json({error:'Pick a follow-up date or a number of days'}, 400);
+  if(due<today) return json({error:'The follow-up date is in the past'}, 400);
+  const now=new Date().toISOString();
+  const r=await env.DB.prepare(`INSERT INTO healthcare_followups (client_id, appointment_id, phone, name, doctor_name, service_name, due_date, note, status, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+    .bind(cid, Number(row.id), saharaPhoneKey(row.patient_phone), String(row.patient_name||'').slice(0,120), String(row.doctor_name||'').slice(0,120),
+      String(row.service_name||'').slice(0,120), due, String(b.note||'').trim().slice(0,300), 'scheduled', String(auth.payload.email||'').slice(0,120), now).run();
+  const followup=await env.DB.prepare(`SELECT * FROM healthcare_followups WHERE id=?`).bind(r?.meta?.last_row_id).first();
+  return json({ok:true, followup});
+}
+async function handleSaharaFollowupUpdate(request, env){
+  const auth=await hcRequireSessionClient(request, env); if(!auth) return json({error:'Invalid or expired session'}, 401);
+  await saharaEnsureSchema(env);
+  const cid=Number(auth.payload.cid), b=await request.json().catch(()=>({}));
+  if(b.action==='cancel') await env.DB.prepare(`UPDATE healthcare_followups SET status='cancelled' WHERE id=? AND client_id=? AND status IN ('scheduled','failed')`).bind(Number(b.id), cid).run();
+  else if(b.action==='retry') await env.DB.prepare(`UPDATE healthcare_followups SET status='scheduled', last_error='' WHERE id=? AND client_id=? AND status='failed'`).bind(Number(b.id), cid).run();
+  else return json({error:'Unknown action'}, 400);
+  const followup=await env.DB.prepare(`SELECT * FROM healthcare_followups WHERE id=? AND client_id=?`).bind(Number(b.id), cid).first();
+  if(!followup) return json({error:'Not found'}, 404);
+  return json({ok:true, followup});
+}
+// A Lab / Reports card → "your report is ready" to the patient. Results themselves are never sent.
+async function handleSaharaLabReady(request, env){
+  const auth=await hcRequireSessionClient(request, env); if(!auth) return json({error:'Invalid or expired session'}, 401);
+  await saharaEnsureSchema(env);
+  const cid=Number(auth.payload.cid), b=await request.json().catch(()=>({}));
+  const card=await env.DB.prepare(`SELECT * FROM healthcare_handovers WHERE id=? AND client_id=?`).bind(Number(b.id), cid).first();
+  if(!card) return json({error:'Not found'}, 404);
+  if(card.category!=='lab') return json({error:'Only Lab / Reports cards can send a report-ready message'}, 400);
+  const settings=await saharaSettings(env, cid);
+  const lang=card.language||await saharaPatientLang(env, cid, card.phone);
+  const pickup=String(settings.report_pickup||'').trim()||saharaText('lab_pickup', lang);
+  const text=await saharaLocalize(env, auth.c, saharaText('lab_ready', lang, {name:card.name||'', pickup}), lang);
+  let sent;
+  try{ sent=await saharaSendToPatient(env, auth.c, cid, card.phone, text); }
+  catch(e){ return json({error:String(e?.message||e)}, 400); }
+  const now=new Date().toISOString();
+  await env.DB.prepare(`UPDATE healthcare_handovers SET report_notified_at=? WHERE id=?`).bind(now, card.id).run();
+  if(card.conv_id && auth.c.chatwoot_base && auth.c.chatwoot_account_id && auth.c.chatwoot_token)
+    await fetch(`${auth.c.chatwoot_base}/api/v1/accounts/${auth.c.chatwoot_account_id}/conversations/${card.conv_id}/messages`, {method:'POST',
+      headers:{'Content-Type':'application/json', api_access_token:auth.c.chatwoot_token},
+      body:JSON.stringify({content:`📄 Report-ready message sent by ${auth.payload.email||'staff'}.`, message_type:'outgoing', private:true})}).catch(()=>{});
+  return json({ok:true, via:sent.via, card:{...card, report_notified_at:now}});
+}
+
 // Healthcare → Handover queue (healthcare.html).
 async function handleSaharaHandoversList(request, env){
   const auth=await hcRequireSessionClient(request, env); if(!auth) return json({error:'Invalid or expired session'}, 401);
@@ -48390,9 +48639,12 @@ async function handleSaharaSettingsUpdate(request, env){
   const b=await request.json().catch(()=>({}));
   const t=v=>/^\d{1,2}:\d{2}$/.test(String(v||''))?String(v):null;
   const days=String(b.office_days??'').split(',').map(x=>x.trim()).filter(x=>/^[0-6]$/.test(x)).join(',');
-  await env.DB.prepare(`UPDATE healthcare_sahara_settings SET office_open=?, office_close=?, office_days=?, reply_minutes=?, review_link=?, location_url=?, updated_at=? WHERE client_id=?`)
+  const cur=await saharaSettings(env, auth.payload.cid);
+  const keep=(k, max)=>b[k]===undefined?String(cur[k]||''):String(b[k]||'').trim().slice(0,max);
+  await env.DB.prepare(`UPDATE healthcare_sahara_settings SET office_open=?, office_close=?, office_days=?, reply_minutes=?, review_link=?, location_url=?, notify_template=?, report_pickup=?, updated_at=? WHERE client_id=?`)
     .bind(t(b.office_open)||'08:00', t(b.office_close)||'22:00', days||'0,1,2,3,4,5,6', Math.min(120, Math.max(5, Number(b.reply_minutes)||10)),
-      String(b.review_link||'').trim().slice(0,500), String(b.location_url||'').trim().slice(0,500), new Date().toISOString(), Number(auth.payload.cid)).run();
+      String(b.review_link||'').trim().slice(0,500), String(b.location_url||'').trim().slice(0,500),
+      keep('notify_template', 120).replace(/[^a-z0-9_]/gi,'').toLowerCase(), keep('report_pickup', 300), new Date().toISOString(), Number(auth.payload.cid)).run();
   return json({ok:true});
 }
 
@@ -49804,12 +50056,20 @@ async function hcSendAppointmentNotification(env,job){
     const settings=await hcAutomationSettings(env,job.client_id);
     const templateName=job.kind==='confirmation'||job.kind==='cancellation'?settings.confirmation_template_name:settings.reminder_template_name;
     const convId=await apptFindConversation(env,c,job.client_id,row.patient_phone);
+    // Sahara: reminders in the patient's language with Confirm / Reschedule / Cancel buttons.
+    const saharaReminder=saharaIsStyle(c)&&['reminder_24h','reminder_2h'].includes(job.kind);
     if(templateName) await hcSendMetaAppointmentTemplate(env,c,row,templateName,settings.template_language,job.kind);
+    else if(saharaReminder){
+      if(!convId) throw new Error('No Chatwoot conversation and no approved WhatsApp template configured');
+      await saharaSendReminder(env,c,job.client_id,convId,row,job.kind);
+    }
     else{
       if(!convId) throw new Error('No Chatwoot conversation and no approved WhatsApp template configured');
       if(!await engineSendChatwootReply(env,c,job.client_id,convId,hcAppointmentMessage(row,job.kind,c))) throw new Error('Chatwoot did not accept the appointment message');
     }
     if(job.kind==='confirmation') await apptSendLocation(env,c,job.client_id,convId,row.patient_phone);
+    // A typed "confirm" / "cancel" also answers a template reminder.
+    if(saharaReminder) await saharaMarkJourney(env,job.client_id,row.patient_phone,'reminder',row.id).catch(()=>{});
     await env.DB.prepare(`UPDATE healthcare_appointment_notifications SET status='sent',sent_at=? WHERE client_id=? AND appointment_id=? AND appointment_version=? AND kind=?`)
       .bind(new Date().toISOString(),Number(job.client_id),Number(job.appointment_id),String(job.appointment_version),String(job.kind)).run();
     await hcUpsertAutomationState(env,row,{reminder_status:`${job.kind}_sent`,last_error:''});
@@ -49986,6 +50246,8 @@ async function handleHcAppointmentUpdate(request,env){
   const automation=await hcQueueAppointmentAutomation(env,row,existing,'upsert');
   // Sahara: same-day thank-you + rating request once the visit is marked completed.
   if(row?.status==='completed' && existing.status!=='completed') await saharaSendRatingRequest(env,auth.c,auth.payload.cid,row).catch(e=>reportOpsError(env,'Sahara rating request',e,{clientId:auth.payload.cid}));
+  // Sahara: "we missed you — book another time?" once the visit is marked a no-show.
+  if(row?.status==='no_show' && existing.status!=='no_show') await saharaSendNoShow(env,auth.c,auth.payload.cid,row).catch(e=>reportOpsError(env,'Sahara no-show message',e,{clientId:auth.payload.cid}));
   return json({...row,automation});
 }
 async function handleHcAppointmentDelete(request,env){
@@ -52764,6 +53026,10 @@ export default {
       else if(url.pathname==='/healthcare/handovers' && request.method==='PATCH'){ res=await handleSaharaHandoverUpdate(request, env); }
       else if(url.pathname==='/healthcare/sahara-settings' && request.method==='GET'){ res=await handleSaharaSettingsGet(request, env); }
       else if(url.pathname==='/healthcare/sahara-settings' && request.method==='PATCH'){ res=await handleSaharaSettingsUpdate(request, env); }
+      else if(url.pathname==='/healthcare/sahara-followups' && request.method==='GET'){ res=await handleSaharaFollowupsList(request, env); }
+      else if(url.pathname==='/healthcare/sahara-followups' && request.method==='POST'){ res=await handleSaharaFollowupCreate(request, env); }
+      else if(url.pathname==='/healthcare/sahara-followups' && request.method==='PATCH'){ res=await handleSaharaFollowupUpdate(request, env); }
+      else if(url.pathname==='/healthcare/sahara-lab-ready' && request.method==='POST'){ res=await handleSaharaLabReady(request, env); }
       else if(url.pathname==='/hc/book' && request.method==='GET'){ res=await handleHcPublicBookPage(request,env); }
       // MATRIMONIAL MODULE
       else if(url.pathname==='/matrimonial/profiles' && request.method==='GET'){ res=await handleMatriList(request,env,'matrimonial_profiles',MATRIMONIAL_PROFILE_FIELDS,'id DESC'); }
@@ -52969,6 +53235,8 @@ export default {
       ctx.waitUntil(runHilloraHandoverReleaseForAllClients(env).catch(e=>reportOpsError(env, 'hillora handover release', e)));
       // Sahara: open Handover cards no one claimed in time page the owner (healthcare-sahara.js).
       ctx.waitUntil(runSaharaEscalationsForAllClients(env).catch(e=>reportOpsError(env, 'sahara escalations', e)));
+      // Sahara: follow-up review reminders due today, sent in office hours.
+      ctx.waitUntil(runSaharaFollowupsForAllClients(env).catch(e=>reportOpsError(env, 'sahara follow-ups', e)));
       // Leads with no owner → the round-robin pool (Settings → 🔀 Lead Routing) — see runAssignUnassignedForAllClients.
       ctx.waitUntil(runAssignUnassignedForAllClients(env));
       ctx.waitUntil(runAutomationFlowsForAllClients(env)); ctx.waitUntil(sweepReviewRequests(env)); ctx.waitUntil(runClassicFollowupsForAllClients(env));

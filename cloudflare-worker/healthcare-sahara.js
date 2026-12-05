@@ -14,6 +14,8 @@
 //       tagged Lab / Reports (result questions are priority). The bot never shares or reads reports.
 //   2C. Job / CV, HR, Business, Other: name, purpose and any attachment → a Handover card.
 //   3. Red-flag symptoms at any step → the emergency message (998 / nearest ER) + urgent handover.
+//   9. After booking (saharaJourneyReply): 24 h / 2 h reminders with Confirm / Reschedule / Cancel,
+//      "we missed you" after a no-show, the follow-up review reminder and "your report is ready".
 //   8. Handover rules (saharaHandoverReason) at any step once the patient is past the intro.
 //      Once handed over the bot stays silent until staff close the card (or hand the chat back).
 //
@@ -141,6 +143,7 @@ export const SAHARA_REASON_LABELS={
   vip:'VIP / corporate / package enquiry', emergency:'Red-flag symptom (urgent)', insurance:'Insurance needs checking / pre-approval',
   lab:'Lab / Reports enquiry', not_understood:'The AI could not understand twice', non_patient:'Non-patient enquiry',
   not_in_data:'Answer not in the panel data', rating_low:'Low rating after visit',
+  reschedule:'Wants to reschedule an appointment',
 };
 
 // ── Patient details ──────────────────────────────────────────────────────────────────────────
@@ -558,6 +561,61 @@ export function saharaNotInDataReply(text){
   return /let me check with our team|check with (our|the) team|not (verified|available in (our|the) (data|records))/i.test(String(text||''));
 }
 
+// ── Patient journey after booking ────────────────────────────────────────────────────────────
+// The 24 h / 2 h reminders (Confirm / Reschedule / Cancel), the "we missed you" message after a
+// no-show (Book / Not now) and the follow-up review reminder (Book / Not now). A button carries
+// what it is about: SAHARA_APPT:<kind>:<action>:<id> (id = the appointment, or the follow-up for
+// kind 'followup'). A typed answer ("confirm", "cancel", "نعم") counts only while one of these
+// messages is waiting for an answer (ctx.journey = {kind, id, at}), for 48 hours, and only when
+// the patient is not in the middle of another step.
+export const SAHARA_JOURNEY_KINDS=['reminder','noshow','followup'];
+const JOURNEY_ACTIONS={reminder:['confirm','reschedule','cancel'], noshow:['book','no'], followup:['book','no']};
+export const SAHARA_JOURNEY_TTL_MS=48*3600000;
+const JOURNEY_FREE_STAGES=['','closed','p_ready'];
+export function saharaJourneyOptions(kind, id, lang='en'){
+  const b=(SAHARA_TEXT[lang]||SAHARA_TEXT.en).journey_btn||SAHARA_TEXT.en.journey_btn;
+  return (JOURNEY_ACTIONS[kind]||[]).map(a=>({title:b[a]||SAHARA_TEXT.en.journey_btn[a], value:`SAHARA_APPT:${kind}:${a}:${Number(id)}`}));
+}
+const TYPED={
+  confirm:/^(confirm|confirmed|yes|yes i will come|i will come|i ll come|i will be there|ok|okay|coming|sure|نعم|أكيد|اكيد|تأكيد|تاكيد|سآتي|سوف آتي|ശരി|അതെ|വരാം|हाँ|हां|ठीक है|आऊंगा|आऊँगा)$/,
+  reschedule:/^(reschedule|change|change time|change the time|change date|change the date|another time|another day|different time|postpone|تغيير|تأجيل|موعد آخر|മാറ്റണം|സമയം മാറ്റണം|बदलें|समय बदलें|दूसरा समय)$/,
+  cancel:/^(cancel|cancel it|cancel appointment|cancel the appointment|cancel my appointment|i can t come|i cannot come|cannot come|can t come|can t make it|إلغاء|الغاء|ألغي|الغي|റദ്ദാക്കുക|റദ്ദാക്കണം|रद्द|रद्द करें|कैंसिल)$/,
+  book:/^(book|book now|yes|yes please|rebook|book again|book it|ok|okay|sure|نعم|احجز|حجز|ശരി|അതെ|बुक|हाँ|हां)$/,
+  no:/^(no|no thanks|no thank you|not now|later|maybe later|لا|لا شكرا|ليس الآن|ഇല്ല|പിന്നീട്|नहीं|बाद में)$/,
+};
+// A button tap or a typed answer to a waiting journey message → {kind, action, id}, else null.
+export function saharaJourneyReply(text, ctx={}, now=new Date()){
+  const raw=String(text||'').trim();
+  const m=raw.match(/^SAHARA_APPT:(reminder|noshow|followup):(confirm|reschedule|cancel|book|no):(\d+)$/);
+  if(m) return (JOURNEY_ACTIONS[m[1]]||[]).includes(m[2])?{kind:m[1], action:m[2], id:Number(m[3])}:null;
+  const j=ctx?.journey;
+  if(!j || !SAHARA_JOURNEY_KINDS.includes(j.kind) || !Number(j.id)) return null;
+  const at=Date.parse(j.at||'');
+  if(!Number.isFinite(at) || now.getTime()-at>SAHARA_JOURNEY_TTL_MS) return null;
+  if(!JOURNEY_FREE_STAGES.includes(ctx.stage||'')) return null;
+  const t=saharaNorm(raw).replace(/'/g,' ');
+  for(const a of JOURNEY_ACTIONS[j.kind]) if(TYPED[a].test(t)) return {kind:j.kind, action:a, id:Number(j.id)};
+  return null;
+}
+// " with Dr Asha (Dental check-up)" in the patient's language, for the journey texts.
+export function saharaApptDetail(row={}, lang='en'){
+  const doctor=String(row.doctor_name||'').trim(), service=String(row.service_name||'').trim();
+  let s='';
+  if(doctor) s+=lang==='ar'?` مع ${doctor}`:` with ${doctor}`;
+  if(service) s+=` (${service})`;
+  return s;
+}
+// Two phone numbers are the same patient when their last 9 digits match (with / without 971, 0).
+export function saharaSamePhone(a, b){
+  const x=String(a||'').replace(/\D/g,''), y=String(b||'').replace(/\D/g,'');
+  if(!x || !y) return false;
+  return x.slice(-9)===y.slice(-9);
+}
+// Template parameters may not hold new lines, tabs or 4+ spaces in a row (WhatsApp rule).
+export function saharaTemplateParam(text){
+  return String(text||'').replace(/[\r\n\t]+/g,' ').replace(/ {2,}/g,' ').trim().slice(0,1000);
+}
+
 // ── Copy ─────────────────────────────────────────────────────────────────────────────────────
 export const SAHARA_TEXT={
   en:{
@@ -606,6 +664,19 @@ export const SAHARA_TEXT={
     rating_high:'Thank you so much! 😊 It would mean a lot if you shared it on Google: {link}',
     rating_high_nolink:'Thank you so much! 😊 We are glad you had a good visit.',
     rating_low:"We're sorry it wasn't better. Our team will contact you to make it right.",
+    journey_btn:{confirm:'✅ Confirm', reschedule:'🔁 Reschedule', cancel:'❌ Cancel', book:'📅 Book now', no:'Not now'},
+    reminder_24h:'Hi{name_sep}{name} 👋 A reminder of your appointment at Sahara Medical Centre tomorrow, {date} at {time}{detail}. Will you be able to come?',
+    reminder_2h:'Hi{name_sep}{name}, your appointment at Sahara Medical Centre is today at {time}{detail}. Please arrive 10 minutes early with your Emirates ID and insurance card. Can you still make it?',
+    appt_confirmed:'Thank you, your appointment is confirmed ✅ See you on {date} at {time}. Please bring your Emirates ID and insurance card.',
+    appt_cancelled:'Your appointment on {date} at {time} is cancelled. If you would like another time, just tell me the day that suits you.',
+    appt_reschedule:'Sure — our team will find you a new time and message you here {eta}. Your current appointment stays booked until then.',
+    appt_gone:"That appointment has already been changed or closed. Tell me what you need and I'll help, or our team will.",
+    noshow:'Hi{name_sep}{name}, we missed you at your appointment today at {time}{detail}. We hope all is well 🙏 Would you like to book another time?',
+    followup:"Hi{name_sep}{name} 👋 It's time for your follow-up review at Sahara Medical Centre{detail}.{note} Would you like to book it now?",
+    book_yes:'Great 😊 Which day and time suit you? You can also tell me the doctor or department.',
+    book_no:'No problem. Whenever you are ready, just message us here. Take care 🙏',
+    lab_ready:"Hi{name_sep}{name}, your lab report is ready ✅ {pickup} For your privacy we don't share results on WhatsApp — your doctor will go through them with you.",
+    lab_pickup:'You can collect it from reception.',
   },
   ar:{
     greeting:'مرحباً بكم في مركز صحارى الطبي 👋\nأنا المساعد الذكي لمركز صحارى. يرجى اختيار اللغة:',
@@ -653,5 +724,18 @@ export const SAHARA_TEXT={
     rating_high:'شكراً جزيلاً! 😊 يسعدنا أن تشاركنا تقييمك على جوجل: {link}',
     rating_high_nolink:'شكراً جزيلاً! 😊 يسعدنا أن زيارتك كانت جيدة.',
     rating_low:'نأسف لأن التجربة لم تكن أفضل. سيتواصل معك فريقنا لتصحيح ذلك.',
+    journey_btn:{confirm:'✅ تأكيد', reschedule:'🔁 تغيير الموعد', cancel:'❌ إلغاء', book:'📅 احجز الآن', no:'ليس الآن'},
+    reminder_24h:'مرحباً{name_sep}{name} 👋 تذكير بموعدك في مركز صحارى الطبي غداً، {date} الساعة {time}{detail}. هل ستتمكن من الحضور؟',
+    reminder_2h:'مرحباً{name_sep}{name}، موعدك في مركز صحارى الطبي اليوم الساعة {time}{detail}. يرجى الحضور قبل 10 دقائق مع الهوية الإماراتية وبطاقة التأمين. هل ما زلت قادراً على الحضور؟',
+    appt_confirmed:'شكراً لك، تم تأكيد موعدك ✅ نراك يوم {date} الساعة {time}. يرجى إحضار الهوية الإماراتية وبطاقة التأمين.',
+    appt_cancelled:'تم إلغاء موعدك يوم {date} الساعة {time}. إذا رغبت بموعد آخر، أخبرني باليوم المناسب لك.',
+    appt_reschedule:'بالتأكيد — سيجد لك فريقنا موعداً جديداً ويراسلك هنا {eta}. يبقى موعدك الحالي محجوزاً حتى ذلك الحين.',
+    appt_gone:'تم تغيير هذا الموعد أو إغلاقه بالفعل. أخبرني بما تحتاجه وسأساعدك، أو سيساعدك فريقنا.',
+    noshow:'مرحباً{name_sep}{name}، افتقدناك في موعدك اليوم الساعة {time}{detail}. نتمنى أن تكون بخير 🙏 هل تود حجز موعد آخر؟',
+    followup:'مرحباً{name_sep}{name} 👋 حان وقت مراجعة المتابعة في مركز صحارى الطبي{detail}.{note} هل تود الحجز الآن؟',
+    book_yes:'رائع 😊 ما اليوم والوقت المناسبان لك؟ يمكنك أيضاً إخباري بالطبيب أو القسم.',
+    book_no:'لا مشكلة. متى ما كنت جاهزاً، راسلنا هنا. نتمنى لك الصحة 🙏',
+    lab_ready:'مرحباً{name_sep}{name}، تقرير المختبر الخاص بك جاهز ✅ {pickup} حفاظاً على خصوصيتك لا نشارك النتائج عبر واتساب — سيشرحها لك طبيبك.',
+    lab_pickup:'يمكنك استلامه من الاستقبال.',
   },
 };
