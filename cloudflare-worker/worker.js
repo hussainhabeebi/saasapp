@@ -14,7 +14,7 @@ import {hsHandleTurn,hsHandleRoute,hsRunForAllClients,hsIcalExportRoute,hsBalanc
 import {hiHandleRoute,hiRunDue} from './hospitality-import.js';
 import {HILLORA_CHAT_BUTTON,HILLORA_UNITS_PROMPT,HILLORA_WAITING,HILLORA_LISTED,HILLORA_PAYING,HILLORA_OPTIONS_HEADER,HILLORA_SELECT_PROMPT,HILLORA_MAX_OPTIONS,HILLORA_PAID_TEXT,hilloraIsStyle,hilloraDecide,hilloraUnitPage,hilloraUnitDetailsText,hilloraPhotoUrls,hilloraIntroText,hilloraUnitQuestionsText,hilloraAskMissingText,hilloraMissing,hilloraThanksText,hilloraStaffLink,hilloraCleanDetails,hilloraParseDetails,hilloraIsDetailsReply,hilloraMergeDetails,hilloraDetailsFromQual,hilloraQual,hilloraSummaryLines,hilloraHandoverLiftable,hilloraReleasePatch,hilloraParty,hilloraFits,hilloraQuote,hilloraOrderOptions,hilloraOptionText,hilloraOptionRows,hilloraNoOptionsText,hilloraGuestsText,hilloraBookingDetailsText,hilloraConfirmedText,hilloraBookingRef,hilloraVoucherName,hilloraVoucherNotes,hilloraBuildVoucherPdf,hilloraAiContextText} from './hospitality-hillora.js';
 import {wsHandleRoute,wsRunDue} from './website-sync.js';
-import {SAHARA_LANG_NAMES,SAHARA_CATEGORY_LABELS,saharaIsStyle,saharaDecide,saharaText,saharaAttachmentKind,saharaInOfficeHours,saharaInsuranceText,saharaCardSummary,saharaCardLabels,saharaRating,saharaRatingOptions,saharaPromptRules,saharaNotInDataReply,saharaJourneyReply,saharaJourneyOptions,saharaApptDetail,saharaSamePhone,saharaTemplateParam} from './healthcare-sahara.js';
+import {SAHARA_LANG_NAMES,SAHARA_CATEGORY_LABELS,saharaIsStyle,saharaDecide,saharaText,saharaAttachmentKind,saharaInOfficeHours,saharaInsuranceText,saharaCardSummary,saharaCardLabels,saharaRating,saharaRatingOptions,saharaPromptRules,saharaNotInDataReply,saharaJourneyReply,saharaJourneyOptions,saharaApptDetail,saharaSamePhone,saharaTemplateParam,saharaFormatDate,saharaFormatTime,saharaHasCopy} from './healthcare-sahara.js';
 import {RV1_FORM_SCREEN,RV1_FORM_VERSION,rv1FormFlowJson,rv1FormInviteText,rv1FormTextFallback,rv1ThanksText,rv1ParseTripDetails,rv1CleanTripDetails,rv1DetailsInText,rv1IsDetailsReply,rv1TripQual,rv1TripNotes,rv1IsStyle,rv1Active,rv1IntroText,rv1Decide,rv1AiCandidates,rv1StripPrices,rv1AiContext} from './hospitality-resorts-v1.js';
 import {H3_NAV,H3_OTHER_LOCATION,h3IsStyle,h3LocationStepOn,h3LocKey,h3Locations,h3UseLocationStep,h3PropertiesIn,h3RoomsOf,h3PropertyDesc,h3RoomDesc,h3RoomCaption,h3LocationTitle,h3PageRows,h3RoomRowDesc,h3PriceText,h3PropertyFromPrice,h3MentionsName,h3Decide,h3Resolve,h3AiCandidates,h3PickCandidate,h3StripPrices} from './hospitality-h3.js';
 import {ceoHandleRoute,ceoRunForAllClients} from './ceo-bot.js';
@@ -48187,13 +48187,22 @@ async function saharaInsurers(env, clientId){
   try{ return (await env.DB.prepare(`SELECT * FROM healthcare_insurance WHERE client_id=? AND status='active' LIMIT 100`).bind(Number(clientId)).all()).results||[]; }
   catch(e){ return []; }
 }
-// English and Arabic copy is written out; Malayalam / Hindi go through the reply localizer.
+// Every Sahara message is written out in English, Arabic, Malayalam and Hindi
+// (healthcare-sahara.js SAHARA_TEXT), so the flow's own copy — consent and the emergency message
+// included — is never machine translated. Only a language without written copy goes through the
+// reply localizer.
 async function saharaLocalize(env, c, text, lang){
-  if(!text || lang==='en' || lang==='ar') return text;
+  if(!text || !lang || saharaHasCopy(lang)) return text;
+  return await engineLocalizeReply(env, c, text, lang).catch(()=>text);
+}
+// Text staff typed in the dashboard (a follow-up note, where to collect reports) is in their own
+// language: translated for the patient, falling back to the original.
+async function saharaLocalizeStaffText(env, c, text, lang){
+  if(!String(text||'').trim() || !lang || lang==='en') return text;
   return await engineLocalizeReply(env, c, text, lang).catch(()=>text);
 }
 async function saharaLocalizeOptions(env, c, options, lang){
-  if(!options?.length || lang==='en' || lang==='ar') return options||null;
+  if(!options?.length || !lang || saharaHasCopy(lang)) return options||null;
   const out=[];
   for(const o of options){
     if(/^SAHARA_LANG:/.test(o.value)){ out.push(o); continue; }
@@ -48301,9 +48310,9 @@ export async function engineSaharaTurn(env, c, clientId, state, userText, {media
     if(a.type==='emergency'){
       const hc=await hcSettingsForClient(env, clientId).catch(()=>null);
       reply=saharaText('emergency', lang);
-      if(hc?.emergency_contact) reply+=`\n\n${lang==='ar'?'رقم الطوارئ':'Emergency contact'}: ${String(hc.emergency_contact).trim()}`;
+      if(hc?.emergency_contact) reply+=`\n\n${saharaText('emergency_contact', lang)}: ${String(hc.emergency_contact).trim()}`;
     }else{
-      const and_approval=a.card.reason==='insurance'?(lang==='ar'?' والموافقة المسبقة إن لزم':' (and any pre-approval)'):'';
+      const and_approval=a.card.reason==='insurance'?' '+saharaText('and_approval', lang):'';
       reply=saharaText(a.key, lang, {eta, and_approval});
     }
     reply=await saharaLocalize(env, c, reply, lang);
@@ -48404,7 +48413,7 @@ async function saharaSendToPatient(env, c, clientId, phone, text, options=null){
 }
 async function saharaSendReminder(env, c, clientId, convId, row, kind){
   const lang=await saharaPatientLang(env, clientId, row.patient_phone);
-  const vars={name:row.patient_name||'', date:apptFormatDate(row.appointment_date), time:apptFormatTime(row.start_time), detail:saharaApptDetail(row, lang)};
+  const vars={name:row.patient_name||'', date:saharaFormatDate(row.appointment_date, lang), time:saharaFormatTime(row.start_time, lang), detail:saharaApptDetail(row, lang)};
   const text=await saharaLocalize(env, c, saharaText(kind, lang, vars), lang);
   const options=await saharaLocalizeOptions(env, c, saharaJourneyOptions('reminder', row.id, lang), lang);
   await saharaSendQuick(env, c, clientId, convId, text, options);
@@ -48416,14 +48425,14 @@ async function saharaSendNoShow(env, c, clientId, row){
   const ctx=await saharaGetCtx(env, clientId, row.patient_phone);
   if(Number(ctx.noshow_appt)===Number(row.id)) return;
   const lang=ctx.lang||await saharaPatientLang(env, clientId, row.patient_phone);
-  const text=await saharaLocalize(env, c, saharaText('noshow', lang, {name:row.patient_name||'', time:apptFormatTime(row.start_time), detail:saharaApptDetail(row, lang)}), lang);
+  const text=await saharaLocalize(env, c, saharaText('noshow', lang, {name:row.patient_name||'', time:saharaFormatTime(row.start_time, lang), detail:saharaApptDetail(row, lang)}), lang);
   const options=await saharaLocalizeOptions(env, c, saharaJourneyOptions('noshow', row.id, lang), lang);
   await saharaSendToPatient(env, c, clientId, row.patient_phone, text, options);
   await saharaSaveCtx(env, clientId, row.patient_phone, {noshow_appt:Number(row.id), journey:{kind:'noshow', id:Number(row.id), at:new Date().toISOString()}});
 }
 async function saharaSendFollowup(env, c, fu){
   const lang=await saharaPatientLang(env, fu.client_id, fu.phone);
-  const note=String(fu.note||'').trim();
+  const note=String(await saharaLocalizeStaffText(env, c, String(fu.note||'').trim(), lang)||'').trim();
   const text=await saharaLocalize(env, c, saharaText('followup', lang, {name:fu.name||'', note:note?` ${note}`:'',
     detail:saharaApptDetail({doctor_name:fu.doctor_name, service_name:fu.service_name}, lang)}), lang);
   const options=await saharaLocalizeOptions(env, c, saharaJourneyOptions('followup', fu.id, lang), lang);
@@ -48451,7 +48460,7 @@ async function saharaJourneyTurn(env, c, clientId, state, phone, ctx, jr, text, 
   if(!row || !saharaSamePhone(row.patient_phone, phone)) return tapped?reply(await say('appt_gone')):null;
   if(jr.kind==='noshow') return jr.action==='book'?reply(await say('book_yes'), toBooking):reply(await say('book_no'));
   if(!['requested','confirmed'].includes(row.status)) return reply(await say('appt_gone'));
-  const vars={date:apptFormatDate(row.appointment_date), time:apptFormatTime(row.start_time)};
+  const vars={date:saharaFormatDate(row.appointment_date, lang), time:saharaFormatTime(row.start_time, lang)};
   const now=new Date().toISOString();
   if(jr.action==='confirm'){
     // updated_at stays as it is, so the running reminder Workflow stays current and the 2-hour
@@ -48573,7 +48582,8 @@ async function handleSaharaLabReady(request, env){
   if(card.category!=='lab') return json({error:'Only Lab / Reports cards can send a report-ready message'}, 400);
   const settings=await saharaSettings(env, cid);
   const lang=card.language||await saharaPatientLang(env, cid, card.phone);
-  const pickup=String(settings.report_pickup||'').trim()||saharaText('lab_pickup', lang);
+  const custom=String(settings.report_pickup||'').trim();
+  const pickup=custom?await saharaLocalizeStaffText(env, auth.c, custom, lang):saharaText('lab_pickup', lang);
   const text=await saharaLocalize(env, auth.c, saharaText('lab_ready', lang, {name:card.name||'', pickup}), lang);
   let sent;
   try{ sent=await saharaSendToPatient(env, auth.c, cid, card.phone, text); }

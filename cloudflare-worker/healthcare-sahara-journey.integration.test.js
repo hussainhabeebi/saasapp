@@ -27,7 +27,7 @@ async function run(fn, clientExtra={}){
   const env={SESSION_SIGNING_KEY:'s', NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'t', DB:d1(db)};
   const client={Id:cid, client_name:'Sahara Medical Centre', industry:'healthcare', healthcare_enabled:'Yes', healthcare_style:'sahara',
     chatwoot_base:'https://cw.test', chatwoot_account_id:'1', chatwoot_token:'x', language:'en', ...clientExtra};
-  const sent=[], templates=[];
+  const sent=[], templates=[], others=[];
   const realFetch=globalThis.fetch;
   globalThis.fetch=async (url, opts={})=>{
     const u=String(url);
@@ -43,6 +43,7 @@ async function run(fn, clientExtra={}){
     }
     if(u.includes(`/tables/${CLIENTS}/records/${cid}`)) return Response.json(client);
     if(opts.method==='PATCH') return Response.json({});
+    if(!u.startsWith('https://nc.test')) others.push(u);
     return Response.json({list:[]});
   };
   await saharaEnsureSchema(env);
@@ -65,7 +66,7 @@ async function run(fn, clientExtra={}){
   };
   const row=(id)=>db.prepare('SELECT * FROM healthcare_appointments WHERE id=?').get(id);
   const buttons=(m)=>JSON.parse(m.body.content_attributes).items.map(x=>x.value);
-  try{ return await fn({call, db, env, client, cid, say, sent, templates, state, appt, row, buttons}); }
+  try{ return await fn({call, db, env, client, cid, say, sent, templates, others, state, appt, row, buttons}); }
   finally{ globalThis.fetch=realFetch; }
 }
 const remind=(env, cid, a, kind='reminder_24h')=>hcProcessQueueJob(env, {type:'appointment_message', kind, client_id:cid, appointment_id:a.id, appointment_version:a.version});
@@ -195,4 +196,23 @@ test('with an approved template, no-show and follow-ups go out as the template',
     assert.match(param, /we missed you/); assert.doesNotMatch(param, /\n/);
     assert.equal(templates[0].to, PHONE);
   }, {wa_phone_id:'111', wa_token:'tok'});
+});
+
+test('Malayalam patient: written consent, emergency and reminder copy — no translation call', async ()=>{
+  await run(async ({env, cid, say, sent, others, appt, buttons, db})=>{
+    let r=await say('hi');
+    r=await say('SAHARA_LANG:ml');
+    assert.equal(r.turn.text, 'ഇന്ന് ഞങ്ങൾ എങ്ങനെ സഹായിക്കണം?');
+    assert.equal(JSON.parse(sent.at(-1).body.content_attributes).items[0].title, 'രോഗി / അപ്പോയിന്റ്മെന്റ്');
+    await say('SAHARA_WHO:patient');
+    r=await say('SAHARA_PT:new');
+    assert.match(r.turn.text, /^നിങ്ങളുടെ വിവരങ്ങൾ സേവ് ചെയ്യുന്നതിന് മുമ്പ്/);
+    const a=appt();
+    await remind(env, cid, a);
+    assert.match(sent.at(-1).body.content, /^നമസ്കാരം, Rahul Nair 👋 നാളെ, .*ജനു.* 10:00 AM-ന് സഹാറ/);
+    assert.deepEqual(buttons(sent.at(-1)), [`SAHARA_APPT:reminder:confirm:${a.id}`, `SAHARA_APPT:reminder:reschedule:${a.id}`, `SAHARA_APPT:reminder:cancel:${a.id}`]);
+    r=await say('chest pain');
+    assert.match(r.turn.text, /^⚠️ ഇതിന് അടിയന്തര ചികിത്സ.*998/s);
+    assert.deepEqual(others, []);
+  });
 });
