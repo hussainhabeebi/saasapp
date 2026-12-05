@@ -130,15 +130,19 @@ test('echo webhook: saved into the chat as a team reply, once', async ()=>{
   assert.deepEqual({role:inserted[0].msg.role, content:inserted[0].msg.content, sender_type:inserted[0].msg.sender_type, sender_name:inserted[0].msg.sender_name},
     {role:'assistant', content:'Your Dubai visa is approved', sender_type:'agent', sender_name:TCRM_APP_SENDER});
   assert.deepEqual(marked, [41]);
-  // An account without the setting on gets nothing.
-  assert.deepEqual(await travelCrmProcessEchoes(echoBody([{...msg, text:{body:'other text'}}], 'PID2'), deps), {received:1, saved:0});
+  // Every account gets them, Travel CRM tools on or not.
+  assert.deepEqual(await travelCrmProcessEchoes(echoBody([{...msg, text:{body:'other text'}}], 'PID2'), deps), {received:1, saved:1});
+  assert.equal(inserted[1].cid, 8);
+  // A number no account owns is ignored.
+  assert.deepEqual(await travelCrmProcessEchoes(echoBody([{...msg, text:{body:'third text'}}], 'PID9'), deps), {received:1, saved:0});
   assert.equal(travelCrmEchoSeen('', []), true);
 });
 
-test('a reply echoed into Chatwoot with no sender is labelled only for Travel CRM accounts', ()=>{
+test('a reply echoed into Chatwoot with no sender is labelled as the WhatsApp Business app, on every account', ()=>{
   assert.equal(engineStaffSender({content:'x'}, ON).sender_name, TCRM_APP_SENDER);
-  assert.equal(engineStaffSender({content:'x'}, {industry:'travel'}).sender_name, '');
-  assert.equal(engineStaffSender({content:'x'}).sender_name, '');
+  assert.equal(engineStaffSender({content:'x'}, {industry:'ecommerce'}).sender_name, TCRM_APP_SENDER);
+  assert.equal(engineStaffSender({content:'x'}).sender_name, TCRM_APP_SENDER);
+  assert.equal(engineStaffSender({content:'x', sender:{}}, ON).sender_name, '');
   assert.equal(engineStaffSender({content:'x', sender:{name:'Asha'}}, ON).sender_name, 'Asha');
 });
 
