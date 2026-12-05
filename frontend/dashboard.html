@@ -6648,6 +6648,7 @@ function signOut(){
   localStorage.removeItem('lv_me_email');
   if(clientId) sessionStorage.removeItem(_CACHE_KEY());
   clientId=null; clientRecord=null; sessionToken=''; allLeads=[];
+  _aiReplyState=null; _aiReplyStateLoading=false; _planStatus=null;
   clearInterval(refreshTimer);
   clearInterval(_notifTimer);
   clearInterval(_reminderTimer);
@@ -7765,9 +7766,13 @@ function renderTrustBadges(){
   // read c.active==='Yes', so a record without that field (or loaded before it) read as paused.
   // Paused now means what it says: Bot Auto-Reply switched off, or the account explicitly inactive.
   const botOff=c.bot_reply_disabled==='Yes', accountOff=c.active==='No';
-  const isActive=!botOff&&!accountOff;
+  const aiSt=_aiReplyState?_aiReplyState.status:'';
+  const aiOff=aiSt==='off'||aiSt==='expired'||aiSt==='plan_no_ai';
+  const isActive=!botOff&&!accountOff&&!aiOff;
   const botLabel = botOff ? 'AI Assistant paused — Bot Auto-Reply is off (Settings)'
     : accountOff ? 'AI Assistant paused — account inactive'
+    : aiSt==='off' ? 'AI Assistant paused — switched off by Leadvyne'
+    : aiOff ? 'AI Assistant paused — not included in your current plan'
     : mins<60 ? 'AI Assistant active now'
     : lastSeen ? `AI Assistant connected · last message ${timeAgo(lastSeen)}`
     : 'AI Assistant ready — waiting for your first message';
@@ -7792,6 +7797,7 @@ function countBotMessages(leads){
    (personal/staff contacts excluded) by arrival date, so it's set in loadAll, outside Home's
    member scoping. */
 let _leadsThisMonth=0, _planStatus=null, _planStatusP=null;
+let _aiReplyStateLoading=false, _aiReplyState=null; // AI Reply status (/billing/ai-reply-status), see syncAccountState
 function _countLeadsThisMonth(list){
   const som=new Date(); som.setDate(1); som.setHours(0,0,0,0);
   const from=som.getTime();
@@ -7857,6 +7863,27 @@ function renderHomeBillingBanners(){
 
   const leadBanner=_leadSoftLimitBanner();
   if(leadBanner) banners.push(leadBanner);
+
+  // AI Reply paused by Leadvyne admin or by the plan rules (ai-reply-access.js) — the Channels page
+  // already says so; Home says it too, so an admin switch-off is visible the moment it happens.
+  if(_aiReplyState===null && !_aiReplyStateLoading){
+    _aiReplyStateLoading=true;
+    loadAiReplyState().then(()=>{ if(_aiReplyState){ try{ renderHomeBillingBanners(); renderTrustBadges(); }catch(e){} } });
+  }
+  const ai=_aiReplyState||{};
+  if(ai.status==='off'){
+    banners.push({level:'danger',icon:'⛔',title:'AI Reply is switched off',
+      text:'AI Reply has been paused for this account by Leadvyne. Leads and chats still come in to the CRM. Contact Leadvyne support to turn it back on.',
+      actionLabel:null,action:null});
+  }else if(ai.policy==='new' && ai.status==='expired'){
+    banners.push({level:'danger',icon:'⛔',title:'AI Reply is paused',
+      text:'Your free AI Reply period has ended. Leads and chats still come in to the CRM — choose or renew a plan to turn AI Reply back on.',
+      actionLabel:'See plans',action:()=>{ navigate('billing'); setTimeout(()=>billingScrollTo('billingCompareCard'),150); }});
+  }else if(ai.policy==='new' && ai.status==='grace'){
+    banners.push({level:'warn',icon:'⚠️',title:'Plan not active',
+      text:`AI Reply continues for ${ai.days_left} more day${ai.days_left===1?'':'s'}. Renew to keep it.`,
+      actionLabel:'Renew',action:()=>navigate('billing')});
+  }
 
   if(!banners.length){ wrap.innerHTML=''; return; }
   window._homeBannerActions=banners.map(b=>b.action||(()=>{}));
@@ -18808,6 +18835,49 @@ async function refreshClientRecord(){
     if(r.ok && data.client) Object.assign(clientRecord, data.client);
   }catch(e){}
 }
+
+/* ── ACCOUNT SYNC — Leadvyne Admin changes reach an open dashboard ──
+   clientRecord is read once at sign-in, so a change made in Admin → Clients / Billing (Suspend,
+   plan or plan tier, manual plan, payment recorded, credits, AI Reply switched off…) used to show
+   only after the client reloaded. This re-reads the account when the tab comes back into view and
+   every ACCT_SYNC_MS while it is open, and redraws what depends on it (Home banners and AI status,
+   the Billing page when it is the one open). Only redraws when something actually changed. */
+const ACCT_SYNC_MS=120000;
+const ACCT_SYNC_FIELDS=['active','bot_reply_disabled','plan_status','plan_name','plan_tier','plan_renews_at',
+  'plan_cancel_at_period_end','billing_provider','razorpay_status','razorpay_subscription_id','stripe_subscription_id',
+  'wa_credits_balance','voice_addon_active','ai_assistant_enabled','ceo_bot_enabled','accounting_enabled'];
+let _acctSyncAt=0, _acctSyncP=null;
+async function loadAiReplyState(){
+  try{
+    const r=await fetch(`${CONFIG.WORKER_BASE}/billing/ai-reply-status`,{headers:{'Authorization':'Bearer '+sessionToken}});
+    if(r.ok) _aiReplyState=await r.json();
+  }catch(e){}
+  return _aiReplyState;
+}
+function syncAccountState({force=false}={}){
+  if(!sessionToken||!clientRecord||document.hidden||!$id('app')?.classList.contains('show')) return Promise.resolve();
+  if(_acctSyncP) return _acctSyncP;
+  if(!force && Date.now()-_acctSyncAt<ACCT_SYNC_MS/2) return Promise.resolve();
+  _acctSyncAt=Date.now();
+  _acctSyncP=(async()=>{
+    const before=ACCT_SYNC_FIELDS.map(k=>String(clientRecord[k]??''));
+    const aiBefore=_aiReplyState?`${_aiReplyState.status}|${_aiReplyState.days_left}|${_aiReplyState.channel_limit}`:null;
+    await Promise.all([refreshClientRecord(), loadAiReplyState()]);
+    const changed=ACCT_SYNC_FIELDS.some((k,i)=>String(clientRecord[k]??'')!==before[i]);
+    const aiNow=_aiReplyState?`${_aiReplyState.status}|${_aiReplyState.days_left}|${_aiReplyState.channel_limit}`:null;
+    if(!changed && aiNow===aiBefore) return;
+    if(changed){ _planStatus=null; _planStatusP=null; }
+    try{ renderHomeBillingBanners(); }catch(e){}
+    try{ renderTrustBadges(); }catch(e){}
+    if(changed && _curPage==='billing'){
+      try{ renderBillingPage(); loadBillingOverview(); loadBillingPlanStatus(); loadBillingInvoices(); loadBillingHistory(); }catch(e){}
+    }
+  })().finally(()=>{ _acctSyncP=null; });
+  return _acctSyncP;
+}
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden) syncAccountState(); });
+window.addEventListener('focus',()=>syncAccountState());
+setInterval(()=>syncAccountState({force:true}), ACCT_SYNC_MS);
 
 function computeBillingUsage(){
   const monthPrefix=(typeof TODAY!=='undefined'?TODAY:new Date().toISOString().slice(0,10)).slice(0,7);
