@@ -25,7 +25,8 @@ export function ppIsOn(c){
 export const PP_DOC_TYPES={
   passport:'Passport', visa:'Visa', residence:'Residence permit / Iqama / Emirates ID',
   national_id:'National ID (Aadhaar, CNIC…)', driving_licence:'Driving licence', insurance:'Travel insurance',
-  vaccination:'Vaccination certificate', other:'Other document',
+  vaccination:'Vaccination certificate', photo:'Passport-size photo', ticket:'Air ticket',
+  birth_certificate:'Birth certificate', marriage_certificate:'Marriage certificate', other:'Other document',
 };
 // Days before expiry at which a reminder is raised. 0 = on the day; expired gets one more.
 export const PP_DOC_STEPS={passport:[270,180,90,30,0], default:[60,30,7,0]};
