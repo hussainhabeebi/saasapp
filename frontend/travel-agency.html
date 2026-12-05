@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="travel-kit.css?v=1">
+<link rel="stylesheet" href="travel-kit.css?v=2">
 <style>
 :root{
   --bg:#F0F9FF;--card:#FFFFFF;--ink:#0B2540;--muted:#5B7C93;
@@ -721,6 +721,7 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
     <div class="modal-footer">
       <button class="btn btn-primary" id="saveBookingBtn" onclick="saveBooking()">Save</button>
       <span class="save-msg" id="saveBookingMsg"></span>
+      <button class="btn btn-secondary" id="bookingMoneyBtn" style="display:none" onclick="taOpenTripMoney()" title="Sales, supplier costs, receipts, profit">💰 Money &amp; profit</button>
       <button class="btn btn-secondary" onclick="closeModal('modalBooking')">Cancel</button>
     </div>
   </div>
@@ -988,7 +989,7 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
 </div>
 
 <!-- 📦 Travel Packages Pro — optional Travel Agency add-on, hidden until activated in 🧩 Modules -->
-<script src="travel-kit.js?v=1"></script>
+<script src="travel-kit.js?v=2"></script>
 <script src="packages-pro-ui.js?v=1"></script>
 <script>
 const WORKER_BASE = 'https://leadvyne-api-proxy.leadvyne.workers.dev';
@@ -4809,6 +4810,14 @@ async function taSetTripStatus(id,status){
     _taLoaded=false; await taLoad(['bookings']); renderAgencySubPage('bookings');
   }catch(e){ alert('Could not update the trip: '+e.message); }
 }
+// Opens this trip in Finance → Trip Accounts (the dashboard switches tab and opens the trip there).
+async function taOpenTripMoney(){
+  const id=_editBookingId; if(!id) return;
+  const b=_taBookings.find(x=>String(x.Id)===String(id));
+  try{ if(b) await fetch(`${WORKER_BASE}/travel-acc/trips/sync`,{method:'POST',headers:{...ncAuthHeaders(),'Content-Type':'application/json'},body:JSON.stringify({trips:[b]})}); }catch(e){}
+  closeModal('modalBooking');
+  window.parent.postMessage({type:'ta:navigate', page:'tvaccounts', trip:Number(id)}, TK.target());
+}
 function bookingStatusChanged(){
   $id('bookingLostWrap').style.display=$id('bookingStatus').value==='cancelled'?'':'none';
 }
@@ -4816,6 +4825,8 @@ function bookingStatusChanged(){
 function openBookingModal(id,focus){
   _editBookingId=id||null;
   const b=id?(_taBookings.find(x=>String(x.Id)===String(id))||{}):{};
+  // 💰 Trip Accounts (travel workspace only): receipts, supplier costs and profit for this trip.
+  { const mb=$id('bookingMoneyBtn'); if(mb) mb.style.display=id&&window.parent!==window?'':'none'; }
   $id('bookingModalTitle').textContent=id?(taTripIsRequest(b)?'Trip request':'Edit Booking'):'New Quote / Booking';
   $id('bookingClientName').value=b.client_name||''; $id('bookingClientPhone').value=b.client_phone||'';
   $id('bookingPackage').value=b.package_name||''; $id('bookingDep').value=b.departure_date?String(b.departure_date).slice(0,10):'';
@@ -5125,6 +5136,7 @@ function renderTaFinance(){
   const pendingPay=_taBookings.filter(b=>b.status!=='cancelled'&&b.status!=='completed'&&parseFloat(b.sell_price)>parseFloat(b.deposit||0));
   return `
   <div style="font-family:var(--disp);font-size:16px;font-weight:700;margin-bottom:14px">💰 Finance</div>
+  ${window.parent!==window?`<div class="ta-card" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px"><div style="flex:1;min-width:220px"><b>This is a quick summary from quoted prices.</b><div style="font-size:12.5px;color:var(--muted)">For real money — receipts, supplier bills, refunds, profit per trip and month-end — use Trip Accounts.</div></div><button class="btn btn-primary" onclick="window.parent.postMessage({type:'ta:navigate',page:'tvaccounts'},TK.target())">💼 Open Trip Accounts</button></div>`:''}
   <div style="display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));margin-bottom:14px">
     <div class="stat accent"><div class="stat-lbl">Total Revenue</div><div class="stat-val">${(totalRev/1000).toFixed(1)}k</div><div class="stat-sub">bookings + cases</div></div>
     <div class="stat"><div class="stat-lbl">Total Cost</div><div class="stat-val">${(totalCost/1000).toFixed(1)}k</div><div class="stat-sub">cost of services</div></div>

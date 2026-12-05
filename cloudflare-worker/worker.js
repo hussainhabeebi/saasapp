@@ -63,6 +63,7 @@ import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet
 import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty} from './leads-d1.js';
 import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLatest} from './nc-read-copy.js';
 import {travelSearch} from './travel-search.js';
+import {handleTravelAccounts,tfRunDaily} from './travel-accounts-routes.js';
 import {LT_FX_CODES,LT_FX_CURRENCIES,LT_FX_ROUNDING_MODES,ltFxCode,ltFxApplyToOffer,ltFxContext,ltFxRates,ltFxNextSlot,LT_FX_MAX_REFRESHES_PER_DAY,ltFxRefreshIfStale,ltFxSettings,ltFxSaveSettings,ltFxEnsureSettingsTable,ltFxRate,ltFxRateTable,ltFxPoomasContext,ltFxDriftPct,ltFxFormat,ltFxCurrencyFromPhone,ltFxCurrencyFromText} from './live-travel-fx.js';
 // ── WHAT THIS IS ─────────────────────────────────────────────────────────────
 // Thin API proxy, hosted on Cloudflare Workers instead of a self-hosted container
@@ -13683,6 +13684,18 @@ const TV_DEPS={json, requireSession, getClient:getClientByIdD1First, ppEnsureSch
   recordUser:(env,leadId,cid,msg)=>d1InsertLeadMessage(env, leadId, cid, msg),
   sleep:ms=>new Promise(r=>setTimeout(r, ms))};
 // Daily (2am cron): departure and balance WhatsApp reminders for accounts with Umrah Pro tools on.
+// 💼 Travel accounts daily job: balance reminders, supplier payment alert, auto-close settled trips.
+async function runTravelAccountsDailyForAllClients(env){
+  if(!env.DB) return;
+  const {results}=await env.DB.prepare(`SELECT DISTINCT client_id FROM tf_trips`).all().catch(()=>({results:[]}));
+  for(const {client_id} of results||[]){
+    try{
+      const c=await getClientById(env,client_id).catch(()=>null);
+      if(!/^(yes|true|1)$/i.test(String(c?.ta_enabled||''))) continue;
+      await tfRunDaily(env,c,Number(client_id),{waSend:uoWaSend,nccLatest});
+    }catch(e){ await reportOpsError(env,'Travel accounts — daily job failed',e,{clientId:client_id}).catch(()=>{}); }
+  }
+}
 async function runUmrahProRemindersForAllClients(env){
   if(!env.DB) return;
   const {results}=await env.DB.prepare(`SELECT DISTINCT client_id FROM uo_departures`).all().catch(()=>({results:[]}));
@@ -52206,6 +52219,10 @@ export default {
         else{ const c=await getClientByIdD1First(env,p.cid).catch(()=>null);
           res=c?json(await travelSearch(env, Number(p.cid), c, url.searchParams.get('q')||'', {nccLatest})):json({error:'Client not found'},404); }
       }
+      else if(url.pathname.startsWith('/travel-acc/')){
+        // 💼 Travel Agency → Accounts: trip money, suppliers, reports, approvals (travel-accounts-routes.js).
+        res=await handleTravelAccounts(request, env, {requireSession, getClient:getClientByIdD1First, json, nccLatest, waSend:uoWaSend});
+      }
       else if(url.pathname==='/live-travel/bootstrap' && request.method==='GET'){ res=await handleLtBootstrap(request, env); }
       else if(url.pathname==='/live-travel/suppliers' && request.method==='PATCH'){ res=await handleLtSuppliersUpdate(request, env); }
       else if(url.pathname==='/live-travel/suppliers/health' && request.method==='GET'){ res=await handleLtSupplierHealth(request, env); }
@@ -52995,6 +53012,7 @@ export default {
       // 👤 Profiles — passport / visa expiry, birthday and anniversary reminders (passenger-profiles.js).
       ctx.waitUntil(runProfileRemindersForAllClients(env).catch(e=>reportOpsError(env, 'profile reminders', e)));
       ctx.waitUntil(runUmrahProRemindersForAllClients(env).catch(e=>reportOpsError(env, 'umrah pro reminders', e)));
+      ctx.waitUntil(runTravelAccountsDailyForAllClients(env).catch(e=>reportOpsError(env, 'travel accounts daily', e)));
       ctx.waitUntil(runPackagesProForAllClients(env).catch(e=>reportOpsError(env, 'packages pro daily', e)));
     }
     else if(event.cron==='*/15 * * * *'){
