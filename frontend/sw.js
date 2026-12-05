@@ -1,10 +1,5 @@
-const CACHE = 'lv-v8';
+const CACHE = 'lv-v19';
 const OFFLINE_URL = '/offline.html';
-// Shared across every page on every domain this file is served from (app.leadvyne.com,
-// leadvyne.com, onshope.com — same physical file, isolated per-origin by the browser).
-// Pages are monolithic self-contained HTML (inline CSS/JS), so precaching just needs the
-// offline fallback plus the handful of cross-origin libs common to most tool pages; anything
-// else (per-page CDN scripts, icons, the page itself) gets cached the first time it's fetched.
 const ASSETS = [
   OFFLINE_URL,
   'https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js',
@@ -12,28 +7,19 @@ const ASSETS = [
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(
-    caches.open(CACHE).then(c => c.addAll(ASSETS).catch(()=>{}))
-  );
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS).catch(()=>{})));
   self.skipWaiting();
 });
 
 self.addEventListener('activate', e => {
-  e.waitUntil(
-    caches.keys().then(keys =>
-      Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))
-    )
-  );
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))));
   self.clients.claim();
 });
 
 self.addEventListener('fetch', e => {
-  if (e.request.method !== 'GET') return; // form submits/API writes always go straight to network
+  if (e.request.method !== 'GET') return;
 
   if (e.request.mode === 'navigate') {
-    // Network-first so a page always reflects the latest deploy when online; caches the response
-    // as it goes so the exact page just visited is available offline next time. Falls back to
-    // whatever cached copy of that page exists, then to a generic offline page as a last resort.
     e.respondWith(
       fetch(e.request)
         .then(res => {
@@ -46,15 +32,25 @@ self.addEventListener('fetch', e => {
     return;
   }
 
-  // Only cache actual static resources (scripts, styles, fonts, images) — never data calls.
-  // Every API call in this app (leads, messages, conversations — all through
-  // leadvyne-api-proxy.leadvyne.workers.dev and similar) is a JS fetch()/XHR, which reports an
-  // empty `destination`, so it falls straight through to the network here instead of ever being
-  // cached. Caching those was what made messages show stale/delayed while online and diverge
-  // between devices — each device would freeze on whatever response it happened to cache first.
   if (!['script', 'style', 'font', 'image'].includes(e.request.destination)) return;
 
-  // Cache-first, caching on first fetch — no per-page asset list to maintain by hand.
+  // The app's own scripts and stylesheets (accounting-ledger.js, ads-report.js, …) keep their
+  // name across deploys, so cache-first served the copy from a phone's FIRST visit forever —
+  // a new page with old code. Network-first keeps them current; the cache is the offline
+  // fallback only. Versioned CDN files, fonts and images stay cache-first below.
+  const sameOrigin = new URL(e.request.url).origin === self.location.origin;
+  if (sameOrigin && (e.request.destination === 'script' || e.request.destination === 'style')) {
+    e.respondWith(
+      fetch(e.request)
+        .then(res => {
+          if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)).catch(()=>{}); }
+          return res;
+        })
+        .catch(() => caches.match(e.request))
+    );
+    return;
+  }
+
   e.respondWith(
     caches.match(e.request).then(cached => cached || fetch(e.request).then(res => {
       const copy = res.clone();
@@ -62,4 +58,40 @@ self.addEventListener('fetch', e => {
       return res;
     }).catch(() => cached))
   );
+});
+
+// Inbox Pro alerts. Pushes arrive empty (no message text goes through the push service); the
+// service worker asks Leadvyne what to show for this device's subscription.
+const IP_WORKER = 'https://leadvyne-api-proxy.leadvyne.workers.dev';
+self.addEventListener('push', e => {
+  e.waitUntil((async () => {
+    let items = [];
+    try {
+      const sub = await self.registration.pushManager.getSubscription();
+      if (sub) {
+        const r = await fetch(IP_WORKER + '/inbox-pro/push/pending', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ endpoint: sub.endpoint }) });
+        items = ((await r.json().catch(() => ({}))).items) || [];
+      }
+    } catch (_) {}
+    // Browsers require a visible notification for every push.
+    if (!items.length) items = [{ title: 'Leadvyne', body: 'New activity in your inbox' }];
+    await Promise.all(items.slice(0, 5).map((it, i) => self.registration.showNotification(it.title || 'Leadvyne', {
+      body: it.body || '', tag: it.lead_id ? 'lead-' + it.lead_id : 'ip-' + Date.now() + '-' + i, renotify: true,
+      icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: { lead_id: it.lead_id || null }
+    })));
+  })());
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const lead = e.notification.data && e.notification.data.lead_id;
+  const target = new URL(lead ? 'dashboard.html?lead=' + encodeURIComponent(lead) : 'dashboard.html', self.registration.scope).href;
+  e.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const w of wins) {
+      if (/\/(dashboard|chats)\.html/.test(w.url)) {
+        try { await w.focus(); if (lead) w.postMessage({ type: 'ip-open-lead', lead_id: lead }); return; } catch (_) {}
+      }
+    }
+    await self.clients.openWindow(target);
+  })());
 });

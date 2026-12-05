@@ -1,0 +1,135 @@
+/* ── ✈️ Travel workspace kit — one design system for every Travel Agency tab and window ──────────────
+   Loaded by travel-agency.html, umrah-ops.html, profiles.html, live-travel-agency.html and the
+   dashboard (components only). Two layers:
+     1. .tk-* components (skeletons, empty / error screens, toasts with Undo, bulk-action bar,
+        message panel, Ctrl + K search) — safe on any page.
+     2. html.tk — the shared look (colours, type, buttons, cards, tables, popups, spacing, phone
+        layouts), switched on by travel-kit.js on the travel pages only. It maps each page's own
+        class names onto the same tokens, so the pages keep their markup.
+   Bump ?v= on the <link> tags when changing this file. */
+
+/* ── tokens: the travel workspace theme (dashboard .theme-travel) ── */
+html.tk{
+  --tk-bg:#EFF8FF; --tk-card:#FFFFFF; --tk-ink:#0B2540; --tk-muted:#5B7C93;
+  --tk-accent:#0369A1; --tk-accent-ink:#075985; --tk-accent-soft:#E0F2FE;
+  --tk-line:#DBEAFE; --tk-line-strong:#BAE6FD;
+  --tk-red:#DC2626; --tk-red-soft:#FEE2E2; --tk-green:#047857; --tk-green-soft:#D1FAE5; --tk-amber:#B45309; --tk-amber-soft:#FEF3C7;
+  --tk-r:14px; --tk-r-sm:10px; --tk-shadow:0 1px 3px rgba(11,37,64,.05),0 4px 12px rgba(11,37,64,.06); --tk-shadow-lg:0 20px 50px rgba(11,37,64,.22);
+  --tk-disp:"Space Grotesk",system-ui,sans-serif; --tk-body:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+  /* each page's own variable names → the same values */
+  --bg:var(--tk-bg); --card:var(--tk-card); --ink:var(--tk-ink); --muted:var(--tk-muted);
+  --accent:var(--tk-accent); --accent-ink:var(--tk-accent-ink); --accent-soft:var(--tk-accent-soft);
+  --line:var(--tk-line); --ls:var(--tk-line-strong); --r:var(--tk-r); --r-sm:var(--tk-r-sm); --shadow:var(--tk-shadow);
+  --red:var(--tk-red); --red-soft:var(--tk-red-soft); --danger:var(--tk-red); --danger-soft:var(--tk-red-soft);
+  --green:var(--tk-green); --green-soft:var(--tk-green-soft); --ok:var(--tk-green); --ok-soft:var(--tk-green-soft);
+  --amber:var(--tk-amber); --amber-soft:var(--tk-amber-soft); --warn:var(--tk-amber); --warn-soft:var(--tk-amber-soft);
+  --disp:var(--tk-disp); --body:var(--tk-body);
+  /* Live Flights' names */
+  --navy:#0B2540; --navy2:#0F3A5F; --teal:var(--tk-accent); --cyan:var(--tk-accent-soft);
+}
+html.tk body{font-family:var(--tk-body);color:var(--tk-ink);background:var(--tk-bg);-webkit-font-smoothing:antialiased}
+html.tk h1,html.tk h2,html.tk h3,html.tk h4{font-family:var(--tk-disp);letter-spacing:-.01em;color:var(--tk-ink)}
+
+/* buttons — every page's variants, one shape */
+html.tk .btn{min-height:36px;border-radius:var(--tk-r-sm);font-family:var(--tk-disp);font-weight:600;font-size:13px;letter-spacing:.005em;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  transition:background .15s,border-color .15s,box-shadow .15s,transform .08s;line-height:1.2}
+html.tk .btn:active{transform:translateY(1px)}
+html.tk .btn:focus-visible,html.tk button:focus-visible,html.tk a:focus-visible,html.tk input:focus-visible,html.tk select:focus-visible,html.tk textarea:focus-visible{outline:2px solid var(--tk-accent);outline-offset:2px}
+html.tk .btn.p,html.tk .btn-primary,html.tk .btn.primary{background:var(--tk-accent);border:1px solid var(--tk-accent);color:#fff}
+html.tk .btn.p:hover,html.tk .btn-primary:hover,html.tk .btn.primary:hover{background:var(--tk-accent-ink)}
+html.tk .btn.d,html.tk .btn.danger,html.tk .btn-danger{background:var(--tk-card);border:1px solid #FCA5A5;color:var(--tk-red)}
+html.tk .btn.sm,html.tk .btn-sm{min-height:30px;font-size:12px;padding:0 10px}
+html.tk .btn:disabled{opacity:.55;cursor:not-allowed}
+
+/* cards, popups, pills, inputs */
+html.tk .card,html.tk .ta-card,html.tk .stat{border-radius:var(--tk-r);border-color:var(--tk-line);box-shadow:var(--tk-shadow)}
+html.tk .modal-card,html.tk .sheet,html.tk #modal.modal,html.tk .modal .modal-body{border-radius:16px;box-shadow:var(--tk-shadow-lg)}
+html.tk .pill,html.tk .badge,html.tk .chip,html.tk .stage-pill{border-radius:999px}
+html.tk input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=file]),html.tk select,html.tk textarea{border-radius:var(--tk-r-sm);border-color:var(--tk-line)}
+html.tk input:not([type=checkbox]):not([type=radio]):focus,html.tk select:focus,html.tk textarea:focus{border-color:var(--tk-accent);box-shadow:0 0 0 3px var(--tk-accent-soft);outline:none}
+
+/* tables */
+html.tk table th{font-family:var(--tk-body);font-size:11px;font-weight:600;color:var(--tk-muted);text-transform:uppercase;letter-spacing:.04em;background:#F8FBFF}
+html.tk table td{border-color:var(--tk-line)}
+html.tk table tbody tr{transition:background .12s}
+html.tk table tbody tr:hover{background:#F6FAFF}
+
+/* motion */
+@media (prefers-reduced-motion:reduce){html.tk *{animation:none!important;transition:none!important}}
+
+/* ── phones: big touch targets, tables become cards, action bars stay in reach ── */
+@media (pointer:coarse){
+  html.tk .btn{min-height:42px}
+  html.tk .btn.sm,html.tk .btn-sm{min-height:36px}
+  html.tk input:not([type=checkbox]):not([type=radio]):not([type=color]),html.tk select,html.tk textarea{min-height:42px;font-size:16px}
+}
+@media (max-width:640px){
+  html.tk table.tk-rt,html.tk table.tk-rt tbody,html.tk table.tk-rt tr,html.tk table.tk-rt td{display:block;width:100%}
+  html.tk table.tk-rt thead{display:none}
+  html.tk table.tk-rt tr{background:var(--tk-card);border:1px solid var(--tk-line);border-radius:12px;margin:0 0 10px;padding:8px 12px;box-shadow:var(--tk-shadow)}
+  html.tk table.tk-rt td{border:0!important;padding:5px 0!important;display:flex;gap:10px;justify-content:space-between;align-items:flex-start;text-align:right;white-space:normal!important}
+  html.tk table.tk-rt td::before{content:attr(data-label);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--tk-muted);text-align:left;flex:0 0 38%}
+  html.tk table.tk-rt td[data-label=""]::before{display:none}
+  html.tk table.tk-rt td[data-label=""]{justify-content:flex-end}
+  html.tk .mf,html.tk .modal-footer,html.tk .modal-actions,html.tk .sheet .actions{position:sticky;bottom:0;background:var(--tk-card);z-index:2;box-shadow:0 -6px 12px rgba(11,37,64,.06)}
+}
+
+/* ── components (any page) ───────────────────────────────────────────────────────────────── */
+.tk-skel{display:grid;gap:12px;padding:4px 0}
+.tk-skel i{display:block;height:72px;border-radius:14px;background:linear-gradient(90deg,#E6EEF6 0%,#F5F9FD 50%,#E6EEF6 100%);background-size:200% 100%;animation:tkShim 1.1s linear infinite}
+.tk-skel i.t{height:26px;width:38%}.tk-skel i.r{height:52px}.tk-skel i.b{height:200px}
+.tk-skel .g{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+@keyframes tkShim{from{background-position:200% 0}to{background-position:-200% 0}}
+
+.tk-state{text-align:center;padding:42px 20px;border:1.5px dashed #CFE0F0;border-radius:16px;background:#fff;color:#5B7C93;max-width:560px;margin:18px auto}
+.tk-state .ic{font-size:34px;line-height:1;margin-bottom:10px}
+.tk-state b{display:block;font-family:"Space Grotesk",system-ui,sans-serif;font-size:17px;color:#0B2540;margin-bottom:6px}
+.tk-state p{margin:0 auto 16px;max-width:420px;font-size:13.5px;line-height:1.5}
+.tk-state.err{border-color:#FCA5A5;background:#FFF8F8}
+.tk-state button{min-height:38px;padding:0 18px;border-radius:10px;border:0;background:#0369A1;color:#fff;font:600 13.5px "Space Grotesk",system-ui,sans-serif;cursor:pointer}
+.tk-state button:hover{background:#075985}
+
+.tk-toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:9998;background:#0B2540;color:#fff;border-radius:12px;padding:10px 12px 10px 16px;display:flex;gap:12px;align-items:center;
+  font:500 13.5px "Inter",system-ui,sans-serif;box-shadow:0 12px 30px rgba(11,37,64,.3);max-width:calc(100% - 32px);overflow:hidden;animation:tkUp .18s ease}
+.tk-toast button{background:transparent;border:1px solid rgba(255,255,255,.4);color:#fff;border-radius:8px;padding:6px 12px;font:600 13px "Space Grotesk",system-ui,sans-serif;cursor:pointer;min-height:34px}
+.tk-toast button:hover{background:rgba(255,255,255,.12)}
+.tk-toast .bar{position:absolute;left:0;bottom:0;height:3px;background:#38BDF8;animation:tkBar linear forwards}
+@keyframes tkBar{from{width:100%}to{width:0}}
+@keyframes tkUp{from{opacity:0;transform:translate(-50%,8px)}to{opacity:1;transform:translate(-50%,0)}}
+
+.tk-chk{display:inline-flex;align-items:center;justify-content:center;min-width:28px;min-height:28px;cursor:pointer}
+.tk-chk input{width:18px;height:18px;accent-color:#0369A1;cursor:pointer}
+.tk-sel{outline:2px solid #7DD3FC;outline-offset:-2px;background:#F0F9FF!important}
+.tk-bulk{position:sticky;bottom:10px;z-index:50;margin:10px auto 0;max-width:980px;background:#0B2540;color:#fff;border-radius:14px;padding:8px 10px 8px 14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;
+  box-shadow:0 12px 30px rgba(11,37,64,.3);font:500 13px "Inter",system-ui,sans-serif;animation:tkUp2 .16s ease}
+.tk-bulk b{font-family:"Space Grotesk",system-ui,sans-serif;margin-right:4px}
+.tk-bulk button,.tk-bulk select{min-height:34px;border-radius:9px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.08);color:#fff;padding:0 11px;font:600 12.5px "Space Grotesk",system-ui,sans-serif;cursor:pointer}
+.tk-bulk select option{color:#0B2540}
+.tk-bulk button:hover{background:rgba(255,255,255,.18)}
+.tk-bulk .sp{flex:1}
+@keyframes tkUp2{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+.tk-ov{position:fixed;inset:0;background:rgba(11,37,64,.45);z-index:9999;display:flex;align-items:flex-start;justify-content:center;padding:8vh 14px 14px;animation:tkFade .12s ease}
+@keyframes tkFade{from{opacity:0}to{opacity:1}}
+.tk-pal{width:100%;max-width:640px;background:#fff;border-radius:16px;box-shadow:0 24px 60px rgba(11,37,64,.35);overflow:hidden;display:flex;flex-direction:column;max-height:76vh;font-family:"Inter",system-ui,sans-serif;color:#0B2540}
+.tk-pal .in{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid #DBEAFE}
+.tk-pal .in input{flex:1;border:0;outline:0;font:500 16px "Inter",system-ui,sans-serif;min-height:30px;color:#0B2540;background:transparent}
+.tk-pal .in kbd,.tk-kbd{font:600 11px ui-monospace,Menlo,monospace;border:1px solid #CFE0F0;border-bottom-width:2px;border-radius:6px;padding:1px 6px;color:#5B7C93;background:#F8FBFF}
+.tk-pal .res{overflow:auto;padding:6px 0 10px}
+.tk-pal .gh{font:600 11px "Inter",system-ui,sans-serif;text-transform:uppercase;letter-spacing:.05em;color:#5B7C93;padding:10px 16px 4px}
+.tk-pal .it{display:flex;gap:10px;align-items:center;padding:9px 16px;cursor:pointer;min-height:44px}
+.tk-pal .it .t{font-weight:600;font-size:14px}.tk-pal .it .s{font-size:12.5px;color:#5B7C93;margin-top:1px}
+.tk-pal .it .bd{margin-left:auto;font:700 11px "Inter",system-ui,sans-serif;background:#E0F2FE;color:#075985;border-radius:999px;padding:2px 8px;white-space:nowrap;text-transform:capitalize}
+.tk-pal .it.on,.tk-pal .it:hover{background:#F0F9FF}
+.tk-pal .hint{padding:18px 16px;color:#5B7C93;font-size:13px}
+.tk-pal .foot{border-top:1px solid #DBEAFE;padding:8px 16px;font-size:12px;color:#5B7C93;display:flex;gap:14px;flex-wrap:wrap}
+
+.tk-msg{width:100%;max-width:560px;background:#fff;border-radius:16px;box-shadow:0 24px 60px rgba(11,37,64,.35);padding:16px;font-family:"Inter",system-ui,sans-serif;color:#0B2540;max-height:80vh;overflow:auto}
+.tk-msg h3{font-family:"Space Grotesk",system-ui,sans-serif;margin:0 0 8px;font-size:17px}
+.tk-msg textarea{width:100%;min-height:84px;border:1px solid #DBEAFE;border-radius:10px;padding:10px;font:14px "Inter",system-ui,sans-serif;box-sizing:border-box}
+.tk-msg .row{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid #EEF4FA}
+.tk-msg .row .n{flex:1;min-width:0}.tk-msg .row .n small{display:block;color:#5B7C93}
+.tk-msg a,.tk-msg button{min-height:36px;border-radius:9px;padding:0 12px;font:600 13px "Space Grotesk",system-ui,sans-serif;display:inline-flex;align-items:center;text-decoration:none;cursor:pointer;border:1px solid #DBEAFE;background:#fff;color:#0B2540}
+.tk-msg a.go{background:#0369A1;border-color:#0369A1;color:#fff}.tk-msg a.sent{background:#D1FAE5;border-color:#A7F3D0;color:#047857}
+.tk-searchbtn{display:inline-flex;align-items:center;gap:8px;min-height:32px;padding:0 10px;border:1px solid #BAE6FD;border-radius:10px;background:#fff;color:#5B7C93;font:500 13px "Inter",system-ui,sans-serif;cursor:pointer}
+.tk-searchbtn:hover{border-color:#0369A1;color:#0369A1}

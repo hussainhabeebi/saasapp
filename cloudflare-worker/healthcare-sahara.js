@@ -1,0 +1,657 @@
+// Healthcare style "Sahara" — the Sahara Medical Centre WhatsApp flow.
+// Picked in Settings → Modules → Healthcare → Sub-style "Sahara — Medical Centre flow"
+// (clients.healthcare_style === 'sahara').
+//
+//   1. Greeting: "Sahara's AI assistant", then English / العربية / മലയാളം / हिंदी.
+//   2. Who is messaging: Patient / Appointment, Lab Test / Reports, Job / CV, HR / Staff matter,
+//      Supplier / Business, Other — or read from what they type (saharaClassify). Unclear → asked
+//      once ("Are you a patient, or contacting us for something else?"), then handed over.
+//   2A. Patient: new or existing. Existing → matched by WhatsApp number, else file number.
+//       New → consent first (with a timestamp), then name, date of birth and Emirates ID.
+//       Then cash or insurance. Then the regular Healthcare flow (departments, doctors, slots,
+//       booking) and the AI answer, from Healthcare data only.
+//   2B. Lab / Reports: name, file number or registered mobile, request type → a Handover card
+//       tagged Lab / Reports (result questions are priority). The bot never shares or reads reports.
+//   2C. Job / CV, HR, Business, Other: name, purpose and any attachment → a Handover card.
+//   3. Red-flag symptoms at any step → the emergency message (998 / nearest ER) + urgent handover.
+//   8. Handover rules (saharaHandoverReason) at any step once the patient is past the intro.
+//      Once handed over the bot stays silent until staff close the card (or hand the chat back).
+//
+// Pure decisions only (no I/O) so they can be unit-tested; worker.js sends the messages, stores
+// the state (healthcare_sahara_state) and the cards (healthcare_handovers).
+
+export const SAHARA_STYLE='sahara';
+
+export function saharaIsStyle(c){
+  if(!c || c.healthcare_style!==SAHARA_STYLE) return false;
+  return String(c.healthcare_enabled||'').toLowerCase()==='yes' || String(c.industry||'').toLowerCase()==='healthcare';
+}
+
+// ── Languages ────────────────────────────────────────────────────────────────────────────────
+export const SAHARA_LANGS=['en','ar','ml','hi'];
+export const SAHARA_LANG_OPTIONS=[
+  {title:'English', value:'SAHARA_LANG:en'},
+  {title:'العربية', value:'SAHARA_LANG:ar'},
+  {title:'മലയാളം', value:'SAHARA_LANG:ml'},
+  {title:'हिंदी', value:'SAHARA_LANG:hi'},
+];
+export const SAHARA_LANG_NAMES={en:'English', ar:'Arabic', ml:'Malayalam', hi:'Hindi'};
+
+export function saharaNorm(text){
+  return String(text||'').normalize('NFC').toLowerCase().replace(/[​-‍﻿]/g,'').replace(/[!?.,;:'"()*_~]+/g,' ').replace(/\s+/g,' ').trim();
+}
+
+// A tap or a typed language name → 'en' | 'ar' | 'ml' | 'hi', else ''.
+export function saharaLangChoice(text){
+  const raw=String(text||'').trim();
+  const m=raw.match(/^SAHARA_LANG:(en|ar|ml|hi)$/);
+  if(m) return m[1];
+  const t=saharaNorm(raw);
+  if(/^(english|انجليزي|إنجليزي|الانجليزية|الإنجليزية)$/.test(t)) return 'en';
+  if(/^(arabic|arabi|عربي|العربية|عربى)$/.test(t)) return 'ar';
+  if(/^(malayalam|മലയാളം)$/.test(t)) return 'ml';
+  if(/^(hindi|हिंदी|हिन्दी)$/.test(t)) return 'hi';
+  if(/^(malayalam ?\/ ?hindi|hindi ?\/ ?malayalam)$/.test(t)) return 'ml';
+  return '';
+}
+
+// The language a free-typed message is written in (script based). Latin text stays as chosen /
+// English — Manglish and Arabizi are answered in the patient's style by the AI prompt.
+export function saharaDetectLang(text, fallback='en'){
+  const s=String(text||'');
+  if(/[؀-ۿ]/.test(s)) return 'ar';
+  if(/[ഀ-ൿ]/.test(s)) return 'ml';
+  if(/[ऀ-ॿ]/.test(s)) return 'hi';
+  return fallback||'en';
+}
+
+// ── Who is messaging ─────────────────────────────────────────────────────────────────────────
+export const SAHARA_CATEGORIES=['patient','lab','job','hr','business','other'];
+export const SAHARA_CATEGORY_LABELS={
+  patient:'Patient / Appointment', lab:'Lab / Reports', job:'CV', hr:'HR', business:'Business', other:'Other',
+};
+export function saharaWhoOptions(lang='en'){
+  const t=SAHARA_TEXT[lang]?.who_options || SAHARA_TEXT.en.who_options;
+  return SAHARA_CATEGORIES.map(k=>({title:t[k], value:`SAHARA_WHO:${k}`}));
+}
+
+const RX={
+  patient:/\b(book(ing)?|appointment|appoint?ment|consult(ation)?|doctor|dr|visit|checkup|check ?up|clinic|dentist|dental|derma|skin|pediatric|paediatric|gynae?c?|ortho|ent|physio|pain|fever|cough|cold|headache|sick|ill|symptom|treatment|slot|available|timing|fee|cost|price)\b|موعد|حجز|دكتور|طبيب|عيادة|كشف|ألم|الم|حمى|ഡോക്ടർ|അപ്പോയിന്റ്|ബുക്ക്|डॉक्टर|अपॉइंटमेंट|बुक/i,
+  lab:/\b(lab|labs|laboratory|report|reports|result|results|blood ?test|test result|sample|home sample|home collection|scan report|x-?ray report|cbc|hba1c|vitamin d|lipid|thyroid|urine test|prescription)\b|مختبر|تحليل|نتيجة|نتائج|تقرير|عينة|ലാബ്|റിപ്പോർട്ട്|रिपोर्ट|लैब|जांच/i,
+  job:/\b(cv|resume|résumé|curriculum vitae|job|jobs|vacanc(y|ies)|opening|career|careers|hiring|recruit(ment)?|apply for (a |the )?(job|post|position)|job application|nurse job|job interview)\b|وظيفة|وظائف|سيرة ذاتية|توظيف|ജോലി|नौकरी/i,
+  hr:/\b(salary|payslip|pay slip|leave|annual leave|sick leave|hr|human resources|i work at sahara|i am (a )?staff|i'm (a )?staff|employee|attendance|visa renewal|labour card|end of service|gratuity)\b|راتب|إجازة|اجازة|موارد بشرية|ശമ്പളം|ലീവ്|वेतन|छुट्टी/i,
+  business:/\b(supply|supplier|suppliers|vendor|distributor|tie-?up|partnership|partner|proposal|quotation|business|collaborat(e|ion)|marketing agency|sponsor(ship)?)\b|مورد|توريد|شراكة|عرض|ബിസിനസ്|सप्लाई|साझेदारी/i,
+};
+
+// A tap or the first message → a category, else ''. attachment: 'cv' | 'document' | 'image' | ''.
+export function saharaClassify(text, {attachment=''}={}){
+  const raw=String(text||'').trim();
+  const m=raw.match(/^SAHARA_WHO:(patient|lab|job|hr|business|other)$/);
+  if(m) return m[1];
+  const t=saharaNorm(raw);
+  // Exact button titles in any language.
+  for(const lang of SAHARA_LANGS){
+    const o=SAHARA_TEXT[lang]?.who_options||{};
+    for(const k of SAHARA_CATEGORIES) if(o[k] && saharaNorm(o[k])===t) return k;
+  }
+  if(/^(patient|i am a patient|i'm a patient|مريض)$/.test(t)) return 'patient';
+  if(/^(other|something else|others|غير ذلك|شيء آخر)$/.test(t)) return 'other';
+  // A CV / resume file, or a lab report / prescription photo.
+  if(attachment==='cv') return 'job';
+  if(RX.lab.test(raw) && !/\b(book|appointment)\b/i.test(raw)) return 'lab';
+  if(RX.job.test(raw)) return 'job';
+  if(RX.hr.test(raw)) return 'hr';
+  if(RX.business.test(raw)) return 'business';
+  if(RX.lab.test(raw)) return 'lab';
+  if(RX.patient.test(raw)) return 'patient';
+  return '';
+}
+
+// A document's file name / caption that looks like a CV.
+export function saharaAttachmentKind(mediaType, fileName='', caption=''){
+  if(mediaType==='image') return 'image';
+  if(mediaType!=='document') return '';
+  const s=`${fileName} ${caption}`.toLowerCase();
+  if(/(^|[^a-z])(cv|resume|résumé|curriculum)([^a-z]|$)/.test(s)) return 'cv';
+  return 'document';
+}
+
+// ── Safety ───────────────────────────────────────────────────────────────────────────────────
+const RED_FLAG=/\b(chest pain|chest tightness|heart attack|can'?t breathe|cannot breathe|can not breathe|difficulty breathing|trouble breathing|breathing (problem|difficulty|trouble)|short(ness)? of breath|not breathing|choking|heavy bleeding|bleeding (heavily|a lot|won'?t stop)|severe bleeding|unconscious|fainted|passed out|seizure|fits|stroke|face drooping|slurred speech|suicid(e|al)|overdose|poison(ed|ing)?|severe allergic|anaphyla(xis|ctic)|swollen throat)\b|ألم في الصدر|الم في الصدر|ضيق في التنفس|صعوبة في التنفس|نزيف|فقدان الوعي|إغماء|جلطة|നെഞ്ചുവേദന|ശ്വാസം മുട്ട|രക്തസ്രാവം|सीने में दर्द|सांस लेने में|खून बह/i;
+export function saharaRedFlag(text){ return RED_FLAG.test(String(text||'')); }
+
+const ASK_HUMAN=/\b(?:talk|speak|chat|connect me)\s+(?:to|with)\s+(?:a |an |the |your |some )?(?:human|person|someone|somebody|agent|staff|receptionist|reception|team|representative)\b|\b(?:real person|human agent|live agent|call me|call back|callback|phone me|ring me|(?:need|want) (?:a )?(?:human|person|agent))\b|^\s*(?:human|agent|staff|reception|receptionist)\s*$|أريد موظف|اريد موظف|كلمني|اتصل بي|تواصل معي|ആളുമായി സംസാരിക്കണം|എന്നെ വിളിക്ക|किसी से बात|मुझे कॉल/i;
+const MEDICAL=/\b(diagnos(e|is)|what disease|is it serious|should i take|can i take|which (medicine|tablet)|medicine|medication|tablet|tablets|dose|dosage|mg\b|antibiotic|painkiller|side effects?|prescribe|prescription refill|interpret|what does my (report|result) mean|normal range)\b|دواء|جرعة|حبوب|مضاد حيوي|മരുന്ന്|ഗുളിക|दवा|खुराक/i;
+const COMPLAINT=/\b(complain(t)?|complaining|worst|terrible|horrible|disgusting|rude|unprofessional|angry|furious|unacceptable|ridiculous|pathetic|never again|waste of time|lawyer|legal action|refund|charged (me )?twice|overcharged|wrong bill|billing (issue|problem|dispute)|dispute)\b|شكوى|سيء|استرداد|ഫ്രോഡ്|पैसे वापस|शिकायत/i;
+const VIP=/\b(vip|corporate|company (account|tie-?up)|employees? (health|check)|bulk|group booking|package|packages|health package|executive check ?up|annual check ?up package|wellness package)\b|باقة|شركات|كبار الشخصيات/i;
+
+// The handover reason for a message once past the intro, else ''. Lab and non-patient enquiries
+// are handled by their own paths and are not repeated here.
+export function saharaHandoverReason(text){
+  const s=String(text||'');
+  if(!s.trim()) return '';
+  if(ASK_HUMAN.test(s)) return 'human_request';
+  if(COMPLAINT.test(s)) return 'complaint';
+  if(MEDICAL.test(s)) return 'medical';
+  if(VIP.test(s)) return 'vip';
+  return '';
+}
+export const SAHARA_REASON_LABELS={
+  human_request:'Asked for a person', complaint:'Complaint / billing dispute', medical:'Medical or medicine question',
+  vip:'VIP / corporate / package enquiry', emergency:'Red-flag symptom (urgent)', insurance:'Insurance needs checking / pre-approval',
+  lab:'Lab / Reports enquiry', not_understood:'The AI could not understand twice', non_patient:'Non-patient enquiry',
+  not_in_data:'Answer not in the panel data', rating_low:'Low rating after visit',
+};
+
+// ── Patient details ──────────────────────────────────────────────────────────────────────────
+// Emirates ID: 784-YYYY-NNNNNNN-N (15 digits starting 784), dashes / spaces optional.
+export function saharaParseEmiratesId(text){
+  const d=String(text||'').replace(/[\s-]/g,'').replace(/[٠-٩]/g, x=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(x)));
+  const m=d.match(/784\d{12}/);
+  if(!m) return '';
+  const v=m[0];
+  return `${v.slice(0,3)}-${v.slice(3,7)}-${v.slice(7,14)}-${v.slice(14)}`;
+}
+// Date of birth: dd/mm/yyyy, dd-mm-yyyy, dd.mm.yyyy, yyyy-mm-dd, or "12 March 1990". → yyyy-mm-dd.
+const MONTHS={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,sept:9,oct:10,nov:11,dec:12};
+export function saharaParseDob(text, now=new Date()){
+  const s=String(text||'').trim().toLowerCase().replace(/[٠-٩]/g, x=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(x)));
+  let y, mo, d;
+  let m=s.match(/\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b/);
+  if(m){ y=+m[1]; mo=+m[2]; d=+m[3]; }
+  else if((m=s.match(/\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})\b/))){ d=+m[1]; mo=+m[2]; y=+m[3]; }
+  else if((m=s.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3,9})\.?,?\s+(\d{4})\b/)) && MONTHS[m[2].slice(0,m[2].startsWith('sept')?4:3)]){ d=+m[1]; mo=MONTHS[m[2].slice(0,m[2].startsWith('sept')?4:3)]; y=+m[3]; }
+  else if((m=s.match(/\b([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/)) && MONTHS[m[1].slice(0,3)]){ mo=MONTHS[m[1].slice(0,3)]; d=+m[2]; y=+m[3]; }
+  else return '';
+  if(mo<1||mo>12||d<1||d>31) return '';
+  const dt=new Date(Date.UTC(y, mo-1, d));
+  if(dt.getUTCMonth()!==mo-1) return '';
+  if(dt.getTime()>now.getTime() || y<now.getUTCFullYear()-120) return '';
+  return `${y}-${String(mo).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+}
+export function saharaParseName(text){
+  let s=String(text||'').trim().replace(/^(my name is|name is|name:|i am|i'm|this is|اسمي|انا|എന്റെ പേര്|मेरा नाम)\s*/i,'').replace(/\s+/g,' ').trim();
+  s=s.replace(/[.!,]+$/,'');
+  if(s.length<2 || s.length>80) return '';
+  if(/\d{3,}/.test(s)) return '';
+  if(s.split(' ').length>6) return '';
+  return s;
+}
+// File number (letters/digits, 3–20) or a mobile number (UAE / international).
+export function saharaParseFileOrMobile(text){
+  const s=String(text||'').trim();
+  const digits=s.replace(/[^\d+]/g,'');
+  if(/^\+?\d{9,15}$/.test(digits) && !/[a-z]/i.test(s.replace(/(mobile|phone|number|no|file|:)/gi,''))) return {mobile:digits, file_no:''};
+  const m=s.match(/\b([A-Z]{0,4}[-/]?\d{3,12}[A-Z]?)\b/i);
+  if(m) return {file_no:m[1].toUpperCase(), mobile:''};
+  return null;
+}
+export function saharaYes(text){
+  const raw=String(text||'').trim();
+  if(raw==='SAHARA_CONSENT:yes') return true;
+  return /^(yes|y|ok|okay|agree|i agree|accept|sure|نعم|موافق|أوافق|اوافق|ശരി|സമ്മതം|हाँ|हां|सहमत)\b/i.test(saharaNorm(raw));
+}
+export function saharaNo(text){
+  const raw=String(text||'').trim();
+  if(raw==='SAHARA_CONSENT:no') return true;
+  return /^(no|n|nope|don'?t|do not|decline|disagree|no thanks|لا|ഇല്ല|नहीं)\b/i.test(saharaNorm(raw));
+}
+
+export const SAHARA_LAB_TYPES=['status','booking','home','result'];
+export function saharaLabTypeOptions(lang='en'){
+  const t=SAHARA_TEXT[lang]?.lab_types || SAHARA_TEXT.en.lab_types;
+  return SAHARA_LAB_TYPES.map(k=>({title:t[k], value:`SAHARA_LAB:${k}`}));
+}
+export function saharaLabType(text){
+  const raw=String(text||'').trim();
+  const m=raw.match(/^SAHARA_LAB:(status|booking|home|result)$/);
+  if(m) return m[1];
+  const t=saharaNorm(raw);
+  for(const lang of SAHARA_LANGS){
+    const o=SAHARA_TEXT[lang]?.lab_types||{};
+    for(const k of SAHARA_LAB_TYPES) if(o[k] && saharaNorm(o[k])===t) return k;
+  }
+  if(/\b(home|house|collect(ion)? at home|home sample)\b|منزل|البيت|വീട്|घर/i.test(raw)) return 'home';
+  if(/\b(mean|normal|high|low|explain|interpret|question about (my )?result|result question|is it ok)\b|معنى|طبيعي/i.test(raw)) return 'result';
+  if(/\b(ready|status|collect|pick ?up|when will|received)\b|جاهز|متى/i.test(raw)) return 'status';
+  if(/\b(book|booking|test|timing|fasting|appointment)\b|حجز/i.test(raw)) return 'booking';
+  return '';
+}
+
+export function saharaPatientTypeOptions(lang='en'){
+  const t=SAHARA_TEXT[lang]||SAHARA_TEXT.en;
+  return [{title:t.btn_new, value:'SAHARA_PT:new'},{title:t.btn_existing, value:'SAHARA_PT:existing'}];
+}
+export function saharaPatientType(text){
+  const raw=String(text||'').trim();
+  const m=raw.match(/^SAHARA_PT:(new|existing)$/);
+  if(m) return m[1];
+  const t=saharaNorm(raw);
+  for(const lang of SAHARA_LANGS){
+    const o=SAHARA_TEXT[lang]||{};
+    if(o.btn_new && saharaNorm(o.btn_new)===t) return 'new';
+    if(o.btn_existing && saharaNorm(o.btn_existing)===t) return 'existing';
+  }
+  if(/\b(new|first time|first visit|never been)\b|جديد|പുതിയ|नया|नई/i.test(raw)) return 'new';
+  if(/\b(existing|old|already|registered|returning|been before|file (no|number))\b|مسجل|سابق|പഴയ|पुराना/i.test(raw)) return 'existing';
+  return '';
+}
+export function saharaConsentOptions(lang='en'){
+  const t=SAHARA_TEXT[lang]||SAHARA_TEXT.en;
+  return [{title:t.btn_agree, value:'SAHARA_CONSENT:yes'},{title:t.btn_decline, value:'SAHARA_CONSENT:no'}];
+}
+export function saharaPayOptions(lang='en'){
+  const t=SAHARA_TEXT[lang]||SAHARA_TEXT.en;
+  return [{title:t.btn_cash, value:'SAHARA_PAY:cash'},{title:t.btn_insurance, value:'SAHARA_PAY:insurance'}];
+}
+export function saharaPayChoice(text){
+  const raw=String(text||'').trim();
+  const m=raw.match(/^SAHARA_PAY:(cash|insurance)$/);
+  if(m) return m[1];
+  const t=saharaNorm(raw);
+  for(const lang of SAHARA_LANGS){
+    const o=SAHARA_TEXT[lang]||{};
+    if(o.btn_cash && saharaNorm(o.btn_cash)===t) return 'cash';
+    if(o.btn_insurance && saharaNorm(o.btn_insurance)===t) return 'insurance';
+  }
+  if(/\b(cash|card payment|self ?pay|pay myself|credit card|debit card)\b|نقد|كاش|ക്യാഷ്|नकद|कैश/i.test(raw)) return 'cash';
+  if(/\b(insurance|insured|insurer|daman|thiqa|nextcare|nas|neuron|axa|adnic|oman insurance|sukoon|mednet|gig|bupa|aetna|cigna|allianz|metlife)\b|تأمين|ضمان|ثقة|ഇൻഷുറൻസ്|बीमा|इंश्योरेंस/i.test(raw)) return 'insurance';
+  return '';
+}
+// The active insurance rows whose provider / network / plan name the message mentions.
+export function saharaMatchInsurance(text, rows){
+  const t=saharaNorm(text);
+  if(!t) return [];
+  return (rows||[]).filter(r=>{
+    for(const f of [r.provider_name, r.network_name, r.plan_name]){
+      const n=saharaNorm(f);
+      if(n && n.length>=3 && (t.includes(n) || (t.length>=4 && n.includes(t)))) return true;
+    }
+    return false;
+  });
+}
+export function saharaInsuranceText(rows, lang='en'){
+  const T=SAHARA_TEXT[lang]||SAHARA_TEXT.en;
+  const lines=[T.ins_accepted];
+  for(const r of rows.slice(0,3)){
+    const name=[r.provider_name, r.network_name, r.plan_name].filter(x=>String(x||'').trim()).join(' · ');
+    lines.push(`• ${name}`);
+    if(r.covered_services && String(r.covered_services).trim()) lines.push(`  ${T.ins_covered}: ${String(r.covered_services).trim()}`);
+    if(r.verification_note && String(r.verification_note).trim()) lines.push(`  ${String(r.verification_note).trim()}`);
+  }
+  lines.push('', T.ins_estimate_note);
+  return lines.join('\n');
+}
+
+// ── Office hours (Asia/Dubai, UTC+4, no DST) ─────────────────────────────────────────────────
+export function saharaInOfficeHours(settings, now=new Date()){
+  const s=settings||{};
+  const local=new Date(now.getTime()+4*3600000);
+  const day=local.getUTCDay();
+  const days=String(s.office_days ?? '0,1,2,3,4,5,6').split(',').map(x=>x.trim()).filter(Boolean).map(Number);
+  if(days.length && !days.includes(day)) return false;
+  const toMin=v=>{ const m=/^(\d{1,2}):(\d{2})$/.exec(String(v||'')); return m?(+m[1])*60+(+m[2]):null; };
+  const open=toMin(s.office_open||'08:00'), close=toMin(s.office_close||'22:00');
+  if(open===null||close===null) return true;
+  const mins=local.getUTCHours()*60+local.getUTCMinutes();
+  return close>open ? (mins>=open && mins<close) : (mins>=open || mins<close);
+}
+
+// ── The step for this message ────────────────────────────────────────────────────────────────
+// ctx: the stored state ({stage, lang, category, unclear, name, dob, eid, file_no, mobile,
+//   consent_at, patient, payment, lab_type, purpose, attachment, pre}).
+// known: an existing patient record matched on the WhatsApp number ({name, file_no}) or null.
+// insurers: active Healthcare → Insurance rows.
+// Returns {type, ...} — type 'reply' (text + options, stage patch), 'handover' (card + reply),
+// 'emergency', or 'pass' (the regular Healthcare flow and the AI answer this message).
+export function saharaDecide({text='', ctx={}, attachment='', attachmentUrl='', known=null, insurers=[], now=new Date()}={}){
+  const c={...ctx};
+  const stage=c.stage||'';
+  const raw=String(text||'').trim();
+  const lang=SAHARA_LANGS.includes(c.lang)?c.lang:'';
+
+  // Red flag at any step (also before a language is chosen).
+  if(saharaRedFlag(raw)){
+    const l=lang||saharaDetectLang(raw);
+    return {type:'emergency', lang:l, patch:{lang:l, stage:'handed_over'}, card:{category:c.category||'patient', reason:'emergency', priority:1}};
+  }
+
+  // 1. Greeting + language choice.
+  if(!stage){
+    const l=saharaLangChoice(raw);
+    if(l) return toWho({...c, lang:l}, l);
+    const pre=saharaClassify(raw, {attachment});
+    return {type:'reply', key:'greeting', lang:saharaDetectLang(raw, 'en'), options:SAHARA_LANG_OPTIONS,
+      patch:{stage:'lang', pre:pre||'', first:pre?raw.slice(0,500):'', attachment:attachmentUrl||c.attachment||''}};
+  }
+  if(stage==='lang'){
+    let l=saharaLangChoice(raw);
+    if(!l){
+      // Not a tap: their own writing picks the language, and the message is read as the first ask.
+      l=saharaDetectLang(raw, 'en');
+      const cat=saharaClassify(raw, {attachment});
+      if(cat) return startCategory({...c, lang:l, attachment:attachmentUrl||c.attachment||''}, cat, l, raw, known);
+      return toWho({...c, lang:l}, l);
+    }
+    if(c.pre) return startCategory({...c, lang:l}, c.pre, l, c.first||'', known);
+    return toWho({...c, lang:l}, l);
+  }
+  const L=lang||'en';
+  const att=attachmentUrl||c.attachment||'';
+
+  // After a handover the staff closed (or handed back): patients carry on where they were,
+  // everyone else is asked what they need again.
+  if(stage==='closed' || stage==='handed_over'){
+    if(c.category==='patient'){
+      const r=saharaDecide({text, ctx:{...c, stage:'p_ready'}, attachment, attachmentUrl, known, insurers, now});
+      return {...r, patch:{stage:'p_ready', ...(r.patch||{})}, reopened:true};
+    }
+    const cat=saharaClassify(raw, {attachment});
+    if(cat) return startCategory({...c, attachment:att}, cat, L, raw, known);
+    return toWho(c, L);
+  }
+
+  // 2. Who is messaging.
+  if(stage==='who'){
+    if(raw==='SAHARA_ELSE' || saharaNorm(raw)===saharaNorm(SAHARA_TEXT[L].btn_else))
+      return {type:'reply', key:'who_else', lang:L, options:saharaWhoOptions(L).filter(o=>o.value!=='SAHARA_WHO:patient'), patch:{}};
+    const cat=saharaClassify(raw, {attachment});
+    if(cat) return startCategory({...c, attachment:att}, cat, L, raw, known);
+    if(Number(c.unclear||0)>=1)
+      return handover({...c}, L, {category:'other', reason:'not_understood'}, 'handover_unclear');
+    return {type:'reply', key:'ask_unclear', lang:L, options:[{title:SAHARA_TEXT[L].btn_patient, value:'SAHARA_WHO:patient'},{title:SAHARA_TEXT[L].btn_else, value:'SAHARA_ELSE'}],
+      patch:{unclear:Number(c.unclear||0)+1}};
+  }
+
+  // 2B. Lab / Reports.
+  if(stage==='l_name'){
+    const name=saharaParseName(raw);
+    if(!name) return {type:'reply', key:'ask_name', lang:L, patch:{}};
+    return {type:'reply', key:'lab_ask_id', lang:L, options:[{title:SAHARA_TEXT[L].btn_this_number, value:'SAHARA_THIS_NUMBER'}], patch:{name, stage:'l_id'}};
+  }
+  if(stage==='l_id'){
+    let id=raw==='SAHARA_THIS_NUMBER'||saharaNorm(raw)===saharaNorm(SAHARA_TEXT[L].btn_this_number)?{mobile:'whatsapp', file_no:''}:saharaParseFileOrMobile(raw);
+    if(!id) return {type:'reply', key:'lab_ask_id', lang:L, options:[{title:SAHARA_TEXT[L].btn_this_number, value:'SAHARA_THIS_NUMBER'}], patch:{}};
+    const next={...c, ...id, stage:'l_type'};
+    if(c.lab_type) return labHandover(next, L);
+    return {type:'reply', key:'lab_ask_type', lang:L, options:saharaLabTypeOptions(L), patch:{...id, stage:'l_type'}};
+  }
+  if(stage==='l_type'){
+    const lt=saharaLabType(raw);
+    if(!lt) return {type:'reply', key:'lab_ask_type', lang:L, options:saharaLabTypeOptions(L), patch:{}};
+    return labHandover({...c, lab_type:lt}, L);
+  }
+
+  // 2C. Non-patient.
+  if(stage==='n_name'){
+    const name=saharaParseName(raw);
+    if(!name) return {type:'reply', key:'ask_name', lang:L, patch:{}};
+    if(c.purpose) return npHandover({...c, name}, L);
+    return {type:'reply', key:'np_ask_purpose', lang:L, patch:{name, stage:'n_purpose'}};
+  }
+  if(stage==='n_purpose'){
+    if(!raw && !att) return {type:'reply', key:'np_ask_purpose', lang:L, patch:{}};
+    return npHandover({...c, purpose:(raw||'(attachment)').slice(0,500), attachment:att}, L);
+  }
+
+  // 8. Handover rules from here on (patient path).
+  const reason=saharaHandoverReason(raw);
+  if(reason && stage!=='handed_over') return handover({...c, attachment:att}, L, {category:c.category||'patient', reason}, 'handover');
+  // A lab / report or non-patient mention later in a patient chat goes to its own path.
+  if(stage==='p_ready' || stage==='p_pay'){
+    const cat=saharaClassify(raw, {attachment});
+    if(cat==='lab' || (cat && cat!=='patient' && /^SAHARA_WHO:/.test(raw))) return startCategory({...c, attachment:att}, cat, L, raw, known);
+  }
+
+  // 2A. Patient.
+  if(stage==='p_type'){
+    const pt=saharaPatientType(raw);
+    if(pt==='existing') return {type:'reply', key:'ask_file', lang:L, patch:{patient:'existing', stage:'p_file'}};
+    if(pt==='new') return {type:'reply', key:'consent', lang:L, options:saharaConsentOptions(L), patch:{patient:'new', stage:'p_consent'}};
+    return {type:'reply', key:'ask_patient_type', lang:L, options:saharaPatientTypeOptions(L), patch:{}};
+  }
+  if(stage==='p_file'){
+    const id=saharaParseFileOrMobile(raw);
+    if(!id) return {type:'reply', key:'ask_file', lang:L, patch:{}};
+    return {type:'reply', key:'ask_payment', lang:L, options:saharaPayOptions(L), patch:{...id, stage:'p_pay'}, save:'existing'};
+  }
+  if(stage==='p_consent'){
+    if(saharaYes(raw)) return {type:'reply', key:'ask_full_name', lang:L, patch:{consent_at:now.toISOString(), stage:'p_name'}};
+    if(saharaNo(raw)) return {type:'reply', key:'consent_declined', lang:L, patch:{consent_at:'', stage:'p_ready', consent:'declined'}};
+    return {type:'reply', key:'consent', lang:L, options:saharaConsentOptions(L), patch:{}};
+  }
+  if(stage==='p_name'){
+    const name=saharaParseName(raw);
+    if(!name) return {type:'reply', key:'ask_full_name', lang:L, patch:{}};
+    return {type:'reply', key:'ask_dob', lang:L, patch:{name, stage:'p_dob'}};
+  }
+  if(stage==='p_dob'){
+    const dob=saharaParseDob(raw, now);
+    if(!dob) return {type:'reply', key:'ask_dob_again', lang:L, patch:{}};
+    return {type:'reply', key:'ask_eid', lang:L, patch:{dob, stage:'p_eid'}};
+  }
+  if(stage==='p_eid'){
+    const eid=saharaParseEmiratesId(raw);
+    if(!eid) return {type:'reply', key:'ask_eid_again', lang:L, patch:{}};
+    return {type:'reply', key:'registered', lang:L, options:saharaPayOptions(L), patch:{eid, stage:'p_pay'}, save:'new'};
+  }
+  if(stage==='p_pay'){
+    const pay=saharaPayChoice(raw);
+    if(pay==='cash') return {type:'reply', key:'cash_ok', lang:L, patch:{payment:'cash', stage:'p_ready'}};
+    if(pay==='insurance'){
+      // "Insurance – Daman" in one go: read the insurer straight away.
+      const hit=saharaMatchInsurance(raw, insurers);
+      if(hit.length) return insuranceResult({...c, payment:'insurance'}, L, hit, att);
+      return {type:'reply', key:'ask_insurance', lang:L, patch:{payment:'insurance', stage:'p_ins'}};
+    }
+    // A question instead of a choice: the AI answers it; the payment question waits.
+    return {type:'pass', lang:L, patch:{}};
+  }
+  if(stage==='p_ins'){
+    // A card photo: it goes to the team with the image (they verify the plan).
+    if(attachment==='image' && att && !saharaMatchInsurance(raw, insurers).length)
+      return handover({...c, attachment:att}, L, {category:'patient', reason:'insurance'}, 'handover_insurance');
+    const hit=saharaMatchInsurance(raw, insurers);
+    if(hit.length) return insuranceResult(c, L, hit, att);
+    if(saharaPayChoice(raw)==='cash') return {type:'reply', key:'cash_ok', lang:L, patch:{payment:'cash', stage:'p_ready'}};
+    return handover({...c, attachment:att, insurer:raw.slice(0,120)}, L, {category:'patient', reason:'insurance'}, 'handover_insurance');
+  }
+  if(stage==='p_ready') return {type:'pass', lang:L, patch:{}};
+  return {type:'pass', lang:L, patch:{}};
+}
+
+function toWho(c, l){
+  return {type:'reply', key:'who', lang:l, options:saharaWhoOptions(l), patch:{lang:l, stage:'who', unclear:0}};
+}
+function startCategory(c, cat, L, raw, known){
+  const base={lang:L, category:cat};
+  if(cat==='patient'){
+    if(known && (known.name||known.file_no))
+      return {type:'reply', key:'welcome_back', vars:{name:known.name||''}, lang:L, options:saharaPayOptions(L),
+        patch:{...base, patient:'existing', name:known.name||c.name||'', file_no:known.file_no||'', stage:'p_pay'}};
+    return {type:'reply', key:'ask_patient_type', lang:L, options:saharaPatientTypeOptions(L), patch:{...base, stage:'p_type'}};
+  }
+  if(cat==='lab'){
+    const lt=saharaLabType(raw);
+    const next={...c, ...base, lab_type:lt||c.lab_type||''};
+    if(!next.name) return {type:'reply', key:'lab_intro', lang:L, patch:{...base, lab_type:next.lab_type, stage:'l_name'}};
+    return {type:'reply', key:'lab_ask_id', lang:L, options:[{title:SAHARA_TEXT[L].btn_this_number, value:'SAHARA_THIS_NUMBER'}], patch:{...base, lab_type:next.lab_type, stage:'l_id'}};
+  }
+  // Non-patient: the first message already says what it is about (unless it was only a tap).
+  const purpose=raw && !/^SAHARA_/.test(raw) && saharaNorm(raw).split(' ').length>=3 ? raw.slice(0,500) : '';
+  const next={...c, ...base, purpose:purpose||c.purpose||''};
+  if(next.name) return next.purpose ? npHandover(next, L) : {type:'reply', key:'np_ask_purpose', lang:L, patch:{...base, stage:'n_purpose'}};
+  return {type:'reply', key:'np_intro', lang:L, patch:{...base, purpose:next.purpose, stage:'n_name'}};
+}
+function labHandover(c, L){
+  return handover(c, L, {category:'lab', reason:'lab', priority:c.lab_type==='result'?1:0}, 'lab_thanks');
+}
+function npHandover(c, L){
+  return handover(c, L, {category:c.category||'other', reason:'non_patient'}, 'np_thanks');
+}
+function insuranceResult(c, L, rows, att){
+  if(rows.some(r=>Number(r.preapproval_required)===1 || r.preapproval_required===true))
+    return handover({...c, attachment:att, insurer:rows[0].provider_name||''}, L, {category:'patient', reason:'insurance'}, 'handover_insurance');
+  return {type:'reply', key:'insurance_ok', lang:L, insurance:rows, patch:{payment:'insurance', insurer:rows[0].provider_name||'', stage:'p_ready'}};
+}
+function handover(c, L, card, key){
+  return {type:'handover', key, lang:L, card:{priority:0, ...card}, patch:{...pick(c), stage:'handed_over', category:card.category||c.category||''}};
+}
+function pick(c){
+  const out={};
+  for(const k of ['name','file_no','mobile','lab_type','purpose','attachment','insurer']) if(c[k]!==undefined) out[k]=c[k];
+  return out;
+}
+
+// What the patient is told for this step (deterministic copy; Malayalam / Hindi are localized by
+// worker.js from the English text).
+export function saharaText(key, lang='en', vars={}){
+  const T=SAHARA_TEXT[lang]||SAHARA_TEXT.en;
+  let s=T[key] ?? SAHARA_TEXT.en[key] ?? '';
+  vars={...vars};
+  if(vars.name_sep===undefined) vars.name_sep=String(vars.name||'').trim()?(lang==='ar'?'، ':', '):'';
+  for(const [k,v] of Object.entries(vars||{})) s=s.split(`{${k}}`).join(String(v??''));
+  return s.replace(/\s+,/g,',').replace(/ {2,}/g,' ').trim();
+}
+
+// Handover card fields from the state.
+export function saharaCardSummary(ctx, card, history=[]){
+  const lines=[];
+  const cat=card.category||ctx.category||'other';
+  lines.push(`Category: ${SAHARA_CATEGORY_LABELS[cat]||cat}`);
+  lines.push(`Reason: ${SAHARA_REASON_LABELS[card.reason]||card.reason||'-'}`);
+  if(ctx.name) lines.push(`Name: ${ctx.name}`);
+  if(ctx.file_no) lines.push(`File no: ${ctx.file_no}`);
+  if(ctx.mobile) lines.push(`Registered mobile: ${ctx.mobile==='whatsapp'?'this WhatsApp number':ctx.mobile}`);
+  if(ctx.lab_type) lines.push(`Lab request: ${SAHARA_TEXT.en.lab_types[ctx.lab_type]||ctx.lab_type}`);
+  if(ctx.purpose) lines.push(`Purpose: ${ctx.purpose}`);
+  if(ctx.insurer) lines.push(`Insurance: ${ctx.insurer}`);
+  if(ctx.payment) lines.push(`Payment: ${ctx.payment}`);
+  if(ctx.attachment) lines.push(`Attachment: ${ctx.attachment}`);
+  const recent=(history||[]).filter(h=>h && h.role==='user' && String(h.content||'').trim()).slice(-4).map(h=>String(h.content).trim().slice(0,160));
+  if(recent.length) lines.push(`Recent messages: ${recent.join(' | ')}`);
+  return lines.join('\n');
+}
+export function saharaCardLabels(card){
+  const labels=['human-requested', `sahara-${card.category||'other'}`];
+  if(card.priority) labels.push('priority');
+  if(card.reason==='emergency') labels.push('urgent');
+  return labels;
+}
+
+// The rating after a visit: 1–5 → 'high' (4–5, review link) | 'low' (1–3, complaint card) | ''.
+export function saharaRating(text){
+  const m=String(text||'').trim().match(/^(?:SAHARA_RATE:)?([1-5])(?:\s*(?:\/\s*5|stars?|⭐+))?$/i);
+  if(!m) return null;
+  const n=Number(m[1]);
+  return {n, band:n>=4?'high':'low'};
+}
+export function saharaRatingOptions(){
+  return [1,2,3,4,5].map(n=>({title:`${'⭐'.repeat(n)} ${n}`, value:`SAHARA_RATE:${n}`}));
+}
+
+// The extra AI rules for Sahara chats (appended to the Healthcare system prompt).
+export function saharaPromptRules(lang='en'){
+  return `\n\nSAHARA MEDICAL CENTRE STYLE: You are Sahara Medical Centre's AI assistant on WhatsApp. Reply short and warm, like a kind receptionist, in the patient's language and style — ${SAHARA_LANG_NAMES[lang]||'English'} unless they write otherwise; mirror Manglish (Malayalam in English letters) or Arabizi (Arabic in English letters) when they use it. Answer off-menu questions naturally (parking, location, hours, wait time, payment methods, general services) using ONLY the clinic data above, then guide back to the goal, e.g. "Shall I book that for you?". Remember what the patient already told you and never ask for the same detail twice. If the answer is not in the data, reply exactly that you will check with the team ("Let me check with our team") — never guess. Never give medical advice, a diagnosis, medicine names or dosages, or any opinion on reports or results. Never share, send or interpret lab reports or values. Never mention offers or discounts. Map a visit reason to a department only, without suggesting what the condition is.`;
+}
+export function saharaNotInDataReply(text){
+  return /let me check with our team|check with (our|the) team|not (verified|available in (our|the) (data|records))/i.test(String(text||''));
+}
+
+// ── Copy ─────────────────────────────────────────────────────────────────────────────────────
+export const SAHARA_TEXT={
+  en:{
+    greeting:"Hello and welcome to Sahara Medical Centre 👋\nI'm Sahara's AI assistant. Please choose your language:",
+    who:'How can we help you today?',
+    who_options:{patient:'Patient / Appointment', lab:'Lab Test / Reports', job:'Job / CV', hr:'HR / Staff matter', business:'Supplier / Business', other:'Other'},
+    who_else:'Sure — what is it about?',
+    ask_unclear:'Are you a patient, or contacting us for something else?',
+    btn_patient:'I am a patient', btn_else:'Something else',
+    ask_patient_type:'Are you a new patient, or have you visited Sahara before?',
+    btn_new:'New patient', btn_existing:'Existing patient',
+    welcome_back:'Welcome back{name_sep}{name} 😊 We found your record. Will you pay by cash or insurance?',
+    ask_file:'Please share your file number or the mobile number registered with us.',
+    consent:'Before I save your details: Sahara Medical Centre will store your name, date of birth and Emirates ID to manage your appointments, on UAE-hosted systems. Do you agree?',
+    btn_agree:'I agree', btn_decline:'No, thanks',
+    consent_declined:"No problem — I won't save any details. I can still answer your questions, and our reception can book for you at the clinic or by phone.",
+    ask_full_name:'Thank you. What is the patient\'s full name?',
+    ask_dob:'And the date of birth? (for example 14/03/1990)',
+    ask_dob_again:'Sorry, I could not read that date. Please send it like 14/03/1990.',
+    ask_eid:'Please share the Emirates ID number (784-XXXX-XXXXXXX-X).',
+    ask_eid_again:'That does not look like an Emirates ID. It has 15 digits and starts with 784 — for example 784-1990-1234567-1.',
+    registered:"Thank you, you're registered ✅ Will you pay by cash or insurance?",
+    ask_payment:'Will you pay by cash or insurance?',
+    btn_cash:'Cash / Card', btn_insurance:'Insurance',
+    cash_ok:'Great. Which department or doctor would you like to see? You can also tell me the reason for your visit.',
+    ask_insurance:'Please send a clear photo of the front of your insurance card, or type your insurance company and plan.',
+    ins_accepted:'Good news — we accept this insurance:', ins_covered:'Covers',
+    ins_estimate_note:'Your exact copay is confirmed at reception. Which department or doctor would you like to see?',
+    insurance_ok:'',
+    handover_insurance:'Thank you. Our team will check your insurance{and_approval} and get back to you here {eta}.',
+    lab_intro:'Sure, our lab team will help you. May I have the patient\'s full name?',
+    lab_ask_id:'Please share the file number or the mobile number registered with us.',
+    btn_this_number:'Use this number',
+    lab_ask_type:'What do you need help with?',
+    lab_types:{status:'Report status / collect', booking:'Book a lab test', home:'Home sample collection', result:'Question about a result'},
+    lab_thanks:'Thank you, our lab team will assist you shortly {eta}.',
+    np_intro:'Sure. May I have your name, please?',
+    np_ask_purpose:'Please tell us briefly what it is about. You can attach a file (CV, proposal) too.',
+    np_thanks:"Passed to our team, they'll contact you during office hours.",
+    ask_name:'May I have your full name, please?',
+    handover:'Connecting you to our team 🙏 Someone will reply here {eta}.',
+    handover_unclear:"Sorry, I didn't quite catch that. Connecting you to our team — someone will reply here {eta}.",
+    emergency:'⚠️ This may need urgent medical care. Please call 998 (Ambulance) now or go to the nearest Emergency Room. Do not wait for a reply here.\n\nOur team has been alerted.',
+    eta_soon:'within about {mins} minutes', eta_morning:'first thing in the morning (we are closed now)',
+    rating_ask:'Thank you for visiting Sahara Medical Centre today 🙏 How was your experience? Please rate us from 1 to 5.',
+    rating_high:'Thank you so much! 😊 It would mean a lot if you shared it on Google: {link}',
+    rating_high_nolink:'Thank you so much! 😊 We are glad you had a good visit.',
+    rating_low:"We're sorry it wasn't better. Our team will contact you to make it right.",
+  },
+  ar:{
+    greeting:'مرحباً بكم في مركز صحارى الطبي 👋\nأنا المساعد الذكي لمركز صحارى. يرجى اختيار اللغة:',
+    who:'كيف يمكننا مساعدتك اليوم؟',
+    who_options:{patient:'مريض / موعد', lab:'تحاليل / تقارير', job:'وظيفة / سيرة ذاتية', hr:'شؤون الموظفين', business:'مورد / أعمال', other:'أخرى'},
+    who_else:'بالتأكيد — ما الموضوع؟',
+    ask_unclear:'هل أنت مريض، أم تتواصل معنا لأمر آخر؟',
+    btn_patient:'أنا مريض', btn_else:'أمر آخر',
+    ask_patient_type:'هل أنت مريض جديد، أم زرت مركز صحارى من قبل؟',
+    btn_new:'مريض جديد', btn_existing:'مريض مسجل',
+    welcome_back:'أهلاً بعودتك{name_sep}{name} 😊 وجدنا ملفك. هل الدفع نقداً أم عن طريق التأمين؟',
+    ask_file:'يرجى إرسال رقم الملف أو رقم الجوال المسجل لدينا.',
+    consent:'قبل حفظ بياناتك: سيحفظ مركز صحارى الطبي اسمك وتاريخ ميلادك ورقم الهوية الإماراتية لإدارة مواعيدك، على أنظمة مستضافة في الإمارات. هل توافق؟',
+    btn_agree:'أوافق', btn_decline:'لا، شكراً',
+    consent_declined:'لا مشكلة — لن أحفظ أي بيانات. يمكنني الإجابة عن أسئلتك، ويمكن للاستقبال الحجز لك في المركز أو بالهاتف.',
+    ask_full_name:'شكراً. ما الاسم الكامل للمريض؟',
+    ask_dob:'وتاريخ الميلاد؟ (مثال 14/03/1990)',
+    ask_dob_again:'عذراً، لم أتمكن من قراءة التاريخ. يرجى إرساله بهذا الشكل 14/03/1990.',
+    ask_eid:'يرجى إرسال رقم الهوية الإماراتية (784-XXXX-XXXXXXX-X).',
+    ask_eid_again:'هذا لا يبدو رقم هوية إماراتية. يتكون من 15 رقماً ويبدأ بـ 784 — مثال 784-1990-1234567-1.',
+    registered:'شكراً، تم تسجيلك ✅ هل الدفع نقداً أم عن طريق التأمين؟',
+    ask_payment:'هل الدفع نقداً أم عن طريق التأمين؟',
+    btn_cash:'نقداً / بطاقة', btn_insurance:'تأمين',
+    cash_ok:'ممتاز. أي قسم أو طبيب تود زيارته؟ يمكنك أيضاً إخباري بسبب الزيارة.',
+    ask_insurance:'يرجى إرسال صورة واضحة لوجه بطاقة التأمين، أو كتابة اسم شركة التأمين والخطة.',
+    ins_accepted:'خبر جيد — نقبل هذا التأمين:', ins_covered:'يشمل',
+    ins_estimate_note:'يتم تأكيد نسبة التحمل في الاستقبال. أي قسم أو طبيب تود زيارته؟',
+    insurance_ok:'',
+    handover_insurance:'شكراً. سيتحقق فريقنا من تأمينك{and_approval} ويرد عليك هنا {eta}.',
+    lab_intro:'بالتأكيد، سيساعدك فريق المختبر. ما الاسم الكامل للمريض؟',
+    lab_ask_id:'يرجى إرسال رقم الملف أو رقم الجوال المسجل لدينا.',
+    btn_this_number:'استخدم هذا الرقم',
+    lab_ask_type:'بماذا يمكننا مساعدتك؟',
+    lab_types:{status:'حالة التقرير / استلام', booking:'حجز تحليل', home:'سحب عينة من المنزل', result:'سؤال عن نتيجة'},
+    lab_thanks:'شكراً لك، سيساعدك فريق المختبر قريباً {eta}.',
+    np_intro:'بالتأكيد. ما اسمك من فضلك؟',
+    np_ask_purpose:'يرجى إخبارنا باختصار عن الموضوع. يمكنك إرفاق ملف (سيرة ذاتية، عرض).',
+    np_thanks:'تم تحويل طلبك إلى فريقنا، وسيتواصلون معك خلال ساعات العمل.',
+    ask_name:'ما اسمك الكامل من فضلك؟',
+    handover:'جارٍ تحويلك إلى فريقنا 🙏 سيرد عليك أحدهم هنا {eta}.',
+    handover_unclear:'عذراً، لم أفهم تماماً. جارٍ تحويلك إلى فريقنا — سيرد عليك أحدهم هنا {eta}.',
+    emergency:'⚠️ قد تحتاج هذه الحالة إلى رعاية طبية عاجلة. يرجى الاتصال بالإسعاف 998 الآن أو التوجه إلى أقرب قسم طوارئ. لا تنتظر الرد هنا.\n\nتم تنبيه فريقنا.',
+    eta_soon:'خلال {mins} دقائق تقريباً', eta_morning:'صباح الغد أول شيء (نحن مغلقون الآن)',
+    rating_ask:'شكراً لزيارتك مركز صحارى الطبي اليوم 🙏 كيف كانت تجربتك؟ يرجى التقييم من 1 إلى 5.',
+    rating_high:'شكراً جزيلاً! 😊 يسعدنا أن تشاركنا تقييمك على جوجل: {link}',
+    rating_high_nolink:'شكراً جزيلاً! 😊 يسعدنا أن زيارتك كانت جيدة.',
+    rating_low:'نأسف لأن التجربة لم تكن أفضل. سيتواصل معك فريقنا لتصحيح ذلك.',
+  },
+};

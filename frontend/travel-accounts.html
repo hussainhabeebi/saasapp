@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Leadvyne · Travel Accounts</title>
+<meta name="theme-color" content="#0369A1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="travel-kit.css?v=2">
+<!-- 💼 Travel Agency → Finance → Trip Accounts (server: cloudflare-worker/travel-accounts*.js).
+     Opened inside the dashboard's travel workspace with ?client=&token=&embed=1. Only for travel-agency
+     accounts. Money per trip (sales, supplier costs, receipts, refunds), supplier accounts, reports,
+     cash book and day close, approvals, month end, and the books (optional). -->
+<style>
+:root{
+  --bg:#EFF8FF;--card:#FFFFFF;--ink:#0B2540;--muted:#5B7C93;
+  --accent:#0369A1;--accent-ink:#075985;--accent-soft:#E0F2FE;
+  --line:#DBEAFE;--ls:#BAE6FD;--red:#DC2626;--red-soft:#FEE2E2;--green:#047857;--green-soft:#D1FAE5;--amber:#B45309;--amber-soft:#FEF3C7;
+  --shadow:0 1px 3px rgba(0,0,0,.05),0 4px 12px rgba(0,0,0,.06);
+  --r:14px;--mono:"JetBrains Mono",monospace;--disp:"Space Grotesk",sans-serif;--body:"Inter",sans-serif;
+}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html,body{min-height:100%;background:var(--bg);color:var(--ink);font-family:var(--body);font-size:14.5px;-webkit-font-smoothing:antialiased}
+#tabs{background:var(--card);border-bottom:1px solid var(--line);display:flex;padding:0 14px;overflow-x:auto;position:sticky;top:0;z-index:20}
+.tab{font-family:var(--disp);font-size:13px;font-weight:600;padding:12px 14px;border:none;background:none;cursor:pointer;color:var(--muted);border-bottom:2.5px solid transparent;white-space:nowrap}
+.tab.active{color:var(--accent-ink);border-bottom-color:var(--accent)}
+.tab .n{background:var(--red);color:#fff;border-radius:999px;font-size:10.5px;padding:1px 6px;margin-left:4px}
+main{max-width:1280px;margin:0 auto;padding:18px 16px 70px}
+h2{font-family:var(--disp);font-size:19px;margin-bottom:4px}
+h3{font-family:var(--disp);font-size:15px;margin:0 0 10px}
+.sub{color:var(--muted);font-size:12.5px;margin-bottom:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:16px;margin-bottom:14px}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));margin-bottom:14px}
+.cols{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;text-align:left;font:inherit;color:inherit}
+button.stat{cursor:pointer}button.stat:hover{border-color:var(--ls)}
+.stat .l{font-size:11.5px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.03em}
+.stat .v{font-family:var(--disp);font-size:22px;font-weight:700;margin-top:4px}
+.stat .s{font-size:11.5px;color:var(--muted)}
+.stat.warn .v{color:var(--amber)}.stat.bad .v{color:var(--red)}.stat.good .v{color:var(--green)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.sp{flex:1}
+.btn{font:600 13px var(--body);border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:7px 12px;cursor:pointer;white-space:nowrap}
+.btn:hover{background:var(--bg)}
+.btn.p{background:var(--accent);border-color:var(--accent);color:#fff}.btn.p:hover{background:var(--accent-ink)}
+.btn.d{color:var(--red);border-color:#FCA5A5}.btn.sm{padding:4px 9px;font-size:12px}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+input,select,textarea{font:inherit;font-size:13.5px;border:1px solid var(--ls);border-radius:8px;padding:7px 9px;background:#fff;color:var(--ink);width:100%}
+textarea{min-height:60px;resize:vertical}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);font-weight:600}
+.fg{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
+.fg .wide{grid-column:1/-1}
+.chk{flex-direction:row!important;align-items:center;gap:6px!important}.chk input{width:auto}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th{text-align:left;font-size:11.5px;color:var(--muted);font-weight:600;padding:8px;border-bottom:1px solid var(--line);white-space:nowrap;background:#F8FBFF}
+td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+td.n,th.n{text-align:right;font-family:var(--mono);font-size:12.5px;white-space:nowrap}
+tr.click{cursor:pointer}tr.click:hover td{background:#F5FAFF}
+tr.off td{color:var(--muted);text-decoration:line-through}
+tfoot td{font-weight:700;background:#F8FBFF}
+.tw{overflow-x:auto}
+.pill{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent-ink);white-space:nowrap}
+.pill.g{background:var(--green-soft);color:var(--green)}.pill.r{background:var(--red-soft);color:var(--red)}.pill.a{background:var(--amber-soft);color:var(--amber)}.pill.m{background:#EEF2F6;color:#475569}
+.muted{color:var(--muted)}.mono{font-family:var(--mono);font-size:12.5px}
+.neg{color:var(--red)}.pos{color:var(--green)}
+#ov{position:fixed;inset:0;background:rgba(11,37,64,.45);display:none;z-index:50;overflow-y:auto;padding:30px 12px}
+#ov.open{display:block}
+.modal{background:var(--card);border-radius:var(--r);max-width:1000px;margin:0 auto;box-shadow:0 20px 50px rgba(0,0,0,.25)}
+.modal.narrow{max-width:560px}
+.mh{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.mh h3{margin:0;flex:1}
+.mb{padding:16px 18px}
+.mf{display:flex;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--line);flex-wrap:wrap}
+.box{border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px;background:#FAFCFF}
+.seg{display:inline-flex;border:1px solid var(--ls);border-radius:8px;overflow:hidden}.seg button{border:none;background:#fff;padding:6px 12px;font:600 12.5px var(--body);cursor:pointer;color:var(--muted)}.seg button.on{background:var(--accent);color:#fff}
+.ck{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-bottom:1px solid var(--line)}.ck .i{font-size:16px}
+.err{color:var(--red);font-size:12.5px;margin-top:8px;min-height:1em}
+.help{font-size:12px;color:var(--muted);margin-top:4px}
+details summary{cursor:pointer;font-weight:600;font-size:13px;color:var(--accent-ink);margin:6px 0}
+@media(max-width:640px){tfoot{display:none}main{padding:12px 10px 60px}.stat .v{font-size:19px}.cols{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<nav id="tabs" style="display:none"></nav>
+<main id="app"></main>
+<div id="ov"><div id="modal"></div></div>
+<script src="travel-kit.js?v=2"></script>
+<script>
+const WORKER_BASE='https://leadvyne-api-proxy.leadvyne.workers.dev';
+const params=new URLSearchParams(location.search);
+const clientId=params.get('client')||'', token=params.get('token')||'', embedded=params.get('embed')==='1';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const today=()=>new Date().toISOString().slice(0,10);
+const S={tab:'overview', me:null, cache:{}, tripsAll:false, q:'', rep:'trip_pl', repBy:'salesperson', from:'', to:'', month:today().slice(0,7), cbDate:today(), cbBranch:''};
+const cur=()=>S.me?.currency||'QAR';
+const num=n=>Number(n||0).toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:2});
+const money=n=>`${cur()} ${num(n)}`;
+const fdate=iso=>{ if(!iso) return '—'; try{ return new Date(String(iso).slice(0,10)+'T00:00:00Z').toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric',timeZone:'UTC'}); }catch(e){ return iso; } };
+const fdt=iso=>{ if(!iso) return ''; try{ return new Date(iso).toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}); }catch(e){ return iso; } };
+const cap=s=>s?String(s).charAt(0).toUpperCase()+String(s).slice(1).replace(/_/g,' '):'';
+const can=k=>!!S.me?.can?.[k];
+const toast=m=>TK.toast(m);
+async function api(method,path,body){
+  const init={method,headers:{Authorization:'Bearer '+token}};
+  if(body!==undefined){ init.headers['Content-Type']='application/json'; init.body=JSON.stringify(body); }
+  const r=await fetch(WORKER_BASE+path,init); const d=await r.json().catch(()=>({}));
+  if(!r.ok){ const e=new Error(d.error||('HTTP '+r.status)); e.data=d; e.status=r.status; throw e; }
+  return d;
+}
+function openModal(html,narrow){ $('modal').className='modal'+(narrow?' narrow':''); $('modal').innerHTML=html; $('ov').classList.add('open'); }
+function closeModal(){ $('ov').classList.remove('open'); $('modal').innerHTML=''; }
+$('ov').addEventListener('click',e=>{ if(e.target.id==='ov') closeModal(); });
+document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&$('ov').classList.contains('open')) closeModal(); });
+const statusPill=s=>{ const m={confirmed:'g',completed:'g',advance_paid:'a',cancelled:'r',quoted:'m',requested:'m',contacted:'m'}; return `<span class="pill ${m[s]||''}">${esc(cap(s==='completed'?'travelled':s))}</span>`; };
+const signed=n=>`<span class="${n<0?'neg':''}">${num(n)}</span>`;
+
+/* ── tabs ── */
+const TABS=[['overview','🏠 Overview'],['trips','🧳 Trips'],['suppliers','🏨 Suppliers'],['reports','📊 Reports',c=>c.reports],['cash','💵 Cash book',c=>c.dayclose],['approvals','✅ Approvals'],['month','📅 Month end',c=>c.reports],['settings','⚙️ Settings',c=>c.settings]];
+function renderTabs(){
+  const n=S.cache.overview?.approvals||0;
+  $('tabs').style.display='flex';
+  $('tabs').innerHTML=TABS.filter(t=>!t[2]||t[2](S.me.can)).map(([k,l])=>`<button class="tab${S.tab===k?' active':''}" onclick="go('${k}')">${l}${k==='approvals'&&n?`<span class="n">${n}</span>`:''}</button>`).join('');
+}
+function go(tab){ S.tab=tab; renderTabs(); render(); try{ window.scrollTo(0,0); }catch(e){} }
+async function render(){
+  const app=$('app'), tab=S.tab;
+  if(!S.cache[tab]) app.innerHTML=TK.skeleton(tab==='overview'?'page':'list');
+  try{
+    const html=await ({overview:vOverview,trips:vTrips,suppliers:vSuppliers,reports:vReports,cash:vCash,approvals:vApprovals,month:vMonth,settings:vSettings}[tab])();
+    if(S.tab!==tab) return;
+    app.innerHTML=html; S.cache[tab]=true; after(tab);
+  }catch(e){ if(S.tab===tab) app.innerHTML=TK.state({...TK.errorText(e),action:{label:'Try again',fn:()=>render()}}); }
+}
+function after(tab){
+  if(tab==='trips') tripsBulk();
+}
+
+/* ── 🏠 overview ── */
+async function vOverview(){
+  const o=await api('GET','/travel-acc/overview'); S.cache.overview=o; S.ov=o; renderTabs();
+  const mgr=can('reports');
+  const stat=(l,v,s,cls,fn)=>`<button class="stat ${cls||''}" ${fn?`onclick="${fn}"`:''}><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s||''}</div></button>`;
+  const due7=o.pay_list?.total||0;
+  return `<h2>💼 Trip Accounts</h2><div class="sub">The money side of your trips — who owes you, who you owe, what you keep. Amounts in ${esc(cur())}.</div>
+  <div class="grid">
+    ${stat('Deposits held',money(o.deposits),'money for trips not travelled yet — not profit','', "showReport('deposits')")}
+    ${stat('Customers owe',money(o.customer_due),`${o.customer_due_count} trip${o.customer_due_count===1?'':'s'} with a balance`,o.customer_due>0?'warn':'',"go('trips')")}
+    ${mgr?stat(`Suppliers due ≤ ${esc(o.pay_list?.until?fdate(o.pay_list.until):'7 days')}`,money(due7),`owed in total ${money(o.suppliers_total)}`,due7>0?'warn':'',"showReport('pay_list')"):''}
+    ${mgr?stat('Profit this month',money(o.month?.profit?.profit),`on sales of ${money(o.month?.profit?.sales)}`,(o.month?.profit?.profit||0)<0?'bad':'good',"showReport('trip_pl')"):''}
+    ${o.approvals?stat('Waiting for approval',o.approvals,'discounts, refunds, supplier payments','bad',"go('approvals')"):''}
+  </div>
+  <div class="cols">
+    <div class="card"><div class="row"><h3>⏰ Balance reminders due</h3><span class="sp"></span>${o.reminders.length?`<button class="btn sm p" onclick="sendReminders()">💬 Send on WhatsApp</button>`:''}</div>
+      <div class="help" style="margin-bottom:8px">Customers travelling soon who still owe money (at ${esc((S.me.settings?.reminders?.days||[30,14,7]).join(' / '))} days before travel). Sent automatically each morning when WhatsApp is connected; otherwise send them here.</div>
+      ${o.reminders.length?`<div class="tw"><table><tr><th>Customer</th><th>Travels</th><th class="n">Balance</th><th></th></tr>${o.reminders.map(r=>`<tr class="click" onclick="openTrip(${r.trip_id})"><td><b>${esc(r.name)}</b><div class="muted" style="font-size:12px">${esc(r.package)}</div></td><td>${fdate(r.depart_date)}<div class="muted" style="font-size:12px">in ${r.days_left} days</div></td><td class="n">${num(r.balance)}</td><td>${r.status==='queued'?'<span class="pill a">to send</span>':''}</td></tr>`).join('')}</table></div>`
+        :TK.state({icon:'✅',title:'No reminders due today'})}
+    </div>
+    ${mgr?`<div class="card"><div class="row"><h3>🏨 Pay these suppliers</h3><span class="sp"></span><button class="btn sm" onclick="showReport('pay_list')">All</button></div>
+      ${o.pay_list.rows.length?`<div class="tw"><table><tr><th>Supplier</th><th>Due</th><th class="n">Amount</th></tr>${o.pay_list.rows.slice(0,12).map(b=>`<tr class="click" onclick="openSupplier(${b.supplier_id})"><td><b>${esc(b.supplier)}</b><div class="muted" style="font-size:12px">${esc(b.text)}</div></td><td>${b.overdue?'<span class="pill r">overdue</span> ':''}${fdate(b.due)}</td><td class="n">${num(b.open)}</td></tr>`).join('')}</table></div>`:TK.state({icon:'✅',title:'Nothing due this week'})}
+    </div>`:''}
+    ${mgr?`<div class="card"><h3>💧 Cash needed</h3><div class="help" style="margin-bottom:8px">Supplier bills falling due vs what customers travelling in the same window still owe.</div>
+      <table><tr><th>Next</th><th class="n">To pay suppliers</th><th class="n">To collect</th><th class="n">Gap</th></tr>${o.cash_needed.map(w=>`<tr><td>${w.days} days</td><td class="n">${num(w.supplier_due)}</td><td class="n">${num(w.customer_due)}</td><td class="n">${signed(w.gap)}</td></tr>`).join('')}</table></div>`:''}
+    ${mgr?`<div class="card"><div class="row"><h3>🚩 Needs a look</h3><span class="sp"></span>${o.trips_ready_to_close?`<span class="pill g">${o.trips_ready_to_close} trip${o.trips_ready_to_close===1?'':'s'} ready to close</span>`:''}</div>
+      ${o.exceptions.length?o.exceptions.slice(0,12).map(x=>`<div class="ck" ${x.trip_id?`style="cursor:pointer" onclick="openTrip(${x.trip_id})"`:''}><span class="i">${x.level==='high'?'🔴':'🟠'}</span><div><b>${esc(x.name||'')}</b> ${esc(x.package||'')}<div style="font-size:12.5px">${esc(x.text)}</div></div></div>`).join(''):TK.state({icon:'✅',title:'All clear',text:'No losses, unpaid travellers or missing costs.'})}</div>`:''}
+    <div class="card"><h3>🧳 Travelling in the next 2 weeks with a balance</h3>
+      ${o.travelling_soon.length?`<table><tr><th>Customer</th><th>Travels</th><th class="n">Balance</th></tr>${o.travelling_soon.map(r=>`<tr class="click" onclick="openTrip(${r.trip_id})"><td><b>${esc(r.name)}</b><div class="muted" style="font-size:12px">${esc(r.package)}</div></td><td>${fdate(r.depart_date)}</td><td class="n">${num(r.balance)}</td></tr>`).join('')}</table>`:TK.state({icon:'✅',title:'Everyone travelling soon has paid'})}
+    </div>
+  </div>`;
+}
+async function sendReminders(){
+  const r=await api('GET','/travel-acc/reminders'); const rows=r.rows.filter(x=>x.status!=='sent');
+  if(!rows.length) return toast('Nothing to send.');
+  // Each person's own trip, date and balance go into their message; opening it marks the reminder sent.
+  TK.message(rows.map(x=>({name:x.name, phone:x.phone, row:x, vars:{package:x.package, date:fdate(x.depart_date), balance:money(x.balance), days:x.days_left, agency:r.agency}})), r.text,
+    {title:'Balance reminders', onOpen:c=>{ api('POST','/travel-acc/reminders/mark',{trip_id:c.row.trip_id,stage:c.row.stage}).catch(()=>{}); S.cache={}; }});
+}
+
+/* ── 🧳 trips ── */
+async function vTrips(){
+  const d=await api('GET','/travel-acc/trips'+(S.tripsAll?'?all=1':'')); S.trips=d.rows;
+  const q=S.q.trim().toLowerCase(), rows=d.rows.filter(r=>!q||[r.name,r.package,r.phone,r.assigned_to].some(v=>String(v||'').toLowerCase().includes(q)));
+  const tot=k=>rows.filter(r=>r.recorded||r.cancelled).reduce((s,r)=>s+(r[k]||0),0);
+  return `<div class="row" style="margin-bottom:12px"><h2 style="margin:0">🧳 Trips</h2><span class="sp"></span>
+    <input id="tq" placeholder="Search name, package, phone…" value="${esc(S.q)}" style="max-width:260px" oninput="S.q=this.value;clearTimeout(window._tq);window._tq=setTimeout(()=>render().then(()=>{const i=$('tq');i.focus();i.setSelectionRange(i.value.length,i.value.length)}),250)">
+    <label class="f chk"><input type="checkbox" ${S.tripsAll?'checked':''} onchange="S.tripsAll=this.checked;render()"> All trips</label></div>
+  <div class="sub">Every trip with money on it. Tick <b>All trips</b> to start a trip that has no money yet. Grey numbers are estimates from the quote until the sale is recorded.</div>
+  ${rows.length?`<div class="card tw" style="padding:0"><table id="tripsTable"><thead><tr><th>Customer</th><th>Travels</th><th>Status</th><th class="n">Sales</th><th class="n">Costs</th><th class="n">Profit</th><th class="n">Margin</th><th class="n">Received</th><th class="n">Balance</th></tr></thead><tbody>
+    ${rows.map(r=>{ const e=!r.recorded&&r.estimate; return `<tr class="click" data-id="${r.trip_id}" onclick="openTrip(${r.trip_id})"><td><b>${esc(r.name||'Trip #'+r.trip_id)}</b> ${r.closed?'<span class="pill m">closed</span>':''}<div class="muted" style="font-size:12px">${esc(r.package)}</div></td><td>${fdate(r.depart_date)}</td><td>${statusPill(r.status)}</td>
+      <td class="n ${e?'muted':''}">${num(e?e.sales:r.sales)}</td><td class="n ${e?'muted':''}">${num(e?e.costs:r.costs)}</td><td class="n ${e?'muted':''}">${signed(e?e.profit:r.profit)}</td><td class="n">${e?'':r.margin_pct+'%'}</td><td class="n">${num(r.received)}</td><td class="n">${r.balance>0?`<b>${num(r.balance)}</b>`:'0'}</td></tr>`; }).join('')}
+    </tbody><tfoot><tr><td colspan="3">${rows.length} trips</td><td class="n">${num(tot('sales'))}</td><td class="n">${num(tot('costs'))}</td><td class="n">${signed(tot('profit'))}</td><td></td><td class="n">${num(tot('received'))}</td><td class="n">${num(tot('balance'))}</td></tr></tfoot></table></div>`
+  :TK.state({icon:'🧳',title:q?'No trips match':'No trip money recorded yet',text:q?'Try another name or phone.':'Open a trip and add its sale, supplier costs and the money you receive.',action:q?{label:'Clear search',fn:()=>{S.q='';render();}}:{label:'Show all trips',fn:()=>{S.tripsAll=true;render();}}})}`;
+}
+function tripsBulk(){
+  const tb=document.querySelector('#tripsTable tbody'); if(!tb) return;
+  const pick=ids=>S.trips.filter(r=>ids.includes(String(r.trip_id)));
+  TK.bulk({root:tb, key:'tfTrips', items:'tr[data-id]', id:el=>el.dataset.id, place:el=>el.firstElementChild, barHost:tb.closest('.card'), actions:[
+    {label:'💬 Remind balance', run:ids=>TK.message(pick(ids).filter(r=>r.balance>0).map(r=>({name:r.name,phone:r.phone})),`Dear {name}, a friendly reminder of the balance on your trip. Kindly settle it before travel. Thank you — ${S.me.agency||''}`,{title:'Balance reminder'})},
+    {label:'⬇️ Export', run:ids=>TK.exportCsv('trip-accounts-'+today(),['Trip','Customer','Phone','Package','Travels','Status','Sales','Costs','Profit','Margin %','Received','Balance'],pick(ids).map(r=>[r.trip_id,r.name,r.phone,r.package,r.depart_date,r.status,r.sales,r.costs,r.profit,r.margin_pct,r.received,r.balance]))},
+    {label:'🖨️ Print', run:ids=>TK.print('Trip accounts',['Customer','Package','Travels','Sales','Costs','Profit','Received','Balance'],pick(ids).map(r=>[r.name,r.package,fdate(r.depart_date),num(r.sales),num(r.costs),num(r.profit),num(r.received),num(r.balance)]))},
+  ]});
+}
+
+/* ── one trip ── */
+let T=null;
+async function openTrip(id){
+  try{ T=await api('GET','/travel-acc/trip?id='+id); }catch(e){ return toast(e.message); }
+  const t=T.trip, s=T.summary, closed=!!t.closed_at, sup=new Map(T.suppliers.map(x=>[x.id,x.name]));
+  const lines=k=>T.lines.filter(l=>l.kind===k);
+  const lineRow=l=>`<tr class="${l.status==='cancelled'||l.status==='rejected'?'off':''}"><td>${esc(cap(l.product))}${l.mode==='agent'?' <span class="pill m" title="Only the margin is your revenue">agent</span>':''}${l.status==='pending'?' <span class="pill a">waiting approval</span>':''}<div class="muted" style="font-size:12px">${[l.kind==='cost'&&l.supplier_id?'<b>'+esc(sup.get(l.supplier_id)||'')+'</b>':'', esc(l.description||''), l.ref?esc(l.ref):'', l.due_date?'due '+fdate(l.due_date):'', l.foreign_vat?'Saudi/foreign VAT '+num(l.foreign_vat):''].filter(Boolean).join(' · ')}</div>${l.reason?`<div class="muted" style="font-size:12px">↳ ${esc(l.reason)}</div>`:''}</td>
+    <td class="n">${l.list_amount>l.amount?`<s class="muted">${num(l.list_amount)}</s> `:''}${num(l.amount)}</td><td style="width:1%">${!closed&&can('cancel')&&['active','pending'].includes(l.status)?`<button class="btn sm d" onclick="cancelLine(${l.id})" aria-label="Cancel line">✕</button>`:''}</td></tr>`;
+  const moneyRow=m=>`<tr class="${m.status==='cancelled'||m.status==='rejected'?'off':''}"><td><span class="mono">${esc(m.no)}</span> ${m.kind==='refund'?'<span class="pill r">refund</span>':''}${m.status==='pending'?' <span class="pill a">waiting approval</span>':''}${m.bank_line_id?' <span class="pill g" title="Matched to the bank statement">bank ✓</span>':''}<div class="muted" style="font-size:12px">${fdate(m.date)} · ${esc(m.method)}${m.ref?' · '+esc(m.ref):''}${m.note?' · '+esc(m.note):''} · ${esc(m.created_by)}</div>${m.reason?`<div class="muted" style="font-size:12px">↳ ${esc(m.reason)}</div>`:''}</td>
+    <td class="n">${m.kind==='refund'?'−':''}${num(m.amount)}</td><td style="width:1%;white-space:nowrap">${m.status==='posted'&&m.kind==='receipt'?`<button class="btn sm" onclick="printReceipt(${m.id})" aria-label="Print receipt">🖨️</button>`:''}${!closed&&can('cancel')&&['posted','pending'].includes(m.status)?` <button class="btn sm d" onclick="cancelMoney(${m.id})" aria-label="Cancel">✕</button>`:''}</td></tr>`;
+  const box=(l,v,cls)=>`<div class="stat ${cls||''}"><div class="l">${l}</div><div class="v" style="font-size:18px">${v}</div></div>`;
+  openModal(`<div class="mh"><h3>${esc(t.name||'Trip #'+t.trip_id)} · ${esc(t.package||'')}</h3>${statusPill(t.status)}${closed?'<span class="pill m">closed</span>':''}<button class="btn sm" onclick="closeModal()">✕</button></div>
+  <div class="mb">
+    <div class="muted" style="font-size:12.5px;margin-bottom:10px">${t.depart_date?`Travels ${fdate(t.depart_date)}${t.return_date?' → '+fdate(t.return_date):''} · `:''}${t.pax} pax · ${esc(t.phone||'no mobile')}${t.assigned_to?' · '+esc(t.assigned_to):''}${t.invoice_no?` · Invoice <b class="mono">${esc(t.invoice_no)}</b>`:''}</div>
+    <div class="grid">${s.cancelled?box('Kept (cancelled)',money(s.kept),'warn'):box('Sales',money(s.sales))}${box('Costs',money(s.costs))}${box('Profit',money(s.profit),s.profit<0?'bad':'good')}${box('Received',money(s.received))}${box('Balance due',money(s.balance),s.balance>0?'warn':'')}</div>
+    ${s.vat?`<div class="help" style="margin:-6px 0 10px">${esc(S.me.settings?.vat_name||'VAT')} included in the price: ${money(s.vat)} · revenue in the books ${money(s.revenue)}</div>`:''}
+    ${!s.recorded&&s.estimate&&!closed&&can('sale_lines')?`<div class="box row"><span>The quote says <b>${money(s.estimate.sales)}</b> selling, <b>${money(s.estimate.costs)}</b> cost.</span><span class="sp"></span><button class="btn p sm" onclick="fromQuote()">Use the quoted prices</button></div>`:''}
+    <div class="cols">
+      <div><h3>Sale</h3><table>${lines('sale').map(lineRow).join('')||'<tr><td class="muted">No sale yet</td></tr>'}</table>
+        <h3 style="margin-top:14px">Supplier costs</h3><table>${lines('cost').map(lineRow).join('')||'<tr><td class="muted">No costs yet</td></tr>'}</table></div>
+      <div><h3>Money received</h3><table>${T.money.filter(m=>m.kind!=='supplier_payment').map(moneyRow).join('')||'<tr><td class="muted">Nothing received yet</td></tr>'}</table></div>
+    </div>
+    ${closed?`<div class="box" style="margin-top:12px">🔒 Closed ${fdt(t.closed_at)} by ${esc(t.closed_by)}. Nothing can be added or changed.</div>`:`
+    <div class="box" style="margin-top:14px"><div class="row" style="margin-bottom:10px"><b>Add</b><span class="seg" id="addSeg">${[['sale','Sale',can('sale_lines')],['cost','Supplier cost',can('costs')],['receipt','Receipt',can('receipts')],['refund','Refund',can('refunds')]].filter(x=>x[2]).map(([k,l],i)=>`<button type="button" data-k="${k}" class="${i?'':'on'}" onclick="addKind('${k}')">${l}</button>`).join('')}</span></div><div id="addForm"></div></div>`}
+    <details><summary>More: agent, branch, statement, history</summary>
+      <div class="fg" style="margin:8px 0"><label class="f">B2B agent / sub-agent<input id="tAgent" value="${esc(t.agent)}" placeholder="Leave empty for direct customers"></label>
+        <label class="f">Branch${S.me.branches.length?`<select id="tBranch"><option value="">—</option>${S.me.branches.map(b=>`<option ${b===t.branch?'selected':''}>${esc(b)}</option>`).join('')}</select>`:`<input id="tBranch" value="${esc(t.branch)}">`}</label>
+        <label class="f">&nbsp;<button class="btn" onclick="saveMeta()">Save</button></label></div>
+      <div class="row" style="margin:8px 0"><button class="btn sm" onclick="openCustomer('${esc(T.customer_key)}')">📄 Customer statement</button></div>
+      <table>${T.audit.map(a=>`<tr><td class="muted" style="white-space:nowrap;font-size:12px">${fdt(a.at)}</td><td style="font-size:12.5px"><b>${esc(cap(a.action))}</b> ${esc(a.detail)} <span class="muted">— ${esc(a.by)}</span></td></tr>`).join('')||'<tr><td class="muted">No changes yet</td></tr>'}</table>
+    </details>
+  </div>
+  <div class="mf">${s.sales>0?`<button class="btn" onclick="printInvoice()">🖨️ ${t.invoice_no?'Invoice':'Issue invoice'}</button>`:''}${s.balance>0&&t.phone?`<button class="btn" onclick="remindOne()">💬 Remind balance</button>`:''}
+    ${closed?(can('reopen_trip')?'<button class="btn" onclick="tripClose(false)">Reopen</button>':''):(can('close_trip')?'<button class="btn" onclick="tripClose(true)">🔒 Close trip</button>':'')}</div>`);
+  if(!closed) addKind(document.querySelector('#addSeg button')?.dataset.k||'receipt');
+}
+function addKind(k){
+  document.querySelectorAll('#addSeg button').forEach(b=>b.classList.toggle('on',b.dataset.k===k));
+  const P=S.me.products, M=S.me.methods, sup=T.suppliers, br=S.me.branches;
+  const prod=`<label class="f">Product<select id="aProd">${P.map(p=>`<option value="${p}">${cap(p)}</option>`).join('')}</select></label>`;
+  const mode=`<label class="f">We are<select id="aMode"><option value="principal">Selling it as our own (full price is revenue)</option><option value="agent">Only booking it — agent (margin is revenue)</option></select></label>`;
+  const brSel=br.length?`<label class="f">Branch<select id="aBranch">${br.map(b=>`<option ${b===T.trip.branch?'selected':''}>${esc(b)}</option>`).join('')}</select></label>`:'';
+  let f='';
+  if(k==='sale') f=`<div class="fg">${prod}${mode}<label class="f">Description<input id="aDesc" placeholder="e.g. 6 nights Istanbul, 2 pax"></label><label class="f">List price<input id="aList" type="number" step="0.01" min="0" placeholder="before discount"></label><label class="f">Selling price<input id="aAmt" type="number" step="0.01" min="0"></label><label class="f">Date<input id="aDate" type="date" value="${today()}"></label></div><div class="help">Over ${S.me.settings?.approvals?.discount_pct||0}% discount waits for a manager.</div>`;
+  if(k==='cost') f=`<div class="fg">${prod}${mode}<label class="f">Supplier<input id="aSup" list="supList" placeholder="Airline, hotel, transport…"><datalist id="supList">${sup.map(s=>`<option value="${esc(s.name)}">`).join('')}</datalist></label><label class="f">Amount<input id="aAmt" type="number" step="0.01" min="0"></label><label class="f">Bill date<input id="aDate" type="date" value="${today()}"></label><label class="f">Due to pay by<input id="aDue" type="date"></label><label class="f">Bill / PNR ref<input id="aRef"></label><label class="f">Saudi / foreign VAT in this bill<input id="aFvat" type="number" step="0.01" min="0" placeholder="0"></label><label class="f wide">Description<input id="aDesc"></label></div>`;
+  if(k==='receipt'||k==='refund') f=`<div class="fg"><label class="f">Amount<input id="aAmt" type="number" step="0.01" min="0" ${k==='receipt'&&T.summary.balance>0?`value="${T.summary.balance}"`:''}></label><label class="f">Method<select id="aMethod">${M.map(m=>`<option>${m}</option>`).join('')}</select></label><label class="f">Date<input id="aDate" type="date" value="${today()}" max="${today()}"></label>${brSel}<label class="f">Ref (bank / card)<input id="aRef"></label><label class="f ${k==='refund'?'wide':''}">${k==='refund'?'Reason (required)':'Note'}<input id="aNote"></label></div>${k==='refund'?'<div class="help">Refunds over the limit wait for a manager.</div>':''}`;
+  $('addForm').innerHTML=f+`<div class="row" style="margin-top:10px"><span class="err" id="aErr"></span><span class="sp"></span><button class="btn p" id="aGo" onclick="addSave('${k}')">Add ${k==='cost'?'cost':k}</button></div>`;
+}
+const v=id=>$(id)?.value??'';
+async function addSave(k){
+  const b=$('aGo'); b.disabled=true; $('aErr').textContent='';
+  try{
+    let r;
+    if(k==='sale'||k==='cost') r=await api('POST','/travel-acc/lines',{trip_id:T.trip.trip_id,kind:k,product:v('aProd'),mode:v('aMode'),description:v('aDesc'),amount:v('aAmt'),list_amount:v('aList')||v('aAmt'),line_date:v('aDate'),due_date:v('aDue'),ref:v('aRef'),foreign_vat:v('aFvat'),supplier_name:v('aSup')});
+    else r=await api('POST','/travel-acc/money',{kind:k,trip_id:T.trip.trip_id,amount:v('aAmt'),method:v('aMethod'),date:v('aDate'),branch:v('aBranch'),ref:v('aRef'),note:v('aNote')});
+    toast(r.message||(r.no?`${r.no} saved`:'Saved')); S.cache={}; await openTrip(T.trip.trip_id);
+  }catch(e){ $('aErr').textContent=e.message; b.disabled=false; }
+}
+async function cancelLine(id){ const reason=prompt('Why is this line being cancelled?'); if(!reason) return; closeModal(); if(!await TK.undoWait('Cancelling the line…')) return openTrip(T.trip.trip_id);
+  try{ await api('POST','/travel-acc/lines/cancel',{id,reason}); S.cache={}; }catch(e){ toast(e.message); } openTrip(T.trip.trip_id); }
+async function cancelMoney(id){ const reason=prompt('Why is this being cancelled? (it stays on record, crossed out)'); if(!reason) return; closeModal(); if(!await TK.undoWait('Cancelling…')) return openTrip(T.trip.trip_id);
+  try{ await api('POST','/travel-acc/money/cancel',{id,reason}); S.cache={}; }catch(e){ toast(e.message); } openTrip(T.trip.trip_id); }
+async function fromQuote(){ try{ await api('POST','/travel-acc/trip/from-quote',{id:T.trip.trip_id}); S.cache={}; openTrip(T.trip.trip_id); }catch(e){ toast(e.message); } }
+async function saveMeta(){ try{ await api('POST','/travel-acc/trip/meta',{id:T.trip.trip_id,agent:v('tAgent'),branch:v('tBranch')}); toast('Saved'); S.cache={}; }catch(e){ toast(e.message); } }
+async function tripClose(close){
+  const id=T.trip.trip_id;
+  try{ await api('POST','/travel-acc/trip/'+(close?'close':'reopen'),{id}); toast(close?'Trip closed':'Trip reopened'); }
+  catch(e){ if(e.status===409&&close&&can('reopen_trip')&&e.data?.balance&&confirm(e.message+'\n\nClose it anyway?')){ try{ await api('POST','/travel-acc/trip/close',{id,force:true}); }catch(x){ return toast(x.message); } } else return toast(e.message); }
+  S.cache={}; openTrip(id);
+}
+function remindOne(){ const t=T.trip; TK.message([{name:t.name,phone:t.phone}],`Dear {name}, your trip ${t.package||''}${t.depart_date?' on '+fdate(t.depart_date):''} has a balance of ${money(T.summary.balance)}. Kindly settle it before travel. Thank you — ${S.me.agency||''}`,{title:'Balance reminder'}); }
+
+/* ── printing: invoice, receipt, statements (on the Umrah letterhead when one is set up) ── */
+async function letterhead(){
+  if(S.lh!==undefined) return S.lh;
+  try{ const d=await api('GET','/umrah-ops/plus/letterheads'); S.lh=d.list?.find(x=>x.id===d.default_id)||d.list?.[0]||null; }catch(e){ S.lh=null; }
+  return S.lh;
+}
+async function printDoc(title,bodyHtml){
+  const lh=await letterhead(), w=window.open('','_blank'); if(!w) return toast('Allow pop-ups to print.');
+  const head=lh?`<div style="display:flex;gap:14px;align-items:center;border-bottom:3px solid ${esc(lh.color||'#0369A1')};padding-bottom:10px;margin-bottom:16px">${lh.logo?`<img src="${lh.logo}" style="max-height:60px">`:''}<div><div style="font-size:18px;font-weight:700">${esc(lh.name)}</div><div style="font-size:11px;color:#555">${esc([lh.address,lh.phone,lh.email,lh.reg].filter(Boolean).join(' · '))}</div></div></div>`
+    :`<div style="font-size:18px;font-weight:700;border-bottom:3px solid #0369A1;padding-bottom:8px;margin-bottom:16px">${esc(S.me.agency||'')}</div>`;
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{font:12.5px/1.45 Arial,sans-serif;margin:28px;color:#111}h1{font-size:17px;margin:0 0 10px}table{border-collapse:collapse;width:100%;margin:8px 0}th,td{border:1px solid #ccc;padding:6px 8px;text-align:left}th{background:#F1F5F9}td.n,th.n{text-align:right}.tot td{font-weight:700}@media print{button{display:none}}</style></head><body>${head}<h1>${esc(title)}</h1>${bodyHtml}${lh?.footer?`<p style="font-size:11px;color:#555;margin-top:24px">${esc(lh.footer)}</p>`:''}<p><button onclick="print()">Print / Save as PDF</button></p></body></html>`);
+  w.document.close();
+}
+async function printInvoice(){
+  let t=T.trip;
+  if(!t.invoice_no){ try{ const r=await api('POST','/travel-acc/trip/invoice',{id:t.trip_id}); t.invoice_no=r.invoice_no; t.invoice_date=r.invoice_date; }catch(e){ return toast(e.message); } }
+  const sale=T.lines.filter(l=>l.kind==='sale'&&l.status==='active'), s=T.summary;
+  printDoc(`Invoice ${t.invoice_no}`,`<p><b>${esc(t.name)}</b>${t.phone?' · '+esc(t.phone):''}<br>Date: ${fdate(t.invoice_date)} · Trip: ${esc(t.package||'')} ${t.depart_date?'· travels '+fdate(t.depart_date):''} · ${t.pax} pax</p>
+    <table><tr><th>Description</th><th class="n">Amount (${esc(cur())})</th></tr>${sale.map(l=>`<tr><td>${esc(cap(l.product))}${l.description?' — '+esc(l.description):''}${l.list_amount>l.amount?` <small>(discount ${num(l.list_amount-l.amount)})</small>`:''}</td><td class="n">${num(l.amount)}</td></tr>`).join('')}
+    <tr class="tot"><td>Total${s.vat?` (incl. ${esc(S.me.settings?.vat_name||'VAT')} ${num(s.vat)})`:''}</td><td class="n">${num(s.sales)}</td></tr><tr><td>Received</td><td class="n">${num(s.received)}</td></tr><tr class="tot"><td>Balance due</td><td class="n">${num(s.balance)}</td></tr></table>`);
+  S.cache={};
+}
+function printReceipt(id){
+  const m=T.money.find(x=>x.id===id), t=T.trip, s=T.summary;
+  printDoc(`Receipt ${m.no}`,`<p>Received from <b>${esc(t.name)}</b> the sum of <b>${money(m.amount)}</b> by ${esc(m.method)}${m.ref?' (ref '+esc(m.ref)+')':''} on ${fdate(m.date)}<br>for ${esc(t.package||'Trip #'+t.trip_id)}${t.invoice_no?' · invoice '+esc(t.invoice_no):''}.</p>
+    <table><tr><td>Trip total</td><td class="n">${num(s.sales)}</td></tr><tr><td>Received to date</td><td class="n">${num(s.received)}</td></tr><tr class="tot"><td>Balance</td><td class="n">${num(s.balance)}</td></tr></table><p style="margin-top:30px">Received by: ${esc(m.created_by)}</p>`);
+}
+async function openCustomer(key){
+  try{ const d=await api('GET','/travel-acc/customer?key='+encodeURIComponent(key)); const rows=d.rows;
+    const html=`<p><b>${esc(d.customer.name)}</b> ${esc(d.customer.phone)} · as of ${fdate(today())}</p><table><tr><th>Date</th><th>Details</th><th class="n">Charged</th><th class="n">Paid</th><th class="n">Balance</th></tr>${rows.map(r=>`<tr><td>${fdate(r.date)}</td><td>${esc(r.text)}</td><td class="n">${r.debit?num(r.debit):''}</td><td class="n">${r.credit?num(r.credit):''}</td><td class="n">${num(r.balance)}</td></tr>`).join('')}<tr class="tot"><td colspan="4">Balance due</td><td class="n">${num(d.balance)}</td></tr></table>`;
+    openModal(`<div class="mh"><h3>📄 Statement — ${esc(d.customer.name)}</h3><button class="btn sm" onclick="closeModal()">✕</button></div><div class="mb tw">${html.replace(/<p>/,'<p class="muted">')}</div><div class="mf">${d.customer.phone?`<button class="btn" onclick='TK.message([{name:${JSON.stringify(d.customer.name)},phone:${JSON.stringify(d.customer.phone)}}],"Dear {name}, your statement with us shows a balance of ${esc(money(d.balance))}. Thank you — ${esc(S.me.agency||'')}")'>💬 WhatsApp</button>`:''}<button class="btn p" onclick='printDoc("Statement of account",${JSON.stringify(html).replace(/'/g,"&#39;")})'>🖨️ Print</button></div>`);
+  }catch(e){ toast(e.message); }
+}
+
+/* ── 🏨 suppliers ── */
+async function vSuppliers(){
+  const d=await api('GET','/travel-acc/suppliers'); S.sups=d.rows;
+  return `<div class="row" style="margin-bottom:12px"><h2 style="margin:0">🏨 Suppliers</h2><span class="sp"></span>${can('suppliers')?'<button class="btn p" onclick="editSupplier()">+ Supplier</button>':''}</div>
+  <div class="sub">Airlines, hotels, transport and visa providers — what each is owed, paid, and due next. Suppliers are also added when you type a new name on a trip cost.</div>
+  ${d.rows.length?`<div class="card tw" style="padding:0"><table><thead><tr><th>Supplier</th><th>Type</th><th class="n">Billed</th><th class="n">Paid</th><th class="n">Balance</th><th>Next due</th></tr></thead><tbody>${d.rows.map(s=>`<tr class="click ${s.active?'':'off'}" onclick="openSupplier(${s.id})"><td><b>${esc(s.name)}</b><div class="muted" style="font-size:12px">${esc(s.phone)}</div></td><td>${esc(cap(s.type))}</td><td class="n">${num(s.billed)}</td><td class="n">${num(s.paid)}</td><td class="n"><b>${num(s.balance)}</b></td><td>${s.next_due?fdate(s.next_due):'—'}</td></tr>`).join('')}</tbody></table></div>`
+  :TK.state({icon:'🏨',title:'No suppliers yet',text:'Add your airlines, hotels and transport companies, or type a new one when you add a trip cost.',action:can('suppliers')?{label:'+ Add supplier',fn:()=>editSupplier()}:null})}`;
+}
+function editSupplier(s={}){
+  openModal(`<div class="mh"><h3>${s.id?'Edit':'New'} supplier</h3><button class="btn sm" onclick="closeModal()">✕</button></div><div class="mb"><div class="fg">
+    <label class="f">Name<input id="sName" value="${esc(s.name||'')}"></label><label class="f">Type<select id="sType">${['airline','hotel','transport','visa','ground','insurance','other'].map(x=>`<option ${x===s.type?'selected':''}>${x}</option>`).join('')}</select></label>
+    <label class="f">Phone<input id="sPhone" value="${esc(s.phone||'')}"></label><label class="f">Email<input id="sEmail" value="${esc(s.email||'')}"></label>
+    <label class="f">Payment terms (days)<input id="sTerms" type="number" min="0" value="${s.terms_days||0}"></label>
+    <label class="f">Opening balance (we owe)<input id="sOpen" type="number" step="0.01" value="${s.opening_balance||0}"></label><label class="f">Opening date<input id="sOpenD" type="date" value="${esc(s.opening_date||'')}"></label>
+    <label class="f chk"><input type="checkbox" id="sAct" ${s.active===0?'':'checked'}> Active</label><label class="f wide">Notes<textarea id="sNotes">${esc(s.notes||'')}</textarea></label></div><div class="err" id="sErr"></div></div>
+    <div class="mf"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn p" onclick="saveSupplier(${s.id||0})">Save</button></div>`,true);
+}
+async function saveSupplier(id){
+  try{ await api('POST','/travel-acc/suppliers',{id,name:v('sName'),type:v('sType'),phone:v('sPhone'),email:v('sEmail'),terms_days:v('sTerms'),opening_balance:v('sOpen'),opening_date:v('sOpenD'),active:$('sAct').checked,notes:v('sNotes')}); closeModal(); S.cache={}; render(); }
+  catch(e){ $('sErr').textContent=e.message; }
+}
+async function openSupplier(id){
+  let d; try{ d=await api('GET','/travel-acc/supplier?id='+id); }catch(e){ return toast(e.message); }
+  const stmt=`<table><tr><th>Date</th><th>Details</th><th class="n">Bill</th><th class="n">Paid</th><th class="n">Balance</th></tr>${d.statement.map(r=>`<tr><td>${fdate(r.date)}</td><td>${esc(r.text)}${r.ref?' · '+esc(r.ref):''}</td><td class="n">${r.bill?num(r.bill):''}</td><td class="n">${r.paid?num(r.paid):''}</td><td class="n">${num(r.balance)}</td></tr>`).join('')}<tr class="tot"><td colspan="4">Balance owed</td><td class="n">${num(d.balance)}</td></tr></table>`;
+  openModal(`<div class="mh"><h3>🏨 ${esc(d.supplier.name)}</h3><span class="pill">${esc(cap(d.supplier.type))}</span><button class="btn sm" onclick="closeModal()">✕</button></div><div class="mb">
+    <div class="grid"><div class="stat"><div class="l">Billed</div><div class="v" style="font-size:18px">${money(d.billed)}</div></div><div class="stat"><div class="l">Paid</div><div class="v" style="font-size:18px">${money(d.paid)}</div></div><div class="stat ${d.balance>0?'warn':''}"><div class="l">We owe</div><div class="v" style="font-size:18px">${money(d.balance)}</div></div></div>
+    ${d.open.length?`<h3>Open bills (oldest due first)</h3><table>${d.open.map(b=>`<tr ${b.trip_id?`class="click" onclick="closeModal();openTrip(${b.trip_id})"`:''}><td>${esc(b.text)}${b.ref?' · '+esc(b.ref):''}</td><td>${b.due?(b.due<today()?'<span class="pill r">overdue</span> ':'')+fdate(b.due):''}</td><td class="n">${num(b.open)}</td></tr>`).join('')}</table>`:''}
+    ${can('supplier_payments')?`<div class="box" style="margin-top:12px"><b>Pay this supplier</b><div class="fg" style="margin-top:8px"><label class="f">Amount<input id="pAmt" type="number" step="0.01" min="0" value="${d.balance>0?d.balance:''}"></label><label class="f">Method<select id="pMethod">${S.me.methods.map(m=>`<option ${m==='Bank transfer'?'selected':''}>${m}</option>`).join('')}</select></label><label class="f">Date<input id="pDate" type="date" value="${today()}" max="${today()}"></label><label class="f">Ref<input id="pRef"></label></div><div class="row" style="margin-top:8px"><span class="err" id="pErr"></span><span class="sp"></span><button class="btn p" onclick="paySupplier(${id})">Record payment</button></div></div>`:''}
+    <details><summary>Statement</summary><div class="tw">${stmt}</div></details></div>
+    <div class="mf">${can('suppliers')?`<button class="btn" onclick='editSupplier(${JSON.stringify(d.detail).replace(/'/g,"&#39;")})'>Edit</button>`:''}<button class="btn" onclick='printDoc(${JSON.stringify("Supplier statement — "+d.supplier.name).replace(/'/g,"&#39;")},${JSON.stringify(stmt).replace(/'/g,"&#39;")})'>🖨️ Statement</button></div>`);
+}
+async function paySupplier(id){
+  try{ const r=await api('POST','/travel-acc/money',{kind:'supplier_payment',supplier_id:id,amount:v('pAmt'),method:v('pMethod'),date:v('pDate'),ref:v('pRef')}); toast(r.message||`${r.no} saved`); S.cache={}; openSupplier(id); }
+  catch(e){ $('pErr').textContent=e.message; }
+}
+
+/* ── 📊 reports ── */
+const REPORTS=[['trip_pl','Trip P&L'],['profit_by','Profit by…'],['deposits','Deposits held'],['suppliers','Supplier balances'],['pay_list','Pay list'],['cash_needed','Cash needed'],['refunds','Refunds & cancellations'],['month_pack','Month-end pack']];
+function showReport(k){ S.rep=k; go('reports'); }
+async function vReports(){
+  const k=S.rep, qs=new URLSearchParams({kind:k}); if(S.from) qs.set('from',S.from); if(S.to) qs.set('to',S.to);
+  if(k==='profit_by') qs.set('by',S.repBy); if(k==='month_pack') qs.set('month',S.month); if(k==='pay_list') qs.set('days','30');
+  const d=await api('GET','/travel-acc/report?'+qs); S.repData=d;
+  const range=['trip_pl','profit_by','refunds'].includes(k)?`<input type="date" value="${S.from}" onchange="S.from=this.value;render()" style="width:auto" aria-label="From"> → <input type="date" value="${S.to}" onchange="S.to=this.value;render()" style="width:auto" aria-label="To">`:'';
+  const t=reportTable(k,d);
+  return `<div class="row" style="margin-bottom:12px"><h2 style="margin:0">📊 Reports</h2><span class="sp"></span>
+    <select onchange="S.rep=this.value;render()" style="width:auto">${REPORTS.map(([x,l])=>`<option value="${x}" ${x===k?'selected':''}>${l}</option>`).join('')}</select>
+    ${k==='profit_by'?`<select onchange="S.repBy=this.value;render()" style="width:auto">${[['salesperson','Salesperson'],['agent','B2B agent'],['package','Package'],['month','Month'],['product','Product'],['branch','Branch']].map(([x,l])=>`<option value="${x}" ${x===S.repBy?'selected':''}>${l}</option>`).join('')}</select>`:''}
+    ${k==='month_pack'?`<input type="month" value="${S.month}" onchange="S.month=this.value;render()" style="width:auto">`:''}${range}</div>
+    <div class="card tw">${t.html}</div>
+    <div class="row"><span class="sp"></span>${t.cols?`<button class="btn" onclick="repExport()">⬇️ Export CSV</button>`:''}<button class="btn p" onclick="repPrint()">🖨️ Print / PDF</button></div>`;
+}
+function tbl(cols,rows,foot){ S.repCols=cols; S.repRows=rows; return `<table><thead><tr>${cols.map(c=>`<th class="${c.n?'n':''}">${esc(c.l)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr ${r._trip?`class="click" onclick="openTrip(${r._trip})"`:''}>${cols.map((c,i)=>`<td class="${c.n?'n':''}">${c.n?signed(r[i]):esc(r[i])}</td>`).join('')}</tr>`).join('')||`<tr><td colspan="${cols.length}" class="muted">Nothing in this period</td></tr>`}</tbody>${foot?`<tfoot><tr>${foot.map((x,i)=>`<td class="${cols[i]?.n?'n':''}">${x===''?'':cols[i]?.n?num(x):esc(x)}</td>`).join('')}</tr></tfoot>`:''}</table>`; }
+const withTrip=(arr,ids)=>arr.map((r,i)=>Object.assign(r,{_trip:ids[i]}));
+function reportTable(k,d){
+  const N=l=>({l,n:true}), L=l=>({l});
+  if(k==='trip_pl'){ const rows=d.rows.filter(r=>r.recorded||r.cancelled);
+    return {cols:1,html:`<div class="sub">Profit per trip (cost centre). Revenue = full sale for trips you sell as your own, only the margin for agent bookings${d.vat_name?`, less ${esc(d.vat_name)}`:''}.</div>`+tbl([L('Customer'),L('Package'),L('Travels'),L('Status'),N('Sales'),N('Costs'),N(d.vat_name||'VAT'),N('Revenue'),N('Profit'),N('Margin %'),N('Per pax')],withTrip(rows.map(r=>[r.name,r.package,r.depart_date,r.status,r.sales,r.costs,r.vat,r.revenue,r.profit,r.margin_pct,r.per_pax]),rows.map(r=>r.trip_id)),['Total','','','',d.totals.sales,d.totals.costs,d.totals.vat,d.totals.revenue,d.totals.profit,'',''])}; }
+  if(k==='profit_by') return {cols:1,html:tbl([L(cap(d.by)),N('Trips'),N('Pax'),N('Sales'),N('Costs'),N('Revenue'),N('Profit'),N('Margin %')],d.rows.map(r=>[r.key,r.trips,r.pax,r.sales,r.costs,r.revenue,r.profit,r.margin_pct]))};
+  if(k==='deposits') return {cols:1,html:`<div class="sub">Money received for trips that have not travelled yet. It belongs to the customer until they travel — keep it available.</div>`+tbl([L('Customer'),L('Package'),L('Travels'),N('Received'),N('Trip total'),N('Still due')],withTrip(d.rows.map(r=>[r.name,r.package,r.depart_date,r.received,r.sales,r.balance]),d.rows.map(r=>r.trip_id)),['Total','','',d.total,'',''])};
+  if(k==='suppliers') return {cols:1,html:tbl([L('Supplier'),L('Type'),N('Billed'),N('Paid'),N('Balance'),N('Due now'),N('Due in 7 days'),L('Next due')],d.rows.map(r=>[r.name,r.type,r.billed,r.paid,r.balance,r.due_now,r.due_7,r.next_due]),['Total','','','',d.total,'','',''])};
+  if(k==='pay_list') return {cols:1,html:`<div class="sub">Open supplier bills due by ${fdate(d.until)}, oldest first.</div>`+tbl([L('Supplier'),L('Bill'),L('Due'),N('Amount')],withTrip(d.rows.map(r=>[r.supplier,r.text,(r.overdue?'OVERDUE ':'')+(r.due||''),r.open]),d.rows.map(r=>r.trip_id)),['Total','','',d.total])};
+  if(k==='cash_needed') return {cols:1,html:tbl([L('Next'),L('Until'),N('To pay suppliers'),N('To collect from customers'),N('Gap')],d.windows.map(w=>[w.days+' days',w.until,w.supplier_due,w.customer_due,w.gap]))};
+  if(k==='refunds') return {cols:1,html:`<div class="row" style="margin-bottom:8px"><span class="pill r">Refunded ${money(d.refunded)}</span><span class="pill a">Kept on cancellations ${money(d.kept)}</span></div>`+tbl([L('No'),L('Date'),L('Customer'),L('Package'),L('Reason'),L('Status'),L('By / approved'),N('Amount')],withTrip(d.refunds.map(r=>[r.no,r.date,r.name,r.package,r.reason,r.status,`${r.by||''}${r.approved_by?' / '+r.approved_by:''}`,r.amount]),d.refunds.map(r=>r.trip_id)))
+    +`<h3 style="margin-top:14px">Cancelled trips</h3>`+tbl([L('Customer'),L('Package'),N('Received'),N('Refunded'),N('Kept')],withTrip(d.cancellations.map(r=>[r.name,r.package,r.receipts,r.refunds,r.kept]),d.cancellations.map(r=>r.trip_id)))};
+  if(k==='month_pack'){ const p=d, pl=p.trip_pl.totals;
+    return {cols:0,html:`<h3>Month-end pack — ${esc(p.month)}</h3>${p.closed?`<div class="pill g">Closed ${fdt(p.closed.at)} by ${esc(p.closed.by)}</div>`:''}
+      <div class="grid" style="margin-top:10px"><div class="stat"><div class="l">Sales</div><div class="v">${num(pl.sales)}</div></div><div class="stat"><div class="l">Profit</div><div class="v">${num(pl.profit)}</div></div><div class="stat"><div class="l">Cash in</div><div class="v">${num(p.cash.receipts)}</div></div><div class="stat"><div class="l">Paid suppliers</div><div class="v">${num(p.cash.supplier_payments)}</div></div><div class="stat"><div class="l">Deposits held</div><div class="v">${num(p.deposits.total)}</div></div><div class="stat"><div class="l">Owed to suppliers</div><div class="v">${num(p.suppliers.total)}</div></div></div>
+      <h3>Trips travelled</h3>${tbl([L('Customer'),L('Package'),N('Sales'),N('Costs'),N('Profit')],p.trip_pl.rows.filter(r=>r.recorded).map(r=>[r.name,r.package,r.sales,r.costs,r.profit]),['Total','',pl.sales,pl.costs,pl.profit])}
+      <h3>Profit by salesperson</h3>${tbl([L('Salesperson'),N('Trips'),N('Sales'),N('Profit')],p.profit_by_salesperson.map(r=>[r.key,r.trips,r.sales,r.profit]))}
+      <h3>Refunds</h3>${tbl([L('No'),L('Customer'),L('Reason'),N('Amount')],p.refunds.refunds.map(r=>[r.no,r.name,r.reason,r.amount]))}
+      <h3>Checklist</h3>${p.checklist.map(c=>`<div class="ck"><span class="i">${c.ok?'✅':c.soft?'🟠':'❌'}</span><div>${esc(c.text)}${c.detail?`<div class="muted" style="font-size:12px">${esc(c.detail)}</div>`:''}</div></div>`).join('')}`}; }
+  return {html:''};
+}
+function repExport(){ TK.exportCsv(`${S.rep}-${today()}`,S.repCols.map(c=>c.l),S.repRows.map(r=>r.slice(0,S.repCols.length))); }
+function repPrint(){ const el=document.querySelector('#app .card'); printDoc(REPORTS.find(x=>x[0]===S.rep)[1]+(S.from||S.to?` (${S.from||'…'} → ${S.to||'…'})`:''),el.innerHTML.replace(/onclick="[^"]*"/g,'')); }
+
+/* ── 💵 cash book & day close ── */
+async function vCash(){
+  const d=await api('GET',`/travel-acc/report?kind=cashbook&date=${S.cbDate}&branch=${encodeURIComponent(S.cbBranch)}`);
+  const br=S.me.branches, close=d.closes.find(c=>(c.branch||'')===(S.cbBranch||''));
+  return `<div class="row" style="margin-bottom:12px"><h2 style="margin:0">💵 Cash book</h2><span class="sp"></span><input type="date" value="${S.cbDate}" max="${today()}" onchange="S.cbDate=this.value;render()" style="width:auto">
+    ${br.length?`<select onchange="S.cbBranch=this.value;render()" style="width:auto"><option value="">All branches</option>${br.map(b=>`<option ${b===S.cbBranch?'selected':''}>${esc(b)}</option>`).join('')}</select>`:''}</div>
+  <div class="sub">Everything taken in and paid out on ${fdate(d.date)}, by method and by cashier. Count the cash at the end of the day and close the day.</div>
+  <div class="grid"><div class="stat"><div class="l">In</div><div class="v">${num(d.in)}</div></div><div class="stat"><div class="l">Out</div><div class="v">${num(d.out)}</div></div>${Object.entries(d.by_method).map(([m,x])=>`<div class="stat"><div class="l">${esc(m)}</div><div class="v">${num(x)}</div></div>`).join('')}</div>
+  <div class="cols"><div class="card tw" style="padding:0">${d.rows.length?`<table><tr><th>No</th><th>Who</th><th>Method</th><th>Cashier</th><th class="n">In</th><th class="n">Out</th></tr>${d.rows.map(r=>`<tr><td class="mono">${esc(r.no)}</td><td>${esc(r.who)}<div class="muted" style="font-size:12px">${esc(r.text)}</div></td><td>${esc(r.method)}</td><td style="font-size:12px">${esc(r.cashier)}</td><td class="n">${r.in?num(r.in):''}</td><td class="n">${r.out?num(r.out):''}</td></tr>`).join('')}</table>`:TK.state({icon:'💵',title:'No money in or out on this day'})}</div>
+  <div class="card"><h3>🔒 Day close</h3>${close?`<div class="box">Closed by ${esc(close.by)} at ${fdt(close.at)}. ${Object.entries(close.variance||{}).filter(([,x])=>x).map(([m,x])=>`<b class="${x<0?'neg':'pos'}">${esc(m)} ${x>0?'+':''}${num(x)}</b>`).join(' ')||'Balanced ✓'}${close.note?`<div class="muted">${esc(close.note)}</div>`:''}</div>`:''}
+    <div class="help" style="margin-bottom:8px">Enter what you actually have for each method. Differences post to Cash Over / Short and show on the Overview.</div>
+    <div class="fg">${S.me.methods.map(m=>`<label class="f">${esc(m)} <span class="muted">(expected ${num(d.by_method[m]||0)})</span><input data-m="${esc(m)}" class="dcIn" type="number" step="0.01" value="${close?.counted?.[m]??''}"></label>`).join('')}<label class="f wide">Note<input id="dcNote" value="${esc(close?.note||'')}"></label></div>
+    <div class="row" style="margin-top:10px"><span class="err" id="dcErr"></span><span class="sp"></span><button class="btn p" onclick="dayClose()">${close?'Update':'Close the day'}</button></div></div></div>`;
+}
+async function dayClose(){
+  const counted={}; document.querySelectorAll('.dcIn').forEach(i=>{ if(i.value!=='') counted[i.dataset.m]=i.value; });
+  try{ const r=await api('POST','/travel-acc/dayclose',{date:S.cbDate,branch:S.cbBranch,counted,note:v('dcNote')}); const off=Object.entries(r.variance).filter(([,x])=>x); toast(off.length?'Closed with a difference: '+off.map(([m,x])=>`${m} ${x}`).join(', '):'Day closed — balanced'); S.cache={}; render(); }
+  catch(e){ $('dcErr').textContent=e.message; }
+}
+
+/* ── ✅ approvals ── */
+async function vApprovals(){
+  const d=await api('GET','/travel-acc/approvals');
+  return `<h2>✅ Approvals</h2><div class="sub">Discounts, refunds and supplier payments over your limits (Settings) wait here for a manager.</div>
+  ${d.rows.length?`<div class="card tw" style="padding:0"><table><tr><th>What</th><th>Trip</th><th>Asked by</th><th class="n">Amount</th><th></th></tr>${d.rows.map(r=>`<tr><td>${esc(r.what)}</td><td>${r.trip_id?`<a href="#" onclick="openTrip(${r.trip_id});return false">${esc(r.name||'#'+r.trip_id)}</a><div class="muted" style="font-size:12px">${esc(r.package||'')}</div>`:'—'}</td><td style="font-size:12px">${esc(r.by)}<div class="muted">${fdt(r.at)}</div></td><td class="n">${num(r.amount)}</td>
+    <td style="white-space:nowrap">${can('approve')?`<button class="btn sm p" onclick="decide('${r.type}',${r.id},'approve')">Approve</button> <button class="btn sm d" onclick="decide('${r.type}',${r.id},'reject')">Reject</button>`:'<span class="muted">manager</span>'}</td></tr>`).join('')}</table></div>`
+  :TK.state({icon:'✅',title:'Nothing waiting',text:'Everything over the limits has been decided.'})}`;
+}
+async function decide(type,id,decision){
+  const note=decision==='reject'?prompt('Reason for rejecting?'):''; if(decision==='reject'&&!note) return;
+  try{ await api('POST','/travel-acc/approvals/decide',{type,id,decision,note}); toast(decision==='approve'?'Approved':'Rejected'); S.cache={}; render(); }catch(e){ toast(e.message); }
+}
+
+/* ── 📅 month end ── */
+async function vMonth(){
+  const d=await api('GET','/travel-acc/month?m='+S.month);
+  return `<div class="row" style="margin-bottom:12px"><h2 style="margin:0">📅 Month end</h2><span class="sp"></span><input type="month" value="${S.month}" max="${today().slice(0,7)}" onchange="S.month=this.value;render()" style="width:auto"></div>
+  <div class="sub">Tick off the checklist, then close the month: the books lock to its last day so nothing dated in it can change. ${d.lock_date?`Books are locked up to <b>${fdate(d.lock_date)}</b>.`:''}</div>
+  <div class="cols"><div class="card"><h3>Checklist — ${esc(d.month)}</h3>${d.checklist.map(c=>`<div class="ck"><span class="i">${c.ok?'✅':c.soft?'🟠':'❌'}</span><div>${esc(c.text)}${c.detail?`<div class="muted" style="font-size:12px">${esc(c.detail)}</div>`:''}</div></div>`).join('')}
+    <div class="row" style="margin-top:12px">${can('bank')?'<button class="btn" onclick="bankMatch()">🏦 Match bank statement</button>':''}<span class="sp"></span>${d.closed?`<span class="pill g">Closed ${fdt(d.closed.at)} by ${esc(d.closed.by)}</span>`:can('month_close')?`<button class="btn p" onclick="monthClose()">🔒 Close ${esc(d.month)}</button>`:''}</div></div>
+  <div class="card"><h3>Month-end pack</h3><div class="help">Profit and loss, trips travelled, profit by salesperson, deposits held, supplier balances, refunds and this checklist — as one PDF for the owner or the accountant.</div><div class="row" style="margin-top:10px"><button class="btn p" onclick="S.rep='month_pack';go('reports')">Open the pack</button></div></div></div>`;
+}
+async function bankMatch(){ try{ const r=await api('POST','/travel-acc/bank/auto-match'); toast(r.note||`Matched ${r.matched}. Left: ${r.left_money} payments, ${r.left_bank} bank lines to check by hand.`); render(); }catch(e){ toast(e.message); } }
+async function monthClose(force){
+  try{ const r=await api('POST','/travel-acc/month/close',{month:S.month,force:!!force}); toast(`Closed. Books locked up to ${fdate(r.lock_date)}.`); render(); }
+  catch(e){ if(e.status===409&&!force&&confirm(e.message+' Close it anyway? (it will be recorded that items were open)')) return monthClose(true); toast(e.message); }
+}
+
+/* ── ⚙️ settings ── */
+async function vSettings(){
+  const d=await api('GET','/travel-acc/settings'), s=d.settings;
+  const acc=d.accounts;
+  return `<h2>⚙️ Settings</h2><div class="sub">Only managers see this page.</div>
+  <div class="cols">
+  <div class="card"><h3>📒 Post to the books</h3><label class="f chk"><input type="checkbox" id="stLedger" ${s.ledger?'checked':''}> Post trips to the General Ledger (Accounting)</label>
+    <div class="help">Money before travel sits in Customer Deposits; revenue counts on the travel date; costs before travel are prepaid. Adds the travel accounts to your chart.</div>
+    <div class="fg" style="margin-top:8px"><label class="f">Post from (optional)<input type="date" id="stSince" value="${esc(s.since)}"></label>
+    ${acc.length?['Cash','Card','Bank transfer','Cheque','Online link'].map(m=>`<label class="f">${m} goes to<select data-meth="${m}" class="stMeth"><option value="">Default</option>${acc.map(a=>`<option value="${a.id}" ${Number(s.methods[m])===a.id?'selected':''}>${esc(a.code+' '+a.name)}</option>`).join('')}</select></label>`).join(''):''}</div></div>
+  <div class="card"><h3>🧾 VAT</h3><div class="fg"><label class="f">Tax name<input id="stVatN" value="${esc(s.vat_name)}"></label><label class="f">Rate %<input id="stVat" type="number" step="0.01" min="0" max="50" value="${s.vat_rate}"></label>
+    <label class="f">Charged on<select id="stVatOn"><option value="none" ${s.vat_on==='none'?'selected':''}>No VAT</option><option value="full" ${s.vat_on==='full'?'selected':''}>Full price (prices include VAT)</option><option value="margin" ${s.vat_on==='margin'?'selected':''}>Our margin only</option></select></label></div>
+    <div class="help">Leave at "No VAT" until your country charges it. Saudi VAT inside Makkah / Madinah hotel or transport bills is entered on each cost line and stays part of the cost.</div></div>
+  <div class="card"><h3>⏰ Reminders & alerts</h3><label class="f chk"><input type="checkbox" id="stRem" ${s.reminders.on?'checked':''}> Remind customers of their balance before travel</label>
+    <div class="fg" style="margin-top:8px"><label class="f">Days before travel<input id="stRemDays" value="${s.reminders.days.join(', ')}"></label><label class="f">WhatsApp template (optional)<input id="stRemTpl" value="${esc(s.reminders.template)}" placeholder="approved template name"></label><label class="f">Template values<input id="stRemPar" value="${esc(s.reminders.params)}" placeholder="{name},{package},{date},{balance}"></label>
+    <label class="f wide">Message<textarea id="stRemText">${esc(s.reminders.text)}</textarea></label></div>
+    <div class="help">{name} {package} {date} {balance} {days} {agency}. Messages go from your connected WhatsApp Business number; WhatsApp needs an approved template for customers who haven't written in the last 24 hours — without one, reminders wait on the Overview for one-tap sending.</div>
+    <label class="f chk" style="margin-top:10px"><input type="checkbox" id="stSup" ${s.supplier_alert.on?'checked':''}> Morning WhatsApp to the manager with supplier payments due</label>
+    <div class="fg"><label class="f">Manager's mobile<input id="stSupPh" value="${esc(s.supplier_alert.phone)}"></label><label class="f">Due within (days)<input id="stSupD" type="number" min="0" value="${s.supplier_alert.days}"></label></div></div>
+  <div class="card"><h3>✅ Approvals & closing</h3><div class="fg"><label class="f">Discount needing approval (%)<input id="stDisc" type="number" min="0" max="100" value="${s.approvals.discount_pct}"></label><label class="f">Refund over (0 = never)<input id="stRef" type="number" min="0" value="${s.approvals.refund_over}"></label><label class="f">Supplier payment over (0 = never)<input id="stSpay" type="number" min="0" value="${s.approvals.supplier_pay_over}"></label></div>
+    <label class="f chk" style="margin-top:10px"><input type="checkbox" id="stAuto" ${s.auto_close.on?'checked':''}> Close trips automatically when fully paid and suppliers are settled</label><label class="f" style="max-width:220px">Days after return<input id="stAutoD" type="number" min="0" value="${s.auto_close.days}"></label></div>
+  <div class="card"><h3>🏢 Branches & roles</h3><label class="f">Branches (comma separated)<input id="stBr" value="${esc(s.branches.join(', '))}"></label>
+    <label class="f" style="margin-top:8px">Roles — one per line: email = manager / accounts / sales<textarea id="stRoles" style="min-height:90px">${esc(Object.entries(s.roles).map(([e,r])=>`${e} = ${r}`).join('\n'))}</textarea></label>
+    <div class="help">The owner and CRM admins are managers. <b>Sales</b>: sales and receipts. <b>Accounts</b>: also costs, refunds, suppliers, reports, cash book. <b>Manager</b>: also approvals, reopening, month close, settings.</div></div>
+  </div><div class="row"><span class="err" id="stErr"></span><span class="sp"></span><button class="btn p" onclick="saveSettings()">Save settings</button></div>`;
+}
+async function saveSettings(){
+  const methods={}; document.querySelectorAll('.stMeth').forEach(x=>{ if(x.value) methods[x.dataset.meth]=Number(x.value); });
+  const roles={}; v('stRoles').split('\n').forEach(l=>{ const [e,r]=l.split('=').map(x=>String(x||'').trim().toLowerCase()); if(e&&r) roles[e]=r; });
+  const s={ledger:$('stLedger').checked, since:v('stSince'), methods, vat_name:v('stVatN'), vat_rate:Number(v('stVat'))||0, vat_on:v('stVatOn'),
+    reminders:{on:$('stRem').checked, days:v('stRemDays').split(/[ ,]+/).map(Number).filter(n=>n>=0), template:v('stRemTpl'), params:v('stRemPar'), text:v('stRemText')},
+    supplier_alert:{on:$('stSup').checked, phone:v('stSupPh'), days:Number(v('stSupD'))||7},
+    approvals:{discount_pct:Number(v('stDisc'))||0, refund_over:Number(v('stRef'))||0, supplier_pay_over:Number(v('stSpay'))||0},
+    auto_close:{on:$('stAuto').checked, days:Number(v('stAutoD'))||0}, branches:v('stBr').split(',').map(x=>x.trim()).filter(Boolean), roles};
+  try{ const r=await api('POST','/travel-acc/settings',{settings:s}); S.me=await api('GET','/travel-acc/me');
+    toast(r.sync?.warnings?.length?r.sync.warnings[0]:r.sync?`Saved — ${r.sync.posted||0} entries posted to the books`:'Saved'); S.cache={}; }
+  catch(e){ $('stErr').textContent=e.message; }
+}
+
+/* ── start ── */
+(async function init(){
+  TK.theme(); TK.searchKey();
+  TK.onOpen(async m=>{ if(m.kind==='trip'){ if(!S.me) await new Promise(r=>{ const i=setInterval(()=>{ if(S.me){ clearInterval(i); r(); } },100); }); await openTrip(m.id); } });
+  if(!token){ $('app').innerHTML=TK.state({kind:'error',title:'Sign in first',text:'Open Trip Accounts from the dashboard.'}); return; }
+  $('app').innerHTML=TK.skeleton('page');
+  try{ S.me=await api('GET','/travel-acc/me'); }
+  catch(e){ $('app').innerHTML=TK.state({...TK.errorText(e),action:{label:'Try again',fn:()=>location.reload()}}); return; }
+  const t=params.get('trip'); renderTabs(); await render(); if(t) openTrip(Number(t));
+})();
+</script>
+</body>
+</html>
