@@ -101,6 +101,26 @@ test('several numbers and no record of which one the customer wrote to: not sent
   assert.ok(!calls.some(x=>x.url.startsWith('https://graph.facebook.com')));
 });
 
+test('replying from another number the customer wrote to goes through that number\'s conversation', async()=>{
+  cw.dead.clear();
+  const db={prepare:()=>({bind:()=>({all:async()=>({results:[{inbox:'9', at:'2026-12-05'}, {inbox:'3', at:'2026-12-04'}]}), first:async()=>null, run:async()=>({})})})};
+  const r=await chatSendWithRecovery({...env, DB:db}, c, 7, {convId:'100', leadId:55, outText:'from the other number', inboxId:'9'});
+  assert.equal(r.conv_id, '140'); assert.equal(r.inbox_id, '9');
+  assert.ok(calls.some(x=>x.method==='POST'&&x.url.includes('/conversations/140/messages')));
+  assert.ok(!calls.some(x=>x.method==='POST'&&x.url.includes('/conversations/100/messages')));
+});
+
+test('a number the customer never wrote to is refused', async()=>{
+  await assert.rejects(chatSendWithRecovery(env, c, 7, {convId:'100', leadId:55, outText:'x', inboxId:'9'}), /has not written to that number/);
+  assert.ok(!calls.some(x=>x.method==='POST'&&/messages$/.test(x.url)));
+});
+
+test('choosing the number the customer wrote to last is the normal reply', async()=>{
+  cw.dead.clear();
+  const r=await chatSendWithRecovery(env, c, 7, {convId:'100', leadId:55, outText:'x', inboxId:'3'});
+  assert.equal(r.conv_id, '100'); assert.equal(r.inbox_id, '3');
+});
+
 test('signup: a refused create (unknown column) is retried with the core fields', async()=>{
   nc.createFails=[{status:400, msg:'Field bot_reply_disabled not found'}];
   const {rec, error}=await provisionNewClientRecord(env, 'new@x.com');

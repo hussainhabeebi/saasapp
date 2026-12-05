@@ -8,7 +8,7 @@ import {
   IP_CONV_BASE, IP_MSG_BASE, ipConfig, ipSanitizeConfig, ipInterceptTarget, ipChatwootToGraph, ipMetaToChatwootBody, ipMetaMessageText,
   ipInHours, ipRuleMatches, ipPickAgent, ipCsatScore, ipNextStatus, ipReportCompute, ipVapidJwt, b64url, ipSanitizeRule,
   ipInstallFetch, ipBind, ipEnsure, ipState, ipStateForget, ipConvFor, ipProcessWebhook, ipHandleRoute, ipAfterMessage, ipBeforeEngine, ipAfterAct,
-  ipIsDirectConvId, ipReadiness, ipCron, ipAppSecrets, ipCredsForget, ipNoteChatwootDelivery, ipChannels, IP_OVERRIDE_RETRY, ipDrainMirror, IP_MIRROR_DELAY_MS, ipDirectRecent,
+  ipIsDirectConvId, ipReadiness, ipCron, ipPrimaryChanging, ipDirectConvFor, ipAppSecrets, ipCredsForget, ipNoteChatwootDelivery, ipChannels, IP_OVERRIDE_RETRY, ipDrainMirror, IP_MIRROR_DELAY_MS, ipDirectRecent,
 } from './inbox-pro.js';
 import { engineParseChatwootPayload } from './worker.js';
 
@@ -654,6 +654,20 @@ describe('each WhatsApp number on its own', ()=>{
     calls=[];
     await fetch(`https://cw.example.com/api/v1/accounts/3/conversations/${delivered[0].conversation.id}/messages`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({content:'ok', message_type:'outgoing'})});
     assert.ok(calls.find(c=>c.url.endsWith('/messages')).url.includes('/PHONE1/'));
+  });
+  test('changing the primary number keeps old chats on the old number, and the new one gets no copy of its setup', async ()=>{
+    await enable({wa_direct:true});
+    await put({enabled:true});
+    db.prepare(`INSERT INTO ip_convs (client_id, inbox_id, phone, name, created_at) VALUES (?,?,?,?,?)`).run(CID, '', '919999911111', 'Old', 'x');
+    await ipPrimaryChanging(env, deps, {...CLIENT});
+    assert.equal(db.prepare(`SELECT inbox_id FROM ip_convs WHERE phone='919999911111'`).get().inbox_id, '11');
+    db.prepare(`DELETE FROM ip_channels WHERE inbox_id='12'`).run();
+    const list=await ipChannels(env, deps, {...CLIENT, chatwoot_inbox_id:'12'});
+    assert.equal(list.find(x=>x.inbox_id==='12').hook_key, '', 'new primary does not inherit the old setup');
+    // a reply from number 13 to this customer: its own direct conversation
+    const conv=await ipDirectConvFor(env, {...CLIENT}, '919999911111', '13');
+    assert.ok(ipIsDirectConvId(conv));
+    assert.equal(db.prepare(`SELECT inbox_id FROM ip_convs WHERE id=?`).get(conv-IP_CONV_BASE).inbox_id, '13');
   });
   test('a message to the third number reaches the bot as that number, and the reply goes out from it', async ()=>{
     await put({enabled:true});
