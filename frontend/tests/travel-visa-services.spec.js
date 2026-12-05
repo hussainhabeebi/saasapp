@@ -17,7 +17,7 @@ function mock(page, { visas = [], visaDelay = 0, posts = [], patches = [], fetch
     if (!url.startsWith(WORKER)) return route.abort();
     const u = new URL(url);
     if (u.pathname.endsWith('/records/7')) return route.fulfill({ json: { Id: 7, ta_enabled: 'Yes', ta_table_ids: JSON.stringify(ids) } });
-    if (u.pathname.endsWith('/meta/tables/tv')) return route.fulfill({ json: { columns: ['visa_country', 'services_included', 'not_included', 'notes'].map(title => ({ title })) } });
+    if (u.pathname.endsWith('/meta/tables/tv')) return route.fulfill({ json: { columns: ['visa_country', 'services_included', 'not_included', 'notes', 'image_url', 'image_url_2', 'image_url_3', 'video_url', 'pdf_url'].map(title => ({ title })) } });
     if (u.pathname.includes('/meta/')) return route.fulfill({ status: 404, json: { msg: 'Not found' } });
     if (u.pathname.endsWith('/tables/tv/records')) {
       if (req.method() === 'POST') { posts.push(req.postDataJSON()); return route.fulfill({ json: { Id: 50 + posts.length } }); }

@@ -26,7 +26,7 @@ async function fresh(){
   raw.exec(readFileSync(new URL('./migrations/0076_lead_messages.sql', import.meta.url), 'utf8'));
   raw.exec(readFileSync(new URL('./migrations/0081_channel_inbox_assignments.sql', import.meta.url), 'utf8'));
   raw.exec(`ALTER TABLE channel_inbox_assignments ADD COLUMN bot_reply_disabled INTEGER NOT NULL DEFAULT 0`);
-  raw.exec(readFileSync(new URL('./migrations/0126_channel_strict.sql', import.meta.url), 'utf8'));
+  raw.exec(`ALTER TABLE channel_inbox_assignments ADD COLUMN strict INTEGER NOT NULL DEFAULT 0`); // 0126 is a no-op; worker.js adds it at runtime
   env={DB:d1(raw), NOCODB_BASE:'http://nc.test', NOCODB_TOKEN:'t', SESSION_SIGNING_KEY:'k'};
   const now=new Date().toISOString();
   // Inbox 11 → Rita (strict), inbox 22 → Sam (not strict).
