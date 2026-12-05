@@ -2283,6 +2283,7 @@ function renderInfo(){
  p.innerHTML=`<div class="info-head"><h4>Contact</h4><button class="info-x" id="infoClose" title="Close" aria-label="Close contact details" onclick="toggleInfo(false)">✕</button></div>${field('Name','Name')}${isIg(l)?field('Mobile','Mobile','tel'):field('Phone','Phone','tel')}${field('Email','Email','email')}
   ${isTravelInbox()?`<label class="fld"><span>Service category</span><select onchange="setLeadCategory(this.value)"><option value=""${catOf(l)?(boot2?.me?.categories?' disabled':''):' selected'}>— None —</option>${categoryChoices(catOf(l)).map(c=>`<option value="${esc(c)}"${c===catOf(l)?' selected':''}>${esc(c)}</option>`).join('')}</select></label>`:''}
   ${travelInfoHtml(rec)}
+  ${wnTravel()?'<div id="tvInfo"></div>':''}
   ${attrs?`<h4>Details</h4>${attrs}`:''}
   <h4>Conversation</h4>
   ${created?`<div class="kv"><span>Created</span>${esc(new Date(created).toLocaleString([],{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}))}</div>`:''}
@@ -2301,6 +2302,7 @@ function renderInfo(){
   <button class="row-btn" onclick="goLead()">Open full lead in CRM →</button>`;
  loadPrevConvs(l);
  paintFollowup(l);
+ if(wnTravel())window.TravellersChat?.paint(l);
 }
 // ── Follow-up V3 status (followup-status.js): one line under the contact name, full card in the
 // info panel. Nothing shows unless the account has Follow-up V3 switched on.
@@ -2511,5 +2513,6 @@ if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch((
 </script>
 <script src="inbox-pro-ui.js?v=5"></script>
 <script src="inbox-pro-chats.js?v=1"></script>
+<script src="travellers-chat.js?v=1"></script>
 </body>
 </html>

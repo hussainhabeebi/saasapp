@@ -46,6 +46,7 @@ import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyConte
 import {TA_PKG_PREFIX,TA_PKG_PDF_PREFIX,TA_PKG_ENQUIRE_PREFIX,taFindPackageInText,taPackagesForLocation,taPackageHasMedia,taPackageMediaItems,taMoney,taPackagePrice,taPackageFollowUp,taMatchItinerary,taPackageItineraryText,taBuildItineraryPdf,taFetchItineraryAssets,taItineraryPdfName,taPrepareImage,TA_PKG_REGIONS,TA_PKG_REGION_PREFIX,taPackageRegion,taPackageRegionCounts,taRegionInText,taPackagesNamedInText,taPackageListRows,taPackagesByKeyword,taPackageKeywords,taPackageBookingUrl,taPackageBookingCta} from './travel-itinerary.js';
 import {travelStaleProcessClient,travelAutoFollowupOn} from './travel-status-auto.js';
 import {handleUmrahOps} from './umrah-ops-routes.js';
+import {handleTravellers,tvAfterInbound,tvBeforeEngine} from './traveller-vault-routes.js';
 import {upRunReminders} from './umrah-pro-routes.js';
 import {handlePackagesPro,tppRunDaily,tppRecordEvent,tppPackageAvailability,tppMaybeCaptureReview,tppBotBuild} from './packages-pro-routes.js';
 import {tppOn,tppConfig} from './packages-pro.js';
@@ -13642,6 +13643,45 @@ async function getClientByIdD1First(env, clientId){
   return getClientByIdFresh(env, clientId);
 }
 const UO_DEPS={requireSession, getClientById:getClientByIdD1First, ensureClientColumns, patchClientFields, json, gemini:uoGeminiRead, waSend:uoWaSend};
+/* ── 🧳 Traveller Vault (traveller-vault-routes.js) — travellers on every chat, documents read from
+   WhatsApp, checks, suggested profile updates. What it needs from this file: ── */
+async function tvLeadOf(env, cid, leadId){
+  if(!Number(leadId)) return null;
+  const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${Number(leadId)}`);
+  const lead=r.ok?await r.json().catch(()=>null):null;
+  return lead?.Id && String(lead.ClientId)===String(cid) ? lead : null;
+}
+async function tvLeadsByIds(env, cid, ids){
+  const list=[...new Set((ids||[]).map(Number).filter(Boolean))];
+  const out=[];
+  for(let i=0;i<list.length;i+=100){
+    const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=(ClientId,eq,${Number(cid)})~and(Id,in,${list.slice(i,i+100).join(',')})&limit=100`);
+    if(r.ok) out.push(...(((await r.json().catch(()=>({})))?.list)||[]));
+  }
+  return out;
+}
+async function tvFetchMedia(url){
+  const r=await fetch(url);
+  if(!r.ok) return null;
+  const buf=await r.arrayBuffer();
+  if(!buf.byteLength||buf.byteLength>15*1024*1024) return null;
+  let mime=String(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
+  // Chatwoot / S3 often serve files as octet-stream: go by the file name, else treat as a photo.
+  if(!mime||/octet-stream/.test(mime)){
+    const ext=(String(url).split('?')[0].match(/\.([a-z0-9]{2,5})$/i)||[])[1]?.toLowerCase()||'';
+    mime=ext==='pdf'?'application/pdf':(!ext||/^(jpe?g|png|webp|heic|heif)$/.test(ext))?'image/jpeg':'application/'+ext;
+  }
+  return {mime: mime==='image/jpg'?'image/jpeg':mime, base64:engineArrayBufferToBase64(buf)};
+}
+const TV_DEPS={json, requireSession, getClient:getClientByIdD1First, ppEnsureSchema, leadOf:tvLeadOf, leadsByIds:tvLeadsByIds,
+  leadForBody:(env,cid,body)=>engineLeadForChatwootBody(env, cid, body),
+  readDoc:uoGeminiRead,
+  generate:(env,system,user,{cid}={})=>engineGeminiGenerate(env, system, user, {temperature:0, maxOutputTokens:600, caller:'traveller-suggest', usageClientId:cid}),
+  fetchMedia:tvFetchMedia,
+  sendText:(env,c,cid,convId,text)=>engineSendChatwootReply(env, c, cid, convId, text),
+  sendButtons:(env,c,cid,convId,text,items)=>engineSendChatwootQuickReply(env, c, cid, convId, text, items),
+  recordUser:(env,leadId,cid,msg)=>d1InsertLeadMessage(env, leadId, cid, msg),
+  sleep:ms=>new Promise(r=>setTimeout(r, ms))};
 // Daily (2am cron): departure and balance WhatsApp reminders for accounts with Umrah Pro tools on.
 async function runUmrahProRemindersForAllClients(env){
   if(!env.DB) return;
@@ -35567,6 +35607,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // Inbox Pro: a tap on the satisfaction-survey buttons is recorded, not answered by the bot.
     const ipHandled=await ipBeforeEngine(env, IP_DEPS, c, parsed).catch(()=>null);
     if(ipHandled){ await logEngineSkip(env, clientId, parsed.phone, parsed.convId, `inbox-pro-${ipHandled}`); return json({ok:true, handled:`inbox-pro-${ipHandled}`}); }
+    // 🧳 Traveller Vault: the customer's tap on "whose document is this?" is saved, not answered by the bot.
+    const tvHandled=await tvBeforeEngine(env, TV_DEPS, c, clientId, parsed).catch(()=>null);
+    if(tvHandled){ await logEngineSkip(env, clientId, parsed.phone, parsed.convId, `traveller-${tvHandled}`); return json({ok:true, handled:`traveller-${tvHandled}`}); }
     const {convId, name, mediaType, mediaUrl}=parsed;
     let text=parsed.text;
     phone=parsed.phone;
@@ -35602,6 +35645,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // 🧳 Route & travel dates from what the customer wrote (travel-crm.js) — in the background, after
     // the turn has saved the lead, whichever path below answers this message.
     if(text && ctx?.waitUntil && travelCrmTripsOn(c)) ctx.waitUntil(engineTravelCrmDetectLater(env, clientId, body, text, {c}).catch(e=>console.error('[travel-crm] detect', e.message)));
+    // 🧳 Traveller Vault — documents the customer sends are read and saved to the right traveller; what
+    // they write or say about a traveller becomes a suggested profile update. Background, after the turn.
+    if(ctx?.waitUntil) ctx.waitUntil(tvAfterInbound(env, TV_DEPS, c, clientId, {body, parsed}));
     if(engineV2On(c)){
       state.staffNotes=engineActiveStaffNotes(state.lead?.StaffNotes);
       state.winExamples=await engineLoadWinExamples(env, clientId).catch(()=>[]);
@@ -52114,6 +52160,8 @@ export default {
       else if(url.pathname==='/team/check-user' && request.method==='POST'){ res=await handleTeamCheckUser(request, env); }
       else if(url.pathname==='/team/add-existing' && request.method==='POST'){ res=await handleTeamAddExisting(request, env); }
       else if(url.pathname==='/profiles'||url.pathname.startsWith('/profiles/')){ res=await handleProfiles(request, env); }
+      // 🧳 Traveller Vault — travellers on every chat (traveller-vault-routes.js); travel agencies only.
+      else if(url.pathname.startsWith('/travellers/')){ res=await handleTravellers(request, env, TV_DEPS); }
       // 🕌 Umrah & Visa Ops — Travel Agency add-on module (umrah-ops-routes.js); off until activated.
       else if(url.pathname.startsWith('/umrah-ops/')){ res=await handleUmrahOps(request, env, UO_DEPS); }
       // 📦 Travel Packages Pro — Travel Agency add-on (packages-pro-routes.js); off until activated.
