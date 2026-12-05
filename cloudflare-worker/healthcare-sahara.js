@@ -440,7 +440,7 @@ export function saharaDecide({text='', ctx={}, attachment='', attachmentUrl='', 
   }
   if(stage==='p_pay'){
     const pay=saharaPayChoice(raw);
-    if(pay==='cash') return {type:'reply', key:'cash_ok', lang:L, patch:{payment:'cash', stage:'p_ready'}};
+    if(pay==='cash') return {type:'reply', key:c.usual_doctor?'cash_ok_usual':'cash_ok', vars:{doctor:c.usual_doctor||''}, lang:L, patch:{payment:'cash', stage:'p_ready'}};
     if(pay==='insurance'){
       // "Insurance – Daman" in one go: read the insurer straight away.
       const hit=saharaMatchInsurance(raw, insurers);
@@ -456,7 +456,7 @@ export function saharaDecide({text='', ctx={}, attachment='', attachmentUrl='', 
       return handover({...c, attachment:att}, L, {category:'patient', reason:'insurance'}, 'handover_insurance');
     const hit=saharaMatchInsurance(raw, insurers);
     if(hit.length) return insuranceResult(c, L, hit, att);
-    if(saharaPayChoice(raw)==='cash') return {type:'reply', key:'cash_ok', lang:L, patch:{payment:'cash', stage:'p_ready'}};
+    if(saharaPayChoice(raw)==='cash') return {type:'reply', key:c.usual_doctor?'cash_ok_usual':'cash_ok', vars:{doctor:c.usual_doctor||''}, lang:L, patch:{payment:'cash', stage:'p_ready'}};
     return handover({...c, attachment:att, insurer:raw.slice(0,120)}, L, {category:'patient', reason:'insurance'}, 'handover_insurance');
   }
   if(stage==='p_ready') return {type:'pass', lang:L, patch:{}};
@@ -470,8 +470,8 @@ function startCategory(c, cat, L, raw, known){
   const base={lang:L, category:cat};
   if(cat==='patient'){
     if(known && (known.name||known.file_no))
-      return {type:'reply', key:'welcome_back', vars:{name:known.name||''}, lang:L, options:saharaPayOptions(L),
-        patch:{...base, patient:'existing', name:known.name||c.name||'', file_no:known.file_no||'', stage:'p_pay'}};
+      return {type:'reply', key:known.last_doctor?'welcome_back_usual':'welcome_back', vars:{name:known.name||'', doctor:known.last_doctor||''}, lang:L, options:saharaPayOptions(L),
+        patch:{...base, patient:'existing', name:known.name||c.name||'', file_no:known.file_no||'', usual_doctor:known.last_doctor||'', stage:'p_pay'}};
     return {type:'reply', key:'ask_patient_type', lang:L, options:saharaPatientTypeOptions(L), patch:{...base, stage:'p_type'}};
   }
   if(cat==='lab'){
@@ -568,8 +568,8 @@ export function saharaNotInDataReply(text){
 // kind 'followup'). A typed answer ("confirm", "cancel", "نعم") counts only while one of these
 // messages is waiting for an answer (ctx.journey = {kind, id, at}), for 48 hours, and only when
 // the patient is not in the middle of another step.
-export const SAHARA_JOURNEY_KINDS=['reminder','noshow','followup'];
-const JOURNEY_ACTIONS={reminder:['confirm','reschedule','cancel'], noshow:['book','no'], followup:['book','no']};
+export const SAHARA_JOURNEY_KINDS=['reminder','noshow','followup','recall'];
+const JOURNEY_ACTIONS={reminder:['confirm','reschedule','cancel'], noshow:['book','no'], followup:['book','no'], recall:['book','no','stop']};
 export const SAHARA_JOURNEY_TTL_MS=48*3600000;
 const JOURNEY_FREE_STAGES=['','closed','p_ready'];
 export function saharaJourneyOptions(kind, id, lang='en'){
@@ -582,11 +582,12 @@ const TYPED={
   cancel:/^(cancel|cancel it|cancel appointment|cancel the appointment|cancel my appointment|i can t come|i cannot come|cannot come|can t come|can t make it|إلغاء|الغاء|ألغي|الغي|റദ്ദാക്കുക|റദ്ദാക്കണം|रद्द|रद्द करें|कैंसिल)$/,
   book:/^(book|book now|yes|yes please|rebook|book again|book it|ok|okay|sure|نعم|احجز|حجز|ശരി|അതെ|बुक|हाँ|हां)$/,
   no:/^(no|no thanks|no thank you|not now|later|maybe later|لا|لا شكرا|ليس الآن|ഇല്ല|പിന്നീട്|नहीं|बाद में)$/,
+  stop:/^(stop|stop it|unsubscribe|opt out|stop messages|stop these|don t message me|إيقاف|أوقف|اوقف|توقف|നിർത്തുക|ഇനി വേണ്ട|बंद|बंद करें|मत भेजें)$/,
 };
 // A button tap or a typed answer to a waiting journey message → {kind, action, id}, else null.
 export function saharaJourneyReply(text, ctx={}, now=new Date()){
   const raw=String(text||'').trim();
-  const m=raw.match(/^SAHARA_APPT:(reminder|noshow|followup):(confirm|reschedule|cancel|book|no):(\d+)$/);
+  const m=raw.match(/^SAHARA_APPT:(reminder|noshow|followup|recall):(confirm|reschedule|cancel|book|no|stop):(\d+)$/);
   if(m) return (JOURNEY_ACTIONS[m[1]]||[]).includes(m[2])?{kind:m[1], action:m[2], id:Number(m[3])}:null;
   const j=ctx?.journey;
   if(!j || !SAHARA_JOURNEY_KINDS.includes(j.kind) || !Number(j.id)) return null;
@@ -691,7 +692,11 @@ export const SAHARA_TEXT={
     rating_high:'Thank you so much! 😊 It would mean a lot if you shared it on Google: {link}',
     rating_high_nolink:'Thank you so much! 😊 We are glad you had a good visit.',
     rating_low:"We're sorry it wasn't better. Our team will contact you to make it right.",
-    journey_btn:{confirm:'✅ Confirm', reschedule:'🔁 Reschedule', cancel:'❌ Cancel', book:'📅 Book now', no:'Not now'},
+    journey_btn:{confirm:'✅ Confirm', reschedule:'🔁 Reschedule', cancel:'❌ Cancel', book:'📅 Book now', no:'Not now', stop:'🔕 Stop these'},
+    welcome_back_usual:'Welcome back{name_sep}{name} 😊 Last time you saw {doctor}. Will you pay by cash or insurance?',
+    cash_ok_usual:'Great. Would you like to see {doctor} again, or someone else? You can also tell me the reason for your visit.',
+    recall:"Hi{name_sep}{name} 👋 It's been a while since your last visit to Sahara Medical Centre{detail}.{note} Would you like to book a check-up?",
+    recall_stopped:"Done — we won't send you these reminders any more. You can still message us here anytime 🙏",
     reminder_24h:'Hi{name_sep}{name} 👋 A reminder of your appointment at Sahara Medical Centre tomorrow, {date} at {time}{detail}. Will you be able to come?',
     reminder_2h:'Hi{name_sep}{name}, your appointment at Sahara Medical Centre is today at {time}{detail}. Please arrive 10 minutes early with your Emirates ID and insurance card. Can you still make it?',
     appt_confirmed:'Thank you, your appointment is confirmed ✅ See you on {date} at {time}. Please bring your Emirates ID and insurance card.',
@@ -752,7 +757,11 @@ export const SAHARA_TEXT={
     rating_high:'شكراً جزيلاً! 😊 يسعدنا أن تشاركنا تقييمك على جوجل: {link}',
     rating_high_nolink:'شكراً جزيلاً! 😊 يسعدنا أن زيارتك كانت جيدة.',
     rating_low:'نأسف لأن التجربة لم تكن أفضل. سيتواصل معك فريقنا لتصحيح ذلك.',
-    journey_btn:{confirm:'✅ تأكيد', reschedule:'🔁 تغيير الموعد', cancel:'❌ إلغاء', book:'📅 احجز الآن', no:'ليس الآن'},
+    journey_btn:{confirm:'✅ تأكيد', reschedule:'🔁 تغيير الموعد', cancel:'❌ إلغاء', book:'📅 احجز الآن', no:'ليس الآن', stop:'🔕 أوقف التذكير'},
+    welcome_back_usual:'أهلاً بعودتك{name_sep}{name} 😊 في المرة السابقة زرت {doctor}. هل الدفع نقداً أم عن طريق التأمين؟',
+    cash_ok_usual:'ممتاز. هل تود زيارة {doctor} مرة أخرى، أم طبيب آخر؟ يمكنك أيضاً إخباري بسبب الزيارة.',
+    recall:'مرحباً{name_sep}{name} 👋 مضى بعض الوقت منذ زيارتك الأخيرة لمركز صحارى الطبي{detail}.{note} هل تود حجز موعد للفحص؟',
+    recall_stopped:'تم — لن نرسل لك هذه التذكيرات بعد الآن. يمكنك مراسلتنا هنا في أي وقت 🙏',
     reminder_24h:'مرحباً{name_sep}{name} 👋 تذكير بموعدك في مركز صحارى الطبي غداً، {date} الساعة {time}{detail}. هل ستتمكن من الحضور؟',
     reminder_2h:'مرحباً{name_sep}{name}، موعدك في مركز صحارى الطبي اليوم الساعة {time}{detail}. يرجى الحضور قبل 10 دقائق مع الهوية الإماراتية وبطاقة التأمين. هل ما زلت قادراً على الحضور؟',
     appt_confirmed:'شكراً لك، تم تأكيد موعدك ✅ نراك يوم {date} الساعة {time}. يرجى إحضار الهوية الإماراتية وبطاقة التأمين.',
@@ -817,7 +826,11 @@ export const SAHARA_TEXT={
     rating_high:'വളരെ നന്ദി! 😊 ഇത് ഗൂഗിളിൽ പങ്കുവെച്ചാൽ ഞങ്ങൾക്ക് വലിയ സന്തോഷമാകും: {link}',
     rating_high_nolink:'വളരെ നന്ദി! 😊 നിങ്ങളുടെ സന്ദർശനം നല്ലതായിരുന്നതിൽ സന്തോഷം.',
     rating_low:'ഇതിലും നന്നാകേണ്ടതായിരുന്നു, ക്ഷമിക്കണം. ഇത് പരിഹരിക്കാൻ ഞങ്ങളുടെ ടീം നിങ്ങളെ ബന്ധപ്പെടും.',
-    journey_btn:{confirm:'✅ ഉറപ്പിക്കുന്നു', reschedule:'🔁 സമയം മാറ്റണം', cancel:'❌ റദ്ദാക്കുക', book:'📅 ബുക്ക് ചെയ്യാം', no:'ഇപ്പോൾ വേണ്ട'},
+    journey_btn:{confirm:'✅ ഉറപ്പിക്കുന്നു', reschedule:'🔁 സമയം മാറ്റണം', cancel:'❌ റദ്ദാക്കുക', book:'📅 ബുക്ക് ചെയ്യാം', no:'ഇപ്പോൾ വേണ്ട', stop:'🔕 ഇനി അയക്കേണ്ട'},
+    welcome_back_usual:'വീണ്ടും സ്വാഗതം{name_sep}{name} 😊 കഴിഞ്ഞ തവണ നിങ്ങൾ {doctor}-നെയാണ് കണ്ടത്. പണമായാണോ ഇൻഷുറൻസ് വഴിയാണോ പേയ്മെന്റ്?',
+    cash_ok_usual:'ശരി. വീണ്ടും {doctor}-നെ കാണണോ, അതോ മറ്റൊരു ഡോക്ടറെയോ? വരുന്നതിന്റെ കാരണം പറഞ്ഞാലും മതി.',
+    recall:'നമസ്കാരം{name_sep}{name} 👋 സഹാറ മെഡിക്കൽ സെന്ററിലെ നിങ്ങളുടെ അവസാന സന്ദർശനത്തിന്{detail} ശേഷം കുറച്ച് കാലമായി.{note} ഒരു ചെക്കപ്പ് ബുക്ക് ചെയ്യണോ?',
+    recall_stopped:'ശരി — ഇനി ഈ ഓർമ്മപ്പെടുത്തലുകൾ അയക്കില്ല. എപ്പോൾ വേണമെങ്കിലും ഇവിടെ മെസ്സേജ് അയക്കാം 🙏',
     reminder_24h:'നമസ്കാരം{name_sep}{name} 👋 നാളെ, {date} {time}-ന് സഹാറ മെഡിക്കൽ സെന്ററിൽ നിങ്ങളുടെ അപ്പോയിന്റ്മെന്റ്{detail} ഉണ്ടെന്ന് ഓർമ്മിപ്പിക്കുന്നു. വരാൻ കഴിയുമോ?',
     reminder_2h:'നമസ്കാരം{name_sep}{name}, ഇന്ന് {time}-ന് സഹാറ മെഡിക്കൽ സെന്ററിൽ നിങ്ങളുടെ അപ്പോയിന്റ്മെന്റ്{detail} ഉണ്ട്. എമിറേറ്റ്സ് ഐഡിയും ഇൻഷുറൻസ് കാർഡുമായി 10 മിനിറ്റ് നേരത്തെ എത്തുക. വരാൻ കഴിയുമോ?',
     appt_confirmed:'നന്ദി, നിങ്ങളുടെ അപ്പോയിന്റ്മെന്റ് ഉറപ്പായി ✅ {date} {time}-ന് കാണാം. എമിറേറ്റ്സ് ഐഡിയും ഇൻഷുറൻസ് കാർഡും കൊണ്ടുവരിക.',
@@ -879,7 +892,11 @@ export const SAHARA_TEXT={
     rating_high:'बहुत-बहुत धन्यवाद! 😊 अगर आप इसे Google पर साझा करें तो हमें बहुत ख़ुशी होगी: {link}',
     rating_high_nolink:'बहुत-बहुत धन्यवाद! 😊 हमें ख़ुशी है कि आपकी विज़िट अच्छी रही।',
     rating_low:'हमें खेद है कि अनुभव बेहतर नहीं रहा। हमारी टीम इसे ठीक करने के लिए आपसे संपर्क करेगी।',
-    journey_btn:{confirm:'✅ कन्फ़र्म', reschedule:'🔁 समय बदलें', cancel:'❌ रद्द करें', book:'📅 अभी बुक करें', no:'अभी नहीं'},
+    journey_btn:{confirm:'✅ कन्फ़र्म', reschedule:'🔁 समय बदलें', cancel:'❌ रद्द करें', book:'📅 अभी बुक करें', no:'अभी नहीं', stop:'🔕 ये मैसेज बंद'},
+    welcome_back_usual:'फिर से स्वागत है{name_sep}{name} 😊 पिछली बार आपने {doctor} को दिखाया था। भुगतान नकद से करेंगे या इंश्योरेंस से?',
+    cash_ok_usual:'बढ़िया। क्या आप फिर से {doctor} को दिखाना चाहेंगे, या किसी और डॉक्टर को? आप आने की वजह भी बता सकते हैं।',
+    recall:'नमस्ते{name_sep}{name} 👋 सहारा मेडिकल सेंटर में आपकी पिछली विज़िट{detail} को काफ़ी समय हो गया है।{note} क्या आप चेकअप बुक करना चाहेंगे?',
+    recall_stopped:'ठीक है — अब आपको ये रिमाइंडर नहीं भेजे जाएँगे। आप जब चाहें यहाँ मैसेज कर सकते हैं 🙏',
     reminder_24h:'नमस्ते{name_sep}{name} 👋 याद दिला दें कि कल, {date} को {time} पर सहारा मेडिकल सेंटर में आपका अपॉइंटमेंट{detail} है। क्या आप आ पाएँगे?',
     reminder_2h:'नमस्ते{name_sep}{name}, आज {time} पर सहारा मेडिकल सेंटर में आपका अपॉइंटमेंट{detail} है। कृपया एमिरेट्स आईडी और इंश्योरेंस कार्ड के साथ 10 मिनट पहले पहुँचें। क्या आप अब भी आ पाएँगे?',
     appt_confirmed:'धन्यवाद, आपका अपॉइंटमेंट कन्फ़र्म हो गया ✅ {date} को {time} पर मिलते हैं। कृपया एमिरेट्स आईडी और इंश्योरेंस कार्ड साथ लाएँ।',
