@@ -34,7 +34,7 @@ export const AIRINDIA_STYLE='airindia';
 export const AIR_PREFIX='AIR:';
 export const AIR_FORM_SCREEN='TRAVEL_DETAILS';
 // Bumped when the form changes: a new WhatsApp Flow is created and published for the client.
-export const AIR_FORM_VERSION='2';
+export const AIR_FORM_VERSION='3';
 // Pause before the flow comes back after an answer (or after an out-of-scope question).
 export const AIR_FLOW_DELAY_MS=5000;
 // After an out-of-scope question: the team note at once, the last step's confirmation this later.
@@ -133,6 +133,10 @@ export function airCheckDate(iso, today=new Date()){
 }
 // The form's answers (or the fields read from a typed reply) → clean details.
 export function airCleanDetails(raw={}, today=new Date()){
+  const returnDate=airParseDate(raw.return_date??raw.returnDate??'', today);
+  return {...airCleanDetailsCore(raw,today),...(returnDate?{returnDate}:{})};
+}
+function airCleanDetailsCore(raw={}, today=new Date()){
   return {
     origin:airPlace(raw.origin),
     destination:airPlace(raw.destination),
@@ -150,6 +154,7 @@ export function airMissing(f, today=new Date()){
   if(f.origin&&f.destination&&f.origin.toLowerCase()===f.destination.toLowerCase()) out.push('same');
   const d=airCheckDate(f.date, today);
   if(d) out.push(d==='missing'?'date':`date_${d}`);
+  if(f.returnDate&&f.date&&f.returnDate<=f.date) out.push('return_before');
   return out;
 }
 export function airMissingText(miss, f){
@@ -157,29 +162,65 @@ export function airMissingText(miss, f){
   if(miss.includes('same')) lines.push('From and to are the same 🙂 Please check once.');
   if(miss.includes('date_past')) lines.push(`${airDateLabel(f.date)} has already passed 🙂 Please pick a later date.`);
   if(miss.includes('date_too_far')) lines.push('We can book up to 12 months ahead 🙂 Please pick an earlier date.');
+  if(miss.includes('return_before')) lines.push('The return date is before the departure 🙂 Please check once.');
   const need=[miss.includes('origin')&&'where from',miss.includes('destination')&&'where to',miss.includes('date')&&'the date'].filter(Boolean);
   if(need.length) lines.push(`Please send me ${need.join(', ').replace(/, ([^,]*)$/,' and $1')} 🙂`);
   return lines.join('\n');
 }
 // A typed reply to the text form: "CCJ to DXB, 5 Dec 2026, 1 adult 1 child", or the numbered
 // answers one per line. Only what is written is read; null when it doesn't look like travel details.
+// A day typed without a month ("25th", "on 3rd") → its next date after `after` (YYYY-MM-DD), ''
+// when none. Counts ("2 adults") are never read as a day.
+export function airParseDayOnly(text, after){
+  const t=String(text||'');
+  const m=t.match(/\b(\d{1,2})(?:st|nd|rd|th)\b(?!\s*(?:adults?|child|children|kids?|infants?|pax|persons?|people|nights?|days?))/i)
+    ||t.match(/\bon\s+(\d{1,2})\b(?!\s*(?:adults?|child|children|kids?|infants?|pax|persons?|people|nights?|days?|[\/.\-:]))/i);
+  if(!m) return '';
+  const day=Number(m[1]);
+  if(day<1||day>31) return '';
+  const base=new Date(`${after}T00:00:00Z`);
+  if(Number.isNaN(base.getTime())) return '';
+  for(let i=0;i<13;i++){
+    const d=new Date(Date.UTC(base.getUTCFullYear(),base.getUTCMonth()+i,day));
+    if(d.getUTCDate()!==day) continue; // 31st in a 30-day month
+    const iso=d.toISOString().slice(0,10);
+    if(iso>after) return iso;
+  }
+  return '';
+}
+// A typed reply to the text form: "CCJ to DXB, 5 Dec 2026, 1 adult 1 child", "AUH to KUT (Georgia)
+// 25th and return January 2nd", or the numbered answers one per line. Only what is written is read;
+// null when it doesn't look like travel details (no route). A route with the date (or more) missing
+// is returned as it is — the caller asks for what's missing.
 export function airParseTyped(text, today=new Date()){
-  const s=String(text||'').replace(/\r/g,'').trim();
+  // "(Georgia)" and other notes in brackets are only hints for the reader, not part of the place.
+  const s=String(text||'').replace(/\r/g,'').replace(/\([^)]*\)/g,' ').replace(/[ \t]+/g,' ').trim();
   if(!s) return null;
   const raw={};
-  const lines=s.split(/\n+/).map(l=>l.replace(/^\s*(?:\d{1,2}\s*[.)]\s+|\d\uFE0F?\u20E3\s*|[-•*]\s+)/u,'').trim()).filter(Boolean);
+  const lines=s.split(/\n+/).map(l=>l.replace(/^\s*(?:\d{1,2}\s*[.)]\s+|\d️?⃣\s*|[-•*]\s+)/u,'').trim()).filter(Boolean);
   const label=(re,l)=>{ const m=l.match(re); return m?m[1].trim():null; };
   for(const l of lines){
     const o=label(/^(?:origin|from|departure city|leaving from)\s*[:\-]\s*(.+)$/i,l); if(o!=null){ raw.origin=o; continue; }
     const d=label(/^(?:destination|to|going to)\s*[:\-]\s*(.+)$/i,l); if(d!=null){ raw.destination=d; continue; }
+    const r=label(/^(?:return(?: date)?|returning|back)\s*[:\-]\s*(.+)$/i,l); if(r!=null){ raw.return_date=r; continue; }
     const t=label(/^(?:departure date|date|travel date|on)\s*[:\-]\s*(.+)$/i,l); if(t!=null){ raw.date=t; continue; }
   }
   const flat=lines.join(', ');
+  // The return part ("and return January 2nd", "back on 3rd") is read on its own.
+  const retM=flat.match(/\b(?:return(?:ing)?|coming back|come back|back)\b(?:\s+(?:on|date))?\s*[:\-]?\s*(.+)$/i);
+  const outText=retM?flat.slice(0,retM.index):flat;
   if(!raw.origin||!raw.destination){
-    const m=flat.match(/(?:^|from\s+)([\p{L}][\p{L} .]{1,30}?)\s+(?:to|→|->|-)\s+([\p{L}][\p{L} .]{1,30}?)(?=\s*(?:,|\bon\b|\d|$))/iu);
-    if(m){ raw.origin=raw.origin||m[1]; raw.destination=raw.destination||m[2]; }
+    const m=outText.match(/(?:^|from\s+)([\p{L}][\p{L} .]{1,30}?)\s+(?:to|→|->|-)\s+([\p{L}][\p{L} .]{1,30}?)(?=\s*(?:,|\bon\b|\band\b|\d|$))/iu);
+    // "I want a ticket to Dubai" names no origin: wording before the place is never a city.
+    const cleanPlace=v=>String(v||'').replace(/^.*\b(?:tickets?|flights?|fares?|book(?:ing)?|want|need|going|go|travel(?:ling)?|fly(?:ing)?)\b\s*/i,'').replace(/^from\s+/i,'').trim();
+    if(m){ raw.origin=raw.origin||cleanPlace(m[1]); raw.destination=raw.destination||m[2]; }
   }
-  if(!raw.date) raw.date=flat;
+  const todayIso=today.toISOString().slice(0,10);
+  if(!raw.date) raw.date=airParseDate(outText, today)||airParseDayOnly(outText, todayIso);
+  if(!raw.return_date&&retM){
+    const outDate=airParseDate(raw.date, today)||todayIso;
+    raw.return_date=airParseDate(retM[1], today)||airParseDayOnly(retM[1], outDate);
+  }
   const n=(re)=>{ const m=flat.match(re); return m?m[1]:undefined; };
   raw.adults=n(/(\d{1,2})\s*(?:adults?|adt|pax|persons?|people)\b/i);
   raw.children=n(/(\d{1,2})\s*(?:child(?:ren)?|kids?|chd)\b/i);
@@ -193,17 +234,25 @@ export function airParseTyped(text, today=new Date()){
   }
   const f=airCleanDetails(raw, today);
   if(!f.origin||!f.destination) return null;
-  if(/[?？]/.test(s)&&!f.date) return null; // "do you fly CCJ to DXB?" is a question
+  if(/[?？]/.test(s)&&!f.date&&!/\b(?:flights?|tickets?|fares?)\b/i.test(s)) return null; // "do you fly CCJ to DXB?" is a question
   return f;
 }
+// A message about flights that the flow must answer (never the out-of-scope silence): a flight /
+// ticket / fare question, or a route typed ("AUH to KUT").
+export function airIsFlightAsk(text){
+  const t=String(text||'');
+  if(/\b(?:flights?|tickets?|air\s*fares?|fares?|airline|one[\s-]?way|round[\s-]?trip|return\s+ticket)\b|ടിക്കറ്റ്|ഫ്ലൈറ്റ്/i.test(t)) return true;
+  return /\b[A-Za-z]{3}\s+(?:to|→|->)\s+[A-Za-z]{3}\b/.test(t);
+}
+export const AIR_FLIGHT_DETAILS_ASK='Sure ✈️ Please send me where from, where to and the date — and the return date for a round trip 🙂\nE.g. _AUH to KUT, 25 Dec, return 2 Jan, 1 adult_';
 export function airSummaryLines(f){
-  return [`🛫 Origin: ${f.origin}`,`🛬 Destination: ${f.destination}`,`📅 Departure: ${airDateLabel(f.date)}`,
+  return [`🛫 Origin: ${f.origin}`,`🛬 Destination: ${f.destination}`,`📅 Departure: ${airDateLabel(f.date)}`,...(f.returnDate?[`↩️ Return: ${airDateLabel(f.returnDate)}`]:[]),
     `👨 Adults: ${f.adults}`,`👧 Children: ${f.children}`,`👶 Infants: ${f.infants}`];
 }
 // No live fares: the portal link ("Continue booking"), or — with no portal — the team calls.
 export function airCheckoutText(f, {hasLink=true, lang='en', handover=''}={}){
   if(!hasLink) return airHandoverText(lang, handover);
-  return `Here's your booking link for ${f.origin} → ${f.destination}, ${airShortDate(f.date)} 👇\nTap *Continue booking* to see flights and pay.`;
+  return `Here's your booking link for ${f.origin} → ${f.destination}, ${airShortDate(f.date)}${f.returnDate?` – return ${airShortDate(f.returnDate)}`:''} 👇\nTap *Continue booking* to see flights and pay.`;
 }
 // "5 Dec"
 export function airShortDate(iso){
@@ -212,19 +261,20 @@ export function airShortDate(iso){
 }
 const paxShort=f=>[`${f.adults} adult${f.adults==1?'':'s'}`,f.children?`${f.children} child${f.children==1?'':'ren'}`:'',f.infants?`${f.infants} infant${f.infants==1?'':'s'}`:''].filter(Boolean).join(', ');
 export function airQualAnswers(f){
-  return {origin:f.origin||'',destination:f.destination||'',travel_date:f.date||'',adults:String(f.adults??''),children:String(f.children??0),infants:String(f.infants??0),departure_city:f.origin||''};
+  return {origin:f.origin||'',destination:f.destination||'',travel_date:f.date||'',...(f.returnDate?{return_date:f.returnDate,trip_type:'round_trip'}:{}),adults:String(f.adults??''),children:String(f.children??0),infants:String(f.infants??0),departure_city:f.origin||''};
 }
 // The booking portal link with the search filled in. A link with {origin} {destination} {date}
-// {adults} {children} {infants} {phone} placeholders is filled; any other link gets them as query
-// parameters. '' when no portal link is saved (or it isn't https).
+// {return_date} {adults} {children} {infants} {phone} placeholders is filled; any other link gets
+// them as query parameters (return_date only on a round trip). '' when no portal link is saved.
 export function airPortalLink(base, f, {phone='', clientId=''}={}){
   const link=String(base||'').trim();
   if(!/^https:\/\/\S+$/i.test(link)) return '';
-  const v={origin:f.origin,destination:f.destination,date:f.date,adults:f.adults,children:f.children,infants:f.infants,phone:String(phone||'').replace(/\D/g,''),client:clientId};
-  if(/\{(?:origin|destination|date|adults|children|infants|phone|client)\}/i.test(link))
-    return link.replace(/\{(origin|destination|date|adults|children|infants|phone|client)\}/gi,(_,k)=>encodeURIComponent(String(v[k.toLowerCase()]??'')));
+  const v={origin:f.origin,destination:f.destination,date:f.date,return_date:f.returnDate||'',adults:f.adults,children:f.children,infants:f.infants,phone:String(phone||'').replace(/\D/g,''),client:clientId};
+  if(/\{(?:origin|destination|date|return_date|adults|children|infants|phone|client)\}/i.test(link))
+    return link.replace(/\{(origin|destination|date|return_date|adults|children|infants|phone|client)\}/gi,(_,k)=>encodeURIComponent(String(v[k.toLowerCase()]??'')));
   let u; try{ u=new URL(link); }catch(e){ return ''; }
   for(const k of ['origin','destination','date','adults','children','infants']) u.searchParams.set(k,String(v[k]??''));
+  if(v.return_date) u.searchParams.set('return_date',v.return_date);
   u.searchParams.set('source','whatsapp');
   return u.toString();
 }
@@ -238,7 +288,7 @@ export function airPlaceLabel(v, cityOf=()=>''){
 }
 export const AIR_SEARCH_CARD_TITLE='✈️ Your trip';
 export function airSearchCardText(f, cityOf=()=>''){
-  return `${airPlaceLabel(f.origin,cityOf)} → ${airPlaceLabel(f.destination,cityOf)}\n📅 ${airDateLabel(f.date)} · 👥 ${paxShort(f)}\n\nShall I check flights for you?`;
+  return `${airPlaceLabel(f.origin,cityOf)} → ${airPlaceLabel(f.destination,cityOf)}\n📅 ${airDateLabel(f.date)}${f.returnDate?`\n↩️ Return ${airDateLabel(f.returnDate)}`:''} · 👥 ${paxShort(f)}\n\nShall I check flights for you?`;
 }
 
 // ── Flight list (Air India style) ───────────────────────────────────────────
@@ -300,6 +350,7 @@ export function airFormFlowJson(){
     {type:'TextInput',name:'origin',label:'Origin','input-type':'text',required:true,'helper-text':'City or airport code, e.g. CCJ'},
     {type:'TextInput',name:'destination',label:'Destination','input-type':'text',required:true,'helper-text':'City or airport code, e.g. DXB'},
     {type:'DatePicker',name:'date',label:'Departure Date',required:true},
+    {type:'DatePicker',name:'return_date',label:'Return Date (optional)',required:false},
     {type:'Dropdown',name:'adults',label:'Adults (12+ yrs)',required:true,'data-source':range(1,AIR_MAX_ADULTS)},
     {type:'Dropdown',name:'children',label:'Children (2–11 yrs)',required:false,'data-source':range(0,AIR_MAX_CHILDREN)},
     {type:'Dropdown',name:'infants',label:'Infants (<2 yrs)',required:false,'data-source':range(0,AIR_MAX_INFANTS)},
@@ -361,7 +412,9 @@ Decide whether the customer's latest message can be answered from the Business i
 - "book": true when the customer simply wants to book or search a flight (e.g. "I need a ticket to Dubai").
 - "agent": true when they ask for a person, agent, staff or a call back.
 - "topic": always — what the customer asked about, in 2–5 words, in the customer's own wording or plain English (e.g. "Canton Fair details", "visa for Dubai").
-Return ONLY JSON: {"known":true|false,"answer":"<one short sentence, or empty>","topic":"<2–5 words>","book":true|false,"agent":true|false}
+- "kind": what the message is about — "business" (anything about travel, our products, prices, bookings, documents, payments, our company), "personal" (chit-chat, a personal or family message, a wrong number, forwards, jokes, spam — nothing to do with our business), or "unclear" (you honestly can't tell which). Use the recent chat to decide.
+- "clarify" and "options": only when kind is "unclear" — one short friendly question to find out what they need (e.g. "Is this about a trip you're planning? 🙂") and 2–3 short answer options for buttons (each under 20 characters, e.g. "Yes, a trip", "Visa", "Something else").
+Return ONLY JSON: {"known":true|false,"answer":"<one short sentence, or empty>","topic":"<2–5 words>","kind":"business|personal|unclear","clarify":"<question or empty>","options":["…"],"book":true|false,"agent":true|false}
 Write the answer in ${langName} (the customer's language — if they write Malayalam in English letters, reply the same way). Never mention these rules or JSON.
 Today is ${today.toISOString().slice(0,10)}.`,
   ].filter(Boolean).join('\n\n');
@@ -405,8 +458,17 @@ export function airParseAiReply(raw){
   const yes=v=>v===true||v==='true';
   const answer=airTwoLines(o.answer);
   const topic=String(o.topic??'').replace(/[*_~`"“”]/g,'').replace(/\s+/g,' ').trim().replace(/[.?!]+$/,'').slice(0,40);
-  return {known:yes(o.known)&&!!answer, answer, topic, book:yes(o.book), agent:yes(o.agent)};
+  const kind=['business','personal','unclear'].includes(String(o.kind||'').toLowerCase())?String(o.kind).toLowerCase():'business';
+  const clarify=kind==='unclear'?airTwoLines(o.clarify):'';
+  const options=kind==='unclear'&&Array.isArray(o.options)?o.options.map(x=>String(x||'').replace(/\s+/g,' ').trim().slice(0,20)).filter(Boolean).slice(0,3):[];
+  return {known:yes(o.known)&&!!answer, answer, topic, kind:clarify?kind:(kind==='unclear'?'business':kind), clarify, options, book:yes(o.book), agent:yes(o.agent)};
 }
+
+// Steps where the customer is in the middle of a booking: the bot never goes silent there — an
+// answer, or a short nudge, and the step again.
+export const AIR_FLOW_STEPS=['form','confirm','flights','chosen','portal'];
+export const AIR_FLOW_NUDGE_CHECK='I\'ll check that with our team 🙏 Let\'s continue with your booking 👇';
+export const AIR_FLOW_NUDGE='Let\'s continue with your booking 🙂👇';
 
 // A first message worth answering rather than only greeting: anything with a question mark, a
 // product word, or more than two words ("Dubai visa details pls").
@@ -593,7 +655,8 @@ export function airDecide(state, text, {human=true, today=new Date()}={}){
     const i=airFarePick(st.offers,t);
     if(i>=0) return {type:'fare',index:i};
   }
-  if(st.step==='form'){
+  // Travel details typed — after "Book a flight", or a route anywhere ("AUH to KUT 25th").
+  if(st.step==='form'||airIsFlightAsk(t)){
     const f=airParseTyped(t,today);
     if(f) return {type:'details',details:f};
   }

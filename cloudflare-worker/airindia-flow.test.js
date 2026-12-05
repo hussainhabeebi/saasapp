@@ -38,7 +38,7 @@ describe('travel details', ()=>{
     assert.deepEqual(form['init-values'], {adults:'1',children:'0',infants:'0'});
     assert.equal(j.screens[0].id, AIR_FORM_SCREEN);
     assert.equal(j.screens[0].title, 'Travel Details');
-    assert.deepEqual(form.children.filter(x=>x.name).map(x=>x.label), ['Origin','Destination','Departure Date','Adults (12+ yrs)','Children (2–11 yrs)','Infants (<2 yrs)']);
+    assert.deepEqual(form.children.filter(x=>x.name).map(x=>x.label), ['Origin','Destination','Departure Date','Return Date (optional)','Adults (12+ yrs)','Children (2–11 yrs)','Infants (<2 yrs)']);
     assert.equal(form.children.at(-1)['on-click-action'].name, 'data_exchange');
   });
 });
@@ -65,7 +65,12 @@ describe('decisions', ()=>{
     assert.equal(airTapValue('📋 Main menu'), 'AIR:menu');
   });
   test('AI replies: two lines at most, unknown when empty', ()=>{
-    assert.deepEqual(airParseAiReply('{"known":true,"answer":"Line 1\\nLine 2\\nLine 3","book":false,"agent":false}'), {known:true,answer:'Line 1\nLine 2',topic:'',book:false,agent:false});
+    assert.deepEqual(airParseAiReply('{"known":true,"answer":"Line 1\\nLine 2\\nLine 3","book":false,"agent":false}'), {known:true,answer:'Line 1\nLine 2',topic:'',kind:'business',clarify:'',options:[],book:false,agent:false});
+    const unclear=airParseAiReply('{"known":false,"answer":"","kind":"unclear","clarify":"Is this about a trip you\'re planning? 🙂","options":["Yes, a trip","Visa","Something else","Too many"]}');
+    assert.equal(unclear.kind,'unclear');
+    assert.deepEqual(unclear.options,['Yes, a trip','Visa','Something else']);
+    assert.equal(airParseAiReply('{"known":false,"answer":"","kind":"unclear"}').kind,'business','no question to ask → treated as business');
+    assert.equal(airParseAiReply('{"known":false,"answer":"","kind":"personal"}').kind,'personal');
     assert.equal(airParseAiReply('{"known":false,"answer":"","topic":"Canton Fair details.","book":false,"agent":false}').topic, 'Canton Fair details');
     assert.equal(airParseAiReply('{"known":true,"answer":""}').known, false);
     assert.equal(airParseAiReply('{"known":false,"answer":"x"}').known, false);
@@ -140,21 +145,42 @@ test('worker: greeting → Booking → form → search card → portal; short an
     const sent=chatwoot.slice(cw).map(x=>x.body).join('\n');
     assert.ok(sent.indexOf('30 kg')>=0 && sent.indexOf('30 kg')<sent.indexOf('where from'), 'answer first, then the form again');
 
-    // Out of scope: no reply at all — the bot waits for the next question; the team gets a private note.
-    aiReply={known:false,answer:'',topic:'night lounge',book:false,agent:false};
+    // In the middle of a booking (the travel details step) the flow never stops: an unknown
+    // question gets a short nudge, the team a note, and the step comes again at once.
+    aiReply={known:false,answer:'',topic:'night lounge',kind:'business',book:false,agent:false};
     cw=chatwoot.length;
     r=await engineHandleAirIndia(env,c,9,state,phone,'','is the lounge open at night?','text');
-    assert.deepEqual(r, {silent:true,reason:'not-in-scope'});
-    const note=chatwoot.slice(cw).map(x=>x.body).join('\n');
-    assert.match(note, /Not answered by the bot.*lounge.*topic: night lounge/);
-    assert.match(chatwoot.at(-1).body, /"private":true/);
-    // Asked again: still silent — never handed over, so the next in-scope question is answered.
-    r=await engineHandleAirIndia(env,c,9,state,phone,'','Is the lounge open at night??','text');
-    assert.deepEqual(r, {silent:true,reason:'not-in-scope'});
+    assert.equal(r.turn.text, "I'll check that with our team 🙏 Let's continue with your booking 👇");
+    await r.turn.deliver();
+    const inFlow=chatwoot.slice(cw).map(x=>x.body).join('\n');
+    assert.match(inFlow, /Asked during the booking, not answered by the bot.*lounge/);
+    assert.ok(inFlow.indexOf('continue with your booking')<inFlow.indexOf('where from'), 'then the step again');
+    // Personal chat during the booking: still back to the flow, no team note.
+    aiReply={known:false,answer:'',kind:'personal',book:false,agent:false};
+    r=await engineHandleAirIndia(env,c,9,state,phone,'','haha my brother says hi','text');
+    assert.equal(r.turn.text, "Let's continue with your booking 🙂👇");
     aiReply={known:true,answer:'Yes, 30 kg checked baggage.',book:false,agent:false};
     r=await engineHandleAirIndia(env,c,9,state,phone,'','and baggage?','text');
     assert.equal(r.turn.text, 'Yes, 30 kg checked baggage.');
     await r.turn.deliver();
+
+    // Outside a booking (the menu): business but unknown → silent + note; personal → silent;
+    // unclear → a short question with taps.
+    const p2='+971500000099';
+    await engineHandleAirIndia(env,c,9,state,p2,'','hi','text');
+    aiReply={known:false,answer:'',topic:'night lounge',kind:'business',book:false,agent:false};
+    cw=chatwoot.length;
+    r=await engineHandleAirIndia(env,c,9,state,p2,'','is the lounge open at night?','text');
+    assert.deepEqual(r, {silent:true,reason:'not-in-scope'});
+    assert.match(chatwoot.slice(cw).map(x=>x.body).join('\n'), /Not answered by the bot.*lounge.*topic: night lounge/);
+    aiReply={known:false,answer:'',kind:'personal',book:false,agent:false};
+    cw=chatwoot.length;
+    r=await engineHandleAirIndia(env,c,9,state,p2,'','good morning bro, sent you the photos from the wedding','text');
+    assert.deepEqual(r, {silent:true,reason:'personal'});
+    assert.match(chatwoot.slice(cw).map(x=>x.body).join('\n'), /Personal \/ unrelated message/);
+    aiReply={known:false,answer:'',kind:'unclear',clarify:"Is this about a trip you're planning? 🙂",options:['Yes, a trip','Visa','Something else'],book:false,agent:false};
+    r=await engineHandleAirIndia(env,c,9,state,p2,'','can you help me with something','text');
+    assert.equal(r.turn.text, "Is this about a trip you're planning? 🙂");
     // Once the chat is with the team, nothing from the bot.
     assert.deepEqual(await engineHandleAirIndia(env,c,9,{...state,stage:'human_handover'},phone,'','hi','text'), {silent:true});
     await engineHandleAirIndia(env,c,9,state,phone,'','AIR:book','text');
@@ -171,14 +197,14 @@ test('worker: greeting → Booking → form → search card → portal; short an
     assert.equal(chatwoot.slice(cw).length, 0, 'superseded: no extra flow message');
 
     // Typed details → a short "✈️ Your trip" card: Yes, check / Change details.
-    r=await engineHandleAirIndia(env,c,9,state,phone,'','Kozhikode to Dubai, 5 Dec 2026, 2 adults','text');
+    r=await engineHandleAirIndia(env,c,9,state,phone,'','Kozhikode to Dubai, 5 Feb 2027, 2 adults','text');
     assert.equal(r.turn.qualAnswers.destination, 'DXB', 'place names become airport codes');
-    assert.equal(r.turn.qualAnswers.travel_date, '2026-12-05');
+    assert.equal(r.turn.qualAnswers.travel_date, '2027-02-05');
     await r.turn.deliver();
     const card=meta.at(-1).interactive;
     assert.equal(card.type, 'button');
     assert.equal(card.header.text, '✈️ Your trip');
-    assert.equal(card.body.text, 'Calicut (CCJ) → Dubai (DXB)\n📅 Sat, 5 Dec 2026 · 👥 2 adults\n\nShall I check flights for you?');
+    assert.equal(card.body.text, 'Calicut (CCJ) → Dubai (DXB)\n📅 Fri, 5 Feb 2027 · 👥 2 adults\n\nShall I check flights for you?');
     assert.deepEqual(card.action.buttons.map(b=>b.reply.title), ['Yes, check','Change details']);
 
     // "Yes, check" with no live flights connected → the portal with the search filled in.
@@ -187,7 +213,7 @@ test('worker: greeting → Booking → form → search card → portal; short an
     const cta=meta.at(-1).interactive;
     assert.equal(cta.type, 'cta_url');
     assert.equal(cta.action.parameters.display_text, 'Continue booking');
-    assert.equal(cta.action.parameters.url, 'https://book.abc.test/flights?origin=CCJ&destination=DXB&date=2026-12-05&adults=2&children=0&infants=0&source=whatsapp');
+    assert.equal(cta.action.parameters.url, 'https://book.abc.test/flights?origin=CCJ&destination=DXB&date=2027-02-05&adults=2&children=0&infants=0&source=whatsapp');
 
     // A topic tap is answered even when the KB has nothing (it's a flow tap).
     aiReply={known:false,answer:'',book:false,agent:false};
@@ -214,7 +240,7 @@ test('worker: greeting → Booking → form → search card → portal; short an
 
     // No portal link saved: the details go to the team.
     await engineHandleAirIndia(env,c,9,state,phone,'','AIR:book','text');
-    await engineHandleAirIndia(env,c,9,state,phone,'','CCJ to DXB 5 Dec 2026','text');
+    await engineHandleAirIndia(env,c,9,state,phone,'','CCJ to DXB 5 Feb 2027','text');
     r=await engineHandleAirIndia(env,{...c,lt_airindia_portal_url:''},9,state,phone,'','AIR:proceed','text');
     assert.equal(r.turn.next, 'human_handover');
     assert.equal(r.turn.text, 'Sure 👍 Our staff will call you shortly 📞');
@@ -289,4 +315,50 @@ test('catalogue matching: names, keywords, destinations, misspellings; doubtful 
   assert.deepEqual(ask('Dubai'),['1','2','11']);
   assert.equal(airMatchCatalogue(E,'kalbaa').typo,true);
   for(const t of ['hello','I want to book','what is the weather','Air Arabia baggage','package details pls']) assert.equal(airMatchCatalogue(E,t),null,t);
+});
+
+test('typed flight details: brackets, day-only dates, return dates; flight questions are never silent', async()=>{
+  const { airParseTyped, airPortalLink } = await import('./airindia-flow.js');
+  const T=new Date('2026-12-05T10:00:00Z');
+  assert.deepEqual(airParseTyped('AUH to KUT ( Georgia) 25th  and return January 2nd',T),{origin:'AUH',destination:'KUT',date:'2026-12-25',adults:1,children:0,infants:0,returnDate:'2027-01-02'});
+  assert.equal(airParseTyped('Kozhikode to Dubai on 12th back on 20th',T).returnDate,'2026-12-20');
+  assert.equal(airParseTyped('AUH to KUT',T).date,'','a route without a date is kept — the date is asked');
+  assert.equal(airParseTyped('How much is the flight ticket?',T),null);
+  assert.equal(airPortalLink('https://b.test/f',{origin:'AUH',destination:'KUT',date:'2026-12-25',returnDate:'2027-01-02',adults:1,children:0,infants:0}),
+    'https://b.test/f?origin=AUH&destination=KUT&date=2026-12-25&adults=1&children=0&infants=0&return_date=2027-01-02&source=whatsapp');
+
+  const env={DB:new D1Database(),GEMINI_API_KEY:'k'},realFetch=globalThis.fetch,meta=[];
+  globalThis.fetch=async(url,opts={})=>{
+    const u=String(url);
+    if(u.includes('generativelanguage.googleapis.com'))return Response.json({candidates:[{content:{parts:[{text:'{"known":false,"answer":"","book":false,"agent":false}'}]}}]});
+    if(u.startsWith('https://graph.facebook.com/')){meta.push(JSON.parse(opts.body));return new Response('{}');}
+    if(u.startsWith('https://cw.test/'))return new Response('{"id":1}');
+    return new Response('{}',{status:404});
+  };
+  try{
+    const c={Id:12,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',lt_airindia_portal_url:'https://b.test/f',chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
+    const state={convId:'91',stage:'new'},phone='+971585435377';
+    await engineHandleAirIndia(env,c,12,state,phone,'','hi','text');
+    await engineHandleAirIndia(env,c,12,state,phone,'','AIR:book','text');
+    // The screenshot's two messages, answered together.
+    let r=await engineHandleAirIndia(env,c,12,state,phone,'','AUH to KUT ( Georgia) 25th  and return January 2nd\nHow much is the flight ticket?','text');
+    assert.equal(r.turn.qualAnswers.return_date,'2027-01-02');
+    assert.equal(r.turn.qualAnswers.trip_type,'round_trip');
+    await r.turn.deliver();
+    const card=meta.at(-1).interactive;
+    assert.equal(card.body.text,'Abu Dhabi (AUH) → KUT\n📅 Fri, 25 Dec 2026\n↩️ Return Sat, 2 Jan 2027 · 👥 1 adult\n\nShall I check flights for you?');
+    // A flight question on its own is answered — never the out-of-scope silence.
+    const p2='+971585435378';
+    await engineHandleAirIndia(env,c,12,state,p2,'','hi','text');
+    r=await engineHandleAirIndia(env,c,12,state,p2,'','How much is the flight ticket?','text');
+    assert.match(r.turn.text,/^Sure ✈️ Please send me where from, where to and the date/);
+    // …and the reply to it is read as the details.
+    r=await engineHandleAirIndia(env,c,12,state,p2,'','AUH to KUT 25th','text');
+    assert.equal(r.turn.qualAnswers.travel_date,'2026-12-25');
+    // A route typed from the menu (not after Book a flight) is read too; a missing date is asked.
+    const p3='+971585435379';
+    await engineHandleAirIndia(env,c,12,state,p3,'','hi','text');
+    r=await engineHandleAirIndia(env,c,12,state,p3,'','AUH to KUT please','text');
+    assert.equal(r.turn.text,'Please send me the date 🙂');
+  }finally{ globalThis.fetch=realFetch; }
 });
