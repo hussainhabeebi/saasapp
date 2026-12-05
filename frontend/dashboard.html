@@ -4997,6 +4997,16 @@ const ROLES = {
             <div id="intHealthHistory"></div>
           </div>
         </div>
+
+        <!-- Bot Health Card (bot-health-ui.js) -->
+        <div class="card" style="margin-bottom:14px">
+          <div class="settings-section" style="margin-bottom:0">
+            <div class="s-head" style="display:flex;align-items:center;gap:8px">🤖 Bot Health Card
+              <button type="button" class="save-btn" style="margin-left:auto;padding:3px 10px;font-size:12px;background:var(--muted)" onclick="renderBotHealthCard(true)">↻ Refresh</button></div>
+            <div class="s-note">Your chatbot's grade, test hours and affected hours, what went wrong and the one-click fixes, AI tokens and charges, a chat tester, and your team's writing quality from the inbox.</div>
+            <div id="botHealthCard" style="margin-top:8px"></div>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -26840,7 +26850,8 @@ async function deleteHospBooking(id){
 <script src="hospitality-import.js?v=1"></script>
 <script src="call-score.js?v=8"></script>
 <script src="followup-status.js?v=2"></script>
-<script src="health-report-ui.js?v=1"></script>
+<script src="health-report-ui.js?v=2"></script>
+<script src="bot-health-ui.js?v=2"></script>
 <script src="followup-pro-ui.js?v=1"></script>
 <script src="followup-v3-bulk.js?v=1"></script>
 <script src="travel-status.js?v=11"></script>

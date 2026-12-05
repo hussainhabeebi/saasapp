@@ -856,7 +856,19 @@ export async function ipChannels(env, deps, c){
       want:r?r.want:true, status:r?.status||'off', error:r?.error||'', hook_key:r?.hook_key||'', verify_token:r?.verify_token||'', prev_override:r?.prev_override||'', listed:true};
   });
   // A number removed from Chatwoot but still pointed at Leadvyne stays listed so it can be given back.
-  for(const [inbox, r] of rows) if(!out.some(x=>x.inbox_id===inbox)&&r.status!=='off') out.push({...r, inbox_id:inbox, listed:false});
+  // Not when the same number is now on a current inbox: that inbox is the number, the old one is gone.
+  const digits=s=>String(s||'').replace(/\D/g, '');
+  const sameNumber=(a, b)=>(a.wa_phone_id&&a.wa_phone_id===b.wa_phone_id)||(digits(a.display_phone)&&digits(a.display_phone)===digits(b.display_phone));
+  // Nor when it never got as far as Meta (no phone number id saved: a failed connect), since there is
+  // nothing to give back; such rows are switched off so they stop counting as errors.
+  let stale=false;
+  for(const [inbox, r] of rows){
+    if(out.some(x=>x.inbox_id===inbox)||r.status==='off') continue;
+    if(r.wa_phone_id&&!out.some(x=>sameNumber(x, r))){ out.push({...r, inbox_id:inbox, listed:false}); continue; }
+    await saveChannel(env, cid, inbox, {status:'off', error:'', updated_at:nowIso()}).catch(()=>{});
+    stale=true;
+  }
+  if(stale) await refreshSummary(env, cid).catch(()=>{});
   return out;
 }
 // ip_settings keeps a one-line summary of the numbers for the rest of the app (/me, Chats).

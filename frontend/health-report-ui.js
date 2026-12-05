@@ -110,10 +110,59 @@
     return `<div style="flex:1;min-width:92px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--card)">
       <div style="font-size:11px;color:var(--muted)">${label}</div><div class="${cls||''}" style="font-size:20px;font-weight:700">${n}</div></div>`;
   }
+  /* ── Clear / re-test / fix all (POST /health/clear, /health/run {keys}, /health/fix-all) ── */
+  function issueButtons(r){
+    const b=(attr, label, title)=>`<button type="button" ${attr} title="${esc(title)}" style="padding:2px 8px;font-size:11px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:inherit;cursor:pointer">${label}</button>`;
+    const out=[b(`data-hr-retest="${esc(r.key)}"`, '↻ Re-test', 'Run just this check again now')];
+    if(ST.canEdit){
+      if(r.cleared) out.push(b(`data-hr-unclear="${esc(r.key)}"`, '↩ Undo clear', 'Count this issue again'));
+      else if(r.status==='fail'||r.status==='warn') out.push(b(`data-hr-clear="${esc(r.key)}"`, '✓ Clear 7 days', 'Mark as resolved — not counted for 7 days unless you undo'));
+    }
+    return `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:5px">${out.join('')}</div>`;
+  }
+  async function retest(keys, btn){
+    if(btn) btn.disabled=true;
+    try{
+      const d=await api('/health/run',{method:'POST', body:JSON.stringify({keys})});
+      if(d.report) ST.report=d.report;
+      showToast?.(keys.length===1?'Re-tested.':`Re-tested ${keys.length} checks.`);
+      ST.loaded=false; await loadReports(); window.renderBotHealthCard?.(true);
+    }catch(e){ showToast?.('Could not re-test: '+e.message,'err'); if(btn) btn.disabled=false; }
+  }
+  async function clearIssues(keys, days, btn){
+    if(btn) btn.disabled=true;
+    try{
+      const d=await api('/health/clear',{method:'POST', body:JSON.stringify({keys, days})});
+      if(d.report) ST.report=d.report;
+      showToast?.(days?'Cleared for 7 days.':'Counted again.');
+      ST.loaded=false; await loadReports(); window.renderBotHealthCard?.(true);
+    }catch(e){ showToast?.('Could not save: '+e.message,'err'); if(btn) btn.disabled=false; }
+  }
+  async function fixAll(btn){
+    if(!confirm('Switch on every available fix for the checks that are failing or need attention?')) return;
+    btn.disabled=true;
+    try{
+      const d=await api('/health/fix-all',{method:'POST', body:'{}'});
+      ST.fixes=d.fixes||ST.fixes;
+      showToast?.(d.switched_on?.length?`Switched on ${d.switched_on.length} fix(es) — they show on the next check.`:'Every available fix is already on.');
+      render(); window.renderBotHealthCard?.(true);
+    }catch(e){ showToast?.('Could not switch fixes on: '+e.message,'err'); }
+    finally{ btn.disabled=false; }
+  }
+  function wireIssues(root){
+    root.querySelectorAll('[data-hr-retest]').forEach(b=>b.addEventListener('click',()=>retest([b.dataset.hrRetest], b)));
+    root.querySelectorAll('[data-hr-clear]').forEach(b=>b.addEventListener('click',()=>clearIssues([b.dataset.hrClear], 7, b)));
+    root.querySelectorAll('[data-hr-unclear]').forEach(b=>b.addEventListener('click',()=>clearIssues([b.dataset.hrUnclear], 0, b)));
+    root.querySelector('[data-hr-fixall]')?.addEventListener('click',e=>fixAll(e.currentTarget));
+    root.querySelector('[data-hr-clearall]')?.addEventListener('click',e=>{ if(confirm('Mark every open issue as resolved for 7 days? Each one comes back if you undo it, or after 7 days if it is still a problem.')) clearIssues('all', 7, e.currentTarget); });
+    root.querySelector('[data-hr-retestall]')?.addEventListener('click',e=>retest((ST.report?.recommendations||[]).map(a=>a.key), e.currentTarget));
+  }
+
   function changeChip(r){
     if(r.change==='new') return '<span class="badge red" style="font-size:10px;margin-left:6px">New</span>';
     if(r.change==='recurring') return `<span class="badge warn" style="font-size:10px;margin-left:6px">Recurring · ${r.streak} runs</span>`;
     if(r.change==='fixed') return '<span class="badge green" style="font-size:10px;margin-left:6px">Fixed</span>';
+    if(r.cleared) return `<span class="badge gray" style="font-size:10px;margin-left:6px" title="Cleared by ${esc(r.cleared.by||'')}">Cleared · was ${esc(WORD[r.cleared.was]||r.cleared.was)}</span>`;
     return '';
   }
 
@@ -135,11 +184,16 @@
       ${tile('Total tests',t.total)}${tile('✅ Passed',t.passed)}${tile('❌ Failed',t.failed,t.failed?'':'')}${tile('⚠️ Warnings',t.warnings)}${tile('⚪ Not tested',t.not_tested)}</div>`;
 
     const recs=rep.recommendations||[];
+    const bulk=recs.length?`<div style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 8px">
+        ${ST.canEdit?'<button type="button" class="save-btn" data-hr-fixall style="padding:4px 10px;font-size:12px">🛠 Fix all</button>':''}
+        <button type="button" class="save-btn" data-hr-retestall style="padding:4px 10px;font-size:12px;background:var(--muted)">↻ Re-test these</button>
+        ${ST.canEdit?'<button type="button" class="save-btn" data-hr-clearall style="padding:4px 10px;font-size:12px;background:var(--muted)">✓ Clear all</button>':''}
+      </div>`:'';
     const actions=recs.length?`<div style="margin:0 0 12px">
-      <div style="font-weight:700;margin-bottom:6px">💡 Recommended actions</div>
+      <div style="font-weight:700;margin-bottom:6px">💡 Recommended actions</div>${bulk}
       ${recs.map((a,i)=>`<div style="display:flex;gap:8px;font-size:13px;padding:6px 0;border-top:${i?'1px solid var(--line)':'0'}">
         <span>${a.severity==='error'?'❌':'⚠️'}</span>
-        <div style="flex:1;min-width:0"><b>${esc(a.label)}</b>${changeChip(a)}<div style="color:var(--muted)">${esc(a.problem||'')}</div>${a.action?`<div>→ ${esc(a.action)}</div>`:''}${fixHtml(a.key)}</div>
+        <div style="flex:1;min-width:0"><b>${esc(a.label)}</b>${changeChip(a)}<div style="color:var(--muted)">${esc(a.problem||'')}</div>${a.action?`<div>→ ${esc(a.action)}</div>`:''}${fixHtml(a.key)}${issueButtons({...a, status:a.severity==='error'?'fail':'warn'})}</div>
       </div>`).join('')}</div>`
       : '<div class="s-note" style="margin:0 0 12px">✅ No action needed — every tested item passed.</div>';
 
@@ -163,6 +217,7 @@
             ${itemsHtml(r)}
             ${r.status!=='ok'&&r.status!=='off'?`<div style="font-size:12px;color:var(--muted)">Last successful: ${r.last_ok_at?esc(when(r.last_ok_at)):'never in recorded history'}</div>`:''}
             ${r.status!=='ok'||fixFor(r.key)?.on?fixHtml(r.key):''}
+            ${r.status==='fail'||r.status==='warn'||r.cleared?issueButtons(r):''}
           </div>
           ${Number.isFinite(r.ms)?`<span style="font-size:11px;color:var(--muted);white-space:nowrap">${r.ms<1000?r.ms+' ms':(r.ms/1000).toFixed(1)+' s'}</span>`:''}
         </div>`).join('')}
@@ -171,6 +226,7 @@
 
     list.innerHTML=tiles+actions+fixed+groups;
     wireFixes(list);
+    wireIssues(list);
     renderHistory();
   }
 
@@ -205,6 +261,7 @@
     render();
     if(!ST.loaded&&!ST.loading) loadReports();
     if(ST.fixes===null){ ST.fixes={}; loadFixes(); }
+    window.renderBotHealthCard?.();
   };
 
   window.runHealthCheck=async function(){
@@ -219,7 +276,7 @@
       });
       if(d.report) ST.report=d.report;
       msg.textContent='✓ Done';
-      ST.loaded=false; await loadReports();
+      ST.loaded=false; await loadReports(); window.renderBotHealthCard?.(true);
     }catch(e){ msg.textContent='Error: '+e.message; }
     finally{ btn.disabled=false; }
   };

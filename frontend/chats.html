@@ -321,6 +321,8 @@ const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 const headers=extra=>({'Authorization':'Bearer '+sessionToken,...extra});
 const convId=l=>l&&(l.ConversationID||l.conv_id||l.ConversationId||l.chatwoot_conv_id||'');
+// The Worker found this contact's current Chatwoot conversation (the saved one was gone): use it from now on.
+function adoptConv(l,id){if(!l||!id||String(id)===String(convId(l)))return;for(const x of [l,leads.find(y=>String(y.Id)===String(l.Id))])if(x){x.ConversationID=String(id);if('conv_id' in x)x.conv_id=String(id)}}
 const hist=l=>{const k=String(l?.Id||'');if(k&&histCache[k])return histCache[k];try{const p=JSON.parse(l?.ConvHistory||'[]');if(k)histCache[k]=p;return p}catch{return[]}};
 const initials=l=>{const s=(who(l)||'?').trim();return (s[0]||'?').toUpperCase()};
 const isOut=m=>['assistant','bot','agent'].includes(m?.role);
@@ -697,11 +699,16 @@ function fmtPhone(v){v=String(v||'').trim();const d=v.replace(/\D/g,'');return !
 let fltOpen=false;
 const fltN=(by,k)=>channel==='all'?((by[k]?.whatsapp||0)+(by[k]?.instagram||0)):(by[k]?.[channel]||0);
 const fltOpt=(v,label,cur)=>`<option value="${esc(v)}"${String(cur)===String(v)?' selected':''}>${esc(label)}</option>`;
+// Only numbers still connected are listed: when the server marks which inboxes are active, an old
+// number (removed or reconnected under a new inbox) and chats of inboxes it no longer knows are left
+// out — unless that number is the filter in use, so it can still be seen and cleared.
 function fltInboxes(){
- const by=V2&&counts2?.by_inbox||{},types=INBOX_TYPES[channel];
- const known=(boot2?.inboxes||[]).filter(ib=>!types||types.includes(ib.channel_type));
- const ids=[...new Set([...known.map(ib=>String(ib.id)),...Object.keys(by).filter(k=>k&&fltN(by,k)>0)])];
- return ids.map(id=>{const ib=known.find(x=>String(x.id)===id)||(boot2?.inboxes||[]).find(x=>String(x.id)===id)||{name:'Inbox '+id};return {id,name:ib.name,phone:fmtPhone(ib.phone_number),n:fltN(by,id)}});
+ const by=V2&&counts2?.by_inbox||{},types=INBOX_TYPES[channel],all=boot2?.inboxes||[];
+ const live=all.some(ib=>'active' in ib),keep=ib=>!live||ib.active!==false||String(ib.id)===String(inboxFilter);
+ const known=all.filter(ib=>(!types||types.includes(ib.channel_type))&&keep(ib));
+ const extra=Object.keys(by).filter(k=>k&&fltN(by,k)>0&&(!live||k===String(inboxFilter)||known.some(ib=>String(ib.id)===k)));
+ const ids=[...new Set([...known.map(ib=>String(ib.id)),...extra])];
+ return ids.map(id=>{const ib=known.find(x=>String(x.id)===id)||all.find(x=>String(x.id)===id)||{name:'Inbox '+id};return {id,name:ib.name,phone:fmtPhone(ib.phone_number),n:fltN(by,id),ai:ib.ai_reply===true}});
 }
 // The number filter shows the WhatsApp number itself; the inbox name is only added when it says
 // something more than the number (never the bare "Inbox 76" id).
@@ -722,7 +729,7 @@ function fltSources(){const by=V2&&counts2?.by_source||{};return Object.keys(SRC
 function fltActive(){
  const out=[];
  if(channel!=='whatsapp')out.push(['channel',channel==='instagram'?'📸 Instagram':'All channels']);
- if(inboxFilter){const ib=fltInboxes().find(x=>x.id===inboxFilter);out.push(['inbox','📞 '+(ib?fltInboxLabel(ib):'Number')])}
+ if(inboxFilter){const ib=fltInboxes().find(x=>x.id===inboxFilter);out.push(['inbox','📞 '+(ib?fltInboxLabel(ib)+(ib.ai?' · 🤖 AI':''):'Number')])}
  if(assigneeFilter)out.push(['assignee','👤 '+(assigneeFilter==='__none'?'Unassigned':agentName(assigneeFilter))]);
  if(catFilter)out.push(['cat','🗂 '+(catFilter==='__none'?'No category':catFilter)]);
  if(srcFilter)out.push(['src',SRC_LABELS[srcFilter]||srcFilter]);
@@ -763,7 +770,7 @@ function renderFilterPanel(){
  let h='';
  h+=sec('channel','Channel',sel('channel','setChannel',fltOpt('whatsapp','WhatsApp',channel)+fltOpt('instagram','Instagram',channel)+(V2?fltOpt('all','All channels',channel):'')));
  const ibs=fltInboxes();
- if(ibs.length>1||inboxFilter)h+=sec('inbox','WhatsApp number',sel('inbox','setInbox',fltOpt('','All numbers',inboxFilter)+ibs.map(ib=>fltOpt(ib.id,`${fltInboxLabel(ib)}${ib.n?' ('+ib.n+')':''}`,inboxFilter)).join('')));
+ if(ibs.length>1||inboxFilter)h+=sec('inbox','WhatsApp number',sel('inbox','setInbox',fltOpt('','All numbers',inboxFilter)+ibs.map(ib=>fltOpt(ib.id,`${fltInboxLabel(ib)}${ib.n?' ('+ib.n+')':''}${ib.ai?' · 🤖 AI reply on':''}`,inboxFilter)).join('')));
  const ags=fltAgents();
  if(ags.length>1||assigneeFilter){const un=fltN(counts2?.by_assignee||{},'');h+=sec('assignee','Teammate',sel('assignee','setAssignee',fltOpt('','Everyone',assigneeFilter)+ags.map(a=>fltOpt(a.email,`${a.name}${a.email===meEmail?' (you)':''}${a.n?' ('+a.n+')':''}`,assigneeFilter)).join('')+fltOpt('__none',`Unassigned${un?' ('+un+')':''}`,assigneeFilter)))}
  const {cats,none}=fltCats();
@@ -1229,7 +1236,7 @@ async function sendMessage(){
  box.value='';grow(box);saveDraft(lead.Id,'');clearReply();updateAction();closePopovers();
  const msg=pushLocal(lead,{role:'assistant',content:text,...(quote?{reply_to:quote}:{})});
  msg._retry=async()=>{setMsgStatus(lead,msg,'pending');try{
-   await apiJson(WORKER+'/chat/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({conv_id:convId(lead),lead_id:lead.Id,text,...(quote?{reply_to:quote}:{})})});setMsgStatus(lead,msg,null)
+   const res=await apiJson(WORKER+'/chat/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({conv_id:convId(lead),lead_id:lead.Id,text,...(quote?{reply_to:quote}:{})})});adoptConv(lead,res?.data?.conv_id);setMsgStatus(lead,msg,null)
   }catch(e){setMsgStatus(lead,msg,'failed',e.message);toast('Not sent: '+failReason(e.message))}};
  await msg._retry();
 }

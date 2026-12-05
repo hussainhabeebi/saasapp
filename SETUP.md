@@ -1,5 +1,8 @@
 # Leadvyne — self-provisioning setup (option B)
 
+> **Historical:** the n8n onboard flow below (sections 1–2) is no longer used. Signup is handled
+> entirely by the Cloudflare Worker — see "Dashboard login" further down.
+
 Front-end (login-gated) → onboard workflow → **creates and activates a dedicated bot workflow
 per client via the n8n API** → returns the Chatwoot webhook URL. Each client gets a thin wrapper
 that calls one shared engine. Fix logic once in the engine; clients never drift.
@@ -255,17 +258,17 @@ signs a session for it in the same request, rather than sending the browser back
 The browser gets a real `session_token` either way, with `isNewSignup:true` marking the signup case
 so the frontend knows to show the Welcome Setup modal below.
 
-For a brand-new signup specifically, the Worker *also* calls the same external onboarding webhook
-(`https://apps.leadvyne.com/webhook/leadvyne-onboard`) server-side afterward, bounded by an 8s
-timeout (`fetchWithTimeout`) — this used to be the only thing that created the account at all, and
-its exact contents beyond "creates the CLIENTS row" aren't visible from this repo (it's an n8n
-workflow, not code here), so it stays wired in as a safety net until that's confirmed unnecessary
-for every client. Its passcode is a Worker secret, **`ONBOARD_WEBHOOK_PASSCODE`** (`wrangler
-secret put ONBOARD_WEBHOOK_PASSCODE`) — previously a literal string shipped in `dashboard.html`'s
-own source, readable by anyone via devtools.
+A brand-new signup is onboarded entirely by the Worker: it creates the CLIENTS row
+(`provisionNewClientRecord`), copies it into D1, and signs the session. The external n8n onboarding
+webhook (`leadvyne-onboard`), which used to also create a per-client n8n bot workflow, is no longer
+called — the built-in conversation engine handles every client, and its Chatwoot webhook is
+registered when WhatsApp is connected (`engineSyncChatwootWebhook`). The `ONBOARD_WEBHOOK_PASSCODE`
+secret is no longer read by the Worker but is deliberately kept in Cloudflare for possible future
+use — do not delete it. It still unlocks the n8n `leadvyne-onboard` workflow, so keep that workflow
+deactivated, and rotate the passcode (in both places) if it may have leaked.
 
 A standalone `POST /session/auto-provision` route (`handleAutoProvision`) still exists with the
-same find-or-create shape, sharing `provisionNewClientRecord`/`notifyOnboardWebhook` with
+same find-or-create shape, sharing `provisionNewClientRecord` with
 `/session/exchange` — it's just no longer on the primary login path, kept as an idempotently-
 retryable fallback rather than deleted.
 
@@ -995,7 +998,6 @@ cd cloudflare-worker
 wrangler secret put NOCODB_TOKEN         # the master NocoDB token (nc_pat_...)
 wrangler secret put SESSION_SIGNING_KEY  # a long random string, e.g. `openssl rand -hex 32`
 wrangler secret put AUTHENTIK_API_TOKEN  # User Management → Create New User — see "Dashboard login" above
-wrangler secret put ONBOARD_WEBHOOK_PASSCODE  # a brand-new signup's fallback call to the external onboarding webhook (POST /session/exchange, and /session/auto-provision) — see "Dashboard login" above
 wrangler secret put CHATWOOT_PLATFORM_TOKEN  # Channels module — see "Channels module" section below
 wrangler secret put META_APP_ID              # Channels module — Meta Tech Provider app id
 wrangler secret put META_APP_SECRET          # Channels module — Meta Tech Provider app secret

@@ -8,6 +8,7 @@ import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPh
 import {bhSettings,bhShouldHandOff,bhHandoffMessage,bhPickPerson} from './buyer-handoff.js';
 import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT,bpOfficeConfig,bpOfficeHoursHold,bpHourLabel,bpAgentConfig,bpAgentPromptBlock,bpSmartConfig,bpAckReaction,bpPickQuoteTarget,BP_CHECK_RULE,bpExtractCheck,bpCheckReply,bpVoiceSampleOk,bpCleanVoiceText,bpVoicePromptBlock,BP_VOICE_MAX_AUTO,BP_VOICE_MAX_MANUAL,BP_VOICE_DESCRIBE_PROMPT,bpDedupeParts,bpStrictConfig,bpStrictMediaReply,bpIsSilentReply} from './bot-persona.js';
 import {bqConfig,bqPromptBlock,bqMergeFacts,bqOpenMemory,bqMemoryJson,bqReturningLine,bqExtractTags,bqHandoverTrigger,bqHandoverReply,bqStaffNote,bqFailedTwice,bqDropRepeatAsk,bqIsDeadEndReply,bqNextStepButtons,bqCorrectionPair,bqPickCorrections,BQ_CORRECTIONS_MAX,bqLimitsConfig,bqLimitHit,bqDayKey,bqLimitNote,bqScoreChats,bqScoreSummary,bqWeakestChats,bqMaskPhone} from './bot-quality.js';
+import {bhConfig,bhPromptBlock,bhHumanize,bhDropRepeated,bhAnalyzeRows,bhCountKinds,bhExamples,bhHours,bhScore,bhUsageFromResponse,bhUsageSummary,bhStaffQuality,bhStaffHours,bhHoursSaved,bhEvalTestCase,BH_KIND_LABEL,BH_MIN_TEST_HOURS,BH_MAX_TEST_CASES,BH_DAYS} from './bot-health.js';
 import {trConfig,trMenuText,trIsFareAsk,trDetectKind,trExtractPrompt,trParseExtraction,trMergeSlots,trNextMissing,trQuestion,trSummary,trConfirmText,trConfirmButtons,trIsYes,trIsChange,trWaitText,trDocKind,trDocReply,trRecentChat,TR_SORRY,trSlotButtons} from './travel-bot.js';
 import {hsHandleTurn,hsHandleRoute,hsRunForAllClients,hsIcalExportRoute,hsBalancePaid} from './hospitality-suite.js';
 import {hiHandleRoute,hiRunDue} from './hospitality-import.js';
@@ -519,6 +520,7 @@ async function ncFetch(env, path, {method='GET', body, timeoutMs}={}){
     body: bodyStr
   }, timeoutMs);
   await ldAfter(env, LD_DEPS, path, method, bodyStr, r);
+  if(r.ok) await cmAfterClientWrite(env, path, method, bodyStr);
   await ecAfter(env, EC_DEPS, path, method, bodyStr, r);
   // Lead reads D1 handed to NocoDB: lay over owner / stage / … edits NocoDB hasn't received yet.
   return ldOverlay(env, LD_DEPS, path, method, r);
@@ -884,15 +886,22 @@ async function getClientByIdFresh(env, clientId){
     let r=null;
     try{ r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records/${clientId}`, {timeoutMs:NC_CLIENT_LOOKUP_MS}); }catch(e){}
     if(r?.ok){
-      const data=await r.json();
-      await kvSetClient(env,data);
-      await cmPut(env,data);
-      return data;
+      const data=await r.json().catch(()=>null);
+      if(data?.Id){
+        await kvSetClient(env,data);
+        await cmPut(env,data);
+        return data;
+      }
     }
-    if(r && r.status<500) return null;
+    // Any refusal — not only a timeout/5xx — falls back to the Worker's copy: NocoDB answering 429
+    // (rate limit), 401/403 (token) or a 404 for a row that does exist used to surface as "Client
+    // not found" on every screen. A client deleted through the Worker is removed from the copy too
+    // (handleAdminClientDelete → cmDelete), and one deleted in NocoDB leaves it at the next sync.
+    if(r && !r.ok) console.warn('[clients-mirror] NocoDB answered HTTP', r.status, 'for client', clientId);
   }
   const copy=await cmGet(env, clientId);
   if(copy) console.warn('[clients-mirror] client', clientId, 'served from the Worker copy (NocoDB unavailable)');
+  else console.error('[client-lookup] client', clientId, 'not in NocoDB nor the Worker copy');
   return copy;
 }
 // Cached lookup by engine_webhook_secret — the hot path for every inbound WhatsApp
@@ -1385,7 +1394,10 @@ async function handleSessionExchangeInner(request, env, timings){
   const claims=await loginStep(timings, 'authentik-userinfo-body', info.json(), 5000);
   const email=(claims.email||claims.preferred_username||'').toLowerCase();
   if(!email) return json({error:'Your Authentik account has no email set.'}, 400);
-  let rec=await loginStep(timings, 'nocodb-find-client', getClientByAuthentikEmail(env, email), 15000);
+  // Cloudflare first: the Worker's D1 copy of the Clients table answers an existing user's login;
+  // NocoDB is asked only when the copy doesn't have them (new signup, or a row not copied yet).
+  let rec=await loginStep(timings, 'd1-find-client', loginClientFromD1(env, email), 5000).catch(()=>null)
+    || await loginStep(timings, 'nocodb-find-client', getClientByAuthentikEmail(env, email), 15000);
   let isNewSignup=false;
   if(!rec||!rec.Id){
     // Added through User Management but no longer on that team (removed, deactivated, or a create
@@ -1403,7 +1415,9 @@ async function handleSessionExchangeInner(request, env, timings){
     isNewSignup=true;
   } else if(rec.signup_status==='pending'){
     // Row was pre-created by POST /signup (the simplified home-page signup flow). First real
-    // login completes the onboarding: mark active and fire the onboarding webhook below.
+    // login completes the onboarding: mark it active. The Worker does all of onboarding itself — the
+    // external n8n onboarding webhook it used to call here was removed (it made a per-client n8n
+    // bot workflow the built-in engine replaces, and was the slowest step of every signup).
     isNewSignup=true;
     await loginStep(timings, 'nocodb-mark-active', patchClientFields(env, rec.Id, {signup_status:'active'}), 8000).catch(()=>{});
   }
@@ -1415,7 +1429,6 @@ async function handleSessionExchangeInner(request, env, timings){
   // /session/me resume — so it's provisioned the moment an existing client next signs in, same
   // "runs the moment a client connects" reasoning as the ig_* fields above.
   if(!ncIsUnhealthy()) await loginStep(timings, 'nocodb-ensure-columns', ensureClientColumns(env, ['cross_sell_rules']), 6000).catch(e=>console.error('[session-exchange]', e.message));
-  if(isNewSignup) await loginStep(timings, 'onboard-webhook', notifyOnboardWebhook(env, rec, email), 10000).catch(()=>{});
   // Individual verified email of whoever just logged in — distinct from the account's own
   // authentik_email when a teammate (added via team_emails) signs in to a shared client account.
   // The frontend keeps this for "assigned to me" task filtering; the Worker also keeps it (signed
@@ -1424,8 +1437,7 @@ async function handleSessionExchangeInner(request, env, timings){
   return json({session_token, client_id:String(rec.Id), client:safeClient(rec), email, isNewSignup});
 }
 
-// Fetches with a hard timeout — the external onboarding webhook below is a known-slow dependency
-// ("often times out or errors" per handleAutoProvision's own comment), and this Worker's fetch
+// Fetches with a hard timeout, for slow external dependencies. This Worker's fetch
 // handler has no ctx.waitUntil (see the "Awaited, not fire-and-forget" comment on
 // engineLogAnalytics above for the same constraint), so anything called here must be awaited to
 // completion rather than left running past the response — a bounded timeout keeps that wait from
@@ -1447,32 +1459,49 @@ function deriveBusinessNameServer(email){
 export async function provisionNewClientRecord(env, email){
   const clientName=deriveBusinessNameServer(email);
   await ensureClientColumns(env, ['signup_flow']).catch(()=>{});
-  const createR=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'POST', body:{
-    client_name:clientName, authentik_email:email, language:'en', industry:'general', signup_flow:'v2',
-    bot_reply_disabled:'Yes',
-  }});
-  if(!createR.ok) return {error:'Could not create your account — please try again in a moment.', status:502};
-  const rec=await createR.json().catch(()=>null);
+  const full={client_name:clientName, authentik_email:email, language:'en', industry:'general', signup_flow:'v2', bot_reply_disabled:'Yes'};
+  const create=async body=>{
+    const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'POST', body}).catch(e=>new Response(JSON.stringify({msg:e?.message||'network error'}), {status:503}));
+    const text=r.ok?'':await r.text().catch(()=>'');
+    return {r, why:r.ok?'':`HTTP ${r.status} ${text.slice(0,300)}`.trim()};
+  };
+  // A create that timed out may still have gone through — look before trying again, so a retry
+  // can never make a second account for the same email.
+  const alreadyMade=async()=>{ try{ const row=await getClientByAuthentikEmail(env, email); return row?.Id?row:null; }catch(e){ return null; } };
+  let {r:createR, why}=await create(full);
+  let rec=null, stripped=false;
+  if(!createR.ok){
+    console.error('[signup] client create failed (try 1):', why);
+    if(createR.status>=500) rec=await alreadyMade();
+    if(!rec){
+      // 4xx: most likely a column this NocoDB base doesn't have — create with the two fields every
+      // base has, and set the rest afterwards. 5xx / no answer: the same request once more.
+      if(createR.status<500){ stripped=true; ({r:createR, why}=await create({client_name:clientName, authentik_email:email})); }
+      else { await new Promise(res=>setTimeout(res, 1500)); ({r:createR, why}=await create(full)); }
+      if(!createR.ok){
+        console.error('[signup] client create failed (try 2):', why);
+        rec=createR.status>=500?await alreadyMade():null;
+        if(!rec){
+          await reportOpsError(env, 'Signup: could not create the client account', new Error(why), {email}).catch(()=>{});
+          return {error:'Could not create your account — please try again in a moment.', status:502};
+        }
+      }
+    }
+  }
+  if(!rec) rec=await createR.json().catch(()=>null);
   if(!rec||!rec.Id) return {error:'Account created but could not be read back — try logging in again.', status:502};
+  if(stripped){
+    const rest={language:'en', industry:'general', signup_flow:'v2', bot_reply_disabled:'Yes'};
+    await patchClientFields(env, rec.Id, rest).catch(e=>reportOpsError(env, 'Signup: client created without its default fields', e, {clientId:rec.Id}).catch(()=>{}));
+    rec={...rec, ...rest};
+  }
+  // Into the Worker's D1 copy at once, so this account's next logins and lookups are answered by
+  // Cloudflare even before the 20-minute sync — and even if NocoDB is slow then.
+  await cmPut(env, {...full, ...rec});
   await fastEcomForNewSignup(env, rec.Id);
   // New accounts get the AI Reply plan rules (ai-reply-access.js): 15 free days, then per plan.
   await aiReplyEnrollNew(env, rec.Id).catch(e=>reportOpsError(env, 'AI Reply enroll at signup', e, {clientId:rec.Id}).catch(()=>{}));
   return {rec};
-}
-// Best-effort notification to the external n8n onboarding webhook, in case it does anything
-// beyond creating the CLIENTS row that isn't visible from this repo (SETUP.md "Conversation
-// Engine" — most industries no longer need the per-client bot workflow it used to provision, but
-// this stays a safety net until that's confirmed dead for every client). Bounded by
-// fetchWithTimeout so a slow/dead webhook can never hold up the login response the row and
-// session_token already exist regardless. Its own passcode is a Worker secret
-// (ONBOARD_WEBHOOK_PASSCODE), never sent to or stored in the browser.
-async function notifyOnboardWebhook(env, rec, email){
-  try{
-    await fetchWithTimeout('https://apps.leadvyne.com/webhook/leadvyne-onboard', {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({passcode:env.ONBOARD_WEBHOOK_PASSCODE||'', client_name:rec.client_name, authentik_email:email, language:'en', industry:'general'}),
-    }, 8000);
-  }catch(e){ /* best-effort — the account already exists and has a session regardless */ }
 }
 // /session/exchange now provisions a brand-new account inline (see handleSessionExchange), so
 // this route is no longer on the primary login path — dashboard.html doesn't call it anymore.
@@ -1502,7 +1531,6 @@ async function handleAutoProvision(request, env){
   }
 
   const session_token=await signSession(env, rec.Id, email);
-  if(isNewSignup) await notifyOnboardWebhook(env, rec, email);
 
   return json({session_token, client_id:String(rec.Id), client:safeClient(rec), email, isNewSignup});
 }
@@ -1555,9 +1583,13 @@ async function handleSignup(request, env){
     bot_reply_disabled:'Yes'
   }});
   if(!createClientR.ok){
+    const why=`HTTP ${createClientR.status} ${(await createClientR.text().catch(()=>'')).slice(0,300)}`;
+    console.error('[signup] client create failed:', why);
+    await reportOpsError(env, 'Signup (home page): could not create the client account', new Error(why), {email:emailNorm}).catch(()=>{});
     await authentikApiFetch(env, `/core/users/${userId}/`, {method:'DELETE'}).catch(()=>{});
     return json({error:'Could not create your account — please try again.'}, 502);
   }
+  try{ const created=await createClientR.clone().json(); if(created?.Id) await cmPut(env, created); }catch(e){}
   // Follow-up V3 on by default for new accounts when the platform opts in (wrangler [vars]
   // FOLLOWUP_V3_NEW_CLIENTS="on"); otherwise each client switches it on in the Follow-up Engine tab.
   // Only leads that arrive after this point are enrolled, and the ladder/templates are set up by the
@@ -1793,6 +1825,17 @@ async function tmRecordLogin(env,cid,email){
 // The account a teammate was added to through User Management but is no longer on (removed,
 // deactivated, or a create that never finished). Signing in with such an email must not create a
 // brand-new empty account for them. Returns {client_id, client_name, status} or null.
+// Login lookup from the D1 copy (clients-d1.js). Every save made through this Worker — team
+// add/remove included — is merged into the copy at once; as a second guard, a teammate match is
+// not trusted when User Management's own record says that email was removed or is not active.
+async function loginClientFromD1(env, email){
+  const row=await cmByEmail(env, email);
+  if(!row?.Id) return null;
+  if(String(row.authentik_email||'').trim().toLowerCase()===String(email).toLowerCase()) return row;
+  const meta=await tmEnsureSchema(env)?await env.DB.prepare(`SELECT status FROM team_member_meta WHERE email=? AND client_id=? ORDER BY updated_at DESC LIMIT 1`).bind(tmEmail(email), Number(row.Id)).first().catch(()=>null):null;
+  if(meta&&meta.status!=='active') return null;
+  return row;
+}
 async function tmFormerTeam(env,email){
   if(!await tmEnsureSchema(env)) return null;
   const row=await env.DB.prepare(`SELECT client_id,status FROM team_member_meta WHERE email=? ORDER BY updated_at DESC LIMIT 1`).bind(tmEmail(email)).first().catch(()=>null);
@@ -3204,19 +3247,97 @@ async function chatSendTextCore(env, c, payload, body){
   // so the Chats thread renders the quote as a proper reply card.
   const quote=reply_to&&typeof reply_to==='object'?{who:String(reply_to.who||'').slice(0,40), snippet:String(reply_to.snippet||'').slice(0,200)}:null;
   const outText=quote?.snippet?`*↩️ Replying to:* "${quote.snippet}"\n\n${text}`:text;
-  const fd=new FormData();
-  fd.append('content', outText); fd.append('message_type','outgoing'); fd.append('private','false');
-  const r=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${conv_id}/messages`, {method:'POST', headers:{api_access_token:c.chatwoot_token}, body:fd});
-  if(!r.ok) throw Object.assign(new Error(await chatwootErrorText(r)), {status:502});
-  const data=await r.json().catch(()=>({}));
+  const sent=await chatSendWithRecovery(env, c, payload.cid, {convId:conv_id, leadId:lead_id, outText});
+  const data=sent.data;
   // Persist to D1 and update NocoDB LastMsgAt (frontend no longer patches ConvHistory)
   if(lead_id){
     const ts=new Date().toISOString();
-    await d1InsertLeadMessage(env, lead_id, payload.cid, {role:'assistant', content:text, ts, ...chatsAgentSender(c, payload), ...(body.sender_type?{sender_type:body.sender_type}:{}), ...(quote?.snippet?{reply_to:quote}:{}), ...(data?.id?{cw_id:Number(data.id)}:{})});
+    await d1InsertLeadMessage(env, lead_id, payload.cid, {role:'assistant', content:text, ts, ...chatsAgentSender(c, payload), ...(body.sender_type?{sender_type:body.sender_type}:{}), ...(quote?.snippet?{reply_to:quote}:{}), ...(sent.via==='chatwoot'&&data?.id?{cw_id:Number(data.id)}:{})});
     await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`,
       {method:'PATCH', body:{Id:Number(lead_id), LastMsgAt:ts}}).catch(()=>{});
   }
-  return data;
+  return {...(data||{}), conv_id:sent.conv_id, via:sent.via};
+}
+
+// A Chats reply, sent so that a dead Chatwoot conversation or a Chatwoot outage doesn't strand it:
+//   1. the lead's saved Chatwoot conversation (15 s limit);
+//   2. Chatwoot says that conversation no longer exists (404/422 — deleted, merged, or the contact
+//      started a new one after a reconnect): the contact's current conversation, found by the
+//      lead's phone, preferring the same inbox. Saved on the lead so the next send goes straight
+//      there;
+//   3. still not sent and this is a WhatsApp lead: straight to WhatsApp's Cloud API from this
+//      Worker with the channel's own Meta credentials — no Chatwoot needed.
+// A 401/403 (token / inbox membership) is a setup problem and is reported as is.
+async function chatwootPostText(c, convId, outText){
+  const fd=new FormData();
+  fd.append('content', outText); fd.append('message_type','outgoing'); fd.append('private','false');
+  try{ return await fetchWithTimeout(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`, {method:'POST', headers:{api_access_token:c.chatwoot_token}, body:fd}, 15000); }
+  catch(e){ return new Response(JSON.stringify({error:e?.name==='AbortError'?'Chatwoot did not answer in time':'Chatwoot unreachable'}), {status:504}); }
+}
+// The contact's newest Chatwoot conversation other than `deadConvId` — same inbox first.
+export async function chatwootCurrentConversationFor(c, lead, deadConvId){
+  const base=`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}`, h={headers:{api_access_token:c.chatwoot_token}};
+  const get=async path=>{ try{ const r=await fetchWithTimeout(base+path, h, 10000); return r.ok?await r.json().catch(()=>null):null; }catch(e){ return null; } };
+  const digits=String(lead?.Phone||'').replace(/\D/g,'');
+  if(digits.length<8) return 0;
+  const list=(await get(`/contacts/search?q=${encodeURIComponent(digits.slice(-10))}`))?.payload||[];
+  const contacts=list.filter(x=>String(x?.phone_number||'').replace(/\D/g,'').endsWith(digits.slice(-10)));
+  const convs=[];
+  for(const ct of contacts.slice(0, 3)){
+    for(const cv of (await get(`/contacts/${ct.id}/conversations`))?.payload||[]) if(Number(cv?.id)&&String(cv.id)!==String(deadConvId)) convs.push(cv);
+  }
+  const inbox=String(lead?.InboxId||'');
+  convs.sort((a,b)=>{
+    const sa=inbox&&String(a.inbox_id)===inbox?1:0, sb=inbox&&String(b.inbox_id)===inbox?1:0;
+    return sb-sa || (Number(b.last_activity_at)||0)-(Number(a.last_activity_at)||0);
+  });
+  return Number(convs[0]?.id)||0;
+}
+async function chatSendLoadLead(env, clientId, leadId){
+  if(!Number(leadId)) return null;
+  const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${Number(leadId)}`).catch(()=>null);
+  const lead=r?.ok?await r.json().catch(()=>null):null;
+  return lead&&String(lead.ClientId)===String(clientId)?lead:null;
+}
+export async function chatSendWithRecovery(env, c, clientId, {convId, leadId, outText}){
+  let r=await chatwootPostText(c, convId, outText);
+  if(r.ok) return {via:'chatwoot', conv_id:String(convId), data:await r.json().catch(()=>({}))};
+  const firstErr=await chatwootErrorText(r);
+  if(r.status===401||r.status===403) throw Object.assign(new Error(firstErr), {status:502});
+  const gone=r.status===404||r.status===422;
+  const lead=await chatSendLoadLead(env, clientId, leadId);
+  if(gone&&lead){
+    const fresh=await chatwootCurrentConversationFor(c, lead, convId);
+    if(fresh){
+      r=await chatwootPostText(c, fresh, outText);
+      if(r.ok){
+        const data=await r.json().catch(()=>({}));
+        await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:{Id:Number(lead.Id), ConversationID:String(fresh)}}).catch(()=>{});
+        await chatsV2ApplyLeadPatch(env, lead.Id, {ConversationID:String(fresh)}, {broadcast:engineBroadcastUpdate}).catch(()=>{});
+        console.warn('[chat-send] lead', lead.Id, 'conversation', convId, 'gone in Chatwoot — sent to', fresh, 'and saved it');
+        return {via:'chatwoot', conv_id:String(fresh), data};
+      }
+    }
+  }
+  // Straight to WhatsApp (Cloudflare → Meta). Instagram leads have no such path.
+  if(lead?.Phone&&!engineIsInstagramLeadKey(lead.Phone)){
+    const creds=await resolveOrDetectMetaCredentials(env, c, clientId, {inbox_id:lead.InboxId}).catch(()=>null);
+    if(creds?.wa_phone_id&&creds?.wa_token){
+      const to=String(lead.Phone).replace(/\D/g,'');
+      const mr=await fetchWithTimeout(`https://graph.facebook.com/v18.0/${creds.wa_phone_id}/messages`, {
+        method:'POST', headers:{Authorization:`Bearer ${creds.wa_token}`, 'Content-Type':'application/json'},
+        body:JSON.stringify({messaging_product:'whatsapp', to, type:'text', text:{body:outText}})
+      }, 15000).catch(()=>null);
+      const md=mr?await mr.json().catch(()=>({})):{};
+      if(mr?.ok){
+        console.warn('[chat-send] lead', lead.Id, 'sent directly via WhatsApp Cloud API (Chatwoot:', firstErr+')');
+        return {via:'whatsapp', conv_id:String(convId), data:{id:md?.messages?.[0]?.id||'', via:'whatsapp'}};
+      }
+      // WhatsApp's own refusal (e.g. 24-hour window) is the one worth showing.
+      throw Object.assign(new Error(md?.error?.message?`WhatsApp: ${md.error.message}${md.error.code?` (#${md.error.code})`:''}`:firstErr), {status:502});
+    }
+  }
+  throw Object.assign(new Error(gone?`${firstErr} — this chat's conversation no longer exists in Chatwoot and no other conversation was found for this contact`:firstErr), {status:502});
 }
 
 // Pin/unpin a conversation from the Chats tab (chats.js chatTogglePin) — a lightweight, team-shared
@@ -5423,6 +5544,48 @@ export const HEALTH_CHECKS=[
     return {status:'ok', detail};
   }},
 
+  /* ── 🤖 Bot health card — problems found in the reply log, and the bot's test hours ── */
+  { key:'bot_test_hours', label:'Bot Test Hours', category:'chatbot', fn: async (env,c,run)=>{
+    if(c.bot_reply_disabled==='Yes') return {status:'off', detail:'Not tested — bot replies are turned off'};
+    if(!waConnected(c)&&!chatwootConnected(c)) return {status:'off', detail:'Not tested — no messaging channel connected'};
+    const a=await run.bhAnalyzed();
+    if(a===null) return {status:'off', detail:'Not tested — the reply log is not available'};
+    const tests=await run.bhTests().catch(()=>null);
+    const h=bhHours(a, {testRuns:bhTestRuns(tests)});
+    const detail=`${h.tested_hours} test hour(s) in ${h.days} days (minimum ${h.min_test_hours} for a grade) · ${h.affected_hours} affected · ${h.healthy_pct??'—'}% healthy hours`;
+    if(!h.tested_hours) return {status:'warn', detail, hint:'The bot handled no message this week — send a test message or add test questions in the Bot health card.'};
+    const top=Object.entries(h.affected_by).sort((x,y)=>y[1]-x[1]).slice(0,4).map(([k,n])=>({label:BH_KIND_LABEL[k]||k, detail:`${n} hour(s)`}));
+    if(h.tested_hours>=4 && h.healthy_pct<70) return {status:'fail', detail, items:top, hint:'Problems in most of the bot\'s working hours — switch on the fixes under the checks below.'};
+    if(!h.enough) return {status:'warn', detail, items:top, hint:`Fewer than ${h.min_test_hours} test hours — the grade is provisional. Add saved test questions in the Bot health card so the bot is tested every day.`};
+    if(h.healthy_pct<90) return {status:'warn', detail, items:top, hint:'Some hours had problems — see the affected kinds below.'};
+    return {status:'ok', detail, items:top};
+  }},
+  { key:'bot_repeats', label:'Repeating Answers', category:'chatbot', fn: async (env,c,run)=>bhKindCheck(c, await run.bhAnalyzed(), 'repeat', {
+    warnPct:3, failPct:10, okText:'No repeated answers', hint:'The bot sent the same answer again in the same chat — switch on the fix below.'}) },
+  { key:'bot_robotic', label:'Human-like Replies', category:'chatbot', fn: async (env,c,run)=>bhKindCheck(c, await run.bhAnalyzed(), 'robotic', {
+    warnPct:5, failPct:20, okText:'Replies read like a person', hint:'Replies use stock phrases ("As an AI", "Thank you for reaching out"), many emojis or walls of text — switch on the fix below.'}) },
+  { key:'bot_asked_twice', label:'Asked Twice', category:'chatbot', fn: async (env,c,run)=>bhKindCheck(c, await run.bhAnalyzed(), 'asked_twice', {
+    warnPct:2, failPct:10, okText:'The bot never asked again for something the customer gave', hint:'The bot asked for dates, people, budget or the destination after the customer had already said it.'}) },
+  { key:'bot_fallback_rate', label:'"Didn\'t Understand" Rate', category:'chatbot', fn: async (env,c,run)=>bhKindCheck(c, await run.bhAnalyzed(), 'fallback', {
+    warnPct:10, failPct:25, okText:'Almost every message got a real answer', hint:'Add the missing answers to the Knowledge Base, and let a person take over after a second miss.'}) },
+  { key:'bot_dead_ends', label:'Dead-end Replies', category:'chatbot', fn: async (env,c,run)=>bhKindCheck(c, await run.bhAnalyzed(), 'dead_end', {
+    warnPct:3, failPct:15, okText:'Replies always give a next step', hint:'Replies like "Okay." leave the customer with nothing to do next.'}) },
+  { key:'bot_leaks', label:'Leaked Internal Text', category:'chatbot', fn: async (env,c,run)=>bhKindCheck(c, await run.bhAnalyzed(), 'leak', {
+    warnPct:0.01, failPct:2, okText:'No internal notes reached customers', hint:'Internal notes (CHECK:, HANDOVER:, prompt text) reached a customer — report it to support.'}) },
+  { key:'bot_ai_errors', label:'AI Errors', category:'chatbot', fn: async (env,c,run)=>bhKindCheck(c, await run.bhAnalyzed(), 'ai_error', {
+    warnPct:2, failPct:10, okText:'The AI answered every time', hint:'The AI provider failed or timed out — check Settings → Integrations → AI Models.'}) },
+  { key:'bot_regression', label:'Saved Test Questions', category:'chatbot', fn: async (env,c,run)=>{
+    const t=await run.bhTests().catch(()=>null);
+    if(t===null) return {status:'off', detail:'Not tested — the test store is not available'};
+    if(!t.cases.length) return {status:'off', detail:'Not tested — add test questions in the Bot health card → Chat tester', hint:'Saved questions with the answer you expect are asked every day, so a broken answer shows up the next morning.'};
+    const fails=t.cases.filter(x=>x.last_pass===0);
+    const detail=`${t.cases.length-fails.length} of ${t.cases.length} test question(s) passed${t.ran?` · ${t.ran} run now`:''}`;
+    const items=fails.slice(0,5).map(x=>({label:x.question, detail:(()=>{ try{ return JSON.parse(x.last_reasons||'[]').join(', '); }catch(e){ return ''; } })()}));
+    if(fails.length && fails.length>=t.cases.length/2) return {status:'fail', detail, items, hint:'Most saved test questions now get a wrong answer — check recent prompt or Knowledge Base changes.'};
+    if(fails.length) return {status:'warn', detail, items, hint:'Some saved test questions get a wrong answer — open the Chat tester to see the replies.'};
+    return {status:'ok', detail};
+  }},
+
   /* ── Automation ── */
   { key:'n8n_workflows', label:'n8n Workflow Executions', category:'automation', fn: async (env,c)=>{
     if(!c.webhook_url&&!c.n8n_workflow_id) return {status:'off', detail:'Not used — messages are handled by the built-in engine'};
@@ -5564,6 +5727,10 @@ function healthRunContext(env, c){
       const since=healthSince(days);
       return new Set((rows||[]).filter(r=>r.user_text&&String(r.created_at)>=since).map(r=>`${r.conv_id||r.phone}|${r.user_text}`)).size;
     },
+    // 🤖 Bot health card: every reply-log row of the last 7 days with its problem flags.
+    bhAnalyzed:()=>once('bh', async()=>{ const rows=await botRows7(); return rows===null?null:bhAnalyzeRows(rows); }),
+    // Saved test questions (chat tester), run at most once per run, cheapest first.
+    bhTests:()=>once('bhTests', ()=>bhRunSavedTests(env, c, {maxAgeMs:60*60*1000})),
     lastInboundAt:()=>once('lastIn', async()=>{
       const rows=await healthDb(env, `SELECT MAX(created_at) AS last FROM bot_reply_log WHERE client_id=? AND user_text IS NOT NULL`, id);
       return rows?.[0]?.last||null;
@@ -5571,10 +5738,24 @@ function healthRunContext(env, c){
   };
 }
 
-export async function runHealthChecks(env, client){
+// 🤖 One problem kind from the analysed reply log → a check result. Percent of bot turns.
+function bhKindCheck(c, analyzed, kind, {warnPct, failPct, okText, hint}){
+  if(c.bot_reply_disabled==='Yes') return {status:'off', detail:'Not tested — bot replies are turned off'};
+  if(analyzed===null) return {status:'off', detail:'Not tested — the reply log is not available'};
+  if(!analyzed.length) return {status:'off', detail:'Not tested — no bot replies in the last 7 days'};
+  const k=bhCountKinds(analyzed), n=k[kind]||0, pct=100*n/k.turns;
+  if(!n) return {status:'ok', detail:`${okText} (${k.turns} repl(ies) in 7 days)`};
+  const link=id=>c.chatwoot_base&&c.chatwoot_account_id&&id?`${c.chatwoot_base}/app/accounts/${c.chatwoot_account_id}/conversations/${id}`:'';
+  const items=bhExamples(analyzed, kind, 5).map(x=>({label:`${bqMaskPhone(x.phone)||'chat '+x.conv_id} · ${x.n}×`, detail:`“${x.sample}”${x.customer?` — customer: “${x.customer}”`:''}`, url:link(x.conv_id)}));
+  const detail=`${n} of ${k.turns} repl(ies) in 7 days (${pct<1?pct.toFixed(1):Math.round(pct)}%) — ${BH_KIND_LABEL[kind]}`;
+  return {status:pct>=failPct?'fail':pct>=warnPct?'warn':'ok', detail, items, hint};
+}
+
+export async function runHealthChecks(env, client, {keys=null}={}){
   // Independent checks run together; each is timed and can never take the others down.
   const run=healthRunContext(env, client);
-  return Promise.all(HEALTH_CHECKS.map(async check=>{
+  const list=keys?.length?HEALTH_CHECKS.filter(ch=>keys.includes(ch.key)):HEALTH_CHECKS;
+  return Promise.all(list.map(async check=>{
     let result;
     try{ result=await check.fn(env, client, run); }
     catch(e){ result={status:'fail', detail:e.message||'Check threw an error'}; }
@@ -5596,15 +5777,15 @@ export function overallHealthStatus(results){
    the client can compare runs, see recurring issues and confirm fixes. The client row keeps only
    the latest status/time plus a short log for the admin Clients list. ── */
 const HEALTH_REPORT_KEEP_DAYS=90;
-let _healthReportsReady=null;
+const _healthReportsReady=new WeakMap();
 async function healthReportsEnsure(env){
   if(!env?.DB) return false;
-  if(!_healthReportsReady) _healthReportsReady=(async()=>{
+  if(!_healthReportsReady.has(env.DB)) _healthReportsReady.set(env.DB, (async()=>{
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS health_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, created_at TEXT NOT NULL, run_trigger TEXT NOT NULL DEFAULT 'manual', status TEXT NOT NULL, totals_json TEXT NOT NULL DEFAULT '{}', report_json TEXT NOT NULL)`).run();
     await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_health_reports_client ON health_reports(client_id, created_at)`).run();
     return true;
-  })().catch(e=>{ _healthReportsReady=null; return false; });
-  return _healthReportsReady;
+  })().catch(e=>{ _healthReportsReady.delete(env.DB); return false; }));
+  return _healthReportsReady.get(env.DB);
 }
 export async function healthReportsList(env, clientId, limit=30){
   if(!await healthReportsEnsure(env)) return [];
@@ -5616,6 +5797,7 @@ async function saveHealthResults(env, client, results, {trigger='manual'}={}){
   const previous=await healthReportsList(env, client.Id, 30).catch(()=>[]);
   // Accounts checked before history moved to D1: seed the comparison from the client-row log.
   if(!previous.length){ try{ previous.push(...JSON.parse(client.integration_health_log||'[]').filter(x=>x&&Array.isArray(x.results))); }catch(e){} }
+  results=healthApplyDismissed(results, await healthDismissedMap(env, client.Id).catch(()=>new Map()));
   const report=buildHealthReport(results, {previous, trigger});
   if(await healthReportsEnsure(env)){
     try{
@@ -5672,14 +5854,252 @@ async function handleHealthFixes(request, env){
   catch(e){ return json({error:e.message||'Could not save'}, e.status||500); }
 }
 
+/* ── 🤖 Bot health card (bot-health.js) ──
+   GET    /health/bot-card                 score, grade, test hours, affected hours, problem kinds,
+                                           AI usage & charges, team hours and writing quality
+   POST   /health/bot-chat {message, history}  chat tester: the real AI, nothing sent to WhatsApp
+   GET    /health/bot-tests                saved test questions
+   POST   /health/bot-tests {question, expect, forbid} | {id, …} add / edit  (owner / admin)
+   DELETE /health/bot-tests?id=N           remove one (owner / admin)
+   POST   /health/bot-tests/run            ask every saved question now (owner / admin)
+   POST   /health/clear {keys:[…]|'all', days}  clear issues for N days (0 = un-clear)  (owner / admin)
+   POST   /health/fix-all                  switch on every fix for a check that is failing or warning */
+const _bhTestsReady=new WeakMap();
+async function bhTestsEnsure(env){
+  if(!env?.DB) return false;
+  if(!_bhTestsReady.has(env.DB)) _bhTestsReady.set(env.DB, (async()=>{
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS bh_test_cases (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, question TEXT NOT NULL, expect TEXT NOT NULL DEFAULT '', forbid TEXT NOT NULL DEFAULT '', last_reply TEXT, last_pass INTEGER, last_reasons TEXT, last_run_at TEXT, created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`).run();
+    await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_bh_test_cases_client ON bh_test_cases(client_id)`).run();
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS bh_test_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, case_id INTEGER NOT NULL, ts TEXT NOT NULL, pass INTEGER NOT NULL)`).run();
+    await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_bh_test_runs_client ON bh_test_runs(client_id, ts)`).run();
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS health_dismissed (client_id INTEGER NOT NULL, key TEXT NOT NULL, until TEXT NOT NULL, by TEXT NOT NULL DEFAULT '', at TEXT NOT NULL, PRIMARY KEY (client_id, key))`).run();
+    return true;
+  })().catch(e=>{ _bhTestsReady.delete(env.DB); return false; }));
+  return _bhTestsReady.get(env.DB);
+}
+async function bhTestCases(env, cid){
+  if(!await bhTestsEnsure(env)) return null;
+  return (await env.DB.prepare(`SELECT * FROM bh_test_cases WHERE client_id=? ORDER BY id`).bind(Number(cid)).all()).results||[];
+}
+// The bot's assistant messages in a history list, oldest first.
+const bhBotTexts=history=>(history||[]).filter(m=>m?.role==='assistant' && typeof m.content==='string').map(m=>m.content);
+// 🤖 Humanize + no-repeat, after every other reply rule. No change unless a switch is on.
+export function engineBhPostProcess(c, reply, history=[]){
+  const cfg=bhConfig(c);
+  if(!cfg.any || !reply || typeof reply!=='string') return reply;
+  let out=reply;
+  if(cfg.repeat_guard) out=bhDropRepeated(out, bhBotTexts(history).slice(-6));
+  if(cfg.humanize) out=bhHumanize(out);
+  return out;
+}
+// Chat tester: the account's general AI answer path (business prompt, Knowledge Base, reply rules)
+// with the conversation so far. Nothing is sent and nothing is saved to a lead.
+async function bhTesterReply(env, c, text, history=[]){
+  const hist=(history||[]).slice(-10).map(h=>({role:h.role==='assistant'?'assistant':'user', content:String(h.content||'').slice(0, 800)}));
+  const state={activeHistory:hist, history:hist, stage:'new', lead:null, rqUserText:text};
+  const lang=engineScriptLang(text)||c.language||'en';
+  let sys=engineBuildFaqSystemPrompt(c, state, null, c.industry||'general', lang, !hist.length, '');
+  try{ sys+=engineBotPersonaPromptBlock(c, state); }catch(e){}
+  const t0=Date.now();
+  const raw=await engineCallLlm(env, c, sys, text, 300);
+  let reply=engineBhPostProcess(c, String(raw||''), hist);
+  const opts=engineExtractReplyOptions(reply);
+  return {reply:opts.text, options:opts.options||[], raw:String(raw||''), ms:Date.now()-t0};
+}
+// Asks every saved question whose last run is older than maxAgeMs (all with force). Returns the
+// cases (after the run) and the last 7 days of runs, or null without D1.
+async function bhRunSavedTests(env, c, {maxAgeMs=20*60*60*1000, force=false, readOnly=false}={}){
+  const cases=await bhTestCases(env, c.Id);
+  if(cases===null) return null;
+  let ran=0;
+  const canRun=c.bot_reply_disabled!=='Yes' && (env.GEMINI_API_KEY || env.ANTHROPIC_API_KEY || c.openrouter_key || env.AI_KEY_ENC_SECRET);
+  if(canRun && !readOnly) for(const tc of cases.slice(0, BH_MAX_TEST_CASES)){
+    if(!force && tc.last_run_at && Date.now()-Date.parse(tc.last_run_at)<maxAgeMs) continue;
+    let reply='', res;
+    try{ reply=(await bhTesterReply(env, c, tc.question, [])).reply; res=bhEvalTestCase(tc, reply); }
+    catch(e){ res={pass:false, reasons:['tester error: '+String(e?.message||e).slice(0, 120)]}; }
+    const now=new Date().toISOString();
+    await env.DB.prepare(`UPDATE bh_test_cases SET last_reply=?, last_pass=?, last_reasons=?, last_run_at=? WHERE id=? AND client_id=?`)
+      .bind(String(reply).slice(0, 2000), res.pass?1:0, JSON.stringify(res.reasons), now, tc.id, Number(c.Id)).run();
+    await env.DB.prepare(`INSERT INTO bh_test_runs (client_id, case_id, ts, pass) VALUES (?,?,?,?)`).bind(Number(c.Id), tc.id, now, res.pass?1:0).run();
+    Object.assign(tc, {last_reply:reply, last_pass:res.pass?1:0, last_reasons:JSON.stringify(res.reasons), last_run_at:now});
+    ran++;
+  }
+  if(ran) await env.DB.prepare(`DELETE FROM bh_test_runs WHERE client_id=? AND ts<?`).bind(Number(c.Id), healthSince(30)).run().catch(()=>{});
+  const runs=(await env.DB.prepare(`SELECT ts, pass FROM bh_test_runs WHERE client_id=? AND ts>=?`).bind(Number(c.Id), healthSince(BH_DAYS)).all()).results||[];
+  return {cases, runs, ran};
+}
+function bhTestRuns(t){ return (t?.runs||[]).map(r=>({ts:r.ts, pass:!!r.pass})); }
+
+// Cleared issues: shown as "Cleared" (not counted against the status) until the date passes.
+async function healthDismissedMap(env, cid){
+  if(!await bhTestsEnsure(env)) return new Map();
+  const rows=(await env.DB.prepare(`SELECT key, until, by, at FROM health_dismissed WHERE client_id=? AND until>?`).bind(Number(cid), new Date().toISOString()).all()).results||[];
+  return new Map(rows.map(r=>[r.key, r]));
+}
+export function healthApplyDismissed(results, dismissed){
+  if(!dismissed?.size) return results;
+  return (results||[]).map(r=>{
+    const d=dismissed.get(r.key);
+    if(!d || !(r.status==='fail'||r.status==='warn')) return r;
+    return {...r, status:'off', cleared:{until:d.until, by:d.by, at:d.at, was:r.status}, detail:`Cleared until ${String(d.until).slice(0, 10)} — ${r.detail||''}`};
+  });
+}
+
+async function bhSessionClient(request, env){
+  const payload=await requireSession(request, env);
+  if(!payload) return {err:json({error:'Invalid or expired session'}, 401)};
+  const c=await getClientById(env, payload.cid);
+  if(!c) return {err:json({error:'Client not found'}, 404)};
+  return {payload, c, canEdit:seesAllChannelLeads(c, payload.email)};
+}
+
+async function handleHealthBotCard(request, env){
+  const {err, c}=await bhSessionClient(request, env);
+  if(err) return err;
+  const cid=Number(c.Id);
+  const botRows=await healthDb(env, `SELECT phone, conv_id, user_text, route, reply, ok, steps_json, created_at FROM bot_reply_log WHERE client_id=? AND created_at>=? ORDER BY created_at DESC LIMIT 2000`, cid, healthSince(BH_DAYS)).catch(()=>null);
+  const analyzed=bhAnalyzeRows(botRows||[]);
+  const tests=await bhRunSavedTests(env, c, {readOnly:true}).catch(()=>null); // never asks the AI here
+  const hours=bhHours(analyzed, {testRuns:bhTestRuns(tests)});
+  const reports=await healthReportsList(env, cid, 1).catch(()=>[]);
+  const latest=reports[reports.length-1]||null;
+  const checks=(latest?.results||[]).filter(r=>r.category==='chatbot');
+  const score=bhScore({checks, hours});
+  const kinds=bhCountKinds(analyzed);
+  const usageRows=await healthDb(env, `SELECT day, model, caller, calls, in_tokens, out_tokens FROM ai_usage_daily WHERE client_id=? AND day>=?`, cid, healthSince(30).slice(0, 10)).catch(()=>null);
+  const msgRows=await healthDb(env, `SELECT lead_id, role, content, ts, sender_type, sender_name, sender_email FROM lead_messages WHERE client_id=? AND ts>=? ORDER BY ts LIMIT 5000`, cid, healthSince(BH_DAYS)).catch(()=>null);
+  const botTurns=analyzed.filter(r=>r.ok && r.user_text).length;
+  const link=id=>c.chatwoot_base&&c.chatwoot_account_id&&id?`${c.chatwoot_base}/app/accounts/${c.chatwoot_account_id}/conversations/${id}`:'';
+  const problems=Object.keys(BH_KIND_LABEL).filter(k=>k!=='test_failed' && kinds[k]).map(k=>({kind:k, label:BH_KIND_LABEL[k], count:kinds[k], hours:hours.affected_by[k]||0,
+    examples:bhExamples(analyzed, k, 3).map(x=>({who:bqMaskPhone(x.phone)||'chat '+x.conv_id, n:x.n, reply:x.sample, customer:x.customer, at:x.at, url:link(x.conv_id)}))}))
+    .sort((a, b)=>b.hours-a.hours||b.count-a.count);
+  const staff=msgRows?bhStaffQuality(msgRows):null;
+  const staffHours=msgRows?bhStaffHours(msgRows):null;
+  const usage=usageRows?bhUsageSummary(usageRows):null;
+  const limits=bqLimitsConfig(c);
+  return json({ok:true, bot_on:c.bot_reply_disabled!=='Yes', score, hours, kinds, problems,
+    checks:checks.map(r=>({key:r.key, label:r.label, status:r.status, detail:r.detail, cleared:r.cleared||null})),
+    checked_at:latest?.ts||null,
+    time:{bot_turns:botTurns, hours_saved:bhHoursSaved(botTurns), staff_hours:staffHours, staff_total_hours:(staffHours||[]).reduce((n, x)=>n+x.active_hours, 0)},
+    usage, usage_note:'Estimated from the tokens each AI provider reported, at list prices in USD. Your provider\'s bill is the final amount.',
+    ai_cap:limits?.on?{per_day:limits.ai}:null,
+    staff, tests:tests?{cases:tests.cases.map(bhTestCaseOut), passed:tests.cases.filter(x=>x.last_pass===1).length, failed:tests.cases.filter(x=>x.last_pass===0).length}:null,
+    min_test_hours:BH_MIN_TEST_HOURS, max_test_cases:BH_MAX_TEST_CASES});
+}
+function bhTestCaseOut(x){
+  let reasons=[]; try{ reasons=JSON.parse(x.last_reasons||'[]'); }catch(e){}
+  return {id:x.id, question:x.question, expect:x.expect, forbid:x.forbid, last_reply:x.last_reply||'', last_pass:x.last_pass==null?null:!!x.last_pass, last_reasons:reasons, last_run_at:x.last_run_at||null};
+}
+
+async function handleHealthBotChat(request, env){
+  const {err, c}=await bhSessionClient(request, env);
+  if(err) return err;
+  const body=await request.json().catch(()=>({}));
+  const text=String(body.message||'').trim().slice(0, 1000);
+  if(!text) return json({error:'Type a message to test'}, 400);
+  try{
+    const out=await bhTesterReply(env, c, text, Array.isArray(body.history)?body.history:[]);
+    const flags=bhAnalyzeRows([...((Array.isArray(body.history)?body.history:[]).slice(-10).filter(h=>h?.role==='assistant').map((h, i)=>({conv_id:'t', reply:String(h.content||''), ok:1, created_at:new Date(Date.now()-60000*(10-i)).toISOString()}))),
+      {conv_id:'t', user_text:text, reply:out.reply, ok:1, created_at:new Date().toISOString()}]).pop()?.flags||[];
+    return json({ok:true, reply:out.reply, options:out.options, ms:out.ms, flags:flags.map(k=>BH_KIND_LABEL[k]||k), note:'Real AI · nothing is sent to WhatsApp'});
+  }catch(e){ return json({error:'The test chat could not answer: '+String(e?.message||e).slice(0, 160)}, 502); }
+}
+
+async function handleHealthBotTests(request, env, url){
+  const {err, c, payload, canEdit}=await bhSessionClient(request, env);
+  if(err) return err;
+  if(!await bhTestsEnsure(env)) return json({error:'Saved tests are not available on this server'}, 503);
+  const cid=Number(c.Id);
+  if(request.method==='GET') return json({ok:true, can_edit:canEdit, cases:(await bhTestCases(env, cid)).map(bhTestCaseOut), max:BH_MAX_TEST_CASES});
+  if(!canEdit) return json({error:'Only the account owner or an admin can change saved tests.'}, 403);
+  if(url.pathname==='/health/bot-tests/run'){
+    const t=await bhRunSavedTests(env, c, {force:true});
+    return json({ok:true, ran:t?.ran||0, cases:(t?.cases||[]).map(bhTestCaseOut)});
+  }
+  if(request.method==='DELETE'){
+    await env.DB.prepare(`DELETE FROM bh_test_cases WHERE id=? AND client_id=?`).bind(Number(url.searchParams.get('id')), cid).run();
+    return json({ok:true, cases:(await bhTestCases(env, cid)).map(bhTestCaseOut)});
+  }
+  const body=await request.json().catch(()=>({}));
+  const question=String(body.question||'').trim().slice(0, 500);
+  const expect=String(body.expect||'').trim().slice(0, 500), forbid=String(body.forbid||'').trim().slice(0, 500);
+  if(!question) return json({error:'Type the customer\'s question'}, 400);
+  if(body.id){
+    await env.DB.prepare(`UPDATE bh_test_cases SET question=?, expect=?, forbid=?, last_pass=NULL, last_reasons=NULL, last_run_at=NULL WHERE id=? AND client_id=?`).bind(question, expect, forbid, Number(body.id), cid).run();
+  }else{
+    const n=(await env.DB.prepare(`SELECT COUNT(*) AS n FROM bh_test_cases WHERE client_id=?`).bind(cid).first())?.n||0;
+    if(n>=BH_MAX_TEST_CASES) return json({error:`You can keep up to ${BH_MAX_TEST_CASES} test questions. Remove one first.`}, 400);
+    await env.DB.prepare(`INSERT INTO bh_test_cases (client_id, question, expect, forbid, created_by, created_at) VALUES (?,?,?,?,?,?)`).bind(cid, question, expect, forbid, String(payload.email||'').slice(0, 200), new Date().toISOString()).run();
+  }
+  return json({ok:true, cases:(await bhTestCases(env, cid)).map(bhTestCaseOut)});
+}
+
+async function handleHealthClear(request, env){
+  const {err, c, payload, canEdit}=await bhSessionClient(request, env);
+  if(err) return err;
+  if(!canEdit) return json({error:'Only the account owner or an admin can clear issues.'}, 403);
+  if(!await bhTestsEnsure(env)) return json({error:'Not available on this server'}, 503);
+  const body=await request.json().catch(()=>({}));
+  const days=Math.min(Math.max(Number(body.days??7)||0, 0), 90);
+  const reports=await healthReportsList(env, c.Id, 1).catch(()=>[]);
+  const latest=reports[reports.length-1];
+  const open=(latest?.results||[]).filter(r=>r.status==='fail'||r.status==='warn'||r.cleared).map(r=>r.key);
+  const valid=new Set(HEALTH_CHECKS.map(x=>x.key));
+  const keys=(body.keys==='all'?open:(Array.isArray(body.keys)?body.keys:[])).map(String).filter(k=>valid.has(k)).slice(0, 60);
+  if(!keys.length) return json({error:'Nothing to clear'}, 400);
+  const cid=Number(c.Id), now=new Date().toISOString();
+  for(const k of keys){
+    if(!days) await env.DB.prepare(`DELETE FROM health_dismissed WHERE client_id=? AND key=?`).bind(cid, k).run();
+    else await env.DB.prepare(`INSERT INTO health_dismissed (client_id, key, until, by, at) VALUES (?,?,?,?,?) ON CONFLICT(client_id, key) DO UPDATE SET until=excluded.until, by=excluded.by, at=excluded.at`)
+      .bind(cid, k, new Date(Date.now()+days*86400000).toISOString(), String(payload.email||'').slice(0, 200), now).run();
+  }
+  // The newest report is re-saved with the change, so the card shows it right away.
+  let report=null;
+  if(latest){
+    const raw=latest.results.map(r=>r.cleared?{...r, status:r.cleared.was, detail:String(r.detail||'').replace(/^Cleared until [\d-]+ — /, ''), cleared:undefined}:r)
+      .map(({change, streak, last_ok_at, previous_status, ...r})=>r);
+    report=await saveHealthResults(env, c, raw, {trigger:'manual'});
+  }
+  return json({ok:true, cleared:days?keys:[], restored:days?[]:keys, report});
+}
+
+async function handleHealthFixAll(request, env){
+  const {err, c, payload, canEdit}=await bhSessionClient(request, env);
+  if(err) return err;
+  if(!canEdit) return json({error:'Only the account owner or an admin can switch fixes on.'}, 403);
+  const reports=await healthReportsList(env, c.Id, 1).catch(()=>[]);
+  const latest=reports[reports.length-1];
+  const problem=new Set((latest?.results||[]).filter(r=>r.status==='fail'||r.status==='warn').map(r=>r.key));
+  const body=await request.json().catch(()=>({}));
+  const only=Array.isArray(body.fixes)?new Set(body.fixes.map(String)):null;
+  const list=await hfList(env, c);
+  const turnOn=Object.entries(list).filter(([id, f])=>!f.on && (only?only.has(id):problem.has(f.check)) && id!=='tasks_tidy' && id!=='recovery_off').map(([id])=>id);
+  let fixes=list;
+  for(const id of turnOn) fixes=await hfSet(env, HF_DEPS, c, id, true, payload.email);
+  return json({ok:true, switched_on:turnOn, fixes});
+}
+
 async function handleHealthRun(request, env){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
   const c=await getClientById(env, payload.cid);
   if(!c) return json({error:'Client not found'}, 404);
-  const results=await runHealthChecks(env, c);
+  const body=request.headers.get('content-type')?.includes('json')?await request.json().catch(()=>({})):{};
+  const keys=Array.isArray(body.keys)?body.keys.map(String).slice(0, 60):null;
+  let results;
+  if(keys?.length){
+    // Re-test only these checks; the rest of the newest report is kept as it was.
+    const fresh=await runHealthChecks(env, c, {keys});
+    const reports=await healthReportsList(env, c.Id, 1).catch(()=>[]);
+    const prev=(reports[reports.length-1]?.results||[]).map(r=>r.cleared?{...r, status:r.cleared.was, detail:String(r.detail||'').replace(/^Cleared until [\d-]+ — /, ''), cleared:undefined}:r)
+      .map(({change, streak, last_ok_at, previous_status, ...r})=>r);
+    const byKey=new Map(fresh.map(r=>[r.key, r]));
+    results=prev.length?prev.map(r=>byKey.get(r.key)||r):fresh;
+    for(const r of fresh) if(!results.some(x=>x.key===r.key)) results.push(r);
+  }else results=await runHealthChecks(env, c);
   const report=await saveHealthResults(env, c, results, {trigger:'manual'});
-  return json({ok:true, status:report.status, results, checked_at:report.ts, report});
+  return json({ok:true, status:report.status, results:report.results, checked_at:report.ts, report, retested:keys||null});
 }
 
 // GET /health/reports[?limit=30] — the client's report history (summaries, newest first), the
@@ -6894,7 +7314,7 @@ async function sendFollowupLadderStep(env, c, lead, step, stepCfg, opts={}){
             const productHint=lead.InterestedProduct?` They expressed interest in: ${lead.InterestedProduct}.`:'';
             const aiSys=`You are writing a short, warm WhatsApp follow-up message on behalf of "${c.client_name||'us'}" to ${lead.Name||'a customer'}.${productHint} Write ONE friendly, natural check-in — 1-2 sentences max, no bullet points, no formal tone, no salutation like "Dear". Sound like a real person following up in WhatsApp.`;
             return aiClientFirst(env, c, aiSys, '(generate the follow-up now)', {temperature:0.7, maxOutputTokens:120, caller:'followup-ai'},
-              ()=>engineGeminiGenerate(env, aiSys, '(generate the follow-up now)', {temperature:0.7, maxOutputTokens:120, model:ENGINE_REPLY_MODEL, caller:'followup-ai'})).catch(()=>null);
+              ()=>engineGeminiGenerate(env, aiSys, '(generate the follow-up now)', {temperature:0.7, maxOutputTokens:120, model:ENGINE_REPLY_MODEL, caller:'followup-ai', usageClientId:c?.Id})).catch(()=>null);
           })()
         : Promise.resolve(null),
       // Real-scarcity line (ecom only, session steps only — see ecomFollowupScarcityLine's own
@@ -8946,13 +9366,42 @@ async function chatsInboxDirectory(c){
     const data=await r.json().catch(()=>({}));
     const raw=data?.payload||data?.data?.payload||[];
     const list=raw.map(ib=>({id:String(ib.id), name:String(ib.name||''), channel_type:String(ib.channel_type||''),
-      phone_number:ib.channel_type==='Channel::Whatsapp'?String(phones[String(ib.id)]||ib.phone_number||''):''}));
-    // A number we know about that Chatwoot did not list still gets its phone in the filter.
-    for(const ib of stored()) if(!list.some(x=>x.id===ib.id)) list.push(ib);
+      phone_number:ib.channel_type==='Channel::Whatsapp'?String(phones[String(ib.id)]||ib.phone_number||''):'', active:true}));
+    // A number we know about that Chatwoot no longer lists (removed / reconnected under a new inbox)
+    // keeps its phone so its old chats still show it, but is marked inactive: the number filter in
+    // Chats leaves it out.
+    for(const ib of stored()) if(!list.some(x=>x.id===ib.id)) list.push({...ib, active:false});
     _chatsInboxDirCache.set(key, {at:Date.now(), list});
     return list;
   }catch(e){ return hit?.list||stored(); }
   finally{ clearTimeout(t); }
+}
+
+// The Chats number filter: each inbox with ai_reply — true when the AI would answer there now
+// (bot not switched off for the account or for that number in Channels, and the AI Reply plan
+// rules allow it). Best-effort: a lookup that fails leaves the flag out rather than guessing.
+async function chatsInboxesWithAi(env, c){
+  const list=await chatsInboxDirectory(c);
+  if(!Array.isArray(list)||!list.length) return list||[];
+  let off=null, plan=null;
+  if(env?.DB){
+    try{
+      await ensureInboxAssignmentsTable(env);
+      const rows=await env.DB.prepare(`SELECT inbox_id FROM channel_inbox_assignments WHERE client_id=? AND bot_reply_disabled=1`).bind(Number(c.Id||c.id)||0).all();
+      off=new Set((rows?.results||[]).map(r=>String(r.inbox_id)));
+    }catch(e){ off=null; }
+    try{ plan=await aiReplyStatus(env, c); }catch(e){ plan=null; }
+  }
+  const globalOff=c?.bot_reply_disabled==='Yes';
+  const used=new Set((plan?.channel_ids||[]).map(String));
+  const full=plan&&plan.channel_limit!=null&&used.size>=Number(plan.channel_limit);
+  return list.map(ib=>{
+    if(globalOff) return {...ib, ai_reply:false};
+    if(off===null) return ib;
+    let on=!off.has(String(ib.id));
+    if(on&&plan&&(!plan.allowed||(full&&!used.has(String(ib.id))))) on=false;
+    return {...ib, ai_reply:on};
+  });
 }
 
 async function handleChannelsStatus(request, env){
@@ -19953,6 +20402,7 @@ async function engineGeminiGenerate(env, systemText, userText, opts={}){
     const data=await r.json().catch(()=>({}));
     const parts=data?.candidates?.[0]?.content?.parts||[];
     const outText=parts.map(p=>p.text||'').join('').trim();
+    if(opts.usageClientId) await aiUsageRecord(env, opts.usageClientId, model, opts.caller, bhUsageFromResponse('gemini', data));
     if(outText) console.log('[gemini-call]', JSON.stringify({caller:opts.caller||'unknown', model, ts:new Date().toISOString()}));
     return outText||null;
   }catch(e){ return null; }
@@ -20099,7 +20549,7 @@ async function engineGeminiGenerateWithFallback(env, c, systemText, userText, op
     || (opts.cfBackup?await engineCfAiGenerate(env, systemText, userText, opts):null));
 }
 async function engineSharedGenerate(env, c, systemText, userText, opts={}){
-  const direct=await engineGeminiGenerate(env, systemText, userText, opts);
+  const direct=await engineGeminiGenerate(env, systemText, userText, {...opts, usageClientId:opts.usageClientId||c?.Id});
   if(direct) return direct;
   if(!c?.openrouter_key) return null;
   try{
@@ -20112,8 +20562,30 @@ async function engineSharedGenerate(env, c, systemText, userText, opts={}){
     });
     if(!r.ok) return null;
     const data=await r.json().catch(()=>({}));
+    await aiUsageRecord(env, c?.Id, data?.model||'google/gemini-2.5-flash', opts.caller, bhUsageFromResponse('openai', data));
     return data?.choices?.[0]?.message?.content?.trim()||null;
   }catch(e){ return null; }
+}
+
+/* ── AI usage per account (🤖 Bot health card → Usage & charges) ──
+   One row per client, day, model and caller with the token counts the provider reported. Written
+   from the main AI paths (own provider, shared Claude, shared Gemini, OpenRouter fallback); never
+   throws and never slows a reply by more than one small D1 upsert. Kept 90 days. */
+const _aiUsageReady=new WeakMap();
+async function aiUsageEnsure(env){
+  if(!env?.DB) return false;
+  if(!_aiUsageReady.has(env.DB)) _aiUsageReady.set(env.DB, env.DB.prepare(`CREATE TABLE IF NOT EXISTS ai_usage_daily (client_id INTEGER NOT NULL, day TEXT NOT NULL, model TEXT NOT NULL, caller TEXT NOT NULL, calls INTEGER NOT NULL DEFAULT 0, in_tokens INTEGER NOT NULL DEFAULT 0, out_tokens INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (client_id, day, model, caller))`).run()
+    .then(()=>true).catch(()=>{ _aiUsageReady.delete(env.DB); return false; }));
+  return _aiUsageReady.get(env.DB);
+}
+export async function aiUsageRecord(env, clientId, model, caller, usage){
+  try{
+    const cid=Number(clientId);
+    if(!cid || !usage || !(usage.in||usage.out) || !await aiUsageEnsure(env)) return;
+    await env.DB.prepare(`INSERT INTO ai_usage_daily (client_id, day, model, caller, calls, in_tokens, out_tokens) VALUES (?,?,?,?,1,?,?)
+      ON CONFLICT(client_id, day, model, caller) DO UPDATE SET calls=calls+1, in_tokens=in_tokens+excluded.in_tokens, out_tokens=out_tokens+excluded.out_tokens`)
+      .bind(cid, new Date().toISOString().slice(0, 10), String(model||'unknown').slice(0, 80), String(caller||'other').slice(0, 40), Math.round(Number(usage.in)||0), Math.round(Number(usage.out)||0)).run();
+  }catch(e){}
 }
 
 /* ── Bring-your-own AI provider (Settings → Integrations → 🤖 AI Models) ──
@@ -20214,7 +20686,10 @@ async function aiErrorText(r){
   return `HTTP ${r.status}${msg?': '+msg:(t?': '+t.slice(0,200):'')}`.slice(0,300);
 }
 
+// Adds the token counts (and the model that answered) only when the provider reported them.
+const aiWithUsage=(res, usage, model)=>usage&&(usage.in||usage.out)?{...res, usage, model}:res;
 // One request to the configured provider. cfg = {provider, base_url, model, apiKey}.
+// Returns {ok, text} or {ok:false, error}, plus {usage:{in, out}, model} when tokens were reported.
 // Returns {ok, text} or {ok:false, error}. Never throws.
 export async function aiProviderCall(cfg, systemText, userText, opts={}){
   const p=AI_PROVIDERS[cfg?.provider];
@@ -20237,7 +20712,8 @@ export async function aiProviderCall(cfg, systemText, userText, opts={}){
       const d=await r.json().catch(()=>({}));
       if(d?.stop_reason==='refusal') return {ok:false, error:'Claude declined this request'+(d?.stop_details?.category?` (${d.stop_details.category})`:'')};
       const text=(Array.isArray(d?.content)?d.content:[]).filter(b=>b?.type==='text').map(b=>b.text||'').join('').trim();
-      return text?{ok:true, text}:{ok:false, error:`Empty reply (stop_reason: ${d?.stop_reason||'unknown'})`};
+      const usage=bhUsageFromResponse('anthropic', d);
+      return aiWithUsage(text?{ok:true, text}:{ok:false, error:`Empty reply (stop_reason: ${d?.stop_reason||'unknown'})`}, usage, d?.model||model);
     }
     if(p.format==='gemini'){
       const parts=[{text:userText}, ...(opts.image?[{inline_data:{mime_type:opts.image.mimeType, data:opts.image.base64}}]:[])];
@@ -20249,7 +20725,8 @@ export async function aiProviderCall(cfg, systemText, userText, opts={}){
       if(!r.ok) return {ok:false, error:await aiErrorText(r)};
       const d=await r.json().catch(()=>({}));
       const text=(d?.candidates?.[0]?.content?.parts||[]).map(x=>x.text||'').join('').trim();
-      return text?{ok:true, text}:{ok:false, error:'Empty reply'+(d?.candidates?.[0]?.finishReason?` (${d.candidates[0].finishReason})`:'')};
+      const usage=bhUsageFromResponse('gemini', d);
+      return aiWithUsage(text?{ok:true, text}:{ok:false, error:'Empty reply'+(d?.candidates?.[0]?.finishReason?` (${d.candidates[0].finishReason})`:'')}, usage, model);
     }
     const r=await fetch(`${base}/chat/completions`, {
       method:'POST', headers:{Authorization:`Bearer ${cfg.apiKey}`, 'Content-Type':'application/json'},
@@ -20258,7 +20735,8 @@ export async function aiProviderCall(cfg, systemText, userText, opts={}){
     if(!r.ok) return {ok:false, error:await aiErrorText(r)};
     const d=await r.json().catch(()=>({}));
     const text=String(d?.choices?.[0]?.message?.content||'').trim();
-    return text?{ok:true, text}:{ok:false, error:'Empty reply'+(d?.choices?.[0]?.finish_reason?` (${d.choices[0].finish_reason})`:'')};
+    const usage=bhUsageFromResponse('openai', d);
+    return aiWithUsage(text?{ok:true, text}:{ok:false, error:'Empty reply'+(d?.choices?.[0]?.finish_reason?` (${d.choices[0].finish_reason})`:'')}, usage, d?.model||model);
   }catch(e){
     return {ok:false, error:e?.name==='TimeoutError'?'Timed out waiting for the provider':String(e?.message||e).slice(0,300)};
   }
@@ -20337,6 +20815,7 @@ export async function aiClientGenerate(env, c, systemText, userText, opts={}){
   if(opts.image && !aiSupportsImage(rt, opts.image)) return null;
   const res=await aiProviderCall(rt, systemText, userText, opts);
   await aiRecordResult(env, rt, res);
+  await aiUsageRecord(env, c.Id, res.model||rt.model, opts.caller, res.usage);
   if(res.ok){
     console.log('[ai-byok-call]', JSON.stringify({caller:opts.caller||'unknown', provider:rt.provider, model:rt.model, clientId:c.Id, ts:new Date().toISOString()}));
     return {text:res.text, fallback:rt.fallback};
@@ -23380,7 +23859,7 @@ async function engineClassifyIntent(env, c, userText, activeHistory, currentStag
   let sharedRan=false;
   try{
     const raw=await aiClientFirst(env, c, systemText, userPrompt, {temperature:0.1, maxOutputTokens:200, json:true, caller:'classify'},
-      async()=>(sharedRan=true) && await engineGeminiGenerate(env, systemText, userPrompt, {temperature:0.1, maxOutputTokens:200, json:true, caller:'classify'})
+      async()=>(sharedRan=true) && await engineGeminiGenerate(env, systemText, userPrompt, {temperature:0.1, maxOutputTokens:200, json:true, caller:'classify', usageClientId:c?.Id})
         || await engineCfAiGenerate(env, systemText, userPrompt, {temperature:0.1, maxOutputTokens:200, caller:'classify'}));
     if(raw){
       try{ aiResult=JSON.parse((raw.replace(/```json|```/gi,'').match(/\{[\s\S]*\}/)||[raw])[0]); }
@@ -24576,7 +25055,7 @@ async function engineExtractChatFlightRequest(env,c,userText,history=[]){
   const system=`Extract a flight search request from the conversation. Return JSON only with origin, destination, departure_date, return_date, trip_type, adults, children, infants, cabin, currency. Airport locations MUST be converted to three-letter IATA codes when unambiguous. Dates MUST be YYYY-MM-DD. Today is ${new Date().toISOString().slice(0,10)}. Natural dates such as "Sep 16", "16 September", and "16/09/2026" are valid; when the year is omitted, use the next occurrence that is today or in the future. Use null for missing facts and never invent a destination.`;
   let raw=null;
   let generated=await aiClientFirst(env,c,system,`${transcript}\nCustomer: ${userText}`,{json:true,maxOutputTokens:250,caller:'flight-extract'},
-    async()=>await engineGeminiGenerate(env,system,`${transcript}\nCustomer: ${userText}`,{json:true,maxOutputTokens:250,caller:'flight-extract'})
+    async()=>await engineGeminiGenerate(env,system,`${transcript}\nCustomer: ${userText}`,{json:true,maxOutputTokens:250,caller:'flight-extract',usageClientId:c?.Id})
       ||await engineCfAiGenerate(env,system,`${transcript}\nCustomer: ${userText}`,{maxOutputTokens:250,caller:'flight-extract'}));
   if(!generated&&c?.openrouter_key) generated=await engineCallLlm(env,c,system,`${transcript}\nCustomer: ${userText}`,250);
   if(generated){try{raw=JSON.parse(generated)}catch(e){try{const objectText=String(generated).match(/\{[\s\S]*\}/)?.[0];if(objectText)raw=JSON.parse(objectText)}catch(e2){}}}
@@ -29461,7 +29940,8 @@ export function engineReplyQualityPromptBlock(c, state, lang){
 export function engineBotPersonaPromptBlock(c, state){
   const agent=bpAgentConfig(c);
   const agentBlock=agent.on?bpAgentPromptBlock(agent, {businessName:c?.client_name||'', history:state?.activeHistory||state?.history||[]}):'';
-  return agentBlock+engineBotPersonaHumanBlock(c, state)+engineBotSmartPromptBlock(c, state)+engineBotQualityPromptBlock(c, state);
+  return agentBlock+engineBotPersonaHumanBlock(c, state)+engineBotSmartPromptBlock(c, state)+engineBotQualityPromptBlock(c, state)
+    +bhPromptBlock(bhConfig(c), {recentReplies:bhBotTexts(state?.activeHistory||state?.history||[]).slice(-3)});
 }
 // 🛡️ Answer quality & safety (bot-quality.js): facts only, not-sure handover, never ask twice,
 // returning customers, next step and the team's corrections. state.bq* is loaded by
@@ -30089,6 +30569,7 @@ async function engineCallLlmOnce(env, c, systemPrompt, userText, maxTokens){
     t0=Date.now();
     const res=await aiProviderCall({provider:'leadvyne_claude', base_url:null, model:ENGINE_CLAUDE_REPLY_MODEL, apiKey:env.ANTHROPIC_API_KEY},
       systemPrompt, userText, {maxOutputTokens:maxTokens||300, caller:'reply', timeoutMs:ENGINE_CLAUDE_REPLY_TIMEOUT_MS});
+    await aiUsageRecord(env, c?.Id, res.model||ENGINE_CLAUDE_REPLY_MODEL, 'reply', res.usage);
     const claudeReply=res.ok?await clean(res.text):'';
     botTrace(c,'ai_shared_claude',{model:ENGINE_CLAUDE_REPLY_MODEL,ok:!!claudeReply,took_ms:Date.now()-t0,chars:res.text?String(res.text).length:0,error:res.ok?undefined:res.error,leak_cut:res.ok&&!claudeReply?'whole reply removed as leaked instructions':undefined,prompt_chars:String(systemPrompt||'').length});
     if(claudeReply){
@@ -30097,7 +30578,7 @@ async function engineCallLlmOnce(env, c, systemPrompt, userText, maxTokens){
     }
   }
   t0=Date.now();
-  const geminiRaw=await engineGeminiGenerate(env, systemPrompt, userText, {temperature:0.5, maxOutputTokens:maxTokens||300, model:ENGINE_REPLY_MODEL, caller:'reply'});
+  const geminiRaw=await engineGeminiGenerate(env, systemPrompt, userText, {temperature:0.5, maxOutputTokens:maxTokens||300, model:ENGINE_REPLY_MODEL, caller:'reply', usageClientId:c?.Id});
   const geminiReply=await clean(geminiRaw);
   botTrace(c,'ai_shared_gemini',{model:ENGINE_REPLY_MODEL,ok:!!geminiReply,took_ms:Date.now()-t0,chars:geminiRaw?String(geminiRaw).length:0,error:!geminiRaw?'no text returned (API error, quota, timeout or safety block)':undefined,leak_cut:geminiRaw&&!geminiReply?'whole reply removed as leaked instructions':undefined,prompt_chars:String(systemPrompt||'').length});
   if(geminiReply) return geminiReply;
@@ -30113,6 +30594,7 @@ async function engineCallLlmOnce(env, c, systemPrompt, userText, maxTokens){
       body:JSON.stringify({model:c.model||'google/gemini-2.5-flash', max_tokens:maxTokens||300, messages:[{role:'system',content:systemPrompt},{role:'user',content:userText}]})
     });
     const data=await r.json().catch(()=>({}));
+    await aiUsageRecord(env, c?.Id, data?.model||c.model||'google/gemini-2.5-flash', 'reply', bhUsageFromResponse('openai', data));
     const text=await clean(data?.choices?.[0]?.message?.content?.trim());
     botTrace(c,'ai_openrouter',{model:c.model||'google/gemini-2.5-flash',ok:!!text,status:r.status,error:text?undefined:JSON.stringify(data?.error||data).slice(0,200)});
     if(text) return text;
@@ -30645,7 +31127,7 @@ async function engineLocalizeReply(env, c, text, targetLang){
   let sharedRan=false;
   try{
     const geminiRaw=await aiClientFirst(env, c, system, trimmed, {temperature:0.2, maxOutputTokens:400, caller:'localize'},
-      ()=>{ sharedRan=true; return engineGeminiGenerate(env, system, trimmed, {temperature:0.2, maxOutputTokens:400, caller:'localize'}); });
+      ()=>{ sharedRan=true; return engineGeminiGenerate(env, system, trimmed, {temperature:0.2, maxOutputTokens:400, caller:'localize', usageClientId:c?.Id}); });
     if(geminiRaw) return geminiRaw;
   }catch(e){}
   // Legacy OpenRouter backup only after the shared ladder — not on top of the client's own model.
@@ -37862,6 +38344,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         const r2=bqDropRepeatAsk(reply, state.bqFacts);
         if(r2!==reply){ botTrace(c, 'bq_no_repeat_ask', {before:reply, after:r2}); reply=r2; }
       }
+      // 🤖 Bot health card → humanize / no repeated answers (bot_config.bh_*).
+      { const r3=engineBhPostProcess(c, reply, state.activeHistory||state.history||[]);
+        if(r3!==reply){ botTrace(c, 'bh_post_process', {before:reply, after:r3}); reply=r3; } }
       reply=engineSubstituteOrderLinkPlaceholder(reply, c, clientId, '');
       const {text:cleanReply, options:replyOptions}=engineExtractReplyOptions(reply);
       reply=cleanReply;
@@ -45828,8 +46313,9 @@ const CHATS_V2_DEPS={
   // Shared access (Chats → 👥 Share): the SharedWith column, and telling the teammates just added.
   sharedReady:env=>leadsSharedWithReady(env),
   onShared:(env, c, cid, items, by)=>notifyLeadsShared(env, c, cid, items, by),
-  // Inbox tabs in Chats: connected inboxes with their name and WhatsApp number.
-  inboxes:(env, c)=>chatsInboxDirectory(c),
+  // Inbox tabs in Chats: connected inboxes with their name and WhatsApp number, whether the number
+  // is still connected (active) and whether AI Reply answers on it now (ai_reply).
+  inboxes:(env, c)=>chatsInboxesWithAi(env, c),
   syncWebhook:(env, c)=>engineSyncChatwootWebhook(env, c),
   // WhatsApp Cloud API block list (Block contact). Needs the channel's own Meta credentials.
   waBlock:async(env, c, phone, inboxId, block)=>{
@@ -45875,7 +46361,8 @@ const IP_DEPS={
   // Credentials of one WhatsApp number (Chatwoot inbox); the account's main number by default.
   creds:(env, c, inbox)=>resolveOrDetectMetaCredentials(env, c, c.Id, {inbox_id:inbox||c.chatwoot_inbox_id}),
   // Every WhatsApp number on the account (Settings → Channels), each handled on its own.
-  channels:async (env, c)=>(await chatsInboxDirectory(c)).filter(ib=>ib.channel_type==='Channel::Whatsapp')
+  // Inboxes removed from Chatwoot stay in the directory (inactive) for old chats; they are not numbers.
+  channels:async (env, c)=>(await chatsInboxDirectory(c)).filter(ib=>ib.channel_type==='Channel::Whatsapp'&&ib.active!==false)
     .map(ib=>({inbox_id:String(ib.id), name:ib.name||'', display_phone:ib.phone_number||''})),
   // Meta rejected the stored token: read the current one from the Chatwoot WhatsApp inbox (where a
   // reconnect rotates it) and save it, then fall back to the usual lookup.
@@ -51793,6 +52280,11 @@ export default {
       else if(url.pathname==='/channels/inbox-assignments' && request.method==='GET'){ res=await handleChannelsInboxAssignmentsGet(request, env); }
       else if(url.pathname==='/channels/inbox-assignment' && request.method==='PUT'){ res=await handleChannelsInboxAssignmentPut(request, env); }
       else if(url.pathname==='/health/fixes' && (request.method==='GET'||request.method==='POST')){ res=await handleHealthFixes(request, env); }
+      else if(url.pathname==='/health/bot-card' && request.method==='GET'){ res=await handleHealthBotCard(request, env); }
+      else if(url.pathname==='/health/bot-chat' && request.method==='POST'){ res=await handleHealthBotChat(request, env); }
+      else if((url.pathname==='/health/bot-tests'||url.pathname==='/health/bot-tests/run') && ['GET','POST','DELETE'].includes(request.method)){ res=await handleHealthBotTests(request, env, url); }
+      else if(url.pathname==='/health/clear' && request.method==='POST'){ res=await handleHealthClear(request, env); }
+      else if(url.pathname==='/health/fix-all' && request.method==='POST'){ res=await handleHealthFixAll(request, env); }
       else if(url.pathname==='/leads-d1/status' && request.method==='GET'){ res=await handleLeadsD1Status(request, env); }
       else if(url.pathname==='/leads-d1/enable' && request.method==='POST'){ res=await handleLeadsD1Enable(request, env, ctx); }
       else if(url.pathname==='/leads-d1/nocodb-hook' && request.method==='POST'){ res=await ldHandleHook(request, env, LD_DEPS, ctx); }

@@ -149,6 +149,7 @@ const ASK_RES={
   to:/\b(?:where|which (?:city|country|place|destination))\b[^?]{0,40}\b(?:go|travel|fly|visit|going|travell?ing|flying|heading|to)\b|\bdestination\b/i,
   name:/\b(?:your (?:good |full )?name|may i (?:know|have) your name|what(?:'s| is) your name)\b/i,
 };
+export const BQ_ASK_RES=ASK_RES;
 const QUESTION_START=/^(?:what|when|where|which|who|how|may|could|can|would|shall|do|does|are|is|will)\b/i;
 export function bqDropRepeatAsk(text, facts={}){
   const t=String(text||'');
