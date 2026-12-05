@@ -28,7 +28,7 @@ import {shopifySyncHandleRoute,shopifySyncOnWebhook,SHOPIFY_SYNC_WEBHOOK_TOPICS,
 import {shopFlowParse,shopFlowIsGreeting,shopFlowIsTrackRequest,shopFlowOrderNumber,shopFlowIsPurchaseIntent,shopFlowInStock,shopFlowMoney,shopFlowMenuItems,shopFlowFindCategory,shopFlowCategoryProducts,shopFlowFindProduct,shopFlowProductHandle,shopFlowSizeOptions,shopFlowMatchOption,shopFlowCartLink,shopFlowProductCaption,shopFlowPhoneKey,shopFlowOrderSummary,shopFlowCustomerOrders,shopFlowProductId} from './shopify-flow.js';
 import {waShopHandleRoute,waShopMaybeSendCatalog,waShopDailySync,waShopLoadClient,waShopOnInbound,WA_SHOP_CONFIG_FIELD} from './wa-commerce.js';
 import {chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd} from './chats-v2.js';
-import {ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipState,ipPrimaryChanging,ipDirectConvFor} from './inbox-pro.js';
+import {ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipState,ipMediaUrl,ipPrimaryChanging,ipDirectConvFor} from './inbox-pro.js';
 // Inbox Pro: answers Chatwoot API calls for Leadvyne-direct WhatsApp conversations (a reserved id
 // range only — every other request goes to the network unchanged). See inbox-pro.js.
 ipInstallFetch();
@@ -3902,11 +3902,11 @@ export async function engineDropBotPartRows(env, leadId, reply, sinceIso){
   for(const id of ids) await env.DB.prepare('DELETE FROM lead_messages WHERE id=?').bind(id).run().catch(()=>{});
   return ids.length;
 }
-// `c` (optional): with 📲 Travel CRM tools on, a reply with no Chatwoot sender — one typed in the
-// WhatsApp Business app on the phone and echoed into Chatwoot — is labelled as such in Chats.
+// A reply with no Chatwoot sender — one typed in the WhatsApp Business app on the phone (Meta
+// coexistence) and echoed into Chatwoot — is labelled as such in Chats, on every account.
 export function engineStaffSender(body, c=null){
   let name=String(body?.sender?.available_name||body?.sender?.name||'').slice(0,80);
-  if(!name && !body?.sender && c && travelCrmOn(c)) name=TCRM_APP_SENDER;
+  if(!name && !body?.sender) name=TCRM_APP_SENDER;
   return {sender_type:'agent', sender_name:name, sender_email:String(body?.sender?.email||'').trim().toLowerCase().slice(0,140)};
 }
 
@@ -3918,6 +3918,8 @@ async function engineRecordOutgoingChatwootMedia(env, clientId, body){
   if(!leadId) return;
   // A Chats-page upload is already saved (with this cw_id) by chatsRecordOutgoing.
   if(await d1HasChatwootMessage(env, leadId, rows[0].attachment.cw_id)) return;
+  // No Chatwoot sender: sent from the WhatsApp Business app on the phone (coexistence).
+  if(!body.sender) for(const r of rows){ r.sender_type='agent'; r.sender_name=TCRM_APP_SENDER; }
   await d1InsertLeadMessages(env, leadId, clientId, rows);
 }
 
@@ -22619,7 +22621,7 @@ async function handleTravelCrmSettings(request, env){
 // GET/POST /wa/business-echoes — Meta WhatsApp webhook for replies typed in the WhatsApp Business
 // app on a number that also runs on the API (coexistence). Verified with META_WA_ECHO_VERIFY_TOKEN
 // (subscribe) and META_APP_SECRET (each delivery). Each reply goes into that customer's Chats thread
-// as a team reply from "WhatsApp Business app" — only for accounts with Travel CRM tools on.
+// as a team reply from "WhatsApp Business app" — on every account.
 async function handleTravelCrmEchoWebhook(request, env, ctx){
   const url=new URL(request.url);
   if(request.method==='GET'){
@@ -22646,7 +22648,12 @@ export function travelCrmEchoDeps(env){
       return list.find(c=>parseMetaChannelCredentials(c).some(x=>String(x.wa_phone_id||'')===pid))||null;
     },
     leadForPhone:(clientId, digits)=>engineLeadForChatwootBody(env, clientId, {conversation:{meta:{sender:{phone_number:digits}}}}, 'Id'),
-    recentAssistant:async leadId=>(await env.DB.prepare(`SELECT content FROM lead_messages WHERE lead_id=? AND role='assistant' ORDER BY ts DESC LIMIT 8`).bind(Number(leadId)).all().catch(()=>({results:[]})))?.results||[],
+    recentAssistant:async leadId=>(await env.DB.prepare(`SELECT content, attachment FROM lead_messages WHERE lead_id=? AND role='assistant' ORDER BY ts DESC LIMIT 8`).bind(Number(leadId)).all().catch(()=>({results:[]})))?.results||[],
+    // Served (and cached in R2) by /inbox-pro/media with the number's own WhatsApp token.
+    mediaUrl:async (c, pid, mediaId)=>{
+      const ch=await env.DB.prepare('SELECT inbox_id FROM ip_channels WHERE client_id=? AND wa_phone_id=? LIMIT 1').bind(Number(c.Id), String(pid)).first().catch(()=>null);
+      return ipMediaUrl(env, env.INBOX_PRO_PUBLIC_URL||env.PUBLIC_WORKER_URL||'https://leadvyne-api-proxy.leadvyne.workers.dev', c.Id, mediaId, ch?.inbox_id||'');
+    },
     insert:(leadId, clientId, msg)=>d1InsertLeadMessage(env, leadId, clientId, msg),
     markAgentReply:async (leadId, ts)=>{
       await ensureLeadsColumns(env, ['LastAgentMsgAt']).catch(()=>{});
@@ -52126,7 +52133,7 @@ export default {
       else if(url.pathname==='/live-travel/travel-settings' && ['GET','PUT'].includes(request.method)){ res=await handleLtTravelSettings(request,env); }
       else if(url.pathname==='/live-travel/airindia/form' && ['GET','POST'].includes(request.method)){ res=await handleAirFormStatus(request,env); }
       // 📲 Travel CRM tools (travel-crm.js): the account's WhatsApp numbers, and replies typed in the
-      // WhatsApp Business app (Meta smb_message_echoes — signature-verified, travel CRM accounts only).
+      // WhatsApp Business app (Meta smb_message_echoes — signature-verified, every account).
       else if(url.pathname==='/travel-crm/numbers' && request.method==='GET'){ res=await handleTravelCrmNumbers(request,env); }
       else if(url.pathname==='/travel-crm/settings' && ['GET','PUT'].includes(request.method)){ res=await handleTravelCrmSettings(request,env); }
       else if(url.pathname==='/travel-crm/detect' && request.method==='POST'){ res=await handleTravelCrmDetect(request,env); }

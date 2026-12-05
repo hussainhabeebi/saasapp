@@ -215,6 +215,9 @@ STRIPE_ADDON_PRICE_IDS = "price_1TpvHaJWa5B2ayZgydjFobcB,price_1TpvIvJWa5B2ayZgh
 # [vars] block. META_APP_SECRET stays a secret (wrangler secret put META_APP_SECRET).
 META_APP_ID = "958889290317772"
 META_WHATSAPP_CONFIG_ID = "1628996898332605"
+# Graph API version for Embedded Signup / token exchange — keep equal to Chatwoot Super Admin →
+# WhatsApp API Version. Unset, the worker falls back to v18.0.
+META_GRAPH_VERSION = "v26.0"
 # Workers AI — used for low-stakes structured inference (classify, extract-options, fp-snapshot,
 # fp-forecast) to reduce Gemini API cost. No setup needed beyond wrangler deploy; the binding is
 # provisioned automatically when [ai] is present in this file.
