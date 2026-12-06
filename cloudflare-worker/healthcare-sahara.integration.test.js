@@ -51,7 +51,7 @@ async function run(fn){
   const state={phone:'971501234567', convId:55, leadId:77, lead:{Id:77, Phone:'971501234567'}, stage:'new', history:[]};
   const say=async (text, o={})=>{
     const r=await engineSaharaTurn(env, client, cid, state, text, o);
-    if(r){ if(r.turn.deliver) await r.turn.deliver(); await r.after(77); }
+    if(r?.turn){ if(r.turn.deliver) await r.turn.deliver(); await r.after(77); }
     return r;
   };
   try{ return await fn({call, db, env, client, cid, say, sent, leadPatches, state}); }
@@ -134,5 +134,36 @@ test('settings save, and an unclaimed card is escalated once', async ()=>{
     assert.ok(sent.slice(before).some(x=>/Escalated/.test(x.body?.content||"")));
     await runSaharaEscalationsForAllClients(env);
     assert.equal(sent.slice(before).filter(x=>/Escalated/.test(x.body?.content||"")).length, 1);
+  });
+});
+
+test('staff talking in the chat: the bot stays quiet but saves the details; an unanswered question goes to the team', async ()=>{
+  await run(async ({say, db, state})=>{
+    for(const t of ['hi', 'SAHARA_LANG:en', 'SAHARA_WHO:patient', 'SAHARA_PT:new', 'SAHARA_CONSENT:yes']) await say(t);
+    // Reception asks the time in the chat; the patient answers them → no bot reply, the time is saved.
+    state.history=[{role:'assistant', content:'Thank you. What is the patient\'s full name?'},
+      {role:'assistant', by:'agent', agent:'Reception', content:'what time do you need', ts:new Date().toISOString()}];
+    let r=await say('Around 3pm between 4pm or after 9 any time');
+    assert.deepEqual(r, {silent:true, reason:'staff_active'});
+    const ctx=()=>JSON.parse(db.prepare('SELECT data_json FROM healthcare_sahara_state').get().data_json);
+    assert.match(ctx().pref_time, /3pm/);
+    // The patient's name still moves the details on.
+    r=await say('Ali Imran'); assert.match(r.turn.text, /date of birth/);
+    // Staff no longer active; a non-answer to the date question → the team, not the same question again.
+    state.history=[{role:'assistant', content:'And the date of birth?'}];
+    r=await say('not sure'); assert.equal(r.turn.route, 'human'); assert.match(r.turn.text, /continue with you here/);
+    assert.equal(ctx().stage, 'handed_over');
+    const card=db.prepare('SELECT reason, summary FROM healthcare_handovers').get();
+    assert.equal(card.reason, 'no_answer'); assert.match(card.summary, /Preferred time: Around 3pm/);
+  });
+});
+
+test('staff replies kept only in the Chats thread are read too', async ()=>{
+  await run(async ({say, db, state})=>{
+    for(const t of ['hi', 'SAHARA_LANG:en', 'SAHARA_WHO:patient', 'SAHARA_PT:new', 'SAHARA_CONSENT:yes']) await say(t);
+    state.history=[];
+    db.exec(`CREATE TABLE IF NOT EXISTS lead_messages (id INTEGER PRIMARY KEY, lead_id INTEGER, client_id INTEGER, role TEXT, content TEXT, ts TEXT, sender_type TEXT, sender_name TEXT)`);
+    db.prepare(`INSERT INTO lead_messages (lead_id, role, content, ts, sender_type, sender_name) VALUES (77,'assistant','what time do you need',?, 'agent','Reception')`).run(new Date().toISOString());
+    assert.deepEqual(await say('after 9 any time'), {silent:true, reason:'staff_active'});
   });
 });

@@ -144,6 +144,7 @@ export const SAHARA_REASON_LABELS={
   lab:'Lab / Reports enquiry', not_understood:'The AI could not understand twice', non_patient:'Non-patient enquiry',
   not_in_data:'Answer not in the panel data', rating_low:'Low rating after visit',
   reschedule:'Wants to reschedule an appointment',
+  no_answer:'Question not answered (the bot does not ask twice)',
 };
 
 // ── Patient details ──────────────────────────────────────────────────────────────────────────
@@ -179,6 +180,79 @@ export function saharaParseName(text){
   if(/\d{3,}/.test(s)) return '';
   if(s.split(' ').length>6) return '';
   return s;
+}
+// A preferred time ("around 3pm", "after 9", "any time", "evening") — noted, never read as a name.
+const TIME_RE=/\b\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)(?=\W|$)|\b(?:any\s?time|morning|afternoon|evening|tonight|noon|tomorrow|today|after\s+\d{1,2}|before\s+\d{1,2}|between\s+\d{1,2})\b|صباح|مساء|രാവിലെ|വൈകുന്നേരം|सुबह|शाम/i;
+export function saharaParseTime(text){
+  const s=String(text||'').trim();
+  return s && TIME_RE.test(s) ? s.replace(/\s+/g,' ').slice(0,120) : '';
+}
+// Words that never make up a person's name (a question or an answer to something else).
+const NOT_NAME=/\b(h+m+|u+m+|uh|ah|wait|later|busy|test|what|why|how|when|where|which|who|time|date|birth|dob|book|booking|appointment|doctor|please|pls|yes|no|ok|okay|thanks|thank|know|don'?t|sorry|hello|hi|need|want|can|possible|clinic|insurance|cash|card)\b|\?/i;
+export function saharaLooksLikeName(text){
+  const s=saharaParseName(text);
+  if(!s || /\d/.test(s) || NOT_NAME.test(s) || saharaParseTime(s)) return '';
+  return s;
+}
+// Same person, written more fully ("Ali Imran" → "Ali Imran Farman Ali"): at least one shared word.
+function sameishName(a, b){
+  const w=x=>new Set(String(x||'').toLowerCase().split(/\s+/).filter(t=>t.length>=2));
+  const A=w(a); for(const t of w(b)) if(A.has(t)) return true;
+  return false;
+}
+// Everything a message gives at the details step, line by line (a burst arrives as several lines;
+// "Ali Imran, 24/05/1989" as one).
+export function saharaPickDetails(text, now=new Date()){
+  const out={name:'', dob:'', eid:'', time:''};
+  const parts=String(text||'').split(/\n|;|,(?!\d)/).map(x=>x.trim()).filter(Boolean);
+  for(const part of parts){
+    const eid=saharaParseEmiratesId(part);
+    if(eid){ out.eid=eid; continue; }
+    const dob=saharaParseDob(part, now);
+    if(dob){ out.dob=dob; const rest=part.replace(/\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}/,'').trim(); const n=rest&&saharaLooksLikeName(rest.replace(/^(dob|born|date of birth)\s*:?\s*/i,'')); if(n&&!out.name) out.name=n; continue; }
+    const time=saharaParseTime(part);
+    if(time){ out.time=out.time?`${out.time}; ${time}`:time; continue; }
+    const name=saharaLooksLikeName(part);
+    if(name) out.name=name;
+  }
+  return out;
+}
+function saharaDetailsStep(c, raw, L, now, pending=[]){
+  const stage=c.stage;
+  const got=saharaPickDetails(raw, now);
+  // A date of birth / Emirates ID sent earlier that never got its answer is not asked for again.
+  for(const t of (pending||[]).map(x=>String(x||'').trim()).filter(x=>x && x!==raw)){
+    const p=saharaPickDetails(t, now);
+    if(!got.dob && p.dob) got.dob=p.dob;
+    if(!got.eid && p.eid) got.eid=p.eid;
+  }
+  const patch={};
+  let lead='', leadVars={};
+  if(got.name){
+    if(!c.name) patch.name=got.name;
+    else if(got.name!==c.name && (stage==='p_name' || sameishName(c.name, got.name))){ patch.name=got.name; lead='name_updated'; leadVars={name:got.name}; }
+  }
+  if(got.dob && got.dob!==c.dob) patch.dob=got.dob;
+  if(got.eid && got.eid!==c.eid) patch.eid=got.eid;
+  if(got.time){ patch.pref_time=got.time; if(!lead){ lead='noted_time'; leadVars={time:got.time}; } }
+  const next={...c, ...patch};
+  const progressed=['name','dob','eid'].some(k=>patch[k]);
+  const reply=(key, nextStage, extra={})=>({type:'reply', key, lang:L, ...(lead?{lead, lead_vars:leadVars}:{}), ...extra, patch:{...patch, stage:nextStage}});
+  if(!next.name) return reply(stage==='p_name' && !progressed && !lead ? 'ask_full_name_again' : 'ask_name_next', 'p_name');
+  if(!next.dob){
+    // A non-date at the date step: say so once, then just ask plainly (never the same "Sorry" twice).
+    if(!progressed && !lead && stage==='p_dob'){
+      const tries=Number(c.dob_tries||0);
+      patch.dob_tries=tries+1;
+      return reply(tries>=1?'ask_dob_example':'ask_dob_again', 'p_dob');
+    }
+    return reply('ask_dob', 'p_dob');
+  }
+  if(!next.eid){
+    if(!progressed && !lead && stage==='p_eid') return reply('ask_eid_again', 'p_eid');
+    return reply('ask_eid', 'p_eid');
+  }
+  return {type:'reply', key:'registered', lang:L, ...(lead?{lead, lead_vars:leadVars}:{}), patch:{...patch, stage:'p_pay'}, save:'new'};
 }
 // File number (letters/digits, 3–20) or a mobile number (UAE / international).
 export function saharaParseFileOrMobile(text){
@@ -307,7 +381,64 @@ export function saharaInOfficeHours(settings, now=new Date()){
 // insurers: active Healthcare → Insurance rows.
 // Returns {type, ...} — type 'reply' (text + options, stage patch), 'handover' (card + reply),
 // 'emergency', or 'pass' (the regular Healthcare flow and the AI answer this message).
-export function saharaDecide({text='', ctx={}, attachment='', attachmentUrl='', known=null, insurers=[], now=new Date()}={}){
+// Staff in the chat: the newest staff (human agent) message after the bot's last message, within
+// 30 minutes. history: ConvHistory turns ({role, content, by:'agent'|'template', ts}).
+export const SAHARA_STAFF_WINDOW_MS=30*60*1000;
+export function saharaStaffContext(history=[], {now=new Date(), lastAgentAt=''}={}){
+  const h=Array.isArray(history)?history:[];
+  for(let i=h.length-1;i>=0;i--){
+    const m=h[i];
+    if(!m || m.role!=='assistant') continue;
+    if(m.by!=='agent') return {active:false};
+    const at=Date.parse(m.ts||lastAgentAt||'');
+    const active=Number.isFinite(at) ? now.getTime()-at<=SAHARA_STAFF_WINDOW_MS : false;
+    return {active, text:String(m.content||'').slice(0,500), agent:m.agent||''};
+  }
+  return {active:false};
+}
+// Which question a reply asks: the same question is never sent twice in a row.
+const SAHARA_ASK_OF={
+  ask_full_name:'name', ask_full_name_again:'name', ask_name_next:'name', ask_name:'name',
+  ask_dob:'dob', ask_dob_again:'dob', ask_dob_example:'dob', ask_eid:'eid', ask_eid_again:'eid',
+  consent:'consent', ask_patient_type:'ptype', ask_file:'file', who:'who', ask_unclear:'who',
+  lab_ask_id:'lab_id', lab_ask_type:'lab_type', np_ask_purpose:'purpose',
+  ask_payment:'pay', registered:'pay', welcome_back:'pay', ask_insurance:'insurance',
+};
+const SAHARA_DATA_KEYS=['name','dob','eid','file_no','mobile','patient','consent_at','consent','payment','lab_type','purpose','insurer','category','lang'];
+// staff: saharaStaffContext(...) — while a person on the team is talking to the patient, the bot
+// only moves the patient details forward (a new question), never repeats or talks over them.
+// An unanswered question is not asked again: the chat goes to the team (reason no_answer).
+export function saharaDecide(args={}){
+  const r=saharaDecideStep(args);
+  return saharaGuard(r, args.ctx||{}, args);
+}
+function saharaGuard(r, ctx, {staff=null, text=''}={}){
+  if(!r || (r.type!=='reply' && r.type!=='pass')) return r;
+  const L=r.lang||ctx.lang||'en';
+  const raw=String(text||'').trim();
+  const patch={...(r.patch||{})};
+  // "Ok" to a time the staff offered ("can you possible at 3pm") is the agreed time.
+  if(staff?.active){
+    const t=saharaParseTime(staff.text);
+    if(t && (saharaYes(raw) || /^(fine|done|confirmed|perfect|👍|yes please)\b/i.test(raw))) patch.pref_time=`${t} (agreed with ${staff.agent||'staff'})`;
+  }
+  const stageMoved=!!patch.stage && patch.stage!==(ctx.stage||'');
+  const progressed=!!r.save || stageMoved || SAHARA_DATA_KEYS.some(k=>patch[k]!==undefined && patch[k]!==ctx[k]);
+  const ask=r.type==='reply'?(SAHARA_ASK_OF[r.key]||''):'';
+  const quiet=(reason)=>{ const q={...patch}; delete q.last_ask; if(q.stage===ctx.stage) delete q.stage; return {type:'quiet', lang:L, reason, patch:q}; };
+  if(staff?.active){
+    const detailsStep=/^(p_|l_|n_)/.test(String(patch.stage||ctx.stage||''));
+    if(r.type==='pass' || !progressed || !detailsStep) return quiet('staff_active');
+  }
+  if(r.type==='reply' && ask && ask===ctx.last_ask){
+    if(r.lead) return {type:'reply', key:r.lead, vars:r.lead_vars||{}, lang:L, patch:{...patch, last_ask:ask}};
+    if(progressed) return quiet('saved');
+    return handover({...ctx, ...patch}, L, {category:ctx.category||'patient', reason:'no_answer'}, 'handover_no_answer');
+  }
+  if(r.type==='reply') patch.last_ask=ask;
+  return {...r, patch};
+}
+function saharaDecideStep({text='', ctx={}, attachment='', attachmentUrl='', known=null, insurers=[], now=new Date(), pending=[]}={}){
   const c={...ctx};
   const stage=c.stage||'';
   const raw=String(text||'').trim();
@@ -346,7 +477,7 @@ export function saharaDecide({text='', ctx={}, attachment='', attachmentUrl='', 
   // everyone else is asked what they need again.
   if(stage==='closed' || stage==='handed_over'){
     if(c.category==='patient'){
-      const r=saharaDecide({text, ctx:{...c, stage:'p_ready'}, attachment, attachmentUrl, known, insurers, now});
+      const r=saharaDecideStep({text, ctx:{...c, stage:'p_ready'}, attachment, attachmentUrl, known, insurers, now, pending});
       return {...r, patch:{stage:'p_ready', ...(r.patch||{})}, reopened:true};
     }
     const cat=saharaClassify(raw, {attachment});
@@ -423,21 +554,10 @@ export function saharaDecide({text='', ctx={}, attachment='', attachmentUrl='', 
     if(saharaNo(raw)) return {type:'reply', key:'consent_declined', lang:L, patch:{consent_at:'', stage:'p_ready', consent:'declined'}};
     return {type:'reply', key:'consent', lang:L, options:saharaConsentOptions(L), patch:{}};
   }
-  if(stage==='p_name'){
-    const name=saharaParseName(raw);
-    if(!name) return {type:'reply', key:'ask_full_name', lang:L, patch:{}};
-    return {type:'reply', key:'ask_dob', lang:L, patch:{name, stage:'p_dob'}};
-  }
-  if(stage==='p_dob'){
-    const dob=saharaParseDob(raw, now);
-    if(!dob) return {type:'reply', key:'ask_dob_again', lang:L, patch:{}};
-    return {type:'reply', key:'ask_eid', lang:L, patch:{dob, stage:'p_eid'}};
-  }
-  if(stage==='p_eid'){
-    const eid=saharaParseEmiratesId(raw);
-    if(!eid) return {type:'reply', key:'ask_eid_again', lang:L, patch:{}};
-    return {type:'reply', key:'registered', lang:L, options:saharaPayOptions(L), patch:{eid, stage:'p_pay'}, save:'new'};
-  }
+  // Name, date of birth and Emirates ID are collected together: an answer is taken whatever
+  // question it answers, a swipe-reply that corrects the name updates it, and nothing that was
+  // already given is asked again.
+  if(stage==='p_name' || stage==='p_dob' || stage==='p_eid') return saharaDetailsStep(c, raw, L, now, pending);
   if(stage==='p_pay'){
     const pay=saharaPayChoice(raw);
     if(pay==='cash') return {type:'reply', key:c.usual_doctor?'cash_ok_usual':'cash_ok', vars:{doctor:c.usual_doctor||''}, lang:L, patch:{payment:'cash', stage:'p_ready'}};
@@ -530,6 +650,7 @@ export function saharaCardSummary(ctx, card, history=[]){
   if(ctx.purpose) lines.push(`Purpose: ${ctx.purpose}`);
   if(ctx.insurer) lines.push(`Insurance: ${ctx.insurer}`);
   if(ctx.payment) lines.push(`Payment: ${ctx.payment}`);
+  if(ctx.pref_time) lines.push(`Preferred time: ${ctx.pref_time}`);
   if(ctx.attachment) lines.push(`Attachment: ${ctx.attachment}`);
   const recent=(history||[]).filter(h=>h && h.role==='user' && String(h.content||'').trim()).slice(-4).map(h=>String(h.content).trim().slice(0,160));
   if(recent.length) lines.push(`Recent messages: ${recent.join(' | ')}`);
@@ -661,6 +782,11 @@ export const SAHARA_TEXT={
     btn_agree:'I agree', btn_decline:'No, thanks',
     consent_declined:"No problem — I won't save any details. I can still answer your questions, and our reception can book for you at the clinic or by phone.",
     ask_full_name:'Thank you. What is the patient\'s full name?',
+    ask_full_name_again:'Sorry, I did not catch the name. What is the patient\'s full name? (for example Ali Imran)',
+    ask_name_next:'What is the patient\'s full name?',
+    ask_dob_example:'Please send the date of birth as day/month/year, for example 14/03/1990.',
+    name_updated:'Got it, I have updated the name to {name}.',
+    noted_time:'Noted: {time}. Our team will confirm the time when booking.',
     ask_dob:'And the date of birth? (for example 14/03/1990)',
     ask_dob_again:'Sorry, I could not read that date. Please send it like 14/03/1990.',
     ask_eid:'Please share the Emirates ID number (784-XXXX-XXXXXXX-X).',
@@ -684,6 +810,7 @@ export const SAHARA_TEXT={
     np_ask_purpose:'Please tell us briefly what it is about. You can attach a file (CV, proposal) too.',
     np_thanks:"Passed to our team, they'll contact you during office hours.",
     ask_name:'May I have your full name, please?',
+    handover_no_answer:'Thank you 🙏 A member of our team will continue with you here {eta}.',
     handover:'Connecting you to our team 🙏 Someone will reply here {eta}.',
     handover_unclear:"Sorry, I didn't quite catch that. Connecting you to our team — someone will reply here {eta}.",
     emergency:'⚠️ This may need urgent medical care. Please call 998 (Ambulance) now or go to the nearest Emergency Room. Do not wait for a reply here.\n\nOur team has been alerted.',
@@ -726,6 +853,11 @@ export const SAHARA_TEXT={
     btn_agree:'أوافق', btn_decline:'لا، شكراً',
     consent_declined:'لا مشكلة — لن أحفظ أي بيانات. يمكنني الإجابة عن أسئلتك، ويمكن للاستقبال الحجز لك في المركز أو بالهاتف.',
     ask_full_name:'شكراً. ما الاسم الكامل للمريض؟',
+    ask_full_name_again:'عذراً، لم أفهم الاسم. ما الاسم الكامل للمريض؟',
+    ask_name_next:'ما الاسم الكامل للمريض؟',
+    ask_dob_example:'يرجى إرسال تاريخ الميلاد بصيغة يوم/شهر/سنة، مثال 14/03/1990.',
+    name_updated:'تم، قمت بتحديث الاسم إلى {name}.',
+    noted_time:'تم تسجيل الوقت: {time}. سيؤكد فريقنا الموعد عند الحجز.',
     ask_dob:'وتاريخ الميلاد؟ (مثال 14/03/1990)',
     ask_dob_again:'عذراً، لم أتمكن من قراءة التاريخ. يرجى إرساله بهذا الشكل 14/03/1990.',
     ask_eid:'يرجى إرسال رقم الهوية الإماراتية (784-XXXX-XXXXXXX-X).',
@@ -749,6 +881,7 @@ export const SAHARA_TEXT={
     np_ask_purpose:'يرجى إخبارنا باختصار عن الموضوع. يمكنك إرفاق ملف (سيرة ذاتية، عرض).',
     np_thanks:'تم تحويل طلبك إلى فريقنا، وسيتواصلون معك خلال ساعات العمل.',
     ask_name:'ما اسمك الكامل من فضلك؟',
+    handover_no_answer:'شكراً 🙏 سيكمل معك أحد أعضاء فريقنا هنا {eta}.',
     handover:'جارٍ تحويلك إلى فريقنا 🙏 سيرد عليك أحدهم هنا {eta}.',
     handover_unclear:'عذراً، لم أفهم تماماً. جارٍ تحويلك إلى فريقنا — سيرد عليك أحدهم هنا {eta}.',
     emergency:'⚠️ قد تحتاج هذه الحالة إلى رعاية طبية عاجلة. يرجى الاتصال بالإسعاف 998 الآن أو التوجه إلى أقرب قسم طوارئ. لا تنتظر الرد هنا.\n\nتم تنبيه فريقنا.',
@@ -793,6 +926,11 @@ export const SAHARA_TEXT={
     btn_agree:'ഞാൻ സമ്മതിക്കുന്നു', btn_decline:'വേണ്ട, നന്ദി',
     consent_declined:'കുഴപ്പമില്ല — ഒരു വിവരവും സേവ് ചെയ്യില്ല. നിങ്ങളുടെ ചോദ്യങ്ങൾക്ക് ഇപ്പോഴും ഉത്തരം നൽകാം; ക്ലിനിക്കിലോ ഫോണിലോ ഞങ്ങളുടെ റിസപ്ഷൻ നിങ്ങൾക്കായി ബുക്ക് ചെയ്യും.',
     ask_full_name:'നന്ദി. രോഗിയുടെ മുഴുവൻ പേര് എന്താണ്?',
+    ask_full_name_again:'ക്ഷമിക്കണം, പേര് മനസ്സിലായില്ല. രോഗിയുടെ മുഴുവൻ പേര് എന്താണ്?',
+    ask_name_next:'രോഗിയുടെ മുഴുവൻ പേര് എന്താണ്?',
+    ask_dob_example:'ജനനത്തീയതി ദിവസം/മാസം/വർഷം എന്ന രീതിയിൽ അയക്കുക, ഉദാഹരണത്തിന് 14/03/1990.',
+    name_updated:'ശരി, പേര് {name} എന്ന് മാറ്റി.',
+    noted_time:'സമയം കുറിച്ചു: {time}. ബുക്ക് ചെയ്യുമ്പോൾ ഞങ്ങളുടെ ടീം സമയം ഉറപ്പിക്കും.',
     ask_dob:'ജനനത്തീയതി? (ഉദാഹരണത്തിന് 14/03/1990)',
     ask_dob_again:'ക്ഷമിക്കണം, ആ തീയതി മനസ്സിലായില്ല. 14/03/1990 എന്ന രീതിയിൽ അയക്കുക.',
     ask_eid:'എമിറേറ്റ്സ് ഐഡി നമ്പർ അയക്കുക (784-XXXX-XXXXXXX-X).',
@@ -817,6 +955,7 @@ export const SAHARA_TEXT={
     np_ask_purpose:'എന്തിനെക്കുറിച്ചാണെന്ന് ചുരുക്കി പറയുക. ഫയലും (CV, പ്രൊപ്പോസൽ) അയക്കാം.',
     np_thanks:'ഞങ്ങളുടെ ടീമിന് കൈമാറി; ഓഫീസ് സമയത്ത് അവർ നിങ്ങളെ ബന്ധപ്പെടും.',
     ask_name:'നിങ്ങളുടെ മുഴുവൻ പേര് പറയാമോ?',
+    handover_no_answer:'നന്ദി 🙏 {eta} ഞങ്ങളുടെ ടീമിലെ ഒരാൾ ഇവിടെ തുടരും.',
     handover:'നിങ്ങളെ ഞങ്ങളുടെ ടീമുമായി ബന്ധിപ്പിക്കുന്നു 🙏 {eta} ഇവിടെ ഒരാൾ മറുപടി നൽകും.',
     handover_unclear:'ക്ഷമിക്കണം, എനിക്ക് ശരിക്കും മനസ്സിലായില്ല. നിങ്ങളെ ഞങ്ങളുടെ ടീമുമായി ബന്ധിപ്പിക്കുന്നു — {eta} ഇവിടെ ഒരാൾ മറുപടി നൽകും.',
     emergency:'⚠️ ഇതിന് അടിയന്തര ചികിത്സ ആവശ്യമായേക്കാം. ദയവായി ഇപ്പോൾ തന്നെ 998 (ആംബുലൻസ്) വിളിക്കുക, അല്ലെങ്കിൽ ഏറ്റവും അടുത്തുള്ള എമർജൻസി റൂമിൽ പോകുക. ഇവിടെ മറുപടിക്കായി കാത്തിരിക്കരുത്.\n\nഞങ്ങളുടെ ടീമിനെ അറിയിച്ചിട്ടുണ്ട്.',
@@ -859,6 +998,11 @@ export const SAHARA_TEXT={
     btn_agree:'मैं सहमत हूँ', btn_decline:'नहीं, धन्यवाद',
     consent_declined:'कोई बात नहीं — कोई जानकारी सेव नहीं की जाएगी। आपके सवालों के जवाब फिर भी दिए जा सकते हैं, और हमारा रिसेप्शन क्लिनिक में या फ़ोन पर आपकी बुकिंग कर सकता है।',
     ask_full_name:'धन्यवाद। मरीज़ का पूरा नाम क्या है?',
+    ask_full_name_again:'माफ़ कीजिए, नाम समझ नहीं आया। मरीज़ का पूरा नाम क्या है?',
+    ask_name_next:'मरीज़ का पूरा नाम क्या है?',
+    ask_dob_example:'कृपया जन्म तिथि दिन/महीना/साल में भेजें, जैसे 14/03/1990।',
+    name_updated:'ठीक है, नाम {name} कर दिया है।',
+    noted_time:'समय नोट कर लिया: {time}। बुकिंग के समय हमारी टीम समय पक्का करेगी।',
     ask_dob:'और जन्म तिथि? (जैसे 14/03/1990)',
     ask_dob_again:'माफ़ कीजिए, वह तारीख़ समझ नहीं आई। कृपया 14/03/1990 की तरह भेजें।',
     ask_eid:'कृपया एमिरेट्स आईडी नंबर भेजें (784-XXXX-XXXXXXX-X)।',
@@ -883,6 +1027,7 @@ export const SAHARA_TEXT={
     np_ask_purpose:'कृपया संक्षेप में बताएँ कि किस बारे में है। आप फ़ाइल (CV, प्रपोज़ल) भी भेज सकते हैं।',
     np_thanks:'हमारी टीम को भेज दिया गया है, वे ऑफ़िस समय में आपसे संपर्क करेंगे।',
     ask_name:'कृपया अपना पूरा नाम बताएँ।',
+    handover_no_answer:'धन्यवाद 🙏 {eta} हमारी टीम का कोई सदस्य यहाँ आपसे बात जारी रखेगा।',
     handover:'आपको हमारी टीम से जोड़ा जा रहा है 🙏 {eta} कोई यहाँ जवाब देगा।',
     handover_unclear:'माफ़ कीजिए, बात ठीक से समझ नहीं आई। आपको हमारी टीम से जोड़ा जा रहा है — {eta} कोई यहाँ जवाब देगा।',
     emergency:'⚠️ इसमें तुरंत इलाज की ज़रूरत हो सकती है। कृपया अभी 998 (एम्बुलेंस) पर कॉल करें या सबसे नज़दीकी इमरजेंसी रूम जाएँ। यहाँ जवाब का इंतज़ार न करें।\n\nहमारी टीम को सूचना दे दी गई है।',
