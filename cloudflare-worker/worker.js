@@ -31517,8 +31517,18 @@ async function enginePersistFirstGreetingTurn(env,c,clientId,state,userText,mess
   if(trip?.tripId) await engineBroadcastUpdate(env,clientId,{type:'trip_request',lead_id:resolvedLeadId,trip_id:trip.tripId,created:!!trip.created,complete:!!turn.tripRequest.complete,
     lead_name:built.body.Name||state.lead?.Name||built.body.Phone||'',summary:trip.summary||'',owner:trip.owner||'',at:new Date().toISOString()}).catch(()=>{});
   if(resolvedLeadId){
-    await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:userText,ts:new Date(startMs).toISOString(),inbox_id:state.inboxId||''});
-    await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'assistant',sender_type:'bot',content:replyText,ts:new Date().toISOString(),inbox_id:state.inboxId||'',...(routing.quickReplies?.length?{options:routing.quickReplies}:{})});
+    const inboxTag={inbox_id:state.inboxId||''};
+    if(Array.isArray(turn.userMediaItems)&&turn.userMediaItems.length){
+      const ts=new Date(startMs).toISOString();
+      for(const it of turn.userMediaItems){
+        const f=engineInboundMediaFields(it.type, it.url, it.caption, it.id);
+        await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:it.caption||'',ts,...inboxTag,
+          ...(f.userMedia?{media:f.userMedia}:{}),...(f.userAttachment?{attachment:f.userAttachment}:{})});
+      }
+      if(turn.d1UserText) await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:turn.d1UserText,ts,...inboxTag});
+    }
+    else await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:userText,ts:new Date(startMs).toISOString(),...inboxTag});
+    await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'assistant',sender_type:'bot',content:replyText,ts:new Date().toISOString(),...inboxTag,...(routing.quickReplies?.length?{options:routing.quickReplies}:{})});
     await engineMemoryIndexConversationTurn(env,clientId,resolvedLeadId,userText,replyText);
     if(built.body.Stage&&built.body.Stage!==state.stage) await engineJournalStageChange(env,clientId,resolvedLeadId,state.stage,built.body.Stage);
     await engineBroadcastUpdate(env,clientId,{type:'message',lead_id:resolvedLeadId,channel:state.channel||'whatsapp',at:new Date().toISOString()});
@@ -36888,7 +36898,15 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     if(_bpStrict.on && (mediaType==='image'||mediaType==='document'||_bpBurstMedia.length)){
       const kinds=[...new Set([...(mediaType==='image'||mediaType==='document'?[mediaType]:[]), ..._bpBurstMedia])];
       const strictTurn=await engineBpStrictMediaTurn(env, c, clientId, convId, state, kinds, text, _bpStrict);
-      const what=kinds.includes('image')?'a photo':'a file';
+      // The photos / files themselves go to the Chats thread (each one), not just "(sent a photo)".
+      const items=Array.isArray(body.bp_burst_items)&&body.bp_burst_items.length?body.bp_burst_items
+        :(mediaUrl&&(mediaType==='image'||mediaType==='document')?[{type:mediaType, url:mediaUrl, caption:String(text||'').trim(), id:messageId}]:[]);
+      if(items.length){
+        const captions=new Set(items.map(x=>x.caption).filter(Boolean));
+        strictTurn.userMediaItems=items;
+        strictTurn.d1UserText=String(text||'').split('\n').map(x=>x.trim()).filter(x=>x&&!captions.has(x)).join('\n');
+      }
+      const what=items.length>1?`${items.length} photos/files`:kinds.includes('image')?'a photo':'a file';
       await enginePersistFirstGreetingTurn(env,c,clientId,state,`(sent ${what})${text?' '+text:''}`,messageId,isNewLead,strictTurn,startMs,mediaType,ctx);
       return json({ok:true,route:'strict_media',sent:!!strictTurn.text&&c.bot_reply_disabled!=='Yes'});
     }
@@ -47624,25 +47642,32 @@ const IP_DEPS={
       .bind(Number(leadId), role, new Date(m.at-120000).toISOString(), new Date(m.at+10*60000).toISOString()).all().catch(()=>({results:[]}));
     const key=t=>String(t||'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
     const mine=key(m.content);
-    const hasFile=a=>{ try{ return Object.keys(JSON.parse(a||'{}')||{}).length>0; }catch(e){ return false; } };
+    const fileOf=a=>{ try{ return JSON.parse(a||'{}')||{}; }catch(e){ return {}; } };
     const seen=(results||[]).some(r=>{
       if(Number(r.cw_id)===Number(m.msg_id)) return true;
-      if(!mine) return !!m.media&&hasFile(r.attachment);
+      // A photo / file is the same one only by its message id (each saved row carries it) or link —
+      // not "any photo nearby", which hid the 2nd and 3rd of a burst behind the 1st.
+      if(m.media){ const f=fileOf(r.attachment); return Number(f.cw_id)===Number(m.msg_id)||(!!m.media.url&&f.url===m.media.url); }
+      if(!mine) return false;
       const x=key(r.content);
       return x&&(x===mine||(Math.min(x.length, mine.length)>=6&&(x.includes(mine)||mine.includes(x))));
     });
     const out={lead_id:Number(leadId), seen, added:false};
-    // Outgoing photos/files are recorded from their echo (engineRecordOutgoingChatwootMedia).
-    if(seen||dry||(m.dir==='out'&&m.media)||(role==='assistant'&&!mine)) return out;
+    if(seen||dry||(!mine&&!m.media?.url)) return out;
     const ts=new Date(m.at).toISOString();
-    if(role==='user'){
-      const f=m.media?.url?engineInboundMediaFields(m.media.type==='audio'?'voice':m.media.type==='image'||m.media.type==='sticker'?'image':'document', m.media.url, m.content, m.msg_id):{};
-      if(f.userAttachment&&m.media.filename&&f.userAttachment.kind==='document') f.userAttachment.name=m.media.filename;
-      await d1InsertLeadMessage(env, leadId, clientId, {role:'user', content:m.content||'', ts, cw_id:m.msg_id,
-        ...(f.userMedia?{media:f.userMedia}:{}), ...(f.userAttachment?{attachment:f.userAttachment}:{})});
-    }else{
-      await d1InsertLeadMessage(env, leadId, clientId, {role:'assistant', sender_type:'bot', content:m.content, ts, cw_id:m.msg_id, ...(m.options?.length?{options:m.options}:{})});
-    }
+    // The photo / file itself, in the shape the Chats thread shows (each carries this message's id).
+    const file=()=>{
+      const t=m.media?.type, url=m.media?.url;
+      if(!url) return {};
+      const cw={cw_id:Number(m.msg_id)}, cap=m.content?{caption:m.content}:{};
+      if(t==='image'||t==='sticker') return {media:{type:'image', url, ...cap, ...cw}};
+      if(t==='video') return {attachment:{kind:'video', url, name:m.media.filename||'Video', ...cap, ...cw}};
+      if(t==='audio') return {attachment:{kind:'voice', url, ...cap, ...cw}};
+      return {attachment:{kind:'document', url, name:m.media.filename||'Document', ...cap, ...cw}};
+    };
+    const tag=m.inbox_id?{inbox_id:String(m.inbox_id)}:{};
+    if(role==='user') await d1InsertLeadMessage(env, leadId, clientId, {role:'user', content:m.content||'', ts, cw_id:m.msg_id, ...tag, ...file()});
+    else await d1InsertLeadMessage(env, leadId, clientId, {role:'assistant', sender_type:'bot', content:m.content||'', ts, cw_id:m.msg_id, ...tag, ...file(), ...(m.options?.length?{options:m.options}:{})});
     // Did it land? (a missing Chats table or a failed insert shows up in Settings → Inbox Pro)
     const landed=await env.DB.prepare('SELECT 1 AS x FROM lead_messages WHERE lead_id=? AND cw_id=? LIMIT 1').bind(Number(leadId), Number(m.msg_id)).first().catch(()=>null);
     return {...out, added:!!landed, ...(landed?{}:{error:'Could not write to the Chats thread'})};
@@ -53703,6 +53728,13 @@ export function engineCombineBufferedChatwootBodies(entries){
   // listed so the turn hands them to the team even when the newest message is text.
   const media=unique.map(entry=>engineParseChatwootPayload(entry.body)?.mediaType).filter(t=>t==='image'||t==='document');
   if(media.length) body.bp_burst_media=[...new Set(media)];
+  // Every photo / file in the burst, so each one lands in the Chats thread (only the latest
+  // message's body is kept above).
+  const items=unique.map(entry=>{
+    const p=engineParseChatwootPayload(entry.body);
+    return p?.mediaUrl&&(p.mediaType==='image'||p.mediaType==='document')?{type:p.mediaType, url:p.mediaUrl, caption:String(p.text||'').trim(), id:engineWebhookMessageId(entry.body)}:null;
+  }).filter(Boolean);
+  if(items.length) body.bp_burst_items=items;
   if(combined){
     body.content=combined;
     if(body.message&&typeof body.message==='object') body.message.content=combined;

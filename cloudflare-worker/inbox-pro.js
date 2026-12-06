@@ -499,6 +499,8 @@ async function ipSendFromChatwootBody(env, deps, c, conv, body){
   for(const [i, f] of files.entries()){
     const mime=f.type||'application/octet-stream';
     const mediaId=await uploadMedia(cr, f, f.name||'file', mime);
+    const bucket=mediaBucket(env);
+    if(bucket&&mediaId) await bucket.put(`inbox-pro/${cid}/${String(mediaId).replace(/[^A-Za-z0-9_-]/g,'')}`, await f.arrayBuffer(), {httpMetadata:{contentType:mime}}).catch(()=>{});
     const t=GRAPH_MEDIA_TYPE(mime);
     const caption=i===0&&t!=='audio'?String(body.content||'').trim():'';
     sends.push({payload:{type:t, [t]:{id:mediaId, ...(caption?{caption:clip(caption, 1024)}:{}), ...(t==='document'?{filename:clip(f.name||'file', 200)}:{})}},
@@ -572,9 +574,10 @@ async function mirrorRow(env, deps, c, row, {leads=new Map(), dry=false}={}){
   const attrs=parse(row.attrs, {})||{};
   const options=(Array.isArray(attrs.items)?attrs.items:[]).map(i=>String(i?.title||i?.value||'')).filter(Boolean);
   const media=parse(row.media, null);
-  const mediaUrl=media&&!dry?await rowMediaUrl(env, row.client_id, row, conv.inbox_id):'';
+  const mediaUrl=media?await rowMediaUrl(env, row.client_id, row, conv.inbox_id):'';
   const r=await deps.mirrorMessage(env, c, {dir:row.dir, phone:conv.phone, name:conv.name||'', content:row.content||'', kind:row.kind||'text',
     media:media?{type:media.type, mime:media.mime||'', filename:media.filename||'', url:mediaUrl}:null, at:Number(row.created_at)*1000, msg_id:IP_MSG_BASE+Number(row.id), options,
+    inbox_id:inboxOf(c, conv.inbox_id),
     lead_id:leads.get(conv.phone)||null}, {dry});
   if(r?.lead_id) leads.set(conv.phone, r.lead_id);
   return {...(r||{}), conv};
@@ -607,19 +610,30 @@ async function logReplyTime(env, deps, c, conv, row){
   await deps.logRoute(env, Number(c.Id), conv.phone, conv.conv_id, 'inbox-pro-reply-time', timingText(tm, wait)).catch(()=>{});
 }
 // Settings → Inbox Pro → Recent direct messages: each one, whether it is in Chats, and its timing.
+export const IP_SYNC_SCAN=300;
 export async function ipDirectRecent(env, deps, c, {limit=20, sync=false}={}){
   const cid=Number(c.Id);
-  const {results}=await env.DB.prepare(`SELECT m.* FROM ip_msgs m WHERE m.client_id=? AND m.private=0 ORDER BY m.id DESC LIMIT ?`).bind(cid, limit).all().catch(()=>({results:[]}));
-  const leads=new Map(), rows=[];
+  const leads=new Map(), rows=[], addedIds=new Set();
   const wait=deps.burstWaitMs?Math.round(Number(await deps.burstWaitMs(c).catch(()=>0))/1000):0;
   let added=0;
+  if(sync){
+    // "Add missing to Chats": the last few hundred direct messages, oldest first, so older chats
+    // (photos and files included) are filled in too — not only what the list below shows.
+    const {results:all}=await env.DB.prepare(`SELECT m.* FROM ip_msgs m WHERE m.client_id=? AND m.private=0 AND m.created_at<=? ORDER BY m.id DESC LIMIT ?`)
+      .bind(cid, Math.floor(Date.now()/1000)-30, IP_SYNC_SCAN).all().catch(()=>({results:[]}));
+    for(const row of (all||[]).reverse()){
+      try{
+        const r=await mirrorRow(env, deps, c, row, {leads});
+        if(r?.added){ added++; addedIds.add(row.id); await env.DB.prepare('DELETE FROM ip_mirror_queue WHERE msg_id=?').bind(IP_MSG_BASE+Number(row.id)).run().catch(()=>{}); }
+      }catch(e){ console.error('[inbox-pro] sync', e?.message||e); }
+    }
+  }
+  const {results}=await env.DB.prepare(`SELECT m.* FROM ip_msgs m WHERE m.client_id=? AND m.private=0 ORDER BY m.id DESC LIMIT ?`).bind(cid, limit).all().catch(()=>({results:[]}));
   for(const row of (results||[]).reverse()){
     let r=null, err='';
     try{
-      // Only messages old enough for the bot's turn to have written them itself.
-      const old=Date.now()-Number(row.created_at)*1000>30*1000;
-      r=await mirrorRow(env, deps, c, row, {leads, dry:!(sync&&old)});
-      if(r?.added){ added++; await env.DB.prepare('DELETE FROM ip_mirror_queue WHERE msg_id=?').bind(IP_MSG_BASE+Number(row.id)).run().catch(()=>{}); }
+      r=await mirrorRow(env, deps, c, row, {leads, dry:true});
+      if(addedIds.has(row.id)) r={...(r||{}), added:true};
     }catch(e){ err=e?.message||String(e); }
     const tm=row.dir==='in'?await replyTiming(env, row):null;
     rows.push({id:IP_MSG_BASE+Number(row.id), dir:row.dir, at:new Date(Number(row.created_at)*1000).toISOString(), phone:r?.conv?.phone||'', name:r?.conv?.name||'',
@@ -811,6 +825,12 @@ async function ipInbound(env, deps, c, m, contacts, origin, ctx, inbox=''){
   await mirrorLater(env, cid, msgId);
   await env.DB.prepare('INSERT OR IGNORE INTO ip_timing (msg_id, received_ms) VALUES (?,?)').bind(msgId, Number(m.__received)||Date.now()).run().catch(()=>{});
   const mediaUrl=media?await ipMediaUrl(env, origin, cid, media.id, conv.inbox_id):'';
+  // Meta keeps a customer's photo / file only for a while: copy it to storage now, so it opens in
+  // the CRM later too (not only if someone happened to open it in time).
+  if(media&&mediaBucket(env)){
+    const keep=ipServeMedia(env, deps, mediaUrl.split('/inbox-pro/media/')[1]||'', {internal:true}).catch(()=>null);
+    if(ctx?.waitUntil) ctx.waitUntil(keep); else await keep;
+  }
   const body=ipMetaToChatwootBody({c, conv, msg:m, msgId, contactName, mediaUrl, mediaMime:media?.mime||''});
   if(!body.content&&!body.attachments.length) return;
   await deps.deliverInbound(env, c, body, ctx);
@@ -1492,7 +1512,7 @@ export async function ipAfterAct(env, deps, c, cid, op, args, rows, actor, {auto
 export async function ipCron(env, deps, ctx){
   if(!await ipEnsure(env)) return;
   await ipDrainEchoes(env, deps, {ctx, limit:50});
-  await ipDrainMirror(env, deps, {limit:50}).catch(e=>console.error('[inbox-pro] mirror', e?.message||e));
+  await ipDrainMirror(env, deps, {limit:300}).catch(e=>console.error('[inbox-pro] mirror', e?.message||e));
   // Chats the bot handed to a person after its message was written: assign them now.
   const {results}=await env.DB.prepare(`SELECT client_id, config FROM ip_settings WHERE enabled=1`).all().catch(()=>({results:[]}));
   for(const s of results||[]){

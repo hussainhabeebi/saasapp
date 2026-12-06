@@ -275,6 +275,20 @@ describe('direct messages reach the Chats thread', ()=>{
     assert.match(recent.messages[1].timing, /First reply/);
     assert.equal(recent.burst_wait_s, 20);
   });
+  test('a customer photo is copied to storage on arrival, so it still opens after Meta drops it', async ()=>{
+    await enable();
+    const stored=new Map();
+    env.INBOX_PRO_MEDIA={get:async k=>stored.has(k)?{body:stored.get(k), httpMetadata:{contentType:'image/jpeg'}}:null, put:async (k, v)=>{ stored.set(k, v); }};
+    graph=async url=>{
+      if(url.endsWith('/MEDIA1')) return Response.json({url:'https://lookaside.example.com/file', mime_type:'image/jpeg'});
+      return Response.json({success:true});
+    };
+    other=async url=>url==='https://lookaside.example.com/file'?new Response('JPEGDATA'):new Response('{}');
+    const body=metaBody([{from:'919999988888', id:'wamid.P1', type:'image', image:{id:'MEDIA1', mime_type:'image/jpeg'}, timestamp:String(Math.floor(Date.now()/1000))}]);
+    await ipProcessWebhook(env, deps, body, JSON.stringify(body), '', 'https://api.example.com', null);
+    assert.ok(stored.has(`inbox-pro/${CID}/MEDIA1`));
+    delete env.INBOX_PRO_MEDIA;
+  });
   test('"Add missing to Chats" adds messages the queue never covered', async ()=>{
     await enable();
     const mirrored=[];
