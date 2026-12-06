@@ -153,6 +153,8 @@ function renderTabs(){
   $('tabs').style.display='flex';
   $('tabs').innerHTML=allTabs().filter(([k])=>k!=='settings'||S.can.settings).map(([k,l])=>`<button class="tab${S.tab===k?' active':''}" onclick="go('${k}')">${l}</button>`).join('');
 }
+// The dashboard's 💰 Finance bar opens Umrah Finance on its Reports tab ({type:'uo:goto', tab}).
+window.addEventListener('message',e=>{ if(e.origin!==location.origin) return; const d=e.data||{}; if(d.type==='uo:goto'&&typeof d.tab==='string'&&S.settings?.enabled&&allTabs().some(([k])=>k===d.tab)&&S.tab!==d.tab) go(d.tab); });
 function go(tab,opts={}){ S.tab=tab; if(tab==='departures'&&!('depId' in opts)) S.depId=null; if(tab==='agents') UF.agentId=null; if(tab==='suppliers') UF.supId=null; Object.assign(S,opts); renderTabs(); render(); try{ window.scrollTo(0,0); }catch(e){} }
 // ⚡ Slow extras (alerts, Finance cards, trip P&L, cash-up…) render as placeholders, so the page shows
 // as soon as its main data is in; each placeholder is filled when its own call answers.

@@ -34,8 +34,8 @@ const FIN = {
   expenses: [{ date: d(2, 1), category: 'Rent', amount: 200, status: 'posted' }],
 };
 
-async function backend(page) {
-  const client = { Id: 7, client_name: 'Al Test Tours', ta_enabled: 'Yes', ta_table_ids: JSON.stringify(ids), authentik_email: 'boss@x.com', deal_currency: 'QAR' };
+async function backend(page, extra = {}) {
+  const client = { ...extra, Id: 7, client_name: 'Al Test Tours', ta_enabled: 'Yes', ta_table_ids: JSON.stringify(ids), authentik_email: 'boss@x.com', deal_currency: 'QAR' };
   await page.route('**/*', async route => {
     const req = route.request(), url = req.url();
     if (url.startsWith('file://')) return route.continue();
@@ -45,6 +45,8 @@ async function backend(page) {
     if (!url.startsWith(WORKER)) return route.abort();
     const u = new URL(url);
     if (u.pathname === '/travel-acc/finance') return route.fulfill({ json: FIN });
+    if (u.pathname === '/umrah-ops/fin/report') return route.fulfill({ json: { title: 'Trip profitability', columns: ['Date','Trip','Package','Pax','Visas','Sales','Direct costs','Visa cost','Hamla share','Commission','Total costs','Gross profit','Estimated profit','Costs basis'],
+      rows: [[d(2, 20), 'UM-07', 'Umrah 10 days', 30, 30, 9000, 5000, 900, 600, 0, 6500, 2500, 2400, 'Actual'], ['Total', '', '', 30, 30, 9000, 5000, 900, 600, 0, 6500, 2500, 2400, '']] } });
     if (u.pathname.startsWith('/umrah-ops/') || u.pathname.startsWith('/packages-pro/')) return route.fulfill({ json: { available: true, enabled: false } });
     if (u.pathname.endsWith('/records/7')) return route.fulfill({ json: client });
     if (u.pathname.includes('/meta/')) return route.fulfill({ status: 404, json: { msg: 'Not found' } });
@@ -109,4 +111,20 @@ test('Finance: lines of business, trip-wise profit, monthly P&L and Excel export
   const dl = page.waitForEvent('download');
   await page.click('#finExportPop >> text=Current view');
   expect((await dl).suggestedFilename()).toMatch(/finance-pl.*\.csv$/);
+});
+
+test('Finance: Umrah Finance trips join the report; a trip row opens Trip Accounts on that trip', async ({ page }) => {
+  test.skip(new Date().getUTCMonth() < 1, 'needs two months of this year behind us');
+  await backend(page, { umrah_ops_enabled: 'Yes', umrah_finance_enabled: 'Yes' });
+  await page.goto(TA('finance'), { waitUntil: 'domcontentloaded' });
+  const lines = page.locator('#finLines');
+  await expect(lines.locator('tr', { hasText: 'Umrah & Hajj' })).toContainText('9,000');
+  await expect(lines.locator('tr', { hasText: 'Umrah & Hajj' })).toContainText('2,500');
+  await expect(page.locator('.stat').first()).toContainText('12,780');   // 3780 + 9000, no double "Total" row
+  await page.click('[data-finview="trips"]');
+  await expect(page.locator('#finTrips tr', { hasText: 'UM-07' })).toContainText('Umrah Finance');
+  // Opened outside the dashboard, a trip row opens Trip Accounts on that trip in a new tab.
+  const popup = page.waitForEvent('popup');
+  await page.locator('#finTrips tr', { hasText: 'Shabina Ummer' }).click();
+  expect((await popup).url()).toContain('travel-accounts.html');
 });
