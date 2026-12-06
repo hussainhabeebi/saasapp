@@ -63,6 +63,13 @@ test('burst: a photo / file in the batch is listed for the team, the text is kep
   assert.equal(engineCombineBufferedChatwootBodies([mk(1, 'Hi'), mk(2, 'visa')]).bp_burst_media, undefined);
 });
 
+test('burst: every photo / file is kept for the Chats thread, not only the latest message', ()=>{
+  const mk=(id, content, att)=>({receivedAt:id, body:{id, message_type:'incoming', content, conversation:{id:5, meta:{sender:{phone_number:'+971500000000'}}}, ...(att?{attachments:[att]}:{})}});
+  const b=engineCombineBufferedChatwootBodies([mk(1, '', {file_type:'image', data_url:'https://x/passport.jpg'}), mk(2, 'visa copy', {file_type:'image', data_url:'https://x/visa.jpg'}), mk(3, '', {file_type:'file', data_url:'https://x/ticket.pdf'}), mk(4, 'Please check')]);
+  assert.deepEqual(b.bp_burst_items.map(x=>[x.type, x.url, x.caption]), [['image', 'https://x/passport.jpg', ''], ['image', 'https://x/visa.jpg', 'visa copy'], ['document', 'https://x/ticket.pdf', '']]);
+  assert.equal(engineCombineBufferedChatwootBodies([mk(1, 'Hi'), mk(2, 'visa')]).bp_burst_items, undefined);
+});
+
 test('worker wiring', ()=>{
   const src=readFileSync(new URL('./worker.js', import.meta.url), 'utf8');
   assert.match(src, /if\(_bpStrict\.on && \(mediaType==='image'\|\|mediaType==='document'\|\|_bpBurstMedia\.length\)\)/);

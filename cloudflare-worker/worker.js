@@ -29636,7 +29636,16 @@ async function enginePersistFirstGreetingTurn(env,c,clientId,state,userText,mess
   if(trip?.tripId) await engineBroadcastUpdate(env,clientId,{type:'trip_request',lead_id:resolvedLeadId,trip_id:trip.tripId,created:!!trip.created,complete:!!turn.tripRequest.complete,
     lead_name:built.body.Name||state.lead?.Name||built.body.Phone||'',summary:trip.summary||'',owner:trip.owner||'',at:new Date().toISOString()}).catch(()=>{});
   if(resolvedLeadId){
-    await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:userText,ts:new Date(startMs).toISOString()});
+    if(Array.isArray(turn.userMediaItems)&&turn.userMediaItems.length){
+      const ts=new Date(startMs).toISOString();
+      for(const it of turn.userMediaItems){
+        const f=engineInboundMediaFields(it.type, it.url, it.caption, it.id);
+        await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:it.caption||'',ts,
+          ...(f.userMedia?{media:f.userMedia}:{}),...(f.userAttachment?{attachment:f.userAttachment}:{})});
+      }
+      if(turn.d1UserText) await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:turn.d1UserText,ts});
+    }
+    else await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:userText,ts:new Date(startMs).toISOString()});
     await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'assistant',sender_type:'bot',content:replyText,ts:new Date().toISOString(),...(routing.quickReplies?.length?{options:routing.quickReplies}:{})});
     await engineMemoryIndexConversationTurn(env,clientId,resolvedLeadId,userText,replyText);
     if(built.body.Stage&&built.body.Stage!==state.stage) await engineJournalStageChange(env,clientId,resolvedLeadId,state.stage,built.body.Stage);
@@ -34933,7 +34942,15 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     if(_bpStrict.on && (mediaType==='image'||mediaType==='document'||_bpBurstMedia.length)){
       const kinds=[...new Set([...(mediaType==='image'||mediaType==='document'?[mediaType]:[]), ..._bpBurstMedia])];
       const strictTurn=await engineBpStrictMediaTurn(env, c, clientId, convId, state, kinds, text, _bpStrict);
-      const what=kinds.includes('image')?'a photo':'a file';
+      // The photos / files themselves go to the Chats thread (each one), not just "(sent a photo)".
+      const items=Array.isArray(body.bp_burst_items)&&body.bp_burst_items.length?body.bp_burst_items
+        :(mediaUrl&&(mediaType==='image'||mediaType==='document')?[{type:mediaType, url:mediaUrl, caption:String(text||'').trim(), id:messageId}]:[]);
+      if(items.length){
+        const captions=new Set(items.map(x=>x.caption).filter(Boolean));
+        strictTurn.userMediaItems=items;
+        strictTurn.d1UserText=String(text||'').split('\n').map(x=>x.trim()).filter(x=>x&&!captions.has(x)).join('\n');
+      }
+      const what=items.length>1?`${items.length} photos/files`:kinds.includes('image')?'a photo':'a file';
       await enginePersistFirstGreetingTurn(env,c,clientId,state,`(sent ${what})${text?' '+text:''}`,messageId,isNewLead,strictTurn,startMs,mediaType,ctx);
       return json({ok:true,route:'strict_media',sent:!!strictTurn.text&&c.bot_reply_disabled!=='Yes'});
     }
@@ -50906,6 +50923,13 @@ export function engineCombineBufferedChatwootBodies(entries){
   // listed so the turn hands them to the team even when the newest message is text.
   const media=unique.map(entry=>engineParseChatwootPayload(entry.body)?.mediaType).filter(t=>t==='image'||t==='document');
   if(media.length) body.bp_burst_media=[...new Set(media)];
+  // Every photo / file in the burst, so each one lands in the Chats thread (only the latest
+  // message's body is kept above).
+  const items=unique.map(entry=>{
+    const p=engineParseChatwootPayload(entry.body);
+    return p?.mediaUrl&&(p.mediaType==='image'||p.mediaType==='document')?{type:p.mediaType, url:p.mediaUrl, caption:String(p.text||'').trim(), id:engineWebhookMessageId(entry.body)}:null;
+  }).filter(Boolean);
+  if(items.length) body.bp_burst_items=items;
   if(combined){
     body.content=combined;
     if(body.message&&typeof body.message==='object') body.message.content=combined;
