@@ -47666,8 +47666,12 @@ const IP_DEPS={
       return {attachment:{kind:'document', url, name:m.media.filename||'Document', ...cap, ...cw}};
     };
     const tag=m.inbox_id?{inbox_id:String(m.inbox_id)}:{};
-    if(role==='user') await d1InsertLeadMessage(env, leadId, clientId, {role:'user', content:m.content||'', ts, cw_id:m.msg_id, ...tag, ...file()});
-    else await d1InsertLeadMessage(env, leadId, clientId, {role:'assistant', sender_type:'bot', content:m.content||'', ts, cw_id:m.msg_id, ...tag, ...file(), ...(m.options?.length?{options:m.options}:{})});
+    const row=role==='user'?{role:'user', content:m.content||'', ts, cw_id:m.msg_id, ...tag, ...file()}
+      :{role:'assistant', sender_type:'bot', content:m.content||'', ts, cw_id:m.msg_id, ...tag, ...file(), ...(m.options?.length?{options:m.options}:{})};
+    // A message restored well after it came in is filed quietly (no rules, assignment, alerts or
+    // unread) — it was already answered; a fresh one is recorded like any new message.
+    if(Date.now()-m.at>10*60*1000) await d1InsertLeadMessages(env, leadId, clientId, [row], {seed:true});
+    else await d1InsertLeadMessage(env, leadId, clientId, row);
     // Did it land? (a missing Chats table or a failed insert shows up in Settings → Inbox Pro)
     const landed=await env.DB.prepare('SELECT 1 AS x FROM lead_messages WHERE lead_id=? AND cw_id=? LIMIT 1').bind(Number(leadId), Number(m.msg_id)).first().catch(()=>null);
     return {...out, added:!!landed, ...(landed?{}:{error:'Could not write to the Chats thread'})};
