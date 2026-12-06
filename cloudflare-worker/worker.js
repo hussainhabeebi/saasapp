@@ -49414,7 +49414,11 @@ export async function engineSaharaTurn(env, c, clientId, state, userText, {media
     }
     ctx.stage='p_ready';
   }
-  const a=saharaDecide({text, ctx, attachment, attachmentUrl, known, insurers});
+  // Customer messages since the bot last spoke (one that never got its answer is not lost).
+  const hist=state.history||[];
+  let lastBot=-1; for(let i=hist.length-1;i>=0;i--){ if(hist[i]?.role==='assistant'){ lastBot=i; break; } }
+  const pending=hist.slice(lastBot+1).filter(h=>h?.role==='user').map(h=>String(h.content||'')).slice(-4);
+  const a=saharaDecide({text, ctx, attachment, attachmentUrl, known, insurers, pending});
   const lang=a.lang||ctx.lang||'en';
   c._saharaLang=lang;
   if(a.type==='pass'){
@@ -49448,6 +49452,7 @@ export async function engineSaharaTurn(env, c, clientId, state, userText, {media
   let body;
   if(a.key==='insurance_ok') body=saharaInsuranceText(a.insurance||[], lang);
   else body=saharaText(a.key, lang, a.vars||{});
+  if(a.lead) body=`${saharaText(a.lead, lang, a.lead_vars||{})}\n${body}`;
   body=await saharaLocalize(env, c, body, lang);
   const options=await saharaLocalizeOptions(env, c, a.options||null, lang);
   const turn={route:'faq', next:state.stage||'new', preserveCrmStage:true, intent:'FLOW_ENTRY', lang, text:body, historyUserText:text||`[${mediaType}]`,
