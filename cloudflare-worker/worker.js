@@ -45663,10 +45663,13 @@ const IP_DEPS={
       .bind(Number(leadId), role, new Date(m.at-120000).toISOString(), new Date(m.at+10*60000).toISOString()).all().catch(()=>({results:[]}));
     const key=t=>String(t||'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
     const mine=key(m.content);
-    const hasFile=a=>{ try{ return Object.keys(JSON.parse(a||'{}')||{}).length>0; }catch(e){ return false; } };
+    const fileOf=a=>{ try{ return JSON.parse(a||'{}')||{}; }catch(e){ return {}; } };
     const seen=(results||[]).some(r=>{
       if(Number(r.cw_id)===Number(m.msg_id)) return true;
-      if(!mine) return !!m.media&&hasFile(r.attachment);
+      // A photo / file is the same one only by its message id (each saved row carries it) or link —
+      // not "any photo nearby", which hid the 2nd and 3rd of a burst behind the 1st.
+      if(m.media){ const f=fileOf(r.attachment); return Number(f.cw_id)===Number(m.msg_id)||(!!m.media.url&&f.url===m.media.url); }
+      if(!mine) return false;
       const x=key(r.content);
       return x&&(x===mine||(Math.min(x.length, mine.length)>=6&&(x.includes(mine)||mine.includes(x))));
     });

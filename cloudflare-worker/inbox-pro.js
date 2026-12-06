@@ -572,7 +572,7 @@ async function mirrorRow(env, deps, c, row, {leads=new Map(), dry=false}={}){
   const attrs=parse(row.attrs, {})||{};
   const options=(Array.isArray(attrs.items)?attrs.items:[]).map(i=>String(i?.title||i?.value||'')).filter(Boolean);
   const media=parse(row.media, null);
-  const mediaUrl=media&&!dry?await rowMediaUrl(env, row.client_id, row, conv.inbox_id):'';
+  const mediaUrl=media?await rowMediaUrl(env, row.client_id, row, conv.inbox_id):'';
   const r=await deps.mirrorMessage(env, c, {dir:row.dir, phone:conv.phone, name:conv.name||'', content:row.content||'', kind:row.kind||'text',
     media:media?{type:media.type, mime:media.mime||'', filename:media.filename||'', url:mediaUrl}:null, at:Number(row.created_at)*1000, msg_id:IP_MSG_BASE+Number(row.id), options,
     lead_id:leads.get(conv.phone)||null}, {dry});
@@ -607,19 +607,30 @@ async function logReplyTime(env, deps, c, conv, row){
   await deps.logRoute(env, Number(c.Id), conv.phone, conv.conv_id, 'inbox-pro-reply-time', timingText(tm, wait)).catch(()=>{});
 }
 // Settings → Inbox Pro → Recent direct messages: each one, whether it is in Chats, and its timing.
+export const IP_SYNC_SCAN=300;
 export async function ipDirectRecent(env, deps, c, {limit=20, sync=false}={}){
   const cid=Number(c.Id);
-  const {results}=await env.DB.prepare(`SELECT m.* FROM ip_msgs m WHERE m.client_id=? AND m.private=0 ORDER BY m.id DESC LIMIT ?`).bind(cid, limit).all().catch(()=>({results:[]}));
-  const leads=new Map(), rows=[];
+  const leads=new Map(), rows=[], addedIds=new Set();
   const wait=deps.burstWaitMs?Math.round(Number(await deps.burstWaitMs(c).catch(()=>0))/1000):0;
   let added=0;
+  if(sync){
+    // "Add missing to Chats": the last few hundred direct messages, oldest first, so older chats
+    // (photos and files included) are filled in too — not only what the list below shows.
+    const {results:all}=await env.DB.prepare(`SELECT m.* FROM ip_msgs m WHERE m.client_id=? AND m.private=0 AND m.created_at<=? ORDER BY m.id DESC LIMIT ?`)
+      .bind(cid, Math.floor(Date.now()/1000)-30, IP_SYNC_SCAN).all().catch(()=>({results:[]}));
+    for(const row of (all||[]).reverse()){
+      try{
+        const r=await mirrorRow(env, deps, c, row, {leads});
+        if(r?.added){ added++; addedIds.add(row.id); await env.DB.prepare('DELETE FROM ip_mirror_queue WHERE msg_id=?').bind(IP_MSG_BASE+Number(row.id)).run().catch(()=>{}); }
+      }catch(e){ console.error('[inbox-pro] sync', e?.message||e); }
+    }
+  }
+  const {results}=await env.DB.prepare(`SELECT m.* FROM ip_msgs m WHERE m.client_id=? AND m.private=0 ORDER BY m.id DESC LIMIT ?`).bind(cid, limit).all().catch(()=>({results:[]}));
   for(const row of (results||[]).reverse()){
     let r=null, err='';
     try{
-      // Only messages old enough for the bot's turn to have written them itself.
-      const old=Date.now()-Number(row.created_at)*1000>30*1000;
-      r=await mirrorRow(env, deps, c, row, {leads, dry:!(sync&&old)});
-      if(r?.added){ added++; await env.DB.prepare('DELETE FROM ip_mirror_queue WHERE msg_id=?').bind(IP_MSG_BASE+Number(row.id)).run().catch(()=>{}); }
+      r=await mirrorRow(env, deps, c, row, {leads, dry:true});
+      if(addedIds.has(row.id)) r={...(r||{}), added:true};
     }catch(e){ err=e?.message||String(e); }
     const tm=row.dir==='in'?await replyTiming(env, row):null;
     rows.push({id:IP_MSG_BASE+Number(row.id), dir:row.dir, at:new Date(Number(row.created_at)*1000).toISOString(), phone:r?.conv?.phone||'', name:r?.conv?.name||'',
