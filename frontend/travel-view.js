@@ -494,7 +494,8 @@ function tvNew(page){
 /* ── data helpers ── */
 function tvNum(v){ const n=parseFloat(v); return isNaN(n)?0:n; }
 function tvDay(d){ return String(d||'').slice(0,10); }
-function tvAddDays(iso,n){ const d=new Date(iso+'T00:00:00'); d.setDate(d.getDate()+n); return d.toISOString().slice(0,10); }
+// UTC on both ends: local midnight + toISOString() slipped a day east of UTC (India: +1 day returned the same day).
+function tvAddDays(iso,n){ const d=new Date(iso+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()+n); return d.toISOString().slice(0,10); }
 function tvShort(iso){ if(!iso) return '—'; try{ return new Date(iso+'T00:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short'}); }catch(e){ return iso; } }
 // Bookings can carry different currencies — total per currency instead of adding AED to INR.
 function tvSumByCur(rows,fn){

@@ -293,3 +293,24 @@ test('Ctrl + K searches Trips, Umrah and Travellers and opens the record in its 
   await page.keyboard.press('Escape');
   await expect(page.locator('.tk-pal')).toHaveCount(0);
 });
+
+// Regression: east of UTC, tvAddDays(d, 1) used to return d itself, so the analytics per-day loop
+// never ended and froze the dashboard on load (India). Run the Today page in non-UTC zones.
+for (const tz of ['Asia/Kolkata', 'Asia/Dubai', 'America/New_York']) {
+  test.describe(`travel Today in ${tz}`, () => {
+    test.use({ timezoneId: tz, viewport: { width: 1400, height: 900 } });
+    test('loads without hanging and adds days correctly', async ({ page }) => {
+      await openTravel(page, { industry: 'travel', ta_enabled: 'Yes' });
+      // @ts-ignore
+      expect(await page.evaluate(() => [tvAddDays('2026-12-06', 1), tvAddDays('2026-12-06', -1), tvAddDays('2026-02-28', 1)]))
+        .toEqual(['2026-12-07', '2026-12-05', '2026-03-01']);
+      for (const p of ['Today', 'This week', 'Last 7 days', 'This month', 'Last 30 days']) {
+        await page.locator('#tvAnalytics .tva-seg button', { hasText: p }).click();
+        await expect(page.locator('#tvAnalytics .tva-tile').first()).toBeVisible();
+      }
+      // @ts-ignore
+      await page.evaluate(() => tvaSet('period', '90'));
+      await expect(page.locator('#tvAnalytics')).toContainText('Inquiries per week');
+    });
+  });
+}
