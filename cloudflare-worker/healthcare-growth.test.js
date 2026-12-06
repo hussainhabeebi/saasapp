@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { hcPhoneKey, hcApptValue, hcPatientProfile, hcMemoryLine, hcRecallAudience, hcAttribution, hcDashboard, hcAddMonths,
-  hcGroupByPatient } from './healthcare-growth.js';
+  hcGroupByPatient, hcLastWeek, hcDigestLines } from './healthcare-growth.js';
 
 let n=0;
 const A=(o={})=>({id:++n, patient_name:'Rahul Nair', patient_phone:'+971501234567', doctor_id:1, doctor_name:'Dr Asha', service_id:10,
@@ -116,4 +116,51 @@ test('dashboard: revenue, WhatsApp revenue counted once, kept by reminders, no-s
   assert.equal(d.daily.length, 31); assert.equal(d.daily[3].value, 300);
   assert.deepEqual(d.top_services, [{name:'Dental check-up', visits:2, value:350}, {name:'Cleaning', visits:1, value:300}]);
   assert.equal(d.currency, 'AED');
+});
+
+test('review routing counts: asked, rated, 4–5 stars, Google links sent and opened', ()=>{
+  const events=[
+    {phone:'971501234567', kind:'rating_ask', ref_id:1, action:'sent', at:'2026-12-01T10:00:00Z'},
+    {phone:'971501234567', kind:'rating', ref_id:1, action:'5', at:'2026-12-01T11:00:00Z'},
+    {phone:'971501234567', kind:'review', ref_id:1, action:'link', at:'2026-12-01T11:00:00Z'},
+    {phone:'971501234567', kind:'review', ref_id:1, action:'click', at:'2026-12-01T11:05:00Z'},
+    {phone:'971500000002', kind:'rating_ask', ref_id:2, action:'sent', at:'2026-12-02T10:00:00Z'},
+    {phone:'971500000002', kind:'rating', ref_id:2, action:'2', at:'2026-12-02T11:00:00Z'},
+    {phone:'971500000003', kind:'rating_ask', ref_id:3, action:'sent', at:'2026-11-20T10:00:00Z'},
+  ];
+  const d=hcDashboard({appts:[A({appointment_date:'2026-12-01'})], events, from:'2026-12-01', to:'2026-12-31'});
+  assert.deepEqual(d.reviews, {asked:2, rated:2, high:1, link_sent:1, clicks:1});
+  assert.equal(d.previous.reviews.asked, 1);
+});
+
+test('last week is Monday to Sunday before the clinic\'s today', ()=>{
+  assert.deepEqual(hcLastWeek('2026-12-07'), {from:'2026-11-30', to:'2026-12-06', this_monday:'2026-12-07'}); // a Monday
+  assert.deepEqual(hcLastWeek('2026-12-06'), {from:'2026-11-23', to:'2026-11-29', this_monday:'2026-11-30'}); // a Sunday
+  assert.equal(hcLastWeek('nope'), null);
+});
+
+test('owner digest lines: money, change vs the week before, bookings, ratings and reviews, handovers', ()=>{
+  const appts=[
+    A({id:1, appointment_date:'2026-11-30', source:'whatsapp'}),
+    A({id:2, appointment_date:'2026-12-01', patient_phone:'971500000002', service_name:'Cleaning', service_price:300}),
+    A({id:3, appointment_date:'2026-12-02', status:'no_show', patient_phone:'971500000003'}),
+    A({id:4, appointment_date:'2026-11-24', source:'whatsapp', service_price:100}),
+  ];
+  const events=[
+    {phone:'971501234567', kind:'rating', ref_id:1, action:'5', at:'2026-11-30T12:00:00Z'},
+    {phone:'971501234567', kind:'review', ref_id:1, action:'link', at:'2026-11-30T12:00:00Z'},
+    {phone:'971500000002', kind:'rating', ref_id:2, action:'3', at:'2026-12-01T12:00:00Z'},
+  ];
+  const d=hcDashboard({appts, events, from:'2026-11-30', to:'2026-12-06'});
+  const lines=hcDigestLines(d, {clinic:'Sahara Medical Centre', handovers:{total:4, open_now:1, avg_claim_minutes:7}});
+  assert.equal(lines[0], '📊 Sahara Medical Centre — last week (30 Nov – 6 Dec)');
+  assert.equal(lines[1], '💰 Earned through WhatsApp: AED 200 (▲ 100% vs the week before)');
+  assert.equal(lines[2], '✅ Completed visits: 2 · AED 500');
+  assert.equal(lines[3], '📅 Bookings: 3 (1 on WhatsApp) · no-shows: 1 (33%)');
+  assert.ok(lines.includes('⭐ Rating 4 from 2 patients · 1 sent to Google, 0 opened the link · 1 low (team to follow up)'));
+  assert.ok(lines.includes('🙋 Handovers to staff: 4 · avg 7 min to pick up · 1 still open'));
+  assert.ok(lines.includes('🏆 Top service: Cleaning (1 visit)'));
+  // A quiet week still reads well.
+  const quiet=hcDigestLines(hcDashboard({appts:[], events:[], from:'2026-11-30', to:'2026-12-06'}));
+  assert.deepEqual(quiet, ['📊 last week (30 Nov – 6 Dec)', '💰 Earned through WhatsApp: AED 0', '✅ Completed visits: 0 · AED 0', '📅 Bookings: 0 (0 on WhatsApp) · no-shows: 0 (0%)']);
 });
