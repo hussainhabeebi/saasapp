@@ -228,8 +228,7 @@ test('worker: greeting → Booking → form → search card → portal; short an
     // "I want a ticket to Dubai" → straight to the form.
     aiReply={known:false,answer:'',book:true,agent:false};
     r=await engineHandleAirIndia(env,c,9,state,phone,'','I want a ticket to dubai next week','text');
-    await r.turn.deliver();
-    assert.match(r.turn.text, /where from/);
+    assert.match(r.turn.text, /^Calicut \(CCJ\) → Dubai, nice 👍\nWhich date are you travelling\?/);
 
     // Talk to an agent → "our staff will call you", handed to the team.
     r=await engineHandleAirIndia(env,c,9,state,phone,'','talk to agent','text');
@@ -355,7 +354,7 @@ test('typed flight details: brackets, day-only dates, return dates; flight quest
     const p2='+971585435378';
     await engineHandleAirIndia(env,c,12,state,p2,'','hi','text');
     r=await engineHandleAirIndia(env,c,12,state,p2,'','How much is the flight ticket?','text');
-    assert.match(r.turn.text,/^Sure ✈️ Please send me where from, where to and the date/);
+    assert.match(r.turn.text,/^Sure ✈️\nWhere from, where to, and on which date\?/);
     // …and the reply to it is read as the details.
     r=await engineHandleAirIndia(env,c,12,state,p2,'','AUH to KUT 25th','text');
     assert.equal(r.turn.qualAnswers.travel_date,'2026-12-25');
@@ -363,6 +362,6 @@ test('typed flight details: brackets, day-only dates, return dates; flight quest
     const p3='+971585435379';
     await engineHandleAirIndia(env,c,12,state,p3,'','hi','text');
     r=await engineHandleAirIndia(env,c,12,state,p3,'','AUH to KUT please','text');
-    assert.equal(r.turn.text,'Please send me the date 🙂');
+    assert.equal(r.turn.text,"Abu Dhabi (AUH) → KUT, nice 👍\nWhich date are you travelling? (and the return date if it's a round trip 🙂)");
   }finally{ globalThis.fetch=realFetch; }
 });

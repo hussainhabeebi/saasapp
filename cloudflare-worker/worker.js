@@ -40,7 +40,7 @@ import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow
 import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsrSettings,dsrNormalizeSettings,dsrSettingsPatch,dsrMatch,dsrMatchAll,dsrRotationKey,dsrPickRoundRobin,dsrDestinationLabel,dsrCustomerText,dsrChatButton,dsrStaffAlertParams,dsrStaffAlertText,dsrCustomerTemplateParams,dsrNoteText,dsrStaffLocations,dsrLocationAllowed} from './dest-staff-routing.js';
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
-import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airMatchQuestion,airIsFlightAsk,AIR_FLIGHT_DETAILS_ASK,AIR_FLOW_STEPS,AIR_FLOW_NUDGE_CHECK,AIR_FLOW_NUDGE,AIR_EXTRAS_DEFAULTS,AIR_EXTRA_SWITCHES,AIR_PAX_FORM_MODES,airExtrasNormalize,airExtraOn,airOfficeState,airClosedLine,airHotReason,AIR_FOLLOWUP_STEPS,AIR_FOLLOWUP_DELAYS_MS,airBestOffer,airFollowupText,AIR_FARE_CHANGED_TEXT,AIR_ALERT_ROW,airAlertSetText,airAlertDropText,airIsPriceDrop,airVisaWords,airVisaOfferText,AIR_VISA_ROWS,AIR_CROSS_WORDS,airCrossSellText,AIR_PAX_SCREEN,AIR_PAX_FORM_VERSION,airPaxFlowJson,airPaxInviteText,airPaxTextFallback,airPaxClean,airPaxNote,AIR_PAX_DONE_TEXT,airLastRoute,airRepeatText,AIR_REPEAT_BUTTONS,AIR_REPEAT_DATE_TEXT,airFunnelRows,airCheckinText,airSafeTripText,airIsBookedLead,airQuietHours,airLooksPartnerTalk,AIR_PARTNER_STATUSES,AIR_LEDGER_STATUSES,airPartnerPrompt,airParsePartnerReply,airPartnerNoteText} from './airindia-flow.js';
+import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airMatchQuestion,airIsFlightAsk,AIR_FLIGHT_DETAILS_ASK,AIR_FLOW_STEPS,AIR_FLOW_NUDGE_CHECK,AIR_FLOW_NUDGE,AIR_EXTRAS_DEFAULTS,AIR_EXTRA_SWITCHES,AIR_PAX_FORM_MODES,airExtrasNormalize,airExtraOn,airOfficeState,airClosedLine,airHotReason,AIR_FOLLOWUP_STEPS,AIR_FOLLOWUP_DELAYS_MS,airBestOffer,airFollowupText,AIR_FARE_CHANGED_TEXT,AIR_ALERT_ROW,airAlertSetText,airAlertDropText,airIsPriceDrop,airVisaWords,airVisaOfferText,AIR_VISA_ROWS,AIR_CROSS_WORDS,airCrossSellText,AIR_PAX_SCREEN,AIR_PAX_FORM_VERSION,airPaxFlowJson,airPaxInviteText,airPaxTextFallback,airPaxClean,airPaxNote,AIR_PAX_DONE_TEXT,airLastRoute,airRepeatText,AIR_REPEAT_BUTTONS,AIR_REPEAT_DATE_TEXT,airFunnelRows,airCheckinText,airSafeTripText,airIsBookedLead,airQuietHours,airLooksPartnerTalk,AIR_PARTNER_STATUSES,AIR_LEDGER_STATUSES,airPartnerPrompt,airParsePartnerReply,airPartnerNoteText,airParseSlots,airAskFor,airOffersAnswer} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
 import {LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine,ltVisaAsk,ltVisaMatchRows} from './live-travel-wa-menu.js';
 import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyContextLines,taResortLeadCategory,taPropertyFolderId,TA_PROPERTY_FOLDER_SEND_EXPLICIT,TA_PROPERTY_FOLDER_SEND_VOLUNTEERED,taPropertiesSorted} from './ta-properties.js';
@@ -27945,9 +27945,41 @@ async function airSendCheckout(env,c,clientId,convId,phone,inboxId,f,lang,{note=
 }
 // Place names the customer typed → airport codes where known ("Kozhikode" → CCJ), so the search
 // card reads "Kozhikode (CCJ)" and the live search has codes.
+// Places the way a person names them: is it a place? a country with several airports? its label.
+function airPlaceKnown(v){
+  const s=String(v||'').trim();
+  if(!s||s.length>40)return false;
+  return /^[A-Z]{3}$/.test(s)||!!ltAirportCodeFromText(s)||LT_PLACE_AIRPORTS.some(([,re])=>re.test(s))||!!ltFuzzyPlace(s);
+}
+function airPlaceCountry(v){
+  const s=String(v||'').trim();
+  if(!s||(/^[A-Z]{3}$/.test(s)&&!/^(?:UAE|USA|KSA)$/.test(s))||ltAirportCodeFromText(s))return null;
+  const hit=LT_PLACE_AIRPORTS.find(([,re])=>re.test(s));
+  if(hit)return {name:hit[0],codes:hit[2]};
+  const f=ltFuzzyPlace(s);
+  return f?.place&&f.codes?.length?{name:f.place,codes:f.codes}:null;
+}
+function airPlaceCode(v){
+  const s=String(v||'').trim();
+  if(/^(?:UAE|USA|KSA)$/i.test(s))return '';
+  return /^[A-Z]{3}$/.test(s)?s:(ltAirportCodeFromText(s)||ltFuzzyPlace(s)?.code||'');
+}
+// "Georgia (Tbilisi)", "Abu Dhabi", "Kochi (COK)"
+function airPlaceSay(v){
+  const s=String(v||'').trim(),code=airPlaceCode(s),city=code?ltAirportCityName(code):'';
+  if(/^[A-Z]{3}$/.test(s))return city?`${city} (${s})`:s;
+  return city&&city.toLowerCase()!==s.toLowerCase()&&!s.toLowerCase().includes(city.toLowerCase())?`${s} (${city})`:s;
+}
+// The side that is a country with several airports → "Which city in UAE — Dubai, Abu Dhabi or Sharjah?"
+function airPlacePick(p){
+  for(const side of ['destination','origin']){
+    const c=airPlaceCountry(p?.[side]);
+    if(c)return {side,name:c.name,cities:c.codes.map(x=>ltAirportCityName(x)||x)};
+  }
+  return null;
+}
 function airResolvePlaces(f){
-  const code=v=>/^[A-Z]{3}$/.test(String(v||''))?v:(ltAirportCodeFromText(v)||'');
-  return {...f,origin:code(f.origin)||f.origin,destination:code(f.destination)||f.destination};
+  return {...f,origin:airPlaceCode(f.origin)||f.origin,destination:airPlaceCode(f.destination)||f.destination};
 }
 const airMoney=(n,cur)=>ltFxFormat(n,cur);
 // "✈️ Flight Search Details" with Proceed / Edit details. Returns the text the customer saw.
@@ -28732,7 +28764,7 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
     const lm=await ltMenuLoad(env,clientId).catch(()=>null);
     if(lm?.enabled){const it=ltMenuMatch(lm,text);if(it&&(/^TMENU:/i.test(text)||ltMenuRowTitle(it).toLowerCase()===text.toLowerCase()||it.title.toLowerCase()===text.toLowerCase()))menuItem=it;}
   }
-  const d=menuItem?{type:'menu_item'}:airDecide(st,text,{human,today});
+  const d=menuItem?{type:'menu_item'}:airDecide(st,text,{human,today,isPlace:airPlaceKnown,isCountry:v=>!!airPlaceCountry(v)});
   const base={route:'travel_airindia',next:state.stage||'new',preserveCrmStage:true,lang,historyUserText:text,qualAnswers:state.qualAnswers||{},...(c._airLang?{_airLang:c._airLang}:{})};
   const picker=(t,rows,o={})=>()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,t,rows,o);
   // A short answer now, the current step again AIR_FLOW_DELAY_MS later.
@@ -28948,13 +28980,29 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
       const answer=ai?.known?ai.answer:'Our staff will share the details shortly 🙏';
       return backTurn(answer);
     }
+    // Part of the trip so far ("a ticket for Georgia"): remember it, ask only for what is missing.
+    case 'slots':{
+      await airSave(env,clientId,phone,{step:'form',muted:false,partial:d.partial});
+      return {turn:{...base,intent:'BOOKING',serviceCategory:'Air Ticket',text:airAskFor(d.partial,{label:airPlaceSay,pick:airPlacePick(d.partial)})}};
+    }
+    // "Any cheaper?", "non-stop?", "morning flight?" → answered from the flights shown, with the list again.
+    case 'offers_q':{
+      const showFares=st.showFares!==false;
+      const answer=airOffersAnswer(st.offers,st.details,text,{showFares,money:airMoney});
+      await airSave(env,clientId,phone,{...keep,t:stamp});
+      const rows=airFlightRowsFor(c,st.offers,showFares);
+      const interactive={type:'list',body:{text:answer.slice(0,1024)},action:{button:'Choose flight',sections:[{title:'Flights',rows:rows.map(r=>({id:r.value,title:r.title,...(r.description?{description:r.description}:{})}))}]}};
+      return {turn:{...base,text:answer,deliver:async()=>{await ltSendPicker(env,c,clientId,convId,phone,inboxId,answer,rows,{interactive});return null;}}};
+    }
     case 'details':{
-      const f=airResolvePlaces(d.details),miss=airMissing(f,today);
+      // A country with several airports ("UAE") → which city, keeping everything else they said.
+      const pick=airPlacePick(d.details);
+      const f=pick?d.details:airResolvePlaces(d.details),miss=pick?['pick']:airMissing(f,today);
       if(miss.length){
-        // What they did send is kept: the next reply ("10/7/2027", "2 adults") only adds to it.
-        await airSave(env,clientId,phone,{step:'form',muted:false,...(f.origin&&f.destination?{partial:f}:{})});
-        const t=airMissingText(miss,f);
-        return {turn:{...base,text:t}};
+        // What they did send is kept: the next reply ("10/7/2027", "2 adults", "Dubai") only adds to it.
+        await airSave(env,clientId,phone,{step:'form',muted:false,partial:{...d.details,...(miss.includes('date_past')||miss.includes('date_too_far')?{date:''}:{})}});
+        const t=miss.every(m=>['origin','destination','date','pick'].includes(m))?airAskFor(d.details,{label:airPlaceSay,pick}):airMissingText(miss,f);
+        return {turn:{...base,intent:'BOOKING',serviceCategory:'Air Ticket',text:t}};
       }
       await airSave(env,clientId,phone,{step:'confirm',details:f,muted:false});
       const qual={...(state.qualAnswers||{}),...airQualAnswers(f)};
@@ -29042,13 +29090,23 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
       const ai=await airAiTurn(env,c,state,text,lang,clientId).catch(()=>null);
       if(ai?.kind==='partner'&&airExtraOn(c,'partners')&&phone)return await airPartnerTurn(env,c,clientId,state,phone,text);
       if(ai?.agent&&human)return handoverTurn();
-      if(ai?.book)return formTurn();
+      if(ai?.book){
+        // "I want to go to Georgia" → Georgia is kept; only the rest is asked.
+        const sl=airParseSlots(text,today,airPlaceKnown);
+        if(sl.origin||sl.destination){
+          const p={...(keep.partial||{}),...sl};
+          await airSave(env,clientId,phone,{step:'form',muted:false,partial:p});
+          return {turn:{...base,intent:'BOOKING',serviceCategory:'Air Ticket',text:airAskFor(p,{label:airPlaceSay,pick:airPlacePick(p)})}};
+        }
+        return formTurn();
+      }
       if(ai?.known)return backTurn(ai.answer);
       // A flight question ("How much is the flight ticket?") or a half-typed route is never left
       // unanswered: ask for the travel details (the form step stays open for the reply).
-      if(airIsFlightAsk(text)){
+      // Not while a trip is already searched — then it is a question about that booking.
+      if(airIsFlightAsk(text)&&!(keep.details&&['confirm','flights','chosen','portal'].includes(keep.step))){
         await airSave(env,clientId,phone,{...keep,t:stamp,step:'form'});
-        return {turn:{...base,intent:'BOOKING',serviceCategory:'Air Ticket',text:AIR_FLIGHT_DETAILS_ASK}};
+        return {turn:{...base,intent:'BOOKING',serviceCategory:'Air Ticket',text:airAskFor(keep.partial||{},{label:airPlaceSay,pick:airPlacePick(keep.partial||{})})}};
       }
       const teamNote=async(line)=>{if(convId&&c.chatwoot_base)await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`,{method:'POST',
         headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},body:JSON.stringify({content:line,message_type:'outgoing',private:true})}).catch(()=>{});};
@@ -29061,7 +29119,7 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
         if(nudged)return {silent:true,reason:'nudged'};
         // Waiting for the travel details: one message that says exactly what is still needed.
         if(keep.step==='form'&&ai?.kind!=='business'){
-          const p=keep.partial,ask=p?airMissingText(airMissing(p,today),p):'';
+          const p=keep.partial,ask=p?airAskFor(p,{label:airPlaceSay,pick:airPlacePick(p)}):'';
           if(ask)return {turn:{...base,text:ask}};
           return {turn:{...base,text:'',deliver:async()=>{await airSendStep(env,c,clientId,convId,phone,inboxId,keep,{human,lang});return null;}}};
         }

@@ -509,7 +509,7 @@ describe('partners & staff: worker', ()=>{
     try{
       await h.say('AIR:book');
       let r=await h.say('Dxb to Del , 3 adult , 2 child');
-      assert.equal(r.turn.text,'Please send me the date 🙂');
+      assert.equal(r.turn.text,"Dubai (DXB) → New Delhi (DEL), nice 👍\nWhich date are you travelling? (and the return date if it's a round trip 🙂)");
       const [y,m,d]=h.date.split('-');
       r=await h.say(`${+d} / ${+m}/ ${y}`);
       assert.equal(h.meta.at(-1).body.interactive?.header?.text,'✈️ Your trip');
@@ -533,6 +533,88 @@ describe('partners & staff: worker', ()=>{
       assert.equal(r.status,200);
       const j=await r.json();
       assert.equal((j.data||j).lt_airindia_staff_quiet_hours,4);
+    }finally{h.done();}
+  });
+});
+
+// ── Remembering what was said; answering about the flights shown ────────────
+import { airParseSlots, airAskFor, airOffersAnswer } from './airindia-flow.js';
+describe('memory: pure helpers', ()=>{
+  const today=new Date('2026-12-06T10:00:00Z');
+  const isPlace=v=>/^(georgia|dubai|kochi|abu dhabi|uae|tbilisi|kutaisi)$/i.test(v);
+  test('one side of a trip, dates and travellers are read; ordinary words are not places', ()=>{
+    assert.deepEqual(airParseSlots('Can you please book me a ticket for the Georgia',today,isPlace),{destination:'Georgia'});
+    assert.deepEqual(airParseSlots('from Abu Dhabi on 25 dec, 2 adults',today,isPlace),{origin:'Abu Dhabi',date:'2026-12-25',adults:2});
+    assert.deepEqual(airParseSlots('ticket for my son',today,isPlace),{});
+    assert.deepEqual(airParseSlots('AUH to KUT please',today,isPlace),{origin:'AUH',destination:'KUT'});
+  });
+  test('the reply builds on what is known', ()=>{
+    let d=airDecide({step:'menu'},'Can you please book me a ticket for the Georgia',{today,isPlace});
+    assert.deepEqual(d,{type:'slots',partial:{destination:'Georgia'}});
+    d=airDecide(null,'Can you please book me a ticket for the Georgia',{today,isPlace});
+    assert.deepEqual(d,{type:'slots',partial:{destination:'Georgia'}},'a brand-new chat too');
+    d=airDecide({step:'form',partial:{destination:'Georgia'}},'Abu Dhabi',{today,isPlace});
+    assert.deepEqual(d,{type:'details',details:{adults:1,children:0,infants:0,destination:'Georgia',origin:'Abu Dhabi'}});
+    d=airDecide({step:'form',partial:{destination:'UAE',origin:'COK'}},'Dubai',{today,isPlace,isCountry:v=>v==='UAE'});
+    assert.equal(d.details.destination,'Dubai');
+  });
+  test('human questions: only what is missing', ()=>{
+    assert.equal(airAskFor({destination:'Georgia'},{label:v=>v+' (Tbilisi)'}),"Sure ✈️ Georgia (Tbilisi) it is!\nWhere are you flying from, and on which date? (and the return date if it's a round trip 🙂)");
+    assert.equal(airAskFor({origin:'AUH',destination:'TBS',date:''}),"AUH → TBS, nice 👍\nWhich date are you travelling? (and the return date if it's a round trip 🙂)");
+    assert.equal(airAskFor({origin:'COK',destination:'UAE',date:'2026-12-25'},{pick:{side:'destination',name:'UAE',cities:['Dubai','Abu Dhabi','Sharjah']}}),'Sure ✈️ From COK on 25 Dec.\nWhich city in UAE — Dubai, Abu Dhabi or Sharjah?');
+    assert.equal(airAskFor({date:'2026-12-25'}),"Got it — 25 Dec 👍\nWhere from and where to?");
+  });
+  test('questions about the flights shown', ()=>{
+    const offers=[{flightNumber:'Air Arabia Abu Dhabi 714',departureTime:'2026-12-25T09:05:00',total:10192,currency:'AED',stops:0,duration:240},{flightNumber:'Pegasus 407',departureTime:'2026-12-25T03:55:00',total:11918,currency:'AED',stops:1,duration:620}];
+    const f={origin:'AUH',destination:'TBS',date:'2026-12-25'},money=(n,c)=>`${c} ${n.toLocaleString('en-IN')}`;
+    const st={step:'flights',details:{...f,adults:1,children:0,infants:0},offers};
+    assert.deepEqual(airDecide(st,'There’s no cheapest flight?',{today}),{type:'offers_q'});
+    assert.equal(airOffersAnswer(offers,f,'There’s no cheapest flight?',{money}),"The cheapest for 25 Dec is no. 1 — Air Arabia Abu Dhabi 714 at 09:05, AED 10,192, and it's non-stop too 👍\nI can't go lower than that for this date — send me another date to compare, or tap 🔔 to get a message if it drops.");
+    assert.match(airOffersAnswer(offers,f,'any morning flight?',{money}),/^The earliest is no\. 2 — Pegasus 407 at 03:55/);
+    assert.match(airOffersAnswer(offers,f,'direct flight?',{money}),/^Yes 👍 no\. 1 — Air Arabia Abu Dhabi 714 at 09:05, AED 10,192 is non-stop\./);
+    assert.match(airOffersAnswer(offers,f,'what is the quickest',{money}),/^The quickest is no\. 1 .* \(4h 0m\)\./);
+    // A new date for the same trip → searched again; "2 adults" → the same trip for 2.
+    assert.deepEqual(airDecide(st,'26 dec?',{today}).details,{...st.details,date:'2026-12-26'});
+    assert.equal(airDecide(st,'2 adults',{today}).details.adults,2);
+  });
+});
+describe('memory: worker', ()=>{
+  test('"a ticket for the Georgia" → asks only where from and when; "Abu Dhabi, 25 Dec" → the trip card', async()=>{
+    const h=await harness();
+    try{
+      let r=await h.say('Can you please book me a ticket for the Georgia');
+      assert.equal(r.turn.text,"Sure ✈️ Georgia (Tbilisi) it is!\nWhere are you flying from, and on which date? (and the return date if it's a round trip 🙂)");
+      const m0=h.meta.length;
+      r=await h.say(`Abu Dhabi, ${h.date.split('-').reverse().join('/')}`);
+      const card=h.meta.slice(m0).map(m=>m.body.interactive).filter(Boolean).at(-1);
+      assert.equal(card?.header?.text,'✈️ Your trip');
+      assert.match(card.body.text,/^Abu Dhabi \(AUH\) → Tbilisi \(TBS\)/);
+    }finally{h.done();}
+  });
+  test('"There\'s no cheapest flight?" at the flight list → the answer and the list again, never the details question', async()=>{
+    const h=await harness();
+    try{
+      await h.toFlights();
+      const m0=h.meta.length;
+      const r=await h.say('There’s no cheapest flight?');
+      assert.match(r.turn.text,/^The cheapest for .* is no\. 2 — EK 533 at 08:00, INR 21,000 👍/);
+      const list=h.meta.slice(m0).map(m=>m.body.interactive).filter(i=>i?.type==='list');
+      assert.equal(list.length,1);
+      assert.equal(list[0].body.text,r.turn.text);
+      // A different date → the same trip searched again.
+      const d2=futureDate(41);
+      await h.say(d2.split('-').reverse().join('/'));
+      assert.match(h.meta.at(-1).body.interactive?.body?.text||'',new RegExp(`📅 .*${Number(d2.slice(8))} `));
+    }finally{h.done();}
+  });
+  test('a country with several airports → which city', async()=>{
+    const h=await harness();
+    try{
+      let r=await h.say(`Kochi to UAE ${h.date.split('-').reverse().join('/')}`);
+      assert.match(r.turn.text,/^Sure ✈️ From Kochi(?: \(COK\))? on .*\.\nWhich city in UAE — Dubai, Abu Dhabi, Sharjah or /);
+      const m0=h.meta.length;
+      await h.say('Dubai');
+      assert.match(h.meta.slice(m0).map(m=>m.body.interactive).filter(Boolean).at(-1)?.body?.text||'',/→ Dubai \(DXB\)/);
     }finally{h.done();}
   });
 });

@@ -616,7 +616,8 @@ export function airEnquiryDoneText(title){
 //   {type:'welcome'} · {type:'booking'} · {type:'form'} · {type:'topic', key} · {type:'agent'} ·
 //   {type:'proceed'} · {type:'fare', index} · {type:'details', details} (a typed reply to the text
 //   form) · {type:'ai'} (ask the AI).
-export function airDecide(state, text, {human=true, today=new Date()}={}){
+export function airDecide(state, text, opts={}){
+  const {human=true, today=new Date()}=opts;
   const t=String(text||'').trim();
   const st=state||null;
   if(airIsMenuWord(t)) return {type:'welcome'};
@@ -629,6 +630,13 @@ export function airDecide(state, text, {human=true, today=new Date()}={}){
   // (the catalogues, then the AI) — never ignored behind a bare welcome.
   if(!st&&!tap){
     if(human&&airIsAgentRequest(t)) return {type:'agent'};
+    // "Book me a ticket to Georgia" / "Kochi to Dubai 25 Dec" as the first message: keep what
+    // they said, ask the rest.
+    if(airIsFlightAsk(t)||airParseTyped(t,today)){
+      const sl=airParseSlots(t,today,opts.isPlace||(()=>false));
+      if(sl.origin&&sl.destination) return {type:'details',details:{adults:1,children:0,infants:0,...sl}};
+      if(sl.origin||sl.destination) return {type:'slots',partial:sl};
+    }
     return airIsQuestionLike(t)?{type:'ai',first:true}:{type:'welcome'};
   }
   if(tap){
@@ -664,24 +672,46 @@ export function airDecide(state, text, {human=true, today=new Date()}={}){
     const f=airParseTyped(`${st.repeat.origin} to ${st.repeat.destination} ${t}`,today);
     if(f?.date) return {type:'details',details:{...f,origin:st.repeat.origin,destination:st.repeat.destination,adults:st.repeat.adults,children:st.repeat.children,infants:st.repeat.infants}};
   }
-  // Only part of the details came before ("DXB to DEL, 3 adults, 2 children" → "Please send me the
-  // date"): this reply adds to it — "10/7/2027", "10 July", "2 adults".
-  if(st.step==='form'&&st.partial?.origin&&st.partial?.destination){
-    const p=st.partial,own=airParseTyped(t,today);
-    if(own) return {type:'details',details:{...own,date:own.date||p.date||'',...(own.returnDate||p.returnDate?{returnDate:own.returnDate||p.returnDate}:{})}};
-    const f=airParseTyped(`${p.origin} to ${p.destination} ${t}`,today);
-    const typed=re=>re.test(t);
-    if(f&&(f.date||typed(/\d\s*(?:adults?|adt|pax|persons?|people|child(?:ren)?|kids?|chd|infants?|bab(?:y|ies)|inf)\b/i))) return {type:'details',details:{
-      ...f,date:f.date||p.date||'',
-      adults:typed(/\d\s*(?:adults?|adt|pax|persons?|people)\b/i)?f.adults:p.adults,
-      children:typed(/\d\s*(?:child(?:ren)?|kids?|chd)\b/i)?f.children:p.children,
-      infants:typed(/\d\s*(?:infants?|bab(?:y|ies)|inf)\b/i)?f.infants:p.infants,
-      ...(f.returnDate||p.returnDate?{returnDate:f.returnDate||p.returnDate}:{})}};
+  // A booking in progress: a question about the flights shown, or a new date / travellers for the same route.
+  const isPlace=opts.isPlace||(()=>false);
+  if(st.details&&['confirm','flights','chosen','portal'].includes(st.step)){
+    const sl=airParseSlots(t,today,isPlace);
+    // "26 Dec?", "2 adults", "what about Kutaisi?" → the same trip with that changed (a new date
+    // drops the old return date unless one is given).
+    // A different place is a new trip: the other side and the travellers stay, the date is asked again.
+    if(sl.origin||sl.destination){
+      const {origin,destination,adults,children,infants}=st.details;
+      const p={origin,destination,adults,children,infants,...sl};
+      return p.date?{type:'details',details:p}:{type:'slots',partial:p};
+    }
+    if(Object.keys(sl).length){
+      const {returnDate,...rest}=st.details;
+      return {type:'details',details:{...rest,...(sl.date||!returnDate?{}:{returnDate}),...sl}};
+    }
+    if(['flights','chosen'].includes(st.step)&&Array.isArray(st.offers)&&st.offers.length&&AIR_OFFER_Q.test(t)) return {type:'offers_q'};
   }
-  // Travel details typed — after "Book a flight", or a route anywhere ("AUH to KUT 25th").
-  if(st.step==='form'||airIsFlightAsk(t)){
-    const f=airParseTyped(t,today);
-    if(f) return {type:'details',details:f};
+  // Travel details — all at once, or bit by bit: what they said before (st.partial) is kept, and
+  // only what is still missing is asked ("a ticket for Georgia" → where from and when?).
+  if(st.step==='form'||st.partial||airIsFlightAsk(t)){
+    const sl=airParseSlots(t,today,isPlace);
+    // A bare place ("Abu Dhabi", "Dubai, 25 Dec") fills the side still open — or picks the city
+    // when we asked which one in a country.
+    if(!sl.origin&&!sl.destination){
+      const isCountry=opts.isCountry||(()=>false),P=st.partial||{};
+      const place=t.split(/[,\n]|\bon\b|\bfor\b/i).map(x=>x.replace(/\s*\d.*$/,'').replace(/^(?:the|to|from)\s+/i,'').replace(/[.!?]+$/,'').trim()).find(x=>x&&x.split(/\s+/).length<=4&&isPlace(x));
+      if(place){
+        const v=airPlace(place);
+        if(P.destination&&isCountry(P.destination)&&!isCountry(v)) sl.destination=v;
+        else if(P.origin&&isCountry(P.origin)&&!isCountry(v)) sl.origin=v;
+        else if(P.destination&&!P.origin) sl.origin=v;
+        else if(!P.destination) sl.destination=v;
+      }
+    }
+    if(Object.keys(sl).length){
+      const p={...(st.partial||{}),...sl};
+      if(p.origin&&p.destination) return {type:'details',details:{adults:1,children:0,infants:0,...p}};
+      return {type:'slots',partial:p};
+    }
   }
   return {type:'ai'};
 }
@@ -939,4 +969,94 @@ export function airLedgerLine(e){
   const money=e?.amount?`${e.currency?e.currency+' ':''}${Number(e.amount).toLocaleString('en-IN')}`:'';
   const due=e?.due?new Date(`${e.due}T00:00:00Z`).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'}):'';
   return [e?.item||(e?.tickets?`${e.tickets} tickets`:''),money,`${e?.status||'pending'}${due?` ${due}`:''}`].filter(Boolean).join(' · ');
+}
+
+// ── Remembering what the customer already said ─────────────────────────────
+// Whatever trip details one message holds: a whole route, or one side of it ("a ticket for
+// Georgia", "from Kochi"), the dates and the travellers they typed. isPlace(v) says whether words
+// name a place (the worker passes its airport / country lookup). {} when there is nothing.
+const PAX_RE={adults:/(\d{1,2})\s*(?:adults?|adt|pax|persons?|people)\b/i,children:/(\d{1,2})\s*(?:child(?:ren)?|kids?|chd)\b/i,infants:/(\d{1,2})\s*(?:infants?|bab(?:y|ies)|inf)\b/i};
+export function airParseSlots(text, today=new Date(), isPlace=()=>false){
+  const t=String(text||'').replace(/\([^)]*\)/g,' ').replace(/[ \t]+/g,' ').trim();
+  if(!t) return {};
+  const out={};
+  // A typed route, also inside a question ("do you fly CCJ to DXB?").
+  const full=airParseTyped(t,today)||(/[?？]/.test(t)?airParseTyped(t.replace(/[?？]/g,' '),today):null);
+  const tidy=v=>airPlace(String(v||'').replace(/(?:\s+(?:please|pls|plz|bro|sir|dear|thanks|thank you|ok|okay|ticket|tickets|flight|flights))+$/i,'').trim());
+  if(full){ out.origin=tidy(full.origin); out.destination=tidy(full.destination); }
+  else{
+    const PLACE=String.raw`([\p{L}][\p{L} .'-]{1,30}?)`,END=String.raw`(?=\s*(?:[,.?!;]|\b(?:on|from|to|for|in|and|with|by|please|pls|plz|next|this|tomorrow|today)\b|\d|$))`;
+    const side=re=>{
+      const m=t.match(re);if(!m) return '';
+      const v=m[1].replace(/^(?:the|a|an)\s+/i,'').trim();
+      return v&&isPlace(v)?airPlace(v):'';
+    };
+    const d=side(new RegExp(String.raw`\b(?:to|for|into|towards)\s+(?:the\s+)?`+PLACE+END,'iu'));
+    const o=side(new RegExp(String.raw`\bfrom\s+(?:the\s+)?`+PLACE+END,'iu'));
+    if(d) out.destination=d;
+    if(o&&o!==d) out.origin=o;
+  }
+  const flat=t.replace(/\n+/g,', ');
+  const retM=flat.match(/\b(?:return(?:ing)?|coming back|come back|back)\b(?:\s+(?:on|date))?\s*[:\-]?\s*(.+)$/i);
+  const outText=retM?flat.slice(0,retM.index):flat;
+  const todayIso=today.toISOString().slice(0,10);
+  const date=airParseDate(outText,today)||airParseDayOnly(outText,todayIso);
+  if(date) out.date=date;
+  if(retM){ const r=airParseDate(retM[1],today)||airParseDayOnly(retM[1],date||todayIso); if(r) out.returnDate=r; }
+  for(const [k,re] of Object.entries(PAX_RE)){ const m=flat.match(re); if(m) out[k]=Number(m[1]); }
+  return out;
+}
+// A short, human question for only what is still missing. label(v) names a place the way the
+// customer will recognise it ("Georgia (Tbilisi)"); pick = {side, name, cities} when a side is a
+// country with several airports ("Which city in UAE — Dubai, Abu Dhabi or Sharjah?").
+export function airAskFor(p={}, {label=v=>v, pick=null}={}){
+  const o=p.origin&&!(pick?.side==='origin')?label(p.origin):'',d=p.destination&&!(pick?.side==='destination')?label(p.destination):'';
+  const date=p.date?airShortDate(p.date):'';
+  let intro;
+  if(o&&d) intro=`${o} → ${d}${date?` on ${date}`:''}, nice 👍`;
+  else if(d) intro=`Sure ✈️ ${d}${date?` on ${date}`:''} it is!`;
+  else if(o) intro=`Sure ✈️ From ${o}${date?` on ${date}`:''}.`;
+  else if(date) intro=`Got it — ${date} 👍`;
+  else intro='Sure ✈️';
+  const lines=[intro];
+  if(pick?.cities?.length){
+    const c=pick.cities.slice(0,4);
+    lines.push(`Which city in ${pick.name} — ${c.length>1?`${c.slice(0,-1).join(', ')} or ${c.at(-1)}`:c[0]}?`);
+  }
+  const needO=!p.origin,needD=!p.destination&&pick?.side!=='destination',needDate=!p.date;
+  const q=needO&&needD&&needDate?'Where from, where to, and on which date?'
+    :needO&&needD?'Where from and where to?'
+    :needO&&needDate?'Where are you flying from, and on which date?'
+    :needD&&needDate?'Where would you like to go, and on which date?'
+    :needO?'Where are you flying from?'
+    :needD?'Where would you like to go?'
+    :needDate?'Which date are you travelling?':'';
+  if(q) lines.push(q+(needDate?' (and the return date if it\'s a round trip 🙂)':''));
+  if(!p.origin&&!p.destination&&!p.date) lines.push('E.g. _AUH to KUT, 25 Dec, return 2 Jan, 1 adult_');
+  return lines.join('\n');
+}
+// A question about the flights already shown — "any cheaper?", "non-stop?", "morning flight?".
+export const AIR_OFFER_Q=/\b(?:cheap(?:er|est)?|lowest|low(?:er)?\s*(?:price|fare|cost|rate)|less(?:er)?\s*(?:price|amount|rate)|best\s*(?:price|rate|fare|one|option)|which\s+(?:one\s+)?is\s+(?:best|better|cheap\w*)|any\s+other|other\s+(?:options?|flights?|airlines?)|more\s+(?:options?|flights?)|non[\s-]?stop|direct|stops?|morning|evening|night|afternoon|early|earliest|late(?:st)?|fast(?:er|est)|quick(?:er|est)|short(?:er|est))\b|കുറഞ്ഞ|ചീപ്പ്|ഡയറക്ട്/i;
+const minBy=(list,f)=>list.reduce((a,b)=>f(b)<f(a)?b:a,list[0]);
+const depMin=o=>{ const m=String(o?.departureTime||'').match(/T(\d{2}):(\d{2})/); return m?Number(m[1])*60+Number(m[2]):0; };
+export function airOffersAnswer(offers, f, text, {showFares=true, money=(n,cur)=>`${cur} ${n}`}={}){
+  const list=offers||[],t=String(text||'');
+  if(!list.length) return '';
+  const no=o=>list.indexOf(o)+1;
+  const desc=o=>`no. ${no(o)} — ${airFlightNo(o)} at ${clock(o.departureTime)}${showFares?`, ${money(Number(o.total)||0,o.currency)}`:''}`;
+  const day=airShortDate(f?.date);
+  const direct=list.filter(o=>Number(o.stops||0)===0);
+  const tail='\nShall I book it? 👇';
+  if(/non[\s-]?stop|direct|stops?|ഡയറക്ട്/i.test(t)){
+    if(!direct.length) return `No non-stop flights on ${day}, sorry 🙏 The quickest is ${desc(minBy(list,o=>Number(o.duration)||1e9))}.${tail}`;
+    return direct.length===1?`Yes 👍 ${desc(direct[0])} is non-stop.${tail}`:`${direct.length} are non-stop 👍 ${direct.map(o=>`no. ${no(o)}`).join(', ')}.\nWhich one should I book?`;
+  }
+  if(/morning|early|earliest/i.test(t)) return `The earliest is ${desc(minBy(list,depMin))}.${tail}`;
+  if(/evening|night|late(?:st)?|afternoon/i.test(t)) return `The latest is ${desc(minBy(list,o=>-depMin(o)))}.${tail}`;
+  if(/fast(?:er|est)|quick(?:er|est)|short(?:er|est)/i.test(t)) return `The quickest is ${desc(minBy(list,o=>Number(o.duration)||1e9))}${airDuration(minBy(list,o=>Number(o.duration)||1e9))?` (${airDuration(minBy(list,o=>Number(o.duration)||1e9))})`:''}.${tail}`;
+  const cheap=minBy(list,o=>Number(o.total)||1e12);
+  const nonstop=Number(cheap.stops||0)===0?', and it\'s non-stop too':'';
+  if(/any\s+other|other\s+(?:options?|flights?|airlines?)|more\s+(?:options?|flights?)/i.test(t))
+    return `${list.length===1?'That\'s the only flight':`These ${list.length} are all the flights`} I have for ${day} 🙂 The cheapest is ${desc(cheap)}${nonstop}.\nWant me to check another date? Just send it.`;
+  return `The cheapest for ${day} is ${desc(cheap)}${nonstop} 👍\nI can't go lower than that for this date — send me another date to compare, or tap 🔔 to get a message if it drops.`;
 }
