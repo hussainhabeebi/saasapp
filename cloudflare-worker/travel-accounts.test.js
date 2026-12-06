@@ -180,7 +180,10 @@ test('books: trips post balanced entries through the ledger sync', async()=>{
   await call('boss@x.com','POST','/travel-acc/money',{kind:'receipt',trip_id:102,amount:700,method:'Cash',date:day(-15)});
   await call('boss@x.com','POST','/travel-acc/money',{kind:'receipt',trip_id:102,amount:300,method:'Card',date:day(-2)});
   const save=(await call('boss@x.com','POST','/travel-acc/settings',{settings:{ledger:true, vat_rate:5, vat_on:'full'}})).body;
-  assert.ok(save.accounts_added>=2, JSON.stringify(save));
+  // The travel books were already set up automatically on first use (on by default).
+  assert.equal(save.settings.ledger,true); assert.ok(save.settings.books_setup);
+  const keys=new Set((await env.DB.prepare(`SELECT system_key FROM acc_accounts WHERE client_id=7`).all()).results.map(r=>r.system_key));
+  for(const k of ['TRAVEL_REV_FLIGHT','TRAVEL_REV_HOTEL','TRAVEL_COST_FLIGHT','TRAVEL_DEPOSITS','VISA_REV']) assert.ok(keys.has(k),k);
   assert.ok(save.sync&&!save.sync.error, JSON.stringify(save.sync));
   const rows=(await env.DB.prepare(`SELECT j.source_type, SUM(l.debit) d, SUM(l.credit) c FROM acc_journals j JOIN acc_journal_lines l ON l.journal_id=j.id WHERE j.client_id=7 AND j.status='posted' AND j.source_type LIKE 'trip_%' GROUP BY j.id`).all()).results;
   assert.ok(rows.length>=6, JSON.stringify(rows));

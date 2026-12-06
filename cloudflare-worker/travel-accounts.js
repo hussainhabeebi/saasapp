@@ -54,7 +54,20 @@ export const TF_COA=[...UMRAH_COA,
   ['2540','Customer Credit — Travel (wallet)','liability','current','TRAVEL_CREDIT'],
   ['2550','Staff Commission Payable — Travel','liability','current','TRAVEL_COMM_PAYABLE'],
   ['6115','Staff Commission — Travel','expense','sales_marketing','TRAVEL_STAFF_COMM'],
+  // Revenue and cost per product line, so the P&L reads like a travel agency's.
+  ['4302','Air Ticket Revenue','income','operating','TRAVEL_REV_FLIGHT'],
+  ['4304','Hotel Revenue','income','operating','TRAVEL_REV_HOTEL'],
+  ['4306','Transport & Car Rental Revenue','income','operating','TRAVEL_REV_TRANSPORT'],
+  ['4308','Travel Insurance Revenue','income','operating','TRAVEL_REV_INS'],
+  ['5302','Air Ticket Costs','expense','cogs','TRAVEL_COST_FLIGHT'],
+  ['5304','Hotel Costs','expense','cogs','TRAVEL_COST_HOTEL'],
+  ['5306','Transport & Car Rental Costs','expense','cogs','TRAVEL_COST_TRANSPORT'],
+  ['5308','Travel Insurance Costs','expense','cogs','TRAVEL_COST_INS'],
 ];
+// Which account a product line posts to (principal lines; agent lines only post their margin).
+const TF_PRODUCT_KEYS={flight:'FLIGHT', hotel:'HOTEL', transport:'TRANSPORT', car:'TRANSPORT', insurance:'INS'};
+export const tfRevKey=p=>p==='visa'?'VISA_REV':TF_PRODUCT_KEYS[p]?'TRAVEL_REV_'+TF_PRODUCT_KEYS[p]:'TOUR_REV';
+export const tfCostKey=p=>p==='visa'?'VISA_COST':TF_PRODUCT_KEYS[p]?'TRAVEL_COST_'+TF_PRODUCT_KEYS[p]:'TOUR_COST';
 export {TF_SOURCE_TYPES,TF_SOURCE_LABELS} from './travel-accounts-types.js';
 
 /* ── roles ── */
@@ -84,6 +97,7 @@ export const TF_CAN={
   bsp:['manager','accounts'],
   commission:['manager'],
   approve_bills:['manager','accounts'],
+  chat_tx:['manager','accounts','sales'],
 };
 export function tfRoleFor(c,email,settings){
   const e=String(email||'').trim().toLowerCase();
@@ -124,6 +138,8 @@ export function tfSettings(raw){
     plan_reminders:{on:r.plan_reminders?.on!==false, before:n(r.plan_reminders?.before,3,0,30)},
     pay_link:{template:clip(r.pay_link?.template,400), secret:/^[a-f0-9]{24,64}$/.test(String(r.pay_link?.secret||''))?r.pay_link.secret:''},
     owner_summary:{on:r.owner_summary?.on===true, phone:clip(r.owner_summary?.phone,30)},
+    chat_scan:{on:r.chat_scan?.on!==false, min_confidence:n(r.chat_scan?.min_confidence,0.5,0,1)},
+    books_setup:day(r.books_setup),
   };
 }
 
@@ -150,6 +166,8 @@ export const TF_SCHEMA=[
   `CREATE TABLE IF NOT EXISTS tf_files (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, entity TEXT NOT NULL, entity_id INTEGER NOT NULL, trip_id INTEGER, r2_key TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', type TEXT NOT NULL DEFAULT '', size INTEGER NOT NULL DEFAULT 0, by TEXT NOT NULL DEFAULT '', at TEXT NOT NULL DEFAULT '')`,
   `CREATE INDEX IF NOT EXISTS idx_tf_files_ent ON tf_files(client_id, entity, entity_id)`,
   `CREATE TABLE IF NOT EXISTS tf_comm (client_id INTEGER NOT NULL, trip_id INTEGER NOT NULL, email TEXT NOT NULL, amount REAL NOT NULL, month TEXT NOT NULL, by TEXT NOT NULL DEFAULT '', at TEXT NOT NULL DEFAULT '', PRIMARY KEY(client_id, trip_id))`,
+  `CREATE TABLE IF NOT EXISTS tf_chat_tx (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, msg_id INTEGER NOT NULL, lead_id INTEGER, phone TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', who TEXT NOT NULL DEFAULT 'customer', text TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, amount REAL, currency TEXT NOT NULL DEFAULT '', method TEXT NOT NULL DEFAULT '', ref TEXT NOT NULL DEFAULT '', msg_date TEXT NOT NULL DEFAULT '', trip_id INTEGER, supplier_id INTEGER, confidence REAL NOT NULL DEFAULT 0, source TEXT NOT NULL DEFAULT 'rules', status TEXT NOT NULL DEFAULT 'pending', money_id INTEGER, line_id INTEGER, decided_by TEXT NOT NULL DEFAULT '', decided_at TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, UNIQUE(client_id, msg_id))`,
+  `CREATE INDEX IF NOT EXISTS idx_tf_chat_tx ON tf_chat_tx(client_id, status)`,
   `CREATE TABLE IF NOT EXISTS tf_pay_events (client_id INTEGER NOT NULL, txn TEXT NOT NULL, trip_id INTEGER, amount REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT '', money_id INTEGER, at TEXT NOT NULL, PRIMARY KEY(client_id, txn))`,
 ];
 // Columns added after the first release (an ALTER fails harmlessly when the column is already there).
@@ -165,8 +183,12 @@ export const TF_ALTERS=[
 const _ready=new WeakSet();
 export async function tfEnsureSchema(env){
   if(_ready.has(env.DB)) return;
-  await env.DB.batch(TF_SCHEMA.map(s=>env.DB.prepare(s)));
-  for(const a of TF_ALTERS){ try{ await env.DB.prepare(a).run(); }catch(e){} }
+  // One probe tells whether the tables and the later columns are already there (the normal case).
+  let ready=false; try{ await env.DB.prepare(`SELECT block_id, fc_amount FROM tf_lines LIMIT 0`).all(); await env.DB.prepare(`SELECT id FROM tf_chat_tx LIMIT 0`).all(); await env.DB.prepare(`SELECT currency FROM tf_suppliers LIMIT 0`).all(); ready=true; }catch(e){}
+  if(!ready){
+    await env.DB.batch(TF_SCHEMA.map(s=>env.DB.prepare(s)));
+    for(const a of TF_ALTERS){ try{ await env.DB.prepare(a).run(); }catch(e){} }
+  }
   _ready.add(env.DB);
 }
 export async function tfLoadSettings(env,cid){
@@ -202,16 +224,25 @@ export async function tfUpsertSnaps(env,cid,snaps){
 /* ── load everything for one account ── */
 export async function tfLoad(env,cid){
   await tfEnsureSchema(env);
-  const q=async sql=>((await env.DB.prepare(sql).bind(cid).all()).results)||[];
-  const [trips,lines,money,suppliers,daycloses,monthCloses,plans,agents,blocks,expenses,comm]=await Promise.all([
-    q(`SELECT * FROM tf_trips WHERE client_id=?`), q(`SELECT * FROM tf_lines WHERE client_id=?`), q(`SELECT * FROM tf_money WHERE client_id=?`),
-    q(`SELECT * FROM tf_suppliers WHERE client_id=?`), q(`SELECT * FROM tf_dayclose WHERE client_id=?`), q(`SELECT month, data_json, by, at FROM tf_month_close WHERE client_id=?`),
-    q(`SELECT trip_id, data_json FROM tf_plans WHERE client_id=?`), q(`SELECT * FROM tf_agents WHERE client_id=?`), q(`SELECT * FROM tf_blocks WHERE client_id=?`),
-    q(`SELECT * FROM tf_expenses WHERE client_id=?`), q(`SELECT * FROM tf_comm WHERE client_id=?`)]);
+  // One round trip to the database for everything.
+  const sqls=[`SELECT * FROM tf_trips WHERE client_id=?`, `SELECT * FROM tf_lines WHERE client_id=?`, `SELECT * FROM tf_money WHERE client_id=?`,
+    `SELECT * FROM tf_suppliers WHERE client_id=?`, `SELECT * FROM tf_dayclose WHERE client_id=?`, `SELECT month, data_json, by, at FROM tf_month_close WHERE client_id=?`,
+    `SELECT trip_id, data_json FROM tf_plans WHERE client_id=?`, `SELECT * FROM tf_agents WHERE client_id=?`, `SELECT * FROM tf_blocks WHERE client_id=?`,
+    `SELECT * FROM tf_expenses WHERE client_id=?`, `SELECT * FROM tf_comm WHERE client_id=?`];
+  let res; try{ res=(await env.DB.batch(sqls.map(q=>env.DB.prepare(q).bind(cid)))).map(r=>r?.results||[]); }
+  catch(e){ res=await Promise.all(sqls.map(async q=>((await env.DB.prepare(q).bind(cid).all()).results)||[])); }
+  const [trips, lines, money, suppliers, daycloses, monthCloses, plans, agents, blocks, expenses, comm]=res;
   return {trips, lines, money, suppliers, daycloses, monthCloses, plans:plans.map(p=>({trip_id:Number(p.trip_id), items:J(p.data_json,[])})), agents, blocks, expenses, comm};
 }
 
 /* ── per-trip money ── */
+// Summaries and supplier ledgers are worked out once per loaded data set (a request), not per report.
+const _sumMemo=new WeakMap(), _supMemo=new WeakMap();
+export function tfSummaries(data,settings={}){
+  let m=_sumMemo.get(data); if(m&&m.settings===settings) return m.map;
+  const map=new Map(data.trips.map(t=>[Number(t.trip_id),tfTripSummary(t,data.lines,data.money,settings)]));
+  _sumMemo.set(data,{settings,map}); return map;
+}
 export const tfDate=t=>day(t.depart_date)||'';
 export const tfCancelled=t=>String(t.status||'')==='cancelled';
 export const tfLive=t=>['advance_paid','confirmed','completed'].includes(String(t.status||''));
@@ -243,6 +274,11 @@ export function tfTripSummary(t,lines,money,settings={}){
 
 /* ── suppliers: balances and what is due (payments settle the oldest bills first) ── */
 export function tfSupplierLedger(s,data){
+  let memo=_supMemo.get(data); if(!memo){ memo=new Map(); _supMemo.set(data,memo); }
+  const hit=memo.get(s); if(hit) return hit;
+  const out=tfSupplierLedgerRaw(s,data); memo.set(s,out); return out;
+}
+function tfSupplierLedgerRaw(s,data){
   const trips=new Map(data.trips.map(t=>[Number(t.trip_id),t]));
   const bills=data.lines.filter(l=>l.kind==='cost'&&l.status==='active'&&Number(l.supplier_id)===Number(s.id))
     .filter(l=>{ const t=trips.get(Number(l.trip_id)); return !(t&&tfCancelled(t)&&l.mode==='agent'); })
@@ -294,7 +330,7 @@ export function tfCustomerStatement(key,data){
 /* ── reports ── */
 const inRange=(d,from,to)=>!!d&&(!from||d>=from)&&(!to||d<=to);
 export function tfReport(kind,data,settings,p={},today=todayIso()){
-  const S=new Map(data.trips.map(t=>[Number(t.trip_id),tfTripSummary(t,data.lines,data.money,settings)]));
+  const S=tfSummaries(data,settings);
   const sup=new Map(data.suppliers.map(s=>[Number(s.id),s]));
   const from=day(p.from), to=day(p.to);
   const tripRow=t=>({trip_id:t.trip_id, name:t.name, phone:t.phone, package:t.package, depart_date:t.depart_date, return_date:t.return_date, status:t.status, assigned_to:t.assigned_to, agent:t.agent, branch:t.branch, pax:t.pax, closed:!!t.closed_at, invoice_no:t.invoice_no, ...S.get(Number(t.trip_id))});
@@ -380,7 +416,7 @@ export function tfReport(kind,data,settings,p={},today=todayIso()){
 
 /* ── exceptions: what needs a look ── */
 export function tfExceptions(data,settings,S=null,today=todayIso()){
-  S=S||new Map(data.trips.map(t=>[Number(t.trip_id),tfTripSummary(t,data.lines,data.money,settings)]));
+  S=S||tfSummaries(data,settings);
   const out=[], T=t=>({trip_id:t.trip_id, name:t.name, package:t.package, depart_date:t.depart_date});
   for(const t of data.trips){
     const s=S.get(Number(t.trip_id));
@@ -489,7 +525,7 @@ export function tfAccEntries(T,ctx,party,warnings,today=todayIso()){
   const payAcct=m=>{ if(m===TF_CREDIT) return K.TRAVEL_CREDIT||K.TRAVEL_DEPOSITS; const id=Number(st.methods?.[m]); return id&&ctx.byId[id]?id:(/^cash$/i.test(String(m||''))?K.CASH:(K.UNDEPOSITED||K.CASH)); };
   const post=(type,ref,date,memo,fn)=>{ if(!ok(date)) return; const e=newEntry(type,ref,date,memo); fn(e); if(e.lines.length) out.push(e); };
   const supName=new Map(T.suppliers.map(s=>[Number(s.id),s.name]));
-  const revAcct=l=>l.product==='visa'?K.VISA_REV:K.TOUR_REV, costAcct=l=>l.product==='visa'?K.VISA_COST:K.TOUR_COST;
+  const revAcct=l=>K[tfRevKey(l.product)]||(l.product==='visa'?K.VISA_REV:K.TOUR_REV), costAcct=l=>K[tfCostKey(l.product)]||(l.product==='visa'?K.VISA_COST:K.TOUR_COST);
 
   for(const t of T.trips){
     const L=T.lines.filter(l=>Number(l.trip_id)===Number(t.trip_id)&&l.status==='active');

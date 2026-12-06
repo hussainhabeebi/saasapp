@@ -193,3 +193,38 @@ test('Trip Accounts: not a travel agency → clear message', async ({ page }) =>
   await page.goto(PAGE('boss@x.com'), { waitUntil: 'domcontentloaded' });
   await expect(page.locator('.tk-state')).toContainText('only for travel-agency accounts');
 });
+
+test('Trip Accounts: 💬 From chats — a payment in WhatsApp waits, then is approved onto the trip', async ({ page }) => {
+  const { env } = await backend(page);
+  const raw = env.DB.raw;
+  raw.exec(`CREATE TABLE lead_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER NOT NULL, client_id INTEGER NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL DEFAULT '', attachment TEXT NOT NULL DEFAULT '{}', ts TEXT NOT NULL, sender_type TEXT NOT NULL DEFAULT '')`);
+  raw.exec(`CREATE TABLE conversations (lead_id INTEGER PRIMARY KEY, client_id INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '', last_message_at TEXT NOT NULL)`);
+  const ts = day(-1) + 'T09:00:00.000Z';
+  raw.prepare(`INSERT INTO conversations VALUES (1, 7, 'Ahmed Ali', '97455501111', ?)`).run(ts);
+  raw.prepare(`INSERT INTO lead_messages (lead_id, client_id, role, content, ts) VALUES (1, 7, 'user', 'I have transferred 1,500 QAR ref FT55821', ?)`).run(ts);
+  raw.prepare(`INSERT INTO lead_messages (lead_id, client_id, role, content, ts) VALUES (1, 7, 'user', 'What time is the flight?', ?)`).run(day(-1) + 'T09:05:00.000Z');
+  await page.goto(PAGE('boss@x.com'), { waitUntil: 'domcontentloaded' });
+  await page.click('#tabs >> text=From chats');
+  const row = page.locator('#app tr[data-chat]');
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText('transferred 1,500');
+  await expect(row).toContainText('Turkey 6 nights');
+  await expect(row).toContainText('1,500');
+  // Nothing recorded until approved.
+  expect(raw.prepare(`SELECT COUNT(*) n FROM tf_money`).get().n).toBe(0);
+  await row.locator('text=Check & approve').click();
+  await expect(page.locator('#cxTrip')).toHaveValue('11');
+  await expect(page.locator('#cxAmt')).toHaveValue('1500');
+  await expect(page.locator('#cxRef')).toHaveValue('FT55821');
+  await page.click('#cxGo');
+  await expect(page.locator('#app')).toContainText('Nothing waiting');
+  const m = raw.prepare(`SELECT * FROM tf_money`).get();
+  expect(m.amount).toBe(1500); expect(m.trip_id).toBe(11); expect(m.ref).toBe('FT55821');
+  // The trip shows the money.
+  await page.selectOption('#app select', 'approved');
+  await expect(page.locator('#app')).toContainText('approved');
+  // Books of accounts are on by default.
+  await page.click('#tabs >> text=Settings');
+  await expect(page.locator('#stLedger')).toBeChecked();
+  await expect(page.locator('#app')).toContainText('Set up on');
+});

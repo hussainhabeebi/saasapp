@@ -2,12 +2,12 @@
    Payment plans and ageing, quoted vs actual profit, staff commission, B2B agent statements, supplier blocks,
    departure P&L, year-on-year, customer value, branch net profit, BSP reconciliation, year-end balances,
    accountant export, the owner's daily summary and customer credit (wallet). Travel-agency accounts only. */
-import {J,m2,day,todayIso,addDays,daysBetween,tfTripSummary,tfSupplierLedger,tfCustomerKey,tfCancelled,tfDate,tfLive,
+import {J,m2,day,todayIso,addDays,daysBetween,tfTripSummary,tfSummaries,tfSupplierLedger,tfCustomerKey,tfCancelled,tfDate,tfLive,
   tfPlanStatus,tfAgentExposure,tfBlockUse,tfExceptions,TF_CREDIT,TF_EXPENSE_CATS} from './travel-accounts.js';
 
 const inRange=(d,from,to)=>!!d&&(!from||d>=from)&&(!to||d<=to);
 const sumBy=(a,f)=>m2(a.reduce((s,x)=>s+(Number(f(x))||0),0));
-const summaries=(data,settings)=>new Map(data.trips.map(t=>[Number(t.trip_id),tfTripSummary(t,data.lines,data.money,settings)]));
+const summaries=(data,settings)=>tfSummaries(data,settings);
 const lc=s=>String(s||'').trim().toLowerCase();
 const catName=k=>(TF_EXPENSE_CATS.find(c=>c[0]===k)||[,'Other'])[1];
 

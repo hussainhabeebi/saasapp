@@ -4762,6 +4762,14 @@ const ROLES = {
               <span id="tppStatusBadge" style="font-size:12px;font-weight:700;padding:4px 12px;border-radius:20px;font-family:var(--disp)"></span>
             </div>
 
+            <div id="taBooksRow" style="display:none;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0 10px 22px;border-bottom:1px solid var(--line)">
+              <div style="flex:1;min-width:180px"><b>📒 Books of accounts for travel</b> <span class="s-note" style="display:inline">(on by default)</span><div class="s-note" style="margin:2px 0 0">A travel chart of accounts in your currency — air tickets, hotels, visas, transport, insurance and packages; customer deposits; supplier payables; commission and VAT. Trip money posts to the General Ledger automatically. Payments spotted in WhatsApp chats wait in Trip Accounts → 💬 From chats for your approval.</div><div class="s-note" id="taBooksInfo" style="margin:4px 0 0"></div></div>
+              <select class="form-input" id="cfgTaBooks" style="max-width:160px"><option value="Yes">Enabled</option><option value="No">Disabled</option></select>
+              <button class="save-btn" id="saveTaBooks">Save</button>
+              <span class="save-msg" id="saveTaBooksMsg"></span>
+              <span id="taBooksBadge" style="font-size:12px;font-weight:700;padding:4px 12px;border-radius:20px;font-family:var(--disp)"></span>
+            </div>
+
             <div id="taOptionsRow" style="display:none;padding:10px 0 10px 22px;border-bottom:1px solid var(--line)">
               <div><b>⚙️ Travel Settings</b> <span class="s-note" style="display:inline">(optional)</span><div class="s-note" style="margin:2px 0 0">Live fares &amp; booking, currency, the WhatsApp menu, itinerary options and 📲 Travel CRM tools are all in ✈️ Flights → ⚙️ Travel Settings.</div></div>
             </div>
@@ -24189,6 +24197,7 @@ function initTaSettings(){
       if(typeof tvApply==='function') tvApply();
     }).catch(()=>{});
   }
+  if(clientRecord.ta_enabled==='Yes') taBooksLoad();
   // Saved by the worker (D1, mirrored onto CLIENTS) — read it rather than trusting the CLIENTS copy.
   if(clientRecord.ta_enabled==='Yes'){
     fetch(`${WORKER_BASE}/live-travel/travel-settings`,{headers:ncAuthHeaders()}).then(r=>r.ok?r.json():null).then(d=>{
@@ -24223,6 +24232,7 @@ function updateAgencyTabVisibility(){
   const ufRow=$id('taUfRow'); if(ufRow) ufRow.style.display=enabled&&clientRecord.umrah_ops_enabled==='Yes'?'flex':'none';
   const upRow=$id('taUpRow'); if(upRow) upRow.style.display=enabled&&clientRecord.umrah_ops_enabled==='Yes'?'flex':'none';
   const tppRow=$id('taTppRow'); if(tppRow) tppRow.style.display=enabled?'flex':'none';
+  const booksRow=$id('taBooksRow'); if(booksRow) booksRow.style.display=enabled?'flex':'none';
   [$id('dnAgencyTab'),$id('bnAgencyTab'),$id('moreAgencyTab')].forEach(el=>{if(el)el.style.display=enabled?'':'none';});
   if(typeof tvApply==='function') tvApply();
   if(typeof tcInitSettings==='function') tcInitSettings(); // 📲 Travel CRM tools (travel-crm.js)
@@ -24249,8 +24259,38 @@ $id('saveTaEnabled').addEventListener('click',async()=>{
     taSaveLocal('ta_enabled',val);
     updateAgencyTabVisibility();
     msg.textContent='✓ Saved';
+    // 📒 Books of accounts for travel come on with the module (set up again on first use if this is early).
+    if(val==='Yes') taBooksSetup().then(taBooksLoad).catch(()=>{});
   }catch(e){msg.textContent='Error: '+e.message;msg.className='save-msg err';}
   finally{btn.disabled=false;setTimeout(()=>msg.textContent='',3000);}
+});
+
+// 📒 Books of accounts for travel (worker /travel-acc/books) — on by default for travel agencies.
+function taBooksLoad(){
+  return fetch(`${WORKER_BASE}/travel-acc/books`,{headers:ncAuthHeaders()}).then(r=>r.ok?r.json():null).then(d=>{
+    if(!d) return;
+    const sel=$id('cfgTaBooks'); if(sel) sel.value=d.on?'Yes':'No';
+    _renderModuleBadge('taBooksBadge',!!d.on);
+    const info=$id('taBooksInfo');
+    if(info) info.textContent=d.setup?`Chart: ${d.accounts} accounts (${d.travel_accounts}/${d.travel_total} travel) · currency ${d.base_currency||d.currency}${d.base_currency&&d.base_currency!==d.currency?` — your travel prices are in ${d.currency}`:''} · set up ${d.setup}`:'Sets up the first time Trip Accounts opens.';
+  }).catch(()=>{});
+}
+async function taBooksSetup(){
+  const r=await fetch(`${WORKER_BASE}/travel-acc/books/setup`,{method:'POST',headers:{...ncAuthHeaders(),'Content-Type':'application/json'},body:'{}'});
+  const d=await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error||('HTTP '+r.status)); return d;
+}
+$id('saveTaBooks').addEventListener('click',async()=>{
+  const btn=$id('saveTaBooks'),msg=$id('saveTaBooksMsg');
+  btn.disabled=true;msg.textContent='';msg.className='save-msg';
+  try{
+    if($id('cfgTaBooks').value==='Yes'){ const d=await taBooksSetup(); msg.textContent=`✓ On${d.accounts_added?` — ${d.accounts_added} accounts added`:''}${d.sync&&d.sync.posted?`, ${d.sync.posted} entries posted`:''}`; }
+    else{
+      const r=await fetch(`${WORKER_BASE}/travel-acc/settings`,{method:'POST',headers:{...ncAuthHeaders(),'Content-Type':'application/json'},body:JSON.stringify({settings:{ledger:false}})});
+      const d=await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error||('HTTP '+r.status)); msg.textContent='✓ Off — trip money is no longer posted to the books';
+    }
+    await taBooksLoad();
+  }catch(e){msg.textContent='Error: '+e.message;msg.className='save-msg err';}
+  finally{btn.disabled=false;setTimeout(()=>msg.textContent='',4000);}
 });
 
 // Travel Flow (CLIENTS.travel_flow_enabled) — read by the WhatsApp bot (worker ltTravelFlowOn).
