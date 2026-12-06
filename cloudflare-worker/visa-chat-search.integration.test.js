@@ -119,7 +119,7 @@ test('Airindia chat style: catalogue questions get the catalogue, never "our tea
     return new Response('{}',{status:404});
   };
   try{
-    const c={Id:7,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',ta_table_ids:JSON.stringify({packages:'tpk',visas:'tvi',umrah_groups:'tum'}),
+    const c={Id:7,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',lt_airindia_office_hours:false,ta_table_ids:JSON.stringify({packages:'tpk',visas:'tvi',umrah_groups:'tum'}),
       chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
     const phone='+919778400001',state={convId:'61',stage:'new'};
 
@@ -184,7 +184,7 @@ test('Airindia: a package books through its booking link when it has one, else m
     return new Response('{}',{status:404});
   };
   try{
-    const c={Id:7,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',ta_table_ids:JSON.stringify({packages:'tpk',visas:'tvi',umrah_groups:'tum'}),
+    const c={Id:7,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',lt_airindia_office_hours:false,ta_table_ids:JSON.stringify({packages:'tpk',visas:'tvi',umrah_groups:'tum'}),
       chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
     const state={convId:'61',stage:'new'};
 
@@ -253,7 +253,7 @@ test('Airindia: near keywords, destinations and misspellings find catalogue item
     return new Response('{}',{status:404});
   };
   try{
-    const c={Id:7,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',ta_table_ids:JSON.stringify({packages:'tpk',visas:'tvi',umrah_groups:'tum'}),
+    const c={Id:7,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',lt_airindia_office_hours:false,ta_table_ids:JSON.stringify({packages:'tpk',visas:'tvi',umrah_groups:'tum'}),
       chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
     const state={convId:'71',stage:'new'};
     let n=0;const fresh=()=>'+91977850'+String(++n).padStart(4,'0');
@@ -317,7 +317,7 @@ test('Airindia: the menu shows the agency\'s WhatsApp Menu rows (Travel Settings
   };
   try{
     const call=(path,method,body)=>worker.fetch(new Request(`https://worker.test${path}`,{method,headers:{Authorization:`Bearer ${session}`,'Content-Type':'application/json'},body:body&&JSON.stringify(body)}),env,{}).then(r=>r.json());
-    const c={Id:7,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',ta_table_ids:JSON.stringify({packages:'tpk',visas:'tvi',umrah_groups:'tum'}),
+    const c={Id:7,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',lt_airindia_office_hours:false,ta_table_ids:JSON.stringify({packages:'tpk',visas:'tvi',umrah_groups:'tum'}),
       chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
     const state={convId:'81',stage:'new'};
 

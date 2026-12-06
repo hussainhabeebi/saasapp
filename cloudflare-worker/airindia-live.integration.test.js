@@ -45,7 +45,7 @@ test('Airindia: Yes, check → short flight list (non-stop first) → choose →
   try{
     const r0=await worker.fetch(new Request('https://worker.test/live-travel/suppliers',{method:'PATCH',headers:{Authorization:`Bearer ${session}`,'Content-Type':'application/json'},body:JSON.stringify({supplier:'poomas',enabled:true,priority:10})}),env,{});
     assert.equal(r0.status,200);
-    const c={Id:7,industry:'travel',client_name:'ABC Travels',language:'en',lt_chat_style:'airindia',lt_fare_options:5,
+    const c={Id:7,industry:'travel',client_name:'ABC Travels',language:'en',lt_chat_style:'airindia',lt_airindia_office_hours:false,lt_fare_options:5,
       chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
     const phone='+919800000010',state={convId:'88',stage:'new'};
     await engineHandleAirIndia(env,c,7,state,phone,'','AIR:book','text');
@@ -66,7 +66,7 @@ test('Airindia: Yes, check → short flight list (non-stop first) → choose →
     const list=meta.at(-1).interactive;
     assert.equal(list.type,'list');
     assert.equal(list.body.text,r.turn.text);
-    assert.deepEqual(list.action.sections[0].rows.map(x=>x.title),['1. AI 6537 · 08:50','2. EK 533 · 04:00']);
+    assert.deepEqual(list.action.sections[0].rows.map(x=>x.title),['1. AI 6537 · 08:50','2. EK 533 · 04:00','🔔 Alert if cheaper']);
 
     r=await engineHandleAirIndia(env,c,7,state,phone,'','AIR:fare:0','text');
     assert.equal(r.turn.text,`Great choice 👍 AI 6537, 08:50–11:35 on ${day}, INR 25,893.\nTap *Continue booking* to add passenger details and pay.`);

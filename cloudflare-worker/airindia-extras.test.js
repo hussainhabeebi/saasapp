@@ -1,0 +1,354 @@
+// Airindia ✨ Extras: follow-ups, price alerts, returning customers, passenger form, hot leads,
+// office hours, language, funnel report, unanswered questions and travel-day messages.
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import worker, { engineHandleAirIndia, airFormSubmitted, airRunDueJobs, ltTravelSettingsNormalize } from './worker.js';
+import { airExtrasNormalize, airOfficeState, airClosedLine, airHotReason, airFollowupText, airIsPriceDrop, airVisaWords, airDecide,
+  airPaxFlowJson, airPaxClean, airPaxNote, airLastRoute, airFunnelRows, airIsBookedLead, airBestOffer, AIR_EXTRAS_DEFAULTS } from './airindia-flow.js';
+
+describe('extras: pure helpers', ()=>{
+  test('settings: every extra on by default; bad values fall back', ()=>{
+    const d=airExtrasNormalize({});
+    assert.equal(d.lt_airindia_followups,true);
+    assert.equal(d.lt_airindia_pax_form,'manual');
+    assert.equal(d.lt_airindia_office_start,9);
+    const n=airExtrasNormalize({lt_airindia_followups:'No',lt_airindia_pax_form:'sometimes',lt_airindia_office_end:30,lt_airindia_template:' Trip Update-1 '});
+    assert.equal(n.lt_airindia_followups,false);
+    assert.equal(n.lt_airindia_pax_form,'manual');
+    assert.equal(n.lt_airindia_office_end,21);
+    assert.equal(n.lt_airindia_template,'tripupdate1');
+    assert.equal(ltTravelSettingsNormalize({}).lt_airindia_price_alerts,true);
+    assert.deepEqual(Object.keys(AIR_EXTRAS_DEFAULTS).sort(),Object.keys(d).sort());
+  });
+  test('office hours, overnight hours, and switched off', ()=>{
+    assert.deepEqual(airOfficeState({},10),{open:true,back:''});
+    assert.deepEqual(airOfficeState({},22),{open:false,back:'9 AM'});
+    assert.deepEqual(airOfficeState({lt_airindia_office_start:20,lt_airindia_office_end:4},2),{open:true,back:''});
+    assert.deepEqual(airOfficeState({lt_airindia_office_start:20,lt_airindia_office_end:4},12),{open:false,back:'8 PM'});
+    assert.deepEqual(airOfficeState({lt_airindia_office_hours:false},3),{open:true,back:''});
+    assert.equal(airClosedLine('9 AM'),"Our team is back at 9 AM 🕘 — we'll get back to you then.");
+  });
+  test('hot lead: soon or 3+ travellers', ()=>{
+    const today=new Date('2026-12-06T10:00:00Z');
+    assert.equal(airHotReason({origin:'AUH',destination:'TBS',date:'2026-12-09',adults:1,children:0,infants:0},today),'travelling in 3 days — AUH → TBS, 9 Dec');
+    assert.equal(airHotReason({origin:'AUH',destination:'TBS',date:'2027-02-09',adults:2,children:1,infants:0},today),'3 travellers — AUH → TBS, 9 Feb');
+    assert.equal(airHotReason({origin:'AUH',destination:'TBS',date:'2027-02-09',adults:2,children:0,infants:0},today),'');
+  });
+  test('follow-up texts are short; a drop says so', ()=>{
+    const f={origin:'AUH',destination:'TBS',date:'2026-12-25'};
+    assert.equal(airFollowupText(1,f,{price:'AED 720'}),'Still thinking? 🙂 AUH → TBS on 25 Dec is AED 720 right now.\nShall I book it? 👇');
+    assert.equal(airFollowupText(2,f,{}),'Hi again 👋 Seats for AUH → TBS on 25 Dec can sell out. Want to go ahead? 👇');
+    assert.equal(airFollowupText(1,f,{price:'AED 650',was:'AED 720',dropped:true}),'Good news 🎉 AUH → TBS on 25 Dec dropped to AED 650 (was AED 720).\nShall I book it? 👇');
+    assert.equal(airIsPriceDrop(700,720),true);
+    assert.equal(airIsPriceDrop(719.5,720),false);
+    assert.equal(airBestOffer([{total:900},{total:0},{total:700}]).total,700);
+  });
+  test('visa words from the destination airport', ()=>{
+    assert.equal(airVisaWords('TBS',()=>'Tbilisi'),'georgia tbilisi');
+    assert.equal(airVisaWords('Baku'),'baku');
+    assert.equal(airVisaWords(''),'');
+  });
+  test('returning customer: Same route → just the date', ()=>{
+    const r=airLastRoute({origin:'CCJ',destination:'DXB',adults:'2',children:'1',infants:'0'});
+    assert.deepEqual(r,{origin:'CCJ',destination:'DXB',adults:2,children:1,infants:0});
+    assert.equal(airLastRoute({origin:'CCJ'}),null);
+    const today=new Date('2026-12-06');
+    assert.deepEqual(airDecide({step:'repeat_ask',repeat:r},'AIR:repeat',{today}),{type:'repeat'});
+    assert.deepEqual(airDecide({step:'repeat_ask',repeat:r},'AIR:newtrip',{today}),{type:'form',fresh:true});
+    const d=airDecide({step:'repeat_date',repeat:r},'25 Dec, return 2 Jan',{today});
+    assert.equal(d.type,'details');
+    assert.deepEqual([d.details.origin,d.details.destination,d.details.date,d.details.returnDate,d.details.adults,d.details.children],['CCJ','DXB','2026-12-25','2027-01-02',2,1]);
+    // A new route typed at "Same route?" is that route.
+    assert.equal(airDecide({step:'repeat_ask',repeat:r},'COK to AUH 25 Dec',{today}).details.origin,'COK');
+  });
+  test('taps: alert, no thanks', ()=>{
+    assert.deepEqual(airDecide({step:'flights',details:{origin:'A'},offers:[{total:1}]},'AIR:alert'),{type:'alert'});
+    assert.deepEqual(airDecide({step:'menu'},'AIR:alert'),{type:'welcome',resume:true});
+    assert.deepEqual(airDecide({step:'flights'},'AIR:nothanks'),{type:'nothanks'});
+  });
+  test('passenger form: its own screen, posts its kind', ()=>{
+    const j=airPaxFlowJson();
+    assert.equal(j.data_api_version,'3.0');
+    assert.deepEqual(j.routing_model,{PASSENGERS:['SUCCESS'],SUCCESS:[]});
+    const footer=j.screens[0].layout.children[0].children.at(-1);
+    assert.equal(footer['on-click-action'].payload.form_kind,'passengers');
+    const p=airPaxClean({lead_name:'  Asha   K ',lead_dob:'1990-01-01',lead_passport:'p123 45',others:'Ravi K, 1988-02-02, Q1'});
+    assert.equal(p.passport,'P123 45');
+    assert.match(airPaxNote(p),/Name: Asha K\nDOB: 1990-01-01\nPassport: P123 45\nOther travellers:\nRavi K/);
+  });
+  test('funnel rows and booked leads', ()=>{
+    const rows=airFunnelRows({menu:10,form:6,flights:3});
+    assert.deepEqual(rows.slice(0,4).map(r=>[r.step,r.n,r.pct]),[['menu',10,100],['form',6,60],['card',0,0],['flights',3,30]]);
+    assert.equal(airIsBookedLead({Stage:'won'}),true);
+    assert.equal(airIsBookedLead({Stage:'new',TripStatus:'Ticketed'}),true);
+    assert.equal(airIsBookedLead({Stage:'new'}),false);
+  });
+});
+
+// ── Worker ──────────────────────────────────────────────────────────────────
+class D1Statement {
+  constructor(db,sql,args=[]){this.db=db;this.sql=sql;this.args=args;}
+  bind(...args){return new D1Statement(this.db,this.sql,args);}
+  async run(){const r=this.db.prepare(this.sql).run(...this.args);return {success:true,meta:{last_row_id:Number(r.lastInsertRowid),changes:r.changes}};}
+  async first(){return this.db.prepare(this.sql).get(...this.args)||null;}
+  async all(){return {results:this.db.prepare(this.sql).all(...this.args)};}
+}
+class D1Database {
+  constructor(){this.db=new DatabaseSync(':memory:');for(const f of ['0069_live_travel_agency','0070_live_travel_client_credentials','0074_live_travel_credentials_reapply','0080_live_travel_poomas','0076_lead_messages'])this.db.exec(readFileSync(new URL(`./migrations/${f}.sql`,import.meta.url),'utf8'));}
+  prepare(sql){return new D1Statement(this.db,sql);}
+  async batch(statements){return Promise.all(statements.map(statement=>statement.run()));}
+}
+async function token(secret,cid=7,email='agent@example.com'){
+  const body=btoa(JSON.stringify({cid:String(cid),email,exp:Math.floor(Date.now()/1000)+3600}));
+  const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  const sig=await crypto.subtle.sign('HMAC',key,new TextEncoder().encode(body));
+  return `${body}.${btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}`;
+}
+const PHONE='+919800000010';
+const futureDate=days=>new Date(Date.now()+days*86400000).toISOString().slice(0,10);
+// Fares, a lead, the client row and Chatwoot / Meta capture.
+async function harness({lead={},client={},ai=null}={}){
+  const DB=new D1Database();
+  const env={DB,SESSION_SIGNING_KEY:'integration-secret',POOMAS_API_KEY:'poomas-test-key',NOCODB_BASE:'https://nc.test',NOCODB_TOKEN:'nc',GEMINI_API_KEY:'k',AIRINDIA_EXTRA_GAP_MS:0,AIRINDIA_FLOW_DELAY_MS:0};
+  const h={env,meta:[],cw:[],gemini:[],date:futureDate(40),fares:null,ai};
+  h.lead={Id:501,ClientId:'7',Phone:PHONE,Name:'Asha K',Stage:'new',ConversationID:'88',...lead};
+  h.c={Id:7,industry:'travel',client_name:'ABC Travels',language:'en',lt_chat_style:'airindia',lt_airindia_office_hours:false,lt_fare_options:5,
+    chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN',...client};
+  const fare=(id,no,price,stops)=>({id,isBookable:true,supplier:'DUFFEL',displayPrice:price,totalFare:price,currency:'INR',airline:no.slice(0,2),airlineName:no.slice(0,2),flightNumber:no,origin:'CCJ',destination:'DXB',departureTime:`${h.date}T08:00:00`,arrivalTime:`${h.date}T11:00:00`,duration:180,stops});
+  h.setFares=(a,b)=>{h.fares=[fare('F-A','AI 6537',a,0),fare('F-B','EK 533',b,1)];};
+  h.setFares(25000,21000);
+  h.realFetch=globalThis.fetch;
+  globalThis.fetch=async(url,opts={})=>{
+    const u=String(url);
+    if(u==='https://api.flypoomas.com/api/search')return Response.json({fares:h.fares});
+    if(u.includes('generativelanguage.googleapis.com')){
+      const body=JSON.parse(opts.body||'{}');const sys=JSON.stringify(body.systemInstruction||body.system_instruction||'');
+      h.gemini.push(JSON.stringify(body));
+      if(/Translate the following WhatsApp message/.test(sys))return Response.json({candidates:[{content:{parts:[{text:'[ML] translated'}]}}]});
+      return Response.json({candidates:[{content:{parts:[{text:JSON.stringify(h.ai||{known:false,answer:'',topic:'',kind:'business',book:false,agent:false})}]}}]});
+    }
+    if(u.startsWith('https://graph.facebook.com/')){h.meta.push({url:u,body:JSON.parse(opts.body)});return new Response('{"messages":[{"id":"w"}]}');}
+    if(u.startsWith('https://cw.test/')){const b=opts.body;let content='';try{content=JSON.parse(b).content||'';}catch(e){content=b?.get?String(b.get('content')||''):'';}h.cw.push(content);return new Response('{"id":1}');}
+    if(/\/records\/7(\?|$)/.test(u))return Response.json(h.c);
+    if(u.startsWith('https://nc.test/api/v2/tables/'))return Response.json({list:[h.lead],pageInfo:{isLastPage:true}});
+    return new Response('{}',{status:404});
+  };
+  h.done=()=>{globalThis.fetch=h.realFetch;};
+  h.session=await token(env.SESSION_SIGNING_KEY);
+  h.call=(path,method='GET',body)=>worker.fetch(new Request(`https://worker.test${path}`,{method,headers:{Authorization:`Bearer ${h.session}`,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})}),env,{});
+  assert.equal((await h.call('/live-travel/suppliers','PATCH',{supplier:'poomas',enabled:true,priority:10})).status,200);
+  h.state={convId:'88',stage:'new',leadId:501,lead:h.lead,qualAnswers:{}};
+  h.say=async(text)=>{const r=await engineHandleAirIndia(env,h.c,7,h.state,PHONE,'',text,'text');if(r?.turn?.deliver)await r.turn.deliver();return r;};
+  h.jobs=()=>DB.db.prepare('SELECT kind,due_at,payload_json FROM lt_airindia_jobs ORDER BY kind').all();
+  h.dueNow=kind=>DB.db.prepare('UPDATE lt_airindia_jobs SET due_at=? WHERE kind=?').run(Date.now()-1000,kind);
+  h.customerWrote=(minsAgo)=>DB.db.prepare(`INSERT INTO lead_messages (lead_id,client_id,role,content,ts) VALUES (501,7,'user','hi',?)`).run(new Date(Date.now()-minsAgo*60000).toISOString());
+  h.toFlights=async()=>{await h.say('AIR:newtrip');await h.say(`CCJ to DXB, ${h.date}, 1 adult`);return h.say('AIR:proceed');};
+  return h;
+}
+
+describe('extras: worker', ()=>{
+  test('flights shown → follow-ups and travel-day jobs; 30 min later the fare is checked again and a drop is told', async()=>{
+    const h=await harness();
+    try{
+      await h.toFlights();
+      const kinds=h.jobs().map(j=>j.kind);
+      for(const k of ['bookcheck','checkin','follow1','follow2','safetrip'])assert.ok(kinds.includes(k),k);
+      assert.equal(JSON.parse(h.jobs().find(j=>j.kind==='follow1').payload_json).best,21000);
+      // The list carries 🔔 Alert if cheaper.
+      const list=h.meta.map(m=>m.body.interactive).filter(i=>i?.type==='list').at(-1);
+      assert.equal(list.action.sections[0].rows.at(-1).title,'🔔 Alert if cheaper');
+      h.customerWrote(40);
+      h.setFares(25000,19000);
+      h.dueNow('follow1');
+      const m0=h.meta.length,c0=h.cw.length;
+      assert.equal(await airRunDueJobs(h.env),1);
+      assert.ok(h.cw.slice(c0).some(t=>/^Good news 🎉 CCJ → DXB on .* dropped to INR 19,000 \(was INR 21,000\)\./.test(t)),h.cw.slice(c0).join(' | '));
+      assert.equal(h.meta.slice(m0).map(m=>m.body.interactive).filter(i=>i?.type==='list').length,1,'the flights again');
+      assert.ok(h.cw.slice(c0).some(t=>/⏰ Follow-up 1 sent/.test(t)));
+      assert.ok(!h.jobs().some(j=>j.kind==='follow1'),'once');
+    }finally{h.done();}
+  });
+
+  test('follow-up waits while the customer is chatting, and stops once they book', async()=>{
+    const h=await harness();
+    try{
+      await h.toFlights();
+      h.customerWrote(5);
+      h.dueNow('follow1');
+      const c0=h.cw.length;
+      await airRunDueJobs(h.env);
+      assert.equal(h.cw.length,c0,'nothing sent mid-chat');
+      assert.ok(h.jobs().find(j=>j.kind==='follow1').due_at>Date.now()+20*60000,'tried again later');
+      h.lead.Stage='won';
+      h.dueNow('follow1');
+      await airRunDueJobs(h.env);
+      assert.equal(h.cw.length,c0);
+      assert.ok(!h.jobs().some(j=>j.kind==='follow1'));
+    }finally{h.done();}
+  });
+
+  test('🔔 Alert if cheaper → checked daily; a drop sends the new price and the flights', async()=>{
+    const h=await harness({client:{lt_airindia_followups:false}});
+    try{
+      await h.toFlights();
+      const r=await h.say('AIR:alert');
+      assert.match(r.turn.text,/^Done 🔔 I'll message you if CCJ → DXB on .* gets cheaper than INR 21,000\.$/);
+      assert.ok(h.jobs().some(j=>j.kind==='alert'));
+      h.customerWrote(60);
+      h.dueNow('alert');
+      await airRunDueJobs(h.env);
+      assert.ok(h.jobs().find(j=>j.kind==='alert').due_at>Date.now()+3600000,'no drop: checked again tomorrow');
+      h.setFares(25000,18000);
+      h.dueNow('alert');
+      const c0=h.cw.length;
+      await airRunDueJobs(h.env);
+      assert.ok(h.cw.slice(c0).some(t=>/^🔔 Price drop! CCJ → DXB on .* is now INR 18,000 \(was INR 21,000\)\./.test(t)),h.cw.slice(c0).join(' | '));
+      assert.equal(JSON.parse(h.jobs().find(j=>j.kind==='alert').payload_json).best,18000);
+    }finally{h.done();}
+  });
+
+  test('returning customer: "Same route again?" → the date → the trip card with the same travellers', async()=>{
+    const h=await harness();
+    try{
+      h.state.qualAnswers={origin:'CCJ',destination:'DXB',adults:'2',children:'1',infants:'0'};
+      let r=await h.say('AIR:book');
+      assert.equal(r.turn.text,'Welcome back 👋 Same route again?\nCCJ → DXB · 2 adults, 1 child');
+      assert.ok(h.cw.some(t=>/Welcome back 👋 Same route again\?/.test(t)),'sent with its two buttons');
+      r=await h.say('AIR:repeat');
+      assert.match(r.turn.text,/^Great 👍 When do you travel\?/);
+      const d=new Date(`${h.date}T00:00:00Z`).toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'UTC'});
+      await h.say(d);
+      const card=h.meta.at(-1).body.interactive;
+      assert.equal(card.header.text,'✈️ Your trip');
+      assert.match(card.body.text,/2 adults, 1 child/);
+      // ✏️ New trip → the normal form, not "Same route?" again.
+      r=await h.say('AIR:newtrip');
+      assert.doesNotMatch(r.turn.text||'',/Same route/);
+    }finally{h.done();}
+  });
+
+  test('travel soon / 3+ travellers → 🔥 note for the team', async()=>{
+    const h=await harness();
+    try{
+      await h.say('AIR:newtrip');
+      await h.say(`CCJ to DXB, ${futureDate(2)}, 3 adults`);
+      assert.ok(h.cw.some(t=>/^🔥 Hot lead — travelling in 2 days · 3 travellers — CCJ → DXB/.test(t)),h.cw.join(' | '));
+    }finally{h.done();}
+  });
+
+  test('passenger form submitted → note for the team, thank-you to the customer', async()=>{
+    const h=await harness();
+    try{
+      await airFormSubmitted(h.env,h.c,7,{phone:PHONE,convId:'88'},{form_kind:'passengers',lead_name:'Asha K',lead_dob:'1990-01-01',lead_passport:'p1234567',email:'asha@example.com'});
+      assert.ok(h.cw.some(t=>/^🧾 Passenger details \(from the WhatsApp form\)\nName: Asha K\nDOB: 1990-01-01\nPassport: P1234567/.test(t)),h.cw.join(' | '));
+      assert.ok(h.cw.includes('Thanks 👍 Got the passenger details — our team will send your ticket here.'));
+    }finally{h.done();}
+  });
+
+  test('passenger form: "always" sends it after the chosen flight; "manual" only when the team tickets', async()=>{
+    const h=await harness({client:{lt_airindia_pax_form:'always'}});
+    try{
+      await h.toFlights();
+      await h.say('AIR:fare:0');
+      assert.ok(h.meta.some(m=>m.body.interactive?.type==='cta_url'),'Continue booking');
+      assert.ok(h.cw.some(t=>/^To issue your ticket, please send for each traveller/.test(t)),'the questions as text (no native form here)');
+    }finally{h.done();}
+    const m=await harness();
+    try{
+      await m.toFlights();
+      await m.say('AIR:fare:0');
+      assert.ok(!m.cw.some(t=>/To issue your ticket/.test(t)),'online checkout: not asked');
+    }finally{m.done();}
+  });
+
+  test('outside office hours the handover says when the team is back', async()=>{
+    const hourNow=Number(new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Kolkata',hour:'numeric',hourCycle:'h23'}).format(new Date()))%24;
+    const h=await harness({client:{lt_airindia_office_hours:true,lt_airindia_office_start:(hourNow+2)%24,lt_airindia_office_end:(hourNow+4)%24}});
+    try{
+      const r=await engineHandleAirIndia(h.env,h.c,7,h.state,PHONE,'','AIR:agent','text');
+      assert.match(r.turn.text,/^Sure 👍 Our staff will call you shortly 📞\nOur team is back at .* 🕘/);
+    }finally{h.done();}
+  });
+
+  test('unanswered questions → report; a saved answer is used by the bot next time', async()=>{
+    const h=await harness();
+    try{
+      await h.say('hi');
+      h.ai={known:false,answer:'',topic:'Canton fair',kind:'business',book:false,agent:false};
+      const r=await engineHandleAirIndia(h.env,h.c,7,h.state,PHONE,'','Do you arrange Canton fair passes?','text');
+      assert.equal(r.silent,true);
+      let rep=await (await h.call('/live-travel/airindia/report?days=7')).json();
+      assert.equal(rep.funnel[0].step,'menu');
+      assert.equal(rep.funnel[0].n,1);
+      const q=rep.unanswered.find(x=>x.question==='Do you arrange Canton fair passes?');
+      assert.ok(q,JSON.stringify(rep.unanswered));
+      assert.equal((await h.call('/live-travel/airindia/unanswered','POST',{id:q.id,answer:''})).status,400);
+      assert.equal((await h.call('/live-travel/airindia/unanswered','POST',{id:q.id,answer:'Yes — AED 150 per pass, we arrange it in 2 days.'})).status,200);
+      rep=await (await h.call('/live-travel/airindia/report?days=7')).json();
+      assert.ok(!rep.unanswered.some(x=>x.id===q.id));
+      assert.equal(rep.answered[0].answer,'Yes — AED 150 per pass, we arrange it in 2 days.');
+      h.gemini.length=0;
+      await engineHandleAirIndia(h.env,h.c,7,h.state,PHONE,'','Canton fair pass price?','text');
+      assert.ok(h.gemini.some(b=>b.includes('AED 150 per pass')),'the team answer is in the prompt');
+    }finally{h.done();}
+  });
+
+  test('booked trip: check-in reminder the day before — outside the 24-hour window it goes to the team, or the template', async()=>{
+    const h=await harness();
+    try{
+      await h.toFlights();
+      h.lead.Stage='won';
+      h.dueNow('checkin');
+      let c0=h.cw.length;
+      await airRunDueJobs(h.env);
+      assert.ok(h.cw.slice(c0).some(t=>/^⏰ Not sent — the customer is outside WhatsApp's 24-hour window and no template is set/.test(t)&&/Reminder: your flight/.test(t)),h.cw.slice(c0).join(' | '));
+      // With the template saved: sent by template.
+      h.c.lt_airindia_template='trip_update_v1';
+      await h.toFlights();
+      h.dueNow('checkin');
+      const m0=h.meta.length;
+      await airRunDueJobs(h.env);
+      const tpl=h.meta.slice(m0).find(m=>m.body.type==='template');
+      assert.equal(tpl.body.template.name,'trip_update_v1');
+      assert.deepEqual(tpl.body.template.components[0].parameters.map(p=>p.text).slice(0,1),['Asha']);
+      assert.match(tpl.body.template.components[0].parameters[1].text,/^✈️ Reminder: your flight CCJ → DXB is tomorrow\./);
+    }finally{h.done();}
+  });
+
+  test('a customer writing in Malayalam gets the menu in Malayalam', async()=>{
+    const h=await harness();
+    try{
+      await h.say('ഹലോ');
+      const menu=h.meta.map(m=>m.body.interactive).filter(Boolean).at(-1);
+      assert.equal(menu.body.text,'[ML] translated');
+    }finally{h.done();}
+  });
+
+  test('an English-typing customer on a Malayalam account stays in English; taps keep the last language', async()=>{
+    const h=await harness({client:{language:'ml'}});
+    try{
+      await h.say('hello there');
+      assert.notEqual(h.meta.map(m=>m.body.interactive).filter(Boolean).at(-1).body.text,'[ML] translated');
+      await h.say('ഹലോ');
+      await h.say('AIR:menu');
+      assert.equal(h.meta.map(m=>m.body.interactive).filter(Boolean).at(-1).body.text,'[ML] translated');
+    }finally{h.done();}
+  });
+
+  test('settings: extras save and bad values are refused', async()=>{
+    const h=await harness();
+    try{
+      let r=await h.call('/live-travel/travel-settings','PUT',{lt_airindia_followups:false,lt_airindia_pax_form:'always',lt_airindia_office_start:8});
+      const d=await r.json();
+      assert.equal(r.status,200,JSON.stringify(d));
+      assert.equal(d.lt_airindia_followups,false);
+      assert.equal(d.lt_airindia_pax_form,'always');
+      assert.equal(d.lt_airindia_office_start,8);
+      assert.equal((await h.call('/live-travel/travel-settings','PUT',{lt_airindia_followups:'no'})).status,400);
+      assert.equal((await h.call('/live-travel/travel-settings','PUT',{lt_airindia_pax_form:'sometimes'})).status,400);
+      assert.equal((await h.call('/live-travel/travel-settings','PUT',{lt_airindia_office_end:25})).status,400);
+    }finally{h.done();}
+  });
+});

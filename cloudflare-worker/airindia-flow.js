@@ -639,6 +639,10 @@ export function airDecide(state, text, {human=true, today=new Date()}={}){
     if(kind==='agent') return human?{type:'agent'}:{type:'welcome',resume:true};
     if(kind==='topic'&&AIR_TOPICS[a]) return {type:'topic',key:a};
     if(kind==='proceed') return st?.details?{type:'proceed'}:{type:'welcome',resume:true};
+    if(kind==='alert') return st?.details&&Array.isArray(st.offers)&&st.offers.length?{type:'alert'}:{type:'welcome',resume:true};
+    if(kind==='repeat') return st?.repeat?{type:'repeat'}:{type:'form'};
+    if(kind==='newtrip') return {type:'form',fresh:true};
+    if(kind==='nothanks') return {type:'nothanks'};
     if(kind==='fare'){
       const i=Number(a);
       return ['flights','chosen'].includes(st?.step)&&Array.isArray(st.offers)&&st.offers[i]?{type:'fare',index:i}:{type:'welcome',resume:true};
@@ -655,10 +659,204 @@ export function airDecide(state, text, {human=true, today=new Date()}={}){
     const i=airFarePick(st.offers,t);
     if(i>=0) return {type:'fare',index:i};
   }
+  // ✅ Same route → the reply is just the date(s): the saved route and travellers fill the rest.
+  if((st.step==='repeat_date'||st.step==='repeat_ask')&&st.repeat&&!airParseTyped(t,today)){
+    const f=airParseTyped(`${st.repeat.origin} to ${st.repeat.destination} ${t}`,today);
+    if(f?.date) return {type:'details',details:{...f,origin:st.repeat.origin,destination:st.repeat.destination,adults:st.repeat.adults,children:st.repeat.children,infants:st.repeat.infants}};
+  }
   // Travel details typed — after "Book a flight", or a route anywhere ("AUH to KUT 25th").
   if(st.step==='form'||airIsFlightAsk(t)){
     const f=airParseTyped(t,today);
     if(f) return {type:'details',details:f};
   }
   return {type:'ai'};
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   EXTRAS (Travel Settings → 🧭 Chat Style → Airindia → ✨ Extras), each on by default and each
+   with its own switch:
+     followups      — a customer who saw flights / a booking link but didn't book gets one short
+                      reminder ~30 min later and one the next day, with the fare checked again
+     visa_offer     — after a flight search, one line offering the destination's visa from the Visa
+                      Catalogue
+     price_alerts   — 🔔 "Tell me if it gets cheaper" under the flights: checked daily
+     cross_sell     — after a flight is chosen, matching hotels / packages / insurance from the
+                      catalogues
+     hot_alerts     — travel within 7 days or 3+ travellers → the assigned staff member is alerted
+     pax_form       — a 🧾 Passenger details form (names as on passport, DOB, passport no.):
+                      'manual' when the team tickets, 'always', or 'off'
+     office_hours   — outside office hours the staff messages say when the team is back
+     repeat         — a returning customer gets "Same route again?" (one tap + the date)
+     match_language — every bot message goes in the customer's language
+     trip_messages  — check-in reminder the day before departure and a safe-trip note on the day,
+                      for bookings the team marked Won / Booked
+   template / template_lang — an approved WhatsApp template ({{1}} name, {{2}} message) for any of
+   these that falls outside WhatsApp's 24-hour window; without one those go to the team instead.
+   ═══════════════════════════════════════════════════════════════════════════ */
+export const AIR_PAX_FORM_MODES=['manual','always','off'];
+export const AIR_EXTRA_SWITCHES=['followups','visa_offer','price_alerts','cross_sell','hot_alerts','office_hours','repeat','match_language','trip_messages'];
+export const AIR_EXTRAS_DEFAULTS={
+  ...Object.fromEntries(AIR_EXTRA_SWITCHES.map(k=>[`lt_airindia_${k}`,true])),
+  lt_airindia_pax_form:'manual',lt_airindia_office_start:9,lt_airindia_office_end:21,
+  lt_airindia_template:'',lt_airindia_template_lang:'en',
+};
+const yn=(v,def)=>v==null||v===''?def:typeof v==='boolean'?v:/^(yes|true|1|on)$/i.test(String(v).trim());
+const hour=(v,def)=>{ const n=Number(v); return Number.isInteger(n)&&n>=0&&n<=24?n:def; };
+export function airExtrasNormalize(raw={}){
+  const d=AIR_EXTRAS_DEFAULTS;
+  return {
+    ...Object.fromEntries(AIR_EXTRA_SWITCHES.map(k=>[`lt_airindia_${k}`,yn(raw?.[`lt_airindia_${k}`],true)])),
+    lt_airindia_pax_form:AIR_PAX_FORM_MODES.includes(String(raw?.lt_airindia_pax_form||''))?String(raw.lt_airindia_pax_form):d.lt_airindia_pax_form,
+    lt_airindia_office_start:hour(raw?.lt_airindia_office_start,d.lt_airindia_office_start),
+    lt_airindia_office_end:hour(raw?.lt_airindia_office_end,d.lt_airindia_office_end),
+    lt_airindia_template:String(raw?.lt_airindia_template||'').trim().toLowerCase().replace(/[^a-z0-9_]/g,'').slice(0,512),
+    lt_airindia_template_lang:String(raw?.lt_airindia_template_lang||'').trim().replace(/[^A-Za-z_]/g,'').slice(0,15)||'en',
+  };
+}
+// Is an extra switched on for this client (settings merged onto c)? Missing = on.
+export function airExtraOn(c, key){ return yn(c?.[`lt_airindia_${key}`],true); }
+
+// ── Office hours ────────────────────────────────────────────────────────────
+// {open, back} — back = "9 AM" when closed. hourNow is the local hour (0–23).
+const ampm=h=>h===0||h===24?'12 AM':h===12?'12 PM':h<12?`${h} AM`:`${h-12} PM`;
+export function airOfficeState(c, hourNow){
+  if(!airExtraOn(c,'office_hours')) return {open:true,back:''};
+  const s=hour(c?.lt_airindia_office_start,9),e=hour(c?.lt_airindia_office_end,21);
+  if(s===e) return {open:true,back:''};
+  const open=s<e?(hourNow>=s&&hourNow<e):(hourNow>=s||hourNow<e);
+  return {open,back:open?'':ampm(s)};
+}
+export function airClosedLine(back){ return back?`Our team is back at ${back} 🕘 — we'll get back to you then.`:''; }
+
+// ── Hot leads ───────────────────────────────────────────────────────────────
+// Why a trip is hot ('' when it isn't): travel within 7 days, or 3+ travellers.
+export function airHotReason(f, today=new Date()){
+  if(!f?.date) return '';
+  const days=Math.round((Date.parse(`${f.date}T00:00:00Z`)-Date.parse(today.toISOString().slice(0,10)+'T00:00:00Z'))/86400000);
+  const pax=(Number(f.adults)||0)+(Number(f.children)||0)+(Number(f.infants)||0);
+  const why=[];
+  if(days>=0&&days<=7) why.push(days===0?'travelling today':days===1?'travelling tomorrow':`travelling in ${days} days`);
+  if(pax>=3) why.push(`${pax} travellers`);
+  return why.length?`${why.join(' · ')} — ${f.origin} → ${f.destination}, ${airShortDate(f.date)}`:'';
+}
+
+// ── Follow-ups (customer saw flights / a link and stopped) ──────────────────
+export const AIR_FOLLOWUP_STEPS=['flights','chosen','portal'];
+// First ~30 min after, second ~20 h after (still inside WhatsApp's 24-hour window).
+export const AIR_FOLLOWUP_DELAYS_MS=[30*60000,20*3600000];
+export function airBestOffer(offers){
+  return (offers||[]).filter(o=>Number(o?.total)>0).sort((a,b)=>Number(a.total)-Number(b.total))[0]||null;
+}
+// n = 1 or 2. price / was = formatted money ('' when unknown); dropped when the fare fell.
+export function airFollowupText(n, f, {price='', was='', dropped=false}={}){
+  const trip=`${f.origin} → ${f.destination} on ${airShortDate(f.date)}`;
+  if(dropped&&price) return `Good news 🎉 ${trip} dropped to ${price}${was?` (was ${was})`:''}.\nShall I book it? 👇`;
+  if(n===1) return price?`Still thinking? 🙂 ${trip} is ${price} right now.\nShall I book it? 👇`:`Still planning ${trip}? 🙂 Your booking link is ready 👇`;
+  return price?`Hi again 👋 Seats for ${trip} can sell out — it's ${price} now.\nWant to go ahead? 👇`:`Hi again 👋 Seats for ${trip} can sell out. Want to go ahead? 👇`;
+}
+export const AIR_FARE_CHANGED_TEXT='That fare has changed — here are the latest 👇';
+
+// ── Price-drop alerts ───────────────────────────────────────────────────────
+export const AIR_ALERT_ROW={title:'🔔 Alert if cheaper',value:`${AIR_PREFIX}alert`,description:'I\'ll message you if the fare drops'};
+export function airAlertSetText(f, price=''){
+  return `Done 🔔 I'll message you if ${f.origin} → ${f.destination} on ${airShortDate(f.date)} gets cheaper${price?` than ${price}`:''}.`;
+}
+export function airAlertDropText(f, price, was){
+  return `🔔 Price drop! ${f.origin} → ${f.destination} on ${airShortDate(f.date)} is now ${price}${was?` (was ${was})`:''}.\nWant me to book it? 👇`;
+}
+// A drop worth a message: at least 2% and 1 unit cheaper.
+export function airIsPriceDrop(now, was){ const a=Number(now),b=Number(was); return a>0&&b>0&&a<=b*0.98&&b-a>=1; }
+
+// ── Visa offer after a flight search ────────────────────────────────────────
+// Destination city / airport → country, so "TBS" finds the Georgia visa.
+const AIR_COUNTRY_OF={
+  DXB:'UAE dubai',AUH:'UAE abu dhabi',SHJ:'UAE sharjah',DWC:'UAE dubai',RKT:'UAE',FJR:'UAE',
+  DOH:'Qatar',BAH:'Bahrain',KWI:'Kuwait',MCT:'Oman muscat',SLL:'Oman salalah',RUH:'Saudi',JED:'Saudi umrah',MED:'Saudi umrah',DMM:'Saudi',
+  TBS:'Georgia tbilisi',KUT:'Georgia kutaisi',BUS:'Georgia batumi',GYD:'Azerbaijan baku',EVN:'Armenia yerevan',
+  IST:'Turkey',SAW:'Turkey',AYT:'Turkey',BKK:'Thailand',DMK:'Thailand',HKT:'Thailand',KUL:'Malaysia',SIN:'Singapore',
+  DPS:'Indonesia bali',CGK:'Indonesia',MLE:'Maldives',CMB:'Sri Lanka',KTM:'Nepal',CAI:'Egypt',AMM:'Jordan',
+  LHR:'UK',LGW:'UK',MAN:'UK',CDG:'Schengen france',FRA:'Schengen germany',AMS:'Schengen',FCO:'Schengen italy',ZRH:'Schengen switzerland',
+  JFK:'USA',EWR:'USA',ORD:'USA',IAD:'USA',YYZ:'Canada',SYD:'Australia',MEL:'Australia',ALA:'Kazakhstan almaty',TAS:'Uzbekistan',
+  HKG:'Hong Kong',NRT:'Japan',HND:'Japan',ICN:'Korea',MNL:'Philippines',SGN:'Vietnam',HAN:'Vietnam',
+};
+// Words to look the destination's visa up by: its code's country, its city, what was typed.
+export function airVisaWords(destination, cityOf=()=>''){
+  const d=String(destination||'').trim();
+  const code=/^[A-Z]{3}$/.test(d)?d:'';
+  return [...new Set([AIR_COUNTRY_OF[code]||'',code?cityOf(code):d].join(' ').toLowerCase().split(/\s+/).filter(w=>w.length>2))].join(' ');
+}
+export function airVisaOfferText(title){ return `Need a visa too? 🛂 We do *${title}*.`; }
+export const AIR_VISA_ROWS=(row)=>[{title:'🛂 Visa details',value:`TPORTAL:visas:${row.id}`},{title:'No, thanks',value:`${AIR_PREFIX}nothanks`}];
+
+// ── Cross-sell after a flight is chosen ─────────────────────────────────────
+export const AIR_CROSS_WORDS=/\b(?:hotel|stay|resort|insurance|holiday|package|tour|transfer|sightseeing)\b/i;
+export function airCrossSellText(dest){ return `Need a hotel, package or travel insurance${dest?` in ${dest}`:''} too? 🏨`; }
+
+// ── Passenger details form ──────────────────────────────────────────────────
+export const AIR_PAX_SCREEN='PASSENGERS';
+export const AIR_PAX_FORM_VERSION='1';
+export function airPaxFlowJson(){
+  const fields=[
+    {type:'TextInput',name:'lead_name',label:'Full name (as on passport)','input-type':'text',required:true},
+    {type:'DatePicker',name:'lead_dob',label:'Date of birth',required:true},
+    {type:'TextInput',name:'lead_passport',label:'Passport number','input-type':'text',required:true},
+    {type:'TextInput',name:'nationality',label:'Nationality','input-type':'text',required:false},
+    {type:'TextInput',name:'email',label:'Email (for the e-ticket)','input-type':'email',required:false},
+    {type:'TextArea',name:'others',label:'Other travellers (name, DOB, passport — one per line)',required:false},
+  ];
+  return {
+    version:'3.0',data_api_version:'3.0',
+    routing_model:{[AIR_PAX_SCREEN]:['SUCCESS'],SUCCESS:[]},
+    screens:[
+      {id:AIR_PAX_SCREEN,title:'Passenger details',terminal:false,data:{},
+        layout:{type:'SingleColumnLayout',children:[
+          {type:'Form',name:'form',children:[
+            ...fields,
+            {type:'Footer',label:'Send','on-click-action':{name:'data_exchange',payload:{form_kind:'passengers',...Object.fromEntries(fields.map(f=>[f.name,'${form.'+f.name+'}']))}}},
+          ]},
+        ]}},
+      {id:'SUCCESS',title:'Thank you',terminal:true,success:true,data:{},layout:{type:'SingleColumnLayout',children:[
+        {type:'TextBody',text:'Thanks! Our team will use these details for your ticket.'},
+      ]}},
+    ],
+  };
+}
+export function airPaxInviteText(){ return 'To issue your ticket, please send the passenger details 👇'; }
+export function airPaxTextFallback(){ return 'To issue your ticket, please send for each traveller:\n• Full name (as on passport)\n• Date of birth\n• Passport number'; }
+export function airPaxClean(raw={}){
+  const s=(v,n)=>String(v||'').replace(/\s+/g,' ').trim().slice(0,n);
+  return {name:s(raw.lead_name,80),dob:s(raw.lead_dob,20),passport:s(raw.lead_passport,20).toUpperCase(),nationality:s(raw.nationality,40),email:s(raw.email,120),
+    others:String(raw.others||'').replace(/\r/g,'').trim().slice(0,800)};
+}
+export function airPaxNote(p){
+  return ['🧾 Passenger details (from the WhatsApp form)',`Name: ${p.name}`,`DOB: ${p.dob}`,`Passport: ${p.passport}`,
+    ...(p.nationality?[`Nationality: ${p.nationality}`]:[]),...(p.email?[`Email: ${p.email}`]:[]),...(p.others?[`Other travellers:\n${p.others}`]:[])].join('\n');
+}
+export const AIR_PAX_DONE_TEXT='Thanks 👍 Got the passenger details — our team will send your ticket here.';
+
+// ── Returning customers ─────────────────────────────────────────────────────
+// The last trip saved on the lead (airQualAnswers) → a route to offer again, or null.
+export function airLastRoute(qual={}){
+  const o=String(qual?.origin||'').trim(),d=String(qual?.destination||'').trim();
+  if(!o||!d) return null;
+  const n=(v,def)=>{ const x=parseInt(v,10); return Number.isFinite(x)&&x>=0?x:def; };
+  return {origin:o,destination:d,adults:Math.max(1,n(qual.adults,1)),children:n(qual.children,0),infants:n(qual.infants,0)};
+}
+export function airRepeatText(r){ return `Welcome back 👋 Same route again?\n${r.origin} → ${r.destination} · ${paxShort(r)}`; }
+export const AIR_REPEAT_BUTTONS=[{title:'✅ Same route',value:`${AIR_PREFIX}repeat`},{title:'✏️ New trip',value:`${AIR_PREFIX}newtrip`}];
+export const AIR_REPEAT_DATE_TEXT='Great 👍 When do you travel? (e.g. 25 Dec — or "25 Dec, return 2 Jan")';
+
+// ── Funnel (Travel Settings → Airindia → 📊 Report) ─────────────────────────
+export const AIR_FUNNEL_STEPS=['menu','form','card','flights','chosen','checkout','booked'];
+export const AIR_FUNNEL_LABELS={menu:'Menu opened',form:'Form sent',card:'Trip details in',flights:'Flights shown',chosen:'Flight chosen',checkout:'Booking link sent',booked:'Booked'};
+export function airFunnelRows(counts={}){
+  const top=Number(counts[AIR_FUNNEL_STEPS[0]])||0;
+  return AIR_FUNNEL_STEPS.map(k=>{ const n=Number(counts[k])||0; return {step:k,label:AIR_FUNNEL_LABELS[k],n,pct:top?Math.round(n/top*100):0}; });
+}
+
+// ── Travel-day messages ─────────────────────────────────────────────────────
+export function airCheckinText(f, flight=''){ return `✈️ Reminder: your flight${flight?` ${flight}`:''} ${f.origin} → ${f.destination} is tomorrow. Online check-in is usually open now — keep your passport handy 🛂`; }
+export function airSafeTripText(){ return 'Have a safe trip today 🧳✈️ We\'re here if you need anything.'; }
+export function airIsBookedLead(lead){
+  return /^(?:won|converted|booked|ticketed|confirmed)$/i.test(String(lead?.Stage||'').trim())||/\b(?:booked|ticketed|confirmed)\b/i.test(String(lead?.TripStatus||''));
 }

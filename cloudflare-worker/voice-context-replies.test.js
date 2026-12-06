@@ -67,7 +67,7 @@ test('Airindia: the AI sees 6 recent messages with staff marked; voice notes go 
   const env={DB:new D1Database()},realFetch=globalThis.fetch;
   globalThis.fetch=async(url)=>String(url).startsWith('https://cw.test/')?new Response('{"id":1}'):new Response('{}',{status:404});
   try{
-    const c={Id:9,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw'};
+    const c={Id:9,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',lt_airindia_office_hours:false,chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw'};
     const r=await engineHandleAirIndia(env,c,9,{convId:'1',stage:'new'},'+911','','hi','voice');
     assert.match(r.turn.text, /^Hi 👋 Welcome to \*Tripcod\*/, 'a voice "hi" gets the welcome');
     assert.equal(await engineHandleAirIndia(env,c,9,{convId:'1',stage:'new'},'+911','','(SYSTEM NOTE — NOT THE CUSTOMER\'S WORDS: transcription failed)','voice'), null);
