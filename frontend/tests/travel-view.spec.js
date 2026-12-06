@@ -314,3 +314,19 @@ for (const tz of ['Asia/Kolkata', 'Asia/Dubai', 'America/New_York']) {
     });
   });
 }
+
+test.describe('travel Today — lazy analytics', () => {
+  test.use({ viewport: { width: 1400, height: 120 } });
+  test('Inquiry analytics stays a skeleton until scrolled near, then fills in', async ({ page }) => {
+    await openTravel(page, { industry: 'travel', ta_enabled: 'Yes' });
+    const card = page.locator('#tvAnalytics');
+    await page.waitForTimeout(300);
+    const top = await card.evaluate((el) => el.getBoundingClientRect().top);
+    expect(top).toBeGreaterThan(120 + 200); // further than the 200px look-ahead
+    await expect(card.locator('.tva-sk')).toHaveCount(1);
+    await card.scrollIntoViewIfNeeded();
+    await expect(card.locator('.tva-tile').first()).toBeVisible();
+    await expect(card.locator('.tva-sk')).toHaveCount(0);
+    await expect(card).toHaveClass(/tva-in/);
+  });
+});
