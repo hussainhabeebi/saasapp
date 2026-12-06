@@ -36,11 +36,11 @@ describe('aiReplyDecide', ()=>{
     const later=aiReplyDecide(row, {}, NOW+3*DAY);
     assert.equal(later.allowed, false); assert.equal(later.reason, 'trial-ended');
   });
-  test('plan limits: ₹899 none, ₹1999 3, ₹3999 5, ₹6999 10', ()=>{
-    assert.deepEqual(AI_PLAN_CHANNELS, {basic:0, standard:3, business_intelligence:5, marketing_pro:10});
+  test('plan limits: Basic none, ₹1999 3, BI ₹5,999 8, ₹6999 10', ()=>{
+    assert.deepEqual(AI_PLAN_CHANNELS, {basic:0, standard:3, business_intelligence:8, marketing_pro:10});
     const basic=aiReplyDecide(v1(), {plan_tier:'basic', plan_status:'active'}, NOW);
     assert.equal(basic.allowed, false); assert.equal(basic.reason, 'plan-no-ai');
-    for(const [tier, n] of [['standard',3],['business_intelligence',5],['marketing_pro',10]]){
+    for(const [tier, n] of [['standard',3],['business_intelligence',8],['marketing_pro',10]]){
       const d=aiReplyDecide(v1(), {plan_tier:tier, plan_status:'active'}, NOW);
       assert.equal(d.allowed, true); assert.equal(d.limit, n);
     }

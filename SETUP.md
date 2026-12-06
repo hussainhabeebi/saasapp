@@ -2571,22 +2571,27 @@ access. Change it from Admin → Billing → Manage instead.
 (`CONFIG.BILLING_GATEWAY` in `dashboard.html`). Stripe INR prices are never offered: `/billing/plans`
 drops them, `/billing/checkout-subscription` refuses them, and the tier catalog ignores them.
 
-**Current list prices** (`CONFIG.BILLING_PRICE_LIST`; INR includes 18% GST):
+**Current list prices** (`CONFIG.BILLING_PRICE_LIST`; INR includes 18% GST). Changed Dec 2026 for
+new signups: Basic ₹699 + GST / AED 49 (was ₹1,060 / AED 99) and Business Intelligence ₹5,999 with
+12 users / 8 channels (was ₹4,718, 8 users / 5 channels). Existing subscribers stay on the Razorpay
+plan or Stripe price they signed up on; old Basic AED 99 still maps to Basic via
+`PLAN_TIER_AED_LEGACY_PRICES`. The AED lookup-key price is replaced automatically when its amount
+no longer matches `PLAN_TIER_AED_PRICES` (`transfer_lookup_key`, old price archived).
 
 | Tier | INR (Razorpay) | Razorpay payment page | AED (Stripe) |
 |---|---|---|---|
-| Basic | ₹1,060 | https://rzp.io/rzp/iDQDwal | AED 99 |
+| Basic | ₹825 (₹699 + GST) | — (old ₹1,060 link retired; new page needed) | AED 49 |
 | Standard | ₹2,358 | https://rzp.io/rzp/kFf6wBWd | AED 199 |
-| Business Intelligence | ₹4,718 | https://rzp.io/rzp/vEp4KXX9 | AED 299 |
+| Business Intelligence | ₹5,999 | — (old ₹4,718 link retired; new page needed) | AED 299 |
 | Enterprise | ₹6,999 | — (no link yet; "Talk to us" until a Razorpay plan exists) | AED 399 |
 
 Create Razorpay **subscription plans** at these amounts (Admin → Plans → create, monthly,
-amounts 1060 / 2358 / 4718 / 6999 INR, tier set) so customers are debited automatically by UPI AutoPay /
+amounts 825 / 2358 / 5999 / 6999 INR, tier set) so customers are debited automatically by UPI AutoPay /
 e-mandate. Until a tier has a visible Razorpay plan, INR customers see the payment-page link
 for that tier instead (a one-off payment, not a recurring deduction).
 
 **AED (Stripe) is self-provisioning.** A Stripe AED price maps to a tier by `plan_tier` metadata,
-then by its name, then by its amount (99 / 199 / 299 / 399 AED → Basic / Standard / Business
+then by its name, then by its amount (49 / 199 / 299 / 399 AED → Basic / Standard / Business
 Intelligence / Enterprise — `PLAN_TIER_AED_PRICES` in worker.js). If any tier still has no AED
 price, the Worker creates it in Stripe the first time plans are read: product `lv_plan_<tier>`
 and a monthly AED price with lookup_key `lv_plan_<tier>_aed_monthly` (idempotent — fixed ids).
@@ -10108,9 +10113,9 @@ keep AI Reply on every channel, exactly as before.
 | Situation (new clients) | AI Reply |
 |---|---|
 | No active plan, first 15 days after signup | On, up to 3 channels |
-| ₹899 Basic (`basic`) active | Off — CRM and Broadcast only |
+| Basic ₹699 + GST (`basic`) active | Off — CRM and Broadcast only, 1 channel |
 | ₹1999 Standard (`standard`) active | Up to 3 channels |
-| ₹3999 Business Intelligence (`business_intelligence`) active | Up to 5 channels |
+| ₹5,999 Business Intelligence (`business_intelligence`) active | Up to 8 channels |
 | ₹6999 Enterprise (`marketing_pro`) active | Up to 10 channels |
 | A paid AI plan stops being active (Stripe/Razorpay past_due, cancelled…, or a manual plan past its end date) | On for 15 more days (grace, once per lapse), then off |
 | Admin "Allow manually" | On until the chosen date (or no end), plan channel limit if a plan is set |

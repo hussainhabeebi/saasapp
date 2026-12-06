@@ -659,7 +659,7 @@ body{font-family:var(--body);background:var(--bg);color:var(--ink);min-height:10
           <option value="">Legacy — unlimited (default, grandfathered)</option>
           <option value="basic">Basic — 1 user, 1 channel</option>
           <option value="standard">Standard — 3 users, 2 channels</option>
-          <option value="business_intelligence">Business Intelligence — 8 users, 5 channels</option>
+          <option value="business_intelligence">Business Intelligence — 12 users, 8 channels</option>
           <option value="marketing_pro">Enterprise — 15 users, 10 channels</option>
         </select>
         <div class="field-note">Moving a client off "Legacy" applies real limits immediately — only do this for a client who's actually on a paid tier. This field can't be changed by the client themselves.</div>
@@ -765,7 +765,7 @@ body{font-family:var(--body);background:var(--bg);color:var(--ink);min-height:10
         </div>
         <input type="text" id="ai-reply-reason" placeholder="Reason (saved in the change history)" style="margin-top:8px;width:100%">
         <div id="ai-reply-log" style="font-size:12px;color:var(--muted);margin-top:8px"></div>
-        <small style="color:var(--muted);display:block;margin-top:6px">These buttons save straight away (no need to press Save Changes). When AI Reply is off or not allowed, messages still reach the CRM — only the AI reply is skipped. Plans: ₹899 no AI Reply · ₹1999 3 channels · ₹3999 5 · ₹6999 10. New clients get 15 free days, and 15 more days if a paid plan stops being active.</small>
+        <small style="color:var(--muted);display:block;margin-top:6px">These buttons save straight away (no need to press Save Changes). When AI Reply is off or not allowed, messages still reach the CRM — only the AI reply is skipped. Plans: Basic ₹699 + GST no AI Reply · ₹1999 3 channels · BI ₹5,999 8 · ₹6999 10. New clients get 15 free days, and 15 more days if a paid plan stops being active.</small>
       </div>
 
       <div id="save-status"></div>
@@ -1454,7 +1454,7 @@ const AI_STATUS_LABELS = {
   trial: '🟡 On — free trial',
   grace: '🟠 On — plan inactive, grace period',
   expired: '⛔ Off — free period ended (CRM still works)',
-  plan_no_ai: '⛔ Off — plan has no AI Reply (₹899)',
+  plan_no_ai: '⛔ Off — plan has no AI Reply (Basic)',
   off: '⛔ Off — switched off by admin',
 };
 function renderAiReply(d) {

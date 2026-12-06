@@ -137,16 +137,21 @@ const EMAIL_SENDS_TABLE = 'mr5fvzaq97s6etq';
 const PLAN_TIERS = {
   basic:{ label:'Basic', max_users:1, max_channels:1, max_whatsapp:1, soft_leads_month:1000, modules:[] },
   standard:{ label:'Standard', max_users:3, max_channels:2, max_whatsapp:2, soft_leads_month:5000, modules:['appt_enabled','b2b_enabled'] },
-  business_intelligence:{ label:'Business Intelligence', max_users:8, max_channels:5, max_whatsapp:5, soft_leads_month:25000, modules:['appt_enabled','b2b_enabled','ta_enabled','recruit_enabled','hospitality_enabled','hospitality_pro_enabled','real_estate_enabled','matrimonial_enabled','ev_charging_enabled'] },
+  business_intelligence:{ label:'Business Intelligence', max_users:12, max_channels:8, max_whatsapp:8, soft_leads_month:25000, modules:['appt_enabled','b2b_enabled','ta_enabled','recruit_enabled','hospitality_enabled','hospitality_pro_enabled','real_estate_enabled','matrimonial_enabled','ev_charging_enabled'] },
   marketing_pro:{ label:'Enterprise', max_users:15, max_channels:10, max_whatsapp:10, soft_leads_month:0, modules:['appt_enabled','b2b_enabled','ta_enabled','recruit_enabled','hospitality_enabled','hospitality_pro_enabled','real_estate_enabled','matrimonial_enabled','ev_charging_enabled'] }
 };
 // Monthly AED list price per tier (fils) — what Stripe sells each tier for in AED. Also matches a
 // Stripe AED price to its tier by amount when its product name doesn't say which tier it is.
 // Keep in step with CONFIG.BILLING_PRICE_LIST in dashboard.html.
-const PLAN_TIER_AED_PRICES = { basic:9900, standard:19900, business_intelligence:29900, marketing_pro:39900 };
+// Dec 2026: Basic dropped from AED 99 to AED 49 for new signups.
+const PLAN_TIER_AED_PRICES = { basic:4900, standard:19900, business_intelligence:29900, marketing_pro:39900 };
+// Earlier AED list prices still billed to existing subscribers — matched by amount only, never sold.
+const PLAN_TIER_AED_LEGACY_PRICES = { basic:[9900] };
 function planTierForAmount(amount, currency){
   if(String(currency||'').toUpperCase()!=='AED') return '';
-  return Object.keys(PLAN_TIER_AED_PRICES).find(t=>PLAN_TIER_AED_PRICES[t]===Number(amount))||'';
+  const n=Number(amount);
+  return Object.keys(PLAN_TIER_AED_PRICES).find(t=>PLAN_TIER_AED_PRICES[t]===n)
+    ||Object.keys(PLAN_TIER_AED_LEGACY_PRICES).find(t=>PLAN_TIER_AED_LEGACY_PRICES[t].includes(n))||'';
 }
 // Human labels for the module fields PLAN_TIERS.modules refers to — shared by /billing/plan-status
 // (so dashboard.html can render a modules grid without hardcoding this list twice) and the
@@ -12208,7 +12213,7 @@ async function listAllClientRecords(env){
 function stripePriceRow(data, extraMeta){
   return {price_id:data.id, name:data.nickname||data.product?.name||data.id, unit_amount:data.unit_amount, currency:data.currency,
     interval:data.recurring?.interval||'', interval_count:data.recurring?.interval_count||1, active:data.active!==false,
-    metadata:{...(data.product?.metadata||{}), ...(data.metadata||{}), ...(extraMeta||{})}};
+    lookup_key:data.lookup_key||'', metadata:{...(data.product?.metadata||{}), ...(data.metadata||{}), ...(extraMeta||{})}};
 }
 // AED plan prices on Stripe, one per tier, found by lookup_key (lv_plan_<tier>_aed_monthly) — so a
 // tier sells in AED through Stripe Checkout without its price id having to be pasted into
@@ -12229,14 +12234,20 @@ async function ensureStripeAedPlanPrices(env){
   const existing=await stripeAedLookupPrices(env);
   const created=[], errors=[];
   for(const [tier, amount] of Object.entries(PLAN_TIER_AED_PRICES)){
-    if(existing.some(p=>p.metadata.plan_tier===tier)) continue;
+    const cur=existing.find(p=>p.metadata.plan_tier===tier);
+    if(cur && Number(cur.unit_amount)===amount) continue;
     const productId=`lv_plan_${tier}`;
     let prod=await stripeFetch(env, 'GET', `products/${productId}`);
     if(!prod.ok) prod=await stripeFetch(env, 'POST', 'products', {id:productId, name:`Leadvyne ${PLAN_TIERS[tier].label}`, metadata:{plan_tier:tier}});
     if(!prod.ok){ errors.push(`${tier}: ${prod.data?.error?.message||'product failed'}`); continue; }
     const price=await stripeFetch(env, 'POST', 'prices', {product:productId, currency:'aed', unit_amount:amount,
-      recurring:{interval:'month'}, lookup_key:STRIPE_AED_LOOKUP(tier), nickname:PLAN_TIERS[tier].label, metadata:{plan_tier:tier}});
-    if(price.ok) created.push({tier, price_id:price.data.id});
+      recurring:{interval:'month'}, lookup_key:STRIPE_AED_LOOKUP(tier), nickname:PLAN_TIERS[tier].label, metadata:{plan_tier:tier},
+      // A list-price change: move the lookup_key to the new price. Subscribers on the old price keep it.
+      ...(cur?{transfer_lookup_key:true}:{})});
+    if(price.ok){
+      created.push({tier, price_id:price.data.id});
+      if(cur) await stripeFetch(env, 'POST', `prices/${cur.price_id}`, {active:false});
+    }
     else errors.push(`${tier}: ${price.data?.error?.message||'price failed'}`);
   }
   return {ok:!errors.length, created, errors};
@@ -12255,13 +12266,18 @@ async function stripePlanPrices(env){
       })),
       stripeAedLookupPrices(env).catch(()=>[]),
     ]);
-    const out=rows.filter(Boolean);
-    for(const p of lookup) if(!out.some(x=>x.price_id===p.price_id)) out.push(p);
+    // Lookup-key prices first: they are at the current list price, so the plan picker (first price
+    // per tier wins) shows Basic at AED 49 even if STRIPE_PLAN_PRICE_IDS still holds the AED 99 price.
+    const out=[...lookup];
+    for(const p of rows) if(p && !out.some(x=>x.price_id===p.price_id)) out.push(p);
     return out;
   };
   let out=await fetchAll();
   const aedTiers=new Set(out.filter(p=>p.active && String(p.currency).toLowerCase()==='aed').map(p=>p.metadata.plan_tier||guessPlanTier(PLAN_TIERS, p.name, p.metadata)||planTierForAmount(p.unit_amount, 'AED')));
-  if(!_stripeAedEnsured && Object.keys(PLAN_TIER_AED_PRICES).some(t=>!aedTiers.has(t))){
+  // Also re-run when a tier's lookup-key price is at an old list price (e.g. Basic AED 99 → 49).
+  const stale=out.some(p=>p.active && PLAN_TIER_AED_PRICES[p.metadata.plan_tier] && p.lookup_key===STRIPE_AED_LOOKUP(p.metadata.plan_tier)
+    && Number(p.unit_amount)!==PLAN_TIER_AED_PRICES[p.metadata.plan_tier]);
+  if(!_stripeAedEnsured && (stale || Object.keys(PLAN_TIER_AED_PRICES).some(t=>!aedTiers.has(t)))){
     _stripeAedEnsured=ensureStripeAedPlanPrices(env).catch(e=>({ok:false, errors:[String(e?.message||e)]}));
     const r=await _stripeAedEnsured;
     if(r.created?.length) out=await fetchAll();

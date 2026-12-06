@@ -89,12 +89,14 @@ test('INR without Razorpay plans falls back to the Razorpay payment links, never
   });
   await openBilling(page, { Id: 7, authentik_email: 'owner@acme.in', billing_email: 'billing@acme.in' });
   const wrap = page.locator('#billingPricingTableWrap');
-  await expect(wrap).toContainText('₹1,060');
   await expect(wrap).toContainText('₹2,358');
-  await expect(wrap).toContainText('₹4,718');
-  await expect(wrap.locator('a[href="https://rzp.io/rzp/iDQDwal"]')).toHaveCount(1);
   await expect(wrap.locator('a[href="https://rzp.io/rzp/kFf6wBWd"]')).toHaveCount(1);
-  await expect(wrap.locator('a[href="https://rzp.io/rzp/vEp4KXX9"]')).toHaveCount(1);
+  // Basic (₹825) and BI (₹5,999) changed price in Dec 2026; their old payment pages charge the old
+  // amounts, so they are no longer offered.
+  await expect(wrap).not.toContainText('₹1,060');
+  await expect(wrap).not.toContainText('₹4,718');
+  await expect(wrap.locator('a[href="https://rzp.io/rzp/iDQDwal"]')).toHaveCount(0);
+  await expect(wrap.locator('a[href="https://rzp.io/rzp/vEp4KXX9"]')).toHaveCount(0);
   await expect(wrap).not.toContainText('Stripe');
 });
 

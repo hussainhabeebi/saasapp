@@ -1473,9 +1473,12 @@ const CONFIG = {
   // Admin → Billing → Razorpay plans (that's what sets up the recurring AutoPay deduction).
   BILLING_GATEWAY: { INR: 'razorpay', AED: 'stripe' },
   BILLING_PRICE_LIST: {
-    basic:                 { INR: { amount: 106000, link: 'https://rzp.io/rzp/iDQDwal' },  AED: { amount: 9900 } },
+    // Dec 2026 prices for new signups: Basic ₹699 + 18% GST = ₹825 / AED 49; BI ₹5,999 incl. GST / AED 299.
+    // No payment-page link for these two until new Razorpay pages exist at the new amounts (the old
+    // links charge ₹1,060 / ₹4,718).
+    basic:                 { INR: { amount: 82500 },                                         AED: { amount: 4900 } },
     standard:              { INR: { amount: 235800, link: 'https://rzp.io/rzp/kFf6wBWd' }, AED: { amount: 19900 } },
-    business_intelligence: { INR: { amount: 471800, link: 'https://rzp.io/rzp/vEp4KXX9' }, AED: { amount: 29900 } },
+    business_intelligence: { INR: { amount: 599900 },                                       AED: { amount: 29900 } },
     marketing_pro:         { INR: { amount: 699900 },                                       AED: { amount: 39900 } },
   },
 };
