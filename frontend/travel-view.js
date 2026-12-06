@@ -756,7 +756,7 @@ function renderTravelHomeScoped(){
       ${agency?kpi('Balance due ≤14d',dueSoon.length,tvFmtCur(tvSumByCur(dueSoon,b=>tvNum(b.sell_price)-tvNum(b.deposit))),"navigate('tvfinance')",dueSoon.length>0):''}
       ${agency?kpi('Sales this month',tvFmtCur(revenue),`margin ${tvFmtCur(margin)}`,"navigate('tvfinance')"):''}
     </div>
-    ${typeof tvAnalyticsHtml==='function'?`<div class="card" style="margin-bottom:14px" id="tvAnalytics">${typeof tvaCachedHtml==='function'&&tvaCachedHtml(leads)||'<div class="tva-skel" aria-label="Loading inquiry analytics"></div>'}</div>`:''}
+    ${typeof tvAnalyticsHtml==='function'?`<div class="card" style="margin-bottom:14px" id="tvAnalytics">${typeof tvaCachedHtml==='function'&&tvaCachedHtml(leads)||(typeof TVA_SKELETON!=='undefined'?TVA_SKELETON:'')}</div>`:''}
     <div class="tv-grid">
       <div class="card"><div class="card-title">🛫 Departures & returns — next 7 days</div>
         <div class="tv-list">${upcoming.length?upcoming.slice(0,10).map(u=>u.html).join(''):`<div class="tv-empty">${agency?'Nothing departing this week.':'Enable the Travel Agency module to see departures.'}</div>`}</div></div>

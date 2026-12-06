@@ -259,7 +259,7 @@ function tvaBuild(allLeadsIn){
         <span class="tva-legend"><span><i class="tva-k won"></i>Won</span><span><i class="tva-k open"></i>Open</span><span><i class="tva-k lost"></i>Lost</span></span></div>
       ${cur.n?`<div class="tva-chart" style="--cols:${B.rows.length}">
         <div class="tva-ymax">${bmax}</div>
-        ${B.rows.map((b,i)=>`<div class="tva-col${b.day?' click':''}" ${b.day?`onclick="tvaDrill('${b.day}')"`:''} data-tip="<b>${esc(b.tip)}</b><br>${b.n} inquir${b.n===1?'y':'ies'}${b.n?` · ${b.won} won · ${b.open} open · ${b.lost} lost`:''}${b.day?'<br><small>Click to see this day</small>':''}">
+        ${B.rows.map((b,i)=>`<div class="tva-col${b.day?' click':''}" style="--i:${i}" ${b.day?`onclick="tvaDrill('${b.day}')"`:''} data-tip="<b>${esc(b.tip)}</b><br>${b.n} inquir${b.n===1?'y':'ies'}${b.n?` · ${b.won} won · ${b.open} open · ${b.lost} lost`:''}${b.day?'<br><small>Click to see this day</small>':''}">
           <div class="tva-stack" style="height:${b.n/bmax*100}%">${b.lost?`<i class="lost" style="flex:${b.lost}"></i>`:''}${b.open?`<i class="open" style="flex:${b.open}"></i>`:''}${b.won?`<i class="won" style="flex:${b.won}"></i>`:''}</div>
           <span class="tva-x">${i%step===0?esc(b.label):''}</span></div>`).join('')}
       </div>`:'<div class="tv-empty">No inquiries in this period.</div>'}</div>`;
@@ -271,7 +271,7 @@ function tvaBuild(allLeadsIn){
   const hmax=Math.max(1,...heat.flat());
   const heatmap=`<div class="tva-panel tva-wide"><div class="tva-ptitle">When inquiries arrive <span class="tv-meta" style="font-weight:500">your local time</span></div>
       ${timed?`<div class="tva-heat"><span></span>${Array.from({length:24},(_,h)=>`<span class="hx">${h%3===0?String(h).padStart(2,'0'):''}</span>`).join('')}
-        ${heat.map((row,di)=>`<span class="hy">${TVA_DOW[di]}</span>${row.map((n,h)=>`<i style="--a:${n?0.15+0.85*n/hmax:0}" data-tip="<b>${TVA_DOW[di]} ${String(h).padStart(2,'0')}:00</b><br>${n} inquir${n===1?'y':'ies'}"></i>`).join('')}`).join('')}
+        ${heat.map((row,di)=>`<span class="hy">${TVA_DOW[di]}</span>${row.map((n,h)=>`<i style="--a:${n?0.15+0.85*n/hmax:0};--h:${h+di}" data-tip="<b>${TVA_DOW[di]} ${String(h).padStart(2,'0')}:00</b><br>${n} inquir${n===1?'y':'ies'}"></i>`).join('')}`).join('')}
       </div>
       <div class="tva-scale"><span>Fewer</span><i style="--a:.15"></i><i style="--a:.4"></i><i style="--a:.7"></i><i style="--a:1"></i><span>More</span></div>`
       :'<div class="tv-empty">No timed inquiries in this period.</div>'}</div>`;
@@ -314,7 +314,7 @@ function tvaRerender(){
   const focusSel=document.activeElement&&card.contains(document.activeElement)?(document.activeElement.getAttribute('aria-label')||''):'';
   card.style.minHeight=card.offsetHeight+'px'; // no jump while the new content goes in
   card.innerHTML=tvAnalyticsHtml(tvaScopedLeads());
-  card.classList.remove('tva-in'); void card.offsetWidth; card.classList.add('tva-in');
+  tvaAnimateIn(card);
   requestAnimationFrame(()=>{ card.style.minHeight=''; });
   if(focusSel){ const el=card.querySelector(`[aria-label="${CSS.escape(focusSel)}"]`); el?.focus({preventScroll:true}); }
 }
@@ -371,13 +371,34 @@ function tvaMoveTip(e,root,tip){
   const st=document.createElement('style'); st.id='tvaStyle';
   st.textContent=`
 #tvAnalytics{--won:#059669;--lost:#DC2626;--open:var(--ls,#C8D6D0);contain:layout paint}
-#tvAnalytics.tva-in>*:not(.tva-filters):not(.tva-head){animation:tvaFade .18s ease-out}
-#tvAnalytics.tva-in .tva-stack{animation:tvaGrow .28s ease-out;transform-origin:bottom}
-@keyframes tvaFade{from{opacity:.35}to{opacity:1}}
-@keyframes tvaGrow{from{transform:scaleY(.6);opacity:.4}to{transform:none;opacity:1}}
+/* Entrance (lazy reveal and filter changes): tiles rise in turn, bars grow from the baseline left to
+   right, the funnel slides out, heatmap cells ripple in, panels fade up. Short (< .8s) and skipped
+   entirely when the system asks for reduced motion. */
+#tvAnalytics.tva-in .tva-tile,#tvAnalytics.tva-in .tva-panel{animation:tvaUp .45s cubic-bezier(.2,.7,.2,1) both}
+#tvAnalytics.tva-in .tva-tile:nth-child(2){animation-delay:.04s}#tvAnalytics.tva-in .tva-tile:nth-child(3){animation-delay:.08s}
+#tvAnalytics.tva-in .tva-tile:nth-child(4){animation-delay:.12s}#tvAnalytics.tva-in .tva-tile:nth-child(5){animation-delay:.16s}
+#tvAnalytics.tva-in .tva-tile:nth-child(6){animation-delay:.2s}
+#tvAnalytics.tva-in .tva-row2 .tva-panel{animation-delay:.12s}#tvAnalytics.tva-in .tva-grid4 .tva-panel{animation-delay:.22s}
+#tvAnalytics.tva-in .tva-stack{animation:tvaGrow .5s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(.15s + min(var(--i,0),40) * 12ms);transform-origin:bottom}
+#tvAnalytics.tva-in .tva-frow .bar span,#tvAnalytics.tva-in .tva-sbar i{animation:tvaSlide .6s cubic-bezier(.2,.8,.2,1) .2s both;transform-origin:left}
+#tvAnalytics.tva-in .tva-heat i{animation:tvaPop .35s ease-out both;animation-delay:calc(.2s + var(--h,0) * 14ms)}
+#tvAnalytics.tva-in .tva-insights li{animation:tvaUp .4s ease-out both}
+#tvAnalytics.tva-in .tva-insights li:nth-child(2){animation-delay:.08s}#tvAnalytics.tva-in .tva-insights li:nth-child(3){animation-delay:.16s}
+#tvAnalytics.tva-in .tva-insights li:nth-child(n+4){animation-delay:.24s}
+@keyframes tvaUp{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@keyframes tvaGrow{from{transform:scaleY(0)}to{transform:none}}
+@keyframes tvaSlide{from{transform:scaleX(0)}to{transform:none}}
+@keyframes tvaPop{from{opacity:0;transform:scale(.4)}to{opacity:1;transform:none}}
 @media(prefers-reduced-motion:reduce){#tvAnalytics.tva-in *{animation:none!important}}
-.tva-skel{height:420px;border-radius:12px;background:linear-gradient(90deg,var(--bg) 25%,var(--line) 50%,var(--bg) 75%) 0 0/200% 100%;animation:tvaShim 1.2s linear infinite}
+/* Skeleton shaped like the card, so nothing jumps when it fills in */
+.tva-sk{display:flex;flex-direction:column;gap:12px}
+.tva-sk i{display:block;border-radius:10px;background:linear-gradient(90deg,var(--bg) 25%,var(--line) 50%,var(--bg) 75%) 0 0/200% 100%;animation:tvaShim 1.3s linear infinite}
+.tva-sk .r{display:grid;gap:10px}
+.tva-sk .t{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}.tva-sk .t i{height:84px}
+.tva-sk .c{grid-template-columns:1.6fr 1fr}.tva-sk .c i{height:230px}
+@media(max-width:1000px){.tva-sk .c{grid-template-columns:1fr}}
 @keyframes tvaShim{to{background-position:-200% 0}}
+@media(prefers-reduced-motion:reduce){.tva-sk i{animation:none}}
 .tva-head{display:flex;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:12px}
 .tva-head>div:first-child{flex:1;min-width:200px}
 .tva-hbtns{display:flex;gap:8px;flex-wrap:wrap}
@@ -455,15 +476,39 @@ html.dark .tva-tip{background:#F1F5F9;color:#0B2540}
 // Today page: the top of the page paints first; the analytics card fills in on the next idle
 // moment. A result that is already up to date is drawn straight away (no skeleton flash).
 function tvaCachedHtml(leads){ return _tvaMemo.key&&_tvaMemo.key===tvaKey(leads||[])?_tvaMemo.html:''; }
-let _tvaFillJob=0;
+const TVA_SKELETON=`<div class="tva-sk" role="status" aria-label="Loading inquiry analytics">
+    <i style="height:38px;width:45%"></i><i style="height:48px"></i>
+    <div class="r t"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="r c"><i></i><i></i></div></div>`;
+// Lazy: the card is only built when it scrolls near the screen (IntersectionObserver), then animates in.
+let _tvaObs=null;
 function tvaFillLater(leads){
-  const card=$id('tvAnalytics'); if(!card||!card.querySelector('.tva-skel')) return;
-  const job=++_tvaFillJob;
-  const run=()=>{
-    if(job!==_tvaFillJob) return; // a newer render took over
-    const c=$id('tvAnalytics'); if(!c||!c.querySelector('.tva-skel')) return;
+  _tvaObs?.disconnect(); _tvaObs=null;
+  const card=$id('tvAnalytics'); if(!card||!card.querySelector('.tva-sk')) return;
+  const fill=()=>{
+    _tvaObs?.disconnect(); _tvaObs=null;
+    const c=$id('tvAnalytics'); if(!c||!c.querySelector('.tva-sk')) return;
     c.innerHTML=tvAnalyticsHtml(leads);
-    c.classList.add('tva-in');
+    tvaAnimateIn(c);
   };
-  if('requestIdleCallback' in window) requestIdleCallback(run,{timeout:300}); else setTimeout(run,30);
+  if(!('IntersectionObserver' in window)){ setTimeout(fill,30); return; }
+  _tvaObs=new IntersectionObserver(es=>{ if(es.some(e=>e.isIntersecting)) { if(window.requestIdleCallback) window.requestIdleCallback(fill,{timeout:200}); else setTimeout(fill,16); } },{rootMargin:'200px 0px'});
+  _tvaObs.observe(card);
+}
+// Replay the entrance and count the headline numbers up from 0.
+function tvaAnimateIn(card){
+  card.classList.remove('tva-in'); void card.offsetWidth; card.classList.add('tva-in');
+  if(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  card.querySelectorAll('.tva-tval').forEach((el,i)=>{
+    const m=/^(\d+(?:\.(\d+))?)(%?)$/.exec(el.textContent.trim()); if(!m) return;
+    const end=parseFloat(m[1]), dp=(m[2]||'').length, suf=m[3]; if(!end) return;
+    const t0=performance.now()+i*40, dur=650;
+    const step=t=>{
+      if(!el.isConnected) return;
+      const p=Math.min(1,Math.max(0,(t-t0)/dur)), e=1-Math.pow(1-p,3);
+      el.textContent=(end*e).toFixed(dp)+suf;
+      if(p<1) requestAnimationFrame(step);
+    };
+    el.textContent=(0).toFixed(dp)+suf; requestAnimationFrame(step);
+  });
 }
