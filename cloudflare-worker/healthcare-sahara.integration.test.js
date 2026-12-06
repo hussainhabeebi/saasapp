@@ -157,3 +157,13 @@ test('staff talking in the chat: the bot stays quiet but saves the details; an u
     assert.equal(card.reason, 'no_answer'); assert.match(card.summary, /Preferred time: Around 3pm/);
   });
 });
+
+test('staff replies kept only in the Chats thread are read too', async ()=>{
+  await run(async ({say, db, state})=>{
+    for(const t of ['hi', 'SAHARA_LANG:en', 'SAHARA_WHO:patient', 'SAHARA_PT:new', 'SAHARA_CONSENT:yes']) await say(t);
+    state.history=[];
+    db.exec(`CREATE TABLE IF NOT EXISTS lead_messages (id INTEGER PRIMARY KEY, lead_id INTEGER, client_id INTEGER, role TEXT, content TEXT, ts TEXT, sender_type TEXT, sender_name TEXT)`);
+    db.prepare(`INSERT INTO lead_messages (lead_id, role, content, ts, sender_type, sender_name) VALUES (77,'assistant','what time do you need',?, 'agent','Reception')`).run(new Date().toISOString());
+    assert.deepEqual(await say('after 9 any time'), {silent:true, reason:'staff_active'});
+  });
+});

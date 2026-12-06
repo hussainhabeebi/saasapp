@@ -49424,7 +49424,14 @@ export async function engineSaharaTurn(env, c, clientId, state, userText, {media
   let lastBot=-1; for(let i=hist.length-1;i>=0;i--){ if(hist[i]?.role==='assistant'){ lastBot=i; break; } }
   const pending=hist.slice(lastBot+1).filter(h=>h?.role==='user').map(h=>String(h.content||'')).slice(-4);
   // A person on the team talking in the chat: the bot reads what they said and does not talk over them.
-  const staff=saharaStaffContext(hist, {lastAgentAt:state.lead?.LastAgentMsgAt||''});
+  let staff=saharaStaffContext(hist, {lastAgentAt:state.lead?.LastAgentMsgAt||''});
+  // Every account keeps staff replies in the Chats thread (only Leadvyne v2 folds them into history).
+  if(!staff.active && state.leadId && env.DB){
+    const {results}=await env.DB.prepare(`SELECT content, sender_type, sender_name, ts FROM lead_messages WHERE lead_id=? AND role='assistant' ORDER BY ts DESC LIMIT 3`)
+      .bind(Number(state.leadId)).all().catch(()=>({results:[]}));
+    const rows=(results||[]).slice().reverse().map(r=>({role:'assistant', content:r.content, ts:r.ts, ...(r.sender_type==='agent'?{by:'agent', agent:r.sender_name||''}:{})}));
+    if(rows.length) staff=saharaStaffContext(rows);
+  }
   const a=saharaDecide({text, ctx, attachment, attachmentUrl, known, insurers, pending, staff});
   const lang=a.lang||ctx.lang||'en';
   c._saharaLang=lang;
