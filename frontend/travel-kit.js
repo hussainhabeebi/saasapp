@@ -6,7 +6,7 @@
      TK.toast(msg)                      short message
      TK.undoWait(msg,{ms,doneMsg})      → Promise<boolean>: true = go ahead, false = the user pressed Undo
      TK.bulk(opts)                      tick rows, act on them together (bar at the bottom)
-     TK.message(contacts,text)          WhatsApp several people, one tap each
+     TK.message(contacts,text,{onOpen}) WhatsApp several people, one tap each ({name} and each contact's own vars:{…})
      TK.exportCsv(name,cols,rows) / TK.print(title,cols,rows)
      TK.responsiveTables()              tables turn into cards on phones (labels from the header)
      TK.searchKey(open)                 Ctrl / ⌘ + K: open the search (in a frame: ask the dashboard)
@@ -79,7 +79,7 @@ TK.print=(title,cols,rows)=>{
 
 /* WhatsApp several people */
 const waNum=(raw,cc)=>{ let d=String(raw||'').replace(/\D/g,''); if(d.startsWith('00')) d=d.slice(2); else if(d.startsWith('0')&&cc) d=cc+d.slice(1); else if(d.length&&d.length<=8&&cc) d=cc+d; return d.length>=8?d:''; };
-TK.message=(contacts,text='',{cc='974',title='Message on WhatsApp'}={})=>{
+TK.message=(contacts,text='',{cc='974',title='Message on WhatsApp',onOpen}={})=>{
   const list=contacts.map(c=>({...c,wa:waNum(c.phone,cc)}));
   const ov=document.createElement('div'); ov.className='tk-ov';
   ov.innerHTML=`<div class="tk-msg" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h3>💬 ${esc(title)}</h3>
@@ -88,7 +88,7 @@ TK.message=(contacts,text='',{cc='974',title='Message on WhatsApp'}={})=>{
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px"><span style="font-size:12px;color:#5B7C93">${list.filter(c=>c.wa).length} of ${list.length} can be messaged</span><button type="button" data-close>Close</button></div></div>`;
   const ta=()=>ov.querySelector('textarea').value;
   ov.addEventListener('click',e=>{ const a=e.target.closest('a[data-i]');
-    if(a){ const c=list[+a.dataset.i]; a.href=`https://wa.me/${c.wa}?text=${encodeURIComponent(ta().replace(/\{name\}/g,c.name||''))}`; a.classList.remove('go'); a.classList.add('sent'); a.textContent='Opened ✓'; return; }
+    if(a){ const c=list[+a.dataset.i]; a.href=`https://wa.me/${c.wa}?text=${encodeURIComponent(ta().replace(/\{(\w+)\}/g,(m,k)=>k==='name'?(c.name||''):c.vars&&c.vars[k]!=null?String(c.vars[k]):m))}`; a.classList.remove('go'); a.classList.add('sent'); a.textContent='Opened ✓'; try{ onOpen&&onOpen(c); }catch(err){} return; }
     if(e.target===ov||e.target.closest('[data-close]')) ov.remove(); });
   document.addEventListener('keydown',function k(e){ if(e.key==='Escape'){ ov.remove(); document.removeEventListener('keydown',k); } });
   document.body.appendChild(ov); ov.querySelector('textarea').focus();

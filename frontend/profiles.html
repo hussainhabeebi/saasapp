@@ -8,8 +8,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="travel-kit.css?v=1">
-<script src="travel-kit.js?v=1"></script>
+<link rel="stylesheet" href="travel-kit.css?v=2">
+<script src="travel-kit.js?v=2"></script>
 <!-- 👤 Profiles (Dashboard → 👤 Profiles) — travel agency and hospitality accounts only.
      One profile per traveller / guest, kept across bookings: personal details, preferences and
      documents (passport, visa, residence permit…) with expiry status; reminders before documents
@@ -200,10 +200,12 @@ const WHO=GUEST?'guest':'traveller', WHOS=GUEST?'guests':'travellers';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function toast(t){const el=$('toast');el.textContent=t;el.classList.remove('hidden');clearTimeout(toast._t);toast._t=setTimeout(()=>el.classList.add('hidden'),2800)}
-const DOC_TYPES={passport:'🛂 Passport',visa:'🎫 Visa',residence:'🪪 Residence permit / Iqama / Emirates ID',national_id:'🆔 National ID',driving_licence:'🚗 Driving licence',insurance:'🛡️ Travel insurance',vaccination:'💉 Vaccination certificate',other:'📄 Other'};
+const DOC_TYPES={passport:'🛂 Passport',visa:'🎫 Visa',residence:'🪪 Residence permit / Iqama / Emirates ID',national_id:'🆔 National ID',driving_licence:'🚗 Driving licence',insurance:'🛡️ Travel insurance',vaccination:'💉 Vaccination certificate',photo:'🖼️ Passport-size photo',ticket:'✈️ Air ticket',birth_certificate:'👶 Birth certificate',marriage_certificate:'💍 Marriage certificate',other:'📄 Other'};
 const STATUS={valid:'Valid',expiring:'Expiring',expired:'Expired',renewal:'Renewal in progress',replaced:'Replaced',no_expiry:'No expiry'};
 const TABS=[['profiles','👥 Profiles'],['reminders','🔔 Reminders'],['expiring','⏳ Expiring documents'],['occasions','🎂 Birthdays & anniversaries']];
+if(!GUEST) TABS.splice(1,0,['due','📋 Documents due']);   // 🧳 Traveller Vault (travel agencies): bookers still missing documents
 const PROFILE_FIELDS=['title','first_name','last_name','gender','date_of_birth','anniversary','nationality','phone','whatsapp','email','family_group','relation','address','meal','seat','room','frequent_flyer','emergency_contact','notes'];
+let due=null,dueDays='90',chaseOut=[];
 let profiles=[],reminders=[],today=new Date().toISOString().slice(0,10),tab='profiles',editing=null,editingDoc=null,remView='open',expWin='180',q='',group='';
 try{tab=localStorage.getItem('lv_profiles_tab')||'profiles'}catch(e){}
 if(!TABS.some(([k])=>k===tab)) tab='profiles';
@@ -224,6 +226,7 @@ const SNAP_KEY=`lv_profiles_snap_${params.get('client')||''}_${GUEST?'g':'t'}`;
 async function load(manual){
   if(!manual&&!profiles.length){ try{ const c=JSON.parse(localStorage.getItem(SNAP_KEY)||'null'); if(c&&c.profiles){ profiles=c.profiles; reminders=c.reminders||[]; today=c.today||today; draw(); } }catch(e){} }
   try{
+    if(!GUEST) loadDue();
     const [p,r]=await Promise.all([api('/profiles'),api('/profiles/reminders')]);
     profiles=p.profiles||[];today=p.today||today;reminders=r.reminders||[];
     draw();if(manual)toast('Up to date');
@@ -254,10 +257,10 @@ function draw(){
   $('stats').innerHTML=[[profiles.length,GUEST?'Guest profiles':'Traveller profiles','profiles',''],[open,'Open reminders','reminders',open?'warn':''],
     [expiring,'Documents expiring','expiring',expiring?'warn':''],[expired,'Documents expired','expiring',expired?'bad':''],[occasions(30).length,'Birthdays & anniversaries (30 days)','occasions','']]
     .map(([n,l,t,c])=>`<button class="stat ${c}" onclick="setTab('${t}')"><b>${n}</b><span>${esc(l)}</span></button>`).join('');
-  const count={profiles:profiles.length,reminders:open,expiring:expiring+expired,occasions:occasions(30).length};
+  const count={profiles:profiles.length,reminders:open,expiring:expiring+expired,occasions:occasions(30).length,due:due?due.length:'…'};
   $('tabs').innerHTML=TABS.map(([k,l])=>`<button role="tab" aria-selected="${k===tab}" class="${k===tab?'on':''}" onclick="setTab('${k}')">${l}<small>${count[k]}</small></button>`).join('');
   drawToolbar();
-  ({profiles:drawProfiles,reminders:drawReminders,expiring:drawExpiring,occasions:drawOccasions})[tab]();
+  ({profiles:drawProfiles,reminders:drawReminders,expiring:drawExpiring,occasions:drawOccasions,due:drawDue})[tab]();
   $('groupList').innerHTML=[...new Set(profiles.map(p=>p.family_group).filter(Boolean))].map(g=>`<option value="${esc(g)}">`).join('');
 }
 function setTab(k){tab=k;try{localStorage.setItem('lv_profiles_tab',k)}catch(e){}draw()}
@@ -268,7 +271,37 @@ function drawToolbar(){
     ${groups.length?`<select onchange="group=this.value;drawProfiles()" aria-label="Family / group"><option value="">All families & groups</option>${groups.map(g=>`<option ${g===group?'selected':''}>${esc(g)}</option>`).join('')}</select>`:''}`;
   else if(tab==='reminders') tb.innerHTML=`<select onchange="remView=this.value;drawReminders()" aria-label="Show"><option value="open" ${remView==='open'?'selected':''}>Open</option><option value="done" ${remView==='done'?'selected':''}>Done in the last 7 days</option></select>`;
   else if(tab==='expiring') tb.innerHTML=`<select onchange="expWin=this.value;drawExpiring()" aria-label="Window"><option value="30" ${expWin==='30'?'selected':''}>Next 30 days</option><option value="90" ${expWin==='90'?'selected':''}>Next 90 days</option><option value="180" ${expWin==='180'?'selected':''}>Next 6 months</option><option value="365" ${expWin==='365'?'selected':''}>Next 12 months</option></select>`;
+  else if(tab==='due') tb.innerHTML=`<select onchange="dueDays=this.value;loadDue()" aria-label="Trips within">${[['30','Trips in the next 30 days'],['90','Trips in the next 90 days'],['365','Trips in the next 12 months']].map(([v,l])=>`<option value="${v}" ${v===dueDays?'selected':''}>${l}</option>`).join('')}</select>
+    ${(due||[]).length?`<button class="btn sm" onclick="chaseDue((due||[]).map(r=>r.lead_id))">📨 Chase all (${due.length})</button>`:''}`;
   else tb.innerHTML='';
+}
+/* ── 📋 Documents due (Traveller Vault, /travellers/due + /travellers/chase) ── */
+async function loadDue(){
+  try{ due=(await api('/travellers/due?days='+dueDays)).rows||[]; }
+  catch(e){ due=[]; if(e.status===403){ const i=TABS.findIndex(([k])=>k==='due'); if(i>=0) TABS.splice(i,1); if(tab==='due') tab='profiles'; } }
+  draw();
+}
+const DOCN={passport:'passport',photo:'photo',vaccination:'vaccination',visa:'visa'};
+function drawDue(){
+  if(due===null){$('list').innerHTML='<div class="empty"><b>Loading…</b></div>';return}
+  const out=chaseOut.length?`<div class="card" style="display:block"><b>Chase results</b>${chaseOut.map(r=>`<div class="sub">${esc(r.name||'#'+r.lead_id)} — ${r.status==='sent'?'📨 sent':r.status==='window_closed'?`24-hour window closed${r.wa_link?` · <a href="${esc(r.wa_link)}" target="_blank" rel="noopener">send from WhatsApp</a>`:''}`:r.status==='nothing_missing'?'nothing missing':esc(r.status)}</div>`).join('')}<button class="btn sm sec" style="margin-top:6px" onclick="chaseOut=[];drawDue()">Close</button></div>`:'';
+  if(!due.length){$('list').innerHTML=out+`<div class="empty"><b>All documents in</b>Bookings with travellers linked in Chats show here while a passport, photo or other required document is missing or has a problem.</div>`;return}
+  $('list').innerHTML=out+due.map(r=>`<div class="card"><div class="av">🧳</div><div class="main">
+    <h3>${esc(r.name||r.phone||'Booking')} <small style="font-weight:400">· ${r.ready}/${r.total} ready</small></h3>
+    <div class="sub">${r.trip&&r.trip.depart?'🗓️ '+esc(fmt(r.trip.depart))+(r.trip.ret?' → '+esc(fmt(r.trip.ret)):''):'No travel dates yet'}${r.trip&&r.trip.destination?' · '+esc(r.trip.destination):''}${r.window_open?'':' · 24-hour window closed'}</div>
+    ${r.travellers.filter(t=>t.missing.length||t.issues.length).map(t=>`<div class="sub">• <b>${esc(t.name)}</b>${t.missing.length?' — missing '+esc(t.missing.map(m=>DOCN[m]||(DOC_TYPES[m]||m).replace(/^\S+\s/,'').toLowerCase()).join(', ')):''}${t.issues.length?' — ⚠ '+esc(t.issues.join(' · ')):''}</div>`).join('')}
+    </div><div class="acts"><button class="btn sm" onclick="chaseDue([${r.lead_id}])">📨 Chase</button><button class="btn sm sec" onclick="openChat(${r.lead_id})">Open chat</button></div></div>`).join('');
+}
+async function chaseDue(ids){
+  if(!ids.length) return;
+  if(ids.length>1&&!confirm(`Send one WhatsApp message to each of ${ids.length} bookers listing the documents still missing? Chats outside the 24-hour window get a WhatsApp link instead.`)) return;
+  try{
+    const d=await api('/travellers/chase',{method:'POST',body:JSON.stringify({lead_ids:ids})});
+    const names=new Map((due||[]).map(r=>[r.lead_id,r.name]));
+    chaseOut=(d.results||[]).map(r=>({...r,name:names.get(r.lead_id)||''}));
+    toast(`📨 Sent ${d.sent} of ${ids.length}`);
+    drawDue();
+  }catch(e){toast(e.message)}
 }
 function docPill(d){return `<span class="pill st-${esc(d.status)}" title="${esc(STATUS[d.status]||'')}${d.expiry_date?' · expires '+esc(fmt(d.expiry_date)):''}">${esc(docName(d))}${d.expiry_date&&d.status!=='valid'?' · '+esc(d.status==='expired'?'expired':inDays(d.days_left)):''}</span>`}
 function drawProfiles(){
