@@ -146,6 +146,19 @@ function tvInjectStyle(){
 #travelNav .tv-dd .dnTab{text-align:left;border-bottom:none;border-radius:6px;padding:8px 12px;margin:0}
 #travelNav .tv-dd .dnTab:hover{background:var(--accent-soft)}
 #travelNav .tv-dd .dnTab.active{background:var(--accent-soft)}
+/* 🔎 Search: a field-like pill, vertically centred in the nav row (never stretched or squeezed) */
+#travelNav .tk-searchbtn{align-self:center;flex-shrink:0;white-space:nowrap;min-height:34px;margin:0 6px 0 auto;padding:0 6px 0 11px;gap:8px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--muted);font-size:13px;min-width:200px;transition:border-color .15s,box-shadow .15s,background .15s}
+#travelNav .tk-searchbtn:hover,#travelNav .tk-searchbtn:focus-visible{border-color:var(--accent);background:var(--card);box-shadow:0 0 0 3px var(--accent-soft);color:var(--ink);outline:none}
+#travelNav .tk-searchbtn .tv-lbl{flex:1;text-align:left}
+#travelNav .tk-searchbtn .tk-kbd{flex-shrink:0;border-color:var(--line);background:var(--card);color:var(--muted)}
+#travelNav .tv-srch-more{display:none}
+@media(min-width:1440px){#travelNav .tk-searchbtn{min-width:300px}#travelNav .tv-srch-more{display:inline}}
+@media(max-width:1180px){#travelNav .tk-searchbtn{min-width:0}#travelNav .tk-searchbtn .tv-lbl{display:none}}
+/* Active tab: brand underline + tinted text so "where am I" reads at a glance */
+#travelNav .dnTab.active,#travelNav .dnGroup:has(.dnTab.active)>.dnGroupBtn{color:var(--accent-ink)}
+#travelNav .dnTab:hover,#travelNav .dnGroupBtn:hover{color:var(--ink)}
+html.tv-mode #hUpdated{padding:3px 9px;border-radius:999px;background:var(--bg);border:1px solid var(--line)}
+html.tv-mode #hUpdated:empty{display:none}
 html.tv-mode .tv-hide{display:none!important}
 html:not(.tv-mode) .tv-only{display:none!important}
 .tv-hero{background:linear-gradient(135deg,var(--accent),#38BDF8);color:#fff;border-radius:var(--r);padding:18px 20px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
@@ -154,6 +167,15 @@ html:not(.tv-mode) .tv-only{display:none!important}
 .tv-actions{display:flex;gap:8px;flex-wrap:wrap}
 .tv-actions button{background:rgba(255,255,255,.18);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:8px;padding:8px 12px;font-family:var(--disp);font-weight:600;font-size:12.5px;cursor:pointer}
 .tv-actions button:hover{background:rgba(255,255,255,.3)}
+.tv-actions button.primary{background:#fff;color:var(--accent-ink);border-color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.12)}
+.tv-actions button.primary:hover{background:#F0F9FF}
+.tv-greet-top{font-size:12px;font-weight:600;opacity:.85;letter-spacing:.02em;margin-bottom:2px}
+.tv-pills{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.tv-pill{background:rgba(255,255,255,.16);color:#fff;border:1px solid rgba(255,255,255,.28);border-radius:999px;padding:4px 11px;font:500 12.5px var(--body,Inter,sans-serif);cursor:pointer}
+.tv-pill b{font-family:var(--mono);font-weight:700;margin-right:2px}
+.tv-pill:hover{background:rgba(255,255,255,.28)}
+.tv-pill.hot{background:#FEF3C7;color:#92400E;border-color:#FDE68A}
+.tv-pill.hot:hover{background:#FDE68A}
 .tv-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:14px}
 .tv-kpi{cursor:pointer}
 .tv-kpi .stat-val{font-size:26px}
@@ -271,7 +293,7 @@ function tvBuildDesktopNav(){
     if(item==='end'){
       // 🔎 Search (Ctrl / ⌘ + K) sits first on the right.
       const sb=document.createElement('button'); sb.type='button'; sb.className='tk-searchbtn tv-end'; sb.id='tvSearchBtn'; sb.title='Search travellers, refs, passports, phones (Ctrl + K)';
-      sb.innerHTML=`<span aria-hidden="true">🔎</span><span class="tv-lbl">Search</span><span class="tk-kbd">${/Mac|iPhone|iPad/.test(navigator.platform)?'⌘':'Ctrl'} K</span>`;
+      sb.innerHTML=`<svg class="tv-ic" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="tv-lbl">Search<span class="tv-srch-more"> travellers, refs, phones…</span></span><span class="tk-kbd">${/Mac|iPhone|iPad/.test(navigator.platform)?'⌘':'Ctrl'} K</span>`;
       sb.addEventListener('click',tvSearchOpen); nav.appendChild(sb);
       return;
     }
@@ -699,16 +721,23 @@ function renderTravelHomeScoped(){
     ...returnsWeek.map(g=>({d:tvDay(g.return_date),html:row(tvShort(tvDay(g.return_date)),`🛬 ${esc(g.name||'Umrah group')} returns`,'Return','',"navigate('tvumrah')")})),
   ].sort((a,b)=>a.d.localeCompare(b.d));
 
+  const dateLine=new Date(TODAY+'T00:00:00').toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'});
+  const pill=(n,label,go,hot)=>`<button type="button" class="tv-pill${hot&&n?' hot':''}" onclick="${go}"><b>${n}</b> ${label}</button>`;
   el.innerHTML=`
     <div class="tv-hero">
       <div class="tv-brand">
         ${logo?`<div class="tv-logo"><img src="${esc(logo)}" alt="${esc(company)} logo"></div>`:''}
-        <div style="min-width:0"><div class="tv-company">${esc(company||'Your travel agency')}</div>
+        <div style="min-width:0"><div class="tv-greet-top">${greet} · ${esc(dateLine)}</div>
+          <div class="tv-company">${esc(company||'Your travel agency')}</div>
           ${tagline?`<div class="tv-tagline">${esc(tagline)}</div>`:''}
-          <div class="tv-greet">${greet} ✈️ · ${depToday.length} departure${depToday.length===1?'':'s'} today · ${newToday.length} new inquir${newToday.length===1?'y':'ies'} · ${waiting.length} waiting for an agent</div></div>
+          <div class="tv-pills">
+            ${pill(depToday.length,`departure${depToday.length===1?'':'s'} today`,"navigate('departures')")}
+            ${pill(newToday.length,`new inquir${newToday.length===1?'y':'ies'}`,"navigate('leads')")}
+            ${pill(waiting.length,'waiting for an agent',"navigate('humandeals')",true)}
+          </div></div>
       </div>
       <div class="tv-actions">
-        <button onclick="openAddLead()">+ Inquiry</button>
+        <button class="primary" onclick="openAddLead()">+ Inquiry</button>
         ${agency?`<button onclick="tvNew('tvquotes')">+ Itinerary</button><button onclick="tvNew('tvtrips')">+ Quote / Booking</button>`:''}
         ${agency&&tvCanSee('tvlive')?`<button onclick="navigate('tvlive')">✈️ Search flights</button>`:''}
       </div>
@@ -726,6 +755,7 @@ function renderTravelHomeScoped(){
       ${agency?kpi('Balance due ≤14d',dueSoon.length,tvFmtCur(tvSumByCur(dueSoon,b=>tvNum(b.sell_price)-tvNum(b.deposit))),"navigate('tvfinance')",dueSoon.length>0):''}
       ${agency?kpi('Sales this month',tvFmtCur(revenue),`margin ${tvFmtCur(margin)}`,"navigate('tvfinance')"):''}
     </div>
+    ${typeof tvAnalyticsHtml==='function'?`<div class="card" style="margin-bottom:14px" id="tvAnalytics">${tvAnalyticsHtml(leads)}</div>`:''}
     <div class="tv-grid">
       <div class="card"><div class="card-title">🛫 Departures & returns — next 7 days</div>
         <div class="tv-list">${upcoming.length?upcoming.slice(0,10).map(u=>u.html).join(''):`<div class="tv-empty">${agency?'Nothing departing this week.':'Enable the Travel Agency module to see departures.'}</div>`}</div></div>
@@ -752,6 +782,7 @@ function renderTravelHomeScoped(){
         ${topDest.length?`<div class="tv-chips">${topDest.map(([d,n])=>`<span class="tv-chip" style="cursor:default">${esc(d)}<b>${n}</b></span>`).join('')}</div>`:'<div class="tv-empty">Add a Destination to inquiries to see this.</div>'}</div>
     </div>`;
   if(typeof renderStaffPerformance==='function') renderStaffPerformance($id('tvStaffPerf'));
+  if(typeof tvaBindTips==='function') tvaBindTips($id('tvAnalytics'));
 }
 
 function tvOpenLeadsCategory(cat){

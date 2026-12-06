@@ -139,8 +139,11 @@ body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15p
 .home-banner .hb-body{flex:1;min-width:0}
 .home-banner .hb-title{font-weight:700;margin-bottom:1px}
 .home-banner .hb-action{flex:none}
-#siteNotice{max-width:1200px;margin:12px auto 0;padding:0 16px}
-#siteNotice .home-banner{margin-bottom:0}
+/* Full-width strip right under the nav bar: edge to edge, no card corners */
+#siteNotice{margin:0;padding:0;flex-shrink:0}
+#siteNotice .home-banner{margin:0;border-radius:0;border-left:0;border-bottom:1px solid rgba(220,38,38,.25);padding:10px 24px}
+#siteNotice .home-banner.warn{border-bottom-color:rgba(154,91,18,.25)}
+#siteNotice .home-banner.ok{border-bottom-color:var(--line)}
 /* Getting Started checklist */
 .onb-card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:18px 22px;box-shadow:var(--shadow)}
 .onb-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap;gap:8px}
@@ -26985,7 +26988,8 @@ async function deleteHospBooking(id){
 <script src="travel-status.js?v=11"></script>
 <link rel="stylesheet" href="travel-kit.css?v=2">
 <script src="travel-kit.js?v=2"></script>
-<script src="travel-view.js?v=18"></script>
+<script src="travel-view.js?v=19"></script>
+<script src="travel-analytics.js?v=1"></script>
 <script src="travel-crm.js?v=4"></script>
 <!-- Hospitality Front Desk menu + new Home on desktop (hospitality-view.js) -->
 <script src="hospitality-view.js?v=1"></script>
