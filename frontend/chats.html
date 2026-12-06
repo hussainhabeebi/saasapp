@@ -44,7 +44,7 @@ button,input,textarea,select{font:inherit}button{cursor:pointer}.hidden{display:
 .bubble.tail::before{content:"";position:absolute;top:0;width:8px;height:13px}
 .bubble.tail.in::before{left:-8px;background:var(--incoming);clip-path:polygon(0 0,100% 0,100% 100%)}
 .bubble.tail.out::before{right:-8px;background:var(--wa-soft);clip-path:polygon(0 0,100% 0,0 100%)}
-.bubble.media-only{padding:3px}.bubble.media-only .media{margin:0;max-height:360px;border-radius:6px}
+.mwrap{position:relative;display:block}.mwrap .dl-btn{position:absolute;top:6px;right:6px;margin:0}.dl-btn{width:26px;height:26px;border:0;border-radius:50%;background:rgba(11,20,26,.55);color:#fff;font-size:13px;line-height:26px;padding:0;cursor:pointer;display:inline-grid;place-items:center;opacity:.85}.dl-btn:hover{opacity:1}.dl-btn:disabled{opacity:.4;cursor:wait}.vp-row .dl-btn{width:20px;height:20px;font-size:11px;margin-left:6px;background:rgba(0,0,0,.08);color:#54656f;vertical-align:middle}.bubble.media-only{padding:3px}.bubble.media-only .media{margin:0;max-height:360px;border-radius:6px}
 .bubble.media-only .meta{position:absolute;right:9px;bottom:7px;margin:0;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.7)}.bubble.media-only .meta .checks{color:#fff}
 .transcript{font-size:12.5px;color:#54656f;font-style:italic;margin:0 0 4px;white-space:pre-wrap}
 .tpl-tag{font-size:11px;color:#667781;margin-bottom:3px}
@@ -1085,11 +1085,15 @@ function buildShell(){
 }
 function fmtDay(ts){const d=new Date(ts||Date.now()),n=new Date();if(isNaN(d))return'';if(d.toDateString()===n.toDateString())return'TODAY';const y=new Date(n);y.setDate(y.getDate()-1);if(d.toDateString()===y.toDateString())return'YESTERDAY';if(n-d<6*86400000&&d<n)return d.toLocaleDateString([],{weekday:'long'}).toUpperCase();return d.toLocaleDateString([],{day:'numeric',month:'short',year:'numeric'}).toUpperCase()}
 function fmtTime(ts){try{const d=new Date(ts);return ts&&!isNaN(d)?d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):''}catch{return''}}
+function dlName(a){if(a.name&&String(a.name).includes('.'))return a.name;const t=String(a.type||'').split('/')[1]?.split(';')[0]||'';const ext=t?(t==='jpeg'?'jpg':t==='mpeg'?'mp3':t):({image:'jpg',video:'mp4',voice:'ogg',audio:'mp3'}[a.kind]||'bin');return `${a.name||a.kind||'file'}-${Date.now()}.${ext}`.replace(/[^\w.\- ]+/g,'_')}
+// Saves a chat photo/video/audio. Media is on another origin, so the download attribute alone opens it instead; fetch it as a blob first, fall back to opening it.
+async function downloadMedia(btn){const url=btn.dataset.dl,name=btn.dataset.name||'file';btn.disabled=true;try{const r=await fetch(url);if(!r.ok)throw new Error(r.status);const b=await r.blob(),u=URL.createObjectURL(b),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000)}catch{window.open(url,'_blank','noopener')}finally{btn.disabled=false}}
 function attHtml(a){
  const url=esc(a.url||'');
- if(a.kind==='image'&&a.url)return `<img class="media" src="${url}" alt="" loading="lazy" data-view="${url}">`;
- if(a.kind==='video'&&a.url)return `<video class="media" src="${url}" controls preload="metadata" playsinline></video>`;
- if((a.kind==='voice'||a.kind==='audio')&&a.url){const d=a.duration||durations.get(a.url);return `<div class="vp" data-src="${url}"><div class="vp-mic ${a.kind==='voice'?'voice':''}">${a.kind==='voice'?IC.mic:IC.audio}</div><button class="vp-play" type="button" title="Play">${IC.play}</button><div class="vp-body"><div class="vp-bar"><i></i><b></b></div><div class="vp-row"><span class="vp-time">${d?fmtDur(d):(a.kind==='voice'?'Voice':'Audio')}</span><button class="vp-speed" type="button">${playbackRate}×</button></div></div></div>`}
+ const dl=a.url?`<button class="dl-btn" type="button" title="Download" aria-label="Download" data-dl="${url}" data-name="${esc(dlName(a))}">⬇</button>`:'';
+ if(a.kind==='image'&&a.url)return `<div class="mwrap"><img class="media" src="${url}" alt="" loading="lazy" data-view="${url}">${dl}</div>`;
+ if(a.kind==='video'&&a.url)return `<div class="mwrap"><video class="media" src="${url}" controls preload="metadata" playsinline></video>${dl}</div>`;
+ if((a.kind==='voice'||a.kind==='audio')&&a.url){const d=a.duration||durations.get(a.url);return `<div class="vp" data-src="${url}"><div class="vp-mic ${a.kind==='voice'?'voice':''}">${a.kind==='voice'?IC.mic:IC.audio}</div><button class="vp-play" type="button" title="Play">${IC.play}</button><div class="vp-body"><div class="vp-bar"><i></i><b></b></div><div class="vp-row"><span class="vp-time">${d?fmtDur(d):(a.kind==='voice'?'Voice':'Audio')}</span><span><button class="vp-speed" type="button">${playbackRate}×</button>${dl}</span></div></div></div>`}
  if(a.kind==='location'){const href=a.url||(a.lat!=null?`https://maps.google.com/?q=${a.lat},${a.lng}`:'');return `<a class="card" href="${esc(href)}" target="_blank" rel="noopener"><span class="ic">📍</span><div><b>${esc(a.name||'Location')}</b><small>Open in Maps</small></div></a>`}
  if(a.kind==='contacts'){const ph=intlTel(a.phone);return `<div class="card"><span class="ic">👤</span><div style="min-width:0"><b>${esc(a.name||'Contact')}</b><small>${esc(a.phone||'')}</small>${ph?`<div><a href="tel:${esc(ph)}">Call</a> · <a href="${esc(waHref(ph))}" ${waTarget()}>WhatsApp</a></div>`:''}</div></div>`}
  const name=a.name||(a.kind==='voice'?'Voice message':'Attachment'),ext=(String(a.name||'').split('.').pop()||'file').slice(0,4);
@@ -1139,6 +1143,7 @@ function wireThread(){
  const t=$('thread');
  t.addEventListener('scroll',()=>{updateFab();if(V2&&t.scrollTop<200)loadOlder()},{passive:true});
  t.addEventListener('click',e=>{
+  const dlb=e.target.closest('[data-dl]');if(dlb){e.stopPropagation();return downloadMedia(dlb)}
   const img=e.target.closest('[data-view]');if(img)return viewImage(img.dataset.view);
   const retry=e.target.closest('[data-retry]');if(retry){const m=hist(current)[Number(retry.dataset.retry)];if(m?._retry)m._retry();return}
   const act=e.target.closest('[data-act]');if(act){const i=Number(act.closest('.bubble-row').dataset.i),m=hist(current)[i];if(!m)return;if(act.dataset.act==='reply')setReply(i);else if(act.dataset.act==='translate')translateMsg(m);else if(act.dataset.act==='forward')forwardMsg(m,act);else if(act.dataset.act==='task')taskFromMsg(m,act);else{navigator.clipboard?.writeText(bodyOf(m));toast('Message copied')}return}
@@ -2511,7 +2516,7 @@ $('list').addEventListener('contextmenu',e=>{const row=e.target.closest('.contac
 boot();
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
-<script src="inbox-pro-ui.js?v=5"></script>
+<script src="inbox-pro-ui.js?v=6"></script>
 <script src="inbox-pro-chats.js?v=1"></script>
 <script src="travellers-chat.js?v=1"></script>
 </body>
