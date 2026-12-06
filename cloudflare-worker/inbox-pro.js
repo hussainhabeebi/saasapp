@@ -611,24 +611,38 @@ async function logReplyTime(env, deps, c, conv, row){
 }
 // Settings → Inbox Pro → Recent direct messages: each one, whether it is in Chats, and its timing.
 export const IP_SYNC_SCAN=300;
-export async function ipDirectRecent(env, deps, c, {limit=20, sync=false}={}){
+export const IP_SYNC_PHONE_SCAN=3000;
+export async function ipDirectRecent(env, deps, c, {limit=20, sync=false, phone=''}={}){
   const cid=Number(c.Id);
   const leads=new Map(), rows=[], addedIds=new Set();
   const wait=deps.burstWaitMs?Math.round(Number(await deps.burstWaitMs(c).catch(()=>0))/1000):0;
   let added=0;
+  const stats={checked:0, added:0, already:0, no_lead:0, failed:0};
+  phone=digits(phone);
+  // One customer's chats (every direct conversation with that number, on any of the numbers).
+  const convIds=phone.length>=6?((await env.DB.prepare(`SELECT id FROM ip_convs WHERE client_id=? AND phone LIKE ?`).bind(cid, '%'+phone.slice(-9)).all().catch(()=>({results:[]}))).results||[]).map(r=>IP_CONV_BASE+Number(r.id)):null;
+  if(convIds&&!convIds.length) return {messages:[], added:0, burst_wait_s:wait, stats, phone, phone_found:false};
+  const scope=convIds?` AND m.conv_id IN (${convIds.map(()=>'?').join(',')})`:'';
   if(sync){
-    // "Add missing to Chats": the last few hundred direct messages, oldest first, so older chats
-    // (photos and files included) are filled in too — not only what the list below shows.
-    const {results:all}=await env.DB.prepare(`SELECT m.* FROM ip_msgs m WHERE m.client_id=? AND m.private=0 AND m.created_at<=? ORDER BY m.id DESC LIMIT ?`)
-      .bind(cid, Math.floor(Date.now()/1000)-30, IP_SYNC_SCAN).all().catch(()=>({results:[]}));
+    // "Add missing to Chats": the last few hundred direct messages — or every message of one
+    // customer — oldest first, photos and files included, not only what the list below shows.
+    const {results:all}=await env.DB.prepare(`SELECT m.* FROM ip_msgs m WHERE m.client_id=? AND m.private=0 AND m.created_at<=?${scope} ORDER BY m.id DESC LIMIT ?`)
+      .bind(cid, Math.floor(Date.now()/1000)-30, ...(convIds||[]), convIds?IP_SYNC_PHONE_SCAN:IP_SYNC_SCAN).all().catch(()=>({results:[]}));
     for(const row of (all||[]).reverse()){
+      if(row.status==='failed') continue;
+      stats.checked++;
       try{
         const r=await mirrorRow(env, deps, c, row, {leads});
         if(r?.added){ added++; addedIds.add(row.id); await env.DB.prepare('DELETE FROM ip_mirror_queue WHERE msg_id=?').bind(IP_MSG_BASE+Number(row.id)).run().catch(()=>{}); }
-      }catch(e){ console.error('[inbox-pro] sync', e?.message||e); }
+        else if(r?.seen) stats.already++;
+        else if(r&&!r.lead_id) stats.no_lead++;
+        else if(r?.error) stats.failed++;
+        else stats.already++;
+      }catch(e){ stats.failed++; console.error('[inbox-pro] sync', e?.message||e); }
     }
+    stats.added=added;
   }
-  const {results}=await env.DB.prepare(`SELECT m.* FROM ip_msgs m WHERE m.client_id=? AND m.private=0 ORDER BY m.id DESC LIMIT ?`).bind(cid, limit).all().catch(()=>({results:[]}));
+  const {results}=await env.DB.prepare(`SELECT m.* FROM ip_msgs m WHERE m.client_id=? AND m.private=0${scope} ORDER BY m.id DESC LIMIT ?`).bind(cid, ...(convIds||[]), convIds?50:limit).all().catch(()=>({results:[]}));
   for(const row of (results||[]).reverse()){
     let r=null, err='';
     try{
@@ -641,7 +655,7 @@ export async function ipDirectRecent(env, deps, c, {limit=20, sync=false}={}){
       lead_id:r?.lead_id||null, in_chats:!!(r?.seen||r?.added), added:!!r?.added, check_error:err||r?.error||'',
       timing:tm&&!tm.superseded?timingText(tm, wait):''});
   }
-  return {messages:rows.reverse(), added, burst_wait_s:wait};
+  return {messages:rows.reverse(), added, burst_wait_s:wait, ...(sync?{stats}:{}), ...(phone?{phone, phone_found:true}:{})};
 }
 
 // The same message_created event Chatwoot would send for an outgoing message, so the engine's
@@ -1745,7 +1759,7 @@ export async function ipHandleRoute(request, env, deps, url, ctx=null){
     if(path==='/inbox-pro/direct/recent'&&(method==='GET'||method==='POST')){
       // GET: the last direct messages, each marked in Chats or not. POST: also add the missing ones.
       adminOnly();
-      return deps.json({ok:true, ...await ipDirectRecent(env, deps, c, {sync:method==='POST'})});
+      return deps.json({ok:true, ...await ipDirectRecent(env, deps, c, {sync:method==='POST', phone:String((method==='POST'?body?.phone:url.searchParams.get('phone'))||'')})});
     }
     if(path==='/inbox-pro/direct/confirm'&&method==='POST'){
       // After setting the webhook by hand in Meta: mark the number as delivering to Leadvyne.

@@ -47684,6 +47684,11 @@ export const IP_DEPS={
       // Did it land? (a missing Chats table or a failed insert shows up in Settings → Inbox Pro)
       landed=await isLanded();
     }
+    // The "(sent a photo)" line a burst used to leave in place of the photos goes once a real one is back.
+    if(landed&&role==='user'&&m.media) await env.DB.prepare(`SELECT id, content FROM lead_messages WHERE lead_id=? AND role='user' AND ts>=? AND ts<=? AND (attachment IS NULL OR attachment='' OR attachment='{}')`)
+      .bind(Number(leadId), new Date(m.at-60000).toISOString(), new Date(m.at+10*60000).toISOString()).all()
+      .then(({results})=>Promise.all((results||[]).filter(r=>/^\(sent (a photo|a file|\d+ photos\/files|photos\/files)\)$/.test(String(r.content||'').trim()))
+        .map(r=>env.DB.prepare('DELETE FROM lead_messages WHERE id=?').bind(r.id).run()))).catch(()=>{});
     return {...out, added:!!landed, ...(landed?{}:{error:'Could not write to the Chats thread'})};
   },
   // How long the bot waits for the customer to finish a burst of messages before answering.

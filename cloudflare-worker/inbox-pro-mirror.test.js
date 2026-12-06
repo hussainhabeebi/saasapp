@@ -41,8 +41,19 @@ test('a photo whose time clashes with a row already there is still saved', async
   const at=Date.now()-60*60*1000;
   const msgId=900000000555;
   const clash=new Date(at+(msgId%1000)).toISOString();
-  await env.DB.prepare(`INSERT INTO lead_messages (lead_id, client_id, role, content, ts) VALUES (42, 7, 'user', '(sent a photo)', ?)`).bind(clash).run();
+  await env.DB.prepare(`INSERT INTO lead_messages (lead_id, client_id, role, content, ts) VALUES (42, 7, 'user', 'Hello', ?)`).bind(clash).run();
   const r=await IP_DEPS.mirrorMessage(env, {Id:7}, {dir:'in', phone:'971500000000', content:'', kind:'image', at, lead_id:42, msg_id:msgId, media:{type:'image', url:'https://w.test/p.jpg'}});
   assert.equal(r.added, true);
   assert.equal((await rows(env, 42)).length, 2);
+});
+
+test('the "(sent a photo)" line left by an old burst goes once its photo is restored', async ()=>{
+  const env=await setup();
+  const at=Date.now()-60*60*1000;
+  await env.DB.prepare(`INSERT INTO lead_messages (lead_id, client_id, role, content, ts) VALUES (42, 7, 'user', '(sent a photo)', ?)`).bind(new Date(at+25000).toISOString()).run();
+  await env.DB.prepare(`INSERT INTO lead_messages (lead_id, client_id, role, content, ts) VALUES (42, 7, 'user', '(sent a photo) please check', ?)`).bind(new Date(at+26000).toISOString()).run();
+  const r=await IP_DEPS.mirrorMessage(env, {Id:7}, {dir:'in', phone:'971500000000', content:'', kind:'image', at, lead_id:42, msg_id:900000000777, media:{type:'image', url:'https://w.test/p.jpg'}});
+  assert.equal(r.added, true);
+  const left=(await rows(env, 42)).map(r=>r.content);
+  assert.deepEqual(left, ['', '(sent a photo) please check']); // the typed words stay
 });

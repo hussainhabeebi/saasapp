@@ -209,22 +209,29 @@
   }
 
   // Recent direct WhatsApp messages: is each one in the Chats thread, and where did the reply time go.
-  async function renderRecent(box, {sync=false}={}){
+  async function renderRecent(box, {sync=false, phone=''}={}){
     const paint=d=>{
       const msgs=d.messages||[];
       const missing=msgs.filter(m=>!m.in_chats).length;
       const head=!msgs.length?'':missing?`<span class="ipx-chip warn">${missing} not in Chats</span>`:'<span class="ipx-chip ok">All in Chats</span>';
-      box.innerHTML=card(`🧾 Recent direct messages ${head}`, `<div class="s-note">The last messages on your Leadvyne-direct numbers. ✅ = in that lead's Chats thread. Each customer message shows how long the first reply took and where the time went.${d.burst_wait_s?` The bot waits up to ${d.burst_wait_s} s for the customer to finish typing before it answers.`:''}${sync&&d.added!=null?` <b>${d.added} added to Chats just now.</b>`:''}</div>
+      const st=d.stats;
+      const done=st?`<div class="s-note" style="margin-top:6px"><b>Checked ${st.checked} message${st.checked===1?'':'s'}${phone?` with ${e(phone)}`:''}: ${st.added} added to Chats, ${st.already} already there${st.no_lead?`, ${st.no_lead} with no lead for that number`:''}${st.failed?`, ${st.failed} could not be written`:''}.</b></div>`:'';
+      const notFound=phone&&d.phone_found===false?`<div class="s-note" style="margin-top:6px"><b>No direct WhatsApp chat with ${e(phone)}.</b> Check the number (with country code), or the chat may have come through Chatwoot.</div>`:'';
+      box.innerHTML=card(`🧾 Recent direct messages ${head}`, `<div class="s-note">The last messages on your Leadvyne-direct numbers${phone?` with <b>${e(phone)}</b>`:''}. ✅ = in that lead's Chats thread. Each customer message shows how long the first reply took and where the time went.${d.burst_wait_s?` The bot waits up to ${d.burst_wait_s} s for the customer to finish typing before it answers.`:''}</div>${done}${notFound}
         ${msgs.length?`<div class="ipx-scroll"><table class="ipx-table">${msgs.map(m=>`<tr>
           <td style="width:26px">${m.in_chats?'✅':m.check_error?'❌':'⚠️'}</td>
-          <td style="white-space:nowrap">${e(new Date(m.at).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', second:'2-digit'}))}<div class="ipx-note">${m.dir==='in'?'👤 '+e(m.name||m.phone):'🤖 Reply'}</div></td>
-          <td>${e(m.content)}${m.timing?`<div class="ipx-note">⏱ ${e(m.timing)}</div>`:''}${m.check_error?`<div class="ipx-note" style="color:var(--warn,#9A5B12)">${e(m.check_error)}</div>`:''}${m.error?`<div class="ipx-note" style="color:var(--warn,#9A5B12)">WhatsApp: ${e(m.error)}</div>`:''}${m.lead_id?`<div class="ipx-note">Lead #${e(m.lead_id)}</div>`:''}</td></tr>`).join('')}</table></div>`:'<div class="s-note">No direct messages yet.</div>'}
-        <div class="ipx-row"><button class="ipx-btn" id="ipxRecentRun">↻ Refresh</button>${missing?'<button class="save-btn" id="ipxRecentSync">Add missing to Chats</button>':''}</div>`);
-      box.querySelector('#ipxRecentRun').onclick=()=>renderRecent(box);
-      const sb=box.querySelector('#ipxRecentSync'); if(sb) sb.onclick=()=>renderRecent(box, {sync:true});
+          <td style="white-space:nowrap">${e(new Date(m.at).toLocaleString([], {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'}))}<div class="ipx-note">${m.dir==='in'?'👤 '+e(m.name||m.phone):'🤖 Reply'}</div></td>
+          <td>${e(m.content)}${m.timing?`<div class="ipx-note">⏱ ${e(m.timing)}</div>`:''}${m.check_error?`<div class="ipx-note" style="color:var(--warn,#9A5B12)">${e(m.check_error)}</div>`:''}${m.error?`<div class="ipx-note" style="color:var(--warn,#9A5B12)">WhatsApp: ${e(m.error)}</div>`:''}${m.lead_id?`<div class="ipx-note">Lead #${e(m.lead_id)}</div>`:''}</td></tr>`).join('')}</table></div>`:(notFound?'':'<div class="s-note">No direct messages yet.</div>')}
+        <div class="ipx-row"><button class="ipx-btn" id="ipxRecentRun">↻ Refresh</button><button class="save-btn" id="ipxRecentSync" title="Checks the last 300 direct messages (or every message with the number below) and adds any missing text, photo or file to Chats">Add missing to Chats</button></div>
+        <div class="ipx-row"><label for="ipxRecentPhone">Restore one customer's chat</label><input class="form-input" id="ipxRecentPhone" inputmode="tel" placeholder="Customer's WhatsApp number, e.g. 971501234567" value="${e(phone)}" style="max-width:260px"><button class="ipx-btn" id="ipxRecentPhoneGo">Show &amp; restore</button></div>`);
+      box.querySelector('#ipxRecentRun').onclick=()=>renderRecent(box, {phone:''});
+      box.querySelector('#ipxRecentSync').onclick=()=>renderRecent(box, {sync:true, phone:box.querySelector('#ipxRecentPhone').value.replace(/\D/g,'')});
+      const go=()=>{ const p=box.querySelector('#ipxRecentPhone').value.replace(/\D/g,''); if(p.length<6) return toast('Enter the customer\'s WhatsApp number with country code', 'error'); renderRecent(box, {sync:true, phone:p}); };
+      box.querySelector('#ipxRecentPhoneGo').onclick=go;
+      box.querySelector('#ipxRecentPhone').onkeydown=ev=>{ if(ev.key==='Enter') go(); };
     };
-    box.innerHTML=card('🧾 Recent direct messages', `<div class="s-note">${sync?'Adding missing messages to Chats…':'Loading…'}</div>`);
-    try{ paint(await api('/inbox-pro/direct/recent', sync?{method:'POST', body:'{}'}:{})); }
+    box.innerHTML=card('🧾 Recent direct messages', `<div class="s-note">${sync?`Checking ${phone?`every message with ${e(phone)}`:'the last 300 direct messages'} and adding what's missing to Chats…`:'Loading…'}</div>`);
+    try{ paint(await api('/inbox-pro/direct/recent'+(sync?'':(phone?`?phone=${encodeURIComponent(phone)}`:'')), sync?{method:'POST', body:JSON.stringify({phone})}:{})); }
     catch(err){ box.innerHTML=card('🧾 Recent direct messages', `<div class="s-note">Could not load: ${e(err.message)}</div>`); }
   }
 
