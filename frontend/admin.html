@@ -713,14 +713,17 @@ body{font-family:var(--body);background:var(--bg);color:var(--ink);min-height:10
       <div class="modal-form-group">
         <label>📢 Banner on client dashboard</label>
         <select id="e-dashboard-notice">
-          <option value="">Automatic — "Trial expired" / "AI agents off" when they apply</option>
-          <option value="ai_off">Always show "AI agents off"</option>
+          <option value="">Automatic — payment failed / pending, trial running / expired, AI agents off when they apply</option>
+          <option value="payment_failed">Always show "Payment failed"</option>
+          <option value="payment_pending">Always show "Payment pending"</option>
+          <option value="trial_running">Always show "Free trial active"</option>
           <option value="trial_expired">Always show "Trial expired"</option>
+          <option value="ai_off">Always show "AI agents off"</option>
           <option value="custom">Custom message</option>
           <option value="none">Hide all (no banner)</option>
         </select>
         <textarea id="e-dashboard-notice-text" placeholder="Message shown at the top of every page of this client's dashboard (optional for the presets — replaces their default text)" style="min-height:60px;margin-top:6px"></textarea>
-        <small style="color:var(--muted);display:block;margin-top:4px">Shown at the top of every page of this client's dashboard. "AI agents off" here only shows the banner — use 🤖 AI Reply below (or the card's 🤖 AI Off button) to actually stop AI replies.</small>
+        <small style="color:var(--muted);display:block;margin-top:4px">Shown at the top of every page of this client's dashboard (Travel Agencies included). A forced option replaces the automatic alerts. "AI agents off" here only shows the banner — use 🤖 AI Reply below (or the card's 🤖 AI Off button) to actually stop AI replies.</small>
       </div>
 
       <div class="modal-form-group">
@@ -1014,7 +1017,7 @@ function healthChip(c) {
 function isActiveClient(c) { return c.active === 'Yes'; }
 // ── AI agents per client (Worker: /admin/ai-reply/overview) — card chip, quick On/Off, filters ──
 let aiOverview = {};
-const NOTICE_LABELS = { ai_off: 'AI agents off', trial_expired: 'Trial expired', custom: 'Custom message', none: 'Banner hidden' };
+const NOTICE_LABELS = { payment_failed: 'Payment failed', payment_pending: 'Payment pending', trial_running: 'Trial running', trial_expired: 'Trial expired', ai_off: 'AI agents off', custom: 'Custom message', none: 'Banner hidden' };
 async function loadAiOverview() {
   try {
     const d = await adminApi('/admin/ai-reply/overview');
