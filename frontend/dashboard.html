@@ -144,6 +144,8 @@ body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15p
 #siteNotice .home-banner{margin:0;border-radius:0;border-left:0;border-bottom:1px solid rgba(220,38,38,.25);padding:10px 24px}
 #siteNotice .home-banner.warn{border-bottom-color:rgba(154,91,18,.25)}
 #siteNotice .home-banner.ok{border-bottom-color:var(--line)}
+#siteNotice .hb-close{flex:none;background:none;border:0;font-size:20px;line-height:1;color:inherit;opacity:.6;cursor:pointer;padding:0 4px}
+#siteNotice .hb-close:hover{opacity:1}
 /* Getting Started checklist */
 .onb-card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:18px 22px;box-shadow:var(--shadow)}
 .onb-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap;gap:8px}
@@ -7847,23 +7849,14 @@ function renderHomeBillingBanners(){
   const c=clientRecord||{};
   const banners=[];
 
-  const pastDueCopy=(typeof BILLING_PAST_DUE_COPY!=='undefined')?BILLING_PAST_DUE_COPY[c.plan_status]:null;
-  if(pastDueCopy){
-    banners.push({level:'danger',icon:'⚠️',title:'Payment issue',
-      text:pastDueCopy+' Update your payment method to avoid interruption.',
-      actionLabel:'Manage Billing',action:()=>navigate('billing')});
-  }
+  // Payment failed / pending and trial running / expired are in the alert banner on every page
+  // (renderSiteNotice), so they also reach Travel Agencies, who land on Travel home, not here.
 
   if(c.plan_cancel_at_period_end==='Yes'){
     const days=daysUntil(c.plan_renews_at);
     banners.push({level:'warn',icon:'🔔',title:'Subscription ending',
       text:days!==null?`Your plan won't renew — access ends in ${days} day${days===1?'':'s'}.`:`Your plan is set to cancel at the end of the billing period.`,
       actionLabel:'Reactivate',action:()=>navigate('billing')});
-  } else if(c.plan_status==='trialing'){
-    const days=daysUntil(c.plan_renews_at);
-    if(days!==null && days<=5) banners.push({level:'warn',icon:'⏳',title:'Trial ending soon',
-      text:`Your trial ends in ${days} day${days===1?'':'s'} — add a payment method to keep your bot running.`,
-      actionLabel:'Add Payment',action:()=>navigate('billing')});
   } else if(c.plan_status==='active'){
     const days=daysUntil(c.plan_renews_at);
     if(days!==null && days<=3) banners.push({level:'ok',icon:'🔔',title:'Renewal coming up',
@@ -18860,40 +18853,82 @@ const ACCT_SYNC_MS=120000;
 const ACCT_SYNC_FIELDS=['active','bot_reply_disabled','plan_status','plan_name','plan_tier','plan_renews_at',
   'plan_cancel_at_period_end','billing_provider','razorpay_status','razorpay_subscription_id','stripe_subscription_id',
   'wa_credits_balance','voice_addon_active','ai_assistant_enabled','ceo_bot_enabled','accounting_enabled',
-  'dashboard_notice','dashboard_notice_text'];
+  'dashboard_notice','dashboard_notice_text','razorpay_short_url'];
 let _acctSyncAt=0, _acctSyncP=null;
-/* ── SITE-WIDE NOTICE — top of every page ──
-   Automatic: "AI agents off" when Leadvyne switched AI Reply off for the account, "Trial expired"
-   when the free AI period ended with no active plan (ai-reply-access.js statuses off / expired).
+/* ── SITE-WIDE ALERT BANNER — top of every page, every industry (Travel Agencies included: they
+   land on Travel home, not Home, so Home-only banners never reached them) ──
+   Automatic, most urgent first (at most two shown):
+     payment_failed  — plan_status past_due / unpaid / incomplete_expired, or Razorpay pending / halted
+     payment_pending — a started subscription whose first payment / AutoPay isn't complete yet
+                       (Razorpay created / authenticated, Stripe incomplete) and no active plan
+     ai_off          — Leadvyne switched AI Reply off (ai-reply-access.js status off)
+     trial_expired   — free AI period over with no active plan (status expired)
+     trial_running   — Stripe/Razorpay trialing, or the free AI period (status trial); can be hidden for the day
    Leadvyne Admin → Edit client → "Banner on client dashboard" (dashboard_notice) can force one of
-   them, show a custom message (dashboard_notice_text), or hide the banner for this client. */
+   these (dashboard_notice_text replaces its text), show a custom message, or hide every banner. */
+const _toPlans=()=>{ navigate('billing'); setTimeout(()=>billingScrollTo('billingCompareCard'),150); };
 const SITE_NOTICES={
+  payment_failed:{level:'danger',icon:'⚠️',title:'Payment failed',
+    text:'We couldn’t process your latest payment. Please update your payment method to avoid any interruption to your AI agents and services.',
+    actionLabel:'Fix payment',action:()=>navigate('billing')},
+  payment_pending:{level:'warn',icon:'🕒',title:'Payment pending',
+    text:'Your subscription payment hasn’t been completed yet. Please complete the payment to activate your plan.',
+    actionLabel:'Complete payment',action:()=>{ const u=clientRecord?.razorpay_short_url; if(u&&clientRecord?.razorpay_status==='created') window.open(u,'_blank','noopener'); else navigate('billing'); }},
   ai_off:{level:'danger',icon:'⛔',title:'AI agents are off',
-    text:'AI replies are paused for this account. New leads and chats still come in to your CRM. Contact Leadvyne support to turn AI agents back on.'},
+    text:'Your AI agents are currently paused. New leads and conversations continue to arrive in your CRM, and your team can reply as usual. Please contact Leadvyne support to restore automated replies.'},
   trial_expired:{level:'danger',icon:'⏳',title:'Your trial has expired',
-    text:'AI agents are paused. New leads and chats still come in to your CRM — choose a plan to turn AI agents back on.',
-    actionLabel:'See plans',action:()=>{ navigate('billing'); setTimeout(()=>billingScrollTo('billingCompareCard'),150); }},
+    text:'Your free trial has ended and AI agents are now paused. Your leads, chats and data are safe, and the CRM continues to work. Choose a plan to switch automated replies back on.',
+    actionLabel:'See plans',action:_toPlans},
+  trial_running:{level:'ok',icon:'✨',title:'Free trial active',dismissible:true,
+    text:'You’re on a free trial. Choose a plan before it ends to keep your AI agents replying to customers without interruption.',
+    actionLabel:'See plans',action:_toPlans},
 };
-function siteNoticeFor(c, ai){
-  const mode=String(c?.dashboard_notice||''), txt=String(c?.dashboard_notice_text||'').trim();
-  if(mode==='none') return null;
-  if(mode==='custom') return txt?{level:'warn',icon:'📢',title:'Message from Leadvyne',text:txt}:null;
-  if(SITE_NOTICES[mode]) return {...SITE_NOTICES[mode], text:txt||SITE_NOTICES[mode].text};
-  if(ai?.status==='off') return SITE_NOTICES.ai_off;
-  if(ai?.status==='expired') return SITE_NOTICES.trial_expired;
+const _PAY_FAILED=['past_due','unpaid','incomplete_expired'];
+function _trialDaysLeft(c, ai){
+  if(c?.plan_status==='trialing'){ const d=daysUntil(c.plan_renews_at); return d===null?null:Math.max(0,d); }
+  if(ai?.status==='trial') return Number(ai.days_left)||0;
   return null;
 }
-let _siteNoticeAction=null;
+// Which automatic alerts apply right now, most urgent first.
+function siteNoticeKinds(c, ai){
+  const out=[];
+  const planActive=['active','trialing'].includes(String(c?.plan_status||''));
+  const rzp=String(c?.razorpay_status||'');
+  if(_PAY_FAILED.includes(c?.plan_status)||rzp==='pending'||rzp==='halted') out.push('payment_failed');
+  else if(!planActive && (c?.plan_status==='incomplete'||((rzp==='created'||rzp==='authenticated')&&c?.razorpay_subscription_id))) out.push('payment_pending');
+  if(ai?.status==='off') out.push('ai_off');
+  else if(ai?.status==='expired') out.push('trial_expired');
+  if(!out.includes('trial_expired') && (c?.plan_status==='trialing'||ai?.status==='trial')) out.push('trial_running');
+  return out;
+}
+function siteNoticesFor(c, ai){
+  const mode=String(c?.dashboard_notice||''), txt=String(c?.dashboard_notice_text||'').trim();
+  if(mode==='none') return [];
+  if(mode==='custom') return txt?[{kind:'custom',level:'warn',icon:'📢',title:'Message from Leadvyne',text:txt}]:[];
+  const withDays=(k, n)=>{
+    if(k!=='trial_running') return n;
+    const d=_trialDaysLeft(c, ai);
+    return d===null?n:{...n, level:d<=3?'warn':'ok', title:d===0?'Your free trial ends today':`Free trial — ${d} day${d===1?'':'s'} left`};
+  };
+  if(SITE_NOTICES[mode]) return [withDays(mode, {kind:mode, ...SITE_NOTICES[mode], dismissible:false, text:txt||SITE_NOTICES[mode].text})];
+  return siteNoticeKinds(c, ai).slice(0,2).map(k=>withDays(k, {kind:k, ...SITE_NOTICES[k]}));
+}
+const _noticeDismissKey=(kind)=>`lv_notice_hidden_${clientId}_${kind}`;
+function _noticeHiddenToday(kind){ try{ return localStorage.getItem(_noticeDismissKey(kind))===new Date().toISOString().slice(0,10); }catch(e){ return false; } }
+function hideSiteNotice(kind){ try{ localStorage.setItem(_noticeDismissKey(kind), new Date().toISOString().slice(0,10)); }catch(e){} renderSiteNotice(); }
+let _siteNoticeActions=[];
 function renderSiteNotice(){
   const el=$id('siteNotice'); if(!el) return;
-  const n=clientRecord?siteNoticeFor(clientRecord, _aiReplyState):null;
-  if(!n){ el.style.display='none'; el.innerHTML=''; return; }
-  _siteNoticeAction=n.action||null;
-  el.innerHTML=`<div class="home-banner ${n.level}">
+  const list=(clientRecord?siteNoticesFor(clientRecord, _aiReplyState):[]).filter(n=>!(n.dismissible&&_noticeHiddenToday(n.kind)));
+  if(!list.length){ el.style.display='none'; el.innerHTML=''; el.removeAttribute('data-kinds'); return; }
+  _siteNoticeActions=list.map(n=>n.action||null);
+  el.setAttribute('data-kinds', list.map(n=>n.kind).join(' '));
+  el.innerHTML=list.map((n,i)=>`<div class="home-banner ${n.level}" data-kind="${n.kind}">
       <span class="hb-icon">${n.icon}</span>
       <div class="hb-body"><div class="hb-title">${esc(n.title)}</div><div>${esc(n.text)}</div></div>
-      ${n.actionLabel?`<button class="btn btn-secondary btn-sm hb-action" onclick="_siteNoticeAction&&_siteNoticeAction()">${esc(n.actionLabel)}</button>`:''}
-    </div>`;
+      ${n.actionLabel?`<button class="btn btn-secondary btn-sm hb-action" onclick="_siteNoticeActions[${i}]&&_siteNoticeActions[${i}]()">${esc(n.actionLabel)}</button>`:''}
+      ${n.dismissible?`<button class="hb-close" title="Hide for today" aria-label="Hide for today" onclick="hideSiteNotice('${n.kind}')">×</button>`:''}
+    </div>`).join('');
   el.style.display='';
 }
 async function loadAiReplyState(){
