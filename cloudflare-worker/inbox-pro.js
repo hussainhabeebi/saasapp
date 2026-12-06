@@ -499,6 +499,8 @@ async function ipSendFromChatwootBody(env, deps, c, conv, body){
   for(const [i, f] of files.entries()){
     const mime=f.type||'application/octet-stream';
     const mediaId=await uploadMedia(cr, f, f.name||'file', mime);
+    const bucket=mediaBucket(env);
+    if(bucket&&mediaId) await bucket.put(`inbox-pro/${cid}/${String(mediaId).replace(/[^A-Za-z0-9_-]/g,'')}`, await f.arrayBuffer(), {httpMetadata:{contentType:mime}}).catch(()=>{});
     const t=GRAPH_MEDIA_TYPE(mime);
     const caption=i===0&&t!=='audio'?String(body.content||'').trim():'';
     sends.push({payload:{type:t, [t]:{id:mediaId, ...(caption?{caption:clip(caption, 1024)}:{}), ...(t==='document'?{filename:clip(f.name||'file', 200)}:{})}},
@@ -817,6 +819,12 @@ async function ipInbound(env, deps, c, m, contacts, origin, ctx, inbox=''){
   await mirrorLater(env, cid, msgId);
   await env.DB.prepare('INSERT OR IGNORE INTO ip_timing (msg_id, received_ms) VALUES (?,?)').bind(msgId, Number(m.__received)||Date.now()).run().catch(()=>{});
   const mediaUrl=media?await ipMediaUrl(env, origin, cid, media.id, conv.inbox_id):'';
+  // Meta keeps a customer's photo / file only for a while: copy it to storage now, so it opens in
+  // the CRM later too (not only if someone happened to open it in time).
+  if(media&&mediaBucket(env)){
+    const keep=ipServeMedia(env, deps, mediaUrl.split('/inbox-pro/media/')[1]||'', {internal:true}).catch(()=>null);
+    if(ctx?.waitUntil) ctx.waitUntil(keep); else await keep;
+  }
   const body=ipMetaToChatwootBody({c, conv, msg:m, msgId, contactName, mediaUrl, mediaMime:media?.mime||''});
   if(!body.content&&!body.attachments.length) return;
   await deps.deliverInbound(env, c, body, ctx);
@@ -1459,7 +1467,7 @@ export async function ipAfterAct(env, deps, c, cid, op, args, rows, actor, {auto
 export async function ipCron(env, deps, ctx){
   if(!await ipEnsure(env)) return;
   await ipDrainEchoes(env, deps, {ctx, limit:50});
-  await ipDrainMirror(env, deps, {limit:50}).catch(e=>console.error('[inbox-pro] mirror', e?.message||e));
+  await ipDrainMirror(env, deps, {limit:300}).catch(e=>console.error('[inbox-pro] mirror', e?.message||e));
   // Chats the bot handed to a person after its message was written: assign them now.
   const {results}=await env.DB.prepare(`SELECT client_id, config FROM ip_settings WHERE enabled=1`).all().catch(()=>({results:[]}));
   for(const s of results||[]){

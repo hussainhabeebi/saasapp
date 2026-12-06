@@ -45674,17 +45674,20 @@ const IP_DEPS={
       return x&&(x===mine||(Math.min(x.length, mine.length)>=6&&(x.includes(mine)||mine.includes(x))));
     });
     const out={lead_id:Number(leadId), seen, added:false};
-    // Outgoing photos/files are recorded from their echo (engineRecordOutgoingChatwootMedia).
-    if(seen||dry||(m.dir==='out'&&m.media)||(role==='assistant'&&!mine)) return out;
+    if(seen||dry||(!mine&&!m.media?.url)) return out;
     const ts=new Date(m.at).toISOString();
-    if(role==='user'){
-      const f=m.media?.url?engineInboundMediaFields(m.media.type==='audio'?'voice':m.media.type==='image'||m.media.type==='sticker'?'image':'document', m.media.url, m.content, m.msg_id):{};
-      if(f.userAttachment&&m.media.filename&&f.userAttachment.kind==='document') f.userAttachment.name=m.media.filename;
-      await d1InsertLeadMessage(env, leadId, clientId, {role:'user', content:m.content||'', ts, cw_id:m.msg_id,
-        ...(f.userMedia?{media:f.userMedia}:{}), ...(f.userAttachment?{attachment:f.userAttachment}:{})});
-    }else{
-      await d1InsertLeadMessage(env, leadId, clientId, {role:'assistant', sender_type:'bot', content:m.content, ts, cw_id:m.msg_id, ...(m.options?.length?{options:m.options}:{})});
-    }
+    // The photo / file itself, in the shape the Chats thread shows (each carries this message's id).
+    const file=()=>{
+      const t=m.media?.type, url=m.media?.url;
+      if(!url) return {};
+      const cw={cw_id:Number(m.msg_id)}, cap=m.content?{caption:m.content}:{};
+      if(t==='image'||t==='sticker') return {media:{type:'image', url, ...cap, ...cw}};
+      if(t==='video') return {attachment:{kind:'video', url, name:m.media.filename||'Video', ...cap, ...cw}};
+      if(t==='audio') return {attachment:{kind:'voice', url, ...cap, ...cw}};
+      return {attachment:{kind:'document', url, name:m.media.filename||'Document', ...cap, ...cw}};
+    };
+    if(role==='user') await d1InsertLeadMessage(env, leadId, clientId, {role:'user', content:m.content||'', ts, cw_id:m.msg_id, ...file()});
+    else await d1InsertLeadMessage(env, leadId, clientId, {role:'assistant', sender_type:'bot', content:m.content||'', ts, cw_id:m.msg_id, ...file(), ...(m.options?.length?{options:m.options}:{})});
     // Did it land? (a missing Chats table or a failed insert shows up in Settings → Inbox Pro)
     const landed=await env.DB.prepare('SELECT 1 AS x FROM lead_messages WHERE lead_id=? AND cw_id=? LIMIT 1').bind(Number(leadId), Number(m.msg_id)).first().catch(()=>null);
     return {...out, added:!!landed, ...(landed?{}:{error:'Could not write to the Chats thread'})};
