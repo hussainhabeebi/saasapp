@@ -3917,6 +3917,16 @@ const ROLES = {
             <div class="s-note" id="sarvamApiKeyStatus" style="margin-top:10px">Checking configuration…</div>
           </div>
         </div>
+        <div class="card" id="voiceLogsCard" style="margin-bottom:14px;display:none">
+          <div class="settings-section" style="margin-bottom:0">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+              <div class="s-head" style="margin-bottom:0">📜 Voice Message Logs</div>
+              <button class="save-btn" type="button" onclick="loadVoiceLogs()">↻ Refresh</button>
+            </div>
+            <div class="s-note">Every voice note received and how it was answered — as a voice reply, or in text and why. Last 30 days.</div>
+            <div id="voiceLogsContent"></div>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -18465,7 +18475,50 @@ async function loadVoiceSettings(){
     const data=await r.json();
     if(!r.ok) throw new Error(data.error||'Could not load voice settings');
     status.textContent=data.client_key_configured?'Client Sarvam key configured.':'No client Sarvam key — voice notes are answered in text.';
+    const vlc=$id('voiceLogsCard'); if(vlc) vlc.style.display=data.client_key_configured?'':'none';
+    if(data.client_key_configured) loadVoiceLogs();
   }catch(e){ status.textContent='Could not check Sarvam configuration: '+e.message; }
+}
+
+// Settings → Voice → Voice Message Logs (GET /voice/logs, worker.js voiceLogEvent): one row per
+// voice note received and one per answer (voice reply, or text with the reason).
+const VOICE_LOG_LABEL={
+  received:{t:'🎤 Voice message received',css:'background:rgba(59,130,246,.1);color:#1d4ed8;border:1px solid rgba(59,130,246,.3)'},
+  voice_reply:{t:'🔊 Voice reply given',css:'background:rgba(16,185,129,.12);color:#047857;border:1px solid rgba(16,185,129,.3)'},
+  text_reply:{t:'💬 Answered in text',css:'background:rgba(255,159,10,.12);color:#b26a00;border:1px solid rgba(255,159,10,.35)'}
+};
+async function loadVoiceLogs(){
+  const el=$id('voiceLogsContent'); if(!el) return;
+  el.innerHTML='<div style="text-align:center;padding:24px;color:var(--muted)">Loading…</div>';
+  let logs=[];
+  try{
+    const r=await fetch(`${CONFIG.WORKER_BASE}/voice/logs`,{headers:ncAuthHeaders()});
+    const d=await r.json(); if(!r.ok) throw new Error(d.error||'Could not load voice logs');
+    logs=d.logs||[];
+  }catch(e){ el.innerHTML=`<div style="padding:16px;color:var(--red,#dc3545)">${esc(e.message)}</div>`; return; }
+  if(!logs.length){ el.innerHTML='<div style="text-align:center;padding:24px;color:var(--muted)">No voice messages yet.</div>'; return; }
+  const prov={cache:'cached audio',sarvam:'Sarvam'};
+  el.innerHTML=`<div style="display:flex;flex-direction:column;gap:8px">${logs.map(l=>{
+    const lab=VOICE_LOG_LABEL[l.event]||{t:esc(l.event),css:VOICE_LOG_LABEL.text_reply.css};
+    const ts=new Date(l.created_at);
+    const meta=[l.provider?`via ${prov[l.provider]||l.provider}`:'',l.ms!=null?`${(l.ms/1000).toFixed(1)} s`:''].filter(Boolean).join(' · ');
+    const who=l.event==='received'?'👤 Customer said':'🤖 Reply';
+    return `<div style="display:grid;grid-template-columns:1fr auto;gap:8px 14px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface)">
+      <div style="min-width:0">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
+          <span style="font-size:13px;font-weight:600;font-family:monospace;letter-spacing:.5px">${esc(l.phone||'—')}</span>
+          <span style="font-size:11px;font-weight:600;padding:2px 8px;border-radius:20px;${lab.css}">${lab.t}</span>
+          ${meta?`<span style="font-size:11px;color:var(--muted)">${esc(meta)}</span>`:''}
+        </div>
+        ${l.text?`<div style="font-size:12px;white-space:pre-wrap;word-break:break-word"><span style="color:var(--muted)">${who}:</span> ${esc(l.text)}</div>`:''}
+        ${l.detail?`<div style="font-size:11px;color:var(--muted);margin-top:2px">${esc(l.detail)}</div>`:''}
+      </div>
+      <div style="text-align:right;flex-shrink:0">
+        <div style="font-size:11px;font-weight:600;color:var(--ink)">${ts.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</div>
+        <div style="font-size:10px;color:var(--muted)">${ts.toLocaleDateString([],{month:'short',day:'numeric',year:'numeric'})}</div>
+      </div>
+    </div>`;
+  }).join('')}</div>`;
 }
 
 async function saveSarvamApiKey(){

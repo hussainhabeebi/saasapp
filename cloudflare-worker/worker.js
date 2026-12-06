@@ -419,6 +419,7 @@ async function cleanupEngineEventLog(env){
   if(!env.DB) return;
   try{ await env.DB.prepare(`DELETE FROM engine_event_log WHERE created_at < ?`).bind(new Date(Date.now()-30*86400000).toISOString()).run(); }catch(e){}
   try{ await env.DB.prepare(`DELETE FROM bot_reply_log WHERE created_at < ?`).bind(new Date(Date.now()-30*86400000).toISOString()).run(); }catch(e){}
+  try{ await env.DB.prepare(`DELETE FROM voice_message_log WHERE created_at < ?`).bind(new Date(Date.now()-30*86400000).toISOString()).run(); }catch(e){}
   // 🛡️ Daily limits: yesterday's counters are no longer read.
   try{ await env.DB.prepare(`DELETE FROM bq_usage WHERE day < ?`).bind(new Date(Date.now()-3*86400000).toISOString().slice(0,10)).run(); }catch(e){}
 }
@@ -471,6 +472,29 @@ async function botLogReply(env,c,clientId,convId,text,{kind='text',ok=true}={}){
     await env.DB.prepare(`INSERT INTO bot_reply_log (client_id,phone,conv_id,user_text,route,reply,kind,ok,steps_json,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)`)
       .bind(Number(clientId||c.Id)||0,turn.phone||null,convId!=null?String(convId):(turn.conv_id||null),turn.user_text||null,turn.route||null,botTraceClip(text,2000),kind,ok?1:0,JSON.stringify(steps),new Date().toISOString()).run();
     if(t) t.steps=[];
+  }catch(e){}
+}
+
+/* ── Voice message log (Settings → Voice) ──────────────────────────────────────────────────────
+   Only for clients with their own Sarvam key: one row when a customer's voice note arrives
+   ('received', with its transcript) and one when it is answered ('voice_reply' with provider and
+   time, or 'text_reply' with why it went out as text). Best-effort like botLogReply. ── */
+let _voiceLogReady=false;
+async function voiceLogEnsure(env){
+  if(_voiceLogReady||!env.DB) return !!env.DB;
+  try{
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS voice_message_log (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, phone TEXT, conv_id TEXT, event TEXT NOT NULL, text TEXT, provider TEXT, ms INTEGER, detail TEXT, created_at TEXT NOT NULL)`).run();
+    await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_voice_message_log_client_time ON voice_message_log(client_id, created_at DESC)`).run();
+    _voiceLogReady=true; return true;
+  }catch(e){ return false; }
+}
+export async function voiceLogEvent(env,c,clientId,convId,event,{phone,text,provider,ms,detail}={}){
+  try{
+    if(!env?.DB||!c||!String(c.sarvam_api_key||'').trim()) return;
+    const turn=BOT_TRACES.get(c)?.turn||{};
+    if(!await voiceLogEnsure(env)) return;
+    await env.DB.prepare(`INSERT INTO voice_message_log (client_id,phone,conv_id,event,text,provider,ms,detail,created_at) VALUES (?,?,?,?,?,?,?,?,?)`)
+      .bind(Number(clientId||c.Id)||0,phone||turn.phone||null,convId!=null&&convId!==''?String(convId):(turn.conv_id||null),event,botTraceClip(text,2000)??null,provider||null,Number.isFinite(ms)?Math.round(ms):null,botTraceClip(detail)??null,new Date().toISOString()).run();
   }catch(e){}
 }
 
@@ -33408,6 +33432,14 @@ async function handleVoiceSettingsGet(request, env){
   return json({client_key_configured:!!c.sarvam_api_key, worker_fallback_available:!!env.SARVAM_API_KEY});
 }
 
+async function handleVoiceLogs(request, env){
+  const session=await requireSession(request,env);
+  if(!session) return json({error:'Invalid or expired session'},401);
+  if(!env.DB || !await voiceLogEnsure(env)) return json({logs:[]});
+  const {results}=await env.DB.prepare(`SELECT id,phone,conv_id,event,text,provider,ms,detail,created_at FROM voice_message_log WHERE client_id=? ORDER BY id DESC LIMIT 200`).bind(Number(session.cid)||0).all();
+  return json({logs:results||[]});
+}
+
 async function handleVoiceSettingsUpdate(request, env){
   const session=await requireSession(request,env);
   if(!session) return json({error:'Invalid or expired session'},401);
@@ -34545,18 +34577,30 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
   // Settings → Voice: a voice note is answered with a voice note (engineLiveVoiceAudio — cache,
   // then Sarvam with the client's own key only; no client key → text). Replies with a photo or buttons stay
   // text, and so does anything Sarvam can't produce within 10 seconds.
-  if(mediaType==='voice' && !imageUrl && !(quickReplies && quickReplies.length) && planAllowsFeature(c, 'voice_to_voice')){
-    const voice=await engineLiveVoiceAudio(env, c, clientId, finalText, langCode||c.language||'en');
-    if(voice?.audio){
-      const caption=voice.fullTextToo?'':engineExtractLinkPriceCaption(finalText);
-      const sentVoice=await engineSendChatwootAudioReply(env, c, clientId, convId, voice.audio, caption, null);
-      botTrace(c,'voice_reply',{provider:voice.provider, key:voice.keySource||'', sent:!!sentVoice});
-      if(sentVoice){
-        await botLogReply(env, c, clientId, convId, finalText, {kind:'voice'});
-        engineBpRememberSent(convId, finalText);
-        if(!voice.fullTextToo) return true;
+  if(mediaType==='voice'){
+    let textWhy='';
+    if(imageUrl) textWhy='Reply has a photo — sent as text';
+    else if(quickReplies && quickReplies.length) textWhy='Reply has buttons — sent as text';
+    else if(!planAllowsFeature(c, 'voice_to_voice')) textWhy='Voice-to-Voice is not in this plan — sent as text';
+    else{
+      const voiceStart=Date.now();
+      const voice=await engineLiveVoiceAudio(env, c, clientId, finalText, langCode||c.language||'en');
+      const voiceMs=Date.now()-voiceStart;
+      textWhy='Voice not ready within 10 seconds (or unsupported language) — sent as text';
+      if(voice?.audio){
+        const caption=voice.fullTextToo?'':engineExtractLinkPriceCaption(finalText);
+        const sentVoice=await engineSendChatwootAudioReply(env, c, clientId, convId, voice.audio, caption, null);
+        botTrace(c,'voice_reply',{provider:voice.provider, key:voice.keySource||'', sent:!!sentVoice});
+        if(sentVoice){
+          await voiceLogEvent(env, c, clientId, convId, 'voice_reply', {text:finalText, provider:voice.provider, ms:voiceMs, detail:voice.fullTextToo?'Long answer — short voice note plus the full text':''});
+          await botLogReply(env, c, clientId, convId, finalText, {kind:'voice'});
+          engineBpRememberSent(convId, finalText);
+          if(!voice.fullTextToo) return true;
+          textWhy='';
+        }else textWhy='Voice note could not be sent — sent as text';
       }
     }
+    if(textWhy) await voiceLogEvent(env, c, clientId, convId, 'text_reply', {text:finalText, detail:textWhy});
   }
   if(bp.split_messages && !imageUrl){
     // 🧠 Understand previous answers: a part that repeats an earlier part, or a message this chat
@@ -36790,6 +36834,10 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       }
     }
     botTraceStart(c,{phone,conv_id:parsed.convId!=null?String(parsed.convId):'',user_text:userText||text||`[${mediaType}]`,media:mediaType});
+    if(mediaType==='voice'){
+      const unread=/^\(SYSTEM NOTE/i.test(String(userText||''));
+      await voiceLogEvent(env,c,clientId,parsed.convId,'received',{phone,text:unread?'':userText,detail:unread?(/too short/i.test(userText)?'Too short or silent to transcribe':'Could not transcribe'):''});
+    }
     let introAction=engineResolveIntroInternalAction(userText,c.language||'en');
     if(introAction) userText=introAction.text;
     // Instagram: collect the customer's mobile number (Settings → 📸 Instagram Intro) — see
@@ -53822,6 +53870,7 @@ export default {
       else if(url.pathname==='/session/me' && request.method==='GET'){ res=await handleSessionMe(request, env); }
       else if(url.pathname==='/voice/settings' && request.method==='GET'){ res=await handleVoiceSettingsGet(request, env); }
       else if(url.pathname==='/voice/settings' && request.method==='POST'){ res=await handleVoiceSettingsUpdate(request, env); }
+      else if(url.pathname==='/voice/logs' && request.method==='GET'){ res=await handleVoiceLogs(request, env); }
       else if(url.pathname==='/voice/summary-callback' && request.method==='POST'){ res=await handleVoiceSummaryCallback(request, env); }
       else if(url.pathname==='/team/create-user' && request.method==='POST'){ res=await handleTeamCreateUser(request, env); }
       else if(url.pathname==='/team/invite' && request.method==='POST'){ res=await handleTeamInvite(request, env); }
