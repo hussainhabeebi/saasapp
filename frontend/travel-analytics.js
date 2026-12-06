@@ -52,8 +52,19 @@ function tvaRangeLabel(r){
   return `${tvShort(r.from)} – ${tvShort(r.to)}`;
 }
 
-function tvaAgent(l){ const o=String(l.Owner||'').trim(); return o?(typeof teamMemberName==='function'?teamMemberName(o):o):'Unassigned'; }
-function tvaSource(l){ return (typeof leadOrigin==='function'&&leadOrigin(l))||''; }
+// Per-build caches (reset at the start of each build): every lead's source and agent are worked out
+// once, and each agent e-mail is looked up in the team list once, however many charts use them.
+let _tvaSrcC=new Map(), _tvaAgentC=new Map();
+function tvaResetCaches(){ _tvaSrcC=new Map(); _tvaAgentC=new Map(); }
+function tvaAgent(l){
+  const o=String(l.Owner||'').trim(); if(!o) return 'Unassigned';
+  let n=_tvaAgentC.get(o); if(n===undefined){ n=typeof teamMemberName==='function'?teamMemberName(o):o; _tvaAgentC.set(o,n); }
+  return n;
+}
+function tvaSource(l){
+  let k=_tvaSrcC.get(l); if(k===undefined){ k=(typeof leadOrigin==='function'&&leadOrigin(l))||''; _tvaSrcC.set(l,k); }
+  return k;
+}
 function tvaSourceLabel(k){ const o=typeof LEAD_ORIGINS!=='undefined'&&LEAD_ORIGINS[k]; return o?`${o.icon} ${o.label}`:'❔ Not recorded'; }
 function tvaCat(l){ return String(l.ServiceCategory||'').trim()||'Uncategorised'; }
 function tvaDest(l){ return String(l.Destination||'').trim(); }
@@ -67,9 +78,13 @@ function tvaTripIndex(){
     quoted.add(id);
     if(['advance_paid','confirmed','completed'].includes(b.status)) booked.add(id);
   }
-  return {quoted,booked};
+  return {quoted,booked,memo:new Map()};
 }
 function tvaOutcome(l,idx){
+  const c=idx.memo&&idx.memo.get(l); if(c) return c;
+  const o=tvaOutcomeCalc(l,idx); if(idx.memo) idx.memo.set(l,o); return o;
+}
+function tvaOutcomeCalc(l,idx){
   const id=Number(l.Id);
   const won=idx.booked.has(id)||(typeof isWonLead==='function'?isWonLead(l):['won','converted'].includes(l.Stage));
   const lost=!won&&(typeof isLostLead==='function'?isLostLead(l):l.Stage==='lost');
@@ -166,18 +181,38 @@ function tvaTable(title,rows,total,labelFn,emptyText){
     ${rows.length?`<table class="tva-tbl"><thead><tr><th>Name</th><th></th><th class="n">Leads</th><th class="n">Won</th><th class="n">Conv.</th></tr></thead><tbody>${body}</tbody></table>${more}`:`<div class="tv-empty">${emptyText}</div>`}</div>`;
 }
 
+let _tvaMemo={key:'',html:''};
+function tvaKey(leads){
+  const b=tvBookings(); let last='';
+  for(const l of leads){ const d=String(l.Date||''); if(d>last) last=d; }
+  const sig=leads.reduce((h,l)=>(h*31+(Number(l.Id)||0)+String(l.Stage||'').length+String(l.Owner||'').length)|0,7);
+  const bsig=b.reduce((h,x)=>(h*31+(Number(x.lead_id)||0)+String(x.status||'').length)|0,7);
+  return [TODAY,JSON.stringify(_tva),leads.length,last,sig,b.length,bsig,typeof myEmail!=='undefined'?myEmail:''].join('|');
+}
 function tvAnalyticsHtml(allLeadsIn){
+  const k=tvaKey(allLeadsIn||[]);
+  if(_tvaMemo.key===k) return _tvaMemo.html;
+  const html=tvaBuild(allLeadsIn);
+  _tvaMemo={key:k,html};
+  return html;
+}
+function tvaBuild(allLeadsIn){
+  tvaResetCaches();
   const leads=allLeadsIn||[];
   const idx=tvaTripIndex();
   const r=tvaRange();
-  const filtered=leads.filter(l=>tvaMatch(l,idx));
-  const inRange=filtered.filter(l=>{ const d=tvDay(l.Date); return d>=r.from&&d<=r.to; });
-  const inPrev=filtered.filter(l=>{ const d=tvDay(l.Date); return d>=r.prevFrom&&d<=r.prevTo; });
+  // One pass: the cheap date check first, the filters only for leads inside either window.
+  const inRange=[], inPrev=[];
+  for(const l of leads){
+    const d=tvDay(l.Date);
+    if(d>=r.from&&d<=r.to){ if(tvaMatch(l,idx)) inRange.push(l); }
+    else if(d>=r.prevFrom&&d<=r.prevTo){ if(tvaMatch(l,idx)) inPrev.push(l); }
+  }
   const cur=tvaStats(inRange,idx), prev=tvaStats(inPrev,idx);
   const elapsed=Math.max(1,Math.min(r.days,tvaDiff(r.from,TODAY)+1)); // don't average over days that haven't happened yet
 
   // Filter options come from all leads (not just this period), so a choice never vanishes.
-  const uniq=fn=>[...new Set(leads.map(fn))];
+  const uniq=fn=>{ const set=new Set(); for(const l of leads) set.add(fn(l)); return [...set]; };
   const sources=uniq(tvaSource).sort((a,b)=>tvaSourceLabel(a).localeCompare(tvaSourceLabel(b)));
   const cats=uniq(tvaCat).sort();
   const agents=uniq(tvaAgent).sort();
@@ -268,9 +303,20 @@ function tvAnalyticsHtml(allLeadsIn){
     ${tables}`;
 }
 
+function tvaScopedLeads(){
+  const all=typeof allLeads!=='undefined'?allLeads:[];
+  return typeof withHomeScope==='function'?withHomeScope(()=>allLeads):all;
+}
 function tvaRerender(){
   tvaSave();
-  if(typeof renderTravelHome==='function') renderTravelHome();
+  const card=$id('tvAnalytics');
+  if(!card){ if(typeof renderTravelHome==='function') renderTravelHome(); return; }
+  const focusSel=document.activeElement&&card.contains(document.activeElement)?(document.activeElement.getAttribute('aria-label')||''):'';
+  card.style.minHeight=card.offsetHeight+'px'; // no jump while the new content goes in
+  card.innerHTML=tvAnalyticsHtml(tvaScopedLeads());
+  card.classList.remove('tva-in'); void card.offsetWidth; card.classList.add('tva-in');
+  requestAnimationFrame(()=>{ card.style.minHeight=''; });
+  if(focusSel){ const el=card.querySelector(`[aria-label="${CSS.escape(focusSel)}"]`); el?.focus({preventScroll:true}); }
 }
 function tvaSet(key,val){
   _tva[key]=val;
@@ -281,6 +327,7 @@ function tvaClear(){ Object.assign(_tva,{source:'',cat:'',agent:'',outcome:''});
 function tvaDrill(day){ Object.assign(_tva,{period:'custom',from:day,to:day}); tvaRerender(); }
 
 function tvaExport(){
+  tvaResetCaches();
   const leads=typeof allLeads!=='undefined'?(typeof homeScopedLeads==='function'?homeScopedLeads():allLeads):[];
   const idx=tvaTripIndex(), r=tvaRange();
   const rows=leads.filter(l=>{ const d=tvDay(l.Date); return d>=r.from&&d<=r.to&&tvaMatch(l,idx); });
@@ -301,21 +348,36 @@ function tvaBindTips(root){
   root.dataset.tvaTips='1';
   let tip=$id('tvaTip');
   if(!tip){ tip=document.createElement('div'); tip.id='tvaTip'; tip.className='tva-tip'; tip.setAttribute('role','tooltip'); document.body.appendChild(tip); }
+  let pending=null;
   root.addEventListener('mousemove',e=>{
+    if(pending){ pending=e; return; }
+    pending=e;
+    requestAnimationFrame(()=>{ const ev=pending; pending=null; tvaMoveTip(ev,root,tip); });
+  },{passive:true});
+  root.addEventListener('mouseleave',()=>{ tip.style.display='none'; });
+}
+function tvaMoveTip(e,root,tip){
+  {
     const t=e.target.closest?.('[data-tip]');
     if(!t||!root.contains(t)){ tip.style.display='none'; return; }
     tip.innerHTML=t.dataset.tip; tip.style.display='block';
     const w=tip.offsetWidth, x=Math.min(window.innerWidth-w-8,e.clientX+14);
     tip.style.left=Math.max(8,x)+'px'; tip.style.top=(e.clientY+16)+'px';
-  });
-  root.addEventListener('mouseleave',()=>{ tip.style.display='none'; });
+  }
 }
 
 (function tvaInjectStyle(){
   if(document.getElementById('tvaStyle')) return;
   const st=document.createElement('style'); st.id='tvaStyle';
   st.textContent=`
-#tvAnalytics{--won:#059669;--lost:#DC2626;--open:var(--ls,#C8D6D0)}
+#tvAnalytics{--won:#059669;--lost:#DC2626;--open:var(--ls,#C8D6D0);contain:layout paint}
+#tvAnalytics.tva-in>*:not(.tva-filters):not(.tva-head){animation:tvaFade .18s ease-out}
+#tvAnalytics.tva-in .tva-stack{animation:tvaGrow .28s ease-out;transform-origin:bottom}
+@keyframes tvaFade{from{opacity:.35}to{opacity:1}}
+@keyframes tvaGrow{from{transform:scaleY(.6);opacity:.4}to{transform:none;opacity:1}}
+@media(prefers-reduced-motion:reduce){#tvAnalytics.tva-in *{animation:none!important}}
+.tva-skel{height:420px;border-radius:12px;background:linear-gradient(90deg,var(--bg) 25%,var(--line) 50%,var(--bg) 75%) 0 0/200% 100%;animation:tvaShim 1.2s linear infinite}
+@keyframes tvaShim{to{background-position:-200% 0}}
 .tva-head{display:flex;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:12px}
 .tva-head>div:first-child{flex:1;min-width:200px}
 .tva-hbtns{display:flex;gap:8px;flex-wrap:wrap}
@@ -389,3 +451,19 @@ html.dark .tva-tip{background:#F1F5F9;color:#0B2540}
 `;
   document.head.appendChild(st);
 })();
+
+// Today page: the top of the page paints first; the analytics card fills in on the next idle
+// moment. A result that is already up to date is drawn straight away (no skeleton flash).
+function tvaCachedHtml(leads){ return _tvaMemo.key&&_tvaMemo.key===tvaKey(leads||[])?_tvaMemo.html:''; }
+let _tvaFillJob=0;
+function tvaFillLater(leads){
+  const card=$id('tvAnalytics'); if(!card||!card.querySelector('.tva-skel')) return;
+  const job=++_tvaFillJob;
+  const run=()=>{
+    if(job!==_tvaFillJob) return; // a newer render took over
+    const c=$id('tvAnalytics'); if(!c||!c.querySelector('.tva-skel')) return;
+    c.innerHTML=tvAnalyticsHtml(leads);
+    c.classList.add('tva-in');
+  };
+  if('requestIdleCallback' in window) requestIdleCallback(run,{timeout:300}); else setTimeout(run,30);
+}
