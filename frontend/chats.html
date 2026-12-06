@@ -44,7 +44,7 @@ button,input,textarea,select{font:inherit}button{cursor:pointer}.hidden{display:
 .bubble.tail::before{content:"";position:absolute;top:0;width:8px;height:13px}
 .bubble.tail.in::before{left:-8px;background:var(--incoming);clip-path:polygon(0 0,100% 0,100% 100%)}
 .bubble.tail.out::before{right:-8px;background:var(--wa-soft);clip-path:polygon(0 0,100% 0,0 100%)}
-.mwrap{position:relative;display:block}.mwrap .dl-btn{position:absolute;top:6px;right:6px;margin:0}.dl-btn{width:26px;height:26px;border:0;border-radius:50%;background:rgba(11,20,26,.55);color:#fff;font-size:13px;line-height:26px;padding:0;cursor:pointer;display:inline-grid;place-items:center;opacity:.85}.dl-btn:hover{opacity:1}.dl-btn:disabled{opacity:.4;cursor:wait}.vp-row .dl-btn{width:20px;height:20px;font-size:11px;margin-left:6px;background:rgba(0,0,0,.08);color:#54656f;vertical-align:middle}.bubble.media-only{padding:3px}.bubble.media-only .media{margin:0;max-height:360px;border-radius:6px}
+.restore-btn{display:block;margin:6px 0 2px;border:1px solid #00a884;background:#fff;color:#008069;border-radius:14px;font-size:12px;font-weight:600;padding:3px 10px;cursor:pointer}.restore-btn:disabled{opacity:.6;cursor:wait}.mwrap{position:relative;display:block}.mwrap .dl-btn{position:absolute;top:6px;right:6px;margin:0}.dl-btn{width:26px;height:26px;border:0;border-radius:50%;background:rgba(11,20,26,.55);color:#fff;font-size:13px;line-height:26px;padding:0;cursor:pointer;display:inline-grid;place-items:center;opacity:.85}.dl-btn:hover{opacity:1}.dl-btn:disabled{opacity:.4;cursor:wait}.vp-row .dl-btn{width:20px;height:20px;font-size:11px;margin-left:6px;background:rgba(0,0,0,.08);color:#54656f;vertical-align:middle}.bubble.media-only{padding:3px}.bubble.media-only .media{margin:0;max-height:360px;border-radius:6px}
 .bubble.media-only .meta{position:absolute;right:9px;bottom:7px;margin:0;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.7)}.bubble.media-only .meta .checks{color:#fff}
 .transcript{font-size:12.5px;color:#54656f;font-style:italic;margin:0 0 4px;white-space:pre-wrap}
 .tpl-tag{font-size:11px;color:#667781;margin-bottom:3px}
@@ -1088,6 +1088,20 @@ function fmtTime(ts){try{const d=new Date(ts);return ts&&!isNaN(d)?d.toLocaleTim
 function dlName(a){if(a.name&&String(a.name).includes('.'))return a.name;const t=String(a.type||'').split('/')[1]?.split(';')[0]||'';const ext=t?(t==='jpeg'?'jpg':t==='mpeg'?'mp3':t):({image:'jpg',video:'mp4',voice:'ogg',audio:'mp3'}[a.kind]||'bin');return `${a.name||a.kind||'file'}-${Date.now()}.${ext}`.replace(/[^\w.\- ]+/g,'_')}
 // Saves a chat photo/video/audio. Media is on another origin, so the download attribute alone opens it instead; fetch it as a blob first, fall back to opening it.
 async function downloadMedia(btn){const url=btn.dataset.dl,name=btn.dataset.name||'file';btn.disabled=true;try{const r=await fetch(url);if(!r.ok)throw new Error(r.status);const b=await r.blob(),u=URL.createObjectURL(b),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000)}catch{window.open(url,'_blank','noopener')}finally{btn.disabled=false}}
+// "(sent a photo)" with no picture = the media did not reach Chats; the bubble offers to fetch it.
+const PLACEHOLDER_RE=/^\(sent (a photo|a file|\d+ photos\/files|photos\/files)\)/;
+async function restoreMedia(btn){
+ const lead=current;if(!lead)return;const phone=String(lead.Phone||'').replace(/\D/g,'');
+ if(!phone)return toast('This lead has no phone number');
+ btn.disabled=true;btn.textContent='Loading…';
+ try{
+  const d=await apiJson(WORKER+'/inbox-pro/direct/restore-lead',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone})});
+  if(!d.phone_found){toast('Not found on Leadvyne direct — trying the full history…');return loadFullHistory()}
+  const st=d.stats||{};toast(st.added?`Added ${st.added} missing message${st.added>1?'s':''} to this chat`:'Nothing missing was found on WhatsApp for this chat');
+  await refreshMessages(lead);
+ }catch(e){toast('Could not load: '+e.message)}
+ finally{if(btn.isConnected){btn.disabled=false;btn.textContent='↻ Load the photo/file'}}
+}
 function attHtml(a){
  const url=esc(a.url||'');
  const dl=a.url?`<button class="dl-btn" type="button" title="Download" aria-label="Download" data-dl="${url}" data-name="${esc(dlName(a))}">⬇</button>`:'';
@@ -1124,7 +1138,7 @@ function drawMessages(stick=false,mode=''){
   const tplHead=tpl?`<div class="tpl-tag">📋 Template · ${esc(tpl.name||'')}</div>`:'';
   const btns=tpl?.buttons?.length?`<div class="tpl-btns">${tpl.buttons.map(b=>`<div>${esc(b)}</div>`).join('')}</div>`:(m.meta?.options?.length?`<div class="opt-btns">${m.meta.options.map(o=>`<span>${esc(o)}</span>`).join('')}</div>`:'');
   const trHtml=m._tr?`<div class="tr"><small>🌐 ${m._tr.target==='ml'?'Malayalam':'English'}</small>${m._tr.loading?'Translating…':esc(m._tr.text)}</div>`:'';
-  body+=`<div class="bubble-row ${dir}${m._status==='failed'?' failed-row':''}${tail?' group-start':''}" data-i="${i}"><div class="bubble ${dir}${tail?' tail':''}${mediaOnly?' media-only':''}">${who}${tplHead}${quote}${shown.map(attHtml).join('')}${tr?`<div class="transcript">${esc(tr)}</div>`:''}${text?fmtText(text):''}${trHtml}<span class="meta">${multiNum(current)&&m.meta?.inbox?`<span class="num-tag" title="${out?'Sent from':'Received on'} ${esc(numPhone(current,m.meta.inbox))}">📱${esc(numShort(numPhone(current,m.meta.inbox))||'')}</span>`:''}${esc(fmtTime(ts))}${tick}</span>${why}${btns}</div><div class="msg-actions"><button type="button" data-act="reply" title="Reply">${IC.reply}</button>${text?`<button type="button" data-act="copy" title="Copy">${IC.copy}</button>`:''}${V2&&text?`<button type="button" data-act="translate" title="Translate">🌐</button><button type="button" data-act="forward" title="Forward">↪</button><button type="button" data-act="task" title="Create task / reminder">⏰</button>`:''}</div></div>`;
+  body+=`<div class="bubble-row ${dir}${m._status==='failed'?' failed-row':''}${tail?' group-start':''}" data-i="${i}"><div class="bubble ${dir}${tail?' tail':''}${mediaOnly?' media-only':''}">${who}${tplHead}${quote}${shown.map(attHtml).join('')}${tr?`<div class="transcript">${esc(tr)}</div>`:''}${text?fmtText(text):''}${!out&&!shown.length&&PLACEHOLDER_RE.test(String(text||'').trim())?`<button class="restore-btn" type="button" data-restore title="Fetch the missing photo or file from WhatsApp">↻ Load the photo/file</button>`:''}${trHtml}<span class="meta">${multiNum(current)&&m.meta?.inbox?`<span class="num-tag" title="${out?'Sent from':'Received on'} ${esc(numPhone(current,m.meta.inbox))}">📱${esc(numShort(numPhone(current,m.meta.inbox))||'')}</span>`:''}${esc(fmtTime(ts))}${tick}</span>${why}${btns}</div><div class="msg-actions"><button type="button" data-act="reply" title="Reply">${IC.reply}</button>${text?`<button type="button" data-act="copy" title="Copy">${IC.copy}</button>`:''}${V2&&text?`<button type="button" data-act="translate" title="Translate">🌐</button><button type="button" data-act="forward" title="Forward">↪</button><button type="button" data-act="task" title="Create task / reminder">⏰</button>`:''}</div></div>`;
  });
  updateWindowBar();updateHandoverBar();
  for(const n of notesOf(current).slice(-10)){const by=n.author_name||(n.author?agentName(n.author):'');body+=`<div class="note${n._saving?' saving':''}">📝 ${esc(n.text||n.content||'')}<small>${esc([by,n.ts?ago(n.ts):'',n._saving?'saving…':''].filter(Boolean).join(' · '))}</small></div>`}
@@ -1143,6 +1157,7 @@ function wireThread(){
  const t=$('thread');
  t.addEventListener('scroll',()=>{updateFab();if(V2&&t.scrollTop<200)loadOlder()},{passive:true});
  t.addEventListener('click',e=>{
+  const rsb=e.target.closest('[data-restore]');if(rsb)return restoreMedia(rsb);
   const dlb=e.target.closest('[data-dl]');if(dlb){e.stopPropagation();return downloadMedia(dlb)}
   const img=e.target.closest('[data-view]');if(img)return viewImage(img.dataset.view);
   const retry=e.target.closest('[data-retry]');if(retry){const m=hist(current)[Number(retry.dataset.retry)];if(m?._retry)m._retry();return}

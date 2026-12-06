@@ -1761,6 +1761,14 @@ export async function ipHandleRoute(request, env, deps, url, ctx=null){
       adminOnly();
       return deps.json({ok:true, ...await ipDirectRecent(env, deps, c, {sync:method==='POST', phone:String((method==='POST'?body?.phone:url.searchParams.get('phone'))||'')})});
     }
+    if(path==='/inbox-pro/direct/restore-lead'&&method==='POST'){
+      // From a chat: re-add this customer's missing photos/files/messages from Leadvyne direct.
+      // Any team member may run it — it only writes that customer's own messages into their lead.
+      const phone=String(body?.phone||'').replace(/\D/g,'');
+      if(phone.length<6) throw httpErr('This lead has no phone number', 400);
+      const r=await ipDirectRecent(env, deps, c, {sync:true, phone, limit:1});
+      return deps.json({ok:true, phone_found:r.phone_found!==false, stats:r.stats||null});
+    }
     if(path==='/inbox-pro/direct/confirm'&&method==='POST'){
       // After setting the webhook by hand in Meta: mark the number as delivering to Leadvyne.
       adminOnly();
