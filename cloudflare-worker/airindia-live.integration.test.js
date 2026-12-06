@@ -25,7 +25,7 @@ async function token(secret,cid=7,email='agent@example.com'){
   return `${body}.${btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}`;
 }
 
-test('Airindia: Yes, check → short flight list (non-stop first) → choose → Continue booking', async()=>{
+test('Airindia: full details → short flight list (non-stop first) → choose → Continue booking', async()=>{
   const DB=new D1Database(),env={DB,SESSION_SIGNING_KEY:'integration-secret',POOMAS_API_KEY:'poomas-test-key'},session=await token(env.SESSION_SIGNING_KEY);
   const realFetch=globalThis.fetch,meta=[],searches=[];
   const date=new Date(Date.now()+20*86400000).toISOString().slice(0,10);
@@ -49,11 +49,8 @@ test('Airindia: Yes, check → short flight list (non-stop first) → choose →
       chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
     const phone='+919800000010',state={convId:'88',stage:'new'};
     await engineHandleAirIndia(env,c,7,state,phone,'','AIR:book','text');
+    // Route, date and travellers all given → the fares straight away (no "Shall I check?" card).
     let r=await engineHandleAirIndia(env,c,7,state,phone,'',`CCJ to DXB, ${date}, 1 adult`,'text');
-    await r.turn.deliver();
-    assert.equal(meta.at(-1).interactive.header.text,'✈️ Your trip');
-
-    r=await engineHandleAirIndia(env,c,7,state,phone,'','AIR:proceed','text');
     assert.equal(searches.length,1);
     assert.equal(searches[0].origin,'CCJ');
     assert.equal(searches[0].destination,'DXB');

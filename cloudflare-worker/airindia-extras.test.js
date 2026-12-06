@@ -113,17 +113,18 @@ const futureDate=days=>new Date(Date.now()+days*86400000).toISOString().slice(0,
 async function harness({lead={},client={},ai=null}={}){
   const DB=new D1Database();
   const env={DB,SESSION_SIGNING_KEY:'integration-secret',POOMAS_API_KEY:'poomas-test-key',NOCODB_BASE:'https://nc.test',NOCODB_TOKEN:'nc',GEMINI_API_KEY:'k',AIRINDIA_EXTRA_GAP_MS:0,AIRINDIA_FLOW_DELAY_MS:0};
-  const h={env,meta:[],cw:[],gemini:[],date:futureDate(40),fares:null,ai};
+  const h={env,meta:[],cw:[],gemini:[],date:futureDate(40),fares:null,ai,route:['CCJ','DXB'],searches:[]};
   h.lead={Id:501,ClientId:'7',Phone:PHONE,Name:'Asha K',Stage:'new',ConversationID:'88',...lead};
   h.c={Id:7,industry:'travel',client_name:'ABC Travels',language:'en',lt_chat_style:'airindia',lt_airindia_office_hours:false,lt_fare_options:5,
     chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN',...client};
-  const fare=(id,no,price,stops)=>({id,isBookable:true,supplier:'DUFFEL',displayPrice:price,totalFare:price,currency:'INR',airline:no.slice(0,2),airlineName:no.slice(0,2),flightNumber:no,origin:'CCJ',destination:'DXB',departureTime:`${h.date}T08:00:00`,arrivalTime:`${h.date}T11:00:00`,duration:180,stops});
+  const fare=(id,no,price,stops)=>({id,isBookable:true,supplier:'DUFFEL',displayPrice:price,totalFare:price,currency:'INR',airline:no.slice(0,2),airlineName:no.slice(0,2),flightNumber:no,origin:h.route[0],destination:h.route[1],departureTime:`${h.date}T08:00:00`,arrivalTime:`${h.date}T11:00:00`,duration:180,stops});
   h.setFares=(a,b)=>{h.fares=[fare('F-A','AI 6537',a,0),fare('F-B','EK 533',b,1)];};
+  h.setRoute=(o,d)=>{h.route=[o,d];h.setFares(25000,21000);};
   h.setFares(25000,21000);
   h.realFetch=globalThis.fetch;
   globalThis.fetch=async(url,opts={})=>{
     const u=String(url);
-    if(u==='https://api.flypoomas.com/api/search')return Response.json({fares:h.fares});
+    if(u==='https://api.flypoomas.com/api/search'){const q=JSON.parse(opts.body||'{}');h.searches.push(q);return Response.json({fares:typeof h.fares==='function'?h.fares(q):h.fares});}
     if(u.includes('generativelanguage.googleapis.com')){
       const body=JSON.parse(opts.body||'{}');const sys=JSON.stringify(body.systemInstruction||body.system_instruction||'');
       h.gemini.push(JSON.stringify(body));
@@ -147,7 +148,8 @@ async function harness({lead={},client={},ai=null}={}){
   h.jobs=()=>DB.db.prepare('SELECT kind,due_at,payload_json FROM lt_airindia_jobs ORDER BY kind').all();
   h.dueNow=kind=>DB.db.prepare('UPDATE lt_airindia_jobs SET due_at=? WHERE kind=?').run(Date.now()-1000,kind);
   h.customerWrote=(minsAgo)=>DB.db.prepare(`INSERT INTO lead_messages (lead_id,client_id,role,content,ts) VALUES (501,7,'user','hi',?)`).run(new Date(Date.now()-minsAgo*60000).toISOString());
-  h.toFlights=async()=>{await h.say('AIR:newtrip');await h.say(`CCJ to DXB, ${h.date}, 1 adult`);return h.say('AIR:proceed');};
+  h.toFlights=async()=>{await h.say('AIR:newtrip');return h.say(`CCJ to DXB, ${h.date}, 1 adult`);};
+  h.lists=(from=0)=>h.meta.slice(from).map(m=>m.body.interactive).filter(i=>i?.type==='list');
   return h;
 }
 
@@ -212,7 +214,7 @@ describe('extras: worker', ()=>{
     }finally{h.done();}
   });
 
-  test('returning customer: "Same route again?" → the date → the trip card with the same travellers', async()=>{
+  test('returning customer: "Same route again?" → the date → the flights for the same travellers', async()=>{
     const h=await harness();
     try{
       h.state.qualAnswers={origin:'CCJ',destination:'DXB',adults:'2',children:'1',infants:'0'};
@@ -222,10 +224,11 @@ describe('extras: worker', ()=>{
       r=await h.say('AIR:repeat');
       assert.match(r.turn.text,/^Great 👍 When do you travel\?/);
       const d=new Date(`${h.date}T00:00:00Z`).toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'UTC'});
+      const m0=h.meta.length;
       await h.say(d);
-      const card=h.meta.at(-1).body.interactive;
-      assert.equal(card.header.text,'✈️ Your trip');
-      assert.match(card.body.text,/2 adults, 1 child/);
+      assert.match(h.lists(m0)[0]?.body?.text||'',/^2 flights for .*, CCJ → DXB 👇/,'searched straight away — no trip card to confirm');
+      assert.ok(!h.meta.slice(m0).some(m=>m.body.interactive?.header?.text==='✈️ Your trip'));
+      assert.equal(h.searches.at(-1).adults,2);
       // ✏️ New trip → the normal form, not "Same route?" again.
       r=await h.say('AIR:newtrip');
       assert.doesNotMatch(r.turn.text||'',/Same route/);
@@ -472,8 +475,7 @@ describe('partners & staff: worker', ()=>{
       h.env.DB.db.prepare(`INSERT INTO lead_messages (lead_id,client_id,role,content,ts) VALUES (501,7,'user',?,?)`).run(`CCJ to DXB, ${h.date}, 3 adults, 2 kids`,new Date().toISOString());
       const m0=h.meta.length;
       assert.equal((await h.call('/chat/handover','POST',{lead_id:501,takeover:false})).status,200);
-      const card=h.meta.slice(m0).map(m=>m.body.interactive).filter(Boolean).at(-1);
-      assert.equal(card?.header?.text,'✈️ Your trip','the search card for the waiting message');
+      assert.match(h.lists(m0)[0]?.body?.text||'',/flights for .*CCJ → DXB/,'the fares for the waiting message');
       // Quiet hours switched off: a teammate message changes nothing.
       const h2=await harness({client:{lt_airindia_staff_quiet:false}});
       try{
@@ -504,16 +506,18 @@ describe('partners & staff: worker', ()=>{
     }finally{h.done();}
   });
 
-  test('"DXB to DEL, 3 adults, 2 children" → the date only → the search card; two messages in a row get one nudge', async()=>{
+  test('"DXB to DEL, 3 adults, 2 children" → the date only → the fares; two messages in a row get one nudge', async()=>{
     const h=await harness();
+    h.setRoute('DXB','DEL');
     try{
       await h.say('AIR:book');
       let r=await h.say('Dxb to Del , 3 adult , 2 child');
       assert.equal(r.turn.text,"Dubai (DXB) → New Delhi (DEL), nice 👍\nWhich date are you travelling? (and the return date if it's a round trip 🙂)");
       const [y,m,d]=h.date.split('-');
+      const m1=h.meta.length;
       r=await h.say(`${+d} / ${+m}/ ${y}`);
-      assert.equal(h.meta.at(-1).body.interactive?.header?.text,'✈️ Your trip');
-      assert.match(JSON.stringify(h.meta.at(-1).body),/DXB.*DEL/);
+      assert.match(h.lists(m1)[0]?.body?.text||'',/flights for .*, DXB → DEL 👇/);
+      assert.deepEqual([h.searches.at(-1).adults,h.searches.at(-1).children],[3,2]);
       // At the flight list: two off-topic messages within a minute → one nudge.
       h.ai={known:false,answer:'',topic:'',kind:'personal',book:false,agent:false};
       const m0=h.meta.length,c0=h.cw.length;
@@ -568,7 +572,8 @@ describe('memory: pure helpers', ()=>{
     const offers=[{flightNumber:'Air Arabia Abu Dhabi 714',departureTime:'2026-12-25T09:05:00',total:10192,currency:'AED',stops:0,duration:240},{flightNumber:'Pegasus 407',departureTime:'2026-12-25T03:55:00',total:11918,currency:'AED',stops:1,duration:620}];
     const f={origin:'AUH',destination:'TBS',date:'2026-12-25'},money=(n,c)=>`${c} ${n.toLocaleString('en-IN')}`;
     const st={step:'flights',details:{...f,adults:1,children:0,infants:0},offers};
-    assert.deepEqual(airDecide(st,'There’s no cheapest flight?',{today}),{type:'offers_q'});
+    assert.deepEqual(airDecide(st,'There’s no cheapest flight?',{today}),{type:'refine',mode:'cheaper'});
+    assert.deepEqual(airDecide(st,'non-stop?',{today}),{type:'offers_q'});
     assert.equal(airOffersAnswer(offers,f,'There’s no cheapest flight?',{money}),"The cheapest for 25 Dec is no. 1 — Air Arabia Abu Dhabi 714 at 09:05, AED 10,192, and it's non-stop too 👍\nI can't go lower than that for this date — send me another date to compare, or tap 🔔 to get a message if it drops.");
     assert.match(airOffersAnswer(offers,f,'any morning flight?',{money}),/^The earliest is no\. 2 — Pegasus 407 at 03:55/);
     assert.match(airOffersAnswer(offers,f,'direct flight?',{money}),/^Yes 👍 no\. 1 — Air Arabia Abu Dhabi 714 at 09:05, AED 10,192 is non-stop\./);
@@ -579,16 +584,15 @@ describe('memory: pure helpers', ()=>{
   });
 });
 describe('memory: worker', ()=>{
-  test('"a ticket for the Georgia" → asks only where from and when; "Abu Dhabi, 25 Dec" → the trip card', async()=>{
+  test('"a ticket for the Georgia" → asks only where from and when; "Abu Dhabi, 25 Dec" → the fares', async()=>{
     const h=await harness();
+    h.setRoute('AUH','TBS');
     try{
       let r=await h.say('Can you please book me a ticket for the Georgia');
       assert.equal(r.turn.text,"Sure ✈️ Georgia (Tbilisi) it is!\nWhere are you flying from, and on which date? (and the return date if it's a round trip 🙂)");
       const m0=h.meta.length;
       r=await h.say(`Abu Dhabi, ${h.date.split('-').reverse().join('/')}`);
-      const card=h.meta.slice(m0).map(m=>m.body.interactive).filter(Boolean).at(-1);
-      assert.equal(card?.header?.text,'✈️ Your trip');
-      assert.match(card.body.text,/^Abu Dhabi \(AUH\) → Tbilisi \(TBS\)/);
+      assert.match(h.lists(m0)[0]?.body?.text||'',/flights for .*, AUH → TBS 👇/);
     }finally{h.done();}
   });
   test('"There\'s no cheapest flight?" at the flight list → the answer and the list again, never the details question', async()=>{
@@ -597,24 +601,141 @@ describe('memory: worker', ()=>{
       await h.toFlights();
       const m0=h.meta.length;
       const r=await h.say('There’s no cheapest flight?');
-      assert.match(r.turn.text,/^The cheapest for .* is no\. 2 — EK 533 at 08:00, INR 21,000 👍/);
-      const list=h.meta.slice(m0).map(m=>m.body.interactive).filter(i=>i?.type==='list');
+      assert.match(r.turn.text,/^The lowest for .* is EK 533 at 08:00 — INR 21,000\.\n\nNearby dates aren't cheaper either/);
+      const list=h.lists(m0);
       assert.equal(list.length,1);
       assert.equal(list[0].body.text,r.turn.text);
       // A different date → the same trip searched again.
       const d2=futureDate(41);
+      const m1=h.meta.length;
       await h.say(d2.split('-').reverse().join('/'));
-      assert.match(h.meta.at(-1).body.interactive?.body?.text||'',new RegExp(`📅 .*${Number(d2.slice(8))} `));
+      assert.match(h.lists(m1)[0]?.body?.text||'',new RegExp(`flights for ${Number(d2.slice(8))} `));
     }finally{h.done();}
   });
   test('a country with several airports → which city', async()=>{
     const h=await harness();
+    h.setRoute('COK','DXB');
     try{
       let r=await h.say(`Kochi to UAE ${h.date.split('-').reverse().join('/')}`);
       assert.match(r.turn.text,/^Sure ✈️ From Kochi(?: \(COK\))? on .*\.\nWhich city in UAE — Dubai, Abu Dhabi, Sharjah or /);
       const m0=h.meta.length;
       await h.say('Dubai');
-      assert.match(h.meta.slice(m0).map(m=>m.body.interactive).filter(Boolean).at(-1)?.body?.text||'',/→ Dubai \(DXB\)/);
+      assert.match(h.lists(m0)[0]?.body?.text||'',/COK → DXB 👇/);
+    }finally{h.done();}
+  });
+});
+
+describe('see more flights', ()=>{
+  test('under the fares: a "See more flights" button to the booking portal with the same search; off → none', async()=>{
+    const h=await harness({client:{lt_airindia_portal_url:'https://book.abc.test/flights'}});
+    try{
+      const m0=h.meta.length;
+      await h.toFlights();
+      const sent=h.meta.slice(m0).map(m=>m.body.interactive).filter(Boolean);
+      const li=sent.findIndex(i=>i.type==='list'),more=sent.findIndex(i=>i.type==='cta_url'&&i.action.parameters.display_text==='See more flights');
+      assert.ok(li>=0&&more===li+1,'right under the fares');
+      assert.equal(sent[more].action.parameters.url,`https://book.abc.test/flights?origin=CCJ&destination=DXB&date=${h.date}&adults=1&children=0&infants=0&source=whatsapp`);
+      assert.match(sent[more].body.text,/^Want to see all flights for CCJ → DXB on .*\? Tap below 👇$/);
+    }finally{h.done();}
+    const h2=await harness({client:{lt_airindia_portal_url:'https://book.abc.test/flights',lt_airindia_see_more:false}});
+    try{
+      const m0=h2.meta.length;
+      await h2.toFlights();
+      assert.ok(!h2.meta.slice(m0).some(m=>m.body.interactive?.action?.parameters?.display_text==='See more flights'));
+    }finally{h2.done();}
+  });
+});
+
+// ── After the fares: "cheaper?", "other dates?", "another airline?" — the same trip searched again ──
+import { airRefineAsk, airRefineText, airShiftTrip, airNearDates, airAirlineIn } from './airindia-flow.js';
+describe('refine: pure helpers', ()=>{
+  const today=new Date('2026-12-06T10:00:00Z');
+  const f={origin:'COK',destination:'DXB',date:'2026-12-25',returnDate:'2027-01-02',adults:2,children:1,infants:0};
+  test('what the customer wants changed', ()=>{
+    assert.deepEqual(airRefineAsk('any cheaper option?'),{mode:'cheaper'});
+    assert.deepEqual(airRefineAsk('price is too high'),{mode:'cheaper'});
+    assert.deepEqual(airRefineAsk('is there any other dates'),{mode:'dates'});
+    assert.deepEqual(airRefineAsk('I am flexible'),{mode:'dates'});
+    assert.deepEqual(airRefineAsk('another airline?'),{mode:'more',otherAirline:true});
+    assert.deepEqual(airRefineAsk('different provider pls'),{mode:'more',otherAirline:true});
+    assert.deepEqual(airRefineAsk('any other flights'),{mode:'more',otherAirline:false});
+    assert.deepEqual(airRefineAsk('Indigo available?'),{mode:'airline',airline:{name:'Indigo',code:'6E'}});
+    assert.equal(airAirlineIn('air india express?').code,'IX');
+    assert.deepEqual(airRefineAsk('what about next day'),{mode:'shift',days:1});
+    assert.deepEqual(airRefineAsk('one day before?'),{mode:'shift',days:-1});
+    assert.equal(airRefineAsk('ok thanks'),null);
+  });
+  test('at the flight list: never the route or travellers asked again', ()=>{
+    const st={step:'flights',details:f,offers:[{flightNumber:'EK 533',total:900,currency:'AED'}]};
+    assert.deepEqual(airDecide(st,'any cheaper?',{today}),{type:'refine',mode:'cheaper'});
+    assert.deepEqual(airDecide(st,'other dates?',{today}),{type:'refine',mode:'dates'});
+    assert.deepEqual(airDecide(st,'flydubai?',{today}),{type:'refine',mode:'airline',airline:{name:'Flydubai',code:'FZ'}});
+    // The day after: the return moves too (same trip length); travellers kept.
+    assert.deepEqual(airDecide(st,'next day?',{today}),{type:'details',details:{...f,date:'2026-12-26',returnDate:'2027-01-03'}});
+    assert.deepEqual(airDecide(st,'AIR:date:2026-12-23',{today}),{type:'details',details:airShiftTrip(f,-2)});
+    assert.deepEqual(airNearDates({date:'2026-12-07'},today,2),['2026-12-06','2026-12-08','2026-12-09'],'never a past date');
+  });
+  test('the replies', ()=>{
+    const money=(n,c)=>`${c} ${n}`,o=(no,total)=>({flightNumber:no,departureTime:'2026-12-25T09:00:00',arrivalTime:'2026-12-25T12:00:00',total,currency:'AED',stops:0});
+    const shown=[o('EK 533',900)];
+    assert.equal(airRefineText({mode:'cheaper',offers:[o('FZ 432',700)],days:[]},f,shown,{money}),'Found cheaper ones for 25 Dec 👇\n\n1. FZ 432 · 09:00–12:00 · Non-stop · AED 700\n\nWhich one should I book?');
+    assert.equal(airRefineText({mode:'cheaper',offers:shown,same:true,days:[{date:'2026-12-24',count:3,best:o('G9 1',650)},{date:'2026-12-26',count:2,best:o('EK 1',950)}]},f,shown,{money}),
+      'The lowest for 25 Dec is EK 533 at 09:00 — AED 900, non-stop.\n\n💡 Cheaper on other days:\n• Thu 24 Dec — from AED 650\n\nTap a date to see its flights 👇');
+    assert.match(airRefineText({mode:'airline',airline:{name:'Indigo',code:'6E'},offers:[],same:true,days:[]},f,shown,{money}),/^No Indigo flights on 25 Dec for COK → DXB, sorry 🙏/);
+    assert.match(airRefineText({mode:'more',otherAirline:true,offers:[o('FZ 432',950)],days:[]},f,shown,{money}),/^Other airlines for 25 Dec, COK → DXB 👇\n\n1\. FZ 432/);
+    assert.match(airRefineText({mode:'dates',offers:shown,same:true,days:[{date:'2026-12-27',count:1,best:o('X',800)}]},f,shown,{money}),/^Fares around 25 Dec for COK → DXB 👇\n\(25 Dec is from AED 900\)\n• Sun 27 Dec — from AED 800\n\nTap a date/);
+  });
+});
+describe('refine: worker', ()=>{
+  // Fares that depend on the date asked: a cheaper flydubai the day before, Emirates every day.
+  const byDate=h=>q=>{
+    const date=q.departureDate||h.date,cheap=date<h.date;
+    const mk=(id,no,price,stops)=>({id:`${id}-${date}`,isBookable:true,supplier:'DUFFEL',displayPrice:price,totalFare:price,currency:'INR',airline:no.slice(0,2),airlineName:no.slice(0,2),flightNumber:no,origin:'CCJ',destination:'DXB',departureTime:`${date}T08:00:00`,arrivalTime:`${date}T11:00:00`,duration:180,stops});
+    return [mk('A','AI 6537',25000,0),mk('B','EK 533',21000,1),mk('C','6E 1401',30000,0),...(cheap?[mk('D','FZ 432',15000,0)]:[])];
+  };
+  test('"any cheaper?" → the lowest today and the cheaper days to tap; the route and travellers are never asked', async()=>{
+    const h=await harness({client:{lt_fare_options:2}});
+    try{
+      h.fares=byDate(h);
+      await h.toFlights();
+      const n0=h.searches.length,m0=h.meta.length;
+      const r=await h.say('any cheaper?');
+      assert.ok(h.searches.length>n0+1,'today and nearby days searched');
+      assert.ok(h.searches.slice(n0).every(q=>q.origin==='CCJ'&&q.destination==='DXB'&&q.adults===1),'same trip');
+      // Shown: AI 6537 and 6E 1401 (two, one per airline) → the cheaper Emirates that day, and cheaper days.
+      assert.match(r.turn.text,/^Found cheaper ones for .* 👇\n\n1\. EK 533 · 08:00–11:00 · 1 stop · INR 21,000\n\n💡 Cheaper on other days:\n• .* — from INR 15,000/);
+      assert.match(r.turn.text,/Which one should I book\? Or tap a date 👇$/);
+      assert.doesNotMatch(r.turn.text,/Where are you flying from|which date/i);
+      const list=h.lists(m0)[0];
+      assert.deepEqual(list.action.sections.map(s=>s.title),['Flights','Other dates']);
+      const tap=list.action.sections[1].rows[0].id;
+      assert.match(tap,/^AIR:date:\d{4}-\d{2}-\d{2}$/);
+      // Tapping a day → that day's flights at once (flydubai is cheaper there).
+      const m1=h.meta.length;
+      await h.say(tap);
+      assert.match(h.lists(m1)[0].body.text,/FZ 432 .* INR 15,000/);
+    }finally{h.done();}
+  });
+  test('"another airline?" → flights not shown yet; "Indigo?" → Indigo only; "other dates?" → a date list', async()=>{
+    const h=await harness({client:{lt_fare_options:2}});
+    try{
+      h.fares=byDate(h);
+      await h.toFlights();
+      let r=await h.say('any other airline?');
+      assert.match(r.turn.text,/^Other airlines for .*, CCJ → DXB 👇\n\n1\. EK 533 /);
+      r=await h.say('indigo?');
+      assert.match(r.turn.text,/^Indigo on .*\n\n1\. 6E 1401 /);
+      r=await h.say('Emirates?');
+      assert.match(r.turn.text,/^Emirates on .*\n\n1\. EK 533 /);
+      r=await h.say('air india express?');
+      assert.match(r.turn.text,/^No Air India Express flights on /);
+      const m0=h.meta.length;
+      r=await h.say('other dates?');
+      assert.match(r.turn.text,/^Fares around .* for CCJ → DXB 👇/);
+      assert.ok(h.lists(m0)[0].action.sections.some(s=>s.title==='Other dates'));
+      // A flight from the latest list is still bookable by tap.
+      r=await h.say('AIR:fare:0');
+      assert.match(r.turn.text,/^Great choice 👍/);
     }finally{h.done();}
   });
 });

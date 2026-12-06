@@ -40,7 +40,7 @@ import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow
 import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsrSettings,dsrNormalizeSettings,dsrSettingsPatch,dsrMatch,dsrMatchAll,dsrRotationKey,dsrPickRoundRobin,dsrDestinationLabel,dsrCustomerText,dsrChatButton,dsrStaffAlertParams,dsrStaffAlertText,dsrCustomerTemplateParams,dsrNoteText,dsrStaffLocations,dsrLocationAllowed} from './dest-staff-routing.js';
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
-import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airMatchQuestion,airIsFlightAsk,AIR_FLIGHT_DETAILS_ASK,AIR_FLOW_STEPS,AIR_FLOW_NUDGE_CHECK,AIR_FLOW_NUDGE,AIR_EXTRAS_DEFAULTS,AIR_EXTRA_SWITCHES,AIR_PAX_FORM_MODES,airExtrasNormalize,airExtraOn,airOfficeState,airClosedLine,airHotReason,AIR_FOLLOWUP_STEPS,AIR_FOLLOWUP_DELAYS_MS,airBestOffer,airFollowupText,AIR_FARE_CHANGED_TEXT,AIR_ALERT_ROW,airAlertSetText,airAlertDropText,airIsPriceDrop,airVisaWords,airVisaOfferText,AIR_VISA_ROWS,AIR_CROSS_WORDS,airCrossSellText,AIR_PAX_SCREEN,AIR_PAX_FORM_VERSION,airPaxFlowJson,airPaxInviteText,airPaxTextFallback,airPaxClean,airPaxNote,AIR_PAX_DONE_TEXT,airLastRoute,airRepeatText,AIR_REPEAT_BUTTONS,AIR_REPEAT_DATE_TEXT,airFunnelRows,airCheckinText,airSafeTripText,airIsBookedLead,airQuietHours,airLooksPartnerTalk,AIR_PARTNER_STATUSES,AIR_LEDGER_STATUSES,airPartnerPrompt,airParsePartnerReply,airPartnerNoteText,airParseSlots,airAskFor,airOffersAnswer} from './airindia-flow.js';
+import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airMatchQuestion,airIsFlightAsk,AIR_FLIGHT_DETAILS_ASK,AIR_FLOW_STEPS,AIR_FLOW_NUDGE_CHECK,AIR_FLOW_NUDGE,AIR_EXTRAS_DEFAULTS,AIR_EXTRA_SWITCHES,AIR_PAX_FORM_MODES,airExtrasNormalize,airExtraOn,airOfficeState,airClosedLine,airHotReason,AIR_FOLLOWUP_STEPS,AIR_FOLLOWUP_DELAYS_MS,airBestOffer,airFollowupText,AIR_FARE_CHANGED_TEXT,AIR_ALERT_ROW,airAlertSetText,airAlertDropText,airIsPriceDrop,airVisaWords,airVisaOfferText,AIR_VISA_ROWS,AIR_CROSS_WORDS,airCrossSellText,AIR_PAX_SCREEN,AIR_PAX_FORM_VERSION,airPaxFlowJson,airPaxInviteText,airPaxTextFallback,airPaxClean,airPaxNote,AIR_PAX_DONE_TEXT,airLastRoute,airRepeatText,AIR_REPEAT_BUTTONS,AIR_REPEAT_DATE_TEXT,airFunnelRows,airCheckinText,airSafeTripText,airIsBookedLead,airQuietHours,airLooksPartnerTalk,AIR_PARTNER_STATUSES,AIR_LEDGER_STATUSES,airPartnerPrompt,airParsePartnerReply,airPartnerNoteText,airParseSlots,airAskFor,airOffersAnswer,AIR_SEE_MORE_BUTTON,airSeeMoreText,airRefineText,airNearDates,airShiftTrip,airIsAirline,airDateRows} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
 import {LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine,ltVisaAsk,ltVisaMatchRows} from './live-travel-wa-menu.js';
 import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyContextLines,taResortLeadCategory,taPropertyFolderId,TA_PROPERTY_FOLDER_SEND_EXPLICIT,TA_PROPERTY_FOLDER_SEND_VOLUNTEERED,taPropertiesSorted} from './ta-properties.js';
@@ -28055,6 +28055,13 @@ async function airSendForm(env,c,clientId,convId,phone,inboxId,{note=''}={}){
 }
 // The checkout step: the details with a "Continue booking" button to the portal. No portal link
 // saved → the details go to the team instead (handover). Returns the text sent.
+async function airSendSeeMore(env,c,clientId,convId,phone,inboxId,f){
+  if(!airExtraOn(c,'see_more'))return false;
+  const link=airPortalLink(c.lt_airindia_portal_url,f,{phone,clientId});
+  if(!link)return false;
+  await airGap(env);
+  return engineSendTravelCheckoutCta(env,c,clientId,convId,phone,link,inboxId,{text:airSeeMoreText(f),button:AIR_SEE_MORE_BUTTON});
+}
 async function airSendCheckout(env,c,clientId,convId,phone,inboxId,f,lang,{note=''}={}){
   const link=airPortalLink(c.lt_airindia_portal_url,f,{phone,clientId});
   const text=(note?note+'\n':'')+airCheckoutText(f,{hasLink:!!link,lang,handover:c.lt_airindia_handover_text});
@@ -28114,7 +28121,7 @@ async function airSendSearchCard(env,c,clientId,convId,phone,inboxId,f){
 // Live fares for the details, from the agency's flight suppliers (same search, markup and currency
 // as the live ticketing chat). null when live flights aren't connected or a place has no airport
 // code; {offers:[]} when the search found nothing. Offers are stored in the order they are listed.
-async function airSearchFlights(env,c,clientId,f){
+async function airSearchFlights(env,c,clientId,f,opts={}){
   if(!ltLiveAgencyEnabled(c))return null;
   const origin=/^[A-Z]{3}$/.test(f.origin)?f.origin:ltAirportCodeFromText(f.origin);
   const destination=/^[A-Z]{3}$/.test(f.destination)?f.destination:ltAirportCodeFromText(f.destination);
@@ -28135,7 +28142,44 @@ async function airSearchFlights(env,c,clientId,f){
   let offers=ltPreferOnlineChatOffers(ltExactRouteOffers(searched.filter(Array.isArray).flat(),origin,destination,input.trip_type));
   if(prefs.directOnly)offers=offers.filter(o=>ltOfferStops(o)===0);
   const top=ltBookableChatOffers(offers,'',prefs.limit,{variety:prefs.variety,onePerFlight:prefs.onePerFlight});
-  return {offers:airFlightOrder(top.map(ltStoredChatOffer)),showFares:prefs.showFares};
+  const out={offers:airFlightOrder(top.map(ltStoredChatOffer)),showFares:prefs.showFares};
+  // Every bookable flight, cheapest first (one fare per flight) — for "cheaper?", "other airline?".
+  if(opts.pool){
+    const seen=new Set();
+    out.pool=offers.filter(o=>o?.bookable&&o?.supplier_offer_id&&Number(o?.total_amount)>0).sort((x,y)=>ltOfferFareTotal(x)-ltOfferFareTotal(y))
+      .filter(o=>{const k=ltOfferFlightKey(o);if(!k)return true;if(seen.has(k))return false;seen.add(k);return true;}).map(ltStoredChatOffer);
+  }
+  return out;
+}
+// "Any cheaper?", "other dates?", "another airline?", "Indigo?" for the trip already searched: the
+// same route and travellers searched again with only that changed. d = airRefineAsk(...).
+async function airRefineSearch(env,c,clientId,f,d,shown,today){
+  const limit=Math.max(1,Math.min(LT_FARE_OPTIONS_MAX,(shown||[]).length||LT_FARE_OPTIONS_MAX));
+  const key=o=>`${String(o?.flightNumber||'').toUpperCase().replace(/\s+/g,'')}|${o?.departureTime||''}`;
+  const seen=new Set((shown||[]).map(key));
+  const nearby=async(filter=()=>true)=>{
+    const dates=airNearDates(f,today,Number(env.AIRINDIA_NEAR_DAYS??(d.mode==='dates'?3:2)));
+    const res=await Promise.all(dates.map(date=>airSearchFlights(env,c,clientId,{...airShiftTrip(f,Math.round((Date.parse(date)-Date.parse(f.date))/86400000))},{pool:true}).catch(()=>null)));
+    return dates.map((date,i)=>{const l=(res[i]?.pool||[]).filter(filter);return {date,count:l.length,best:l[0]||null};})
+      .filter(x=>x.count).sort((x,y)=>(Number(x.best?.total)||0)-(Number(y.best?.total)||0)).slice(0,8);
+  };
+  if(d.mode==='dates')return {mode:'dates',offers:shown,same:true,days:await nearby()};
+  const now=await airSearchFlights(env,c,clientId,f,{pool:true});
+  if(!now)return null;
+  const pool=now.pool||[];
+  if(d.mode==='airline'){
+    const l=pool.filter(o=>airIsAirline(o,d.airline)).slice(0,limit);
+    return {mode:'airline',airline:d.airline,offers:airFlightOrder(l),same:!l.length,days:l.length?[]:await nearby(o=>airIsAirline(o,d.airline))};
+  }
+  if(d.mode==='more'){
+    const airlines=new Set((shown||[]).map(o=>String(o.airline||'').toUpperCase()));
+    const l=pool.filter(o=>!seen.has(key(o))&&(!d.otherAirline||!airlines.has(String(o.airline||'').toUpperCase()))).slice(0,limit);
+    return {mode:'more',otherAirline:!!d.otherAirline,offers:l.length?airFlightOrder(l):shown,same:!l.length,days:l.length?[]:await nearby()};
+  }
+  // cheaper: anything on the day below the cheapest shown, and nearby days.
+  const min=Math.min(...(shown||[]).map(o=>Number(o.total)||Infinity));
+  const lower=pool.filter(o=>Number(o.total)<min).slice(0,limit);
+  return {mode:'cheaper',offers:lower.length?airFlightOrder(lower):shown,same:!lower.length,days:now.showFares===false?[]:await nearby()};
 }
 // The flight list rows, with 🔔 Alert if cheaper under them (Extras → price_alerts, fares shown).
 function airFlightRowsFor(c,offers,showFares){
@@ -28906,6 +28950,44 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
       deliver:async()=>{await engineDeliverReply(env,c,clientId,convId,t,{mediaType:'text',langCode:lang});await engineSendHandoverLabel(c,convId);return null;}}};
   };
   // The Travel Details form — or, for a returning customer (Extras → repeat), "Same route again?".
+  // The search itself: the flights with the pick list (or the booking link / the team when there are
+  // no live fares). Runs as soon as the trip is complete — no "Shall I check?" step in between.
+  // more = {turn, deliver}: extra turn fields (the lead's trip details) and a step run before the flights.
+  const searchTurn=async(f,{more=null}={})=>{
+    const add=t=>more?{...t,...more.turn,text:t.text,deliver:t.deliver,...(t.route?{route:t.route,next:t.next,preserveCrmStage:false}:{})}:t;
+    const found=await airSearchFlights(env,c,clientId,f).catch(e=>{reportOpsError(env,'Airindia flight search failed',e,{clientId}).catch(()=>{});return null;});
+    if(found?.offers?.length){
+      await airSave(env,clientId,phone,{step:'flights',details:f,offers:found.offers,showFares:found.showFares,muted:false});
+      // One short message: the flights, one per line, with the pick list under it.
+      const list=airFlightsText(found.offers,f,{showFares:found.showFares,money:airMoney});
+      const rows=airFlightRowsFor(c,found.offers,found.showFares);
+      const interactive={type:'list',body:{text:list.slice(0,1024)},action:{button:'Choose flight',sections:[{title:'Flights',rows:rows.map(r=>({id:r.value,title:r.title,...(r.description?{description:r.description}:{})}))}]}};
+      return {turn:add({...base,text:list,deliver:async()=>{
+        if(more?.deliver)await more.deliver();
+        await ltSendPicker(env,c,clientId,convId,phone,inboxId,list,rows,{interactive});
+        // 🔎 See more flights: the booking portal with this search filled in, under the fares.
+        await airSendSeeMore(env,c,clientId,convId,phone,inboxId,f);
+        await airEvent(env,clientId,phone,'flights');
+        const best=airBestOffer(found.offers);
+        await airScheduleAfterOffer(env,c,clientId,phone,{convId,inboxId,lang:custLang,details:f,best:Number(best?.total)||0,currency:best?.currency||''});
+        await airOfferVisa(env,c,clientId,convId,phone,inboxId,f);
+        return null;
+      }})};
+    }
+    // No live fares (not connected, no airport code, nothing found): the portal link, or the team.
+    await airSave(env,clientId,phone,{step:'portal',details:f,muted:false});
+    const note=found?'Couldn\'t find flights online for this 🙁':'';
+    const hasLink=!!airPortalLink(c.lt_airindia_portal_url,f,{phone,clientId});
+    return {turn:add({...base,text:(note?note+'\n':'')+airCheckoutText(f,{hasLink,lang,handover:c.lt_airindia_handover_text}),...(hasLink?{}:{route:'human',next:'human_handover',preserveCrmStage:false}),
+      deliver:async()=>{
+        if(more?.deliver)await more.deliver();
+        await airSendCheckout(env,c,clientId,convId,phone,inboxId,f,lang,{note});
+        if(hasLink){await airEvent(env,clientId,phone,'checkout');await airScheduleAfterOffer(env,c,clientId,phone,{convId,inboxId,lang:custLang,details:f});}
+        else{await airScheduleAfterOffer(env,c,clientId,phone,{convId,inboxId,lang:custLang,details:f,followups:false});if(airPaxWanted(c,{online:false}))await airSendPaxForm(env,c,clientId,convId,phone,inboxId);}
+        await airOfferVisa(env,c,clientId,convId,phone,inboxId,f);
+        return null;
+      }})};
+  };
   const formTurn=async({fresh=false,b=base}={})=>{
     const r=!fresh&&airExtraOn(c,'repeat')?airLastRoute(state.qualAnswers):null;
     if(r){
@@ -29123,48 +29205,39 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
         const t=miss.every(m=>['origin','destination','date','pick'].includes(m))?airAskFor(d.details,{label:airPlaceSay,pick}):airMissingText(miss,f);
         return {turn:{...base,intent:'BOOKING',serviceCategory:'Air Ticket',text:t}};
       }
-      await airSave(env,clientId,phone,{step:'confirm',details:f,muted:false});
+      // Everything is there (route, date, travellers) → the fares straight away; nothing asked again.
       const qual={...(state.qualAnswers||{}),...airQualAnswers(f)};
-      const turn={...base,text:'',qualAnswers:qual,intent:'BOOKING',serviceCategory:'Flight Ticket',tripRequest:{complete:true,force:true,notes:airSummaryLines(f),service:'Flight Ticket'}};
-      turn.deliver=async()=>{
-        turn.text=await airSendSearchCard(env,c,clientId,convId,phone,inboxId,f);
-        await airHotAlert(env,c,clientId,{leadId:state.leadId,lead:state.lead,phone,convId,inboxId},f);
-        return null;
-      };
-      return {turn};
+      return searchTurn(f,{more:{turn:{qualAnswers:qual,intent:'BOOKING',serviceCategory:'Flight Ticket',tripRequest:{complete:true,force:true,notes:airSummaryLines(f),service:'Flight Ticket'}},
+        deliver:()=>airHotAlert(env,c,clientId,{leadId:state.leadId,lead:state.lead,phone,convId,inboxId},f)}});
     }
-    case 'proceed':{
-      const f=st.details;
-      const found=await airSearchFlights(env,c,clientId,f).catch(e=>{reportOpsError(env,'Airindia flight search failed',e,{clientId}).catch(()=>{});return null;});
-      if(found?.offers?.length){
-        await airSave(env,clientId,phone,{step:'flights',details:f,offers:found.offers,showFares:found.showFares,muted:false});
-        // One short message: the flights, one per line, with the pick list under it.
-        const list=airFlightsText(found.offers,f,{showFares:found.showFares,money:airMoney});
-        const rows=airFlightRowsFor(c,found.offers,found.showFares);
-        const interactive={type:'list',body:{text:list.slice(0,1024)},action:{button:'Choose flight',sections:[{title:'Flights',rows:rows.map(r=>({id:r.value,title:r.title,...(r.description?{description:r.description}:{})}))}]}};
-        return {turn:{...base,text:list,deliver:async()=>{
-          await ltSendPicker(env,c,clientId,convId,phone,inboxId,list,rows,{interactive});
-          await airEvent(env,clientId,phone,'flights');
-          const best=airBestOffer(found.offers);
-          await airScheduleAfterOffer(env,c,clientId,phone,{convId,inboxId,lang:custLang,details:f,best:Number(best?.total)||0,currency:best?.currency||''});
-          await airOfferVisa(env,c,clientId,convId,phone,inboxId,f);
-          return null;
-        }}};
+    // "Any cheaper?", "other dates?", "another airline?", "Indigo?" → this trip searched again with
+    // only that changed; the list shows the new flights (and other dates to tap).
+    case 'refine':{
+      const f=st.details,shown=st.offers||[],showFares=st.showFares!==false;
+      const r=await airRefineSearch(env,c,clientId,f,d,shown,today).catch(e=>{reportOpsError(env,'Airindia refine search failed',e,{clientId}).catch(()=>{});return null;});
+      // No live search (not connected / failed): answered from the flights shown.
+      if(!r){
+        const answer=airOffersAnswer(shown,f,text,{showFares,money:airMoney});
+        const rows=airFlightRowsFor(c,shown,showFares);
+        const interactive={type:'list',body:{text:answer.slice(0,1024)},action:{button:'Choose flight',sections:[{title:'Flights',rows:rows.map(r=>({id:r.value,title:r.title,...(r.description?{description:r.description}:{})}))}]}};
+        return {turn:{...base,text:answer,deliver:async()=>{await ltSendPicker(env,c,clientId,convId,phone,inboxId,answer,rows,{interactive});return null;}}};
       }
-      // No live fares (not connected, no airport code, nothing found): the portal link, or the team.
-      await airSave(env,clientId,phone,{step:'portal',details:f,muted:false});
-      const note=found?'Couldn\'t find flights online for this 🙁':'';
-      const hasLink=!!airPortalLink(c.lt_airindia_portal_url,f,{phone,clientId});
-      const turn={...base,text:(note?note+'\n':'')+airCheckoutText(f,{hasLink,lang,handover:c.lt_airindia_handover_text}),...(hasLink?{}:{route:'human',next:'human_handover',preserveCrmStage:false}),
-        deliver:async()=>{
-          await airSendCheckout(env,c,clientId,convId,phone,inboxId,f,lang,{note});
-          if(hasLink){await airEvent(env,clientId,phone,'checkout');await airScheduleAfterOffer(env,c,clientId,phone,{convId,inboxId,lang:custLang,details:f});}
-          else{await airScheduleAfterOffer(env,c,clientId,phone,{convId,inboxId,lang:custLang,details:f,followups:false});if(airPaxWanted(c,{online:false}))await airSendPaxForm(env,c,clientId,convId,phone,inboxId);}
-          await airOfferVisa(env,c,clientId,convId,phone,inboxId,f);
-          return null;
-        }};
-      return {turn};
+      const offers=r.offers?.length?r.offers:shown;
+      await airSave(env,clientId,phone,{...keep,step:'flights',offers,chosen:undefined,url:undefined,t:undefined});
+      const text=airRefineText(r,f,shown,{showFares,money:airMoney});
+      const rows=airFlightRowsFor(c,offers,showFares).filter(x=>x.value!==AIR_ALERT_ROW.value);
+      const days=airDateRows((r.days||[]).filter(x=>x.count),{showFares,money:airMoney}).slice(0,Math.max(0,10-rows.length));
+      const sections=[{title:'Flights',rows},...(days.length?[{title:'Other dates',rows:days}]:[])].map(x=>({title:x.title,rows:x.rows.map(r=>({id:r.value,title:r.title,...(r.description?{description:r.description}:{})}))}));
+      const interactive={type:'list',body:{text:text.slice(0,1024)},action:{button:'Choose',sections}};
+      return {turn:{...base,intent:'BOOKING',text,deliver:async()=>{
+        await ltSendPicker(env,c,clientId,convId,phone,inboxId,text,[...rows,...days],{interactive});
+        if(!r.same)await airSendSeeMore(env,c,clientId,convId,phone,inboxId,f);
+        await airEvent(env,clientId,phone,'flights');
+        return null;
+      }}};
     }
+    case 'proceed':
+      return searchTurn(st.details);
     case 'fare':{
       const f=st.details,o=st.offers[d.index],showFares=st.showFares!==false;
       const url=await ltChatCheckoutLink(env,clientId,o,{phone,adults:f.adults,children:f.children,infants:f.infants}).catch(()=>'');

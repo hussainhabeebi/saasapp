@@ -204,7 +204,8 @@ test('Chat Style: Airindia — menu, Travel Details form and portal checkout, sa
   await page.locator('#airPortal').fill('http://insecure.test');
   await page.getByRole('button', { name: /^Save/ }).first().click();
   await expect(page.locator('#flyMsg')).toContainText('https://');
-  await expect(page.locator('#flyPreview')).toContainText('Shall I check flights for you?');
+  await expect(page.locator('#flyPreview')).not.toContainText('Shall I check flights for you?');
+  await expect(page.locator('#flyPreview')).toContainText('Which one should I book?');
   await expect(page.locator('#flyPreview')).toContainText('1. AI 6537 · 08:50–11:35 · Non-stop');
   await expect(page.locator('#flyPreview')).toContainText('Which one should I book?');
   await expect(page.locator('#flyPreview')).toContainText('We have 2 Dubai visas');
@@ -315,6 +316,8 @@ test('Chat Style: Airindia 🤫 staff quiet hours save; 🤝 Partners: approve a
   await page.getByRole('button', { name: '🧭 Chat Style' }).click();
   await expect(page.locator('#airX_staff_quiet')).toBeChecked();
   await expect(page.locator('#airX_partners')).toBeChecked();
+  await expect(page.locator('#airX_see_more')).toBeChecked();
+  await page.locator('#airX_see_more').uncheck();
   await page.selectOption('#airXQuiet', '4');
   // Partners: the spotted one, with its ledger entry to check.
   const pt = page.locator('#airPtBody');
@@ -343,4 +346,5 @@ test('Chat Style: Airindia 🤫 staff quiet hours save; 🤝 Partners: approve a
   await expect.poll(() => saved?.lt_airindia_staff_quiet_hours).toBe(4);
   expect(saved.lt_airindia_partners).toBe(true);
   expect(saved.lt_airindia_staff_quiet).toBe(true);
+  expect(saved.lt_airindia_see_more).toBe(false);
 });
