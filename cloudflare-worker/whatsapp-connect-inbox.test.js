@@ -3,7 +3,7 @@
 // also on the first try right after signup, when the KV-cached row doesn't have the Chatwoot account yet.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { handleChannelsWhatsappConnect, handleChannelsMetaConfig, splitChannelCounts } from './worker.js';
+import { handleChannelsWhatsappConnect, handleChannelsMetaConfig, splitChannelCounts, channelLimitError } from './worker.js';
 
 const env={SESSION_SIGNING_KEY:'test-key', NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'nc', META_APP_ID:'app', META_APP_SECRET:'sec'};
 async function session(cid, email){
@@ -197,12 +197,14 @@ test('the settings route gives the dashboard app id, configuration id and versio
   assert.ok(!JSON.stringify(d).includes('shh'));
 });
 
-test('WhatsApp numbers have their own plan limit: a website widget does not use up the Basic plan\'s WhatsApp slot', async()=>{
-  client.plan_tier='basic';
-  existingInboxes=[{id:1, channel_type:'Channel::WebWidget'}];
-  const {status}=await connect();
-  assert.equal(status, 200);
-  assert.equal(inboxCreates.length, 1);
+test('WhatsApp numbers count toward the plan\'s total channels (AI Starter: 3 in total)', async()=>{
+  client.plan_tier='standard';
+  existingInboxes=[{id:1, channel_type:'Channel::WebWidget'}, {id:2, channel_type:'Channel::Email'}];
+  assert.equal((await connect()).status, 200, '2 other channels + 1 WhatsApp = 3 fits');
+  existingInboxes=[{id:1, channel_type:'Channel::WebWidget'}, {id:2, channel_type:'Channel::Email'}, {id:3, channel_type:'Channel::Api'}];
+  const {status, data}=await connect({phone_number_id:'P3'});
+  assert.equal(status, 402);
+  assert.match(data.error, /3 channels in total/);
 });
 
 test('the WhatsApp limit is enforced on its own', async()=>{
@@ -213,12 +215,12 @@ test('the WhatsApp limit is enforced on its own', async()=>{
   assert.match(data.error, /1 WhatsApp number\./);
   assert.equal(inboxCreates.length, 0);
   client.plan_tier='standard';
-  assert.equal((await connect({phone_number_id:'P2'})).status, 200, 'Standard allows 2 numbers');
+  assert.equal((await connect({phone_number_id:'P2'})).status, 200, 'AI Starter allows up to 3 numbers');
 });
 
 test('splitChannelCounts separates WhatsApp from every other channel', ()=>{
-  assert.deepEqual(splitChannelCounts([{channel_type:'Channel::Whatsapp'},{channel_type:'Channel::WebWidget'},{channel_type:'Channel::Email'}]), {whatsapp:1, other:2});
-  assert.deepEqual(splitChannelCounts(null), {whatsapp:0, other:0});
+  assert.deepEqual(splitChannelCounts([{channel_type:'Channel::Whatsapp'},{channel_type:'Channel::WebWidget'},{channel_type:'Channel::Email'}]), {whatsapp:1, other:2, total:3});
+  assert.deepEqual(splitChannelCounts(null), {whatsapp:0, other:0, total:0});
 });
 
 test('WhatsApp Shop cart relay on: its webhook override is left alone', async()=>{
@@ -226,4 +228,17 @@ test('WhatsApp Shop cart relay on: its webhook override is left alone', async()=
   await connect();
   const subs=graphCalls.filter(c=>c.url.includes('/subscribed_apps'));
   assert.ok(subs.every(c=>!c.body?.override_callback_uri));
+});
+
+test('channel limit is one total for WhatsApp and other channels together', ()=>{
+  const ent={label:'Enterprise', max_channels:10, max_whatsapp:10}, pro={label:'AI Pro', max_channels:5, max_whatsapp:5};
+  const starter={label:'AI Starter', max_channels:3, max_whatsapp:3}, bc={label:'Broadcast', max_channels:1, max_whatsapp:1, whatsapp_only:true};
+  assert.equal(channelLimitError(ent, {whatsapp:6, other:3}, 'whatsapp'), '');
+  assert.match(channelLimitError(ent, {whatsapp:6, other:4}, 'whatsapp'), /10 channels in total/);
+  assert.match(channelLimitError(ent, {whatsapp:9, other:1}, 'other'), /10 channels in total/);
+  assert.match(channelLimitError(pro, {whatsapp:2, other:3}, 'whatsapp'), /5 channels in total/);
+  assert.equal(channelLimitError(starter, {whatsapp:1, other:1}, 'other'), '');
+  assert.match(channelLimitError(bc, {whatsapp:0, other:0}, 'other'), /WhatsApp only/);
+  assert.match(channelLimitError(bc, {whatsapp:1, other:0}, 'whatsapp'), /1 WhatsApp number/);
+  assert.equal(channelLimitError(null, {whatsapp:50, other:50}, 'other'), '');
 });

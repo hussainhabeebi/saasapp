@@ -62,7 +62,7 @@ function rzpMethod(sub){
 // only ever sold through Razorpay plans and AED/other currencies through Stripe — a Stripe INR
 // price is never offered, so Indian customers are always debited via Razorpay.
 export function buildTierCatalog(planTiers, planGatedModules, rzpPlans, stripePrices, useRazorpay, tierForAmount){
-  const out=Object.entries(planTiers).map(([key, t])=>({key, label:t.label, max_users:t.max_users, max_channels:t.max_channels, max_whatsapp:t.max_whatsapp,
+  const out=Object.entries(planTiers).map(([key, t])=>({key, label:t.label, max_users:t.max_users, max_channels:t.max_channels, max_whatsapp:t.max_whatsapp, whatsapp_only:!!t.whatsapp_only,
     modules:t.modules.map(m=>planGatedModules[m]||m), prices:{}}));
   const byKey=Object.fromEntries(out.map(t=>[t.key, t]));
   for(const p of stripePrices||[]){
