@@ -102,13 +102,27 @@ const fdt=iso=>{ if(!iso) return ''; try{ return new Date(iso).toLocaleString('e
 const cap=s=>s?String(s).charAt(0).toUpperCase()+String(s).slice(1).replace(/_/g,' '):'';
 const can=k=>!!S.me?.can?.[k];
 const toast=m=>TK.toast(m);
-async function api(method,path,body){
+// Fast loading: the same GET within 20 seconds is answered from memory (calls in flight are shared);
+// any change (POST) forgets them, so what you see after saving is always fresh.
+const MEMO=new Map(), MEMO_MS=20000;
+async function apiRaw(method,path,body){
   const init={method,headers:{Authorization:'Bearer '+token}};
   if(body!==undefined){ init.headers['Content-Type']='application/json'; init.body=JSON.stringify(body); }
   const r=await fetch(WORKER_BASE+path,init); const d=await r.json().catch(()=>({}));
   if(!r.ok){ const e=new Error(d.error||('HTTP '+r.status)); e.data=d; e.status=r.status; throw e; }
   return d;
 }
+async function api(method,path,body){
+  if(method!=='GET'){ MEMO.clear(); return apiRaw(method,path,body); }
+  const hit=MEMO.get(path); if(hit&&Date.now()-hit.at<MEMO_MS) return hit.p;
+  const p=apiRaw(method,path,body); MEMO.set(path,{at:Date.now(),p}); p.catch(()=>MEMO.delete(path));
+  const d=await p; if(LS_KEYS[path]) lsSet(LS_KEYS[path],d); return d;
+}
+// The last Overview is kept on this device so the page paints at once, then refreshes.
+const LS_KEYS={'/travel-acc/me':'me','/travel-acc/overview':'ov'};
+const lsKey=k=>`tfacc:${clientId}:${k}`;
+function lsGet(k){ try{ const x=JSON.parse(localStorage.getItem(lsKey(k))||'null'); return x&&Date.now()-x.at<7*864e5?x.d:null; }catch(e){ return null; } }
+function lsSet(k,d){ try{ localStorage.setItem(lsKey(k),JSON.stringify({at:Date.now(),d})); }catch(e){} }
 function openModal(html,narrow){ $('modal').className='modal'+(narrow?' narrow':''); $('modal').innerHTML=html; $('ov').classList.add('open'); }
 function closeModal(){ $('ov').classList.remove('open'); $('modal').innerHTML=''; }
 $('ov').addEventListener('click',e=>{ if(e.target.id==='ov') closeModal(); });
@@ -117,18 +131,18 @@ const statusPill=s=>{ const m={confirmed:'g',completed:'g',advance_paid:'a',canc
 const signed=n=>`<span class="${n<0?'neg':''}">${num(n)}</span>`;
 
 /* ── tabs ── */
-const TABS=[['overview','🏠 Overview'],['trips','🧳 Trips'],['suppliers','🏨 Suppliers'],['agents','🤝 Agents',c=>c.agents],['expenses','🧾 Expenses',c=>c.expenses],['reports','📊 Reports',c=>c.reports],['cash','💵 Cash book',c=>c.dayclose],['approvals','✅ Approvals'],['month','📅 Month end',c=>c.reports],['settings','⚙️ Settings',c=>c.settings]];
+const TABS=[['overview','🏠 Overview'],['trips','🧳 Trips'],['suppliers','🏨 Suppliers'],['agents','🤝 Agents',c=>c.agents],['expenses','🧾 Expenses',c=>c.expenses],['reports','📊 Reports',c=>c.reports],['cash','💵 Cash book',c=>c.dayclose],['chats','💬 From chats',c=>c.chat_tx],['approvals','✅ Approvals'],['month','📅 Month end',c=>c.reports],['settings','⚙️ Settings',c=>c.settings]];
 function renderTabs(){
-  const n=S.cache.overview?.approvals||0;
+  const n=S.cache.overview?.approvals||0, nc=S.cache.overview?.chat_pending||0;
   $('tabs').style.display='flex';
-  $('tabs').innerHTML=TABS.filter(t=>!t[2]||t[2](S.me.can)).map(([k,l])=>`<button class="tab${S.tab===k?' active':''}" onclick="go('${k}')">${l}${k==='approvals'&&n?`<span class="n">${n}</span>`:''}</button>`).join('');
+  $('tabs').innerHTML=TABS.filter(t=>!t[2]||t[2](S.me.can)).map(([k,l])=>`<button class="tab${S.tab===k?' active':''}" onclick="go('${k}')">${l}${k==='approvals'&&n?`<span class="n">${n}</span>`:''}${k==='chats'&&nc?`<span class="n">${nc}</span>`:''}</button>`).join('');
 }
 function go(tab){ S.tab=tab; renderTabs(); render(); try{ window.scrollTo(0,0); }catch(e){} }
 async function render(){
   const app=$('app'), tab=S.tab;
   if(!S.cache[tab]) app.innerHTML=TK.skeleton(tab==='overview'?'page':'list');
   try{
-    const html=await ({overview:vOverview,trips:vTrips,suppliers:vSuppliers,agents:vAgents,expenses:vExpenses,reports:vReports,cash:vCash,approvals:vApprovals,month:vMonth,settings:vSettings}[tab])();
+    const html=await ({overview:vOverview,chats:vChats,trips:vTrips,suppliers:vSuppliers,agents:vAgents,expenses:vExpenses,reports:vReports,cash:vCash,approvals:vApprovals,month:vMonth,settings:vSettings}[tab])();
     if(S.tab!==tab) return;
     app.innerHTML=html; S.cache[tab]=true; after(tab);
   }catch(e){ if(S.tab===tab) app.innerHTML=TK.state({...TK.errorText(e),action:{label:'Try again',fn:()=>render()}}); }
@@ -140,6 +154,9 @@ function after(tab){
 /* ── 🏠 overview ── */
 async function vOverview(){
   const o=await api('GET','/travel-acc/overview'); S.cache.overview=o; S.ov=o; renderTabs();
+  return overviewHtml(o);
+}
+function overviewHtml(o){
   const mgr=can('reports');
   const stat=(l,v,s,cls,fn)=>`<button class="stat ${cls||''}" ${fn?`onclick="${fn}"`:''}><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s||''}</div></button>`;
   const due7=o.pay_list?.total||0;
@@ -150,7 +167,9 @@ async function vOverview(){
     ${mgr?stat(`Suppliers due ≤ ${esc(o.pay_list?.until?fdate(o.pay_list.until):'7 days')}`,money(due7),`owed in total ${money(o.suppliers_total)}`,due7>0?'warn':'',"showReport('pay_list')"):''}
     ${mgr?stat('Profit this month',money(o.month?.profit?.profit),`on sales of ${money(o.month?.profit?.sales)}`,(o.month?.profit?.profit||0)<0?'bad':'good',"showReport('trip_pl')"):''}
     ${o.approvals?stat('Waiting for approval',o.approvals,'discounts, refunds, payments, expenses','bad',"go('approvals')"):''}
+    ${o.chat_pending?stat('💬 Payments in chats',o.chat_pending,'spotted in WhatsApp — check and approve','warn',"go('chats')"):''}
   </div>
+  ${o.books&&!o.books.on&&can('settings')?`<div class="card" style="border-color:var(--amber)"><div class="row"><div>📒 <b>Books of accounts are off.</b> Trip money is not posted to the General Ledger.</div><span class="sp"></span><button class="btn sm p" onclick="setupBooks()">Switch on travel books</button></div></div>`:''}
   <div class="cols">
     <div class="card"><div class="row"><h3>⏰ Balance reminders due</h3><span class="sp"></span>${o.reminders.length?`<button class="btn sm p" onclick="sendReminders()">💬 Send on WhatsApp</button>`:''}</div>
       <div class="help" style="margin-bottom:8px">Customers travelling soon who still owe money (at ${esc((S.me.settings?.reminders?.days||[30,14,7]).join(' / '))} days before travel). Sent automatically each morning when WhatsApp is connected; otherwise send them here.</div>
@@ -577,6 +596,64 @@ async function dayClose(){
 }
 
 /* ── ✅ approvals ── */
+/* ── 💬 money spotted in WhatsApp chats — nothing is recorded until someone approves ── */
+const CHAT_KIND={receipt:['💰','Payment received'],refund:['↩️','Refund asked'],supplier_bill:['🏨','Supplier bill']};
+async function vChats(){
+  const st=S.chatSt||'pending';
+  const d=await api('GET','/travel-acc/chat-tx?status='+st+(st==='pending'&&!S.chatScanned?'&scan=1':'')); S.chatScanned=true; S.chats=d.rows;
+  if(S.cache.overview&&st==='pending'){ S.cache.overview.chat_pending=d.pending; renderTabs(); }
+  const conf=c=>c>=0.7?'<span class="pill g">sure</span>':c>=0.5?'<span class="pill a">likely</span>':'<span class="pill m">check</span>';
+  return `<div class="row" style="margin-bottom:6px"><h2 style="margin:0">💬 From chats</h2><span class="sp"></span>
+    <select onchange="S.chatSt=this.value;render()" style="max-width:150px">${['pending','approved','rejected'].map(x=>`<option value="${x}" ${st===x?'selected':''}>${cap(x==='pending'?'waiting':x)}</option>`).join('')}</select>
+    <button class="btn sm" onclick="scanChats()">🔄 Check chats now</button></div>
+  <div class="sub">Payments, refund requests and supplier bills spotted in your WhatsApp chats. <b>Nothing is recorded until you approve it</b> — approving records it on the trip with the usual checks.${d.on===false?' <span class="pill a">Automatic checking is off (Settings)</span>':''}</div>
+  ${d.rows.length?`<div class="card tw" style="padding:0"><table><tr><th>Message</th><th>What</th><th>Trip / supplier</th><th class="n">Amount</th><th></th></tr>${d.rows.map(r=>{ const k=CHAT_KIND[r.kind]||['💬',r.kind]; return `<tr data-chat="${r.id}">
+    <td style="max-width:340px"><b>${esc(r.name||r.phone||'Chat')}</b> <span class="muted" style="font-size:12px">${fdate(r.msg_date)} · ${esc(r.who)}</span><div style="font-size:12.5px;white-space:pre-wrap">${esc(String(r.text||'').slice(0,240))}</div></td>
+    <td>${k[0]} ${esc(k[1])}<div>${conf(r.confidence)}${r.source==='ai'?' <span class="pill m">AI read</span>':''}</div></td>
+    <td>${r.trip_id?`<a href="#" onclick="openTrip(${r.trip_id});return false">${esc(r.trip_name||'#'+r.trip_id)}</a><div class="muted" style="font-size:12px">${esc(r.trip_package||'')} ${r.trip_date?fdate(r.trip_date):''}</div>`:r.supplier_name?esc(r.supplier_name):'<span class="muted">pick on approve</span>'}</td>
+    <td class="n">${r.amount!=null?`${r.currency&&r.currency!==cur()?esc(r.currency)+' ':''}${num(r.amount)}`:'<span class="muted">?</span>'}${r.ref?`<div class="muted" style="font-size:12px">${esc(r.ref)}</div>`:''}</td>
+    <td style="white-space:nowrap">${st==='pending'?`<button class="btn sm p" onclick="chatApprove(${r.id})">Check &amp; approve</button> <button class="btn sm d" onclick="chatReject(${r.id})">Not a payment</button>`
+      :st==='approved'?`<span class="pill g">approved</span><div class="muted" style="font-size:12px">${esc(r.decided_by)}</div>`:`<span class="pill m">${esc(r.reason||'rejected')}</span>`}</td></tr>`; }).join('')}</table></div>`
+  :TK.state({icon:'💬',title:st==='pending'?'Nothing waiting':'Nothing here',text:st==='pending'?'When a customer writes "I transferred 2,000" or sends a bank slip, it shows here for you to approve.':''})}`;
+}
+async function scanChats(){ try{ const r=await api('POST','/travel-acc/chat-tx/scan'); toast(r.found?`${r.found} new to check`:`Checked ${r.scanned} new message${r.scanned===1?'':'s'} — nothing new`); S.chatSt='pending'; render(); }catch(e){ toast(e.message); } }
+async function chatApprove(id){
+  const r=(S.chats||[]).find(x=>x.id===id); if(!r) return;
+  const [trips,sups]=await Promise.all([api('GET','/travel-acc/trips?all=1').catch(()=>({rows:[]})), r.kind==='supplier_bill'?api('GET','/travel-acc/suppliers').catch(()=>({rows:[]})):{rows:[]}]);
+  const ph=String(r.phone||'').replace(/\D/g,'').slice(-8), mine=trips.rows.filter(t=>ph&&String(t.phone||'').replace(/\D/g,'').slice(-8)===ph);
+  const list=[...mine,...trips.rows.filter(t=>!mine.includes(t))].slice(0,300);
+  const kinds=Object.entries(CHAT_KIND).map(([k,[i,l]])=>`<option value="${k}" ${r.kind===k?'selected':''}>${i} ${l}</option>`).join('');
+  openModal(`<div class="mh"><h3>Check &amp; approve</h3><button class="btn sm" onclick="closeModal()">✕</button></div><div class="mb">
+    <div class="card" style="margin:0 0 10px;background:var(--bg)"><b>${esc(r.name||r.phone)}</b> <span class="muted">${fdate(r.msg_date)}</span><div style="white-space:pre-wrap;font-size:13px">${esc(r.text)}</div></div>
+    <div class="fg"><label class="f">This is<select id="cxKind" onchange="document.querySelectorAll('.cxSup').forEach(x=>x.style.display=this.value==='supplier_bill'?'':'none');document.querySelectorAll('.cxMoney').forEach(x=>x.style.display=this.value==='supplier_bill'?'none':'')">${kinds}</select></label>
+    <label class="f wide">Trip<select id="cxTrip"><option value="">— pick the trip —</option>${list.map(t=>`<option value="${t.trip_id}" ${Number(r.trip_id)===Number(t.trip_id)?'selected':''}>${esc((t.name||'Trip #'+t.trip_id)+' · '+(t.package||'')+(t.depart_date?' · '+fdate(t.depart_date):'')+(t.balance>0?' · owes '+num(t.balance):''))}</option>`).join('')}</select></label>
+    <label class="f">Amount (${esc(cur())})<input id="cxAmt" type="number" step="0.01" min="0" value="${r.amount!=null&&(!r.currency||r.currency===cur())?r.amount:''}">${r.currency&&r.currency!==cur()&&r.amount!=null?`<span class="help">Chat says ${esc(r.currency)} ${num(r.amount)} — enter it in ${esc(cur())}</span>`:''}</label>
+    <label class="f">Date<input id="cxDate" type="date" value="${esc(r.msg_date||today())}" max="${today()}"></label>
+    <label class="f cxMoney" ${r.kind==='supplier_bill'?'style="display:none"':''}>Method<select id="cxMeth">${(S.me.methods||[]).map(m=>`<option ${m===(r.method||'Bank transfer')?'selected':''}>${esc(m)}</option>`).join('')}</select></label>
+    <label class="f">Reference<input id="cxRef" value="${esc(r.ref||'')}"></label>
+    <label class="f cxSup" ${r.kind==='supplier_bill'?'':'style="display:none"'}>Supplier<select id="cxSupId"><option value="">${esc(r.name||'New supplier')}</option>${sups.rows.map(x=>`<option value="${x.id}" ${Number(r.supplier_id)===x.id?'selected':''}>${esc(x.name)}</option>`).join('')}</select></label>
+    <label class="f cxSup" ${r.kind==='supplier_bill'?'':'style="display:none"'}>For<select id="cxProd">${(S.me.products||[]).map(p=>`<option>${esc(p)}</option>`).join('')}</select></label>
+    <label class="f wide cxMoney" ${r.kind==='refund'?'':'style="display:none"'}>Note<input id="cxNote" value="${esc(r.kind==='refund'?'Refund asked on WhatsApp':'')}"></label></div>
+    <div class="help">Approving records it on the trip like any other entry — limits, approvals and locked months still apply.</div>
+    <div class="row" style="margin-top:12px"><span class="err" id="cxErr"></span><span class="sp"></span><button class="btn p" id="cxGo" onclick="chatApproveSave(${id})">Approve &amp; record</button></div></div>`);
+}
+async function chatApproveSave(id){
+  const b={id, kind:v('cxKind'), trip_id:Number(v('cxTrip'))||null, amount:Number(v('cxAmt'))||0, date:v('cxDate'), method:v('cxMeth'), ref:v('cxRef'), supplier_id:Number(v('cxSupId'))||undefined, product:v('cxProd'), note:v('cxNote')||undefined};
+  if(!b.trip_id) return $('cxErr').textContent='Pick the trip.';
+  if(!(b.amount>0)) return $('cxErr').textContent='Enter the amount.';
+  $('cxGo').disabled=true;
+  try{ const r=await api('POST','/travel-acc/chat-tx/approve',b); closeModal(); toast(r.message||(r.no?`Recorded ${r.no}`:'Recorded')); S.cache={}; render(); }
+  catch(e){ $('cxErr').textContent=e.message; $('cxGo').disabled=false; }
+}
+async function chatReject(id){
+  const reason=prompt('Why is this not a payment? (optional)','Not a payment'); if(reason===null) return;
+  try{ await api('POST','/travel-acc/chat-tx/reject',{id,reason}); const tr=document.querySelector(`tr[data-chat="${id}"]`); if(tr) tr.remove(); S.cache={}; toast('Removed'); render(); }catch(e){ toast(e.message); }
+}
+async function setupBooks(){
+  try{ const r=await api('POST','/travel-acc/books/setup'); toast(`Travel books on${r.accounts_added?` — ${r.accounts_added} accounts added`:''}${r.sync?.posted?`, ${r.sync.posted} entries posted`:''}`); S.cache={}; S.me=await api('GET','/travel-acc/me'); render(); }
+  catch(e){ toast(e.message); }
+}
+
 async function vApprovals(){
   const d=await api('GET','/travel-acc/approvals');
   return `<h2>✅ Approvals</h2><div class="sub">Discounts, refunds and supplier payments over your limits (Settings) wait here for a manager.</div>
@@ -610,8 +687,8 @@ async function vSettings(){
   const acc=d.accounts;
   return `<h2>⚙️ Settings</h2><div class="sub">Only managers see this page.</div>
   <div class="cols">
-  <div class="card"><h3>📒 Post to the books</h3><label class="f chk"><input type="checkbox" id="stLedger" ${s.ledger?'checked':''}> Post trips to the General Ledger (Accounting)</label>
-    <div class="help">Money before travel sits in Customer Deposits; revenue counts on the travel date; costs before travel are prepaid. Adds the travel accounts to your chart.</div>
+  <div class="card"><h3>📒 Books of accounts</h3><label class="f chk"><input type="checkbox" id="stLedger" ${s.ledger?'checked':''}> Post trips to the General Ledger (Accounting) — on by default</label>
+    <div class="help">A travel chart of accounts: revenue and cost for air tickets, hotels, visas, transport, insurance and packages; customer deposits; supplier payables; commission and VAT. Money before travel sits in Customer Deposits; revenue counts on the travel date; costs before travel are prepaid.${s.books_setup?` Set up on ${fdate(s.books_setup)}.`:''}</div>
     <div class="fg" style="margin-top:8px"><label class="f">Post from (optional)<input type="date" id="stSince" value="${esc(s.since)}"></label>
     ${acc.length?['Cash','Card','Bank transfer','Cheque','Online link'].map(m=>`<label class="f">${m} goes to<select data-meth="${m}" class="stMeth"><option value="">Default</option>${acc.map(a=>`<option value="${a.id}" ${Number(s.methods[m])===a.id?'selected':''}>${esc(a.code+' '+a.name)}</option>`).join('')}</select></label>`).join(''):''}</div></div>
   <div class="card"><h3>🧾 VAT</h3><div class="fg"><label class="f">Tax name<input id="stVatN" value="${esc(s.vat_name)}"></label><label class="f">Rate %<input id="stVat" type="number" step="0.01" min="0" max="50" value="${s.vat_rate}"></label>
@@ -636,6 +713,9 @@ async function vSettings(){
     <div class="help">Your payment page address from the bank / gateway with {amount} {ref} {name} {phone}. The 🔗 button on a trip sends it. To record payments automatically, give the gateway this callback: ${s.pay_link.secret?`<code style="word-break:break-all">${esc(WORKER_BASE)}/travel-acc/pay-webhook?c=${esc(clientId)}&k=${esc(s.pay_link.secret)}</code>`:'(create a key first)'} — it should send JSON with txn, ref, amount and status.</div>
     <button class="btn sm" style="margin-top:6px" onclick="newPayKey()">${s.pay_link.secret?'New callback key':'Create callback key'}</button>
     <label class="f chk" style="margin-top:12px"><input type="checkbox" id="stOwn" ${s.owner_summary.on?'checked':''}> Morning WhatsApp summary to the owner</label><div class="fg"><label class="f">Owner's mobile<input id="stOwnPh" value="${esc(s.owner_summary.phone)}"></label><label class="f">&nbsp;<button class="btn" onclick="previewSummary()">Preview</button></label></div></div>
+  <div class="card"><h3>💬 Payments in chats</h3><label class="f chk"><input type="checkbox" id="stChat" ${s.chat_scan.on?'checked':''}> Spot payments, refund requests and supplier bills in WhatsApp chats</label>
+    <label class="f" style="max-width:260px">Show when at least<select id="stChatC">${[[0.35,'possible (more to check)'],[0.5,'likely'],[0.7,'sure (fewer)']].map(([x,l])=>`<option value="${x}" ${Math.abs(s.chat_scan.min_confidence-x)<0.01?'selected':''}>${l}</option>`).join('')}</select></label>
+    <div class="help">Checked every 15 minutes. Suggestions wait in 💬 From chats — nothing is recorded until someone approves it.</div></div>
   <div class="card"><h3>🏢 Branches & roles</h3><label class="f">Branches (comma separated)<input id="stBr" value="${esc(s.branches.join(', '))}"></label>
     <label class="f" style="margin-top:8px">Roles — one per line: email = manager / accounts / sales<textarea id="stRoles" style="min-height:90px">${esc(Object.entries(s.roles).map(([e,r])=>`${e} = ${r}`).join('\n'))}</textarea></label>
     <div class="help">The owner and CRM admins are managers. <b>Sales</b>: sales and receipts. <b>Accounts</b>: also costs, refunds, suppliers, reports, cash book. <b>Manager</b>: also approvals, reopening, month close, settings.</div></div>
@@ -651,7 +731,7 @@ async function saveSettings(){
     auto_close:{on:$('stAuto').checked, days:Number(v('stAutoD'))||0}, branches:v('stBr').split(',').map(x=>x.trim()).filter(Boolean), roles,
     min_margin_pct:Number(v('stMinM'))||0, bill_tolerance_pct:Number(v('stTol'))||0, expense_over:Number(v('stExpO'))||0,
     commission:{on:$('stComm').checked, pct:Number(v('stCommP'))||0, rates:Object.fromEntries(v('stCommR').split('\n').map(l=>l.split('=').map(x=>x.trim())).filter(([e,r])=>e&&r!==undefined&&r!=='').map(([e,r])=>[e.toLowerCase(),Number(r)]))},
-    plan_reminders:{on:$('stPlanR').checked, before:Number(v('stPlanB'))||0}, pay_link:{template:v('stPayT')}, owner_summary:{on:$('stOwn').checked, phone:v('stOwnPh')}};
+    plan_reminders:{on:$('stPlanR').checked, before:Number(v('stPlanB'))||0}, pay_link:{template:v('stPayT')}, owner_summary:{on:$('stOwn').checked, phone:v('stOwnPh')}, chat_scan:{on:$('stChat').checked, min_confidence:Number(v('stChatC'))||0.5}};
   try{ const r=await api('POST','/travel-acc/settings',{settings:s}); S.me=await api('GET','/travel-acc/me');
     toast(r.sync?.warnings?.length?r.sync.warnings[0]:r.sync?`Saved — ${r.sync.posted||0} entries posted to the books`:'Saved'); S.cache={}; }
   catch(e){ $('stErr').textContent=e.message; }
@@ -666,9 +746,14 @@ async function previewSummary(){ try{ const r=await api('GET','/travel-acc/owner
   TK.onOpen(async m=>{ if(m.kind==='trip'){ if(!S.me) await new Promise(r=>{ const i=setInterval(()=>{ if(S.me){ clearInterval(i); r(); } },100); }); await openTrip(m.id); } });
   if(!token){ $('app').innerHTML=TK.state({kind:'error',title:'Sign in first',text:'Open Trip Accounts from the dashboard.'}); return; }
   $('app').innerHTML=TK.skeleton('page');
-  try{ S.me=await api('GET','/travel-acc/me'); }
+  const t=params.get('trip');
+  // /me and the Overview load together; the last copy on this device paints at once meanwhile.
+  const pMe=api('GET','/travel-acc/me'), pOv=api('GET','/travel-acc/overview'); pOv.catch(()=>{});
+  const cm=lsGet('me'), co=lsGet('ov');
+  if(cm&&co&&!t){ try{ S.me=cm; S.cache.overview=co; renderTabs(); $('app').innerHTML=overviewHtml(co); }catch(e){ S.me=null; } }
+  try{ S.me=await pMe; }
   catch(e){ $('app').innerHTML=TK.state({...TK.errorText(e),action:{label:'Try again',fn:()=>location.reload()}}); return; }
-  const t=params.get('trip'); renderTabs(); await render(); if(t) openTrip(Number(t));
+  renderTabs(); await render(); if(t) openTrip(Number(t));
 })();
 </script>
 </body>

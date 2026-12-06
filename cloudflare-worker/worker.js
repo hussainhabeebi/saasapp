@@ -64,7 +64,9 @@ import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet
 import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty} from './leads-d1.js';
 import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLatest} from './nc-read-copy.js';
 import {travelSearch} from './travel-search.js';
-import {handleTravelAccounts,tfRunDaily} from './travel-accounts-routes.js';
+import {handleTravelAccounts,tfRunDaily,tfSetupBooks} from './travel-accounts-routes.js';
+import {tfChatScan,TF_CHAT_AI_PROMPT} from './travel-accounts-chat.js';
+import {tfLoadSettings as tfLoadSettingsForScan} from './travel-accounts.js';
 import {LT_FX_CODES,LT_FX_CURRENCIES,LT_FX_ROUNDING_MODES,ltFxCode,ltFxApplyToOffer,ltFxContext,ltFxRates,ltFxNextSlot,LT_FX_MAX_REFRESHES_PER_DAY,ltFxRefreshIfStale,ltFxSettings,ltFxSaveSettings,ltFxEnsureSettingsTable,ltFxRate,ltFxRateTable,ltFxPoomasContext,ltFxDriftPct,ltFxFormat,ltFxCurrencyFromPhone,ltFxCurrencyFromText} from './live-travel-fx.js';
 // ── WHAT THIS IS ─────────────────────────────────────────────────────────────
 // Thin API proxy, hosted on Cloudflare Workers instead of a self-hosted container
@@ -13720,8 +13722,43 @@ const TV_DEPS={json, requireSession, getClient:getClientByIdD1First, ppEnsureSch
   sleep:ms=>new Promise(r=>setTimeout(r, ms))};
 // Daily (2am cron): departure and balance WhatsApp reminders for accounts with Umrah Pro tools on.
 // 💼 Travel accounts daily job: balance reminders, supplier payment alert, auto-close settled trips.
+// Travel-agency accounts (Travel Agency switched on), from the Worker's D1 copy of the clients table.
+async function tfTravelClientIds(env){
+  const {results}=await env.DB.prepare(`SELECT row_json FROM clients_mirror WHERE row_json LIKE '%"ta_enabled":"Yes"%'`).all().catch(()=>({results:[]}));
+  const ids=[]; for(const r of results||[]){ try{ const c=JSON.parse(r.row_json); if(c?.Id&&c.ta_enabled==='Yes') ids.push(Number(c.Id)); }catch(e){} }
+  return ids;
+}
+// 💬 AI read of a chat message the rules flagged as money talk but could not find the amount in.
+async function tfChatAiExtract(env,c,text){
+  const out=await engineGeminiGenerate(env, TF_CHAT_AI_PROMPT, String(text||'').slice(0,1500), {temperature:0, maxOutputTokens:120, caller:'travel-chat-tx', usageClientId:c?.Id});
+  const m=String(out||'').match(/\{[\s\S]*\}/); if(!m) return null;
+  try{ return JSON.parse(m[0]); }catch(e){ return null; }
+}
+// Every 15 minutes: read new WhatsApp messages of travel agencies and queue payments / refunds /
+// supplier bills they mention for a person to approve in Trip Accounts → From chats.
+async function runTravelChatScanForAllClients(env){
+  if(!env.DB) return;
+  const ids=await tfTravelClientIds(env);
+  for(const cid of ids){
+    try{
+      const settings=await tfLoadSettingsForScan(env,cid).catch(()=>null);
+      if(settings&&settings.chat_scan&&settings.chat_scan.on===false) continue;
+      const c={Id:cid};
+      await tfChatScan(env,cid,settings,{aiExtract:t=>tfChatAiExtract(env,c,t), limit:400});
+    }catch(e){ await reportOpsError(env,'Travel accounts — chat scan failed',e,{clientId:cid}).catch(()=>{}); }
+  }
+}
 async function runTravelAccountsDailyForAllClients(env){
   if(!env.DB) return;
+  // Books of accounts for travel are on by default — set up any travel agency that has none yet.
+  for(const cid of await tfTravelClientIds(env)){
+    try{
+      const done=await env.DB.prepare(`SELECT data_json FROM tf_settings WHERE client_id=?`).bind(cid).first().catch(()=>null);
+      if(done&&/"books_setup":"\d/.test(String(done.data_json||''))) continue;
+      const c=await getClientById(env,cid).catch(()=>null);
+      if(/^(yes|true|1)$/i.test(String(c?.ta_enabled||''))) await tfSetupBooks(env,cid,c,'auto',{sync:false});
+    }catch(e){ await reportOpsError(env,'Travel accounts — books setup failed',e,{clientId:cid}).catch(()=>{}); }
+  }
   const {results}=await env.DB.prepare(`SELECT DISTINCT client_id FROM tf_trips`).all().catch(()=>({results:[]}));
   for(const {client_id} of results||[]){
     try{
@@ -53539,7 +53576,7 @@ export default {
       }
       else if(url.pathname.startsWith('/travel-acc/')){
         // 💼 Travel Agency → Accounts: trip money, suppliers, reports, approvals (travel-accounts-routes.js).
-        res=await handleTravelAccounts(request, env, {requireSession, getClient:getClientByIdD1First, json, nccLatest, waSend:uoWaSend});
+        res=await handleTravelAccounts(request, env, {requireSession, getClient:getClientByIdD1First, json, nccLatest, waSend:uoWaSend, aiExtract:tfChatAiExtract});
       }
       else if(url.pathname==='/live-travel/bootstrap' && request.method==='GET'){ res=await handleLtBootstrap(request, env); }
       else if(url.pathname==='/live-travel/suppliers' && request.method==='PATCH'){ res=await handleLtSuppliersUpdate(request, env); }
@@ -54352,6 +54389,8 @@ export default {
       ctx.waitUntil(runPackagesProForAllClients(env).catch(e=>reportOpsError(env, 'packages pro daily', e)));
     }
     else if(event.cron==='*/15 * * * *'){
+      // 💬 Travel accounts: payments spotted in WhatsApp chats → waiting for approval (travel-accounts-chat.js).
+      ctx.waitUntil(runTravelChatScanForAllClients(env).catch(e=>reportOpsError(env, 'travel chat scan', e)));
       // Bot replies queued while Chatwoot was unavailable (chatwoot-outbox.js).
       ctx.waitUntil(runChatwootOutboxDrain(env).catch(e=>reportOpsError(env, 'chatwoot outbox drain', e)));
       // Airindia extras: follow-ups, price alerts, travel-day messages (airRunDueJobs).
