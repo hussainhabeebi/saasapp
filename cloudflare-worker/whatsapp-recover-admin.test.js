@@ -3,7 +3,7 @@
 // User token — for signups Meta finished but this app never got the one-time code for.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { handleAdminWaSharedAccounts, handleAdminWaRecover } from './worker.js';
+import { handleAdminWaSharedAccounts, handleAdminWaRecover, handleAdminWaFixDelivery, waE164 } from './worker.js';
 
 const env={SESSION_SIGNING_KEY:'test-key', NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'nc', META_SYSTEM_USER_TOKEN:'SYS', META_BUSINESS_ID:'B1'};
 async function adminToken(role='admin'){
@@ -13,12 +13,14 @@ async function adminToken(role='admin'){
   return `${body}.${btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}`;
 }
 const list=async(tok)=>{ const r=await handleAdminWaSharedAccounts(new Request('https://w.test/admin/whatsapp/shared-accounts', {headers:{Authorization:'Bearer '+(tok||await adminToken())}}), env); return {status:r.status, data:await r.json()}; };
+const fix=async(b)=>{ const r=await handleAdminWaFixDelivery(new Request('https://w.test/admin/whatsapp/fix-delivery', {method:'POST', headers:{Authorization:'Bearer '+await adminToken()}, body:JSON.stringify(b)}), env); return {status:r.status, data:await r.json()}; };
 const recover=async(b)=>{ const r=await handleAdminWaRecover(new Request('https://w.test/admin/whatsapp/recover', {method:'POST', headers:{Authorization:'Bearer '+await adminToken()}, body:JSON.stringify(b)}), env); return {status:r.status, data:await r.json()}; };
 
 const realFetch=globalThis.fetch;
-let clients, graphCalls, inboxCreates, numbers;
+let clients, graphCalls, inboxCreates, numbers, cwInboxes, cwPatches, verifyToken;
 beforeEach(()=>{
-  graphCalls=[]; inboxCreates=[];
+  graphCalls=[]; inboxCreates=[]; cwPatches=[]; verifyToken='VT93';
+  cwInboxes=[{id:77, name:'WhatsApp - +966 53 765 8988', channel_type:'Channel::Whatsapp', phone_number:'+966 53 765 8988'}];
   numbers={W1:[{id:'P1', display_phone_number:'+966 50 000 0001', platform_type:'NOT_APPLICABLE', is_on_biz_app:false}],
            W2:[{id:'P2', display_phone_number:'+971 50 000 0002', platform_type:'CLOUD_API'}]};
   clients={
@@ -43,9 +45,13 @@ beforeEach(()=>{
       if(url.includes('/me?')) return ok({id:'SU1'});
       if(url.includes('/assigned_users')) return ok({success:true});
       if(url.includes('/register')||url.includes('/subscribed_apps')) return ok({success:true});
-      if(url.includes('display_phone_number')) return ok({display_phone_number:'+966 50 000 0001'});
+      if(url.includes('display_phone_number')) return ok({display_phone_number:'+966 53 765 8988', is_on_biz_app:false});
     }
     if(url==='https://cw.test/api/v1/accounts/93/inboxes' && method==='POST'){ inboxCreates.push(body); return ok({id:500+inboxCreates.length}); }
+    if(url==='https://cw.test/api/v1/accounts/93/inboxes') return ok({payload:cwInboxes});
+    const ib=url.match(/^https:\/\/cw\.test\/api\/v1\/accounts\/93\/inboxes\/(\d+)$/);
+    if(ib && method==='PATCH'){ cwPatches.push({id:ib[1], body}); return ok({id:Number(ib[1])}); }
+    if(ib) return ok({id:Number(ib[1]), phone_number:'+966 53 765 8988', provider_config:{business_account_id:'W1', phone_number_id:'P1', api_key:'TOK', webhook_verify_token:verifyToken}});
     if(url.startsWith('https://cw.test')) return ok({payload:[]});
     throw new Error('unexpected fetch '+method+' '+url);
   };
@@ -105,4 +111,36 @@ test('refuses a number connected to another client, one not on the account, or a
   r=await recover({client_id:9, waba_id:'W1', phone_number_id:'P1'});
   assert.equal(r.status, 400); assert.match(r.data.error, /Chatwoot/);
   assert.equal(inboxCreates.length, 0);
+});
+
+test('recovery points the account\'s webhook at the new Chatwoot inbox with a plain E.164 number', async()=>{
+  await recover({client_id:7, waba_id:'W1', phone_number_id:'P1'});
+  assert.equal(inboxCreates[0].channel.phone_number, '+966537658988');
+  const sub=graphCalls.find(c=>c.url.includes('/W1/subscribed_apps'));
+  assert.deepEqual(sub.body, {override_callback_uri:'https://cw.test/webhooks/whatsapp/+966537658988', verify_token:'VT93'});
+});
+
+test('Fix incoming messages: E.164 phone in Chatwoot and the webhook pointed at the inbox', async()=>{
+  const {status, data}=await fix({client_id:7});
+  assert.equal(status, 200);
+  assert.equal(data.ok, true);
+  assert.deepEqual(cwPatches, [{id:'77', body:{channel:{phone_number:'+966537658988'}}}]);
+  const sub=graphCalls.find(c=>c.url.includes('/W1/subscribed_apps'));
+  assert.equal(sub.auth, 'Bearer TOK', 'uses the inbox\'s own token');
+  assert.deepEqual(sub.body, {override_callback_uri:'https://cw.test/webhooks/whatsapp/+966537658988', verify_token:'VT93'});
+  assert.equal(data.results[0].webhook, 'https://cw.test/webhooks/whatsapp/+966537658988');
+});
+
+test('Fix incoming messages reports, rather than hides, a missing verify token', async()=>{
+  verifyToken='';
+  const {data}=await fix({client_id:7});
+  assert.equal(data.ok, false);
+  assert.match(data.results[0].webhook_note, /verify token/);
+  assert.ok(graphCalls.some(c=>c.url.includes('/W1/subscribed_apps')), 'still subscribes the app');
+});
+
+test('waE164 strips formatting', ()=>{
+  assert.equal(waE164('+966 53 765 8988'), '+966537658988');
+  assert.equal(waE164('00971-50-000-0002'), '+971500000002');
+  assert.equal(waE164(''), '');
 });

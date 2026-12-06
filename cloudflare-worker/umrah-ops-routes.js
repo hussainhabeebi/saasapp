@@ -37,7 +37,7 @@
    booked twice on the same departure. Nothing financial is ever deleted: receipts are reversed,
    bookings are cancelled. ── */
 import {
-  uoOn,uoAvailable,uoConfig,uoRoleFor,uoCan,uoCanMap,uoCanActivate,uoSettingsPatch,UO_ROLE_LABELS,UO_ROLES,
+  uoOn,uoAvailable,uoConfig,uoCurrency,uoRoleFor,uoCan,uoCanMap,uoCanActivate,uoSettingsPatch,UO_ROLE_LABELS,UO_ROLES,
   uoCleanDeparture,uoCleanBus,uoBusStats,uoBusTarget,UO_COST_FIELDS,
   uoCleanPassengers,uoCleanBookingHead,uoBookingPrice,
   uoCleanPayment,uoPaymentSummary,uoRefundCalc,UO_REFUND_FLOW,
@@ -49,6 +49,7 @@ import {handleUmrahFinance,ufPrepareAgentSale,ufAgent,ufInvoicedMap} from './umr
 import {upOn} from './umrah-pro.js';
 import {handleUmrahPro,upOnEvent} from './umrah-pro-routes.js';
 import {handleUmrahPlus,handleUmrahPublic} from './umrah-plus-routes.js';
+import {uoTravellersFromBooking,uoTravellersFromVisa} from './umrah-travellers.js';
 import {plusGuardianIssues,plusDocsMissing} from './umrah-plus.js';
 
 const J=(s,d)=>{ try{ return s?JSON.parse(s):d; }catch(e){ return d; } };
@@ -475,9 +476,14 @@ export async function handleUmrahOps(request,env,deps){
       || (('pro_enabled' in body) && ((body.pro_enabled===true||body.pro_enabled==='Yes')!==upOn(c)));
     if(switching && !uoCanActivate(c,payload.email)) return json({error:'Only the account owner or an admin can turn this module on or off.'},403);
     if(!switching && !uoCan(role,'settings')) return json({error:'Only a manager can change these settings.'},403);
+    // Currency is the CRM's (deal_currency): changing it here changes it for the whole account.
+    const newCur=String(body.config?.currency??'').trim().toUpperCase().slice(0,6);
+    const curChange=/^[A-Z]{3}$/.test(newCur)&&newCur!==uoConfig(c).currency;
+    if(curChange && !uoCanActivate(c,payload.email)) return json({error:'The currency is the CRM\'s — only the account owner or an admin can change it (CRM Settings → Deal currency).'},403);
     const out=uoSettingsPatch({enabled:('enabled' in body)?body.enabled:uoOn(c), config:body.config, ...(('finance_enabled' in body)?{finance_enabled:body.finance_enabled}:{}), ...(('pro_enabled' in body)?{pro_enabled:body.pro_enabled}:{})},c);
     if(out.error) return json({error:out.error},400);
     await ensureClientColumns(env,['umrah_ops_enabled','umrah_ops_config',...('umrah_finance_enabled' in out.fields?['umrah_finance_enabled']:[]),...('umrah_pro_enabled' in out.fields?['umrah_pro_enabled']:[])]);
+    if(curChange){ out.fields.deal_currency=newCur; await ensureClientColumns(env,['deal_currency']); }
     await patchClientFields(env,payload.cid,out.fields);
     if(env.DB && switching){ await uoEnsureSchema(env).catch(()=>{}); await audit(env,cid,'module',null,`Umrah Ops ${out.fields.umrah_ops_enabled==='Yes'?'on':'off'}${'umrah_finance_enabled' in out.fields?` · Finance ${out.fields.umrah_finance_enabled==='Yes'?'on':'off'}`:''}${'umrah_pro_enabled' in out.fields?` · Pro ${out.fields.umrah_pro_enabled==='Yes'?'on':'off'}`:''}`,'',by); }
     return json(view({...c,...out.fields}));
@@ -509,11 +515,13 @@ export async function handleUmrahOps(request,env,deps){
     await env.DB.prepare(`UPDATE uo_visas SET visa_status=?, data_json=?, updated_by=?, updated_at=? WHERE id=?`).bind(b.status,JSON.stringify(next),by,ts,v.id).run();
     if(b.status==='received' && v.visa_status!=='received') await upOnEvent(env,c,cid,deps.waSend,'visa_received',{visa_id:v.id},cfg.currency);
     await audit(env,cid,'visa',v.id,'status',`${v.visa_status} → ${b.status}${b.status==='rejected'?` (${fields.rejection_reason})`:''}`,by);
+    if(b.status==='received') await uoTravellersFromVisa(env,cid,by,v.id);
     return {visa:hideCosts(await loadVisa(v.id),role)};
   };
   if(path.startsWith('/umrah-ops/plus/')){
-    const r=await handleUmrahPlus({env,cid,by,role,cfg,c,json,path,method,q,body,ts,uoCan,deny,fail,audit,loadDepartureBundle,closedTrip,rowPax,bookingAction,visaStatusChange});
-    return r||json({error:'Not found'},404);
+    try{ const r=await handleUmrahPlus({env,cid,by,role,cfg,c,json,path,method,q,body,ts,uoCan,deny,fail,audit,loadDepartureBundle,closedTrip,rowPax,bookingAction,visaStatusChange});
+      return r||json({error:'Not found'},404); }
+    catch(e){ if(e.status) return json({error:e.message},e.status); throw e; }
   }
 
   /* overview / dashboard */
@@ -695,12 +703,14 @@ export async function handleUmrahOps(request,env,deps){
   if(path==='/umrah-ops/bookings' && method==='POST'){
     if(!uoCan(role,'bookings')) return deny();
     const r=await createBooking(env,cid,by,role,cfg,body,c);
+    if(!r.error) await uoTravellersFromBooking(env,cid,by,r.booking.id);   // 👤 Travellers profiles + documents
     return r.error?fail(r):json(r);
   }
   if(path==='/umrah-ops/bookings' && method==='PATCH'){
     if(!uoCan(role,'bookings')) return deny();
     const lk=await closedTrip(env,cid,{bookingId:body.id}); if(lk) return fail(lk);
     const r=await editBooking(env,cid,by,role,body);
+    if(!r.error) await uoTravellersFromBooking(env,cid,by,body.id);
     return r.error?fail(r):json({ok:true});
   }
   if(path==='/umrah-ops/bookings/action' && method==='POST'){
@@ -772,6 +782,7 @@ export async function handleUmrahOps(request,env,deps){
       try{
         const r=await createBooking(env,cid,by,role,cfg,{...g, agent_id:body.agent_id, departure_id:body.departure_id, bus_id:body.bus_id, mode:body.mode==='waitlist'?'waitlist':'confirm', override_total:undefined, override_reason:undefined},c);
         results.push(r.error?{row:i,error:r.error}:{row:i,ref:r.booking.ref,id:r.booking.id});
+        if(!r.error) await uoTravellersFromBooking(env,cid,by,r.booking.id);
       }catch(e){ results.push({row:i,error:String(e.message||e).slice(0,200)}); }
     }
     return json({results, created:results.filter(r=>r.ref).length, failed:results.filter(r=>r.error).length});
@@ -865,6 +876,7 @@ export async function handleUmrahOps(request,env,deps){
       await audit(env,cid,'visa',row.id,'created',`${ref} ${v.visa_type} · ${total}`,by);
       created.push(rowVisa(row));
     }
+    for(const v of created) await uoTravellersFromVisa(env,cid,by,v.id);
     return json({visas:created});
   }
   if(path==='/umrah-ops/visas' && method==='PATCH'){
@@ -881,6 +893,7 @@ export async function handleUmrahOps(request,env,deps){
     await env.DB.prepare(`UPDATE uo_visas SET full_name=?, passport_no=?, total=?, data_json=?, updated_by=?, updated_at=? WHERE id=?`).bind(full_name,passport_no||'',total,JSON.stringify(rest),by,ts,v.id).run();
     const changed=['full_name','passport_no','passport_expiry','nationality','gender','dob','qid','phone','visa_type','price','discount','cost','visa_number','supplier'].filter(k=>String(prev[k]??'')!==String(r.visa[k]??'')).map(k=>`${k}: ${prev[k]??''}→${r.visa[k]??''}`);
     await audit(env,cid,'visa',v.id,'edited',changed.join(' · ')||'details',by);
+    await uoTravellersFromVisa(env,cid,by,v.id);
     return json({visa:hideCosts(await loadVisa(v.id),role)});
   }
   if(path==='/umrah-ops/visas/status' && method==='POST'){
@@ -944,6 +957,7 @@ export async function handleUmrahOps(request,env,deps){
       await env.DB.prepare(`UPDATE uo_visas SET file_key=?, data_json=?, updated_by=?, updated_at=? WHERE id=?`).bind(key,JSON.stringify(data),by,ts,v.id).run();
       if(old) await env.UMRAH_DOCS.delete(old).catch(()=>{});
       await audit(env,cid,'visa',v.id,'file_uploaded',data.file_name,by);
+      if(v.visa_status==='received') await uoTravellersFromVisa(env,cid,by,v.id);
       return json({visa:hideCosts(await loadVisa(v.id),role)});
     }
     return json({error:'Method not allowed'},405);

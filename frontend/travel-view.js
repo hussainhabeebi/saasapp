@@ -23,9 +23,11 @@ const TV_AGENCY_PAGES={
 };
 Object.keys(TV_AGENCY_PAGES).forEach(p=>{ PAGE_HOST[p]='agency'; });
 // Pages that need the Travel Agency module (ta_enabled) and the 'agency' module permission.
-const TV_AGENCY_GATED=new Set([...Object.keys(TV_AGENCY_PAGES),'departures','tvlive','tvumrahops']);
+const TV_AGENCY_GATED=new Set([...Object.keys(TV_AGENCY_PAGES),'departures','tvlive','tvumrahops','tvaccounts','tvumrahfin']);
+// 🕌 Umrah Finance lives inside the Umrah & Visa Ops page (its Reports / Invoices / Suppliers tabs).
+PAGE_HOST.tvumrahfin='tvumrahops';
 // Mobile: everything except Today / Trips (own bottom-nav buttons) lights up the More button.
-MORE_GROUP.push(...Object.keys(TV_AGENCY_PAGES).filter(p=>p!=='tvtrips'),'departures','tvlive','tvstatus','tvumrahops');
+MORE_GROUP.push(...Object.keys(TV_AGENCY_PAGES).filter(p=>p!=='tvtrips'),'departures','tvlive','tvstatus','tvumrahops','tvaccounts','tvumrahfin');
 
 // Desktop nav, grouped by how an agent works (sell → talk → operate → catalogue/money/grow) so it
 // stays on one line. Entries: {page,label,icon} a tab; {group,icon,items:[[page,label],…]} a
@@ -50,14 +52,17 @@ const TV_NAV=[
     ['tvservices','Services'],['tvattest','Attestation'],['tvgroupfares','Group Fares'],
     ['tvspecialfares','Special Fares'],['tvcars','Cars'],
   ]},
-  {page:'tvfinance', label:'Finance', icon:'wallet'},
+  // 💰 Every money page in one place; a Finance bar on each links them together (tvFinBar).
+  {group:'Finance', icon:'wallet', items:[
+    ['tvfinance','Reports & P&L'],['tvaccounts','Trip Accounts'],['tvumrahfin','Umrah Finance'],['accounting','Accounting (books)'],
+  ]},
   {group:'Grow', icon:'trend', items:[
     ['broadcast','Campaigns'],['followups','Follow-ups'],['reports','Reports'],['team','Team'],
   ]},
   'end',
   {page:'settings', label:'Settings', icon:'gear', iconOnly:true},
   {group:'More', icon:'dots', iconOnly:true, items:[
-    ['humandeals','Human Deals'],['bizai','AI Assistant'],['accounting','Accounting'],['tvmodules','Travel Modules'],
+    ['humandeals','Human Deals'],['bizai','AI Assistant'],['tvmodules','Travel Modules'],
     ['billing','Billing'],['home','Classic Home'],['__classic','Switch to classic CRM view'],
   ]},
 ];
@@ -81,7 +86,8 @@ const TV_MORE=[
   ['departures','📅','Departures'],['tvquotes','🗺️','Quotes'],['tvpackages','📦','Packages'],['tvpkgpro','📦','Travel Packages Pro'],
   ['tvvisa','🛂','Visa & Docs'],['tvumrah','🕌','Umrah'],['tvumrahops','🚌','Umrah & Visa Ops'],['tvlive','✈️','Live Flights'],
   ['tvmodules','🧩','Travel Modules'],
-  ['tvfinance','💰','Finance'],['__classic','↩️','Classic view'],
+  ['tvfinance','💰','Finance: Reports & P&L'],['tvaccounts','💼','Finance: Trip Accounts'],['tvumrahfin','🕌','Finance: Umrah'],['accounting','📒','Finance: Accounting'],
+  ['__search','🔎','Search'],['__classic','↩️','Classic view'],
 ];
 
 const TV_PREF_KEY=()=>'lv_travel_view_'+clientId;
@@ -92,12 +98,14 @@ function tvAgencyEnabled(){ return clientRecord?.ta_enabled==='Yes'; }
 // 🕌 Umrah & Visa Ops: a Travel Agency add-on, hidden until activated in Travel Agency → 🧩 Modules.
 function tvUmrahOpsEnabled(){ return tvAgencyEnabled() && String(clientRecord?.umrah_ops_enabled||'').toLowerCase()==='yes'; }
 // 📦 Travel Packages Pro: a Travel Agency add-on, hidden until activated in Travel Agency → 🧩 Modules.
+function tvUmrahFinEnabled(){ return tvUmrahOpsEnabled() && String(clientRecord?.umrah_finance_enabled||'').toLowerCase()==='yes'; }
 function tvPkgProEnabled(){ return tvAgencyEnabled() && String(clientRecord?.pkg_pro_enabled||'').toLowerCase()==='yes'; }
 // Same rule as applyUserModulePermissions(): owner or no saved restriction = everything.
 function tvCanSee(page){
   if(TV_AGENCY_GATED.has(page)){
     if(!tvAgencyEnabled()) return false;
     if(page==='tvumrahops' && !tvUmrahOpsEnabled()) return false;
+    if(page==='tvumrahfin' && !tvUmrahFinEnabled()) return false;
     if(page==='tvpkgpro' && !tvPkgProEnabled()) return false;
     page='agency';
   }
@@ -144,6 +152,19 @@ function tvInjectStyle(){
 #travelNav .tv-dd .dnTab{text-align:left;border-bottom:none;border-radius:6px;padding:8px 12px;margin:0}
 #travelNav .tv-dd .dnTab:hover{background:var(--accent-soft)}
 #travelNav .tv-dd .dnTab.active{background:var(--accent-soft)}
+/* 🔎 Search: a field-like pill, vertically centred in the nav row (never stretched or squeezed) */
+#travelNav .tk-searchbtn{align-self:center;flex-shrink:0;white-space:nowrap;min-height:34px;margin:0 6px 0 auto;padding:0 6px 0 11px;gap:8px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--muted);font-size:13px;min-width:200px;transition:border-color .15s,box-shadow .15s,background .15s}
+#travelNav .tk-searchbtn:hover,#travelNav .tk-searchbtn:focus-visible{border-color:var(--accent);background:var(--card);box-shadow:0 0 0 3px var(--accent-soft);color:var(--ink);outline:none}
+#travelNav .tk-searchbtn .tv-lbl{flex:1;text-align:left}
+#travelNav .tk-searchbtn .tk-kbd{flex-shrink:0;border-color:var(--line);background:var(--card);color:var(--muted)}
+#travelNav .tv-srch-more{display:none}
+@media(min-width:1440px){#travelNav .tk-searchbtn{min-width:300px}#travelNav .tv-srch-more{display:inline}}
+@media(max-width:1180px){#travelNav .tk-searchbtn{min-width:0}#travelNav .tk-searchbtn .tv-lbl{display:none}}
+/* Active tab: brand underline + tinted text so "where am I" reads at a glance */
+#travelNav .dnTab.active,#travelNav .dnGroup:has(.dnTab.active)>.dnGroupBtn{color:var(--accent-ink)}
+#travelNav .dnTab:hover,#travelNav .dnGroupBtn:hover{color:var(--ink)}
+html.tv-mode #hUpdated{padding:3px 9px;border-radius:999px;background:var(--bg);border:1px solid var(--line)}
+html.tv-mode #hUpdated:empty{display:none}
 html.tv-mode .tv-hide{display:none!important}
 html:not(.tv-mode) .tv-only{display:none!important}
 .tv-hero{background:linear-gradient(135deg,var(--accent),#38BDF8);color:#fff;border-radius:var(--r);padding:18px 20px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
@@ -152,6 +173,15 @@ html:not(.tv-mode) .tv-only{display:none!important}
 .tv-actions{display:flex;gap:8px;flex-wrap:wrap}
 .tv-actions button{background:rgba(255,255,255,.18);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:8px;padding:8px 12px;font-family:var(--disp);font-weight:600;font-size:12.5px;cursor:pointer}
 .tv-actions button:hover{background:rgba(255,255,255,.3)}
+.tv-actions button.primary{background:#fff;color:var(--accent-ink);border-color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.12)}
+.tv-actions button.primary:hover{background:#F0F9FF}
+.tv-greet-top{font-size:12px;font-weight:600;opacity:.85;letter-spacing:.02em;margin-bottom:2px}
+.tv-pills{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.tv-pill{background:rgba(255,255,255,.16);color:#fff;border:1px solid rgba(255,255,255,.28);border-radius:999px;padding:4px 11px;font:500 12.5px var(--body,Inter,sans-serif);cursor:pointer}
+.tv-pill b{font-family:var(--mono);font-weight:700;margin-right:2px}
+.tv-pill:hover{background:rgba(255,255,255,.28)}
+.tv-pill.hot{background:#FEF3C7;color:#92400E;border-color:#FDE68A}
+.tv-pill.hot:hover{background:#FDE68A}
 .tv-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:14px}
 .tv-kpi{cursor:pointer}
 .tv-kpi .stat-val{font-size:26px}
@@ -197,6 +227,12 @@ html:not(.tv-mode) .tv-only{display:none!important}
 .tv-legend .tv-ev{display:inline-block;margin:0 4px 0 0;padding:0 6px}
 @media(max-width:640px){.tv-day{min-height:58px}.tv-ev{font-size:9px;padding:1px 3px}}
 .tv-frame-page{padding:0!important}
+.tv-fin-host:not(.hidden){display:flex!important;flex-direction:column}
+.tv-fin-host>iframe{flex:1 1 auto;min-height:0;height:auto!important}
+#tvFinBar{display:flex;gap:6px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--card);overflow-x:auto;flex-shrink:0}
+#tvFinBar .tv-fin-l{font-size:11.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin-right:4px;white-space:nowrap}
+#tvFinBar button{font:inherit;font-size:13px;white-space:nowrap;padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:transparent;color:inherit;cursor:pointer}
+#tvFinBar button.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
 .tv-hero{background:linear-gradient(135deg,var(--accent),var(--tv-brand-2,#38BDF8))}
 .tv-brand{display:flex;align-items:center;gap:14px;min-width:0}
 .tv-logo{width:64px;height:64px;border-radius:14px;background:#fff;display:flex;align-items:center;justify-content:center;padding:6px;flex-shrink:0;box-shadow:0 2px 10px rgba(0,0,0,.15)}
@@ -240,6 +276,11 @@ function tvEnsurePages(){
     d.innerHTML='<iframe id="tvUmrahOpsFrame" title="Umrah & Visa Ops" style="width:100%;height:100%;border:none;display:block"></iframe>';
     pages.appendChild(d);
   }
+  if(!$id('pageTvaccounts')){
+    const d=document.createElement('div'); d.className='page hidden tv-frame-page'; d.id='pageTvaccounts';
+    d.innerHTML='<iframe id="tvAccountsFrame" title="Trip Accounts" style="width:100%;height:100%;border:none;display:block"></iframe>';
+    pages.appendChild(d);
+  }
 }
 
 function tvNavButton(page,label,icon,opts={}){
@@ -261,7 +302,13 @@ function tvBuildDesktopNav(){
   let pushEnd=false;
   const add=el=>{ if(pushEnd){ el.classList.add('tv-end'); pushEnd=false; } nav.appendChild(el); };
   TV_NAV.forEach(item=>{
-    if(item==='end'){ pushEnd=true; return; }
+    if(item==='end'){
+      // 🔎 Search (Ctrl / ⌘ + K) sits first on the right.
+      const sb=document.createElement('button'); sb.type='button'; sb.className='tk-searchbtn tv-end'; sb.id='tvSearchBtn'; sb.title='Search travellers, refs, passports, phones (Ctrl + K)';
+      sb.innerHTML=`<svg class="tv-ic" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="tv-lbl">Search<span class="tv-srch-more"> travellers, refs, phones…</span></span><span class="tk-kbd">${/Mac|iPhone|iPad/.test(navigator.platform)?'⌘':'Ctrl'} K</span>`;
+      sb.addEventListener('click',tvSearchOpen); nav.appendChild(sb);
+      return;
+    }
     if(item==='sep'){
       // No divider at the start, after another divider, or right before the right-hand icons.
       const last=nav.lastElementChild;
@@ -406,11 +453,28 @@ function tvSwitch(mode){
 
 function tvGo(page){
   if(page==='__classic'){ tvSwitch('classic'); return; }
+  if(page==='__search'){ tvSearchOpen(); return; }
   navigate(page);
+}
+
+/* 💰 One Finance section: Reports & P&L, Trip Accounts, Umrah Finance and Accounting (books) share a
+   Finance bar at the top, so each is one tap from the others. The money itself is connected too:
+   Trip Accounts posts to the books, and Reports & P&L reads Trip Accounts and Umrah trips. */
+const TV_FIN=[['tvfinance','📊 Reports & P&L'],['tvaccounts','💼 Trip Accounts'],['tvumrahfin','🕌 Umrah Finance'],['accounting','📒 Accounting (books)']];
+function tvFinBar(page){
+  document.querySelectorAll('.tv-fin-host').forEach(h=>h.classList.remove('tv-fin-host'));
+  let bar=$id('tvFinBar');
+  const items=TV_FIN.filter(([p])=>tvCanSee(p));
+  if(!isTravelView()||!TV_FIN.some(([p])=>p===page)||items.length<2){ bar?.remove(); return; }
+  const host=$id('page'+cap(PAGE_HOST[page]||page)); if(!host) return;
+  if(!bar){ bar=document.createElement('div'); bar.id='tvFinBar'; bar.setAttribute('role','tablist'); bar.setAttribute('aria-label','Finance'); }
+  bar.innerHTML=`<span class="tv-fin-l">💰 Finance</span>`+items.map(([p,l])=>`<button type="button" role="tab" data-fin="${p}" class="${p===page?'on':''}" aria-selected="${p===page}" onclick="navigate('${p}')">${esc(l)}</button>`).join('');
+  host.classList.add('tv-fin-host'); host.insertBefore(bar,host.firstChild);
 }
 
 // Hook from navigate(): render whichever travel page was just shown.
 function tvOnNavigate(page){
+  try{ tvFinBar(page); }catch(e){}
   if(page==='travelhome'){ renderTravelHome(); tvRefreshTa(); }
   else if(page==='departures'){ renderDepartures(); tvRefreshTa(); }
   else if(page==='tvstatus'){ if(typeof renderTravelStatus==='function') renderTravelStatus(); }
@@ -418,9 +482,17 @@ function tvOnNavigate(page){
     const f=$id('tvLiveFrame');
     if(f && !f.getAttribute('src')) f.src=`live-travel-agency.html?client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(sessionToken)}&embed=1`;
   }
-  else if(page==='tvumrahops'){
-    const f=$id('tvUmrahOpsFrame');
-    if(f && !f.getAttribute('src')) f.src=`umrah-ops.html?client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(sessionToken)}&embed=1`;
+  else if(page==='tvumrahops'||page==='tvumrahfin'){
+    // Umrah Finance opens Umrah & Visa Ops on its Reports tab; Umrah & Visa Ops on its Dashboard.
+    const f=$id('tvUmrahOpsFrame'), tab=page==='tvumrahfin'?'reports':'dashboard';
+    if(f && !f.getAttribute('src')) f.src=`umrah-ops.html?client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(sessionToken)}&embed=1&tab=${tab}`;
+    else if(f && (page==='tvumrahfin'||f.dataset.tab==='reports')) try{ f.contentWindow.postMessage({type:'uo:goto',tab},TK.target()); }catch(e){}
+    if(f) f.dataset.tab=tab;
+  }
+  else if(page==='tvaccounts'){
+    // 💼 Trip Accounts (travel-accounts.html): trip money, suppliers, reports, approvals, month end.
+    const f=$id('tvAccountsFrame');
+    if(f && !f.getAttribute('src')) f.src=`travel-accounts.html?client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(sessionToken)}&embed=1`;
   }
   else if(TV_AGENCY_PAGES[page]) renderAgency(TV_AGENCY_PAGES[page],_tvNextAction);
 }
@@ -453,7 +525,8 @@ function tvNew(page){
 /* ── data helpers ── */
 function tvNum(v){ const n=parseFloat(v); return isNaN(n)?0:n; }
 function tvDay(d){ return String(d||'').slice(0,10); }
-function tvAddDays(iso,n){ const d=new Date(iso+'T00:00:00'); d.setDate(d.getDate()+n); return d.toISOString().slice(0,10); }
+// UTC on both ends: local midnight + toISOString() slipped a day east of UTC (India: +1 day returned the same day).
+function tvAddDays(iso,n){ const d=new Date(iso+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()+n); return d.toISOString().slice(0,10); }
 function tvShort(iso){ if(!iso) return '—'; try{ return new Date(iso+'T00:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short'}); }catch(e){ return iso; } }
 // Bookings can carry different currencies — total per currency instead of adding AED to INR.
 function tvSumByCur(rows,fn){
@@ -680,16 +753,23 @@ function renderTravelHomeScoped(){
     ...returnsWeek.map(g=>({d:tvDay(g.return_date),html:row(tvShort(tvDay(g.return_date)),`🛬 ${esc(g.name||'Umrah group')} returns`,'Return','',"navigate('tvumrah')")})),
   ].sort((a,b)=>a.d.localeCompare(b.d));
 
+  const dateLine=new Date(TODAY+'T00:00:00').toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'});
+  const pill=(n,label,go,hot)=>`<button type="button" class="tv-pill${hot&&n?' hot':''}" onclick="${go}"><b>${n}</b> ${label}</button>`;
   el.innerHTML=`
     <div class="tv-hero">
       <div class="tv-brand">
         ${logo?`<div class="tv-logo"><img src="${esc(logo)}" alt="${esc(company)} logo"></div>`:''}
-        <div style="min-width:0"><div class="tv-company">${esc(company||'Your travel agency')}</div>
+        <div style="min-width:0"><div class="tv-greet-top">${greet} · ${esc(dateLine)}</div>
+          <div class="tv-company">${esc(company||'Your travel agency')}</div>
           ${tagline?`<div class="tv-tagline">${esc(tagline)}</div>`:''}
-          <div class="tv-greet">${greet} ✈️ · ${depToday.length} departure${depToday.length===1?'':'s'} today · ${newToday.length} new inquir${newToday.length===1?'y':'ies'} · ${waiting.length} waiting for an agent</div></div>
+          <div class="tv-pills">
+            ${pill(depToday.length,`departure${depToday.length===1?'':'s'} today`,"navigate('departures')")}
+            ${pill(newToday.length,`new inquir${newToday.length===1?'y':'ies'}`,"navigate('leads')")}
+            ${pill(waiting.length,'waiting for an agent',"navigate('humandeals')",true)}
+          </div></div>
       </div>
       <div class="tv-actions">
-        <button onclick="openAddLead()">+ Inquiry</button>
+        <button class="primary" onclick="openAddLead()">+ Inquiry</button>
         ${agency?`<button onclick="tvNew('tvquotes')">+ Itinerary</button><button onclick="tvNew('tvtrips')">+ Quote / Booking</button>`:''}
         ${agency&&tvCanSee('tvlive')?`<button onclick="navigate('tvlive')">✈️ Search flights</button>`:''}
       </div>
@@ -707,6 +787,7 @@ function renderTravelHomeScoped(){
       ${agency?kpi('Balance due ≤14d',dueSoon.length,tvFmtCur(tvSumByCur(dueSoon,b=>tvNum(b.sell_price)-tvNum(b.deposit))),"navigate('tvfinance')",dueSoon.length>0):''}
       ${agency?kpi('Sales this month',tvFmtCur(revenue),`margin ${tvFmtCur(margin)}`,"navigate('tvfinance')"):''}
     </div>
+    ${typeof tvAnalyticsHtml==='function'?`<div class="card" style="margin-bottom:14px" id="tvAnalytics">${typeof tvaCachedHtml==='function'&&tvaCachedHtml(leads)||(typeof TVA_SKELETON!=='undefined'?TVA_SKELETON:'')}</div>`:''}
     <div class="tv-grid">
       <div class="card"><div class="card-title">🛫 Departures & returns — next 7 days</div>
         <div class="tv-list">${upcoming.length?upcoming.slice(0,10).map(u=>u.html).join(''):`<div class="tv-empty">${agency?'Nothing departing this week.':'Enable the Travel Agency module to see departures.'}</div>`}</div></div>
@@ -733,6 +814,8 @@ function renderTravelHomeScoped(){
         ${topDest.length?`<div class="tv-chips">${topDest.map(([d,n])=>`<span class="tv-chip" style="cursor:default">${esc(d)}<b>${n}</b></span>`).join('')}</div>`:'<div class="tv-empty">Add a Destination to inquiries to see this.</div>'}</div>
     </div>`;
   if(typeof renderStaffPerformance==='function') renderStaffPerformance($id('tvStaffPerf'));
+  if(typeof tvaBindTips==='function') tvaBindTips($id('tvAnalytics'));
+  if(typeof tvaFillLater==='function') tvaFillLater(leads);
 }
 
 function tvOpenLeadsCategory(cat){
@@ -838,8 +921,16 @@ function renderDepartures(){
 window.addEventListener('message',e=>{
   if(e.origin!==location.origin) return;
   const d=e.data||{};
-  if(d.type==='ta:navigate' && typeof d.page==='string' && (d.page==='tvlive'||d.page==='tvumrahops'||TV_AGENCY_PAGES[d.page])){
-    if(d.page==='tvumrahops' && !tvCanSee('tvumrahops')) return;
+  if(d.type==='ta:navigate' && typeof d.page==='string' && (['tvlive','tvumrahops','tvaccounts','tvumrahfin','accounting'].includes(d.page)||TV_AGENCY_PAGES[d.page])){
+    if(!tvCanSee(d.page)) return;
+    // A trip's "💰 Money" button: open Trip Accounts on that trip.
+    if(d.page==='tvaccounts' && Number(d.trip)>0){ tvSearchGo({open:{page:'tvaccounts',kind:'trip',id:Number(d.trip)}}); return; }
+    // Finance → "Start setup": open Trip Accounts on its setup screen.
+    if(d.page==='tvaccounts' && d.tab==='setup'){
+      const f=$id('tvAccountsFrame');
+      if(f && f.getAttribute('src')) try{ f.contentWindow.postMessage({type:'tf:goto',tab:'setup'},TK.target()); }catch(err){}
+      else if(f) f.src=`travel-accounts.html?client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(sessionToken)}&embed=1&tab=setup`;
+    }
     navigate(d.page);
   }
   // Travel Agency → 🧩 Modules switched 📦 Travel Packages Pro on or off: show / hide its nav entries.
@@ -850,7 +941,39 @@ window.addEventListener('message',e=>{
   // Travel Agency → 🧩 Modules switched Umrah & Visa Ops on or off: show / hide its nav entries.
   if(d.type==='uo:settings' && clientRecord){
     clientRecord.umrah_ops_enabled=d.enabled?'Yes':'No';
+    if('finance_enabled' in d) clientRecord.umrah_finance_enabled=d.finance_enabled?'Yes':'No';
     $id('tvUmrahOpsFrame')?.removeAttribute('src'); // reload with the new modules next time it opens
     if(clientRecord.industry==='travel'){ tvBuildDesktopNav(); tvBuildMobileNav(); }
   }
 });
+
+
+/* ── 🔎 Global search (Ctrl / ⌘ + K) across Trips, Umrah & Visa Ops and Travellers (worker /travel/search,
+   travel-search.js). Framed pages (travel-agency / umrah-ops / profiles / live travel) send their own
+   Ctrl + K up here as {type:'tk:search'}; a picked result opens its tab, then the record inside the frame
+   ({type:'tk:open'} — re-sent until the page has loaded and answers {type:'tk:opened'}). ── */
+const TV_FRAME_FOR={tvtrips:'agencyFrame', tvumrahops:'tvUmrahOpsFrame', profiles:'profilesFrame', tvaccounts:'tvAccountsFrame'};
+function tvSearchOpen(){
+  if(typeof TK==='undefined'||!isTravelView()) return;
+  TK.palette({recentKey:'tk_recent_'+clientId,
+    search:async q=>{ const r=await fetch(`${WORKER_BASE}/travel/search?q=${encodeURIComponent(q)}`,{headers:ncAuthHeaders()}); const d=await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error||'Search failed'); return d; },
+    open:tvSearchGo});
+}
+function tvSearchGo(it){
+  const o=it.open||{}; if(!o.page) return;
+  navigate(o.page);
+  const fid=TV_FRAME_FOR[o.page]; if(!fid) return;
+  const nonce=Math.random().toString(36).slice(2), until=Date.now()+20000;
+  const onAck=e=>{ if(TK.sameOrigin(e)&&e.data?.type==='tk:opened'&&e.data.nonce===nonce){ done=true; window.removeEventListener('message',onAck); } };
+  let done=false; window.addEventListener('message',onAck);
+  (function tick(){
+    if(done||Date.now()>until){ window.removeEventListener('message',onAck); return; }
+    const f=$id(fid);
+    try{ f?.contentWindow?.postMessage({type:'tk:open',kind:o.kind,id:o.id,ref:o.ref,nonce},TK.target()); }catch(e){}
+    setTimeout(tick,400);
+  })();
+}
+document.addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&String(e.key).toLowerCase()==='k'&&typeof isTravelView==='function'&&isTravelView()){ e.preventDefault(); tvSearchOpen(); }
+});
+window.addEventListener('message',e=>{ if(TK.sameOrigin(e)&&e.data?.type==='tk:search') tvSearchOpen(); });

@@ -8,7 +8,7 @@ import {
   IP_CONV_BASE, IP_MSG_BASE, ipConfig, ipSanitizeConfig, ipInterceptTarget, ipChatwootToGraph, ipMetaToChatwootBody, ipMetaMessageText,
   ipInHours, ipRuleMatches, ipPickAgent, ipCsatScore, ipNextStatus, ipReportCompute, ipVapidJwt, b64url, ipSanitizeRule,
   ipInstallFetch, ipBind, ipEnsure, ipState, ipStateForget, ipConvFor, ipProcessWebhook, ipHandleRoute, ipAfterMessage, ipBeforeEngine, ipAfterAct,
-  ipIsDirectConvId, ipReadiness, ipCron, ipAppSecrets, ipCredsForget, ipNoteChatwootDelivery, ipChannels, IP_OVERRIDE_RETRY, ipDrainMirror, IP_MIRROR_DELAY_MS, ipDirectRecent,
+  ipIsDirectConvId, ipReadiness, ipCron, ipPrimaryChanging, ipDirectConvFor, ipAppSecrets, ipCredsForget, ipNoteChatwootDelivery, ipChannels, IP_OVERRIDE_RETRY, ipDrainMirror, IP_MIRROR_DELAY_MS, ipDirectRecent,
 } from './inbox-pro.js';
 import { engineParseChatwootPayload } from './worker.js';
 
@@ -639,12 +639,49 @@ describe('each WhatsApp number on its own', ()=>{
   const metaFor=(pid, display, id, text)=>({object:'whatsapp_business_account', entry:[{id:'WABA1', changes:[{field:'messages', value:{messaging_product:'whatsapp',
     metadata:{phone_number_id:pid, display_phone_number:display}, contacts:[{wa_id:'919999988888', profile:{name:'Aiingo'}}], messages:[{from:'919999988888', id, type:'text', text:{body:text}}]}}]}]});
 
+  test('an old inbox whose number moved to a new inbox is not listed again', async ()=>{
+    // Inbox 9 was +971568066069 before it was reconnected in Chatwoot as inbox 11; 8 was removed but still points at Leadvyne.
+    db.prepare(`INSERT INTO ip_channels (client_id, inbox_id, want, status, error, display_phone) VALUES (?,?,?,?,?,?)`).run(CID, '9', 1, 'error', 'taken', '+971 56 806 6069');
+    db.prepare(`INSERT INTO ip_channels (client_id, inbox_id, want, status, display_phone, wa_phone_id) VALUES (?,?,?,?,?,?)`).run(CID, '8', 1, 'on', '+971509702650', 'PHONE8');
+    // 7 failed to connect before its phone was known: nothing at Meta to give back.
+    db.prepare(`INSERT INTO ip_channels (client_id, inbox_id, want, status, error) VALUES (?,?,?,?,?)`).run(CID, '7', 1, 'error', 'taken');
+    const list=await ipChannels(env, deps, {...CLIENT});
+    assert.deepEqual(list.map(x=>[x.inbox_id, x.listed]), [['11', true], ['12', true], ['13', true], ['8', false]]);
+    assert.deepEqual(db.prepare(`SELECT inbox_id, status FROM ip_channels WHERE inbox_id IN ('7','9') ORDER BY inbox_id`).all().map(r=>[r.inbox_id, r.status]), [['7', 'off'], ['9', 'off']]);
+  });
+
   test('switching on takes over every number, each with its own webhook link', async ()=>{
     const d=await put({enabled:true});
     assert.deepEqual(d.channels.map(x=>[x.inbox_id, x.status]), [['11', 'on'], ['12', 'on'], ['13', 'on']]);
     const keys=Object.values(webhooks).map(u=>u.split('/').pop());
     assert.equal(new Set(keys).size, 3);
     assert.match(webhooks.PHONE3, /\/inbox-pro\/wa\/webhook\//);
+  });
+  test('a chat kept under the main number moves onto that number, so a later change of main number does not change who replies', async ()=>{
+    await put({enabled:true});
+    db.prepare(`INSERT INTO ip_convs (client_id, inbox_id, phone, name, created_at) VALUES (?,?,?,?,?)`).run(CID, '', '919999988888', 'Aiingo', 'x');
+    const before=db.prepare(`SELECT id FROM ip_convs WHERE inbox_id=''`).get().id;
+    const main=metaFor('PHONE1', '971568066069', 'wamid.M2', 'Hi again');
+    await ipProcessWebhook(env, deps, main, JSON.stringify(main), '', 'https://api.example.com', null);
+    const rows=db.prepare(`SELECT id, inbox_id FROM ip_convs WHERE phone='919999988888'`).all();
+    assert.deepEqual(rows.map(r=>[r.id, r.inbox_id]), [[before, '11']], 'same thread, now tied to the main number itself');
+    calls=[];
+    await fetch(`https://cw.example.com/api/v1/accounts/3/conversations/${delivered[0].conversation.id}/messages`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({content:'ok', message_type:'outgoing'})});
+    assert.ok(calls.find(c=>c.url.endsWith('/messages')).url.includes('/PHONE1/'));
+  });
+  test('changing the primary number keeps old chats on the old number, and the new one gets no copy of its setup', async ()=>{
+    await enable({wa_direct:true});
+    await put({enabled:true});
+    db.prepare(`INSERT INTO ip_convs (client_id, inbox_id, phone, name, created_at) VALUES (?,?,?,?,?)`).run(CID, '', '919999911111', 'Old', 'x');
+    await ipPrimaryChanging(env, deps, {...CLIENT});
+    assert.equal(db.prepare(`SELECT inbox_id FROM ip_convs WHERE phone='919999911111'`).get().inbox_id, '11');
+    db.prepare(`DELETE FROM ip_channels WHERE inbox_id='12'`).run();
+    const list=await ipChannels(env, deps, {...CLIENT, chatwoot_inbox_id:'12'});
+    assert.equal(list.find(x=>x.inbox_id==='12').hook_key, '', 'new primary does not inherit the old setup');
+    // a reply from number 13 to this customer: its own direct conversation
+    const conv=await ipDirectConvFor(env, {...CLIENT}, '919999911111', '13');
+    assert.ok(ipIsDirectConvId(conv));
+    assert.equal(db.prepare(`SELECT inbox_id FROM ip_convs WHERE id=?`).get(conv-IP_CONV_BASE).inbox_id, '13');
   });
   test('a message to the third number reaches the bot as that number, and the reply goes out from it', async ()=>{
     await put({enabled:true});

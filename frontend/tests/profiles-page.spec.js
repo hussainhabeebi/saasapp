@@ -12,7 +12,7 @@ const iso = (d) => new Date(Date.now() + d * 864e5).toISOString().slice(0, 10);
 const PROFILES = [
   { id: 1, first_name: 'Anu', last_name: 'Mathew', name: 'Anu Mathew', age: 36, nationality: 'Indian', whatsapp: '+971 50 123 4567', family_group: 'Mathew family', relation: 'self',
     marketing_ok: true, next_birthday: { date: iso(3), days: 3 }, next_anniversary: null,
-    docs: [{ id: 11, type: 'passport', number_masked: '•••••567', has_number: true, expiry_date: iso(20), days_left: 20, status: 'expiring', issuing_country: 'India' },
+    docs: [{ id: 11, type: 'passport', number_masked: '•••••567', has_number: true, expiry_date: iso(20), days_left: 20, status: 'expiring', issuing_country: 'India', file_key: 'scans/7/aaaaaaaaaaaaaaaaaaaaaaaa.jpg' },
       { id: 12, type: 'visa', visa_country: 'UAE', number_masked: '', has_number: false, expiry_date: iso(400), days_left: 400, status: 'valid' }] },
   { id: 2, first_name: 'Ravi', last_name: 'Mathew', name: 'Ravi Mathew', age: 8, family_group: 'Mathew family', relation: 'child', marketing_ok: true,
     next_birthday: { date: iso(200), days: 200 }, docs: [{ id: 13, type: 'passport', number_masked: '•••••901', has_number: true, expiry_date: iso(-4), days_left: -4, status: 'expired' }] },
@@ -36,6 +36,10 @@ async function open(page, query = '') {
     if (url.pathname.endsWith('/profiles/reminders') && req.method() === 'GET') return route.fulfill({ json: { reminders: REMINDERS } });
     if (url.pathname.endsWith('/profiles/reminders')) return route.fulfill({ json: { ok: true } });
     if (url.pathname.endsWith('/profiles/reveal')) return route.fulfill({ json: { number: 'M1234567' } });
+    if (url.pathname.endsWith('/umrah-ops/plus/traveller')) return route.fulfill({ json: url.searchParams.get('profile_id') === '1'
+      ? { bookings: [{ id: 1, ref: 'UB-000001', status: 'confirmed', package: '7 days', depart_date: iso(30), return_date: iso(36) }], visas: [{ id: 4, ref: 'UV-000004', visa_status: 'received', visa_type: 'Saudi Umrah', visa_number: '6178780658', valid_until: iso(120), has_file: 1 }] }
+      : { bookings: [], visas: [] } });
+    if (url.pathname.endsWith('/umrah-ops/plus/scan') || url.pathname.endsWith('/umrah-ops/visas/file')) return route.fulfill({ contentType: 'image/png', body: Buffer.from('89504e47', 'hex') });
     if (url.pathname.endsWith('/profiles/check')) return route.fulfill({ json: { results: [{ profile_id: 1, name: 'Anu Mathew', issues: [{ level: 'warn', code: 'six_months', message: 'Anu Mathew: passport expires soon after the return.' }] }] } });
     return route.abort();
   });
@@ -157,4 +161,17 @@ test.describe('dashboard visibility', () => {
     await expect(page.locator('#pageProfiles')).toBeVisible();
     await expect(page.locator('#profilesFrame')).toHaveAttribute('src', /profiles\.html\?client=7&token=t&embed=1$/);
   });
+});
+
+test('Umrah & Visa Ops: trips and visas on the profile, saved copies open', async ({ page }) => {
+  const calls = await open(page);
+  await page.locator('#list .card', { hasText: 'Anu Mathew' }).click();
+  await expect(page.locator('#uoHist')).toContainText('Umrah trips & visas');
+  await expect(page.locator('#uoHist')).toContainText('UB-000001');
+  await expect(page.locator('#uoHist')).toContainText('Saudi Umrah');
+  await expect(page.locator('#uoHist')).toContainText('6178780658');
+  const pop = page.waitForEvent('popup');
+  await page.locator('#docList .doc', { hasText: 'Passport' }).locator('button:has-text("Copy")').click();
+  await (await pop).close();
+  expect(calls.some(c => c.path.startsWith('/umrah-ops/plus/scan?key=scans%2F7%2F'))).toBe(true);
 });

@@ -1,4 +1,4 @@
-import {cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete} from './clients-d1.js';
+import {cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll} from './clients-d1.js';
 import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbox.js';
 import {bcjHandle,bcjRunDue,bcjVars,bcjFill} from './broadcast-jobs.js';
 import {ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS} from './ecom-d1.js';
@@ -8,26 +8,28 @@ import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPh
 import {bhSettings,bhShouldHandOff,bhHandoffMessage,bhPickPerson} from './buyer-handoff.js';
 import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT,bpOfficeConfig,bpOfficeHoursHold,bpHourLabel,bpAgentConfig,bpAgentPromptBlock,bpSmartConfig,bpAckReaction,bpPickQuoteTarget,BP_CHECK_RULE,bpExtractCheck,bpCheckReply,bpVoiceSampleOk,bpCleanVoiceText,bpVoicePromptBlock,BP_VOICE_MAX_AUTO,BP_VOICE_MAX_MANUAL,BP_VOICE_DESCRIBE_PROMPT,bpDedupeParts,bpStrictConfig,bpStrictMediaReply,bpIsSilentReply} from './bot-persona.js';
 import {bqConfig,bqPromptBlock,bqMergeFacts,bqOpenMemory,bqMemoryJson,bqReturningLine,bqExtractTags,bqHandoverTrigger,bqHandoverReply,bqStaffNote,bqFailedTwice,bqDropRepeatAsk,bqIsDeadEndReply,bqNextStepButtons,bqCorrectionPair,bqPickCorrections,BQ_CORRECTIONS_MAX,bqLimitsConfig,bqLimitHit,bqDayKey,bqLimitNote,bqScoreChats,bqScoreSummary,bqWeakestChats,bqMaskPhone} from './bot-quality.js';
+import {bhConfig,bhPromptBlock,bhHumanize,bhDropRepeated,bhAnalyzeRows,bhCountKinds,bhExamples,bhHours,bhScore,bhUsageFromResponse,bhUsageSummary,bhStaffQuality,bhStaffHours,bhHoursSaved,bhEvalTestCase,BH_KIND_LABEL,BH_MIN_TEST_HOURS,BH_MAX_TEST_CASES,BH_DAYS} from './bot-health.js';
 import {trConfig,trMenuText,trIsFareAsk,trDetectKind,trExtractPrompt,trParseExtraction,trMergeSlots,trNextMissing,trQuestion,trSummary,trConfirmText,trConfirmButtons,trIsYes,trIsChange,trWaitText,trDocKind,trDocReply,trRecentChat,TR_SORRY,trSlotButtons} from './travel-bot.js';
 import {hsHandleTurn,hsHandleRoute,hsRunForAllClients,hsIcalExportRoute,hsBalancePaid} from './hospitality-suite.js';
 import {hiHandleRoute,hiRunDue} from './hospitality-import.js';
 import {HILLORA_CHAT_BUTTON,HILLORA_UNITS_PROMPT,HILLORA_WAITING,HILLORA_LISTED,HILLORA_PAYING,HILLORA_OPTIONS_HEADER,HILLORA_SELECT_PROMPT,HILLORA_MAX_OPTIONS,HILLORA_PAID_TEXT,hilloraIsStyle,hilloraDecide,hilloraUnitPage,hilloraUnitDetailsText,hilloraPhotoUrls,hilloraIntroText,hilloraUnitQuestionsText,hilloraAskMissingText,hilloraMissing,hilloraThanksText,hilloraStaffLink,hilloraCleanDetails,hilloraParseDetails,hilloraIsDetailsReply,hilloraMergeDetails,hilloraDetailsFromQual,hilloraQual,hilloraSummaryLines,hilloraHandoverLiftable,hilloraReleasePatch,hilloraParty,hilloraFits,hilloraQuote,hilloraOrderOptions,hilloraOptionText,hilloraOptionRows,hilloraNoOptionsText,hilloraGuestsText,hilloraBookingDetailsText,hilloraConfirmedText,hilloraBookingRef,hilloraVoucherName,hilloraVoucherNotes,hilloraBuildVoucherPdf,hilloraAiContextText} from './hospitality-hillora.js';
 import {wsHandleRoute,wsRunDue} from './website-sync.js';
-import {SAHARA_LANG_NAMES,SAHARA_CATEGORY_LABELS,saharaIsStyle,saharaDecide,saharaText,saharaAttachmentKind,saharaInOfficeHours,saharaInsuranceText,saharaCardSummary,saharaCardLabels,saharaRating,saharaRatingOptions,saharaPromptRules,saharaNotInDataReply} from './healthcare-sahara.js';
+import {hcPhoneKey,hcPatientProfile,hcMemoryLine,hcRecallAudience,hcDashboard,hcGroupByPatient,hcApptValue,HC_ATTRIBUTION_DAYS,hcLastWeek,hcDigestLines} from './healthcare-growth.js';
+import {SAHARA_LANG_NAMES,SAHARA_CATEGORY_LABELS,saharaIsStyle,saharaDecide,saharaText,saharaAttachmentKind,saharaInOfficeHours,saharaInsuranceText,saharaCardSummary,saharaCardLabels,saharaRating,saharaRatingOptions,saharaPromptRules,saharaNotInDataReply,saharaJourneyReply,saharaJourneyOptions,saharaApptDetail,saharaSamePhone,saharaTemplateParam,saharaFormatDate,saharaFormatTime,saharaHasCopy} from './healthcare-sahara.js';
 import {RV1_FORM_SCREEN,RV1_FORM_VERSION,rv1FormFlowJson,rv1FormInviteText,rv1FormTextFallback,rv1ThanksText,rv1ParseTripDetails,rv1CleanTripDetails,rv1DetailsInText,rv1IsDetailsReply,rv1TripQual,rv1TripNotes,rv1IsStyle,rv1Active,rv1IntroText,rv1Decide,rv1AiCandidates,rv1StripPrices,rv1AiContext} from './hospitality-resorts-v1.js';
 import {H3_NAV,H3_OTHER_LOCATION,h3IsStyle,h3LocationStepOn,h3LocKey,h3Locations,h3UseLocationStep,h3PropertiesIn,h3RoomsOf,h3PropertyDesc,h3RoomDesc,h3RoomCaption,h3LocationTitle,h3PageRows,h3RoomRowDesc,h3PriceText,h3PropertyFromPrice,h3MentionsName,h3Decide,h3Resolve,h3AiCandidates,h3PickCandidate,h3StripPrices} from './hospitality-h3.js';
 import {ceoHandleRoute,ceoRunForAllClients} from './ceo-bot.js';
 import {FOUR_L_STYLE,FOUR_L_MAX_PHOTOS,fourLProductSizes,fourLAskedSizes,fourLStripSizes,fourLSizeCheck,fourLSizeReply,fourLSizeLabels,fourLProductsWithSizes,fourLProductsNamedIn,fourLProductImages,fourLPhotoCaption,fourLCardText,fourLFindProducts,fourLDedupeItems,fourLVariantTitle,fourLProductCard,fourLCheckoutText,fourLIsStyle,ecomStyleIsBabyCare,fourLDecide,fourLHandoffText,fourLExtraKeywords,fourLAgentLabel} from './four-l.js';
 import {buildHealthReport,healthOverall,healthRecurringIssues,healthCriticalAlerts,healthSummaryLine} from './health-report.js';
-import {rzpHandleRoute,logBillingEvent,guessPlanTier} from './razorpay-billing.js';
+import {rzpHandleRoute,logBillingEvent,guessPlanTier,isLegacyPricingClient} from './razorpay-billing.js';
 import {billingPortalHandleRoute} from './billing-portal.js';
-import {aiReplyGate,aiReplyEnrollNew,aiReleaseChannel,aiCanTurnOnChannel,aiReplyStatus,aiAdminAction,aiAdminLog} from './ai-reply-access.js';
+import {aiReplyGate,aiReplyEnrollNew,aiReleaseChannel,aiCanTurnOnChannel,aiReplyStatus,aiAdminAction,aiAdminLog,aiReplyOverview} from './ai-reply-access.js';
 import {accLedgerHandleRoute,accLedgerRunDaily,accLedgerOnExpenseCreated,accLedgerOnPaymentLinkPaid} from './accounting-ledger.js';
 import {shopifySyncHandleRoute,shopifySyncOnWebhook,SHOPIFY_SYNC_WEBHOOK_TOPICS,shopifySettings,shopifyEcomProductPlan,shopifyEcomOrderPlan,shopifyFlowVariants,shopifyFlowOrders} from './shopify-sync.js';
 import {shopFlowParse,shopFlowIsGreeting,shopFlowIsTrackRequest,shopFlowOrderNumber,shopFlowIsPurchaseIntent,shopFlowInStock,shopFlowMoney,shopFlowMenuItems,shopFlowFindCategory,shopFlowCategoryProducts,shopFlowFindProduct,shopFlowProductHandle,shopFlowSizeOptions,shopFlowMatchOption,shopFlowCartLink,shopFlowProductCaption,shopFlowPhoneKey,shopFlowOrderSummary,shopFlowCustomerOrders,shopFlowProductId} from './shopify-flow.js';
 import {waShopHandleRoute,waShopMaybeSendCatalog,waShopDailySync,waShopLoadClient,waShopOnInbound,WA_SHOP_CONFIG_FIELD} from './wa-commerce.js';
 import {chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd} from './chats-v2.js';
-import {ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipState} from './inbox-pro.js';
+import {ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipState,ipMediaUrl,ipPrimaryChanging,ipDirectConvFor} from './inbox-pro.js';
 // Inbox Pro: answers Chatwoot API calls for Leadvyne-direct WhatsApp conversations (a reserved id
 // range only — every other request goes to the network unchanged). See inbox-pro.js.
 ipInstallFetch();
@@ -38,13 +40,14 @@ import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow
 import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsrSettings,dsrNormalizeSettings,dsrSettingsPatch,dsrMatch,dsrMatchAll,dsrRotationKey,dsrPickRoundRobin,dsrDestinationLabel,dsrCustomerText,dsrChatButton,dsrStaffAlertParams,dsrStaffAlertText,dsrCustomerTemplateParams,dsrNoteText,dsrStaffLocations,dsrLocationAllowed} from './dest-staff-routing.js';
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
-import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText} from './airindia-flow.js';
+import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airMatchQuestion,airIsFlightAsk,AIR_FLIGHT_DETAILS_ASK,AIR_FLOW_STEPS,AIR_FLOW_NUDGE_CHECK,AIR_FLOW_NUDGE,AIR_EXTRAS_DEFAULTS,AIR_EXTRA_SWITCHES,AIR_PAX_FORM_MODES,airExtrasNormalize,airExtraOn,airOfficeState,airClosedLine,airHotReason,AIR_FOLLOWUP_STEPS,AIR_FOLLOWUP_DELAYS_MS,airBestOffer,airFollowupText,AIR_FARE_CHANGED_TEXT,AIR_ALERT_ROW,airAlertSetText,airAlertDropText,airIsPriceDrop,airVisaWords,airVisaOfferText,AIR_VISA_ROWS,AIR_CROSS_WORDS,airCrossSellText,AIR_PAX_SCREEN,AIR_PAX_FORM_VERSION,airPaxFlowJson,airPaxInviteText,airPaxTextFallback,airPaxClean,airPaxNote,AIR_PAX_DONE_TEXT,airLastRoute,airRepeatText,AIR_REPEAT_BUTTONS,AIR_REPEAT_DATE_TEXT,airFunnelRows,airCheckinText,airSafeTripText,airIsBookedLead,airQuietHours,airLooksPartnerTalk,AIR_PARTNER_STATUSES,AIR_LEDGER_STATUSES,airPartnerPrompt,airParsePartnerReply,airPartnerNoteText,airParseSlots,airAskFor,airOffersAnswer,AIR_SEE_MORE_BUTTON,airSeeMoreText,airRefineText,airNearDates,airShiftTrip,airIsAirline,airDateRows} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
 import {LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine,ltVisaAsk,ltVisaMatchRows} from './live-travel-wa-menu.js';
 import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyContextLines,taResortLeadCategory,taPropertyFolderId,TA_PROPERTY_FOLDER_SEND_EXPLICIT,TA_PROPERTY_FOLDER_SEND_VOLUNTEERED,taPropertiesSorted} from './ta-properties.js';
 import {TA_PKG_PREFIX,TA_PKG_PDF_PREFIX,TA_PKG_ENQUIRE_PREFIX,taFindPackageInText,taPackagesForLocation,taPackageHasMedia,taPackageMediaItems,taMoney,taPackagePrice,taPackageFollowUp,taMatchItinerary,taPackageItineraryText,taBuildItineraryPdf,taFetchItineraryAssets,taItineraryPdfName,taPrepareImage,TA_PKG_REGIONS,TA_PKG_REGION_PREFIX,taPackageRegion,taPackageRegionCounts,taRegionInText,taPackagesNamedInText,taPackageListRows,taPackagesByKeyword,taPackageKeywords,taPackageBookingUrl,taPackageBookingCta} from './travel-itinerary.js';
 import {travelStaleProcessClient,travelAutoFollowupOn} from './travel-status-auto.js';
 import {handleUmrahOps} from './umrah-ops-routes.js';
+import {handleTravellers,tvAfterInbound,tvBeforeEngine} from './traveller-vault-routes.js';
 import {upRunReminders} from './umrah-pro-routes.js';
 import {handlePackagesPro,tppRunDaily,tppRecordEvent,tppPackageAvailability,tppMaybeCaptureReview,tppBotBuild} from './packages-pro-routes.js';
 import {tppOn,tppConfig} from './packages-pro.js';
@@ -54,12 +57,16 @@ import {taAiItinerary} from './travel-ai-itinerary.js';
 import {hospAiList,HOSP_AI_BROCHURE_MAX,hospAiAgencyPriceHint,hospAiBrochurePhotoList,hospAiBrochurePdfName,hospAiPrice,hospAiPriceLine,hospAiPriceHint,HOSP_AI_PRICE_FOOTNOTE,hospAiParseId,hospAiAgencyProperty,hospAiAgencyRooms,hospAiItinerary,hospAiNights,hospAiDate,hospAiCheckOut,hospAiPhotos,hospAiStayPkg,hospAiStayFacts,hospAiPdfName,HOSP_AI_FOOTNOTE} from './hospitality-ai-itinerary.js';
 import {PC_IMAGE_FIELDS,PC_MEDIA_RESEND_WINDOW_MS,pcVideoLinkText,pcIsOn,pcCleanItem,pcPhotos,pcFindItemsInText,pcItemCard,pcItemCardMessages,pcMediaPlan,pcContextBlock,pcTranscript,pcSelection,pcProposalDraft,pcCleanProposal,pcProposalTotals,pcProposalPdfName,pcBuildProposalPdf,pcCleanCustomer,pcProposalStatus,pcProposalRef,pcProposalValidUntil,PC_PROPOSAL_STATUSES,PC_PROPOSAL_TEMPLATE,pcProposalTemplateParams,pcProposalTemplateText,pcShareToken,pcIsPreviewBot} from './product-catalog.js';
 import {ppIsOn,PP_DOC_TYPES,PP_MAX_DOCS,ppCleanProfile,ppCleanDocument,ppDocStatus,ppRemindersDue,ppTravelCheck,ppNextOccurrence,ppAge,ppMask,ppFullName,ppPhoneKey,ppToday,ppDaysBetween,ppReminderMessage,ppDigestHtml} from './passenger-profiles.js';
-import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource,bcFindInventedContact,bcStripInvented,bcCorrection,bcContactCard,bcLogoForPages,bcLogoForPdf,bcIsContactRequest} from './business-contacts.js';
+import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource,bcFindInventedContact,bcStripInvented,bcCorrection,bcContactCard,bcLogoForPages,bcLogoForPdf,bcIsContactRequest,bcContactAskOnly,bcContactReply} from './business-contacts.js';
 import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
 import {MT_MEDIA_TYPES,mtBuildStandardComponents,mtBuildCarouselComponents,mtBuildSendComponents,mtPreviewText,mtTemplateShape,mtMediaKey,mtMediaKeyValid} from './wa-media-templates.js';
 import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
 import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty} from './leads-d1.js';
-import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune} from './nc-read-copy.js';
+import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLatest} from './nc-read-copy.js';
+import {travelSearch} from './travel-search.js';
+import {handleTravelAccounts,tfRunDaily,tfSetupBooks} from './travel-accounts-routes.js';
+import {tfChatScan,TF_CHAT_AI_PROMPT} from './travel-accounts-chat.js';
+import {tfLoadSettings as tfLoadSettingsForScan} from './travel-accounts.js';
 import {LT_FX_CODES,LT_FX_CURRENCIES,LT_FX_ROUNDING_MODES,ltFxCode,ltFxApplyToOffer,ltFxContext,ltFxRates,ltFxNextSlot,LT_FX_MAX_REFRESHES_PER_DAY,ltFxRefreshIfStale,ltFxSettings,ltFxSaveSettings,ltFxEnsureSettingsTable,ltFxRate,ltFxRateTable,ltFxPoomasContext,ltFxDriftPct,ltFxFormat,ltFxCurrencyFromPhone,ltFxCurrencyFromText} from './live-travel-fx.js';
 // ── WHAT THIS IS ─────────────────────────────────────────────────────────────
 // Thin API proxy, hosted on Cloudflare Workers instead of a self-hosted container
@@ -130,18 +137,40 @@ const EMAIL_SENDS_TABLE = 'mr5fvzaq97s6etq';
 // soft_leads_month — new leads per calendar month the plan is priced for (0 = unlimited). Soft only:
 // nothing is blocked, dropped or hidden past it; dashboard.html just shows an upgrade nudge.
 const PLAN_TIERS = {
-  basic:{ label:'Basic', max_users:1, max_channels:1, max_whatsapp:1, soft_leads_month:1000, modules:[] },
-  standard:{ label:'Standard', max_users:3, max_channels:2, max_whatsapp:2, soft_leads_month:5000, modules:['appt_enabled','b2b_enabled'] },
-  business_intelligence:{ label:'Business Intelligence', max_users:8, max_channels:5, max_whatsapp:5, soft_leads_month:25000, modules:['appt_enabled','b2b_enabled','ta_enabled','recruit_enabled','hospitality_enabled','hospitality_pro_enabled','real_estate_enabled','matrimonial_enabled','ev_charging_enabled'] },
-  marketing_pro:{ label:'Enterprise', max_users:15, max_channels:10, max_whatsapp:10, soft_leads_month:0, modules:['appt_enabled','b2b_enabled','ta_enabled','recruit_enabled','hospitality_enabled','hospitality_pro_enabled','real_estate_enabled','matrimonial_enabled','ev_charging_enabled'] }
+  // Dec 2026 line-up (keys unchanged so existing plan_tier values keep working):
+  // basic = Broadcast (no AI, WhatsApp only) · standard = AI Starter · business_intelligence = AI Pro
+  // (Travel CRM) · marketing_pro = Enterprise. Limits only went up, so no existing client loses room.
+  // max_channels = TOTAL channels (WhatsApp numbers + every other inbox); max_whatsapp = how many of
+  // those may be WhatsApp numbers. whatsapp_only = no other channel types at all.
+  basic:{ label:'Broadcast', max_users:1, max_channels:1, max_whatsapp:1, whatsapp_only:true, soft_leads_month:1000, modules:[] },
+  standard:{ label:'AI Starter', max_users:10, max_channels:3, max_whatsapp:3, soft_leads_month:5000, modules:['appt_enabled','b2b_enabled'] },
+  business_intelligence:{ label:'AI Pro (Travel CRM)', max_users:20, max_channels:5, max_whatsapp:5, soft_leads_month:25000, modules:['appt_enabled','b2b_enabled','ta_enabled','recruit_enabled','hospitality_enabled','hospitality_pro_enabled','real_estate_enabled','matrimonial_enabled','ev_charging_enabled'] },
+  marketing_pro:{ label:'Enterprise', max_users:30, max_channels:10, max_whatsapp:10, soft_leads_month:0, modules:['appt_enabled','b2b_enabled','ta_enabled','recruit_enabled','hospitality_enabled','hospitality_pro_enabled','real_estate_enabled','matrimonial_enabled','ev_charging_enabled'] }
 };
 // Monthly AED list price per tier (fils) — what Stripe sells each tier for in AED. Also matches a
 // Stripe AED price to its tier by amount when its product name doesn't say which tier it is.
 // Keep in step with CONFIG.BILLING_PRICE_LIST in dashboard.html.
-const PLAN_TIER_AED_PRICES = { basic:9900, standard:19900, business_intelligence:29900, marketing_pro:39900 };
+// Dec 2026 list: Broadcast 49 · AI Starter 99 · AI Pro 399 · Enterprise 499 (were 99/199/299/399).
+const PLAN_TIER_AED_PRICES = { basic:4900, standard:9900, business_intelligence:39900, marketing_pro:49900 };
+// Earlier AED list prices still billed to existing subscribers — matched by amount only, never sold.
+// (Old Basic 99 and old Enterprise 399 are now other tiers' prices, so they match the new tier.)
+const PLAN_TIER_AED_LEGACY_PRICES = { standard:[19900], business_intelligence:[29900] };
+// Plan-only features (Dec 2026). A client with no/unknown plan_tier (legacy, unlimited) and a
+// client created before the Dec 2026 price change keep every feature they had.
+const PLAN_FEATURE_TIERS = {
+  voice_to_voice:['marketing_pro'],                              // voice note answered with a voice note
+  travel_supplier_api:['business_intelligence','marketing_pro'], // TripJack / Riya / Akbar / Custom API / POOMAS / SerpApi
+};
+function planAllowsFeature(c, feature){
+  const tier=String(c?.plan_tier||'').trim();
+  if(!PLAN_TIERS[tier]) return true;
+  return PLAN_FEATURE_TIERS[feature].includes(tier) || isLegacyPricingClient(c);
+}
 function planTierForAmount(amount, currency){
   if(String(currency||'').toUpperCase()!=='AED') return '';
-  return Object.keys(PLAN_TIER_AED_PRICES).find(t=>PLAN_TIER_AED_PRICES[t]===Number(amount))||'';
+  const n=Number(amount);
+  return Object.keys(PLAN_TIER_AED_PRICES).find(t=>PLAN_TIER_AED_PRICES[t]===n)
+    ||Object.keys(PLAN_TIER_AED_LEGACY_PRICES).find(t=>PLAN_TIER_AED_LEGACY_PRICES[t].includes(n))||'';
 }
 // Human labels for the module fields PLAN_TIERS.modules refers to — shared by /billing/plan-status
 // (so dashboard.html can render a modules grid without hardcoding this list twice) and the
@@ -205,21 +234,30 @@ function countClientTeamUsers(c){
 // directly in Chatwoot, so a stored counter would drift. Mirrors handleChannelsStatus's own call.
 // Every Chatwoot inbox counts (WhatsApp, plus the web_widget/email/sms/telegram/line/api types
 // handleChannelsInboxCreate can add, and Instagram, which is a Chatwoot inbox too).
-// WhatsApp numbers have their own plan allowance (max_whatsapp) — max_channels covers every other
-// inbox type (website widget, email, SMS, Telegram, LINE, API). So a website widget never uses up
-// a WhatsApp slot, and vice versa.
+// max_channels is the plan's TOTAL — WhatsApp numbers and every other inbox type (website widget,
+// email, SMS, Telegram, LINE, API, Instagram) together. max_whatsapp caps how many of them may be
+// WhatsApp numbers. Existing channels over a limit are never removed; only adding more is refused.
 export function splitChannelCounts(inboxes){
   const whatsapp=(inboxes||[]).filter(ib=>ib?.channel_type==='Channel::Whatsapp').length;
-  return {whatsapp, other:(inboxes||[]).length-whatsapp};
+  return {whatsapp, other:(inboxes||[]).length-whatsapp, total:(inboxes||[]).length};
+}
+// Refusal text for adding one more channel ('' = fits). kind: 'whatsapp' | 'other'.
+export function channelLimitError(planLimits, counts, kind){
+  if(!planLimits) return '';
+  const {whatsapp=0, other=0}=counts||{}, total=whatsapp+other, n=planLimits.max_channels;
+  if(kind==='other' && planLimits.whatsapp_only) return `Your ${planLimits.label} plan includes WhatsApp only. Upgrade your plan to add other channels.`;
+  if(kind==='whatsapp' && whatsapp>=planLimits.max_whatsapp) return whatsappLimitError(planLimits);
+  if(total>=n) return `Your ${planLimits.label} plan includes ${n} channel${n===1?'':'s'} in total (WhatsApp and other channels together). Upgrade your plan to add another.`;
+  return '';
 }
 async function countClientChannelsByKind(env, c){
-  if(!c?.chatwoot_account_id || !c?.chatwoot_token) return {whatsapp:0, other:0};
+  if(!c?.chatwoot_account_id || !c?.chatwoot_token) return {whatsapp:0, other:0, total:0};
   try{
     const r=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/inboxes`, {headers:{api_access_token:c.chatwoot_token}});
     const data=await r.json().catch(()=>({}));
-    if(!r.ok) return {whatsapp:0, other:0};
+    if(!r.ok) return {whatsapp:0, other:0, total:0};
     return splitChannelCounts(data?.payload||data?.data?.payload||[]);
-  }catch(e){ return {whatsapp:0, other:0}; }
+  }catch(e){ return {whatsapp:0, other:0, total:0}; }
 }
 function whatsappLimitError(planLimits){
   const n=planLimits.max_whatsapp;
@@ -231,10 +269,10 @@ function corsHeaders(origin, env){
   const headers={};
   if(origin && allowed.includes(origin)){
     headers['Access-Control-Allow-Origin']=origin;
-    headers['Access-Control-Allow-Headers']='Content-Type, Authorization';
+    headers['Access-Control-Allow-Headers']='Content-Type, Authorization, x-nc-copy-first';
     headers['Access-Control-Allow-Methods']='GET, POST, PUT, PATCH, DELETE, OPTIONS';
     // A NocoDB read answered from its D1 copy (nc-read-copy.js) says so, so the page can show it.
-    headers['Access-Control-Expose-Headers']='x-nc-copy';
+    headers['Access-Control-Expose-Headers']='x-nc-copy, x-nc-stale';
   }
   return headers;
 }
@@ -381,6 +419,7 @@ async function cleanupEngineEventLog(env){
   if(!env.DB) return;
   try{ await env.DB.prepare(`DELETE FROM engine_event_log WHERE created_at < ?`).bind(new Date(Date.now()-30*86400000).toISOString()).run(); }catch(e){}
   try{ await env.DB.prepare(`DELETE FROM bot_reply_log WHERE created_at < ?`).bind(new Date(Date.now()-30*86400000).toISOString()).run(); }catch(e){}
+  try{ await env.DB.prepare(`DELETE FROM voice_message_log WHERE created_at < ?`).bind(new Date(Date.now()-30*86400000).toISOString()).run(); }catch(e){}
   // 🛡️ Daily limits: yesterday's counters are no longer read.
   try{ await env.DB.prepare(`DELETE FROM bq_usage WHERE day < ?`).bind(new Date(Date.now()-3*86400000).toISOString().slice(0,10)).run(); }catch(e){}
 }
@@ -433,6 +472,29 @@ async function botLogReply(env,c,clientId,convId,text,{kind='text',ok=true}={}){
     await env.DB.prepare(`INSERT INTO bot_reply_log (client_id,phone,conv_id,user_text,route,reply,kind,ok,steps_json,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)`)
       .bind(Number(clientId||c.Id)||0,turn.phone||null,convId!=null?String(convId):(turn.conv_id||null),turn.user_text||null,turn.route||null,botTraceClip(text,2000),kind,ok?1:0,JSON.stringify(steps),new Date().toISOString()).run();
     if(t) t.steps=[];
+  }catch(e){}
+}
+
+/* ── Voice message log (Settings → Voice) ──────────────────────────────────────────────────────
+   Only for clients with their own Sarvam key: one row when a customer's voice note arrives
+   ('received', with its transcript) and one when it is answered ('voice_reply' with provider and
+   time, or 'text_reply' with why it went out as text). Best-effort like botLogReply. ── */
+let _voiceLogReady=false;
+async function voiceLogEnsure(env){
+  if(_voiceLogReady||!env.DB) return !!env.DB;
+  try{
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS voice_message_log (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, phone TEXT, conv_id TEXT, event TEXT NOT NULL, text TEXT, provider TEXT, ms INTEGER, detail TEXT, created_at TEXT NOT NULL)`).run();
+    await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_voice_message_log_client_time ON voice_message_log(client_id, created_at DESC)`).run();
+    _voiceLogReady=true; return true;
+  }catch(e){ return false; }
+}
+export async function voiceLogEvent(env,c,clientId,convId,event,{phone,text,provider,ms,detail}={}){
+  try{
+    if(!env?.DB||!c||!String(c.sarvam_api_key||'').trim()) return;
+    const turn=BOT_TRACES.get(c)?.turn||{};
+    if(!await voiceLogEnsure(env)) return;
+    await env.DB.prepare(`INSERT INTO voice_message_log (client_id,phone,conv_id,event,text,provider,ms,detail,created_at) VALUES (?,?,?,?,?,?,?,?,?)`)
+      .bind(Number(clientId||c.Id)||0,phone||turn.phone||null,convId!=null&&convId!==''?String(convId):(turn.conv_id||null),event,botTraceClip(text,2000)??null,provider||null,Number.isFinite(ms)?Math.round(ms):null,botTraceClip(detail)??null,new Date().toISOString()).run();
   }catch(e){}
 }
 
@@ -518,6 +580,7 @@ async function ncFetch(env, path, {method='GET', body, timeoutMs}={}){
     body: bodyStr
   }, timeoutMs);
   await ldAfter(env, LD_DEPS, path, method, bodyStr, r);
+  if(r.ok) await cmAfterClientWrite(env, path, method, bodyStr);
   await ecAfter(env, EC_DEPS, path, method, bodyStr, r);
   // Lead reads D1 handed to NocoDB: lay over owner / stage / … edits NocoDB hasn't received yet.
   return ldOverlay(env, LD_DEPS, path, method, r);
@@ -883,15 +946,22 @@ async function getClientByIdFresh(env, clientId){
     let r=null;
     try{ r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records/${clientId}`, {timeoutMs:NC_CLIENT_LOOKUP_MS}); }catch(e){}
     if(r?.ok){
-      const data=await r.json();
-      await kvSetClient(env,data);
-      await cmPut(env,data);
-      return data;
+      const data=await r.json().catch(()=>null);
+      if(data?.Id){
+        await kvSetClient(env,data);
+        await cmPut(env,data);
+        return data;
+      }
     }
-    if(r && r.status<500) return null;
+    // Any refusal — not only a timeout/5xx — falls back to the Worker's copy: NocoDB answering 429
+    // (rate limit), 401/403 (token) or a 404 for a row that does exist used to surface as "Client
+    // not found" on every screen. A client deleted through the Worker is removed from the copy too
+    // (handleAdminClientDelete → cmDelete), and one deleted in NocoDB leaves it at the next sync.
+    if(r && !r.ok) console.warn('[clients-mirror] NocoDB answered HTTP', r.status, 'for client', clientId);
   }
   const copy=await cmGet(env, clientId);
   if(copy) console.warn('[clients-mirror] client', clientId, 'served from the Worker copy (NocoDB unavailable)');
+  else console.error('[client-lookup] client', clientId, 'not in NocoDB nor the Worker copy');
   return copy;
 }
 // Cached lookup by engine_webhook_secret — the hot path for every inbound WhatsApp
@@ -918,12 +988,19 @@ export async function findClientBySecret(env,secret){
   if(c) await kvSetClientIdBySecret(env,secret,c.Id);
   return c;
 }
-// A Clients-table save that went through one of the NocoDB passthroughs → merge it into the copy.
+// A Clients-table save that went through one of the NocoDB passthroughs → merge it into the copy,
+// and drop the KV copy of the row (client_cfg:{id}, 10-minute TTL). Without the KV drop, a change
+// made in Admin → Clients (Suspend/Activate, Edit → plan tier, AI Assistant, prompt…) went to NocoDB
+// but the client's dashboard (/session/me, /billing/plan-status) and its bot kept reading the
+// cached row for up to 10 minutes — the admin change looked like it hadn't reached the account.
 async function cmAfterClientWrite(env, upstreamPath, method, body){
   try{
     if(String(method).toUpperCase()!=='PATCH' || !String(upstreamPath).startsWith(`api/v2/tables/${CLIENTS_TABLE}/records`)) return;
     const rows=[].concat(JSON.parse(body||'null')).filter(x=>x&&x.Id);
-    for(const row of rows) await cmMerge(env, row.Id, row);
+    for(const row of rows){
+      await cmMerge(env, row.Id, row);
+      await kvDelClient(env, row.Id);
+    }
   }catch(e){}
 }
 // Every 20 minutes: full copy of the Clients table into D1 (clients-d1.js).
@@ -1102,6 +1179,30 @@ async function resolveOrDetectMetaCredentials(env,c,clientId,selector={}){
     return credential;
   }catch(e){ return existing; }
 }
+// A message to a customer goes out from the number they wrote to: the lead's InboxId, which every
+// inbound message keeps current. These fill it in when a caller didn't pass it, so a send never
+// silently falls back to the account's main number while the customer waits on another one.
+export function metaHasSeveralNumbers(c){
+  const ids=new Set(parseMetaChannelCredentials(c).map(x=>String(x.wa_phone_id||`inbox:${x.inbox_id}`)));
+  if(c?.wa_phone_id&&!parseMetaChannelCredentials(c).some(x=>String(x.wa_phone_id)===String(c.wa_phone_id))) ids.add(String(c.wa_phone_id));
+  return ids.size>1;
+}
+export async function customerReplyInbox(env, clientId, {inboxId, leadId, phone}={}){
+  if(inboxId) return String(inboxId);
+  if(Number(leadId)){
+    const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${Number(leadId)}?fields=Id,ClientId,InboxId`).catch(()=>null);
+    const lead=r?.ok?await r.json().catch(()=>null):null;
+    if(lead&&String(lead.ClientId)===String(clientId)&&lead.InboxId) return String(lead.InboxId);
+  }
+  const d=String(phone||'').replace(/\D/g,'');
+  if(d.length>=8){
+    const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${encodeURIComponent(`(ClientId,eq,${clientId})~and(Phone,like,%${d.slice(-10)})`)}&fields=Id,Phone,InboxId&limit=5&sort=-LastMsgAt`).catch(()=>null);
+    const list=r?.ok?(await r.json().catch(()=>({})))?.list||[]:[];
+    const lead=list.find(l=>String(l.Phone||'').replace(/\D/g,'').slice(-10)===d.slice(-10));
+    if(lead?.InboxId) return String(lead.InboxId);
+  }
+  return '';
+}
 async function findOtherClientByField(env, field, value, excludeId){
   if(!value) return null;
   const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records?where=(${field},eq,${encodeURIComponent(value)})&limit=5`);
@@ -1259,6 +1360,9 @@ async function handleAdminNocodbPassthrough(request, env, upstreamPath){
     try{
       const parsed=JSON.parse(body);
       if(parsed && 'plan_tier' in parsed) await ensureClientColumns(env, ['plan_tier']);
+      // Admin → Edit client → "Banner on client dashboard" (dashboard.html renderSiteNotice).
+      if(parsed && ('dashboard_notice' in parsed || 'dashboard_notice_text' in parsed))
+        await ensureClientColumns(env, ['dashboard_notice','dashboard_notice_text'], {dashboard_notice_text:'LongText'});
     }catch(e){}
   }
 
@@ -1384,7 +1488,10 @@ async function handleSessionExchangeInner(request, env, timings){
   const claims=await loginStep(timings, 'authentik-userinfo-body', info.json(), 5000);
   const email=(claims.email||claims.preferred_username||'').toLowerCase();
   if(!email) return json({error:'Your Authentik account has no email set.'}, 400);
-  let rec=await loginStep(timings, 'nocodb-find-client', getClientByAuthentikEmail(env, email), 15000);
+  // Cloudflare first: the Worker's D1 copy of the Clients table answers an existing user's login;
+  // NocoDB is asked only when the copy doesn't have them (new signup, or a row not copied yet).
+  let rec=await loginStep(timings, 'd1-find-client', loginClientFromD1(env, email), 5000).catch(()=>null)
+    || await loginStep(timings, 'nocodb-find-client', getClientByAuthentikEmail(env, email), 15000);
   let isNewSignup=false;
   if(!rec||!rec.Id){
     // Added through User Management but no longer on that team (removed, deactivated, or a create
@@ -1402,7 +1509,9 @@ async function handleSessionExchangeInner(request, env, timings){
     isNewSignup=true;
   } else if(rec.signup_status==='pending'){
     // Row was pre-created by POST /signup (the simplified home-page signup flow). First real
-    // login completes the onboarding: mark active and fire the onboarding webhook below.
+    // login completes the onboarding: mark it active. The Worker does all of onboarding itself — the
+    // external n8n onboarding webhook it used to call here was removed (it made a per-client n8n
+    // bot workflow the built-in engine replaces, and was the slowest step of every signup).
     isNewSignup=true;
     await loginStep(timings, 'nocodb-mark-active', patchClientFields(env, rec.Id, {signup_status:'active'}), 8000).catch(()=>{});
   }
@@ -1414,7 +1523,6 @@ async function handleSessionExchangeInner(request, env, timings){
   // /session/me resume — so it's provisioned the moment an existing client next signs in, same
   // "runs the moment a client connects" reasoning as the ig_* fields above.
   if(!ncIsUnhealthy()) await loginStep(timings, 'nocodb-ensure-columns', ensureClientColumns(env, ['cross_sell_rules']), 6000).catch(e=>console.error('[session-exchange]', e.message));
-  if(isNewSignup) await loginStep(timings, 'onboard-webhook', notifyOnboardWebhook(env, rec, email), 10000).catch(()=>{});
   // Individual verified email of whoever just logged in — distinct from the account's own
   // authentik_email when a teammate (added via team_emails) signs in to a shared client account.
   // The frontend keeps this for "assigned to me" task filtering; the Worker also keeps it (signed
@@ -1423,8 +1531,7 @@ async function handleSessionExchangeInner(request, env, timings){
   return json({session_token, client_id:String(rec.Id), client:safeClient(rec), email, isNewSignup});
 }
 
-// Fetches with a hard timeout — the external onboarding webhook below is a known-slow dependency
-// ("often times out or errors" per handleAutoProvision's own comment), and this Worker's fetch
+// Fetches with a hard timeout, for slow external dependencies. This Worker's fetch
 // handler has no ctx.waitUntil (see the "Awaited, not fire-and-forget" comment on
 // engineLogAnalytics above for the same constraint), so anything called here must be awaited to
 // completion rather than left running past the response — a bounded timeout keeps that wait from
@@ -1446,32 +1553,49 @@ function deriveBusinessNameServer(email){
 export async function provisionNewClientRecord(env, email){
   const clientName=deriveBusinessNameServer(email);
   await ensureClientColumns(env, ['signup_flow']).catch(()=>{});
-  const createR=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'POST', body:{
-    client_name:clientName, authentik_email:email, language:'en', industry:'general', signup_flow:'v2',
-    bot_reply_disabled:'Yes',
-  }});
-  if(!createR.ok) return {error:'Could not create your account — please try again in a moment.', status:502};
-  const rec=await createR.json().catch(()=>null);
+  const full={client_name:clientName, authentik_email:email, language:'en', industry:'general', signup_flow:'v2', bot_reply_disabled:'Yes'};
+  const create=async body=>{
+    const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'POST', body}).catch(e=>new Response(JSON.stringify({msg:e?.message||'network error'}), {status:503}));
+    const text=r.ok?'':await r.text().catch(()=>'');
+    return {r, why:r.ok?'':`HTTP ${r.status} ${text.slice(0,300)}`.trim()};
+  };
+  // A create that timed out may still have gone through — look before trying again, so a retry
+  // can never make a second account for the same email.
+  const alreadyMade=async()=>{ try{ const row=await getClientByAuthentikEmail(env, email); return row?.Id?row:null; }catch(e){ return null; } };
+  let {r:createR, why}=await create(full);
+  let rec=null, stripped=false;
+  if(!createR.ok){
+    console.error('[signup] client create failed (try 1):', why);
+    if(createR.status>=500) rec=await alreadyMade();
+    if(!rec){
+      // 4xx: most likely a column this NocoDB base doesn't have — create with the two fields every
+      // base has, and set the rest afterwards. 5xx / no answer: the same request once more.
+      if(createR.status<500){ stripped=true; ({r:createR, why}=await create({client_name:clientName, authentik_email:email})); }
+      else { await new Promise(res=>setTimeout(res, 1500)); ({r:createR, why}=await create(full)); }
+      if(!createR.ok){
+        console.error('[signup] client create failed (try 2):', why);
+        rec=createR.status>=500?await alreadyMade():null;
+        if(!rec){
+          await reportOpsError(env, 'Signup: could not create the client account', new Error(why), {email}).catch(()=>{});
+          return {error:'Could not create your account — please try again in a moment.', status:502};
+        }
+      }
+    }
+  }
+  if(!rec) rec=await createR.json().catch(()=>null);
   if(!rec||!rec.Id) return {error:'Account created but could not be read back — try logging in again.', status:502};
+  if(stripped){
+    const rest={language:'en', industry:'general', signup_flow:'v2', bot_reply_disabled:'Yes'};
+    await patchClientFields(env, rec.Id, rest).catch(e=>reportOpsError(env, 'Signup: client created without its default fields', e, {clientId:rec.Id}).catch(()=>{}));
+    rec={...rec, ...rest};
+  }
+  // Into the Worker's D1 copy at once, so this account's next logins and lookups are answered by
+  // Cloudflare even before the 20-minute sync — and even if NocoDB is slow then.
+  await cmPut(env, {...full, ...rec});
   await fastEcomForNewSignup(env, rec.Id);
   // New accounts get the AI Reply plan rules (ai-reply-access.js): 15 free days, then per plan.
   await aiReplyEnrollNew(env, rec.Id).catch(e=>reportOpsError(env, 'AI Reply enroll at signup', e, {clientId:rec.Id}).catch(()=>{}));
   return {rec};
-}
-// Best-effort notification to the external n8n onboarding webhook, in case it does anything
-// beyond creating the CLIENTS row that isn't visible from this repo (SETUP.md "Conversation
-// Engine" — most industries no longer need the per-client bot workflow it used to provision, but
-// this stays a safety net until that's confirmed dead for every client). Bounded by
-// fetchWithTimeout so a slow/dead webhook can never hold up the login response the row and
-// session_token already exist regardless. Its own passcode is a Worker secret
-// (ONBOARD_WEBHOOK_PASSCODE), never sent to or stored in the browser.
-async function notifyOnboardWebhook(env, rec, email){
-  try{
-    await fetchWithTimeout('https://apps.leadvyne.com/webhook/leadvyne-onboard', {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({passcode:env.ONBOARD_WEBHOOK_PASSCODE||'', client_name:rec.client_name, authentik_email:email, language:'en', industry:'general'}),
-    }, 8000);
-  }catch(e){ /* best-effort — the account already exists and has a session regardless */ }
 }
 // /session/exchange now provisions a brand-new account inline (see handleSessionExchange), so
 // this route is no longer on the primary login path — dashboard.html doesn't call it anymore.
@@ -1501,7 +1625,6 @@ async function handleAutoProvision(request, env){
   }
 
   const session_token=await signSession(env, rec.Id, email);
-  if(isNewSignup) await notifyOnboardWebhook(env, rec, email);
 
   return json({session_token, client_id:String(rec.Id), client:safeClient(rec), email, isNewSignup});
 }
@@ -1554,9 +1677,13 @@ async function handleSignup(request, env){
     bot_reply_disabled:'Yes'
   }});
   if(!createClientR.ok){
+    const why=`HTTP ${createClientR.status} ${(await createClientR.text().catch(()=>'')).slice(0,300)}`;
+    console.error('[signup] client create failed:', why);
+    await reportOpsError(env, 'Signup (home page): could not create the client account', new Error(why), {email:emailNorm}).catch(()=>{});
     await authentikApiFetch(env, `/core/users/${userId}/`, {method:'DELETE'}).catch(()=>{});
     return json({error:'Could not create your account — please try again.'}, 502);
   }
+  try{ const created=await createClientR.clone().json(); if(created?.Id) await cmPut(env, created); }catch(e){}
   // Follow-up V3 on by default for new accounts when the platform opts in (wrangler [vars]
   // FOLLOWUP_V3_NEW_CLIENTS="on"); otherwise each client switches it on in the Follow-up Engine tab.
   // Only leads that arrive after this point are enrolled, and the ladder/templates are set up by the
@@ -1792,6 +1919,17 @@ async function tmRecordLogin(env,cid,email){
 // The account a teammate was added to through User Management but is no longer on (removed,
 // deactivated, or a create that never finished). Signing in with such an email must not create a
 // brand-new empty account for them. Returns {client_id, client_name, status} or null.
+// Login lookup from the D1 copy (clients-d1.js). Every save made through this Worker — team
+// add/remove included — is merged into the copy at once; as a second guard, a teammate match is
+// not trusted when User Management's own record says that email was removed or is not active.
+async function loginClientFromD1(env, email){
+  const row=await cmByEmail(env, email);
+  if(!row?.Id) return null;
+  if(String(row.authentik_email||'').trim().toLowerCase()===String(email).toLowerCase()) return row;
+  const meta=await tmEnsureSchema(env)?await env.DB.prepare(`SELECT status FROM team_member_meta WHERE email=? AND client_id=? ORDER BY updated_at DESC LIMIT 1`).bind(tmEmail(email), Number(row.Id)).first().catch(()=>null):null;
+  if(meta&&meta.status!=='active') return null;
+  return row;
+}
 async function tmFormerTeam(env,email){
   if(!await tmEnsureSchema(env)) return null;
   const row=await env.DB.prepare(`SELECT client_id,status FROM team_member_meta WHERE email=? ORDER BY updated_at DESC LIMIT 1`).bind(tmEmail(email)).first().catch(()=>null);
@@ -2779,6 +2917,12 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
   // NocoDB not answering a read (502/503/504, timeout, connection refused) → the last good copy
   // of this exact read from D1 (nc-read-copy.js) instead of failing the page.
   const copyable=!ldHit && nccEligible(method, upstreamPath);
+  // ⚡ Travel screens ask for the saved copy first (x-nc-copy-first: 1): it paints at once and the
+  // page then makes the normal request for the live answer. Same key, so only this user's own rows.
+  if(copyable && request.headers.get('x-nc-copy-first')==='1'){
+    const copy=await nccLoad(env, payload.cid, upstream);
+    if(copy){ const res=nccResponse(copy); res.headers.set('x-nc-stale','1'); return res; }
+  }
   let r;
   try{
     r=ldHit||await ncHttp(`${env.NOCODB_BASE}/${upstream}`, {
@@ -2934,6 +3078,12 @@ function leadMessageNormalize(msg){
   }
   return msg;
 }
+function leadMessageMeta(msg){
+  const meta={};
+  if(Array.isArray(msg.options)&&msg.options.length) meta.options=msg.options.map(o=>String(o?.title||o?.text||o||'').slice(0,40)).filter(Boolean).slice(0,10);
+  if(msg.inbox_id) meta.inbox=String(msg.inbox_id).slice(0,20);
+  return Object.keys(meta).length?JSON.stringify(meta):'{}';
+}
 function leadMessageStmt(env, leadId, clientId, msg, v2=false){
   msg=leadMessageNormalize(msg);
   if(!msg) return null;
@@ -2958,8 +3108,9 @@ function leadMessageStmt(env, leadId, clientId, msg, v2=false){
       String(msg.sender_email||'').slice(0,140),
       String(msg.sender_name||'').slice(0,80),
       kind.slice(0,20),
-      // Quick-reply buttons the bot offered with this message, shown under the bubble in Chats.
-      Array.isArray(msg.options)&&msg.options.length?JSON.stringify({options:msg.options.map(o=>String(o?.title||o?.text||o||'').slice(0,40)).filter(Boolean).slice(0,10)}):'{}',
+      // Quick-reply buttons the bot offered with this message, shown under the bubble in Chats, and
+      // which of the account's WhatsApp numbers it came in on / went out from.
+      leadMessageMeta(msg),
       cwId,
       cwId&&msg.role==='assistant'?'sent':''
     );
@@ -3197,19 +3348,157 @@ async function chatSendTextCore(env, c, payload, body){
   // so the Chats thread renders the quote as a proper reply card.
   const quote=reply_to&&typeof reply_to==='object'?{who:String(reply_to.who||'').slice(0,40), snippet:String(reply_to.snippet||'').slice(0,200)}:null;
   const outText=quote?.snippet?`*↩️ Replying to:* "${quote.snippet}"\n\n${text}`:text;
-  const fd=new FormData();
-  fd.append('content', outText); fd.append('message_type','outgoing'); fd.append('private','false');
-  const r=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${conv_id}/messages`, {method:'POST', headers:{api_access_token:c.chatwoot_token}, body:fd});
-  if(!r.ok) throw Object.assign(new Error(await chatwootErrorText(r)), {status:502});
-  const data=await r.json().catch(()=>({}));
+  const sent=await chatSendWithRecovery(env, c, payload.cid, {convId:conv_id, leadId:lead_id, outText, inboxId:body.inbox_id});
+  const data=sent.data;
   // Persist to D1 and update NocoDB LastMsgAt (frontend no longer patches ConvHistory)
   if(lead_id){
     const ts=new Date().toISOString();
-    await d1InsertLeadMessage(env, lead_id, payload.cid, {role:'assistant', content:text, ts, ...chatsAgentSender(c, payload), ...(body.sender_type?{sender_type:body.sender_type}:{}), ...(quote?.snippet?{reply_to:quote}:{}), ...(data?.id?{cw_id:Number(data.id)}:{})});
+    await d1InsertLeadMessage(env, lead_id, payload.cid, {role:'assistant', content:text, ts, ...chatsAgentSender(c, payload), ...(body.sender_type?{sender_type:body.sender_type}:{}), ...(quote?.snippet?{reply_to:quote}:{}), ...(sent.via==='chatwoot'&&data?.id?{cw_id:Number(data.id)}:{}), ...(sent.inbox_id?{inbox_id:sent.inbox_id}:{})});
     await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`,
       {method:'PATCH', body:{Id:Number(lead_id), LastMsgAt:ts}}).catch(()=>{});
   }
-  return data;
+  return {...(data||{}), conv_id:sent.conv_id, via:sent.via, inbox_id:sent.inbox_id||''};
+}
+
+// A Chats reply, sent so that a dead Chatwoot conversation or a Chatwoot outage doesn't strand it:
+//   1. the lead's saved Chatwoot conversation (15 s limit);
+//   2. Chatwoot says that conversation no longer exists (404/422 — deleted, merged, or the contact
+//      started a new one after a reconnect): the contact's current conversation, found by the
+//      lead's phone, preferring the same inbox. Saved on the lead so the next send goes straight
+//      there;
+//   3. still not sent and this is a WhatsApp lead: straight to WhatsApp's Cloud API from this
+//      Worker with the channel's own Meta credentials — no Chatwoot needed.
+// A 401/403 (token / inbox membership) is a setup problem and is reported as is.
+async function chatwootPostText(c, convId, outText){
+  const fd=new FormData();
+  fd.append('content', outText); fd.append('message_type','outgoing'); fd.append('private','false');
+  try{ return await fetchWithTimeout(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`, {method:'POST', headers:{api_access_token:c.chatwoot_token}, body:fd}, 15000); }
+  catch(e){ return new Response(JSON.stringify({error:e?.name==='AbortError'?'Chatwoot did not answer in time':'Chatwoot unreachable'}), {status:504}); }
+}
+// The contact's newest Chatwoot conversation other than `deadConvId` on the number the customer
+// wrote to (the lead's inbox, or a reconnected inbox with the same phone): never one on another of
+// the account's numbers, which the customer would see as a message from a stranger.
+export async function chatwootCurrentConversationFor(c, lead, deadConvId){
+  const base=`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}`, h={headers:{api_access_token:c.chatwoot_token}};
+  const get=async path=>{ try{ const r=await fetchWithTimeout(base+path, h, 10000); return r.ok?await r.json().catch(()=>null):null; }catch(e){ return null; } };
+  const digits=String(lead?.Phone||'').replace(/\D/g,'');
+  if(digits.length<8) return 0;
+  const list=(await get(`/contacts/search?q=${encodeURIComponent(digits.slice(-10))}`))?.payload||[];
+  const contacts=list.filter(x=>String(x?.phone_number||'').replace(/\D/g,'').endsWith(digits.slice(-10)));
+  const convs=[];
+  for(const ct of contacts.slice(0, 3)){
+    for(const cv of (await get(`/contacts/${ct.id}/conversations`))?.payload||[]) if(Number(cv?.id)&&String(cv.id)!==String(deadConvId)) convs.push(cv);
+  }
+  const inbox=String(lead?.InboxId||'');
+  if(inbox){
+    const dir=await chatsInboxDirectory(c).catch(()=>[]);
+    const phoneOf=id=>String((dir||[]).find(x=>String(x.id)===String(id))?.phone_number||'').replace(/\D/g,'');
+    const mine=phoneOf(inbox);
+    for(let i=convs.length-1;i>=0;i--) if(String(convs[i].inbox_id)!==inbox&&!(mine&&phoneOf(convs[i].inbox_id)===mine)) convs.splice(i, 1);
+  }
+  convs.sort((a,b)=>{
+    const sa=inbox&&String(a.inbox_id)===inbox?1:0, sb=inbox&&String(b.inbox_id)===inbox?1:0;
+    return sb-sa || (Number(b.last_activity_at)||0)-(Number(a.last_activity_at)||0);
+  });
+  return Number(convs[0]?.id)||0;
+}
+async function chatSendLoadLead(env, clientId, leadId){
+  if(!Number(leadId)) return null;
+  const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${Number(leadId)}`).catch(()=>null);
+  const lead=r?.ok?await r.json().catch(()=>null):null;
+  return lead&&String(lead.ClientId)===String(clientId)?lead:null;
+}
+// A reply from a number other than the one the customer last wrote to: only numbers this customer
+// has written to (a stranger's number would only confuse them), through that number's own
+// conversation — direct (Inbox Pro) or Chatwoot — else straight to WhatsApp from it.
+async function chatSendFromNumber(env, c, clientId, lead, inboxId, outText){
+  const known=await chatLeadNumbers(env, c, lead);
+  if(!known.some(n=>n.inbox_id===inboxId)) throw Object.assign(new Error('This customer has not written to that number — reply from a number they wrote to.'), {status:400});
+  const direct=await ipDirectConvFor(env, c, lead.Phone, inboxId).catch(()=>null);
+  const conv=direct||await chatwootCurrentConversationFor(c, {...lead, InboxId:inboxId}, '');
+  if(conv){
+    const r=await chatwootPostText(c, conv, outText);
+    if(r.ok) return {via:'chatwoot', conv_id:String(conv), inbox_id:inboxId, data:await r.json().catch(()=>({}))};
+  }
+  const creds=await resolveOrDetectMetaCredentials(env, c, clientId, {inbox_id:inboxId}).catch(()=>null);
+  if(!creds?.wa_phone_id||!creds?.wa_token) throw Object.assign(new Error('That number\'s WhatsApp connection was not found — check Settings → Channels.'), {status:400});
+  const mr=await fetchWithTimeout(`https://graph.facebook.com/v18.0/${creds.wa_phone_id}/messages`, {
+    method:'POST', headers:{Authorization:`Bearer ${creds.wa_token}`, 'Content-Type':'application/json'},
+    body:JSON.stringify({messaging_product:'whatsapp', to:String(lead.Phone).replace(/\D/g,''), type:'text', text:{body:outText}})
+  }, 15000).catch(()=>null);
+  const md=mr?await mr.json().catch(()=>({})):{};
+  if(mr?.ok) return {via:'whatsapp', conv_id:'', inbox_id:inboxId, data:{id:md?.messages?.[0]?.id||'', via:'whatsapp'}};
+  throw Object.assign(new Error(md?.error?.message?`WhatsApp: ${md.error.message}${md.error.code?` (#${md.error.code})`:''}`:'WhatsApp did not accept the message'), {status:502});
+}
+// Which of the account's WhatsApp numbers this customer has written to (newest first), from the
+// number each of their messages came in on, plus the one the lead records. Each with its phone.
+export async function chatLeadNumbers(env, c, lead){
+  const seen=new Map();
+  try{
+    const {results}=await env.DB.prepare(`SELECT json_extract(meta,'$.inbox') AS inbox, MAX(ts) AS at FROM lead_messages
+      WHERE lead_id=? AND role='user' AND json_extract(meta,'$.inbox') IS NOT NULL GROUP BY inbox ORDER BY at DESC`).bind(Number(lead.Id)).all();
+    for(const r of results||[]) if(r.inbox) seen.set(String(r.inbox), String(r.at||''));
+  }catch(e){}
+  const cur=String(lead.InboxId||'');
+  if(cur&&!seen.has(cur)) seen.set(cur, '');
+  const dir=await chatsInboxDirectory(c).catch(()=>[]);
+  const out=[];
+  for(const [inbox_id, last_in_at] of seen){
+    const ib=(dir||[]).find(x=>String(x.id)===inbox_id);
+    if(ib&&ib.channel_type&&ib.channel_type!=='Channel::Whatsapp') continue;
+    out.push({inbox_id, name:String(ib?.name||''), phone:String(ib?.phone_number||''), last_in_at, active:ib?.active!==false, current:inbox_id===cur});
+  }
+  // One entry per phone: a number reconnected under a new inbox is still the same number.
+  const byPhone=new Map();
+  for(const n of out){ const k=n.phone.replace(/\D/g,'')||`inbox:${n.inbox_id}`; const prev=byPhone.get(k); if(!prev||(n.current&&!prev.current)||(n.active&&!prev.active&&!prev.current)) byPhone.set(k, n); }
+  return [...byPhone.values()];
+}
+export async function chatSendWithRecovery(env, c, clientId, {convId, leadId, outText, inboxId}){
+  // The salesperson picked which of the account's numbers to reply from (Chats "Replying from"):
+  // that number's conversation with this customer, else straight from that number.
+  if(inboxId){
+    const lead=await chatSendLoadLead(env, clientId, leadId);
+    if(lead&&String(lead.InboxId||'')!==String(inboxId)) return chatSendFromNumber(env, c, clientId, lead, String(inboxId), outText);
+  }
+  let r=await chatwootPostText(c, convId, outText);
+  if(r.ok) return {via:'chatwoot', conv_id:String(convId), inbox_id:inboxId?String(inboxId):'', data:await r.json().catch(()=>({}))};
+  const firstErr=await chatwootErrorText(r);
+  if(r.status===401||r.status===403) throw Object.assign(new Error(firstErr), {status:502});
+  const gone=r.status===404||r.status===422;
+  const lead=await chatSendLoadLead(env, clientId, leadId);
+  if(gone&&lead){
+    const fresh=await chatwootCurrentConversationFor(c, lead, convId);
+    if(fresh){
+      r=await chatwootPostText(c, fresh, outText);
+      if(r.ok){
+        const data=await r.json().catch(()=>({}));
+        await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:{Id:Number(lead.Id), ConversationID:String(fresh)}}).catch(()=>{});
+        await chatsV2ApplyLeadPatch(env, lead.Id, {ConversationID:String(fresh)}, {broadcast:engineBroadcastUpdate}).catch(()=>{});
+        console.warn('[chat-send] lead', lead.Id, 'conversation', convId, 'gone in Chatwoot — sent to', fresh, 'and saved it');
+        return {via:'chatwoot', conv_id:String(fresh), inbox_id:String(lead.InboxId||''), data};
+      }
+    }
+  }
+  // Straight to WhatsApp (Cloudflare → Meta). Instagram leads have no such path.
+  // Only when it is known which number the customer wrote to (or the account has just one).
+  if(lead?.Phone&&!engineIsInstagramLeadKey(lead.Phone)&&(lead.InboxId||!metaHasSeveralNumbers(c))){
+    const creds=await resolveOrDetectMetaCredentials(env, c, clientId, {inbox_id:lead.InboxId}).catch(()=>null);
+    if(creds?.wa_phone_id&&creds?.wa_token){
+      const to=String(lead.Phone).replace(/\D/g,'');
+      const mr=await fetchWithTimeout(`https://graph.facebook.com/v18.0/${creds.wa_phone_id}/messages`, {
+        method:'POST', headers:{Authorization:`Bearer ${creds.wa_token}`, 'Content-Type':'application/json'},
+        body:JSON.stringify({messaging_product:'whatsapp', to, type:'text', text:{body:outText}})
+      }, 15000).catch(()=>null);
+      const md=mr?await mr.json().catch(()=>({})):{};
+      if(mr?.ok){
+        console.warn('[chat-send] lead', lead.Id, 'sent directly via WhatsApp Cloud API (Chatwoot:', firstErr+')');
+        return {via:'whatsapp', conv_id:String(convId), inbox_id:String(lead.InboxId||''), data:{id:md?.messages?.[0]?.id||'', via:'whatsapp'}};
+      }
+      // WhatsApp's own refusal (e.g. 24-hour window) is the one worth showing.
+      throw Object.assign(new Error(md?.error?.message?`WhatsApp: ${md.error.message}${md.error.code?` (#${md.error.code})`:''}`:firstErr), {status:502});
+    }
+  }
+  throw Object.assign(new Error(gone?`${firstErr} — this chat's conversation no longer exists in Chatwoot and no other conversation was found for this contact`:firstErr), {status:502});
 }
 
 // Pin/unpin a conversation from the Chats tab (chats.js chatTogglePin) — a lightweight, team-shared
@@ -3318,6 +3607,8 @@ async function chatHandoverCore(env, payload, lead_id, takeover){
   if(!r.ok) throw Object.assign(new Error('HTTP '+r.status), {status:502});
   const {Id, 'Customer Facts':_facts, ...fields}=patch;
   await chatsV2ApplyLeadPatch(env, lead_id, fields, {broadcast:engineBroadcastUpdate});
+  // Airindia: handed back → the bot answers the customer's last message if nobody did.
+  if(!takeover) await airOnHandBack(env, payload.cid, lead).catch(e=>reportOpsError(env,'Airindia hand-back reply failed',e,{clientId:payload.cid}).catch(()=>{}));
   return fields;
 }
 
@@ -3635,17 +3926,59 @@ export async function engineRecordStaffReply(env, c, clientId, body){
   }
   const {results}=await env.DB.prepare(`SELECT content, sender_type FROM lead_messages WHERE lead_id=? AND role='assistant' ORDER BY ts DESC LIMIT 6`)
     .bind(Number(lead.Id)).all().catch(()=>({results:[]}));
-  if(!engineIsHumanAgentMessage(body, lead.ConvHistory, results)) return false;
   const n=engineNormText(body.content);
-  if((results||[]).some(r=>{ const x=engineNormText(r.content); return x && (x===n || (n.length>=20 && x.includes(n)) || n.endsWith(x)); })) return false;
+  const inThread=(results||[]).some(r=>{ const x=engineNormText(r.content); return x && (x===n || (n.length>=20 && x.includes(n)) || n.endsWith(x)); });
+  // The bot's own message (one part of a split reply, the contact card after an answer) whose turn
+  // hasn't written the thread yet: shown as the bot, never as a teammate. engineDropBotPartRows
+  // removes it again if the turn's full reply (which contains it) is written afterwards.
+  if(engineIsBotEcho(body.content, await engineRecentBotSends(env, clientId, body?.conversation?.id))){
+    if(inThread) return false;
+    await d1InsertLeadMessage(env, lead.Id, clientId, {role:'assistant', sender_type:'bot', content:String(body.content||'').trim(), ts:new Date().toISOString(), ...(cwId?{cw_id:cwId}:{})});
+    return true;
+  }
+  if(!engineIsHumanAgentMessage(body, lead.ConvHistory, results)) return false;
+  if(inThread) return false;
   await d1InsertLeadMessage(env, lead.Id, clientId, {role:'assistant', content:String(body.content||'').trim(), ts:new Date().toISOString(), ...engineStaffSender(body, c), ...(cwId?{cw_id:cwId}:{})});
   return true;
 }
-// `c` (optional): with 📲 Travel CRM tools on, a reply with no Chatwoot sender — one typed in the
-// WhatsApp Business app on the phone and echoed into Chatwoot — is labelled as such in Chats.
+// What this bot sent to a chat in the last 30 minutes, each split part on its own. bot_reply_log
+// gets a row the moment Chatwoot accepts each send (engineSendChatwootReplyPart), so the bot's own
+// messages coming back through the webhook are recognised even while its turn is still running —
+// the turn writes ConvHistory and the Chats thread only at its end, which with human-like pauses
+// and typing between split parts can be later than the webhook's 8-second wait (a split contact
+// reply showed twice in Chats: once per part under the Chatwoot user's name, once as "AI Bot").
+async function engineRecentBotSends(env, clientId, convId){
+  if(!convId) return [];
+  const since=new Date(Date.now()-BP_SENT_MS).toISOString();
+  const {results}=env?.DB
+    ? await env.DB.prepare(`SELECT reply FROM bot_reply_log WHERE client_id=? AND conv_id=? AND ok=1 AND created_at>? ORDER BY id DESC LIMIT 20`)
+      .bind(Number(clientId)||0, String(convId), since).all().catch(()=>({results:[]}))
+    : {results:[]};
+  return [...(results||[]).map(r=>r.reply), ...engineBpRecentSent(convId)].filter(Boolean);
+}
+export function engineIsBotEcho(text, botSends){
+  const n=engineNormText(text);
+  return !!n && (botSends||[]).some(t=>engineNormText(t)===n);
+}
+// The turn's full reply is about to be written to the Chats thread: the bot rows the webhook added
+// for its parts while the turn was running (engineRecordStaffReply / engineV2HandleStaffMessage)
+// go, so the reply shows once.
+export async function engineDropBotPartRows(env, leadId, reply, sinceIso){
+  // Sends are converted to WhatsApp formatting (engineFormatBotText), so * _ ~ ` marks are ignored.
+  const norm=t=>engineNormText(String(t||'').replace(/[*_~`]/g, ''));
+  const full=norm(reply);
+  if(!env?.DB || !leadId || !full) return 0;
+  const {results}=await env.DB.prepare(`SELECT id, content FROM lead_messages WHERE lead_id=? AND role='assistant' AND sender_type='bot' AND ts>=?`)
+    .bind(Number(leadId), String(sinceIso)).all().catch(()=>({results:[]}));
+  const ids=(results||[]).filter(r=>{ const x=norm(r.content); return x && full.includes(x); }).map(r=>Number(r.id));
+  for(const id of ids) await env.DB.prepare('DELETE FROM lead_messages WHERE id=?').bind(id).run().catch(()=>{});
+  return ids.length;
+}
+// A reply with no Chatwoot sender — one typed in the WhatsApp Business app on the phone (Meta
+// coexistence) and echoed into Chatwoot — is labelled as such in Chats, on every account.
 export function engineStaffSender(body, c=null){
   let name=String(body?.sender?.available_name||body?.sender?.name||'').slice(0,80);
-  if(!name && !body?.sender && c && travelCrmOn(c)) name=TCRM_APP_SENDER;
+  if(!name && !body?.sender) name=TCRM_APP_SENDER;
   return {sender_type:'agent', sender_name:name, sender_email:String(body?.sender?.email||'').trim().toLowerCase().slice(0,140)};
 }
 
@@ -3657,6 +3990,8 @@ async function engineRecordOutgoingChatwootMedia(env, clientId, body){
   if(!leadId) return;
   // A Chats-page upload is already saved (with this cw_id) by chatsRecordOutgoing.
   if(await d1HasChatwootMessage(env, leadId, rows[0].attachment.cw_id)) return;
+  // No Chatwoot sender: sent from the WhatsApp Business app on the phone (coexistence).
+  if(!body.sender) for(const r of rows){ r.sender_type='agent'; r.sender_name=TCRM_APP_SENDER; }
   await d1InsertLeadMessages(env, leadId, clientId, rows);
 }
 
@@ -3728,7 +4063,7 @@ async function handleWaTemplatesCreate(request, env){
 async function handleWaSend(request, env){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
-  const {phone, text, inbox_id}=await request.json().catch(()=>({}));
+  const {phone, text, inbox_id:askedInbox, lead_id}=await request.json().catch(()=>({}));
   if(!phone||!text) return json({error:'phone and text required'}, 400);
   if(engineIsInstagramLeadKey(phone)) return json({error:'This is an Instagram lead — reply from its Chatwoot conversation.'}, 400);
   // Meta rejects a non-string text.body with a cryptic JSON-schema error instead of a clear one —
@@ -3737,6 +4072,8 @@ async function handleWaSend(request, env){
   const textBody=typeof text==='string'?text:(text&&typeof text==='object'&&typeof text.body==='string'?text.body:null);
   if(!textBody) return json({error:'text must be a non-empty string'}, 400);
   const c=await getClientById(env, payload.cid);
+  // From the number this customer last wrote to, when the caller didn't name one.
+  const inbox_id=metaHasSeveralNumbers(c)?await customerReplyInbox(env, payload.cid, {inboxId:askedInbox, leadId:lead_id, phone}):askedInbox;
   const creds=await resolveOrDetectMetaCredentials(env,c,payload.cid,{inbox_id});
   if(!creds?.wa_phone_id||!creds?.wa_token) return json({error:'WhatsApp phone / token not configured for the selected channel.'}, 400);
   const r=await fetch(`https://graph.facebook.com/v18.0/${creds.wa_phone_id}/messages`, {
@@ -3816,12 +4153,14 @@ export function waTemplateRecipient(phone, defaultCc='91'){
 async function handleWaSendTemplate(request, env){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
-  const {phone, template_name, language, components, inbox_id, lead_id, content, buttons}=await request.json().catch(()=>({}));
+  const {phone, template_name, language, components, inbox_id:askedInbox, lead_id, content, buttons}=await request.json().catch(()=>({}));
   if(!phone||!template_name) return json({error:'phone and template_name required'}, 400);
   if(engineIsInstagramLeadKey(phone)) return json({error:'WhatsApp templates cannot be sent to an Instagram lead.'}, 400);
   const c=await getClientById(env, payload.cid);
   const to=waTemplateRecipient(phone, hotLeadAlertDefaultCc(c));
   if(!to) return json({error:`"${String(phone).slice(0,40)}" is not a valid phone number.`}, 400);
+  // From the number this customer last wrote to, when the caller didn't name one.
+  const inbox_id=metaHasSeveralNumbers(c)?await customerReplyInbox(env, payload.cid, {inboxId:askedInbox, leadId:lead_id, phone:to}):askedInbox;
   const creds=await resolveOrDetectMetaCredentials(env,c,payload.cid,{inbox_id});
   if(!creds?.wa_phone_id||!creds?.wa_token) return json({error:'WhatsApp Business API credentials were not detected for the selected channel.'}, 400);
   const r=await fetch(`https://graph.facebook.com/v18.0/${creds.wa_phone_id}/messages`, {
@@ -5374,6 +5713,48 @@ export const HEALTH_CHECKS=[
     return {status:'ok', detail};
   }},
 
+  /* ── 🤖 Bot health card — problems found in the reply log, and the bot's test hours ── */
+  { key:'bot_test_hours', label:'Bot Test Hours', category:'chatbot', fn: async (env,c,run)=>{
+    if(c.bot_reply_disabled==='Yes') return {status:'off', detail:'Not tested — bot replies are turned off'};
+    if(!waConnected(c)&&!chatwootConnected(c)) return {status:'off', detail:'Not tested — no messaging channel connected'};
+    const a=await run.bhAnalyzed();
+    if(a===null) return {status:'off', detail:'Not tested — the reply log is not available'};
+    const tests=await run.bhTests().catch(()=>null);
+    const h=bhHours(a, {testRuns:bhTestRuns(tests)});
+    const detail=`${h.tested_hours} test hour(s) in ${h.days} days (minimum ${h.min_test_hours} for a grade) · ${h.affected_hours} affected · ${h.healthy_pct??'—'}% healthy hours`;
+    if(!h.tested_hours) return {status:'warn', detail, hint:'The bot handled no message this week — send a test message or add test questions in the Bot health card.'};
+    const top=Object.entries(h.affected_by).sort((x,y)=>y[1]-x[1]).slice(0,4).map(([k,n])=>({label:BH_KIND_LABEL[k]||k, detail:`${n} hour(s)`}));
+    if(h.tested_hours>=4 && h.healthy_pct<70) return {status:'fail', detail, items:top, hint:'Problems in most of the bot\'s working hours — switch on the fixes under the checks below.'};
+    if(!h.enough) return {status:'warn', detail, items:top, hint:`Fewer than ${h.min_test_hours} test hours — the grade is provisional. Add saved test questions in the Bot health card so the bot is tested every day.`};
+    if(h.healthy_pct<90) return {status:'warn', detail, items:top, hint:'Some hours had problems — see the affected kinds below.'};
+    return {status:'ok', detail, items:top};
+  }},
+  { key:'bot_repeats', label:'Repeating Answers', category:'chatbot', fn: async (env,c,run)=>bhKindCheck(c, await run.bhAnalyzed(), 'repeat', {
+    warnPct:3, failPct:10, okText:'No repeated answers', hint:'The bot sent the same answer again in the same chat — switch on the fix below.'}) },
+  { key:'bot_robotic', label:'Human-like Replies', category:'chatbot', fn: async (env,c,run)=>bhKindCheck(c, await run.bhAnalyzed(), 'robotic', {
+    warnPct:5, failPct:20, okText:'Replies read like a person', hint:'Replies use stock phrases ("As an AI", "Thank you for reaching out"), many emojis or walls of text — switch on the fix below.'}) },
+  { key:'bot_asked_twice', label:'Asked Twice', category:'chatbot', fn: async (env,c,run)=>bhKindCheck(c, await run.bhAnalyzed(), 'asked_twice', {
+    warnPct:2, failPct:10, okText:'The bot never asked again for something the customer gave', hint:'The bot asked for dates, people, budget or the destination after the customer had already said it.'}) },
+  { key:'bot_fallback_rate', label:'"Didn\'t Understand" Rate', category:'chatbot', fn: async (env,c,run)=>bhKindCheck(c, await run.bhAnalyzed(), 'fallback', {
+    warnPct:10, failPct:25, okText:'Almost every message got a real answer', hint:'Add the missing answers to the Knowledge Base, and let a person take over after a second miss.'}) },
+  { key:'bot_dead_ends', label:'Dead-end Replies', category:'chatbot', fn: async (env,c,run)=>bhKindCheck(c, await run.bhAnalyzed(), 'dead_end', {
+    warnPct:3, failPct:15, okText:'Replies always give a next step', hint:'Replies like "Okay." leave the customer with nothing to do next.'}) },
+  { key:'bot_leaks', label:'Leaked Internal Text', category:'chatbot', fn: async (env,c,run)=>bhKindCheck(c, await run.bhAnalyzed(), 'leak', {
+    warnPct:0.01, failPct:2, okText:'No internal notes reached customers', hint:'Internal notes (CHECK:, HANDOVER:, prompt text) reached a customer — report it to support.'}) },
+  { key:'bot_ai_errors', label:'AI Errors', category:'chatbot', fn: async (env,c,run)=>bhKindCheck(c, await run.bhAnalyzed(), 'ai_error', {
+    warnPct:2, failPct:10, okText:'The AI answered every time', hint:'The AI provider failed or timed out — check Settings → Integrations → AI Models.'}) },
+  { key:'bot_regression', label:'Saved Test Questions', category:'chatbot', fn: async (env,c,run)=>{
+    const t=await run.bhTests().catch(()=>null);
+    if(t===null) return {status:'off', detail:'Not tested — the test store is not available'};
+    if(!t.cases.length) return {status:'off', detail:'Not tested — add test questions in the Bot health card → Chat tester', hint:'Saved questions with the answer you expect are asked every day, so a broken answer shows up the next morning.'};
+    const fails=t.cases.filter(x=>x.last_pass===0);
+    const detail=`${t.cases.length-fails.length} of ${t.cases.length} test question(s) passed${t.ran?` · ${t.ran} run now`:''}`;
+    const items=fails.slice(0,5).map(x=>({label:x.question, detail:(()=>{ try{ return JSON.parse(x.last_reasons||'[]').join(', '); }catch(e){ return ''; } })()}));
+    if(fails.length && fails.length>=t.cases.length/2) return {status:'fail', detail, items, hint:'Most saved test questions now get a wrong answer — check recent prompt or Knowledge Base changes.'};
+    if(fails.length) return {status:'warn', detail, items, hint:'Some saved test questions get a wrong answer — open the Chat tester to see the replies.'};
+    return {status:'ok', detail};
+  }},
+
   /* ── Automation ── */
   { key:'n8n_workflows', label:'n8n Workflow Executions', category:'automation', fn: async (env,c)=>{
     if(!c.webhook_url&&!c.n8n_workflow_id) return {status:'off', detail:'Not used — messages are handled by the built-in engine'};
@@ -5515,6 +5896,10 @@ function healthRunContext(env, c){
       const since=healthSince(days);
       return new Set((rows||[]).filter(r=>r.user_text&&String(r.created_at)>=since).map(r=>`${r.conv_id||r.phone}|${r.user_text}`)).size;
     },
+    // 🤖 Bot health card: every reply-log row of the last 7 days with its problem flags.
+    bhAnalyzed:()=>once('bh', async()=>{ const rows=await botRows7(); return rows===null?null:bhAnalyzeRows(rows); }),
+    // Saved test questions (chat tester), run at most once per run, cheapest first.
+    bhTests:()=>once('bhTests', ()=>bhRunSavedTests(env, c, {maxAgeMs:60*60*1000})),
     lastInboundAt:()=>once('lastIn', async()=>{
       const rows=await healthDb(env, `SELECT MAX(created_at) AS last FROM bot_reply_log WHERE client_id=? AND user_text IS NOT NULL`, id);
       return rows?.[0]?.last||null;
@@ -5522,10 +5907,24 @@ function healthRunContext(env, c){
   };
 }
 
-export async function runHealthChecks(env, client){
+// 🤖 One problem kind from the analysed reply log → a check result. Percent of bot turns.
+function bhKindCheck(c, analyzed, kind, {warnPct, failPct, okText, hint}){
+  if(c.bot_reply_disabled==='Yes') return {status:'off', detail:'Not tested — bot replies are turned off'};
+  if(analyzed===null) return {status:'off', detail:'Not tested — the reply log is not available'};
+  if(!analyzed.length) return {status:'off', detail:'Not tested — no bot replies in the last 7 days'};
+  const k=bhCountKinds(analyzed), n=k[kind]||0, pct=100*n/k.turns;
+  if(!n) return {status:'ok', detail:`${okText} (${k.turns} repl(ies) in 7 days)`};
+  const link=id=>c.chatwoot_base&&c.chatwoot_account_id&&id?`${c.chatwoot_base}/app/accounts/${c.chatwoot_account_id}/conversations/${id}`:'';
+  const items=bhExamples(analyzed, kind, 5).map(x=>({label:`${bqMaskPhone(x.phone)||'chat '+x.conv_id} · ${x.n}×`, detail:`“${x.sample}”${x.customer?` — customer: “${x.customer}”`:''}`, url:link(x.conv_id)}));
+  const detail=`${n} of ${k.turns} repl(ies) in 7 days (${pct<1?pct.toFixed(1):Math.round(pct)}%) — ${BH_KIND_LABEL[kind]}`;
+  return {status:pct>=failPct?'fail':pct>=warnPct?'warn':'ok', detail, items, hint};
+}
+
+export async function runHealthChecks(env, client, {keys=null}={}){
   // Independent checks run together; each is timed and can never take the others down.
   const run=healthRunContext(env, client);
-  return Promise.all(HEALTH_CHECKS.map(async check=>{
+  const list=keys?.length?HEALTH_CHECKS.filter(ch=>keys.includes(ch.key)):HEALTH_CHECKS;
+  return Promise.all(list.map(async check=>{
     let result;
     try{ result=await check.fn(env, client, run); }
     catch(e){ result={status:'fail', detail:e.message||'Check threw an error'}; }
@@ -5547,15 +5946,15 @@ export function overallHealthStatus(results){
    the client can compare runs, see recurring issues and confirm fixes. The client row keeps only
    the latest status/time plus a short log for the admin Clients list. ── */
 const HEALTH_REPORT_KEEP_DAYS=90;
-let _healthReportsReady=null;
+const _healthReportsReady=new WeakMap();
 async function healthReportsEnsure(env){
   if(!env?.DB) return false;
-  if(!_healthReportsReady) _healthReportsReady=(async()=>{
+  if(!_healthReportsReady.has(env.DB)) _healthReportsReady.set(env.DB, (async()=>{
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS health_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, created_at TEXT NOT NULL, run_trigger TEXT NOT NULL DEFAULT 'manual', status TEXT NOT NULL, totals_json TEXT NOT NULL DEFAULT '{}', report_json TEXT NOT NULL)`).run();
     await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_health_reports_client ON health_reports(client_id, created_at)`).run();
     return true;
-  })().catch(e=>{ _healthReportsReady=null; return false; });
-  return _healthReportsReady;
+  })().catch(e=>{ _healthReportsReady.delete(env.DB); return false; }));
+  return _healthReportsReady.get(env.DB);
 }
 export async function healthReportsList(env, clientId, limit=30){
   if(!await healthReportsEnsure(env)) return [];
@@ -5567,6 +5966,7 @@ async function saveHealthResults(env, client, results, {trigger='manual'}={}){
   const previous=await healthReportsList(env, client.Id, 30).catch(()=>[]);
   // Accounts checked before history moved to D1: seed the comparison from the client-row log.
   if(!previous.length){ try{ previous.push(...JSON.parse(client.integration_health_log||'[]').filter(x=>x&&Array.isArray(x.results))); }catch(e){} }
+  results=healthApplyDismissed(results, await healthDismissedMap(env, client.Id).catch(()=>new Map()));
   const report=buildHealthReport(results, {previous, trigger});
   if(await healthReportsEnsure(env)){
     try{
@@ -5623,14 +6023,252 @@ async function handleHealthFixes(request, env){
   catch(e){ return json({error:e.message||'Could not save'}, e.status||500); }
 }
 
+/* ── 🤖 Bot health card (bot-health.js) ──
+   GET    /health/bot-card                 score, grade, test hours, affected hours, problem kinds,
+                                           AI usage & charges, team hours and writing quality
+   POST   /health/bot-chat {message, history}  chat tester: the real AI, nothing sent to WhatsApp
+   GET    /health/bot-tests                saved test questions
+   POST   /health/bot-tests {question, expect, forbid} | {id, …} add / edit  (owner / admin)
+   DELETE /health/bot-tests?id=N           remove one (owner / admin)
+   POST   /health/bot-tests/run            ask every saved question now (owner / admin)
+   POST   /health/clear {keys:[…]|'all', days}  clear issues for N days (0 = un-clear)  (owner / admin)
+   POST   /health/fix-all                  switch on every fix for a check that is failing or warning */
+const _bhTestsReady=new WeakMap();
+async function bhTestsEnsure(env){
+  if(!env?.DB) return false;
+  if(!_bhTestsReady.has(env.DB)) _bhTestsReady.set(env.DB, (async()=>{
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS bh_test_cases (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, question TEXT NOT NULL, expect TEXT NOT NULL DEFAULT '', forbid TEXT NOT NULL DEFAULT '', last_reply TEXT, last_pass INTEGER, last_reasons TEXT, last_run_at TEXT, created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`).run();
+    await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_bh_test_cases_client ON bh_test_cases(client_id)`).run();
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS bh_test_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, case_id INTEGER NOT NULL, ts TEXT NOT NULL, pass INTEGER NOT NULL)`).run();
+    await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_bh_test_runs_client ON bh_test_runs(client_id, ts)`).run();
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS health_dismissed (client_id INTEGER NOT NULL, key TEXT NOT NULL, until TEXT NOT NULL, by TEXT NOT NULL DEFAULT '', at TEXT NOT NULL, PRIMARY KEY (client_id, key))`).run();
+    return true;
+  })().catch(e=>{ _bhTestsReady.delete(env.DB); return false; }));
+  return _bhTestsReady.get(env.DB);
+}
+async function bhTestCases(env, cid){
+  if(!await bhTestsEnsure(env)) return null;
+  return (await env.DB.prepare(`SELECT * FROM bh_test_cases WHERE client_id=? ORDER BY id`).bind(Number(cid)).all()).results||[];
+}
+// The bot's assistant messages in a history list, oldest first.
+const bhBotTexts=history=>(history||[]).filter(m=>m?.role==='assistant' && typeof m.content==='string').map(m=>m.content);
+// 🤖 Humanize + no-repeat, after every other reply rule. No change unless a switch is on.
+export function engineBhPostProcess(c, reply, history=[]){
+  const cfg=bhConfig(c);
+  if(!cfg.any || !reply || typeof reply!=='string') return reply;
+  let out=reply;
+  if(cfg.repeat_guard) out=bhDropRepeated(out, bhBotTexts(history).slice(-6));
+  if(cfg.humanize) out=bhHumanize(out);
+  return out;
+}
+// Chat tester: the account's general AI answer path (business prompt, Knowledge Base, reply rules)
+// with the conversation so far. Nothing is sent and nothing is saved to a lead.
+async function bhTesterReply(env, c, text, history=[]){
+  const hist=(history||[]).slice(-10).map(h=>({role:h.role==='assistant'?'assistant':'user', content:String(h.content||'').slice(0, 800)}));
+  const state={activeHistory:hist, history:hist, stage:'new', lead:null, rqUserText:text};
+  const lang=engineScriptLang(text)||c.language||'en';
+  let sys=engineBuildFaqSystemPrompt(c, state, null, c.industry||'general', lang, !hist.length, '');
+  try{ sys+=engineBotPersonaPromptBlock(c, state); }catch(e){}
+  const t0=Date.now();
+  const raw=await engineCallLlm(env, c, sys, text, 300);
+  let reply=engineBhPostProcess(c, String(raw||''), hist);
+  const opts=engineExtractReplyOptions(reply);
+  return {reply:opts.text, options:opts.options||[], raw:String(raw||''), ms:Date.now()-t0};
+}
+// Asks every saved question whose last run is older than maxAgeMs (all with force). Returns the
+// cases (after the run) and the last 7 days of runs, or null without D1.
+async function bhRunSavedTests(env, c, {maxAgeMs=20*60*60*1000, force=false, readOnly=false}={}){
+  const cases=await bhTestCases(env, c.Id);
+  if(cases===null) return null;
+  let ran=0;
+  const canRun=c.bot_reply_disabled!=='Yes' && (env.GEMINI_API_KEY || env.ANTHROPIC_API_KEY || c.openrouter_key || env.AI_KEY_ENC_SECRET);
+  if(canRun && !readOnly) for(const tc of cases.slice(0, BH_MAX_TEST_CASES)){
+    if(!force && tc.last_run_at && Date.now()-Date.parse(tc.last_run_at)<maxAgeMs) continue;
+    let reply='', res;
+    try{ reply=(await bhTesterReply(env, c, tc.question, [])).reply; res=bhEvalTestCase(tc, reply); }
+    catch(e){ res={pass:false, reasons:['tester error: '+String(e?.message||e).slice(0, 120)]}; }
+    const now=new Date().toISOString();
+    await env.DB.prepare(`UPDATE bh_test_cases SET last_reply=?, last_pass=?, last_reasons=?, last_run_at=? WHERE id=? AND client_id=?`)
+      .bind(String(reply).slice(0, 2000), res.pass?1:0, JSON.stringify(res.reasons), now, tc.id, Number(c.Id)).run();
+    await env.DB.prepare(`INSERT INTO bh_test_runs (client_id, case_id, ts, pass) VALUES (?,?,?,?)`).bind(Number(c.Id), tc.id, now, res.pass?1:0).run();
+    Object.assign(tc, {last_reply:reply, last_pass:res.pass?1:0, last_reasons:JSON.stringify(res.reasons), last_run_at:now});
+    ran++;
+  }
+  if(ran) await env.DB.prepare(`DELETE FROM bh_test_runs WHERE client_id=? AND ts<?`).bind(Number(c.Id), healthSince(30)).run().catch(()=>{});
+  const runs=(await env.DB.prepare(`SELECT ts, pass FROM bh_test_runs WHERE client_id=? AND ts>=?`).bind(Number(c.Id), healthSince(BH_DAYS)).all()).results||[];
+  return {cases, runs, ran};
+}
+function bhTestRuns(t){ return (t?.runs||[]).map(r=>({ts:r.ts, pass:!!r.pass})); }
+
+// Cleared issues: shown as "Cleared" (not counted against the status) until the date passes.
+async function healthDismissedMap(env, cid){
+  if(!await bhTestsEnsure(env)) return new Map();
+  const rows=(await env.DB.prepare(`SELECT key, until, by, at FROM health_dismissed WHERE client_id=? AND until>?`).bind(Number(cid), new Date().toISOString()).all()).results||[];
+  return new Map(rows.map(r=>[r.key, r]));
+}
+export function healthApplyDismissed(results, dismissed){
+  if(!dismissed?.size) return results;
+  return (results||[]).map(r=>{
+    const d=dismissed.get(r.key);
+    if(!d || !(r.status==='fail'||r.status==='warn')) return r;
+    return {...r, status:'off', cleared:{until:d.until, by:d.by, at:d.at, was:r.status}, detail:`Cleared until ${String(d.until).slice(0, 10)} — ${r.detail||''}`};
+  });
+}
+
+async function bhSessionClient(request, env){
+  const payload=await requireSession(request, env);
+  if(!payload) return {err:json({error:'Invalid or expired session'}, 401)};
+  const c=await getClientById(env, payload.cid);
+  if(!c) return {err:json({error:'Client not found'}, 404)};
+  return {payload, c, canEdit:seesAllChannelLeads(c, payload.email)};
+}
+
+async function handleHealthBotCard(request, env){
+  const {err, c}=await bhSessionClient(request, env);
+  if(err) return err;
+  const cid=Number(c.Id);
+  const botRows=await healthDb(env, `SELECT phone, conv_id, user_text, route, reply, ok, steps_json, created_at FROM bot_reply_log WHERE client_id=? AND created_at>=? ORDER BY created_at DESC LIMIT 2000`, cid, healthSince(BH_DAYS)).catch(()=>null);
+  const analyzed=bhAnalyzeRows(botRows||[]);
+  const tests=await bhRunSavedTests(env, c, {readOnly:true}).catch(()=>null); // never asks the AI here
+  const hours=bhHours(analyzed, {testRuns:bhTestRuns(tests)});
+  const reports=await healthReportsList(env, cid, 1).catch(()=>[]);
+  const latest=reports[reports.length-1]||null;
+  const checks=(latest?.results||[]).filter(r=>r.category==='chatbot');
+  const score=bhScore({checks, hours});
+  const kinds=bhCountKinds(analyzed);
+  const usageRows=await healthDb(env, `SELECT day, model, caller, calls, in_tokens, out_tokens FROM ai_usage_daily WHERE client_id=? AND day>=?`, cid, healthSince(30).slice(0, 10)).catch(()=>null);
+  const msgRows=await healthDb(env, `SELECT lead_id, role, content, ts, sender_type, sender_name, sender_email FROM lead_messages WHERE client_id=? AND ts>=? ORDER BY ts LIMIT 5000`, cid, healthSince(BH_DAYS)).catch(()=>null);
+  const botTurns=analyzed.filter(r=>r.ok && r.user_text).length;
+  const link=id=>c.chatwoot_base&&c.chatwoot_account_id&&id?`${c.chatwoot_base}/app/accounts/${c.chatwoot_account_id}/conversations/${id}`:'';
+  const problems=Object.keys(BH_KIND_LABEL).filter(k=>k!=='test_failed' && kinds[k]).map(k=>({kind:k, label:BH_KIND_LABEL[k], count:kinds[k], hours:hours.affected_by[k]||0,
+    examples:bhExamples(analyzed, k, 3).map(x=>({who:bqMaskPhone(x.phone)||'chat '+x.conv_id, n:x.n, reply:x.sample, customer:x.customer, at:x.at, url:link(x.conv_id)}))}))
+    .sort((a, b)=>b.hours-a.hours||b.count-a.count);
+  const staff=msgRows?bhStaffQuality(msgRows):null;
+  const staffHours=msgRows?bhStaffHours(msgRows):null;
+  const usage=usageRows?bhUsageSummary(usageRows):null;
+  const limits=bqLimitsConfig(c);
+  return json({ok:true, bot_on:c.bot_reply_disabled!=='Yes', score, hours, kinds, problems,
+    checks:checks.map(r=>({key:r.key, label:r.label, status:r.status, detail:r.detail, cleared:r.cleared||null})),
+    checked_at:latest?.ts||null,
+    time:{bot_turns:botTurns, hours_saved:bhHoursSaved(botTurns), staff_hours:staffHours, staff_total_hours:(staffHours||[]).reduce((n, x)=>n+x.active_hours, 0)},
+    usage, usage_note:'Estimated from the tokens each AI provider reported, at list prices in USD. Your provider\'s bill is the final amount.',
+    ai_cap:limits?.on?{per_day:limits.ai}:null,
+    staff, tests:tests?{cases:tests.cases.map(bhTestCaseOut), passed:tests.cases.filter(x=>x.last_pass===1).length, failed:tests.cases.filter(x=>x.last_pass===0).length}:null,
+    min_test_hours:BH_MIN_TEST_HOURS, max_test_cases:BH_MAX_TEST_CASES});
+}
+function bhTestCaseOut(x){
+  let reasons=[]; try{ reasons=JSON.parse(x.last_reasons||'[]'); }catch(e){}
+  return {id:x.id, question:x.question, expect:x.expect, forbid:x.forbid, last_reply:x.last_reply||'', last_pass:x.last_pass==null?null:!!x.last_pass, last_reasons:reasons, last_run_at:x.last_run_at||null};
+}
+
+async function handleHealthBotChat(request, env){
+  const {err, c}=await bhSessionClient(request, env);
+  if(err) return err;
+  const body=await request.json().catch(()=>({}));
+  const text=String(body.message||'').trim().slice(0, 1000);
+  if(!text) return json({error:'Type a message to test'}, 400);
+  try{
+    const out=await bhTesterReply(env, c, text, Array.isArray(body.history)?body.history:[]);
+    const flags=bhAnalyzeRows([...((Array.isArray(body.history)?body.history:[]).slice(-10).filter(h=>h?.role==='assistant').map((h, i)=>({conv_id:'t', reply:String(h.content||''), ok:1, created_at:new Date(Date.now()-60000*(10-i)).toISOString()}))),
+      {conv_id:'t', user_text:text, reply:out.reply, ok:1, created_at:new Date().toISOString()}]).pop()?.flags||[];
+    return json({ok:true, reply:out.reply, options:out.options, ms:out.ms, flags:flags.map(k=>BH_KIND_LABEL[k]||k), note:'Real AI · nothing is sent to WhatsApp'});
+  }catch(e){ return json({error:'The test chat could not answer: '+String(e?.message||e).slice(0, 160)}, 502); }
+}
+
+async function handleHealthBotTests(request, env, url){
+  const {err, c, payload, canEdit}=await bhSessionClient(request, env);
+  if(err) return err;
+  if(!await bhTestsEnsure(env)) return json({error:'Saved tests are not available on this server'}, 503);
+  const cid=Number(c.Id);
+  if(request.method==='GET') return json({ok:true, can_edit:canEdit, cases:(await bhTestCases(env, cid)).map(bhTestCaseOut), max:BH_MAX_TEST_CASES});
+  if(!canEdit) return json({error:'Only the account owner or an admin can change saved tests.'}, 403);
+  if(url.pathname==='/health/bot-tests/run'){
+    const t=await bhRunSavedTests(env, c, {force:true});
+    return json({ok:true, ran:t?.ran||0, cases:(t?.cases||[]).map(bhTestCaseOut)});
+  }
+  if(request.method==='DELETE'){
+    await env.DB.prepare(`DELETE FROM bh_test_cases WHERE id=? AND client_id=?`).bind(Number(url.searchParams.get('id')), cid).run();
+    return json({ok:true, cases:(await bhTestCases(env, cid)).map(bhTestCaseOut)});
+  }
+  const body=await request.json().catch(()=>({}));
+  const question=String(body.question||'').trim().slice(0, 500);
+  const expect=String(body.expect||'').trim().slice(0, 500), forbid=String(body.forbid||'').trim().slice(0, 500);
+  if(!question) return json({error:'Type the customer\'s question'}, 400);
+  if(body.id){
+    await env.DB.prepare(`UPDATE bh_test_cases SET question=?, expect=?, forbid=?, last_pass=NULL, last_reasons=NULL, last_run_at=NULL WHERE id=? AND client_id=?`).bind(question, expect, forbid, Number(body.id), cid).run();
+  }else{
+    const n=(await env.DB.prepare(`SELECT COUNT(*) AS n FROM bh_test_cases WHERE client_id=?`).bind(cid).first())?.n||0;
+    if(n>=BH_MAX_TEST_CASES) return json({error:`You can keep up to ${BH_MAX_TEST_CASES} test questions. Remove one first.`}, 400);
+    await env.DB.prepare(`INSERT INTO bh_test_cases (client_id, question, expect, forbid, created_by, created_at) VALUES (?,?,?,?,?,?)`).bind(cid, question, expect, forbid, String(payload.email||'').slice(0, 200), new Date().toISOString()).run();
+  }
+  return json({ok:true, cases:(await bhTestCases(env, cid)).map(bhTestCaseOut)});
+}
+
+async function handleHealthClear(request, env){
+  const {err, c, payload, canEdit}=await bhSessionClient(request, env);
+  if(err) return err;
+  if(!canEdit) return json({error:'Only the account owner or an admin can clear issues.'}, 403);
+  if(!await bhTestsEnsure(env)) return json({error:'Not available on this server'}, 503);
+  const body=await request.json().catch(()=>({}));
+  const days=Math.min(Math.max(Number(body.days??7)||0, 0), 90);
+  const reports=await healthReportsList(env, c.Id, 1).catch(()=>[]);
+  const latest=reports[reports.length-1];
+  const open=(latest?.results||[]).filter(r=>r.status==='fail'||r.status==='warn'||r.cleared).map(r=>r.key);
+  const valid=new Set(HEALTH_CHECKS.map(x=>x.key));
+  const keys=(body.keys==='all'?open:(Array.isArray(body.keys)?body.keys:[])).map(String).filter(k=>valid.has(k)).slice(0, 60);
+  if(!keys.length) return json({error:'Nothing to clear'}, 400);
+  const cid=Number(c.Id), now=new Date().toISOString();
+  for(const k of keys){
+    if(!days) await env.DB.prepare(`DELETE FROM health_dismissed WHERE client_id=? AND key=?`).bind(cid, k).run();
+    else await env.DB.prepare(`INSERT INTO health_dismissed (client_id, key, until, by, at) VALUES (?,?,?,?,?) ON CONFLICT(client_id, key) DO UPDATE SET until=excluded.until, by=excluded.by, at=excluded.at`)
+      .bind(cid, k, new Date(Date.now()+days*86400000).toISOString(), String(payload.email||'').slice(0, 200), now).run();
+  }
+  // The newest report is re-saved with the change, so the card shows it right away.
+  let report=null;
+  if(latest){
+    const raw=latest.results.map(r=>r.cleared?{...r, status:r.cleared.was, detail:String(r.detail||'').replace(/^Cleared until [\d-]+ — /, ''), cleared:undefined}:r)
+      .map(({change, streak, last_ok_at, previous_status, ...r})=>r);
+    report=await saveHealthResults(env, c, raw, {trigger:'manual'});
+  }
+  return json({ok:true, cleared:days?keys:[], restored:days?[]:keys, report});
+}
+
+async function handleHealthFixAll(request, env){
+  const {err, c, payload, canEdit}=await bhSessionClient(request, env);
+  if(err) return err;
+  if(!canEdit) return json({error:'Only the account owner or an admin can switch fixes on.'}, 403);
+  const reports=await healthReportsList(env, c.Id, 1).catch(()=>[]);
+  const latest=reports[reports.length-1];
+  const problem=new Set((latest?.results||[]).filter(r=>r.status==='fail'||r.status==='warn').map(r=>r.key));
+  const body=await request.json().catch(()=>({}));
+  const only=Array.isArray(body.fixes)?new Set(body.fixes.map(String)):null;
+  const list=await hfList(env, c);
+  const turnOn=Object.entries(list).filter(([id, f])=>!f.on && (only?only.has(id):problem.has(f.check)) && id!=='tasks_tidy' && id!=='recovery_off').map(([id])=>id);
+  let fixes=list;
+  for(const id of turnOn) fixes=await hfSet(env, HF_DEPS, c, id, true, payload.email);
+  return json({ok:true, switched_on:turnOn, fixes});
+}
+
 async function handleHealthRun(request, env){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
   const c=await getClientById(env, payload.cid);
   if(!c) return json({error:'Client not found'}, 404);
-  const results=await runHealthChecks(env, c);
+  const body=request.headers.get('content-type')?.includes('json')?await request.json().catch(()=>({})):{};
+  const keys=Array.isArray(body.keys)?body.keys.map(String).slice(0, 60):null;
+  let results;
+  if(keys?.length){
+    // Re-test only these checks; the rest of the newest report is kept as it was.
+    const fresh=await runHealthChecks(env, c, {keys});
+    const reports=await healthReportsList(env, c.Id, 1).catch(()=>[]);
+    const prev=(reports[reports.length-1]?.results||[]).map(r=>r.cleared?{...r, status:r.cleared.was, detail:String(r.detail||'').replace(/^Cleared until [\d-]+ — /, ''), cleared:undefined}:r)
+      .map(({change, streak, last_ok_at, previous_status, ...r})=>r);
+    const byKey=new Map(fresh.map(r=>[r.key, r]));
+    results=prev.length?prev.map(r=>byKey.get(r.key)||r):fresh;
+    for(const r of fresh) if(!results.some(x=>x.key===r.key)) results.push(r);
+  }else results=await runHealthChecks(env, c);
   const report=await saveHealthResults(env, c, results, {trigger:'manual'});
-  return json({ok:true, status:report.status, results, checked_at:report.ts, report});
+  return json({ok:true, status:report.status, results:report.results, checked_at:report.ts, report, retested:keys||null});
 }
 
 // GET /health/reports[?limit=30] — the client's report history (summaries, newest first), the
@@ -6845,7 +7483,7 @@ async function sendFollowupLadderStep(env, c, lead, step, stepCfg, opts={}){
             const productHint=lead.InterestedProduct?` They expressed interest in: ${lead.InterestedProduct}.`:'';
             const aiSys=`You are writing a short, warm WhatsApp follow-up message on behalf of "${c.client_name||'us'}" to ${lead.Name||'a customer'}.${productHint} Write ONE friendly, natural check-in — 1-2 sentences max, no bullet points, no formal tone, no salutation like "Dear". Sound like a real person following up in WhatsApp.`;
             return aiClientFirst(env, c, aiSys, '(generate the follow-up now)', {temperature:0.7, maxOutputTokens:120, caller:'followup-ai'},
-              ()=>engineGeminiGenerate(env, aiSys, '(generate the follow-up now)', {temperature:0.7, maxOutputTokens:120, model:ENGINE_REPLY_MODEL, caller:'followup-ai'})).catch(()=>null);
+              ()=>engineGeminiGenerate(env, aiSys, '(generate the follow-up now)', {temperature:0.7, maxOutputTokens:120, model:ENGINE_REPLY_MODEL, caller:'followup-ai', usageClientId:c?.Id})).catch(()=>null);
           })()
         : Promise.resolve(null),
       // Real-scarcity line (ecom only, session steps only — see ecomFollowupScarcityLine's own
@@ -8417,6 +9055,41 @@ export function metaGraphVersion(env){ const v=String(env?.META_GRAPH_VERSION||'
 export function handleChannelsMetaConfig(request, env){
   return json({app_id:env.META_APP_ID?String(env.META_APP_ID):null, config_id:env.META_WHATSAPP_CONFIG_ID?String(env.META_WHATSAPP_CONFIG_ID):null, api_version:metaGraphVersion(env)});
 }
+// "+966 53 765 8988" → "+966537658988" (what Chatwoot stores and matches webhooks on).
+export function waE164(phone){ const d=String(phone||'').replace(/\D/g,'').replace(/^00/,''); return d?'+'+d:''; }
+// Chatwoot's per-number WhatsApp Cloud webhook for a channel.
+export function chatwootWaWebhookUrl(c, phoneE164){ return c?.chatwoot_base&&phoneE164?`${String(c.chatwoot_base).replace(/\/$/,'')}/webhooks/whatsapp/${phoneE164}`:''; }
+// Subscribes the app to this WhatsApp Business Account and, like Chatwoot's own Embedded Signup,
+// overrides the account's webhook URL to the Chatwoot inbox (with that inbox's webhook verify
+// token) — otherwise Meta delivers incoming messages to the app's default webhook, which may not be
+// Chatwoot at all, and nothing reaches the inbox. Skipped when WhatsApp Shop carts are on for this
+// account: its relay owns the override and already forwards everything to Chatwoot first.
+// Coexistence also subscribes smb_message_echoes, so replies sent from the WhatsApp Business app on
+// the phone reach Chatwoot (and the bot treats them as a person replying).
+// Returns {override:true} | {override:false, reason}.
+async function pointWabaAtChatwoot(env, G, c, {waba_id, wa_token, inbox_id, phone_e164, coexist=false}){
+  const auth={Authorization:`Bearer ${wa_token}`, 'Content-Type':'application/json'};
+  const plain=async()=>{ await fetch(`${G}/${waba_id}/subscribed_apps`, coexist?{method:'POST', headers:auth, body:JSON.stringify({subscribed_fields:['messages','smb_message_echoes']})}:{method:'POST', headers:{Authorization:`Bearer ${wa_token}`}}).catch(()=>{}); };
+  try{
+    let shop={}; try{ shop=JSON.parse(c?.[WA_SHOP_CONFIG_FIELD]||'{}')||{}; }catch(e){}
+    if(shop.carts===true && (!shop.inbox_id || String(shop.inbox_id)===String(inbox_id))){ await plain(); return {override:false, reason:'WhatsApp Shop cart relay is on — it forwards messages to Chatwoot itself'}; }
+    const url=chatwootWaWebhookUrl(c, phone_e164);
+    let verify='';
+    if(url){
+      const ir=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/inboxes/${inbox_id}`, {headers:{api_access_token:c.chatwoot_token}});
+      const d=await ir.json().catch(()=>({}));
+      const inbox=d?.payload?.id?d.payload:d;
+      const cfg=inbox?.provider_config||inbox?.channel?.provider_config||{};
+      verify=String(cfg.webhook_verify_token||'');
+    }
+    if(!url||!verify){ await plain(); return {override:false, reason:'Chatwoot did not return this inbox\'s webhook verify token'}; }
+    const r=await fetch(`${G}/${waba_id}/subscribed_apps`, {method:'POST', headers:auth, body:JSON.stringify({override_callback_uri:url, verify_token:verify, ...(coexist?{subscribed_fields:['messages','smb_message_echoes']}:{})})});
+    const rd=await r.json().catch(()=>({}));
+    if(!r.ok){ await plain(); return {override:false, reason:'Meta refused the webhook URL: '+(rd?.error?.message||('HTTP '+r.status))}; }
+    return {override:true, url};
+  }catch(e){ await plain(); return {override:false, reason:e.message}; }
+}
+
 // The steps after Meta access is in hand, shared by Embedded Signup (customer's own token) and the
 // admin "Recover WhatsApp" flow (Onshope's System User token): register a new number, subscribe the
 // app, create the client's Chatwoot WhatsApp inbox, wire the engine webhook, save the credentials.
@@ -8430,26 +9103,26 @@ async function finishWhatsappInbox(env, c, clientId, G, {waba_id, phone_number_i
     await fetch(`${G}/${phone_number_id}/register`, {method:'POST', headers:{Authorization:`Bearer ${wa_token}`, 'Content-Type':'application/json'}, body:JSON.stringify({messaging_product:'whatsapp', pin})}).catch(()=>{});
   }
 
-  // Best-effort — a failure here shouldn't block the connection; it can be re-subscribed from Meta Business Manager.
-  // Coexistence also subscribes smb_message_echoes, so replies the business sends from the WhatsApp
-  // Business app on the phone reach Chatwoot (and the bot treats them as a person replying).
-  await fetch(`${G}/${waba_id}/subscribed_apps`, coexist
-    ?{method:'POST', headers:{Authorization:`Bearer ${wa_token}`, 'Content-Type':'application/json'}, body:JSON.stringify({subscribed_fields:['messages','smb_message_echoes']})}
-    :{method:'POST', headers:{Authorization:`Bearer ${wa_token}`}}).catch(()=>{});
-
   const phoneR=await fetch(`${G}/${phone_number_id}?fields=display_phone_number`, {headers:{Authorization:`Bearer ${wa_token}`}});
   const phoneData=await phoneR.json().catch(()=>({}));
   const phone_number=phoneData?.display_phone_number||'';
 
+  // Chatwoot matches incoming webhooks to the channel by "+<digits>" (Meta's metadata
+  // display_phone_number has no spaces) — so the channel's phone_number must be plain E.164, never
+  // Meta's formatted "+966 53 765 8988", or every incoming message is silently dropped.
   const inboxR=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/inboxes`, {
     method:'POST', headers:{api_access_token:c.chatwoot_token, 'Content-Type':'application/json'},
     body:JSON.stringify({
       name:`WhatsApp${phone_number?' - '+phone_number:''}`,
-      channel:{type:'whatsapp', phone_number, provider:'whatsapp_cloud', provider_config:{business_account_id:waba_id, phone_number_id, api_key:wa_token}}
+      channel:{type:'whatsapp', phone_number:waE164(phone_number), provider:'whatsapp_cloud', provider_config:{business_account_id:waba_id, phone_number_id, api_key:wa_token}}
     })
   });
   const inbox=await inboxR.json().catch(()=>({}));
   if(!inboxR.ok||!inbox?.id) return {error:'Chatwoot inbox creation failed: '+(inbox?.message||('HTTP '+inboxR.status)), status:502};
+
+  // Best-effort — point this account's incoming messages at the new Chatwoot inbox. A failure
+  // here shouldn't block the connection; admin → Recover WhatsApp → "Fix incoming messages" retries it.
+  await pointWabaAtChatwoot(env, G, c, {waba_id, wa_token, inbox_id:String(inbox.id), phone_e164:waE164(phone_number), coexist});
 
   // Best-effort — wires this Worker's /engine/webhook onto the new inbox (see
   // engineSyncChatwootWebhook) so no manual paste-in-Chatwoot step is needed, for every industry.
@@ -8602,6 +9275,49 @@ export async function handleAdminWaRecover(request, env){
   return json({ok:true, client_id:clientId, chatwoot_inbox_id:done.inbox_id, waba_id, wa_phone_id:phone_number_id, display_phone:done.display_phone||number.display_phone_number||'', registered:register, coexistence:coexist, system_user_assigned:assigned});
 }
 
+// POST /admin/whatsapp/fix-delivery {client_id} — for numbers connected before incoming messages
+// were pointed at Chatwoot: for every WhatsApp inbox of the client, sets the Chatwoot channel's
+// phone number to plain E.164 and points the WhatsApp account's webhook at that inbox.
+export async function handleAdminWaFixDelivery(request, env){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  const body=await request.json().catch(()=>({}));
+  const clientId=Number(body.client_id);
+  const c=clientId?await getClientByIdFresh(env, clientId).catch(()=>null):null;
+  if(!c) return json({error:'Client not found'}, 404);
+  if(!c.chatwoot_account_id||!c.chatwoot_token||!c.chatwoot_base) return json({error:'This client has no Chatwoot account.'}, 400);
+  const G=`https://graph.facebook.com/${metaGraphVersion(env)}`;
+  const H={api_access_token:c.chatwoot_token, 'Content-Type':'application/json'};
+  const lr=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/inboxes`, {headers:H});
+  const ld=await lr.json().catch(()=>({}));
+  if(!lr.ok) return json({error:'Could not load Chatwoot inboxes: HTTP '+lr.status}, 502);
+  const wa=(ld?.payload||ld?.data?.payload||[]).filter(ib=>ib.channel_type==='Channel::Whatsapp');
+  if(!wa.length) return json({error:'This client has no WhatsApp inbox in Chatwoot.'}, 400);
+  const results=[];
+  for(const ib of wa){
+    const res={inbox_id:String(ib.id), name:ib.name||''};
+    try{
+      const ir=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/inboxes/${ib.id}`, {headers:H});
+      const fromInbox=metaCredentialFromInbox(await ir.json().catch(()=>({})), ib.id);
+      const saved=resolveMetaCredentials(c, {inbox_id:String(ib.id)})||{};
+      const waba_id=fromInbox.waba_id||saved.waba_id, wa_token=fromInbox.wa_token||saved.wa_token||env.META_SYSTEM_USER_TOKEN, phone_id=fromInbox.wa_phone_id||saved.wa_phone_id;
+      if(!waba_id||!wa_token||!phone_id){ results.push({...res, ok:false, error:'Meta credentials for this inbox are unknown.'}); continue; }
+      let pn={};
+      try{ pn=await metaGetJson(`${G}/${phone_id}?fields=display_phone_number,is_on_biz_app`, wa_token); }catch(e){ results.push({...res, ok:false, error:'Meta: '+e.message}); continue; }
+      const e164=waE164(pn.display_phone_number||ib.phone_number);
+      res.phone=e164;
+      if(String(ib.phone_number||'')!==e164){
+        const ur=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/inboxes/${ib.id}`, {method:'PATCH', headers:H, body:JSON.stringify({channel:{phone_number:e164}})});
+        res.phone_fixed=ur.ok;
+        if(!ur.ok){ const ud=await ur.json().catch(()=>({})); res.phone_error='Chatwoot refused the phone number change: '+(ud?.message||ud?.error||('HTTP '+ur.status)); }
+      }
+      const pt=await pointWabaAtChatwoot(env, G, c, {waba_id, wa_token, inbox_id:String(ib.id), phone_e164:e164, coexist:!!pn.is_on_biz_app});
+      Object.assign(res, {ok:pt.override && !res.phone_error, webhook:pt.override?pt.url:'', webhook_note:pt.override?'':pt.reason});
+    }catch(e){ Object.assign(res, {ok:false, error:e.message}); }
+    results.push(res);
+  }
+  return json({ok:results.every(r=>r.ok), results});
+}
+
 // True when this client already has this Meta phone number connected (any of its WhatsApp inboxes) —
 // connecting it again would only create a duplicate Chatwoot inbox for the same number.
 function clientHasWaPhone(c, phoneId){
@@ -8648,8 +9364,8 @@ export async function handleChannelsWhatsappConnect(request, env){
 
   const planLimits=getPlanLimits(c.plan_tier);
   if(planLimits){
-    const {whatsapp}=await countClientChannelsByKind(env, c);
-    if(whatsapp>=planLimits.max_whatsapp) return json({error:whatsappLimitError(planLimits)}, 402);
+    const refusal=channelLimitError(planLimits, await countClientChannelsByKind(env, c), 'whatsapp');
+    if(refusal) return json({error:refusal}, 402);
   }
 
   const tokenR=await fetch(`${G}/oauth/access_token?client_id=${env.META_APP_ID}&client_secret=${env.META_APP_SECRET}&code=${encodeURIComponent(code)}`);
@@ -8745,10 +9461,8 @@ async function handleChannelsInboxCreate(request, env){
 
   const planLimits=getPlanLimits(c.plan_tier);
   if(planLimits){
-    const {other}=await countClientChannelsByKind(env, c);
-    if(other>=planLimits.max_channels){
-      return json({error:`Your ${planLimits.label} plan includes ${planLimits.max_channels} other channel${planLimits.max_channels===1?'':'s'} besides WhatsApp. Upgrade your plan to add another.`}, 402);
-    }
+    const refusal=channelLimitError(planLimits, await countClientChannelsByKind(env, c), 'other');
+    if(refusal) return json({error:refusal}, 402);
   }
 
   let channel, name;
@@ -8819,13 +9533,42 @@ async function chatsInboxDirectory(c){
     const data=await r.json().catch(()=>({}));
     const raw=data?.payload||data?.data?.payload||[];
     const list=raw.map(ib=>({id:String(ib.id), name:String(ib.name||''), channel_type:String(ib.channel_type||''),
-      phone_number:ib.channel_type==='Channel::Whatsapp'?String(phones[String(ib.id)]||ib.phone_number||''):''}));
-    // A number we know about that Chatwoot did not list still gets its phone in the filter.
-    for(const ib of stored()) if(!list.some(x=>x.id===ib.id)) list.push(ib);
+      phone_number:ib.channel_type==='Channel::Whatsapp'?String(phones[String(ib.id)]||ib.phone_number||''):'', active:true}));
+    // A number we know about that Chatwoot no longer lists (removed / reconnected under a new inbox)
+    // keeps its phone so its old chats still show it, but is marked inactive: the number filter in
+    // Chats leaves it out.
+    for(const ib of stored()) if(!list.some(x=>x.id===ib.id)) list.push({...ib, active:false});
     _chatsInboxDirCache.set(key, {at:Date.now(), list});
     return list;
   }catch(e){ return hit?.list||stored(); }
   finally{ clearTimeout(t); }
+}
+
+// The Chats number filter: each inbox with ai_reply — true when the AI would answer there now
+// (bot not switched off for the account or for that number in Channels, and the AI Reply plan
+// rules allow it). Best-effort: a lookup that fails leaves the flag out rather than guessing.
+async function chatsInboxesWithAi(env, c){
+  const list=await chatsInboxDirectory(c);
+  if(!Array.isArray(list)||!list.length) return list||[];
+  let off=null, plan=null;
+  if(env?.DB){
+    try{
+      await ensureInboxAssignmentsTable(env);
+      const rows=await env.DB.prepare(`SELECT inbox_id FROM channel_inbox_assignments WHERE client_id=? AND bot_reply_disabled=1`).bind(Number(c.Id||c.id)||0).all();
+      off=new Set((rows?.results||[]).map(r=>String(r.inbox_id)));
+    }catch(e){ off=null; }
+    try{ plan=await aiReplyStatus(env, c); }catch(e){ plan=null; }
+  }
+  const globalOff=c?.bot_reply_disabled==='Yes';
+  const used=new Set((plan?.channel_ids||[]).map(String));
+  const full=plan&&plan.channel_limit!=null&&used.size>=Number(plan.channel_limit);
+  return list.map(ib=>{
+    if(globalOff) return {...ib, ai_reply:false};
+    if(off===null) return ib;
+    let on=!off.has(String(ib.id));
+    if(on&&plan&&(!plan.allowed||(full&&!used.has(String(ib.id))))) on=false;
+    return {...ib, ai_reply:on};
+  });
 }
 
 async function handleChannelsStatus(request, env){
@@ -8875,9 +9618,71 @@ async function handleChannelsStatus(request, env){
   // many more numbers fit before offering "Add another WhatsApp number". null = no plan limit.
   const planLimits=getPlanLimits(c.plan_tier);
   const counts=splitChannelCounts(rawInboxes);
-  const channel_limit=planLimits?{plan:planLimits.label, max:planLimits.max_channels, used:counts.other}:null;
-  const whatsapp_limit=planLimits?{plan:planLimits.label, max:planLimits.max_whatsapp, used:counts.whatsapp}:null;
+  // channel_limit is the plan's total; whatsapp_limit.max is how many numbers can be in use now
+  // (the WhatsApp cap, or fewer when other channels already use up the total).
+  const channel_limit=planLimits?{plan:planLimits.label, max:planLimits.max_channels, used:counts.total, whatsapp_only:!!planLimits.whatsapp_only}:null;
+  const whatsapp_limit=planLimits?{plan:planLimits.label, max:Math.max(counts.whatsapp, Math.min(planLimits.max_whatsapp, counts.whatsapp+planLimits.max_channels-counts.total)), used:counts.whatsapp}:null;
   return json({ok:true, account:{chatwoot_base:c.chatwoot_base, chatwoot_account_id:c.chatwoot_account_id}, inboxes, has_whatsapp, channel_limit, whatsapp_limit});
+}
+
+// Chats "Replying from": the account's numbers this customer has written to, which one a reply
+// goes out from by default (the one they wrote to last), and the account's primary number.
+// Leads page "Number / channel" filter: the account's inboxes (WhatsApp numbers, Instagram, …) with
+// name and phone, removed ones included (their leads are still there). Channels hidden from this
+// user (Strict) are left out, like their leads.
+async function handleLeadsChannels(request, env){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  const c=await getClientById(env, payload.cid);
+  if(!c) return json({error:'Client not found'}, 404);
+  const hidden=await chatsV2HiddenInboxes(env, payload.cid, payload.email, {fullAccess:seesAllChannelLeads(c, payload.email)}).catch(()=>[]);
+  const list=(await chatsInboxDirectory(c).catch(()=>[])||[]).filter(ib=>!(hidden||[]).includes(String(ib.id)));
+  return json({ok:true, primary:String(c.chatwoot_inbox_id||''), channels:list.map(ib=>({id:String(ib.id), name:String(ib.name||''), type:String(ib.channel_type||''), phone:String(ib.phone_number||''), active:ib.active!==false}))});
+}
+async function handleChatNumbers(request, env){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  const leadId=Number(new URL(request.url).searchParams.get('lead_id')||0);
+  if(!leadId) return json({error:'lead_id required'}, 400);
+  const c=await getClientById(env, payload.cid);
+  const lead=await chatSendLoadLead(env, payload.cid, leadId);
+  if(!c||!lead) return json({error:'Lead not found'}, 404);
+  if(engineIsInstagramLeadKey(lead.Phone||'')) return json({ok:true, numbers:[], current:'', primary:String(c.chatwoot_inbox_id||'')});
+  const numbers=await chatLeadNumbers(env, c, lead);
+  return json({ok:true, numbers, current:String(lead.InboxId||''), primary:String(c.chatwoot_inbox_id||'')});
+}
+// Settings → Channels "Make primary": the number that chats started from Leadvyne and anything not
+// tied to a customer's number go out from. Replies always follow the number the customer wrote to.
+async function handleChannelsPrimaryPut(request, env){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  const c=await getClientByIdFresh(env, payload.cid);
+  if(!c?.chatwoot_account_id||!c?.chatwoot_token) return json({error:'No Chatwoot account connected.'}, 400);
+  if(!seesAllChannelLeads(c, payload.email)) return json({error:'Only the account owner or an admin can change channel settings.'}, 403);
+  const inbox=String((await request.json().catch(()=>({}))).inbox_id||'');
+  if(!inbox) return json({error:'inbox_id is required'}, 400);
+  const old=String(c.chatwoot_inbox_id||'');
+  if(inbox===old) return json({ok:true, primary:inbox});
+  const r=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/inboxes`, {headers:{api_access_token:c.chatwoot_token}}).catch(()=>null);
+  const d=r?.ok?await r.json().catch(()=>({})):null;
+  if(!d) return json({error:'Could not read your inboxes from Chatwoot — try again.'}, 502);
+  const ib=(d?.payload||d?.data?.payload||[]).find(x=>String(x.id)===inbox);
+  if(!ib||ib.channel_type!=='Channel::Whatsapp') return json({error:'That is not one of your WhatsApp numbers.'}, 400);
+  const cr=await resolveOrDetectMetaCredentials(env, c, payload.cid, {inbox_id:inbox}).catch(()=>null);
+  if(!cr?.wa_token||!cr?.wa_phone_id) return json({error:'This number\'s WhatsApp connection was not detected yet — use "Re-detect credentials" for it first.'}, 400);
+  // The old primary's login lived only on the account's own fields: keep it in the per-number list.
+  let list=parseMetaChannelCredentials(c);
+  const merge=x=>{ list=mergeMetaChannelCredential({[META_CHANNEL_CREDENTIALS_FIELD]:JSON.stringify(list)}, x); };
+  if(old&&c.wa_token&&!list.some(x=>String(x.inbox_id)===old)) merge({inbox_id:old, waba_id:String(c.waba_id||''), wa_phone_id:String(c.wa_phone_id||''), wa_token:String(c.wa_token), display_phone:String(c.wa_display_phone||'')});
+  const phone=String(ib.phone_number||cr.display_phone||'');
+  merge({inbox_id:inbox, waba_id:String(cr.waba_id||''), wa_phone_id:String(cr.wa_phone_id), wa_token:String(cr.wa_token), display_phone:phone});
+  // Inbox Pro chats still keyed to "the main number" stay on the old one.
+  await ipPrimaryChanging(env, IP_DEPS, c).catch(()=>{});
+  await ensureClientColumns(env, [META_CHANNEL_CREDENTIALS_FIELD]);
+  await patchClientFields(env, payload.cid, {chatwoot_inbox_id:inbox, waba_id:String(cr.waba_id||c.waba_id||''), wa_token:String(cr.wa_token), wa_phone_id:String(cr.wa_phone_id),
+    wa_display_phone:phone, [META_CHANNEL_CREDENTIALS_FIELD]:JSON.stringify(list)});
+  _chatsInboxDirCache.delete(String(c.Id));
+  return json({ok:true, primary:inbox});
 }
 
 async function handleChannelsWhatsappProfileGet(request, env){
@@ -10860,7 +11665,7 @@ async function handleBillingPlanStatus(request, env){
   const planTier=String(c.plan_tier||'').trim();
   const limits=getPlanLimits(planTier);
   const users=countClientTeamUsers(c);
-  const {whatsapp, other:channels}=await countClientChannelsByKind(env, c);
+  const {whatsapp, total:channels}=await countClientChannelsByKind(env, c);
   const modules={};
   for(const field of Object.keys(PLAN_GATED_MODULES)){
     modules[field]={
@@ -11474,7 +12279,7 @@ async function listAllClientRecords(env){
 function stripePriceRow(data, extraMeta){
   return {price_id:data.id, name:data.nickname||data.product?.name||data.id, unit_amount:data.unit_amount, currency:data.currency,
     interval:data.recurring?.interval||'', interval_count:data.recurring?.interval_count||1, active:data.active!==false,
-    metadata:{...(data.product?.metadata||{}), ...(data.metadata||{}), ...(extraMeta||{})}};
+    lookup_key:data.lookup_key||'', metadata:{...(data.product?.metadata||{}), ...(data.metadata||{}), ...(extraMeta||{})}};
 }
 // AED plan prices on Stripe, one per tier, found by lookup_key (lv_plan_<tier>_aed_monthly) — so a
 // tier sells in AED through Stripe Checkout without its price id having to be pasted into
@@ -11495,14 +12300,20 @@ async function ensureStripeAedPlanPrices(env){
   const existing=await stripeAedLookupPrices(env);
   const created=[], errors=[];
   for(const [tier, amount] of Object.entries(PLAN_TIER_AED_PRICES)){
-    if(existing.some(p=>p.metadata.plan_tier===tier)) continue;
+    const cur=existing.find(p=>p.metadata.plan_tier===tier);
+    if(cur && Number(cur.unit_amount)===amount) continue;
     const productId=`lv_plan_${tier}`;
     let prod=await stripeFetch(env, 'GET', `products/${productId}`);
     if(!prod.ok) prod=await stripeFetch(env, 'POST', 'products', {id:productId, name:`Leadvyne ${PLAN_TIERS[tier].label}`, metadata:{plan_tier:tier}});
     if(!prod.ok){ errors.push(`${tier}: ${prod.data?.error?.message||'product failed'}`); continue; }
     const price=await stripeFetch(env, 'POST', 'prices', {product:productId, currency:'aed', unit_amount:amount,
-      recurring:{interval:'month'}, lookup_key:STRIPE_AED_LOOKUP(tier), nickname:PLAN_TIERS[tier].label, metadata:{plan_tier:tier}});
-    if(price.ok) created.push({tier, price_id:price.data.id});
+      recurring:{interval:'month'}, lookup_key:STRIPE_AED_LOOKUP(tier), nickname:PLAN_TIERS[tier].label, metadata:{plan_tier:tier},
+      // A list-price change: move the lookup_key to the new price. Subscribers on the old price keep it.
+      ...(cur?{transfer_lookup_key:true}:{})});
+    if(price.ok){
+      created.push({tier, price_id:price.data.id});
+      if(cur) await stripeFetch(env, 'POST', `prices/${cur.price_id}`, {active:false});
+    }
     else errors.push(`${tier}: ${price.data?.error?.message||'price failed'}`);
   }
   return {ok:!errors.length, created, errors};
@@ -11521,13 +12332,18 @@ async function stripePlanPrices(env){
       })),
       stripeAedLookupPrices(env).catch(()=>[]),
     ]);
-    const out=rows.filter(Boolean);
-    for(const p of lookup) if(!out.some(x=>x.price_id===p.price_id)) out.push(p);
+    // Lookup-key prices first: they are at the current list price, so the plan picker (first price
+    // per tier wins) shows Basic at AED 49 even if STRIPE_PLAN_PRICE_IDS still holds the AED 99 price.
+    const out=[...lookup];
+    for(const p of rows) if(p && !out.some(x=>x.price_id===p.price_id)) out.push(p);
     return out;
   };
   let out=await fetchAll();
   const aedTiers=new Set(out.filter(p=>p.active && String(p.currency).toLowerCase()==='aed').map(p=>p.metadata.plan_tier||guessPlanTier(PLAN_TIERS, p.name, p.metadata)||planTierForAmount(p.unit_amount, 'AED')));
-  if(!_stripeAedEnsured && Object.keys(PLAN_TIER_AED_PRICES).some(t=>!aedTiers.has(t))){
+  // Also re-run when a tier's lookup-key price is at an old list price (e.g. Basic AED 99 → 49).
+  const stale=out.some(p=>p.active && PLAN_TIER_AED_PRICES[p.metadata.plan_tier] && p.lookup_key===STRIPE_AED_LOOKUP(p.metadata.plan_tier)
+    && Number(p.unit_amount)!==PLAN_TIER_AED_PRICES[p.metadata.plan_tier]);
+  if(!_stripeAedEnsured && (stale || Object.keys(PLAN_TIER_AED_PRICES).some(t=>!aedTiers.has(t)))){
     _stripeAedEnsured=ensureStripeAedPlanPrices(env).catch(e=>({ok:false, errors:[String(e?.message||e)]}));
     const r=await _stripeAedEnsured;
     if(r.created?.length) out=await fetchAll();
@@ -12720,7 +13536,7 @@ function ppView(p,today){
 async function ppSession(request,env){
   const payload=await requireSession(request,env);
   if(!payload) return {res:json({error:'Invalid or expired session'},401)};
-  const c=await getClientById(env,payload.cid).catch(()=>null);
+  const c=await getClientByIdD1First(env,payload.cid).catch(()=>null);   // travel screen: D1 copy first
   if(!c) return {res:json({error:'Client not found'},404)};
   if(!ppIsOn(c)) return {res:json({error:'Profiles is for travel agency and hospitality accounts.'},403)};
   return {payload,c,cid:Number(payload.cid),by:String(payload.email||'owner')};
@@ -12903,8 +13719,104 @@ async function uoWaSend(env, c, clientId, graphBody){
   if(graphBody.type==='template') await logWaTemplateSend(env, clientId, 'umrah_ops', {template:graphBody.template?.name||'', phone:graphBody.to});
   return d?.messages?.[0]?.id||'';
 }
-const UO_DEPS={requireSession, getClientById, ensureClientColumns, patchClientFields, json, gemini:uoGeminiRead, waSend:uoWaSend};
+// Umrah & Visa Ops reads the account D1-first: KV cache → the Worker's D1 copy (clients_mirror, kept
+// current on every read and every save made through this Worker, plus the 20-minute sync) → NocoDB
+// only when neither has it. Every Umrah screen makes several calls, so NocoDB was the slow part.
+async function getClientByIdD1First(env, clientId){
+  const cached=await kvGetClient(env,clientId);
+  if(cached) return cached;
+  const copy=await cmGet(env, clientId);
+  if(copy){ await kvSetClient(env,copy); return copy; }
+  return getClientByIdFresh(env, clientId);
+}
+const UO_DEPS={requireSession, getClientById:getClientByIdD1First, ensureClientColumns, patchClientFields, json, gemini:uoGeminiRead, waSend:uoWaSend};
+/* ── 🧳 Traveller Vault (traveller-vault-routes.js) — travellers on every chat, documents read from
+   WhatsApp, checks, suggested profile updates. What it needs from this file: ── */
+async function tvLeadOf(env, cid, leadId){
+  if(!Number(leadId)) return null;
+  const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${Number(leadId)}`);
+  const lead=r.ok?await r.json().catch(()=>null):null;
+  return lead?.Id && String(lead.ClientId)===String(cid) ? lead : null;
+}
+async function tvLeadsByIds(env, cid, ids){
+  const list=[...new Set((ids||[]).map(Number).filter(Boolean))];
+  const out=[];
+  for(let i=0;i<list.length;i+=100){
+    const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=(ClientId,eq,${Number(cid)})~and(Id,in,${list.slice(i,i+100).join(',')})&limit=100`);
+    if(r.ok) out.push(...(((await r.json().catch(()=>({})))?.list)||[]));
+  }
+  return out;
+}
+async function tvFetchMedia(url){
+  const r=await fetch(url);
+  if(!r.ok) return null;
+  const buf=await r.arrayBuffer();
+  if(!buf.byteLength||buf.byteLength>15*1024*1024) return null;
+  let mime=String(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
+  // Chatwoot / S3 often serve files as octet-stream: go by the file name, else treat as a photo.
+  if(!mime||/octet-stream/.test(mime)){
+    const ext=(String(url).split('?')[0].match(/\.([a-z0-9]{2,5})$/i)||[])[1]?.toLowerCase()||'';
+    mime=ext==='pdf'?'application/pdf':(!ext||/^(jpe?g|png|webp|heic|heif)$/.test(ext))?'image/jpeg':'application/'+ext;
+  }
+  return {mime: mime==='image/jpg'?'image/jpeg':mime, base64:engineArrayBufferToBase64(buf)};
+}
+const TV_DEPS={json, requireSession, getClient:getClientByIdD1First, ppEnsureSchema, leadOf:tvLeadOf, leadsByIds:tvLeadsByIds,
+  leadForBody:(env,cid,body)=>engineLeadForChatwootBody(env, cid, body),
+  readDoc:uoGeminiRead,
+  generate:(env,system,user,{cid}={})=>engineGeminiGenerate(env, system, user, {temperature:0, maxOutputTokens:600, caller:'traveller-suggest', usageClientId:cid}),
+  fetchMedia:tvFetchMedia,
+  sendText:(env,c,cid,convId,text)=>engineSendChatwootReply(env, c, cid, convId, text),
+  sendButtons:(env,c,cid,convId,text,items)=>engineSendChatwootQuickReply(env, c, cid, convId, text, items),
+  recordUser:(env,leadId,cid,msg)=>d1InsertLeadMessage(env, leadId, cid, msg),
+  sleep:ms=>new Promise(r=>setTimeout(r, ms))};
 // Daily (2am cron): departure and balance WhatsApp reminders for accounts with Umrah Pro tools on.
+// 💼 Travel accounts daily job: balance reminders, supplier payment alert, auto-close settled trips.
+// Travel-agency accounts (Travel Agency switched on), from the Worker's D1 copy of the clients table.
+async function tfTravelClientIds(env){
+  const {results}=await env.DB.prepare(`SELECT row_json FROM clients_mirror WHERE row_json LIKE '%"ta_enabled":"Yes"%'`).all().catch(()=>({results:[]}));
+  const ids=[]; for(const r of results||[]){ try{ const c=JSON.parse(r.row_json); if(c?.Id&&c.ta_enabled==='Yes') ids.push(Number(c.Id)); }catch(e){} }
+  return ids;
+}
+// 💬 AI read of a chat message the rules flagged as money talk but could not find the amount in.
+async function tfChatAiExtract(env,c,text){
+  const out=await engineGeminiGenerate(env, TF_CHAT_AI_PROMPT, String(text||'').slice(0,1500), {temperature:0, maxOutputTokens:120, caller:'travel-chat-tx', usageClientId:c?.Id});
+  const m=String(out||'').match(/\{[\s\S]*\}/); if(!m) return null;
+  try{ return JSON.parse(m[0]); }catch(e){ return null; }
+}
+// Every 15 minutes: read new WhatsApp messages of travel agencies and queue payments / refunds /
+// supplier bills they mention for a person to approve in Trip Accounts → From chats.
+async function runTravelChatScanForAllClients(env){
+  if(!env.DB) return;
+  const ids=await tfTravelClientIds(env);
+  for(const cid of ids){
+    try{
+      const settings=await tfLoadSettingsForScan(env,cid).catch(()=>null);
+      if(settings&&settings.chat_scan&&settings.chat_scan.on===false) continue;
+      const c={Id:cid};
+      await tfChatScan(env,cid,settings,{aiExtract:t=>tfChatAiExtract(env,c,t), limit:400});
+    }catch(e){ await reportOpsError(env,'Travel accounts — chat scan failed',e,{clientId:cid}).catch(()=>{}); }
+  }
+}
+async function runTravelAccountsDailyForAllClients(env){
+  if(!env.DB) return;
+  // Books of accounts for travel are on by default — set up any travel agency that has none yet.
+  for(const cid of await tfTravelClientIds(env)){
+    try{
+      const done=await env.DB.prepare(`SELECT data_json FROM tf_settings WHERE client_id=?`).bind(cid).first().catch(()=>null);
+      if(done&&/"books_setup":"\d/.test(String(done.data_json||''))) continue;
+      const c=await getClientById(env,cid).catch(()=>null);
+      if(/^(yes|true|1)$/i.test(String(c?.ta_enabled||''))) await tfSetupBooks(env,cid,c,'auto',{sync:false});
+    }catch(e){ await reportOpsError(env,'Travel accounts — books setup failed',e,{clientId:cid}).catch(()=>{}); }
+  }
+  const {results}=await env.DB.prepare(`SELECT DISTINCT client_id FROM tf_trips`).all().catch(()=>({results:[]}));
+  for(const {client_id} of results||[]){
+    try{
+      const c=await getClientById(env,client_id).catch(()=>null);
+      if(!/^(yes|true|1)$/i.test(String(c?.ta_enabled||''))) continue;
+      await tfRunDaily(env,c,Number(client_id),{waSend:uoWaSend,nccLatest});
+    }catch(e){ await reportOpsError(env,'Travel accounts — daily job failed',e,{clientId:client_id}).catch(()=>{}); }
+  }
+}
 async function runUmrahProRemindersForAllClients(env){
   if(!env.DB) return;
   const {results}=await env.DB.prepare(`SELECT DISTINCT client_id FROM uo_departures`).all().catch(()=>({results:[]}));
@@ -12912,7 +13824,8 @@ async function runUmrahProRemindersForAllClients(env){
     try{
       const c=await getClientById(env,client_id).catch(()=>null);
       if(!upOn(c)) continue;
-      let cur='QAR'; try{ cur=JSON.parse(c.umrah_ops_config||'{}').currency||'QAR'; }catch(e){}
+      // One currency per account: the CRM's deal currency, else the module's own (legacy) value.
+      let cur=String(c.deal_currency||'').trim().toUpperCase(); if(!cur){ try{ cur=JSON.parse(c.umrah_ops_config||'{}').currency||''; }catch(e){} } cur=cur||'QAR';
       await upRunReminders(env,c,Number(client_id),uoWaSend,cur);
     }catch(e){ await reportOpsError(env,'Umrah Pro — daily reminders failed',e,{clientId:client_id}).catch(()=>{}); }
   }
@@ -12938,6 +13851,7 @@ async function tppLiveFare(env, cid, search){
   await ltSeedSuppliers(env,cid);
   const {results:settings}=await env.DB.prepare(`SELECT * FROM live_travel_suppliers WHERE client_id=? AND enabled=1 ORDER BY priority`).bind(cid).all();
   if(!(settings||[]).length) throw new Error('No live supplier is enabled (Live Flights → Supplier Settings).');
+  { const blocked=await ltPlanBlock(env,cid); if(blocked) throw new Error(blocked); }
   let best=null; const errors=[];
   for(const setting of settings){
     try{
@@ -19815,6 +20729,7 @@ async function engineGeminiGenerate(env, systemText, userText, opts={}){
     const data=await r.json().catch(()=>({}));
     const parts=data?.candidates?.[0]?.content?.parts||[];
     const outText=parts.map(p=>p.text||'').join('').trim();
+    if(opts.usageClientId) await aiUsageRecord(env, opts.usageClientId, model, opts.caller, bhUsageFromResponse('gemini', data));
     if(outText) console.log('[gemini-call]', JSON.stringify({caller:opts.caller||'unknown', model, ts:new Date().toISOString()}));
     return outText||null;
   }catch(e){ return null; }
@@ -19961,7 +20876,7 @@ async function engineGeminiGenerateWithFallback(env, c, systemText, userText, op
     || (opts.cfBackup?await engineCfAiGenerate(env, systemText, userText, opts):null));
 }
 async function engineSharedGenerate(env, c, systemText, userText, opts={}){
-  const direct=await engineGeminiGenerate(env, systemText, userText, opts);
+  const direct=await engineGeminiGenerate(env, systemText, userText, {...opts, usageClientId:opts.usageClientId||c?.Id});
   if(direct) return direct;
   if(!c?.openrouter_key) return null;
   try{
@@ -19974,8 +20889,30 @@ async function engineSharedGenerate(env, c, systemText, userText, opts={}){
     });
     if(!r.ok) return null;
     const data=await r.json().catch(()=>({}));
+    await aiUsageRecord(env, c?.Id, data?.model||'google/gemini-2.5-flash', opts.caller, bhUsageFromResponse('openai', data));
     return data?.choices?.[0]?.message?.content?.trim()||null;
   }catch(e){ return null; }
+}
+
+/* ── AI usage per account (🤖 Bot health card → Usage & charges) ──
+   One row per client, day, model and caller with the token counts the provider reported. Written
+   from the main AI paths (own provider, shared Claude, shared Gemini, OpenRouter fallback); never
+   throws and never slows a reply by more than one small D1 upsert. Kept 90 days. */
+const _aiUsageReady=new WeakMap();
+async function aiUsageEnsure(env){
+  if(!env?.DB) return false;
+  if(!_aiUsageReady.has(env.DB)) _aiUsageReady.set(env.DB, env.DB.prepare(`CREATE TABLE IF NOT EXISTS ai_usage_daily (client_id INTEGER NOT NULL, day TEXT NOT NULL, model TEXT NOT NULL, caller TEXT NOT NULL, calls INTEGER NOT NULL DEFAULT 0, in_tokens INTEGER NOT NULL DEFAULT 0, out_tokens INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (client_id, day, model, caller))`).run()
+    .then(()=>true).catch(()=>{ _aiUsageReady.delete(env.DB); return false; }));
+  return _aiUsageReady.get(env.DB);
+}
+export async function aiUsageRecord(env, clientId, model, caller, usage){
+  try{
+    const cid=Number(clientId);
+    if(!cid || !usage || !(usage.in||usage.out) || !await aiUsageEnsure(env)) return;
+    await env.DB.prepare(`INSERT INTO ai_usage_daily (client_id, day, model, caller, calls, in_tokens, out_tokens) VALUES (?,?,?,?,1,?,?)
+      ON CONFLICT(client_id, day, model, caller) DO UPDATE SET calls=calls+1, in_tokens=in_tokens+excluded.in_tokens, out_tokens=out_tokens+excluded.out_tokens`)
+      .bind(cid, new Date().toISOString().slice(0, 10), String(model||'unknown').slice(0, 80), String(caller||'other').slice(0, 40), Math.round(Number(usage.in)||0), Math.round(Number(usage.out)||0)).run();
+  }catch(e){}
 }
 
 /* ── Bring-your-own AI provider (Settings → Integrations → 🤖 AI Models) ──
@@ -20076,7 +21013,10 @@ async function aiErrorText(r){
   return `HTTP ${r.status}${msg?': '+msg:(t?': '+t.slice(0,200):'')}`.slice(0,300);
 }
 
+// Adds the token counts (and the model that answered) only when the provider reported them.
+const aiWithUsage=(res, usage, model)=>usage&&(usage.in||usage.out)?{...res, usage, model}:res;
 // One request to the configured provider. cfg = {provider, base_url, model, apiKey}.
+// Returns {ok, text} or {ok:false, error}, plus {usage:{in, out}, model} when tokens were reported.
 // Returns {ok, text} or {ok:false, error}. Never throws.
 export async function aiProviderCall(cfg, systemText, userText, opts={}){
   const p=AI_PROVIDERS[cfg?.provider];
@@ -20099,7 +21039,8 @@ export async function aiProviderCall(cfg, systemText, userText, opts={}){
       const d=await r.json().catch(()=>({}));
       if(d?.stop_reason==='refusal') return {ok:false, error:'Claude declined this request'+(d?.stop_details?.category?` (${d.stop_details.category})`:'')};
       const text=(Array.isArray(d?.content)?d.content:[]).filter(b=>b?.type==='text').map(b=>b.text||'').join('').trim();
-      return text?{ok:true, text}:{ok:false, error:`Empty reply (stop_reason: ${d?.stop_reason||'unknown'})`};
+      const usage=bhUsageFromResponse('anthropic', d);
+      return aiWithUsage(text?{ok:true, text}:{ok:false, error:`Empty reply (stop_reason: ${d?.stop_reason||'unknown'})`}, usage, d?.model||model);
     }
     if(p.format==='gemini'){
       const parts=[{text:userText}, ...(opts.image?[{inline_data:{mime_type:opts.image.mimeType, data:opts.image.base64}}]:[])];
@@ -20111,7 +21052,8 @@ export async function aiProviderCall(cfg, systemText, userText, opts={}){
       if(!r.ok) return {ok:false, error:await aiErrorText(r)};
       const d=await r.json().catch(()=>({}));
       const text=(d?.candidates?.[0]?.content?.parts||[]).map(x=>x.text||'').join('').trim();
-      return text?{ok:true, text}:{ok:false, error:'Empty reply'+(d?.candidates?.[0]?.finishReason?` (${d.candidates[0].finishReason})`:'')};
+      const usage=bhUsageFromResponse('gemini', d);
+      return aiWithUsage(text?{ok:true, text}:{ok:false, error:'Empty reply'+(d?.candidates?.[0]?.finishReason?` (${d.candidates[0].finishReason})`:'')}, usage, model);
     }
     const r=await fetch(`${base}/chat/completions`, {
       method:'POST', headers:{Authorization:`Bearer ${cfg.apiKey}`, 'Content-Type':'application/json'},
@@ -20120,7 +21062,8 @@ export async function aiProviderCall(cfg, systemText, userText, opts={}){
     if(!r.ok) return {ok:false, error:await aiErrorText(r)};
     const d=await r.json().catch(()=>({}));
     const text=String(d?.choices?.[0]?.message?.content||'').trim();
-    return text?{ok:true, text}:{ok:false, error:'Empty reply'+(d?.choices?.[0]?.finish_reason?` (${d.choices[0].finish_reason})`:'')};
+    const usage=bhUsageFromResponse('openai', d);
+    return aiWithUsage(text?{ok:true, text}:{ok:false, error:'Empty reply'+(d?.choices?.[0]?.finish_reason?` (${d.choices[0].finish_reason})`:'')}, usage, d?.model||model);
   }catch(e){
     return {ok:false, error:e?.name==='TimeoutError'?'Timed out waiting for the provider':String(e?.message||e).slice(0,300)};
   }
@@ -20199,6 +21142,7 @@ export async function aiClientGenerate(env, c, systemText, userText, opts={}){
   if(opts.image && !aiSupportsImage(rt, opts.image)) return null;
   const res=await aiProviderCall(rt, systemText, userText, opts);
   await aiRecordResult(env, rt, res);
+  await aiUsageRecord(env, c.Id, res.model||rt.model, opts.caller, res.usage);
   if(res.ok){
     console.log('[ai-byok-call]', JSON.stringify({caller:opts.caller||'unknown', provider:rt.provider, model:rt.model, clientId:c.Id, ts:new Date().toISOString()}));
     return {text:res.text, fallback:rt.fallback};
@@ -21859,7 +22803,7 @@ async function handleTravelCrmSettings(request, env){
 // GET/POST /wa/business-echoes — Meta WhatsApp webhook for replies typed in the WhatsApp Business
 // app on a number that also runs on the API (coexistence). Verified with META_WA_ECHO_VERIFY_TOKEN
 // (subscribe) and META_APP_SECRET (each delivery). Each reply goes into that customer's Chats thread
-// as a team reply from "WhatsApp Business app" — only for accounts with Travel CRM tools on.
+// as a team reply from "WhatsApp Business app" — on every account.
 async function handleTravelCrmEchoWebhook(request, env, ctx){
   const url=new URL(request.url);
   if(request.method==='GET'){
@@ -21886,7 +22830,12 @@ export function travelCrmEchoDeps(env){
       return list.find(c=>parseMetaChannelCredentials(c).some(x=>String(x.wa_phone_id||'')===pid))||null;
     },
     leadForPhone:(clientId, digits)=>engineLeadForChatwootBody(env, clientId, {conversation:{meta:{sender:{phone_number:digits}}}}, 'Id'),
-    recentAssistant:async leadId=>(await env.DB.prepare(`SELECT content FROM lead_messages WHERE lead_id=? AND role='assistant' ORDER BY ts DESC LIMIT 8`).bind(Number(leadId)).all().catch(()=>({results:[]})))?.results||[],
+    recentAssistant:async leadId=>(await env.DB.prepare(`SELECT content, attachment FROM lead_messages WHERE lead_id=? AND role='assistant' ORDER BY ts DESC LIMIT 8`).bind(Number(leadId)).all().catch(()=>({results:[]})))?.results||[],
+    // Served (and cached in R2) by /inbox-pro/media with the number's own WhatsApp token.
+    mediaUrl:async (c, pid, mediaId)=>{
+      const ch=await env.DB.prepare('SELECT inbox_id FROM ip_channels WHERE client_id=? AND wa_phone_id=? LIMIT 1').bind(Number(c.Id), String(pid)).first().catch(()=>null);
+      return ipMediaUrl(env, env.INBOX_PRO_PUBLIC_URL||env.PUBLIC_WORKER_URL||'https://leadvyne-api-proxy.leadvyne.workers.dev', c.Id, mediaId, ch?.inbox_id||'');
+    },
     insert:(leadId, clientId, msg)=>d1InsertLeadMessage(env, leadId, clientId, msg),
     markAgentReply:async (leadId, ts)=>{
       await ensureLeadsColumns(env, ['LastAgentMsgAt']).catch(()=>{});
@@ -23242,7 +24191,7 @@ async function engineClassifyIntent(env, c, userText, activeHistory, currentStag
   let sharedRan=false;
   try{
     const raw=await aiClientFirst(env, c, systemText, userPrompt, {temperature:0.1, maxOutputTokens:200, json:true, caller:'classify'},
-      async()=>(sharedRan=true) && await engineGeminiGenerate(env, systemText, userPrompt, {temperature:0.1, maxOutputTokens:200, json:true, caller:'classify'})
+      async()=>(sharedRan=true) && await engineGeminiGenerate(env, systemText, userPrompt, {temperature:0.1, maxOutputTokens:200, json:true, caller:'classify', usageClientId:c?.Id})
         || await engineCfAiGenerate(env, systemText, userPrompt, {temperature:0.1, maxOutputTokens:200, caller:'classify'}));
     if(raw){
       try{ aiResult=JSON.parse((raw.replace(/```json|```/gi,'').match(/\{[\s\S]*\}/)||[raw])[0]); }
@@ -24438,7 +25387,7 @@ async function engineExtractChatFlightRequest(env,c,userText,history=[]){
   const system=`Extract a flight search request from the conversation. Return JSON only with origin, destination, departure_date, return_date, trip_type, adults, children, infants, cabin, currency. Airport locations MUST be converted to three-letter IATA codes when unambiguous. Dates MUST be YYYY-MM-DD. Today is ${new Date().toISOString().slice(0,10)}. Natural dates such as "Sep 16", "16 September", and "16/09/2026" are valid; when the year is omitted, use the next occurrence that is today or in the future. Use null for missing facts and never invent a destination.`;
   let raw=null;
   let generated=await aiClientFirst(env,c,system,`${transcript}\nCustomer: ${userText}`,{json:true,maxOutputTokens:250,caller:'flight-extract'},
-    async()=>await engineGeminiGenerate(env,system,`${transcript}\nCustomer: ${userText}`,{json:true,maxOutputTokens:250,caller:'flight-extract'})
+    async()=>await engineGeminiGenerate(env,system,`${transcript}\nCustomer: ${userText}`,{json:true,maxOutputTokens:250,caller:'flight-extract',usageClientId:c?.Id})
       ||await engineCfAiGenerate(env,system,`${transcript}\nCustomer: ${userText}`,{maxOutputTokens:250,caller:'flight-extract'}));
   if(!generated&&c?.openrouter_key) generated=await engineCallLlm(env,c,system,`${transcript}\nCustomer: ${userText}`,250);
   if(generated){try{raw=JSON.parse(generated)}catch(e){try{const objectText=String(generated).match(/\{[\s\S]*\}/)?.[0];if(objectText)raw=JSON.parse(objectText)}catch(e2){}}}
@@ -24545,6 +25494,7 @@ export function ltCheckoutCtaPayload(phone,url,{text='Your selected flight is re
   return {messaging_product:'whatsapp',to:String(phone||'').replace(/\D/g,''),type:'interactive',interactive:{type:'cta_url',body:{text:String(text).slice(0,1024)},action:{name:'cta_url',parameters:{display_text:String(button).slice(0,20),url:String(url)}}}};
 }
 async function engineSendTravelCheckoutCta(env,c,clientId,convId,phone,url,inboxId,opts={}){
+  if(c?._airLang&&opts.text)opts={...opts,text:await airLocalize(env,c,opts.text)};
   const creds=resolveMetaCredentials(c,{inbox_id:inboxId});
   if(creds?.wa_phone_id&&creds?.wa_token&&phone){
     try{
@@ -25202,6 +26152,9 @@ export const LT_TRAVEL_SETTINGS_DEFAULTS={itin_share_pdf:false,itin_auto_images:
   // on the agency's portal (lt_airindia_portal_url, blank = the team takes the details); the
   // assistant's name in the greeting (blank = AI.g).
   lt_airindia_portal_url:'',lt_airindia_bot_name:'',lt_airindia_handover_text:'',
+  // ✨ Extras (airindia-flow.js → EXTRAS): follow-ups, price alerts, offers, hot alerts, passenger
+  // form, office hours, returning customers, language, travel-day messages, 24-hour template.
+  ...AIR_EXTRAS_DEFAULTS,
   // Contextual answers (Travel Settings → Itineraries): a follow-up such as "is it including flight
   // ticket?" right after a package is answered from THAT package's inclusions, and the flight
   // question that follows asks only where the customer flies from (the package is the destination).
@@ -25256,6 +26209,7 @@ export function ltTravelSettingsNormalize(raw={}){
     lt_airindia_portal_url:ltPayQrUrl(raw?.lt_airindia_portal_url),
     lt_airindia_bot_name:String(raw?.lt_airindia_bot_name||'').replace(/\s+/g,' ').trim().slice(0,30),
     lt_airindia_handover_text:String(raw?.lt_airindia_handover_text||'').replace(/\r/g,'').trim().slice(0,300),
+    ...airExtrasNormalize(raw),
     lt_contextual_answers:ltYesNo(raw?.lt_contextual_answers,d.lt_contextual_answers),
     lt_flows_enabled:ltYesNo(raw?.lt_flows_enabled,d.lt_flows_enabled),
     ...Object.fromEntries([...LT_TRAVEL_OPTIONAL_KEYS,...LT_FARE_PICK_KEYS].map(k=>[k,ltYesNo(raw?.[k],d[k])])),
@@ -25302,6 +26256,11 @@ async function handleLtTravelSettings(request,env){
   if('lt_airindia_bot_name' in body&&typeof body.lt_airindia_bot_name!=='string')return json({error:'lt_airindia_bot_name must be text'},400);
   if('lt_airindia_handover_text' in body&&typeof body.lt_airindia_handover_text!=='string')return json({error:'lt_airindia_handover_text must be text'},400);
   if('lt_flyindo_greeting_text' in body&&typeof body.lt_flyindo_greeting_text!=='string')return json({error:'lt_flyindo_greeting_text must be text'},400);
+  for(const k of AIR_EXTRA_SWITCHES.map(x=>`lt_airindia_${x}`))if(k in body&&typeof body[k]!=='boolean')return json({error:`${k} must be true or false`},400);
+  if('lt_airindia_pax_form' in body&&!AIR_PAX_FORM_MODES.includes(body.lt_airindia_pax_form))return json({error:`lt_airindia_pax_form must be one of: ${AIR_PAX_FORM_MODES.join(', ')}`},400);
+  if('lt_airindia_staff_quiet_hours' in body&&!(typeof body.lt_airindia_staff_quiet_hours==='number'&&body.lt_airindia_staff_quiet_hours>=0.25&&body.lt_airindia_staff_quiet_hours<=48))return json({error:'lt_airindia_staff_quiet_hours must be a number of hours from 0.25 to 48'},400);
+  for(const k of ['lt_airindia_office_start','lt_airindia_office_end'])if(k in body&&!(Number.isInteger(body[k])&&body[k]>=0&&body[k]<=24))return json({error:`${k} must be an hour from 0 to 24`},400);
+  for(const k of ['lt_airindia_template','lt_airindia_template_lang'])if(k in body&&typeof body[k]!=='string')return json({error:`${k} must be text`},400);
   for(const k of ['lt_flyindo_child_ages','lt_flyindo_ai'])if(k in body&&typeof body[k]!=='boolean')return json({error:`${k} must be true or false`},400);
   if('lt_flyindo_agency_name' in body&&typeof body.lt_flyindo_agency_name!=='string')return json({error:'lt_flyindo_agency_name must be text'},400);
   if('lt_flyindo_destinations' in body){
@@ -26277,6 +27236,7 @@ async function ltMenuAvailability(env,c,clientId,menu,cache=new Map()){
 // plain text. Returns the options actually offered ({title,value}) for the tap resolution, or
 // null/false when it fell back to text.
 async function ltSendPicker(env,c,clientId,convId,phone,inboxId,text,items,{button='Choose',section='Options',interactive=null}={}){
+  if(c?._airLang){text=await airLocalize(env,c,text);if(interactive?.body?.text)interactive={...interactive,body:{...interactive.body,text:(await airLocalize(env,c,interactive.body.text)).slice(0,1024)}};}
   if(c.bot_reply_disabled==='Yes')return false;
   const rows=(items||[]).filter(i=>i&&(i.title||i.value)).slice(0,10);
   if(!interactive&&rows.length<=3)return rows.length?engineSendChatwootQuickReply(env,c,clientId,convId,text,rows):(await engineSendChatwootReply(env,c,clientId,convId,text),null);
@@ -26915,7 +27875,10 @@ async function airAiTurn(env,c,state,text,lang,clientId=c.Id){
   // The agency's live catalogue (packages, Umrah groups, visas, cars, fares) — the same list the
   // normal bot answers travel questions from — so a product question is never "out of scope".
   const catalogue=await engineBuildTravelContext(env,c,clientId).catch(()=>'');
-  const p=airBuildAiPrompt({text,agency:c.lt_flyindo_agency_name||c.client_name||'',mainPrompt:c.main_prompt||'',kb:engineSelectKb(c.kb_summary||'','QUESTION'),catalogue,
+  // Answers the team saved from Report → ❓ Unanswered questions come first.
+  const team=await airTeamAnswers(env,clientId);
+  const kb=[team?`Answers from the team (use these first):\n${team}`:'',engineSelectKb(c.kb_summary||'','QUESTION')].filter(Boolean).join('\n\n');
+  const p=airBuildAiPrompt({text,agency:c.lt_flyindo_agency_name||c.client_name||'',mainPrompt:c.main_prompt||'',kb,catalogue,
     history:state.activeHistory||state.history||[],langName:ENGINE_LANG_NAMES[lang]||lang});
   const system=engineWithContacts(p.system,await bcForBot(env,c).catch(()=>null));
   const raw=await engineGeminiGenerateWithFallback(env,c,system,p.user,{json:true,maxOutputTokens:300,temperature:0.2,caller:'airindia'}).catch(()=>null);
@@ -26966,9 +27929,14 @@ async function airFormNote(env,clientId,c,error){
 }
 // {flowId, creds} when the form can be sent; {error} otherwise. force skips the 1-hour pause after
 // a failure (the "Set up now" button).
-async function airEnsureFlow(env,c,clientId,inboxId='',{force=false}={}){
+// kind 'pax' = the 🧾 Passenger details form (Extras → pax_form): its own form, stored as
+// "<waba>:pax", so a problem with it never touches the travel form.
+async function airEnsureFlow(env,c,clientId,inboxId='',{force=false,kind='travel'}={}){
+  const pax=kind==='pax',VER=pax?AIR_PAX_FORM_VERSION:AIR_FORM_VERSION;
+  const note=pax?async()=>{}:airFormNote;
   const cr=airCreds(c,inboxId);
-  const map=airFlowMap(c,clientId),have=cr?.waba_id?map[cr.waba_id]:null;
+  const mk=cr?.waba_id?(pax?`${cr.waba_id}:pax`:cr.waba_id):'';
+  const map=airFlowMap(c,clientId),have=mk?map[mk]:null;
   const G='https://graph.facebook.com/v21.0';
   // The encryption key belongs to the phone number (Meta: POST /{phone-number-id}/whatsapp_business_encryption).
   const registerKey=async()=>{
@@ -26977,20 +27945,20 @@ async function airEnsureFlow(env,c,clientId,inboxId='',{force=false}={}){
     if(!r.ok){const t=await r.text().catch(()=>'');let m='';try{m=JSON.parse(t)?.error?.error_user_msg||JSON.parse(t)?.error?.message||'';}catch(e){}
       throw new Error(`Registering the encryption key: ${m||('HTTP '+r.status+' '+t.slice(0,200))}${/invalid parameter/i.test(m)?' — Meta did not accept the public key. Check that NATIVE_FORMS_PUBLIC_KEY_PEM is the whole native_forms_public.pem file (2048-bit RSA, "BEGIN PUBLIC KEY").':''}`);}
   };
-  if(have?.id&&String(have.ver)===AIR_FORM_VERSION&&cr?.wa_token&&cr?.wa_phone_id){
+  if(have?.id&&String(have.ver)===VER&&cr?.wa_token&&cr?.wa_phone_id){
     if((have.phones||[]).includes(String(cr.wa_phone_id))||!env.NATIVE_FORMS_PUBLIC_KEY_PEM)return {flowId:have.id,creds:cr};
     try{
       await registerKey();
-      map[cr.waba_id]={...have,phones:[...(have.phones||[]),String(cr.wa_phone_id)]};
+      map[mk]={...have,phones:[...(have.phones||[]),String(cr.wa_phone_id)]};
       await airSaveFlows(env,clientId,c,map);
       return {flowId:have.id,creds:cr};
     }catch(e){
-      await airFormNote(env,clientId,c,e.message);
+      await note(env,clientId,c,e.message);
       await reportOpsError(env,'Airindia — WhatsApp travel form key for this number failed',e,{clientId});
       return {error:e.message};
     }
   }
-  const key=`${clientId}:${cr?.waba_id||''}`;
+  const key=`${clientId}:${mk}`;
   if(!force&&Date.now()-(_airFlowFailedAt.get(key)||0)<3600000)return {error:c.airindia_form_error||'Setup failed recently — retrying within the hour.'};
   const missing=airFormMissing(env,c,cr);
   const keyProblem=missing.length?'':await nativeFormsKeyProblem(env).catch(()=>'');
@@ -26998,7 +27966,7 @@ async function airEnsureFlow(env,c,clientId,inboxId='',{force=false}={}){
   if(missing.length){
     const error='Missing: '+missing.join('; ');
     _airFlowFailedAt.set(key,Date.now());
-    await airFormNote(env,clientId,c,error);
+    await note(env,clientId,c,error);
     await reportOpsError(env,'Airindia — WhatsApp travel form not available (the questions go out as a message instead)',new Error(error),{clientId});
     return {error};
   }
@@ -27007,12 +27975,12 @@ async function airEnsureFlow(env,c,clientId,inboxId='',{force=false}={}){
     const meta=async(step,r)=>{const t=await r.text().catch(()=>'');let m='';try{m=JSON.parse(t)?.error?.error_user_msg||JSON.parse(t)?.error?.message||'';}catch(e){}return new Error(`${step}: ${m||('HTTP '+r.status+' '+t.slice(0,200))}`);};
     await registerKey();
     const createR=await fetch(`${G}/${cr.waba_id}/flows`,{method:'POST',headers:{...auth,'Content-Type':'application/json'},
-      body:JSON.stringify({name:`leadvyne-airindia-${clientId}-v${AIR_FORM_VERSION}-${Date.now().toString(36)}`,categories:['LEAD_GENERATION'],endpoint_uri:`${String(env.WORKER_BASE_URL).replace(/\/$/,'')}/native-forms/endpoint`})});
+      body:JSON.stringify({name:`leadvyne-airindia-${pax?'pax-':''}${clientId}-v${VER}-${Date.now().toString(36)}`,categories:['LEAD_GENERATION'],endpoint_uri:`${String(env.WORKER_BASE_URL).replace(/\/$/,'')}/native-forms/endpoint`})});
     if(!createR.ok)throw await meta('Creating the form',createR);
     const created=await createR.json().catch(()=>({}));
     if(!created.id)throw new Error('Creating the form: no id returned');
     const fd=new FormData();
-    fd.append('file',new Blob([JSON.stringify(airFormFlowJson())],{type:'application/json'}),'flow.json');
+    fd.append('file',new Blob([JSON.stringify(pax?airPaxFlowJson():airFormFlowJson())],{type:'application/json'}),'flow.json');
     fd.append('name','flow.json');fd.append('asset_type','FLOW_JSON');
     const assetR=await fetch(`${G}/${created.id}/assets`,{method:'POST',headers:auth,body:fd});
     if(!assetR.ok)throw await meta('Uploading the form',assetR);
@@ -27020,14 +27988,14 @@ async function airEnsureFlow(env,c,clientId,inboxId='',{force=false}={}){
     if(Array.isArray(up.validation_errors)&&up.validation_errors.length)throw new Error('Form rejected by Meta: '+up.validation_errors.map(v=>v.message||v.error).join('; ').slice(0,300));
     const pubR=await fetch(`${G}/${created.id}/publish`,{method:'POST',headers:auth});
     if(!pubR.ok)throw await meta('Publishing the form',pubR);
-    map[cr.waba_id]={id:String(created.id),ver:AIR_FORM_VERSION,phones:[String(cr.wa_phone_id)]};
+    map[mk]={id:String(created.id),ver:VER,phones:[String(cr.wa_phone_id)]};
     await airSaveFlows(env,clientId,c,map);
     _airFlowFailedAt.delete(key);
-    await airFormNote(env,clientId,c,'');
+    await note(env,clientId,c,'');
     return {flowId:String(created.id),creds:cr};
   }catch(e){
     _airFlowFailedAt.set(key,Date.now());
-    await airFormNote(env,clientId,c,e.message||String(e));
+    await note(env,clientId,c,e.message||String(e));
     await reportOpsError(env,'Airindia — WhatsApp travel form could not be set up (the questions go out as a message instead)',e,{clientId});
     return {error:e.message||String(e)};
   }
@@ -27065,13 +28033,14 @@ async function airSendForm(env,c,clientId,convId,phone,inboxId,{note=''}={}){
       const r=await fetch(`https://graph.facebook.com/v21.0/${creds.wa_phone_id}/messages`,{method:'POST',
         headers:{Authorization:`Bearer ${creds.wa_token}`,'Content-Type':'application/json'},
         body:JSON.stringify({messaging_product:'whatsapp',to:String(phone).replace(/[^\d]/g,''),type:'interactive',interactive:{
-          type:'flow',body:{text:invite.slice(0,1024)},
+          type:'flow',body:{text:(await airLocalize(env,c,invite)).slice(0,1024)},
           action:{name:'flow',parameters:{flow_message_version:'3',flow_token:airFlowToken({clientId,convId,phone,inboxId}),
             flow_id:flowId,flow_cta:'Book now',flow_action:'navigate',flow_action_payload:{screen:AIR_FORM_SCREEN}}}}})});
       if(r.ok){
         if(convId)await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`,{method:'POST',
           headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},
           body:JSON.stringify({content:'📝 Travel Details form sent to the customer.',message_type:'outgoing',private:true})}).catch(()=>{});
+        await airEvent(env,clientId,phone,'form');
         return invite;
       }
       const err=`Sending the form: HTTP ${r.status} ${(await r.text().catch(()=>'')).slice(0,300)}`;
@@ -27081,10 +28050,18 @@ async function airSendForm(env,c,clientId,convId,phone,inboxId,{note=''}={}){
   }
   const text=(note?note+'\n\n':'')+airFormTextFallback();
   if(convId)await engineDeliverReply(env,c,clientId,convId,text,{mediaType:'text'});
+  await airEvent(env,clientId,phone,'form');
   return text;
 }
 // The checkout step: the details with a "Continue booking" button to the portal. No portal link
 // saved → the details go to the team instead (handover). Returns the text sent.
+async function airSendSeeMore(env,c,clientId,convId,phone,inboxId,f){
+  if(!airExtraOn(c,'see_more'))return false;
+  const link=airPortalLink(c.lt_airindia_portal_url,f,{phone,clientId});
+  if(!link)return false;
+  await airGap(env);
+  return engineSendTravelCheckoutCta(env,c,clientId,convId,phone,link,inboxId,{text:airSeeMoreText(f),button:AIR_SEE_MORE_BUTTON});
+}
 async function airSendCheckout(env,c,clientId,convId,phone,inboxId,f,lang,{note=''}={}){
   const link=airPortalLink(c.lt_airindia_portal_url,f,{phone,clientId});
   const text=(note?note+'\n':'')+airCheckoutText(f,{hasLink:!!link,lang,handover:c.lt_airindia_handover_text});
@@ -27094,9 +28071,41 @@ async function airSendCheckout(env,c,clientId,convId,phone,inboxId,f,lang,{note=
 }
 // Place names the customer typed → airport codes where known ("Kozhikode" → CCJ), so the search
 // card reads "Kozhikode (CCJ)" and the live search has codes.
+// Places the way a person names them: is it a place? a country with several airports? its label.
+function airPlaceKnown(v){
+  const s=String(v||'').trim();
+  if(!s||s.length>40)return false;
+  return /^[A-Z]{3}$/.test(s)||!!ltAirportCodeFromText(s)||LT_PLACE_AIRPORTS.some(([,re])=>re.test(s))||!!ltFuzzyPlace(s);
+}
+function airPlaceCountry(v){
+  const s=String(v||'').trim();
+  if(!s||(/^[A-Z]{3}$/.test(s)&&!/^(?:UAE|USA|KSA)$/.test(s))||ltAirportCodeFromText(s))return null;
+  const hit=LT_PLACE_AIRPORTS.find(([,re])=>re.test(s));
+  if(hit)return {name:hit[0],codes:hit[2]};
+  const f=ltFuzzyPlace(s);
+  return f?.place&&f.codes?.length?{name:f.place,codes:f.codes}:null;
+}
+function airPlaceCode(v){
+  const s=String(v||'').trim();
+  if(/^(?:UAE|USA|KSA)$/i.test(s))return '';
+  return /^[A-Z]{3}$/.test(s)?s:(ltAirportCodeFromText(s)||ltFuzzyPlace(s)?.code||'');
+}
+// "Georgia (Tbilisi)", "Abu Dhabi", "Kochi (COK)"
+function airPlaceSay(v){
+  const s=String(v||'').trim(),code=airPlaceCode(s),city=code?ltAirportCityName(code):'';
+  if(/^[A-Z]{3}$/.test(s))return city?`${city} (${s})`:s;
+  return city&&city.toLowerCase()!==s.toLowerCase()&&!s.toLowerCase().includes(city.toLowerCase())?`${s} (${city})`:s;
+}
+// The side that is a country with several airports → "Which city in UAE — Dubai, Abu Dhabi or Sharjah?"
+function airPlacePick(p){
+  for(const side of ['destination','origin']){
+    const c=airPlaceCountry(p?.[side]);
+    if(c)return {side,name:c.name,cities:c.codes.map(x=>ltAirportCityName(x)||x)};
+  }
+  return null;
+}
 function airResolvePlaces(f){
-  const code=v=>/^[A-Z]{3}$/.test(String(v||''))?v:(ltAirportCodeFromText(v)||'');
-  return {...f,origin:code(f.origin)||f.origin,destination:code(f.destination)||f.destination};
+  return {...f,origin:airPlaceCode(f.origin)||f.origin,destination:airPlaceCode(f.destination)||f.destination};
 }
 const airMoney=(n,cur)=>ltFxFormat(n,cur);
 // "✈️ Flight Search Details" with Proceed / Edit details. Returns the text the customer saw.
@@ -27106,12 +28115,13 @@ async function airSendSearchCard(env,c,clientId,convId,phone,inboxId,f){
   const interactive={type:'button',header:{type:'text',text:AIR_SEARCH_CARD_TITLE},body:{text},
     action:{buttons:btns.map(b=>({type:'reply',reply:{id:b.value,title:b.title}}))}};
   await ltSendPicker(env,c,clientId,convId,phone,inboxId,`${AIR_SEARCH_CARD_TITLE}\n\n${text}`,btns,{interactive});
+  await airEvent(env,clientId,phone,'card');
   return `${AIR_SEARCH_CARD_TITLE}\n\n${text}`;
 }
 // Live fares for the details, from the agency's flight suppliers (same search, markup and currency
 // as the live ticketing chat). null when live flights aren't connected or a place has no airport
 // code; {offers:[]} when the search found nothing. Offers are stored in the order they are listed.
-async function airSearchFlights(env,c,clientId,f){
+async function airSearchFlights(env,c,clientId,f,opts={}){
   if(!ltLiveAgencyEnabled(c))return null;
   const origin=/^[A-Z]{3}$/.test(f.origin)?f.origin:ltAirportCodeFromText(f.origin);
   const destination=/^[A-Z]{3}$/.test(f.destination)?f.destination:ltAirportCodeFromText(f.destination);
@@ -27119,7 +28129,9 @@ async function airSearchFlights(env,c,clientId,f){
   const suppliers=await ltChatSuppliersFor(env,clientId);
   if(!suppliers.length)return null;
   const fxSettings=await ltFxSettings(env,clientId);
-  const input=ltNormalizeChatFlightRequest({origin,destination,departure_date:f.date,adults:f.adults,children:f.children,infants:f.infants,trip_type:'one_way'},fxSettings.default_currency);
+  // A return date makes it a round trip (the suppliers price both ways).
+  const input=ltNormalizeChatFlightRequest({origin,destination,departure_date:f.date,adults:f.adults,children:f.children,infants:f.infants,
+    trip_type:f.returnDate?'round_trip':'one_way',...(f.returnDate?{return_date:f.returnDate}:{})},fxSettings.default_currency);
   const fxInfo=await ltFxForClient(env,clientId,input.currency);
   const prefs=ltChatFarePrefs(c);
   const minMarkup=ltMinMarkupCtx({lt_min_markup_pax:prefs.minMarkup.amount,lt_min_markup_currency:prefs.minMarkup.currency},fxInfo,input);
@@ -27127,10 +28139,52 @@ async function airSearchFlights(env,c,clientId,f){
   const failed=searched.filter(r=>r?.error);
   if(failed.length===searched.length)throw failed[0].error;
   for(const e of failed)await reportOpsError(env,`Airindia flight search (${e.error?.supplier||'a supplier'} failed)`,e.error,{clientId}).catch(()=>{});
-  let offers=ltPreferOnlineChatOffers(ltExactRouteOffers(searched.filter(Array.isArray).flat(),origin,destination,'one_way'));
+  let offers=ltPreferOnlineChatOffers(ltExactRouteOffers(searched.filter(Array.isArray).flat(),origin,destination,input.trip_type));
   if(prefs.directOnly)offers=offers.filter(o=>ltOfferStops(o)===0);
   const top=ltBookableChatOffers(offers,'',prefs.limit,{variety:prefs.variety,onePerFlight:prefs.onePerFlight});
-  return {offers:airFlightOrder(top.map(ltStoredChatOffer)),showFares:prefs.showFares};
+  const out={offers:airFlightOrder(top.map(ltStoredChatOffer)),showFares:prefs.showFares};
+  // Every bookable flight, cheapest first (one fare per flight) — for "cheaper?", "other airline?".
+  if(opts.pool){
+    const seen=new Set();
+    out.pool=offers.filter(o=>o?.bookable&&o?.supplier_offer_id&&Number(o?.total_amount)>0).sort((x,y)=>ltOfferFareTotal(x)-ltOfferFareTotal(y))
+      .filter(o=>{const k=ltOfferFlightKey(o);if(!k)return true;if(seen.has(k))return false;seen.add(k);return true;}).map(ltStoredChatOffer);
+  }
+  return out;
+}
+// "Any cheaper?", "other dates?", "another airline?", "Indigo?" for the trip already searched: the
+// same route and travellers searched again with only that changed. d = airRefineAsk(...).
+async function airRefineSearch(env,c,clientId,f,d,shown,today){
+  const limit=Math.max(1,Math.min(LT_FARE_OPTIONS_MAX,(shown||[]).length||LT_FARE_OPTIONS_MAX));
+  const key=o=>`${String(o?.flightNumber||'').toUpperCase().replace(/\s+/g,'')}|${o?.departureTime||''}`;
+  const seen=new Set((shown||[]).map(key));
+  const nearby=async(filter=()=>true)=>{
+    const dates=airNearDates(f,today,Number(env.AIRINDIA_NEAR_DAYS??(d.mode==='dates'?3:2)));
+    const res=await Promise.all(dates.map(date=>airSearchFlights(env,c,clientId,{...airShiftTrip(f,Math.round((Date.parse(date)-Date.parse(f.date))/86400000))},{pool:true}).catch(()=>null)));
+    return dates.map((date,i)=>{const l=(res[i]?.pool||[]).filter(filter);return {date,count:l.length,best:l[0]||null};})
+      .filter(x=>x.count).sort((x,y)=>(Number(x.best?.total)||0)-(Number(y.best?.total)||0)).slice(0,8);
+  };
+  if(d.mode==='dates')return {mode:'dates',offers:shown,same:true,days:await nearby()};
+  const now=await airSearchFlights(env,c,clientId,f,{pool:true});
+  if(!now)return null;
+  const pool=now.pool||[];
+  if(d.mode==='airline'){
+    const l=pool.filter(o=>airIsAirline(o,d.airline)).slice(0,limit);
+    return {mode:'airline',airline:d.airline,offers:airFlightOrder(l),same:!l.length,days:l.length?[]:await nearby(o=>airIsAirline(o,d.airline))};
+  }
+  if(d.mode==='more'){
+    const airlines=new Set((shown||[]).map(o=>String(o.airline||'').toUpperCase()));
+    const l=pool.filter(o=>!seen.has(key(o))&&(!d.otherAirline||!airlines.has(String(o.airline||'').toUpperCase()))).slice(0,limit);
+    return {mode:'more',otherAirline:!!d.otherAirline,offers:l.length?airFlightOrder(l):shown,same:!l.length,days:l.length?[]:await nearby()};
+  }
+  // cheaper: anything on the day below the cheapest shown, and nearby days.
+  const min=Math.min(...(shown||[]).map(o=>Number(o.total)||Infinity));
+  const lower=pool.filter(o=>Number(o.total)<min).slice(0,limit);
+  return {mode:'cheaper',offers:lower.length?airFlightOrder(lower):shown,same:!lower.length,days:now.showFares===false?[]:await nearby()};
+}
+// The flight list rows, with 🔔 Alert if cheaper under them (Extras → price_alerts, fares shown).
+function airFlightRowsFor(c,offers,showFares){
+  const rows=airFlightRows(offers,{showFares:showFares!==false,money:airMoney});
+  return airExtraOn(c,'price_alerts')&&showFares!==false&&rows.length<10?[...rows,AIR_ALERT_ROW]:rows;
 }
 // The customer's current step, sent again as its confirmation (after an answer, or 10 seconds after
 // an out-of-scope question): the menu, the booking buttons, the form, the trip card, the flight
@@ -27142,7 +28196,7 @@ async function airSendStep(env,c,clientId,convId,phone,inboxId,st,{note='',human
   if(step==='form')return airSendForm(env,c,clientId,convId,phone,inboxId,{note});
   if(step==='confirm'&&st.details)return airSendSearchCard(env,c,clientId,convId,phone,inboxId,st.details);
   if(step==='flights'&&Array.isArray(st.offers)&&st.offers.length){
-    const rows=airFlightRows(st.offers,{showFares:st.showFares!==false,money:airMoney});
+    const rows=airFlightRowsFor(c,st.offers,st.showFares);
     const interactive={type:'list',body:{text:AIR_SELECT_TEXT},action:{button:'Choose flight',sections:[{title:'Flights',rows:rows.map(r=>({id:r.value,title:r.title,...(r.description?{description:r.description}:{})}))}]}};
     await ltSendPicker(env,c,clientId,convId,phone,inboxId,AIR_SELECT_TEXT,rows,{interactive});
     return AIR_SELECT_TEXT;
@@ -27157,24 +28211,59 @@ async function airSendStep(env,c,clientId,convId,phone,inboxId,st,{note='',human
     return text;
   }
   if(step==='booking'){await ltSendPicker(env,c,clientId,convId,phone,inboxId,AIR_BOOKING_TEXT,airBookingRows());return AIR_BOOKING_TEXT;}
+  if(step==='repeat_ask'&&st.repeat){const t=airRepeatText(st.repeat);await ltSendPicker(env,c,clientId,convId,phone,inboxId,t,AIR_REPEAT_BUTTONS);return t;}
+  if(step==='repeat_date'&&st.repeat){if(convId)await engineDeliverReply(env,c,clientId,convId,AIR_REPEAT_DATE_TEXT,{mediaType:'text',langCode:lang});return AIR_REPEAT_DATE_TEXT;}
   const t=AIR_RESUME_TEXT;
-  await ltSendPicker(env,c,clientId,convId,phone,inboxId,t,airMenuRows({human}),{button:'Menu',section:'Topics'});
+  await airSendMenu(env,c,clientId,convId,phone,inboxId,t,{human});
   return t;
+}
+// The agency's own WhatsApp menu (Travel Settings → 💬 WhatsApp Menu) when it is switched on and
+// has rows it can serve now; null otherwise (the Airindia built-in menu is used then).
+async function airAgencyMenu(env,c,clientId){
+  const menu=await ltMenuLoad(env,clientId).catch(()=>null);
+  if(!menu?.enabled)return null;
+  const avail=await ltMenuAvailability(env,c,clientId,menu,new Map()).catch(()=>null);
+  // Live Flights always: in this flow it opens the Travel Details form (live fares when connected,
+  // else the portal / the team), so it never needs the flight API to be offered.
+  const available=avail?.available?(i=>i.action==='flight_search'||avail.available(i)):null;
+  const sections=ltMenuSections(menu,available);
+  if(!sections.some(sec=>sec.rows.length))return null;
+  return {menu,sections};
+}
+// Sends text with the menu: the agency's WhatsApp menu rows, else the built-in topics.
+async function airSendMenu(env,c,clientId,convId,phone,inboxId,text,{human=true}={}){
+  const am=await airAgencyMenu(env,c,clientId);
+  if(am){
+    const options=am.sections.flatMap(sec=>sec.rows.map(r=>({title:r.title,value:r.id,...(r.description?{description:r.description}:{})})));
+    const interactive={type:'list',body:{text:String(text).slice(0,1024)},action:{button:engineTruncateButtonTitle(am.menu.button_label||'Menu',20),
+      sections:am.sections.map(sec=>({title:engineTruncateButtonTitle(sec.title,24),rows:sec.rows}))}};
+    return ltSendPicker(env,c,clientId,convId,phone,inboxId,text,options,{interactive});
+  }
+  return ltSendPicker(env,c,clientId,convId,phone,inboxId,text,airMenuRows({human}),{button:'Menu',section:'Topics'});
 }
 // A catalogue item's photos / video / PDF into the chat (the first carries the item's name). A file
 // that can't be fetched (not shared publicly, too large, wrong type) goes as its link instead.
-async function airSendCatalogueMedia(env,c,clientId,convId,row){
-  if(c.bot_reply_disabled==='Yes')return false;
-  const failed=[];
-  for(const [i,item] of (row.media||[]).entries()){
-    const ok=await taSendPackageMediaItem(env,c,convId,{...item,...(i===0?{caption:`*${row.title}*`}:{})}).catch(()=>false);
+// The item's details (description) ride as the caption of its PDF — or, with no PDF, of its first
+// photo / video — so they always arrive with the file (WhatsApp captions hold 1024 characters).
+// Returns {sent, captioned}: captioned=true when the details went out as a caption.
+async function airSendCatalogueMedia(env,c,clientId,convId,row,{details=''}={}){
+  if(c.bot_reply_disabled==='Yes')return {sent:false,captioned:false};
+  const media=row.media||[];
+  const capIdx=media.findIndex(m=>m.kind==='pdf')>=0?media.findIndex(m=>m.kind==='pdf'):0;
+  const cap=String(details||'').trim();
+  const capFits=cap&&cap.length<=1024;
+  const failed=[];let captioned=false;
+  for(const [i,item] of media.entries()){
+    const caption=i===capIdx&&capFits?cap:i===0?`*${row.title}*`:'';
+    const ok=await taSendPackageMediaItem(env,c,convId,{...item,...(caption?{caption}:{})}).catch(()=>false);
+    if(ok&&i===capIdx&&capFits)captioned=true;
     if(!ok)failed.push(item);
   }
   if(failed.length){
     const label={image:'📷 Photo',video:'🎬 Video',pdf:'📄 PDF'};
     await engineSendChatwootReply(env,c,clientId,convId,`*${row.title}*\n${failed.map(x=>`${label[x.kind]||'🔗'}: ${x.url}`).join('\n')}`).catch(()=>{});
   }
-  return true;
+  return {sent:true,captioned};
 }
 // Runs fn after AIR_FLOW_DELAY_MS (env.AIRINDIA_FLOW_DELAY_MS overrides it) — in the background
 // when the request context allows it, so the webhook answers at once. Skipped when the customer
@@ -27234,16 +28323,558 @@ export async function airStaffLinkRun(env,{clientId,phone,convId,inboxId='',stam
   const staff=airAssignedStaff(c,state.lead);
   const btn=staff?dsrChatButton({staffName:staff.name,staffPhone:staff.phone,business:c.lt_flyindo_agency_name||c.client_name||''}):null;
   if(btn){
-    const text=airStaffLinkText(staff.name);
+    const text=airStaffLinkText(staff.name)+airClosedSuffix(c);
     await engineSendDsrChatButton(env,c,clientId,convId,phone,inboxId,{...btn,text});
   }else{
-    await engineDeliverReply(env,c,clientId,convId,AIR_STAFF_NO_LINK_TEXT,{mediaType:'text'});
+    await engineDeliverReply(env,c,clientId,convId,AIR_STAFF_NO_LINK_TEXT+airClosedSuffix(c),{mediaType:'text'});
     await engineSendHandoverLabel(c,convId).catch(()=>{});
   }
   if(c.chatwoot_base)await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`,{method:'POST',
     headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},
     body:JSON.stringify({content:btn?`📲 The customer asked questions the bot can't answer — they got ${staff.name}'s WhatsApp link (+${staff.phone}).`:`📲 The customer asked questions the bot can't answer and nobody is assigned with a WhatsApp number — please reply here.`,message_type:'outgoing',private:true})}).catch(()=>{});
   return true;
+}
+// ── Airindia extras (airindia-flow.js → EXTRAS): follow-ups, price alerts, visa / hotel offers,
+// hot-lead alerts, passenger form, office hours, returning customers, language, funnel report,
+// unanswered questions and travel-day messages. Timed work is a row in lt_airindia_jobs (one per
+// chat and kind — a newer one replaces it), run by the 15-minute cron (airRunDueJobs).
+const _airExtrasReady=new WeakMap();
+async function airExtrasSchema(env){
+  if(_airExtrasReady.get(env.DB))return;
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS lt_airindia_jobs (client_id INTEGER NOT NULL, phone TEXT NOT NULL, kind TEXT NOT NULL, due_at INTEGER NOT NULL, payload_json TEXT NOT NULL DEFAULT '{}', PRIMARY KEY (client_id,phone,kind))`).run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS lt_airindia_events (client_id INTEGER NOT NULL, phone TEXT NOT NULL, step TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY (client_id,phone,step,day))`).run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS lt_airindia_lang (client_id INTEGER NOT NULL, phone TEXT NOT NULL, lang TEXT NOT NULL, PRIMARY KEY (client_id,phone))`).run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS lt_airindia_unanswered (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, phone TEXT, question TEXT NOT NULL, topic TEXT, kind TEXT, at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', answer TEXT)`).run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS lt_airindia_staff (client_id INTEGER NOT NULL, conv_id TEXT NOT NULL, last_at TEXT NOT NULL DEFAULT '', handback_at TEXT NOT NULL DEFAULT '', PRIMARY KEY (client_id,conv_id))`).run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS lt_partners (client_id INTEGER NOT NULL, phone TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', by_email TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (client_id,phone))`).run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS lt_partner_ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, phone TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', item TEXT NOT NULL DEFAULT '', tickets INTEGER NOT NULL DEFAULT 0, amount REAL NOT NULL DEFAULT 0, currency TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', due TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '', review TEXT NOT NULL DEFAULT 'review', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`).run();
+  _airExtrasReady.set(env.DB,true);
+}
+// One funnel step reached by a customer (counted once per customer per day).
+async function airEvent(env,clientId,phone,step){
+  if(!phone||!step)return;
+  try{await airExtrasSchema(env);
+    await env.DB.prepare(`INSERT OR IGNORE INTO lt_airindia_events (client_id,phone,step,day) VALUES (?,?,?,?)`).bind(Number(clientId),String(phone),step,new Date().toISOString().slice(0,10)).run();
+  }catch(e){}
+}
+async function airJob(env,clientId,phone,kind,dueAt,payload={}){
+  if(!phone)return;
+  try{await airExtrasSchema(env);
+    await env.DB.prepare(`INSERT INTO lt_airindia_jobs (client_id,phone,kind,due_at,payload_json) VALUES (?,?,?,?,?) ON CONFLICT(client_id,phone,kind) DO UPDATE SET due_at=excluded.due_at,payload_json=excluded.payload_json`)
+      .bind(Number(clientId),String(phone),kind,Math.round(dueAt),JSON.stringify(payload)).run();
+  }catch(e){await reportOpsError(env,'Airindia — scheduling a follow-up failed',e,{clientId}).catch(()=>{});}
+}
+async function airJobCancel(env,clientId,phone,kinds){
+  if(!phone)return;
+  try{await airExtrasSchema(env);
+    for(const k of kinds)await env.DB.prepare(`DELETE FROM lt_airindia_jobs WHERE client_id=? AND phone=? AND kind=?`).bind(Number(clientId),String(phone),k).run();
+  }catch(e){}
+}
+// A question the bot could not answer (Report → ❓ Unanswered questions).
+async function airUnanswered(env,clientId,phone,question,topic='',kind=''){
+  try{await airExtrasSchema(env);
+    await env.DB.prepare(`INSERT INTO lt_airindia_unanswered (client_id,phone,question,topic,kind,at) VALUES (?,?,?,?,?,?)`)
+      .bind(Number(clientId),String(phone||''),String(question).slice(0,500),String(topic||'').slice(0,80),String(kind||'').slice(0,20),new Date().toISOString()).run();
+  }catch(e){}
+}
+// The team's answers to past unanswered questions — read by the bot before its knowledge base.
+async function airTeamAnswers(env,clientId){
+  try{await airExtrasSchema(env);
+    const {results}=await env.DB.prepare(`SELECT question,answer FROM lt_airindia_unanswered WHERE client_id=? AND status='answered' AND answer<>'' ORDER BY id DESC LIMIT 40`).bind(Number(clientId)).all();
+    const seen=new Set();
+    return (results||[]).filter(r=>{const k=String(r.question).toLowerCase().trim();if(seen.has(k))return false;seen.add(k);return true;})
+      .map(r=>`Q: ${r.question}\nA: ${r.answer}`).join('\n').slice(0,2000);
+  }catch(e){return '';}
+}
+// The client's local hour (Settings → bot timezone, default Asia/Kolkata).
+function airLocalHour(c,now=new Date()){
+  const tz=engineParseJsonField(c.bot_config,{}).timezone||'Asia/Kolkata';
+  try{return Number(new Intl.DateTimeFormat('en-US',{timeZone:tz,hour:'numeric',hourCycle:'h23'}).format(now))%24;}catch(e){return now.getUTCHours();}
+}
+// '' during office hours; "\nOur team is back at 9 AM 🕘 …" outside them.
+function airClosedSuffix(c){
+  const o=airOfficeState(c,airLocalHour(c));
+  return o.open?'':`\n${airClosedLine(o.back)}`;
+}
+// Bot messages in the customer's language (match_language): engineDeliverReply, ltSendPicker and
+// engineSendTravelCheckoutCta translate when the client object carries _airLang (set only by
+// this flow). Text already in that script is left alone.
+async function airLocalize(env,c,text){
+  const lang=c?._airLang;
+  if(!lang||lang==='en'||!text||!airExtraOn(c,'match_language'))return text;
+  if(engineScriptLang(String(text))===lang)return text;
+  return await engineLocalizeReply(env,c,text,lang).catch(()=>text)||text;
+}
+// The language the customer writes in: their typed message's script, English for Latin letters —
+// never the account's default. A tap carries no language, so the last typed one is kept.
+async function airCustomerLang(env,clientId,phone,text,isTap){
+  try{
+    await airExtrasSchema(env);
+    if(!isTap&&text){
+      const l=engineScriptLang(text)||(/[A-Za-z]/.test(text)?'en':'');
+      if(l){await env.DB.prepare(`INSERT INTO lt_airindia_lang (client_id,phone,lang) VALUES (?,?,?) ON CONFLICT(client_id,phone) DO UPDATE SET lang=excluded.lang`).bind(Number(clientId),String(phone||''),l).run();return l;}
+    }
+    const row=await env.DB.prepare(`SELECT lang FROM lt_airindia_lang WHERE client_id=? AND phone=?`).bind(Number(clientId),String(phone||'')).first();
+    return row?.lang||'en';
+  }catch(e){return 'en';}
+}
+// Is the customer still inside WhatsApp's 24-hour window? (their last message, from Chats)
+async function airInWindow(env,leadId){
+  if(!leadId)return false;
+  const row=await env.DB.prepare(`SELECT MAX(ts) AS ts FROM lead_messages WHERE lead_id=? AND role='user'`).bind(Number(leadId)).first().catch(()=>null);
+  const t=Date.parse(row?.ts||'');
+  return Number.isFinite(t)&&Date.now()-t<23.5*3600000;
+}
+async function airLastInboundAt(env,leadId){
+  if(!leadId)return 0;
+  const row=await env.DB.prepare(`SELECT MAX(ts) AS ts FROM lead_messages WHERE lead_id=? AND role='user'`).bind(Number(leadId)).first().catch(()=>null);
+  return Date.parse(row?.ts||'')||0;
+}
+async function airTeamNote(c,convId,line){
+  if(convId&&c.chatwoot_base)await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`,{method:'POST',
+    headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},body:JSON.stringify({content:line,message_type:'outgoing',private:true})}).catch(()=>{});
+}
+// ── Staff active → the bot stays quiet (Extras → staff_quiet) ──────────────
+// A teammate's message in the chat — typed, voice, photo or file, from Chatwoot, Chats or the
+// WhatsApp Business app — keeps the bot quiet for lt_airindia_staff_quiet_hours (default 2).
+// "Hand back to bot" ends the quiet at once.
+async function airStaffMark(env,clientId,convId,{handback=false,at=new Date().toISOString()}={}){
+  if(!convId)return;
+  try{await airExtrasSchema(env);
+    await env.DB.prepare(handback
+      ?`INSERT INTO lt_airindia_staff (client_id,conv_id,last_at,handback_at) VALUES (?,?,'',?) ON CONFLICT(client_id,conv_id) DO UPDATE SET handback_at=excluded.handback_at`
+      :`INSERT INTO lt_airindia_staff (client_id,conv_id,last_at,handback_at) VALUES (?,?,?,'') ON CONFLICT(client_id,conv_id) DO UPDATE SET last_at=excluded.last_at`)
+      .bind(Number(clientId),String(convId),at).run();
+  }catch(e){}
+}
+// When a teammate last wrote in this chat (ISO) — '' when not within the quiet hours or handed back since.
+async function airStaffActiveAt(env,c,clientId,{convId,leadId,lead}={}){
+  if(!airExtraOn(c,'staff_quiet'))return '';
+  const since=new Date(Date.now()-airQuietHours(c.lt_airindia_staff_quiet_hours)*3600000).toISOString();
+  let last='',back='';
+  try{await airExtrasSchema(env);
+    if(convId){const r=await env.DB.prepare(`SELECT last_at,handback_at FROM lt_airindia_staff WHERE client_id=? AND conv_id=?`).bind(Number(clientId),String(convId)).first();last=r?.last_at||'';back=r?.handback_at||'';}
+    if(leadId){const r=await env.DB.prepare(`SELECT MAX(ts) AS ts FROM lead_messages WHERE lead_id=? AND sender_type='agent'`).bind(Number(leadId)).first();if((r?.ts||'')>last)last=r.ts;}
+  }catch(e){}
+  if(String(lead?.LastAgentMsgAt||'')>last)last=String(lead.LastAgentMsgAt);
+  return last&&last>=since&&last>back?last:'';
+}
+// The Chatwoot user the bot sends as (its API token's owner): a message from anyone else is a person.
+const _airTokenUser=new Map();
+async function airTokenUserId(c){
+  const key=`${c.chatwoot_base}|${c.chatwoot_token}`;
+  if(_airTokenUser.has(key))return _airTokenUser.get(key);
+  const r=await fetch(`${c.chatwoot_base}/api/v1/profile`,{headers:{api_access_token:c.chatwoot_token}}).catch(()=>null);
+  const id=r?.ok?Number((await r.json().catch(()=>({})))?.id)||0:0;
+  if(id)_airTokenUser.set(key,id);
+  return id;
+}
+// An outgoing Chatwoot message (webhook): a person's? → the chat is marked staff-active.
+// No sender = the WhatsApp Business app on the phone. Text from the token's own user is checked
+// against the bot's recent sends (it may be the bot's own reply); its photos / files are not counted.
+export async function airTrackStaffOutgoing(env,c,clientId,body){
+  const convId=String(body?.conversation?.id||'');
+  if(!convId||body.private||body.message_type!=='outgoing'||body.sender?.type==='agent_bot')return;
+  if(engineIsTemplateMessage(body))return;
+  let person=!body.sender;
+  if(!person&&body.sender?.id&&c.chatwoot_base&&c.chatwoot_token){
+    const me=await airTokenUserId(c).catch(()=>0);
+    if(me&&Number(body.sender.id)!==me)person=true;
+    else if(String(body.content||'').trim()&&!(body.attachments||[]).length){
+      await new Promise(r=>setTimeout(r,Number(env.AIRINDIA_ECHO_WAIT_MS??8000)));
+      person=!engineIsBotEcho(body.content,await engineRecentBotSends(env,clientId,convId));
+    }
+  }
+  if(person)await airStaffMark(env,clientId,convId);
+}
+
+// ── Partners / suppliers (Extras → partners) ───────────────────────────────
+async function airPartnerGet(env,clientId,phone){
+  if(!phone)return null;
+  try{await airExtrasSchema(env);
+    return await env.DB.prepare(`SELECT phone,name,status,note,updated_at FROM lt_partners WHERE client_id=? AND phone=?`).bind(Number(clientId),String(phone).replace(/\D/g,'')).first();
+  }catch(e){return null;}
+}
+async function airPartnerSet(env,clientId,phone,{status,name='',note='',by=''}){
+  const p=String(phone||'').replace(/\D/g,'');
+  if(!p||!AIR_PARTNER_STATUSES.includes(status))return;
+  await airExtrasSchema(env);
+  const now=new Date().toISOString();
+  await env.DB.prepare(`INSERT INTO lt_partners (client_id,phone,name,status,note,by_email,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)
+    ON CONFLICT(client_id,phone) DO UPDATE SET status=excluded.status,name=CASE WHEN excluded.name<>'' THEN excluded.name ELSE lt_partners.name END,
+    note=CASE WHEN excluded.note<>'' THEN excluded.note ELSE lt_partners.note END,by_email=excluded.by_email,updated_at=excluded.updated_at`)
+    .bind(Number(clientId),p,String(name).slice(0,80),status,String(note).slice(0,200),String(by).slice(0,120),now,now).run();
+  // A partner gets no customer follow-ups, alerts or travel-day messages.
+  if(status!=='customer')for(const ph of new Set([String(phone),p,'+'+p]))await airJobCancel(env,clientId,ph,['follow1','follow2','alert','bookcheck','checkin','safetrip']);
+}
+async function airLedgerAdd(env,clientId,phone,name,entries,source){
+  await airExtrasSchema(env);
+  const now=new Date().toISOString();
+  for(const e of entries||[])
+    await env.DB.prepare(`INSERT INTO lt_partner_ledger (client_id,phone,name,item,tickets,amount,currency,status,due,source,review,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,'review',?,?)`)
+      .bind(Number(clientId),String(phone).replace(/\D/g,''),String(name||'').slice(0,80),e.item||'',e.tickets||0,e.amount||0,e.currency||'',e.status||'pending',e.due||'',String(source||'').slice(0,600),now,now).run().catch(()=>{});
+}
+// The AI's read of a message that may be partner talk → {partner, note, entries} (null when unavailable).
+async function airPartnerCheck(env,c,state,text){
+  const p=airPartnerPrompt({text,agency:c.lt_flyindo_agency_name||c.client_name||'',history:state.activeHistory||state.history||[]});
+  const raw=await engineGeminiGenerateWithFallback(env,c,p.system,p.user,{json:true,maxOutputTokens:400,temperature:0.1,caller:'airindia-partner'}).catch(()=>null);
+  return airParsePartnerReply(raw);
+}
+// A partner's message (known, suggested, or just spotted): no reply; a note and ledger entries
+// (each waiting for a person's ✓) for the team. Returns the silent result.
+async function airPartnerTurn(env,c,clientId,state,phone,text,{known=null,check=null}={}){
+  const name=String(state.lead?.Name||'').trim()||known?.name||phone;
+  const r=check||(known&&!airLooksPartnerTalk(text)?null:await airPartnerCheck(env,c,state,text).catch(()=>null));
+  if(!known){
+    await airPartnerSet(env,clientId,phone,{status:'suggested',name,note:r?.note||''});
+    await airTeamNote(c,state.convId,airPartnerNoteText(name,r?.note||'',{suggested:true}));
+  }else if(r?.note&&(r.entries?.length||airLooksPartnerTalk(text)))await airTeamNote(c,state.convId,airPartnerNoteText(name,r.note));
+  if(r?.entries?.length)await airLedgerAdd(env,clientId,phone,name,r.entries,text);
+  return {silent:true,reason:'partner'};
+}
+// GET  /live-travel/airindia/partners → {partners[], ledger[]}
+// POST /live-travel/airindia/partners {phone, status:'partner'|'customer'|'remove', name?}
+// POST /live-travel/airindia/ledger {id, review:'ok'|'dismiss'} | {id, status, amount?, due?} | {phone, item, amount, currency, status, due} (new)
+async function handleAirPartners(request,env){
+  const auth=await ltAuth(request,env); if(!auth)return json({error:'Invalid or expired session'},401);
+  await airExtrasSchema(env);
+  const cid=Number(auth.cid),path=new URL(request.url).pathname;
+  if(request.method==='GET'){
+    const {results:partners}=await env.DB.prepare(`SELECT phone,name,status,note,updated_at FROM lt_partners WHERE client_id=? AND status<>'customer' ORDER BY CASE status WHEN 'suggested' THEN 0 ELSE 1 END,updated_at DESC LIMIT 200`).bind(cid).all();
+    const {results:ledger}=await env.DB.prepare(`SELECT id,phone,name,item,tickets,amount,currency,status,due,source,review,created_at FROM lt_partner_ledger WHERE client_id=? AND review<>'dismissed' ORDER BY CASE review WHEN 'review' THEN 0 ELSE 1 END,CASE status WHEN 'paid' THEN 1 ELSE 0 END,created_at DESC LIMIT 300`).bind(cid).all();
+    return json({partners:partners||[],ledger:ledger||[]});
+  }
+  const body=await request.json().catch(()=>({}));
+  if(path.endsWith('/partners')){
+    const phone=String(body.phone||'').replace(/\D/g,'');
+    if(phone.length<7||phone.length>15)return json({error:'A valid WhatsApp number is required'},400);
+    if(body.status==='remove'){await env.DB.prepare(`DELETE FROM lt_partners WHERE client_id=? AND phone=?`).bind(cid,phone).run();return json({ok:true});}
+    if(!['partner','customer'].includes(body.status))return json({error:'status must be partner, customer or remove'},400);
+    await airPartnerSet(env,cid,phone,{status:body.status,name:String(body.name||'').trim(),by:auth.email||''});
+    return json({ok:true,status:body.status});
+  }
+  const id=Number(body.id);
+  if(!body.id){
+    const phone=String(body.phone||'').replace(/\D/g,'');
+    const item=String(body.item||'').trim().slice(0,80),amount=Number(body.amount)||0;
+    if(!phone||(!item&&!amount))return json({error:'Partner number and an item or amount are required'},400);
+    if(body.status&&!AIR_LEDGER_STATUSES.includes(body.status))return json({error:'Unknown status'},400);
+    const p=await airPartnerGet(env,cid,phone);
+    await airLedgerAdd(env,cid,phone,p?.name||'',[{item,amount,tickets:Math.round(Number(body.tickets)||0),currency:String(body.currency||'').toUpperCase().slice(0,3),status:body.status||'pending',due:/^\d{4}-\d{2}-\d{2}$/.test(String(body.due||''))?body.due:''}],'Added by '+(auth.email||'team'));
+    await env.DB.prepare(`UPDATE lt_partner_ledger SET review='ok' WHERE client_id=? AND id=(SELECT MAX(id) FROM lt_partner_ledger WHERE client_id=?)`).bind(cid,cid).run();
+    return json({ok:true});
+  }
+  if(!Number.isInteger(id)||id<1)return json({error:'id is required'},400);
+  const row=await env.DB.prepare(`SELECT id FROM lt_partner_ledger WHERE id=? AND client_id=?`).bind(id,cid).first();
+  if(!row)return json({error:'Entry not found'},404);
+  const now=new Date().toISOString();
+  if(body.review!=null){
+    if(!['ok','dismiss'].includes(body.review))return json({error:'review must be ok or dismiss'},400);
+    await env.DB.prepare(`UPDATE lt_partner_ledger SET review=?,updated_at=? WHERE id=? AND client_id=?`).bind(body.review==='ok'?'ok':'dismissed',now,id,cid).run();
+  }
+  if(body.status!=null){
+    if(!AIR_LEDGER_STATUSES.includes(body.status))return json({error:'Unknown status'},400);
+    await env.DB.prepare(`UPDATE lt_partner_ledger SET status=?,review='ok',updated_at=? WHERE id=? AND client_id=?`).bind(body.status,now,id,cid).run();
+  }
+  if(body.amount!=null&&Number.isFinite(Number(body.amount)))await env.DB.prepare(`UPDATE lt_partner_ledger SET amount=?,updated_at=? WHERE id=? AND client_id=?`).bind(Math.max(0,Number(body.amount)),now,id,cid).run();
+  if(body.due!=null&&(body.due===''||/^\d{4}-\d{2}-\d{2}$/.test(String(body.due))))await env.DB.prepare(`UPDATE lt_partner_ledger SET due=?,updated_at=? WHERE id=? AND client_id=?`).bind(String(body.due),now,id,cid).run();
+  return json({ok:true});
+}
+// "Hand back to bot": the quiet ends, and the customer's last message (if nobody answered it) gets its reply.
+async function airOnHandBack(env,clientId,lead){
+  const c=await airClientFor(env,clientId);
+  if(!c||!airIsStyle(c)||c.bot_reply_disabled==='Yes')return;
+  const convId=String(lead.ConversationID||'');
+  await airStaffMark(env,clientId,convId,{handback:true});
+  const phone=String(lead.Phone||'');
+  if(!phone||!convId||(await airPartnerGet(env,clientId,phone))?.status==='partner')return;
+  const {results}=await env.DB.prepare(`SELECT role,content,ts FROM lead_messages WHERE lead_id=? ORDER BY ts DESC LIMIT 1`).bind(Number(lead.Id)).all().catch(()=>({results:[]}));
+  const last=results?.[0];
+  if(!last||last.role!=='user'||!String(last.content||'').trim()||Date.now()-Date.parse(last.ts||0)>23*3600000)return;
+  const state=await engineGetLeadState(env,clientId,phone,'Phone');
+  const st={...state,stage:'',lead:{...(state.lead||lead),Handover:'No'},convId};
+  const r=await engineHandleAirIndia(env,c,clientId,st,phone,String(lead.InboxId||''),String(last.content),'text');
+  if(!r?.turn)return;
+  if(r.turn.deliver){const t=await r.turn.deliver();if(typeof t==='string'&&t)await engineDeliverReply(env,c,clientId,convId,t,{mediaType:'text'});}
+  else if(r.turn.text)await engineDeliverReply(env,c,clientId,convId,r.turn.text,{mediaType:'text'});
+}
+// A message outside a live turn: free text inside the 24-hour window; the approved template
+// (Extras → template) outside it; else a private note for the team. Returns 'session' |
+// 'template' | 'team'.
+async function airReach(env,c,clientId,{phone,convId,inboxId,leadId,name},source){
+  const text=await airLocalize(env,c,source);
+  if(await airInWindow(env,leadId)){await engineDeliverReply(env,{...c,_airLang:''},clientId,convId,text,{mediaType:'text'});return 'session';}
+  const tpl=String(c.lt_airindia_template||'').trim();
+  const cr=airCreds(c,inboxId);
+  if(tpl&&cr?.wa_phone_id&&cr?.wa_token&&phone){
+    const param=s=>String(s||'').replace(/[\r\n\t]+/g,' ').replace(/ {4,}/g,'   ').trim().slice(0,1000);
+    const r=await fetch(`https://graph.facebook.com/v21.0/${cr.wa_phone_id}/messages`,{method:'POST',headers:{Authorization:`Bearer ${cr.wa_token}`,'Content-Type':'application/json'},
+      body:JSON.stringify({messaging_product:'whatsapp',to:String(phone).replace(/\D/g,''),type:'template',template:{name:tpl,language:{code:c.lt_airindia_template_lang||'en'},
+        components:[{type:'body',parameters:[{type:'text',text:param(name||'there')},{type:'text',text:param(text)}]}]}})}).catch(()=>null);
+    if(r?.ok){
+      await logWaTemplateSend(env,clientId,'airindia',{template:tpl,phone}).catch(()=>{});
+      await airTeamNote(c,convId,`📨 Sent with the "${tpl}" template (outside the 24-hour window): ${text}`);
+      return 'template';
+    }
+    await reportOpsError(env,'Airindia — template message refused',new Error(`HTTP ${r?.status||'?'} ${(await r?.text().catch(()=>'')||'').slice(0,300)}`),{clientId}).catch(()=>{});
+  }
+  await airTeamNote(c,convId,`⏰ Not sent — the customer is outside WhatsApp's 24-hour window${tpl?' and the template was refused':' and no template is set (Travel Settings → Chat Style → Airindia → Extras)'}. Please send this yourself:\n${source}`);
+  return 'team';
+}
+// The client with its Travel Settings, for timed work outside a webhook.
+async function airClientFor(env,clientId){
+  const base=await getClientById(env,clientId).catch(()=>null);
+  if(!base)return null;
+  return {...base,...await ltTravelSettingsStored(env,clientId,base).catch(()=>({}))};
+}
+// Every catalogue item with the names a customer may use for it.
+async function airCatalogueEntries(env,c,clientId){
+  const cache=new Map(),out=[];
+  for(const source of Object.keys(LT_PORTAL_SOURCES)){
+    const rows=await ltPortalListings(env,c,clientId,source,cache).catch(()=>[]);
+    for(const r of rows)out.push({source,id:r.id,title:r.title,description:r.description||'',terms:r.terms||[r.title]});
+  }
+  return out;
+}
+const airGap=env=>new Promise(r=>setTimeout(r,Math.max(0,Number(env.AIRINDIA_EXTRA_GAP_MS??3000))));
+// After a flight search: one line offering the destination's visa (Visa Catalogue), once per chat.
+async function airOfferVisa(env,c,clientId,convId,phone,inboxId,f){
+  if(!airExtraOn(c,'visa_offer')||c.bot_reply_disabled==='Yes')return false;
+  const st=await airLoad(env,clientId,phone).catch(()=>null);
+  if(st?.visaOffered)return false;
+  const words=airVisaWords(f.destination,ltAirportCityName);
+  if(!words)return false;
+  const all=await ltPortalListings(env,c,clientId,'visas',new Map()).catch(()=>[]);
+  if(!all.length)return false;
+  const m=ltVisaMatchRows(all,words);
+  if(!m.matched||!m.words.length||m.rows.length===all.length&&all.length>1)return false;
+  const row=m.rows[0];
+  if(st)await airSave(env,clientId,phone,{...st,visaOffered:true});
+  await airGap(env);
+  await ltSendPicker(env,c,clientId,convId,phone,inboxId,airVisaOfferText(row.title),AIR_VISA_ROWS(row));
+  return true;
+}
+// After a flight is chosen: matching hotels / packages / insurance from the catalogues, once.
+async function airOfferCrossSell(env,c,clientId,convId,phone,inboxId,f){
+  if(!airExtraOn(c,'cross_sell')||c.bot_reply_disabled==='Yes')return false;
+  const st=await airLoad(env,clientId,phone).catch(()=>null);
+  if(st?.crossOffered)return false;
+  const words=airVisaWords(f.destination,ltAirportCityName).split(' ').filter(Boolean);
+  if(!words.length)return false;
+  const hay=e=>`${e.title} ${e.description} ${(e.terms||[]).join(' ')}`.toLowerCase();
+  const items=(await airCatalogueEntries(env,c,clientId)).filter(e=>['packages','cars','special_fares'].includes(e.source)||AIR_CROSS_WORDS.test(e.title));
+  const hits=items.filter(e=>words.some(w=>hay(e).includes(w))||(/insurance/i.test(e.title))).slice(0,3);
+  if(!hits.length)return false;
+  if(st)await airSave(env,clientId,phone,{...st,crossOffered:true});
+  const city=/^[A-Z]{3}$/.test(f.destination)?ltAirportCityName(f.destination):f.destination;
+  const rows=[...hits.map(e=>({title:e.title,value:`${LT_PORTAL_PREFIX}${e.source}:${e.id}`})),{title:'No, thanks',value:`${AIR_PREFIX}nothanks`}];
+  const text=airCrossSellText(city);
+  const interactive=rows.length>3?{type:'list',body:{text},action:{button:'See options',sections:[{title:'Add to your trip',rows:rows.map(o=>({id:o.value,title:engineTruncateButtonTitle(o.title,24)}))}]}}:null;
+  await airGap(env);
+  await ltSendPicker(env,c,clientId,convId,phone,inboxId,text,rows,interactive?{interactive}:{});
+  return true;
+}
+// Travel within 7 days or 3+ travellers → the hot-lead alert to the assigned staff + a note.
+async function airHotAlert(env,c,clientId,{leadId,lead,phone,convId,inboxId},f){
+  if(!airExtraOn(c,'hot_alerts'))return false;
+  const why=airHotReason(f);
+  if(!why)return false;
+  await airTeamNote(c,convId,`🔥 Hot lead — ${why}. Call while they're interested.`);
+  if(leadId)await engineMaybeSendHotLeadAlert(env,c,clientId,leadId,lead,{...(lead||{}),Phone:phone||lead?.Phone||''},{reason:'hot_moment',detail:`🔥 ${why}`,inboxId:inboxId||lead?.InboxId||null}).catch(()=>{});
+  return true;
+}
+// Follow-ups once the customer has flights / a link in front of them, and the travel-day jobs.
+async function airScheduleAfterOffer(env,c,clientId,phone,{convId,inboxId,lang,details,best=0,currency='',flight='',followups=true}){
+  if(!details)return;
+  const base={convId:convId?String(convId):'',inboxId:inboxId?String(inboxId):'',lang:lang||'en',details,best,currency,flight,at:Date.now()};
+  if(followups&&airExtraOn(c,'followups')){
+    const [a,b]=AIR_FOLLOWUP_DELAYS_MS.map((d,i)=>Number(i?env.AIRINDIA_FOLLOWUP2_MS??d:env.AIRINDIA_FOLLOWUP1_MS??d));
+    await airJob(env,clientId,phone,'follow1',Date.now()+a,{...base,n:1});
+    await airJob(env,clientId,phone,'follow2',Date.now()+b,{...base,n:2});
+  }
+  const dep=Date.parse(`${details.date}T00:00:00Z`);
+  if(Number.isFinite(dep)){
+    await airJob(env,clientId,phone,'bookcheck',Date.now()+2*86400000,base);
+    if(airExtraOn(c,'trip_messages')){
+      if(dep-18*3600000>Date.now())await airJob(env,clientId,phone,'checkin',dep-18*3600000,base);
+      if(dep+3*3600000>Date.now())await airJob(env,clientId,phone,'safetrip',dep+3*3600000,base);
+    }
+  }
+}
+// The passenger details form (pax_form): a native WhatsApp form, else the questions as text.
+async function airSendPaxForm(env,c,clientId,convId,phone,inboxId){
+  if(c.bot_reply_disabled==='Yes')return '';
+  const {flowId,creds}=phone?await airEnsureFlow(env,c,clientId,inboxId,{kind:'pax'}):{};
+  const invite=airPaxInviteText();
+  if(flowId){
+    try{
+      const r=await fetch(`https://graph.facebook.com/v21.0/${creds.wa_phone_id}/messages`,{method:'POST',
+        headers:{Authorization:`Bearer ${creds.wa_token}`,'Content-Type':'application/json'},
+        body:JSON.stringify({messaging_product:'whatsapp',to:String(phone).replace(/[^\d]/g,''),type:'interactive',interactive:{
+          type:'flow',body:{text:(await airLocalize(env,c,invite)).slice(0,1024)},
+          action:{name:'flow',parameters:{flow_message_version:'3',flow_token:airFlowToken({clientId,convId,phone,inboxId}),
+            flow_id:flowId,flow_cta:'Add passengers',flow_action:'navigate',flow_action_payload:{screen:AIR_PAX_SCREEN}}}}})});
+      if(r.ok){await airTeamNote(c,convId,'🧾 Passenger details form sent to the customer.');return invite;}
+      await reportOpsError(env,'Airindia — passenger form send refused (sent as a message instead)',new Error(`HTTP ${r.status} ${(await r.text().catch(()=>'')).slice(0,300)}`),{clientId}).catch(()=>{});
+    }catch(e){await reportOpsError(env,'Airindia — passenger form send failed',e,{clientId}).catch(()=>{});}
+  }
+  const text=airPaxTextFallback();
+  if(convId)await engineDeliverReply(env,c,clientId,convId,text,{mediaType:'text'});
+  return text;
+}
+// 'manual' → only when the team tickets (no online checkout); 'always' → after every chosen flight.
+function airPaxWanted(c,{online=false}={}){
+  const m=String(c.lt_airindia_pax_form||'manual');
+  return m==='always'||(m==='manual'&&!online);
+}
+// The passenger form came back: a note for the team, the name / email on the lead, a thank-you.
+async function airPaxSubmitted(env,c,clientId,{phone,convId,inboxId=''},raw){
+  const p=airPaxClean(raw);
+  const state=await engineGetLeadState(env,clientId,phone,'Phone');
+  const conv=convId||state.lead?.ConversationID||null;
+  await airTeamNote(c,conv,airPaxNote(p));
+  if(state.leadId){
+    const qual={...(state.qualAnswers||{}),passenger_name:p.name,...(p.email?{passenger_email:p.email}:{})};
+    await engineUpsertLead(env,'PATCH',state.leadId,{QualAnswers:JSON.stringify(qual),...(p.email&&!state.lead?.Email?{Email:p.email}:{})}).catch(()=>{});
+  }
+  const custLang=await airCustomerLang(env,clientId,phone,'',true);
+  if(conv)await engineDeliverReply(env,{...c,_airLang:airExtraOn(c,'match_language')&&custLang!=='en'?custLang:''},clientId,conv,AIR_PAX_DONE_TEXT,{mediaType:'text'});
+}
+// ── Timed jobs (15-minute cron) ─────────────────────────────────────────────
+export async function airRunDueJobs(env,{limit=40}={}){
+  if(!env.DB)return 0;
+  await airExtrasSchema(env);
+  const {results}=await env.DB.prepare(`SELECT client_id,phone,kind,due_at,payload_json FROM lt_airindia_jobs WHERE due_at<=? ORDER BY due_at LIMIT ?`).bind(Date.now(),limit).all();
+  let n=0;
+  for(const job of results||[]){
+    const p=ltJson(job.payload_json,{});
+    let next=null;
+    try{next=await airRunJob(env,job,p);}catch(e){await reportOpsError(env,`Airindia — ${job.kind} job failed`,e,{clientId:job.client_id}).catch(()=>{});}
+    if(next&&next.at)await env.DB.prepare(`UPDATE lt_airindia_jobs SET due_at=?,payload_json=? WHERE client_id=? AND phone=? AND kind=? AND due_at=?`)
+      .bind(Math.round(next.at),JSON.stringify(next.payload||p),job.client_id,job.phone,job.kind,job.due_at).run();
+    else await env.DB.prepare(`DELETE FROM lt_airindia_jobs WHERE client_id=? AND phone=? AND kind=? AND due_at=?`).bind(job.client_id,job.phone,job.kind,job.due_at).run();
+    n++;
+  }
+  return n;
+}
+// Runs one job. Returns {at, payload} to run it again later, or null when it is done.
+async function airRunJob(env,job,p){
+  const clientId=job.client_id,phone=job.phone;
+  const c0=await airClientFor(env,clientId);
+  if(!c0||!airIsStyle(c0)||c0.bot_reply_disabled==='Yes')return null;
+  const c={...c0,_airLang:p.lang||''};
+  const state=await engineGetLeadState(env,clientId,phone,'Phone');
+  const convId=p.convId||state.lead?.ConversationID||'',inboxId=p.inboxId||state.lead?.InboxId||'';
+  const who={phone,convId,inboxId,leadId:state.leadId,name:String(state.lead?.Name||'').split(' ')[0]};
+  const booked=airIsBookedLead(state.lead);
+  const handedOver=state.stage==='human_handover'||state.lead?.Handover==='Yes';
+  const f=p.details;
+  if(job.kind==='bookcheck'){if(booked)await airEvent(env,clientId,phone,'booked');return null;}
+  if(job.kind==='checkin'||job.kind==='safetrip'){
+    if(!booked||!airExtraOn(c,'trip_messages'))return null;
+    await airEvent(env,clientId,phone,'booked');
+    await airReach(env,c,clientId,who,job.kind==='checkin'?airCheckinText(f,p.flight):airSafeTripText());
+    return null;
+  }
+  // A partner never gets customer messages; a chat a teammate is in gets no automatic ones.
+  const partner=airExtraOn(c,'partners')?await airPartnerGet(env,clientId,phone):null;
+  if(partner&&partner.status!=='customer')return null;
+  if(['follow1','follow2','alert'].includes(job.kind)&&await airStaffActiveAt(env,c,clientId,{convId,leadId:state.leadId,lead:state.lead}))return job.kind==='alert'?{at:Date.now()+Number(env.AIRINDIA_ALERT_EVERY_MS??86400000)}:null;
+  if(job.kind==='follow1'||job.kind==='follow2'){
+    if(!airExtraOn(c,'followups')||booked||handedOver)return null;
+    const st=await airLoad(env,clientId,phone).catch(()=>null);
+    if(!st||!AIR_FOLLOWUP_STEPS.includes(st.step)||JSON.stringify(st.details)!==JSON.stringify(f))return null;
+    // Still chatting: try again a little later (never on top of a live conversation).
+    if(Date.now()-await airLastInboundAt(env,state.leadId)<25*60000)return {at:Date.now()+30*60000};
+    if(!await airInWindow(env,state.leadId))return null;
+    let next={...st},price='',was='',dropped=false,changed=false;
+    if(['flights','chosen'].includes(st.step)){
+      const found=await airSearchFlights(env,c,clientId,f).catch(()=>null);
+      if(found?.offers?.length){
+        const best=airBestOffer(found.offers),prev=Number(p.best)||Number(airBestOffer(st.offers)?.total)||0;
+        if(st.step==='chosen'){
+          const key=airFlightNo(st.offers?.[st.chosen]||{});
+          const idx=found.offers.findIndex(o=>airFlightNo(o)===key);
+          if(idx>=0){
+            const o=found.offers[idx],old=Number(st.offers?.[st.chosen]?.total)||0;
+            const url=await ltChatCheckoutLink(env,clientId,o,{phone,adults:f.adults,children:f.children,infants:f.infants}).catch(()=>'');
+            next={...st,offers:found.offers,chosen:idx,url:url||st.url,showFares:found.showFares};
+            if(found.showFares!==false){price=airMoney(Number(o.total),o.currency);dropped=airIsPriceDrop(o.total,old);was=dropped?airMoney(old,o.currency):'';}
+          }else{next={...st,step:'flights',offers:found.offers,showFares:found.showFares,chosen:undefined,url:undefined};changed=true;}
+        }else{
+          next={...st,offers:found.offers,showFares:found.showFares};
+          if(found.showFares!==false&&best){price=airMoney(Number(best.total),best.currency);dropped=airIsPriceDrop(best.total,prev);was=dropped?airMoney(prev,best.currency):'';}
+        }
+      }
+    }
+    await airSave(env,clientId,phone,{...next,t:Date.now()});
+    await engineDeliverReply(env,c,clientId,convId,changed?AIR_FARE_CHANGED_TEXT:airFollowupText(p.n||1,f,{price,was,dropped}),{mediaType:'text'});
+    await airSendStep(env,c,clientId,convId,phone,inboxId,next,{lang:p.lang||'en'});
+    await airTeamNote(c,convId,`⏰ Follow-up ${p.n||1} sent — the customer saw ${st.step==='portal'?'the booking link':'flights'} and hadn't booked.`);
+    return null;
+  }
+  if(job.kind==='alert'){
+    if(!airExtraOn(c,'price_alerts')||booked)return null;
+    const dep=Date.parse(`${f?.date}T00:00:00Z`);
+    if(!Number.isFinite(dep)||dep<Date.now()||Date.now()-Number(p.at||0)>30*86400000)return null;
+    const every=Number(env.AIRINDIA_ALERT_EVERY_MS??86400000);
+    const found=await airSearchFlights(env,c,clientId,f).catch(()=>null);
+    const best=airBestOffer(found?.offers);
+    if(!best||!airIsPriceDrop(best.total,p.best))return {at:Date.now()+every};
+    const text=airAlertDropText(f,airMoney(Number(best.total),best.currency),airMoney(Number(p.best),best.currency));
+    const how=await airInWindow(env,state.leadId)?'session':'';
+    if(how){
+      await airSave(env,clientId,phone,{step:'flights',details:f,offers:found.offers,showFares:found.showFares,muted:false,t:Date.now()});
+      await engineDeliverReply(env,c,clientId,convId,text,{mediaType:'text'});
+      await airSendStep(env,c,clientId,convId,phone,inboxId,{step:'flights',details:f,offers:found.offers,showFares:found.showFares},{lang:p.lang||'en'});
+    }else await airReach(env,c,clientId,who,text.replace(/\n.*$/s,'')+' Reply here to book.');
+    return {at:Date.now()+every,payload:{...p,best:Number(best.total)}};
+  }
+  return null;
+}
+// GET /live-travel/airindia/report?days=7 → {days, funnel[], unanswered[]}
+// POST /live-travel/airindia/unanswered {id, answer} → saved; {id, dismiss:true} → hidden.
+// POST /live-travel/airindia/template → creates the trip-update template and saves its name.
+export const AIR_UPDATE_TEMPLATE={name:'trip_update_v1',category:'UTILITY',language:'en',
+  body:'Hi {{1}}, here is an update about your trip:\n\n{{2}}\n\nReply here if you have any questions.',example:['Asha','Your flight AUH to TBS on 25 Dec is now AED 720.']};
+async function handleAirReport(request,env){
+  const auth=await ltAuth(request,env); if(!auth)return json({error:'Invalid or expired session'},401);
+  await airExtrasSchema(env);
+  const path=new URL(request.url).pathname;
+  if(request.method==='POST'&&path.endsWith('/template')){
+    const c=await getClientById(env,auth.cid);
+    if(!c)return json({error:'Client not found'},404);
+    const res=await createPresetWaTemplate(env,c,auth.cid,AIR_UPDATE_TEMPLATE);
+    const data=await res.clone().json().catch(()=>({}));
+    if(res.status===200){
+      const cur=await ltTravelSettingsStored(env,auth.cid,c);
+      await ltTravelSettingsSave(env,auth.cid,ltTravelSettingsNormalize({...cur,lt_airindia_template:AIR_UPDATE_TEMPLATE.name,lt_airindia_template_lang:AIR_UPDATE_TEMPLATE.language}),auth.email);
+    }
+    return json(data,res.status);
+  }
+  if(request.method==='POST'){
+    const body=await request.json().catch(()=>({}));
+    const id=Number(body.id);
+    if(!Number.isInteger(id)||id<1)return json({error:'id is required'},400);
+    const row=await env.DB.prepare(`SELECT question FROM lt_airindia_unanswered WHERE id=? AND client_id=?`).bind(id,Number(auth.cid)).first();
+    if(!row)return json({error:'Question not found'},404);
+    if(body.dismiss===true){
+      await env.DB.prepare(`UPDATE lt_airindia_unanswered SET status='dismissed' WHERE client_id=? AND lower(question)=lower(?) AND status='open'`).bind(Number(auth.cid),row.question).run();
+      return json({ok:true,status:'dismissed'});
+    }
+    const answer=String(body.answer||'').replace(/\r/g,'').trim().slice(0,600);
+    if(!answer)return json({error:'Type the answer first'},400);
+    await env.DB.prepare(`UPDATE lt_airindia_unanswered SET status='answered',answer=? WHERE id=? AND client_id=?`).bind(answer,id,Number(auth.cid)).run();
+    await env.DB.prepare(`UPDATE lt_airindia_unanswered SET status='dismissed' WHERE client_id=? AND lower(question)=lower(?) AND status='open'`).bind(Number(auth.cid),row.question).run();
+    return json({ok:true,status:'answered'});
+  }
+  const days=Math.min(90,Math.max(1,parseInt(new URL(request.url).searchParams.get('days')||'7',10)||7));
+  const since=new Date(Date.now()-(days-1)*86400000).toISOString().slice(0,10);
+  const {results:ev}=await env.DB.prepare(`SELECT step,COUNT(DISTINCT phone) AS n FROM lt_airindia_events WHERE client_id=? AND day>=? GROUP BY step`).bind(Number(auth.cid),since).all();
+  const counts=Object.fromEntries((ev||[]).map(r=>[r.step,Number(r.n)||0]));
+  const {results:un}=await env.DB.prepare(`SELECT MIN(id) AS id,question,MAX(topic) AS topic,COUNT(*) AS n,MAX(at) AS at FROM lt_airindia_unanswered WHERE client_id=? AND status='open' AND at>=? GROUP BY lower(question) ORDER BY n DESC,at DESC LIMIT 30`).bind(Number(auth.cid),since).all();
+  const {results:ans}=await env.DB.prepare(`SELECT id,question,answer FROM lt_airindia_unanswered WHERE client_id=? AND status='answered' ORDER BY id DESC LIMIT 20`).bind(Number(auth.cid)).all();
+  return json({days,funnel:airFunnelRows(counts),unanswered:(un||[]).map(r=>({id:r.id,question:r.question,topic:r.topic||'',count:Number(r.n)||1,at:r.at})),answered:ans||[]});
 }
 // Travel Settings → Chat Style "Airindia". Returns null when the style is off (or for opt-out words
 // or media); {turn} for a reply; {silent:true} for no reply (a chat with the team, or
@@ -27253,6 +28884,13 @@ export async function airStaffLinkRun(env,{clientId,phone,convId,inboxId='',stam
 // the team gets a private note. A catalogue item tapped from a list: its photos, video and PDF,
 // then its details.
 export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,userText,mediaType,ctx=null){
+  const r=await engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userText,mediaType,ctx);
+  // A reply the pipeline sends itself (no deliver): in the customer's language too.
+  if(r?.turn&&!r.turn.deliver&&r.turn.text&&r.turn._airLang)
+    r.turn.text=await airLocalize(env,{...c,_airLang:r.turn._airLang},r.turn.text);
+  return r;
+}
+async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userText,mediaType,ctx=null){
   // A voice note arrives here as its transcript and is answered like a typed message; a failed /
   // silent recording (a SYSTEM NOTE, not the customer's words) is left to the normal bot.
   if(!airIsStyle(c)||!['text','voice'].includes(mediaType))return null;
@@ -27262,12 +28900,35 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
   const convId=state.convId,today=new Date(),human=c.handover_enabled!=='No';
   const lang=engineScriptLang(text)||engineSessionLanguage(state?.activeHistory,text,c.language||'en')||c.language||'en';
   const agency=c.lt_flyindo_agency_name||c.client_name||'';
+  // Extras → match_language: every message this turn sends goes in the customer's language.
+  const custLang=await airCustomerLang(env,clientId,phone,text,/^[A-Z_]{2,12}:/.test(text)||!!airTapValue(text,{human}));
+  c={...c,_airLang:airExtraOn(c,'match_language')&&custLang!=='en'?custLang:''};
   let st=await airLoad(env,clientId,phone).catch(()=>null);
   // Handed to the team (agent request, repeated question, no portal link): the bot stays silent —
   // no reply and no flow — until the team hands the chat back.
   if(state.stage==='human_handover'||state.lead?.Handover==='Yes')return {silent:true};
-  const d=airDecide(st,text,{human,today});
-  const base={route:'travel_airindia',next:state.stage||'new',preserveCrmStage:true,lang,historyUserText:text,qualAnswers:state.qualAnswers||{}};
+  // A partner / supplier (payments, settlements, ticket counts, forwarded fares) never gets the
+  // booking flow: a note and ledger entries for the team instead. A newly spotted one waits for a
+  // person's ✓ ("/partner" or Travel Settings → 🤝 Partners) — the bot stays quiet meanwhile.
+  if(airExtraOn(c,'partners')&&phone){
+    const pr=await airPartnerGet(env,clientId,phone);
+    if(pr&&pr.status!=='customer')return await airPartnerTurn(env,c,clientId,state,phone,text,{known:pr});
+    if(!pr&&!/^[A-Z_]{2,12}:/.test(text)&&airLooksPartnerTalk(text)){
+      const chk=await airPartnerCheck(env,c,state,text).catch(()=>null);
+      if(chk?.partner)return await airPartnerTurn(env,c,clientId,state,phone,text,{check:chk});
+    }
+  }
+  // A teammate wrote in this chat within the quiet hours (Extras → staff_quiet): they have it.
+  if(await airStaffActiveAt(env,c,clientId,{convId,leadId:state.leadId,lead:state.lead}))return {silent:true,reason:'staff-active'};
+  // A row of the agency's WhatsApp menu (Travel Settings → 💬 WhatsApp Menu), tapped or its title
+  // typed: handled here, the way that row is set up.
+  let menuItem=null;
+  if(/^TMENU:/i.test(text)||text.length<=30){
+    const lm=await ltMenuLoad(env,clientId).catch(()=>null);
+    if(lm?.enabled){const it=ltMenuMatch(lm,text);if(it&&(/^TMENU:/i.test(text)||ltMenuRowTitle(it).toLowerCase()===text.toLowerCase()||it.title.toLowerCase()===text.toLowerCase()))menuItem=it;}
+  }
+  const d=menuItem?{type:'menu_item'}:airDecide(st,text,{human,today,isPlace:airPlaceKnown,isCountry:v=>!!airPlaceCountry(v)});
+  const base={route:'travel_airindia',next:state.stage||'new',preserveCrmStage:true,lang,historyUserText:text,qualAnswers:state.qualAnswers||{},...(c._airLang?{_airLang:c._airLang}:{})};
   const picker=(t,rows,o={})=>()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,t,rows,o);
   // A short answer now, the current step again AIR_FLOW_DELAY_MS later.
   const stamp=Date.now();
@@ -27284,20 +28945,72 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
   // silent from then on.
   const handoverTurn=async()=>{
     await airClear(env,clientId,phone);
-    const t=airHandoverText(lang,c.lt_airindia_handover_text);
+    const t=airHandoverText(lang,c.lt_airindia_handover_text)+airClosedSuffix(c);
     return {turn:{...base,route:'human',next:'human_handover',preserveCrmStage:false,intent:'WANTS_HUMAN',text:t,
       deliver:async()=>{await engineDeliverReply(env,c,clientId,convId,t,{mediaType:'text',langCode:lang});await engineSendHandoverLabel(c,convId);return null;}}};
+  };
+  // The Travel Details form — or, for a returning customer (Extras → repeat), "Same route again?".
+  // The search itself: the flights with the pick list (or the booking link / the team when there are
+  // no live fares). Runs as soon as the trip is complete — no "Shall I check?" step in between.
+  // more = {turn, deliver}: extra turn fields (the lead's trip details) and a step run before the flights.
+  const searchTurn=async(f,{more=null}={})=>{
+    const add=t=>more?{...t,...more.turn,text:t.text,deliver:t.deliver,...(t.route?{route:t.route,next:t.next,preserveCrmStage:false}:{})}:t;
+    const found=await airSearchFlights(env,c,clientId,f).catch(e=>{reportOpsError(env,'Airindia flight search failed',e,{clientId}).catch(()=>{});return null;});
+    if(found?.offers?.length){
+      await airSave(env,clientId,phone,{step:'flights',details:f,offers:found.offers,showFares:found.showFares,muted:false});
+      // One short message: the flights, one per line, with the pick list under it.
+      const list=airFlightsText(found.offers,f,{showFares:found.showFares,money:airMoney});
+      const rows=airFlightRowsFor(c,found.offers,found.showFares);
+      const interactive={type:'list',body:{text:list.slice(0,1024)},action:{button:'Choose flight',sections:[{title:'Flights',rows:rows.map(r=>({id:r.value,title:r.title,...(r.description?{description:r.description}:{})}))}]}};
+      return {turn:add({...base,text:list,deliver:async()=>{
+        if(more?.deliver)await more.deliver();
+        await ltSendPicker(env,c,clientId,convId,phone,inboxId,list,rows,{interactive});
+        // 🔎 See more flights: the booking portal with this search filled in, under the fares.
+        await airSendSeeMore(env,c,clientId,convId,phone,inboxId,f);
+        await airEvent(env,clientId,phone,'flights');
+        const best=airBestOffer(found.offers);
+        await airScheduleAfterOffer(env,c,clientId,phone,{convId,inboxId,lang:custLang,details:f,best:Number(best?.total)||0,currency:best?.currency||''});
+        await airOfferVisa(env,c,clientId,convId,phone,inboxId,f);
+        return null;
+      }})};
+    }
+    // No live fares (not connected, no airport code, nothing found): the portal link, or the team.
+    await airSave(env,clientId,phone,{step:'portal',details:f,muted:false});
+    const note=found?'Couldn\'t find flights online for this 🙁':'';
+    const hasLink=!!airPortalLink(c.lt_airindia_portal_url,f,{phone,clientId});
+    return {turn:add({...base,text:(note?note+'\n':'')+airCheckoutText(f,{hasLink,lang,handover:c.lt_airindia_handover_text}),...(hasLink?{}:{route:'human',next:'human_handover',preserveCrmStage:false}),
+      deliver:async()=>{
+        if(more?.deliver)await more.deliver();
+        await airSendCheckout(env,c,clientId,convId,phone,inboxId,f,lang,{note});
+        if(hasLink){await airEvent(env,clientId,phone,'checkout');await airScheduleAfterOffer(env,c,clientId,phone,{convId,inboxId,lang:custLang,details:f});}
+        else{await airScheduleAfterOffer(env,c,clientId,phone,{convId,inboxId,lang:custLang,details:f,followups:false});if(airPaxWanted(c,{online:false}))await airSendPaxForm(env,c,clientId,convId,phone,inboxId);}
+        await airOfferVisa(env,c,clientId,convId,phone,inboxId,f);
+        return null;
+      }})};
+  };
+  const formTurn=async({fresh=false,b=base}={})=>{
+    const r=!fresh&&airExtraOn(c,'repeat')?airLastRoute(state.qualAnswers):null;
+    if(r){
+      await airSave(env,clientId,phone,{step:'repeat_ask',repeat:r,muted:false});
+      const t=airRepeatText(r);
+      return {turn:{...b,text:t,deliver:()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,t,AIR_REPEAT_BUTTONS)}};
+    }
+    await airSave(env,clientId,phone,{step:'form',muted:false});
+    const turn={...b,text:''};
+    turn.deliver=async()=>{turn.text=await airSendForm(env,c,clientId,convId,phone,inboxId);return null;};
+    return {turn};
   };
   // Catalogue lists (Visa Catalogue, packages, Umrah groups, attestation, cars, fares): the same
   // rows and detail cards as the travel menu's lists. A typed product question gets the matching
   // items; nothing specific → everything in that list.
-  const catalogueTurn=async(source)=>{
+  const catalogueTurn=async(source,{all:everything=false}={})=>{
     const meta=LT_PORTAL_SOURCES[source];
     if(!meta)return null;
     const all=await ltPortalListings(env,c,clientId,source,new Map()).catch(()=>[]);
     if(!all.length)return null;
     let rows=all,matched=true,words=[];
-    if(source==='packages'){
+    if(everything){}
+    else if(source==='packages'){
       const pk=await taReadRecords(env,c,clientId,'packages').catch(()=>[]);
       const hit=taPackagesByKeyword(pk,text);
       const one=hit.length?null:taFindPackageInText(pk,text);
@@ -27324,24 +29037,76 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
     const pkg=(await taReadRecords(env,c,clientId,'packages').catch(()=>[])).find(p=>taPkgId(p)===String(id))||null;
     return {bookUrl:pkg?taPackageBookingUrl(pkg):'',pkg};
   };
-  switch(d.type){
-    case 'portal':{
-      const meta=LT_PORTAL_SOURCES[d.source];
-      const row=meta?(await ltPortalListings(env,c,clientId,d.source,new Map()).catch(()=>[])).find(r=>r.id===d.id):null;
+  // A catalogue item, opened: its photos / video / PDF with its details, then how to book it.
+  const portalTurn=async(source,itemId)=>{
+      const meta=LT_PORTAL_SOURCES[source];
+      const row=meta?(await ltPortalListings(env,c,clientId,source,new Map()).catch(()=>[])).find(r=>r.id===itemId):null;
       if(!row)return backTurn(`Sorry, that ${meta?.noun||'item'} is no longer available 🙏`);
-      const {bookUrl,pkg}=await airItemBooking(d.source,row.id);
-      await airSave(env,clientId,phone,{...keep,t:stamp,lastItem:{source:d.source,id:row.id,title:row.title}});
+      const {bookUrl,pkg}=await airItemBooking(source,row.id);
+      await airSave(env,clientId,phone,{...keep,t:stamp,lastItem:{source:source,id:row.id,title:row.title}});
       const detail=row.detail||row.title;
       // Its photos, video and PDF, then its details, then how to book: the package's own booking
       // link when it has one, else ✅ Book Now (the booking details, then the team).
       return {turn:{...base,text:detail,serviceCategory:meta.category,deliver:async()=>{
-        if(row.media?.length&&convId)await airSendCatalogueMedia(env,c,clientId,convId,row);
-        await engineDeliverReply(env,c,clientId,convId,detail,{mediaType:'text',langCode:lang});
+        // The details go as the PDF's caption (or the first photo / video's); as a message only
+        // when there is no file, the caption is too long, or that file couldn't be sent.
+        // WhatsApp delivers uploaded files more slowly than text: each text after the files waits a
+        // moment, so neither the details nor the booking question arrive before the PDF / video.
+        const gap=()=>new Promise(r=>setTimeout(r,Math.max(0,Number(env.AIRINDIA_MEDIA_GAP_MS??4000))));
+        const m=row.media?.length&&convId?await airSendCatalogueMedia(env,c,clientId,convId,row,{details:detail}):{captioned:false};
+        if(!m.captioned){if(row.media?.length)await gap();await engineDeliverReply(env,c,clientId,convId,detail,{mediaType:'text',langCode:lang});}
+        if(row.media?.length)await gap();
         if(bookUrl)await engineSendTravelCheckoutCta(env,c,clientId,convId,phone,bookUrl,inboxId,taPackageBookingCta(pkg));
-        else await ltSendPicker(env,c,clientId,convId,phone,inboxId,AIR_BOOK_PROMPT,[{title:'✅ Book Now',value:`${LT_ENQUIRE_PREFIX}${d.source}:${row.id}`},{title:'📋 Menu',value:`${AIR_PREFIX}menu`}]);
+        else await ltSendPicker(env,c,clientId,convId,phone,inboxId,AIR_BOOK_PROMPT,[{title:'✅ Book Now',value:`${LT_ENQUIRE_PREFIX}${source}:${row.id}`},{title:'📋 Menu',value:`${AIR_PREFIX}menu`}]);
         return null;
       }}};
+  };
+  // Every catalogue item with the names a customer may use for it (airMatchCatalogue).
+  const catalogueEntries=async()=>{
+    const cache=new Map(),out=[];
+    for(const source of Object.keys(LT_PORTAL_SOURCES)){
+      const rows=await ltPortalListings(env,c,clientId,source,cache).catch(()=>[]);
+      for(const r of rows)out.push({source,id:r.id,title:r.title,terms:r.terms||[r.title]});
     }
+    return out;
+  };
+  // What the customer typed names a catalogue item: one clear item → open it; doubtful → ask
+  // with buttons (taps open the item). null when nothing in the catalogues fits.
+  const matchTurn=async()=>{
+    if(/\b(?:flights?|tickets?|air\s*fares?)\b/i.test(text))return null;
+    const m=airMatchCatalogue(await catalogueEntries(),text);
+    if(!m)return null;
+    if(m.sure)return portalTurn(m.sure.source,m.sure.id);
+    await airSave(env,clientId,phone,{...keep,t:stamp});
+    const q=airMatchQuestion(m.options,m.typo);
+    const rows=m.options.map(o=>({title:o.title,value:`${LT_PORTAL_PREFIX}${o.source}:${o.id}`}));
+    if(rows.length<=2)rows.push({title:'📋 Menu',value:`${AIR_PREFIX}menu`});
+    const interactive=rows.length>3?{type:'list',body:{text:q},action:{button:'Choose',sections:[{title:'Did you mean',
+      rows:rows.map(o=>({id:o.value,title:engineTruncateButtonTitle(o.title,24)}))}]}}:null;
+    return {turn:{...base,text:q,deliver:()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,q,rows,interactive?{interactive}:{})}};
+  };
+  switch(d.type){
+    case 'menu_item':{
+      const it=menuItem,meta=LT_PORTAL_SOURCES[it.source]||{};
+      const mBase={...base,historyUserText:ltMenuRowTitle(it),serviceCategory:it.category||meta.category||''};
+      if(it.action==='flight_search')return formTurn({b:mBase});
+      if(it.action==='portal'){
+        const t=await catalogueTurn(it.source,{all:true});
+        if(t){t.turn.historyUserText=mBase.historyUserText;if(mBase.serviceCategory)t.turn.serviceCategory=mBase.serviceCategory;return t;}
+        return backTurn(`We have no ${String(it.title||'items').toLowerCase()} listed right now 🙏 Tell us what you're looking for and our team will help.`);
+      }
+      if(it.action==='handover')return human?handoverTurn():backTurn(it.message||'Our team will reply here shortly 🙏');
+      if(it.action==='my_bookings')return backTurn(await ltMenuBookingsText(env,clientId,phone,state.leadId).catch(()=>'No bookings found for this number yet.'));
+      if(it.action==='link'&&it.url){
+        const msg=it.message||it.description||it.title;
+        return {turn:{...mBase,text:`${msg}\n${it.url}`,deliver:async()=>{
+          const interactive={type:'cta_url',body:{text:String(msg).slice(0,1024)},action:{name:'cta_url',parameters:{display_text:engineTruncateButtonTitle(it.button_text||'Open',20),url:it.url}}};
+          await ltSendPicker(env,c,clientId,convId,phone,inboxId,`${msg}\n${it.url}`,[],{interactive});return null;}}};
+      }
+      return backTurn(it.message||`Please tell us a little more about your ${it.title} request and our team will help you 🙂`);
+    }
+    case 'portal':
+      return portalTurn(d.source,d.id);
     case 'enquire':{
       const meta=LT_PORTAL_SOURCES[d.source];
       const row=meta?(await ltPortalListings(env,c,clientId,d.source,new Map()).catch(()=>[])).find(r=>r.id===d.id):null;
@@ -27362,7 +29127,7 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
     case 'enquiry_details':{
       const e=st.enquiry,meta=LT_PORTAL_SOURCES[e.source]||{};
       await airSave(env,clientId,phone,{...keep,step:keep.prevStep||'menu',enquiry:null,prevStep:null});
-      const t=airEnquiryDoneText(e.title);
+      const t=airEnquiryDoneText(e.title)+airClosedSuffix(c);
       const qual={...(state.qualAnswers||{}),booking_item:e.title,booking_details:text.slice(0,500),...(e.destination?{destination:e.destination}:{})};
       return {turn:{...base,route:'human',next:'human_handover',preserveCrmStage:false,intent:'BOOKING',serviceCategory:meta.category||'Package',text:t,qualAnswers:qual,
         ...(e.destination?{tripRequest:{complete:true,force:true,notes:[`Booking request: ${e.title}`,`Customer: ${text.slice(0,300)}`],service:meta.category||'Package'}}:{}),
@@ -27376,19 +29141,37 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
         }}};
     }
     case 'welcome':{
+      // A first message that names a catalogue item ("DESERT SAFARI") gets that item, not a bare welcome.
+      if(!d.resume&&!airIsMenuWord(text)){
+        await airSave(env,clientId,phone,{step:'menu',muted:false});
+        keep.step='menu';
+        const mt=await matchTurn().catch(()=>null);
+        if(mt)return mt;
+      }
       await airSave(env,clientId,phone,{step:'menu',muted:false});
       const t=d.resume?'How can I help? Tap *Menu* or just ask 👇':airWelcomeText(agency,c.lt_airindia_bot_name);
-      return {turn:{...base,text:t,deliver:picker(t,airMenuRows({human}),{button:'Menu',section:'Topics'})}};
+      await airEvent(env,clientId,phone,'menu');
+      return {turn:{...base,text:t,deliver:()=>airSendMenu(env,c,clientId,convId,phone,inboxId,t,{human})}};
     }
     case 'booking':{
       await airSave(env,clientId,phone,{step:'booking',muted:false});
       return {turn:{...base,text:AIR_BOOKING_TEXT,deliver:picker(AIR_BOOKING_TEXT,airBookingRows())}};
     }
-    case 'form':{
-      await airSave(env,clientId,phone,{step:'form',muted:false});
-      const turn={...base,text:''};
-      turn.deliver=async()=>{turn.text=await airSendForm(env,c,clientId,convId,phone,inboxId);return null;};
-      return {turn};
+    case 'form':
+      return formTurn({fresh:!!d.fresh});
+    case 'repeat':{
+      await airSave(env,clientId,phone,{step:'repeat_date',repeat:st.repeat,muted:false});
+      return {turn:{...base,text:AIR_REPEAT_DATE_TEXT}};
+    }
+    case 'nothanks':
+      return backTurn('No problem 👍');
+    case 'alert':{
+      const best=airBestOffer(st.offers);
+      await airSave(env,clientId,phone,{...keep,t:stamp});
+      if(!airExtraOn(c,'price_alerts')||!best||st.showFares===false)return backTurn('Sure 👍 Our team will keep an eye on the fares for you.');
+      await airJob(env,clientId,phone,'alert',Date.now()+Number(env.AIRINDIA_ALERT_EVERY_MS??86400000),
+        {convId:convId?String(convId):'',inboxId:inboxId?String(inboxId):'',lang:custLang,details:st.details,best:Number(best.total),currency:best.currency||'',at:Date.now()});
+      return {turn:{...base,text:airAlertSetText(st.details,airMoney(Number(best.total),best.currency))}};
     }
     case 'agent':
       return handoverTurn();
@@ -27398,38 +29181,63 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
       const answer=ai?.known?ai.answer:'Our staff will share the details shortly 🙏';
       return backTurn(answer);
     }
+    // Part of the trip so far ("a ticket for Georgia"): remember it, ask only for what is missing.
+    case 'slots':{
+      await airSave(env,clientId,phone,{step:'form',muted:false,partial:d.partial});
+      return {turn:{...base,intent:'BOOKING',serviceCategory:'Air Ticket',text:airAskFor(d.partial,{label:airPlaceSay,pick:airPlacePick(d.partial)})}};
+    }
+    // "Any cheaper?", "non-stop?", "morning flight?" → answered from the flights shown, with the list again.
+    case 'offers_q':{
+      const showFares=st.showFares!==false;
+      const answer=airOffersAnswer(st.offers,st.details,text,{showFares,money:airMoney});
+      await airSave(env,clientId,phone,{...keep,t:stamp});
+      const rows=airFlightRowsFor(c,st.offers,showFares);
+      const interactive={type:'list',body:{text:answer.slice(0,1024)},action:{button:'Choose flight',sections:[{title:'Flights',rows:rows.map(r=>({id:r.value,title:r.title,...(r.description?{description:r.description}:{})}))}]}};
+      return {turn:{...base,text:answer,deliver:async()=>{await ltSendPicker(env,c,clientId,convId,phone,inboxId,answer,rows,{interactive});return null;}}};
+    }
     case 'details':{
-      const f=airResolvePlaces(d.details),miss=airMissing(f,today);
+      // A country with several airports ("UAE") → which city, keeping everything else they said.
+      const pick=airPlacePick(d.details);
+      const f=pick?d.details:airResolvePlaces(d.details),miss=pick?['pick']:airMissing(f,today);
       if(miss.length){
-        await airSave(env,clientId,phone,{step:'form',muted:false});
-        const t=airMissingText(miss,f);
-        return {turn:{...base,text:t}};
+        // What they did send is kept: the next reply ("10/7/2027", "2 adults", "Dubai") only adds to it.
+        await airSave(env,clientId,phone,{step:'form',muted:false,partial:{...d.details,...(miss.includes('date_past')||miss.includes('date_too_far')?{date:''}:{})}});
+        const t=miss.every(m=>['origin','destination','date','pick'].includes(m))?airAskFor(d.details,{label:airPlaceSay,pick}):airMissingText(miss,f);
+        return {turn:{...base,intent:'BOOKING',serviceCategory:'Air Ticket',text:t}};
       }
-      await airSave(env,clientId,phone,{step:'confirm',details:f,muted:false});
+      // Everything is there (route, date, travellers) → the fares straight away; nothing asked again.
       const qual={...(state.qualAnswers||{}),...airQualAnswers(f)};
-      const turn={...base,text:'',qualAnswers:qual,intent:'BOOKING',serviceCategory:'Flight Ticket',tripRequest:{complete:true,force:true,notes:airSummaryLines(f),service:'Flight Ticket'}};
-      turn.deliver=async()=>{turn.text=await airSendSearchCard(env,c,clientId,convId,phone,inboxId,f);return null;};
-      return {turn};
+      return searchTurn(f,{more:{turn:{qualAnswers:qual,intent:'BOOKING',serviceCategory:'Flight Ticket',tripRequest:{complete:true,force:true,notes:airSummaryLines(f),service:'Flight Ticket'}},
+        deliver:()=>airHotAlert(env,c,clientId,{leadId:state.leadId,lead:state.lead,phone,convId,inboxId},f)}});
     }
-    case 'proceed':{
-      const f=st.details;
-      const found=await airSearchFlights(env,c,clientId,f).catch(e=>{reportOpsError(env,'Airindia flight search failed',e,{clientId}).catch(()=>{});return null;});
-      if(found?.offers?.length){
-        await airSave(env,clientId,phone,{step:'flights',details:f,offers:found.offers,showFares:found.showFares,muted:false});
-        // One short message: the flights, one per line, with the pick list under it.
-        const list=airFlightsText(found.offers,f,{showFares:found.showFares,money:airMoney});
-        const rows=airFlightRows(found.offers,{showFares:found.showFares,money:airMoney});
-        const interactive={type:'list',body:{text:list.slice(0,1024)},action:{button:'Choose flight',sections:[{title:'Flights',rows:rows.map(r=>({id:r.value,title:r.title,...(r.description?{description:r.description}:{})}))}]}};
-        return {turn:{...base,text:list,deliver:()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,list,rows,{interactive})}};
+    // "Any cheaper?", "other dates?", "another airline?", "Indigo?" → this trip searched again with
+    // only that changed; the list shows the new flights (and other dates to tap).
+    case 'refine':{
+      const f=st.details,shown=st.offers||[],showFares=st.showFares!==false;
+      const r=await airRefineSearch(env,c,clientId,f,d,shown,today).catch(e=>{reportOpsError(env,'Airindia refine search failed',e,{clientId}).catch(()=>{});return null;});
+      // No live search (not connected / failed): answered from the flights shown.
+      if(!r){
+        const answer=airOffersAnswer(shown,f,text,{showFares,money:airMoney});
+        const rows=airFlightRowsFor(c,shown,showFares);
+        const interactive={type:'list',body:{text:answer.slice(0,1024)},action:{button:'Choose flight',sections:[{title:'Flights',rows:rows.map(r=>({id:r.value,title:r.title,...(r.description?{description:r.description}:{})}))}]}};
+        return {turn:{...base,text:answer,deliver:async()=>{await ltSendPicker(env,c,clientId,convId,phone,inboxId,answer,rows,{interactive});return null;}}};
       }
-      // No live fares (not connected, no airport code, nothing found): the portal link, or the team.
-      await airSave(env,clientId,phone,{step:'portal',details:f,muted:false});
-      const note=found?'Couldn\'t find flights online for this 🙁':'';
-      const hasLink=!!airPortalLink(c.lt_airindia_portal_url,f,{phone,clientId});
-      const turn={...base,text:(note?note+'\n':'')+airCheckoutText(f,{hasLink,lang,handover:c.lt_airindia_handover_text}),...(hasLink?{}:{route:'human',next:'human_handover',preserveCrmStage:false}),
-        deliver:async()=>{await airSendCheckout(env,c,clientId,convId,phone,inboxId,f,lang,{note});return null;}};
-      return {turn};
+      const offers=r.offers?.length?r.offers:shown;
+      await airSave(env,clientId,phone,{...keep,step:'flights',offers,chosen:undefined,url:undefined,t:undefined});
+      const text=airRefineText(r,f,shown,{showFares,money:airMoney});
+      const rows=airFlightRowsFor(c,offers,showFares).filter(x=>x.value!==AIR_ALERT_ROW.value);
+      const days=airDateRows((r.days||[]).filter(x=>x.count),{showFares,money:airMoney}).slice(0,Math.max(0,10-rows.length));
+      const sections=[{title:'Flights',rows},...(days.length?[{title:'Other dates',rows:days}]:[])].map(x=>({title:x.title,rows:x.rows.map(r=>({id:r.value,title:r.title,...(r.description?{description:r.description}:{})}))}));
+      const interactive={type:'list',body:{text:text.slice(0,1024)},action:{button:'Choose',sections}};
+      return {turn:{...base,intent:'BOOKING',text,deliver:async()=>{
+        await ltSendPicker(env,c,clientId,convId,phone,inboxId,text,[...rows,...days],{interactive});
+        if(!r.same)await airSendSeeMore(env,c,clientId,convId,phone,inboxId,f);
+        await airEvent(env,clientId,phone,'flights');
+        return null;
+      }}};
     }
+    case 'proceed':
+      return searchTurn(st.details);
     case 'fare':{
       const f=st.details,o=st.offers[d.index],showFares=st.showFares!==false;
       const url=await ltChatCheckoutLink(env,clientId,o,{phone,adults:f.adults,children:f.children,infants:f.infants}).catch(()=>'');
@@ -27437,35 +29245,102 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
       if(url){
         await airSave(env,clientId,phone,{...st,step:'chosen',chosen:d.index,url,muted:false,t:undefined});
         const t=airFareChosenText(o,f,{showFares,money:airMoney});
-        return {turn:{...base,text:t,qualAnswers:qual,intent:'BOOKING',deliver:async()=>{await engineSendTravelCheckoutCta(env,c,clientId,convId,phone,url,inboxId,{text:t,button:'Continue booking'});return null;}}};
+        return {turn:{...base,text:t,qualAnswers:qual,intent:'BOOKING',deliver:async()=>{
+          await engineSendTravelCheckoutCta(env,c,clientId,convId,phone,url,inboxId,{text:t,button:'Continue booking'});
+          await airEvent(env,clientId,phone,'chosen');await airEvent(env,clientId,phone,'checkout');
+          await airScheduleAfterOffer(env,c,clientId,phone,{convId,inboxId,lang:custLang,details:f,best:Number(o.total)||0,currency:o.currency||'',flight:airFlightNo(o)});
+          if(airPaxWanted(c,{online:true}))await airSendPaxForm(env,c,clientId,convId,phone,inboxId);
+          await airOfferCrossSell(env,c,clientId,convId,phone,inboxId,f);
+          return null;
+        }}};
       }
       const hasLink=!!airPortalLink(c.lt_airindia_portal_url,f,{phone,clientId});
       const note=`Our team will confirm ${airFlightNo(o)} for you 👍`;
       return {turn:{...base,text:`${note}\n${airCheckoutText(f,{hasLink,lang,handover:c.lt_airindia_handover_text})}`,qualAnswers:qual,...(hasLink?{}:{route:'human',next:'human_handover',preserveCrmStage:false}),
-        deliver:async()=>{await airSendCheckout(env,c,clientId,convId,phone,inboxId,f,lang,{note});return null;}}};
+        deliver:async()=>{
+          await airSendCheckout(env,c,clientId,convId,phone,inboxId,f,lang,{note});
+          await airEvent(env,clientId,phone,'chosen');if(hasLink)await airEvent(env,clientId,phone,'checkout');
+          await airScheduleAfterOffer(env,c,clientId,phone,{convId,inboxId,lang:custLang,details:f,flight:airFlightNo(o),followups:hasLink});
+          if(airPaxWanted(c,{online:false}))await airSendPaxForm(env,c,clientId,convId,phone,inboxId);
+          await airOfferCrossSell(env,c,clientId,convId,phone,inboxId,f);
+          return null;
+        }}};
     }
     default:{
       // A product question → that catalogue's list (visas share the travel menu's matcher).
       const src=ltVisaAsk(text)?'visas':airCatalogueAsk(text);
-      if(src){const t=await catalogueTurn(src);if(t)return t;}
+      if(src==='visas'){const t=await catalogueTurn(src);if(t)return t;}
+      // Names (or nearly names) a package, destination or other catalogue item → that item, or
+      // buttons to choose when it could be several.
+      {const mt=await matchTurn().catch(e=>{reportOpsError(env,'Airindia catalogue match failed',e,{clientId}).catch(()=>{});return null;});if(mt)return mt;}
+      if(src&&src!=='visas'){const t=await catalogueTurn(src);if(t)return t;}
       if(!src){
         // A package named by its keywords ("Baku trip", "Kashmir honeymoon") → that package.
         const pk=await taReadRecords(env,c,clientId,'packages').catch(()=>[]);
         if(pk.length&&(taPackagesByKeyword(pk,text).length||taFindPackageInText(pk,text))){const t=await catalogueTurn('packages');if(t)return t;}
       }
       const ai=await airAiTurn(env,c,state,text,lang,clientId).catch(()=>null);
+      if(ai?.kind==='partner'&&airExtraOn(c,'partners')&&phone)return await airPartnerTurn(env,c,clientId,state,phone,text);
       if(ai?.agent&&human)return handoverTurn();
       if(ai?.book){
-        await airSave(env,clientId,phone,{step:'form',muted:false});
-        const turn={...base,text:''};
-        turn.deliver=async()=>{turn.text=await airSendForm(env,c,clientId,convId,phone,inboxId);return null;};
-        return {turn};
+        // "I want to go to Georgia" → Georgia is kept; only the rest is asked.
+        const sl=airParseSlots(text,today,airPlaceKnown);
+        if(sl.origin||sl.destination){
+          const p={...(keep.partial||{}),...sl};
+          await airSave(env,clientId,phone,{step:'form',muted:false,partial:p});
+          return {turn:{...base,intent:'BOOKING',serviceCategory:'Air Ticket',text:airAskFor(p,{label:airPlaceSay,pick:airPlacePick(p)})}};
+        }
+        return formTurn();
       }
       if(ai?.known)return backTurn(ai.answer);
+      // A flight question ("How much is the flight ticket?") or a half-typed route is never left
+      // unanswered: ask for the travel details (the form step stays open for the reply).
+      // Not while a trip is already searched — then it is a question about that booking.
+      if(airIsFlightAsk(text)&&!(keep.details&&['confirm','flights','chosen','portal'].includes(keep.step))){
+        await airSave(env,clientId,phone,{...keep,t:stamp,step:'form'});
+        return {turn:{...base,intent:'BOOKING',serviceCategory:'Air Ticket',text:airAskFor(keep.partial||{},{label:airPlaceSay,pick:airPlacePick(keep.partial||{})})}};
+      }
+      const teamNote=async(line)=>{if(convId&&c.chatwoot_base)await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`,{method:'POST',
+        headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},body:JSON.stringify({content:line,message_type:'outgoing',private:true})}).catch(()=>{});};
+      // In the middle of a booking the flow never stops: a short nudge, then the step again.
+      if([...AIR_FLOW_STEPS,'repeat_ask','repeat_date'].includes(keep.step)){
+        // Two messages in a row (or a long one split in two) get one nudge, not two.
+        const nudged=Number(st?.nudgeAt)&&stamp-Number(st.nudgeAt)<Number(env.AIRINDIA_NUDGE_GAP_MS??90000);
+        await airSave(env,clientId,phone,{...keep,t:stamp,...(nudged?{}:{nudgeAt:stamp})});
+        if(ai?.kind==='business')await airUnanswered(env,clientId,phone,text,ai?.topic,'in-booking');
+        if(nudged)return {silent:true,reason:'nudged'};
+        // Waiting for the travel details: one message that says exactly what is still needed.
+        if(keep.step==='form'&&ai?.kind!=='business'){
+          const p=keep.partial,ask=p?airAskFor(p,{label:airPlaceSay,pick:airPlacePick(p)}):'';
+          if(ask)return {turn:{...base,text:ask}};
+          return {turn:{...base,text:'',deliver:async()=>{await airSendStep(env,c,clientId,convId,phone,inboxId,keep,{human,lang});return null;}}};
+        }
+        const nudge=ai?.kind==='business'?AIR_FLOW_NUDGE_CHECK:AIR_FLOW_NUDGE;
+        return {turn:{...base,text:nudge,deliver:async()=>{
+          if(ai?.kind==='business')await teamNote(`❓ Asked during the booking, not answered by the bot: "${text.slice(0,300)}"${ai?.topic?` — topic: ${ai.topic}`:''}`);
+          await engineDeliverReply(env,c,clientId,convId,nudge,{mediaType:'text',langCode:lang});
+          await airSendStep(env,c,clientId,convId,phone,inboxId,keep,{human,lang});
+          return null;
+        }}};
+      }
+      // Can't tell whether it is about the business: ask, with a few taps.
+      if(ai?.kind==='unclear'&&ai.clarify){
+        await airSave(env,clientId,phone,{...keep,t:stamp});
+        const rows=(ai.options.length?ai.options:['Yes, a trip','Something else']).map(o=>({title:o,value:o}));
+        if(rows.length<3)rows.push({title:'📋 Menu',value:`${AIR_PREFIX}menu`});
+        return {turn:{...base,text:ai.clarify,deliver:()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,ai.clarify,rows)}};
+      }
+      // Personal / unrelated (chit-chat, a wrong number, forwards): no reply; a quiet note only.
+      if(ai?.kind==='personal'){
+        await airSave(env,clientId,phone,{...keep,t:stamp});
+        await teamNote(`💬 Personal / unrelated message — the bot did not reply: "${text.slice(0,300)}"`);
+        return {silent:true,reason:'personal'};
+      }
       // Not covered by the prompt, knowledge base or catalogues (or the AI is unavailable): no
       // reply at all — the bot waits for the next question. The team gets a private note in Chats.
       // From the second such question: 60 s later, unless a teammate replied, the assigned
       // teammate's WhatsApp link (airStaffLinkRun) — once per chat.
+      await airUnanswered(env,clientId,phone,text,ai?.topic,'silent');
       const unknownCount=(Number(st?.unknownCount)||0)+1;
       await airSave(env,clientId,phone,{...keep,t:stamp,lastUnknown:text,unknownCount,...(unknownCount===2||!keep.unknownSince?{unknownSince:Date.now()}:{})});
       if(unknownCount>=2&&!st?.staffLinkSent&&human)
@@ -27481,11 +29356,14 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
 // and send the form again; complete → the details are saved on the lead (and a trip on Trips) and
 // the customer gets the "Flight Search Details" card (Proceed → live flights → checkout).
 export async function airFormSubmitted(env,c,clientId,{phone,convId,inboxId=''},raw){
+  if(raw?.form_kind==='passengers')return airPaxSubmitted(env,c,clientId,{phone,convId,inboxId},raw);
   const today=new Date();
   const f=airResolvePlaces(airCleanDetails(raw||{},today)),miss=airMissing(f,today);
   const state=await engineGetLeadState(env,clientId,phone,'Phone');
   state.phone=phone;state.convId=convId||state.lead?.ConversationID||null;
   const lang=state.lead?.Language||c.language||'en';
+  const custLang=await airCustomerLang(env,clientId,phone,'',true);
+  c={...c,_airLang:airExtraOn(c,'match_language')&&custLang!=='en'?custLang:''};
   const now=new Date().toISOString();
   const history=(state.history||[]).slice();
   history.push({role:'user',content:`📝 Travel details: ${airSummaryLines(f).join(' · ')}`,ts:now});
@@ -27508,6 +29386,7 @@ export async function airFormSubmitted(env,c,clientId,{phone,convId,inboxId=''},
     const trip=await tripRequestSync(env,c,clientId,leadId,state,leadBody,qual,{complete:true,force:true,notes:airSummaryLines(f),service:'Flight Ticket'})
       .catch(e=>{reportOpsError(env,'Airindia — trip from the travel form failed',e,{clientId,leadId}).catch(()=>{});return null;});
     await engineMaybeSendHotLeadAlert(env,c,clientId,leadId,state.lead,leadBody,{inboxId:state.lead?.InboxId||inboxId||null,...(trip?.alert?{reason:'trip_request',detail:trip.alert}:{})}).catch(()=>{});
+    await airHotAlert(env,c,clientId,{leadId,lead:state.lead,phone,convId:state.convId,inboxId},f).catch(()=>{});
     if(trip?.tripId)await engineBroadcastUpdate(env,clientId,{type:'trip_request',lead_id:leadId,trip_id:trip.tripId,created:!!trip.created,complete:true,
       lead_name:state.lead?.Name||phone||'',summary:trip.summary||'',owner:trip.owner||'',at:now}).catch(()=>{});
   }
@@ -28432,6 +30311,7 @@ async function ltChatSuppliersFor(env,clientId){
   await ltSeedSuppliers(env,clientId);
   const {results:enabledSuppliers}=await env.DB.prepare(`SELECT * FROM live_travel_suppliers WHERE client_id=? AND ${ltChatSupplierSql} AND enabled=1 ORDER BY priority`).bind(Number(clientId)).all();
   const chatSuppliers=[];
+  if(await ltPlanBlock(env,clientId)) return chatSuppliers;
   for(const row of enabledSuppliers||[]){
     try{const runtime=await ltSupplierRuntime(env,row);runtime.client_id=Number(clientId);if(ltSupplierConfigured(runtime))chatSuppliers.push({row,runtime});}
     catch(e){await reportOpsError(env,'Live ticketing chat — supplier credentials unreadable',e,{clientId,supplier:row.supplier}).catch(()=>{});}
@@ -28846,7 +30726,7 @@ export function engineBuildFaqSystemPrompt(c, state, contextBlock, industry, rep
     sys+=`\n\nCURRENT DATE: Today is ${new Date().toISOString().slice(0,10)}. CRITICAL DATE RULE: Dates that appear in conversation history may be from a previous session and are no longer valid as the customer's current intent. NEVER carry forward a booking date from history without the customer explicitly stating it again in their latest message. If dates look stale or were not mentioned in the current session, ask the customer to confirm their check-in and check-out dates afresh.`;
   }
   if(industry==='healthcare' || saharaIsStyle(c)){
-    if(saharaIsStyle(c)) sys+=saharaPromptRules(c._saharaLang||c.language||'en');
+    if(saharaIsStyle(c)) sys+=saharaPromptRules(c._saharaLang||c.language||'en')+(c._saharaMemory||'');
     sys+='\n\nHEALTHCARE SAFETY LOCK: Never diagnose, prescribe, interpret symptoms as a diagnosis, guarantee coverage, invent availability, or confirm an appointment unless a real appointment record or booking confirmation is present.';
     sys+='\n\nHEALTHCARE CONVERSATION STYLE — sound like a calm, attentive clinic receptionist: answer the patient’s latest question first; acknowledge relevant details already shared; never restart with another greeting during an active conversation; never repeat information or a question already answered in the recent conversation; interpret short replies such as “yes”, “okay”, dates, and times using the immediately previous question; ask only one necessary question at a time; do not repeat the patient’s full sentence; use the patient’s name occasionally, never in every reply; keep the response concise and natural; before answering, compare the draft with the last two assistant messages and rewrite it if it repeats the same wording or meaning. Once human handover is requested, do not add more questions or buttons.';
     if(contextBlock?.includes('STRICT_ZERO_HALLUCINATION=ON')) sys+=' Strict zero-hallucination is ON: treat VERIFIED HEALTHCARE DATA above as the only source for services, prices, durations, preparation, doctors, schedules, appointment status, insurance and clinic policy. If the answer is not explicitly present, say it is not verified and offer clinic-team handover. For services marked "price: On consultation", always say exactly that — never estimate, guess, or quote any number. Only quote the exact price figure shown in VERIFIED HEALTHCARE DATA for services that have one.';
@@ -29214,7 +31094,8 @@ export function engineReplyQualityPromptBlock(c, state, lang){
 export function engineBotPersonaPromptBlock(c, state){
   const agent=bpAgentConfig(c);
   const agentBlock=agent.on?bpAgentPromptBlock(agent, {businessName:c?.client_name||'', history:state?.activeHistory||state?.history||[]}):'';
-  return agentBlock+engineBotPersonaHumanBlock(c, state)+engineBotSmartPromptBlock(c, state)+engineBotQualityPromptBlock(c, state);
+  return agentBlock+engineBotPersonaHumanBlock(c, state)+engineBotSmartPromptBlock(c, state)+engineBotQualityPromptBlock(c, state)
+    +bhPromptBlock(bhConfig(c), {recentReplies:bhBotTexts(state?.activeHistory||state?.history||[]).slice(-3)});
 }
 // 🛡️ Answer quality & safety (bot-quality.js): facts only, not-sure handover, never ask twice,
 // returning customers, next step and the team's corrections. state.bq* is loaded by
@@ -29636,17 +31517,18 @@ async function enginePersistFirstGreetingTurn(env,c,clientId,state,userText,mess
   if(trip?.tripId) await engineBroadcastUpdate(env,clientId,{type:'trip_request',lead_id:resolvedLeadId,trip_id:trip.tripId,created:!!trip.created,complete:!!turn.tripRequest.complete,
     lead_name:built.body.Name||state.lead?.Name||built.body.Phone||'',summary:trip.summary||'',owner:trip.owner||'',at:new Date().toISOString()}).catch(()=>{});
   if(resolvedLeadId){
+    const inboxTag={inbox_id:state.inboxId||''};
     if(Array.isArray(turn.userMediaItems)&&turn.userMediaItems.length){
       const ts=new Date(startMs).toISOString();
       for(const it of turn.userMediaItems){
         const f=engineInboundMediaFields(it.type, it.url, it.caption, it.id);
-        await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:it.caption||'',ts,
+        await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:it.caption||'',ts,...inboxTag,
           ...(f.userMedia?{media:f.userMedia}:{}),...(f.userAttachment?{attachment:f.userAttachment}:{})});
       }
-      if(turn.d1UserText) await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:turn.d1UserText,ts});
+      if(turn.d1UserText) await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:turn.d1UserText,ts,...inboxTag});
     }
-    else await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:userText,ts:new Date(startMs).toISOString()});
-    await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'assistant',sender_type:'bot',content:replyText,ts:new Date().toISOString(),...(routing.quickReplies?.length?{options:routing.quickReplies}:{})});
+    else await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:userText,ts:new Date(startMs).toISOString(),...inboxTag});
+    await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'assistant',sender_type:'bot',content:replyText,ts:new Date().toISOString(),...inboxTag,...(routing.quickReplies?.length?{options:routing.quickReplies}:{})});
     await engineMemoryIndexConversationTurn(env,clientId,resolvedLeadId,userText,replyText);
     if(built.body.Stage&&built.body.Stage!==state.stage) await engineJournalStageChange(env,clientId,resolvedLeadId,state.stage,built.body.Stage);
     await engineBroadcastUpdate(env,clientId,{type:'message',lead_id:resolvedLeadId,channel:state.channel||'whatsapp',at:new Date().toISOString()});
@@ -29851,6 +31733,7 @@ async function engineCallLlmOnce(env, c, systemPrompt, userText, maxTokens){
     t0=Date.now();
     const res=await aiProviderCall({provider:'leadvyne_claude', base_url:null, model:ENGINE_CLAUDE_REPLY_MODEL, apiKey:env.ANTHROPIC_API_KEY},
       systemPrompt, userText, {maxOutputTokens:maxTokens||300, caller:'reply', timeoutMs:ENGINE_CLAUDE_REPLY_TIMEOUT_MS});
+    await aiUsageRecord(env, c?.Id, res.model||ENGINE_CLAUDE_REPLY_MODEL, 'reply', res.usage);
     const claudeReply=res.ok?await clean(res.text):'';
     botTrace(c,'ai_shared_claude',{model:ENGINE_CLAUDE_REPLY_MODEL,ok:!!claudeReply,took_ms:Date.now()-t0,chars:res.text?String(res.text).length:0,error:res.ok?undefined:res.error,leak_cut:res.ok&&!claudeReply?'whole reply removed as leaked instructions':undefined,prompt_chars:String(systemPrompt||'').length});
     if(claudeReply){
@@ -29859,7 +31742,7 @@ async function engineCallLlmOnce(env, c, systemPrompt, userText, maxTokens){
     }
   }
   t0=Date.now();
-  const geminiRaw=await engineGeminiGenerate(env, systemPrompt, userText, {temperature:0.5, maxOutputTokens:maxTokens||300, model:ENGINE_REPLY_MODEL, caller:'reply'});
+  const geminiRaw=await engineGeminiGenerate(env, systemPrompt, userText, {temperature:0.5, maxOutputTokens:maxTokens||300, model:ENGINE_REPLY_MODEL, caller:'reply', usageClientId:c?.Id});
   const geminiReply=await clean(geminiRaw);
   botTrace(c,'ai_shared_gemini',{model:ENGINE_REPLY_MODEL,ok:!!geminiReply,took_ms:Date.now()-t0,chars:geminiRaw?String(geminiRaw).length:0,error:!geminiRaw?'no text returned (API error, quota, timeout or safety block)':undefined,leak_cut:geminiRaw&&!geminiReply?'whole reply removed as leaked instructions':undefined,prompt_chars:String(systemPrompt||'').length});
   if(geminiReply) return geminiReply;
@@ -29875,6 +31758,7 @@ async function engineCallLlmOnce(env, c, systemPrompt, userText, maxTokens){
       body:JSON.stringify({model:c.model||'google/gemini-2.5-flash', max_tokens:maxTokens||300, messages:[{role:'system',content:systemPrompt},{role:'user',content:userText}]})
     });
     const data=await r.json().catch(()=>({}));
+    await aiUsageRecord(env, c?.Id, data?.model||c.model||'google/gemini-2.5-flash', 'reply', bhUsageFromResponse('openai', data));
     const text=await clean(data?.choices?.[0]?.message?.content?.trim());
     botTrace(c,'ai_openrouter',{model:c.model||'google/gemini-2.5-flash',ok:!!text,status:r.status,error:text?undefined:JSON.stringify(data?.error||data).slice(0,200)});
     if(text) return text;
@@ -30055,37 +31939,51 @@ async function engineCallLlmAvoidingRepeatRaw(env, c, systemPrompt, userText, ma
   botTrace(c,'ai_final',{retry:!retryReply||retryReply==='One moment 🙏'?'retry failed — kept the first draft':'used the regenerated reply',reply:out});
   return out;
 }
-// People & Contacts: the reply to "contact number" / "talk to a staff member" — a translated lead-in
-// plus the contact lines copied from settings. '' when the message isn't a contact request or
-// nothing is saved, so the normal reply runs instead.
+// People & Contacts: the reply to "contact number" / "talk to a staff member" — one message that
+// reads like a person ("Of course! Askhay from our Tech support team will be happy to help you 😊")
+// with the number/email copied from settings. '' when the message isn't only a contact request or
+// nothing is saved, so the normal reply runs instead. A message that also asks something else
+// ("price of the gold plan? and your number") is answered by the AI first and the contact follows
+// (engineSendContactAfterAnswer). Other languages: a translated lead-in plus the saved card.
 async function engineContactRequestReply(env, c, userText, replyLang){
   try{
-    if(!bcIsContactRequest(userText)) return '';
-    const card=bcContactCard(await bcForContactCard(env, c), userText);
-    if(!card) return '';
-    let lead='Sure! Here is who to contact:';
+    if(!bcIsContactRequest(userText) || !bcContactAskOnly(userText)) return '';
+    const data=await bcForContactCard(env, c);
     if(replyLang && replyLang!=='en'){
+      const card=bcContactCard(data, userText);
+      if(!card) return '';
+      let lead='Of course! Here is who can help you 😊';
       const t=await engineLocalizeReply(env, c, lead, replyLang).catch(()=>null);
       if(t && !/\d/.test(t) && t.length<200) lead=t;
+      return `${lead}\n${card}`;
     }
-    return `${lead}\n\n${card}`;
+    const r=bcContactReply(data, userText);
+    return r?`${r.lead}\n${r.lines}`:'';
   }catch(e){ await reportOpsError(env, 'engineContactRequestReply', e, {clientId:c?.Id}).catch(()=>{}); return ''; }
 }
 // People & Contacts: after a hand-over, a second fixed message with the contact for the department
 // the customer's message is about (else the default). Only the short lead-in is translated; the
 // contact lines are copied from settings as saved. Sent as text (numbers read badly as voice) and
 // kept out of ConvHistory, so the hand-over loop checks still see the hand-over text unchanged.
-async function engineSendHandoverContact(env, c, clientId, convId, userText, replyLang, ctx){
+async function engineSendHandoverContact(env, c, clientId, convId, userText, replyLang, ctx, lead='You can also reach the right person directly:'){
   try{
     const card=bcContactCard(await bcForContactCard(env, c), userText);
     if(!card) return false;
-    let lead='You can also reach the right person directly:';
     if(replyLang && replyLang!=='en'){
       const t=await engineLocalizeReply(env, c, lead, replyLang).catch(()=>null);
       if(t && !/\d/.test(t) && t.length<200) lead=t;
     }
-    return await engineDeliverReply(env, c, clientId, convId, `${lead}\n\n${card}`, {mediaType:'text', langCode:replyLang, ctx});
+    // One line break, not a blank line: with "split long replies" on, a blank line would send the
+    // lead-in and the contact as two separate WhatsApp messages.
+    return await engineDeliverReply(env, c, clientId, convId, `${lead}\n${card}`, {mediaType:'text', langCode:replyLang, ctx});
   }catch(e){ await reportOpsError(env, 'engineSendHandoverContact', e, {clientId}).catch(()=>{}); return false; }
+}
+// People & Contacts: a message that asks something AND asks for a contact ("price of the gold plan?
+// and send your number") — once the AI has answered the question, the contact follows as its own
+// short message, so the customer gets the answer first instead of only a phone number.
+async function engineSendContactAfterAnswer(env, c, clientId, convId, userText, replyLang, ctx){
+  if(!bcIsContactRequest(userText) || bcContactAskOnly(userText)) return false;
+  return engineSendHandoverContact(env, c, clientId, convId, userText, replyLang, ctx, 'And if you’d like to talk to someone directly 😊');
 }
 // The bot prompt with the People & Contacts section after it ('' section when nothing is saved).
 function engineWithContacts(systemPrompt, contacts){
@@ -30393,7 +32291,7 @@ async function engineLocalizeReply(env, c, text, targetLang){
   let sharedRan=false;
   try{
     const geminiRaw=await aiClientFirst(env, c, system, trimmed, {temperature:0.2, maxOutputTokens:400, caller:'localize'},
-      ()=>{ sharedRan=true; return engineGeminiGenerate(env, system, trimmed, {temperature:0.2, maxOutputTokens:400, caller:'localize'}); });
+      ()=>{ sharedRan=true; return engineGeminiGenerate(env, system, trimmed, {temperature:0.2, maxOutputTokens:400, caller:'localize', usageClientId:c?.Id}); });
     if(geminiRaw) return geminiRaw;
   }catch(e){}
   // Legacy OpenRouter backup only after the shared ladder — not on top of the client's own model.
@@ -31617,6 +33515,14 @@ async function handleVoiceSettingsGet(request, env){
   return json({client_key_configured:!!c.sarvam_api_key, worker_fallback_available:!!env.SARVAM_API_KEY});
 }
 
+async function handleVoiceLogs(request, env){
+  const session=await requireSession(request,env);
+  if(!session) return json({error:'Invalid or expired session'},401);
+  if(!env.DB || !await voiceLogEnsure(env)) return json({logs:[]});
+  const {results}=await env.DB.prepare(`SELECT id,phone,conv_id,event,text,provider,ms,detail,created_at FROM voice_message_log WHERE client_id=? ORDER BY id DESC LIMIT 200`).bind(Number(session.cid)||0).all();
+  return json({logs:results||[]});
+}
+
 async function handleVoiceSettingsUpdate(request, env){
   const session=await requireSession(request,env);
   if(!session) return json({error:'Invalid or expired session'},401);
@@ -32682,6 +34588,8 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
     await logEngineSkip(env, clientId, null, convId, 'bot-reply-disabled', c.bot_reply_disabled==='Yes'?'Settings → Bot Auto-Reply is off for this client — reply not sent':'No bot prompt yet (new signup) — reply not sent');
     return false;
   }
+  // Airindia → Extras → match_language: the flow's messages go in the customer's language.
+  if(c._airLang) replyText=await airLocalize(env, c, replyText);
   // 4L: a person may have taken the chat over while this turn was thinking — never answer on top of them.
   if(convId && fourLIsStyle(c)){
     const fresh=await engineLeadForChatwootBody(env, clientId, {conversation:{id:convId}}, 'Id,Handover,HandoverBy').catch(()=>null);
@@ -32752,18 +34660,30 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
   // Settings → Voice: a voice note is answered with a voice note (engineLiveVoiceAudio — cache,
   // then Sarvam with the client's own key only; no client key → text). Replies with a photo or buttons stay
   // text, and so does anything Sarvam can't produce within 10 seconds.
-  if(mediaType==='voice' && !imageUrl && !(quickReplies && quickReplies.length)){
-    const voice=await engineLiveVoiceAudio(env, c, clientId, finalText, langCode||c.language||'en');
-    if(voice?.audio){
-      const caption=voice.fullTextToo?'':engineExtractLinkPriceCaption(finalText);
-      const sentVoice=await engineSendChatwootAudioReply(env, c, clientId, convId, voice.audio, caption, null);
-      botTrace(c,'voice_reply',{provider:voice.provider, key:voice.keySource||'', sent:!!sentVoice});
-      if(sentVoice){
-        await botLogReply(env, c, clientId, convId, finalText, {kind:'voice'});
-        engineBpRememberSent(convId, finalText);
-        if(!voice.fullTextToo) return true;
+  if(mediaType==='voice'){
+    let textWhy='';
+    if(imageUrl) textWhy='Reply has a photo — sent as text';
+    else if(quickReplies && quickReplies.length) textWhy='Reply has buttons — sent as text';
+    else if(!planAllowsFeature(c, 'voice_to_voice')) textWhy='Voice-to-Voice is not in this plan — sent as text';
+    else{
+      const voiceStart=Date.now();
+      const voice=await engineLiveVoiceAudio(env, c, clientId, finalText, langCode||c.language||'en');
+      const voiceMs=Date.now()-voiceStart;
+      textWhy='Voice not ready within 10 seconds (or unsupported language) — sent as text';
+      if(voice?.audio){
+        const caption=voice.fullTextToo?'':engineExtractLinkPriceCaption(finalText);
+        const sentVoice=await engineSendChatwootAudioReply(env, c, clientId, convId, voice.audio, caption, null);
+        botTrace(c,'voice_reply',{provider:voice.provider, key:voice.keySource||'', sent:!!sentVoice});
+        if(sentVoice){
+          await voiceLogEvent(env, c, clientId, convId, 'voice_reply', {text:finalText, provider:voice.provider, ms:voiceMs, detail:voice.fullTextToo?'Long answer — short voice note plus the full text':''});
+          await botLogReply(env, c, clientId, convId, finalText, {kind:'voice'});
+          engineBpRememberSent(convId, finalText);
+          if(!voice.fullTextToo) return true;
+          textWhy='';
+        }else textWhy='Voice note could not be sent — sent as text';
       }
     }
+    if(textWhy) await voiceLogEvent(env, c, clientId, convId, 'text_reply', {text:finalText, detail:textWhy});
   }
   if(bp.split_messages && !imageUrl){
     // 🧠 Understand previous answers: a part that repeats an earlier part, or a message this chat
@@ -33603,7 +35523,7 @@ async function engineCollectLeadWithoutReply(env, c, clientId, body, state, pars
   const now=new Date().toISOString();
   if(state.leadId){
     const media=engineInboundMediaFields(mediaType, mediaUrl, text, msgId);
-    await d1InsertLeadMessage(env, state.leadId, clientId, {role:'user', content:text||'', ts:now,
+    await d1InsertLeadMessage(env, state.leadId, clientId, {role:'user', content:text||'', ts:now, inbox_id:state.inboxId||'',
       ...(media.userMedia?{media:media.userMedia}:{}), ...(media.userAttachment?{attachment:media.userAttachment}:{})});
   }
   // A new customer message reopens a resolved chat, same as a normal bot turn
@@ -34104,6 +36024,8 @@ async function engineTrackHumanAgentReply(env, clientId, body, at, c=null){
   if(!lead?.Id) return;
   const {results}=await env.DB.prepare(`SELECT content, sender_type FROM lead_messages WHERE lead_id=? AND role='assistant' ORDER BY ts DESC LIMIT 6`)
     .bind(Number(lead.Id)).all().catch(()=>({results:[]}));
+  // The bot's own split part / contact card is never a person replying (no LastAgentMsgAt, no 4L take-over).
+  if(engineIsBotEcho(body.content, await engineRecentBotSends(env, clientId, convId))) return;
   if(!engineIsHumanAgentMessage(body, lead.ConvHistory, results)) return;
   await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:{Id:Number(lead.Id), LastAgentMsgAt:at}});
   // 🧠 Smarter WhatsApp agent → learn our voice: every reply a person on the team types is a sample.
@@ -34125,6 +36047,18 @@ async function engineV2HandleStaffMessage(env, c, clientId, body){
   const lead=await engineLeadForChatwootBody(env, clientId, body);
   if(!lead?.Id) return;
   const now=new Date().toISOString();
+  // The bot's own message (a split part, the contact card) is not a staff message: shown in Chats as
+  // the bot unless already there, and kept out of ConvHistory (the turn writes its own reply there).
+  if(engineIsBotEcho(body.content, await engineRecentBotSends(env, clientId, convId))){
+    const {results}=await env.DB.prepare(`SELECT content FROM lead_messages WHERE lead_id=? AND role='assistant' ORDER BY ts DESC LIMIT 6`)
+      .bind(Number(lead.Id)).all().catch(()=>({results:[]}));
+    const n=engineNormText(body.content);
+    if(!(results||[]).some(r=>{ const x=engineNormText(r.content); return x && (x===n || x.includes(n)); })){
+      const cwId=Number(body?.id)||0;
+      await d1InsertLeadMessage(env, lead.Id, clientId, {role:'assistant', sender_type:'bot', content:String(body.content||'').trim(), ts:now, ...(cwId?{cw_id:cwId}:{})});
+    }
+    return;
+  }
   // 🧠 Understand previous answers: a short part of the bot's own split reply echoing back is not a
   // staff message (split parts are at least 12 characters — bpSplitReply).
   const bpPrev=bpConfig(c).previous_answers;
@@ -34599,6 +36533,11 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         // Delayed so that if this is the bot's own reply echoing back, its turn has finished
         // writing ConvHistory/D1 and the echo is recognised and skipped. Tracking reads
         // ConvHistory before Leadvyne v2 appends this message to it (+ Chats thread, + promises → facts).
+        // Airindia → staff active: the bot stays quiet in this chat for a while (any message type).
+        if(ltLiveAgencyEnabled(c)){
+          const airWork=ltTravelSettingsStored(env,clientId,c).then(t=>{const cc={...c,...t};return airIsStyle(cc)&&airExtraOn(cc,'staff_quiet')?airTrackStaffOutgoing(env,cc,clientId,body):null;}).catch(()=>{});
+          if(ctx?.waitUntil) ctx.waitUntil(airWork); else await airWork;
+        }
         const work=new Promise(r=>setTimeout(r, 8000))
           .then(()=>engineTrackHumanAgentReply(env, clientId, body, at, c).catch(()=>{}))
           .then(()=>engineV2On(c)?engineV2HandleStaffMessage(env, c, clientId, body):engineRecordStaffReply(env, c, clientId, body)).catch(()=>{});
@@ -34608,6 +36547,17 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     }
   }
 
+  // Airindia: a private note "/partner" or "/customer" decides a spotted partner chat.
+  if(body.private && body.message_type==='outgoing' && /^\s*\/(partner|customer)\b/i.test(String(body.content||'')) && ltLiveAgencyEnabled(c)){
+    const cc={...c,...await ltTravelSettingsStored(env,clientId,c).catch(()=>({}))};
+    const ph=String(body.conversation?.meta?.sender?.phone_number||'').replace(/\D/g,'');
+    if(airIsStyle(cc)&&ph){
+      const status=/^\s*\/partner/i.test(body.content)?'partner':'customer';
+      await airPartnerSet(env,clientId,ph,{status,name:String(body.conversation?.meta?.sender?.name||''),by:String(body.sender?.email||body.sender?.name||'')});
+      await airTeamNote(cc,String(body.conversation?.id||''),status==='partner'?'✅ Saved as a partner — the bot will not reply in this chat. Payment updates go to 🤝 Partners → Ledger.':'✅ Saved as a customer — the bot replies here as usual.');
+      return json({ok:true,handled:'airindia-partner-'+status});
+    }
+  }
   // Leadvyne v2: a private note starting "/bot" is a hidden instruction for this chat.
   if(body.private && engineV2On(c)){
     const note=engineParseStaffNote(body);
@@ -34628,6 +36578,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // Inbox Pro: a tap on the satisfaction-survey buttons is recorded, not answered by the bot.
     const ipHandled=await ipBeforeEngine(env, IP_DEPS, c, parsed).catch(()=>null);
     if(ipHandled){ await logEngineSkip(env, clientId, parsed.phone, parsed.convId, `inbox-pro-${ipHandled}`); return json({ok:true, handled:`inbox-pro-${ipHandled}`}); }
+    // 🧳 Traveller Vault: the customer's tap on "whose document is this?" is saved, not answered by the bot.
+    const tvHandled=await tvBeforeEngine(env, TV_DEPS, c, clientId, parsed).catch(()=>null);
+    if(tvHandled){ await logEngineSkip(env, clientId, parsed.phone, parsed.convId, `traveller-${tvHandled}`); return json({ok:true, handled:`traveller-${tvHandled}`}); }
     const {convId, name, mediaType, mediaUrl}=parsed;
     let text=parsed.text;
     phone=parsed.phone;
@@ -34663,6 +36616,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // 🧳 Route & travel dates from what the customer wrote (travel-crm.js) — in the background, after
     // the turn has saved the lead, whichever path below answers this message.
     if(text && ctx?.waitUntil && travelCrmTripsOn(c)) ctx.waitUntil(engineTravelCrmDetectLater(env, clientId, body, text, {c}).catch(e=>console.error('[travel-crm] detect', e.message)));
+    // 🧳 Traveller Vault — documents the customer sends are read and saved to the right traveller; what
+    // they write or say about a traveller becomes a suggested profile update. Background, after the turn.
+    if(ctx?.waitUntil) ctx.waitUntil(tvAfterInbound(env, TV_DEPS, c, clientId, {body, parsed}));
     if(engineV2On(c)){
       state.staffNotes=engineActiveStaffNotes(state.lead?.StaffNotes);
       state.winExamples=await engineLoadWinExamples(env, clientId).catch(()=>[]);
@@ -34677,7 +36633,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       if(msgId) state.leadId=await engineClaimMessage(env, clientId, phone, state.leadId, msgId)||state.leadId;
       const now=new Date().toISOString();
       const media=engineInboundMediaFields(mediaType, mediaUrl, text, msgId);
-      await d1InsertLeadMessage(env, state.leadId, clientId, {role:'user', content:text||'', ts:now,
+      await d1InsertLeadMessage(env, state.leadId, clientId, {role:'user', content:text||'', ts:now, inbox_id:state.inboxId||'',
         ...(media.userMedia?{media:media.userMedia}:{}), ...(media.userAttachment?{attachment:media.userAttachment}:{})});
       // Leadvyne v2: ConvHistory too, so after "Hand back to bot" the bot sees both sides of what
       // happened during the takeover (the staff side lands via engineV2HandleStaffMessage).
@@ -34969,6 +36925,10 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       }
     }
     botTraceStart(c,{phone,conv_id:parsed.convId!=null?String(parsed.convId):'',user_text:userText||text||`[${mediaType}]`,media:mediaType});
+    if(mediaType==='voice'){
+      const unread=/^\(SYSTEM NOTE/i.test(String(userText||''));
+      await voiceLogEvent(env,c,clientId,parsed.convId,'received',{phone,text:unread?'':userText,detail:unread?(/too short/i.test(userText)?'Too short or silent to transcribe':'Could not transcribe'):''});
+    }
     let introAction=engineResolveIntroInternalAction(userText,c.language||'en');
     if(introAction) userText=introAction.text;
     // Instagram: collect the customer's mobile number (Settings → 📸 Instagram Intro) — see
@@ -35054,9 +37014,18 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       const airTurn=await engineHandleAirIndia(env,c,clientId,state,phone,parsed.inboxId,userText,mediaType,ctx).catch(e=>{reportOpsError(env,'Airindia flow failed',e,{clientId}).catch(()=>{});return null;});
       if(airTurn?.silent){
         await engineCollectLeadWithoutReply(env,c,clientId,body,state,parsed,text);
+        if(airTurn.reason==='personal'){
+          await logEngineSkip(env,clientId,phone,convId,'airindia-personal','personal / unrelated message — no bot reply (team note added)');
+          return json({ok:true,skipped:'airindia-personal',lead_collected:true});
+        }
         if(airTurn.reason==='not-in-scope'){
           await logEngineSkip(env,clientId,phone,convId,'airindia-not-in-scope','not in the prompt, knowledge base or catalogues — no reply, waiting for the next question (team note added)');
           return json({ok:true,skipped:'airindia-not-in-scope',lead_collected:true});
+        }
+        const why={'staff-active':'a teammate wrote in this chat recently — the bot stays quiet (Extras → Staff active)','partner':'partner / supplier chat — no booking flow (team note added)','nudged':'second message in a row — one nudge already sent'}[airTurn.reason];
+        if(why){
+          await logEngineSkip(env,clientId,phone,convId,`airindia-${airTurn.reason}`,why);
+          return json({ok:true,skipped:`airindia-${airTurn.reason}`,lead_collected:true});
         }
         await logEngineSkip(env,clientId,phone,convId,'airindia-handed-over','chat is with the team — saved to Chats, no bot reply');
         return json({ok:true,skipped:'airindia-handed-over',lead_collected:true});
@@ -37604,6 +39573,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         const r2=bqDropRepeatAsk(reply, state.bqFacts);
         if(r2!==reply){ botTrace(c, 'bq_no_repeat_ask', {before:reply, after:r2}); reply=r2; }
       }
+      // 🤖 Bot health card → humanize / no repeated answers (bot_config.bh_*).
+      { const r3=engineBhPostProcess(c, reply, state.activeHistory||state.history||[]);
+        if(r3!==reply){ botTrace(c, 'bh_post_process', {before:reply, after:r3}); reply=r3; } }
       reply=engineSubstituteOrderLinkPlaceholder(reply, c, clientId, '');
       const {text:cleanReply, options:replyOptions}=engineExtractReplyOptions(reply);
       reply=cleanReply;
@@ -37833,6 +39805,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       routing.quickReplies=quickReplies?.length ? sentReply : null;
       if(c.google_maps_url&&c.google_maps_url.trim()&&isLocationDirectionsQuery(userText)) await engineSendGoogleMapsButton(env,c,clientId,convId,phone,state.inboxId).catch(()=>{});
     }
+    // People & Contacts: the question was answered above — now the contact they also asked for.
+    if(!orderHandledInline && !contactReply && sentText && !['human','drop'].includes(routing.route))
+      await engineSendContactAfterAnswer(env, c, clientId, convId, userText, replyLang, ctx).catch(()=>{});
 
     // Shopify-style flow: after an AI answer (or a product matched by name), back to the flow.
     const _otherFlowStage=/^(?:order_collect|chat_order|fashion_order_|elec_order_|baby_)/.test(String(routing.next||state.stage||''));
@@ -37897,13 +39872,15 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       const userTs=new Date(startMs).toISOString();
       const botTs=new Date().toISOString();
       if(userText) await d1InsertLeadMessage(env, resolvedLeadId, clientId,
-        {role:'user', content:routing.historyUserText||userText, ts:userTs,
+        {role:'user', content:routing.historyUserText||userText, ts:userTs, inbox_id:state.inboxId||'',
          ...(routing.userMedia?{media:routing.userMedia}:{}),
          ...(routing.userAttachment?{attachment:routing.userAttachment}:{})});
       // No `media` here: the photo itself was posted to Chatwoot and is recorded from its
       // outgoing message_created webhook (engineRecordOutgoingChatwootMedia).
+      // Split parts the webhook already showed as the bot while this turn ran → replaced by the full reply.
+      if(routing.reply) await engineDropBotPartRows(env, resolvedLeadId, routing.reply, userTs).catch(()=>{});
       if(routing.reply) await d1InsertLeadMessage(env, resolvedLeadId, clientId,
-        {role:'assistant', sender_type:'bot', content:routing.reply, ts:botTs,
+        {role:'assistant', sender_type:'bot', content:routing.reply, ts:botTs, inbox_id:state.inboxId||'',
          ...(routing.quickReplies?.length?{options:routing.quickReplies}:{})});
     }
     if(resolvedLeadId) await engineMemoryIndexConversationTurn(env, clientId, resolvedLeadId, userText, routing.reply);
@@ -45565,8 +47542,9 @@ const CHATS_V2_DEPS={
   // Shared access (Chats → 👥 Share): the SharedWith column, and telling the teammates just added.
   sharedReady:env=>leadsSharedWithReady(env),
   onShared:(env, c, cid, items, by)=>notifyLeadsShared(env, c, cid, items, by),
-  // Inbox tabs in Chats: connected inboxes with their name and WhatsApp number.
-  inboxes:(env, c)=>chatsInboxDirectory(c),
+  // Inbox tabs in Chats: connected inboxes with their name and WhatsApp number, whether the number
+  // is still connected (active) and whether AI Reply answers on it now (ai_reply).
+  inboxes:(env, c)=>chatsInboxesWithAi(env, c),
   syncWebhook:(env, c)=>engineSyncChatwootWebhook(env, c),
   // WhatsApp Cloud API block list (Block contact). Needs the channel's own Meta credentials.
   waBlock:async(env, c, phone, inboxId, block)=>{
@@ -45612,7 +47590,8 @@ const IP_DEPS={
   // Credentials of one WhatsApp number (Chatwoot inbox); the account's main number by default.
   creds:(env, c, inbox)=>resolveOrDetectMetaCredentials(env, c, c.Id, {inbox_id:inbox||c.chatwoot_inbox_id}),
   // Every WhatsApp number on the account (Settings → Channels), each handled on its own.
-  channels:async (env, c)=>(await chatsInboxDirectory(c)).filter(ib=>ib.channel_type==='Channel::Whatsapp')
+  // Inboxes removed from Chatwoot stay in the directory (inactive) for old chats; they are not numbers.
+  channels:async (env, c)=>(await chatsInboxDirectory(c)).filter(ib=>ib.channel_type==='Channel::Whatsapp'&&ib.active!==false)
     .map(ib=>({inbox_id:String(ib.id), name:ib.name||'', display_phone:ib.phone_number||''})),
   // Meta rejected the stored token: read the current one from the Chatwoot WhatsApp inbox (where a
   // reconnect rotates it) and save it, then fall back to the usual lookup.
@@ -45686,8 +47665,9 @@ const IP_DEPS={
       if(t==='audio') return {attachment:{kind:'voice', url, ...cap, ...cw}};
       return {attachment:{kind:'document', url, name:m.media.filename||'Document', ...cap, ...cw}};
     };
-    if(role==='user') await d1InsertLeadMessage(env, leadId, clientId, {role:'user', content:m.content||'', ts, cw_id:m.msg_id, ...file()});
-    else await d1InsertLeadMessage(env, leadId, clientId, {role:'assistant', sender_type:'bot', content:m.content||'', ts, cw_id:m.msg_id, ...file(), ...(m.options?.length?{options:m.options}:{})});
+    const tag=m.inbox_id?{inbox_id:String(m.inbox_id)}:{};
+    if(role==='user') await d1InsertLeadMessage(env, leadId, clientId, {role:'user', content:m.content||'', ts, cw_id:m.msg_id, ...tag, ...file()});
+    else await d1InsertLeadMessage(env, leadId, clientId, {role:'assistant', sender_type:'bot', content:m.content||'', ts, cw_id:m.msg_id, ...tag, ...file(), ...(m.options?.length?{options:m.options}:{})});
     // Did it land? (a missing Chats table or a failed insert shows up in Settings → Inbox Pro)
     const landed=await env.DB.prepare('SELECT 1 AS x FROM lead_messages WHERE lead_id=? AND cw_id=? LIMIT 1').bind(Number(leadId), Number(m.msg_id)).first().catch(()=>null);
     return {...out, added:!!landed, ...(landed?{}:{error:'Could not write to the Chats thread'})};
@@ -45942,6 +47922,16 @@ async function handleAdminAiReply(request, env, url){
   const c=await getClientById(env, cid);
   if(!c) return json({error:'Client not found'}, 404);
   return json({ok:true, ...(await aiReplyStatus(env, c)), log:await aiAdminLog(env, cid)});
+}
+// GET /admin/ai-reply/overview — Admin → Clients cards: every client's AI Reply status in one call
+// (status off / expired / trial / … per client id), so a card can show "AI Off" / "Trial expired"
+// and its quick On/Off button without one request per client. Client rows come from the Worker's
+// copy of the Clients table (clients-d1.js), which carries plan_status / plan_tier for the rules.
+async function handleAdminAiReplyOverview(request, env){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  if(!env.DB) return json({ok:true, clients:{}});
+  const rows=await cmAll(env);
+  return json({ok:true, clients:await aiReplyOverview(env, rows)});
 }
 // GET /billing/ai-reply-status — the signed-in client's own AI Reply status (trial days left, channels).
 async function handleAiReplyStatus(request, env){
@@ -47158,11 +49148,69 @@ const SAHARA_SCHEMA=[
     office_days TEXT NOT NULL DEFAULT '0,1,2,3,4,5,6', reply_minutes INTEGER NOT NULL DEFAULT 10,
     review_link TEXT NOT NULL DEFAULT '', location_url TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT ''
   )`,
+  // Follow-up reviews staff schedule after a visit ("see you again in 2 weeks"); the 15-minute cron
+  // sends the reminder on the due date, in office hours (runSaharaFollowupsForAllClients).
+  `CREATE TABLE IF NOT EXISTS healthcare_followups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, appointment_id INTEGER NOT NULL DEFAULT 0,
+    phone TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', doctor_name TEXT NOT NULL DEFAULT '',
+    service_name TEXT NOT NULL DEFAULT '', due_date TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'scheduled', sent_at TEXT NOT NULL DEFAULT '', reply TEXT NOT NULL DEFAULT '',
+    last_error TEXT NOT NULL DEFAULT '', created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_healthcare_followups_due ON healthcare_followups(status, due_date)`,
+  `CREATE INDEX IF NOT EXISTS idx_healthcare_followups_client ON healthcare_followups(client_id, status)`,
+  // What the bot did for each patient (reminder sent, confirmed, cancelled, Book now, rating …):
+  // the clinic dashboard and the patient timeline are built from it (healthcare-growth.js).
+  `CREATE TABLE IF NOT EXISTS healthcare_journey_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, phone TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL, ref_id INTEGER NOT NULL DEFAULT 0, action TEXT NOT NULL, at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_healthcare_journey_log_client ON healthcare_journey_log(client_id, at)`,
+  // Staff notes and the recall opt-out, per patient (phone = last 9 digits, hcPhoneKey).
+  `CREATE TABLE IF NOT EXISTS healthcare_patient_notes (
+    client_id INTEGER NOT NULL, phone TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', recall_optout INTEGER NOT NULL DEFAULT 0,
+    updated_by TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '', PRIMARY KEY (client_id, phone)
+  )`,
+  // Recall campaigns ("last dental check-up 6+ months ago") and every message they sent.
+  `CREATE TABLE IF NOT EXISTS healthcare_recall_campaigns (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, name TEXT NOT NULL, months INTEGER NOT NULL DEFAULT 6,
+    service_id INTEGER NOT NULL DEFAULT 0, doctor_id INTEGER NOT NULL DEFAULT 0, message TEXT NOT NULL DEFAULT '',
+    daily_cap INTEGER NOT NULL DEFAULT 30, status TEXT NOT NULL DEFAULT 'paused', last_run_on TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS healthcare_recall_sends (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, campaign_id INTEGER NOT NULL, phone TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'sending', last_error TEXT NOT NULL DEFAULT '',
+    sent_at TEXT NOT NULL, reply_at TEXT NOT NULL DEFAULT ''
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_healthcare_recall_sends_client ON healthcare_recall_sends(client_id, campaign_id, sent_at)`,
+  // The "how was your visit?" request, sent a while after staff mark the visit completed
+  // (Sahara settings → rating_delay_minutes) by the 15-minute cron, in office hours.
+  `CREATE TABLE IF NOT EXISTS healthcare_rating_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, appointment_id INTEGER NOT NULL, phone TEXT NOT NULL DEFAULT '',
+    due_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'scheduled', sent_at TEXT NOT NULL DEFAULT '', via TEXT NOT NULL DEFAULT '',
+    last_error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT '', UNIQUE(client_id, appointment_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_healthcare_rating_requests_due ON healthcare_rating_requests(status, due_at)`,
 ];
 // Directory filters ("Which doctor speaks Malayalam?", "Is there a female doctor?").
 const SAHARA_ALTERS=[
   `ALTER TABLE healthcare_doctors ADD COLUMN languages TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE healthcare_doctors ADD COLUMN gender TEXT NOT NULL DEFAULT ''`,
+  // Patient journey: "report ready" sent from a Lab card; the optional approved template used for
+  // messages outside WhatsApp's 24-hour window; where reports are collected.
+  `ALTER TABLE healthcare_handovers ADD COLUMN report_notified_at TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE healthcare_sahara_settings ADD COLUMN notify_template TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE healthcare_sahara_settings ADD COLUMN report_pickup TEXT NOT NULL DEFAULT ''`,
+  // Review routing: wait before asking for a rating, and don't ask the same patient again too soon.
+  `ALTER TABLE healthcare_sahara_settings ADD COLUMN rating_delay_minutes INTEGER NOT NULL DEFAULT 120`,
+  `ALTER TABLE healthcare_sahara_settings ADD COLUMN rating_cooldown_days INTEGER NOT NULL DEFAULT 60`,
+  // The owner's Monday WhatsApp digest of last week's dashboard.
+  `ALTER TABLE healthcare_sahara_settings ADD COLUMN digest_enabled INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE healthcare_sahara_settings ADD COLUMN digest_phones TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE healthcare_sahara_settings ADD COLUMN digest_template TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE healthcare_sahara_settings ADD COLUMN digest_last_week TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE healthcare_sahara_settings ADD COLUMN digest_last_error TEXT NOT NULL DEFAULT ''`,
 ];
 const _saharaSchemaReady=new WeakMap();
 export async function saharaEnsureSchema(env){
@@ -47203,13 +49251,19 @@ export async function saharaSettings(env, clientId){
   }catch(e){ return {}; }
 }
 // An existing patient on this WhatsApp number: a saved record, else a past appointment's name.
+// The last 9 digits of a stored phone column, whatever its format (+971 50…, 050…, 97150…).
+function HC_PHONE_SQL(col){ return `substr(replace(replace(replace(replace(replace(${col},'+',''),' ',''),'-',''),'(',''),')',''), -9)`; }
 async function saharaKnownPatient(env, clientId, phone){
   const key=saharaPhoneKey(phone);
   try{
     const p=await env.DB.prepare(`SELECT name, file_no FROM healthcare_patients WHERE client_id=? AND phone=? ORDER BY id DESC LIMIT 1`).bind(Number(clientId), key).first();
-    if(p) return p;
-    const a=await env.DB.prepare(`SELECT patient_name AS name FROM healthcare_appointments WHERE client_id=? AND (patient_phone=? OR patient_phone=?) ORDER BY id DESC LIMIT 1`).bind(Number(clientId), key, '+'+key).first();
-    return a?.name?{name:a.name, file_no:''}:null;
+    // Patient memory: the doctor they saw last ("Last time you saw Dr Asha").
+    const last=await env.DB.prepare(`SELECT d.name AS doctor FROM healthcare_appointments a LEFT JOIN healthcare_doctors d ON d.id=a.doctor_id
+      WHERE a.client_id=? AND ${HC_PHONE_SQL('a.patient_phone')}=? AND a.status='completed' ORDER BY a.appointment_date DESC, a.start_time DESC LIMIT 1`)
+      .bind(Number(clientId), hcPhoneKey(phone)).first().catch(()=>null);
+    if(p) return {...p, last_doctor:last?.doctor||''};
+    const a=await env.DB.prepare(`SELECT patient_name AS name FROM healthcare_appointments WHERE client_id=? AND ${HC_PHONE_SQL('patient_phone')}=? ORDER BY id DESC LIMIT 1`).bind(Number(clientId), hcPhoneKey(phone)).first();
+    return a?.name?{name:a.name, file_no:'', last_doctor:last?.doctor||''}:null;
   }catch(e){ return null; }
 }
 // Saved only after consent (new patients) — an existing patient's file number / mobile is saved
@@ -47232,13 +49286,22 @@ async function saharaInsurers(env, clientId){
   try{ return (await env.DB.prepare(`SELECT * FROM healthcare_insurance WHERE client_id=? AND status='active' LIMIT 100`).bind(Number(clientId)).all()).results||[]; }
   catch(e){ return []; }
 }
-// English and Arabic copy is written out; Malayalam / Hindi go through the reply localizer.
+// Every Sahara message is written out in English, Arabic, Malayalam and Hindi
+// (healthcare-sahara.js SAHARA_TEXT), so the flow's own copy — consent and the emergency message
+// included — is never machine translated. Only a language without written copy goes through the
+// reply localizer.
 async function saharaLocalize(env, c, text, lang){
-  if(!text || lang==='en' || lang==='ar') return text;
+  if(!text || !lang || saharaHasCopy(lang)) return text;
+  return await engineLocalizeReply(env, c, text, lang).catch(()=>text);
+}
+// Text staff typed in the dashboard (a follow-up note, where to collect reports) is in their own
+// language: translated for the patient, falling back to the original.
+async function saharaLocalizeStaffText(env, c, text, lang){
+  if(!String(text||'').trim() || !lang || lang==='en') return text;
   return await engineLocalizeReply(env, c, text, lang).catch(()=>text);
 }
 async function saharaLocalizeOptions(env, c, options, lang){
-  if(!options?.length || lang==='en' || lang==='ar') return options||null;
+  if(!options?.length || !lang || saharaHasCopy(lang)) return options||null;
   const out=[];
   for(const o of options){
     if(/^SAHARA_LANG:/.test(o.value)){ out.push(o); continue; }
@@ -47305,13 +49368,20 @@ export async function engineSaharaTurn(env, c, clientId, state, userText, {media
     ['p_pay','p_ins'].includes(ctx.stage)?saharaInsurers(env, clientId):[],
     saharaSettings(env, clientId),
   ]);
+  // A reply to a reminder / no-show / follow-up message (Confirm, Reschedule, Cancel, Book, Not now).
+  const jr=saharaJourneyReply(text, ctx);
+  if(jr){
+    const out=await saharaJourneyTurn(env, c, clientId, state, phone, ctx, jr, text, settings);
+    if(out) return out;
+  }
   // A rating reply after a visit.
   if(ctx.stage==='rating'){
     const r=saharaRating(text);
     if(r){
+      await saharaLogJourney(env, clientId, phone, 'rating', ctx.rated_appt||0, String(r.n));
       const lang=ctx.lang||'en';
       if(r.band==='high'){
-        const link=String(settings.review_link||'').trim();
+        const link=await saharaReviewLinkFor(env, clientId, phone, ctx.rated_appt||0, settings);
         const reply=await saharaLocalize(env, c, saharaText(link?'rating_high':'rating_high_nolink', lang, {link}), lang);
         return {turn:{route:'faq', next:state.stage||'new', preserveCrmStage:true, intent:'FEEDBACK', lang, text:reply, historyUserText:text},
           after:()=>saharaSaveCtx(env, clientId, phone, {stage:'p_ready', last_rating:r.n})};
@@ -47329,6 +49399,8 @@ export async function engineSaharaTurn(env, c, clientId, state, userText, {media
   const lang=a.lang||ctx.lang||'en';
   c._saharaLang=lang;
   if(a.type==='pass'){
+    // Patient memory for the AI answer: last visit, usual doctor, upcoming appointment.
+    c._saharaMemory=await saharaMemoryFor(env, clientId, phone, lang).catch(()=>'');
     if(a.patch && Object.keys(a.patch).length) await saharaSaveCtx(env, clientId, phone, a.patch);
     return null;
   }
@@ -47340,9 +49412,9 @@ export async function engineSaharaTurn(env, c, clientId, state, userText, {media
     if(a.type==='emergency'){
       const hc=await hcSettingsForClient(env, clientId).catch(()=>null);
       reply=saharaText('emergency', lang);
-      if(hc?.emergency_contact) reply+=`\n\n${lang==='ar'?'رقم الطوارئ':'Emergency contact'}: ${String(hc.emergency_contact).trim()}`;
+      if(hc?.emergency_contact) reply+=`\n\n${saharaText('emergency_contact', lang)}: ${String(hc.emergency_contact).trim()}`;
     }else{
-      const and_approval=a.card.reason==='insurance'?(lang==='ar'?' والموافقة المسبقة إن لزم':' (and any pre-approval)'):'';
+      const and_approval=a.card.reason==='insurance'?' '+saharaText('and_approval', lang):'';
       reply=saharaText(a.key, lang, {eta, and_approval});
     }
     reply=await saharaLocalize(env, c, reply, lang);
@@ -47385,18 +49457,623 @@ async function saharaAfterAiReply(env, c, clientId, state, routing, replyText){
 }
 
 // After a visit (staff mark the appointment completed): the thank-you + 1–5 rating request.
+// It waits rating_delay_minutes (default 2 hours, so the patient has left the clinic) and goes out
+// in office hours from the 15-minute cron; 0 sends it straight away when the clinic is open.
 async function saharaSendRatingRequest(env, c, clientId, appt){
   if(!saharaIsStyle(c) || !appt?.patient_phone) return;
-  const phone=saharaPhoneKey(appt.patient_phone);
+  await saharaEnsureSchema(env);
+  const settings=await saharaSettings(env, clientId);
+  const delay=Math.max(0, Number(settings.rating_delay_minutes ?? 120)||0);
+  const now=Date.now();
+  const ins=await env.DB.prepare(`INSERT OR IGNORE INTO healthcare_rating_requests (client_id, appointment_id, phone, due_at, status, created_at) VALUES (?,?,?,?,?,?)`)
+    .bind(Number(clientId), Number(appt.id), saharaPhoneKey(appt.patient_phone), new Date(now+delay*60000).toISOString(), 'scheduled', new Date(now).toISOString()).run();
+  if(!ins?.meta?.changes || delay>0 || !saharaInOfficeHours(settings, new Date(now))) return;
+  const req=await env.DB.prepare(`SELECT * FROM healthcare_rating_requests WHERE client_id=? AND appointment_id=?`).bind(Number(clientId), Number(appt.id)).first();
+  if(req) await saharaProcessRatingRequest(env, c, req, settings, now);
+}
+// Sends one queued rating request, or settles it: 'sent' | 'skipped' (visit no longer completed,
+// already asked, asked within rating_cooldown_days) | 'failed'. A patient in the middle of another
+// conversation is asked on a later tick (up to a day later).
+async function saharaProcessRatingRequest(env, c, req, settings, now=Date.now()){
+  const settle=(status, extra={})=>env.DB.prepare(`UPDATE healthcare_rating_requests SET status=?, sent_at=?, via=?, last_error=? WHERE id=?`)
+    .bind(status, extra.sent_at||'', extra.via||'', String(extra.error||'').slice(0,500), req.id).run();
+  const claim=await env.DB.prepare(`UPDATE healthcare_rating_requests SET status='sending' WHERE id=? AND status='scheduled'`).bind(req.id).run();
+  if(!claim?.meta?.changes) return 'busy';
+  try{
+    const clientId=Number(req.client_id);
+    const appt=await env.DB.prepare(`SELECT * FROM healthcare_appointments WHERE id=? AND client_id=?`).bind(Number(req.appointment_id), clientId).first();
+    if(!appt || appt.status!=='completed'){ await settle('skipped', {error:'Visit is no longer marked completed'}); return 'skipped'; }
+    const phone=saharaPhoneKey(appt.patient_phone);
+    const ctx=await saharaGetCtx(env, clientId, phone);
+    if(Number(ctx.rated_appt)===Number(appt.id)){ await settle('skipped', {error:'Already asked'}); return 'skipped'; }
+    const days=Math.max(0, Number(settings.rating_cooldown_days ?? 60)||0);
+    if(days){
+      const since=new Date(now-days*86400000).toISOString();
+      const recent=await env.DB.prepare(`SELECT at FROM healthcare_journey_log WHERE client_id=? AND kind='rating_ask' AND action='sent' AND at>=? AND ${HC_PHONE_SQL('phone')}=? LIMIT 1`)
+        .bind(clientId, since, hcPhoneKey(phone)).first();
+      if(recent){ await settle('skipped', {error:`Asked on ${String(recent.at).slice(0,10)} (within ${days} days)`}); return 'skipped'; }
+    }
+    // Don't cut into a booking or a staff handover: try again on a later tick, for up to a day.
+    if(!['', 'closed', 'p_ready', 'rating'].includes(String(ctx.stage||''))){
+      if(now-Date.parse(req.due_at)>24*3600000){ await settle('skipped', {error:'Patient was busy in another conversation'}); return 'skipped'; }
+      await env.DB.prepare(`UPDATE healthcare_rating_requests SET status='scheduled', due_at=? WHERE id=?`).bind(new Date(now+30*60000).toISOString(), req.id).run();
+      return 'later';
+    }
+    const lang=ctx.lang||await saharaPatientLang(env, clientId, phone);
+    const text=await saharaLocalize(env, c, saharaText('rating_ask', lang), lang);
+    const out=await saharaSendToPatient(env, c, clientId, phone, text, saharaRatingOptions());
+    await saharaSaveCtx(env, clientId, phone, {stage:'rating', rated_appt:Number(appt.id), lang});
+    await saharaLogJourney(env, clientId, phone, 'rating_ask', appt.id, 'sent');
+    await settle('sent', {sent_at:new Date(now).toISOString(), via:out?.via||''});
+    return 'sent';
+  }catch(e){ await settle('failed', {error:e?.message||e}); return 'failed'; }
+}
+export async function runSaharaRatingsForAllClients(env, now=Date.now()){
+  if(!env?.DB) return;
+  try{ await saharaEnsureSchema(env); }catch(e){ return; }
+  const {results}=await env.DB.prepare(`SELECT * FROM healthcare_rating_requests WHERE status='scheduled' AND due_at<=? ORDER BY due_at, id LIMIT 200`)
+    .bind(new Date(now).toISOString()).all().catch(()=>({results:[]}));
+  const clients=new Map(), settings=new Map();
+  for(const req of results||[]){
+    try{
+      if(!clients.has(req.client_id)) clients.set(req.client_id, await getClientById(env, req.client_id).catch(()=>null));
+      const c=clients.get(req.client_id);
+      if(!saharaIsStyle(c)) continue;
+      if(!settings.has(req.client_id)) settings.set(req.client_id, await saharaSettings(env, req.client_id));
+      if(!saharaInOfficeHours(settings.get(req.client_id), new Date(now))) continue;
+      await saharaProcessRatingRequest(env, c, req, settings.get(req.client_id), now);
+    }catch(e){ await reportOpsError(env, 'runSaharaRatings', e, {clientId:req.client_id}); }
+  }
+}
+
+// The Google review link for a 4–5 star rating: a signed redirect through this Worker, so the
+// dashboard can count who opened it. A patient who already opened it once is just thanked.
+async function saharaReviewSig(env, clientId, phone, apptId){
+  return (await hmacHex(env, `hc-review:${Number(clientId)}:${hcPhoneKey(phone)}:${Number(apptId)||0}`)).slice(0, 32);
+}
+async function saharaReviewLinkFor(env, clientId, phone, apptId, settings){
+  const link=String(settings?.review_link||'').trim();
+  if(!link) return '';
+  const opened=await env.DB.prepare(`SELECT 1 AS x FROM healthcare_journey_log WHERE client_id=? AND kind='review' AND action='click' AND ${HC_PHONE_SQL('phone')}=? LIMIT 1`)
+    .bind(Number(clientId), hcPhoneKey(phone)).first().catch(()=>null);
+  if(opened) return '';
+  await saharaLogJourney(env, clientId, phone, 'review', apptId||0, 'link');
+  const base=String(env.WORKER_BASE_URL||'').replace(/\/$/,'');
+  if(!base || !env.SESSION_SIGNING_KEY) return link;
+  const sig=await saharaReviewSig(env, clientId, phone, apptId);
+  return `${base}/hc/review?c=${Number(clientId)}&p=${encodeURIComponent(saharaPhoneKey(phone))}&a=${Number(apptId)||0}&t=${sig}`;
+}
+// GET /hc/review — public, signed; logs the click once per patient and visit, then redirects.
+async function handleHcReviewClick(request, env){
+  const u=new URL(request.url);
+  const cid=Number(u.searchParams.get('c')), phone=String(u.searchParams.get('p')||''), appt=Number(u.searchParams.get('a'))||0, t=String(u.searchParams.get('t')||'');
+  if(!cid || !phone || !t || !env.SESSION_SIGNING_KEY) return new Response('Invalid link.', {status:400});
+  const expected=await saharaReviewSig(env, cid, phone, appt);
+  let diff=expected.length^t.length;
+  for(let i=0;i<expected.length;i++) diff|=expected.charCodeAt(i)^(t.charCodeAt(i)||0);
+  if(diff) return new Response('Invalid link.', {status:400});
+  await saharaEnsureSchema(env);
+  const settings=await env.DB.prepare(`SELECT review_link FROM healthcare_sahara_settings WHERE client_id=?`).bind(cid).first().catch(()=>null);
+  const link=String(settings?.review_link||'').trim();
+  if(!/^https?:\/\//i.test(link)) return new Response('This link is no longer available.', {status:404});
+  const seen=await env.DB.prepare(`SELECT 1 AS x FROM healthcare_journey_log WHERE client_id=? AND kind='review' AND action='click' AND ref_id=? AND ${HC_PHONE_SQL('phone')}=? LIMIT 1`)
+    .bind(cid, appt, hcPhoneKey(phone)).first().catch(()=>null);
+  if(!seen) await saharaLogJourney(env, cid, phone, 'review', appt, 'click');
+  return Response.redirect(link, 302);
+}
+
+// ── Sahara patient journey after booking (healthcare-sahara.js saharaJourneyReply) ─────────────
+// 24 h / 2 h reminders with Confirm / Reschedule / Cancel, "we missed you" after a no-show, the
+// follow-up review reminder on its due date, and "your report is ready" from a Lab card. A message
+// outside WhatsApp's 24-hour window needs an approved template (Sahara settings → notify_template,
+// one body variable holding the message); without one it goes into the patient's chat.
+async function saharaPatientLang(env, clientId, phone){
   const ctx=await saharaGetCtx(env, clientId, phone);
-  if(ctx.rated_appt===appt.id) return;
-  const state=await engineGetLeadState(env, clientId, phone, 'Phone').catch(()=>null);
-  const convId=state?.lead?.ConversationID;
-  if(!convId) return;
-  const lang=ctx.lang||'en';
-  const text=await saharaLocalize(env, c, saharaText('rating_ask', lang), lang);
-  await engineSendChatwootQuickReply(env, c, clientId, convId, text, saharaRatingOptions());
-  await saharaSaveCtx(env, clientId, phone, {stage:'rating', rated_appt:appt.id});
+  if(ctx.lang) return ctx.lang;
+  const p=await env.DB.prepare(`SELECT language FROM healthcare_patients WHERE client_id=? AND phone=? AND language<>'' ORDER BY id DESC LIMIT 1`)
+    .bind(Number(clientId), saharaPhoneKey(phone)).first().catch(()=>null);
+  return p?.language||'en';
+}
+async function saharaMarkJourney(env, clientId, phone, kind, id){
+  await saharaSaveCtx(env, clientId, phone, {journey:{kind, id:Number(id), at:new Date().toISOString()}});
+}
+// One line in healthcare_journey_log (best effort: never fails the message it describes).
+async function saharaLogJourney(env, clientId, phone, kind, refId, action){
+  try{
+    await saharaEnsureSchema(env);
+    await env.DB.prepare(`INSERT INTO healthcare_journey_log (client_id, phone, kind, ref_id, action, at) VALUES (?,?,?,?,?,?)`)
+      .bind(Number(clientId), saharaPhoneKey(phone), String(kind), Number(refId)||0, String(action), new Date().toISOString()).run();
+  }catch(e){}
+}
+// Patient memory for the AI (healthcare-growth.js hcMemoryLine).
+async function saharaMemoryFor(env, clientId, phone, lang){
+  const {results}=await env.DB.prepare(`SELECT a.*, s.name service_name, d.name doctor_name FROM healthcare_appointments a
+    LEFT JOIN healthcare_services s ON s.id=a.service_id LEFT JOIN healthcare_doctors d ON d.id=a.doctor_id
+    WHERE a.client_id=? AND ${HC_PHONE_SQL('a.patient_phone')}=? ORDER BY a.appointment_date, a.start_time LIMIT 200`).bind(Number(clientId), hcPhoneKey(phone)).all();
+  if(!(results||[]).length) return '';
+  const c=await getClientById(env, clientId).catch(()=>null);
+  const today=saharaLocalDate(hcClientTimezone(c), new Date());
+  return hcMemoryLine(hcPatientProfile(results, today), {language:SAHARA_LANG_NAMES[lang]||''});
+}
+async function saharaSendQuick(env, c, clientId, convId, text, options){
+  const r=options?.length?await engineSendChatwootQuickReply(env, c, clientId, convId, text, options):await engineSendChatwootReply(env, c, clientId, convId, text);
+  if(r===false || (options?.length && r===null) || (!options?.length && !r)) throw new Error('Chatwoot did not accept the message');
+}
+// To the patient: the approved template when one is set, else their WhatsApp chat (with buttons).
+async function saharaSendToPatient(env, c, clientId, phone, text, options=null){
+  const settings=await saharaSettings(env, clientId);
+  const tpl=String(settings.notify_template||'').trim();
+  if(tpl){
+    if(!c?.wa_phone_id || !c?.wa_token) throw new Error('WhatsApp Business API is not connected');
+    const auto=await hcAutomationSettings(env, clientId);
+    const to=String(phone||'').replace(/\D/g,'');
+    if(!to) throw new Error('No valid patient phone');
+    const r=await fetch(`https://graph.facebook.com/v18.0/${c.wa_phone_id}/messages`, {method:'POST',
+      headers:{Authorization:`Bearer ${c.wa_token}`, 'Content-Type':'application/json'},
+      body:JSON.stringify({messaging_product:'whatsapp', to, type:'template', template:{name:tpl, language:{code:auto.template_language||'en'},
+        components:[{type:'body', parameters:[{type:'text', text:saharaTemplateParam(text)}]}]}})});
+    const data=await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(data?.error?.message||`WhatsApp template HTTP ${r.status}`);
+    await logWaTemplateSend(env, c.Id, 'appointments', {template:tpl, phone:to}).catch(()=>{});
+    return {via:'template'};
+  }
+  const convId=await apptFindConversation(env, c, clientId, phone);
+  if(!convId) throw new Error('No WhatsApp chat with this patient yet. Add an approved template in Sahara settings to message patients first.');
+  await saharaSendQuick(env, c, clientId, convId, text, options);
+  return {via:'chat', convId};
+}
+async function saharaSendReminder(env, c, clientId, convId, row, kind){
+  const lang=await saharaPatientLang(env, clientId, row.patient_phone);
+  const vars={name:row.patient_name||'', date:saharaFormatDate(row.appointment_date, lang), time:saharaFormatTime(row.start_time, lang), detail:saharaApptDetail(row, lang)};
+  const text=await saharaLocalize(env, c, saharaText(kind, lang, vars), lang);
+  const options=await saharaLocalizeOptions(env, c, saharaJourneyOptions('reminder', row.id, lang), lang);
+  await saharaSendQuick(env, c, clientId, convId, text, options);
+  await saharaLogJourney(env, clientId, row.patient_phone, 'reminder', row.id, 'sent');
+}
+// Staff marked the visit a no-show: "we missed you — book another time?" (once per appointment).
+async function saharaSendNoShow(env, c, clientId, row){
+  if(!saharaIsStyle(c) || !row?.patient_phone) return;
+  await saharaEnsureSchema(env);
+  const ctx=await saharaGetCtx(env, clientId, row.patient_phone);
+  if(Number(ctx.noshow_appt)===Number(row.id)) return;
+  const lang=ctx.lang||await saharaPatientLang(env, clientId, row.patient_phone);
+  const text=await saharaLocalize(env, c, saharaText('noshow', lang, {name:row.patient_name||'', time:saharaFormatTime(row.start_time, lang), detail:saharaApptDetail(row, lang)}), lang);
+  const options=await saharaLocalizeOptions(env, c, saharaJourneyOptions('noshow', row.id, lang), lang);
+  await saharaSendToPatient(env, c, clientId, row.patient_phone, text, options);
+  await saharaSaveCtx(env, clientId, row.patient_phone, {noshow_appt:Number(row.id), journey:{kind:'noshow', id:Number(row.id), at:new Date().toISOString()}});
+  await saharaLogJourney(env, clientId, row.patient_phone, 'noshow', row.id, 'sent');
+}
+async function saharaSendFollowup(env, c, fu){
+  const lang=await saharaPatientLang(env, fu.client_id, fu.phone);
+  const note=String(await saharaLocalizeStaffText(env, c, String(fu.note||'').trim(), lang)||'').trim();
+  const text=await saharaLocalize(env, c, saharaText('followup', lang, {name:fu.name||'', note:note?` ${note}`:'',
+    detail:saharaApptDetail({doctor_name:fu.doctor_name, service_name:fu.service_name}, lang)}), lang);
+  const options=await saharaLocalizeOptions(env, c, saharaJourneyOptions('followup', fu.id, lang), lang);
+  const r=await saharaSendToPatient(env, c, fu.client_id, fu.phone, text, options);
+  await saharaMarkJourney(env, fu.client_id, fu.phone, 'followup', fu.id);
+  await saharaLogJourney(env, fu.client_id, fu.phone, 'followup', fu.id, 'sent');
+  return r;
+}
+
+// The patient's answer to a reminder / no-show / follow-up message. null → the regular flow.
+async function saharaJourneyTurn(env, c, clientId, state, phone, ctx, jr, text, settings){
+  const lang=ctx.lang||await saharaPatientLang(env, clientId, phone);
+  c._saharaLang=lang;
+  const tapped=/^SAHARA_APPT:/.test(String(text||'').trim());
+  const say=(key, vars={})=>saharaLocalize(env, c, saharaText(key, lang, vars), lang);
+  const reply=(body, patch={})=>({turn:{route:'faq', next:state.stage||'new', preserveCrmStage:true, intent:'APPOINTMENT', lang, text:body, historyUserText:text},
+    after:()=>saharaSaveCtx(env, clientId, phone, {journey:null, ...patch})});
+  const toBooking={stage:'p_ready', category:'patient', lang};
+  const logIt=()=>saharaLogJourney(env, clientId, phone, jr.kind, jr.id, jr.action);
+  if(jr.kind==='recall'){
+    const rs=await env.DB.prepare(`SELECT * FROM healthcare_recall_sends WHERE id=? AND client_id=?`).bind(jr.id, Number(clientId)).first().catch(()=>null);
+    if(!rs || !saharaSamePhone(rs.phone, phone)) return tapped?reply(await say('appt_gone')):null;
+    await logIt();
+    await env.DB.prepare(`UPDATE healthcare_recall_sends SET status=?, reply_at=? WHERE id=?`)
+      .bind({book:'booking', no:'declined', stop:'stopped'}[jr.action], new Date().toISOString(), rs.id).run();
+    if(jr.action==='stop'){
+      await hcSetPatientNotes(env, clientId, phone, {recall_optout:1}, 'patient (WhatsApp)');
+      return reply(await say('recall_stopped'));
+    }
+    return jr.action==='book'?reply(await say('book_yes'), toBooking):reply(await say('book_no'));
+  }
+  if(jr.kind==='followup'){
+    const fu=await env.DB.prepare(`SELECT * FROM healthcare_followups WHERE id=? AND client_id=?`).bind(jr.id, Number(clientId)).first().catch(()=>null);
+    if(!fu || !saharaSamePhone(fu.phone, phone)) return tapped?reply(await say('appt_gone')):null;
+    await logIt();
+    await env.DB.prepare(`UPDATE healthcare_followups SET status=?, reply=? WHERE id=?`).bind(jr.action==='book'?'booking':'declined', jr.action, fu.id).run();
+    return jr.action==='book'?reply(await say('book_yes'), toBooking):reply(await say('book_no'));
+  }
+  const row=await hcAppointmentRow(env, clientId, jr.id).catch(()=>null);
+  if(!row || !saharaSamePhone(row.patient_phone, phone)) return tapped?reply(await say('appt_gone')):null;
+  if(jr.kind==='noshow' || ['requested','confirmed'].includes(row.status)) await logIt();
+  if(jr.kind==='noshow') return jr.action==='book'?reply(await say('book_yes'), toBooking):reply(await say('book_no'));
+  if(!['requested','confirmed'].includes(row.status)) return reply(await say('appt_gone'));
+  const vars={date:saharaFormatDate(row.appointment_date, lang), time:saharaFormatTime(row.start_time, lang)};
+  const now=new Date().toISOString();
+  if(jr.action==='confirm'){
+    // updated_at stays as it is, so the running reminder Workflow stays current and the 2-hour
+    // reminder still goes out.
+    await env.DB.prepare(`UPDATE healthcare_appointments SET status='confirmed' WHERE id=? AND client_id=? AND status='requested'`).bind(row.id, Number(clientId)).run();
+    await engineBroadcastUpdate(env, clientId, {type:'healthcare_appointment', id:row.id, status:'confirmed', at:now}).catch(()=>{});
+    return reply(await say('appt_confirmed', vars), {confirmed_appt:row.id});
+  }
+  if(jr.action==='cancel'){
+    const notes=`${row.notes?row.notes+'\n':''}Cancelled by the patient on WhatsApp (${now.slice(0,16).replace('T',' ')} UTC).`.slice(0,2000);
+    await env.DB.prepare(`UPDATE healthcare_appointments SET status='cancelled', notes=?, updated_at=? WHERE id=? AND client_id=?`).bind(notes, now, row.id, Number(clientId)).run();
+    // Stop the reminders and free the calendar slot. The patient gets the reply below, so no
+    // separate cancellation message is queued.
+    const base={client_id:Number(clientId), appointment_id:Number(row.id), appointment_version:now};
+    await hcDispatchJobs(env, [{...base, type:'workflow_terminate'}, {...base, type:'calendar_sync', action:'upsert'}])
+      .catch(e=>reportOpsError(env, 'Sahara patient cancel', e, {clientId, appointmentId:row.id}));
+    await engineBroadcastUpdate(env, clientId, {type:'healthcare_appointment', id:row.id, status:'cancelled', at:now}).catch(()=>{});
+    return reply(await say('appt_cancelled', vars), toBooking);
+  }
+  // Reschedule: the team picks the new slot (the current one stays booked until they do).
+  const {open, eta}=saharaEtaVars(settings, lang);
+  const body=await say('appt_reschedule', {eta});
+  const cardCtx={...ctx, name:ctx.name||row.patient_name||'', category:'patient', stage:'reschedule',
+    purpose:`Appointment #${row.id} on ${apptFormatDate(row.appointment_date)} at ${apptFormatTime(row.start_time)}${saharaApptDetail(row, 'en')} — wants a new time`};
+  return {turn:{route:'human', next:'human_handover', preserveCrmStage:false, intent:'HANDOVER', lang, text:body, historyUserText:text},
+    after:async(leadId)=>{
+      await saharaSaveCtx(env, clientId, phone, {journey:null, stage:'handed_over', category:'patient', lang});
+      await saharaCreateCard(env, c, clientId, {phone, convId:state.convId, leadId:leadId||state.leadId, ctx:cardCtx,
+        card:{category:'patient', reason:'reschedule'}, history:[...(state.history||[]), {role:'user', content:text}], lang, open});
+    }};
+}
+
+// Follow-up reminders due today (clinic time zone), sent in office hours. Runs on the 15-minute cron.
+function saharaLocalDate(tz, at){
+  try{ return new Intl.DateTimeFormat('en-CA', {timeZone:tz, year:'numeric', month:'2-digit', day:'2-digit'}).format(at); }
+  catch(e){ return at.toISOString().slice(0,10); }
+}
+export async function runSaharaFollowupsForAllClients(env, now=Date.now()){
+  if(!env?.DB) return;
+  try{ await saharaEnsureSchema(env); }catch(e){ return; }
+  const at=new Date(now);
+  const latest=new Date(now+14*3600000).toISOString().slice(0,10); // every zone's "today"
+  const {results}=await env.DB.prepare(`SELECT * FROM healthcare_followups WHERE status='scheduled' AND due_date<=? ORDER BY due_date, id LIMIT 200`)
+    .bind(latest).all().catch(()=>({results:[]}));
+  const clients=new Map();
+  for(const fu of results||[]){
+    try{
+      if(!clients.has(fu.client_id)) clients.set(fu.client_id, await getClientById(env, fu.client_id).catch(()=>null));
+      const c=clients.get(fu.client_id);
+      if(!saharaIsStyle(c)) continue;
+      if(fu.due_date>saharaLocalDate(hcClientTimezone(c), at)) continue;
+      if(!saharaInOfficeHours(await saharaSettings(env, fu.client_id), at)) continue;
+      const claim=await env.DB.prepare(`UPDATE healthcare_followups SET status='sending' WHERE id=? AND status='scheduled'`).bind(fu.id).run();
+      if(!claim?.meta?.changes) continue;
+      try{
+        await saharaSendFollowup(env, c, fu);
+        await env.DB.prepare(`UPDATE healthcare_followups SET status='sent', sent_at=?, last_error='' WHERE id=?`).bind(new Date().toISOString(), fu.id).run();
+      }catch(e){
+        await env.DB.prepare(`UPDATE healthcare_followups SET status='failed', last_error=? WHERE id=?`).bind(String(e?.message||e).slice(0,500), fu.id).run();
+      }
+    }catch(e){ await reportOpsError(env, 'runSaharaFollowups', e, {clientId:fu.client_id}); }
+  }
+}
+
+// Healthcare → Safety → Patient follow-ups (healthcare.html).
+async function handleSaharaFollowupsList(request, env){
+  const auth=await hcRequireSessionClient(request, env); if(!auth) return json({error:'Invalid or expired session'}, 401);
+  await saharaEnsureSchema(env);
+  const cid=Number(auth.payload.cid);
+  const {results}=await env.DB.prepare(`SELECT * FROM healthcare_followups WHERE client_id=?
+    ORDER BY CASE status WHEN 'failed' THEN 0 WHEN 'scheduled' THEN 1 WHEN 'sending' THEN 1 ELSE 2 END, due_date DESC, id DESC LIMIT 200`).bind(cid).all();
+  const since=new Date(Date.now()-60*86400000).toISOString().slice(0,10);
+  const {results:appts}=await env.DB.prepare(`SELECT a.id, a.patient_name, a.patient_phone, a.appointment_date, a.start_time, a.status, s.name service_name, d.name doctor_name
+    FROM healthcare_appointments a LEFT JOIN healthcare_services s ON s.id=a.service_id LEFT JOIN healthcare_doctors d ON d.id=a.doctor_id
+    WHERE a.client_id=? AND a.appointment_date>=? ORDER BY a.appointment_date DESC, a.start_time DESC LIMIT 200`).bind(cid, since).all();
+  return json({list:results||[], appointments:appts||[]});
+}
+export function saharaAddDays(date, days){
+  const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date||''));
+  if(!m) return '';
+  return new Date(Date.UTC(+m[1], +m[2]-1, +m[3]+Number(days||0))).toISOString().slice(0,10);
+}
+async function handleSaharaFollowupCreate(request, env){
+  const auth=await hcRequireSessionClient(request, env); if(!auth) return json({error:'Invalid or expired session'}, 401);
+  await saharaEnsureSchema(env);
+  const cid=Number(auth.payload.cid), b=await request.json().catch(()=>({}));
+  const row=await hcAppointmentRow(env, cid, b.appointment_id);
+  if(!row) return json({error:'Choose the visit this follow-up is for'}, 400);
+  const today=saharaLocalDate(hcClientTimezone(auth.c), new Date());
+  let due=/^\d{4}-\d{2}-\d{2}$/.test(String(b.due_date||''))?String(b.due_date):'';
+  if(!due && Number(b.days)>0) due=saharaAddDays(row.appointment_date>today?row.appointment_date:today, Math.min(730, Number(b.days)));
+  if(!due) return json({error:'Pick a follow-up date or a number of days'}, 400);
+  if(due<today) return json({error:'The follow-up date is in the past'}, 400);
+  const now=new Date().toISOString();
+  const r=await env.DB.prepare(`INSERT INTO healthcare_followups (client_id, appointment_id, phone, name, doctor_name, service_name, due_date, note, status, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+    .bind(cid, Number(row.id), saharaPhoneKey(row.patient_phone), String(row.patient_name||'').slice(0,120), String(row.doctor_name||'').slice(0,120),
+      String(row.service_name||'').slice(0,120), due, String(b.note||'').trim().slice(0,300), 'scheduled', String(auth.payload.email||'').slice(0,120), now).run();
+  const followup=await env.DB.prepare(`SELECT * FROM healthcare_followups WHERE id=?`).bind(r?.meta?.last_row_id).first();
+  return json({ok:true, followup});
+}
+async function handleSaharaFollowupUpdate(request, env){
+  const auth=await hcRequireSessionClient(request, env); if(!auth) return json({error:'Invalid or expired session'}, 401);
+  await saharaEnsureSchema(env);
+  const cid=Number(auth.payload.cid), b=await request.json().catch(()=>({}));
+  if(b.action==='cancel') await env.DB.prepare(`UPDATE healthcare_followups SET status='cancelled' WHERE id=? AND client_id=? AND status IN ('scheduled','failed')`).bind(Number(b.id), cid).run();
+  else if(b.action==='retry') await env.DB.prepare(`UPDATE healthcare_followups SET status='scheduled', last_error='' WHERE id=? AND client_id=? AND status='failed'`).bind(Number(b.id), cid).run();
+  else return json({error:'Unknown action'}, 400);
+  const followup=await env.DB.prepare(`SELECT * FROM healthcare_followups WHERE id=? AND client_id=?`).bind(Number(b.id), cid).first();
+  if(!followup) return json({error:'Not found'}, 404);
+  return json({ok:true, followup});
+}
+// A Lab / Reports card → "your report is ready" to the patient. Results themselves are never sent.
+async function handleSaharaLabReady(request, env){
+  const auth=await hcRequireSessionClient(request, env); if(!auth) return json({error:'Invalid or expired session'}, 401);
+  await saharaEnsureSchema(env);
+  const cid=Number(auth.payload.cid), b=await request.json().catch(()=>({}));
+  const card=await env.DB.prepare(`SELECT * FROM healthcare_handovers WHERE id=? AND client_id=?`).bind(Number(b.id), cid).first();
+  if(!card) return json({error:'Not found'}, 404);
+  if(card.category!=='lab') return json({error:'Only Lab / Reports cards can send a report-ready message'}, 400);
+  const settings=await saharaSettings(env, cid);
+  const lang=card.language||await saharaPatientLang(env, cid, card.phone);
+  const custom=String(settings.report_pickup||'').trim();
+  const pickup=custom?await saharaLocalizeStaffText(env, auth.c, custom, lang):saharaText('lab_pickup', lang);
+  const text=await saharaLocalize(env, auth.c, saharaText('lab_ready', lang, {name:card.name||'', pickup}), lang);
+  let sent;
+  try{ sent=await saharaSendToPatient(env, auth.c, cid, card.phone, text); }
+  catch(e){ return json({error:String(e?.message||e)}, 400); }
+  const now=new Date().toISOString();
+  await env.DB.prepare(`UPDATE healthcare_handovers SET report_notified_at=? WHERE id=?`).bind(now, card.id).run();
+  await saharaLogJourney(env, cid, card.phone, 'lab_ready', card.id, 'sent');
+  if(card.conv_id && auth.c.chatwoot_base && auth.c.chatwoot_account_id && auth.c.chatwoot_token)
+    await fetch(`${auth.c.chatwoot_base}/api/v1/accounts/${auth.c.chatwoot_account_id}/conversations/${card.conv_id}/messages`, {method:'POST',
+      headers:{'Content-Type':'application/json', api_access_token:auth.c.chatwoot_token},
+      body:JSON.stringify({content:`📄 Report-ready message sent by ${auth.payload.email||'staff'}.`, message_type:'outgoing', private:true})}).catch(()=>{});
+  return json({ok:true, via:sent.via, card:{...card, report_notified_at:now}});
+}
+
+// ── Healthcare growth: clinic dashboard, patient memory, recall campaigns (healthcare-growth.js) ──
+async function hcLoadAppts(env, clientId){
+  const {results}=await env.DB.prepare(`SELECT a.id, a.patient_name, a.patient_phone, a.doctor_id, a.service_id, a.appointment_date, a.start_time,
+      a.status, a.source, a.created_at, s.name service_name, s.price service_price, s.currency, d.name doctor_name, d.consultation_fee doctor_fee
+    FROM healthcare_appointments a LEFT JOIN healthcare_services s ON s.id=a.service_id LEFT JOIN healthcare_doctors d ON d.id=a.doctor_id
+    WHERE a.client_id=? ORDER BY a.appointment_date, a.start_time LIMIT 50000`).bind(Number(clientId)).all();
+  return results||[];
+}
+async function hcSetPatientNotes(env, clientId, phone, {notes, recall_optout}={}, by=''){
+  await saharaEnsureSchema(env);
+  const k=hcPhoneKey(phone);
+  if(!k) return null;
+  const cur=await env.DB.prepare(`SELECT * FROM healthcare_patient_notes WHERE client_id=? AND phone=?`).bind(Number(clientId), k).first()||{};
+  const next={notes:notes===undefined?String(cur.notes||''):String(notes||'').slice(0,2000),
+    recall_optout:recall_optout===undefined?Number(cur.recall_optout||0):(recall_optout?1:0)};
+  await env.DB.prepare(`INSERT INTO healthcare_patient_notes (client_id, phone, notes, recall_optout, updated_by, updated_at) VALUES (?,?,?,?,?,?)
+    ON CONFLICT(client_id, phone) DO UPDATE SET notes=excluded.notes, recall_optout=excluded.recall_optout, updated_by=excluded.updated_by, updated_at=excluded.updated_at`)
+    .bind(Number(clientId), k, next.notes, next.recall_optout, String(by||'').slice(0,120), new Date().toISOString()).run();
+  return next;
+}
+function hcMonthRange(today){
+  const from=`${today.slice(0,7)}-01`;
+  const m=/^(\d{4})-(\d{2})/.exec(today);
+  const to=new Date(Date.UTC(+m[1], +m[2], 0)).toISOString().slice(0,10);
+  return {from, to};
+}
+
+// Healthcare → Dashboard: the clinic's main page.
+async function handleHcDashboard(request, env){
+  const auth=await hcRequireSessionClient(request, env); if(!auth) return json({error:'Invalid or expired session'}, 401);
+  await saharaEnsureSchema(env);
+  const cid=Number(auth.payload.cid), u=new URL(request.url);
+  const today=saharaLocalDate(hcClientTimezone(auth.c), new Date());
+  const ok=(d)=>/^\d{4}-\d{2}-\d{2}$/.test(String(d||''));
+  let {from, to}=hcMonthRange(today);
+  if(ok(u.searchParams.get('from')) && ok(u.searchParams.get('to')) && u.searchParams.get('from')<=u.searchParams.get('to')){
+    from=u.searchParams.get('from'); to=u.searchParams.get('to');
+    if(Date.parse(to)-Date.parse(from)>366*86400000) return json({error:'Pick a period of a year or less'}, 400);
+  }
+  const appts=await hcLoadAppts(env, cid);
+  const since=new Date(Date.parse(from)-(400+HC_ATTRIBUTION_DAYS)*86400000).toISOString();
+  const {results:events}=await env.DB.prepare(`SELECT phone, kind, ref_id, action, at FROM healthcare_journey_log WHERE client_id=? AND at>=? ORDER BY at LIMIT 100000`).bind(cid, since).all();
+  const d=hcDashboard({appts, events:events||[], from, to});
+  const ho=await env.DB.prepare(`SELECT COUNT(*) AS total, SUM(CASE WHEN status IN ('open','claimed') THEN 1 ELSE 0 END) AS open_now,
+      AVG(CASE WHEN claimed_at<>'' THEN (julianday(claimed_at)-julianday(created_at))*1440 END) AS avg_claim_minutes
+    FROM healthcare_handovers WHERE client_id=? AND substr(created_at,1,10)>=? AND substr(created_at,1,10)<=?`).bind(cid, from, to).first().catch(()=>({}));
+  const recalls=await env.DB.prepare(`SELECT COUNT(*) AS n FROM healthcare_recall_campaigns WHERE client_id=? AND status='active'`).bind(cid).first().catch(()=>({n:0}));
+  return json({...d, today, handovers:{total:ho?.total||0, open_now:ho?.open_now||0, avg_claim_minutes:ho?.avg_claim_minutes==null?null:Math.round(ho.avg_claim_minutes)},
+    recalls_active:recalls?.n||0, style:auth.c.healthcare_style||''});
+}
+
+// Healthcare → Patients: everyone with an appointment or a consented record, newest first.
+async function handleHcPatientsList(request, env){
+  const auth=await hcRequireSessionClient(request, env); if(!auth) return json({error:'Invalid or expired session'}, 401);
+  await saharaEnsureSchema(env);
+  const cid=Number(auth.payload.cid), q=String(new URL(request.url).searchParams.get('q')||'').trim().toLowerCase();
+  const today=saharaLocalDate(hcClientTimezone(auth.c), new Date());
+  const [appts, recs, notes]=await Promise.all([
+    hcLoadAppts(env, cid),
+    env.DB.prepare(`SELECT phone, name, file_no, language, consent_at FROM healthcare_patients WHERE client_id=? ORDER BY id`).bind(cid).all().then(r=>r.results||[]),
+    env.DB.prepare(`SELECT phone, notes, recall_optout FROM healthcare_patient_notes WHERE client_id=?`).bind(cid).all().then(r=>r.results||[]),
+  ]);
+  const recBy=new Map(recs.map(r=>[hcPhoneKey(r.phone), r])), notesBy=new Map(notes.map(n=>[n.phone, n]));
+  const groups=hcGroupByPatient(appts);
+  for(const r of recs){ const k=hcPhoneKey(r.phone); if(k && !groups.has(k)) groups.set(k, []); }
+  let list=[];
+  for(const [k, rows] of groups){
+    const p=hcPatientProfile(rows, today), rec=recBy.get(k)||{}, n=notesBy.get(k)||{};
+    list.push({...p, phone:k, raw_phone:p.raw_phone||rec.phone||'', name:p.name||rec.name||'', file_no:rec.file_no||'', language:rec.language||'',
+      consented:!!rec.consent_at, recall_optout:!!n.recall_optout, has_notes:!!String(n.notes||'').trim(),
+      last_activity:rows.length?rows.map(a=>a.appointment_date).sort().pop():''});
+  }
+  if(q) list=list.filter(p=>p.name.toLowerCase().includes(q) || String(p.raw_phone).replace(/\D/g,'').includes(q.replace(/\D/g,'')||'\u0000') || String(p.file_no).toLowerCase()===q);
+  list.sort((a,b)=>String(b.last_activity).localeCompare(String(a.last_activity)));
+  const total=list.length;
+  return json({total, list:list.slice(0,300),
+    stats:{patients:groups.size, returning:[...groups.values()].filter(r=>r.filter(a=>a.status==='completed').length>1).length,
+      lapsed_6m:[...groups.values()].filter(r=>{ const p=hcPatientProfile(r, today); return p.last_visit && !p.next && p.last_visit.date<=saharaAddDays(today, -182); }).length}});
+}
+async function handleHcPatientGet(request, env){
+  const auth=await hcRequireSessionClient(request, env); if(!auth) return json({error:'Invalid or expired session'}, 401);
+  await saharaEnsureSchema(env);
+  const cid=Number(auth.payload.cid), k=hcPhoneKey(new URL(request.url).searchParams.get('phone'));
+  if(!k) return json({error:'phone required'}, 400);
+  const today=saharaLocalDate(hcClientTimezone(auth.c), new Date());
+  const all=()=>(r)=>r.results||[];
+  const [appts, events, handovers, followups, recalls, rec, notes]=await Promise.all([
+    env.DB.prepare(`SELECT a.*, s.name service_name, s.price service_price, s.currency, d.name doctor_name, d.consultation_fee doctor_fee FROM healthcare_appointments a
+      LEFT JOIN healthcare_services s ON s.id=a.service_id LEFT JOIN healthcare_doctors d ON d.id=a.doctor_id
+      WHERE a.client_id=? AND ${HC_PHONE_SQL('a.patient_phone')}=? ORDER BY a.appointment_date DESC, a.start_time DESC LIMIT 200`).bind(cid, k).all().then(all()),
+    env.DB.prepare(`SELECT kind, ref_id, action, at FROM healthcare_journey_log WHERE client_id=? AND substr(phone,-9)=? ORDER BY at DESC LIMIT 100`).bind(cid, k).all().then(all()),
+    env.DB.prepare(`SELECT id, category, reason, status, created_at, claimed_by FROM healthcare_handovers WHERE client_id=? AND substr(phone,-9)=? ORDER BY id DESC LIMIT 50`).bind(cid, k).all().then(all()),
+    env.DB.prepare(`SELECT id, due_date, status, note, sent_at FROM healthcare_followups WHERE client_id=? AND substr(phone,-9)=? ORDER BY id DESC LIMIT 50`).bind(cid, k).all().then(all()),
+    env.DB.prepare(`SELECT r.id, r.status, r.sent_at, c.name campaign FROM healthcare_recall_sends r LEFT JOIN healthcare_recall_campaigns c ON c.id=r.campaign_id
+      WHERE r.client_id=? AND substr(r.phone,-9)=? ORDER BY r.id DESC LIMIT 50`).bind(cid, k).all().then(all()),
+    env.DB.prepare(`SELECT name, file_no, date_of_birth, language, consent_at, created_at FROM healthcare_patients WHERE client_id=? AND substr(phone,-9)=? ORDER BY id DESC LIMIT 1`).bind(cid, k).first(),
+    env.DB.prepare(`SELECT notes, recall_optout, updated_by, updated_at FROM healthcare_patient_notes WHERE client_id=? AND phone=?`).bind(cid, k).first(),
+  ]);
+  if(!appts.length && !rec) return json({error:'Patient not found'}, 404);
+  const profile=hcPatientProfile(appts, today);
+  return json({profile:{...profile, phone:k, name:profile.name||rec?.name||''}, record:rec||null, notes:notes||{notes:'', recall_optout:0},
+    appointments:appts.map(a=>({...a, value:hcApptValue(a)})), events, handovers, followups, recalls});
+}
+async function handleHcPatientUpdate(request, env){
+  const auth=await hcRequireSessionClient(request, env); if(!auth) return json({error:'Invalid or expired session'}, 401);
+  const b=await request.json().catch(()=>({}));
+  const next=await hcSetPatientNotes(env, auth.payload.cid, b.phone, {notes:b.notes, recall_optout:b.recall_optout===undefined?undefined:!!b.recall_optout}, auth.payload.email||'staff');
+  if(!next) return json({error:'phone required'}, 400);
+  return json({ok:true, notes:next});
+}
+
+// Recall campaigns. A campaign starts paused; once active, the 15-minute cron runs it once a
+// day in office hours, up to its daily cap (runSaharaRecallsForAllClients). Sahara style only:
+// the patient's Book now / Not now / Stop these answer is read by the Sahara flow.
+async function saharaRecallContext(env, c, clientId, now=new Date()){
+  const today=saharaLocalDate(hcClientTimezone(c), now);
+  const [appts, sends, optouts]=await Promise.all([
+    hcLoadAppts(env, clientId),
+    env.DB.prepare(`SELECT campaign_id, phone, sent_at FROM healthcare_recall_sends WHERE client_id=? AND status<>'failed' AND sent_at>=?`)
+      .bind(Number(clientId), new Date(now.getTime()-800*86400000).toISOString()).all().then(r=>r.results||[]),
+    env.DB.prepare(`SELECT phone FROM healthcare_patient_notes WHERE client_id=? AND recall_optout=1`).bind(Number(clientId)).all().then(r=>new Set((r.results||[]).map(x=>x.phone))),
+  ]);
+  return {today, appts, sends, optouts};
+}
+async function saharaSendRecall(env, c, campaign, p, sendId){
+  const cid=Number(campaign.client_id);
+  const lang=await saharaPatientLang(env, cid, p.raw_phone);
+  const note=String(await saharaLocalizeStaffText(env, c, String(campaign.message||'').trim(), lang)||'').trim();
+  const text=await saharaLocalize(env, c, saharaText('recall', lang, {name:p.name||'', note:note?` ${note}`:'',
+    detail:saharaApptDetail({doctor_name:p.doctor_name, service_name:p.service_name}, lang)}), lang);
+  const options=await saharaLocalizeOptions(env, c, saharaJourneyOptions('recall', sendId, lang), lang);
+  await saharaSendToPatient(env, c, cid, p.raw_phone, text, options);
+  await saharaMarkJourney(env, cid, p.raw_phone, 'recall', sendId);
+  await saharaLogJourney(env, cid, p.raw_phone, 'recall', sendId, 'sent');
+}
+async function saharaRunRecallCampaign(env, c, campaign, now=new Date()){
+  const cid=Number(campaign.client_id);
+  const ctx=await saharaRecallContext(env, c, cid, now);
+  const cap=Math.min(200, Math.max(1, Number(campaign.daily_cap)||30));
+  const audience=hcRecallAudience({appts:ctx.appts, campaign, today:ctx.today, sends:ctx.sends, optouts:ctx.optouts, limit:cap});
+  let sent=0, failed=0, lastError='';
+  for(const p of audience){
+    const ins=await env.DB.prepare(`INSERT INTO healthcare_recall_sends (client_id, campaign_id, phone, name, status, sent_at) VALUES (?,?,?,?,?,?)`)
+      .bind(cid, Number(campaign.id), saharaPhoneKey(p.raw_phone), String(p.name||'').slice(0,120), 'sending', new Date().toISOString()).run();
+    const id=ins?.meta?.last_row_id;
+    try{
+      await saharaSendRecall(env, c, campaign, p, id);
+      await env.DB.prepare(`UPDATE healthcare_recall_sends SET status='sent' WHERE id=? AND status='sending'`).bind(id).run();
+      sent++;
+    }catch(e){
+      lastError=String(e?.message||e).slice(0,500);
+      await env.DB.prepare(`UPDATE healthcare_recall_sends SET status='failed', last_error=? WHERE id=?`).bind(lastError, id).run();
+      failed++;
+    }
+  }
+  await env.DB.prepare(`UPDATE healthcare_recall_campaigns SET last_run_on=? WHERE id=?`).bind(ctx.today, Number(campaign.id)).run();
+  return {due:audience.length, sent, failed, last_error:lastError};
+}
+export async function runSaharaRecallsForAllClients(env, now=Date.now()){
+  if(!env?.DB) return;
+  try{ await saharaEnsureSchema(env); }catch(e){ return; }
+  const at=new Date(now);
+  const {results}=await env.DB.prepare(`SELECT * FROM healthcare_recall_campaigns WHERE status='active' ORDER BY id LIMIT 200`).all().catch(()=>({results:[]}));
+  const clients=new Map();
+  for(const campaign of results||[]){
+    try{
+      if(!clients.has(campaign.client_id)) clients.set(campaign.client_id, await getClientById(env, campaign.client_id).catch(()=>null));
+      const c=clients.get(campaign.client_id);
+      if(!saharaIsStyle(c)) continue;
+      const today=saharaLocalDate(hcClientTimezone(c), at);
+      if(campaign.last_run_on===today) continue;
+      if(!saharaInOfficeHours(await saharaSettings(env, campaign.client_id), at)) continue;
+      const claim=await env.DB.prepare(`UPDATE healthcare_recall_campaigns SET last_run_on=? WHERE id=? AND last_run_on<>?`).bind(today, campaign.id, today).run();
+      if(!claim?.meta?.changes) continue;
+      await saharaRunRecallCampaign(env, c, campaign, at);
+    }catch(e){ await reportOpsError(env, 'runSaharaRecalls', e, {clientId:campaign.client_id}); }
+  }
+}
+async function handleHcRecallsList(request, env){
+  const auth=await hcRequireSessionClient(request, env); if(!auth) return json({error:'Invalid or expired session'}, 401);
+  await saharaEnsureSchema(env);
+  const cid=Number(auth.payload.cid);
+  const {results:campaigns}=await env.DB.prepare(`SELECT * FROM healthcare_recall_campaigns WHERE client_id=? ORDER BY id DESC LIMIT 50`).bind(cid).all();
+  const ctx=await saharaRecallContext(env, auth.c, cid);
+  const {results:sends}=await env.DB.prepare(`SELECT campaign_id, phone, status, sent_at, reply_at FROM healthcare_recall_sends WHERE client_id=? ORDER BY id LIMIT 50000`).bind(cid).all();
+  const byPhone=hcGroupByPatient(ctx.appts);
+  const list=(campaigns||[]).map(cp=>{
+    const audience=hcRecallAudience({appts:ctx.appts, campaign:cp, today:ctx.today, sends:ctx.sends, optouts:ctx.optouts, limit:5000});
+    const mine=(sends||[]).filter(s=>Number(s.campaign_id)===Number(cp.id));
+    const by=(st)=>mine.filter(s=>s.status===st).length;
+    // Visits booked within 14 days of a "Book now" answer and since completed.
+    let booked_visits=0, value=0;
+    for(const s of mine.filter(s=>s.status==='booking' && s.reply_at)){
+      const t=Date.parse(s.reply_at);
+      for(const a of byPhone.get(hcPhoneKey(s.phone))||[]){
+        const ct=Date.parse(a.created_at);
+        if(ct>=t-60000 && ct-t<=HC_ATTRIBUTION_DAYS*86400000){ booked_visits++; if(a.status==='completed') value+=hcApptValue(a); }
+      }
+    }
+    return {...cp, due_now:audience.length, sample:audience.slice(0,5).map(p=>({name:p.name, last_visit:p.last_visit, doctor:p.doctor_name, service:p.service_name})),
+      stats:{sent:mine.length-by('failed')-by('sending'), failed:by('failed'), wants_booking:by('booking'), declined:by('declined'), stopped:by('stopped'), booked_visits, value:Math.round(value*100)/100}};
+  });
+  return json({list, optouts:ctx.optouts.size, style:auth.c.healthcare_style||'', today:ctx.today});
+}
+function hcRecallFields(b){
+  return {name:String(b.name||'').trim().slice(0,80), months:Math.min(36, Math.max(1, Math.round(Number(b.months)||6))),
+    service_id:Number(b.service_id)||0, doctor_id:Number(b.doctor_id)||0, message:String(b.message||'').trim().slice(0,300),
+    daily_cap:Math.min(200, Math.max(1, Math.round(Number(b.daily_cap)||30)))};
+}
+async function handleHcRecallCreate(request, env){
+  const auth=await hcRequireSessionClient(request, env); if(!auth) return json({error:'Invalid or expired session'}, 401);
+  await saharaEnsureSchema(env);
+  const f=hcRecallFields(await request.json().catch(()=>({})));
+  if(!f.name) return json({error:'Give the campaign a name'}, 400);
+  const r=await env.DB.prepare(`INSERT INTO healthcare_recall_campaigns (client_id, name, months, service_id, doctor_id, message, daily_cap, status, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)`)
+    .bind(Number(auth.payload.cid), f.name, f.months, f.service_id, f.doctor_id, f.message, f.daily_cap, 'paused', String(auth.payload.email||'').slice(0,120), new Date().toISOString()).run();
+  return json({ok:true, campaign:await env.DB.prepare(`SELECT * FROM healthcare_recall_campaigns WHERE id=?`).bind(r?.meta?.last_row_id).first()});
+}
+async function handleHcRecallUpdate(request, env){
+  const auth=await hcRequireSessionClient(request, env); if(!auth) return json({error:'Invalid or expired session'}, 401);
+  await saharaEnsureSchema(env);
+  const cid=Number(auth.payload.cid), b=await request.json().catch(()=>({}));
+  const cp=await env.DB.prepare(`SELECT * FROM healthcare_recall_campaigns WHERE id=? AND client_id=?`).bind(Number(b.id), cid).first();
+  if(!cp) return json({error:'Not found'}, 404);
+  if(b.action==='activate'){
+    if(!saharaIsStyle(auth.c)) return json({error:'Recall campaigns need the Sahara Healthcare style (Settings → Modules → Healthcare).'}, 400);
+    await env.DB.prepare(`UPDATE healthcare_recall_campaigns SET status='active' WHERE id=?`).bind(cp.id).run();
+  }
+  else if(b.action==='pause') await env.DB.prepare(`UPDATE healthcare_recall_campaigns SET status='paused' WHERE id=?`).bind(cp.id).run();
+  else if(b.action==='delete'){ await env.DB.prepare(`DELETE FROM healthcare_recall_campaigns WHERE id=?`).bind(cp.id).run(); return json({ok:true}); }
+  else if(b.action==='update'){
+    const f=hcRecallFields({...cp, ...b});
+    if(!f.name) return json({error:'Give the campaign a name'}, 400);
+    await env.DB.prepare(`UPDATE healthcare_recall_campaigns SET name=?, months=?, service_id=?, doctor_id=?, message=?, daily_cap=? WHERE id=?`)
+      .bind(f.name, f.months, f.service_id, f.doctor_id, f.message, f.daily_cap, cp.id).run();
+  }
+  else return json({error:'Unknown action'}, 400);
+  return json({ok:true, campaign:await env.DB.prepare(`SELECT * FROM healthcare_recall_campaigns WHERE id=?`).bind(cp.id).first()});
+}
+async function handleHcRecallRun(request, env){
+  const auth=await hcRequireSessionClient(request, env); if(!auth) return json({error:'Invalid or expired session'}, 401);
+  await saharaEnsureSchema(env);
+  if(!saharaIsStyle(auth.c)) return json({error:'Recall campaigns need the Sahara Healthcare style (Settings → Modules → Healthcare).'}, 400);
+  const b=await request.json().catch(()=>({}));
+  const cp=await env.DB.prepare(`SELECT * FROM healthcare_recall_campaigns WHERE id=? AND client_id=?`).bind(Number(b.id), Number(auth.payload.cid)).first();
+  if(!cp) return json({error:'Not found'}, 404);
+  return json({ok:true, ...(await saharaRunRecallCampaign(env, auth.c, cp))});
 }
 
 // Healthcare → Handover queue (healthcare.html).
@@ -47451,10 +50128,114 @@ async function handleSaharaSettingsUpdate(request, env){
   const b=await request.json().catch(()=>({}));
   const t=v=>/^\d{1,2}:\d{2}$/.test(String(v||''))?String(v):null;
   const days=String(b.office_days??'').split(',').map(x=>x.trim()).filter(x=>/^[0-6]$/.test(x)).join(',');
-  await env.DB.prepare(`UPDATE healthcare_sahara_settings SET office_open=?, office_close=?, office_days=?, reply_minutes=?, review_link=?, location_url=?, updated_at=? WHERE client_id=?`)
+  const cur=await saharaSettings(env, auth.payload.cid);
+  const keep=(k, max)=>b[k]===undefined?String(cur[k]||''):String(b[k]||'').trim().slice(0,max);
+  const num=(k, lo, hi, dflt)=>{ if(b[k]===undefined||b[k]==='') return Number(cur[k] ?? dflt); const n=Math.round(Number(b[k])); return Number.isFinite(n)?Math.min(hi, Math.max(lo, n)):Number(cur[k] ?? dflt); };
+  await env.DB.prepare(`UPDATE healthcare_sahara_settings SET office_open=?, office_close=?, office_days=?, reply_minutes=?, review_link=?, location_url=?, notify_template=?, report_pickup=?,
+      rating_delay_minutes=?, rating_cooldown_days=?, updated_at=? WHERE client_id=?`)
     .bind(t(b.office_open)||'08:00', t(b.office_close)||'22:00', days||'0,1,2,3,4,5,6', Math.min(120, Math.max(5, Number(b.reply_minutes)||10)),
-      String(b.review_link||'').trim().slice(0,500), String(b.location_url||'').trim().slice(0,500), new Date().toISOString(), Number(auth.payload.cid)).run();
+      String(b.review_link||'').trim().slice(0,500), keep('location_url', 500),
+      keep('notify_template', 120).replace(/[^a-z0-9_]/gi,'').toLowerCase(), keep('report_pickup', 300),
+      num('rating_delay_minutes', 0, 1440, 120), num('rating_cooldown_days', 0, 365, 60), new Date().toISOString(), Number(auth.payload.cid)).run();
   return json({ok:true});
+}
+
+// ── Owner's Monday WhatsApp digest (Dashboard → Weekly WhatsApp summary) ──────────────────────
+// Last week's dashboard in one message to the owner's phone(s), Monday from 08:00 clinic time.
+// Outside WhatsApp's 24-hour window it needs an approved template with one body variable.
+function hcDigestPhones(v){
+  return [...new Set(String(v||'').split(/[,;\n]/).map(x=>x.replace(/[^\d]/g,'')).filter(x=>x.length>=8 && x.length<=15))].slice(0,5);
+}
+async function hcBuildDigest(env, c, clientId, today){
+  const wk=hcLastWeek(today);
+  const appts=await hcLoadAppts(env, clientId);
+  const since=new Date(Date.parse(wk.from)-(30+HC_ATTRIBUTION_DAYS)*86400000).toISOString();
+  const {results:events}=await env.DB.prepare(`SELECT phone, kind, ref_id, action, at FROM healthcare_journey_log WHERE client_id=? AND at>=? ORDER BY at LIMIT 100000`).bind(Number(clientId), since).all();
+  const d=hcDashboard({appts, events:events||[], from:wk.from, to:wk.to});
+  const ho=await env.DB.prepare(`SELECT COUNT(*) AS total, AVG(CASE WHEN claimed_at<>'' THEN (julianday(claimed_at)-julianday(created_at))*1440 END) AS avg_claim_minutes
+    FROM healthcare_handovers WHERE client_id=? AND substr(created_at,1,10)>=? AND substr(created_at,1,10)<=?`).bind(Number(clientId), wk.from, wk.to).first().catch(()=>({}));
+  const open=await env.DB.prepare(`SELECT COUNT(*) AS n FROM healthcare_handovers WHERE client_id=? AND status IN ('open','claimed')`).bind(Number(clientId)).first().catch(()=>({n:0}));
+  const lines=hcDigestLines(d, {clinic:c?.client_name||'', handovers:{total:ho?.total||0, open_now:open?.n||0,
+    avg_claim_minutes:ho?.avg_claim_minutes==null?null:Math.round(ho.avg_claim_minutes)}});
+  return {week:wk, lines, text:lines.join('\n')};
+}
+async function hcSendDigest(env, c, clientId, settings, digest){
+  if(!c?.wa_phone_id || !c?.wa_token) throw new Error('WhatsApp Business API is not connected');
+  const phones=hcDigestPhones(settings.digest_phones);
+  if(!phones.length) throw new Error('Add the WhatsApp number(s) to send the summary to');
+  const tpl=String(settings.digest_template||'').trim();
+  const auto=tpl?await hcAutomationSettings(env, clientId):null;
+  const errors=[]; let sent=0;
+  for(const to of phones){
+    const body=tpl
+      ? {messaging_product:'whatsapp', to, type:'template', template:{name:tpl, language:{code:auto?.template_language||'en'},
+          components:[{type:'body', parameters:[{type:'text', text:saharaTemplateParam(digest.lines.join(' · '))}]}]}}
+      : {messaging_product:'whatsapp', to, type:'text', text:{body:digest.text}};
+    try{
+      const r=await fetch(`https://graph.facebook.com/v18.0/${c.wa_phone_id}/messages`, {method:'POST',
+        headers:{Authorization:`Bearer ${c.wa_token}`, 'Content-Type':'application/json'}, body:JSON.stringify(body)});
+      const data=await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(data?.error?.message||`WhatsApp HTTP ${r.status}`);
+      if(tpl) await logWaTemplateSend(env, c.Id, 'appointments', {template:tpl, phone:to}).catch(()=>{});
+      sent++;
+    }catch(e){ errors.push(`+${to}: ${e?.message||e}`); }
+  }
+  return {sent, failed:errors.length, error:errors.join('; ').slice(0,500)};
+}
+function hcLocalHour(tz, at){
+  try{ return Number(new Intl.DateTimeFormat('en-GB', {timeZone:tz, hour:'2-digit', hourCycle:'h23'}).format(at)); }
+  catch(e){ return at.getUTCHours(); }
+}
+export async function runHcOwnerDigestsForAllClients(env, now=Date.now()){
+  if(!env?.DB) return;
+  try{ await saharaEnsureSchema(env); }catch(e){ return; }
+  const at=new Date(now);
+  const {results}=await env.DB.prepare(`SELECT * FROM healthcare_sahara_settings WHERE digest_enabled=1 LIMIT 500`).all().catch(()=>({results:[]}));
+  for(const st of results||[]){
+    try{
+      const c=await getClientById(env, st.client_id).catch(()=>null);
+      if(!c) continue;
+      const tz=hcClientTimezone(c), today=saharaLocalDate(tz, at), wk=hcLastWeek(today);
+      if(!wk || today!==wk.this_monday || hcLocalHour(tz, at)<8) continue;
+      if(st.digest_last_week===wk.from) continue;
+      const claim=await env.DB.prepare(`UPDATE healthcare_sahara_settings SET digest_last_week=? WHERE client_id=? AND digest_last_week<>?`).bind(wk.from, st.client_id, wk.from).run();
+      if(!claim?.meta?.changes) continue;
+      let error='';
+      try{ const out=await hcSendDigest(env, c, st.client_id, st, await hcBuildDigest(env, c, st.client_id, today)); error=out.error; }
+      catch(e){ error=String(e?.message||e).slice(0,500); }
+      await env.DB.prepare(`UPDATE healthcare_sahara_settings SET digest_last_error=? WHERE client_id=?`).bind(error, st.client_id).run();
+    }catch(e){ await reportOpsError(env, 'runHcOwnerDigests', e, {clientId:st.client_id}); }
+  }
+}
+async function handleHcDigestGet(request, env){
+  const auth=await hcRequireSessionClient(request, env); if(!auth) return json({error:'Invalid or expired session'}, 401);
+  const cid=Number(auth.payload.cid), st=await saharaSettings(env, cid);
+  const today=saharaLocalDate(hcClientTimezone(auth.c), new Date());
+  const digest=await hcBuildDigest(env, auth.c, cid, today);
+  return json({enabled:!!st.digest_enabled, phones:st.digest_phones||'', template:st.digest_template||'', last_week:st.digest_last_week||'',
+    last_error:st.digest_last_error||'', preview:digest.text, week:digest.week, wa_connected:!!(auth.c.wa_phone_id && auth.c.wa_token)});
+}
+async function handleHcDigestUpdate(request, env){
+  const auth=await hcRequireSessionClient(request, env); if(!auth) return json({error:'Invalid or expired session'}, 401);
+  const cid=Number(auth.payload.cid), b=await request.json().catch(()=>({}));
+  const cur=await saharaSettings(env, cid);
+  const phones=b.phones===undefined?cur.digest_phones||'':hcDigestPhones(b.phones).join(', ');
+  const enabled=b.enabled===undefined?Number(cur.digest_enabled)||0:(b.enabled?1:0);
+  if(enabled && !hcDigestPhones(phones).length) return json({error:'Add at least one WhatsApp number for the summary'}, 400);
+  const tpl=b.template===undefined?cur.digest_template||'':String(b.template||'').trim().slice(0,120).replace(/[^a-z0-9_]/gi,'').toLowerCase();
+  await env.DB.prepare(`UPDATE healthcare_sahara_settings SET digest_enabled=?, digest_phones=?, digest_template=?, updated_at=? WHERE client_id=?`)
+    .bind(enabled, phones, tpl, new Date().toISOString(), cid).run();
+  return json({ok:true, enabled:!!enabled, phones, template:tpl});
+}
+async function handleHcDigestTest(request, env){
+  const auth=await hcRequireSessionClient(request, env); if(!auth) return json({error:'Invalid or expired session'}, 401);
+  const cid=Number(auth.payload.cid), st=await saharaSettings(env, cid);
+  const digest=await hcBuildDigest(env, auth.c, cid, saharaLocalDate(hcClientTimezone(auth.c), new Date()));
+  try{
+    const out=await hcSendDigest(env, auth.c, cid, st, digest);
+    if(!out.sent) return json({error:out.error||'Not sent'}, 400);
+    return json({ok:true, ...out});
+  }catch(e){ return json({error:e?.message||String(e)}, 400); }
 }
 
 // Escalation: an open card no one claimed within reply_minutes (office hours only) pages the
@@ -48865,12 +51646,20 @@ async function hcSendAppointmentNotification(env,job){
     const settings=await hcAutomationSettings(env,job.client_id);
     const templateName=job.kind==='confirmation'||job.kind==='cancellation'?settings.confirmation_template_name:settings.reminder_template_name;
     const convId=await apptFindConversation(env,c,job.client_id,row.patient_phone);
+    // Sahara: reminders in the patient's language with Confirm / Reschedule / Cancel buttons.
+    const saharaReminder=saharaIsStyle(c)&&['reminder_24h','reminder_2h'].includes(job.kind);
     if(templateName) await hcSendMetaAppointmentTemplate(env,c,row,templateName,settings.template_language,job.kind);
+    else if(saharaReminder){
+      if(!convId) throw new Error('No Chatwoot conversation and no approved WhatsApp template configured');
+      await saharaSendReminder(env,c,job.client_id,convId,row,job.kind);
+    }
     else{
       if(!convId) throw new Error('No Chatwoot conversation and no approved WhatsApp template configured');
       if(!await engineSendChatwootReply(env,c,job.client_id,convId,hcAppointmentMessage(row,job.kind,c))) throw new Error('Chatwoot did not accept the appointment message');
     }
     if(job.kind==='confirmation') await apptSendLocation(env,c,job.client_id,convId,row.patient_phone);
+    // A typed "confirm" / "cancel" also answers a template reminder.
+    if(saharaReminder) await saharaMarkJourney(env,job.client_id,row.patient_phone,'reminder',row.id).catch(()=>{});
     await env.DB.prepare(`UPDATE healthcare_appointment_notifications SET status='sent',sent_at=? WHERE client_id=? AND appointment_id=? AND appointment_version=? AND kind=?`)
       .bind(new Date().toISOString(),Number(job.client_id),Number(job.appointment_id),String(job.appointment_version),String(job.kind)).run();
     await hcUpsertAutomationState(env,row,{reminder_status:`${job.kind}_sent`,last_error:''});
@@ -49047,6 +51836,8 @@ async function handleHcAppointmentUpdate(request,env){
   const automation=await hcQueueAppointmentAutomation(env,row,existing,'upsert');
   // Sahara: same-day thank-you + rating request once the visit is marked completed.
   if(row?.status==='completed' && existing.status!=='completed') await saharaSendRatingRequest(env,auth.c,auth.payload.cid,row).catch(e=>reportOpsError(env,'Sahara rating request',e,{clientId:auth.payload.cid}));
+  // Sahara: "we missed you — book another time?" once the visit is marked a no-show.
+  if(row?.status==='no_show' && existing.status!=='no_show') await saharaSendNoShow(env,auth.c,auth.payload.cid,row).catch(e=>reportOpsError(env,'Sahara no-show message',e,{clientId:auth.payload.cid}));
   return json({...row,automation});
 }
 async function handleHcAppointmentDelete(request,env){
@@ -49704,6 +52495,12 @@ async function ltAudit(env,cid,entityType,entityId,action,email,details={}){
   await env.DB.prepare(`INSERT INTO live_travel_audit_log (client_id,entity_type,entity_id,action,actor_email,details_json,created_at) VALUES (?,?,?,?,?,?,?)`)
     .bind(cid,entityType,String(entityId),action,ltText(email,250),JSON.stringify(details),ltNow()).run();
 }
+// Live supplier APIs are an AI Pro / Enterprise feature (planAllowsFeature). '' = allowed.
+const LT_PLAN_MSG='Live supplier APIs (TripJack, Riya, Akbar, Custom API) are included in the AI Pro and Enterprise plans. Upgrade in Settings → Billing.';
+async function ltPlanBlock(env,cid){
+  const c=await getClientById(env,cid).catch(()=>null);
+  return c&&!planAllowsFeature(c,'travel_supplier_api')?LT_PLAN_MSG:'';
+}
 async function ltAuth(request,env){
   const payload=await requireSession(request,env);
   if(!payload)return null;
@@ -49983,6 +52780,7 @@ async function handleLtSuppliersUpdate(request,env){
   if(supplier==='serpapi'&&!endpoints.search)endpoints.search='https://serpapi.com/search.json';
   const mode=['sandbox','production'].includes(body.mode)?body.mode:'sandbox', type=body.markup_type==='percent'?'percent':'fixed';
   const runtime={...old,supplier,credentials,endpoints};
+  if(body.enabled){ const blocked=await ltPlanBlock(env,auth.cid); if(blocked)return json({error:blocked},402); }
   if(body.enabled&&!ltSupplierConfigured(runtime))return json({error:supplier==='custom'?'Save the API key, search endpoint and a checkout link (or checkout session endpoint) before enabling the Custom API.':'Save this client’s required API key and search endpoint before enabling the supplier.'},400);
   await env.DB.prepare(`UPDATE live_travel_suppliers SET enabled=?,mode=?,priority=?,markup_type=?,markup_value=?,credentials_encrypted=?,endpoints_json=?,updated_at=? WHERE client_id=? AND supplier=?`)
     .bind(body.enabled?1:0,mode,ltPositiveInt(body.priority,100,1,999),type,ltMoney(body.markup_value),await ltEncryptCredentials(env,credentials),JSON.stringify(endpoints),ltNow(),auth.cid,supplier).run();
@@ -50006,6 +52804,7 @@ async function handleLtSearch(request,env){
   input.currency=fxInfo.target;
   const [,{results:settings}]=await Promise.all([ltSeedSuppliers(env,auth.cid),env.DB.prepare(`SELECT * FROM live_travel_suppliers WHERE client_id=? AND enabled=1 ORDER BY priority`).bind(auth.cid).all()]);
   if(!(settings||[]).length)return json({error:'Enable at least one supplier in Supplier Settings.'},400);
+  { const blocked=await ltPlanBlock(env,auth.cid); if(blocked)return json({error:blocked},402); }
   const now=ltNow(), expires=new Date(Date.now()+20*60*1000).toISOString(), searchRef=ltRef('FS');
   // Fetch POOMAS settings once if poomas is in the enabled supplier list
   const poomasEnabled=(settings||[]).some(s=>s.supplier==='poomas');
@@ -51176,12 +53975,15 @@ export default {
       else if(url.pathname==='/session/me' && request.method==='GET'){ res=await handleSessionMe(request, env); }
       else if(url.pathname==='/voice/settings' && request.method==='GET'){ res=await handleVoiceSettingsGet(request, env); }
       else if(url.pathname==='/voice/settings' && request.method==='POST'){ res=await handleVoiceSettingsUpdate(request, env); }
+      else if(url.pathname==='/voice/logs' && request.method==='GET'){ res=await handleVoiceLogs(request, env); }
       else if(url.pathname==='/voice/summary-callback' && request.method==='POST'){ res=await handleVoiceSummaryCallback(request, env); }
       else if(url.pathname==='/team/create-user' && request.method==='POST'){ res=await handleTeamCreateUser(request, env); }
       else if(url.pathname==='/team/invite' && request.method==='POST'){ res=await handleTeamInvite(request, env); }
       else if(url.pathname==='/team/check-user' && request.method==='POST'){ res=await handleTeamCheckUser(request, env); }
       else if(url.pathname==='/team/add-existing' && request.method==='POST'){ res=await handleTeamAddExisting(request, env); }
       else if(url.pathname==='/profiles'||url.pathname.startsWith('/profiles/')){ res=await handleProfiles(request, env); }
+      // 🧳 Traveller Vault — travellers on every chat (traveller-vault-routes.js); travel agencies only.
+      else if(url.pathname.startsWith('/travellers/')){ res=await handleTravellers(request, env, TV_DEPS); }
       // 🕌 Umrah & Visa Ops — Travel Agency add-on module (umrah-ops-routes.js); off until activated.
       else if(url.pathname.startsWith('/umrah-ops/')){ res=await handleUmrahOps(request, env, UO_DEPS); }
       // 📦 Travel Packages Pro — Travel Agency add-on (packages-pro-routes.js); off until activated.
@@ -51219,6 +54021,17 @@ export default {
       else if(url.pathname==='/meta-leadgen/connect' && request.method==='POST'){ res=await handleMetaLeadgenConnect(request, env); }
       else if(url.pathname==='/meta-leadgen/disconnect' && request.method==='POST'){ res=await handleMetaLeadgenDisconnect(request, env); }
       else if(url.pathname==='/meta-leadgen/template-preset' && request.method==='POST'){ res=await handleMetaLeadgenTemplatePreset(request, env); }
+      else if(url.pathname==='/travel/search' && request.method==='GET'){
+        // 🔎 Ctrl + K in the travel workspace: one search across Trips, Umrah & Visa Ops and Travellers.
+        const p=await requireSession(request, env);
+        if(!p) res=json({error:'Invalid or expired session'},401);
+        else{ const c=await getClientByIdD1First(env,p.cid).catch(()=>null);
+          res=c?json(await travelSearch(env, Number(p.cid), c, url.searchParams.get('q')||'', {nccLatest})):json({error:'Client not found'},404); }
+      }
+      else if(url.pathname.startsWith('/travel-acc/')){
+        // 💼 Travel Agency → Accounts: trip money, suppliers, reports, approvals (travel-accounts-routes.js).
+        res=await handleTravelAccounts(request, env, {requireSession, getClient:getClientByIdD1First, json, nccLatest, waSend:uoWaSend, aiExtract:tfChatAiExtract});
+      }
       else if(url.pathname==='/live-travel/bootstrap' && request.method==='GET'){ res=await handleLtBootstrap(request, env); }
       else if(url.pathname==='/live-travel/suppliers' && request.method==='PATCH'){ res=await handleLtSuppliersUpdate(request, env); }
       else if(url.pathname==='/live-travel/suppliers/health' && request.method==='GET'){ res=await handleLtSupplierHealth(request, env); }
@@ -51238,8 +54051,10 @@ export default {
       else if(url.pathname==='/live-travel/travel-flow' && ['GET','PUT'].includes(request.method)){ res=await handleLtTravelFlow(request,env); }
       else if(url.pathname==='/live-travel/travel-settings' && ['GET','PUT'].includes(request.method)){ res=await handleLtTravelSettings(request,env); }
       else if(url.pathname==='/live-travel/airindia/form' && ['GET','POST'].includes(request.method)){ res=await handleAirFormStatus(request,env); }
+      else if(['/live-travel/airindia/partners','/live-travel/airindia/ledger'].includes(url.pathname) && (request.method==='POST'||(request.method==='GET'&&url.pathname.endsWith('/partners')))){ res=await handleAirPartners(request,env); }
+      else if((url.pathname==='/live-travel/airindia/report' && request.method==='GET')||(['/live-travel/airindia/unanswered','/live-travel/airindia/template'].includes(url.pathname) && request.method==='POST')){ res=await handleAirReport(request,env); }
       // 📲 Travel CRM tools (travel-crm.js): the account's WhatsApp numbers, and replies typed in the
-      // WhatsApp Business app (Meta smb_message_echoes — signature-verified, travel CRM accounts only).
+      // WhatsApp Business app (Meta smb_message_echoes — signature-verified, every account).
       else if(url.pathname==='/travel-crm/numbers' && request.method==='GET'){ res=await handleTravelCrmNumbers(request,env); }
       else if(url.pathname==='/travel-crm/settings' && ['GET','PUT'].includes(request.method)){ res=await handleTravelCrmSettings(request,env); }
       else if(url.pathname==='/travel-crm/detect' && request.method==='POST'){ res=await handleTravelCrmDetect(request,env); }
@@ -51519,6 +54334,7 @@ export default {
       else if(url.pathname==='/reviews/config' && request.method==='GET'){ res=await handleReviewsConfigGet(request, env); }
       else if(url.pathname==='/reviews/config' && request.method==='POST'){ res=await handleReviewsConfigSet(request, env); }
       else if(url.pathname==='/reviews/click' && request.method==='GET'){ res=await handleReviewClick(request, env); }
+      else if(url.pathname==='/hc/review' && request.method==='GET'){ res=await handleHcReviewClick(request, env); }
       else if(url.pathname==='/reviews/stats' && request.method==='GET'){ res=await handleReviewsStats(request, env); }
       else if(url.pathname==='/referrals/lead-info' && request.method==='GET'){ res=await handleReferralsLeadInfo(request, env); }
       else if(url.pathname==='/referrals/generate-code' && request.method==='POST'){ res=await handleReferralsGenerateCode(request, env); }
@@ -51529,6 +54345,9 @@ export default {
       else if(url.pathname==='/channels/whatsapp/manual-meta-creds' && request.method==='POST'){ res=await handleChannelsManualMetaCreds(request, env); }
       else if(url.pathname==='/channels/inbox' && request.method==='POST'){ res=await handleChannelsInboxCreate(request, env); }
       else if(url.pathname==='/channels/status' && request.method==='GET'){ res=await handleChannelsStatus(request, env); }
+      else if(url.pathname==='/channels/primary' && request.method==='PUT'){ res=await handleChannelsPrimaryPut(request, env); }
+      else if(url.pathname==='/chat/numbers' && request.method==='GET'){ res=await handleChatNumbers(request, env); }
+      else if(url.pathname==='/leads/channels' && request.method==='GET'){ res=await handleLeadsChannels(request, env); }
       else if(url.pathname==='/channels/whatsapp/profile-picture' && request.method==='GET'){ res=await handleChannelsWhatsappProfileGet(request, env); }
       else if(url.pathname==='/channels/whatsapp/profile-picture' && request.method==='POST'){ res=await handleChannelsWhatsappProfilePicture(request, env); }
       else if(url.pathname==='/channels/chatwoot-sso' && request.method==='GET'){ res=await handleChannelsChatwootSso(request, env); }
@@ -51536,6 +54355,11 @@ export default {
       else if(url.pathname==='/channels/inbox-assignments' && request.method==='GET'){ res=await handleChannelsInboxAssignmentsGet(request, env); }
       else if(url.pathname==='/channels/inbox-assignment' && request.method==='PUT'){ res=await handleChannelsInboxAssignmentPut(request, env); }
       else if(url.pathname==='/health/fixes' && (request.method==='GET'||request.method==='POST')){ res=await handleHealthFixes(request, env); }
+      else if(url.pathname==='/health/bot-card' && request.method==='GET'){ res=await handleHealthBotCard(request, env); }
+      else if(url.pathname==='/health/bot-chat' && request.method==='POST'){ res=await handleHealthBotChat(request, env); }
+      else if((url.pathname==='/health/bot-tests'||url.pathname==='/health/bot-tests/run') && ['GET','POST','DELETE'].includes(request.method)){ res=await handleHealthBotTests(request, env, url); }
+      else if(url.pathname==='/health/clear' && request.method==='POST'){ res=await handleHealthClear(request, env); }
+      else if(url.pathname==='/health/fix-all' && request.method==='POST'){ res=await handleHealthFixAll(request, env); }
       else if(url.pathname==='/leads-d1/status' && request.method==='GET'){ res=await handleLeadsD1Status(request, env); }
       else if(url.pathname==='/leads-d1/enable' && request.method==='POST'){ res=await handleLeadsD1Enable(request, env, ctx); }
       else if(url.pathname==='/leads-d1/nocodb-hook' && request.method==='POST'){ res=await ldHandleHook(request, env, LD_DEPS, ctx); }
@@ -51576,11 +54400,13 @@ export default {
       else if(url.pathname==='/admin/clients/delete' && request.method==='POST'){ res=await handleAdminClientDelete(request, env); }
       else if(url.pathname==='/admin/whatsapp/shared-accounts' && request.method==='GET'){ res=await handleAdminWaSharedAccounts(request, env); }
       else if(url.pathname==='/admin/whatsapp/recover' && request.method==='POST'){ res=await handleAdminWaRecover(request, env); }
+      else if(url.pathname==='/admin/whatsapp/fix-delivery' && request.method==='POST'){ res=await handleAdminWaFixDelivery(request, env); }
       else if(url.pathname==='/admin/backfill-engine-webhooks' && request.method==='POST'){ res=await handleAdminBackfillEngineWebhooks(request, env); }
       else if(url.pathname==='/admin/billing-refresh' && request.method==='POST'){ res=await handleAdminBillingRefresh(request, env); }
       else if(url.pathname==='/admin/billing-portal-link' && request.method==='POST'){ res=await handleAdminBillingPortalLink(request, env); }
       else if(url.pathname==='/admin/ceo-bot' && request.method==='POST'){ res=await handleAdminCeoBotToggle(request, env); }
       else if(url.pathname==='/admin/ai-reply'){ res=await handleAdminAiReply(request, env, url); }
+      else if(url.pathname==='/admin/ai-reply/overview' && request.method==='GET'){ res=await handleAdminAiReplyOverview(request, env); }
       else if(url.pathname==='/billing/ai-reply-status' && request.method==='GET'){ res=await handleAiReplyStatus(request, env); }
       else if(url.pathname==='/admin/accounting-module' && request.method==='POST'){ res=await handleAdminAccountingToggle(request, env); }
       else if(url.pathname==='/admin/accounting-module' && request.method==='GET'){ res=await handleAdminAccountingList(request, env); }
@@ -51817,6 +54643,21 @@ export default {
       else if(url.pathname==='/healthcare/handovers' && request.method==='PATCH'){ res=await handleSaharaHandoverUpdate(request, env); }
       else if(url.pathname==='/healthcare/sahara-settings' && request.method==='GET'){ res=await handleSaharaSettingsGet(request, env); }
       else if(url.pathname==='/healthcare/sahara-settings' && request.method==='PATCH'){ res=await handleSaharaSettingsUpdate(request, env); }
+      else if(url.pathname==='/healthcare/sahara-followups' && request.method==='GET'){ res=await handleSaharaFollowupsList(request, env); }
+      else if(url.pathname==='/healthcare/sahara-followups' && request.method==='POST'){ res=await handleSaharaFollowupCreate(request, env); }
+      else if(url.pathname==='/healthcare/sahara-followups' && request.method==='PATCH'){ res=await handleSaharaFollowupUpdate(request, env); }
+      else if(url.pathname==='/healthcare/sahara-lab-ready' && request.method==='POST'){ res=await handleSaharaLabReady(request, env); }
+      else if(url.pathname==='/healthcare/dashboard' && request.method==='GET'){ res=await handleHcDashboard(request, env); }
+      else if(url.pathname==='/healthcare/patients' && request.method==='GET'){ res=await handleHcPatientsList(request, env); }
+      else if(url.pathname==='/healthcare/patient' && request.method==='GET'){ res=await handleHcPatientGet(request, env); }
+      else if(url.pathname==='/healthcare/patient' && request.method==='PATCH'){ res=await handleHcPatientUpdate(request, env); }
+      else if(url.pathname==='/healthcare/recalls' && request.method==='GET'){ res=await handleHcRecallsList(request, env); }
+      else if(url.pathname==='/healthcare/recalls' && request.method==='POST'){ res=await handleHcRecallCreate(request, env); }
+      else if(url.pathname==='/healthcare/recalls' && request.method==='PATCH'){ res=await handleHcRecallUpdate(request, env); }
+      else if(url.pathname==='/healthcare/recalls/run' && request.method==='POST'){ res=await handleHcRecallRun(request, env); }
+      else if(url.pathname==='/healthcare/digest' && request.method==='GET'){ res=await handleHcDigestGet(request, env); }
+      else if(url.pathname==='/healthcare/digest' && request.method==='PATCH'){ res=await handleHcDigestUpdate(request, env); }
+      else if(url.pathname==='/healthcare/digest/test' && request.method==='POST'){ res=await handleHcDigestTest(request, env); }
       else if(url.pathname==='/hc/book' && request.method==='GET'){ res=await handleHcPublicBookPage(request,env); }
       // MATRIMONIAL MODULE
       else if(url.pathname==='/matrimonial/profiles' && request.method==='GET'){ res=await handleMatriList(request,env,'matrimonial_profiles',MATRIMONIAL_PROFILE_FIELDS,'id DESC'); }
@@ -52000,11 +54841,16 @@ export default {
       // 👤 Profiles — passport / visa expiry, birthday and anniversary reminders (passenger-profiles.js).
       ctx.waitUntil(runProfileRemindersForAllClients(env).catch(e=>reportOpsError(env, 'profile reminders', e)));
       ctx.waitUntil(runUmrahProRemindersForAllClients(env).catch(e=>reportOpsError(env, 'umrah pro reminders', e)));
+      ctx.waitUntil(runTravelAccountsDailyForAllClients(env).catch(e=>reportOpsError(env, 'travel accounts daily', e)));
       ctx.waitUntil(runPackagesProForAllClients(env).catch(e=>reportOpsError(env, 'packages pro daily', e)));
     }
     else if(event.cron==='*/15 * * * *'){
+      // 💬 Travel accounts: payments spotted in WhatsApp chats → waiting for approval (travel-accounts-chat.js).
+      ctx.waitUntil(runTravelChatScanForAllClients(env).catch(e=>reportOpsError(env, 'travel chat scan', e)));
       // Bot replies queued while Chatwoot was unavailable (chatwoot-outbox.js).
       ctx.waitUntil(runChatwootOutboxDrain(env).catch(e=>reportOpsError(env, 'chatwoot outbox drain', e)));
+      // Airindia extras: follow-ups, price alerts, travel-day messages (airRunDueJobs).
+      ctx.waitUntil(airRunDueJobs(env).catch(e=>reportOpsError(env, 'airindia jobs', e)));
       // ⚡ Fast Ecom — copy steps for clients switching on, and D1 → NocoDB backup (ecom-d1.js).
       // 📦 Catalogue accounts not on D1 yet are switched on first, then copied by the same run.
       ctx.waitUntil(catalogueD1Sweep(env).catch(e=>reportOpsError(env, 'catalogue d1 sweep', e))
@@ -52022,6 +54868,14 @@ export default {
       ctx.waitUntil(runHilloraHandoverReleaseForAllClients(env).catch(e=>reportOpsError(env, 'hillora handover release', e)));
       // Sahara: open Handover cards no one claimed in time page the owner (healthcare-sahara.js).
       ctx.waitUntil(runSaharaEscalationsForAllClients(env).catch(e=>reportOpsError(env, 'sahara escalations', e)));
+      // Sahara: follow-up review reminders due today, sent in office hours.
+      ctx.waitUntil(runSaharaFollowupsForAllClients(env).catch(e=>reportOpsError(env, 'sahara follow-ups', e)));
+      // Sahara: active recall campaigns, once a day each, in office hours.
+      ctx.waitUntil(runSaharaRecallsForAllClients(env).catch(e=>reportOpsError(env, 'sahara recalls', e)));
+      // Sahara: "how was your visit?" a while after the visit; review links only for 4–5 stars.
+      ctx.waitUntil(runSaharaRatingsForAllClients(env).catch(e=>reportOpsError(env, 'sahara ratings', e)));
+      // Healthcare: the owner's Monday WhatsApp summary of last week (from 08:00 clinic time).
+      ctx.waitUntil(runHcOwnerDigestsForAllClients(env).catch(e=>reportOpsError(env, 'healthcare owner digest', e)));
       // Leads with no owner → the round-robin pool (Settings → 🔀 Lead Routing) — see runAssignUnassignedForAllClients.
       ctx.waitUntil(runAssignUnassignedForAllClients(env));
       ctx.waitUntil(runAutomationFlowsForAllClients(env)); ctx.waitUntil(sweepReviewRequests(env)); ctx.waitUntil(runClassicFollowupsForAllClients(env));

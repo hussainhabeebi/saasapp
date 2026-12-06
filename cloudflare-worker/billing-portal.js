@@ -18,7 +18,7 @@
 //   supportContacts(env)→{email,whatsapp}, linkStripeSubscription(env, cid, sub),
 //   rzpDeps()→RZP_DEPS, freshClient(env, cid)→client (uncached, re-cached) }
 
-import {rzpFetch, rzpConfigured, rzpListPlans, rzpEnsureSchema, rzpLinkSubscription, logBillingEvent, guessPlanTier, RZP_TERMINAL} from './razorpay-billing.js';
+import {rzpFetch, rzpConfigured, rzpListPlans, rzpEnsureSchema, rzpLinkSubscription, logBillingEvent, guessPlanTier, RZP_TERMINAL, rzpPlansForClient} from './razorpay-billing.js';
 
 const STRIPE_INTERVAL={day:'daily', week:'weekly', month:'monthly', year:'yearly'};
 
@@ -62,7 +62,7 @@ function rzpMethod(sub){
 // only ever sold through Razorpay plans and AED/other currencies through Stripe — a Stripe INR
 // price is never offered, so Indian customers are always debited via Razorpay.
 export function buildTierCatalog(planTiers, planGatedModules, rzpPlans, stripePrices, useRazorpay, tierForAmount){
-  const out=Object.entries(planTiers).map(([key, t])=>({key, label:t.label, max_users:t.max_users, max_channels:t.max_channels, max_whatsapp:t.max_whatsapp,
+  const out=Object.entries(planTiers).map(([key, t])=>({key, label:t.label, max_users:t.max_users, max_channels:t.max_channels, max_whatsapp:t.max_whatsapp, whatsapp_only:!!t.whatsapp_only,
     modules:t.modules.map(m=>planGatedModules[m]||m), prices:{}}));
   const byKey=Object.fromEntries(out.map(t=>[t.key, t]));
   for(const p of stripePrices||[]){
@@ -141,7 +141,7 @@ async function overview(env, deps, cid, requestCountry){
     has_plan:!!provider && !['canceled','incomplete_expired',''].includes(status) && !(provider==='razorpay' && ['created',...RZP_TERMINAL].includes(c.razorpay_status)),
     plan, renews_at:c.plan_renews_at||'', cancel_at_period_end:c.plan_cancel_at_period_end==='Yes', trial_end:trialEnd,
     payment_method:method,
-    tiers:buildTierCatalog(deps.planTiers, deps.planGatedModules, rzpPlans, stripePrices, useRzp, deps.planTierForAmount),
+    tiers:buildTierCatalog(deps.planTiers, deps.planGatedModules, rzpPlansForClient(rzpPlans, c), stripePrices, useRzp, deps.planTierForAmount),
     suggested_currency:suggestedCurrency(c, requestCountry),
     gst:{gstin:c.gstin||'', billing_state:c.billing_state||''},
     support:deps.supportContacts(env),

@@ -6,7 +6,7 @@ import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { chatwootHistoryRows, chatwootHistoryIndex, chatwootHistoryDedupe, chatsImportChatwootHistory, engineRecordStaffReply, chatwootBodyPhone } from './worker.js';
+import { chatwootHistoryRows, chatwootHistoryIndex, chatwootHistoryDedupe, chatsImportChatwootHistory, engineRecordStaffReply, chatwootBodyPhone, engineDropBotPartRows, engineIsBotEcho } from './worker.js';
 import { chatsV2Ready } from './chats-v2.js';
 
 const sec=iso=>Math.floor(Date.parse(iso)/1000);
@@ -129,5 +129,49 @@ describe('import and live capture', ()=>{
     // The bot's own reply echoing back (already in the thread as the bot) is not a staff reply.
     raw.prepare(`INSERT INTO lead_messages (lead_id, client_id, role, content, ts, sender_type) VALUES (9,7,'assistant','We have 3 packages for you','2026-10-02T00:00:00.000Z','bot')`).run();
     assert.equal(await engineRecordStaffReply(env, C, 7, {...body, id:778, content:'We have 3 packages for you'}), false);
+  });
+
+  // Real case: the bot's contact reply went out as two WhatsApp messages (split replies on). Their
+  // webhooks were handled before the turn wrote its reply, so Chats showed each part under the
+  // Chatwoot user's name AND the full reply as "AI Bot".
+  test("the bot's own split reply shows once, as the bot — even when its parts come back before the turn ends", async()=>{
+    const part1='Sure! Here is who to contact:', part2='👤 Tech support — Askhay\n📞 +91 92920 78140 (call / WhatsApp)';
+    raw.exec(`CREATE TABLE bot_reply_log (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, phone TEXT, conv_id TEXT, user_text TEXT, route TEXT, reply TEXT, kind TEXT, ok INTEGER, steps_json TEXT, created_at TEXT NOT NULL)`);
+    const now=new Date().toISOString();
+    for(const t of [part1, part2]) raw.prepare(`INSERT INTO bot_reply_log (client_id, conv_id, reply, kind, ok, created_at) VALUES (7,'80',?,'text',1,?)`).run(t, now);
+    const userTs=new Date(Date.now()-5000).toISOString();
+    raw.prepare(`INSERT INTO lead_messages (lead_id, client_id, role, content, ts) VALUES (9,7,'user','What is your contact number?',?)`).run(userTs);
+    const echo=(id, content)=>({id, message_type:'outgoing', content, conversation:{id:80}, sender:{type:'user', name:'Onshope'}});
+    // (a few ms apart, as in a real chat where the parts are seconds apart: the thread is unique on lead + time + role)
+    const tick=()=>new Promise(r=>setTimeout(r, 5));
+    assert.equal(await engineRecordStaffReply(env, C, 7, echo(901, part1)), true);
+    await tick();
+    assert.equal(await engineRecordStaffReply(env, C, 7, echo(902, part2)), true);
+    assert.deepEqual(thread(9).slice(1).map(r=>[r.sender_type, r.sender_name]), [['bot', ''], ['bot', '']], 'never shown as the teammate "Onshope"');
+    // The turn ends: its full reply replaces the parts.
+    const full=`${part1}\n\n${part2}`;
+    assert.equal(await engineDropBotPartRows(env, 9, full, userTs), 2);
+    // (a second earlier than the teammate's message below: the thread is unique on lead + time + role)
+    raw.prepare(`INSERT INTO lead_messages (lead_id, client_id, role, content, ts, sender_type) VALUES (9,7,'assistant',?,?,'bot')`).run(full, new Date(Date.now()-1000).toISOString());
+    assert.deepEqual(thread(9).map(r=>r.content), ['What is your contact number?', full]);
+    // A part that comes back after the turn wrote the thread is already there: nothing added.
+    assert.equal(await engineRecordStaffReply(env, C, 7, echo(903, part2)), false);
+    // A teammate typing something else is still recorded with their name.
+    await tick();
+    assert.equal(await engineRecordStaffReply(env, C, 7, echo(904, 'I will call you in 5 minutes')), true);
+    assert.deepEqual(thread(9).at(-1), {role:'assistant', content:'I will call you in 5 minutes', sender_type:'agent', sender_name:'Onshope'});
+  });
+  test('a bot echo is matched on the whole message, ignoring spacing and case', ()=>{
+    assert.equal(engineIsBotEcho('  sure!  here is who to contact: ', ['Sure! Here is who to contact:']), true);
+    assert.equal(engineIsBotEcho('Sure', ['Sure! Here is who to contact:']), false);
+    assert.equal(engineIsBotEcho('', ['x']), false);
+  });
+  test('only bot rows that are part of the full reply are removed', async()=>{
+    const since=new Date(Date.now()-5000).toISOString(), ts=new Date().toISOString();
+    raw.prepare(`INSERT INTO lead_messages (lead_id, client_id, role, content, ts, sender_type) VALUES (9,7,'assistant','The *Gold* plan is ₹999 a month.',?,'bot')`).run(ts);
+    raw.prepare(`INSERT INTO lead_messages (lead_id, client_id, role, content, ts, sender_type) VALUES (9,7,'assistant','📞 +91 92920 78140',?,'bot')`).run(new Date(Date.now()+1).toISOString());
+    raw.prepare(`INSERT INTO lead_messages (lead_id, client_id, role, content, ts, sender_type, sender_name) VALUES (9,7,'assistant','The Gold plan is ₹999 a month.',?,'agent','Anu')`).run(new Date(Date.now()+2).toISOString());
+    assert.equal(await engineDropBotPartRows(env, 9, 'The **Gold** plan is ₹999 a month.\n\nAnything else?', since), 1);
+    assert.deepEqual(thread(9).map(r=>r.content), ['📞 +91 92920 78140', 'The Gold plan is ₹999 a month.']);
   });
 });

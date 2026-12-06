@@ -1,5 +1,8 @@
 # Leadvyne — self-provisioning setup (option B)
 
+> **Historical:** the n8n onboard flow below (sections 1–2) is no longer used. Signup is handled
+> entirely by the Cloudflare Worker — see "Dashboard login" further down.
+
 Front-end (login-gated) → onboard workflow → **creates and activates a dedicated bot workflow
 per client via the n8n API** → returns the Chatwoot webhook URL. Each client gets a thin wrapper
 that calls one shared engine. Fix logic once in the engine; clients never drift.
@@ -255,17 +258,17 @@ signs a session for it in the same request, rather than sending the browser back
 The browser gets a real `session_token` either way, with `isNewSignup:true` marking the signup case
 so the frontend knows to show the Welcome Setup modal below.
 
-For a brand-new signup specifically, the Worker *also* calls the same external onboarding webhook
-(`https://apps.leadvyne.com/webhook/leadvyne-onboard`) server-side afterward, bounded by an 8s
-timeout (`fetchWithTimeout`) — this used to be the only thing that created the account at all, and
-its exact contents beyond "creates the CLIENTS row" aren't visible from this repo (it's an n8n
-workflow, not code here), so it stays wired in as a safety net until that's confirmed unnecessary
-for every client. Its passcode is a Worker secret, **`ONBOARD_WEBHOOK_PASSCODE`** (`wrangler
-secret put ONBOARD_WEBHOOK_PASSCODE`) — previously a literal string shipped in `dashboard.html`'s
-own source, readable by anyone via devtools.
+A brand-new signup is onboarded entirely by the Worker: it creates the CLIENTS row
+(`provisionNewClientRecord`), copies it into D1, and signs the session. The external n8n onboarding
+webhook (`leadvyne-onboard`), which used to also create a per-client n8n bot workflow, is no longer
+called — the built-in conversation engine handles every client, and its Chatwoot webhook is
+registered when WhatsApp is connected (`engineSyncChatwootWebhook`). The `ONBOARD_WEBHOOK_PASSCODE`
+secret is no longer read by the Worker but is deliberately kept in Cloudflare for possible future
+use — do not delete it. It still unlocks the n8n `leadvyne-onboard` workflow, so keep that workflow
+deactivated, and rotate the passcode (in both places) if it may have leaked.
 
 A standalone `POST /session/auto-provision` route (`handleAutoProvision`) still exists with the
-same find-or-create shape, sharing `provisionNewClientRecord`/`notifyOnboardWebhook` with
+same find-or-create shape, sharing `provisionNewClientRecord` with
 `/session/exchange` — it's just no longer on the primary login path, kept as an idempotently-
 retryable fallback rather than deleted.
 
@@ -995,7 +998,6 @@ cd cloudflare-worker
 wrangler secret put NOCODB_TOKEN         # the master NocoDB token (nc_pat_...)
 wrangler secret put SESSION_SIGNING_KEY  # a long random string, e.g. `openssl rand -hex 32`
 wrangler secret put AUTHENTIK_API_TOKEN  # User Management → Create New User — see "Dashboard login" above
-wrangler secret put ONBOARD_WEBHOOK_PASSCODE  # a brand-new signup's fallback call to the external onboarding webhook (POST /session/exchange, and /session/auto-provision) — see "Dashboard login" above
 wrangler secret put CHATWOOT_PLATFORM_TOKEN  # Channels module — see "Channels module" section below
 wrangler secret put META_APP_ID              # Channels module — Meta Tech Provider app id
 wrangler secret put META_APP_SECRET          # Channels module — Meta Tech Provider app secret
@@ -2569,23 +2571,48 @@ access. Change it from Admin → Billing → Manage instead.
 (`CONFIG.BILLING_GATEWAY` in `dashboard.html`). Stripe INR prices are never offered: `/billing/plans`
 drops them, `/billing/checkout-subscription` refuses them, and the tier catalog ignores them.
 
-**Current list prices** (`CONFIG.BILLING_PRICE_LIST`; INR includes 18% GST):
+**Current list prices — Dec 2026, new clients** (`CONFIG.BILLING_PRICE_LIST`, `PLAN_TIERS`,
+`PLAN_TIER_AED_PRICES`). Tier keys are unchanged; only the labels changed.
 
-| Tier | INR (Razorpay) | Razorpay payment page | AED (Stripe) |
-|---|---|---|---|
-| Basic | ₹1,060 | https://rzp.io/rzp/iDQDwal | AED 99 |
-| Standard | ₹2,358 | https://rzp.io/rzp/kFf6wBWd | AED 199 |
-| Business Intelligence | ₹4,718 | https://rzp.io/rzp/vEp4KXX9 | AED 299 |
-| Enterprise | ₹6,999 | — (no link yet; "Talk to us" until a Razorpay plan exists) | AED 399 |
+| Tier key | Plan | INR (Razorpay) | AED (Stripe) | Users | Channels | AI |
+|---|---|---|---|---|---|---|
+| `basic` | Broadcast | ₹699 incl. GST | AED 49 | 1 | 1 (WhatsApp only) | No |
+| `standard` | AI Starter | ₹1,999 + GST = ₹2,358 (https://rzp.io/rzp/kFf6wBWd) | AED 99 | 10 | any 3 (≤3 WhatsApp) | Yes |
+| `business_intelligence` | AI Pro (Travel CRM) | ₹5,999 incl. GST | AED 399 | 20 | 5 incl. Email | Yes + supplier APIs |
+| `marketing_pro` | Enterprise | ₹9,999 incl. GST | AED 499 | 30 | 10 | Yes + Voice-to-Voice |
 
-Create Razorpay **subscription plans** at these amounts (Admin → Plans → create, monthly,
-amounts 1060 / 2358 / 4718 / 6999 INR, tier set) so customers are debited automatically by UPI AutoPay /
+**Channels are one total per plan** (`channelLimitError` in worker.js): `max_channels` counts
+WhatsApp numbers and every other channel together (Broadcast 1, WhatsApp only · AI Starter 3 ·
+AI Pro 5 · Enterprise 10); `max_whatsapp` caps how many of those may be WhatsApp numbers. This
+applies to old and new clients on a plan. Channels already over the limit stay; only adding more is
+refused. Meta Ads conversion optimisation (Conversions API) is listed on AI Pro and Enterprise.
+
+Plan-only features (`PLAN_FEATURE_TIERS`, `planAllowsFeature` in worker.js): **Voice-to-Voice**
+(a voice note answered with a voice note) is Enterprise only; **live supplier APIs** (TripJack,
+Riya, Akbar / Custom API, POOMAS, SerpApi — Live Flights search, booking chat, package live fares)
+are AI Pro and Enterprise only. Legacy clients (blank `plan_tier`) and clients created before
+`NEW_PRICING_FROM` keep both.
+
+**Old clients keep AI Pro at ₹3,999 + GST (₹4,718) and Enterprise at ₹6,999.** `rzpPlansForClient` (razorpay-billing.js):
+a client whose `CreatedAt` is before `NEW_PRICING_FROM` (2026-12-07) is offered the Razorpay plan
+at an amount in `RZP_LEGACY_TIER_AMOUNTS` (AI Pro: 471800, Enterprise: 699900 paise) instead of
+the new ₹5,999 / ₹9,999 plan;
+new clients never see or can subscribe to it. So in Admin → Plans keep the old ₹4,718 AI Pro and
+₹6,999 Enterprise plans **active**, and add the new ₹5,999 and ₹9,999 plans beside them.
+Deactivate the old ₹899 Basic plan and add a ₹699 Broadcast plan.
+
+**Currency:** each customer sees one currency, no toggle — INR only for Indian customers (GSTIN,
++91 number, or browsing from India), AED for everyone else. The public sites (index.html,
+onshope-home.html) show INR only to visitors whose time zone is Asia/Kolkata.
+
+Create Razorpay **subscription plans** at these amounts (Admin → Plans → create, monthly, tier set)
+so customers are debited automatically by UPI AutoPay /
 e-mandate. Until a tier has a visible Razorpay plan, INR customers see the payment-page link
 for that tier instead (a one-off payment, not a recurring deduction).
 
 **AED (Stripe) is self-provisioning.** A Stripe AED price maps to a tier by `plan_tier` metadata,
-then by its name, then by its amount (99 / 199 / 299 / 399 AED → Basic / Standard / Business
-Intelligence / Enterprise — `PLAN_TIER_AED_PRICES` in worker.js). If any tier still has no AED
+then by its name, then by its amount (49 / 99 / 399 / 499 AED → Broadcast / AI Starter / AI Pro /
+Enterprise — `PLAN_TIER_AED_PRICES` in worker.js). If any tier still has no AED
 price, the Worker creates it in Stripe the first time plans are read: product `lv_plan_<tier>`
 and a monthly AED price with lookup_key `lv_plan_<tier>_aed_monthly` (idempotent — fixed ids).
 Those lookup-key prices are offered and accepted at checkout alongside `STRIPE_PLAN_PRICE_IDS`,
@@ -9494,11 +9521,14 @@ default — while off nothing on screen changes. Code: `frontend/travel-crm.js`,
 - **Settings** — the 📲 Travel CRM tab of Travel Settings (`live-travel-agency.html`, worker
   `GET/PUT /travel-crm/settings`): on/off in `CLIENTS.travel_crm_enabled`, enquiry types and routes in
   `CLIENTS.travel_crm_config`. A save there is picked up by the surrounding dashboard straight away.
-- **WhatsApp Business app replies** (Meta coexistence) — a reply that reaches Chatwoot with no
-  sender is shown in Chats as "📱 WhatsApp Business app". If the Meta app's WhatsApp webhook points
+- **WhatsApp Business app replies** (Meta coexistence, every account — not only travel) — a reply
+  that reaches Chatwoot with no sender is shown in Chats as "📱 WhatsApp Business app". If the Meta app's WhatsApp webhook points
   at the Worker instead, subscribe it to `smb_message_echoes` at `/wa/business-echoes`: set Worker
   secret `META_WA_ECHO_VERIFY_TOKEN` (any random string; deliveries are checked with `META_APP_SECRET`).
-  Each reply is added to that customer's Chats thread once and stamps `LastAgentMsgAt`.
+  Each reply is added to that customer's Chats thread once and stamps `LastAgentMsgAt`. Photos,
+  videos, voice notes, files, stickers, locations and contact cards sent from the phone show as
+  attachments (files served and cached in R2 by `/inbox-pro/media`, with the number's own token);
+  via Chatwoot, phone-app media rows carry the same "📱 WhatsApp Business app" label.
 
 ## Live Travel Agency
 
@@ -10103,10 +10133,10 @@ keep AI Reply on every channel, exactly as before.
 | Situation (new clients) | AI Reply |
 |---|---|
 | No active plan, first 15 days after signup | On, up to 3 channels |
-| ₹899 Basic (`basic`) active | Off — CRM and Broadcast only |
-| ₹1999 Standard (`standard`) active | Up to 3 channels |
-| ₹3999 Business Intelligence (`business_intelligence`) active | Up to 5 channels |
-| ₹6999 Enterprise (`marketing_pro`) active | Up to 10 channels |
+| Broadcast (`basic`) active | Off — CRM and Broadcast only, 1 channel |
+| AI Starter (`standard`) active | Up to 3 channels |
+| AI Pro (`business_intelligence`) active | Up to 5 channels |
+| Enterprise (`marketing_pro`) active | Up to 10 channels |
 | A paid AI plan stops being active (Stripe/Razorpay past_due, cancelled…, or a manual plan past its end date) | On for 15 more days (grace, once per lapse), then off |
 | Admin "Allow manually" | On until the chosen date (or no end), plan channel limit if a plan is set |
 | Admin switched AI Reply off (any client, old or new) | Off |

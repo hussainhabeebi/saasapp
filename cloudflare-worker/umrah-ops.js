@@ -47,6 +47,12 @@ export const UO_DEFAULT_CONFIG={
   payment_methods:['Cash','Fawran','Bank transfer','Card','Cheque'],
   roles:{},
 };
+export function uoCurrency(c,cfg){
+  const crm=String(c?.deal_currency||'').trim().toUpperCase().slice(0,6);
+  if(crm) return crm;
+  let own=cfg?.currency; if(own==null){ try{ own=JSON.parse(c?.umrah_ops_config||'{}').currency; }catch(e){} }
+  return clip(own||UO_DEFAULT_CONFIG.currency,6).toUpperCase()||'QAR';
+}
 export function uoConfig(c){
   let cfg={}; try{ cfg=JSON.parse(c?.umrah_ops_config||'{}')||{}; }catch(e){ cfg={}; }
   const list=(v,d,n=60)=>{ const a=Array.isArray(v)?[...new Set(v.map(x=>clip(x,n)).filter(Boolean))].slice(0,40):[]; return a.length?a:d.slice(); };
@@ -56,7 +62,10 @@ export function uoConfig(c){
     if(em.includes('@') && UO_ROLES.includes(r)) roles[em]=r;
   }
   return {
-    currency:clip(cfg.currency||UO_DEFAULT_CONFIG.currency,6).toUpperCase()||'QAR',
+    // One currency for the whole account: the CRM's deal currency (CRM Settings). The module's own
+    // stored value is only a fallback for accounts that never set one in the CRM.
+    currency:uoCurrency(c,cfg),
+    currency_source:String(c?.deal_currency||'').trim()?'crm':'umrah',
     hold_minutes:int(cfg.hold_minutes??UO_DEFAULT_CONFIG.hold_minutes,5,7*24*60),
     standard_target:int(cfg.standard_target??UO_DEFAULT_CONFIG.standard_target,0,500),
     vip_target:int(cfg.vip_target??UO_DEFAULT_CONFIG.vip_target,0,500),
@@ -217,6 +226,7 @@ export function uoCleanPassenger(p,i=0){
     blood_group:['','A+','A-','B+','B-','AB+','AB-','O+','O-'].includes(p?.blood_group)?p.blood_group:'',
     emergency_contact:clip(p?.emergency_contact,80),
     medical_notes:clip(p?.medical_notes,300),
+    passport_scan_key:/^scans\/\d+\/[0-9a-f]{24}\.[a-z]{2,4}$/.test(String(p?.passport_scan_key||''))?String(p.passport_scan_key):'',
     phone:clip(p?.phone,30),
     seat_no:clip(p?.seat_no,8),
     room:clip(p?.room,30),
@@ -348,6 +358,7 @@ export function uoVisaTransition(from,to,fields={}){
 }
 export function uoCleanVisa(b,prev={}){
   const o={...prev};
+  if('passport_scan_key' in b) o.passport_scan_key=/^scans\/\d+\/[0-9a-f]{24}\.[a-z]{2,4}$/.test(String(b.passport_scan_key||''))?String(b.passport_scan_key):'';
   for(const [k,n] of Object.entries({full_name:120,nationality:60,visa_type:60,supplier:80,app_ref:60,staff:120,b2b_account:120,
     visa_number:40,rejection_reason:300,notes:1000,qid:20,phone:30})) if(k in b) o[k]=clip(b[k],n);
   if('passport_no' in b) o.passport_no=uoPassportKey(b.passport_no);

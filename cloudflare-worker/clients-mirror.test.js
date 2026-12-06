@@ -26,6 +26,7 @@ beforeEach(()=>{
     if(url==='https://auth.test/application/o/userinfo/') return ok({email:init.headers.Authorization.slice(7)});
     if(url.startsWith('https://nc.test')){
       if(nocodb==='down') return ok({msg:'bad gateway'},502);
+      if(nocodb==='refuse') return ok({msg:'Too many requests'},429);
       if(nocodb==='hang') return new Promise((_, rej)=>init.signal?.addEventListener('abort', ()=>rej(Object.assign(new Error('aborted'), {name:'AbortError'}))));
       if(method==='POST' && url.includes(`/tables/${CLIENTS}/records`)){ posts++; return ok({Id:99, ...JSON.parse(init.body)}); }
       if(url.includes('authentik_email,eq,boss')) return ok({list:[{Id:7, client_name:'Acme', authentik_email:'boss@x.com'}]});
@@ -103,5 +104,27 @@ describe('incoming messages when NocoDB is down', ()=>{
     nocodb='down';
     const c=await findClientBySecret(env, 'sec7');
     assert.equal(c?.Id, 7);
+  });
+});
+
+describe('session resume when NocoDB refuses (not only times out)', ()=>{
+  for(const [mode, what] of [['refuse','a 429'], ['down','a 502']]){
+    test(`${what} from NocoDB serves the copy instead of "Client not found"`, async()=>{
+      const {status, data}=await login('boss@x.com');
+      assert.equal(status, 200);
+      nocodb=mode; _resetNcHealth();
+      const r=await worker.fetch(new Request('https://w.test/session/me',{headers:{Authorization:'Bearer '+data.session_token}}),env,{});
+      const d=await r.json();
+      assert.equal(r.status, 200, JSON.stringify(d));
+      assert.equal(String(d.client_id||d.client?.Id), '7');
+    });
+  }
+  test('a client in neither NocoDB nor the copy is still "Client not found"', async()=>{
+    const {data}=await login('boss@x.com');
+    const { cmDelete }=await import('./clients-d1.js');
+    await cmDelete(env, 7);
+    nocodb='refuse'; _resetNcHealth();
+    const r=await worker.fetch(new Request('https://w.test/session/me',{headers:{Authorization:'Bearer '+data.session_token}}),env,{});
+    assert.equal(r.status, 404);
   });
 });

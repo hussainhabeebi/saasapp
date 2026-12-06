@@ -140,8 +140,22 @@ describe('settings-backed fixes', ()=>{
     assert.equal(row.recovery_enabled, ''); assert.equal(list.recovery_off.on, false);
     await assert.rejects(hfSet(env, sdeps, row, 'nope', true), /Unknown fix/);
   });
-  test('every fix points at a real health check', ()=>{
-    for(const f of Object.values(HF_FIXES)) assert.match(f.check, /^(db_duplicates|bot_duplicates|crm_tasks|crm_lead_assignment|recovery_engine)$/);
+  test('every fix points at a real health check', async()=>{
+    const {HEALTH_CHECKS}=await import('./worker.js');
+    const keys=new Set(HEALTH_CHECKS.map(c=>c.key));
+    for(const [id, f] of Object.entries(HF_FIXES)) assert.ok(keys.has(f.check), `${id} → ${f.check}`);
+  });
+  test('bot fixes switch the bot_config keys of the check they fix', async()=>{
+    let row={...C, bot_config:JSON.stringify({rq_dedupe:true, other:1})};
+    const sdeps={...deps, getClientByIdFresh:async()=>row, patchClientFields:async(e, id, f)=>{ row={...row, ...f}; }, ensureClientColumns:async()=>{}};
+    let list=await hfSet(env, sdeps, row, 'bot_no_repeat', true, 'boss@acme.com');
+    assert.deepEqual(JSON.parse(row.bot_config), {rq_dedupe:true, other:1, bh_repeat_guard:true, rq_opener_gate:true});
+    assert.equal(list.bot_no_repeat.on, true);
+    assert.equal(list.bot_no_repeat.keys, undefined);
+    assert.equal(list.bot_humanize.on, false);
+    list=await hfSet(env, sdeps, row, 'bot_no_repeat', false, 'boss@acme.com');
+    assert.equal(JSON.parse(row.bot_config).rq_dedupe, false);
+    assert.equal(list.bot_no_repeat.on, false);
   });
 });
 

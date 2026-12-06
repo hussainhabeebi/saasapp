@@ -22,7 +22,7 @@ function d1() {
     const st = db.prepare(sql);
     if (mode === 'first') { const r = st.get(...norm(args)); return r ? { ...r } : null; }
     if (mode === 'all') return { results: st.all(...norm(args)).map(r => ({ ...r })) };
-    const r = st.run(...norm(args)); return { meta: { changes: Number(r.changes) } };
+    const r = st.run(...norm(args)); return { meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } };
   };
   const stmt = (sql, args = []) => ({ sql, args, bind: (...a) => stmt(sql, a), first: async () => exec(sql, args, 'first'), all: async () => exec(sql, args, 'all'), run: async () => exec(sql, args, 'run') });
   return { prepare: sql => stmt(sql), batch: async list => { db.exec('BEGIN'); try { const o = list.map(s => exec(s.sql, s.args, 'run')); db.exec('COMMIT'); return o; } catch (e) { db.exec('ROLLBACK'); throw e; } } };
@@ -30,7 +30,8 @@ function d1() {
 
 async function backend(page, clientExtra = {}) {
   const client = { Id: 7, client_name: 'Al Test Tours', ta_enabled: 'Yes', ta_table_ids: JSON.stringify(ids), authentik_email: 'boss@x.com', team_emails: 'boss@x.com,sales@x.com', ...clientExtra };
-  const env = { DB: d1(), GEMINI_API_KEY: 'test' };
+  const files = new Map();
+  const env = { DB: d1(), GEMINI_API_KEY: 'test', UMRAH_DOCS: { put: async (k, b, o) => files.set(k, { b, o }), get: async k => files.has(k) ? { body: files.get(k).b, httpMetadata: files.get(k).o?.httpMetadata } : null, delete: async k => files.delete(k) } };
   const deps = {
     requireSession: async req => { const t = (req.headers.get('Authorization') || '').slice(7); return t ? { cid: '7', email: t } : null; },
     getClientById: async () => client, ensureClientColumns: async () => {}, patchClientFields: async (e, id, f) => Object.assign(client, f),
@@ -39,6 +40,7 @@ async function backend(page, clientExtra = {}) {
     waSend: async (e, c, cid, body) => { (client._wa ||= []).push(body); return 'wamid.1'; },
     json: (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'Content-Type': 'application/json' } }),
   };
+  await page.addInitScript(() => { window.TK_UNDO_MS = 80; });   // Undo window shortened for tests
   await page.route('**/*', async route => {
     const req = route.request(), url = req.url();
     if (url.startsWith('file://')) return route.continue();
@@ -528,6 +530,8 @@ test('Cross-links: booking ↔ visa ↔ trip ↔ receipt ↔ refund all open eac
   await page.locator('#pxList .px[data-i="0"] [data-k=full_name]').fill('LINK TEST');
   await page.click('#bkSave');
   await expect(page.locator('#modal')).toContainText('UB-000001');
+  // 👤 The traveller (main contact with a mobile) now has a Travellers profile.
+  await expect(page.locator('#modal')).toContainText('In Travellers');
   // Take a payment so there is a receipt to link from.
   await page.click('#modal button:has-text("+ Take payment")');
   await page.locator('#payF [name=amount]').fill('100');
@@ -596,16 +600,16 @@ test('Family groups: link separate bookings as one family, from the table, the p
   await page.click('#modal .mh button:has-text("✕")');
   // Link the two solos from the table's tick-boxes.
   await page.locator('#bkTable tbody tr', { hasText: 'SOLO TRAVELLER' }).locator('[data-fam]').check();
-  await expect(page.locator('#famBtn')).toBeHidden();
+  await expect(page.locator('.tk-bulk')).toContainText('1 selected');
+  await expect(page.locator('.tk-bulk button:has-text("Link as family")')).toHaveCount(0);
   await page.locator('#bkTable tbody tr', { hasText: 'SECOND SOLO' }).locator('[data-fam]').check();
   page.once('dialog', d => d.accept('Solo cousins'));
-  await page.click('#famBtn:has-text("Link 2 as family")');
+  await page.click('.tk-bulk button:has-text("Link as family")');
   await expect(page.locator('#bkTable tbody tr', { hasText: 'SECOND SOLO' })).toContainText('👪 Solo cousins');
   await expect(page.locator('#depSum')).toContainText('2 linked families');
   // Unlink one: a family of one is released too.
   await page.locator('#bkTable tbody tr', { hasText: 'SECOND SOLO' }).click();
-  page.once('dialog', d => d.accept());
-  await page.click('#bkFamily button:has-text("Unlink")');
+  await page.click('#bkFamily button:has-text("Unlink")');   // no "are you sure?" — an Undo toast instead
   await expect(page.locator('#bkFamily')).toContainText('Same family as');
   await page.click('#modal .mh button:has-text("✕")');
   await expect(page.locator('#bkTable')).not.toContainText('Solo cousins');
@@ -786,6 +790,284 @@ test('Connected: dashboard alerts open the trip, new exports, visa batch posts a
   const sup = await page.evaluate(async () => (await api('GET', '/umrah-ops/fin/suppliers')).suppliers.find(s => s.name === 'Route Map'));
   expect(sup.bills).toBeGreaterThan(0);
   page.removeAllListeners('dialog');
+});
+
+test('Visa application: read passport into the form, read the visa copy on upload, add the customer to a trip', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes', umrah_pro_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  const later = await page.evaluate(() => addDays(today(), 30));
+  await page.click('text=🚌 Departures');
+  await page.click('button:has-text("+ New departure")');
+  await page.locator('#depF [name=depart_date]').fill(later);
+  await page.locator('#depF [name=rate_adult]').fill('650');
+  await page.click('#modal button:has-text("Save")');
+  await expect(page.locator('#app')).toContainText('free of');
+  await page.click('#tabs >> text=🛂 Visas');
+  await page.click('button:has-text("+ New visa application")');
+  await page.locator('#vF [name=phone]').fill('55509999');
+  await page.locator('#vF [name=price]').fill('450');
+  // Read the passport: the fake reader returns the ICAO specimen.
+  await page.locator('.vapp').first().locator('input[type=file]').setInputFiles({ name: 'p.jpg', mimeType: 'image/jpeg', buffer: Buffer.from([1, 2, 3]) });
+  await expect(page.locator('.vapp').first().locator('[name=full_name]')).toHaveValue('ANNA MARIA ERIKSSON');
+  await expect(page.locator('.vapp').first().locator('[name=passport_no]')).toHaveValue(/L898902C/);
+  await expect(page.locator('.vapp .vscan').first()).toContainText(/verified|check/);
+  // A second applicant on the same mobile (typed by hand).
+  await page.click('button:has-text("+ Applicant")');
+  await page.locator('.vapp').nth(1).locator('[name=full_name]').fill('HUSBAND ERIKSON');
+  await page.locator('.vapp').nth(1).locator('[name=passport_no]').fill('Z1234567');
+  await page.click('#modal button:has-text("Create")');
+  await expect(page.locator('#app tbody tr')).toHaveCount(2);
+  // Upload the visa copy → it is read straight away.
+  await page.locator('#app tbody tr', { hasText: 'ANNA MARIA ERIKSSON' }).locator('button:has-text("Open")').click();
+  await page.locator('#modal input[type=file]').setInputFiles({ name: 'visa.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') });
+  await expect(page.locator('#vdErr')).not.toBeEmpty();
+  // Add to a trip, with the husband travelling too.
+  await page.click('#modal button:has-text("Add to a trip")');
+  await expect(page.locator('#ttF')).toContainText('HUSBAND ERIKSON');
+  await expect(page.locator('#ttSum')).toContainText('2 × QAR 650');
+  await page.locator('#ttF [name=discount]').fill('100');
+  await expect(page.locator('#ttSum')).toContainText('QAR 1,200');
+  await page.click('#ttGo');
+  await expect(page.locator('#modal .mh h3')).toContainText('UB-000001');
+  await expect(page.locator('#modal')).toContainText('🛂 visas');
+  await expect(page.locator('#modal')).toContainText('QAR 1,200');   // no second visa charge
+  await expect(page.locator('#modal')).toContainText('HUSBAND ERIKSON');
+  // The visa list shows the trip booking, and it links back.
+  await page.click('#modal .mh button:has-text("✕")');
+  await page.click('#tabs >> text=🛂 Visas');
+  await expect(page.locator('#app h2')).toHaveText('Visa applications');
+  await expect(page.locator('#app tbody tr', { hasText: 'ANNA MARIA ERIKSSON' })).toContainText('🚌 UB-000001');
+  await page.locator('#app tbody tr', { hasText: 'ANNA MARIA ERIKSSON' }).locator('button:has-text("Open")').click();
+  await expect(page.locator('#modal')).toContainText('On trip');
+  await expect(page.locator('#modal button:has-text("Add to a trip")')).toHaveCount(0);
+});
+
+test('Letterheads: two companies with logos; staff choose one when printing a receipt or confirmation', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+  await page.click('#tabs >> text=⚙️ Settings');
+  await expect(page.locator('#lhCard')).toContainText('No letterheads yet');
+  for (const [i, name, addr] of [[0, 'Al Qswaa Global Tours', 'Bldg 12, Doha'], [1, 'Al Manaseek Hajj & Umrah', 'Street 5, Al Sadd']]) {
+    await page.click('#lhCard button:has-text("+ Add company")');
+    const c = page.locator(`#lhCard [data-lhi="${i}"]`);
+    await c.locator('[data-k=name]').fill(name);
+    await c.locator('[data-k=address]').fill(addr);
+    await c.locator('[data-k=phone]').fill('+974 4000 000' + i);
+    await c.locator('input[type=file][accept="image/png,image/jpeg,image/webp"]').setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: png });
+    await expect(c.locator('img[alt="logo"]')).toHaveCount(1);
+  }
+  await page.locator('#lhCard [data-lhi="1"] [name=lhDefault]').check();
+  await page.click('button:has-text("Save letterheads")');
+  await expect(page.locator('#toast')).toContainText('Letterheads saved');
+  // A booking with a payment → the receipt asks which company.
+  await newDeparture(page);
+  await quickBooking(page, [{ full_name: 'JAFAR SATHIK' }]);
+  await page.click('#modal button:has-text("+ Take payment")');
+  await page.locator('#payF [name=amount]').fill('500');
+  await page.locator('#payF [name=method]').selectOption({ index: 0 });
+  await page.click('#modal button:has-text("Save & print receipt")');
+  await expect(page.locator('#lhPick button[data-lh]').first()).toContainText('Al Manaseek'); // default first
+  let pop = page.waitForEvent('popup');
+  await page.click('#lhPick button:has-text("Al Qswaa Global Tours")');
+  let doc = await pop;
+  await expect(doc.locator('h1')).toHaveText('Al Qswaa Global Tours');
+  await expect(doc.locator('body')).toContainText('Bldg 12, Doha');
+  await expect(doc.locator('.hd img')).toHaveCount(1);
+  await expect(doc.locator('body')).toContainText('Receipt RC-');
+  await doc.close();
+  // Booking confirmation, this time from Al Manaseek.
+  await page.click('#modal button:has-text("Confirmation")');
+  pop = page.waitForEvent('popup');
+  await page.click('#lhPick button:has-text("Al Manaseek")');
+  doc = await pop;
+  await expect(doc.locator('h1')).toHaveText('Al Manaseek Hajj & Umrah');
+  await expect(doc.locator('body')).toContainText('Street 5, Al Sadd');
+  await expect(doc.locator('body')).toContainText('Booking confirmation UB-000001');
+  await doc.close();
+});
+
+test('Accounting link: switch on from Payments, entries and balances appear, sync updates them', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await newDeparture(page);   // departed 30 Nov → revenue recognised
+  await quickBooking(page, [{ full_name: 'BOOKS TEST' }]);
+  await page.click('#modal button:has-text("+ Take payment")');
+  await page.locator('#payF [name=amount]').fill('1100');
+  await page.locator('#payF [name=method]').selectOption('Cash');
+  const pop = page.waitForEvent('popup'); await page.click('#modal button:has-text("Save & print receipt")'); await (await pop).close();
+  await page.click('#modal .mh button:has-text("✕")');
+  await page.click('#tabs >> text=💳 Payments');
+  await expect(page.locator('#accLink')).toContainText('Off');
+  await page.locator('#accOn').check();
+  await page.click('#accLink button:has-text("Save")');
+  await expect(page.locator('#toast')).toContainText('Linked');
+  await expect(page.locator('#accLink')).toContainText('On');
+  await expect(page.locator('#accLink')).toContainText('Tour package revenue');
+  await expect(page.locator('#accLink')).toContainText('Visa revenue');
+  await expect(page.locator('#accLink')).toContainText('Umrah trip sale');
+  await page.click('#accLink button:has-text("Sync now")');
+  await expect(page.locator('#toast')).toContainText('Books updated');
+});
+
+test('Single currency: the CRM deal currency drives Umrah Ops screens and settings', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes', deal_currency: 'SAR' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await newDeparture(page);
+  await expect(page.locator('#app')).toContainText('SAR 650');
+  await expect(page.locator('#app')).not.toContainText('QAR');
+  await page.click('#tabs >> text=⚙️ Settings');
+  await expect(page.locator('#setF [name=currency]')).toHaveValue('SAR');
+  await expect(page.locator('#setF')).toContainText('From CRM Settings → Deal currency');
+});
+
+test('Trip P&L from the books: Insights table, drill-down, trip card', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await newDeparture(page);   // departed 30 Nov: 650 package + 450 visa
+  await quickBooking(page, [{ full_name: 'PL TEST' }]);
+  await page.click('#modal .mh button:has-text("✕")');
+  await page.click('#tabs >> text=📈 Insights');
+  await expect(page.locator('#insTripPl')).toContainText('Switch on the accounting link');
+  await page.click('#tabs >> text=💳 Payments');
+  await page.locator('#accOn').check();
+  await page.click('#accLink button:has-text("Save")');
+  await expect(page.locator('#toast')).toContainText('Linked');
+  await page.click('#tabs >> text=📈 Insights');
+  const row = page.locator('#insTripPl tbody tr').first();
+  await expect(row).toContainText('QAR 1,100');      // revenue
+  await expect(row).toContainText('100%');           // no costs yet
+  await row.click();
+  await expect(page.locator('#tplBody')).toContainText('4300 · Tour Package Revenue');
+  await expect(page.locator('#tplBody')).toContainText('4310 · Visa Service Revenue');
+  await expect(page.locator('#tplBody')).toContainText('Umrah trip sale');
+  await page.click('#modal button:has-text("Open the trip")');
+  await expect(page.locator('#tripPl')).toContainText('QAR 1,100');
+});
+
+// A tiny zip writer (deflate) for test documents, and a one-page PDF with a coloured header band.
+function zipFiles(files) {
+  const parts = [], central = []; let off = 0;
+  for (const [name, text] of Object.entries(files)) {
+    const nm = Buffer.from(name), raw = Buffer.from(text), data = zlib.deflateRawSync(raw), crc = zlib.crc32(raw);
+    const h = Buffer.alloc(30); h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(8, 8); h.writeUInt32LE(crc, 14); h.writeUInt32LE(data.length, 18); h.writeUInt32LE(raw.length, 22); h.writeUInt16LE(nm.length, 26);
+    const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(8, 10); c.writeUInt32LE(crc, 16); c.writeUInt32LE(data.length, 20); c.writeUInt32LE(raw.length, 24); c.writeUInt16LE(nm.length, 28); c.writeUInt32LE(off, 42);
+    parts.push(h, nm, data); central.push(c, nm); off += 30 + nm.length + data.length;
+  }
+  const cd = Buffer.concat(central), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(Object.keys(files).length, 8); end.writeUInt16LE(Object.keys(files).length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(off, 16);
+  return Buffer.concat([...parts, cd, end]);
+}
+function samplePdf() {
+  const stream = '0 0.4 0.3 rg 0 742 595 100 re f BT /F1 24 Tf 1 1 1 rg 40 790 Td (AL QSWAA GLOBAL TOURS) Tj ET';
+  const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+  let pdf = '%PDF-1.4\n'; const offs = [];
+  objs.forEach((o, i) => { offs.push(pdf.length); pdf += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const x = pdf.length; pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offs.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF`;
+  return Buffer.from(pdf, 'latin1');
+}
+function sampleDocx() {
+  return zipFiles({
+    '[Content_Types].xml': '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+    '_rels/.rels': '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+    'word/document.xml': '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:rPr><w:b/><w:sz w:val="48"/></w:rPr><w:t>AL MANASEEK HAJJ &amp; UMRAH</w:t></w:r></w:p><w:p><w:r><w:t>Street 5, Al Sadd, Doha</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720"/></w:sectPr></w:body></w:document>',
+  });
+}
+
+test('Letterhead design: upload an image design, set margins, documents print on it', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+  await page.click('#tabs >> text=⚙️ Settings');
+  await page.click('#lhCard button:has-text("+ Add company")');
+  const c = page.locator('#lhCard [data-lhi="0"]');
+  await c.locator('[data-k=name]').fill('Al Qswaa Global Tours');
+  await c.locator('input[type=file][accept*="docx"]').setInputFiles({ name: 'design.png', mimeType: 'image/png', buffer: png });
+  await expect(page.locator('#toast')).toContainText('press Save letterheads');
+  await expect(c.locator('img[alt="letterhead design"]')).toHaveCount(1);
+  await c.locator('[data-k=mt]').fill('60');
+  await page.click('button:has-text("Save letterheads")');
+  await expect(page.locator('#toast')).toContainText('Letterheads saved');
+  // A receipt prints on the design with 60 mm kept free at the top.
+  await newDeparture(page);
+  await quickBooking(page, [{ full_name: 'DESIGN TEST' }]);
+  await page.click('#modal button:has-text("+ Take payment")');
+  await page.locator('#payF [name=amount]').fill('100');
+  await page.locator('#payF [name=method]').selectOption({ index: 0 });
+  const pop = page.waitForEvent('popup');
+  await page.click('#modal button:has-text("Save & print receipt")');
+  const doc = await pop;
+  await expect(doc.locator('img.lhbg')).toHaveAttribute('src', /^data:image\/jpeg;base64,/);
+  await expect(doc.locator('table.lhwrap thead div')).toHaveAttribute('style', /height:60mm/);
+  await expect(doc.locator('body')).toContainText('Receipt RC-');
+  await expect(doc.locator('h1')).toHaveCount(0);   // the name / logo header is not printed over the design
+  await doc.close();
+});
+
+test('Letterhead design: a PDF and a Word (.docx) letterhead are converted to the page design', async ({ page }) => {
+  const libs = process.env.UMRAH_LIB_DIR;
+  test.skip(!libs || !fs.existsSync(libs), 'set UMRAH_LIB_DIR to a folder with pdfjs-dist, docx-preview, jszip and html2canvas installed');
+  const map = { 'pdfjs-dist@3.11.174/build/pdf.min.js': 'pdfjs-dist/build/pdf.min.js', 'pdfjs-dist@3.11.174/build/pdf.worker.min.js': 'pdfjs-dist/build/pdf.worker.min.js',
+    'jszip@3.10.1/dist/jszip.min.js': 'jszip/dist/jszip.min.js', 'docx-preview@0.3.2/dist/docx-preview.min.js': 'docx-preview/dist/docx-preview.min.js', 'html2canvas@1.4.1/dist/html2canvas.min.js': 'html2canvas/dist/html2canvas.min.js' };
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.route('https://cdn.jsdelivr.net/npm/**', route => { const k = Object.keys(map).find(k => route.request().url().endsWith(k));
+    return k ? route.fulfill({ contentType: 'application/javascript', body: fs.readFileSync(path.join(libs, 'node_modules', map[k])) }) : route.abort(); });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await page.click('#tabs >> text=⚙️ Settings');
+  for (const [i, name, file] of [[0, 'Al Qswaa', { name: 'qswaa.pdf', mimeType: 'application/pdf', buffer: samplePdf() }], [1, 'Al Manaseek', { name: 'manaseek.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: sampleDocx() }]]) {
+    await page.click('#lhCard button:has-text("+ Add company")');
+    const c = page.locator(`#lhCard [data-lhi="${i}"]`);
+    await c.locator('[data-k=name]').fill(name);
+    await c.locator('input[type=file][accept*="docx"]').setInputFiles(file);
+    await expect(c.locator('img[alt="letterhead design"]')).toHaveCount(1, { timeout: 15000 });
+  }
+  // The PDF's dark-green header band is in the image's top strip; the Word page is mostly white with dark text.
+  const px = await page.evaluate(async () => {
+    const at = async (url, x, y) => { const im = new Image(); im.src = url; await im.decode(); const cv = document.createElement('canvas'); cv.width = im.width; cv.height = im.height; const g = cv.getContext('2d'); g.drawImage(im, 0, 0); return [im.width, im.height, ...g.getImageData(x, y, 1, 1).data.slice(0, 3)]; };
+    const ids = S.lh.list.map(x => x.id).concat(PL.lhEdit.list.map(x => x.id));
+    const pages = Object.entries(S.lhPages);
+    return { pdf: await at(pages[0][1], 600, 60), docxDark: await (async () => { const im = new Image(); im.src = pages[1][1]; await im.decode(); const cv = document.createElement('canvas'); cv.width = im.width; cv.height = im.height; const g = cv.getContext('2d'); g.drawImage(im, 0, 0);
+      const d = g.getImageData(0, 0, im.width, 300).data; let dark = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 100 && d[i + 1] < 100 && d[i + 2] < 100) dark++; return [im.width, im.height, dark]; })() };
+  });
+  expect(px.pdf.slice(0, 2)).toEqual([1240, 1754]);
+  expect(px.pdf[2]).toBeLessThan(40); expect(px.pdf[3]).toBeGreaterThan(70); // green band (0,102,77)
+  expect(px.docxDark.slice(0, 2)).toEqual([1240, 1754]);
+  expect(px.docxDark[2]).toBeGreaterThan(200); // the Word heading text was drawn
+});
+
+test('Travel kit: search result opens the booking, bulk bar on bookings, cancel can be undone', async ({ page }) => {
+  await backend(page, { umrah_ops_enabled: 'Yes' });
+  await page.addInitScript(() => { window.TK_UNDO_MS = 1500; });
+  await page.goto(UO, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('html')).toHaveClass(/tk/);
+  await newDeparture(page);
+  await quickBooking(page, [{ full_name: 'KIT ONE' }]);
+  await page.click('#modal .mh button:has-text("✕")');
+  await quickBooking(page, [{ full_name: 'KIT TWO' }], '55502222');
+  await page.click('#modal .mh button:has-text("✕")');
+  // "Open this record" from the dashboard's Ctrl + K.
+  const id = await page.evaluate(() => S.dep.bookings.find(b => b.main_name === 'KIT ONE').id);
+  await page.click('#tabs >> text=🛂 Visas');
+  await page.evaluate(id => window.postMessage({ type: 'tk:open', kind: 'booking', id, nonce: 'n1' }, '*'), id);
+  await expect(page.locator('#modal .mh h3')).toContainText('UB-');
+  await page.click('#modal .mh button:has-text("✕")');
+  // Bulk bar: select both, export.
+  await page.locator('#bkTable tbody tr').nth(0).locator('[data-fam]').check();
+  await page.locator('#bkTable tbody tr').nth(1).locator('[data-fam]').check();
+  await expect(page.locator('.tk-bulk')).toContainText('2 selected');
+  const dl = page.waitForEvent('download');
+  await page.click('.tk-bulk button:has-text("Export")');
+  expect((await dl).suggestedFilename()).toMatch(/^bookings-.*\.csv$/);
+  // Cancel, then Undo: nothing changes.
+  await page.locator('#bkTable tbody tr', { hasText: 'KIT ONE' }).click();
+  page.once('dialog', d => d.accept('changed mind'));
+  await page.click('#modal button:has-text("Cancel booking")');
+  await page.click('.tk-toast button:has-text("Undo")');
+  await expect(page.locator('.tk-toast')).toContainText('Undone');
+  await expect(page.locator('#modal')).toContainText('KIT ONE');      // the booking opens again, still confirmed
+  await expect(page.locator('#modal')).not.toContainText('Cancelled');
 });
 
 test('Modules: Umrah Finance has its own switch, offered only once Umrah Ops is on', async ({ page }) => {

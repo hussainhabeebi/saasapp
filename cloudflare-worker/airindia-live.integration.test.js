@@ -25,7 +25,7 @@ async function token(secret,cid=7,email='agent@example.com'){
   return `${body}.${btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}`;
 }
 
-test('Airindia: Yes, check → short flight list (non-stop first) → choose → Continue booking', async()=>{
+test('Airindia: full details → short flight list (non-stop first) → choose → Continue booking', async()=>{
   const DB=new D1Database(),env={DB,SESSION_SIGNING_KEY:'integration-secret',POOMAS_API_KEY:'poomas-test-key'},session=await token(env.SESSION_SIGNING_KEY);
   const realFetch=globalThis.fetch,meta=[],searches=[];
   const date=new Date(Date.now()+20*86400000).toISOString().slice(0,10);
@@ -45,15 +45,12 @@ test('Airindia: Yes, check → short flight list (non-stop first) → choose →
   try{
     const r0=await worker.fetch(new Request('https://worker.test/live-travel/suppliers',{method:'PATCH',headers:{Authorization:`Bearer ${session}`,'Content-Type':'application/json'},body:JSON.stringify({supplier:'poomas',enabled:true,priority:10})}),env,{});
     assert.equal(r0.status,200);
-    const c={Id:7,industry:'travel',client_name:'ABC Travels',language:'en',lt_chat_style:'airindia',lt_fare_options:5,
+    const c={Id:7,industry:'travel',client_name:'ABC Travels',language:'en',lt_chat_style:'airindia',lt_airindia_office_hours:false,lt_fare_options:5,
       chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
     const phone='+919800000010',state={convId:'88',stage:'new'};
     await engineHandleAirIndia(env,c,7,state,phone,'','AIR:book','text');
+    // Route, date and travellers all given → the fares straight away (no "Shall I check?" card).
     let r=await engineHandleAirIndia(env,c,7,state,phone,'',`CCJ to DXB, ${date}, 1 adult`,'text');
-    await r.turn.deliver();
-    assert.equal(meta.at(-1).interactive.header.text,'✈️ Your trip');
-
-    r=await engineHandleAirIndia(env,c,7,state,phone,'','AIR:proceed','text');
     assert.equal(searches.length,1);
     assert.equal(searches[0].origin,'CCJ');
     assert.equal(searches[0].destination,'DXB');
@@ -66,7 +63,7 @@ test('Airindia: Yes, check → short flight list (non-stop first) → choose →
     const list=meta.at(-1).interactive;
     assert.equal(list.type,'list');
     assert.equal(list.body.text,r.turn.text);
-    assert.deepEqual(list.action.sections[0].rows.map(x=>x.title),['1. AI 6537 · 08:50','2. EK 533 · 04:00']);
+    assert.deepEqual(list.action.sections[0].rows.map(x=>x.title),['1. AI 6537 · 08:50','2. EK 533 · 04:00','🔔 Alert if cheaper']);
 
     r=await engineHandleAirIndia(env,c,7,state,phone,'','AIR:fare:0','text');
     assert.equal(r.turn.text,`Great choice 👍 AI 6537, 08:50–11:35 on ${day}, INR 25,893.\nTap *Continue booking* to add passenger details and pay.`);
@@ -76,15 +73,19 @@ test('Airindia: Yes, check → short flight list (non-stop first) → choose →
     assert.equal(cta.action.parameters.display_text,'Continue booking');
     assert.match(cta.action.parameters.url,/fareId=FARE-1/);
 
-    // Out of scope after choosing a flight: no reply at all — and the chosen flight is kept.
-    const ai={known:false,answer:'',topic:'Canton Fair details',book:false,agent:false};
+    // An unknown question after choosing a flight: the flow never stops — a short nudge and the
+    // chosen flight's Continue booking again; the flight stays chosen.
+    const ai={known:false,answer:'',topic:'Canton Fair details',kind:'business',book:false,agent:false};
     const realF=globalThis.fetch;
     globalThis.fetch=async(url,opts)=>String(url).includes('generativelanguage.googleapis.com')?Response.json({candidates:[{content:{parts:[{text:JSON.stringify(ai)}]}}]}):realF(url,opts);
     const m0=meta.length;
     r=await engineHandleAirIndia({...env,GEMINI_API_KEY:'k'},c,7,state,phone,'','Cantan fair details ayakkumo','text');
     globalThis.fetch=realF;
-    assert.deepEqual(r,{silent:true,reason:'not-in-scope'});
-    assert.equal(meta.length,m0,'nothing sent to the customer');
+    assert.equal(r.turn.text,"I'll check that with our team 🙏 Let's continue with your booking 👇");
+    await r.turn.deliver();
+    const again=meta.slice(m0).map(x=>x.interactive).filter(Boolean);
+    assert.equal(again.at(-1).type,'cta_url');
+    assert.match(again.at(-1).body.text,/^Your AI 6537 on .* is ready 👍/);
 
     // A typed flight number works too.
     r=await engineHandleAirIndia(env,c,7,state,phone,'','EK533','text');

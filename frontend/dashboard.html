@@ -139,6 +139,13 @@ body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15p
 .home-banner .hb-body{flex:1;min-width:0}
 .home-banner .hb-title{font-weight:700;margin-bottom:1px}
 .home-banner .hb-action{flex:none}
+/* Full-width strip right under the nav bar: edge to edge, no card corners */
+#siteNotice{margin:0;padding:0;flex-shrink:0}
+#siteNotice .home-banner{margin:0;border-radius:0;border-left:0;border-bottom:1px solid rgba(220,38,38,.25);padding:10px 24px}
+#siteNotice .home-banner.warn{border-bottom-color:rgba(154,91,18,.25)}
+#siteNotice .home-banner.ok{border-bottom-color:var(--line)}
+#siteNotice .hb-close{flex:none;background:none;border:0;font-size:20px;line-height:1;color:inherit;opacity:.6;cursor:pointer;padding:0 4px}
+#siteNotice .hb-close:hover{opacity:1}
 /* Getting Started checklist */
 .onb-card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:18px 22px;box-shadow:var(--shadow)}
 .onb-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap;gap:8px}
@@ -1468,10 +1475,15 @@ const CONFIG = {
   // Admin → Billing → Razorpay plans (that's what sets up the recurring AutoPay deduction).
   BILLING_GATEWAY: { INR: 'razorpay', AED: 'stripe' },
   BILLING_PRICE_LIST: {
-    basic:                 { INR: { amount: 106000, link: 'https://rzp.io/rzp/iDQDwal' },  AED: { amount: 9900 } },
-    standard:              { INR: { amount: 235800, link: 'https://rzp.io/rzp/kFf6wBWd' }, AED: { amount: 19900 } },
-    business_intelligence: { INR: { amount: 471800, link: 'https://rzp.io/rzp/vEp4KXX9' }, AED: { amount: 29900 } },
-    marketing_pro:         { INR: { amount: 699900 },                                       AED: { amount: 39900 } },
+    // Dec 2026 list for new clients (keep in step with PLAN_TIER_AED_PRICES in worker.js):
+    // Broadcast ₹699 incl. GST / AED 49 · AI Starter ₹1,999 + GST / AED 99 · AI Pro ₹5,999 incl. GST /
+    // AED 399 · Enterprise ₹9,999 incl. GST / AED 499. Old clients keep AI Pro at ₹3,999 + GST and Enterprise at ₹6,999 through
+    // their Razorpay plan (razorpay-billing.js rzpPlansForClient). Only Standard's payment page is at
+    // the new amount; the others need new Razorpay pages.
+    basic:                 { INR: { amount: 69900 },                                         AED: { amount: 4900 } },
+    standard:              { INR: { amount: 235800, link: 'https://rzp.io/rzp/kFf6wBWd' }, AED: { amount: 9900 } },
+    business_intelligence: { INR: { amount: 599900 },                                       AED: { amount: 39900 } },
+    marketing_pro:         { INR: { amount: 999900 },                                       AED: { amount: 49900 } },
   },
 };
 
@@ -1804,6 +1816,9 @@ const ROLES = {
     <button class="dnTab" data-page="followups" id="dnFollowupsTab">🔁 Follow-ups</button>
     <button class="dnTab" data-page="settings">⚙️ Settings</button>
   </div>
+
+  <!-- Site-wide notice (Trial expired / AI agents off / admin message) — renderSiteNotice -->
+  <div id="siteNotice" role="status" style="display:none"></div>
 
   <!-- Pages -->
   <div id="pages">
@@ -2171,6 +2186,8 @@ const ROLES = {
             <div class="leads-toolbar-row">
               <input class="search-input" id="leadSearch" type="text" placeholder="Search name, phone or Lead Ref…" oninput="onLeadsFilterChange()" style="flex:1;min-width:160px" />
               <button class="btn btn-secondary btn-sm leads-filters-btn" id="leadsFiltersBtn" onclick="toggleLeadsMobileFilters()" title="Show filters">⚙ Filters</button>
+              <!-- Number / channel the lead came in on (lead.InboxId) — only shown with 2+ channels. -->
+              <select class="form-input" id="leadChannelFilter" onchange="onLeadsFilterChange()" style="display:none;flex:0 0 190px;padding:9px 10px" title="Filter by WhatsApp number / channel"></select>
               <select class="form-input" id="leadOwnerFilter" onchange="onLeadsFilterChange()" style="flex:0 0 130px;padding:9px 10px">
                 <option value="">All owners</option>
               </select>
@@ -3900,6 +3917,16 @@ const ROLES = {
             <div class="s-note" id="sarvamApiKeyStatus" style="margin-top:10px">Checking configuration…</div>
           </div>
         </div>
+        <div class="card" id="voiceLogsCard" style="margin-bottom:14px;display:none">
+          <div class="settings-section" style="margin-bottom:0">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+              <div class="s-head" style="margin-bottom:0">📜 Voice Message Logs</div>
+              <button class="save-btn" type="button" onclick="loadVoiceLogs()">↻ Refresh</button>
+            </div>
+            <div class="s-note">Every voice note received and how it was answered — as a voice reply, or in text and why. Last 30 days.</div>
+            <div id="voiceLogsContent"></div>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -4749,6 +4776,14 @@ const ROLES = {
               <span id="tppStatusBadge" style="font-size:12px;font-weight:700;padding:4px 12px;border-radius:20px;font-family:var(--disp)"></span>
             </div>
 
+            <div id="taBooksRow" style="display:none;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0 10px 22px;border-bottom:1px solid var(--line)">
+              <div style="flex:1;min-width:180px"><b>📒 Books of accounts for travel</b> <span class="s-note" style="display:inline">(on by default)</span><div class="s-note" style="margin:2px 0 0">A travel chart of accounts in your currency — air tickets, hotels, visas, transport, insurance and packages; customer deposits; supplier payables; commission and VAT. Trip money posts to the General Ledger automatically. Payments spotted in WhatsApp chats wait in Trip Accounts → 💬 From chats for your approval.</div><div class="s-note" id="taBooksInfo" style="margin:4px 0 0"></div></div>
+              <select class="form-input" id="cfgTaBooks" style="max-width:160px"><option value="Yes">Enabled</option><option value="No">Disabled</option></select>
+              <button class="save-btn" id="saveTaBooks">Save</button>
+              <span class="save-msg" id="saveTaBooksMsg"></span>
+              <span id="taBooksBadge" style="font-size:12px;font-weight:700;padding:4px 12px;border-radius:20px;font-family:var(--disp)"></span>
+            </div>
+
             <div id="taOptionsRow" style="display:none;padding:10px 0 10px 22px;border-bottom:1px solid var(--line)">
               <div><b>⚙️ Travel Settings</b> <span class="s-note" style="display:inline">(optional)</span><div class="s-note" style="margin:2px 0 0">Live fares &amp; booking, currency, the WhatsApp menu, itinerary options and 📲 Travel CRM tools are all in ✈️ Flights → ⚙️ Travel Settings.</div></div>
             </div>
@@ -4880,7 +4915,7 @@ const ROLES = {
             </div>
 
             <div id="hcSaharaSettingsRow" style="display:none;padding:10px 0 10px 48px;border-bottom:1px solid var(--line)">
-              <div><b style="font-size:13px;font-weight:600">↳ Sahara · How it works</b><div class="s-note" style="margin:2px 0 0">1) Welcome as the clinic's AI assistant, then English / العربية / മലയാളം / हिंदी. 2) “How can we help you today?” — Patient / Appointment, Lab Test / Reports, Job / CV, HR / Staff matter, Supplier / Business, Other (or read from what they type). 3) Patients: new or existing (matched on the WhatsApp number or file number); new patients give consent first, then name, date of birth and Emirates ID; then cash or insurance; then your departments, doctors, slots and booking from the Healthcare tabs. 4) Lab / Reports and every non-patient enquiry go straight to your team as a card in <b>Healthcare → Handover</b>; the bot never shares or explains reports. 5) Red-flag symptoms get the 998 / nearest ER message and an urgent card. 6) Requests for a person, medical or medicine questions, complaints and refunds, VIP / corporate / package enquiries, unclear insurance, and anything not in your data are handed over too. The bot stays silent for that chat until staff close the card. Office hours, the reply-time target and your Google review link are set in Healthcare → Handover.</div></div>
+              <div><b style="font-size:13px;font-weight:600">↳ Sahara · How it works</b><div class="s-note" style="margin:2px 0 0">1) Welcome as the clinic's AI assistant, then English / العربية / മലയാളം / हिंदी. 2) “How can we help you today?” — Patient / Appointment, Lab Test / Reports, Job / CV, HR / Staff matter, Supplier / Business, Other (or read from what they type). 3) Patients: new or existing (matched on the WhatsApp number or file number); new patients give consent first, then name, date of birth and Emirates ID; then cash or insurance; then your departments, doctors, slots and booking from the Healthcare tabs. 4) Lab / Reports and every non-patient enquiry go straight to your team as a card in <b>Healthcare → Handover</b>; the bot never shares or explains reports. 5) Red-flag symptoms get the 998 / nearest ER message and an urgent card. 6) Requests for a person, medical or medicine questions, complaints and refunds, VIP / corporate / package enquiries, unclear insurance, and anything not in your data are handed over too. The bot stays silent for that chat until staff close the card. 7) After booking: 24-hour and 2-hour reminders in the patient's language with Confirm / Reschedule / Cancel buttons; a “we missed you — book another time?” message when a visit is marked no-show; follow-up review reminders you schedule; and “your report is ready” from a Lab card (never the result). Office hours, the reply-time target and your Google review link are set in Healthcare → Handover.</div></div>
             </div>
 
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--line)">
@@ -4995,6 +5030,16 @@ const ROLES = {
               <span class="save-msg" id="intHealthMsg"></span>
             </div>
             <div id="intHealthHistory"></div>
+          </div>
+        </div>
+
+        <!-- Bot Health Card (bot-health-ui.js) -->
+        <div class="card" style="margin-bottom:14px">
+          <div class="settings-section" style="margin-bottom:0">
+            <div class="s-head" style="display:flex;align-items:center;gap:8px">🤖 Bot Health Card
+              <button type="button" class="save-btn" style="margin-left:auto;padding:3px 10px;font-size:12px;background:var(--muted)" onclick="renderBotHealthCard(true)">↻ Refresh</button></div>
+            <div class="s-note">Your chatbot's grade, test hours and affected hours, what went wrong and the one-click fixes, AI tokens and charges, a chat tester, and your team's writing quality from the inbox.</div>
+            <div id="botHealthCard" style="margin-top:8px"></div>
           </div>
         </div>
       </div>
@@ -5117,7 +5162,7 @@ const ROLES = {
               <div class="bp-meters">
                 <div class="bp-meter-row"><div class="bp-meter-head"><span>Users</span><b id="planUsageUsers">—</b></div><div class="bp-meter"><span id="planUsageUsersBar"></span></div></div>
                 <div class="bp-meter-row"><div class="bp-meter-head"><span>WhatsApp numbers</span><b id="planUsageWhatsapp">—</b></div><div class="bp-meter"><span id="planUsageWhatsappBar"></span></div></div>
-                <div class="bp-meter-row"><div class="bp-meter-head"><span>Other channels</span><b id="planUsageChannels">—</b></div><div class="bp-meter"><span id="planUsageChannelsBar"></span></div></div>
+                <div class="bp-meter-row"><div class="bp-meter-head"><span>Channels in total (WhatsApp &amp; other)</span><b id="planUsageChannels">—</b></div><div class="bp-meter"><span id="planUsageChannelsBar"></span></div></div>
                 <div class="bp-meter-row"><div class="bp-meter-head"><span>Leads this month</span><b id="planUsageLeads">—</b></div><div class="bp-meter"><span id="planUsageLeadsBar"></span></div></div>
               </div>
               <div id="planLimitNote" class="bp-alert warn" style="display:none;margin-top:10px"></div>
@@ -6638,6 +6683,8 @@ function signOut(){
   localStorage.removeItem('lv_me_email');
   if(clientId) sessionStorage.removeItem(_CACHE_KEY());
   clientId=null; clientRecord=null; sessionToken=''; allLeads=[];
+  _aiReplyState=null; _aiReplyStateLoading=false; _planStatus=null;
+  try{ renderSiteNotice(); }catch(e){}
   clearInterval(refreshTimer);
   clearInterval(_notifTimer);
   clearInterval(_reminderTimer);
@@ -6995,6 +7042,8 @@ function showApp(){
   if(clientRecord.ta_enabled==='Yes') taLoad().catch(()=>{});
   updateAiAssistantVisibility();
   updateRecruitTabVisibility();
+  try{ renderSiteNotice(); }catch(e){}
+  if(!_aiReplyStateLoading){ _aiReplyStateLoading=true; loadAiReplyState().then(()=>{ try{ renderSiteNotice(); renderHomeBillingBanners(); renderTrustBadges(); }catch(e){} }); }
   updateApptTabVisibility();
   updateHospitalityTabVisibility();
   updateRealEstateTabVisibility();
@@ -7755,9 +7804,13 @@ function renderTrustBadges(){
   // read c.active==='Yes', so a record without that field (or loaded before it) read as paused.
   // Paused now means what it says: Bot Auto-Reply switched off, or the account explicitly inactive.
   const botOff=c.bot_reply_disabled==='Yes', accountOff=c.active==='No';
-  const isActive=!botOff&&!accountOff;
+  const aiSt=_aiReplyState?_aiReplyState.status:'';
+  const aiOff=aiSt==='off'||aiSt==='expired'||aiSt==='plan_no_ai';
+  const isActive=!botOff&&!accountOff&&!aiOff;
   const botLabel = botOff ? 'AI Assistant paused — Bot Auto-Reply is off (Settings)'
     : accountOff ? 'AI Assistant paused — account inactive'
+    : aiSt==='off' ? 'AI Assistant paused — switched off by Leadvyne'
+    : aiOff ? 'AI Assistant paused — not included in your current plan'
     : mins<60 ? 'AI Assistant active now'
     : lastSeen ? `AI Assistant connected · last message ${timeAgo(lastSeen)}`
     : 'AI Assistant ready — waiting for your first message';
@@ -7782,6 +7835,7 @@ function countBotMessages(leads){
    (personal/staff contacts excluded) by arrival date, so it's set in loadAll, outside Home's
    member scoping. */
 let _leadsThisMonth=0, _planStatus=null, _planStatusP=null;
+let _aiReplyStateLoading=false, _aiReplyState=null; // AI Reply status (/billing/ai-reply-status), see syncAccountState
 function _countLeadsThisMonth(list){
   const som=new Date(); som.setDate(1); som.setHours(0,0,0,0);
   const from=som.getTime();
@@ -7815,23 +7869,14 @@ function renderHomeBillingBanners(){
   const c=clientRecord||{};
   const banners=[];
 
-  const pastDueCopy=(typeof BILLING_PAST_DUE_COPY!=='undefined')?BILLING_PAST_DUE_COPY[c.plan_status]:null;
-  if(pastDueCopy){
-    banners.push({level:'danger',icon:'⚠️',title:'Payment issue',
-      text:pastDueCopy+' Update your payment method to avoid interruption.',
-      actionLabel:'Manage Billing',action:()=>navigate('billing')});
-  }
+  // Payment failed / pending and trial running / expired are in the alert banner on every page
+  // (renderSiteNotice), so they also reach Travel Agencies, who land on Travel home, not here.
 
   if(c.plan_cancel_at_period_end==='Yes'){
     const days=daysUntil(c.plan_renews_at);
     banners.push({level:'warn',icon:'🔔',title:'Subscription ending',
       text:days!==null?`Your plan won't renew — access ends in ${days} day${days===1?'':'s'}.`:`Your plan is set to cancel at the end of the billing period.`,
       actionLabel:'Reactivate',action:()=>navigate('billing')});
-  } else if(c.plan_status==='trialing'){
-    const days=daysUntil(c.plan_renews_at);
-    if(days!==null && days<=5) banners.push({level:'warn',icon:'⏳',title:'Trial ending soon',
-      text:`Your trial ends in ${days} day${days===1?'':'s'} — add a payment method to keep your bot running.`,
-      actionLabel:'Add Payment',action:()=>navigate('billing')});
   } else if(c.plan_status==='active'){
     const days=daysUntil(c.plan_renews_at);
     if(days!==null && days<=3) banners.push({level:'ok',icon:'🔔',title:'Renewal coming up',
@@ -7847,6 +7892,20 @@ function renderHomeBillingBanners(){
 
   const leadBanner=_leadSoftLimitBanner();
   if(leadBanner) banners.push(leadBanner);
+
+  // AI Reply paused by Leadvyne admin or by the plan rules (ai-reply-access.js) — the Channels page
+  // already says so; Home says it too, so an admin switch-off is visible the moment it happens.
+  if(_aiReplyState===null && !_aiReplyStateLoading){
+    _aiReplyStateLoading=true;
+    loadAiReplyState().then(()=>{ if(_aiReplyState){ try{ renderHomeBillingBanners(); renderTrustBadges(); renderSiteNotice(); }catch(e){} } });
+  }
+  // "AI agents off" and "Trial expired" are shown on every page (renderSiteNotice), not here.
+  const ai=_aiReplyState||{};
+  if(ai.policy==='new' && ai.status==='grace'){
+    banners.push({level:'warn',icon:'⚠️',title:'Plan not active',
+      text:`AI Reply continues for ${ai.days_left} more day${ai.days_left===1?'':'s'}. Renew to keep it.`,
+      actionLabel:'Renew',action:()=>navigate('billing')});
+  }
 
   if(!banners.length){ wrap.innerHTML=''; return; }
   window._homeBannerActions=banners.map(b=>b.action||(()=>{}));
@@ -9046,6 +9105,11 @@ function applyLeadsViewFilter(leads){
   if(pf) out=out.filter(l=>(l.InterestedProduct||'')=== pf||(l.ProductCategory||'')=== pf||(l.Brand||'')=== pf);
   const srcf=$id('leadSourceFilter')?.value||'';
   if(srcf) out=out.filter(l=>(l.Source||'')===srcf);
+  const chf=$id('leadChannelFilter')?.value||'';
+  if(chf){
+    if(chf==='__none'){ const known=new Set((_leadChannels||[]).map(c=>c.id)); out=out.filter(l=>!known.has(String(l.InboxId||''))); }
+    else{ const ids=new Set(chf.split(',')); out=out.filter(l=>ids.has(String(l.InboxId||''))); }
+  }
   const callf=$id('leadCallFilter')?.value||'';
   if(callf) out=out.filter(l=>leadMatchesCallFilter(l,callf));
   const fuf=$id('leadFollowupFilter')?.value||'';
@@ -9258,6 +9322,7 @@ function selectLeadsView(id){
   if($id('leadScoreFilter')) $id('leadScoreFilter').value=saved?.score||'';
   if($id('leadProductFilter')) $id('leadProductFilter').value=saved?.product||'';
   if($id('leadSourceFilter')) $id('leadSourceFilter').value=saved?.source||'';
+  if($id('leadChannelFilter')){ const csel=$id('leadChannelFilter'); csel.value=saved?.channel||''; if(saved?.channel&&csel.value!==saved.channel) csel.dataset.want=saved.channel; else delete csel.dataset.want; }
   if($id('leadCallFilter')) $id('leadCallFilter').value=saved?.call||'';
   if($id('leadMeetingFilter')) $id('leadMeetingFilter').value=saved?.meeting||'';
   if($id('leadFollowupFilter')){ const fsel=$id('leadFollowupFilter'); fsel.value=saved?.followup||''; if(saved?.followup&&fsel.value!==saved.followup) fsel.dataset.want=saved.followup; else delete fsel.dataset.want; }
@@ -9272,7 +9337,7 @@ async function promptSaveLeadsView(){
     id:'lv_'+Date.now().toString(36)+Math.random().toString(36).slice(2,6), name,
     stages:_leadsFilter.stages.slice(), tag:_leadsFilter.tag||'',
     owner:$id('leadOwnerFilter')?.value||'', mineOnly:_leadsOwnerScope==='mine', score:$id('leadScoreFilter')?.value||'',
-    product:$id('leadProductFilter')?.value||'', source:$id('leadSourceFilter')?.value||'',
+    product:$id('leadProductFilter')?.value||'', source:$id('leadSourceFilter')?.value||'', channel:$id('leadChannelFilter')?.value||'',
     call:$id('leadCallFilter')?.value||'', meeting:$id('leadMeetingFilter')?.value||'', followup:$id('leadFollowupFilter')?.value||'', country:$id('leadCountryFilter')?.value||'',
     destination:$id('leadDestFilter')?.value||'',
   };
@@ -9562,7 +9627,48 @@ async function reactivateLead(leadId,ev){
   }catch(e){ showToast('Failed: '+e.message,'err'); }
 }
 
+// Number / channel filter: one option per WhatsApp number (an inbox reconnected with the same phone
+// counts as the same number) and per Instagram / other channel, busiest first, with lead counts.
+// Hidden when the account has a single channel.
+let _leadChannels=null, _leadChannelsLoading=false;
+async function loadLeadChannels(){
+  if(_leadChannelsLoading) return; _leadChannelsLoading=true;
+  try{
+    const r=await fetch(`${CONFIG.WORKER_BASE}/leads/channels`,{headers:ncAuthHeaders()});
+    const d=await r.json().catch(()=>({}));
+    if(r.ok){ _leadChannels=d.channels||[]; renderLeadChannelFilter(); }
+  }catch(e){}
+  finally{ _leadChannelsLoading=false; }
+}
+function renderLeadChannelFilter(){
+  const sel=$id('leadChannelFilter'); if(!sel) return;
+  if(_leadChannels===null){ loadLeadChannels(); return; }
+  const groups=new Map(), byId={};
+  for(const ch of _leadChannels){
+    const d=String(ch.phone||'').replace(/\D/g,''), wa=ch.type==='Channel::Whatsapp';
+    const key=wa&&d?'wa:'+d:'ib:'+ch.id;
+    const g=groups.get(key)||{ids:[],type:ch.type,phone:ch.phone,name:'',active:false,count:0};
+    g.ids.push(ch.id); if(ch.active){ g.active=true; if(ch.name) g.name=ch.name; } else if(!g.name) g.name=ch.name||'';
+    groups.set(key,g); byId[ch.id]=g;
+  }
+  let none=0;
+  for(const l of allLeads){ const g=byId[String(l.InboxId||'')]; if(g) g.count++; else none++; }
+  const shown=[...groups.values()].filter(g=>g.active||g.count).sort((a,b)=>b.count-a.count||(b.active-a.active));
+  const want=sel.dataset.want||sel.value;
+  if(shown.length<2){ sel.style.display='none'; sel.value=''; return; }
+  const icon=t=>t==='Channel::Whatsapp'?'💬':/instagram/i.test(t)?'📸':/facebook/i.test(t)?'💙':/web/i.test(t)?'🌐':'💬';
+  const label=g=>{
+    const num=g.type==='Channel::Whatsapp'&&g.phone?chFormatPhone(g.phone):'';
+    return `${icon(g.type)} ${[num, g.name].filter(Boolean).join(' · ')||'Channel'}${g.active?'':' (removed)'} (${g.count})`;
+  };
+  sel.innerHTML='<option value="">All numbers &amp; channels</option>'+shown.map(g=>`<option value="${esc(g.ids.join(','))}">${esc(label(g))}</option>`).join('')
+    +(none?`<option value="__none">No channel recorded (${none})</option>`:'');
+  sel.value=want; if(sel.value!==want) sel.value='';
+  if(sel.value===want) delete sel.dataset.want;
+  sel.style.display='';
+}
 function renderLeadsFilterOptions(){
+  renderLeadChannelFilter();
   const ownerSet=[...new Set(allLeads.map(l=>l.Owner).filter(Boolean))];
   const of=$id('leadOwnerFilter')?.value||'';
   $id('leadOwnerFilter').innerHTML='<option value="">All owners</option>'+ownerSet.map(o=>`<option value="${o}"${of===o?' selected':''}>${o}</option>`).join('');
@@ -9644,7 +9750,7 @@ function setLeadsDestination(key){
 }
 // Active-filter pills (HubSpot/Pipedrive style): each set dropdown shows as a removable pill, so on
 // a phone — where the dropdowns are folded away — it's still obvious why the list is narrowed.
-const LEADS_PILL_FILTERS=[['leadOwnerFilter','👤'],['leadScoreFilter',''],['leadSourceFilter','Source: '],['leadCallFilter',''],['leadFollowupFilter',''],['leadMeetingFilter',''],
+const LEADS_PILL_FILTERS=[['leadChannelFilter',''],['leadOwnerFilter','👤'],['leadScoreFilter',''],['leadSourceFilter','Source: '],['leadCallFilter',''],['leadFollowupFilter',''],['leadMeetingFilter',''],
   ['leadCountryFilter','🌍 '],['leadCategoryFilter',''],['leadDestFilter','📍 '],['leadProductFilter','']];
 function renderLeadsActiveFilters(){
   const box=$id('leadsActiveFilters'); if(!box) return;
@@ -12929,7 +13035,11 @@ async function saveChatwootConfig(){
   if(!base||!accountId||!inboxId||!token){msg.textContent='All four fields are required.';msg.className='save-msg err';return;}
   msg.textContent='Saving…';msg.className='save-msg';
   try{
-    await patchClient({chatwoot_base:base,chatwoot_account_id:accountId,chatwoot_inbox_id:inboxId,chatwoot_token:token});
+    // The primary inbox only when this field was changed here — "Make primary" in Channels may have
+    // changed it since this page loaded, and saving the URL or token must not undo that.
+    const shown=$id('cfgCwInboxId').dataset.loaded||'';
+    await patchClient({chatwoot_base:base,chatwoot_account_id:accountId,chatwoot_token:token,...(inboxId!==shown?{chatwoot_inbox_id:inboxId}:{})});
+    $id('cfgCwInboxId').dataset.loaded=inboxId;
     msg.textContent='✓ Saved';msg.className='save-msg';
   }catch(e){msg.textContent='Save failed: '+e.message;msg.className='save-msg err';}
 }
@@ -17182,13 +17292,15 @@ function renderWaNumbersList(status){
   if(!list) return;
   const wa=(status.inboxes||[]).filter(ib=>ib.channel_type==='Channel::Whatsapp');
   const primary=String(clientRecord.chatwoot_inbox_id||'');
-  const row=(phone, name, primaryFlag, ok)=>`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg-soft)">`+
+  const row=(phone, name, primaryFlag, ok, inboxId='')=>`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg-soft)">`+
     `<span>💬</span><b>${esc(phone||'Number pending')}</b>`+
     (name?`<span style="color:var(--muted);font-size:12px">${esc(name)}</span>`:'')+
     (primaryFlag?`<span style="font-size:11px;padding:1px 6px;border-radius:6px;background:var(--line)">Primary</span>`:'')+
-    `<span style="margin-left:auto;font-size:12px;color:${ok?'var(--green,#16a34a)':'var(--muted)'}">${ok?'Meta connected':'Meta credentials not detected'}</span></div>`;
+    `<span style="margin-left:auto;font-size:12px;color:${ok?'var(--green,#16a34a)':'var(--muted)'}">${ok?'Meta connected':'Meta credentials not detected'}</span>`+
+    // Replies always go from the number the customer wrote to; the primary is for chats you start.
+    (inboxId&&!primaryFlag&&ok?`<button class="btn-ghost" style="font-size:11px;padding:2px 8px" title="New chats you start from Leadvyne go out from the primary number. Replies always go from the number the customer wrote to." onclick="chMakePrimary('${esc(String(inboxId))}',this)">Make primary</button>`:'')+`</div>`;
   if(wa.length){
-    list.innerHTML=wa.map(ib=>row(chFormatPhone(ib.phone_number||ib.meta_credentials?.display_phone||''), ib.name, wa.length>1&&String(ib.id)===primary, !!ib.meta_credentials?.configured)).join('');
+    list.innerHTML=wa.map(ib=>row(chFormatPhone(ib.phone_number||ib.meta_credentials?.display_phone||''), ib.name, wa.length>1&&String(ib.id)===primary, !!ib.meta_credentials?.configured, wa.length>1?ib.id:'')).join('');
   }else{
     const legacy=clientRecord.wa_display_phone||(clientRecord.wa_phone_id?'Phone number ID '+clientRecord.wa_phone_id:'WABA '+(clientRecord.waba_id||''));
     list.innerHTML=row(legacy, '', false, true);
@@ -17207,6 +17319,21 @@ function renderWaNumbersList(status){
   }
 }
 
+async function chMakePrimary(inboxId, btn){
+  if(!confirm('Make this the primary WhatsApp number?\n\nNew chats you start from Leadvyne will go out from it. Replies still go from the number each customer wrote to.')) return;
+  if(btn){ btn.disabled=true; btn.textContent='Saving…'; }
+  try{
+    await chWorkerPut('/channels/primary', {inbox_id:inboxId});
+    clientRecord.chatwoot_inbox_id=String(inboxId);
+    if($id('cfgCwInboxId')){ $id('cfgCwInboxId').value=String(inboxId); $id('cfgCwInboxId').dataset.loaded=String(inboxId); }
+    if(typeof showToast==='function') showToast('Primary number changed'); 
+    const st=await chWorkerGet('/channels/status').catch(()=>null);
+    if(st) renderWaNumbersList(st);
+  }catch(e){
+    alert('Could not change the primary number: '+e.message);
+    if(btn){ btn.disabled=false; btn.textContent='Make primary'; }
+  }
+}
 async function chWorkerGet(path){const r=await fetch(`${CONFIG.WORKER_BASE}${path}`,{headers:ncAuthHeaders()});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'HTTP '+r.status);return d;}
 async function chWorkerPut(path,body){const r=await fetch(`${CONFIG.WORKER_BASE}${path}`,{method:'PUT',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify(body)});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'HTTP '+r.status);return d;}
 
@@ -17232,7 +17359,7 @@ async function chLoadAndRenderInboxList(list){
         trial:`🤖 AI Reply free trial — <b>${ai.days_left} day${ai.days_left===1?'':'s'} left</b> (until ${esc(String(ai.free_until||'').slice(0,10))}). CRM and Broadcast keep working after it ends; choose a plan to keep AI Reply.`,
         grace:`⚠️ Your plan is not active. AI Reply continues for <b>${ai.days_left} more day${ai.days_left===1?'':'s'}</b> (until ${esc(String(ai.free_until||'').slice(0,10))}). Renew to keep it.`,
         expired:`⛔ AI Reply is paused — your free period has ended. Leads and chats still come in to the CRM. Choose or renew a plan to turn AI Reply back on.`,
-        plan_no_ai:`ℹ️ Your plan includes CRM and Broadcast. AI Reply starts from the ₹1999 plan.`,
+        plan_no_ai:`ℹ️ Your plan includes CRM and Broadcast. AI Reply starts from the AI Starter plan.`,
         off:`⛔ AI Reply is switched off for this account. Contact Leadvyne support.`,
       }[ai.status]||'';
       aiNote=(msg||used)?`<div class="s-note ch-note">${msg}${used}</div>`:'';
@@ -17492,7 +17619,7 @@ function integrationsInit(){
   showWebhookUrl();
   $id('cfgCwBase').value=clientRecord.chatwoot_base||'';
   $id('cfgCwAccountId').value=clientRecord.chatwoot_account_id||'';
-  $id('cfgCwInboxId').value=clientRecord.chatwoot_inbox_id||'';
+  $id('cfgCwInboxId').value=clientRecord.chatwoot_inbox_id||'';$id('cfgCwInboxId').dataset.loaded=clientRecord.chatwoot_inbox_id||'';
   $id('cfgCwToken').value=clientRecord.chatwoot_token||'';
   if(clientRecord.gsheet_url) $id('cfgGsheetUrl').value=clientRecord.gsheet_url;
   if(clientRecord.gsheet_cols){
@@ -18348,7 +18475,50 @@ async function loadVoiceSettings(){
     const data=await r.json();
     if(!r.ok) throw new Error(data.error||'Could not load voice settings');
     status.textContent=data.client_key_configured?'Client Sarvam key configured.':'No client Sarvam key — voice notes are answered in text.';
+    const vlc=$id('voiceLogsCard'); if(vlc) vlc.style.display=data.client_key_configured?'':'none';
+    if(data.client_key_configured) loadVoiceLogs();
   }catch(e){ status.textContent='Could not check Sarvam configuration: '+e.message; }
+}
+
+// Settings → Voice → Voice Message Logs (GET /voice/logs, worker.js voiceLogEvent): one row per
+// voice note received and one per answer (voice reply, or text with the reason).
+const VOICE_LOG_LABEL={
+  received:{t:'🎤 Voice message received',css:'background:rgba(59,130,246,.1);color:#1d4ed8;border:1px solid rgba(59,130,246,.3)'},
+  voice_reply:{t:'🔊 Voice reply given',css:'background:rgba(16,185,129,.12);color:#047857;border:1px solid rgba(16,185,129,.3)'},
+  text_reply:{t:'💬 Answered in text',css:'background:rgba(255,159,10,.12);color:#b26a00;border:1px solid rgba(255,159,10,.35)'}
+};
+async function loadVoiceLogs(){
+  const el=$id('voiceLogsContent'); if(!el) return;
+  el.innerHTML='<div style="text-align:center;padding:24px;color:var(--muted)">Loading…</div>';
+  let logs=[];
+  try{
+    const r=await fetch(`${CONFIG.WORKER_BASE}/voice/logs`,{headers:ncAuthHeaders()});
+    const d=await r.json(); if(!r.ok) throw new Error(d.error||'Could not load voice logs');
+    logs=d.logs||[];
+  }catch(e){ el.innerHTML=`<div style="padding:16px;color:var(--red,#dc3545)">${esc(e.message)}</div>`; return; }
+  if(!logs.length){ el.innerHTML='<div style="text-align:center;padding:24px;color:var(--muted)">No voice messages yet.</div>'; return; }
+  const prov={cache:'cached audio',sarvam:'Sarvam'};
+  el.innerHTML=`<div style="display:flex;flex-direction:column;gap:8px">${logs.map(l=>{
+    const lab=VOICE_LOG_LABEL[l.event]||{t:esc(l.event),css:VOICE_LOG_LABEL.text_reply.css};
+    const ts=new Date(l.created_at);
+    const meta=[l.provider?`via ${prov[l.provider]||l.provider}`:'',l.ms!=null?`${(l.ms/1000).toFixed(1)} s`:''].filter(Boolean).join(' · ');
+    const who=l.event==='received'?'👤 Customer said':'🤖 Reply';
+    return `<div style="display:grid;grid-template-columns:1fr auto;gap:8px 14px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface)">
+      <div style="min-width:0">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
+          <span style="font-size:13px;font-weight:600;font-family:monospace;letter-spacing:.5px">${esc(l.phone||'—')}</span>
+          <span style="font-size:11px;font-weight:600;padding:2px 8px;border-radius:20px;${lab.css}">${lab.t}</span>
+          ${meta?`<span style="font-size:11px;color:var(--muted)">${esc(meta)}</span>`:''}
+        </div>
+        ${l.text?`<div style="font-size:12px;white-space:pre-wrap;word-break:break-word"><span style="color:var(--muted)">${who}:</span> ${esc(l.text)}</div>`:''}
+        ${l.detail?`<div style="font-size:11px;color:var(--muted);margin-top:2px">${esc(l.detail)}</div>`:''}
+      </div>
+      <div style="text-align:right;flex-shrink:0">
+        <div style="font-size:11px;font-weight:600;color:var(--ink)">${ts.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</div>
+        <div style="font-size:10px;color:var(--muted)">${ts.toLocaleDateString([],{month:'short',day:'numeric',year:'numeric'})}</div>
+      </div>
+    </div>`;
+  }).join('')}</div>`;
 }
 
 async function saveSarvamApiKey(){
@@ -18783,6 +18953,127 @@ async function refreshClientRecord(){
   }catch(e){}
 }
 
+/* ── ACCOUNT SYNC — Leadvyne Admin changes reach an open dashboard ──
+   clientRecord is read once at sign-in, so a change made in Admin → Clients / Billing (Suspend,
+   plan or plan tier, manual plan, payment recorded, credits, AI Reply switched off…) used to show
+   only after the client reloaded. This re-reads the account when the tab comes back into view and
+   every ACCT_SYNC_MS while it is open, and redraws what depends on it (Home banners and AI status,
+   the Billing page when it is the one open). Only redraws when something actually changed. */
+const ACCT_SYNC_MS=120000;
+const ACCT_SYNC_FIELDS=['active','bot_reply_disabled','plan_status','plan_name','plan_tier','plan_renews_at',
+  'plan_cancel_at_period_end','billing_provider','razorpay_status','razorpay_subscription_id','stripe_subscription_id',
+  'wa_credits_balance','voice_addon_active','ai_assistant_enabled','ceo_bot_enabled','accounting_enabled',
+  'dashboard_notice','dashboard_notice_text','razorpay_short_url'];
+let _acctSyncAt=0, _acctSyncP=null;
+/* ── SITE-WIDE ALERT BANNER — top of every page, every industry (Travel Agencies included: they
+   land on Travel home, not Home, so Home-only banners never reached them) ──
+   Automatic, most urgent first (at most two shown):
+     payment_failed  — plan_status past_due / unpaid / incomplete_expired, or Razorpay pending / halted
+     payment_pending — a started subscription whose first payment / AutoPay isn't complete yet
+                       (Razorpay created / authenticated, Stripe incomplete) and no active plan
+     ai_off          — Leadvyne switched AI Reply off (ai-reply-access.js status off)
+     trial_expired   — free AI period over with no active plan (status expired)
+     trial_running   — Stripe/Razorpay trialing, or the free AI period (status trial); can be hidden for the day
+   Leadvyne Admin → Edit client → "Banner on client dashboard" (dashboard_notice) can force one of
+   these (dashboard_notice_text replaces its text), show a custom message, or hide every banner. */
+const _toPlans=()=>{ navigate('billing'); setTimeout(()=>billingScrollTo('billingCompareCard'),150); };
+const SITE_NOTICES={
+  payment_failed:{level:'danger',icon:'⚠️',title:'Payment failed',
+    text:'We couldn’t process your latest payment. Please update your payment method to avoid any interruption to your AI agents and services.',
+    actionLabel:'Fix payment',action:()=>navigate('billing')},
+  payment_pending:{level:'warn',icon:'🕒',title:'Payment pending',
+    text:'Your subscription payment hasn’t been completed yet. Please complete the payment to activate your plan.',
+    actionLabel:'Complete payment',action:()=>{ const u=clientRecord?.razorpay_short_url; if(u&&clientRecord?.razorpay_status==='created') window.open(u,'_blank','noopener'); else navigate('billing'); }},
+  ai_off:{level:'danger',icon:'⛔',title:'AI agents are off',
+    text:'Your AI agents are currently paused. New leads and conversations continue to arrive in your CRM, and your team can reply as usual. Please contact Leadvyne support to restore automated replies.'},
+  trial_expired:{level:'danger',icon:'⏳',title:'Your trial has expired',
+    text:'Your free trial has ended and AI agents are now paused. Your leads, chats and data are safe, and the CRM continues to work. Choose a plan to switch automated replies back on.',
+    actionLabel:'See plans',action:_toPlans},
+  trial_running:{level:'ok',icon:'✨',title:'Free trial active',dismissible:true,
+    text:'You’re on a free trial. Choose a plan before it ends to keep your AI agents replying to customers without interruption.',
+    actionLabel:'See plans',action:_toPlans},
+};
+const _PAY_FAILED=['past_due','unpaid','incomplete_expired'];
+function _trialDaysLeft(c, ai){
+  if(c?.plan_status==='trialing'){ const d=daysUntil(c.plan_renews_at); return d===null?null:Math.max(0,d); }
+  if(ai?.status==='trial') return Number(ai.days_left)||0;
+  return null;
+}
+// Which automatic alerts apply right now, most urgent first.
+function siteNoticeKinds(c, ai){
+  const out=[];
+  const planActive=['active','trialing'].includes(String(c?.plan_status||''));
+  const rzp=String(c?.razorpay_status||'');
+  if(_PAY_FAILED.includes(c?.plan_status)||rzp==='pending'||rzp==='halted') out.push('payment_failed');
+  else if(!planActive && (c?.plan_status==='incomplete'||((rzp==='created'||rzp==='authenticated')&&c?.razorpay_subscription_id))) out.push('payment_pending');
+  if(ai?.status==='off') out.push('ai_off');
+  else if(ai?.status==='expired') out.push('trial_expired');
+  if(!out.includes('trial_expired') && (c?.plan_status==='trialing'||ai?.status==='trial')) out.push('trial_running');
+  return out;
+}
+function siteNoticesFor(c, ai){
+  const mode=String(c?.dashboard_notice||''), txt=String(c?.dashboard_notice_text||'').trim();
+  if(mode==='none') return [];
+  if(mode==='custom') return txt?[{kind:'custom',level:'warn',icon:'📢',title:'Message from Leadvyne',text:txt}]:[];
+  const withDays=(k, n)=>{
+    if(k!=='trial_running') return n;
+    const d=_trialDaysLeft(c, ai);
+    return d===null?n:{...n, level:d<=3?'warn':'ok', title:d===0?'Your free trial ends today':`Free trial — ${d} day${d===1?'':'s'} left`};
+  };
+  if(SITE_NOTICES[mode]) return [withDays(mode, {kind:mode, ...SITE_NOTICES[mode], dismissible:false, text:txt||SITE_NOTICES[mode].text})];
+  return siteNoticeKinds(c, ai).slice(0,2).map(k=>withDays(k, {kind:k, ...SITE_NOTICES[k]}));
+}
+const _noticeDismissKey=(kind)=>`lv_notice_hidden_${clientId}_${kind}`;
+function _noticeHiddenToday(kind){ try{ return localStorage.getItem(_noticeDismissKey(kind))===new Date().toISOString().slice(0,10); }catch(e){ return false; } }
+function hideSiteNotice(kind){ try{ localStorage.setItem(_noticeDismissKey(kind), new Date().toISOString().slice(0,10)); }catch(e){} renderSiteNotice(); }
+let _siteNoticeActions=[];
+function renderSiteNotice(){
+  const el=$id('siteNotice'); if(!el) return;
+  const list=(clientRecord?siteNoticesFor(clientRecord, _aiReplyState):[]).filter(n=>!(n.dismissible&&_noticeHiddenToday(n.kind)));
+  if(!list.length){ el.style.display='none'; el.innerHTML=''; el.removeAttribute('data-kinds'); return; }
+  _siteNoticeActions=list.map(n=>n.action||null);
+  el.setAttribute('data-kinds', list.map(n=>n.kind).join(' '));
+  el.innerHTML=list.map((n,i)=>`<div class="home-banner ${n.level}" data-kind="${n.kind}">
+      <span class="hb-icon">${n.icon}</span>
+      <div class="hb-body"><div class="hb-title">${esc(n.title)}</div><div>${esc(n.text)}</div></div>
+      ${n.actionLabel?`<button class="btn btn-secondary btn-sm hb-action" onclick="_siteNoticeActions[${i}]&&_siteNoticeActions[${i}]()">${esc(n.actionLabel)}</button>`:''}
+      ${n.dismissible?`<button class="hb-close" title="Hide for today" aria-label="Hide for today" onclick="hideSiteNotice('${n.kind}')">×</button>`:''}
+    </div>`).join('');
+  el.style.display='';
+}
+async function loadAiReplyState(){
+  try{
+    const r=await fetch(`${CONFIG.WORKER_BASE}/billing/ai-reply-status`,{headers:{'Authorization':'Bearer '+sessionToken}});
+    if(r.ok) _aiReplyState=await r.json();
+  }catch(e){}
+  return _aiReplyState;
+}
+function syncAccountState({force=false}={}){
+  if(!sessionToken||!clientRecord||document.hidden||!$id('app')?.classList.contains('show')) return Promise.resolve();
+  if(_acctSyncP) return _acctSyncP;
+  if(!force && Date.now()-_acctSyncAt<ACCT_SYNC_MS/2) return Promise.resolve();
+  _acctSyncAt=Date.now();
+  _acctSyncP=(async()=>{
+    const before=ACCT_SYNC_FIELDS.map(k=>String(clientRecord[k]??''));
+    const aiBefore=_aiReplyState?`${_aiReplyState.status}|${_aiReplyState.days_left}|${_aiReplyState.channel_limit}`:null;
+    await Promise.all([refreshClientRecord(), loadAiReplyState()]);
+    const changed=ACCT_SYNC_FIELDS.some((k,i)=>String(clientRecord[k]??'')!==before[i]);
+    const aiNow=_aiReplyState?`${_aiReplyState.status}|${_aiReplyState.days_left}|${_aiReplyState.channel_limit}`:null;
+    if(!changed && aiNow===aiBefore) return;
+    if(changed){ _planStatus=null; _planStatusP=null; }
+    try{ renderHomeBillingBanners(); }catch(e){}
+    try{ renderTrustBadges(); }catch(e){}
+    try{ renderSiteNotice(); }catch(e){}
+    if(changed && _curPage==='billing'){
+      try{ renderBillingPage(); loadBillingOverview(); loadBillingPlanStatus(); loadBillingInvoices(); loadBillingHistory(); }catch(e){}
+    }
+  })().finally(()=>{ _acctSyncP=null; });
+  return _acctSyncP;
+}
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden) syncAccountState(); });
+window.addEventListener('focus',()=>syncAccountState());
+setInterval(()=>syncAccountState({force:true}), ACCT_SYNC_MS);
+
 function computeBillingUsage(){
   const monthPrefix=(typeof TODAY!=='undefined'?TODAY:new Date().toISOString().slice(0,10)).slice(0,7);
   const leadsThisMonth=(allLeads||[]).filter(l=>(l.Date||'').slice(0,7)===monthPrefix);
@@ -18817,20 +19108,18 @@ async function loadBillingTemplateUsage(usage){
   }catch(e){ /* leave the client-side counts in place */ }
 }
 
-// A currency the customer picked on the toggle wins. Otherwise new customers start in INR (Razorpay)
-// only when they're in India — everyone else starts in AED (Stripe). The browser's time zone gives
-// a first guess; the Worker's suggested_currency (GSTIN / +91 number / request country) refines it.
+// One currency per customer, no toggle: INR (Razorpay) only for Indian customers, AED (Stripe) for
+// everyone else. The browser's time zone gives a first guess; the Worker's suggested_currency
+// (GSTIN / +91 number / request country) decides. A customer on a plan sees that plan's currency.
 function billingStoredCurrency(){ try{ return localStorage.getItem('lv_billing_currency')||''; }catch(e){ return ''; } }
 function billingGuessCurrency(){
   let tz=''; try{ tz=Intl.DateTimeFormat().resolvedOptions().timeZone||''; }catch(e){}
   return /^Asia\/(Kolkata|Calcutta)$/.test(tz)?'INR':'AED';
 }
-let _billingCurrency=(()=>{ const s=billingStoredCurrency(); return CONFIG.BILLING_CURRENCIES.includes(s)?s:billingGuessCurrency(); })();
+let _billingCurrency=billingGuessCurrency();
 
 function renderBillingCurrencyToggle(){
-  $id('billingCurrencyToggle').innerHTML=CONFIG.BILLING_CURRENCIES.map(cur=>
-    `<button class="save-btn" onclick="setBillingCurrency('${esc(cur)}')" style="${cur===_billingCurrency?'':'opacity:.55'}">${esc(cur)}</button>`
-  ).join('');
+  $id('billingCurrencyToggle').innerHTML=`<span class="badge" style="padding:6px 12px;font-weight:700">${esc(_billingCurrency)}</span>`;
 }
 function setBillingCurrency(cur){
   _billingCurrency=cur;
@@ -18894,7 +19183,7 @@ function renderRzpPlanList(wrap, {switching=false}={}){
 function renderRzpLinkList(wrap){
   const tiers=Object.entries(CONFIG.BILLING_PRICE_LIST).filter(([,p])=>p.INR?.link);
   if(!tiers.length){ wrap.innerHTML='<div class="s-note">No INR plans available right now.</div>'; return; }
-  const labels={basic:'Basic', standard:'Standard', business_intelligence:'Business Intelligence'};
+  const labels={basic:'Broadcast', standard:'AI Starter', business_intelligence:'AI Pro (Travel CRM)', marketing_pro:'Enterprise'};
   wrap.innerHTML=`<div class="s-note" style="margin-bottom:8px">🇮🇳 Pay with UPI, RuPay / Indian cards or net-banking (Razorpay). Prices include 18% GST.</div>`
     +tiers.map(([key,p])=>`<div class="card" style="padding:12px 14px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:10px">
         <div><strong>${esc(labels[key]||key)}</strong><div class="s-note">${billingMoney(p.INR.amount,'INR')}/month · incl. 18% GST</div></div>
@@ -19014,7 +19303,8 @@ async function loadBillingPlanStatus(){
     };
     const uPct=d.limits?meter(d.usage.users, d.limits.max_users, 'planUsageUsers', 'planUsageUsersBar'):meter(d.usage.users, 0, 'planUsageUsers', 'planUsageUsersBar');
     const cPct=d.limits?meter(d.usage.channels, d.limits.max_channels, 'planUsageChannels', 'planUsageChannelsBar'):meter(d.usage.channels, 0, 'planUsageChannels', 'planUsageChannelsBar');
-    // WhatsApp numbers have their own allowance; "Other channels" is website/email/SMS/etc.
+    // "Channels in total" counts WhatsApp numbers and every other channel; the WhatsApp meter is
+    // the share of that total that may be WhatsApp numbers.
     const wPct=meter(Number(d.usage.whatsapp)||0, Number(d.limits?.max_whatsapp)||0, 'planUsageWhatsapp', 'planUsageWhatsappBar');
     // Soft allowance — never blocks; leads beyond it are still captured (see _leadSoftLimitBanner).
     const lMax=Number(d.limits?.soft_leads_month)||0;
@@ -19156,7 +19446,7 @@ async function loadBillingOverview(){
   try{ _billingOverview=await billingApi('/billing/portal/overview'); }
   catch(e){ _billingOverview=null; }
   const sug=_billingOverview?.suggested_currency;
-  if(sug && sug!==_billingCurrency && CONFIG.BILLING_CURRENCIES.includes(sug) && !billingStoredCurrency()
+  if(sug && sug!==_billingCurrency && CONFIG.BILLING_CURRENCIES.includes(sug)
      && !billingHasActivePlan(clientRecord) && clientRecord.razorpay_status!=='created'){
     _billingCurrency=sug; renderBillingCurrencyToggle(); if(_billingPlansCache) renderBillingPlanList();
   }
@@ -19292,8 +19582,9 @@ function renderBillingCompare(){
       <div class="bp-tier-price">${price?`${billingMoney(price.amount, price.currency)}<small>${esc(billingPeriodLabel(price.period, price.interval_count))}</small>`:'<small>Contact us</small>'}</div>
       <ul>
         <li>👥 ${t.max_users} user${t.max_users===1?'':'s'}</li>
-        ${t.max_whatsapp?`<li>💬 ${t.max_whatsapp} WhatsApp number${t.max_whatsapp===1?'':'s'}</li>`:''}
-        <li>🔌 ${t.max_channels} ${t.max_whatsapp?'other ':''}channel${t.max_channels===1?'':'s'}</li>
+        <li>🔌 ${t.whatsapp_only?`${t.max_channels} channel${t.max_channels===1?'':'s'} (WhatsApp only)`:`${t.max_channels} channels in total (WhatsApp &amp; other)`}</li>
+        ${!t.whatsapp_only&&t.max_whatsapp&&t.max_whatsapp<t.max_channels?`<li>💬 Up to ${t.max_whatsapp} WhatsApp numbers</li>`:''}
+        ${['business_intelligence','marketing_pro'].includes(t.key)?'<li>✓ Meta Ads conversion optimisation</li>':'<li class="no">— Meta Ads conversion optimisation</li>'}
         ${allModules.map(m=>`<li class="${t.modules.includes(m)?'':'no'}">${t.modules.includes(m)?'✓':'—'} ${esc(m)}</li>`).join('')}
       </ul>
       ${btn}
@@ -24045,6 +24336,7 @@ function initTaSettings(){
       if(typeof tvApply==='function') tvApply();
     }).catch(()=>{});
   }
+  if(clientRecord.ta_enabled==='Yes') taBooksLoad();
   // Saved by the worker (D1, mirrored onto CLIENTS) — read it rather than trusting the CLIENTS copy.
   if(clientRecord.ta_enabled==='Yes'){
     fetch(`${WORKER_BASE}/live-travel/travel-settings`,{headers:ncAuthHeaders()}).then(r=>r.ok?r.json():null).then(d=>{
@@ -24079,6 +24371,7 @@ function updateAgencyTabVisibility(){
   const ufRow=$id('taUfRow'); if(ufRow) ufRow.style.display=enabled&&clientRecord.umrah_ops_enabled==='Yes'?'flex':'none';
   const upRow=$id('taUpRow'); if(upRow) upRow.style.display=enabled&&clientRecord.umrah_ops_enabled==='Yes'?'flex':'none';
   const tppRow=$id('taTppRow'); if(tppRow) tppRow.style.display=enabled?'flex':'none';
+  const booksRow=$id('taBooksRow'); if(booksRow) booksRow.style.display=enabled?'flex':'none';
   [$id('dnAgencyTab'),$id('bnAgencyTab'),$id('moreAgencyTab')].forEach(el=>{if(el)el.style.display=enabled?'':'none';});
   if(typeof tvApply==='function') tvApply();
   if(typeof tcInitSettings==='function') tcInitSettings(); // 📲 Travel CRM tools (travel-crm.js)
@@ -24105,8 +24398,38 @@ $id('saveTaEnabled').addEventListener('click',async()=>{
     taSaveLocal('ta_enabled',val);
     updateAgencyTabVisibility();
     msg.textContent='✓ Saved';
+    // 📒 Books of accounts for travel come on with the module (set up again on first use if this is early).
+    if(val==='Yes') taBooksSetup().then(taBooksLoad).catch(()=>{});
   }catch(e){msg.textContent='Error: '+e.message;msg.className='save-msg err';}
   finally{btn.disabled=false;setTimeout(()=>msg.textContent='',3000);}
+});
+
+// 📒 Books of accounts for travel (worker /travel-acc/books) — on by default for travel agencies.
+function taBooksLoad(){
+  return fetch(`${WORKER_BASE}/travel-acc/books`,{headers:ncAuthHeaders()}).then(r=>r.ok?r.json():null).then(d=>{
+    if(!d) return;
+    const sel=$id('cfgTaBooks'); if(sel) sel.value=d.on?'Yes':'No';
+    _renderModuleBadge('taBooksBadge',!!d.on);
+    const info=$id('taBooksInfo');
+    if(info) info.textContent=d.setup?`Chart: ${d.accounts} accounts (${d.travel_accounts}/${d.travel_total} travel) · currency ${d.base_currency||d.currency}${d.base_currency&&d.base_currency!==d.currency?` — your travel prices are in ${d.currency}`:''} · set up ${d.setup}`:'Sets up the first time Trip Accounts opens.';
+  }).catch(()=>{});
+}
+async function taBooksSetup(){
+  const r=await fetch(`${WORKER_BASE}/travel-acc/books/setup`,{method:'POST',headers:{...ncAuthHeaders(),'Content-Type':'application/json'},body:'{}'});
+  const d=await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error||('HTTP '+r.status)); return d;
+}
+$id('saveTaBooks').addEventListener('click',async()=>{
+  const btn=$id('saveTaBooks'),msg=$id('saveTaBooksMsg');
+  btn.disabled=true;msg.textContent='';msg.className='save-msg';
+  try{
+    if($id('cfgTaBooks').value==='Yes'){ const d=await taBooksSetup(); msg.textContent=`✓ On${d.accounts_added?` — ${d.accounts_added} accounts added`:''}${d.sync&&d.sync.posted?`, ${d.sync.posted} entries posted`:''}`; }
+    else{
+      const r=await fetch(`${WORKER_BASE}/travel-acc/settings`,{method:'POST',headers:{...ncAuthHeaders(),'Content-Type':'application/json'},body:JSON.stringify({settings:{ledger:false}})});
+      const d=await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error||('HTTP '+r.status)); msg.textContent='✓ Off — trip money is no longer posted to the books';
+    }
+    await taBooksLoad();
+  }catch(e){msg.textContent='Error: '+e.message;msg.className='save-msg err';}
+  finally{btn.disabled=false;setTimeout(()=>msg.textContent='',4000);}
 });
 
 // Travel Flow (CLIENTS.travel_flow_enabled) — read by the WhatsApp bot (worker ltTravelFlowOn).
@@ -26840,11 +27163,15 @@ async function deleteHospBooking(id){
 <script src="hospitality-import.js?v=1"></script>
 <script src="call-score.js?v=8"></script>
 <script src="followup-status.js?v=2"></script>
-<script src="health-report-ui.js?v=1"></script>
+<script src="health-report-ui.js?v=2"></script>
+<script src="bot-health-ui.js?v=2"></script>
 <script src="followup-pro-ui.js?v=1"></script>
 <script src="followup-v3-bulk.js?v=1"></script>
 <script src="travel-status.js?v=11"></script>
-<script src="travel-view.js?v=16"></script>
+<link rel="stylesheet" href="travel-kit.css?v=2">
+<script src="travel-kit.js?v=2"></script>
+<script src="travel-view.js?v=24"></script>
+<script src="travel-analytics.js?v=4"></script>
 <script src="travel-crm.js?v=4"></script>
 <!-- Hospitality Front Desk menu + new Home on desktop (hospitality-view.js) -->
 <script src="hospitality-view.js?v=1"></script>

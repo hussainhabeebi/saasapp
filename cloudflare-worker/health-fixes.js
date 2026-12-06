@@ -19,6 +19,10 @@
 //                                        table, so the check stops warning about it.
 // The first three are stored here in D1 (health_fixes); the last two are the client's own settings.
 //
+// 🤖 Bot fixes (BOT_FIXES below) switch the bot's own Reply Quality / Answer Quality / Bot Health
+// settings (bot_config keys) for the check they fix. On = every key listed is on; switching it off
+// turns those keys off again. Same switches as in Bot Behavior / Persona & Tone, just here too.
+//
 // deps = { ncFetch, leadsTable, getClientByIdFresh, patchClientFields, ensureClientColumns }
 
 export const HF_FIXES={
@@ -33,6 +37,25 @@ export const HF_FIXES={
   recovery_off:{check:'recovery_engine', label:'Turn off the Recovery Engine for this account',
     desc:'This account\'s leads live in the shared Leads table, which the Recovery Engine can\'t use safely, so it never runs here. Switching this on stops the warning. Your follow-ups are not affected.'},
 };
+export const BOT_FIXES={
+  bot_no_repeat:{check:'bot_repeats', label:'Stop repeating answers', keys:['bh_repeat_guard', 'rq_dedupe', 'rq_opener_gate'],
+    desc:'Sentences the bot already sent in a chat are left out of new replies, the same reply never goes out twice within a minute, and the welcome message goes out at most once a day.'},
+  bot_humanize:{check:'bot_robotic', label:'Make replies sound human', keys:['bh_humanize'],
+    desc:'Stock phrases ("As an AI…", "Thank you for reaching out", "Feel free to reach out…") are removed, at most one emoji per reply, and the bot is told to write like a person texting.'},
+  bot_no_repeat_ask:{check:'bot_asked_twice', label:'Never ask twice', keys:['bq_no_repeat_ask'],
+    desc:'The bot keeps a record of what the customer already said (dates, people, budget, route, name) and never asks for it again.'},
+  bot_next_step:{check:'bot_dead_ends', label:'Always give a next step', keys:['bq_next_step'],
+    desc:'Every reply ends with a question or tappable choices, never "Okay." or "Noted."'},
+  bot_fallback_handover:{check:'bot_fallback_rate', label:'Hand over after a second miss', keys:['rq_handover_after_fallback', 'rq_missed_log'],
+    desc:'A second "didn\'t understand" in a row hands the chat to a person, and every unanswered question is listed so you can add the answer.'},
+  bot_language_rule:{check:'bot_language', label:'Reply in the customer\'s language', keys:['rq_language_rule'],
+    desc:'The bot answers in the language the customer writes in; "ok" or "sorry" does not switch it.'},
+  bot_facts_only:{check:'bot_kb', label:'Facts only from your data', keys:['bq_facts_only'],
+    desc:'Prices, dates, availability and policies only from your own data — anything else gets "let me check" and a note for the team.'},
+  bot_ai_error_path:{check:'bot_ai_errors', label:'Safe answer when the AI fails', keys:['rq_ai_error_path'],
+    desc:'If the AI returns nothing: retry once, then "One moment, checking for you", alert the team and hand the chat over.'},
+};
+Object.assign(HF_FIXES, BOT_FIXES);
 const STORED=new Set(['dup_leads', 'reply_guard', 'tasks_tidy']);
 export const HF_TASK_DAYS=30;
 const REPLY_WINDOW_MS=120000;
@@ -151,6 +174,7 @@ export async function hfRunDaily(env){
 
 // ── settings ─────────────────────────────────────────────────────────────────────────────────────
 function routingOf(c){ try{ return JSON.parse(c?.lead_routing||'{}')||{}; }catch(e){ return {}; } }
+function botConfigOf(c){ try{ const o=typeof c?.bot_config==='object'&&c.bot_config?c.bot_config:JSON.parse(c?.bot_config||'{}'); return o&&typeof o==='object'?o:{}; }catch(e){ return {}; } }
 
 export async function hfList(env, c){
   const cid=Number(c.Id);
@@ -165,7 +189,9 @@ export async function hfList(env, c){
     if(STORED.has(fix)){ const s=stored.get(fix); on=!!s?.enabled; applied=Number(s?.applied||0); last=s?.last_applied_at||null; if(!env?.DB) continue; }
     else if(fix==='assign_unassigned') on=routingOf(c).assignUnassigned?.enabled===true;
     else if(fix==='recovery_off') on=c.recovery_enabled==='No';
-    out[fix]={...f, on, applied, last_applied_at:last};
+    else if(BOT_FIXES[fix]){ const bc=botConfigOf(c); on=f.keys.every(k=>bc[k]===true); }
+    const {keys, ...pub}=f;
+    out[fix]={...pub, on, applied, last_applied_at:last};
   }
   return out;
 }
@@ -193,6 +219,12 @@ export async function hfSet(env, deps, c, fix, on, by){
     await deps.ensureClientColumns(env, ['recovery_enabled']).catch(()=>{});
     await deps.patchClientFields(env, cid, {recovery_enabled:on?'No':''});
   }
-  const fresh=fix==='assign_unassigned'||fix==='recovery_off'?await deps.getClientByIdFresh(env, cid):c;
+  else if(BOT_FIXES[fix]){
+    const cur=await deps.getClientByIdFresh(env, cid);
+    const bc=botConfigOf(cur||c);
+    for(const k of BOT_FIXES[fix].keys) bc[k]=on;
+    await deps.patchClientFields(env, cid, {bot_config:JSON.stringify(bc)});
+  }
+  const fresh=fix==='assign_unassigned'||fix==='recovery_off'||BOT_FIXES[fix]?await deps.getClientByIdFresh(env, cid):c;
   return hfList(env, fresh||c);
 }

@@ -93,7 +93,7 @@ button,input,textarea,select{font:inherit}button{cursor:pointer}.hidden{display:
 .vp{display:flex;align-items:center;gap:10px;min-width:240px;max-width:320px;padding:4px 2px 2px;white-space:normal}.vp-play{width:38px;height:38px;border:0;border-radius:50%;background:transparent;color:#54656f;display:grid;place-items:center;flex:none;padding:0}.vp-body{flex:1;min-width:0}.vp-bar{position:relative;height:18px;cursor:pointer;display:flex;align-items:center}.vp-bar::before{content:"";position:absolute;left:0;right:0;height:3px;border-radius:2px;background:#c7cdd1}.vp-bar i{position:absolute;left:0;height:3px;border-radius:2px;background:#53bdeb;width:0}.vp-bar b{position:absolute;left:0;width:12px;height:12px;border-radius:50%;background:#53bdeb;transform:translateX(-6px)}.vp-row{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#667781;margin-top:1px}.vp-speed{border:0;background:rgba(0,0,0,.08);border-radius:10px;font-size:11px;font-weight:650;color:#54656f;padding:1px 7px}.vp-mic{width:44px;height:44px;border-radius:50%;background:#dfe5e7;color:#fff;display:grid;place-items:center;flex:none;position:relative}.vp-mic.voice{background:#00a884}.vp-mic svg{width:22px;height:22px}
 /* composer */
 .reply-preview{background:var(--header);padding:7px 12px 0;display:flex;align-items:stretch;gap:8px;flex:none}.reply-card{flex:1;min-width:0;border-left:4px solid var(--wa);background:#fff;border-radius:6px;padding:6px 9px;font-size:12.5px;color:#667781}.reply-card b{display:block;color:var(--wa-dark);margin-bottom:2px}.reply-card div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.composer-mode{background:var(--header);display:flex;gap:5px;padding:5px 12px 0;flex:none}.mode-btn{border:0;background:transparent;color:#667781;font-size:12px;padding:5px 9px;border-radius:13px}.mode-btn.active{background:#d9fdd3;color:#008069}.note-mode .mode-btn.active{background:#fff0b3;color:#7a6415}
+.composer-mode{background:var(--header);display:flex;gap:5px;padding:5px 12px 0;flex:none}.from-num{margin-left:auto;display:flex;align-items:center;gap:2px;font-size:11px;color:#667781}.from-num select{border:0;background:transparent;font:inherit;font-size:11px;color:#008069;max-width:170px;padding:2px 0;cursor:pointer}.num-tag{font-size:10px;color:#8696a0;margin-right:4px;white-space:nowrap}.mode-btn{border:0;background:transparent;color:#667781;font-size:12px;padding:5px 9px;border-radius:13px}.mode-btn.active{background:#d9fdd3;color:#008069}.note-mode .mode-btn.active{background:#fff0b3;color:#7a6415}
 .composer{min-height:62px;background:var(--header);display:flex;align-items:flex-end;gap:6px;padding:9px 12px calc(9px + env(safe-area-inset-bottom));position:relative;flex:none}
 .input-wrap{flex:1;min-width:0;display:flex;align-items:flex-end;background:#fff;border-radius:22px;padding:0 4px}.note-mode .input-wrap{background:#fff8d6}
 .input-wrap .icon-btn{width:40px;height:42px;border-radius:50%}
@@ -321,6 +321,8 @@ const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 const headers=extra=>({'Authorization':'Bearer '+sessionToken,...extra});
 const convId=l=>l&&(l.ConversationID||l.conv_id||l.ConversationId||l.chatwoot_conv_id||'');
+// The Worker found this contact's current Chatwoot conversation (the saved one was gone): use it from now on.
+function adoptConv(l,id){if(!l||!id||String(id)===String(convId(l)))return;for(const x of [l,leads.find(y=>String(y.Id)===String(l.Id))])if(x){x.ConversationID=String(id);if('conv_id' in x)x.conv_id=String(id)}}
 const hist=l=>{const k=String(l?.Id||'');if(k&&histCache[k])return histCache[k];try{const p=JSON.parse(l?.ConvHistory||'[]');if(k)histCache[k]=p;return p}catch{return[]}};
 const initials=l=>{const s=(who(l)||'?').trim();return (s[0]||'?').toUpperCase()};
 const isOut=m=>['assistant','bot','agent'].includes(m?.role);
@@ -697,11 +699,16 @@ function fmtPhone(v){v=String(v||'').trim();const d=v.replace(/\D/g,'');return !
 let fltOpen=false;
 const fltN=(by,k)=>channel==='all'?((by[k]?.whatsapp||0)+(by[k]?.instagram||0)):(by[k]?.[channel]||0);
 const fltOpt=(v,label,cur)=>`<option value="${esc(v)}"${String(cur)===String(v)?' selected':''}>${esc(label)}</option>`;
+// Only numbers still connected are listed: when the server marks which inboxes are active, an old
+// number (removed or reconnected under a new inbox) and chats of inboxes it no longer knows are left
+// out — unless that number is the filter in use, so it can still be seen and cleared.
 function fltInboxes(){
- const by=V2&&counts2?.by_inbox||{},types=INBOX_TYPES[channel];
- const known=(boot2?.inboxes||[]).filter(ib=>!types||types.includes(ib.channel_type));
- const ids=[...new Set([...known.map(ib=>String(ib.id)),...Object.keys(by).filter(k=>k&&fltN(by,k)>0)])];
- return ids.map(id=>{const ib=known.find(x=>String(x.id)===id)||(boot2?.inboxes||[]).find(x=>String(x.id)===id)||{name:'Inbox '+id};return {id,name:ib.name,phone:fmtPhone(ib.phone_number),n:fltN(by,id)}});
+ const by=V2&&counts2?.by_inbox||{},types=INBOX_TYPES[channel],all=boot2?.inboxes||[];
+ const live=all.some(ib=>'active' in ib),keep=ib=>!live||ib.active!==false||String(ib.id)===String(inboxFilter);
+ const known=all.filter(ib=>(!types||types.includes(ib.channel_type))&&keep(ib));
+ const extra=Object.keys(by).filter(k=>k&&fltN(by,k)>0&&(!live||k===String(inboxFilter)||known.some(ib=>String(ib.id)===k)));
+ const ids=[...new Set([...known.map(ib=>String(ib.id)),...extra])];
+ return ids.map(id=>{const ib=known.find(x=>String(x.id)===id)||all.find(x=>String(x.id)===id)||{name:'Inbox '+id};return {id,name:ib.name,phone:fmtPhone(ib.phone_number),n:fltN(by,id),ai:ib.ai_reply===true}});
 }
 // The number filter shows the WhatsApp number itself; the inbox name is only added when it says
 // something more than the number (never the bare "Inbox 76" id).
@@ -722,7 +729,7 @@ function fltSources(){const by=V2&&counts2?.by_source||{};return Object.keys(SRC
 function fltActive(){
  const out=[];
  if(channel!=='whatsapp')out.push(['channel',channel==='instagram'?'📸 Instagram':'All channels']);
- if(inboxFilter){const ib=fltInboxes().find(x=>x.id===inboxFilter);out.push(['inbox','📞 '+(ib?fltInboxLabel(ib):'Number')])}
+ if(inboxFilter){const ib=fltInboxes().find(x=>x.id===inboxFilter);out.push(['inbox','📞 '+(ib?fltInboxLabel(ib)+(ib.ai?' · 🤖 AI':''):'Number')])}
  if(assigneeFilter)out.push(['assignee','👤 '+(assigneeFilter==='__none'?'Unassigned':agentName(assigneeFilter))]);
  if(catFilter)out.push(['cat','🗂 '+(catFilter==='__none'?'No category':catFilter)]);
  if(srcFilter)out.push(['src',SRC_LABELS[srcFilter]||srcFilter]);
@@ -763,7 +770,7 @@ function renderFilterPanel(){
  let h='';
  h+=sec('channel','Channel',sel('channel','setChannel',fltOpt('whatsapp','WhatsApp',channel)+fltOpt('instagram','Instagram',channel)+(V2?fltOpt('all','All channels',channel):'')));
  const ibs=fltInboxes();
- if(ibs.length>1||inboxFilter)h+=sec('inbox','WhatsApp number',sel('inbox','setInbox',fltOpt('','All numbers',inboxFilter)+ibs.map(ib=>fltOpt(ib.id,`${fltInboxLabel(ib)}${ib.n?' ('+ib.n+')':''}`,inboxFilter)).join('')));
+ if(ibs.length>1||inboxFilter)h+=sec('inbox','WhatsApp number',sel('inbox','setInbox',fltOpt('','All numbers',inboxFilter)+ibs.map(ib=>fltOpt(ib.id,`${fltInboxLabel(ib)}${ib.n?' ('+ib.n+')':''}${ib.ai?' · 🤖 AI reply on':''}`,inboxFilter)).join('')));
  const ags=fltAgents();
  if(ags.length>1||assigneeFilter){const un=fltN(counts2?.by_assignee||{},'');h+=sec('assignee','Teammate',sel('assignee','setAssignee',fltOpt('','Everyone',assigneeFilter)+ags.map(a=>fltOpt(a.email,`${a.name}${a.email===meEmail?' (you)':''}${a.n?' ('+a.n+')':''}`,assigneeFilter)).join('')+fltOpt('__none',`Unassigned${un?' ('+un+')':''}`,assigneeFilter)))}
  const {cats,none}=fltCats();
@@ -960,7 +967,7 @@ async function openConversation(id){
  if(V2)loadNotes(lead);
  startViewing();
  $('main').classList.add('open');$('sidebar').classList.add('thread-open');
- buildShell();applyReadOnlyChannel(lead);renderContacts();paintFollowup(lead);loadFollowup(lead);loadMeetingChip(lead);
+ buildShell();applyReadOnlyChannel(lead);renderContacts();paintFollowup(lead);loadFollowup(lead);loadMeetingChip(lead);paintFromNum();loadLeadNums(lead);
  const cached=!!histCache[String(id)];
  if(cached){drawMessages(true);rumMark('thread-visible',t0)}else $('thread').innerHTML='<div style="height:100%;display:grid;place-items:center"><div class="spinner"></div></div>';
  await refreshMessages(lead,!cached);
@@ -1032,7 +1039,7 @@ function buildShell(){
  <div id="schedBar" class="sched-bar hidden"></div>
  <div id="suggestRow" class="suggest-row hidden"></div>
  <div id="replyBox" class="reply-preview hidden"></div>
- <div class="composer-mode" id="modeRow"><button class="mode-btn active" id="replyMode" onclick="setComposeMode('reply')">Reply</button><button class="mode-btn" id="noteMode" onclick="setComposeMode('note')">Internal note</button></div>
+ <div class="composer-mode" id="modeRow"><button class="mode-btn active" id="replyMode" onclick="setComposeMode('reply')">Reply</button><button class="mode-btn" id="noteMode" onclick="setComposeMode('note')">Internal note</button><span class="from-num hidden" id="fromNum"></span></div>
  <div class="composer" id="composer">
   <div class="popover emoji-panel hidden" id="emojiPanel"></div>
   <div class="popover canned-panel hidden" id="cannedPanel"></div>
@@ -1113,7 +1120,7 @@ function drawMessages(stick=false,mode=''){
   const tplHead=tpl?`<div class="tpl-tag">📋 Template · ${esc(tpl.name||'')}</div>`:'';
   const btns=tpl?.buttons?.length?`<div class="tpl-btns">${tpl.buttons.map(b=>`<div>${esc(b)}</div>`).join('')}</div>`:(m.meta?.options?.length?`<div class="opt-btns">${m.meta.options.map(o=>`<span>${esc(o)}</span>`).join('')}</div>`:'');
   const trHtml=m._tr?`<div class="tr"><small>🌐 ${m._tr.target==='ml'?'Malayalam':'English'}</small>${m._tr.loading?'Translating…':esc(m._tr.text)}</div>`:'';
-  body+=`<div class="bubble-row ${dir}${m._status==='failed'?' failed-row':''}${tail?' group-start':''}" data-i="${i}"><div class="bubble ${dir}${tail?' tail':''}${mediaOnly?' media-only':''}">${who}${tplHead}${quote}${shown.map(attHtml).join('')}${tr?`<div class="transcript">${esc(tr)}</div>`:''}${text?fmtText(text):''}${trHtml}<span class="meta">${esc(fmtTime(ts))}${tick}</span>${why}${btns}</div><div class="msg-actions"><button type="button" data-act="reply" title="Reply">${IC.reply}</button>${text?`<button type="button" data-act="copy" title="Copy">${IC.copy}</button>`:''}${V2&&text?`<button type="button" data-act="translate" title="Translate">🌐</button><button type="button" data-act="forward" title="Forward">↪</button><button type="button" data-act="task" title="Create task / reminder">⏰</button>`:''}</div></div>`;
+  body+=`<div class="bubble-row ${dir}${m._status==='failed'?' failed-row':''}${tail?' group-start':''}" data-i="${i}"><div class="bubble ${dir}${tail?' tail':''}${mediaOnly?' media-only':''}">${who}${tplHead}${quote}${shown.map(attHtml).join('')}${tr?`<div class="transcript">${esc(tr)}</div>`:''}${text?fmtText(text):''}${trHtml}<span class="meta">${multiNum(current)&&m.meta?.inbox?`<span class="num-tag" title="${out?'Sent from':'Received on'} ${esc(numPhone(current,m.meta.inbox))}">📱${esc(numShort(numPhone(current,m.meta.inbox))||'')}</span>`:''}${esc(fmtTime(ts))}${tick}</span>${why}${btns}</div><div class="msg-actions"><button type="button" data-act="reply" title="Reply">${IC.reply}</button>${text?`<button type="button" data-act="copy" title="Copy">${IC.copy}</button>`:''}${V2&&text?`<button type="button" data-act="translate" title="Translate">🌐</button><button type="button" data-act="forward" title="Forward">↪</button><button type="button" data-act="task" title="Create task / reminder">⏰</button>`:''}</div></div>`;
  });
  updateWindowBar();updateHandoverBar();
  for(const n of notesOf(current).slice(-10)){const by=n.author_name||(n.author?agentName(n.author):'');body+=`<div class="note${n._saving?' saving':''}">📝 ${esc(n.text||n.content||'')}<small>${esc([by,n.ts?ago(n.ts):'',n._saving?'saving…':''].filter(Boolean).join(' · '))}</small></div>`}
@@ -1197,7 +1204,7 @@ async function saveCanned(){const shortcut=$('cnShort').value.trim(),body=$('cnB
 async function deleteCanned(id){try{await apiJson(WORKER+'/chats/v2/canned?id='+id,{method:'DELETE'});await loadBootstrap();manageCanned()}catch(e){toast('Could not delete: '+e.message)}}
 
 // ── Composer ─────────────────────────────────────────────────────────────────────────────────
-function setComposeMode(m){composeMode=m;if(m==='note'){clearReply();$('suggestRow')?.classList.add('hidden')}$('replyMode').classList.toggle('active',m==='reply');$('noteMode').classList.toggle('active',m==='note');$('composer').classList.toggle('note-mode',m==='note');$('modeRow').classList.toggle('note-mode',m==='note');$('msg').placeholder=m==='note'?'Add a private note (only your team sees this)':'Type a message';updateAction();updateWindowBar();$('msg').focus()}
+function setComposeMode(m){composeMode=m;paintFromNum();if(m==='note'){clearReply();$('suggestRow')?.classList.add('hidden')}$('replyMode').classList.toggle('active',m==='reply');$('noteMode').classList.toggle('active',m==='note');$('composer').classList.toggle('note-mode',m==='note');$('modeRow').classList.toggle('note-mode',m==='note');$('msg').placeholder=m==='note'?'Add a private note (only your team sees this)':'Type a message';updateAction();updateWindowBar();$('msg').focus()}
 function grow(t){t.style.height='auto';t.style.height=Math.min(t.scrollHeight,140)+'px'}
 function onType(){const b=$('msg');grow(b);updateAction();checkCanned();checkMention();sendTyping();clearTimeout(onType.t);onType.t=setTimeout(()=>current&&saveDraft(current.Id,b.value),400)}
 function keySend(e){if(cannedKey(e))return;if(V2&&e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&composeMode==='reply'){e.preventDefault();sendAndResolve();return}if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&matchMedia('(min-width:701px)').matches){e.preventDefault();sendMessage()}}
@@ -1213,6 +1220,17 @@ function renderReply(){const box=$('replyBox');if(!box)return;if(!replyTarget){b
 async function patchLead(lead,patch){await apiJson(`${WORKER}/nocodb/api/v2/tables/${LEADS_TABLE}/records`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({Id:lead.Id,...patch})});Object.assign(lead,patch);const i=leads.findIndex(x=>String(x.Id)===String(lead.Id));if(i>=0&&leads[i]!==lead)Object.assign(leads[i],patch)}
 // Optimistic send: the bubble appears at once with a clock, flips to ✓ when the worker confirms,
 // or to "⚠ Retry" on failure (tap to resend) — nothing typed or recorded is lost to a bad network.
+// A customer who wrote to more than one of the account's WhatsApp numbers: a small 📱 picker by
+// Reply says which number the reply goes out from (default: the one they wrote to last), and each
+// message shows the number it came in on / went out from. Hidden for a single number.
+const leadNums={},fromPick={};
+const numShort=p=>{const d=String(p||'').replace(/\D/g,'');return d?'…'+d.slice(-4):''};
+async function loadLeadNums(lead){if(!lead||isIg(lead))return;try{leadNums[String(lead.Id)]=await apiJson(WORKER+'/chat/numbers?lead_id='+encodeURIComponent(lead.Id))}catch(e){return}if(current&&String(current.Id)===String(lead.Id)){paintFromNum();if(multiNum(lead))drawMessages(false)}}
+function multiNum(lead){return (leadNums[String(lead?.Id)]?.numbers||[]).length>1}
+function fromInbox(lead){const k=String(lead.Id),d=leadNums[k];if(!d)return'';return fromPick[k]||d.current||d.numbers?.[0]?.inbox_id||''}
+function numPhone(lead,inbox){const n=(leadNums[String(lead?.Id)]?.numbers||[]).find(x=>x.inbox_id===String(inbox));return n?(n.phone||n.name||''):''}
+function paintFromNum(){const el=$('fromNum');if(!el)return;if(!current||!multiNum(current)||composeMode==='note'){el.classList.add('hidden');return}const d=leadNums[String(current.Id)],sel=fromInbox(current);
+ el.innerHTML=`<span title="Replying from — this customer wrote to more than one of your numbers">📱</span><select onchange="fromPick[String(current.Id)]=this.value" title="Replying from">${d.numbers.map(n=>`<option value="${esc(n.inbox_id)}"${n.inbox_id===sel?' selected':''}>${esc(n.phone||n.name||'Inbox '+n.inbox_id)}${n.current?' · last used':''}</option>`).join('')}</select>`;el.classList.remove('hidden')}
 function pushLocal(lead,msg){msg.ts=new Date().toISOString();msg._status='pending';if(!msg.sender_type){msg.sender_type='agent';msg.sender_email=meEmail}hist(lead).push(msg);const L=leads.find(x=>String(x.Id)===String(lead.Id));if(L){L.LastMsgAt=msg.ts;if(L._v2)Object.assign(L._v2,{last_message_at:msg.ts,last_message_preview:snippetOf(msg),last_message_dir:'out',last_sender:'agent',waiting_since:null,unread_count:0})}markRead(lead.Id);if(current&&String(current.Id)===String(lead.Id))drawMessages(true);renderContacts();return msg}
 // Plain-language reasons for the errors WhatsApp/Chatwoot return most often.
 function failReason(e){const t=String(e||'');if(/24.?hour|131047|re-?engagement|window/i.test(t))return'24-hour window closed — send a template';if(/131026|not.*whatsapp|undeliverable/i.test(t))return'number not on WhatsApp';if(/131056|rate|too many|429/i.test(t))return'too many messages — wait a moment';if(/Failed to fetch|network|NetworkError/i.test(t))return'no connection';return t.slice(0,80)}
@@ -1227,9 +1245,10 @@ async function sendMessage(){
  const quote=replyTarget?{who:replyTarget.who,snippet:replyTarget.snippet}:null;
  if(V2&&sigOn()){const me=agentsList().find(a=>a.email===meEmail);if(me?.name)text=text+`\n\n— ${me.name}`}
  box.value='';grow(box);saveDraft(lead.Id,'');clearReply();updateAction();closePopovers();
- const msg=pushLocal(lead,{role:'assistant',content:text,...(quote?{reply_to:quote}:{})});
+ const from=multiNum(lead)?fromInbox(lead):'';
+ const msg=pushLocal(lead,{role:'assistant',content:text,...(quote?{reply_to:quote}:{}),...(from?{meta:{inbox:from}}:{})});
  msg._retry=async()=>{setMsgStatus(lead,msg,'pending');try{
-   await apiJson(WORKER+'/chat/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({conv_id:convId(lead),lead_id:lead.Id,text,...(quote?{reply_to:quote}:{})})});setMsgStatus(lead,msg,null)
+   const res=await apiJson(WORKER+'/chat/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({conv_id:convId(lead),lead_id:lead.Id,text,...(quote?{reply_to:quote}:{}),...(from?{inbox_id:from}:{})})});if(!from||from===leadNums[String(lead.Id)]?.current)adoptConv(lead,res?.data?.conv_id);setMsgStatus(lead,msg,null)
   }catch(e){setMsgStatus(lead,msg,'failed',e.message);toast('Not sent: '+failReason(e.message))}};
  await msg._retry();
 }
@@ -2264,6 +2283,7 @@ function renderInfo(){
  p.innerHTML=`<div class="info-head"><h4>Contact</h4><button class="info-x" id="infoClose" title="Close" aria-label="Close contact details" onclick="toggleInfo(false)">✕</button></div>${field('Name','Name')}${isIg(l)?field('Mobile','Mobile','tel'):field('Phone','Phone','tel')}${field('Email','Email','email')}
   ${isTravelInbox()?`<label class="fld"><span>Service category</span><select onchange="setLeadCategory(this.value)"><option value=""${catOf(l)?(boot2?.me?.categories?' disabled':''):' selected'}>— None —</option>${categoryChoices(catOf(l)).map(c=>`<option value="${esc(c)}"${c===catOf(l)?' selected':''}>${esc(c)}</option>`).join('')}</select></label>`:''}
   ${travelInfoHtml(rec)}
+  ${wnTravel()?'<div id="tvInfo"></div>':''}
   ${attrs?`<h4>Details</h4>${attrs}`:''}
   <h4>Conversation</h4>
   ${created?`<div class="kv"><span>Created</span>${esc(new Date(created).toLocaleString([],{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}))}</div>`:''}
@@ -2282,6 +2302,7 @@ function renderInfo(){
   <button class="row-btn" onclick="goLead()">Open full lead in CRM →</button>`;
  loadPrevConvs(l);
  paintFollowup(l);
+ if(wnTravel())window.TravellersChat?.paint(l);
 }
 // ── Follow-up V3 status (followup-status.js): one line under the contact name, full card in the
 // info panel. Nothing shows unless the account has Follow-up V3 switched on.
@@ -2492,5 +2513,6 @@ if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch((
 </script>
 <script src="inbox-pro-ui.js?v=5"></script>
 <script src="inbox-pro-chats.js?v=1"></script>
+<script src="travellers-chat.js?v=1"></script>
 </body>
 </html>

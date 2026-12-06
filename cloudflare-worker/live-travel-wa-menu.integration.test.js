@@ -335,13 +335,13 @@ test('Travel Settings save to D1, keep unsent fields and reject out-of-range val
   globalThis.fetch=async()=>new Response('{"msg":"Field lt_fare_options not found"}',{status:400});
   try{
     let r=await call(env,session,'/live-travel/travel-settings');
-    assert.deepEqual(r.data,{itin_share_pdf:false,itin_auto_images:true,lt_show_fares:true,lt_fare_options:3,lt_fare_style:'classic',lt_online_booking:true,lt_pay_qr_1_url:'',lt_pay_qr_1_label:'',lt_pay_qr_2_url:'',lt_pay_qr_2_label:'',lt_chat_style:'',lt_flyindo_destinations:FLY_DEFAULTS,lt_flyindo_agency_name:'',lt_flyindo_child_ages:true,lt_flyindo_ai:true,lt_flyindo_greeting_text:'',lt_airindia_portal_url:'',lt_airindia_bot_name:'',lt_airindia_handover_text:'',lt_contextual_answers:true,lt_flows_enabled:true,lt_direct_list:false,lt_date_picker:false,lt_passport_details:false,lt_direct_only:false,lt_min_markup_pax:0,lt_min_markup_currency:'',lt_airline_variety:true,lt_one_fare_per_flight:true});
+    assert.deepEqual(r.data,{itin_share_pdf:false,itin_auto_images:true,lt_show_fares:true,lt_fare_options:3,lt_fare_style:'classic',lt_online_booking:true,lt_pay_qr_1_url:'',lt_pay_qr_1_label:'',lt_pay_qr_2_url:'',lt_pay_qr_2_label:'',lt_chat_style:'',lt_flyindo_destinations:FLY_DEFAULTS,lt_flyindo_agency_name:'',lt_flyindo_child_ages:true,lt_flyindo_ai:true,lt_flyindo_greeting_text:'',lt_airindia_portal_url:'',lt_airindia_bot_name:'',lt_airindia_handover_text:'',lt_airindia_followups:true,lt_airindia_visa_offer:true,lt_airindia_price_alerts:true,lt_airindia_cross_sell:true,lt_airindia_hot_alerts:true,lt_airindia_office_hours:true,lt_airindia_repeat:true,lt_airindia_match_language:true,lt_airindia_trip_messages:true,lt_airindia_staff_quiet:true,lt_airindia_partners:true,lt_airindia_see_more:true,lt_airindia_pax_form:'manual',lt_airindia_office_start:9,lt_airindia_office_end:21,lt_airindia_template:'',lt_airindia_template_lang:'en',lt_airindia_staff_quiet_hours:2,lt_contextual_answers:true,lt_flows_enabled:true,lt_direct_list:false,lt_date_picker:false,lt_passport_details:false,lt_direct_only:false,lt_min_markup_pax:0,lt_min_markup_currency:'',lt_airline_variety:true,lt_one_fare_per_flight:true});
     r=await call(env,session,'/live-travel/travel-settings','PUT',{itin_share_pdf:true,lt_fare_options:5});
     assert.equal(r.status,200,JSON.stringify(r.data));
     r=await call(env,session,'/live-travel/travel-settings','PUT',{lt_show_fares:false});
-    assert.deepEqual(r.data,{itin_share_pdf:true,itin_auto_images:true,lt_show_fares:false,lt_fare_options:5,lt_fare_style:'classic',lt_online_booking:true,lt_pay_qr_1_url:'',lt_pay_qr_1_label:'',lt_pay_qr_2_url:'',lt_pay_qr_2_label:'',lt_chat_style:'',lt_flyindo_destinations:FLY_DEFAULTS,lt_flyindo_agency_name:'',lt_flyindo_child_ages:true,lt_flyindo_ai:true,lt_flyindo_greeting_text:'',lt_airindia_portal_url:'',lt_airindia_bot_name:'',lt_airindia_handover_text:'',lt_contextual_answers:true,lt_flows_enabled:true,lt_direct_list:false,lt_date_picker:false,lt_passport_details:false,lt_direct_only:false,lt_min_markup_pax:0,lt_min_markup_currency:'',lt_airline_variety:true,lt_one_fare_per_flight:true});
+    assert.deepEqual(r.data,{itin_share_pdf:true,itin_auto_images:true,lt_show_fares:false,lt_fare_options:5,lt_fare_style:'classic',lt_online_booking:true,lt_pay_qr_1_url:'',lt_pay_qr_1_label:'',lt_pay_qr_2_url:'',lt_pay_qr_2_label:'',lt_chat_style:'',lt_flyindo_destinations:FLY_DEFAULTS,lt_flyindo_agency_name:'',lt_flyindo_child_ages:true,lt_flyindo_ai:true,lt_flyindo_greeting_text:'',lt_airindia_portal_url:'',lt_airindia_bot_name:'',lt_airindia_handover_text:'',lt_airindia_followups:true,lt_airindia_visa_offer:true,lt_airindia_price_alerts:true,lt_airindia_cross_sell:true,lt_airindia_hot_alerts:true,lt_airindia_office_hours:true,lt_airindia_repeat:true,lt_airindia_match_language:true,lt_airindia_trip_messages:true,lt_airindia_staff_quiet:true,lt_airindia_partners:true,lt_airindia_see_more:true,lt_airindia_pax_form:'manual',lt_airindia_office_start:9,lt_airindia_office_end:21,lt_airindia_template:'',lt_airindia_template_lang:'en',lt_airindia_staff_quiet_hours:2,lt_contextual_answers:true,lt_flows_enabled:true,lt_direct_list:false,lt_date_picker:false,lt_passport_details:false,lt_direct_only:false,lt_min_markup_pax:0,lt_min_markup_currency:'',lt_airline_variety:true,lt_one_fare_per_flight:true});
     r=await call(env,session,'/live-travel/travel-settings','PUT',{lt_fare_style:'highlighted'});
-    assert.deepEqual(r.data,{itin_share_pdf:true,itin_auto_images:true,lt_show_fares:false,lt_fare_options:5,lt_fare_style:'highlighted',lt_online_booking:true,lt_pay_qr_1_url:'',lt_pay_qr_1_label:'',lt_pay_qr_2_url:'',lt_pay_qr_2_label:'',lt_chat_style:'',lt_flyindo_destinations:FLY_DEFAULTS,lt_flyindo_agency_name:'',lt_flyindo_child_ages:true,lt_flyindo_ai:true,lt_flyindo_greeting_text:'',lt_airindia_portal_url:'',lt_airindia_bot_name:'',lt_airindia_handover_text:'',lt_contextual_answers:true,lt_flows_enabled:true,lt_direct_list:false,lt_date_picker:false,lt_passport_details:false,lt_direct_only:false,lt_min_markup_pax:0,lt_min_markup_currency:'',lt_airline_variety:true,lt_one_fare_per_flight:true},'only the style changes');
+    assert.deepEqual(r.data,{itin_share_pdf:true,itin_auto_images:true,lt_show_fares:false,lt_fare_options:5,lt_fare_style:'highlighted',lt_online_booking:true,lt_pay_qr_1_url:'',lt_pay_qr_1_label:'',lt_pay_qr_2_url:'',lt_pay_qr_2_label:'',lt_chat_style:'',lt_flyindo_destinations:FLY_DEFAULTS,lt_flyindo_agency_name:'',lt_flyindo_child_ages:true,lt_flyindo_ai:true,lt_flyindo_greeting_text:'',lt_airindia_portal_url:'',lt_airindia_bot_name:'',lt_airindia_handover_text:'',lt_airindia_followups:true,lt_airindia_visa_offer:true,lt_airindia_price_alerts:true,lt_airindia_cross_sell:true,lt_airindia_hot_alerts:true,lt_airindia_office_hours:true,lt_airindia_repeat:true,lt_airindia_match_language:true,lt_airindia_trip_messages:true,lt_airindia_staff_quiet:true,lt_airindia_partners:true,lt_airindia_see_more:true,lt_airindia_pax_form:'manual',lt_airindia_office_start:9,lt_airindia_office_end:21,lt_airindia_template:'',lt_airindia_template_lang:'en',lt_airindia_staff_quiet_hours:2,lt_contextual_answers:true,lt_flows_enabled:true,lt_direct_list:false,lt_date_picker:false,lt_passport_details:false,lt_direct_only:false,lt_min_markup_pax:0,lt_min_markup_currency:'',lt_airline_variety:true,lt_one_fare_per_flight:true},'only the style changes');
     assert.deepEqual((await call(env,session,'/live-travel/travel-settings')).data,r.data);
     assert.equal((await call(env,session,'/live-travel/travel-settings','PUT',{lt_fare_options:6})).status,400);
     assert.equal((await call(env,session,'/live-travel/travel-settings','PUT',{lt_fare_options:0})).status,400);
@@ -354,7 +354,7 @@ test('Only direct flights + minimum markup per passenger: connecting flights are
   const DB=new D1Database(),env={DB,SESSION_SIGNING_KEY:'integration-secret',POOMAS_API_KEY:'poomas-test-key'},session=await token(env.SESSION_SIGNING_KEY,12);
   const realFetch=globalThis.fetch;
   let fares=[];
-  const fare=(id,no,price,stops)=>({id,isBookable:true,supplier:'DUFFEL',displayPrice:price,totalFare:price,currency:'AED',airline:no.slice(0,2),airlineName:no.slice(0,2)==='EK'?'Emirates':'Air India',flightNumber:no,origin:'DXB',destination:'COK',departureTime:'2026-12-01T10:00:00',arrivalTime:'2026-12-01T18:00:00',duration:stops?480:240,stops});
+  const fare=(id,no,price,stops)=>({id,isBookable:true,supplier:'DUFFEL',displayPrice:price,totalFare:price,currency:'AED',airline:no.slice(0,2),airlineName:no.slice(0,2)==='EK'?'Emirates':'Air India',flightNumber:no,origin:'DXB',destination:'COK',departureTime:'2027-02-01T10:00:00',arrivalTime:'2027-02-01T18:00:00',duration:stops?480:240,stops});
   globalThis.fetch=async(url)=>{
     const u=String(url);
     if(u==='https://api.flypoomas.com/api/search')return new Response(JSON.stringify({fares}));
@@ -373,7 +373,7 @@ test('Only direct flights + minimum markup per passenger: connecting flights are
 
     // A cheaper connecting flight is never shown; the direct one costs 600 + 50 × 2 passengers.
     fares=[fare('F-1','EK 530',600,0),fare('F-2','AI 934',400,1)];
-    let step=await engineHandleLiveTicketingChat(env,c,12,'DXB to COK on 2026-12-01, 2 adults',[],phone);
+    let step=await engineHandleLiveTicketingChat(env,c,12,'DXB to COK on 2027-02-01, 2 adults',[],phone);
     assert.match(step.reply,/Emirates EK 530/);
     assert.doesNotMatch(step.reply,/AI 934|Connecting/);
     assert.match(step.reply,/AED\s?700\b/);
@@ -381,13 +381,13 @@ test('Only direct flights + minimum markup per passenger: connecting flights are
 
     // Only connecting flights that day: say so instead of showing them.
     fares=[fare('F-3','AI 934',400,1)];
-    step=await engineHandleLiveTicketingChat(env,c,12,'DXB to COK on 2026-12-02, 1 adult',[],phone);
-    assert.match(step.reply,/no direct flights from DXB to COK on 2026-12-02/);
+    step=await engineHandleLiveTicketingChat(env,c,12,'DXB to COK on 2027-02-02, 1 adult',[],phone);
+    assert.match(step.reply,/no direct flights from DXB to COK on 2027-02-02/);
     // No Book buttons; instead nearby dates and airports, each a full request that searches again.
     assert.ok(!step.buttons.some(b=>/^Book Option/.test(b.title)));
     assert.equal(step.picker.button,'Try other options');
-    assert.ok(step.buttons.some(b=>b.value==='flight DXB to COK 2026-12-03 one way, 1 adult'));
-    assert.ok(step.buttons.some(b=>b.value==='flight SHJ to COK 2026-12-02 one way, 1 adult'));
+    assert.ok(step.buttons.some(b=>b.value==='flight DXB to COK 2027-02-03 one way, 1 adult'));
+    assert.ok(step.buttons.some(b=>b.value==='flight SHJ to COK 2027-02-02 one way, 1 adult'));
   }finally{globalThis.fetch=realFetch;}
 });
 

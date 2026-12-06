@@ -15,7 +15,7 @@ export function sqliteD1(){
   const stmt=(sql,args=[])=>({sql,args,bind:(...a)=>stmt(sql,a),first:async()=>exec(sql,args,'first'),all:async()=>exec(sql,args,'all'),run:async()=>exec(sql,args,'run')});
   return {raw:db, prepare:sql=>stmt(sql), batch:async list=>{
     db.exec('BEGIN');
-    try{ const out=list.map(s=>exec(s.sql,s.args,'run')); db.exec('COMMIT'); return out; }
+    try{ const out=list.map(s=>exec(s.sql,s.args,/^\s*(select|with)\b/i.test(s.sql)?'all':'run')); db.exec('COMMIT'); return out; }
     catch(e){ db.exec('ROLLBACK'); throw e; }
   }};
 }

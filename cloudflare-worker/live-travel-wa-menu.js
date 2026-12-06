@@ -425,6 +425,19 @@ const CLOSED=/^(?:inactive|sold[_ -]?out|closed|expired|cancelled|canceled|full|
 // Raw Travel Portal records → menu rows {id,title,description,detail}. Only what a customer can
 // still buy is listed: no inactive visas, past or full Umrah groups, departed or closed fares,
 // cars out on hire (outCarIds), and nothing without a name. today = 'YYYY-MM-DD'.
+// The names a customer may use for a catalogue item: its title, the package's destination and
+// WhatsApp keywords, a visa's country, a fare's cities … (airindia-flow.js airMatchCatalogue).
+export function ltCatalogueTerms(source,r,title=''){
+  const t=[title];
+  if(source==='packages')t.push(r.name,r.destination,...String(r.keywords||'').split(/[,;\n]/));
+  else if(source==='visas')t.push(r.visa_country);
+  else if(source==='umrah')t.push(r.name);
+  else if(source==='cars')t.push(r.name,[r.make,r.model].filter(Boolean).join(' '));
+  else if(source==='attestation')t.push(r.name,r.country);
+  else if(source==='group_fares'||source==='special_fares')t.push(r.sector,r.from_city,r.to_city);
+  const seen=new Set();
+  return t.map(x=>String(x||'').replace(/\s+/g,' ').trim()).filter(x=>x&&x.length<=80&&!seen.has(x.toLowerCase())&&seen.add(x.toLowerCase()));
+}
 // A catalogue item's own files for WhatsApp (Travel Agency → each catalogue's "Photos & files for
 // WhatsApp"): up to 3 photos, a video and a PDF, in send order. Only https links.
 export const LT_MEDIA_FIELDS=[['image_url','image'],['image_url_2','image'],['image_url_3','image'],['video_url','video'],['pdf_url','pdf']];
@@ -450,7 +463,7 @@ export function ltPortalRows(source,records,{today=new Date().toISOString().slic
       const region=taPackageRegion(r);
       row={title:r.name,region,description:join(region&&TA_PKG_REGIONS[region].label,r.destination,r.nights?`${r.nights}N`:'',price&&`from ${price}`),
         detail:[`🏝️ *${r.name}*`,join(region&&`${TA_PKG_REGIONS[region].emoji} ${TA_PKG_REGIONS[region].label}`,r.type,r.destination),r.nights?`🌙 ${r.nights} nights`:'',(r.pax_min||r.pax_max)?`👥 ${r.pax_min||1}–${r.pax_max||r.pax_min} travellers`:'',price?`💰 *${price}* per person`:'',
-          inc.length?`\n✅ *Includes*\n${inc.map(x=>'• '+x).join('\n')}`:'',exc.length?`\n❌ *Excludes*\n${exc.map(x=>'• '+x).join('\n')}`:'',r.notes?`\n${String(r.notes).slice(0,300)}`:''].filter(Boolean).join('\n')};
+          inc.length?`\n✅ *Includes*\n${inc.map(x=>'• '+x).join('\n')}`:'',exc.length?`\n❌ *Excludes*\n${exc.map(x=>'• '+x).join('\n')}`:'',r.description?`\n${String(r.description).trim().slice(0,700)}`:'',r.notes?`\n${String(r.notes).trim().slice(0,700)}`:''].filter(Boolean).join('\n')};
     }
     if(source==='umrah'&&r.name){
       if(r.departure_date&&String(r.departure_date).slice(0,10)<today)continue;
@@ -503,7 +516,7 @@ export function ltPortalRows(source,records,{today=new Date().toISOString().slic
     }
     if(row){
       const media=ltCatalogueMedia(r,row.title);
-      rows.push({id,title:clip(row.title,60),description:clip(row.description,72),detail:row.detail,...(row.region!==undefined?{region:row.region}:{}),...(media.length?{media}:{})});
+      rows.push({id,title:clip(row.title,60),description:clip(row.description,72),detail:row.detail,...(row.region!==undefined?{region:row.region}:{}),...(media.length?{media}:{}),terms:ltCatalogueTerms(source,r,row.title)});
     }
   }
   // Packages sharing a name ("INTERNATIONAL TOUR") get told apart by destination and nights.

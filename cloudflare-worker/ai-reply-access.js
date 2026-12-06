@@ -9,7 +9,7 @@
 //   1. Admin switched AI Reply off                       → no AI reply.
 //   2. Admin "Allow manually" (until a date, or no end)  → AI Reply on, plan channel limit if a plan is set.
 //   3. Active plan (Stripe / Razorpay active or trialing, or a manual plan whose end date has not
-//      passed): ₹899 Basic → no AI Reply; ₹1999 → 3 AI channels; ₹3999 → 5; ₹6999 → 10.
+//      passed): Broadcast → no AI Reply; AI Starter → 3 AI channels; AI Pro → 5; Enterprise → 10.
 //   4. No active plan → AI Reply only until free_until: 15 days from signup (the trial), or 15 days
 //      from when a paid AI plan stopped being active (grace). The admin can extend it.
 // Whatever the result, the message is still saved to the CRM — only the AI reply is skipped.
@@ -180,6 +180,21 @@ export async function aiCanTurnOnChannel(env, c, inboxId, now=Date.now()){
     if(used.length>=d.limit) return `Your plan allows AI Reply on ${d.limit} channel${d.limit===1?'':'s'}, and ${used.length} already use it. Turn AI Reply off on another channel or upgrade your plan.`;
     return null;
   }catch(e){ return null; }
+}
+
+// Admin → Clients cards: status of every client in one D1 read. clients: client rows (plan fields).
+// Returns {[id]: {status, policy, free_until, admin_enabled}}. Clients with no ai_reply_access row
+// are 'legacy' (AI Reply on, no plan rules) and are left out to keep the answer small.
+export async function aiReplyOverview(env, clients, now=Date.now()){
+  await aiAccessEnsure(env);
+  const {results}=await env.DB.prepare(`SELECT * FROM ai_reply_access`).all();
+  const byId=new Map((clients||[]).map(c=>[Number(c.Id), c]));
+  const out={};
+  for(const row of results||[]){
+    const d=aiReplyDecide(row, byId.get(Number(row.client_id))||{}, now);
+    out[row.client_id]={status:d.status, policy:row.policy==='v1'?'new':'legacy', free_until:d.free_until||null, admin_enabled:Number(row.admin_enabled)!==0};
+  }
+  return out;
 }
 
 // Status for the admin panel and the client's own dashboard.

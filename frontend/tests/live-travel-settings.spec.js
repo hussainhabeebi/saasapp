@@ -204,7 +204,8 @@ test('Chat Style: Airindia — menu, Travel Details form and portal checkout, sa
   await page.locator('#airPortal').fill('http://insecure.test');
   await page.getByRole('button', { name: /^Save/ }).first().click();
   await expect(page.locator('#flyMsg')).toContainText('https://');
-  await expect(page.locator('#flyPreview')).toContainText('Shall I check flights for you?');
+  await expect(page.locator('#flyPreview')).not.toContainText('Shall I check flights for you?');
+  await expect(page.locator('#flyPreview')).toContainText('Which one should I book?');
   await expect(page.locator('#flyPreview')).toContainText('1. AI 6537 · 08:50–11:35 · Non-stop');
   await expect(page.locator('#flyPreview')).toContainText('Which one should I book?');
   await expect(page.locator('#flyPreview')).toContainText('We have 2 Dubai visas');
@@ -223,4 +224,127 @@ test('Chat Style: Airindia — menu, Travel Details form and portal checkout, sa
   expect(saved.lt_airindia_portal_url).toBe('https://book.abc.test/flights');
   expect(saved.lt_airindia_bot_name).toBe('Maya');
   expect(saved.lt_airindia_handover_text).toBe('Nammude staff ippo vilikkum 📞');
+});
+
+test('Chat Style: Airindia ✨ Extras save with the style; 📊 Report shows the funnel and takes answers', async ({ page }) => {
+  let saved = null, answered = null, templated = false;
+  let unanswered = [{ id: 4, question: 'Do you arrange Canton fair passes?', topic: 'Canton fair', count: 2, at: '2026-12-06T08:00:00Z' }];
+  await page.route('**/*', async (route) => {
+    const req = route.request(), url = req.url();
+    if (url.startsWith('file://')) return route.continue();
+    if (url.endsWith('/live-travel/bootstrap')) return route.fulfill({ json: bootstrap });
+    if (url.endsWith('/live-travel/travel-settings')) {
+      if (req.method() === 'PUT') { saved = JSON.parse(req.postData() || '{}'); return route.fulfill({ json: { ...saved } }); }
+      return route.fulfill({ json: { lt_chat_style: 'airindia', lt_airindia_followups: true, lt_airindia_office_start: 9, lt_airindia_office_end: 21 } });
+    }
+    if (url.endsWith('/live-travel/airindia/form')) return route.fulfill({ json: { ready: true, flow_id: 'F1', missing: [], last_error: '' } });
+    if (url.endsWith('/live-travel/airindia/template')) { templated = true; return route.fulfill({ json: { ok: true, name: 'trip_update_v1', language: 'en', status: 'PENDING' } }); }
+    if (url.endsWith('/live-travel/airindia/unanswered')) { answered = JSON.parse(req.postData() || '{}'); unanswered = []; return route.fulfill({ json: { ok: true } }); }
+    if (url.includes('/live-travel/airindia/report')) return route.fulfill({ json: { days: 7, unanswered, answered: answered ? [{ id: 4, question: 'Do you arrange Canton fair passes?', answer: answered.answer }] : [],
+      funnel: [['menu', 'Menu opened', 20, 100], ['form', 'Form sent', 12, 60], ['card', 'Trip details in', 8, 40], ['flights', 'Flights shown', 6, 30], ['chosen', 'Flight chosen', 3, 15], ['checkout', 'Booking link sent', 3, 15], ['booked', 'Booked', 1, 5]].map(([step, label, n, pct]) => ({ step, label, n, pct })) } });
+    return route.abort();
+  });
+  await page.goto(pageUrl);
+  await page.getByRole('button', { name: '⚙️ Travel Settings' }).click();
+  await page.getByRole('button', { name: '🧭 Chat Style' }).click();
+  await expect(page.locator('#airExtras')).toBeVisible();
+  for (const k of ['followups', 'visa_offer', 'price_alerts', 'cross_sell', 'hot_alerts', 'office_hours', 'repeat', 'match_language', 'trip_messages'])
+    await expect(page.locator(`#airX_${k}`)).toBeChecked();
+  await page.locator('#airX_cross_sell').uncheck();
+  await page.selectOption('#airXStart', '10');
+  await page.selectOption('#airXPax', 'always');
+  // Report: the funnel, then an answer for the unanswered question.
+  await expect(page.locator('#airRepBody')).toContainText('Menu opened');
+  await expect(page.locator('#airRepBody')).toContainText('Booked');
+  await expect(page.locator('#airRepBody')).toContainText('Do you arrange Canton fair passes?');
+  await expect(page.locator('#airRepBody')).toContainText('×2');
+  await page.locator('#airA4').fill('Yes — AED 150 per pass.');
+  await page.locator('#airQ4').getByRole('button', { name: 'Save answer' }).click();
+  await expect.poll(() => answered).toEqual({ id: 4, answer: 'Yes — AED 150 per pass.' });
+  await expect(page.locator('#airRepBody')).toContainText('the bot answered everything');
+  await expect(page.locator('#airRepBody')).toContainText('Saved answers (1)');
+  // Template for messages after 24 hours.
+  await page.locator('#airXTplBtn').click();
+  await expect(page.locator('#airXTplMsg')).toContainText('Submitted');
+  expect(templated).toBe(true);
+  await expect(page.locator('#airXTpl')).toHaveValue('trip_update_v1');
+  await page.getByRole('button', { name: /^Save chat style/ }).click();
+  await expect.poll(() => saved?.lt_chat_style).toBe('airindia');
+  expect(saved.lt_airindia_cross_sell).toBe(false);
+  expect(saved.lt_airindia_followups).toBe(true);
+  expect(saved.lt_airindia_office_start).toBe(10);
+  expect(saved.lt_airindia_office_end).toBe(21);
+  expect(saved.lt_airindia_pax_form).toBe('always');
+  expect(saved.lt_airindia_template).toBe('trip_update_v1');
+});
+
+test('Chat Style: Airindia 🤫 staff quiet hours save; 🤝 Partners: approve a spotted partner, check ledger entries, add one', async ({ page }) => {
+  let saved = null;
+  const posts = [];
+  let partners = [{ phone: '918129652449', name: 'Simi', status: 'suggested', note: 'Bank transfer failed, cash expected Monday for 5 tickets' }];
+  let ledger = [{ id: 3, phone: '918129652449', name: 'Simi', item: '5 tickets', tickets: 5, amount: 14031, currency: 'INR', status: 'expected', due: '2026-12-07', source: 'Ready payment aanu', review: 'review' }];
+  await page.route('**/*', async (route) => {
+    const req = route.request(), url = req.url();
+    if (url.startsWith('file://')) return route.continue();
+    if (url.endsWith('/live-travel/bootstrap')) return route.fulfill({ json: bootstrap });
+    if (url.endsWith('/live-travel/travel-settings')) {
+      if (req.method() === 'PUT') { saved = JSON.parse(req.postData() || '{}'); return route.fulfill({ json: { ...saved } }); }
+      return route.fulfill({ json: { lt_chat_style: 'airindia', lt_airindia_staff_quiet_hours: 2 } });
+    }
+    if (url.endsWith('/live-travel/airindia/form')) return route.fulfill({ json: { ready: true, flow_id: 'F1', missing: [], last_error: '' } });
+    if (url.includes('/live-travel/airindia/report')) return route.fulfill({ json: { days: 7, unanswered: [], answered: [], funnel: [] } });
+    if (url.endsWith('/live-travel/airindia/partners')) {
+      if (req.method() === 'POST') {
+        const b = JSON.parse(req.postData() || '{}'); posts.push(['partners', b]);
+        const p = partners.find(x => x.phone === b.phone.replace(/\D/g, ''));
+        if (p) p.status = b.status; else partners.push({ phone: b.phone.replace(/\D/g, ''), name: b.name, status: b.status, note: '' });
+        return route.fulfill({ json: { ok: true } });
+      }
+      return route.fulfill({ json: { partners, ledger } });
+    }
+    if (url.endsWith('/live-travel/airindia/ledger')) {
+      const b = JSON.parse(req.postData() || '{}'); posts.push(['ledger', b]);
+      const e = ledger.find(x => x.id === b.id);
+      if (b.review === 'ok') e.review = 'ok';
+      if (b.status) { e.status = b.status; e.review = 'ok'; }
+      return route.fulfill({ json: { ok: true } });
+    }
+    return route.abort();
+  });
+  await page.goto(pageUrl);
+  await page.getByRole('button', { name: '⚙️ Travel Settings' }).click();
+  await page.getByRole('button', { name: '🧭 Chat Style' }).click();
+  await expect(page.locator('#airX_staff_quiet')).toBeChecked();
+  await expect(page.locator('#airX_partners')).toBeChecked();
+  await expect(page.locator('#airX_see_more')).toBeChecked();
+  await page.locator('#airX_see_more').uncheck();
+  await page.selectOption('#airXQuiet', '4');
+  // Partners: the spotted one, with its ledger entry to check.
+  const pt = page.locator('#airPtBody');
+  await expect(pt).toContainText('Simi');
+  await expect(pt).toContainText('Spotted — check');
+  await expect(pt).toContainText('5 tickets · INR 14,031 · 📅 Expected Mon 7 Dec');
+  await expect(pt).toContainText('To check');
+  await page.locator('#airPt918129652449').getByRole('button', { name: '✓ Partner' }).click();
+  await expect(page.locator('#airPt918129652449')).toContainText('Partner');
+  await page.locator('#airLg3').getByRole('button', { name: '✓ Correct' }).click();
+  await expect(page.locator('#airLg3')).not.toContainText('To check');
+  await expect(pt).toContainText('still to come: Simi INR 14,031');
+  await page.locator('#airLg3').getByRole('button', { name: 'Mark paid' }).click();
+  await expect(page.locator('#airLg3')).toContainText('✅ Paid');
+  await page.locator('#airPtPhone').fill('+971 50 111 2222');
+  await page.locator('#airPtName').fill('Gulf Tours');
+  await page.getByRole('button', { name: 'Add partner' }).click();
+  await expect(pt).toContainText('Gulf Tours');
+  expect(posts).toEqual([
+    ['partners', { phone: '918129652449', status: 'partner' }],
+    ['ledger', { id: 3, review: 'ok' }],
+    ['ledger', { id: 3, status: 'paid' }],
+    ['partners', { phone: '+971 50 111 2222', name: 'Gulf Tours', status: 'partner' }],
+  ]);
+  await page.getByRole('button', { name: /^Save chat style/ }).click();
+  await expect.poll(() => saved?.lt_airindia_staff_quiet_hours).toBe(4);
+  expect(saved.lt_airindia_partners).toBe(true);
+  expect(saved.lt_airindia_staff_quiet).toBe(true);
+  expect(saved.lt_airindia_see_more).toBe(false);
 });

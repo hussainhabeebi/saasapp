@@ -35,6 +35,7 @@ async function login(page, { listError = false } = {}) {
       if (listError) return route.fulfill({ status: 502, json: { error: 'Meta: could not list shared WhatsApp accounts — (#200) Requires business_management permission to manage the object', needs_business_management: true } });
       return route.fulfill({ json: { ok: true, accounts: ACCOUNTS } });
     }
+    if (p === '/admin/whatsapp/fix-delivery') return route.fulfill({ json: { ok: true, results: [{ inbox_id: '77', name: 'WhatsApp - +966 53 765 8988', ok: true, phone: '+966537658988', phone_fixed: true, webhook: 'https://app.aiingo.com/webhooks/whatsapp/+966537658988' }] } });
     if (p === '/admin/whatsapp/recover') return route.fulfill({ json: { ok: true, chatwoot_inbox_id: '501', display_phone: '+966 50 000 0001', system_user_assigned: true } });
     return route.fulfill({ json: { ok: true } });
   });
@@ -85,4 +86,13 @@ test('without business_management the list fails but one account can be looked u
   await page.locator('#warec-waba-go').click();
   await expect(body).toContainText('+966 50 000 0001');
   await expect(page.locator('[data-warec-go="W1|P1"]')).toBeVisible();
+});
+
+test('Fix incoming messages runs for this client and shows what changed', async ({ page }) => {
+  const calls = await login(page);
+  await page.locator('#card-1 [data-warec]').click();
+  await page.locator('#warec-fix').click();
+  await expect(page.locator('#warec-fix-result')).toContainText('number set to +966537658988');
+  await expect(page.locator('#warec-fix-result')).toContainText('webhooks/whatsapp/+966537658988');
+  expect(calls.find(c => c.path === '/admin/whatsapp/fix-delivery').body).toEqual({ client_id: 1 });
 });

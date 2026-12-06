@@ -95,7 +95,7 @@ test('chat: "Dubai visa" lists the Visa Catalogue\'s Dubai visas; a tap shows th
 
 test('Airindia chat style: catalogue questions get the catalogue, never "our team will connect"', async()=>{
   const { engineHandleAirIndia } = await import('./worker.js');
-  const DB=new D1Database(),env={DB,NOCODB_BASE:'https://nc.test',NOCODB_TOKEN:'nc',GEMINI_API_KEY:'k',AIRINDIA_FLOW_DELAY_MS:5};
+  const DB=new D1Database(),env={DB,NOCODB_BASE:'https://nc.test',NOCODB_TOKEN:'nc',GEMINI_API_KEY:'k',AIRINDIA_FLOW_DELAY_MS:5,AIRINDIA_MEDIA_GAP_MS:0};
   const visas=[
     {Id:1,client_id:'7',visa_country:'DUBAI',visa_type:'single_entry',duration:'60_days',adult_price:460,currency:'AED',processing_time:'1-3 Working Days',entry_type:'VISIT VISA',required_documents:'Passport\nPhoto',status:'active',
       image_url:'https://files.test/dubai.jpg',video_url:'https://files.test/dubai.mp4',pdf_url:'https://files.test/dubai.pdf'},
@@ -119,7 +119,7 @@ test('Airindia chat style: catalogue questions get the catalogue, never "our tea
     return new Response('{}',{status:404});
   };
   try{
-    const c={Id:7,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',ta_table_ids:JSON.stringify({packages:'tpk',visas:'tvi',umrah_groups:'tum'}),
+    const c={Id:7,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',lt_airindia_office_hours:false,ta_table_ids:JSON.stringify({packages:'tpk',visas:'tvi',umrah_groups:'tum'}),
       chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
     const phone='+919778400001',state={convId:'61',stage:'new'};
 
@@ -142,11 +142,14 @@ test('Airindia chat style: catalogue questions get the catalogue, never "our tea
     assert.deepEqual(attachments.map(a=>a.name),['photo.jpg','video.mp4','DUBAI-Single-Entry-Visa.pdf']);
     const sentNow=chatwoot.slice(cw);
     assert.equal(sentNow[0],'*DUBAI Single Entry Visa*','the first file carries the name');
-    assert.ok(sentNow.findIndex(b=>b.includes('AED 460'))>2,'details after the files');
+    // The details ride as the PDF's caption — they arrive with the file, not as a separate message.
+    assert.match(sentNow[2],/^🛂 \*DUBAI Single Entry visa\*[\s\S]*AED 460/);
+    assert.equal(sentNow.filter(b=>b.includes('AED 460')).length,1,'sent once');
+    assert.equal(sentNow.at(-1),'Would you like to book this? 👇','the booking question comes last');
 
     // A package named by its keywords → that package.
     r=await engineHandleAirIndia(env,c,7,state,phone,'','baku trip price?','text');
-    assert.match(r.turn.text,/^🏝️ We have 1 package 👇/);
+    assert.match(r.turn.text,/^🏝️ \*Baku 4N\/5D\*/,'one clear match opens the package itself');
 
     // Anything else goes to the AI with the whole catalogue in its instructions.
     aiReply={known:true,answer:'Our Baku 4N/5D is AED 1,999 per person.',topic:'Baku price',book:false,agent:false};
@@ -163,23 +166,25 @@ test('Airindia chat style: catalogue questions get the catalogue, never "our tea
 
 test('Airindia: a package books through its booking link when it has one, else manually through the team', async()=>{
   const { engineHandleAirIndia } = await import('./worker.js');
-  const DB=new D1Database(),env={DB,NOCODB_BASE:'https://nc.test',NOCODB_TOKEN:'nc',GEMINI_API_KEY:'k',AIRINDIA_FLOW_DELAY_MS:5};
+  const DB=new D1Database(),env={DB,NOCODB_BASE:'https://nc.test',NOCODB_TOKEN:'nc',GEMINI_API_KEY:'k',AIRINDIA_FLOW_DELAY_MS:5,AIRINDIA_MEDIA_GAP_MS:0};
   const packages=[
     {Id:9,client_id:'7',name:'Baku 4N/5D',destination:'Baku',nights:4,currency:'AED',sell_price:1999,keywords:'baku',booking_url:'https://book.tripcod.test/baku'},
-    {Id:10,client_id:'7',name:'Desert Safari',destination:'Dubai',nights:0,currency:'AED',sell_price:150,keywords:'desert safari, safari'},
+    {Id:10,client_id:'7',name:'Desert Safari',destination:'Dubai',nights:0,currency:'AED',sell_price:150,keywords:'desert safari, safari',
+      notes:'Pickup 3 PM from Dubai hotels. Dune bashing, camel ride, BBQ dinner and tanoura show.',pdf_url:'https://files.test/safari.pdf'},
   ];
-  const realFetch=globalThis.fetch,meta=[],chatwoot=[];
+  const realFetch=globalThis.fetch,meta=[],chatwoot=[],files=[];
   globalThis.fetch=async(url,opts={})=>{
     const u=String(url);
+    if(u==='https://files.test/safari.pdf')return new Response('%PDF-1.4 safari',{headers:{'content-type':'application/pdf'}});
     if(u.includes('generativelanguage.googleapis.com'))return Response.json({candidates:[{content:{parts:[{text:'{"known":false,"answer":"","book":false,"agent":false}'}]}}]});
     if(u.startsWith('https://nc.test/api/v2/tables/tpk/'))return Response.json({list:packages});
     if(u.startsWith('https://nc.test/api/v2/tables/'))return Response.json({list:[]});
     if(u.startsWith('https://graph.facebook.com/')){meta.push(JSON.parse(opts.body));return new Response('{}');}
-    if(u.startsWith('https://cw.test/')){const b=opts.body;chatwoot.push(typeof b==='string'?b:(b?.get?String(b.get('content')||''):''));return new Response('{"id":1}');}
+    if(u.startsWith('https://cw.test/')){const b=opts.body;const f=b?.get?.('attachments[]');if(f)files.push({name:f.name,caption:String(b.get('content')||'')});chatwoot.push(typeof b==='string'?b:(b?.get?String(b.get('content')||''):''));return new Response('{"id":1}');}
     return new Response('{}',{status:404});
   };
   try{
-    const c={Id:7,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',ta_table_ids:JSON.stringify({packages:'tpk',visas:'tvi',umrah_groups:'tum'}),
+    const c={Id:7,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',lt_airindia_office_hours:false,ta_table_ids:JSON.stringify({packages:'tpk',visas:'tvi',umrah_groups:'tum'}),
       chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
     const state={convId:'61',stage:'new'};
 
@@ -207,6 +212,11 @@ test('Airindia: a package books through its booking link when it has one, else m
     assert.equal(meta.slice(m0).filter(m=>m.interactive?.type==='cta_url').length,0,'no booking link to open');
     // ✅ Book Now / 📋 Menu go out as quick-reply buttons under the question.
     assert.ok(chatwoot.slice(c0).includes('Would you like to book this? 👇'));
+    // The package's description (Notes) goes with the PDF, as its caption.
+    assert.equal(files.length,1);
+    assert.equal(files[0].name,'Desert-Safari.pdf');
+    assert.match(files[0].caption,/^🏝️ \*Desert Safari\*[\s\S]*Pickup 3 PM from Dubai hotels\. Dune bashing, camel ride, BBQ dinner and tanoura show\./);
+    assert.equal(chatwoot.slice(c0).filter(b=>b.includes('Dune bashing')).length,1,'not sent twice');
     const bookId='TENQUIRE:packages:10';
     r=await engineHandleAirIndia(env,c,7,state,phone,'',bookId,'text');
     assert.equal(r.turn.text,'👍 Great choice — *Desert Safari*.\nPlease send your travel date, number of travellers (adults / children) and your full name.');
@@ -219,5 +229,132 @@ test('Airindia: a package books through its booking link when it has one, else m
     const cw=chatwoot.length;
     await r.turn.deliver();
     assert.ok(chatwoot.slice(cw).some(b=>/Booking request — Desert Safari[\s\S]*Farhan/.test(b)),'private note for the team');
+  }finally{ globalThis.fetch=realFetch; }
+});
+
+test('Airindia: near keywords, destinations and misspellings find catalogue items; doubtful → buttons', async()=>{
+  const { engineHandleAirIndia } = await import('./worker.js');
+  const DB=new D1Database(),env={DB,NOCODB_BASE:'https://nc.test',NOCODB_TOKEN:'nc',GEMINI_API_KEY:'k',AIRINDIA_FLOW_DELAY_MS:5,AIRINDIA_MEDIA_GAP_MS:0};
+  const packages=[
+    {Id:21,client_id:'7',name:'DESERT SAFARI BUDGET',destination:'DUBAI',currency:'AED',sell_price:35},
+    {Id:22,client_id:'7',name:'DESERT SAFARI PREMIUM',destination:'DUBAI',currency:'AED',sell_price:120},
+    {Id:23,client_id:'7',name:'AIR TOMB KALBA FARM',destination:'SHARJAH',currency:'AED',sell_price:250,keywords:'kalba, farm stay'},
+  ];
+  const visas=[{Id:31,client_id:'7',visa_country:'DUBAI',visa_type:'single_entry',duration:'30_days',adult_price:350,currency:'AED',status:'active'}];
+  const realFetch=globalThis.fetch,meta=[],quick=[],prompts=[];
+  globalThis.fetch=async(url,opts={})=>{
+    const u=String(url);
+    if(u.includes('generativelanguage.googleapis.com')){prompts.push(1);return Response.json({candidates:[{content:{parts:[{text:'{"known":false,"answer":"","book":false,"agent":false}'}]}}]});}
+    if(u.startsWith('https://nc.test/api/v2/tables/tpk/'))return Response.json({list:packages});
+    if(u.startsWith('https://nc.test/api/v2/tables/tvi/'))return Response.json({list:visas});
+    if(u.startsWith('https://nc.test/api/v2/tables/'))return Response.json({list:[]});
+    if(u.startsWith('https://graph.facebook.com/')){meta.push(JSON.parse(opts.body));return new Response('{}');}
+    if(u.startsWith('https://cw.test/')){const b=opts.body;const ca=b?.get?.('content_attributes');if(ca){const j=JSON.parse(ca);if(j.items)quick.push({text:String(b.get('content')),items:j.items.map(i=>i.value)});}return new Response('{"id":1}');}
+    return new Response('{}',{status:404});
+  };
+  try{
+    const c={Id:7,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',lt_airindia_office_hours:false,ta_table_ids:JSON.stringify({packages:'tpk',visas:'tvi',umrah_groups:'tum'}),
+      chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
+    const state={convId:'71',stage:'new'};
+    let n=0;const fresh=()=>'+91977850'+String(++n).padStart(4,'0');
+
+    // The screenshot's first message: two safari packages fit → buttons to choose, not a bare welcome.
+    let phone=fresh();
+    let r=await engineHandleAirIndia(env,c,7,state,phone,'','DESERT SAFARI','text');
+    assert.equal(r.turn.text,'Which one do you mean? 👇');
+    await r.turn.deliver();
+    assert.deepEqual(quick.at(-1).items,['TPORTAL:packages:21','TPORTAL:packages:22','AIR:menu']);
+    // Tapping one opens it.
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','TPORTAL:packages:22','text');
+    assert.match(r.turn.text,/^🏝️ \*DESERT SAFARI PREMIUM\*/);
+
+    // Clear (even misspelt) matches open the item directly.
+    phone=fresh();await engineHandleAirIndia(env,c,7,state,phone,'','hi','text');
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','Air Tomb Kalba Farm details please','text');
+    assert.match(r.turn.text,/^🏝️ \*AIR TOMB KALBA FARM\*/);
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','premium dezert safari price?','text');
+    assert.match(r.turn.text,/^🏝️ \*DESERT SAFARI PREMIUM\*/);
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','kalba farm stay?','text');
+    assert.match(r.turn.text,/^🏝️ \*AIR TOMB KALBA FARM\*/);
+
+    // A destination several items share → choose among them (buttons; a list when more than three).
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','what do you have in Dubai?','text');
+    assert.equal(r.turn.text,'Which one do you mean? 👇');
+    await r.turn.deliver();
+    assert.deepEqual(quick.at(-1).items,['TPORTAL:packages:21','TPORTAL:packages:22','TPORTAL:visas:31']);
+
+    // A lone misspelling → "Did you mean …?"
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','kalbaa','text');
+    assert.equal(r.turn.text,'Did you mean *AIR TOMB KALBA FARM*? 👇');
+
+    // Nothing in the catalogues → the AI (and silence when it doesn't know).
+    const p0=prompts.length;
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','what is the weather tomorrow','text');
+    assert.equal(prompts.length,p0+1);
+    assert.deepEqual(r,{silent:true,reason:'not-in-scope'});
+    // A flight question isn't taken for a destination's packages.
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','Dubai flight ticket price','text');
+    assert.notEqual(r?.turn?.text,'Which one do you mean? 👇');
+  }finally{ globalThis.fetch=realFetch; }
+});
+
+test('Airindia: the menu shows the agency\'s WhatsApp Menu rows (Travel Settings) and each row does its job', async()=>{
+  const { engineHandleAirIndia } = await import('./worker.js');
+  const DB=new D1Database(),env={DB,SESSION_SIGNING_KEY:'integration-secret',NOCODB_BASE:'https://nc.test',NOCODB_TOKEN:'nc',GEMINI_API_KEY:'k',AIRINDIA_FLOW_DELAY_MS:5,AIRINDIA_MEDIA_GAP_MS:0},session=await token(env.SESSION_SIGNING_KEY);
+  DB.db.exec(`CREATE TABLE attest_services (id INTEGER PRIMARY KEY, client_id INTEGER, name TEXT, service_type TEXT, country TEXT, fee REAL, currency TEXT, turnaround_time TEXT, required_docs TEXT, status TEXT)`);
+  const visas=[{Id:41,client_id:'7',visa_country:'DUBAI',visa_type:'single_entry',duration:'30_days',adult_price:350,currency:'AED',status:'active'},
+    {Id:42,client_id:'7',visa_country:'OMAN',visa_type:'single_entry',duration:'30_days',adult_price:300,currency:'AED',status:'active'}];
+  const packages=[{Id:51,client_id:'7',name:'Baku 4N/5D',destination:'Baku',currency:'AED',sell_price:1999}];
+  const realFetch=globalThis.fetch,meta=[];
+  globalThis.fetch=async(url,opts={})=>{
+    const u=String(url);
+    if(u.startsWith('https://nc.test/api/v2/tables/tvi/'))return Response.json({list:visas});
+    if(u.startsWith('https://nc.test/api/v2/tables/tpk/'))return Response.json({list:packages});
+    if(u.startsWith('https://nc.test/api/v2/tables/'))return Response.json({list:[]});
+    if(u.startsWith('https://graph.facebook.com/')){meta.push(JSON.parse(opts.body));return new Response('{}');}
+    if(u.startsWith('https://cw.test/'))return new Response('{"id":1}');
+    return new Response('{}',{status:404});
+  };
+  try{
+    const call=(path,method,body)=>worker.fetch(new Request(`https://worker.test${path}`,{method,headers:{Authorization:`Bearer ${session}`,'Content-Type':'application/json'},body:body&&JSON.stringify(body)}),env,{}).then(r=>r.json());
+    const c={Id:7,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',lt_airindia_office_hours:false,ta_table_ids:JSON.stringify({packages:'tpk',visas:'tvi',umrah_groups:'tum'}),
+      chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
+    const state={convId:'81',stage:'new'};
+
+    // WhatsApp Menu off → the built-in topics.
+    let r=await engineHandleAirIndia(env,c,7,state,'+919778600001','','hi','text');
+    await r.turn.deliver();
+    assert.ok(meta.at(-1).interactive.action.sections[0].rows.some(x=>x.id==='AIR:booking'));
+
+    // On → the agency's rows (only what it can serve: no Live Flights without the API, no empty lists).
+    const cur=await call('/live-travel/whatsapp-menu','GET');
+    await call('/live-travel/whatsapp-menu','PUT',{menu:{...cur.menu,enabled:true,button_label:'Our services'}});
+    const phone='+919778600002';
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','hi','text');
+    assert.match(r.turn.text,/^Hi 👋 Welcome to \*Tripcod\*/);
+    await r.turn.deliver();
+    const list=meta.at(-1).interactive;
+    assert.equal(list.action.button,'Our services');
+    const ids=list.action.sections.flatMap(sec=>sec.rows.map(x=>x.id));
+    assert.ok(ids.includes('TMENU:packages')&&ids.includes('TMENU:visas')&&ids.includes('TMENU:agent'),ids.join(','));
+    assert.ok(ids.includes('TMENU:flights'),'Live Flights opens the Travel Details form here, API or not');
+    assert.ok(!ids.includes('TMENU:umrah'),'nothing listed → not shown');
+
+    // Visa Services → every visa.
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','TMENU:visas','text');
+    assert.equal(r.turn.text,'🛂 We have 2 visas 👇\nTap *View list* for details.');
+    await r.turn.deliver();
+    assert.deepEqual(meta.at(-1).interactive.action.sections[0].rows.map(x=>x.id),['TPORTAL:visas:41','TPORTAL:visas:42']);
+    // Holiday Packages (typed title works too) → the packages.
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','🏝️ Holiday Packages','text');
+    assert.match(r.turn.text,/We have 1 package/);
+    // Live Flights → the Travel Details form (sent as text here: no form keys in this test).
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','TMENU:flights','text');
+    await r.turn.deliver();
+    assert.match(r.turn.text,/where from, where to/);
+    // Talk to an Agent → "our staff will call you".
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','TMENU:agent','text');
+    assert.equal(r.turn.next,'human_handover');
+    assert.equal(r.turn.text,'Sure 👍 Our staff will call you shortly 📞');
   }finally{ globalThis.fetch=realFetch; }
 });

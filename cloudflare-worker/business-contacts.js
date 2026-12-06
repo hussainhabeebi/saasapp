@@ -293,20 +293,73 @@ export function bcLogoForPdf(data,c){
 // ── Contact requests (answered from settings, not by the AI) ────────────────────────────────
 // "Contact number", "give me a staff member contact", "talk to human", "നമ്പർ തരൂ"… — a customer
 // asking how to reach a person. A message that carries a phone number is the customer sharing
-// their own, not asking for ours.
+// their own, not asking for ours. A product word on its own ("WhatsApp API price?", "works on
+// mobile?", "AI agent feature?") is a question about the product, not a contact request: it needs
+// an ask ("your number", "give me the contact", "talk to someone") or a short message made of the
+// ask alone ("Contact number", "Human please").
+// "phone number", "WhatsApp no", "contact details", "your number", "email id" — but not
+// "WhatsApp number verification", "a number for my business", "number of users" or "email support".
+const NOT_PRODUCT='(?!\\s+(?:verification|verify|api|integration|feature|marketing|broadcast|campaign|bot|business|limit|format|change|update|form|support|template|list|sync|import|migration|porting)\\b)';
+const CONTACT_NOUN='(?:(?:contact|phone|mobile|cell|whats ?app|telephone)\\s*(?:no\\.?|number|num|details?|info)\\b|(?:your|ur|yr|the|any)\\s+(?:contact|number)\\b(?!\\s+of\\b)|e-?mail\\s+(?:id|address)\\b|mail id\\b)'+NOT_PRODUCT;
 const ASK_RE=[
-  /\b(?:contact|phone|mobile|cell|whats ?app|telephone|tel)\s*(?:no\.?|number|num|details?|info)?\b/i,
-  /\b(?:number|no\.)\s*(?:pls|please|plz|share|send|give)\b|\b(?:give|send|share|need|want|get)\b[^.?!]{0,30}\b(?:number|contact|phone|email|mail id)\b/i,
-  /\b(?:talk|speak|chat|connect|call)\s+(?:to|with)\s+(?:a\s+|an\s+|your\s+|the\s+|some\s+)?(?:human|person|staff|agent|someone|somebody|team|manager|representative|executive|advisor|real person)\b/i,
-  /\b(?:human|staff member|staff|agent|representative|customer care|helpline|office number|executive)\b/i,
+  // "your WhatsApp", "ur number", "office phone no", "staff member contact"
+  new RegExp('\\b(?:your|ur|yr|office|shop|store|company|staff(?: member)?)\\s+(?:contact|phone|mobile|cell|whats ?app|telephone|number|no\\.|e-?mail|mail id)\\b'+NOT_PRODUCT,'i'),
+  // "number pls", "give me a staff member contact", "need the phone number", "send your email"
+  /\b(?:number|no\.)\s*(?:pls|please|plz)\b/i,
+  new RegExp('\\b(?:give|send|share|need|want|get)\\b[^.?!]{0,30}\\b'+CONTACT_NOUN,'i'),
+  /\b(?:talk|speak|chat|connect|call)\s+(?:me\s+)?(?:to|with)\s+(?:a\s+|an\s+|your\s+|the\s+|some\s+)?(?:human|person|staff|agent|someone|somebody|team|manager|representative|executive|advisor|real person|owner)\b/i,
+  /\b(?:customer care|helpline|office number|contact person)\b/i,
   /(?:നമ്പർ|നമ്പര്|നംബർ|ബന്ധപ്പെട|കോൺടാക്ട|കോണ്ടാക്ട|വിളിക്ക|സ്റ്റാഫ്|ആളുമായി)/u,
   /(?:رقم|اتصال|تواصل|موظف|الهاتف)/u,
   /(?:नंबर|नम्बर|संपर्क|कॉन्टैक्ट|फोन|स्टाफ)/u,
 ];
+// A message of a few words that is only the ask: "Contact number", "Contact?", "Phone no pls",
+// "Human please", "Agent". Not a question about the product ("Do you have agents?", "Phone case price?").
+const SHORT_ASK_RE=/\b(?:contact|human|staff|agent|representative|executive|manager|(?:phone|mobile|cell|whats ?app)\s*(?:no\.?|number|num))\b/i;
+const SHORT_NOT_RE=/^(?:do|does|did|is|are|can|could|will|would|what|which|how|why|when|where)\b|\b(?:price|cost|rate|fee|charges?|pricing|how much|plan|case|cover|charger)\b/i;
 const NOT_ASK_RE=/\b(?:i(?:'ll| will)\s+(?:contact|call)|will call you|contact you|call you back|contact lens|my (?:number|phone|mobile|contact|whatsapp)(?:\s+(?:no\.?|number))?\s+is)\b/i;
 export function bcIsContactRequest(text){
   const t=String(text||'').trim();
   if(!t||t.length>300) return false;
   if(bcPhonesIn(t).length||NOT_ASK_RE.test(t)) return false;
-  return ASK_RE.some(re=>re.test(t));
+  if(ASK_RE.some(re=>re.test(t))) return true;
+  return t.split(/\s+/).length<=4 && SHORT_ASK_RE.test(t) && !SHORT_NOT_RE.test(t);
+}
+
+// ── Contact reply that reads like a person ───────────────────────────────────────────────────
+// Words that only make up the ask itself ("can you please send me your contact number sir").
+const ASK_FILLER=new Set(('a an the i im i\'m me my you your ur yr u is are am was be can could would will may might please pls plz '
+  +'kindly sir madam maam mam bro hi hello hey ok okay thanks thank yes also and or so just to for of on in at with from '
+  +'give send share need want get have has there any do does tell what whats which how where who whom reach '
+  +'contact contacts number numbers no num phone mobile cell whatsapp telephone tel details detail info email e-mail mail id address '
+  +'talk speak chat connect call calling someone somebody anyone person people human staff member agent team manager '
+  +'representative executive advisor owner real customer care helpline office directly direct possible available now').split(' '));
+// True when the message is only the ask ("Contact number", "give me a staff member contact"), false
+// when it also asks something else ("price of the gold plan? and send your number") — then the AI
+// answers that first and the contact follows. Messages in other scripts count as only the ask.
+export function bcContactAskOnly(text){
+  const t=String(text||'').toLowerCase();
+  if(/[^\x00-\x7F‘’]/.test(t.replace(/[\u{1F000}-\u{1FFFF}☀-➿️]/gu,''))) return true;
+  const rest=t.split(/[^a-z'0-9-]+/).filter(w=>w.length>=3 && !ASK_FILLER.has(w));
+  return rest.length<3;
+}
+// The fixed reply to a contact request: a warm first line naming who will help, then only the ways
+// to reach them, copied exactly from settings. The first line changes with the customer's message so
+// asking twice doesn't get the very same sentence. null when there is nothing to share.
+export function bcContactReply(data,text){
+  if(!data||data.handover_contact===false) return null;
+  const d=bcPickDepartment(data,text);
+  const pick=arr=>arr[[...String(text||'')].reduce((h,ch)=>(h*31+ch.codePointAt(0))>>>0,7)%arr.length];
+  if(d){
+    const name=String(d.name||'').trim(), person=String(d.person||'').trim();
+    const team=name?(/\bteam$/i.test(name)?`our ${name}`:`our ${name} team`):'our team';
+    const who=person?`${person} from ${team}`:team;
+    const lines=[d.phone?`📞 ${d.phone}${d.whatsapp?' (call or WhatsApp)':''}`:'',d.email?`✉️ ${d.email}`:'',d.hours?`🕘 Available ${d.hours}`:''].filter(Boolean);
+    if(!lines.length) return null;
+    const Who=who[0].toUpperCase()+who.slice(1);
+    const lead=pick([`Of course! ${Who} will be happy to help you 😊`,`Sure! You can reach ${who} directly:`,`Happy to help! ${Who} can take care of this for you:`]);
+    return {lead, lines:lines.join('\n')};
+  }
+  const card=bcContactCard(data,text);
+  return card?{lead:pick(['Of course! You can reach us here 😊','Sure! Here is how to reach us:','Happy to help! You can reach us here:']), lines:card}:null;
 }

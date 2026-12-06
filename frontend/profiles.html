@@ -8,6 +8,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="travel-kit.css?v=2">
+<script src="travel-kit.js?v=2"></script>
 <!-- 👤 Profiles (Dashboard → 👤 Profiles) — travel agency and hospitality accounts only.
      One profile per traveller / guest, kept across bookings: personal details, preferences and
      documents (passport, visa, residence permit…) with expiry status; reminders before documents
@@ -122,7 +124,7 @@ main{padding:20px 16px 40px}
   <div class="stats" id="stats"></div>
   <div class="tabs" id="tabs" role="tablist"></div>
   <div class="toolbar" id="toolbar"></div>
-  <div class="list" id="list"><div class="empty">Loading…</div></div>
+  <div class="list" id="list"><div class="tk-skel" aria-label="Loading" role="status"><i class="r"></i><i class="r"></i><i class="r"></i><i class="r"></i></div></div>
 </div></main>
 
 <!-- Profile sheet -->
@@ -133,6 +135,7 @@ main{padding:20px 16px 40px}
       <h4>🛂 Documents <button class="btn sm sec" onclick="openDoc(null)" style="margin-left:auto">＋ Add document</button></h4>
       <div id="docForm" class="docform hidden"></div>
       <div class="list" id="docList"></div>
+      <div id="uoHist"></div>
       <h4><button class="btn sm sec" onclick="toggleAudit()">🕑 Activity log</button></h4>
       <div class="audit hidden" id="auditBox"></div>
     </div>
@@ -197,10 +200,12 @@ const WHO=GUEST?'guest':'traveller', WHOS=GUEST?'guests':'travellers';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function toast(t){const el=$('toast');el.textContent=t;el.classList.remove('hidden');clearTimeout(toast._t);toast._t=setTimeout(()=>el.classList.add('hidden'),2800)}
-const DOC_TYPES={passport:'🛂 Passport',visa:'🎫 Visa',residence:'🪪 Residence permit / Iqama / Emirates ID',national_id:'🆔 National ID',driving_licence:'🚗 Driving licence',insurance:'🛡️ Travel insurance',vaccination:'💉 Vaccination certificate',other:'📄 Other'};
+const DOC_TYPES={passport:'🛂 Passport',visa:'🎫 Visa',residence:'🪪 Residence permit / Iqama / Emirates ID',national_id:'🆔 National ID',driving_licence:'🚗 Driving licence',insurance:'🛡️ Travel insurance',vaccination:'💉 Vaccination certificate',photo:'🖼️ Passport-size photo',ticket:'✈️ Air ticket',birth_certificate:'👶 Birth certificate',marriage_certificate:'💍 Marriage certificate',other:'📄 Other'};
 const STATUS={valid:'Valid',expiring:'Expiring',expired:'Expired',renewal:'Renewal in progress',replaced:'Replaced',no_expiry:'No expiry'};
 const TABS=[['profiles','👥 Profiles'],['reminders','🔔 Reminders'],['expiring','⏳ Expiring documents'],['occasions','🎂 Birthdays & anniversaries']];
+if(!GUEST) TABS.splice(1,0,['due','📋 Documents due']);   // 🧳 Traveller Vault (travel agencies): bookers still missing documents
 const PROFILE_FIELDS=['title','first_name','last_name','gender','date_of_birth','anniversary','nationality','phone','whatsapp','email','family_group','relation','address','meal','seat','room','frequent_flyer','emergency_contact','notes'];
+let due=null,dueDays='90',chaseOut=[];
 let profiles=[],reminders=[],today=new Date().toISOString().slice(0,10),tab='profiles',editing=null,editingDoc=null,remView='open',expWin='180',q='',group='';
 try{tab=localStorage.getItem('lv_profiles_tab')||'profiles'}catch(e){}
 if(!TABS.some(([k])=>k===tab)) tab='profiles';
@@ -216,12 +221,17 @@ async function api(path,opts={}){
   if(!r.ok||d.error){const e=new Error(d.error||'HTTP '+r.status);e.status=r.status;e.data=d;throw e}
   return d;
 }
+// ⚡ The last list shows at once (this browser's copy), then the fresh one replaces it.
+const SNAP_KEY=`lv_profiles_snap_${params.get('client')||''}_${GUEST?'g':'t'}`;
 async function load(manual){
+  if(!manual&&!profiles.length){ try{ const c=JSON.parse(localStorage.getItem(SNAP_KEY)||'null'); if(c&&c.profiles){ profiles=c.profiles; reminders=c.reminders||[]; today=c.today||today; draw(); } }catch(e){} }
   try{
+    if(!GUEST) loadDue();
     const [p,r]=await Promise.all([api('/profiles'),api('/profiles/reminders')]);
     profiles=p.profiles||[];today=p.today||today;reminders=r.reminders||[];
     draw();if(manual)toast('Up to date');
-  }catch(e){$('list').innerHTML=`<div class="empty"><b>Could not load profiles</b>${esc(e.message)}</div>`}
+    try{ localStorage.setItem(SNAP_KEY,JSON.stringify({profiles,reminders,today})); }catch(e){}
+  }catch(e){ if(!profiles.length) $('list').innerHTML=TK.state({...TK.errorText(e),action:{label:'Try again',fn:()=>load(true)}}); else toast('Showing saved list — '+e.message); }
 }
 const fmt=d=>d?new Date(d+'T00:00:00').toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}):'';
 const fmtMd=d=>d?new Date('2000-'+(d.length>5?d.slice(5):d)+'T00:00:00').toLocaleDateString(undefined,{day:'numeric',month:'short'}):'';
@@ -247,10 +257,10 @@ function draw(){
   $('stats').innerHTML=[[profiles.length,GUEST?'Guest profiles':'Traveller profiles','profiles',''],[open,'Open reminders','reminders',open?'warn':''],
     [expiring,'Documents expiring','expiring',expiring?'warn':''],[expired,'Documents expired','expiring',expired?'bad':''],[occasions(30).length,'Birthdays & anniversaries (30 days)','occasions','']]
     .map(([n,l,t,c])=>`<button class="stat ${c}" onclick="setTab('${t}')"><b>${n}</b><span>${esc(l)}</span></button>`).join('');
-  const count={profiles:profiles.length,reminders:open,expiring:expiring+expired,occasions:occasions(30).length};
+  const count={profiles:profiles.length,reminders:open,expiring:expiring+expired,occasions:occasions(30).length,due:due?due.length:'…'};
   $('tabs').innerHTML=TABS.map(([k,l])=>`<button role="tab" aria-selected="${k===tab}" class="${k===tab?'on':''}" onclick="setTab('${k}')">${l}<small>${count[k]}</small></button>`).join('');
   drawToolbar();
-  ({profiles:drawProfiles,reminders:drawReminders,expiring:drawExpiring,occasions:drawOccasions})[tab]();
+  ({profiles:drawProfiles,reminders:drawReminders,expiring:drawExpiring,occasions:drawOccasions,due:drawDue})[tab]();
   $('groupList').innerHTML=[...new Set(profiles.map(p=>p.family_group).filter(Boolean))].map(g=>`<option value="${esc(g)}">`).join('');
 }
 function setTab(k){tab=k;try{localStorage.setItem('lv_profiles_tab',k)}catch(e){}draw()}
@@ -261,20 +271,63 @@ function drawToolbar(){
     ${groups.length?`<select onchange="group=this.value;drawProfiles()" aria-label="Family / group"><option value="">All families & groups</option>${groups.map(g=>`<option ${g===group?'selected':''}>${esc(g)}</option>`).join('')}</select>`:''}`;
   else if(tab==='reminders') tb.innerHTML=`<select onchange="remView=this.value;drawReminders()" aria-label="Show"><option value="open" ${remView==='open'?'selected':''}>Open</option><option value="done" ${remView==='done'?'selected':''}>Done in the last 7 days</option></select>`;
   else if(tab==='expiring') tb.innerHTML=`<select onchange="expWin=this.value;drawExpiring()" aria-label="Window"><option value="30" ${expWin==='30'?'selected':''}>Next 30 days</option><option value="90" ${expWin==='90'?'selected':''}>Next 90 days</option><option value="180" ${expWin==='180'?'selected':''}>Next 6 months</option><option value="365" ${expWin==='365'?'selected':''}>Next 12 months</option></select>`;
+  else if(tab==='due') tb.innerHTML=`<select onchange="dueDays=this.value;loadDue()" aria-label="Trips within">${[['30','Trips in the next 30 days'],['90','Trips in the next 90 days'],['365','Trips in the next 12 months']].map(([v,l])=>`<option value="${v}" ${v===dueDays?'selected':''}>${l}</option>`).join('')}</select>
+    ${(due||[]).length?`<button class="btn sm" onclick="chaseDue((due||[]).map(r=>r.lead_id))">📨 Chase all (${due.length})</button>`:''}`;
   else tb.innerHTML='';
+}
+/* ── 📋 Documents due (Traveller Vault, /travellers/due + /travellers/chase) ── */
+async function loadDue(){
+  try{ due=(await api('/travellers/due?days='+dueDays)).rows||[]; }
+  catch(e){ due=[]; if(e.status===403){ const i=TABS.findIndex(([k])=>k==='due'); if(i>=0) TABS.splice(i,1); if(tab==='due') tab='profiles'; } }
+  draw();
+}
+const DOCN={passport:'passport',photo:'photo',vaccination:'vaccination',visa:'visa'};
+function drawDue(){
+  if(due===null){$('list').innerHTML='<div class="empty"><b>Loading…</b></div>';return}
+  const out=chaseOut.length?`<div class="card" style="display:block"><b>Chase results</b>${chaseOut.map(r=>`<div class="sub">${esc(r.name||'#'+r.lead_id)} — ${r.status==='sent'?'📨 sent':r.status==='window_closed'?`24-hour window closed${r.wa_link?` · <a href="${esc(r.wa_link)}" target="_blank" rel="noopener">send from WhatsApp</a>`:''}`:r.status==='nothing_missing'?'nothing missing':esc(r.status)}</div>`).join('')}<button class="btn sm sec" style="margin-top:6px" onclick="chaseOut=[];drawDue()">Close</button></div>`:'';
+  if(!due.length){$('list').innerHTML=out+`<div class="empty"><b>All documents in</b>Bookings with travellers linked in Chats show here while a passport, photo or other required document is missing or has a problem.</div>`;return}
+  $('list').innerHTML=out+due.map(r=>`<div class="card"><div class="av">🧳</div><div class="main">
+    <h3>${esc(r.name||r.phone||'Booking')} <small style="font-weight:400">· ${r.ready}/${r.total} ready</small></h3>
+    <div class="sub">${r.trip&&r.trip.depart?'🗓️ '+esc(fmt(r.trip.depart))+(r.trip.ret?' → '+esc(fmt(r.trip.ret)):''):'No travel dates yet'}${r.trip&&r.trip.destination?' · '+esc(r.trip.destination):''}${r.window_open?'':' · 24-hour window closed'}</div>
+    ${r.travellers.filter(t=>t.missing.length||t.issues.length).map(t=>`<div class="sub">• <b>${esc(t.name)}</b>${t.missing.length?' — missing '+esc(t.missing.map(m=>DOCN[m]||(DOC_TYPES[m]||m).replace(/^\S+\s/,'').toLowerCase()).join(', ')):''}${t.issues.length?' — ⚠ '+esc(t.issues.join(' · ')):''}</div>`).join('')}
+    </div><div class="acts"><button class="btn sm" onclick="chaseDue([${r.lead_id}])">📨 Chase</button><button class="btn sm sec" onclick="openChat(${r.lead_id})">Open chat</button></div></div>`).join('');
+}
+async function chaseDue(ids){
+  if(!ids.length) return;
+  if(ids.length>1&&!confirm(`Send one WhatsApp message to each of ${ids.length} bookers listing the documents still missing? Chats outside the 24-hour window get a WhatsApp link instead.`)) return;
+  try{
+    const d=await api('/travellers/chase',{method:'POST',body:JSON.stringify({lead_ids:ids})});
+    const names=new Map((due||[]).map(r=>[r.lead_id,r.name]));
+    chaseOut=(d.results||[]).map(r=>({...r,name:names.get(r.lead_id)||''}));
+    toast(`📨 Sent ${d.sent} of ${ids.length}`);
+    drawDue();
+  }catch(e){toast(e.message)}
 }
 function docPill(d){return `<span class="pill st-${esc(d.status)}" title="${esc(STATUS[d.status]||'')}${d.expiry_date?' · expires '+esc(fmt(d.expiry_date)):''}">${esc(docName(d))}${d.expiry_date&&d.status!=='valid'?' · '+esc(d.status==='expired'?'expired':inDays(d.days_left)):''}</span>`}
 function drawProfiles(){
   const s=q.trim().toLowerCase();
   let list=profiles.filter(p=>(!group||p.family_group===group)&&(!s||`${p.name} ${p.phone} ${p.whatsapp} ${p.email} ${p.nationality} ${p.family_group}`.toLowerCase().includes(s)));
-  if(!profiles.length){$('list').innerHTML=`<div class="empty"><b>No ${WHO} profiles yet</b>Add a ${WHO} once — passport, visa and preferences are then ready for every booking.<br><br><button class="btn" onclick="openProfile(null)">＋ New ${WHO}</button></div>`;return}
-  if(!list.length){$('list').innerHTML='<div class="empty">No profiles match.</div>';return}
+  if(!profiles.length){$('list').innerHTML=TK.state({icon:'👤',title:`No ${WHO} profiles yet`,text:`Add a ${WHO} once — passport, visa and preferences are then ready for every booking. Umrah & Visa Ops adds them on its own.`,action:{label:`＋ New ${WHO}`,fn:()=>openProfile(null)}});return}
+  if(!list.length){$('list').innerHTML=TK.state({icon:'🔎',title:'No profiles match',text:'Try another name or number, or clear the search.',action:{label:'Clear search',fn:()=>{q='';group='';draw();}}});return}
   $('list').innerHTML=list.map(p=>{
     const meta=[p.age!=null?`${p.age} yrs`:'',p.nationality,p.whatsapp||p.phone,p.email].filter(Boolean).map(esc).join(' · ');
     const bd=p.next_birthday&&p.next_birthday.days<=30?`<span class="pill st-renewal">🎂 ${inDays(p.next_birthday.days)}</span>`:'';
-    return `<div class="card click" onclick="openProfile(${p.id})"><div class="av">${esc(initials(p.name))}</div><div class="main">
+    return `<div class="card click" data-id="${p.id}" onclick="openProfile(${p.id})"><div class="av">${esc(initials(p.name))}</div><div class="main">
       <h3>${esc(p.name)}</h3><div class="sub">${meta||'&nbsp;'}</div>
       <div class="tags">${p.family_group?`<span class="pill">👪 ${esc(p.family_group)}${p.relation?' · '+esc(p.relation):''}</span>`:''}${bd}${p.docs.filter(live).map(docPill).join('')||'<span class="pill">No documents yet</span>'}</div></div></div>`}).join('');
+  profilesBulk(list);
+}
+// Bulk actions on the list: message, export, print.
+function profilesBulk(list){
+  const byId=id=>profiles.find(p=>String(p.id)===String(id));
+  const cols=['Name','Nationality','Mobile','Email','Family group','Passport','Passport expiry','Documents needing attention'];
+  const row=p=>{ const pp=p.docs.find(d=>d.type==='passport'&&d.status!=='replaced'); return [p.name,p.nationality||'',p.whatsapp||p.phone||'',p.email||'',p.family_group||'',pp?.number_masked||'',pp?.expiry_date||'',p.docs.filter(d=>live(d)&&['expiring','expired','renewal'].includes(d.status)).map(docName).join('; ')]; };
+  TK.bulk({root:$('list'), key:'pp', items:'.card[data-id]', id:el=>el.dataset.id, barHost:$('list').parentNode,
+    actions:[
+      {label:'💬 Message', run:ids=>TK.message(ids.map(byId).filter(Boolean).map(p=>({name:p.first_name||p.name,phone:p.whatsapp||p.phone})).filter(c=>c.phone||true),'Hi {name}, ',{cc:''}), clear:false},
+      {label:'⬇️ Export', run:ids=>TK.exportCsv(`${WHOS}-${today}`,cols,ids.map(byId).filter(Boolean).map(row)), clear:false},
+      {label:'🖨️ Print', run:ids=>TK.print(`${WHOS[0].toUpperCase()+WHOS.slice(1)} (${ids.length})`,cols,ids.map(byId).filter(Boolean).map(row)), clear:false},
+    ]});
 }
 function waLink(phone,text){const d=String(phone||'').replace(/\D/g,'').replace(/^00/,'');return d.length>=8?`https://wa.me/${d}?text=${encodeURIComponent(text)}`:''}
 function drawReminders(){
@@ -361,9 +414,10 @@ async function saveProfile(force){
 function upsert(p){const i=profiles.findIndex(x=>x.id===p.id);if(i>=0)profiles[i]=p;else profiles.unshift(p);draw()}
 async function reloadReminders(){try{reminders=(await api('/profiles/reminders')).reminders||[];draw()}catch(e){}}
 async function deleteProfile(){
-  if(!editing||!confirm(`Delete ${editing.name}'s profile and all their documents? This cannot be undone.`))return;
-  try{await api('/profiles',{method:'DELETE',body:JSON.stringify({id:editing.id})});profiles=profiles.filter(p=>p.id!==editing.id);reminders=reminders.filter(r=>r.profile_id!==editing.id);closeProfile();draw();toast('Profile deleted')}
-  catch(e){$('pMsg').textContent=e.message}
+  if(!editing) return; const gone=editing; closeProfile();
+  if(!await TK.undoWait(`Deleting ${gone.name}'s profile and documents…`)) return;
+  try{await api('/profiles',{method:'DELETE',body:JSON.stringify({id:gone.id})});profiles=profiles.filter(p=>p.id!==gone.id);reminders=reminders.filter(r=>r.profile_id!==gone.id);draw();toast('Profile deleted')}
+  catch(e){toast(e.message)}
 }
 function drawDocs(){
   const docs=[...editing.docs].sort((a,b)=>(a.status==='replaced')-(b.status==='replaced')||String(a.expiry_date||'9').localeCompare(String(b.expiry_date||'9')));
@@ -371,8 +425,26 @@ function drawDocs(){
       <b>${esc(docName(d))}</b>
       <div class="sub">${d.has_number?`<span class="num" id="num${d.id}">${esc(d.number_masked)}</span> <button class="btn sm sec" style="height:24px" onclick="reveal(${d.id},this)">👁 Show</button> · `:''}${d.issuing_country?esc(d.issuing_country)+' · ':''}${d.issue_date?'issued '+esc(fmt(d.issue_date))+' · ':''}${d.expiry_date?'expires '+esc(fmt(d.expiry_date)):'no expiry date'}${d.notes?' · '+esc(d.notes):''}</div></div>
       <span class="pill st-${esc(d.status)}">${esc(STATUS[d.status])}${d.expiry_date&&d.status!=='replaced'?' · '+esc(d.days_left<0?`${-d.days_left}d ago`:inDays(d.days_left)):''}</span>
-      <div class="acts"><button class="btn sm sec" onclick="openDoc(${d.id})">Edit</button></div></div>`).join(''):'<div class="sub">No documents yet.</div>';
+      <div class="acts">${d.file_key||d.uo_visa_id&&d.has_copy?`<button class="btn sm sec" onclick="openCopy(${d.id})" title="Copy saved from Umrah &amp; Visa Ops">📎 Copy</button>`:''}<button class="btn sm sec" onclick="openDoc(${d.id})">Edit</button></div></div>`).join(''):'<div class="sub">No documents yet.</div>';
+  drawUmrah();
 }
+// 🕌 Umrah & Visa Ops: copies saved there (passport scan, visa copy) and this traveller's trips and visas.
+async function openCopy(docId){
+  const d=editing?.docs.find(x=>x.id===docId); if(!d) return;
+  const url=d.file_key?`/umrah-ops/plus/scan?key=${encodeURIComponent(d.file_key)}`:`/umrah-ops/visas/file?id=${d.uo_visa_id}`;
+  try{ const r=await fetch(WORKER_BASE+url,{headers:{'Authorization':'Bearer '+sessionToken}}); if(!r.ok) throw new Error((await r.json().catch(()=>({}))).error||'HTTP '+r.status);
+    const u=URL.createObjectURL(await r.blob()); window.open(u,'_blank'); setTimeout(()=>URL.revokeObjectURL(u),60000); }catch(e){ toast(e.message); }
+}
+async function drawUmrah(){
+  const box=$('uoHist'); if(!box||!editing) return; const id=editing.id;
+  let h; try{ h=await api('/umrah-ops/plus/traveller?profile_id='+id); }catch(e){ box.innerHTML=''; return; }
+  if(!editing||editing.id!==id) return;
+  if(!h.bookings.length&&!h.visas.length){ box.innerHTML=''; return; }
+  const st=s=>`<span class="pill">${esc(String(s||'').replace(/_/g,' '))}</span>`;
+  box.innerHTML=`<h4>🕌 Umrah trips &amp; visas</h4><div class="list">${h.bookings.map(b=>`<div class="doc"><div class="main"><b>${esc(b.package)} · ${esc(fmt(b.depart_date))}</b><div class="sub">Booking ${esc(b.ref)}${b.return_date?' · back '+esc(fmt(b.return_date)):''}</div></div>${st(b.status)}</div>`).join('')}
+    ${h.visas.map(v=>`<div class="doc"><div class="main"><b>🎫 ${esc(v.visa_type||'Visa')}</b><div class="sub">${esc(v.ref)}${v.visa_number?' · no. '+esc(v.visa_number):''}${v.valid_until?' · valid until '+esc(fmt(v.valid_until)):''}</div></div>${st(v.visa_status)}${v.has_file?`<button class="btn sm sec" onclick="openVisaCopy(${v.id})">📎 Copy</button>`:''}</div>`).join('')}</div>`;
+}
+async function openVisaCopy(id){ try{ const r=await fetch(WORKER_BASE+`/umrah-ops/visas/file?id=${id}`,{headers:{'Authorization':'Bearer '+sessionToken}}); if(!r.ok) throw new Error('HTTP '+r.status); const u=URL.createObjectURL(await r.blob()); window.open(u,'_blank'); setTimeout(()=>URL.revokeObjectURL(u),60000); }catch(e){ toast(e.message); } }
 async function reveal(id,btn){
   const el=$('num'+id);if(!el)return;
   if(btn.dataset.on){const d=editing.docs.find(x=>x.id===id);el.textContent=d.number_masked;btn.textContent='👁 Show';delete btn.dataset.on;return}
@@ -420,9 +492,10 @@ async function saveDoc(force){
   }finally{if(btn.isConnected)btn.disabled=false}
 }
 async function deleteDoc(){
-  if(!editingDoc||!confirm('Delete this document?'))return;
-  try{const d=await api('/profiles/documents',{method:'DELETE',body:JSON.stringify({id:editingDoc.id})});upsert(d.profile);editing=d.profile;closeDoc();drawDocs();reloadReminders();toast('Document deleted')}
-  catch(e){$('dMsg').textContent=e.message}
+  if(!editingDoc) return; const doc=editingDoc; closeDoc();
+  if(!await TK.undoWait('Deleting this document…')) return;
+  try{const d=await api('/profiles/documents',{method:'DELETE',body:JSON.stringify({id:doc.id})});upsert(d.profile);editing=d.profile;closeDoc();drawDocs();reloadReminders();toast('Document deleted')}
+  catch(e){toast(e.message)}
 }
 async function toggleAudit(){
   const box=$('auditBox');if(!box.classList.contains('hidden')){box.classList.add('hidden');return}
@@ -460,7 +533,11 @@ async function runCheck(){
 
 document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;if(!$('cOv').classList.contains('hidden'))closeCheck();else if(!$('pOv').classList.contains('hidden'))closeProfile()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&sessionToken&&$('pOv').classList.contains('hidden'))load()});
-if(!sessionToken){$('list').innerHTML='<div class="empty"><b>Please sign in</b>Open this page from your Leadvyne dashboard.</div>'}
+// ✈️ Travel kit: shared look in the travel workspace (hospitality keeps its own), Ctrl + K, search results.
+if(!GUEST) TK.theme();
+TK.searchKey();
+TK.onOpen(async m=>{ if(m.kind!=='profile') return; for(let i=0;i<60&&!profiles.some(p=>p.id===Number(m.id));i++){ if(i===8) await load(true); await new Promise(r=>setTimeout(r,250)); } if(tab!=='profiles') setTab('profiles'); openProfile(Number(m.id)); });
+if(!sessionToken){$('list').innerHTML=TK.state({icon:'🔒',title:'Please sign in',text:'Open this page from your Leadvyne dashboard.'})}
 else load();
 </script>
 </body>

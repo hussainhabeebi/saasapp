@@ -40,7 +40,7 @@ async function open(page, calls) {
     if (url.endsWith('/broadcast/media') && req.method() === 'POST') { up++; return json({ ok: true, key: `bcmedia/42/k${up}aaaaaaaaaaaaaaaaaaa.png`, format: 'IMAGE', url: `https://w.test/broadcast/media/bcmedia/42/k${up}aaaaaaaaaaaaaaaaaaa.png` }); }
     if (url.includes('/broadcast/template-media')) return json({ ok: true, media: { summer_rooms: { cards: ['https://w.test/broadcast/media/a.png', 'https://w.test/broadcast/media/b.png'] } } });
     if (url.includes('/broadcast/templates') && req.method() === 'GET') return json({ ok: true, templates: [CAROUSEL, IMAGE_TPL] });
-    if (req.method() === 'POST' && (url.endsWith('/broadcast/templates') || url.endsWith('/broadcast/send-rich-template'))) { calls.push({ url, body: req.postDataJSON() }); return json({ ok: true }); }
+    if (req.method() === 'POST' && (url.endsWith('/broadcast/templates') || url.endsWith('/broadcast/jobs'))) { calls.push({ url, body: req.postDataJSON() }); return json({ ok: true, job: { id: 1 } }); }
     return json({});
   });
   await page.goto(pageUrl);
@@ -113,16 +113,17 @@ test('broadcast a carousel: saved card images, personalised card variable, sent 
   await page.evaluate(() => { selectAllMeta(); });
   page.on('dialog', (d) => d.accept());
   await page.locator('#tplSendBtn').click();
-  await expect(page.locator('#tplProgLabel')).toContainText('Done — 2 sent');
-  expect(calls.length).toBe(2);
-  const b = calls.find((c) => c.body.lead_id === 1).body;
-  expect(b.phone).toBe('919800000001');
-  expect(b.vars).toEqual(['Asha']);
+  // Sending runs on the server (/broadcast/jobs): one job for both leads, personalised per lead there.
+  await expect(page.locator('#tplSendStatus')).toContainText('Scheduled');
+  expect(calls.length).toBe(1);
+  const b = calls[0].body;
+  expect(b.rich).toBe(true);
   expect(b.template.name).toBe('summer_rooms');
-  expect(b.cards).toEqual([
-    { media_url: 'https://w.test/broadcast/media/a.png', vars: ['Asha'] },
-    { media_url: 'https://w.test/broadcast/media/b.png', vars: [] },
-  ]);
+  expect(b.vars).toEqual(['{{name}}']);
+  expect(b.recipients.map((r) => r.phone)).toEqual(['919800000001', '919800000002']);
+  expect(b.recipients[0]).toMatchObject({ lead_id: 1, name: 'Asha' });
+  expect(b.cards.map((c) => c.media_url)).toEqual(['https://w.test/broadcast/media/a.png', 'https://w.test/broadcast/media/b.png']);
+  expect(b.cards[0].vars).toEqual(['{{name}}']);
 });
 
 test('image template without a saved image asks for one before sending', async ({ page }) => {
@@ -141,6 +142,6 @@ test('image template without a saved image asks for one before sending', async (
   await expect(page.locator('#richPreview img')).toBeVisible();
   page.on('dialog', (d) => d.accept());
   await page.locator('#tplSendBtn').click();
-  await expect(page.locator('#tplProgLabel')).toContainText('Done — 2 sent');
+  await expect(page.locator('#tplSendStatus')).toContainText('Scheduled');
   expect(calls[0].body.header_media_url).toBe('https://w.test/broadcast/media/bcmedia/42/k1aaaaaaaaaaaaaaaaaaa.png');
 });

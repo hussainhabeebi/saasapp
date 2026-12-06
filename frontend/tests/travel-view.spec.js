@@ -61,6 +61,29 @@ test.describe('travel workspace', () => {
     await expect(home).toContainText('Dubai');
   });
 
+  test('Today → Inquiry analytics: period, filters, conversion and drill-down', async ({ page }) => {
+    await openTravel(page, { industry: 'travel', ta_enabled: 'Yes' });
+    // @ts-ignore
+    await page.evaluate(({ y }) => {
+      localStorage.removeItem('lv_tva_filters');
+      _tva = { period: 'week', from: '', to: '', source: '', cat: '', agent: '', outcome: '' };
+      allLeads.push({ Id: 9, Name: 'Won one', Date: y, Stage: 'won', ServiceCategory: 'Visa' });
+      _taBookings.push({ Id: 7, lead_id: 1, status: 'quoted', sell_price: 900 });
+      tvaSet('period', '7');
+    }, { y: iso(-1) });
+    const card = page.locator('#tvAnalytics');
+    const tile = (l) => card.locator('.tva-tile', { has: page.locator('.tva-tlbl', { hasText: new RegExp('^' + l + '$') }) }).locator('.tva-tval');
+    await expect(tile('Inquiries')).toHaveText('3');
+    await expect(tile('Quoted')).toHaveText('2'); // Asha has a Trip, the won lead counts as quoted
+    await expect(tile('Conversion')).toHaveText('33%');
+    await card.locator('select[aria-label="Category"]').selectOption('Visa');
+    await expect(tile('Inquiries')).toHaveText('1');
+    await card.locator('.tva-clear').click();
+    await card.locator('.tva-seg button', { hasText: 'Today' }).click();
+    await expect(tile('Inquiries')).toHaveText('2');
+    await expect(card).toContainText('Suggestions');
+  });
+
   test('departures calendar shows a booking\'s return day', async ({ page }) => {
     await openTravel(page, { industry: 'travel', ta_enabled: 'Yes' });
     // @ts-ignore
@@ -241,4 +264,107 @@ test('travel lead form and Leads filter list every service category', async ({ p
   // Re-applying the theme (e.g. after saving Business Setup) must not duplicate the options.
   await page.evaluate(() => { /* @ts-ignore */ applyTheme('travel'); });
   await expect(page.locator('#fServiceCategory option')).toHaveCount(expected.length + 1);
+});
+
+test('Ctrl + K searches Trips, Umrah and Travellers and opens the record in its tab', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const searched = [];
+  await openTravel(page, { industry: 'travel', ta_enabled: 'Yes', umrah_ops_enabled: 'Yes', client_name: 'Acme Travels' });
+  await page.route('**/travel/search*', route => { searched.push(new URL(route.request().url()).searchParams.get('q'));
+    return route.fulfill({ json: { q: 'fath', groups: [
+      { key: 'umrah', label: 'Umrah bookings', items: [{ title: 'UB-000012 · Fathima Sooppy', sub: '5 days · 2026-11-30', badge: 'confirmed', open: { page: 'tvumrahops', kind: 'booking', id: 12 } }] },
+      { key: 'travellers', label: 'Travellers', items: [{ title: 'FATHIMA SOOPPY', sub: 'India · +974 5550 1111', open: { page: 'profiles', kind: 'profile', id: 3 } }] }] } }); });
+  await expect(page.locator('#tvSearchBtn')).toBeVisible();
+  await page.keyboard.press('Control+k');
+  const pal = page.locator('.tk-pal');
+  await expect(pal).toBeVisible();
+  await pal.locator('input').fill('fath');
+  await expect(pal.locator('.gh')).toHaveText(['Umrah bookings', 'Travellers']);
+  await expect(pal.locator('.it').first()).toContainText('UB-000012');
+  expect(searched).toContain('fath');
+  await page.keyboard.press('Enter');
+  await expect(pal).toHaveCount(0);
+  // The Umrah tab opens (the open request into the frame is covered in umrah-ops.spec.js: file:// pages can't share an origin here).
+  await expect(page.locator('#tvUmrahOpsFrame')).toBeVisible();
+  await expect(page.locator('#travelNav')).toContainText('Operations');
+  // Recent searches are offered next time.
+  await page.click('#tvSearchBtn');
+  await expect(page.locator('.tk-pal .gh')).toHaveText(['Recent']);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.tk-pal')).toHaveCount(0);
+});
+
+// Regression: east of UTC, tvAddDays(d, 1) used to return d itself, so the analytics per-day loop
+// never ended and froze the dashboard on load (India). Run the Today page in non-UTC zones.
+for (const tz of ['Asia/Kolkata', 'Asia/Dubai', 'America/New_York']) {
+  test.describe(`travel Today in ${tz}`, () => {
+    test.use({ timezoneId: tz, viewport: { width: 1400, height: 900 } });
+    test('loads without hanging and adds days correctly', async ({ page }) => {
+      await openTravel(page, { industry: 'travel', ta_enabled: 'Yes' });
+      // @ts-ignore
+      expect(await page.evaluate(() => [tvAddDays('2026-12-06', 1), tvAddDays('2026-12-06', -1), tvAddDays('2026-02-28', 1)]))
+        .toEqual(['2026-12-07', '2026-12-05', '2026-03-01']);
+      for (const p of ['Today', 'This week', 'Last 7 days', 'This month', 'Last 30 days']) {
+        await page.locator('#tvAnalytics .tva-seg button', { hasText: p }).click();
+        await expect(page.locator('#tvAnalytics .tva-tile').first()).toBeVisible();
+      }
+      // @ts-ignore
+      await page.evaluate(() => tvaSet('period', '90'));
+      await expect(page.locator('#tvAnalytics')).toContainText('Inquiries per week');
+    });
+  });
+}
+
+test.describe('travel Today — lazy analytics', () => {
+  test.use({ viewport: { width: 1400, height: 120 } });
+  test('Inquiry analytics stays a skeleton until scrolled near, then fills in', async ({ page }) => {
+    await openTravel(page, { industry: 'travel', ta_enabled: 'Yes' });
+    const card = page.locator('#tvAnalytics');
+    await page.waitForTimeout(300);
+    const top = await card.evaluate((el) => el.getBoundingClientRect().top);
+    expect(top).toBeGreaterThan(120 + 200); // further than the 200px look-ahead
+    await expect(card.locator('.tva-sk')).toHaveCount(1);
+    await card.scrollIntoViewIfNeeded();
+    await expect(card.locator('.tva-tile').first()).toBeVisible();
+    await expect(card.locator('.tva-sk')).toHaveCount(0);
+    await expect(card).toHaveClass(/tva-in/);
+  });
+});
+
+test('💰 Finance: one menu for every money page, joined by a Finance bar', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await openTravel(page, { industry: 'travel', ta_enabled: 'Yes', umrah_ops_enabled: 'Yes', umrah_finance_enabled: 'Yes' });
+  const menu = page.locator('#travelNav .dnGroup', { hasText: 'Finance' });
+  for (const p of ['tvfinance', 'tvaccounts', 'tvumrahfin', 'accounting']) await expect(menu.locator(`[data-page="${p}"]`)).toHaveCount(1);
+  // Accounting is no longer hidden under More.
+  await expect(page.locator('#travelNav .dnGroup', { hasText: 'More' }).locator('[data-page="accounting"]')).toHaveCount(0);
+  // Trip Accounts → the Finance bar links all four, current one highlighted.
+  await page.evaluate(() => navigate('tvaccounts'));
+  const bar = page.locator('#pageTvaccounts #tvFinBar');
+  await expect(bar).toBeVisible();
+  await expect(bar.locator('button')).toHaveText(['📊 Reports & P&L', '💼 Trip Accounts', '🕌 Umrah Finance', '📒 Accounting (books)']);
+  await expect(bar.locator('button.on')).toHaveText('💼 Trip Accounts');
+  await expect(page.locator('#tvAccountsFrame')).toBeVisible();
+  // Bar → Accounting (books): the same bar moves with it.
+  await bar.locator('text=Accounting (books)').click();
+  await expect(page.locator('#pageAccounting #tvFinBar button.on')).toHaveText('📒 Accounting (books)');
+  // Bar → Umrah Finance opens Umrah & Visa Ops on its Reports tab.
+  await page.locator('#tvFinBar >> text=Umrah Finance').click();
+  await expect(page.locator('#pageTvumrahops #tvFinBar button.on')).toHaveText('🕌 Umrah Finance');
+  await expect(page.locator('#tvUmrahOpsFrame')).toHaveAttribute('src', /tab=reports/);
+  // Bar → Reports & P&L (Travel Agency → Finance).
+  await page.locator('#tvFinBar >> text=Reports & P&L').click();
+  await expect(page.locator('#pageAgency #tvFinBar button.on')).toHaveText('📊 Reports & P&L');
+  // Umrah & Visa Ops itself (Operations) has no Finance bar.
+  await page.evaluate(() => navigate('tvumrahops'));
+  await expect(page.locator('#tvFinBar')).toHaveCount(0);
+  await expect(page.locator('#pageTvumrahops')).not.toHaveClass(/tv-fin-host/);
+});
+
+test('💰 Finance: Umrah Finance only shows when it is switched on', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await openTravel(page, { industry: 'travel', ta_enabled: 'Yes', umrah_ops_enabled: 'Yes' });
+  await expect(page.locator('#travelNav [data-page="tvumrahfin"]')).toHaveCount(0);
+  await page.evaluate(() => navigate('tvfinance'));
+  await expect(page.locator('#tvFinBar button')).toHaveText(['📊 Reports & P&L', '💼 Trip Accounts', '📒 Accounting (books)']);
 });

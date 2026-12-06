@@ -88,7 +88,8 @@ test('a small account needs only the one request', async ({ page }) => {
   await page.route('**/*', (route) => {
     const url = new URL(route.request().url());
     if (url.protocol === 'file:') return route.continue();
-    requests.push(url.search);
+    // Only lead reads count; account checks (/billing/…) also run on a reload.
+    if (url.pathname.includes('/records')) requests.push(url.search);
     return route.fulfill({ json: { list: few, pageInfo: { isLastPage: true } } });
   });
   requests.length = 0;
