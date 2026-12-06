@@ -1468,7 +1468,6 @@ document.getElementById('btn-save-modal').addEventListener('click', async () => 
     model: document.getElementById('e-model').value,
     chatwoot_base: document.getElementById('e-chatwoot-base').value,
     chatwoot_account_id: document.getElementById('e-chatwoot-account').value,
-    chatwoot_inbox_id: document.getElementById('e-chatwoot-inbox').value,
     main_prompt: document.getElementById('e-main-prompt').value,
     followup_count: parseInt(document.getElementById('e-followup-count').value) || 0,
     followup_hours: parseInt(document.getElementById('e-followup-hours').value) || 0,
@@ -1476,6 +1475,10 @@ document.getElementById('btn-save-modal').addEventListener('click', async () => 
     ai_assistant_enabled: document.getElementById('e-ai-assistant-enabled').value,
   };
 
+  // The primary WhatsApp inbox is changed in the client's Settings → Channels ("Make primary"); a
+  // list loaded before that change must not write the old one back when another field is saved.
+  const inboxVal = document.getElementById('e-chatwoot-inbox').value;
+  if (inboxVal !== String((allClients.find(c => c.Id == editingId) || {}).chatwoot_inbox_id || '')) patch.chatwoot_inbox_id = inboxVal;
   try {
     await apiPatch(`${cfg.base}/api/v2/tables/${cfg.clients}/records`, cfg.token, patch);
     // CEO Bot flag goes through its own admin route (creates the column on first use) and only

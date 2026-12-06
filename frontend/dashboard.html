@@ -12966,7 +12966,11 @@ async function saveChatwootConfig(){
   if(!base||!accountId||!inboxId||!token){msg.textContent='All four fields are required.';msg.className='save-msg err';return;}
   msg.textContent='Saving…';msg.className='save-msg';
   try{
-    await patchClient({chatwoot_base:base,chatwoot_account_id:accountId,chatwoot_inbox_id:inboxId,chatwoot_token:token});
+    // The primary inbox only when this field was changed here — "Make primary" in Channels may have
+    // changed it since this page loaded, and saving the URL or token must not undo that.
+    const shown=$id('cfgCwInboxId').dataset.loaded||'';
+    await patchClient({chatwoot_base:base,chatwoot_account_id:accountId,chatwoot_token:token,...(inboxId!==shown?{chatwoot_inbox_id:inboxId}:{})});
+    $id('cfgCwInboxId').dataset.loaded=inboxId;
     msg.textContent='✓ Saved';msg.className='save-msg';
   }catch(e){msg.textContent='Save failed: '+e.message;msg.className='save-msg err';}
 }
@@ -17252,6 +17256,7 @@ async function chMakePrimary(inboxId, btn){
   try{
     await chWorkerPut('/channels/primary', {inbox_id:inboxId});
     clientRecord.chatwoot_inbox_id=String(inboxId);
+    if($id('cfgCwInboxId')){ $id('cfgCwInboxId').value=String(inboxId); $id('cfgCwInboxId').dataset.loaded=String(inboxId); }
     if(typeof showToast==='function') showToast('Primary number changed'); 
     const st=await chWorkerGet('/channels/status').catch(()=>null);
     if(st) renderWaNumbersList(st);
@@ -17545,7 +17550,7 @@ function integrationsInit(){
   showWebhookUrl();
   $id('cfgCwBase').value=clientRecord.chatwoot_base||'';
   $id('cfgCwAccountId').value=clientRecord.chatwoot_account_id||'';
-  $id('cfgCwInboxId').value=clientRecord.chatwoot_inbox_id||'';
+  $id('cfgCwInboxId').value=clientRecord.chatwoot_inbox_id||'';$id('cfgCwInboxId').dataset.loaded=clientRecord.chatwoot_inbox_id||'';
   $id('cfgCwToken').value=clientRecord.chatwoot_token||'';
   if(clientRecord.gsheet_url) $id('cfgGsheetUrl').value=clientRecord.gsheet_url;
   if(clientRecord.gsheet_cols){
