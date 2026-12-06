@@ -303,6 +303,25 @@ describe('direct messages reach the Chats thread', ()=>{
     assert.equal(r.added, 1);
     assert.equal(r.messages[0].in_chats, true);
   });
+  test('a chat\'s "Load the photo/file" restores only that customer\'s messages', async ()=>{
+    await enable();
+    const mirrored=[];
+    deps.mirrorMessage=async (env, c, m, {dry=false}={})=>{ if(dry) return {lead_id:9, seen:mirrored.some(x=>x.msg_id===m.msg_id), added:false}; mirrored.push(m); return {lead_id:9, seen:false, added:true}; };
+    const old=Math.floor(Date.now()/1000)-600;
+    for(const [from,id] of [['919999988888','wamid.A'],['919111122222','wamid.B']]){
+      const body=metaBody([{from, id, type:'text', text:{body:'hi '+id}, timestamp:String(old)}]);
+      await ipProcessWebhook(env, deps, body, JSON.stringify(body), '', 'https://api.example.com', null);
+    }
+    db.prepare('DELETE FROM ip_mirror_queue').run();
+    const path='/inbox-pro/direct/restore-lead';
+    let d=await (await ipHandleRoute(req(path, {method:'POST', body:{phone:'+91 99999 88888'}}), env, deps, new URL('https://api.example.com'+path))).json();
+    assert.equal(d.phone_found, true);
+    assert.equal(d.stats.added, 1);
+    assert.deepEqual(mirrored.map(m=>m.content), ['hi wamid.A']);
+    assert.equal(d.messages, undefined);
+    d=await (await ipHandleRoute(req(path, {method:'POST', body:{phone:'971500000000'}}), env, deps, new URL('https://api.example.com'+path))).json();
+    assert.equal(d.phone_found, false);
+  });
 });
 
 describe('settings: switching on and reverting', ()=>{
