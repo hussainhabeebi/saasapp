@@ -166,6 +166,30 @@ function planOut(r){
   return {plan_id:r.plan_id, plan_tier:r.plan_tier||'', name:r.name, amount:Number(r.amount), currency:r.currency||'INR',
     period:r.period, interval_count:Number(r.interval_count)||1, stripe_price_id:r.stripe_price_id||'', active:!!Number(r.active), sort_order:Number(r.sort_order)||0};
 }
+// ── Dec 2026 price change: old clients keep their old price ─────────────────────────────────────
+// Clients created before NEW_PRICING_FROM are "old": for a tier listed in RZP_LEGACY_TIER_AMOUNTS
+// they are offered the Razorpay plan at the old amount (AI Pro / Business Intelligence: ₹3,999 +
+// 18% GST = ₹4,718) instead of the new one, and new clients never see or buy that old plan. Keep
+// the old plan ACTIVE in Admin → Plans for this to work. A row without CreatedAt counts as old.
+export const NEW_PRICING_FROM='2026-12-07T00:00:00Z';
+export const RZP_LEGACY_TIER_AMOUNTS={business_intelligence:[471800]};
+export function isLegacyPricingClient(c){
+  const t=Date.parse(c?.CreatedAt||c?.created_at||'');
+  return !Number.isFinite(t) || t<Date.parse(NEW_PRICING_FROM);
+}
+export function isLegacyRzpPlan(p){ return (RZP_LEGACY_TIER_AMOUNTS[p?.plan_tier]||[]).includes(Number(p?.amount)); }
+// The plans this client may be offered: old clients get the legacy plan for a tier that has one
+// (and not that tier's new plan); new clients get everything except legacy plans. The client's own
+// current plan is always kept so it still shows as "current".
+export function rzpPlansForClient(plans, c){
+  const legacy=isLegacyPricingClient(c);
+  const legacyTiers=new Set((plans||[]).filter(isLegacyRzpPlan).map(p=>p.plan_tier));
+  return (plans||[]).filter(p=>{
+    if(p.plan_id && p.plan_id===c?.razorpay_plan_id) return true;
+    if(isLegacyRzpPlan(p)) return legacy;
+    return !(legacy && legacyTiers.has(p.plan_tier));
+  });
+}
 export async function rzpListPlans(env, {activeOnly=false}={}){
   await rzpEnsureSchema(env);
   const {results}=await env.DB.prepare(`SELECT * FROM rzp_plans ${activeOnly?'WHERE active=1':''} ORDER BY sort_order ASC, amount ASC`).all();
@@ -327,6 +351,7 @@ async function subscribe(request, env, deps, payload){
   if(!plan||!plan.active) return json({error:'Unknown plan.'}, 400);
   const c=await deps.getClientById(env, payload.cid);
   if(!c) return json({error:'Client not found'}, 404);
+  if(!rzpPlansForClient([plan], c).length) return json({error:'Unknown plan.'}, 400);
   if(!c.billing_email) return json({error:'Set your Billing Email in Company Profile before subscribing.'}, 400);
   if(stripeLive(c) && !STRIPE_SWITCHABLE.includes(c.plan_status))
     return json({error:'You already have a card subscription (Stripe). Cancel it from the Customer Portal first, then subscribe with Razorpay.'}, 400);
@@ -413,7 +438,7 @@ async function changePlan(env, deps, clientId, planId, when){
   const c=await deps.getClientById(env, clientId);
   if(!c?.razorpay_subscription_id||RZP_TERMINAL.includes(c.razorpay_status)) return {ok:false, status:400, error:'No active Razorpay subscription.'};
   const plan=await getPlanRow(env, planId);
-  if(!plan||!plan.active) return {ok:false, status:400, error:'Unknown plan.'};
+  if(!plan||!plan.active||!rzpPlansForClient([plan], c).length) return {ok:false, status:400, error:'Unknown plan.'};
   if(plan.plan_id===c.razorpay_plan_id) return {ok:false, status:400, error:'Already on that plan.'};
   const schedule=when==='now'?'now':'cycle_end';
   // Razorpay only allows updates on card-mandate subscriptions; UPI/e-mandate ones get a clear
@@ -664,7 +689,8 @@ export async function rzpHandleRoute(request, env, deps, url){
     if(!payload) return json({error:'Invalid or expired session'}, 401);
     if(p==='/billing/razorpay/plans' && m==='GET'){
       if(!rzpConfigured(env)) return json({ok:true, enabled:false, plans:[]});
-      const plans=await rzpListPlans(env, {activeOnly:true});
+      const c=await deps.getClientById(env, payload.cid).catch(()=>null);
+      const plans=rzpPlansForClient(await rzpListPlans(env, {activeOnly:true}), c);
       return json({ok:true, enabled:plans.length>0, mode:rzpMode(env), trial_days:deps.trialDays, plans:plans.map(({stripe_price_id, active, sort_order, ...rest})=>rest)});
     }
     if(!rzpConfigured(env)) return json({error:'Razorpay is not configured on the server.'}, 500);

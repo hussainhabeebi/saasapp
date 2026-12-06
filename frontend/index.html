@@ -273,6 +273,8 @@ nav.scrolled{background:rgba(6,20,25,.82);backdrop-filter:saturate(160%) blur(14
 .compare .yes{color:var(--teal-deep);font-weight:700}
 .compare .no{color:#B7C3C1}
 .compare-note{font-size:13px;color:var(--muted);text-align:center;margin-top:18px}
+/* INR only for visitors in India, AED for everyone else (class set in <head>). */
+html:not(.cur-in) .cur-inr,html.cur-in .cur-aed{display:none}
 @media(max-width:1080px){.p-grid{grid-template-columns:1fr 1fr}}
 @media(max-width:600px){.p-grid{grid-template-columns:1fr}}
 
@@ -326,6 +328,8 @@ footer{background:#040E12;color:rgba(255,255,255,.6);padding:56px 0 40px;font-si
 }
 @media(max-width:520px){.wrap{padding:0 16px}.sec{padding:72px 0}}
 </style>
+<script>/* Visitors in India (time zone Asia/Kolkata) see INR prices; everyone else sees AED. */
+try{if(/^Asia\/(Kolkata|Calcutta)$/.test(Intl.DateTimeFormat().resolvedOptions().timeZone||''))document.documentElement.classList.add('cur-in');}catch(e){}</script>
 </head>
 <body>
 
@@ -661,61 +665,64 @@ footer{background:#040E12;color:rgba(255,255,255,.6);padding:56px 0 40px;font-si
     </div>
     <div class="p-grid">
       <div class="pc">
-        <div class="nm">Basic</div>
-        <div class="ds">A solo travel consultant getting started on WhatsApp.</div>
-        <div class="amt">₹825<span class="per">/mo</span><span class="alt">₹699 + 18% GST · or AED 49/mo</span></div>
-        <div class="lim"><span>1 user</span><span>1 channel · no AI</span></div>
+        <div class="nm">Broadcast</div>
+        <div class="ds">WhatsApp inbox, CRM and broadcasts — without AI.</div>
+        <div class="amt"><span class="cur-inr">₹699<span class="per">/mo</span><span class="alt">incl. 18% GST</span></span><span class="cur-aed">AED 49<span class="per">/mo</span><span class="alt">billed in AED</span></span></div>
+        <div class="lim"><span>1 user</span><span>1 channel (WhatsApp only)</span></div>
         <ul>
-          <li><svg class="i"><use href="#i-check"/></svg>WhatsApp Business API (1 number)</li>
-          <li><svg class="i"><use href="#i-check"/></svg>Button menus &amp; quick-reply bot</li>
-          <li><svg class="i"><use href="#i-check"/></svg>Welcome, away &amp; keyword auto-replies</li>
-          <li><svg class="i"><use href="#i-check"/></svg>Unified inbox</li>
-          <li><svg class="i"><use href="#i-check"/></svg>Leads &amp; pipeline (list + kanban)</li>
-          <li><svg class="i"><use href="#i-check"/></svg>WhatsApp usage report &amp; self-serve billing</li>
+          <li><svg class="i"><use href="#i-check"/></svg>WhatsApp API inbox with all the CRM features</li>
+          <li><svg class="i"><use href="#i-check"/></svg>WhatsApp template broadcasts</li>
+          <li><svg class="i"><use href="#i-check"/></svg>Follow-ups</li>
+          <li><svg class="i"><use href="#i-check"/></svg>Contacts &amp; lead organisation</li>
+          <li><svg class="i"><use href="#i-check"/></svg>No AI replies</li>
         </ul>
         <a href="https://app.leadvyne.com/dashboard.html?signup=1&plan=basic" class="cta">Get started</a>
       </div>
       <div class="pc">
-        <div class="nm">Standard</div>
-        <div class="ds">A small agency that wants AI to answer and a team to close.</div>
-        <div class="amt">₹2,358<span class="per">/mo</span><span class="alt">incl. 18% GST · or AED 199/mo</span></div>
-        <div class="lim"><span>Up to 3 users</span><span>2 WhatsApp numbers</span></div>
+        <div class="nm">AI Starter</div>
+        <div class="ds">An AI chatbot that replies 24/7 on the channels you choose.</div>
+        <div class="amt"><span class="cur-inr">₹1,999<span class="per">/mo</span><span class="alt">+ 18% GST (₹2,358 incl. GST)</span></span><span class="cur-aed">AED 99<span class="per">/mo</span><span class="alt">billed in AED</span></span></div>
+        <div class="lim"><span>Up to 10 users</span><span>Any 3 channels</span></div>
         <ul>
-          <li><svg class="i"><use href="#i-check"/></svg>Everything in Basic</li>
-          <li><svg class="i"><use href="#i-check"/></svg>AI WhatsApp replies trained on your FAQs</li>
-          <li><svg class="i"><use href="#i-check"/></svg>Human handover to your agents</li>
-          <li><svg class="i"><use href="#i-check"/></svg>Broadcast, follow-ups &amp; win-back automations</li>
-          <li><svg class="i"><use href="#i-check"/></svg>Email marketing, reviews &amp; referrals</li>
-          <li><svg class="i"><use href="#i-check"/></svg>Team management · 1 industry module</li>
+          <li><svg class="i"><use href="#i-check"/></svg>Everything in Broadcast</li>
+          <li><svg class="i"><use href="#i-check"/></svg>AI chatbot that replies 24/7</li>
+          <li><svg class="i"><use href="#i-check"/></svg>CRM pipeline</li>
+          <li><svg class="i"><use href="#i-check"/></svg>Automated follow-ups</li>
+          <li><svg class="i"><use href="#i-check"/></svg>Any 3 channels — WhatsApp, Instagram, Facebook or website chat</li>
+          <li><svg class="i"><use href="#i-check"/></svg>Voice notes converted to text</li>
+          <li><svg class="i"><use href="#i-check"/></svg>Up to 3 WhatsApp numbers</li>
         </ul>
         <a href="https://app.leadvyne.com/dashboard.html?signup=1&plan=standard" class="cta">Get started</a>
       </div>
       <div class="pc feat">
         <div class="badge">Most popular</div>
-        <div class="nm">Business Intelligence</div>
-        <div class="ds">Multi-branch agencies and tour operators who want the numbers.</div>
-        <div class="amt">₹5,999<span class="per">/mo</span><span class="alt">incl. 18% GST · or AED 299/mo</span></div>
-        <div class="lim"><span>Up to 12 users</span><span>8 channels</span></div>
+        <div class="nm">AI Pro (Travel CRM)</div>
+        <div class="ds">For travel agencies: packages, itineraries and quotations built in the chat.</div>
+        <div class="amt"><span class="cur-inr">₹5,999<span class="per">/mo</span><span class="alt">incl. 18% GST</span></span><span class="cur-aed">AED 399<span class="per">/mo</span><span class="alt">billed in AED</span></span></div>
+        <div class="lim"><span>Up to 20 users</span><span>5 channels incl. Email</span></div>
         <ul>
-          <li><svg class="i"><use href="#i-check"/></svg>Everything in Standard</li>
-          <li><svg class="i"><use href="#i-check"/></svg>Instagram DM inbox with AI replies</li>
-          <li><svg class="i"><use href="#i-check"/></svg>Voice AI replies</li>
-          <li><svg class="i"><use href="#i-check"/></svg>Full travel suite &amp; all industry modules</li>
-          <li><svg class="i"><use href="#i-check"/></svg>AI Analyst (forecast, churn, root cause)</li>
-          <li><svg class="i"><use href="#i-check"/></svg>Shopify, ecommerce &amp; SaaS Ops</li>
+          <li><svg class="i"><use href="#i-check"/></svg>Everything in AI Starter</li>
+          <li><svg class="i"><use href="#i-check"/></svg>Travel modules — packages, itineraries, quotations</li>
+          <li><svg class="i"><use href="#i-check"/></svg>AI proposal built inside the chat in about 5 minutes</li>
+          <li><svg class="i"><use href="#i-check"/></svg>WhatsApp Coexistence</li>
+          <li><svg class="i"><use href="#i-check"/></svg>5 channels, including Email</li>
+          <li><svg class="i"><use href="#i-check"/></svg>Supplier API integration (TripJack / Akbar, 500 searches a month) — optional add-on</li>
+          <li><svg class="i"><use href="#i-check"/></svg><span>Branded booking portal — optional add-on<span class="cur-inr"> (₹40,000)</span></span></li>
         </ul>
         <a href="https://app.leadvyne.com/dashboard.html?signup=1&plan=business_intelligence" class="cta">Get started</a>
       </div>
       <div class="pc">
         <div class="nm">Enterprise</div>
-        <div class="ds">Large agencies and DMCs that need more seats and priority support.</div>
-        <div class="amt">₹6,999<span class="per">/mo</span><span class="alt">incl. 18% GST · or AED 399/mo</span></div>
-        <div class="lim"><span>Up to 15 users</span><span>10 channels</span></div>
+        <div class="ds">Larger teams that need Voice-to-Voice AI, custom workflows and a dedicated manager.</div>
+        <div class="amt"><span class="cur-inr">₹9,999<span class="per">/mo</span><span class="alt">incl. 18% GST</span></span><span class="cur-aed">AED 499<span class="per">/mo</span><span class="alt">billed in AED</span></span></div>
+        <div class="lim"><span>Up to 30 users</span><span>10 channels</span></div>
         <ul>
-          <li><svg class="i"><use href="#i-check"/></svg>Everything in Business Intelligence</li>
-          <li><svg class="i"><use href="#i-check"/></svg>Meta Ads automation &amp; CAPI</li>
-          <li><svg class="i"><use href="#i-check"/></svg>Accounting, financial planning &amp; ERPNext</li>
+          <li><svg class="i"><use href="#i-check"/></svg>Everything in AI Pro</li>
+          <li><svg class="i"><use href="#i-check"/></svg>Voice-to-Voice AI</li>
+          <li><svg class="i"><use href="#i-check"/></svg>Supplier API integration</li>
+          <li><svg class="i"><use href="#i-check"/></svg>Custom workflow &amp; SOP automation</li>
           <li><svg class="i"><use href="#i-check"/></svg>Priority support</li>
+          <li><svg class="i"><use href="#i-check"/></svg>Dedicated account manager</li>
         </ul>
         <a href="https://app.leadvyne.com/dashboard.html?signup=1&plan=marketing_pro" class="cta">Get started</a>
       </div>
@@ -723,27 +730,30 @@ footer{background:#040E12;color:rgba(255,255,255,.6);padding:56px 0 40px;font-si
 
     <div class="compare-wrap">
       <table class="compare">
-        <thead><tr><th>Compare plans</th><th>Basic</th><th>Standard</th><th>Business Intelligence</th><th>Enterprise</th></tr></thead>
+        <thead><tr><th>Compare plans</th><th>Broadcast</th><th>AI Starter</th><th>AI Pro (Travel CRM)</th><th>Enterprise</th></tr></thead>
         <tbody>
-          <tr><td>Users</td><td>1</td><td>3</td><td>12</td><td>15</td></tr>
-          <tr><td>Channels</td><td>1 WhatsApp</td><td>2 WhatsApp</td><td>8</td><td>10</td></tr>
-          <tr><td>WhatsApp button bot &amp; auto-replies</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-          <tr><td>AI WhatsApp replies</td><td class="no">—</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-          <tr><td>Human handover</td><td class="no">—</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-          <tr><td>Broadcast, automations &amp; win-back</td><td class="no">—</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-          <tr><td>Email marketing, reviews &amp; referrals</td><td class="no">—</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-          <tr><td>Team management</td><td class="no">—</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-          <tr><td>Industry modules (Travel, Hospitality &amp; more)</td><td class="no">—</td><td>1 module</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-          <tr><td>Instagram DM inbox</td><td class="no">—</td><td class="no">—</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-          <tr><td>Voice AI replies</td><td class="no">—</td><td class="no">—</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-          <tr><td>AI Analyst suite</td><td class="no">—</td><td class="no">—</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-          <tr><td>Shopify, ecommerce &amp; SaaS Ops</td><td class="no">—</td><td class="no">—</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-          <tr><td>Meta Ads automation &amp; CAPI</td><td class="no">—</td><td class="no">—</td><td class="no">—</td><td class="yes">✓</td></tr>
-          <tr><td>Accounting, financial planning &amp; ERPNext</td><td class="no">—</td><td class="no">—</td><td class="no">—</td><td class="yes">✓</td></tr>
+          <tr><td>Price / month</td><td><span class="cur-inr">₹699 incl. GST</span><span class="cur-aed">AED 49</span></td><td><span class="cur-inr">₹1,999 + GST</span><span class="cur-aed">AED 99</span></td><td><span class="cur-inr">₹5,999 incl. GST</span><span class="cur-aed">AED 399</span></td><td><span class="cur-inr">₹9,999 incl. GST</span><span class="cur-aed">AED 499</span></td></tr>
+          <tr><td>Users</td><td>1</td><td>10</td><td>20</td><td>30</td></tr>
+          <tr><td>Channels</td><td>1 (WhatsApp only)</td><td>Any 3</td><td>5, including Email</td><td>10</td></tr>
+          <tr><td>WhatsApp numbers</td><td>1</td><td>Up to 3</td><td>Up to 5</td><td>Up to 10</td></tr>
+          <tr><td>WhatsApp inbox, CRM &amp; template broadcasts</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+          <tr><td>Follow-ups &amp; contact organisation</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+          <tr><td>AI chatbot replies 24/7</td><td class="no">—</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+          <tr><td>CRM pipeline &amp; automated follow-ups</td><td class="no">—</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+          <tr><td>Instagram, Facebook &amp; website chat</td><td class="no">—</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+          <tr><td>Voice notes converted to text</td><td class="no">—</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+          <tr><td>Travel modules (packages, itineraries, quotations)</td><td class="no">—</td><td class="no">—</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+          <tr><td>AI proposal inside the chat</td><td class="no">—</td><td class="no">—</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+          <tr><td>WhatsApp Coexistence</td><td class="no">—</td><td class="no">—</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+          <tr><td>Email channel</td><td class="no">—</td><td class="no">—</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+          <tr><td>Supplier API integration (TripJack / Akbar)</td><td class="no">—</td><td class="no">—</td><td>Add-on</td><td class="yes">✓</td></tr>
+          <tr><td>Voice-to-Voice AI</td><td class="no">—</td><td class="no">—</td><td class="no">—</td><td class="yes">✓</td></tr>
+          <tr><td>Custom workflow &amp; SOP automation</td><td class="no">—</td><td class="no">—</td><td class="no">—</td><td class="yes">✓</td></tr>
+          <tr><td>Priority support &amp; dedicated account manager</td><td class="no">—</td><td class="no">—</td><td class="no">—</td><td class="yes">✓</td></tr>
         </tbody>
       </table>
     </div>
-    <p class="compare-note">Billed monthly. INR prices include 18% GST and are charged through Razorpay (UPI AutoPay, RuPay / Indian cards, net-banking); AED prices are charged through Stripe. Extra users and channels are available as add-ons from Settings → Billing. No credit card required to start.</p>
+    <p class="compare-note">Billed monthly. <span class="cur-inr">Prices in Indian rupees, charged through Razorpay (UPI AutoPay, RuPay / Indian cards, net-banking).</span><span class="cur-aed">Prices in UAE dirhams, charged through Stripe.</span> Extra users and channels are available as add-ons from Settings → Billing. No credit card required to start.</p>
   </div>
 </section>
 

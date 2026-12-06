@@ -21,7 +21,7 @@ import {H3_NAV,H3_OTHER_LOCATION,h3IsStyle,h3LocationStepOn,h3LocKey,h3Locations
 import {ceoHandleRoute,ceoRunForAllClients} from './ceo-bot.js';
 import {FOUR_L_STYLE,FOUR_L_MAX_PHOTOS,fourLProductSizes,fourLAskedSizes,fourLStripSizes,fourLSizeCheck,fourLSizeReply,fourLSizeLabels,fourLProductsWithSizes,fourLProductsNamedIn,fourLProductImages,fourLPhotoCaption,fourLCardText,fourLFindProducts,fourLDedupeItems,fourLVariantTitle,fourLProductCard,fourLCheckoutText,fourLIsStyle,ecomStyleIsBabyCare,fourLDecide,fourLHandoffText,fourLExtraKeywords,fourLAgentLabel} from './four-l.js';
 import {buildHealthReport,healthOverall,healthRecurringIssues,healthCriticalAlerts,healthSummaryLine} from './health-report.js';
-import {rzpHandleRoute,logBillingEvent,guessPlanTier} from './razorpay-billing.js';
+import {rzpHandleRoute,logBillingEvent,guessPlanTier,isLegacyPricingClient} from './razorpay-billing.js';
 import {billingPortalHandleRoute} from './billing-portal.js';
 import {aiReplyGate,aiReplyEnrollNew,aiReleaseChannel,aiCanTurnOnChannel,aiReplyStatus,aiAdminAction,aiAdminLog,aiReplyOverview} from './ai-reply-access.js';
 import {accLedgerHandleRoute,accLedgerRunDaily,accLedgerOnExpenseCreated,accLedgerOnPaymentLinkPaid} from './accounting-ledger.js';
@@ -135,18 +135,33 @@ const EMAIL_SENDS_TABLE = 'mr5fvzaq97s6etq';
 // soft_leads_month — new leads per calendar month the plan is priced for (0 = unlimited). Soft only:
 // nothing is blocked, dropped or hidden past it; dashboard.html just shows an upgrade nudge.
 const PLAN_TIERS = {
-  basic:{ label:'Basic', max_users:1, max_channels:1, max_whatsapp:1, soft_leads_month:1000, modules:[] },
-  standard:{ label:'Standard', max_users:3, max_channels:2, max_whatsapp:2, soft_leads_month:5000, modules:['appt_enabled','b2b_enabled'] },
-  business_intelligence:{ label:'Business Intelligence', max_users:12, max_channels:8, max_whatsapp:8, soft_leads_month:25000, modules:['appt_enabled','b2b_enabled','ta_enabled','recruit_enabled','hospitality_enabled','hospitality_pro_enabled','real_estate_enabled','matrimonial_enabled','ev_charging_enabled'] },
-  marketing_pro:{ label:'Enterprise', max_users:15, max_channels:10, max_whatsapp:10, soft_leads_month:0, modules:['appt_enabled','b2b_enabled','ta_enabled','recruit_enabled','hospitality_enabled','hospitality_pro_enabled','real_estate_enabled','matrimonial_enabled','ev_charging_enabled'] }
+  // Dec 2026 line-up (keys unchanged so existing plan_tier values keep working):
+  // basic = Broadcast (no AI, WhatsApp only) · standard = AI Starter · business_intelligence = AI Pro
+  // (Travel CRM) · marketing_pro = Enterprise. Limits only went up, so no existing client loses room.
+  basic:{ label:'Broadcast', max_users:1, max_channels:1, max_whatsapp:1, soft_leads_month:1000, modules:[] },
+  standard:{ label:'AI Starter', max_users:10, max_channels:3, max_whatsapp:3, soft_leads_month:5000, modules:['appt_enabled','b2b_enabled'] },
+  business_intelligence:{ label:'AI Pro (Travel CRM)', max_users:20, max_channels:5, max_whatsapp:5, soft_leads_month:25000, modules:['appt_enabled','b2b_enabled','ta_enabled','recruit_enabled','hospitality_enabled','hospitality_pro_enabled','real_estate_enabled','matrimonial_enabled','ev_charging_enabled'] },
+  marketing_pro:{ label:'Enterprise', max_users:30, max_channels:10, max_whatsapp:10, soft_leads_month:0, modules:['appt_enabled','b2b_enabled','ta_enabled','recruit_enabled','hospitality_enabled','hospitality_pro_enabled','real_estate_enabled','matrimonial_enabled','ev_charging_enabled'] }
 };
 // Monthly AED list price per tier (fils) — what Stripe sells each tier for in AED. Also matches a
 // Stripe AED price to its tier by amount when its product name doesn't say which tier it is.
 // Keep in step with CONFIG.BILLING_PRICE_LIST in dashboard.html.
-// Dec 2026: Basic dropped from AED 99 to AED 49 for new signups.
-const PLAN_TIER_AED_PRICES = { basic:4900, standard:19900, business_intelligence:29900, marketing_pro:39900 };
+// Dec 2026 list: Broadcast 49 · AI Starter 99 · AI Pro 399 · Enterprise 499 (were 99/199/299/399).
+const PLAN_TIER_AED_PRICES = { basic:4900, standard:9900, business_intelligence:39900, marketing_pro:49900 };
 // Earlier AED list prices still billed to existing subscribers — matched by amount only, never sold.
-const PLAN_TIER_AED_LEGACY_PRICES = { basic:[9900] };
+// (Old Basic 99 and old Enterprise 399 are now other tiers' prices, so they match the new tier.)
+const PLAN_TIER_AED_LEGACY_PRICES = { standard:[19900], business_intelligence:[29900] };
+// Plan-only features (Dec 2026). A client with no/unknown plan_tier (legacy, unlimited) and a
+// client created before the Dec 2026 price change keep every feature they had.
+const PLAN_FEATURE_TIERS = {
+  voice_to_voice:['marketing_pro'],                              // voice note answered with a voice note
+  travel_supplier_api:['business_intelligence','marketing_pro'], // TripJack / Riya / Akbar / Custom API / POOMAS / SerpApi
+};
+function planAllowsFeature(c, feature){
+  const tier=String(c?.plan_tier||'').trim();
+  if(!PLAN_TIERS[tier]) return true;
+  return PLAN_FEATURE_TIERS[feature].includes(tier) || isLegacyPricingClient(c);
+}
 function planTierForAmount(amount, currency){
   if(String(currency||'').toUpperCase()!=='AED') return '';
   const n=Number(amount);
@@ -13750,6 +13765,7 @@ async function tppLiveFare(env, cid, search){
   await ltSeedSuppliers(env,cid);
   const {results:settings}=await env.DB.prepare(`SELECT * FROM live_travel_suppliers WHERE client_id=? AND enabled=1 ORDER BY priority`).bind(cid).all();
   if(!(settings||[]).length) throw new Error('No live supplier is enabled (Live Flights → Supplier Settings).');
+  { const blocked=await ltPlanBlock(env,cid); if(blocked) throw new Error(blocked); }
   let best=null; const errors=[];
   for(const setting of settings){
     try{
@@ -29882,6 +29898,7 @@ async function ltChatSuppliersFor(env,clientId){
   await ltSeedSuppliers(env,clientId);
   const {results:enabledSuppliers}=await env.DB.prepare(`SELECT * FROM live_travel_suppliers WHERE client_id=? AND ${ltChatSupplierSql} AND enabled=1 ORDER BY priority`).bind(Number(clientId)).all();
   const chatSuppliers=[];
+  if(await ltPlanBlock(env,clientId)) return chatSuppliers;
   for(const row of enabledSuppliers||[]){
     try{const runtime=await ltSupplierRuntime(env,row);runtime.client_id=Number(clientId);if(ltSupplierConfigured(runtime))chatSuppliers.push({row,runtime});}
     catch(e){await reportOpsError(env,'Live ticketing chat — supplier credentials unreadable',e,{clientId,supplier:row.supplier}).catch(()=>{});}
@@ -34212,7 +34229,7 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
   // Settings → Voice: a voice note is answered with a voice note (engineLiveVoiceAudio — cache,
   // then Sarvam with the client's own key only; no client key → text). Replies with a photo or buttons stay
   // text, and so does anything Sarvam can't produce within 10 seconds.
-  if(mediaType==='voice' && !imageUrl && !(quickReplies && quickReplies.length)){
+  if(mediaType==='voice' && !imageUrl && !(quickReplies && quickReplies.length) && planAllowsFeature(c, 'voice_to_voice')){
     const voice=await engineLiveVoiceAudio(env, c, clientId, finalText, langCode||c.language||'en');
     if(voice?.audio){
       const caption=voice.fullTextToo?'':engineExtractLinkPriceCaption(finalText);
@@ -51995,6 +52012,12 @@ async function ltAudit(env,cid,entityType,entityId,action,email,details={}){
   await env.DB.prepare(`INSERT INTO live_travel_audit_log (client_id,entity_type,entity_id,action,actor_email,details_json,created_at) VALUES (?,?,?,?,?,?,?)`)
     .bind(cid,entityType,String(entityId),action,ltText(email,250),JSON.stringify(details),ltNow()).run();
 }
+// Live supplier APIs are an AI Pro / Enterprise feature (planAllowsFeature). '' = allowed.
+const LT_PLAN_MSG='Live supplier APIs (TripJack, Riya, Akbar, Custom API) are included in the AI Pro and Enterprise plans. Upgrade in Settings → Billing.';
+async function ltPlanBlock(env,cid){
+  const c=await getClientById(env,cid).catch(()=>null);
+  return c&&!planAllowsFeature(c,'travel_supplier_api')?LT_PLAN_MSG:'';
+}
 async function ltAuth(request,env){
   const payload=await requireSession(request,env);
   if(!payload)return null;
@@ -52274,6 +52297,7 @@ async function handleLtSuppliersUpdate(request,env){
   if(supplier==='serpapi'&&!endpoints.search)endpoints.search='https://serpapi.com/search.json';
   const mode=['sandbox','production'].includes(body.mode)?body.mode:'sandbox', type=body.markup_type==='percent'?'percent':'fixed';
   const runtime={...old,supplier,credentials,endpoints};
+  if(body.enabled){ const blocked=await ltPlanBlock(env,auth.cid); if(blocked)return json({error:blocked},402); }
   if(body.enabled&&!ltSupplierConfigured(runtime))return json({error:supplier==='custom'?'Save the API key, search endpoint and a checkout link (or checkout session endpoint) before enabling the Custom API.':'Save this client’s required API key and search endpoint before enabling the supplier.'},400);
   await env.DB.prepare(`UPDATE live_travel_suppliers SET enabled=?,mode=?,priority=?,markup_type=?,markup_value=?,credentials_encrypted=?,endpoints_json=?,updated_at=? WHERE client_id=? AND supplier=?`)
     .bind(body.enabled?1:0,mode,ltPositiveInt(body.priority,100,1,999),type,ltMoney(body.markup_value),await ltEncryptCredentials(env,credentials),JSON.stringify(endpoints),ltNow(),auth.cid,supplier).run();
@@ -52297,6 +52321,7 @@ async function handleLtSearch(request,env){
   input.currency=fxInfo.target;
   const [,{results:settings}]=await Promise.all([ltSeedSuppliers(env,auth.cid),env.DB.prepare(`SELECT * FROM live_travel_suppliers WHERE client_id=? AND enabled=1 ORDER BY priority`).bind(auth.cid).all()]);
   if(!(settings||[]).length)return json({error:'Enable at least one supplier in Supplier Settings.'},400);
+  { const blocked=await ltPlanBlock(env,auth.cid); if(blocked)return json({error:blocked},402); }
   const now=ltNow(), expires=new Date(Date.now()+20*60*1000).toISOString(), searchRef=ltRef('FS');
   // Fetch POOMAS settings once if poomas is in the enabled supplier list
   const poomasEnabled=(settings||[]).some(s=>s.supplier==='poomas');
