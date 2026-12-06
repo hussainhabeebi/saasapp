@@ -61,6 +61,29 @@ test.describe('travel workspace', () => {
     await expect(home).toContainText('Dubai');
   });
 
+  test('Today → Inquiry analytics: period, filters, conversion and drill-down', async ({ page }) => {
+    await openTravel(page, { industry: 'travel', ta_enabled: 'Yes' });
+    // @ts-ignore
+    await page.evaluate(({ y }) => {
+      localStorage.removeItem('lv_tva_filters');
+      _tva = { period: 'week', from: '', to: '', source: '', cat: '', agent: '', outcome: '' };
+      allLeads.push({ Id: 9, Name: 'Won one', Date: y, Stage: 'won', ServiceCategory: 'Visa' });
+      _taBookings.push({ Id: 7, lead_id: 1, status: 'quoted', sell_price: 900 });
+      tvaSet('period', '7');
+    }, { y: iso(-1) });
+    const card = page.locator('#tvAnalytics');
+    const tile = (l) => card.locator('.tva-tile', { has: page.locator('.tva-tlbl', { hasText: new RegExp('^' + l + '$') }) }).locator('.tva-tval');
+    await expect(tile('Inquiries')).toHaveText('3');
+    await expect(tile('Quoted')).toHaveText('2'); // Asha has a Trip, the won lead counts as quoted
+    await expect(tile('Conversion')).toHaveText('33%');
+    await card.locator('select[aria-label="Category"]').selectOption('Visa');
+    await expect(tile('Inquiries')).toHaveText('1');
+    await card.locator('.tva-clear').click();
+    await card.locator('.tva-seg button', { hasText: 'Today' }).click();
+    await expect(tile('Inquiries')).toHaveText('2');
+    await expect(card).toContainText('Suggestions');
+  });
+
   test('departures calendar shows a booking\'s return day', async ({ page }) => {
     await openTravel(page, { industry: 'travel', ta_enabled: 'Yes' });
     // @ts-ignore
