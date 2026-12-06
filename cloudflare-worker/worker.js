@@ -31519,13 +31519,15 @@ async function enginePersistFirstGreetingTurn(env,c,clientId,state,userText,mess
   if(resolvedLeadId){
     const inboxTag={inbox_id:state.inboxId||''};
     if(Array.isArray(turn.userMediaItems)&&turn.userMediaItems.length){
-      const ts=new Date(startMs).toISOString();
-      for(const it of turn.userMediaItems){
+      // One millisecond apart: lead_messages keeps one row per (lead, ts, role), so photos saved
+      // with the same time would be dropped as duplicates.
+      const at=i=>new Date(startMs+i).toISOString();
+      for(const [i, it] of turn.userMediaItems.entries()){
         const f=engineInboundMediaFields(it.type, it.url, it.caption, it.id);
-        await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:it.caption||'',ts,...inboxTag,
+        await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:it.caption||'',ts:at(i),...inboxTag,
           ...(f.userMedia?{media:f.userMedia}:{}),...(f.userAttachment?{attachment:f.userAttachment}:{})});
       }
-      if(turn.d1UserText) await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:turn.d1UserText,ts,...inboxTag});
+      if(turn.d1UserText) await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:turn.d1UserText,ts:at(turn.userMediaItems.length),...inboxTag});
     }
     else await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:userText,ts:new Date(startMs).toISOString(),...inboxTag});
     await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'assistant',sender_type:'bot',content:replyText,ts:new Date().toISOString(),...inboxTag,...(routing.quickReplies?.length?{options:routing.quickReplies}:{})});
@@ -47583,7 +47585,7 @@ const CHATS_V2_DEPS={
   },
 };
 // Inbox Pro (inbox-pro.js) — Leadvyne as the main WhatsApp inbox, per client, off by default.
-const IP_DEPS={
+export const IP_DEPS={
   json, requireSession, getClientById,
   access:(c, email)=>chatsV2Access(c, email),
   agents:c=>chatsV2Agents(c),
@@ -47654,7 +47656,10 @@ const IP_DEPS={
     });
     const out={lead_id:Number(leadId), seen, added:false};
     if(seen||dry||(!mine&&!m.media?.url)) return out;
-    const ts=new Date(m.at).toISOString();
+    // lead_messages keeps one row per (lead, ts, role): WhatsApp times are whole seconds, so photos
+    // sent together share one — each gets its own millisecond (from its message id), and a clash
+    // with another row moves it on by a millisecond.
+    const baseMs=m.at+(Number(m.msg_id)%1000);
     // The photo / file itself, in the shape the Chats thread shows (each carries this message's id).
     const file=()=>{
       const t=m.media?.type, url=m.media?.url;
@@ -47666,10 +47671,19 @@ const IP_DEPS={
       return {attachment:{kind:'document', url, name:m.media.filename||'Document', ...cap, ...cw}};
     };
     const tag=m.inbox_id?{inbox_id:String(m.inbox_id)}:{};
-    if(role==='user') await d1InsertLeadMessage(env, leadId, clientId, {role:'user', content:m.content||'', ts, cw_id:m.msg_id, ...tag, ...file()});
-    else await d1InsertLeadMessage(env, leadId, clientId, {role:'assistant', sender_type:'bot', content:m.content||'', ts, cw_id:m.msg_id, ...tag, ...file(), ...(m.options?.length?{options:m.options}:{})});
-    // Did it land? (a missing Chats table or a failed insert shows up in Settings → Inbox Pro)
-    const landed=await env.DB.prepare('SELECT 1 AS x FROM lead_messages WHERE lead_id=? AND cw_id=? LIMIT 1').bind(Number(leadId), Number(m.msg_id)).first().catch(()=>null);
+    const isLanded=()=>env.DB.prepare('SELECT 1 AS x FROM lead_messages WHERE lead_id=? AND cw_id=? LIMIT 1').bind(Number(leadId), Number(m.msg_id)).first().catch(()=>null);
+    let landed=null;
+    for(let k=0; k<5&&!landed; k++){
+      const ts=new Date(baseMs+k).toISOString();
+      const row=role==='user'?{role:'user', content:m.content||'', ts, cw_id:m.msg_id, ...tag, ...file()}
+        :{role:'assistant', sender_type:'bot', content:m.content||'', ts, cw_id:m.msg_id, ...tag, ...file(), ...(m.options?.length?{options:m.options}:{})};
+      // A message restored well after it came in is filed quietly (no rules, assignment, alerts or
+      // unread) — it was already answered; a fresh one is recorded like any new message.
+      if(Date.now()-m.at>10*60*1000) await d1InsertLeadMessages(env, leadId, clientId, [row], {seed:true});
+      else await d1InsertLeadMessage(env, leadId, clientId, row);
+      // Did it land? (a missing Chats table or a failed insert shows up in Settings → Inbox Pro)
+      landed=await isLanded();
+    }
     return {...out, added:!!landed, ...(landed?{}:{error:'Could not write to the Chats thread'})};
   },
   // How long the bot waits for the customer to finish a burst of messages before answering.
