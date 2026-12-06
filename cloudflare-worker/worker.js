@@ -15,6 +15,7 @@ import {hiHandleRoute,hiRunDue} from './hospitality-import.js';
 import {HILLORA_CHAT_BUTTON,HILLORA_UNITS_PROMPT,HILLORA_WAITING,HILLORA_LISTED,HILLORA_PAYING,HILLORA_OPTIONS_HEADER,HILLORA_SELECT_PROMPT,HILLORA_MAX_OPTIONS,HILLORA_PAID_TEXT,hilloraIsStyle,hilloraDecide,hilloraUnitPage,hilloraUnitDetailsText,hilloraPhotoUrls,hilloraIntroText,hilloraUnitQuestionsText,hilloraAskMissingText,hilloraMissing,hilloraThanksText,hilloraStaffLink,hilloraCleanDetails,hilloraParseDetails,hilloraIsDetailsReply,hilloraMergeDetails,hilloraDetailsFromQual,hilloraQual,hilloraSummaryLines,hilloraHandoverLiftable,hilloraReleasePatch,hilloraParty,hilloraFits,hilloraQuote,hilloraOrderOptions,hilloraOptionText,hilloraOptionRows,hilloraNoOptionsText,hilloraGuestsText,hilloraBookingDetailsText,hilloraConfirmedText,hilloraBookingRef,hilloraVoucherName,hilloraVoucherNotes,hilloraBuildVoucherPdf,hilloraAiContextText} from './hospitality-hillora.js';
 import {wsHandleRoute,wsRunDue} from './website-sync.js';
 import {hcPhoneKey,hcPatientProfile,hcMemoryLine,hcRecallAudience,hcDashboard,hcGroupByPatient,hcApptValue,HC_ATTRIBUTION_DAYS,hcLastWeek,hcDigestLines} from './healthcare-growth.js';
+import {hdAssignLeads,hdAppointmentsByDept} from './healthcare-dept-report.js';
 import {SAHARA_LANG_NAMES,SAHARA_CATEGORY_LABELS,saharaIsStyle,saharaDecide,saharaStaffContext,saharaText,saharaAttachmentKind,saharaInOfficeHours,saharaInsuranceText,saharaCardSummary,saharaCardLabels,saharaRating,saharaRatingOptions,saharaPromptRules,saharaNotInDataReply,saharaJourneyReply,saharaJourneyOptions,saharaApptDetail,saharaSamePhone,saharaTemplateParam,saharaFormatDate,saharaFormatTime,saharaHasCopy} from './healthcare-sahara.js';
 import {RV1_FORM_SCREEN,RV1_FORM_VERSION,rv1FormFlowJson,rv1FormInviteText,rv1FormTextFallback,rv1ThanksText,rv1ParseTripDetails,rv1CleanTripDetails,rv1DetailsInText,rv1IsDetailsReply,rv1TripQual,rv1TripNotes,rv1IsStyle,rv1Active,rv1IntroText,rv1Decide,rv1AiCandidates,rv1StripPrices,rv1AiContext} from './hospitality-resorts-v1.js';
 import {H3_NAV,H3_OTHER_LOCATION,h3IsStyle,h3LocationStepOn,h3LocKey,h3Locations,h3UseLocationStep,h3PropertiesIn,h3RoomsOf,h3PropertyDesc,h3RoomDesc,h3RoomCaption,h3LocationTitle,h3PageRows,h3RoomRowDesc,h3PriceText,h3PropertyFromPrice,h3MentionsName,h3Decide,h3Resolve,h3AiCandidates,h3PickCandidate,h3StripPrices} from './hospitality-h3.js';
@@ -5030,6 +5031,35 @@ async function handleMetaAutomationFatigueCheck(request, env){
 // requested window — a client sending more than ~1000 messages in that window sees an undercount
 // (flagged via `capped`) rather than an ever-growing per-request NocoDB bill. Fine for a trend/
 // breakdown report; would not be fine for anything billing-accuracy-sensitive (nothing here is).
+// 🏥 Reports → Departments (healthcare-dept-report.js): each lead's department (from its booked
+// appointment, else from what the patient wrote) and appointments per department in the period.
+// ?from=YYYY-MM-DD&to=YYYY-MM-DD (appointment dates; leads are filtered by the dashboard).
+async function handleReportsHealthcareDepartments(request, env){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  const cid=Number(payload.cid);
+  await hcEnsureOperationsSchema(env);
+  const q=new URL(request.url).searchParams;
+  const day=v=>/^\d{4}-\d{2}-\d{2}$/.test(String(v||''))?String(v):'';
+  const from=day(q.get('from')), to=day(q.get('to'));
+  const all=async (sql, ...b)=>(await env.DB.prepare(sql).bind(...b).all().catch(()=>({results:[]}))).results||[];
+  const [departments, services, doctors, appointments]=await Promise.all([
+    all(`SELECT id, name FROM healthcare_departments WHERE client_id=? ORDER BY name`, cid),
+    all(`SELECT id, department_id, name, short_label, aliases FROM healthcare_services WHERE client_id=?`, cid),
+    all(`SELECT id, department_id, name, specialization FROM healthcare_doctors WHERE client_id=?`, cid),
+    all(`SELECT lead_id, doctor_id, service_id, appointment_date, status, created_at FROM healthcare_appointments WHERE client_id=?`, cid),
+  ]);
+  // The patient's own messages, newest first (a busy account is capped; older chats then count by appointment only).
+  const since=from?new Date(Date.parse(from)-90*86400000).toISOString():new Date(Date.now()-400*86400000).toISOString();
+  const messages=departments.length
+    ? await all(`SELECT lead_id, content FROM lead_messages WHERE client_id=? AND role='user' AND ts>=? ORDER BY ts DESC LIMIT 60000`, cid, since)
+    : [];
+  const inPeriod=appointments.filter(a=>{ const d=String(a.appointment_date||'').slice(0, 10); return (!from||d>=from) && (!to||d<=to); });
+  return json({ok:true, departments,
+    leads:hdAssignLeads({appointments, messages, departments, services, doctors}),
+    appointments:hdAppointmentsByDept({appointments:inPeriod, services, doctors, departments}),
+    messages_scanned:messages.length});
+}
 async function handleReportsWhatsapp(request, env){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
@@ -54165,6 +54195,7 @@ export default {
       else if(url.pathname==='/meta/automation/budget-shift/apply' && request.method==='POST'){ res=await handleMetaAutomationBudgetShiftApply(request, env); }
       else if(url.pathname==='/meta/automation/fatigue/check' && request.method==='GET'){ res=await handleMetaAutomationFatigueCheck(request, env); }
       else if(url.pathname==='/reports/whatsapp' && request.method==='GET'){ res=await handleReportsWhatsapp(request, env); }
+      else if(url.pathname==='/reports/healthcare-departments' && request.method==='GET'){ res=await handleReportsHealthcareDepartments(request, env); }
       else if(url.pathname==='/reports/products' && request.method==='GET'){ res=await handleReportsProducts(request, env); }
       else if(url.pathname==='/reports/seo' && request.method==='GET'){ res=await handleReportsSeo(request, env); }
       else if(url.pathname==='/reports/scheduled' && request.method==='GET'){ res=await handleScheduledReportsList(request, env); }
