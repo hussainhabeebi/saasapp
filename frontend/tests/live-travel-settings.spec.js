@@ -204,7 +204,8 @@ test('Chat Style: Airindia — menu, Travel Details form and portal checkout, sa
   await page.locator('#airPortal').fill('http://insecure.test');
   await page.getByRole('button', { name: /^Save/ }).first().click();
   await expect(page.locator('#flyMsg')).toContainText('https://');
-  await expect(page.locator('#flyPreview')).toContainText('Shall I check flights for you?');
+  await expect(page.locator('#flyPreview')).not.toContainText('Shall I check flights for you?');
+  await expect(page.locator('#flyPreview')).toContainText('Which one should I book?');
   await expect(page.locator('#flyPreview')).toContainText('1. AI 6537 · 08:50–11:35 · Non-stop');
   await expect(page.locator('#flyPreview')).toContainText('Which one should I book?');
   await expect(page.locator('#flyPreview')).toContainText('We have 2 Dubai visas');
