@@ -35,6 +35,7 @@ async function open(page, lead) {
     if (url.pathname.endsWith('/wa/templates')) return route.fulfill({ json: TEMPLATES });
     if (url.pathname.endsWith('/broadcast/send-template')) { calls.chatwootTpl.push(req.postDataJSON()); return route.fulfill({ json: { ok: true } }); }
     if (url.pathname.endsWith('/wa/send-template')) { calls.metaTpl.push(req.postDataJSON()); return route.fulfill({ json: { ok: true } }); }
+    if (url.host === 'cw.test') return route.fulfill({ body: 'MEDIA', contentType: url.pathname.endsWith('.ogg') ? 'audio/ogg' : 'image/jpeg', headers: { 'access-control-allow-origin': '*' } });
     return route.abort();
   });
   await page.goto(chatsUrl, { waitUntil: 'domcontentloaded' });
@@ -55,6 +56,18 @@ test('received and sent photos show as images, with the customer\'s caption inst
   await expect(rows.nth(2).locator('.transcript')).toHaveText('what is the price');
   await expect(rows.nth(3).locator('img.media')).toHaveAttribute('src', 'https://cw.test/out.jpg');
   await expect(page.locator('#list .preview')).toContainText('Here is our bestseller');
+});
+
+test('photos and voice notes have a small Download button that saves the file', async ({ page }) => {
+  await open(page, LEAD);
+  const rows = page.locator('#thread .bubble-row');
+  await expect(rows.nth(0).locator('.dl-btn')).toHaveCount(1);
+  await expect(rows.nth(2).locator('.dl-btn')).toHaveCount(1);
+  await expect(rows.nth(3).locator('.dl-btn')).toHaveCount(1);
+  const [dl] = await Promise.all([page.waitForEvent('download'), rows.nth(0).locator('.dl-btn').click()]);
+  expect(dl.suggestedFilename()).toMatch(/\.jpg$/);
+  // Clicking Download does not open the photo viewer.
+  await expect(page.locator('#lightbox:not(.hidden)')).toHaveCount(0);
 });
 
 test('after 24h the composer offers a template; sending one fills {{1}} with the name', async ({ page }) => {
