@@ -4,7 +4,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import worker from './worker.js';
-import { aiReplyDecide, aiReplyGate, aiReplyEnrollNew, aiAdminAction, aiReleaseChannel, aiCanTurnOnChannel, aiReplyStatus, AI_PLAN_CHANNELS } from './ai-reply-access.js';
+import { aiReplyDecide, aiReplyGate, aiReplyEnrollNew, aiAdminAction, aiReleaseChannel, aiCanTurnOnChannel, aiReplyStatus, aiReplyOverview, AI_PLAN_CHANNELS } from './ai-reply-access.js';
 
 const DAY=86400000;
 const NOW=Date.parse('2026-12-01T10:00:00Z');
@@ -138,5 +138,22 @@ describe('routes', ()=>{
       const now=await call('/admin/ai-reply?client_id=11', {token:admin});
       assert.equal(now.data.status, 'active'); assert.equal(now.data.channel_limit, 3);
     }finally{ globalThis.fetch=realFetch; }
+  });
+});
+
+describe('admin overview (Admin → Clients cards)', ()=>{
+  test('one call gives every client with a row its status; clients without a row are left out', async ()=>{
+    const {env}=freshEnv();
+    await aiAdminAction(env, {client_id:1, action:'disable'}, NOW);           // admin switched off
+    await aiReplyEnrollNew(env, 2, NOW-20*DAY);                               // free period over, no plan
+    await aiReplyEnrollNew(env, 3, NOW);                                      // in trial
+    await aiReplyEnrollNew(env, 4, NOW-20*DAY);                               // paid plan
+    const clients=[{Id:1}, {Id:2}, {Id:3}, {Id:4, plan_tier:'standard', plan_status:'active'}, {Id:5}];
+    const o=await aiReplyOverview(env, clients, NOW);
+    assert.equal(o[1].status, 'off'); assert.equal(o[1].admin_enabled, false);
+    assert.equal(o[2].status, 'expired'); assert.equal(o[2].policy, 'new');
+    assert.equal(o[3].status, 'trial');
+    assert.equal(o[4].status, 'active');
+    assert.equal(o[5], undefined);
   });
 });

@@ -1,4 +1,4 @@
-import {cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete} from './clients-d1.js';
+import {cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll} from './clients-d1.js';
 import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbox.js';
 import {bcjHandle,bcjRunDue,bcjVars,bcjFill} from './broadcast-jobs.js';
 import {ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS} from './ecom-d1.js';
@@ -23,7 +23,7 @@ import {FOUR_L_STYLE,FOUR_L_MAX_PHOTOS,fourLProductSizes,fourLAskedSizes,fourLSt
 import {buildHealthReport,healthOverall,healthRecurringIssues,healthCriticalAlerts,healthSummaryLine} from './health-report.js';
 import {rzpHandleRoute,logBillingEvent,guessPlanTier} from './razorpay-billing.js';
 import {billingPortalHandleRoute} from './billing-portal.js';
-import {aiReplyGate,aiReplyEnrollNew,aiReleaseChannel,aiCanTurnOnChannel,aiReplyStatus,aiAdminAction,aiAdminLog} from './ai-reply-access.js';
+import {aiReplyGate,aiReplyEnrollNew,aiReleaseChannel,aiCanTurnOnChannel,aiReplyStatus,aiAdminAction,aiAdminLog,aiReplyOverview} from './ai-reply-access.js';
 import {accLedgerHandleRoute,accLedgerRunDaily,accLedgerOnExpenseCreated,accLedgerOnPaymentLinkPaid} from './accounting-ledger.js';
 import {shopifySyncHandleRoute,shopifySyncOnWebhook,SHOPIFY_SYNC_WEBHOOK_TOPICS,shopifySettings,shopifyEcomProductPlan,shopifyEcomOrderPlan,shopifyFlowVariants,shopifyFlowOrders} from './shopify-sync.js';
 import {shopFlowParse,shopFlowIsGreeting,shopFlowIsTrackRequest,shopFlowOrderNumber,shopFlowIsPurchaseIntent,shopFlowInStock,shopFlowMoney,shopFlowMenuItems,shopFlowFindCategory,shopFlowCategoryProducts,shopFlowFindProduct,shopFlowProductHandle,shopFlowSizeOptions,shopFlowMatchOption,shopFlowCartLink,shopFlowProductCaption,shopFlowPhoneKey,shopFlowOrderSummary,shopFlowCustomerOrders,shopFlowProductId} from './shopify-flow.js';
@@ -1303,6 +1303,9 @@ async function handleAdminNocodbPassthrough(request, env, upstreamPath){
     try{
       const parsed=JSON.parse(body);
       if(parsed && 'plan_tier' in parsed) await ensureClientColumns(env, ['plan_tier']);
+      // Admin → Edit client → "Banner on client dashboard" (dashboard.html renderSiteNotice).
+      if(parsed && ('dashboard_notice' in parsed || 'dashboard_notice_text' in parsed))
+        await ensureClientColumns(env, ['dashboard_notice','dashboard_notice_text'], {dashboard_notice_text:'LongText'});
     }catch(e){}
   }
 
@@ -47404,6 +47407,16 @@ async function handleAdminAiReply(request, env, url){
   if(!c) return json({error:'Client not found'}, 404);
   return json({ok:true, ...(await aiReplyStatus(env, c)), log:await aiAdminLog(env, cid)});
 }
+// GET /admin/ai-reply/overview — Admin → Clients cards: every client's AI Reply status in one call
+// (status off / expired / trial / … per client id), so a card can show "AI Off" / "Trial expired"
+// and its quick On/Off button without one request per client. Client rows come from the Worker's
+// copy of the Clients table (clients-d1.js), which carries plan_status / plan_tier for the rules.
+async function handleAdminAiReplyOverview(request, env){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  if(!env.DB) return json({ok:true, clients:{}});
+  const rows=await cmAll(env);
+  return json({ok:true, clients:await aiReplyOverview(env, rows)});
+}
 // GET /billing/ai-reply-status — the signed-in client's own AI Reply status (trial days left, channels).
 async function handleAiReplyStatus(request, env){
   const payload=await requireSession(request, env);
@@ -53859,6 +53872,7 @@ export default {
       else if(url.pathname==='/admin/billing-portal-link' && request.method==='POST'){ res=await handleAdminBillingPortalLink(request, env); }
       else if(url.pathname==='/admin/ceo-bot' && request.method==='POST'){ res=await handleAdminCeoBotToggle(request, env); }
       else if(url.pathname==='/admin/ai-reply'){ res=await handleAdminAiReply(request, env, url); }
+      else if(url.pathname==='/admin/ai-reply/overview' && request.method==='GET'){ res=await handleAdminAiReplyOverview(request, env); }
       else if(url.pathname==='/billing/ai-reply-status' && request.method==='GET'){ res=await handleAiReplyStatus(request, env); }
       else if(url.pathname==='/admin/accounting-module' && request.method==='POST'){ res=await handleAdminAccountingToggle(request, env); }
       else if(url.pathname==='/admin/accounting-module' && request.method==='GET'){ res=await handleAdminAccountingList(request, env); }
