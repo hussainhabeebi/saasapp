@@ -515,6 +515,7 @@ const AIR_X_SWITCHES=[
   ['match_language','🌐 Reply in the customer\'s language','Malayalam, Arabic, Hindi… whatever they write in.'],
   ['trip_messages','🧳 Travel-day messages','Check-in reminder the day before and a safe-trip note on the day — for leads marked Won / Booked.'],
   ['staff_quiet','🤫 Quiet while staff are chatting','A teammate wrote in the chat (text, voice, photo or file) → the bot stays quiet for the hours below. "Hand back to bot" ends it and the bot answers the waiting message.'],
+  ['see_more','🔎 "See more flights" button','Under the fares, a button to your booking portal (the link above) with the same route, date and travellers — to see every flight.'],
   ['partners','🤝 Spot partner / supplier chats','Payments, settlements, ticket counts, forwarded fares → no booking flow, a 💰 note for the team and a ledger entry. A newly spotted partner waits for your ✓ below (or a private note "/partner").'],
 ];
 function airExtrasFrom(f){const x={};for(const [k] of AIR_X_SWITCHES)x[k]=f['lt_airindia_'+k]!==false;x.pax=f.lt_airindia_pax_form||'manual';x.start=f.lt_airindia_office_start??9;x.end=f.lt_airindia_office_end??21;x.tpl=f.lt_airindia_template||'';x.tplLang=f.lt_airindia_template_lang||'en';x.quiet=f.lt_airindia_staff_quiet_hours??2;return x}

@@ -618,3 +618,24 @@ describe('memory: worker', ()=>{
     }finally{h.done();}
   });
 });
+
+describe('see more flights', ()=>{
+  test('under the fares: a "See more flights" button to the booking portal with the same search; off → none', async()=>{
+    const h=await harness({client:{lt_airindia_portal_url:'https://book.abc.test/flights'}});
+    try{
+      const m0=h.meta.length;
+      await h.toFlights();
+      const sent=h.meta.slice(m0).map(m=>m.body.interactive).filter(Boolean);
+      const li=sent.findIndex(i=>i.type==='list'),more=sent.findIndex(i=>i.type==='cta_url'&&i.action.parameters.display_text==='See more flights');
+      assert.ok(li>=0&&more===li+1,'right under the fares');
+      assert.equal(sent[more].action.parameters.url,`https://book.abc.test/flights?origin=CCJ&destination=DXB&date=${h.date}&adults=1&children=0&infants=0&source=whatsapp`);
+      assert.match(sent[more].body.text,/^Want to see all flights for CCJ → DXB on .*\? Tap below 👇$/);
+    }finally{h.done();}
+    const h2=await harness({client:{lt_airindia_portal_url:'https://book.abc.test/flights',lt_airindia_see_more:false}});
+    try{
+      const m0=h2.meta.length;
+      await h2.toFlights();
+      assert.ok(!h2.meta.slice(m0).some(m=>m.body.interactive?.action?.parameters?.display_text==='See more flights'));
+    }finally{h2.done();}
+  });
+});

@@ -315,6 +315,8 @@ test('Chat Style: Airindia 🤫 staff quiet hours save; 🤝 Partners: approve a
   await page.getByRole('button', { name: '🧭 Chat Style' }).click();
   await expect(page.locator('#airX_staff_quiet')).toBeChecked();
   await expect(page.locator('#airX_partners')).toBeChecked();
+  await expect(page.locator('#airX_see_more')).toBeChecked();
+  await page.locator('#airX_see_more').uncheck();
   await page.selectOption('#airXQuiet', '4');
   // Partners: the spotted one, with its ledger entry to check.
   const pt = page.locator('#airPtBody');
@@ -343,4 +345,5 @@ test('Chat Style: Airindia 🤫 staff quiet hours save; 🤝 Partners: approve a
   await expect.poll(() => saved?.lt_airindia_staff_quiet_hours).toBe(4);
   expect(saved.lt_airindia_partners).toBe(true);
   expect(saved.lt_airindia_staff_quiet).toBe(true);
+  expect(saved.lt_airindia_see_more).toBe(false);
 });

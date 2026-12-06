@@ -738,7 +738,7 @@ export function airDecide(state, text, opts={}){
    these that falls outside WhatsApp's 24-hour window; without one those go to the team instead.
    ═══════════════════════════════════════════════════════════════════════════ */
 export const AIR_PAX_FORM_MODES=['manual','always','off'];
-export const AIR_EXTRA_SWITCHES=['followups','visa_offer','price_alerts','cross_sell','hot_alerts','office_hours','repeat','match_language','trip_messages','staff_quiet','partners'];
+export const AIR_EXTRA_SWITCHES=['followups','visa_offer','price_alerts','cross_sell','hot_alerts','office_hours','repeat','match_language','trip_messages','staff_quiet','partners','see_more'];
 export const AIR_EXTRAS_DEFAULTS={
   ...Object.fromEntries(AIR_EXTRA_SWITCHES.map(k=>[`lt_airindia_${k}`,true])),
   lt_airindia_pax_form:'manual',lt_airindia_office_start:9,lt_airindia_office_end:21,
@@ -1059,4 +1059,11 @@ export function airOffersAnswer(offers, f, text, {showFares=true, money=(n,cur)=
   if(/any\s+other|other\s+(?:options?|flights?|airlines?)|more\s+(?:options?|flights?)/i.test(t))
     return `${list.length===1?'That\'s the only flight':`These ${list.length} are all the flights`} I have for ${day} 🙂 The cheapest is ${desc(cheap)}${nonstop}.\nWant me to check another date? Just send it.`;
   return `The cheapest for ${day} is ${desc(cheap)}${nonstop} 👍\nI can't go lower than that for this date — send me another date to compare, or tap 🔔 to get a message if it drops.`;
+}
+
+// ── 🔎 See more flights (Extras → see_more) ─────────────────────────────────
+// Under the fares: the booking portal with the same route, date and travellers, to see every flight.
+export const AIR_SEE_MORE_BUTTON='See more flights';
+export function airSeeMoreText(f){
+  return `Want to see all flights for ${f.origin} → ${f.destination} on ${airShortDate(f.date)}${f.returnDate?` (return ${airShortDate(f.returnDate)})`:''}? Tap below 👇`;
 }
