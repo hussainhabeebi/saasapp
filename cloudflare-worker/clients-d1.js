@@ -96,3 +96,12 @@ export async function cmSyncAll(env, {fetchPage, pageSize=100, maxPages=200}={})
 export async function cmDelete(env, id){
   try{ if(id && await cmEnsure(env)) await env.DB.prepare(`DELETE FROM clients_mirror WHERE id=?`).bind(Number(id)).run(); }catch(e){}
 }
+
+// Every client row in the copy (Admin → Clients overview). [] when D1 isn't there.
+export async function cmAll(env){
+  try{
+    if(!await cmEnsure(env)) return [];
+    const {results}=await env.DB.prepare(`SELECT row_json FROM clients_mirror ORDER BY id`).all();
+    return (results||[]).map(r=>{ try{ return JSON.parse(r.row_json); }catch(e){ return null; } }).filter(Boolean);
+  }catch(e){ return []; }
+}

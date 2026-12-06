@@ -271,6 +271,11 @@ body{font-family:var(--body);background:var(--bg);color:var(--ink);min-height:10
    opening the edit modal. */
 .plan-chip{background:#ede9fe;color:#5b21b6}
 .plan-chip.legacy{background:#F1F5F9;color:var(--muted)}
+.ai-chip-off{background:#fee2e2;color:#991b1b}
+.ai-chip-expired{background:#ffedd5;color:#9a3412}
+.notice-chip{background:#fef9c3;color:#854d0e}
+.btn-toggle.ai-off{background:#fee2e2;border-color:#fca5a5;color:#991b1b}
+.btn-toggle.ai-on{background:#dcfce7;border-color:#86efac;color:#166534}
 .card-stats{
   display:flex;gap:1.25rem;padding:.625rem 0;
   border-top:1px solid var(--line);border-bottom:1px solid var(--line);
@@ -450,7 +455,7 @@ body{font-family:var(--body);background:var(--bg);color:var(--ink);min-height:10
 <div id="main">
   <div class="kpi-grid" id="cl-summary"></div>
   <div class="filter-bar">
-    <select id="cl-status"><option value="">All accounts</option><option value="active">Active</option><option value="suspended">Suspended</option></select>
+    <select id="cl-status"><option value="">All accounts</option><option value="active">Active</option><option value="suspended">Suspended</option><option value="ai_off">AI agents off</option><option value="trial_expired">Trial expired</option></select>
     <select id="cl-health"><option value="">Any health</option><option value="ok">Healthy</option><option value="warn">Needs attention</option><option value="fail">Failing</option><option value="none">Not checked</option></select>
     <select id="cl-tier"><option value="">Any plan</option><option value="legacy">Legacy — unlimited</option><option value="basic">Basic</option><option value="standard">Standard</option><option value="business_intelligence">Business Intelligence</option><option value="marketing_pro">Enterprise</option></select>
     <select id="cl-sort"><option value="name">Sort: Name</option><option value="health">Sort: Health (worst first)</option><option value="last_seen">Sort: Last seen</option><option value="newest">Sort: Newest</option></select>
@@ -703,6 +708,19 @@ body{font-family:var(--body);background:var(--bg);color:var(--ink);min-height:10
           <option value="Yes">Enabled</option>
         </select>
         <small style="color:var(--muted);display:block;margin-top:4px">Only admin can enable this. When disabled, no AI tokens are consumed.</small>
+      </div>
+
+      <div class="modal-form-group">
+        <label>📢 Banner on client dashboard</label>
+        <select id="e-dashboard-notice">
+          <option value="">Automatic — "Trial expired" / "AI agents off" when they apply</option>
+          <option value="ai_off">Always show "AI agents off"</option>
+          <option value="trial_expired">Always show "Trial expired"</option>
+          <option value="custom">Custom message</option>
+          <option value="none">Hide all (no banner)</option>
+        </select>
+        <textarea id="e-dashboard-notice-text" placeholder="Message shown at the top of every page of this client's dashboard (optional for the presets — replaces their default text)" style="min-height:60px;margin-top:6px"></textarea>
+        <small style="color:var(--muted);display:block;margin-top:4px">Shown at the top of every page of this client's dashboard. "AI agents off" here only shows the banner — use 🤖 AI Reply below (or the card's 🤖 AI Off button) to actually stop AI replies.</small>
       </div>
 
       <div class="modal-form-group">
@@ -960,6 +978,7 @@ async function loadClients() {
     }
     // A client with no D1 row yet keeps its old NocoDB value (the Worker copies it over on first use).
     const { modules } = await modulesReq;
+    loadAiOverview();
     for (const m of modules || []) { const c = list.find(x => x.Id == m.client_id); if (c) c.accounting_enabled = m.accounting_enabled; }
     allClients = list;
     countBadge.textContent = `${allClients.length} client${allClients.length !== 1 ? 's' : ''}`;
@@ -993,6 +1012,29 @@ function healthChip(c) {
   return `<button class="health-chip ${h}" data-health="${c.Id}" title="Open health checks">${HEALTH_LABELS[h]}${escHtml(when)}</button>`;
 }
 function isActiveClient(c) { return c.active === 'Yes'; }
+// ── AI agents per client (Worker: /admin/ai-reply/overview) — card chip, quick On/Off, filters ──
+let aiOverview = {};
+const NOTICE_LABELS = { ai_off: 'AI agents off', trial_expired: 'Trial expired', custom: 'Custom message', none: 'Banner hidden' };
+async function loadAiOverview() {
+  try {
+    const d = await adminApi('/admin/ai-reply/overview');
+    aiOverview = d.clients || {};
+    renderClientsView();
+  } catch (e) { /* cards just show no AI chip */ }
+}
+function aiStatusOf(c) { return (aiOverview[c.Id] || {}).status || 'legacy'; }
+function isAiOff(c) { return aiStatusOf(c) === 'off'; }
+function isTrialExpired(c) { return aiStatusOf(c) === 'expired'; }
+async function toggleAiAgents(clientId, turnOn) {
+  const c = allClients.find(x => x.Id == clientId);
+  if (!turnOn && !confirm(`Turn AI agents OFF for ${c?.client_name || 'client #' + clientId}? Messages still reach their CRM; their dashboard shows "AI agents off".`)) return;
+  try {
+    const d = await adminApi('/admin/ai-reply', { method: 'POST', body: { client_id: Number(clientId), action: turnOn ? 'enable' : 'disable', reason: 'Admin → Clients card' } });
+    aiOverview[clientId] = { ...(aiOverview[clientId] || {}), status: d.status, policy: d.policy, free_until: d.free_until, admin_enabled: d.admin_enabled };
+    renderClientsView();
+    showToast(turnOn ? 'AI agents turned on' : 'AI agents turned off', 'success');
+  } catch (e) { showToast('AI agents: ' + e.message, 'error'); }
+}
 
 // ── Toolbar: summary + filters + sort ──
 function renderClientSummary() {
@@ -1001,6 +1043,8 @@ function renderClientSummary() {
     ['Total', allClients.length, ''],
     ['Active', n(isActiveClient), 'active'],
     ['Suspended', n(c => !isActiveClient(c)), 'suspended'],
+    ['AI agents off', n(isAiOff), 'ai_off'],
+    ['Trial expired', n(isTrialExpired), 'trial_expired'],
     ['Healthy', n(c => clientHealth(c) === 'ok'), 'h-ok'],
     ['Needs attention', n(c => clientHealth(c) === 'warn'), 'h-warn'],
     ['Failing', n(c => clientHealth(c) === 'fail'), 'h-fail'],
@@ -1012,7 +1056,7 @@ function renderClientSummary() {
   document.querySelectorAll('#cl-summary [data-quick]').forEach(b => b.addEventListener('click', () => {
     const k = b.dataset.quick;
     const st = document.getElementById('cl-status'), hf = document.getElementById('cl-health');
-    if (k === 'active' || k === 'suspended') { st.value = st.value === k ? '' : k; hf.value = ''; }
+    if (['active', 'suspended', 'ai_off', 'trial_expired'].includes(k)) { st.value = st.value === k ? '' : k; hf.value = ''; }
     else { const h = k.slice(2); hf.value = hf.value === h ? '' : h; st.value = ''; }
     renderClientsView();
   }));
@@ -1031,6 +1075,8 @@ function filteredClients() {
     if (q && !`${c.client_name || ''} ${c.authentik_email || ''} ${c.billing_email || ''} ${c.industry || ''} #${c.Id}`.toLowerCase().includes(q)) return false;
     if (st === 'active' && !isActiveClient(c)) return false;
     if (st === 'suspended' && isActiveClient(c)) return false;
+    if (st === 'ai_off' && !isAiOff(c)) return false;
+    if (st === 'trial_expired' && !isTrialExpired(c)) return false;
     if (hf && clientHealth(c) !== hf) return false;
     if (tier === 'legacy' ? (c.plan_tier && PLAN_TIER_LABELS[c.plan_tier]) : (tier && c.plan_tier !== tier)) return false;
     return true;
@@ -1100,6 +1146,14 @@ function renderCard(c) {
     ? `<button class="btn-toggle suspend" data-id="${c.Id}" data-action="suspend">Suspend</button>`
     : `<button class="btn-toggle activate" data-id="${c.Id}" data-action="activate">Activate</button>`;
   const a = analyticsCache[c.Id];
+  const aiSt = aiStatusOf(c);
+  const aiChip = aiSt === 'off' ? '<span class="chip ai-chip-off">⛔ AI agents off</span>'
+    : aiSt === 'expired' ? '<span class="chip ai-chip-expired">⏳ Trial expired</span>'
+    : aiSt === 'plan_no_ai' ? '<span class="chip ai-chip-expired">AI not in plan</span>' : '';
+  const noticeChip = c.dashboard_notice && NOTICE_LABELS[c.dashboard_notice] ? `<span class="chip notice-chip" title="Banner on the client's dashboard">📢 ${escHtml(NOTICE_LABELS[c.dashboard_notice])}</span>` : '';
+  const aiBtn = aiSt === 'off'
+    ? `<button class="btn-toggle ai-on" data-ai-card="${c.Id}" data-ai-on="1" title="Turn AI agents back on for this client">🤖 AI On</button>`
+    : `<button class="btn-toggle ai-off" data-ai-card="${c.Id}" data-ai-on="0" title="Turn AI agents off for this client (CRM keeps working)">🤖 AI Off</button>`;
 
   return `
     <div class="client-card" data-id="${c.Id}" id="card-${c.Id}">
@@ -1114,7 +1168,7 @@ function renderCard(c) {
         ${activeBadge}
         ${planChip}
         ${billChip}
-        ${ceoChip}${accChip}
+        ${ceoChip}${accChip}${aiChip}${noticeChip}
         ${industryChip}
         ${langChip}
       </div>
@@ -1137,6 +1191,7 @@ function renderCard(c) {
         <button class="btn-edit" data-id="${c.Id}">Edit</button>
         <button class="btn-edit" data-health="${c.Id}">🩺 Health</button>
         <button class="btn-edit" data-warec="${c.Id}" title="Connect a WhatsApp number that was shared with Onshope but never reached this client">💬 Recover WhatsApp</button>
+        ${aiBtn}
         ${toggleBtn}
         <button class="btn-icon-danger" data-delete="${c.Id}" title="Delete client">🗑</button>
         <a class="btn-view" href="dashboard.html" target="_blank">Dashboard ↗</a>
@@ -1157,8 +1212,11 @@ function attachCardListeners() {
   grid.querySelectorAll('[data-delete]').forEach(btn => {
     btn.addEventListener('click', () => openDeleteModal(btn.dataset.delete));
   });
-  grid.querySelectorAll('.btn-toggle').forEach(btn => {
+  grid.querySelectorAll('.btn-toggle[data-action]').forEach(btn => {
     btn.addEventListener('click', () => toggleStatus(btn.dataset.id, btn.dataset.action));
+  });
+  grid.querySelectorAll('[data-ai-card]').forEach(btn => {
+    btn.addEventListener('click', () => toggleAiAgents(btn.dataset.aiCard, btn.dataset.aiOn === '1'));
   });
 }
 
@@ -1377,6 +1435,8 @@ function openEditModal(clientId) {
   document.getElementById('e-ai-assistant-enabled').value = c.ai_assistant_enabled === 'Yes' ? 'Yes' : 'No';
   document.getElementById('e-ceo-bot-enabled').value = c.ceo_bot_enabled === 'Yes' ? 'Yes' : 'No';
   document.getElementById('e-accounting-enabled').value = c.accounting_enabled === 'Yes' ? 'Yes' : 'No';
+  document.getElementById('e-dashboard-notice').value = NOTICE_LABELS[c.dashboard_notice] ? c.dashboard_notice : '';
+  document.getElementById('e-dashboard-notice-text').value = c.dashboard_notice_text || '';
 
   const status = document.getElementById('save-status');
   status.style.display = 'none';
@@ -1440,6 +1500,8 @@ document.getElementById('ai-reply-box').addEventListener('click', async e => {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     renderAiReply(data);
+    aiOverview[editingId] = { ...(aiOverview[editingId] || {}), status: data.status, policy: data.policy, free_until: data.free_until, admin_enabled: data.admin_enabled };
+    renderClientsView();
     document.getElementById('ai-reply-reason').value = '';
     showToast('AI Reply updated', 'success');
   } catch (err) { showToast('AI Reply: ' + err.message, 'error'); }
@@ -1475,6 +1537,15 @@ document.getElementById('btn-save-modal').addEventListener('click', async () => 
     followup_messages: document.getElementById('e-followup-messages').value,
     ai_assistant_enabled: document.getElementById('e-ai-assistant-enabled').value,
   };
+  // Only sent when changed (or already set), so saving an untouched client never creates the columns.
+  const noticeVal = document.getElementById('e-dashboard-notice').value;
+  const noticeText = document.getElementById('e-dashboard-notice-text').value.trim();
+  const cur = allClients.find(c => c.Id == editingId) || {};
+  if (noticeVal !== (cur.dashboard_notice || '') || noticeText !== (cur.dashboard_notice_text || '')) {
+    if (noticeVal === 'custom' && !noticeText) { status.textContent = 'Type the custom message, or pick another banner option.'; status.className = 'error'; status.style.display = 'block'; btn.disabled = false; btn.textContent = 'Save Changes'; return; }
+    patch.dashboard_notice = noticeVal;
+    patch.dashboard_notice_text = noticeText;
+  }
 
   try {
     await apiPatch(`${cfg.base}/api/v2/tables/${cfg.clients}/records`, cfg.token, patch);

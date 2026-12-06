@@ -40,19 +40,19 @@ async function setup(page) {
 // @ts-ignore
 const sync = (page) => page.evaluate(() => syncAccountState({ force: true }));
 
-test('AI Reply switched off by admin shows on Home without a reload', async ({ page }) => {
+test('AI agents switched off by admin show on every page without a reload', async ({ page }) => {
   const state = await setup(page);
   await expect(page.locator('#homeBillingBanners')).toContainText('Payment issue');
-  await expect(page.locator('#homeBillingBanners')).not.toContainText('AI Reply is switched off');
+  await expect(page.locator('#siteNotice')).toBeHidden();
 
   state.ai = { status: 'off', policy: 'legacy', allowed: false };
   await sync(page);
-  await expect(page.locator('#homeBillingBanners')).toContainText('AI Reply is switched off');
+  await expect(page.locator('#siteNotice')).toContainText('AI agents are off');
   await expect(page.locator('#homeTrustRow')).toContainText('switched off by Leadvyne');
 
   state.ai = { status: 'legacy', policy: 'legacy', allowed: true };
   await sync(page);
-  await expect(page.locator('#homeBillingBanners')).not.toContainText('AI Reply is switched off');
+  await expect(page.locator('#siteNotice')).toBeHidden();
 });
 
 test('payment received / plan change in admin clears the payment banner and updates the record', async ({ page }) => {
@@ -78,4 +78,30 @@ test('coming back to the tab re-reads the account', async ({ page }) => {
   state.calls.length = 0;
   await page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
   await expect.poll(() => state.calls.includes('/session/me')).toBe(true);
+});
+
+test('trial expired shows site-wide, on any page, with a See plans button', async ({ page }) => {
+  const state = await setup(page);
+  state.ai = { status: 'expired', policy: 'new', allowed: false };
+  await sync(page);
+  await page.evaluate(() => { document.querySelectorAll('.page').forEach((p) => p.classList.add('hidden')); document.getElementById('pageBilling').classList.remove('hidden'); });
+  await expect(page.locator('#siteNotice')).toBeVisible();
+  await expect(page.locator('#siteNotice')).toContainText('Your trial has expired');
+  await expect(page.locator('#siteNotice button')).toHaveText('See plans');
+});
+
+test('admin banner setting: forced preset, custom message, and hide', async ({ page }) => {
+  const state = await setup(page);
+  state.rec = { ...state.rec, dashboard_notice: 'ai_off' };
+  await sync(page);
+  await expect(page.locator('#siteNotice')).toContainText('AI agents are off');
+
+  state.rec = { ...state.rec, dashboard_notice: 'custom', dashboard_notice_text: 'Maintenance tonight 10–11 pm' };
+  await sync(page);
+  await expect(page.locator('#siteNotice')).toContainText('Maintenance tonight 10–11 pm');
+
+  state.ai = { status: 'off', policy: 'legacy', allowed: false };
+  state.rec = { ...state.rec, dashboard_notice: 'none', dashboard_notice_text: '' };
+  await sync(page);
+  await expect(page.locator('#siteNotice')).toBeHidden();
 });

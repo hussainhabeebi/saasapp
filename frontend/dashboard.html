@@ -139,6 +139,8 @@ body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15p
 .home-banner .hb-body{flex:1;min-width:0}
 .home-banner .hb-title{font-weight:700;margin-bottom:1px}
 .home-banner .hb-action{flex:none}
+#siteNotice{max-width:1200px;margin:12px auto 0;padding:0 16px}
+#siteNotice .home-banner{margin-bottom:0}
 /* Getting Started checklist */
 .onb-card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:18px 22px;box-shadow:var(--shadow)}
 .onb-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap;gap:8px}
@@ -1804,6 +1806,9 @@ const ROLES = {
     <button class="dnTab" data-page="followups" id="dnFollowupsTab">🔁 Follow-ups</button>
     <button class="dnTab" data-page="settings">⚙️ Settings</button>
   </div>
+
+  <!-- Site-wide notice (Trial expired / AI agents off / admin message) — renderSiteNotice -->
+  <div id="siteNotice" role="status" style="display:none"></div>
 
   <!-- Pages -->
   <div id="pages">
@@ -6649,6 +6654,7 @@ function signOut(){
   if(clientId) sessionStorage.removeItem(_CACHE_KEY());
   clientId=null; clientRecord=null; sessionToken=''; allLeads=[];
   _aiReplyState=null; _aiReplyStateLoading=false; _planStatus=null;
+  try{ renderSiteNotice(); }catch(e){}
   clearInterval(refreshTimer);
   clearInterval(_notifTimer);
   clearInterval(_reminderTimer);
@@ -7006,6 +7012,8 @@ function showApp(){
   if(clientRecord.ta_enabled==='Yes') taLoad().catch(()=>{});
   updateAiAssistantVisibility();
   updateRecruitTabVisibility();
+  try{ renderSiteNotice(); }catch(e){}
+  if(!_aiReplyStateLoading){ _aiReplyStateLoading=true; loadAiReplyState().then(()=>{ try{ renderSiteNotice(); renderHomeBillingBanners(); renderTrustBadges(); }catch(e){} }); }
   updateApptTabVisibility();
   updateHospitalityTabVisibility();
   updateRealEstateTabVisibility();
@@ -7868,18 +7876,11 @@ function renderHomeBillingBanners(){
   // already says so; Home says it too, so an admin switch-off is visible the moment it happens.
   if(_aiReplyState===null && !_aiReplyStateLoading){
     _aiReplyStateLoading=true;
-    loadAiReplyState().then(()=>{ if(_aiReplyState){ try{ renderHomeBillingBanners(); renderTrustBadges(); }catch(e){} } });
+    loadAiReplyState().then(()=>{ if(_aiReplyState){ try{ renderHomeBillingBanners(); renderTrustBadges(); renderSiteNotice(); }catch(e){} } });
   }
+  // "AI agents off" and "Trial expired" are shown on every page (renderSiteNotice), not here.
   const ai=_aiReplyState||{};
-  if(ai.status==='off'){
-    banners.push({level:'danger',icon:'⛔',title:'AI Reply is switched off',
-      text:'AI Reply has been paused for this account by Leadvyne. Leads and chats still come in to the CRM. Contact Leadvyne support to turn it back on.',
-      actionLabel:null,action:null});
-  }else if(ai.policy==='new' && ai.status==='expired'){
-    banners.push({level:'danger',icon:'⛔',title:'AI Reply is paused',
-      text:'Your free AI Reply period has ended. Leads and chats still come in to the CRM — choose or renew a plan to turn AI Reply back on.',
-      actionLabel:'See plans',action:()=>{ navigate('billing'); setTimeout(()=>billingScrollTo('billingCompareCard'),150); }});
-  }else if(ai.policy==='new' && ai.status==='grace'){
+  if(ai.policy==='new' && ai.status==='grace'){
     banners.push({level:'warn',icon:'⚠️',title:'Plan not active',
       text:`AI Reply continues for ${ai.days_left} more day${ai.days_left===1?'':'s'}. Renew to keep it.`,
       actionLabel:'Renew',action:()=>navigate('billing')});
@@ -18845,8 +18846,43 @@ async function refreshClientRecord(){
 const ACCT_SYNC_MS=120000;
 const ACCT_SYNC_FIELDS=['active','bot_reply_disabled','plan_status','plan_name','plan_tier','plan_renews_at',
   'plan_cancel_at_period_end','billing_provider','razorpay_status','razorpay_subscription_id','stripe_subscription_id',
-  'wa_credits_balance','voice_addon_active','ai_assistant_enabled','ceo_bot_enabled','accounting_enabled'];
+  'wa_credits_balance','voice_addon_active','ai_assistant_enabled','ceo_bot_enabled','accounting_enabled',
+  'dashboard_notice','dashboard_notice_text'];
 let _acctSyncAt=0, _acctSyncP=null;
+/* ── SITE-WIDE NOTICE — top of every page ──
+   Automatic: "AI agents off" when Leadvyne switched AI Reply off for the account, "Trial expired"
+   when the free AI period ended with no active plan (ai-reply-access.js statuses off / expired).
+   Leadvyne Admin → Edit client → "Banner on client dashboard" (dashboard_notice) can force one of
+   them, show a custom message (dashboard_notice_text), or hide the banner for this client. */
+const SITE_NOTICES={
+  ai_off:{level:'danger',icon:'⛔',title:'AI agents are off',
+    text:'AI replies are paused for this account. New leads and chats still come in to your CRM. Contact Leadvyne support to turn AI agents back on.'},
+  trial_expired:{level:'danger',icon:'⏳',title:'Your trial has expired',
+    text:'AI agents are paused. New leads and chats still come in to your CRM — choose a plan to turn AI agents back on.',
+    actionLabel:'See plans',action:()=>{ navigate('billing'); setTimeout(()=>billingScrollTo('billingCompareCard'),150); }},
+};
+function siteNoticeFor(c, ai){
+  const mode=String(c?.dashboard_notice||''), txt=String(c?.dashboard_notice_text||'').trim();
+  if(mode==='none') return null;
+  if(mode==='custom') return txt?{level:'warn',icon:'📢',title:'Message from Leadvyne',text:txt}:null;
+  if(SITE_NOTICES[mode]) return {...SITE_NOTICES[mode], text:txt||SITE_NOTICES[mode].text};
+  if(ai?.status==='off') return SITE_NOTICES.ai_off;
+  if(ai?.status==='expired') return SITE_NOTICES.trial_expired;
+  return null;
+}
+let _siteNoticeAction=null;
+function renderSiteNotice(){
+  const el=$id('siteNotice'); if(!el) return;
+  const n=clientRecord?siteNoticeFor(clientRecord, _aiReplyState):null;
+  if(!n){ el.style.display='none'; el.innerHTML=''; return; }
+  _siteNoticeAction=n.action||null;
+  el.innerHTML=`<div class="home-banner ${n.level}">
+      <span class="hb-icon">${n.icon}</span>
+      <div class="hb-body"><div class="hb-title">${esc(n.title)}</div><div>${esc(n.text)}</div></div>
+      ${n.actionLabel?`<button class="btn btn-secondary btn-sm hb-action" onclick="_siteNoticeAction&&_siteNoticeAction()">${esc(n.actionLabel)}</button>`:''}
+    </div>`;
+  el.style.display='';
+}
 async function loadAiReplyState(){
   try{
     const r=await fetch(`${CONFIG.WORKER_BASE}/billing/ai-reply-status`,{headers:{'Authorization':'Bearer '+sessionToken}});
@@ -18869,6 +18905,7 @@ function syncAccountState({force=false}={}){
     if(changed){ _planStatus=null; _planStatusP=null; }
     try{ renderHomeBillingBanners(); }catch(e){}
     try{ renderTrustBadges(); }catch(e){}
+    try{ renderSiteNotice(); }catch(e){}
     if(changed && _curPage==='billing'){
       try{ renderBillingPage(); loadBillingOverview(); loadBillingPlanStatus(); loadBillingInvoices(); loadBillingHistory(); }catch(e){}
     }
