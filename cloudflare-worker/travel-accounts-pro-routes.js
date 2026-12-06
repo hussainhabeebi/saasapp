@@ -217,7 +217,7 @@ export async function tfProRoutes(x){
   // expenses in one call — the page groups them by trip, line of business and month.
   if(P('finance')&&method==='GET'){
     need('reports'); const data=await load();
-    return json({currency, lines:tfExport('lines',data,settings,{}).filter(l=>l.status==='active'), trips:tfExport('trips',data,settings,{}),
+    return json({currency, setup_needed:!settings.setup_done, tax:{name:settings.vat_name, country:settings.country}, lines:tfExport('lines',data,settings,{}).filter(l=>l.status==='active'), trips:tfExport('trips',data,settings,{}),
       expenses:tfExport('expenses',data,settings,{}).filter(x=>x.status==='posted')});
   }
   if(P('owner-summary')&&method==='GET'){ need('reports'); return json({text:tfOwnerSummary(await load(),settings,{currency,agency:c.client_name||c.business_name||'',today})}); }

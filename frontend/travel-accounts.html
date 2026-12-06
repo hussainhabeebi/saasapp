@@ -46,6 +46,16 @@ button.stat{cursor:pointer}button.stat:hover{border-color:var(--ls)}
 .btn.p{background:var(--accent);border-color:var(--accent);color:#fff}.btn.p:hover{background:var(--accent-ink)}
 .btn.d{color:var(--red);border-color:#FCA5A5}.btn.sm{padding:4px 9px;font-size:12px}
 .btn:disabled{opacity:.5;cursor:not-allowed}
+/* 🧭 Finance setup */
+.su{max-width:860px;margin:0 auto}
+.su-step{display:flex;gap:12px}.su-n{flex:none;width:28px;height:28px;border-radius:50%;background:var(--accent);color:#fff;font:700 13px var(--disp);display:flex;align-items:center;justify-content:center}
+.su-step>div:last-child{flex:1;min-width:0}
+.su-cc{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));margin-top:8px}
+.su-c{border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:10px;cursor:pointer;text-align:left;font:600 13px var(--body);color:var(--ink)}
+.su-c .fl{font-size:20px;margin-right:6px}.su-c small{display:block;color:var(--muted);font-weight:500;margin-top:3px}
+.su-c.on{border-color:var(--accent);background:var(--accent-soft,#EFF6FF);box-shadow:0 0 0 2px var(--accent) inset}
+.su-note{background:var(--amber-soft);color:var(--amber);border-radius:8px;padding:8px 10px;font-size:12.5px;margin-top:10px}
+.su-rules td,.su-rules th{padding:5px 6px}.su-rules input,.su-rules select{padding:5px 6px}
 input,select,textarea{font:inherit;font-size:13.5px;border:1px solid var(--ls);border-radius:8px;padding:7px 9px;background:#fff;color:var(--ink);width:100%}
 textarea{min-height:60px;resize:vertical}
 label.f{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);font-weight:600}
@@ -131,23 +141,24 @@ const statusPill=s=>{ const m={confirmed:'g',completed:'g',advance_paid:'a',canc
 const signed=n=>`<span class="${n<0?'neg':''}">${num(n)}</span>`;
 
 /* ── tabs ── */
-const TABS=[['overview','🏠 Overview'],['trips','🧳 Trips'],['suppliers','🏨 Suppliers'],['agents','🤝 Agents',c=>c.agents],['expenses','🧾 Expenses',c=>c.expenses],['reports','📊 Reports',c=>c.reports],['cash','💵 Cash book',c=>c.dayclose],['chats','💬 From chats',c=>c.chat_tx],['approvals','✅ Approvals'],['month','📅 Month end',c=>c.reports],['settings','⚙️ Settings',c=>c.settings]];
+const TABS=[['setup','🧭 Setup',c=>c.settings,true],['overview','🏠 Overview'],['trips','🧳 Trips'],['suppliers','🏨 Suppliers'],['agents','🤝 Agents',c=>c.agents],['expenses','🧾 Expenses',c=>c.expenses],['reports','📊 Reports',c=>c.reports],['cash','💵 Cash book',c=>c.dayclose],['chats','💬 From chats',c=>c.chat_tx],['approvals','✅ Approvals'],['month','📅 Month end',c=>c.reports],['settings','⚙️ Settings',c=>c.settings]];
 function renderTabs(){
   const n=S.cache.overview?.approvals||0, nc=S.cache.overview?.chat_pending||0;
   $('tabs').style.display='flex';
-  $('tabs').innerHTML=TABS.filter(t=>!t[2]||t[2](S.me.can)).map(([k,l])=>`<button class="tab${S.tab===k?' active':''}" onclick="go('${k}')">${l}${k==='approvals'&&n?`<span class="n">${n}</span>`:''}${k==='chats'&&nc?`<span class="n">${nc}</span>`:''}</button>`).join('');
+  $('tabs').innerHTML=TABS.filter(t=>(!t[2]||t[2](S.me.can))&&(!t[3]||S.tab===t[0])).map(([k,l])=>`<button class="tab${S.tab===k?' active':''}" onclick="go('${k}')">${l}${k==='approvals'&&n?`<span class="n">${n}</span>`:''}${k==='chats'&&nc?`<span class="n">${nc}</span>`:''}</button>`).join('');
 }
 function go(tab){ S.tab=tab; renderTabs(); render(); try{ window.scrollTo(0,0); }catch(e){} }
 async function render(){
   const app=$('app'), tab=S.tab;
   if(!S.cache[tab]) app.innerHTML=TK.skeleton(tab==='overview'?'page':'list');
   try{
-    const html=await ({overview:vOverview,chats:vChats,trips:vTrips,suppliers:vSuppliers,agents:vAgents,expenses:vExpenses,reports:vReports,cash:vCash,approvals:vApprovals,month:vMonth,settings:vSettings}[tab])();
+    const html=await ({setup:vSetup,overview:vOverview,chats:vChats,trips:vTrips,suppliers:vSuppliers,agents:vAgents,expenses:vExpenses,reports:vReports,cash:vCash,approvals:vApprovals,month:vMonth,settings:vSettings}[tab])();
     if(S.tab!==tab) return;
     app.innerHTML=html; S.cache[tab]=true; after(tab);
   }catch(e){ if(S.tab===tab) app.innerHTML=TK.state({...TK.errorText(e),action:{label:'Try again',fn:()=>render()}}); }
 }
 function after(tab){
+  if(tab==='setup') S.cache.setup=false;
   if(tab==='trips') tripsBulk();
 }
 
@@ -681,11 +692,95 @@ async function monthClose(force){
   catch(e){ if(e.status===409&&!force&&confirm(e.message+' Close it anyway? (it will be recorded that items were open)')) return monthClose(true); toast(e.message); }
 }
 
+/* ── 🧭 first-time Finance setup: country → currency & year → tax → chart of accounts ── */
+const SU_PROD={package:'📦 Tour packages',flight:'✈️ Air tickets',hotel:'🏨 Hotels',visa:'🛂 Visas',transport:'🚌 Transport',car:'🚗 Car rental',insurance:'🛡️ Insurance',other:'🧩 Other services'};
+const SU_MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
+const SU_ON={none:'No tax',full:'Full price (tax included)',margin:'Our margin / commission only'};
+async function vSetup(){
+  const d=await api('GET','/travel-acc/setup'); S.su=d;
+  const s=d.settings, P=d.presets;
+  if(!S.suf){
+    const c=s.country||(d.currency==='INR'?'IN':Object.keys(P).find(k=>P[k].currency===d.currency))||'QA';
+    S.suf={country:c, currency:s.currency||d.book.base_currency||d.currency||P[c].currency, fy:d.book.fy||P[c].fy,
+      tax_name:s.vat_name||P[c].tax, tax_rate:s.vat_rate, tax_on:s.vat_on, per:Object.keys(s.tax_rules||{}).length>0, rules:{...s.tax_rules},
+      reg:s.tax_reg_no||d.book.gstin||'', state:d.book.state_code||'', coa:s.coa||'detailed', ledger:s.ledger!==false};
+    if(!s.setup_done&&!s.country) suCountry(c,true);
+  }
+  return suHtml();
+}
+function suCountry(k,quiet){
+  const P=S.su.presets[k]; if(!P) return; const f=S.suf;
+  Object.assign(f,{country:k, currency:P.currency||f.currency, fy:P.fy, tax_name:P.tax, tax_rate:P.rate, tax_on:P.on, per:Object.keys(P.rules).length>0, rules:JSON.parse(JSON.stringify(P.rules))});
+  if(!quiet) $('app').innerHTML=suHtml();
+}
+function suSet(k,v){ S.suf[k]=v; if(['per','tax_on','coa','country'].includes(k)) $('app').innerHTML=suHtml(); }
+function suRule(p,k,v){ const r=S.suf.rules[p]||(S.suf.rules[p]={rate:S.suf.tax_rate,on:S.suf.tax_on}); r[k]=k==='rate'?Number(v)||0:v; }
+function suHtml(){
+  const d=S.su, P=d.presets, f=S.suf, p=P[f.country]||P.XX, book=d.book, first=!d.settings.setup_done;
+  const locked=book.journals>0;
+  const curs=[...new Set([f.currency,...d.currencies].filter(Boolean))];
+  const prods=d.products.map(k=>[k,SU_PROD[k]||cap(k)]);
+  const rules=prods.map(([k,l])=>{ const r=f.rules[k]||{rate:f.tax_rate,on:f.tax_on};
+    return `<tr><td>${l}</td><td><input type="number" min="0" max="50" step="0.01" value="${r.rate}" style="width:80px" data-surate="${k}" onchange="suRule('${k}','rate',this.value)"></td>
+      <td><select data-suon="${k}" onchange="suRule('${k}','on',this.value)">${Object.entries(SU_ON).map(([o,ol])=>`<option value="${o}" ${r.on===o?'selected':''}>${ol}</option>`).join('')}</select></td></tr>`; }).join('');
+  const regLabel=p.reg||'Tax registration no.';
+  return `<div class="su">
+  <h2>🧭 ${first?'Set up Finance':'Finance setup'}</h2>
+  <div class="sub">${first?'One minute, once. Pick your country and we fill in the usual currency, financial year and VAT / GST for travel agencies — check each value and change anything that is different for you.':'Change your country, currency, tax or chart of accounts. Trips already recorded are re-posted with the new tax rules.'}</div>
+
+  <div class="card su-step"><div class="su-n">1</div><div><h3>Where is your agency registered?</h3>
+    <div class="su-cc" id="suCountries">${Object.entries(P).map(([k,x])=>`<button class="su-c${f.country===k?' on':''}" data-country="${k}" onclick="suCountry('${k}')"><span class="fl">${x.flag}</span>${esc(x.name)}<small>${x.currency?esc(x.currency)+' · ':''}${x.on==='none'&&!Object.keys(x.rules).length?'no '+esc(x.tax):esc(x.tax)+' '+(Object.keys(x.rules).length?'5% / 18%':x.rate+'%')}</small></button>`).join('')}</div>
+    ${p.note?`<div class="su-note">ℹ️ ${esc(p.note)}</div>`:''}</div></div>
+
+  <div class="card su-step"><div class="su-n">2</div><div><h3>Currency &amp; financial year</h3>
+    <div class="fg"><label class="f">Book currency<select id="suCur" onchange="suSet('currency',this.value)" ${locked&&book.base_currency?'disabled':''}>${curs.map(c=>`<option ${c===f.currency?'selected':''}>${esc(c)}</option>`).join('')}</select></label>
+    <label class="f">Financial year starts in<select id="suFy" onchange="suSet('fy',Number(this.value))" ${locked&&book.fy?'disabled':''}>${SU_MONTHS.map((m,i)=>`<option value="${i+1}" ${f.fy===i+1?'selected':''}>${m}</option>`).join('')}</select></label></div>
+    <div class="help">${locked?`🔒 Your books already have ${book.journals} entries in ${esc(book.base_currency)} — the currency and year stay as they are. Prices in other currencies are still recorded at their rate on each line.`:'Every report, invoice and the books use this currency. Supplier bills in other currencies (SAR hotels, USD tickets) are still entered at their own rate.'}</div></div></div>
+
+  <div class="card su-step"><div class="su-n">3</div><div><h3>Tax — ${esc(f.tax_name||'VAT')}</h3>
+    <div class="fg"><label class="f">Tax name<input id="suTaxN" value="${esc(f.tax_name)}" onchange="suSet('tax_name',this.value)"></label>
+      <label class="f">${esc(regLabel)}<input id="suReg" value="${esc(f.reg)}" placeholder="${f.country==='IN'?'e.g. 32ABCDE1234F1Z5':''}" onchange="suSet('reg',this.value)"></label>
+      ${f.country==='IN'?`<label class="f">State code (place of supply)<input id="suState" maxlength="2" value="${esc(f.state||String(f.reg||'').slice(0,2))}" placeholder="32 = Kerala" onchange="suSet('state',this.value)"></label>`:''}</div>
+    <label class="f chk" style="margin-top:10px"><input type="checkbox" id="suPer" ${f.per?'checked':''} onchange="suSet('per',this.checked)"> Different rate for each line of business${f.country==='IN'?' (needed for GST)':''}</label>
+    ${f.per?`<div class="tw" style="margin-top:8px"><table class="su-rules"><tr><th>Line of business</th><th>Rate %</th><th>Charged on</th></tr>${rules}</table></div>`
+    :`<div class="fg" style="margin-top:8px"><label class="f">Rate %<input id="suRate" type="number" min="0" max="50" step="0.01" value="${f.tax_rate}" onchange="suSet('tax_rate',Number(this.value)||0)"></label>
+      <label class="f">Charged on<select id="suOn" onchange="suSet('tax_on',this.value)">${Object.entries(SU_ON).map(([o,ol])=>`<option value="${o}" ${f.tax_on===o?'selected':''}>${ol}</option>`).join('')}</select></label></div>`}
+    <div class="help"><b>Full price</b>: your selling price includes the tax (packages you sell as principal). <b>Our margin</b>: tax only on your commission / service fee (tickets and hotels you book as an agent). These are common starting points, not tax advice — confirm with your accountant.</div></div></div>
+
+  <div class="card su-step"><div class="su-n">4</div><div><h3>Chart of accounts</h3>
+    <div class="su-cc" style="grid-template-columns:repeat(auto-fill,minmax(240px,1fr))">
+      <button class="su-c${f.coa==='detailed'?' on':''}" data-coa="detailed" onclick="suSet('coa','detailed')">📚 Detailed travel chart<small>Revenue and cost for air tickets, hotels, visas, transport, insurance and packages each — see which line makes money.</small></button>
+      <button class="su-c${f.coa==='simple'?' on':''}" data-coa="simple" onclick="suSet('coa','simple')">📄 Simple<small>One tour revenue, one tour cost, plus visas. Fewer accounts for a small office.</small></button></div>
+    <div class="help">Both include customer deposits (money before travel), supplier payables, agent commission, ${esc(f.tax_name||'VAT')} payable and cancellation income.</div>
+    <label class="f chk" style="margin-top:10px"><input type="checkbox" id="suLedger" ${f.ledger?'checked':''} onchange="suSet('ledger',this.checked)"> Post trips to the books (General Ledger) automatically</label></div></div>
+
+  <div class="row"><span class="err" id="suErr"></span><span class="sp"></span>
+    ${first?'<button class="btn" onclick="suSkip()">Skip for now</button>':'<button class="btn" onclick="go(\'settings\')">Cancel</button>'}
+    <button class="btn p" id="suGo" onclick="suSave()">${first?'Finish setup':'Save'}</button></div></div>`;
+}
+async function suSave(){
+  const f=S.suf, b={country:f.country, currency:f.currency, fy_start_month:f.fy, tax_name:f.tax_name, tax_rate:f.tax_rate, tax_on:f.tax_on,
+    tax_rules:f.per?Object.fromEntries((S.su.products||[]).map(k=>[k,f.rules[k]||{rate:f.tax_rate,on:f.tax_on}])):{}, tax_reg_no:f.reg, state_code:f.state, coa:f.coa, ledger:f.ledger};
+  if(f.country==='IN'&&f.reg&&!/^\d{2}[A-Z0-9]{13}$/i.test(f.reg)) return $('suErr').textContent='A GSTIN has 15 characters, starting with the 2-digit state code.';
+  $('suGo').disabled=true;
+  try{ const r=await api('POST','/travel-acc/setup',b);
+    S.suf=null; S.cache={}; S.me=await api('GET','/travel-acc/me');
+    toast(r.currency_locked?`Saved. The books stay in ${r.currency_locked.book_currency} — entries are already posted.`:`Finance is set up — ${r.currency}, ${b.tax_name}${r.sync?.posted?`, ${r.sync.posted} entries posted`:''}`);
+    try{ if(window.parent!==window) window.parent.postMessage({type:'tf:setup_done'},TK.target()); }catch(e){}
+    go('overview'); }
+  catch(e){ $('suErr').textContent=e.message; $('suGo').disabled=false; }
+}
+function suSkip(){ try{ sessionStorage.setItem('tfSetupSkip:'+clientId,'1'); }catch(e){} S.suf=null; go('overview'); }
+
 /* ── ⚙️ settings ── */
 async function vSettings(){
   const d=await api('GET','/travel-acc/settings'), s=d.settings;
   const acc=d.accounts;
+  const pre={QA:'🇶🇦 Qatar',AE:'🇦🇪 UAE',SA:'🇸🇦 Saudi Arabia',BH:'🇧🇭 Bahrain',OM:'🇴🇲 Oman',KW:'🇰🇼 Kuwait',IN:'🇮🇳 India',XX:'🌍 Other'};
   return `<h2>⚙️ Settings</h2><div class="sub">Only managers see this page.</div>
+  <div class="card" id="stSetup" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><span style="font-size:22px">🧭</span><div style="flex:1;min-width:220px"><b>Country, currency, tax &amp; chart of accounts</b>
+    <div class="muted" style="font-size:12.5px">${s.setup_done?`${esc(pre[s.country]||s.country||'—')} · ${esc(d.currency)} · ${esc(s.vat_name)} ${Object.keys(s.tax_rules||{}).length?'by line of business':s.vat_on==='none'?'off':s.vat_rate+'% on '+(s.vat_on==='full'?'full price':'margin')} · ${s.coa==='simple'?'simple':'detailed'} chart${s.tax_reg_no?' · '+esc(s.tax_reg_no):''}`:'Not set up yet — GCC and India ready-made.'}</div></div>
+    <button class="btn ${s.setup_done?'':'p'}" onclick="S.suf=null;go('setup')">${s.setup_done?'Run setup again':'Start setup'}</button></div>
   <div class="cols">
   <div class="card"><h3>📒 Books of accounts</h3><label class="f chk"><input type="checkbox" id="stLedger" ${s.ledger?'checked':''}> Post trips to the General Ledger (Accounting) — on by default</label>
     <div class="help">A travel chart of accounts: revenue and cost for air tickets, hotels, visas, transport, insurance and packages; customer deposits; supplier payables; commission and VAT. Money before travel sits in Customer Deposits; revenue counts on the travel date; costs before travel are prepaid.${s.books_setup?` Set up on ${fdate(s.books_setup)}.`:''}</div>
@@ -693,6 +788,7 @@ async function vSettings(){
     ${acc.length?['Cash','Card','Bank transfer','Cheque','Online link'].map(m=>`<label class="f">${m} goes to<select data-meth="${m}" class="stMeth"><option value="">Default</option>${acc.map(a=>`<option value="${a.id}" ${Number(s.methods[m])===a.id?'selected':''}>${esc(a.code+' '+a.name)}</option>`).join('')}</select></label>`).join(''):''}</div></div>
   <div class="card"><h3>🧾 VAT</h3><div class="fg"><label class="f">Tax name<input id="stVatN" value="${esc(s.vat_name)}"></label><label class="f">Rate %<input id="stVat" type="number" step="0.01" min="0" max="50" value="${s.vat_rate}"></label>
     <label class="f">Charged on<select id="stVatOn"><option value="none" ${s.vat_on==='none'?'selected':''}>No VAT</option><option value="full" ${s.vat_on==='full'?'selected':''}>Full price (prices include VAT)</option><option value="margin" ${s.vat_on==='margin'?'selected':''}>Our margin only</option></select></label></div>
+    ${Object.keys(s.tax_rules||{}).length?`<div class="su-note">Rates differ by line of business (set in 🧭 Setup): ${Object.entries(s.tax_rules).map(([k,r])=>`${esc(k)} ${r.rate}%${r.on==='margin'?' on margin':r.on==='none'?' (none)':''}`).join(', ')}. The rate above is used for anything not listed.</div>`:''}
     <div class="help">Leave at "No VAT" until your country charges it. Saudi VAT inside Makkah / Madinah hotel or transport bills is entered on each cost line and stays part of the cost.</div></div>
   <div class="card"><h3>⏰ Reminders & alerts</h3><label class="f chk"><input type="checkbox" id="stRem" ${s.reminders.on?'checked':''}> Remind customers of their balance before travel</label>
     <div class="fg" style="margin-top:8px"><label class="f">Days before travel<input id="stRemDays" value="${s.reminders.days.join(', ')}"></label><label class="f">WhatsApp template (optional)<input id="stRemTpl" value="${esc(s.reminders.template)}" placeholder="approved template name"></label><label class="f">Template values<input id="stRemPar" value="${esc(s.reminders.params)}" placeholder="{name},{package},{date},{balance}"></label>
@@ -753,8 +849,12 @@ async function previewSummary(){ try{ const r=await api('GET','/travel-acc/owner
   if(cm&&co&&!t){ try{ S.me=cm; S.cache.overview=co; renderTabs(); $('app').innerHTML=overviewHtml(co); }catch(e){ S.me=null; } }
   try{ S.me=await pMe; }
   catch(e){ $('app').innerHTML=TK.state({...TK.errorText(e),action:{label:'Try again',fn:()=>location.reload()}}); return; }
+  let skip=false; try{ skip=sessionStorage.getItem('tfSetupSkip:'+clientId)==='1'; }catch(e){}
+  if(can('settings')&&(params.get('tab')==='setup'||(S.me.setup_needed&&!skip&&!t))){ S.tab='setup'; pOv.then(o=>{ S.cache.overview=o; S.ov=o; if(S.tab==='setup') renderTabs(); }).catch(()=>{}); }
   renderTabs(); await render(); if(t) openTrip(Number(t));
 })();
+// The dashboard's Finance → "Start setup" while this page is already open.
+window.addEventListener('message',e=>{ if(e.origin!==location.origin) return; const d=e.data||{}; if(d.type==='tf:goto'&&d.tab==='setup'&&S.me&&can('settings')){ S.suf=null; go('setup'); } });
 </script>
 </body>
 </html>

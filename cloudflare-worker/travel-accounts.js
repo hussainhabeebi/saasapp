@@ -116,6 +116,30 @@ export const TF_CREDIT='Customer credit';
 export const TF_EXPENSE_CATS=[['rent','Rent','RENT'],['salaries','Salaries','SALARY_EXP'],['utilities','Utilities & internet','UTILITIES'],['marketing','Marketing','MARKETING'],
   ['govt','Visa & government fees','GENERAL_EXP'],['bank','Bank charges','BANK_CHARGES'],['office','Office supplies','GENERAL_EXP'],['transport','Staff transport','TRAVEL'],['other','Other','GENERAL_EXP']];
 export const TF_PRODUCTS=['package','flight','hotel','visa','transport','insurance','car','other'];
+/* ── 🧭 first-time Finance setup: country presets for tax, currency and the financial year ──
+   Suggested starting points only — every value can be changed on the setup screen and in Settings.
+   rules: tax per product line ({rate, on}); on = 'full' (price includes tax), 'margin' (tax on our
+   margin / commission only) or 'none'. */
+const R=(rate,on)=>({rate,on});
+export const TF_TAX_PRESETS={
+  QA:{name:'Qatar', flag:'🇶🇦', currency:'QAR', fy:1, tax:'VAT', rate:0, on:'none', reg:'Tax card / CR no.', rules:{},
+    note:'Qatar does not charge VAT yet. Leave tax off; switch it on here when it starts.'},
+  AE:{name:'United Arab Emirates', flag:'🇦🇪', currency:'AED', fy:1, tax:'VAT', rate:5, on:'margin', reg:'TRN', rules:{},
+    note:'VAT 5%. As an agent you charge VAT on your commission / margin. International flights and travel outside the UAE are zero-rated — set those lines to 0% if you sell them as principal.'},
+  SA:{name:'Saudi Arabia', flag:'🇸🇦', currency:'SAR', fy:1, tax:'VAT', rate:15, on:'margin', reg:'VAT no.', rules:{},
+    note:'VAT 15% on your margin / service fee as an agent. International transport is zero-rated. Hotel bills in Makkah / Madinah include Saudi VAT — enter it on the cost line.'},
+  BH:{name:'Bahrain', flag:'🇧🇭', currency:'BHD', fy:1, tax:'VAT', rate:10, on:'margin', reg:'VAT account no.', rules:{},
+    note:'VAT 10% on your margin / service fee. International transport is zero-rated.'},
+  OM:{name:'Oman', flag:'🇴🇲', currency:'OMR', fy:1, tax:'VAT', rate:5, on:'margin', reg:'VATIN', rules:{},
+    note:'VAT 5% on your margin / service fee. International transport is zero-rated.'},
+  KW:{name:'Kuwait', flag:'🇰🇼', currency:'KWD', fy:1, tax:'VAT', rate:0, on:'none', reg:'Commercial licence no.', rules:{},
+    note:'Kuwait does not charge VAT. Leave tax off.'},
+  IN:{name:'India', flag:'🇮🇳', currency:'INR', fy:4, tax:'GST', rate:18, on:'margin', reg:'GSTIN',
+    rules:{package:R(5,'full'), flight:R(18,'margin'), hotel:R(18,'margin'), visa:R(18,'margin'), transport:R(5,'full'), car:R(5,'full'), insurance:R(18,'margin'), other:R(18,'margin')},
+    note:'GST: tour packages 5% on the full value (no input credit); rent-a-cab 5%; air tickets, hotel bookings, visa and other services as an agent 18% on your commission / service fee. TCS on overseas packages is collected separately.'},
+  XX:{name:'Other country', flag:'🌍', currency:'', fy:1, tax:'VAT', rate:0, on:'none', reg:'Tax no.', rules:{}, note:'Set your own currency and tax.'},
+};
+export const TF_CURRENCIES=['QAR','AED','SAR','BHD','OMR','KWD','INR','USD','EUR','GBP','PKR','BDT','LKR','NPR','EGP','JOD','MYR','IDR','TRY'];
 export function tfSettings(raw){
   const r=raw&&typeof raw==='object'?raw:{};
   const n=(v,d,min=0,max=1e9)=>{ const x=Number(v); return Number.isFinite(x)?Math.min(max,Math.max(min,x)):d; };
@@ -140,6 +164,12 @@ export function tfSettings(raw){
     owner_summary:{on:r.owner_summary?.on===true, phone:clip(r.owner_summary?.phone,30)},
     chat_scan:{on:r.chat_scan?.on!==false, min_confidence:n(r.chat_scan?.min_confidence,0.5,0,1)},
     books_setup:day(r.books_setup),
+    // 🧭 first-time setup
+    setup_done:day(r.setup_done), country:/^[A-Z]{2}$/.test(String(r.country||''))?r.country:'',
+    currency:/^[A-Z]{3}$/.test(String(r.currency||'').toUpperCase())?String(r.currency).toUpperCase():'',
+    tax_reg_no:clip(r.tax_reg_no,30), coa:r.coa==='simple'?'simple':'detailed',
+    tax_rules:Object.fromEntries(Object.entries(r.tax_rules&&typeof r.tax_rules==='object'?r.tax_rules:{}).filter(([k])=>TF_PRODUCTS.includes(k))
+      .map(([k,v])=>[k,{rate:n(v?.rate,0,0,50), on:['none','full','margin'].includes(v?.on)?v.on:'none'}])),
   };
 }
 
@@ -251,6 +281,17 @@ export function tfVat(settings,principalSale,principalCost,agentMargin){
   const incl=x=>m2(Math.max(0,x)*r/(100+r));
   return settings.vat_on==='full'?m2(incl(principalSale)+incl(agentMargin)):m2(incl(principalSale-principalCost)+incl(agentMargin));
 }
+// Tax for a set of trip lines: one rate for everything, or per product line when tax_rules are set
+// (India: packages 5% on the full value, tickets / hotels 18% on the commission…).
+const _vparts=(ls)=>{ const sm=a=>m2(a.reduce((s,x)=>s+m2(x.amount),0)); const s=ls.filter(l=>l.kind==='sale'), c=ls.filter(l=>l.kind==='cost');
+  return [sm(s.filter(l=>l.mode!=='agent')), sm(c.filter(l=>l.mode!=='agent')), m2(sm(s.filter(l=>l.mode==='agent'))-sm(c.filter(l=>l.mode==='agent')))]; };
+export function tfVatLines(settings,L){
+  const rules=settings?.tax_rules||{};
+  if(!Object.keys(rules).length) return tfVat(settings,..._vparts(L));
+  let v=0;
+  for(const p of new Set(L.map(l=>l.product||'other'))){ const r=rules[p]; v+=tfVat(r?{vat_rate:r.rate,vat_on:r.on}:settings,..._vparts(L.filter(l=>(l.product||'other')===p))); }
+  return m2(v);
+}
 export function tfTripSummary(t,lines,money,settings={}){
   const L=lines.filter(l=>Number(l.trip_id)===Number(t.trip_id)&&l.status==='active');
   const M=money.filter(m=>Number(m.trip_id)===Number(t.trip_id)&&m.status==='posted');
@@ -261,7 +302,7 @@ export function tfTripSummary(t,lines,money,settings={}){
   const receipts=sum(M.filter(m=>m.kind==='receipt')), refunds=sum(M.filter(m=>m.kind==='refund'));
   const received=m2(receipts-refunds), cancelled=tfCancelled(t);
   const sales=m2(saleP+saleA), costs=m2(costP+costA);
-  const vat=cancelled?0:tfVat(settings,saleP,costP,saleA-costA);
+  const vat=cancelled?0:tfVatLines(settings,L);
   const revenue=cancelled?received:m2(saleP+(saleA-costA)-vat);       // what the books count as income
   const profit=cancelled?m2(received-costP):m2(sales-costs-vat);
   const balance=cancelled?0:m2(sales-received);
@@ -518,7 +559,7 @@ export async function tfAccSources(env,cid){
 }
 export function tfAccEntries(T,ctx,party,warnings,today=todayIso()){
   const K=ctx.byKey, out=[], st=T.settings;
-  const need=['TRAVEL_DEPOSITS','TOUR_REV','VISA_REV','CANCEL_INCOME','TOUR_COST','VISA_COST','TRAVEL_PREPAID','TRAVEL_COMMISSION','CASH_SHORT','AR','AP','CASH'].concat(st.vat_on!=='none'&&st.vat_rate?['TRAVEL_VAT']:[]);
+  const need=['TRAVEL_DEPOSITS','TOUR_REV','VISA_REV','CANCEL_INCOME','TOUR_COST','VISA_COST','TRAVEL_PREPAID','TRAVEL_COMMISSION','CASH_SHORT','AR','AP','CASH'].concat((st.vat_on!=='none'&&st.vat_rate)||Object.values(st.tax_rules||{}).some(r=>r.on!=='none'&&r.rate)?['TRAVEL_VAT']:[]);
   const missing=need.filter(k=>!K[k]);
   if(missing.length){ warnings.push({kind:'travel', message:`Trips accounting: accounts missing (${missing.join(', ')}) — open Travel Agency → Accounts → Settings and save to add them.`}); return out; }
   const since=st.since||'0000-00-00', ok=d=>!!d&&d>=since&&d<=today;
@@ -541,7 +582,7 @@ export function tfAccEntries(T,ctx,party,warnings,today=todayIso()){
     if(live&&travelled){
       const sale=L.filter(l=>l.kind==='sale'), cost=L.filter(l=>l.kind==='cost');
       const saleP=sale.filter(l=>l.mode!=='agent'), saleA=sale.filter(l=>l.mode==='agent'), costP=cost.filter(l=>l.mode!=='agent'), costA=cost.filter(l=>l.mode==='agent');
-      const total=sum(sale), vat=tfVat(st,sum(saleP),sum(costP),sum(saleA)-sum(costA));
+      const total=sum(sale), vat=tfVatLines(st,[...sale,...cost]);
       post('trip_sale',`T${t.trip_id}`,D,`Trip sale ${t.invoice_no||''} — ${label}`,e=>{
         dr(e,K.AR,total,who);
         // principal revenue by account, VAT taken out of it in proportion (VAT-inclusive prices)

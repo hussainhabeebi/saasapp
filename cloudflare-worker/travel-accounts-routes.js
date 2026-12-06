@@ -2,6 +2,8 @@
    Every route: session → travel-agency account (ta_enabled) → role (tfRoleFor). Client id always from
    the session.
    GET  /travel-acc/me                       role, what this user may do, currency, settings (managers)
+   GET  /travel-acc/setup                    first-time Finance setup: country presets, current settings, book state
+   POST /travel-acc/setup                    save country, currency, financial year, tax rules, chart of accounts
    GET  /travel-acc/overview                 money held, due, cash needs, pay list, exceptions, reminders, approvals
    POST /travel-acc/trips/sync {trips?}      refresh trip snapshots (from the saved Trips copy, or rows sent)
    GET  /travel-acc/trip?id=                 one trip: lines, money, summary, audit
@@ -29,7 +31,7 @@
    POST /travel-acc/chat-tx/reject {id, reason} ── */
 import {J,m2,day,todayIso,addDays,tfOn,tfRoleFor,tfCan,tfCanMap,tfSettings,tfLoadSettings,tfEnsureSchema,tfSnapFromTrip,tfUpsertSnaps,tfLoad,
   tfTripSummary,tfSummaries,tfSupplierLedger,tfCustomerKey,tfCustomerStatement,tfReport,tfExceptions,tfMonthChecklist,tfReminderStage,tfReadyToClose,tfCancelled,tfDate,
-  TF_COA,TF_METHODS,TF_PRODUCTS,TF_CREDIT,TF_EXPENSE_CATS} from './travel-accounts.js';
+  TF_COA,TF_TAX_PRESETS,TF_CURRENCIES,TF_METHODS,TF_PRODUCTS,TF_CREDIT,TF_EXPENSE_CATS} from './travel-accounts.js';
 import {tfWallet,tfPlanFor,tfAgentCreditCheck,tfProReport,TF_PRO_REPORTS,tfPlanReminders,tfOwnerSummary} from './travel-accounts-pro.js';
 import {tfProRoutes,tfPayWebhook,tfPayLink} from './travel-accounts-pro-routes.js';
 import {accLedgerEnsureSchema,getSettings,ensureCoa,ledgerSync} from './accounting-core.js';
@@ -38,7 +40,8 @@ import {tfChatScan} from './travel-accounts-chat.js';
 const clip=(v,n=200)=>String(v??'').replace(/[\r\n]+/g,' ').trim().slice(0,n);
 const nowIso=()=>new Date().toISOString();
 const err=(status,message)=>Object.assign(new Error(message),{status});
-export const tfCurrency=c=>{ let cur=String(c?.deal_currency||'').trim().toUpperCase(); if(!cur){ try{ cur=JSON.parse(c?.umrah_ops_config||'{}').currency||''; }catch(e){} } return cur||'QAR'; };
+// The currency chosen on the Finance setup screen wins; then the CRM's deal currency, then Umrah's.
+export const tfCurrency=(c,s)=>{ if(s?.currency) return s.currency; let cur=String(c?.deal_currency||'').trim().toUpperCase(); if(!cur){ try{ cur=JSON.parse(c?.umrah_ops_config||'{}').currency||''; }catch(e){} } return cur||'QAR'; };
 
 const audit=(env,cid,trip,entity,id,action,detail,by)=>env.DB.prepare(`INSERT INTO tf_audit (client_id, trip_id, entity, entity_id, action, detail, by, at) VALUES (?,?,?,?,?,?,?,?)`)
   .bind(cid,trip==null?null:Number(trip),entity,id==null?null:Number(id),action,String(detail||'').slice(0,500),String(by||''),nowIso()).run().catch(()=>{});
@@ -82,7 +85,7 @@ export async function handleTravelAccounts(request,env,deps){
     if(!settings.books_setup){ try{ await tfSetupBooks(env,cid,c,'auto',{sync:false}); settings=await tfLoadSettings(env,cid); }catch(e){} }
     const need=cap=>{ if(!tfCan(role,cap)) throw err(403,`Your role (${role}) can't do this — ask a manager.`); };
     const body=method==='POST'||method==='PUT'?await request.json().catch(()=>({})):{};
-    const currency=tfCurrency(c), today=todayIso();
+    const currency=tfCurrency(c,settings), today=todayIso();
     const load=async()=>{ await tfSyncFromCopy(env,cid,c,nccLatest); return tfLoad(env,cid); };
     const getTrip=async id=>{ const sel=()=>env.DB.prepare(`SELECT * FROM tf_trips WHERE client_id=? AND trip_id=?`).bind(cid,Number(id)).first(); let t=await sel(); if(!t){ await tfSyncFromCopy(env,cid,c,nccLatest,{force:true}); t=await sel(); } if(!t) throw err(404,'Trip not found — open it once in Trips, then try again.'); return t; };
     const editable=async(t,date)=>{
@@ -97,7 +100,7 @@ export async function handleTravelAccounts(request,env,deps){
     };
 
     if(path==='/travel-acc/me' && method==='GET')
-      return json({role, can:tfCanMap(role), currency, methods:TF_METHODS, products:TF_PRODUCTS, branches:settings.branches, settings:tfCan(role,'settings')?{...settings, pay_link:{template:settings.pay_link.template, secret:settings.pay_link.secret?'set':''}}:{vat_rate:settings.vat_rate, vat_name:settings.vat_name, vat_on:settings.vat_on, approvals:settings.approvals, min_margin_pct:settings.min_margin_pct, bill_tolerance_pct:settings.bill_tolerance_pct},
+      return json({role, can:tfCanMap(role), currency, setup_needed:!settings.setup_done, methods:TF_METHODS, products:TF_PRODUCTS, branches:settings.branches, settings:tfCan(role,'settings')?{...settings, pay_link:{template:settings.pay_link.template, secret:settings.pay_link.secret?'set':''}}:{vat_rate:settings.vat_rate, vat_name:settings.vat_name, vat_on:settings.vat_on, approvals:settings.approvals, min_margin_pct:settings.min_margin_pct, bill_tolerance_pct:settings.bill_tolerance_pct},
         agency:c.client_name||c.business_name||'', credit_method:TF_CREDIT, min_margin_pct:settings.min_margin_pct, expense_cats:TF_EXPENSE_CATS.map(([k,n])=>[k,n]), pay_link:!!settings.pay_link.template,
         agents:((await env.DB.prepare(`SELECT name FROM tf_agents WHERE client_id=? AND active=1 ORDER BY name`).bind(cid).all()).results||[]).map(a=>a.name)});
 
@@ -378,6 +381,43 @@ export async function handleTravelAccounts(request,env,deps){
       return json({ok:true, settings:next, accounts_added:added, sync});
     }
 
+    /* 🧭 first-time Finance setup: country → currency, financial year, tax and chart of accounts */
+    if(path==='/travel-acc/setup' && method==='GET'){
+      need('settings');
+      return json({presets:TF_TAX_PRESETS, currencies:TF_CURRENCIES, products:TF_PRODUCTS, settings, currency, book:await bookState(env,cid)});
+    }
+    if(path==='/travel-acc/setup' && method==='POST'){
+      need('settings');
+      const country=TF_TAX_PRESETS[body.country]?body.country:'XX', P=TF_TAX_PRESETS[country];
+      const cur=/^[A-Z]{3}$/.test(String(body.currency||'').toUpperCase())?String(body.currency).toUpperCase():(P.currency||currency);
+      const fy=Math.min(12,Math.max(1,Math.round(Number(body.fy_start_month)||P.fy)));
+      const rules=body.tax_rules&&typeof body.tax_rules==='object'?body.tax_rules:{};
+      const next=tfSettings({...settings, country, currency:cur, vat_name:clip(body.tax_name,20)||P.tax, vat_rate:body.tax_rate??P.rate, vat_on:body.tax_on||P.on,
+        tax_rules:rules, tax_reg_no:body.tax_reg_no, coa:body.coa, ledger:body.ledger!==false, setup_done:today});
+      const book=await bookState(env,cid);
+      // The book's currency and year can change only while nothing is posted in it.
+      const locked=book.journals>0&&(book.base_currency&&book.base_currency!==cur||book.fy&&book.fy!==fy);
+      await tfEnsureSchema(env); await accLedgerEnsureSchema(env);
+      await env.DB.prepare(`INSERT INTO tf_settings (client_id, data_json, updated_by, updated_at) VALUES (?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET data_json=excluded.data_json, updated_by=excluded.updated_by, updated_at=excluded.updated_at`).bind(cid,JSON.stringify(next),by,nowIso()).run();
+      const name=c?.client_name||c?.business_name||null;
+      await env.DB.prepare(`INSERT OR IGNORE INTO acc_settings (client_id, base_currency, fy_start_month, coa_template, business_name, updated_at) VALUES (?,?,?,?,?,?)`).bind(cid,cur,fy,'travel',name,nowIso()).run();
+      if(!book.journals) await env.DB.prepare(`UPDATE acc_settings SET base_currency=?, fy_start_month=?, updated_at=? WHERE client_id=?`).bind(cur,fy,nowIso(),cid).run();
+      if(!book.accounts) await env.DB.prepare(`UPDATE acc_settings SET coa_template='travel' WHERE client_id=?`).bind(cid).run();
+      if(country==='IN'){
+        const gstin=clip(String(body.tax_reg_no||'').toUpperCase(),15), sc=clip(body.state_code,2)||gstin.slice(0,2);
+        await env.DB.prepare(`UPDATE acc_settings SET gstin=COALESCE(NULLIF(?,''),gstin), state_code=COALESCE(NULLIF(?,''),state_code) WHERE client_id=?`).bind(gstin,/^\d{2}$/.test(sc)?sc:'',cid).run();
+      }
+      let r={accounts_added:0, sync:null};
+      if(next.ledger) r=await tfSetupBooks(env,cid,c,by,{sync:true,keep:next});
+      // Simple chart: fold the per-product travel accounts that were never used back into Tour / Visa revenue and costs.
+      let removed=0;
+      if(next.coa==='simple') removed=Number((await env.DB.prepare(`DELETE FROM acc_accounts WHERE client_id=? AND (system_key LIKE 'TRAVEL_REV_%' OR system_key LIKE 'TRAVEL_COST_%') AND id NOT IN (SELECT account_id FROM acc_journal_lines)`).bind(cid).run().catch(()=>null))?.meta?.changes)||0;
+      // The tax account carries the tax's own name: "GST Payable — Travel", "VAT Payable — Travel".
+      await env.DB.prepare(`UPDATE acc_accounts SET name=? WHERE client_id=? AND system_key='TRAVEL_VAT'`).bind(`${next.vat_name} Payable — Travel`,cid).run().catch(()=>{});
+      await audit(env,cid,null,'settings',null,'setup',`Finance setup: ${P.name}, ${cur}, FY from month ${fy}, ${next.vat_name} ${Object.keys(next.tax_rules).length?'per line':next.vat_on+' '+next.vat_rate+'%'}, ${next.coa} chart`,by);
+      return json({ok:true, settings:next, currency:cur, currency_locked:locked?{book_currency:book.base_currency, book_fy:book.fy}:null, accounts_added:r.accounts_added, accounts_folded:removed, sync:r.sync});
+    }
+
     if(path==='/travel-acc/books' && method==='GET'){
       let info={template:'', base_currency:'', accounts:0, travel_accounts:0};
       try{ const a=await env.DB.prepare(`SELECT coa_template, base_currency FROM acc_settings WHERE client_id=?`).bind(cid).first();
@@ -457,13 +497,14 @@ export async function handleTravelAccounts(request,env,deps){
    and never changes the currency or chart of a book that already has accounts. */
 export async function tfSetupBooks(env,cid,c,by='system',{sync=true,keep=null}={}){
   await tfEnsureSchema(env); await accLedgerEnsureSchema(env);
-  const cur=tfCurrency(c), now=nowIso();
+  const cur0s=keep||await tfLoadSettings(env,cid);
+  const cur=tfCurrency(c,cur0s), now=nowIso();
   const had=await env.DB.prepare(`SELECT client_id FROM acc_settings WHERE client_id=?`).bind(cid).first();
   const nAcc=Number((await env.DB.prepare(`SELECT COUNT(*) n FROM acc_accounts WHERE client_id=?`).bind(cid).first())?.n)||0;
   if(!had) await env.DB.prepare(`INSERT OR IGNORE INTO acc_settings (client_id, base_currency, fy_start_month, coa_template, business_name, updated_at) VALUES (?,?,?,?,?,?)`).bind(cid,cur,cur==='INR'?4:1,'travel',c?.client_name||c?.business_name||null,now).run();
   else if(!nAcc) await env.DB.prepare(`UPDATE acc_settings SET coa_template='travel', base_currency=?, updated_at=? WHERE client_id=?`).bind(cur,now,cid).run();
-  const as=await getSettings(env,cid); await ensureCoa(env,cid,as); const added=await ensureTravelCoa(env,cid);
-  const cur0=keep||await tfLoadSettings(env,cid), next=tfSettings({...cur0, ledger:true, books_setup:cur0.books_setup||todayIso()});
+  const as=await getSettings(env,cid); await ensureCoa(env,cid,as); const added=await ensureTravelCoa(env,cid,{simple:cur0s.coa==='simple'});
+  const cur0=cur0s, next=tfSettings({...cur0, ledger:true, books_setup:cur0.books_setup||todayIso()});
   await env.DB.prepare(`INSERT INTO tf_settings (client_id, data_json, updated_by, updated_at) VALUES (?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET data_json=excluded.data_json, updated_by=excluded.updated_by, updated_at=excluded.updated_at`).bind(cid,JSON.stringify(next),by,now).run();
   let out=null;
   if(sync){ try{ const r=await ledgerSync(env,cid,by,as); out={posted:r.posted, reposted:r.reposted, voided:r.voided, warnings:(r.warnings||[]).filter(w=>w.kind==='travel'||/^Trip/.test(String(w.message))).map(w=>w.message)}; }catch(e){ out={error:String(e.message||e)}; } }
@@ -471,13 +512,22 @@ export async function tfSetupBooks(env,cid,c,by='system',{sync=true,keep=null}={
 }
 const branchBad=(b,settings)=>!!clip(b,40)&&settings.branches.length>0&&!settings.branches.includes(clip(b,40));
 
-async function ensureTravelCoa(env,cid){
+// simple: one revenue and one cost account for all travel (no per-product air / hotel / transport / insurance split).
+async function ensureTravelCoa(env,cid,{simple=false}={}){
   const have=((await env.DB.prepare(`SELECT code, system_key FROM acc_accounts WHERE client_id=?`).bind(cid).all()).results)||[];
   const codes=new Set(have.map(a=>a.code)), keys=new Set(have.map(a=>a.system_key).filter(Boolean)), now=nowIso();
-  const stmts=TF_COA.filter(([,,,,key])=>!keys.has(key)).map(([code,name,type,subtype,key])=>env.DB.prepare(`INSERT INTO acc_accounts (client_id, code, name, type, subtype, system_key, is_active, created_at) VALUES (?,?,?,?,?,?,1,?)`)
+  const stmts=TF_COA.filter(([,,,,key])=>!keys.has(key)&&!(simple&&/^TRAVEL_(REV|COST)_/.test(key))).map(([code,name,type,subtype,key])=>env.DB.prepare(`INSERT INTO acc_accounts (client_id, code, name, type, subtype, system_key, is_active, created_at) VALUES (?,?,?,?,?,?,1,?)`)
     .bind(cid,codes.has(code)?`${code}.T`:code,name,type,subtype,key,now));
   if(stmts.length) await env.DB.batch(stmts);
   return stmts.length;
+}
+async function bookState(env,cid){
+  try{ await accLedgerEnsureSchema(env);
+    const a=await env.DB.prepare(`SELECT base_currency, fy_start_month, coa_template, gstin, state_code FROM acc_settings WHERE client_id=?`).bind(cid).first();
+    const j=await env.DB.prepare(`SELECT COUNT(*) n FROM acc_journals WHERE client_id=?`).bind(cid).first();
+    const n=await env.DB.prepare(`SELECT COUNT(*) n FROM acc_accounts WHERE client_id=?`).bind(cid).first();
+    return {base_currency:a?.base_currency||'', fy:Number(a?.fy_start_month)||0, template:a?.coa_template||'', gstin:a?.gstin||'', state_code:a?.state_code||'', journals:Number(j?.n)||0, accounts:Number(n?.n)||0};
+  }catch(e){ return {base_currency:'', fy:0, template:'', gstin:'', state_code:'', journals:0, accounts:0}; }
 }
 async function accountsFor(env,cid){
   try{ return ((await env.DB.prepare(`SELECT id, code, name FROM acc_accounts WHERE client_id=? AND is_active=1 AND type='asset' AND subtype IN ('cash','bank') ORDER BY code`).bind(cid).all()).results)||[]; }catch(e){ return []; }
@@ -528,7 +578,7 @@ export async function tfRunDaily(env,c,cid,{waSend,nccLatest}={}){
   await tfEnsureSchema(env);
   const settings=await tfLoadSettings(env,cid), today=todayIso();
   await tfSyncFromCopy(env,cid,c,nccLatest,{force:true});
-  const data=await tfLoad(env,cid), cur=tfCurrency(c), money=n=>`${cur} ${Number(n||0).toLocaleString('en-US',{maximumFractionDigits:2})}`;
+  const data=await tfLoad(env,cid), cur=tfCurrency(c,settings), money=n=>`${cur} ${Number(n||0).toLocaleString('en-US',{maximumFractionDigits:2})}`;
   const agency=c?.client_name||c?.business_name||'', out={reminders_sent:0, reminders_queued:0, closed:0, supplier_alert:false, errors:[]};
   const cc=(()=>{ try{ return String(JSON.parse(c?.umrah_ops_config||'{}').wa?.country_code||'974'); }catch(e){ return '974'; } })();
   const phone=raw=>{ let d=String(raw||'').replace(/\D/g,''); if(d.startsWith('00')) d=d.slice(2); if(d.length<=8&&cc) d=cc+d; return d.length>=8?d:''; };
