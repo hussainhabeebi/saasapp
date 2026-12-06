@@ -2184,6 +2184,8 @@ const ROLES = {
             <div class="leads-toolbar-row">
               <input class="search-input" id="leadSearch" type="text" placeholder="Search name, phone or Lead Ref…" oninput="onLeadsFilterChange()" style="flex:1;min-width:160px" />
               <button class="btn btn-secondary btn-sm leads-filters-btn" id="leadsFiltersBtn" onclick="toggleLeadsMobileFilters()" title="Show filters">⚙ Filters</button>
+              <!-- Number / channel the lead came in on (lead.InboxId) — only shown with 2+ channels. -->
+              <select class="form-input" id="leadChannelFilter" onchange="onLeadsFilterChange()" style="display:none;flex:0 0 190px;padding:9px 10px" title="Filter by WhatsApp number / channel"></select>
               <select class="form-input" id="leadOwnerFilter" onchange="onLeadsFilterChange()" style="flex:0 0 130px;padding:9px 10px">
                 <option value="">All owners</option>
               </select>
@@ -9100,6 +9102,11 @@ function applyLeadsViewFilter(leads){
   if(pf) out=out.filter(l=>(l.InterestedProduct||'')=== pf||(l.ProductCategory||'')=== pf||(l.Brand||'')=== pf);
   const srcf=$id('leadSourceFilter')?.value||'';
   if(srcf) out=out.filter(l=>(l.Source||'')===srcf);
+  const chf=$id('leadChannelFilter')?.value||'';
+  if(chf){
+    if(chf==='__none'){ const known=new Set((_leadChannels||[]).map(c=>c.id)); out=out.filter(l=>!known.has(String(l.InboxId||''))); }
+    else{ const ids=new Set(chf.split(',')); out=out.filter(l=>ids.has(String(l.InboxId||''))); }
+  }
   const callf=$id('leadCallFilter')?.value||'';
   if(callf) out=out.filter(l=>leadMatchesCallFilter(l,callf));
   const fuf=$id('leadFollowupFilter')?.value||'';
@@ -9312,6 +9319,7 @@ function selectLeadsView(id){
   if($id('leadScoreFilter')) $id('leadScoreFilter').value=saved?.score||'';
   if($id('leadProductFilter')) $id('leadProductFilter').value=saved?.product||'';
   if($id('leadSourceFilter')) $id('leadSourceFilter').value=saved?.source||'';
+  if($id('leadChannelFilter')){ const csel=$id('leadChannelFilter'); csel.value=saved?.channel||''; if(saved?.channel&&csel.value!==saved.channel) csel.dataset.want=saved.channel; else delete csel.dataset.want; }
   if($id('leadCallFilter')) $id('leadCallFilter').value=saved?.call||'';
   if($id('leadMeetingFilter')) $id('leadMeetingFilter').value=saved?.meeting||'';
   if($id('leadFollowupFilter')){ const fsel=$id('leadFollowupFilter'); fsel.value=saved?.followup||''; if(saved?.followup&&fsel.value!==saved.followup) fsel.dataset.want=saved.followup; else delete fsel.dataset.want; }
@@ -9326,7 +9334,7 @@ async function promptSaveLeadsView(){
     id:'lv_'+Date.now().toString(36)+Math.random().toString(36).slice(2,6), name,
     stages:_leadsFilter.stages.slice(), tag:_leadsFilter.tag||'',
     owner:$id('leadOwnerFilter')?.value||'', mineOnly:_leadsOwnerScope==='mine', score:$id('leadScoreFilter')?.value||'',
-    product:$id('leadProductFilter')?.value||'', source:$id('leadSourceFilter')?.value||'',
+    product:$id('leadProductFilter')?.value||'', source:$id('leadSourceFilter')?.value||'', channel:$id('leadChannelFilter')?.value||'',
     call:$id('leadCallFilter')?.value||'', meeting:$id('leadMeetingFilter')?.value||'', followup:$id('leadFollowupFilter')?.value||'', country:$id('leadCountryFilter')?.value||'',
     destination:$id('leadDestFilter')?.value||'',
   };
@@ -9616,7 +9624,48 @@ async function reactivateLead(leadId,ev){
   }catch(e){ showToast('Failed: '+e.message,'err'); }
 }
 
+// Number / channel filter: one option per WhatsApp number (an inbox reconnected with the same phone
+// counts as the same number) and per Instagram / other channel, busiest first, with lead counts.
+// Hidden when the account has a single channel.
+let _leadChannels=null, _leadChannelsLoading=false;
+async function loadLeadChannels(){
+  if(_leadChannelsLoading) return; _leadChannelsLoading=true;
+  try{
+    const r=await fetch(`${CONFIG.WORKER_BASE}/leads/channels`,{headers:ncAuthHeaders()});
+    const d=await r.json().catch(()=>({}));
+    if(r.ok){ _leadChannels=d.channels||[]; renderLeadChannelFilter(); }
+  }catch(e){}
+  finally{ _leadChannelsLoading=false; }
+}
+function renderLeadChannelFilter(){
+  const sel=$id('leadChannelFilter'); if(!sel) return;
+  if(_leadChannels===null){ loadLeadChannels(); return; }
+  const groups=new Map(), byId={};
+  for(const ch of _leadChannels){
+    const d=String(ch.phone||'').replace(/\D/g,''), wa=ch.type==='Channel::Whatsapp';
+    const key=wa&&d?'wa:'+d:'ib:'+ch.id;
+    const g=groups.get(key)||{ids:[],type:ch.type,phone:ch.phone,name:'',active:false,count:0};
+    g.ids.push(ch.id); if(ch.active){ g.active=true; if(ch.name) g.name=ch.name; } else if(!g.name) g.name=ch.name||'';
+    groups.set(key,g); byId[ch.id]=g;
+  }
+  let none=0;
+  for(const l of allLeads){ const g=byId[String(l.InboxId||'')]; if(g) g.count++; else none++; }
+  const shown=[...groups.values()].filter(g=>g.active||g.count).sort((a,b)=>b.count-a.count||(b.active-a.active));
+  const want=sel.dataset.want||sel.value;
+  if(shown.length<2){ sel.style.display='none'; sel.value=''; return; }
+  const icon=t=>t==='Channel::Whatsapp'?'💬':/instagram/i.test(t)?'📸':/facebook/i.test(t)?'💙':/web/i.test(t)?'🌐':'💬';
+  const label=g=>{
+    const num=g.type==='Channel::Whatsapp'&&g.phone?chFormatPhone(g.phone):'';
+    return `${icon(g.type)} ${[num, g.name].filter(Boolean).join(' · ')||'Channel'}${g.active?'':' (removed)'} (${g.count})`;
+  };
+  sel.innerHTML='<option value="">All numbers &amp; channels</option>'+shown.map(g=>`<option value="${esc(g.ids.join(','))}">${esc(label(g))}</option>`).join('')
+    +(none?`<option value="__none">No channel recorded (${none})</option>`:'');
+  sel.value=want; if(sel.value!==want) sel.value='';
+  if(sel.value===want) delete sel.dataset.want;
+  sel.style.display='';
+}
 function renderLeadsFilterOptions(){
+  renderLeadChannelFilter();
   const ownerSet=[...new Set(allLeads.map(l=>l.Owner).filter(Boolean))];
   const of=$id('leadOwnerFilter')?.value||'';
   $id('leadOwnerFilter').innerHTML='<option value="">All owners</option>'+ownerSet.map(o=>`<option value="${o}"${of===o?' selected':''}>${o}</option>`).join('');
@@ -9698,7 +9747,7 @@ function setLeadsDestination(key){
 }
 // Active-filter pills (HubSpot/Pipedrive style): each set dropdown shows as a removable pill, so on
 // a phone — where the dropdowns are folded away — it's still obvious why the list is narrowed.
-const LEADS_PILL_FILTERS=[['leadOwnerFilter','👤'],['leadScoreFilter',''],['leadSourceFilter','Source: '],['leadCallFilter',''],['leadFollowupFilter',''],['leadMeetingFilter',''],
+const LEADS_PILL_FILTERS=[['leadChannelFilter',''],['leadOwnerFilter','👤'],['leadScoreFilter',''],['leadSourceFilter','Source: '],['leadCallFilter',''],['leadFollowupFilter',''],['leadMeetingFilter',''],
   ['leadCountryFilter','🌍 '],['leadCategoryFilter',''],['leadDestFilter','📍 '],['leadProductFilter','']];
 function renderLeadsActiveFilters(){
   const box=$id('leadsActiveFilters'); if(!box) return;

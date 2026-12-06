@@ -9590,6 +9590,18 @@ async function handleChannelsStatus(request, env){
 
 // Chats "Replying from": the account's numbers this customer has written to, which one a reply
 // goes out from by default (the one they wrote to last), and the account's primary number.
+// Leads page "Number / channel" filter: the account's inboxes (WhatsApp numbers, Instagram, …) with
+// name and phone, removed ones included (their leads are still there). Channels hidden from this
+// user (Strict) are left out, like their leads.
+async function handleLeadsChannels(request, env){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  const c=await getClientById(env, payload.cid);
+  if(!c) return json({error:'Client not found'}, 404);
+  const hidden=await chatsV2HiddenInboxes(env, payload.cid, payload.email, {fullAccess:seesAllChannelLeads(c, payload.email)}).catch(()=>[]);
+  const list=(await chatsInboxDirectory(c).catch(()=>[])||[]).filter(ib=>!(hidden||[]).includes(String(ib.id)));
+  return json({ok:true, primary:String(c.chatwoot_inbox_id||''), channels:list.map(ib=>({id:String(ib.id), name:String(ib.name||''), type:String(ib.channel_type||''), phone:String(ib.phone_number||''), active:ib.active!==false}))});
+}
 async function handleChatNumbers(request, env){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
@@ -53892,6 +53904,7 @@ export default {
       else if(url.pathname==='/channels/status' && request.method==='GET'){ res=await handleChannelsStatus(request, env); }
       else if(url.pathname==='/channels/primary' && request.method==='PUT'){ res=await handleChannelsPrimaryPut(request, env); }
       else if(url.pathname==='/chat/numbers' && request.method==='GET'){ res=await handleChatNumbers(request, env); }
+      else if(url.pathname==='/leads/channels' && request.method==='GET'){ res=await handleLeadsChannels(request, env); }
       else if(url.pathname==='/channels/whatsapp/profile-picture' && request.method==='GET'){ res=await handleChannelsWhatsappProfileGet(request, env); }
       else if(url.pathname==='/channels/whatsapp/profile-picture' && request.method==='POST'){ res=await handleChannelsWhatsappProfilePicture(request, env); }
       else if(url.pathname==='/channels/chatwoot-sso' && request.method==='GET'){ res=await handleChannelsChatwootSso(request, env); }
