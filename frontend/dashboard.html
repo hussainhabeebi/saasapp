@@ -2710,6 +2710,7 @@ const ROLES = {
         <button class="hosp-tab" data-reports="scheduled">🗓️ Scheduled Reports</button>
         <button class="hosp-tab" data-reports="tvstatus" id="rptTabTvStatus" style="display:none">📌 Status Changes</button>
         <button class="hosp-tab" data-reports="category" id="rptTabCategory" style="display:none">🗂️ Service Category</button>
+        <button class="hosp-tab" data-reports="hcdept" id="rptTabHcDept" style="display:none">🏥 Departments</button>
         <button class="hosp-tab" data-reports="tcnumbers" id="rptTabTcNumbers" style="display:none">📲 WhatsApp Numbers</button>
       </div>
       <div id="rptFilterBar" style="background:var(--card);border-bottom:1px solid var(--line);padding:8px 14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;position:sticky;top:41px;z-index:9">
@@ -22600,6 +22601,9 @@ function renderReports(){
   if(tvTab) tvTab.style.display=isTravel?'':'none';
   const catTab=$id('rptTabCategory'); if(catTab) catTab.style.display=isTravel?'':'none';
   if(!isTravel&&(_reportsPage==='tvstatus'||_reportsPage==='category')) _reportsPage='overview';
+  // 🏥 Departments (healthcare-dept-report-ui.js) — healthcare clients only.
+  const isHc=clientRecord?.industry==='healthcare'; const hdTab=$id('rptTabHcDept'); if(hdTab) hdTab.style.display=isHc?'':'none';
+  if(!isHc&&_reportsPage==='hcdept') _reportsPage='overview';
   // 📲 WhatsApp Numbers (travel-crm.js) — travel accounts with 2+ WhatsApp numbers, or Travel CRM tools on.
   const tcOnNow=typeof tcNumbersOn==='function'&&tcNumbersOn(); const tcTab=$id('rptTabTcNumbers'); if(tcTab) tcTab.style.display=tcOnNow?'':'none';
   if(!tcOnNow&&_reportsPage==='tcnumbers') _reportsPage='overview';
@@ -22615,6 +22619,7 @@ function renderReportsSubPage(page){
     scheduled:renderReportsScheduled,
     tvstatus:()=>typeof renderReportsTravelStatus==='function'?renderReportsTravelStatus():renderReportsOverview(),
     category:renderReportsCategory,
+    hcdept:()=>typeof renderReportsHcDept==='function'?renderReportsHcDept():renderReportsOverview(),
     tcnumbers:()=>typeof renderReportsTcNumbers==='function'?renderReportsTcNumbers():renderReportsOverview(),
   };
   (fns[page]||renderReportsOverview)();
@@ -27165,6 +27170,7 @@ async function deleteHospBooking(id){
 <script src="followup-status.js?v=2"></script>
 <script src="health-report-ui.js?v=2"></script>
 <script src="bot-health-ui.js?v=2"></script>
+<script src="healthcare-dept-report-ui.js?v=1"></script>
 <script src="followup-pro-ui.js?v=1"></script>
 <script src="followup-v3-bulk.js?v=1"></script>
 <script src="travel-status.js?v=11"></script>
