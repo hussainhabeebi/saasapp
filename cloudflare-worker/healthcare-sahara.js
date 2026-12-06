@@ -14,6 +14,8 @@
 //       tagged Lab / Reports (result questions are priority). The bot never shares or reads reports.
 //   2C. Job / CV, HR, Business, Other: name, purpose and any attachment → a Handover card.
 //   3. Red-flag symptoms at any step → the emergency message (998 / nearest ER) + urgent handover.
+//   9. After booking (saharaJourneyReply): 24 h / 2 h reminders with Confirm / Reschedule / Cancel,
+//      "we missed you" after a no-show, the follow-up review reminder and "your report is ready".
 //   8. Handover rules (saharaHandoverReason) at any step once the patient is past the intro.
 //      Once handed over the bot stays silent until staff close the card (or hand the chat back).
 //
@@ -141,6 +143,7 @@ export const SAHARA_REASON_LABELS={
   vip:'VIP / corporate / package enquiry', emergency:'Red-flag symptom (urgent)', insurance:'Insurance needs checking / pre-approval',
   lab:'Lab / Reports enquiry', not_understood:'The AI could not understand twice', non_patient:'Non-patient enquiry',
   not_in_data:'Answer not in the panel data', rating_low:'Low rating after visit',
+  reschedule:'Wants to reschedule an appointment',
 };
 
 // ── Patient details ──────────────────────────────────────────────────────────────────────────
@@ -437,7 +440,7 @@ export function saharaDecide({text='', ctx={}, attachment='', attachmentUrl='', 
   }
   if(stage==='p_pay'){
     const pay=saharaPayChoice(raw);
-    if(pay==='cash') return {type:'reply', key:'cash_ok', lang:L, patch:{payment:'cash', stage:'p_ready'}};
+    if(pay==='cash') return {type:'reply', key:c.usual_doctor?'cash_ok_usual':'cash_ok', vars:{doctor:c.usual_doctor||''}, lang:L, patch:{payment:'cash', stage:'p_ready'}};
     if(pay==='insurance'){
       // "Insurance – Daman" in one go: read the insurer straight away.
       const hit=saharaMatchInsurance(raw, insurers);
@@ -453,7 +456,7 @@ export function saharaDecide({text='', ctx={}, attachment='', attachmentUrl='', 
       return handover({...c, attachment:att}, L, {category:'patient', reason:'insurance'}, 'handover_insurance');
     const hit=saharaMatchInsurance(raw, insurers);
     if(hit.length) return insuranceResult(c, L, hit, att);
-    if(saharaPayChoice(raw)==='cash') return {type:'reply', key:'cash_ok', lang:L, patch:{payment:'cash', stage:'p_ready'}};
+    if(saharaPayChoice(raw)==='cash') return {type:'reply', key:c.usual_doctor?'cash_ok_usual':'cash_ok', vars:{doctor:c.usual_doctor||''}, lang:L, patch:{payment:'cash', stage:'p_ready'}};
     return handover({...c, attachment:att, insurer:raw.slice(0,120)}, L, {category:'patient', reason:'insurance'}, 'handover_insurance');
   }
   if(stage==='p_ready') return {type:'pass', lang:L, patch:{}};
@@ -467,8 +470,8 @@ function startCategory(c, cat, L, raw, known){
   const base={lang:L, category:cat};
   if(cat==='patient'){
     if(known && (known.name||known.file_no))
-      return {type:'reply', key:'welcome_back', vars:{name:known.name||''}, lang:L, options:saharaPayOptions(L),
-        patch:{...base, patient:'existing', name:known.name||c.name||'', file_no:known.file_no||'', stage:'p_pay'}};
+      return {type:'reply', key:known.last_doctor?'welcome_back_usual':'welcome_back', vars:{name:known.name||'', doctor:known.last_doctor||''}, lang:L, options:saharaPayOptions(L),
+        patch:{...base, patient:'existing', name:known.name||c.name||'', file_no:known.file_no||'', usual_doctor:known.last_doctor||'', stage:'p_pay'}};
     return {type:'reply', key:'ask_patient_type', lang:L, options:saharaPatientTypeOptions(L), patch:{...base, stage:'p_type'}};
   }
   if(cat==='lab'){
@@ -558,6 +561,89 @@ export function saharaNotInDataReply(text){
   return /let me check with our team|check with (our|the) team|not (verified|available in (our|the) (data|records))/i.test(String(text||''));
 }
 
+// ── Patient journey after booking ────────────────────────────────────────────────────────────
+// The 24 h / 2 h reminders (Confirm / Reschedule / Cancel), the "we missed you" message after a
+// no-show (Book / Not now) and the follow-up review reminder (Book / Not now). A button carries
+// what it is about: SAHARA_APPT:<kind>:<action>:<id> (id = the appointment, or the follow-up for
+// kind 'followup'). A typed answer ("confirm", "cancel", "نعم") counts only while one of these
+// messages is waiting for an answer (ctx.journey = {kind, id, at}), for 48 hours, and only when
+// the patient is not in the middle of another step.
+export const SAHARA_JOURNEY_KINDS=['reminder','noshow','followup','recall'];
+const JOURNEY_ACTIONS={reminder:['confirm','reschedule','cancel'], noshow:['book','no'], followup:['book','no'], recall:['book','no','stop']};
+export const SAHARA_JOURNEY_TTL_MS=48*3600000;
+const JOURNEY_FREE_STAGES=['','closed','p_ready'];
+export function saharaJourneyOptions(kind, id, lang='en'){
+  const b=(SAHARA_TEXT[lang]||SAHARA_TEXT.en).journey_btn||SAHARA_TEXT.en.journey_btn;
+  return (JOURNEY_ACTIONS[kind]||[]).map(a=>({title:b[a]||SAHARA_TEXT.en.journey_btn[a], value:`SAHARA_APPT:${kind}:${a}:${Number(id)}`}));
+}
+const TYPED={
+  confirm:/^(confirm|confirmed|yes|yes i will come|i will come|i ll come|i will be there|ok|okay|coming|sure|نعم|أكيد|اكيد|تأكيد|تاكيد|سآتي|سوف آتي|ശരി|അതെ|വരാം|हाँ|हां|ठीक है|आऊंगा|आऊँगा)$/,
+  reschedule:/^(reschedule|change|change time|change the time|change date|change the date|another time|another day|different time|postpone|تغيير|تأجيل|موعد آخر|മാറ്റണം|സമയം മാറ്റണം|बदलें|समय बदलें|दूसरा समय)$/,
+  cancel:/^(cancel|cancel it|cancel appointment|cancel the appointment|cancel my appointment|i can t come|i cannot come|cannot come|can t come|can t make it|إلغاء|الغاء|ألغي|الغي|റദ്ദാക്കുക|റദ്ദാക്കണം|रद्द|रद्द करें|कैंसिल)$/,
+  book:/^(book|book now|yes|yes please|rebook|book again|book it|ok|okay|sure|نعم|احجز|حجز|ശരി|അതെ|बुक|हाँ|हां)$/,
+  no:/^(no|no thanks|no thank you|not now|later|maybe later|لا|لا شكرا|ليس الآن|ഇല്ല|പിന്നീട്|नहीं|बाद में)$/,
+  stop:/^(stop|stop it|unsubscribe|opt out|stop messages|stop these|don t message me|إيقاف|أوقف|اوقف|توقف|നിർത്തുക|ഇനി വേണ്ട|बंद|बंद करें|मत भेजें)$/,
+};
+// A button tap or a typed answer to a waiting journey message → {kind, action, id}, else null.
+export function saharaJourneyReply(text, ctx={}, now=new Date()){
+  const raw=String(text||'').trim();
+  const m=raw.match(/^SAHARA_APPT:(reminder|noshow|followup|recall):(confirm|reschedule|cancel|book|no|stop):(\d+)$/);
+  if(m) return (JOURNEY_ACTIONS[m[1]]||[]).includes(m[2])?{kind:m[1], action:m[2], id:Number(m[3])}:null;
+  const j=ctx?.journey;
+  if(!j || !SAHARA_JOURNEY_KINDS.includes(j.kind) || !Number(j.id)) return null;
+  const at=Date.parse(j.at||'');
+  if(!Number.isFinite(at) || now.getTime()-at>SAHARA_JOURNEY_TTL_MS) return null;
+  if(!JOURNEY_FREE_STAGES.includes(ctx.stage||'')) return null;
+  const t=saharaNorm(raw).replace(/'/g,' ');
+  for(const a of JOURNEY_ACTIONS[j.kind]) if(TYPED[a].test(t)) return {kind:j.kind, action:a, id:Number(j.id)};
+  return null;
+}
+// " with Dr Asha (Dental check-up)" in the patient's language, for the journey texts.
+export function saharaApptDetail(row={}, lang='en'){
+  const doctor=String(row.doctor_name||'').trim(), service=String(row.service_name||'').trim();
+  let s='';
+  if(lang==='ml' || lang==='hi'){
+    const parts=[doctor, service].filter(Boolean);
+    return parts.length?` (${parts.join(', ')})`:'';
+  }
+  if(doctor) s+=lang==='ar'?` مع ${doctor}`:` with ${doctor}`;
+  if(service) s+=` (${service})`;
+  return s;
+}
+// "2026-10-07" → "Wed, 7 Oct 2026" (English) or the patient's own language and script;
+// "14:30" → "2:30 PM". Unparseable values pass through as they are.
+const SAHARA_LOCALE={ar:'ar-AE', ml:'ml-IN', hi:'hi-IN'};
+export function saharaFormatDate(date, lang='en'){
+  const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date||''));
+  if(!m) return String(date||'');
+  const d=new Date(Date.UTC(+m[1], +m[2]-1, +m[3]));
+  if(SAHARA_LOCALE[lang]){
+    try{ return new Intl.DateTimeFormat(SAHARA_LOCALE[lang], {weekday:'short', day:'numeric', month:'short', year:'numeric', timeZone:'UTC', numberingSystem:'latn'}).format(d); }catch(e){}
+  }
+  return `${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d.getUTCDay()]}, ${+m[3]} ${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+m[2]-1]} ${m[1]}`;
+}
+export function saharaFormatTime(time, lang='en'){
+  const m=/^(\d{1,2}):(\d{2})/.exec(String(time||''));
+  if(!m) return String(time||'');
+  const h=+m[1];
+  if(SAHARA_LOCALE[lang]){
+    try{ return new Intl.DateTimeFormat(SAHARA_LOCALE[lang], {hour:'numeric', minute:'2-digit', hour12:true, timeZone:'UTC', numberingSystem:'latn'}).format(new Date(Date.UTC(2000,0,1,h,+m[2]))); }catch(e){}
+  }
+  return `${h%12||12}:${m[2]} ${h<12?'AM':'PM'}`;
+}
+// Every message of the flow is written out in this language (no machine translation needed).
+export function saharaHasCopy(lang){ return !!SAHARA_TEXT[lang]; }
+// Two phone numbers are the same patient when their last 9 digits match (with / without 971, 0).
+export function saharaSamePhone(a, b){
+  const x=String(a||'').replace(/\D/g,''), y=String(b||'').replace(/\D/g,'');
+  if(!x || !y) return false;
+  return x.slice(-9)===y.slice(-9);
+}
+// Template parameters may not hold new lines, tabs or 4+ spaces in a row (WhatsApp rule).
+export function saharaTemplateParam(text){
+  return String(text||'').replace(/[\r\n\t]+/g,' ').replace(/ {2,}/g,' ').trim().slice(0,1000);
+}
+
 // ── Copy ─────────────────────────────────────────────────────────────────────────────────────
 export const SAHARA_TEXT={
   en:{
@@ -606,6 +692,24 @@ export const SAHARA_TEXT={
     rating_high:'Thank you so much! 😊 It would mean a lot if you shared it on Google: {link}',
     rating_high_nolink:'Thank you so much! 😊 We are glad you had a good visit.',
     rating_low:"We're sorry it wasn't better. Our team will contact you to make it right.",
+    journey_btn:{confirm:'✅ Confirm', reschedule:'🔁 Reschedule', cancel:'❌ Cancel', book:'📅 Book now', no:'Not now', stop:'🔕 Stop these'},
+    welcome_back_usual:'Welcome back{name_sep}{name} 😊 Last time you saw {doctor}. Will you pay by cash or insurance?',
+    cash_ok_usual:'Great. Would you like to see {doctor} again, or someone else? You can also tell me the reason for your visit.',
+    recall:"Hi{name_sep}{name} 👋 It's been a while since your last visit to Sahara Medical Centre{detail}.{note} Would you like to book a check-up?",
+    recall_stopped:"Done — we won't send you these reminders any more. You can still message us here anytime 🙏",
+    reminder_24h:'Hi{name_sep}{name} 👋 A reminder of your appointment at Sahara Medical Centre tomorrow, {date} at {time}{detail}. Will you be able to come?',
+    reminder_2h:'Hi{name_sep}{name}, your appointment at Sahara Medical Centre is today at {time}{detail}. Please arrive 10 minutes early with your Emirates ID and insurance card. Can you still make it?',
+    appt_confirmed:'Thank you, your appointment is confirmed ✅ See you on {date} at {time}. Please bring your Emirates ID and insurance card.',
+    appt_cancelled:'Your appointment on {date} at {time} is cancelled. If you would like another time, just tell me the day that suits you.',
+    appt_reschedule:'Sure — our team will find you a new time and message you here {eta}. Your current appointment stays booked until then.',
+    appt_gone:"That appointment has already been changed or closed. Tell me what you need and I'll help, or our team will.",
+    noshow:'Hi{name_sep}{name}, we missed you at your appointment today at {time}{detail}. We hope all is well 🙏 Would you like to book another time?',
+    followup:"Hi{name_sep}{name} 👋 It's time for your follow-up review at Sahara Medical Centre{detail}.{note} Would you like to book it now?",
+    book_yes:'Great 😊 Which day and time suit you? You can also tell me the doctor or department.',
+    book_no:'No problem. Whenever you are ready, just message us here. Take care 🙏',
+    lab_ready:"Hi{name_sep}{name}, your lab report is ready ✅ {pickup} For your privacy we don't share results on WhatsApp — your doctor will go through them with you.",
+    lab_pickup:'You can collect it from reception.',
+    and_approval:'(and any pre-approval)', emergency_contact:'Emergency contact',
   },
   ar:{
     greeting:'مرحباً بكم في مركز صحارى الطبي 👋\nأنا المساعد الذكي لمركز صحارى. يرجى اختيار اللغة:',
@@ -653,5 +757,157 @@ export const SAHARA_TEXT={
     rating_high:'شكراً جزيلاً! 😊 يسعدنا أن تشاركنا تقييمك على جوجل: {link}',
     rating_high_nolink:'شكراً جزيلاً! 😊 يسعدنا أن زيارتك كانت جيدة.',
     rating_low:'نأسف لأن التجربة لم تكن أفضل. سيتواصل معك فريقنا لتصحيح ذلك.',
+    journey_btn:{confirm:'✅ تأكيد', reschedule:'🔁 تغيير الموعد', cancel:'❌ إلغاء', book:'📅 احجز الآن', no:'ليس الآن', stop:'🔕 أوقف التذكير'},
+    welcome_back_usual:'أهلاً بعودتك{name_sep}{name} 😊 في المرة السابقة زرت {doctor}. هل الدفع نقداً أم عن طريق التأمين؟',
+    cash_ok_usual:'ممتاز. هل تود زيارة {doctor} مرة أخرى، أم طبيب آخر؟ يمكنك أيضاً إخباري بسبب الزيارة.',
+    recall:'مرحباً{name_sep}{name} 👋 مضى بعض الوقت منذ زيارتك الأخيرة لمركز صحارى الطبي{detail}.{note} هل تود حجز موعد للفحص؟',
+    recall_stopped:'تم — لن نرسل لك هذه التذكيرات بعد الآن. يمكنك مراسلتنا هنا في أي وقت 🙏',
+    reminder_24h:'مرحباً{name_sep}{name} 👋 تذكير بموعدك في مركز صحارى الطبي غداً، {date} الساعة {time}{detail}. هل ستتمكن من الحضور؟',
+    reminder_2h:'مرحباً{name_sep}{name}، موعدك في مركز صحارى الطبي اليوم الساعة {time}{detail}. يرجى الحضور قبل 10 دقائق مع الهوية الإماراتية وبطاقة التأمين. هل ما زلت قادراً على الحضور؟',
+    appt_confirmed:'شكراً لك، تم تأكيد موعدك ✅ نراك يوم {date} الساعة {time}. يرجى إحضار الهوية الإماراتية وبطاقة التأمين.',
+    appt_cancelled:'تم إلغاء موعدك يوم {date} الساعة {time}. إذا رغبت بموعد آخر، أخبرني باليوم المناسب لك.',
+    appt_reschedule:'بالتأكيد — سيجد لك فريقنا موعداً جديداً ويراسلك هنا {eta}. يبقى موعدك الحالي محجوزاً حتى ذلك الحين.',
+    appt_gone:'تم تغيير هذا الموعد أو إغلاقه بالفعل. أخبرني بما تحتاجه وسأساعدك، أو سيساعدك فريقنا.',
+    noshow:'مرحباً{name_sep}{name}، افتقدناك في موعدك اليوم الساعة {time}{detail}. نتمنى أن تكون بخير 🙏 هل تود حجز موعد آخر؟',
+    followup:'مرحباً{name_sep}{name} 👋 حان وقت مراجعة المتابعة في مركز صحارى الطبي{detail}.{note} هل تود الحجز الآن؟',
+    book_yes:'رائع 😊 ما اليوم والوقت المناسبان لك؟ يمكنك أيضاً إخباري بالطبيب أو القسم.',
+    book_no:'لا مشكلة. متى ما كنت جاهزاً، راسلنا هنا. نتمنى لك الصحة 🙏',
+    lab_ready:'مرحباً{name_sep}{name}، تقرير المختبر الخاص بك جاهز ✅ {pickup} حفاظاً على خصوصيتك لا نشارك النتائج عبر واتساب — سيشرحها لك طبيبك.',
+    lab_pickup:'يمكنك استلامه من الاستقبال.',
+    and_approval:'والموافقة المسبقة إن لزم', emergency_contact:'رقم الطوارئ',
+  },
+  // Malayalam and Hindi are written out too, so nothing patients read in the flow is machine
+  // translated — above all the consent and emergency messages.
+  ml:{
+    greeting:'നമസ്കാരം, സഹാറ മെഡിക്കൽ സെന്ററിലേക്ക് സ്വാഗതം 👋\nഞാൻ സഹാറയുടെ AI അസിസ്റ്റന്റ് ആണ്. ദയവായി ഭാഷ തിരഞ്ഞെടുക്കുക:',
+    who:'ഇന്ന് ഞങ്ങൾ എങ്ങനെ സഹായിക്കണം?',
+    who_options:{patient:'രോഗി / അപ്പോയിന്റ്മെന്റ്', lab:'ലാബ് / റിപ്പോർട്ട്', job:'ജോലി / CV', hr:'HR / സ്റ്റാഫ് കാര്യം', business:'സപ്ലയർ / ബിസിനസ്', other:'മറ്റുള്ളവ'},
+    who_else:'ശരി — എന്തിനെക്കുറിച്ചാണ്?',
+    ask_unclear:'നിങ്ങൾ രോഗിയാണോ, അതോ മറ്റെന്തെങ്കിലും കാര്യത്തിനാണോ ബന്ധപ്പെടുന്നത്?',
+    btn_patient:'ഞാൻ രോഗിയാണ്', btn_else:'മറ്റൊരു കാര്യം',
+    ask_patient_type:'നിങ്ങൾ പുതിയ രോഗിയാണോ, അതോ മുമ്പ് സഹാറയിൽ വന്നിട്ടുണ്ടോ?',
+    btn_new:'പുതിയ രോഗി', btn_existing:'മുമ്പ് വന്നിട്ടുണ്ട്',
+    welcome_back:'വീണ്ടും സ്വാഗതം{name_sep}{name} 😊 നിങ്ങളുടെ റെക്കോർഡ് കണ്ടെത്തി. പണമായാണോ ഇൻഷുറൻസ് വഴിയാണോ പേയ്മെന്റ്?',
+    ask_file:'നിങ്ങളുടെ ഫയൽ നമ്പർ, അല്ലെങ്കിൽ ഞങ്ങളുടെ പക്കൽ രജിസ്റ്റർ ചെയ്ത മൊബൈൽ നമ്പർ അയക്കുക.',
+    consent:'നിങ്ങളുടെ വിവരങ്ങൾ സേവ് ചെയ്യുന്നതിന് മുമ്പ്: അപ്പോയിന്റ്മെന്റുകൾ കൈകാര്യം ചെയ്യാൻ സഹാറ മെഡിക്കൽ സെന്റർ നിങ്ങളുടെ പേര്, ജനനത്തീയതി, എമിറേറ്റ്സ് ഐഡി എന്നിവ UAE-യിലെ സിസ്റ്റങ്ങളിൽ സൂക്ഷിക്കും. നിങ്ങൾ സമ്മതിക്കുന്നുണ്ടോ?',
+    btn_agree:'ഞാൻ സമ്മതിക്കുന്നു', btn_decline:'വേണ്ട, നന്ദി',
+    consent_declined:'കുഴപ്പമില്ല — ഒരു വിവരവും സേവ് ചെയ്യില്ല. നിങ്ങളുടെ ചോദ്യങ്ങൾക്ക് ഇപ്പോഴും ഉത്തരം നൽകാം; ക്ലിനിക്കിലോ ഫോണിലോ ഞങ്ങളുടെ റിസപ്ഷൻ നിങ്ങൾക്കായി ബുക്ക് ചെയ്യും.',
+    ask_full_name:'നന്ദി. രോഗിയുടെ മുഴുവൻ പേര് എന്താണ്?',
+    ask_dob:'ജനനത്തീയതി? (ഉദാഹരണത്തിന് 14/03/1990)',
+    ask_dob_again:'ക്ഷമിക്കണം, ആ തീയതി മനസ്സിലായില്ല. 14/03/1990 എന്ന രീതിയിൽ അയക്കുക.',
+    ask_eid:'എമിറേറ്റ്സ് ഐഡി നമ്പർ അയക്കുക (784-XXXX-XXXXXXX-X).',
+    ask_eid_again:'ഇത് എമിറേറ്റ്സ് ഐഡി പോലെ തോന്നുന്നില്ല. അതിൽ 784-ൽ തുടങ്ങുന്ന 15 അക്കങ്ങളുണ്ട് — ഉദാഹരണത്തിന് 784-1990-1234567-1.',
+    registered:'നന്ദി, നിങ്ങളുടെ രജിസ്ട്രേഷൻ പൂർത്തിയായി ✅ പണമായാണോ ഇൻഷുറൻസ് വഴിയാണോ പേയ്മെന്റ്?',
+    ask_payment:'പണമായാണോ ഇൻഷുറൻസ് വഴിയാണോ പേയ്മെന്റ്?',
+    btn_cash:'പണം / കാർഡ്', btn_insurance:'ഇൻഷുറൻസ്',
+    cash_ok:'ശരി. ഏത് ഡിപ്പാർട്ട്മെന്റ് അല്ലെങ്കിൽ ഏത് ഡോക്ടറെയാണ് കാണേണ്ടത്? വരുന്നതിന്റെ കാരണം പറഞ്ഞാലും മതി.',
+    ask_insurance:'ഇൻഷുറൻസ് കാർഡിന്റെ മുൻവശത്തിന്റെ വ്യക്തമായ ഫോട്ടോ അയക്കുക, അല്ലെങ്കിൽ ഇൻഷുറൻസ് കമ്പനിയുടെയും പ്ലാനിന്റെയും പേര് ടൈപ്പ് ചെയ്യുക.',
+    ins_accepted:'സന്തോഷവാർത്ത — ഈ ഇൻഷുറൻസ് ഞങ്ങൾ സ്വീകരിക്കുന്നു:', ins_covered:'കവർ ചെയ്യുന്നത്',
+    ins_estimate_note:'നിങ്ങളുടെ കൃത്യമായ കോ-പേ റിസപ്ഷനിൽ സ്ഥിരീകരിക്കും. ഏത് ഡിപ്പാർട്ട്മെന്റ് അല്ലെങ്കിൽ ഡോക്ടറെയാണ് കാണേണ്ടത്?',
+    insurance_ok:'',
+    handover_insurance:'നന്ദി. ഞങ്ങളുടെ ടീം നിങ്ങളുടെ ഇൻഷുറൻസ്{and_approval} പരിശോധിച്ച് {eta} ഇവിടെ മറുപടി നൽകും.',
+    and_approval:'(ആവശ്യമെങ്കിൽ പ്രീ-അപ്രൂവലും)',
+    lab_intro:'തീർച്ചയായും, ഞങ്ങളുടെ ലാബ് ടീം സഹായിക്കും. രോഗിയുടെ മുഴുവൻ പേര് പറയാമോ?',
+    lab_ask_id:'ഫയൽ നമ്പർ, അല്ലെങ്കിൽ ഞങ്ങളുടെ പക്കൽ രജിസ്റ്റർ ചെയ്ത മൊബൈൽ നമ്പർ അയക്കുക.',
+    btn_this_number:'ഈ നമ്പർ മതി',
+    lab_ask_type:'എന്തിനാണ് സഹായം വേണ്ടത്?',
+    lab_types:{status:'റിപ്പോർട്ട് സ്റ്റാറ്റസ്', booking:'ലാബ് ടെസ്റ്റ് ബുക്കിംഗ്', home:'വീട്ടിൽ സാമ്പിൾ എടുക്കൽ', result:'റിസൾട്ടിനെക്കുറിച്ച്'},
+    lab_thanks:'നന്ദി, ഞങ്ങളുടെ ലാബ് ടീം {eta} നിങ്ങളെ സഹായിക്കും.',
+    np_intro:'ശരി. നിങ്ങളുടെ പേര് പറയാമോ?',
+    np_ask_purpose:'എന്തിനെക്കുറിച്ചാണെന്ന് ചുരുക്കി പറയുക. ഫയലും (CV, പ്രൊപ്പോസൽ) അയക്കാം.',
+    np_thanks:'ഞങ്ങളുടെ ടീമിന് കൈമാറി; ഓഫീസ് സമയത്ത് അവർ നിങ്ങളെ ബന്ധപ്പെടും.',
+    ask_name:'നിങ്ങളുടെ മുഴുവൻ പേര് പറയാമോ?',
+    handover:'നിങ്ങളെ ഞങ്ങളുടെ ടീമുമായി ബന്ധിപ്പിക്കുന്നു 🙏 {eta} ഇവിടെ ഒരാൾ മറുപടി നൽകും.',
+    handover_unclear:'ക്ഷമിക്കണം, എനിക്ക് ശരിക്കും മനസ്സിലായില്ല. നിങ്ങളെ ഞങ്ങളുടെ ടീമുമായി ബന്ധിപ്പിക്കുന്നു — {eta} ഇവിടെ ഒരാൾ മറുപടി നൽകും.',
+    emergency:'⚠️ ഇതിന് അടിയന്തര ചികിത്സ ആവശ്യമായേക്കാം. ദയവായി ഇപ്പോൾ തന്നെ 998 (ആംബുലൻസ്) വിളിക്കുക, അല്ലെങ്കിൽ ഏറ്റവും അടുത്തുള്ള എമർജൻസി റൂമിൽ പോകുക. ഇവിടെ മറുപടിക്കായി കാത്തിരിക്കരുത്.\n\nഞങ്ങളുടെ ടീമിനെ അറിയിച്ചിട്ടുണ്ട്.',
+    emergency_contact:'എമർജൻസി നമ്പർ',
+    eta_soon:'ഏകദേശം {mins} മിനിറ്റിനുള്ളിൽ', eta_morning:'നാളെ രാവിലെ ആദ്യം തന്നെ (ഇപ്പോൾ ഞങ്ങൾ അടച്ചിരിക്കുകയാണ്)',
+    rating_ask:'ഇന്ന് സഹാറ മെഡിക്കൽ സെന്റർ സന്ദർശിച്ചതിന് നന്ദി 🙏 നിങ്ങളുടെ അനുഭവം എങ്ങനെയായിരുന്നു? 1 മുതൽ 5 വരെ റേറ്റ് ചെയ്യുക.',
+    rating_high:'വളരെ നന്ദി! 😊 ഇത് ഗൂഗിളിൽ പങ്കുവെച്ചാൽ ഞങ്ങൾക്ക് വലിയ സന്തോഷമാകും: {link}',
+    rating_high_nolink:'വളരെ നന്ദി! 😊 നിങ്ങളുടെ സന്ദർശനം നല്ലതായിരുന്നതിൽ സന്തോഷം.',
+    rating_low:'ഇതിലും നന്നാകേണ്ടതായിരുന്നു, ക്ഷമിക്കണം. ഇത് പരിഹരിക്കാൻ ഞങ്ങളുടെ ടീം നിങ്ങളെ ബന്ധപ്പെടും.',
+    journey_btn:{confirm:'✅ ഉറപ്പിക്കുന്നു', reschedule:'🔁 സമയം മാറ്റണം', cancel:'❌ റദ്ദാക്കുക', book:'📅 ബുക്ക് ചെയ്യാം', no:'ഇപ്പോൾ വേണ്ട', stop:'🔕 ഇനി അയക്കേണ്ട'},
+    welcome_back_usual:'വീണ്ടും സ്വാഗതം{name_sep}{name} 😊 കഴിഞ്ഞ തവണ നിങ്ങൾ {doctor}-നെയാണ് കണ്ടത്. പണമായാണോ ഇൻഷുറൻസ് വഴിയാണോ പേയ്മെന്റ്?',
+    cash_ok_usual:'ശരി. വീണ്ടും {doctor}-നെ കാണണോ, അതോ മറ്റൊരു ഡോക്ടറെയോ? വരുന്നതിന്റെ കാരണം പറഞ്ഞാലും മതി.',
+    recall:'നമസ്കാരം{name_sep}{name} 👋 സഹാറ മെഡിക്കൽ സെന്ററിലെ നിങ്ങളുടെ അവസാന സന്ദർശനത്തിന്{detail} ശേഷം കുറച്ച് കാലമായി.{note} ഒരു ചെക്കപ്പ് ബുക്ക് ചെയ്യണോ?',
+    recall_stopped:'ശരി — ഇനി ഈ ഓർമ്മപ്പെടുത്തലുകൾ അയക്കില്ല. എപ്പോൾ വേണമെങ്കിലും ഇവിടെ മെസ്സേജ് അയക്കാം 🙏',
+    reminder_24h:'നമസ്കാരം{name_sep}{name} 👋 നാളെ, {date} {time}-ന് സഹാറ മെഡിക്കൽ സെന്ററിൽ നിങ്ങളുടെ അപ്പോയിന്റ്മെന്റ്{detail} ഉണ്ടെന്ന് ഓർമ്മിപ്പിക്കുന്നു. വരാൻ കഴിയുമോ?',
+    reminder_2h:'നമസ്കാരം{name_sep}{name}, ഇന്ന് {time}-ന് സഹാറ മെഡിക്കൽ സെന്ററിൽ നിങ്ങളുടെ അപ്പോയിന്റ്മെന്റ്{detail} ഉണ്ട്. എമിറേറ്റ്സ് ഐഡിയും ഇൻഷുറൻസ് കാർഡുമായി 10 മിനിറ്റ് നേരത്തെ എത്തുക. വരാൻ കഴിയുമോ?',
+    appt_confirmed:'നന്ദി, നിങ്ങളുടെ അപ്പോയിന്റ്മെന്റ് ഉറപ്പായി ✅ {date} {time}-ന് കാണാം. എമിറേറ്റ്സ് ഐഡിയും ഇൻഷുറൻസ് കാർഡും കൊണ്ടുവരിക.',
+    appt_cancelled:'{date} {time}-നുള്ള നിങ്ങളുടെ അപ്പോയിന്റ്മെന്റ് റദ്ദാക്കി. മറ്റൊരു സമയം വേണമെങ്കിൽ, സൗകര്യമുള്ള ദിവസം പറഞ്ഞാൽ മതി.',
+    appt_reschedule:'തീർച്ചയായും — ഞങ്ങളുടെ ടീം പുതിയ സമയം കണ്ടെത്തി {eta} ഇവിടെ അറിയിക്കും. അതുവരെ ഇപ്പോഴത്തെ അപ്പോയിന്റ്മെന്റ് നിലനിൽക്കും.',
+    appt_gone:'ആ അപ്പോയിന്റ്മെന്റ് ഇതിനകം മാറ്റുകയോ അവസാനിപ്പിക്കുകയോ ചെയ്തിട്ടുണ്ട്. എന്താണ് വേണ്ടതെന്ന് പറയൂ — ഞാനോ ഞങ്ങളുടെ ടീമോ സഹായിക്കാം.',
+    noshow:'നമസ്കാരം{name_sep}{name}, ഇന്ന് {time}-നുള്ള അപ്പോയിന്റ്മെന്റിന്{detail} നിങ്ങളെ കണ്ടില്ല. എല്ലാം സുഖമാണെന്ന് കരുതുന്നു 🙏 മറ്റൊരു സമയം ബുക്ക് ചെയ്യണോ?',
+    followup:'നമസ്കാരം{name_sep}{name} 👋 സഹാറ മെഡിക്കൽ സെന്ററിൽ നിങ്ങളുടെ ഫോളോ-അപ്പ് പരിശോധനയുടെ{detail} സമയമായി.{note} ഇപ്പോൾ ബുക്ക് ചെയ്യണോ?',
+    book_yes:'നന്നായി 😊 ഏത് ദിവസവും സമയവുമാണ് സൗകര്യം? ഡോക്ടറുടെയോ ഡിപ്പാർട്ട്മെന്റിന്റെയോ പേരും പറയാം.',
+    book_no:'കുഴപ്പമില്ല. തയ്യാറാകുമ്പോൾ ഇവിടെ മെസ്സേജ് അയച്ചാൽ മതി. ശ്രദ്ധിക്കുക 🙏',
+    lab_ready:'നമസ്കാരം{name_sep}{name}, നിങ്ങളുടെ ലാബ് റിപ്പോർട്ട് തയ്യാറാണ് ✅ {pickup} നിങ്ങളുടെ സ്വകാര്യതയ്ക്കായി റിസൾട്ടുകൾ വാട്സ്ആപ്പിൽ പങ്കുവെക്കില്ല — ഡോക്ടർ അവ നിങ്ങൾക്ക് വിശദീകരിച്ചു തരും.',
+    lab_pickup:'റിസപ്ഷനിൽ നിന്ന് വാങ്ങാം.',
+  },
+  hi:{
+    greeting:'नमस्ते, सहारा मेडिकल सेंटर में आपका स्वागत है 👋\nमैं सहारा का AI असिस्टेंट हूँ। कृपया अपनी भाषा चुनें:',
+    who:'आज हम आपकी कैसे मदद कर सकते हैं?',
+    who_options:{patient:'मरीज़ / अपॉइंटमेंट', lab:'लैब टेस्ट / रिपोर्ट', job:'नौकरी / CV', hr:'HR / स्टाफ़ से जुड़ा', business:'सप्लायर / बिज़नेस', other:'अन्य'},
+    who_else:'ज़रूर — किस बारे में है?',
+    ask_unclear:'क्या आप मरीज़ हैं, या किसी और काम से संपर्क कर रहे हैं?',
+    btn_patient:'मैं मरीज़ हूँ', btn_else:'कुछ और',
+    ask_patient_type:'क्या आप नए मरीज़ हैं, या पहले सहारा आ चुके हैं?',
+    btn_new:'नया मरीज़', btn_existing:'पुराना मरीज़',
+    welcome_back:'फिर से स्वागत है{name_sep}{name} 😊 हमें आपका रिकॉर्ड मिल गया। भुगतान नकद से करेंगे या इंश्योरेंस से?',
+    ask_file:'कृपया अपना फ़ाइल नंबर या हमारे पास रजिस्टर्ड मोबाइल नंबर भेजें।',
+    consent:'आपकी जानकारी सेव करने से पहले: अपॉइंटमेंट संभालने के लिए सहारा मेडिकल सेंटर आपका नाम, जन्म तिथि और एमिरेट्स आईडी UAE में होस्ट किए गए सिस्टम पर रखेगा। क्या आप सहमत हैं?',
+    btn_agree:'मैं सहमत हूँ', btn_decline:'नहीं, धन्यवाद',
+    consent_declined:'कोई बात नहीं — कोई जानकारी सेव नहीं की जाएगी। आपके सवालों के जवाब फिर भी दिए जा सकते हैं, और हमारा रिसेप्शन क्लिनिक में या फ़ोन पर आपकी बुकिंग कर सकता है।',
+    ask_full_name:'धन्यवाद। मरीज़ का पूरा नाम क्या है?',
+    ask_dob:'और जन्म तिथि? (जैसे 14/03/1990)',
+    ask_dob_again:'माफ़ कीजिए, वह तारीख़ समझ नहीं आई। कृपया 14/03/1990 की तरह भेजें।',
+    ask_eid:'कृपया एमिरेट्स आईडी नंबर भेजें (784-XXXX-XXXXXXX-X)।',
+    ask_eid_again:'यह एमिरेट्स आईडी जैसा नहीं लगता। इसमें 15 अंक होते हैं और यह 784 से शुरू होती है — जैसे 784-1990-1234567-1।',
+    registered:'धन्यवाद, आपका रजिस्ट्रेशन हो गया ✅ भुगतान नकद से करेंगे या इंश्योरेंस से?',
+    ask_payment:'भुगतान नकद से करेंगे या इंश्योरेंस से?',
+    btn_cash:'नकद / कार्ड', btn_insurance:'इंश्योरेंस',
+    cash_ok:'बढ़िया। आप किस विभाग या किस डॉक्टर को दिखाना चाहेंगे? आप आने की वजह भी बता सकते हैं।',
+    ask_insurance:'कृपया अपने इंश्योरेंस कार्ड के सामने वाले हिस्से की साफ़ फ़ोटो भेजें, या इंश्योरेंस कंपनी और प्लान का नाम लिखें।',
+    ins_accepted:'अच्छी ख़बर — हम यह इंश्योरेंस स्वीकार करते हैं:', ins_covered:'कवर',
+    ins_estimate_note:'आपका सही को-पे रिसेप्शन पर कन्फ़र्म होगा। आप किस विभाग या डॉक्टर को दिखाना चाहेंगे?',
+    insurance_ok:'',
+    handover_insurance:'धन्यवाद। हमारी टीम आपका इंश्योरेंस{and_approval} जाँचकर {eta} यहाँ जवाब देगी।',
+    and_approval:'(और ज़रूरत हो तो प्री-अप्रूवल)',
+    lab_intro:'ज़रूर, हमारी लैब टीम आपकी मदद करेगी। मरीज़ का पूरा नाम बताएँगे?',
+    lab_ask_id:'कृपया फ़ाइल नंबर या हमारे पास रजिस्टर्ड मोबाइल नंबर भेजें।',
+    btn_this_number:'यही नंबर लें',
+    lab_ask_type:'आपको किस चीज़ में मदद चाहिए?',
+    lab_types:{status:'रिपोर्ट की स्थिति / लेना', booking:'लैब टेस्ट बुक करें', home:'घर से सैंपल', result:'रिज़ल्ट पर सवाल'},
+    lab_thanks:'धन्यवाद, हमारी लैब टीम {eta} आपकी मदद करेगी।',
+    np_intro:'ज़रूर। आपका नाम बताएँगे?',
+    np_ask_purpose:'कृपया संक्षेप में बताएँ कि किस बारे में है। आप फ़ाइल (CV, प्रपोज़ल) भी भेज सकते हैं।',
+    np_thanks:'हमारी टीम को भेज दिया गया है, वे ऑफ़िस समय में आपसे संपर्क करेंगे।',
+    ask_name:'कृपया अपना पूरा नाम बताएँ।',
+    handover:'आपको हमारी टीम से जोड़ा जा रहा है 🙏 {eta} कोई यहाँ जवाब देगा।',
+    handover_unclear:'माफ़ कीजिए, बात ठीक से समझ नहीं आई। आपको हमारी टीम से जोड़ा जा रहा है — {eta} कोई यहाँ जवाब देगा।',
+    emergency:'⚠️ इसमें तुरंत इलाज की ज़रूरत हो सकती है। कृपया अभी 998 (एम्बुलेंस) पर कॉल करें या सबसे नज़दीकी इमरजेंसी रूम जाएँ। यहाँ जवाब का इंतज़ार न करें।\n\nहमारी टीम को सूचना दे दी गई है।',
+    emergency_contact:'इमरजेंसी नंबर',
+    eta_soon:'लगभग {mins} मिनट में', eta_morning:'कल सुबह सबसे पहले (अभी हम बंद हैं)',
+    rating_ask:'आज सहारा मेडिकल सेंटर आने के लिए धन्यवाद 🙏 आपका अनुभव कैसा रहा? कृपया 1 से 5 तक रेटिंग दें।',
+    rating_high:'बहुत-बहुत धन्यवाद! 😊 अगर आप इसे Google पर साझा करें तो हमें बहुत ख़ुशी होगी: {link}',
+    rating_high_nolink:'बहुत-बहुत धन्यवाद! 😊 हमें ख़ुशी है कि आपकी विज़िट अच्छी रही।',
+    rating_low:'हमें खेद है कि अनुभव बेहतर नहीं रहा। हमारी टीम इसे ठीक करने के लिए आपसे संपर्क करेगी।',
+    journey_btn:{confirm:'✅ कन्फ़र्म', reschedule:'🔁 समय बदलें', cancel:'❌ रद्द करें', book:'📅 अभी बुक करें', no:'अभी नहीं', stop:'🔕 ये मैसेज बंद'},
+    welcome_back_usual:'फिर से स्वागत है{name_sep}{name} 😊 पिछली बार आपने {doctor} को दिखाया था। भुगतान नकद से करेंगे या इंश्योरेंस से?',
+    cash_ok_usual:'बढ़िया। क्या आप फिर से {doctor} को दिखाना चाहेंगे, या किसी और डॉक्टर को? आप आने की वजह भी बता सकते हैं।',
+    recall:'नमस्ते{name_sep}{name} 👋 सहारा मेडिकल सेंटर में आपकी पिछली विज़िट{detail} को काफ़ी समय हो गया है।{note} क्या आप चेकअप बुक करना चाहेंगे?',
+    recall_stopped:'ठीक है — अब आपको ये रिमाइंडर नहीं भेजे जाएँगे। आप जब चाहें यहाँ मैसेज कर सकते हैं 🙏',
+    reminder_24h:'नमस्ते{name_sep}{name} 👋 याद दिला दें कि कल, {date} को {time} पर सहारा मेडिकल सेंटर में आपका अपॉइंटमेंट{detail} है। क्या आप आ पाएँगे?',
+    reminder_2h:'नमस्ते{name_sep}{name}, आज {time} पर सहारा मेडिकल सेंटर में आपका अपॉइंटमेंट{detail} है। कृपया एमिरेट्स आईडी और इंश्योरेंस कार्ड के साथ 10 मिनट पहले पहुँचें। क्या आप अब भी आ पाएँगे?',
+    appt_confirmed:'धन्यवाद, आपका अपॉइंटमेंट कन्फ़र्म हो गया ✅ {date} को {time} पर मिलते हैं। कृपया एमिरेट्स आईडी और इंश्योरेंस कार्ड साथ लाएँ।',
+    appt_cancelled:'{date} को {time} पर आपका अपॉइंटमेंट रद्द कर दिया गया है। अगर कोई और समय चाहिए, तो बस अपनी सुविधा का दिन बताएँ।',
+    appt_reschedule:'ज़रूर — हमारी टीम आपके लिए नया समय ढूँढकर {eta} यहाँ बताएगी। तब तक आपका मौजूदा अपॉइंटमेंट बुक रहेगा।',
+    appt_gone:'वह अपॉइंटमेंट पहले ही बदला या बंद किया जा चुका है। बताइए आपको क्या चाहिए — हम मदद करेंगे।',
+    noshow:'नमस्ते{name_sep}{name}, आज {time} पर आपके अपॉइंटमेंट{detail} में आप नहीं आ पाए। उम्मीद है सब ठीक है 🙏 क्या आप कोई और समय बुक करना चाहेंगे?',
+    followup:'नमस्ते{name_sep}{name} 👋 सहारा मेडिकल सेंटर में आपके फ़ॉलो-अप चेकअप{detail} का समय हो गया है।{note} क्या आप अभी बुक करना चाहेंगे?',
+    book_yes:'बढ़िया 😊 आपको कौन-सा दिन और समय ठीक रहेगा? आप डॉक्टर या विभाग का नाम भी बता सकते हैं।',
+    book_no:'कोई बात नहीं। जब भी आप तैयार हों, यहाँ मैसेज कर दें। अपना ध्यान रखें 🙏',
+    lab_ready:'नमस्ते{name_sep}{name}, आपकी लैब रिपोर्ट तैयार है ✅ {pickup} आपकी निजता के लिए हम रिज़ल्ट WhatsApp पर साझा नहीं करते — आपके डॉक्टर उन्हें आपको समझाएँगे।',
+    lab_pickup:'आप इसे रिसेप्शन से ले सकते हैं।',
   },
 };
