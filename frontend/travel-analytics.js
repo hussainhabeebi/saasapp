@@ -111,7 +111,7 @@ function tvaBuckets(r,leads,idx){
   }
   const weekly=r.days>62;
   const startOf=iso=>weekly?tvAddDays(iso,-tvaDowIdx(iso)):iso;
-  for(let d=startOf(r.from); d<=r.to; d=tvAddDays(d,weekly?7:1)){
+  for(let d=startOf(r.from), guard=0; d<=r.to&&guard<400; d=tvAddDays(d,weekly?7:1), guard++){ // guard: never hang the page
     out.push({key:d,label:weekly?tvShort(d):(r.days<=14?`${TVA_DOW[tvaDowIdx(d)]} ${Number(d.slice(8))}`:String(Number(d.slice(8)))),
       tip:weekly?`Week of ${tvShort(d)}`:`${TVA_DOW[tvaDowIdx(d)]}, ${tvShort(d)}`,n:0,won:0,lost:0,open:0,day:weekly?'':d});
   }
