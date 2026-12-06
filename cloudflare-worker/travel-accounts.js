@@ -25,6 +25,12 @@
      • supplier payment               Dr AP                   Cr Cash/Bank
      • cancelled trip                 money kept → Cancellation Charges Retained; prepaid costs → costs
      • day-close cash difference      Cash ↔ Cash Over / Short
+     • refund kept as customer credit Dr Deposits / AR        Cr Customer Credit (wallet) — used later as a receipt method
+     • office expense                 Dr Rent / Salaries / …   Cr Cash/Bank
+     • unused block advance written off Dr Tour Costs          Cr AP (the supplier)
+     • foreign-currency supplier settled Dr AP                 Cr Exchange Gain/Loss (a loss posts the other way)
+     • staff commission marked paid   Dr Staff Commission      Cr Staff Commission Payable
+   Reports, plans, agents, blocks, BSP and the rest of the professional features: travel-accounts-pro.js.
    ═══════════════════════════════════════════════════════════════════════════════════════════════ */
 import {newEntry, dr, cr} from './accounting-core.js';
 import {UMRAH_COA} from './umrah-accounting-types.js';
@@ -45,6 +51,9 @@ export function tfOn(c){ return yes(c?.ta_enabled); }
 export const TF_COA=[...UMRAH_COA,
   ['4330','Commission & Service Fees — Travel','income','operating','TRAVEL_COMMISSION'],
   ['2530','VAT Payable — Travel','liability','current','TRAVEL_VAT'],
+  ['2540','Customer Credit — Travel (wallet)','liability','current','TRAVEL_CREDIT'],
+  ['2550','Staff Commission Payable — Travel','liability','current','TRAVEL_COMM_PAYABLE'],
+  ['6115','Staff Commission — Travel','expense','sales_marketing','TRAVEL_STAFF_COMM'],
 ];
 export {TF_SOURCE_TYPES,TF_SOURCE_LABELS} from './travel-accounts-types.js';
 
@@ -67,6 +76,14 @@ export const TF_CAN={
   reopen_trip:['manager'],
   month_close:['manager'],
   settings:['manager'],
+  plans:['manager','accounts','sales'],
+  files:['manager','accounts','sales'],
+  agents:['manager','accounts'],
+  expenses:['manager','accounts'],
+  blocks:['manager','accounts'],
+  bsp:['manager','accounts'],
+  commission:['manager'],
+  approve_bills:['manager','accounts'],
 };
 export function tfRoleFor(c,email,settings){
   const e=String(email||'').trim().toLowerCase();
@@ -80,6 +97,10 @@ export const tfCanMap=role=>Object.fromEntries(Object.keys(TF_CAN).map(k=>[k,tfC
 
 /* ── settings ── */
 export const TF_METHODS=['Cash','Card','Bank transfer','Cheque','Online link'];
+// Not money in the till: a refund kept as credit for the customer's next trip, or that credit used.
+export const TF_CREDIT='Customer credit';
+export const TF_EXPENSE_CATS=[['rent','Rent','RENT'],['salaries','Salaries','SALARY_EXP'],['utilities','Utilities & internet','UTILITIES'],['marketing','Marketing','MARKETING'],
+  ['govt','Visa & government fees','GENERAL_EXP'],['bank','Bank charges','BANK_CHARGES'],['office','Office supplies','GENERAL_EXP'],['transport','Staff transport','TRAVEL'],['other','Other','GENERAL_EXP']];
 export const TF_PRODUCTS=['package','flight','hotel','visa','transport','insurance','car','other'];
 export function tfSettings(raw){
   const r=raw&&typeof raw==='object'?raw:{};
@@ -97,6 +118,12 @@ export function tfSettings(raw){
     auto_close:{on:r.auto_close?.on!==false, days:n(r.auto_close?.days,3,0,90)},
     branches:(Array.isArray(r.branches)?r.branches:[]).map(b=>clip(b,40)).filter(Boolean).slice(0,30),
     roles:Object.fromEntries(Object.entries(r.roles||{}).filter(([e,v])=>/@/.test(e)&&['manager','accounts','sales'].includes(v)).map(([e,v])=>[e.trim().toLowerCase(),v])),
+    min_margin_pct:n(r.min_margin_pct,0,0,100), bill_tolerance_pct:n(r.bill_tolerance_pct,2,0,100), expense_over:n(r.expense_over,0),
+    commission:{on:r.commission?.on===true, pct:n(r.commission?.pct,0,0,100),
+      rates:Object.fromEntries(Object.entries(r.commission?.rates||{}).filter(([e,v])=>/@/.test(e)&&Number(v)>=0&&Number(v)<=100).map(([e,v])=>[e.trim().toLowerCase(),Number(v)]))},
+    plan_reminders:{on:r.plan_reminders?.on!==false, before:n(r.plan_reminders?.before,3,0,30)},
+    pay_link:{template:clip(r.pay_link?.template,400), secret:/^[a-f0-9]{24,64}$/.test(String(r.pay_link?.secret||''))?r.pay_link.secret:''},
+    owner_summary:{on:r.owner_summary?.on===true, phone:clip(r.owner_summary?.phone,30)},
   };
 }
 
@@ -115,11 +142,31 @@ export const TF_SCHEMA=[
   `CREATE TABLE IF NOT EXISTS tf_reminders (client_id INTEGER NOT NULL, trip_id INTEGER NOT NULL, stage TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'queued', detail TEXT NOT NULL DEFAULT '', at TEXT NOT NULL, PRIMARY KEY(client_id, trip_id, stage))`,
   `CREATE TABLE IF NOT EXISTS tf_dayclose (client_id INTEGER NOT NULL, date TEXT NOT NULL, branch TEXT NOT NULL DEFAULT '', data_json TEXT NOT NULL DEFAULT '{}', by TEXT NOT NULL DEFAULT '', at TEXT NOT NULL, PRIMARY KEY(client_id, date, branch))`,
   `CREATE TABLE IF NOT EXISTS tf_month_close (client_id INTEGER NOT NULL, month TEXT NOT NULL, data_json TEXT NOT NULL DEFAULT '{}', by TEXT NOT NULL DEFAULT '', at TEXT NOT NULL, PRIMARY KEY(client_id, month))`,
+  `CREATE TABLE IF NOT EXISTS tf_plans (client_id INTEGER NOT NULL, trip_id INTEGER NOT NULL, data_json TEXT NOT NULL DEFAULT '[]', by TEXT NOT NULL DEFAULT '', at TEXT NOT NULL DEFAULT '', PRIMARY KEY(client_id, trip_id))`,
+  `CREATE TABLE IF NOT EXISTS tf_agents (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', credit_limit REAL NOT NULL DEFAULT 0, terms_days INTEGER NOT NULL DEFAULT 0, commission_pct REAL NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT '', UNIQUE(client_id, name))`,
+  `CREATE TABLE IF NOT EXISTS tf_blocks (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, supplier_id INTEGER NOT NULL, name TEXT NOT NULL, package TEXT NOT NULL DEFAULT '', depart_date TEXT NOT NULL DEFAULT '', release_date TEXT NOT NULL DEFAULT '', units INTEGER NOT NULL DEFAULT 0, unit_cost REAL NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'open', writeoff REAL NOT NULL DEFAULT 0, writeoff_date TEXT NOT NULL DEFAULT '', created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT '')`,
+  `CREATE TABLE IF NOT EXISTS tf_expenses (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, no TEXT NOT NULL, date TEXT NOT NULL, branch TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT 'other', amount REAL NOT NULL, method TEXT NOT NULL DEFAULT 'Cash', payee TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'posted', created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT '', decided_by TEXT NOT NULL DEFAULT '', decided_at TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', UNIQUE(client_id, no))`,
+  `CREATE TABLE IF NOT EXISTS tf_bsp (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, ticket TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'sale', date TEXT NOT NULL DEFAULT '', amount REAL NOT NULL DEFAULT 0, pax TEXT NOT NULL DEFAULT '', airline TEXT NOT NULL DEFAULT '', imported_by TEXT NOT NULL DEFAULT '', imported_at TEXT NOT NULL DEFAULT '', UNIQUE(client_id, ticket, kind))`,
+  `CREATE TABLE IF NOT EXISTS tf_files (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, entity TEXT NOT NULL, entity_id INTEGER NOT NULL, trip_id INTEGER, r2_key TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', type TEXT NOT NULL DEFAULT '', size INTEGER NOT NULL DEFAULT 0, by TEXT NOT NULL DEFAULT '', at TEXT NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS idx_tf_files_ent ON tf_files(client_id, entity, entity_id)`,
+  `CREATE TABLE IF NOT EXISTS tf_comm (client_id INTEGER NOT NULL, trip_id INTEGER NOT NULL, email TEXT NOT NULL, amount REAL NOT NULL, month TEXT NOT NULL, by TEXT NOT NULL DEFAULT '', at TEXT NOT NULL DEFAULT '', PRIMARY KEY(client_id, trip_id))`,
+  `CREATE TABLE IF NOT EXISTS tf_pay_events (client_id INTEGER NOT NULL, txn TEXT NOT NULL, trip_id INTEGER, amount REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT '', money_id INTEGER, at TEXT NOT NULL, PRIMARY KEY(client_id, txn))`,
+];
+// Columns added after the first release (an ALTER fails harmlessly when the column is already there).
+export const TF_ALTERS=[
+  `ALTER TABLE tf_lines ADD COLUMN expected REAL NOT NULL DEFAULT 0`, `ALTER TABLE tf_lines ADD COLUMN bill_no TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE tf_lines ADD COLUMN bill_ok INTEGER NOT NULL DEFAULT 1`, `ALTER TABLE tf_lines ADD COLUMN fc_currency TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE tf_lines ADD COLUMN fc_amount REAL NOT NULL DEFAULT 0`, `ALTER TABLE tf_lines ADD COLUMN fx_rate REAL NOT NULL DEFAULT 1`,
+  `ALTER TABLE tf_lines ADD COLUMN block_id INTEGER`,
+  `ALTER TABLE tf_money ADD COLUMN fc_currency TEXT NOT NULL DEFAULT ''`, `ALTER TABLE tf_money ADD COLUMN fc_amount REAL NOT NULL DEFAULT 0`,
+  `ALTER TABLE tf_money ADD COLUMN fx_rate REAL NOT NULL DEFAULT 1`, `ALTER TABLE tf_money ADD COLUMN block_id INTEGER`,
+  `ALTER TABLE tf_suppliers ADD COLUMN currency TEXT NOT NULL DEFAULT ''`,
 ];
 const _ready=new WeakSet();
 export async function tfEnsureSchema(env){
   if(_ready.has(env.DB)) return;
   await env.DB.batch(TF_SCHEMA.map(s=>env.DB.prepare(s)));
+  for(const a of TF_ALTERS){ try{ await env.DB.prepare(a).run(); }catch(e){} }
   _ready.add(env.DB);
 }
 export async function tfLoadSettings(env,cid){
@@ -156,10 +203,12 @@ export async function tfUpsertSnaps(env,cid,snaps){
 export async function tfLoad(env,cid){
   await tfEnsureSchema(env);
   const q=async sql=>((await env.DB.prepare(sql).bind(cid).all()).results)||[];
-  const [trips,lines,money,suppliers,daycloses,monthCloses]=await Promise.all([
+  const [trips,lines,money,suppliers,daycloses,monthCloses,plans,agents,blocks,expenses,comm]=await Promise.all([
     q(`SELECT * FROM tf_trips WHERE client_id=?`), q(`SELECT * FROM tf_lines WHERE client_id=?`), q(`SELECT * FROM tf_money WHERE client_id=?`),
-    q(`SELECT * FROM tf_suppliers WHERE client_id=?`), q(`SELECT * FROM tf_dayclose WHERE client_id=?`), q(`SELECT month, data_json, by, at FROM tf_month_close WHERE client_id=?`)]);
-  return {trips, lines, money, suppliers, daycloses, monthCloses};
+    q(`SELECT * FROM tf_suppliers WHERE client_id=?`), q(`SELECT * FROM tf_dayclose WHERE client_id=?`), q(`SELECT month, data_json, by, at FROM tf_month_close WHERE client_id=?`),
+    q(`SELECT trip_id, data_json FROM tf_plans WHERE client_id=?`), q(`SELECT * FROM tf_agents WHERE client_id=?`), q(`SELECT * FROM tf_blocks WHERE client_id=?`),
+    q(`SELECT * FROM tf_expenses WHERE client_id=?`), q(`SELECT * FROM tf_comm WHERE client_id=?`)]);
+  return {trips, lines, money, suppliers, daycloses, monthCloses, plans:plans.map(p=>({trip_id:Number(p.trip_id), items:J(p.data_json,[])})), agents, blocks, expenses, comm};
 }
 
 /* ── per-trip money ── */
@@ -199,14 +248,29 @@ export function tfSupplierLedger(s,data){
     .filter(l=>{ const t=trips.get(Number(l.trip_id)); return !(t&&tfCancelled(t)&&l.mode==='agent'); })
     .map(l=>{ const t=trips.get(Number(l.trip_id))||{}; return {id:l.id, trip_id:l.trip_id, date:day(l.line_date)||day(l.created_at), due:day(l.due_date)||tfDate(t)||day(l.line_date), amount:m2(l.amount), text:`${l.description||l.product} — ${t.name||'Trip #'+l.trip_id}${t.package?' · '+t.package:''}`, ref:l.ref}; });
   if(m2(s.opening_balance)) bills.unshift({id:0, trip_id:null, date:day(s.opening_date)||'', due:day(s.opening_date)||'', amount:m2(s.opening_balance), text:'Opening balance'});
+  for(const b of (data.blocks||[]).filter(b=>Number(b.supplier_id)===Number(s.id)&&m2(b.writeoff)>0))
+    bills.push({id:-b.id, trip_id:null, date:day(b.writeoff_date), due:day(b.writeoff_date), amount:m2(b.writeoff), text:`Unused advance written off — ${b.name}`});
   const pays=data.money.filter(m=>m.kind==='supplier_payment'&&m.status==='posted'&&Number(m.supplier_id)===Number(s.id));
-  let paid=m2(pays.reduce((a,p)=>a+m2(p.amount),0));
+  const fx=tfSupplierFx(s,data,bills,pays);
+  let paid=m2(pays.reduce((a,p)=>a+m2(p.amount),0)+fx.diff);
   const open=[...bills].sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999')).map(b=>{ const take=Math.min(paid,b.amount); paid=m2(paid-take); return {...b, open:m2(b.amount-take)}; }).filter(b=>b.open>0.004);
   const billed=m2(bills.reduce((a,b)=>a+b.amount,0)), payTotal=m2(pays.reduce((a,p)=>a+m2(p.amount),0));
-  const rows=[...bills.map(b=>({date:b.date, text:b.text, ref:b.ref||'', bill:b.amount, paid:0})), ...pays.map(p=>({date:p.date, text:`Payment ${p.no} (${p.method})`, ref:p.ref||'', bill:0, paid:m2(p.amount)}))]
+  const rows=[...bills.map(b=>({date:b.date, text:b.text, ref:b.ref||'', bill:b.amount, paid:0})), ...pays.map(p=>({date:p.date, text:`Payment ${p.no} (${p.method})${p.fc_currency?` ${p.fc_currency} ${m2(p.fc_amount)} @ ${p.fx_rate}`:''}`, ref:p.ref||'', bill:0, paid:m2(p.amount)})),
+    ...(fx.diff?[{date:fx.date, text:`Exchange ${fx.diff>0?'gain':'loss'} (${s.currency} settled)`, ref:'', bill:0, paid:fx.diff}]:[])]
     .sort((a,b)=>(a.date||'').localeCompare(b.date||''));
   let run=0; for(const r of rows){ run=m2(run+r.bill-r.paid); r.balance=run; }
-  return {supplier:{id:s.id, name:s.name, type:s.type, phone:s.phone}, billed, paid:payTotal, balance:m2(billed-payTotal), credit:paid>0?paid:0, open, statement:rows};
+  return {supplier:{id:s.id, name:s.name, type:s.type, phone:s.phone, currency:s.currency||''}, billed, paid:payTotal, fx_diff:fx.diff, fc_balance:fx.fc_balance, balance:m2(billed-payTotal-fx.diff), credit:paid>0?paid:0, open, statement:rows};
+}
+// A supplier billed and paid in their own currency: once nothing is owed in that currency, whatever is
+// left in our currency is the exchange gain (+) or loss (−) on the rates used.
+export function tfSupplierFx(s,data,bills,pays){
+  const c=String(s.currency||''); if(!c) return {diff:0, fc_balance:0};
+  const fcLines=data.lines.filter(l=>l.kind==='cost'&&l.status==='active'&&Number(l.supplier_id)===Number(s.id));
+  if(!fcLines.length||fcLines.some(l=>l.fc_currency!==c)||pays.some(p=>p.fc_currency!==c)) return {diff:0, fc_balance:0};
+  const fcBal=m2(fcLines.reduce((a,l)=>a+m2(l.fc_amount),0)-pays.reduce((a,p)=>a+m2(p.fc_amount),0));
+  const base=m2(bills.reduce((a,b)=>a+b.amount,0)-pays.reduce((a,p)=>a+m2(p.amount),0));
+  if(Math.abs(fcBal)>0.004||!pays.length) return {diff:0, fc_balance:fcBal};
+  return {diff:base, fc_balance:0, date:pays.map(p=>p.date).sort().pop()};
 }
 
 /* ── customers: one statement per phone (or name when there is no phone) ── */
@@ -291,8 +355,11 @@ export function tfReport(kind,data,settings,p={},today=todayIso()){
   }
   if(kind==='cashbook'){
     const d=day(p.date)||today, branch=p.branch??null;
-    const rows=data.money.filter(m=>m.status==='posted'&&m.date===d&&(branch==null||branch===''||m.branch===branch)).map(m=>{ const t=data.trips.find(x=>Number(x.trip_id)===Number(m.trip_id)); const s=sup.get(Number(m.supplier_id));
-      return {no:m.no, kind:m.kind, method:m.method, branch:m.branch, cashier:m.created_by, amount:m2(m.amount), in:m.kind==='receipt'?m2(m.amount):0, out:m.kind==='receipt'?0:m2(m.amount), who:t?.name||s?.name||'', text:t?.package||m.note||''}; });
+    const br=x=>branch==null||branch===''||x.branch===branch;
+    // Customer credit moves no money, so it stays out of the cash book.
+    const rows=data.money.filter(m=>m.status==='posted'&&m.date===d&&m.method!==TF_CREDIT&&br(m)).map(m=>{ const t=data.trips.find(x=>Number(x.trip_id)===Number(m.trip_id)); const s=sup.get(Number(m.supplier_id));
+      return {no:m.no, kind:m.kind, method:m.method, branch:m.branch, cashier:m.created_by, amount:m2(m.amount), in:m.kind==='receipt'?m2(m.amount):0, out:m.kind==='receipt'?0:m2(m.amount), who:t?.name||s?.name||'', text:t?.package||m.note||''}; })
+      .concat((data.expenses||[]).filter(x=>x.status==='posted'&&x.date===d&&br(x)).map(x=>({no:x.no, kind:'expense', method:x.method, branch:x.branch, cashier:x.created_by, amount:m2(x.amount), in:0, out:m2(x.amount), who:x.payee||'', text:(TF_EXPENSE_CATS.find(c=>c[0]===x.category)||[,'Expense'])[1]+(x.note?' — '+x.note:'')})));
     const byMethod={}; for(const r of rows){ byMethod[r.method]=m2((byMethod[r.method]||0)+r.in-r.out); }
     const byCashier={}; for(const r of rows){ byCashier[r.cashier||'—']=m2((byCashier[r.cashier||'—']||0)+r.in-r.out); }
     const closes=data.daycloses.filter(c=>c.date===d).map(c=>({branch:c.branch, ...J(c.data_json,{}), by:c.by, at:c.at}));
@@ -329,8 +396,40 @@ export function tfExceptions(data,settings,S=null,today=todayIso()){
   }
   for(const m of data.money.filter(m=>m.status==='pending')){ const t=data.trips.find(x=>Number(x.trip_id)===Number(m.trip_id))||{trip_id:m.trip_id}; out.push({level:'medium', kind:'pending', text:`${m.kind==='refund'?'Refund':'Supplier payment'} ${m.no} waiting for approval`, ...T(t)}); }
   for(const l of data.lines.filter(l=>l.status==='pending')){ const t=data.trips.find(x=>Number(x.trip_id)===Number(l.trip_id))||{trip_id:l.trip_id}; out.push({level:'medium', kind:'pending', text:`Discounted sale waiting for approval`, ...T(t)}); }
+  const minM=Number(settings?.min_margin_pct)||0;
+  if(minM) for(const t of data.trips){ const s=S.get(Number(t.trip_id)); if(s.recorded&&!s.cancelled&&s.sales>0&&s.profit>=0&&s.margin_pct<minM) out.push({level:'medium', kind:'low_margin', text:`Margin ${s.margin_pct}% is below your ${minM}% minimum`, ...T(t)}); }
+  const sup=new Map(data.suppliers.map(x=>[Number(x.id),x.name]));
+  for(const l of data.lines.filter(l=>l.kind==='cost'&&l.status==='active'&&Number(l.bill_ok)===0)){ const t=data.trips.find(x=>Number(x.trip_id)===Number(l.trip_id))||{trip_id:l.trip_id};
+    out.push({level:'high', kind:'bill_diff', text:`${sup.get(Number(l.supplier_id))||'Supplier'} bill ${l.bill_no||''} is ${m2(l.amount)}, expected ${m2(l.expected)} — check before paying`, ...T(t)}); }
+  for(const b of (data.blocks||[]).filter(b=>b.status==='open'&&day(b.release_date))){
+    const u=tfBlockUse(b,data); if(u.units_left>0&&b.release_date>=today&&b.release_date<=addDays(today,7)) out.push({level:'high', kind:'block_release', text:`${b.name}: ${u.units_left} unsold — release by ${b.release_date} or the advance is lost`});
+    if(u.advance_left>0.004&&b.release_date<today) out.push({level:'medium', kind:'block_unused', text:`${b.name}: ${m2(u.advance_left)} advance unused after the release date — use or write it off`});
+  }
+  for(const pl of (data.plans||[])){ const t=data.trips.find(x=>Number(x.trip_id)===pl.trip_id); if(!t||tfCancelled(t)) continue;
+    const late=tfPlanStatus(pl.items,S.get(pl.trip_id)?.received||0,today).filter(i=>i.overdue_days>0); if(late.length) out.push({level:'high', kind:'instalment_late', text:`${late.length} instalment${late.length>1?'s':''} overdue (${m2(late.reduce((a,i)=>a+i.open,0))})`, ...T(t)}); }
+  for(const a of (data.agents||[]).filter(a=>m2(a.credit_limit)>0)){ const ex=tfAgentExposure(a.name,data,S); if(ex>m2(a.credit_limit)) out.push({level:'high', kind:'agent_limit', text:`B2B agent ${a.name} owes ${ex}, over the ${m2(a.credit_limit)} limit`}); }
+  for(const x of (data.expenses||[]).filter(x=>x.status==='pending')) out.push({level:'medium', kind:'pending', text:`Expense ${x.no} (${m2(x.amount)}) waiting for approval`});
   for(const c of data.daycloses){ const v=J(c.data_json,{}).variance||{}; const off=Object.entries(v).filter(([,x])=>Math.abs(m2(x))>0.004); if(off.length&&c.date>=addDays(today,-30)) out.push({level:'medium', kind:'cash_short', text:`Day close ${c.date}${c.branch?' ('+c.branch+')':''}: ${off.map(([k,x])=>`${k} ${x>0?'+':''}${x}`).join(', ')}`}); }
   const rank={high:0,medium:1,low:2}; return out.sort((a,b)=>rank[a.level]-rank[b.level]);
+}
+
+/* ── payment plans: receipts settle the earliest instalment first ── */
+export function tfPlanStatus(items,received,today=todayIso()){
+  let left=m2(received);
+  return [...(items||[])].sort((a,b)=>String(a.due).localeCompare(String(b.due))).map((i,n)=>{ const amt=m2(i.amount), take=Math.max(0,Math.min(left,amt)); left=m2(left-take);
+    const open=m2(amt-take); return {n:n+1, due:day(i.due), amount:amt, label:i.label||'', paid:m2(take), open, status:open<=0.004?'paid':take>0?'part':'open', overdue_days:open>0.004&&day(i.due)&&day(i.due)<today?daysBetween(day(i.due),today):0}; });
+}
+/* ── B2B agents: what an agent's customers still owe us ── */
+export function tfAgentExposure(name,data,S=null){
+  const k=String(name||'').trim().toLowerCase(); if(!k) return 0;
+  return m2(data.trips.filter(t=>String(t.agent||'').trim().toLowerCase()===k&&!tfCancelled(t)).reduce((a,t)=>a+((S?S.get(Number(t.trip_id)):tfTripSummary(t,data.lines,data.money))?.balance||0),0));
+}
+/* ── supplier blocks / advances ── */
+export function tfBlockUse(b,data){
+  const adv=m2(data.money.filter(m=>m.kind==='supplier_payment'&&m.status==='posted'&&Number(m.block_id)===Number(b.id)).reduce((a,m)=>a+m2(m.amount),0));
+  const used=data.lines.filter(l=>l.kind==='cost'&&l.status==='active'&&Number(l.block_id)===Number(b.id));
+  const usedAmt=m2(used.reduce((a,l)=>a+m2(l.amount),0)), unitsUsed=used.length;
+  return {advance:adv, used:usedAmt, advance_left:m2(Math.max(0,adv-usedAmt-m2(b.writeoff))), units:Number(b.units)||0, units_used:unitsUsed, units_left:Math.max(0,(Number(b.units)||0)-unitsUsed)};
 }
 
 /* ── month-end checklist ── */
@@ -338,7 +437,8 @@ export function tfMonthChecklist(m,data,settings,today=todayIso()){
   const f=`${m}-01`, t=monthEnd(m), S=new Map(data.trips.map(x=>[Number(x.trip_id),tfTripSummary(x,data.lines,data.money,settings)]));
   const cashDays=[...new Set(data.money.filter(x=>x.status==='posted'&&x.method==='Cash'&&inRange(x.date,f,t)).map(x=>x.date))];
   const closedDays=new Set(data.daycloses.map(c=>c.date));
-  const pend=data.money.filter(x=>x.status==='pending').length+data.lines.filter(x=>x.status==='pending').length;
+  const pend=data.money.filter(x=>x.status==='pending').length+data.lines.filter(x=>x.status==='pending').length+(data.expenses||[]).filter(x=>x.status==='pending').length;
+  const billDiff=data.lines.filter(x=>x.kind==='cost'&&x.status==='active'&&Number(x.bill_ok)===0).length;
   const noCost=data.trips.filter(x=>{ const s=S.get(Number(x.trip_id)); return !s.cancelled&&s.sale_principal>0&&s.cost_principal===0&&inRange(tfDate(x),f,t); });
   const noSale=data.trips.filter(x=>{ const s=S.get(Number(x.trip_id)); return !s.recorded&&!s.cancelled&&s.received>0; });
   const bankLeft=data.money.filter(x=>x.status==='posted'&&x.method!=='Cash'&&inRange(x.date,f,t)&&!x.bank_line_id).length;
@@ -348,6 +448,7 @@ export function tfMonthChecklist(m,data,settings,today=todayIso()){
     {key:'costs', ok:noCost.length===0, text:'Every trip that travelled this month has its supplier costs', detail:noCost.map(x=>x.name||'#'+x.trip_id).slice(0,10).join(', ')},
     {key:'sales', ok:noSale.length===0, text:'Every trip with money received has its sale recorded', detail:noSale.map(x=>x.name||'#'+x.trip_id).slice(0,10).join(', ')},
     {key:'bank', ok:bankLeft===0, text:'Card / bank / cheque money matched to the bank statement', detail:bankLeft?`${bankLeft} not matched yet`:'', soft:true},
+    {key:'bills', ok:billDiff===0, text:'Supplier bills that differ from the expected cost have been checked', detail:billDiff?`${billDiff} to check`:'', soft:true},
   ];
 }
 
@@ -385,7 +486,7 @@ export function tfAccEntries(T,ctx,party,warnings,today=todayIso()){
   const missing=need.filter(k=>!K[k]);
   if(missing.length){ warnings.push({kind:'travel', message:`Trips accounting: accounts missing (${missing.join(', ')}) — open Travel Agency → Accounts → Settings and save to add them.`}); return out; }
   const since=st.since||'0000-00-00', ok=d=>!!d&&d>=since&&d<=today;
-  const payAcct=m=>{ const id=Number(st.methods?.[m]); return id&&ctx.byId[id]?id:(/^cash$/i.test(String(m||''))?K.CASH:(K.UNDEPOSITED||K.CASH)); };
+  const payAcct=m=>{ if(m===TF_CREDIT) return K.TRAVEL_CREDIT||K.TRAVEL_DEPOSITS; const id=Number(st.methods?.[m]); return id&&ctx.byId[id]?id:(/^cash$/i.test(String(m||''))?K.CASH:(K.UNDEPOSITED||K.CASH)); };
   const post=(type,ref,date,memo,fn)=>{ if(!ok(date)) return; const e=newEntry(type,ref,date,memo); fn(e); if(e.lines.length) out.push(e); };
   const supName=new Map(T.suppliers.map(s=>[Number(s.id),s.name]));
   const revAcct=l=>l.product==='visa'?K.VISA_REV:K.TOUR_REV, costAcct=l=>l.product==='visa'?K.VISA_COST:K.TOUR_COST;
@@ -440,6 +541,26 @@ export function tfAccEntries(T,ctx,party,warnings,today=todayIso()){
   }
   for(const s of T.suppliers.filter(s=>m2(s.opening_balance)&&day(s.opening_date)))
     post('trip_supplier_opening',`S${s.id}`,day(s.opening_date),`Opening balance — ${s.name}`,e=>{ dr(e,K.OPENING_EQUITY||K.TOUR_COST,m2(s.opening_balance)); cr(e,K.AP,m2(s.opening_balance),party('supplier',s.name)); });
+  /* office expenses */
+  for(const x of (T.expenses||[]).filter(x=>x.status==='posted')){
+    const key=(TF_EXPENSE_CATS.find(c=>c[0]===x.category)||[,,'GENERAL_EXP'])[2];
+    post('trip_expense',x.no,x.date,`${x.no} — ${(TF_EXPENSE_CATS.find(c=>c[0]===x.category)||[,'Expense'])[1]}${x.payee?' · '+x.payee:''}${x.branch?' ('+x.branch+')':''}`,e=>{ dr(e,K[key]||K.GENERAL_EXP||K.TOUR_COST,m2(x.amount)); cr(e,payAcct(x.method),m2(x.amount)); });
+  }
+  /* unused supplier advances written off */
+  for(const b of (T.blocks||[]).filter(b=>m2(b.writeoff)>0&&day(b.writeoff_date))){
+    const sname=supName.get(Number(b.supplier_id))||'Supplier';
+    post('trip_block_writeoff',`B${b.id}`,day(b.writeoff_date),`Unused advance written off — ${b.name} (${sname})`,e=>{ dr(e,K.TOUR_COST,m2(b.writeoff)); cr(e,K.AP,m2(b.writeoff),party('supplier',sname)); });
+  }
+  /* exchange difference on suppliers paid in their own currency */
+  for(const s of T.suppliers.filter(s=>s.currency)){
+    const L=tfSupplierLedger(s,T); if(!L.fx_diff) continue;
+    const dt=T.money.filter(m=>m.kind==='supplier_payment'&&m.status==='posted'&&Number(m.supplier_id)===Number(s.id)).map(m=>m.date).sort().pop();
+    post('trip_fx',`S${s.id}`,dt,`Exchange difference — ${s.name} (${s.currency})`,e=>{ dr(e,K.AP,L.fx_diff,party('supplier',s.name)); cr(e,K.FX_GAIN_LOSS||K.CASH_SHORT,L.fx_diff); });
+  }
+  /* staff commission (marked paid in Reports → Staff commission) */
+  const byMonth=new Map(); for(const c of (T.comm||[])) byMonth.set(`${c.month}|${c.email}`,m2((byMonth.get(`${c.month}|${c.email}`)||0)+m2(c.amount)));
+  for(const [k,amt] of byMonth){ const [mo,email]=k.split('|'); const end=new Date(Date.UTC(+mo.slice(0,4),+mo.slice(5,7),0)).toISOString().slice(0,10);
+    post('trip_staff_comm',`${mo}-${email}`,end>today?today:end,`Staff commission ${mo} — ${email}`,e=>{ dr(e,K.TRAVEL_STAFF_COMM||K.GENERAL_EXP,amt); cr(e,K.TRAVEL_COMM_PAYABLE||K.AP,amt); }); }
   /* day-close cash differences */
   for(const c of T.daycloses){
     const v=J(c.data_json,{}).variance||{}, off=Object.entries(v).filter(([,x])=>Math.abs(m2(x))>0.004);

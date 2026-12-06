@@ -709,7 +709,7 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
         <div class="form-group"><label class="form-label">Pax (persons)</label><input class="form-input" type="number" id="bookingPax" value="1" min="1"></div>
         <div class="form-group"><label class="form-label">Currency</label><select class="form-input" id="bookingCurrency"><option>AED</option><option>INR</option><option>SAR</option><option>QAR</option><option>USD</option><option>EUR</option></select></div>
         <div class="form-group"><label class="form-label">Cost Price (total)</label><input class="form-input" type="number" id="bookingCostPrice" placeholder="0"></div>
-        <div class="form-group"><label class="form-label">Sell Price (total)</label><input class="form-input" type="number" id="bookingSellPrice" placeholder="0"></div>
+        <div class="form-group"><label class="form-label">Sell Price (total)</label><input class="form-input" type="number" id="bookingSellPrice" placeholder="0"><div id="bookingMarginWarn" style="display:none;font-size:12px;margin-top:4px;color:#B45309"></div></div>
         <div class="form-group"><label class="form-label">Deposit Received</label><input class="form-input" type="number" id="bookingDeposit" placeholder="0"></div>
         <div class="form-group"><label class="form-label">Status</label><select class="form-input" id="bookingStatus" onchange="bookingStatusChanged()"><option value="requested">New request</option><option value="contacted">Contacted</option><option value="quoted">Quoted</option><option value="advance_paid">Advance paid</option><option value="confirmed">Confirmed</option><option value="completed">Travelled</option><option value="cancelled">Lost / Cancelled</option></select></div>
         <div class="form-group"><label class="form-label">Assigned to</label><select class="form-input" id="bookingAssigned"></select></div>
@@ -4833,6 +4833,7 @@ function openBookingModal(id,focus){
   $id('bookingPax').value=b.pax||1; $id('bookingCurrency').value=b.currency||'AED';
   $id('bookingCostPrice').value=b.cost_price||''; $id('bookingSellPrice').value=b.sell_price||'';
   $id('bookingDeposit').value=b.deposit||'';
+  taMarginInit();
   // 💰 Quote on a request: the form opens on Quoted, ready for the price.
   $id('bookingStatus').value=focus==='quote'?'quoted':(b.status||(id?'quoted':'quoted'));
   const team=taTeamEmails(), cur=String(b.assigned_to||'').toLowerCase();
@@ -4851,8 +4852,27 @@ function openBookingModal(id,focus){
   if(focus==='quote') setTimeout(()=>$id('bookingSellPrice')?.focus(),50);
 }
 
+/* 💹 Price check at quote time: the minimum margin set in Trip Accounts → Settings. */
+let _taMinMargin=null;
+async function taMarginInit(){
+  const run=()=>taMarginCheck();
+  ['bookingCostPrice','bookingSellPrice'].forEach(id=>{ const el=$id(id); if(el&&!el._mg){ el._mg=1; el.addEventListener('input',run); } });
+  if(_taMinMargin===null){ _taMinMargin=0; try{ const r=await fetch(`${WORKER_BASE}/travel-acc/me`,{headers:ncAuthHeaders()}); if(r.ok){ const d=await r.json(); _taMinMargin=Number(d.min_margin_pct)||0; } }catch(e){} }
+  run();
+}
+function taMarginState(){
+  const cost=parseFloat($id('bookingCostPrice').value)||0, sell=parseFloat($id('bookingSellPrice').value)||0;
+  if(!sell||!cost) return null;
+  const pct=Math.round((sell-cost)/sell*1000)/10;
+  if(sell<cost) return {pct, text:`⚠️ Selling below cost — a loss of ${Math.round((cost-sell)*100)/100}.`};
+  if(_taMinMargin&&pct<_taMinMargin) return {pct, text:`⚠️ Margin ${pct}% is below your ${_taMinMargin}% minimum.`};
+  return null;
+}
+function taMarginCheck(){ const w=$id('bookingMarginWarn'); if(!w) return; const st=taMarginState(); w.style.display=st?'':'none'; w.textContent=st?st.text:''; }
+
 async function saveBooking(){
   const btn=$id('saveBookingBtn'),msg=$id('saveBookingMsg');
+  { const st=taMarginState(); if(st&&!confirm(st.text+'\n\nSave this price anyway?')) return; }
   btn.disabled=true;msg.textContent='';msg.className='save-msg';
   const existing=_editBookingId?(_taBookings.find(x=>String(x.Id)===String(_editBookingId))||{}):{};
   const b={client_name:$id('bookingClientName').value.trim(),client_phone:$id('bookingClientPhone').value.trim(),package_name:$id('bookingPackage').value.trim(),departure_date:$id('bookingDep').value,pax:parseInt($id('bookingPax').value)||1,currency:$id('bookingCurrency').value,cost_price:parseFloat($id('bookingCostPrice').value)||0,sell_price:parseFloat($id('bookingSellPrice').value)||0,deposit:parseFloat($id('bookingDeposit').value)||0,notes:$id('bookingNotes').value.trim(),created_at:existing.created_at||new Date().toISOString().slice(0,10),
