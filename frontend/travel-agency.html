@@ -58,6 +58,7 @@ main{flex:1;overflow-y:auto;overflow-x:hidden;padding:20px;min-height:0}
    :301-307,887 & :306), copied here rather than moved since they're used dashboard-wide, not
    Travel-Agency-exclusive. */
 .stat.accent{background:linear-gradient(135deg,var(--accent),#2DD4BF);border:none}
+.stat.bad .stat-val{color:#991B1B}
 .stat.accent .stat-lbl{color:rgba(255,255,255,.75)}
 .stat.accent .stat-val{color:#fff}
 .stat-sub{font-size:11px;color:var(--muted);margin-top:4px}
@@ -5141,68 +5142,262 @@ async function deleteCarBooking(id){
   await taDeleteRow('car_bookings',id);_taLoaded=false;await taLoad(['cars', 'car_bookings']);renderAgencySubPage('cars');
 }
 
-/* ── TA: FINANCE ── */
+/* ── TA: FINANCE — trip-wise, line-of-business and monthly P&L, with Excel export ──
+   Figures come from Trip Accounts where a trip's sale / cost lines are recorded there (the real
+   numbers, split by product: tickets, hotel, visa…); otherwise from the booking's quoted prices,
+   Services fees and car rentals. Office expenses from Trip Accounts turn gross profit into net profit. */
+const FIN_LINES=['Package','Air ticket','Hotel','Visa','Umrah & Hajj','Rental & transport','Insurance','Attestation','Other'];
+const FIN_PRODUCT={package:'Package',flight:'Air ticket',hotel:'Hotel',visa:'Visa',transport:'Rental & transport',car:'Rental & transport',insurance:'Insurance',other:'Other'};
+function finLine(text,dflt='Package'){
+  const t=String(text||'').toLowerCase();
+  if(/visa/.test(t)) return 'Visa';
+  if(/attest/.test(t)) return 'Attestation';
+  if(/umrah|hajj/.test(t)) return 'Umrah & Hajj';
+  if(/ticket|flight|air|fare/.test(t)) return 'Air ticket';
+  if(/hotel|stay|accom|resort/.test(t)) return 'Hotel';
+  if(/car|rent|transport|bus|transfer|cab|taxi/.test(t)) return 'Rental & transport';
+  if(/insur/.test(t)) return 'Insurance';
+  if(/package|tour|holiday|honeymoon/.test(t)) return 'Package';
+  return dflt;
+}
+const finDay=v=>String(v||'').slice(0,10);
+const finToday=()=>new Date().toISOString().slice(0,10);
+const _fin={period:'this_year', from:'', to:'', line:'', dateBy:'travel', view:'summary', q:'', tf:null, tfState:'', sort:'date'};
+function finRange(){
+  const t=finToday(), y=Number(t.slice(0,4)), m=Number(t.slice(5,7)), pad=n=>String(n).padStart(2,'0');
+  const mStart=(yy,mm)=>{ while(mm<1){mm+=12;yy--;} return `${yy}-${pad(mm)}-01`; };
+  const mEnd=(yy,mm)=>{ while(mm<1){mm+=12;yy--;} return new Date(Date.UTC(yy,mm,0)).toISOString().slice(0,10); };
+  const q0=Math.floor((m-1)/3)*3+1;
+  switch(_fin.period){
+    case 'this_month': return [mStart(y,m),mEnd(y,m)];
+    case 'last_month': return [mStart(y,m-1),mEnd(y,m-1)];
+    case 'this_quarter': return [mStart(y,q0),mEnd(y,q0+2)];
+    case 'last_12': return [mStart(y,m-11),mEnd(y,m)];
+    case 'last_year': return [`${y-1}-01-01`,`${y-1}-12-31`];
+    case 'all': return ['',''];
+    case 'custom': return [_fin.from,_fin.to];
+    default: return [`${y}-01-01`,`${y}-12-31`];
+  }
+}
+function finCurrency(){
+  return _fin.tf?.currency||clientRecord?.deal_currency||(_taBookings.find(b=>b.currency)||{}).currency||'';
+}
+function finLoadTf(){
+  if(_fin.tfState) return;
+  _fin.tfState='loading';
+  fetch(`${WORKER_BASE}/travel-acc/finance`,{headers:ncAuthHeaders()}).then(r=>r.ok?r.json():null).then(d=>{
+    _fin.tf=d&&Array.isArray(d.lines)?d:null; _fin.tfState='done';
+  }).catch(()=>{ _fin.tfState='done'; }).finally(()=>{ if(_taPage==='finance') renderAgencySubPage('finance'); });
+}
+// One row per trip / service / rental: {key, date, booked, travel, customer, item, line, source, revenue, cost, parts:{line:{revenue,cost}}}
+function finEntries(){
+  const tf=_fin.tf, byTrip=new Map(), out=[];
+  for(const l of tf?.lines||[]){ const k=String(l.trip_id); if(!byTrip.has(k)) byTrip.set(k,[]); byTrip.get(k).push(l); }
+  const tfTrip=new Map((tf?.trips||[]).map(t=>[String(t.trip_id),t]));
+  const add=(e)=>{ e.profit=e.revenue-e.cost; e.date=_fin.dateBy==='booked'?(e.booked||e.travel):(e.travel||e.booked); out.push(e); };
+  const seen=new Set();
+  for(const b of _taBookings){
+    const id=String(b.Id), lines=byTrip.get(id); seen.add(id);
+    const base={key:'T'+id, booked:finDay(b.created_at), travel:finDay(b.departure_date), customer:b.client_name||'', phone:b.client_phone||'', item:b.package_name||b.destination||'Custom trip', status:b.status||''};
+    if(lines&&lines.length){
+      const parts={}; let rev=0,cost=0;
+      for(const l of lines){ const ln=FIN_PRODUCT[l.product]||'Other'; parts[ln]=parts[ln]||{revenue:0,cost:0};
+        if(l.type==='sale'){ parts[ln].revenue+=Number(l.amount)||0; rev+=Number(l.amount)||0; } else { parts[ln].cost+=Number(l.amount)||0; cost+=Number(l.amount)||0; } }
+      const main=Object.entries(parts).sort((a,c)=>c[1].revenue-a[1].revenue)[0]?.[0]||'Other';
+      const t=tfTrip.get(id);
+      add({...base, travel:base.travel||finDay(t?.depart), line:Object.keys(parts).length>1?'Mixed':main, lines:Object.keys(parts), parts, source:'Trip Accounts', revenue:rev, cost, received:t?.received, balance:t?.balance});
+    } else {
+      if(b.status==='cancelled') continue;
+      const ln=finLine(b.service||b.package_name,'Package'), rev=parseFloat(b.sell_price)||0, cost=parseFloat(b.cost_price)||0;
+      if(!rev&&!cost) continue;
+      add({...base, line:ln, lines:[ln], parts:{[ln]:{revenue:rev,cost}}, source:'Quoted', revenue:rev, cost, received:parseFloat(b.deposit)||0, balance:Math.max(0,rev-(parseFloat(b.deposit)||0))});
+    }
+  }
+  // Trips that exist only in Trip Accounts.
+  for(const [id,lines] of byTrip){ if(seen.has(id)) continue; const t=tfTrip.get(id)||{};
+    const parts={}; let rev=0,cost=0;
+    for(const l of lines){ const ln=FIN_PRODUCT[l.product]||'Other'; parts[ln]=parts[ln]||{revenue:0,cost:0}; if(l.type==='sale'){ parts[ln].revenue+=+l.amount||0; rev+=+l.amount||0; } else { parts[ln].cost+=+l.amount||0; cost+=+l.amount||0; } }
+    const keys=Object.keys(parts);
+    add({key:'T'+id, booked:finDay(lines[0]?.date), travel:finDay(t.depart), customer:t.customer||lines[0]?.customer||'', item:t.package||'Trip #'+id, status:t.status||'', line:keys.length>1?'Mixed':(keys[0]||'Other'), lines:keys, parts, source:'Trip Accounts', revenue:rev, cost, received:t.received, balance:t.balance});
+  }
+  for(const c of _taCases){ const fee=parseFloat(c.fee)||0; if(!fee||c.status==='cancelled') continue;
+    const ln=finLine(c.type,c.type?cap(String(c.type)):'Other'), cost=parseFloat(c.cost)||0;
+    add({key:'S'+c.Id, booked:finDay(c.created_at), travel:finDay(c.due_date)||finDay(c.created_at), customer:c.client_name||'', phone:c.client_phone||'', item:`${cap(String(c.type||'service'))}${c.ref_no?' · '+c.ref_no:''}`, status:c.status||c.stage||'', line:ln, lines:[ln], parts:{[ln]:{revenue:fee,cost}}, source:'Services', revenue:fee, cost}); }
+  for(const r of _taCarBookings||[]){ if(r.status==='cancelled') continue;
+    const rev=parseFloat(r.total_amount)||((parseFloat(r.daily_rate)||0)*(parseFloat(r.days)||0)); if(!rev) continue;
+    add({key:'C'+r.Id, booked:finDay(r.created_at), travel:finDay(r.pickup_date), customer:r.customer_name||'', phone:r.customer_phone||'', item:`🚗 ${r.car_name||'Car'} · ${r.days||'?'} days`, status:r.status||'', line:'Rental & transport', lines:['Rental & transport'], parts:{'Rental & transport':{revenue:rev,cost:0}}, source:'Car rental', revenue:rev, cost:0, received:parseFloat(r.deposit)||0, balance:Math.max(0,rev-(parseFloat(r.deposit)||0))}); }
+  return out;
+}
+// The period and line-of-business filter. With a line picked, a mixed trip counts only that part.
+function finFiltered(){
+  const [from,to]=finRange(), q=_fin.q.trim().toLowerCase();
+  return finEntries().filter(e=>(!from||e.date>=from)&&(!to||(e.date&&e.date<=to))&&(!from&&!to||e.date))
+    .filter(e=>!q||[e.customer,e.item,e.phone,e.line].some(v=>String(v||'').toLowerCase().includes(q)))
+    .map(e=>{ if(!_fin.line) return e; const p=e.parts[_fin.line]; if(!p) return null; return {...e, line:_fin.line, revenue:p.revenue, cost:p.cost, profit:p.revenue-p.cost}; })
+    .filter(Boolean);
+}
+function finExpenses(){
+  const [from,to]=finRange();
+  return (_fin.tf?.expenses||[]).filter(x=>(!from||x.date>=from)&&(!to||x.date<=to));
+}
+const finN=n=>Math.round(Number(n||0)).toLocaleString();
+const finPct=(p,r)=>r?Math.round(p/r*1000)/10+'%':'—';
+function finByLine(rows){
+  const m={};
+  for(const e of rows) for(const [ln,p] of Object.entries(_fin.line?{[_fin.line]:{revenue:e.revenue,cost:e.cost}}:e.parts)){
+    m[ln]=m[ln]||{line:ln,revenue:0,cost:0,count:0}; m[ln].revenue+=p.revenue; m[ln].cost+=p.cost; m[ln].count++; }
+  return Object.values(m).map(x=>({...x,profit:x.revenue-x.cost})).sort((a,b)=>b.revenue-a.revenue);
+}
+function finMonths(rows){
+  const [from,to]=finRange(); const ms=new Set(rows.map(e=>e.date.slice(0,7)));
+  finExpenses().forEach(x=>ms.add(x.date.slice(0,7)));
+  let list=[...ms].filter(Boolean).sort();
+  if(from&&to&&to.slice(0,7)>=from.slice(0,7)&&_fin.period!=='all'){ list=[]; let [y,m]=from.slice(0,7).split('-').map(Number); const end=to.slice(0,7);
+    while(`${y}-${String(m).padStart(2,'0')}`<=end&&list.length<36){ list.push(`${y}-${String(m).padStart(2,'0')}`); m++; if(m>12){m=1;y++;} } }
+  return list;
+}
+// Monthly P&L: [[label, ...month values, total], …] with a style per row.
+function finPL(rows){
+  const months=finMonths(rows), lines=finByLine(rows).map(x=>x.line), exp=finExpenses();
+  const cell=(f)=>{ const v=months.map(f); return [...v, v.reduce((a,b)=>a+b,0)]; };
+  const sum=(m,ln,k)=>rows.filter(e=>e.date.slice(0,7)===m).reduce((a,e)=>a+((_fin.line?{[_fin.line]:{revenue:e.revenue,cost:e.cost}}:e.parts)[ln]?.[k]||0),0);
+  const out=[]; const push=(label,vals,cls)=>out.push({label,vals,cls});
+  push('Revenue',null,'h');
+  lines.forEach(ln=>push('  '+ln,cell(m=>sum(m,ln,'revenue'))));
+  const rev=cell(m=>rows.filter(e=>e.date.slice(0,7)===m).reduce((a,e)=>a+e.revenue,0)); push('Total revenue',rev,'t');
+  push('Cost of sales',null,'h');
+  lines.forEach(ln=>push('  '+ln,cell(m=>sum(m,ln,'cost'))));
+  const cost=cell(m=>rows.filter(e=>e.date.slice(0,7)===m).reduce((a,e)=>a+e.cost,0)); push('Total cost of sales',cost,'t');
+  const gp=rev.map((v,i)=>v-cost[i]); push('Gross profit',gp,'g');
+  push('Gross margin %',rev.map((v,i)=>v?Math.round(gp[i]/v*1000)/10:0),'p');
+  if(!_fin.line){
+    const cats=[...new Set(exp.map(x=>x.category||'Other'))].sort();
+    if(cats.length){ push('Office expenses',null,'h'); cats.forEach(c=>push('  '+c,cell(m=>exp.filter(x=>x.date.slice(0,7)===m&&(x.category||'Other')===c).reduce((a,x)=>a+(+x.amount||0),0)))); }
+    const ex=cell(m=>exp.filter(x=>x.date.slice(0,7)===m).reduce((a,x)=>a+(+x.amount||0),0)); push('Total office expenses',ex,'t');
+    push('Net profit',gp.map((v,i)=>v-ex[i]),'g');
+  }
+  return {months,rows:out};
+}
+const finMonthName=m=>{ try{ return new Date(m+'-01T00:00:00Z').toLocaleDateString('en-GB',{month:'short',year:'2-digit',timeZone:'UTC'}); }catch(e){ return m; } };
+function finSet(k,v){ _fin[k]=v; renderAgencySubPage('finance'); }
+
 function renderTaFinance(){
-  const allTxns=[
-    ..._taBookings.filter(b=>b.status!=='cancelled').map(b=>({date:b.created_at,desc:`Booking: ${b.client_name} – ${b.package_name||'Custom'}`,amount:parseFloat(b.sell_price)||0,cost:parseFloat(b.cost_price)||0,type:'booking'})),
-    ..._taCases.filter(c=>c.fee>0).map(c=>({date:c.created_at,desc:`${cap(c.type||'case')}: ${c.client_name}`,amount:parseFloat(c.fee)||0,cost:0,type:'case'})),
-  ].sort((a,b)=>(b.date||'').localeCompare(a.date||''));
-  const totalRev=allTxns.reduce((s,t)=>s+t.amount,0);
-  const totalCost=allTxns.reduce((s,t)=>s+t.cost,0);
-  const totalMargin=totalRev-totalCost;
-  const marginPct=totalRev?Math.round(totalMargin/totalRev*100):0;
-  const byType={};
-  allTxns.forEach(t=>{byType[t.type]=(byType[t.type]||0)+t.amount;});
-  const pendingPay=_taBookings.filter(b=>b.status!=='cancelled'&&b.status!=='completed'&&parseFloat(b.sell_price)>parseFloat(b.deposit||0));
+  finLoadTf();
+  const rows=finFiltered(), cur=finCurrency(), [from,to]=finRange();
+  const rev=rows.reduce((a,e)=>a+e.revenue,0), cost=rows.reduce((a,e)=>a+e.cost,0), gp=rev-cost;
+  const exp=_fin.line?0:finExpenses().reduce((a,x)=>a+(+x.amount||0),0), net=gp-exp;
+  const recorded=rows.filter(e=>e.source==='Trip Accounts').length;
+  const lineOpts=[...new Set([...FIN_LINES,...finEntries().flatMap(e=>e.lines)])].filter(l=>l!=='Mixed');
+  const sel=(id,val,opts,fn)=>`<select class="form-input" id="${id}" style="width:auto;min-width:130px" onchange="${fn}">${opts.map(([v,l])=>`<option value="${esc(v)}" ${String(val)===String(v)?'selected':''}>${esc(l)}</option>`).join('')}</select>`;
+  const views=[['summary','📊 Summary'],['trips','🧳 Trip-wise'],['pl','📅 Monthly P&L'],['ledger','📋 Ledger']];
+  const stat=(l,v,s,cls)=>`<div class="stat ${cls||''}"><div class="stat-lbl">${l}</div><div class="stat-val">${v}</div><div class="stat-sub">${s||''}</div></div>`;
+  let body='';
+  if(_fin.view==='trips'){
+    const sorted=[...rows].sort((a,b)=>_fin.sort==='profit'?b.profit-a.profit:_fin.sort==='margin'?(b.revenue?b.profit/b.revenue:0)-(a.revenue?a.profit/a.revenue:0):(b.date||'').localeCompare(a.date||''));
+    body=`<div class="ta-card"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px"><div class="ta-card-title" style="margin:0">🧳 Trip-wise revenue, cost &amp; profit</div><span style="flex:1"></span>
+      ${sel('finSort',_fin.sort,[['date','Newest first'],['profit','Most profit'],['margin','Best margin']],"finSet('sort',this.value)")}</div>
+      <div class="tbl-wrap"><table id="finTrips"><thead><tr><th>Date</th><th>Customer</th><th>Trip / service</th><th>Line</th><th style="text-align:right">Revenue</th><th style="text-align:right">Cost</th><th style="text-align:right">Profit</th><th style="text-align:right">Margin</th><th>From</th></tr></thead><tbody>
+      ${sorted.map(e=>`<tr><td style="font-family:var(--mono);font-size:11px;white-space:nowrap">${esc(e.date||'—')}</td><td>${esc(e.customer||'—')}</td><td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(e.item)}</td>
+        <td style="font-size:12px">${esc(e.line==='Mixed'?e.lines.join(' + '):e.line)}</td><td style="text-align:right;font-family:var(--mono)">${finN(e.revenue)}</td><td style="text-align:right;font-family:var(--mono);color:var(--muted)">${finN(e.cost)}</td>
+        <td style="text-align:right;font-family:var(--mono);font-weight:700;color:${e.profit>=0?'#166534':'#991B1B'}">${finN(e.profit)}</td><td style="text-align:right;font-size:12px">${finPct(e.profit,e.revenue)}</td>
+        <td><span class="ta-tb" title="${e.source==='Quoted'?'From the booking\'s quoted sell / cost price':''}">${esc(e.source)}</span></td></tr>`).join('')||'<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:30px">Nothing in this period</td></tr>'}
+      </tbody>${rows.length?`<tfoot><tr style="font-weight:700"><td colspan="4">${rows.length} trips &amp; services</td><td style="text-align:right">${finN(rev)}</td><td style="text-align:right">${finN(cost)}</td><td style="text-align:right">${finN(gp)}</td><td style="text-align:right">${finPct(gp,rev)}</td><td></td></tr></tfoot>`:''}</table></div></div>`;
+  } else if(_fin.view==='pl'){
+    const pl=finPL(rows);
+    body=`<div class="ta-card"><div class="ta-card-title">📅 Monthly profit &amp; loss${_fin.line?` — ${esc(_fin.line)}`:''}</div>
+      ${pl.months.length?`<div class="tbl-wrap"><table id="finPL"><thead><tr><th></th>${pl.months.map(m=>`<th style="text-align:right;white-space:nowrap">${finMonthName(m)}</th>`).join('')}<th style="text-align:right">Total</th></tr></thead><tbody>
+      ${pl.rows.map(r=>r.vals?`<tr style="${r.cls==='t'?'font-weight:700;border-top:1px solid var(--line)':r.cls==='g'?'font-weight:800;background:var(--bg)':''}"><td style="white-space:pre">${esc(r.label)}</td>${r.vals.map((v,i)=>`<td style="text-align:right;font-family:var(--mono);${r.cls==='g'?`color:${v>=0?'#166534':'#991B1B'}`:''}">${r.cls==='p'?(i===r.vals.length-1?finPct(pl.rows.find(x=>x.label==='Gross profit').vals[i],pl.rows.find(x=>x.label==='Total revenue').vals[i]):v+'%'):finN(v)}</td>`).join('')}</tr>`
+        :`<tr><td colspan="${pl.months.length+2}" style="font-weight:800;padding-top:12px;font-family:var(--disp)">${esc(r.label)}</td></tr>`).join('')}
+      </tbody></table></div><div style="font-size:12px;color:var(--muted);margin-top:8px">Revenue and costs are counted in the month of ${_fin.dateBy==='booked'?'booking':'travel'}. ${_fin.tf?'Office expenses come from Trip Accounts → Expenses.':'Record office expenses in Trip Accounts → Expenses to see net profit.'}</div>`
+      :'<div style="color:var(--muted);text-align:center;padding:30px">Nothing in this period</div>'}</div>`;
+  } else if(_fin.view==='ledger'){
+    const led=[]; for(const e of rows) for(const [ln,p] of Object.entries(_fin.line?{[_fin.line]:{revenue:e.revenue,cost:e.cost}}:e.parts)) led.push({...e,line:ln,revenue:p.revenue,cost:p.cost});
+    led.sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+    body=`<div class="ta-card"><div class="ta-card-title">📋 Ledger — one line per trip and line of business</div><div class="tbl-wrap"><table id="finLedger"><thead><tr><th>Date</th><th>Description</th><th>Line</th><th style="text-align:right">Revenue</th><th style="text-align:right">Cost</th><th style="text-align:right">Margin</th></tr></thead><tbody>
+      ${led.slice(0,500).map(t=>`<tr><td style="font-family:var(--mono);font-size:11px;white-space:nowrap">${esc(t.date||'—')}</td><td style="max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.customer+' – '+t.item)}</td><td style="font-size:12px">${esc(t.line)}</td>
+        <td class="ledger-credit">${finN(t.revenue)}</td><td style="font-family:var(--mono);color:var(--muted)">${t.cost?finN(t.cost):'—'}</td><td style="font-family:var(--mono);font-weight:700;color:${(t.revenue-t.cost)>=0?'#166534':'#991B1B'}">${finN(t.revenue-t.cost)}</td></tr>`).join('')||'<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:30px">No transactions</td></tr>'}
+      </tbody></table></div></div>`;
+  } else {
+    const bl=finByLine(rows), pending=rows.filter(e=>e.balance>0.5&&e.status!=='completed').sort((a,b)=>b.balance-a.balance);
+    body=`<div style="display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">
+      <div class="ta-card"><div class="ta-card-title">📊 By line of business</div>
+        ${bl.length?`<div class="tbl-wrap"><table id="finLines"><thead><tr><th>Line</th><th style="text-align:right">Revenue</th><th style="text-align:right">Cost</th><th style="text-align:right">Profit</th><th style="text-align:right">Margin</th></tr></thead><tbody>
+        ${bl.map(x=>`<tr style="cursor:pointer" onclick="_fin.line='${esc(x.line)}';finSet('view','trips')"><td>${esc(x.line)} <span style="color:var(--muted);font-size:11px">(${x.count})</span></td><td style="text-align:right;font-family:var(--mono)">${finN(x.revenue)}</td><td style="text-align:right;font-family:var(--mono);color:var(--muted)">${finN(x.cost)}</td><td style="text-align:right;font-family:var(--mono);font-weight:700;color:${x.profit>=0?'#166534':'#991B1B'}">${finN(x.profit)}</td><td style="text-align:right;font-size:12px">${finPct(x.profit,x.revenue)}</td></tr>`).join('')}
+        </tbody></table></div>`:'<div style="color:var(--muted);font-size:13px;text-align:center;padding:20px">No data in this period</div>'}</div>
+      <div class="ta-card"><div class="ta-card-title">💳 Customers still owe</div>
+        ${pending.slice(0,8).map(e=>`<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px"><div style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(e.customer||'—')} <span style="color:var(--muted);font-size:11.5px">${esc(e.item)}</span></div><span style="font-family:var(--mono);font-weight:700;color:#991B1B;white-space:nowrap">${esc(cur)} ${finN(e.balance)} due</span></div>`).join('')||'<div style="color:var(--muted);font-size:13px;text-align:center;padding:20px">All clear</div>'}</div>
+    </div>`;
+  }
   return `
-  <div style="font-family:var(--disp);font-size:16px;font-weight:700;margin-bottom:14px">💰 Finance</div>
-  ${window.parent!==window?`<div class="ta-card" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px"><div style="flex:1;min-width:220px"><b>This is a quick summary from quoted prices.</b><div style="font-size:12.5px;color:var(--muted)">For real money — receipts, supplier bills, refunds, profit per trip and month-end — use Trip Accounts.</div></div><button class="btn btn-primary" onclick="window.parent.postMessage({type:'ta:navigate',page:'tvaccounts'},TK.target())">💼 Open Trip Accounts</button></div>`:''}
-  <div style="display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));margin-bottom:14px">
-    <div class="stat accent"><div class="stat-lbl">Total Revenue</div><div class="stat-val">${(totalRev/1000).toFixed(1)}k</div><div class="stat-sub">bookings + cases</div></div>
-    <div class="stat"><div class="stat-lbl">Total Cost</div><div class="stat-val">${(totalCost/1000).toFixed(1)}k</div><div class="stat-sub">cost of services</div></div>
-    <div class="stat"><div class="stat-lbl">Gross Margin</div><div class="stat-val">${(totalMargin/1000).toFixed(1)}k</div><div class="stat-sub">${marginPct}% margin</div></div>
-    <div class="stat"><div class="stat-lbl">Transactions</div><div class="stat-val">${allTxns.length}</div><div class="stat-sub">total records</div></div>
+  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px"><div style="font-family:var(--disp);font-size:16px;font-weight:700">💰 Finance</div><span style="flex:1"></span>
+    <button class="btn" onclick="finExportMenu(this)">⬇️ Export to Excel</button>
+    ${window.parent!==window?`<button class="btn" onclick="window.parent.postMessage({type:'ta:navigate',page:'tvaccounts'},TK.target())">💼 Trip Accounts</button>`:''}</div>
+  <div class="ta-card" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+    ${sel('finPeriod',_fin.period,[['this_month','This month'],['last_month','Last month'],['this_quarter','This quarter'],['this_year','This year'],['last_12','Last 12 months'],['last_year','Last year'],['all','All time'],['custom','Custom dates']],"finSet('period',this.value)")}
+    ${_fin.period==='custom'?`<input type="date" class="form-input" style="width:auto" value="${esc(_fin.from)}" onchange="finSet('from',this.value)"><span>to</span><input type="date" class="form-input" style="width:auto" value="${esc(_fin.to)}" onchange="finSet('to',this.value)">`:''}
+    ${sel('finLine',_fin.line,[['','All lines of business'],...lineOpts.map(l=>[l,l])],"finSet('line',this.value)")}
+    ${sel('finDateBy',_fin.dateBy,[['travel','By travel date'],['booked','By booking date']],"finSet('dateBy',this.value)")}
+    <input class="form-input" id="finQ" placeholder="Search customer, trip…" value="${esc(_fin.q)}" style="width:auto;min-width:170px" oninput="clearTimeout(window._finQ);window._finQ=setTimeout(()=>{_fin.q=this.value;renderAgencySubPage('finance');const i=$id('finQ');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},300)">
   </div>
-  <div style="display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">
-    <div class="ta-card">
-      <div class="ta-card-title">📊 Revenue by Category</div>
-      ${Object.entries(byType).map(([t,v])=>`
-        <div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--line);font-size:13px">
-          <span style="min-width:100px">${caseIcon(t)} ${cap(t)}</span>
-          <div style="flex:1;height:6px;background:var(--bg);border-radius:4px;overflow:hidden"><div style="height:100%;background:var(--accent);border-radius:4px;width:${totalRev?Math.round((v/totalRev)*100):0}%"></div></div>
-          <span style="font-family:var(--mono);font-size:12px;font-weight:700;min-width:60px;text-align:right">${v.toLocaleString()}</span>
-        </div>`).join('')||'<div style="color:var(--muted);font-size:13px;text-align:center;padding:20px">No data yet</div>'}
-    </div>
-    <div class="ta-card">
-      <div class="ta-card-title">💳 Pending Payments</div>
-      ${pendingPay.slice(0,6).map(b=>{
-        const bal=(parseFloat(b.sell_price)||0)-(parseFloat(b.deposit)||0);
-        return `<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px">
-          <div style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(b.client_name||'—')}</div>
-          <span style="font-family:var(--mono);font-weight:700;color:#991B1B;white-space:nowrap">${esc(b.currency||'AED')} ${bal.toLocaleString()} due</span>
-        </div>`;
-      }).join('')||'<div style="color:var(--muted);font-size:13px;text-align:center;padding:20px">All clear</div>'}
-    </div>
+  <div style="display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));margin-bottom:12px">
+    ${stat('Revenue',`${esc(cur)} ${finN(rev)}`,`${rows.length} trips &amp; services`,'accent')}
+    ${stat('Cost of sales',`${esc(cur)} ${finN(cost)}`,'suppliers, tickets, hotels…')}
+    ${stat('Gross profit',`${esc(cur)} ${finN(gp)}`,`${finPct(gp,rev)} margin`)}
+    ${_fin.line?'':stat('Office expenses',`${esc(cur)} ${finN(exp)}`,_fin.tf?'rent, salaries, utilities…':'from Trip Accounts')}
+    ${_fin.line?'':stat('Net profit',`${esc(cur)} ${finN(net)}`,from||to?`${esc(from||'…')} → ${esc(to||'…')}`:'all time',net<0?'bad':'')}
   </div>
-  <div class="ta-card">
-    <div class="ta-card-title">📋 Transaction Ledger</div>
-    <div class="tbl-wrap">
-      <table>
-        <thead><tr><th>Date</th><th>Description</th><th>Revenue</th><th>Cost</th><th>Margin</th></tr></thead>
-        <tbody>
-          ${allTxns.slice(0,50).map(t=>`
-            <tr>
-              <td style="font-family:var(--mono);font-size:11px;white-space:nowrap">${esc(t.date||'—')}</td>
-              <td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.desc)}</td>
-              <td class="ledger-credit">${t.amount.toLocaleString()}</td>
-              <td style="font-family:var(--mono);color:var(--muted)">${t.cost?t.cost.toLocaleString():'—'}</td>
-              <td style="font-family:var(--mono);font-weight:700;color:${(t.amount-t.cost)>=0?'#166534':'#991B1B'}">${(t.amount-t.cost).toLocaleString()}</td>
-            </tr>`).join('')}
-          ${!allTxns.length?'<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:30px">No transactions</td></tr>':''}
-        </tbody>
-      </table>
-    </div>
-  </div>`;
+  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">${views.map(([k,l])=>`<button class="btn ${_fin.view===k?'btn-primary':''}" data-finview="${k}" onclick="finSet('view','${k}')">${l}</button>`).join('')}</div>
+  ${body}
+  <div style="font-size:12px;color:var(--muted);margin-top:10px">${_fin.tfState==='loading'?'Loading recorded figures from Trip Accounts… ':''}${recorded?`${recorded} trip${recorded===1?' uses':'s use'} the real figures recorded in Trip Accounts; `:''}the rest use quoted booking prices, Services fees and car rentals. Record each trip's sale and supplier costs in 💼 Trip Accounts for exact profit.</div>`;
+}
+
+/* ⬇️ Excel export in different formats */
+function finExportMenu(btn){
+  const old=$id('finExportPop'); if(old){ old.remove(); return; }
+  const pop=document.createElement('div'); pop.id='finExportPop';
+  pop.style.cssText='position:absolute;z-index:50;background:var(--surface,#fff);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.12);padding:6px;min-width:260px';
+  const items=[['full','📗 Full workbook (.xlsx)','Summary, Trip-wise, Monthly P&L, By line, Ledger — one sheet each'],['pl','📅 Monthly P&L (.xlsx)','Months across, revenue / cost / profit down'],['trips','🧳 Trip-wise P&L (.xlsx)','One row per trip with revenue, cost, profit, margin'],['lines','📊 By line of business (.xlsx)','Visa, package, ticket, rental…'],['ledger','📋 Ledger (.xlsx)','Every trip × line of business — for your accountant'],['csv','🧾 Current view (.csv)','Opens in any spreadsheet']];
+  pop.innerHTML=items.map(([k,l,d])=>`<button style="display:block;width:100%;text-align:left;background:none;border:0;padding:8px 10px;border-radius:8px;cursor:pointer;font:inherit" onmouseover="this.style.background='var(--bg)'" onmouseout="this.style.background='none'" onclick="$id('finExportPop').remove();finExport('${k}')"><b>${l}</b><div style="font-size:11.5px;color:var(--muted)">${d}</div></button>`).join('');
+  const r=btn.getBoundingClientRect(); pop.style.top=(r.bottom+window.scrollY+4)+'px'; pop.style.left=Math.max(8,r.right+window.scrollX-270)+'px';
+  document.body.appendChild(pop);
+  setTimeout(()=>document.addEventListener('click',function off(e){ if(!pop.contains(e.target)){ pop.remove(); document.removeEventListener('click',off); } }),0);
+}
+function finSheets(){
+  const rows=finFiltered(), cur=finCurrency(), [from,to]=finRange();
+  const title=[`Finance${_fin.line?' — '+_fin.line:''}`, from||to?`${from||'start'} to ${to||'today'}`:'All time', `Amounts in ${cur||'—'}`, _fin.dateBy==='booked'?'By booking date':'By travel date'];
+  const rev=rows.reduce((a,e)=>a+e.revenue,0), cost=rows.reduce((a,e)=>a+e.cost,0), exp=_fin.line?0:finExpenses().reduce((a,x)=>a+(+x.amount||0),0);
+  const r2=n=>Math.round(Number(n||0)*100)/100, pct=(p,r)=>r?Math.round(p/r*1000)/10:0;
+  const summary=[title,[],['Revenue',r2(rev)],['Cost of sales',r2(cost)],['Gross profit',r2(rev-cost)],['Gross margin %',pct(rev-cost,rev)],...(_fin.line?[]:[['Office expenses',r2(exp)],['Net profit',r2(rev-cost-exp)]]),['Trips & services',rows.length]];
+  const trips=[['Date','Customer','Phone','Trip / service','Line of business','Revenue','Cost','Profit','Margin %','Received','Balance','Source','Status'],
+    ...rows.map(e=>[e.date,e.customer,e.phone||'',e.item,e.line==='Mixed'?e.lines.join(' + '):e.line,r2(e.revenue),r2(e.cost),r2(e.profit),pct(e.profit,e.revenue),e.received!=null?r2(e.received):'',e.balance!=null?r2(e.balance):'',e.source,e.status]),
+    ['Total','','','','',r2(rev),r2(cost),r2(rev-cost),pct(rev-cost,rev)]];
+  const bl=finByLine(rows), lines=[['Line of business','Count','Revenue','Cost','Profit','Margin %'],...bl.map(x=>[x.line,x.count,r2(x.revenue),r2(x.cost),r2(x.profit),pct(x.profit,x.revenue)])];
+  const pl=finPL(rows), plSheet=[[...title.slice(0,1),...pl.months.map(()=>'' )],['',...pl.months.map(finMonthName),'Total'],...pl.rows.map(r=>[r.label.trim()?r.label:'',...(r.vals?r.vals.map(r2):[])])];
+  const ledger=[['Date','Customer','Trip / service','Line of business','Revenue','Cost','Margin','Source']];
+  for(const e of rows) for(const [ln,p] of Object.entries(_fin.line?{[_fin.line]:{revenue:e.revenue,cost:e.cost}}:e.parts)) ledger.push([e.date,e.customer,e.item,ln,r2(p.revenue),r2(p.cost),r2(p.revenue-p.cost),e.source]);
+  return {summary,trips,lines,pl:plSheet,ledger};
+}
+let _finXlsx=null;
+function finXlsxLib(){
+  if(window.XLSX) return Promise.resolve(window.XLSX);
+  if(!_finXlsx) _finXlsx=new Promise((ok,no)=>{ const s=document.createElement('script'); s.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'; s.onload=()=>window.XLSX?ok(window.XLSX):no(new Error('Excel library missing')); s.onerror=()=>{ _finXlsx=null; no(new Error('Could not load the Excel library')); }; document.head.appendChild(s); });
+  return _finXlsx;
+}
+async function finExport(kind){
+  const S=finSheets(), [from,to]=finRange(), name=`finance-${kind}-${from||'all'}${to?'_'+to:''}${_fin.line?'-'+_fin.line.replace(/\W+/g,'-').toLowerCase():''}`;
+  if(kind==='csv'){
+    const cur={trips:S.trips,pl:S.pl,ledger:S.ledger}[_fin.view]||S.lines;
+    return TK.exportCsv(name.replace('-csv','-'+_fin.view),cur[0],cur.slice(1));
+  }
+  const pick={full:[['Summary',S.summary],['Trip-wise',S.trips],['Monthly P&L',S.pl],['By line',S.lines],['Ledger',S.ledger]],pl:[['Monthly P&L',S.pl]],trips:[['Trip-wise',S.trips]],lines:[['By line',S.lines]],ledger:[['Ledger',S.ledger]]}[kind];
+  try{
+    const X=await finXlsxLib(), wb=X.utils.book_new();
+    for(const [n,aoa] of pick){ const ws=X.utils.aoa_to_sheet(aoa); ws['!cols']=(aoa[1]||aoa[0]||[]).map((_,i)=>({wch:i===0?24:14})); X.utils.book_append_sheet(wb,ws,n); }
+    X.writeFile(wb,name+'.xlsx');
+  }catch(e){
+    // No Excel library (offline / blocked): give the same table as CSV, which Excel opens.
+    const [n,aoa]=pick[0]; TK.exportCsv(name+'-'+n.replace(/\W+/g,'-').toLowerCase(),aoa[0],aoa.slice(1)); if(typeof TK.toast==='function') TK.toast('Excel file not available offline — saved as CSV instead.');
+  }
 }
 
 /* ── TRAVEL SETTINGS (Dashboard → Settings → Industry Modules → Travel Agency) ── */

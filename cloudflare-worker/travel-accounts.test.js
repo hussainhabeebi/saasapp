@@ -334,3 +334,17 @@ test('payment link + webhook (idempotent), owner summary, instalment reminders, 
   assert.ok(rows.some(r=>r.source_type==='trip_expense'), JSON.stringify(rows));
   for(const r of rows) assert.ok(Math.abs(r.d-r.c)<0.01, JSON.stringify(r));
 });
+
+test('finance report data: active lines, trips and posted office expenses in one call (reports role)', async()=>{
+  const {call}=env0();
+  await call('boss@x.com','POST','/travel-acc/lines',{trip_id:101,kind:'sale',product:'visa',amount:300,line_date:day(-3)});
+  const c=(await call('boss@x.com','POST','/travel-acc/lines',{trip_id:101,kind:'cost',product:'visa',amount:200,supplier_name:'Embassy',line_date:day(-3)})).body;
+  await call('boss@x.com','POST','/travel-acc/lines/cancel',{id:c.id, reason:'wrong'});
+  await call('boss@x.com','POST','/travel-acc/expenses',{date:day(-2),category:'rent',amount:150,method:'Cash'});
+  const f=(await call('boss@x.com','GET','/travel-acc/finance')).body;
+  assert.equal(f.currency,'QAR');
+  assert.deepEqual(f.lines.map(l=>[l.product,l.type,l.amount]),[['visa','sale',300]]);
+  assert.ok(f.trips.some(t=>t.trip_id===101));
+  assert.equal(f.expenses.length,1); assert.equal(f.expenses[0].amount,150);
+  assert.equal((await call('sales@x.com','GET','/travel-acc/finance')).status,403);
+});

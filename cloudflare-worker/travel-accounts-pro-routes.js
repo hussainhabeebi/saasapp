@@ -11,6 +11,7 @@
    POST /travel-acc/commission/pay {month}   mark the month's due commission as paid
    GET  /travel-acc/wallet?key=              customer credit
    GET  /travel-acc/export?kind=money|lines|trips|suppliers|expenses&from=&to=
+   GET  /travel-acc/finance                  sale / cost lines, trips, office expenses (Finance report)
    GET  /travel-acc/owner-summary            the text of the daily owner summary (preview)
    POST /travel-acc/pay-link/secret          new webhook secret (manager)
    POST /travel-acc/pay-webhook?c=&k=        payment provider callback (no session) ── */
@@ -211,6 +212,13 @@ export async function tfProRoutes(x){
   if(P('export')&&method==='GET'){
     need('reports'); const rows=tfExport(clip(qp('kind'),20),await load(),settings,{from:qp('from'),to:qp('to')});
     if(!rows) return json({error:'Unknown export'},400); return json({rows, currency});
+  }
+  // 💰 Finance report (Travel Agency → Finance): the recorded sale / cost lines, trips and office
+  // expenses in one call — the page groups them by trip, line of business and month.
+  if(P('finance')&&method==='GET'){
+    need('reports'); const data=await load();
+    return json({currency, lines:tfExport('lines',data,settings,{}).filter(l=>l.status==='active'), trips:tfExport('trips',data,settings,{}),
+      expenses:tfExport('expenses',data,settings,{}).filter(x=>x.status==='posted')});
   }
   if(P('owner-summary')&&method==='GET'){ need('reports'); return json({text:tfOwnerSummary(await load(),settings,{currency,agency:c.client_name||c.business_name||'',today})}); }
   if(P('pay-link/secret')&&method==='POST'){
