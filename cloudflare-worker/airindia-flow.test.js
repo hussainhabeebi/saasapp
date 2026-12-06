@@ -102,7 +102,7 @@ class D1Statement {
 class D1Database { constructor(){this.db=new DatabaseSync(':memory:');} prepare(sql){return new D1Statement(this.db,sql);} }
 
 test('worker: greeting → Booking → form → search card → portal; short answers; out of scope → silent', async()=>{
-  const env={DB:new D1Database(),GEMINI_API_KEY:'k',AIRINDIA_FLOW_DELAY_MS:5},realFetch=globalThis.fetch,meta=[],chatwoot=[],prompts=[];
+  const env={DB:new D1Database(),GEMINI_API_KEY:'k',AIRINDIA_FLOW_DELAY_MS:5,AIRINDIA_NUDGE_GAP_MS:0},realFetch=globalThis.fetch,meta=[],chatwoot=[],prompts=[];
   let aiReply=null;
   globalThis.fetch=async(url,opts={})=>{
     const u=String(url);
@@ -158,7 +158,11 @@ test('worker: greeting → Booking → form → search card → portal; short an
     // Personal chat during the booking: still back to the flow, no team note.
     aiReply={known:false,answer:'',kind:'personal',book:false,agent:false};
     r=await engineHandleAirIndia(env,c,9,state,phone,'','haha my brother says hi','text');
-    assert.equal(r.turn.text, "Let's continue with your booking 🙂👇");
+    // Waiting for the travel details: just the form again (one message, no separate nudge).
+    cw=chatwoot.length;
+    assert.equal(r.turn.text, '');
+    await r.turn.deliver();
+    assert.match(chatwoot.slice(cw).map(x=>x.body).join('\n')+JSON.stringify(meta.slice(-1)), /where from|Book now/);
     aiReply={known:true,answer:'Yes, 30 kg checked baggage.',book:false,agent:false};
     r=await engineHandleAirIndia(env,c,9,state,phone,'','and baggage?','text');
     assert.equal(r.turn.text, 'Yes, 30 kg checked baggage.');
@@ -224,8 +228,7 @@ test('worker: greeting → Booking → form → search card → portal; short an
     // "I want a ticket to Dubai" → straight to the form.
     aiReply={known:false,answer:'',book:true,agent:false};
     r=await engineHandleAirIndia(env,c,9,state,phone,'','I want a ticket to dubai next week','text');
-    await r.turn.deliver();
-    assert.match(r.turn.text, /where from/);
+    assert.match(r.turn.text, /^Calicut \(CCJ\) → Dubai, nice 👍\nWhich date are you travelling\?/);
 
     // Talk to an agent → "our staff will call you", handed to the team.
     r=await engineHandleAirIndia(env,c,9,state,phone,'','talk to agent','text');
@@ -351,7 +354,7 @@ test('typed flight details: brackets, day-only dates, return dates; flight quest
     const p2='+971585435378';
     await engineHandleAirIndia(env,c,12,state,p2,'','hi','text');
     r=await engineHandleAirIndia(env,c,12,state,p2,'','How much is the flight ticket?','text');
-    assert.match(r.turn.text,/^Sure ✈️ Please send me where from, where to and the date/);
+    assert.match(r.turn.text,/^Sure ✈️\nWhere from, where to, and on which date\?/);
     // …and the reply to it is read as the details.
     r=await engineHandleAirIndia(env,c,12,state,p2,'','AUH to KUT 25th','text');
     assert.equal(r.turn.qualAnswers.travel_date,'2026-12-25');
@@ -359,6 +362,6 @@ test('typed flight details: brackets, day-only dates, return dates; flight quest
     const p3='+971585435379';
     await engineHandleAirIndia(env,c,12,state,p3,'','hi','text');
     r=await engineHandleAirIndia(env,c,12,state,p3,'','AUH to KUT please','text');
-    assert.equal(r.turn.text,'Please send me the date 🙂');
+    assert.equal(r.turn.text,"Abu Dhabi (AUH) → KUT, nice 👍\nWhich date are you travelling? (and the return date if it's a round trip 🙂)");
   }finally{ globalThis.fetch=realFetch; }
 });
