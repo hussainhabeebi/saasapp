@@ -9,7 +9,7 @@
 //   1. Admin switched AI Reply off                       → no AI reply.
 //   2. Admin "Allow manually" (until a date, or no end)  → AI Reply on, plan channel limit if a plan is set.
 //   3. Active plan (Stripe / Razorpay active or trialing, or a manual plan whose end date has not
-//      passed): ₹899 Basic → no AI Reply; ₹1999 → 3 AI channels; ₹3999 → 5; ₹6999 → 10.
+//      passed): Broadcast → no AI Reply; AI Starter → 3 AI channels; AI Pro → 5; Enterprise → 10.
 //   4. No active plan → AI Reply only until free_until: 15 days from signup (the trial), or 15 days
 //      from when a paid AI plan stopped being active (grace). The admin can extend it.
 // Whatever the result, the message is still saved to the CRM — only the AI reply is skipped.

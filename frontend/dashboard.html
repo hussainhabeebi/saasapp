@@ -1473,10 +1473,15 @@ const CONFIG = {
   // Admin → Billing → Razorpay plans (that's what sets up the recurring AutoPay deduction).
   BILLING_GATEWAY: { INR: 'razorpay', AED: 'stripe' },
   BILLING_PRICE_LIST: {
-    basic:                 { INR: { amount: 106000, link: 'https://rzp.io/rzp/iDQDwal' },  AED: { amount: 9900 } },
-    standard:              { INR: { amount: 235800, link: 'https://rzp.io/rzp/kFf6wBWd' }, AED: { amount: 19900 } },
-    business_intelligence: { INR: { amount: 471800, link: 'https://rzp.io/rzp/vEp4KXX9' }, AED: { amount: 29900 } },
-    marketing_pro:         { INR: { amount: 699900 },                                       AED: { amount: 39900 } },
+    // Dec 2026 list for new clients (keep in step with PLAN_TIER_AED_PRICES in worker.js):
+    // Broadcast ₹699 incl. GST / AED 49 · AI Starter ₹1,999 + GST / AED 99 · AI Pro ₹5,999 incl. GST /
+    // AED 399 · Enterprise ₹9,999 incl. GST / AED 499. Old clients keep AI Pro at ₹3,999 + GST and Enterprise at ₹6,999 through
+    // their Razorpay plan (razorpay-billing.js rzpPlansForClient). Only Standard's payment page is at
+    // the new amount; the others need new Razorpay pages.
+    basic:                 { INR: { amount: 69900 },                                         AED: { amount: 4900 } },
+    standard:              { INR: { amount: 235800, link: 'https://rzp.io/rzp/kFf6wBWd' }, AED: { amount: 9900 } },
+    business_intelligence: { INR: { amount: 599900 },                                       AED: { amount: 39900 } },
+    marketing_pro:         { INR: { amount: 999900 },                                       AED: { amount: 49900 } },
   },
 };
 
@@ -17294,7 +17299,7 @@ async function chLoadAndRenderInboxList(list){
         trial:`🤖 AI Reply free trial — <b>${ai.days_left} day${ai.days_left===1?'':'s'} left</b> (until ${esc(String(ai.free_until||'').slice(0,10))}). CRM and Broadcast keep working after it ends; choose a plan to keep AI Reply.`,
         grace:`⚠️ Your plan is not active. AI Reply continues for <b>${ai.days_left} more day${ai.days_left===1?'':'s'}</b> (until ${esc(String(ai.free_until||'').slice(0,10))}). Renew to keep it.`,
         expired:`⛔ AI Reply is paused — your free period has ended. Leads and chats still come in to the CRM. Choose or renew a plan to turn AI Reply back on.`,
-        plan_no_ai:`ℹ️ Your plan includes CRM and Broadcast. AI Reply starts from the ₹1999 plan.`,
+        plan_no_ai:`ℹ️ Your plan includes CRM and Broadcast. AI Reply starts from the AI Starter plan.`,
         off:`⛔ AI Reply is switched off for this account. Contact Leadvyne support.`,
       }[ai.status]||'';
       aiNote=(msg||used)?`<div class="s-note ch-note">${msg}${used}</div>`:'';
@@ -18958,20 +18963,18 @@ async function loadBillingTemplateUsage(usage){
   }catch(e){ /* leave the client-side counts in place */ }
 }
 
-// A currency the customer picked on the toggle wins. Otherwise new customers start in INR (Razorpay)
-// only when they're in India — everyone else starts in AED (Stripe). The browser's time zone gives
-// a first guess; the Worker's suggested_currency (GSTIN / +91 number / request country) refines it.
+// One currency per customer, no toggle: INR (Razorpay) only for Indian customers, AED (Stripe) for
+// everyone else. The browser's time zone gives a first guess; the Worker's suggested_currency
+// (GSTIN / +91 number / request country) decides. A customer on a plan sees that plan's currency.
 function billingStoredCurrency(){ try{ return localStorage.getItem('lv_billing_currency')||''; }catch(e){ return ''; } }
 function billingGuessCurrency(){
   let tz=''; try{ tz=Intl.DateTimeFormat().resolvedOptions().timeZone||''; }catch(e){}
   return /^Asia\/(Kolkata|Calcutta)$/.test(tz)?'INR':'AED';
 }
-let _billingCurrency=(()=>{ const s=billingStoredCurrency(); return CONFIG.BILLING_CURRENCIES.includes(s)?s:billingGuessCurrency(); })();
+let _billingCurrency=billingGuessCurrency();
 
 function renderBillingCurrencyToggle(){
-  $id('billingCurrencyToggle').innerHTML=CONFIG.BILLING_CURRENCIES.map(cur=>
-    `<button class="save-btn" onclick="setBillingCurrency('${esc(cur)}')" style="${cur===_billingCurrency?'':'opacity:.55'}">${esc(cur)}</button>`
-  ).join('');
+  $id('billingCurrencyToggle').innerHTML=`<span class="badge" style="padding:6px 12px;font-weight:700">${esc(_billingCurrency)}</span>`;
 }
 function setBillingCurrency(cur){
   _billingCurrency=cur;
@@ -19035,7 +19038,7 @@ function renderRzpPlanList(wrap, {switching=false}={}){
 function renderRzpLinkList(wrap){
   const tiers=Object.entries(CONFIG.BILLING_PRICE_LIST).filter(([,p])=>p.INR?.link);
   if(!tiers.length){ wrap.innerHTML='<div class="s-note">No INR plans available right now.</div>'; return; }
-  const labels={basic:'Basic', standard:'Standard', business_intelligence:'Business Intelligence'};
+  const labels={basic:'Broadcast', standard:'AI Starter', business_intelligence:'AI Pro (Travel CRM)', marketing_pro:'Enterprise'};
   wrap.innerHTML=`<div class="s-note" style="margin-bottom:8px">🇮🇳 Pay with UPI, RuPay / Indian cards or net-banking (Razorpay). Prices include 18% GST.</div>`
     +tiers.map(([key,p])=>`<div class="card" style="padding:12px 14px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:10px">
         <div><strong>${esc(labels[key]||key)}</strong><div class="s-note">${billingMoney(p.INR.amount,'INR')}/month · incl. 18% GST</div></div>
@@ -19297,7 +19300,7 @@ async function loadBillingOverview(){
   try{ _billingOverview=await billingApi('/billing/portal/overview'); }
   catch(e){ _billingOverview=null; }
   const sug=_billingOverview?.suggested_currency;
-  if(sug && sug!==_billingCurrency && CONFIG.BILLING_CURRENCIES.includes(sug) && !billingStoredCurrency()
+  if(sug && sug!==_billingCurrency && CONFIG.BILLING_CURRENCIES.includes(sug)
      && !billingHasActivePlan(clientRecord) && clientRecord.razorpay_status!=='created'){
     _billingCurrency=sug; renderBillingCurrencyToggle(); if(_billingPlansCache) renderBillingPlanList();
   }

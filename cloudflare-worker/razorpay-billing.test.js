@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createHmac } from 'node:crypto';
 import {
   rzpVerifySignature, rzpPlanStatus, monthlyMinor, guessPlanTier, rzpHandleRoute, rzpListPlans, RZP_TOTAL_COUNT,
+  rzpPlansForClient, isLegacyPricingClient,
 } from './razorpay-billing.js';
 
 function d1(db){
@@ -381,4 +382,32 @@ describe('admin console', ()=>{
     assert.equal(JSON.stringify(r.data).includes('sec"'), false);
     assert.equal(JSON.stringify(r.data).includes('rzp_test_abc'), false);
   });
+});
+
+describe('Dec 2026 pricing: old clients keep AI Pro at ₹3,999 + GST', ()=>{
+  const plans=[
+    {plan_id:'p_bi_old', plan_tier:'business_intelligence', amount:471800, active:true},
+    {plan_id:'p_bi_new', plan_tier:'business_intelligence', amount:599900, active:true},
+    {plan_id:'p_basic', plan_tier:'basic', amount:69900, active:true},
+  ];
+  const ids=c=>rzpPlansForClient(plans, c).map(p=>p.plan_id).sort();
+  test('old client sees the old AI Pro plan, not the new one', ()=>{
+    assert.deepEqual(ids({CreatedAt:'2025-05-01T10:00:00Z'}), ['p_basic','p_bi_old']);
+    assert.equal(isLegacyPricingClient({}), true); // no CreatedAt → treated as old
+  });
+  test('new client never sees the old plan', ()=>{
+    assert.deepEqual(ids({CreatedAt:'2026-12-10T10:00:00Z'}), ['p_basic','p_bi_new']);
+  });
+  test('a client already on a plan still sees it', ()=>{
+    assert.deepEqual(ids({CreatedAt:'2026-12-10T10:00:00Z', razorpay_plan_id:'p_bi_old'}), ['p_basic','p_bi_new','p_bi_old']);
+  });
+  test('without an old plan in the list, old clients see the new one', ()=>{
+    assert.deepEqual(rzpPlansForClient(plans.slice(1), {CreatedAt:'2025-01-01'}).map(p=>p.plan_id).sort(), ['p_basic','p_bi_new']);
+  });
+});
+
+test('old Enterprise clients keep ₹6,999; new ones get ₹9,999', ()=>{
+  const plans=[{plan_id:'e_old', plan_tier:'marketing_pro', amount:699900, active:true}, {plan_id:'e_new', plan_tier:'marketing_pro', amount:999900, active:true}];
+  assert.deepEqual(rzpPlansForClient(plans, {CreatedAt:'2025-03-01'}).map(p=>p.plan_id), ['e_old']);
+  assert.deepEqual(rzpPlansForClient(plans, {CreatedAt:'2026-12-20'}).map(p=>p.plan_id), ['e_new']);
 });
