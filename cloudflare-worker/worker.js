@@ -15,7 +15,7 @@ import {hiHandleRoute,hiRunDue} from './hospitality-import.js';
 import {HILLORA_CHAT_BUTTON,HILLORA_UNITS_PROMPT,HILLORA_WAITING,HILLORA_LISTED,HILLORA_PAYING,HILLORA_OPTIONS_HEADER,HILLORA_SELECT_PROMPT,HILLORA_MAX_OPTIONS,HILLORA_PAID_TEXT,hilloraIsStyle,hilloraDecide,hilloraUnitPage,hilloraUnitDetailsText,hilloraPhotoUrls,hilloraIntroText,hilloraUnitQuestionsText,hilloraAskMissingText,hilloraMissing,hilloraThanksText,hilloraStaffLink,hilloraCleanDetails,hilloraParseDetails,hilloraIsDetailsReply,hilloraMergeDetails,hilloraDetailsFromQual,hilloraQual,hilloraSummaryLines,hilloraHandoverLiftable,hilloraReleasePatch,hilloraParty,hilloraFits,hilloraQuote,hilloraOrderOptions,hilloraOptionText,hilloraOptionRows,hilloraNoOptionsText,hilloraGuestsText,hilloraBookingDetailsText,hilloraConfirmedText,hilloraBookingRef,hilloraVoucherName,hilloraVoucherNotes,hilloraBuildVoucherPdf,hilloraAiContextText} from './hospitality-hillora.js';
 import {wsHandleRoute,wsRunDue} from './website-sync.js';
 import {hcPhoneKey,hcPatientProfile,hcMemoryLine,hcRecallAudience,hcDashboard,hcGroupByPatient,hcApptValue,HC_ATTRIBUTION_DAYS,hcLastWeek,hcDigestLines} from './healthcare-growth.js';
-import {SAHARA_LANG_NAMES,SAHARA_CATEGORY_LABELS,saharaIsStyle,saharaDecide,saharaText,saharaAttachmentKind,saharaInOfficeHours,saharaInsuranceText,saharaCardSummary,saharaCardLabels,saharaRating,saharaRatingOptions,saharaPromptRules,saharaNotInDataReply,saharaJourneyReply,saharaJourneyOptions,saharaApptDetail,saharaSamePhone,saharaTemplateParam,saharaFormatDate,saharaFormatTime,saharaHasCopy} from './healthcare-sahara.js';
+import {SAHARA_LANG_NAMES,SAHARA_CATEGORY_LABELS,saharaIsStyle,saharaDecide,saharaStaffContext,saharaText,saharaAttachmentKind,saharaInOfficeHours,saharaInsuranceText,saharaCardSummary,saharaCardLabels,saharaRating,saharaRatingOptions,saharaPromptRules,saharaNotInDataReply,saharaJourneyReply,saharaJourneyOptions,saharaApptDetail,saharaSamePhone,saharaTemplateParam,saharaFormatDate,saharaFormatTime,saharaHasCopy} from './healthcare-sahara.js';
 import {RV1_FORM_SCREEN,RV1_FORM_VERSION,rv1FormFlowJson,rv1FormInviteText,rv1FormTextFallback,rv1ThanksText,rv1ParseTripDetails,rv1CleanTripDetails,rv1DetailsInText,rv1IsDetailsReply,rv1TripQual,rv1TripNotes,rv1IsStyle,rv1Active,rv1IntroText,rv1Decide,rv1AiCandidates,rv1StripPrices,rv1AiContext} from './hospitality-resorts-v1.js';
 import {H3_NAV,H3_OTHER_LOCATION,h3IsStyle,h3LocationStepOn,h3LocKey,h3Locations,h3UseLocationStep,h3PropertiesIn,h3RoomsOf,h3PropertyDesc,h3RoomDesc,h3RoomCaption,h3LocationTitle,h3PageRows,h3RoomRowDesc,h3PriceText,h3PropertyFromPrice,h3MentionsName,h3Decide,h3Resolve,h3AiCandidates,h3PickCandidate,h3StripPrices} from './hospitality-h3.js';
 import {ceoHandleRoute,ceoRunForAllClients} from './ceo-bot.js';
@@ -37003,6 +37003,11 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       && !ENGINE_OPT_OUT_WORDS.includes(String(userText||'').toLowerCase().trim())){
       let _saharaFile=''; try{ _saharaFile=decodeURIComponent(String(new URL(mediaUrl).pathname).split('/').pop()||''); }catch(e){}
       const shTurn=await engineSaharaTurn(env,c,clientId,state,userText,{mediaType,mediaUrl,fileName:_saharaFile,caption:text}).catch(e=>{reportOpsError(env,'Sahara turn failed',e,{clientId}).catch(()=>{});return null;});
+      if(shTurn?.silent){
+        await engineCollectLeadWithoutReply(env,c,clientId,body,state,parsed,text);
+        await logEngineSkip(env,clientId,phone,convId,`sahara-${shTurn.reason}`,shTurn.reason==='staff_active'?'a teammate is talking to the patient — details saved, the bot does not talk over them':'details saved — the question is already on screen, not asked again');
+        return json({ok:true,skipped:`sahara-${shTurn.reason}`,lead_collected:true});
+      }
       if(shTurn){
         const leadId=await enginePersistFirstGreetingTurn(env,c,clientId,state,shTurn.turn.historyUserText||userText,messageId,isNewLead,shTurn.turn,startMs,mediaType,ctx);
         await shTurn.after(leadId||state.leadId).catch(e=>reportOpsError(env,'Sahara turn save failed',e,{clientId}));
@@ -49418,9 +49423,16 @@ export async function engineSaharaTurn(env, c, clientId, state, userText, {media
   const hist=state.history||[];
   let lastBot=-1; for(let i=hist.length-1;i>=0;i--){ if(hist[i]?.role==='assistant'){ lastBot=i; break; } }
   const pending=hist.slice(lastBot+1).filter(h=>h?.role==='user').map(h=>String(h.content||'')).slice(-4);
-  const a=saharaDecide({text, ctx, attachment, attachmentUrl, known, insurers, pending});
+  // A person on the team talking in the chat: the bot reads what they said and does not talk over them.
+  const staff=saharaStaffContext(hist, {lastAgentAt:state.lead?.LastAgentMsgAt||''});
+  const a=saharaDecide({text, ctx, attachment, attachmentUrl, known, insurers, pending, staff});
   const lang=a.lang||ctx.lang||'en';
   c._saharaLang=lang;
+  if(a.type==='quiet'){
+    // Saved, no reply: staff is handling the chat, or nothing new to ask (never the same question twice).
+    if(a.patch && Object.keys(a.patch).length) await saharaSaveCtx(env, clientId, phone, a.patch);
+    return {silent:true, reason:a.reason};
+  }
   if(a.type==='pass'){
     // Patient memory for the AI answer: last visit, usual doctor, upcoming appointment.
     c._saharaMemory=await saharaMemoryFor(env, clientId, phone, lang).catch(()=>'');
