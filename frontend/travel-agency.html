@@ -5297,6 +5297,11 @@ function finOpen(key){
   else if(k[0]==='C') renderAgencySubPage('cars');
 }
 
+// 🧭 The one-time Finance setup lives in Trip Accounts (tab=setup).
+function finSetupOpen(){
+  if(window.parent!==window) window.parent.postMessage({type:'ta:navigate',page:'tvaccounts',tab:'setup'},TK.target());
+  else window.open(`travel-accounts.html?client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(sessionToken)}&tab=setup`,'_blank');
+}
 function renderTaFinance(){
   finLoadTf();
   const rows=finFiltered(), cur=finCurrency(), [from,to]=finRange();
@@ -5348,6 +5353,7 @@ function renderTaFinance(){
   <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px"><div style="font-family:var(--disp);font-size:16px;font-weight:700">💰 Finance</div><span style="flex:1"></span>
     <button class="btn" onclick="finExportMenu(this)">⬇️ Export to Excel</button>
     ${window.parent!==window?`<button class="btn" onclick="window.parent.postMessage({type:'ta:navigate',page:'tvaccounts'},TK.target())">💼 Trip Accounts</button>`:''}</div>
+  ${_fin.tf?.setup_needed?`<div class="ta-card" id="finSetupBanner" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px;border-color:#F59E0B;background:#FFFBEB"><span style="font-size:20px">🧭</span><div style="flex:1;min-width:200px"><b>Set up Finance</b><div style="font-size:12px;color:var(--muted)">Pick your country, currency, financial year, VAT / GST and chart of accounts — GCC and India ready-made. Takes a minute.</div></div><button class="btn btn-primary" onclick="finSetupOpen()">Start setup</button></div>`:''}
   <div class="ta-card" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
     ${sel('finPeriod',_fin.period,[['this_month','This month'],['last_month','Last month'],['this_quarter','This quarter'],['this_year','This year'],['last_12','Last 12 months'],['last_year','Last year'],['all','All time'],['custom','Custom dates']],"finSet('period',this.value)")}
     ${_fin.period==='custom'?`<input type="date" class="form-input" style="width:auto" value="${esc(_fin.from)}" onchange="finSet('from',this.value)"><span>to</span><input type="date" class="form-input" style="width:auto" value="${esc(_fin.to)}" onchange="finSet('to',this.value)">`:''}

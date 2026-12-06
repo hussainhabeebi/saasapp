@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {sqliteD1} from './umrah-test-env.js';
 import {handleTravelAccounts,tfRunDaily} from './travel-accounts-routes.js';
-import {tfTripSummary,tfVat,tfAccEntries,tfReminderStage,tfSettings,tfSupplierLedger} from './travel-accounts.js';
+import {tfTripSummary,tfVat,tfAccEntries,tfReminderStage,tfSettings,tfSupplierLedger,tfVatLines,TF_TAX_PRESETS} from './travel-accounts.js';
 import {accLedgerEnsureSchema,getSettings,ensureCoa,ledgerSync} from './accounting-core.js';
 
 const day=n=>{ const t=new Date(); t.setUTCDate(t.getUTCDate()+n); return t.toISOString().slice(0,10); };
@@ -347,4 +347,52 @@ test('finance report data: active lines, trips and posted office expenses in one
   assert.ok(f.trips.some(t=>t.trip_id===101));
   assert.equal(f.expenses.length,1); assert.equal(f.expenses[0].amount,150);
   assert.equal((await call('sales@x.com','GET','/travel-acc/finance')).status,403);
+});
+
+test('Finance setup: GCC / India presets, per-line GST, currency and year, simple chart, lock once posted', async()=>{
+  // Per-line tax: India package 5% on the full price, an agent air ticket 18% on the commission only.
+  const IN=tfSettings({tax_rules:TF_TAX_PRESETS.IN.rules, vat_rate:18, vat_on:'margin'});
+  const v=tfVatLines(IN,[{kind:'sale',product:'package',amount:10500},{kind:'cost',product:'package',amount:9000},
+    {kind:'sale',product:'flight',mode:'agent',amount:20000},{kind:'cost',product:'flight',mode:'agent',amount:19000}]);
+  assert.equal(v,Math.round((10500*5/105+1000*18/118)*100)/100);
+  // Without rules the one rate still applies (old behaviour).
+  assert.equal(tfVatLines(tfSettings({vat_rate:5,vat_on:'full'}),[{kind:'sale',product:'hotel',amount:1050}]),50);
+  for(const k of ['QA','AE','SA','BH','OM','KW','IN']) assert.ok(TF_TAX_PRESETS[k].currency,k);
+
+  const {call,env}=env0({deal_currency:''});
+  let me=(await call('boss@x.com','GET','/travel-acc/me')).body; assert.equal(me.setup_needed,true);
+  const g=(await call('boss@x.com','GET','/travel-acc/setup')).body;
+  assert.equal(g.presets.AE.rate,5); assert.equal(g.presets.IN.fy,4); assert.equal(g.book.journals,0);
+  assert.equal((await call('sales@x.com','GET','/travel-acc/setup')).status,403);
+  assert.equal((await call('sales@x.com','POST','/travel-acc/setup',{country:'IN'})).status,403);
+
+  // India, simple chart, GSTIN fills the state code.
+  const s=(await call('boss@x.com','POST','/travel-acc/setup',{country:'IN', currency:'INR', fy_start_month:4, tax_name:'GST', tax_rate:18, tax_on:'margin',
+    tax_rules:TF_TAX_PRESETS.IN.rules, tax_reg_no:'32ABCDE1234F1Z5', coa:'simple'})).body;
+  assert.equal(s.ok,true); assert.equal(s.currency,'INR'); assert.equal(s.currency_locked,null);
+  assert.equal(s.settings.tax_rules.package.rate,5); assert.equal(s.settings.coa,'simple'); assert.ok(s.settings.setup_done);
+  const a=await env.DB.prepare(`SELECT base_currency, fy_start_month, gstin, state_code FROM acc_settings WHERE client_id=7`).first();
+  assert.deepEqual({...a},{base_currency:'INR', fy_start_month:4, gstin:'32ABCDE1234F1Z5', state_code:'32'});
+  const keys=new Set((await env.DB.prepare(`SELECT system_key FROM acc_accounts WHERE client_id=7`).all()).results.map(x=>x.system_key));
+  assert.ok(!keys.has('TRAVEL_REV_FLIGHT')&&keys.has('TOUR_REV')&&keys.has('TRAVEL_DEPOSITS'), [...keys].join());
+  const vat=await env.DB.prepare(`SELECT name FROM acc_accounts WHERE client_id=7 AND system_key='TRAVEL_VAT'`).first();
+  assert.equal(vat.name,'GST Payable — Travel');
+  me=(await call('boss@x.com','GET','/travel-acc/me')).body; assert.equal(me.setup_needed,false); assert.equal(me.currency,'INR');
+
+  // Once entries are posted the book's currency stays; the answer says so.
+  await call('boss@x.com','POST','/travel-acc/lines',{trip_id:102,kind:'sale',product:'package',amount:1050,line_date:day(-20)});
+  await call('boss@x.com','POST','/travel-acc/settings',{settings:{ledger:true}});
+  const n=(await env.DB.prepare(`SELECT COUNT(*) n FROM acc_journals WHERE client_id=7`).first()).n; assert.ok(n>0);
+  const r=(await call('boss@x.com','POST','/travel-acc/setup',{country:'AE', currency:'AED', fy_start_month:1})).body;
+  assert.deepEqual(r.currency_locked,{book_currency:'INR', book_fy:4});
+  assert.equal((await env.DB.prepare(`SELECT base_currency b FROM acc_settings WHERE client_id=7`).first()).b,'INR');
+  assert.equal(r.settings.vat_rate,5); assert.equal(r.settings.vat_on,'margin'); assert.deepEqual(r.settings.tax_rules,{});
+});
+
+test('Finance setup: detailed chart adds the per-product travel accounts', async()=>{
+  const {call,env}=env0();
+  const r=(await call('boss@x.com','POST','/travel-acc/setup',{country:'QA', coa:'detailed'})).body;
+  assert.equal(r.currency,'QAR'); assert.equal(r.settings.vat_on,'none');
+  const keys=new Set((await env.DB.prepare(`SELECT system_key FROM acc_accounts WHERE client_id=7`).all()).results.map(x=>x.system_key));
+  for(const k of ['TRAVEL_REV_FLIGHT','TRAVEL_COST_HOTEL','TRAVEL_DEPOSITS']) assert.ok(keys.has(k),k);
 });

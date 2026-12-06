@@ -128,3 +128,15 @@ test('Finance: Umrah Finance trips join the report; a trip row opens Trip Accoun
   await page.locator('#finTrips tr', { hasText: 'Shabina Ummer' }).click();
   expect((await popup).url()).toContain('travel-accounts.html');
 });
+
+test('Finance: until Finance is set up, a banner opens the setup screen', async ({ page }) => {
+  FIN.setup_needed = true;
+  try {
+    await backend(page);
+    await page.goto(TA('finance'), { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('#finSetupBanner')).toContainText('Set up Finance');
+    const popup = page.waitForEvent('popup');
+    await page.click('#finSetupBanner >> text=Start setup');
+    expect((await popup).url()).toMatch(/travel-accounts\.html.*tab=setup/);
+  } finally { delete FIN.setup_needed; }
+});

@@ -925,6 +925,12 @@ window.addEventListener('message',e=>{
     if(!tvCanSee(d.page)) return;
     // A trip's "💰 Money" button: open Trip Accounts on that trip.
     if(d.page==='tvaccounts' && Number(d.trip)>0){ tvSearchGo({open:{page:'tvaccounts',kind:'trip',id:Number(d.trip)}}); return; }
+    // Finance → "Start setup": open Trip Accounts on its setup screen.
+    if(d.page==='tvaccounts' && d.tab==='setup'){
+      const f=$id('tvAccountsFrame');
+      if(f && f.getAttribute('src')) try{ f.contentWindow.postMessage({type:'tf:goto',tab:'setup'},TK.target()); }catch(err){}
+      else if(f) f.src=`travel-accounts.html?client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(sessionToken)}&embed=1&tab=setup`;
+    }
     navigate(d.page);
   }
   // Travel Agency → 🧩 Modules switched 📦 Travel Packages Pro on or off: show / hide its nav entries.
