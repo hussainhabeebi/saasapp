@@ -5140,7 +5140,7 @@ const ROLES = {
               <div class="bp-meters">
                 <div class="bp-meter-row"><div class="bp-meter-head"><span>Users</span><b id="planUsageUsers">—</b></div><div class="bp-meter"><span id="planUsageUsersBar"></span></div></div>
                 <div class="bp-meter-row"><div class="bp-meter-head"><span>WhatsApp numbers</span><b id="planUsageWhatsapp">—</b></div><div class="bp-meter"><span id="planUsageWhatsappBar"></span></div></div>
-                <div class="bp-meter-row"><div class="bp-meter-head"><span>Other channels</span><b id="planUsageChannels">—</b></div><div class="bp-meter"><span id="planUsageChannelsBar"></span></div></div>
+                <div class="bp-meter-row"><div class="bp-meter-head"><span>Channels in total (WhatsApp &amp; other)</span><b id="planUsageChannels">—</b></div><div class="bp-meter"><span id="planUsageChannelsBar"></span></div></div>
                 <div class="bp-meter-row"><div class="bp-meter-head"><span>Leads this month</span><b id="planUsageLeads">—</b></div><div class="bp-meter"><span id="planUsageLeadsBar"></span></div></div>
               </div>
               <div id="planLimitNote" class="bp-alert warn" style="display:none;margin-top:10px"></div>
@@ -19158,7 +19158,8 @@ async function loadBillingPlanStatus(){
     };
     const uPct=d.limits?meter(d.usage.users, d.limits.max_users, 'planUsageUsers', 'planUsageUsersBar'):meter(d.usage.users, 0, 'planUsageUsers', 'planUsageUsersBar');
     const cPct=d.limits?meter(d.usage.channels, d.limits.max_channels, 'planUsageChannels', 'planUsageChannelsBar'):meter(d.usage.channels, 0, 'planUsageChannels', 'planUsageChannelsBar');
-    // WhatsApp numbers have their own allowance; "Other channels" is website/email/SMS/etc.
+    // "Channels in total" counts WhatsApp numbers and every other channel; the WhatsApp meter is
+    // the share of that total that may be WhatsApp numbers.
     const wPct=meter(Number(d.usage.whatsapp)||0, Number(d.limits?.max_whatsapp)||0, 'planUsageWhatsapp', 'planUsageWhatsappBar');
     // Soft allowance — never blocks; leads beyond it are still captured (see _leadSoftLimitBanner).
     const lMax=Number(d.limits?.soft_leads_month)||0;
@@ -19436,8 +19437,9 @@ function renderBillingCompare(){
       <div class="bp-tier-price">${price?`${billingMoney(price.amount, price.currency)}<small>${esc(billingPeriodLabel(price.period, price.interval_count))}</small>`:'<small>Contact us</small>'}</div>
       <ul>
         <li>👥 ${t.max_users} user${t.max_users===1?'':'s'}</li>
-        ${t.max_whatsapp?`<li>💬 ${t.max_whatsapp} WhatsApp number${t.max_whatsapp===1?'':'s'}</li>`:''}
-        <li>🔌 ${t.max_channels} ${t.max_whatsapp?'other ':''}channel${t.max_channels===1?'':'s'}</li>
+        <li>🔌 ${t.whatsapp_only?`${t.max_channels} channel${t.max_channels===1?'':'s'} (WhatsApp only)`:`${t.max_channels} channels in total (WhatsApp &amp; other)`}</li>
+        ${!t.whatsapp_only&&t.max_whatsapp&&t.max_whatsapp<t.max_channels?`<li>💬 Up to ${t.max_whatsapp} WhatsApp numbers</li>`:''}
+        ${['business_intelligence','marketing_pro'].includes(t.key)?'<li>✓ Meta Ads conversion optimisation</li>':'<li class="no">— Meta Ads conversion optimisation</li>'}
         ${allModules.map(m=>`<li class="${t.modules.includes(m)?'':'no'}">${t.modules.includes(m)?'✓':'—'} ${esc(m)}</li>`).join('')}
       </ul>
       ${btn}

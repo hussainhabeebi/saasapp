@@ -138,7 +138,9 @@ const PLAN_TIERS = {
   // Dec 2026 line-up (keys unchanged so existing plan_tier values keep working):
   // basic = Broadcast (no AI, WhatsApp only) · standard = AI Starter · business_intelligence = AI Pro
   // (Travel CRM) · marketing_pro = Enterprise. Limits only went up, so no existing client loses room.
-  basic:{ label:'Broadcast', max_users:1, max_channels:1, max_whatsapp:1, soft_leads_month:1000, modules:[] },
+  // max_channels = TOTAL channels (WhatsApp numbers + every other inbox); max_whatsapp = how many of
+  // those may be WhatsApp numbers. whatsapp_only = no other channel types at all.
+  basic:{ label:'Broadcast', max_users:1, max_channels:1, max_whatsapp:1, whatsapp_only:true, soft_leads_month:1000, modules:[] },
   standard:{ label:'AI Starter', max_users:10, max_channels:3, max_whatsapp:3, soft_leads_month:5000, modules:['appt_enabled','b2b_enabled'] },
   business_intelligence:{ label:'AI Pro (Travel CRM)', max_users:20, max_channels:5, max_whatsapp:5, soft_leads_month:25000, modules:['appt_enabled','b2b_enabled','ta_enabled','recruit_enabled','hospitality_enabled','hospitality_pro_enabled','real_estate_enabled','matrimonial_enabled','ev_charging_enabled'] },
   marketing_pro:{ label:'Enterprise', max_users:30, max_channels:10, max_whatsapp:10, soft_leads_month:0, modules:['appt_enabled','b2b_enabled','ta_enabled','recruit_enabled','hospitality_enabled','hospitality_pro_enabled','real_estate_enabled','matrimonial_enabled','ev_charging_enabled'] }
@@ -230,21 +232,30 @@ function countClientTeamUsers(c){
 // directly in Chatwoot, so a stored counter would drift. Mirrors handleChannelsStatus's own call.
 // Every Chatwoot inbox counts (WhatsApp, plus the web_widget/email/sms/telegram/line/api types
 // handleChannelsInboxCreate can add, and Instagram, which is a Chatwoot inbox too).
-// WhatsApp numbers have their own plan allowance (max_whatsapp) — max_channels covers every other
-// inbox type (website widget, email, SMS, Telegram, LINE, API). So a website widget never uses up
-// a WhatsApp slot, and vice versa.
+// max_channels is the plan's TOTAL — WhatsApp numbers and every other inbox type (website widget,
+// email, SMS, Telegram, LINE, API, Instagram) together. max_whatsapp caps how many of them may be
+// WhatsApp numbers. Existing channels over a limit are never removed; only adding more is refused.
 export function splitChannelCounts(inboxes){
   const whatsapp=(inboxes||[]).filter(ib=>ib?.channel_type==='Channel::Whatsapp').length;
-  return {whatsapp, other:(inboxes||[]).length-whatsapp};
+  return {whatsapp, other:(inboxes||[]).length-whatsapp, total:(inboxes||[]).length};
+}
+// Refusal text for adding one more channel ('' = fits). kind: 'whatsapp' | 'other'.
+export function channelLimitError(planLimits, counts, kind){
+  if(!planLimits) return '';
+  const {whatsapp=0, other=0}=counts||{}, total=whatsapp+other, n=planLimits.max_channels;
+  if(kind==='other' && planLimits.whatsapp_only) return `Your ${planLimits.label} plan includes WhatsApp only. Upgrade your plan to add other channels.`;
+  if(kind==='whatsapp' && whatsapp>=planLimits.max_whatsapp) return whatsappLimitError(planLimits);
+  if(total>=n) return `Your ${planLimits.label} plan includes ${n} channel${n===1?'':'s'} in total (WhatsApp and other channels together). Upgrade your plan to add another.`;
+  return '';
 }
 async function countClientChannelsByKind(env, c){
-  if(!c?.chatwoot_account_id || !c?.chatwoot_token) return {whatsapp:0, other:0};
+  if(!c?.chatwoot_account_id || !c?.chatwoot_token) return {whatsapp:0, other:0, total:0};
   try{
     const r=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/inboxes`, {headers:{api_access_token:c.chatwoot_token}});
     const data=await r.json().catch(()=>({}));
-    if(!r.ok) return {whatsapp:0, other:0};
+    if(!r.ok) return {whatsapp:0, other:0, total:0};
     return splitChannelCounts(data?.payload||data?.data?.payload||[]);
-  }catch(e){ return {whatsapp:0, other:0}; }
+  }catch(e){ return {whatsapp:0, other:0, total:0}; }
 }
 function whatsappLimitError(planLimits){
   const n=planLimits.max_whatsapp;
@@ -9325,8 +9336,8 @@ export async function handleChannelsWhatsappConnect(request, env){
 
   const planLimits=getPlanLimits(c.plan_tier);
   if(planLimits){
-    const {whatsapp}=await countClientChannelsByKind(env, c);
-    if(whatsapp>=planLimits.max_whatsapp) return json({error:whatsappLimitError(planLimits)}, 402);
+    const refusal=channelLimitError(planLimits, await countClientChannelsByKind(env, c), 'whatsapp');
+    if(refusal) return json({error:refusal}, 402);
   }
 
   const tokenR=await fetch(`${G}/oauth/access_token?client_id=${env.META_APP_ID}&client_secret=${env.META_APP_SECRET}&code=${encodeURIComponent(code)}`);
@@ -9422,10 +9433,8 @@ async function handleChannelsInboxCreate(request, env){
 
   const planLimits=getPlanLimits(c.plan_tier);
   if(planLimits){
-    const {other}=await countClientChannelsByKind(env, c);
-    if(other>=planLimits.max_channels){
-      return json({error:`Your ${planLimits.label} plan includes ${planLimits.max_channels} other channel${planLimits.max_channels===1?'':'s'} besides WhatsApp. Upgrade your plan to add another.`}, 402);
-    }
+    const refusal=channelLimitError(planLimits, await countClientChannelsByKind(env, c), 'other');
+    if(refusal) return json({error:refusal}, 402);
   }
 
   let channel, name;
@@ -9581,8 +9590,10 @@ async function handleChannelsStatus(request, env){
   // many more numbers fit before offering "Add another WhatsApp number". null = no plan limit.
   const planLimits=getPlanLimits(c.plan_tier);
   const counts=splitChannelCounts(rawInboxes);
-  const channel_limit=planLimits?{plan:planLimits.label, max:planLimits.max_channels, used:counts.other}:null;
-  const whatsapp_limit=planLimits?{plan:planLimits.label, max:planLimits.max_whatsapp, used:counts.whatsapp}:null;
+  // channel_limit is the plan's total; whatsapp_limit.max is how many numbers can be in use now
+  // (the WhatsApp cap, or fewer when other channels already use up the total).
+  const channel_limit=planLimits?{plan:planLimits.label, max:planLimits.max_channels, used:counts.total, whatsapp_only:!!planLimits.whatsapp_only}:null;
+  const whatsapp_limit=planLimits?{plan:planLimits.label, max:Math.max(counts.whatsapp, Math.min(planLimits.max_whatsapp, counts.whatsapp+planLimits.max_channels-counts.total)), used:counts.whatsapp}:null;
   return json({ok:true, account:{chatwoot_base:c.chatwoot_base, chatwoot_account_id:c.chatwoot_account_id}, inboxes, has_whatsapp, channel_limit, whatsapp_limit});
 }
 
@@ -11614,7 +11625,7 @@ async function handleBillingPlanStatus(request, env){
   const planTier=String(c.plan_tier||'').trim();
   const limits=getPlanLimits(planTier);
   const users=countClientTeamUsers(c);
-  const {whatsapp, other:channels}=await countClientChannelsByKind(env, c);
+  const {whatsapp, total:channels}=await countClientChannelsByKind(env, c);
   const modules={};
   for(const field of Object.keys(PLAN_GATED_MODULES)){
     modules[field]={

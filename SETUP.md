@@ -2581,6 +2581,12 @@ drops them, `/billing/checkout-subscription` refuses them, and the tier catalog 
 | `business_intelligence` | AI Pro (Travel CRM) | ₹5,999 incl. GST | AED 399 | 20 | 5 incl. Email | Yes + supplier APIs |
 | `marketing_pro` | Enterprise | ₹9,999 incl. GST | AED 499 | 30 | 10 | Yes + Voice-to-Voice |
 
+**Channels are one total per plan** (`channelLimitError` in worker.js): `max_channels` counts
+WhatsApp numbers and every other channel together (Broadcast 1, WhatsApp only · AI Starter 3 ·
+AI Pro 5 · Enterprise 10); `max_whatsapp` caps how many of those may be WhatsApp numbers. This
+applies to old and new clients on a plan. Channels already over the limit stay; only adding more is
+refused. Meta Ads conversion optimisation (Conversions API) is listed on AI Pro and Enterprise.
+
 Plan-only features (`PLAN_FEATURE_TIERS`, `planAllowsFeature` in worker.js): **Voice-to-Voice**
 (a voice note answered with a voice note) is Enterprise only; **live supplier APIs** (TripJack,
 Riya, Akbar / Custom API, POOMAS, SerpApi — Live Flights search, booking chat, package live fares)
