@@ -14,7 +14,7 @@ import {hsHandleTurn,hsHandleRoute,hsRunForAllClients,hsIcalExportRoute,hsBalanc
 import {hiHandleRoute,hiRunDue} from './hospitality-import.js';
 import {HILLORA_CHAT_BUTTON,HILLORA_UNITS_PROMPT,HILLORA_WAITING,HILLORA_LISTED,HILLORA_PAYING,HILLORA_OPTIONS_HEADER,HILLORA_SELECT_PROMPT,HILLORA_MAX_OPTIONS,HILLORA_PAID_TEXT,hilloraIsStyle,hilloraDecide,hilloraUnitPage,hilloraUnitDetailsText,hilloraPhotoUrls,hilloraIntroText,hilloraUnitQuestionsText,hilloraAskMissingText,hilloraMissing,hilloraThanksText,hilloraStaffLink,hilloraCleanDetails,hilloraParseDetails,hilloraIsDetailsReply,hilloraMergeDetails,hilloraDetailsFromQual,hilloraQual,hilloraSummaryLines,hilloraHandoverLiftable,hilloraReleasePatch,hilloraParty,hilloraFits,hilloraQuote,hilloraOrderOptions,hilloraOptionText,hilloraOptionRows,hilloraNoOptionsText,hilloraGuestsText,hilloraBookingDetailsText,hilloraConfirmedText,hilloraBookingRef,hilloraVoucherName,hilloraVoucherNotes,hilloraBuildVoucherPdf,hilloraAiContextText} from './hospitality-hillora.js';
 import {wsHandleRoute,wsRunDue} from './website-sync.js';
-import {hcPhoneKey,hcPatientProfile,hcMemoryLine,hcRecallAudience,hcDashboard,hcGroupByPatient,hcApptValue,HC_ATTRIBUTION_DAYS} from './healthcare-growth.js';
+import {hcPhoneKey,hcPatientProfile,hcMemoryLine,hcRecallAudience,hcDashboard,hcGroupByPatient,hcApptValue,HC_ATTRIBUTION_DAYS,hcLastWeek,hcDigestLines} from './healthcare-growth.js';
 import {SAHARA_LANG_NAMES,SAHARA_CATEGORY_LABELS,saharaIsStyle,saharaDecide,saharaText,saharaAttachmentKind,saharaInOfficeHours,saharaInsuranceText,saharaCardSummary,saharaCardLabels,saharaRating,saharaRatingOptions,saharaPromptRules,saharaNotInDataReply,saharaJourneyReply,saharaJourneyOptions,saharaApptDetail,saharaSamePhone,saharaTemplateParam,saharaFormatDate,saharaFormatTime,saharaHasCopy} from './healthcare-sahara.js';
 import {RV1_FORM_SCREEN,RV1_FORM_VERSION,rv1FormFlowJson,rv1FormInviteText,rv1FormTextFallback,rv1ThanksText,rv1ParseTripDetails,rv1CleanTripDetails,rv1DetailsInText,rv1IsDetailsReply,rv1TripQual,rv1TripNotes,rv1IsStyle,rv1Active,rv1IntroText,rv1Decide,rv1AiCandidates,rv1StripPrices,rv1AiContext} from './hospitality-resorts-v1.js';
 import {H3_NAV,H3_OTHER_LOCATION,h3IsStyle,h3LocationStepOn,h3LocKey,h3Locations,h3UseLocationStep,h3PropertiesIn,h3RoomsOf,h3PropertyDesc,h3RoomDesc,h3RoomCaption,h3LocationTitle,h3PageRows,h3RoomRowDesc,h3PriceText,h3PropertyFromPrice,h3MentionsName,h3Decide,h3Resolve,h3AiCandidates,h3PickCandidate,h3StripPrices} from './hospitality-h3.js';
@@ -48193,6 +48193,14 @@ const SAHARA_SCHEMA=[
     sent_at TEXT NOT NULL, reply_at TEXT NOT NULL DEFAULT ''
   )`,
   `CREATE INDEX IF NOT EXISTS idx_healthcare_recall_sends_client ON healthcare_recall_sends(client_id, campaign_id, sent_at)`,
+  // The "how was your visit?" request, sent a while after staff mark the visit completed
+  // (Sahara settings → rating_delay_minutes) by the 15-minute cron, in office hours.
+  `CREATE TABLE IF NOT EXISTS healthcare_rating_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, appointment_id INTEGER NOT NULL, phone TEXT NOT NULL DEFAULT '',
+    due_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'scheduled', sent_at TEXT NOT NULL DEFAULT '', via TEXT NOT NULL DEFAULT '',
+    last_error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT '', UNIQUE(client_id, appointment_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_healthcare_rating_requests_due ON healthcare_rating_requests(status, due_at)`,
 ];
 // Directory filters ("Which doctor speaks Malayalam?", "Is there a female doctor?").
 const SAHARA_ALTERS=[
@@ -48203,6 +48211,15 @@ const SAHARA_ALTERS=[
   `ALTER TABLE healthcare_handovers ADD COLUMN report_notified_at TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE healthcare_sahara_settings ADD COLUMN notify_template TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE healthcare_sahara_settings ADD COLUMN report_pickup TEXT NOT NULL DEFAULT ''`,
+  // Review routing: wait before asking for a rating, and don't ask the same patient again too soon.
+  `ALTER TABLE healthcare_sahara_settings ADD COLUMN rating_delay_minutes INTEGER NOT NULL DEFAULT 120`,
+  `ALTER TABLE healthcare_sahara_settings ADD COLUMN rating_cooldown_days INTEGER NOT NULL DEFAULT 60`,
+  // The owner's Monday WhatsApp digest of last week's dashboard.
+  `ALTER TABLE healthcare_sahara_settings ADD COLUMN digest_enabled INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE healthcare_sahara_settings ADD COLUMN digest_phones TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE healthcare_sahara_settings ADD COLUMN digest_template TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE healthcare_sahara_settings ADD COLUMN digest_last_week TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE healthcare_sahara_settings ADD COLUMN digest_last_error TEXT NOT NULL DEFAULT ''`,
 ];
 const _saharaSchemaReady=new WeakMap();
 export async function saharaEnsureSchema(env){
@@ -48373,7 +48390,7 @@ export async function engineSaharaTurn(env, c, clientId, state, userText, {media
       await saharaLogJourney(env, clientId, phone, 'rating', ctx.rated_appt||0, String(r.n));
       const lang=ctx.lang||'en';
       if(r.band==='high'){
-        const link=String(settings.review_link||'').trim();
+        const link=await saharaReviewLinkFor(env, clientId, phone, ctx.rated_appt||0, settings);
         const reply=await saharaLocalize(env, c, saharaText(link?'rating_high':'rating_high_nolink', lang, {link}), lang);
         return {turn:{route:'faq', next:state.stage||'new', preserveCrmStage:true, intent:'FEEDBACK', lang, text:reply, historyUserText:text},
           after:()=>saharaSaveCtx(env, clientId, phone, {stage:'p_ready', last_rating:r.n})};
@@ -48449,18 +48466,109 @@ async function saharaAfterAiReply(env, c, clientId, state, routing, replyText){
 }
 
 // After a visit (staff mark the appointment completed): the thank-you + 1–5 rating request.
+// It waits rating_delay_minutes (default 2 hours, so the patient has left the clinic) and goes out
+// in office hours from the 15-minute cron; 0 sends it straight away when the clinic is open.
 async function saharaSendRatingRequest(env, c, clientId, appt){
   if(!saharaIsStyle(c) || !appt?.patient_phone) return;
-  const phone=saharaPhoneKey(appt.patient_phone);
-  const ctx=await saharaGetCtx(env, clientId, phone);
-  if(ctx.rated_appt===appt.id) return;
-  const state=await engineGetLeadState(env, clientId, phone, 'Phone').catch(()=>null);
-  const convId=state?.lead?.ConversationID;
-  if(!convId) return;
-  const lang=ctx.lang||'en';
-  const text=await saharaLocalize(env, c, saharaText('rating_ask', lang), lang);
-  await engineSendChatwootQuickReply(env, c, clientId, convId, text, saharaRatingOptions());
-  await saharaSaveCtx(env, clientId, phone, {stage:'rating', rated_appt:appt.id});
+  await saharaEnsureSchema(env);
+  const settings=await saharaSettings(env, clientId);
+  const delay=Math.max(0, Number(settings.rating_delay_minutes ?? 120)||0);
+  const now=Date.now();
+  const ins=await env.DB.prepare(`INSERT OR IGNORE INTO healthcare_rating_requests (client_id, appointment_id, phone, due_at, status, created_at) VALUES (?,?,?,?,?,?)`)
+    .bind(Number(clientId), Number(appt.id), saharaPhoneKey(appt.patient_phone), new Date(now+delay*60000).toISOString(), 'scheduled', new Date(now).toISOString()).run();
+  if(!ins?.meta?.changes || delay>0 || !saharaInOfficeHours(settings, new Date(now))) return;
+  const req=await env.DB.prepare(`SELECT * FROM healthcare_rating_requests WHERE client_id=? AND appointment_id=?`).bind(Number(clientId), Number(appt.id)).first();
+  if(req) await saharaProcessRatingRequest(env, c, req, settings, now);
+}
+// Sends one queued rating request, or settles it: 'sent' | 'skipped' (visit no longer completed,
+// already asked, asked within rating_cooldown_days) | 'failed'. A patient in the middle of another
+// conversation is asked on a later tick (up to a day later).
+async function saharaProcessRatingRequest(env, c, req, settings, now=Date.now()){
+  const settle=(status, extra={})=>env.DB.prepare(`UPDATE healthcare_rating_requests SET status=?, sent_at=?, via=?, last_error=? WHERE id=?`)
+    .bind(status, extra.sent_at||'', extra.via||'', String(extra.error||'').slice(0,500), req.id).run();
+  const claim=await env.DB.prepare(`UPDATE healthcare_rating_requests SET status='sending' WHERE id=? AND status='scheduled'`).bind(req.id).run();
+  if(!claim?.meta?.changes) return 'busy';
+  try{
+    const clientId=Number(req.client_id);
+    const appt=await env.DB.prepare(`SELECT * FROM healthcare_appointments WHERE id=? AND client_id=?`).bind(Number(req.appointment_id), clientId).first();
+    if(!appt || appt.status!=='completed'){ await settle('skipped', {error:'Visit is no longer marked completed'}); return 'skipped'; }
+    const phone=saharaPhoneKey(appt.patient_phone);
+    const ctx=await saharaGetCtx(env, clientId, phone);
+    if(Number(ctx.rated_appt)===Number(appt.id)){ await settle('skipped', {error:'Already asked'}); return 'skipped'; }
+    const days=Math.max(0, Number(settings.rating_cooldown_days ?? 60)||0);
+    if(days){
+      const since=new Date(now-days*86400000).toISOString();
+      const recent=await env.DB.prepare(`SELECT at FROM healthcare_journey_log WHERE client_id=? AND kind='rating_ask' AND action='sent' AND at>=? AND ${HC_PHONE_SQL('phone')}=? LIMIT 1`)
+        .bind(clientId, since, hcPhoneKey(phone)).first();
+      if(recent){ await settle('skipped', {error:`Asked on ${String(recent.at).slice(0,10)} (within ${days} days)`}); return 'skipped'; }
+    }
+    // Don't cut into a booking or a staff handover: try again on a later tick, for up to a day.
+    if(!['', 'closed', 'p_ready', 'rating'].includes(String(ctx.stage||''))){
+      if(now-Date.parse(req.due_at)>24*3600000){ await settle('skipped', {error:'Patient was busy in another conversation'}); return 'skipped'; }
+      await env.DB.prepare(`UPDATE healthcare_rating_requests SET status='scheduled', due_at=? WHERE id=?`).bind(new Date(now+30*60000).toISOString(), req.id).run();
+      return 'later';
+    }
+    const lang=ctx.lang||await saharaPatientLang(env, clientId, phone);
+    const text=await saharaLocalize(env, c, saharaText('rating_ask', lang), lang);
+    const out=await saharaSendToPatient(env, c, clientId, phone, text, saharaRatingOptions());
+    await saharaSaveCtx(env, clientId, phone, {stage:'rating', rated_appt:Number(appt.id), lang});
+    await saharaLogJourney(env, clientId, phone, 'rating_ask', appt.id, 'sent');
+    await settle('sent', {sent_at:new Date(now).toISOString(), via:out?.via||''});
+    return 'sent';
+  }catch(e){ await settle('failed', {error:e?.message||e}); return 'failed'; }
+}
+export async function runSaharaRatingsForAllClients(env, now=Date.now()){
+  if(!env?.DB) return;
+  try{ await saharaEnsureSchema(env); }catch(e){ return; }
+  const {results}=await env.DB.prepare(`SELECT * FROM healthcare_rating_requests WHERE status='scheduled' AND due_at<=? ORDER BY due_at, id LIMIT 200`)
+    .bind(new Date(now).toISOString()).all().catch(()=>({results:[]}));
+  const clients=new Map(), settings=new Map();
+  for(const req of results||[]){
+    try{
+      if(!clients.has(req.client_id)) clients.set(req.client_id, await getClientById(env, req.client_id).catch(()=>null));
+      const c=clients.get(req.client_id);
+      if(!saharaIsStyle(c)) continue;
+      if(!settings.has(req.client_id)) settings.set(req.client_id, await saharaSettings(env, req.client_id));
+      if(!saharaInOfficeHours(settings.get(req.client_id), new Date(now))) continue;
+      await saharaProcessRatingRequest(env, c, req, settings.get(req.client_id), now);
+    }catch(e){ await reportOpsError(env, 'runSaharaRatings', e, {clientId:req.client_id}); }
+  }
+}
+
+// The Google review link for a 4–5 star rating: a signed redirect through this Worker, so the
+// dashboard can count who opened it. A patient who already opened it once is just thanked.
+async function saharaReviewSig(env, clientId, phone, apptId){
+  return (await hmacHex(env, `hc-review:${Number(clientId)}:${hcPhoneKey(phone)}:${Number(apptId)||0}`)).slice(0, 32);
+}
+async function saharaReviewLinkFor(env, clientId, phone, apptId, settings){
+  const link=String(settings?.review_link||'').trim();
+  if(!link) return '';
+  const opened=await env.DB.prepare(`SELECT 1 AS x FROM healthcare_journey_log WHERE client_id=? AND kind='review' AND action='click' AND ${HC_PHONE_SQL('phone')}=? LIMIT 1`)
+    .bind(Number(clientId), hcPhoneKey(phone)).first().catch(()=>null);
+  if(opened) return '';
+  await saharaLogJourney(env, clientId, phone, 'review', apptId||0, 'link');
+  const base=String(env.WORKER_BASE_URL||'').replace(/\/$/,'');
+  if(!base || !env.SESSION_SIGNING_KEY) return link;
+  const sig=await saharaReviewSig(env, clientId, phone, apptId);
+  return `${base}/hc/review?c=${Number(clientId)}&p=${encodeURIComponent(saharaPhoneKey(phone))}&a=${Number(apptId)||0}&t=${sig}`;
+}
+// GET /hc/review — public, signed; logs the click once per patient and visit, then redirects.
+async function handleHcReviewClick(request, env){
+  const u=new URL(request.url);
+  const cid=Number(u.searchParams.get('c')), phone=String(u.searchParams.get('p')||''), appt=Number(u.searchParams.get('a'))||0, t=String(u.searchParams.get('t')||'');
+  if(!cid || !phone || !t || !env.SESSION_SIGNING_KEY) return new Response('Invalid link.', {status:400});
+  const expected=await saharaReviewSig(env, cid, phone, appt);
+  let diff=expected.length^t.length;
+  for(let i=0;i<expected.length;i++) diff|=expected.charCodeAt(i)^(t.charCodeAt(i)||0);
+  if(diff) return new Response('Invalid link.', {status:400});
+  await saharaEnsureSchema(env);
+  const settings=await env.DB.prepare(`SELECT review_link FROM healthcare_sahara_settings WHERE client_id=?`).bind(cid).first().catch(()=>null);
+  const link=String(settings?.review_link||'').trim();
+  if(!/^https?:\/\//i.test(link)) return new Response('This link is no longer available.', {status:404});
+  const seen=await env.DB.prepare(`SELECT 1 AS x FROM healthcare_journey_log WHERE client_id=? AND kind='review' AND action='click' AND ref_id=? AND ${HC_PHONE_SQL('phone')}=? LIMIT 1`)
+    .bind(cid, appt, hcPhoneKey(phone)).first().catch(()=>null);
+  if(!seen) await saharaLogJourney(env, cid, phone, 'review', appt, 'click');
+  return Response.redirect(link, 302);
 }
 
 // ── Sahara patient journey after booking (healthcare-sahara.js saharaJourneyReply) ─────────────
@@ -49031,11 +49139,112 @@ async function handleSaharaSettingsUpdate(request, env){
   const days=String(b.office_days??'').split(',').map(x=>x.trim()).filter(x=>/^[0-6]$/.test(x)).join(',');
   const cur=await saharaSettings(env, auth.payload.cid);
   const keep=(k, max)=>b[k]===undefined?String(cur[k]||''):String(b[k]||'').trim().slice(0,max);
-  await env.DB.prepare(`UPDATE healthcare_sahara_settings SET office_open=?, office_close=?, office_days=?, reply_minutes=?, review_link=?, location_url=?, notify_template=?, report_pickup=?, updated_at=? WHERE client_id=?`)
+  const num=(k, lo, hi, dflt)=>{ if(b[k]===undefined||b[k]==='') return Number(cur[k] ?? dflt); const n=Math.round(Number(b[k])); return Number.isFinite(n)?Math.min(hi, Math.max(lo, n)):Number(cur[k] ?? dflt); };
+  await env.DB.prepare(`UPDATE healthcare_sahara_settings SET office_open=?, office_close=?, office_days=?, reply_minutes=?, review_link=?, location_url=?, notify_template=?, report_pickup=?,
+      rating_delay_minutes=?, rating_cooldown_days=?, updated_at=? WHERE client_id=?`)
     .bind(t(b.office_open)||'08:00', t(b.office_close)||'22:00', days||'0,1,2,3,4,5,6', Math.min(120, Math.max(5, Number(b.reply_minutes)||10)),
-      String(b.review_link||'').trim().slice(0,500), String(b.location_url||'').trim().slice(0,500),
-      keep('notify_template', 120).replace(/[^a-z0-9_]/gi,'').toLowerCase(), keep('report_pickup', 300), new Date().toISOString(), Number(auth.payload.cid)).run();
+      String(b.review_link||'').trim().slice(0,500), keep('location_url', 500),
+      keep('notify_template', 120).replace(/[^a-z0-9_]/gi,'').toLowerCase(), keep('report_pickup', 300),
+      num('rating_delay_minutes', 0, 1440, 120), num('rating_cooldown_days', 0, 365, 60), new Date().toISOString(), Number(auth.payload.cid)).run();
   return json({ok:true});
+}
+
+// ── Owner's Monday WhatsApp digest (Dashboard → Weekly WhatsApp summary) ──────────────────────
+// Last week's dashboard in one message to the owner's phone(s), Monday from 08:00 clinic time.
+// Outside WhatsApp's 24-hour window it needs an approved template with one body variable.
+function hcDigestPhones(v){
+  return [...new Set(String(v||'').split(/[,;\n]/).map(x=>x.replace(/[^\d]/g,'')).filter(x=>x.length>=8 && x.length<=15))].slice(0,5);
+}
+async function hcBuildDigest(env, c, clientId, today){
+  const wk=hcLastWeek(today);
+  const appts=await hcLoadAppts(env, clientId);
+  const since=new Date(Date.parse(wk.from)-(30+HC_ATTRIBUTION_DAYS)*86400000).toISOString();
+  const {results:events}=await env.DB.prepare(`SELECT phone, kind, ref_id, action, at FROM healthcare_journey_log WHERE client_id=? AND at>=? ORDER BY at LIMIT 100000`).bind(Number(clientId), since).all();
+  const d=hcDashboard({appts, events:events||[], from:wk.from, to:wk.to});
+  const ho=await env.DB.prepare(`SELECT COUNT(*) AS total, AVG(CASE WHEN claimed_at<>'' THEN (julianday(claimed_at)-julianday(created_at))*1440 END) AS avg_claim_minutes
+    FROM healthcare_handovers WHERE client_id=? AND substr(created_at,1,10)>=? AND substr(created_at,1,10)<=?`).bind(Number(clientId), wk.from, wk.to).first().catch(()=>({}));
+  const open=await env.DB.prepare(`SELECT COUNT(*) AS n FROM healthcare_handovers WHERE client_id=? AND status IN ('open','claimed')`).bind(Number(clientId)).first().catch(()=>({n:0}));
+  const lines=hcDigestLines(d, {clinic:c?.client_name||'', handovers:{total:ho?.total||0, open_now:open?.n||0,
+    avg_claim_minutes:ho?.avg_claim_minutes==null?null:Math.round(ho.avg_claim_minutes)}});
+  return {week:wk, lines, text:lines.join('\n')};
+}
+async function hcSendDigest(env, c, clientId, settings, digest){
+  if(!c?.wa_phone_id || !c?.wa_token) throw new Error('WhatsApp Business API is not connected');
+  const phones=hcDigestPhones(settings.digest_phones);
+  if(!phones.length) throw new Error('Add the WhatsApp number(s) to send the summary to');
+  const tpl=String(settings.digest_template||'').trim();
+  const auto=tpl?await hcAutomationSettings(env, clientId):null;
+  const errors=[]; let sent=0;
+  for(const to of phones){
+    const body=tpl
+      ? {messaging_product:'whatsapp', to, type:'template', template:{name:tpl, language:{code:auto?.template_language||'en'},
+          components:[{type:'body', parameters:[{type:'text', text:saharaTemplateParam(digest.lines.join(' · '))}]}]}}
+      : {messaging_product:'whatsapp', to, type:'text', text:{body:digest.text}};
+    try{
+      const r=await fetch(`https://graph.facebook.com/v18.0/${c.wa_phone_id}/messages`, {method:'POST',
+        headers:{Authorization:`Bearer ${c.wa_token}`, 'Content-Type':'application/json'}, body:JSON.stringify(body)});
+      const data=await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(data?.error?.message||`WhatsApp HTTP ${r.status}`);
+      if(tpl) await logWaTemplateSend(env, c.Id, 'appointments', {template:tpl, phone:to}).catch(()=>{});
+      sent++;
+    }catch(e){ errors.push(`+${to}: ${e?.message||e}`); }
+  }
+  return {sent, failed:errors.length, error:errors.join('; ').slice(0,500)};
+}
+function hcLocalHour(tz, at){
+  try{ return Number(new Intl.DateTimeFormat('en-GB', {timeZone:tz, hour:'2-digit', hourCycle:'h23'}).format(at)); }
+  catch(e){ return at.getUTCHours(); }
+}
+export async function runHcOwnerDigestsForAllClients(env, now=Date.now()){
+  if(!env?.DB) return;
+  try{ await saharaEnsureSchema(env); }catch(e){ return; }
+  const at=new Date(now);
+  const {results}=await env.DB.prepare(`SELECT * FROM healthcare_sahara_settings WHERE digest_enabled=1 LIMIT 500`).all().catch(()=>({results:[]}));
+  for(const st of results||[]){
+    try{
+      const c=await getClientById(env, st.client_id).catch(()=>null);
+      if(!c) continue;
+      const tz=hcClientTimezone(c), today=saharaLocalDate(tz, at), wk=hcLastWeek(today);
+      if(!wk || today!==wk.this_monday || hcLocalHour(tz, at)<8) continue;
+      if(st.digest_last_week===wk.from) continue;
+      const claim=await env.DB.prepare(`UPDATE healthcare_sahara_settings SET digest_last_week=? WHERE client_id=? AND digest_last_week<>?`).bind(wk.from, st.client_id, wk.from).run();
+      if(!claim?.meta?.changes) continue;
+      let error='';
+      try{ const out=await hcSendDigest(env, c, st.client_id, st, await hcBuildDigest(env, c, st.client_id, today)); error=out.error; }
+      catch(e){ error=String(e?.message||e).slice(0,500); }
+      await env.DB.prepare(`UPDATE healthcare_sahara_settings SET digest_last_error=? WHERE client_id=?`).bind(error, st.client_id).run();
+    }catch(e){ await reportOpsError(env, 'runHcOwnerDigests', e, {clientId:st.client_id}); }
+  }
+}
+async function handleHcDigestGet(request, env){
+  const auth=await hcRequireSessionClient(request, env); if(!auth) return json({error:'Invalid or expired session'}, 401);
+  const cid=Number(auth.payload.cid), st=await saharaSettings(env, cid);
+  const today=saharaLocalDate(hcClientTimezone(auth.c), new Date());
+  const digest=await hcBuildDigest(env, auth.c, cid, today);
+  return json({enabled:!!st.digest_enabled, phones:st.digest_phones||'', template:st.digest_template||'', last_week:st.digest_last_week||'',
+    last_error:st.digest_last_error||'', preview:digest.text, week:digest.week, wa_connected:!!(auth.c.wa_phone_id && auth.c.wa_token)});
+}
+async function handleHcDigestUpdate(request, env){
+  const auth=await hcRequireSessionClient(request, env); if(!auth) return json({error:'Invalid or expired session'}, 401);
+  const cid=Number(auth.payload.cid), b=await request.json().catch(()=>({}));
+  const cur=await saharaSettings(env, cid);
+  const phones=b.phones===undefined?cur.digest_phones||'':hcDigestPhones(b.phones).join(', ');
+  const enabled=b.enabled===undefined?Number(cur.digest_enabled)||0:(b.enabled?1:0);
+  if(enabled && !hcDigestPhones(phones).length) return json({error:'Add at least one WhatsApp number for the summary'}, 400);
+  const tpl=b.template===undefined?cur.digest_template||'':String(b.template||'').trim().slice(0,120).replace(/[^a-z0-9_]/gi,'').toLowerCase();
+  await env.DB.prepare(`UPDATE healthcare_sahara_settings SET digest_enabled=?, digest_phones=?, digest_template=?, updated_at=? WHERE client_id=?`)
+    .bind(enabled, phones, tpl, new Date().toISOString(), cid).run();
+  return json({ok:true, enabled:!!enabled, phones, template:tpl});
+}
+async function handleHcDigestTest(request, env){
+  const auth=await hcRequireSessionClient(request, env); if(!auth) return json({error:'Invalid or expired session'}, 401);
+  const cid=Number(auth.payload.cid), st=await saharaSettings(env, cid);
+  const digest=await hcBuildDigest(env, auth.c, cid, saharaLocalDate(hcClientTimezone(auth.c), new Date()));
+  try{
+    const out=await hcSendDigest(env, auth.c, cid, st, digest);
+    if(!out.sent) return json({error:out.error||'Not sent'}, 400);
+    return json({ok:true, ...out});
+  }catch(e){ return json({error:e?.message||String(e)}, 400); }
 }
 
 // Escalation: an open card no one claimed within reply_minutes (office hours only) pages the
@@ -53116,6 +53325,7 @@ export default {
       else if(url.pathname==='/reviews/config' && request.method==='GET'){ res=await handleReviewsConfigGet(request, env); }
       else if(url.pathname==='/reviews/config' && request.method==='POST'){ res=await handleReviewsConfigSet(request, env); }
       else if(url.pathname==='/reviews/click' && request.method==='GET'){ res=await handleReviewClick(request, env); }
+      else if(url.pathname==='/hc/review' && request.method==='GET'){ res=await handleHcReviewClick(request, env); }
       else if(url.pathname==='/reviews/stats' && request.method==='GET'){ res=await handleReviewsStats(request, env); }
       else if(url.pathname==='/referrals/lead-info' && request.method==='GET'){ res=await handleReferralsLeadInfo(request, env); }
       else if(url.pathname==='/referrals/generate-code' && request.method==='POST'){ res=await handleReferralsGenerateCode(request, env); }
@@ -53434,6 +53644,9 @@ export default {
       else if(url.pathname==='/healthcare/recalls' && request.method==='POST'){ res=await handleHcRecallCreate(request, env); }
       else if(url.pathname==='/healthcare/recalls' && request.method==='PATCH'){ res=await handleHcRecallUpdate(request, env); }
       else if(url.pathname==='/healthcare/recalls/run' && request.method==='POST'){ res=await handleHcRecallRun(request, env); }
+      else if(url.pathname==='/healthcare/digest' && request.method==='GET'){ res=await handleHcDigestGet(request, env); }
+      else if(url.pathname==='/healthcare/digest' && request.method==='PATCH'){ res=await handleHcDigestUpdate(request, env); }
+      else if(url.pathname==='/healthcare/digest/test' && request.method==='POST'){ res=await handleHcDigestTest(request, env); }
       else if(url.pathname==='/hc/book' && request.method==='GET'){ res=await handleHcPublicBookPage(request,env); }
       // MATRIMONIAL MODULE
       else if(url.pathname==='/matrimonial/profiles' && request.method==='GET'){ res=await handleMatriList(request,env,'matrimonial_profiles',MATRIMONIAL_PROFILE_FIELDS,'id DESC'); }
@@ -53644,6 +53857,10 @@ export default {
       ctx.waitUntil(runSaharaFollowupsForAllClients(env).catch(e=>reportOpsError(env, 'sahara follow-ups', e)));
       // Sahara: active recall campaigns, once a day each, in office hours.
       ctx.waitUntil(runSaharaRecallsForAllClients(env).catch(e=>reportOpsError(env, 'sahara recalls', e)));
+      // Sahara: "how was your visit?" a while after the visit; review links only for 4–5 stars.
+      ctx.waitUntil(runSaharaRatingsForAllClients(env).catch(e=>reportOpsError(env, 'sahara ratings', e)));
+      // Healthcare: the owner's Monday WhatsApp summary of last week (from 08:00 clinic time).
+      ctx.waitUntil(runHcOwnerDigestsForAllClients(env).catch(e=>reportOpsError(env, 'healthcare owner digest', e)));
       // Leads with no owner → the round-robin pool (Settings → 🔀 Lead Routing) — see runAssignUnassignedForAllClients.
       ctx.waitUntil(runAssignUnassignedForAllClients(env));
       ctx.waitUntil(runAutomationFlowsForAllClients(env)); ctx.waitUntil(sweepReviewRequests(env)); ctx.waitUntil(runClassicFollowupsForAllClients(env));

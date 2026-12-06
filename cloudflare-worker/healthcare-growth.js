@@ -198,6 +198,9 @@ function summarize({appts, events, from, to, attribution, allAppts}){
       reports_sent:count('lab_ready','sent'),
     },
     ratings:{count:ratings.length, average:ratings.length?round(ratings.reduce((s,n)=>s+n,0)/ratings.length):0, low:ratings.filter(n=>n<=3).length},
+    // Review routing: rating requests sent, 4–5 stars sent on to Google, and how many opened the link.
+    reviews:{asked:count('rating_ask','sent'), rated:ratings.length, high:ratings.filter(n=>n>=4).length,
+      link_sent:count('review','link'), clicks:count('review','click')},
     patients:{seen:seen.size, new:fresh, returning:seen.size-fresh},
   };
 }
@@ -232,6 +235,51 @@ export function hcDashboard({appts=[], events=[], from, to}={}){
   };
   const currency=(appts.find(a=>String(a.currency||'').trim())||{}).currency||'AED';
   return {period:{from, to, days}, previous_period:{from:prevFrom, to:prevTo}, currency,
-    ...cur, previous:{bookings:prev.bookings, revenue:prev.revenue, ratings:prev.ratings},
+    ...cur, previous:{bookings:prev.bookings, revenue:prev.revenue, ratings:prev.ratings, reviews:prev.reviews},
     daily, top_services:top('service_name'), top_doctors:top('doctor_name')};
+}
+
+// ── Owner's weekly WhatsApp digest ───────────────────────────────────────────────────────────
+// Last week, Monday to Sunday, for the clinic's local date `today`.
+export function hcLastWeek(today){
+  const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(today||''));
+  if(!m) return null;
+  const t=new Date(Date.UTC(+m[1], +m[2]-1, +m[3]));
+  const sinceMonday=(t.getUTCDay()+6)%7;
+  const thisMonday=addDays(today, -sinceMonday);
+  return {from:addDays(thisMonday, -7), to:addDays(thisMonday, -1), this_monday:thisMonday};
+}
+const fmtMoney=(n, cur)=>`${cur} ${Math.round(Number(n)||0).toLocaleString('en-US')}`;
+function pctChange(cur, prev){
+  if(!prev) return '';
+  const p=Math.round(100*(cur-prev)/prev);
+  return p===0?' (same as the week before)':` (${p>0?'▲':'▼'} ${Math.abs(p)}% vs the week before)`;
+}
+function shortDate(d){
+  const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(d||''));
+  if(!m) return String(d||'');
+  return `${+m[3]} ${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+m[2]-1]}`;
+}
+// The digest as lines (sent as one message; a template gets them joined on one line).
+// d: hcDashboard() for last week. extra: {clinic, handovers:{total, open_now, avg_claim_minutes}}.
+export function hcDigestLines(d, {clinic='', handovers={}}={}){
+  const cur=d.currency||'AED', b=d.bookings||{}, rv=d.revenue||{}, bot=d.bot||{}, r=d.ratings||{}, rw=d.reviews||{}, pv=d.previous||{};
+  const lines=[`📊 ${clinic?clinic+' — ':''}last week (${shortDate(d.period?.from)} – ${shortDate(d.period?.to)})`];
+  lines.push(`💰 Earned through WhatsApp: ${fmtMoney(rv.whatsapp, cur)}${pctChange(rv.whatsapp||0, pv.revenue?.whatsapp||0)}`);
+  lines.push(`✅ Completed visits: ${b.completed||0} · ${fmtMoney(rv.completed, cur)}`);
+  lines.push(`📅 Bookings: ${b.total||0} (${b.whatsapp||0} on WhatsApp) · no-shows: ${b.no_show||0} (${Math.round(b.no_show_rate||0)}%)`);
+  if(bot.kept) lines.push(`⏰ Kept by reminders: ${bot.kept} visit${bot.kept===1?'':'s'} · ${fmtMoney(bot.kept_value, cur)}`);
+  const back=[['recall', bot.recall_booked], ['follow-up', bot.followup_booked], ['no-show message', bot.noshow_rebooked], ['after a cancellation', bot.rebooked]].filter(x=>x[1]);
+  if(back.length) lines.push(`🔁 Brought back: ${back.reduce((s,x)=>s+x[1],0)} booking${back.reduce((s,x)=>s+x[1],0)===1?'':'s'} (${back.map(x=>`${x[1]} ${x[0]}`).join(', ')})`);
+  if(r.count){
+    const g=rw.link_sent?` · ${rw.link_sent} sent to Google, ${rw.clicks||0} opened the link`:'';
+    lines.push(`⭐ Rating ${r.average} from ${r.count} patient${r.count===1?'':'s'}${g}${r.low?` · ${r.low} low (team to follow up)`:''}`);
+  }
+  else if(rw.asked) lines.push(`⭐ ${rw.asked} rating request${rw.asked===1?'':'s'} sent, no replies yet`);
+  if(handovers.total || handovers.open_now){
+    const avg=handovers.avg_claim_minutes==null?'':` · avg ${handovers.avg_claim_minutes} min to pick up`;
+    lines.push(`🙋 Handovers to staff: ${handovers.total||0}${avg}${handovers.open_now?` · ${handovers.open_now} still open`:''}`);
+  }
+  if(d.top_services?.length) lines.push(`🏆 Top service: ${d.top_services[0].name} (${d.top_services[0].visits} visit${d.top_services[0].visits===1?'':'s'})`);
+  return lines;
 }
