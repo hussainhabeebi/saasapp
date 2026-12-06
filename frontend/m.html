@@ -359,6 +359,8 @@ addEventListener('message',e=>{
  if(d.type==='ready'){chatsReady=true;chatsShown();flush()}
  else if(d.type==='thread'){
   const open=!!d.leadId;
+  // Back was pressed before the chat finished opening: Chats is no longer on screen, so close it.
+  if(open&&cur!=='chats'){post({close:true});return}
   if(open&&!threadOpen&&!history.state?.lvThread)history.pushState({lvTab:'chats',lvThread:1},'','#chats');
   if(!open&&threadOpen&&history.state?.lvThread){skipPop=true;history.back()}
   threadOpen=open;document.body.classList.toggle('thread-open',open);

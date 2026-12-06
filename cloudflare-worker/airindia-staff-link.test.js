@@ -28,7 +28,7 @@ function harness(){
     if(u.startsWith('https://cw.test/')){const b=opts.body;cw.push(typeof b==='string'?b:(b?.get?String(b.get('content')||''):''));return new Response('{"id":1}');}
     return new Response('{}',{status:404});
   };
-  const c={Id:7,industry:'travel',client_name:'Tripcod Travels and Solutions',language:'en',lt_chat_style:'airindia',
+  const c={Id:7,industry:'travel',client_name:'Tripcod Travels and Solutions',language:'en',lt_chat_style:'airindia',lt_airindia_office_hours:false,
     team_whatsapp:JSON.stringify({'saheer@tripcod.com':'+971 52 931 9100'}),team_names:JSON.stringify({'saheer@tripcod.com':'Saheer K'}),
     chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
   return {env,meta,cw,c,fetchStub,state:{convId:'88',stage:'new',leadId:501,lead}};

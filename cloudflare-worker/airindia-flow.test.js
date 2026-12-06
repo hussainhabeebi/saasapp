@@ -84,7 +84,7 @@ describe('decisions', ()=>{
     assert.equal(airWelcomeText('ABC Travels','Maya'), "Hi 👋 I'm Maya from *ABC Travels*. How can I help you today?\nTap *Menu* or just type your question.");
   });
   test('settings', ()=>{
-    const n=ltTravelSettingsNormalize({lt_chat_style:'airindia',lt_airindia_portal_url:'https://book.example.com',lt_airindia_bot_name:'  Maya '});
+    const n=ltTravelSettingsNormalize({lt_chat_style:'airindia',lt_airindia_office_hours:false,lt_airindia_portal_url:'https://book.example.com',lt_airindia_bot_name:'  Maya '});
     assert.equal(n.lt_chat_style, 'airindia');
     assert.equal(n.lt_airindia_portal_url, 'https://book.example.com');
     assert.equal(n.lt_airindia_bot_name, 'Maya');
@@ -112,7 +112,7 @@ test('worker: greeting → Booking → form → search card → portal; short an
     return new Response('{}',{status:404});
   };
   try{
-    const c={Id:9,industry:'travel',client_name:'ABC Travels',language:'en',lt_chat_style:'airindia',lt_airindia_portal_url:'https://book.abc.test/flights',
+    const c={Id:9,industry:'travel',client_name:'ABC Travels',language:'en',lt_chat_style:'airindia',lt_airindia_office_hours:false,lt_airindia_portal_url:'https://book.abc.test/flights',
       kb_summary:'Economy fares include 30 kg checked baggage.',chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
     const phone='+919800000009',state={convId:'77',stage:'new'};
     assert.equal(await engineHandleAirIndia(env,{...c,lt_chat_style:''},9,state,phone,'','hi','text'), null, 'off by default');
@@ -268,7 +268,7 @@ test('worker: the Travel Details form uses the inbox\'s WhatsApp credentials and
   };
   try{
     // No client-level wa_* fields: WhatsApp connect stored them per inbox.
-    const c={Id:11,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',
+    const c={Id:11,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',lt_airindia_office_hours:false,chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',
       meta_channel_credentials:JSON.stringify([{inbox_id:'5',waba_id:'WABA9',wa_phone_id:'PHONE9',wa_token:'TOK9'}])};
     const phone='+919778488122',state={convId:'99',stage:'new'};
     await engineHandleAirIndia(env,c,11,state,phone,'5','hi','text');
@@ -336,7 +336,7 @@ test('typed flight details: brackets, day-only dates, return dates; flight quest
     return new Response('{}',{status:404});
   };
   try{
-    const c={Id:12,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',lt_airindia_portal_url:'https://b.test/f',chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
+    const c={Id:12,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',lt_airindia_office_hours:false,lt_airindia_portal_url:'https://b.test/f',chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
     const state={convId:'91',stage:'new'},phone='+971585435377';
     await engineHandleAirIndia(env,c,12,state,phone,'','hi','text');
     await engineHandleAirIndia(env,c,12,state,phone,'','AIR:book','text');
