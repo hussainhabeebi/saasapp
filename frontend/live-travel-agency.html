@@ -486,6 +486,7 @@ async function renderChatStyle(){
 <div class="field span2"><label>Handover message</label><input id="airHandover" maxlength="300" placeholder="Sure 👍 Our staff will call you shortly 📞" value="${esc(fly.handover)}" oninput="flySet('handover',this.value)"><span class="sub">Sent when the chat goes to your team, e.g. <i>Nammude staff ippo vilikkum 📞</i>. Leave empty for the default.</span></div>
 <div class="field span2"><label>Agency name in messages</label><input maxlength="60" placeholder="Leave empty to use your business name" value="${esc(fly.agency)}" oninput="flySet('agency',this.value)"></div></div>
 ${airExtrasHtml()}
+<div class="card" style="margin:12px 0 0;padding:10px 12px" id="airPartners"><b>🤝 Partners &amp; ledger</b> <button class="btn sm" onclick="airPartnersLoad()">Refresh</button><div class="sub">Suppliers and other agencies the bot never runs the booking flow for. Their payment messages become ledger entries for you to check.</div><div id="airPtBody" class="sub" style="margin-top:8px">—</div></div>
 <div class="card" style="margin:12px 0 0;padding:10px 12px" id="airReport"><b>📊 Report</b> <select id="airRepDays" onchange="airReportLoad()"><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select> <button class="btn sm" onclick="airReportLoad()">Refresh</button><div id="airRepBody" class="sub" style="margin-top:8px">—</div></div></div>
 <div class="card" id="greetOpts" style="${fly.style==='greeting'?'':'display:none'}"><h3>👋 Greeting message</h3>
 <p class="sub" style="margin-top:-6px">Leave empty to use the Flyindo welcome. <code>{agency}</code> becomes your agency name.</p>
@@ -500,7 +501,7 @@ ${airExtrasHtml()}
 <div style="display:flex;gap:10px;align-items:center;margin-top:14px"><button class="btn primary" id="flySave" onclick="saveChatStyle()">Save chat style</button><span class="sub" id="flyMsg"></span></div>
 </div><div><div class="wmphone"><div class="wmbar">${esc(fly.agency||'Your agency')}<span id="flyPreviewTitle">Preview · ${flyStyleLabel(fly.style)}</span></div><div class="wmchat" id="flyPreview"></div></div></div></div>`;
   flyRenderDests();flyPreview();
-  if(fly.style==='airindia'){airFormCheck(false);airReportLoad();}
+  if(fly.style==='airindia'){airFormCheck(false);airReportLoad();airPartnersLoad();}
 }
 // Airindia ✨ Extras (worker airindia-flow.js → EXTRAS). Each is on by default.
 const AIR_X_SWITCHES=[
@@ -513,9 +514,11 @@ const AIR_X_SWITCHES=[
   ['repeat','👋 Returning customers','"Same route again?" — one tap and the date.'],
   ['match_language','🌐 Reply in the customer\'s language','Malayalam, Arabic, Hindi… whatever they write in.'],
   ['trip_messages','🧳 Travel-day messages','Check-in reminder the day before and a safe-trip note on the day — for leads marked Won / Booked.'],
+  ['staff_quiet','🤫 Quiet while staff are chatting','A teammate wrote in the chat (text, voice, photo or file) → the bot stays quiet for the hours below. "Hand back to bot" ends it and the bot answers the waiting message.'],
+  ['partners','🤝 Spot partner / supplier chats','Payments, settlements, ticket counts, forwarded fares → no booking flow, a 💰 note for the team and a ledger entry. A newly spotted partner waits for your ✓ below (or a private note "/partner").'],
 ];
-function airExtrasFrom(f){const x={};for(const [k] of AIR_X_SWITCHES)x[k]=f['lt_airindia_'+k]!==false;x.pax=f.lt_airindia_pax_form||'manual';x.start=f.lt_airindia_office_start??9;x.end=f.lt_airindia_office_end??21;x.tpl=f.lt_airindia_template||'';x.tplLang=f.lt_airindia_template_lang||'en';return x}
-function airExtrasBody(){const x=fly.x,o={};for(const [k] of AIR_X_SWITCHES)o['lt_airindia_'+k]=!!x[k];return {...o,lt_airindia_pax_form:x.pax,lt_airindia_office_start:Number(x.start),lt_airindia_office_end:Number(x.end),lt_airindia_template:String(x.tpl||'').trim(),lt_airindia_template_lang:String(x.tplLang||'en').trim()||'en'}}
+function airExtrasFrom(f){const x={};for(const [k] of AIR_X_SWITCHES)x[k]=f['lt_airindia_'+k]!==false;x.pax=f.lt_airindia_pax_form||'manual';x.start=f.lt_airindia_office_start??9;x.end=f.lt_airindia_office_end??21;x.tpl=f.lt_airindia_template||'';x.tplLang=f.lt_airindia_template_lang||'en';x.quiet=f.lt_airindia_staff_quiet_hours??2;return x}
+function airExtrasBody(){const x=fly.x,o={};for(const [k] of AIR_X_SWITCHES)o['lt_airindia_'+k]=!!x[k];return {...o,lt_airindia_pax_form:x.pax,lt_airindia_office_start:Number(x.start),lt_airindia_office_end:Number(x.end),lt_airindia_template:String(x.tpl||'').trim(),lt_airindia_template_lang:String(x.tplLang||'en').trim()||'en',lt_airindia_staff_quiet_hours:Number(x.quiet)||2}}
 function airXSet(k,v){fly.x[k]=v}
 function airExtrasHtml(){
   const x=fly.x,hours=sel=>Array.from({length:25},(_,h)=>`<option value="${h}" ${Number(sel)===h?'selected':''}>${h===0||h===24?'12 AM':h===12?'12 PM':h<12?h+' AM':(h-12)+' PM'}${h===24?' (midnight)':''}</option>`).join('');
@@ -524,6 +527,7 @@ ${AIR_X_SWITCHES.map(([k,t,d])=>`<label class="wmtoggle" style="margin-top:8px">
 <div class="formgrid" style="margin-top:10px">
 <div class="field"><label>Office opens</label><select id="airXStart" onchange="airXSet('start',this.value)">${hours(x.start)}</select></div>
 <div class="field"><label>Office closes</label><select id="airXEnd" onchange="airXSet('end',this.value)">${hours(x.end)}</select><span class="sub">Your bot timezone (Settings).</span></div>
+<div class="field span2"><label>🤫 Bot quiet after a staff message for</label><select id="airXQuiet" onchange="airXSet('quiet',this.value)">${[0.5,1,2,3,4,6,8,12,24].map(h=>`<option value="${h}" ${Number(x.quiet)===h?'selected':''}>${h<1?'30 minutes':h===1?'1 hour':h+' hours'}</option>`).join('')}</select></div>
 <div class="field span2"><label>🧾 Passenger details form</label><select id="airXPax" onchange="airXSet('pax',this.value)"><option value="manual" ${x.pax==='manual'?'selected':''}>When our team tickets (no online checkout)</option><option value="always" ${x.pax==='always'?'selected':''}>After every chosen flight</option><option value="off" ${x.pax==='off'?'selected':''}>Off</option></select><span class="sub">Name as on passport, date of birth, passport number — they arrive as a private note in Chats.</span></div>
 <div class="field span2"><label>Template for messages after 24 hours</label><input id="airXTpl" maxlength="512" placeholder="e.g. trip_update_v1" value="${esc(x.tpl)}" oninput="airXSet('tpl',this.value)"><span class="sub">WhatsApp allows free messages only within 24 hours of the customer's last message. Later ones (price alerts, check-in reminders) use this approved template — its body takes <code>{{1}}</code> = first name, <code>{{2}}</code> = the message. Without one, they go to your team as a note. <button class="btn sm" id="airXTplBtn" onclick="airCreateTemplate()">Create it for me</button> <span id="airXTplMsg"></span></span></div>
 </div></div>`;
@@ -546,6 +550,34 @@ async function airReportLoad(){
 ${r.unanswered.length?r.unanswered.map(q=>`<div class="card" style="margin:6px 0;padding:8px 10px" id="airQ${q.id}"><div><b>${esc(q.question)}</b>${q.count>1?` <span class="badge">×${q.count}</span>`:''}${q.topic?` <span class="sub">· ${esc(q.topic)}</span>`:''}</div><div style="display:flex;gap:6px;margin-top:6px"><input id="airA${q.id}" maxlength="600" placeholder="The answer, in one or two lines" style="flex:1"><button class="btn sm primary" onclick="airAnswer(${q.id})">Save answer</button><button class="btn sm" onclick="airAnswer(${q.id},true)">Dismiss</button></div></div>`).join(''):'<div class="sub" style="margin:6px 0">None — the bot answered everything 🎉</div>'}
 ${r.answered?.length?`<details style="margin-top:8px"><summary class="sub">Saved answers (${r.answered.length})</summary>${r.answered.map(a=>`<div class="sub" style="margin:4px 0"><b>${esc(a.question)}</b><br>${esc(a.answer)}</div>`).join('')}</details>`:''}`;
   }catch(e){el.textContent='Error: '+e.message}
+}
+// 🤝 Partners: spotted ones to approve, confirmed ones, and the ledger (pending / expected / paid).
+const AIR_LEDGER_ST={pending:'⏳ Pending',expected:'📅 Expected',paid:'✅ Paid'};
+async function airPartnersLoad(){
+  const el=$('airPtBody');if(!el)return;
+  el.innerHTML='<span class="spinner"></span> Loading…';
+  try{
+    const r=await api('/live-travel/airindia/partners');
+    const name=ph=>(r.partners.find(p=>p.phone===ph)?.name)||'+'+ph;
+    const money=e=>e.amount?`${e.currency?esc(e.currency)+' ':''}${Number(e.amount).toLocaleString('en-IN')}`:'';
+    const due=d=>d?new Date(d+'T00:00:00Z').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'}):'';
+    const open={};for(const e of r.ledger)if(e.review==='ok'&&e.status!=='paid'&&e.amount){const k=(e.currency||'')+'|'+e.phone;open[k]=(open[k]||0)+Number(e.amount);}
+    el.innerHTML=`${r.partners.length?r.partners.map(p=>`<div class="card" style="margin:6px 0;padding:8px 10px;display:flex;flex-wrap:wrap;gap:6px;align-items:center" id="airPt${p.phone}"><div style="flex:1;min-width:180px"><b>${esc(p.name||'+'+p.phone)}</b> <span class="sub">+${esc(p.phone)}</span> ${p.status==='suggested'?'<span class="badge">Spotted — check</span>':'<span class="badge">Partner</span>'}${p.note?`<div class="sub">${esc(p.note)}</div>`:''}</div>${p.status==='suggested'?`<button class="btn sm primary" onclick="airPartnerSet('${p.phone}','partner')">✓ Partner</button><button class="btn sm" onclick="airPartnerSet('${p.phone}','customer')">Customer</button>`:`<button class="btn sm" onclick="airPartnerSet('${p.phone}','remove')">Remove</button>`}</div>`).join(''):'<div class="sub" style="margin:6px 0">No partners yet — they are spotted automatically from their messages.</div>'}
+<div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0"><input id="airPtPhone" placeholder="Partner WhatsApp number" style="flex:1;min-width:160px"><input id="airPtName" placeholder="Name" style="flex:1;min-width:120px"><button class="btn sm" onclick="airPartnerAdd()">Add partner</button></div>
+<b>📒 Ledger</b>${Object.keys(open).length?` <span class="sub">— still to come: ${Object.entries(open).map(([k,v])=>{const [cur,ph]=k.split('|');return `${esc(name(ph))} ${cur?esc(cur)+' ':''}${v.toLocaleString('en-IN')}`}).join(' · ')}</span>`:''}
+${r.ledger.length?r.ledger.map(e=>`<div class="card" style="margin:6px 0;padding:8px 10px" id="airLg${e.id}"><div><b>${esc(name(e.phone))}</b> · ${esc(e.item||(e.tickets?e.tickets+' tickets':''))}${money(e)?` · <b>${money(e)}</b>`:''} · ${AIR_LEDGER_ST[e.status]||esc(e.status)}${e.due?` ${due(e.due)}`:''} ${e.review==='review'?'<span class="badge">To check</span>':''}</div>${e.source?`<div class="sub" style="margin-top:2px">“${esc(String(e.source).slice(0,160))}”</div>`:''}<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${e.review==='review'?`<button class="btn sm primary" onclick="airLedger(${e.id},{review:'ok'})">✓ Correct</button><button class="btn sm" onclick="airLedger(${e.id},{review:'dismiss'})">Dismiss</button>`:''}${e.status!=='paid'?`<button class="btn sm" onclick="airLedger(${e.id},{status:'paid'})">Mark paid</button>`:''}</div></div>`).join(''):'<div class="sub" style="margin:6px 0">No entries yet.</div>'}`;
+  }catch(e){el.textContent='Error: '+e.message}
+}
+async function airPartnerSet(phone,status){
+  try{await api('/live-travel/airindia/partners',{method:'POST',body:JSON.stringify({phone,status})});airPartnersLoad()}catch(e){alert(e.message)}
+}
+async function airPartnerAdd(){
+  const phone=String($('airPtPhone')?.value||'').trim(),name=String($('airPtName')?.value||'').trim();
+  if(!phone){$('airPtPhone')?.focus();return}
+  try{await api('/live-travel/airindia/partners',{method:'POST',body:JSON.stringify({phone,name,status:'partner'})});airPartnersLoad()}catch(e){alert(e.message)}
+}
+async function airLedger(id,patch){
+  try{await api('/live-travel/airindia/ledger',{method:'POST',body:JSON.stringify({id,...patch})});airPartnersLoad()}catch(e){alert(e.message)}
 }
 async function airAnswer(id,dismiss){
   const input=$('airA'+id),answer=String(input?.value||'').trim();
@@ -570,7 +602,7 @@ async function airFormCheck(setup){
   finally{if(b)b.disabled=false}
 }
 function flyStyleLabel(v){return v==='greeting'?'Greetings only':v==='resorts_v1'?'Resorts V1':v==='airindia'?'Airindia':'Flyindo booking flow'}
-function flySet(k,v){fly[k]=v;if(k==='style'){const o=$('flyOpts');if(o){o.style.opacity=v==='flyindo'?'1':'.55';o.style.display=v==='greeting'||v==='resorts_v1'||v==='airindia'?'none':''}const g=$('greetOpts');if(g)g.style.display=v==='greeting'?'':'none';const r=$('rv1Opts');if(r)r.style.display=v==='resorts_v1'?'':'none';const a=$('airOpts');if(a)a.style.display=v==='airindia'?'':'none';if(v==='airindia'){airFormCheck(false);airReportLoad();}const t=$('flyPreviewTitle');if(t)t.textContent='Preview · '+flyStyleLabel(v)}flyPreview()}
+function flySet(k,v){fly[k]=v;if(k==='style'){const o=$('flyOpts');if(o){o.style.opacity=v==='flyindo'?'1':'.55';o.style.display=v==='greeting'||v==='resorts_v1'||v==='airindia'?'none':''}const g=$('greetOpts');if(g)g.style.display=v==='greeting'?'':'none';const r=$('rv1Opts');if(r)r.style.display=v==='resorts_v1'?'':'none';const a=$('airOpts');if(a)a.style.display=v==='airindia'?'':'none';if(v==='airindia'){airFormCheck(false);airReportLoad();airPartnersLoad();}const t=$('flyPreviewTitle');if(t)t.textContent='Preview · '+flyStyleLabel(v)}flyPreview()}
 // Same text as greetingOnlyText in the worker (flyindo-flow.js).
 function greetDefault(agency){return `Hello! 👋 Welcome to *${agency}*!\nWe're happy to help you plan your next trip. 🌍\n\nWhere would you like to travel today?\n\nOur travel consultant will reply to you shortly. 😊`}
 function flyRenderDests(){

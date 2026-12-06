@@ -96,7 +96,8 @@ class D1Statement {
   async all(){return {results:this.db.prepare(this.sql).all(...this.args)};}
 }
 class D1Database {
-  constructor(){this.db=new DatabaseSync(':memory:');for(const f of ['0069_live_travel_agency','0070_live_travel_client_credentials','0074_live_travel_credentials_reapply','0080_live_travel_poomas','0076_lead_messages'])this.db.exec(readFileSync(new URL(`./migrations/${f}.sql`,import.meta.url),'utf8'));}
+  constructor(){this.db=new DatabaseSync(':memory:');for(const f of ['0069_live_travel_agency','0070_live_travel_client_credentials','0074_live_travel_credentials_reapply','0080_live_travel_poomas','0076_lead_messages'])this.db.exec(readFileSync(new URL(`./migrations/${f}.sql`,import.meta.url),'utf8'));
+    for(const col of ['sender_type','sender_email','sender_name'])try{this.db.exec(`ALTER TABLE lead_messages ADD COLUMN ${col} TEXT`);}catch(e){}}
   prepare(sql){return new D1Statement(this.db,sql);}
   async batch(statements){return Promise.all(statements.map(statement=>statement.run()));}
 }
@@ -126,12 +127,14 @@ async function harness({lead={},client={},ai=null}={}){
     if(u.includes('generativelanguage.googleapis.com')){
       const body=JSON.parse(opts.body||'{}');const sys=JSON.stringify(body.systemInstruction||body.system_instruction||'');
       h.gemini.push(JSON.stringify(body));
+      if(/travel PARTNER, SUPPLIER/.test(sys))return Response.json({candidates:[{content:{parts:[{text:JSON.stringify(h.partnerAi||{partner:false,note:'',entries:[]})}]}}]});
       if(/Translate the following WhatsApp message/.test(sys))return Response.json({candidates:[{content:{parts:[{text:'[ML] translated'}]}}]});
       return Response.json({candidates:[{content:{parts:[{text:JSON.stringify(h.ai||{known:false,answer:'',topic:'',kind:'business',book:false,agent:false})}]}}]});
     }
     if(u.startsWith('https://graph.facebook.com/')){h.meta.push({url:u,body:JSON.parse(opts.body)});return new Response('{"messages":[{"id":"w"}]}');}
     if(u.startsWith('https://cw.test/')){const b=opts.body;let content='';try{content=JSON.parse(b).content||'';}catch(e){content=b?.get?String(b.get('content')||''):'';}h.cw.push(content);return new Response('{"id":1}');}
     if(/\/records\/7(\?|$)/.test(u))return Response.json(h.c);
+    if(/\/records\/501(\?|$)/.test(u))return Response.json(h.lead);
     if(u.startsWith('https://nc.test/api/v2/tables/'))return Response.json({list:[h.lead],pageInfo:{isLastPage:true}});
     return new Response('{}',{status:404});
   };
@@ -349,6 +352,187 @@ describe('extras: worker', ()=>{
       assert.equal((await h.call('/live-travel/travel-settings','PUT',{lt_airindia_followups:'no'})).status,400);
       assert.equal((await h.call('/live-travel/travel-settings','PUT',{lt_airindia_pax_form:'sometimes'})).status,400);
       assert.equal((await h.call('/live-travel/travel-settings','PUT',{lt_airindia_office_end:25})).status,400);
+    }finally{h.done();}
+  });
+});
+
+// ── Partners, staff active, hand-back, dates ───────────────────────────────
+import { airLooksPartnerTalk, airParsePartnerReply, airPartnerNoteText, airLedgerLine, airParseDate, airQuietHours } from './airindia-flow.js';
+import { airTrackStaffOutgoing } from './worker.js';
+const SIMI_1='Ready payment aanu';
+const SIMI_2='GSLA  കുറച്ചു എമൗണ്ട് ഉണ്ടായിരുന്നുള്ളൂ 14300 സംതിങ് 14031 ഞാൻ എടുത്തത്. ഇത് റെഡി പേയ്മെൻറ് ആണ് ഇനി എടുക്കുകയാണെങ്കിൽ റെഡി പേയ്മെൻറ് എടുക്കുള്ളൂ മിനിയാന്ന് ഞാൻ എടുത്ത ടിക്കറ്റിന്റെ ക്യാഷ് ഇന്നലെ വരേണ്ടതായിരുന്നു ബാങ്ക് ട്രാൻസ്ഫർ പറ്റിയില്ല നാളെ തിങ്കളാഴ്ച അല്ലേ ഇൻഷാ അള്ളാ നാളെ ക്യാഷും കിട്ടും ഇന്നലെ മിനിയാന്ന് അഞ്ച് ടിക്കറ്റ് എടുത്ത അഞ്ചിന്റെ കിട്ടും';
+const SIMI_AI={partner:true,note:'Bank transfer failed, cash expected Monday for 5 tickets; ready payment only from now',entries:[{item:'5 tickets',tickets:5,amount:14031,currency:'INR',status:'expected',due:'2026-12-07'}]};
+
+describe('partners & staff: pure helpers', ()=>{
+  test('payment / settlement talk is spotted; a customer\'s trip is not', ()=>{
+    assert.equal(airLooksPartnerTalk(SIMI_1),true);
+    assert.equal(airLooksPartnerTalk(SIMI_2),true);
+    assert.equal(airLooksPartnerTalk('Bank transfer done for 3 tickets'),true);
+    for(const t of ['Dxb to Del , 3 adult , 2 child','10 / 7/ 2027','how much is the ticket to dubai','I will pay by card'])assert.equal(airLooksPartnerTalk(t),false,t);
+  });
+  test('the AI reply, the team note and a ledger line', ()=>{
+    const r=airParsePartnerReply('```json\n'+JSON.stringify({...SIMI_AI,entries:[...SIMI_AI.entries,{item:'',amount:'abc'},{item:'x',status:'weird',due:'Monday'}]})+'\n```');
+    assert.equal(r.partner,true);
+    assert.equal(r.entries.length,2);
+    assert.deepEqual(r.entries[1],{item:'x',tickets:0,amount:0,currency:'',status:'pending',due:''});
+    assert.equal(airPartnerNoteText('Simi',r.note),'💰 Payment update from Simi: Bank transfer failed, cash expected Monday for 5 tickets; ready payment only from now');
+    assert.match(airPartnerNoteText('Simi','x',{suggested:true}),/\/partner.*\/customer/s);
+    assert.equal(airLedgerLine(r.entries[0]),'5 tickets · INR 14,031 · expected Mon 7 Dec');
+    assert.equal(airParsePartnerReply('nope'),null);
+  });
+  test('dates with spaces; quiet hours', ()=>{
+    const today=new Date('2026-12-06T10:00:00Z');
+    assert.equal(airParseDate('10 / 7/ 2027',today),'2027-07-10');
+    assert.equal(airParseDate('10 - 7 - 27',today),'2027-07-10');
+    assert.equal(airQuietHours(''),2);assert.equal(airQuietHours(0.5),0.5);assert.equal(airQuietHours(100),2);
+  });
+  test('only part of the details → the next reply adds to it', ()=>{
+    const today=new Date('2026-12-06T10:00:00Z');
+    const p=airDecide({step:'form'},'Dxb to Del , 3 adult , 2 child',{today}).details;
+    let d=airDecide({step:'form',partial:p},'10 / 7/ 2027',{today});
+    assert.deepEqual([d.details.origin,d.details.destination,d.details.date,d.details.adults,d.details.children],['DXB','DEL','2027-07-10',3,2]);
+    d=airDecide({step:'form',partial:{...p,date:'2027-07-10',adults:1}},'3 adults',{today});
+    assert.equal(d.details.adults,3);assert.equal(d.details.date,'2027-07-10');
+    assert.equal(airDecide({step:'form',partial:p},'what is the baggage?',{today}).type,'ai');
+  });
+});
+
+describe('partners & staff: worker', ()=>{
+  test('a supplier\'s payment message → no flow, a note, a ledger entry to approve; quiet until a person decides', async()=>{
+    const h=await harness();
+    try{
+      h.partnerAi=SIMI_AI;
+      await h.say('AIR:book');
+      const c0=h.cw.length,m0=h.meta.length;
+      let r=await h.say(SIMI_1);
+      assert.deepEqual(r,{silent:true,reason:'partner'});
+      assert.equal(h.meta.length,m0,'nothing sent to them');
+      assert.ok(h.cw.slice(c0).some(t=>/^💰 Payment update from Asha K: Bank transfer failed.*\n🤝 Looks like a partner/.test(t)),h.cw.slice(c0).join(' | '));
+      r=await h.say(SIMI_2);
+      assert.deepEqual(r,{silent:true,reason:'partner'},'still quiet while waiting for a person');
+      let list=await (await h.call('/live-travel/airindia/partners')).json();
+      assert.deepEqual(list.partners.map(p=>[p.phone,p.status,p.name]),[['919800000010','suggested','Asha K']]);
+      assert.equal(list.ledger.length,2);
+      assert.deepEqual([list.ledger[0].item,list.ledger[0].amount,list.ledger[0].status,list.ledger[0].review],['5 tickets',14031,'expected','review']);
+      // A person approves the entry, then marks it paid; the other is dismissed.
+      assert.equal((await h.call('/live-travel/airindia/ledger','POST',{id:list.ledger[0].id,review:'ok'})).status,200);
+      assert.equal((await h.call('/live-travel/airindia/ledger','POST',{id:list.ledger[0].id,status:'paid'})).status,200);
+      assert.equal((await h.call('/live-travel/airindia/ledger','POST',{id:list.ledger[1].id,review:'dismiss'})).status,200);
+      assert.equal((await h.call('/live-travel/airindia/ledger','POST',{id:list.ledger[1].id,status:'later'})).status,400);
+      assert.equal((await h.call('/live-travel/airindia/ledger','POST',{phone:PHONE,item:'Visa x2',amount:900,currency:'aed',status:'pending'})).status,200);
+      list=await (await h.call('/live-travel/airindia/partners')).json();
+      assert.deepEqual(list.ledger.map(e=>[e.item,e.status,e.review]),[['Visa x2','pending','ok'],['5 tickets','paid','ok']]);
+      // Not a partner after all → the bot is back.
+      assert.equal((await h.call('/live-travel/airindia/partners','POST',{phone:PHONE,status:'customer'})).status,200);
+      r=await h.say('hi');
+      assert.ok(r.turn,'the bot replies again');
+      assert.equal((await (await h.call('/live-travel/airindia/partners')).json()).partners.length,0);
+      assert.equal((await h.call('/live-travel/airindia/partners','POST',{phone:'12',status:'partner'})).status,400);
+    }finally{h.done();}
+  });
+
+  test('a confirmed partner: never the flow, no follow-ups; a plain message costs no AI call', async()=>{
+    const h=await harness();
+    try{
+      await h.toFlights();
+      assert.ok(h.jobs().length);
+      assert.equal((await h.call('/live-travel/airindia/partners','POST',{phone:PHONE,status:'partner',name:'Simi'})).status,200);
+      assert.equal(h.jobs().length,0,'customer jobs cancelled');
+      const g0=h.gemini.length,c0=h.cw.length;
+      assert.deepEqual(await h.say('ok bro'),{silent:true,reason:'partner'});
+      assert.equal(h.gemini.length,g0);
+      assert.equal(h.cw.length,c0,'no note for small talk');
+      h.partnerAi=SIMI_AI;
+      await h.say(SIMI_2);
+      assert.ok(h.cw.slice(c0).some(t=>t.startsWith('💰 Payment update from Asha K: Bank transfer failed')));
+      assert.ok(!h.cw.slice(c0).some(t=>/Looks like a partner/.test(t)));
+    }finally{h.done();}
+  });
+
+  test('an ordinary customer message never goes to the partner check', async()=>{
+    const h=await harness();
+    try{
+      h.partnerAi={partner:true,note:'x',entries:[]};
+      const r=await h.say('AIR:book');
+      assert.ok(r.turn);
+      await h.say(`CCJ to DXB, ${h.date}, 1 adult`);
+      assert.equal((await (await h.call('/live-travel/airindia/partners')).json()).partners.length,0);
+    }finally{h.done();}
+  });
+
+  test('staff active: a teammate\'s message (any kind) keeps the bot quiet for the set hours; hand back ends it and answers the waiting message', async()=>{
+    const h=await harness({client:{lt_airindia_staff_quiet_hours:2}});
+    try{
+      await h.say('AIR:book');
+      // A voice note from the WhatsApp Business app (no Chatwoot sender).
+      await airTrackStaffOutgoing(h.env,h.c,7,{message_type:'outgoing',private:false,conversation:{id:88},content:'',attachments:[{file_type:'audio',data_url:'https://x/v.ogg'}]});
+      let r=await h.say('Dxb to Del, 10 july, 3 adult, 2 kid');
+      assert.deepEqual(r,{silent:true,reason:'staff-active'});
+      // Hand back to bot → the customer's waiting message gets its reply.
+      h.env.DB.db.prepare(`INSERT INTO lead_messages (lead_id,client_id,role,content,ts) VALUES (501,7,'user',?,?)`).run(`CCJ to DXB, ${h.date}, 3 adults, 2 kids`,new Date().toISOString());
+      const m0=h.meta.length;
+      assert.equal((await h.call('/chat/handover','POST',{lead_id:501,takeover:false})).status,200);
+      const card=h.meta.slice(m0).map(m=>m.body.interactive).filter(Boolean).at(-1);
+      assert.equal(card?.header?.text,'✈️ Your trip','the search card for the waiting message');
+      // Quiet hours switched off: a teammate message changes nothing.
+      const h2=await harness({client:{lt_airindia_staff_quiet:false}});
+      try{
+        h2.env.DB.db.prepare(`INSERT INTO lead_messages (lead_id,client_id,role,content,ts,sender_type) VALUES (501,7,'assistant','Saheer here',?,'agent')`).run(new Date().toISOString());
+        assert.ok((await h2.say('AIR:book')).turn);
+      }finally{h2.done();}
+    }finally{h.done();}
+  });
+
+  test('staff active: a Chats / typed reply counts; an old one (past the quiet hours) does not; the bot\'s own echo does not', async()=>{
+    const h=await harness({client:{lt_airindia_staff_quiet_hours:1}});
+    try{
+      h.env.DB.db.prepare(`INSERT INTO lead_messages (lead_id,client_id,role,content,ts,sender_type) VALUES (501,7,'assistant','Saheer here',?,'agent')`).run(new Date(Date.now()-90*60000).toISOString());
+      assert.ok((await h.say('AIR:book')).turn,'90 min ago, quiet hours 1 → the bot replies');
+      h.env.DB.db.prepare(`INSERT INTO lead_messages (lead_id,client_id,role,content,ts,sender_type) VALUES (501,7,'assistant','Saheer again',?,'agent')`).run(new Date(Date.now()-20*60000).toISOString());
+      assert.deepEqual(await h.say('AIR:book'),{silent:true,reason:'staff-active'});
+      // The token's own user sending a photo is not counted (it may be the bot's catalogue).
+      const h2=await harness();
+      try{
+        const realF=globalThis.fetch;
+        globalThis.fetch=async(u,o)=>String(u).endsWith('/api/v1/profile')?Response.json({id:5}):realF(u,o);
+        await airTrackStaffOutgoing(h2.env,h2.c,7,{message_type:'outgoing',private:false,conversation:{id:88},sender:{id:5,type:'user'},content:'',attachments:[{file_type:'image'}]});
+        assert.ok((await h2.say('AIR:book')).turn);
+        await airTrackStaffOutgoing(h2.env,h2.c,7,{message_type:'outgoing',private:false,conversation:{id:88},sender:{id:9,type:'user'},content:'',attachments:[{file_type:'image'}]});
+        assert.deepEqual(await h2.say('AIR:book'),{silent:true,reason:'staff-active'},'another teammate\'s photo counts');
+        globalThis.fetch=realF;
+      }finally{h2.done();}
+    }finally{h.done();}
+  });
+
+  test('"DXB to DEL, 3 adults, 2 children" → the date only → the search card; two messages in a row get one nudge', async()=>{
+    const h=await harness();
+    try{
+      await h.say('AIR:book');
+      let r=await h.say('Dxb to Del , 3 adult , 2 child');
+      assert.equal(r.turn.text,'Please send me the date 🙂');
+      const [y,m,d]=h.date.split('-');
+      r=await h.say(`${+d} / ${+m}/ ${y}`);
+      assert.equal(h.meta.at(-1).body.interactive?.header?.text,'✈️ Your trip');
+      assert.match(JSON.stringify(h.meta.at(-1).body),/DXB.*DEL/);
+      // At the flight list: two off-topic messages within a minute → one nudge.
+      h.ai={known:false,answer:'',topic:'',kind:'personal',book:false,agent:false};
+      const m0=h.meta.length,c0=h.cw.length;
+      await h.say('AIR:book');await h.say('CCJ to DXB');
+      r=await h.say('haha ok');
+      r=await h.say('my brother says hi');
+      assert.deepEqual(r,{silent:true,reason:'nudged'});
+    }finally{h.done();}
+  });
+
+  test('settings: quiet hours validated', async()=>{
+    const h=await harness();
+    try{
+      assert.equal((await h.call('/live-travel/travel-settings','PUT',{lt_airindia_staff_quiet_hours:0})).status,400);
+      assert.equal((await h.call('/live-travel/travel-settings','PUT',{lt_airindia_staff_quiet_hours:'2'})).status,400);
+      const r=await h.call('/live-travel/travel-settings','PUT',{lt_airindia_staff_quiet_hours:4,lt_airindia_partners:false});
+      assert.equal(r.status,200);
+      const j=await r.json();
+      assert.equal((j.data||j).lt_airindia_staff_quiet_hours,4);
     }finally{h.done();}
   });
 });

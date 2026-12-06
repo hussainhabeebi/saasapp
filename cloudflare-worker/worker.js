@@ -40,7 +40,7 @@ import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow
 import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsrSettings,dsrNormalizeSettings,dsrSettingsPatch,dsrMatch,dsrMatchAll,dsrRotationKey,dsrPickRoundRobin,dsrDestinationLabel,dsrCustomerText,dsrChatButton,dsrStaffAlertParams,dsrStaffAlertText,dsrCustomerTemplateParams,dsrNoteText,dsrStaffLocations,dsrLocationAllowed} from './dest-staff-routing.js';
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
-import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airMatchQuestion,airIsFlightAsk,AIR_FLIGHT_DETAILS_ASK,AIR_FLOW_STEPS,AIR_FLOW_NUDGE_CHECK,AIR_FLOW_NUDGE,AIR_EXTRAS_DEFAULTS,AIR_EXTRA_SWITCHES,AIR_PAX_FORM_MODES,airExtrasNormalize,airExtraOn,airOfficeState,airClosedLine,airHotReason,AIR_FOLLOWUP_STEPS,AIR_FOLLOWUP_DELAYS_MS,airBestOffer,airFollowupText,AIR_FARE_CHANGED_TEXT,AIR_ALERT_ROW,airAlertSetText,airAlertDropText,airIsPriceDrop,airVisaWords,airVisaOfferText,AIR_VISA_ROWS,AIR_CROSS_WORDS,airCrossSellText,AIR_PAX_SCREEN,AIR_PAX_FORM_VERSION,airPaxFlowJson,airPaxInviteText,airPaxTextFallback,airPaxClean,airPaxNote,AIR_PAX_DONE_TEXT,airLastRoute,airRepeatText,AIR_REPEAT_BUTTONS,AIR_REPEAT_DATE_TEXT,airFunnelRows,airCheckinText,airSafeTripText,airIsBookedLead} from './airindia-flow.js';
+import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airMatchQuestion,airIsFlightAsk,AIR_FLIGHT_DETAILS_ASK,AIR_FLOW_STEPS,AIR_FLOW_NUDGE_CHECK,AIR_FLOW_NUDGE,AIR_EXTRAS_DEFAULTS,AIR_EXTRA_SWITCHES,AIR_PAX_FORM_MODES,airExtrasNormalize,airExtraOn,airOfficeState,airClosedLine,airHotReason,AIR_FOLLOWUP_STEPS,AIR_FOLLOWUP_DELAYS_MS,airBestOffer,airFollowupText,AIR_FARE_CHANGED_TEXT,AIR_ALERT_ROW,airAlertSetText,airAlertDropText,airIsPriceDrop,airVisaWords,airVisaOfferText,AIR_VISA_ROWS,AIR_CROSS_WORDS,airCrossSellText,AIR_PAX_SCREEN,AIR_PAX_FORM_VERSION,airPaxFlowJson,airPaxInviteText,airPaxTextFallback,airPaxClean,airPaxNote,AIR_PAX_DONE_TEXT,airLastRoute,airRepeatText,AIR_REPEAT_BUTTONS,AIR_REPEAT_DATE_TEXT,airFunnelRows,airCheckinText,airSafeTripText,airIsBookedLead,airQuietHours,airLooksPartnerTalk,AIR_PARTNER_STATUSES,AIR_LEDGER_STATUSES,airPartnerPrompt,airParsePartnerReply,airPartnerNoteText} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
 import {LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine,ltVisaAsk,ltVisaMatchRows} from './live-travel-wa-menu.js';
 import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyContextLines,taResortLeadCategory,taPropertyFolderId,TA_PROPERTY_FOLDER_SEND_EXPLICIT,TA_PROPERTY_FOLDER_SEND_VOLUNTEERED,taPropertiesSorted} from './ta-properties.js';
@@ -3547,6 +3547,8 @@ async function chatHandoverCore(env, payload, lead_id, takeover){
   if(!r.ok) throw Object.assign(new Error('HTTP '+r.status), {status:502});
   const {Id, 'Customer Facts':_facts, ...fields}=patch;
   await chatsV2ApplyLeadPatch(env, lead_id, fields, {broadcast:engineBroadcastUpdate});
+  // Airindia: handed back → the bot answers the customer's last message if nobody did.
+  if(!takeover) await airOnHandBack(env, payload.cid, lead).catch(e=>reportOpsError(env,'Airindia hand-back reply failed',e,{clientId:payload.cid}).catch(()=>{}));
   return fields;
 }
 
@@ -26137,6 +26139,7 @@ async function handleLtTravelSettings(request,env){
   if('lt_flyindo_greeting_text' in body&&typeof body.lt_flyindo_greeting_text!=='string')return json({error:'lt_flyindo_greeting_text must be text'},400);
   for(const k of AIR_EXTRA_SWITCHES.map(x=>`lt_airindia_${x}`))if(k in body&&typeof body[k]!=='boolean')return json({error:`${k} must be true or false`},400);
   if('lt_airindia_pax_form' in body&&!AIR_PAX_FORM_MODES.includes(body.lt_airindia_pax_form))return json({error:`lt_airindia_pax_form must be one of: ${AIR_PAX_FORM_MODES.join(', ')}`},400);
+  if('lt_airindia_staff_quiet_hours' in body&&!(typeof body.lt_airindia_staff_quiet_hours==='number'&&body.lt_airindia_staff_quiet_hours>=0.25&&body.lt_airindia_staff_quiet_hours<=48))return json({error:'lt_airindia_staff_quiet_hours must be a number of hours from 0.25 to 48'},400);
   for(const k of ['lt_airindia_office_start','lt_airindia_office_end'])if(k in body&&!(Number.isInteger(body[k])&&body[k]>=0&&body[k]<=24))return json({error:`${k} must be an hour from 0 to 24`},400);
   for(const k of ['lt_airindia_template','lt_airindia_template_lang'])if(k in body&&typeof body[k]!=='string')return json({error:`${k} must be text`},400);
   for(const k of ['lt_flyindo_child_ages','lt_flyindo_ai'])if(k in body&&typeof body[k]!=='boolean')return json({error:`${k} must be true or false`},400);
@@ -28147,6 +28150,9 @@ async function airExtrasSchema(env){
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS lt_airindia_events (client_id INTEGER NOT NULL, phone TEXT NOT NULL, step TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY (client_id,phone,step,day))`).run();
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS lt_airindia_lang (client_id INTEGER NOT NULL, phone TEXT NOT NULL, lang TEXT NOT NULL, PRIMARY KEY (client_id,phone))`).run();
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS lt_airindia_unanswered (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, phone TEXT, question TEXT NOT NULL, topic TEXT, kind TEXT, at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', answer TEXT)`).run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS lt_airindia_staff (client_id INTEGER NOT NULL, conv_id TEXT NOT NULL, last_at TEXT NOT NULL DEFAULT '', handback_at TEXT NOT NULL DEFAULT '', PRIMARY KEY (client_id,conv_id))`).run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS lt_partners (client_id INTEGER NOT NULL, phone TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', by_email TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (client_id,phone))`).run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS lt_partner_ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, phone TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', item TEXT NOT NULL DEFAULT '', tickets INTEGER NOT NULL DEFAULT 0, amount REAL NOT NULL DEFAULT 0, currency TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', due TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '', review TEXT NOT NULL DEFAULT 'review', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`).run();
   _airExtrasReady.set(env.DB,true);
 }
 // One funnel step reached by a customer (counted once per customer per day).
@@ -28232,6 +28238,170 @@ async function airLastInboundAt(env,leadId){
 async function airTeamNote(c,convId,line){
   if(convId&&c.chatwoot_base)await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`,{method:'POST',
     headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},body:JSON.stringify({content:line,message_type:'outgoing',private:true})}).catch(()=>{});
+}
+// ── Staff active → the bot stays quiet (Extras → staff_quiet) ──────────────
+// A teammate's message in the chat — typed, voice, photo or file, from Chatwoot, Chats or the
+// WhatsApp Business app — keeps the bot quiet for lt_airindia_staff_quiet_hours (default 2).
+// "Hand back to bot" ends the quiet at once.
+async function airStaffMark(env,clientId,convId,{handback=false,at=new Date().toISOString()}={}){
+  if(!convId)return;
+  try{await airExtrasSchema(env);
+    await env.DB.prepare(handback
+      ?`INSERT INTO lt_airindia_staff (client_id,conv_id,last_at,handback_at) VALUES (?,?,'',?) ON CONFLICT(client_id,conv_id) DO UPDATE SET handback_at=excluded.handback_at`
+      :`INSERT INTO lt_airindia_staff (client_id,conv_id,last_at,handback_at) VALUES (?,?,?,'') ON CONFLICT(client_id,conv_id) DO UPDATE SET last_at=excluded.last_at`)
+      .bind(Number(clientId),String(convId),at).run();
+  }catch(e){}
+}
+// When a teammate last wrote in this chat (ISO) — '' when not within the quiet hours or handed back since.
+async function airStaffActiveAt(env,c,clientId,{convId,leadId,lead}={}){
+  if(!airExtraOn(c,'staff_quiet'))return '';
+  const since=new Date(Date.now()-airQuietHours(c.lt_airindia_staff_quiet_hours)*3600000).toISOString();
+  let last='',back='';
+  try{await airExtrasSchema(env);
+    if(convId){const r=await env.DB.prepare(`SELECT last_at,handback_at FROM lt_airindia_staff WHERE client_id=? AND conv_id=?`).bind(Number(clientId),String(convId)).first();last=r?.last_at||'';back=r?.handback_at||'';}
+    if(leadId){const r=await env.DB.prepare(`SELECT MAX(ts) AS ts FROM lead_messages WHERE lead_id=? AND sender_type='agent'`).bind(Number(leadId)).first();if((r?.ts||'')>last)last=r.ts;}
+  }catch(e){}
+  if(String(lead?.LastAgentMsgAt||'')>last)last=String(lead.LastAgentMsgAt);
+  return last&&last>=since&&last>back?last:'';
+}
+// The Chatwoot user the bot sends as (its API token's owner): a message from anyone else is a person.
+const _airTokenUser=new Map();
+async function airTokenUserId(c){
+  const key=`${c.chatwoot_base}|${c.chatwoot_token}`;
+  if(_airTokenUser.has(key))return _airTokenUser.get(key);
+  const r=await fetch(`${c.chatwoot_base}/api/v1/profile`,{headers:{api_access_token:c.chatwoot_token}}).catch(()=>null);
+  const id=r?.ok?Number((await r.json().catch(()=>({})))?.id)||0:0;
+  if(id)_airTokenUser.set(key,id);
+  return id;
+}
+// An outgoing Chatwoot message (webhook): a person's? → the chat is marked staff-active.
+// No sender = the WhatsApp Business app on the phone. Text from the token's own user is checked
+// against the bot's recent sends (it may be the bot's own reply); its photos / files are not counted.
+export async function airTrackStaffOutgoing(env,c,clientId,body){
+  const convId=String(body?.conversation?.id||'');
+  if(!convId||body.private||body.message_type!=='outgoing'||body.sender?.type==='agent_bot')return;
+  if(engineIsTemplateMessage(body))return;
+  let person=!body.sender;
+  if(!person&&body.sender?.id&&c.chatwoot_base&&c.chatwoot_token){
+    const me=await airTokenUserId(c).catch(()=>0);
+    if(me&&Number(body.sender.id)!==me)person=true;
+    else if(String(body.content||'').trim()&&!(body.attachments||[]).length){
+      await new Promise(r=>setTimeout(r,Number(env.AIRINDIA_ECHO_WAIT_MS??8000)));
+      person=!engineIsBotEcho(body.content,await engineRecentBotSends(env,clientId,convId));
+    }
+  }
+  if(person)await airStaffMark(env,clientId,convId);
+}
+
+// ── Partners / suppliers (Extras → partners) ───────────────────────────────
+async function airPartnerGet(env,clientId,phone){
+  if(!phone)return null;
+  try{await airExtrasSchema(env);
+    return await env.DB.prepare(`SELECT phone,name,status,note,updated_at FROM lt_partners WHERE client_id=? AND phone=?`).bind(Number(clientId),String(phone).replace(/\D/g,'')).first();
+  }catch(e){return null;}
+}
+async function airPartnerSet(env,clientId,phone,{status,name='',note='',by=''}){
+  const p=String(phone||'').replace(/\D/g,'');
+  if(!p||!AIR_PARTNER_STATUSES.includes(status))return;
+  await airExtrasSchema(env);
+  const now=new Date().toISOString();
+  await env.DB.prepare(`INSERT INTO lt_partners (client_id,phone,name,status,note,by_email,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)
+    ON CONFLICT(client_id,phone) DO UPDATE SET status=excluded.status,name=CASE WHEN excluded.name<>'' THEN excluded.name ELSE lt_partners.name END,
+    note=CASE WHEN excluded.note<>'' THEN excluded.note ELSE lt_partners.note END,by_email=excluded.by_email,updated_at=excluded.updated_at`)
+    .bind(Number(clientId),p,String(name).slice(0,80),status,String(note).slice(0,200),String(by).slice(0,120),now,now).run();
+  // A partner gets no customer follow-ups, alerts or travel-day messages.
+  if(status!=='customer')for(const ph of new Set([String(phone),p,'+'+p]))await airJobCancel(env,clientId,ph,['follow1','follow2','alert','bookcheck','checkin','safetrip']);
+}
+async function airLedgerAdd(env,clientId,phone,name,entries,source){
+  await airExtrasSchema(env);
+  const now=new Date().toISOString();
+  for(const e of entries||[])
+    await env.DB.prepare(`INSERT INTO lt_partner_ledger (client_id,phone,name,item,tickets,amount,currency,status,due,source,review,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,'review',?,?)`)
+      .bind(Number(clientId),String(phone).replace(/\D/g,''),String(name||'').slice(0,80),e.item||'',e.tickets||0,e.amount||0,e.currency||'',e.status||'pending',e.due||'',String(source||'').slice(0,600),now,now).run().catch(()=>{});
+}
+// The AI's read of a message that may be partner talk → {partner, note, entries} (null when unavailable).
+async function airPartnerCheck(env,c,state,text){
+  const p=airPartnerPrompt({text,agency:c.lt_flyindo_agency_name||c.client_name||'',history:state.activeHistory||state.history||[]});
+  const raw=await engineGeminiGenerateWithFallback(env,c,p.system,p.user,{json:true,maxOutputTokens:400,temperature:0.1,caller:'airindia-partner'}).catch(()=>null);
+  return airParsePartnerReply(raw);
+}
+// A partner's message (known, suggested, or just spotted): no reply; a note and ledger entries
+// (each waiting for a person's ✓) for the team. Returns the silent result.
+async function airPartnerTurn(env,c,clientId,state,phone,text,{known=null,check=null}={}){
+  const name=String(state.lead?.Name||'').trim()||known?.name||phone;
+  const r=check||(known&&!airLooksPartnerTalk(text)?null:await airPartnerCheck(env,c,state,text).catch(()=>null));
+  if(!known){
+    await airPartnerSet(env,clientId,phone,{status:'suggested',name,note:r?.note||''});
+    await airTeamNote(c,state.convId,airPartnerNoteText(name,r?.note||'',{suggested:true}));
+  }else if(r?.note&&(r.entries?.length||airLooksPartnerTalk(text)))await airTeamNote(c,state.convId,airPartnerNoteText(name,r.note));
+  if(r?.entries?.length)await airLedgerAdd(env,clientId,phone,name,r.entries,text);
+  return {silent:true,reason:'partner'};
+}
+// GET  /live-travel/airindia/partners → {partners[], ledger[]}
+// POST /live-travel/airindia/partners {phone, status:'partner'|'customer'|'remove', name?}
+// POST /live-travel/airindia/ledger {id, review:'ok'|'dismiss'} | {id, status, amount?, due?} | {phone, item, amount, currency, status, due} (new)
+async function handleAirPartners(request,env){
+  const auth=await ltAuth(request,env); if(!auth)return json({error:'Invalid or expired session'},401);
+  await airExtrasSchema(env);
+  const cid=Number(auth.cid),path=new URL(request.url).pathname;
+  if(request.method==='GET'){
+    const {results:partners}=await env.DB.prepare(`SELECT phone,name,status,note,updated_at FROM lt_partners WHERE client_id=? AND status<>'customer' ORDER BY CASE status WHEN 'suggested' THEN 0 ELSE 1 END,updated_at DESC LIMIT 200`).bind(cid).all();
+    const {results:ledger}=await env.DB.prepare(`SELECT id,phone,name,item,tickets,amount,currency,status,due,source,review,created_at FROM lt_partner_ledger WHERE client_id=? AND review<>'dismissed' ORDER BY CASE review WHEN 'review' THEN 0 ELSE 1 END,CASE status WHEN 'paid' THEN 1 ELSE 0 END,created_at DESC LIMIT 300`).bind(cid).all();
+    return json({partners:partners||[],ledger:ledger||[]});
+  }
+  const body=await request.json().catch(()=>({}));
+  if(path.endsWith('/partners')){
+    const phone=String(body.phone||'').replace(/\D/g,'');
+    if(phone.length<7||phone.length>15)return json({error:'A valid WhatsApp number is required'},400);
+    if(body.status==='remove'){await env.DB.prepare(`DELETE FROM lt_partners WHERE client_id=? AND phone=?`).bind(cid,phone).run();return json({ok:true});}
+    if(!['partner','customer'].includes(body.status))return json({error:'status must be partner, customer or remove'},400);
+    await airPartnerSet(env,cid,phone,{status:body.status,name:String(body.name||'').trim(),by:auth.email||''});
+    return json({ok:true,status:body.status});
+  }
+  const id=Number(body.id);
+  if(!body.id){
+    const phone=String(body.phone||'').replace(/\D/g,'');
+    const item=String(body.item||'').trim().slice(0,80),amount=Number(body.amount)||0;
+    if(!phone||(!item&&!amount))return json({error:'Partner number and an item or amount are required'},400);
+    if(body.status&&!AIR_LEDGER_STATUSES.includes(body.status))return json({error:'Unknown status'},400);
+    const p=await airPartnerGet(env,cid,phone);
+    await airLedgerAdd(env,cid,phone,p?.name||'',[{item,amount,tickets:Math.round(Number(body.tickets)||0),currency:String(body.currency||'').toUpperCase().slice(0,3),status:body.status||'pending',due:/^\d{4}-\d{2}-\d{2}$/.test(String(body.due||''))?body.due:''}],'Added by '+(auth.email||'team'));
+    await env.DB.prepare(`UPDATE lt_partner_ledger SET review='ok' WHERE client_id=? AND id=(SELECT MAX(id) FROM lt_partner_ledger WHERE client_id=?)`).bind(cid,cid).run();
+    return json({ok:true});
+  }
+  if(!Number.isInteger(id)||id<1)return json({error:'id is required'},400);
+  const row=await env.DB.prepare(`SELECT id FROM lt_partner_ledger WHERE id=? AND client_id=?`).bind(id,cid).first();
+  if(!row)return json({error:'Entry not found'},404);
+  const now=new Date().toISOString();
+  if(body.review!=null){
+    if(!['ok','dismiss'].includes(body.review))return json({error:'review must be ok or dismiss'},400);
+    await env.DB.prepare(`UPDATE lt_partner_ledger SET review=?,updated_at=? WHERE id=? AND client_id=?`).bind(body.review==='ok'?'ok':'dismissed',now,id,cid).run();
+  }
+  if(body.status!=null){
+    if(!AIR_LEDGER_STATUSES.includes(body.status))return json({error:'Unknown status'},400);
+    await env.DB.prepare(`UPDATE lt_partner_ledger SET status=?,review='ok',updated_at=? WHERE id=? AND client_id=?`).bind(body.status,now,id,cid).run();
+  }
+  if(body.amount!=null&&Number.isFinite(Number(body.amount)))await env.DB.prepare(`UPDATE lt_partner_ledger SET amount=?,updated_at=? WHERE id=? AND client_id=?`).bind(Math.max(0,Number(body.amount)),now,id,cid).run();
+  if(body.due!=null&&(body.due===''||/^\d{4}-\d{2}-\d{2}$/.test(String(body.due))))await env.DB.prepare(`UPDATE lt_partner_ledger SET due=?,updated_at=? WHERE id=? AND client_id=?`).bind(String(body.due),now,id,cid).run();
+  return json({ok:true});
+}
+// "Hand back to bot": the quiet ends, and the customer's last message (if nobody answered it) gets its reply.
+async function airOnHandBack(env,clientId,lead){
+  const c=await airClientFor(env,clientId);
+  if(!c||!airIsStyle(c)||c.bot_reply_disabled==='Yes')return;
+  const convId=String(lead.ConversationID||'');
+  await airStaffMark(env,clientId,convId,{handback:true});
+  const phone=String(lead.Phone||'');
+  if(!phone||!convId||(await airPartnerGet(env,clientId,phone))?.status==='partner')return;
+  const {results}=await env.DB.prepare(`SELECT role,content,ts FROM lead_messages WHERE lead_id=? ORDER BY ts DESC LIMIT 1`).bind(Number(lead.Id)).all().catch(()=>({results:[]}));
+  const last=results?.[0];
+  if(!last||last.role!=='user'||!String(last.content||'').trim()||Date.now()-Date.parse(last.ts||0)>23*3600000)return;
+  const state=await engineGetLeadState(env,clientId,phone,'Phone');
+  const st={...state,stage:'',lead:{...(state.lead||lead),Handover:'No'},convId};
+  const r=await engineHandleAirIndia(env,c,clientId,st,phone,String(lead.InboxId||''),String(last.content),'text');
+  if(!r?.turn)return;
+  if(r.turn.deliver){const t=await r.turn.deliver();if(typeof t==='string'&&t)await engineDeliverReply(env,c,clientId,convId,t,{mediaType:'text'});}
+  else if(r.turn.text)await engineDeliverReply(env,c,clientId,convId,r.turn.text,{mediaType:'text'});
 }
 // A message outside a live turn: free text inside the 24-hour window; the approved template
 // (Extras → template) outside it; else a private note for the team. Returns 'session' |
@@ -28411,6 +28581,10 @@ async function airRunJob(env,job,p){
     await airReach(env,c,clientId,who,job.kind==='checkin'?airCheckinText(f,p.flight):airSafeTripText());
     return null;
   }
+  // A partner never gets customer messages; a chat a teammate is in gets no automatic ones.
+  const partner=airExtraOn(c,'partners')?await airPartnerGet(env,clientId,phone):null;
+  if(partner&&partner.status!=='customer')return null;
+  if(['follow1','follow2','alert'].includes(job.kind)&&await airStaffActiveAt(env,c,clientId,{convId,leadId:state.leadId,lead:state.lead}))return job.kind==='alert'?{at:Date.now()+Number(env.AIRINDIA_ALERT_EVERY_MS??86400000)}:null;
   if(job.kind==='follow1'||job.kind==='follow2'){
     if(!airExtraOn(c,'followups')||booked||handedOver)return null;
     const st=await airLoad(env,clientId,phone).catch(()=>null);
@@ -28538,6 +28712,19 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
   // Handed to the team (agent request, repeated question, no portal link): the bot stays silent —
   // no reply and no flow — until the team hands the chat back.
   if(state.stage==='human_handover'||state.lead?.Handover==='Yes')return {silent:true};
+  // A partner / supplier (payments, settlements, ticket counts, forwarded fares) never gets the
+  // booking flow: a note and ledger entries for the team instead. A newly spotted one waits for a
+  // person's ✓ ("/partner" or Travel Settings → 🤝 Partners) — the bot stays quiet meanwhile.
+  if(airExtraOn(c,'partners')&&phone){
+    const pr=await airPartnerGet(env,clientId,phone);
+    if(pr&&pr.status!=='customer')return await airPartnerTurn(env,c,clientId,state,phone,text,{known:pr});
+    if(!pr&&!/^[A-Z_]{2,12}:/.test(text)&&airLooksPartnerTalk(text)){
+      const chk=await airPartnerCheck(env,c,state,text).catch(()=>null);
+      if(chk?.partner)return await airPartnerTurn(env,c,clientId,state,phone,text,{check:chk});
+    }
+  }
+  // A teammate wrote in this chat within the quiet hours (Extras → staff_quiet): they have it.
+  if(await airStaffActiveAt(env,c,clientId,{convId,leadId:state.leadId,lead:state.lead}))return {silent:true,reason:'staff-active'};
   // A row of the agency's WhatsApp menu (Travel Settings → 💬 WhatsApp Menu), tapped or its title
   // typed: handled here, the way that row is set up.
   let menuItem=null;
@@ -28764,7 +28951,8 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
     case 'details':{
       const f=airResolvePlaces(d.details),miss=airMissing(f,today);
       if(miss.length){
-        await airSave(env,clientId,phone,{step:'form',muted:false});
+        // What they did send is kept: the next reply ("10/7/2027", "2 adults") only adds to it.
+        await airSave(env,clientId,phone,{step:'form',muted:false,...(f.origin&&f.destination?{partial:f}:{})});
         const t=airMissingText(miss,f);
         return {turn:{...base,text:t}};
       }
@@ -28852,6 +29040,7 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
         if(pk.length&&(taPackagesByKeyword(pk,text).length||taFindPackageInText(pk,text))){const t=await catalogueTurn('packages');if(t)return t;}
       }
       const ai=await airAiTurn(env,c,state,text,lang,clientId).catch(()=>null);
+      if(ai?.kind==='partner'&&airExtraOn(c,'partners')&&phone)return await airPartnerTurn(env,c,clientId,state,phone,text);
       if(ai?.agent&&human)return handoverTurn();
       if(ai?.book)return formTurn();
       if(ai?.known)return backTurn(ai.answer);
@@ -28865,8 +29054,17 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
         headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},body:JSON.stringify({content:line,message_type:'outgoing',private:true})}).catch(()=>{});};
       // In the middle of a booking the flow never stops: a short nudge, then the step again.
       if([...AIR_FLOW_STEPS,'repeat_ask','repeat_date'].includes(keep.step)){
-        await airSave(env,clientId,phone,{...keep,t:stamp});
+        // Two messages in a row (or a long one split in two) get one nudge, not two.
+        const nudged=Number(st?.nudgeAt)&&stamp-Number(st.nudgeAt)<Number(env.AIRINDIA_NUDGE_GAP_MS??90000);
+        await airSave(env,clientId,phone,{...keep,t:stamp,...(nudged?{}:{nudgeAt:stamp})});
         if(ai?.kind==='business')await airUnanswered(env,clientId,phone,text,ai?.topic,'in-booking');
+        if(nudged)return {silent:true,reason:'nudged'};
+        // Waiting for the travel details: one message that says exactly what is still needed.
+        if(keep.step==='form'&&ai?.kind!=='business'){
+          const p=keep.partial,ask=p?airMissingText(airMissing(p,today),p):'';
+          if(ask)return {turn:{...base,text:ask}};
+          return {turn:{...base,text:'',deliver:async()=>{await airSendStep(env,c,clientId,convId,phone,inboxId,keep,{human,lang});return null;}}};
+        }
         const nudge=ai?.kind==='business'?AIR_FLOW_NUDGE_CHECK:AIR_FLOW_NUDGE;
         return {turn:{...base,text:nudge,deliver:async()=>{
           if(ai?.kind==='business')await teamNote(`❓ Asked during the booking, not answered by the bot: "${text.slice(0,300)}"${ai?.topic?` — topic: ${ai.topic}`:''}`);
@@ -36054,6 +36252,11 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         // Delayed so that if this is the bot's own reply echoing back, its turn has finished
         // writing ConvHistory/D1 and the echo is recognised and skipped. Tracking reads
         // ConvHistory before Leadvyne v2 appends this message to it (+ Chats thread, + promises → facts).
+        // Airindia → staff active: the bot stays quiet in this chat for a while (any message type).
+        if(ltLiveAgencyEnabled(c)){
+          const airWork=ltTravelSettingsStored(env,clientId,c).then(t=>{const cc={...c,...t};return airIsStyle(cc)&&airExtraOn(cc,'staff_quiet')?airTrackStaffOutgoing(env,cc,clientId,body):null;}).catch(()=>{});
+          if(ctx?.waitUntil) ctx.waitUntil(airWork); else await airWork;
+        }
         const work=new Promise(r=>setTimeout(r, 8000))
           .then(()=>engineTrackHumanAgentReply(env, clientId, body, at, c).catch(()=>{}))
           .then(()=>engineV2On(c)?engineV2HandleStaffMessage(env, c, clientId, body):engineRecordStaffReply(env, c, clientId, body)).catch(()=>{});
@@ -36063,6 +36266,17 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     }
   }
 
+  // Airindia: a private note "/partner" or "/customer" decides a spotted partner chat.
+  if(body.private && body.message_type==='outgoing' && /^\s*\/(partner|customer)\b/i.test(String(body.content||'')) && ltLiveAgencyEnabled(c)){
+    const cc={...c,...await ltTravelSettingsStored(env,clientId,c).catch(()=>({}))};
+    const ph=String(body.conversation?.meta?.sender?.phone_number||'').replace(/\D/g,'');
+    if(airIsStyle(cc)&&ph){
+      const status=/^\s*\/partner/i.test(body.content)?'partner':'customer';
+      await airPartnerSet(env,clientId,ph,{status,name:String(body.conversation?.meta?.sender?.name||''),by:String(body.sender?.email||body.sender?.name||'')});
+      await airTeamNote(cc,String(body.conversation?.id||''),status==='partner'?'✅ Saved as a partner — the bot will not reply in this chat. Payment updates go to 🤝 Partners → Ledger.':'✅ Saved as a customer — the bot replies here as usual.');
+      return json({ok:true,handled:'airindia-partner-'+status});
+    }
+  }
   // Leadvyne v2: a private note starting "/bot" is a hidden instruction for this chat.
   if(body.private && engineV2On(c)){
     const note=engineParseStaffNote(body);
@@ -36514,6 +36728,11 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         if(airTurn.reason==='not-in-scope'){
           await logEngineSkip(env,clientId,phone,convId,'airindia-not-in-scope','not in the prompt, knowledge base or catalogues — no reply, waiting for the next question (team note added)');
           return json({ok:true,skipped:'airindia-not-in-scope',lead_collected:true});
+        }
+        const why={'staff-active':'a teammate wrote in this chat recently — the bot stays quiet (Extras → Staff active)','partner':'partner / supplier chat — no booking flow (team note added)','nudged':'second message in a row — one nudge already sent'}[airTurn.reason];
+        if(why){
+          await logEngineSkip(env,clientId,phone,convId,`airindia-${airTurn.reason}`,why);
+          return json({ok:true,skipped:`airindia-${airTurn.reason}`,lead_collected:true});
         }
         await logEngineSkip(env,clientId,phone,convId,'airindia-handed-over','chat is with the team — saved to Chats, no bot reply');
         return json({ok:true,skipped:'airindia-handed-over',lead_collected:true});
@@ -53506,6 +53725,7 @@ export default {
       else if(url.pathname==='/live-travel/travel-flow' && ['GET','PUT'].includes(request.method)){ res=await handleLtTravelFlow(request,env); }
       else if(url.pathname==='/live-travel/travel-settings' && ['GET','PUT'].includes(request.method)){ res=await handleLtTravelSettings(request,env); }
       else if(url.pathname==='/live-travel/airindia/form' && ['GET','POST'].includes(request.method)){ res=await handleAirFormStatus(request,env); }
+      else if(['/live-travel/airindia/partners','/live-travel/airindia/ledger'].includes(url.pathname) && (request.method==='POST'||(request.method==='GET'&&url.pathname.endsWith('/partners')))){ res=await handleAirPartners(request,env); }
       else if((url.pathname==='/live-travel/airindia/report' && request.method==='GET')||(['/live-travel/airindia/unanswered','/live-travel/airindia/template'].includes(url.pathname) && request.method==='POST')){ res=await handleAirReport(request,env); }
       // 📲 Travel CRM tools (travel-crm.js): the account's WhatsApp numbers, and replies typed in the
       // WhatsApp Business app (Meta smb_message_echoes — signature-verified, every account).

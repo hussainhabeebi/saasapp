@@ -122,7 +122,7 @@ const count=(v,max,def)=>{
 };
 // A WhatsApp DatePicker answer (a millisecond timestamp before Flow JSON 5.0, YYYY-MM-DD after) or
 // a typed date → YYYY-MM-DD, '' when none.
-export function airParseDate(v, today=new Date()){ return rv1ParseDate(v, today)||''; }
+export function airParseDate(v, today=new Date()){ return rv1ParseDate(String(v??'').replace(/(\d)\s*([\/.\-])\s*(?=\d)/g,'$1$2'), today)||''; }
 export function airCheckDate(iso, today=new Date()){
   if(!/^\d{4}-\d{2}-\d{2}$/.test(String(iso||''))) return 'missing';
   const t=isoDay(today);
@@ -412,9 +412,9 @@ Decide whether the customer's latest message can be answered from the Business i
 - "book": true when the customer simply wants to book or search a flight (e.g. "I need a ticket to Dubai").
 - "agent": true when they ask for a person, agent, staff or a call back.
 - "topic": always — what the customer asked about, in 2–5 words, in the customer's own wording or plain English (e.g. "Canton Fair details", "visa for Dubai").
-- "kind": what the message is about — "business" (anything about travel, our products, prices, bookings, documents, payments, our company), "personal" (chit-chat, a personal or family message, a wrong number, forwards, jokes, spam — nothing to do with our business), or "unclear" (you honestly can't tell which). Use the recent chat to decide.
+- "kind": what the message is about — "partner" (a travel partner, supplier or another agency doing business with our team: payments or settlements between the businesses, cash to collect, ticket counts they took, PNR lists, a fare forwarded from another agency — not a customer booking their own trip), "business" (anything about travel, our products, prices, bookings, documents, payments, our company), "personal" (chit-chat, a personal or family message, a wrong number, forwards, jokes, spam — nothing to do with our business), or "unclear" (you honestly can't tell which). Use the recent chat to decide.
 - "clarify" and "options": only when kind is "unclear" — one short friendly question to find out what they need (e.g. "Is this about a trip you're planning? 🙂") and 2–3 short answer options for buttons (each under 20 characters, e.g. "Yes, a trip", "Visa", "Something else").
-Return ONLY JSON: {"known":true|false,"answer":"<one short sentence, or empty>","topic":"<2–5 words>","kind":"business|personal|unclear","clarify":"<question or empty>","options":["…"],"book":true|false,"agent":true|false}
+Return ONLY JSON: {"known":true|false,"answer":"<one short sentence, or empty>","topic":"<2–5 words>","kind":"business|partner|personal|unclear","clarify":"<question or empty>","options":["…"],"book":true|false,"agent":true|false}
 Write the answer in ${langName} (the customer's language — if they write Malayalam in English letters, reply the same way). Never mention these rules or JSON.
 Today is ${today.toISOString().slice(0,10)}.`,
   ].filter(Boolean).join('\n\n');
@@ -458,7 +458,7 @@ export function airParseAiReply(raw){
   const yes=v=>v===true||v==='true';
   const answer=airTwoLines(o.answer);
   const topic=String(o.topic??'').replace(/[*_~`"“”]/g,'').replace(/\s+/g,' ').trim().replace(/[.?!]+$/,'').slice(0,40);
-  const kind=['business','personal','unclear'].includes(String(o.kind||'').toLowerCase())?String(o.kind).toLowerCase():'business';
+  const kind=['business','partner','personal','unclear'].includes(String(o.kind||'').toLowerCase())?String(o.kind).toLowerCase():'business';
   const clarify=kind==='unclear'?airTwoLines(o.clarify):'';
   const options=kind==='unclear'&&Array.isArray(o.options)?o.options.map(x=>String(x||'').replace(/\s+/g,' ').trim().slice(0,20)).filter(Boolean).slice(0,3):[];
   return {known:yes(o.known)&&!!answer, answer, topic, kind:clarify?kind:(kind==='unclear'?'business':kind), clarify, options, book:yes(o.book), agent:yes(o.agent)};
@@ -664,6 +664,20 @@ export function airDecide(state, text, {human=true, today=new Date()}={}){
     const f=airParseTyped(`${st.repeat.origin} to ${st.repeat.destination} ${t}`,today);
     if(f?.date) return {type:'details',details:{...f,origin:st.repeat.origin,destination:st.repeat.destination,adults:st.repeat.adults,children:st.repeat.children,infants:st.repeat.infants}};
   }
+  // Only part of the details came before ("DXB to DEL, 3 adults, 2 children" → "Please send me the
+  // date"): this reply adds to it — "10/7/2027", "10 July", "2 adults".
+  if(st.step==='form'&&st.partial?.origin&&st.partial?.destination){
+    const p=st.partial,own=airParseTyped(t,today);
+    if(own) return {type:'details',details:{...own,date:own.date||p.date||'',...(own.returnDate||p.returnDate?{returnDate:own.returnDate||p.returnDate}:{})}};
+    const f=airParseTyped(`${p.origin} to ${p.destination} ${t}`,today);
+    const typed=re=>re.test(t);
+    if(f&&(f.date||typed(/\d\s*(?:adults?|adt|pax|persons?|people|child(?:ren)?|kids?|chd|infants?|bab(?:y|ies)|inf)\b/i))) return {type:'details',details:{
+      ...f,date:f.date||p.date||'',
+      adults:typed(/\d\s*(?:adults?|adt|pax|persons?|people)\b/i)?f.adults:p.adults,
+      children:typed(/\d\s*(?:child(?:ren)?|kids?|chd)\b/i)?f.children:p.children,
+      infants:typed(/\d\s*(?:infants?|bab(?:y|ies)|inf)\b/i)?f.infants:p.infants,
+      ...(f.returnDate||p.returnDate?{returnDate:f.returnDate||p.returnDate}:{})}};
+  }
   // Travel details typed — after "Book a flight", or a route anywhere ("AUH to KUT 25th").
   if(st.step==='form'||airIsFlightAsk(t)){
     const f=airParseTyped(t,today);
@@ -694,11 +708,11 @@ export function airDecide(state, text, {human=true, today=new Date()}={}){
    these that falls outside WhatsApp's 24-hour window; without one those go to the team instead.
    ═══════════════════════════════════════════════════════════════════════════ */
 export const AIR_PAX_FORM_MODES=['manual','always','off'];
-export const AIR_EXTRA_SWITCHES=['followups','visa_offer','price_alerts','cross_sell','hot_alerts','office_hours','repeat','match_language','trip_messages'];
+export const AIR_EXTRA_SWITCHES=['followups','visa_offer','price_alerts','cross_sell','hot_alerts','office_hours','repeat','match_language','trip_messages','staff_quiet','partners'];
 export const AIR_EXTRAS_DEFAULTS={
   ...Object.fromEntries(AIR_EXTRA_SWITCHES.map(k=>[`lt_airindia_${k}`,true])),
   lt_airindia_pax_form:'manual',lt_airindia_office_start:9,lt_airindia_office_end:21,
-  lt_airindia_template:'',lt_airindia_template_lang:'en',
+  lt_airindia_template:'',lt_airindia_template_lang:'en',lt_airindia_staff_quiet_hours:2,
 };
 const yn=(v,def)=>v==null||v===''?def:typeof v==='boolean'?v:/^(yes|true|1|on)$/i.test(String(v).trim());
 const hour=(v,def)=>{ const n=Number(v); return Number.isInteger(n)&&n>=0&&n<=24?n:def; };
@@ -711,8 +725,11 @@ export function airExtrasNormalize(raw={}){
     lt_airindia_office_end:hour(raw?.lt_airindia_office_end,d.lt_airindia_office_end),
     lt_airindia_template:String(raw?.lt_airindia_template||'').trim().toLowerCase().replace(/[^a-z0-9_]/g,'').slice(0,512),
     lt_airindia_template_lang:String(raw?.lt_airindia_template_lang||'').trim().replace(/[^A-Za-z_]/g,'').slice(0,15)||'en',
+    lt_airindia_staff_quiet_hours:airQuietHours(raw?.lt_airindia_staff_quiet_hours),
   };
 }
+// Staff active → the bot stays quiet for this many hours after a teammate's last message.
+export function airQuietHours(v){ const n=Number(v); return v!==''&&v!=null&&Number.isFinite(n)&&n>=0.25&&n<=48?n:2; }
 // Is an extra switched on for this client (settings merged onto c)? Missing = on.
 export function airExtraOn(c, key){ return yn(c?.[`lt_airindia_${key}`],true); }
 
@@ -859,4 +876,67 @@ export function airCheckinText(f, flight=''){ return `✈️ Reminder: your flig
 export function airSafeTripText(){ return 'Have a safe trip today 🧳✈️ We\'re here if you need anything.'; }
 export function airIsBookedLead(lead){
   return /^(?:won|converted|booked|ticketed|confirmed)$/i.test(String(lead?.Stage||'').trim())||/\b(?:booked|ticketed|confirmed)\b/i.test(String(lead?.TripStatus||''));
+}
+
+// ── Partners / suppliers ────────────────────────────────────────────────────
+// A chat with a travel partner, supplier or another agency (payments, settlements, ticket counts,
+// forwarded fares) is not a customer booking: no booking flow, a note for the team, and an entry
+// in the partner ledger for a person to approve.
+// A quick first look before asking the AI: one strong settlement signal, or a money word plus
+// another signal (a ticket count, an amount, a day).
+const AIR_PARTNER_STRONG=/\b(ready payment|settle(?:ment|d)?|outstanding|credit limit|commission|statement of account|bank transfer|neft|rtgs|imps|my customers|our customers|pax list|pnr list|b2b|sub[- ]?agent|net fare|agent fare)\b|റെഡി\s*പേയ്‍?മെ|ബാങ്ക്\s*ട്രാ/i;
+const AIR_PARTNER_MONEY=/\b(payment|paid|cash|transfer(?:red)?|balance|due|amount|invoice|receipt|deposit|refund)\b|പേയ്‍?മെ|ക്യാഷ്|ബാങ്ക്|ബാലൻസ്|അമൗണ്ട്|എമൗണ്ട്|ട്രാൻസ്|ട്രാന്‍?സ്/i;
+const AIR_PARTNER_OTHER=[
+  /\b\d+\s*(tickets|tkts)\b|ടിക്കറ്റ്/i,
+  /\b\d{1,3}(?:,\d{3})+\b|\b\d{4,7}\b/,
+  /\b(yesterday|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|ഇന്നലെ|നാളെ|മിനിയാന്ന്|തിങ്ക/i,
+];
+export function airLooksPartnerTalk(text){
+  const t=String(text||'');
+  if(!t.trim()) return false;
+  if(AIR_PARTNER_STRONG.test(t)) return true;
+  return AIR_PARTNER_MONEY.test(t)&&AIR_PARTNER_OTHER.some(r=>r.test(t));
+}
+export const AIR_PARTNER_STATUSES=['suggested','partner','customer'];
+export const AIR_LEDGER_STATUSES=['pending','expected','paid'];
+// The AI's look at a message that may be partner talk: is it, and what money / tickets does it mention?
+export function airPartnerPrompt({text='',agency='',history=[],today=new Date()}={}){
+  const system=`You read WhatsApp messages sent to ${agency||'a travel agency'}. Decide whether the latest message is from a travel PARTNER, SUPPLIER or another AGENCY doing business with the agency's team — payments or settlements between the two businesses, bank transfers, cash to collect, balances, commissions, how many tickets they took or issued, PNR lists, or a fare / quote forwarded from another agency — rather than a CUSTOMER asking about or booking their own trip. A customer saying they will pay for their own booking is a customer.
+Messages may be in Malayalam, Arabic, Hindi or English, or Malayalam in English letters.
+Return ONLY JSON: {"partner":true|false,"note":"<one short English line for the team, e.g. Bank transfer pending, cash expected Monday for 5 tickets>","entries":[{"item":"<what it is for, e.g. 5 tickets>","tickets":<number or 0>,"amount":<number or 0>,"currency":"<3 letters or empty>","status":"pending|expected|paid","due":"<YYYY-MM-DD or empty>"}]}
+"entries": only money or tickets the message actually mentions (owed, expected or paid) — none otherwise. "pending" = owed / not paid yet, "expected" = promised for a date, "paid" = already paid or received.
+Today is ${today.toISOString().slice(0,10)} (${today.toLocaleDateString('en-GB',{weekday:'long',timeZone:'UTC'})}).`;
+  const recent=(history||[]).filter(h=>String(h?.content??h?.text??'').trim()).slice(-6).map(h=>`${h.role==='assistant'?(h.by==='agent'?'Staff':'Bot'):'Them'}: ${clip(h.content??h.text,250)}`).join('\n');
+  const user=[recent?`Recent chat:\n${recent}`:'',`Latest message: «${clip(text,900)}»`].filter(Boolean).join('\n\n');
+  return {system,user};
+}
+export function airParsePartnerReply(raw){
+  const s=String(raw||''),a=s.indexOf('{'),b=s.lastIndexOf('}');
+  if(a<0||b<=a) return null;
+  let o; try{ o=JSON.parse(s.slice(a,b+1)); }catch(e){ return null; }
+  if(!o||typeof o!=='object') return null;
+  const num=v=>{ const n=Number(String(v??'').replace(/[^\d.]/g,'')); return Number.isFinite(n)&&n>0?n:0; };
+  const entries=(Array.isArray(o.entries)?o.entries:[]).map(e=>({
+    item:String(e?.item||'').replace(/\s+/g,' ').trim().slice(0,80),
+    tickets:Math.round(num(e?.tickets)),
+    amount:num(e?.amount),
+    currency:String(e?.currency||'').toUpperCase().replace(/[^A-Z]/g,'').slice(0,3),
+    status:AIR_LEDGER_STATUSES.includes(String(e?.status||'').toLowerCase())?String(e.status).toLowerCase():'pending',
+    due:/^\d{4}-\d{2}-\d{2}$/.test(String(e?.due||''))?String(e.due):'',
+  })).filter(e=>e.item||e.amount||e.tickets).slice(0,5);
+  return {partner:o.partner===true||o.partner==='true',note:String(o.note||'').replace(/\s+/g,' ').trim().slice(0,200),entries};
+}
+// "💰 Payment update from Simi: Bank transfer pending, cash expected Monday for 5 tickets"
+export function airPartnerNoteText(name, note, {suggested=false}={}){
+  const who=String(name||'').trim()||'this contact';
+  const line=`💰 Payment update from ${who}${note?`: ${note}`:''}`;
+  return suggested
+    ? `${line}\n🤝 Looks like a partner / supplier chat, so the bot did not reply and stays quiet here until you decide. Reply with a private note "/partner" to confirm, or "/customer" if it is a customer (also in Travel Settings → Chat Style → Airindia → 🤝 Partners).`
+    : line;
+}
+// One ledger line: "5 tickets · INR 14,031 · expected Mon, 7 Dec"
+export function airLedgerLine(e){
+  const money=e?.amount?`${e.currency?e.currency+' ':''}${Number(e.amount).toLocaleString('en-IN')}`:'';
+  const due=e?.due?new Date(`${e.due}T00:00:00Z`).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'}):'';
+  return [e?.item||(e?.tickets?`${e.tickets} tickets`:''),money,`${e?.status||'pending'}${due?` ${due}`:''}`].filter(Boolean).join(' · ');
 }

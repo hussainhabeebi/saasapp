@@ -102,7 +102,7 @@ class D1Statement {
 class D1Database { constructor(){this.db=new DatabaseSync(':memory:');} prepare(sql){return new D1Statement(this.db,sql);} }
 
 test('worker: greeting → Booking → form → search card → portal; short answers; out of scope → silent', async()=>{
-  const env={DB:new D1Database(),GEMINI_API_KEY:'k',AIRINDIA_FLOW_DELAY_MS:5},realFetch=globalThis.fetch,meta=[],chatwoot=[],prompts=[];
+  const env={DB:new D1Database(),GEMINI_API_KEY:'k',AIRINDIA_FLOW_DELAY_MS:5,AIRINDIA_NUDGE_GAP_MS:0},realFetch=globalThis.fetch,meta=[],chatwoot=[],prompts=[];
   let aiReply=null;
   globalThis.fetch=async(url,opts={})=>{
     const u=String(url);
@@ -158,7 +158,11 @@ test('worker: greeting → Booking → form → search card → portal; short an
     // Personal chat during the booking: still back to the flow, no team note.
     aiReply={known:false,answer:'',kind:'personal',book:false,agent:false};
     r=await engineHandleAirIndia(env,c,9,state,phone,'','haha my brother says hi','text');
-    assert.equal(r.turn.text, "Let's continue with your booking 🙂👇");
+    // Waiting for the travel details: just the form again (one message, no separate nudge).
+    cw=chatwoot.length;
+    assert.equal(r.turn.text, '');
+    await r.turn.deliver();
+    assert.match(chatwoot.slice(cw).map(x=>x.body).join('\n')+JSON.stringify(meta.slice(-1)), /where from|Book now/);
     aiReply={known:true,answer:'Yes, 30 kg checked baggage.',book:false,agent:false};
     r=await engineHandleAirIndia(env,c,9,state,phone,'','and baggage?','text');
     assert.equal(r.turn.text, 'Yes, 30 kg checked baggage.');
