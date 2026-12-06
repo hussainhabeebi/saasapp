@@ -182,6 +182,21 @@ export async function aiCanTurnOnChannel(env, c, inboxId, now=Date.now()){
   }catch(e){ return null; }
 }
 
+// Admin → Clients cards: status of every client in one D1 read. clients: client rows (plan fields).
+// Returns {[id]: {status, policy, free_until, admin_enabled}}. Clients with no ai_reply_access row
+// are 'legacy' (AI Reply on, no plan rules) and are left out to keep the answer small.
+export async function aiReplyOverview(env, clients, now=Date.now()){
+  await aiAccessEnsure(env);
+  const {results}=await env.DB.prepare(`SELECT * FROM ai_reply_access`).all();
+  const byId=new Map((clients||[]).map(c=>[Number(c.Id), c]));
+  const out={};
+  for(const row of results||[]){
+    const d=aiReplyDecide(row, byId.get(Number(row.client_id))||{}, now);
+    out[row.client_id]={status:d.status, policy:row.policy==='v1'?'new':'legacy', free_until:d.free_until||null, admin_enabled:Number(row.admin_enabled)!==0};
+  }
+  return out;
+}
+
 // Status for the admin panel and the client's own dashboard.
 export async function aiReplyStatus(env, c, now=Date.now()){
   const row=await aiAccessRow(env, c.Id);

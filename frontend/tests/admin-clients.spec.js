@@ -90,3 +90,32 @@ test('delete needs the exact name and removes the card', async ({ page }) => {
   await page.locator('#card-2 [data-delete]').click();
   await expect(page.locator('#delete-modal-info')).toContainText('live Stripe subscription');
 });
+
+test('AI agents per client: card chip, quick Off/On, filter tile, dashboard banner setting', async ({ page }) => {
+  let overview = { 2: { status: 'expired', policy: 'new', admin_enabled: true } };
+  const calls = await login(page, (p, body) => {
+    if (p === '/admin/ai-reply/overview') return { json: { ok: true, clients: overview } };
+    if (p === '/admin/ai-reply' && body) return { json: { ok: true, status: body.action === 'disable' ? 'off' : 'legacy', policy: 'legacy', admin_enabled: body.action !== 'disable', channels_used: 0, log: [] } };
+    return null;
+  });
+  await expect(page.locator('#card-2')).toContainText('Trial expired');
+  page.on('dialog', (d) => d.accept());
+  await page.locator('#card-1 [data-ai-card]').click();
+  await expect(page.locator('#card-1')).toContainText('AI agents off');
+  expect(calls.find((c) => c.path === '/admin/ai-reply')?.body).toMatchObject({ client_id: 1, action: 'disable' });
+  await page.locator('#cl-summary [data-quick="ai_off"]').click();
+  await expect(page.locator('.client-card')).toHaveCount(1);
+  await page.locator('#cl-summary [data-quick="ai_off"]').click();
+  await page.locator('#card-1 [data-ai-card]').click();
+  await expect(page.locator('#card-1')).not.toContainText('AI agents off');
+
+  await page.locator('#card-3 .btn-edit[data-id]').click();
+  await page.locator('#e-dashboard-notice').selectOption('custom');
+  await page.locator('#btn-save-modal').click();
+  await expect(page.locator('#save-status')).toContainText('Type the custom message');
+  await page.locator('#e-dashboard-notice-text').fill('Payment pending — AI paused');
+  await page.locator('#btn-save-modal').click();
+  await expect(page.locator('#save-status')).toContainText('Saved');
+  const patch = calls.filter((c) => c.path.includes('/records') && c.body && String(c.body.Id) === "3").pop();
+  expect(patch.body).toMatchObject({ dashboard_notice: 'custom', dashboard_notice_text: 'Payment pending — AI paused' });
+});
