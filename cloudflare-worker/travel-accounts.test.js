@@ -207,3 +207,127 @@ test('bank matching: card / transfer money ↔ statement lines by amount, date a
   assert.equal(m.matched,1); assert.equal(m.left_money,0);
   const tr=(await call('acc@x.com','GET','/travel-acc/trip?id=101')).body; assert.equal(tr.money.find(x=>x.id===a.id).bank_line_id,1);
 });
+
+/* ── professional features ── */
+import {tfBspParse,tfBspRecon,tfPlanReminders,tfOwnerSummary,tfYearEnd} from './travel-accounts-pro.js';
+import {tfLoad as tfLoadAll} from './travel-accounts.js';
+
+function r2(){ const m=new Map(); return {put:async(k,v,o)=>{ m.set(k,{v,o}); }, get:async k=>m.has(k)?{body:m.get(k).v}:null, _m:m}; }
+
+test('wallet, payment plan + ageing, margin, bill check, fx supplier, agent credit, expenses, blocks', async()=>{
+  const t=env0(), {call}=t; t.env.UMRAH_DOCS=r2();
+  await call('boss@x.com','POST','/travel-acc/settings',{settings:{roles:{'acc@x.com':'accounts'}, min_margin_pct:15, bill_tolerance_pct:2, expense_over:500, commission:{on:true, pct:10}}});
+  // Cancelled trip 103: 1000 received, 600 kept as customer credit.
+  await call('boss@x.com','POST','/travel-acc/money',{trip_id:103,kind:'receipt',amount:1000,date:day(-5)});
+  const rf=(await call('boss@x.com','POST','/travel-acc/money',{trip_id:103,kind:'refund',amount:600,method:'Customer credit',note:'Kept for next trip'})).body;
+  assert.equal(rf.status,'posted');
+  // Same customer books again (same phone) — trip 104 from the copy.
+  t.trips.push({Id:104, client_name:'Omar Q', client_phone:'55503333', package_name:'Georgia', departure_date:day(30), status:'confirmed', pax:1, sell_price:2000, cost_price:1800});
+  let tr=(await call('boss@x.com','GET','/travel-acc/trip?id=104')).body;
+  assert.equal(tr.wallet,600);
+  await call('boss@x.com','POST','/travel-acc/lines',{trip_id:104,kind:'sale',amount:2000});
+  assert.equal((await call('boss@x.com','POST','/travel-acc/money',{trip_id:104,kind:'receipt',amount:700,method:'Customer credit'})).status,400);
+  assert.equal((await call('boss@x.com','POST','/travel-acc/money',{trip_id:104,kind:'receipt',amount:600,method:'Customer credit'})).body.status,'posted');
+  tr=(await call('boss@x.com','GET','/travel-acc/trip?id=104')).body; assert.equal(tr.wallet,0); assert.equal(tr.summary.balance,1400);
+  // Cash book leaves customer credit out.
+  const cb=(await call('boss@x.com','GET','/travel-acc/report?kind=cashbook')).body; assert.ok(!cb.rows.some(r=>r.method==='Customer credit'));
+  // Payment plan: two instalments, the first already late.
+  const pl=(await call('boss@x.com','POST','/travel-acc/plan',{trip_id:104, items:[{due:day(-40),amount:1000},{due:day(10),amount:1000}]})).body;
+  assert.equal(pl.plan.items[0].status,'part'); assert.equal(pl.plan.items[0].open,400); assert.ok(pl.plan.items[0].overdue_days>=40);
+  const age=(await call('boss@x.com','GET','/travel-acc/report?kind=ageing')).body;
+  const row=age.rows.find(r=>r.trip_id===104); assert.equal(row.d60,400); assert.equal(row.current,1000);
+  const ex=(await call('boss@x.com','GET','/travel-acc/report?kind=exceptions')).body.rows;
+  assert.ok(ex.some(e=>e.kind==='instalment_late'&&e.trip_id===104));
+  // Cost with an expected price: bill 5% over → flagged; paying the supplier needs a confirm.
+  const cl=(await call('acc@x.com','POST','/travel-acc/lines',{trip_id:104,kind:'cost',amount:1890,expected:1800,supplier_name:'Tbilisi DMC'})).body;
+  assert.equal(cl.bill_ok,0);
+  assert.ok((await call('boss@x.com','GET','/travel-acc/report?kind=exceptions')).body.rows.some(e=>e.kind==='bill_diff'));
+  assert.ok((await call('boss@x.com','GET','/travel-acc/report?kind=exceptions')).body.rows.some(e=>e.kind==='low_margin'));   // 110/2000 = 5.5% < 15%
+  const sup=(await call('boss@x.com','GET','/travel-acc/suppliers')).body.rows.find(s=>s.name==='Tbilisi DMC');
+  const p1=await call('boss@x.com','POST','/travel-acc/money',{kind:'supplier_payment',supplier_id:sup.id,amount:1890});
+  assert.equal(p1.status,409); assert.equal(p1.body.code,'bill_diff');
+  assert.equal((await call('acc@x.com','POST','/travel-acc/lines/bill-accept',{id:cl.id})).status,200);
+  assert.equal((await call('boss@x.com','POST','/travel-acc/money',{kind:'supplier_payment',supplier_id:sup.id,amount:1890})).status,200);
+  // Foreign-currency supplier: billed USD 1000 @ 3.64, paid USD 1000 @ 3.60 → 40 exchange gain.
+  await call('acc@x.com','POST','/travel-acc/suppliers',{name:'NY Hotels',currency:'USD'});
+  const ny=(await call('boss@x.com','GET','/travel-acc/suppliers')).body.rows.find(s=>s.name==='NY Hotels');
+  await call('acc@x.com','POST','/travel-acc/lines',{trip_id:101,kind:'cost',supplier_id:ny.id,fc_currency:'USD',fc_amount:1000,fx_rate:3.64});
+  await call('acc@x.com','POST','/travel-acc/money',{kind:'supplier_payment',supplier_id:ny.id,fc_currency:'USD',fc_amount:1000,fx_rate:3.6});
+  const led=(await call('boss@x.com','GET','/travel-acc/supplier?id='+ny.id)).body;
+  assert.equal(led.fx_diff,40); assert.equal(led.balance,0);
+  // B2B agent with a 1000 credit limit: a sale from sales staff that would go over waits for a manager.
+  await call('boss@x.com','POST','/travel-acc/agents',{name:'Doha Partners', credit_limit:1000, commission_pct:5});
+  await call('boss@x.com','POST','/travel-acc/trip/meta',{id:102, agent:'Doha Partners'});
+  const ag=(await call('sales@x.com','POST','/travel-acc/lines',{trip_id:102,kind:'sale',amount:1500})).body;
+  assert.equal(ag.status,'pending'); assert.match(ag.message,/credit limit/);
+  const agents=(await call('boss@x.com','GET','/travel-acc/agents')).body.rows; assert.equal(agents[0].name,'Doha Partners');
+  // Office expense over 500 from accounts → approval; approved → branch net.
+  const e=(await call('acc@x.com','POST','/travel-acc/expenses',{category:'rent',amount:3000,payee:'Landlord'})).body;
+  assert.equal(e.status,'pending'); assert.match(e.no,/^TEX-/);
+  const ap=(await call('boss@x.com','GET','/travel-acc/approvals')).body.rows; assert.ok(ap.some(a=>a.type==='expense'));
+  assert.equal((await call('boss@x.com','POST','/travel-acc/approvals/decide',{type:'expense',id:e.id,decision:'approve'})).status,200);
+  const bn=(await call('boss@x.com','GET','/travel-acc/report?kind=branch_net')).body; assert.equal(bn.totals.expenses,3000);
+  // Block: 2000 advance for 4 rooms, one used, release passed → write off what is left.
+  const blk=(await call('boss@x.com','POST','/travel-acc/blocks',{supplier_name:'Makkah Hotel',name:'Ramadan block',package:'Umrah Ramadan',depart_date:day(-3),release_date:day(-20),units:4,unit_cost:500})).body;
+  const mh=(await call('boss@x.com','GET','/travel-acc/suppliers')).body.rows.find(s=>s.name==='Makkah Hotel');
+  await call('boss@x.com','POST','/travel-acc/money',{kind:'supplier_payment',supplier_id:mh.id,amount:2000,block_id:blk.id,date:day(-30)});
+  await call('acc@x.com','POST','/travel-acc/lines',{trip_id:102,kind:'cost',supplier_id:mh.id,amount:500,block_id:blk.id});
+  let bl=(await call('boss@x.com','GET','/travel-acc/blocks')).body.rows[0]; assert.equal(bl.advance_left,1500); assert.equal(bl.units_left,3); assert.equal(bl.expired,true);
+  const wo=(await call('boss@x.com','POST','/travel-acc/blocks/writeoff',{id:blk.id})).body; assert.equal(wo.written_off,1500);
+  assert.equal((await call('boss@x.com','GET','/travel-acc/supplier?id='+mh.id)).body.balance,0);
+  // Attachment on the expense.
+  const up=(await call('acc@x.com','POST','/travel-acc/files',{entity:'expense',entity_id:e.id,name:'rent.pdf',type:'application/pdf',data:Buffer.from('%PDF-1.4 test').toString('base64')})).body;
+  assert.ok(up.id); assert.equal((await call('acc@x.com','GET',`/travel-acc/files?entity=expense&id=${e.id}`)).body.rows.length,1);
+  // Reports all answer.
+  for(const k of ['quote_vs_actual','commission','departure_pl','yoy','customers','year_end','expenses','blocks','agents']){ const r=await call('boss@x.com','GET','/travel-acc/report?kind='+k); assert.equal(r.status,200,k); }
+  assert.equal((await call('acc@x.com','GET','/travel-acc/report?kind=commission')).status,403);
+  const exp=(await call('boss@x.com','GET','/travel-acc/export?kind=money')).body; assert.ok(exp.rows.length>=5);
+  const cust=(await call('boss@x.com','GET','/travel-acc/report?kind=customers')).body; const om=cust.rows.find(r=>r.name==='Omar Q'); assert.equal(om.trips,1); assert.equal(om.cancelled,1);
+  // Books: wallet, fx, write-off and expenses post and balance.
+  await accLedgerEnsureSchema(t.env); await t.env.DB.prepare(`INSERT OR IGNORE INTO acc_settings (client_id, base_currency, updated_at) VALUES (7,'QAR','x')`).run();
+  const st=(await call('boss@x.com','POST','/travel-acc/settings',{settings:{ledger:true}})).body; assert.ok(!st.sync?.error, JSON.stringify(st.sync));
+  const rows=(await t.env.DB.prepare(`SELECT j.source_type, SUM(l.debit) d, SUM(l.credit) c FROM acc_journals j JOIN acc_journal_lines l ON l.journal_id=j.id WHERE j.client_id=7 AND j.status='posted' AND j.source_type LIKE 'trip_%' GROUP BY j.id`).all()).results;
+  for(const k of ['trip_fx','trip_block_writeoff','trip_expense']) assert.ok(rows.some(r=>r.source_type===k), k+' '+JSON.stringify(rows.map(r=>r.source_type)));
+  for(const r of rows) assert.ok(Math.abs(r.d-r.c)<0.01, JSON.stringify(r));
+  const bal=async key=>{ const r=await t.env.DB.prepare(`SELECT COALESCE(SUM(l.credit-l.debit),0) b FROM acc_journal_lines l JOIN acc_journals j ON j.id=l.journal_id JOIN acc_accounts a ON a.id=l.account_id WHERE j.client_id=7 AND j.status='posted' AND a.system_key=?`).bind(key).first(); return Math.round(r.b*100)/100; };
+  assert.equal(await bal('TRAVEL_CREDIT'),0);   // 600 kept, 600 used
+  assert.equal(await bal('FX_GAIN_LOSS'),40);
+});
+
+test('payment link + webhook (idempotent), owner summary, instalment reminders, BSP reconciliation, books', async()=>{
+  const t=env0(), {call}=t;
+  await call('boss@x.com','POST','/travel-acc/settings',{settings:{pay_link:{template:'https://pay.test/?a={amount}&r={ref}'}, owner_summary:{on:true, phone:'55509999'}}});
+  const sec=(await call('boss@x.com','POST','/travel-acc/pay-link/secret')).body; assert.match(sec.webhook,/k=[a-f0-9]{40}$/);
+  await call('boss@x.com','POST','/travel-acc/lines',{trip_id:101,kind:'sale',amount:5000});
+  const tr=(await call('boss@x.com','GET','/travel-acc/trip?id=101')).body; assert.equal(tr.pay_link,'https://pay.test/?a=5000.00&r=T101');
+  const hook=async(k,b)=>{ const res=await handleTravelAccounts(new Request('https://w.test'+sec.webhook.replace(/k=.*/,'k='+k),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}),t.env,t.deps); return {status:res.status, body:await res.json()}; };
+  const k=sec.webhook.split('k=')[1];
+  assert.equal((await hook('bad',{txn:'x1',ref:'T101',amount:1000})).status,403);
+  assert.equal((await hook(k,{txn:'x1',ref:'T101',amount:1000,status:'paid'})).body.no,'TR-00001');
+  assert.equal((await hook(k,{txn:'x1',ref:'T101',amount:1000,status:'paid'})).body.duplicate,true);
+  assert.equal((await call('boss@x.com','GET','/travel-acc/trip?id=101')).body.summary.received,1000);
+  // Instalment reminder due today + owner summary through the daily job.
+  await call('boss@x.com','POST','/travel-acc/plan',{trip_id:101, items:[{due:day(-60),amount:1000},{due:day(0),amount:2000},{due:day(15),amount:2000}]});
+  const out=await tfRunDaily(t.env,t.client,7,{waSend:t.deps.waSend,nccLatest:t.deps.nccLatest});
+  assert.equal(out.owner_summary,true); assert.equal(out.instalments_sent,1);
+  assert.ok(t.sent.some(m=>/instalment 2/.test(m.text?.body||'')&&/pay\.test/.test(m.text.body)));
+  assert.ok(t.sent.some(m=>/Customers owe/.test(m.text?.body||'')));
+  const again=await tfRunDaily(t.env,t.client,7,{waSend:t.deps.waSend,nccLatest:t.deps.nccLatest}); assert.ok(!again.owner_summary&&!again.instalments_sent);
+  // BSP: one match, one wrong fare, one we never recorded, one refund not passed on.
+  await call('boss@x.com','POST','/travel-acc/lines',{trip_id:102,kind:'sale',product:'flight',mode:'agent',amount:1300});
+  await call('boss@x.com','POST','/travel-acc/lines',{trip_id:102,kind:'cost',product:'flight',mode:'agent',amount:1100,supplier_name:'QR',ref:'157-2400000001'});
+  await call('boss@x.com','POST','/travel-acc/lines',{trip_id:101,kind:'cost',product:'flight',mode:'agent',amount:900,supplier_name:'QR',ref:'1572400000002'});
+  const csv='Ticket Number;Type;Issue Date;Passenger;Net Amount\n1572400000001;TKTT;01/11/2026;KHAN/SARA;1100.00\n1572400000002;TKTT;02/11/2026;ALI/AHMED;950.00\n1572400000009;TKTT;03/11/2026;X/Y;500\n1572400000001;RFND;05/11/2026;KHAN/SARA;-300';
+  assert.equal(tfBspParse(csv).rows.length,4);
+  assert.equal((await call('boss@x.com','POST','/travel-acc/bsp/import',{csv})).body.imported,4);
+  const rec=(await call('boss@x.com','GET','/travel-acc/bsp')).body;
+  assert.equal(rec.counts.ok,1); assert.equal(rec.counts.wrong_fare,1); assert.equal(rec.counts.not_recorded,1); assert.equal(rec.counts.refund_not_passed,1);
+  // Books: expense, write-off, fx, commission entries balance.
+  await call('boss@x.com','POST','/travel-acc/expenses',{category:'utilities',amount:250});
+  await accLedgerEnsureSchema(t.env); await t.env.DB.prepare(`INSERT OR IGNORE INTO acc_settings (client_id, base_currency, updated_at) VALUES (7,'QAR','x')`).run();
+  const st=(await call('boss@x.com','POST','/travel-acc/settings',{settings:{ledger:true}})).body;
+  assert.ok(!st.sync?.error, JSON.stringify(st.sync));
+  const rows=(await t.env.DB.prepare(`SELECT j.source_type, SUM(l.debit) d, SUM(l.credit) c FROM acc_journals j JOIN acc_journal_lines l ON l.journal_id=j.id WHERE j.client_id=7 AND j.status='posted' AND j.source_type LIKE 'trip_%' GROUP BY j.id`).all()).results;
+  assert.ok(rows.some(r=>r.source_type==='trip_expense'), JSON.stringify(rows));
+  for(const r of rows) assert.ok(Math.abs(r.d-r.c)<0.01, JSON.stringify(r));
+});

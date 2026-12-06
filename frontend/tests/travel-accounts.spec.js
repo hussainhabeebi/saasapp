@@ -132,6 +132,62 @@ test('Trip Accounts: sales role, discount approval, day close, month end, settin
   await expect(boss.locator('.tk-toast')).toContainText('Saved');
 });
 
+test('Trip Accounts pro: plan, credit, bill check, agents, expenses, blocks, new reports, settings', async ({ page }) => {
+  await backend(page);
+  await page.goto(PAGE('boss@x.com'), { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#tabs')).toContainText('Agents');
+  await expect(page.locator('#tabs')).toContainText('Expenses');
+  // Settings: minimum margin + commission.
+  await page.click('#tabs >> text=Settings');
+  await page.fill('#stMinM', '30'); await page.check('#stComm'); await page.fill('#stCommP', '10');
+  await page.click('text=Save settings');
+  await expect(page.locator('.tk-toast')).toContainText('Saved');
+  // Trip: quote prices (24% margin) → below-minimum warning; payment plan.
+  await page.click('#tabs >> text=Trips');
+  await page.locator('#tripsTable tbody tr', { hasText: 'Ahmed Ali' }).click();
+  await page.click('text=Use the quoted prices');
+  await expect(page.locator('#modal')).toContainText('below your minimum of 30%');
+  await page.click('text=Set up instalments');
+  await page.click('text=Split the balance in 3 monthly');
+  await page.click('text=Save plan');
+  await expect(page.locator('#modal')).toContainText('Payment plan');
+  await expect(page.locator('#modal')).toContainText('1,666.67');
+  // Supplier bill 5% over the expected cost → flagged.
+  const answers = ['3990', 'INV-77'];
+  const onDialog = d => d.accept(answers.shift()); page.on('dialog', onDialog);
+  await page.locator('#modal button[aria-label="Supplier bill"]').first().click();
+  await expect(page.locator('#modal')).toContainText('≠ expected');
+  page.off('dialog', onDialog);
+  await page.click('#modal .mh button:has-text("✕")');
+  // Agent.
+  await page.click('#tabs >> text=Agents');
+  await page.click('text=+ Add agent');
+  await page.fill('#gName', 'Doha Partners'); await page.fill('#gLimit', '5000'); await page.click('#modal button:has-text("Save")');
+  await expect(page.locator('#app')).toContainText('Doha Partners');
+  // Expense.
+  await page.click('#tabs >> text=Expenses');
+  await page.selectOption('#xCat', 'rent'); await page.fill('#xAmt', '2500'); await page.fill('#xPayee', 'Landlord'); await page.click('#xGo');
+  await expect(page.locator('#app tbody')).toContainText('TEX-00001');
+  // Block on the suppliers page.
+  await page.click('#tabs >> text=Suppliers');
+  await page.click('text=+ Block');
+  await page.fill('#bName', 'Ramadan block'); await page.fill('#bSup', 'Makkah Hotel'); await page.fill('#bUnits', '10'); await page.fill('#bCost', '400');
+  await page.click('#modal button:has-text("Save")');
+  await expect(page.locator('#app')).toContainText('Ramadan block');
+  // Reports: net by branch, ageing, BSP upload.
+  await page.click('#tabs >> text=Reports');
+  await page.selectOption('#app select >> nth=0', 'branch_net');
+  await expect(page.locator('#app tfoot')).toContainText('2,500');
+  await page.selectOption('#app select >> nth=0', 'ageing');
+  await expect(page.locator('#app')).toContainText('Not due yet');
+  await page.selectOption('#app select >> nth=0', 'bsp');
+  await page.setInputFiles('#bspIn', { name: 'bsp.csv', mimeType: 'text/csv', buffer: Buffer.from('Ticket,Amount\n1572400000009,500\n') });
+  await page.click('button:has-text("Import")');
+  await expect(page.locator('#app')).toContainText('not in our trips');
+  await page.selectOption('#app select >> nth=0', 'year_end');
+  await expect(page.locator('#app')).toContainText('Net profit');
+});
+
 test('Trip Accounts: not a travel agency → clear message', async ({ page }) => {
   await backend(page, { ta_enabled: 'No' });
   await page.goto(PAGE('boss@x.com'), { waitUntil: 'domcontentloaded' });
