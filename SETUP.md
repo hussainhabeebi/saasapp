@@ -2587,12 +2587,13 @@ Riya, Akbar / Custom API, POOMAS, SerpApi — Live Flights search, booking chat,
 are AI Pro and Enterprise only. Legacy clients (blank `plan_tier`) and clients created before
 `NEW_PRICING_FROM` keep both.
 
-**Old clients keep AI Pro at ₹3,999 + GST (₹4,718).** `rzpPlansForClient` (razorpay-billing.js):
+**Old clients keep AI Pro at ₹3,999 + GST (₹4,718) and Enterprise at ₹6,999.** `rzpPlansForClient` (razorpay-billing.js):
 a client whose `CreatedAt` is before `NEW_PRICING_FROM` (2026-12-07) is offered the Razorpay plan
-at an amount in `RZP_LEGACY_TIER_AMOUNTS` (AI Pro: 471800 paise) instead of the new ₹5,999 plan;
-new clients never see or can subscribe to it. So in Admin → Plans keep the old ₹4,718 AI Pro plan
-**active**, and add the new ₹5,999 plan beside it. Deactivate the old ₹899 Basic and ₹6,999
-Enterprise plans and add ₹699 Broadcast and ₹9,999 Enterprise plans.
+at an amount in `RZP_LEGACY_TIER_AMOUNTS` (AI Pro: 471800, Enterprise: 699900 paise) instead of
+the new ₹5,999 / ₹9,999 plan;
+new clients never see or can subscribe to it. So in Admin → Plans keep the old ₹4,718 AI Pro and
+₹6,999 Enterprise plans **active**, and add the new ₹5,999 and ₹9,999 plans beside them.
+Deactivate the old ₹899 Basic plan and add a ₹699 Broadcast plan.
 
 **Currency:** each customer sees one currency, no toggle — INR only for Indian customers (GSTIN,
 +91 number, or browsing from India), AED for everyone else. The public sites (index.html,

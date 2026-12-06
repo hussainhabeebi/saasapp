@@ -169,10 +169,10 @@ function planOut(r){
 // ── Dec 2026 price change: old clients keep their old price ─────────────────────────────────────
 // Clients created before NEW_PRICING_FROM are "old": for a tier listed in RZP_LEGACY_TIER_AMOUNTS
 // they are offered the Razorpay plan at the old amount (AI Pro / Business Intelligence: ₹3,999 +
-// 18% GST = ₹4,718) instead of the new one, and new clients never see or buy that old plan. Keep
+// 18% GST = ₹4,718; Enterprise: ₹6,999) instead of the new one, and new clients never see or buy that old plan. Keep
 // the old plan ACTIVE in Admin → Plans for this to work. A row without CreatedAt counts as old.
 export const NEW_PRICING_FROM='2026-12-07T00:00:00Z';
-export const RZP_LEGACY_TIER_AMOUNTS={business_intelligence:[471800]};
+export const RZP_LEGACY_TIER_AMOUNTS={business_intelligence:[471800], marketing_pro:[699900]};
 export function isLegacyPricingClient(c){
   const t=Date.parse(c?.CreatedAt||c?.created_at||'');
   return !Number.isFinite(t) || t<Date.parse(NEW_PRICING_FROM);

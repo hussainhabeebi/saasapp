@@ -405,3 +405,9 @@ describe('Dec 2026 pricing: old clients keep AI Pro at ₹3,999 + GST', ()=>{
     assert.deepEqual(rzpPlansForClient(plans.slice(1), {CreatedAt:'2025-01-01'}).map(p=>p.plan_id).sort(), ['p_basic','p_bi_new']);
   });
 });
+
+test('old Enterprise clients keep ₹6,999; new ones get ₹9,999', ()=>{
+  const plans=[{plan_id:'e_old', plan_tier:'marketing_pro', amount:699900, active:true}, {plan_id:'e_new', plan_tier:'marketing_pro', amount:999900, active:true}];
+  assert.deepEqual(rzpPlansForClient(plans, {CreatedAt:'2025-03-01'}).map(p=>p.plan_id), ['e_old']);
+  assert.deepEqual(rzpPlansForClient(plans, {CreatedAt:'2026-12-20'}).map(p=>p.plan_id), ['e_new']);
+});
