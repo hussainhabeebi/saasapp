@@ -101,7 +101,7 @@ class D1Statement {
 }
 class D1Database { constructor(){this.db=new DatabaseSync(':memory:');} prepare(sql){return new D1Statement(this.db,sql);} }
 
-test('worker: greeting → Booking → form → search card → portal; short answers; out of scope → silent', async()=>{
+test('worker: greeting → Booking → form → portal; short answers; out of scope → silent', async()=>{
   const env={DB:new D1Database(),GEMINI_API_KEY:'k',AIRINDIA_FLOW_DELAY_MS:5,AIRINDIA_NUDGE_GAP_MS:0},realFetch=globalThis.fetch,meta=[],chatwoot=[],prompts=[];
   let aiReply=null;
   globalThis.fetch=async(url,opts={})=>{
@@ -200,20 +200,14 @@ test('worker: greeting → Booking → form → search card → portal; short an
     await pending;
     assert.equal(chatwoot.slice(cw).length, 0, 'superseded: no extra flow message');
 
-    // Typed details → a short "✈️ Your trip" card: Yes, check / Change details.
+    // Typed details, all there → searched straight away (no "Shall I check?" card); with no live
+    // flights connected → the portal with the search filled in.
     r=await engineHandleAirIndia(env,c,9,state,phone,'','Kozhikode to Dubai, 5 Feb 2027, 2 adults','text');
     assert.equal(r.turn.qualAnswers.destination, 'DXB', 'place names become airport codes');
     assert.equal(r.turn.qualAnswers.travel_date, '2027-02-05');
+    assert.equal(r.turn.tripRequest.complete, true);
     await r.turn.deliver();
-    const card=meta.at(-1).interactive;
-    assert.equal(card.type, 'button');
-    assert.equal(card.header.text, '✈️ Your trip');
-    assert.equal(card.body.text, 'Calicut (CCJ) → Dubai (DXB)\n📅 Fri, 5 Feb 2027 · 👥 2 adults\n\nShall I check flights for you?');
-    assert.deepEqual(card.action.buttons.map(b=>b.reply.title), ['Yes, check','Change details']);
-
-    // "Yes, check" with no live flights connected → the portal with the search filled in.
-    r=await engineHandleAirIndia(env,c,9,state,phone,'','Yes, check','text');
-    await r.turn.deliver();
+    assert.ok(!meta.some(m=>m.interactive?.header?.text==='✈️ Your trip'),'no confirm card');
     const cta=meta.at(-1).interactive;
     assert.equal(cta.type, 'cta_url');
     assert.equal(cta.action.parameters.display_text, 'Continue booking');
@@ -243,8 +237,7 @@ test('worker: greeting → Booking → form → search card → portal; short an
 
     // No portal link saved: the details go to the team.
     await engineHandleAirIndia(env,c,9,state,phone,'','AIR:book','text');
-    await engineHandleAirIndia(env,c,9,state,phone,'','CCJ to DXB 5 Feb 2027','text');
-    r=await engineHandleAirIndia(env,{...c,lt_airindia_portal_url:''},9,state,phone,'','AIR:proceed','text');
+    r=await engineHandleAirIndia(env,{...c,lt_airindia_portal_url:''},9,state,phone,'','CCJ to DXB 5 Feb 2027','text');
     assert.equal(r.turn.next, 'human_handover');
     assert.equal(r.turn.text, 'Sure 👍 Our staff will call you shortly 📞');
   }finally{ globalThis.fetch=realFetch; }
@@ -348,8 +341,9 @@ test('typed flight details: brackets, day-only dates, return dates; flight quest
     assert.equal(r.turn.qualAnswers.return_date,'2027-01-02');
     assert.equal(r.turn.qualAnswers.trip_type,'round_trip');
     await r.turn.deliver();
-    const card=meta.at(-1).interactive;
-    assert.equal(card.body.text,'Abu Dhabi (AUH) → KUT\n📅 Fri, 25 Dec 2026\n↩️ Return Sat, 2 Jan 2027 · 👥 1 adult\n\nShall I check flights for you?');
+    // Everything given → no confirm card: straight to the booking link (no live fares here).
+    assert.equal(r.turn.text,"Here's your booking link for AUH → KUT, 25 Dec – return 2 Jan 👇\nTap *Continue booking* to see flights and pay.");
+    assert.equal(meta.at(-1).interactive.type,'cta_url');
     // A flight question on its own is answered — never the out-of-scope silence.
     const p2='+971585435378';
     await engineHandleAirIndia(env,c,12,state,p2,'','hi','text');

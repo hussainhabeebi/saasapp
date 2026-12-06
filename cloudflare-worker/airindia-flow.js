@@ -651,6 +651,12 @@ export function airDecide(state, text, opts={}){
     if(kind==='repeat') return st?.repeat?{type:'repeat'}:{type:'form'};
     if(kind==='newtrip') return {type:'form',fresh:true};
     if(kind==='nothanks') return {type:'nothanks'};
+    // A date tapped under "other dates" → the same trip on that day, searched straight away.
+    if(kind==='date'){
+      const iso=String(tap.slice(AIR_PREFIX.length+5)||'');
+      if(!st?.details||!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return {type:'welcome',resume:true};
+      return {type:'details',details:airShiftTrip(st.details,Math.round((Date.parse(iso)-Date.parse(st.details.date))/86400000))};
+    }
     if(kind==='fare'){
       const i=Number(a);
       return ['flights','chosen'].includes(st?.step)&&Array.isArray(st.offers)&&st.offers[i]?{type:'fare',index:i}:{type:'welcome',resume:true};
@@ -675,7 +681,10 @@ export function airDecide(state, text, opts={}){
   // A booking in progress: a question about the flights shown, or a new date / travellers for the same route.
   const isPlace=opts.isPlace||(()=>false);
   if(st.details&&['confirm','flights','chosen','portal'].includes(st.step)){
+    const ask=airRefineAsk(t);
     const sl=airParseSlots(t,today,isPlace);
+    // "Next day?", "a week later?" → the same trip moved, searched again.
+    if(ask?.mode==='shift'&&st.details.date&&!sl.origin&&!sl.destination&&!sl.date) return {type:'details',details:airShiftTrip(st.details,ask.days)};
     // "26 Dec?", "2 adults", "what about Kutaisi?" → the same trip with that changed (a new date
     // drops the old return date unless one is given).
     // A different place is a new trip: the other side and the travellers stay, the date is asked again.
@@ -688,7 +697,10 @@ export function airDecide(state, text, opts={}){
       const {returnDate,...rest}=st.details;
       return {type:'details',details:{...rest,...(sl.date||!returnDate?{}:{returnDate}),...sl}};
     }
-    if(['flights','chosen'].includes(st.step)&&Array.isArray(st.offers)&&st.offers.length&&AIR_OFFER_Q.test(t)) return {type:'offers_q'};
+    const shown=['flights','chosen'].includes(st.step)&&Array.isArray(st.offers)&&st.offers.length;
+    // "Any cheaper?", "other dates?", "another airline?", "Emirates?" → searched again for this trip.
+    if(shown&&ask&&ask.mode!=='shift') return {type:'refine',...ask};
+    if(shown&&AIR_OFFER_Q.test(t)) return {type:'offers_q'};
   }
   // Travel details — all at once, or bit by bit: what they said before (st.partial) is kept, and
   // only what is still missing is asked ("a ticket for Georgia" → where from and when?).
@@ -1066,4 +1078,112 @@ export function airOffersAnswer(offers, f, text, {showFares=true, money=(n,cur)=
 export const AIR_SEE_MORE_BUTTON='See more flights';
 export function airSeeMoreText(f){
   return `Want to see all flights for ${f.origin} → ${f.destination} on ${airShortDate(f.date)}${f.returnDate?` (return ${airShortDate(f.returnDate)})`:''}? Tap below 👇`;
+}
+
+// ── Changing the search after the fares are shown ───────────────────────────
+// "Any cheaper?", "other dates?", "another airline?", "Indigo?", "next day?" → a new search for the
+// same trip with only that changed — never the route, date or travellers asked again.
+export const AIR_AIRLINES=[
+  ['air india express','IX'],['air india','AI'],['indigo','6E'],['spicejet','SG'],['akasa','QP'],['vistara','UK'],
+  ['emirates','EK'],['flydubai','FZ'],['fly dubai','FZ'],['air arabia','G9'],['etihad','EY'],['qatar','QR'],['saudia','SV'],['saudi airlines','SV'],
+  ['flynas','XY'],['fly nas','XY'],['gulf air','GF'],['oman air','WY'],['salam air','OV'],['salamair','OV'],['kuwait airways','KU'],['jazeera','J9'],
+  ['turkish','TK'],['pegasus','PC'],['georgian airways','A9'],['srilankan','UL'],['sri lankan','UL'],['singapore airlines','SQ'],['malaysia airlines','MH'],
+  ['airasia','AK'],['air asia','AK'],['thai airways','TG'],['lufthansa','LH'],['british airways','BA'],['wizz','W6'],['azerbaijan airlines','J2'],['flyadeal','F3'],
+];
+const AIR_SHIFTS=[
+  [/\b(?:next|following)\s+day\b|\bday\s+after\b|\b(?:a|one|1)\s+day\s+(?:later|after)\b|അടുത്ത\s*ദിവസ/i,1],
+  [/\b(?:previous|prior)\s+day\b|\bday\s+before\b|\b(?:a|one|1)\s+day\s+(?:earlier|before)\b|തലേ\s*ദിവസ/i,-1],
+  [/\b(?:two|2)\s+days\s+(?:later|after)\b/i,2],[/\b(?:two|2)\s+days\s+(?:earlier|before)\b/i,-2],
+  [/\bnext\s+week\b|\b(?:a|one|1)\s+week\s+(?:later|after)\b|\bweek\s+after\b/i,7],
+  [/\b(?:previous|last)\s+week\b|\b(?:a|one|1)\s+week\s+(?:earlier|before)\b|\bweek\s+before\b/i,-7],
+];
+export function airShiftDate(iso, days){
+  const d=new Date(`${iso}T00:00:00Z`);
+  if(Number.isNaN(d.getTime())) return '';
+  d.setUTCDate(d.getUTCDate()+Number(days||0));
+  return d.toISOString().slice(0,10);
+}
+// The same trip moved by some days (a return date moves with it, so the trip length stays).
+export function airShiftTrip(f, days){
+  return {...f,date:airShiftDate(f.date,days),...(f.returnDate?{returnDate:airShiftDate(f.returnDate,days)}:{})};
+}
+export function airAirlineIn(text){
+  const t=` ${String(text||'').toLowerCase().replace(/[^a-z0-9 ]+/g,' ').replace(/\s+/g,' ')} `;
+  const hit=AIR_AIRLINES.find(([n])=>t.includes(` ${n} `));
+  return hit?{name:hit[0].replace(/\b\w/g,ch=>ch.toUpperCase()),code:hit[1]}:null;
+}
+export function airIsAirline(o, a){
+  if(!a) return false;
+  const name=String(o?.airline||'').toLowerCase(),no=String(o?.flightNumber||'').toUpperCase().replace(/\s+/g,'');
+  const code=String(a.code||'').toUpperCase();
+  return (!!code&&(no.startsWith(code)||String(o?.airline||'').toUpperCase()===code))
+    ||(!!a.name&&name.includes(String(a.name).toLowerCase()));
+}
+const airlineOf=o=>String(o?.airline||'').trim().toUpperCase()||String(o?.flightNumber||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,2);
+const flightKey=o=>`${String(o?.flightNumber||'').toUpperCase().replace(/\s+/g,'')}|${o?.departureTime||''}`;
+// What the customer wants changed, or null. {mode:'shift',days} | {mode:'airline',airline} |
+// {mode:'more',otherAirline} | {mode:'dates'} | {mode:'cheaper'}.
+export function airRefineAsk(text){
+  const t=String(text||'').trim();
+  if(!t) return null;
+  for(const [re,days] of AIR_SHIFTS) if(re.test(t)) return {mode:'shift',days};
+  const airline=airAirlineIn(t);
+  if(airline) return {mode:'airline',airline};
+  if(/\b(?:other|another|different|nearby|near|flexible|alternative|alternate|next\s+few|few|some\s+other)\s+(?:dates?|days?)\b|\bany\s+(?:other\s+)?(?:date|day)s?\b|\b(?:change|shift|move)\s+(?:the\s+|my\s+)?(?:date|day)\b|\b(?:which|what)\s+(?:date|day)\b|\bflexible\b|±|\+\s*\/?\s*-\s*\d|വേറെ\s*ദിവസ|മറ്റ്\s*ദിവസ/i.test(t)) return {mode:'dates'};
+  const otherAirline=/\b(?:other|another|different)\s+(?:airlines?|providers?|carriers?|compan(?:y|ies)|operators?|suppliers?)\b|\b(?:airlines?|providers?|carriers?)\s+(?:other\s+than|else)\b/i.test(t);
+  if(otherAirline||/\b(?:other|another|different|more|else)\s+(?:flights?|options?|choices?|ones?|planes?|timings?|times?)\b|\bany\s*(?:thing|one)?\s+else\b|\bany\s+other\b|\bother\s+than\b|\bshow\s+(?:me\s+)?more\b|\bsomething\s+else\b|\bonly\s+(?:this|these|that|one)\b|വേറെ\s*ഫ്ലൈറ്റ്|വേറെ/i.test(t)) return {mode:'more',otherAirline};
+  if(/\bcheap(?:er|est)?\b|\blowest\b|\blow(?:er)?\s*(?:price|fare|cost|rate|amount|rates|prices|fares)\b|\bless(?:er)?\s*(?:price|amount|rate|fare)\b|\bbest\s*(?:price|rate|fare|deal|offer)\b|\breduce\b|\bdiscount\b|\btoo\s+(?:high|much|costly|expensive)\b|\bexpensive\b|\bcostly\b|\bbudget\b|\baffordable\b|\bany\s+offers?\b|കുറഞ്ഞ|ചീപ്പ്|കുറവ്/i.test(t)) return {mode:'cheaper'};
+  return null;
+}
+// Dates around the trip to compare (never in the past, never the date already searched).
+export function airNearDates(f, today=new Date(), span=2){
+  const now=new Date(today);now.setUTCHours(0,0,0,0);
+  const min=now.toISOString().slice(0,10),out=[];
+  for(let k=1;k<=span;k++) for(const s of [-k,k]){ const d=airShiftDate(f.date,s); if(d&&d>=min&&d!==f.date) out.push(d); }
+  return out;
+}
+const weekday=iso=>{ const d=new Date(`${iso}T00:00:00Z`); return Number.isNaN(d.getTime())?'':d.toLocaleDateString('en-GB',{weekday:'short',timeZone:'UTC'}); };
+// List rows for other dates (value AIR:date:YYYY-MM-DD), cheapest first.
+export function airDateRows(days, {showFares=true, money=(n,cur)=>`${cur} ${n}`}={}){
+  return (days||[]).map(x=>({title:`${weekday(x.date)} ${airShortDate(x.date)}`.slice(0,24),value:`${AIR_PREFIX}date:${x.date}`,
+    description:(showFares&&x.best?`from ${money(Number(x.best.total)||0,x.best.currency)}`:`${x.count} flight${x.count===1?'':'s'}`).slice(0,72)}));
+}
+const dateLine=(x,{showFares,money})=>`• ${weekday(x.date)} ${airShortDate(x.date)} — ${showFares&&x.best?`from ${money(Number(x.best.total)||0,x.best.currency)}`:`${x.count} flight${x.count===1?'':'s'}`}`;
+// The reply for a refined search. r = {mode, offers (the new list, or the same), days (other dates
+// with their cheapest), airline, same (true when no new flights were found)}.
+export function airRefineText(r, f, shown, {showFares=true, money=(n,cur)=>`${cur} ${n}`}={}){
+  const day=airShortDate(f.date),list=r.offers||[],prev=shown||[];
+  const cheapest=l=>l.length?minBy(l,o=>Number(o.total)||1e12):null;
+  const lines=(l)=>l.map((o,i)=>flightLine(o,i,{showFares,money})).join('\n');
+  const days=(r.days||[]).filter(x=>x.count);
+  const datesBlock=(head)=>days.length?`${head}\n${days.map(x=>dateLine(x,{showFares,money})).join('\n')}`:'';
+  const out=[];
+  if(r.mode==='airline'){
+    if(!list.length) out.push(`No ${r.airline.name} flights on ${day} for ${f.origin} → ${f.destination}, sorry 🙏`);
+    else out.push(`${r.airline.name} on ${day}, ${f.origin} → ${f.destination} 👇\n\n${lines(list)}`);
+    const d=datesBlock(`${r.airline.name} on other days:`);
+    if(!list.length&&d) out.push(d);
+  }else if(r.mode==='more'){
+    if(r.same){
+      out.push(`${prev.length===1?'That\'s the only flight':`Those ${prev.length} are all the flights`} I have for ${day}${r.otherAirline?' — no other airline flies it that day':''} 🙂`);
+      const d=datesBlock('Here\'s what nearby dates look like:');
+      if(d) out.push(d);
+    }else out.push(`${r.otherAirline?'Other airlines':'More flights'} for ${day}, ${f.origin} → ${f.destination} 👇\n\n${lines(list)}`);
+  }else if(r.mode==='dates'){
+    const cur=cheapest(prev);
+    out.push(days.length?datesBlock(`Fares around ${day} for ${f.origin} → ${f.destination} 👇${cur&&showFares?`\n(${day} is from ${money(Number(cur.total)||0,cur.currency)})`:''}`):`I couldn't find flights on nearby dates, sorry 🙏 Send me any date and I'll check it.`);
+  }else{
+    // cheaper
+    const was=cheapest(prev),now=cheapest(list);
+    const lower=was&&now&&Number(now.total)<Number(was.total);
+    if(!r.same&&lower) out.push(`Found cheaper ones for ${day} 👇\n\n${lines(list)}`);
+    else if(was) out.push(`The lowest for ${day} is ${airFlightNo(was)} at ${clock(was.departureTime)}${showFares?` — ${money(Number(was.total)||0,was.currency)}`:''}${Number(was.stops||0)===0?', non-stop':''}.`);
+    const base=Number((lower?now:was)?.total)||Infinity;
+    const better=days.filter(x=>x.best&&Number(x.best.total)<base);
+    if(better.length&&showFares) out.push(`💡 Cheaper on other days:\n${better.map(x=>dateLine(x,{showFares,money})).join('\n')}`);
+    else if(!lower) out.push(days.length?'Nearby dates aren\'t cheaper either — this is the best fare right now 👍':'That\'s the best fare I can get right now 👍');
+  }
+  const pickDate=days.length&&(r.mode==='dates'||(r.mode==='cheaper'&&days.some(x=>x.best&&showFares))||((r.mode==='more'&&r.same)||(r.mode==='airline'&&!list.length)));
+  out.push(pickDate?(list.length&&!r.same?`${AIR_SELECT_TEXT} Or tap a date 👇`:'Tap a date to see its flights 👇'):AIR_SELECT_TEXT);
+  return out.join('\n\n');
 }
