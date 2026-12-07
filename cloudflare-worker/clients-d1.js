@@ -14,6 +14,9 @@ const SCHEMA=[
   `CREATE TABLE IF NOT EXISTS clients_mirror (id INTEGER PRIMARY KEY, authentik_email TEXT NOT NULL DEFAULT '', team_emails TEXT NOT NULL DEFAULT '', webhook_secret TEXT NOT NULL DEFAULT '', row_json TEXT NOT NULL, synced_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_clients_mirror_email ON clients_mirror(authentik_email)`,
   `CREATE INDEX IF NOT EXISTS idx_clients_mirror_secret ON clients_mirror(webhook_secret)`,
+  // Saves written to the copy FIRST (team members — cmQueueWrite) that NocoDB hasn't confirmed yet.
+  // One row per client, fields merged; cleared once NocoDB has them (cmClearPending).
+  `CREATE TABLE IF NOT EXISTS clients_pending_writes (id INTEGER PRIMARY KEY, fields_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT)`,
 ];
 let _ready=null;
 export function _resetClientsMirror(){ _ready=null; }
@@ -27,6 +30,9 @@ const lc=v=>String(v||'').trim().toLowerCase();
 export async function cmPut(env, row){
   try{
     if(!row?.Id || !await cmEnsure(env)) return;
+    // A row read from NocoDB must not wipe a save NocoDB hasn't received yet.
+    const pend=await cmPending(env, row.Id);
+    if(pend) row={...row, ...pend, Id:row.Id};
     await env.DB.prepare(`INSERT INTO clients_mirror (id, authentik_email, team_emails, webhook_secret, row_json, synced_at) VALUES (?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET authentik_email=excluded.authentik_email, team_emails=excluded.team_emails, webhook_secret=excluded.webhook_secret, row_json=excluded.row_json, synced_at=excluded.synced_at`)
       .bind(Number(row.Id), lc(row.authentik_email), lc(row.team_emails), String(row.engine_webhook_secret||''), JSON.stringify(row), new Date().toISOString()).run();
@@ -104,4 +110,45 @@ export async function cmAll(env){
     const {results}=await env.DB.prepare(`SELECT row_json FROM clients_mirror ORDER BY id`).all();
     return (results||[]).map(r=>{ try{ return JSON.parse(r.row_json); }catch(e){ return null; } }).filter(Boolean);
   }catch(e){ return []; }
+}
+
+// ── D1-first saves. The copy is written before NocoDB, so a save made while NocoDB is down still
+// counts: login, team checks and the dashboard read it from the copy, and the fields wait here
+// until NocoDB accepts them (flushed on the next read of that client and by the 20-minute sync).
+export async function cmQueueWrite(env, id, fields){
+  if(!id || !fields || !await cmEnsure(env)) return false;
+  const now=new Date().toISOString();
+  const cur=await cmPending(env, id)||{};
+  const next={...cur, ...fields}; delete next.Id;
+  await env.DB.prepare(`INSERT INTO clients_pending_writes (id, fields_json, created_at, updated_at) VALUES (?,?,?,?)
+    ON CONFLICT(id) DO UPDATE SET fields_json=excluded.fields_json, updated_at=excluded.updated_at`)
+    .bind(Number(id), JSON.stringify(next), now, now).run();
+  return true;
+}
+export async function cmPending(env, id){
+  try{
+    if(!id || !await cmEnsure(env)) return null;
+    const r=await env.DB.prepare(`SELECT fields_json FROM clients_pending_writes WHERE id=?`).bind(Number(id)).first();
+    return r?JSON.parse(r.fields_json):null;
+  }catch(e){ return null; }
+}
+export async function cmPendingRaw(env, id){
+  try{
+    if(!id || !await cmEnsure(env)) return null;
+    return await env.DB.prepare(`SELECT id, fields_json, updated_at FROM clients_pending_writes WHERE id=?`).bind(Number(id)).first();
+  }catch(e){ return null; }
+}
+export async function cmPendingIds(env){
+  try{
+    if(!await cmEnsure(env)) return [];
+    const {results}=await env.DB.prepare(`SELECT id FROM clients_pending_writes ORDER BY updated_at LIMIT 200`).all();
+    return (results||[]).map(r=>r.id);
+  }catch(e){ return []; }
+}
+// Clears the queue only if nothing new was queued after `updatedAt` (the version that was sent).
+export async function cmClearPending(env, id, updatedAt){
+  try{ await env.DB.prepare(`DELETE FROM clients_pending_writes WHERE id=? AND updated_at=?`).bind(Number(id), String(updatedAt)).run(); }catch(e){}
+}
+export async function cmPendingFailed(env, id, error){
+  try{ await env.DB.prepare(`UPDATE clients_pending_writes SET attempts=attempts+1, last_error=? WHERE id=?`).bind(String(error||'').slice(0,300), Number(id)).run(); }catch(e){}
 }

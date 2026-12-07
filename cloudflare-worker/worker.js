@@ -1,4 +1,4 @@
-import {cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll} from './clients-d1.js';
+import {cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll,cmQueueWrite,cmPending,cmPendingRaw,cmPendingIds,cmClearPending,cmPendingFailed} from './clients-d1.js';
 import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbox.js';
 import {bcjHandle,bcjRunDue,bcjVars,bcjFill} from './broadcast-jobs.js';
 import {ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS} from './ecom-d1.js';
@@ -949,9 +949,12 @@ async function getClientByIdFresh(env, clientId){
     if(r?.ok){
       const data=await r.json().catch(()=>null);
       if(data?.Id){
-        await kvSetClient(env,data);
         await cmPut(env,data);
-        return data;
+        // A D1-first save NocoDB hasn't got yet: send it now, and serve the row with it either way.
+        const pend=await cmPending(env,data.Id);
+        const row=pend?(await cmFlushPending(env,data.Id), {...data, ...pend, Id:data.Id}):data;
+        await kvSetClient(env,row);
+        return row;
       }
     }
     // Any refusal — not only a timeout/5xx — falls back to the Worker's copy: NocoDB answering 429
@@ -1006,6 +1009,7 @@ async function cmAfterClientWrite(env, upstreamPath, method, body){
 }
 // Every 20 minutes: full copy of the Clients table into D1 (clients-d1.js).
 async function runClientsMirrorSync(env){
+  await cmFlushAllPending(env).catch(e=>console.error('[clients-mirror] flush', e?.message||e));
   const res=await cmSyncAll(env, {fetchPage:async(offset, limit)=>{
     const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records?limit=${limit}&offset=${offset}&sort=Id`).catch(()=>null);
     if(!r?.ok) return null;
@@ -1057,12 +1061,51 @@ async function getClientByAuthentikEmail(env, email){
   const data2=await r2.json().catch(()=>({}));
   const wanted=email.toLowerCase();
   const hit=(data2?.list||[]).find(row=>(row.team_emails||'').split(',').map(e=>e.trim().toLowerCase()).includes(wanted))||null;
-  if(hit) await cmPut(env, hit);
-  return hit;
+  if(hit){ await cmPut(env, hit); return hit; }
+  // Not in NocoDB yet, but added D1-first (User Management while NocoDB was down) and still queued.
+  const copy=await cmByEmail(env, email);
+  if(copy?.Id && await cmPending(env, copy.Id)){ await cmFlushPending(env, copy.Id); return copy; }
+  return null;
+}
+// D1 FIRST, then NocoDB. Used for team members (User Management): the save lands in the Worker's
+// copy (clients-d1.js) and its pending-write queue before NocoDB is asked, so adding a user works
+// while NocoDB is down — the copy is what login and the team checks read when NocoDB doesn't
+// answer, and the queued fields reach NocoDB on the next read of the client or the 20-minute sync.
+// No D1 binding → plain patchClientFields (NocoDB only, throws on failure), as before.
+async function patchClientFieldsD1First(env, c, clientId, fields){
+  if(!env.DB) return patchClientFields(env, clientId, fields);
+  const queued=await cmQueueWrite(env, clientId, fields).catch(()=>false);
+  if(!queued) return patchClientFields(env, clientId, fields);
+  const base=await cmGet(env, clientId)||c||{};
+  await cmPut(env, {...base, ...fields, Id:Number(clientId)});
+  await kvDelClient(env, clientId);
+  await cmFlushPending(env, clientId);
+  return {};
+}
+// Sends one client's queued D1-first fields to NocoDB; true when NocoDB has them (or none queued).
+async function cmFlushPending(env, clientId){
+  const p=await cmPendingRaw(env, clientId);
+  if(!p) return true;
+  if(ncIsUnhealthy()){ await cmPendingFailed(env, clientId, 'NocoDB recently timed out'); return false; }
+  let fields={}; try{ fields=JSON.parse(p.fields_json)||{}; }catch(e){}
+  try{
+    const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'PATCH', body:{Id:Number(clientId), ...fields}, timeoutMs:NC_CLIENT_LOOKUP_MS});
+    if(!r.ok){ await cmPendingFailed(env, clientId, 'HTTP '+r.status); return false; }
+  }catch(e){ await cmPendingFailed(env, clientId, e?.message||'network error'); return false; }
+  await cmClearPending(env, clientId, p.updated_at);
+  return true;
+}
+async function cmFlushAllPending(env){
+  let sent=0, left=0;
+  for(const id of await cmPendingIds(env)){ if(await cmFlushPending(env, id)) sent++; else left++; }
+  if(left) console.warn('[clients-mirror] D1-first saves still waiting for NocoDB:', left);
+  return {sent, left};
 }
 async function patchClientFields(env, clientId, fields){
   const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'PATCH', body:{Id:Number(clientId), ...fields}});
   if(!r.ok) throw new Error('Failed to save client record: HTTP '+r.status);
+  // A D1-first save still queued for this client must not later overwrite this newer value.
+  if(await cmPending(env, clientId)) await cmQueueWrite(env, clientId, fields).catch(()=>{});
   await cmMerge(env, clientId, fields);
   await kvDelClient(env,clientId);
   return r.json().catch(()=>({}));
@@ -2087,8 +2130,8 @@ async function provisionTeamChatwootAgent(env, c, clientId, {name, email, passwo
     let teamPasswords={}; try{ teamPasswords=JSON.parse(c.team_chatwoot_passwords||'{}'); }catch(e){}
     teamUsers[email]=chatwoot.user_id;
     teamPasswords[email]=password;
-    await ensureClientColumns(env, ['team_chatwoot_passwords']);
-    await patchClientFields(env, clientId, {team_chatwoot_users:JSON.stringify(teamUsers), team_chatwoot_passwords:JSON.stringify(teamPasswords)}).catch(()=>{});
+    if(!ncIsUnhealthy()) await ensureClientColumns(env, ['team_chatwoot_passwords']).catch(()=>{});
+    await patchClientFieldsD1First(env, c, clientId, {team_chatwoot_users:JSON.stringify(teamUsers), team_chatwoot_passwords:JSON.stringify(teamPasswords)}).catch(()=>{});
   }
   return chatwoot;
 }
@@ -2209,13 +2252,18 @@ async function removeEmailFromTeam(env,c,clientId,emailNorm){
   const teamEmails=tmTeamEmails(c);
   if(!teamEmails.includes(emailNorm)) return false;
   const fields={team_emails:teamEmails.filter(e=>e!==emailNorm).join(',')};
-  await patchClientFields(env,clientId,fields);
+  await patchClientFieldsD1First(env,c,clientId,fields);
   Object.assign(c,fields);
   return true;
 }
 // Who else has this email: {row, kind:'owner'|'team', orphan} or null.
 async function tmOtherAccount(env,c,emailNorm){
-  const row=await getClientByAuthentikEmail(env,emailNorm);
+  // NocoDB not answering → the D1 copy decides (getClientByAuthentikEmail already looked there).
+  // It holds every client as of the last 20-minute sync plus every save made through this Worker,
+  // so "not in the copy" is trusted here instead of blocking the whole User Management page.
+  let row=null;
+  try{ row=await getClientByAuthentikEmail(env,emailNorm); }
+  catch(e){ console.warn('[team] email check from the D1 copy only:', e?.message||e); row=null; }
   if(!row||String(row.Id)===String(c?.Id)) return null;
   const kind=tmEmail(row.authentik_email)===emailNorm?'owner':'team';
   let orphan=false;
@@ -2475,7 +2523,7 @@ async function addEmailToTeam(env, c, clientId, emailNorm, displayName){
   let names={}; try{ names=JSON.parse(c.team_names||'{}'); }catch(e){}
   if(displayName) names[emailNorm]=displayName;
   const fields={team_emails:[...teamEmails, emailNorm].join(','), team_names:JSON.stringify(names)};
-  await patchClientFields(env, clientId, fields);
+  await patchClientFieldsD1First(env, c, clientId, fields);
   Object.assign(c, fields);
   return true;
 }
