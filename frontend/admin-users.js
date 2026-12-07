@@ -9,6 +9,69 @@
 const AU_ROLES = { '': 'No role (custom access)', admin: 'Admin', general_manager: 'General manager', sales_manager: 'Sales manager', marketing_manager: 'Marketing manager', telecaller: 'Telecaller' };
 const AU_STATUS = { active: ['Active', 'badge-active'], pending: ['Invite pending', 'au-pending'], expired: ['Invite expired', 'au-expired'], deactivated: ['Deactivated', 'badge-suspended'] };
 let auClientId = null, auData = null, auLogins = {};
+// Admin-only notes & tags (D1, never on the client's own record), lead counts for the onboarding
+// checklist, and the table's row selection for bulk actions.
+let adminNotes = {}, leadCounts = {};
+const auSelected = new Set();
+
+function auTags(c) { return (adminNotes[c.Id] || {}).tags || []; }
+// Same four steps as worker.js adminOnboarding.
+function auOnboarding(c) {
+  const lc = leadCounts[c.Id];
+  const paid = ['active', 'trialing'].includes(String(c.plan_status || '').toLowerCase()) || c.billing_provider === 'manual';
+  const steps = [
+    { key: 'whatsapp', label: 'WhatsApp connected', done: !!c.wa_phone_id },
+    { key: 'first_lead', label: 'First lead', done: lc == null ? null : lc > 0 },
+    { key: 'team', label: 'Team invited', done: auUserCount(c) > 1 },
+    { key: 'paid', label: 'Plan paid', done: paid },
+  ];
+  return { steps, done: steps.filter(x => x.done).length, total: steps.length };
+}
+function auSetupChip(c) {
+  const o = auOnboarding(c);
+  const tip = o.steps.map(x => `${x.done ? '✅' : x.done === null ? '…' : '⬜'} ${x.label}`).join('\n');
+  const cls = o.done >= o.total ? 'au-setup done' : o.done <= 1 ? 'au-setup low' : 'au-setup';
+  return `<span class="chip ${cls}" title="${escHtml(tip)}">🚀 Setup ${o.done}/${o.total}</span>`;
+}
+function auTagChips(c) { return auTags(c).map(t => `<span class="chip au-tag">#${escHtml(t)}</span>`).join(''); }
+function auCardExtras(c) { return auSetupChip(c) + auTagChips(c); }
+
+async function auLoadNotes() {
+  try { adminNotes = (await adminApi('/admin/clients/notes')).notes || {}; } catch (e) { adminNotes = {}; }
+  auFillTagFilter();
+}
+async function auAfterClientsLoad() {
+  await auLoadNotes();
+  renderClientsView();
+  const ids = allClients.map(c => c.Id);
+  for (let i = 0; i < ids.length; i += 100) {
+    try { Object.assign(leadCounts, (await adminApi('/admin/clients/lead-counts', { method: 'POST', body: { client_ids: ids.slice(i, i + 100) } })).counts || {}); } catch (e) { break; }
+    renderClientsView();
+  }
+}
+function auFillTagFilter() {
+  const sel = document.getElementById('cl-tag');
+  if (!sel) return;
+  const all = [...new Set(Object.values(adminNotes).flatMap(n => n.tags || []))].sort((a, b) => a.localeCompare(b));
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">Any tag</option>' + all.map(t => `<option ${t === cur ? 'selected' : ''}>${escHtml(t)}</option>`).join('');
+  sel.style.display = all.length ? '' : 'none';
+}
+
+// "Log in as client" — a 1-hour support view of their dashboard (lv-impersonate.js).
+async function auImpersonate(clientId) {
+  const c = allClients.find(x => x.Id == clientId) || {};
+  if (!confirm(`Open ${c.client_name || 'this client'}'s dashboard as the owner (${c.authentik_email || ''})?\n\nEverything you change there is real. The session ends after 1 hour and is recorded in their history.`)) return;
+  const win = window.open('about:blank', '_blank');
+  try {
+    const d = await adminApi('/admin/clients/impersonate', { method: 'POST', body: { client_id: Number(clientId) } });
+    const url = `dashboard.html#imp=${encodeURIComponent(d.session_token)}&name=${encodeURIComponent(d.client_name || d.email)}`;
+    if (win) win.location.href = url; else location.href = url;
+  } catch (e) {
+    if (win) win.close();
+    showToast(e.message, 'error');
+  }
+}
 
 function auFmtDate(ts, withTime) {
   if (!ts) return '—';
@@ -45,7 +108,7 @@ async function openUsersModal(clientId) {
   if (!c) return;
   auEnsureModal();
   auClientId = c.Id;
-  document.getElementById('users-modal-title').textContent = `👥 Users — ${c.client_name || 'Client #' + c.Id}`;
+  document.getElementById('users-modal-title').textContent = `${c.client_name || 'Client #' + c.Id}`;
   document.getElementById('users-modal-body').innerHTML = '<div class="empty-state" style="padding:2rem 1rem"><p>Loading users…</p></div>';
   document.getElementById('users-overlay').classList.remove('hidden');
   await auReload();
@@ -56,13 +119,15 @@ async function auReload() {
   if (!cid) return;
   const body = document.getElementById('users-modal-body');
   try {
-    const [members, logins, audit] = await Promise.all([
+    const [members, logins, audit, insights] = await Promise.all([
       adminApi(`/admin/clients/users/members?client_id=${cid}`),
       adminApi(`/admin/clients/users/logins?client_id=${cid}`).catch(e => ({ logins: {}, warning: e.message })),
       adminApi(`/admin/clients/users/audit?client_id=${cid}`).catch(() => ({ entries: [] })),
+      adminApi(`/admin/clients/insights?client_id=${cid}`).catch(() => null),
     ]);
     if (cid !== auClientId) return;
-    auData = { ...members, audit: audit.entries || [], warning: logins.warning || null };
+    auData = { ...members, audit: audit.entries || [], warning: logins.warning || null, insights };
+    if (insights?.leads?.total != null) leadCounts[cid] = insights.leads.total;
     auLogins = logins.logins || {};
     auRender();
   } catch (e) {
@@ -129,11 +194,20 @@ function auRender() {
       <div><span class="kpi-label">Seats</span><div>${seatTxt}</div></div>
     </div>
     <div class="au-owner-acts">
+      <button class="btn-mini primary" data-au="impersonate" data-email="${escHtml(d.owner.email)}" title="Open their dashboard as the owner for 1 hour">👁 Log in as client</button>
       <button class="btn-mini" data-au="password" data-email="${escHtml(d.owner.email)}">🔑 Reset owner password</button>
       <button class="btn-mini" data-au="link" data-email="${escHtml(d.owner.email)}">✉️ Send reset link</button>
       ${ownerLogin.exists ? `<button class="btn-mini" data-au="block" data-active="${ownerLogin.active ? '0' : '1'}" data-email="${escHtml(d.owner.email)}">${ownerLogin.active ? '⛔ Block owner login' : '✅ Unblock owner login'}</button>` : ''}
     </div>
     <div id="au-secret"></div>
+    ${auInsightsHtml(c, d.insights)}
+    <div class="modal-section-label">Notes &amp; tags <span class="muted small" style="text-transform:none;letter-spacing:0">— only Leadvyne admins see these</span></div>
+    <div class="au-notes">
+      <input id="au-tags" placeholder="Tags, comma separated — e.g. VIP, Renewal due" value="${escHtml(auTags(c).join(', '))}">
+      <textarea id="au-notes" rows="3" placeholder="Notes for the team: who to talk to, promises made, renewal dates…">${escHtml((adminNotes[c.Id] || {}).notes || '')}</textarea>
+      <div><button class="btn-mini primary" id="au-notes-save">Save notes</button>
+      <span class="muted small">${(adminNotes[c.Id] || {}).updated_at ? 'Last saved ' + escHtml(auFmtDate(adminNotes[c.Id].updated_at, true)) : ''}</span></div>
+    </div>
 
     <div class="modal-section-label" style="display:flex;justify-content:space-between;align-items:center">
       <span>Team users (${d.members.length})</span>
@@ -153,6 +227,7 @@ function auRender() {
             <option value="invite">Email them an invite link (they choose a password)</option>
           </select></div>
       </div>
+      <label class="small" id="au-new-welcome-wrap" style="display:block;margin-bottom:.75rem"><input type="checkbox" id="au-new-welcome" checked> Email them a welcome message with the sign-in link (the password is never emailed)</label>
       <div class="modal-form-group hidden" id="au-new-pw-wrap"><label>Password (min 8 characters)</label><input id="au-new-pw" type="text" autocomplete="new-password"></div>
       <button class="btn-mini primary" id="au-new-save">Create user</button>
       <span class="muted small" id="au-new-msg"></span>
@@ -165,6 +240,40 @@ function auRender() {
     ${d.audit.length ? `<div class="modal-section-label">Recent changes</div>
       <div class="au-audit">${d.audit.slice(0, 15).map(a => `<div><span class="muted small">${escHtml(auFmtDate(a.created_at, true))}</span> · ${escHtml(a.text)} <span class="muted small">(${escHtml(a.actor === 'leadvyne-admin' ? 'Leadvyne admin' : a.actor || '')})</span></div>`).join('')}</div>` : ''}`;
   auWire();
+}
+
+function auInsightsHtml(c, ins) {
+  if (ins && !ins.leads) ins = null;
+  const o = ins?.onboarding || auOnboarding(c);
+  const n = v => v == null ? '—' : Number(v).toLocaleString();
+  const steps = o.steps.map(x => `<div class="au-step ${x.done ? 'ok' : x.done === null ? '' : 'todo'}">${x.done ? '✅' : x.done === null ? '…' : '⬜'} ${escHtml(x.label)}</div>`).join('');
+  const inactive = ins?.users?.inactive || [];
+  return `
+    <div class="modal-section-label">Setup checklist — ${o.done}/${o.total} done</div>
+    <div class="au-steps">${steps}</div>
+    <div class="modal-section-label">Activity this month</div>
+    ${ins ? `<div class="au-kpis">
+      <div class="kpi"><div class="kpi-label">Leads this month</div><div class="kpi-value">${n(ins.leads.this_month)}</div><div class="kpi-note">${n(ins.leads.total)} all time</div></div>
+      <div class="kpi"><div class="kpi-label">Bot messages</div><div class="kpi-value">${n(ins.messages.this_month)}</div><div class="kpi-note">${n(ins.messages.errors_this_month)} errors</div></div>
+      <div class="kpi"><div class="kpi-label">Users active (7 days)</div><div class="kpi-value">${n(ins.users.active_7d)} / ${n(ins.users.total)}</div></div>
+      <div class="kpi ${inactive.length ? 'warn' : ''}"><div class="kpi-label">Not signing in (14+ days)</div><div class="kpi-value">${inactive.length}</div></div>
+    </div>
+    ${inactive.length ? `<div class="muted small" style="margin:-.25rem 0 .75rem">Inactive: ${inactive.map(u => `${escHtml(u.name || u.email)} <span class="mono">(${u.last_login_at ? 'last ' + escHtml(formatLastSeen(u.last_login_at)) : 'never signed in'})</span>`).join(' · ')}</div>` : ''}`
+    : '<div class="muted small" style="margin-bottom:.75rem">Activity could not be loaded.</div>'}`;
+}
+
+async function auSaveNotes() {
+  const btn = document.getElementById('au-notes-save');
+  btn.disabled = true;
+  try {
+    const d = await adminApi('/admin/clients/notes', { method: 'POST', body: { client_id: Number(auClientId), notes: document.getElementById('au-notes').value, tags: document.getElementById('au-tags').value.split(',') } });
+    adminNotes[auClientId] = { notes: d.notes, tags: d.tags, updated_at: d.updated_at };
+    document.getElementById('au-tags').value = d.tags.join(', ');
+    auFillTagFilter();
+    renderClientsView();
+    showToast('Notes saved', 'success');
+  } catch (e) { showToast(e.message, 'error'); }
+  btn.disabled = false;
 }
 
 function auShowSecret({ title, email, password, link }) {
@@ -196,7 +305,11 @@ function auWire() {
   const root = document.getElementById('users-modal-body');
   const mode = document.getElementById('au-new-mode');
   document.getElementById('au-new-toggle').onclick = () => document.getElementById('au-new').classList.toggle('hidden');
-  mode.onchange = () => document.getElementById('au-new-pw-wrap').classList.toggle('hidden', mode.value !== 'password');
+  mode.onchange = () => {
+    document.getElementById('au-new-pw-wrap').classList.toggle('hidden', mode.value !== 'password');
+    document.getElementById('au-new-welcome-wrap').classList.toggle('hidden', mode.value === 'invite');
+  };
+  document.getElementById('au-notes-save').onclick = auSaveNotes;
   document.getElementById('au-new-save').onclick = auCreate;
 
   root.querySelectorAll('[data-au]').forEach(b => b.addEventListener('click', async () => {
@@ -204,6 +317,7 @@ function auWire() {
     const editRow = root.querySelector(`[data-edit-row="${CSS.escape(email)}"]`);
     try {
       if (act === 'edit' || act === 'cancel') { editRow?.classList.toggle('hidden', act === 'cancel'); return; }
+      if (act === 'impersonate') { await auImpersonate(auClientId); return; }
       b.disabled = true;
       if (act === 'save') {
         const name = editRow.querySelector('[data-f="name"]').value.trim();
@@ -267,7 +381,9 @@ async function auCreate() {
     } else {
       // A generated password is made in the browser and set directly, so it can be shown once here.
       const password = mode === 'password' ? typed : auGenPassword();
-      const r = await auAct('create', { name, email, password });
+      const send_welcome = document.getElementById('au-new-welcome').checked;
+      const r = await auAct('create', { name, email, password, send_welcome });
+      if (send_welcome && r.welcomeEmailSent === false) showToast('User created, but the welcome email could not be sent', 'error');
       if (r.alreadyHasLogin) showToast('They already had a Leadvyne login — added to the team with their existing password', 'success');
       else secret = { title: 'User created — their login', email, password };
     }
@@ -312,32 +428,115 @@ function renderClientsTable(clients) {
     const gateway = c.billing_provider || (c.razorpay_subscription_id ? 'razorpay' : (c.stripe_subscription_id ? 'stripe' : ''));
     const rowCls = !active ? 'row-bad' : clientHealth(c) === 'fail' ? 'row-bad' : clientHealth(c) === 'warn' ? 'row-warn' : '';
     return `<tr class="${rowCls}" id="row-${c.Id}">
+      <td><input type="checkbox" class="au-sel" data-sel="${c.Id}" ${auSelected.has(String(c.Id)) ? 'checked' : ''} aria-label="Select ${escHtml(c.client_name || '')}"></td>
       <td><span class="health-dot ${healthDotClass(c)}" style="display:inline-block;margin:0 .4rem 0 0"></span>
         <span class="au-avatar">${escHtml((c.client_name || '?').trim().slice(0, 2).toUpperCase())}</span>
         <b>${escHtml(c.client_name || 'Unnamed')}</b> <span class="muted small mono">#${c.Id}</span>
-        <div class="muted small" style="margin-left:3.1rem">${escHtml(c.industry || '')}</div></td>
+        <div class="muted small" style="margin-left:3.1rem">${escHtml(c.industry || '')} ${auTagChips(c)}</div></td>
       <td class="small">${escHtml(c.authentik_email || '—')}${c.phone ? `<div class="muted small">${escHtml(c.phone)}</div>` : ''}</td>
       <td class="small">${auFmtDate(auSignupDate(c))}</td>
       <td><button class="btn-mini" data-users="${c.Id}" title="Manage users">👥 ${auUserCount(c)}</button></td>
+      <td>${auSetupChip(c)}</td>
       <td><span class="chip plan-chip ${plan === 'Legacy' ? 'legacy' : ''}">${escHtml(plan)}</span></td>
       <td>${gateway ? statusBadge(c.plan_status) : '<span class="muted small">—</span>'}</td>
       <td class="small">${escHtml(formatLastSeen(c.last_seen))}</td>
       <td>${healthChip(c)}</td>
       <td>${active ? '<span class="badge badge-active">Active</span>' : '<span class="badge badge-suspended">Suspended</span>'}</td>
       <td class="au-acts">
+        <button class="btn-mini" data-imp="${c.Id}" title="Log in as client (support view)">👁</button>
         <button class="btn-mini" data-id="${c.Id}" data-tedit="${c.Id}" title="Edit">✏️</button>
         <button class="btn-mini" data-health="${c.Id}" title="Health">🩺</button>
         <button class="btn-mini" data-delete="${c.Id}" title="Delete">🗑</button>
       </td>
     </tr>`;
   }).join('');
-  grid.innerHTML = `<div class="table-wrap" style="grid-column:1/-1"><table class="billing-table au-clients-table">
-    <thead><tr><th>Client</th><th>Owner email</th><th>Signed up</th><th>Users</th><th>Plan</th><th>Billing</th><th>Last seen</th><th>Health</th><th>Status</th><th>Actions</th></tr></thead>
+  const visibleIds = clients.map(c => String(c.Id));
+  [...auSelected].forEach(id => { if (!visibleIds.includes(id)) auSelected.delete(id); });
+  const allOn = clients.length && visibleIds.every(id => auSelected.has(id));
+  grid.innerHTML = `${auBulkBarHtml()}<div class="table-wrap" style="grid-column:1/-1"><table class="billing-table au-clients-table">
+    <thead><tr><th><input type="checkbox" id="au-sel-all" ${allOn ? 'checked' : ''} aria-label="Select all"></th><th>Client</th><th>Owner email</th><th>Signed up</th><th>Users</th><th>Setup</th><th>Plan</th><th>Billing</th><th>Last seen</th><th>Health</th><th>Status</th><th>Actions</th></tr></thead>
     <tbody>${rows}</tbody></table></div>`;
   grid.querySelectorAll('[data-tedit]').forEach(b => b.addEventListener('click', () => openEditModal(b.dataset.tedit)));
   grid.querySelectorAll('[data-health]').forEach(b => b.addEventListener('click', () => openHealthModal(b.dataset.health)));
   grid.querySelectorAll('[data-delete]').forEach(b => b.addEventListener('click', () => openDeleteModal(b.dataset.delete)));
   grid.querySelectorAll('[data-users]').forEach(b => b.addEventListener('click', () => openUsersModal(b.dataset.users)));
+  grid.querySelectorAll('[data-imp]').forEach(b => b.addEventListener('click', () => auImpersonate(b.dataset.imp)));
+  grid.querySelectorAll('[data-sel]').forEach(b => b.addEventListener('change', () => { b.checked ? auSelected.add(b.dataset.sel) : auSelected.delete(b.dataset.sel); renderClientsView(); }));
+  document.getElementById('au-sel-all').addEventListener('change', e => { visibleIds.forEach(id => e.target.checked ? auSelected.add(id) : auSelected.delete(id)); renderClientsView(); });
+  auWireBulkBar();
+}
+
+// ── Bulk actions + CSV ──────────────────────────────────────────
+function auBulkBarHtml() {
+  if (!auSelected.size) return '';
+  return `<div class="au-bulk" id="au-bulk" style="grid-column:1/-1">
+    <b>${auSelected.size} selected</b>
+    <button class="btn-mini" data-bulk="suspend">⏸ Suspend</button>
+    <button class="btn-mini" data-bulk="activate">▶ Activate</button>
+    <button class="btn-mini" data-bulk="health">🩺 Run health checks</button>
+    <button class="btn-mini" data-bulk="tag">🏷 Add tag</button>
+    <button class="btn-mini" data-bulk="untag">Remove tag</button>
+    <button class="btn-mini" data-bulk="csv">⬇ Export CSV</button>
+    <button class="btn-mini" data-bulk="clear">Clear</button>
+  </div>`;
+}
+function auSelectedClients() { return allClients.filter(c => auSelected.has(String(c.Id))); }
+function auWireBulkBar() {
+  document.querySelectorAll('#au-bulk [data-bulk]').forEach(b => b.addEventListener('click', () => auBulk(b.dataset.bulk, b)));
+}
+async function auBulk(kind, btn) {
+  const list = auSelectedClients();
+  if (!list.length) return;
+  if (kind === 'clear') { auSelected.clear(); renderClientsView(); return; }
+  if (kind === 'csv') { auExportCsv(list); return; }
+  const bar = document.getElementById('au-bulk');
+  const lock = on => bar && bar.querySelectorAll('button').forEach(x => x.disabled = on);
+  try {
+    if (kind === 'suspend' || kind === 'activate') {
+      const val = kind === 'suspend' ? 'No' : 'Yes';
+      if (!confirm(`${kind === 'suspend' ? 'Suspend' : 'Activate'} ${list.length} client(s)?${kind === 'suspend' ? ' They will not be able to use Leadvyne until activated again.' : ''}`)) return;
+      lock(true);
+      const cfg = getConfig();
+      let ok = 0, bad = 0;
+      for (const c of list) {
+        btn.textContent = `Working… ${ok + bad + 1}/${list.length}`;
+        try { await apiPatch(`${cfg.base}/api/v2/tables/${cfg.clients}/records`, cfg.token, { Id: c.Id, active: val }); c.active = val; ok++; } catch (e) { bad++; }
+      }
+      showToast(`${ok} client(s) ${kind === 'suspend' ? 'suspended' : 'activated'}${bad ? `, ${bad} failed` : ''}`, bad ? 'error' : 'success');
+    } else if (kind === 'health') {
+      if (!confirm(`Run health checks for ${list.length} client(s)?`)) return;
+      lock(true);
+      let done = 0, bad = 0;
+      for (const c of list) { btn.textContent = `Running… ${++done}/${list.length}`; try { await runClientHealth(c.Id, false); } catch (e) { bad++; } }
+      showToast(`Health checks done${bad ? ` (${bad} failed)` : ''}`, bad ? 'error' : 'success');
+    } else if (kind === 'tag' || kind === 'untag') {
+      const tag = prompt(kind === 'tag' ? `Tag to add to ${list.length} client(s):` : `Tag to remove from ${list.length} client(s):`, '');
+      if (!tag || !tag.trim()) return;
+      lock(true);
+      await adminApi('/admin/clients/notes', { method: 'POST', body: { client_ids: list.map(c => Number(c.Id)), [kind === 'tag' ? 'add_tag' : 'remove_tag']: tag.trim() } });
+      await auLoadNotes();
+      showToast(kind === 'tag' ? 'Tag added' : 'Tag removed', 'success');
+    }
+  } catch (e) { showToast(e.message, 'error'); }
+  renderClientsView();
+}
+function auCsvCell(v) { const s = String(v ?? ''); return /[",\n\r]/.test(s) || /^[=+\-@]/.test(s) ? `"${(/^[=+\-@]/.test(s) ? "'" : '') + s.replace(/"/g, '""')}"` : s; }
+function auExportCsv(list) {
+  const head = ['Id', 'Client', 'Owner email', 'Phone', 'Industry', 'Signed up', 'Users', 'Setup', 'Leads', 'Plan', 'Billing status', 'Last seen', 'Health', 'Status', 'Tags', 'Notes'];
+  const rows = list.map(c => {
+    const o = auOnboarding(c);
+    return [c.Id, c.client_name, c.authentik_email, c.phone, c.industry, auSignupDate(c) ? new Date(auSignupDate(c)).toISOString().slice(0, 10) : '',
+      auUserCount(c), `${o.done}/${o.total}`, leadCounts[c.Id] ?? '', c.plan_tier && PLAN_TIER_LABELS[c.plan_tier] ? PLAN_TIER_LABELS[c.plan_tier] : 'Legacy',
+      c.plan_status, c.last_seen ? new Date(c.last_seen).toISOString() : '', clientHealth(c), c.active === 'Yes' ? 'Active' : 'Suspended',
+      auTags(c).join('; '), (adminNotes[c.Id] || {}).notes || ''];
+  });
+  const csv = '\ufeff' + [head, ...rows].map(r => r.map(auCsvCell).join(',')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = `leadvyne-clients-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  showToast(`Exported ${list.length} client(s)`, 'success');
 }
 
 (function auBoot() {
@@ -360,9 +559,18 @@ function renderClientsTable(clients) {
     a.btn-mini{text-decoration:none;display:inline-block}
     .au-audit{font-size:.8rem;display:flex;flex-direction:column;gap:.3rem}
     .au-clients-table{min-width:1100px}.au-clients-table td{font-size:.8125rem;padding:.6rem .75rem}
+    .au-clients-table .chip,.au-clients-table .btn-mini,.au-clients-table th{white-space:nowrap}
     .au-clients-table tr.row-bad td{background:#fff5f5}.au-clients-table tr.row-warn td{background:#fffbeb}
     .au-clients-table tbody tr:hover td{background:var(--accent-soft)}
     .au-avatar{display:inline-flex;align-items:center;justify-content:center;width:1.9rem;height:1.9rem;border-radius:50%;background:var(--accent-soft);color:var(--accent-ink);font-size:.65rem;font-weight:700;margin-right:.4rem;vertical-align:middle}
+    .au-setup{background:#fef9c3;color:#854d0e}.au-setup.done{background:#dcfce7;color:#166534}.au-setup.low{background:#fee2e2;color:#991b1b}
+    .au-tag{background:#e0e7ff;color:#3730a3;margin-left:.2rem}
+    .au-steps{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:.5rem;margin-bottom:.75rem}
+    .au-step{border:1.5px solid var(--line);border-radius:8px;padding:.5rem .7rem;font-size:.82rem;background:#fff}.au-step.ok{border-color:#86efac;background:#f0fdf4}.au-step.todo{border-style:dashed}
+    .au-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:.6rem;margin-bottom:.75rem}
+    .au-notes{display:flex;flex-direction:column;gap:.5rem;margin-bottom:.75rem}
+    .au-notes input,.au-notes textarea{width:100%;padding:.5rem .7rem;border:1.5px solid var(--line-strong);border-radius:8px;font:inherit;font-size:.85rem}
+    .au-bulk{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;background:var(--accent-soft);border:1.5px solid var(--accent);border-radius:var(--r);padding:.5rem .75rem;margin-bottom:.6rem;position:sticky;top:0;z-index:5}
     #cl-view{display:inline-flex;border:1.5px solid var(--line-strong);border-radius:8px;overflow:hidden;margin-right:.35rem}
     #cl-view button{border:none;background:#fff;padding:.35rem .7rem;font-size:.75rem;font-weight:600;cursor:pointer}
     #cl-view button.on{background:var(--accent);color:#fff}`;
@@ -375,5 +583,14 @@ function renderClientsTable(clients) {
     reload.parentNode.insertBefore(v, reload);
     v.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => setClientsViewMode(b.dataset.view)));
     v.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === clientsViewMode()));
+    const tag = document.createElement('select');
+    tag.id = 'cl-tag'; tag.style.display = 'none';
+    tag.addEventListener('input', renderClientsView);
+    document.getElementById('cl-sort').after(tag);
+    const exp = document.createElement('button');
+    exp.className = 'btn-mini'; exp.id = 'cl-export'; exp.textContent = '⬇ Export CSV';
+    exp.title = 'Download the clients shown (all filters applied) as a spreadsheet';
+    exp.addEventListener('click', () => auExportCsv(filteredClients()));
+    reload.after(exp);
   }
 })();

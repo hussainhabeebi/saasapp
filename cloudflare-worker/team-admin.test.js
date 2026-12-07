@@ -381,3 +381,44 @@ describe('admin users', ()=>{
     assert.equal(link.data.link,'https://auth.test/recover/abc');
   });
 });
+
+describe('admin client extras', ()=>{
+  async function admReq(path,{method='GET',body}={}){
+    const r=await worker.fetch(new Request('https://w.test'+path,{method,headers:{Authorization:'Bearer '+await adminToken(),'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined}),env,{});
+    return {status:r.status,data:await r.json()};
+  }
+  test('notes & tags: saved per client in D1, bulk tag add/remove, not on the client row', async()=>{
+    const r=await admReq('/admin/clients/notes',{method:'POST',body:{client_id:7,notes:'Pays late',tags:['VIP',' vip ','Renewal due']}});
+    assert.deepEqual(r.data.tags,['VIP','Renewal due']);
+    await admReq('/admin/clients/notes',{method:'POST',body:{client_ids:[7,8],add_tag:'Hot'}});
+    await admReq('/admin/clients/notes',{method:'POST',body:{client_ids:[7],remove_tag:'vip'}});
+    const all=(await admReq('/admin/clients/notes')).data.notes;
+    assert.deepEqual(all['7'],{notes:'Pays late',tags:['Renewal due','Hot'],updated_at:all['7'].updated_at});
+    assert.deepEqual(all['8'].tags,['Hot']);
+    assert.equal(acme().admin_notes,undefined);
+  });
+  test('insights and lead counts: onboarding steps and users who are not signing in', async()=>{
+    leads.push({Id:1,ClientId:7});
+    acme().wa_phone_id='123';
+    const ins=(await admReq('/admin/clients/insights?client_id=7')).data;
+    assert.equal(ins.leads.total,1);
+    assert.deepEqual(ins.onboarding.steps.map(s=>[s.key,s.done]),[['whatsapp',true],['first_lead',true],['team',true],['paid',false]]);
+    assert.deepEqual(ins.users.inactive.map(u=>u.email),['boss@x.com','a@x.com']);
+    const lc=(await admReq('/admin/clients/lead-counts',{method:'POST',body:{client_ids:[7]}})).data;
+    assert.equal(lc.counts['7'],1);
+  });
+  test('log in as client: an owner session that /session/me never extends', async()=>{
+    const r=await admReq('/admin/clients/impersonate',{method:'POST',body:{client_id:7}});
+    assert.equal(r.status,200);
+    const me=await worker.fetch(new Request('https://w.test/session/me',{headers:{Authorization:'Bearer '+r.data.session_token}}),env,{});
+    const d=await me.json();
+    assert.equal(d.client_id,'7');
+    assert.equal(d.email,'boss@x.com');
+    assert.equal(d.impersonating,true);
+    assert.equal(d.session_token,r.data.session_token,'not extended');
+    const audit=(await adm('audit',null,{method:'GET'})).data.entries;
+    assert.match(audit[0].text,/Leadvyne admin: Opened the dashboard/);
+    const denied=await worker.fetch(new Request('https://w.test/admin/clients/impersonate',{method:'POST',headers:{Authorization:'Bearer '+await session(7,'boss@x.com')},body:'{"client_id":7}'}),env,{});
+    assert.equal(denied.status,401);
+  });
+});

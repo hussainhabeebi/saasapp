@@ -1485,7 +1485,7 @@ async function handleAdminClientUsers(request, env, action){
   const c=await getClientById(env, cid);
   if(!c) return json({error:'Client not found'}, 404);
   const owner=tmEmail(c.authentik_email);
-  const {client_id, generate, ...rest}=body;
+  const {client_id, generate, send_welcome, ...rest}=body;
   const email=tmEmail(rest.email);
 
   // GET logins — the Authentik login behind every email on the account (username, signed up,
@@ -1550,9 +1550,157 @@ async function handleAdminClientUsers(request, env, action){
   if(!res.ok) return res;
   const data=await res.json().catch(()=>({}));
   if(action==='set-password') await tmAudit(env, cid, ADMIN_ACTOR, 'admin_action', email, {what:'Reset the password of'});
+  if(action==='create'&&body.send_welcome&&!data.alreadyHasLogin) data.welcomeEmailSent=await sendAdminWelcomeEmail(env, {to:email, name:data.name||rest.name, clientName:c.client_name});
   // A generated password is handed back exactly once, for the admin to pass on.
   if(action==='set-password') data.password=rest.password;
   return json(data, res.status);
+}
+
+/* ── Admin → Clients extras ──
+   Notes & tags live in D1 (admin_client_notes), NOT on the CLIENTS row: a client can read its own
+   row through /nocodb/, and these are Leadvyne-internal. */
+async function adminNotesEnsure(env){
+  if(!env.DB) return false;
+  try{ await env.DB.prepare(`CREATE TABLE IF NOT EXISTS admin_client_notes (client_id INTEGER PRIMARY KEY, notes TEXT, tags TEXT, updated_at TEXT)`).run(); return true; }catch(e){ return false; }
+}
+export function adminCleanTags(v){
+  const arr=Array.isArray(v)?v:String(v||'').split(',');
+  const out=[];
+  for(const t of arr){ const x=String(t||'').trim().replace(/\s+/g,' ').slice(0,30); if(x&&!out.some(o=>o.toLowerCase()===x.toLowerCase())) out.push(x); }
+  return out.slice(0,10);
+}
+// GET /admin/clients/notes → {notes:{<id>:{notes,tags,updated_at}}}
+// POST /admin/clients/notes {client_id, notes?, tags?} or {client_ids:[…], add_tag|remove_tag}
+async function handleAdminClientNotes(request, env){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  if(!await adminNotesEnsure(env)) return json({error:'Notes need the D1 database, which is not configured.'}, 500);
+  const rowOut=r=>({notes:r.notes||'', tags:adminCleanTags(JSON.parse(r.tags||'[]')), updated_at:r.updated_at||null});
+  if(request.method==='GET'){
+    const {results}=await env.DB.prepare(`SELECT client_id,notes,tags,updated_at FROM admin_client_notes`).all();
+    return json({notes:Object.fromEntries((results||[]).map(r=>[String(r.client_id), rowOut(r)]))});
+  }
+  const body=await request.json().catch(()=>({}));
+  const now=new Date().toISOString();
+  const get=async id=>await env.DB.prepare(`SELECT client_id,notes,tags,updated_at FROM admin_client_notes WHERE client_id=?`).bind(id).first()||{notes:'',tags:'[]'};
+  const put=(id,notes,tags)=>env.DB.prepare(`INSERT INTO admin_client_notes (client_id,notes,tags,updated_at) VALUES (?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET notes=excluded.notes,tags=excluded.tags,updated_at=excluded.updated_at`).bind(id,notes,JSON.stringify(tags),now).run();
+  if(Array.isArray(body.client_ids)){
+    const ids=body.client_ids.map(Number).filter(Boolean).slice(0,500);
+    const tag=adminCleanTags([body.add_tag||body.remove_tag])[0];
+    if(!ids.length||!tag) return json({error:'client_ids and add_tag or remove_tag are required'}, 400);
+    for(const id of ids){
+      const cur=await get(id);
+      let tags=adminCleanTags(JSON.parse(cur.tags||'[]'));
+      tags=body.add_tag?adminCleanTags([...tags, tag]):tags.filter(t=>t.toLowerCase()!==tag.toLowerCase());
+      await put(id, cur.notes||'', tags);
+    }
+    return json({ok:true, updated:ids.length});
+  }
+  const id=Number(body.client_id);
+  if(!id) return json({error:'client_id required'}, 400);
+  const cur=await get(id);
+  const notes='notes' in body?String(body.notes||'').slice(0,5000):(cur.notes||'');
+  const tags='tags' in body?adminCleanTags(body.tags):adminCleanTags(JSON.parse(cur.tags||'[]'));
+  await put(id, notes, tags);
+  return json({ok:true, client_id:id, notes, tags, updated_at:now});
+}
+async function adminCountRows(env, table, where){
+  const r=await ncFetch(env, `api/v2/tables/${table}/records?where=${encodeURIComponent(where)}&limit=1&fields=Id`).catch(()=>null);
+  if(!r?.ok) return null;
+  const d=await r.json().catch(()=>({}));
+  return d?.pageInfo?.totalRows??(d?.list||[]).length;
+}
+// POST /admin/clients/lead-counts {client_ids:[…]} → {counts:{<id>:n}} (for the onboarding checklist)
+async function handleAdminLeadCounts(request, env){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  const {client_ids}=await request.json().catch(()=>({}));
+  const ids=(Array.isArray(client_ids)?client_ids:[]).map(Number).filter(Boolean).slice(0,100);
+  const counts={};
+  for(let i=0;i<ids.length;i+=6){
+    await Promise.all(ids.slice(i,i+6).map(async id=>{ counts[id]=await adminCountRows(env, DEFAULT_LEADS_TABLE, `(ClientId,eq,${id})`); }));
+  }
+  return json({counts});
+}
+// The onboarding steps a new client should get through, from the CLIENTS row (+ lead count).
+export function adminOnboarding(c, leadsTotal){
+  const paid=['active','trialing'].includes(String(c?.plan_status||'').toLowerCase())||String(c?.billing_provider||'')==='manual';
+  const steps=[
+    {key:'whatsapp', label:'WhatsApp connected', done:!!c?.wa_phone_id},
+    {key:'first_lead', label:'First lead', done:leadsTotal==null?null:leadsTotal>0},
+    {key:'team', label:'Team invited', done:tmTeamEmails(c).length>0},
+    {key:'paid', label:'Plan paid', done:paid},
+  ];
+  return {steps, done:steps.filter(s=>s.done).length, total:steps.length};
+}
+// GET /admin/clients/insights?client_id= — this month's activity, users who are not signing in, and
+// the onboarding checklist, for the Client window.
+async function handleAdminClientInsights(request, env){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  const cid=Number(new URL(request.url).searchParams.get('client_id'));
+  if(!cid) return json({error:'client_id required'}, 400);
+  const c=await getClientById(env, cid);
+  if(!c) return json({error:'Client not found'}, 404);
+  const now=new Date();
+  const monthStart=new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const day=monthStart.toISOString().slice(0,10);
+  const [leadsTotal, leadsMonth, msgsMonth, errsMonth]=await Promise.all([
+    adminCountRows(env, DEFAULT_LEADS_TABLE, `(ClientId,eq,${cid})`),
+    adminCountRows(env, DEFAULT_LEADS_TABLE, `(ClientId,eq,${cid})~and(CreatedAt,gte,exactDate,${day})`),
+    adminCountRows(env, ENGINE_ANALYTICS_TABLE, `(ClientId,eq,${cid})~and(Timestamp,gte,${monthStart.toISOString()})`),
+    adminCountRows(env, ENGINE_ANALYTICS_TABLE, `(ClientId,eq,${cid})~and(Timestamp,gte,${monthStart.toISOString()})~and(IsError,eq,true)`),
+  ]);
+  let meta=[]; try{ meta=await tmMetaAll(env, cid); }catch(e){}
+  const members=tmMembers(c, meta).filter(m=>m.status==='active'||m.status==='pending'||m.status==='expired');
+  const ownerEmail=tmEmail(c.authentik_email);
+  const ownerMeta=meta.find(r=>tmEmail(r.email)===ownerEmail)||{};
+  const people=[...(ownerEmail?[{email:ownerEmail, name:c.client_name||ownerEmail, last_login_at:ownerMeta.last_login_at||null, owner:true}]:[]),
+    ...members.map(m=>({email:m.email, name:m.name, last_login_at:m.last_login_at}))];
+  const week=Date.now()-7*86400000, fortnight=Date.now()-14*86400000;
+  return json({
+    month:day,
+    leads:{total:leadsTotal, this_month:leadsMonth},
+    messages:{this_month:msgsMonth, errors_this_month:errsMonth},
+    users:{total:people.length,
+      active_7d:people.filter(p=>p.last_login_at&&new Date(p.last_login_at).getTime()>=week).length,
+      inactive:people.filter(p=>!p.last_login_at||new Date(p.last_login_at).getTime()<fortnight)},
+    onboarding:adminOnboarding(c, leadsTotal),
+  });
+}
+// POST /admin/clients/impersonate {client_id} — "Log in as client": a 1-hour session as the
+// account owner, marked imp:1 so it is never extended (handleSessionMe) and never counts as the
+// owner signing in. Written to the client's own User Management history.
+const IMPERSONATE_TTL_SECONDS=3600;
+async function handleAdminImpersonate(request, env){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  const {client_id}=await request.json().catch(()=>({}));
+  const cid=Number(client_id);
+  if(!cid) return json({error:'client_id required'}, 400);
+  const c=await getClientById(env, cid);
+  if(!c) return json({error:'Client not found'}, 404);
+  const owner=tmEmail(c.authentik_email);
+  if(!owner) return json({error:'This client has no owner email to sign in as.'}, 409);
+  const exp=Math.floor(Date.now()/1000)+IMPERSONATE_TTL_SECONDS;
+  const body=btoa(JSON.stringify({cid:String(cid), email:owner, exp, imp:1}));
+  const session_token=`${body}.${await hmacSignB64(env, body)}`;
+  await tmAudit(env, cid, ADMIN_ACTOR, 'admin_action', owner, {what:'Opened the dashboard (support view) as'});
+  await logBillingEvent(env, {provider:'admin', event_type:'client.impersonated', client_id:cid, note:`${c.client_name||''} (${owner})`}).catch(()=>{});
+  return json({ok:true, session_token, client_id:String(cid), email:owner, client_name:c.client_name||'', expires_at:new Date(exp*1000).toISOString()});
+}
+// Admin → Users → Create user: an optional welcome email with the sign-in link. The password is
+// never put in an email; the admin passes it on (or the user resets it from the sign-in page).
+async function sendAdminWelcomeEmail(env, {to, name, clientName}){
+  if(!env.RESEND_API_KEY||!to) return false;
+  const from=env.TEAM_INVITE_FROM_EMAIL||'Leadvyne <team@leadvyne.com>';
+  const base=String(env.APP_BASE_URL||'https://app.leadvyne.com').replace(/\/+$/,'').replace(/\/dashboard\.html$/,'');
+  const bodyHtml=`<p>Hi ${esc(name||'there')},</p>
+    <p>Your login for <b>${esc(clientName||'Leadvyne')}</b> is ready. Sign in with <b>${esc(to)}</b>.</p>
+    <p>Your password will be shared with you by your account administrator. Forgot it? Use “Forgot password” on the sign-in page.</p>`;
+  try{
+    const r=await fetch('https://api.resend.com/emails', {
+      method:'POST', headers:{Authorization:`Bearer ${env.RESEND_API_KEY}`, 'Content-Type':'application/json'},
+      body:JSON.stringify({from, to:[to], subject:`Your ${clientName||'Leadvyne'} login is ready`, html:renderBillingEmailHtml({heading:'Welcome to Leadvyne', bodyHtml, ctaLabel:'Sign in', ctaUrl:`${base}/dashboard.html`})})
+    });
+    return r.ok;
+  }catch(e){ return false; }
 }
 
 /* ── ROUTES ── */
@@ -1856,6 +2004,11 @@ async function handleSessionMe(request, env){
   // so a sliding refresh never silently drops a teammate back to "unknown user" and loses their
   // per-user restrictions.
   const email=String(payload.email).trim().toLowerCase();
+  // Admin "Log in as client" sessions keep their short expiry: hand the same token back.
+  if(payload.imp){
+    const auth=request.headers.get('Authorization')||'';
+    return json({client_id:String(rec.Id), client:safeClient(rec), session_token:auth.slice(7), email, impersonating:true, expires_at:new Date(payload.exp*1000).toISOString()});
+  }
   const session_token=await signSession(env, rec.Id, email);
   return json({client_id:String(rec.Id), client:safeClient(rec), session_token, email});
 }
@@ -54605,6 +54758,10 @@ export default {
       else if(url.pathname==='/admin/login' && request.method==='POST'){ res=await handleAdminLogin(request, env); }
       else if(url.pathname.startsWith('/admin/nocodb/')){ res=await handleAdminNocodbPassthrough(request, env, url.pathname.slice('/admin/nocodb/'.length)); }
       else if(url.pathname==='/admin/clients-billing' && request.method==='GET'){ res=await handleAdminClientsBilling(request, env); }
+      else if(url.pathname==='/admin/clients/notes' && (request.method==='GET'||request.method==='POST')){ res=await handleAdminClientNotes(request, env); }
+      else if(url.pathname==='/admin/clients/lead-counts' && request.method==='POST'){ res=await handleAdminLeadCounts(request, env); }
+      else if(url.pathname==='/admin/clients/insights' && request.method==='GET'){ res=await handleAdminClientInsights(request, env); }
+      else if(url.pathname==='/admin/clients/impersonate' && request.method==='POST'){ res=await handleAdminImpersonate(request, env); }
       else if(url.pathname.startsWith('/admin/clients/users/')){ res=await handleAdminClientUsers(request, env, url.pathname.slice('/admin/clients/users/'.length)); }
       else if(url.pathname==='/admin/clients/health-run' && request.method==='POST'){ res=await handleAdminClientHealthRun(request, env); }
       else if(url.pathname==='/admin/clients/delete' && request.method==='POST'){ res=await handleAdminClientDelete(request, env); }

@@ -455,7 +455,7 @@ body{font-family:var(--body);background:var(--bg);color:var(--ink);min-height:10
 <div id="main">
   <div class="kpi-grid" id="cl-summary"></div>
   <div class="filter-bar">
-    <select id="cl-status"><option value="">All accounts</option><option value="active">Active</option><option value="suspended">Suspended</option><option value="ai_off">AI agents off</option><option value="trial_expired">Trial expired</option></select>
+    <select id="cl-status"><option value="">All accounts</option><option value="active">Active</option><option value="suspended">Suspended</option><option value="ai_off">AI agents off</option><option value="trial_expired">Trial expired</option><option value="onboarding">Setup not finished</option></select>
     <select id="cl-health"><option value="">Any health</option><option value="ok">Healthy</option><option value="warn">Needs attention</option><option value="fail">Failing</option><option value="none">Not checked</option></select>
     <select id="cl-tier"><option value="">Any plan</option><option value="legacy">Legacy — unlimited</option><option value="basic">Broadcast</option><option value="standard">AI Starter</option><option value="business_intelligence">AI Pro (Travel CRM)</option><option value="marketing_pro">Enterprise</option></select>
     <select id="cl-sort"><option value="name">Sort: Name</option><option value="health">Sort: Health (worst first)</option><option value="last_seen">Sort: Last seen</option><option value="newest">Sort: Newest</option></select>
@@ -987,6 +987,7 @@ async function loadClients() {
     countBadge.textContent = `${allClients.length} client${allClients.length !== 1 ? 's' : ''}`;
     renderClientsView();
     fetchAllAnalytics();
+    if (typeof auAfterClientsLoad === 'function') auAfterClientsLoad();
   } catch(e) {
     if (e.message.includes('401')) {
       // Session expired — send back to the login screen instead of an error the user can't act on.
@@ -1053,13 +1054,14 @@ function renderClientSummary() {
     ['Failing', n(c => clientHealth(c) === 'fail'), 'h-fail'],
     ['Not checked', n(c => clientHealth(c) === 'none'), 'h-none'],
     ['Active today', n(c => c.last_seen && Date.now() - new Date(c.last_seen).getTime() < 86400000), ''],
+    ...(typeof auOnboarding === 'function' ? [['Setup not finished', n(c => { const o = auOnboarding(c); return o.done < o.total; }), 'onboarding']] : []),
   ];
   document.getElementById('cl-summary').innerHTML = tiles.map(([label, v, key]) =>
     `<button class="kpi kpi-btn ${key && clientFilterKey() === key ? 'on' : ''}" ${key ? `data-quick="${key}"` : 'disabled'}><div class="kpi-label">${label}</div><div class="kpi-value">${v}</div></button>`).join('');
   document.querySelectorAll('#cl-summary [data-quick]').forEach(b => b.addEventListener('click', () => {
     const k = b.dataset.quick;
     const st = document.getElementById('cl-status'), hf = document.getElementById('cl-health');
-    if (['active', 'suspended', 'ai_off', 'trial_expired'].includes(k)) { st.value = st.value === k ? '' : k; hf.value = ''; }
+    if (['active', 'suspended', 'ai_off', 'trial_expired', 'onboarding'].includes(k)) { st.value = st.value === k ? '' : k; hf.value = ''; }
     else { const h = k.slice(2); hf.value = hf.value === h ? '' : h; st.value = ''; }
     renderClientsView();
   }));
@@ -1075,7 +1077,11 @@ function filteredClients() {
   const tier = document.getElementById('cl-tier').value;
   const sort = document.getElementById('cl-sort').value;
   const list = allClients.filter(c => {
-    if (q && !`${c.client_name || ''} ${c.authentik_email || ''} ${c.billing_email || ''} ${c.industry || ''} #${c.Id}`.toLowerCase().includes(q)) return false;
+    const tags = typeof auTags === 'function' ? auTags(c) : [];
+    if (q && !`${c.client_name || ''} ${c.authentik_email || ''} ${c.billing_email || ''} ${c.industry || ''} ${c.phone || ''} ${tags.join(' ')} #${c.Id}`.toLowerCase().includes(q)) return false;
+    const tagF = document.getElementById('cl-tag')?.value;
+    if (tagF && !tags.some(t => t.toLowerCase() === tagF.toLowerCase())) return false;
+    if (st === 'onboarding' && typeof auOnboarding === 'function') { const o = auOnboarding(c); if (o.done >= o.total) return false; }
     if (st === 'active' && !isActiveClient(c)) return false;
     if (st === 'suspended' && isActiveClient(c)) return false;
     if (st === 'ai_off' && !isAiOff(c)) return false;
@@ -1176,7 +1182,7 @@ function renderCard(c) {
         ${industryChip}
         ${langChip}
       </div>
-      <div class="status-row">${healthChip(c)}</div>
+      <div class="status-row">${healthChip(c)}${typeof auCardExtras === 'function' ? auCardExtras(c) : ''}</div>
       <div class="card-stats">
         <div class="stat-item">
           <span class="stat-value" id="msgs-${c.Id}">${a ? a.total.toLocaleString() : '—'}</span>

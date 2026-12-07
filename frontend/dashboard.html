@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>Leadvyne · CRM</title>
+<script src="lv-impersonate.js"></script>
 <script>
 // Phones open the light app (m.html — Home · Chats · More, WhatsApp-style) instead of this full CRM:
 // this page plus its CDN scripts is several MB to download and parse on a phone, and while it sat in
@@ -6679,6 +6680,8 @@ async function resumeSession(id){
 // dashboard.html?logout=1 (see boot).
 function signOut(){
   closeProfileMenu();
+  // Admin support view: leave it (puts back this browser's own session), never end the SSO session.
+  if(window.LV_IMPERSONATING&&window.lvEndImpersonation){ window.lvEndImpersonation(); return; }
   localStorage.removeItem('lv_cid');
   localStorage.removeItem('lv_session');
   localStorage.removeItem('lv_me_email');
