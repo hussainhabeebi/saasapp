@@ -19588,7 +19588,7 @@ function renderBillingCompare(){
         <li>👥 ${t.max_users} user${t.max_users===1?'':'s'}</li>
         <li>🔌 ${t.whatsapp_only?`${t.max_channels} channel${t.max_channels===1?'':'s'} (WhatsApp only)`:`${t.max_channels} channels in total (WhatsApp &amp; other)`}</li>
         ${!t.whatsapp_only&&t.max_whatsapp&&t.max_whatsapp<t.max_channels?`<li>💬 Up to ${t.max_whatsapp} WhatsApp numbers</li>`:''}
-        ${['business_intelligence','marketing_pro'].includes(t.key)?'<li>✓ Meta Ads conversion optimisation</li>':'<li class="no">— Meta Ads conversion optimisation</li>'}
+        ${['business_intelligence','marketing_pro'].includes(t.key)?'<li>✓ Meta Ads Conversion Optimisation</li>':'<li class="no">— Meta Ads Conversion Optimisation</li>'}
         ${allModules.map(m=>`<li class="${t.modules.includes(m)?'':'no'}">${t.modules.includes(m)?'✓':'—'} ${esc(m)}</li>`).join('')}
       </ul>
       ${btn}
