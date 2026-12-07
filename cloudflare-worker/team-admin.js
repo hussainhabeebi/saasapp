@@ -163,6 +163,7 @@ export function tmAuditText(a){
     updated:`Updated ${t}${d.role!==undefined?`: role ${d.role||'custom'}`:''}${d.modules!==undefined?' (module access)':''}${d.leads!==undefined?`: leads ${d.leads||'full'}`:''}${d.channels!==undefined?' (channel access)':''}${d.name?`: name ${d.name}`:''}`,
     repaired:`Moved ${t} to this team (archived their empty account #${d.archived_client_id||'?'})`,
     ownership_transferred:`Transferred ownership to ${t}`,
+    admin_action:`Leadvyne admin: ${d.what||'changed'} ${t}`,
     create_failed:`Creating ${t} failed and was rolled back${d.reason?`: ${d.reason}`:''}`,
   })[a?.action]||`${a?.action||'Change'} ${t}`;
 }

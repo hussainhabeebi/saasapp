@@ -97,6 +97,7 @@ beforeEach(()=>{
       if(authentikFail==='create')return ok({detail:'server error'},500);
       const u={pk:50+users.length,...body};users.push(u);return ok(u,201);
     }
+    if((m=url.match(/\/core\/users\/(\d+)\/$/))&&method==='PATCH'){const u=users.find(x=>String(x.pk)===m[1]);Object.assign(u,body);return ok(u);}
     if((m=url.match(/\/core\/users\/(\d+)\/$/))&&method==='DELETE'){users=users.filter(u=>String(u.pk)!==m[1]);return new Response(null,{status:204});}
     if(url.endsWith('/set_password/'))return authentikFail==='password'?ok({detail:'nope'},400):ok({});
     if(url.endsWith('/recovery/'))return ok({link:'https://auth.test/recover/abc'});
@@ -325,5 +326,58 @@ describe('lead and channel access', ()=>{
     assert.equal(r.status,200,JSON.stringify(r.data));
     assert.equal(r.data.member.leads,'write');
     assert.deepEqual(r.data.member.channels,{'9':'read'});
+  });
+});
+
+// ── Admin → Clients → 👥 Users (/admin/clients/users/*) ─────────────────────
+async function adminToken(){
+  const body=btoa(JSON.stringify({role:'admin',exp:Math.floor(Date.now()/1000)+3600}));
+  const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(SECRET),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  const sig=await crypto.subtle.sign('HMAC',key,new TextEncoder().encode(body));
+  return `${body}.${btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}`;
+}
+async function adm(action,payload,{method='POST',token}={}){
+  const qs=method==='GET'?`?client_id=${payload?.client_id??7}`:'';
+  const r=await worker.fetch(new Request(`https://w.test/admin/clients/users/${action}${qs}`,{method,headers:{Authorization:'Bearer '+(token||await adminToken()),'Content-Type':'application/json'},body:method==='GET'?undefined:JSON.stringify({client_id:7,...payload})}),env,{});
+  return {status:r.status,data:await r.json()};
+}
+describe('admin users', ()=>{
+  test('needs an admin session; a client session is refused', async()=>{
+    const r=await adm('members',null,{method:'GET',token:await session(7,'boss@x.com')});
+    assert.equal(r.status,401);
+  });
+  test('lists members and logins, creates a user with a role, and the audit names the admin', async()=>{
+    const created=await adm('create',{name:'Sara',email:'sara@x.com',password:'longenough1'});
+    assert.equal(created.status,200,JSON.stringify(created.data));
+    assert.equal(acme().team_emails,'a@x.com,sara@x.com');
+    const upd=await adm('update',{email:'sara@x.com',role:'telecaller'});
+    assert.equal(upd.status,200,JSON.stringify(upd.data));
+    const list=(await adm('members',null,{method:'GET'})).data;
+    assert.equal(list.members.find(m=>m.email==='sara@x.com').role,'telecaller');
+    const logins=(await adm('logins',null,{method:'GET'})).data;
+    assert.equal(logins.logins['boss@x.com'].username,'boss');
+    assert.equal(logins.logins['sara@x.com'].exists,true);
+    assert.equal(logins.logins['a@x.com'].exists,false);
+    const audit=(await adm('audit',null,{method:'GET'})).data.entries;
+    assert.ok(audit.length>=2);
+    assert.ok(audit.every(e=>e.actor==='leadvyne-admin'),JSON.stringify(audit));
+  });
+  test('reset password generates a one-time password; strangers are refused', async()=>{
+    const r=await adm('set-password',{email:'boss@x.com',generate:true});
+    assert.equal(r.status,200,JSON.stringify(r.data));
+    assert.ok(r.data.password&&r.data.password.length>=20);
+    assert.ok(calls.some(c=>c.url.endsWith('/core/users/1/set_password/')&&c.body.password===r.data.password));
+    const bad=await adm('set-password',{email:'stranger@y.com',generate:true});
+    assert.equal(bad.status,404);
+  });
+  test('block / unblock a login, and a reset link, only for emails on the account', async()=>{
+    const r=await adm('login-active',{email:'boss@x.com',active:false});
+    assert.equal(r.status,200);
+    assert.equal(users[0].is_active,false);
+    await adm('login-active',{email:'boss@x.com',active:true});
+    assert.equal(users[0].is_active,true);
+    assert.equal((await adm('login-active',{email:'stranger@y.com',active:false})).status,404);
+    const link=await adm('reset-link',{email:'boss@x.com'});
+    assert.equal(link.data.link,'https://auth.test/recover/abc');
   });
 });

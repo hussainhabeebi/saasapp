@@ -1441,6 +1441,120 @@ async function handleAdminClientDelete(request, env){
   return json({ok:true});
 }
 
+/* ── Admin → Clients → 👥 Users: create / edit / manage each client's logins ──
+   /admin/clients/users/<action>. The team actions reuse User Management's own handlers (the same
+   rules, rollbacks, seat limits and audit trail the client's owner gets), run as that client's
+   owner with a short-lived session signed here. Admin-only extras: the Authentik login details of
+   everyone on the account, block/unblock a login, a one-time generated password, and a reset link.
+   Passwords are never stored or read back: Authentik keeps only a hash, so "see the password" is
+   done by setting a new one and showing it once. */
+const ADMIN_USER_ACTIONS={
+  'members':{method:'GET', path:'/team/members', handler:(r,e)=>handleTeamMembers(r,e)},
+  'audit':{method:'GET', path:'/team/audit', handler:(r,e)=>handleTeamAudit(r,e)},
+  'create':{method:'POST', path:'/team/create-user', handler:(r,e)=>handleTeamCreateUser(r,e)},
+  'invite':{method:'POST', path:'/team/invite', handler:(r,e)=>handleTeamInvite(r,e)},
+  'update':{method:'POST', path:'/team/member/update', handler:(r,e)=>handleTeamMemberUpdate(r,e)},
+  'deactivate':{method:'POST', path:'/team/member/deactivate', handler:(r,e)=>handleTeamMemberDeactivate(r,e)},
+  'reactivate':{method:'POST', path:'/team/member/reactivate', handler:(r,e)=>handleTeamMemberReactivate(r,e)},
+  'resend':{method:'POST', path:'/team/member/resend', handler:(r,e)=>handleTeamMemberResend(r,e)},
+  'revoke':{method:'POST', path:'/team/member/revoke', handler:(r,e)=>handleTeamMemberRevoke(r,e)},
+  'set-password':{method:'POST', path:'/team/set-password', handler:(r,e)=>handleTeamSetPassword(r,e)},
+};
+const ADMIN_ACTOR='leadvyne-admin';
+// Emails that belong to this client: the owner, the team, and anyone User Management knows about.
+async function adminClientEmails(env, c){
+  const set=new Set([tmEmail(c.authentik_email), ...tmTeamEmails(c)].filter(Boolean));
+  try{ (await tmMetaAll(env, c.Id)).forEach(r=>{ if(r.status!=='removed') set.add(tmEmail(r.email)); }); }catch(e){}
+  return [...set];
+}
+async function adminAuditMark(env, cid){
+  if(!await tmEnsureSchema(env)) return 0;
+  const r=await env.DB.prepare(`SELECT MAX(id) AS m FROM team_audit WHERE client_id=?`).bind(Number(cid)).first().catch(()=>null);
+  return Number(r?.m)||0;
+}
+async function adminAuditReattribute(env, cid, mark, owner){
+  if(!env.DB||!owner) return;
+  await env.DB.prepare(`UPDATE team_audit SET actor=? WHERE client_id=? AND id>? AND actor=?`).bind(ADMIN_ACTOR, Number(cid), Number(mark)||0, owner).run().catch(()=>{});
+}
+async function handleAdminClientUsers(request, env, action){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  const url=new URL(request.url);
+  const body=request.method==='GET'?{}:await request.json().catch(()=>({}));
+  const cid=Number(request.method==='GET'?url.searchParams.get('client_id'):body.client_id);
+  if(!cid) return json({error:'client_id required'}, 400);
+  const c=await getClientById(env, cid);
+  if(!c) return json({error:'Client not found'}, 404);
+  const owner=tmEmail(c.authentik_email);
+  const {client_id, generate, ...rest}=body;
+  const email=tmEmail(rest.email);
+
+  // GET logins — the Authentik login behind every email on the account (username, signed up,
+  // last sign-in, blocked or not). One lookup per person; teams are small.
+  if(action==='logins'){
+    if(request.method!=='GET') return json({error:'Use GET'}, 405);
+    if(!env.AUTHENTIK_API_TOKEN) return json({logins:{}, warning:'Authentik admin API is not configured on the server.'});
+    const emails=await adminClientEmails(env, c);
+    const out={};
+    await Promise.all(emails.map(async e=>{
+      const u=await authentikFindUserByEmail(env, e).catch(()=>null);
+      out[e]=u?{exists:true, username:u.username||'', name:u.name||'', active:u.is_active!==false, last_login:u.last_login||null, date_joined:u.date_joined||null}:{exists:false};
+    }));
+    return json({owner, logins:out});
+  }
+  // POST login-active {email, active} — block / unblock signing in, without touching team access.
+  if(action==='login-active'){
+    if(request.method!=='POST') return json({error:'Use POST'}, 405);
+    if(!env.AUTHENTIK_API_TOKEN) return json({error:'Authentik admin API is not configured on the server.'}, 500);
+    if(!(await adminClientEmails(env, c)).includes(email)) return json({error:'That email is not part of this account.'}, 404);
+    const u=await authentikFindUserByEmail(env, email);
+    if(!u?.pk) return json({error:'No login exists for that email yet.'}, 404);
+    const active=body.active!==false;
+    const r=await authentikApiFetch(env, `/core/users/${u.pk}/`, {method:'PATCH', body:JSON.stringify({is_active:active})});
+    if(!r.ok) return json({error:'Authentik refused the change: HTTP '+r.status}, 502);
+    await tmAudit(env, cid, ADMIN_ACTOR, 'admin_action', email, {what:active?'Unblocked the login of':'Blocked the login of'});
+    return json({ok:true, email, active});
+  }
+  // POST reset-link {email, send_email?} — a single-use "choose a new password" link for anyone on
+  // the account (owner included), emailed to them when asked.
+  if(action==='reset-link'){
+    if(request.method!=='POST') return json({error:'Use POST'}, 405);
+    if(!env.AUTHENTIK_API_TOKEN) return json({error:'Authentik admin API is not configured on the server.'}, 500);
+    if(!(await adminClientEmails(env, c)).includes(email)) return json({error:'That email is not part of this account.'}, 404);
+    const u=await authentikFindUserByEmail(env, email);
+    if(!u?.pk) return json({error:'No login exists for that email yet.'}, 404);
+    const recR=await authentikApiFetch(env, `/core/users/${u.pk}/recovery/`, {method:'POST'});
+    const link=recR.ok?(await recR.json().catch(()=>({})))?.link||null:null;
+    if(!link) return json({error:'Could not create a reset link (the Recovery flow is not set up on Authentik). Use "Reset password" instead.'}, 503);
+    const sent=body.send_email?await sendTeamInviteEmail(env, {to:email, name:u.name||email.split('@')[0], inviteUrl:link, clientName:c.client_name||'your team',
+      intro:'Click below to choose a new password.', ctaLabel:'Set a new password'}):false;
+    await tmAudit(env, cid, ADMIN_ACTOR, 'admin_action', email, {what:'Created a password reset link for'});
+    return json({ok:true, email, link, emailSent:sent});
+  }
+
+  const route=ADMIN_USER_ACTIONS[action];
+  if(!route) return json({error:'Unknown action'}, 404);
+  if(request.method!==route.method) return json({error:'Use '+route.method}, 405);
+  if(!owner) return json({error:'This client has no owner email yet, so it has no users to manage.'}, 409);
+  if(action==='set-password'&&generate) rest.password=generateRandomPassword();
+  const token=await signSession(env, cid, owner);
+  const fwd=new Request(url.origin+route.path+(route.method==='GET'?`?client_id=${cid}`:''), {
+    method:route.method,
+    headers:{'Authorization':'Bearer '+token, 'Content-Type':'application/json'},
+    body:route.method==='GET'?undefined:JSON.stringify(rest),
+  });
+  // The handlers log their changes as the owner; those rows are re-attributed to the admin below.
+  const auditMark=route.method==='GET'?0:await adminAuditMark(env, cid);
+  const res=await route.handler(fwd, env);
+  if(route.method==='GET') return res;
+  await adminAuditReattribute(env, cid, auditMark, owner);
+  if(!res.ok) return res;
+  const data=await res.json().catch(()=>({}));
+  if(action==='set-password') await tmAudit(env, cid, ADMIN_ACTOR, 'admin_action', email, {what:'Reset the password of'});
+  // A generated password is handed back exactly once, for the admin to pass on.
+  if(action==='set-password') data.password=rest.password;
+  return json(data, res.status);
+}
+
 /* ── ROUTES ── */
 // Login must never hang: every outside call in handleSessionExchange gets a time limit, and the
 // time each step took is logged ("[session-exchange] …" in the Worker logs) so a slow dependency
@@ -54491,6 +54605,7 @@ export default {
       else if(url.pathname==='/admin/login' && request.method==='POST'){ res=await handleAdminLogin(request, env); }
       else if(url.pathname.startsWith('/admin/nocodb/')){ res=await handleAdminNocodbPassthrough(request, env, url.pathname.slice('/admin/nocodb/'.length)); }
       else if(url.pathname==='/admin/clients-billing' && request.method==='GET'){ res=await handleAdminClientsBilling(request, env); }
+      else if(url.pathname.startsWith('/admin/clients/users/')){ res=await handleAdminClientUsers(request, env, url.pathname.slice('/admin/clients/users/'.length)); }
       else if(url.pathname==='/admin/clients/health-run' && request.method==='POST'){ res=await handleAdminClientHealthRun(request, env); }
       else if(url.pathname==='/admin/clients/delete' && request.method==='POST'){ res=await handleAdminClientDelete(request, env); }
       else if(url.pathname==='/admin/whatsapp/shared-accounts' && request.method==='GET'){ res=await handleAdminWaSharedAccounts(request, env); }

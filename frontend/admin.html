@@ -1107,6 +1107,7 @@ function renderGrid(clients) {
     grid.innerHTML = '<div class="empty-state"><p>No clients match.</p></div>';
     return;
   }
+  if (typeof clientsViewMode === 'function' && clientsViewMode() === 'table') { renderClientsTable(clients); return; }
   grid.innerHTML = clients.map(renderCard).join('');
   attachCardListeners();
 }
@@ -1192,6 +1193,7 @@ function renderCard(c) {
       </div>
       <div class="card-actions">
         <button class="btn-edit" data-id="${c.Id}">Edit</button>
+        <button class="btn-edit" data-users="${c.Id}" title="Create, edit and manage this client's logins">👥 Users <span class="muted small">${1 + String(c.team_emails || '').split(',').filter(s => s.trim()).length}</span></button>
         <button class="btn-edit" data-health="${c.Id}">🩺 Health</button>
         <button class="btn-edit" data-warec="${c.Id}" title="Connect a WhatsApp number that was shared with Onshope but never reached this client">💬 Recover WhatsApp</button>
         ${aiBtn}
@@ -1208,6 +1210,9 @@ function attachCardListeners() {
   });
   grid.querySelectorAll('[data-health]').forEach(btn => {
     btn.addEventListener('click', () => openHealthModal(btn.dataset.health));
+  });
+  grid.querySelectorAll('[data-users]').forEach(btn => {
+    btn.addEventListener('click', () => openUsersModal(btn.dataset.users));
   });
   grid.querySelectorAll('[data-warec]').forEach(btn => {
     btn.addEventListener('click', () => openWaRecoverModal(btn.dataset.warec));
@@ -2206,6 +2211,7 @@ function escHtml(s) {
   }
 })();
 </script>
+<script src="admin-users.js"></script>
 <script>if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catch(()=>{});}</script>
 </body>
 </html>
