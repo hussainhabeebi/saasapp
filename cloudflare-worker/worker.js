@@ -536,7 +536,7 @@ async function reportOpsError(env, context, error, extra){
 // A timed-out request comes back as a 504 Response (callers already handle !r.ok) instead of
 // throwing, and marks NocoDB as struggling for 30 s, during which client lookups go straight to
 // the copy rather than waiting again on every request.
-const NC_TIMEOUT_READ_MS=25000, NC_TIMEOUT_WRITE_MS=45000, NC_CLIENT_LOOKUP_MS=6000, NC_UNHEALTHY_MS=30000;
+const NC_TIMEOUT_READ_MS=25000, NC_TIMEOUT_WRITE_MS=45000, NC_CLIENT_LOOKUP_MS=6000, NC_CLIENT_SAVE_MS=8000, NC_UNHEALTHY_MS=30000;
 let _ncUnhealthyUntil=0;
 export function ncIsUnhealthy(){ return _ncUnhealthyUntil>Date.now(); }
 export function _resetNcHealth(){ _ncUnhealthyUntil=0; }
@@ -952,7 +952,8 @@ async function getClientByIdFresh(env, clientId){
         await cmPut(env,data);
         // A D1-first save NocoDB hasn't got yet: send it now, and serve the row with it either way.
         const pend=await cmPending(env,data.Id);
-        const row=pend?(await cmFlushPending(env,data.Id), {...data, ...pend, Id:data.Id}):data;
+        const sent=pend?await cmFlushPending(env,data.Id):true;
+        const row=pend&&sent!=='refused'?{...data, ...pend, Id:data.Id}:data;
         await kvSetClient(env,row);
         return row;
       }
@@ -1073,27 +1074,57 @@ async function getClientByAuthentikEmail(env, email){
 // answer, and the queued fields reach NocoDB on the next read of the client or the 20-minute sync.
 // No D1 binding → plain patchClientFields (NocoDB only, throws on failure), as before.
 async function patchClientFieldsD1First(env, c, clientId, fields){
-  if(!env.DB) return patchClientFields(env, clientId, fields);
+  if(!env.DB) return patchClientFieldsNc(env, clientId, fields);
+  const base=await cmGet(env, clientId)||(c?.Id?c:null);
+  if(!base) return patchClientFieldsNc(env, clientId, fields); // a partial row must never become the copy
   const queued=await cmQueueWrite(env, clientId, fields).catch(()=>false);
-  if(!queued) return patchClientFields(env, clientId, fields);
-  const base=await cmGet(env, clientId)||c||{};
+  if(!queued) return patchClientFieldsNc(env, clientId, fields);
   await cmPut(env, {...base, ...fields, Id:Number(clientId)});
   await kvDelClient(env, clientId);
-  await cmFlushPending(env, clientId);
+  const res=await cmFlushPending(env, clientId);
+  if(res==='refused') throw new Error('Failed to save client record: NocoDB refused the update');
   return {};
 }
-// Sends one client's queued D1-first fields to NocoDB; true when NocoDB has them (or none queued).
-async function cmFlushPending(env, clientId){
+// The dashboard passthrough's Clients-row PATCH, D1 first. Returns a NocoDB-shaped Response, or
+// null when the copy doesn't hold this client (→ straight to NocoDB as before). NocoDB slow or
+// down → 200 with the save queued (x-store: d1-pending); NocoDB refusing it (4xx) → its answer,
+// and the copy is put back to NocoDB's row so nothing NocoDB rejected is kept.
+async function cmServeClientPatch(env, clientId, fields){
+  if(!env.DB) return null;
+  const base=await cmGet(env, clientId);
+  if(!base) return null;
+  if(!await cmQueueWrite(env, clientId, fields).catch(()=>false)) return null;
+  await cmPut(env, {...base, ...fields, Id:Number(clientId)});
+  await kvDelClient(env, clientId);
+  const res=await cmFlushPending(env, clientId, {keepResponse:true});
+  if(res?.response) return res.response;
+  return new Response(JSON.stringify([{Id:Number(clientId)}]), {status:200, headers:{'Content-Type':'application/json', 'x-store':'d1-pending'}});
+}
+// Sends one client's queued D1-first fields to NocoDB. true = NocoDB has them (or none queued);
+// false = not now (slow/down/429 — stays queued); 'refused' = NocoDB rejected them (4xx): the queue
+// is dropped and the copy re-read from NocoDB, so a value NocoDB won't take is never kept.
+// keepResponse → {response} with NocoDB's own answer when it answered (ok or refused).
+async function cmFlushPending(env, clientId, {keepResponse=false}={}){
   const p=await cmPendingRaw(env, clientId);
   if(!p) return true;
   if(ncIsUnhealthy()){ await cmPendingFailed(env, clientId, 'NocoDB recently timed out'); return false; }
   let fields={}; try{ fields=JSON.parse(p.fields_json)||{}; }catch(e){}
-  try{
-    const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'PATCH', body:{Id:Number(clientId), ...fields}, timeoutMs:NC_CLIENT_LOOKUP_MS});
-    if(!r.ok){ await cmPendingFailed(env, clientId, 'HTTP '+r.status); return false; }
-  }catch(e){ await cmPendingFailed(env, clientId, e?.message||'network error'); return false; }
+  let r;
+  try{ r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'PATCH', body:{Id:Number(clientId), ...fields}, timeoutMs:NC_CLIENT_SAVE_MS}); }
+  catch(e){ await cmPendingFailed(env, clientId, e?.message||'network error'); return false; }
+  const transient=r.status>=500 || r.status===408 || r.status===429;
+  if(transient){ await cmPendingFailed(env, clientId, 'HTTP '+r.status); return false; }
   await cmClearPending(env, clientId, p.updated_at);
-  return true;
+  if(!r.ok){
+    console.error('[clients-mirror] NocoDB refused a D1-first save for client', clientId, 'HTTP', r.status, Object.keys(fields).join(','));
+    await kvDelClient(env, clientId);
+    try{
+      const fr=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records/${clientId}`, {timeoutMs:NC_CLIENT_LOOKUP_MS});
+      if(fr.ok){ const row=await fr.json().catch(()=>null); if(row?.Id) await cmPut(env, row); }
+    }catch(e){}
+    return keepResponse?{response:r}:'refused';
+  }
+  return keepResponse?{response:r}:true;
 }
 async function cmFlushAllPending(env){
   let sent=0, left=0;
@@ -1101,7 +1132,13 @@ async function cmFlushAllPending(env){
   if(left) console.warn('[clients-mirror] D1-first saves still waiting for NocoDB:', left);
   return {sent, left};
 }
+// Every server-side save of a client row: D1 copy first, NocoDB after (patchClientFieldsD1First).
+// Falls back to NocoDB-only when D1 is missing or this client isn't in the copy yet.
 async function patchClientFields(env, clientId, fields){
+  if(env.DB && await cmGet(env, clientId)) return patchClientFieldsD1First(env, null, clientId, fields);
+  return patchClientFieldsNc(env, clientId, fields);
+}
+async function patchClientFieldsNc(env, clientId, fields){
   const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'PATCH', body:{Id:Number(clientId), ...fields}});
   if(!r.ok) throw new Error('Failed to save client record: HTTP '+r.status);
   // A D1-first save still queued for this client must not later overwrite this newer value.
@@ -3229,7 +3266,17 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
   // the response.
   const ecHit=await ecServe(env, EC_DEPS, upstream, method, body, {clientId:payload.cid, waitUntil:ctx?.waitUntil?ctx.waitUntil.bind(ctx):null}).catch(()=>null);
   if(ecHit) return new Response(await ecHit.text(), {status:ecHit.status, headers:{'Content-Type':'application/json', 'x-store':'d1'}});
-  const ldHit=await ldServe(env, LD_DEPS, upstream, method, body).catch(()=>null);
+  // Clients row (every Settings save): D1 copy first, NocoDB after — see cmServeClientPatch.
+  let cmHit=null;
+  if(isClientPatch && parsedBody && !qs){
+    const rows=[].concat(parsedBody);
+    if(rows.length!==1 || String(rows[0]?.Id)!==String(payload.cid)) return json({error:'client_id mismatch'}, 403);
+    const {Id:_id, ...fields}=rows[0];
+    cmHit=await cmServeClientPatch(env, payload.cid, fields).catch(e=>{ console.error('[clients-mirror] D1-first save failed, using NocoDB:', e?.message||e); return null; });
+  }else if(isClientPatch && parsedBody && [].concat(parsedBody).some(x=>String(x?.Id)!==String(payload.cid))){
+    return json({error:'client_id mismatch'}, 403);
+  }
+  const ldHit=cmHit||await ldServe(env, LD_DEPS, upstream, method, body).catch(()=>null);
   // NocoDB not answering a read (502/503/504, timeout, connection refused) → the last good copy
   // of this exact read from D1 (nc-read-copy.js) instead of failing the page.
   const copyable=!ldHit && nccEligible(method, upstreamPath);
@@ -3250,6 +3297,18 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
     if(!copyable) throw e;
     console.error('[nocodb] passthrough read failed:', e.message);
     r=new Response(JSON.stringify({msg:'NocoDB is not reachable'}), {status:503, headers:{'Content-Type':'application/json'}});
+  }
+  // The client's own row: a D1-first save NocoDB hasn't confirmed is shown on it, and NocoDB not
+  // answering → the D1 copy (which has every save), not an older saved read.
+  if(singleClientRecord && method==='GET'){
+    const pend=await cmPending(env, payload.cid);
+    if(r.ok && pend){
+      const live=await r.clone().json().catch(()=>null);
+      if(live?.Id) r=new Response(JSON.stringify({...live, ...pend, Id:live.Id}), {status:200, headers:{'Content-Type':'application/json'}});
+    }else if(!r.ok && (r.status>=500 || r.status===429)){
+      const copy=await cmGet(env, payload.cid);
+      if(copy) r=new Response(JSON.stringify(copy), {status:200, headers:{'Content-Type':'application/json', 'x-store':'d1'}});
+    }
   }
   if(copyable && nccShouldServe(r.status)){
     const copy=await nccLoad(env, payload.cid, upstream);
