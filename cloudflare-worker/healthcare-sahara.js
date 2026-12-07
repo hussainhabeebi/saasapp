@@ -2,7 +2,13 @@
 // Picked in Settings → Modules → Healthcare → Sub-style "Sahara — Medical Centre flow"
 // (clients.healthcare_style === 'sahara').
 //
-//   1. Greeting: "Sahara's AI assistant", then English / العربية / മലയാളം / हिंदी.
+//   0. No bot at all for staff, doctors, partner labs / clinics, insurance contacts, the clinic's own
+//      numbers (saharaStaffOrPartner, Sahara settings → staff_phones) and other businesses'
+//      auto-replies; while a teammate is talking in the chat the bot only saves what is said.
+//   1. Greeting: "Sahara's AI assistant", then English / العربية / മലയാളം / हिंदी — only for a bare
+//      greeting. A first message that asks something is answered first (stage 'q'); one that says
+//      what it is about goes straight to its path. Reschedule / cancel → the team with the details.
+//      Job seekers get the jobs email (Sahara settings → jobs_email).
 //   2. Who is messaging: Patient / Appointment, Lab Test / Reports, Job / CV, HR / Staff matter,
 //      Supplier / Business, Other — or read from what they type (saharaClassify). Unclear → asked
 //      once ("Are you a patient, or contacting us for something else?"), then handed over.
@@ -81,7 +87,7 @@ const RX={
   patient:/\b(book(ing)?|appointment|appoint?ment|consult(ation)?|doctor|dr|visit|checkup|check ?up|clinic|dentist|dental|derma|skin|pediatric|paediatric|gynae?c?|ortho|ent|physio|pain|fever|cough|cold|headache|sick|ill|symptom|treatment|slot|available|timing|fee|cost|price)\b|موعد|حجز|دكتور|طبيب|عيادة|كشف|ألم|الم|حمى|ഡോക്ടർ|അപ്പോയിന്റ്|ബുക്ക്|डॉक्टर|अपॉइंटमेंट|बुक/i,
   lab:/\b(lab|labs|laboratory|report|reports|result|results|blood ?test|test result|sample|home sample|home collection|scan report|x-?ray report|cbc|hba1c|vitamin d|lipid|thyroid|urine test|prescription)\b|مختبر|تحليل|نتيجة|نتائج|تقرير|عينة|ലാബ്|റിപ്പോർട്ട്|रिपोर्ट|लैब|जांच/i,
   job:/\b(cv|resume|résumé|curriculum vitae|job|jobs|vacanc(y|ies)|opening|career|careers|hiring|recruit(ment)?|apply for (a |the )?(job|post|position)|job application|nurse job|job interview)\b|وظيفة|وظائف|سيرة ذاتية|توظيف|ജോലി|नौकरी/i,
-  hr:/\b(salary|payslip|pay slip|leave|annual leave|sick leave|hr|human resources|i work at sahara|i am (a )?staff|i'm (a )?staff|employee|attendance|visa renewal|labour card|end of service|gratuity)\b|راتب|إجازة|اجازة|موارد بشرية|ശമ്പളം|ലീവ്|वेतन|छुट्टी/i,
+  hr:/\b(salary|payslip|pay slip|annual leave|hr|human resources|i work at sahara|i am (a )?staff|i'm (a )?staff|employee|attendance|visa renewal|labour card|end of service|gratuity)\b|راتب|إجازة|اجازة|موارد بشرية|ശമ്പളം|ലീവ്|वेतन|छुट्टी/i,
   business:/\b(supply|supplier|suppliers|vendor|distributor|tie-?up|partnership|partner|proposal|quotation|business|collaborat(e|ion)|marketing agency|sponsor(ship)?)\b|مورد|توريد|شراكة|عرض|ബിസിനസ്|सप्लाई|साझेदारी/i,
 };
 
@@ -138,12 +144,95 @@ export function saharaHandoverReason(text){
   if(VIP.test(s)) return 'vip';
   return '';
 }
+// ── Who should never get the bot ─────────────────────────────────────────────────────────────
+// Doctors, partner labs / clinics, insurance and claim contacts, and the clinic's own numbers talk
+// to the front desk, not to the patient bot. staffPhones: Sahara settings → staff_phones.
+const STAFF_NAME=/^\s*(?:dr|dr\.|doctor)\s+\S|\b(?:clinic|medical cent(?:er|re)|polyclinic|poly clinic|hospital|laborator(?:y|ies)|labs?|diagnostics?|pharmacy|insurance|claims?|tpa|healthcare llc|medical llc)\b/i;
+const STAFF_TEXT=/\b(?:follow ?up with (?:this|the|that) patient|please (?:check|see|call) (?:this|the) patient|claim form|claim (?:no|number|status)|pre-?approval (?:approved|rejected|request(?:ed)?|for (?:the )?patient)|approval (?:code|no|number)|eligibility (?:check|request)|referral (?:letter|for (?:the )?patient)|patient (?:name|file|id) ?:|lab results? for (?:the )?patient|sample (?:collected|received) for)\b/i;
+export function saharaStaffOrPartner({text='', senderName='', phone='', staffPhones='', clinicName=''}={}){
+  const list=String(staffPhones||'').split(/[,;\n]+/).map(x=>x.replace(/\D/g,'')).filter(x=>x.length>=7);
+  const p=String(phone||'').replace(/\D/g,'');
+  if(p && list.some(x=>x.slice(-9)===p.slice(-9))) return 'staff_number';
+  const n=String(senderName||'').trim();
+  // The clinic's own number: its WhatsApp name is the clinic's name, or its first word alone ("Sahara").
+  const nn=saharaNorm(n), own=saharaNorm(clinicName);
+  if(nn && own && (nn===own || (nn===own.split(' ')[0] && nn.length>=4))) return 'own_number';
+  if(n && STAFF_NAME.test(n)) return 'partner_name';
+  if(STAFF_TEXT.test(String(text||''))) return 'staff_message';
+  return '';
+}
+// Another business's auto-reply ("Thank you for contacting …", "Grazie per averci contattato"):
+// never answered, or two bots greet each other forever.
+const AUTO_REPLY=/\b(?:auto(?:matic|mated)?[- ]?(?:reply|response|message)|this is an automated|out of (?:the )?office|thank(?:s| you) for (?:contacting|reaching out to|messaging|your message to) (?!sahara)\S+|we (?:have )?received your message and will|our (?:office|business) hours are|we will (?:get back|reply|respond) to you (?:as soon as|shortly|soon)|risposta automatica|grazie per (?:averci contattat\w*|il (?:tuo|vostro) messaggio)|respuesta autom[aá]tica|gracias por (?:contactar\w*|comunicarte)|r[ée]ponse automatique|merci de (?:nous avoir contact\w*|votre message)|automatische antwort|danke f[üu]r ihre nachricht)\b|رد آلي|شكرا لتواصلك مع/i;
+export function saharaIsAutoReply(text){ return AUTO_REPLY.test(String(text||'')); }
+
+// A question to answer first (price, hours, location, services, sick leave, insurance, jobs …).
+const QUESTION_TOPIC={
+  price:/\b(?:price|prices|fee|fees|cost|costs|charge|charges|rate|rates|how much|aed|dhs|dirham)\b|كم السعر|سعر|تكلفة|رسوم|എത്ര|ഫീസ്|कितना|फीस|कीमत/i,
+  hours:/\b(?:timing|timings|time table|timetable|open|opening|close|closing|hours|working hours|which days?|available today|available tomorrow|is dr\.? \S+ available|doctor (?:timing|available|availability|schedule))\b|مواعيد|الدوام|متى تفتح|സമയം|समय/i,
+  location:/\b(?:location|where (?:is|are)|address|map|directions?|parking|park|how to (?:reach|come)|near (?:to )?which)\b|الموقع|العنوان|موقف|ലൊക്കേഷൻ|പാർക്കിംഗ്|पता|पार्किंग/i,
+  services:/\b(?:do you (?:have|do|offer|provide)|is there (?:an? )?|any (?:ent|eye|ortho|skin|derma|gyn\w*|pediatric\w*|physio\w*)|ent|eye|ophthalm\w*|ortho\w*|cardio\w*|x-?ray|ultrasound|scan|vaccin\w*|services?|specialit(?:y|ies)|speciali[sz]t)\b|هل يوجد|عندكم|ഉണ്ടോ|है क्या/i,
+  sick_leave:/\b(?:sick ?leave|medical (?:leave|certificate|report)|sick note|attest(?:ed|ation)?)\b|إجازة مرضية|اجازة مرضية|تقرير طبي|സിക്ക് ലീവ്|मेडिकल सर्टिफिकेट/i,
+  insurance:/\b(?:insurance|insurer|covered|cover|coverage|eligible|eligibility|direct billing|accept\w* (?:my )?(?:card|insurance))\b|تأمين|ഇൻഷുറൻസ്|बीमा/i,
+  jobs:/\b(?:vacanc(?:y|ies)|job|jobs|hiring|opening|openings|career|careers|cv|resume)\b|وظيفة|وظائف|ജോലി|नौकरी/i,
+};
+export function saharaQuestionTopic(text){
+  const s=String(text||'').trim();
+  if(!s || /^SAHARA_/.test(s)) return '';
+  for(const [k, rx] of Object.entries(QUESTION_TOPIC)) if(rx.test(s)) return k;
+  return '';
+}
+const QUESTION_SHAPE=/\?|؟|^\s*(?:what|whats|what's|how|when|where|which|who|why|is|are|do|does|can|could|will|any|price|fee|cost|timing)\b|\b(?:how much|is there|do you|can i|could you|tell me|want to know|i need to know|let me know)\b/i;
+export function saharaIsQuestion(text){
+  const s=String(text||'').trim();
+  if(!s || /^SAHARA_/.test(s)) return false;
+  if(QUESTION_SHAPE.test(s)) return true;
+  return !!saharaQuestionTopic(s) && s.split(/\s+/).length<=12 && !/^(?:yes|no|ok|okay)\b/i.test(s) && !RX.lab.test(s);
+}
+// "I want to book", "book for 6:30 pm", "yes please" after an answer: the patient is booking now.
+const BOOKING_INTENT=/\b(?:book(?:ing)?|appointment|appoint?ment|reserve|slot|consult(?:ation)?|see (?:a |the )?doctor|visit (?:today|tomorrow|now))\b|حجز|موعد|ബുക്ക്|അപ്പോയിന്റ്|बुक|अपॉइंटमेंट/i;
+export function saharaWantsToBook(text){ return BOOKING_INTENT.test(String(text||'')); }
+
+// A typed reschedule / cancel ask with no reminder waiting → straight to the team, with the details.
+const CHANGE_RX={
+  cancel:/^\s*cancel\s*$|\b(?:cancel (?:my|the|this|our|that) (?:appointment|booking|visit|slot)|want to cancel|please cancel|can'?t (?:come|make it)|cannot (?:come|make it)|won'?t be able to come)\b|إلغاء الموعد|الغاء الموعد|റദ്ദാക്ക|रद्द कर/i,
+  reschedule:/^\s*reschedule\s*$|\b(?:reschedul\w*|re-schedul\w*|postpone|prepone|change (?:my|the|this|our) (?:appointment|booking|time|date|slot)|another (?:time|day|slot)|different (?:time|day|slot)|shift (?:my|the) appointment|move (?:my|the) appointment)\b|تغيير الموعد|تأجيل|സമയം മാറ്റ|समय बदल/i,
+};
+export function saharaChangeRequest(text){
+  const s=String(text||'');
+  if(!s.trim() || /^SAHARA_/.test(s.trim())) return '';
+  if(CHANGE_RX.cancel.test(s)) return 'cancel';
+  if(CHANGE_RX.reschedule.test(s)) return 'reschedule';
+  return '';
+}
+
+// What a button tap shows in Chats instead of its internal code (SAHARA_LANG:en → "English").
+export function saharaPayloadLabel(text, lang='en'){
+  const raw=String(text||'').trim();
+  const m=raw.match(/^SAHARA_([A-Z]+)(?::(.*))?$/);
+  if(!m) return raw;
+  const T=SAHARA_TEXT[lang]||SAHARA_TEXT.en;
+  const [, kind, v='']=m;
+  if(kind==='LANG') return (SAHARA_LANG_OPTIONS.find(o=>o.value===raw)||{}).title||raw;
+  if(kind==='WHO') return T.who_options?.[v]||SAHARA_TEXT.en.who_options[v]||raw;
+  if(kind==='PT') return v==='new'?T.btn_new:v==='existing'?T.btn_existing:raw;
+  if(kind==='CONSENT') return v==='yes'?T.btn_agree:v==='no'?T.btn_decline:raw;
+  if(kind==='PAY') return v==='cash'?T.btn_cash:v==='insurance'?T.btn_insurance:raw;
+  if(kind==='LAB') return T.lab_types?.[v]||raw;
+  if(kind==='THIS') return T.btn_this_number;
+  if(kind==='ELSE') return T.btn_else;
+  if(kind==='RATE') return `${'⭐'.repeat(Number(v)||0)} ${v}`.trim();
+  if(kind==='APPT'){ const a=v.split(':')[1]||''; return (T.journey_btn||{})[a]||SAHARA_TEXT.en.journey_btn[a]||raw; }
+  return raw;
+}
+
 export const SAHARA_REASON_LABELS={
   human_request:'Asked for a person', complaint:'Complaint / billing dispute', medical:'Medical or medicine question',
   vip:'VIP / corporate / package enquiry', emergency:'Red-flag symptom (urgent)', insurance:'Insurance needs checking / pre-approval',
   lab:'Lab / Reports enquiry', not_understood:'The AI could not understand twice', non_patient:'Non-patient enquiry',
   not_in_data:'Answer not in the panel data', rating_low:'Low rating after visit',
   reschedule:'Wants to reschedule an appointment',
+  cancel:'Wants to cancel an appointment',
   no_answer:'Question not answered (the bot does not ask twice)',
 };
 
@@ -182,13 +271,13 @@ export function saharaParseName(text){
   return s;
 }
 // A preferred time ("around 3pm", "after 9", "any time", "evening") — noted, never read as a name.
-const TIME_RE=/\b\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)(?=\W|$)|\b(?:any\s?time|morning|afternoon|evening|tonight|noon|tomorrow|today|after\s+\d{1,2}|before\s+\d{1,2}|between\s+\d{1,2})\b|صباح|مساء|രാവിലെ|വൈകുന്നേരം|सुबह|शाम/i;
+const TIME_RE=/\b\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)(?=\W|$)|\b(?:any\s?time|morning|afternoon|evening|tonight|noon|tomorrow|today|day after tomorrow|next week|this week|weekend|(?:this |next |on )?(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?|after\s+\d{1,2}|before\s+\d{1,2}|between\s+\d{1,2})\b|صباح|مساء|രാവിലെ|വൈകുന്നേരം|सुबह|शाम/i;
 export function saharaParseTime(text){
   const s=String(text||'').trim();
   return s && TIME_RE.test(s) ? s.replace(/\s+/g,' ').slice(0,120) : '';
 }
 // Words that never make up a person's name (a question or an answer to something else).
-const NOT_NAME=/\b(h+m+|u+m+|uh|ah|wait|later|busy|test|what|why|how|when|where|which|who|time|date|birth|dob|book|booking|appointment|doctor|please|pls|yes|no|ok|okay|thanks|thank|know|don'?t|sorry|hello|hi|need|want|can|possible|clinic|insurance|cash|card)\b|\?/i;
+const NOT_NAME=/\b(h+m+|u+m+|uh|ah|wait|later|busy|test|not|sure|idea|maybe|unknown|forgot|nothing|what|why|how|when|where|which|who|time|date|birth|dob|book|booking|appointment|doctor|please|pls|yes|no|ok|okay|thanks|thank|know|don'?t|sorry|hello|hi|need|want|can|possible|clinic|insurance|cash|card)\b|\?/i;
 export function saharaLooksLikeName(text){
   const s=saharaParseName(text);
   if(!s || /\d/.test(s) || NOT_NAME.test(s) || saharaParseTime(s)) return '';
@@ -241,7 +330,7 @@ function saharaDetailsStep(c, raw, L, now, pending=[]){
   if(!next.name) return reply(stage==='p_name' && !progressed && !lead ? 'ask_full_name_again' : 'ask_name_next', 'p_name');
   if(!next.dob){
     // A non-date at the date step: say so once, then just ask plainly (never the same "Sorry" twice).
-    if(!progressed && !lead && stage==='p_dob'){
+    if(!progressed && !lead && stage==='p_dob' && !got.name){
       const tries=Number(c.dob_tries||0);
       patch.dob_tries=tries+1;
       return reply(tries>=1?'ask_dob_example':'ask_dob_again', 'p_dob');
@@ -368,7 +457,7 @@ export function saharaInOfficeHours(settings, now=new Date()){
   const days=String(s.office_days ?? '0,1,2,3,4,5,6').split(',').map(x=>x.trim()).filter(Boolean).map(Number);
   if(days.length && !days.includes(day)) return false;
   const toMin=v=>{ const m=/^(\d{1,2}):(\d{2})$/.exec(String(v||'')); return m?(+m[1])*60+(+m[2]):null; };
-  const open=toMin(s.office_open||'08:00'), close=toMin(s.office_close||'22:00');
+  const open=toMin(s.office_open||'08:00'), close=toMin(s.office_close||'23:00');
   if(open===null||close===null) return true;
   const mins=local.getUTCHours()*60+local.getUTCMinutes();
   return close>open ? (mins>=open && mins<close) : (mins>=open || mins<close);
@@ -382,8 +471,8 @@ export function saharaInOfficeHours(settings, now=new Date()){
 // Returns {type, ...} — type 'reply' (text + options, stage patch), 'handover' (card + reply),
 // 'emergency', or 'pass' (the regular Healthcare flow and the AI answer this message).
 // Staff in the chat: the newest staff (human agent) message after the bot's last message, within
-// 30 minutes. history: ConvHistory turns ({role, content, by:'agent'|'template', ts}).
-export const SAHARA_STAFF_WINDOW_MS=30*60*1000;
+// 3 hours (SAHARA_STAFF_WINDOW_MS). history: ConvHistory turns ({role, content, by:'agent'|'template', ts}).
+export const SAHARA_STAFF_WINDOW_MS=3*3600*1000;
 export function saharaStaffContext(history=[], {now=new Date(), lastAgentAt=''}={}){
   const h=Array.isArray(history)?history:[];
   for(let i=h.length-1;i>=0;i--){
@@ -405,9 +494,10 @@ const SAHARA_ASK_OF={
   ask_payment:'pay', registered:'pay', welcome_back:'pay', ask_insurance:'insurance',
 };
 const SAHARA_DATA_KEYS=['name','dob','eid','file_no','mobile','patient','consent_at','consent','payment','lab_type','purpose','insurer','category','lang'];
-// staff: saharaStaffContext(...) — while a person on the team is talking to the patient, the bot
-// only moves the patient details forward (a new question), never repeats or talks over them.
+// staff: saharaStaffContext(...) — while a person on the team is talking to the patient the bot
+// says nothing at all: what the patient sends is saved, never answered over the staff member.
 // An unanswered question is not asked again: the chat goes to the team (reason no_answer).
+// facts: Sahara settings the flow needs ({jobs_email}).
 export function saharaDecide(args={}){
   const r=saharaDecideStep(args);
   return saharaGuard(r, args.ctx||{}, args);
@@ -425,20 +515,21 @@ function saharaGuard(r, ctx, {staff=null, text=''}={}){
   const stageMoved=!!patch.stage && patch.stage!==(ctx.stage||'');
   const progressed=!!r.save || stageMoved || SAHARA_DATA_KEYS.some(k=>patch[k]!==undefined && patch[k]!==ctx[k]);
   const ask=r.type==='reply'?(SAHARA_ASK_OF[r.key]||''):'';
-  const quiet=(reason)=>{ const q={...patch}; delete q.last_ask; if(q.stage===ctx.stage) delete q.stage; return {type:'quiet', lang:L, reason, patch:q}; };
-  if(staff?.active){
-    const detailsStep=/^(p_|l_|n_)/.test(String(patch.stage||ctx.stage||''));
-    if(r.type==='pass' || !progressed || !detailsStep) return quiet('staff_active');
-  }
+  const quiet=(reason)=>{ const q={...patch}; delete q.last_ask; delete q.last_key; if(q.stage===ctx.stage) delete q.stage; return {type:'quiet', lang:L, reason, patch:q}; };
+  if(staff?.active) return quiet('staff_active');
+  // The same question again in another language (the patient switched language) is not a repeat.
+  if(r.relang) return {...r, patch:{...patch, last_ask:ask, last_key:r.key}};
   if(r.type==='reply' && ask && ask===ctx.last_ask){
     if(r.lead) return {type:'reply', key:r.lead, vars:r.lead_vars||{}, lang:L, patch:{...patch, last_ask:ask}};
     if(progressed) return quiet('saved');
     return handover({...ctx, ...patch}, L, {category:ctx.category||'patient', reason:'no_answer'}, 'handover_no_answer');
   }
-  if(r.type==='reply') patch.last_ask=ask;
+  if(r.type==='reply'){ patch.last_ask=ask; patch.last_key=r.key; }
+  // A question answered by the AI: the step's question may be asked once more afterwards.
+  if(r.type==='pass' && r.answered){ patch.last_ask=''; }
   return {...r, patch};
 }
-function saharaDecideStep({text='', ctx={}, attachment='', attachmentUrl='', known=null, insurers=[], now=new Date(), pending=[]}={}){
+function saharaDecideStep({text='', ctx={}, attachment='', attachmentUrl='', known=null, insurers=[], now=new Date(), pending=[], facts={}}={}){
   const c={...ctx};
   const stage=c.stage||'';
   const raw=String(text||'').trim();
@@ -450,12 +541,36 @@ function saharaDecideStep({text='', ctx={}, attachment='', attachmentUrl='', kno
     return {type:'emergency', lang:l, patch:{lang:l, stage:'handed_over'}, card:{category:c.category||'patient', reason:'emergency', priority:1}};
   }
 
-  // 1. Greeting + language choice.
+  // Another business's auto-reply: never answered (no welcome menu back, no bot-to-bot loop).
+  if(saharaIsAutoReply(raw)) return {type:'quiet', lang:lang||'en', reason:'auto_reply', patch:{}};
+
+  // A language name / tap once the language is set: the same language is a duplicate of the tap
+  // (nothing to say); another language repeats the open question in that language.
+  if(stage && stage!=='lang'){
+    const l=saharaLangChoice(raw);
+    if(l){
+      if(l===lang || !c.last_key) return {type:'quiet', lang:l, reason:'same_language', patch:l===lang?{}:{lang:l}};
+      return {type:'reply', key:c.last_key, lang:l, relang:true, options:optionsFor(c.last_key, l, c), patch:{lang:l}};
+    }
+  }
+
+  // A typed "reschedule" / "cancel my appointment" (no reminder waiting): straight to the team.
+  const change=stage!=='handed_over' ? saharaChangeRequest(raw) : '';
+  if(change){
+    const L0=lang||saharaDetectLang(raw);
+    return handover({...c, lang:L0, purpose:raw.slice(0,300)}, L0, {category:'patient', reason:change}, 'handover_change');
+  }
+
+  // 1. Greeting + language choice — only for a bare greeting. A first message that already says
+  // what it is about is answered straight away in the language it is written in.
   if(!stage){
     const l=saharaLangChoice(raw);
     if(l) return toWho({...c, lang:l}, l);
+    const L0=saharaDetectLang(raw, 'en');
+    const first=firstAsk({...c, attachment:attachmentUrl||c.attachment||''}, raw, L0, attachment, known, facts);
+    if(first) return first;
     const pre=saharaClassify(raw, {attachment});
-    return {type:'reply', key:'greeting', lang:saharaDetectLang(raw, 'en'), options:SAHARA_LANG_OPTIONS,
+    return {type:'reply', key:'greeting', lang:L0, options:SAHARA_LANG_OPTIONS,
       patch:{stage:'lang', pre:pre||'', first:pre?raw.slice(0,500):'', attachment:attachmentUrl||c.attachment||''}};
   }
   if(stage==='lang'){
@@ -463,25 +578,55 @@ function saharaDecideStep({text='', ctx={}, attachment='', attachmentUrl='', kno
     if(!l){
       // Not a tap: their own writing picks the language, and the message is read as the first ask.
       l=saharaDetectLang(raw, 'en');
-      const cat=saharaClassify(raw, {attachment});
-      if(cat) return startCategory({...c, lang:l, attachment:attachmentUrl||c.attachment||''}, cat, l, raw, known);
+      const first=firstAsk({...c, attachment:attachmentUrl||c.attachment||''}, raw, l, attachment, known, facts);
+      if(first) return first;
       return toWho({...c, lang:l}, l);
     }
-    if(c.pre) return startCategory({...c, lang:l}, c.pre, l, c.first||'', known);
+    if(c.pre) return startCategory({...c, lang:l}, c.pre, l, c.first||'', known, facts);
     return toWho({...c, lang:l}, l);
   }
   const L=lang||'en';
   const att=attachmentUrl||c.attachment||'';
 
+  // A question that came before any intake (stage 'q'): booking now → the patient steps; another
+  // category → its path; anything else is answered by the AI again (no menu, no form).
+  if(stage==='q'){
+    const cat=saharaClassify(raw, {attachment});
+    if(cat && cat!=='patient' && (!saharaIsQuestion(raw) || /^SAHARA_WHO:/.test(raw) || cat==='job' && facts.jobs_email))
+      return startCategory({...c, attachment:att}, cat, L, raw, known, facts);
+    if(saharaWantsToBook(raw) || /^SAHARA_WHO:patient$/.test(raw) || (saharaYes(raw) && !saharaIsQuestion(raw))){
+      const r=startCategory({...c, attachment:att}, 'patient', L, raw, known, facts);
+      const t=saharaParseTime(raw);
+      return t ? {...r, patch:{...(r.patch||{}), pref_time:t}} : r;
+    }
+    return {type:'pass', lang:L, answered:true, patch:{}};
+  }
+
+  // Job seekers, HR and suppliers in the middle of the patient steps go to their own path (they are
+  // never asked for "the patient's full name").
+  if(/^p_(type|consent|name|dob|eid|file)$/.test(stage)){
+    const cat=saharaClassify(raw, {attachment});
+    if(['job','hr','business'].includes(cat) && (cat!=='hr' || !/sick ?leave/i.test(raw))) return startCategory({...c, attachment:att}, cat, L, raw, known, facts);
+  }
+  // A question at a step answers the question first; the step's question waits (asked once more).
+  const questionFirst=/^(who|p_type|p_consent|p_file|p_name|p_dob|p_eid|l_name|l_id|l_type|n_name)$/.test(stage)
+    && saharaIsQuestion(raw) && !saharaParseDob(raw, now) && !saharaParseEmiratesId(raw) && !saharaRedFlag(raw)
+    && !saharaHandoverReason(raw) && saharaLangChoice(raw)==='';
+  if(questionFirst){
+    if(saharaQuestionTopic(raw)==='jobs' && facts.jobs_email) return startCategory({...c, attachment:att}, 'job', L, raw, known, facts);
+    return {type:'pass', lang:L, answered:true, patch:{}};
+  }
+
   // After a handover the staff closed (or handed back): patients carry on where they were,
   // everyone else is asked what they need again.
   if(stage==='closed' || stage==='handed_over'){
     if(c.category==='patient'){
-      const r=saharaDecideStep({text, ctx:{...c, stage:'p_ready'}, attachment, attachmentUrl, known, insurers, now, pending});
+      const r=saharaDecideStep({text, ctx:{...c, stage:'p_ready'}, attachment, attachmentUrl, known, insurers, now, pending, facts});
       return {...r, patch:{stage:'p_ready', ...(r.patch||{})}, reopened:true};
     }
     const cat=saharaClassify(raw, {attachment});
-    if(cat) return startCategory({...c, attachment:att}, cat, L, raw, known);
+    if(cat) return startCategory({...c, attachment:att}, cat, L, raw, known, facts);
+    if(saharaIsQuestion(raw)) return {type:'pass', lang:L, answered:true, patch:{stage:'q'}};
     return toWho(c, L);
   }
 
@@ -490,7 +635,7 @@ function saharaDecideStep({text='', ctx={}, attachment='', attachmentUrl='', kno
     if(raw==='SAHARA_ELSE' || saharaNorm(raw)===saharaNorm(SAHARA_TEXT[L].btn_else))
       return {type:'reply', key:'who_else', lang:L, options:saharaWhoOptions(L).filter(o=>o.value!=='SAHARA_WHO:patient'), patch:{}};
     const cat=saharaClassify(raw, {attachment});
-    if(cat) return startCategory({...c, attachment:att}, cat, L, raw, known);
+    if(cat) return startCategory({...c, attachment:att}, cat, L, raw, known, facts);
     if(Number(c.unclear||0)>=1)
       return handover({...c}, L, {category:'other', reason:'not_understood'}, 'handover_unclear');
     return {type:'reply', key:'ask_unclear', lang:L, options:[{title:SAHARA_TEXT[L].btn_patient, value:'SAHARA_WHO:patient'},{title:SAHARA_TEXT[L].btn_else, value:'SAHARA_ELSE'}],
@@ -534,7 +679,7 @@ function saharaDecideStep({text='', ctx={}, attachment='', attachmentUrl='', kno
   // A lab / report or non-patient mention later in a patient chat goes to its own path.
   if(stage==='p_ready' || stage==='p_pay'){
     const cat=saharaClassify(raw, {attachment});
-    if(cat==='lab' || (cat && cat!=='patient' && /^SAHARA_WHO:/.test(raw))) return startCategory({...c, attachment:att}, cat, L, raw, known);
+    if(cat==='lab' || (cat && cat!=='patient' && /^SAHARA_WHO:/.test(raw))) return startCategory({...c, attachment:att}, cat, L, raw, known, facts);
   }
 
   // 2A. Patient.
@@ -583,11 +728,40 @@ function saharaDecideStep({text='', ctx={}, attachment='', attachmentUrl='', kno
   return {type:'pass', lang:L, patch:{}};
 }
 
+// The first real message (not a bare greeting): what it asks is handled straight away.
+function firstAsk(c, raw, L, attachment, known, facts){
+  const cat=saharaClassify(raw, {attachment});
+  if(cat==='job' && facts.jobs_email) return startCategory(c, 'job', L, raw, known, facts);
+  // Lab / reports go to the lab team (results are never discussed by the bot); a CV, HR or
+  // supplier message that is not a question goes to its own path.
+  if(cat==='lab' || (cat && cat!=='patient' && !QUESTION_SHAPE.test(raw))) return startCategory(c, cat, L, raw, known, facts);
+  if(saharaIsQuestion(raw)) return {type:'pass', lang:L, answered:true, patch:{lang:L, stage:'q'}};
+  if(cat){
+    const r=startCategory(c, cat, L, raw, known, facts);
+    const t=cat==='patient'?saharaParseTime(raw):'';
+    return t ? {...r, patch:{...(r.patch||{}), pref_time:t}} : r;
+  }
+  return null;
+}
+// The buttons that go with a question key (to repeat it in another language).
+function optionsFor(key, L, c={}){
+  if(key==='who') return saharaWhoOptions(L);
+  if(key==='ask_patient_type') return saharaPatientTypeOptions(L);
+  if(key==='consent') return saharaConsentOptions(L);
+  if(['ask_payment','registered','welcome_back','welcome_back_usual'].includes(key)) return saharaPayOptions(L);
+  if(key==='lab_ask_type') return saharaLabTypeOptions(L);
+  if(key==='lab_ask_id') return [{title:SAHARA_TEXT[L].btn_this_number, value:'SAHARA_THIS_NUMBER'}];
+  if(key==='ask_unclear') return [{title:SAHARA_TEXT[L].btn_patient, value:'SAHARA_WHO:patient'},{title:SAHARA_TEXT[L].btn_else, value:'SAHARA_ELSE'}];
+  return undefined;
+}
 function toWho(c, l){
   return {type:'reply', key:'who', lang:l, options:saharaWhoOptions(l), patch:{lang:l, stage:'who', unclear:0}};
 }
-function startCategory(c, cat, L, raw, known){
+function startCategory(c, cat, L, raw, known, facts={}){
   const base={lang:L, category:cat};
+  // Job seekers: the clinic's jobs email, no form and no card in the team's queue.
+  if(cat==='job' && String(facts?.jobs_email||'').trim())
+    return {type:'reply', key:'job_email', vars:{email:String(facts.jobs_email).trim()}, lang:L, patch:{...base, stage:'closed'}};
   if(cat==='patient'){
     if(known && (known.name||known.file_no))
       return {type:'reply', key:known.last_doctor?'welcome_back_usual':'welcome_back', vars:{name:known.name||'', doctor:known.last_doctor||''}, lang:L, options:saharaPayOptions(L),
@@ -675,8 +849,10 @@ export function saharaRatingOptions(){
 }
 
 // The extra AI rules for Sahara chats (appended to the Healthcare system prompt).
-export function saharaPromptRules(lang='en'){
-  return `\n\nSAHARA MEDICAL CENTRE STYLE: You are Sahara Medical Centre's AI assistant on WhatsApp. Reply short and warm, like a kind receptionist, in the patient's language and style — ${SAHARA_LANG_NAMES[lang]||'English'} unless they write otherwise; mirror Manglish (Malayalam in English letters) or Arabizi (Arabic in English letters) when they use it. Answer off-menu questions naturally (parking, location, hours, wait time, payment methods, general services) using ONLY the clinic data above, then guide back to the goal, e.g. "Shall I book that for you?". Remember what the patient already told you and never ask for the same detail twice. If the answer is not in the data, reply exactly that you will check with the team ("Let me check with our team") — never guess. Never give medical advice, a diagnosis, medicine names or dosages, or any opinion on reports or results. Never share, send or interpret lab reports or values. Never mention offers or discounts. Map a visit reason to a department only, without suggesting what the condition is.`;
+export function saharaPromptRules(lang='en', facts={}){
+  const hours=facts.office_open&&facts.office_close?` The clinic is open ${saharaFormatTime(facts.office_open)} – ${saharaFormatTime(facts.office_close)}.`:'';
+  const jobs=String(facts.jobs_email||'').trim()?` Job seekers: ask them to email their CV to ${String(facts.jobs_email).trim()} (never ask a job seeker for patient details).`:'';
+  return `\n\nSAHARA MEDICAL CENTRE STYLE: You are Sahara Medical Centre's AI assistant on WhatsApp. Reply short and warm, like a kind receptionist, in the patient's language and style — ${SAHARA_LANG_NAMES[lang]||'English'} unless they write otherwise; mirror Manglish (Malayalam in English letters) or Arabizi (Arabic in English letters) when they use it. Answer off-menu questions naturally (parking, location, hours, wait time, payment methods, general services) using ONLY the clinic data above, then guide back to the goal, e.g. "Shall I book that for you?". Remember what the patient already told you and never ask for the same detail twice. If the answer is not in the data, reply exactly that you will check with the team ("Let me check with our team") — never guess. Never give medical advice, a diagnosis, medicine names or dosages, or any opinion on reports or results. Never share, send or interpret lab reports or values. Never mention offers or discounts. Map a visit reason to a department only, without suggesting what the condition is. ANSWER THE QUESTION FIRST: when the patient asks about fees, doctor timings, services, sick leave, location, parking, insurance or jobs, give the answer from the data in one or two lines before anything else — never reply to a question with only a booking link or a menu. Ask for name, date of birth or Emirates ID only when the patient is actually booking. Never ask the same question twice. Reschedule or cancel requests go to the team (say so). Never use sales language (no "convinced", no offers, no upselling a package or check-up the patient did not ask about).${hours}${jobs}`;
 }
 export function saharaNotInDataReply(text){
   return /let me check with our team|check with (our|the) team|not (verified|available in (our|the) (data|records))/i.test(String(text||''));
@@ -719,6 +895,33 @@ export function saharaJourneyReply(text, ctx={}, now=new Date()){
   for(const a of JOURNEY_ACTIONS[j.kind]) if(TYPED[a].test(t)) return {kind:j.kind, action:a, id:Number(j.id)};
   return null;
 }
+// Before a reminder goes out: never for a booking the patient requested themselves (WhatsApp,
+// website, form) that staff have not confirmed yet — its doctor and time are not settled — nor for
+// a time outside opening hours, nor when the same patient has another booking at the same date and
+// time (two reminders for one slot with two doctors). siblings: the patient's other appointments on
+// that date. Returns the reason it must not be sent ('' = send).
+export const SAHARA_SELF_BOOKED_SOURCES=['whatsapp','public','form','website','chat'];
+export function saharaReminderBlock(row={}, siblings=[], settings={}){
+  const status=String(row.status||'');
+  if(status!=='confirmed' && (status!=='requested' || SAHARA_SELF_BOOKED_SOURCES.includes(String(row.source||'')))) return 'not_confirmed';
+  const m=/^(\d{1,2}):(\d{2})/.exec(String(row.start_time||''));
+  if(!m) return 'no_time';
+  const toMin=v=>{ const x=/^(\d{1,2}):(\d{2})$/.exec(String(v||'')); return x?(+x[1])*60+(+x[2]):null; };
+  const open=toMin(settings.office_open||'08:00'), close=toMin(settings.office_close||'23:00'), at=(+m[1])*60+(+m[2]);
+  if(open!==null && close!==null && close>open && (at<open || at>=close)) return 'outside_hours';
+  const slot=String(row.start_time).slice(0,5);
+  const clash=(siblings||[]).filter(x=>x && Number(x.id)!==Number(row.id) && !['cancelled','no_show'].includes(String(x.status||''))
+    && String(x.appointment_date||'')===String(row.appointment_date||'') && String(x.start_time||'').slice(0,5)===slot);
+  if(clash.length) return 'duplicate_slot';
+  return '';
+}
+export const SAHARA_REMINDER_BLOCK_LABELS={
+  not_confirmed:'Reminder not sent: the appointment is not confirmed yet',
+  no_time:'Reminder not sent: the appointment has no time',
+  outside_hours:'Reminder not sent: the time is outside opening hours — check the booking',
+  duplicate_slot:'Reminder not sent: the patient has two bookings at the same time — keep one',
+};
+
 // " with Dr Asha (Dental check-up)" in the patient's language, for the journey texts.
 export function saharaApptDetail(row={}, lang='en'){
   const doctor=String(row.doctor_name||'').trim(), service=String(row.service_name||'').trim();
@@ -808,13 +1011,15 @@ export const SAHARA_TEXT={
     lab_thanks:'Thank you, our lab team will assist you shortly {eta}.',
     np_intro:'Sure. May I have your name, please?',
     np_ask_purpose:'Please tell us briefly what it is about. You can attach a file (CV, proposal) too.',
-    np_thanks:"Passed to our team, they'll contact you during office hours.",
+    np_thanks:"Passed to our team — they'll reply here {eta}.",
+    job_email:'Thank you for your interest in working with Sahara Medical Centre 🙏 Please email your CV to {email} with the position you are applying for. Our HR team reviews every application.',
+    handover_change:'Sure — I have passed this to our front desk with your details. They will message you here {eta} to sort out your appointment.',
     ask_name:'May I have your full name, please?',
     handover_no_answer:'Thank you 🙏 A member of our team will continue with you here {eta}.',
     handover:'Connecting you to our team 🙏 Someone will reply here {eta}.',
     handover_unclear:"Sorry, I didn't quite catch that. Connecting you to our team — someone will reply here {eta}.",
     emergency:'⚠️ This may need urgent medical care. Please call 998 (Ambulance) now or go to the nearest Emergency Room. Do not wait for a reply here.\n\nOur team has been alerted.',
-    eta_soon:'within about {mins} minutes', eta_morning:'first thing in the morning (we are closed now)',
+    eta_soon:'as soon as someone at our front desk is free (we are open until {close})', eta_morning:'first thing in the morning (we are closed now)',
     rating_ask:'Thank you for visiting Sahara Medical Centre today 🙏 How was your experience? Please rate us from 1 to 5.',
     rating_high:'Thank you so much! 😊 It would mean a lot if you shared it on Google: {link}',
     rating_high_nolink:'Thank you so much! 😊 We are glad you had a good visit.',
@@ -879,13 +1084,15 @@ export const SAHARA_TEXT={
     lab_thanks:'شكراً لك، سيساعدك فريق المختبر قريباً {eta}.',
     np_intro:'بالتأكيد. ما اسمك من فضلك؟',
     np_ask_purpose:'يرجى إخبارنا باختصار عن الموضوع. يمكنك إرفاق ملف (سيرة ذاتية، عرض).',
-    np_thanks:'تم تحويل طلبك إلى فريقنا، وسيتواصلون معك خلال ساعات العمل.',
+    np_thanks:'تم تحويل طلبك إلى فريقنا — سيردون عليك هنا {eta}.',
+    job_email:'شكراً لاهتمامك بالعمل في مركز صحارى الطبي 🙏 يرجى إرسال سيرتك الذاتية إلى {email} مع ذكر الوظيفة المطلوبة. يراجع فريق الموارد البشرية كل الطلبات.',
+    handover_change:'بالتأكيد — حوّلت طلبك مع بياناتك إلى الاستقبال. سيراسلونك هنا {eta} لترتيب موعدك.',
     ask_name:'ما اسمك الكامل من فضلك؟',
     handover_no_answer:'شكراً 🙏 سيكمل معك أحد أعضاء فريقنا هنا {eta}.',
     handover:'جارٍ تحويلك إلى فريقنا 🙏 سيرد عليك أحدهم هنا {eta}.',
     handover_unclear:'عذراً، لم أفهم تماماً. جارٍ تحويلك إلى فريقنا — سيرد عليك أحدهم هنا {eta}.',
     emergency:'⚠️ قد تحتاج هذه الحالة إلى رعاية طبية عاجلة. يرجى الاتصال بالإسعاف 998 الآن أو التوجه إلى أقرب قسم طوارئ. لا تنتظر الرد هنا.\n\nتم تنبيه فريقنا.',
-    eta_soon:'خلال {mins} دقائق تقريباً', eta_morning:'صباح الغد أول شيء (نحن مغلقون الآن)',
+    eta_soon:'في أقرب وقت يتفرغ فيه أحد موظفي الاستقبال (نعمل حتى {close})', eta_morning:'صباح الغد أول شيء (نحن مغلقون الآن)',
     rating_ask:'شكراً لزيارتك مركز صحارى الطبي اليوم 🙏 كيف كانت تجربتك؟ يرجى التقييم من 1 إلى 5.',
     rating_high:'شكراً جزيلاً! 😊 يسعدنا أن تشاركنا تقييمك على جوجل: {link}',
     rating_high_nolink:'شكراً جزيلاً! 😊 يسعدنا أن زيارتك كانت جيدة.',
@@ -953,14 +1160,16 @@ export const SAHARA_TEXT={
     lab_thanks:'നന്ദി, ഞങ്ങളുടെ ലാബ് ടീം {eta} നിങ്ങളെ സഹായിക്കും.',
     np_intro:'ശരി. നിങ്ങളുടെ പേര് പറയാമോ?',
     np_ask_purpose:'എന്തിനെക്കുറിച്ചാണെന്ന് ചുരുക്കി പറയുക. ഫയലും (CV, പ്രൊപ്പോസൽ) അയക്കാം.',
-    np_thanks:'ഞങ്ങളുടെ ടീമിന് കൈമാറി; ഓഫീസ് സമയത്ത് അവർ നിങ്ങളെ ബന്ധപ്പെടും.',
+    np_thanks:'ഞങ്ങളുടെ ടീമിന് കൈമാറി — {eta} അവർ ഇവിടെ മറുപടി നൽകും.',
+    job_email:'സഹാറ മെഡിക്കൽ സെന്ററിൽ ജോലി ചെയ്യാനുള്ള താൽപ്പര്യത്തിന് നന്ദി 🙏 ഏത് തസ്തികയിലേക്കാണെന്ന് സൂചിപ്പിച്ച് നിങ്ങളുടെ CV {email} എന്ന വിലാസത്തിലേക്ക് ഇമെയിൽ ചെയ്യുക. എല്ലാ അപേക്ഷകളും ഞങ്ങളുടെ HR ടീം പരിശോധിക്കും.',
+    handover_change:'തീർച്ചയായും — നിങ്ങളുടെ വിവരങ്ങൾ സഹിതം ഇത് ഞങ്ങളുടെ ഫ്രണ്ട് ഡെസ്കിന് കൈമാറി. അപ്പോയിന്റ്മെന്റ് ശരിയാക്കാൻ {eta} അവർ ഇവിടെ മെസ്സേജ് അയക്കും.',
     ask_name:'നിങ്ങളുടെ മുഴുവൻ പേര് പറയാമോ?',
     handover_no_answer:'നന്ദി 🙏 {eta} ഞങ്ങളുടെ ടീമിലെ ഒരാൾ ഇവിടെ തുടരും.',
     handover:'നിങ്ങളെ ഞങ്ങളുടെ ടീമുമായി ബന്ധിപ്പിക്കുന്നു 🙏 {eta} ഇവിടെ ഒരാൾ മറുപടി നൽകും.',
     handover_unclear:'ക്ഷമിക്കണം, എനിക്ക് ശരിക്കും മനസ്സിലായില്ല. നിങ്ങളെ ഞങ്ങളുടെ ടീമുമായി ബന്ധിപ്പിക്കുന്നു — {eta} ഇവിടെ ഒരാൾ മറുപടി നൽകും.',
     emergency:'⚠️ ഇതിന് അടിയന്തര ചികിത്സ ആവശ്യമായേക്കാം. ദയവായി ഇപ്പോൾ തന്നെ 998 (ആംബുലൻസ്) വിളിക്കുക, അല്ലെങ്കിൽ ഏറ്റവും അടുത്തുള്ള എമർജൻസി റൂമിൽ പോകുക. ഇവിടെ മറുപടിക്കായി കാത്തിരിക്കരുത്.\n\nഞങ്ങളുടെ ടീമിനെ അറിയിച്ചിട്ടുണ്ട്.',
     emergency_contact:'എമർജൻസി നമ്പർ',
-    eta_soon:'ഏകദേശം {mins} മിനിറ്റിനുള്ളിൽ', eta_morning:'നാളെ രാവിലെ ആദ്യം തന്നെ (ഇപ്പോൾ ഞങ്ങൾ അടച്ചിരിക്കുകയാണ്)',
+    eta_soon:'ഫ്രണ്ട് ഡെസ്കിലെ ഒരാൾ ഫ്രീ ആകുന്ന ഉടൻ ({close} വരെ ഞങ്ങൾ തുറന്നിരിക്കും)', eta_morning:'നാളെ രാവിലെ ആദ്യം തന്നെ (ഇപ്പോൾ ഞങ്ങൾ അടച്ചിരിക്കുകയാണ്)',
     rating_ask:'ഇന്ന് സഹാറ മെഡിക്കൽ സെന്റർ സന്ദർശിച്ചതിന് നന്ദി 🙏 നിങ്ങളുടെ അനുഭവം എങ്ങനെയായിരുന്നു? 1 മുതൽ 5 വരെ റേറ്റ് ചെയ്യുക.',
     rating_high:'വളരെ നന്ദി! 😊 ഇത് ഗൂഗിളിൽ പങ്കുവെച്ചാൽ ഞങ്ങൾക്ക് വലിയ സന്തോഷമാകും: {link}',
     rating_high_nolink:'വളരെ നന്ദി! 😊 നിങ്ങളുടെ സന്ദർശനം നല്ലതായിരുന്നതിൽ സന്തോഷം.',
@@ -1025,14 +1234,16 @@ export const SAHARA_TEXT={
     lab_thanks:'धन्यवाद, हमारी लैब टीम {eta} आपकी मदद करेगी।',
     np_intro:'ज़रूर। आपका नाम बताएँगे?',
     np_ask_purpose:'कृपया संक्षेप में बताएँ कि किस बारे में है। आप फ़ाइल (CV, प्रपोज़ल) भी भेज सकते हैं।',
-    np_thanks:'हमारी टीम को भेज दिया गया है, वे ऑफ़िस समय में आपसे संपर्क करेंगे।',
+    np_thanks:'हमारी टीम को भेज दिया गया है — वे {eta} यहाँ जवाब देंगे।',
+    job_email:'सहारा मेडिकल सेंटर में काम करने में रुचि के लिए धन्यवाद 🙏 कृपया जिस पद के लिए आवेदन कर रहे हैं उसका नाम लिखकर अपना CV {email} पर ईमेल करें। हमारी HR टीम हर आवेदन देखती है।',
+    handover_change:'ज़रूर — मैंने आपकी जानकारी के साथ यह हमारे फ़्रंट डेस्क को भेज दिया है। आपका अपॉइंटमेंट ठीक करने के लिए वे {eta} यहाँ मैसेज करेंगे।',
     ask_name:'कृपया अपना पूरा नाम बताएँ।',
     handover_no_answer:'धन्यवाद 🙏 {eta} हमारी टीम का कोई सदस्य यहाँ आपसे बात जारी रखेगा।',
     handover:'आपको हमारी टीम से जोड़ा जा रहा है 🙏 {eta} कोई यहाँ जवाब देगा।',
     handover_unclear:'माफ़ कीजिए, बात ठीक से समझ नहीं आई। आपको हमारी टीम से जोड़ा जा रहा है — {eta} कोई यहाँ जवाब देगा।',
     emergency:'⚠️ इसमें तुरंत इलाज की ज़रूरत हो सकती है। कृपया अभी 998 (एम्बुलेंस) पर कॉल करें या सबसे नज़दीकी इमरजेंसी रूम जाएँ। यहाँ जवाब का इंतज़ार न करें।\n\nहमारी टीम को सूचना दे दी गई है।',
     emergency_contact:'इमरजेंसी नंबर',
-    eta_soon:'लगभग {mins} मिनट में', eta_morning:'कल सुबह सबसे पहले (अभी हम बंद हैं)',
+    eta_soon:'जैसे ही फ़्रंट डेस्क पर कोई ख़ाली हो ({close} तक हम खुले हैं)', eta_morning:'कल सुबह सबसे पहले (अभी हम बंद हैं)',
     rating_ask:'आज सहारा मेडिकल सेंटर आने के लिए धन्यवाद 🙏 आपका अनुभव कैसा रहा? कृपया 1 से 5 तक रेटिंग दें।',
     rating_high:'बहुत-बहुत धन्यवाद! 😊 अगर आप इसे Google पर साझा करें तो हमें बहुत ख़ुशी होगी: {link}',
     rating_high_nolink:'बहुत-बहुत धन्यवाद! 😊 हमें ख़ुशी है कि आपकी विज़िट अच्छी रही।',

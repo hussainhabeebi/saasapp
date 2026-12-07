@@ -25,9 +25,9 @@ test('1. a first message gets the welcome and the language buttons', ()=>{
   assert.match(saharaText('greeting','en'), /Sahara's AI assistant/);
 });
 
-test('the first message\'s intent is remembered through the language pick', ()=>{
+test('a first message that says what it is about skips the language buttons; a greeting\'s intent is remembered through the pick', ()=>{
   const a=step('is my blood test report ready?');
-  assert.equal(a.patch.pre, 'lab');
+  assert.equal(a.key, 'lab_intro'); assert.equal(a.patch.category, 'lab'); assert.equal(a.patch.lang, 'en');
   const b=step('SAHARA_LANG:en', {stage:'lang', pre:'lab'});
   assert.equal(b.key, 'lab_intro'); assert.equal(b.patch.stage, 'l_name'); assert.equal(b.patch.lang, 'en');
 });
@@ -278,8 +278,11 @@ test('2A. everything in one message registers at once; a wrong date is explained
   assert.deepEqual([a.patch.name, a.patch.dob, a.patch.eid, a.key, a.save], ['Ali Imran', '1989-05-24', '784-1989-1234567-1', 'registered', 'new']);
   const b=step('I don\'t know', {stage:'p_dob', lang:'en', name:'Ali Imran'});
   assert.equal(b.key, 'ask_dob_again'); assert.equal(b.patch.name, undefined);
-  const c=step('next week', {stage:'p_dob', lang:'en', name:'Ali Imran', dob_tries:1});
+  const c=step('not sure', {stage:'p_dob', lang:'en', name:'Ali Imran', dob_tries:1});
   assert.equal(c.key, 'ask_dob_example');
+  // A weekday or "next week" is the visit day, noted — never "Sorry, I could not read that date".
+  const w=step('Monday evening', {stage:'p_dob', lang:'en', name:'Ali Imran'});
+  assert.equal(w.lead, 'noted_time'); assert.equal(w.key, 'ask_dob'); assert.match(w.patch.pref_time, /Monday/);
   // A different person's name at the date step is not taken as a correction.
   const d=step('Fatima Noor', {stage:'p_dob', lang:'en', name:'Ali Imran'});
   assert.equal(d.patch.name, undefined);
@@ -299,7 +302,7 @@ test('no question twice: the same question again → only the acknowledgement, t
   assert.equal(b.type, 'handover'); assert.equal(b.key, 'handover_no_answer'); assert.equal(b.card.reason, 'no_answer');
   assert.equal(b.patch.stage, 'handed_over');
   // A wrong date after the date question → the team, not "Sorry, I could not read that date" again and again.
-  const c=step('next week', {stage:'p_dob', lang:'en', name:'Ali', last_ask:'dob'});
+  const c=step('no idea', {stage:'p_dob', lang:'en', name:'Ali', last_ask:'dob'});
   assert.equal(c.type, 'handover');
   // A name correction while the Emirates ID question is open: acknowledged, the ID question is not repeated.
   const d=step('Ali Imran Farman Ali', {stage:'p_eid', lang:'en', name:'Ali Imran', dob:'1989-05-24', last_ask:'eid'});
@@ -319,8 +322,9 @@ test('staff in the chat: the bot reads them, saves what the patient says and doe
   ];
   const staff=saharaStaffContext(history, {now});
   assert.deepEqual([staff.active, staff.text], [true, 'can you possible at 3pm']);
-  // Older than 30 minutes, or the bot spoke after the staff → not active.
-  assert.equal(saharaStaffContext([{...history[1], ts:new Date(now.getTime()-31*60000).toISOString()}], {now}).active, false);
+  // Older than 3 hours, or the bot spoke after the staff → not active.
+  assert.equal(saharaStaffContext([{...history[1], ts:new Date(now.getTime()-2*3600000).toISOString()}], {now}).active, true);
+  assert.equal(saharaStaffContext([{...history[1], ts:new Date(now.getTime()-181*60000).toISOString()}], {now}).active, false);
   assert.equal(saharaStaffContext([...history, {role:'assistant', content:'bot'}], {now}).active, false);
   // "Ok" to the staff's time: saved as the agreed time, no bot reply.
   const a=step('Ok', {stage:'p_eid', lang:'en', name:'Ali', dob:'1989-05-24', last_ask:'eid'}, {staff});
@@ -328,9 +332,9 @@ test('staff in the chat: the bot reads them, saves what the patient says and doe
   // An answer to the staff's question: quiet (no repeated name question while staff is talking).
   const b=step('Around 3pm between 4pm or after 9 any time', {stage:'p_name', lang:'en', last_ask:'name'}, {staff});
   assert.equal(b.type, 'quiet'); assert.match(b.patch.pref_time, /3pm/);
-  // The patient's details still move forward with the next new question.
+  // The patient's details are saved, but no consent / date-of-birth prompt while staff is talking.
   const c=step('Ali Imran', {stage:'p_name', lang:'en', last_ask:'name'}, {staff});
-  assert.equal(c.type, 'reply'); assert.equal(c.key, 'ask_dob');
+  assert.equal(c.type, 'quiet'); assert.equal(c.patch.name, 'Ali Imran'); assert.equal(c.patch.stage, 'p_dob');
   // A general question while staff is talking: the staff answers it, not the AI.
   assert.equal(step('is the doctor available?', {stage:'p_ready', lang:'en'}, {staff}).type, 'quiet');
   // A red flag always gets the emergency reply.

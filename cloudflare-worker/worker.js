@@ -16,7 +16,7 @@ import {HILLORA_CHAT_BUTTON,HILLORA_UNITS_PROMPT,HILLORA_WAITING,HILLORA_LISTED,
 import {wsHandleRoute,wsRunDue} from './website-sync.js';
 import {hcPhoneKey,hcPatientProfile,hcMemoryLine,hcRecallAudience,hcDashboard,hcGroupByPatient,hcApptValue,HC_ATTRIBUTION_DAYS,hcLastWeek,hcDigestLines} from './healthcare-growth.js';
 import {hdAssignLeads,hdAppointmentsByDept} from './healthcare-dept-report.js';
-import {SAHARA_LANG_NAMES,SAHARA_CATEGORY_LABELS,saharaIsStyle,saharaDecide,saharaStaffContext,saharaText,saharaAttachmentKind,saharaInOfficeHours,saharaInsuranceText,saharaCardSummary,saharaCardLabels,saharaRating,saharaRatingOptions,saharaPromptRules,saharaNotInDataReply,saharaJourneyReply,saharaJourneyOptions,saharaApptDetail,saharaSamePhone,saharaTemplateParam,saharaFormatDate,saharaFormatTime,saharaHasCopy} from './healthcare-sahara.js';
+import {SAHARA_LANG_NAMES,SAHARA_CATEGORY_LABELS,SAHARA_REMINDER_BLOCK_LABELS,saharaReminderBlock,saharaPayloadLabel,saharaStaffOrPartner,saharaIsStyle,saharaDecide,saharaStaffContext,saharaText,saharaAttachmentKind,saharaInOfficeHours,saharaInsuranceText,saharaCardSummary,saharaCardLabels,saharaRating,saharaRatingOptions,saharaPromptRules,saharaNotInDataReply,saharaJourneyReply,saharaJourneyOptions,saharaApptDetail,saharaSamePhone,saharaTemplateParam,saharaFormatDate,saharaFormatTime,saharaHasCopy} from './healthcare-sahara.js';
 import {RV1_FORM_SCREEN,RV1_FORM_VERSION,rv1FormFlowJson,rv1FormInviteText,rv1FormTextFallback,rv1ThanksText,rv1ParseTripDetails,rv1CleanTripDetails,rv1DetailsInText,rv1IsDetailsReply,rv1TripQual,rv1TripNotes,rv1IsStyle,rv1Active,rv1IntroText,rv1Decide,rv1AiCandidates,rv1StripPrices,rv1AiContext} from './hospitality-resorts-v1.js';
 import {H3_NAV,H3_OTHER_LOCATION,h3IsStyle,h3LocationStepOn,h3LocKey,h3Locations,h3UseLocationStep,h3PropertiesIn,h3RoomsOf,h3PropertyDesc,h3RoomDesc,h3RoomCaption,h3LocationTitle,h3PageRows,h3RoomRowDesc,h3PriceText,h3PropertyFromPrice,h3MentionsName,h3Decide,h3Resolve,h3AiCandidates,h3PickCandidate,h3StripPrices} from './hospitality-h3.js';
 import {ceoHandleRoute,ceoRunForAllClients} from './ceo-bot.js';
@@ -24876,7 +24876,9 @@ export function engineRouteFlow(c, state, userText, cls, mediaType='text'){
   else if(sentiment==='Negative' && typeof confidence==='number' && confidence<0.35 && route!=='human' && c.handover_enabled!=='No' && botConfig.proactive_handover_enabled===true){
     route='human'; humanReason='low_confidence';
     reply=botConfig.callback_msg_lowconf||botConfig.callback_msg_frustrated||botConfig.callback_msg||"I want to make sure you get the right answer — connecting you with a member of our team now.";
-  } else if(objectionCategory!=='none' && ['faq','ecom_faq','travel_faq'].includes(route) && botConfig.objection_handling_enabled!==false){
+  } else if(objectionCategory!=='none' && ['faq','ecom_faq','travel_faq'].includes(route) && botConfig.objection_handling_enabled!==false
+    // A clinic's patients get a plain answer — never sales objection handling ("I'm convinced" buttons).
+    && c.industry!=='healthcare' && !saharaIsStyle(c)){
     route='objection';
   }
 
@@ -31154,7 +31156,7 @@ export function engineBuildFaqSystemPrompt(c, state, contextBlock, industry, rep
     sys+=`\n\nCURRENT DATE: Today is ${new Date().toISOString().slice(0,10)}. CRITICAL DATE RULE: Dates that appear in conversation history may be from a previous session and are no longer valid as the customer's current intent. NEVER carry forward a booking date from history without the customer explicitly stating it again in their latest message. If dates look stale or were not mentioned in the current session, ask the customer to confirm their check-in and check-out dates afresh.`;
   }
   if(industry==='healthcare' || saharaIsStyle(c)){
-    if(saharaIsStyle(c)) sys+=saharaPromptRules(c._saharaLang||c.language||'en')+(c._saharaMemory||'');
+    if(saharaIsStyle(c)) sys+=saharaPromptRules(c._saharaLang||c.language||'en', c._saharaFacts||{})+(c._saharaMemory||'');
     sys+='\n\nHEALTHCARE SAFETY LOCK: Never diagnose, prescribe, interpret symptoms as a diagnosis, guarantee coverage, invent availability, or confirm an appointment unless a real appointment record or booking confirmation is present.';
     sys+='\n\nHEALTHCARE CONVERSATION STYLE — sound like a calm, attentive clinic receptionist: answer the patient’s latest question first; acknowledge relevant details already shared; never restart with another greeting during an active conversation; never repeat information or a question already answered in the recent conversation; interpret short replies such as “yes”, “okay”, dates, and times using the immediately previous question; ask only one necessary question at a time; do not repeat the patient’s full sentence; use the patient’s name occasionally, never in every reply; keep the response concise and natural; before answering, compare the draft with the last two assistant messages and rewrite it if it repeats the same wording or meaning. Once human handover is requested, do not add more questions or buttons.';
     if(contextBlock?.includes('STRICT_ZERO_HALLUCINATION=ON')) sys+=' Strict zero-hallucination is ON: treat VERIFIED HEALTHCARE DATA above as the only source for services, prices, durations, preparation, doctors, schedules, appointment status, insurance and clinic policy. If the answer is not explicitly present, say it is not verified and offer clinic-team handover. For services marked "price: On consultation", always say exactly that — never estimate, guess, or quote any number. Only quote the exact price figure shown in VERIFIED HEALTHCARE DATA for services that have one.';
@@ -37431,9 +37433,11 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       && !ENGINE_OPT_OUT_WORDS.includes(String(userText||'').toLowerCase().trim())){
       let _saharaFile=''; try{ _saharaFile=decodeURIComponent(String(new URL(mediaUrl).pathname).split('/').pop()||''); }catch(e){}
       const shTurn=await engineSaharaTurn(env,c,clientId,state,userText,{mediaType,mediaUrl,fileName:_saharaFile,caption:text}).catch(e=>{reportOpsError(env,'Sahara turn failed',e,{clientId}).catch(()=>{});return null;});
+      // A button tap is saved in Chats as its title ("English"), never as SAHARA_LANG:en.
+      const _shLabel=saharaPayloadLabel(text, c._saharaLang||'en');
       if(shTurn?.silent){
-        await engineCollectLeadWithoutReply(env,c,clientId,body,state,parsed,text);
-        await logEngineSkip(env,clientId,phone,convId,`sahara-${shTurn.reason}`,shTurn.reason==='staff_active'?'a teammate is talking to the patient — details saved, the bot does not talk over them':'details saved — the question is already on screen, not asked again');
+        await engineCollectLeadWithoutReply(env,c,clientId,body,state,parsed,_shLabel);
+        await logEngineSkip(env,clientId,phone,convId,`sahara-${shTurn.reason}`,SAHARA_SKIP_NOTES[shTurn.reason]||'details saved — the question is already on screen, not asked again');
         return json({ok:true,skipped:`sahara-${shTurn.reason}`,lead_collected:true});
       }
       if(shTurn){
@@ -37441,6 +37445,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         await shTurn.after(leadId||state.leadId).catch(e=>reportOpsError(env,'Sahara turn save failed',e,{clientId}));
         return json({ok:true,route:shTurn.turn.route==='human'?'sahara_handover':'sahara',sent:c.bot_reply_disabled!=='Yes'});
       }
+      if(/^SAHARA_/.test(String(userText||''))) userText=saharaPayloadLabel(userText, c._saharaLang||'en');
     }
     // Travel Settings → Chat Style "Airindia": greeting + Menu → Booking → Travel Details form →
     // checkout on the portal. A question the prompt / knowledge base doesn't cover gets no reply
@@ -49593,7 +49598,7 @@ const SAHARA_SCHEMA=[
   `CREATE INDEX IF NOT EXISTS idx_healthcare_handovers_status ON healthcare_handovers(client_id, status, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_healthcare_handovers_phone ON healthcare_handovers(client_id, phone, status)`,
   `CREATE TABLE IF NOT EXISTS healthcare_sahara_settings (
-    client_id INTEGER PRIMARY KEY, office_open TEXT NOT NULL DEFAULT '08:00', office_close TEXT NOT NULL DEFAULT '22:00',
+    client_id INTEGER PRIMARY KEY, office_open TEXT NOT NULL DEFAULT '08:00', office_close TEXT NOT NULL DEFAULT '23:00',
     office_days TEXT NOT NULL DEFAULT '0,1,2,3,4,5,6', reply_minutes INTEGER NOT NULL DEFAULT 10,
     review_link TEXT NOT NULL DEFAULT '', location_url TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT ''
   )`,
@@ -49660,6 +49665,10 @@ const SAHARA_ALTERS=[
   `ALTER TABLE healthcare_sahara_settings ADD COLUMN digest_template TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE healthcare_sahara_settings ADD COLUMN digest_last_week TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE healthcare_sahara_settings ADD COLUMN digest_last_error TEXT NOT NULL DEFAULT ''`,
+  // Where job seekers send their CV (the bot answers with it, no card), and the numbers the bot
+  // never answers (the clinic's own numbers, doctors, partner labs, insurance / claims contacts).
+  `ALTER TABLE healthcare_sahara_settings ADD COLUMN jobs_email TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE healthcare_sahara_settings ADD COLUMN staff_phones TEXT NOT NULL DEFAULT ''`,
 ];
 const _saharaSchemaReady=new WeakMap();
 export async function saharaEnsureSchema(env){
@@ -49761,7 +49770,8 @@ async function saharaLocalizeOptions(env, c, options, lang){
 function saharaEtaVars(settings, lang, now=new Date()){
   const open=saharaInOfficeHours(settings, now);
   const mins=Math.max(5, Number(settings?.reply_minutes)||10);
-  return {open, eta:open?saharaText('eta_soon', lang, {mins}):saharaText('eta_morning', lang)};
+  const close=saharaFormatTime(String(settings?.office_close||'23:00'), lang);
+  return {open, eta:open?saharaText('eta_soon', lang, {mins, close}):saharaText('eta_morning', lang)};
 }
 // A Handover card + the Chatwoot labels and a private note with the card, for the team.
 export async function saharaCreateCard(env, c, clientId, {phone, convId, leadId, ctx, card, history=[], lang, open=true}){
@@ -49793,6 +49803,14 @@ export async function saharaCreateCard(env, c, clientId, {phone, convId, leadId,
   return id;
 }
 
+// Why the Sahara bot said nothing (Bot log).
+const SAHARA_SKIP_NOTES={
+  staff_active:'a teammate is talking to the patient — message saved, the bot does not talk over them',
+  staff_contact:'staff / doctor / partner / clinic number — saved to Chats for the team, no bot reply',
+  auto_reply:"another business's auto-reply — not answered (no bot-to-bot loop)",
+  same_language:'the language was already chosen — nothing new to answer',
+  duplicate_greeting:'a second first message — one welcome only',
+};
 // The early Sahara turn (handleEngineWebhook, before menus and greeting intros). Returns
 // {turn, after(leadId)} for enginePersistFirstGreetingTurn, or null when the regular Healthcare
 // flow and the AI answer this message (c._saharaLang carries the chosen language to the prompt).
@@ -49811,12 +49829,19 @@ export async function engineSaharaTurn(env, c, clientId, state, userText, {media
   const attachment=saharaAttachmentKind(mediaType, fileName, caption);
   const attachmentUrl=attachment?String(mediaUrl||''):'';
   const text=String(userText||caption||'');
-  const needsKnown=['','lang','who','closed','handed_over'].includes(ctx.stage||'');
+  const needsKnown=['','lang','who','q','closed','handed_over'].includes(ctx.stage||'');
   const [known, insurers, settings]=await Promise.all([
     needsKnown?saharaKnownPatient(env, clientId, phone):null,
     ['p_pay','p_ins'].includes(ctx.stage)?saharaInsurers(env, clientId):[],
     saharaSettings(env, clientId),
   ]);
+  const facts={jobs_email:settings.jobs_email||'', office_open:settings.office_open||'08:00', office_close:settings.office_close||'23:00'};
+  c._saharaFacts=facts;
+  if(ctx.lang) c._saharaLang=ctx.lang;
+  // Doctors, partner labs, insurance / claims contacts and the clinic's own numbers: no bot at all
+  // (no menu, no consent, no "connecting you to our team") — the message waits in Chats for staff.
+  const staffKind=saharaStaffOrPartner({text, senderName:state.name||'', phone, staffPhones:settings.staff_phones||'', clinicName:c.client_name||''});
+  if(staffKind) return {silent:true, reason:'staff_contact'};
   // A reply to a reminder / no-show / follow-up message (Confirm, Reschedule, Cancel, Book, Not now).
   const jr=saharaJourneyReply(text, ctx);
   if(jr){
@@ -49857,9 +49882,18 @@ export async function engineSaharaTurn(env, c, clientId, state, userText, {media
     const rows=(results||[]).slice().reverse().map(r=>({role:'assistant', content:r.content, ts:r.ts, ...(r.sender_type==='agent'?{by:'agent', agent:r.sender_name||''}:{})}));
     if(rows.length) staff=saharaStaffContext(rows);
   }
-  const a=saharaDecide({text, ctx, attachment, attachmentUrl, known, insurers, pending, staff});
+  const a=saharaDecide({text, ctx, attachment, attachmentUrl, known, insurers, pending, staff, facts});
   const lang=a.lang||ctx.lang||'en';
   c._saharaLang=lang;
+  // Two first messages at once ("Hi" + "Hello"): only one welcome. The state row is claimed
+  // before the greeting goes out; the message that loses the race stays quiet.
+  if(a.type==='reply' && a.key==='greeting' && !ctx.stage){
+    const claim=await env.DB.prepare(`INSERT INTO healthcare_sahara_state (client_id, phone, data_json, updated_at) VALUES (?,?,?,?)
+      ON CONFLICT(client_id, phone) DO UPDATE SET data_json=json_patch(healthcare_sahara_state.data_json, excluded.data_json), updated_at=excluded.updated_at
+      WHERE COALESCE(json_extract(healthcare_sahara_state.data_json, '$.stage'), '')=''`)
+      .bind(Number(clientId), saharaPhoneKey(phone), JSON.stringify(a.patch||{}).slice(0, 8000), new Date().toISOString()).run().catch(()=>null);
+    if(claim && !claim.meta?.changes) return {silent:true, reason:'duplicate_greeting'};
+  }
   if(a.type==='quiet'){
     // Saved, no reply: staff is handling the chat, or nothing new to ask (never the same question twice).
     if(a.patch && Object.keys(a.patch).length) await saharaSaveCtx(env, clientId, phone, a.patch);
@@ -49885,7 +49919,7 @@ export async function engineSaharaTurn(env, c, clientId, state, userText, {media
       reply=saharaText(a.key, lang, {eta, and_approval});
     }
     reply=await saharaLocalize(env, c, reply, lang);
-    return {turn:{route:'human', next:'human_handover', preserveCrmStage:false, intent:a.type==='emergency'?'EMERGENCY':'HANDOVER', lang, text:reply, historyUserText:text||`[${mediaType}]`},
+    return {turn:{route:'human', next:'human_handover', preserveCrmStage:false, intent:a.type==='emergency'?'EMERGENCY':'HANDOVER', lang, text:reply, historyUserText:saharaPayloadLabel(text, lang)||`[${mediaType}]`},
       after:async(leadId)=>{
         await saharaSaveCtx(env, clientId, phone, a.patch);
         await saharaCreateCard(env, c, clientId, {phone, convId:state.convId, leadId:leadId||state.leadId, ctx:nextCtx, card:a.card,
@@ -49899,7 +49933,7 @@ export async function engineSaharaTurn(env, c, clientId, state, userText, {media
   if(a.lead) body=`${saharaText(a.lead, lang, a.lead_vars||{})}\n${body}`;
   body=await saharaLocalize(env, c, body, lang);
   const options=await saharaLocalizeOptions(env, c, a.options||null, lang);
-  const turn={route:'faq', next:state.stage||'new', preserveCrmStage:true, intent:'FLOW_ENTRY', lang, text:body, historyUserText:text||`[${mediaType}]`,
+  const turn={route:'faq', next:state.stage||'new', preserveCrmStage:true, intent:'FLOW_ENTRY', lang, text:body, historyUserText:saharaPayloadLabel(text, lang)||`[${mediaType}]`,
     deliver:async()=>{
       if(!state.convId) return null;
       if(options?.length) return await engineSendChatwootQuickReply(env, c, clientId, state.convId, body, options);
@@ -50599,12 +50633,15 @@ async function handleSaharaSettingsUpdate(request, env){
   const cur=await saharaSettings(env, auth.payload.cid);
   const keep=(k, max)=>b[k]===undefined?String(cur[k]||''):String(b[k]||'').trim().slice(0,max);
   const num=(k, lo, hi, dflt)=>{ if(b[k]===undefined||b[k]==='') return Number(cur[k] ?? dflt); const n=Math.round(Number(b[k])); return Number.isFinite(n)?Math.min(hi, Math.max(lo, n)):Number(cur[k] ?? dflt); };
+  const email=keep('jobs_email', 200);
   await env.DB.prepare(`UPDATE healthcare_sahara_settings SET office_open=?, office_close=?, office_days=?, reply_minutes=?, review_link=?, location_url=?, notify_template=?, report_pickup=?,
-      rating_delay_minutes=?, rating_cooldown_days=?, updated_at=? WHERE client_id=?`)
-    .bind(t(b.office_open)||'08:00', t(b.office_close)||'22:00', days||'0,1,2,3,4,5,6', Math.min(120, Math.max(5, Number(b.reply_minutes)||10)),
+      rating_delay_minutes=?, rating_cooldown_days=?, jobs_email=?, staff_phones=?, updated_at=? WHERE client_id=?`)
+    .bind(t(b.office_open)||'08:00', t(b.office_close)||'23:00', days||'0,1,2,3,4,5,6', Math.min(120, Math.max(5, Number(b.reply_minutes)||10)),
       String(b.review_link||'').trim().slice(0,500), keep('location_url', 500),
       keep('notify_template', 120).replace(/[^a-z0-9_]/gi,'').toLowerCase(), keep('report_pickup', 300),
-      num('rating_delay_minutes', 0, 1440, 120), num('rating_cooldown_days', 0, 365, 60), new Date().toISOString(), Number(auth.payload.cid)).run();
+      num('rating_delay_minutes', 0, 1440, 120), num('rating_cooldown_days', 0, 365, 60),
+      /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)?email:'', keep('staff_phones', 2000).replace(/[^\d+,;\n ]/g,''),
+      new Date().toISOString(), Number(auth.payload.cid)).run();
   return json({ok:true});
 }
 
@@ -52116,6 +52153,18 @@ async function hcSendAppointmentNotification(env,job){
     const convId=await apptFindConversation(env,c,job.client_id,row.patient_phone);
     // Sahara: reminders in the patient's language with Confirm / Reschedule / Cancel buttons.
     const saharaReminder=saharaIsStyle(c)&&['reminder_24h','reminder_2h'].includes(job.kind);
+    // …and only for a confirmed booking with one doctor at one time, inside opening hours.
+    if(saharaReminder){
+      const {results:sib}=await env.DB.prepare(`SELECT id,status,appointment_date,start_time FROM healthcare_appointments WHERE client_id=? AND patient_phone=? AND appointment_date=? AND id<>?`)
+        .bind(Number(job.client_id),String(row.patient_phone||''),String(row.appointment_date||''),Number(row.id)).all().catch(()=>({results:[]}));
+      const block=saharaReminderBlock(row, sib||[], await saharaSettings(env, job.client_id));
+      if(block){
+        await env.DB.prepare(`UPDATE healthcare_appointment_notifications SET status='skipped',sent_at=? WHERE client_id=? AND appointment_id=? AND appointment_version=? AND kind=?`)
+          .bind(new Date().toISOString(),Number(job.client_id),Number(job.appointment_id),String(job.appointment_version),String(job.kind)).run();
+        await hcUpsertAutomationState(env,row,{reminder_status:`${job.kind}_skipped`,last_error:SAHARA_REMINDER_BLOCK_LABELS[block]||block});
+        return;
+      }
+    }
     if(templateName) await hcSendMetaAppointmentTemplate(env,c,row,templateName,settings.template_language,job.kind);
     else if(saharaReminder){
       if(!convId) throw new Error('No Chatwoot conversation and no approved WhatsApp template configured');
