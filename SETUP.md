@@ -4831,7 +4831,7 @@ first use): budgets on `meta_ads_ads`, plus `meta_capi_errors`, `meta_ads_audien
   The daily alert also flags refused events, and flags when no events reached Meta for 3 days while ad
   leads kept arriving.
 
-## Meta Ads Automation module (`frontend/dashboard.html` — Reports page's 🤖 Ads Automation tab)
+## Meta Ads Conversion Optimisation module (`frontend/dashboard.html` — Reports page's 🤖 Meta Ads Conversion Optimisation tab; formerly "Ads Automation", key `adsauto`)
 A **standalone module**, separate from the read-only Marketing/ROI tab above — genuinely
 write-capable against Meta's **Marketing API**: it creates/syncs Custom Audiences and moves real
 campaign budget, not just reads spend. Manual-only in this first version: every action fires only
@@ -4928,7 +4928,7 @@ etc.) — would need a per-currency lookup table if a client ever runs one of th
 ## Reports page (`frontend/dashboard.html` — 📈 Reports tab; `feat_reports_enabled`)
 A dedicated top-level nav tab (promoted out from under Team, which used to have a single-report
 "📈 Reports" sub-view — see the Meta Ads ROI Report section above) with eight sub-tabs, one per
-report area requested: Overview, Sales, Team, Marketing, Ads Automation, WhatsApp, Shopify, Product,
+report area requested: Overview, Sales, Team, Marketing, Meta Ads Conversion Optimisation, WhatsApp, Shopify, Product,
 SaaS, SEO, Scheduled Reports. Same
 sub-nav/lazy-load convention as Recruit/Appointments/Hospitality (`renderReports()` →
 `renderReportsSubPage(page)`, a `.hosp-tab`/`data-reports` sub-nav — reusing that CSS class rather
