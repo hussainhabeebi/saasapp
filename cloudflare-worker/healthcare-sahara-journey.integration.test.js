@@ -98,6 +98,25 @@ test('24-hour reminder → Confirm keeps the reminders running; a typed "cancel"
   });
 });
 
+test('no reminder for a booking the patient requested on WhatsApp that staff have not confirmed, or a double-booked slot', async ()=>{
+  await run(async ({env, cid, sent, appt, db})=>{
+    const a=appt();
+    db.prepare(`UPDATE healthcare_appointments SET source='whatsapp' WHERE id=?`).run(a.id);
+    const before=sent.length;
+    await remind(env, cid, a);
+    assert.equal(sent.length, before);
+    assert.match(db.prepare('SELECT last_error FROM healthcare_appointment_automation WHERE appointment_id=?').get(a.id).last_error, /not confirmed/);
+    // The same slot with two doctors (the Dr. Jubila / Dr. Anwar case).
+    const b=appt({status:'confirmed', time:'11:00'});
+    db.prepare(`UPDATE healthcare_appointments SET doctor_id=1 WHERE id=?`).run(b.id);
+    const c=appt({status:'confirmed', time:'11:00'});
+    await remind(env, cid, b);
+    assert.equal(sent.length, before);
+    assert.match(db.prepare('SELECT last_error FROM healthcare_appointment_automation WHERE appointment_id=?').get(b.id).last_error, /two bookings/);
+    assert.ok(c.id);
+  });
+});
+
 test('Reschedule → a Handover card with the appointment; the slot stays booked', async ()=>{
   await run(async ({env, cid, say, appt, row, db})=>{
     const a=appt();
@@ -170,7 +189,6 @@ test('follow-up review: scheduled by staff, sent by the cron on the due date, an
 test('Lab card → "report ready" to the patient (never the result); other cards refuse', async ()=>{
   await run(async ({call, say, sent, db})=>{
     await say('is my blood test report ready?');
-    await say('SAHARA_LANG:en');
     await say('Mohammed Ali');
     await say('SAHARA_THIS_NUMBER');
     const card=db.prepare('SELECT * FROM healthcare_handovers').get();

@@ -82,8 +82,11 @@ test('new patient: language → who → consent → details saved → payment �
 
 test('lab enquiry → priority Handover card; staff claim and close it; the bot resumes', async ()=>{
   await run(async ({say, call, db, sent, leadPatches})=>{
-    await say('what does my cholesterol result mean?');
-    await say('SAHARA_LANG:en');
+    // The first message already says what it is about: no language buttons, straight to the lab path
+    // (a language tap that still arrives is a duplicate and gets no reply).
+    let r0=await say('what does my cholesterol result mean?');
+    assert.match(r0.turn.text, /lab team will help you/);
+    assert.deepEqual(await say('SAHARA_LANG:en'), {silent:true, reason:'same_language'});
     await say('Mohammed Ali');
     // The request type is already known from the first message, so it isn't asked again.
     const r=await say('SAHARA_THIS_NUMBER');
@@ -114,7 +117,6 @@ test('red flag → emergency message with 998 and an urgent card; CV → non-pat
   });
   await run(async ({say, db})=>{
     await say('I want to send my CV for nurse job');
-    await say('SAHARA_LANG:en');
     const r=await say('Priya Menon');
     assert.match(r.turn.text, /Passed to our team/);
     assert.equal(db.prepare('SELECT category FROM healthcare_handovers').get().category, 'job');
@@ -147,10 +149,13 @@ test('staff talking in the chat: the bot stays quiet but saves the details; an u
     assert.deepEqual(r, {silent:true, reason:'staff_active'});
     const ctx=()=>JSON.parse(db.prepare('SELECT data_json FROM healthcare_sahara_state').get().data_json);
     assert.match(ctx().pref_time, /3pm/);
-    // The patient's name still moves the details on.
-    r=await say('Ali Imran'); assert.match(r.turn.text, /date of birth/);
-    // Staff no longer active; a non-answer to the date question → the team, not the same question again.
-    state.history=[{role:'assistant', content:'And the date of birth?'}];
+    // The patient's name is saved, but the bot sends no date-of-birth prompt over the staff member.
+    r=await say('Ali Imran'); assert.deepEqual(r, {silent:true, reason:'staff_active'});
+    assert.equal(ctx().name, 'Ali Imran'); assert.equal(ctx().stage, 'p_dob');
+    // Staff no longer active: the date of birth is asked once; a non-answer → the team, not the same question again.
+    state.history=[{role:'assistant', content:'Thank you. What is the patient\'s full name?'}];
+    r=await say('not sure'); assert.match(r.turn.text, /date/);
+    state.history=[{role:'assistant', content:r.turn.text}];
     r=await say('not sure'); assert.equal(r.turn.route, 'human'); assert.match(r.turn.text, /continue with you here/);
     assert.equal(ctx().stage, 'handed_over');
     const card=db.prepare('SELECT reason, summary FROM healthcare_handovers').get();
@@ -165,5 +170,25 @@ test('staff replies kept only in the Chats thread are read too', async ()=>{
     db.exec(`CREATE TABLE IF NOT EXISTS lead_messages (id INTEGER PRIMARY KEY, lead_id INTEGER, client_id INTEGER, role TEXT, content TEXT, ts TEXT, sender_type TEXT, sender_name TEXT)`);
     db.prepare(`INSERT INTO lead_messages (lead_id, role, content, ts, sender_type, sender_name) VALUES (77,'assistant','what time do you need',?, 'agent','Reception')`).run(new Date().toISOString());
     assert.deepEqual(await say('after 9 any time'), {silent:true, reason:'staff_active'});
+  });
+});
+
+test('staff / partner numbers and doctors get no bot; two first messages get one welcome; taps show as titles', async ()=>{
+  await run(async ({call, say, state, env, client, cid, db})=>{
+    await call('/healthcare/sahara-settings', {method:'PATCH', body:{staff_phones:'0501234567', jobs_email:'info@saharamedicalcentre.ae'}});
+    const st=(await call('/healthcare/sahara-settings')).data;
+    assert.equal(st.staff_phones, '0501234567'); assert.equal(st.jobs_email, 'info@saharamedicalcentre.ae');
+    assert.deepEqual(await say('hi'), {silent:true, reason:'staff_contact'});
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM healthcare_sahara_state').get().n, 0);
+    await call('/healthcare/sahara-settings', {method:'PATCH', body:{staff_phones:''}});
+    state.name='Dr. Jubila';
+    assert.deepEqual(await say('please check the slot for my patient'), {silent:true, reason:'staff_contact'});
+    state.name='Rimsha';
+    // "Hi" and "Hello" at once: one welcome, the other stays quiet.
+    const [a, b]=await Promise.all([engineSaharaTurn(env, client, cid, state, 'hi'), engineSaharaTurn(env, client, cid, state, 'hello')]);
+    assert.equal([a, b].filter(x=>x?.turn).length, 1);
+    assert.equal([a, b].filter(x=>x?.silent && x.reason==='duplicate_greeting').length, 1);
+    const r=await say('SAHARA_LANG:en');
+    assert.equal(r.turn.historyUserText, 'English');
   });
 });
