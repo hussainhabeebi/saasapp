@@ -2702,7 +2702,7 @@ const ROLES = {
         <button class="hosp-tab" data-reports="ads">💸 Ads ROI</button>
         <button class="hosp-tab" data-reports="marketing">📣 Marketing</button>
         <button class="hosp-tab" data-reports="source">🎯 Lead Source</button>
-        <button class="hosp-tab" data-reports="adsauto">🤖 Ads Automation</button>
+        <button class="hosp-tab" data-reports="adsauto">🤖 Meta Ads Conversion Optimisation</button>
         <button class="hosp-tab" data-reports="whatsapp">💬 WhatsApp</button>
         <button class="hosp-tab" data-reports="shopify">🛍️ Ecommerce</button>
         <button class="hosp-tab" data-reports="product">🧩 Product</button>
@@ -4475,7 +4475,7 @@ const ROLES = {
             <input class="form-input" id="cfgMetaCapiToken" type="password" placeholder="Leave blank to keep the current token" style="margin-bottom:8px">
             <label class="form-label">Ad Account ID <span style="font-weight:400;color:var(--muted)">(ad spend for Reports → 💸 Ads ROI — the number in Ads Manager's account menu)</span></label>
             <input class="form-input" id="cfgMetaAdAccountId" type="text" placeholder="123456789012345 (with or without the act_ prefix)" style="margin-bottom:8px">
-            <div class="s-note">Conversions API only ever sends events to Meta — it can't report spend back. Ad spend needs Meta's separate Marketing API, which uses this Ad Account ID plus the same token above (it needs the <b>ads_read</b> permission too — check this under the token's System User in Business Settings if the ROI report shows "not connected"). The <a href="#" onclick="navigate('reports');return false">🤖 Ads Automation</a> tab (Reports page) also reuses this same token, but needs <b>ads_management</b> as well — required to create/sync audiences and change campaign budgets.</div>
+            <div class="s-note">Conversions API only ever sends events to Meta — it can't report spend back. Ad spend needs Meta's separate Marketing API, which uses this Ad Account ID plus the same token above (it needs the <b>ads_read</b> permission too — check this under the token's System User in Business Settings if the ROI report shows "not connected"). The <a href="#" onclick="navigate('reports');return false">🤖 Meta Ads Conversion Optimisation</a> tab (Reports page) also reuses this same token, but needs <b>ads_management</b> as well — required to create/sync audiences and change campaign budgets.</div>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">
               <button class="save-btn" onclick="saveMetaCapiConfig()">Save</button>
               <span class="save-msg" id="saveMetaCapiMsg"></span>
@@ -23324,7 +23324,7 @@ async function saveReportsSourceCosts(){
   finally{ btn.disabled=false; setTimeout(()=>{ if($id('reportsSourceCostMsg')) $id('reportsSourceCostMsg').textContent=''; },3000); }
 }
 
-/* ── Ads Automation — standalone module (Reports page → 🤖 Ads Automation), distinct from the
+/* ── Meta Ads Conversion Optimisation — standalone module (Reports page → 🤖 Meta Ads Conversion Optimisation; key "adsauto"), distinct from the
    read-only Marketing/ROI tab above. Genuinely write-capable against Meta's Marketing API
    (worker.js's handleMetaAutomation* handlers) — Dead Lead Suppression Sync, Lookalike
    Auto-Refresh, a cost-per-lead Budget Shifter (preview → review → apply), and a read-only
@@ -23344,7 +23344,7 @@ async function renderReportsAdsAutomation(){
   const cfg=status.config||{};
 
   el.innerHTML=`
-    <div style="margin-bottom:14px"><div class="card-title" style="margin-bottom:0">🤖 Meta Ads Automation</div><div class="s-note">Write-capable automation against Meta's Marketing API — separate from the read-only ROI report in the Marketing tab. Every action below only runs when you click it; nothing here is scheduled yet.</div></div>
+    <div style="margin-bottom:14px"><div class="card-title" style="margin-bottom:0">🤖 Meta Ads Conversion Optimisation</div><div class="s-note">Write-capable automation against Meta's Marketing API — separate from the read-only ROI report in the Marketing tab. Every action below only runs when you click it; nothing here is scheduled yet.</div></div>
     <div id="adsAutoNotConnected" class="card" style="display:${status.connected?'none':'block'};margin-bottom:14px"><div class="s-note">Not connected — <a href="#" onclick="navigate('integrations');return false">add your Ad Account ID and Conversions API token in Settings → Integrations → Meta Ads</a> first. Writing to campaigns/audiences also needs the <b>ads_management</b> permission on that token, on top of <b>ads_read</b>.</div></div>
 
     <div style="display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));margin-bottom:14px">
