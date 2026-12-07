@@ -4984,7 +4984,7 @@ export function metaCleanToken(v){
   return String(v||'').trim().replace(/^bearer\s+/i,'').replace(/^access_token=/i,'').replace(/^["'`]+|["'`]+$/g,'').replace(/\s+/g,'');
 }
 // What Meta says about a token: invalid (can't be parsed / expired / revoked → never saved),
-// whether it has ads_read (Ads ROI spend) and ads_management (Ads Automation), and whether it can
+// whether it has ads_read (Ads ROI spend) and ads_management (Meta Ads Conversion Optimisation), and whether it can
 // see the ad account. A network failure never blocks a save (unknown:true).
 export async function metaCheckToken(token, adAccountId){
   const base='https://graph.facebook.com/v23.0';
@@ -5077,7 +5077,7 @@ async function handleMetaCapiLogTrend(request, env){
   return json({months:Object.values(byMonth).sort((a,b)=>a.key.localeCompare(b.key))});
 }
 
-/* ── Meta Ads Automation (standalone module — Reports page → 🤖 Ads Automation) ─────────────────
+/* ── Meta Ads Conversion Optimisation (standalone module — Reports page → 🤖 Meta Ads Conversion Optimisation; formerly "Ads Automation") ─────────────────
    Distinct from the read-only Marketing/ROI tab above (spend-trend only): this is genuinely
    write-capable against Meta's Marketing API — creating/syncing Custom Audiences and moving real
    campaign budget. Reuses the same meta_ad_account_id/meta_capi_token pair (see the ROI report's
