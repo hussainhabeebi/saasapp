@@ -72,6 +72,23 @@ test('Finance: lines of business, trip-wise profit, monthly P&L and Excel export
   // Net profit = gross (3780 − 2320) − rent 200.
   await expect(app.locator('.stat', { hasText: 'Net profit' })).toContainText('1,260');
 
+  // Overview: insights, collections, top customers and the monthly chart.
+  await expect(page.locator('#finInsights')).toContainText('Rental & transport made the most profit');
+  await expect(page.locator('#finInsights')).toContainText('Air ticket has the thinnest margin');
+  await expect(page.locator('#finCollect')).toContainText('1,430'); await expect(page.locator('#finCollect')).toContainText('2,050');
+  await expect(page.locator('#finTopCust')).toContainText('Shabina Ummer');
+  await expect(page.locator('#finChart svg')).toBeVisible();
+  // Line chips carry their counts; an insight opens the trips of that line.
+  await expect(page.locator('[data-finline="Air ticket"]')).toContainText('2');
+  await page.locator('#finInsights .fx-ins', { hasText: 'thinnest margin' }).click();
+  await expect(page.locator('[data-finline="Air ticket"]')).toHaveClass(/on/);
+  await expect(page.locator('#finTrips tbody tr')).toHaveCount(2);
+  await page.click('[data-finline=""]'); await page.click('[data-finview="summary"]');
+  // Period chips: last year has nothing → a friendly empty state with a way back.
+  await page.click('[data-finperiod="last_year"]');
+  await expect(page.locator('.fx-empty').first()).toContainText('Nothing in this period');
+  await page.click('[data-finperiod="this_year"]');
+
   // Trip-wise: the recorded trip shows its real cost, not the quote.
   await page.click('[data-finview="trips"]');
   const shabina = page.locator('#finTrips tr', { hasText: 'Shabina Ummer' });
@@ -80,14 +97,14 @@ test('Finance: lines of business, trip-wise profit, monthly P&L and Excel export
   await expect(page.locator('#finTrips')).not.toContainText('Cancelled Guy');
 
   // One line of business: only visa.
-  await page.selectOption('#finLine', 'Visa');
+  await page.click('[data-finline="Visa"]');
   await expect(page.locator('#finTrips tbody tr')).toHaveCount(1);
   await expect(page.locator('#finTrips')).toContainText('Visa Customer');
   // Hotel only: the mixed trip counts just its hotel part.
-  await page.selectOption('#finLine', 'Hotel');
+  await page.click('[data-finline="Hotel"]');
   await expect(page.locator('#finTrips tbody tr')).toHaveCount(1);
   await expect(page.locator('#finTrips tbody tr')).toContainText('600');
-  await page.selectOption('#finLine', '');
+  await page.click('[data-finline=""]');
 
   // Monthly P&L.
   await page.click('[data-finview="pl"]');
