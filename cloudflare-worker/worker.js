@@ -62,7 +62,7 @@ import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource
 import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
 import {MT_MEDIA_TYPES,mtBuildStandardComponents,mtBuildCarouselComponents,mtBuildSendComponents,mtPreviewText,mtTemplateShape,mtMediaKey,mtMediaKeyValid} from './wa-media-templates.js';
 import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
-import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty} from './leads-d1.js';
+import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep} from './leads-d1.js';
 import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLatest} from './nc-read-copy.js';
 import {travelSearch} from './travel-search.js';
 import {handleTravelAccounts,tfRunDaily,tfSetupBooks} from './travel-accounts-routes.js';
@@ -55390,7 +55390,16 @@ export default {
       ctx.waitUntil(marRunDue(env, META_ADS_REPORT_DEPS).catch(e=>reportOpsError(env, 'ads report daily run', e)));
       // ⚡ Fast Leads (Integrations) — first copy, NocoDB → D1 catch-up, outbox → NocoDB. Only clients
       // who switched it on; nothing at all otherwise. See leads-d1.js.
-      ctx.waitUntil(ldRunCron(env, LD_DEPS).catch(e=>reportOpsError(env, 'fast leads sync', e)));
+      // Fast Leads for every account — a few more each tick (ldAutoEnableStep), skipped while
+      // NocoDB is struggling so the first copies don't add to its load. Archived accounts are left out.
+      ctx.waitUntil((async()=>{
+        if(!ncIsUnhealthy()){
+          const ids=(await cmAll(env)).filter(c=>String(c.signup_status||'')!=='archived').map(c=>c.Id);
+          const r=await ldAutoEnableStep(env, ids);
+          if(r.enabled?.length) console.log('[leads-d1] auto-enabled Fast Leads for', r.enabled.join(','), '— waiting:', r.waiting);
+        }
+        await ldRunCron(env, LD_DEPS);
+      })().catch(e=>reportOpsError(env, 'fast leads sync', e)));
     }
     // Template Broadcast jobs (broadcast-jobs.js): sends whichever job's next batch is due — the
     // 5-minute break between batches needs finer than the 15-minute tick. Cheap when idle: one

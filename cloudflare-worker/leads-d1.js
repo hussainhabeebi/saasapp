@@ -805,3 +805,21 @@ export async function ldEnable(env, cid, by){
   await env.DB.prepare(`INSERT OR IGNORE INTO leads_d1_clients (client_id, enabled_at, enabled_by) VALUES (?,?,?)`).bind(Number(cid), iso(), String(by||'').slice(0, 200)).run();
   _clients=null;
 }
+
+// ── Fast Leads for every account (staged) ─────────────────────────────────────────────────────────
+// Switches Fast Leads on for accounts that haven't got it, a few at a time: never more than
+// `maxCopying` accounts in their first copy at once, so NocoDB isn't hit by every account's
+// backfill together. Run from the 15-minute cron with the ids of every account (the D1 Clients
+// copy); new accounts are picked up the same way. LEADS_D1_AUTO=0 stops it (LEADS_D1_OFF=1 still
+// switches all of Fast Leads off).
+export async function ldAutoEnableStep(env, clientIds, {maxCopying=5}={}){
+  if(!env?.DB || String(env.LEADS_D1_OFF||'')==='1' || String(env.LEADS_D1_AUTO||'')==='0') return {enabled:[]};
+  await ldEnsure(env);
+  const rows=(await env.DB.prepare(`SELECT client_id, backfill_done_at FROM leads_d1_clients`).all()).results||[];
+  const on=new Set(rows.map(r=>Number(r.client_id)));
+  const copying=rows.filter(r=>!r.backfill_done_at).length;
+  const room=Math.max(0, maxCopying-copying);
+  const next=[...new Set((clientIds||[]).map(Number).filter(n=>n>0 && !on.has(n)))].sort((a,b)=>a-b).slice(0, room);
+  for(const cid of next) await ldEnable(env, cid, 'auto-rollout');
+  return {enabled:next, waiting:Math.max(0, new Set((clientIds||[]).map(Number)).size-on.size-next.length)};
+}

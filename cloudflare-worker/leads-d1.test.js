@@ -361,3 +361,26 @@ describe('Integrations → ⚡ Fast Leads routes', ()=>{
     assert.equal(db.prepare(`SELECT COUNT(*) n FROM leads_d1_outbox`).get().n, 0);
   });
 });
+
+describe('Fast Leads for every account (staged rollout)', ()=>{
+  test('enables at most 5 copying at a time, skips accounts already on, honours LEADS_D1_AUTO=0', async()=>{
+    const { ldAutoEnableStep, ldEnable }=await import('./leads-d1.js');
+    const { DatabaseSync }=await import('node:sqlite');
+    class St { constructor(db,sql,args=[]){this.db=db;this.sql=sql;this.args=args;}
+      bind(...a){return new St(this.db,this.sql,a);}
+      async run(){const r=this.db.prepare(this.sql).run(...this.args);return {success:true,meta:{last_row_id:Number(r.lastInsertRowid),changes:r.changes}};}
+      async first(){return this.db.prepare(this.sql).get(...this.args)||null;}
+      async all(){return {results:this.db.prepare(this.sql).all(...this.args)};} }
+    const db=new DatabaseSync(':memory:');
+    const e={DB:{prepare:s=>new St(db,s), batch:async s=>Promise.all(s.map(x=>x.run()))}};
+    await ldEnable(e, 2, 'owner');
+    let r=await ldAutoEnableStep(e, [1,2,3,4,5,6,7,8]);
+    assert.deepEqual(r.enabled, [1,3,4,5], 'account 2 already copying → room for 4');
+    r=await ldAutoEnableStep(e, [1,2,3,4,5,6,7,8]);
+    assert.deepEqual(r.enabled, [], 'full until a copy finishes');
+    db.prepare(`UPDATE leads_d1_clients SET backfill_done_at='2026-12-07' WHERE client_id IN (1,2)`).run();
+    r=await ldAutoEnableStep(e, [1,2,3,4,5,6,7,8]);
+    assert.deepEqual(r.enabled, [6,7]);
+    assert.deepEqual((await ldAutoEnableStep({...e, LEADS_D1_AUTO:'0'}, [8])).enabled, []);
+  });
+});
