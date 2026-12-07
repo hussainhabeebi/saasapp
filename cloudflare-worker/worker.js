@@ -54346,6 +54346,21 @@ async function handleEngineWebhookBuffered(request,env,secret,ctx=null){
   const strict=bpStrictConfig(c);
   const strictMedia=strict.waitMs>0&&parsed&&(parsed.mediaType==='image'||parsed.mediaType==='document');
   // Media needs its own transcription/download path and is never folded into adjacent text.
+  // Leadvyne-direct (Inbox Pro) media arrives inside the Meta webhook's ctx.waitUntil, which
+  // Cloudflare stops ~30 s after the 200 — a voice note's download + transcription + AI reply +
+  // Sarvam voice ran past that and was cut off with no reply and no log line. It runs as a solo
+  // job in the Durable Object instead (no wait, never merged with text), which has no such limit.
+  if(parsed&&parsed.mediaUrl&&!strictMedia&&ipIsDirectConvId(parsed.convId)){
+    try{
+      const id=env.CLIENT_UPDATES.idFromName(String(c.Id));
+      return await env.CLIENT_UPDATES.get(id).fetch('https://internal/aggregate',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({secret,body,solo:true,conversationId:`solo:${engineWebhookMessageId(body)||parsed.phone+':'+Date.now()}`,receivedAt:Date.now()})
+      });
+    }catch(e){
+      await reportOpsError(env,'direct media hand-off failed open',e,{clientId:c.Id,convId:parsed.convId});
+    }
+  }
   if(!parsed||(parsed.mediaUrl&&!strictMedia)||(!strictMedia&&!String(parsed.text||'').trim())){
     return handleEngineWebhook(new Request(request.url,{method:'POST',headers:{'Content-Type':'application/json'},body:raw}),env,secret,ctx);
   }
@@ -54378,12 +54393,17 @@ export class ClientUpdatesHub{
       if(messageId) seen[messageId]=now;
       const buffers=await this.state.storage.get('messageBuffers')||{};
       const key=String(item.conversationId);
+      if(item.solo){
+        // One message run on its own, straight away (direct-mode voice notes / media).
+        buffers[key]={firstAt:now,dueAt:now,solo:true,items:[{body:item.body,secret:item.secret,receivedAt:now}]};
+      }else{
       const current=buffers[key]||{firstAt:now,items:[]};
       current.items.push({body:item.body,secret:item.secret,receivedAt:now});
       current.items=current.items.slice(-20);
       const waitMs=Math.min(Math.max(Number(item.aggregationMs)||ENGINE_MESSAGE_AGGREGATION_MS,1000),ENGINE_MESSAGE_AGGREGATION_CAP_MS);
       current.dueAt=Math.min(now+waitMs,Number(current.firstAt)+Math.max(ENGINE_MESSAGE_AGGREGATION_MAX_MS,waitMs+6000));
       buffers[key]=current;
+      }
       await this.state.storage.put({messageBuffers:buffers,aggregateSeen:seen});
       const nextDue=Math.min(...Object.values(buffers).map(x=>Number(x.dueAt)||now));
       await this.state.storage.setAlarm(nextDue);
@@ -54474,7 +54494,7 @@ export class ClientUpdatesHub{
       catch(e){ await reportOpsError(this.env,'scheduled job failed',e,{kind:job.kind}); }
     }));
     await Promise.all(due.map(async group=>{
-      const body=engineCombineBufferedChatwootBodies(group.items);
+      const body=group.solo?group.items?.[0]?.body:engineCombineBufferedChatwootBodies(group.items);
       const secret=group.items?.[group.items.length-1]?.secret;
       if(!body||!secret) return;
       try{
