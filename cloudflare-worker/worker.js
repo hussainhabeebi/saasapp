@@ -37424,6 +37424,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     botTraceStart(c,{phone,conv_id:parsed.convId!=null?String(parsed.convId):'',user_text:userText||text||`[${mediaType}]`,media:mediaType});
     if(mediaType==='voice'){
       const unread=/^\(SYSTEM NOTE/i.test(String(userText||''));
+      await logEngineSkip(env, clientId, phone, convId, 'voice-transcript', (unread?(/too short/i.test(userText)?'Too short or silent to transcribe':`Could not transcribe${mediaUrl?'':' (no audio link)'}`):`Heard: ${String(userText||'').slice(0,200)}`)+` · Sarvam key: ${String(c.sarvam_api_key||'').trim()?'set':'not set (reply goes as text)'}`);
       await voiceLogEvent(env,c,clientId,parsed.convId,'received',{phone,text:unread?'':userText,detail:unread?(/too short/i.test(userText)?'Too short or silent to transcribe':'Could not transcribe'):''});
     }
     let introAction=engineResolveIntroInternalAction(userText,c.language||'en');
@@ -54355,10 +54356,11 @@ async function handleEngineWebhookBuffered(request,env,secret,ctx=null){
       const id=env.CLIENT_UPDATES.idFromName(String(c.Id));
       return await env.CLIENT_UPDATES.get(id).fetch('https://internal/aggregate',{
         method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({secret,body,solo:true,conversationId:`solo:${engineWebhookMessageId(body)||parsed.phone+':'+Date.now()}`,receivedAt:Date.now()})
+        body:JSON.stringify({secret,body,solo:true,clientId:Number(c.Id),conversationId:`solo:${engineWebhookMessageId(body)||parsed.phone+':'+Date.now()}`,receivedAt:Date.now()})
       });
     }catch(e){
       await reportOpsError(env,'direct media hand-off failed open',e,{clientId:c.Id,convId:parsed.convId});
+      await logEngineSkip(env,c.Id,parsed.phone,parsed.convId,'direct-media-handoff-failed',e?.message||String(e));
     }
   }
   if(!parsed||(parsed.mediaUrl&&!strictMedia)||(!strictMedia&&!String(parsed.text||'').trim())){
@@ -54395,7 +54397,7 @@ export class ClientUpdatesHub{
       const key=String(item.conversationId);
       if(item.solo){
         // One message run on its own, straight away (direct-mode voice notes / media).
-        buffers[key]={firstAt:now,dueAt:now,solo:true,items:[{body:item.body,secret:item.secret,receivedAt:now}]};
+        buffers[key]={firstAt:now,dueAt:now,solo:true,clientId:Number(item.clientId)||0,items:[{body:item.body,secret:item.secret,receivedAt:now}]};
       }else{
       const current=buffers[key]||{firstAt:now,items:[]};
       current.items.push({body:item.body,secret:item.secret,receivedAt:now});
@@ -54497,9 +54499,22 @@ export class ClientUpdatesHub{
       const body=group.solo?group.items?.[0]?.body:engineCombineBufferedChatwootBodies(group.items);
       const secret=group.items?.[group.items.length-1]?.secret;
       if(!body||!secret) return;
+      // Direct-mode voice note / media: a start line and an end line in Conversation Logs, so a
+      // turn that never finishes (start without end) is visible, not just "no reply within 75 s".
+      const solo=group.solo&&group.clientId?engineParseChatwootPayload(body):null;
+      const soloStart=Date.now();
+      if(solo) await logEngineSkip(this.env,group.clientId,solo.phone,solo.convId,'direct-media-start',`${solo.mediaType} handed to the bot`);
       try{
-        await handleEngineWebhook(new Request(`https://internal/engine/webhook/${secret}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),this.env,secret);
-      }catch(e){ await reportOpsError(this.env,'aggregated conversation processing failed',e); }
+        const res=await handleEngineWebhook(new Request(`https://internal/engine/webhook/${secret}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),this.env,secret);
+        if(solo){
+          const out=await res?.clone?.().json().catch(()=>null);
+          const how=out?.skipped?`skipped: ${out.skipped}`:out?.handled?`handled: ${out.handled}`:`route: ${out?.route||'?'} · sent: ${out?.sent===undefined?'?':!!out.sent}`;
+          await logEngineSkip(this.env,group.clientId,solo.phone,solo.convId,'direct-media-done',`${how} · ${Math.round((Date.now()-soloStart)/1000)} s`);
+        }
+      }catch(e){
+        await reportOpsError(this.env,'aggregated conversation processing failed',e);
+        if(solo) await logEngineSkip(this.env,group.clientId,solo.phone,solo.convId,'direct-media-error',e?.message||String(e));
+      }
     }));
   }
   async webSocketClose(ws, code, reason, wasClean){ try{ ws.close(code, reason); }catch(e){} }
