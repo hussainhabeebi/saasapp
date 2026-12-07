@@ -1,7 +1,7 @@
 import {cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll,cmQueueWrite,cmPending,cmPendingRaw,cmPendingIds,cmClearPending,cmPendingFailed} from './clients-d1.js';
 import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbox.js';
 import {bcjHandle,bcjRunDue,bcjVars,bcjFill} from './broadcast-jobs.js';
-import {ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS} from './ecom-d1.js';
+import {ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure} from './ecom-d1.js';
 import {hpEnabled,hpHandleTurn,hpHandleRoute,hpRunForAllClients,hpRazorpayLink,hpLoadConfig,hpNormalizeConfig,hpNightlyRates,hpFmtTime,hpFmtDate,hpFmtMoney} from './hospitality-pro.js';
 import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPhotoAskAsEnglish,rqKnownState,rqPromptBlock,rqUsedUnknownReply,rqIsOpenerText,rqBotRepliedWithin,rqIsRecentDuplicate,rqFallbackReply,rqFallbackButtons,rqWelcomeBack,rqIsGreetingOnly,rqNormText,RQ_BURST_WAIT_MS,RQ_DEDUPE_WINDOW_MS,RQ_OPENER_WINDOW_MS,
   rqIsDontUnderstand,rqLastBotWasStuck,rqIsNoReplyNeeded,rqHandoverText,rqCheckingText,rqMissedTopic,rqIsRepeatQuestion,rqSorryText} from './reply-quality.js';
@@ -13007,6 +13007,71 @@ async function catalogueD1Sweep(env, {perRun=10}={}){
     if(++n>=perRun) break;
   }
   return n;
+}
+// ── Module tables → D1 first (ecom-d1.js) for every account, a few at a time ─────────────────────
+// What still lived only in NocoDB: 🛒 Ecom orders/products of accounts that never switched Fast Ecom
+// on, 📅 Appointments' own tables and ✉️ Email Marketing campaigns/sends. Each 15-minute run picks
+// up more of them, with at most `maxCopying` first copies running at once so NocoDB isn't hit by
+// every copy together, and nothing while NocoDB is struggling. A table set in *_table_ids that only
+// one account uses becomes a dedicated kind ("dt:<tableId>"); one shared by several accounts is
+// left on NocoDB (its rows couldn't be told apart). MODULES_D1_AUTO=0 stops the rollout.
+export function moduleD1Candidates(clients, emailUsers=new Set()){
+  const cands=[], users=new Map();
+  const use=(tableId, cid)=>{ if(!tableId) return; if(!users.has(tableId)) users.set(tableId, new Set()); users.get(tableId).add(String(cid)); };
+  const want=[];
+  for(const c of clients){
+    if(!c?.Id || String(c.signup_status||'')==='archived') continue;
+    const cid=String(c.Id);
+    if(isEcomEnabled(c)){
+      let ids={}; try{ ids=JSON.parse(c.ecom_table_ids||'{}'); }catch(e){}
+      for(const kind of ['orders','products']){ const t=ids[kind]||ECOM_DEFAULT_TABLE_IDS[kind]; use(t, cid); want.push({cid, shared:kind, table:t, dflt:ECOM_DEFAULT_TABLE_IDS[kind], prio:1}); }
+    }
+    let appt={}; try{ appt=JSON.parse(c.appt_table_ids||'{}'); }catch(e){}
+    for(const t of Object.values(appt||{})){ if(typeof t==='string' && /^[A-Za-z0-9_]+$/.test(t)){ use(t, cid); want.push({cid, shared:null, table:t, prio:0}); } }
+    if(emailUsers.has(cid) || c.email_table_ids){
+      let ids={}; try{ ids=JSON.parse(c.email_table_ids||'{}'); }catch(e){}
+      const dflt={campaigns:EMAIL_CAMPAIGNS_TABLE, sends:EMAIL_SENDS_TABLE};
+      for(const k of ['campaigns','sends']){ const t=ids[k]||dflt[k]; use(t, cid); want.push({cid, shared:EC_EMAIL_KINDS[k], table:t, dflt:dflt[k], prio:2}); }
+    }
+  }
+  for(const w of want){
+    if(w.shared && w.table===w.dflt){ cands.push({clientId:w.cid, kind:w.shared, tableId:w.table, prio:w.prio}); continue; }
+    if(users.get(w.table)?.size===1) cands.push({clientId:w.cid, kind:ecDedicatedKind(w.table), tableId:w.table, prio:w.prio});
+  }
+  return cands.sort((a,b)=>a.prio-b.prio || Number(a.clientId)-Number(b.clientId));
+}
+// Accounts that have used ✉️ Email Marketing: client_id of every campaign (a small table).
+async function emailMarketingUsers(env){
+  const out=new Set();
+  for(let offset=0, n=0; n<50; n++){
+    const r=await ncRawFetch(env, `api/v2/tables/${EMAIL_CAMPAIGNS_TABLE}/records?fields=client_id&limit=1000&offset=${offset}`, {timeoutMs:15000}).catch(()=>null);
+    if(!r?.ok) return out;
+    const d=await r.json().catch(()=>({}));
+    for(const x of d?.list||[]) if(x?.client_id!=null && x.client_id!=='') out.add(String(x.client_id));
+    if(!(d?.list||[]).length || d?.pageInfo?.isLastPage) return out;
+    offset+=d.list.length;
+  }
+  return out;
+}
+export async function moduleD1Sweep(env, {maxCopying=5, emailUsers=null}={}){
+  if(!env.DB || ncIsUnhealthy() || String(env.MODULES_D1_AUTO||'')==='0') return [];
+  if(!await ecEnsure(env)) return [];
+  const rows=(await env.DB.prepare(`SELECT client_id, kind, state FROM ecom_d1_clients`).all()).results||[];
+  let room=maxCopying-rows.filter(r=>r.state==='backfilling').length;
+  if(room<=0) return [];
+  const have=new Set(rows.map(r=>`${r.client_id}|${r.kind}`));
+  const taken=new Set(rows.filter(r=>ecIsDedicated(r.kind)).map(r=>r.kind));
+  const cands=moduleD1Candidates(await cmAll(env), emailUsers||await emailMarketingUsers(env))
+    .filter(x=>!have.has(`${x.clientId}|${x.kind}`) && !(ecIsDedicated(x.kind) && taken.has(x.kind)));
+  const done=[];
+  for(const x of cands){
+    if(room<=0) break;
+    const r=await ecEnable(env, EC_DEPS, x.clientId, x.kind, x.tableId, {by:'auto-modules'}).catch(e=>({ok:false, error:e?.message}));
+    if(r?.ok){ done.push(x); room--; }
+    else console.warn('[modules-d1] not switched on:', x.clientId, x.kind, r?.error||'');
+  }
+  if(done.length) console.log('[modules-d1] switched on:', done.map(x=>`${x.clientId}:${x.kind}`).join(', '));
+  return done;
 }
 // New signups (signup_flow v2) start with Fast Ecom on: nothing to copy yet, D1 primary from order one.
 async function fastEcomForNewSignup(env, clientId){
@@ -55328,6 +55393,7 @@ export default {
       // ⚡ Fast Ecom — copy steps for clients switching on, and D1 → NocoDB backup (ecom-d1.js).
       // 📦 Catalogue accounts not on D1 yet are switched on first, then copied by the same run.
       ctx.waitUntil(catalogueD1Sweep(env).catch(e=>reportOpsError(env, 'catalogue d1 sweep', e))
+        .then(()=>moduleD1Sweep(env)).catch(e=>reportOpsError(env, 'module tables d1 sweep', e))
         .then(()=>ecRunCron(env, EC_DEPS)).catch(e=>reportOpsError(env, 'fast ecom cron', e)));
       // Chats v2 "Schedule message" — sends whatever is due (15-minute granularity).
       ctx.waitUntil(chatsV2RunScheduled(env, CHATS_V2_DEPS).catch(e=>reportOpsError(env, 'chats scheduled messages', e)));

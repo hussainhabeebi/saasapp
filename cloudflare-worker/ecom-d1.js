@@ -31,7 +31,16 @@
 export const EC_CATALOGUE_KINDS={packages:'ta_packages', bookings:'ta_bookings', cases:'ta_cases', itineraries:'ta_itineraries',
   umrah_groups:'ta_umrah_groups', cars:'ta_cars', car_bookings:'ta_car_bookings', visas:'ta_visas', group_fares:'ta_group_fares', special_fares:'ta_special_fares'};
 const CATALOGUE=new Set(Object.values(EC_CATALOGUE_KINDS));
-export const EC_KINDS=['orders','products', ...CATALOGUE];
+// ✉️ Email Marketing's shared tables (rows scoped by client_id, like orders).
+export const EC_EMAIL_KINDS={campaigns:'email_campaigns', sends:'email_sends'};
+export const EC_KINDS=['orders','products', ...CATALOGUE, ...Object.values(EC_EMAIL_KINDS)];
+// Dedicated tables: a NocoDB table that belongs to ONE account (📅 Appointments' own tables, or an
+// account's own ecom/email table set in *_table_ids). Kind "dt:<tableId>" — one kind per table, so
+// row ids never collide across tables — and the account is the table's owner (the one
+// ecom_d1_clients row of that kind), so a request needs no (client_id,eq,…) filter. Always strict,
+// like Catalogue: an "on" table never falls through to the NocoDB backup.
+export const ecDedicatedKind=tableId=>`dt:${tableId}`;
+export const ecIsDedicated=kind=>/^dt:[A-Za-z0-9_]+$/.test(String(kind||''));
 const MAX_ROW_JSON=1_900_000;                      // D1 rows top out at 2 MB
 export const EC_FIRST_ID=1_000_000_000;            // ids of rows created in D1 start here (NocoDB's never get near)
 const DEFAULT_LIMIT=25, MAX_LIMIT=1000, MAX_TRIES=12;
@@ -59,13 +68,14 @@ let _cache=null, _cacheAt=0;
 export function _resetFastEcom(){ _ready=null; _cache=null; _cacheAt=0; }
 async function clients(env, fresh=false){
   if(!fresh && _cache && Date.now()-_cacheAt<CACHE_MS) return _cache;
-  const c={tables:new Map(), state:new Map()};
+  const c={tables:new Map(), state:new Map(), owner:new Map()};
   try{
     if(await ecEnsure(env)){
       const {results}=await env.DB.prepare(`SELECT client_id, kind, table_id, state FROM ecom_d1_clients`).all();
       for(const r of results||[]){
         c.tables.set(String(r.table_id), r.kind);
         c.state.set(`${r.client_id}|${r.kind}`, {state:r.state, table_id:String(r.table_id)});
+        if(ecIsDedicated(r.kind)) c.owner.set(r.kind, String(r.client_id));
       }
     }
   }catch(e){}
@@ -182,8 +192,11 @@ export async function ecServe(env, deps, path, method, bodyStr, opts={}){
     if(!kind) return null;                                            // not a Fast Ecom table at all
     const on=cid=>cl.state.get(`${cid}|${kind}`)?.state==='on';
     const asClient=opts.clientId!=null?String(opts.clientId):null;
-    // Catalogue: for an account that is on, never fall through to the NocoDB backup.
-    strict=CATALOGUE.has(kind) && !!asClient && on(asClient);
+    const ded=ecIsDedicated(kind), owner=ded?cl.owner.get(kind)||null:null;
+    // Another account's dedicated table: never served, never passed through.
+    if(ded && asClient && owner && asClient!==owner && on(owner)) return resp({msg:'Record not found'}, 404);
+    // Catalogue / dedicated tables: for an account that is on, never fall through to the NocoDB backup.
+    strict=(CATALOGUE.has(kind)||ded) && !!(ded?owner:asClient) && on(ded?owner:asClient);
     const refuse=(msg, status=400)=>strict?resp({msg, error:msg}, status):null;
     const m=String(method||'GET').toUpperCase();
     let body=null; try{ body=bodyStr?JSON.parse(bodyStr):null; }catch(e){ return refuse('The request body is not valid JSON.'); }
@@ -197,12 +210,12 @@ export async function ecServe(env, deps, path, method, bodyStr, opts={}){
     }
     if(m==='GET'){
       let tree; try{ tree=ecParseWhere(p.qs.get('where')); }catch(e){ console.error('[fast-ecom]', e.message); return refuse('This filter is not supported.'); }
-      const cid=ecWhereClient(tree);
-      if(asClient && cid && cid!==asClient && (on(cid)||strict)) return resp({msg:'client_id mismatch'}, 403);
+      const cid=ded?owner:ecWhereClient(tree);
+      if(!ded && asClient && cid && cid!==asClient && (on(cid)||strict)) return resp({msg:'client_id mismatch'}, 403);
       if(!cid) return refuse('A list must be filtered by (client_id,eq,…).');
       if(!on(cid)) return null;
       const args=[kind, p.tableId];
-      const cond=sqlOf(tree, args);
+      const cond=tree?sqlOf(tree, args):'1';
       const limit=Math.max(1, Math.min(MAX_LIMIT, parseInt(p.qs.get('limit')||DEFAULT_LIMIT, 10)||DEFAULT_LIMIT));
       const offset=Math.max(0, parseInt(p.qs.get('offset')||'0', 10)||0);
       const base=`FROM ecom_d1_rows WHERE kind=? AND table_id=? AND deleted=0 AND ${cond}`;
@@ -215,9 +228,10 @@ export async function ecServe(env, deps, path, method, bodyStr, opts={}){
     if(m==='POST' && p.id==null){
       const rows=[].concat(body||[]);
       if(!rows.length) return refuse('Nothing to save.');
-      const cid=String(rows[0]?.client_id??'');
-      if(asClient && rows.some(x=>String(x?.client_id??'')!==asClient) && (on(cid)||strict)) return resp({msg:'client_id mismatch'}, 403);
-      if(!cid || !on(cid) || rows.some(x=>String(x?.client_id??'')!==cid)) return refuse('Every row must carry this account\'s client_id.');
+      const cid=ded?owner:String(rows[0]?.client_id??'');
+      if(!ded && asClient && rows.some(x=>String(x?.client_id??'')!==asClient) && (on(cid)||strict)) return resp({msg:'client_id mismatch'}, 403);
+      if(ded){ if(!cid || !on(cid)) return null; }
+      else if(!cid || !on(cid) || rows.some(x=>String(x?.client_id??'')!==cid)) return refuse('Every row must carry this account\'s client_id.');
       if(rows.some(x=>tooBig(strip(x)))) return resp(TOO_BIG, 413);
       const ids=await nextIds(env, kind, rows.length);
       const t=nowIso();
@@ -281,14 +295,15 @@ export async function ecAfter(env, deps, path, method, bodyStr, res){
     const cl=await clients(env);
     const kind=cl.tables.get(p.tableId); if(!kind) return;
     const copying=cid=>cl.state.get(`${cid}|${kind}`)?.state==='backfilling';
+    const owner=ecIsDedicated(kind)?cl.owner.get(kind)||null:null;
     let body=null; try{ body=bodyStr?JSON.parse(bodyStr):null; }catch(e){ return; }
     const items=[].concat(body||[]);
     if(m==='POST'){
       const out=[].concat(await res.clone().json().catch(()=>[]));
       for(let k=0; k<items.length; k++){
-        const cid=String(items[k]?.client_id??''); const id=Number(out[k]?.Id);
+        const cid=owner||String(items[k]?.client_id??''); const id=Number(out[k]?.Id);
         if(!copying(cid) || !id) continue;
-        await upsertCopy(env, kind, p.tableId, {...items[k], Id:id}, true);
+        await upsertCopy(env, kind, p.tableId, {...items[k], Id:id}, true, owner);
       }
     }else if(m==='PATCH'){
       for(const it of items){
@@ -307,21 +322,28 @@ export async function ecAfter(env, deps, path, method, bodyStr, res){
 }
 // A row as NocoDB has it → D1 (id = NocoDB Id, so existing orders keep their numbers).
 const isoOf=(v, dflt)=>{ const ms=Date.parse(String(v||'')); return Number.isFinite(ms)?new Date(ms).toISOString():dflt; };
-async function upsertCopy(env, kind, tableId, rec, fromWrite=false){
+async function upsertCopy(env, kind, tableId, rec, fromWrite=false, ownerId=null){
   const id=Number(rec.Id); if(!id) return;
   const t=nowIso();
   rec={...rec, CreatedAt:isoOf(rec.CreatedAt, t), UpdatedAt:isoOf(rec.UpdatedAt, t)};
   await env.DB.prepare(`INSERT INTO ecom_d1_rows (kind, id, client_id, table_id, nocodb_id, data_json, created_at, updated_at, deleted) VALUES (?,?,?,?,?,?,?,?,0)
     ON CONFLICT(kind, id) DO UPDATE SET client_id=excluded.client_id, table_id=excluded.table_id, nocodb_id=excluded.nocodb_id, data_json=excluded.data_json, updated_at=excluded.updated_at, deleted=0`)
-    .bind(kind, id, String(rec.client_id??''), tableId, id, JSON.stringify(strip(rec)), String(rec.CreatedAt||t), String(rec.UpdatedAt||t)).run();
+    .bind(kind, id, String(ownerId??rec.client_id??''), tableId, id, JSON.stringify(strip(rec)), String(rec.CreatedAt||t), String(rec.UpdatedAt||t)).run();
 }
 
 // ── Switching on ─────────────────────────────────────────────────────────────────────────────────
 // newClient: a brand-new signup with nothing in NocoDB yet → on straight away (no copy needed).
 export async function ecEnable(env, deps, clientId, kind, tableId, {by='', newClient=false}={}){
-  if(!EC_KINDS.includes(kind) || !tableId || !await ecEnsure(env)) return {ok:false, error:'Fast Ecom is not available.'};
+  const ded=ecIsDedicated(kind);
+  if(ded && kind!==ecDedicatedKind(tableId)) return {ok:false, error:'A dedicated kind must name its own table.'};
+  if((!ded && !EC_KINDS.includes(kind)) || !tableId || !await ecEnsure(env)) return {ok:false, error:'Fast Ecom is not available.'};
   const cur=await env.DB.prepare(`SELECT state FROM ecom_d1_clients WHERE client_id=? AND kind=?`).bind(String(clientId), kind).first();
   if(cur) return {ok:true, state:cur.state};
+  // A dedicated table has exactly one owner.
+  if(ded){
+    const taken=await env.DB.prepare(`SELECT client_id FROM ecom_d1_clients WHERE kind=? AND client_id<>? LIMIT 1`).bind(kind, String(clientId)).first();
+    if(taken) return {ok:false, error:`Table ${tableId} already belongs to account ${taken.client_id}.`};
+  }
   // Row ids are unique per kind, so every account of a kind must share one NocoDB table (they do —
   // ta_* / orders are shared tables). Another table for the same kind stays on NocoDB.
   const other=await env.DB.prepare(`SELECT table_id FROM ecom_d1_clients WHERE kind=? AND table_id<>? LIMIT 1`).bind(kind, String(tableId)).first();
@@ -356,8 +378,9 @@ export async function ecCopyStep(env, deps, clientId, kind, {maxPages=COPY_PAGES
   let offset=Number(st.copy_offset)||0, pass=Number(st.copy_pass)||1;
   if(pass===2 && offset===0 && now-Date.parse(st.copy_done_at||st.enabled_at)<SWITCH_AFTER_MS) return {state:'backfilling', waiting:true};
   for(let n=0; n<maxPages; n++){
-    const where=encodeURIComponent(`(client_id,eq,${clientId})`);
-    const r=await deps.rawFetch(env, `api/v2/tables/${st.table_id}/records?where=${where}&sort=Id&limit=${COPY_PAGE}&offset=${offset}`, {timeoutMs:20000});
+    const ded=ecIsDedicated(kind);
+    const where=ded?'':`where=${encodeURIComponent(`(client_id,eq,${clientId})`)}&`;
+    const r=await deps.rawFetch(env, `api/v2/tables/${st.table_id}/records?${where}sort=Id&limit=${COPY_PAGE}&offset=${offset}`, {timeoutMs:20000});
     if(!r?.ok){
       const err=`NocoDB HTTP ${r?.status||0}`;
       await env.DB.prepare(`UPDATE ecom_d1_clients SET copy_offset=?, last_error=? WHERE client_id=? AND kind=?`).bind(offset, err, String(clientId), kind).run();
@@ -365,7 +388,7 @@ export async function ecCopyStep(env, deps, clientId, kind, {maxPages=COPY_PAGES
     }
     const d=await r.json().catch(()=>({}));
     const list=d?.list||[];
-    for(const rec of list) await upsertCopy(env, kind, st.table_id, rec);
+    for(const rec of list) await upsertCopy(env, kind, st.table_id, rec, false, ded?String(clientId):null);
     offset+=list.length;
     const last=!list.length || list.length<COPY_PAGE || d?.pageInfo?.isLastPage;
     if(last){
@@ -374,7 +397,7 @@ export async function ecCopyStep(env, deps, clientId, kind, {maxPages=COPY_PAGES
         return {state:'backfilling', pass:2};
       }
       // Pass 2 complete: anything still in D1 that NocoDB no longer has was deleted meanwhile.
-      const ids=await listIds(env, deps, st.table_id, clientId);
+      const ids=await listIds(env, deps, st.table_id, ded?null:clientId);
       if(ids){
         const {results}=await env.DB.prepare(`SELECT id FROM ecom_d1_rows WHERE kind=? AND client_id=? AND deleted=0`).bind(kind, String(clientId)).all();
         for(const x of results||[]) if(!ids.has(Number(x.id))) await env.DB.prepare(`UPDATE ecom_d1_rows SET deleted=1 WHERE kind=? AND id=?`).bind(kind, x.id).run();
@@ -390,7 +413,8 @@ export async function ecCopyStep(env, deps, clientId, kind, {maxPages=COPY_PAGES
 async function listIds(env, deps, tableId, clientId){
   const ids=new Set(); let offset=0;
   for(let n=0; n<500; n++){
-    const r=await deps.rawFetch(env, `api/v2/tables/${tableId}/records?where=${encodeURIComponent(`(client_id,eq,${clientId})`)}&fields=Id&sort=Id&limit=1000&offset=${offset}`, {timeoutMs:20000});
+    const where=clientId==null?'':`where=${encodeURIComponent(`(client_id,eq,${clientId})`)}&`;
+    const r=await deps.rawFetch(env, `api/v2/tables/${tableId}/records?${where}fields=Id&sort=Id&limit=1000&offset=${offset}`, {timeoutMs:20000});
     if(!r?.ok) return null;
     const d=await r.json().catch(()=>({}));
     const list=d?.list||[];
