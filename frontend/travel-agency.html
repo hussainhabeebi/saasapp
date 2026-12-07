@@ -212,6 +212,69 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
 .ta-subtab{font-family:var(--disp);font-size:12.5px;font-weight:600;padding:9px 14px;border:none;background:none;cursor:pointer;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1.5px;transition:color .15s,border-color .15s}
 .ta-subtab.active{color:var(--accent-ink);border-bottom-color:var(--accent)}
 .ta-card{background:var(--card);border-radius:var(--r);padding:20px;box-shadow:var(--shadow);margin-bottom:16px}
+/* 💰 Finance — modern layout */
+.fx-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.fx-title{font-family:var(--disp);font-size:22px;font-weight:700;color:var(--ink);letter-spacing:-.01em}
+.fx-sub{font-size:12.5px;color:var(--muted);margin-top:2px}
+.fx-banner{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border:1px solid #F59E0B;background:linear-gradient(135deg,#FFFBEB,#FEF3C7)}
+.fx-bar{position:sticky;top:0;z-index:5;display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);padding:8px 0;margin-bottom:6px}
+.fx-seg{display:inline-flex;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:3px;gap:2px;overflow-x:auto;max-width:100%;scrollbar-width:none}
+.fx-seg button{border:0;background:none;font:600 12.5px var(--body);color:var(--muted);padding:6px 12px;border-radius:999px;cursor:pointer;white-space:nowrap;transition:background .15s,color .15s}
+.fx-seg button:hover{color:var(--ink)}.fx-seg button.on{background:var(--accent);color:#fff;box-shadow:0 2px 6px rgba(3,105,161,.3)}
+.fx-seg.sm button{font-size:12px;padding:5px 10px}
+.fx-dates{display:inline-flex;gap:6px;align-items:center}.fx-dates .form-input{width:auto;padding:6px 8px}
+.fx-search{display:inline-flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:0 12px;min-width:200px}
+.fx-search input{border:0;outline:0;background:none;font:13px var(--body);padding:8px 0;width:100%;color:var(--ink)}
+.fx-search:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.fx-chips{display:flex;gap:6px;overflow-x:auto;padding:2px 0 10px;scrollbar-width:thin}
+.fx-chips button{flex:none;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 12px;font:600 12.5px var(--body);color:var(--ink);cursor:pointer;transition:all .15s}
+.fx-chips button span{background:var(--accent-soft);color:var(--accent-ink);border-radius:999px;font-size:11px;padding:1px 7px;margin-left:4px}
+.fx-chips button:hover{border-color:var(--accent)}.fx-chips button.on{background:var(--ink);border-color:var(--ink);color:#fff}.fx-chips button.on span{background:rgba(255,255,255,.2);color:#fff}
+.fx-kpis{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));margin-bottom:14px}
+.fx-kpis.fx-loading .stat-val{opacity:.55}
+.fx-kpi{border-radius:var(--r);box-shadow:var(--shadow);transition:transform .15s,box-shadow .15s;position:relative;overflow:hidden}
+.fx-kpi:hover{transform:translateY(-2px);box-shadow:var(--shadow-md)}
+.fx-kpi-top{display:flex;align-items:center;gap:8px}.fx-kpi .stat-lbl{margin:0;font-weight:600;text-transform:uppercase;letter-spacing:.04em;font-size:11px}
+.fx-ico{width:28px;height:28px;border-radius:8px;background:var(--accent-soft);display:inline-flex;align-items:center;justify-content:center;font-size:14px}
+.stat.accent .fx-ico{background:rgba(255,255,255,.2)}
+.fx-kpi .stat-val{font-size:22px;margin-top:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fx-cur{font-size:.6em;font-weight:600;opacity:.7}
+.fx-kpi-foot{display:flex;align-items:flex-end;justify-content:space-between;gap:6px;margin-top:4px}.fx-kpi-foot .stat-sub{margin:0}
+.fx-kpi.good .stat-val{color:#047857}.fx-kpi.bad{background:#FEF2F2;border-color:#FECACA}
+.fx-spark{flex:none;opacity:.9}
+.fx-d{display:inline-block;font-weight:700;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:2px}
+.fx-d.up{background:#D1FAE5;color:#047857}.fx-d.down{background:#FEE2E2;color:#B91C1C}.fx-d.flat{background:var(--bg);color:var(--muted)}
+.stat.accent .fx-d{background:rgba(255,255,255,.22);color:#fff}
+.fx-tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:14px;overflow-x:auto}
+.fx-tabs button{border:0;background:none;font:600 13.5px var(--disp);color:var(--muted);padding:10px 14px;cursor:pointer;border-bottom:2.5px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.fx-tabs button:hover{color:var(--ink)}.fx-tabs button.on{color:var(--accent-ink);border-bottom-color:var(--accent)}
+.fx-grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}.fx-grid>.ta-card{margin:0}
+@media(min-width:1000px){.fx-span2{grid-column:span 2}}
+.fx-card-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.fx-legend{font-size:12px;color:var(--muted);display:inline-flex;gap:10px;align-items:center}.fx-legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px}.fx-legend i.ln{height:3px;background:#059669;border-radius:2px}
+.fx-chart{overflow-x:auto}.fx-ax{font:10.5px var(--body);fill:var(--muted)}.fx-bar:hover rect:first-child{fill:var(--accent-soft)}
+.fx-tbl table{width:100%;border-collapse:collapse}.fx-tbl th{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:600;padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;position:sticky;top:0;background:var(--card)}
+.fx-tbl td{padding:10px;border-bottom:1px solid var(--line);font-size:13px;vertical-align:middle}.fx-tbl tfoot td{font-weight:700;border-top:2px solid var(--line);border-bottom:0;font-family:var(--mono)}
+.fx-tbl .r{text-align:right}.mono{font-family:var(--mono)}.muted{color:var(--muted)}
+.fx-row{cursor:pointer;transition:background .12s}.fx-row:hover{background:var(--bg)}
+.fx-date{font-family:var(--mono);font-size:11px;white-space:nowrap;color:var(--muted)}
+.fx-who{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fx-owe{font-size:11px;color:#B91C1C;font-weight:600}
+.fx-item{max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fx-tag{display:inline-block;background:var(--accent-soft);color:var(--accent-ink);border-radius:6px;padding:2px 8px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.fx-src{font-size:11px;color:var(--muted);white-space:nowrap}.fx-src.q{color:#B45309}
+.fx-pill{display:inline-block;border-radius:999px;padding:2px 8px;font-size:11.5px;font-weight:700}.fx-pill.good{background:#D1FAE5;color:#047857}.fx-pill.warn{background:#FEF3C7;color:#B45309}.fx-pill.bad{background:#FEE2E2;color:#B91C1C}
+.fx-share{height:5px;background:var(--bg);border-radius:4px;margin-top:5px;max-width:220px}.fx-share i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),#2DD4BF);border-radius:4px}
+.fx-ins{display:flex;gap:10px;align-items:flex-start;padding:9px 10px;border-radius:10px;font-size:13px;line-height:1.45}.fx-ins>span{font-size:16px}.fx-ins>div{flex:1}.fx-ins>b{color:var(--muted)}
+.fx-ins.act{cursor:pointer}.fx-ins.act:hover{background:var(--bg)}
+.fx-coll{display:flex;justify-content:space-between;gap:10px}.fx-coll b{font-size:17px}
+.fx-prog{height:8px;background:#FEE2E2;border-radius:6px;overflow:hidden;margin-top:8px}.fx-prog i{display:block;height:100%;background:linear-gradient(90deg,#10B981,#059669);border-radius:6px}
+.fx-li{display:flex;align-items:center;gap:10px;padding:8px 4px;border-bottom:1px solid var(--line);font-size:13px;border-radius:8px}.fx-li:last-child{border-bottom:0}
+.fx-av{flex:none;width:30px;height:30px;border-radius:50%;background:var(--accent-soft);color:var(--accent-ink);display:flex;align-items:center;justify-content:center;font:700 12.5px var(--disp)}.fx-av.gold{background:#FEF3C7;color:#B45309}
+.fx-allclear{background:#ECFDF5;color:#047857;border-radius:10px;padding:12px;font-size:13px;text-align:center}
+.fx-pl tr.h td{font-family:var(--disp);font-weight:800;padding-top:14px;border-bottom:0}.fx-pl tr.t td{font-weight:700;border-top:1px solid var(--line)}.fx-pl tr.g td{font-weight:800;background:var(--bg)}
+.fx-empty{text-align:center;color:var(--muted);padding:28px 10px;font-size:13px}.fx-empty b{display:block;color:var(--ink);margin:4px 0}
+.fx-note{font-size:12px;color:var(--muted)}
+@media(max-width:640px){.fx-title{font-size:19px}.fx-search{min-width:0;flex:1 1 100%}.fx-kpis{grid-template-columns:1fr 1fr}.fx-kpi .stat-val{font-size:18px}.fx-spark{display:none}.fx-item{max-width:140px}}
 .ta-card-title{font-family:var(--disp);font-size:15px;font-weight:700;margin-bottom:16px;display:flex;align-items:center;gap:8px;color:var(--ink)}
 .pkg-filter-pill{background:none;border:1.5px solid var(--line);color:var(--muted);padding:7px 14px;border-radius:20px;font-size:12px;cursor:pointer;font-family:var(--disp);font-weight:600;transition:background .15s,border-color .15s,color .15s}
 .pkg-filter-pill.active{background:var(--accent);border-color:var(--accent);color:#fff}
@@ -5237,15 +5300,15 @@ function finEntries(){
   return out;
 }
 // The period and line-of-business filter. With a line picked, a mixed trip counts only that part.
-function finFiltered(){
-  const [from,to]=finRange(), q=_fin.q.trim().toLowerCase();
+function finFiltered(range=finRange(),allLines=false){
+  const [from,to]=range, q=_fin.q.trim().toLowerCase();
   return finEntries().filter(e=>(!from||e.date>=from)&&(!to||(e.date&&e.date<=to))&&(!from&&!to||e.date))
     .filter(e=>!q||[e.customer,e.item,e.phone,e.line].some(v=>String(v||'').toLowerCase().includes(q)))
-    .map(e=>{ if(!_fin.line) return e; const p=e.parts[_fin.line]; if(!p) return null; return {...e, line:_fin.line, revenue:p.revenue, cost:p.cost, profit:p.revenue-p.cost}; })
+    .map(e=>{ if(!_fin.line||allLines) return e; const p=e.parts[_fin.line]; if(!p) return null; return {...e, line:_fin.line, revenue:p.revenue, cost:p.cost, profit:p.revenue-p.cost}; })
     .filter(Boolean);
 }
-function finExpenses(){
-  const [from,to]=finRange();
+function finExpenses(range=finRange()){
+  const [from,to]=range;
   return (_fin.tf?.expenses||[]).filter(x=>(!from||x.date>=from)&&(!to||x.date<=to));
 }
 const finN=n=>Math.round(Number(n||0)).toLocaleString();
@@ -5302,76 +5365,172 @@ function finSetupOpen(){
   if(window.parent!==window) window.parent.postMessage({type:'ta:navigate',page:'tvaccounts',tab:'setup'},TK.target());
   else window.open(`travel-accounts.html?client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(sessionToken)}&tab=setup`,'_blank');
 }
+// The period just before this one, the same length (a month → the month before, a year → last year).
+function finPrevRange(){
+  const [from,to]=finRange(); if(!from||!to) return null;
+  const D=x=>new Date(x+'T00:00:00Z'), iso=d=>d.toISOString().slice(0,10);
+  const monthEnd=x=>{ const d=D(x); return iso(new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)))===x; };
+  if(from.endsWith('-01')&&monthEnd(to)){
+    const n=(Number(to.slice(0,4))-Number(from.slice(0,4)))*12+Number(to.slice(5,7))-Number(from.slice(5,7))+1, f=D(from);
+    return [iso(new Date(Date.UTC(f.getUTCFullYear(),f.getUTCMonth()-n,1))),iso(new Date(Date.UTC(f.getUTCFullYear(),f.getUTCMonth(),0)))];
+  }
+  const days=Math.round((D(to)-D(from))/864e5)+1, pt=new Date(D(from).getTime()-864e5);
+  return [iso(new Date(pt.getTime()-(days-1)*864e5)),iso(pt)];
+}
+function finTotals(rows,range){
+  const rev=rows.reduce((a,e)=>a+e.revenue,0), cost=rows.reduce((a,e)=>a+e.cost,0);
+  const exp=_fin.line?0:finExpenses(range).reduce((a,x)=>a+(+x.amount||0),0);
+  return {rev,cost,gp:rev-cost,exp,net:rev-cost-exp,n:rows.length};
+}
+// ▲ 12% / ▼ 4% against the period before; "good" decides the colour (costs going up is not good).
+function finDelta(now,before,upIsGood=true){
+  if(before==null||!isFinite(before)||(!before&&!now)) return '';
+  if(!before) return '';
+  const pct=Math.round((now-before)/Math.abs(before)*100); if(!pct) return '<span class="fx-d flat">± 0%</span>';
+  const good=(pct>0)===upIsGood;
+  return `<span class="fx-d ${good?'up':'down'}" title="Before: ${finN(before)}">${pct>0?'▲':'▼'} ${Math.abs(pct)}%</span>`;
+}
+function finSpark(vals,color='currentColor'){
+  if(!vals||vals.length<2) return '';
+  const w=90,h=26,mx=Math.max(...vals),mn=Math.min(0,...vals),k=(mx-mn)||1;
+  const pts=vals.map((v,i)=>`${(i/(vals.length-1)*w).toFixed(1)},${(h-2-(v-mn)/k*(h-4)).toFixed(1)}`).join(' ');
+  return `<svg class="fx-spark" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true"><polyline fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="${pts}"/></svg>`;
+}
+// Monthly revenue (bar), cost (pale bar) and profit (line) as one inline SVG.
+function finChart(rows){
+  const nowM=finToday().slice(0,7), has=new Set(rows.map(e=>e.date.slice(0,7)));
+  const months=finMonths(rows).filter(m=>m<=nowM||has.has(m)); if(months.length<2) return '';
+  const by=m=>{ const r=rows.filter(e=>e.date.slice(0,7)===m); const rev=r.reduce((a,e)=>a+e.revenue,0), cost=r.reduce((a,e)=>a+e.cost,0); return {m,rev,cost,gp:rev-cost}; };
+  const d=months.map(by), cur=finCurrency();
+  const top=Math.max(1,...d.map(x=>Math.max(x.rev,x.cost))), low=Math.min(0,...d.map(x=>x.gp));
+  const W=Math.max(560,months.length*56), H=230, L=46, B=26, T=12, ih=H-B-T, sp=(W-L-8)/months.length, bw=Math.min(18,sp/3);
+  const y=v=>T+ih-(v-low)/(top-low)*ih, zero=y(0);
+  const ticks=[0,.25,.5,.75,1].map(f=>low+(top-low)*f);
+  const short=v=>Math.abs(v)>=1e6?(v/1e6).toFixed(1)+'M':Math.abs(v)>=1e3?Math.round(v/1e3)+'k':Math.round(v);
+  const line=d.map((x,i)=>`${(L+sp*i+sp/2).toFixed(1)},${y(x.gp).toFixed(1)}`).join(' ');
+  return `<div class="ta-card fx-chart-card"><div class="fx-card-h"><div class="ta-card-title" style="margin:0">📈 Revenue, cost &amp; profit by month</div><span style="flex:1"></span>
+    <span class="fx-legend"><i style="background:var(--accent)"></i>Revenue <i style="background:#BAE6FD"></i>Cost <i class="ln"></i>Profit</span></div>
+    <div class="fx-chart" id="finChart"><svg viewBox="0 0 ${W} ${H}" width="100%" style="min-width:${Math.min(W,560)}px;height:auto;max-height:${H+40}px" role="img" aria-label="Monthly revenue, cost and profit">
+      ${ticks.map(v=>`<line x1="${L}" x2="${W-4}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="var(--line)" stroke-dasharray="${Math.abs(v)<1e-9?'':'3 4'}"/><text x="${L-6}" y="${(y(v)+4).toFixed(1)}" text-anchor="end" class="fx-ax">${short(v)}</text>`).join('')}
+      ${d.map((x,i)=>{ const cx=L+sp*i+sp/2; return `<g class="fx-bar"><title>${finMonthName(x.m)} — revenue ${cur} ${finN(x.rev)}, cost ${finN(x.cost)}, profit ${finN(x.gp)}</title>
+        <rect x="${(L+sp*i).toFixed(1)}" y="${T}" width="${sp.toFixed(1)}" height="${ih}" fill="transparent"/>
+        <rect x="${(cx-bw-1).toFixed(1)}" y="${y(Math.max(0,x.rev)).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(0,zero-y(Math.max(0,x.rev))).toFixed(1)}" rx="3" fill="var(--accent)"/>
+        <rect x="${(cx+1).toFixed(1)}" y="${y(Math.max(0,x.cost)).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(0,zero-y(Math.max(0,x.cost))).toFixed(1)}" rx="3" fill="#BAE6FD"/>
+        <text x="${cx.toFixed(1)}" y="${H-8}" text-anchor="middle" class="fx-ax">${finMonthName(x.m)}</text></g>`; }).join('')}
+      <polyline fill="none" stroke="#059669" stroke-width="2.5" stroke-linejoin="round" points="${line}"/>
+      ${d.map((x,i)=>`<circle cx="${(L+sp*i+sp/2).toFixed(1)}" cy="${y(x.gp).toFixed(1)}" r="3.5" fill="#fff" stroke="${x.gp<0?'#DC2626':'#059669'}" stroke-width="2"/>`).join('')}
+    </svg></div></div>`;
+}
+// Plain-language findings for the owner, from the same rows.
+function finInsights(rows,t,prev){
+  const out=[], bl=finByLine(rows).filter(x=>x.revenue>0), cur=finCurrency();
+  if(bl.length>1){ const best=[...bl].sort((a,b)=>b.profit-a.profit)[0], marg=[...bl].filter(x=>x.revenue>=t.rev*0.05).sort((a,b)=>b.profit/b.revenue-a.profit/a.revenue);
+    out.push(['🏆',`<b>${esc(best.line)}</b> made the most profit: ${esc(cur)} ${finN(best.profit)} (${finPct(best.profit,best.revenue)} margin).`, `_fin.line='${esc(best.line)}';finSet('view','trips')`]);
+    if(marg.length>1&&marg[marg.length-1].line!==best.line){ const w=marg[marg.length-1]; out.push(['🔻',`<b>${esc(w.line)}</b> has the thinnest margin at ${finPct(w.profit,w.revenue)} — check supplier rates or the selling price.`, `_fin.line='${esc(w.line)}';finSet('view','trips')`]); } }
+  const loss=rows.filter(e=>e.profit<-0.5&&e.revenue>0);
+  if(loss.length) out.push(['⚠️',`${loss.length} trip${loss.length===1?' is':'s are'} at a loss — ${esc(cur)} ${finN(-loss.reduce((a,e)=>a+e.profit,0))} in total.`, `_fin.sort='profit_asc';finSet('view','trips')`]);
+  const owe=rows.filter(e=>e.balance>0.5), due=owe.reduce((a,e)=>a+e.balance,0);
+  if(due>0) out.push(['💳',`${esc(cur)} ${finN(due)} still to collect from ${owe.length} customer${owe.length===1?'':'s'}.`, `finSet('view','trips')`]);
+  const quoted=rows.filter(e=>e.source==='Quoted').length;
+  if(quoted) out.push(['📝',`${quoted} trip${quoted===1?' uses':'s use'} quoted prices only — record the real sale and supplier costs in Trip Accounts for exact profit.`, `finSet('view','trips')`]);
+  if(prev&&prev.rev>0){ const g=Math.round((t.rev-prev.rev)/prev.rev*100); if(Math.abs(g)>=10) out.push([g>0?'🚀':'📉',`Revenue is ${g>0?'up':'down'} ${Math.abs(g)}% on the previous period.`,'']); }
+  return out.slice(0,5);
+}
 function renderTaFinance(){
   finLoadTf();
-  const rows=finFiltered(), cur=finCurrency(), [from,to]=finRange();
-  const rev=rows.reduce((a,e)=>a+e.revenue,0), cost=rows.reduce((a,e)=>a+e.cost,0), gp=rev-cost;
-  const exp=_fin.line?0:finExpenses().reduce((a,x)=>a+(+x.amount||0),0), net=gp-exp;
+  const range=finRange(), [from,to]=range, rows=finFiltered(range), cur=finCurrency();
+  const prevR=finPrevRange(), prevRows=prevR?finFiltered(prevR):null;
+  const t=finTotals(rows,range), p=prevRows?finTotals(prevRows,prevR):null;
+  const rev=t.rev, cost=t.cost, gp=t.gp, exp=t.exp, net=t.net;
   const recorded=rows.filter(e=>e.source==='Trip Accounts').length;
-  const lineOpts=[...new Set([...FIN_LINES,...finEntries().flatMap(e=>e.lines)])].filter(l=>l!=='Mixed');
+  const allRows=finFiltered(range,true), counts={}; allRows.forEach(e=>e.lines.forEach(l=>{ counts[l]=(counts[l]||0)+1; }));
+  const lineOpts=[...new Set([...FIN_LINES,...finEntries().flatMap(e=>e.lines)])].filter(l=>l!=='Mixed'&&(counts[l]||l===_fin.line));
   const sel=(id,val,opts,fn)=>`<select class="form-input" id="${id}" style="width:auto;min-width:130px" onchange="${fn}">${opts.map(([v,l])=>`<option value="${esc(v)}" ${String(val)===String(v)?'selected':''}>${esc(l)}</option>`).join('')}</select>`;
-  const views=[['summary','📊 Summary'],['trips','🧳 Trip-wise'],['pl','📅 Monthly P&L'],['ledger','📋 Ledger']];
-  const stat=(l,v,s,cls)=>`<div class="stat ${cls||''}"><div class="stat-lbl">${l}</div><div class="stat-val">${v}</div><div class="stat-sub">${s||''}</div></div>`;
+  const views=[['summary','📊 Overview'],['trips','🧳 Trip-wise'],['pl','📅 Monthly P&L'],['ledger','📋 Ledger']];
+  const pl=finPL(rows), nowM=finToday().slice(0,7), keep=pl.months.map(m=>m<=nowM);
+  const mv=label=>{ const r=pl.rows.find(x=>x.label===label); return r?r.vals.slice(0,-1).filter((v,i)=>keep[i]||v):[]; };
+  const revM=mv('Total revenue'), costM=mv('Total cost of sales'), gpM=mv('Gross profit'), netM=mv('Net profit');
+  const kpi=(icon,l,v,sub,delta,spark,cls)=>`<div class="stat fx-kpi ${cls||''}"><div class="fx-kpi-top"><span class="fx-ico">${icon}</span><div class="stat-lbl">${l}</div></div><div class="stat-val">${v}</div><div class="fx-kpi-foot"><div class="stat-sub">${sub||''} ${delta||''}</div>${spark||''}</div></div>`;
+  const money=n=>`<span class="fx-cur">${esc(cur)}</span> ${finN(n)}`;
   let body='';
   if(_fin.view==='trips'){
-    const sorted=[...rows].sort((a,b)=>_fin.sort==='profit'?b.profit-a.profit:_fin.sort==='margin'?(b.revenue?b.profit/b.revenue:0)-(a.revenue?a.profit/a.revenue:0):(b.date||'').localeCompare(a.date||''));
-    body=`<div class="ta-card"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px"><div class="ta-card-title" style="margin:0">🧳 Trip-wise revenue, cost &amp; profit</div><span style="flex:1"></span>
-      ${sel('finSort',_fin.sort,[['date','Newest first'],['profit','Most profit'],['margin','Best margin']],"finSet('sort',this.value)")}</div>
-      <div class="tbl-wrap"><table id="finTrips"><thead><tr><th>Date</th><th>Customer</th><th>Trip / service</th><th>Line</th><th style="text-align:right">Revenue</th><th style="text-align:right">Cost</th><th style="text-align:right">Profit</th><th style="text-align:right">Margin</th><th>From</th></tr></thead><tbody>
-      ${sorted.map(e=>`<tr style="cursor:pointer" title="Open" onclick="finOpen('${esc(e.key)}')"><td style="font-family:var(--mono);font-size:11px;white-space:nowrap">${esc(e.date||'—')}</td><td>${esc(e.customer||'—')}</td><td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(e.item)}</td>
-        <td style="font-size:12px">${esc(e.line==='Mixed'?e.lines.join(' + '):e.line)}</td><td style="text-align:right;font-family:var(--mono)">${finN(e.revenue)}</td><td style="text-align:right;font-family:var(--mono);color:var(--muted)">${finN(e.cost)}</td>
-        <td style="text-align:right;font-family:var(--mono);font-weight:700;color:${e.profit>=0?'#166534':'#991B1B'}">${finN(e.profit)}</td><td style="text-align:right;font-size:12px">${finPct(e.profit,e.revenue)}</td>
-        <td><span class="ta-tb" title="${e.source==='Quoted'?'From the booking\'s quoted sell / cost price — record it in Trip Accounts for the real figures':''}">${esc(e.source)}</span></td></tr>`).join('')||'<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:30px">Nothing in this period</td></tr>'}
-      </tbody>${rows.length?`<tfoot><tr style="font-weight:700"><td colspan="4">${rows.length} trips &amp; services</td><td style="text-align:right">${finN(rev)}</td><td style="text-align:right">${finN(cost)}</td><td style="text-align:right">${finN(gp)}</td><td style="text-align:right">${finPct(gp,rev)}</td><td></td></tr></tfoot>`:''}</table></div></div>`;
+    const sorters={profit:(a,b)=>b.profit-a.profit, profit_asc:(a,b)=>a.profit-b.profit, margin:(a,b)=>(b.revenue?b.profit/b.revenue:0)-(a.revenue?a.profit/a.revenue:0), due:(a,b)=>(b.balance||0)-(a.balance||0), date:(a,b)=>(b.date||'').localeCompare(a.date||'')};
+    const sorted=[...rows].sort(sorters[_fin.sort]||sorters.date);
+    const mp=(pr,rv)=>{ const m=rv?pr/rv*100:0; return `<span class="fx-pill ${pr<0?'bad':m<10?'warn':'good'}">${finPct(pr,rv)}</span>`; };
+    body=`<div class="ta-card"><div class="fx-card-h"><div class="ta-card-title" style="margin:0">🧳 Trip-wise revenue, cost &amp; profit</div><span style="flex:1"></span>
+      ${sel('finSort',_fin.sort,[['date','Newest first'],['profit','Most profit'],['profit_asc','Least profit'],['margin','Best margin'],['due','Most still owed']],"finSet('sort',this.value)")}</div>
+      <div class="tbl-wrap fx-tbl"><table id="finTrips"><thead><tr><th>Date</th><th>Customer</th><th>Trip / service</th><th>Line</th><th class="r">Revenue</th><th class="r">Cost</th><th class="r">Profit</th><th class="r">Margin</th><th>From</th></tr></thead><tbody>
+      ${sorted.map(e=>`<tr class="fx-row" title="Open" onclick="finOpen('${esc(e.key)}')"><td class="fx-date">${esc(e.date||'—')}</td><td><div class="fx-who">${esc(e.customer||'—')}</div>${e.balance>0.5?`<div class="fx-owe">${esc(cur)} ${finN(e.balance)} due</div>`:''}</td><td class="fx-item">${esc(e.item)}</td>
+        <td><span class="fx-tag">${esc(e.line==='Mixed'?e.lines.join(' + '):e.line)}</span></td><td class="r mono">${finN(e.revenue)}</td><td class="r mono muted">${finN(e.cost)}</td>
+        <td class="r mono" style="font-weight:700;color:${e.profit>=0?'#166534':'#991B1B'}">${finN(e.profit)}</td><td class="r">${mp(e.profit,e.revenue)}</td>
+        <td><span class="fx-src ${e.source==='Quoted'?'q':''}" title="${e.source==='Quoted'?'From the booking\'s quoted sell / cost price — record it in Trip Accounts for the real figures':''}">${esc(e.source)}</span></td></tr>`).join('')||`<tr><td colspan="9">${finEmpty()}</td></tr>`}
+      </tbody>${rows.length?`<tfoot><tr><td colspan="4">${rows.length} trips &amp; services</td><td class="r">${finN(rev)}</td><td class="r">${finN(cost)}</td><td class="r">${finN(gp)}</td><td class="r">${finPct(gp,rev)}</td><td></td></tr></tfoot>`:''}</table></div></div>`;
   } else if(_fin.view==='pl'){
-    const pl=finPL(rows);
-    body=`<div class="ta-card"><div class="ta-card-title">📅 Monthly profit &amp; loss${_fin.line?` — ${esc(_fin.line)}`:''}</div>
-      ${pl.months.length?`<div class="tbl-wrap"><table id="finPL"><thead><tr><th></th>${pl.months.map(m=>`<th style="text-align:right;white-space:nowrap">${finMonthName(m)}</th>`).join('')}<th style="text-align:right">Total</th></tr></thead><tbody>
-      ${pl.rows.map(r=>r.vals?`<tr style="${r.cls==='t'?'font-weight:700;border-top:1px solid var(--line)':r.cls==='g'?'font-weight:800;background:var(--bg)':''}"><td style="white-space:pre">${esc(r.label)}</td>${r.vals.map((v,i)=>`<td style="text-align:right;font-family:var(--mono);${r.cls==='g'?`color:${v>=0?'#166534':'#991B1B'}`:''}">${r.cls==='p'?(i===r.vals.length-1?finPct(pl.rows.find(x=>x.label==='Gross profit').vals[i],pl.rows.find(x=>x.label==='Total revenue').vals[i]):v+'%'):finN(v)}</td>`).join('')}</tr>`
-        :`<tr><td colspan="${pl.months.length+2}" style="font-weight:800;padding-top:12px;font-family:var(--disp)">${esc(r.label)}</td></tr>`).join('')}
-      </tbody></table></div><div style="font-size:12px;color:var(--muted);margin-top:8px">Revenue and costs are counted in the month of ${_fin.dateBy==='booked'?'booking':'travel'}. ${_fin.tf?'Office expenses come from Trip Accounts → Expenses.':'Record office expenses in Trip Accounts → Expenses to see net profit.'}</div>`
-      :'<div style="color:var(--muted);text-align:center;padding:30px">Nothing in this period</div>'}</div>`;
+    body=`${finChart(rows)}<div class="ta-card"><div class="ta-card-title">📅 Monthly profit &amp; loss${_fin.line?` — ${esc(_fin.line)}`:''}</div>
+      ${pl.months.length?`<div class="tbl-wrap fx-tbl"><table id="finPL" class="fx-pl"><thead><tr><th></th>${pl.months.map(m=>`<th class="r">${finMonthName(m)}</th>`).join('')}<th class="r">Total</th></tr></thead><tbody>
+      ${pl.rows.map(r=>r.vals?`<tr class="${r.cls||''}"><td style="white-space:pre">${esc(r.label)}</td>${r.vals.map((v,i)=>`<td class="r mono" style="${r.cls==='g'?`color:${v>=0?'#166534':'#991B1B'}`:''}">${r.cls==='p'?(i===r.vals.length-1?finPct(pl.rows.find(x=>x.label==='Gross profit').vals[i],pl.rows.find(x=>x.label==='Total revenue').vals[i]):v+'%'):finN(v)}</td>`).join('')}</tr>`
+        :`<tr class="h"><td colspan="${pl.months.length+2}">${esc(r.label)}</td></tr>`).join('')}
+      </tbody></table></div><div class="fx-note">Revenue and costs are counted in the month of ${_fin.dateBy==='booked'?'booking':'travel'}. ${_fin.tf?'Office expenses come from Trip Accounts → Expenses.':'Record office expenses in Trip Accounts → Expenses to see net profit.'}</div>`
+      :finEmpty()}</div>`;
   } else if(_fin.view==='ledger'){
-    const led=[]; for(const e of rows) for(const [ln,p] of Object.entries(_fin.line?{[_fin.line]:{revenue:e.revenue,cost:e.cost}}:e.parts)) led.push({...e,line:ln,revenue:p.revenue,cost:p.cost});
+    const led=[]; for(const e of rows) for(const [ln,pp] of Object.entries(_fin.line?{[_fin.line]:{revenue:e.revenue,cost:e.cost}}:e.parts)) led.push({...e,line:ln,revenue:pp.revenue,cost:pp.cost});
     led.sort((a,b)=>(b.date||'').localeCompare(a.date||''));
-    body=`<div class="ta-card"><div class="ta-card-title">📋 Ledger — one line per trip and line of business</div><div class="tbl-wrap"><table id="finLedger"><thead><tr><th>Date</th><th>Description</th><th>Line</th><th style="text-align:right">Revenue</th><th style="text-align:right">Cost</th><th style="text-align:right">Margin</th></tr></thead><tbody>
-      ${led.slice(0,500).map(t=>`<tr><td style="font-family:var(--mono);font-size:11px;white-space:nowrap">${esc(t.date||'—')}</td><td style="max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.customer+' – '+t.item)}</td><td style="font-size:12px">${esc(t.line)}</td>
-        <td class="ledger-credit">${finN(t.revenue)}</td><td style="font-family:var(--mono);color:var(--muted)">${t.cost?finN(t.cost):'—'}</td><td style="font-family:var(--mono);font-weight:700;color:${(t.revenue-t.cost)>=0?'#166534':'#991B1B'}">${finN(t.revenue-t.cost)}</td></tr>`).join('')||'<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:30px">No transactions</td></tr>'}
+    body=`<div class="ta-card"><div class="ta-card-title">📋 Ledger — one line per trip and line of business</div><div class="tbl-wrap fx-tbl"><table id="finLedger"><thead><tr><th>Date</th><th>Description</th><th>Line</th><th class="r">Revenue</th><th class="r">Cost</th><th class="r">Margin</th></tr></thead><tbody>
+      ${led.slice(0,500).map(x=>`<tr><td class="fx-date">${esc(x.date||'—')}</td><td class="fx-item">${esc(x.customer+' – '+x.item)}</td><td><span class="fx-tag">${esc(x.line)}</span></td>
+        <td class="r mono">${finN(x.revenue)}</td><td class="r mono muted">${x.cost?finN(x.cost):'—'}</td><td class="r mono" style="font-weight:700;color:${(x.revenue-x.cost)>=0?'#166534':'#991B1B'}">${finN(x.revenue-x.cost)}</td></tr>`).join('')||`<tr><td colspan="6">${finEmpty()}</td></tr>`}
       </tbody></table></div></div>`;
   } else {
-    const bl=finByLine(rows), pending=rows.filter(e=>e.balance>0.5&&e.status!=='completed').sort((a,b)=>b.balance-a.balance);
-    body=`<div style="display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">
-      <div class="ta-card"><div class="ta-card-title">📊 By line of business</div>
-        ${bl.length?`<div class="tbl-wrap"><table id="finLines"><thead><tr><th>Line</th><th style="text-align:right">Revenue</th><th style="text-align:right">Cost</th><th style="text-align:right">Profit</th><th style="text-align:right">Margin</th></tr></thead><tbody>
-        ${bl.map(x=>`<tr style="cursor:pointer" onclick="_fin.line='${esc(x.line)}';finSet('view','trips')"><td>${esc(x.line)} <span style="color:var(--muted);font-size:11px">(${x.count})</span></td><td style="text-align:right;font-family:var(--mono)">${finN(x.revenue)}</td><td style="text-align:right;font-family:var(--mono);color:var(--muted)">${finN(x.cost)}</td><td style="text-align:right;font-family:var(--mono);font-weight:700;color:${x.profit>=0?'#166534':'#991B1B'}">${finN(x.profit)}</td><td style="text-align:right;font-size:12px">${finPct(x.profit,x.revenue)}</td></tr>`).join('')}
-        </tbody></table></div>`:'<div style="color:var(--muted);font-size:13px;text-align:center;padding:20px">No data in this period</div>'}</div>
-      <div class="ta-card"><div class="ta-card-title">💳 Customers still owe</div>
-        ${pending.slice(0,8).map(e=>`<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px"><div style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(e.customer||'—')} <span style="color:var(--muted);font-size:11.5px">${esc(e.item)}</span></div><span style="font-family:var(--mono);font-weight:700;color:#991B1B;white-space:nowrap">${esc(cur)} ${finN(e.balance)} due</span></div>`).join('')||'<div style="color:var(--muted);font-size:13px;text-align:center;padding:20px">All clear</div>'}</div>
+    const bl=finByLine(rows), top=Math.max(1,...bl.map(x=>x.revenue));
+    const owe=rows.filter(e=>e.balance>0.5&&e.status!=='completed').sort((a,b)=>b.balance-a.balance);
+    const withMoney=rows.filter(e=>e.received!=null||e.balance!=null), got=withMoney.reduce((a,e)=>a+(+e.received||0),0), due=withMoney.reduce((a,e)=>a+(+e.balance||0),0), cp=got+due?Math.round(got/(got+due)*100):0;
+    const cust={}; rows.forEach(e=>{ const k=e.customer||'—'; cust[k]=cust[k]||{name:k,rev:0,profit:0,n:0}; cust[k].rev+=e.revenue; cust[k].profit+=e.profit; cust[k].n++; });
+    const topC=Object.values(cust).filter(c=>c.rev>0&&!/pilgrims$/.test(c.name)).sort((a,b)=>b.rev-a.rev).slice(0,5);
+    const ins=finInsights(rows,t,p);
+    body=`${finChart(rows)}
+    <div class="fx-grid">
+      <div class="ta-card fx-span2"><div class="ta-card-title">📊 By line of business</div>
+        ${bl.length?`<div class="tbl-wrap fx-tbl"><table id="finLines"><thead><tr><th>Line</th><th class="r">Revenue</th><th class="r">Cost</th><th class="r">Profit</th><th class="r">Margin</th></tr></thead><tbody>
+        ${bl.map(x=>`<tr class="fx-row" onclick="_fin.line='${esc(x.line)}';finSet('view','trips')"><td><div class="fx-who">${esc(x.line)} <span class="muted" style="font-size:11px;font-weight:500">(${x.count})</span></div><div class="fx-share"><i style="width:${Math.max(2,x.revenue/top*100).toFixed(1)}%"></i></div></td><td class="r mono">${finN(x.revenue)}</td><td class="r mono muted">${finN(x.cost)}</td><td class="r mono" style="font-weight:700;color:${x.profit>=0?'#166534':'#991B1B'}">${finN(x.profit)}</td><td class="r"><span class="fx-pill ${x.profit<0?'bad':(x.revenue&&x.profit/x.revenue<0.1)?'warn':'good'}">${finPct(x.profit,x.revenue)}</span></td></tr>`).join('')}
+        </tbody></table></div>`:finEmpty()}</div>
+      <div class="ta-card" id="finInsights"><div class="ta-card-title">💡 Insights</div>
+        ${ins.length?ins.map(([i,txt,act])=>`<div class="fx-ins${act?' act':''}" ${act?`onclick="${act}"`:''}><span>${i}</span><div>${txt}</div>${act?'<b>›</b>':''}</div>`).join(''):'<div class="fx-note">Add trips and money to see insights here.</div>'}</div>
+      <div class="ta-card" id="finCollect"><div class="ta-card-title">💳 Collections</div>
+        ${got+due>0?`<div class="fx-coll"><div><div class="stat-lbl">Received</div><b class="mono">${money(got)}</b></div><div style="text-align:right"><div class="stat-lbl">Still due</div><b class="mono" style="color:#991B1B">${money(due)}</b></div></div>
+          <div class="fx-prog" title="${cp}% collected"><i style="width:${cp}%"></i></div><div class="fx-note" style="margin:4px 0 10px">${cp}% collected</div>`:''}
+        ${owe.slice(0,6).map(e=>`<div class="fx-li fx-row" onclick="finOpen('${esc(e.key)}')"><div class="fx-av">${esc((e.customer||'?').trim().charAt(0).toUpperCase())}</div><div style="flex:1;min-width:0"><div class="fx-who">${esc(e.customer||'—')}</div><div class="fx-item muted" style="font-size:11.5px">${esc(e.item)}</div></div><span class="mono" style="font-weight:700;color:#991B1B;white-space:nowrap">${finN(e.balance)}</span></div>`).join('')||'<div class="fx-allclear">✅ All clear — nobody owes money in this period.</div>'}</div>
+      <div class="ta-card" id="finTopCust"><div class="ta-card-title">⭐ Top customers</div>
+        ${topC.map((c,i)=>`<div class="fx-li"><div class="fx-av ${i===0?'gold':''}">${i+1}</div><div style="flex:1;min-width:0"><div class="fx-who">${esc(c.name)}</div><div class="muted" style="font-size:11.5px">${c.n} trip${c.n===1?'':'s'} · profit ${finN(c.profit)}</div></div><span class="mono" style="font-weight:700">${finN(c.rev)}</span></div>`).join('')||'<div class="fx-note">No customers in this period.</div>'}</div>
     </div>`;
   }
-  return `
-  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px"><div style="font-family:var(--disp);font-size:16px;font-weight:700">💰 Finance</div><span style="flex:1"></span>
+  const periods=[['this_month','This month'],['last_month','Last month'],['this_quarter','Quarter'],['this_year','This year'],['last_12','12 months'],['last_year','Last year'],['all','All time'],['custom','Custom']];
+  const loading=_fin.tfState==='loading';
+  return `<div class="fx">
+  <div class="fx-head"><div><div class="fx-title">💰 Finance</div><div class="fx-sub">Revenue, costs and profit across trips, tickets, visas, Umrah and rentals · ${esc(cur||'—')}${from||to?` · ${esc(finNice(from))} – ${esc(finNice(to))}`:' · all time'}</div></div><span style="flex:1"></span>
     <button class="btn" onclick="finExportMenu(this)">⬇️ Export to Excel</button>
     ${window.parent!==window?`<button class="btn" onclick="window.parent.postMessage({type:'ta:navigate',page:'tvaccounts'},TK.target())">💼 Trip Accounts</button>`:''}</div>
-  ${_fin.tf?.setup_needed?`<div class="ta-card" id="finSetupBanner" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px;border-color:#F59E0B;background:#FFFBEB"><span style="font-size:20px">🧭</span><div style="flex:1;min-width:200px"><b>Set up Finance</b><div style="font-size:12px;color:var(--muted)">Pick your country, currency, financial year, VAT / GST and chart of accounts — GCC and India ready-made. Takes a minute.</div></div><button class="btn btn-primary" onclick="finSetupOpen()">Start setup</button></div>`:''}
-  <div class="ta-card" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
-    ${sel('finPeriod',_fin.period,[['this_month','This month'],['last_month','Last month'],['this_quarter','This quarter'],['this_year','This year'],['last_12','Last 12 months'],['last_year','Last year'],['all','All time'],['custom','Custom dates']],"finSet('period',this.value)")}
-    ${_fin.period==='custom'?`<input type="date" class="form-input" style="width:auto" value="${esc(_fin.from)}" onchange="finSet('from',this.value)"><span>to</span><input type="date" class="form-input" style="width:auto" value="${esc(_fin.to)}" onchange="finSet('to',this.value)">`:''}
-    ${sel('finLine',_fin.line,[['','All lines of business'],...lineOpts.map(l=>[l,l])],"finSet('line',this.value)")}
-    ${sel('finDateBy',_fin.dateBy,[['travel','By travel date'],['booked','By booking date']],"finSet('dateBy',this.value)")}
-    <input class="form-input" id="finQ" placeholder="Search customer, trip…" value="${esc(_fin.q)}" style="width:auto;min-width:170px" oninput="clearTimeout(window._finQ);window._finQ=setTimeout(()=>{_fin.q=this.value;renderAgencySubPage('finance');const i=$id('finQ');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},300)">
+  ${_fin.tf?.setup_needed?`<div class="ta-card fx-banner" id="finSetupBanner"><span style="font-size:22px">🧭</span><div style="flex:1;min-width:200px"><b>Set up Finance</b><div style="font-size:12px;color:var(--muted)">Pick your country, currency, financial year, VAT / GST and chart of accounts — GCC and India ready-made. Takes a minute.</div></div><button class="btn btn-primary" onclick="finSetupOpen()">Start setup</button></div>`:''}
+  <div class="fx-bar">
+    <div class="fx-seg" role="tablist" aria-label="Period">${periods.map(([k,l])=>`<button class="${_fin.period===k?'on':''}" data-finperiod="${k}" onclick="finSet('period','${k}')">${l}</button>`).join('')}</div>
+    ${_fin.period==='custom'?`<span class="fx-dates"><input type="date" class="form-input" value="${esc(_fin.from)}" onchange="finSet('from',this.value)"><span>→</span><input type="date" class="form-input" value="${esc(_fin.to)}" onchange="finSet('to',this.value)"></span>`:''}
+    <span style="flex:1"></span>
+    <div class="fx-seg sm" aria-label="Count by">${[['travel','✈️ Travel date'],['booked','📝 Booking date']].map(([k,l])=>`<button class="${_fin.dateBy===k?'on':''}" data-findate="${k}" onclick="finSet('dateBy','${k}')">${l}</button>`).join('')}</div>
+    <div class="fx-search"><span>🔍</span><input id="finQ" placeholder="Search customer, trip…" value="${esc(_fin.q)}" oninput="clearTimeout(window._finQ);window._finQ=setTimeout(()=>{_fin.q=this.value;renderAgencySubPage('finance');const i=$id('finQ');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},300)"></div>
   </div>
-  <div style="display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));margin-bottom:12px">
-    ${stat('Revenue',`${esc(cur)} ${finN(rev)}`,`${rows.length} trips &amp; services`,'accent')}
-    ${stat('Cost of sales',`${esc(cur)} ${finN(cost)}`,'suppliers, tickets, hotels…')}
-    ${stat('Gross profit',`${esc(cur)} ${finN(gp)}`,`${finPct(gp,rev)} margin`)}
-    ${_fin.line?'':stat('Office expenses',`${esc(cur)} ${finN(exp)}`,_fin.tf?'rent, salaries, utilities…':'from Trip Accounts')}
-    ${_fin.line?'':stat('Net profit',`${esc(cur)} ${finN(net)}`,from||to?`${esc(from||'…')} → ${esc(to||'…')}`:'all time',net<0?'bad':'')}
+  <div class="fx-chips" id="finLineChips" aria-label="Line of business"><button class="${_fin.line?'':'on'}" data-finline="" onclick="finSet('line','')">All lines <span>${allRows.length}</span></button>${lineOpts.map(l=>`<button class="${_fin.line===l?'on':''}" data-finline="${escAttr(l)}" onclick="finSet('line',this.dataset.finline)">${esc(l)} <span>${counts[l]||0}</span></button>`).join('')}</div>
+  <div class="fx-kpis${loading?' fx-loading':''}">
+    ${kpi('💵','Revenue',money(rev),`${rows.length} trips &amp; services`,p?finDelta(rev,p.rev):'',finSpark(revM,'#fff'),'accent')}
+    ${kpi('🧾','Cost of sales',money(cost),'suppliers, tickets, hotels',p?finDelta(cost,p.cost,false):'',finSpark(costM,'#94A3B8'))}
+    ${kpi('📈','Gross profit',money(gp),`${finPct(gp,rev)} margin`,p?finDelta(gp,p.gp):'',finSpark(gpM,'#059669'))}
+    ${_fin.line?'':kpi('🏢','Office expenses',money(exp),_fin.tf?'rent, salaries, utilities':'from Trip Accounts',p?finDelta(exp,p.exp,false):'')}
+    ${_fin.line?'':kpi('🏁','Net profit',money(net),p?'vs previous period':'',p?finDelta(net,p.net):'',finSpark(netM,net<0?'#DC2626':'#059669'),net<0?'bad':'good')}
   </div>
-  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">${views.map(([k,l])=>`<button class="btn ${_fin.view===k?'btn-primary':''}" data-finview="${k}" onclick="finSet('view','${k}')">${l}</button>`).join('')}</div>
+  <div class="fx-tabs">${views.map(([k,l])=>`<button class="${_fin.view===k?'on':''}" data-finview="${k}" onclick="finSet('view','${k}')">${l}</button>`).join('')}</div>
   ${body}
-  <div style="font-size:12px;color:var(--muted);margin-top:10px">${_fin.tfState==='loading'?'Loading recorded figures from Trip Accounts… ':''}${recorded?`${recorded} trip${recorded===1?' uses':'s use'} the real figures recorded in Trip Accounts; `:''}${_fin.uo?'Umrah trips come from Umrah Finance; ':''}the rest use quoted booking prices, Services fees and car rentals. Click a trip to open it where its money is kept. Record each trip's sale and supplier costs in 💼 Trip Accounts for exact profit.</div>`;
+  <div class="fx-note" style="margin-top:10px">${loading?'⏳ Loading recorded figures from Trip Accounts… ':''}${recorded?`${recorded} trip${recorded===1?' uses':'s use'} the real figures recorded in Trip Accounts; `:''}${_fin.uo?'Umrah trips come from Umrah Finance; ':''}the rest use quoted booking prices, Services fees and car rentals. Click any row to open it where its money is kept.</div></div>`;
 }
+const finNice=d=>{ if(!d) return '…'; try{ return new Date(d+'T00:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}); }catch(e){ return d; } };
+function finEmpty(){ return `<div class="fx-empty"><div style="font-size:34px">🗂️</div><b>Nothing in this period</b><div>Try a longer period${_fin.line?' or all lines of business':''}${_fin.q?' or clear the search':''}.</div>
+  <div style="margin-top:10px;display:flex;gap:6px;justify-content:center;flex-wrap:wrap">${_fin.period!=='all'?`<button class="btn" onclick="finSet('period','all')">Show all time</button>`:''}${_fin.line?`<button class="btn" onclick="finSet('line','')">All lines</button>`:''}</div></div>`; }
 
 /* ⬇️ Excel export in different formats */
 function finExportMenu(btn){
