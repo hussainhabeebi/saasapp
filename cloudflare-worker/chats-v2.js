@@ -997,10 +997,17 @@ export function chatsV2Transcript(rows, max=4000){
   return out;
 }
 export function chatsV2ParseSuggestions(text){
-  const t=String(text||'');
+  // The AI sometimes wraps the array in a ```json fence, or is cut off before the closing bracket:
+  // take the quoted strings, never the fence or bracket lines themselves (they showed as "[json]").
+  const t=String(text||'').replace(/```[a-z]*\s*/gi, '').trim();
+  const clean=a=>a.map(x=>String(x||'').trim()).filter(x=>x&&!/^[\[\]{}(),"'`\s]*(json)?[\[\]{}(),"'`\s]*$/i.test(x)).slice(0,3).map(x=>x.slice(0,500));
   const m=t.match(/\[[\s\S]*\]/);
-  if(m){ try{ const a=JSON.parse(m[0]); if(Array.isArray(a)) return a.map(x=>String(x||'').trim()).filter(Boolean).slice(0,3).map(x=>x.slice(0,500)); }catch(e){} }
-  return t.split('\n').map(x=>x.replace(/^\s*(?:[-*•]|\d+[.)])\s*/,'').replace(/^"|"$/g,'').trim()).filter(Boolean).slice(0,3).map(x=>x.slice(0,500));
+  if(m){ try{ const a=JSON.parse(m[0]); if(Array.isArray(a)) return clean(a); }catch(e){} }
+  if(/^\s*\[/.test(t)){
+    const q=[...t.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(x=>{ try{ return JSON.parse(`"${x[1]}"`); }catch(e){ return x[1]; } });
+    if(q.length) return clean(q);
+  }
+  return clean(t.split('\n').map(x=>x.replace(/^\s*(?:[-*•]|\d+[.)])\s*/,'').replace(/^"|",?$/g,'').trim()));
 }
 async function aiCached(env, key, make){
   const hit=await env.DB.prepare('SELECT value FROM chat_ai_cache WHERE key=?').bind(key).first().catch(()=>null);

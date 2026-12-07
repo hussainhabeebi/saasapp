@@ -1092,15 +1092,20 @@ async function downloadMedia(btn){const url=btn.dataset.dl,name=btn.dataset.name
 const PLACEHOLDER_RE=/^\(sent (a photo|a file|\d+ photos\/files|photos\/files)\)/;
 async function restoreMedia(btn){
  const lead=current;if(!lead)return;const phone=String(lead.Phone||'').replace(/\D/g,'');
- if(!phone)return toast('This lead has no phone number');
  btn.disabled=true;btn.textContent='Loading…';
+ const post=(path,body)=>apiJson(WORKER+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ let added=0,looked=0;
  try{
-  const d=await apiJson(WORKER+'/inbox-pro/direct/restore-lead',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone})});
-  if(!d.phone_found){toast('Not found on Leadvyne direct — trying the full history…');return loadFullHistory()}
-  const st=d.stats||{};toast(st.added?`Added ${st.added} missing message${st.added>1?'s':''} to this chat`:'Nothing missing was found on WhatsApp for this chat');
+  // 1) Leadvyne direct (WhatsApp messages Leadvyne received itself), 2) Chatwoot's copy of the chat.
+  if(phone){try{const d=await post('/inbox-pro/direct/restore-lead',{phone});looked++;added+=Number(d.stats?.added)||0}catch{}}
+  if(!added){try{const d=await post('/chats/history-import',{lead_id:Number(lead.Id)});looked++;added+=Number(d.added)||0}catch{}}
   await refreshMessages(lead);
- }catch(e){toast('Could not load: '+e.message)}
- finally{if(btn.isConnected){btn.disabled=false;btn.textContent='↻ Load the photo/file'}}
+  const still=hist(lead).some(m=>!isOut(m)&&!attachmentsOf(m).length&&PLACEHOLDER_RE.test(String(bodyOf(m)||'').trim()));
+  toast(added&&!still?`Loaded ${added} missing message${added>1?'s':''} into this chat`
+   :added?`Loaded ${added} missing message${added>1?'s':''} — some photos/files are still missing`
+   :looked?'This photo/file is not stored on WhatsApp direct or Chatwoot any more — ask the customer to send it again'
+   :'Could not reach WhatsApp to load it — try again in a moment');
+ }finally{if(btn.isConnected){btn.disabled=false;btn.textContent='↻ Load the photo/file'}}
 }
 function attHtml(a){
  const url=esc(a.url||'');

@@ -57,3 +57,20 @@ test('the "(sent a photo)" line left by an old burst goes once its photo is rest
   const left=(await rows(env, 42)).map(r=>r.content);
   assert.deepEqual(left, ['', '(sent a photo) please check']); // the typed words stay
 });
+
+test('"(sent a file)" stays while only a photo is near it, and goes once the file is back', async ()=>{
+  const {chatsDropMediaPlaceholders}=await import('./worker.js');
+  const env=await setup();
+  const c={Id:7};
+  const at=Date.now()-3*60*60*1000;
+  const ins=(ts, content, attachment)=>env.DB.prepare('INSERT INTO lead_messages (lead_id, client_id, role, content, ts, attachment) VALUES (?,?,?,?,?,?)').bind(43, 7, 'user', content, new Date(ts).toISOString(), attachment).run();
+  await ins(at+20000, '(sent a file)', '{}');
+  await ins(at+5000, '', JSON.stringify({kind:'image', url:'https://x/p.jpg'}));
+  assert.equal(await chatsDropMediaPlaceholders(env, 43), 0);
+  const r=await IP_DEPS.mirrorMessage(env, c, {dir:'in', phone:'971500000000', content:'', kind:'document', at, lead_id:43, msg_id:900000000201,
+    media:{type:'document', url:'https://w.test/inbox-pro/media/7.D1.sig', filename:'visa.pdf'}});
+  assert.equal(r.added, true);
+  const got=await rows(env, 43);
+  assert.deepEqual(got.map(x=>x.content), ['', '']);
+  assert.deepEqual(got.map(x=>JSON.parse(x.attachment).kind).sort(), ['document', 'image']);
+});

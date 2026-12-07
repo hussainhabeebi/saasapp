@@ -3815,6 +3815,29 @@ async function chatwootContactConversationIds(c, lead){
   }
   return [...ids].slice(0, CW_HISTORY_MAX_CONVS);
 }
+// "(sent a photo)" / "(sent a file)" / "(sent 3 photos/files)" rows were written when the photo or
+// file itself did not reach the Chats thread. Once the real one is back (Inbox Pro restore, Chatwoot
+// history), the placeholder goes — only when the right kind and number of files sit next to it.
+export const MEDIA_PLACEHOLDER_RE=/^\(sent (a photo|a file|(\d+) photos\/files|photos\/files)\)$/;
+export async function chatsDropMediaPlaceholders(env, leadId){
+  const {results}=await env.DB.prepare(`SELECT id, ts, content FROM lead_messages WHERE lead_id=? AND role='user' AND (attachment IS NULL OR attachment='' OR attachment='{}') AND content LIKE '(sent %' ORDER BY ts DESC LIMIT 50`)
+    .bind(Number(leadId)).all().catch(()=>({results:[]}));
+  let dropped=0;
+  for(const r of results||[]){
+    const m=String(r.content||'').trim().match(MEDIA_PLACEHOLDER_RE);
+    const at=Date.parse(r.ts||'');
+    if(!m||!Number.isFinite(at)) continue;
+    // The files come in before the bot's turn writes the placeholder (it waits for the burst to end).
+    const {results:near}=await env.DB.prepare(`SELECT attachment FROM lead_messages WHERE lead_id=? AND role='user' AND attachment IS NOT NULL AND attachment NOT IN ('','{}') AND ts>=? AND ts<=?`)
+      .bind(Number(leadId), new Date(at-10*60000).toISOString(), new Date(at+2*60000).toISOString()).all().catch(()=>({results:[]}));
+    const kinds=(near||[]).map(x=>{ try{ return String(JSON.parse(x.attachment||'{}')?.kind||''); }catch(e){ return ''; } }).filter(Boolean);
+    const ok=m[1]==='a photo'?kinds.includes('image'):m[1]==='a file'?kinds.some(k=>k!=='image'):kinds.length>=(Number(m[2])||1);
+    if(!ok) continue;
+    await env.DB.prepare('DELETE FROM lead_messages WHERE id=?').bind(r.id).run().catch(()=>{});
+    dropped++;
+  }
+  return dropped;
+}
 // force: run again even if done before (Chats → "Load full history"), at most once a minute.
 export async function chatsImportChatwootHistory(env, c, clientId, lead, {force=false}={}){
   if(!env?.DB||!Number(lead?.Id)||!c?.chatwoot_base||!c?.chatwoot_account_id||!c?.chatwoot_token) return {added:0, skipped:'not-configured'};
@@ -3851,6 +3874,7 @@ export async function chatsImportChatwootHistory(env, c, clientId, lead, {force=
       if(!isFinite(before)) break;
     }
   }
+  if(added||force) await chatsDropMediaPlaceholders(env, leadId).catch(()=>0);
   await env.DB.prepare('UPDATE lead_history_import SET added=added+?, convs=? WHERE lead_id=?').bind(added, convIds.length, leadId).run().catch(()=>{});
   return {added, conversations:convIds.length};
 }
@@ -47720,10 +47744,7 @@ export const IP_DEPS={
       landed=await isLanded();
     }
     // The "(sent a photo)" line a burst used to leave in place of the photos goes once a real one is back.
-    if(landed&&role==='user'&&m.media) await env.DB.prepare(`SELECT id, content FROM lead_messages WHERE lead_id=? AND role='user' AND ts>=? AND ts<=? AND (attachment IS NULL OR attachment='' OR attachment='{}')`)
-      .bind(Number(leadId), new Date(m.at-60000).toISOString(), new Date(m.at+10*60000).toISOString()).all()
-      .then(({results})=>Promise.all((results||[]).filter(r=>/^\(sent (a photo|a file|\d+ photos\/files|photos\/files)\)$/.test(String(r.content||'').trim()))
-        .map(r=>env.DB.prepare('DELETE FROM lead_messages WHERE id=?').bind(r.id).run()))).catch(()=>{});
+    if(landed&&role==='user'&&m.media) await chatsDropMediaPlaceholders(env, leadId).catch(()=>0);
     return {...out, added:!!landed, ...(landed?{}:{error:'Could not write to the Chats thread'})};
   },
   // How long the bot waits for the customer to finish a burst of messages before answering.
