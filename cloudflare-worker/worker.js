@@ -35271,23 +35271,27 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
   // text, and so does anything Sarvam can't produce within 10 seconds.
   if(mediaType==='voice'){
     let textWhy='';
-    if(imageUrl) textWhy='Reply has a photo — sent as text';
-    else if(quickReplies && quickReplies.length) textWhy='Reply has buttons — sent as text';
-    else{
+    // A reply with buttons or a photo: the voice note goes first, then the same reply as usual
+    // (text with its buttons / the photo with its caption) so the customer can still tap or see it.
+    // Before, these went as text only — and most answers carry "Ask another question / Talk to our
+    // team" buttons, so voice notes almost never got a voice reply.
+    const alsoSend=imageUrl?'photo':(quickReplies && quickReplies.length)?'buttons':'';
+    {
       const voiceStart=Date.now();
       const voice=await engineLiveVoiceAudio(env, c, clientId, finalText, langCode||c.language||'en');
       const voiceMs=Date.now()-voiceStart;
       textWhy='Voice not ready within 10 seconds (or unsupported language) — sent as text';
       if(voice?.audio){
-        const caption=voice.fullTextToo?'':engineExtractLinkPriceCaption(finalText);
+        const caption=(voice.fullTextToo||alsoSend)?'':engineExtractLinkPriceCaption(finalText);
         const sentVoice=await engineSendChatwootAudioReply(env, c, clientId, convId, voice.audio, caption, null)
           .catch(e=>{ reportOpsError(env,'voice reply send failed — sending text',e,{clientId}).catch(()=>{}); return false; });
         botTrace(c,'voice_reply',{provider:voice.provider, key:voice.keySource||'', sent:!!sentVoice});
         if(sentVoice){
-          await voiceLogEvent(env, c, clientId, convId, 'voice_reply', {text:finalText, provider:voice.provider, ms:voiceMs, detail:voice.fullTextToo?'Long answer — short voice note plus the full text':''});
+          const both=alsoSend==='buttons'?'Voice note plus the text with its buttons':alsoSend==='photo'?'Voice note plus the photo':voice.fullTextToo?'Long answer — short voice note plus the full text':'';
+          await voiceLogEvent(env, c, clientId, convId, 'voice_reply', {text:finalText, provider:voice.provider, ms:voiceMs, detail:both});
           await botLogReply(env, c, clientId, convId, finalText, {kind:'voice'});
-          engineBpRememberSent(convId, finalText);
-          if(!voice.fullTextToo) return true;
+          // The text that follows is the same answer — it must not be dropped as "already sent".
+          if(!voice.fullTextToo && !alsoSend){ engineBpRememberSent(convId, finalText); return true; }
           textWhy='';
         }else textWhy='Voice note could not be sent — sent as text';
       }
@@ -35295,7 +35299,7 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
     if(textWhy && ENGINE_TTS_LAST_ERROR.at>=Date.now()-15000 && /^Voice not ready/.test(textWhy)) textWhy=`${ENGINE_TTS_LAST_ERROR.why} — sent as text`;
     if(textWhy && !String(c.sarvam_api_key||'').trim()) textWhy='No Sarvam key saved in Settings → Voice — sent as text';
     if(textWhy) await voiceLogEvent(env, c, clientId, convId, 'text_reply', {text:finalText, detail:textWhy});
-    await logEngineSkip(env, clientId, BOT_TRACES.get(c)?.turn?.phone||null, convId, 'voice-reply', textWhy||'Voice note sent').catch(()=>{});
+    await logEngineSkip(env, clientId, BOT_TRACES.get(c)?.turn?.phone||null, convId, 'voice-reply', textWhy||(alsoSend?`Voice note sent, then the ${alsoSend==='photo'?'photo':'text with its buttons'}`:'Voice note sent')).catch(()=>{});
   }
   if(bp.split_messages && !imageUrl){
     // 🧠 Understand previous answers: a part that repeats an earlier part, or a message this chat
