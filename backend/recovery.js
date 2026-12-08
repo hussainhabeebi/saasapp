@@ -288,7 +288,18 @@ async function sendTemplateMessage(client, convId, templateName, leadName) {
 // template content type, so a lead outside the 24h session window always gets its approved text
 // template regardless of this toggle.
 const TTS_LANG_MAP = { en: 'en-IN', ml: 'ml-IN', hi: 'hi-IN', ta: 'ta-IN', te: 'te-IN', kn: 'kn-IN', bn: 'bn-IN', gu: 'gu-IN', mr: 'mr-IN', pa: 'pa-IN', or: 'od-IN' };
-const TTS_SPEAKER = 'anushka'; // bulbul:v2's default female voice — see worker.js's ENGINE_TTS_SPEAKER comment
+const TTS_SPEAKER = 'anushka'; // see worker.js's ENGINE_TTS_SPEAKER comment
+// Sarvam retired bulbul:v2 (Dec 2026) — same model and retry ladder as worker.js's
+// ENGINE_TTS_MODEL / engineSarvamTtsRetryBody.
+const TTS_MODEL = process.env.SARVAM_TTS_MODEL || 'bulbul:v3';
+function sarvamTtsRetryBody(body, status, errText = '') {
+  if (status !== 400 && status !== 422) return null;
+  const named = String(errText || '').match(/use\s+'([^']+)'\s+instead/i)?.[1];
+  if (named && named !== body.model) return { ...body, model: named };
+  if ('speaker' in body) { const { speaker, ...rest } = body; return rest; }
+  if ('speech_sample_rate' in body) { const { speech_sample_rate, ...rest } = body; return rest; }
+  return null;
+}
 
 function extractLinkPriceCaption(text) {
   const links = [...new Set(text.match(/https?:\/\/\S+/g) || [])];
@@ -303,12 +314,20 @@ function extractLinkPriceCaption(text) {
 async function sarvamTts(text, targetLangCode, apiKey = SARVAM_API_KEY) {
   if (!apiKey || !text || !targetLangCode) return null;
   try {
-    const r = await fetch('https://api.sarvam.ai/text-to-speech', {
-      method: 'POST',
-      headers: { 'api-subscription-key': apiKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: text.slice(0, 500), target_language_code: targetLangCode, speaker: TTS_SPEAKER, model: 'bulbul:v2', speech_sample_rate: 16000, output_audio_codec: 'opus' }),
-    });
-    if (!r.ok) { console.warn(`  [sarvamTts] HTTP ${r.status}`); return null; }
+    let reqBody = { text: text.slice(0, 500), target_language_code: targetLangCode, speaker: TTS_SPEAKER, model: TTS_MODEL, speech_sample_rate: 16000, output_audio_codec: 'opus' };
+    let r;
+    for (let tries = 0; ; tries++) {
+      r = await fetch('https://api.sarvam.ai/text-to-speech', {
+        method: 'POST',
+        headers: { 'api-subscription-key': apiKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify(reqBody),
+      });
+      if (r.ok) break;
+      const errText = await r.text().catch(() => '');
+      const next = tries < 3 ? sarvamTtsRetryBody(reqBody, r.status, errText) : null;
+      if (!next) { console.warn(`  [sarvamTts] HTTP ${r.status}: ${errText.slice(0, 200)}`); return null; }
+      reqBody = next;
+    }
     const data = await r.json().catch(() => ({}));
     const b64 = data?.audios?.[0];
     if (!b64) return null;
