@@ -16,7 +16,8 @@ beforeEach(()=>{
     if(url.startsWith('https://cw.test') && /\/messages$/.test(url) && method==='POST'){
       const fd=init.body instanceof FormData?init.body:null;
       if(fd && fd.get('content_type')==='input_select') sends.push({kind:'text', body:{content:fd.get('content'), items:fd.get('content_attributes')}});
-      else if(fd) sends.push({kind:'voice'});
+      else if(fd && [...fd.keys()].some(k=>/^attachments/.test(k))) sends.push({kind:'voice'});
+      else if(fd) sends.push({kind:'text', body:{content:fd.get('content')}});
       else sends.push({kind:'text', body:JSON.parse(init.body)});
       return ok({id:sends.length});
     }
@@ -42,4 +43,18 @@ test('voice note + buttons → voice first, then the text with its buttons', asy
 test('voice note, plain answer → voice note only', async()=>{
   await engineDeliverReply(env, {...c}, '3', 55, 'ശരി, ഞങ്ങൾ സഹായിക്കാം.', {mediaType:'voice', langCode:'ml'});
   assert.deepEqual(sends.map(s=>s.kind), ['voice']);
+});
+
+test('a flow answering a voice note (Air India sends as text): the first reply is voice, the rest text', async()=>{
+  const cv={...c, _voiceOnce:{used:false, phone:'971500000000'}};
+  await engineDeliverReply(env, cv, '3', 55, 'ദുബായിൽ നിന്ന് കോഴിക്കോട്ടേക്ക് എപ്പോഴാണ് യാത്ര?', {mediaType:'text', langCode:'ml'});
+  await engineDeliverReply(env, cv, '3', 55, 'Please choose a date.', {mediaType:'text', langCode:'ml'});
+  assert.equal(cv._voiceOnce.used, true);
+  assert.deepEqual(sends.map(s=>s.kind), ['voice','text']);
+});
+
+test('no voice note this turn → the flow\'s replies stay text', async()=>{
+  await engineDeliverReply(env, {...c}, '3', 55, 'Please choose a date.', {mediaType:'text', langCode:'ml'});
+  assert.deepEqual(sends.map(s=>s.kind), ['text']);
+  assert.equal(tts, 0);
 });
