@@ -11,7 +11,7 @@
   const LABEL={ok:'Healthy', warn:'Needs Attention', fail:'Critical'};
   const BADGE={ok:'green', warn:'warn', fail:'red', off:'gray'};
   const ORDER={fail:0, warn:1, ok:2, off:3};
-  const CATS=[['integration','Integration Health'],['crm','CRM Functionality'],['chatbot','AI Chatbot Health'],['automation','Automation Health'],['database','Database Health']];
+  const CATS=[['integration','Integration Health'],['crm','CRM Functionality'],['chatbot','AI Chatbot Health'],['automation','Automation Health'],['database','Database Health'],['reliability','Reliability (Service Targets)']];
   const CAT_ALIAS={sheets:'integration', core:'automation'};
   const TRIGGER={daily:'Automatic (daily)', manual:'Manual', admin:'Run by support'};
 

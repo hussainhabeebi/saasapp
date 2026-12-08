@@ -157,3 +157,18 @@ test('Chat Quality Scores lists the weakest chats with a link to open each one',
   // Only https links are shown.
   await expect(list.locator('a[href^="javascript:"]')).toHaveCount(0);
 });
+
+test('Reliability (Service Targets) section lists the Phase 2 checks with their details', async ({ page }) => {
+  const REL = { ...REPORT, id: 14, results: [
+    res('slo_reply_time', 'Reply-time target (99% within 30 s)', 'reliability', 'warn', '97.5% of 80 repl(ies) within 30 s in the last 24 h · target 99%', { hint: 'Replies are slower than the target.' }),
+    res('scheduled_jobs', 'Scheduled jobs', 'reliability', 'fail', '1 of 5 schedule(s) need a look', { items: [{ label: 'Every minute (broadcasts, inbox, pending leads, morning report)', detail: 'late — last ran 30 min ago' }] }),
+    res('platform_errors', 'Platform errors (24 h)', 'reliability', 'ok', 'No platform errors in the last 24 hours'),
+  ] };
+  await boot(page, { reports: [REL] });
+  const list = page.locator('#intHealthList');
+  await expect(list).toContainText('Reliability (Service Targets)');
+  await expect(list).toContainText('Reply-time target (99% within 30 s)');
+  await expect(list).toContainText('97.5% of 80 repl(ies) within 30 s');
+  await expect(list).toContainText('late — last ran 30 min ago');
+  await expect(list).toContainText('Platform errors (24 h)');
+});

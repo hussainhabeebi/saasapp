@@ -98,7 +98,7 @@ export function opsHealthResult(rows=[], {hours=24}={}){
 
 // The 02:00 UTC daily WhatsApp digest: each account's health status plus its platform errors.
 // clients: [{id, name, status:'ok'|'warn'|'fail'|'', failed, warnings, errors}]
-export function opsDigestText({clients=[], platformErrors=0, now=new Date()}={}){
+export function opsDigestText({clients=[], platformErrors=0, extraLines=[], now=new Date()}={}){
   const list=clients.filter(Boolean);
   const bad=list.filter(c=>c.status==='fail'||c.status==='warn'||c.errors>0)
     .sort((a,b)=>({fail:0, warn:1}[a.status]??2)-({fail:0, warn:1}[b.status]??2)||(b.errors||0)-(a.errors||0));
@@ -108,6 +108,7 @@ export function opsDigestText({clients=[], platformErrors=0, now=new Date()}={})
     `Accounts checked: ${list.length} · ✅ ${count('ok')} healthy · ⚠️ ${count('warn')} need attention · ❌ ${count('fail')} critical`,
   ];
   if(platformErrors) lines.push(`Platform errors (not tied to one account), last 24 h: ${platformErrors}`);
+  for(const l of extraLines) if(l) lines.push(String(l));
   if(!bad.length) lines.push('', 'All accounts healthy, no platform errors in the last 24 h.');
   else{
     lines.push('');
