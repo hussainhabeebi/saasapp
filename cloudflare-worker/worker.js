@@ -22,6 +22,7 @@ import {H3_NAV,H3_OTHER_LOCATION,h3IsStyle,h3LocationStepOn,h3LocKey,h3Locations
 import {ceoHandleRoute,ceoRunForAllClients} from './ceo-bot.js';
 import {FOUR_L_STYLE,FOUR_L_MAX_PHOTOS,fourLProductSizes,fourLAskedSizes,fourLStripSizes,fourLSizeCheck,fourLSizeReply,fourLSizeLabels,fourLProductsWithSizes,fourLProductsNamedIn,fourLProductImages,fourLPhotoCaption,fourLCardText,fourLFindProducts,fourLDedupeItems,fourLVariantTitle,fourLProductCard,fourLCheckoutText,fourLIsStyle,ecomStyleIsBabyCare,fourLDecide,fourLHandoffText,fourLExtraKeywords,fourLAgentLabel} from './four-l.js';
 import {buildHealthReport,healthOverall,healthRecurringIssues,healthCriticalAlerts,healthSummaryLine} from './health-report.js';
+import {OPS_KEEP_DAYS,OPS_WA_REPEAT_MS,OPS_WA_MAX_PER_HOUR,OPS_WA_TEMPLATE,CLIENT_HEALTH_WA_TEMPLATE,opsClientIdOf,opsFingerprint,opsFirstLine,opsTemplateParam,opsAlertText,opsHealthResult,opsDigestText,opsReportDueDay,clientHealthParams,clientHealthText} from './ops-events.js';
 import {rzpHandleRoute,logBillingEvent,guessPlanTier,isLegacyPricingClient} from './razorpay-billing.js';
 import {billingPortalHandleRoute} from './billing-portal.js';
 import {aiReplyGate,aiReplyEnrollNew,aiReleaseChannel,aiCanTurnOnChannel,aiReplyStatus,aiAdminAction,aiAdminLog,aiReplyOverview} from './ai-reply-access.js';
@@ -557,6 +558,8 @@ async function reportOpsError(env, context, error, extra){
   const detail=error?.stack||error?.message||String(error);
   const message=`Leadvyne platform error — ${context}${extra?` (${JSON.stringify(extra)})`:''}\n${detail}`;
   console.error(message);
+  // Phase 1 monitoring: stored per client (Health Check → Platform errors) and sent to WhatsApp.
+  await opsRecord(env, context, error, extra).catch(()=>{});
   try{
     if(env.OPS_ALERT_WEBHOOK_URL){
       await fetch(env.OPS_ALERT_WEBHOOK_URL, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({text:message})});
@@ -573,6 +576,215 @@ async function reportOpsError(env, context, error, extra){
       });
     }
   }catch(e){}
+}
+
+/* ── Ops events (ops-events.js) — Phase 1 monitoring ──
+   Every reportOpsError call is also:
+     1. stored in D1 ops_events (kept OPS_KEEP_DAYS), with the client it happened for, so each
+        client's Health Check shows a "Platform errors (24 h)" check with the errors grouped;
+     2. sent to the operator's WhatsApp (OPS_ALERT_WHATSAPP, e.g. "919744250000") from the
+        WhatsApp number of one Leadvyne account (OPS_WA_CLIENT_ID, or the one chosen in Admin →
+        Clients → Alerts). The same error is sent at most once per hour, and at most
+        OPS_WA_MAX_PER_HOUR alerts go out per hour in total.
+   WhatsApp only delivers free text within 24 h of the recipient's last message to that number, so
+   the leadvyne_ops_alert and leadvyne_client_health templates are created automatically on the
+   sending account; once Meta approves them, messages go out as templates (text until then). Nothing here ever throws, and nothing here
+   calls reportOpsError (that would loop). */
+const OPS_KV_SENDER='ops_wa_sender_client', OPS_KV_TEMPLATE='ops_wa_template', OPS_KV_CLIENT_TEMPLATE='ops_wa_client_template';
+const _opsReady=new WeakMap(), _opsLastSent=new Map(), _opsNames=new Map();
+let _opsBusy=0;
+async function opsEnsure(env){
+  if(!env?.DB) return false;
+  if(!_opsReady.has(env.DB)) _opsReady.set(env.DB, (async()=>{
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS ops_events (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, context TEXT NOT NULL, message TEXT, fingerprint TEXT NOT NULL, extra_json TEXT)`).run();
+    await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_ops_events_client ON ops_events(client_id, created_at)`).run();
+    return true;
+  })().catch(()=>{ _opsReady.delete(env.DB); return false; }));
+  return _opsReady.get(env.DB);
+}
+const opsHash=s=>{ let h=5381; for(let i=0;i<s.length;i++) h=((h<<5)+h+s.charCodeAt(i))|0; return (h>>>0).toString(36); };
+const opsTo=env=>String(env?.OPS_ALERT_WHATSAPP||'').replace(/\D/g,'').replace(/^00/,'');
+async function opsKvGet(env, key){ try{ return env?.MATRI_CACHE?await env.MATRI_CACHE.get(key):null; }catch(e){ return null; } }
+async function opsKvPut(env, key, val, ttl){ try{ if(env?.MATRI_CACHE) await env.MATRI_CACHE.put(key, String(val), ttl?{expirationTtl:ttl}:undefined); }catch(e){} }
+async function opsClientName(env, cid){
+  if(!cid) return '';
+  if(_opsNames.has(cid)) return _opsNames.get(cid);
+  const c=await getClientById(env, cid).catch(()=>null);
+  const name=String(c?.client_name||c?.business_name||'');
+  _opsNames.set(cid, name);
+  return name;
+}
+async function opsRecord(env, context, error, extra){
+  try{
+    const cid=opsClientIdOf(extra);
+    const message=opsFirstLine(error);
+    const fingerprint=opsFingerprint(context, message);
+    const ts=new Date().toISOString();
+    if(await opsEnsure(env)){
+      let extraJson=null; try{ extraJson=extra?JSON.stringify(extra).slice(0, 1000):null; }catch(e){}
+      await env.DB.prepare(`INSERT INTO ops_events (client_id, created_at, context, message, fingerprint, extra_json) VALUES (?,?,?,?,?,?)`)
+        .bind(cid, ts, String(context||'').slice(0, 300), message, fingerprint, extraJson).run().catch(()=>{});
+    }
+    // No WhatsApp while this isolate is already sending one: an error raised by the send itself
+    // must not trigger another send (it is still stored above).
+    if(!opsTo(env) || _opsBusy>0) return;
+    // Throttle: once per hour per distinct error (memory first, then KV shared by every instance).
+    const fpKey=`${cid}|${fingerprint}`;
+    const last=_opsLastSent.get(fpKey)||0;
+    if(Date.now()-last<OPS_WA_REPEAT_MS) return;
+    const kvKey=`ops_wa_fp:${opsHash(fpKey)}`;
+    if(await opsKvGet(env, kvKey)) { _opsLastSent.set(fpKey, Date.now()); return; }
+    const hourKey=`ops_wa_hour:${ts.slice(0, 13)}`;
+    const sentThisHour=Number(await opsKvGet(env, hourKey))||0;
+    if(sentThisHour>=OPS_WA_MAX_PER_HOUR) return;
+    _opsLastSent.set(fpKey, Date.now());
+    await opsKvPut(env, kvKey, '1', Math.ceil(OPS_WA_REPEAT_MS/1000));
+    await opsKvPut(env, hourKey, sentThisHour+1, 2*3600);
+    _opsBusy++;
+    let name=''; try{ name=await opsClientName(env, cid); }catch(e){} finally{ _opsBusy--; }
+    await opsSendWhatsapp(env, opsAlertText({context, message, clientId:cid, clientName:name, ts}));
+  }catch(e){ console.error('[ops] record failed', e?.message); }
+}
+// The Leadvyne account whose WhatsApp number sends the alerts, and its Meta credentials.
+async function opsSender(env){
+  const cid=Number(env?.OPS_WA_CLIENT_ID||await opsKvGet(env, OPS_KV_SENDER))||0;
+  if(!cid) return {error:'No sender account: choose the Leadvyne account whose WhatsApp sends alerts (Admin → Clients → 🔔 Alerts), or set OPS_WA_CLIENT_ID.'};
+  const c=await getClientById(env, cid).catch(()=>null);
+  if(!c) return {error:`Sender account #${cid} not found`};
+  const creds=await resolveOrDetectMetaCredentials(env, c, cid, {}).catch(()=>null);
+  if(!creds?.wa_token||!creds?.wa_phone_id) return {error:`Sender account #${cid} has no WhatsApp (Meta Cloud API) connected`};
+  return {c, cid, creds};
+}
+async function opsGraphSend(env, creds, to, msg){
+  const r=await fetch(`https://graph.facebook.com/${env.META_GRAPH_VERSION||'v18.0'}/${creds.wa_phone_id}/messages`, {
+    method:'POST', headers:{Authorization:`Bearer ${creds.wa_token}`, 'Content-Type':'application/json'},
+    body:JSON.stringify({messaging_product:'whatsapp', to, ...msg})});
+  const data=await r.json().catch(()=>({}));
+  return r.ok?{ok:true, detail:data?.messages?.[0]?.id||'sent'}:{ok:false, detail:data?.error?.message||'HTTP '+r.status};
+}
+// Sends one alert/report: as the template (params in {{1}}… order) when one is set up, falling back
+// to plain text when the template send is refused (e.g. Meta hasn't approved it yet).
+async function opsSendWhatsapp(env, text, {to=opsTo(env), template=null, params=null}={}){
+  if(!to) return {ok:false, detail:'OPS_ALERT_WHATSAPP is not set'};
+  _opsBusy++;
+  try{
+    const s=await opsSender(env);
+    if(s.error){ console.error('[ops] whatsapp alert not sent:', s.error); return {ok:false, detail:s.error}; }
+    const tpl=template||String(env.OPS_WA_TEMPLATE||await opsKvGet(env, OPS_KV_TEMPLATE)||'');
+    const ps=params||[opsTemplateParam(text)];
+    let out=null;
+    if(tpl){
+      out=await opsGraphSend(env, s.creds, to, {type:'template', template:{name:tpl, language:{code:'en'}, components:[{type:'body', parameters:ps.map(t=>({type:'text', text:t}))}]}});
+      if(out.ok) return {...out, via:'template'};
+      console.error('[ops] template send refused, sending as text:', out.detail);
+    }
+    out=await opsGraphSend(env, s.creds, to, {type:'text', text:{body:String(text).slice(0, 4096), preview_url:false}});
+    if(!out.ok) console.error('[ops] whatsapp alert failed:', out.detail);
+    return {...out, via:'text'};
+  }catch(e){ return {ok:false, detail:e?.message||String(e)}; }
+  finally{ _opsBusy--; }
+}
+// Creates the alert and client-report templates on the sending account's WABA once (no button
+// needed). Remembered in KV; an already-existing template counts as created.
+async function opsEnsureTemplates(env){
+  const s=await opsSender(env);
+  if(s.error||!s.creds?.waba_id) return;
+  for(const [preset, key] of [[OPS_WA_TEMPLATE, OPS_KV_TEMPLATE], [CLIENT_HEALTH_WA_TEMPLATE, OPS_KV_CLIENT_TEMPLATE]]){
+    if(await opsKvGet(env, key)) continue;
+    const res=await createPresetWaTemplate(env, s.c, s.cid, preset).catch(()=>null);
+    if(res?.status===200) await opsKvPut(env, key, preset.name);
+    else console.error('[ops] could not create template', preset.name, await res?.text?.().catch(()=>''));
+  }
+}
+// 08:00 UAE, from the every-minute cron: once a day (a D1 row per UAE date is the lock), the
+// all-accounts summary, then one report per client, to OPS_ALERT_WHATSAPP only.
+async function opsMorningReports(env, {force=false}={}){
+  const day=force?new Date(Date.now()+4*3600000).toISOString().slice(0, 10):opsReportDueDay(new Date());
+  if(!day||!opsTo(env)||!await opsEnsure(env)) return {ok:false, detail:'not due'};
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS ops_report_runs (day TEXT PRIMARY KEY, started_at TEXT NOT NULL)`).run();
+  if(!force){
+    const ins=await env.DB.prepare(`INSERT OR IGNORE INTO ops_report_runs (day, started_at) VALUES (?,?)`).bind(day, new Date().toISOString()).run();
+    if(!ins?.meta?.changes) return {ok:false, detail:'already sent'};
+  }
+  await opsEnsureTemplates(env).catch(()=>{});
+  const clientTpl=String(await opsKvGet(env, OPS_KV_CLIENT_TEMPLATE)||'');
+  const reports=[];
+  for(let page=1; page<=50; page++){
+    const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records?limit=200&offset=${(page-1)*200}&fields=Id,client_name,business_name,active`);
+    if(!r.ok) break;
+    const rows=(await r.json().catch(()=>({})))?.list||[];
+    for(const c of rows){
+      if(c.active==='No') continue;
+      const [report]=(await healthReportsList(env, c.Id, 1).catch(()=>[])).slice(-1);
+      const errs=await opsEventsForClient(env, c.Id, 24).catch(()=>[]);
+      const kinds=[...new Set(errs.map(e=>e.context))];
+      reports.push({c, report, errs, kinds, name:`${c.client_name||c.business_name||'Client'} (#${c.Id})`});
+    }
+    if(rows.length<200) break;
+  }
+  // Client list unavailable (NocoDB down): free today's lock so the next minute tries again.
+  if(!reports.length){
+    if(!force) await env.DB.prepare(`DELETE FROM ops_report_runs WHERE day=?`).bind(day).run().catch(()=>{});
+    return {ok:false, detail:'Could not load the client list — will retry'};
+  }
+  const since=new Date(Date.now()-86400000).toISOString();
+  const pf=await env.DB.prepare(`SELECT COUNT(*) AS n FROM ops_events WHERE client_id=0 AND created_at>=?`).bind(since).first().catch(()=>null);
+  const summary=opsDigestText({platformErrors:Number(pf?.n)||0, clients:reports.map(x=>({id:x.c.Id, name:x.c.client_name||x.c.business_name||'', status:x.report?.status||'',
+    failed:x.report?.totals?.failed||0, warnings:x.report?.totals?.warnings||0, errors:x.errs.length}))});
+  await opsSendWhatsapp(env, summary);
+  let sent=0;
+  for(const x of reports){
+    const args={clientName:x.name, report:x.report, errors:x.errs.length, errorKinds:x.kinds};
+    const out=await opsSendWhatsapp(env, clientHealthText(args), {template:clientTpl||null, params:clientHealthParams(args)});
+    if(out.ok) sent++;
+  }
+  return {ok:true, day, clients:reports.length, sent};
+}
+export async function opsEventsForClient(env, clientId, hours=24){
+  if(!await opsEnsure(env)) return [];
+  const since=new Date(Date.now()-hours*3600000).toISOString();
+  const {results}=await env.DB.prepare(`SELECT context, message, fingerprint, created_at FROM ops_events WHERE client_id=? AND created_at>=? ORDER BY created_at DESC LIMIT 500`).bind(Number(clientId)||0, since).all().catch(()=>({results:[]}));
+  return results||[];
+}
+async function opsPrune(env){
+  if(!await opsEnsure(env)) return;
+  await env.DB.prepare(`DELETE FROM ops_events WHERE created_at<?`).bind(new Date(Date.now()-OPS_KEEP_DAYS*86400000).toISOString()).run().catch(()=>{});
+}
+// Admin → Clients → 🔔 Alerts.
+//   GET  /admin/ops-alerts                       — settings + recent platform-wide errors
+//   POST /admin/ops-alerts {action:'sender', client_id}  — the account whose WhatsApp sends alerts
+//   POST /admin/ops-alerts {action:'report'}     — send the morning report now
+//   POST /admin/ops-alerts {action:'test'}       — send a test alert now
+async function handleAdminOpsAlerts(request, env){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  const state=async()=>{
+    const recent=await opsEnsure(env)?((await env.DB.prepare(`SELECT client_id, context, message, created_at FROM ops_events ORDER BY created_at DESC LIMIT 50`).all().catch(()=>({results:[]}))).results||[]):[];
+    return {ok:true, to:opsTo(env)?'+'+opsTo(env):'', sender_client_id:Number(env.OPS_WA_CLIENT_ID||await opsKvGet(env, OPS_KV_SENDER))||null,
+      sender_from_env:!!env.OPS_WA_CLIENT_ID, template:String(env.OPS_WA_TEMPLATE||await opsKvGet(env, OPS_KV_TEMPLATE)||''),
+      client_template:String(await opsKvGet(env, OPS_KV_CLIENT_TEMPLATE)||''), report_time:'08:00 UAE', recent};
+  };
+  if(request.method==='GET') return json(await state());
+  const body=await request.json().catch(()=>({}));
+  if(body.action==='sender'){
+    const cid=Number(body.client_id);
+    if(!cid) return json({error:'client_id required'}, 400);
+    const c=await getClientById(env, cid);
+    if(!c) return json({error:'Client not found'}, 404);
+    await opsKvPut(env, OPS_KV_SENDER, cid);
+    // A new sender: create both templates on its WhatsApp Business Account now.
+    try{ await env.MATRI_CACHE?.delete(OPS_KV_TEMPLATE); await env.MATRI_CACHE?.delete(OPS_KV_CLIENT_TEMPLATE); }catch(e){}
+    await opsEnsureTemplates(env).catch(()=>{});
+    return json(await state());
+  }
+  if(body.action==='report'){
+    const out=await opsMorningReports(env, {force:true});
+    return json({...out, note:out.ok?`Report sent: summary + ${out.sent} of ${out.clients} client report(s)`:out.detail}, out.ok?200:400);
+  }
+  if(body.action==='test'){
+    const out=await opsSendWhatsapp(env, opsAlertText({context:'Test alert from Admin → Alerts', message:'If you got this, platform alerts reach this WhatsApp number.', clientId:0, ts:new Date().toISOString()}));
+    return json(out, out.ok?200:502);
+  }
+  return json({error:'Unknown action'}, 400);
 }
 
 /* ── NocoDB helpers (master token, server-side only) ── */
@@ -610,7 +822,11 @@ function ncNoteFailure(env, wasOpen, why){
   _ncFails=_ncFails.filter(t=>now-t<NC_TRIP_WINDOW_MS);
   _ncFails.push(now);
   if(wasOpen || _ncFails.length>=NC_TRIP_FAILS){
-    if(!wasOpen) console.error('[nocodb] circuit OPEN for', NC_UNHEALTHY_MS, 'ms after', _ncFails.length, 'failures in', NC_TRIP_WINDOW_MS, 'ms; last:', why);
+    if(!wasOpen){
+      console.error('[nocodb] circuit OPEN for', NC_UNHEALTHY_MS, 'ms after', _ncFails.length, 'failures in', NC_TRIP_WINDOW_MS, 'ms; last:', why);
+      // Alert (throttled to once an hour by opsRecord): every account is on the D1 fallback now.
+      if(env) reportOpsError(env, 'NocoDB not answering — circuit OPEN, all accounts on the D1 fallback', new Error(`${_ncFails.length} failures in ${NC_TRIP_WINDOW_MS/1000}s; last: ${String(why||'').slice(0, 200)}`)).catch(()=>{});
+    }
     _ncFails=[];
     ncMarkDown(env);
   }
@@ -6451,6 +6667,11 @@ export const HEALTH_CHECKS=[
     if(!isEcomEnabled(c)) return {status:'off', detail:'E-commerce module not enabled'};
     return checkSheet(c.ecom_orders_sheet, {purpose:'Lets the bot answer order-status questions.'});
   }},
+  // Errors inside Leadvyne itself while serving this account (reportOpsError → ops_events).
+  { key:'platform_errors', label:'Platform errors (24 h)', category:'automation', fn: async (env,c)=>{
+    if(!env?.DB) return {status:'off', detail:'Error log not available'};
+    return opsHealthResult(await opsEventsForClient(env, c.Id, 24));
+  }},
   { key:'recovery_engine', label:'Follow-up Recovery Engine', category:'automation', fn: async (env,c)=>{
     if(c.recovery_enabled==='No') return {status:'off', detail:'Turned off for this account'};
     // backend/recovery.js runs hourly and skips accounts without Chatwoot or a leads table, so a
@@ -7292,6 +7513,8 @@ async function runDailyHealthCheckForAllClients(env){
     if(rows.length<200) break;
     page++;
   }
+  // Old platform-error rows pruned. The WhatsApp report goes at 08:00 UAE (opsMorningReports).
+  await opsPrune(env);
 }
 
 /* ── GOOGLE SHEETS LEADS SYNC (Integrations → 📊 Google Sheets Sync) ──────────────────────────
@@ -56224,6 +56447,7 @@ export default {
       else if(url.pathname==='/admin/clients/impersonate' && request.method==='POST'){ res=await handleAdminImpersonate(request, env); }
       else if(url.pathname.startsWith('/admin/clients/users/')){ res=await handleAdminClientUsers(request, env, url.pathname.slice('/admin/clients/users/'.length)); }
       else if(url.pathname==='/admin/clients/health-run' && request.method==='POST'){ res=await handleAdminClientHealthRun(request, env); }
+      else if(url.pathname==='/admin/ops-alerts' && (request.method==='GET'||request.method==='POST')){ res=await handleAdminOpsAlerts(request, env); }
       else if(url.pathname==='/admin/clients/delete' && request.method==='POST'){ res=await handleAdminClientDelete(request, env); }
       else if(url.pathname==='/admin/whatsapp/shared-accounts' && request.method==='GET'){ res=await handleAdminWaSharedAccounts(request, env); }
       else if(url.pathname==='/admin/whatsapp/recover' && request.method==='POST'){ res=await handleAdminWaRecover(request, env); }
@@ -56762,7 +56986,9 @@ export default {
       // Inbox Pro: queued reply echoes, auto-assign for chats handed over mid-turn, push cleanup.
       ctx.waitUntil(ipCron(env, IP_DEPS, ctx).catch(e=>reportOpsError(env, 'inbox pro cron', e)));
       // New leads NocoDB couldn't take — created as soon as it answers again (pending-leads.js).
-      ctx.waitUntil(runPendingLeadsDrain(env).catch(e=>reportOpsError(env, 'pending leads drain', e))); }
+      ctx.waitUntil(runPendingLeadsDrain(env).catch(e=>reportOpsError(env, 'pending leads drain', e)));
+      // 08:00 UAE: health report + platform errors to OPS_ALERT_WHATSAPP (once a day, D1-locked).
+      if(opsReportDueDay(new Date())) ctx.waitUntil(opsMorningReports(env).catch(e=>console.error('[ops] morning report failed', e?.message))); }
     else if(event.cron==='0 9 * * 1'){ ctx.waitUntil(runWeeklyOwnerDigest(env)); ctx.waitUntil(runWeeklyCustomerValueUpdate(env)); ctx.waitUntil(runRqWeeklyMissedDigest(env)); }
     else{ ctx.waitUntil(sweepAbandonedShopifyCheckouts(env)); ctx.waitUntil(ldDrain(env, LD_DEPS).catch(e=>reportOpsError(env, 'fast leads drain', e)));
       // Worker copy of the Clients table (clients-d1.js) — the fallback when NocoDB doesn't answer.

@@ -119,3 +119,29 @@ test('AI agents per client: card chip, quick Off/On, filter tile, dashboard bann
   const patch = calls.filter((c) => c.path.includes('/records') && c.body && String(c.body.Id) === "3").pop();
   expect(patch.body).toMatchObject({ dashboard_notice: 'custom', dashboard_notice_text: 'Payment pending — AI paused' });
 });
+
+test('Alerts: shows the WhatsApp number, saves the sender, sends a test, lists platform errors', async ({ page }) => {
+  let sender = null;
+  const calls = await login(page, (p, body) => {
+    if (p !== '/admin/ops-alerts') return null;
+    if (body?.action === 'sender') sender = body.client_id;
+    if (body?.action === 'test') return { json: { ok: true, detail: 'wamid.1', via: 'text' } };
+    if (body?.action === 'report') return { json: { ok: true, clients: 3, sent: 3, note: 'Report sent: summary + 3 of 3 client report(s)' } };
+    return { json: { ok: true, to: '+919744250000', sender_client_id: sender, sender_from_env: false, template: sender ? 'leadvyne_ops_alert' : '', client_template: sender ? 'leadvyne_client_health' : '', report_time: '08:00 UAE',
+      recent: [{ client_id: 1, context: 'Chat send failed', message: 'HTTP 500', created_at: new Date().toISOString() }] } };
+  });
+  await page.locator('#cl-alerts').click();
+  await expect(page.locator('#health-modal-body')).toContainText('+919744250000');
+  await expect(page.locator('#health-modal-body')).toContainText('Chat send failed');
+  await expect(page.locator('#health-modal-body')).toContainText('Moulavi Travels (#1)');
+  await page.locator('#ops-sender').selectOption('2');
+  await page.locator('#ops-sender-save').click();
+  await expect.poll(() => sender).toBe(2);
+  await expect(page.locator('#ops-templates')).toContainText('leadvyne_client_health');
+  await expect(page.locator('#health-modal-body')).toContainText('08:00 UAE');
+  page.once('dialog', (d) => d.accept());
+  await page.locator('#ops-report').click();
+  await expect.poll(() => calls.some((c) => c.body?.action === 'report')).toBe(true);
+  await page.locator('#ops-test').click();
+  await expect.poll(() => calls.some((c) => c.path === '/admin/ops-alerts' && c.body?.action === 'test')).toBe(true);
+});

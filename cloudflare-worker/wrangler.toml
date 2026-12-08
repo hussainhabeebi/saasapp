@@ -218,6 +218,12 @@ META_WHATSAPP_CONFIG_ID = "1628996898332605"
 # Graph API version for Embedded Signup / token exchange — keep equal to Chatwoot Super Admin →
 # WhatsApp API Version. Unset, the worker falls back to v18.0.
 META_GRAPH_VERSION = "v26.0"
+# Phase 1 monitoring (ops-events.js): every platform error (once per hour per kind), and every day
+# at 08:00 UAE (sent from the every-minute cron) a summary of all accounts plus one health report per
+# client with its platform errors, go to this WhatsApp number only. The sending account is chosen in
+# Admin → Clients → 🔔 Alerts (or set OPS_WA_CLIENT_ID here to pin it); its WhatsApp templates are
+# created automatically.
+OPS_ALERT_WHATSAPP = "919744250000"
 # Workers AI — used for low-stakes structured inference (classify, extract-options, fp-snapshot,
 # fp-forecast) to reduce Gemini API cost. No setup needed beyond wrangler deploy; the binding is
 # provisioned automatically when [ai] is present in this file.
