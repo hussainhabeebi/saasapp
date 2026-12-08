@@ -31760,6 +31760,23 @@ export function engineIsRevisitAfterSilence(state,thresholdMs=4*60*60*1000){
   const lastAt=state?.lastCustomerMsgAt?new Date(state.lastCustomerMsgAt).getTime():0;
   return lastAt>0&&Date.now()-lastAt>thresholdMs;
 }
+// A "revisit" (which re-sends the welcome intro) is a customer coming back to a quiet chat — not a
+// customer answering us. A "Yes" tapped on our own question used to count as a revisit when the
+// customer's previous message was hours old (e.g. our follow-up / voice reply asked it), and the bot
+// answered the tap with "Welcome to …! How can I help you today?" in a chat it had already discussed.
+// So: no revisit when our side sent anything within the window, or the message is a tap on (or the
+// text of) a button / list item our last message offered.
+export function engineIsRevisitTurn(state,userText,thresholdMs=4*60*60*1000,nowMs=Date.now()){
+  if(!engineIsRevisitAfterSilence(state,thresholdMs)) return false;
+  const hist=state?.activeHistory||state?.history||[];
+  if(rqBotRepliedWithin(hist,nowMs,thresholdMs)) return false;
+  const lastBot=[...hist].reverse().find(m=>m?.role==='assistant');
+  const norm=x=>String(x||'').replace(/\p{Extended_Pictographic}|\uFE0F/gu,'').trim().toLowerCase().normalize('NFC');
+  const t=norm(userText);
+  if(t&&Array.isArray(lastBot?.options)&&lastBot.options.some(o=>o&&(norm(o.title)===t||norm(o.value)===t))) return false;
+  if(/^FLOW_ANSWER:/.test(String(userText||''))) return false;
+  return true;
+}
 
 export function engineIndustryFlowEnabled(c){
   const flow=engineParseJsonField(c?.flow_json,{});
@@ -37434,7 +37451,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // Owner/DealCurrency assignment for a genuinely brand-new lead.
     const isNewLead=!state.leadId;
     const _rq=rqConfig(c);
-    const isRevisit=!isNewLead&&engineIsRevisitAfterSilence(state,_rq.opener_gate?RQ_OPENER_WINDOW_MS:4*60*60*1000);
+    const isRevisit=!isNewLead&&engineIsRevisitTurn(state,text,_rq.opener_gate?RQ_OPENER_WINDOW_MS:4*60*60*1000);
     // Referral/affiliate tracking — only checked for a brand-new lead's very first message (an
     // existing lead re-typing an old code by accident shouldn't re-attribute them). Strips the
     // code from `text` before it reaches classification/the AI reply, so it never shows up in
@@ -54559,6 +54576,8 @@ async function handleInternalChatClear(request, env){
 }
 
 const ENGINE_MESSAGE_AGGREGATION_MS=5000;
+// While conversation turns are still running, the client hub's alarm wakes this often to stay alive.
+const CLIENT_HUB_HEARTBEAT_MS=20000;
 const ENGINE_MESSAGE_AGGREGATION_MAX_MS=15000;
 // Longest wait one message may ask for (Reply only when needed offers 10 / 20 / 30 s).
 const ENGINE_MESSAGE_AGGREGATION_CAP_MS=30000;
@@ -54657,7 +54676,7 @@ async function handleEngineWebhookBuffered(request,env,secret,ctx=null){
 }
 
 export class ClientUpdatesHub{
-  constructor(state, env){ this.state=state; this.env=env; ipBind(env, IP_DEPS); }
+  constructor(state, env){ this.state=state; this.env=env; this.running=new Map(); ipBind(env, IP_DEPS); }
   async fetch(request){
     const url=new URL(request.url);
     if(request.method==='POST' && url.pathname==='/aggregate'){
@@ -54751,6 +54770,8 @@ export class ClientUpdatesHub{
   async scheduleAlarm(){
     const buffers=await this.state.storage.get('messageBuffers')||{},jobs=await this.state.storage.get('laterJobs')||{};
     const dues=[...Object.values(buffers),...Object.values(jobs)].map(x=>Number(x.dueAt)).filter(n=>n>0);
+    // While replies are still being worked on, a heartbeat alarm keeps the object awake for them.
+    if(this.running?.size) dues.push(Date.now()+CLIENT_HUB_HEARTBEAT_MS);
     if(dues.length) await this.state.storage.setAlarm(Math.min(...dues));
   }
   async alarm(){
@@ -54758,7 +54779,7 @@ export class ClientUpdatesHub{
     const buffers=await this.state.storage.get('messageBuffers')||{};
     const due=[];
     for(const [key,value] of Object.entries(buffers)){
-      if(Number(value.dueAt)<=now+100){ due.push(value); delete buffers[key]; }
+      if(Number(value.dueAt)<=now+100){ due.push({...value,key}); delete buffers[key]; }
     }
     await this.state.storage.put('messageBuffers',buffers);
     const jobs=await this.state.storage.get('laterJobs')||{},dueJobs=[];
@@ -54771,27 +54792,44 @@ export class ClientUpdatesHub{
       try{ if(job.kind==='air_staff_link') await airStaffLinkRun(this.env,job.payload); }
       catch(e){ await reportOpsError(this.env,'scheduled job failed',e,{kind:job.kind}); }
     }));
-    await Promise.all(due.map(async group=>{
-      const body=group.solo?group.items?.[0]?.body:engineCombineBufferedChatwootBodies(group.items);
-      const secret=group.items?.[group.items.length-1]?.secret;
-      if(!body||!secret) return;
-      // Direct-mode voice note / media: a start line and an end line in Conversation Logs, so a
-      // turn that never finishes (start without end) is visible, not just "no reply within 75 s".
-      const solo=group.solo&&group.clientId?engineParseChatwootPayload(body):null;
-      const soloStart=Date.now();
-      if(solo) await logEngineSkip(this.env,group.clientId,solo.phone,solo.convId,'direct-media-start',`${solo.mediaType} handed to the bot`);
-      try{
-        const res=await handleEngineWebhook(new Request(`https://internal/engine/webhook/${secret}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),this.env,secret);
-        if(solo){
-          const out=await res?.clone?.().json().catch(()=>null);
-          const how=out?.skipped?`skipped: ${out.skipped}`:out?.handled?`handled: ${out.handled}`:`route: ${out?.route||'?'} · sent: ${out?.sent===undefined?'?':!!out.sent}`;
-          await logEngineSkip(this.env,group.clientId,solo.phone,solo.convId,'direct-media-done',`${how} · ${Math.round((Date.now()-soloStart)/1000)} s`);
-        }
-      }catch(e){
-        await reportOpsError(this.env,'aggregated conversation processing failed',e);
-        if(solo) await logEngineSkip(this.env,group.clientId,solo.phone,solo.convId,'direct-media-error',e?.message||String(e));
+    // Each due conversation runs on its own, without holding the alarm. Cloudflare never runs two
+    // alarms of one object at once, and every customer of an account shares this object — so when
+    // the alarm awaited the replies, one slow turn (voice note, AI reply + voice, a long send) held
+    // every other customer's reply back until it finished: 2–3 minutes for a "Yes" tap on a busy
+    // account. Turns of the same conversation still run one after another, in order.
+    for(const group of due) this.runGroup(group);
+    if(this.running.size) await this.scheduleAlarm();
+  }
+  runGroup(group){
+    const key=String(group.key||'');
+    const prev=this.running.get(key)||Promise.resolve();
+    const p=prev.then(()=>this.processGroup(group))
+      .catch(e=>reportOpsError(this.env,'aggregated conversation processing failed',e).catch(()=>{}))
+      .finally(()=>{ if(this.running.get(key)===p) this.running.delete(key); });
+    this.running.set(key,p);
+    try{ this.state.waitUntil?.(p); }catch(e){}
+    return p;
+  }
+  async processGroup(group){
+    const body=group.solo?group.items?.[0]?.body:engineCombineBufferedChatwootBodies(group.items);
+    const secret=group.items?.[group.items.length-1]?.secret;
+    if(!body||!secret) return;
+    // Direct-mode voice note / media: a start line and an end line in Conversation Logs, so a
+    // turn that never finishes (start without end) is visible, not just "no reply within 75 s".
+    const solo=group.solo&&group.clientId?engineParseChatwootPayload(body):null;
+    const soloStart=Date.now();
+    if(solo) await logEngineSkip(this.env,group.clientId,solo.phone,solo.convId,'direct-media-start',`${solo.mediaType} handed to the bot`);
+    try{
+      const res=await handleEngineWebhook(new Request(`https://internal/engine/webhook/${secret}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),this.env,secret);
+      if(solo){
+        const out=await res?.clone?.().json().catch(()=>null);
+        const how=out?.skipped?`skipped: ${out.skipped}`:out?.handled?`handled: ${out.handled}`:`route: ${out?.route||'?'} · sent: ${out?.sent===undefined?'?':!!out.sent}`;
+        await logEngineSkip(this.env,group.clientId,solo.phone,solo.convId,'direct-media-done',`${how} · ${Math.round((Date.now()-soloStart)/1000)} s`);
       }
-    }));
+    }catch(e){
+      await reportOpsError(this.env,'aggregated conversation processing failed',e);
+      if(solo) await logEngineSkip(this.env,group.clientId,solo.phone,solo.convId,'direct-media-error',e?.message||String(e));
+    }
   }
   async webSocketClose(ws, code, reason, wasClean){ try{ ws.close(code, reason); }catch(e){} }
   async webSocketError(ws, error){}
