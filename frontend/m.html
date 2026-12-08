@@ -200,6 +200,8 @@ svg{display:block}
         <button class="q" onclick="openCrm('broadcast')"><i><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11v2a1 1 0 0 0 1 1h3l6 4V6L7 10H4a1 1 0 0 0-1 1z"/><path d="M17 8a5 5 0 0 1 0 8"/></svg></i>Campaigns</button>
         <button class="q" onclick="openCrm('reports')"><i><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></i>Reports</button>
       </div>
+      <!-- Owner / admin: chats that reached WhatsApp but never became a lead (server slow) — worker.js handleLeadsRecoverMissed -->
+      <div style="padding:12px 16px 0"><button id="recoverBtn" class="hidden" onclick="recoverMissed()" style="width:100%;padding:13px;border-radius:16px;border:1px solid var(--line);background:var(--bg);font-weight:600;font-size:14px;color:var(--ink)">🛟 Recover missed chats &amp; leads (last 24 h)</button></div>
     </div>
   </section>
   <section class="tab" id="tabChats"><div class="loading" id="chatsLoading">Opening Chats…</div></section>
@@ -297,6 +299,18 @@ if(!clientId||!sessionToken)location.replace('dashboard.html?full=1');
 const homeKey=`lv_m_home_${clientId}`;
 async function apiSend(path,method,body){const r=await fetch(WORKER+path,{method,headers:{Authorization:'Bearer '+sessionToken,'Content-Type':'application/json'},body:JSON.stringify(body)});if(r.status===401){location.replace('dashboard.html?full=1');throw new Error('signed out')}const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'HTTP '+r.status);return d}
 async function api(path){const r=await fetch(WORKER+path,{headers:{Authorization:'Bearer '+sessionToken}});if(r.status===401){location.replace('dashboard.html?full=1');throw new Error('signed out')}const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'HTTP '+r.status);return d}
+let recoverBusy=false;
+async function recoverMissed(){
+ if(recoverBusy)return;recoverBusy=true;const b=$('recoverBtn'),label=b.textContent;b.disabled=true;b.textContent='🛟 Recovering…';
+ const tot={checked:0,created:0,chats:0,unanswered:0,messages:0};let last=null,err='';
+ try{for(let i=0;i<15;i++){const d=await apiSend('/leads/recover-missed','POST',{hours:24});last=d;for(const k in tot)tot[k]+=Number(d[k])||0;b.textContent=`🛟 Recovering… ${tot.checked} checked`;if(!d.more||d.nocodb_down)break}}
+ catch(e){err=e.message||'network error'}
+ finally{recoverBusy=false;b.disabled=false;b.textContent=label}
+ if(err&&!last){alert('Could not recover: '+err);return}
+ let m=`🛟 ${tot.created} missed lead${tot.created===1?'':'s'} added · ${tot.chats} chat${tot.chats===1?'':'s'} restored (${tot.unanswered} waiting for a reply) · ${tot.messages} message${tot.messages===1?'':'s'}`;
+ if(last?.nocodb_down)m+='\n\nThe database is slow right now — the rest will be added automatically. Press again in a few minutes.';else if(last?.more)m+='\n\nPress again for the rest.';
+ alert(m);if(tot.created||tot.chats){try{loadHome(true)}catch{}try{loadLeads(true)}catch{}}
+}
 function toast(t){const el=$('toast');el.textContent=t;el.classList.remove('hidden');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.add('hidden'),2600)}
 function openCrm(page){location.href='dashboard.html?full=1'+(page?'&page='+encodeURIComponent(page):'')}
 
@@ -829,6 +843,7 @@ async function loadMe(){
   if(me.session_token){sessionToken=me.session_token;try{localStorage.setItem('lv_session',sessionToken)}catch{}}
   myEmail=String(me.email||'').trim().toLowerCase();clientRecord=c;meLoaded=true;
   try{if(myEmail)localStorage.setItem('lv_me_email',myEmail)}catch{}
+  try{$('recoverBtn').classList.toggle('hidden',!seesAllLeads())}catch{}
   const mine=getTeamMembers().find(m=>sameEmail(m.email,myEmail));
   cache.me={name:(mine&&!sameEmail(mine.email,c.authentik_email)?mine.name:'')||myEmail.split('@')[0],biz:c.client_name||c.business_name||''};paintHello(cache.me.name,cache.me.biz);saveCache();
   return true}catch{return false}}

@@ -77,6 +77,13 @@ test('a chat that never became a lead is added, with its messages; existing / ol
   assert.equal(posts[0].ConversationID, '101');
   const msgs=env.DB.db.prepare('SELECT lead_id, content FROM lead_messages ORDER BY id').all();
   assert.ok(msgs.some(x=>x.lead_id===900 && x.content==='Hi'), JSON.stringify(msgs));
+  // In the Chats list with name and number (the bot answered last here, so not waiting).
+  const row=env.DB.db.prepare('SELECT * FROM conversations WHERE lead_id=900').get();
+  assert.ok(row, 'chat row exists');
+  assert.equal(row.name, 'Asha');
+  assert.equal(row.phone, '919567117101');
+  assert.equal(row.conv_id, '101');
+  assert.equal(body.chats >= 1, true);
   // Pressing again doesn't create it twice.
   const again=await recover();
   assert.equal(again.body.created, 0);
@@ -99,4 +106,25 @@ test('only the owner / an admin can run it', async()=>{
 test('phone from the Chatwoot contact', ()=>{
   assert.equal(recoverPhoneOf({meta:{sender:{phone_number:'+91 95671 17101'}}}), '919567117101');
   assert.equal(recoverPhoneOf({meta:{sender:{}}}), '');
+});
+
+test('an unanswered recovered chat is open and unread in Chats', async()=>{
+  const realF=globalThis.fetch;
+  const inner=globalThis.fetch;
+  globalThis.fetch=async (url, opts={})=>{
+    const u=decodeURIComponent(String(url));
+    const mm=u.match(/cw\.test.*\/conversations\/(\d+)\/messages/);
+    if(mm) return Response.json({payload:u.includes('before=')?[]:[
+      {id:Number(mm[1])*10+1, content:'Price of queen mattress?', message_type:0, created_at:now-700, sender:{type:'contact'}}]});
+    return inner(url, opts);
+  };
+  try{
+    const {body}=await recover();
+    assert.equal(body.created, 1);
+    assert.equal(body.unanswered, 2, 'the new lead and the existing one whose missing message was pulled in');
+    const row=env.DB.db.prepare('SELECT * FROM conversations WHERE lead_id=900').get();
+    assert.equal(row.unread_count, 1);
+    assert.equal(row.last_read_at, null);
+    assert.ok(row.waiting_since);
+  }finally{ globalThis.fetch=realF; }
 });

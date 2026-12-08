@@ -30,7 +30,7 @@ import {shopifySyncHandleRoute,shopifySyncOnWebhook,SHOPIFY_SYNC_WEBHOOK_TOPICS,
 import {shopFlowParse,shopFlowIsGreeting,shopFlowIsTrackRequest,shopFlowOrderNumber,shopFlowIsPurchaseIntent,shopFlowInStock,shopFlowMoney,shopFlowMenuItems,shopFlowFindCategory,shopFlowCategoryProducts,shopFlowFindProduct,shopFlowProductHandle,shopFlowSizeOptions,shopFlowMatchOption,shopFlowCartLink,shopFlowProductCaption,shopFlowPhoneKey,shopFlowOrderSummary,shopFlowCustomerOrders,shopFlowProductId} from './shopify-flow.js';
 import {waShopProcessWebhook,waShopHandleRoute,waShopMaybeSendCatalog,waShopDailySync,waShopLoadClient,waShopOnInbound,WA_SHOP_CONFIG_FIELD,waShopConfig,waShopCheckoutGet,waShopCheckoutSave,waShopGuidedSend,waShopGuidedExplore,waShopGuidedConfirm,waShopGuidedCancel,waShopGuidedShipped,waShopButtonsPayload,WA_SHOP_TAKEN_BY} from './wa-commerce.js';
 import {BSHOP_BUTTONS,babyShopDecide,babyShopText,babyShopStepPrompt,babyShopIsOpen,babyShopItemLines,babyShopMoney} from './ecom-babyshop.js';
-import {chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd} from './chats-v2.js';
+import {chatsV2MarkRecovered,chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd} from './chats-v2.js';
 import {ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipState,ipMediaUrl,ipPrimaryChanging,ipDirectConvFor,ipNoteSendHealth,ipSendAlert,ipCredsStale} from './inbox-pro.js';
 import {waExplain,waSendError,waErrorJson} from './wa-errors.js';
 // Inbox Pro: answers Chatwoot API calls for Leadvyne-direct WhatsApp conversations (a reserved id
@@ -4456,7 +4456,7 @@ async function handleLeadsRecoverMissed(request, env){
   const hours=Math.min(Math.max(Number(body.hours)||24, 1), 72);
   const since=Math.floor(Date.now()/1000)-hours*3600;
   const clientId=String(c.Id);
-  const out={checked:0, created:0, existing:0, messages:0, waiting:0, no_phone:0, more:false, nocodb_down:false};
+  const out={checked:0, created:0, existing:0, messages:0, chats:0, unanswered:0, waiting:0, no_phone:0, more:false, nocodb_down:false};
   const base=`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}`;
   const done=new Set();
   try{
@@ -4483,6 +4483,7 @@ async function handleLeadsRecoverMissed(request, env){
       let lead;
       try{ lead=await recoverFindLead(env, clientId, conv, phone); }
       catch(e){ out.nocodb_down=true; out.more=true; break outer; }
+      const createdBefore=out.created;
       if(lead?.Id) out.existing++;
       else{
         const sender=conv?.meta?.sender||{};
@@ -4495,6 +4496,15 @@ async function handleLeadsRecoverMissed(request, env){
       }
       const imp=await chatsImportChatwootHistory(env, c, clientId, lead, {force:true}).catch(()=>null);
       out.messages+=Number(imp?.added)||0;
+      // Into the Chats list: with the customer's name and number now, unread if still unanswered —
+      // only for a lead this created or a chat this added messages to (a chat the team already
+      // has and read stays as it is).
+      const wasCreated=out.created>createdBefore;
+      if(wasCreated||Number(imp?.added)>0) try{
+        const row=await chatsV2MarkRecovered(env, lead.Id, {name:String(conv?.meta?.sender?.name||'').trim(), phone, convId:String(conv.id), inboxId:String(conv.inbox_id||'')});
+        if(row){ out.chats++; if(Number(row.unread_count)>0) out.unanswered++; }
+      }catch(e){}
+      await engineBroadcastUpdate(env, clientId, {type:'conv', lead_ids:[Number(lead.Id)]}).catch(()=>{});
       done.add(phone);
       await env.DB.prepare(`INSERT INTO recover_missed_done (client_id, phone, at) VALUES (?,?,?) ON CONFLICT(client_id, phone) DO UPDATE SET at=excluded.at`).bind(Number(clientId), phone, Date.now()).run().catch(()=>{});
     }

@@ -21995,7 +21995,7 @@ async function recoverMissedLeads(){
   if(_recoverBusy) return;
   const btn=$id('recoverMissedBtn'), label=btn?.textContent;
   _recoverBusy=true; if(btn){ btn.disabled=true; btn.textContent='🛟 Recovering…'; }
-  const tot={checked:0, created:0, existing:0, messages:0};
+  const tot={checked:0, created:0, existing:0, chats:0, unanswered:0, messages:0};
   let last=null, err='';
   try{
     for(let round=0; round<15; round++){
@@ -22010,11 +22010,11 @@ async function recoverMissedLeads(){
   }catch(e){ err=e.message||'network error'; }
   finally{ _recoverBusy=false; if(btn){ btn.disabled=false; btn.textContent=label; } }
   if(err && !last){ alert('Could not recover missed leads: '+err); return; }
-  let msg=`🛟 ${tot.created} missed lead${tot.created===1?'':'s'} added, ${tot.existing} already here · ${tot.messages} message${tot.messages===1?'':'s'} restored`;
+  let msg=`🛟 ${tot.created} missed lead${tot.created===1?'':'s'} added, ${tot.existing} already here · ${tot.chats} chat${tot.chats===1?'':'s'} restored in Chats (${tot.unanswered} waiting for a reply) · ${tot.messages} message${tot.messages===1?'':'s'}`;
   if(last?.nocodb_down) msg+=' — the database is slow right now; the rest will be added automatically, or press again in a few minutes';
   else if(last?.more) msg+=' — press again for the rest';
   alert(msg);
-  if(tot.created||tot.messages) loadAll(false, true);
+  if(tot.created||tot.messages||tot.chats) loadAll(false, true);
 }
 function showToast(msg,type='ok'){
   let t=$id('_toast');
