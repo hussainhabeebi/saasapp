@@ -74,3 +74,22 @@ test('NocoDB down but the lead was parked in D1: its chat is used, and it is not
   });
   _resetPendingLeads();
 });
+
+test('circuit breaker: after a NocoDB timeout, the next calls fail at once instead of waiting again', async ()=>{
+  const { _resetNcHealth, ncIsUnhealthy }=await import('./worker.js');
+  _resetNcHealth();
+  let calls=0;
+  await withFetch(()=>{ calls++; const e=new Error('aborted'); e.name='AbortError'; throw e; }, async ()=>{
+    const env={NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'t'};
+    const a=await engineGetLeadState(env, 5, '919800000001');
+    assert.equal(a.lookupFailed, true);
+    assert.ok(ncIsUnhealthy());
+    const before=calls;
+    const t0=Date.now();
+    const b=await engineGetLeadState(env, 5, '919800000002');
+    assert.equal(b.lookupFailed, true);
+    assert.equal(calls, before, 'no request reached NocoDB while the breaker is open');
+    assert.ok(Date.now()-t0<200);
+  });
+  _resetNcHealth();
+});

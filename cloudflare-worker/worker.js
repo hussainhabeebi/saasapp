@@ -582,15 +582,51 @@ async function reportOpsError(env, context, error, extra){
 // A timed-out request comes back as a 504 Response (callers already handle !r.ok) instead of
 // throwing, and marks NocoDB as struggling for 30 s, during which client lookups go straight to
 // the copy rather than waiting again on every request.
-const NC_TIMEOUT_READ_MS=25000, NC_TIMEOUT_WRITE_MS=45000, NC_CLIENT_LOOKUP_MS=6000, NC_CLIENT_SAVE_MS=8000, NC_UNHEALTHY_MS=30000;
-let _ncUnhealthyUntil=0;
+const NC_TIMEOUT_READ_MS=25000, NC_TIMEOUT_WRITE_MS=45000, NC_CLIENT_LOOKUP_MS=6000, NC_CLIENT_SAVE_MS=8000, NC_UNHEALTHY_MS=60000;
+// Circuit breaker (2026-12-08): with NocoDB down, every NocoDB call on the bot's path (column
+// checks, lead lookups, message claim, lead save…) waited its full 25–45 s, one after another, so a
+// turn ran past the Worker's time limit and no reply was sent at all — Fast Leads accounts included.
+// Now, once NocoDB has timed out or been unreachable, calls fail at once (503) for NC_UNHEALTHY_MS; one probe every
+// NC_PROBE_MS still goes through to notice recovery. The "down" mark is shared between Worker
+// instances through KV, so each new instance doesn't pay one more full timeout to find out.
+const NC_PROBE_MS=15000, NC_SHARED_CHECK_MS=10000, NC_DOWN_KV_KEY='nocodb_down_until';
+let _ncUnhealthyUntil=0, _ncLastProbe=0, _ncSharedCheckedAt=0;
 export function ncIsUnhealthy(){ return _ncUnhealthyUntil>Date.now(); }
-export function _resetNcHealth(){ _ncUnhealthyUntil=0; }
-async function ncHttp(url, init={}, timeoutMs){
+export function _resetNcHealth(){ _ncUnhealthyUntil=0; _ncLastProbe=0; _ncSharedCheckedAt=0; }
+function ncMarkDown(env){
+  _ncUnhealthyUntil=Date.now()+NC_UNHEALTHY_MS;
+  const kv=env?.MATRI_CACHE;
+  if(kv) kv.put(NC_DOWN_KV_KEY, String(_ncUnhealthyUntil), {expirationTtl:Math.ceil(NC_UNHEALTHY_MS/1000)+60}).catch(()=>{});
+}
+function ncMarkUp(env){
+  if(!_ncUnhealthyUntil) return;
+  _ncUnhealthyUntil=0;
+  const kv=env?.MATRI_CACHE;
+  if(kv) kv.delete(NC_DOWN_KV_KEY).catch(()=>{});
+}
+async function ncSharedDownCheck(env){
+  const kv=env?.MATRI_CACHE;
+  if(!kv || Date.now()-_ncSharedCheckedAt<NC_SHARED_CHECK_MS) return;
+  _ncSharedCheckedAt=Date.now();
+  const until=Number(await kv.get(NC_DOWN_KV_KEY).catch(()=>null))||0;
+  if(until>_ncUnhealthyUntil) _ncUnhealthyUntil=until;
+}
+const ncFastFail=()=>new Response(JSON.stringify({msg:'NocoDB is not answering right now (circuit open) — try again shortly'}), {status:503, headers:{'Content-Type':'application/json'}});
+async function ncHttp(url, init={}, timeoutMs, env=null){
+  await ncSharedDownCheck(env);
+  if(ncIsUnhealthy()){
+    if(Date.now()-_ncLastProbe<NC_PROBE_MS) return ncFastFail();
+    _ncLastProbe=Date.now();   // this call is the probe
+  }
   const ms=timeoutMs||(String(init.method||'GET').toUpperCase()==='GET'?NC_TIMEOUT_READ_MS:NC_TIMEOUT_WRITE_MS);
-  try{ return await fetchWithTimeout(url, init, ms); }
+  try{
+    const r=await fetchWithTimeout(url, init, ms);
+    // Any answer, even an error, means NocoDB is reachable: only waiting is what the breaker saves.
+    ncMarkUp(env);
+    return r;
+  }
   catch(e){
-    _ncUnhealthyUntil=Date.now()+NC_UNHEALTHY_MS;
+    ncMarkDown(env);
     if(e?.name==='AbortError'){
       console.error('[nocodb] no answer within', ms, 'ms:', String(init.method||'GET'), String(url).split('?')[0]);
       return new Response(JSON.stringify({msg:`NocoDB did not answer within ${ms} ms`}), {status:504, headers:{'Content-Type':'application/json'}});
@@ -604,7 +640,7 @@ async function ncRawFetch(env, path, {method='GET', body, timeoutMs}={}){
     method,
     headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
     body: body?JSON.stringify(body):undefined
-  }, timeoutMs);
+  }, timeoutMs, env);
 }
 // ⚡ Fast Ecom (ecom-d1.js) — D1 is primary for ecommerce orders of clients who switched it on;
 // NocoDB is their backup, written through this (straight to NocoDB, never back into ecServe).
@@ -625,7 +661,7 @@ async function ncFetch(env, path, {method='GET', body, timeoutMs}={}){
     method,
     headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
     body: bodyStr
-  }, timeoutMs);
+  }, timeoutMs, env);
   await ldAfter(env, LD_DEPS, path, method, bodyStr, r);
   if(r.ok) await cmAfterClientWrite(env, path, method, bodyStr);
   await ecAfter(env, EC_DEPS, path, method, bodyStr, r);
@@ -684,9 +720,19 @@ export async function ncEnsureColumnProbed(env, tableId, name, uidt='SingleLineT
   console.error('[ncEnsureColumnProbed] column still missing', name, 'on', tableId, '/fields', r1?.status, '/columns', r2?.status);
   return false;
 }
+// Columns already known to exist are remembered for 10 minutes, so the bot doesn't read the
+// Leads table layout from NocoDB on every message. A layout NocoDB couldn't give (down, slow) is
+// never taken as "no columns" — that used to try to create every column again.
+let _leadsColsKnown=new Set(), _leadsColsAt=0;
+const LEADS_COLS_TTL_MS=10*60*1000;
 async function ensureLeadsColumns(env, names){
-  const {names:existing}=await ncTableMeta(env, DEFAULT_LEADS_TABLE);
-  for(const n of names) await ncEnsureField(env, DEFAULT_LEADS_TABLE, existing, n);
+  if(Date.now()-_leadsColsAt>LEADS_COLS_TTL_MS){ _leadsColsKnown=new Set(); _leadsColsAt=Date.now(); }
+  const todo=names.filter(n=>!_leadsColsKnown.has(n));
+  if(!todo.length) return;
+  const {info, names:existing}=await ncTableMeta(env, DEFAULT_LEADS_TABLE);
+  if(!Array.isArray(info?.columns)) return;
+  for(const n of existing) _leadsColsKnown.add(n);
+  for(const n of todo){ if(!_leadsColsKnown.has(n)){ await ncEnsureField(env, DEFAULT_LEADS_TABLE, existing, n); _leadsColsKnown.add(n); } }
 }
 
 /* ── Lead origin — LEADS.CreatedVia (+ CreatedBy for a person) is stamped where each lead is born,

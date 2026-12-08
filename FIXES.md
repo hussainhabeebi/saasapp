@@ -702,6 +702,13 @@ Fast Leads accounts); the unscoped lookup only when not found (keeps IsDuplicate
 counts as existing (`state.parked`). Nothing at all → no bot reply, message parked, Logs line
 `lead-lookup-failed`. Test: `lead-lookup-failed.test.js`.
 **Don't revert:** Treating a failed lookup as "new lead" re-greets every existing customer.
+**Then (same day):** bots — Fast Leads accounts too — stopped replying at all. Every other NocoDB
+call on the reply path (Leads column checks on every message, claims, saves…) waited its full
+25–45 s, in sequence, so the turn ran out of time before sending. `ncHttp` is now a circuit breaker:
+after a timeout / unreachable NocoDB, calls fail at once (503) for 60 s, one probe per 15 s, the
+"down" mark shared through KV (`nocodb_down_until`). A quick answer, even an error, closes it.
+`ensureLeadsColumns` remembers known columns for 10 min and never treats a failed layout read as
+"no columns". **Don't revert:** without the breaker one NocoDB outage silences every bot.
 
 ---
 
