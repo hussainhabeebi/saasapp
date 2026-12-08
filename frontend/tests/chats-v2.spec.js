@@ -392,7 +392,11 @@ test('location and contact cards; a failed send says why', async ({ page }) => {
   await expect(page.locator('#thread .card', { hasText: 'Ravi' }).locator('a', { hasText: 'WhatsApp' })).toHaveAttribute('href', 'https://wa.me/919847000000');
   await page.locator('#msg').fill('hello');
   await page.locator('#msg').press('Enter');
-  await expect(page.locator('#thread .fail-why')).toHaveText('Not delivered · 24-hour window closed — send a template');
+  const why = page.locator('#thread .fail-why');
+  await expect(why).toContainText('Not delivered · 24-hour window closed — send a template');
+  // The full original error stays available under Details.
+  await why.locator('.fail-det summary').click();
+  await expect(why.locator('.fail-det code')).toHaveText('(#131047) Re-engagement message');
 });
 
 test('All channels shows a channel badge; saved views and the filter builder query the server', async ({ page }) => {

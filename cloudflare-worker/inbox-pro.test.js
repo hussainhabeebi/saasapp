@@ -9,6 +9,7 @@ import {
   ipInHours, ipRuleMatches, ipPickAgent, ipCsatScore, ipNextStatus, ipReportCompute, ipVapidJwt, b64url, ipSanitizeRule,
   ipInstallFetch, ipBind, ipEnsure, ipState, ipStateForget, ipConvFor, ipProcessWebhook, ipHandleRoute, ipAfterMessage, ipBeforeEngine, ipAfterAct,
   ipIsDirectConvId, ipReadiness, ipCron, ipPrimaryChanging, ipDirectConvFor, ipAppSecrets, ipCredsForget, ipNoteChatwootDelivery, ipChannels, IP_OVERRIDE_RETRY, ipDrainMirror, IP_MIRROR_DELAY_MS, ipDirectRecent,
+  ipNoteSendHealth, ipSendAlert, ipSendFailSweep, ipCredsStale, IP_SENDFAIL_RECHECK_MS,
 } from './inbox-pro.js';
 import { engineParseChatwootPayload } from './worker.js';
 
@@ -767,5 +768,115 @@ describe('each WhatsApp number on its own', ()=>{
     assert.deepEqual({...row}, {id:5, inbox_id:'', phone:'919999988888'});
     const conv=await ipConvFor(e2, 7, '919999988888', '', '');
     assert.equal(conv.conv_id, IP_CONV_BASE+5);
+  });
+});
+
+// A direct send Meta refuses because of the number's connection: fresh credentials are tried, then
+// the customer's Chatwoot conversation; the refusal is explained (`detail`) and raised as an alert.
+describe('direct send failures: self-heal, Chatwoot fallback, alert', ()=>{
+  beforeEach(()=>fresh());
+  const STALE={error:{message:"Unsupported post request. Object with ID 'PHONE1' does not exist, cannot be loaded due to missing permissions, or does not support this operation.", type:'GraphMethodException', code:100, error_subcode:33, fbtrace_id:'TR1'}};
+  const send=async (conv, content='Hello')=>fetch(`https://cw.example.com/api/v1/accounts/3/conversations/${conv.conv_id}/messages`,
+    {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({content, message_type:'outgoing'})});
+
+  test('which Meta refusals mean "read the credentials again"', ()=>{
+    assert.equal(ipCredsStale({code:100, subcode:33}), true);
+    assert.equal(ipCredsStale({code:190}), true);
+    assert.equal(ipCredsStale({code:200}), true);
+    assert.equal(ipCredsStale({code:131047}), false);
+    assert.equal(ipCredsStale({code:100, subcode:0, error:'Invalid parameter'}), false);
+  });
+
+  test('a stale phone number id is re-detected and the send retried once', async ()=>{
+    await enable();
+    deps.refreshCreds=async ()=>({...CREDS, wa_phone_id:'PHONE2'});
+    graph=async url=>url.includes('/PHONE1/')?Response.json(STALE, {status:400}):Response.json({messages:[{id:'wamid.NEW'}]});
+    const conv=await ipConvFor(env, CID, '919999988888');
+    const r=await send(conv);
+    assert.equal(r.status, 200);
+    const d=await r.json();
+    assert.equal(d.via, 'whatsapp'); assert.equal(d.source_id, 'wamid.NEW');
+    assert.ok(calls.some(c=>c.url.includes('/PHONE2/messages')));
+    assert.equal(await ipSendAlert(env, CID), null, 'no alert once it went out');
+  });
+
+  test('still refused: sent through the customer\'s Chatwoot conversation, and the alert is raised', async ()=>{
+    await enable();
+    graph=async ()=>Response.json(STALE, {status:400});
+    const fb=[];
+    deps.chatwootFallback=async (env, c, args)=>{ fb.push(args); return {ok:true, conv_id:4242, data:{id:9}}; };
+    const conv=await ipConvFor(env, CID, '919999988888');
+    const r=await send(conv, 'Price is 999');
+    assert.equal(r.status, 200);
+    const d=await r.json();
+    assert.equal(d.via, 'chatwoot_fallback');
+    assert.equal(d.fallback_reason.title, 'WhatsApp number disconnected from Leadvyne');
+    assert.equal(fb.length, 1); assert.equal(fb[0].phone, '919999988888'); assert.equal(fb[0].body.content, 'Price is 999');
+    const row=db.prepare("SELECT status, attrs FROM ip_msgs WHERE dir='out' ORDER BY id DESC").get();
+    assert.equal(row.status, 'sent'); assert.equal(JSON.parse(row.attrs).via, 'chatwoot_fallback');
+    const alert=await ipSendAlert(env, CID);
+    assert.equal(alert.title, 'WhatsApp number disconnected from Leadvyne');
+    assert.equal(alert.action, 'reconnect');
+    assert.match(alert.raw, /fbtrace_id TR1/);
+  });
+
+  test('no fallback either: the full explanation comes back with the error', async ()=>{
+    await enable();
+    graph=async ()=>Response.json(STALE, {status:400});
+    deps.chatwootFallback=async ()=>({ok:false, error:'This customer has no Chatwoot conversation on that number'});
+    const conv=await ipConvFor(env, CID, '919999988888');
+    const r=await send(conv);
+    assert.equal(r.status, 422);
+    const d=await r.json();
+    assert.equal(d.detail.kind, 'connection'); assert.equal(d.detail.code, 100); assert.equal(d.detail.subcode, 33);
+    assert.match(d.detail.raw, /does not support this operation\./, 'never cut short');
+    assert.match(d.detail.fallback_error, /no Chatwoot conversation/);
+    assert.equal(db.prepare("SELECT status FROM ip_msgs WHERE dir='out' ORDER BY id DESC").get().status, 'failed');
+  });
+
+  test('a customer-side refusal (24-hour window) never goes to Chatwoot and raises no alert', async ()=>{
+    await enable();
+    graph=async ()=>Response.json({error:{code:131047, message:'Re-engagement message'}}, {status:400});
+    let tried=0; deps.chatwootFallback=async ()=>{ tried++; return {ok:true}; };
+    const conv=await ipConvFor(env, CID, '919999988888');
+    const r=await send(conv);
+    assert.equal(r.status, 422);
+    assert.equal((await r.json()).detail.action, 'template');
+    assert.equal(tried, 0);
+    assert.equal(await ipSendAlert(env, CID), null);
+  });
+
+  test('a voice note whose upload is refused falls back with the file', async ()=>{
+    await enable();
+    graph=async ()=>Response.json(STALE, {status:400});
+    const fb=[];
+    deps.chatwootFallback=async (env, c, args)=>{ fb.push(args); return {ok:true, conv_id:4242, data:{id:9, attachments:[{file_type:'audio', data_url:'https://cw/x.ogg'}]}}; };
+    const conv=await ipConvFor(env, CID, '919999988888');
+    const fd=new FormData(); fd.append('message_type', 'outgoing'); fd.append('private', 'false'); fd.append('content', '');
+    fd.append('attachments[]', new File([new Uint8Array([1, 2, 3])], 'voice.ogg', {type:'audio/ogg'}));
+    const r=await fetch(`https://cw.example.com/api/v1/accounts/3/conversations/${conv.conv_id}/messages`, {method:'POST', body:fd});
+    assert.equal(r.status, 200);
+    const d=await r.json();
+    assert.equal(d.via, 'chatwoot_fallback');
+    assert.equal(d.attachments[0].data_url, 'https://cw/x.ogg');
+    assert.equal(fb[0].files.length, 1); assert.equal(fb[0].files[0].name, 'voice.ogg');
+  });
+
+  test('the 5-minute re-check clears the alert once the number answers, and alerts the owner once if it doesn\'t', async ()=>{
+    await ipNoteSendHealth(env, CID, '11', {kind:'connection', title:'WhatsApp number disconnected from Leadvyne', fix:'f', action:'reconnect', raw:'r', code:100, subcode:33});
+    // a customer-side refusal never replaces or raises the alert
+    await ipNoteSendHealth(env, CID, '11', {kind:'customer', title:'24-hour window closed'});
+    assert.equal((await ipSendAlert(env, CID)).title, 'WhatsApp number disconnected from Leadvyne');
+    let ok=false, probes=0;
+    const probe=async ()=>{ probes++; return ok?{ok:true}:{ok:false, detail:{kind:'connection', title:'WhatsApp access token expired', fix:'f2', action:'reconnect', raw:'r2', code:190}}; };
+    const t0=Date.now();
+    await ipSendFailSweep(env, deps, probe, {now:t0});
+    assert.equal(probes, 1);
+    assert.equal((await ipSendAlert(env, CID)).title, 'WhatsApp access token expired', 'the latest reason is shown');
+    await ipSendFailSweep(env, deps, probe, {now:t0+1000});
+    assert.equal(probes, 1, 'not again within 5 minutes');
+    ok=true;
+    await ipSendFailSweep(env, deps, probe, {now:t0+IP_SENDFAIL_RECHECK_MS+1});
+    assert.equal(await ipSendAlert(env, CID), null);
   });
 });

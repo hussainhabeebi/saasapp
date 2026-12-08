@@ -3,7 +3,7 @@
 // New signups survive a failed NocoDB create: the real reason is logged, a retry never duplicates.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { chatSendWithRecovery, provisionNewClientRecord, _resetNcHealth } from './worker.js';
+import { chatSendWithRecovery, chatSendFileWithRecovery, provisionNewClientRecord, _resetNcHealth } from './worker.js';
 
 const env={NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'nc'};
 const c={Id:7, chatwoot_base:'https://cw.test', chatwoot_account_id:'95', chatwoot_token:'tok',
@@ -25,9 +25,14 @@ beforeEach(()=>{
       if(m&&method==='POST') return cw.dead.has(m[1])?ok({error:'Resource could not be found'}, 404):ok({id:777});
       if(url.includes('/contacts/search')) return ok({payload:[{id:1, phone_number:'+919876543210'}]});
       if(url.includes('/contacts/1/conversations')) return ok({payload:cw.convs});
+      if(/\/inboxes\/3$/.test(url)&&cw.inbox) return ok(cw.inbox);
       return ok({});
     }
-    if(url.startsWith('https://graph.facebook.com')) return meta.fail?ok({error:meta.fail}, 400):ok({messages:[{id:'wamid.X'}]});
+    if(url.startsWith('https://graph.facebook.com')){
+      if(meta.failFor&&url.includes(`/${meta.failFor}/`)) return ok({error:meta.failErr}, 400);
+      if(url.endsWith('/media')) return ok({id:'MEDIA1'});
+      return meta.fail?ok({error:meta.fail}, 400):ok({messages:[{id:'wamid.X'}]});
+    }
     if(url.startsWith('https://nc.test')){
       if(url.includes('/records/55')) return ok(lead);
       if(url.includes('/meta/')) return ok({columns:[{title:'signup_flow'}]});
@@ -151,4 +156,55 @@ test('signup and login never call the external n8n onboarding webhook', async()=
   assert.ok(!calls.some(x=>/leadvyne-onboard|n8n/.test(x.url)));
   const src=await import('node:fs').then(fs=>fs.readFileSync(new URL('./worker.js', import.meta.url), 'utf8'));
   assert.ok(!src.includes('leadvyne-onboard'));
+});
+
+const STALE={message:"Unsupported post request. Object with ID 'PH1' does not exist, cannot be loaded due to missing permissions, or does not support this operation.", type:'GraphMethodException', code:100, error_subcode:33, fbtrace_id:'FT9'};
+
+test('a refusal carries the full explanation, not a cut-short line', async()=>{
+  cw.down=true; meta.fail=STALE;
+  const e=await chatSendWithRecovery(env, c, 7, {convId:'100', leadId:55, outText:'x'}).catch(e=>e);
+  assert.match(e.message, /^WhatsApp: Unsupported post request/);
+  assert.equal(e.detail.kind, 'connection');
+  assert.equal(e.detail.title, 'WhatsApp number disconnected from Leadvyne');
+  assert.equal(e.detail.chatwoot_error, 'Chatwoot HTTP 502 — bad gateway');
+  assert.match(e.detail.raw, /fbtrace_id FT9/);
+});
+
+test('a stale phone number id: the number is read again from its Chatwoot inbox and the reply goes out', async()=>{
+  cw.down=false; cw.convs=[{id:100, inbox_id:3}];
+  meta.failFor='PH1'; meta.failErr=STALE;
+  cw.inbox={id:3, phone_number:'+971500000000', provider_config:{phone_number_id:'PH2', api_key:'WAT', business_account_id:'WB1'}};
+  const r=await chatSendWithRecovery(env, {...c}, 7, {convId:'100', leadId:55, outText:'Hi'});
+  assert.equal(r.via, 'whatsapp');
+  const sends=calls.filter(x=>x.url.startsWith('https://graph.facebook.com')&&x.url.endsWith('/messages'));
+  assert.deepEqual(sends.map(x=>x.url.split('/')[4]), ['PH1', 'PH2']);
+  assert.equal(r.fallback_reason.title, 'Chatwoot conversation no longer exists');
+});
+
+test('a voice note: Chatwoot conversation gone, none other → uploaded and sent straight to WhatsApp', async()=>{
+  cw.convs=[{id:100, inbox_id:3}];
+  const file=new File([new Uint8Array([1,2,3])], 'voice.ogg', {type:'audio/ogg'});
+  const r=await chatSendFileWithRecovery(env, c, 7, {convId:'100', leadId:55, file, voice:true});
+  assert.equal(r.ok, true); assert.equal(r.via, 'whatsapp');
+  assert.ok(calls.some(x=>x.url==='https://graph.facebook.com/v18.0/PH1/media'));
+  const m=calls.find(x=>x.url.endsWith('/PH1/messages'));
+  assert.deepEqual(JSON.parse(m.body), {messaging_product:'whatsapp', to:'919876543210', type:'audio', audio:{id:'MEDIA1'}});
+});
+
+test('a file to a live conversation goes through Chatwoot as before', async()=>{
+  cw.dead.clear();
+  const file=new File([new Uint8Array([1])], 'q.pdf', {type:'application/pdf'});
+  const r=await chatSendFileWithRecovery(env, c, 7, {convId:'100', leadId:55, file, caption:'Quote'});
+  assert.equal(r.ok, true); assert.equal(r.via, 'chatwoot');
+  assert.ok(!calls.some(x=>x.url.startsWith('https://graph.facebook.com')));
+});
+
+test('a file refused everywhere: Chatwoot\'s and WhatsApp\'s reasons both come back (no bare "HTTP 404")', async()=>{
+  cw.convs=[{id:100, inbox_id:3}]; meta.fail=STALE;
+  const file=new File([new Uint8Array([1])], 'voice.ogg', {type:'audio/ogg'});
+  const r=await chatSendFileWithRecovery(env, c, 7, {convId:'100', leadId:55, file, voice:true});
+  assert.equal(r.ok, false);
+  assert.notEqual(r.error.message, 'HTTP 404');
+  assert.equal(r.error.detail.title, 'WhatsApp number disconnected from Leadvyne');
+  assert.match(r.error.detail.chatwoot_error, /Chatwoot HTTP 404/);
 });

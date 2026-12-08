@@ -31,7 +31,8 @@ import {shopFlowParse,shopFlowIsGreeting,shopFlowIsTrackRequest,shopFlowOrderNum
 import {waShopProcessWebhook,waShopHandleRoute,waShopMaybeSendCatalog,waShopDailySync,waShopLoadClient,waShopOnInbound,WA_SHOP_CONFIG_FIELD,waShopConfig,waShopCheckoutGet,waShopCheckoutSave,waShopGuidedSend,waShopGuidedExplore,waShopGuidedConfirm,waShopGuidedCancel,waShopGuidedShipped,waShopButtonsPayload,WA_SHOP_TAKEN_BY} from './wa-commerce.js';
 import {BSHOP_BUTTONS,babyShopDecide,babyShopText,babyShopStepPrompt,babyShopIsOpen,babyShopItemLines,babyShopMoney} from './ecom-babyshop.js';
 import {chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd} from './chats-v2.js';
-import {ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipState,ipMediaUrl,ipPrimaryChanging,ipDirectConvFor} from './inbox-pro.js';
+import {ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipState,ipMediaUrl,ipPrimaryChanging,ipDirectConvFor,ipNoteSendHealth,ipSendAlert,ipCredsStale} from './inbox-pro.js';
+import {waExplain,waSendError,waErrorJson} from './wa-errors.js';
 // Inbox Pro: answers Chatwoot API calls for Leadvyne-direct WhatsApp conversations (a reserved id
 // range only — every other request goes to the network unchanged). See inbox-pro.js.
 ipInstallFetch();
@@ -3697,7 +3698,7 @@ async function handleChatSend(request, env){
   const access=await chatSendCheckAndClaim(env, c, payload, {leadId:body.lead_id, convId:body.conv_id});
   if(!access.ok) return json({error:access.error}, 403);
   try{ return json({ok:true, data:await chatSendTextCore(env, c, payload, body)}); }
-  catch(e){ return json({error:e.message}, e.status||502); }
+  catch(e){ return json(waErrorJson(e), e.status||502); }
 }
 // Chatwoot's own reason ("You are not authorized…", "Resource could not be found") instead of a bare
 // status code, so a failed send in Chats says what to fix — e.g. the API token's user not being a
@@ -3725,7 +3726,7 @@ async function handleInstagramSendCompat(request, env){
   const access=await chatSendCheckAndClaim(env, c, payload, {leadId:body.lead_id, convId:conv_id});
   if(!access.ok) return json({error:access.error}, 403);
   try{ return json({ok:true, data:await chatSendTextCore(env, c, payload, {conv_id, lead_id:body.lead_id, text:body.text})}); }
-  catch(e){ return json({error:e.message}, e.status||502); }
+  catch(e){ return json(waErrorJson(e), e.status||502); }
 }
 
 // One message's delivery status (sent / delivered / read / failed) from Chatwoot's messages API —
@@ -3776,7 +3777,7 @@ async function chatSendTextCore(env, c, payload, body){
     await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`,
       {method:'PATCH', body:{Id:Number(lead_id), LastMsgAt:ts}}).catch(()=>{});
   }
-  return {...(data||{}), conv_id:sent.conv_id, via:sent.via, inbox_id:sent.inbox_id||''};
+  return {...(data||{}), conv_id:sent.conv_id, via:sent.via, inbox_id:sent.inbox_id||'', ...(sent.fallback_reason?{fallback_reason:sent.fallback_reason}:{})};
 }
 
 // A Chats reply, sent so that a dead Chatwoot conversation or a Chatwoot outage doesn't strand it:
@@ -3839,15 +3840,45 @@ async function chatSendFromNumber(env, c, clientId, lead, inboxId, outText){
     const r=await chatwootPostText(c, conv, outText);
     if(r.ok) return {via:'chatwoot', conv_id:String(conv), inbox_id:inboxId, data:await r.json().catch(()=>({}))};
   }
-  const creds=await resolveOrDetectMetaCredentials(env, c, clientId, {inbox_id:inboxId}).catch(()=>null);
-  if(!creds?.wa_phone_id||!creds?.wa_token) throw Object.assign(new Error('That number\'s WhatsApp connection was not found — check Settings → Channels.'), {status:400});
-  const mr=await fetchWithTimeout(`https://graph.facebook.com/v18.0/${creds.wa_phone_id}/messages`, {
-    method:'POST', headers:{Authorization:`Bearer ${creds.wa_token}`, 'Content-Type':'application/json'},
-    body:JSON.stringify({messaging_product:'whatsapp', to:String(lead.Phone).replace(/\D/g,''), type:'text', text:{body:outText}})
-  }, 15000).catch(()=>null);
-  const md=mr?await mr.json().catch(()=>({})):{};
-  if(mr?.ok) return {via:'whatsapp', conv_id:'', inbox_id:inboxId, data:{id:md?.messages?.[0]?.id||'', via:'whatsapp'}};
-  throw Object.assign(new Error(md?.error?.message?`WhatsApp: ${md.error.message}${md.error.code?` (#${md.error.code})`:''}`:'WhatsApp did not accept the message'), {status:502});
+  const sent=await metaDirectSend(env, c, clientId, inboxId, lead.Phone, {type:'text', text:{body:outText}});
+  if(sent.missing) throw Object.assign(new Error('That number\'s WhatsApp connection was not found — check Settings → Channels.'), {status:400, detail:waExplain('WhatsApp connection was not found')});
+  if(sent.ok) return {via:'whatsapp', conv_id:'', inbox_id:inboxId, data:{id:sent.wamid, via:'whatsapp'}};
+  throw sent.error;
+}
+// One message straight to WhatsApp's Cloud API from a number's own Meta credentials. When Meta
+// refuses the stored access in a way a reconnect fixes (stale phone number id 100/33, expired token,
+// lost permission), the credentials are read again — from the Chatwoot inbox, else by finding the
+// number in the business accounts the tokens reach — and the send is tried once more. Every outcome
+// is reported to the account's send health (the Chats banner).
+//   → {ok:true, wamid, creds} | {ok:false, missing:true} | {ok:false, error (waSendError), creds}
+export async function metaDirectSend(env, c, clientId, inboxId, phone, message, {timeoutMs=15000}={}){
+  let creds=await resolveOrDetectMetaCredentials(env, c, clientId, {inbox_id:inboxId}).catch(()=>null);
+  if(!creds?.wa_phone_id||!creds?.wa_token){
+    creds=await IP_DEPS.refreshCreds(env, c, inboxId).catch(()=>null);
+    if(!creds?.wa_phone_id||!creds?.wa_token){ await ipNoteSendHealth(env, clientId, inboxId, waExplain('WhatsApp connection was not found')).catch(()=>{}); return {ok:false, missing:true}; }
+  }
+  const to=String(phone||'').replace(/\D/g,'');
+  const post=async cr=>{
+    const r=await fetchWithTimeout(`https://graph.facebook.com/v18.0/${cr.wa_phone_id}/messages`, {
+      method:'POST', headers:{Authorization:`Bearer ${cr.wa_token}`, 'Content-Type':'application/json'},
+      body:JSON.stringify({messaging_product:'whatsapp', to, ...message})
+    }, timeoutMs).catch(()=>null);
+    const d=r?await r.json().catch(()=>({})):{};
+    return {r, d};
+  };
+  let {r, d}=await post(creds);
+  if(!r?.ok&&d?.error&&ipCredsStale({code:d.error.code, subcode:d.error.error_subcode, error:d.error.message})){
+    const fresh=await IP_DEPS.refreshCreds(env, c, inboxId).catch(()=>null);
+    if(fresh?.wa_phone_id&&fresh?.wa_token&&(fresh.wa_token!==creds.wa_token||String(fresh.wa_phone_id)!==String(creds.wa_phone_id))){
+      console.warn('[meta-send] client', clientId, 'inbox', inboxId, 'number id/token refreshed after', d.error.code, '— retrying');
+      creds=fresh; ({r, d}=await post(creds));
+    }
+  }
+  if(r?.ok){ await ipNoteSendHealth(env, clientId, inboxId, null).catch(()=>{}); return {ok:true, wamid:String(d?.messages?.[0]?.id||''), creds}; }
+  const error=waSendError(d?.error?d:null, {httpStatus:r?.status||0, fallbackText:r?'WhatsApp did not accept the message':'WhatsApp did not answer in time'});
+  if(!r) error.detail={...error.detail, kind:'temporary', title:'WhatsApp did not answer in time', fix:'It may still arrive — check before sending again.', action:'', fallback:false};
+  await ipNoteSendHealth(env, clientId, inboxId, error.detail).catch(()=>{});
+  return {ok:false, error, creds};
 }
 // Which of the account's WhatsApp numbers this customer has written to (newest first), from the
 // number each of their messages came in on, plus the one the lead records. Each with its phone.
@@ -3880,9 +3911,19 @@ export async function chatSendWithRecovery(env, c, clientId, {convId, leadId, ou
     if(lead&&String(lead.InboxId||'')!==String(inboxId)) return chatSendFromNumber(env, c, clientId, lead, String(inboxId), outText);
   }
   let r=await chatwootPostText(c, convId, outText);
-  if(r.ok) return {via:'chatwoot', conv_id:String(convId), inbox_id:inboxId?String(inboxId):'', data:await r.json().catch(()=>({}))};
+  if(r.ok){
+    const data=await r.json().catch(()=>({}));
+    // A Leadvyne-direct conversation (Inbox Pro) answers here too, saying which road it took.
+    return {via:data?.via==='chatwoot_fallback'?'chatwoot_fallback':'chatwoot', conv_id:String(convId), inbox_id:inboxId?String(inboxId):'', data, ...(data?.fallback_reason?{fallback_reason:data.fallback_reason}:{})};
+  }
+  // A Leadvyne-direct conversation already tried WhatsApp (and Chatwoot, where that could help):
+  // its refusal is final — don't hunt for another conversation that would fail the same way.
+  if(ipIsDirectConvId(convId)){
+    const d=await r.json().catch(()=>({}));
+    throw Object.assign(new Error(String(d?.error||`HTTP ${r.status}`)), {status:502, detail:d?.detail||waExplain(d?.error||`HTTP ${r.status}`, {httpStatus:r.status})});
+  }
   const firstErr=await chatwootErrorText(r);
-  if(r.status===401||r.status===403) throw Object.assign(new Error(firstErr), {status:502});
+  if(r.status===401||r.status===403) throw Object.assign(new Error(firstErr), {status:502, detail:waExplain(firstErr)});
   const gone=r.status===404||r.status===422;
   const lead=await chatSendLoadLead(env, clientId, leadId);
   if(gone&&lead){
@@ -3901,23 +3942,16 @@ export async function chatSendWithRecovery(env, c, clientId, {convId, leadId, ou
   // Straight to WhatsApp (Cloudflare → Meta). Instagram leads have no such path.
   // Only when it is known which number the customer wrote to (or the account has just one).
   if(lead?.Phone&&!engineIsInstagramLeadKey(lead.Phone)&&(lead.InboxId||!metaHasSeveralNumbers(c))){
-    const creds=await resolveOrDetectMetaCredentials(env, c, clientId, {inbox_id:lead.InboxId}).catch(()=>null);
-    if(creds?.wa_phone_id&&creds?.wa_token){
-      const to=String(lead.Phone).replace(/\D/g,'');
-      const mr=await fetchWithTimeout(`https://graph.facebook.com/v18.0/${creds.wa_phone_id}/messages`, {
-        method:'POST', headers:{Authorization:`Bearer ${creds.wa_token}`, 'Content-Type':'application/json'},
-        body:JSON.stringify({messaging_product:'whatsapp', to, type:'text', text:{body:outText}})
-      }, 15000).catch(()=>null);
-      const md=mr?await mr.json().catch(()=>({})):{};
-      if(mr?.ok){
-        console.warn('[chat-send] lead', lead.Id, 'sent directly via WhatsApp Cloud API (Chatwoot:', firstErr+')');
-        return {via:'whatsapp', conv_id:String(convId), inbox_id:String(lead.InboxId||''), data:{id:md?.messages?.[0]?.id||'', via:'whatsapp'}};
-      }
-      // WhatsApp's own refusal (e.g. 24-hour window) is the one worth showing.
-      throw Object.assign(new Error(md?.error?.message?`WhatsApp: ${md.error.message}${md.error.code?` (#${md.error.code})`:''}`:firstErr), {status:502});
+    const sent=await metaDirectSend(env, c, clientId, lead.InboxId, lead.Phone, {type:'text', text:{body:outText}});
+    if(sent.ok){
+      console.warn('[chat-send] lead', lead.Id, 'sent directly via WhatsApp Cloud API (Chatwoot:', firstErr+')');
+      return {via:'whatsapp', conv_id:String(convId), inbox_id:String(lead.InboxId||''), data:{id:sent.wamid, via:'whatsapp'}, fallback_reason:waExplain(firstErr, {httpStatus:r.status})};
     }
+    // WhatsApp's own refusal (e.g. 24-hour window) is the one worth showing — with what Chatwoot said too.
+    if(sent.error){ sent.error.detail={...sent.error.detail, chatwoot_error:firstErr}; throw sent.error; }
   }
-  throw Object.assign(new Error(gone?`${firstErr} — this chat's conversation no longer exists in Chatwoot and no other conversation was found for this contact`:firstErr), {status:502});
+  const msg=gone?`${firstErr} — this chat's conversation no longer exists in Chatwoot and no other conversation was found for this contact`:firstErr;
+  throw Object.assign(new Error(msg), {status:502, detail:{...waExplain(firstErr, {httpStatus:r.status}), raw:msg}});
 }
 
 // Pin/unpin a conversation from the Chats tab (chats.js chatTogglePin) — a lightweight, team-shared
@@ -4453,25 +4487,109 @@ async function handleQuoteSend(request, env){
   if(!c?.chatwoot_base||!c?.chatwoot_account_id||!c?.chatwoot_token) return json({error:'Chatwoot is not configured for this account.'}, 400);
   const access=await chatSendCheckAndClaim(env, c, payload, {leadId:form.get('lead_id'), convId:conv_id});
   if(!access.ok) return json({error:access.error}, 403);
-  const fd=new FormData();
-  fd.append('message_type','outgoing'); fd.append('private','false'); fd.append('content', caption);
-  fd.append('attachments[]', file, file.name||'quotation.pdf');
-  const r=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${conv_id}/messages`, {method:'POST', headers:{api_access_token:c.chatwoot_token}, body:fd});
-  if(!r.ok) return json({error:'HTTP '+r.status}, 502);
-  const data=await r.json().catch(()=>({}));
+  const sent=await chatSendFileWithRecovery(env, c, payload.cid, {convId:conv_id, leadId:form.get('lead_id'), file, caption, voice:form.get('kind')==='voice'});
+  if(!sent.ok) return json({error:sent.error.message, detail:sent.error.detail}, sent.error.status||502);
+  const data=sent.data;
   // chats.html sends photos, documents and recorded voice notes through here with lead_id — persist
   // them to D1 like /chat/send does, otherwise the thread (which reads D1) loses them on reload.
   // Other callers (quotation PDFs) omit lead_id and keep the old send-only behaviour.
   const leadId=form.get('lead_id');
   if(leadId){
-    const sent=data?.attachments?.[0]||{};
-    const type=String(file.type||sent.file_type||'');
+    const att=data?.attachments?.[0]||{};
+    const type=String(file.type||att.file_type||'');
     const kind=form.get('kind')==='voice'?'voice':type.startsWith('audio')?'audio':type.startsWith('image')?'image':type.startsWith('video')?'video':'document';
     const duration=Number(form.get('duration'))||0;
     await chatsRecordOutgoing(env, payload.cid, leadId, {content:caption,
-      attachment:{kind, type, name:file.name||'', size:file.size||0, url:sent.data_url||sent.file_url||'', ...(duration?{duration}:{}), ...(data?.id?{cw_id:Number(data.id)}:{})}}, payload);
+      attachment:{kind, type, name:file.name||'', size:file.size||0, url:att.data_url||att.file_url||'', ...(duration?{duration}:{}), ...(data?.id&&Number(data.id)?{cw_id:Number(data.id)}:{})}}, payload);
   }
-  return json({ok:true, data});
+  return json({ok:true, data, via:sent.via, ...(sent.fallback_reason?{fallback_reason:sent.fallback_reason}:{})});
+}
+// A photo / document / voice note from Chats, with the same recovery as a text reply
+// (chatSendWithRecovery): the lead's Chatwoot conversation; if Chatwoot says it's gone, the
+// contact's current one (saved on the lead); still not sent, straight to WhatsApp's Cloud API
+// (upload + send) from the number the customer wrote to. A Leadvyne-direct conversation answers
+// for itself (Inbox Pro, with its own Chatwoot fallback). Every refusal carries `detail`.
+//   → {ok:true, via, data, fallback_reason?} | {ok:false, error}
+function chatwootFileForm(file, caption){
+  const fd=new FormData();
+  fd.append('message_type','outgoing'); fd.append('private','false'); fd.append('content', caption||'');
+  fd.append('attachments[]', file, file.name||'quotation.pdf');
+  return fd;
+}
+async function chatwootPostFile(c, convId, file, caption){
+  try{ return await fetchWithTimeout(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`, {method:'POST', headers:{api_access_token:c.chatwoot_token}, body:chatwootFileForm(file, caption)}, 60000); }
+  catch(e){ return new Response(JSON.stringify({error:e?.name==='AbortError'?'Chatwoot did not answer in time':'Chatwoot unreachable'}), {status:504}); }
+}
+export async function chatSendFileWithRecovery(env, c, clientId, {convId, leadId, file, caption='', voice=false}){
+  let r=await chatwootPostFile(c, convId, file, caption);
+  if(r.ok){
+    const data=await r.json().catch(()=>({}));
+    return {ok:true, via:data?.via==='chatwoot_fallback'?'chatwoot_fallback':(ipIsDirectConvId(convId)?'whatsapp':'chatwoot'), data, ...(data?.fallback_reason?{fallback_reason:data.fallback_reason}:{})};
+  }
+  if(ipIsDirectConvId(convId)){
+    const d=await r.json().catch(()=>({}));
+    return {ok:false, error:Object.assign(new Error(String(d?.error||`HTTP ${r.status}`)), {status:502, detail:d?.detail||waExplain(d?.error||`HTTP ${r.status}`, {httpStatus:r.status})})};
+  }
+  const firstErr=await chatwootErrorText(r);
+  if(r.status===401||r.status===403) return {ok:false, error:Object.assign(new Error(firstErr), {status:502, detail:waExplain(firstErr)})};
+  // A timeout may still have delivered the file: don't send it a second time another way.
+  if(r.status===504&&/did not answer in time/.test(firstErr)) return {ok:false, error:Object.assign(new Error(firstErr), {status:504, detail:waExplain(firstErr)})};
+  const gone=r.status===404||r.status===422;
+  const lead=await chatSendLoadLead(env, clientId, leadId);
+  if(gone&&lead){
+    const fresh=await chatwootCurrentConversationFor(c, lead, convId);
+    if(fresh){
+      r=await chatwootPostFile(c, fresh, file, caption);
+      if(r.ok){
+        const data=await r.json().catch(()=>({}));
+        await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:{Id:Number(lead.Id), ConversationID:String(fresh)}}).catch(()=>{});
+        await chatsV2ApplyLeadPatch(env, lead.Id, {ConversationID:String(fresh)}, {broadcast:engineBroadcastUpdate}).catch(()=>{});
+        console.warn('[chat-file] lead', lead.Id, 'conversation', convId, 'gone in Chatwoot — sent to', fresh, 'and saved it');
+        return {ok:true, via:'chatwoot', data:{...data, conv_id:String(fresh)}};
+      }
+    }
+  }
+  if(lead?.Phone&&!engineIsInstagramLeadKey(lead.Phone)&&(lead.InboxId||!metaHasSeveralNumbers(c))){
+    const sent=await metaDirectSendFile(env, c, clientId, lead.InboxId, lead.Phone, file, {caption, voice});
+    if(sent.ok){
+      console.warn('[chat-file] lead', lead.Id, 'sent directly via WhatsApp Cloud API (Chatwoot:', firstErr+')');
+      const url=sent.media_id?await ipMediaUrl(env, env.INBOX_PRO_PUBLIC_URL||env.PUBLIC_WORKER_URL||'https://leadvyne-api-proxy.leadvyne.workers.dev', clientId, sent.media_id, lead.InboxId||'').catch(()=>''):'';
+      return {ok:true, via:'whatsapp', data:{id:sent.wamid, via:'whatsapp', attachments:url?[{file_type:sent.type==='audio'?'audio':sent.type==='image'?'image':sent.type==='video'?'video':'file', data_url:url}]:[]}, fallback_reason:waExplain(firstErr, {httpStatus:r.status})};
+    }
+    if(sent.error){ sent.error.detail={...sent.error.detail, chatwoot_error:firstErr}; return {ok:false, error:sent.error}; }
+  }
+  const msg=gone?`${firstErr} — this chat's conversation no longer exists in Chatwoot and no other conversation was found for this contact`:firstErr;
+  return {ok:false, error:Object.assign(new Error(msg), {status:502, detail:{...waExplain(firstErr, {httpStatus:r.status}), raw:msg}})};
+}
+// A file straight to WhatsApp: uploaded to the number's media store, then sent by its id — with
+// the same credential refresh as metaDirectSend when Meta refuses the stored access.
+const metaFileType=mime=>/^image\/(jpeg|png|webp)/.test(mime)?'image':/^video\//.test(mime)?'video':/^audio\//.test(mime)?'audio':'document';
+export async function metaDirectSendFile(env, c, clientId, inboxId, phone, file, {caption='', voice=false}={}){
+  let creds=await resolveOrDetectMetaCredentials(env, c, clientId, {inbox_id:inboxId}).catch(()=>null);
+  if(!creds?.wa_phone_id||!creds?.wa_token) creds=await IP_DEPS.refreshCreds(env, c, inboxId).catch(()=>null);
+  if(!creds?.wa_phone_id||!creds?.wa_token){ await ipNoteSendHealth(env, clientId, inboxId, waExplain('WhatsApp connection was not found')).catch(()=>{}); return {ok:false, missing:true}; }
+  const mime=String(file?.type||'application/octet-stream');
+  const upload=async cr=>{
+    const fd=new FormData();
+    fd.append('messaging_product', 'whatsapp'); fd.append('type', mime); fd.append('file', file, file?.name||'file');
+    const r=await fetchWithTimeout(`https://graph.facebook.com/v18.0/${cr.wa_phone_id}/media`, {method:'POST', headers:{Authorization:`Bearer ${cr.wa_token}`}, body:fd}, 60000).catch(()=>null);
+    return {r, d:r?await r.json().catch(()=>({})):{}};
+  };
+  let {r, d}=await upload(creds);
+  if((!r?.ok||!d?.id)&&d?.error&&ipCredsStale({code:d.error.code, subcode:d.error.error_subcode, error:d.error.message})){
+    const fresh=await IP_DEPS.refreshCreds(env, c, inboxId).catch(()=>null);
+    if(fresh?.wa_phone_id&&fresh?.wa_token&&(fresh.wa_token!==creds.wa_token||String(fresh.wa_phone_id)!==String(creds.wa_phone_id))){ creds=fresh; ({r, d}=await upload(creds)); }
+  }
+  if(!r?.ok||!d?.id){
+    const error=waSendError(d?.error?d:null, {httpStatus:r?.status||0, fallbackText:r?`Media upload failed (HTTP ${r.status})`:'WhatsApp did not answer in time'});
+    await ipNoteSendHealth(env, clientId, inboxId, error.detail).catch(()=>{});
+    return {ok:false, error};
+  }
+  const type=metaFileType(mime);
+  const cap=String(caption||'').trim();
+  const sent=await metaDirectSend(env, c, clientId, inboxId, phone, {type, [type]:{id:String(d.id), ...(cap&&type!=='audio'?{caption:cap.slice(0, 1024)}:{}), ...(type==='document'?{filename:String(file?.name||'file').slice(0, 200)}:{})}});
+  if(sent.ok&&cap&&type==='audio') await metaDirectSend(env, c, clientId, inboxId, phone, {type:'text', text:{body:cap}}).catch(()=>null);
+  return {...sent, media_id:String(d.id), type};
 }
 
 async function handleWaTemplatesGet(request, env){
@@ -48452,9 +48570,83 @@ const CHATS_V2_DEPS={
     return lead;
   },
 };
+// The Chatwoot road for a message Leadvyne could not send directly (inbox-pro.js). Chatwoot accepts
+// a message before it reaches Meta, so its delivery status is watched for a few seconds: a message
+// Chatwoot could not deliver either is reported as not sent, never as sent.
+export const CW_FALLBACK_WATCH={waitMs:6000, pollMs:1500};
+export async function chatwootSendFallback(env, c, {phone, inbox, body={}, files=[]}={}){
+  if(!c?.chatwoot_base||!c?.chatwoot_account_id||!c?.chatwoot_token) return {ok:false, error:'Chatwoot is not connected'};
+  const conv=await chatwootCurrentConversationFor(c, {Phone:String(phone||''), InboxId:String(inbox||c.chatwoot_inbox_id||'')}, '').catch(()=>0);
+  if(!conv) return {ok:false, error:'This customer has no Chatwoot conversation on that number'};
+  const url=`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${conv}/messages`;
+  let init;
+  if(files.length){
+    const fd=new FormData();
+    fd.append('message_type','outgoing'); fd.append('private','false'); fd.append('content', String(body.content||''));
+    for(const f of files) fd.append('attachments[]', f, f.name||'file');
+    init={method:'POST', headers:{api_access_token:c.chatwoot_token}, body:fd};
+  }else{
+    const {files:_f, content_attributes, ...rest}=body||{};
+    const attrs={...(content_attributes||{})}; delete attrs.in_reply_to;
+    init={method:'POST', headers:{api_access_token:c.chatwoot_token, 'Content-Type':'application/json'},
+      body:JSON.stringify({...rest, ...(Object.keys(attrs).length?{content_attributes:attrs}:{}), message_type:'outgoing', private:false})};
+  }
+  let r;
+  try{ r=await fetchWithTimeout(url, init, 20000); }catch(e){ return {ok:false, error:'Chatwoot did not answer in time'}; }
+  if(!r.ok) return {ok:false, error:await chatwootErrorText(r)};
+  const data=await r.json().catch(()=>({}));
+  for(let waited=0; data?.id&&waited<CW_FALLBACK_WATCH.waitMs; waited+=CW_FALLBACK_WATCH.pollMs){
+    await new Promise(res=>setTimeout(res, CW_FALLBACK_WATCH.pollMs));
+    const st=await chatwootMessageStatus(c, conv, data.id).catch(()=>'');
+    if(st==='failed') return {ok:false, error:'Chatwoot could not deliver it either (its WhatsApp connection is failing too)'};
+    if(st==='delivered'||st==='read') break;
+  }
+  return {ok:true, conv_id:conv, data};
+}
+// Reads a WhatsApp number from Meta with its stored credentials, re-detecting them once when Meta
+// refuses them (stale number id, expired token). → {ok, display_phone} | {ok:false, detail}
+export async function metaProbeChannel(env, c, inbox){
+  const inboxId=String(inbox||c?.chatwoot_inbox_id||'');
+  let cr=await resolveOrDetectMetaCredentials(env, c, c.Id, {inbox_id:inboxId}).catch(()=>null);
+  if(!cr?.wa_phone_id||!cr?.wa_token) cr=await IP_DEPS.refreshCreds(env, c, inboxId).catch(()=>null);
+  if(!cr?.wa_phone_id||!cr?.wa_token) return {ok:false, detail:waExplain('WhatsApp connection was not found')};
+  const get=async x=>{
+    const r=await fetchWithTimeout(`https://graph.facebook.com/v18.0/${x.wa_phone_id}?fields=display_phone_number`, {headers:{Authorization:`Bearer ${x.wa_token}`}}, 10000).catch(()=>null);
+    return {r, d:r?await r.json().catch(()=>({})):{}};
+  };
+  let {r, d}=await get(cr);
+  if(!r?.ok&&d?.error&&ipCredsStale({code:d.error.code, subcode:d.error.error_subcode, error:d.error.message})){
+    const fresh=await IP_DEPS.refreshCreds(env, c, inboxId).catch(()=>null);
+    if(fresh?.wa_phone_id&&fresh?.wa_token&&(fresh.wa_token!==cr.wa_token||String(fresh.wa_phone_id)!==String(cr.wa_phone_id))){ cr=fresh; ({r, d}=await get(cr)); }
+  }
+  if(r?.ok&&!d?.error) return {ok:true, display_phone:String(d?.display_phone_number||''), wa_phone_id:String(cr.wa_phone_id)};
+  return {ok:false, detail:waExplain(d?.error?d:(r?`HTTP ${r.status}`:'WhatsApp did not answer in time'), {httpStatus:r?.status||0})};
+}
+// GET /chat/wa-health — the Chats banner: is this account's WhatsApp refusing sends right now?
+// POST /chat/wa-health/recheck — re-read the failing number now (re-detecting its credentials).
+async function handleChatWaHealth(request, env, recheck=false){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  let alert=await ipSendAlert(env, payload.cid).catch(()=>null);
+  let probe=null;
+  if(recheck){
+    const c=await getClientById(env, payload.cid);
+    if(!c) return json({error:'Client not found'}, 404);
+    probe=await metaProbeChannel(env, c, alert?.inbox||'').catch(e=>({ok:false, detail:waExplain(e)}));
+    await ipNoteSendHealth(env, payload.cid, alert?.inbox||'', probe.ok?null:(probe.detail?.kind==='connection'?probe.detail:null)).catch(()=>{});
+    alert=await ipSendAlert(env, payload.cid).catch(()=>null);
+  }
+  return json({ok:true, level:alert?'error':'ok', alert:alert?{title:alert.title, fix:alert.fix, action:alert.action, raw:alert.raw, code:alert.code, subcode:alert.subcode,
+    inbox:alert.inbox, since:alert.since, at:alert.at, count:alert.count, checked_at:alert.checked_at||0}:null, ...(probe?{probe:{ok:!!probe.ok, ...(probe.ok?{display_phone:probe.display_phone}:{detail:probe.detail})}}:{})});
+}
 // Inbox Pro (inbox-pro.js) — Leadvyne as the main WhatsApp inbox, per client, off by default.
 export const IP_DEPS={
   json, requireSession, getClientById,
+  // A direct send Meta refused because of this number's connection: the same message through the
+  // customer's Chatwoot conversation on that number, which may still hold a working connection.
+  chatwootFallback:(env, c, args)=>chatwootSendFallback(env, c, args),
+  // Is this number reachable with its (re-detected) credentials? For the send-failure re-check.
+  probeChannel:(env, c, inbox)=>metaProbeChannel(env, c, inbox),
   // 🛍️ WhatsApp Shop on a direct number: carts (order messages) and WhatsApp Pay statuses. On a
   // Chatwoot number they come through the /wa/shop/webhook relay instead.
   waShop:async(env, c, body)=>{ const sc=await waShopLoadClient(env, c); const cfg=waShopConfig(sc); if(cfg.carts||cfg.guided_checkout) await waShopProcessWebhook(env, WA_SHOP_DEPS, sc, body); },
@@ -48475,8 +48667,15 @@ export const IP_DEPS={
       try{
         const r=await fetch(`${String(c.chatwoot_base).replace(/\/+$/,'')}/api/v1/accounts/${c.chatwoot_account_id}/inboxes/${inboxId}`, {headers:{api_access_token:c.chatwoot_token}});
         if(r.ok){
-          const fresh=metaCredentialFromInbox(await r.json().catch(()=>({})), inboxId);
-          if(fresh.wa_token&&fresh.wa_token!==cur?.wa_token){
+          let fresh=metaCredentialFromInbox(await r.json().catch(()=>({})), inboxId);
+          const changed=x=>!!(x?.wa_token&&(x.wa_token!==cur?.wa_token||(x.wa_phone_id&&String(x.wa_phone_id)!==String(cur?.wa_phone_id||''))));
+          // Chatwoot holds the same (stale) number id and token: look the number up by its phone in
+          // every business account the account's tokens reach (it gets a new id when re-onboarded).
+          if(!changed(fresh)){
+            const found=await detectMetaCredentialFromAccessibleAccounts(env, c, {...fresh, ...(cur||{}), display_phone:fresh.display_phone||cur?.display_phone||''}).catch(()=>null);
+            if(changed(found)) fresh=found;
+          }
+          if(changed(fresh)){
             const next={...(cur||{}), ...Object.fromEntries(Object.entries(fresh).filter(([, v])=>v)), inbox_id:inboxId};
             delete next.legacy;
             const list=JSON.stringify(mergeMetaChannelCredential(c, next));
@@ -55187,6 +55386,8 @@ export default {
       else if(url.pathname==='/chat/messages' && request.method==='GET'){ res=await handleGetChatMessages(request, env, ctx); }
       else if(url.pathname==='/chats/history-import' && request.method==='POST'){ res=await handleChatsHistoryImport(request, env); }
       else if(url.pathname==='/chat/send' && request.method==='POST'){ res=await handleChatSend(request, env); }
+      else if(url.pathname==='/chat/wa-health' && request.method==='GET'){ res=await handleChatWaHealth(request, env); }
+      else if(url.pathname==='/chat/wa-health/recheck' && request.method==='POST'){ res=await handleChatWaHealth(request, env, true); }
       else if(url.pathname==='/chat/pin' && request.method==='POST'){ res=await handleChatPinLead(request, env); }
       else if(url.pathname==='/chat/resolve' && request.method==='POST'){ res=await handleChatResolveLead(request, env); }
       else if(url.pathname==='/chat/handover' && request.method==='POST'){ res=await handleChatHandover(request, env); }

@@ -204,7 +204,16 @@ mark{background:#ffe58a;color:inherit;border-radius:2px;padding:0 1px}mark.cur{b
 .opt-btns{clear:both;display:flex;flex-wrap:wrap;gap:5px;margin:6px 0 2px}.opt-btns span{border:1px solid rgba(0,0,0,.12);border-radius:14px;padding:3px 10px;font-size:12.5px;color:#027eb5;background:rgba(255,255,255,.6)}
 @media(max-width:700px){.info-panel{top:58px;width:100%}}
 .card{display:flex;gap:10px;align-items:center;background:rgba(0,0,0,.04);padding:9px;border-radius:6px;margin-bottom:5px;color:inherit;text-decoration:none;min-width:220px}.card .ic{width:40px;height:40px;border-radius:8px;display:grid;place-items:center;font-size:20px;background:#fff;flex:none}.card b{display:block;font-weight:600}.card small{color:var(--muted)}
-.fail-why{display:block;clear:both;color:var(--danger);font-size:11.5px;margin-top:3px}
+.fail-why{display:block;clear:both;color:var(--danger);font-size:11.5px;margin-top:3px;white-space:normal}
+.fail-why b{font-weight:650}.fail-fix{display:block;color:#54656f;margin-top:2px}
+.fail-det{margin-top:3px;color:#54656f}.fail-det summary{cursor:pointer;color:#027eb5;font-size:11.5px}.fail-det code{display:block;white-space:pre-wrap;word-break:break-word;background:rgba(0,0,0,.05);border-radius:4px;padding:5px 6px;margin:4px 0;font-size:11px;color:#3b4a54;user-select:text}
+.fail-det button,.fail-acts button{border:1px solid #d1d7db;background:#fff;border-radius:12px;padding:2px 9px;font-size:11.5px;color:#027eb5;cursor:pointer}.fail-acts{display:flex;gap:6px;margin-top:4px}
+/* One copy on screen: over the chat list on desktop, over the open chat on a phone (the list is hidden there). */
+@media(min-width:701px){#waAlertChat{display:none!important}}
+.via-note{display:block;clear:both;color:#8a6d00;font-size:11px;margin-top:3px}
+.wa-alert{background:#fdecea;border-bottom:1px solid #f5c2c0;color:#8a1c14;font-size:12.5px;padding:8px 12px;flex:none}.wa-alert b{display:block;font-size:13px}.wa-alert .wa-fix{color:#5f2a25;margin-top:2px}
+.wa-alert .wa-btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;align-items:center}.wa-alert button{border:1px solid #e0a8a3;background:#fff;border-radius:14px;padding:3px 10px;font-size:12px;color:#8a1c14;cursor:pointer}.wa-alert button:disabled{opacity:.6}
+.wa-alert details{margin-top:5px}.wa-alert summary{cursor:pointer;font-size:11.5px}.wa-alert code{display:block;white-space:pre-wrap;word-break:break-word;background:rgba(255,255,255,.7);border-radius:4px;padding:5px 6px;margin-top:4px;font-size:11px;user-select:text}.wa-alert small{color:#9b4a43}
 .ch-badge{position:absolute;right:-2px;bottom:-2px;width:18px;height:18px;border-radius:50%;background:#fff;display:grid;place-items:center;font-size:11px;box-shadow:0 0 0 1px #e1e6ea}
 .sched-bar{background:#eef6ff;color:#1d4f91;font-size:12.5px;padding:6px 12px;display:flex;gap:8px;align-items:center;flex:none;flex-wrap:wrap}.sched-bar button{border:0;background:transparent;color:#1d4f91;text-decoration:underline;padding:0;font-size:12px}
 .fb-row{display:flex;gap:4px;padding:3px 10px;align-items:center}.fb-row select,.fb-row input{height:30px;border:1px solid #d1d7db;border-radius:6px;font-size:12.5px;padding:0 5px;min-width:0;margin:0;width:auto;flex:1}.fb-row button{width:auto;padding:4px 8px}
@@ -282,6 +291,7 @@ button:active:not(:disabled){transform:scale(.96);filter:brightness(.94)}
     <div class="flt-back hidden" id="fltBack" onclick="toggleFilterPanel(false)"></div>
     <div class="flt-panel hidden" id="fltPanel" role="dialog" aria-label="Filters"></div>
     <div class="filter-row" id="filters"></div>
+    <div id="waAlert" class="hidden"></div>
     <div class="list" id="list"></div>
   </aside>
   <main class="main" id="main"><div class="empty-main"><div class="box"><div class="big">💬</div><h2>Leadvyne Chats</h2><p>Send messages, photos, documents and voice notes in a familiar WhatsApp-style workspace. Choose a conversation to start.</p></div></div></main>
@@ -449,7 +459,7 @@ function unread(l){if(!l.LastMsgAt)return false;const r=readMap()[l.Id];return !
 const draftKey=id=>`lv_chat_draft_${clientId}_${id}`;
 function getDraft(id){try{return localStorage.getItem(draftKey(id))||''}catch{return''}}
 function saveDraft(id,t){try{t?localStorage.setItem(draftKey(id),t):localStorage.removeItem(draftKey(id))}catch{}}
-async function apiJson(url,opts={}){const r=await fetch(url,{...opts,headers:headers({...opts.headers})});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'HTTP '+r.status);return d}
+async function apiJson(url,opts={}){const r=await fetch(url,{...opts,headers:headers({...opts.headers})});const d=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(new Error(d.error||'HTTP '+r.status),{detail:d.detail||null,status:r.status});return d}
 
 // ── Chats v2 data path (docs/chats-v2-design.md, worker chats-v2.js) ──────────────────────────
 // The list comes from the Worker's D1 read model in pages of 40 (no ConvHistory download), each
@@ -632,6 +642,23 @@ const agentInitials=e=>{const n=agentName(e).trim().split(/\s+/);return ((n[0]||
 const rum={};let rumSent=false;
 function rumMark(name,since='lv-start'){if(rum[name]!==undefined)return;try{rum[name]=Math.round(performance.now()-(since==='lv-start'?(performance.getEntriesByName('lv-start')[0]?.startTime||0):since))}catch{}if(rum['thread-visible']!==undefined&&rum['list-visible']!==undefined)sendRum()}
 function sendRum(){if(rumSent||!V2)return;rumSent=true;try{fetch(WORKER+'/chats/v2/rum',{method:'POST',keepalive:true,headers:headers({'Content-Type':'application/json'}),body:JSON.stringify({mode:'v2',marks:rum})}).catch(()=>{})}catch{}}
+// ── WhatsApp connection alert ──────────────────────────────────────────────────────────────────
+// When this account's WhatsApp refuses sends because of its connection (number id no longer valid,
+// token expired…), every agent sees it at once: a red bar over the chat list and the open chat,
+// with the fix, a Re-check button and the full error. The worker re-checks every 5 minutes too;
+// when the connection answers again, messages that failed because of it are resent automatically.
+let waAlert=null,waAlertTimer=0;
+function waAlertHtml(a){if(!a)return'';const since=a.since?`Since ${ago(a.since)}${a.count>1?` · ${a.count} failed sends`:''}`:'';
+ return `<div class="wa-alert" role="alert"><b>⚠ ${esc(/whatsapp/i.test(a.title||'')?a.title:'WhatsApp: '+(a.title||'sends are failing'))}</b><div class="wa-fix">${esc(a.fix||'')}</div><div class="wa-btns"><button type="button" onclick="waRecheck(this)">↻ Re-check now</button>${embedded?`<button type="button" onclick="toParent('channels')">Open Settings → Channels</button>`:''}<small>${esc(since)}</small></div><details><summary>Details</summary><code>${esc(a.raw||'')}${a.code?`\n(code ${esc(a.code)}${a.subcode?'/'+esc(a.subcode):''})`:''}</code></details></div>`}
+function paintWaAlert(){for(const id of['waAlert','waAlertChat']){const el=$(id);if(!el)continue;el.innerHTML=waAlertHtml(waAlert);el.classList.toggle('hidden',!waAlert)}}
+function setWaAlert(a){const was=!!waAlert;waAlert=a||null;paintWaAlert();if(was&&!waAlert)autoRetryFailed()}
+async function loadWaAlert(){clearTimeout(loadWaAlert.t);loadWaAlert.t=setTimeout(async()=>{try{const d=await apiJson(WORKER+'/chat/wa-health');setWaAlert(d.alert)}catch{}},300)}
+function startWaAlert(){loadWaAlert();clearInterval(waAlertTimer);waAlertTimer=setInterval(()=>{if(!document.hidden)loadWaAlert()},60000)}
+async function waRecheck(btn){btn.disabled=true;btn.textContent='Checking…';try{const d=await apiJson(WORKER+'/chat/wa-health/recheck',{method:'POST'});setWaAlert(d.alert);toast(d.alert?'Still failing: '+d.alert.title:'WhatsApp is reachable again ✓')}catch(e){toast('Could not check: '+e.message)}finally{if(btn.isConnected){btn.disabled=false;btn.textContent='↻ Re-check now'}}}
+// The connection is back: resend (once) what failed because of it in the last 30 minutes.
+function autoRetryFailed(){const cutoff=Date.now()-30*60000;let n=0;
+ for(const h of Object.values(histCache))for(const m of h||[])if(m._status==='failed'&&m._retry&&!m._autoRetried&&['connection','temporary'].includes(m._errd?.kind)&&(m._failedAt||0)>=cutoff){m._autoRetried=true;n++;m._retry()}
+ if(n)toast(`WhatsApp is back — resending ${n} message${n>1?'s':''}`)}
 async function boot(){
  if(!clientId||!sessionToken){$('loadingText').textContent='Open Chats from the Leadvyne dashboard.';return}
  const show=()=>{$('loading').classList.add('hidden');$('app').classList.remove('hidden')};
@@ -661,9 +688,9 @@ async function boot(){
   // Safety net while the socket is down or a delta was missed.
   setInterval(()=>queueSync(),60000);
   setInterval(()=>{if(!document.hidden){paintList();renderHeaderCtl()}},30000);
-  toParent('ready');hLocPrefetch();return;
+  toParent('ready');hLocPrefetch();startWaAlert();return;
  }catch(e){if(!(await meOk()))return refused();V2=false;boot2=null;counts2=null;views2={};leads=[]}
- try{await meP;await loadLeads(false,true);show();wnLoad();let tick=0;setInterval(()=>loadLeads(false,true,++tick%5!==0),12000);toParent('ready');hLocPrefetch()}catch(e){$('loadingText').textContent='Session expired — reopen Chats from your dashboard.'}
+ try{await meP;await loadLeads(false,true);show();wnLoad();let tick=0;setInterval(()=>loadLeads(false,true,++tick%5!==0),12000);toParent('ready');hLocPrefetch();startWaAlert()}catch(e){$('loadingText').textContent='Session expired — reopen Chats from your dashboard.'}
 }
 // The 12s poll asks only for leads whose LastMsgAt moved since the newest one we hold (delta) and
 // merges them in, instead of re-downloading 200 full lead rows (each with its ConvHistory) every
@@ -1030,6 +1057,7 @@ function buildShell(){
  const l=current,ig=isIg(l),tel=intlTel(l.Phone),wa=waHref(l.Phone);
  $('main').innerHTML=`<div class="chat-top"><button class="icon-btn back" title="Back" onclick="closeConversation()">←</button><div class="avatar" style="width:40px;height:40px">${esc(initials(l))}</div><div class="chat-meta" title="View lead details" onclick="goLead()"><div class="chat-name">${esc(who(l)||'Unknown')}</div><div class="chat-sub">${esc(ig?'Instagram':(tel||l.Phone||'WhatsApp'))}<span id="wnHdr">${wnChip(l,true)}</span><span id="fuChip"></span><span id="mtgChip"></span><span id="subMeta" class="sub-meta"></span></div></div><div class="hdr-ctl" id="hdrCtl"></div><div class="chat-actions">${wa&&!ig?`<a class="icon-btn wa-btn" id="waBtn" title="Chat on WhatsApp from your phone (${esc(tel)})" aria-label="Open in WhatsApp" href="${esc(wa)}" ${waTarget()}>${IC.wa}</a>`:''}${tel&&!ig?`<a class="icon-btn call-btn" id="callBtn" title="Call ${esc(tel)}" aria-label="Call ${esc(tel)}" href="tel:${esc(tel)}">${IC.phone}</a>`:''}<button class="icon-btn" id="menuBtn" title="Menu" aria-label="More actions" onclick="toggleMenu()">⋮</button><div class="menu hidden" id="chatMenu"></div></div></div>
  <div id="threadSearch" class="search-wrap hidden" style="border-bottom:1px solid #ddd"><div class="searchbox"><span>⌕</span><input id="threadSearchInput" placeholder="Search in conversation" oninput="tsIdx=-1;searchThread(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();stepThreadSearch(event.shiftKey?1:-1)}"><span class="ts-nav"><span id="tsCount"></span><button title="Earlier match" onclick="stepThreadSearch(-1)">▲</button><button title="Later match" onclick="stepThreadSearch(1)">▼</button></span></div></div>
+ <div id="waAlertChat" class="hidden"></div>
  <div class="thread" id="thread"></div>
  <button id="toBottom" class="to-bottom hidden" title="Scroll to latest" onclick="scrollToBottom(true)">${IC.down}<span class="n hidden"></span></button>
  <div id="handoverBar" class="window-bar hidden"><span>🙋 A person is handling this chat — the bot won't reply.</span><button onclick="toggleHandover()">Hand back to bot</button></div>
@@ -1137,7 +1165,7 @@ function drawMessages(stick=false,mode=''){
   const who=out&&tail&&snd?.label?`<div class="who${snd.bot?' bot':''}">${esc(snd.label)}</div>`:'';
   const quote=m.reply_to?`<div class="quote"><b>${esc(m.reply_to.who||'Reply')}</b>${esc(m.reply_to.snippet||'')}</div>`:'';
   const tick=!out?'':m._status==='pending'?'<span class="tick-pending" title="Sending">🕓</span>':m._status==='failed'?`<span class="tick-failed" title="Not sent — tap to retry" data-retry="${i}">⚠ Retry</span>`:tickHtml(m.status);
-  const why=m._status==='failed'&&m._err?`<span class="fail-why">Not delivered · ${esc(failReason(m._err))}</span>`:'';
+  const why=m._status==='failed'&&m._err?failHtml(m):(out&&m._via&&!m._status?`<span class="via-note">${esc(m._via)}</span>`:'');
   const text=bodyOf(m,atts),tr=transcriptOf(m,atts),tpl=atts.find(a=>a.kind==='template'),shown=atts.filter(a=>a.kind!=='template');
   const mediaOnly=!text&&!tr&&!quote&&!tpl&&!who&&shown.length===1&&['image','video'].includes(shown[0].kind)&&shown[0].url;
   const tplHead=tpl?`<div class="tpl-tag">📋 Template · ${esc(tpl.name||'')}</div>`:'';
@@ -1166,6 +1194,8 @@ function wireThread(){
   const dlb=e.target.closest('[data-dl]');if(dlb){e.stopPropagation();return downloadMedia(dlb)}
   const img=e.target.closest('[data-view]');if(img)return viewImage(img.dataset.view);
   const retry=e.target.closest('[data-retry]');if(retry){const m=hist(current)[Number(retry.dataset.retry)];if(m?._retry)m._retry();return}
+  const fa=e.target.closest('[data-failact]');if(fa){if(fa.dataset.failact==='reconnect')toParent('channels');else openTemplates();return}
+  const fc=e.target.closest('[data-failcopy]');if(fc){const t=fc.closest('.fail-det')?.querySelector('code')?.textContent||'';navigator.clipboard?.writeText(t).then(()=>toast('Error copied'),()=>toast('Could not copy'));return}
   const act=e.target.closest('[data-act]');if(act){const i=Number(act.closest('.bubble-row').dataset.i),m=hist(current)[i];if(!m)return;if(act.dataset.act==='reply')setReply(i);else if(act.dataset.act==='translate')translateMsg(m);else if(act.dataset.act==='forward')forwardMsg(m,act);else if(act.dataset.act==='task')taskFromMsg(m,act);else{navigator.clipboard?.writeText(bodyOf(m));toast('Message copied')}return}
   const play=e.target.closest('.vp-play');if(play)return togglePlay(play.closest('.vp'));
   const speed=e.target.closest('.vp-speed');if(speed)return cycleSpeed();
@@ -1259,7 +1289,18 @@ function paintFromNum(){const el=$('fromNum');if(!el)return;if(!current||!multiN
 function pushLocal(lead,msg){msg.ts=new Date().toISOString();msg._status='pending';if(!msg.sender_type){msg.sender_type='agent';msg.sender_email=meEmail}hist(lead).push(msg);const L=leads.find(x=>String(x.Id)===String(lead.Id));if(L){L.LastMsgAt=msg.ts;if(L._v2)Object.assign(L._v2,{last_message_at:msg.ts,last_message_preview:snippetOf(msg),last_message_dir:'out',last_sender:'agent',waiting_since:null,unread_count:0})}markRead(lead.Id);if(current&&String(current.Id)===String(lead.Id))drawMessages(true);renderContacts();return msg}
 // Plain-language reasons for the errors WhatsApp/Chatwoot return most often.
 function failReason(e){const t=String(e||'');if(/24.?hour|131047|re-?engagement|window/i.test(t))return'24-hour window closed — send a template';if(/131026|not.*whatsapp|undeliverable/i.test(t))return'number not on WhatsApp';if(/131056|rate|too many|429/i.test(t))return'too many messages — wait a moment';if(/Failed to fetch|network|NetworkError/i.test(t))return'no connection';return t.slice(0,80)}
-function setMsgStatus(lead,msg,status,err){if(status)msg._status=status;else delete msg._status;if(status==='failed')msg._err=err||msg._err;else delete msg._err;if(current&&String(current.Id)===String(lead.Id))drawMessages(false)}
+// `err` is the thrown Error: its message, and the server's explanation (`detail`: title, fix,
+// action, full raw text — wa-errors.js) when it sent one. A connection failure refreshes the banner.
+function setMsgStatus(lead,msg,status,err){if(status)msg._status=status;else delete msg._status;if(status==='failed'){const isE=err&&typeof err==='object';msg._err=(isE?err.message:err)||msg._err;msg._errd=isE?(err.detail||null):(msg._errd||null);msg._failedAt=Date.now();if(msg._errd?.kind==='connection')loadWaAlert()}else{delete msg._err;delete msg._errd}if(current&&String(current.Id)===String(lead.Id))drawMessages(false)}
+// A failed bubble: what went wrong in plain words, the fix, a button for it, and the full original
+// error (never cut short) under Details with Copy — what support needs.
+function failHtml(m){const d=m._errd||null,title=d?.title||failReason(m._err),fix=d?.fix||'';
+ const raw=[d?.raw||m._err,d?.chatwoot_error?'Chatwoot: '+d.chatwoot_error:'',d?.fallback_error?'Backup route (Chatwoot): '+d.fallback_error:''].filter(Boolean).join('\n');
+ const act=d?.action==='reconnect'&&embedded?'<button type="button" data-failact="reconnect">Open Settings → Channels</button>':d?.action==='template'?'<button type="button" data-failact="template">Send template</button>':'';
+ return `<span class="fail-why">Not delivered · <b>${esc(title)}</b>${fix?`<span class="fail-fix">${esc(fix)}</span>`:''}<details class="fail-det"><summary>Details</summary><code>${esc(raw)}</code><button type="button" data-failcopy>Copy error</button></details>${act?`<span class="fail-acts">${act}</span>`:''}</span>`}
+const failTitle=e=>e?.detail?.title||failReason(e?.message||e);
+// Which road a reply took when the usual one failed — shown under the bubble until the next reload.
+function noteVia(msg,d){const via=d?.via;if(via==='chatwoot_fallback'){msg._via='↪ Sent via Chatwoot (backup route) — the direct WhatsApp connection is failing';loadWaAlert()}else if(via==='whatsapp'&&d?.fallback_reason)msg._via='↪ Sent straight to WhatsApp — Chatwoot could not take it'}
 const persistable=h=>JSON.stringify(h.filter(m=>!m._status),(k,v)=>k.startsWith('_')?undefined:v);
 async function sendMessage(){
  if(!current)return;const box=$('msg');let text=(box.value||'').trim();if(!text)return;const lead=current;
@@ -1273,15 +1314,15 @@ async function sendMessage(){
  const from=multiNum(lead)?fromInbox(lead):'';
  const msg=pushLocal(lead,{role:'assistant',content:text,...(quote?{reply_to:quote}:{}),...(from?{meta:{inbox:from}}:{})});
  msg._retry=async()=>{setMsgStatus(lead,msg,'pending');try{
-   const res=await apiJson(WORKER+'/chat/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({conv_id:convId(lead),lead_id:lead.Id,text,...(quote?{reply_to:quote}:{}),...(from?{inbox_id:from}:{})})});if(!from||from===leadNums[String(lead.Id)]?.current)adoptConv(lead,res?.data?.conv_id);setMsgStatus(lead,msg,null)
-  }catch(e){setMsgStatus(lead,msg,'failed',e.message);toast('Not sent: '+failReason(e.message))}};
+   const res=await apiJson(WORKER+'/chat/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({conv_id:convId(lead),lead_id:lead.Id,text,...(quote?{reply_to:quote}:{}),...(from?{inbox_id:from}:{})})});if(!from||from===leadNums[String(lead.Id)]?.current)adoptConv(lead,res?.data?.conv_id);noteVia(msg,res?.data);setMsgStatus(lead,msg,null)
+  }catch(e){setMsgStatus(lead,msg,'failed',e);toast('Not sent: '+failTitle(e))}};
  await msg._retry();
 }
 async function uploadFile(lead,file,{caption='',kind='',duration=0}={}){
  const fd=new FormData();fd.append('conv_id',convId(lead));fd.append('lead_id',lead.Id);fd.append('caption',caption);if(kind)fd.append('kind',kind);if(duration)fd.append('duration',String(duration));fd.append('file',file,file.name);
  // A stalled upload on mobile data used to sit on the 🕓 forever; give up after 2 min so it shows Retry.
  const ac='AbortController'in window?new AbortController():null,tm=ac&&setTimeout(()=>ac.abort(),120000);
- try{const r=await fetch(WORKER+'/quote/send',{method:'POST',headers:headers(),body:fd,signal:ac?.signal});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Upload failed');return d}
+ try{const r=await fetch(WORKER+'/quote/send',{method:'POST',headers:headers(),body:fd,signal:ac?.signal});const d=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(new Error(d.error||'Upload failed (HTTP '+r.status+')'),{detail:d.detail||null,status:r.status});return d}
  catch(e){throw e?.name==='AbortError'?new Error('network timeout'):e}finally{clearTimeout(tm)}
 }
 // Phone photos are 3–12 MB (12–50 MP). WhatsApp refuses images over 5 MB and a big upload on mobile
@@ -1310,7 +1351,7 @@ function sendFileMessage(lead,file,{caption='',kind,duration=0}={}){
  const local=['image','video','audio','voice'].includes(kind)?URL.createObjectURL(file):'';
  const msg=pushLocal(lead,{role:'assistant',content:caption,attachment:{kind,type:file.type,name:kind==='voice'?'Voice message':file.name,size:file.size,url:local,...(duration?{duration}:{})}});
  let upFile=null;
- msg._retry=async()=>{setMsgStatus(lead,msg,'pending');try{upFile=upFile||(kind==='image'?await shrinkImage(file):file);const d=await uploadFile(lead,upFile,{caption,kind:kind==='voice'?'voice':'',duration});const u=d?.data?.attachments?.[0]?.data_url;if(u&&!local)msg.attachment.url=u;setMsgStatus(lead,msg,null)}catch(e){setMsgStatus(lead,msg,'failed',e.message);toast('Not sent: '+failReason(e.message))}};
+ msg._retry=async()=>{setMsgStatus(lead,msg,'pending');try{upFile=upFile||(kind==='image'?await shrinkImage(file):file);const d=await uploadFile(lead,upFile,{caption,kind:kind==='voice'?'voice':'',duration});const u=d?.data?.attachments?.[0]?.data_url;if(u&&!local)msg.attachment.url=u;noteVia(msg,{via:d?.via||d?.data?.via,fallback_reason:d?.fallback_reason});setMsgStatus(lead,msg,null)}catch(e){setMsgStatus(lead,msg,'failed',e);toast('Not sent: '+failTitle(e))}};
  return msg._retry();
 }
 
