@@ -1094,10 +1094,17 @@ export async function ipChannelConnect(env, deps, c, inbox, origin, actor=''){
   const prevRaw=String(info.data?.webhook_configuration?.phone_number||'');
   const prev=prevRaw.includes(HOOK_PATH)?ch.prev_override||'':prevRaw;
   const display=String(info.data?.display_phone_number||ch.display_phone||cr.display_phone||'');
-  if(cr.waba_id) await graphJson(`${cr.waba_id}/subscribed_apps`, cr.wa_token, {method:'POST', body:{}}).catch(()=>{});
+  // Meta only takes a per-number link once the token's app is subscribed to the number's WhatsApp
+  // Business Account (#100 otherwise). Chatwoot's inbox often lacks the account id: look it up.
+  if(!cr.waba_id){ const fresh=await credsRefresh(env, deps, c, inbox).catch(()=>null); if(fresh?.waba_id&&String(fresh.wa_phone_id)===String(cr.wa_phone_id)) cr={...cr, waba_id:fresh.waba_id, wa_token:fresh.wa_token||cr.wa_token}; }
   const set=await ipSetOverride(cr, hookUrl, verify);
   if(!set.ok){
-    const r=await fail('manual', `Meta did not accept the webhook change automatically: ${set.error}. Set it by hand (see below) or try again.`, {display_phone:display});
+    const why=ipNotSubscribed(set)
+      ?(cr.waba_id
+        ?`Meta says the app behind this number's access token is not subscribed to its WhatsApp Business Account (${cr.waba_id})${set.subscribe_error?` and refused to subscribe it: ${set.subscribe_error}`:''}. Give the token's system user full control of that account in Meta Business Settings, then press Connect.`
+        :'Meta says the app behind this number\'s access token is not subscribed to its WhatsApp Business Account, and Leadvyne could not find that account\'s id. Use “Re-detect credentials” in Settings → Channels, then press Connect.')
+      :`Meta did not accept the webhook change automatically: ${set.error}. Set it by hand (see below) or try again.`;
+    const r=await fail('manual', why, {display_phone:display});
     return {...r, hook_url:hookUrl, verify_token:verify};
   }
   await saveChannel(env, cid, inbox, {status:'on', error:'', prev_override:prev, display_phone:display, updated_at:nowIso()});
@@ -1109,12 +1116,23 @@ export async function ipChannelConnect(env, deps, c, inbox, origin, actor=''){
 // check (#2200) is tried again — by then the worker is warm.
 const sleep=ms=>new Promise(r=>setTimeout(r, ms));
 export const IP_OVERRIDE_RETRY={tries:3, waitMs:2000};
+// #100 "your app must be subscribed to receive messages for WhatsApp Business Account".
+export const ipNotSubscribed=r=>!r?.ok&&/must be subscribed|subscribed_apps/i.test(r?.error||'');
 async function ipSetOverride(cr, hookUrl, verify){
-  let r;
+  let r, subscribed=false;
   for(let i=0; i<IP_OVERRIDE_RETRY.tries; i++){
     if(i) await sleep(IP_OVERRIDE_RETRY.waitMs);
     r=await graphJson(cr.wa_phone_id, cr.wa_token, {method:'POST', body:{webhook_configuration:{override_callback_uri:hookUrl, verify_token:verify}}});
-    if(r.ok||!(r.code===2200||/callback verification/i.test(r.error||''))) break;
+    if(r.ok) break;
+    // Subscribe the token's app to the business account once (only when Meta says it is missing,
+    // so an account-level link another tool set is left alone), then try again.
+    if(ipNotSubscribed(r)&&!subscribed&&cr.waba_id){
+      subscribed=true;
+      const s=await graphJson(`${cr.waba_id}/subscribed_apps`, cr.wa_token, {method:'POST', body:{}});
+      if(!s.ok){ r={...r, subscribe_error:s.error}; break; }
+      continue;
+    }
+    if(!(r.code===2200||/callback verification/i.test(r.error||''))) break;
   }
   return r;
 }
