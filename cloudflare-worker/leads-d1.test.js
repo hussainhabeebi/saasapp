@@ -226,6 +226,25 @@ describe('edits: D1 first, NocoDB through the outbox', ()=>{
     await ldDrain(env, deps);
     assert.equal(db.prepare(`SELECT COUNT(*) n FROM leads_d1 WHERE id=2`).get().n, 0);
   });
+  test('the Edit Lead form\'s own ClientId is accepted (not sent on); another account\'s is NocoDB\'s call', async()=>{
+    assert.deepEqual(await json(await patch({Id:1, ClientId:'7', Stage:'won', Name:'Asha'})), {Id:1});
+    assert.equal((await json(await get('/1'))).Stage, 'won');
+    await ldDrain(env, deps);
+    const push=nc.calls.find(c=>c.method==='PATCH');
+    assert.deepEqual(push.body, [{Id:1, Stage:'won', Name:'Asha'}]);
+    assert.equal(await patch({Id:1, ClientId:'8', Stage:'won'}), null);
+  });
+  test('NocoDB down: a field its table lacks is left out and the rest saves (up: still NocoDB\'s call)', async()=>{
+    assert.equal(await patch({Id:1, Stage:'won', CompanyDomain:'acme.com'}), null);
+    const down={...deps, ncDown:()=>true};
+    const r=await ldServe(env, down, `api/v2/tables/${T}/records`, 'PATCH', JSON.stringify({Id:1, ClientId:7, Stage:'won', CompanyDomain:'acme.com'}));
+    assert.deepEqual(await json(r), {Id:1});
+    const got=await json(await get('/1'));
+    assert.equal(got.Stage, 'won');
+    assert.equal('CompanyDomain' in got, false);
+    // Computed fields are never written in D1, down or not.
+    assert.equal(await ldServe(env, down, `api/v2/tables/${T}/records`, 'PATCH', JSON.stringify({Id:1, Total:3})), null);
+  });
   test('writes NocoDB must judge (unknown / computed / system fields, leads not held) go to NocoDB', async()=>{
     assert.equal(await patch({Id:1, Brand:'x'}), null);
     assert.equal(await patch({Id:1, Total:3}), null);
