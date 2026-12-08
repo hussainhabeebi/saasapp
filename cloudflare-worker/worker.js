@@ -65,7 +65,7 @@ import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource
 import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
 import {MT_MEDIA_TYPES,mtBuildStandardComponents,mtBuildCarouselComponents,mtBuildSendComponents,mtPreviewText,mtTemplateShape,mtMediaKey,mtMediaKeyValid} from './wa-media-templates.js';
 import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
-import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep} from './leads-d1.js';
+import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep,ldCreateLocal,ldFindLocal} from './leads-d1.js';
 import {plPark,plParkMessage,plDrain,plPendingCount,plPeek} from './pending-leads.js';
 import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLatest} from './nc-read-copy.js';
 import {travelSearch} from './travel-search.js';
@@ -650,7 +650,7 @@ const EC_DEPS={rawFetch:ncRawFetch,
 // Every NocoDB call in this Worker. For a client with ⚡ Fast Leads on (Integrations), Leads-table
 // reads and edits are answered from D1 first (leads-d1.js); everything else — and every client
 // without it — goes to NocoDB exactly as before.
-const LD_DEPS={leadsTable:DEFAULT_LEADS_TABLE, rawFetch:ncRawFetch};
+const LD_DEPS={leadsTable:DEFAULT_LEADS_TABLE, rawFetch:ncRawFetch, report:(env, title, err, meta)=>reportOpsError(env, title, err, meta)};
 async function ncFetch(env, path, {method='GET', body, timeoutMs}={}){
   const bodyStr=body?JSON.stringify(body):undefined;
   const hit=await ldServe(env, LD_DEPS, path, method, bodyStr).catch(()=>null);
@@ -757,12 +757,44 @@ function ensureCreatedViaColumns(env){
 // created by the every-minute cron once NocoDB answers again, so a customer is never lost.
 // opts.park=false is the cron's own retry, which must not park a second copy.
 const NC_CREATE_LEAD_UNHEALTHY_MS=12000;
+// ── New leads are created in D1, for every client (2026-12-08) ──────────────────────────────────
+// D1 is where a new lead is born; NocoDB gets the same lead (same Id, leads-d1.js ldDrain) as its
+// backup copy, a few seconds later or whenever it is back. A new customer never waits on NocoDB.
+// Before creating, the customer is looked for: a lead D1 already created for this phone, the
+// client's Fast Leads copy, and NocoDB when it answers quickly — so no second lead is made. A lead
+// made while NocoDB was down for a customer it already had is caught when it is copied (an alert
+// to merge, never a duplicate in NocoDB). LEADS_D1_CREATE=0 goes back to creating in NocoDB.
+const NC_CREATE_LOOKUP_MS=6000;
+function ncLeadResponse(obj, status=200){ return new Response(JSON.stringify(obj), {status, headers:{'Content-Type':'application/json', 'x-leads-store':'d1'}}); }
+async function ncCreateLeadD1(env, body){
+  if(!env?.DB || String(env.LEADS_D1_CREATE||'')==='0') return null;
+  if(!body || Array.isArray(body) || typeof body!=='object' || !Number(body.ClientId) || !String(body.Phone||'').trim()) return null;
+  const cid=Number(body.ClientId), phone=String(body.Phone).trim();
+  const local=await ldFindLocal(env, cid, phone);
+  if(local?.Id) return ncLeadResponse({Id:Number(local.Id)});
+  // The client's Fast Leads copy, when complete, knows every lead it has.
+  const ready=await env.DB.prepare(`SELECT backfill_done_at FROM leads_d1_clients WHERE client_id=?`).bind(cid).first().catch(()=>null);
+  if(ready?.backfill_done_at){
+    const row=await env.DB.prepare(`SELECT id FROM leads_d1 WHERE client_id=? AND phone=? ORDER BY id DESC LIMIT 1`).bind(cid, phone).first().catch(()=>null);
+    if(row?.id) return ncLeadResponse({Id:Number(row.id)});
+  }else if(!ncIsUnhealthy()){
+    const where=encodeURIComponent(`(ClientId,eq,${cid})~and(Phone,eq,${phone})`);
+    const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${where}&sort=-Id&limit=1&fields=Id`, {timeoutMs:NC_CREATE_LOOKUP_MS}).catch(()=>null);
+    const id=r?.ok?Number((await r.json().catch(()=>null))?.list?.[0]?.Id)||0:0;
+    if(id) return ncLeadResponse({Id:id});
+  }
+  const o=await ldCreateLocal(env, body);
+  console.log('[leads] new lead created in D1:', o.Id, 'client', cid);
+  return ncLeadResponse(o);
+}
 async function ncCreateLead(env, body, {park=true}={}){
   let r;
   try{
     // Health Check → "Stop new duplicate leads" (off unless the account switched it on).
     const reused=await hfReuseDuplicateLead(env, HF_DEPS, body);
     if(reused) return reused;
+    const d1=await ncCreateLeadD1(env, body).catch(e=>{ console.error('[leads] D1 create failed, using NocoDB:', e?.message||e); return null; });
+    if(d1) return d1;
     if(body.CreatedVia||body.CreatedBy) await ensureCreatedViaColumns(env);
     // NocoDB already struggling: don't hold the customer's reply for 45 s on a POST that will
     // probably time out too — park it after 12 s. (A POST that did land after all is found by
@@ -24897,6 +24929,8 @@ export async function engineGetLeadState(env, clientId, phone, identityField='Ph
   let lookupFailed=false, lead=null, isDuplicate=false, d1History=null;
   const scoped=/^\d+$/.test(String(clientId))?await engineLeadRows(env, `(ClientId,eq,${clientId})~and(${identityField},eq,${key})`).catch(()=>null):null;
   lead=scoped?.find(l=>String(l.ClientId)===String(clientId))||null;
+  // A lead created in D1 (ncCreateLeadD1) is D1's: found here even before NocoDB has its copy.
+  if(!lead && identityField==='Phone') lead=await ldFindLocal(env, clientId, phone);
   if(lead) isDuplicate=lead.IsDuplicate==='Yes';
   else{
     // Not found for this client (or the scoped read failed): the original lookup, which also tells

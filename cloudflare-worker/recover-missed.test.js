@@ -31,7 +31,7 @@ const convs=[
 ];
 let env, leads, posts, nocodb, realFetch;
 beforeEach(()=>{
-  env={SESSION_SIGNING_KEY:'s', NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'t', ALLOWED_ORIGINS:'https://app.leadvyne.com', DB:new D1()};
+  env={LEADS_D1_CREATE:'0', SESSION_SIGNING_KEY:'s', NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'t', ALLOWED_ORIGINS:'https://app.leadvyne.com', DB:new D1()};
   env.DB.db.exec(`CREATE TABLE lead_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER, client_id INTEGER, role TEXT, content TEXT, attachment TEXT, reply_to TEXT, ts TEXT, UNIQUE(lead_id, role, ts))`);
   leads=[{Id:55, ClientId:'7', Phone:'919800000001', ConversationID:'102'}]; posts=[]; nocodb='up';
   realFetch=globalThis.fetch;

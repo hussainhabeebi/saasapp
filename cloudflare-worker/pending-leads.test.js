@@ -121,7 +121,7 @@ describe('pending leads — worker wiring', ()=>{
   test('NocoDB 504 on a new chat lead → parked → cron creates it once NocoDB is back', async()=>{
     const w=await import('./worker.js');
     w._resetNcHealth?.();
-    const wenv={DB:new D1(), NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'t'};
+    const wenv={LEADS_D1_CREATE:'0', DB:new D1(), NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'t'};
     await wenv.DB.prepare(`CREATE TABLE IF NOT EXISTS lead_create_claims (client_id INTEGER NOT NULL, phone TEXT NOT NULL, lead_id INTEGER, at INTEGER NOT NULL, PRIMARY KEY (client_id, phone))`).run();
     await wenv.DB.prepare(`CREATE TABLE IF NOT EXISTS lead_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER, client_id INTEGER, role TEXT, content TEXT, attachment TEXT, reply_to TEXT, ts TEXT, UNIQUE(lead_id, role, ts))`).run();
     let up=false; const posted=[];

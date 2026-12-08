@@ -52,6 +52,7 @@ export const LD_SCHEMA=[
   `CREATE TABLE IF NOT EXISTS leads_d1_outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER NOT NULL, client_id INTEGER NOT NULL, op TEXT NOT NULL, fields_json TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL DEFAULT 'pending', tries INTEGER NOT NULL DEFAULT 0, next_at TEXT NOT NULL, claim TEXT, claimed_until TEXT, last_error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_leads_d1_outbox_due ON leads_d1_outbox(status, next_at)`,
   `CREATE INDEX IF NOT EXISTS idx_leads_d1_outbox_lead ON leads_d1_outbox(lead_id, status)`,
+  `CREATE TABLE IF NOT EXISTS leads_d1_seq (k TEXT PRIMARY KEY, v INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS leads_d1_clients (client_id INTEGER PRIMARY KEY, enabled_at TEXT NOT NULL, enabled_by TEXT NOT NULL DEFAULT '', backfill_after INTEGER NOT NULL DEFAULT 0, backfill_done_at TEXT, reconcile_cursor TEXT, reconcile_at TEXT, last_error TEXT NOT NULL DEFAULT '')`,
 ];
 
@@ -69,14 +70,20 @@ let _ready=new WeakMap();
 let _clients=null, _clientsAt=0;
 let _cols=null, _colsAt=0;
 let _big=null, _bigAt=0;
-let _dirty=false;
-export function ldResetCaches(){ _ready=new WeakMap(); _clients=null; _clientsAt=0; _cols=null; _colsAt=0; _big=null; _bigAt=0; _dirty=false; }
+let _dirty=false, _hasLocal=false;
+export function ldResetCaches(){ _ready=new WeakMap(); _clients=null; _clientsAt=0; _cols=null; _colsAt=0; _big=null; _bigAt=0; _dirty=false; _hasLocal=false; }
 export function ldTakeDirty(){ const d=_dirty; _dirty=false; return d; }
 
+// Columns added after the first release (ALTER fails harmlessly once the column exists).
+const LD_ALTERS=[`ALTER TABLE leads_d1 ADD COLUMN origin TEXT`];
 export async function ldEnsure(env){
   let p=_ready.get(env.DB);
   if(!p){
-    p=(async()=>{ for(const sql of LD_SCHEMA) await env.DB.prepare(sql).run(); })().catch(e=>{ _ready.delete(env.DB); throw e; });
+    p=(async()=>{
+      for(const sql of LD_SCHEMA) await env.DB.prepare(sql).run();
+      for(const sql of LD_ALTERS) await env.DB.prepare(sql).run().catch(()=>{});
+      await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_leads_d1_origin ON leads_d1(client_id, phone, origin)`).run();
+    })().catch(e=>{ _ready.delete(env.DB); throw e; });
     _ready.set(env.DB, p);
   }
   return p;
@@ -96,14 +103,27 @@ async function clients(env){
 }
 
 // The Leads table's columns (title → {uidt, computed, system}) — what NocoDB would accept or refuse.
-async function columns(env, deps){
+// NocoDB not answering: the last layout it gave (kept in D1), so leads are still served. With no
+// saved layout either, `{optional:true}` callers get null (D1-created leads are then served as
+// stored); everyone else falls back to NocoDB as before.
+async function columns(env, deps, {optional=false}={}){
   if(_cols && Date.now()-_colsAt<300000) return _cols;
-  const r=await deps.rawFetch(env, `api/v2/meta/tables/${deps.leadsTable}`);
-  if(!r.ok) pass('meta '+r.status);
-  const info=await r.json().catch(()=>({}));
+  let info=null;
+  try{
+    const r=await deps.rawFetch(env, `api/v2/meta/tables/${deps.leadsTable}`);
+    if(r?.ok) info=await r.json().catch(()=>null);
+  }catch(e){}
+  if(Array.isArray(info?.columns) && info.columns.length){
+    env.DB.prepare(`INSERT INTO leads_d1_seq (k, v) VALUES ('cols_at', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`).bind(Date.now()).run().catch(()=>{});
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS leads_d1_cols (k TEXT PRIMARY KEY, json TEXT NOT NULL)`).run()
+      .then(()=>env.DB.prepare(`INSERT INTO leads_d1_cols (k, json) VALUES ('leads', ?) ON CONFLICT(k) DO UPDATE SET json=excluded.json`).bind(JSON.stringify(info.columns.map(c=>({title:c.title, uidt:c.uidt, system:!!c.system})))).run()).catch(()=>{});
+  }else{
+    const saved=await env.DB.prepare(`SELECT json FROM leads_d1_cols WHERE k='leads'`).first().catch(()=>null);
+    try{ info={columns:JSON.parse(saved?.json||'[]')}; }catch(e){ info={columns:[]}; }
+  }
   const m=new Map();
-  for(const c of info.columns||[]) if(c?.title) m.set(c.title, {uidt:String(c.uidt||''), computed:COMPUTED.has(String(c.uidt||'')), system:!!c.system});
-  if(!m.size) pass('no columns');
+  for(const c of info?.columns||[]) if(c?.title) m.set(c.title, {uidt:String(c.uidt||''), computed:COMPUTED.has(String(c.uidt||'')), system:!!c.system});
+  if(!m.size){ if(optional) return null; pass('no columns'); }
   _cols=m; _colsAt=Date.now();
   return m;
 }
@@ -249,7 +269,7 @@ function fieldList(qs, cols){
   const raw=qs.get('fields');
   if(raw===null) return null;
   const list=raw.split(',').map(x=>x.trim()).filter(Boolean);
-  for(const f of list) if(!okName(f) || !cols.has(f)) pass('unknown field '+f);
+  for(const f of list) if(!okName(f) || (cols.size && !cols.has(f))) pass('unknown field '+f);
   return list.length?list:null;
 }
 
@@ -420,9 +440,9 @@ async function serveList(env, deps, pp, cl, countOnly){
 
 async function serveOne(env, deps, pp, cl){
   for(const k of pp.qs.keys()) if(k!=='fields') pass('param '+k);
-  const row=await env.DB.prepare(`SELECT id, client_id, data_json, has_big FROM leads_d1 WHERE id=?`).bind(pp.id).first();
-  if(!row || !cl.get(Number(row.client_id))?.ready) pass('not held');
-  const cols=await columns(env, deps);
+  const row=await env.DB.prepare(`SELECT id, client_id, data_json, has_big, origin FROM leads_d1 WHERE id=?`).bind(pp.id).first();
+  if(!row || !(cl.get(Number(row.client_id))?.ready || row.origin==='d1')) pass('not held');
+  const cols=await columns(env, deps, {optional:row.origin==='d1'})||new Map();
   const fields=fieldList(pp.qs, cols);
   const [o]=await loadRows(env, [row]);
   return res(shape(o, fields, cols));
@@ -433,22 +453,25 @@ async function servePatch(env, deps, bodyStr, cl){
   const many=Array.isArray(parsed);
   const rows=many?parsed:[parsed];
   if(!rows.length || rows.length>100) pass('size');
-  const cols=await columns(env, deps);
+  for(const r of rows) if(!r || typeof r!=='object' || !Number(r.Id)) pass('no Id');
+  const ids=[...new Set(rows.map(r=>Number(r.Id)))];
+  const held=new Map(), local=new Set();
+  for(const part of chunk(ids, 90)){
+    const rs=await env.DB.prepare(`SELECT id, client_id, origin FROM leads_d1 WHERE id IN (${part.map(()=>'?').join(',')})`).bind(...part).all();
+    for(const r of rs.results||[]){ held.set(Number(r.id), Number(r.client_id)); if(r.origin==='d1') local.add(Number(r.id)); }
+  }
+  if(ids.some(id=>!held.has(id) || !(cl.get(held.get(id))?.ready || local.has(id)))) pass('not held');
+  // Every lead here created in D1: served even when NocoDB can't give its column list.
+  const cols=await columns(env, deps, {optional:ids.every(id=>local.has(id))});
   for(const r of rows){
-    if(!r || typeof r!=='object' || !Number(r.Id)) pass('no Id');
     for(const k of Object.keys(r)){
       if(k==='Id') continue;
+      if(!okName(k) || HOT[k]==='client_id') pass('field '+k);
+      if(!cols) continue;
       const c=cols.get(k);
-      if(!okName(k) || !c || c.computed || c.system || HOT[k]==='client_id') pass('field '+k);   // NocoDB decides
+      if(!c || c.computed || c.system) pass('field '+k);   // NocoDB decides
     }
   }
-  const ids=[...new Set(rows.map(r=>Number(r.Id)))];
-  const held=new Map();
-  for(const part of chunk(ids, 90)){
-    const rs=await env.DB.prepare(`SELECT id, client_id FROM leads_d1 WHERE id IN (${part.map(()=>'?').join(',')})`).bind(...part).all();
-    for(const r of rs.results||[]) held.set(Number(r.id), Number(r.client_id));
-  }
-  if(ids.some(id=>!held.has(id) || !cl.get(held.get(id))?.ready)) pass('not held');
   const now=iso();
   const st=[];
   for(const r of rows){
@@ -468,8 +491,14 @@ export async function ldServe(env, deps, path, method, bodyStr){
   const m=String(method||'GET').toUpperCase();
   if(!(m==='GET' || (m==='PATCH' && pp.kind==='records'))) return null;
   const cl=await clients(env);
-  if(!cl.size) return null;
+  // Leads created in D1 (ldCreateLocal) are served for every client; lists only for Fast Leads ones.
+  if(!cl.size){
+    if(!(pp.kind==='one' || m==='PATCH')) return null;
+    if(!_hasLocal) _hasLocal=!!(await env.DB.prepare(`SELECT 1 AS x FROM leads_d1 WHERE origin='d1' LIMIT 1`).first().catch(()=>null));
+    if(!_hasLocal) return null;
+  }
   try{
+    await ldEnsure(env);
     if(m==='PATCH') return await servePatch(env, deps, bodyStr, cl);
     if(pp.kind==='one') return await serveOne(env, deps, pp, cl);
     return await serveList(env, deps, pp, cl, pp.kind==='count');
@@ -604,7 +633,12 @@ export async function ldOverlay(env, deps, path, method, response){
 // ── outbox → NocoDB ──────────────────────────────────────────────────────────────────────────────
 async function refreshFromNoco(env, deps, id){
   const r=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records/${id}`);
-  if(r.status===404){ await deleteLocal(env, [id]); return true; }
+  if(r.status===404){
+    // A lead created in D1 that NocoDB hasn't received yet is not "deleted in NocoDB".
+    const mine=await env.DB.prepare(`SELECT 1 AS x FROM leads_d1 WHERE id=? AND origin='d1' AND pushed_at IS NULL`).bind(id).first().catch(()=>null);
+    if(!mine) await deleteLocal(env, [id]);
+    return true;
+  }
   if(!r.ok) return false;
   const o=await r.json().catch(()=>null);
   if(o?.Id) await ldIngest(env, [o]);
@@ -613,7 +647,9 @@ async function refreshFromNoco(env, deps, id){
 
 export async function ldDrain(env, deps, {batches=6}={}){
   if(!env?.DB) return {pushed:0};
-  if(!(await clients(env)).size) return {pushed:0};   // nobody has Fast Leads on: nothing to do
+  // Nothing queued (nobody has Fast Leads on and no lead was created in D1): nothing to do.
+  const any=await env.DB.prepare(`SELECT 1 AS x FROM leads_d1_outbox WHERE status='pending' LIMIT 1`).first().catch(()=>null);
+  if(!any) return {pushed:0};
   let pushed=0, failed=0;
   for(let b=0;b<batches;b++){
     const nowMs=Date.now(), now=iso(nowMs);
@@ -627,15 +663,31 @@ export async function ldDrain(env, deps, {batches=6}={}){
     // One merged PATCH per lead, in order; a refresh after it.
     const byLead=new Map();
     for(const r of rows){
-      const e=byLead.get(r.lead_id)||{id:Number(r.lead_id), ids:[], fields:{}, refresh:false, tries:0};
+      const e=byLead.get(r.lead_id)||{id:Number(r.lead_id), cid:Number(r.client_id), ids:[], fields:{}, refresh:false, create:false, tries:0};
       e.ids.push(r.id); e.tries=Math.max(e.tries, Number(r.tries)||0);
-      if(r.op==='patch'){ try{ Object.assign(e.fields, JSON.parse(r.fields_json||'{}')); }catch(x){} }
+      if(r.op==='patch' || r.op==='create'){ try{ Object.assign(e.fields, JSON.parse(r.fields_json||'{}')); }catch(x){} if(r.op==='create') e.create=true; }
       else e.refresh=true;
       byLead.set(r.lead_id, e);
     }
     const leads=[...byLead.values()];
     const done=[], retry=[], bad=[];
-    const patches=leads.filter(e=>Object.keys(e.fields).length);
+    // Leads created in D1: NocoDB gets the same lead, same Id (its backup copy), with every edit
+    // made since folded in. Never a second lead for a customer NocoDB already has.
+    for(const e of leads.filter(x=>x.create)){
+      const r=await ldPushCreate(env, deps, e).catch(x=>({err:String(x?.message||x)}));
+      if(r.ok) e.pushed=true;
+      else if(r.retry){ e.err=r.err; retry.push(e); }
+      else { e.err=r.err; bad.push(e); await deps.report?.(env, 'Lead created in D1 could not be copied to NocoDB', new Error(r.err), {leadId:e.id, clientId:e.cid}); }
+    }
+    // Edits of a D1-created lead whose create hasn't reached NocoDB (it failed, or is waiting):
+    // they wait too — sent as a PATCH, NocoDB's 404 would read as "lead deleted".
+    const unsent=new Set();
+    for(const part of chunk(leads.filter(e=>!e.create).map(e=>e.id), 90)){
+      const rs=await env.DB.prepare(`SELECT id FROM leads_d1 WHERE id IN (${part.map(()=>'?').join(',')}) AND origin='d1' AND pushed_at IS NULL`).bind(...part).all();
+      for(const r of rs.results||[]) unsent.add(Number(r.id));
+    }
+    for(const e of leads) if(!e.create && unsent.has(e.id)){ e.err='waiting for the lead to reach NocoDB'; retry.push(e); }
+    const patches=leads.filter(e=>!e.create && !unsent.has(e.id) && Object.keys(e.fields).length);
     for(const part of chunk(patches, 50)){
       let r=null;
       try{ r=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records`, {method:'PATCH', body:part.map(e=>({Id:e.id, ...e.fields}))}); }catch(x){}
@@ -663,6 +715,9 @@ export async function ldDrain(env, deps, {batches=6}={}){
       if(e.pushed) st.push(env.DB.prepare(`UPDATE leads_d1 SET nc_synced_at=?, pushed_at=? WHERE id=?`).bind(iso(), iso(), e.id));
       pushed++;
     }
+    // A bad 'create' must not block later edits of that lead behind it, nor be sent as a PATCH:
+    // they fail with it (kept in the outbox, status failed, for a person to look at).
+    for(const e of bad) if(e.create) e.ids=[...new Set([...e.ids, ...((await env.DB.prepare(`SELECT id FROM leads_d1_outbox WHERE lead_id=? AND status='pending'`).bind(e.id).all()).results||[]).map(x=>x.id)])];
     for(const e of retry){
       const tries=e.tries+1;
       const status=tries>=MAX_TRIES?'failed':'pending';
@@ -676,10 +731,79 @@ export async function ldDrain(env, deps, {batches=6}={}){
     }
     for(const part of chunk(st, 80)) await env.DB.batch(part);
     // NocoDB refused these edits for good: put D1 back to what NocoDB really holds.
-    for(const e of bad){ console.error('[leads-d1] NocoDB refused lead', e.id, e.err); await refreshFromNoco(env, deps, e.id).catch(()=>{}); }
+    // (Not for a lead created in D1: NocoDB has no copy of it, and D1's is the only one.)
+    for(const e of bad){ console.error('[leads-d1] NocoDB refused lead', e.id, e.err); if(!e.create) await refreshFromNoco(env, deps, e.id).catch(()=>{}); }
     if(rows.length<50) break;
   }
   return {pushed, failed};
+}
+
+// ── leads created in D1 ──────────────────────────────────────────────────────────────────────────
+// New leads are born in D1 for every client: the bot and the CRM never wait on NocoDB for a new
+// customer. Ids come from leads_d1_seq, starting far above anything NocoDB has handed out, so a
+// D1 Id and a NocoDB Id can never collide; NocoDB gets the same lead with the same Id as its backup
+// copy (outbox op 'create', ldDrain).
+export const LD_ID_BASE=10000000;
+export async function ldNextId(env){
+  await ldEnsure(env);
+  const r=await env.DB.prepare(`INSERT INTO leads_d1_seq (k, v) VALUES ('leads', ?) ON CONFLICT(k) DO UPDATE SET v=v+1 RETURNING v`).bind(LD_ID_BASE).first();
+  const id=Number(r?.v)||0;
+  if(!id) throw new Error('no lead id');
+  return id;
+}
+// Saves a new lead in D1 (+ its 'create' for NocoDB) and returns it as NocoDB would ({Id, …}).
+export async function ldCreateLocal(env, body){
+  if(!body || typeof body!=='object' || Array.isArray(body)) throw new Error('one lead object');
+  const cid=Number(body.ClientId)||0;
+  if(!cid) throw new Error('ClientId required');
+  const id=await ldNextId(env);
+  const now=iso();
+  const clean={...body}; delete clean.Id;
+  for(const k of Object.keys(clean)) if(clean[k]===undefined || !okName(k)) delete clean[k];
+  const o={CreatedAt:now, UpdatedAt:now, ...clean, Id:id};
+  const st=await rowStatements(env, o, null);
+  st.push(env.DB.prepare(`UPDATE leads_d1 SET origin='d1' WHERE id=?`).bind(id));
+  st.push(enqueue(env, id, cid, 'create', clean));
+  for(const part of chunk(st, 80)) await env.DB.batch(part);
+  _dirty=true; _hasLocal=true;
+  return o;
+}
+// The newest lead created in D1 for this client + phone (any Fast Leads state), or null.
+export async function ldFindLocal(env, clientId, phone){
+  if(!env?.DB || !phone) return null;
+  try{
+    await ldEnsure(env);
+    const row=await env.DB.prepare(`SELECT id, data_json, has_big FROM leads_d1 WHERE client_id=? AND phone=? AND origin='d1' ORDER BY id DESC LIMIT 1`).bind(Number(clientId)||0, String(phone)).first();
+    if(!row) return null;
+    const [o]=await loadRows(env, [row]);
+    return o||null;
+  }catch(e){ return null; }
+}
+// One D1-created lead → NocoDB. {ok} | {retry, err} | {err} (for good).
+async function ldPushCreate(env, deps, e){
+  const body={...e.fields, Id:e.id, ClientId:String(e.fields.ClientId||e.cid)};
+  // Already there (an earlier try landed): send the fields as an edit instead.
+  const have=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records/${e.id}?fields=Id`).catch(()=>null);
+  if(!have || have.status>=500 || have.status===429) return {retry:true, err:have?`NocoDB ${have.status}`:'network'};
+  if(have.ok){
+    const r=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records`, {method:'PATCH', body:[body]}).catch(()=>null);
+    return r?.ok?{ok:true}:(!r||r.status>=500||r.status===429)?{retry:true, err:r?`NocoDB ${r.status}`:'network'}:{err:`NocoDB ${r.status}: ${(await r.text().catch(()=>'')).slice(0,300)}`};
+  }
+  // NocoDB has an older lead for this customer (made while D1 couldn't know it): don't double it.
+  if(body.Phone){
+    const where=encodeURIComponent(`(ClientId,eq,${body.ClientId})~and(Phone,eq,${body.Phone})`);
+    const f=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records?where=${where}&limit=1&fields=Id`).catch(()=>null);
+    if(!f || f.status>=500 || f.status===429) return {retry:true, err:f?`NocoDB ${f.status}`:'network'};
+    const old=f.ok?(await f.json().catch(()=>null))?.list?.[0]:null;
+    if(old?.Id && Number(old.Id)!==e.id) return {err:`NocoDB already has lead ${old.Id} for this phone — merge D1 lead ${e.id} into it`};
+  }
+  const r=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records`, {method:'POST', body}).catch(()=>null);
+  if(r?.ok){
+    const got=Number((await r.clone().json().catch(()=>null))?.Id)||0;
+    if(got && got!==e.id) return {err:`NocoDB gave the lead Id ${got}, not ${e.id} — it ignores the Id we send`};
+    return {ok:true};
+  }
+  return (!r||r.status>=500||r.status===429)?{retry:true, err:r?`NocoDB ${r.status}`:'network'}:{err:`NocoDB ${r.status}: ${(await r.text().catch(()=>'')).slice(0,300)}`};
 }
 
 // ── backfill + reconcile ─────────────────────────────────────────────────────────────────────────

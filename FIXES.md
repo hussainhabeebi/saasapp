@@ -690,6 +690,26 @@ Talk to Us — never the category list.
 **Don't revert:** Letting the AI judge size availability, or re-adding photos to every list/answer,
 brings back exactly what the client reported.
 
+### 42 — [backend] New leads are created in D1 for every client; NocoDB is their backup copy
+**Why:** A new customer's lead used to exist only once NocoDB answered the create; with NocoDB down
+(2026-12-08) there was no lead Id, so nothing about the chat could be saved and every message looked
+like a first message.
+**Now:** `ncCreateLead` → `ncCreateLeadD1` for one lead with ClientId + Phone, every client. Looks
+for the customer first (a D1-created lead for that phone, the Fast Leads copy when complete, NocoDB
+when it answers in 6 s), else `ldCreateLocal`: Id from `leads_d1_seq` (from 10,000,000, so never a
+NocoDB Id), row in `leads_d1` with `origin='d1'`, outbox op `create`. `ldServe` reads / edits such
+leads from D1 for any client; `engineGetLeadState` finds them (`ldFindLocal`). `ldDrain` POSTs the
+lead to NocoDB with the same Id (edits folded in); edits wait behind an unsent create; NocoDB already
+having a lead for that phone → no second lead, outbox `failed` + ops alert "merge"; a create is never
+"refreshed" from NocoDB and a NocoDB 404 never deletes an unsent D1 lead. Leads-table layout is kept
+in D1 (`leads_d1_cols`) for when NocoDB can't give it. `LEADS_D1_CREATE=0` = create in NocoDB.
+**Not yet D1:** Leads *lists* of accounts without a finished Fast Leads copy (NocoDB, so a D1 lead
+shows there once copied), the dashboard's Add lead / import (passthrough → NocoDB), leads with no
+phone (Instagram-only). Tests: `leads-d1-create.test.js`.
+**Don't revert:** with NocoDB as the only place a lead can be born, one NocoDB outage loses leads.
+
+---
+
 ### 41 — [backend] NocoDB slow or down: the bot re-sent the welcome intro to every message
 **Broke:** 2026-12-08, every account: existing customers got only the intro ("Welcome to …! How can
 I help you today?", or the agency's first greeting again) for "Yes", "Ai accounting", a button tap…

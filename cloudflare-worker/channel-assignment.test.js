@@ -32,7 +32,7 @@ async function fresh(){
   raw=new DatabaseSync(':memory:');
   raw.exec(readFileSync(new URL('./migrations/0076_lead_messages.sql', import.meta.url), 'utf8'));
   raw.exec(readFileSync(new URL('./migrations/0081_channel_inbox_assignments.sql', import.meta.url), 'utf8'));
-  env={DB:d1(raw), NOCODB_BASE:'http://nc.test', NOCODB_TOKEN:'t'};
+  env={LEADS_D1_CREATE:'0', DB:d1(raw), NOCODB_BASE:'http://nc.test', NOCODB_TOKEN:'t'};
   // Inbox 11 → Rita, inbox 22 → Sam, inbox 33 unassigned.
   const now=new Date().toISOString();
   raw.prepare(`INSERT INTO channel_inbox_assignments (client_id,inbox_id,assigned_email,chatwoot_user_id,created_at,updated_at) VALUES (?,?,?,?,?,?)`).run(CID, 11, RITA, 0, now, now);

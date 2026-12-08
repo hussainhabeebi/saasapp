@@ -145,7 +145,7 @@ describe('engineMaybeSendHotLeadAlert', ()=>{
   let db, env, origFetch, sent;
   beforeEach(()=>{
     db=freshDb();
-    env={DB:d1(db), NOCODB_BASE:'https://noco.test', NOCODB_TOKEN:'x', APP_BASE_URL:'https://app.test/dashboard.html'};
+    env={LEADS_D1_CREATE:'0', DB:d1(db), NOCODB_BASE:'https://noco.test', NOCODB_TOKEN:'x', APP_BASE_URL:'https://app.test/dashboard.html'};
     sent=[];
     origFetch=globalThis.fetch;
     globalThis.fetch=async (url, init={})=>{
@@ -207,7 +207,7 @@ describe('processMetaLeadgenChange', ()=>{
   };
   beforeEach(()=>{
     db=freshDb();
-    env={DB:d1(db), NOCODB_BASE:'https://noco.test', NOCODB_TOKEN:'x', APP_BASE_URL:'https://app.test/dashboard.html'};
+    env={LEADS_D1_CREATE:'0', DB:d1(db), NOCODB_BASE:'https://noco.test', NOCODB_TOKEN:'x', APP_BASE_URL:'https://app.test/dashboard.html'};
     sent=[]; leads=[]; nextId=100;
     clients=[client({
       meta_leadgen_page_id:'555', meta_leadgen_page_token:'PAGETOKEN',
