@@ -18,6 +18,8 @@
 //
 // Imports nothing from worker.js; worker.js passes helpers in as `deps` (IP_DEPS).
 
+import {waExplain} from './wa-errors.js';
+
 export const IP_CONV_BASE=800000000000;   // Leadvyne-direct conversation ids: IP_CONV_BASE + row id
 export const IP_MSG_BASE=900000000000;    // Leadvyne-direct message ids:      IP_MSG_BASE + row id
 const GRAPH='https://graph.facebook.com/v24.0';
@@ -232,6 +234,10 @@ async function creds(env, deps, c, inbox=''){
   if(v?.wa_phone_id&&v?.wa_token) credCache.set(k, {at:Date.now(), v});
   return v;
 }
+// Meta refused this number's stored access in a way a reconnect fixes: token expired / revoked (190),
+// permission removed (10, 200-299), or the phone number id no longer exists for this token (100/33 —
+// the number was re-onboarded in Meta, or moved to another app).
+export function ipCredsStale(res){ const k=Number(res?.code)||0; return k===190||k===10||(k>=200&&k<300)||(k===100&&(Number(res?.subcode)===33||/does not exist|missing permissions/i.test(String(res?.error||'')))); }
 // Meta said the token is expired / revoked (code 190): re-read it from the number's WhatsApp
 // channel (a reconnect in Chatwoot or Settings → Channels rotates it) instead of failing.
 async function credsRefresh(env, deps, c, inbox=''){
@@ -245,9 +251,9 @@ async function credsRefresh(env, deps, c, inbox=''){
 // A Graph call with one retry on a fresh token when Meta rejects the current one.
 async function graphAuthed(env, deps, c, cr, path, opts){
   let res=await graphJson(typeof path==='function'?path(cr):path, cr.wa_token, opts);
-  if(!res.ok&&res.code===190){
+  if(!res.ok&&ipCredsStale(res)){
     const fresh=await credsRefresh(env, deps, c, cr.inbox_id);
-    if(fresh?.wa_token&&fresh.wa_token!==cr.wa_token){ cr=fresh; res=await graphJson(typeof path==='function'?path(cr):path, cr.wa_token, opts); }
+    if(fresh?.wa_token&&(fresh.wa_token!==cr.wa_token||String(fresh.wa_phone_id)!==String(cr.wa_phone_id))){ cr=fresh; res=await graphJson(typeof path==='function'?path(cr):path, cr.wa_token, opts); }
   }
   return {res, cr};
 }
@@ -255,7 +261,7 @@ const graphHeaders=t=>({Authorization:`Bearer ${t}`, 'Content-Type':'application
 async function graphJson(path, token, {method='GET', body}={}){
   const r=await rawFetch()(`${GRAPH}/${path}`, {method, headers:graphHeaders(token), ...(body!==undefined?{body:JSON.stringify(body)}:{})});
   const d=await r.json().catch(()=>({}));
-  return {ok:r.ok&&!d?.error, status:r.status, data:d, error:d?.error?.error_user_msg||d?.error?.message||(r.ok?'':`HTTP ${r.status}`), code:d?.error?.code||0};
+  return {ok:r.ok&&!d?.error, status:r.status, data:d, error:d?.error?.error_user_msg||d?.error?.message||(r.ok?'':`HTTP ${r.status}`), code:d?.error?.code||0, subcode:d?.error?.error_subcode||0};
 }
 
 // ── Direct conversations and messages (the Leadvyne-side WhatsApp thread) ────────────────────────
@@ -324,8 +330,19 @@ async function uploadMedia(cr, blob, filename, mime){
   fd.append('file', blob, filename||'file');
   const r=await rawFetch()(`${GRAPH}/${cr.wa_phone_id}/media`, {method:'POST', headers:{Authorization:`Bearer ${cr.wa_token}`}, body:fd});
   const d=await r.json().catch(()=>({}));
-  if(!r.ok||!d?.id) throw httpErr(d?.error?.message||`Media upload failed (HTTP ${r.status})`, r.status>=500?502:422);
+  if(!r.ok||!d?.id) throw Object.assign(httpErr(d?.error?.message||`Media upload failed (HTTP ${r.status})`, r.status>=500?502:422),
+    {code:d?.error?.code||0, subcode:d?.error?.error_subcode||0, detail:waExplain(d?.error?d:`Media upload failed (HTTP ${r.status})`, {httpStatus:r.status})});
   return String(d.id);
+}
+// Upload with one retry on freshly read credentials when Meta refuses the stored ones.
+async function uploadMediaAuthed(env, deps, c, cr, f, filename, mime){
+  try{ return {id:await uploadMedia(cr, f, filename, mime), cr}; }
+  catch(e){
+    if(!ipCredsStale({code:e.code, subcode:e.subcode, error:e.message})) throw e;
+    const fresh=await credsRefresh(env, deps, c, cr.inbox_id);
+    if(!fresh?.wa_token||(fresh.wa_token===cr.wa_token&&String(fresh.wa_phone_id)===String(cr.wa_phone_id))) throw e;
+    return {id:await uploadMedia(fresh, f, filename, mime), cr:fresh};
+  }
 }
 
 // ── Meta → Chatwoot-shaped webhook body (what the bot engine already understands) ────────────────
@@ -479,6 +496,11 @@ async function ipEmulate(env, deps, t, method, init, req){
 }
 
 // Sends one Chatwoot-shaped outgoing message straight to WhatsApp and records it.
+// When Meta refuses this number's connection (stale phone number id, expired token, Meta down) and
+// the account still has Chatwoot, the same message goes out through the customer's Chatwoot
+// conversation instead (Chatwoot may hold a working connection) — never for a customer-side refusal
+// such as a closed 24-hour window, which fails the same way everywhere. The answer says which road
+// was used (`via`), and every failure carries `detail` (wa-errors.js) for the Chats page.
 async function ipSendFromChatwootBody(env, deps, c, conv, body){
   const cid=Number(c.Id);
   if(body?.private){
@@ -486,8 +508,35 @@ async function ipSendFromChatwootBody(env, deps, c, conv, body){
     if(deps.addNote) await deps.addNote(env, c, conv.conv_id, String(body.content||'')).catch(()=>{});
     return jres({id, content:body.content||'', private:true, message_type:1, created_at:Math.floor(Date.now()/1000), conversation_id:conv.conv_id});
   }
+  const files=(body?.files||[]).filter(f=>f&&typeof f==='object'&&'arrayBuffer' in f);
+  const firstKind=files.length?GRAPH_MEDIA_TYPE(files[0].type||''):'';
+  const failKind=files.length?(firstKind==='audio'?'audio':firstKind):(body?.template_params?'template':'text');
+  const failMedia=files.length?{type:firstKind, mime:files[0].type||'', filename:files[0].name||''}:null;
+  // A refusal: try Chatwoot when the problem is this number's connection, else record and report it.
+  const fail=async(detail, status=422)=>{
+    await ipNoteSendHealth(env, cid, conv.inbox_id, detail);
+    if(detail.fallback&&deps.chatwootFallback){
+      const fb=await deps.chatwootFallback(env, c, {phone:conv.phone, inbox:inboxOf(c, conv.inbox_id), body, files}).catch(e=>({ok:false, error:String(e?.message||e)}));
+      if(fb?.ok){
+        const id=await msgInsert(env, {client_id:cid, conv_id:conv.conv_id, dir:'out', kind:failKind, content:String(body.content||''), media:failMedia, status:'sent',
+          content_type:body.content_type||'text', attrs:{...(body.content_attributes||{}), via:'chatwoot_fallback', chatwoot_conv:String(fb.conv_id||'')}});
+        if(id) await mirrorLater(env, cid, id);
+        await audit(env, cid, 'send', 'send.fallback_chatwoot', null, `${conv.phone}: ${detail.title} — sent through Chatwoot conversation ${fb.conv_id||''}`);
+        const att=fb.data?.attachments?.[0];
+        return jres({id:id||0, content:String(body.content||''), message_type:1, private:false, status:'sent', source_id:'', conversation_id:conv.conv_id,
+          created_at:Math.floor(Date.now()/1000), content_type:body.content_type||'text', content_attributes:body.content_attributes||{},
+          attachments:att?[{file_type:att.file_type||FILE_TYPE[firstKind]||'file', data_url:att.data_url||''}]:[],
+          via:'chatwoot_fallback', fallback_reason:detail, chatwoot_conv_id:String(fb.conv_id||'')});
+      }
+      if(fb?.error) detail={...detail, fallback_error:String(fb.error).slice(0, 300)};
+    }
+    await msgInsert(env, {client_id:cid, conv_id:conv.conv_id, dir:'out', kind:failKind, content:String(body.content||''), media:failMedia, status:'failed', error:detail.raw, content_type:body.content_type, attrs:body.content_attributes});
+    const msg=detail.kind==='customer'&&detail.action==='template'?'The 24-hour reply window has closed — send an approved template instead.':`WhatsApp refused the message: ${detail.raw}`;
+    return jres({error:msg, message:msg, detail}, status);
+  };
   let cr=await creds(env, deps, c, conv.inbox_id);
-  if(!cr?.wa_phone_id||!cr?.wa_token) return jres({error:'WhatsApp credentials are not set for this number (Settings → Channels).'}, 422);
+  if(!cr?.wa_phone_id||!cr?.wa_token) cr=await credsRefresh(env, deps, c, conv.inbox_id);
+  if(!cr?.wa_phone_id||!cr?.wa_token) return fail(waExplain('WhatsApp credentials are not set for this number (Settings → Channels).'));
   let replyTo='';
   const irt=body?.content_attributes?.in_reply_to;
   if(irt&&ipIsDirectMsgId(irt)){
@@ -495,10 +544,11 @@ async function ipSendFromChatwootBody(env, deps, c, conv, body){
     replyTo=r?.wamid||'';
   }
   const sends=[];
-  const files=(body?.files||[]).filter(f=>f&&typeof f==='object'&&'arrayBuffer' in f);
   for(const [i, f] of files.entries()){
     const mime=f.type||'application/octet-stream';
-    const mediaId=await uploadMedia(cr, f, f.name||'file', mime);
+    let mediaId;
+    try{ const up=await uploadMediaAuthed(env, deps, c, cr, f, f.name||'file', mime); mediaId=up.id; cr=up.cr; }
+    catch(e){ return fail(e?.detail||waExplain(e), e?.status>=500?502:422); }
     const bucket=mediaBucket(env);
     if(bucket&&mediaId) await bucket.put(`inbox-pro/${cid}/${String(mediaId).replace(/[^A-Za-z0-9_-]/g,'')}`, await f.arrayBuffer(), {httpMetadata:{contentType:mime}}).catch(()=>{});
     const t=GRAPH_MEDIA_TYPE(mime);
@@ -512,14 +562,14 @@ async function ipSendFromChatwootBody(env, deps, c, conv, body){
   }
   if(!sends.length) return jres({error:'Nothing to send'}, 422);
   let last=null;
-  for(const s of sends){
+  for(const [n, s] of sends.entries()){
     const sent=await graphAuthed(env, deps, c, cr, x=>`${x.wa_phone_id}/messages`, {method:'POST', body:{messaging_product:'whatsapp', recipient_type:'individual', to:conv.phone, ...s.payload}});
     const res=sent.res; cr=sent.cr;
     if(!res.ok){
-      const outside=res.code===131047||/24 hour|re-engagement/i.test(res.error);
-      const msg=outside?'The 24-hour reply window has closed — send an approved template instead.':`WhatsApp refused the message: ${res.error}`;
-      await msgInsert(env, {client_id:cid, conv_id:conv.conv_id, dir:'out', kind:s.kind, content:s.content, media:s.media, status:'failed', error:res.error, content_type:body.content_type, attrs:body.content_attributes});
-      return jres({error:msg, message:msg}, res.status>=500?502:422);
+      const detail=waExplain(res.data?.error?res.data:res.error, {httpStatus:res.status});
+      // Part of this message already went out directly: don't send the whole of it again elsewhere.
+      if(n>0){ await ipNoteSendHealth(env, cid, conv.inbox_id, detail); return fail({...detail, fallback:false}, res.status>=500?502:422); }
+      return fail(detail, res.status>=500?502:422);
     }
     const wamid=String(res.data?.messages?.[0]?.id||'');
     const id=await msgInsert(env, {client_id:cid, conv_id:conv.conv_id, dir:'out', wamid, kind:s.kind, content:s.content, media:s.media, status:'sent',
@@ -530,10 +580,72 @@ async function ipSendFromChatwootBody(env, deps, c, conv, body){
       last={id, wamid, content:s.content, media:s.media};
     }
   }
+  await ipNoteSendHealth(env, cid, conv.inbox_id, null);
   const mediaUrl=last?.media?.id?await ipMediaUrl(env, IP_ENV?.INBOX_PRO_PUBLIC_URL||IP_ENV?.PUBLIC_WORKER_URL||'https://leadvyne-api-proxy.leadvyne.workers.dev', cid, last.media.id, conv.inbox_id):'';
   return jres({id:last?.id||0, content:last?.content||'', message_type:1, private:false, status:'sent', source_id:last?.wamid||'', conversation_id:conv.conv_id,
-    created_at:Math.floor(Date.now()/1000), content_type:body.content_type||'text', content_attributes:body.content_attributes||{},
+    created_at:Math.floor(Date.now()/1000), content_type:body.content_type||'text', content_attributes:body.content_attributes||{}, via:'whatsapp',
     attachments:mediaUrl?[{file_type:FILE_TYPE[last.media.type]||'file', data_url:mediaUrl}]:[]});
+}
+
+// ── Send health: is this account's WhatsApp connection refusing sends right now? ─────────────────
+// Every direct send (here and in worker.js) reports how it went. A connection-kind refusal is kept
+// per account (`sendfail:<cid>`) until a send on that number works again or the re-check finds the
+// number reachable; the Chats page shows it as a banner. Customer-side refusals (24-hour window…)
+// say nothing about the connection and are not kept.
+export async function ipNoteSendHealth(env, cid, inbox, detail){
+  if(!env?.DB||!Number(cid)) return;
+  try{
+    await ipEnsure(env);
+    const k=`sendfail:${Number(cid)}`;
+    const cur=parse((await kvGet(env, k))?.v, null);
+    if(!detail){
+      if(cur&&(!cur.inbox||!inbox||String(cur.inbox)===String(inbox))) await env.DB.prepare('DELETE FROM ip_kv WHERE k=?').bind(k).run();
+      return;
+    }
+    if(detail.kind!=='connection') return;
+    const since=cur?.since||Date.now();
+    await kvSet(env, k, JSON.stringify({since, at:Date.now(), inbox:String(inbox||''), title:detail.title, fix:detail.fix, action:detail.action,
+      code:detail.code||0, subcode:detail.subcode||0, raw:clip(detail.raw, 600), count:(Number(cur?.count)||0)+1, checked_at:Number(cur?.checked_at)||0}));
+  }catch(e){ console.error('[inbox-pro] send health', e?.message||e); }
+}
+export async function ipSendAlert(env, cid){
+  if(!env?.DB) return null;
+  await ipEnsure(env);
+  return parse((await kvGet(env, `sendfail:${Number(cid)}`))?.v, null);
+}
+// Every few minutes, re-check accounts whose sends are failing: `probe(c, inbox)` (worker.js) reads
+// the number again (re-detecting the credentials) and returns {ok, detail}. When it answers, the
+// alert clears and the Chats page retries what failed.
+export const IP_SENDFAIL_RECHECK_MS=5*60*1000;
+export async function ipSendFailSweep(env, deps, probe, {now=Date.now(), limit=5}={}){
+  if(!probe||!await ipEnsure(env)) return [];
+  const {results}=await env.DB.prepare(`SELECT k, v FROM ip_kv WHERE k LIKE 'sendfail:%' ORDER BY at LIMIT 50`).all().catch(()=>({results:[]}));
+  const done=[];
+  for(const r of results||[]){
+    if(done.length>=limit) break;
+    const cur=parse(r.v, null), cid=Number(String(r.k).split(':')[1]);
+    if(!cur||!cid||now-Number(cur.checked_at||0)<IP_SENDFAIL_RECHECK_MS) continue;
+    const c=await deps.getClientById(env, cid).catch(()=>null);
+    if(!c){ await env.DB.prepare('DELETE FROM ip_kv WHERE k=?').bind(r.k).run().catch(()=>{}); continue; }
+    credCache.delete(`${cid}:${inboxOf(c, cur.inbox)}`);
+    const res=await probe(c, cur.inbox).catch(e=>({ok:false, detail:waExplain(e)}));
+    if(res?.ok){
+      await env.DB.prepare('DELETE FROM ip_kv WHERE k=?').bind(r.k).run().catch(()=>{});
+      await audit(env, cid, 'health', 'send.recovered', null, `${cur.title}: number reachable again`);
+      done.push({cid, ok:true});
+    }else{
+      const d=res?.detail;
+      const next={...cur, checked_at:now, ...(d?.kind==='connection'?{title:d.title, fix:d.fix, action:d.action, code:d.code||0, subcode:d.subcode||0, raw:clip(d.raw, 600)}:{})};
+      // Alert the owner once per outage (the hourly health sweep also alerts on its own checks).
+      if(!cur.alerted&&now-Number(cur.since||now)>=10*60*1000&&c.authentik_email){
+        await notifyPeople(env, deps, c, [lc(c.authentik_email)], {title:'WhatsApp sends are failing', body:`${next.title} — open Settings → Channels`}).catch(()=>{});
+        next.alerted=true;
+      }
+      await kvSet(env, r.k, JSON.stringify(next)).catch(()=>{});
+      done.push({cid, ok:false});
+    }
+  }
+  return done;
 }
 
 // ── Chats thread for direct conversations ───────────────────────────────────────────────────────
@@ -1543,6 +1655,8 @@ export async function ipCron(env, deps, ctx){
   }
   await env.DB.prepare('DELETE FROM ip_push_queue WHERE created_at<?').bind(Date.now()-2*864e5).run().catch(()=>{});
   await ipHealthSweep(env, deps).catch(e=>console.error('[inbox-pro] health sweep', e?.message||e));
+  // Accounts whose WhatsApp sends are failing (any account, Inbox Pro or not): re-check every 5 min.
+  await ipSendFailSweep(env, deps, deps.probeChannel?(c, inbox)=>deps.probeChannel(env, c, inbox):null).catch(e=>console.error('[inbox-pro] send-fail sweep', e?.message||e));
 }
 
 // ── Reports ──────────────────────────────────────────────────────────────────────────────────────

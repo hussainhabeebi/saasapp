@@ -60,6 +60,8 @@ window.addEventListener('message', e=>{
   else if(d.type==='thread'){ _chatLeadId=d.leadId||null; }
   else if(d.type==='read'){ updateChatBadge(); }
   else if(d.type==='home'){ if(typeof navigate==='function') navigate('home'); }
+  // A failed WhatsApp send / the connection banner → Settings → Channels (reconnect, re-detect credentials).
+  else if(d.type==='channels'){ if(typeof navigate==='function') navigate('channels'); }
   else if(d.type==='meeting'){
     // Chats ⋮ → 📅 Meeting… — the lead's meeting actions (dashboard.html openMeetingForLead).
     const lead=(allLeads||[]).find(l=>String(l.Id)===String(d.leadId));
