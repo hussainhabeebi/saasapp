@@ -113,7 +113,18 @@
     const chanRow=(ch, i)=>{
       const live=st.enabled&&c.wa_direct;
       const status=!live||!ch.want?'<span class="ipx-chip">Through Chatwoot</span>':directChip({status:ch.status});
-      const manual=live&&ch.want&&ch.status==='manual'&&admin()?`<div class="s-note" style="margin-top:8px"><b>Press “↻ Connect” to try again</b> — Meta checks the Leadvyne link before switching ${e(ch.display_phone||ch.name)}, and a slow first check is the usual cause; Leadvyne also retries by itself every hour. <b>Don't change the Callback URL in Meta for Developers → WhatsApp → Configuration</b>: that is app-wide and would move every number (and Chatwoot) to this link. This number's link is set for it alone through Meta's API (<code>webhook_configuration.override_callback_uri</code> on the phone number id); if you set it that way yourself, press “I've set it”. Leadvyne also marks it connected when the first message arrives.</div>
+      // Meta refused because the token's app is not subscribed to the business account: the fix is
+      // in Meta Business Settings, not a URL, so show those steps instead of the callback URL box.
+      const notSub=/not subscribed to its WhatsApp Business Account/i.test(ch.error||'');
+      const manual=live&&ch.want&&ch.status==='manual'&&admin()&&notSub?`<div class="s-note" style="margin-top:8px"><b>Nothing to change in the Meta app's Callback URL.</b> The access token this number uses (the one in its Chatwoot inbox) is not allowed to manage this WhatsApp Business Account. To fix it:
+        <ol style="margin:6px 0 0 18px;padding:0">
+          <li>Open <b>business.facebook.com → Settings → Users → System users</b> and pick the system user whose token this number uses.</li>
+          <li><b>Assign assets → WhatsApp accounts</b> → choose this number's account → turn on <b>Full control</b> (Manage WhatsApp account) → Save.</li>
+          <li>Under <b>Apps</b> on the same page, check the Meta app is added to that system user.</li>
+          <li>If you generate a new token, give it <code>whatsapp_business_management</code> and <code>whatsapp_business_messaging</code>, then paste it into the Chatwoot inbox (or Settings → Channels → Re-detect credentials).</li>
+          <li>Press <b>↻ Connect</b>.</li>
+        </ol>Until then every message keeps going to Chatwoot as before.</div>`
+        :live&&ch.want&&ch.status==='manual'&&admin()?`<div class="s-note" style="margin-top:8px"><b>Press “↻ Connect” to try again</b> — Meta checks the Leadvyne link before switching ${e(ch.display_phone||ch.name)}, and a slow first check is the usual cause; Leadvyne also retries by itself every hour. <b>Don't change the Callback URL in Meta for Developers → WhatsApp → Configuration</b>: that is app-wide and would move every number (and Chatwoot) to this link. This number's link is set for it alone through Meta's API (<code>webhook_configuration.override_callback_uri</code> on the phone number id); if you set it that way yourself, press “I've set it”. Leadvyne also marks it connected when the first message arrives.</div>
         <div class="ipx-row"><span style="width:110px;font-size:12px">Callback URL</span><span class="ipx-mono" id="ipxHook${i}">${e(ch.hook_url)}</span><button class="ipx-btn" data-copy="ipxHook${i}">Copy</button></div>
         <div class="ipx-row"><span style="width:110px;font-size:12px">Verify token</span><span class="ipx-mono" id="ipxVt${i}">${e(ch.verify_token)}</span><button class="ipx-btn" data-copy="ipxVt${i}">Copy</button></div>
         <div class="ipx-row"><button class="save-btn" data-confirm="${e(ch.inbox_id)}">I've set it</button></div>`:'';
