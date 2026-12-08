@@ -4419,6 +4419,91 @@ async function handleChatsHistoryImport(request, env){
   return json({ok:true, ...out});
 }
 
+// POST /leads/recover-missed {hours?:24} — Leads → "🛟 Recover missed leads". Chats that reached
+// Chatwoot but never became a lead (NocoDB down when they arrived, see pending-leads.js) are read
+// back from Chatwoot: each conversation active in the last `hours` with a phone number gets its
+// lead (found by conversation / phone, else created) and its messages pulled into Chats. Bounded
+// per call (RECOVER_MAX_CONVS); `more:true` means press again. Stops when NocoDB can't answer, so a
+// failed lookup is never taken as "no lead" (that would make duplicates). Owner / admin / GM only.
+const RECOVER_MAX_CONVS=40, RECOVER_MAX_PAGES=20;
+export function recoverPhoneOf(conv){
+  const sender=conv?.meta?.sender||{};
+  const raw=String(sender.phone_number||'').replace(/[^0-9+]/g,'').replace(/^\+/,'');
+  return raw.length>=8?raw:'';
+}
+async function recoverFindLead(env, clientId, conv, phone){
+  const convId=String(conv?.id||'');
+  if(convId){
+    const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${encodeURIComponent(`(ClientId,eq,${clientId})~and(ConversationID,eq,${convId})`)}&limit=1&fields=Id,Phone,ConversationID`);
+    if(!r.ok) throw new Error(`NocoDB ${r.status}`);
+    const l=(await r.json().catch(()=>({})))?.list?.[0];
+    if(l?.Id) return l;
+  }
+  const d=phone.slice(-10);
+  const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${encodeURIComponent(`(ClientId,eq,${clientId})~and(Phone,like,%${d})`)}&limit=5&sort=-Id&fields=Id,Phone,ConversationID`);
+  if(!r.ok) throw new Error(`NocoDB ${r.status}`);
+  const list=(await r.json().catch(()=>({})))?.list||[];
+  return list.find(x=>String(x.Phone||'').replace(/\D/g,'').endsWith(d))||null;
+}
+async function handleLeadsRecoverMissed(request, env){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  const c=await getClientById(env, payload.cid);
+  if(!c) return json({error:'Account not found'}, 404);
+  if(!seesAllChannelLeads(c, payload.email)) return json({error:'Only the account owner or an admin can recover missed leads.'}, 403);
+  if(!c.chatwoot_base||!c.chatwoot_account_id||!c.chatwoot_token) return json({error:'Chatwoot is not connected for this account.'}, 400);
+  const body=await request.json().catch(()=>({}));
+  const hours=Math.min(Math.max(Number(body.hours)||24, 1), 72);
+  const since=Math.floor(Date.now()/1000)-hours*3600;
+  const clientId=String(c.Id);
+  const out={checked:0, created:0, existing:0, messages:0, waiting:0, no_phone:0, more:false, nocodb_down:false};
+  const base=`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}`;
+  const done=new Set();
+  try{
+    const r=await env.DB.prepare(`SELECT phone FROM recover_missed_done WHERE client_id=? AND at>?`).bind(Number(clientId), Date.now()-hours*3600*1000).all();
+    for(const x of r?.results||[]) done.add(String(x.phone));
+  }catch(e){
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS recover_missed_done (client_id INTEGER NOT NULL, phone TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (client_id, phone))`).run().catch(()=>{});
+  }
+  outer: for(let page=1; page<=RECOVER_MAX_PAGES; page++){
+    let list=[];
+    try{
+      const r=await fetch(`${base}/conversations?status=all&assignee_type=all&sort_by=last_activity_at_desc&page=${page}`, {headers:{api_access_token:c.chatwoot_token}});
+      if(!r.ok){ if(page===1) return json({error:`Chatwoot answered ${r.status} — check the Chatwoot connection in Settings.`}, 502); break; }
+      list=(await r.json().catch(()=>({})))?.data?.payload||[];
+    }catch(e){ if(page===1) return json({error:'Chatwoot did not answer — try again in a minute.'}, 502); break; }
+    if(!list.length) break;
+    for(const conv of list){
+      if((Number(conv?.last_activity_at)||0)<since) break outer;
+      const phone=recoverPhoneOf(conv);
+      if(!phone){ out.no_phone++; continue; }
+      if(done.has(phone)) continue;
+      if(out.checked>=RECOVER_MAX_CONVS){ out.more=true; break outer; }
+      out.checked++;
+      let lead;
+      try{ lead=await recoverFindLead(env, clientId, conv, phone); }
+      catch(e){ out.nocodb_down=true; out.more=true; break outer; }
+      if(lead?.Id) out.existing++;
+      else{
+        const sender=conv?.meta?.sender||{};
+        const at=Number(conv?.last_activity_at)?new Date(Number(conv.last_activity_at)*1000).toISOString():new Date().toISOString();
+        const id=await engineCreateLeadOnce(env, clientId, phone, {ClientId:clientId, Phone:phone, Name:String(sender.name||'').trim()||undefined,
+          ConversationID:String(conv.id), Stage:'new', CreatedVia:'chatwoot', LastMsgAt:at, Date:at, Tags:'Recovered'}).catch(()=>null);
+        if(!id){ out.waiting++; out.nocodb_down=true; out.more=true; break outer; }
+        lead={Id:id, Phone:phone, ConversationID:String(conv.id)};
+        out.created++;
+      }
+      const imp=await chatsImportChatwootHistory(env, c, clientId, lead, {force:true}).catch(()=>null);
+      out.messages+=Number(imp?.added)||0;
+      done.add(phone);
+      await env.DB.prepare(`INSERT INTO recover_missed_done (client_id, phone, at) VALUES (?,?,?) ON CONFLICT(client_id, phone) DO UPDATE SET at=excluded.at`).bind(Number(clientId), phone, Date.now()).run().catch(()=>{});
+    }
+    if(list.length<25) break;
+  }
+  out.pending=await plPendingCount(env, clientId);
+  return json({ok:true, hours, ...out});
+}
+
 // The lead a Chatwoot webhook is about: by its conversation, else — an older conversation of the
 // same customer, after the lead moved on to a newer one — by the contact's phone.
 export function chatwootBodyPhone(body){
@@ -55728,6 +55813,7 @@ export default {
       else if(url.pathname==='/leads-d1/status' && request.method==='GET'){ res=await handleLeadsD1Status(request, env); }
       else if(url.pathname==='/leads-d1/enable' && request.method==='POST'){ res=await handleLeadsD1Enable(request, env, ctx); }
       else if(url.pathname==='/leads-d1/nocodb-hook' && request.method==='POST'){ res=await ldHandleHook(request, env, LD_DEPS, ctx); }
+      else if(url.pathname==='/leads/recover-missed' && request.method==='POST'){ res=await handleLeadsRecoverMissed(request, env); }
       else if(url.pathname==='/leads/created-via/backfill' && request.method==='POST'){ res=await handleLeadsCreatedViaBackfill(request, env); }
       else if(url.pathname==='/leads/source/backfill' && request.method==='POST'){ res=await handleLeadsSourceBackfill(request, env); }
       else if(url.pathname==='/leads/ctwa/backfill' && request.method==='POST'){ res=await handleLeadsCtwaBackfill(request, env); }

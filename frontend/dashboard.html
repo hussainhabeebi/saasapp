@@ -2268,6 +2268,7 @@ const ROLES = {
               <button class="btn btn-primary btn-sm" onclick="openAddLead()" style="flex-shrink:0">+ Add Lead</button>
               <button class="btn btn-secondary btn-sm" onclick="exportCsv()" style="flex-shrink:0">📥 CSV</button>
               <button class="btn btn-secondary btn-sm" onclick="openImport()" style="flex-shrink:0">📤 Import</button>
+              <button class="btn btn-secondary btn-sm" id="recoverMissedBtn" onclick="recoverMissedLeads()" style="flex-shrink:0;display:none" title="Chats that reached WhatsApp/Chatwoot in the last 24 hours but aren't in your leads — add them, with their messages">🛟 Recover missed leads</button>
               <button class="btn btn-secondary btn-sm" id="personalBtn" onclick="openPersonalContacts()" style="flex-shrink:0;display:none" title="Contacts marked as personal or staff — not counted as leads"></button>
             </div>
           </div>
@@ -7059,6 +7060,7 @@ function showApp(){
   applyUserModulePermissions();
   applyRoleHomeView();
   applyRoleLeadsDefault();
+  try{ $id('recoverMissedBtn').style.display=seesAllLeads()?'':'none'; }catch(e){}
   // Paint the cached list, then always fetch: a page refresh must show what is saved now (a
   // teammate's category change, say), not a copy from up to 5 minutes ago.
   loadAll(false, true);
@@ -21985,6 +21987,35 @@ async function reverseLead(){
   loadAll();
 }
 
+// Leads → 🛟 Recover missed leads (worker.js handleLeadsRecoverMissed): reads the last 24 h of
+// Chatwoot conversations and adds every customer who isn't a lead yet, with their messages.
+// The server does up to 40 a call; this keeps calling while it says there are more.
+let _recoverBusy=false;
+async function recoverMissedLeads(){
+  if(_recoverBusy) return;
+  const btn=$id('recoverMissedBtn'), label=btn?.textContent;
+  _recoverBusy=true; if(btn){ btn.disabled=true; btn.textContent='🛟 Recovering…'; }
+  const tot={checked:0, created:0, existing:0, messages:0};
+  let last=null, err='';
+  try{
+    for(let round=0; round<15; round++){
+      const r=await fetch(`${CONFIG.WORKER_BASE}/leads/recover-missed`, {method:'POST', headers:ncAuthHeaders({'Content-Type':'application/json'}), body:JSON.stringify({hours:24})});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok){ err=d.error||('HTTP '+r.status); break; }
+      last=d;
+      for(const k in tot) tot[k]+=Number(d[k])||0;
+      if(btn) btn.textContent=`🛟 Recovering… ${tot.checked} checked`;
+      if(!d.more || d.nocodb_down) break;
+    }
+  }catch(e){ err=e.message||'network error'; }
+  finally{ _recoverBusy=false; if(btn){ btn.disabled=false; btn.textContent=label; } }
+  if(err && !last){ alert('Could not recover missed leads: '+err); return; }
+  let msg=`🛟 ${tot.created} missed lead${tot.created===1?'':'s'} added, ${tot.existing} already here · ${tot.messages} message${tot.messages===1?'':'s'} restored`;
+  if(last?.nocodb_down) msg+=' — the database is slow right now; the rest will be added automatically, or press again in a few minutes';
+  else if(last?.more) msg+=' — press again for the rest';
+  alert(msg);
+  if(tot.created||tot.messages) loadAll(false, true);
+}
 function showToast(msg,type='ok'){
   let t=$id('_toast');
   if(!t){t=document.createElement('div');t.id='_toast';t.style.cssText='position:fixed;bottom:80px;left:50%;transform:translateX(-50%);background:#0F1F1A;color:#fff;padding:10px 20px;border-radius:10px;font-size:13px;font-weight:600;z-index:9999;opacity:0;transition:opacity .2s';document.body.appendChild(t);}
