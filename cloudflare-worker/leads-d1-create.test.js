@@ -182,3 +182,65 @@ test('Leads list: unsent D1 leads matching the filter, first page only, never pa
   assert.equal((await ldUnsentFor(env, 5, q('(ClientId,eq,5)~and(Date,gt,exactDate,2026-01-01)'), T)).length, 0);
   assert.equal((await ldUnsentFor(env, 6, q('(ClientId,eq,6)'), T)).length, 0);
 });
+
+// ── Leads panel with NocoDB down: old leads too, not only the new D1 ones (2026-12-08) ───────────
+import { ldFallbackList, ldIngest as ldIngest2 } from './leads-d1.js';
+import { nccSave } from './nc-read-copy.js';
+test('fallback list: Fast Leads copy + leads made in D1 + Chats customers; filter, sort, page, fields', async ()=>{
+  await ldCreateLocal(env, {ClientId:'5', Phone:'92222', Name:'Fresh', Stage:'new', Date:'2026-12-08T05:00:00Z'});
+  db.prepare(`INSERT INTO leads_d1_clients (client_id, enabled_at) VALUES (5, 'now')`).run();   // copy still being made
+  ldResetCaches();
+  await ldIngest2(env, [{Id:11, ClientId:'5', Phone:'91111', Name:'Old Anu', Stage:'won', Owner:'s@a.test', Date:'2026-10-01T00:00:00Z'}]);
+  const extra=[{Id:11, ClientId:5, Name:'dup'}, {Id:12, ClientId:5, Name:'Chat Biju', Phone:'93333', Date:'2026-11-01T00:00:00Z'}];
+  const q=(w, more='')=>`api/v2/tables/${T}/records?where=${w}&sort=-Date&limit=2000${more}`;
+  const all=await ldFallbackList(env, 5, q('(ClientId,eq,5)'), T, extra);
+  assert.deepEqual(all.list.map(x=>x.Name), ['Fresh', 'Chat Biju', 'Old Anu']);
+  assert.equal(all.pageInfo.totalRows, 3);
+  const staff=await ldFallbackList(env, 5, q('(ClientId,eq,5)~and(Owner,eq,s@a.test)'), T, extra);
+  assert.deepEqual(staff.list.map(x=>x.Name), ['Old Anu'], 'a staff filter never shows rows it can\'t check');
+  const slim=await ldFallbackList(env, 5, q('(ClientId,eq,5)', '&fields=Id,Name'), T, extra);
+  assert.deepEqual(Object.keys(slim.list[0]), ['Id', 'Name']);
+  assert.equal((await ldFallbackList(env, 5, q('(ClientId,eq,5)').replace('limit=2000', 'limit=2&offset=2'), T, extra)).list.length, 1);
+  assert.equal(await ldFallbackList(env, 6, q('(ClientId,eq,6)'), T, []), null, 'nothing in D1 → null (page shows its usual error)');
+  assert.equal((await ldFallbackList(env, 6, q('(ClientId,eq,6)'), T, extra)), null, 'another account\'s rows never leak');
+});
+
+test('phone Leads panel with NocoDB down: saved copy + new D1 leads; no copy → D1 + Chats, never the new ones alone', async ()=>{
+  const worker=(await import('./worker.js')).default;
+  const LEADS='mvg6rcw0ia5qqrx', CLIENTS='mxl33bg4wi70fqj';
+  const secret='s';
+  const body=btoa(JSON.stringify({cid:'5', email:'owner@a.test', exp:Math.floor(Date.now()/1000)+3600}));
+  const key=await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), {name:'HMAC', hash:'SHA-256'}, false, ['sign']);
+  const sig=await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body));
+  const session=`${body}.${btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}`;
+  const wenv={...env, SESSION_SIGNING_KEY:secret, ALLOWED_ORIGINS:'https://app.test'};
+  const real=globalThis.fetch; let down=true;
+  globalThis.fetch=async (u)=>{ const s=String(u);
+    if(s.includes(`/tables/${CLIENTS}/records/5`)) return Response.json({Id:5, client_name:'A', authentik_email:'owner@a.test', active:'Yes'});
+    if(s.includes(`/tables/${LEADS}/records`) && down) return new Response('bad gateway', {status:502});
+    return Response.json({list:[]}); };
+  try{
+    db.exec(`CREATE TABLE conversations (lead_id INTEGER PRIMARY KEY, client_id INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '', handover TEXT NOT NULL DEFAULT 'No', last_message_at TEXT NOT NULL, last_customer_at TEXT)`);
+    db.prepare(`INSERT INTO conversations (lead_id, client_id, name, phone, last_message_at) VALUES (?,?,?,?,?)`).run(501, 5, 'Old Chat Customer', '919700000001', '2026-12-01T10:00:00Z');
+    db.prepare(`INSERT INTO conversations (lead_id, client_id, name, phone, last_message_at) VALUES (?,?,?,?,?)`).run(502, 6, 'Other account', '919700000002', '2026-12-01T10:00:00Z');
+    await ldCreateLocal(env, {ClientId:'5', Phone:'919800000001', Name:'Fresh D1', Date:'2026-12-08T05:00:00Z'});
+    const path=`api/v2/tables/${LEADS}/records?where=(ClientId,eq,5)&sort=-Date&limit=2000&fields=Id,Name,Phone`;
+    const get=()=>worker.fetch(new Request(`https://w.test/nocodb/${path}`, {headers:{Authorization:`Bearer ${session}`, Origin:'https://app.test'}}), wenv, {waitUntil(){}});
+    let r=await get();
+    assert.equal(r.status, 200, await r.clone().text());
+    assert.equal(r.headers.get('x-leads-store'), 'd1-partial');
+    assert.deepEqual((await r.json()).list.map(x=>x.Name), ['Fresh D1', 'Old Chat Customer']);
+    // A saved copy of this exact read (an earlier good answer) wins, with the new D1 lead on top.
+    _resetNcHealth();
+    await nccSave(env, '5', path, JSON.stringify({list:[{Id:1, Name:'Old 1', Phone:'1'}, {Id:2, Name:'Old 2', Phone:'2'}], pageInfo:{totalRows:2}}));
+    r=await get();
+    assert.equal(r.status, 200);
+    const d=await r.json();
+    assert.deepEqual(d.list.map(x=>x.Name), ['Fresh D1', 'Old 1', 'Old 2']);
+    assert.equal(d.pageInfo.totalRows, 3);
+    // NocoDB back: its list, new D1 lead on top, as before.
+    down=false; _resetNcHealth();
+    r=await get();
+    assert.deepEqual((await r.json()).list.map(x=>x.Name), ['Fresh D1']);
+  }finally{ globalThis.fetch=real; }
+});

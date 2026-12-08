@@ -65,7 +65,7 @@ import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource
 import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
 import {MT_MEDIA_TYPES,mtBuildStandardComponents,mtBuildCarouselComponents,mtBuildSendComponents,mtPreviewText,mtTemplateShape,mtMediaKey,mtMediaKeyValid} from './wa-media-templates.js';
 import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
-import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep,ldCreateLocal,ldFindLocal,ldOverview,ldGetMany,ldUnsentFor} from './leads-d1.js';
+import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep,ldCreateLocal,ldFindLocal,ldOverview,ldGetMany,ldUnsentFor,ldFallbackList} from './leads-d1.js';
 import {plPark,plParkMessage,plDrain,plPendingCount,plPeek} from './pending-leads.js';
 import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLatest} from './nc-read-copy.js';
 import {travelSearch} from './travel-search.js';
@@ -3222,6 +3222,46 @@ async function leadsVerifyFields(env, rows, fields){
   for(const pt of lost){ try{ await chatsV2ApplyLeadPatch(env, pt.Id, pt, {broadcast:engineBroadcastUpdate}); }catch(e){} }
   return lostNow();
 }
+// ── Leads list while NocoDB can't answer ───────────────────────────────────────────────────────
+// New D1 leads (not yet in NocoDB) put in front of a NocoDB-shaped list text; null if it isn't one.
+function leadsPrepend(text, local){
+  let d=null; try{ d=JSON.parse(text); }catch(e){ return null; }
+  if(!d || !Array.isArray(d.list)) return null;
+  const have=new Set(d.list.map(x=>Number(x?.Id)));
+  const add=(local||[]).filter(x=>!have.has(Number(x?.Id)));
+  if(!add.length) return text;
+  d.list=[...add, ...d.list];
+  if(d.pageInfo&&Number.isFinite(Number(d.pageInfo.totalRows))) d.pageInfo.totalRows=Number(d.pageInfo.totalRows)+add.length;
+  return JSON.stringify(d);
+}
+// The saved copy of this exact Leads read with the D1 leads created since added to it.
+async function leadsCopyWithNew(env, cid, upstream, copy){
+  const local=await ldUnsentFor(env, cid, upstream, DEFAULT_LEADS_TABLE);
+  const text=local.length?leadsPrepend(copy.text, local):null;
+  return nccResponse(text===null?copy:{...copy, text});
+}
+// Customers the Chats copy (D1 conversations) knows, as minimal lead rows — the old leads of an
+// account whose Fast Leads copy isn't made yet. Only what Chats holds; every other field is blank.
+async function leadsFromChats(env, cid){
+  try{
+    const rs=await env.DB.prepare(`SELECT lead_id, client_id, name, phone, handover, last_message_at, last_customer_at FROM conversations WHERE client_id=? ORDER BY last_message_at DESC LIMIT 3000`).bind(Number(cid)||0).all();
+    return (rs.results||[]).filter(c=>Number(c.lead_id)>0).map(c=>({
+      Id:Number(c.lead_id), ClientId:Number(c.client_id), Name:c.name||null, Phone:c.phone||null,
+      Handover:c.handover||null, Date:c.last_customer_at||c.last_message_at||null, LastMsgAt:c.last_message_at||null,
+    }));
+  }catch(e){ return []; }   // no Chats table on this database
+}
+// Best Leads list D1 can give while NocoDB doesn't answer: the saved copy of this read plus new D1
+// leads; with no saved copy, every lead D1 holds for the account (Fast Leads copy + leads created in
+// D1) plus customers from Chats. Marked x-leads-store: d1-partial. null → nothing in D1 either.
+async function leadsListWhenDown(env, cid, upstream){
+  const copy=await nccLoad(env, cid, upstream);
+  if(copy) return leadsCopyWithNew(env, cid, upstream, copy);
+  const fb=await ldFallbackList(env, cid, upstream, DEFAULT_LEADS_TABLE, await leadsFromChats(env, cid));
+  if(!fb) return null;
+  return new Response(JSON.stringify(fb), {status:200, headers:{'Content-Type':'application/json', 'x-leads-store':'d1-partial'}});
+}
+
 async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
@@ -3475,7 +3515,7 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
   // page then makes the normal request for the live answer. Same key, so only this user's own rows.
   if(copyable && request.headers.get('x-nc-copy-first')==='1'){
     const copy=await nccLoad(env, payload.cid, upstream);
-    if(copy){ const res=nccResponse(copy); res.headers.set('x-nc-stale','1'); return res; }
+    if(copy){ const res=isLeadsList&&env.DB?await leadsCopyWithNew(env, payload.cid, upstream, copy):nccResponse(copy); res.headers.set('x-nc-stale','1'); return res; }
   }
   let r;
   try{
@@ -3501,6 +3541,12 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
       if(copy) r=new Response(JSON.stringify(copy), {status:200, headers:{'Content-Type':'application/json', 'x-store':'d1'}});
     }
   }
+  // The Leads list with NocoDB not answering: every lead D1 can give (saved copy + new D1 leads,
+  // else the Fast Leads copy + Chats), never the newest D1 leads alone — leadsListWhenDown.
+  if(isLeadsList && !ldHit && env.DB && (nccShouldServe(r.status) || r.status===429 || r.status>=500)){
+    const down=await leadsListWhenDown(env, payload.cid, upstream);
+    if(down) return down;
+  }
   if(copyable && nccShouldServe(r.status)){
     const copy=await nccLoad(env, payload.cid, upstream);
     if(copy) return nccResponse(copy);
@@ -3515,22 +3561,13 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
   // An account whose Catalogue is still being copied into D1: its writes are mirrored there too.
   if(!ldHit && method!=='GET') await ecAfter(env, EC_DEPS, upstream, method, body, r);
   let data=await r.text();
-  // New leads created in D1 that NocoDB hasn't got yet: on the first page of the Leads list too
-  // (and the only rows shown when NocoDB can't answer) — an account whose list comes from NocoDB.
-  if(isLeadsList && !ldHit && env.DB){
+  // New leads created in D1 that NocoDB hasn't got yet: on the first page of the Leads list too —
+  // an account whose list comes from NocoDB. (NocoDB not answering is handled above.)
+  if(isLeadsList && !ldHit && env.DB && r.ok){
     const local=await ldUnsentFor(env, payload.cid, upstream, DEFAULT_LEADS_TABLE);
     if(local.length){
-      let d=null; try{ d=r.ok?JSON.parse(data):null; }catch(e){}
-      if(d && Array.isArray(d.list)){
-        const have=new Set(d.list.map(x=>Number(x?.Id)));
-        const add=local.filter(x=>!have.has(Number(x.Id)));
-        d.list=[...add, ...d.list];
-        if(d.pageInfo&&Number.isFinite(Number(d.pageInfo.totalRows))) d.pageInfo.totalRows=Number(d.pageInfo.totalRows)+add.length;
-        data=JSON.stringify(d);
-      }else if(!r.ok){
-        data=JSON.stringify({list:local, pageInfo:{totalRows:local.length, page:1, pageSize:local.length, isFirstPage:true, isLastPage:true}});
-        r=new Response(data, {status:200, headers:{'Content-Type':'application/json', 'x-leads-store':'d1-partial'}});
-      }
+      const d=leadsPrepend(data, local);
+      if(d!==null) data=d;
     }
   }
   if(r.ok && ownerChanges?.length){

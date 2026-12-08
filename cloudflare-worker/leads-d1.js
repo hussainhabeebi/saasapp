@@ -873,6 +873,57 @@ export async function ldUnsentFor(env, clientId, path, table){
   }catch(e){ return []; }
 }
 
+// The Leads list when NocoDB can't answer it: every lead D1 holds for this client (its Fast Leads
+// copy, even one still being made, and leads created in D1), plus `extra` rows the caller rebuilt
+// elsewhere (the Chats copy) for customers D1 doesn't hold yet — never the newest few alone.
+// The request's filter, sort, page and fields are applied here; a row the filter can't be checked
+// on is left out (a staff member's own-leads filter never shows someone else's lead).
+// Returns {list, pageInfo} or null when D1 has nothing for this client.
+export async function ldFallbackList(env, clientId, path, table, extra=[]){
+  try{
+    if(!env?.DB) return null;
+    const pp=ldParsePath(path, table);
+    if(!pp || pp.kind!=='records') return null;
+    let ast=null;
+    try{ ast=ldParseWhere(pp.qs.get('where')); }catch(e){ return null; }
+    await ldEnsure(env);
+    const rs=await env.DB.prepare(`SELECT id, data_json, has_big FROM leads_d1 WHERE client_id=? ORDER BY id DESC LIMIT 5000`).bind(Number(clientId)||0).all();
+    const rows=await loadRows(env, rs.results||[]);
+    const have=new Set(rows.map(o=>Number(o?.Id)));
+    for(const o of extra||[]) if(o && Number(o.Id) && String(o.ClientId)===String(clientId) && !have.has(Number(o.Id))){ rows.push(o); have.add(Number(o.Id)); }
+    if(!rows.length) return null;
+    const leaves=[]; const walk=n=>{ if(!n) return; if(n.t==='leaf') leaves.push(n.f); else n.items.forEach(walk); }; walk(ast);
+    const touched=new Set(leaves);
+    const hit=rows.filter(o=>String(o.ClientId??clientId)===String(clientId) && (!ast || rowMatch(o, ast, touched)===true));
+    const keys=String(pp.qs.get('sort')||'-Id').split(',').map(x=>x.trim()).filter(Boolean)
+      .map(k=>k.startsWith('-')?{f:k.slice(1), dir:-1}:{f:k.replace(/^\+/, ''), dir:1});
+    const val=(o, f)=>{
+      const v=o[f]; if(v===null||v===undefined||v==='') return null;
+      if(typeof v==='number') return v;
+      const s=String(v);
+      if(NUM.test(s)) return Number(s);
+      const t=Date.parse(s); return Number.isFinite(t) && /\d{4}-\d\d-\d\d/.test(s) ? t : s.toLowerCase();
+    };
+    hit.sort((a, b)=>{
+      for(const {f, dir} of keys){
+        const x=val(a, f), y=val(b, f);
+        if(x===y) continue;
+        if(x===null) return 1;                    // blanks last either way, like NocoDB
+        if(y===null) return -1;
+        return (x<y?-1:1)*dir;
+      }
+      return Number(b.Id)-Number(a.Id);
+    });
+    const limit=Math.min(Math.max(parseInt(pp.qs.get('limit')||'25', 10)||25, 1), 5000);
+    const offset=Math.max(parseInt(pp.qs.get('offset')||'0', 10)||0, 0);
+    const page=hit.slice(offset, offset+limit);
+    const raw=pp.qs.get('fields');
+    const fields=raw?raw.split(',').map(x=>x.trim()).filter(Boolean):null;
+    const list=page.map(o=>{ if(!fields) return o; const out={}; for(const f of fields) out[f]=o[f]===undefined?null:o[f]; return out; });
+    return {list, pageInfo:{totalRows:hit.length, page:Math.floor(offset/limit)+1, pageSize:limit, isFirstPage:offset===0, isLastPage:offset+page.length>=hit.length}};
+  }catch(e){ console.error('[leads-d1] fallback list failed:', e?.message||e); return null; }
+}
+
 // ── backfill + reconcile ─────────────────────────────────────────────────────────────────────────
 export async function ldBackfillStep(env, deps, cid, {pages=20}={}){
   await ldEnsure(env);

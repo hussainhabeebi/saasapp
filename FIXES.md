@@ -690,6 +690,27 @@ Talk to Us — never the category list.
 **Don't revert:** Letting the AI judge size availability, or re-adding photos to every list/answer,
 brings back exactly what the client reported.
 
+### 43 — [backend] Leads panel showed only the new D1 leads while NocoDB was down
+
+**Problem:** with NocoDB not answering, the Leads list (phone `m.html` and dashboard, both through
+`/nocodb/*`) showed only the few leads created in D1 that day. Fix #42 answered a failed list with
+those leads alone, which also hid the error that used to make the page fall back.
+
+**Fix (`worker.js` `leadsListWhenDown`, `leads-d1.js` `ldFallbackList`):** when a Leads list read gets
+5xx/429 or no answer from NocoDB:
+1. the saved copy of that exact read (`nc-read-copy.js`), with the new D1 leads put on top;
+2. no saved copy: every lead D1 holds for the account (the Fast Leads copy, even while still being
+   made, plus leads created in D1), plus customers from the Chats copy (`conversations`: Id, name,
+   phone, last message time) for leads D1 doesn't hold yet. The request's filter, sort, page and
+   fields are applied; a row a filter can't be checked on is left out, so a staff member's own-leads
+   filter never shows someone else's lead. Header `x-leads-store: d1-partial`;
+3. D1 has nothing → NocoDB's error, as before.
+With NocoDB answering, nothing changes: its list with unsent D1 leads on top. The saved copy served
+first (`x-nc-copy-first`) also gets the new D1 leads.
+
+**Limit:** Chats-only rows carry just name, phone and dates (`Date` = last customer message); the
+full rows come back with NocoDB or the Fast Leads copy.
+
 ### 42 — [backend] New leads are created in D1 for every client; NocoDB is their backup copy
 **Why:** A new customer's lead used to exist only once NocoDB answered the create; with NocoDB down
 (2026-12-08) there was no lead Id, so nothing about the chat could be saved and every message looked
