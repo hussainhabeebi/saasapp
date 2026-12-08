@@ -460,6 +460,7 @@ body{font-family:var(--body);background:var(--bg);color:var(--ink);min-height:10
     <select id="cl-tier"><option value="">Any plan</option><option value="legacy">Legacy — unlimited</option><option value="basic">Broadcast</option><option value="standard">AI Starter</option><option value="business_intelligence">AI Pro (Travel CRM)</option><option value="marketing_pro">Enterprise</option></select>
     <select id="cl-sort"><option value="name">Sort: Name</option><option value="health">Sort: Health (worst first)</option><option value="last_seen">Sort: Last seen</option><option value="newest">Sort: Newest</option></select>
     <button class="btn-mini" id="cl-run-all" title="Runs the integration health checks for every client shown">🩺 Run health checks</button>
+    <button class="btn-mini" id="cl-alerts" title="Platform error alerts and the daily WhatsApp health report">🔔 Alerts</button>
     <button class="btn-mini" id="cl-reload">↻ Reload</button>
     <span class="muted small" id="cl-count"></span>
   </div>
@@ -1289,7 +1290,7 @@ function openHealthModal(clientId) {
     const was = prevBy[r.key];
     const changed = was && was.status !== r.status ? `<span class="check-change" title="Previous run: ${escHtml(was.detail || '')}">was ${escHtml(CHECK_WORD[was.status] || was.status)}</span>` : '';
     const ms = Number.isFinite(r.ms) && r.status !== 'off' ? `<span class="check-meta">${r.ms < 1000 ? r.ms + ' ms' : (r.ms / 1000).toFixed(1) + ' s'}</span>` : '';
-    return `<div class="check-row ${escHtml(r.status)}"><span title="${escHtml(CHECK_WORD[r.status] || r.status)}">${CHECK_ICON[r.status] || '•'}</span><div class="check-main"><b>${escHtml(r.label || r.key)}</b>${changed}<div class="muted small">${escHtml(r.detail || '')}</div>${r.hint && r.status !== 'ok' ? `<div class="check-hint">💡 ${escHtml(r.hint)}</div>` : ''}</div>${ms}</div>`;
+    return `<div class="check-row ${escHtml(r.status)}"><span title="${escHtml(CHECK_WORD[r.status] || r.status)}">${CHECK_ICON[r.status] || '•'}</span><div class="check-main"><b>${escHtml(r.label || r.key)}</b>${changed}<div class="muted small">${escHtml(r.detail || '')}</div>${r.hint && r.status !== 'ok' ? `<div class="check-hint">💡 ${escHtml(r.hint)}</div>` : ''}${Array.isArray(r.items) && r.items.length && r.status !== 'ok' ? `<ul class="muted small" style="margin:.3rem 0 0 1rem;padding:0">${r.items.map(i => `<li><b>${escHtml(i.label || '')}</b> ${escHtml(i.detail || '')}</li>`).join('')}</ul>` : ''}</div>${ms}</div>`;
   };
   document.getElementById('health-modal-body').innerHTML = `
     <div class="filter-bar" style="justify-content:space-between">
@@ -1306,6 +1307,45 @@ function openHealthModal(clientId) {
   document.getElementById('health-run-one').addEventListener('click', () => runClientHealth(clientId, true));
   healthOverlay.classList.remove('hidden');
 }
+// ── 🔔 Alerts — platform errors (ops_events) go to WhatsApp, plus a daily health report at
+// 02:00 UTC (07:30 IST). Backend: handleAdminOpsAlerts in worker.js.
+async function openAlertsModal() {
+  healthModalId = null;
+  document.getElementById('health-modal-title').textContent = '🔔 Alerts — WhatsApp monitoring';
+  const body = document.getElementById('health-modal-body');
+  body.innerHTML = '<p class="muted">Loading…</p>';
+  healthOverlay.classList.remove('hidden');
+  let d;
+  try { d = await adminApi('/admin/ops-alerts'); } catch (e) { body.innerHTML = `<p class="muted">Could not load: ${escHtml(e.message)}</p>`; return; }
+  const name = id => { const c = allClients.find(x => x.Id == id); return c ? `${c.client_name || 'Client'} (#${id})` : (id ? `#${id}` : 'Platform'); };
+  const opts = allClients.slice().sort((a, b) => String(a.client_name || '').localeCompare(String(b.client_name || '')))
+    .map(c => `<option value="${c.Id}" ${c.Id == d.sender_client_id ? 'selected' : ''}>${escHtml(c.client_name || 'Client')} (#${c.Id})</option>`).join('');
+  body.innerHTML = `
+    <div class="modal-section-label">Where alerts go</div>
+    <div class="check-row ${d.to ? 'ok' : 'warn'}"><span>${d.to ? '✅' : '⚠️'}</span><div class="check-main"><b>WhatsApp ${escHtml(d.to || 'not set')}</b>
+      <div class="muted small">Every platform error (once per hour per kind) and a daily health report of all accounts at 07:30 IST. Set by OPS_ALERT_WHATSAPP in wrangler.toml.</div></div></div>
+    <div class="modal-section-label">Sent from (an account with WhatsApp connected)</div>
+    <div class="filter-bar"><select id="ops-sender" ${d.sender_from_env ? 'disabled' : ''}><option value="">Choose account…</option>${opts}</select>
+      <button class="btn-mini primary" id="ops-sender-save" ${d.sender_from_env ? 'disabled' : ''}>Save</button></div>
+    <div class="modal-section-label">Message type</div>
+    <div class="muted small" style="margin-bottom:.4rem">${d.template ? `Template <b>${escHtml(d.template)}</b> — delivered any time once Meta approves it.` : 'Plain text — WhatsApp delivers it only if this number messaged the sender in the last 24 hours. Create the template so alerts always arrive.'}</div>
+    <div class="filter-bar">
+      <button class="btn-mini" id="ops-template">${d.template ? '↻ Re-create template' : '➕ Create template'}</button>
+      ${d.template ? '<button class="btn-mini" id="ops-text">Use plain text</button>' : ''}
+      <button class="btn-mini primary" id="ops-test">📨 Send test alert</button>
+    </div>
+    <div class="modal-section-label">Latest platform errors (${d.recent.length})</div>
+    ${d.recent.length ? d.recent.map(r => `<div class="check-row fail"><span>❌</span><div class="check-main"><b>${escHtml(r.context)}</b> <span class="check-meta">${escHtml(name(r.client_id))}</span><div class="muted small">${escHtml(r.message || '')} — ${escHtml(new Date(r.created_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }))}</div></div></div>`).join('') : '<p class="muted small">No platform errors recorded yet.</p>'}`;
+  const act = async (payload, okMsg) => {
+    try { const r = await adminApi('/admin/ops-alerts', { method: 'POST', body: payload }); showToast(r.note || okMsg); openAlertsModal(); }
+    catch (e) { showToast(e.message, 'error'); }
+  };
+  document.getElementById('ops-sender-save')?.addEventListener('click', () => { const v = document.getElementById('ops-sender').value; if (v) act({ action: 'sender', client_id: Number(v) }, 'Sender saved'); });
+  document.getElementById('ops-template').addEventListener('click', () => act({ action: 'template' }, 'Template submitted to Meta'));
+  document.getElementById('ops-text')?.addEventListener('click', () => act({ action: 'text' }, 'Alerts now go as plain text'));
+  document.getElementById('ops-test').addEventListener('click', () => act({ action: 'test' }, 'Test alert sent'));
+}
+document.getElementById('cl-alerts').addEventListener('click', openAlertsModal);
 async function runClientHealth(clientId, reopen) {
   const btn = reopen && document.getElementById('health-run-one');
   if (btn) { btn.disabled = true; btn.textContent = 'Running…'; }
