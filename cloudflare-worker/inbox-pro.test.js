@@ -371,6 +371,33 @@ describe('settings: switching on and reverting', ()=>{
     assert.equal(d.direct.status, 'on');
     IP_OVERRIDE_RETRY.waitMs=2000;
   });
+  test('#100 "app must be subscribed": the app is subscribed to the business account, then the link is set', async ()=>{
+    IP_OVERRIDE_RETRY.waitMs=1;
+    let subscribed=false, subs=0;
+    const NOT_SUB={error:{code:100, message:'(#100) Before override the current callback uri, your app must be subscribed to receive messages for WhatsApp Business Account'}};
+    graph=async (url, init)=>{
+      if(init?.method==='POST'&&url.endsWith('/WABA1/subscribed_apps')){ subs++; subscribed=true; return Response.json({success:true}); }
+      if(init?.method==='POST'&&url.endsWith('/PHONE1')) return subscribed?Response.json({success:true}):Response.json(NOT_SUB, {status:400});
+      return Response.json({});
+    };
+    const d=await (await ipHandleRoute(req('/inbox-pro/settings', {method:'PUT', body:{enabled:true}}), env, deps, new URL('https://api.example.com/inbox-pro/settings'))).json();
+    assert.equal(d.direct.status, 'on');
+    assert.ok(subs>=1);
+    IP_OVERRIDE_RETRY.waitMs=2000;
+  });
+  test('#100 and Meta refuses the subscription too: the error says why, in plain words', async ()=>{
+    IP_OVERRIDE_RETRY.waitMs=1;
+    const NOT_SUB={error:{code:100, message:'(#100) Before override the current callback uri, your app must be subscribed to receive messages for WhatsApp Business Account'}};
+    graph=async (url, init)=>{
+      if(init?.method==='POST'&&url.endsWith('/WABA1/subscribed_apps')) return Response.json({error:{code:200, message:'(#200) Permissions error'}}, {status:403});
+      if(init?.method==='POST'&&url.endsWith('/PHONE1')) return Response.json(NOT_SUB, {status:400});
+      return Response.json({});
+    };
+    const d=await (await ipHandleRoute(req('/inbox-pro/settings', {method:'PUT', body:{enabled:true}}), env, deps, new URL('https://api.example.com/inbox-pro/settings'))).json();
+    assert.equal(d.direct.status, 'manual');
+    assert.match(d.direct.error, /not subscribed to its WhatsApp Business Account \(WABA1\) and refused to subscribe it: \(#200\) Permissions error/);
+    IP_OVERRIDE_RETRY.waitMs=2000;
+  });
   test('the URL check is answered from the channel row', async ()=>{
     await ipHandleRoute(req('/inbox-pro/settings', {method:'PUT', body:{enabled:true}}), env, deps, new URL('https://api.example.com/inbox-pro/settings'));
     const ch=db.prepare('SELECT hook_key, verify_token FROM ip_channels LIMIT 1').get();
