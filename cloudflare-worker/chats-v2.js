@@ -419,14 +419,16 @@ export async function chatsV2ApplyLeadPatch(env, leadId, patch, {broadcast}={}){
 const RECONCILE_MS=120*1000;
 const LIST_FIELDS='Id,Name,Phone,Channel,Owner,Handover,HandoverBy,ConvResolved,Pinned,Tags,LastMsgAt,LastCustomerMsgAt,ConversationID,InboxId,ServiceCategory,CreatedVia';
 
-async function ncList(env, deps, where, {fields=LIST_FIELDS, limit=200, offset=0}={}){
+async function ncList(env, deps, where, {fields=LIST_FIELDS, limit=200, offset=0, timeoutMs}={}){
   // Shared access column: asked for only once it exists, so a table without it keeps the narrow list.
   if(fields&&deps.sharedReady&&await deps.sharedReady(env).catch(()=>false)) fields+=',SharedWith';
   const base=`api/v2/tables/${deps.leadsTable}/records?where=${encodeURIComponent(where)}&limit=${limit}&offset=${offset}&sort=-LastMsgAt`;
-  let r=await deps.ncFetch(env, fields?`${base}&fields=${fields}`:base);
+  const o=timeoutMs?{timeoutMs}:undefined;
+  let r=await deps.ncFetch(env, fields?`${base}&fields=${fields}`:base, o);
   // A self-healing column (Pinned, ConvResolved, HandoverBy) that doesn't exist yet on this table
   // can make NocoDB reject the field list — the unfiltered row is a superset, so retry without it.
-  if(!r.ok&&fields) r=await deps.ncFetch(env, base);
+  // Not after a timeout / 5xx: that is NocoDB being slow, and a second try only doubles the wait.
+  if(!r.ok&&fields&&r.status<500) r=await deps.ncFetch(env, base, o);
   if(!r.ok) throw new Error('NocoDB '+r.status);
   const d=await r.json().catch(()=>({}));
   return {list:d.list||[], more:!(d.pageInfo?.isLastPage??((d.list||[]).length<limit))};
@@ -531,11 +533,15 @@ async function rowsByIds(env, ids){
 
 // Rows created by a message write before their lead details were known (a brand-new lead) get
 // Name/Phone/Owner… filled in with one NocoDB call for the whole page.
+const FILL_UNSYNCED_MS=5000;
 async function fillUnsynced(env, deps, cid, rows){
   const missing=rows.filter(r=>!r.synced).map(r=>Number(r.lead_id));
   if(!missing.length) return rows;
+  // Best-effort polish of rows D1 already has: never hold the chat list on a slow NocoDB (it used
+  // to wait up to 2×25 s, leaving the phone Home on "Loading…"). The next list call fills them in.
+  if(deps.ncIsUnhealthy?.()) return rows;
   try{
-    const {list}=await ncList(env, deps, `(ClientId,eq,${cid})~and(Id,in,${missing.join(',')})`, {limit:missing.length});
+    const {list}=await ncList(env, deps, `(ClientId,eq,${cid})~and(Id,in,${missing.join(',')})`, {limit:missing.length, timeoutMs:FILL_UNSYNCED_MS});
     const now=new Date().toISOString();
     const stmts=[];
     for(const lead of list){

@@ -66,6 +66,7 @@ import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
 import {MT_MEDIA_TYPES,mtBuildStandardComponents,mtBuildCarouselComponents,mtBuildSendComponents,mtPreviewText,mtTemplateShape,mtMediaKey,mtMediaKeyValid} from './wa-media-templates.js';
 import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
 import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep} from './leads-d1.js';
+import {plPark,plParkMessage,plDrain,plPendingCount} from './pending-leads.js';
 import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLatest} from './nc-read-copy.js';
 import {travelSearch} from './travel-search.js';
 import {handleTravelAccounts,tfRunDaily,tfSetupBooks} from './travel-accounts-routes.js';
@@ -706,16 +707,63 @@ function ensureCreatedViaColumns(env){
 }
 // POST one new lead. Never lets the origin stamp cost a lead: if NocoDB refuses the row (the
 // columns couldn't be created on this base), it is created again without them.
-async function ncCreateLead(env, body){
-  // Health Check → "Stop new duplicate leads" (off unless the account switched it on).
-  const reused=await hfReuseDuplicateLead(env, HF_DEPS, body);
-  if(reused) return reused;
-  if(body.CreatedVia||body.CreatedBy) await ensureCreatedViaColumns(env);
-  let r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'POST', body});
-  if(!r.ok && (body.CreatedVia||body.CreatedBy)){
-    const {CreatedVia, CreatedBy, ...rest}=body;
-    r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'POST', body:rest});
+// If NocoDB can't take the row (slow, down, 5xx) the lead is parked in D1 (pending-leads.js) and
+// created by the every-minute cron once NocoDB answers again, so a customer is never lost.
+// opts.park=false is the cron's own retry, which must not park a second copy.
+const NC_CREATE_LEAD_UNHEALTHY_MS=12000;
+async function ncCreateLead(env, body, {park=true}={}){
+  let r;
+  try{
+    // Health Check → "Stop new duplicate leads" (off unless the account switched it on).
+    const reused=await hfReuseDuplicateLead(env, HF_DEPS, body);
+    if(reused) return reused;
+    if(body.CreatedVia||body.CreatedBy) await ensureCreatedViaColumns(env);
+    // NocoDB already struggling: don't hold the customer's reply for 45 s on a POST that will
+    // probably time out too — park it after 12 s. (A POST that did land after all is found by
+    // phone when the parked lead is retried, so this never makes a duplicate.)
+    const timeoutMs=ncIsUnhealthy()?NC_CREATE_LEAD_UNHEALTHY_MS:undefined;
+    r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'POST', body, timeoutMs});
+    if(!r.ok && r.status!==504 && (body.CreatedVia||body.CreatedBy)){
+      const {CreatedVia, CreatedBy, ...rest}=body;
+      r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'POST', body:rest, timeoutMs});
+    }
+  }catch(e){
+    r=new Response(JSON.stringify({msg:String(e?.message||e)}), {status:503, headers:{'Content-Type':'application/json'}});
   }
+  if(!r.ok && park && body && !Array.isArray(body) && body.Phone && body.ClientId){
+    const err=`HTTP ${r.status} ${(await r.clone().text().catch(()=>'')).slice(0,200)}`;
+    if(await plPark(env, body, {error:err})) console.error('[leads] NocoDB refused a new lead — parked for retry:', body.ClientId, err);
+  }
+  return r;
+}
+// Every-minute retry of parked leads (pending-leads.js). The lookup by phone runs first so a POST
+// that landed late, or a lead the customer's next message created, is reused instead of doubled.
+const PL_DEPS={
+  async findLead(env, cid, phone){
+    const where=encodeURIComponent(`(ClientId,eq,${cid})~and(Phone,eq,${phone})`);
+    const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${where}&sort=-Id&limit=1&fields=Id`);
+    if(!r.ok) throw new Error(`lookup HTTP ${r.status}`);
+    const d=await r.json().catch(()=>({}));
+    return d?.list?.[0]?.Id||null;
+  },
+  async createLead(env, body){
+    const r=await ncCreateLead(env, body, {park:false});
+    if(!r.ok) throw new Error(`create HTTP ${r.status}`);
+    const d=await r.json().catch(()=>null);
+    return d?.Id||null;
+  },
+  insertMessage:(env, leadId, cid, msg)=>d1InsertLeadMessage(env, leadId, cid, msg),
+  async setClaim(env, cid, phone, leadId){
+    await env.DB.prepare(`INSERT INTO lead_create_claims (client_id, phone, lead_id, at) VALUES (?,?,?,?) ON CONFLICT(client_id, phone) DO UPDATE SET lead_id=excluded.lead_id, at=excluded.at`).bind(Number(cid), String(phone), Number(leadId), Date.now()).run();
+  },
+  async onCreated(env, cid, leadId){
+    await engineBroadcastUpdate(env, String(cid), {type:'new_lead', lead_id:leadId, at:new Date().toISOString()});
+  },
+  report:(env, title, err, meta)=>reportOpsError(env, title, err, meta),
+};
+export async function runPendingLeadsDrain(env){
+  const r=await plDrain(env, PL_DEPS);
+  if(r.created||r.reused||r.failed||r.gaveUp) console.log('[pending-leads] drain', JSON.stringify(r));
   return r;
 }
 /* ── ⚡ Fast Leads (Integrations) — see leads-d1.js ──────────────────────────────────────────────
@@ -3548,6 +3596,9 @@ function leadMessageStmt(env, leadId, clientId, msg, v2=false){
   );
 }
 export async function d1InsertLeadMessage(env, leadId, clientId, msg){
+  // No lead Id (NocoDB didn't create the lead): writing it would file the message under lead 0,
+  // where no chat ever shows it. Callers park it with plParkMessage instead.
+  if(!Number(leadId)) return null;
   let v2=false;
   try{ v2=await chatsV2Ready(env); }catch(e){}
   let res=null;
@@ -35043,6 +35094,7 @@ async function handleNativeFormEndpoint(request, env){
     // Dual-write bot message to D1 lead_messages
     if(resolvedLeadId) await d1InsertLeadMessage(env, resolvedLeadId, clientId,
       {role:'assistant', sender_type:'bot', content:sentText, ts:new Date().toISOString()});
+    else if(leadBody.Phone) await plParkMessage(env, clientId, leadBody.Phone, {role:'assistant', sender_type:'bot', content:sentText, ts:new Date().toISOString()});
     if(resolvedLeadId && nextStage!==state.stage) await engineJournalStageChange(env, clientId, resolvedLeadId, state.stage, nextStage);
 
     if(flowMeta.convId){
@@ -36460,10 +36512,12 @@ async function engineCollectLeadWithoutReply(env, c, clientId, body, state, pars
   if(msgId) state.leadId=await engineClaimMessage(env, clientId, phone, state.leadId||null, msgId)||state.leadId||null;
   if(!state.leadId) state.leadId=await engineCreateLeadOnce(env, clientId, phone, {ClientId:String(clientId), Phone:phone, Stage:'new', ...engineLeadChannelFields(phone)}).catch(()=>null);
   const now=new Date().toISOString();
-  if(state.leadId){
+  {
     const media=engineInboundMediaFields(mediaType, mediaUrl, text, msgId);
-    await d1InsertLeadMessage(env, state.leadId, clientId, {role:'user', content:text||'', ts:now, inbox_id:state.inboxId||'',
-      ...(media.userMedia?{media:media.userMedia}:{}), ...(media.userAttachment?{attachment:media.userAttachment}:{})});
+    const m={role:'user', content:text||'', ts:now, inbox_id:state.inboxId||'',
+      ...(media.userMedia?{media:media.userMedia}:{}), ...(media.userAttachment?{attachment:media.userAttachment}:{})};
+    if(state.leadId) await d1InsertLeadMessage(env, state.leadId, clientId, m);
+    else if(phone) await plParkMessage(env, clientId, phone, m);
   }
   // A new customer message reopens a resolved chat, same as a normal bot turn
   // (engineBuildLeadUpsertBody) — otherwise the Chats sync would resolve it again from the lead.
@@ -36513,7 +36567,7 @@ async function engineClaimMessage(env, clientId, phone, leadId, messageId){
 // or a winner that never produces a row (crashed mid-turn), falls back to a plain POST so a real
 // customer message is never dropped over this.
 const LEAD_CLAIM_STALE_MS=30000;
-async function engineCreateLeadOnce(env, clientId, phone, createBody){
+export async function engineCreateLeadOnce(env, clientId, phone, createBody){
   const post=async()=>{
     const r=await ncCreateLead(env, createBody);
     const d=await r.json().catch(()=>null);
@@ -40870,6 +40924,13 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       if(routing.reply) await d1InsertLeadMessage(env, resolvedLeadId, clientId,
         {role:'assistant', sender_type:'bot', content:routing.reply, ts:botTs, inbox_id:state.inboxId||'',
          ...(routing.quickReplies?.length?{options:routing.quickReplies}:{})});
+    }
+    else if(phone){
+      // NocoDB didn't create the lead: the lead body was parked by ncCreateLead; keep this turn's
+      // messages with it so they show in Chats once the cron creates the lead.
+      if(userText) await plParkMessage(env, clientId, phone, {role:'user', content:routing.historyUserText||userText, ts:new Date(startMs).toISOString(), inbox_id:state.inboxId||'',
+        ...(routing.userMedia?{media:routing.userMedia}:{}), ...(routing.userAttachment?{attachment:routing.userAttachment}:{})});
+      if(routing.reply) await plParkMessage(env, clientId, phone, {role:'assistant', sender_type:'bot', content:routing.reply, ts:new Date().toISOString(), inbox_id:state.inboxId||''});
     }
     if(resolvedLeadId) await engineMemoryIndexConversationTurn(env, clientId, resolvedLeadId, userText, routing.reply);
     if(resolvedLeadId) await engineTrackVoiceSummarySession(env, clientId, convId, resolvedLeadId, mediaType, routing.customerLanguage||c.language);
@@ -48511,7 +48572,7 @@ async function runWaShopDailySyncForAllClients(env){
   }
 }
 const CHATS_V2_DEPS={
-  json, requireSession, getClientById, ncFetch, ensureLeadsColumns,
+  json, requireSession, getClientById, ncFetch, ncIsUnhealthy, ensureLeadsColumns,
   // Inbox Pro: audit log, CSAT on resolve, push for assignment (inbox-pro.js; no-op when off).
   afterAct:(env, c, cid, op, args, rows, actor, o)=>ipAfterAct(env, IP_DEPS, c, cid, op, args, rows, actor, o),
   // 📝 Internal notes need a long-text NotesList on the Leads table (created once if missing).
@@ -56242,7 +56303,9 @@ export default {
     // indexed D1 query.
     else if(event.cron==='* * * * *'){ ctx.waitUntil(bcjRunDue(env, bcjDeps(env)).catch(e=>reportOpsError(env, 'broadcast jobs', e)));
       // Inbox Pro: queued reply echoes, auto-assign for chats handed over mid-turn, push cleanup.
-      ctx.waitUntil(ipCron(env, IP_DEPS, ctx).catch(e=>reportOpsError(env, 'inbox pro cron', e))); }
+      ctx.waitUntil(ipCron(env, IP_DEPS, ctx).catch(e=>reportOpsError(env, 'inbox pro cron', e)));
+      // New leads NocoDB couldn't take — created as soon as it answers again (pending-leads.js).
+      ctx.waitUntil(runPendingLeadsDrain(env).catch(e=>reportOpsError(env, 'pending leads drain', e))); }
     else if(event.cron==='0 9 * * 1'){ ctx.waitUntil(runWeeklyOwnerDigest(env)); ctx.waitUntil(runWeeklyCustomerValueUpdate(env)); ctx.waitUntil(runRqWeeklyMissedDigest(env)); }
     else{ ctx.waitUntil(sweepAbandonedShopifyCheckouts(env)); ctx.waitUntil(ldDrain(env, LD_DEPS).catch(e=>reportOpsError(env, 'fast leads drain', e)));
       // Worker copy of the Clients table (clients-d1.js) — the fallback when NocoDB doesn't answer.
