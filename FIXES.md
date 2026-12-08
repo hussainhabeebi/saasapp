@@ -709,6 +709,11 @@ after a timeout / unreachable NocoDB, calls fail at once (503) for 60 s, one pro
 "down" mark shared through KV (`nocodb_down_until`). A quick answer, even an error, closes it.
 `ensureLeadsColumns` remembers known columns for 10 min and never treats a failed layout read as
 "no columns". **Don't revert:** without the breaker one NocoDB outage silences every bot.
+**And:** an account not on Fast Leads stayed silent while NocoDB was down. `engineLeadFromD1Chats`
+now recognises the customer from the chats D1 keeps for every account (`conversations` phone →
+lead, `lead_messages` last 30 messages): an existing customer carries on their chat (no intro), a
+phone with no chat in D1 is a new customer. Only if D1 can't be read is the reply skipped. Such a
+lead's save never writes ConvHistory / QualAnswers / ConvSummary / Customer Facts (partial copies).
 
 ---
 

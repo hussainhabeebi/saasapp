@@ -24865,9 +24865,36 @@ async function engineLeadRows(env, where){
   const d=await r.json().catch(()=>null);
   return Array.isArray(d?.list)?d.list:null;
 }
+// NocoDB can't be read: who is this customer, from the Worker's own copy of the chats (D1
+// `conversations` phone → lead, `lead_messages` the chat itself — written for every account by
+// Chats). {lead, history} when D1 knows them, {lead:null} when D1 has no chat for this phone (a new
+// customer), null when D1 itself couldn't be read.
+export async function engineLeadFromD1Chats(env, clientId, phone){
+  if(!env?.DB) return null;
+  const cid=Number(clientId)||0, digits=String(phone||'').replace(/\D/g,'');
+  if(!cid || digits.length<8) return null;
+  try{
+    const last10=digits.slice(-10);
+    let conv=await env.DB.prepare(`SELECT lead_id, name, phone, conv_id, handover FROM conversations WHERE client_id=? AND phone=? ORDER BY last_message_at DESC LIMIT 1`).bind(cid, digits).first().catch(()=>null);
+    if(!conv) conv=await env.DB.prepare(`SELECT lead_id, name, phone, conv_id, handover FROM conversations WHERE client_id=? AND phone LIKE ? ORDER BY last_message_at DESC LIMIT 1`).bind(cid, '%'+last10).first().catch(()=>null);
+    let leadId=Number(conv?.lead_id)||0;
+    if(!leadId){
+      const claim=await env.DB.prepare('SELECT lead_id FROM lead_create_claims WHERE client_id=? AND phone=? AND lead_id IS NOT NULL').bind(cid, digits).first().catch(()=>null);
+      leadId=Number(claim?.lead_id)||0;
+    }
+    if(!leadId) return {lead:null, history:[]};
+    const rs=await env.DB.prepare(`SELECT role, content, ts FROM lead_messages WHERE lead_id=? AND client_id=? ORDER BY ts DESC LIMIT 30`).bind(leadId, cid).all();
+    const history=(rs?.results||[]).reverse()
+      .filter(m=>m && (m.role==='user'||m.role==='assistant') && String(m.content||'').trim())
+      .map(m=>({role:m.role, content:String(m.content), ts:m.ts}));
+    const lastUser=[...history].reverse().find(m=>m.role==='user');
+    return {lead:{Id:leadId, ClientId:String(cid), Phone:conv?.phone||digits, Name:conv?.name||'', ConversationID:conv?.conv_id||'',
+      Handover:conv?.handover==='Yes'?'Yes':undefined, LastCustomerMsgAt:lastUser?.ts||null, _fromD1Chats:true}, history};
+  }catch(e){ console.error('[lead-lookup] D1 chats fallback', e?.message||e); return null; }
+}
 export async function engineGetLeadState(env, clientId, phone, identityField='Phone'){
   const key=encodeURIComponent(phone);
-  let lookupFailed=false, lead=null, isDuplicate=false;
+  let lookupFailed=false, lead=null, isDuplicate=false, d1History=null;
   const scoped=/^\d+$/.test(String(clientId))?await engineLeadRows(env, `(ClientId,eq,${clientId})~and(${identityField},eq,${key})`).catch(()=>null):null;
   lead=scoped?.find(l=>String(l.ClientId)===String(clientId))||null;
   if(lead) isDuplicate=lead.IsDuplicate==='Yes';
@@ -24883,11 +24910,17 @@ export async function engineGetLeadState(env, clientId, phone, identityField='Ph
       // NocoDB can't be read: a lead parked in D1 while it was down still has the chat so far.
       const parked=await plPeek(env, clientId, phone);
       if(parked) lead={...parked, Id:undefined, _parked:true};
-      else if(!scoped) lookupFailed=true;
+      else if(!scoped){
+        // Else the chats D1 keeps: an existing customer carries on with their chat; no chat at
+        // all means a new customer. Only when D1 can't be read either is the lookup failed.
+        const d1=await engineLeadFromD1Chats(env, clientId, phone);
+        if(!d1) lookupFailed=true;
+        else if(d1.lead){ lead=d1.lead; d1History=d1.history; }
+      }
     }
     else if(!scoped) lookupFailed=true;
   }
-  let history=[]; try{ history=JSON.parse(lead?.ConvHistory||'[]'); }catch(e){}
+  let history=[]; try{ history=d1History||JSON.parse(lead?.ConvHistory||'[]'); }catch(e){}
   // 2, not 3 — a real customer (N7 Tours, Aug 2026) got the exact same scripted reply THREE times
   // in a row ("Ok" and "Sure" both fell through to a generic FAQ answer that just re-asked the same
   // question, since intermediate flow stages have no dedicated affirmative handling — see
@@ -36245,6 +36278,10 @@ function engineBuildLeadUpsertBody(c, clientId, state, routing, userText, messag
   // Instagram mobile number collected this turn (engineInstagramMobileTurn) — also written here so a
   // lead row first created by this upsert still gets it.
   if(state.mobileSaved) body.Mobile=state.mobileSaved;
+  // A lead known only from the D1 chats copy (NocoDB down, engineLeadFromD1Chats): its history is
+  // the last 30 messages and it has no answers / summary loaded — never let that overwrite the
+  // lead's full record. The messages themselves are in Chats (lead_messages) either way.
+  if(state.lead?._fromD1Chats){ delete body.ConvHistory; delete body.QualAnswers; delete body.ConvSummary; delete body['Customer Facts']; }
   return {body, method:state.leadId?'PATCH':'POST', leadId:state.leadId, fullHistory:history};
 }
 

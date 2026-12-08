@@ -93,3 +93,26 @@ test('circuit breaker: after a NocoDB timeout, the next calls fail at once inste
   });
   _resetNcHealth();
 });
+
+test('NocoDB down, not parked: the customer is recognised from the D1 chats copy, with their chat', async ()=>{
+  const { _resetNcHealth }=await import('./worker.js');
+  _resetNcHealth(); _resetPendingLeads();
+  const db=new DatabaseSync(':memory:');
+  db.exec(`CREATE TABLE conversations (lead_id INTEGER PRIMARY KEY, client_id INTEGER, name TEXT, phone TEXT, conv_id TEXT, handover TEXT DEFAULT 'No', last_message_at TEXT);
+    CREATE TABLE lead_messages (id INTEGER PRIMARY KEY, lead_id INTEGER, client_id INTEGER, role TEXT, content TEXT, ts TEXT);
+    CREATE TABLE lead_create_claims (client_id INTEGER, phone TEXT, lead_id INTEGER, at INTEGER, PRIMARY KEY (client_id, phone));`);
+  db.prepare(`INSERT INTO conversations VALUES (77, 5, 'Asha', '919800000001', '55', 'No', '2026-12-08T08:00:00Z')`).run();
+  db.prepare(`INSERT INTO lead_messages (lead_id, client_id, role, content, ts) VALUES (77,5,'user','Hi','2026-12-08T08:00:00Z'),(77,5,'assistant','Welcome! Which destination?','2026-12-08T08:00:05Z')`).run();
+  const env={NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'t', DB:d1(db)};
+  await withFetch(()=>down(), async ()=>{
+    const s=await engineGetLeadState(env, 5, '919800000001');
+    assert.equal(s.lookupFailed, false);
+    assert.equal(s.leadId, 77, 'existing lead, so no welcome intro');
+    assert.equal(s.history.length, 2);
+    assert.equal(s.lead.Name, 'Asha');
+    const fresh=await engineGetLeadState(env, 5, '919811111111');
+    assert.equal(fresh.lookupFailed, false);
+    assert.equal(fresh.leadId, null, 'no chat in D1 → a new customer, answered as one');
+  });
+  _resetNcHealth(); _resetPendingLeads();
+});
