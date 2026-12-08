@@ -266,15 +266,27 @@ export function chatsV2FieldsFromLead(lead, existing){
 // history. The list row shows the customer straight away (name, number, conversation, inbox), only
 // where it has none yet, without waiting for NocoDB. A chat whose last message is the customer's is
 // unanswered: open and unread (history copied in otherwise starts read), so the team sees it.
+// The chat's own identity, written from what the bot / Chatwoot just told us — never waiting on
+// NocoDB (fillUnsynced) for it. Without conv_id the Chats composer can't reply ("No linked WhatsApp
+// conversation"), which is what NocoDB being slow left behind. name / phone / inbox fill blanks
+// only; conv_id: blank, or `latestConv` (the conversation the customer is writing in right now).
+export async function chatsV2FillIdentity(env, leadId, {name='', phone='', convId='', inboxId='', latestConv=false}={}){
+  if(!env?.DB||!Number(leadId)) return false;
+  const r=await env.DB.prepare(`UPDATE conversations SET
+      name=CASE WHEN COALESCE(name,'')='' AND ?2<>'' THEN ?2 ELSE name END,
+      phone=CASE WHEN COALESCE(phone,'')='' AND ?3<>'' THEN ?3 ELSE phone END,
+      conv_id=CASE WHEN ?4<>'' AND (COALESCE(conv_id,'')='' OR ?7=1) THEN ?4 ELSE conv_id END,
+      inbox_id=CASE WHEN COALESCE(inbox_id,'')='' AND ?5<>'' THEN ?5 ELSE inbox_id END,
+      updated_at=?6
+    WHERE lead_id=?1 AND (
+      (COALESCE(name,'')='' AND ?2<>'') OR (COALESCE(phone,'')='' AND ?3<>'') OR
+      (?4<>'' AND COALESCE(conv_id,'')<>?4 AND (COALESCE(conv_id,'')='' OR ?7=1)) OR (COALESCE(inbox_id,'')='' AND ?5<>''))`)
+    .bind(Number(leadId), String(name||'').slice(0,140), String(phone||'').slice(0,40), String(convId||''), String(inboxId||''), new Date().toISOString(), latestConv?1:0).run();
+  return !!r?.meta?.changes;
+}
 export async function chatsV2MarkRecovered(env, leadId, {name='', phone='', convId='', inboxId=''}={}){
   if(!env?.DB||!Number(leadId)) return null;
-  await env.DB.prepare(`UPDATE conversations SET
-      name=CASE WHEN COALESCE(name,'')='' THEN ?2 ELSE name END,
-      phone=CASE WHEN COALESCE(phone,'')='' THEN ?3 ELSE phone END,
-      conv_id=CASE WHEN COALESCE(conv_id,'')='' THEN ?4 ELSE conv_id END,
-      inbox_id=CASE WHEN COALESCE(inbox_id,'')='' THEN ?5 ELSE inbox_id END,
-      updated_at=?6
-    WHERE lead_id=?1`).bind(Number(leadId), String(name).slice(0,140), String(phone).slice(0,40), String(convId), String(inboxId), new Date().toISOString()).run();
+  await chatsV2FillIdentity(env, leadId, {name, phone, convId, inboxId});
   await env.DB.prepare(`UPDATE conversations SET
       last_read_at=NULL,
       status=CASE WHEN status IN ('resolved','snoozed') THEN 'open' ELSE status END,

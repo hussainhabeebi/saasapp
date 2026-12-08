@@ -30,7 +30,7 @@ import {shopifySyncHandleRoute,shopifySyncOnWebhook,SHOPIFY_SYNC_WEBHOOK_TOPICS,
 import {shopFlowParse,shopFlowIsGreeting,shopFlowIsTrackRequest,shopFlowOrderNumber,shopFlowIsPurchaseIntent,shopFlowInStock,shopFlowMoney,shopFlowMenuItems,shopFlowFindCategory,shopFlowCategoryProducts,shopFlowFindProduct,shopFlowProductHandle,shopFlowSizeOptions,shopFlowMatchOption,shopFlowCartLink,shopFlowProductCaption,shopFlowPhoneKey,shopFlowOrderSummary,shopFlowCustomerOrders,shopFlowProductId} from './shopify-flow.js';
 import {waShopProcessWebhook,waShopHandleRoute,waShopMaybeSendCatalog,waShopDailySync,waShopLoadClient,waShopOnInbound,WA_SHOP_CONFIG_FIELD,waShopConfig,waShopCheckoutGet,waShopCheckoutSave,waShopGuidedSend,waShopGuidedExplore,waShopGuidedConfirm,waShopGuidedCancel,waShopGuidedShipped,waShopButtonsPayload,WA_SHOP_TAKEN_BY} from './wa-commerce.js';
 import {BSHOP_BUTTONS,babyShopDecide,babyShopText,babyShopStepPrompt,babyShopIsOpen,babyShopItemLines,babyShopMoney} from './ecom-babyshop.js';
-import {chatsV2MarkRecovered,chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd} from './chats-v2.js';
+import {chatsV2FillIdentity,chatsV2MarkRecovered,chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd} from './chats-v2.js';
 import {ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipState,ipMediaUrl,ipPrimaryChanging,ipDirectConvFor,ipNoteSendHealth,ipSendAlert,ipCredsStale} from './inbox-pro.js';
 import {waExplain,waSendError,waErrorJson} from './wa-errors.js';
 // Inbox Pro: answers Chatwoot API calls for Leadvyne-direct WhatsApp conversations (a reserved id
@@ -3892,6 +3892,48 @@ async function chatSendCheckAndClaim(env, c, payload, {leadId, convId}){
     if(pr.ok) await chatsV2ApplyLeadPatch(env, id, patch, {broadcast:engineBroadcastUpdate}).catch(()=>{});
   }
   return {ok:true};
+}
+
+// POST /chat/resolve-conv {lead_id} → {conv_id} — Chats asks this when a chat has no WhatsApp
+// conversation on record (its list row was never filled in because NocoDB was slow) instead of
+// refusing to reply. Looks in order: the Chats row (D1), the lead in NocoDB (short limit), then
+// Chatwoot itself by the customer's phone (newest conversation). What it finds is saved on the row.
+const RESOLVE_CONV_NC_MS=6000;
+export async function chatResolveConvId(env, c, clientId, leadId){
+  const id=Number(leadId)||0, cid=Number(clientId)||0;
+  if(!id||!cid) return {conv_id:'', error:'lead_id required'};
+  let row=null;
+  if(env.DB){
+    await chatsV2Ready(env).catch(()=>false);
+    row=await env.DB.prepare('SELECT client_id, conv_id, phone, name, inbox_id FROM conversations WHERE lead_id=?').bind(id).first().catch(()=>null);
+    if(row && Number(row.client_id)!==cid) return {conv_id:'', error:'Lead not found', status:404};
+    if(row?.conv_id) return {conv_id:String(row.conv_id), from:'chats'};
+  }
+  let lead=null;
+  if(!ncIsUnhealthy()){
+    const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${id}?fields=Id,ClientId,Phone,Name,ConversationID,InboxId`, {timeoutMs:RESOLVE_CONV_NC_MS}).catch(()=>null);
+    lead=r?.ok?await r.json().catch(()=>null):null;
+    if(lead && String(lead.ClientId)!==String(cid)) return {conv_id:'', error:'Lead not found', status:404};
+  }
+  const save=async(conv, from)=>{ await chatsV2FillIdentity(env, id, {convId:conv, phone:lead?.Phone||'', name:lead?.Name||'', inboxId:lead?.InboxId||''}).catch(()=>{}); return {conv_id:String(conv), from}; };
+  if(lead?.ConversationID) return save(lead.ConversationID, 'lead');
+  if(!row && !lead) return {conv_id:'', error:'This chat can\'t be found right now — the database is slow. Try again in a minute.', status:503};
+  const phone=String(row?.phone||lead?.Phone||'').replace(/\D/g,'');
+  if(phone.length<8) return {conv_id:'', error:'This chat has no phone number to find its WhatsApp conversation.', status:404};
+  if(!c?.chatwoot_base||!c?.chatwoot_account_id||!c?.chatwoot_token) return {conv_id:'', error:'Chatwoot is not connected for this account.', status:400};
+  const ids=await chatwootContactConversationIds(c, {Phone:phone}).catch(()=>[]);
+  if(!ids?.length) return {conv_id:'', error:'No WhatsApp conversation with this customer yet — it links when they message you.', status:404};
+  return save(ids[0], 'chatwoot');
+}
+async function handleChatResolveConv(request, env){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  const body=await request.json().catch(()=>({}));
+  const c=await getClientById(env, payload.cid);
+  if(!c) return json({error:'Account not found'}, 404);
+  const out=await chatResolveConvId(env, c, payload.cid, body.lead_id);
+  if(!out.conv_id) return json({error:out.error||'Not found'}, out.status||404);
+  return json({ok:true, conv_id:out.conv_id, from:out.from});
 }
 
 async function handleChatSend(request, env){
@@ -36881,7 +36923,10 @@ async function engineCollectLeadWithoutReply(env, c, clientId, body, state, pars
     const media=engineInboundMediaFields(mediaType, mediaUrl, text, msgId);
     const m={role:'user', content:text||'', ts:now, inbox_id:state.inboxId||'',
       ...(media.userMedia?{media:media.userMedia}:{}), ...(media.userAttachment?{attachment:media.userAttachment}:{})};
-    if(state.leadId) await d1InsertLeadMessage(env, state.leadId, clientId, m);
+    if(state.leadId){
+      await d1InsertLeadMessage(env, state.leadId, clientId, m);
+      await chatsV2FillIdentity(env, state.leadId, {name, phone, convId, inboxId:state.inboxId||'', latestConv:true}).catch(()=>{});
+    }
     else if(phone) await plParkMessage(env, clientId, phone, m);
   }
   // A new customer message reopens a resolved chat, same as a normal bot turn
@@ -41299,6 +41344,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       if(routing.reply) await d1InsertLeadMessage(env, resolvedLeadId, clientId,
         {role:'assistant', sender_type:'bot', content:routing.reply, ts:botTs, inbox_id:state.inboxId||'',
          ...(routing.quickReplies?.length?{options:routing.quickReplies}:{})});
+      // The chat's WhatsApp conversation, number and name, straight from this message — so staff
+      // can reply from Chats even when NocoDB is too slow to fill the row in.
+      await chatsV2FillIdentity(env, resolvedLeadId, {name, phone, convId, inboxId:state.inboxId||'', latestConv:true}).catch(()=>{});
     }
     else if(phone){
       // NocoDB didn't create the lead: the lead body was parked by ncCreateLead; keep this turn's
@@ -55824,6 +55872,7 @@ export default {
       else if(url.pathname==='/chat/messages' && request.method==='GET'){ res=await handleGetChatMessages(request, env, ctx); }
       else if(url.pathname==='/chats/history-import' && request.method==='POST'){ res=await handleChatsHistoryImport(request, env); }
       else if(url.pathname==='/chat/send' && request.method==='POST'){ res=await handleChatSend(request, env); }
+      else if(url.pathname==='/chat/resolve-conv' && request.method==='POST'){ res=await handleChatResolveConv(request, env); }
       else if(url.pathname==='/chat/wa-health' && request.method==='GET'){ res=await handleChatWaHealth(request, env); }
       else if(url.pathname==='/chat/wa-health/recheck' && request.method==='POST'){ res=await handleChatWaHealth(request, env, true); }
       else if(url.pathname==='/chat/pin' && request.method==='POST'){ res=await handleChatPinLead(request, env); }
