@@ -348,3 +348,35 @@ test('Chat Style: Airindia 🤫 staff quiet hours save; 🤝 Partners: approve a
   expect(saved.lt_airindia_staff_quiet).toBe(true);
   expect(saved.lt_airindia_see_more).toBe(false);
 });
+
+test('Chat Style: Mountaineers — human-like short messages, no buttons, photos & video; previewed and saved', async ({ page }) => {
+  let saved = null;
+  await page.route('**/*', async (route) => {
+    const url = route.request().url();
+    if (url.startsWith('file://')) return route.continue();
+    if (url.endsWith('/live-travel/bootstrap')) return route.fulfill({ json: bootstrap });
+    if (url.endsWith('/live-travel/travel-settings')) {
+      if (route.request().method() === 'PUT') { saved = JSON.parse(route.request().postData() || '{}'); return route.fulfill({ json: { ...saved } }); }
+      return route.fulfill({ json: { lt_chat_style: '' } });
+    }
+    return route.abort();
+  });
+  await page.goto(pageUrl);
+  await page.getByRole('button', { name: '⚙️ Travel Settings' }).click();
+  await page.getByRole('button', { name: '🧭 Chat Style' }).click();
+  await expect(page.locator('#mtnOpts')).toBeHidden();
+  await page.locator('input[name="flyStyle"][value="mountaineers"]').check();
+  await expect(page.locator('#mtnOpts')).toBeVisible();
+  await expect(page.locator('#mtnOpts')).toContainText('no buttons, lists or menus');
+  await expect(page.locator('#flyOpts')).toBeHidden();
+  await expect(page.locator('#flyPreviewTitle')).toHaveText('Preview · Mountaineers');
+  await expect(page.locator('#flyPreview')).toContainText('Where are you planning to go?');
+  await expect(page.locator('#flyPreview')).toContainText('📷 Photos · 🎬 Video');
+  await expect(page.locator('#flyPreview .wmbtn')).toHaveCount(0);
+  await page.locator('#mtnOpts input').fill('Mountaineers');
+  await expect(page.locator('#flyPreview')).toContainText('This is Mountaineers');
+  await page.getByRole('button', { name: /^Save/ }).first().click();
+  await expect.poll(() => saved?.lt_chat_style).toBe('mountaineers');
+  expect(saved.lt_flyindo_agency_name).toBe('Mountaineers');
+  await page.locator('#flyPreview').screenshot({ path: process.env.MTN_SHOT || 'test-results/mountaineers-preview.png' });
+});
