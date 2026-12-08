@@ -53,6 +53,7 @@ export const LD_SCHEMA=[
   `CREATE INDEX IF NOT EXISTS idx_leads_d1_outbox_due ON leads_d1_outbox(status, next_at)`,
   `CREATE INDEX IF NOT EXISTS idx_leads_d1_outbox_lead ON leads_d1_outbox(lead_id, status)`,
   `CREATE TABLE IF NOT EXISTS leads_d1_seq (k TEXT PRIMARY KEY, v INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS leads_d1_misses (reason TEXT PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0, sample TEXT NOT NULL DEFAULT '', last_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS leads_d1_clients (client_id INTEGER PRIMARY KEY, enabled_at TEXT NOT NULL, enabled_by TEXT NOT NULL DEFAULT '', backfill_after INTEGER NOT NULL DEFAULT 0, backfill_done_at TEXT, reconcile_cursor TEXT, reconcile_at TEXT, last_error TEXT NOT NULL DEFAULT '')`,
 ];
 
@@ -415,6 +416,7 @@ async function serveList(env, deps, pp, cl, countOnly){
   const ast=ldParseWhere(qs.get('where'));
   const cid=scopeOf(ast);
   if(!cid || !cl.get(cid)?.ready) pass('not scoped to an enabled client');
+  pp.readyClient=cid;
   const cols=await columns(env, deps);
   const big=await bigFields(env);
   const params=[];
@@ -503,7 +505,16 @@ export async function ldServe(env, deps, path, method, bodyStr){
     if(pp.kind==='one') return await serveOne(env, deps, pp, cl);
     return await serveList(env, deps, pp, cl, pp.kind==='count');
   }catch(e){
-    if(!(e instanceof Pass)) console.error('[leads-d1] serve failed, using NocoDB:', e?.message||e);
+    if(!(e instanceof Pass)){ console.error('[leads-d1] serve failed, using NocoDB:', e?.message||e); return null; }
+    // A read of a copied (ready) client that D1 can't answer yet: counted in leads_d1_misses — the
+    // list of what still needs NocoDB. With LEADS_D1_ONLY=1 it is refused instead of going there.
+    const m2=/\(ClientId,eq,(\d+)\)/.exec(decodeURIComponent(String(path||'')));
+    const cid=pp.readyClient||(m2&&cl.get(Number(m2[1]))?.ready?Number(m2[1]):0);
+    if(!cid) return null;
+    const why=String(e.message||'').replace(/\d+/g, '#').slice(0, 120);
+    await env.DB.prepare(`INSERT INTO leads_d1_misses (reason, n, sample, last_at) VALUES (?,1,?,?) ON CONFLICT(reason) DO UPDATE SET n=n+1, sample=excluded.sample, last_at=excluded.last_at`)
+      .bind(`${m} ${pp.kind}: ${why}`, String(path).slice(0, 400), iso()).run().catch(()=>{});
+    if(String(env.LEADS_D1_ONLY||'')==='1') return res({msg:`Leads are served from D1 only; this request isn't supported there yet (${why})`}, 501);
     return null;
   }
 }
@@ -806,6 +817,22 @@ async function ldPushCreate(env, deps, e){
   return (!r||r.status>=500||r.status===429)?{retry:true, err:r?`NocoDB ${r.status}`:'network'}:{err:`NocoDB ${r.status}: ${(await r.text().catch(()=>'')).slice(0,300)}`};
 }
 
+// Where every account stands (Admin → Fast Leads status): copied, still copying, not started, plus
+// the lead requests D1 can't answer yet (leads_d1_misses).
+export async function ldOverview(env, clientIds=[]){
+  await ldEnsure(env);
+  const rows=(await env.DB.prepare(`SELECT c.client_id, c.backfill_done_at, c.last_error, (SELECT COUNT(*) FROM leads_d1 l WHERE l.client_id=c.client_id) AS leads FROM leads_d1_clients c`).all()).results||[];
+  const by=new Map(rows.map(r=>[Number(r.client_id), r]));
+  const accounts=[...new Set((clientIds||[]).map(Number).filter(Boolean))].map(id=>{
+    const r=by.get(id);
+    return {client_id:id, state:!r?'not started':r.backfill_done_at?'copied':'copying', leads:Number(r?.leads||0), last_error:r?.last_error||''};
+  });
+  const misses=(await env.DB.prepare(`SELECT reason, n, sample, last_at FROM leads_d1_misses ORDER BY n DESC LIMIT 50`).all()).results||[];
+  const outbox=(await env.DB.prepare(`SELECT status, op, COUNT(*) AS n, MIN(created_at) AS oldest FROM leads_d1_outbox GROUP BY status, op`).all()).results||[];
+  const count=k=>accounts.filter(a=>a.state===k).length;
+  return {copied:count('copied'), copying:count('copying'), not_started:count('not started'), accounts, misses, outbox, d1_only:String(env.LEADS_D1_ONLY||'')==='1'};
+}
+
 // ── backfill + reconcile ─────────────────────────────────────────────────────────────────────────
 export async function ldBackfillStep(env, deps, cid, {pages=20}={}){
   await ldEnsure(env);
@@ -936,7 +963,7 @@ export async function ldEnable(env, cid, by){
 // backfill together. Run from the 15-minute cron with the ids of every account (the D1 Clients
 // copy); new accounts are picked up the same way. LEADS_D1_AUTO=0 stops it (LEADS_D1_OFF=1 still
 // switches all of Fast Leads off).
-export async function ldAutoEnableStep(env, clientIds, {maxCopying=5}={}){
+export async function ldAutoEnableStep(env, clientIds, {maxCopying=Number(env?.LEADS_D1_MAX_COPYING)||20}={}){
   if(!env?.DB || String(env.LEADS_D1_OFF||'')==='1' || String(env.LEADS_D1_AUTO||'')==='0') return {enabled:[]};
   await ldEnsure(env);
   const rows=(await env.DB.prepare(`SELECT client_id, backfill_done_at FROM leads_d1_clients`).all()).results||[];

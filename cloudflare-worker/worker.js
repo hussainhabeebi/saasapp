@@ -65,7 +65,7 @@ import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource
 import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
 import {MT_MEDIA_TYPES,mtBuildStandardComponents,mtBuildCarouselComponents,mtBuildSendComponents,mtPreviewText,mtTemplateShape,mtMediaKey,mtMediaKeyValid} from './wa-media-templates.js';
 import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
-import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep,ldCreateLocal,ldFindLocal} from './leads-d1.js';
+import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep,ldCreateLocal,ldFindLocal,ldOverview} from './leads-d1.js';
 import {plPark,plParkMessage,plDrain,plPendingCount,plPeek} from './pending-leads.js';
 import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLatest} from './nc-read-copy.js';
 import {travelSearch} from './travel-search.js';
@@ -3446,6 +3446,26 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
     cmHit=await cmServeClientPatch(env, payload.cid, fields).catch(e=>{ console.error('[clients-mirror] D1-first save failed, using NocoDB:', e?.message||e); return null; });
   }else if(isClientPatch && parsedBody && [].concat(parsedBody).some(x=>String(x?.Id)!==String(payload.cid))){
     return json({error:'client_id mismatch'}, 403);
+  }
+  // A lead added from the dashboard (Add Lead, import) is created in D1 like every new lead
+  // (ncCreateLeadD1); NocoDB gets its copy after.
+  if(method==='POST' && upstreamPath===`api/v2/tables/${DEFAULT_LEADS_TABLE}/records` && body && !qs && String(env.LEADS_D1_CREATE||'')!=='0'){
+    let parsed=null; try{ parsed=JSON.parse(body); }catch(e){}
+    const rows=parsed&&typeof parsed==='object'?[].concat(parsed):[];
+    // Only when D1 can take every row (a phone on each); anything else goes the usual NocoDB way.
+    if(env.DB && rows.length && rows.length<=100 && rows.every(x=>x&&typeof x==='object'&&String(x.Phone||'').trim())){
+      if(rows.some(x=>x.ClientId!==undefined && String(x.ClientId)!==String(payload.cid))) return json({error:'client_id mismatch'}, 403);
+      const out=[];
+      for(const row of rows){
+        const one={...row, ClientId:String(payload.cid)};
+        const d1=await ncCreateLeadD1(env, one).catch(e=>{ console.error('[leads] dashboard D1 create failed, using NocoDB:', e?.message||e); return null; });
+        const r=d1||await ncCreateLead(env, one);
+        if(!r.ok) return new Response(await r.text(), {status:r.status, headers:{'Content-Type':'application/json'}});
+        const created=await r.json().catch(()=>null);
+        out.push({Id:Number(created?.Id)||null});
+      }
+      return new Response(JSON.stringify(Array.isArray(parsed)?out:out[0]), {status:200, headers:{'Content-Type':'application/json', 'x-leads-store':'d1'}});
+    }
   }
   const ldHit=cmHit||await ldServe(env, LD_DEPS, upstream, method, body).catch(()=>null);
   // NocoDB not answering a read (502/503/504, timeout, connection refused) → the last good copy
@@ -24932,6 +24952,11 @@ export async function engineGetLeadState(env, clientId, phone, identityField='Ph
   // A lead created in D1 (ncCreateLeadD1) is D1's: found here even before NocoDB has its copy.
   if(!lead && identityField==='Phone') lead=await ldFindLocal(env, clientId, phone);
   if(lead) isDuplicate=lead.IsDuplicate==='Yes';
+  else if(String(env.LEADS_D1_ONLY||'')==='1' && scoped && identityField==='Phone' && env.DB){
+    // D1 only: this account's copy said "no lead"; another account having the number comes from D1 too.
+    const other=await env.DB.prepare(`SELECT 1 AS x FROM leads_d1 WHERE phone=? AND client_id!=? LIMIT 1`).bind(String(phone), Number(clientId)||0).first().catch(()=>null);
+    isDuplicate=!!other;
+  }
   else{
     // Not found for this client (or the scoped read failed): the original lookup, which also tells
     // whether another account already has this number (IsDuplicate on a new lead).
@@ -56013,6 +56038,12 @@ export default {
       else if(url.pathname==='/admin/login' && request.method==='POST'){ res=await handleAdminLogin(request, env); }
       else if(url.pathname.startsWith('/admin/nocodb/')){ res=await handleAdminNocodbPassthrough(request, env, url.pathname.slice('/admin/nocodb/'.length)); }
       else if(url.pathname==='/admin/clients-billing' && request.method==='GET'){ res=await handleAdminClientsBilling(request, env); }
+      // Leads on D1: which accounts are copied / copying / not started, what D1 can't answer yet,
+      // and the queue of copies to NocoDB.
+      else if(url.pathname==='/admin/leads-d1-overview' && request.method==='GET'){
+        if(!await requireAdminSession(request, env)) res=json({error:'Invalid or expired admin session'}, 401);
+        else{ const ids=(await cmAll(env)).filter(c=>String(c.signup_status||'')!=='archived').map(c=>c.Id); res=json(await ldOverview(env, ids)); }
+      }
       else if(url.pathname==='/admin/clients/notes' && (request.method==='GET'||request.method==='POST')){ res=await handleAdminClientNotes(request, env); }
       else if(url.pathname==='/admin/clients/lead-counts' && request.method==='POST'){ res=await handleAdminLeadCounts(request, env); }
       else if(url.pathname==='/admin/clients/insights' && request.method==='GET'){ res=await handleAdminClientInsights(request, env); }

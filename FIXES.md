@@ -703,9 +703,14 @@ lead to NocoDB with the same Id (edits folded in); edits wait behind an unsent c
 having a lead for that phone → no second lead, outbox `failed` + ops alert "merge"; a create is never
 "refreshed" from NocoDB and a NocoDB 404 never deletes an unsent D1 lead. Leads-table layout is kept
 in D1 (`leads_d1_cols`) for when NocoDB can't give it. `LEADS_D1_CREATE=0` = create in NocoDB.
-**Not yet D1:** Leads *lists* of accounts without a finished Fast Leads copy (NocoDB, so a D1 lead
-shows there once copied), the dashboard's Add lead / import (passthrough → NocoDB), leads with no
-phone (Instagram-only). Tests: `leads-d1-create.test.js`.
+Dashboard Add lead / import (passthrough POST, every row with a phone) → D1 too, own account only.
+**Old leads:** every account is copied into D1 (auto-rollout, 20 copying at a time,
+`LEADS_D1_MAX_COPYING`); a copied account's reads / edits are D1's. A read D1 can't answer yet is
+counted in `leads_d1_misses`; `LEADS_D1_ONLY=1` refuses those (501) instead of asking NocoDB, and
+takes the cross-account duplicate check from D1. `GET /admin/leads-d1-overview` (admin): copied /
+copying / not started, the misses, the outbox.
+**Not yet D1:** accounts whose copy isn't finished (needs NocoDB up), leads with no phone
+(Instagram-only), and the read types listed in `leads_d1_misses`. Tests: `leads-d1-create.test.js`.
 **Don't revert:** with NocoDB as the only place a lead can be born, one NocoDB outage loses leads.
 
 ---

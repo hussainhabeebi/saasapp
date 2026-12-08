@@ -110,3 +110,55 @@ test('LEADS_D1_CREATE=0 goes back to creating leads in NocoDB', async ()=>{
     assert.equal(id, 7); assert.equal(posted, 1);
   }finally{ globalThis.fetch=real; }
 });
+
+// ── D1 only for copied accounts; dashboard creates; what D1 can't answer yet ─────────────────────
+import worker from './worker.js';
+import { ldEnsure, ldIngest, ldOverview } from './leads-d1.js';
+async function enableReady(cid){
+  await ldEnsure(env);
+  db.prepare(`INSERT INTO leads_d1_clients (client_id, enabled_at, backfill_done_at) VALUES (?,?,?)`).run(cid, 'now', 'now');
+}
+const cols=[{title:'Id', uidt:'ID'},{title:'ClientId', uidt:'SingleLineText'},{title:'Phone', uidt:'SingleLineText'},{title:'Name', uidt:'SingleLineText'},{title:'Stage', uidt:'SingleLineText'},{title:'Hot', uidt:'Checkbox'}];
+const metaDeps=()=>({leadsTable:T, rawFetch:async (_e, path)=>path.includes('/meta/')?Response.json({columns:cols}):new Response('{}', {status:503})});
+
+test('a read of a copied account D1 can\'t answer is recorded; with LEADS_D1_ONLY=1 it never goes to NocoDB', async ()=>{
+  await enableReady(5);
+  await ldIngest(env, [{Id:1, ClientId:'5', Phone:'1', Name:'A', Hot:true}]);
+  const path=`api/v2/tables/${T}/records?where=(ClientId,eq,5)~and(Hot,eq,true)`;
+  assert.equal(await ldServe(env, metaDeps(), path, 'GET'), null, 'NocoDB answers it, as before');
+  const miss=db.prepare(`SELECT reason, n FROM leads_d1_misses`).all();
+  assert.equal(miss.length, 1); assert.match(miss[0].reason, /checkbox/);
+  ldResetCaches();
+  const r=await ldServe({...env, LEADS_D1_ONLY:'1'}, metaDeps(), path, 'GET');
+  assert.equal(r.status, 501);
+  const ov=await ldOverview(env, [5, 6]);
+  assert.equal(ov.copied, 1); assert.equal(ov.not_started, 1); assert.equal(ov.misses[0].n, 2);
+});
+
+test('Add lead / import from the dashboard creates the leads in D1 (own account only)', async ()=>{
+  const LEADS='mvg6rcw0ia5qqrx', CLIENTS='mxl33bg4wi70fqj';
+  const secret='s';
+  const body=btoa(JSON.stringify({cid:'5', email:'owner@a.test', exp:Math.floor(Date.now()/1000)+3600}));
+  const key=await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), {name:'HMAC', hash:'SHA-256'}, false, ['sign']);
+  const sig=await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body));
+  const session=`${body}.${btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}`;
+  const wenv={...env, SESSION_SIGNING_KEY:secret, ALLOWED_ORIGINS:'https://app.test'};
+  const real=globalThis.fetch; let ncPosts=0;
+  globalThis.fetch=async (u, o={})=>{ const s=String(u);
+    if(s.includes(`/tables/${CLIENTS}/records/5`)) return Response.json({Id:5, client_name:'A', authentik_email:'owner@a.test', active:'Yes'});
+    if(String(o.method||'GET')==='POST' && s.includes(`/tables/${LEADS}/records`)) ncPosts++;
+    return Response.json({list:[]}); };
+  try{
+    const call=b=>worker.fetch(new Request(`https://w.test/nocodb/api/v2/tables/${LEADS}/records`, {method:'POST', headers:{Authorization:`Bearer ${session}`, 'Content-Type':'application/json', Origin:'https://app.test'}, body:JSON.stringify(b)}), wenv, {waitUntil(){}});
+    const one=await call({Name:'Walk-in', Phone:'919800000077'});
+    assert.equal(one.status, 200, await one.clone().text());
+    assert.ok((await one.json()).Id>=LD_ID_BASE);
+    const many=await call([{Name:'X', Phone:'919800000078'}, {Name:'Y', Phone:'919800000079'}]);
+    const ids=await many.json();
+    assert.equal(ids.length, 2); assert.ok(ids.every(x=>x.Id>=LD_ID_BASE));
+    assert.equal(ncPosts, 0, 'no lead created in NocoDB');
+    assert.equal(db.prepare(`SELECT COUNT(*) n FROM leads_d1 WHERE origin='d1' AND client_id=5`).get().n, 3);
+    const bad=await call({Name:'Z', Phone:'919800000080', ClientId:'6'});
+    assert.equal(bad.status, 403);
+  }finally{ globalThis.fetch=real; }
+});
