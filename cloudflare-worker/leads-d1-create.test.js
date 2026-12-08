@@ -162,3 +162,23 @@ test('Add lead / import from the dashboard creates the leads in D1 (own account 
     assert.equal(bad.status, 403);
   }finally{ globalThis.fetch=real; }
 });
+
+// ── Chats name / Leads list / recovery with D1 leads (Cloudnine "Unknown" chat, 2026-12-08) ─────
+import { ldGetMany, ldUnsentFor } from './leads-d1.js';
+test('a D1 lead is found by Id for its Chats row (name, phone), and only for its own account', async ()=>{
+  const a=await ldCreateLocal(env, {ClientId:'5', Phone:'919800000001', Name:'Asha'});
+  const got=await ldGetMany(env, 5, [a.Id, 999]);
+  assert.equal(got.length, 1); assert.equal(got[0].Name, 'Asha'); assert.equal(got[0].Phone, '919800000001');
+  assert.equal((await ldGetMany(env, 6, [a.Id])).length, 0);
+});
+test('Leads list: unsent D1 leads matching the filter, first page only, never past an uncheckable filter', async ()=>{
+  await ldCreateLocal(env, {ClientId:'5', Phone:'1', Name:'New', Stage:'new'});
+  await ldCreateLocal(env, {ClientId:'5', Phone:'2', Name:'Won', Stage:'won'});
+  const q=w=>`api/v2/tables/${T}/records?where=${w}&limit=25&sort=-Id`;
+  assert.equal((await ldUnsentFor(env, 5, q('(ClientId,eq,5)'), T)).length, 2);
+  const f=await ldUnsentFor(env, 5, q('(ClientId,eq,5)~and(Stage,eq,new)'), T);
+  assert.deepEqual(f.map(x=>x.Name), ['New']);
+  assert.equal((await ldUnsentFor(env, 5, q('(ClientId,eq,5)')+'&offset=25', T)).length, 0);
+  assert.equal((await ldUnsentFor(env, 5, q('(ClientId,eq,5)~and(Date,gt,exactDate,2026-01-01)'), T)).length, 0);
+  assert.equal((await ldUnsentFor(env, 6, q('(ClientId,eq,6)'), T)).length, 0);
+});

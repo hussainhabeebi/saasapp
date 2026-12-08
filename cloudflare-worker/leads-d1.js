@@ -833,6 +833,46 @@ export async function ldOverview(env, clientIds=[]){
   return {copied:count('copied'), copying:count('copying'), not_started:count('not started'), accounts, misses, outbox, d1_only:String(env.LEADS_D1_ONLY||'')==='1'};
 }
 
+// Leads D1 holds, by Id (any client state, any origin) — for screens that only need the lead's own
+// fields (Chats rows' name / phone / owner), so they don't wait on NocoDB.
+export async function ldGetMany(env, clientId, ids){
+  const want=[...new Set((ids||[]).map(Number).filter(Boolean))];
+  if(!env?.DB || !want.length) return [];
+  try{
+    await ldEnsure(env);
+    const out=[];
+    for(const part of chunk(want, 90)){
+      const rs=await env.DB.prepare(`SELECT id, data_json, has_big FROM leads_d1 WHERE client_id=? AND id IN (${part.map(()=>'?').join(',')})`).bind(Number(clientId)||0, ...part).all();
+      out.push(...await loadRows(env, rs.results||[]));
+    }
+    return out;
+  }catch(e){ return []; }
+}
+
+// Leads created in D1 that NocoDB hasn't received yet, matching a Leads-list request of an account
+// whose list still comes from NocoDB — so a new lead shows in Leads at once, not after the copy.
+// First page only; a row the filter can't be checked on is left out (never shown to someone a
+// filter was meant to hide it from).
+export async function ldUnsentFor(env, clientId, path, table){
+  try{
+    if(!env?.DB) return [];
+    const pp=ldParsePath(path, table);
+    if(!pp || pp.kind!=='records') return [];
+    if(Number(pp.qs.get('offset')||0)>0 || Number(pp.qs.get('page')||1)>1) return [];
+    let ast=null;
+    try{ ast=ldParseWhere(pp.qs.get('where')); }catch(e){ return []; }
+    await ldEnsure(env);
+    const rs=await env.DB.prepare(`SELECT id, data_json, has_big FROM leads_d1 WHERE client_id=? AND origin='d1' AND pushed_at IS NULL ORDER BY id DESC LIMIT 100`).bind(Number(clientId)||0).all();
+    const rows=await loadRows(env, rs.results||[]);
+    const leaves=[]; const walk=n=>{ if(!n) return; if(n.t==='leaf') leaves.push(n.f); else n.items.forEach(walk); }; walk(ast);
+    const touched=new Set(leaves);
+    const hit=rows.filter(o=>!ast || rowMatch(o, ast, touched)===true);
+    const raw=pp.qs.get('fields');
+    const fields=raw?raw.split(',').map(x=>x.trim()).filter(Boolean):null;
+    return hit.map(o=>{ if(!fields) return o; const out={}; for(const f of fields) out[f]=o[f]===undefined?null:o[f]; return out; });
+  }catch(e){ return []; }
+}
+
 // ── backfill + reconcile ─────────────────────────────────────────────────────────────────────────
 export async function ldBackfillStep(env, deps, cid, {pages=20}={}){
   await ldEnsure(env);

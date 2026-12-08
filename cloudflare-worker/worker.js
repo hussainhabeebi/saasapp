@@ -65,7 +65,7 @@ import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource
 import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
 import {MT_MEDIA_TYPES,mtBuildStandardComponents,mtBuildCarouselComponents,mtBuildSendComponents,mtPreviewText,mtTemplateShape,mtMediaKey,mtMediaKeyValid} from './wa-media-templates.js';
 import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
-import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep,ldCreateLocal,ldFindLocal,ldOverview} from './leads-d1.js';
+import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep,ldCreateLocal,ldFindLocal,ldOverview,ldGetMany,ldUnsentFor} from './leads-d1.js';
 import {plPark,plParkMessage,plDrain,plPendingCount,plPeek} from './pending-leads.js';
 import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLatest} from './nc-read-copy.js';
 import {travelSearch} from './travel-search.js';
@@ -3515,6 +3515,24 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
   // An account whose Catalogue is still being copied into D1: its writes are mirrored there too.
   if(!ldHit && method!=='GET') await ecAfter(env, EC_DEPS, upstream, method, body, r);
   let data=await r.text();
+  // New leads created in D1 that NocoDB hasn't got yet: on the first page of the Leads list too
+  // (and the only rows shown when NocoDB can't answer) — an account whose list comes from NocoDB.
+  if(isLeadsList && !ldHit && env.DB){
+    const local=await ldUnsentFor(env, payload.cid, upstream, DEFAULT_LEADS_TABLE);
+    if(local.length){
+      let d=null; try{ d=r.ok?JSON.parse(data):null; }catch(e){}
+      if(d && Array.isArray(d.list)){
+        const have=new Set(d.list.map(x=>Number(x?.Id)));
+        const add=local.filter(x=>!have.has(Number(x.Id)));
+        d.list=[...add, ...d.list];
+        if(d.pageInfo&&Number.isFinite(Number(d.pageInfo.totalRows))) d.pageInfo.totalRows=Number(d.pageInfo.totalRows)+add.length;
+        data=JSON.stringify(d);
+      }else if(!r.ok){
+        data=JSON.stringify({list:local, pageInfo:{totalRows:local.length, page:1, pageSize:local.length, isFirstPage:true, isLastPage:true}});
+        r=new Response(data, {status:200, headers:{'Content-Type':'application/json', 'x-leads-store':'d1-partial'}});
+      }
+    }
+  }
   if(r.ok && ownerChanges?.length){
     const p=getClientById(env, payload.cid).then(cl=>notifyLeadsAssigned(env, cl, payload.cid, ownerChanges, payload.email)).catch(()=>{});
     if(ctx?.waitUntil) ctx.waitUntil(p); else await p;
@@ -4529,7 +4547,31 @@ export function recoverPhoneOf(conv){
   const raw=String(sender.phone_number||'').replace(/[^0-9+]/g,'').replace(/^\+/,'');
   return raw.length>=8?raw:'';
 }
+// D1 first (2026-12-08): the chats copy (conversation → lead), leads D1 holds, the create claims —
+// so recovery works while NocoDB is down. Then NocoDB; NocoDB not answering is "not found" (the
+// lead is then created in D1, and a NocoDB lead for the same phone is flagged to merge when copied).
+async function recoverFindLeadD1(env, clientId, conv, phone){
+  if(!env.DB) return null;
+  const cid=Number(clientId)||0, d=phone.slice(-10), convId=String(conv?.id||'');
+  const pick=x=>x?.lead_id||x?.id?{Id:Number(x.lead_id||x.id), Phone:phone, ConversationID:convId}:null;
+  if(convId){
+    const r=await env.DB.prepare(`SELECT lead_id FROM conversations WHERE client_id=? AND conv_id=? ORDER BY last_message_at DESC LIMIT 1`).bind(cid, convId).first().catch(()=>null);
+    if(r) return pick(r);
+  }
+  const c2=await env.DB.prepare(`SELECT lead_id FROM conversations WHERE client_id=? AND phone LIKE ? ORDER BY last_message_at DESC LIMIT 1`).bind(cid, '%'+d).first().catch(()=>null);
+  if(c2) return pick(c2);
+  const l=await env.DB.prepare(`SELECT id FROM leads_d1 WHERE client_id=? AND phone LIKE ? ORDER BY id DESC LIMIT 1`).bind(cid, '%'+d).first().catch(()=>null);
+  if(l) return pick(l);
+  const cl=await env.DB.prepare(`SELECT lead_id FROM lead_create_claims WHERE client_id=? AND phone LIKE ? AND lead_id IS NOT NULL LIMIT 1`).bind(cid, '%'+d).first().catch(()=>null);
+  return cl?pick(cl):null;
+}
 async function recoverFindLead(env, clientId, conv, phone){
+  const local=await recoverFindLeadD1(env, clientId, conv, phone).catch(()=>null);
+  if(local?.Id) return local;
+  try{ return await recoverFindLeadNoco(env, clientId, conv, phone); }
+  catch(e){ if(String(env.LEADS_D1_CREATE||'')==='0') throw e; return null; }
+}
+async function recoverFindLeadNoco(env, clientId, conv, phone){
   const convId=String(conv?.id||'');
   if(convId){
     const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${encodeURIComponent(`(ClientId,eq,${clientId})~and(ConversationID,eq,${convId})`)}&limit=1&fields=Id,Phone,ConversationID`);
@@ -48849,6 +48891,8 @@ async function runWaShopDailySyncForAllClients(env){
 }
 const CHATS_V2_DEPS={
   json, requireSession, getClientById, ncFetch, ncIsUnhealthy, ensureLeadsColumns,
+  // Chats rows' name / phone / owner from the leads D1 holds before NocoDB (leads-d1.js).
+  d1Leads:(env, cid, ids)=>ldGetMany(env, cid, ids),
   // Inbox Pro: audit log, CSAT on resolve, push for assignment (inbox-pro.js; no-op when off).
   afterAct:(env, c, cid, op, args, rows, actor, o)=>ipAfterAct(env, IP_DEPS, c, cid, op, args, rows, actor, o),
   // 📝 Internal notes need a long-text NotesList on the Leads table (created once if missing).
