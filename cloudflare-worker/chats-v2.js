@@ -560,13 +560,20 @@ async function rowsByIds(env, ids){
 // Name/Phone/Owner… filled in with one NocoDB call for the whole page.
 const FILL_UNSYNCED_MS=5000;
 async function fillUnsynced(env, deps, cid, rows){
-  const missing=rows.filter(r=>!r.synced).map(r=>Number(r.lead_id));
+  let missing=rows.filter(r=>!r.synced).map(r=>Number(r.lead_id));
   if(!missing.length) return rows;
-  // Best-effort polish of rows D1 already has: never hold the chat list on a slow NocoDB (it used
-  // to wait up to 2×25 s, leaving the phone Home on "Loading…"). The next list call fills them in.
-  if(deps.ncIsUnhealthy?.()) return rows;
+  // Leads D1 holds (every lead created in D1, and Fast Leads copies) first: a new customer's chat
+  // showed "Unknown" while NocoDB, which didn't have the lead yet, was asked for its name.
+  const local=deps.d1Leads?await deps.d1Leads(env, cid, missing).catch(()=>[]):[];
+  const fromNoco=async()=>{
+    missing=missing.filter(id=>!local.some(l=>Number(l.Id)===id));
+    // Best-effort polish of rows D1 already has: never hold the chat list on a slow NocoDB (it used
+    // to wait up to 2×25 s, leaving the phone Home on "Loading…"). The next list call fills them in.
+    if(!missing.length || deps.ncIsUnhealthy?.()) return [];
+    return (await ncList(env, deps, `(ClientId,eq,${cid})~and(Id,in,${missing.join(',')})`, {limit:missing.length, timeoutMs:FILL_UNSYNCED_MS})).list||[];
+  };
   try{
-    const {list}=await ncList(env, deps, `(ClientId,eq,${cid})~and(Id,in,${missing.join(',')})`, {limit:missing.length, timeoutMs:FILL_UNSYNCED_MS});
+    const list=[...local, ...await fromNoco().catch(()=>[])];
     const now=new Date().toISOString();
     const stmts=[];
     for(const lead of list){

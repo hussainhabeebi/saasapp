@@ -128,3 +128,19 @@ test('an unanswered recovered chat is open and unread in Chats', async()=>{
     assert.ok(row.waiting_since);
   }finally{ globalThis.fetch=realF; }
 });
+
+test('NocoDB down: missed chats are still recovered — found in D1, else created in D1 (no NocoDB needed)', async()=>{
+  delete env.LEADS_D1_CREATE;
+  nocodb='down';
+  // Ravi (conv 102) already has a chat row in D1 under lead 55: reused, not doubled.
+  env.DB.db.exec(`CREATE TABLE conversations (lead_id INTEGER PRIMARY KEY, client_id INTEGER, phone TEXT DEFAULT '', conv_id TEXT DEFAULT '', last_message_at TEXT)`);
+  env.DB.db.prepare(`INSERT INTO conversations (lead_id, client_id, phone, conv_id, last_message_at) VALUES (55, 7, '919800000001', '102', '2026-12-08')`).run();
+  const {status, body}=await recover();
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.equal(body.nocodb_down, false);
+  assert.equal(body.existing, 1);
+  assert.equal(body.created, 1, 'Asha created in D1');
+  assert.equal(posts.length, 0, 'nothing posted to NocoDB');
+  const d1=env.DB.db.prepare(`SELECT id, phone FROM leads_d1 WHERE client_id=7 AND origin='d1'`).all();
+  assert.equal(d1.length, 1); assert.ok(d1[0].id>=10000000);
+});

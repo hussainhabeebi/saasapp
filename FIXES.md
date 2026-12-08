@@ -712,6 +712,12 @@ copying / not started, the misses, the outbox.
 **Not yet D1:** accounts whose copy isn't finished (needs NocoDB up), leads with no phone
 (Instagram-only), and the read types listed in `leads_d1_misses`. Tests: `leads-d1-create.test.js`.
 **Don't revert:** with NocoDB as the only place a lead can be born, one NocoDB outage loses leads.
+**Then:** Cloudnine's new chats showed "Unknown" (the Chats row asked NocoDB, which didn't have the
+D1 lead yet, for its name), new leads were missing from Leads (list from NocoDB), and Recover missed
+leads stopped at the first NocoDB failure. Now: Chats rows fill from D1 first (`ldGetMany`,
+`deps.d1Leads`); the Leads list's first page adds unsent D1 leads matching the filter (`ldUnsentFor`;
+alone when NocoDB can't answer; a filter D1 can't check leaves them out); recovery looks in D1 first
+(chat rows, D1 leads, claims) and a NocoDB failure is "not found" → the lead is created in D1.
 
 ---
 
