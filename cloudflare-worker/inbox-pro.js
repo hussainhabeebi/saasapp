@@ -782,6 +782,9 @@ export async function ipProcessWebhook(env, deps, body, raw, sig, origin, ctx){
         if(deps.followupStatus) await deps.followupStatus(env, {object:body.object, entry:[{...entry, changes:[change]}]}).catch(()=>{});
       }
       for(const m of v.messages||[]) await ipInbound(env, deps, c, {...m, __received:Number(body.__ip_received)||Date.now()}, v.contacts||[], origin, ctx, inbox).catch(e=>console.error('[inbox-pro] inbound', e?.message||e));
+      // WhatsApp Shop: carts and payment statuses (Chatwoot numbers get these through the shop relay).
+      const shop=(v.messages||[]).some(m=>m?.type==='order')||(v.statuses||[]).some(x=>x?.type==='payment');
+      if(shop&&deps.waShop) await deps.waShop(env, c, {object:body.object, entry:[{...entry, changes:[change]}]}).catch(e=>console.error('[inbox-pro] shop', e?.message||e));
     }
   }
   // A reply sent by the bot during this turn shows up for the engine's agent-reply tracking.

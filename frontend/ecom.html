@@ -954,6 +954,31 @@ body.cv-shell .save-btn.sec{background:var(--accent-soft);color:var(--accent-ink
     </div>
   </div>
 
+  <!-- Guided checkout (Dec 2026, made for Baby Care) — off until switched on. -->
+  <div class="ws-step" id="wsStepGuided">
+    <div class="ws-num">🧭</div>
+    <div class="ws-body">
+      <div class="ws-h">Guided checkout <span class="ws-done" id="wsDoneGuided"></span></div>
+      <div class="ws-p">The whole order happens step by step in WhatsApp:
+        <b>Hi</b> → welcome photo with <b>Explore Products</b> / <b>Talk to an Expert</b> → catalogue → cart →
+        name, number, address, pincode → <b>Order Summary</b> with <b>Confirm Order</b> / <b>Cancel &amp; Reorder</b> →
+        payment (step 4) → <b>Order Confirmed</b>. Set an order to <b>Shipped</b> on the Orders page and the customer gets
+        “Your order is on the way” with the Track ID and Invoice No.<br>
+        If a customer asks a question at any step, the AI answers it and then asks that step again.
+        Needs step 3 (cart orders) switched on.</div>
+      <label class="flow-toggle-row" style="cursor:pointer;margin-bottom:10px">
+        <div class="toggle-text"><strong>Use guided checkout</strong><small>Replaces the plain “send your address” reply after a cart.</small></div>
+        <div class="toggle-wrap"><input type="checkbox" id="wsGuided" onchange="wsSaveConfig({guided_checkout:this.checked}, 'wsMsgGuided')"><span class="toggle-slider"></span></div>
+      </label>
+      <div class="s-row">
+        <input class="s-input" id="wsWelcomeImage" placeholder="Welcome photo link (https://…/logo.jpg) — optional" style="max-width:360px">
+        <input class="s-input" id="wsPayWithin" type="number" min="0" max="10080" placeholder="Pay within (mins)" title="WhatsApp Pay only: the payment request expires after this many minutes (0 = no limit)" style="max-width:150px">
+        <button class="save-btn sec" onclick="wsSaveGuided(this)">Save</button>
+        <span class="save-msg" id="wsMsgGuided"></span>
+      </div>
+    </div>
+  </div>
+
   <!-- Optional extras (Nov 2026) — all off until switched on. -->
   <div class="ws-step" id="wsStep6">
     <div class="ws-num">✨</div>
@@ -1811,7 +1836,11 @@ body.cv-shell .save-btn.sec{background:var(--accent-soft);color:var(--accent-ink
         </select>
       </div>
       <div class="s-sec bc-only" style="display:none"><span class="s-lbl">Assigned To</span><select class="s-input" id="omAssignedTo"></select></div>
+      <div class="s-sec"><span class="s-lbl">Track ID</span><input class="s-input" id="omTracking" type="text" placeholder="Courier tracking number"></div>
+      <div class="s-sec"><span class="s-lbl">Invoice No</span><input class="s-input" id="omInvoice" type="text"></div>
+      <div class="s-sec"><span class="s-lbl">Tracking link</span><input class="s-input" id="omTrackingUrl" type="url" placeholder="https://…"></div>
     </div>
+    <div class="s-hint" id="omShipHint" style="display:none;margin:-4px 0 10px">🚚 WhatsApp cart order: saving it as <b>Shipped</b> sends the customer “Your order is on the way!” with the Track ID and Invoice No.</div>
     <div class="s-sec"><span class="s-lbl">Items</span><textarea class="s-input" id="omItems" rows="2" placeholder="e.g. 2x Wireless Mouse, 1x Desk Lamp"></textarea></div>
     <div class="s-sec"><span class="s-lbl">Delivery Address</span><textarea class="s-input" id="omAddress" rows="2"></textarea></div>
     <div class="s-sec"><span class="s-lbl">Notes</span><textarea class="s-input" id="omNotes" rows="2"></textarea></div>
@@ -3632,7 +3661,8 @@ function openAddOrderModal() {
   document.getElementById('orderModalTitle').textContent = 'Add Order';
   document.getElementById('omFromChatBtn').style.display = 'none';
   setOrderTakenByHint(null);
-  ['omOrderId','omCustomerName','omCustomerPhone','omCustomerEmail','omTotal','omPayment','omItems','omAddress','omNotes'].forEach(id => document.getElementById(id).value = '');
+  ['omOrderId','omCustomerName','omCustomerPhone','omCustomerEmail','omTotal','omPayment','omItems','omAddress','omNotes','omTracking','omInvoice','omTrackingUrl'].forEach(id => document.getElementById(id).value = '');
+  document.getElementById('omShipHint').style.display = 'none';
   document.getElementById('omCurrency').value = 'INR';
   document.getElementById('omStatus').value = 'received';
   document.getElementById('omOrderDate').value = new Date().toISOString().slice(0,10);
@@ -3654,6 +3684,8 @@ function openEditOrderModal(id) {
   set('omCustomerEmail', o.customer_email); set('omTotal', o.total || '');
   set('omCurrency', o.currency || 'INR'); set('omPayment', o.payment_method); set('omItems', o.items);
   set('omAddress', o.delivery_address); set('omNotes', o.notes);
+  set('omTracking', o.tracking_number); set('omInvoice', o.invoice_no); set('omTrackingUrl', o.tracking_url);
+  document.getElementById('omShipHint').style.display = o.taken_by === 'whatsapp_cart' && o.status !== 'shipped' ? '' : 'none';
   const st = document.getElementById('omStatus');
   if (o.status && ![...st.options].some(x => x.value === o.status)) st.add(new Option(o.status, o.status));
   st.value = o.status || 'pending';
@@ -3746,6 +3778,12 @@ async function submitAddOrder(allowDuplicate) {
   const payment = document.getElementById('omPayment').value.trim();
   const prevPayment = editingOrderId ? (allOrders.find(x => x.Id === editingOrderId)?.payment_method || '') : '';
   if (payment || prevPayment) body.payment_method = payment;
+  // Shipping details (guided WhatsApp shop's "on the way" message) — same rule as payment.
+  const prevOrder = editingOrderId ? (allOrders.find(x => x.Id === editingOrderId) || {}) : {};
+  for (const [el, key] of [['omTracking', 'tracking_number'], ['omInvoice', 'invoice_no'], ['omTrackingUrl', 'tracking_url']]) {
+    const v = document.getElementById(el).value.trim();
+    if (v || prevOrder[key]) body[key] = v;
+  }
   if (allowDuplicate === true) body.allow_duplicate = true;
   const asgSel = document.getElementById('omAssignedTo');
   if (isBabyCareStore() && asgSel.closest('.s-sec').style.display !== 'none') {
@@ -3769,6 +3807,7 @@ async function submitAddOrder(allowDuplicate) {
       return;
     }
     if (!r.ok) throw new Error('HTTP ' + r.status);
+    if (editingOrderId) reportWhatsAppShipped(await r.json().catch(() => ({})));
     closeOrderModal();
     loadOrders();
   } catch(e) {
@@ -3781,6 +3820,14 @@ function deleteOrderById(id) {
   deleteOrder(id, o?.order_id || o?.Id || 'this order');
 }
 
+// Guided WhatsApp shop: the Worker sends "Your order is on the way" when a cart order turns Shipped.
+function reportWhatsAppShipped(d) {
+  const w = d && d.whatsapp_shipped;
+  if (!w) return;
+  if (w.ok) showMsg('ordersSyncMsg', '🚚 Sent “Your order is on the way” to the customer on WhatsApp', 6000);
+  else alert('Order saved, but the “on the way” WhatsApp message was not sent: ' + (w.error || 'WhatsApp refused it') +
+    '\n\nWhatsApp only allows a free-form message within 24 hours of the customer\'s last message — send them a template from Chats instead.');
+}
 async function updateOrderStatus(id, newStatus) {
   const wasDraft = String(allOrders.find(x => x.Id === id)?.status || '').toLowerCase() === 'draft';
   try {
@@ -3790,6 +3837,7 @@ async function updateOrderStatus(id, newStatus) {
       body: JSON.stringify({ client_id: clientId, Id: id, status: newStatus })
     });
     if (!r.ok) throw new Error('HTTP ' + r.status);
+    reportWhatsAppShipped(await r.json().catch(() => ({})));
     const o = allOrders.find(x => x.Id === id);
     if (o) o.status = newStatus;
     renderOrdersTable();
@@ -4814,7 +4862,21 @@ function renderWaShop() {
 }
 // ── Optional extras ──
 let wsAdsData = null, wsBcTemplatesList = [];
+function wsSaveGuided(btn) {
+  const img = document.getElementById('wsWelcomeImage').value.trim();
+  if (img && !/^https:\/\/\S+$/.test(img)) { wsSetMsg('wsMsgGuided', '⚠ The welcome photo must be an https:// link to an image.', 'err'); return; }
+  const mins = Math.max(0, Math.round(Number(document.getElementById('wsPayWithin').value) || 0));
+  return wsRun(btn, 'wsMsgGuided', () => wsCall('config', { welcome_image: img, pay_within_mins: mins }), '✓ Saved');
+}
+function renderWsGuided(cfg) {
+  document.getElementById('wsGuided').checked = !!cfg.guided_checkout;
+  document.getElementById('wsWelcomeImage').value = cfg.welcome_image || '';
+  document.getElementById('wsPayWithin').value = cfg.pay_within_mins || '';
+  document.getElementById('wsDoneGuided').textContent = cfg.guided_checkout ? (cfg.carts ? '✓ On' : '⚠ On — switch on step 3 so carts reach it') : '';
+  document.getElementById('wsStepGuided').classList.toggle('ok', !!(cfg.guided_checkout && cfg.carts));
+}
 function renderWsExtras(cfg, stats, cats) {
+  renderWsGuided(cfg);
   document.getElementById('wsFirstCatalog').checked = !!cfg.first_catalog;
   document.getElementById('wsAdsOn').checked = !!cfg.ads_on;
   document.getElementById('wsBcOn').checked = !!cfg.broadcast_on;
