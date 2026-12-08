@@ -41,6 +41,7 @@ import {tmLeadLevel,tmChannelPerms,tmApplyChannelPerms,tmLeadWriteRefusal,TM_ROL
 import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow,tfTemplateFlow,tfPackageInMessage,tfMatchTrigger,tfStart,tfAdvance,tfDirectAnswer,tfBuildAiPrompt,tfParseAiReply,tfApplyTurn,tfStepQuestion,tfStepLabel,tfQuestionRows,tfQualAnswers,tfIsContinue,tfIsCancel,tfWantsHuman} from './travel-flows.js';
 import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsrSettings,dsrNormalizeSettings,dsrSettingsPatch,dsrMatch,dsrMatchAll,dsrRotationKey,dsrPickRoundRobin,dsrDestinationLabel,dsrCustomerText,dsrChatButton,dsrStaffAlertParams,dsrStaffAlertText,dsrCustomerTemplateParams,dsrNoteText,dsrStaffLocations,dsrLocationAllowed} from './dest-staff-routing.js';
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
+import {MTN_STATE_TTL_MS,mtnIsStyle,mtnAgencyName,mtnStart,mtnMissing,mtnQualAnswers,mtnSummaryNotes,mtnPkgId,mtnMatchPackage,mtnMediaItems,mtnSplitMessages,mtnPauses,mtnAskNext,mtnGreeting,mtnDoneMessages,mtnReadPlain,mtnApply,mtnBuildAiPrompt,mtnParseAiReply,mtnWantsMedia,mtnWantsHuman,mtnIsRestart,mtnPlan,mtnMediaIntro} from './mountaineers-flow.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
 import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airMatchQuestion,airIsFlightAsk,AIR_FLIGHT_DETAILS_ASK,AIR_FLOW_STEPS,AIR_FLOW_NUDGE_CHECK,AIR_FLOW_NUDGE,AIR_EXTRAS_DEFAULTS,AIR_EXTRA_SWITCHES,AIR_PAX_FORM_MODES,airExtrasNormalize,airExtraOn,airOfficeState,airClosedLine,airHotReason,AIR_FOLLOWUP_STEPS,AIR_FOLLOWUP_DELAYS_MS,airBestOffer,airFollowupText,AIR_FARE_CHANGED_TEXT,AIR_ALERT_ROW,airAlertSetText,airAlertDropText,airIsPriceDrop,airVisaWords,airVisaOfferText,AIR_VISA_ROWS,AIR_CROSS_WORDS,airCrossSellText,AIR_PAX_SCREEN,AIR_PAX_FORM_VERSION,airPaxFlowJson,airPaxInviteText,airPaxTextFallback,airPaxClean,airPaxNote,AIR_PAX_DONE_TEXT,airLastRoute,airRepeatText,AIR_REPEAT_BUTTONS,AIR_REPEAT_DATE_TEXT,airFunnelRows,airCheckinText,airSafeTripText,airIsBookedLead,airQuietHours,airLooksPartnerTalk,AIR_PARTNER_STATUSES,AIR_LEDGER_STATUSES,airPartnerPrompt,airParsePartnerReply,airPartnerNoteText,airParseSlots,airAskFor,airOffersAnswer,AIR_SEE_MORE_BUTTON,airSeeMoreText,airRefineText,airNearDates,airShiftTrip,airIsAirline,airDateRows} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
@@ -26852,7 +26853,7 @@ async function handleLtTravelSettings(request,env){
   if('lt_fare_options' in body){const n=Number(body.lt_fare_options);if(!Number.isInteger(n)||n<1||n>LT_FARE_OPTIONS_MAX)return json({error:`lt_fare_options must be a whole number from 1 to ${LT_FARE_OPTIONS_MAX}`},400);}
   for(const k of ['lt_pay_qr_1_url','lt_pay_qr_2_url'])if(k in body&&String(body[k]||'').trim()&&!ltPayQrUrl(body[k]))return json({error:`${k} must be an https:// link (Google Drive or a direct image link)`},400);
   for(const k of ['lt_pay_qr_1_label','lt_pay_qr_2_label'])if(k in body&&typeof body[k]!=='string')return json({error:`${k} must be text`},400);
-  if('lt_chat_style' in body&&!['',...CHAT_STYLES].includes(String(body.lt_chat_style||'')))return json({error:`lt_chat_style must be "", "${FLYINDO_STYLE}", "${GREETING_STYLE}", "resorts_v1" or "airindia"`},400);
+  if('lt_chat_style' in body&&!['',...CHAT_STYLES].includes(String(body.lt_chat_style||'')))return json({error:`lt_chat_style must be "", "${FLYINDO_STYLE}", "${GREETING_STYLE}", "resorts_v1", "airindia" or "mountaineers"`},400);
   if('lt_airindia_portal_url' in body&&String(body.lt_airindia_portal_url||'').trim()&&!ltPayQrUrl(body.lt_airindia_portal_url))return json({error:'lt_airindia_portal_url must be an https:// link'},400);
   if('lt_airindia_bot_name' in body&&typeof body.lt_airindia_bot_name!=='string')return json({error:'lt_airindia_bot_name must be text'},400);
   if('lt_airindia_handover_text' in body&&typeof body.lt_airindia_handover_text!=='string')return json({error:'lt_airindia_handover_text must be text'},400);
@@ -28447,6 +28448,136 @@ export function engineGreetingOnlyTurn(env,c,clientId,state,userText){
   return {turn:{route:'human',next:'human_handover',preserveCrmStage:false,intent:'FLOW_ENTRY',lang,text:reply,historyUserText:text,
     qualAnswers:state.qualAnswers||{},
     deliver:async()=>{await engineDeliverReply(env,c,clientId,state.convId,reply,{mediaType:'text',langCode:lang});await engineSendHandoverLabel(c,state.convId);return null;}}};
+}
+
+// ── Mountaineers chat style (mountaineers-flow.js): talks like a person — short separate messages,
+// no buttons, package photos & video — and gathers destination → date → travellers → name, then
+// hands the chat to the team. Per-chat progress in D1 (24 h, like a WhatsApp session).
+async function mtnEnsureSchema(env){
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS lt_mountaineers_state (client_id INTEGER NOT NULL, phone TEXT NOT NULL, state_json TEXT NOT NULL DEFAULT '{}', expires_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (client_id,phone))`).run();
+}
+async function mtnLoad(env,clientId,phone){
+  if(!phone)return null;
+  await mtnEnsureSchema(env);
+  const row=await env.DB.prepare(`SELECT state_json FROM lt_mountaineers_state WHERE client_id=? AND phone=? AND expires_at>?`).bind(Number(clientId),String(phone),new Date().toISOString()).first();
+  return row?ltJson(row.state_json,null):null;
+}
+async function mtnSave(env,clientId,phone,st){
+  if(!phone)return;
+  await mtnEnsureSchema(env);
+  const now=new Date();
+  await env.DB.prepare(`INSERT INTO lt_mountaineers_state (client_id,phone,state_json,expires_at,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(client_id,phone) DO UPDATE SET state_json=excluded.state_json,expires_at=excluded.expires_at,updated_at=excluded.updated_at`)
+    .bind(Number(clientId),String(phone),JSON.stringify(st),new Date(now.getTime()+MTN_STATE_TTL_MS).toISOString(),now.toISOString()).run();
+}
+async function mtnClear(env,clientId,phone){
+  if(phone)await env.DB.prepare(`DELETE FROM lt_mountaineers_state WHERE client_id=? AND phone=?`).bind(Number(clientId),String(phone)).run().catch(()=>{});
+}
+// The lead's real name when we have one (not the phone number WhatsApp sometimes leaves there).
+function mtnKnownName(state){
+  const n=String(state?.lead?.Name||state?.name||'').trim();
+  return /\p{L}{2,}/u.test(n)&&!/^\+?\d[\d\s-]+$/.test(n)?n:'';
+}
+async function mtnAiTurn(env,c,st,text,{state,packages,agency,lang,knownName}){
+  const p=mtnBuildAiPrompt(st,{text,agency,mainPrompt:c.main_prompt||'',kb:engineSelectKb(c.kb_summary||'','QUESTION'),packages,
+    history:state.activeHistory||state.history||[],langName:ENGINE_LANG_NAMES[lang]||lang,knownName,today:new Date()});
+  const system=engineWithContacts(p.system,await bcForBot(env,c).catch(()=>null));
+  const raw=await engineGeminiGenerateWithFallback(env,c,system,p.user,{json:true,maxOutputTokens:700,temperature:0.6,caller:'mountaineers'}).catch(()=>null);
+  const ai=mtnParseAiReply(raw);
+  if(ai?.messages?.length){
+    const guarded=await engineGuardContacts(env,c,ai.messages.join('\n'),system,p.user).catch(()=>null);
+    if(guarded)ai.messages=mtnSplitMessages(guarded);
+  }
+  return ai;
+}
+// Sends one reply: `before` messages → photos / video → `after` messages, each a separate WhatsApp
+// message with a short typing pause (env.MOUNTAINEERS_GAP_MS fixes the pause, e.g. 0 in tests).
+// A photo or video that can't be fetched is skipped — the chat carries on without it.
+async function mtnDeliver(env,c,clientId,convId,plan){
+  const fixed=env.MOUNTAINEERS_GAP_MS??null;
+  const wait=ms=>ms>0?new Promise(r=>setTimeout(r,ms)):null;
+  const say=async list=>{
+    const gaps=mtnPauses(list,{fixed});
+    for(const [i,m] of list.entries()){ await wait(i?gaps[i]:0); await engineSendChatwootReply(env,c,clientId,convId,m); }
+  };
+  await say(plan.before||[]);
+  let sent=0;
+  for(const item of plan.media||[]){
+    await wait(Number(fixed??700));
+    if(await taSendPackageMediaItem(env,c,convId,{...item,caption:''}).catch(()=>false))sent++;
+  }
+  if((plan.after||[]).length){ await wait(Number(fixed??1500)); await say(plan.after); }
+  return sent;
+}
+// Travel Settings → Chat Style "Mountaineers". null when the style is off, for opt-out words or
+// media, or once the chat is with the team (unless the customer greets again to start a new trip).
+// {turn} for a reply; {introAction} to hand the chat over at once.
+export async function engineHandleMountaineers(env,c,clientId,state,phone,userText,mediaType){
+  if(!mtnIsStyle(c)||mediaType!=='text')return null;
+  const text=String(userText||'').trim();
+  if(!text||ENGINE_OPT_OUT_WORDS.includes(text.toLowerCase()))return null;
+  const convId=state.convId;
+  if(!convId)return null;
+  const lang=engineScriptLang(text)||engineSessionLanguage(state?.activeHistory,text,c.language||'en')||c.language||'en';
+  const human=c.handover_enabled!=='No';
+  const agency=mtnAgencyName(c);
+  const knownName=mtnKnownName(state);
+  if(human&&mtnWantsHuman(text)){
+    await mtnClear(env,clientId,phone);
+    return {introAction:{text:'Talk to a human',intent:'WANTS_HUMAN',customerLanguage:lang}};
+  }
+  let st=await mtnLoad(env,clientId,phone).catch(()=>null);
+  const restart=mtnIsRestart(text);
+  const handedOver=state.stage==='human_handover'||state.lead?.Handover==='Yes';
+  if(!st&&handedOver&&!restart)return null;
+  const fresh=!st||restart;
+  if(fresh)st=mtnStart();
+  const packages=ltLiveAgencyEnabled(c)||taResolveTable(c,'packages')?(await taReadRecords(env,c,clientId,'packages').catch(()=>[])).filter(p=>p?.name&&mtnPkgId(p)):[];
+  const step=mtnMissing(st,{knownName})[0]||'';
+  let messages=[],wantsMedia=mtnWantsMedia(text),newDestination=false;
+  // A bare "hi" to start: the greeting, no AI needed.
+  if(fresh&&restart){
+    messages=mtnGreeting(agency,{name:knownName});
+  }else{
+    const ai=c.lt_flyindo_ai===false?null:await mtnAiTurn(env,c,st,text,{state,packages,agency,lang,knownName}).catch(()=>null);
+    if(ai?.handover&&human){
+      await mtnClear(env,clientId,phone);
+      return {introAction:{text:'Talk to a human',intent:'WANTS_HUMAN',customerLanguage:lang}};
+    }
+    const plain=mtnReadPlain(text,{packages,step});
+    const details=ai?{...plain,...Object.fromEntries(Object.entries(ai).filter(([k,v])=>['destination','pkgId','date','adults','kids','name'].includes(k)&&v))}:plain;
+    const r=mtnApply(st,details,{packages});
+    st=r.state;newDestination=r.newDestination;
+    if(ai?.sendMedia)wantsMedia=true;
+    if(ai)messages=ai.messages;
+    else{
+      const ack=newDestination?[`${st.destination}, nice choice 🙌`]:Object.keys(details).length?['Got it 👍']:[];
+      messages=[...(fresh?mtnGreeting(agency,{name:knownName}).slice(0,2):[]),...ack,...mtnAskNext(st,{knownName})];
+      if(!messages.length)messages=['Got it 👍'];
+    }
+  }
+  st.turns=(Number(st.turns)||0)+1;
+  // Photos & video: the first time a place with a matching package comes up, or when asked for.
+  const pkg=st.pkgId?packages.find(p=>mtnPkgId(p)===st.pkgId):(st.destination?mtnMatchPackage(packages,st.destination):null);
+  const media=pkg&&((newDestination&&!st.mediaSent.includes(mtnPkgId(pkg)))||wantsMedia)?mtnMediaItems(pkg):[];
+  if(media.length)st.mediaSent=[...new Set([...st.mediaSent,mtnPkgId(pkg)])];
+  const base={route:'travel_mountaineers',next:state.stage||'new',preserveCrmStage:true,lang,serviceCategory:'Package',historyUserText:text,
+    qualAnswers:{...(state.qualAnswers||{}),...mtnQualAnswers(st)},...(st.name&&!knownName?{leadFields:{Name:st.name}}:{})};
+  // Everything in: "let me check", then the team takes the chat.
+  if(!mtnMissing(st,{knownName}).length){
+    await mtnClear(env,clientId,phone);
+    const done=[...messages.filter(m=>!/\?\s*$/.test(m)).slice(0,2),...mtnDoneMessages(st,{knownName})].slice(0,5);
+    // Photos first when the place came up in this same message, then the wrap-up.
+    const plan=media.length?{before:[mtnMediaIntro(st.destination)],media,after:done}:{before:done,media:[],after:[]};
+    const textOut=[...plan.before,...plan.after].join('\n');
+    return {turn:{...base,route:'human',next:'human_handover',preserveCrmStage:false,intent:'BOOKING',text:textOut,
+      tripRequest:{complete:true,notes:mtnSummaryNotes(st)},
+      deliver:async()=>{await mtnDeliver(env,c,clientId,convId,plan);await engineSendHandoverLabel(c,convId);return null;}}};
+  }
+  await mtnSave(env,clientId,phone,st);
+  const plan=mtnPlan(messages,{media,destination:st.destination});
+  const textOut=[...plan.before,...(media.length?[`[${media.length} photo${media.length===1?'':'s'}/video]`]:[]),...plan.after].join('\n');
+  return {turn:{...base,text:textOut,...(st.destination?{tripRequest:{complete:false}}:{}),
+    deliver:async()=>{await mtnDeliver(env,c,clientId,convId,plan);return null;}}};
 }
 
 // ── Airindia chat style (airindia-flow.js): greeting + Menu → Booking → "Travel Details" form →
@@ -35948,11 +36079,15 @@ export async function engineHandoverSilenceTurn(env, c, clientId, body, state, p
   // Hillora: once the stay details are in (and so handed over) the bot is silent for that guest
   // until the handover lifts (2 days, above), whatever the handover-silence setting says.
   const hillora=!healthcare && !configured && !greetingOnly && !resortsV1 && !destRouted && handedOver && hilloraIsStyle(c);
-  if(!healthcare && !configured && !greetingOnly && !resortsV1 && !destRouted && !hillora) return null;
+  // Travel Settings → Chat Style "Mountaineers": once the trip details are in (and so handed over)
+  // the team has the chat and the bot stays silent — a fresh "hi" starts a new trip (below).
+  const mountaineers=!healthcare && !configured && !greetingOnly && !resortsV1 && !destRouted && !hillora && handedOver && mtnIsStyle(c)
+    && !mtnIsRestart(text);
+  if(!healthcare && !configured && !greetingOnly && !resortsV1 && !destRouted && !hillora && !mountaineers) return null;
   await engineCollectLeadWithoutReply(env, c, clientId, body, state, parsed, text);
   // A Baby Care customer changing their order still updates it.
   if(configured) await engineSilentBabyCareOrderUpdate(env, c, clientId, parsed.phone, text, state.lead, ctx);
-  const reason=healthcare?'healthcare-handover-5h':greetingOnly?'greeting-only':destRouted?'destination-routed':resortsV1?'resorts-v1-booked':hillora?'hillora-handover':'handed-over';
+  const reason=healthcare?'healthcare-handover-5h':greetingOnly?'greeting-only':destRouted?'destination-routed':resortsV1?'resorts-v1-booked':hillora?'hillora-handover':mountaineers?'mountaineers-handover':'handed-over';
   await logEngineSkip(env,clientId,parsed.phone,parsed.convId,reason,`stage ${state.stage||''} — message saved to Chats, no bot reply`);
   return json({ok:true,skipped:reason,lead_collected:true});
 }
@@ -37740,6 +37875,16 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         return json({ok:true,route:flowTurn.turn.route,sent:c.bot_reply_disabled!=='Yes'});
       }
       if(flowTurn?.introAction){introAction=flowTurn.introAction;userText=introAction.text;}
+    }
+    // Travel Settings → Chat Style "Mountaineers": human-like chat — short separate messages, no
+    // buttons, package photos & video — runs before the menu and every AI path.
+    if(!introAction){
+      const mtnTurn=await engineHandleMountaineers(env,c,clientId,state,phone,userText,mediaType).catch(e=>{reportOpsError(env,'Mountaineers chat failed',e,{clientId}).catch(()=>{});return null;});
+      if(mtnTurn?.turn){
+        await enginePersistFirstGreetingTurn(env,c,clientId,state,mtnTurn.turn.historyUserText||userText,messageId,isNewLead,mtnTurn.turn,startMs,mediaType,ctx);
+        return json({ok:true,route:mtnTurn.turn.route,sent:c.bot_reply_disabled!=='Yes'});
+      }
+      if(mtnTurn?.introAction){introAction=mtnTurn.introAction;userText=introAction.text;}
     }
     // Travel Settings → Chat Style "Flyindo": the guided, buttons-only booking flow replaces
     // answering — it runs before the menu and every AI path.

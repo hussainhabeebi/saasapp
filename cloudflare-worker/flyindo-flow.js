@@ -30,7 +30,10 @@ export const GREETING_STYLE='greeting';
 export const RESORTS_V1_STYLE='resorts_v1';
 // Chat Style "Airindia": menu → booking → Travel Details form → checkout on the portal (airindia-flow.js).
 export const AIRINDIA_STYLE='airindia';
-export const CHAT_STYLES=[FLYINDO_STYLE,GREETING_STYLE,RESORTS_V1_STYLE,AIRINDIA_STYLE];
+// Chat Style "Mountaineers": human-like chat, short messages, no buttons, package photos & video
+// (mountaineers-flow.js).
+export const MOUNTAINEERS_STYLE='mountaineers';
+export const CHAT_STYLES=[FLYINDO_STYLE,GREETING_STYLE,RESORTS_V1_STYLE,AIRINDIA_STYLE,MOUNTAINEERS_STYLE];
 export const GREETING_TEXT_MAX=1000;
 export const FLYINDO_MAX_DESTINATIONS=10;
 export const FLYINDO_MAX_DAYS_AHEAD=550;   // ~18 months
