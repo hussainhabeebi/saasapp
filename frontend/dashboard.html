@@ -7146,7 +7146,7 @@ const _CACHE_TTL=300000; // 5 min
    full rows, unioned with every key seen before (LEAD_COLS_KEY) so a column that happens to be
    empty on all of the newest leads isn't dropped for older ones. If a fields request is rejected
    it falls back to fetching every column, i.e. the old behaviour. */
-const LEADS_FIRST_PAGE=100, LEADS_PAGE=1000, LEADS_FETCH_MAX=20000;
+const LEADS_FIRST_PAGE=100, LEADS_PAGE=1000, LEADS_FETCH_MAX=20000, LEADS_FIRST_TIMEOUT_MS=20000;
 // Transcripts are only bulk-loaded for the newest leads (they are MBs at scale); older ones load on
 // open via ensureLeadConvHistory.
 const LEADS_CONV_MAX=5000;
@@ -7326,7 +7326,15 @@ async function loadAll(silent=false, force=false){
   // 2. Fetch fresh data in background — newest page first, then the rest without transcripts
   const fetchStartedAt=Date.now();
   try{
-    const first=await ncGet(_leadsListUrl(`limit=${LEADS_FIRST_PAGE}`));
+    // First page without transcripts (ConvHistory is MBs at scale and Home doesn't need it to
+    // paint) — hydrateConvHistory below fills them in afterwards. With no known column list yet
+    // (first ever load on this device) it asks for every field, as before. A time limit, so a slow
+    // server ends in a "tap to retry" instead of skeletons that never go away.
+    const slim=_slimLeadFields([]);
+    const firstParams=(slim.length?`fields=${encodeURIComponent(slim.join(','))}&`:'')+`limit=${LEADS_FIRST_PAGE}`;
+    let first;
+    try{ first=await ncGet(_leadsListUrl(firstParams), {timeout:LEADS_FIRST_TIMEOUT_MS}); }
+    catch(e){ if(!slim.length||e?.name==='TimeoutError'||e?.name==='AbortError') throw e; first=await ncGet(_leadsListUrl(`limit=${LEADS_FIRST_PAGE}`), {timeout:LEADS_FIRST_TIMEOUT_MS}); }
     if(gen!==_leadsLoadGen) return;
     const head=first.list||[];
     let list=head;
@@ -7368,7 +7376,31 @@ async function loadAll(silent=false, force=false){
     // moves LastMsgAt/UpdatedAt), so refetch them all in that case — same freshness as the old
     // single request, just no longer blocking the first render.
     hydrateConvHistory(_convSig!=='' && _convSig!==_leadsSignature(allLeads));
-  }catch(e){console.error(e);}
+    _homeLoadFailed(false);
+  }catch(e){
+    console.error(e);
+    if(gen===_leadsLoadGen && !allLeads.length) _homeLoadFailed(true);
+  }
+}
+// Leads couldn't be loaded and nothing is on screen: the Home skeletons become a retry message
+// (instead of grey bars forever), and one automatic retry is scheduled.
+let _homeRetryTimer=null;
+function _homeLoadFailed(failed){
+  clearTimeout(_homeRetryTimer);
+  const msg=$id('homeLoadError');
+  if(!failed){ if(msg) msg.remove(); return; }
+  const body=document.querySelector('#pageHome .home-body');
+  if(body && !msg){
+    body.insertAdjacentHTML('afterbegin', `<div id="homeLoadError" class="section-card" style="margin-bottom:18px;text-align:center;padding:18px">
+      <div style="font-weight:600;margin-bottom:6px">Leads are taking too long to load</div>
+      <div style="color:var(--muted);font-size:13px;margin-bottom:12px">The server is slow right now. New messages are still being saved — they'll appear here once it answers.</div>
+      <button class="btn-ghost" onclick="$id('homeLoadError')?.remove();loadAll(false,true)">↻ Try again</button></div>`);
+  }
+  for(const id of ['activityFeed','homeStaffPerf','homeFollowUps','funnelChart']){
+    const el=$id(id); if(el && el.querySelector('.sk')) el.innerHTML='<div style="color:var(--muted);font-size:13px;text-align:center;padding:14px">Couldn\'t load yet</div>';
+  }
+  if($id('hUpdated')) $id('hUpdated').textContent='Could not load leads — retrying…';
+  _homeRetryTimer=setTimeout(()=>{ if(!allLeads.length && !document.hidden) loadAll(true,true); }, 30000);
 }
 
 // Fills ConvHistory in on every lead that doesn't have it yet (or on all of them, with refresh).
