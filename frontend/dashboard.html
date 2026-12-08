@@ -559,6 +559,38 @@ tr:hover td{background:#FAFCFB}
 .kb-card{background:var(--card);border-radius:var(--r-sm);padding:13px;cursor:grab;transition:box-shadow .15s,transform .15s;user-select:none;box-shadow:var(--shadow)}
 .kb-card:active{cursor:grabbing}
 .kb-card.dragging{opacity:.5;transform:rotate(2deg);box-shadow:var(--shadow-md)}
+/* 🗂 Deal stage board beside the Leads list (leads-board.js) — desktop only */
+#leadsSideBoard{display:none}
+@media(min-width:1200px){
+  #leadsListView.lb-split{display:grid;grid-template-columns:minmax(460px,1fr) minmax(0,1.15fr);align-items:start}
+  #leadsListView.lb-split>.page-pad{padding-right:10px;min-width:0}
+  #leadsListView.lb-split #leadsSideBoard{display:flex;flex-direction:column;position:sticky;top:8px;height:calc(100vh - 120px);margin:0 28px 16px 8px;background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);min-width:0;overflow:hidden}
+}
+.lb-hd{display:flex;align-items:center;gap:8px;padding:10px 12px 4px;flex-wrap:wrap}
+.lb-title{font-family:var(--disp);font-weight:700;font-size:14px;flex:1;min-width:0}
+.lb-sub{font-weight:500;font-size:12px;color:var(--muted);margin-left:4px}
+.lb-tools{display:flex;gap:6px}
+.lb-hint{font-size:11px;color:var(--muted);padding:0 12px 8px}
+.lb-cols{display:flex;gap:8px;overflow-x:auto;padding:0 12px 12px;flex:1;min-height:0}
+.lb-col{width:190px;min-width:190px;background:var(--bg);border-radius:var(--r-sm);display:flex;flex-direction:column;min-height:0;transition:opacity .15s}
+.lb-col.lb-dim{opacity:.55}
+.lb-col.lb-on{outline:2px solid var(--accent);outline-offset:-2px}
+.lb-col.over{background:var(--accent-soft);outline:2px dashed var(--accent);opacity:1}
+.lb-col-hd{display:flex;align-items:center;justify-content:space-between;gap:6px;border:0;background:none;padding:8px 8px 4px;font-family:var(--disp);font-size:12px;font-weight:700;cursor:pointer;text-align:left;color:inherit}
+.lb-col-hd:hover .lb-col-name{text-decoration:underline}
+.lb-col-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lb-col-val{font-size:11px;color:var(--accent-ink);font-weight:600;padding:0 8px 4px}
+.lb-col-body{display:flex;flex-direction:column;gap:6px;padding:4px 8px 8px;overflow-y:auto;flex:1;min-height:40px}
+.lb-card{background:var(--card);border-radius:var(--r-sm);padding:8px 9px;cursor:grab;box-shadow:var(--shadow);user-select:none;font-size:12px}
+.lb-card.has-origin{box-shadow:inset 3px 0 0 var(--o),var(--shadow)}
+.lb-card.dragging,.lead-item.dragging{opacity:.5}
+.lb-card.lb-active,.lead-item.lb-active{outline:2px solid var(--accent);outline-offset:-2px}
+.lb-name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lb-meta{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:4px}
+.lb-val{font-size:10px;color:var(--accent-ink);font-weight:600}
+.lb-idle{font-size:10px;color:#92400e;background:#fef3c7;border-radius:8px;padding:1px 6px}
+.lb-owner{font-size:10px;color:var(--muted);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lb-more{border:1px dashed var(--line);background:none;border-radius:var(--r-sm);padding:6px;font-size:11px;color:var(--muted);cursor:pointer}
 .kb-name{font-weight:600;font-size:13px;margin-bottom:4px}
 .kb-phone{font-family:var(--mono);font-size:10px;color:var(--muted)}
 .kb-meta{display:flex;align-items:center;gap:6px;margin-top:8px;flex-wrap:wrap}
@@ -2159,6 +2191,7 @@ const ROLES = {
           <button class="btn btn-secondary btn-sm leads-view-btn" id="leadsViewModePipeline" onclick="setLeadsViewMode('pipeline')">🗂 Pipeline</button>
           <button class="btn btn-secondary btn-sm leads-view-btn" id="leadsViewModeAnalyst" onclick="setLeadsViewMode('analyst')" title="AI Data Analyst &amp; Business Intelligence">🧠 AI Analyst</button>
           <button class="btn btn-secondary btn-sm leads-view-btn" id="leadsViewModeSplits" onclick="setLeadsViewMode('splits')" title="Location &amp; Product split — see where leads come from and what they want">📍 Splits</button>
+          <button class="btn btn-secondary btn-sm" id="leadsSideBoardShow" style="display:none" onclick="lbToggle(true)" title="Show the deal stage board beside the list">🗂 Show board</button>
           <button class="btn btn-sm" style="background:#0F2C4C;color:#fff;margin-left:auto" onclick="buildPowerDialerQueue()" title="Power dial all callback leads">📞 Power Dial</button>
         </div>
       </div>
@@ -2293,6 +2326,8 @@ const ROLES = {
             <div id="leadsTable" style="display:none;overflow-x:auto"></div>
           </div>
         </div>
+        <!-- 🗂 Deal stage board beside the list — desktop only, see leads-board.js -->
+        <aside id="leadsSideBoard" aria-label="Deal stage board"></aside>
       </div>
 
       <div id="leadsPipelineView" style="display:none">
@@ -7362,6 +7397,7 @@ async function loadAll(silent=false, force=false){
     renderHome();
     pdTryRestore(); // restore power dialer if Android killed the tab during a call
     if(!hadLeads) _rerenderVisibleLeads();
+    if(typeof lbRefresh==='function') lbRefresh(); // 🗂 side board shows fresh stages without redrawing the list
     $id('hUpdated').textContent='Updated '+new Date().toLocaleTimeString()
       +(_leadsTotal>list.length?` · showing newest ${list.length.toLocaleString()} of ${_leadsTotal.toLocaleString()} leads`:'');
     // Transcripts carried over from the last hydrate go stale once anything changed (a new message
@@ -9784,6 +9820,7 @@ function renderLeadsList(){
   const filtered=sortLeadsForView(applyLeadsViewFilter(allLeads));
   renderLeadsFilterOptions();
   _leadsLastFiltered=filtered; renderLeadsSelectShortcuts();
+  if(typeof lbRefresh==='function') lbRefresh(); // 🗂 side board follows the list's filters
 
   const el=$id('leadsList');
   if(!filtered.length){
@@ -9807,7 +9844,7 @@ function renderLeadsList(){
     const attemptBadge=leadAttemptBadge(l);
     const callDoneBadge=leadCallDoneBadge(l);
     const mtgBadge=leadMeetingBadge(l);
-    return `<div class="lead-item ${leadOriginClass(l)}" onclick="openDetail(${l.Id})">
+    return `<div class="lead-item ${leadOriginClass(l)}${l.Id===window._lbActiveId?' lb-active':''}" draggable="true" ondragstart="lbDragStart(event,${l.Id})" ondragend="lbDragEnd(event)" onclick="openDetail(${l.Id})">
       <input type="checkbox" class="bulk-chk" data-id="${l.Id}" ${_bulkSelectedLeadIds.has(l.Id)?'checked':''} onclick="toggleBulkSelect(${l.Id},event)" style="margin-right:2px;align-self:flex-start;margin-top:14px">
       <div class="li-avatar">${initials}</div>
       <div class="li-body">
@@ -10174,6 +10211,7 @@ function renderLeadsTable(){
   renderLeadsFilterOptions();
   const filtered=sortLeadsForView(applyLeadsViewFilter(allLeads));
   _leadsLastFiltered=filtered; renderLeadsSelectShortcuts();
+  if(typeof lbRefresh==='function') lbRefresh(); // 🗂 side board follows the list's filters
   const el=$id('leadsTable');
   if(!filtered.length){
     el.innerHTML=_leadsActiveView==='needs_action'
@@ -10202,7 +10240,7 @@ function renderLeadsTable(){
     const needsCallback=leadNeedsCallback(l);
     const attemptBadge=leadAttemptBadge(l);
     const callDoneBadge=leadCallDoneBadge(l);
-    return `<tr class="${leadOriginClass(l)}" onclick="openDetail(${l.Id})">
+    return `<tr class="${leadOriginClass(l)}" draggable="true" ondragstart="lbDragStart(event,${l.Id})" ondragend="lbDragEnd(event)" onclick="openDetail(${l.Id})">
       <td class="td-chk" onclick="event.stopPropagation()"><input type="checkbox" class="bulk-chk" data-id="${l.Id}" ${_bulkSelectedLeadIds.has(l.Id)?'checked':''} onclick="toggleBulkSelect(${l.Id},event)"></td>
       <td class="lead-ref lead-ref-list" style="white-space:nowrap">${leadRef(l)}</td>
       <td class="td-name">${esc(leadDisplayName(l)||'Unknown')}${leadOriginBadge(l)}${typeof tcChipsHTML==='function'?tcChipsHTML(l):''}</td>
@@ -27189,6 +27227,7 @@ async function deleteHospBooking(id){
 <script src="ads-report.js?v=4"></script>
 <script src="people-contacts.js?v=4"></script>
 <script src="inbox-pro-ui.js?v=6"></script>
+<script src="leads-board.js?v=1"></script>
 <script>
 
 /* ── PWA install prompt ──
