@@ -589,16 +589,34 @@ const NC_TIMEOUT_READ_MS=25000, NC_TIMEOUT_WRITE_MS=45000, NC_CLIENT_LOOKUP_MS=6
 // Now, once NocoDB has timed out or been unreachable, calls fail at once (503) for NC_UNHEALTHY_MS; one probe every
 // NC_PROBE_MS still goes through to notice recovery. The "down" mark is shared between Worker
 // instances through KV, so each new instance doesn't pay one more full timeout to find out.
+// Breaker tuning (2026-12-08, later): one slow request (a heavy report, a big list) used to open the
+// breaker for every account for a full minute, so saves and bot steps failed with 503 while NocoDB
+// itself was healthy. Now it opens only after NC_TRIP_FAILS failures within NC_TRIP_WINDOW_MS with
+// no success in between; any answer resets the count. A failed probe while open re-opens at once.
 const NC_PROBE_MS=15000, NC_SHARED_CHECK_MS=10000, NC_DOWN_KV_KEY='nocodb_down_until';
-let _ncUnhealthyUntil=0, _ncLastProbe=0, _ncSharedCheckedAt=0;
+const NC_TRIP_FAILS=3, NC_TRIP_WINDOW_MS=30000;
+let _ncUnhealthyUntil=0, _ncLastProbe=0, _ncSharedCheckedAt=0, _ncFails=[];
 export function ncIsUnhealthy(){ return _ncUnhealthyUntil>Date.now(); }
-export function _resetNcHealth(){ _ncUnhealthyUntil=0; _ncLastProbe=0; _ncSharedCheckedAt=0; }
+export function _resetNcHealth(){ _ncUnhealthyUntil=0; _ncLastProbe=0; _ncSharedCheckedAt=0; _ncFails=[]; }
 function ncMarkDown(env){
   _ncUnhealthyUntil=Date.now()+NC_UNHEALTHY_MS;
+  _ncLastProbe=Date.now();   // first probe after NC_PROBE_MS
   const kv=env?.MATRI_CACHE;
   if(kv) kv.put(NC_DOWN_KV_KEY, String(_ncUnhealthyUntil), {expirationTtl:Math.ceil(NC_UNHEALTHY_MS/1000)+60}).catch(()=>{});
 }
+// One failed call: open the breaker only once failures repeat (or a probe fails while it is open).
+function ncNoteFailure(env, wasOpen, why){
+  const now=Date.now();
+  _ncFails=_ncFails.filter(t=>now-t<NC_TRIP_WINDOW_MS);
+  _ncFails.push(now);
+  if(wasOpen || _ncFails.length>=NC_TRIP_FAILS){
+    if(!wasOpen) console.error('[nocodb] circuit OPEN for', NC_UNHEALTHY_MS, 'ms after', _ncFails.length, 'failures in', NC_TRIP_WINDOW_MS, 'ms; last:', why);
+    _ncFails=[];
+    ncMarkDown(env);
+  }
+}
 function ncMarkUp(env){
+  _ncFails=[];
   if(!_ncUnhealthyUntil) return;
   _ncUnhealthyUntil=0;
   const kv=env?.MATRI_CACHE;
@@ -612,13 +630,16 @@ async function ncSharedDownCheck(env){
   if(until>_ncUnhealthyUntil) _ncUnhealthyUntil=until;
 }
 const ncFastFail=()=>new Response(JSON.stringify({msg:'NocoDB is not answering right now (circuit open) — try again shortly'}), {status:503, headers:{'Content-Type':'application/json'}});
+export const _ncHttpForTest=(...a)=>ncHttp(...a);
 async function ncHttp(url, init={}, timeoutMs, env=null){
   await ncSharedDownCheck(env);
-  if(ncIsUnhealthy()){
+  const wasOpen=ncIsUnhealthy();
+  if(wasOpen){
     if(Date.now()-_ncLastProbe<NC_PROBE_MS) return ncFastFail();
     _ncLastProbe=Date.now();   // this call is the probe
   }
-  const ms=timeoutMs||(String(init.method||'GET').toUpperCase()==='GET'?NC_TIMEOUT_READ_MS:NC_TIMEOUT_WRITE_MS);
+  const method=String(init.method||'GET');
+  const ms=timeoutMs||(method.toUpperCase()==='GET'?NC_TIMEOUT_READ_MS:NC_TIMEOUT_WRITE_MS);
   try{
     const r=await fetchWithTimeout(url, init, ms);
     // Any answer, even an error, means NocoDB is reachable: only waiting is what the breaker saves.
@@ -626,11 +647,14 @@ async function ncHttp(url, init={}, timeoutMs, env=null){
     return r;
   }
   catch(e){
-    ncMarkDown(env);
+    const where=method+' '+String(url).split('?')[0];
     if(e?.name==='AbortError'){
-      console.error('[nocodb] no answer within', ms, 'ms:', String(init.method||'GET'), String(url).split('?')[0]);
+      console.error('[nocodb] no answer within', ms, 'ms:', where);
+      ncNoteFailure(env, wasOpen, `timeout ${ms} ms ${where}`);
       return new Response(JSON.stringify({msg:`NocoDB did not answer within ${ms} ms`}), {status:504, headers:{'Content-Type':'application/json'}});
     }
+    console.error('[nocodb] request failed:', where, String(e?.message||e));
+    ncNoteFailure(env, wasOpen, `${String(e?.message||e)} ${where}`);
     throw e;
   }
 }
@@ -1622,7 +1646,7 @@ async function handleAdminNocodbPassthrough(request, env, upstreamPath){
     method,
     headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
     body
-  });
+  }, undefined, env);
   // Admin edits always go to NocoDB; ⚡ Fast Leads clients get the change mirrored into D1.
   if(hasBody) await ldAfter(env, LD_DEPS, `${upstreamPath}${qs?'?'+qs:''}`, method, body, r);
   if(r.ok && hasBody) await cmAfterClientWrite(env, upstreamPath, method, body);
@@ -3523,7 +3547,7 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
       method,
       headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
       body
-    });
+    }, undefined, env);
   }catch(e){
     if(!copyable) throw e;
     console.error('[nocodb] passthrough read failed:', e.message);
@@ -3555,7 +3579,7 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
   // created on this base) → save the row as the dashboard sent it.
   if(!r.ok && unstampedBody!==null){
     body=unstampedBody;
-    r=await ncHttp(`${env.NOCODB_BASE}/${upstream}`, {method, headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'}, body});
+    r=await ncHttp(`${env.NOCODB_BASE}/${upstream}`, {method, headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'}, body}, undefined, env);
   }
   if(!ldHit){ await ldAfter(env, LD_DEPS, upstream, method, body, r); r=await ldOverlay(env, LD_DEPS, upstream, method, r); }
   // An account whose Catalogue is still being copied into D1: its writes are mirrored there too.
