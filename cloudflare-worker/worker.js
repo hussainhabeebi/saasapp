@@ -160,7 +160,6 @@ const PLAN_TIER_AED_LEGACY_PRICES = { standard:[19900], business_intelligence:[2
 // Plan-only features (Dec 2026). A client with no/unknown plan_tier (legacy, unlimited) and a
 // client created before the Dec 2026 price change keep every feature they had.
 const PLAN_FEATURE_TIERS = {
-  voice_to_voice:['marketing_pro'],                              // voice note answered with a voice note
   travel_supplier_api:['business_intelligence','marketing_pro'], // TripJack / Riya / Akbar / Custom API / POOMAS / SerpApi
 };
 function planAllowsFeature(c, feature){
@@ -33724,9 +33723,24 @@ async function engineSendChatwootAudioReply(env, c, clientId, convId, audioBuf, 
 // every language this engine can detect (e.g. Arabic customers, common in this product's UAE
 // client base, get a normal text reply instead of voice, not a mistranslated/unsupported one).
 // Endpoint, header, request/response shape, and this language list have been checked against
-// Sarvam's current docs (docs.sarvam.ai) and confirmed correct for bulbul:v2.
+// Sarvam's docs (docs.sarvam.ai) at the time, for bulbul:v2 — now bulbul:v3 (ENGINE_TTS_MODEL).
 const ENGINE_TTS_LANG_MAP={en:'en-IN', ml:'ml-IN', hi:'hi-IN', ta:'ta-IN', te:'te-IN', kn:'kn-IN', bn:'bn-IN', gu:'gu-IN', mr:'mr-IN', pa:'pa-IN', or:'od-IN'};
-const ENGINE_TTS_SPEAKER='anushka'; // bulbul:v2's default female voice — 'meera' (previously used here) isn't a valid bulbul:v2 speaker, which made every real Sarvam call fail
+const ENGINE_TTS_SPEAKER='anushka'; // female voice; if the model doesn't know it, the retry below drops it (Sarvam's default voice)
+// Sarvam retired bulbul:v2 in Dec 2026 ("Model 'bulbul:v2' has been deprecated. Please use
+// 'bulbul:v3' instead." — every voice reply went out as text). Override with env.SARVAM_TTS_MODEL.
+const ENGINE_TTS_MODEL='bulbul:v3';
+// Sarvam rejected a voice request (HTTP 400/422): the next, simpler request to try, or null.
+// The model it names as the replacement → that model; else no speaker (Sarvam's default voice);
+// else no sample rate. The Opus codec always stays — WhatsApp voice notes need Ogg/Opus.
+export function engineSarvamTtsRetryBody(body, status, errText=''){
+  if(status!==400 && status!==422) return null;
+  const msg=String(errText||'');
+  const named=msg.match(/use\s+'([^']+)'\s+instead/i)?.[1];
+  if(named && named!==body.model) return {...body, model:named};
+  if('speaker' in body) { const {speaker, ...rest}=body; return rest; }
+  if('speech_sample_rate' in body) { const {speech_sample_rate, ...rest}=body; return rest; }
+  return null;
+}
 
 // Real TTS call — env.SARVAM_API_KEY (Worker secret, see wrangler.toml). Returns a decoded audio
 // ArrayBuffer, or null on any failure so callers fall back to text. Text is capped defensively —
@@ -33753,14 +33767,23 @@ async function engineSarvamTts(env, text, targetLangCode, clientApiKey='', reque
   const controller=requestTimeoutMs?new AbortController():null;
   const timer=controller?setTimeout(()=>controller.abort(),requestTimeoutMs):null;
   try{
-    const r=await engineFetchWithRetry('https://api.sarvam.ai/text-to-speech', {
-      method:'POST',
-      headers:{'api-subscription-key':apiKey, 'Content-Type':'application/json'},
-      body:JSON.stringify({text:text.slice(0,500), target_language_code:targetLangCode, speaker:ENGINE_TTS_SPEAKER, model:'bulbul:v2', speech_sample_rate:16000, output_audio_codec:'opus'}),
-      ...(controller?{signal:controller.signal}:{})
-    });
+    let reqBody={text:text.slice(0,500), target_language_code:targetLangCode, speaker:ENGINE_TTS_SPEAKER, model:String(env.SARVAM_TTS_MODEL||ENGINE_TTS_MODEL), speech_sample_rate:16000, output_audio_codec:'opus'};
+    let r, bodyText='';
+    for(let tries=0; ; tries++){
+      r=await engineFetchWithRetry('https://api.sarvam.ai/text-to-speech', {
+        method:'POST',
+        headers:{'api-subscription-key':apiKey, 'Content-Type':'application/json'},
+        body:JSON.stringify(reqBody),
+        ...(controller?{signal:controller.signal}:{})
+      });
+      if(r.ok) break;
+      bodyText=await r.text().catch(()=>'');
+      const next=tries<3?engineSarvamTtsRetryBody(reqBody, r.status, bodyText):null;
+      if(!next) break;
+      console.warn('[TTS] Sarvam refused', r.status, bodyText.slice(0,200), '— retrying with', JSON.stringify({model:next.model, speaker:next.speaker||'(default)', speech_sample_rate:next.speech_sample_rate||'(default)'}));
+      reqBody=next;
+    }
     if(!r.ok){
-      const bodyText=await r.text().catch(()=>'');
       engineTtsFail(`Sarvam voice HTTP ${r.status}: ${bodyText.slice(0,200)}`);
       await reportOpsError(env, 'engineSarvamTts — Sarvam API returned non-OK', new Error(`HTTP ${r.status}: ${bodyText.slice(0,500)}`), {targetLangCode});
       return null;
@@ -35270,29 +35293,32 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
   // reply sent as 2-3 short messages with typing between them (split switch). Photo captions stay whole.
   const bp=bpConfig(c);
   if(bp.read_typing) await engineBpPauseBeforeReply(env, c, convId, finalText);
-  // Settings → Voice: a voice note is answered with a voice note (engineLiveVoiceAudio — cache,
+  // Settings → Voice: a voice note is answered with a voice note on every plan (engineLiveVoiceAudio — cache,
   // then Sarvam with the client's own key only; no client key → text). Replies with a photo or buttons stay
   // text, and so does anything Sarvam can't produce within 10 seconds.
   if(mediaType==='voice'){
     let textWhy='';
-    if(imageUrl) textWhy='Reply has a photo — sent as text';
-    else if(quickReplies && quickReplies.length) textWhy='Reply has buttons — sent as text';
-    else if(!planAllowsFeature(c, 'voice_to_voice')) textWhy='Voice-to-Voice is not in this plan — sent as text';
-    else{
+    // A reply with buttons or a photo: the voice note goes first, then the same reply as usual
+    // (text with its buttons / the photo with its caption) so the customer can still tap or see it.
+    // Before, these went as text only — and most answers carry "Ask another question / Talk to our
+    // team" buttons, so voice notes almost never got a voice reply.
+    const alsoSend=imageUrl?'photo':(quickReplies && quickReplies.length)?'buttons':'';
+    {
       const voiceStart=Date.now();
       const voice=await engineLiveVoiceAudio(env, c, clientId, finalText, langCode||c.language||'en');
       const voiceMs=Date.now()-voiceStart;
       textWhy='Voice not ready within 10 seconds (or unsupported language) — sent as text';
       if(voice?.audio){
-        const caption=voice.fullTextToo?'':engineExtractLinkPriceCaption(finalText);
+        const caption=(voice.fullTextToo||alsoSend)?'':engineExtractLinkPriceCaption(finalText);
         const sentVoice=await engineSendChatwootAudioReply(env, c, clientId, convId, voice.audio, caption, null)
           .catch(e=>{ reportOpsError(env,'voice reply send failed — sending text',e,{clientId}).catch(()=>{}); return false; });
         botTrace(c,'voice_reply',{provider:voice.provider, key:voice.keySource||'', sent:!!sentVoice});
         if(sentVoice){
-          await voiceLogEvent(env, c, clientId, convId, 'voice_reply', {text:finalText, provider:voice.provider, ms:voiceMs, detail:voice.fullTextToo?'Long answer — short voice note plus the full text':''});
+          const both=alsoSend==='buttons'?'Voice note plus the text with its buttons':alsoSend==='photo'?'Voice note plus the photo':voice.fullTextToo?'Long answer — short voice note plus the full text':'';
+          await voiceLogEvent(env, c, clientId, convId, 'voice_reply', {text:finalText, provider:voice.provider, ms:voiceMs, detail:both});
           await botLogReply(env, c, clientId, convId, finalText, {kind:'voice'});
-          engineBpRememberSent(convId, finalText);
-          if(!voice.fullTextToo) return true;
+          // The text that follows is the same answer — it must not be dropped as "already sent".
+          if(!voice.fullTextToo && !alsoSend){ engineBpRememberSent(convId, finalText); return true; }
           textWhy='';
         }else textWhy='Voice note could not be sent — sent as text';
       }
@@ -35300,7 +35326,7 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
     if(textWhy && ENGINE_TTS_LAST_ERROR.at>=Date.now()-15000 && /^Voice not ready/.test(textWhy)) textWhy=`${ENGINE_TTS_LAST_ERROR.why} — sent as text`;
     if(textWhy && !String(c.sarvam_api_key||'').trim()) textWhy='No Sarvam key saved in Settings → Voice — sent as text';
     if(textWhy) await voiceLogEvent(env, c, clientId, convId, 'text_reply', {text:finalText, detail:textWhy});
-    await logEngineSkip(env, clientId, BOT_TRACES.get(c)?.turn?.phone||null, convId, 'voice-reply', textWhy||'Voice note sent').catch(()=>{});
+    await logEngineSkip(env, clientId, BOT_TRACES.get(c)?.turn?.phone||null, convId, 'voice-reply', textWhy||(alsoSend?`Voice note sent, then the ${alsoSend==='photo'?'photo':'text with its buttons'}`:'Voice note sent')).catch(()=>{});
   }
   if(bp.split_messages && !imageUrl){
     // 🧠 Understand previous answers: a part that repeats an earlier part, or a message this chat
