@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { opsClientIdOf, opsFingerprint, opsTemplateParam, opsAlertText, opsHealthResult, opsDigestText, OPS_HEALTH_FAIL, OPS_WA_TEMPLATE } from './ops-events.js';
+import { opsClientIdOf, opsFingerprint, opsTemplateParam, opsAlertText, opsHealthResult, opsDigestText, OPS_HEALTH_FAIL, OPS_WA_TEMPLATE, CLIENT_HEALTH_WA_TEMPLATE, opsReportDueDay, clientHealthParams, clientHealthText } from './ops-events.js';
 
 test('client id comes from whichever key the caller used', ()=>{
   assert.equal(opsClientIdOf({clientId:12}), 12);
@@ -84,4 +84,33 @@ test('Health Check includes the platform errors check, reading this client\'s ro
   const sel=binds.find(([sql])=>/SELECT .* FROM ops_events/.test(sql));
   assert.equal(sel[1][0], 77);
   assert.equal((await check.fn({}, {Id:77})).status, 'off');
+});
+
+test('morning report is due from 08:00 to 11:00 UAE time (UTC+4) and names the UAE date', ()=>{
+  assert.equal(opsReportDueDay(new Date('2026-12-08T03:59:00Z')), '');        // 07:59 UAE
+  assert.equal(opsReportDueDay(new Date('2026-12-08T04:00:00Z')), '2026-12-08'); // 08:00 UAE
+  assert.equal(opsReportDueDay(new Date('2026-12-08T06:59:00Z')), '2026-12-08'); // 10:59 UAE
+  assert.equal(opsReportDueDay(new Date('2026-12-08T07:00:00Z')), '');        // 11:00 UAE
+  assert.equal(opsReportDueDay(new Date('2026-12-07T20:30:00Z')), '');        // 00:30 UAE next day
+});
+
+test('client report: template params match the template and carry platform errors', ()=>{
+  const report={status:'fail', totals:{passed:10, failed:1, warnings:2}, results:[
+    {label:'WhatsApp (Meta)', status:'fail', detail:'Token expired'}, {label:'Chatwoot', status:'warn', detail:'No inboxes'}, {label:'Resend', status:'ok'}]};
+  const args={clientName:'Acme Travels (#12)', report, errors:3, errorKinds:['Chat send failed']};
+  const ps=clientHealthParams(args);
+  assert.equal(ps.length, (CLIENT_HEALTH_WA_TEMPLATE.body.match(/\{\{\d\}\}/g)||[]).length);
+  assert.equal(ps.length, CLIENT_HEALTH_WA_TEMPLATE.example.length);
+  assert.equal(ps[0], 'Acme Travels (#12)');
+  assert.match(ps[1], /Critical/);
+  assert.equal(ps[2], '10 passed, 1 failed, 2 warning(s)');
+  assert.equal(ps[3], '3 (Chat send failed)');
+  assert.match(ps[4], /^WhatsApp \(Meta\): Token expired; Chatwoot: No inboxes$/);
+  for(const p of ps) assert.ok(!/[\n\t]/.test(p));
+  const t=clientHealthText(args);
+  assert.match(t, /Daily health report — Acme Travels \(#12\)/);
+  assert.match(t, /Platform errors \(24 h\): 3 \(Chat send failed\)/);
+  assert.ok(t.indexOf('❌ WhatsApp')<t.indexOf('⚠️ Chatwoot'));
+  const none=clientHealthParams({clientName:'New Co (#5)'});
+  assert.equal(none[1], 'Not checked'); assert.equal(none[3], '0'); assert.equal(none[4], 'none');
 });
