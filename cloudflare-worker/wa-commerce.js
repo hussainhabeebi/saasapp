@@ -30,6 +30,8 @@
 //   ensureEcomOrderFields(env, tableId), resolveMetaCredentials, verifyMetaWebhookSignature,
 //   hmacSignB64, shopifyFetch, resolveImageUrl, reportOpsError, sendChatwootNote(env, c, convId, text) }
 
+import {BSHOP_BUTTONS,babyShopText,babyShopSummaryText,babyShopConfirmedText,babyShopShippedText,babyShopNextStep,babyShopStepPrompt,babyShopIsOpen} from './ecom-babyshop.js';
+
 export const WA_SHOP_GRAPH='https://graph.facebook.com/v21.0';
 export const WA_SHOP_CONFIG_FIELD='wa_shop_config';
 export const WA_SHOP_TOKEN_FIELD='wa_shop_catalog_token';
@@ -57,6 +59,10 @@ export function waShopConfig(c){
     // Optional growth features (Nov 2026) — all off until the merchant switches them on.
     first_catalog:cfg.first_catalog===true, ads_on:cfg.ads_on===true, broadcast_on:cfg.broadcast_on===true,
     ad_map:waShopCleanAdMap(cfg.ad_map),
+    // Guided checkout (Dec 2026, Baby Care): welcome photo + buttons → catalogue → cart → details →
+    // Order Summary (Confirm / Cancel & Reorder) → pay → confirmed → shipped. See ecom-babyshop.js.
+    guided_checkout:cfg.guided_checkout===true, welcome_image:String(cfg.welcome_image||''),
+    pay_within_mins:Math.max(0, Math.min(10080, Math.round(num(cfg.pay_within_mins))))||0,
   };
 }
 // Products to show in WhatsApp: Leadvyne-synced ones, else the Meta catalog's own items.
@@ -191,15 +197,18 @@ export function waShopOrderSummary(order, lines){
   return `🛒 *Order ${order.order_id}*\n${lines.map(l=>`• ${l.quantity} × ${l.title} — ${cur}${(l.price*l.quantity).toLocaleString('en-IN')}`).join('\n')}\n*Total: ${cur}${Number(order.total).toLocaleString('en-IN')}*`;
 }
 // India-only WhatsApp Pay "Review and pay" message for an Ecom order.
-export function waShopPaymentPayload(to, order, lines, {gateway='razorpay', configName=''}={}){
+export function waShopPaymentPayload(to, order, lines, {gateway='razorpay', configName='', body='', expiresInMins=0, now=Date.now()}={}){
   const paise=v=>Math.round(num(v)*100);
+  // Meta takes an expiry between 5 minutes and 30 days out.
+  const mins=Math.max(0, Math.round(num(expiresInMins)));
+  const expiration=mins>=5?{timestamp:String(Math.floor(now/1000)+mins*60), description:'This order has expired'}:null;
   return {messaging_product:'whatsapp', recipient_type:'individual', to:digits(to), type:'interactive', interactive:{
-    type:'order_details', body:{text:`Thanks for your order! Tap below to review and pay ${order.currency==='INR'?'₹':order.currency+' '}${Number(order.total).toLocaleString('en-IN')}.`},
+    type:'order_details', body:{text:String(body||'').slice(0,1024)||`Thanks for your order! Tap below to review and pay ${order.currency==='INR'?'₹':order.currency+' '}${Number(order.total).toLocaleString('en-IN')}.`},
     action:{name:'review_and_pay', parameters:{
       reference_id:order.order_id, type:'physical-goods', currency:order.currency||'INR',
       payment_settings:[{type:'payment_gateway', payment_gateway:{type:gateway, configuration_name:configName}}],
       total_amount:{value:paise(order.total), offset:100},
-      order:{status:'pending', items:lines.map(l=>({retailer_id:l.product_id?RID_PREFIX+l.product_id:l.sku||l.title, name:String(l.title).slice(0,60), amount:{value:paise(l.price), offset:100}, quantity:l.quantity})),
+      order:{status:'pending', ...(expiration?{expiration}:{}), items:lines.map(l=>({retailer_id:l.product_id?RID_PREFIX+l.product_id:l.sku||l.title, name:String(l.title).slice(0,60), amount:{value:paise(l.price), offset:100}, quantity:l.quantity})),
         subtotal:{value:paise(order.total), offset:100}, tax:{value:0, offset:100}},
     }},
   }};
@@ -380,7 +389,9 @@ async function handleConfig(request, env, deps){
   if('payment_config' in b) patch.payment_config=String(b.payment_config||'').trim().slice(0,100);
   if('send_in_chat' in b) patch.send_in_chat=!!b.send_in_chat;
   if('inbox_id' in b) patch.inbox_id=digits(b.inbox_id);
-  for(const k of ['first_catalog','ads_on','broadcast_on']) if(k in b) patch[k]=b[k]===true;
+  for(const k of ['first_catalog','ads_on','broadcast_on','guided_checkout']) if(k in b) patch[k]=b[k]===true;
+  if('welcome_image' in b){ const u=String(b.welcome_image||'').trim(); if(u&&!/^https:\/\/\S+$/.test(u)) return deps.json({error:'The welcome photo must be an https:// link to an image.'}, 400); patch.welcome_image=u.slice(0,500); }
+  if('pay_within_mins' in b) patch.pay_within_mins=Math.max(0, Math.min(10080, Math.round(num(b.pay_within_mins))));
   if('ad_map' in b) patch.ad_map=waShopCleanAdMap(b.ad_map);
   if('chatwoot_webhook_url' in b){ const u=String(b.chatwoot_webhook_url||'').trim(); if(u&&!/^https:\/\//.test(u)) return deps.json({error:'The Chatwoot webhook URL must start with https://'}, 400); patch.chatwoot_webhook_url=u; }
   if((patch.payment_mode||waShopConfig(c).payment_mode)==='whatsapp_pay'&&!(patch.payment_config??waShopConfig(c).payment_config))
@@ -662,6 +673,13 @@ async function handleCart(env, deps, c, cr, m, name){
     const r=await deps.ncFetch(env, `api/v2/tables/${ordersTable}/records`, {method:'POST', body:order});
     if(!r.ok) await deps.reportOpsError(env, 'wa shop cart → Ecom order', new Error(`HTTP ${r.status}`), {clientId:c.Id, ref:order.order_id});
   }
+  // Guided checkout: details step by step, then the Order Summary — payment comes after Confirm.
+  if(cfg.guided_checkout){
+    let rowId=0;
+    if(ordersTable){ const row=await findOrder(env, deps, c, ordersTable, order.order_id); rowId=row?.Id||0; }
+    await waShopGuidedStartCheckout(env, deps, c, cr, {order, lines, rowId, profileName:name});
+    return;
+  }
   const summary=waShopOrderSummary(order, lines);
   if(cfg.payment_mode==='whatsapp_pay'&&cfg.payment_config){
     const pay=await sendWa(cr, waShopPaymentPayload(order.customer_phone, order, lines, {gateway:cfg.gateway, configName:cfg.payment_config}));
@@ -680,13 +698,178 @@ async function handlePayment(env, deps, c, cr, st, pay){
   const r=await deps.ncFetch(env, `api/v2/tables/${ordersTable}/records?where=${encodeURIComponent(`(client_id,eq,${c.Id})~and(order_id,eq,${pay.ref})`)}&limit=1`);
   const row=((await r.json().catch(()=>({})))?.list||[])[0];
   if(!row) return;
+  // Guided checkout: the customer's open checkout for this order (the WhatsApp number that ordered).
+  const waTo=digits(st.recipient_id||row.customer_phone);
+  const guided=waShopConfig(c).guided_checkout?await waShopCheckoutGet(env, c.Id, waTo):null;
+  const isGuided=!!guided&&guided.order_ref===pay.ref;
   if(pay.paid){
-    await deps.ncFetch(env, `api/v2/tables/${ordersTable}/records`, {method:'PATCH', body:{Id:row.Id, status:'processing', notes:`${row.notes||''} Paid on WhatsApp${pay.method?` (${pay.method})`:''}${pay.txn?` · txn ${pay.txn}`:''}.`.trim()}});
-    if(row.customer_phone) await sendWa(cr, {messaging_product:'whatsapp', to:digits(row.customer_phone), type:'text', text:{body:`✅ Payment received for order ${pay.ref}. Thank you! We'll let you know when it ships.`}});
+    await deps.ncFetch(env, `api/v2/tables/${ordersTable}/records`, {method:'PATCH', body:{Id:row.Id, status:'processing', payment_method:'WhatsApp Pay', notes:`${row.notes||''} Paid on WhatsApp${pay.method?` (${pay.method})`:''}${pay.txn?` · txn ${pay.txn}`:''}.`.trim()}});
+    if(isGuided){
+      await sendWa(cr, textPayload(waTo, babyShopConfirmedText(guided)));
+      await waShopCheckoutSave(env, c.Id, waTo, {...guided, stage:'done', paid_at:new Date().toISOString()});
+    }
+    else if(row.customer_phone) await sendWa(cr, {messaging_product:'whatsapp', to:digits(row.customer_phone), type:'text', text:{body:`✅ Payment received for order ${pay.ref}. Thank you! We'll let you know when it ships.`}});
+  }else if(isGuided){
+    await sendWa(cr, textPayload(waTo, `⚠️ The payment for order ${pay.ref} didn't go through. Please try again from the *Review and pay* message above 💳`));
   }else if(row.customer_phone){
     await sendWa(cr, {messaging_product:'whatsapp', to:digits(row.customer_phone), type:'text', text:{body:`⚠️ The payment for order ${pay.ref} didn't go through. You can try again from the payment message above, or reply "COD" for cash on delivery.`}});
   }
 }
+
+/* ── Guided checkout (ecom-babyshop.js) ─────────────────────────────────────────────────────────
+   State: one row per (client, WhatsApp number) in D1 wa_shop_checkout — the open order, the details
+   given so far and the step being asked. The engine (worker.js engineBabyShopTurn) reads it for every
+   customer message; the cart and payment webhooks above write it. */
+const textPayload=(to, body)=>({messaging_product:'whatsapp', recipient_type:'individual', to:digits(to), type:'text', text:{body:String(body).slice(0,4096), preview_url:true}});
+// Reply buttons (max 3, titles ≤ 20), with an optional photo on top.
+export function waShopButtonsPayload(to, body, buttons, {imageUrl='', footer=''}={}){
+  const list=(buttons||[]).slice(0,3).map(b=>({type:'reply', reply:{id:String(b.value).slice(0,256), title:String(b.title).slice(0,20)}}));
+  return {messaging_product:'whatsapp', recipient_type:'individual', to:digits(to), type:'interactive', interactive:{
+    type:'button', ...(imageUrl?{header:{type:'image', image:{link:imageUrl}}}:{}), body:{text:String(body).slice(0,1024)},
+    ...(footer?{footer:{text:String(footer).slice(0,60)}}:{}), action:{buttons:list}}};
+}
+// "View catalogue" — the whole catalog behind one button (WhatsApp catalog_message).
+export function waShopCatalogMessagePayload(to, body, thumbnailRid=''){
+  return {messaging_product:'whatsapp', recipient_type:'individual', to:digits(to), type:'interactive', interactive:{
+    type:'catalog_message', body:{text:String(body).slice(0,1024)},
+    action:{name:'catalog_message', ...(thumbnailRid?{parameters:{thumbnail_product_retailer_id:String(thumbnailRid)}}:{})}}};
+}
+
+async function ensureCheckoutTable(env){
+  if(!env?.DB) return false;
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS wa_shop_checkout (client_id INTEGER NOT NULL, phone TEXT NOT NULL, data_json TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (client_id, phone))`).run().catch(()=>{});
+  return true;
+}
+export async function waShopCheckoutGet(env, clientId, phone){
+  if(!await ensureCheckoutTable(env)) return {};
+  const row=await env.DB.prepare(`SELECT data_json FROM wa_shop_checkout WHERE client_id=? AND phone=?`).bind(Number(clientId), digits(phone)).first().catch(()=>null);
+  try{ return JSON.parse(row?.data_json||'{}')||{}; }catch(e){ return {}; }
+}
+export async function waShopCheckoutSave(env, clientId, phone, data){
+  if(!await ensureCheckoutTable(env)) return false;
+  const at=new Date().toISOString();
+  await env.DB.prepare(`INSERT INTO wa_shop_checkout (client_id, phone, data_json, updated_at) VALUES (?,?,?,?) ON CONFLICT(client_id, phone) DO UPDATE SET data_json=excluded.data_json, updated_at=excluded.updated_at`)
+    .bind(Number(clientId), digits(phone), JSON.stringify({...data, updated_at:at}).slice(0, 20000), at).run();
+  return true;
+}
+
+async function findOrder(env, deps, c, ordersTable, ref){
+  const r=await deps.ncFetch(env, `api/v2/tables/${ordersTable}/records?where=${encodeURIComponent(`(client_id,eq,${c.Id})~and(order_id,eq,${ref})`)}&limit=1`);
+  return ((await r.json().catch(()=>({})))?.list||[])[0]||null;
+}
+async function patchOrder(env, deps, c, ctx, fields){
+  const t=await deps.ecomResolveTable(env, c.Id, 'orders');
+  if(!t) return false;
+  const id=ctx.order_row_id||(await findOrder(env, deps, c, t, ctx.order_ref))?.Id;
+  if(!id) return false;
+  const r=await deps.ncFetch(env, `api/v2/tables/${t}/records`, {method:'PATCH', body:{Id:id, ...fields}});
+  if(!r.ok) await deps.reportOpsError?.(env, 'wa shop guided order update', new Error(`HTTP ${r.status}`), {clientId:c.Id, ref:ctx.order_ref}).catch(()=>{});
+  return r.ok;
+}
+function guidedCreds(deps, c, inboxId=''){
+  const cfg=waShopConfig(c);
+  return deps.resolveMetaCredentials(c, inboxId?{inbox_id:inboxId}:cfg.inbox_id?{inbox_id:cfg.inbox_id}:{});
+}
+// Sends one payload to the customer on the shop's WhatsApp number. {ok, error}
+export async function waShopGuidedSend(env, deps, client, payload, {inboxId=''}={}){
+  const c=await withCatalogToken(env, client);
+  const cr=guidedCreds(deps, c, inboxId);
+  if(!cr?.wa_token||!cr.wa_phone_id) return {ok:false, error:'WhatsApp is not connected for this number.'};
+  const r=await sendWa(cr, payload);
+  if(!r.ok) await deps.reportOpsError?.(env, `wa shop guided send (${payload?.interactive?.type||payload?.type})`, new Error(r.error), {clientId:c.Id}).catch(()=>{});
+  return r;
+}
+
+// Cart in → order details step by step (asked by the engine from here on).
+async function waShopGuidedStartCheckout(env, deps, c, cr, {order, lines, rowId, profileName}){
+  const to=order.customer_phone;
+  const prev=await waShopCheckoutGet(env, c.Id, to);
+  // A cart sent while an earlier one was still open replaces it (the earlier order is cancelled).
+  if(babyShopIsOpen(prev)&&prev.order_ref&&prev.order_ref!==order.order_id)
+    await patchOrder(env, deps, c, prev, {status:'cancelled', notes:'Replaced by a newer WhatsApp cart.'}).catch(()=>{});
+  // Details already given on an earlier order are kept, so a repeat customer only confirms.
+  const keep=k=>String(prev?.[k]||'').trim();
+  const ctx={order_ref:order.order_id, order_row_id:rowId||0, lines:lines.map(l=>({title:l.title, quantity:l.quantity, price:l.price, sku:l.sku, product_id:l.product_id})),
+    total:order.total, currency:order.currency, wa_phone:to, profile_name:profileName||'', name:keep('name'), phone:keep('phone'), address:keep('address'), pincode:keep('pincode'), cart_at:new Date().toISOString()};
+  ctx.stage=babyShopNextStep(ctx);
+  await waShopCheckoutSave(env, c.Id, to, ctx);
+  await sendWa(cr, textPayload(to, babyShopText('cart', {count:lines.reduce((s,l)=>s+num(l.quantity),0), total:order.total, currency:order.currency})));
+  const step=babyShopStepPrompt(ctx, {waPhone:to});
+  const r=await sendWa(cr, step.buttons.length?waShopButtonsPayload(to, step.text, step.buttons):textPayload(to, step.text));
+  if(!r.ok) await deps.reportOpsError?.(env, 'wa shop guided first step', new Error(r.error), {clientId:c.Id, ref:order.order_id}).catch(()=>{});
+}
+
+// Explore Products → the catalog ("View catalogue"), else the product list. {ok, text}
+export async function waShopGuidedExplore(env, deps, client, phone, {inboxId='', body=''}={}){
+  const c=await withCatalogToken(env, client);
+  const cfg=waShopConfig(c);
+  const text=body||babyShopText('explore');
+  if(!cfg.catalog_id) return {ok:false, error:'No catalog linked.'};
+  const cr=guidedCreds(deps, c, inboxId);
+  if(!cr?.wa_token||!cr.wa_phone_id) return {ok:false, error:'WhatsApp is not connected for this number.'};
+  const products=await catalogProducts(env, deps, c, cfg).catch(()=>[]);
+  const thumb=products[0]?waShopRetailerId(products[0]):'';
+  let r=await sendWa(cr, waShopCatalogMessagePayload(phone, text, thumb));
+  if(!r.ok){
+    const list=waShopProductListPayload(phone, cfg.catalog_id, products, {header:'Our collection', body:text});
+    if(list) r=await sendWa(cr, list);
+  }
+  if(!r.ok) await deps.reportOpsError?.(env, 'wa shop guided catalogue', new Error(r.error), {clientId:c.Id}).catch(()=>{});
+  return {ok:r.ok, text, error:r.error};
+}
+
+// Confirm Order → details onto the Ecom order, then WhatsApp Pay or cash on delivery. {ctx, text}
+export async function waShopGuidedConfirm(env, deps, client, phone, ctx, {inboxId=''}={}){
+  const c=await withCatalogToken(env, client);
+  const cfg=waShopConfig(c);
+  // customer_phone stays the WhatsApp number that ordered (chat links, shipped message); a different
+  // contact number for the courier goes on the address.
+  const contact=digits(ctx.phone), waNum=digits(ctx.wa_phone||phone);
+  const address=[ctx.address, ctx.pincode&&!String(ctx.address||'').includes(ctx.pincode)?`PIN ${ctx.pincode}`:'',
+    contact&&contact!==waNum?`Contact: +${contact}`:''].filter(Boolean).join(' — ');
+  const base={customer_name:ctx.name||'', customer_phone:waNum, delivery_address:address.slice(0,500)};
+  const cr=guidedCreds(deps, c, inboxId);
+  if(cfg.payment_mode==='whatsapp_pay'&&cfg.payment_config&&cr?.wa_token){
+    await patchOrder(env, deps, c, ctx, {...base, notes:`WhatsApp cart — details confirmed, waiting for payment.`});
+    const mins=cfg.pay_within_mins;
+    const payBody=`Please make the payment${mins?` within ${mins} mins`:''} 👇
+Order ${ctx.order_ref} · ${(ctx.lines||[]).length} item${(ctx.lines||[]).length===1?'':'s'}`;
+    const order={order_id:ctx.order_ref, total:ctx.total, currency:ctx.currency||'INR'};
+    const r=await sendWa(cr, waShopPaymentPayload(phone, order, ctx.lines||[], {gateway:cfg.gateway, configName:cfg.payment_config, body:payBody, expiresInMins:mins}));
+    if(r.ok) return {ctx:{...ctx, stage:'pay', confirmed_at:new Date().toISOString()}, text:payBody, sent:true};
+    await deps.reportOpsError?.(env, 'wa shop guided payment message', new Error(r.error), {clientId:c.Id, ref:ctx.order_ref}).catch(()=>{});
+    // Payment message refused → fall through to cash on delivery rather than leave the order hanging.
+  }
+  await patchOrder(env, deps, c, ctx, {...base, status:'processing', payment_method:'Cash on delivery', notes:'WhatsApp cart — confirmed by the customer (cash on delivery).'});
+  return {ctx:{...ctx, stage:'done', confirmed_at:new Date().toISOString(), cod:true}, text:babyShopConfirmedText(ctx, {cod:true}), sent:false};
+}
+
+// Cancel & Reorder → the order is cancelled and the catalogue is sent again.
+export async function waShopGuidedCancel(env, deps, client, phone, ctx, {inboxId=''}={}){
+  const c=await withCatalogToken(env, client);
+  if(ctx.order_ref) await patchOrder(env, deps, c, ctx, {status:'cancelled', notes:'Cancelled by the customer on WhatsApp (Cancel & Reorder).'});
+  const text=babyShopText('cancelled', {ctx});
+  const r=await waShopGuidedExplore(env, deps, c, phone, {inboxId, body:text});
+  return {ctx:{...ctx, stage:'cancelled', cancelled_at:new Date().toISOString()}, text, sent:r.ok};
+}
+
+// Ecom → Orders: an order from the guided WhatsApp shop set to Shipped → "Your order is on the way".
+// Only free-form inside WhatsApp's 24-hour window; outside it Meta refuses and staff are told why.
+export async function waShopGuidedShipped(env, deps, client, order){
+  const c=await withCatalogToken(env, client);
+  const cfg=waShopConfig(c);
+  if(!cfg.guided_checkout||String(order?.taken_by||'')!==WA_SHOP_TAKEN_BY) return {ok:false, skipped:true};
+  const to=digits(order.customer_phone);
+  if(!to) return {ok:false, error:'The order has no phone number.'};
+  const ctx=await waShopCheckoutGet(env, c.Id, to);
+  // Delivered to the WhatsApp number that ordered (it can differ from the contact number given).
+  const waTo=ctx.order_ref===order.order_id&&ctx.wa_phone?digits(ctx.wa_phone):to;
+  const text=babyShopShippedText({tracking:order.tracking_number||'', invoice:order.invoice_no||'', url:order.tracking_url||'', ref:order.order_id||''});
+  const r=await waShopGuidedSend(env, deps, c, textPayload(waTo, text));
+  if(r.ok&&ctx.order_ref===order.order_id) await waShopCheckoutSave(env, c.Id, waTo, {...ctx, stage:'shipped', shipped_at:new Date().toISOString()}).catch(()=>{});
+  return {ok:r.ok, error:r.error, text};
+}
+export {BSHOP_BUTTONS as WA_SHOP_GUIDED_BUTTONS};
 
 // Daily: keep price, stock and photos in the WhatsApp catalog in step with Ecom Products.
 export async function waShopDailySync(env, deps, client){
@@ -754,7 +937,8 @@ export function waShopInboundPlan(cfg, {isNewLead=false, adId='', channel='whats
     const hit=(cfg.ad_map||[]).find(x=>x.ad_id===ad);
     if(hit) return {kind:hit.kind==='category'?'ad_category':'ad_product', target:hit.target, label:hit.label||hit.target, ad_id:ad};
   }
-  if(cfg.first_catalog&&isNewLead) return {kind:'first_catalog'};
+  // Guided checkout sends its own welcome (Explore Products → catalogue) — no catalog on top of it.
+  if(cfg.first_catalog&&isNewLead&&!cfg.guided_checkout) return {kind:'first_catalog'};
   return null;
 }
 // Engine hook (worker.js handleEngineWebhook, next to the welcome video): sends the planned

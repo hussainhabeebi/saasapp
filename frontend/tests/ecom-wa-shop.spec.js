@@ -187,3 +187,25 @@ test('optional extras: all off by default; first-reply catalog, ad → product, 
   expect(new Set(sends.map(c => c.body.run_id)).size).toBe(1);
   expect(sends[0].body.template).toBe('new_arrivals');
 });
+
+test('guided checkout: off by default; switch on, save the welcome photo and pay-within time; warns without cart orders', async ({ page }) => {
+  const calls = await boot(page, { status: statusFor({ catalog_id: '555', linked_at: '2026-12-01T00:00:00Z', synced_at: '2026-12-01T00:00:00Z', synced_count: 8 }) });
+  await expect(page.locator('#wsGuided')).not.toBeChecked();
+  await expect(page.locator('#wsDoneGuided')).toHaveText('');
+
+  await page.locator('#wsGuided').locator('xpath=..').locator('.toggle-slider').click();
+  await expect(page.locator('#wsGuided')).toBeChecked();
+  expect(calls.find(c => c.path === '/ecom/wa-shop/config' && 'guided_checkout' in c.body).body).toEqual({ guided_checkout: true });
+  await expect(page.locator('#wsDoneGuided')).toContainText('switch on step 3');
+
+  await page.locator('#wsWelcomeImage').fill('http://not-secure/logo.jpg');
+  await page.locator('#wsStepGuided').getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('#wsMsgGuided')).toContainText('https://');
+
+  await page.locator('#wsWelcomeImage').fill('https://cdn.example.com/logo.jpg');
+  await page.locator('#wsPayWithin').fill('1800');
+  await page.locator('#wsStepGuided').getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('#wsMsgGuided')).toHaveText('✓ Saved');
+  expect(calls.filter(c => c.path === '/ecom/wa-shop/config').at(-1).body).toEqual({ welcome_image: 'https://cdn.example.com/logo.jpg', pay_within_mins: 1800 });
+  await expect(page.locator('#wsWelcomeImage')).toHaveValue('https://cdn.example.com/logo.jpg');
+});

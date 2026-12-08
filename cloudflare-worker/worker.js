@@ -28,7 +28,8 @@ import {aiReplyGate,aiReplyEnrollNew,aiReleaseChannel,aiCanTurnOnChannel,aiReply
 import {accLedgerHandleRoute,accLedgerRunDaily,accLedgerOnExpenseCreated,accLedgerOnPaymentLinkPaid} from './accounting-ledger.js';
 import {shopifySyncHandleRoute,shopifySyncOnWebhook,SHOPIFY_SYNC_WEBHOOK_TOPICS,shopifySettings,shopifyEcomProductPlan,shopifyEcomOrderPlan,shopifyFlowVariants,shopifyFlowOrders} from './shopify-sync.js';
 import {shopFlowParse,shopFlowIsGreeting,shopFlowIsTrackRequest,shopFlowOrderNumber,shopFlowIsPurchaseIntent,shopFlowInStock,shopFlowMoney,shopFlowMenuItems,shopFlowFindCategory,shopFlowCategoryProducts,shopFlowFindProduct,shopFlowProductHandle,shopFlowSizeOptions,shopFlowMatchOption,shopFlowCartLink,shopFlowProductCaption,shopFlowPhoneKey,shopFlowOrderSummary,shopFlowCustomerOrders,shopFlowProductId} from './shopify-flow.js';
-import {waShopHandleRoute,waShopMaybeSendCatalog,waShopDailySync,waShopLoadClient,waShopOnInbound,WA_SHOP_CONFIG_FIELD} from './wa-commerce.js';
+import {waShopProcessWebhook,waShopHandleRoute,waShopMaybeSendCatalog,waShopDailySync,waShopLoadClient,waShopOnInbound,WA_SHOP_CONFIG_FIELD,waShopConfig,waShopCheckoutGet,waShopCheckoutSave,waShopGuidedSend,waShopGuidedExplore,waShopGuidedConfirm,waShopGuidedCancel,waShopGuidedShipped,waShopButtonsPayload,WA_SHOP_TAKEN_BY} from './wa-commerce.js';
+import {BSHOP_BUTTONS,babyShopDecide,babyShopText,babyShopStepPrompt,babyShopIsOpen,babyShopItemLines,babyShopMoney} from './ecom-babyshop.js';
 import {chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd} from './chats-v2.js';
 import {ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipState,ipMediaUrl,ipPrimaryChanging,ipDirectConvFor} from './inbox-pro.js';
 // Inbox Pro: answers Chatwoot API calls for Leadvyne-direct WhatsApp conversations (a reserved id
@@ -11032,6 +11033,22 @@ async function ecomBulkWrite(env, tableId, method, rows){
 
 // The orders table predates Shopify, so its two Shopify columns are created on first use.
 const _ecomShopifyOrderFieldsEnsured=new Set();
+// Guided WhatsApp shop: Track ID / Invoice No / tracking link for the "on the way" message.
+const ECOM_ORDER_SHIP_FIELDS=['tracking_number','invoice_no','tracking_url'];
+const _ecomShipFieldsEnsured=new Set();
+async function ensureEcomOrderShipFields(env, tableId){
+  if(_ecomShipFieldsEnsured.has(tableId)) return;
+  const r=await ncFetch(env, `api/v2/meta/tables/${tableId}/fields`);
+  if(!r.ok) return;
+  const names=new Set(((await r.json().catch(()=>({})))?.list||[]).map(f=>f.title));
+  let ok=true;
+  for(const title of ECOM_ORDER_SHIP_FIELDS){
+    if(names.has(title)) continue;
+    const cr=await ncFetch(env, `api/v2/meta/tables/${tableId}/fields`, {method:'POST', body:{title, uidt:'SingleLineText'}});
+    if(!cr.ok) ok=false;
+  }
+  if(ok) _ecomShipFieldsEnsured.add(tableId);
+}
 async function ensureEcomShopifyOrderFields(env, tableId){
   if(_ecomShopifyOrderFieldsEnsured.has(tableId)) return;
   const r=await ncFetch(env, `api/v2/meta/tables/${tableId}/fields`);
@@ -13399,6 +13416,7 @@ async function handleEcomUpdate(request, env, kind){
         Object.assign(fields, ecomAssignFields(c, to, staff.taken_by));
       }
     }
+    if(ECOM_ORDER_SHIP_FIELDS.some(k=>k in fields)) await ensureEcomOrderShipFields(env, tableId);
     // Baby Care: staff confirming a chat draft (draft → pending/received/…) took that order.
     const was=String(existing.status||'').toLowerCase(), now=String(fields.status||'').toLowerCase();
     if(was==='draft' && now && now!=='draft' && now!=='cancelled' && !existing.taken_by){
@@ -13418,7 +13436,16 @@ async function handleEcomUpdate(request, env, kind){
   // which ones this particular save actually touched.
   if(kind==='products' && r.ok) await engineMemoryIndexProduct(env, clientId, {...existing, ...fields, Id:id});
   if(kind==='products' && r.ok) await kvDelEcomProducts(env, clientId);
-  return json(droppedFields.length?{...data, dropped_fields:droppedFields}:data, r.status);
+  // Guided WhatsApp shop: an order from the WhatsApp cart set to Shipped → "Your order is on the way!"
+  let whatsappShipped=null;
+  if(kind==='orders' && r.ok && String(fields.status||'').toLowerCase()==='shipped' && String(existing.status||'').toLowerCase()!=='shipped'
+    && String(existing.taken_by||'')===WA_SHOP_TAKEN_BY){
+    const c=await getClientById(env, clientId);
+    if(c) whatsappShipped=await waShopGuidedShipped(env, WA_SHOP_DEPS, c, {...existing, ...fields}).catch(e=>({ok:false, error:String(e?.message||e)}));
+    if(whatsappShipped?.skipped) whatsappShipped=null;
+  }
+  const out=droppedFields.length?{...data, dropped_fields:droppedFields}:data;
+  return json(whatsappShipped?{...out, whatsapp_shipped:{ok:!!whatsappShipped.ok, error:whatsappShipped.error||''}}:out, r.status);
 }
 
 // Converts a known style/media/link column back to plain text when NocoDB rejected a write to it —
@@ -37612,6 +37639,30 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         return json({ok:true,route:hlTurn.turn.route==='human'?'hillora_handover':'hillora',sent:c.bot_reply_disabled!=='Yes'});
       }
     }
+    // Guided WhatsApp shop (Ecom → 🛍️ WhatsApp Shop → Guided checkout, made for Baby Care): welcome
+    // photo + Explore Products / Talk to an Expert → catalogue → cart → details → Order Summary →
+    // pay → confirmed. A question mid-checkout is answered by the AI below, then the same step is
+    // asked again (state.babyShopCtx → engineBabyShopResume after the answer).
+    if(!introAction && c.industry==='ecommerce' && convId && mediaType==='text' && userText && state.channel!=='instagram'
+      && !ENGINE_OPT_OUT_WORDS.includes(String(userText).toLowerCase().trim())){
+      // A direct-number cart reaches the engine as "🛒 Order: 1× lv_12" — the WhatsApp Shop module
+      // answers it (details step), so the bot only saves it.
+      if(/^🛒 Order:/.test(String(userText)) && waShopConfig(await waShopLoadClient(env, c)).guided_checkout){
+        await engineCollectLeadWithoutReply(env,c,clientId,body,state,parsed,userText);
+        await logEngineSkip(env,clientId,phone,convId,'guided-shop-cart','WhatsApp cart — the shop asks for the delivery details');
+        return json({ok:true,skipped:'guided-shop-cart',lead_collected:true});
+      }
+      const bsTurn=await engineBabyShopTurn(env,c,clientId,state,userText,{inboxId:parsed.inboxId||state.inboxId||''}).catch(e=>{reportOpsError(env,'Guided shop turn failed',e,{clientId}).catch(()=>{});return null;});
+      if(bsTurn?.turn){
+        const leadId=await enginePersistFirstGreetingTurn(env,c,clientId,state,userText,messageId,isNewLead,bsTurn.turn,startMs,mediaType,ctx);
+        if(bsTurn.after) await bsTurn.after(leadId).catch(e=>reportOpsError(env,'Guided shop state save failed',e,{clientId}));
+        return json({ok:true,route:bsTurn.turn.route==='human'?'guided_shop_handover':'guided_shop',sent:c.bot_reply_disabled!=='Yes'});
+      }
+      if(bsTurn?.ai){
+        state.babyShopCtx=bsTurn.ctx;
+        state.waShopSent=[state.waShopSent, bsTurn.note].filter(Boolean).join('\n');
+      }
+    }
     // Sahara (Healthcare sub-style): language → who is messaging → patient / lab / non-patient →
     // Handover cards. Runs here, before menus and greeting intros. null = the regular Healthcare
     // flow and the AI answer this message (in the chosen language, with the Sahara rules).
@@ -40418,7 +40469,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       // that the next turn's classifier reads normally (AFFIRMATIVE / QUESTION respectively) — no
       // new intent handling needed for either. Opt-out via the same bot_config a client already
       // uses for the other handover/objection toggles.
-      const quickReplies=botConfig.quick_reply_buttons_enabled!==false?[
+      const quickReplies=botConfig.quick_reply_buttons_enabled!==false && !state.babyShopCtx?[
         {title:"I'm convinced", value:"Okay, I'm convinced — let's proceed"},
         {title:'Another question', value:'I have another question'},
         {title:'Talk to a human', value:'Talk to a human'},
@@ -40437,6 +40488,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     if(!orderHandledInline && !contactReply && sentText && !['human','drop'].includes(routing.route))
       await engineSendContactAfterAnswer(env, c, clientId, convId, userText, replyLang, ctx).catch(()=>{});
 
+    // Guided WhatsApp shop: the question was answered — now the checkout step it interrupted.
+    if(state.babyShopCtx && sentText && c.bot_reply_disabled!=='Yes' && !routing.isOptOut && !['human','drop'].includes(routing.route))
+      await engineBabyShopResume(env, c, clientId, convId, phone, state, routing).catch(e=>reportOpsError(env, 'Guided shop resume', e, {clientId, convId}));
     // Shopify-style flow: after an AI answer (or a product matched by name), back to the flow.
     const _otherFlowStage=/^(?:order_collect|chat_order|fashion_order_|elec_order_|baby_)/.test(String(routing.next||state.stage||''));
     if(_shopifyFlow && !shopifyFlowHandled && c.bot_reply_disabled!=='Yes' && !routing.isOptOut && !routing.isResub
@@ -48213,6 +48267,9 @@ const CHATS_V2_DEPS={
 // Inbox Pro (inbox-pro.js) — Leadvyne as the main WhatsApp inbox, per client, off by default.
 export const IP_DEPS={
   json, requireSession, getClientById,
+  // 🛍️ WhatsApp Shop on a direct number: carts (order messages) and WhatsApp Pay statuses. On a
+  // Chatwoot number they come through the /wa/shop/webhook relay instead.
+  waShop:async(env, c, body)=>{ const sc=await waShopLoadClient(env, c); const cfg=waShopConfig(sc); if(cfg.carts||cfg.guided_checkout) await waShopProcessWebhook(env, WA_SHOP_DEPS, sc, body); },
   access:(c, email)=>chatsV2Access(c, email),
   agents:c=>chatsV2Agents(c),
   // Credentials of one WhatsApp number (Chatwoot inbox); the account's main number by default.
@@ -50002,6 +50059,103 @@ const SAHARA_SKIP_NOTES={
 // The early Sahara turn (handleEngineWebhook, before menus and greeting intros). Returns
 // {turn, after(leadId)} for enginePersistFirstGreetingTurn, or null when the regular Healthcare
 // flow and the AI answer this message (c._saharaLang carries the chosen language to the prompt).
+// ── Guided WhatsApp shop (ecom-babyshop.js decides, wa-commerce.js keeps the order + talks to Meta) ──
+// Sends a step: text with reply buttons (the photo on top for the welcome) straight to WhatsApp,
+// else through the usual picker (Chatwoot buttons). Returns the options shown, for Chats history.
+async function engineBabyShopSendStep(env, c, shopC, clientId, convId, phone, inboxId, text, buttons, {imageUrl='', deps=WA_SHOP_DEPS}={}){
+  if(!buttons?.length){ await engineSendChatwootReply(env, c, clientId, convId, text); return null; }
+  if(imageUrl){
+    const r=await waShopGuidedSend(env, deps, shopC, waShopButtonsPayload(phone, text, buttons, {imageUrl}), {inboxId}).catch(()=>({ok:false}));
+    if(r.ok){ await botLogReply(env, c, clientId, convId, text, {kind:'buttons'}).catch(()=>{}); return buttons.map(b=>({title:b.title, value:b.value})); }
+  }
+  return engineSendEcomVerifiedPicker(env, c, clientId, convId, phone, text, buttons);
+}
+// What the AI is told when a question comes in mid-checkout (## Just Sent block of the prompt).
+function engineBabyShopAiNote(ctx){
+  const asking={name:'their full name', phone:'their contact number', address:'their delivery address', pincode:'their pincode',
+    confirm:'a tap on Confirm Order or Cancel & Reorder under the Order Summary', pay:'the payment (the Review and pay message)'}[ctx.stage]||'the next checkout step';
+  return `The customer has an open WhatsApp order ${ctx.order_ref||''}: ${babyShopItemLines(ctx).replace(/\n/g,'; ')} — total ${babyShopMoney(ctx.total, ctx.currency)}. We are waiting for ${asking}. Answer their question briefly and helpfully. Do NOT ask for their details, repeat the order summary or ask them to confirm — that step is sent automatically right after your answer.`;
+}
+// deps: WA_SHOP_DEPS (tests pass their own).
+export async function engineBabyShopTurn(env, c, clientId, state, userText, {inboxId='', deps=WA_SHOP_DEPS}={}){
+  const phone=String(state.phone||state.lead?.Phone||'').replace(/\D/g,'');
+  if(!phone) return null;
+  const shopC=await waShopLoadClient(env, c);
+  const cfg=waShopConfig(shopC);
+  if(!cfg.guided_checkout || !cfg.catalog_id) return null;
+  // The team has the chat: the bot stays out of it (as everywhere else).
+  if(state.lead?.Handover==='Yes' || state.stage==='human_handover') return null;
+  const ctx=await waShopCheckoutGet(env, clientId, phone);
+  const a=babyShopDecide({text:userText, ctx, waPhone:phone});
+  if(!a) return null;
+  if(a.type==='ai') return {ai:true, ctx, note:engineBabyShopAiNote(ctx)};
+  const convId=state.convId, brand=String(c.client_name||'').trim();
+  const base={route:'industry_flow', next:state.stage||'new', preserveCrmStage:true, intent:'ORDER', lang:'en', historyUserText:userText};
+  const save=next=>async()=>{ await waShopCheckoutSave(env, clientId, phone, next); };
+  const stepTurn=(next, lead='')=>{
+    const p=babyShopStepPrompt(next, {brand, waPhone:phone});
+    const text=[lead, p.text].filter(Boolean).join('\n\n');
+    return {turn:{...base, text, deliver:()=>engineBabyShopSendStep(env, c, shopC, clientId, convId, phone, inboxId, text, p.buttons, {deps})}, after:save(next)};
+  };
+
+  if(a.type==='welcome'){
+    const text=babyShopText('welcome', {brand});
+    const imageUrl=cfg.welcome_image||String(c.logo_url||c.brand_logo_url||'').trim();
+    return {turn:{...base, intent:'GREETING', text, deliver:()=>engineBabyShopSendStep(env, c, shopC, clientId, convId, phone, inboxId, text, BSHOP_BUTTONS.welcome, {imageUrl:/^https:\/\//.test(imageUrl)?imageUrl:'', deps})},
+      after:save({...ctx, stage:'browse', welcomed_at:new Date().toISOString()})};
+  }
+  if(a.type==='explore'){
+    let text=babyShopText('explore');
+    return {turn:{...base, text, deliver:async()=>{
+      const r=await waShopGuidedExplore(env, deps, shopC, phone, {inboxId, body:text});
+      if(!r.ok) await engineSendChatwootReply(env, c, clientId, convId, c.external_store_link?`${text}\n\n🛍️ ${c.external_store_link}`:text);
+      return null;
+    }}, after:save({...ctx, stage:babyShopIsOpen(ctx)?ctx.stage:'browse'})};
+  }
+  if(a.type==='expert'){
+    const text=babyShopText('expert');
+    return {turn:{...base, route:'human', next:'human_handover', preserveCrmStage:false, intent:'HUMAN', text,
+      deliver:async()=>{ await engineSendChatwootReply(env, c, clientId, convId, text); await engineSendHandoverLabel(c, convId).catch(()=>{}); return null; }}};
+  }
+  if(a.type==='expired'){
+    const text=babyShopText('no_order');
+    return {turn:{...base, text, deliver:()=>engineBabyShopSendStep(env, c, shopC, clientId, convId, phone, inboxId, text, BSHOP_BUTTONS.welcome, {deps})}};
+  }
+  if(a.type==='resume') return stepTurn(ctx, a.greet?babyShopText('welcome_back'):'');
+  if(a.type==='ask'){
+    const next={...ctx, ...a.patch, stage:a.step};
+    return stepTurn(next, a.retry?babyShopText(`${a.step}_retry`):'');
+  }
+  // Confirm / Cancel: the text is only known once the order is updated, so deliver() fills
+  // turn.text (enginePersistFirstGreetingTurn saves it to history after delivering).
+  if(a.type==='confirm' || a.type==='cancel'){
+    let out=null;
+    const turn={...base, intent:a.type==='confirm'?'ORDER_CONFIRMED':'ORDER_CANCELLED', text:''};
+    turn.deliver=async()=>{
+      out=a.type==='confirm'
+        ?await waShopGuidedConfirm(env, deps, shopC, phone, ctx, {inboxId})
+        :await waShopGuidedCancel(env, deps, shopC, phone, ctx, {inboxId});
+      if(!out.sent) await engineSendChatwootReply(env, c, clientId, convId, out.text);
+      turn.text=out.text;
+      return null;
+    };
+    return {turn, after:async()=>{ if(out) await waShopCheckoutSave(env, clientId, phone, out.ctx); }};
+  }
+  return null;
+}
+// After the AI answered a question asked mid-checkout: "Now, back to your order 👇" + that step.
+export async function engineBabyShopResume(env, c, clientId, convId, phone, state, routing){
+  const ctx=state.babyShopCtx;
+  if(!babyShopIsOpen(ctx)) return;
+  const shopC=await waShopLoadClient(env, c);
+  const p=babyShopStepPrompt(ctx, {brand:c.client_name||'', waPhone:phone});
+  // The pay step: the Review and pay message is already on screen — a short reminder, no buttons.
+  const text=ctx.stage==='pay'?p.text:`${babyShopText('resume')}\n\n${p.text}`;
+  const sent=await engineBabyShopSendStep(env, c, shopC, clientId, convId, phone, state.inboxId||'', text, p.buttons);
+  routing.reply=[routing.reply, text].filter(Boolean).join('\n\n');
+  if(Array.isArray(sent) && sent.length) routing.quickReplies=sent;
+}
+
 export async function engineSaharaTurn(env, c, clientId, state, userText, {mediaType='text', mediaUrl='', fileName='', caption=''}={}){
   await saharaEnsureSchema(env);
   const phone=state.phone||state.lead?.Phone||'';
