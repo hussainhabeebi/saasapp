@@ -1085,8 +1085,40 @@ function ncAuthHeaders(extra){ return {'Authorization':'Bearer '+sessionToken, .
 // Reads retry twice when the server is briefly unavailable (502/503/504 or no connection) before
 // giving up. A read the Worker answered from its saved D1 copy (NocoDB down) carries x-nc-copy,
 // noted so the page can say it is showing saved data.
+//
+// Each read that came back as a saved copy is remembered by URL; the same read answering live again
+// forgets it. While any are remembered they are re-asked every NC_RECHECK_MS, and once all answer
+// live the lists reload and the notice goes away by itself — a brief NocoDB blip no longer leaves
+// the notice up for the whole visit. _ncDownSince is when this page first got a copy (the outage
+// time shown), not the copy's own saved_at: the Worker only re-stamps a copy when the data changes,
+// so that date can be a day old even when NocoDB was fine a minute ago.
 const NC_RETRY_STATUS=new Set([502,503,504]);
-let _ncCopyAt='';
+const NC_RECHECK_MS=Number(window.__taNcRecheckMs)||45000;
+const _ncCopies=new Set();
+let _ncDownSince=0, _ncRecheckTimer=null;
+function ncNoteRead(url,fromCopy){
+  const was=_ncCopies.size>0;
+  if(fromCopy){ _ncCopies.add(url); if(!_ncDownSince) _ncDownSince=Date.now(); }
+  else _ncCopies.delete(url);
+  const now=_ncCopies.size>0;
+  if(!now) _ncDownSince=0;
+  if(now) ncScheduleRecheck();
+  if(was!==now && typeof taUpdateLoadBanner==='function') taUpdateLoadBanner();
+}
+function ncScheduleRecheck(){
+  if(_ncRecheckTimer||!_ncCopies.size) return;
+  _ncRecheckTimer=setTimeout(ncRecheck,NC_RECHECK_MS);
+}
+async function ncRecheck(){
+  _ncRecheckTimer=null;
+  if(!_ncCopies.size) return;
+  if(document.hidden){ ncScheduleRecheck(); return; }
+  await Promise.all([..._ncCopies].map(url=>ncGet(url).catch(()=>{})));
+  if(_ncCopies.size){ ncScheduleRecheck(); return; }
+  // The database is answering again: bring every list up to date, quietly.
+  await taRetryLoad(null,{quiet:true}).catch(()=>{});
+}
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden&&_ncCopies.size&&_ncRecheckTimer){ clearTimeout(_ncRecheckTimer); _ncRecheckTimer=null; ncRecheck(); } });
 async function ncGet(url){
   let last=null;
   for(let attempt=0; attempt<3; attempt++){
@@ -1095,8 +1127,7 @@ async function ncGet(url){
     try{ r=await fetch(url,{headers:ncAuthHeaders()}); }
     catch(e){ last=Object.assign(new Error('Could not reach the server — check your connection and try again.'),{status:0}); continue; }
     if(r.ok){
-      const at=r.headers.get('x-nc-copy');
-      if(at && (!_ncCopyAt || at<_ncCopyAt)) _ncCopyAt=at;
+      ncNoteRead(url, !!r.headers.get('x-nc-copy'));
       return r.json();
     }
     last=Object.assign(new Error(await ncErrorText(r)),{status:r.status});
@@ -1216,7 +1247,7 @@ async function init(){
     // Leads and the ta_* tables load in parallel; with a cached copy of leads the page renders as
     // soon as the ta_* tables arrive and the fresh leads replace the cache in the background.
     // Leads failing to load (server busy) leaves the rest of the module usable — the notice says so.
-    const leadsReady=loadLeads().then(()=>{ _taLeadsFailed=false; if(_ncCopyAt) taUpdateLoadBanner(); },e=>{ _taLeadsFailed=true; console.warn('Leads failed to load',e); taUpdateLoadBanner(); });
+    const leadsReady=loadLeads().then(()=>{ _taLeadsFailed=false; if(_ncCopies.size) taUpdateLoadBanner(); },e=>{ _taLeadsFailed=true; console.warn('Leads failed to load',e); taUpdateLoadBanner(); });
     if(!cached) await leadsReady;
     else leadsReady.then(()=>{ if(_taReady && ['dashboard','itineraries'].includes(_taPage)) renderAgencySubPage(_taPage); });
     if(!taTablesReady()){
@@ -1768,22 +1799,24 @@ function taUpdateLoadBanner(){
   const parts=[];
   if(_taStale.length) parts.push(`Couldn't refresh <b>${_taStale.map(k=>esc(TA_SOURCE_LABELS[k]||k)).join(', ')}</b> — showing the last loaded copy.`);
   if(_taLeadsFailed) parts.push(`Leads couldn't be loaded.`);
-  if(_ncCopyAt){
-    const t=new Date(_ncCopyAt);
-    parts.push(`The database server isn't answering, so some lists show the copy saved ${isNaN(t)?'earlier':esc(t.toLocaleString())}. Changes can't be saved until it's back.`);
+  if(_ncCopies.size){
+    const t=new Date(_ncDownSince||Date.now());
+    const when=t.toDateString()===new Date().toDateString()?t.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):t.toLocaleString();
+    parts.push(`The database server isn't answering (since ${esc(when)}), so some lists show a saved copy. Changes can't be saved until it's back — this notice clears by itself once it is.`);
   }
   if(!parts.length){ el.style.display='none'; el.innerHTML=''; return; }
   el.style.cssText='display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#FEF3C7;border-bottom:1px solid #F59E0B;padding:10px 16px;font-size:12.5px;color:#92400E';
   el.innerHTML=`<span>⚠️ ${parts.join(' ')}</span><button class="btn btn-primary btn-sm" onclick="taRetryLoad(this)">Try again</button>`;
 }
-async function taRetryLoad(btn){
+async function taRetryLoad(btn,{quiet=false}={}){
   if(btn){ btn.disabled=true; btn.textContent='Loading…'; }
-  _ncCopyAt='';
   const jobs=[taLoad().catch(()=>{})];
   if(_taLeadsFailed) jobs.push(loadLeads().then(()=>{ _taLeadsFailed=false; },()=>{}));
   await Promise.all(jobs);
   taUpdateLoadBanner();
-  if(_taReady && !document.querySelector('.modal.open')) renderAgencySubPage(_taPage);
+  // A background refresh doesn't redraw under someone typing in a search box or filter.
+  const typing=quiet && document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+  if(_taReady && !typing && !document.querySelector('.modal.open')) renderAgencySubPage(_taPage);
 }
 
 // Last loaded copy of every list, per account, so reopening the module paints at once while the
