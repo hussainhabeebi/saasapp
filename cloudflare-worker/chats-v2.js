@@ -262,6 +262,31 @@ export function chatsV2FieldsFromLead(lead, existing){
   return out;
 }
 
+// Leads → 🛟 Recover missed leads (worker.js handleLeadsRecoverMissed): a chat rebuilt from Chatwoot
+// history. The list row shows the customer straight away (name, number, conversation, inbox), only
+// where it has none yet, without waiting for NocoDB. A chat whose last message is the customer's is
+// unanswered: open and unread (history copied in otherwise starts read), so the team sees it.
+export async function chatsV2MarkRecovered(env, leadId, {name='', phone='', convId='', inboxId=''}={}){
+  if(!env?.DB||!Number(leadId)) return null;
+  await env.DB.prepare(`UPDATE conversations SET
+      name=CASE WHEN COALESCE(name,'')='' THEN ?2 ELSE name END,
+      phone=CASE WHEN COALESCE(phone,'')='' THEN ?3 ELSE phone END,
+      conv_id=CASE WHEN COALESCE(conv_id,'')='' THEN ?4 ELSE conv_id END,
+      inbox_id=CASE WHEN COALESCE(inbox_id,'')='' THEN ?5 ELSE inbox_id END,
+      updated_at=?6
+    WHERE lead_id=?1`).bind(Number(leadId), String(name).slice(0,140), String(phone).slice(0,40), String(convId), String(inboxId), new Date().toISOString()).run();
+  await env.DB.prepare(`UPDATE conversations SET
+      last_read_at=NULL,
+      status=CASE WHEN status IN ('resolved','snoozed') THEN 'open' ELSE status END,
+      snoozed_until=NULL,
+      unread_count=(SELECT COUNT(*) FROM lead_messages m WHERE m.lead_id=conversations.lead_id AND m.role='user'
+        AND m.ts>COALESCE((SELECT MAX(o.ts) FROM lead_messages o WHERE o.lead_id=conversations.lead_id AND o.role='assistant'),'')),
+      waiting_since=(SELECT MIN(m.ts) FROM lead_messages m WHERE m.lead_id=conversations.lead_id AND m.role='user'
+        AND m.ts>COALESCE((SELECT MAX(o.ts) FROM lead_messages o WHERE o.lead_id=conversations.lead_id AND o.role='assistant'),''))
+    WHERE lead_id=?1 AND last_message_dir='in'`).bind(Number(leadId)).run();
+  return convRow(env, leadId);
+}
+
 // ── Message write hook ──────────────────────────────────────────────────────────────────────────
 
 async function convRow(env, leadId){
