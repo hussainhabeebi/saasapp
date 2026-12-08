@@ -538,7 +538,7 @@ export async function voiceLogEvent(env,c,clientId,convId,event,{phone,text,prov
     const turn=BOT_TRACES.get(c)?.turn||{};
     if(!await voiceLogEnsure(env)) return;
     await env.DB.prepare(`INSERT INTO voice_message_log (client_id,phone,conv_id,event,text,provider,ms,detail,created_at) VALUES (?,?,?,?,?,?,?,?,?)`)
-      .bind(Number(clientId||c.Id)||0,phone||turn.phone||null,convId!=null&&convId!==''?String(convId):(turn.conv_id||null),event,botTraceClip(text,2000)??null,provider||null,Number.isFinite(ms)?Math.round(ms):null,botTraceClip(detail)??null,new Date().toISOString()).run();
+      .bind(Number(clientId||c.Id)||0,phone||turn.phone||c._voiceOnce?.phone||null,convId!=null&&convId!==''?String(convId):(turn.conv_id||null),event,botTraceClip(text,2000)??null,provider||null,Number.isFinite(ms)?Math.round(ms):null,botTraceClip(detail)??null,new Date().toISOString()).run();
   }catch(e){}
 }
 
@@ -27839,6 +27839,12 @@ async function ltMenuAvailability(env,c,clientId,menu,cache=new Map()){
 async function ltSendPicker(env,c,clientId,convId,phone,inboxId,text,items,{button='Choose',section='Options',interactive=null}={}){
   if(c?._airLang){text=await airLocalize(env,c,text);if(interactive?.body?.text)interactive={...interactive,body:{...interactive.body,text:(await airLocalize(env,c,interactive.body.text)).slice(0,1024)}};}
   if(c.bot_reply_disabled==='Yes')return false;
+  // Answering a voice note (Air India): the question is spoken first, then the picker as usual.
+  // A flight list (interactive) stays text — a fare table read aloud helps nobody.
+  if(c?._voiceOnce && !c._voiceOnce.used && !interactive && String(text||'').trim()){
+    c._voiceOnce.used=true;
+    await engineVoiceNoteOnly(env,c,clientId,convId,text,c._airLang||c.language||'en').catch(()=>false);
+  }
   const rows=(items||[]).filter(i=>i&&(i.title||i.value)).slice(0,10);
   if(!interactive&&rows.length<=3)return rows.length?engineSendChatwootQuickReply(env,c,clientId,convId,text,rows):(await engineSendChatwootReply(env,c,clientId,convId,text),null);
   engineSendChatwootTyping(env,c,convId,false);
@@ -29485,6 +29491,9 @@ async function handleAirReport(request,env){
 // the team gets a private note. A catalogue item tapped from a list: its photos, video and PDF,
 // then its details.
 export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,userText,mediaType,ctx=null){
+  // A voice note: the first answer this turn sends goes as a voice note too (engineDeliverReply /
+  // ltSendPicker read c._voiceOnce) — the flow itself sends everything as text.
+  if(mediaType==='voice') c={...c,_voiceOnce:{used:false,phone}};
   const r=await engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userText,mediaType,ctx);
   // A reply the pipeline sends itself (no deliver): in the customer's language too.
   if(r?.turn&&!r.turn.deliver&&r.turn.text&&r.turn._airLang)
@@ -35228,7 +35237,24 @@ export async function runRqWeeklyMissedDigest(env){
   }catch(e){ await reportOpsError(env, 'runRqWeeklyMissedDigest', e); }
 }
 
+// A voice note of `text` (no text after it — the caller sends its own message). True when sent.
+async function engineVoiceNoteOnly(env, c, clientId, convId, text, langCode){
+  const started=Date.now();
+  const voice=await engineLiveVoiceAudio(env, c, clientId, text, langCode||'en');
+  let why='';
+  if(!String(c?.sarvam_api_key||'').trim()) why='No Sarvam key saved in Settings → Voice — sent as text';
+  else if(!voice?.audio) why=ENGINE_TTS_LAST_ERROR.at>=started?`${ENGINE_TTS_LAST_ERROR.why} — sent as text`:'Voice not ready within 10 seconds (or unsupported language) — sent as text';
+  const sent=voice?.audio?await engineSendChatwootAudioReply(env, c, clientId, convId, voice.audio, '', null).catch(()=>false):false;
+  if(voice?.audio && !sent) why='Voice note could not be sent — sent as text';
+  if(sent) await voiceLogEvent(env, c, clientId, convId, 'voice_reply', {text, provider:voice.provider, ms:Date.now()-started, detail:'Voice note, then the options'});
+  else await voiceLogEvent(env, c, clientId, convId, 'text_reply', {text, detail:why});
+  await logEngineSkip(env, clientId, BOT_TRACES.get(c)?.turn?.phone||c?._voiceOnce?.phone||null, convId, 'voice-reply', sent?'Voice note sent, then the options':why).catch(()=>{});
+  return !!sent;
+}
 export async function engineDeliverReply(env, c, clientId, convId, replyText, {mediaType, langCode, imageUrl, quickReplies, ctx}={}){
+  // A flow that answers a customer's voice note (Air India) sends with mediaType 'text': its first
+  // reply of that turn is answered as a voice note all the same.
+  if(mediaType!=='voice' && c?._voiceOnce && !c._voiceOnce.used && String(replyText||'').trim()){ c._voiceOnce.used=true; mediaType='voice'; }
   // Clears the typing indicator turned on right after engineClaimMessage, regardless of which
   // branch below actually sends (or doesn't) — a customer should never see a stuck "typing…" bubble.
   engineSendChatwootTyping(env, c, convId, false);
@@ -35343,7 +35369,7 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
     if(textWhy && ENGINE_TTS_LAST_ERROR.at>=Date.now()-15000 && /^Voice not ready/.test(textWhy)) textWhy=`${ENGINE_TTS_LAST_ERROR.why} — sent as text`;
     if(textWhy && !String(c.sarvam_api_key||'').trim()) textWhy='No Sarvam key saved in Settings → Voice — sent as text';
     if(textWhy) await voiceLogEvent(env, c, clientId, convId, 'text_reply', {text:finalText, detail:textWhy});
-    await logEngineSkip(env, clientId, BOT_TRACES.get(c)?.turn?.phone||null, convId, 'voice-reply', textWhy||(alsoSend?`Voice note sent, then the ${alsoSend==='photo'?'photo':'text with its buttons'}`:'Voice note sent')).catch(()=>{});
+    await logEngineSkip(env, clientId, BOT_TRACES.get(c)?.turn?.phone||c?._voiceOnce?.phone||null, convId, 'voice-reply', textWhy||(alsoSend?`Voice note sent, then the ${alsoSend==='photo'?'photo':'text with its buttons'}`:'Voice note sent')).catch(()=>{});
   }
   if(bp.split_messages && !imageUrl){
     // 🧠 Understand previous answers: a part that repeats an earlier part, or a message this chat
