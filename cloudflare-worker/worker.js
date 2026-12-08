@@ -722,6 +722,11 @@ async function opsMorningReports(env, {force=false}={}){
     }
     if(rows.length<200) break;
   }
+  // Client list unavailable (NocoDB down): free today's lock so the next minute tries again.
+  if(!reports.length){
+    if(!force) await env.DB.prepare(`DELETE FROM ops_report_runs WHERE day=?`).bind(day).run().catch(()=>{});
+    return {ok:false, detail:'Could not load the client list — will retry'};
+  }
   const since=new Date(Date.now()-86400000).toISOString();
   const pf=await env.DB.prepare(`SELECT COUNT(*) AS n FROM ops_events WHERE client_id=0 AND created_at>=?`).bind(since).first().catch(()=>null);
   const summary=opsDigestText({platformErrors:Number(pf?.n)||0, clients:reports.map(x=>({id:x.c.Id, name:x.c.client_name||x.c.business_name||'', status:x.report?.status||'',
