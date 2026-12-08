@@ -21348,6 +21348,41 @@ async function engineFetchAudioBase64(env, mediaUrl){
 // elsewhere in this file) since that path used OpenRouter's `input_audio` content part, which was
 // never verified against a live call and was a plausible source of bad transcripts in its own
 // right rather than a safety net.
+// Sarvam speech-to-text (Indian languages, auto-detects the language) — first choice when the
+// client has a Sarvam key; any failure returns null and Gemini transcribes as before. Real case:
+// a Malayalam voice note heard by Gemini as Hindi got a Hindi answer.
+const ENGINE_SARVAM_STT_MODEL='saarika:v2.5';
+const ENGINE_SARVAM_STT_TIMEOUT_MS=15000;
+export const ENGINE_VOICE_LANG=new WeakMap(); // client row → ISO 639-1 language Sarvam heard this turn
+export async function engineSarvamTranscribeVoice(env, apiKey, mimeType, base64, {fetchFn=fetch}={}){
+  const key=String(apiKey||'').trim();
+  if(!key || !base64) return null;
+  const bin=atob(base64), bytes=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
+  const type=String(mimeType||'audio/ogg').split(';')[0].trim()||'audio/ogg';
+  const ext=/mpeg|mp3/.test(type)?'mp3':/wav/.test(type)?'wav':/mp4|m4a|aac/.test(type)?'m4a':'ogg';
+  const attempt=async(withModel)=>{
+    const fd=new FormData();
+    fd.append('file', new Blob([bytes], {type}), `voice.${ext}`);
+    if(withModel) fd.append('model', ENGINE_SARVAM_STT_MODEL);
+    fd.append('language_code', 'unknown');
+    const ctl=new AbortController(), t=setTimeout(()=>ctl.abort(), ENGINE_SARVAM_STT_TIMEOUT_MS);
+    try{ return await fetchFn('https://api.sarvam.ai/speech-to-text', {method:'POST', headers:{'api-subscription-key':key}, body:fd, signal:ctl.signal}); }
+    finally{ clearTimeout(t); }
+  };
+  try{
+    let r=await attempt(true);
+    // An unknown model name (renamed by Sarvam) → once more with Sarvam's default model.
+    if(r.status===400||r.status===422) r=await attempt(false);
+    if(!r.ok){ await reportOpsError(env, 'engineSarvamTranscribeVoice — non-OK', new Error(`HTTP ${r.status}: ${(await r.text().catch(()=>'')).slice(0,300)}`)); return null; }
+    const data=await r.json().catch(()=>({}));
+    const text=String(data?.transcript||'').trim();
+    if(!text) return null;
+    const lang=String(data?.language_code||'').toLowerCase().split('-')[0];
+    return {text, lang:/^[a-z]{2}$/.test(lang)?lang:''};
+  }catch(e){ await reportOpsError(env, 'engineSarvamTranscribeVoice — request threw', e); return null; }
+}
+
 async function engineGeminiTranscribeVoice(env, mimeType, base64, langHintCode, vocabHint){
   if(!env.GEMINI_API_KEY || !base64) return null;
   const langName=ENGINE_LANG_NAMES[(langHintCode||'').toLowerCase()];
@@ -24668,7 +24703,9 @@ async function engineResolveUserText(env, c, mediaType, mediaUrl, text, imagePro
     // one below so the AI's reply naturally asks the customer to resend, rather than answering a
     // fabricated question.
     if(audio?.tooShort) return '(SYSTEM NOTE — NOT THE CUSTOMER\'S WORDS: the customer\'s voice note was too short/silent to transcribe. Ask them to speak for a few seconds and resend. Do NOT say you cannot give voice replies — voice replies are supported.)';
-    const transcript=audio?await engineGeminiTranscribeVoice(env, audio.mimeType, audio.base64, c.language, engineBuildTranscribeVocabHint(c)):null;
+    const sarvam=audio?await engineSarvamTranscribeVoice(env, c.sarvam_api_key, audio.mimeType, audio.base64).catch(()=>null):null;
+    if(sarvam?.lang) ENGINE_VOICE_LANG.set(c, sarvam.lang);
+    const transcript=sarvam?.text || (audio?await engineGeminiTranscribeVoice(env, audio.mimeType, audio.base64, c.language, engineBuildTranscribeVocabHint(c)):null);
     return transcript || '(SYSTEM NOTE — NOT THE CUSTOMER\'S WORDS: the customer sent a voice note but transcription failed due to a technical issue. Ask them to please resend the voice note or type their question instead. Do NOT say you cannot give voice replies — voice replies are supported.)';
   }
   return text || (mediaType==='voice'?'(sent a voice note)':'');
@@ -33678,6 +33715,10 @@ const ENGINE_TTS_SPEAKER='anushka'; // bulbul:v2's default female voice — 'mee
 // voice-note customer silently and permanently getting a text reply with zero trace of why.
 // Missing SARVAM_API_KEY is the one expected/unconfigured case and does NOT report — that's
 // just voice-to-voice not being set up yet for this environment, not a bug.
+// The most recent Sarvam TTS failure in this isolate — shown in Conversation Logs ('voice-reply')
+// so "no voice" says why (bad key, quota, wrong speaker…) instead of only "sent as text".
+let ENGINE_TTS_LAST_ERROR={at:0, why:''};
+function engineTtsFail(why){ ENGINE_TTS_LAST_ERROR={at:Date.now(), why:String(why||'').slice(0,240)}; }
 async function engineSarvamTts(env, text, targetLangCode, clientApiKey='', requestTimeoutMs=0){
   if(!text || !targetLangCode) return null;
   const apiKey=String(clientApiKey||env.SARVAM_API_KEY||'').trim();
@@ -33693,12 +33734,14 @@ async function engineSarvamTts(env, text, targetLangCode, clientApiKey='', reque
     });
     if(!r.ok){
       const bodyText=await r.text().catch(()=>'');
+      engineTtsFail(`Sarvam voice HTTP ${r.status}: ${bodyText.slice(0,200)}`);
       await reportOpsError(env, 'engineSarvamTts — Sarvam API returned non-OK', new Error(`HTTP ${r.status}: ${bodyText.slice(0,500)}`), {targetLangCode});
       return null;
     }
     const data=await r.json().catch(()=>({}));
     const b64=data?.audios?.[0];
     if(!b64){
+      engineTtsFail('Sarvam voice: no audio in the answer');
       await reportOpsError(env, 'engineSarvamTts — no audio in Sarvam response', new Error(JSON.stringify(data).slice(0,500)), {targetLangCode});
       return null;
     }
@@ -33715,6 +33758,7 @@ async function engineSarvamTts(env, text, targetLangCode, clientApiKey='', reque
     }
     return bytes.buffer;
   }catch(e){
+    engineTtsFail(e?.name==='AbortError'?'Sarvam voice took too long':`Sarvam voice error: ${e?.message||e}`);
     await reportOpsError(env, 'engineSarvamTts — request threw', e, {targetLangCode});
     return null;
   }finally{
@@ -35226,7 +35270,10 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
         }else textWhy='Voice note could not be sent — sent as text';
       }
     }
+    if(textWhy && ENGINE_TTS_LAST_ERROR.at>=Date.now()-15000 && /^Voice not ready/.test(textWhy)) textWhy=`${ENGINE_TTS_LAST_ERROR.why} — sent as text`;
+    if(textWhy && !String(c.sarvam_api_key||'').trim()) textWhy='No Sarvam key saved in Settings → Voice — sent as text';
     if(textWhy) await voiceLogEvent(env, c, clientId, convId, 'text_reply', {text:finalText, detail:textWhy});
+    await logEngineSkip(env, clientId, BOT_TRACES.get(c)?.turn?.phone||null, convId, 'voice-reply', textWhy||'Voice note sent').catch(()=>{});
   }
   if(bp.split_messages && !imageUrl){
     // 🧠 Understand previous answers: a part that repeats an earlier part, or a message this chat
@@ -37471,7 +37518,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     botTraceStart(c,{phone,conv_id:parsed.convId!=null?String(parsed.convId):'',user_text:userText||text||`[${mediaType}]`,media:mediaType});
     if(mediaType==='voice'){
       const unread=/^\(SYSTEM NOTE/i.test(String(userText||''));
-      await logEngineSkip(env, clientId, phone, convId, 'voice-transcript', (unread?(/too short/i.test(userText)?'Too short or silent to transcribe':`Could not transcribe${mediaUrl?'':' (no audio link)'}`):`Heard: ${String(userText||'').slice(0,200)}`)+` · Sarvam key: ${String(c.sarvam_api_key||'').trim()?'set':'not set (reply goes as text)'}`);
+      await logEngineSkip(env, clientId, phone, convId, 'voice-transcript', (unread?(/too short/i.test(userText)?'Too short or silent to transcribe':`Could not transcribe${mediaUrl?'':' (no audio link)'}`):`Heard${ENGINE_VOICE_LANG.get(c)?` by Sarvam (${ENGINE_VOICE_LANG.get(c)})`:''}: ${String(userText||'').slice(0,200)}`)+` · Sarvam key: ${String(c.sarvam_api_key||'').trim()?'set':'not set (reply goes as text)'}`);
       await voiceLogEvent(env,c,clientId,parsed.convId,'received',{phone,text:unread?'':userText,detail:unread?(/too short/i.test(userText)?'Too short or silent to transcribe':'Could not transcribe'):''});
     }
     let introAction=engineResolveIntroInternalAction(userText,c.language||'en');
@@ -37870,6 +37917,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // Reply Quality → language rule: "Tamil"/"in Malayalam" switches, Manglish is Malayalam, and
     // "ok"/"K"/"sorry" keep the language the chat is already in (reply-quality.js rqDecideLanguage).
     if(_rq.language_rule && mediaType==='text') cls.customerLanguage=rqDecideLanguage({text:userText, history:state.activeHistory, detected:cls.customerLanguage, fallback:c.language||'en'}).lang;
+    // A voice note is answered in the language Sarvam heard it in (more reliable than guessing from the transcript).
+    if(mediaType==='voice' && ENGINE_VOICE_LANG.get(c)) cls.customerLanguage=ENGINE_VOICE_LANG.get(c);
     state.rqUserText=userText;
     // 🛡️ Answer quality → never ask twice / returning customers / team corrections.
     await engineBqPrepareTurn(env, c, clientId, state, userText).catch(e=>reportOpsError(env, 'engineBqPrepareTurn', e, {clientId}));
