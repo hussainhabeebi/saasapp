@@ -332,6 +332,13 @@ const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>
 const headers=extra=>({'Authorization':'Bearer '+sessionToken,...extra});
 const convId=l=>l&&(l.ConversationID||l.conv_id||l.ConversationId||l.chatwoot_conv_id||'');
 // The Worker found this contact's current Chatwoot conversation (the saved one was gone): use it from now on.
+// A chat with no WhatsApp conversation on record (its row was never filled in while the server was
+// slow): ask the server to find it (Chats row → lead → Chatwoot by phone) instead of refusing to reply.
+async function ensureConv(l){
+ if(!l)return '';const have=convId(l);if(have)return have;
+ try{const d=await apiJson(WORKER+'/chat/resolve-conv',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lead_id:Number(l.Id)})});if(d?.conv_id){adoptConv(l,d.conv_id);return String(d.conv_id)}}
+ catch(e){toast(e?.message||'No linked WhatsApp conversation');return ''}
+ toast(isIg(l)?'No linked Instagram conversation':'No linked WhatsApp conversation');return ''}
 function adoptConv(l,id){if(!l||!id||String(id)===String(convId(l)))return;for(const x of [l,leads.find(y=>String(y.Id)===String(l.Id))])if(x){x.ConversationID=String(id);if('conv_id' in x)x.conv_id=String(id)}}
 const hist=l=>{const k=String(l?.Id||'');if(k&&histCache[k])return histCache[k];try{const p=JSON.parse(l?.ConvHistory||'[]');if(k)histCache[k]=p;return p}catch{return[]}};
 const initials=l=>{const s=(who(l)||'?').trim();return (s[0]||'?').toUpperCase()};
@@ -1307,7 +1314,7 @@ async function sendMessage(){
  const unfilled=composeMode==='reply'&&text.match(/\{\{\s*\w+\s*\}\}/);if(unfilled){const at=box.value.indexOf(unfilled[0]);box.focus();box.setSelectionRange(at,at+unfilled[0].length);toast('Fill in '+unfilled[0]+' before sending');return}
  if(composeMode==='reply'&&!isIg(lead)&&!windowOpen(lead)){toast('The 24-hour window has closed — send a template');return}
  if(composeMode==='note'){box.value='';grow(box);saveDraft(lead.Id,'');try{await saveNote(lead,text);sendMentions(lead,text)}catch(e){if(current===lead){box.value=text;grow(box);drawMessages(false)}toast('Could not save note: '+e.message)}return}
- if(!convId(lead)){toast(isIg(lead)?'No linked Instagram conversation':'No linked WhatsApp conversation');return}
+ if(!convId(lead)&&!await ensureConv(lead))return;
  const quote=replyTarget?{who:replyTarget.who,snippet:replyTarget.snippet}:null;
  if(V2&&sigOn()){const me=agentsList().find(a=>a.email===meEmail);if(me?.name)text=text+`\n\n— ${me.name}`}
  box.value='';grow(box);saveDraft(lead.Id,'');clearReply();updateAction();closePopovers();
@@ -1360,8 +1367,8 @@ const MAX_FILE=40*1024*1024;
 let previewFiles=[],previewIdx=0;
 function pickFiles(accept,camera){closePopovers();if(!current)return;const inp=$('fileInput');inp.value='';inp.accept=accept||'';inp.multiple=!camera;if(camera)inp.setAttribute('capture','environment');else inp.removeAttribute('capture');inp.click()}
 $('fileInput').onchange=e=>{const f=[...(e.target.files||[])];e.target.value='';if(f.length)openPreview(f)};
-function openPreview(files){
- if(!current)return;if(!convId(current)){toast('No linked WhatsApp conversation');return}
+async function openPreview(files){
+ if(!current)return;if(!convId(current)&&!await ensureConv(current))return;
  const big=files.filter(f=>f.size>MAX_FILE);if(big.length)toast(`${big.length} file(s) over 40 MB skipped`);
  files=files.filter(f=>f.size<=MAX_FILE).slice(0,10).map(withType);if(!files.length)return;
  previewFiles.forEach(p=>p.url&&URL.revokeObjectURL(p.url));
@@ -2056,7 +2063,7 @@ function showRecHint(on){const h=$('recHint'),w=$('recWave');if(!h||!w)return;h.
 function recElapsed(r=rec){return r?r.acc+(r.paused||!r.since?0:Date.now()-r.since):0}
 async function startRecording(){
  if(rec||!current)return;
- if(!convId(current)){toast('No linked WhatsApp conversation');hold=null;$('actionBtn')?.classList.remove('holding');return}
+ if(!convId(current)){const lead=current;if(!await ensureConv(lead)||current!==lead){hold=null;$('actionBtn')?.classList.remove('holding');return}}
  if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){toast('Voice recording is not supported in this browser');hold=null;return}
  const r=rec={lead:current,acc:0,since:0,paused:false,chunks:[],levels:[],cancelled:false};
  showRecUI(true);
@@ -2463,7 +2470,7 @@ function forwardMsg(m,btn){
  forwardText=text;const d=openDd(btn,`<div class="hint">Forward to…</div><input id="fwdQ" placeholder="Search chats" autocomplete="off"><div id="fwdList">${draw('')}</div>`);const q=d.querySelector('#fwdQ');q.oninput=()=>{d.querySelector('#fwdList').innerHTML=draw(q.value.trim().toLowerCase())};q.focus();
 }
 let forwardText='';
-async function doForward(id){closeDd();const l=leads.find(x=>String(x.Id)===String(id));if(!l)return;if(!windowOpen(l)){toast(`${who(l)}'s 24-hour window is closed — open that chat and send a template`);return}if(!convId(l)){toast('That chat has no linked WhatsApp conversation');return}try{await apiJson(WORKER+'/chat/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({conv_id:convId(l),lead_id:l.Id,text:forwardText})});toast(`Forwarded to ${who(l)}`)}catch(e){toast('Not forwarded: '+failReason(e.message))}}
+async function doForward(id){closeDd();const l=leads.find(x=>String(x.Id)===String(id));if(!l)return;if(!windowOpen(l)){toast(`${who(l)}'s 24-hour window is closed — open that chat and send a template`);return}if(!convId(l)&&!await ensureConv(l))return;try{await apiJson(WORKER+'/chat/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({conv_id:convId(l),lead_id:l.Id,text:forwardText})});toast(`Forwarded to ${who(l)}`)}catch(e){toast('Not forwarded: '+failReason(e.message))}}
 function taskFromMsg(m,btn){
  const t=new Date(Date.now()+86400e3),v=new Date(t-t.getTimezoneOffset()*60000).toISOString().slice(0,10);
  const d=openDd(btn,`<div class="hint">Create a task for this chat</div><input id="taskTitle" maxlength="200" value="${esc(('Follow up: '+bodyOf(m)).replace(/\s+/g,' ').slice(0,120))}"><div class="fb-row"><input type="date" id="taskDue" value="${v}"><button onclick="createTask()">Create</button></div>`);d.querySelector('#taskTitle').focus();
