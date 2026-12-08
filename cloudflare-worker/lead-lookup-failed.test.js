@@ -75,13 +75,14 @@ test('NocoDB down but the lead was parked in D1: its chat is used, and it is not
   _resetPendingLeads();
 });
 
-test('circuit breaker: after a NocoDB timeout, the next calls fail at once instead of waiting again', async ()=>{
+test('circuit breaker: after repeated NocoDB timeouts, the next calls fail at once instead of waiting again', async ()=>{
   const { _resetNcHealth, ncIsUnhealthy }=await import('./worker.js');
   _resetNcHealth();
   let calls=0;
   await withFetch(()=>{ calls++; const e=new Error('aborted'); e.name='AbortError'; throw e; }, async ()=>{
     const env={NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'t'};
-    const a=await engineGetLeadState(env, 5, '919800000001');
+    let a;
+    for(let i=0;i<3;i++) a=await engineGetLeadState(env, 5, '919800000001');
     assert.equal(a.lookupFailed, true);
     assert.ok(ncIsUnhealthy());
     const before=calls;
@@ -115,4 +116,24 @@ test('NocoDB down, not parked: the customer is recognised from the D1 chats copy
     assert.equal(fresh.leadId, null, 'no chat in D1 → a new customer, answered as one');
   });
   _resetNcHealth(); _resetPendingLeads();
+});
+
+test('circuit breaker: one slow request does not open it for everyone; repeated failures do; any answer resets', async ()=>{
+  const { _resetNcHealth, ncIsUnhealthy, _ncHttpForTest }=await import('./worker.js');
+  _resetNcHealth();
+  const abort=()=>{ const e=new Error('aborted'); e.name='AbortError'; throw e; };
+  const env={NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'t'};
+  await withFetch(abort, async ()=>{ const r=await _ncHttpForTest('https://nc.test/x', {}, 50, env); assert.equal(r.status, 504); });
+  assert.equal(ncIsUnhealthy(), false, 'a single timeout keeps the breaker closed');
+  await withFetch(()=>new Response('[]', {status:200}), async ()=>{ await _ncHttpForTest('https://nc.test/x', {}, 50, env); });
+  await withFetch(abort, async ()=>{
+    await _ncHttpForTest('https://nc.test/x', {}, 50, env);
+    await _ncHttpForTest('https://nc.test/x', {}, 50, env);
+    assert.equal(ncIsUnhealthy(), false, 'the success in between reset the count');
+    await _ncHttpForTest('https://nc.test/x', {}, 50, env);
+    assert.equal(ncIsUnhealthy(), true, 'three failures in a row open it');
+    const r=await _ncHttpForTest('https://nc.test/x', {}, 50, env);
+    assert.equal(r.status, 503);
+  });
+  _resetNcHealth();
 });

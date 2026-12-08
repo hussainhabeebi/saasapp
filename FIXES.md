@@ -690,6 +690,20 @@ Talk to Us — never the category list.
 **Don't revert:** Letting the AI judge size availability, or re-adding photos to every list/answer,
 brings back exactly what the client reported.
 
+### 44 — [backend] 503 "circuit open" while NocoDB itself was healthy
+**Symptom:** Edit Lead and other saves failed with HTTP 503 and bot steps stalled, on every account,
+for a minute at a time, while NocoDB's own status page showed it healthy.
+**Cause:** The NocoDB circuit breaker (worker.js ncHttp) opened for 60 s, for all accounts and all
+Worker instances, after a single timeout or connection error. One heavy request (a big list or report
+taking more than 25 s) was enough. The dashboard passthrough calls also didn't pass `env`, so their
+successes couldn't clear the shared KV "down" mark.
+**Fix:** The breaker opens only after 3 failures within 30 s with no successful answer in between.
+Any answer resets the count, a failed probe while open re-opens it, and the first probe waits
+NC_PROBE_MS. All ncHttp calls pass `env`. Opening logs `[nocodb] circuit OPEN …` and other
+failures log `[nocodb] request failed:` to Cloudflare logs.
+**Don't revert:** Going back to a single-failure trip makes one slow query take the whole CRM down
+for a minute.
+
 ### 43 — [backend] Leads panel showed only the new D1 leads while NocoDB was down
 
 **Problem:** with NocoDB not answering, the Leads list (phone `m.html` and dashboard, both through
