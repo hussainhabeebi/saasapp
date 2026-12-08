@@ -33696,9 +33696,24 @@ async function engineSendChatwootAudioReply(env, c, clientId, convId, audioBuf, 
 // every language this engine can detect (e.g. Arabic customers, common in this product's UAE
 // client base, get a normal text reply instead of voice, not a mistranslated/unsupported one).
 // Endpoint, header, request/response shape, and this language list have been checked against
-// Sarvam's current docs (docs.sarvam.ai) and confirmed correct for bulbul:v2.
+// Sarvam's docs (docs.sarvam.ai) at the time, for bulbul:v2 — now bulbul:v3 (ENGINE_TTS_MODEL).
 const ENGINE_TTS_LANG_MAP={en:'en-IN', ml:'ml-IN', hi:'hi-IN', ta:'ta-IN', te:'te-IN', kn:'kn-IN', bn:'bn-IN', gu:'gu-IN', mr:'mr-IN', pa:'pa-IN', or:'od-IN'};
-const ENGINE_TTS_SPEAKER='anushka'; // bulbul:v2's default female voice — 'meera' (previously used here) isn't a valid bulbul:v2 speaker, which made every real Sarvam call fail
+const ENGINE_TTS_SPEAKER='anushka'; // female voice; if the model doesn't know it, the retry below drops it (Sarvam's default voice)
+// Sarvam retired bulbul:v2 in Dec 2026 ("Model 'bulbul:v2' has been deprecated. Please use
+// 'bulbul:v3' instead." — every voice reply went out as text). Override with env.SARVAM_TTS_MODEL.
+const ENGINE_TTS_MODEL='bulbul:v3';
+// Sarvam rejected a voice request (HTTP 400/422): the next, simpler request to try, or null.
+// The model it names as the replacement → that model; else no speaker (Sarvam's default voice);
+// else no sample rate. The Opus codec always stays — WhatsApp voice notes need Ogg/Opus.
+export function engineSarvamTtsRetryBody(body, status, errText=''){
+  if(status!==400 && status!==422) return null;
+  const msg=String(errText||'');
+  const named=msg.match(/use\s+'([^']+)'\s+instead/i)?.[1];
+  if(named && named!==body.model) return {...body, model:named};
+  if('speaker' in body) { const {speaker, ...rest}=body; return rest; }
+  if('speech_sample_rate' in body) { const {speech_sample_rate, ...rest}=body; return rest; }
+  return null;
+}
 
 // Real TTS call — env.SARVAM_API_KEY (Worker secret, see wrangler.toml). Returns a decoded audio
 // ArrayBuffer, or null on any failure so callers fall back to text. Text is capped defensively —
@@ -33725,14 +33740,23 @@ async function engineSarvamTts(env, text, targetLangCode, clientApiKey='', reque
   const controller=requestTimeoutMs?new AbortController():null;
   const timer=controller?setTimeout(()=>controller.abort(),requestTimeoutMs):null;
   try{
-    const r=await engineFetchWithRetry('https://api.sarvam.ai/text-to-speech', {
-      method:'POST',
-      headers:{'api-subscription-key':apiKey, 'Content-Type':'application/json'},
-      body:JSON.stringify({text:text.slice(0,500), target_language_code:targetLangCode, speaker:ENGINE_TTS_SPEAKER, model:'bulbul:v2', speech_sample_rate:16000, output_audio_codec:'opus'}),
-      ...(controller?{signal:controller.signal}:{})
-    });
+    let reqBody={text:text.slice(0,500), target_language_code:targetLangCode, speaker:ENGINE_TTS_SPEAKER, model:String(env.SARVAM_TTS_MODEL||ENGINE_TTS_MODEL), speech_sample_rate:16000, output_audio_codec:'opus'};
+    let r, bodyText='';
+    for(let tries=0; ; tries++){
+      r=await engineFetchWithRetry('https://api.sarvam.ai/text-to-speech', {
+        method:'POST',
+        headers:{'api-subscription-key':apiKey, 'Content-Type':'application/json'},
+        body:JSON.stringify(reqBody),
+        ...(controller?{signal:controller.signal}:{})
+      });
+      if(r.ok) break;
+      bodyText=await r.text().catch(()=>'');
+      const next=tries<3?engineSarvamTtsRetryBody(reqBody, r.status, bodyText):null;
+      if(!next) break;
+      console.warn('[TTS] Sarvam refused', r.status, bodyText.slice(0,200), '— retrying with', JSON.stringify({model:next.model, speaker:next.speaker||'(default)', speech_sample_rate:next.speech_sample_rate||'(default)'}));
+      reqBody=next;
+    }
     if(!r.ok){
-      const bodyText=await r.text().catch(()=>'');
       engineTtsFail(`Sarvam voice HTTP ${r.status}: ${bodyText.slice(0,200)}`);
       await reportOpsError(env, 'engineSarvamTts — Sarvam API returned non-OK', new Error(`HTTP ${r.status}: ${bodyText.slice(0,500)}`), {targetLangCode});
       return null;
