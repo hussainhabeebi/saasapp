@@ -465,12 +465,22 @@ async function servePatch(env, deps, bodyStr, cl){
   if(ids.some(id=>!held.has(id) || !(cl.get(held.get(id))?.ready || local.has(id)))) pass('not held');
   // Every lead here created in D1: served even when NocoDB can't give its column list.
   const cols=await columns(env, deps, {optional:ids.every(id=>local.has(id))});
+  // NocoDB not answering (deps.ncDown): a field its table doesn't have is left out rather than
+  // sending the whole edit to a NocoDB that can only fail it — NocoDB itself ignores such a field.
+  const down=!!deps.ncDown?.();
   for(const r of rows){
     for(const k of Object.keys(r)){
       if(k==='Id') continue;
-      if(!okName(k) || HOT[k]==='client_id') pass('field '+k);
+      // The dashboard's Edit Lead form always sends the lead's own ClientId: same account → no
+      // change, nothing to judge. Moving a lead to another account is still NocoDB's call.
+      if(HOT[k]==='client_id'){
+        if(String(r[k])===String(held.get(Number(r.Id)))){ delete r[k]; continue; }
+        pass('field '+k);
+      }
+      if(!okName(k)) pass('field '+k);
       if(!cols) continue;
       const c=cols.get(k);
+      if(!c && down){ delete r[k]; continue; }
       if(!c || c.computed || c.system) pass('field '+k);   // NocoDB decides
     }
   }

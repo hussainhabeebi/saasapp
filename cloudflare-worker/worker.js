@@ -650,7 +650,7 @@ const EC_DEPS={rawFetch:ncRawFetch,
 // Every NocoDB call in this Worker. For a client with ⚡ Fast Leads on (Integrations), Leads-table
 // reads and edits are answered from D1 first (leads-d1.js); everything else — and every client
 // without it — goes to NocoDB exactly as before.
-const LD_DEPS={leadsTable:DEFAULT_LEADS_TABLE, rawFetch:ncRawFetch, report:(env, title, err, meta)=>reportOpsError(env, title, err, meta)};
+const LD_DEPS={leadsTable:DEFAULT_LEADS_TABLE, ncDown:()=>ncIsUnhealthy(), rawFetch:ncRawFetch, report:(env, title, err, meta)=>reportOpsError(env, title, err, meta)};
 async function ncFetch(env, path, {method='GET', body, timeoutMs}={}){
   const bodyStr=body?JSON.stringify(body):undefined;
   const hit=await ldServe(env, LD_DEPS, path, method, bodyStr).catch(()=>null);
