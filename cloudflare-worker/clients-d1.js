@@ -80,6 +80,17 @@ export async function cmBySecret(env, secret){
   }catch(e){ return null; }
 }
 
+// Rows whose saved JSON mentions this text anywhere (e.g. a WhatsApp phone number id, which sits in
+// wa_phone_id or inside the Meta channel credentials). The caller checks which row really has it.
+export async function cmRowsMentioning(env, text, limit=20){
+  try{
+    const t=String(text||'').trim();
+    if(t.length<6 || !await cmEnsure(env)) return [];
+    const {results}=await env.DB.prepare(`SELECT row_json FROM clients_mirror WHERE row_json LIKE ? LIMIT ?`).bind(`%${t}%`, limit).all();
+    return (results||[]).map(r=>{ try{ return JSON.parse(r.row_json); }catch(e){ return null; } }).filter(Boolean);
+  }catch(e){ return []; }
+}
+
 // Full copy of the Clients table, page by page. Rows not seen in a complete pass are removed
 // (deleted clients); an incomplete pass (NocoDB failed part-way) removes nothing.
 export async function cmSyncAll(env, {fetchPage, pageSize=100, maxPages=200}={}){

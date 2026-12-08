@@ -1,4 +1,4 @@
-import {cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll,cmQueueWrite,cmPending,cmPendingRaw,cmPendingIds,cmClearPending,cmPendingFailed} from './clients-d1.js';
+import {cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll,cmQueueWrite,cmPending,cmPendingRaw,cmPendingIds,cmClearPending,cmPendingFailed,cmRowsMentioning} from './clients-d1.js';
 import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbox.js';
 import {bcjHandle,bcjRunDue,bcjVars,bcjFill} from './broadcast-jobs.js';
 import {ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure} from './ecom-d1.js';
@@ -23861,14 +23861,34 @@ async function handleTravelCrmEchoWebhook(request, env, ctx){
 }
 export function travelCrmEchoDeps(env){
   return {
+    // NocoDB first; when it can't answer (down, circuit open) the Worker's copies in D1 — the
+    // number's Inbox Pro channel, then the Clients copy. Without this, every WhatsApp Business app
+    // reply was dropped while NocoDB was down.
     clientForPhoneNumberId:async pid=>{
-      const direct=await findClientByField(env, 'wa_phone_id', pid);
-      if(direct) return direct;
-      const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records?where=${encodeURIComponent(`(${META_CHANNEL_CREDENTIALS_FIELD},like,%${pid}%)`)}&limit=5`).catch(()=>null);
-      const list=r?.ok?(await r.json().catch(()=>({})))?.list||[]:[];
-      return list.find(c=>parseMetaChannelCredentials(c).some(x=>String(x.wa_phone_id||'')===pid))||null;
+      const has=c=>String(c?.wa_phone_id||'')===pid || parseMetaChannelCredentials(c).some(x=>String(x.wa_phone_id||'')===pid);
+      if(!ncIsUnhealthy()){
+        const direct=await findClientByField(env, 'wa_phone_id', pid).catch(()=>null);
+        if(direct) return direct;
+        const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records?where=${encodeURIComponent(`(${META_CHANNEL_CREDENTIALS_FIELD},like,%${pid}%)`)}&limit=5`).catch(()=>null);
+        const list=r?.ok?(await r.json().catch(()=>({})))?.list||[]:[];
+        const hit=list.find(has);
+        if(hit) return hit;
+      }
+      const ch=env.DB?await env.DB.prepare('SELECT client_id FROM ip_channels WHERE wa_phone_id=? LIMIT 1').bind(String(pid)).first().catch(()=>null):null;
+      if(ch?.client_id){ const c=await getClientById(env, ch.client_id).catch(()=>null); if(c) return c; }
+      const copy=(await cmRowsMentioning(env, pid)).find(has)||null;
+      if(copy) console.warn('[travel-crm] echoes: client', copy.Id, 'for number', pid, 'from the Worker copy (NocoDB unavailable)');
+      return copy;
     },
-    leadForPhone:(clientId, digits)=>engineLeadForChatwootBody(env, clientId, {conversation:{meta:{sender:{phone_number:digits}}}}, 'Id'),
+    // NocoDB (or Fast Leads) first; then a lead created in D1 while NocoDB was down, then the
+    // Chats copy in D1 (conversations → lead).
+    leadForPhone:async (clientId, digits)=>{
+      const lead=await engineLeadForChatwootBody(env, clientId, {conversation:{meta:{sender:{phone_number:digits}}}}, 'Id').catch(()=>null);
+      if(lead?.Id) return lead;
+      for(const p of [digits, '+'+digits]){ const l=await ldFindLocal(env, clientId, p); if(l?.Id) return l; }
+      const d1=await engineLeadFromD1Chats(env, clientId, digits).catch(()=>null);
+      return d1?.lead?.Id?{Id:d1.lead.Id}:null;
+    },
     recentAssistant:async leadId=>(await env.DB.prepare(`SELECT content, attachment FROM lead_messages WHERE lead_id=? AND role='assistant' ORDER BY ts DESC LIMIT 8`).bind(Number(leadId)).all().catch(()=>({results:[]})))?.results||[],
     // Served (and cached in R2) by /inbox-pro/media with the number's own WhatsApp token.
     mediaUrl:async (c, pid, mediaId)=>{
