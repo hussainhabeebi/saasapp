@@ -130,7 +130,7 @@ describe('webhook + cron end to end', ()=>{
   const row=id=>db.prepare(`SELECT * FROM meetings WHERE id=?`).get(id);
   beforeEach(()=>{
     db=freshDb(); graphCalls=[];
-    env={DB:d1(db), NOCODB_BASE:'https://noco.test', NOCODB_TOKEN:'x', WORKER_BASE_URL:'https://w.test'};
+    env={LEADS_D1_CREATE:'0', DB:d1(db), NOCODB_BASE:'https://noco.test', NOCODB_TOKEN:'x', WORKER_BASE_URL:'https://w.test'};
     const now=new Date().toISOString();
     db.prepare(`INSERT INTO meetings_config (client_id, links_json, webhook_secret, settings_json, created_at, updated_at) VALUES (7,?,?,?,?,?)`)
       .run(JSON.stringify([{name:'Intro call', url:'https://cal.com/acme/intro'}]), SECRET, JSON.stringify(SETTINGS), now, now);

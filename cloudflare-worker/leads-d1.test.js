@@ -374,12 +374,12 @@ describe('Fast Leads for every account (staged rollout)', ()=>{
     const db=new DatabaseSync(':memory:');
     const e={DB:{prepare:s=>new St(db,s), batch:async s=>Promise.all(s.map(x=>x.run()))}};
     await ldEnable(e, 2, 'owner');
-    let r=await ldAutoEnableStep(e, [1,2,3,4,5,6,7,8]);
+    let r=await ldAutoEnableStep(e, [1,2,3,4,5,6,7,8], {maxCopying:5});
     assert.deepEqual(r.enabled, [1,3,4,5], 'account 2 already copying → room for 4');
-    r=await ldAutoEnableStep(e, [1,2,3,4,5,6,7,8]);
+    r=await ldAutoEnableStep(e, [1,2,3,4,5,6,7,8], {maxCopying:5});
     assert.deepEqual(r.enabled, [], 'full until a copy finishes');
     db.prepare(`UPDATE leads_d1_clients SET backfill_done_at='2026-12-07' WHERE client_id IN (1,2)`).run();
-    r=await ldAutoEnableStep(e, [1,2,3,4,5,6,7,8]);
+    r=await ldAutoEnableStep(e, [1,2,3,4,5,6,7,8], {maxCopying:5});
     assert.deepEqual(r.enabled, [6,7]);
     assert.deepEqual((await ldAutoEnableStep({...e, LEADS_D1_AUTO:'0'}, [8])).enabled, []);
   });

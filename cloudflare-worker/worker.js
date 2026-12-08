@@ -65,8 +65,8 @@ import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource
 import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
 import {MT_MEDIA_TYPES,mtBuildStandardComponents,mtBuildCarouselComponents,mtBuildSendComponents,mtPreviewText,mtTemplateShape,mtMediaKey,mtMediaKeyValid} from './wa-media-templates.js';
 import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
-import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep} from './leads-d1.js';
-import {plPark,plParkMessage,plDrain,plPendingCount} from './pending-leads.js';
+import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep,ldCreateLocal,ldFindLocal,ldOverview} from './leads-d1.js';
+import {plPark,plParkMessage,plDrain,plPendingCount,plPeek} from './pending-leads.js';
 import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLatest} from './nc-read-copy.js';
 import {travelSearch} from './travel-search.js';
 import {handleTravelAccounts,tfRunDaily,tfSetupBooks} from './travel-accounts-routes.js';
@@ -582,15 +582,51 @@ async function reportOpsError(env, context, error, extra){
 // A timed-out request comes back as a 504 Response (callers already handle !r.ok) instead of
 // throwing, and marks NocoDB as struggling for 30 s, during which client lookups go straight to
 // the copy rather than waiting again on every request.
-const NC_TIMEOUT_READ_MS=25000, NC_TIMEOUT_WRITE_MS=45000, NC_CLIENT_LOOKUP_MS=6000, NC_CLIENT_SAVE_MS=8000, NC_UNHEALTHY_MS=30000;
-let _ncUnhealthyUntil=0;
+const NC_TIMEOUT_READ_MS=25000, NC_TIMEOUT_WRITE_MS=45000, NC_CLIENT_LOOKUP_MS=6000, NC_CLIENT_SAVE_MS=8000, NC_UNHEALTHY_MS=60000;
+// Circuit breaker (2026-12-08): with NocoDB down, every NocoDB call on the bot's path (column
+// checks, lead lookups, message claim, lead save…) waited its full 25–45 s, one after another, so a
+// turn ran past the Worker's time limit and no reply was sent at all — Fast Leads accounts included.
+// Now, once NocoDB has timed out or been unreachable, calls fail at once (503) for NC_UNHEALTHY_MS; one probe every
+// NC_PROBE_MS still goes through to notice recovery. The "down" mark is shared between Worker
+// instances through KV, so each new instance doesn't pay one more full timeout to find out.
+const NC_PROBE_MS=15000, NC_SHARED_CHECK_MS=10000, NC_DOWN_KV_KEY='nocodb_down_until';
+let _ncUnhealthyUntil=0, _ncLastProbe=0, _ncSharedCheckedAt=0;
 export function ncIsUnhealthy(){ return _ncUnhealthyUntil>Date.now(); }
-export function _resetNcHealth(){ _ncUnhealthyUntil=0; }
-async function ncHttp(url, init={}, timeoutMs){
+export function _resetNcHealth(){ _ncUnhealthyUntil=0; _ncLastProbe=0; _ncSharedCheckedAt=0; }
+function ncMarkDown(env){
+  _ncUnhealthyUntil=Date.now()+NC_UNHEALTHY_MS;
+  const kv=env?.MATRI_CACHE;
+  if(kv) kv.put(NC_DOWN_KV_KEY, String(_ncUnhealthyUntil), {expirationTtl:Math.ceil(NC_UNHEALTHY_MS/1000)+60}).catch(()=>{});
+}
+function ncMarkUp(env){
+  if(!_ncUnhealthyUntil) return;
+  _ncUnhealthyUntil=0;
+  const kv=env?.MATRI_CACHE;
+  if(kv) kv.delete(NC_DOWN_KV_KEY).catch(()=>{});
+}
+async function ncSharedDownCheck(env){
+  const kv=env?.MATRI_CACHE;
+  if(!kv || Date.now()-_ncSharedCheckedAt<NC_SHARED_CHECK_MS) return;
+  _ncSharedCheckedAt=Date.now();
+  const until=Number(await kv.get(NC_DOWN_KV_KEY).catch(()=>null))||0;
+  if(until>_ncUnhealthyUntil) _ncUnhealthyUntil=until;
+}
+const ncFastFail=()=>new Response(JSON.stringify({msg:'NocoDB is not answering right now (circuit open) — try again shortly'}), {status:503, headers:{'Content-Type':'application/json'}});
+async function ncHttp(url, init={}, timeoutMs, env=null){
+  await ncSharedDownCheck(env);
+  if(ncIsUnhealthy()){
+    if(Date.now()-_ncLastProbe<NC_PROBE_MS) return ncFastFail();
+    _ncLastProbe=Date.now();   // this call is the probe
+  }
   const ms=timeoutMs||(String(init.method||'GET').toUpperCase()==='GET'?NC_TIMEOUT_READ_MS:NC_TIMEOUT_WRITE_MS);
-  try{ return await fetchWithTimeout(url, init, ms); }
+  try{
+    const r=await fetchWithTimeout(url, init, ms);
+    // Any answer, even an error, means NocoDB is reachable: only waiting is what the breaker saves.
+    ncMarkUp(env);
+    return r;
+  }
   catch(e){
-    _ncUnhealthyUntil=Date.now()+NC_UNHEALTHY_MS;
+    ncMarkDown(env);
     if(e?.name==='AbortError'){
       console.error('[nocodb] no answer within', ms, 'ms:', String(init.method||'GET'), String(url).split('?')[0]);
       return new Response(JSON.stringify({msg:`NocoDB did not answer within ${ms} ms`}), {status:504, headers:{'Content-Type':'application/json'}});
@@ -604,7 +640,7 @@ async function ncRawFetch(env, path, {method='GET', body, timeoutMs}={}){
     method,
     headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
     body: body?JSON.stringify(body):undefined
-  }, timeoutMs);
+  }, timeoutMs, env);
 }
 // ⚡ Fast Ecom (ecom-d1.js) — D1 is primary for ecommerce orders of clients who switched it on;
 // NocoDB is their backup, written through this (straight to NocoDB, never back into ecServe).
@@ -614,7 +650,7 @@ const EC_DEPS={rawFetch:ncRawFetch,
 // Every NocoDB call in this Worker. For a client with ⚡ Fast Leads on (Integrations), Leads-table
 // reads and edits are answered from D1 first (leads-d1.js); everything else — and every client
 // without it — goes to NocoDB exactly as before.
-const LD_DEPS={leadsTable:DEFAULT_LEADS_TABLE, rawFetch:ncRawFetch};
+const LD_DEPS={leadsTable:DEFAULT_LEADS_TABLE, rawFetch:ncRawFetch, report:(env, title, err, meta)=>reportOpsError(env, title, err, meta)};
 async function ncFetch(env, path, {method='GET', body, timeoutMs}={}){
   const bodyStr=body?JSON.stringify(body):undefined;
   const hit=await ldServe(env, LD_DEPS, path, method, bodyStr).catch(()=>null);
@@ -625,7 +661,7 @@ async function ncFetch(env, path, {method='GET', body, timeoutMs}={}){
     method,
     headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
     body: bodyStr
-  }, timeoutMs);
+  }, timeoutMs, env);
   await ldAfter(env, LD_DEPS, path, method, bodyStr, r);
   if(r.ok) await cmAfterClientWrite(env, path, method, bodyStr);
   await ecAfter(env, EC_DEPS, path, method, bodyStr, r);
@@ -684,9 +720,19 @@ export async function ncEnsureColumnProbed(env, tableId, name, uidt='SingleLineT
   console.error('[ncEnsureColumnProbed] column still missing', name, 'on', tableId, '/fields', r1?.status, '/columns', r2?.status);
   return false;
 }
+// Columns already known to exist are remembered for 10 minutes, so the bot doesn't read the
+// Leads table layout from NocoDB on every message. A layout NocoDB couldn't give (down, slow) is
+// never taken as "no columns" — that used to try to create every column again.
+let _leadsColsKnown=new Set(), _leadsColsAt=0;
+const LEADS_COLS_TTL_MS=10*60*1000;
 async function ensureLeadsColumns(env, names){
-  const {names:existing}=await ncTableMeta(env, DEFAULT_LEADS_TABLE);
-  for(const n of names) await ncEnsureField(env, DEFAULT_LEADS_TABLE, existing, n);
+  if(Date.now()-_leadsColsAt>LEADS_COLS_TTL_MS){ _leadsColsKnown=new Set(); _leadsColsAt=Date.now(); }
+  const todo=names.filter(n=>!_leadsColsKnown.has(n));
+  if(!todo.length) return;
+  const {info, names:existing}=await ncTableMeta(env, DEFAULT_LEADS_TABLE);
+  if(!Array.isArray(info?.columns)) return;
+  for(const n of existing) _leadsColsKnown.add(n);
+  for(const n of todo){ if(!_leadsColsKnown.has(n)){ await ncEnsureField(env, DEFAULT_LEADS_TABLE, existing, n); _leadsColsKnown.add(n); } }
 }
 
 /* ── Lead origin — LEADS.CreatedVia (+ CreatedBy for a person) is stamped where each lead is born,
@@ -711,12 +757,44 @@ function ensureCreatedViaColumns(env){
 // created by the every-minute cron once NocoDB answers again, so a customer is never lost.
 // opts.park=false is the cron's own retry, which must not park a second copy.
 const NC_CREATE_LEAD_UNHEALTHY_MS=12000;
+// ── New leads are created in D1, for every client (2026-12-08) ──────────────────────────────────
+// D1 is where a new lead is born; NocoDB gets the same lead (same Id, leads-d1.js ldDrain) as its
+// backup copy, a few seconds later or whenever it is back. A new customer never waits on NocoDB.
+// Before creating, the customer is looked for: a lead D1 already created for this phone, the
+// client's Fast Leads copy, and NocoDB when it answers quickly — so no second lead is made. A lead
+// made while NocoDB was down for a customer it already had is caught when it is copied (an alert
+// to merge, never a duplicate in NocoDB). LEADS_D1_CREATE=0 goes back to creating in NocoDB.
+const NC_CREATE_LOOKUP_MS=6000;
+function ncLeadResponse(obj, status=200){ return new Response(JSON.stringify(obj), {status, headers:{'Content-Type':'application/json', 'x-leads-store':'d1'}}); }
+async function ncCreateLeadD1(env, body){
+  if(!env?.DB || String(env.LEADS_D1_CREATE||'')==='0') return null;
+  if(!body || Array.isArray(body) || typeof body!=='object' || !Number(body.ClientId) || !String(body.Phone||'').trim()) return null;
+  const cid=Number(body.ClientId), phone=String(body.Phone).trim();
+  const local=await ldFindLocal(env, cid, phone);
+  if(local?.Id) return ncLeadResponse({Id:Number(local.Id)});
+  // The client's Fast Leads copy, when complete, knows every lead it has.
+  const ready=await env.DB.prepare(`SELECT backfill_done_at FROM leads_d1_clients WHERE client_id=?`).bind(cid).first().catch(()=>null);
+  if(ready?.backfill_done_at){
+    const row=await env.DB.prepare(`SELECT id FROM leads_d1 WHERE client_id=? AND phone=? ORDER BY id DESC LIMIT 1`).bind(cid, phone).first().catch(()=>null);
+    if(row?.id) return ncLeadResponse({Id:Number(row.id)});
+  }else if(!ncIsUnhealthy()){
+    const where=encodeURIComponent(`(ClientId,eq,${cid})~and(Phone,eq,${phone})`);
+    const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${where}&sort=-Id&limit=1&fields=Id`, {timeoutMs:NC_CREATE_LOOKUP_MS}).catch(()=>null);
+    const id=r?.ok?Number((await r.json().catch(()=>null))?.list?.[0]?.Id)||0:0;
+    if(id) return ncLeadResponse({Id:id});
+  }
+  const o=await ldCreateLocal(env, body);
+  console.log('[leads] new lead created in D1:', o.Id, 'client', cid);
+  return ncLeadResponse(o);
+}
 async function ncCreateLead(env, body, {park=true}={}){
   let r;
   try{
     // Health Check → "Stop new duplicate leads" (off unless the account switched it on).
     const reused=await hfReuseDuplicateLead(env, HF_DEPS, body);
     if(reused) return reused;
+    const d1=await ncCreateLeadD1(env, body).catch(e=>{ console.error('[leads] D1 create failed, using NocoDB:', e?.message||e); return null; });
+    if(d1) return d1;
     if(body.CreatedVia||body.CreatedBy) await ensureCreatedViaColumns(env);
     // NocoDB already struggling: don't hold the customer's reply for 45 s on a POST that will
     // probably time out too — park it after 12 s. (A POST that did land after all is found by
@@ -3368,6 +3446,26 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
     cmHit=await cmServeClientPatch(env, payload.cid, fields).catch(e=>{ console.error('[clients-mirror] D1-first save failed, using NocoDB:', e?.message||e); return null; });
   }else if(isClientPatch && parsedBody && [].concat(parsedBody).some(x=>String(x?.Id)!==String(payload.cid))){
     return json({error:'client_id mismatch'}, 403);
+  }
+  // A lead added from the dashboard (Add Lead, import) is created in D1 like every new lead
+  // (ncCreateLeadD1); NocoDB gets its copy after.
+  if(method==='POST' && upstreamPath===`api/v2/tables/${DEFAULT_LEADS_TABLE}/records` && body && !qs && String(env.LEADS_D1_CREATE||'')!=='0'){
+    let parsed=null; try{ parsed=JSON.parse(body); }catch(e){}
+    const rows=parsed&&typeof parsed==='object'?[].concat(parsed):[];
+    // Only when D1 can take every row (a phone on each); anything else goes the usual NocoDB way.
+    if(env.DB && rows.length && rows.length<=100 && rows.every(x=>x&&typeof x==='object'&&String(x.Phone||'').trim())){
+      if(rows.some(x=>x.ClientId!==undefined && String(x.ClientId)!==String(payload.cid))) return json({error:'client_id mismatch'}, 403);
+      const out=[];
+      for(const row of rows){
+        const one={...row, ClientId:String(payload.cid)};
+        const d1=await ncCreateLeadD1(env, one).catch(e=>{ console.error('[leads] dashboard D1 create failed, using NocoDB:', e?.message||e); return null; });
+        const r=d1||await ncCreateLead(env, one);
+        if(!r.ok) return new Response(await r.text(), {status:r.status, headers:{'Content-Type':'application/json'}});
+        const created=await r.json().catch(()=>null);
+        out.push({Id:Number(created?.Id)||null});
+      }
+      return new Response(JSON.stringify(Array.isArray(parsed)?out:out[0]), {status:200, headers:{'Content-Type':'application/json', 'x-leads-store':'d1'}});
+    }
   }
   const ldHit=cmHit||await ldServe(env, LD_DEPS, upstream, method, body).catch(()=>null);
   // NocoDB not answering a read (502/503/504, timeout, connection refused) → the last good copy
@@ -24806,13 +24904,82 @@ async function engineAdoptLegacyInstagramLead(env, clientId, state, parsed){
 export function engineIsPersonalContact(lead){
   return String(lead?.Tags||'').split(',').some(t=>/^(personal|staff)$/i.test(t.trim()));
 }
-async function engineGetLeadState(env, clientId, phone, identityField='Phone'){
-  const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=(${identityField},eq,${encodeURIComponent(phone)})&limit=100`);
-  const d=await r.json().catch(()=>({}));
-  const rows=d?.list||[];
-  const lead=rows.find(l=>String(l.ClientId)===String(clientId))||null;
-  const isDuplicate=rows.some(l=>String(l.ClientId)!==String(clientId));
-  let history=[]; try{ history=JSON.parse(lead?.ConvHistory||'[]'); }catch(e){}
+// The lead for this phone (or other identity field), with its conversation history.
+// Looked up scoped to the client first: ⚡ Fast Leads (leads-d1.js) answers that from D1, without
+// NocoDB. The unscoped phone lookup it replaced always went to NocoDB, and when NocoDB was slow or
+// down (2026-12-08) it timed out → "no rows" → every message of an existing customer was taken as a
+// brand-new lead with no history, and the bot answered each one with the welcome intro again
+// ("Welcome to …! How can I help you today?" for "Yes", "Ai accounting", a button tap…).
+// A lookup that fails is now reported as lookupFailed, never as "no lead".
+async function engineLeadRows(env, where){
+  const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${where}&limit=100`);
+  if(!r.ok) return null;
+  const d=await r.json().catch(()=>null);
+  return Array.isArray(d?.list)?d.list:null;
+}
+// NocoDB can't be read: who is this customer, from the Worker's own copy of the chats (D1
+// `conversations` phone → lead, `lead_messages` the chat itself — written for every account by
+// Chats). {lead, history} when D1 knows them, {lead:null} when D1 has no chat for this phone (a new
+// customer), null when D1 itself couldn't be read.
+export async function engineLeadFromD1Chats(env, clientId, phone){
+  if(!env?.DB) return null;
+  const cid=Number(clientId)||0, digits=String(phone||'').replace(/\D/g,'');
+  if(!cid || digits.length<8) return null;
+  try{
+    const last10=digits.slice(-10);
+    let conv=await env.DB.prepare(`SELECT lead_id, name, phone, conv_id, handover FROM conversations WHERE client_id=? AND phone=? ORDER BY last_message_at DESC LIMIT 1`).bind(cid, digits).first().catch(()=>null);
+    if(!conv) conv=await env.DB.prepare(`SELECT lead_id, name, phone, conv_id, handover FROM conversations WHERE client_id=? AND phone LIKE ? ORDER BY last_message_at DESC LIMIT 1`).bind(cid, '%'+last10).first().catch(()=>null);
+    let leadId=Number(conv?.lead_id)||0;
+    if(!leadId){
+      const claim=await env.DB.prepare('SELECT lead_id FROM lead_create_claims WHERE client_id=? AND phone=? AND lead_id IS NOT NULL').bind(cid, digits).first().catch(()=>null);
+      leadId=Number(claim?.lead_id)||0;
+    }
+    if(!leadId) return {lead:null, history:[]};
+    const rs=await env.DB.prepare(`SELECT role, content, ts FROM lead_messages WHERE lead_id=? AND client_id=? ORDER BY ts DESC LIMIT 30`).bind(leadId, cid).all();
+    const history=(rs?.results||[]).reverse()
+      .filter(m=>m && (m.role==='user'||m.role==='assistant') && String(m.content||'').trim())
+      .map(m=>({role:m.role, content:String(m.content), ts:m.ts}));
+    const lastUser=[...history].reverse().find(m=>m.role==='user');
+    return {lead:{Id:leadId, ClientId:String(cid), Phone:conv?.phone||digits, Name:conv?.name||'', ConversationID:conv?.conv_id||'',
+      Handover:conv?.handover==='Yes'?'Yes':undefined, LastCustomerMsgAt:lastUser?.ts||null, _fromD1Chats:true}, history};
+  }catch(e){ console.error('[lead-lookup] D1 chats fallback', e?.message||e); return null; }
+}
+export async function engineGetLeadState(env, clientId, phone, identityField='Phone'){
+  const key=encodeURIComponent(phone);
+  let lookupFailed=false, lead=null, isDuplicate=false, d1History=null;
+  const scoped=/^\d+$/.test(String(clientId))?await engineLeadRows(env, `(ClientId,eq,${clientId})~and(${identityField},eq,${key})`).catch(()=>null):null;
+  lead=scoped?.find(l=>String(l.ClientId)===String(clientId))||null;
+  // A lead created in D1 (ncCreateLeadD1) is D1's: found here even before NocoDB has its copy.
+  if(!lead && identityField==='Phone') lead=await ldFindLocal(env, clientId, phone);
+  if(lead) isDuplicate=lead.IsDuplicate==='Yes';
+  else if(String(env.LEADS_D1_ONLY||'')==='1' && scoped && identityField==='Phone' && env.DB){
+    // D1 only: this account's copy said "no lead"; another account having the number comes from D1 too.
+    const other=await env.DB.prepare(`SELECT 1 AS x FROM leads_d1 WHERE phone=? AND client_id!=? LIMIT 1`).bind(String(phone), Number(clientId)||0).first().catch(()=>null);
+    isDuplicate=!!other;
+  }
+  else{
+    // Not found for this client (or the scoped read failed): the original lookup, which also tells
+    // whether another account already has this number (IsDuplicate on a new lead).
+    const rows=await engineLeadRows(env, `(${identityField},eq,${key})`).catch(()=>null);
+    if(rows){
+      lead=rows.find(l=>String(l.ClientId)===String(clientId))||null;
+      isDuplicate=rows.some(l=>String(l.ClientId)!==String(clientId));
+    }
+    else if(identityField==='Phone'){
+      // NocoDB can't be read: a lead parked in D1 while it was down still has the chat so far.
+      const parked=await plPeek(env, clientId, phone);
+      if(parked) lead={...parked, Id:undefined, _parked:true};
+      else if(!scoped){
+        // Else the chats D1 keeps: an existing customer carries on with their chat; no chat at
+        // all means a new customer. Only when D1 can't be read either is the lookup failed.
+        const d1=await engineLeadFromD1Chats(env, clientId, phone);
+        if(!d1) lookupFailed=true;
+        else if(d1.lead){ lead=d1.lead; d1History=d1.history; }
+      }
+    }
+    else if(!scoped) lookupFailed=true;
+  }
+  let history=[]; try{ history=d1History||JSON.parse(lead?.ConvHistory||'[]'); }catch(e){}
   // 2, not 3 — a real customer (N7 Tours, Aug 2026) got the exact same scripted reply THREE times
   // in a row ("Ok" and "Sure" both fell through to a generic FAQ answer that just re-asked the same
   // question, since intermediate flow stages have no dedicated affirmative handling — see
@@ -24846,7 +25013,7 @@ async function engineGetLeadState(env, clientId, phone, identityField='Phone'){
   let customerFacts=[]; try{ customerFacts=JSON.parse(lead?.['Customer Facts']||'[]'); }catch(e){}
   return {
     lead, leadId:lead?.Id||null, stage:lead?.Stage||'new', history, activeHistory, looping, botMsgs,
-    qualAnswers, isDuplicate, leadOptOut:lead?.OptOut||'No', owner:lead?.Owner||null,
+    lookupFailed, parked:!!lead?._parked, qualAnswers, isDuplicate, leadOptOut:lead?.OptOut||'No', owner:lead?.Owner||null,
     personalContact:engineIsPersonalContact(lead),
     winProbabilityManual:lead?.WinProbabilityManual||'No', lastMsgAt:lead?.LastMsgAt||null,
     // Self-healing column (ensureLeadsColumns/ncFetch's own auto-create behavior, same as every
@@ -36170,6 +36337,10 @@ function engineBuildLeadUpsertBody(c, clientId, state, routing, userText, messag
   // Instagram mobile number collected this turn (engineInstagramMobileTurn) — also written here so a
   // lead row first created by this upsert still gets it.
   if(state.mobileSaved) body.Mobile=state.mobileSaved;
+  // A lead known only from the D1 chats copy (NocoDB down, engineLeadFromD1Chats): its history is
+  // the last 30 messages and it has no answers / summary loaded — never let that overwrite the
+  // lead's full record. The messages themselves are in Chats (lead_messages) either way.
+  if(state.lead?._fromD1Chats){ delete body.ConvHistory; delete body.QualAnswers; delete body.ConvSummary; delete body['Customer Facts']; }
   return {body, method:state.leadId?'PATCH':'POST', leadId:state.leadId, fullHistory:history};
 }
 
@@ -37712,6 +37883,15 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       state.staffNotes=engineActiveStaffNotes(state.lead?.StaffNotes);
       state.winExamples=await engineLoadWinExamples(env, clientId).catch(()=>[]);
     }
+    // NocoDB couldn't be read and D1 holds nothing for this customer: we don't know whether this
+    // is a new customer or one mid-conversation. Answering as if new re-sent the welcome intro to
+    // every message of existing chats (2026-12-08), so the bot stays quiet instead; the message is
+    // kept (pending-leads.js) and reaches Chats once NocoDB is back.
+    if(state.lookupFailed){
+      await plParkMessage(env, clientId, phone, {role:'user', content:text||'', ts:new Date().toISOString(), inbox_id:state.inboxId||''}).catch(()=>{});
+      await logEngineSkip(env, clientId, phone, convId, 'lead-lookup-failed', 'the Leads database did not answer — no bot reply, so the welcome is not re-sent to an existing chat');
+      return json({ok:true, skipped:'lead-lookup-failed'});
+    }
 
     // Manual takeover from Chats (see handleChatHandover): the bot stays silent on this lead,
     // whatever handover_silence_enabled says, until someone taps "Hand back to bot". The
@@ -37877,7 +38057,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // available here), so it isn't airtight — just far smaller. isNewLead is captured before this
     // can mutate state.leadId, since engineBuildLeadUpsertBody uses "no leadId yet" to decide
     // Owner/DealCurrency assignment for a genuinely brand-new lead.
-    const isNewLead=!state.leadId;
+    // A lead parked in D1 while NocoDB was down (state.parked) has no Id yet but is not new.
+    const isNewLead=!state.leadId&&!state.parked;
     const _rq=rqConfig(c);
     const isRevisit=!isNewLead&&engineIsRevisitTurn(state,text,_rq.opener_gate?RQ_OPENER_WINDOW_MS:4*60*60*1000);
     // Referral/affiliate tracking — only checked for a brand-new lead's very first message (an
@@ -55857,6 +56038,12 @@ export default {
       else if(url.pathname==='/admin/login' && request.method==='POST'){ res=await handleAdminLogin(request, env); }
       else if(url.pathname.startsWith('/admin/nocodb/')){ res=await handleAdminNocodbPassthrough(request, env, url.pathname.slice('/admin/nocodb/'.length)); }
       else if(url.pathname==='/admin/clients-billing' && request.method==='GET'){ res=await handleAdminClientsBilling(request, env); }
+      // Leads on D1: which accounts are copied / copying / not started, what D1 can't answer yet,
+      // and the queue of copies to NocoDB.
+      else if(url.pathname==='/admin/leads-d1-overview' && request.method==='GET'){
+        if(!await requireAdminSession(request, env)) res=json({error:'Invalid or expired admin session'}, 401);
+        else{ const ids=(await cmAll(env)).filter(c=>String(c.signup_status||'')!=='archived').map(c=>c.Id); res=json(await ldOverview(env, ids)); }
+      }
       else if(url.pathname==='/admin/clients/notes' && (request.method==='GET'||request.method==='POST')){ res=await handleAdminClientNotes(request, env); }
       else if(url.pathname==='/admin/clients/lead-counts' && request.method==='POST'){ res=await handleAdminLeadCounts(request, env); }
       else if(url.pathname==='/admin/clients/insights' && request.method==='GET'){ res=await handleAdminClientInsights(request, env); }
