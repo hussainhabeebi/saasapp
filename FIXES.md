@@ -690,6 +690,22 @@ Talk to Us — never the category list.
 **Don't revert:** Letting the AI judge size availability, or re-adding photos to every list/answer,
 brings back exactly what the client reported.
 
+### 40 — [backend + frontend] NocoDB slow or down: no lost leads, no endless "Loading…"
+**Broke:** With NocoDB answering slowly (Cloudnine, 2026-12-08) a customer's "Hi" got the bot reply
+~4 minutes later and the customer never appeared in Chats or Leads. The new-lead POST timed out
+(45 s); with no lead Id nothing else could be saved (Chats rows and messages are keyed on it) and
+nothing tried again — the lead was gone. Messages written without an Id landed under lead 0. The
+phone Home's chat list waited up to 2×25 s on NocoDB to fill new rows; the dashboard Home's first
+request downloaded every transcript and showed skeletons forever if it failed.
+**Fix:** `ncCreateLead` parks a lead NocoDB refuses in D1 (`pending-leads.js`, table
+`pending_leads`), with the turn's messages; the every-minute cron reuses the lead if NocoDB has one
+for that phone by then, else creates it, replays the messages into Chats and records the
+`lead_create_claims` Id (backoff 1 → 30 min, 7 days, ops alert after 3 tries). While NocoDB is
+marked unhealthy the POST waits 12 s, not 45. `d1InsertLeadMessage` refuses lead 0. Chats list:
+`fillUnsynced` skips NocoDB while unhealthy, 5 s limit, no second try after a 5xx. Dashboard Home:
+first page without ConvHistory, 20 s limit, then a "Try again" card and one auto-retry.
+**Don't revert:** Returning to "POST once and move on" loses real customers whenever NocoDB hiccups.
+
 ---
 
 ## Data contracts (frontend ⇄ backend)
