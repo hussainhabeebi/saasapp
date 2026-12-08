@@ -90,6 +90,17 @@ export async function plParkMessage(env, clientId, phone, msg, {now=Date.now()}=
   }catch(e){ console.error('[pending-leads] park message', e?.message||e); return false; }
 }
 
+// The lead parked for this customer (its latest fields, ConvHistory included), or null. While
+// NocoDB can't be read, this is what the bot knows of a customer it already talked to.
+export async function plPeek(env, clientId, phone){
+  try{
+    const cid=Number(clientId)||0, key=plKey(phone);
+    if(!cid || !key || !await plEnsure(env)) return null;
+    const row=await plOpenRow(env, cid, key);
+    return row?parse(row.body_json, null):null;
+  }catch(e){ return null; }
+}
+
 export async function plPendingCount(env, clientId){
   try{
     if(!await plEnsure(env)) return 0;

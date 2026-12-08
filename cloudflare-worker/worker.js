@@ -66,7 +66,7 @@ import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
 import {MT_MEDIA_TYPES,mtBuildStandardComponents,mtBuildCarouselComponents,mtBuildSendComponents,mtPreviewText,mtTemplateShape,mtMediaKey,mtMediaKeyValid} from './wa-media-templates.js';
 import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
 import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep} from './leads-d1.js';
-import {plPark,plParkMessage,plDrain,plPendingCount} from './pending-leads.js';
+import {plPark,plParkMessage,plDrain,plPendingCount,plPeek} from './pending-leads.js';
 import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLatest} from './nc-read-copy.js';
 import {travelSearch} from './travel-search.js';
 import {handleTravelAccounts,tfRunDaily,tfSetupBooks} from './travel-accounts-routes.js';
@@ -24806,12 +24806,41 @@ async function engineAdoptLegacyInstagramLead(env, clientId, state, parsed){
 export function engineIsPersonalContact(lead){
   return String(lead?.Tags||'').split(',').some(t=>/^(personal|staff)$/i.test(t.trim()));
 }
-async function engineGetLeadState(env, clientId, phone, identityField='Phone'){
-  const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=(${identityField},eq,${encodeURIComponent(phone)})&limit=100`);
-  const d=await r.json().catch(()=>({}));
-  const rows=d?.list||[];
-  const lead=rows.find(l=>String(l.ClientId)===String(clientId))||null;
-  const isDuplicate=rows.some(l=>String(l.ClientId)!==String(clientId));
+// The lead for this phone (or other identity field), with its conversation history.
+// Looked up scoped to the client first: ⚡ Fast Leads (leads-d1.js) answers that from D1, without
+// NocoDB. The unscoped phone lookup it replaced always went to NocoDB, and when NocoDB was slow or
+// down (2026-12-08) it timed out → "no rows" → every message of an existing customer was taken as a
+// brand-new lead with no history, and the bot answered each one with the welcome intro again
+// ("Welcome to …! How can I help you today?" for "Yes", "Ai accounting", a button tap…).
+// A lookup that fails is now reported as lookupFailed, never as "no lead".
+async function engineLeadRows(env, where){
+  const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${where}&limit=100`);
+  if(!r.ok) return null;
+  const d=await r.json().catch(()=>null);
+  return Array.isArray(d?.list)?d.list:null;
+}
+export async function engineGetLeadState(env, clientId, phone, identityField='Phone'){
+  const key=encodeURIComponent(phone);
+  let lookupFailed=false, lead=null, isDuplicate=false;
+  const scoped=/^\d+$/.test(String(clientId))?await engineLeadRows(env, `(ClientId,eq,${clientId})~and(${identityField},eq,${key})`).catch(()=>null):null;
+  lead=scoped?.find(l=>String(l.ClientId)===String(clientId))||null;
+  if(lead) isDuplicate=lead.IsDuplicate==='Yes';
+  else{
+    // Not found for this client (or the scoped read failed): the original lookup, which also tells
+    // whether another account already has this number (IsDuplicate on a new lead).
+    const rows=await engineLeadRows(env, `(${identityField},eq,${key})`).catch(()=>null);
+    if(rows){
+      lead=rows.find(l=>String(l.ClientId)===String(clientId))||null;
+      isDuplicate=rows.some(l=>String(l.ClientId)!==String(clientId));
+    }
+    else if(identityField==='Phone'){
+      // NocoDB can't be read: a lead parked in D1 while it was down still has the chat so far.
+      const parked=await plPeek(env, clientId, phone);
+      if(parked) lead={...parked, Id:undefined, _parked:true};
+      else if(!scoped) lookupFailed=true;
+    }
+    else if(!scoped) lookupFailed=true;
+  }
   let history=[]; try{ history=JSON.parse(lead?.ConvHistory||'[]'); }catch(e){}
   // 2, not 3 — a real customer (N7 Tours, Aug 2026) got the exact same scripted reply THREE times
   // in a row ("Ok" and "Sure" both fell through to a generic FAQ answer that just re-asked the same
@@ -24846,7 +24875,7 @@ async function engineGetLeadState(env, clientId, phone, identityField='Phone'){
   let customerFacts=[]; try{ customerFacts=JSON.parse(lead?.['Customer Facts']||'[]'); }catch(e){}
   return {
     lead, leadId:lead?.Id||null, stage:lead?.Stage||'new', history, activeHistory, looping, botMsgs,
-    qualAnswers, isDuplicate, leadOptOut:lead?.OptOut||'No', owner:lead?.Owner||null,
+    lookupFailed, parked:!!lead?._parked, qualAnswers, isDuplicate, leadOptOut:lead?.OptOut||'No', owner:lead?.Owner||null,
     personalContact:engineIsPersonalContact(lead),
     winProbabilityManual:lead?.WinProbabilityManual||'No', lastMsgAt:lead?.LastMsgAt||null,
     // Self-healing column (ensureLeadsColumns/ncFetch's own auto-create behavior, same as every
@@ -37712,6 +37741,15 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       state.staffNotes=engineActiveStaffNotes(state.lead?.StaffNotes);
       state.winExamples=await engineLoadWinExamples(env, clientId).catch(()=>[]);
     }
+    // NocoDB couldn't be read and D1 holds nothing for this customer: we don't know whether this
+    // is a new customer or one mid-conversation. Answering as if new re-sent the welcome intro to
+    // every message of existing chats (2026-12-08), so the bot stays quiet instead; the message is
+    // kept (pending-leads.js) and reaches Chats once NocoDB is back.
+    if(state.lookupFailed){
+      await plParkMessage(env, clientId, phone, {role:'user', content:text||'', ts:new Date().toISOString(), inbox_id:state.inboxId||''}).catch(()=>{});
+      await logEngineSkip(env, clientId, phone, convId, 'lead-lookup-failed', 'the Leads database did not answer — no bot reply, so the welcome is not re-sent to an existing chat');
+      return json({ok:true, skipped:'lead-lookup-failed'});
+    }
 
     // Manual takeover from Chats (see handleChatHandover): the bot stays silent on this lead,
     // whatever handover_silence_enabled says, until someone taps "Hand back to bot". The
@@ -37877,7 +37915,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // available here), so it isn't airtight — just far smaller. isNewLead is captured before this
     // can mutate state.leadId, since engineBuildLeadUpsertBody uses "no leadId yet" to decide
     // Owner/DealCurrency assignment for a genuinely brand-new lead.
-    const isNewLead=!state.leadId;
+    // A lead parked in D1 while NocoDB was down (state.parked) has no Id yet but is not new.
+    const isNewLead=!state.leadId&&!state.parked;
     const _rq=rqConfig(c);
     const isRevisit=!isNewLead&&engineIsRevisitTurn(state,text,_rq.opener_gate?RQ_OPENER_WINDOW_MS:4*60*60*1000);
     // Referral/affiliate tracking — only checked for a brand-new lead's very first message (an

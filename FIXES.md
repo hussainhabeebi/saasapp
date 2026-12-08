@@ -690,6 +690,21 @@ Talk to Us — never the category list.
 **Don't revert:** Letting the AI judge size availability, or re-adding photos to every list/answer,
 brings back exactly what the client reported.
 
+### 41 — [backend] NocoDB slow or down: the bot re-sent the welcome intro to every message
+**Broke:** 2026-12-08, every account: existing customers got only the intro ("Welcome to …! How can
+I help you today?", or the agency's first greeting again) for "Yes", "Ai accounting", a button tap…
+`engineGetLeadState` looked the lead up by phone alone, a query Fast Leads (D1) can't answer, so it
+always went to NocoDB; NocoDB timed out (504), the empty answer was read as "no lead", and every
+turn ran as a brand-new lead with no history.
+**Fix:** Lookup scoped to the client first (`(ClientId,eq,…)~and(Phone,eq,…)`, answered from D1 for
+Fast Leads accounts); the unscoped lookup only when not found (keeps IsDuplicate). A failed read is
+`lookupFailed`, never "no lead". NocoDB down → a lead parked in D1 (`plPeek`) supplies the chat and
+counts as existing (`state.parked`). Nothing at all → no bot reply, message parked, Logs line
+`lead-lookup-failed`. Test: `lead-lookup-failed.test.js`.
+**Don't revert:** Treating a failed lookup as "new lead" re-greets every existing customer.
+
+---
+
 ### 40 — [backend + frontend] NocoDB slow or down: no lost leads, no endless "Loading…"
 **Broke:** With NocoDB answering slowly (Cloudnine, 2026-12-08) a customer's "Hi" got the bot reply
 ~4 minutes later and the customer never appeared in Chats or Leads. The new-lead POST timed out
