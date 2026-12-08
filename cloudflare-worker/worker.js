@@ -159,7 +159,6 @@ const PLAN_TIER_AED_LEGACY_PRICES = { standard:[19900], business_intelligence:[2
 // Plan-only features (Dec 2026). A client with no/unknown plan_tier (legacy, unlimited) and a
 // client created before the Dec 2026 price change keep every feature they had.
 const PLAN_FEATURE_TIERS = {
-  voice_to_voice:['marketing_pro'],                              // voice note answered with a voice note
   travel_supplier_api:['business_intelligence','marketing_pro'], // TripJack / Riya / Akbar / Custom API / POOMAS / SerpApi
 };
 function planAllowsFeature(c, feature){
@@ -35243,14 +35242,13 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
   // reply sent as 2-3 short messages with typing between them (split switch). Photo captions stay whole.
   const bp=bpConfig(c);
   if(bp.read_typing) await engineBpPauseBeforeReply(env, c, convId, finalText);
-  // Settings → Voice: a voice note is answered with a voice note (engineLiveVoiceAudio — cache,
+  // Settings → Voice: a voice note is answered with a voice note on every plan (engineLiveVoiceAudio — cache,
   // then Sarvam with the client's own key only; no client key → text). Replies with a photo or buttons stay
   // text, and so does anything Sarvam can't produce within 10 seconds.
   if(mediaType==='voice'){
     let textWhy='';
     if(imageUrl) textWhy='Reply has a photo — sent as text';
     else if(quickReplies && quickReplies.length) textWhy='Reply has buttons — sent as text';
-    else if(!planAllowsFeature(c, 'voice_to_voice')) textWhy='Voice-to-Voice is not in this plan — sent as text';
     else{
       const voiceStart=Date.now();
       const voice=await engineLiveVoiceAudio(env, c, clientId, finalText, langCode||c.language||'en');
