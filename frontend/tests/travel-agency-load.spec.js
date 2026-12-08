@@ -27,7 +27,11 @@ async function backend(page, { fail = () => null, copyAt = null } = {}) {
     if (u.pathname.startsWith('/umrah-ops/') || u.pathname.startsWith('/packages-pro/')) return route.fulfill({ json: { available: true, enabled: false } });
     if (u.pathname.endsWith('/records/7')) return route.fulfill({ json: client });
     if (u.pathname.includes('/meta/')) return route.fulfill({ status: 404, json: { msg: 'Not found' } });
-    if (u.pathname.includes('/tables/tp/records')) return route.fulfill({ json: { list: PKGS }, headers: copyAt ? { 'x-nc-copy': copyAt, 'Access-Control-Expose-Headers': 'x-nc-copy', 'Access-Control-Allow-Origin': '*' } : {} });
+    if (u.pathname.includes('/tables/tp/records')) {
+      // copyAt: a saved_at string (every answer is a copy) or a function of n (null = live answer).
+      const at = typeof copyAt === 'function' ? copyAt(seen[key]) : copyAt;
+      return route.fulfill({ json: { list: PKGS }, headers: at ? { 'x-nc-copy': at, 'Access-Control-Expose-Headers': 'x-nc-copy', 'Access-Control-Allow-Origin': '*' } : {} });
+    }
     return route.fulfill({ json: { list: [] } });
   });
   return { seen };
@@ -60,6 +64,28 @@ test('a list answered from the saved D1 copy says so', async ({ page }) => {
   await backend(page, { copyAt: '2026-12-01T10:00:00.000Z' });
   await page.goto(TA('packages'), { waitUntil: 'domcontentloaded' });
   await expect(page.locator('#agencyContent')).toContainText('Malaysia Delight');
+  await expect(page.locator('#taLoadBanner')).toContainText("database server isn't answering");
+  // The outage time, not the copy's own (possibly day-old) saved_at.
+  await expect(page.locator('#taLoadBanner')).not.toContainText('2026');
+  await expect(page.locator('#taLoadBanner')).toContainText('clears by itself');
+});
+
+test('the saved-copy notice clears by itself once the database answers again', async ({ page }) => {
+  await page.addInitScript(() => { window.__taNcRecheckMs = 500; });
+  const { seen } = await backend(page, { copyAt: n => (n === 1 ? '2026-12-01T10:00:00.000Z' : null) });
+  await page.goto(TA('packages'), { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#taLoadBanner')).toContainText("database server isn't answering");
+  await expect(page.locator('#taLoadBanner')).toBeHidden({ timeout: 10000 });
+  await expect(page.locator('#agencyContent')).toContainText('Malaysia Delight');
+  expect(seen['/nocodb/api/v2/tables/tp/records']).toBeGreaterThanOrEqual(2);
+});
+
+test('the notice stays while the database keeps answering from the saved copy', async ({ page }) => {
+  await page.addInitScript(() => { window.__taNcRecheckMs = 300; });
+  const { seen } = await backend(page, { copyAt: '2026-12-01T10:00:00.000Z' });
+  await page.goto(TA('packages'), { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#taLoadBanner')).toContainText("database server isn't answering");
+  await expect.poll(() => seen['/nocodb/api/v2/tables/tp/records'], { timeout: 10000 }).toBeGreaterThanOrEqual(3);
   await expect(page.locator('#taLoadBanner')).toContainText("database server isn't answering");
 });
 
