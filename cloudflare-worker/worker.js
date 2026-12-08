@@ -476,6 +476,49 @@ async function botLogReply(env,c,clientId,convId,text,{kind='text',ok=true}={}){
   }catch(e){}
 }
 
+/* ── Client Sarvam key, kept in D1 only (Settings → Voice) ──────────────────────────────────────
+   NocoDB refused the sarvam_api_key column ("Failed to save client record: NocoDB refused the
+   update"), so the key half-saved and voice notes never got voice. It lives in its own D1 table
+   now; voiceKeyAttach puts it on the client row wherever a voice reply is made. A removed key is
+   kept as '' so it wins over any old NocoDB value. ── */
+let _voiceKeyReady=false;
+const _voiceKeyMem=new Map(); // client id → {key, at}, per isolate, 30 s
+async function voiceKeyEnsure(env){
+  if(_voiceKeyReady||!env?.DB) return !!env?.DB;
+  try{
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS client_voice_keys (client_id INTEGER PRIMARY KEY, sarvam_api_key TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL)`).run();
+    _voiceKeyReady=true; return true;
+  }catch(e){ return false; }
+}
+// The client's key from D1: a string ('' = removed), or null when D1 has no row for this client.
+export async function voiceKeyGet(env, clientId){
+  const id=Number(clientId)||0;
+  if(!id) return null;
+  const hit=_voiceKeyMem.get(id);
+  if(hit && Date.now()-hit.at<30000) return hit.key;
+  if(!await voiceKeyEnsure(env)) return null;
+  try{
+    const r=await env.DB.prepare(`SELECT sarvam_api_key FROM client_voice_keys WHERE client_id=?`).bind(id).first();
+    const key=r?String(r.sarvam_api_key||'').trim():null;
+    _voiceKeyMem.set(id,{key,at:Date.now()});
+    return key;
+  }catch(e){ return null; }
+}
+export async function voiceKeySet(env, clientId, apiKey){
+  const id=Number(clientId)||0;
+  if(!id || !await voiceKeyEnsure(env)) throw new Error('Voice key storage is unavailable');
+  const key=String(apiKey||'').trim();
+  await env.DB.prepare(`INSERT INTO client_voice_keys (client_id, sarvam_api_key, updated_at) VALUES (?,?,?)
+    ON CONFLICT(client_id) DO UPDATE SET sarvam_api_key=excluded.sarvam_api_key, updated_at=excluded.updated_at`).bind(id, key, new Date().toISOString()).run();
+  _voiceKeyMem.set(id,{key,at:Date.now()});
+}
+export async function voiceKeyAttach(env, c){
+  if(!c?.Id) return c;
+  const key=await voiceKeyGet(env, c.Id);
+  if(key!==null) c.sarvam_api_key=key;
+  return c;
+}
+
 /* ── Voice message log (Settings → Voice) ──────────────────────────────────────────────────────
    Only for clients with their own Sarvam key: one row when a customer's voice note arrives
    ('received', with its transcript) and one when it is answered ('voice_reply' with provider and
@@ -34009,7 +34052,8 @@ async function handleVoiceSettingsGet(request, env){
   if(!session) return json({error:'Invalid or expired session'},401);
   const c=await getClientById(env,session.cid);
   if(!c) return json({error:'Client not found'},404);
-  return json({client_key_configured:!!c.sarvam_api_key, worker_fallback_available:!!env.SARVAM_API_KEY});
+  await voiceKeyAttach(env, c);
+  return json({client_key_configured:!!String(c.sarvam_api_key||'').trim(), worker_fallback_available:!!env.SARVAM_API_KEY});
 }
 
 async function handleVoiceLogs(request, env){
@@ -34026,8 +34070,8 @@ async function handleVoiceSettingsUpdate(request, env){
   const body=await request.json().catch(()=>({}));
   const apiKey=String(body.api_key||'').trim();
   if(apiKey && apiKey.length<12) return json({error:'Sarvam API key looks incomplete'},400);
-  await ensureClientColumns(env,['sarvam_api_key']);
-  await patchClientFields(env,session.cid,{sarvam_api_key:apiKey});
+  await voiceKeySet(env,session.cid,apiKey);
+  await kvDelClient(env,session.cid).catch(()=>{});
   return json({ok:true,client_key_configured:!!apiKey,worker_fallback_available:!!env.SARVAM_API_KEY});
 }
 
@@ -34274,6 +34318,7 @@ export async function engineHedgeAi4BharatTts(ai4bharatCall, sarvamCall, hedgeMs
 }
 
 async function engineTtsWithFallback(env, text, langCode, provider, c=null){
+  if(c) await voiceKeyAttach(env, c);
   const sarvamKey=engineResolveSarvamApiKey(env, c); // client's Settings → Voice key first, then the Worker key
   const iso=(langCode||'').toLowerCase();
   const bcp47=ENGINE_TTS_LANG_MAP[iso];
@@ -35169,7 +35214,8 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
       textWhy='Voice not ready within 10 seconds (or unsupported language) — sent as text';
       if(voice?.audio){
         const caption=voice.fullTextToo?'':engineExtractLinkPriceCaption(finalText);
-        const sentVoice=await engineSendChatwootAudioReply(env, c, clientId, convId, voice.audio, caption, null);
+        const sentVoice=await engineSendChatwootAudioReply(env, c, clientId, convId, voice.audio, caption, null)
+          .catch(e=>{ reportOpsError(env,'voice reply send failed — sending text',e,{clientId}).catch(()=>{}); return false; });
         botTrace(c,'voice_reply',{provider:voice.provider, key:voice.keySource||'', sent:!!sentVoice});
         if(sentVoice){
           await voiceLogEvent(env, c, clientId, convId, 'voice_reply', {text:finalText, provider:voice.provider, ms:voiceMs, detail:voice.fullTextToo?'Long answer — short voice note plus the full text':''});
@@ -36915,6 +36961,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
   if(!secret) return json({ok:true, skipped:'no-secret'});
   const c=await findClientBySecret(env, secret);
   if(!c) return json({ok:true, skipped:'invalid-secret'});
+  await voiceKeyAttach(env, c);
   // Attach D1 stock rows so engineBuildFaqSystemPrompt can reference current stock without
   // an extra NocoDB round trip — just overwrites the (now unused) NocoDB field with the
   // authoritative D1 value.
