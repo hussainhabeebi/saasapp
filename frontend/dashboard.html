@@ -5807,13 +5807,13 @@ const ROLES = {
 <!-- MODAL: Import CSV -->
 <div class="modal" id="modalImport" style="max-width:560px">
   <span class="modal-drag"></span>
-  <div class="modal-hd"><span class="modal-title">📤 Import Leads (CSV)</span><button class="icon-btn" onclick="closeModal('modalImport')">✕</button></div>
+  <div class="modal-hd"><span class="modal-title">📤 Import Leads (Excel / CSV)</span><button class="icon-btn" onclick="closeModal('modalImport')">✕</button></div>
   <div class="modal-body">
     <div class="kb-drop" id="importDrop" onclick="$id('importFile').click()" ondragover="event.preventDefault();this.classList.add('drag-over')" ondragleave="this.classList.remove('drag-over')" ondrop="event.preventDefault();this.classList.remove('drag-over');importHandleFile(event.dataTransfer.files[0])">
       <div class="kb-drop-icon">📋</div>
-      <div class="kb-drop-label"><b>Click to upload CSV</b> or drag &amp; drop<br>Required columns: Phone · Optional: Name, Stage, Owner, your own ID (External Ref)<br>Each lead gets a Lead Ref (e.g. LD-00042) automatically</div>
+      <div class="kb-drop-label"><b>Click to upload Excel (.xlsx) or CSV</b> or drag &amp; drop<br>Required columns: Phone · Optional: Name, Stage, Owner, your own ID (External Ref)<br>Each lead gets a Lead Ref (e.g. LD-00042) automatically</div>
     </div>
-    <input type="file" id="importFile" accept=".csv" style="display:none" onchange="importHandleFile(this.files[0])">
+    <input type="file" id="importFile" accept=".xlsx,.xls,.csv" style="display:none" onchange="importHandleFile(this.files[0])">
     <div id="importPreview" style="margin-top:12px"></div>
     <div id="importMapping" style="margin-top:10px;display:none">
       <div style="font-size:12px;font-weight:600;margin-bottom:8px;color:var(--muted)">COLUMN MAPPING</div>
@@ -24003,64 +24003,138 @@ td{padding:8px 10px;border-bottom:1px solid #EEF2F0;font-size:12px}
   w.document.close();
 }
 
-/* ── IMPORT CSV ── */
-let _importRows=[], _importHeaders=[];
+/* ── IMPORT LEADS (Excel / CSV) ──
+   Excel (.xlsx / .xls) is read in the browser with SheetJS, which is only downloaded when an Excel
+   file is picked; CSV goes through parseCSVText, which keeps a quoted note or address with a line
+   break in one row (splitting on lines first turned those into broken rows that each failed).
+   Leads are saved IMPORT_BATCH per request, IMPORT_PARALLEL requests at a time: the /nocodb
+   passthrough stamps CreatedVia/CreatedBy on every row of a list, and NocoDB inserts a list in one
+   go. Saving row by row (plus an 80 ms pause each) took ~15–20 minutes for a few thousand leads.
+   A batch that fails on a network/server error is retried once; one NocoDB refuses is split in
+   halves until the bad row is found, so a bad row only costs itself; signed out / no permission / plan limit (401/402/403) stops the import, since every
+   other row would be refused the same way. */
+let _importRows=[], _importHeaders=[], _importLines=[];
 // ExternalRef = the customer's own ID from their CRM/sheet, stored as-is and searchable. Their
 // Leadvyne Lead Ref (LD-00042) is always the new row's Id — shown after import, see doImport.
 const IMPORT_FIELDS=['Name','Phone','Stage','Owner','Score','InterestedProduct','Source','ExternalRef'];
 const IMPORT_FIELD_LABELS={InterestedProduct:'Brand/Product',ExternalRef:'External Ref (your own ID)'};
-let _importCreated=[];
+const IMPORT_BATCH=100, IMPORT_PARALLEL=3;
+let _importCreated=[], _importFailed=[], _importBusy=false;
 
 function openImport(){
-  _importRows=[];_importHeaders=[];
+  _importRows=[];_importHeaders=[];_importLines=[];
   $id('importPreview').innerHTML='';
   $id('importMapping').style.display='none';
   $id('importBtn').style.display='none';
   $id('importStatus').textContent='';
   $id('importResult').innerHTML='';
   $id('importFile').value='';
-  _importCreated=[];
+  _importCreated=[];_importFailed=[];
   openModal('modalImport');
 }
 
-function importHandleFile(file){
-  if(!file)return;
-  const r=new FileReader();
-  r.onload=e=>{
-    const lines=e.target.result.split(/\r?\n/).filter(l=>l.trim());
-    if(lines.length<2){$id('importStatus').textContent='CSV needs at least a header row + 1 data row';return;}
-    _importHeaders=parseCSVLine(lines[0]);
-    _importRows=lines.slice(1).map(l=>parseCSVLine(l)).filter(r=>r.some(c=>c.trim()));
-    renderImportPreview();
-    renderImportMapping();
-    $id('importStatus').textContent=`${_importRows.length} rows found`;
-    $id('importBtn').style.display='';
-    $id('importBtn').textContent=`Import ${_importRows.length} leads`;
-  };
-  r.readAsText(file);
+let _xlsxLib=null;
+function loadXlsxLib(){
+  if(window.XLSX) return Promise.resolve(window.XLSX);
+  if(!_xlsxLib) _xlsxLib=new Promise((ok,no)=>{
+    const s=document.createElement('script');
+    s.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+    s.onload=()=>window.XLSX?ok(window.XLSX):no(new Error('Excel reader missing'));
+    s.onerror=()=>{ _xlsxLib=null; no(new Error('Could not load the Excel reader — check your connection and try again')); };
+    document.head.appendChild(s);
+  });
+  return _xlsxLib;
 }
 
-function parseCSVLine(line){
-  const out=[];let cur='',inQ=false;
-  for(let i=0;i<line.length;i++){
-    const c=line[i];
-    if(c==='"'){if(inQ&&line[i+1]==='"'){cur+='"';i++;}else inQ=!inQ;}
-    else if(c===','&&!inQ){out.push(cur.trim());cur='';}
+// A spreadsheet cell as text. Numbers are written out in full: a phone typed as a number
+// (919876543210) must not come back as "9.19877E+11", which is what the sheet shows it as.
+function importCellText(v){
+  if(v==null) return '';
+  if(v instanceof Date) return isNaN(v)?'':v.toISOString().slice(0,10);
+  if(typeof v==='number') return Number.isFinite(v)?String(v):'';
+  return String(v).trim();
+}
+
+// Whole-file, quote-aware CSV reader. The separator is whichever of , ; or tab the header row uses
+// most (Excel saves ";" CSVs in many locales).
+function parseCSVText(text){
+  text=String(text||'').replace(/^﻿/,'');
+  const head=text.slice(0, text.search(/\r?\n/)>=0?text.search(/\r?\n/):text.length).replace(/"[^"]*"/g,'');
+  const sep=[',',';','\t'].map(d=>[d,head.split(d).length]).sort((a,b)=>b[1]-a[1])[0][0];
+  const rows=[]; let row=[], cur='', inQ=false;
+  for(let i=0;i<text.length;i++){
+    const c=text[i];
+    if(inQ){
+      if(c==='"'){ if(text[i+1]==='"'){ cur+='"'; i++; } else inQ=false; }
+      else cur+=c;
+    }
+    else if(c==='"') inQ=true;
+    else if(c===sep){ row.push(cur.trim()); cur=''; }
+    else if(c==='\n'||c==='\r'){ if(c==='\r'&&text[i+1]==='\n') i++; row.push(cur.trim()); rows.push(row); row=[]; cur=''; }
     else cur+=c;
   }
-  out.push(cur.trim());
-  return out;
+  if(cur!==''||row.length){ row.push(cur.trim()); rows.push(row); }
+  return rows;
+}
+
+async function importReadFile(file){
+  const name=String(file.name||'').toLowerCase();
+  if(/\.(xlsx|xlsm|xls)$/.test(name)){
+    const X=await loadXlsxLib();
+    const wb=X.read(new Uint8Array(await file.arrayBuffer()),{type:'array',cellDates:true});
+    const sheet=wb.SheetNames.find(n=>wb.Sheets[n]?.['!ref'])||wb.SheetNames[0];
+    if(!sheet) return [];
+    return X.utils.sheet_to_json(wb.Sheets[sheet],{header:1,defval:'',raw:true,blankrows:true}).map(r=>r.map(importCellText));
+  }
+  if(/\.(csv|txt)$/.test(name)||/csv/.test(file.type||'')) return parseCSVText(await file.text());
+  throw new Error('Please choose an Excel (.xlsx, .xls) or CSV file');
+}
+
+async function importHandleFile(file){
+  if(!file)return;
+  _importRows=[];_importHeaders=[];_importLines=[];_importCreated=[];_importFailed=[];
+  $id('importPreview').innerHTML='';
+  $id('importMapping').style.display='none';
+  $id('importBtn').style.display='none';
+  $id('importResult').innerHTML='';
+  const st=$id('importStatus');
+  st.textContent=`Reading ${file.name}…`;
+  let rows;
+  try{ rows=await importReadFile(file); }
+  catch(e){ st.textContent=e.message||'Could not read this file'; return; }
+  // Spreadsheet row numbers (header = row 1) are kept so a failed row can be found in the file.
+  const numbered=rows.map((cells,i)=>({cells:cells.map(c=>String(c??'')),line:i+1})).filter(r=>r.cells.some(c=>c.trim()));
+  if(numbered.length<2){ st.textContent='The file needs a header row and at least 1 data row'; return; }
+  _importHeaders=numbered[0].cells.map(h=>h.trim());
+  _importRows=numbered.slice(1).map(r=>r.cells);
+  _importLines=numbered.slice(1).map(r=>r.line);
+  renderImportPreview();
+  renderImportMapping();
+  st.textContent=`${_importRows.length.toLocaleString()} rows found`;
+  $id('importBtn').style.display='';
+  $id('importBtn').textContent=`Import ${_importRows.length.toLocaleString()} leads`;
 }
 
 // Ids come from NocoDB's insert order, so an import's Lead Refs are ascending but can skip
 // numbers when other leads arrive mid-import — hence "first → last" plus the full list in the CSV.
 function renderImportResult(){
   const el=$id('importResult');
-  if(!_importCreated.length){el.innerHTML='';return;}
-  const ids=_importCreated.map(l=>l.Id).sort((a,b)=>a-b);
-  const range=ids.length===1?leadRef(ids[0]):`${leadRef(ids[0])} → ${leadRef(ids[ids.length-1])}`;
-  el.innerHTML=`<div style="font-size:12.5px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px">Lead Refs: <b class="lead-ref" style="color:inherit">${range}</b>. Use these in Campaigns → Lead Ref filter.
-    <button class="btn btn-secondary btn-sm" style="margin-left:6px" onclick="downloadImportRefs()">📥 Download with Lead Refs</button></div>`;
+  const parts=[];
+  if(_importCreated.length){
+    const ids=_importCreated.map(l=>l.Id).sort((a,b)=>a-b);
+    const range=ids.length===1?leadRef(ids[0]):`${leadRef(ids[0])} → ${leadRef(ids[ids.length-1])}`;
+    parts.push(`<div style="font-size:12.5px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px">Lead Refs: <b class="lead-ref" style="color:inherit">${range}</b>. Use these in Campaigns → Lead Ref filter.
+    <button class="btn btn-secondary btn-sm" style="margin-left:6px" onclick="downloadImportRefs()">📥 Download with Lead Refs</button></div>`);
+  }
+  if(_importFailed.length){
+    const sorted=_importFailed.slice().sort((a,b)=>a.line-b.line);
+    const shown=sorted.slice(0,5).map(f=>`<li>Row ${f.line}: ${esc(f.reason)}</li>`).join('');
+    parts.push(`<div id="importFailures" style="font-size:12.5px;margin-top:8px;border:1px solid var(--line);border-radius:8px;padding:8px 10px">
+      <b>${_importFailed.length.toLocaleString()} row${_importFailed.length===1?'':'s'} not imported</b>
+      <ul style="margin:6px 0 6px 18px;padding:0">${shown}</ul>${sorted.length>5?`<div style="color:var(--muted)">…and ${sorted.length-5} more</div>`:''}
+      <button class="btn btn-secondary btn-sm" onclick="downloadImportFailures()">📥 Download rows not imported</button></div>`);
+  }
+  el.innerHTML=parts.join('');
 }
 function downloadImportRefs(){
   const cols=['LeadRef','ExternalRef','Name','Phone','Stage','Score','Owner','Source'];
@@ -24068,10 +24142,19 @@ function downloadImportRefs(){
   const csv=[cols.join(','),..._importCreated.map(l=>cols.map(c=>q(c==='LeadRef'?leadRef(l):l[c])).join(','))].join('\n');
   dlFile('data:text/csv;charset=utf-8,'+encodeURIComponent(csv),'imported_leads_'+TODAY+'.csv');
 }
+// The failed rows as they were in the file, plus why — fix them and import this file again.
+function downloadImportFailures(){
+  const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
+  const rows=_importFailed.slice().sort((a,b)=>a.line-b.line);
+  const csv=[['Row','Reason',..._importHeaders].map(q).join(','),...rows.map(f=>[f.line,f.reason,...(f.cells||[])].map(q).join(','))].join('\n');
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob(['﻿'+csv],{type:'text/csv;charset=utf-8'}));
+  a.download='leads_not_imported_'+TODAY+'.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+}
 
 function renderImportPreview(){
-  const preview=[_importHeaders,..._importRows.slice(0,4)];
-  $id('importPreview').innerHTML=`<div style="overflow-x:auto"><table style="font-size:11px;width:100%"><thead><tr>${_importHeaders.map(h=>`<th style="padding:4px 8px;background:var(--bg);text-align:left">${esc(h)}</th>`).join('')}</tr></thead><tbody>${_importRows.slice(0,4).map(r=>`<tr>${r.map(c=>`<td style="padding:4px 8px;border-bottom:1px solid var(--line)">${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>${_importRows.length>4?`<div style="font-size:11px;color:var(--muted);padding:4px 0">…and ${_importRows.length-4} more rows</div>`:''}</div>`;
+  $id('importPreview').innerHTML=`<div style="overflow-x:auto"><table style="font-size:11px;width:100%"><thead><tr>${_importHeaders.map(h=>`<th style="padding:4px 8px;background:var(--bg);text-align:left">${esc(h)}</th>`).join('')}</tr></thead><tbody>${_importRows.slice(0,4).map(r=>`<tr>${r.map(c=>`<td style="padding:4px 8px;border-bottom:1px solid var(--line)">${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>${_importRows.length>4?`<div style="font-size:11px;color:var(--muted);padding:4px 0">…and ${(_importRows.length-4).toLocaleString()} more rows</div>`:''}</div>`;
 }
 
 function renderImportMapping(){
@@ -24080,52 +24163,119 @@ function renderImportMapping(){
     const label=IMPORT_FIELD_LABELS[f]||f;
     const guessIdx=_importHeaders.findIndex(h=>{
       const hl=h.toLowerCase();
-      return f==='InterestedProduct' ? /brand|product/.test(hl) : f==='ExternalRef' ? /^(external|lead|customer|crm)?[ _-]*(ref|id|code)$/.test(hl) : hl.includes(f.toLowerCase());
+      return f==='InterestedProduct' ? /brand|product/.test(hl) : f==='ExternalRef' ? /^(external|lead|customer|crm)?[ _-]*(ref|id|code)$/.test(hl) : f==='Phone' ? /phone|mobile|whatsapp|contact/.test(hl) : hl.includes(f.toLowerCase());
     });
     return`<div><label class="form-label">${label}</label><select class="form-input" id="map_${f}"><option value="">— skip —</option>${_importHeaders.map((h,i)=>`<option value="${i}"${i===guessIdx?' selected':''}>${esc(h)}</option>`).join('')}</select></div>`;
   }).join('');
   $id('importMapping').style.display='block';
 }
 
-async function doImport(){
-  const btn=$id('importBtn');btn.disabled=true;
-  await ensureLeadsField('CreatedVia');
-  const mapping={};
-  IMPORT_FIELDS.forEach(f=>{const v=$id('map_'+f)?.value;if(v!=='')mapping[f]=parseInt(v);});
-  if(mapping.Phone===undefined){$id('importStatus').textContent='Phone column is required';btn.disabled=false;return;}
+// One insert request. stop = every other row would be refused the same way (signed out, no
+// permission to add leads, plan limit), so the import ends instead of trying each row.
+async function importPost(rows){
+  let r;
+  try{ r=await fetch(`${CONFIG.NOCODB_BASE}/api/v2/tables/${CONFIG.LEADS_TABLE_ID}/records`,{method:'POST',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify(rows)}); }
+  catch(e){ return {ok:false, retry:true, error:'Network error — check your connection'}; }
+  const data=await r.json().catch(()=>null);
+  if(r.ok) return {ok:true, data};
+  const error=String(data?.error||data?.msg||data?.message||('Save failed (HTTP '+r.status+')'));
+  return {ok:false, stop:[401,402,403].includes(r.status), retry:r.status>=500||r.status===429, error};
+}
 
-  const flow=getFlow();
-  const validStages=['new',...Object.keys(flow.stages||{}),...pipelineStageIds(),'human_handover'];
-  let ok=0,fail=0;
-  _importCreated=[];
+async function doImport(){
+  if(_importBusy) return;
+  const btn=$id('importBtn'), st=$id('importStatus');
+  const mapping={};
+  IMPORT_FIELDS.forEach(f=>{const v=$id('map_'+f)?.value;if(v!==''&&v!=null)mapping[f]=parseInt(v);});
+  if(mapping.Phone===undefined){st.textContent='Phone column is required';return;}
+  _importBusy=true; btn.disabled=true;
+  try{ await _runImport(mapping); }
+  finally{ _importBusy=false; btn.disabled=false; }
+}
+
+async function _runImport(mapping){
+  const st=$id('importStatus');
+  const started=Date.now();
+  _importCreated=[]; _importFailed=[];
   $id('importResult').innerHTML='';
-  $id('importStatus').textContent='Importing…';
+  st.textContent='Preparing…';
+  await ensureLeadsField('CreatedVia');
   if(mapping.ExternalRef!==undefined) await ensureLeadsField('ExternalRef');
 
-  for(let i=0;i<_importRows.length;i++){
-    const row=_importRows[i];
+  const flow=getFlow();
+  const validStages=new Set(['new',...Object.keys(flow.stages||{}),...pipelineStageIds(),'human_handover']);
+  const now=new Date().toISOString();
+  const items=[];
+  _importRows.forEach((cells,i)=>{
+    const line=_importLines[i]||i+2;
     const lead={ClientId:String(clientId)};
-    IMPORT_FIELDS.forEach(f=>{if(mapping[f]!==undefined)lead[f]=(row[mapping[f]]||'').trim();});
+    IMPORT_FIELDS.forEach(f=>{if(mapping[f]!==undefined)lead[f]=String(cells[mapping[f]]??'').trim();});
     if(!lead.InterestedProduct)delete lead.InterestedProduct;
-    if(!lead.Phone){fail++;continue;}
-    lead.Phone=lead.Phone.replace(/[^0-9]/g,'');
-    if(!lead.Stage||!validStages.includes(lead.Stage))lead.Stage='new';
+    const phone=String(lead.Phone||'').replace(/[^0-9]/g,'');
+    if(!phone){ _importFailed.push({line, cells, reason:lead.Phone?`Phone "${lead.Phone}" has no digits`:'No phone number'}); return; }
+    lead.Phone=phone;
+    if(!lead.Stage||!validStages.has(lead.Stage))lead.Stage='new';
     if(!lead.Score||!['Hot','Warm','Cold'].includes(lead.Score))lead.Score='Cold';
-    lead.Date=new Date().toISOString();
+    lead.Date=now;
     lead.CreatedVia='import';
-    try{
-      const created=await ncPost(`${CONFIG.NOCODB_BASE}/api/v2/tables/${CONFIG.LEADS_TABLE_ID}/records`,lead);
-      if(created?.Id) _importCreated.push({...lead,Id:created.Id});
-      ok++;
-    }catch(e){fail++;}
-    $id('importStatus').textContent=`Importing… ${i+1}/${_importRows.length}`;
-    await new Promise(r=>setTimeout(r,80));
-  }
-  await ensureLeadCreatedVia(_importCreated.map(l=>l.Id),'import');
-  $id('importStatus').textContent=`✓ Imported ${ok} leads${fail?', '+fail+' failed':''}`;
+    items.push({line, cells, lead});
+  });
+
+  const batches=[];
+  for(let i=0;i<items.length;i+=IMPORT_BATCH) batches.push(items.slice(i,i+IMPORT_BATCH));
+  let done=0, next=0, saved=0, stopped='';
+  const progress=()=>{ st.textContent=`Importing… ${done.toLocaleString()} / ${items.length.toLocaleString()}`; };
+  const failAll=(list,reason)=>list.forEach(x=>_importFailed.push({line:x.line, cells:x.cells, reason}));
+  const keep=(list,data)=>{
+    const ids=[].concat(data||[]);
+    list.forEach((x,i)=>{ saved++; const id=Number(ids[i]?.Id); if(id) _importCreated.push({...x.lead, Id:id}); });
+  };
+  const saveBatch=async b=>{
+    let res=await importPost(b.map(x=>x.lead));
+    if(!res.ok && res.retry){ await new Promise(r=>setTimeout(r,1000)); res=await importPost(b.map(x=>x.lead)); }
+    if(res.ok) return keep(b,res.data);
+    if(res.stop){ stopped=res.error; return failAll(b,res.error); }
+    if(b.length===1) return failAll(b,res.error);
+    // NocoDB refused the batch: save each half on its own until the bad row(s) are found — one
+    // bad row in 100 costs ~14 requests instead of 100.
+    const mid=Math.ceil(b.length/2);
+    for(const half of [b.slice(0,mid), b.slice(mid)]){
+      if(stopped) failAll(half,'Not imported — the import stopped');
+      else await saveBatch(half);
+    }
+  };
+  progress();
+  const runner=async()=>{
+    while(!stopped && next<batches.length){
+      const b=batches[next++];
+      await saveBatch(b);
+      done+=b.length; progress();
+    }
+  };
+  await Promise.all(Array.from({length:Math.min(IMPORT_PARALLEL,batches.length)},runner));
+  batches.slice(next).forEach(b=>failAll(b,'Not imported — the import stopped'));
+
+  const secs=Math.max(1,Math.round((Date.now()-started)/1000));
+  const fail=_importFailed.length;
+  st.textContent=stopped
+    ? `Import stopped: ${stopped}. ${saved.toLocaleString()} leads were imported before that.`
+    : `✓ Imported ${saved.toLocaleString()} leads in ${secs}s${fail?', '+fail.toLocaleString()+' not imported':''}`;
   renderImportResult();
-  btn.disabled=false;
-  await loadAll();
+
+  if(_importCreated.length){
+    // The worker stamps CreatedVia on every row; this only reads one back (and re-writes the batch
+    // if NocoDB dropped it on a just-created column), so it doesn't hold up the result.
+    ensureLeadCreatedVia(_importCreated.map(l=>l.Id),'import').catch(()=>{});
+    // Show the new leads at once; the full reload that follows (not awaited — on a large account
+    // it takes seconds) brings in anything else that changed and drops rows this user can't see.
+    const known=new Set(allLeads.map(l=>Number(l.Id)));
+    const fresh=_importCreated.filter(l=>!known.has(Number(l.Id))).map(l=>({...l, CreatedBy:myEmail||''})).sort((a,b)=>b.Id-a.Id);
+    if(fresh.length){
+      allLeads=fresh.concat(allLeads);
+      try{ renderHome(); _rerenderVisibleLeads(); _cacheLeadsSoon(); }catch(e){}
+    }
+    Promise.resolve().then(()=>loadAll(true,true)).catch(()=>{});
+  }
 }
 
 /* ── LEAD MERGE ── */
