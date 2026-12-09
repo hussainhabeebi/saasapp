@@ -71,7 +71,7 @@ import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource
 import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
 import {MT_MEDIA_TYPES,mtBuildStandardComponents,mtBuildCarouselComponents,mtBuildSendComponents,mtPreviewText,mtTemplateShape,mtMediaKey,mtMediaKeyValid} from './wa-media-templates.js';
 import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
-import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep,ldCreateLocal,ldFindLocal,ldOverview,ldGetMany,ldUnsentFor,ldFallbackList, ldIsRefusal, ldQueueRefused, ldReviveFailed} from './leads-d1.js';
+import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep,ldCreateLocal,ldFindLocal,ldOverview,ldGetMany,ldUnsentFor,ldFallbackList, ldIsRefusal, ldQueueRefused, ldReviveFailed, ldClearMisses} from './leads-d1.js';
 import {plPark,plParkMessage,plDrain,plPendingCount,plPeek} from './pending-leads.js';
 import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLatest} from './nc-read-copy.js';
 import {travelSearch} from './travel-search.js';
@@ -839,6 +839,10 @@ export async function handleAdminLeadsD1Action(request, env){
     const requeued=await ldReviveFailed(env);
     const r=await ldDrain(env, LD_DEPS, {batches:10}).catch(e=>({error:String(e?.message||e)}));
     return json({ok:true, requeued, pushed:r.pushed||0, failed:r.failed||0, note:`${requeued} put back in the queue, ${r.pushed||0} sent to NocoDB`});
+  }
+  if(b.action==='clear-misses'){
+    const n=await ldClearMisses(env);
+    return json({ok:true, cleared:n, note:'List cleared — new requests that need NocoDB will show here again'});
   }
   if(b.action==='copy'){
     const cid=Number(b.client_id)||0;

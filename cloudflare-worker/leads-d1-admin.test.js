@@ -59,3 +59,17 @@ test('bad requests are refused', async()=>{
   assert.equal((await act({action:'copy'})).status, 400);
   assert.equal((await act({action:'nope'})).status, 400);
 });
+
+test('a lead delete still going to NocoDB is listed with the misses (and still goes there); Clear empties the list', async()=>{
+  const { ldServe, ldOverview } = await import('./leads-d1.js');
+  const deps={leadsTable:'mvg6rcw0ia5qqrx', rawFetch:async()=>new Response('{}')};
+  const r=await ldServe(env, deps, 'api/v2/tables/mvg6rcw0ia5qqrx/records', 'DELETE', JSON.stringify([{Id:5}]));
+  assert.equal(r, null, 'not answered here: goes to NocoDB as before');
+  let o=await ldOverview(env, []);
+  assert.equal(o.misses.length, 1);
+  assert.match(o.misses[0].reason, /^DELETE records/);
+  const c=await act({action:'clear-misses'});
+  assert.equal(c.data.cleared, 1);
+  o=await ldOverview(env, []);
+  assert.equal(o.misses.length, 0);
+});
