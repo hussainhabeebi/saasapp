@@ -78,12 +78,17 @@ test('NocoDB down: the create waits and retries; the lead and its edits stay in 
   assert.ok(nc.rows.has(a.Id));
 });
 
-test('NocoDB already has a lead for that phone: no second lead there, an alert to merge', async ()=>{
+test('NocoDB already has a lead for that phone: no second lead there; linked to it, and an alert to merge when D1 holds both', async ()=>{
   nc.rows.set(42, {Id:42, ClientId:'5', Phone:'919800000001'});
+  await ldEnsure(env);
+  db.prepare(`INSERT INTO leads_d1_clients (client_id, enabled_at, backfill_done_at) VALUES (5, 'now', 'now')`).run();
+  ldResetCaches();
+  await ldIngest(env, [{Id:42, ClientId:5, Phone:'919800000001'}]);   // D1 holds the older lead too
   const a=await ldCreateLocal(env, {ClientId:'5', Phone:'919800000001'});
   await ldDrain(env, deps());
   assert.equal(nc.calls.filter(c=>c.method==='POST').length, 0);
-  assert.equal(db.prepare(`SELECT status FROM leads_d1_outbox WHERE lead_id=?`).get(a.Id).status, 'failed');
+  assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM leads_d1_outbox WHERE lead_id=?`).get(a.Id).n, 0, 'linked, not failed');
+  assert.equal(db.prepare(`SELECT nc_id FROM leads_d1 WHERE id=?`).get(a.Id).nc_id, 42);
   assert.match(reports.join(' '), /already has lead 42/);
 });
 

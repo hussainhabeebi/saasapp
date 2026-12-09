@@ -76,7 +76,9 @@ export function ldResetCaches(){ _revivedAt=Date.now(); _ready=new WeakMap(); _c
 export function ldTakeDirty(){ const d=_dirty; _dirty=false; return d; }
 
 // Columns added after the first release (ALTER fails harmlessly once the column exists).
-const LD_ALTERS=[`ALTER TABLE leads_d1 ADD COLUMN origin TEXT`];
+// nc_id: NocoDB's own Id of a lead created in D1. NocoDB doesn't always keep the Id we send (it
+// gave its own, 2026-12-08), so the two are linked here; edits and NocoDB's copy go through it.
+const LD_ALTERS=[`ALTER TABLE leads_d1 ADD COLUMN origin TEXT`, `ALTER TABLE leads_d1 ADD COLUMN nc_id INTEGER`];
 export async function ldEnsure(env){
   let p=_ready.get(env.DB);
   if(!p){
@@ -84,6 +86,7 @@ export async function ldEnsure(env){
       for(const sql of LD_SCHEMA) await env.DB.prepare(sql).run();
       for(const sql of LD_ALTERS) await env.DB.prepare(sql).run().catch(()=>{});
       await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_leads_d1_origin ON leads_d1(client_id, phone, origin)`).run();
+      await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_leads_d1_ncid ON leads_d1(nc_id)`).run();
     })().catch(e=>{ _ready.delete(env.DB); throw e; });
     _ready.set(env.DB, p);
   }
@@ -371,10 +374,35 @@ async function pendingFields(env, ids){
 
 // Write NocoDB rows into D1 (backfill, reconcile, webhook refresh, a passthrough read). Rows of
 // clients that don't have Fast Leads on are skipped (and dropped, if a lead moved client).
+// NocoDB Id → D1 Id, for NocoDB copies of leads created in D1 that NocoDB filed under its own Id.
+async function ldTwinsOf(env, ncIds){
+  const out=new Map();
+  for(const part of chunk([...new Set(ncIds.filter(Boolean))], 90)){
+    // Not when D1 holds that NocoDB lead as a lead of its own (an older lead of the customer, or a
+    // copy read before the link): that one keeps its updates; the two are merged by a person.
+    const rs=await env.DB.prepare(`SELECT id, nc_id FROM leads_d1 l WHERE nc_id IN (${part.map(()=>'?').join(',')}) AND nc_id<>id AND NOT EXISTS (SELECT 1 FROM leads_d1 x WHERE x.id=l.nc_id)`).bind(...part).all().catch(()=>({results:[]}));
+    for(const r of rs.results||[]) out.set(Number(r.nc_id), Number(r.id));
+  }
+  return out;
+}
+// D1 Id → NocoDB Id (only where they differ).
+async function ldNcIdsOf(env, ids){
+  const out=new Map();
+  for(const part of chunk([...new Set(ids.filter(Boolean))], 90)){
+    const rs=await env.DB.prepare(`SELECT id, nc_id FROM leads_d1 WHERE id IN (${part.map(()=>'?').join(',')}) AND nc_id IS NOT NULL AND nc_id<>id`).bind(...part).all().catch(()=>({results:[]}));
+    for(const r of rs.results||[]) out.set(Number(r.id), Number(r.nc_id));
+  }
+  return out;
+}
+
 export async function ldIngest(env, rows, {syncedAt=iso()}={}){
   const cl=await clients(env);
   rows=(rows||[]).filter(r=>r && Number(r.Id));
   if(!rows.length) return 0;
+  // NocoDB's copy of a lead created in D1 under another Id: it updates that lead, never becomes a
+  // second lead of the same customer.
+  const twin=await ldTwinsOf(env, rows.map(r=>Number(r.Id)));
+  if(twin.size) rows=rows.map(r=>twin.has(Number(r.Id))?{...r, Id:twin.get(Number(r.Id))}:r);
   const pend=await pendingFields(env, rows.map(r=>r.Id));
   const st=[];
   let n=0;
@@ -721,10 +749,12 @@ export async function ldOverlay(env, deps, path, method, response){
 
 // ── outbox → NocoDB ──────────────────────────────────────────────────────────────────────────────
 async function refreshFromNoco(env, deps, id){
-  const r=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records/${id}`);
+  const ncId=(await ldNcIdsOf(env, [Number(id)])).get(Number(id))||id;
+  const r=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records/${ncId}`);
   if(r.status===404){
-    // A lead created in D1 that NocoDB hasn't received yet is not "deleted in NocoDB".
-    const mine=await env.DB.prepare(`SELECT 1 AS x FROM leads_d1 WHERE id=? AND origin='d1' AND pushed_at IS NULL`).bind(id).first().catch(()=>null);
+    // A lead created in D1 is D1's own (NocoDB may not have it, or have it under another Id): a
+    // NocoDB 404 never deletes it.
+    const mine=await env.DB.prepare(`SELECT 1 AS x FROM leads_d1 WHERE id=? AND origin='d1'`).bind(id).first().catch(()=>null);
     if(!mine) await deleteLocal(env, [id]);
     return true;
   }
@@ -745,7 +775,8 @@ export async function ldReviveFailed(env){
   await ldEnsure(env);
   const r=await env.DB.prepare(`UPDATE leads_d1_outbox SET status='pending', tries=0, next_at=?, claim=NULL, claimed_until=NULL
       WHERE status='failed' AND (last_error LIKE '%ERR_DATABASE_OP_FAILED%' OR last_error LIKE 'NocoDB 5%' OR last_error LIKE 'NocoDB 429%'
-        OR last_error IN ('network', 'refresh failed', 'retry limit', 'waiting for the lead to reach NocoDB'))`).bind(iso()).run().catch(()=>null);
+        OR last_error IN ('network', 'refresh failed', 'retry limit', 'waiting for the lead to reach NocoDB')
+        OR last_error LIKE 'NocoDB gave the lead Id%' OR last_error LIKE 'NocoDB already has lead%')`).bind(iso()).run().catch(()=>null);
   const n=Number(r?.meta?.changes||0);
   if(n) console.log('[leads-d1] put', n, 'failed outbox rows back in the queue');
   return n;
@@ -772,7 +803,12 @@ export async function ldDrain(env, deps, {batches=6}={}){
     for(const r of rows){
       const e=byLead.get(r.lead_id)||{id:Number(r.lead_id), cid:Number(r.client_id), ids:[], fields:{}, refresh:false, create:false, tries:0};
       e.ids.push(r.id); e.tries=Math.max(e.tries, Number(r.tries)||0);
-      if(r.op==='patch' || r.op==='create'){ try{ Object.assign(e.fields, JSON.parse(r.fields_json||'{}')); }catch(x){} if(r.op==='create') e.create=true; }
+      if(r.op==='patch' || r.op==='create'){
+        let f={}; try{ f=JSON.parse(r.fields_json||'{}'); }catch(x){}
+        Object.assign(e.fields, f);
+        if(r.op==='patch'){ e.pfields=e.pfields||{}; Object.assign(e.pfields, f); }
+        if(r.op==='create') e.create=true;
+      }
       else e.refresh=true;
       byLead.set(r.lead_id, e);
     }
@@ -782,7 +818,7 @@ export async function ldDrain(env, deps, {batches=6}={}){
     // made since folded in. Never a second lead for a customer NocoDB already has.
     for(const e of leads.filter(x=>x.create)){
       const r=await ldPushCreate(env, deps, e).catch(x=>({err:String(x?.message||x)}));
-      if(r.ok) e.pushed=true;
+      if(r.ok){ e.pushed=true; e.ncId=r.ncId||e.id; }
       else if(r.retry){ e.err=r.err; retry.push(e); }
       else { e.err=r.err; bad.push(e); await deps.report?.(env, 'Lead created in D1 could not be copied to NocoDB', new Error(r.err), {leadId:e.id, clientId:e.cid}); }
     }
@@ -795,15 +831,18 @@ export async function ldDrain(env, deps, {batches=6}={}){
     }
     for(const e of leads) if(!e.create && unsent.has(e.id)){ e.err='waiting for the lead to reach NocoDB'; retry.push(e); }
     const patches=leads.filter(e=>!e.create && !unsent.has(e.id) && Object.keys(e.fields).length);
+    // A lead created in D1 that NocoDB filed under its own Id: the edit goes to that Id.
+    const ncOf=await ldNcIdsOf(env, patches.map(e=>e.id));
+    const nid=e=>ncOf.get(e.id)||e.id;
     for(const part of chunk(patches, 50)){
       let r=null;
-      try{ r=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records`, {method:'PATCH', body:part.map(e=>({Id:e.id, ...e.fields}))}); }catch(x){}
+      try{ r=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records`, {method:'PATCH', body:part.map(e=>({...e.fields, Id:nid(e)}))}); }catch(x){}
       if(r?.ok){ part.forEach(e=>e.pushed=true); continue; }
       if(!r || r.status>=500 || r.status===429){ part.forEach(e=>{ e.err=r?`NocoDB ${r.status}`:'network'; retry.push(e); }); continue; }
       // 4xx on the batch: find the lead(s) NocoDB refuses, one at a time.
       for(const e of part){
         let one=null;
-        try{ one=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records`, {method:'PATCH', body:[{Id:e.id, ...e.fields}]}); }catch(x){}
+        try{ one=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records`, {method:'PATCH', body:[{...e.fields, Id:nid(e)}]}); }catch(x){}
         if(one?.ok) e.pushed=true;
         else if(!one || one.status>=500 || one.status===429){ e.err=one?`NocoDB ${one.status}`:'network'; retry.push(e); }
         else if(one.status===404){ e.gone=true; }
@@ -817,14 +856,21 @@ export async function ldDrain(env, deps, {batches=6}={}){
     }
     for(const e of leads){
       if(retry.includes(e) || bad.includes(e)) continue;
-      if(e.gone){ await deleteLocal(env, [e.id]); continue; }
+      if(e.gone){
+        // A lead created in D1 is D1's own: NocoDB not having it (any more) never deletes it here.
+        const own=await env.DB.prepare(`SELECT 1 AS x FROM leads_d1 WHERE id=? AND origin='d1'`).bind(e.id).first().catch(()=>null);
+        if(own){ e.err='NocoDB has no copy of this lead (404)'; bad.push(e); continue; }
+        await deleteLocal(env, [e.id]); continue;
+      }
       if(e.refresh && !(await refreshFromNoco(env, deps, e.id).catch(()=>false))){ e.err='refresh failed'; retry.push(e); continue; }
       done.push(e);
     }
     const st=[];
     for(const e of done){
       st.push(env.DB.prepare(`DELETE FROM leads_d1_outbox WHERE id IN (${e.ids.map(()=>'?').join(',')})`).bind(...e.ids));
-      if(e.pushed) st.push(env.DB.prepare(`UPDATE leads_d1 SET nc_synced_at=?, pushed_at=? WHERE id=?`).bind(iso(), iso(), e.id));
+      if(e.pushed) st.push(e.ncId
+        ? env.DB.prepare(`UPDATE leads_d1 SET nc_synced_at=?, pushed_at=?, nc_id=? WHERE id=?`).bind(iso(), iso(), e.ncId, e.id)
+        : env.DB.prepare(`UPDATE leads_d1 SET nc_synced_at=?, pushed_at=? WHERE id=?`).bind(iso(), iso(), e.id));
       pushed++;
     }
     // A bad 'create' must not block later edits of that lead behind it, nor be sent as a PATCH:
@@ -901,10 +947,8 @@ export async function ldFindLocal(env, clientId, phone){
 }
 // One D1-created lead → NocoDB. {ok} | {retry, err} | {err} (for good).
 async function ldPushCreate(env, deps, e){
-  const body={...e.fields, Id:e.id, ClientId:String(e.fields.ClientId||e.cid)};
-  // Already there (an earlier try landed): send the fields as an edit instead.
-  const have=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records/${e.id}?fields=Id`).catch(()=>null);
-  if(!have || have.status>=500 || have.status===429) return {retry:true, err:have?`NocoDB ${have.status}`:'network'};
+  const cid=String(e.fields.ClientId||e.cid);
+  const body={...e.fields, Id:e.id, ClientId:cid};
   // NocoDB's own database failing the write (ERR_DATABASE_OP_FAILED, 2026-12-09) is not a verdict on
   // the lead: try again later, like an edit. Marking it failed left the lead out of NocoDB for good.
   const answer=async r=>{
@@ -913,23 +957,42 @@ async function ldPushCreate(env, deps, e){
     if(!r || ldIsRefusal(r.status, t)) return {retry:true, err:r?`NocoDB ${r.status}: ${t}`.trim():'network'};
     return {err:`NocoDB ${r.status}: ${t}`};
   };
+  // Send only the edits made since (e.pfields) to a NocoDB lead this one is linked to: that lead may
+  // be the customer's older lead, whose own values a new lead's first fields must not overwrite.
+  const editLinked=async ncId=>{
+    const f={...(e.pfields||{})}; delete f.Id; delete f.ClientId;
+    if(!Object.keys(f).length) return {ok:true, ncId};
+    const r=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records`, {method:'PATCH', body:[{...f, Id:ncId}]}).catch(()=>null);
+    return (await answer(r))||{ok:true, ncId};
+  };
+  // Already linked to its NocoDB copy (an earlier try).
+  const row=await env.DB.prepare(`SELECT nc_id FROM leads_d1 WHERE id=?`).bind(e.id).first().catch(()=>null);
+  if(Number(row?.nc_id) && Number(row.nc_id)!==e.id) return await editLinked(Number(row.nc_id));
+  // Already there under our Id (an earlier try landed): send the fields as an edit instead.
+  const have=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records/${e.id}?fields=Id`).catch(()=>null);
+  if(!have || have.status>=500 || have.status===429) return {retry:true, err:have?`NocoDB ${have.status}`:'network'};
   if(have.ok){
     const r=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records`, {method:'PATCH', body:[body]}).catch(()=>null);
-    return (await answer(r))||{ok:true};
+    return (await answer(r))||{ok:true, ncId:e.id};
   }
-  // NocoDB has an older lead for this customer (made while D1 couldn't know it): don't double it.
+  // NocoDB already has this customer (its copy of this lead from an earlier try that NocoDB filed
+  // under its own Id, or an older lead): link to it — never a second lead in NocoDB.
   if(body.Phone){
-    const where=encodeURIComponent(`(ClientId,eq,${body.ClientId})~and(Phone,eq,${body.Phone})`);
-    const f=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records?where=${where}&limit=1&fields=Id`).catch(()=>null);
+    const where=encodeURIComponent(`(ClientId,eq,${cid})~and(Phone,eq,${body.Phone})`);
+    const f=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records?where=${where}&sort=-Id&limit=1&fields=Id`).catch(()=>null);
     if(!f || f.status>=500 || f.status===429) return {retry:true, err:f?`NocoDB ${f.status}`:'network'};
     const old=f.ok?(await f.json().catch(()=>null))?.list?.[0]:null;
-    if(old?.Id && Number(old.Id)!==e.id) return {err:`NocoDB already has lead ${old.Id} for this phone — merge D1 lead ${e.id} into it`};
+    if(old?.Id && Number(old.Id)!==e.id){
+      const held=await env.DB.prepare(`SELECT 1 AS x FROM leads_d1 WHERE id=?`).bind(Number(old.Id)).first().catch(()=>null);
+      if(held) await deps.report?.(env, 'Two leads for one customer — merge them', new Error(`NocoDB already has lead ${old.Id} for this phone; D1 lead ${e.id} is linked to it`), {leadId:e.id, clientId:e.cid})?.catch?.(()=>{});
+      return await editLinked(Number(old.Id));
+    }
   }
   const r=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records`, {method:'POST', body}).catch(()=>null);
   if(r?.ok){
+    // NocoDB may file it under its own Id instead of ours (2026-12-08): linked, not a failure.
     const got=Number((await r.clone().json().catch(()=>null))?.Id)||0;
-    if(got && got!==e.id) return {err:`NocoDB gave the lead Id ${got}, not ${e.id} — it ignores the Id we send`};
-    return {ok:true};
+    return {ok:true, ncId:got||e.id};
   }
   return await answer(r);
 }
