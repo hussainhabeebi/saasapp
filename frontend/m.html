@@ -327,8 +327,18 @@ async function queueEdit(path,method,body,opts){
  renderNetBar();return {queued:true};
 }
 let queuedAt=0;
-async function apiSendNow(path,method,body){const r=await fetch(WORKER+path,{method,headers:{Authorization:'Bearer '+sessionToken,'Content-Type':'application/json'},body:JSON.stringify(body)});if(r.status===401){location.replace('dashboard.html?full=1');throw new Error('signed out')}const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'HTTP '+r.status);return d}
-async function api(path){const r=await fetch(WORKER+path,{headers:{Authorization:'Bearer '+sessionToken}});if(r.status===401){location.replace('dashboard.html?full=1');throw new Error('signed out')}const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'HTTP '+r.status);return d}
+// Offline is judged from what actually happens, not only navigator.onLine (which phones on a weak
+// signal — and some browsers — leave "online" with no internet): an answer from this phone's saved
+// copy (sw.js marks it x-lv-offline) or no answer at all means offline; the first fresh answer means
+// back online — the bar goes and queued edits are sent.
+let netDown=false;
+function noteNet(down){if(down===netDown)return;netDown=down;renderNetBar();if(!down)flushOutbox()}
+async function netFetch(url,init){
+ let r;try{r=await fetch(url,init)}catch(e){noteNet(true);throw e}
+ noteNet(r.headers.get('x-lv-offline')==='1');return r;
+}
+async function apiSendNow(path,method,body){const r=await netFetch(WORKER+path,{method,headers:{Authorization:'Bearer '+sessionToken,'Content-Type':'application/json'},body:JSON.stringify(body)});if(r.status===401){location.replace('dashboard.html?full=1');throw new Error('signed out')}const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'HTTP '+r.status);return d}
+async function api(path){const r=await netFetch(WORKER+path,{headers:{Authorization:'Bearer '+sessionToken}});if(r.status===401){location.replace('dashboard.html?full=1');throw new Error('signed out')}const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'HTTP '+r.status);return d}
 let recoverBusy=false;
 async function recoverMissed(){
  if(recoverBusy)return;recoverBusy=true;const b=$('recoverBtn'),label=b.textContent;b.disabled=true;b.textContent='🛟 Recovering…';
@@ -906,13 +916,16 @@ if(clientId&&sessionToken){
 // queued edits when the connection is back, and asks for background refresh (installed app, Android).
 async function renderNetBar(){
  const bar=$('netBar');if(!bar)return;
- const n=window.LVOutbox?await LVOutbox.count():0, off=navigator.onLine===false;
+ const n=window.LVOutbox?await LVOutbox.count():0, off=navigator.onLine===false||netDown;
  if(!off&&!n){bar.classList.add('hidden');return}
  bar.innerHTML=off?`📴 Offline — showing saved data${n?` · ${n} change${n>1?'s':''} waiting`:''}`:`⏳ ${n} change${n>1?'s':''} waiting to sync <button onclick="flushOutbox(true)">Sync now</button>`;
  bar.classList.remove('hidden');
 }
 async function flushOutbox(loud){
  if(!window.LVOutbox||navigator.onLine===false){renderNetBar();return}
+ if(flushOutbox.busy)return;flushOutbox.busy=true;try{await flushOutboxNow(loud)}finally{flushOutbox.busy=false}
+}
+async function flushOutboxNow(loud){
  const r=await LVOutbox.flush();
  if(r.sent){toast(`✓ ${r.sent} offline change${r.sent>1?'s':''} synced`);loadLeads()}
  if(r.failed.length)toast(`⚠️ ${r.failed.length} offline change${r.failed.length>1?'s were':' was'} not accepted (${r.failed.map(f=>f.label||'lead edit').join(', ')})`);

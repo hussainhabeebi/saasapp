@@ -140,6 +140,8 @@ test('season / off-season rates and a Drive photos folder: fetched, previewed an
 
 test('properties list A–Z then numbers; Manual sort saves the order and ◀ ▶ moves cards', async ({ page }) => {
   const ids = { packages: 'tp', bookings: 'tb', cases: 'tc', itineraries: 'ti', umrah_groups: 'tu' };
+  // Saves and repaints happen after the click: every check below waits for them (expect.poll) —
+  // reading once right after the click failed on slower runs.
   const reorders = [];
   const list = [
     { id: 1, name: '7 Hills Resort', status: 'active' }, { id: 2, name: 'Zen Garden', status: 'active' },
@@ -160,27 +162,27 @@ test('properties list A–Z then numbers; Manual sort saves the order and ◀ �
   const content = page.locator('#agencyContent');
   const names = () => content.locator('.prop-sec[data-sec="other"] .prop-card div[style*="font-weight:700"]').allTextContents();
   await expect(content).toContainText('Zen Garden');
-  expect(await names()).toEqual(['amber bay', 'Villa 2', 'Villa 10', 'Zen Garden', '7 Hills Resort']);
+  await expect.poll(names).toEqual(['amber bay', 'Villa 2', 'Villa 10', 'Zen Garden', '7 Hills Resort']);
   await expect(content.locator('[data-move]')).toHaveCount(0);
 
   await content.locator('[data-propsort="manual"]').click();
-  expect(reorders.at(-1)).toEqual([4, 5, 3, 2, 1]);
+  await expect.poll(() => reorders.at(-1)).toEqual([4, 5, 3, 2, 1]);
   await expect(content.locator('[data-propsort="manual"]')).toHaveClass(/btn-primary/);
   await expect(content.locator('.prop-card[data-id="4"] [data-move="prev"]')).toBeDisabled();
 
   await content.locator('.prop-card[data-id="1"] [data-move="prev"]').click();
-  expect(reorders.at(-1)).toEqual([4, 5, 3, 1, 2]);
-  expect(await names()).toEqual(['amber bay', 'Villa 2', 'Villa 10', '7 Hills Resort', 'Zen Garden']);
+  await expect.poll(() => reorders.at(-1)).toEqual([4, 5, 3, 1, 2]);
+  await expect.poll(names).toEqual(['amber bay', 'Villa 2', 'Villa 10', '7 Hills Resort', 'Zen Garden']);
   await expect(page.locator('#modalProperty.open, #modalProperty.show')).toHaveCount(0); // the arrow didn't open the editor
 
   await content.locator('.prop-card[data-id="2"]').dragTo(content.locator('.prop-card[data-id="4"]'));
-  expect(reorders.at(-1)).toEqual([2, 4, 5, 3, 1]);
-  expect((await names())[0]).toBe('Zen Garden');
+  await expect.poll(() => reorders.at(-1)).toEqual([2, 4, 5, 3, 1]);
+  await expect.poll(async () => (await names())[0]).toBe('Zen Garden');
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
 
   await content.locator('[data-propsort="alpha"]').click();
-  expect(reorders.at(-1)).toEqual([]);
-  expect(await names()).toEqual(['amber bay', 'Villa 2', 'Villa 10', 'Zen Garden', '7 Hills Resort']);
+  await expect.poll(() => reorders.at(-1)).toEqual([]);
+  await expect.poll(names).toEqual(['amber bay', 'Villa 2', 'Villa 10', 'Zen Garden', '7 Hills Resort']);
 });
 
 test('price range (Resorts V1): shown on the card and saved with the property', async ({ page }) => {

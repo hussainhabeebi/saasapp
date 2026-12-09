@@ -22,7 +22,14 @@ async function boot(page, { industry = 'healthcare', report = REPORT } = {}) {
   await page.route('**/*', (route) => {
     const url = route.request().url();
     if (url.startsWith('file://')) return route.continue();
-    if (url.startsWith(WORKER + '/reports/healthcare-departments')) { calls.push(url); return route.fulfill({ json: report }); }
+    if (url.startsWith(WORKER + '/reports/healthcare-departments')) {
+      calls.push(url);
+      // Like the Worker: with a period (from=), only that period's appointments. Dermatology's one
+      // appointment is old, so it isn't in "This Month" (the answer used to keep it, and the test then
+      // passed or failed depending on whether the re-fetch landed before the check).
+      if (/[?&]from=/.test(url)) return route.fulfill({ json: { ...report, appointments: Object.fromEntries(Object.entries(report.appointments).filter(([id]) => id !== '3')) } });
+      return route.fulfill({ json: report });
+    }
     return route.abort();
   });
   await page.goto(dashboardUrl, { waitUntil: 'domcontentloaded' });
@@ -79,8 +86,9 @@ test('department split: leads, conversion, appointments, how it was found, drill
 
   // This Month: older leads drop out and the appointment dates are sent to the Worker.
   await page.evaluate(() => window.setRptPeriod('month'));
-  await expect(row('Dermatology')).toHaveCount(0);
+  // Wait for the month's answer first, then check: no race with the re-fetch.
   await expect.poll(() => calls.some((u) => /from=\d{4}-\d{2}-01/.test(u))).toBe(true);
+  await expect(row('Dermatology')).toHaveCount(0);
   // Member filter.
   await page.locator('#rptMember').selectOption(STAFF);
   await expect(row('Dental').locator('td').nth(1)).toHaveText('2');

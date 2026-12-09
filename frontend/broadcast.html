@@ -2213,6 +2213,9 @@ const ALL_TABS=['home','dm','meta','followups','fuengine','monthly','gallery','t
 function showTab(tab){
   // A link into the other workspace (e.g. Monthly Marketing's "send window" link) switches workspace.
   const fuTab=FOLLOWUP_TABS.includes(tab);
+  // Picked while the page is still loading: remember it, so the end of loading opens this tab
+  // instead of replacing it with Home.
+  if(!_appReady){ _pendingWorkspace=fuTab?'followups':'campaigns'; _pendingTarget=tab==='followups'?'leads':(fuTab?undefined:tab); }
   if(fuTab && currentWorkspace!=='followups'){ setWorkspace('followups', tab==='followups'?'leads':undefined); return; }
   if(!fuTab && currentWorkspace!=='campaigns'){ setWorkspace('campaigns', tab); return; }
   ALL_TABS.forEach(t=>{
