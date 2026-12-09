@@ -5242,21 +5242,28 @@ async function engineRecentBotSends(env, clientId, convId){
     : {results:[]};
   return [...(results||[]).map(r=>r.reply), ...engineBpRecentSent(convId)].filter(Boolean);
 }
+// Sends are converted to WhatsApp formatting (engineFormatBotText), so * _ ~ ` marks are ignored on
+// both sides: an echo of "*Leadvyne AI Pro* gives…" is still the bot's "**Leadvyne AI Pro** gives…".
+const engineEchoNorm=t=>engineNormText(String(t||'').replace(/[*_~`]/g, ''));
 export function engineIsBotEcho(text, botSends){
-  const n=engineNormText(text);
-  return !!n && (botSends||[]).some(t=>engineNormText(t)===n);
+  const n=engineEchoNorm(text);
+  return !!n && (botSends||[]).some(t=>engineEchoNorm(t)===n);
 }
 // The turn's full reply is about to be written to the Chats thread: the bot rows the webhook added
 // for its parts while the turn was running (engineRecordStaffReply / engineV2HandleStaffMessage)
 // go, so the reply shows once.
-export async function engineDropBotPartRows(env, leadId, reply, sinceIso){
-  // Sends are converted to WhatsApp formatting (engineFormatBotText), so * _ ~ ` marks are ignored.
-  const norm=t=>engineNormText(String(t||'').replace(/[*_~`]/g, ''));
+// A part the echo check missed (it came back before the turn wrote anything) was saved as a teammate
+// ("Leadvyne"): it goes too, but only when the bot's own send log has exactly that text for this chat,
+// so a message a person really typed is never removed.
+export async function engineDropBotPartRows(env, leadId, reply, sinceIso, {clientId=0, convId=''}={}){
+  const norm=engineEchoNorm;
   const full=norm(reply);
   if(!env?.DB || !leadId || !full) return 0;
-  const {results}=await env.DB.prepare(`SELECT id, content FROM lead_messages WHERE lead_id=? AND role='assistant' AND sender_type='bot' AND ts>=?`)
+  const {results}=await env.DB.prepare(`SELECT id, content, sender_type FROM lead_messages WHERE lead_id=? AND role='assistant' AND sender_type IN ('bot','agent') AND ts>=?`)
     .bind(Number(leadId), String(sinceIso)).all().catch(()=>({results:[]}));
-  const ids=(results||[]).filter(r=>{ const x=norm(r.content); return x && full.includes(x); }).map(r=>Number(r.id));
+  const hasAgent=(results||[]).some(r=>r.sender_type==='agent');
+  const botSent=hasAgent&&clientId&&convId?new Set((await engineRecentBotSends(env, clientId, convId).catch(()=>[])).map(norm)):new Set();
+  const ids=(results||[]).filter(r=>{ const x=norm(r.content); return x && full.includes(x) && (r.sender_type==='bot'||botSent.has(x)); }).map(r=>Number(r.id));
   for(const id of ids) await env.DB.prepare('DELETE FROM lead_messages WHERE id=?').bind(id).run().catch(()=>{});
   return ids.length;
 }
@@ -33482,6 +33489,7 @@ async function enginePersistFirstGreetingTurn(env,c,clientId,state,userText,mess
       if(turn.d1UserText) await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:turn.d1UserText,ts:at(turn.userMediaItems.length),...inboxTag});
     }
     else await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:userText,ts:new Date(startMs).toISOString(),...inboxTag});
+    if(replyText) await engineDropBotPartRows(env,resolvedLeadId,replyText,new Date(startMs).toISOString(),{clientId,convId:state.convId}).catch(()=>{});
     await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'assistant',sender_type:'bot',content:replyText,ts:new Date().toISOString(),...inboxTag,...(routing.quickReplies?.length?{options:routing.quickReplies}:{})});
     await engineMemoryIndexConversationTurn(env,clientId,resolvedLeadId,userText,replyText);
     if(built.body.Stage&&built.body.Stage!==state.stage) await engineJournalStageChange(env,clientId,resolvedLeadId,state.stage,built.body.Stage);
@@ -41974,7 +41982,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       // No `media` here: the photo itself was posted to Chatwoot and is recorded from its
       // outgoing message_created webhook (engineRecordOutgoingChatwootMedia).
       // Split parts the webhook already showed as the bot while this turn ran → replaced by the full reply.
-      if(routing.reply) await engineDropBotPartRows(env, resolvedLeadId, routing.reply, userTs).catch(()=>{});
+      if(routing.reply) await engineDropBotPartRows(env, resolvedLeadId, routing.reply, userTs, {clientId, convId:state.convId}).catch(()=>{});
       if(routing.reply) await d1InsertLeadMessage(env, resolvedLeadId, clientId,
         {role:'assistant', sender_type:'bot', content:routing.reply, ts:botTs, inbox_id:state.inboxId||'',
          ...(routing.quickReplies?.length?{options:routing.quickReplies}:{})});

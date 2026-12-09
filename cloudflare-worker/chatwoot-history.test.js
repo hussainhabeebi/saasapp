@@ -174,4 +174,20 @@ describe('import and live capture', ()=>{
     assert.equal(await engineDropBotPartRows(env, 9, 'The **Gold** plan is ₹999 a month.\n\nAnything else?', since), 1);
     assert.deepEqual(thread(9).map(r=>r.content), ['📞 +91 92920 78140', 'The Gold plan is ₹999 a month.']);
   });
+  test('an echo with WhatsApp formatting is still the bot', ()=>{
+    assert.equal(engineIsBotEcho('*Leadvyne AI Pro* gives agencies a workspace.', ['**Leadvyne AI Pro** gives agencies a workspace.']), true);
+  });
+  test('parts saved as the teammate "Leadvyne" go when the bot sent exactly them; a real teammate message stays', async()=>{
+    raw.exec(`CREATE TABLE IF NOT EXISTS bot_reply_log (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, phone TEXT, conv_id TEXT, user_text TEXT, route TEXT, reply TEXT, kind TEXT, ok INTEGER, steps_json TEXT, created_at TEXT NOT NULL)`);
+    raw.exec(`DELETE FROM lead_messages WHERE lead_id=19`);
+    const part1='Leadvyne AI Pro gives travel agencies a complete workspace.', part2='Shall we set up a quick demo to see it in action?';
+    const now=Date.now(), since=new Date(now-5000).toISOString();
+    for(const t of [part1, part2]) raw.prepare(`INSERT INTO bot_reply_log (client_id, conv_id, reply, kind, ok, created_at) VALUES (7,'800000000009',?,'text',1,?)`).run(t, new Date(now).toISOString());
+    raw.prepare(`INSERT INTO lead_messages (lead_id, client_id, role, content, ts, sender_type, sender_name) VALUES (19,7,'assistant',?,?,'agent','Leadvyne')`).run(part1, new Date(now+1).toISOString());
+    raw.prepare(`INSERT INTO lead_messages (lead_id, client_id, role, content, ts, sender_type, sender_name) VALUES (19,7,'assistant',?,?,'agent','Leadvyne')`).run(part2, new Date(now+2).toISOString());
+    raw.prepare(`INSERT INTO lead_messages (lead_id, client_id, role, content, ts, sender_type, sender_name) VALUES (19,7,'assistant','Shall we set up a quick demo',?,'agent','Safana')`).run(new Date(now+3).toISOString());
+    assert.equal(await engineDropBotPartRows(env, 19, `${part1}\n\n${part2}`, since), 0, 'without the chat, teammate rows are never touched');
+    assert.equal(await engineDropBotPartRows(env, 19, `${part1}\n\n${part2}`, since, {clientId:7, convId:'800000000009'}), 2);
+    assert.deepEqual(thread(19).map(r=>[r.content, r.sender_name]), [['Shall we set up a quick demo', 'Safana']]);
+  });
 });
