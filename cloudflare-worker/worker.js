@@ -1009,9 +1009,31 @@ async function ncFetch(env, path, {method='GET', body, timeoutMs}={}){
   }, timeoutMs, env);
   await ldAfter(env, LD_DEPS, path, method, bodyStr, r);
   if(r.ok) await cmAfterClientWrite(env, path, method, bodyStr);
+  // The plain list of every account (the scheduled jobs' "for every client" loops) with NocoDB not
+  // answering: the Worker's copy of the Clients table (clients-d1.js) instead. Before, NocoDB down
+  // meant every such job — auto-assign, reassign sweeps, health checks, follow-ups — did nothing.
+  if(!r.ok && (r.status>=500 || r.status===429) && method==='GET'){
+    const copy=await clientsListFromCopy(env, path).catch(()=>null);
+    if(copy) return copy;
+  }
   await ecAfter(env, EC_DEPS, path, method, bodyStr, r);
   // Lead reads D1 handed to NocoDB: lay over owner / stage / … edits NocoDB hasn't received yet.
   return ldOverlay(env, LD_DEPS, path, method, r);
+}
+
+// GET api/v2/tables/<CLIENTS_TABLE>/records?limit=&offset=[&fields=] (no filter) answered from the
+// clients copy, NocoDB-shaped. null when it isn't that request or the copy is empty.
+async function clientsListFromCopy(env, path){
+  const [p, q='']=String(path||'').split('?');
+  if(p!==`api/v2/tables/${CLIENTS_TABLE}/records`) return null;
+  const qs=new URLSearchParams(q);
+  if(qs.get('where')||qs.get('sort')) return null;
+  const all=await cmAll(env);
+  if(!all.length) return null;
+  const limit=Math.max(1, Math.min(1000, Number(qs.get('limit'))||25)), offset=Math.max(0, Number(qs.get('offset'))||0);
+  const fields=qs.get('fields')?qs.get('fields').split(',').map(x=>x.trim()).filter(Boolean):null;
+  const list=all.slice(offset, offset+limit).map(c=>fields?Object.fromEntries(fields.map(f=>[f, c[f]===undefined?null:c[f]])):c);
+  return new Response(JSON.stringify({list, pageInfo:{totalRows:all.length, isLastPage:offset+limit>=all.length}}), {status:200, headers:{'Content-Type':'application/json', 'x-clients-store':'d1'}});
 }
 
 /* ── Schema auto-provisioning — same "create the column/table if it's missing" convention
@@ -24916,6 +24938,11 @@ export async function assignUnassignedProcessClient(env, c, now=new Date()){
     leads=leads.concat(list);
     if(list.length<200) break;
   }
+  // New leads are created in D1 first (ncCreateLeadD1) and copied to NocoDB after; until NocoDB has
+  // them (slow, or refusing writes) they aren't in its answer above — these stayed unassigned.
+  const seen=new Set(leads.map(l=>Number(l.Id)));
+  const unsent=await ldUnsentFor(env, clientId, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${where}`, DEFAULT_LEADS_TABLE).catch(()=>[]);
+  leads=unsent.filter(l=>!seen.has(Number(l.Id))).concat(leads);
   leads=leads.filter(assignUnassignedEligible).slice(0, UNASSIGNED_ASSIGN_MAX_PER_RUN);
   if(!leads.length) return {assigned:0};
   const away=staffOnLeave(c, routing);

@@ -92,3 +92,53 @@ describe('assignUnassignedProcessClient', ()=>{
     assert.equal(patches.length, 0);
   });
 });
+
+// 2026-12-09 "auto assignment not working": new leads are created in D1 first and copied to NocoDB
+// after, and every "for all clients" job listed accounts from NocoDB only.
+describe('with NocoDB behind or down', ()=>{
+  let db, env, origFetch, nocoLeads, clientsDown;
+  const d1b=(db)=>{ const x=d1(db); x.batch=async (stmts)=>{ const out=[]; for(const s of stmts) out.push(await s.run()); return out; }; return x; };
+  beforeEach(async ()=>{
+    const { ldResetCaches } = await import('./leads-d1.js');
+    const { _resetNcHealth } = await import('./worker.js');
+    ldResetCaches(); _resetNcHealth();
+    db=new DatabaseSync(':memory:');
+    db.exec(`CREATE TABLE lead_rr_counter (client_id INTEGER PRIMARY KEY, n INTEGER NOT NULL, updated_at TEXT);
+      CREATE TABLE channel_inbox_assignments (client_id INTEGER NOT NULL, inbox_id INTEGER NOT NULL, assigned_email TEXT NOT NULL DEFAULT '', PRIMARY KEY (client_id, inbox_id));`);
+    env={DB:d1b(db), NOCODB_BASE:'https://noco.test', NOCODB_TOKEN:'x'};
+    nocoLeads=[]; clientsDown=false;
+    origFetch=globalThis.fetch;
+    globalThis.fetch=async (url, init={})=>{
+      url=decodeURIComponent(String(url));
+      if(url.startsWith('https://api.resend.com')) return new Response('{}');
+      if(clientsDown && /mxl33bg4wi70fqj\/records\?limit=/.test(url)) return new Response('{"msg":"down"}', {status:503});
+      if(/\/meta\/tables\//.test(url)) return new Response(JSON.stringify({columns:[{title:'Id'}, {title:'Owner'}, {title:'NotesList'}, {title:'Stage'}]}));
+      if(init.method==='PATCH'){ const b=JSON.parse(init.body); const l=nocoLeads.find(x=>x.Id===b.Id); if(l) Object.assign(l, b); return new Response('{}'); }
+      if(/\/records\/\d+/.test(url)) return new Response(JSON.stringify({}));
+      return new Response(JSON.stringify({list:nocoLeads.filter(l=>!l.Owner)}));
+    };
+  });
+  afterEach(()=>{ globalThis.fetch=origFetch; db.close(); });
+
+  test('a new lead NocoDB hasn\'t received yet (created in D1) is assigned too', async ()=>{
+    const { ldCreateLocal } = await import('./leads-d1.js');
+    const lead=await ldCreateLocal(env, {ClientId:'5', Phone:'919800000001', Name:'Fresh', Stage:'new', Owner:''});
+    nocoLeads=[{Id:1, Name:'Old', Owner:'', Stage:'new', NotesList:''}];
+    const r=await assignUnassignedProcessClient(env, client());
+    assert.equal(r.assigned, 2);
+    const row=db.prepare(`SELECT owner FROM leads_d1 WHERE id=?`).get(lead.Id);
+    assert.ok(['a@x.com', 'b@x.com'].includes(row.owner), `D1 lead owner: ${row.owner}`);
+    assert.ok(['a@x.com', 'b@x.com'].includes(nocoLeads[0].Owner));
+    assert.notEqual(row.owner, nocoLeads[0].Owner, 'round robin across both');
+  });
+
+  test('NocoDB not answering the account list: the sweep runs from the Worker\'s copy of the accounts', async ()=>{
+    const { cmPut } = await import('./clients-d1.js');
+    const { runAssignUnassignedForAllClients } = await import('./worker.js');
+    await cmPut(env, client());
+    clientsDown=true;
+    nocoLeads=[{Id:1, Name:'Old', Owner:'', Stage:'new', NotesList:''}];
+    await runAssignUnassignedForAllClients(env);
+    assert.equal(nocoLeads[0].Owner, 'a@x.com');
+  });
+});
