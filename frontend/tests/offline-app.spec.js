@@ -35,15 +35,28 @@ const LEADS = [
 // requests while the browser is offline).
 const net = { off: false };
 async function goOffline(context, off) { net.off = off; await context.setOffline(off); }
+const now = new Date().toISOString();
+const CHAT_ROWS = [
+  { lead_id: 7, name: 'Asha', phone: '919800000000', channel: 'whatsapp', status: 'open', unread_count: 1, last_message_at: now, last_message_preview: 'Message from chat 7', last_message_dir: 'in', conv_id: '70' },
+  { lead_id: 8, name: 'Binu', phone: '919800000001', channel: 'whatsapp', status: 'open', unread_count: 0, last_message_at: now, last_message_preview: 'Message from chat 8', last_message_dir: 'in', conv_id: '80' },
+];
+let threads = [];
 async function setup(context) {
   const patches = [];
+  threads = [];
   net.off = false;
   await context.route('https://leadvyne-api-proxy.leadvyne.workers.dev/**', async (route) => {
     const req = route.request(), url = new URL(req.url());
     if (net.off) return route.abort('internetdisconnected');
     if (url.pathname.endsWith('/session/me')) return route.fulfill({ json: { email: 'me@x.test', client: { authentik_email: 'me@x.test', client_name: 'Couplo' } } });
-    if (url.pathname.endsWith('/chats/v2/counts')) return route.fulfill({ json: { all: 0, unread: 0, needs: 0, unread_by_channel: {} } });
-    if (url.pathname.endsWith('/chats/v2/list')) return route.fulfill({ json: { rows: [] } });
+    if (url.pathname.endsWith('/chats/v2/counts')) return route.fulfill({ json: { all: 2, unread: 1, needs: 1, mine: 0, unassigned: 2, pending: 0, snoozed: 0, resolved: 0, unread_by_channel: { whatsapp: 1, instagram: 0 }, by_category: {}, by_source: {} } });
+    if (url.pathname.endsWith('/chats/v2/bootstrap')) return route.fulfill({ json: { version: 'b1', team: [], labels: [], inboxes: [] } });
+    if (url.pathname.endsWith('/chats/v2/list')) return route.fulfill({ json: { rows: CHAT_ROWS, cursor: null } });
+    if (url.pathname.endsWith('/chats/v2/thread')) {
+      const id = Number(url.searchParams.get('lead_id'));
+      threads.push(id);
+      return route.fulfill({ json: { messages: [{ id: 'm' + id, role: 'user', content: 'Message from chat ' + id, ts: CHAT_ROWS.find((r) => r.lead_id === id)?.last_message_at }], has_more: false } });
+    }
     const one = url.pathname.match(/\/records\/(\d+)$/);
     if (one && req.method() === 'GET') return route.fulfill({ json: LEADS.find((l) => l.Id === Number(one[1])) || {} });
     if (/\/nocodb\/api\/v2\/tables\/[^/]+\/records$/.test(url.pathname)) {
@@ -130,5 +143,57 @@ test.describe('light app offline', () => {
     expect(r.failed).toEqual([{ label: 'Stage', status: 403 }]);
     // @ts-ignore
     expect(await page.evaluate(() => LVOutbox.count())).toBe(0);
+  });
+
+  test('Chats: the top chats are saved while online, so a chat never opened still opens offline', async ({ context, page }) => {
+    await setup(context);
+    await page.goto(base + '/m.html');
+    await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+    await page.goto(base + '/m.html#chats');
+    const chats = page.frameLocator('#chatsFrame');
+    await expect(chats.locator('#list')).toContainText('Binu');
+    // Both chats' newest messages were fetched in the background (nobody opened them).
+    await expect.poll(() => [...new Set(threads)].sort()).toEqual([7, 8]);
+
+    await goOffline(context, true);
+    await page.goto(base + '/m.html#chats');
+    await expect(chats.locator('#list')).toContainText('Binu');
+    await chats.locator('#list').evaluate(() => window.openConversation(8));
+    await expect(chats.locator('#thread')).toContainText('Message from chat 8');
+  });
+
+  test('Chats offline with nothing saved yet says so, instead of loading forever', async ({ context, page }) => {
+    await setup(context);
+    await page.goto(base + '/chats.html?client=48&token=tok');
+    await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+    await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('lv_chats_')) localStorage.removeItem(k); });
+    await goOffline(context, true);
+    await page.evaluate(async () => { for (const k of await caches.keys()) if (k.startsWith('lv-data')) await caches.delete(k); });
+    await page.reload();
+    // Not "Session expired" (that's for a refused sign-in): it says it's offline…
+    await expect(page.locator('body')).toContainText("You're offline");
+    await expect(page.locator('body')).not.toContainText('Session expired');
+    // …and opens by itself once the connection is back.
+    await goOffline(context, false);   // the browser fires 'online'; Chats reloads itself
+    await expect(page.locator('#list')).toContainText('Binu');
+  });
+
+  test('Chats offline keeps the saved list on screen even when the server copies are gone', async ({ context, page }) => {
+    await setup(context);
+    await page.goto(base + '/chats.html?client=48&token=tok');
+    await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+    await expect(page.locator('#list')).toContainText('Binu');
+    await goOffline(context, true);
+    await page.evaluate(async () => { for (const k of await caches.keys()) if (k.startsWith('lv-data')) await caches.delete(k); });
+    await page.reload();
+    await expect(page.locator('#list')).toContainText('Binu');
+    await expect(page.locator('body')).not.toContainText('Session expired');
+  });
+
+  test('a refused sign-in (401) still says the session expired', async ({ context, page }) => {
+    await setup(context);
+    await context.route('https://leadvyne-api-proxy.leadvyne.workers.dev/session/me', (route) => route.fulfill({ status: 401, json: { error: 'Invalid or expired session' } }));
+    await page.goto(base + '/chats.html?client=48&token=bad');
+    await expect(page.locator('body')).toContainText('Session expired');
   });
 });
