@@ -344,3 +344,20 @@ test('Mountaineers chat style uses the short grouping wait, even with strict / b
   assert.equal(engineAggregationMs({lt_chat_style:'',bot_config}), 30000);
   assert.equal(engineAggregationMs({lt_chat_style:''}), 5000);
 });
+
+// ── Reply speed: packages are cached, and a slow NocoDB read does not hold the reply ──
+import {mtnPackagesFast,mtnClearPackageCache,MTN_PKG_TTL_MS} from './worker.js';
+test('packages: read once, reused for 2 min, last copy used when NocoDB is slow', async()=>{
+  mtnClearPackageCache();
+  const c={lt_packages_table:'tbl'};let reads=0;
+  const fast=async()=>{reads++;return [{Id:1,name:'Kashmir'}];};
+  assert.deepEqual(await mtnPackagesFast({},c,9,{read:fast}), [{Id:1,name:'Kashmir'}]);
+  assert.deepEqual(await mtnPackagesFast({},c,9,{read:fast}), [{Id:1,name:'Kashmir'}]);
+  assert.equal(reads,1,'second reply uses the cached copy');
+  const slow=()=>new Promise(r=>setTimeout(()=>r([{Id:2,name:'Rajasthan'}]),6000));
+  const t=Date.now();
+  const list=await mtnPackagesFast({},c,9,{read:slow,now:Date.now()+MTN_PKG_TTL_MS+1});
+  assert.ok(Date.now()-t<5000,'does not wait for the slow read');
+  assert.deepEqual(list,[{Id:1,name:'Kashmir'}]);
+  mtnClearPackageCache();
+});
