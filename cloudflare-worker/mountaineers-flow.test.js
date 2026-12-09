@@ -335,3 +335,12 @@ test('worker: one-way flight → the AI hands over in Malayalam; "talk to someon
     assert.doesNotMatch(h.prompts.at(-1), /kmc_kashmir/);
   }finally{ h.restore(); }
 });
+
+// ── Reply speed: Mountaineers skips the long grouping waits ──
+import {engineAggregationMs,ENGINE_FAST_AGGREGATION_MS} from './worker.js';
+test('Mountaineers chat style uses the short grouping wait, even with strict / burst-wait switches on', ()=>{
+  const bot_config=JSON.stringify({bp_strict_relevance:true,bp_strict_wait_s:30,rq_burst_wait:true});
+  assert.equal(engineAggregationMs({lt_chat_style:'mountaineers',bot_config}), ENGINE_FAST_AGGREGATION_MS);
+  assert.equal(engineAggregationMs({lt_chat_style:'',bot_config}), 30000);
+  assert.equal(engineAggregationMs({lt_chat_style:''}), 5000);
+});

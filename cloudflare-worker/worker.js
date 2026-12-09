@@ -36386,7 +36386,8 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
   // Human-like chat → a person's pause before replying (read receipt + typing switch) and a long
   // reply sent as 2-3 short messages with typing between them (split switch). Photo captions stay whole.
   const bp=bpConfig(c);
-  if(bp.read_typing) await engineBpPauseBeforeReply(env, c, convId, finalText);
+  // Mountaineers chat style replies at once (no extra "typing" pause on top of the AI's own time).
+  if(bp.read_typing&&!mtnIsStyle(c)) await engineBpPauseBeforeReply(env, c, convId, finalText);
   // Settings → Voice: a voice note is answered with a voice note on every plan (engineLiveVoiceAudio — cache,
   // then Sarvam with the client's own key only; no client key → text). Replies with a photo or buttons stay
   // text, and so does anything Sarvam can't produce within 10 seconds.
@@ -38525,8 +38526,11 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // Consecutive messages are answered once, together (see engineCoalesceBurst). With coalescing
     // on, rapid-fire typing is absorbed into one turn instead of the limiter below silently
     // dropping the second message — so the limiter only applies when coalescing is switched off.
-    const burstOn=engineBurstWaitMs(botConfig)>0;
-    const burst=await engineCoalesceBurst(env, clientId, phone, messageId, text, mediaType, botConfig);
+    // Mountaineers chat style: the webhook's short grouping wait is enough — no second burst wait.
+    const burstConfig=mtnIsStyle(c)?{...(botConfig||{}),burst_wait_ms:0}:botConfig;
+    // (The rate limiter below stays off for it too, so a quick second message is answered, not dropped.)
+    const burstOn=mtnIsStyle(c)||engineBurstWaitMs(burstConfig)>0;
+    const burst=await engineCoalesceBurst(env, clientId, phone, messageId, text, mediaType, burstConfig);
     if(burst.superseded){ await logEngineSkip(env, clientId, phone, convId, 'superseded', 'answered together with the newer message in the same burst'); return json({ok:true, skipped:'superseded'}); }
     if(burst.coalesced) text=burst.text;
     // 🧠 Smarter WhatsApp agent → quote replies: several messages in a row → the reply quotes the
@@ -49594,7 +49598,7 @@ export const IP_DEPS={
     return {...out, added:!!landed, ...(landed?{}:{error:'Could not write to the Chats thread'})};
   },
   // How long the bot waits for the customer to finish a burst of messages before answering.
-  burstWaitMs:async c=>{ const strict=bpStrictConfig(c); return strict.waitMs>0?strict.waitMs:rqConfig(c).burst_wait?RQ_BURST_WAIT_MS:ENGINE_MESSAGE_AGGREGATION_MS; },
+  burstWaitMs:async c=>engineAggregationMs(c),
   deliverInbound:(env, c, body, ctx)=>{
     const secret=c.engine_webhook_secret;
     if(!secret) return null;
@@ -55781,6 +55785,15 @@ async function handleInternalChatClear(request, env){
 }
 
 const ENGINE_MESSAGE_AGGREGATION_MS=5000;
+// Mountaineers chat style answers fast: a short grouping wait only, so two messages sent within a
+// second or two still get one reply, but nothing like the 9-30 s waits of the other styles.
+export const ENGINE_FAST_AGGREGATION_MS=1500;
+// How long the webhook holds a customer's message for more messages before the bot's turn starts.
+export function engineAggregationMs(c){
+  if(mtnIsStyle(c)) return ENGINE_FAST_AGGREGATION_MS;
+  const strict=bpStrictConfig(c);
+  return strict.waitMs>0?strict.waitMs:rqConfig(c).burst_wait?RQ_BURST_WAIT_MS:ENGINE_MESSAGE_AGGREGATION_MS;
+}
 // While conversation turns are still running, the client hub's alarm wakes this often to stay alive.
 const CLIENT_HUB_HEARTBEAT_MS=20000;
 const ENGINE_MESSAGE_AGGREGATION_MAX_MS=15000;
@@ -55872,7 +55885,7 @@ async function handleEngineWebhookBuffered(request,env,secret,ctx=null){
       method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({secret,body,conversationId:String(parsed.convId||parsed.phone),receivedAt:Date.now(),
         // Reply Quality → burst wait: ~9 s so "How much" / "Plz sent dress pic" get one reply.
-        aggregationMs:strict.waitMs>0?strict.waitMs:rqConfig(c).burst_wait?RQ_BURST_WAIT_MS:ENGINE_MESSAGE_AGGREGATION_MS})
+        aggregationMs:engineAggregationMs(c)})
     });
   }catch(e){
     await reportOpsError(env,'message aggregation failed open',e,{clientId:c.Id,convId:parsed.convId});

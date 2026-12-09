@@ -74,7 +74,8 @@ test('worker wiring', ()=>{
   const src=readFileSync(new URL('./worker.js', import.meta.url), 'utf8');
   assert.match(src, /if\(_bpStrict\.on && \(mediaType==='image'\|\|mediaType==='document'\|\|_bpBurstMedia\.length\)\)/);
   assert.match(src, /async function engineBpStrictMediaTurn/);
-  assert.match(src, /aggregationMs:strict\.waitMs>0\?strict\.waitMs:/);
+  assert.match(src, /aggregationMs:engineAggregationMs\(c\)/);
+  assert.match(src, /return strict\.waitMs>0\?strict\.waitMs:/);
   assert.match(src, /const configuredGreetingTurn=!_rqOpenerBlocked&&!_bpIntroBlocked/);
   assert.match(src, /bpPolishReply\(bp, reply, \{botSpoke:!!lastBotMsg\}\)/);
 });
