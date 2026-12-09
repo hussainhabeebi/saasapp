@@ -54,3 +54,14 @@ test('new customers, media and redeliveries are left to the bot turn', async()=>
   assert.equal(await engineEarlyInbound(h.env, h.c, {}, h.parsed('Hello'), {findLead:h.findLead}), false, 'redelivery');
   assert.deepEqual(h.userRows(), ['Hello']);
 });
+
+test('the lead is found in the Chats list (D1) without asking NocoDB', async()=>{
+  const { engineEarlyFindLead } = await import('./worker.js');
+  const h=setup();
+  h.env.DB.db.exec(`CREATE TABLE conversations (lead_id INTEGER PRIMARY KEY, client_id INTEGER, phone TEXT, conv_id TEXT, last_message_at TEXT)`);
+  h.env.DB.db.prepare(`INSERT INTO conversations VALUES (501,7,'+91 9000000000','800000000001',?)`).run(new Date().toISOString());
+  assert.equal((await engineEarlyFindLead(h.env, 7, {}, {phone:'919000000000', convId:null}))?.Id, 501, 'by phone');
+  assert.equal((await engineEarlyFindLead(h.env, 7, {}, {phone:'', convId:800000000001}))?.Id, 501, 'by conversation');
+  assert.equal(await engineEarlyInbound(h.env, h.c, {}, h.parsed('Hi again')), true);
+  assert.deepEqual(h.userRows(), ['Hi again']);
+});

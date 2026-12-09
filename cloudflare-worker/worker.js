@@ -4018,7 +4018,20 @@ export async function engineConsumeEarly(env, leadId, msg){
   for(const r of hit) await env.DB.prepare(`UPDATE lead_msg_early SET consumed=1 WHERE id=?`).bind(r.id).run();
   return true;
 }
-export async function engineEarlyInbound(env, c, body, parsed, {findLead=engineLeadForChatwootBody}={}){
+// The lead for an inbound message, fast: the Chats list (D1) by conversation or phone first; NocoDB
+// only when that has nothing, and given at most 4 s (a slow NocoDB must not hold the message back).
+export async function engineEarlyFindLead(env, clientId, body, parsed){
+  const cid=Number(clientId), conv=String(parsed?.convId||body?.conversation?.id||''), last10=String(parsed?.phone||'').replace(/\D/g,'').slice(-10);
+  try{
+    const row=await env.DB.prepare(`SELECT lead_id FROM conversations WHERE client_id=? AND ((?<>'' AND conv_id=?) OR (length(?)=10 AND substr(replace(replace(phone,'+',''),' ',''),-10)=?)) ORDER BY last_message_at DESC LIMIT 1`)
+      .bind(cid, conv, conv, last10, last10).first();
+    if(row?.lead_id) return {Id:Number(row.lead_id)};
+  }catch(e){}
+  let timer;
+  try{ return await Promise.race([engineLeadForChatwootBody(env, cid, body, 'Id'), new Promise(r=>{ timer=setTimeout(()=>r(null), 4000); })]); }
+  finally{ clearTimeout(timer); }
+}
+export async function engineEarlyInbound(env, c, body, parsed, {findLead=(env, cid, body)=>engineEarlyFindLead(env, cid, body, parsed)}={}){
   if(!env?.DB||!c||!parsed||parsed.mediaType!=='text'||!String(parsed.text||'').trim()) return false;
   const lead=await findLead(env, Number(c.Id), body, 'Id');
   if(!lead?.Id) return false; // a brand-new customer: the bot's turn creates the lead and writes it
