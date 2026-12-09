@@ -799,6 +799,28 @@ marked unhealthy the POST waits 12 s, not 45. `d1InsertLeadMessage` refuses lead
 first page without ConvHistory, 20 s limit, then a "Try again" card and one auto-retry.
 **Don't revert:** Returning to "POST once and move on" loses real customers whenever NocoDB hiccups.
 
+### 45 — [backend+frontend] Edit Lead: "Could not save the lead: ERR_DATABASE_OP_FAILED"
+**Area:** `servePatch` / `ldQueueRefused` / `ldDrain` (`cloudflare-worker/leads-d1.js`),
+`handleNocodbPassthrough` (`cloudflare-worker/worker.js`), `saveLeadNow` / `ncPatch`
+(`frontend/dashboard.html`)
+**Broke:** (2026-12-09) Saving an imported lead (Id 10000616+, created in D1) showed NocoDB's raw
+`ERR_DATABASE_OP_FAILED` and the edit was lost. Edits that D1 could not judge (a field missing
+from NocoDB's table, e.g. `CompanyDomain`) were handed to NocoDB, even for leads NocoDB didn't have
+yet. Any write NocoDB's own database failed came back as that code, while reads kept working. The
+outbox treated that 400 as a final refusal and reverted D1. Edit Lead also reset the lead's `Date`
+(its arrival date) and `Language` (what the bot replies in) on every save.
+**Fix:** A lead created in D1 is always edited in D1 (an unknown field is kept, a computed one
+dropped). A lead PATCH NocoDB refuses with 5xx/429/no answer/`ERR_DATABASE_OP_FAILED` is kept in
+D1 (if held) and the outbox (`x-leads-store: queued`, only the signed-in account's own leads),
+overlaid on NocoDB reads, sent when NocoDB recovers, and reported to the ops alerts. The outbox
+retries `ERR_DATABASE_OP_FAILED` instead of reverting, and reports real refusals and edits that
+give up. The page says "Saved ✓ … will sync" or a plain sentence instead of the code. `Date` and
+`Language` are only sent for a new lead.
+**Don't revert:** Passing D1 leads' edits to NocoDB, or treating `ERR_DATABASE_OP_FAILED` as a
+verdict on the edit, loses staff's saves whenever NocoDB's database struggles. Sending `Date` /
+`Language` on edit moves old leads to "new today" and switches the bot's language.
+Tests: `cloudflare-worker/leads-d1-refused.test.js`, `frontend/tests/lead-edit-save.spec.js`.
+
 ---
 
 ## Data contracts (frontend ⇄ backend)

@@ -11553,9 +11553,11 @@ async function saveLeadNow(){
     InterestedProduct:$id('fBrand').value.trim(),
     Notes:$id('fNotes').value.trim(),
     ReminderDate:$id('fReminder').value||null,
-    Date:new Date().toISOString(),
-    Language:clientRecord.language||'en',
   };
+  // Set once, on a new lead only. Date is when the lead arrived (Home chart, reports, "new today");
+  // Language is the customer's language, which the bot replies and speaks in. An edit used to reset
+  // both — an old lead looked brand new, and the bot switched to the account's default language.
+  if(!id){ body.Date=new Date().toISOString(); body.Language=clientRecord.language||'en'; }
   // Enrich on capture — only for a brand-new lead (id blank) and only when the rep didn't already
   // set these manually elsewhere in the modal (there's no Country/Company input in this form, so
   // "already set" only matters on the edit path below, which never overwrites an existing value).
@@ -17132,6 +17134,8 @@ async function ncPatch(url,body,opts){
   try{ r=await fetch(url,{method:'PATCH',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify(body),signal:ncTimeoutSignal(opts)}); }
   catch(e){ if(leadsEdit) _dropLeadEdits(body); throw e; }
   if(leadsEdit){ if(r.ok){ _doneLeadEdits(body); _cacheLeadsSoon(); } else _dropLeadEdits(body); }
+  // The CRM database refused the edit for now; the Worker kept it and syncs it on its own.
+  if(r.ok && r.headers.get('x-leads-store')==='queued') showToast('Saved ✓ The database is slow right now — your change will sync automatically.','ok');
   if(!r.ok){
     const data=await r.json().catch(()=>({}));
     if(data.code==='SESSION_IDENTITY_REQUIRED'){
@@ -17140,9 +17144,17 @@ async function ncPatch(url,body,opts){
       setTimeout(()=>window.location.reload(),900);
       throw new Error('Your secure session needs a one-time refresh. Reopening login…');
     }
-    throw new Error(data.error||'HTTP '+r.status);
+    throw new Error(ncFriendlyError(data, r.status));
   }
   return r.json();
+}
+// NocoDB's raw codes (ERR_DATABASE_OP_FAILED…) mean nothing to a sales rep: say what happened.
+function ncFriendlyError(data, status){
+  const code=String(data?.error||data?.msg||'');
+  const detail=String(data?.message||'').slice(0,160);
+  if(/ERR_DATABASE_OP_FAILED/.test(code)) return 'the database did not accept the change right now. Please try again in a minute'+(detail?` (${detail})`:'')+'.';
+  if(status===503||status===502||status===504) return 'the server is busy right now. Please try again in a minute.';
+  return code||detail||('HTTP '+status);
 }
 async function ncPost(url,body){
   const r=await fetch(url,{method:'POST',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify(body)});

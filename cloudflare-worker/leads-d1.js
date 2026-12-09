@@ -481,6 +481,11 @@ async function servePatch(env, deps, bodyStr, cl){
       if(!cols) continue;
       const c=cols.get(k);
       if(!c && down){ delete r[k]; continue; }
+      // A lead created in D1: D1 holds the real copy (NocoDB may not even have it yet), so an edit
+      // is never handed to NocoDB — that ended in NocoDB's ERR_DATABASE_OP_FAILED on Edit Lead
+      // (2026-12-09). A field NocoDB's table lacks is kept here (NocoDB ignores it when the lead is
+      // sent); one NocoDB computes itself is dropped.
+      if(local.has(Number(r.Id))){ if(c && (c.computed || c.system)) delete r[k]; continue; }
       if(!c || c.computed || c.system) pass('field '+k);   // NocoDB decides
     }
   }
@@ -494,6 +499,52 @@ async function servePatch(env, deps, bodyStr, cl){
   }
   for(const part of chunk(st, 80)) await env.DB.batch(part);
   return res(many?rows.map(r=>({Id:Number(r.Id)})):{Id:Number(rows[0].Id)});
+}
+
+// NocoDB refused a lead edit sent from the CRM with a server or database error (5xx, 429, no
+// answer, or its ERR_DATABASE_OP_FAILED — reads still worked, writes failed, 2026-12-09): the edit is
+// kept instead of lost. Leads D1 holds get it in D1 at once; every lead gets it in the outbox, which
+// ldDrain sends to NocoDB with backoff, and ldOverlay lays over NocoDB's reads until then. Only rows
+// of `clientId` (checked against D1, else read from NocoDB). Returns NocoDB's success shape, or
+// null when it can't take the edit (then NocoDB's own error goes back to the page).
+export function ldIsRefusal(status, text=''){
+  const st=Number(status)||0;
+  return st===0 || st===429 || st>=500 || /ERR_DATABASE_OP_FAILED/.test(String(text||''));
+}
+export async function ldQueueRefused(env, deps, path, bodyStr, clientId){
+  if(!env?.DB) return null;
+  const pp=ldParsePath(path, deps.leadsTable);
+  if(!pp || pp.kind!=='records') return null;
+  let parsed; try{ parsed=JSON.parse(bodyStr||'null'); }catch(e){ return null; }
+  const many=Array.isArray(parsed), rows=(many?parsed:[parsed]).filter(Boolean);
+  const cid=Number(clientId)||0;
+  if(!cid || !rows.length || rows.length>100 || rows.some(r=>typeof r!=='object' || !Number(r.Id))) return null;
+  if(rows.some(r=>r.ClientId!==undefined && String(r.ClientId)!==String(cid))) return null;   // moving a lead: NocoDB's call
+  await ldEnsure(env);
+  const ids=[...new Set(rows.map(r=>Number(r.Id)))];
+  const held=new Map();
+  for(const part of chunk(ids, 90)){
+    const rs=await env.DB.prepare(`SELECT id, client_id FROM leads_d1 WHERE id IN (${part.map(()=>'?').join(',')})`).bind(...part).all();
+    for(const r of rs.results||[]) held.set(Number(r.id), Number(r.client_id));
+  }
+  for(const id of ids){
+    if(held.has(id)){ if(held.get(id)!==cid) return null; continue; }
+    // Not in D1: the lead must be this account's (NocoDB still answers reads when writes fail).
+    let o=null; try{ const g=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records/${id}?fields=Id,ClientId`); o=g?.ok?await g.json().catch(()=>null):null; }catch(e){}
+    if(!o?.Id || String(o.ClientId)!==String(cid)) return null;
+  }
+  const now=iso(), st=[];
+  for(const r of rows){
+    const {Id, ClientId, ...f}=r;
+    if(!Object.keys(f).length) continue;
+    if(held.has(Number(Id))) st.push(...await patchStatements(env, Number(Id), {...f, UpdatedAt:now}));
+    st.push(enqueue(env, Number(Id), cid, 'patch', f));
+  }
+  for(const part of chunk(st, 80)) await env.DB.batch(part);
+  const out=rows.map(r=>({Id:Number(r.Id)}));
+  const resp=res(many?out:out[0]);
+  resp.headers.set('x-leads-store', 'queued');
+  return resp;
 }
 
 export async function ldServe(env, deps, path, method, bodyStr){
@@ -721,7 +772,12 @@ export async function ldDrain(env, deps, {batches=6}={}){
         if(one?.ok) e.pushed=true;
         else if(!one || one.status>=500 || one.status===429){ e.err=one?`NocoDB ${one.status}`:'network'; retry.push(e); }
         else if(one.status===404){ e.gone=true; }
-        else { e.err=`NocoDB ${one.status}: ${(await one.text().catch(()=>'')).slice(0, 300)}`; bad.push(e); }
+        else {
+          const t=(await one.text().catch(()=>'')).slice(0, 300);
+          e.err=`NocoDB ${one.status}: ${t}`;
+          // NocoDB's own database failing the write is not a verdict on the edit: try again later.
+          if(ldIsRefusal(one.status, t)) retry.push(e); else bad.push(e);
+        }
       }
     }
     for(const e of leads){
@@ -753,7 +809,15 @@ export async function ldDrain(env, deps, {batches=6}={}){
     for(const part of chunk(st, 80)) await env.DB.batch(part);
     // NocoDB refused these edits for good: put D1 back to what NocoDB really holds.
     // (Not for a lead created in D1: NocoDB has no copy of it, and D1's is the only one.)
-    for(const e of bad){ console.error('[leads-d1] NocoDB refused lead', e.id, e.err); if(!e.create) await refreshFromNoco(env, deps, e.id).catch(()=>{}); }
+    for(const e of bad){
+      console.error('[leads-d1] NocoDB refused lead', e.id, e.err);
+      if(!e.create){
+        await deps.report?.(env, 'NocoDB refused a lead edit — it was not saved there', new Error(e.err||'refused'), {leadId:e.id, clientId:e.cid}).catch?.(()=>{});
+        await refreshFromNoco(env, deps, e.id).catch(()=>{});
+      }
+    }
+    // Gave up after MAX_TRIES (NocoDB's database kept failing): tell the team, D1 keeps the edit.
+    for(const e of retry) if(e.tries+1>=MAX_TRIES) await deps.report?.(env, 'A lead edit could not reach NocoDB after many tries', new Error(e.err||'retry limit'), {leadId:e.id, clientId:e.cid})?.catch?.(()=>{});
     if(rows.length<50) break;
   }
   return {pushed, failed};
