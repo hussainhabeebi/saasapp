@@ -124,6 +124,7 @@ async function adminLogin(page, worker) {
   await page.locator('#f-token').fill('pass');
   await page.locator('#btn-connect').click();
   await expect(page.locator('#header')).toBeVisible();
+  await page.locator('#nav-clients').click();
   return calls;
 }
 
@@ -135,7 +136,7 @@ test('admin billing console: KPIs, filters, manage a Razorpay subscription, manu
     if (p === '/admin/billing/manual-plan') return { json: { ok: true, patch: { plan_tier: 'standard' }, gateway_live: false } };
     return null;
   });
-  await page.locator('#tab-billing').click();
+  await page.locator('#nav-billing').click();
   await expect(page.locator('#bill-kpis')).toContainText('MRR (INR)');
   await expect(page.locator('#bill-kpis')).toContainText('₹999');
   await expect(page.locator('#bill-kpis')).toContainText('Razorpay test mode');
@@ -152,8 +153,8 @@ test('admin billing console: KPIs, filters, manage a Razorpay subscription, manu
   await page.locator('#billing-row-7').getByRole('button', { name: 'Manage' }).click();
   await expect(page.locator('#bill-overlay')).toBeVisible();
   await expect(page.locator('#bm-events')).toContainText('subscription.charged');
-  page.once('dialog', (d) => d.accept());
-  await page.getByRole('button', { name: '⏸ Pause' }).click();
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await page.locator('#ui-dlg-ok').click();
   await expect.poll(() => calls.find((c) => c.path === '/admin/razorpay/subscription')?.body).toEqual({ client_id: 7, action: 'pause' });
   // The modal re-renders with fresh data after the action.
   await expect.poll(() => calls.filter((c) => c.path === '/admin/billing/overview').length).toBe(2);
@@ -161,8 +162,8 @@ test('admin billing console: KPIs, filters, manage a Razorpay subscription, manu
 
   await page.locator('#bm-tier').selectOption('standard');
   await page.locator('#bm-note').fill('NEFT UTR 123');
-  page.once('dialog', (d) => d.accept());
   await page.locator('#bill-overlay').getByRole('button', { name: 'Save', exact: true }).click();
+  await page.locator('#ui-dlg-ok').click();
   await expect.poll(() => calls.find((c) => c.path === '/admin/billing/manual-plan')?.body?.plan_tier).toBe('standard');
   expect(calls.find((c) => c.path === '/admin/billing/manual-plan').body.note).toBe('NEFT UTR 123');
 });
@@ -179,18 +180,20 @@ test('admin plans tab imports Stripe plans; API tab shows secrets and webhook UR
     if (p === '/admin/billing/events') return { json: { ok: true, events: [] } };
     return null;
   });
-  await page.locator('#tab-plans').click();
+  await page.locator('#nav-plans').click();
   await expect(page.locator('#rzp-plans-note')).toContainText('Import from Stripe');
   await expect(page.locator('#stripe-plans-tbody')).toContainText('not yet');
-  page.on('dialog', (d) => d.accept());
   await page.locator('#rzp-import').click();
+  await page.locator('#ui-dlg-ok').click();
   await expect(page.locator('#rzp-plans-tbody tr')).toHaveCount(2);
-  await expect(page.locator('#stripe-plans-tbody')).toContainText('✅ plan_basic');
+  await expect(page.locator('#stripe-plans-tbody')).toContainText('plan_basic');
   expect(calls.some((c) => c.path === '/admin/razorpay/plans/import-stripe')).toBe(true);
+  await expect(page.locator('#ui-dlg-msg')).toBeVisible(); // the import result
+  await page.locator('#ui-dlg-ok').click();
 
-  await page.locator('#tab-api').click();
-  await expect(page.locator('#api-services')).toContainText('✓ reachable · 120 ms');
-  await expect(page.locator('#api-services .secret.missing')).toHaveText('✕ RAZORPAY_WEBHOOK_SECRET');
+  await page.locator('#nav-api').click();
+  await expect(page.locator('#api-services')).toContainText('Reachable · 120 ms');
+  await expect(page.locator('#api-services .secret.missing')).toHaveText('RAZORPAY_WEBHOOK_SECRET');
   await expect(page.locator('#api-services')).toContainText('/billing/razorpay/webhook');
   await expect(page.locator('#search-input')).toBeHidden();
 });

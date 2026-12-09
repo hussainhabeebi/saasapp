@@ -46,6 +46,7 @@ async function login(page) {
   await page.evaluate(() => localStorage.removeItem('admin_clients_view'));
   await page.locator('#f-token').fill('pass');
   await page.locator('#btn-connect').click();
+  await page.locator('#nav-clients').click();
   await expect(page.locator('.client-card')).toHaveCount(2);
   return calls;
 }
@@ -74,8 +75,8 @@ test('users modal shows sign-up details, creates a user with a role and a one-ti
   expect(calls.find(c => c.path === '/admin/clients/users/update').body).toEqual({ client_id: 1, email: 'ravi@x.com', role: 'sales_manager' });
   await expect(body.locator('tr[data-row="ravi@x.com"]')).toContainText('Invite pending');
 
-  page.once('dialog', d => d.accept(''));
   await body.locator('tr[data-row="sara@x.com"] [data-au="password"]').click();
+  await page.locator('#ui-dlg-ok').click();
   await expect(page.locator('#au-secret-val')).toHaveText('GENERATED-PW-123');
   expect(calls.find(c => c.path === '/admin/clients/users/set-password').body).toEqual({ client_id: 1, email: 'sara@x.com', generate: true });
 });
@@ -119,8 +120,9 @@ test('table bulk actions: tag several clients and export the selection as CSV', 
   await page.locator('#cl-view [data-view="table"]').click();
   await page.locator('#au-sel-all').check();
   await expect(page.locator('#au-bulk')).toContainText('2 selected');
-  page.once('dialog', d => d.accept('Hot'));
   await page.locator('#au-bulk [data-bulk="tag"]').click();
+  await page.locator('#ui-dlg-input').fill('Hot');
+  await page.locator('#ui-dlg-ok').click();
   await expect(page.locator('#row-2')).toContainText('#Hot');
   expect(calls.find(c => c.path === '/admin/clients/notes' && c.body?.client_ids).body).toEqual({ client_ids: [1, 2], add_tag: 'Hot' });
   const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('#au-bulk [data-bulk="csv"]').click()]);
@@ -132,8 +134,7 @@ test('table bulk actions: tag several clients and export the selection as CSV', 
 
 test('log in as client opens the dashboard in support view', async ({ page, context }) => {
   await login(page);
-  page.once('dialog', d => d.accept());
-  const [popup] = await Promise.all([context.waitForEvent('page'), page.locator('#card-1 [data-users]').click().then(() => page.locator('[data-au="impersonate"]').click())]);
+  const [popup] = await Promise.all([context.waitForEvent('page'), page.locator('#card-1 [data-users]').click().then(() => page.locator('[data-au="impersonate"]').click()).then(() => page.locator('#ui-dlg-ok').click())]);
   await popup.waitForURL(/dashboard\.html/);
   await expect.poll(() => popup.evaluate(() => JSON.parse(localStorage.getItem('lv_imp') || '{}').email)).toBe('moulavi@aiingo.com');
   await expect(popup.locator('#lv-imp-bar')).toContainText('Moulavi Travels');

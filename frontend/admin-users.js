@@ -29,9 +29,9 @@ function auOnboarding(c) {
 }
 function auSetupChip(c) {
   const o = auOnboarding(c);
-  const tip = o.steps.map(x => `${x.done ? '✅' : x.done === null ? '…' : '⬜'} ${x.label}`).join('\n');
+  const tip = o.steps.map(x => `${x.done ? '✓' : x.done === null ? '…' : '○'} ${x.label}`).join('\n');
   const cls = o.done >= o.total ? 'au-setup done' : o.done <= 1 ? 'au-setup low' : 'au-setup';
-  return `<span class="chip ${cls}" title="${escHtml(tip)}">🚀 Setup ${o.done}/${o.total}</span>`;
+  return `<span class="chip ${cls}" title="${escHtml(tip)}">Setup ${o.done}/${o.total}</span>`;
 }
 function auTagChips(c) { return auTags(c).map(t => `<span class="chip au-tag">#${escHtml(t)}</span>`).join(''); }
 function auCardExtras(c) { return auSetupChip(c) + auTagChips(c); }
@@ -61,7 +61,7 @@ function auFillTagFilter() {
 // "Log in as client" — a 1-hour support view of their dashboard (lv-impersonate.js).
 async function auImpersonate(clientId) {
   const c = allClients.find(x => x.Id == clientId) || {};
-  if (!confirm(`Open ${c.client_name || 'this client'}'s dashboard as the owner (${c.authentik_email || ''})?\n\nEverything you change there is real. The session ends after 1 hour and is recorded in their history.`)) return;
+  if (!await uiConfirm(`Open ${c.client_name || 'this client'}'s dashboard as the owner (${c.authentik_email || ''})?\n\nEverything you change there is real. The session ends after 1 hour and is recorded in their history.`)) return;
   const win = window.open('about:blank', '_blank');
   try {
     const d = await adminApi('/admin/clients/impersonate', { method: 'POST', body: { client_id: Number(clientId) } });
@@ -92,7 +92,7 @@ function auEnsureModal() {
     <div class="edit-modal" style="max-width:920px">
       <div class="edit-modal-header">
         <h2 id="users-modal-title">Users</h2>
-        <button class="btn-close" id="users-modal-close" title="Close">✕</button>
+        <button class="btn-close" id="users-modal-close" title="Close" aria-label="Close">${icon('x')}</button>
       </div>
       <div class="edit-modal-body" id="users-modal-body"></div>
     </div>`;
@@ -154,17 +154,17 @@ function auRender() {
   const memberRow = m => {
     const l = auLogins[m.email] || {};
     const acts = [];
-    acts.push(`<button class="btn-mini" data-au="edit" data-email="${escHtml(m.email)}">✏️ Edit</button>`);
-    if (m.status === 'active' || l.exists) acts.push(`<button class="btn-mini" data-au="password" data-email="${escHtml(m.email)}">🔑 Reset password</button>`);
+    acts.push(`<button class="btn-mini" data-au="edit" data-email="${escHtml(m.email)}">${icon('edit')}Edit</button>`);
+    if (m.status === 'active' || l.exists) acts.push(`<button class="btn-mini" data-au="password" data-email="${escHtml(m.email)}">${icon('key')}Reset password</button>`);
     if (m.status === 'pending' || m.status === 'expired') {
-      acts.push(`<button class="btn-mini" data-au="resend" data-email="${escHtml(m.email)}">✉️ Resend invite</button>`);
+      acts.push(`<button class="btn-mini" data-au="resend" data-email="${escHtml(m.email)}">${icon('mail')}Resend invite</button>`);
       acts.push(`<button class="btn-mini" data-au="revoke" data-email="${escHtml(m.email)}">Revoke</button>`);
     }
-    if (l.exists) acts.push(`<button class="btn-mini" data-au="block" data-active="${l.active ? '0' : '1'}" data-email="${escHtml(m.email)}">${l.active ? '⛔ Block login' : '✅ Unblock'}</button>`);
+    if (l.exists) acts.push(`<button class="btn-mini" data-au="block" data-active="${l.active ? '0' : '1'}" data-email="${escHtml(m.email)}">${l.active ? 'Block login' : ' Unblock'}</button>`);
     if (m.status === 'deactivated') acts.push(`<button class="btn-mini primary" data-au="reactivate" data-email="${escHtml(m.email)}">Reactivate</button>`);
     else acts.push(`<button class="btn-mini au-danger" data-au="deactivate" data-email="${escHtml(m.email)}">Deactivate</button>`);
     return `<tr data-row="${escHtml(m.email)}">
-      <td><b>${escHtml(m.name || m.email)}</b><div class="muted small">${escHtml(m.email)}</div>${m.whatsapp ? `<div class="muted small">📱 ${escHtml(m.whatsapp)}</div>` : ''}</td>
+      <td><b>${escHtml(m.name || m.email)}</b><div class="muted small">${escHtml(m.email)}</div>${m.whatsapp ? `<div class="muted small">WhatsApp ${escHtml(m.whatsapp)}</div>` : ''}</td>
       <td>${escHtml(AU_ROLES[m.role || ''] || m.role)}</td>
       <td>${st(m)}</td>
       <td>${auLoginCell(m.email)}</td>
@@ -183,7 +183,7 @@ function auRender() {
   };
 
   document.getElementById('users-modal-body').innerHTML = `
-    ${d.warning ? `<div class="au-note warn">⚠ ${escHtml(d.warning)}</div>` : ''}
+    ${d.warning ? `<div class="au-note warn">${escHtml(d.warning)}</div>` : ''}
     <div class="modal-section-label">Account &amp; sign-up</div>
     <div class="au-owner">
       <div><span class="kpi-label">Business</span><div><b>${escHtml(c.client_name || d.account?.name || '—')}</b> <span class="muted small mono">#${escHtml(c.Id)}</span></div><div class="muted small">${escHtml(c.industry || d.account?.industry || '')}</div></div>
@@ -194,10 +194,10 @@ function auRender() {
       <div><span class="kpi-label">Seats</span><div>${seatTxt}</div></div>
     </div>
     <div class="au-owner-acts">
-      <button class="btn-mini primary" data-au="impersonate" data-email="${escHtml(d.owner.email)}" title="Open their dashboard as the owner for 1 hour">👁 Log in as client</button>
-      <button class="btn-mini" data-au="password" data-email="${escHtml(d.owner.email)}">🔑 Reset owner password</button>
-      <button class="btn-mini" data-au="link" data-email="${escHtml(d.owner.email)}">✉️ Send reset link</button>
-      ${ownerLogin.exists ? `<button class="btn-mini" data-au="block" data-active="${ownerLogin.active ? '0' : '1'}" data-email="${escHtml(d.owner.email)}">${ownerLogin.active ? '⛔ Block owner login' : '✅ Unblock owner login'}</button>` : ''}
+      <button class="btn-mini primary" data-au="impersonate" data-email="${escHtml(d.owner.email)}" title="Open their dashboard as the owner for 1 hour">${icon('login')}Log in as client</button>
+      <button class="btn-mini" data-au="password" data-email="${escHtml(d.owner.email)}">${icon('key')}Reset owner password</button>
+      <button class="btn-mini" data-au="link" data-email="${escHtml(d.owner.email)}">${icon('mail')}Send reset link</button>
+      ${ownerLogin.exists ? `<button class="btn-mini" data-au="block" data-active="${ownerLogin.active ? '0' : '1'}" data-email="${escHtml(d.owner.email)}">${ownerLogin.active ? 'Block owner login' : 'Unblock owner login'}</button>` : ''}
     </div>
     <div id="au-secret"></div>
     ${auInsightsHtml(c, d.insights)}
@@ -246,7 +246,7 @@ function auInsightsHtml(c, ins) {
   if (ins && !ins.leads) ins = null;
   const o = ins?.onboarding || auOnboarding(c);
   const n = v => v == null ? '—' : Number(v).toLocaleString();
-  const steps = o.steps.map(x => `<div class="au-step ${x.done ? 'ok' : x.done === null ? '' : 'todo'}">${x.done ? '✅' : x.done === null ? '…' : '⬜'} ${escHtml(x.label)}</div>`).join('');
+  const steps = o.steps.map(x => `<div class="au-step ${x.done ? 'ok' : x.done === null ? '' : 'todo'}">${x.done ? CHECK_ICON.ok : x.done === null ? CHECK_ICON.off : CHECK_ICON.warn} ${escHtml(x.label)}</div>`).join('');
   const inactive = ins?.users?.inactive || [];
   return `
     <div class="modal-section-label">Setup checklist — ${o.done}/${o.total} done</div>
@@ -285,9 +285,9 @@ function auShowSecret({ title, email, password, link }) {
   box.innerHTML = `<div class="au-note ok">
     <b>${escHtml(title)}</b> — ${escHtml(email)}
     <div class="au-secret-row"><code id="au-secret-val">${escHtml(val)}</code>
-      <button class="btn-mini" id="au-copy">📋 Copy</button>
-      <button class="btn-mini" id="au-copy-msg">📋 Copy message</button>
-      <a class="btn-mini" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(shareTxt)}">💬 WhatsApp</a></div>
+      <button class="btn-mini" id="au-copy">${icon('copy')}Copy</button>
+      <button class="btn-mini" id="au-copy-msg">${icon('copy')}Copy message</button>
+      <a class="btn-mini" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(shareTxt)}">${icon('chat')}WhatsApp</a></div>
     <div class="muted small">${password ? 'Shown only now — it is not stored anywhere readable. Reset again if it gets lost.' : 'Single-use link.'}</div>
   </div>`;
   document.getElementById('au-copy').onclick = () => copyText(val);
@@ -324,7 +324,7 @@ function auWire() {
         const role = editRow.querySelector('[data-f="role"]').value;
         await auAct('update', { email, name, role: role || null }, 'User updated');
       } else if (act === 'password') {
-        const typed = prompt(`New password for ${email}\n\nLeave empty to generate a strong one (shown once).`, '');
+        const typed = await uiPrompt(`New password for ${email}\n\nLeave empty to generate a strong one (shown once).`, { title: 'Reset password', okLabel: 'Set password' });
         if (typed === null) { b.disabled = false; return; }
         if (typed && typed.length < 8) { showToast('Password must be at least 8 characters', 'error'); b.disabled = false; return; }
         const r = await auAct('set-password', typed ? { email, password: typed } : { email, generate: true }, 'Password reset');
@@ -332,16 +332,16 @@ function auWire() {
         auShowSecret({ title: 'New password set', email, password: r.password || typed });
         return;
       } else if (act === 'link') {
-        const r = await auAct('reset-link', { email, send_email: confirm(`Also email the reset link to ${email}?`) });
+        const r = await auAct('reset-link', { email, send_email: await uiConfirm(`Also email the reset link to ${email}?`) });
         await auReload();
         auShowSecret({ title: r.emailSent ? 'Reset link created and emailed' : 'Reset link created', email, link: r.link });
         return;
       } else if (act === 'block') {
         const on = b.dataset.active === '1';
-        if (!on && !confirm(`Block ${email} from signing in? Their data and team access stay; you can unblock any time.`)) { b.disabled = false; return; }
+        if (!on && !await uiConfirm(`Block ${email} from signing in? Their data and team access stay; you can unblock any time.`, { title: 'Block sign-in', okLabel: 'Block', danger: true })) { b.disabled = false; return; }
         await auAct('login-active', { email, active: on }, on ? 'Login unblocked' : 'Login blocked');
       } else if (act === 'deactivate') {
-        if (!confirm(`Deactivate ${email}? They lose access to this account now; their name, role and access are kept so you can reactivate them.`)) { b.disabled = false; return; }
+        if (!await uiConfirm(`Deactivate ${email}? They lose access to this account now; their name, role and access are kept so you can reactivate them.`, { title: 'Deactivate user', okLabel: 'Deactivate', danger: true })) { b.disabled = false; return; }
         await auAct('deactivate', { email }, 'User deactivated');
       } else if (act === 'reactivate') {
         await auAct('reactivate', { email }, 'User reactivated');
@@ -351,7 +351,7 @@ function auWire() {
         if (r.inviteLink) auShowSecret({ title: r.inviteEmailSent ? 'Invite emailed' : 'Invite link', email, link: r.inviteLink });
         return;
       } else if (act === 'revoke') {
-        if (!confirm(`Cancel the invite for ${email}?`)) { b.disabled = false; return; }
+        if (!await uiConfirm(`Cancel the invite for ${email}?`)) { b.disabled = false; return; }
         await auAct('revoke', { email }, 'Invite revoked');
       }
       await auReload();
@@ -435,7 +435,7 @@ function renderClientsTable(clients) {
         <div class="muted small" style="margin-left:3.1rem">${escHtml(c.industry || '')} ${auTagChips(c)}</div></td>
       <td class="small">${escHtml(c.authentik_email || '—')}${c.phone ? `<div class="muted small">${escHtml(c.phone)}</div>` : ''}</td>
       <td class="small">${auFmtDate(auSignupDate(c))}</td>
-      <td><button class="btn-mini" data-users="${c.Id}" title="Manage users">👥 ${auUserCount(c)}</button></td>
+      <td><button class="btn-mini" data-users="${c.Id}" title="Manage users">${icon('users')}${auUserCount(c)}</button></td>
       <td>${auSetupChip(c)}</td>
       <td><span class="chip plan-chip ${plan === 'Legacy' ? 'legacy' : ''}">${escHtml(plan)}</span></td>
       <td>${gateway ? statusBadge(c.plan_status) : '<span class="muted small">—</span>'}</td>
@@ -443,10 +443,10 @@ function renderClientsTable(clients) {
       <td>${healthChip(c)}</td>
       <td>${active ? '<span class="badge badge-active">Active</span>' : '<span class="badge badge-suspended">Suspended</span>'}</td>
       <td class="au-acts">
-        <button class="btn-mini" data-imp="${c.Id}" title="Log in as client (support view)">👁</button>
-        <button class="btn-mini" data-id="${c.Id}" data-tedit="${c.Id}" title="Edit">✏️</button>
-        <button class="btn-mini" data-health="${c.Id}" title="Health">🩺</button>
-        <button class="btn-mini" data-delete="${c.Id}" title="Delete">🗑</button>
+        <button class="btn-mini" data-imp="${c.Id}" title="Log in as client (support view)" aria-label="Log in as client">${icon('login')}</button>
+        <button class="btn-mini" data-id="${c.Id}" data-tedit="${c.Id}" title="Edit" aria-label="Edit">${icon('edit')}</button>
+        <button class="btn-mini" data-health="${c.Id}" title="Health" aria-label="Health">${icon('pulse')}</button>
+        <button class="btn-mini" data-delete="${c.Id}" title="Delete" aria-label="Delete">${icon('trash')}</button>
       </td>
     </tr>`;
   }).join('');
@@ -471,12 +471,15 @@ function auBulkBarHtml() {
   if (!auSelected.size) return '';
   return `<div class="au-bulk" id="au-bulk" style="grid-column:1/-1">
     <b>${auSelected.size} selected</b>
-    <button class="btn-mini" data-bulk="suspend">⏸ Suspend</button>
-    <button class="btn-mini" data-bulk="activate">▶ Activate</button>
-    <button class="btn-mini" data-bulk="health">🩺 Run health checks</button>
-    <button class="btn-mini" data-bulk="tag">🏷 Add tag</button>
+    <button class="btn-mini" data-bulk="suspend">${icon('pause')}Suspend</button>
+    <button class="btn-mini" data-bulk="activate">${icon('play')}Activate</button>
+    <button class="btn-mini" data-bulk="ai_off">${icon('bot')}AI off</button>
+    <button class="btn-mini" data-bulk="ai_on">${icon('bot')}AI on</button>
+    <button class="btn-mini" data-bulk="extend">${icon('clock')}Extend AI free period</button>
+    <button class="btn-mini" data-bulk="health">${icon('pulse')}Run health checks</button>
+    <button class="btn-mini" data-bulk="tag">${icon('tag')}Add tag</button>
     <button class="btn-mini" data-bulk="untag">Remove tag</button>
-    <button class="btn-mini" data-bulk="csv">⬇ Export CSV</button>
+    <button class="btn-mini" data-bulk="csv">${icon('download')}Export CSV</button>
     <button class="btn-mini" data-bulk="clear">Clear</button>
   </div>`;
 }
@@ -494,7 +497,7 @@ async function auBulk(kind, btn) {
   try {
     if (kind === 'suspend' || kind === 'activate') {
       const val = kind === 'suspend' ? 'No' : 'Yes';
-      if (!confirm(`${kind === 'suspend' ? 'Suspend' : 'Activate'} ${list.length} client(s)?${kind === 'suspend' ? ' They will not be able to use Leadvyne until activated again.' : ''}`)) return;
+      if (!await uiConfirm(`${kind === 'suspend' ? 'Suspend' : 'Activate'} ${list.length} client(s)?${kind === 'suspend' ? ' They will not be able to use Leadvyne until activated again.' : ''}`, { title: kind === 'suspend' ? 'Suspend clients' : 'Activate clients', okLabel: kind === 'suspend' ? 'Suspend' : 'Activate', danger: kind === 'suspend' })) return;
       lock(true);
       const cfg = getConfig();
       let ok = 0, bad = 0;
@@ -503,14 +506,33 @@ async function auBulk(kind, btn) {
         try { await apiPatch(`${cfg.base}/api/v2/tables/${cfg.clients}/records`, cfg.token, { Id: c.Id, active: val }); c.active = val; ok++; } catch (e) { bad++; }
       }
       showToast(`${ok} client(s) ${kind === 'suspend' ? 'suspended' : 'activated'}${bad ? `, ${bad} failed` : ''}`, bad ? 'error' : 'success');
+    } else if (kind === 'ai_off' || kind === 'ai_on' || kind === 'extend') {
+      // Same /admin/ai-reply actions as the Edit window, one client at a time.
+      let days = 0;
+      if (kind === 'extend') {
+        const v = await uiPrompt(`Extend the AI free period of ${list.length} client(s) by how many days? (7, 15 or 30)`, { title: 'Extend AI free period', value: '7', okLabel: 'Extend' });
+        days = Number(v);
+        if (![7, 15, 30].includes(days)) { if (v != null) showToast('Choose 7, 15 or 30 days', 'error'); return; }
+      } else if (!await uiConfirm(`Turn AI agents ${kind === 'ai_off' ? 'OFF' : 'ON'} for ${list.length} client(s)?${kind === 'ai_off' ? ' Messages still reach their CRM; only AI replies stop.' : ''}`, { title: kind === 'ai_off' ? 'AI agents off' : 'AI agents on', okLabel: kind === 'ai_off' ? 'Turn off' : 'Turn on', danger: kind === 'ai_off' })) return;
+      lock(true);
+      let ok = 0, bad = 0;
+      for (const c of list) {
+        btn.textContent = `Working… ${ok + bad + 1}/${list.length}`;
+        try {
+          const d = await adminApi('/admin/ai-reply', { method: 'POST', body: { client_id: Number(c.Id), action: kind === 'extend' ? 'extend' : kind === 'ai_off' ? 'disable' : 'enable', ...(days ? { days } : {}), reason: 'Admin → Clients bulk action' } });
+          aiOverview[c.Id] = { ...(aiOverview[c.Id] || {}), status: d.status, policy: d.policy, free_until: d.free_until, admin_enabled: d.admin_enabled };
+          ok++;
+        } catch (e) { bad++; }
+      }
+      showToast(`${ok} client(s) updated${bad ? `, ${bad} failed` : ''}`, bad ? 'error' : 'success');
     } else if (kind === 'health') {
-      if (!confirm(`Run health checks for ${list.length} client(s)?`)) return;
+      if (!await uiConfirm(`Run health checks for ${list.length} client(s)?`)) return;
       lock(true);
       let done = 0, bad = 0;
       for (const c of list) { btn.textContent = `Running… ${++done}/${list.length}`; try { await runClientHealth(c.Id, false); } catch (e) { bad++; } }
       showToast(`Health checks done${bad ? ` (${bad} failed)` : ''}`, bad ? 'error' : 'success');
     } else if (kind === 'tag' || kind === 'untag') {
-      const tag = prompt(kind === 'tag' ? `Tag to add to ${list.length} client(s):` : `Tag to remove from ${list.length} client(s):`, '');
+      const tag = await uiPrompt(kind === 'tag' ? `Tag to add to ${list.length} client(s):` : `Tag to remove from ${list.length} client(s):`, { title: kind === 'tag' ? 'Add tag' : 'Remove tag' });
       if (!tag || !tag.trim()) return;
       lock(true);
       await adminApi('/admin/clients/notes', { method: 'POST', body: { client_ids: list.map(c => Number(c.Id)), [kind === 'tag' ? 'add_tag' : 'remove_tag']: tag.trim() } });
@@ -579,7 +601,7 @@ function auExportCsv(list) {
   if (reload && !document.getElementById('cl-view')) {
     const v = document.createElement('span');
     v.id = 'cl-view';
-    v.innerHTML = '<button data-view="cards">▦ Cards</button><button data-view="table">☰ Table</button>';
+    v.innerHTML = `<button data-view="cards">${icon('grid')}Cards</button><button data-view="table">${icon('table')}Table</button>`;
     reload.parentNode.insertBefore(v, reload);
     v.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => setClientsViewMode(b.dataset.view)));
     v.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === clientsViewMode()));
@@ -588,7 +610,7 @@ function auExportCsv(list) {
     tag.addEventListener('input', renderClientsView);
     document.getElementById('cl-sort').after(tag);
     const exp = document.createElement('button');
-    exp.className = 'btn-mini'; exp.id = 'cl-export'; exp.textContent = '⬇ Export CSV';
+    exp.className = 'btn-mini'; exp.id = 'cl-export'; exp.innerHTML = icon('download') + 'Export CSV';
     exp.title = 'Download the clients shown (all filters applied) as a spreadsheet';
     exp.addEventListener('click', () => auExportCsv(filteredClients()));
     reload.after(exp);

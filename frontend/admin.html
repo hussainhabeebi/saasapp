@@ -16,58 +16,95 @@
 </head>
 <body>
 
-<!-- LOGIN OVERLAY -->
+<!-- LOGIN -->
 <div id="login-overlay">
   <div class="login-card">
-    <h1><img src="icons/leadvyne-mark.png" alt="">Leadvyne · Admin</h1>
-    <p>Enter the admin passcode to manage all clients.</p>
-
+    <h1><img src="icons/leadvyne-mark.png" alt="">Leadvyne <span class="login-tag">Admin</span></h1>
+    <p>Sign in with your admin account. Owners can still use the master passcode: leave the email empty.</p>
     <div class="form-group">
-      <label for="f-token">Admin Passcode</label>
-      <input type="password" id="f-token" placeholder="Admin passcode">
+      <label for="f-email">Email</label>
+      <input type="email" id="f-email" placeholder="you@leadvyne.com" autocomplete="username">
     </div>
-
+    <div class="form-group">
+      <label for="f-token" id="f-token-label">Password</label>
+      <input type="password" id="f-token" placeholder="Password or master passcode" autocomplete="current-password">
+    </div>
     <div id="login-error">Could not connect. Please check your credentials.</div>
-    <button class="btn-primary" id="btn-connect">Connect →</button>
+    <button class="btn-primary" id="btn-connect">Sign in</button>
   </div>
 </div>
 
-<!-- HEADER -->
-<div id="header" style="display:none">
-  <span class="brand"><img src="icons/leadvyne-mark.png" alt="">Leadvyne · <span>Admin</span></span>
-  <button class="tab-btn active" id="tab-clients" onclick="switchTab('clients')">Clients</button>
-  <button class="tab-btn" id="tab-billing" onclick="switchTab('billing')">Billing</button>
-  <button class="tab-btn" id="tab-plans" onclick="switchTab('plans')">Plans</button>
-  <button class="tab-btn" id="tab-api" onclick="switchTab('api')">API &amp; Webhooks</button>
-  <span class="client-count-badge" id="count-badge">— clients</span>
-  <input type="search" class="header-search" id="search-input" placeholder="Search name, email, #id…">
-  <button class="btn-mini" id="btn-backfill-webhooks" title="Generate engine_webhook_secret and register /engine/webhook for every client with Chatwoot connected">🔄 Sync engine webhooks</button>
-  <div class="connected-badge"><span class="connected-dot"></span>Connected</div>
-  <button class="btn-disconnect" id="btn-disconnect">Disconnect</button>
-</div>
+<div id="app" class="app">
+<!-- SIDEBAR -->
+<aside id="sidebar" class="sidebar" aria-label="Admin navigation">
+  <div class="sb-brand"><img src="icons/leadvyne-mark.png" alt=""><span>Leadvyne</span><span class="sb-tag">Admin</span></div>
+  <nav class="sb-nav">
+    <button class="nav-item" id="nav-overview" data-page="overview" data-icon="home">Overview</button>
+    <button class="nav-item" id="nav-attention" data-page="attention" data-icon="alert">Needs attention <span class="nav-badge" id="nav-attention-count"></span></button>
+    <div class="nav-group">Customers</div>
+    <button class="nav-item" id="nav-clients" data-page="clients" data-icon="briefcase">Clients <span class="nav-count" id="count-badge"></span></button>
+    <div class="nav-group">Revenue</div>
+    <button class="nav-item" id="nav-billing" data-page="billing" data-icon="card">Subscriptions</button>
+    <button class="nav-item" id="nav-plans" data-page="plans" data-icon="layers">Plans</button>
+    <button class="nav-item" id="nav-reports" data-page="reports" data-icon="chart">Reports</button>
+    <div class="nav-group">Platform</div>
+    <button class="nav-item" id="nav-api" data-page="api" data-icon="plug">Integrations</button>
+    <button class="nav-item" id="nav-tools" data-page="tools" data-icon="tool">Tools</button>
+    <div class="nav-group">Admin</div>
+    <button class="nav-item" id="nav-activity" data-page="activity" data-icon="list">Activity log</button>
+    <button class="nav-item owner-only" id="nav-team" data-page="team" data-icon="shield">Admin team</button>
+  </nav>
+  <div class="sb-foot">
+    <div class="sb-me" id="sb-me"><span class="sb-avatar" id="sb-avatar">A</span><span class="sb-me-text"><b id="sb-me-name">Admin</b><span id="sb-me-role" class="muted small"></span></span></div>
+    <button class="sb-link" id="me-password" data-icon="key">Change password</button>
+    <button class="sb-link" id="theme-toggle"></button>
+    <button class="sb-link" id="btn-disconnect" data-icon="logout">Sign out</button>
+  </div>
+</aside>
 
-<!-- MAIN -->
+<div class="app-main">
+<!-- TOP BAR -->
+<header id="header" class="topbar">
+  <button class="icon-btn" id="sb-toggle" aria-label="Menu" data-icon="menu" data-icon-size="18"></button>
+  <h1 id="page-title" class="page-title">Overview</h1>
+  <input type="search" class="header-search" id="search-input" placeholder="Filter clients: name, email, #id…">
+  <button class="cmdk-btn" id="cmdk-open" data-icon="search">Search <kbd>Ctrl K</kbd></button>
+</header>
+
+<div class="app-content">
+<!-- OVERVIEW -->
+<section id="overview-panel" class="panel hidden"><div id="ov-body"></div></section>
+
+<!-- NEEDS ATTENTION -->
+<section id="attention-panel" class="panel hidden">
+  <div class="panel-sub">Accounts with a problem that needs a person: failing integrations, payment trouble, trials running out, no logins, setup not finished. Snoozed items come back after 7 days.</div>
+  <div class="filter-bar" id="att-filters"></div>
+  <div id="att-list"></div>
+</section>
+
+<!-- CLIENTS -->
 <div id="main">
   <div class="kpi-grid" id="cl-summary"></div>
   <div class="filter-bar">
     <select id="cl-status"><option value="">All accounts</option><option value="active">Active</option><option value="suspended">Suspended</option><option value="ai_off">AI agents off</option><option value="trial_expired">Trial expired</option><option value="onboarding">Setup not finished</option></select>
-    <select id="cl-health"><option value="">Any health</option><option value="ok">Healthy</option><option value="warn">Needs attention</option><option value="fail">Failing</option><option value="none">Not checked</option></select>
+    <select id="cl-health"><option value="">Any health</option><option value="ok">Healthy</option><option value="warn">Warning</option><option value="fail">Failing</option><option value="none">Not checked</option></select>
     <select id="cl-tier"><option value="">Any plan</option><option value="legacy">Legacy — unlimited</option><option value="basic">Broadcast</option><option value="standard">AI Starter</option><option value="business_intelligence">AI Pro (Travel CRM)</option><option value="marketing_pro">Enterprise</option></select>
     <select id="cl-sort"><option value="name">Sort: Name</option><option value="health">Sort: Health (worst first)</option><option value="last_seen">Sort: Last seen</option><option value="newest">Sort: Newest</option></select>
-    <button class="btn-mini" id="cl-run-all" title="Runs the integration health checks for every client shown">🩺 Run health checks</button>
-    <button class="btn-mini" id="cl-storage" title="How big the NocoDB data is, and whether it fits Cloudflare D1">🗄️ Storage</button>
-    <button class="btn-mini" id="cl-fastleads" title="Which accounts' leads are on Fast Leads (D1), and the copies waiting to reach NocoDB">⚡ Fast Leads</button>
-    <button class="btn-mini" id="cl-alerts" title="Platform error alerts and the daily WhatsApp health report">🔔 Alerts</button>
-    <button class="btn-mini" id="cl-reload">↻ Reload</button>
+    <span class="views" id="cl-saved-views"></span>
+    <span class="spacer"></span>
+    <button class="btn-mini" id="cl-run-all" data-icon="pulse" title="Runs the integration health checks for every client shown">Run health checks</button>
+    <button class="btn-mini" id="cl-reload" data-icon="refresh">Reload</button>
     <span class="muted small" id="cl-count"></span>
   </div>
   <div id="client-grid" class="client-grid"></div>
 </div>
 
+<!-- CLIENT 360 -->
+<section id="client-panel" class="panel hidden"><div id="c360"></div></section>
+
 <!-- BILLING CONSOLE — Stripe + Razorpay subscriptions in one place (razorpay-billing.js
      /admin/billing/* and /admin/razorpay/*, plus the existing Stripe admin routes). -->
 <div id="billing-panel" class="panel hidden">
-  <div class="panel-title">Subscriptions</div>
   <div class="panel-sub">Every client's plan across Stripe (cards, global) and Razorpay (India — UPI AutoPay, cards, net-banking). MRR counts active subscriptions only, normalised to a month.</div>
   <div class="kpi-grid" id="bill-kpis"></div>
   <div class="filter-bar">
@@ -80,8 +117,8 @@
       <option value="past_due">Past due</option><option value="unpaid">Unpaid / halted</option><option value="paused">Paused</option>
       <option value="incomplete">Awaiting setup</option><option value="canceled">Cancelled</option><option value="cancelling">Cancelling at period end</option><option value="none">No plan</option>
     </select>
-    <button class="btn-mini" id="bill-refresh">↻ Reload</button>
-    <button class="btn-mini" id="bill-export">⬇ Export CSV</button>
+    <button class="btn-mini" id="bill-refresh" data-icon="refresh">Reload</button>
+    <button class="btn-mini" id="bill-export" data-icon="download">Export CSV</button>
     <span class="muted small" id="bill-count"></span>
   </div>
   <div class="table-wrap">
@@ -99,7 +136,6 @@
 
 <!-- PLANS — the Razorpay catalog, kept identical to the Stripe plans. -->
 <div id="plans-panel" class="panel hidden">
-  <div class="panel-title">Plans</div>
   <div class="panel-sub">Indian customers see these Razorpay plans on their Billing page (INR). Keep them the same as Stripe: <b>Import from Stripe</b> creates one Razorpay plan per Stripe INR plan price with the same name, amount and interval, mapped to the same plan tier.</div>
   <div class="card-box">
     <h3>Razorpay plans <span id="rzp-mode-chip"></span></h3>
@@ -109,7 +145,7 @@
       <tbody id="rzp-plans-tbody"></tbody>
     </table></div>
     <div class="card-form" style="margin-top:1rem">
-      <button class="btn-mini primary" id="rzp-import">⇪ Import from Stripe (same plans)</button>
+      <button class="btn-mini primary" id="rzp-import" data-icon="upload">Import from Stripe (same plans)</button>
     </div>
     <div class="card-form">
       <strong class="small">Link an existing Razorpay plan:</strong>
@@ -139,9 +175,8 @@
 <!-- API & WEBHOOKS — what's configured on the Worker (booleans only), live checks, webhook
      URLs to paste into each gateway, and the billing event log. -->
 <div id="api-panel" class="panel hidden">
-  <div class="panel-title">API &amp; Webhooks</div>
   <div class="panel-sub">Secrets are set with <code class="mono">wrangler secret put NAME</code> — this page only shows whether each one is set, never its value. <span id="api-checked" class="muted"></span></div>
-  <div class="filter-bar"><button class="btn-mini" id="api-recheck">↻ Run checks again</button></div>
+  <div class="filter-bar"><button class="btn-mini" id="api-recheck" data-icon="refresh">Run checks again</button></div>
   <div class="svc-grid" id="api-services"></div>
   <div class="card-box" style="margin-top:1rem">
     <h3>Billing event log</h3>
@@ -158,12 +193,50 @@
   </div>
 </div>
 
+<!-- REPORTS -->
+<section id="reports-panel" class="panel hidden"><div id="rp-body"></div></section>
+
+<!-- TOOLS -->
+<section id="tools-panel" class="panel hidden">
+  <div class="panel-sub">Platform-wide jobs and diagnostics. These affect every client.</div>
+  <div class="tool-grid">
+    <div class="card-box tool-card"><h3 data-icon="bell">Alerts</h3><p class="muted small">Platform errors sent to WhatsApp, and the daily health report for every account.</p><button class="btn-mini primary" id="cl-alerts">Open alerts</button></div>
+    <div class="card-box tool-card"><h3 data-icon="database">Storage</h3><p class="muted small">How big the NocoDB data is, table by table, and whether it fits Cloudflare D1.</p><button class="btn-mini primary" id="cl-storage">Measure storage</button></div>
+    <div class="card-box tool-card"><h3 data-icon="zap">Fast Leads</h3><p class="muted small">Which accounts' leads are on Fast Leads (D1), and the copies still waiting to reach NocoDB.</p><button class="btn-mini primary" id="cl-fastleads">Open Fast Leads</button></div>
+    <div class="card-box tool-card owner-only"><h3 data-icon="refresh">Engine webhooks</h3><p class="muted small">Creates the engine webhook secret and registers /engine/webhook for every client with Chatwoot connected.</p><button class="btn-mini" id="btn-backfill-webhooks">Sync engine webhooks</button></div>
+  </div>
+</section>
+
+<!-- ACTIVITY LOG -->
+<section id="activity-panel" class="panel hidden">
+  <div class="panel-sub">Every change made from this admin panel: who did it, to which client, and whether it worked. Sign-ins and refused attempts are included.</div>
+  <div class="filter-bar">
+    <select id="act-actor"><option value="">All admins</option></select>
+    <input type="search" id="act-q" placeholder="Search what was done…" style="min-width:220px">
+    <input id="act-client" placeholder="Client #id" style="width:110px">
+    <label class="small check-inline"><input type="checkbox" id="act-failed"> Failed or refused only</label>
+    <button class="btn-mini" id="act-load" data-icon="search">Search</button>
+    <button class="btn-mini" id="act-export" data-icon="download">Export CSV</button>
+  </div>
+  <div class="table-wrap"><table class="billing-table" style="min-width:820px">
+    <thead><tr><th>When</th><th>Admin</th><th>What</th><th>Client</th><th>Result</th></tr></thead>
+    <tbody id="act-tbody"></tbody>
+  </table></div>
+  <div class="filter-bar" style="margin-top:.75rem"><button class="btn-mini hidden" id="act-more">Load older</button></div>
+</section>
+
+<!-- ADMIN TEAM -->
+<section id="team-panel" class="panel hidden"><div id="team-body"></div></section>
+</div><!-- /app-content -->
+</div><!-- /app-main -->
+</div><!-- /app -->
+
 <!-- HEALTH MODAL -->
 <div id="health-overlay" class="overlay hidden">
   <div class="edit-modal">
     <div class="edit-modal-header">
       <h2 id="health-modal-title">Health</h2>
-      <button class="btn-close" id="health-modal-close" title="Close">✕</button>
+      <button class="btn-close" id="health-modal-close" title="Close" aria-label="Close" data-icon="x" data-icon-size="18"></button>
     </div>
     <div class="edit-modal-body" id="health-modal-body"></div>
   </div>
@@ -175,21 +248,21 @@
   <div class="edit-modal" style="max-width:760px">
     <div class="edit-modal-header">
       <h2 id="warec-modal-title">Recover WhatsApp</h2>
-      <button class="btn-close" id="warec-modal-close" title="Close">✕</button>
+      <button class="btn-close" id="warec-modal-close" title="Close" aria-label="Close" data-icon="x" data-icon-size="18"></button>
     </div>
     <div class="edit-modal-body">
       <div class="muted small" style="margin-bottom:.6rem">WhatsApp accounts customers have shared with Onshope through Connect WhatsApp. A number marked <b>Not connected</b> finished Meta's window but never reached any client — recover it into this client to create its Chatwoot inbox, register it and save its credentials.</div>
       <div class="filter-bar">
         <input type="search" id="warec-search" placeholder="Filter by business, account or number…" style="flex:1;min-width:180px">
         <label class="small" style="display:flex;gap:.3rem;align-items:center"><input type="checkbox" id="warec-orphans" checked> Not connected only</label>
-        <button class="btn-mini" id="warec-reload">↻ Reload</button>
+        <button class="btn-mini" id="warec-reload" data-icon="refresh">Reload</button>
       </div>
       <div class="filter-bar">
         <input type="search" id="warec-waba" inputmode="numeric" placeholder="Look up one account by WABA ID (from the customer or Meta)…" style="flex:1;min-width:180px">
-        <button class="btn-mini" id="warec-waba-go">🔍 Look up</button>
+        <button class="btn-mini" id="warec-waba-go" data-icon="search">Look up</button>
       </div>
       <div class="filter-bar" style="align-items:flex-start">
-        <button class="btn-mini" id="warec-fix" title="Points this client's WhatsApp numbers' incoming messages at their Chatwoot inboxes">🔧 Fix incoming messages for this client</button>
+        <button class="btn-mini" id="warec-fix" title="Points this client's WhatsApp numbers' incoming messages at their Chatwoot inboxes" data-icon="tool">Fix incoming messages for this client</button>
         <div id="warec-fix-result" class="small" style="flex:1;min-width:200px"></div>
       </div>
       <div id="warec-warn"></div>
@@ -203,7 +276,7 @@
   <div class="edit-modal" style="max-width:520px">
     <div class="edit-modal-header">
       <h2 id="delete-modal-title">Delete client?</h2>
-      <button class="btn-close" id="delete-modal-close" title="Close">✕</button>
+      <button class="btn-close" id="delete-modal-close" title="Close" aria-label="Close" data-icon="x" data-icon-size="18"></button>
     </div>
     <div class="edit-modal-body">
       <div id="delete-modal-info"></div>
@@ -221,7 +294,7 @@
   <div class="edit-modal">
     <div class="edit-modal-header">
       <h2 id="bill-modal-title">Manage subscription</h2>
-      <button class="btn-close" id="bill-modal-close" title="Close">✕</button>
+      <button class="btn-close" id="bill-modal-close" title="Close" aria-label="Close" data-icon="x" data-icon-size="18"></button>
     </div>
     <div class="edit-modal-body" id="bill-modal-body"></div>
   </div>
@@ -232,7 +305,7 @@
   <div class="edit-modal">
     <div class="edit-modal-header">
       <h2 id="edit-modal-title">Edit Client</h2>
-      <button class="btn-close" id="btn-close-modal" title="Close">✕</button>
+      <button class="btn-close" id="btn-close-modal" title="Close" aria-label="Close" data-icon="x" data-icon-size="18"></button>
     </div>
     <div class="edit-modal-body">
       <div class="modal-form-group">
@@ -309,7 +382,7 @@
       </div>
 
       <div class="modal-form-group">
-        <label>📢 Banner on client dashboard</label>
+        <label>Banner on client dashboard</label>
         <select id="e-dashboard-notice">
           <option value="">Automatic — payment failed / pending, trial running / expired, AI agents off when they apply</option>
           <option value="payment_failed">Always show "Payment failed"</option>
@@ -321,11 +394,11 @@
           <option value="none">Hide all (no banner)</option>
         </select>
         <textarea id="e-dashboard-notice-text" placeholder="Message shown at the top of every page of this client's dashboard (optional for the presets — replaces their default text)" style="min-height:60px;margin-top:6px"></textarea>
-        <small style="color:var(--muted);display:block;margin-top:4px">Shown at the top of every page of this client's dashboard (Travel Agencies included). A forced option replaces the automatic alerts. "AI agents off" here only shows the banner — use 🤖 AI Reply below (or the card's 🤖 AI Off button) to actually stop AI replies.</small>
+        <small style="color:var(--muted);display:block;margin-top:4px">Shown at the top of every page of this client's dashboard (Travel Agencies included). A forced option replaces the automatic alerts. "AI agents off" here only shows the banner — use AI Reply below (or the card's AI off button) to actually stop AI replies.</small>
       </div>
 
       <div class="modal-form-group">
-        <label>💰 Accounting module</label>
+        <label>Accounting module</label>
         <select id="e-accounting-enabled">
           <option value="No">Disabled (default)</option>
           <option value="Yes">Enabled</option>
@@ -333,16 +406,16 @@
         <small style="color:var(--muted);display:block;margin-top:4px">Only admin can enable this. Shows the Accounting tab (documents, books, subscriptions, GST/TDS, payroll…) and runs its daily billing and reminder jobs for this client.</small>
       </div>
       <div class="modal-form-group">
-        <label>🤖 CEO Bot (Projects add-on)</label>
+        <label>CEO Bot (Projects add-on)</label>
         <select id="e-ceo-bot-enabled">
           <option value="No">Disabled (default)</option>
           <option value="Yes">Enabled</option>
         </select>
-        <small style="color:var(--muted);display:block;margin-top:4px">Only admin can enable this. Adds the 🤖 CEO Bot tab to the client's Projects page (account owner only) — staff-task manager on its own WhatsApp number.</small>
+        <small style="color:var(--muted);display:block;margin-top:4px">Only admin can enable this. Adds the CEO Bot tab to the client's Projects page (account owner only) — staff-task manager on its own WhatsApp number.</small>
       </div>
 
       <div class="modal-form-group" id="ai-reply-box" style="border:1px solid var(--border,#e5e7eb);border-radius:10px;padding:12px">
-        <label>🤖 AI Reply (plan rules)</label>
+        <label>AI Reply (plan rules)</label>
         <div id="ai-reply-status" style="font-size:13px;margin:6px 0 10px">Loading…</div>
         <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
           <button type="button" class="btn-cancel" data-ai-action="enable">Turn AI Reply ON</button>
@@ -381,8 +454,10 @@
 <!-- TOAST -->
 <div class="toast" id="toast"></div>
 
+<script src="admin-ui.js"></script>
 <script src="admin-core.js"></script>
 <script src="admin-users.js"></script>
+<script src="admin-pages.js"></script>
 <script>if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catch(()=>{});}</script>
 </body>
 </html>

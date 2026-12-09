@@ -42,6 +42,7 @@ async function login(page, { listError = false } = {}) {
   await page.goto(adminUrl, { waitUntil: 'domcontentloaded' });
   await page.locator('#f-token').fill('pass');
   await page.locator('#btn-connect').click();
+  await page.locator('#nav-clients').click();
   await expect(page.locator('.client-card')).toHaveCount(2);
   return calls;
 }
@@ -56,13 +57,13 @@ test('shows orphaned numbers and recovers one into the client', async ({ page })
   await expect(body).not.toContainText('+971 50 000 0002');
   await page.locator('#warec-orphans').uncheck();
   await expect(body).toContainText('Connected to Other Co');
-  const dialogs = [];
-  page.on('dialog', d => { dialogs.push(d.message()); d.accept(); });
   await page.locator('[data-warec-go="W1|P1"]').click();
+  await expect(page.locator('#ui-dlg-msg')).toContainText('to Sky Safari?');
+  await page.locator('#ui-dlg-ok').click();
   await expect.poll(() => calls.find(c => c.path === '/admin/whatsapp/recover')?.body).toEqual({ client_id: 1, waba_id: 'W1', phone_number_id: 'P1' });
-  await expect(body).toContainText('✓ this client');
-  expect(dialogs[0]).toContain('to Sky Safari?');
-  await expect.poll(() => dialogs[1] || '').toContain('inbox #501');
+  await expect(page.locator('#ui-dlg-msg')).toContainText('inbox #501');
+  await page.locator('#ui-dlg-ok').click();
+  await expect(body).toContainText('This client');
 });
 
 test('filter narrows by phone digits or business name', async ({ page }) => {

@@ -68,7 +68,6 @@ let editingId = null;
 
 // ── DOM refs ──────────────────────────────────────────────────
 const loginOverlay = document.getElementById('login-overlay');
-const header = document.getElementById('header');
 const main = document.getElementById('main');
 const grid = document.getElementById('client-grid');
 const countBadge = document.getElementById('count-badge');
@@ -77,52 +76,81 @@ const editOverlay = document.getElementById('edit-overlay');
 const billingPanel = document.getElementById('billing-panel');
 const billingTbody = document.getElementById('billing-tbody');
 
-// ── Login ─────────────────────────────────────────────────────
-document.getElementById('btn-connect').addEventListener('click', async () => {
-  const passcode = document.getElementById('f-token').value.trim();
+// ── Sign-in ───────────────────────────────────────────────────
+// A named admin account (email + password) or, with the email left empty, the master passcode.
+// Both are checked by the Worker (admin-console.js); only the signed session token is kept here.
+let adminMe = null;
+async function adminSignIn() {
+  const email = document.getElementById('f-email').value.trim();
+  const secret = document.getElementById('f-token').value;
   const errEl = document.getElementById('login-error');
   errEl.style.display = 'none';
-
-  if (!passcode) {
-    errEl.textContent = 'Enter the admin passcode.';
+  if (!secret) {
+    errEl.textContent = email ? 'Enter your password.' : 'Enter your password, or the master passcode with the email left empty.';
     errEl.style.display = 'block';
     return;
   }
-
   const btn = document.getElementById('btn-connect');
-  btn.disabled = true; btn.textContent = 'Connecting…';
-
+  btn.disabled = true; btn.textContent = 'Signing in…';
   try {
-    // The passcode is checked server-side against a Worker secret — it's never compared or
-    // stored in this page. A short-lived signed session token is all that's kept, the same
-    // pattern dashboard.html uses for per-client logins.
     const res = await fetch(`${CONFIG.WORKER_BASE}/admin/login`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ passcode }),
+      body: JSON.stringify(email ? { email, password: secret } : { passcode: secret }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.session_token) throw new Error(data.error || `HTTP ${res.status}`);
     adminSessionToken = data.session_token;
     sessionStorage.setItem('lv_admin_session', adminSessionToken);
+    if (email) localStorage.setItem('lv_admin_email', email); else localStorage.removeItem('lv_admin_email');
     document.getElementById('f-token').value = '';
+    if (data.admin) setAdminMe(data.admin);
     showApp();
   } catch(e) {
-    errEl.textContent = e.message || 'Login failed.';
+    errEl.textContent = e.message || 'Sign-in failed.';
     errEl.style.display = 'block';
-    btn.disabled = false; btn.textContent = 'Connect →';
+  } finally {
+    btn.disabled = false; btn.textContent = 'Sign in';
   }
-});
+}
+document.getElementById('btn-connect').addEventListener('click', adminSignIn);
+['f-email', 'f-token'].forEach(id => document.getElementById(id).addEventListener('keydown', e => { if (e.key === 'Enter') adminSignIn(); }));
+document.getElementById('f-email').value = localStorage.getItem('lv_admin_email') || '';
 
-document.getElementById('btn-disconnect').addEventListener('click', () => {
+// Who is signed in, and what their role lets them see (the Worker enforces it either way).
+const ADMIN_ROLE_LABELS = { owner: 'Owner', support: 'Support', finance: 'Finance' };
+function setAdminMe(me) {
+  adminMe = me;
+  document.body.dataset.role = me.role || 'owner';
+  document.getElementById('sb-me-name').textContent = me.name || me.email || 'Admin';
+  document.getElementById('sb-me-role').textContent = `${ADMIN_ROLE_LABELS[me.role] || me.role}${me.via === 'passcode' ? ' · master passcode' : ''}`;
+  document.getElementById('sb-avatar').textContent = String(me.name || me.email || 'A').trim().charAt(0).toUpperCase();
+  document.getElementById('me-password').classList.toggle('hidden', me.via !== 'account');
+}
+async function loadAdminMe() {
+  try { const d = await adminApi('/admin/me'); setAdminMe(d.admin); } catch (e) { /* an older Worker: owner by default */ }
+}
+function signOutTo(message) {
   allClients = [];
   adminSessionToken = '';
+  adminMe = null;
   sessionStorage.removeItem('lv_admin_session');
   grid.innerHTML = '';
-  header.style.display = 'none';
-  switchTab('clients');
-  main.classList.remove('visible');
+  document.body.classList.remove('signed-in');
   loginOverlay.classList.remove('hidden');
   document.getElementById('f-token').value = '';
+  const errEl = document.getElementById('login-error');
+  errEl.textContent = message || '';
+  errEl.style.display = message ? 'block' : 'none';
+  history.replaceState(null, '', location.pathname + location.search);
+}
+document.getElementById('btn-disconnect').addEventListener('click', () => signOutTo(''));
+document.getElementById('me-password').addEventListener('click', async () => {
+  const current = await uiPrompt('Your current password:', { title: 'Change password', okLabel: 'Next' });
+  if (current == null) return;
+  const next = await uiPrompt('New password (at least 10 characters, with a number):', { title: 'Change password', okLabel: 'Save' });
+  if (!next) return;
+  try { await adminApi('/admin/me/password', { method: 'POST', body: { current, next } }); showToast('Password changed', 'success'); }
+  catch (e) { showToast(e.message, 'error'); }
 });
 
 document.getElementById('btn-backfill-webhooks').addEventListener('click', async () => {
@@ -141,9 +169,9 @@ document.getElementById('btn-backfill-webhooks').addEventListener('click', async
     if (data.errors && data.errors.length) {
       msg += `\n\nErrors:\n` + data.errors.map(e => `${e.client_name || e.client_id}: ${e.error}`).join('\n');
     }
-    alert(msg);
+    uiAlert(msg);
   } catch (e) {
-    alert('Sync failed: ' + e.message);
+    uiAlert('Sync failed: ' + e.message);
   } finally {
     btn.disabled = false;
     btn.textContent = original;
@@ -153,8 +181,10 @@ document.getElementById('btn-backfill-webhooks').addEventListener('click', async
 // ── App init ──────────────────────────────────────────────────
 function showApp() {
   loginOverlay.classList.add('hidden');
-  header.style.display = 'flex';
-  main.classList.add('visible');
+  document.body.classList.add('signed-in');
+  uiHydrateIcons();
+  loadAdminMe();
+  uiShowRoute();
   loadClients();
 }
 
@@ -203,16 +233,11 @@ async function loadClients() {
     renderClientsView();
     fetchAllAnalytics();
     if (typeof auAfterClientsLoad === 'function') auAfterClientsLoad();
+    if (typeof apAfterClientsLoad === 'function') apAfterClientsLoad();
   } catch(e) {
     if (e.message.includes('401')) {
       // Session expired — send back to the login screen instead of an error the user can't act on.
-      adminSessionToken = '';
-      sessionStorage.removeItem('lv_admin_session');
-      header.style.display = 'none';
-      main.classList.remove('visible');
-      loginOverlay.classList.remove('hidden');
-      document.getElementById('login-error').textContent = 'Session expired — please log in again.';
-      document.getElementById('login-error').style.display = 'block';
+      signOutTo('Your session has ended. Please sign in again.');
       return;
     }
     grid.innerHTML = `<div class="empty-state"><p>Failed to load clients: ${escHtml(e.message)}</p></div>`;
@@ -222,7 +247,7 @@ async function loadClients() {
 
 // ── Health (integration_health_* — written by the daily cron, the client's own Settings → Health
 // page and the "Run checks" buttons here) ──
-const HEALTH_LABELS = { ok: '✓ Healthy', warn: '⚠ Needs attention', fail: '✕ Failing', none: 'Not checked' };
+const HEALTH_LABELS = { ok: 'Healthy', warn: 'Warning', fail: 'Failing', none: 'Not checked' };
 function clientHealth(c) { return ['ok', 'warn', 'fail'].includes(c.integration_health_status) ? c.integration_health_status : 'none'; }
 function healthLog(c) { try { const l = JSON.parse(c.integration_health_log || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; } }
 function healthChip(c) {
@@ -246,7 +271,7 @@ function isAiOff(c) { return aiStatusOf(c) === 'off'; }
 function isTrialExpired(c) { return aiStatusOf(c) === 'expired'; }
 async function toggleAiAgents(clientId, turnOn) {
   const c = allClients.find(x => x.Id == clientId);
-  if (!turnOn && !confirm(`Turn AI agents OFF for ${c?.client_name || 'client #' + clientId}? Messages still reach their CRM; their dashboard shows "AI agents off".`)) return;
+  if (!turnOn && !await uiConfirm(`Turn AI agents OFF for ${c?.client_name || 'client #' + clientId}? Messages still reach their CRM; their dashboard shows "AI agents off".`, { title: 'Turn AI agents off', okLabel: 'Turn off', danger: true })) return;
   try {
     const d = await adminApi('/admin/ai-reply', { method: 'POST', body: { client_id: Number(clientId), action: turnOn ? 'enable' : 'disable', reason: 'Admin → Clients card' } });
     aiOverview[clientId] = { ...(aiOverview[clientId] || {}), status: d.status, policy: d.policy, free_until: d.free_until, admin_enabled: d.admin_enabled };
@@ -265,7 +290,7 @@ function renderClientSummary() {
     ['AI agents off', n(isAiOff), 'ai_off'],
     ['Trial expired', n(isTrialExpired), 'trial_expired'],
     ['Healthy', n(c => clientHealth(c) === 'ok'), 'h-ok'],
-    ['Needs attention', n(c => clientHealth(c) === 'warn'), 'h-warn'],
+    ['Health warnings', n(c => clientHealth(c) === 'warn'), 'h-warn'],
     ['Failing', n(c => clientHealth(c) === 'fail'), 'h-fail'],
     ['Not checked', n(c => clientHealth(c) === 'none'), 'h-none'],
     ['Active today', n(c => c.last_seen && Date.now() - new Date(c.last_seen).getTime() < 86400000), ''],
@@ -363,8 +388,8 @@ function renderCard(c) {
   const planChip = c.plan_tier && PLAN_TIER_LABELS[c.plan_tier]
     ? `<span class="chip plan-chip">${escHtml(PLAN_TIER_LABELS[c.plan_tier])}</span>`
     : `<span class="chip plan-chip legacy">Legacy — unlimited</span>`;
-  const ceoChip = c.ceo_bot_enabled === 'Yes' ? '<span class="chip">🤖 CEO Bot</span>' : '';
-  const accChip = c.accounting_enabled === 'Yes' ? '<span class="chip">💰 Accounting</span>' : '';
+  const ceoChip = c.ceo_bot_enabled === 'Yes' ? '<span class="chip">CEO Bot</span>' : '';
+  const accChip = c.accounting_enabled === 'Yes' ? '<span class="chip">Accounting</span>' : '';
   const gateway = c.billing_provider || (c.razorpay_subscription_id ? 'razorpay' : (c.stripe_subscription_id ? 'stripe' : ''));
   const billChip = gateway ? `${providerBadge(gateway)} ${statusBadge(c.plan_status)}` : '';
   const toggleBtn = active
@@ -372,19 +397,19 @@ function renderCard(c) {
     : `<button class="btn-toggle activate" data-id="${c.Id}" data-action="activate">Activate</button>`;
   const a = analyticsCache[c.Id];
   const aiSt = aiStatusOf(c);
-  const aiChip = aiSt === 'off' ? '<span class="chip ai-chip-off">⛔ AI agents off</span>'
-    : aiSt === 'expired' ? '<span class="chip ai-chip-expired">⏳ Trial expired</span>'
+  const aiChip = aiSt === 'off' ? '<span class="chip ai-chip-off">AI agents off</span>'
+    : aiSt === 'expired' ? '<span class="chip ai-chip-expired">Trial expired</span>'
     : aiSt === 'plan_no_ai' ? '<span class="chip ai-chip-expired">AI not in plan</span>' : '';
-  const noticeChip = c.dashboard_notice && NOTICE_LABELS[c.dashboard_notice] ? `<span class="chip notice-chip" title="Banner on the client's dashboard">📢 ${escHtml(NOTICE_LABELS[c.dashboard_notice])}</span>` : '';
+  const noticeChip = c.dashboard_notice && NOTICE_LABELS[c.dashboard_notice] ? `<span class="chip notice-chip" title="Banner on the client's dashboard">Banner: ${escHtml(NOTICE_LABELS[c.dashboard_notice])}</span>` : '';
   const aiBtn = aiSt === 'off'
-    ? `<button class="btn-toggle ai-on" data-ai-card="${c.Id}" data-ai-on="1" title="Turn AI agents back on for this client">🤖 AI On</button>`
-    : `<button class="btn-toggle ai-off" data-ai-card="${c.Id}" data-ai-on="0" title="Turn AI agents off for this client (CRM keeps working)">🤖 AI Off</button>`;
+    ? `<button class="btn-toggle ai-on" data-ai-card="${c.Id}" data-ai-on="1" title="Turn AI agents back on for this client">${icon('bot')}AI on</button>`
+    : `<button class="btn-toggle ai-off" data-ai-card="${c.Id}" data-ai-on="0" title="Turn AI agents off for this client (CRM keeps working)">${icon('bot')}AI off</button>`;
 
   return `
     <div class="client-card" data-id="${c.Id}" id="card-${c.Id}">
       <div class="card-top">
         <div>
-          <div class="client-name">${escHtml(c.client_name || 'Unnamed Client')} <span class="muted small mono">#${c.Id}</span></div>
+          <div class="client-name" data-open-name="${c.Id}" title="Open the client page">${escHtml(c.client_name || 'Unnamed Client')} <span class="muted small mono">#${c.Id}</span></div>
           <div class="muted small">${escHtml(c.authentik_email || '')}</div>
         </div>
         <div class="health-dot ${hClass}" title="Activity: ${hClass === 'green' ? 'active in the last 24h' : hClass === 'red' ? 'suspended' : 'quiet for 24h+'}"></div>
@@ -414,13 +439,13 @@ function renderCard(c) {
       </div>
       <div class="card-actions">
         <button class="btn-edit" data-id="${c.Id}">Edit</button>
-        <button class="btn-edit" data-users="${c.Id}" title="Create, edit and manage this client's logins">👥 Users <span class="muted small">${1 + String(c.team_emails || '').split(',').filter(s => s.trim()).length}</span></button>
-        <button class="btn-edit" data-health="${c.Id}">🩺 Health</button>
-        <button class="btn-edit" data-warec="${c.Id}" title="Connect a WhatsApp number that was shared with Onshope but never reached this client">💬 Recover WhatsApp</button>
+        <button class="btn-edit" data-users="${c.Id}" title="Create, edit and manage this client's logins">${icon('users')}Users<span class="muted small" style="margin-left:.3rem">${1 + String(c.team_emails || '').split(',').filter(s => s.trim()).length}</span></button>
+        <button class="btn-edit" data-health="${c.Id}">${icon('pulse')}Health</button>
+        <button class="btn-edit" data-warec="${c.Id}" title="Connect a WhatsApp number that was shared with Onshope but never reached this client">${icon('chat')}Recover WhatsApp</button>
         ${aiBtn}
         ${toggleBtn}
-        <button class="btn-icon-danger" data-delete="${c.Id}" title="Delete client">🗑</button>
-        <a class="btn-view" href="dashboard.html" target="_blank">Dashboard ↗</a>
+        <button class="btn-icon-danger" data-delete="${c.Id}" title="Delete client" aria-label="Delete client">${icon('trash')}</button>
+        <button class="btn-view" data-open="${c.Id}">Open${icon('chevronRight')}</button>
       </div>
     </div>`;
 }
@@ -437,6 +462,12 @@ function attachCardListeners() {
   });
   grid.querySelectorAll('[data-warec]').forEach(btn => {
     btn.addEventListener('click', () => openWaRecoverModal(btn.dataset.warec));
+  });
+  grid.querySelectorAll('[data-open]').forEach(btn => {
+    btn.addEventListener('click', () => uiGo('client', btn.dataset.open));
+  });
+  grid.querySelectorAll('.client-name[data-open-name]').forEach(el => {
+    el.addEventListener('click', () => uiGo('client', el.dataset.openName));
   });
   grid.querySelectorAll('[data-delete]').forEach(btn => {
     btn.addEventListener('click', () => openDeleteModal(btn.dataset.delete));
@@ -479,7 +510,7 @@ const healthOverlay = document.getElementById('health-overlay');
 let healthModalId = null;
 document.getElementById('health-modal-close').addEventListener('click', () => { healthOverlay.classList.add('hidden'); healthModalId = null; });
 healthOverlay.addEventListener('click', e => { if (e.target === healthOverlay) { healthOverlay.classList.add('hidden'); healthModalId = null; } });
-const CHECK_ICON = { ok: '✅', warn: '⚠️', fail: '❌', off: '⚪' };
+const CHECK_ICON = { ok: '<span class="sdot ok"></span>', warn: '<span class="sdot warn"></span>', fail: '<span class="sdot fail"></span>', off: '<span class="sdot off"></span>' };
 const CHECK_WORD = { ok: 'OK', warn: 'needs attention', fail: 'failing', off: 'not set up' };
 // Older runs stored "Not configured" warnings for optional items; newer runs mark them "off".
 const STATUS_ORDER = { fail: 0, warn: 1, ok: 2, off: 3 };
@@ -504,7 +535,7 @@ function openHealthModal(clientId) {
     const was = prevBy[r.key];
     const changed = was && was.status !== r.status ? `<span class="check-change" title="Previous run: ${escHtml(was.detail || '')}">was ${escHtml(CHECK_WORD[was.status] || was.status)}</span>` : '';
     const ms = Number.isFinite(r.ms) && r.status !== 'off' ? `<span class="check-meta">${r.ms < 1000 ? r.ms + ' ms' : (r.ms / 1000).toFixed(1) + ' s'}</span>` : '';
-    return `<div class="check-row ${escHtml(r.status)}"><span title="${escHtml(CHECK_WORD[r.status] || r.status)}">${CHECK_ICON[r.status] || '•'}</span><div class="check-main"><b>${escHtml(r.label || r.key)}</b>${changed}<div class="muted small">${escHtml(r.detail || '')}</div>${r.hint && r.status !== 'ok' ? `<div class="check-hint">💡 ${escHtml(r.hint)}</div>` : ''}${Array.isArray(r.items) && r.items.length && r.status !== 'ok' ? `<ul class="muted small" style="margin:.3rem 0 0 1rem;padding:0">${r.items.map(i => `<li><b>${escHtml(i.label || '')}</b> ${escHtml(i.detail || '')}</li>`).join('')}</ul>` : ''}</div>${ms}</div>`;
+    return `<div class="check-row ${escHtml(r.status)}"><span title="${escHtml(CHECK_WORD[r.status] || r.status)}">${CHECK_ICON[r.status] || CHECK_ICON.off}</span><div class="check-main"><b>${escHtml(r.label || r.key)}</b>${changed}<div class="muted small">${escHtml(r.detail || '')}</div>${r.hint && r.status !== 'ok' ? `<div class="check-hint">${escHtml(r.hint)}</div>` : ''}${Array.isArray(r.items) && r.items.length && r.status !== 'ok' ? `<ul class="muted small" style="margin:.3rem 0 0 1rem;padding:0">${r.items.map(i => `<li><b>${escHtml(i.label || '')}</b> ${escHtml(i.detail || '')}</li>`).join('')}</ul>` : ''}</div>${ms}</div>`;
   };
   document.getElementById('health-modal-body').innerHTML = `
     <div class="filter-bar" style="justify-content:space-between">
@@ -525,7 +556,7 @@ function openHealthModal(clientId) {
 // 08:00 UAE (summary + one per client). Backend: handleAdminOpsAlerts in worker.js.
 async function openAlertsModal() {
   healthModalId = null;
-  document.getElementById('health-modal-title').textContent = '🔔 Alerts — WhatsApp monitoring';
+  document.getElementById('health-modal-title').textContent = 'Alerts — WhatsApp monitoring';
   const body = document.getElementById('health-modal-body');
   body.innerHTML = '<p class="muted">Loading…</p>';
   healthOverlay.classList.remove('hidden');
@@ -536,7 +567,7 @@ async function openAlertsModal() {
     .map(c => `<option value="${c.Id}" ${c.Id == d.sender_client_id ? 'selected' : ''}>${escHtml(c.client_name || 'Client')} (#${c.Id})</option>`).join('');
   body.innerHTML = `
     <div class="modal-section-label">Where alerts go</div>
-    <div class="check-row ${d.to ? 'ok' : 'warn'}"><span>${d.to ? '✅' : '⚠️'}</span><div class="check-main"><b>WhatsApp ${escHtml(d.to || 'not set')}</b>
+    <div class="check-row ${d.to ? 'ok' : 'warn'}">${d.to ? CHECK_ICON.ok : CHECK_ICON.warn}<div class="check-main"><b>WhatsApp ${escHtml(d.to || 'not set')}</b>
       <div class="muted small">Every platform error (once per hour per kind), and every day at ${escHtml(d.report_time || '08:00 UAE')} a summary of all accounts plus one health report per client with its platform errors. Set by OPS_ALERT_WHATSAPP in wrangler.toml.</div></div></div>
     <div class="modal-section-label">Sent from (an account with WhatsApp connected)</div>
     <div class="filter-bar"><select id="ops-sender" ${d.sender_from_env ? 'disabled' : ''}><option value="">Choose account…</option>${opts}</select>
@@ -544,17 +575,17 @@ async function openAlertsModal() {
     <div class="modal-section-label">WhatsApp templates (created automatically on the sending account)</div>
     <div class="muted small" style="margin-bottom:.4rem" id="ops-templates">Alerts: <b>${escHtml(d.template || 'not created yet')}</b> · Client reports: <b>${escHtml(d.client_template || 'not created yet')}</b>. Until Meta approves them, messages go as plain text (delivered only within 24 h of this number messaging the sender).</div>
     <div class="filter-bar">
-      <button class="btn-mini primary" id="ops-test">📨 Send test alert</button>
-      <button class="btn-mini" id="ops-report">📋 Send today's report now</button>
+      <button class="btn-mini primary" id="ops-test">Send test alert</button>
+      <button class="btn-mini" id="ops-report">Send today's report now</button>
     </div>
     <div class="modal-section-label">Latest platform errors (${d.recent.length})</div>
-    ${d.recent.length ? d.recent.map(r => `<div class="check-row fail"><span>❌</span><div class="check-main"><b>${escHtml(r.context)}</b> <span class="check-meta">${escHtml(name(r.client_id))}</span><div class="muted small">${escHtml(r.message || '')} — ${escHtml(new Date(r.created_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }))}</div></div></div>`).join('') : '<p class="muted small">No platform errors recorded yet.</p>'}`;
+    ${d.recent.length ? d.recent.map(r => `<div class="check-row fail">${CHECK_ICON.fail}<div class="check-main"><b>${escHtml(r.context)}</b> <span class="check-meta">${escHtml(name(r.client_id))}</span><div class="muted small">${escHtml(r.message || '')} — ${escHtml(new Date(r.created_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }))}</div></div></div>`).join('') : '<p class="muted small">No platform errors recorded yet.</p>'}`;
   const act = async (payload, okMsg) => {
     try { const r = await adminApi('/admin/ops-alerts', { method: 'POST', body: payload }); showToast(r.note || okMsg); openAlertsModal(); }
     catch (e) { showToast(e.message, 'error'); }
   };
   document.getElementById('ops-sender-save')?.addEventListener('click', () => { const v = document.getElementById('ops-sender').value; if (v) act({ action: 'sender', client_id: Number(v) }, 'Sender saved'); });
-  document.getElementById('ops-report').addEventListener('click', () => { if (confirm('Send the health report (summary + one message per client) to WhatsApp now?')) act({ action: 'report' }, 'Report sent'); });
+  document.getElementById('ops-report').addEventListener('click', async () => { if (await uiConfirm('Send the health report (summary + one message per client) to WhatsApp now?')) act({ action: 'report' }, 'Report sent'); });
   document.getElementById('ops-test').addEventListener('click', () => act({ action: 'test' }, 'Test alert sent'));
 }
 document.getElementById('cl-alerts').addEventListener('click', openAlertsModal);
@@ -562,7 +593,7 @@ document.getElementById('cl-alerts').addEventListener('click', openAlertsModal);
 function fmtBytes(n) { n = Number(n) || 0; return n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : n >= 1e3 ? Math.round(n / 1e3) + ' KB' : n + ' B'; }
 async function openStorageModal() {
   healthModalId = null;
-  document.getElementById('health-modal-title').textContent = '🗄️ Storage — NocoDB size and D1 fit';
+  document.getElementById('health-modal-title').textContent = 'Storage — NocoDB size and D1 fit';
   const body = document.getElementById('health-modal-body');
   body.innerHTML = '<p class="muted">Measuring every NocoDB table… this can take a minute.</p>';
   healthOverlay.classList.remove('hidden');
@@ -578,14 +609,14 @@ async function openStorageModal() {
       ${tile('in D1 today', d.d1Bytes == null ? 'unknown' : fmtBytes(d.d1Bytes))}
       ${tile('to reach 10 GB', d.monthsTo10GB == null ? '—' : d.monthsTo10GB + ' months')}
     </div>
-    <div class="check-row ${/comfortably/.test(d.verdict) ? 'ok' : 'warn'}" id="st-verdict"><span>${/comfortably/.test(d.verdict) ? '✅' : '⚠️'}</span><div class="check-main"><b>${escHtml(d.verdict)}</b><div class="muted small">${escHtml(d.note || '')}</div></div></div>
+    <div class="check-row ${/comfortably/.test(d.verdict) ? 'ok' : 'warn'}" id="st-verdict">${/comfortably/.test(d.verdict) ? CHECK_ICON.ok : CHECK_ICON.warn}<div class="check-main"><b>${escHtml(d.verdict)}</b><div class="muted small">${escHtml(d.note || '')}</div></div></div>
     <div class="modal-section-label">Tables (biggest first)</div>
     <div style="overflow:auto"><table class="small" style="width:100%;border-collapse:collapse" id="st-table">
       <thead><tr style="text-align:left"><th>Table</th><th style="text-align:right">Rows</th><th style="text-align:right">Avg row</th><th style="text-align:right">Size</th><th style="text-align:right">+30 days</th><th>Biggest fields</th></tr></thead>
       <tbody>${d.tables.map(t => `<tr style="border-top:1px solid var(--line,#e5e7eb)"><td>${escHtml(t.title)}</td><td style="text-align:right">${num(t.rows)}</td><td style="text-align:right">${fmtBytes(t.avgRowBytes)}</td><td style="text-align:right"><b>${fmtBytes(t.estBytes)}</b></td><td style="text-align:right">${t.added30 == null ? '—' : num(t.added30) + ' rows'}</td><td class="muted">${escHtml(t.biggestFields.slice(0, 3).map(f => `${f.field} ${fmtBytes(f.avgBytes)}`).join(', '))}</td></tr>`).join('')}</tbody>
     </table></div>
     ${d.errors?.length ? `<div class="modal-section-label">Not measured</div><div class="muted small">${d.errors.map(escHtml).join('<br>')}</div>` : ''}
-    <div class="filter-bar" style="margin-top:.6rem"><button class="btn-mini" id="st-copy">📋 Copy as text</button></div>`;
+    <div class="filter-bar" style="margin-top:.6rem"><button class="btn-mini" id="st-copy">${icon('copy')}Copy as text</button></div>`;
   document.getElementById('st-copy').addEventListener('click', () => {
     const txt = [`NocoDB storage report ${d.at}`, `Total ${fmtBytes(d.totalBytes)} in ${num(d.totalRows)} rows; +${d.growthBytes30 == null ? '?' : fmtBytes(d.growthBytes30)} in 30 days; D1 today ${d.d1Bytes == null ? '?' : fmtBytes(d.d1Bytes)}`, d.verdict, '',
       ...d.tables.map(t => `${t.title}: ${num(t.rows)} rows × ${fmtBytes(t.avgRowBytes)} = ${fmtBytes(t.estBytes)}; +${t.added30 ?? '?'} rows/30d; biggest: ${t.biggestFields.slice(0, 3).map(f => f.field + ' ' + fmtBytes(f.avgBytes)).join(', ')}`)].join('\n');
@@ -598,7 +629,7 @@ document.getElementById('cl-storage').addEventListener('click', openStorageModal
 // /admin/leads-d1-action (handleAdminLeadsD1Action in worker.js).
 async function openFastLeadsModal() {
   healthModalId = null;
-  document.getElementById('health-modal-title').textContent = '⚡ Fast Leads — leads on D1';
+  document.getElementById('health-modal-title').textContent = 'Fast Leads — leads on D1';
   const body = document.getElementById('health-modal-body');
   body.innerHTML = '<p class="muted">Loading…</p>';
   healthOverlay.classList.remove('hidden');
@@ -611,20 +642,20 @@ async function openFastLeadsModal() {
   const obCount = st => ob.filter(r => r.status === st).reduce((a, r) => a + Number(r.n || 0), 0);
   const order = { 'copying': 0, 'not started': 1, 'copied': 2 };
   const accounts = (d.accounts || []).slice().sort((a, b) => (order[a.state] - order[b.state]) || (!!b.last_error - !!a.last_error) || name(a.client_id).localeCompare(name(b.client_id)));
-  const badge = st => st === 'copied' ? '✅ Copied' : st === 'copying' ? '⏳ Copying' : '⚪ Not started';
+  const badge = st => st === 'copied' ? '<span class="sdot ok"></span>Copied' : st === 'copying' ? '<span class="sdot warn"></span>Copying' : '<span class="sdot off"></span>Not started';
   body.innerHTML = `
     <div class="health-sum" id="fl-summary">
       ${tile('copied', d.copied)}${tile('copying', d.copying)}${tile('not started', d.not_started)}
       ${tile('waiting to reach NocoDB', num(obCount('pending')))}${tile('failed', num(obCount('failed')))}
     </div>
     <p class="muted small">Every account is switched on automatically: up to 20 accounts copy at a time, every 15 minutes, and the rollout pauses while NocoDB is struggling. <b>Copy now</b> copies the next 2,000 leads of one account straight away.</p>
-    <div class="filter-bar"><button class="btn-mini" id="fl-retry" ${obCount('failed') ? '' : 'disabled'}>🔁 Retry failed copies to NocoDB</button><button class="btn-mini" id="fl-reload">↻ Refresh</button></div>
+    <div class="filter-bar"><button class="btn-mini" id="fl-retry" ${obCount('failed') ? '' : 'disabled'}>Retry failed copies to NocoDB</button><button class="btn-mini" id="fl-reload">${icon('refresh')}Refresh</button></div>
     <div class="modal-section-label">Accounts (${accounts.length})</div>
     <div style="overflow:auto"><table class="small" style="width:100%;border-collapse:collapse" id="fl-table">
       <thead><tr style="text-align:left"><th>Account</th><th>State</th><th style="text-align:right">Leads in D1</th><th>Last error</th><th></th></tr></thead>
       <tbody>${accounts.map(a => `<tr style="border-top:1px solid var(--line,#e5e7eb)" data-cid="${a.client_id}"><td>${escHtml(name(a.client_id))} <span class="muted">#${a.client_id}</span></td><td>${badge(a.state)}</td><td style="text-align:right">${num(a.leads)}</td><td class="muted">${escHtml(a.last_error || '')}</td><td style="text-align:right">${a.state === 'copied' ? '' : `<button class="btn-mini primary fl-copy" data-cid="${a.client_id}">Copy now</button>`}</td></tr>`).join('')}</tbody>
     </table></div>
-    ${(d.failed || []).length ? `<div class="modal-section-label">Latest failed copies to NocoDB</div>${d.failed.map(f => `<div class="check-row fail"><span>❌</span><div class="check-main"><b>Lead ${escHtml(String(f.lead_id))}</b> <span class="check-meta">${escHtml(name(f.client_id))} · ${escHtml(f.op)}</span><div class="muted small">${escHtml(f.last_error || '')}</div></div></div>`).join('')}` : ''}`;
+    ${(d.failed || []).length ? `<div class="modal-section-label">Latest failed copies to NocoDB</div>${d.failed.map(f => `<div class="check-row fail">${CHECK_ICON.fail}<div class="check-main"><b>Lead ${escHtml(String(f.lead_id))}</b> <span class="check-meta">${escHtml(name(f.client_id))} · ${escHtml(f.op)}</span><div class="muted small">${escHtml(f.last_error || '')}</div></div></div>`).join('')}` : ''}`;
   document.getElementById('fl-reload').addEventListener('click', openFastLeadsModal);
   document.getElementById('fl-retry').addEventListener('click', async (ev) => {
     ev.target.disabled = true;
@@ -659,7 +690,7 @@ async function runClientHealth(clientId, reopen) {
 document.getElementById('cl-run-all').addEventListener('click', async () => {
   const targets = filteredClients();
   if (!targets.length) return;
-  if (!confirm(`Run health checks now for ${targets.length} client(s)? This calls WhatsApp, Chatwoot, Resend and Google Sheets for each one.`)) return;
+  if (!await uiConfirm(`Run health checks now for ${targets.length} client(s)? This calls WhatsApp, Chatwoot, Resend and Google Sheets for each one.`, { title: 'Run health checks', okLabel: 'Run checks' })) return;
   const btn = document.getElementById('cl-run-all');
   btn.disabled = true;
   let done = 0, failed = 0;
@@ -672,7 +703,7 @@ document.getElementById('cl-run-all').addEventListener('click', async () => {
     }
   };
   await Promise.all([worker(), worker(), worker()]);
-  btn.disabled = false; btn.textContent = '🩺 Run health checks';
+  btn.disabled = false; btn.innerHTML = icon('pulse') + 'Run health checks';
   renderClientsView();
   showToast(`Checked ${done - failed} client(s)${failed ? `, ${failed} failed to run` : ''}`, failed ? 'error' : 'success');
 });
@@ -701,7 +732,7 @@ function openDeleteModal(clientId) {
       <li>Leads, chats and module data are not deleted, but can no longer be opened from any dashboard.</li>
       <li>Their Chatwoot inbox and Authentik login are not removed automatically.</li>
     </ul>
-    ${rzpLive || stripeLive ? `<div class="warn-box">⚠️ This client has a live ${rzpLive ? 'Razorpay' : 'Stripe'} subscription. Cancel it first in <b>Billing → Manage</b> — deletion is blocked until then.</div>` : ''}
+    ${rzpLive || stripeLive ? `<div class="warn-box">This client has a live ${rzpLive ? 'Razorpay' : 'Stripe'} subscription. Cancel it first in <b>Billing → Manage</b> — deletion is blocked until then.</div>` : ''}
     <p class="small">To keep the data and just stop access, use <b>Suspend</b> instead (reversible).</p>
     <label class="small" style="display:block;margin-top:.75rem">Type <b class="mono">${escHtml(want)}</b> to confirm:</label>`;
   const input = document.getElementById('delete-confirm-input');
@@ -753,6 +784,7 @@ async function toggleStatus(clientId, action) {
       document.getElementById(`msgs-${clientId}`) && null; // keep stats if in DOM
     }
     showToast(action === 'suspend' ? 'Client suspended' : 'Client activated', 'success');
+    if (typeof apOnClientsChanged === 'function') apOnClientsChanged();
   } catch(e) {
     // Revert
     if (idx !== -1) allClients[idx].active = newVal === 'Yes' ? 'No' : 'Yes';
@@ -794,14 +826,14 @@ function openEditModal(clientId) {
 
 // ── 🤖 AI Reply (Worker: /admin/ai-reply, ai-reply-access.js) ──
 const AI_STATUS_LABELS = {
-  legacy: '✅ On — existing client, old rules (no plan limits)',
-  active: '✅ On — plan active',
-  admin_allowed: '✅ On — allowed manually by admin',
-  trial: '🟡 On — free trial',
-  grace: '🟠 On — plan inactive, grace period',
-  expired: '⛔ Off — free period ended (CRM still works)',
-  plan_no_ai: '⛔ Off — plan has no AI Reply (Broadcast)',
-  off: '⛔ Off — switched off by admin',
+  legacy: 'On — existing client, old rules (no plan limits)',
+  active: 'On — plan active',
+  admin_allowed: 'On — allowed manually by admin',
+  trial: 'On — free trial',
+  grace: 'On — plan inactive, grace period',
+  expired: 'Off — free period ended (CRM still works)',
+  plan_no_ai: 'Off — plan has no AI Reply (Broadcast)',
+  off: 'Off — switched off by admin',
 };
 function renderAiReply(d) {
   const lines = [`<b>${escHtml(AI_STATUS_LABELS[d.status] || d.status)}</b>`];
@@ -834,8 +866,8 @@ document.getElementById('ai-reply-box').addEventListener('click', async e => {
   const body = { client_id: editingId, action, reason: document.getElementById('ai-reply-reason').value };
   if (action === 'extend') body.days = Number(btn.dataset.days);
   if (action === 'allow') { const v = document.getElementById('ai-allow-until').value; if (v) body.until = v + 'T23:59:59Z'; }
-  if (action === 'enroll' && !confirm('Move this existing client to the new AI Reply plan rules? They get 15 free days from today, then AI Reply follows their plan.')) return;
-  if (action === 'disable' && !confirm('Switch AI Reply OFF for this client? Messages still reach the CRM.')) return;
+  if (action === 'enroll' && !await uiConfirm('Move this existing client to the new AI Reply plan rules? They get 15 free days from today, then AI Reply follows their plan.')) return;
+  if (action === 'disable' && !await uiConfirm('Switch AI Reply OFF for this client? Messages still reach the CRM.', { title: 'AI Reply off', okLabel: 'Switch off', danger: true })) return;
   btn.disabled = true;
   try {
     const res = await fetch(`${CONFIG.WORKER_BASE}/admin/ai-reply`, {
@@ -953,18 +985,18 @@ document.getElementById('btn-save-modal').addEventListener('click', async () => 
 // One overview call (/admin/billing/overview) returns every client's subscription across Stripe
 // and Razorpay plus server-computed KPIs; per-client actions go through the gateway-specific admin
 // routes. No gateway key or NocoDB token ever reaches this page.
-const TABS = ['clients', 'billing', 'plans', 'api'];
-function switchTab(tab) {
-  TABS.forEach(t => document.getElementById('tab-' + t).classList.toggle('active', t === tab));
-  main.classList.toggle('visible', tab === 'clients');
-  billingPanel.classList.toggle('hidden', tab !== 'billing');
-  document.getElementById('plans-panel').classList.toggle('hidden', tab !== 'plans');
-  document.getElementById('api-panel').classList.toggle('hidden', tab !== 'api');
-  searchInput.style.display = tab === 'clients' ? '' : 'none';
-  if (tab === 'billing') loadBillingOverview();
-  if (tab === 'plans') loadPlansPanel();
-  if (tab === 'api') { loadApiStatus(); loadEvents(); }
-}
+// Pages behind the sidebar (router in admin-ui.js). New pages register in admin-pages.js.
+function switchTab(tab) { uiGo(tab); }
+uiRegisterPage('clients', { title: 'Clients', el: 'main', icon: 'briefcase', onShow: () => { if (allClients.length) renderClientsView(); } });
+uiRegisterPage('billing', { title: 'Subscriptions', el: 'billing-panel', icon: 'card', onShow: () => loadBillingOverview() });
+uiRegisterPage('plans', { title: 'Plans', el: 'plans-panel', icon: 'layers', onShow: () => loadPlansPanel() });
+uiRegisterPage('api', { title: 'Integrations', el: 'api-panel', icon: 'plug', onShow: () => { loadApiStatus(); loadEvents(); } });
+uiRegisterPage('tools', { title: 'Tools', el: 'tools-panel', icon: 'tool' });
+document.querySelectorAll('.nav-item[data-page]').forEach(b => b.addEventListener('click', () => uiGo(b.dataset.page)));
+document.getElementById('cmdk-open').addEventListener('click', uiOpenCmdk);
+document.getElementById('theme-toggle').addEventListener('click', uiToggleTheme);
+document.getElementById('sb-toggle').addEventListener('click', () => document.getElementById('app').classList.toggle('nav-open'));
+uiApplyTheme();
 
 // ── Recover WhatsApp ─────────────────────────────────────────
 const waRecOverlay = document.getElementById('warec-overlay');
@@ -988,16 +1020,16 @@ async function fixWaDelivery() {
       if (r.phone_fixed) bits.push('number set to ' + escHtml(r.phone));
       if (r.phone_error) bits.push(escHtml(r.phone_error));
       bits.push(r.webhook ? 'incoming messages → ' + escHtml(r.webhook) : escHtml(r.webhook_note || r.error || 'not changed'));
-      return `<div>${r.ok ? '✅' : '⚠️'} <b>${escHtml(r.name || 'Inbox ' + r.inbox_id)}</b> — ${bits.join(' · ')}</div>`;
+      return `<div>${r.ok ? '<span class="sdot ok"></span>' : '<span class="sdot warn"></span>'} <b>${escHtml(r.name || 'Inbox ' + r.inbox_id)}</b> — ${bits.join(' · ')}</div>`;
     }).join('') + (d.ok ? '<div class="muted">Send a WhatsApp message to the number now — it should appear in the Chatwoot inbox.</div>' : '');
   } catch (e) {
-    out.innerHTML = `<span style="color:#991b1b">✖ ${escHtml(e.message)}</span>`;
+    out.innerHTML = `<span style="color:#991b1b">${escHtml(e.message)}</span>`;
   } finally { btn.disabled = false; }
 }
 document.getElementById('warec-waba-go').addEventListener('click', lookupWaba);
 document.getElementById('warec-waba').addEventListener('keydown', e => { if (e.key === 'Enter') lookupWaba(); });
 function waRecWarn(text) {
-  document.getElementById('warec-warn').innerHTML = text ? `<div class="check-row warn"><span>⚠️</span><div class="check-main small">${escHtml(text)}</div></div>` : '';
+  document.getElementById('warec-warn').innerHTML = text ? `<div class="check-row warn">${CHECK_ICON.warn}<div class="check-main small">${escHtml(text)}</div></div>` : '';
 }
 // One WhatsApp account by its id — works even when the full list can't be read.
 async function lookupWaba() {
@@ -1011,8 +1043,8 @@ async function lookupWaba() {
     document.getElementById('warec-orphans').checked = false;
     document.getElementById('warec-search').value = '';
     renderWaRecover();
-  } catch (e) { alert(e.message); }
-  finally { btn.disabled = false; btn.textContent = '🔍 Look up'; }
+  } catch (e) { uiAlert(e.message); }
+  finally { btn.disabled = false; btn.innerHTML = icon('search') + 'Look up'; }
 }
 
 function openWaRecoverModal(clientId) {
@@ -1035,7 +1067,7 @@ async function loadWaRecover() {
   } catch (e) {
     waRecAccounts = null;
     waRecWarn('');
-    body.innerHTML = `<div class="check-row fail"><span>✖</span><div class="check-main">${escHtml(e.message)}</div></div>`;
+    body.innerHTML = `<div class="check-row fail">${CHECK_ICON.fail}<div class="check-main">${escHtml(e.message)}</div></div>`;
   }
 }
 function renderWaRecover() {
@@ -1056,13 +1088,13 @@ function renderWaRecover() {
         ? `<span class="muted small">Connected to <b>${escHtml(owner.client_name)}</b> (#${escHtml(owner.client_id)})</span>`
         : '<span class="small" style="color:#b45309;font-weight:600">Not connected</span>';
       const sameClient = owner && String(owner.client_id) === String(waRecClientId);
-      const btn = owner ? (sameClient ? '<span class="muted small">✓ this client</span>' : '')
+      const btn = owner ? (sameClient ? '<span class="muted small">This client</span>' : '')
         : `<button class="btn-mini primary" data-warec-go="${escHtml(a.waba_id)}|${escHtml(n.phone_number_id)}">Recover into this client</button>`;
       const extra = [n.verified_name, n.status, n.on_business_app ? 'WhatsApp Business app' : ''].filter(Boolean).map(escHtml).join(' · ');
-      return `<div class="check-row ${owner ? 'ok' : 'warn'}" style="align-items:center"><span>💬</span><div class="check-main"><b>${escHtml(n.display_phone || n.phone_number_id)}</b> ${tag}<div class="muted small">${extra}</div><div class="muted small" data-warec-msg="${escHtml(n.phone_number_id)}"></div></div>${btn}</div>`;
+      return `<div class="check-row ${owner ? 'ok' : 'warn'}" style="align-items:center">${CHECK_ICON[owner ? 'ok' : 'warn']}<div class="check-main"><b>${escHtml(n.display_phone || n.phone_number_id)}</b> ${tag}<div class="muted small">${extra}</div><div class="muted small" data-warec-msg="${escHtml(n.phone_number_id)}"></div></div>${btn}</div>`;
     }).join('');
     rows.push(`<div class="modal-section-label">${escHtml(a.name || 'WhatsApp account')} <span class="muted small" style="text-transform:none;letter-spacing:0">${escHtml(a.owner_business || '')} · WABA ${escHtml(a.waba_id)}</span></div>
-      ${a.error ? `<div class="check-row fail"><span>✖</span><div class="check-main">Could not read numbers: ${escHtml(a.error)}</div></div>` : ''}
+      ${a.error ? `<div class="check-row fail">${CHECK_ICON.fail}<div class="check-main">Could not read numbers: ${escHtml(a.error)}</div></div>` : ''}
       ${numRows || (!(a.numbers || []).length && !a.error ? '<div class="muted small" style="margin-bottom:.5rem">No phone number on this account yet — the customer must add and verify one in Meta first.</div>' : '')}`);
   }
   const body = document.getElementById('warec-body');
@@ -1075,17 +1107,17 @@ function renderWaRecover() {
 async function recoverWaNumber(wabaId, phoneId, btn) {
   const c = allClients.find(x => x.Id == waRecClientId);
   const acct = waRecAccounts.find(a => a.waba_id === wabaId), num = acct?.numbers.find(n => n.phone_number_id === phoneId);
-  if (!confirm(`Connect ${num?.display_phone || phoneId} (${acct?.name || wabaId}) to ${c?.client_name || 'client #' + waRecClientId}?\n\nThis creates its WhatsApp inbox in that client's Chatwoot account.`)) return;
+  if (!await uiConfirm(`Connect ${num?.display_phone || phoneId} (${acct?.name || wabaId}) to ${c?.client_name || 'client #' + waRecClientId}?\n\nThis creates its WhatsApp inbox in that client's Chatwoot account.`)) return;
   const msg = document.querySelector(`[data-warec-msg="${CSS.escape(phoneId)}"]`);
   btn.disabled = true; btn.textContent = 'Connecting…';
   try {
     const d = await adminApi('/admin/whatsapp/recover', { method: 'POST', body: { client_id: Number(waRecClientId), waba_id: wabaId, phone_number_id: phoneId } });
     if (num) num.connected_to = { client_id: Number(waRecClientId), client_name: c?.client_name || ('Client ' + waRecClientId) };
     renderWaRecover();
-    alert(`✅ Connected ${d.display_phone || phoneId} — Chatwoot inbox #${d.chatwoot_inbox_id}.` + (d.system_user_assigned ? '' : `\n\n⚠️ Couldn't assign Onshope's System User to this WhatsApp account automatically. If messages don't send, add it in Meta Business Settings → WhatsApp accounts → ${acct?.name || wabaId} → People/System users (Full control).`));
+    uiAlert(`Connected ${d.display_phone || phoneId} — Chatwoot inbox #${d.chatwoot_inbox_id}.` + (d.system_user_assigned ? '' : `\n\nCouldn't assign Onshope's System User to this WhatsApp account automatically. If messages don't send, add it in Meta Business Settings → WhatsApp accounts → ${acct?.name || wabaId} → People/System users (Full control).`));
   } catch (e) {
     btn.disabled = false; btn.textContent = 'Recover into this client';
-    if (msg) { msg.textContent = '✖ ' + e.message; msg.style.color = '#991b1b'; } else alert(e.message);
+    if (msg) { msg.textContent = e.message; msg.style.color = '#991b1b'; } else uiAlert(e.message);
   }
 }
 
@@ -1142,7 +1174,7 @@ function renderBillingKpis() {
     kpi('At risk', s.at_risk, 'past due / halted', s.at_risk ? 'warn' : ''),
     kpi('Cancelling', s.cancel_scheduled, 'at period end', s.cancel_scheduled ? 'warn' : ''),
     kpi('Renewing ≤ 7 days', s.renewing_7d),
-    kpi('Gateways', `${g.stripe ? '✅' : '⛔'} Stripe<br>${g.razorpay ? '✅' : '⛔'} Razorpay`, g.razorpay ? `Razorpay ${escHtml(g.razorpay_mode || '')} mode` : 'Razorpay keys not set', '', 'sm'),
+    kpi('Gateways', `<span class="sdot ${g.stripe ? 'ok' : 'fail'}"></span>Stripe<br><span class="sdot ${g.razorpay ? 'ok' : 'fail'}"></span>Razorpay`, g.razorpay ? `Razorpay ${escHtml(g.razorpay_mode || '')} mode` : 'Razorpay keys not set', '', 'sm'),
   ].join('');
 }
 
@@ -1179,7 +1211,7 @@ function renderBillingTable() {
       <td>${statusBadge(c.plan_status)}${c.plan_cancel_at_period_end === 'Yes' && c.plan_status !== 'canceled' ? '<br><span class="small" style="color:var(--warn)">won\'t renew</span>' : ''}</td>
       <td>${c.plan_renews_at ? renewLabel + ': ' + formatRenewDate(c.plan_renews_at) : '—'}</td>
       <td class="mono small">${c.mrr && c.plan_status === 'active' ? fmtMoney(c.mrr, c.currency) : '—'}</td>
-      <td>${Number(c.wa_credits_balance || 0).toLocaleString()}${c.voice_addon_active === 'Yes' ? ' <span title="Voice add-on">🎙</span>' : ''}</td>
+      <td>${Number(c.wa_credits_balance || 0).toLocaleString()}${c.voice_addon_active === 'Yes' ? ' <span class="chip" title="Voice add-on">Voice</span>' : ''}</td>
       <td id="billing-actions-${c.Id}"><button class="btn-mini primary" onclick="openBillModal(${c.Id})">Manage</button></td>
     </tr>`;
   }).join('');
@@ -1222,17 +1254,17 @@ function openBillModal(clientId) {
   if (c.provider === 'stripe' || c.stripe_customer_id) {
     actions += `<div class="card-box"><h3>${providerBadge('stripe')} Stripe actions</h3>
       <div class="card-form">
-        <button class="btn-mini" onclick="refreshClientBilling(${c.Id})">🔄 Refresh from Stripe</button>
-        <button class="btn-mini" onclick="openClientPortal(${c.Id})" ${c.stripe_customer_id ? '' : 'disabled title="No Stripe customer yet"'}>Open Stripe Portal ↗</button>
-        <button class="btn-mini" onclick="resetBillingCycle(${c.Id})" ${c.stripe_subscription_id ? '' : 'disabled title="No active subscription"'}>⏱ Reset cycle</button>
+        <button class="btn-mini" onclick="refreshClientBilling(${c.Id})">Refresh from Stripe</button>
+        <button class="btn-mini" onclick="openClientPortal(${c.Id})" ${c.stripe_customer_id ? '' : 'disabled title="No Stripe customer yet"'}>Open Stripe portal</button>
+        <button class="btn-mini" onclick="resetBillingCycle(${c.Id})" ${c.stripe_subscription_id ? '' : 'disabled title="No active subscription"'}>${icon('clock')}Reset cycle</button>
       </div><div class="muted small" style="margin-top:.4rem">Plan changes, refunds and cancellations for Stripe customers happen in their Stripe Portal.</div></div>`;
   }
   if (c.provider === 'razorpay' || c.razorpay_subscription_id) {
     actions += `<div class="card-box"><h3>${providerBadge('razorpay')} Razorpay actions <span class="muted small">${escHtml(c.razorpay_status || '')}</span></h3>
       <div class="card-form">
-        <button class="btn-mini" onclick="rzpAdminAction(${c.Id}, 'sync')">🔄 Sync from Razorpay</button>
-        ${c.razorpay_status === 'paused' ? `<button class="btn-mini" onclick="rzpAdminAction(${c.Id}, 'resume')" ${rzpLive ? '' : 'disabled'}>▶ Resume</button>`
-          : `<button class="btn-mini" onclick="rzpAdminAction(${c.Id}, 'pause')" ${rzpLive && c.razorpay_status === 'active' ? '' : 'disabled title="Only an active subscription can be paused"'}>⏸ Pause</button>`}
+        <button class="btn-mini" onclick="rzpAdminAction(${c.Id}, 'sync')">Sync from Razorpay</button>
+        ${c.razorpay_status === 'paused' ? `<button class="btn-mini" onclick="rzpAdminAction(${c.Id}, 'resume')" ${rzpLive ? '' : 'disabled'}>${icon('play')}Resume</button>`
+          : `<button class="btn-mini" onclick="rzpAdminAction(${c.Id}, 'pause')" ${rzpLive && c.razorpay_status === 'active' ? '' : 'disabled title="Only an active subscription can be paused"'}>${icon('pause')}Pause</button>`}
         <button class="btn-mini danger" onclick="rzpAdminAction(${c.Id}, 'cancel_cycle_end')" ${rzpLive ? '' : 'disabled'}>Cancel at cycle end</button>
         <button class="btn-mini danger" onclick="rzpAdminAction(${c.Id}, 'cancel_now')" ${rzpLive ? '' : 'disabled'}>Cancel now</button>
         ${c.razorpay_short_url && c.razorpay_status === 'created' ? `<button class="btn-mini" onclick="copyText('${jsq(c.razorpay_short_url)}')">Copy mandate link</button>` : ''}
@@ -1243,7 +1275,7 @@ function openBillModal(clientId) {
         <select id="bm-rzp-when"><option value="cycle_end">At next cycle</option><option value="now">Now</option></select>
         <button class="btn-mini" onclick="rzpAdminAction(${c.Id}, 'change_plan')">Change</button>
       </div>` : ''}
-      <div id="bm-rzp-invoices" style="margin-top:.6rem"><button class="btn-mini" onclick="loadRzpInvoices(${c.Id})">🧾 Show invoices</button></div>
+      <div id="bm-rzp-invoices" style="margin-top:.6rem"><button class="btn-mini" onclick="loadRzpInvoices(${c.Id})">Show invoices</button></div>
     </div>`;
   }
   const today = new Date().toISOString().slice(0, 10);
@@ -1264,7 +1296,7 @@ function openBillModal(clientId) {
     </dl>
     ${actions}
     <div class="card-box">
-      <h3>🔗 Link subscription by ID</h3>
+      <h3>Link subscription by ID</h3>
       <div class="muted small">Customer subscribed through a Razorpay subscription link or Stripe payment link, so the webhooks never matched this client? Paste its <code>sub_…</code> ID to link and sync it. Admin linking skips the customer email check.</div>
       <div class="card-form">
         <input id="bm-link-sub" placeholder="sub_…" autocomplete="off" spellcheck="false" style="flex:1;min-width:200px;font-family:monospace">
@@ -1273,7 +1305,7 @@ function openBillModal(clientId) {
       </div>
     </div>
     <div class="card-box">
-      <h3>✍️ Manual plan / override</h3>
+      <h3>Manual plan / override</h3>
       <div class="muted small">For bank transfer / offline customers, comps and corrections. ${c.provider === 'stripe' || (c.provider === 'razorpay' && rzpLive) ? '<b>This client has a live gateway subscription — its next webhook will overwrite status and renewal.</b> Use it to change the plan tier (limits) only.' : ''}</div>
       <div class="card-form">
         <select id="bm-tier">${tierOptions(c.plan_tier)}</select>
@@ -1299,7 +1331,7 @@ function openBillModal(clientId) {
 }
 
 function copyText(t) {
-  navigator.clipboard?.writeText(t).then(() => showToast('Copied', 'success')).catch(() => prompt('Copy:', t));
+  navigator.clipboard?.writeText(t).then(() => showToast('Copied', 'success')).catch(() => uiPrompt('Copy this text:', { value: t, title: 'Copy' }));
 }
 
 const RZP_ACTION_CONFIRM = {
@@ -1310,7 +1342,7 @@ const RZP_ACTION_CONFIRM = {
   change_plan: 'Change this customer\'s plan?',
 };
 async function rzpAdminAction(clientId, action) {
-  if (RZP_ACTION_CONFIRM[action] && !confirm(RZP_ACTION_CONFIRM[action])) return;
+  if (RZP_ACTION_CONFIRM[action] && !await uiConfirm(RZP_ACTION_CONFIRM[action])) return;
   const body = { client_id: clientId, action };
   if (action === 'change_plan') { body.plan_id = document.getElementById('bm-rzp-plan').value; body.when = document.getElementById('bm-rzp-when').value; }
   try {
@@ -1324,7 +1356,7 @@ async function rzpAdminAction(clientId, action) {
 async function adminLinkSubscription(clientId) {
   const subscription_id = document.getElementById('bm-link-sub').value.trim();
   if (!subscription_id) return showToast('Paste the subscription ID (sub_…)', 'error');
-  if (!confirm(`Link ${subscription_id} to this client? Its plan and status replace what's on the account now.`)) return;
+  if (!await uiConfirm(`Link ${subscription_id} to this client? Its plan and status replace what's on the account now.`)) return;
   try {
     const d = await adminApi('/admin/billing/link-subscription', { method: 'POST', body: { client_id: clientId, subscription_id, gateway: document.getElementById('bm-link-gw').value } });
     showToast(d.unpaid ? `Linked, but it isn't paid yet (${d.status}) — the plan activates once the customer completes the payment` : `Linked ${d.gateway} subscription — ${d.status}`, d.unpaid ? 'error' : 'success');
@@ -1338,7 +1370,7 @@ async function loadRzpInvoices(clientId) {
   box.textContent = 'Loading invoices…';
   try {
     const d = await adminApi(`/admin/razorpay/invoices?client_id=${clientId}`);
-    box.innerHTML = (d.invoices || []).length ? `<table class="billing-table" style="box-shadow:none"><tr><th>Date</th><th>Amount</th><th>Status</th><th></th></tr>${d.invoices.map(i => `<tr><td>${i.date ? new Date(i.date * 1000).toLocaleDateString('en-GB') : '—'}</td><td>${fmtMoney(i.amount, i.currency)}</td><td>${escHtml(i.status || '')}</td><td>${i.short_url ? `<a href="${escHtml(i.short_url)}" target="_blank" rel="noopener">View ↗</a>` : ''}</td></tr>`).join('')}</table>` : '<span class="muted small">No invoices yet.</span>';
+    box.innerHTML = (d.invoices || []).length ? `<table class="billing-table" style="box-shadow:none"><tr><th>Date</th><th>Amount</th><th>Status</th><th></th></tr>${d.invoices.map(i => `<tr><td>${i.date ? new Date(i.date * 1000).toLocaleDateString('en-GB') : '—'}</td><td>${fmtMoney(i.amount, i.currency)}</td><td>${escHtml(i.status || '')}</td><td>${i.short_url ? `<a href="${escHtml(i.short_url)}" target="_blank" rel="noopener">View ${icon('external', 13)}</a>` : ''}</td></tr>`).join('')}</table>` : '<span class="muted small">No invoices yet.</span>';
   } catch (e) { box.textContent = 'Could not load invoices: ' + e.message; }
 }
 
@@ -1351,7 +1383,7 @@ async function saveManualPlan(clientId) {
     plan_name: document.getElementById('bm-name').value.trim(),
     note: document.getElementById('bm-note').value.trim(),
   };
-  if (!confirm(`Set this client to ${PLAN_TIER_LABELS[body.plan_tier] || 'Legacy (unlimited)'} · ${body.plan_status}${body.renews_at ? ' until ' + body.renews_at : ''}? Limits apply immediately.`)) return;
+  if (!await uiConfirm(`Set this client to ${PLAN_TIER_LABELS[body.plan_tier] || 'Legacy (unlimited)'} · ${body.plan_status}${body.renews_at ? ' until ' + body.renews_at : ''}? Limits apply immediately.`)) return;
   try {
     const d = await adminApi('/admin/billing/manual-plan', { method: 'POST', body });
     showToast(d.gateway_live ? 'Saved — note: a live gateway subscription will keep syncing' : 'Manual plan saved', 'success');
@@ -1376,8 +1408,8 @@ async function refreshClientBilling(clientId) {
 // confirms — this immediately changes the customer's next charge date and, if prorated, their
 // invoice — so it shouldn't be one accidental click.
 async function resetBillingCycle(clientId) {
-  if (!confirm('Reset this customer\'s billing cycle to start now? Their renewal date changes immediately.')) return;
-  const prorate = confirm('Also prorate the shortened/lengthened period (charge or credit the difference)?\n\nOK = prorate, Cancel = no proration.');
+  if (!await uiConfirm('Reset this customer\'s billing cycle to start now? Their renewal date changes immediately.', { title: 'Reset billing cycle', okLabel: 'Reset cycle', danger: true })) return;
+  const prorate = await uiConfirm('Also prorate the shortened or lengthened period (charge or credit the difference)?', { title: 'Proration', okLabel: 'Prorate', cancelLabel: 'No proration' });
   try {
     await adminApi('/admin/billing-reset-anchor', { method: 'POST', body: { client_id: clientId, prorate } });
     showToast('Billing cycle reset' + (prorate ? ' (prorated)' : ''), 'success');
@@ -1429,7 +1461,7 @@ function renderPlansPanel() {
   document.getElementById('stripe-plans-tbody').innerHTML = stripePlans.length ? stripePlans.map(p => {
     const imported = plans.find(r => r.stripe_price_id === p.price_id);
     return `<tr><td>${escHtml(p.name)}</td><td>${fmtMoney(p.unit_amount, p.currency)}${periodLabel(p.interval, p.interval_count)}</td><td>${escHtml(String(p.currency).toUpperCase())}</td>
-      <td class="mono small">${escHtml(p.price_id)}</td><td>${String(p.currency).toLowerCase() !== 'inr' ? '<span class="muted small">n/a (not INR)</span>' : imported ? '✅ ' + escHtml(imported.plan_id) : '<span style="color:var(--warn)">not yet</span>'}</td></tr>`;
+      <td class="mono small">${escHtml(p.price_id)}</td><td>${String(p.currency).toLowerCase() !== 'inr' ? '<span class="muted small">n/a (not INR)</span>' : imported ? '<span class="sdot ok"></span>' + escHtml(imported.plan_id) : '<span style="color:var(--warn)">not yet</span>'}</td></tr>`;
   }).join('') : `<tr><td colspan="5" class="muted">${billingData?.gateways?.stripe ? 'No Stripe plan prices found.' : 'Stripe is not configured.'}</td></tr>`;
 }
 async function updateRzpPlan(planId, patch) {
@@ -1441,12 +1473,12 @@ async function updateRzpPlan(planId, patch) {
   } catch (e) { showToast(e.message, 'error'); loadPlansPanel(); }
 }
 document.getElementById('rzp-import').addEventListener('click', async () => {
-  if (!confirm('Create a Razorpay plan for every Stripe INR plan price that isn\'t imported yet (same name, amount and interval)?')) return;
+  if (!await uiConfirm('Create a Razorpay plan for every Stripe INR plan price that isn\'t imported yet (same name, amount and interval)?')) return;
   const btn = document.getElementById('rzp-import'); btn.disabled = true;
   try {
     const d = await adminApi('/admin/razorpay/plans/import-stripe', { method: 'POST' });
     const failed = d.skipped.filter(s => s.reason !== 'already imported');
-    alert(`Imported ${d.created.length} plan(s) from ${d.stripe_inr_prices} Stripe INR price(s).` + (failed.length ? `\n\nFailed:\n${failed.map(s => `${s.price_id}: ${s.reason}`).join('\n')}` : '') + (d.created.some(p => !p.plan_tier) ? '\n\nSome plans have no tier — set it in the table.' : ''));
+    uiAlert(`Imported ${d.created.length} plan(s) from ${d.stripe_inr_prices} Stripe INR price(s).` + (failed.length ? `\n\nFailed:\n${failed.map(s => `${s.price_id}: ${s.reason}`).join('\n')}` : '') + (d.created.some(p => !p.plan_tier) ? '\n\nSome plans have no tier — set it in the table.' : ''));
     billingData = null;
     loadPlansPanel();
   } catch (e) { showToast(e.message, 'error'); }
@@ -1469,7 +1501,7 @@ document.getElementById('rzp-create').addEventListener('click', async () => {
     interval_count: Number(document.getElementById('rzp-new-interval').value) || 1,
     plan_tier: document.getElementById('rzp-new-tier').value,
   };
-  if (!confirm(`Create "${body.name}" at ₹${body.amount_inr}${periodLabel(body.period, body.interval_count)} on Razorpay? Razorpay plans can't be edited or deleted afterwards (only hidden here).`)) return;
+  if (!await uiConfirm(`Create "${body.name}" at ₹${body.amount_inr}${periodLabel(body.period, body.interval_count)} on Razorpay? Razorpay plans can't be edited or deleted afterwards (only hidden here).`, { title: 'Create Razorpay plan', okLabel: 'Create plan' })) return;
   try {
     await adminApi('/admin/razorpay/plans', { method: 'POST', body });
     ['rzp-new-name', 'rzp-new-amount'].forEach(id => document.getElementById(id).value = '');
@@ -1489,10 +1521,10 @@ async function loadApiStatus() {
       const state = !s.configured ? '<span class="svc-state off">not configured</span>'
         : !chk ? '<span class="svc-state ok">configured</span>'
         : chk.skipped ? '<span class="svc-state off">skipped</span>'
-        : chk.ok ? `<span class="svc-state ok">✓ reachable · ${chk.ms} ms</span>` : `<span class="svc-state bad">✕ ${escHtml(chk.error || 'failed')}</span>`;
+        : chk.ok ? `<span class="svc-state ok">Reachable · ${chk.ms} ms</span>` : `<span class="svc-state bad">${escHtml(chk.error || 'failed')}</span>`;
       return `<div class="card-box" style="margin:0">
         <h3>${escHtml(s.name)} ${state} ${s.mode ? `<span class="svc-state ${s.mode === 'live' ? 'ok' : 'off'}">${escHtml(s.mode)}</span>` : ''}</h3>
-        <div class="secret-list">${Object.entries(s.secrets || {}).map(([k, v]) => `<span class="secret ${v ? 'set' : 'missing'}">${v ? '✓' : '✕'} ${escHtml(k)}</span>`).join('')}</div>
+        <div class="secret-list">${Object.entries(s.secrets || {}).map(([k, v]) => `<span class="secret ${v ? 'set' : 'missing'}">${escHtml(k)}</span>`).join('')}</div>
         ${s.webhook ? `<div class="small"><b>Webhook URL</b></div>
           <div class="copy-row"><code>${escHtml(s.webhook.url)}</code><button class="btn-mini" onclick="copyText('${jsq(s.webhook.url)}')">Copy</button></div>
           <div class="ev-list">Events: ${s.webhook.events.map(escHtml).join(', ')}</div>
@@ -1541,10 +1573,11 @@ function escHtml(s) {
 }
 
 // ── Boot ──────────────────────────────────────────────────────
-(function boot() {
+// Runs once every admin script has loaded (they are all at the end of <body>), so every page is
+// registered before the first one is shown.
+document.addEventListener('DOMContentLoaded', function boot() {
+  uiHydrateIcons();
   // Resume an existing admin session (survives a page refresh) — if the stored token has since
   // expired, the first API call below fails with 401 and falls back to the login screen.
-  if (adminSessionToken) {
-    showApp();
-  }
-})();
+  if (adminSessionToken) showApp();
+});
