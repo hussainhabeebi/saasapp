@@ -954,6 +954,11 @@ async function ipInbound(env, deps, c, m, contacts, origin, ctx, inbox=''){
   await env.DB.prepare('UPDATE ip_convs SET last_in_wamid=?, last_in_at=? WHERE id=?').bind(m.id, Date.now(), conv.id).run().catch(()=>{});
   await mirrorLater(env, cid, msgId);
   await env.DB.prepare('INSERT OR IGNORE INTO ip_timing (msg_id, received_ms) VALUES (?,?)').bind(msgId, Number(m.__received)||Date.now()).run().catch(()=>{});
+  // A text shows in the CRM chat now: nothing slow (client lookups, the bot's turn) runs before it.
+  if(m.type==='text'&&text&&deps.earlyInbound){
+    const early=Promise.resolve().then(()=>deps.earlyInbound(env, c, {convId:conv.conv_id, phone, text, inboxId:conv.inbox_id||''})).catch(e=>console.error('[inbox-pro] early', e?.message||e));
+    if(ctx?.waitUntil) ctx.waitUntil(early); else await early;
+  }
   const mediaUrl=media?await ipMediaUrl(env, origin, cid, media.id, conv.inbox_id):'';
   // Meta keeps a customer's photo / file only for a while: copy it to storage now, so it opens in
   // the CRM later too (not only if someone happened to open it in time).
