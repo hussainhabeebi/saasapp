@@ -1,0 +1,61 @@
+// Admin → ⚡ Fast Leads: "Copy now" switches one account on and copies its leads from NocoDB at once;
+// "Retry failed copies" puts copies that gave up while NocoDB was down back in the queue and sends them.
+import { test, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { handleAdminLeadsD1Action } from './worker.js';
+import { ldCreateLocal, ldResetCaches, ldOverview } from './leads-d1.js';
+
+function d1(db){
+  const prepare=(sql)=>{ let args=[]; const st={
+    bind(...a){ args=a.map(v=>v===undefined?null:v); return st; },
+    async run(){ const r=db.prepare(sql).run(...args); return {meta:{changes:Number(r.changes), last_row_id:Number(r.lastInsertRowid)}}; },
+    async all(){ return {results:db.prepare(sql).all(...args)}; },
+    async first(){ return db.prepare(sql).get(...args)||null; } }; return st; };
+  return {prepare, async batch(stmts){ const out=[]; for(const s of stmts) out.push(await s.run()); return out; }};
+}
+const realFetch=globalThis.fetch;
+let db, env, ncLeads, posted;
+const act=async(b)=>{ const r=await handleAdminLeadsD1Action(new Request('https://w.test/admin/leads-d1-action', {method:'POST', body:JSON.stringify(b)}), env); return {status:r.status, data:await r.json()}; };
+beforeEach(()=>{
+  ldResetCaches(); db=new DatabaseSync(':memory:');
+  env={DB:d1(db), NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'nc'};
+  ncLeads=[{Id:1, ClientId:9, Name:'A', Phone:'911'}, {Id:2, ClientId:9, Name:'B', Phone:'912'}]; posted=[];
+  globalThis.fetch=async(url, init={})=>{
+    url=String(url); const method=init.method||'GET';
+    const ok=d=>new Response(JSON.stringify(d), {status:200, headers:{'Content-Type':'application/json'}});
+    if(url.includes('/meta/tables/')) return ok({columns:[{title:'Id', uidt:'ID'}, {title:'ClientId', uidt:'Number'}, {title:'Name', uidt:'SingleLineText'}, {title:'Phone', uidt:'PhoneNumber'}]});
+    if(method==='POST'){ const b=JSON.parse(init.body); posted.push(b); return ok({Id:b.Id}); }
+    if(/records\/\d+/.test(url)) return new Response('{}', {status:404});
+    if(url.includes('/records')){ const w=decodeURIComponent(url); return ok({list:w.includes('(ClientId,eq,9)')&&w.includes('(Id,gt,0)')?ncLeads:[], pageInfo:{isLastPage:true}}); }
+    return ok({});
+  };
+});
+afterEach(()=>{ globalThis.fetch=realFetch; });
+
+test('Copy now: switches the account on and copies its leads from NocoDB straight away', async()=>{
+  const {status, data}=await act({action:'copy', client_id:9});
+  assert.equal(status, 200);
+  assert.equal(data.done, true);
+  assert.equal(data.leads, 2);
+  const o=await ldOverview(env, [9, 10]);
+  assert.equal(o.accounts.find(a=>a.client_id===9).state, 'copied');
+  assert.equal(o.accounts.find(a=>a.client_id===10).state, 'not started', 'only the account clicked');
+});
+
+test('Retry failed copies: a lead that gave up while NocoDB was down is sent again; overview lists failures', async()=>{
+  const a=await ldCreateLocal(env, {ClientId:'9', Phone:'919800000001', Name:'Stuck'});
+  db.prepare(`UPDATE leads_d1_outbox SET status='failed', tries=12, last_error='NocoDB 400: {"error":"ERR_DATABASE_OP_FAILED"}'`).run();
+  const before=await ldOverview(env, [9]);
+  assert.equal(before.failed[0].lead_id, a.Id);
+  const {data}=await act({action:'retry'});
+  assert.equal(data.requeued, 1);
+  assert.equal(data.pushed, 1);
+  assert.equal(posted[0].Id, a.Id);
+  assert.equal((await ldOverview(env, [9])).failed.length, 0);
+});
+
+test('bad requests are refused', async()=>{
+  assert.equal((await act({action:'copy'})).status, 400);
+  assert.equal((await act({action:'nope'})).status, 400);
+});

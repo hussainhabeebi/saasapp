@@ -929,8 +929,9 @@ export async function ldOverview(env, clientIds=[]){
   });
   const misses=(await env.DB.prepare(`SELECT reason, n, sample, last_at FROM leads_d1_misses ORDER BY n DESC LIMIT 50`).all()).results||[];
   const outbox=(await env.DB.prepare(`SELECT status, op, COUNT(*) AS n, MIN(created_at) AS oldest FROM leads_d1_outbox GROUP BY status, op`).all()).results||[];
+  const failed=(await env.DB.prepare(`SELECT lead_id, client_id, op, last_error, created_at FROM leads_d1_outbox WHERE status='failed' ORDER BY id DESC LIMIT 20`).all()).results||[];
   const count=k=>accounts.filter(a=>a.state===k).length;
-  return {copied:count('copied'), copying:count('copying'), not_started:count('not started'), accounts, misses, outbox, d1_only:String(env.LEADS_D1_ONLY||'')==='1'};
+  return {copied:count('copied'), copying:count('copying'), not_started:count('not started'), accounts, misses, outbox, failed, d1_only:String(env.LEADS_D1_ONLY||'')==='1'};
 }
 
 // Leads D1 holds, by Id (any client state, any origin) — for screens that only need the lead's own

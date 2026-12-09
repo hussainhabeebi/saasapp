@@ -157,3 +157,23 @@ test('Storage: shows NocoDB size per table, D1 today and the verdict', async ({ 
   await expect(page.locator('#st-table tbody tr').first()).toContainText('ConvHistory 4 KB');
   await expect(page.locator('#health-modal-body')).toContainText('Old table: HTTP 500');
 });
+
+test('Fast Leads: shows each account\'s copy state, copies one account now, retries failed copies', async ({ page }) => {
+  const calls = await login(page, (p) => p === '/admin/leads-d1-overview' ? { json: { copied: 1, copying: 1, not_started: 1,
+    accounts: [{ client_id: 1, state: 'copied', leads: 5200, last_error: '' }, { client_id: 2, state: 'copying', leads: 800, last_error: 'backfill: NocoDB 503' }, { client_id: 3, state: 'not started', leads: 0, last_error: '' }],
+    outbox: [{ status: 'pending', op: 'create', n: 4 }, { status: 'failed', op: 'create', n: 2 }],
+    failed: [{ lead_id: 10000616, client_id: 1, op: 'create', last_error: 'NocoDB 400: ERR_DATABASE_OP_FAILED' }] } }
+    : p === '/admin/leads-d1-action' ? { json: { ok: true, note: 'Copied — 900 leads on Fast Leads' } } : null);
+  await page.locator('#cl-fastleads').click();
+  await expect(page.locator('#fl-summary')).toContainText('1 copied');
+  await expect(page.locator('#fl-summary')).toContainText('4 waiting to reach NocoDB');
+  await expect(page.locator('#fl-summary')).toContainText('2 failed');
+  await expect(page.locator('#fl-table tbody tr').first()).toContainText('Aiingo Technologies LLP');
+  await expect(page.locator('#fl-table tbody tr').first()).toContainText('backfill: NocoDB 503');
+  await expect(page.locator('#fl-table .fl-copy')).toHaveCount(2);
+  await expect(page.locator('#health-modal-body')).toContainText('Lead 10000616');
+  await page.locator('#fl-table tr[data-cid="3"] .fl-copy').click();
+  await expect.poll(() => calls.some((c) => c.path === '/admin/leads-d1-action' && c.body?.action === 'copy' && c.body?.client_id === 3)).toBe(true);
+  await page.locator('#fl-retry').click();
+  await expect.poll(() => calls.some((c) => c.path === '/admin/leads-d1-action' && c.body?.action === 'retry')).toBe(true);
+});
