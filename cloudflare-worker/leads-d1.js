@@ -947,8 +947,19 @@ export async function ldOverview(env, clientIds=[]){
   const misses=(await env.DB.prepare(`SELECT reason, n, sample, last_at FROM leads_d1_misses ORDER BY n DESC LIMIT 50`).all()).results||[];
   const outbox=(await env.DB.prepare(`SELECT status, op, COUNT(*) AS n, MIN(created_at) AS oldest FROM leads_d1_outbox GROUP BY status, op`).all()).results||[];
   const failed=(await env.DB.prepare(`SELECT lead_id, client_id, op, last_error, created_at FROM leads_d1_outbox WHERE status='failed' ORDER BY id DESC LIMIT 20`).all()).results||[];
+  // Why copies are waiting or failed, grouped (numbers taken out so one cause is one line).
+  const reasons=(await env.DB.prepare(`SELECT status, op, last_error, COUNT(*) AS n, MIN(created_at) AS oldest FROM leads_d1_outbox WHERE status IN ('pending','failed') GROUP BY status, op, last_error ORDER BY n DESC LIMIT 400`).all()).results||[];
+  const byWhy=new Map();
+  for(const r of reasons){
+    const why=String(r.last_error||'').replace(/\d{3,}/g, '#').slice(0, 160) || (r.status==='pending'?'not tried yet':'(no error text)');
+    const k=`${r.status}|${r.op}|${why}`;
+    const cur=byWhy.get(k)||{status:r.status, op:r.op, why, n:0, oldest:r.oldest};
+    cur.n+=Number(r.n||0); if(String(r.oldest)<String(cur.oldest)) cur.oldest=r.oldest;
+    byWhy.set(k, cur);
+  }
+  const why=[...byWhy.values()].sort((a,b)=>b.n-a.n).slice(0, 25);
   const count=k=>accounts.filter(a=>a.state===k).length;
-  return {copied:count('copied'), copying:count('copying'), not_started:count('not started'), accounts, misses, outbox, failed, d1_only:String(env.LEADS_D1_ONLY||'')==='1'};
+  return {copied:count('copied'), copying:count('copying'), not_started:count('not started'), accounts, misses, outbox, failed, why, d1_only:String(env.LEADS_D1_ONLY||'')==='1'};
 }
 
 // Leads D1 holds, by Id (any client state, any origin) — for screens that only need the lead's own
