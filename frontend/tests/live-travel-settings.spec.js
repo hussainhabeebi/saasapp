@@ -349,7 +349,7 @@ test('Chat Style: Airindia 🤫 staff quiet hours save; 🤝 Partners: approve a
   expect(saved.lt_airindia_see_more).toBe(false);
 });
 
-test('Chat Style: Mountaineers — human-like short messages, no buttons, photos & video; previewed and saved', async ({ page }) => {
+test('Chat Style: Mountaineers — Malayalam, one message per reply, prompt greeting, itinerary at the end; previewed and saved', async ({ page }) => {
   let saved = null;
   await page.route('**/*', async (route) => {
     const url = route.request().url();
@@ -367,16 +367,17 @@ test('Chat Style: Mountaineers — human-like short messages, no buttons, photos
   await expect(page.locator('#mtnOpts')).toBeHidden();
   await page.locator('input[name="flyStyle"][value="mountaineers"]').check();
   await expect(page.locator('#mtnOpts')).toBeVisible();
-  await expect(page.locator('#mtnOpts')).toContainText('no buttons, lists or menus');
+  await expect(page.locator('#mtnOpts')).toContainText('one WhatsApp message');
+  await expect(page.locator('#mtnOpts')).toContainText('the greeting written in your bot prompt');
   await expect(page.locator('#flyOpts')).toBeHidden();
   await expect(page.locator('#flyPreviewTitle')).toHaveText('Preview · Mountaineers');
-  await expect(page.locator('#flyPreview')).toContainText('Where are you planning to go?');
-  await expect(page.locator('#flyPreview')).toContainText('📷 Photos · 🎬 Video');
+  await expect(page.locator('#flyPreview')).toContainText('ഏത് സ്ഥലത്തേക്കാണ് യാത്ര പ്ലാൻ ചെയ്യുന്നത്?');
+  await expect(page.locator('#flyPreview')).toContainText('📄 Full itinerary');
   await expect(page.locator('#flyPreview .wmbtn')).toHaveCount(0);
-  await page.locator('#mtnOpts input').fill('Mountaineers');
-  await expect(page.locator('#flyPreview')).toContainText('This is Mountaineers');
+  await page.locator('#mtnOpts input').fill('Kerala Mountaineering Club');
+  await expect(page.locator('#flyPreview')).toContainText('Kerala Mountaineering Club-ലേക്ക് സ്വാഗതം');
   await page.getByRole('button', { name: /^Save/ }).first().click();
   await expect.poll(() => saved?.lt_chat_style).toBe('mountaineers');
-  expect(saved.lt_flyindo_agency_name).toBe('Mountaineers');
+  expect(saved.lt_flyindo_agency_name).toBe('Kerala Mountaineering Club');
   await page.locator('#flyPreview').screenshot({ path: process.env.MTN_SHOT || 'test-results/mountaineers-preview.png' });
 });
