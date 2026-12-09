@@ -161,3 +161,21 @@ test('Retry on an undelivered voice note uploads the same recording again', asyn
   expect(calls.uploadBody).toContain('voice');
   expect(calls.send).toHaveLength(0);
 });
+
+// WhatsApp's 24-hour window is per business number: with two numbers, a reply goes from the one the
+// customer last wrote to (`reply`), not the lead's first number (`current`).
+test('with two numbers, a reply defaults to the number the customer last wrote to', async ({ page }) => {
+  const nums = { ok: true, current: '3', reply: '9', numbers: [
+    { inbox_id: '3', phone: '+971529319100', current: true, reply: false },
+    { inbox_id: '9', phone: '+971500005725', current: false, reply: true }] };
+  const { calls } = await open(page, {
+    send: route => route.fulfill({ json: { ok: true, data: {} } }),
+    extra: async (route, url) => { if (url.pathname.endsWith('/chat/numbers')) { await route.fulfill({ json: nums }); return true; } return false; },
+  });
+  const pick = page.locator('#fromNum select');
+  await expect(pick).toHaveValue('9');
+  await expect(pick.locator('option[value="9"]')).toContainText('customer wrote here last');
+  await sendText(page, 'hi');
+  await expect.poll(() => calls.send.length).toBe(1);
+  expect(calls.send[0].inbox_id).toBe('9');
+});
