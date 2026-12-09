@@ -529,7 +529,7 @@ async function loadView(more=false){
   const paged=(d.rows||[]).filter(r=>sortMode!=='newest'||!r.pinned);
   if(paged.length){const key=sortMode==='waiting'?'waiting_since':'last_message_at';const edge=paged[paged.length-1][key]||'';if(!st.floor||(sortMode==='newest'?edge<st.floor:edge>st.floor)||!more)st.floor=edge}
   st.cursor=d.cursor;st.done=!d.cursor;st.loaded=true;
-  if(!more&&k===viewKey())saveSnapshot();
+  if(!more&&k===viewKey()){saveSnapshot();prefetchThreadsSoon()}
  }finally{st.loading=false}
  if(k===viewKey())renderContacts();
 }
@@ -670,6 +670,12 @@ async function boot(){
  if(!clientId||!sessionToken){$('loadingText').textContent='Open Chats from the Leadvyne dashboard.';return}
  const show=()=>{$('loading').classList.add('hidden');$('app').classList.remove('hidden')};
  const expired=()=>{$('app').classList.add('hidden');$('loading').classList.remove('hidden');$('loadingText').textContent='Session expired — reopen Chats from your dashboard.'};
+ // Only the server saying no (401/403) means signed out. No answer at all (offline, a dropped
+ // connection) is not an expired session: what's saved on this phone stays on screen, or Chats says
+ // it's offline, and it reopens by itself once the connection is back.
+ const authFail=e=>!!e&&(e.status===401||e.status===403);
+ const whenOnline=()=>addEventListener('online',()=>location.reload(),{once:true});
+ const offlineWait=()=>{$('app').classList.add('hidden');$('loading').classList.remove('hidden');$('loadingText').textContent='📴 You\'re offline — Chats will open as soon as you\'re back online.';whenOnline()};
  const applyMe=me=>{clientRecord=me.client||{};meEmail=(me.email||me.user?.email||clientRecord.authentik_email||'').trim().toLowerCase()};
  // Fast open: the last /session/me answer for this same sign-in (same token) is kept on this device,
  // so the saved list paints at once instead of waiting a round trip; the live answer is checked in
@@ -678,7 +684,7 @@ async function boot(){
  let cachedMe=null;try{const m=JSON.parse(localStorage.getItem(meKey)||'null');if(m&&m.t===tokTag&&m.me)cachedMe=m.me}catch{}
  const meP=apiJson(WORKER+'/session/me').then(me=>{applyMe(me);try{localStorage.setItem(meKey,JSON.stringify({t:tokTag,me:{email:me.email||me.user?.email||'',client:me.client||{}}}))}catch{}return me});
  if(cachedMe)applyMe(cachedMe);
- else{try{await meP}catch(e){expired();return}}
+ else{try{await meP}catch(e){if(authFail(e))expired();else offlineWait();return}}
  loadMtgChatCfg();
  // v2: paint the last-seen list from this browser at once, then bootstrap + list + counts in
  // parallel. Any failure in that first round drops back to v1, as if v2 didn't exist.
@@ -686,18 +692,24 @@ async function boot(){
  const warm=loadSnapshot();
  if(warm){V2=true;show();renderContacts()}
  // A cached session is confirmed alongside the list; a refused one hides everything again.
- const meOk=async()=>!cachedMe||await meP.then(()=>true,()=>false);
+ const meOk=async()=>!cachedMe||await meP.then(()=>true,e=>!authFail(e));
  const refused=()=>{try{localStorage.removeItem(meKey)}catch{};expired()};
  try{
   await Promise.all([cachedMe?meP:null,loadBootstrap(),(async()=>{V2=true;await loadView(false)})(),loadCounts()]);
   if(!boot2)throw new Error('no bootstrap');
   V2=true;show();$('app').classList.add('v2');paintNotifyBtn();renderInboxRow();renderAgentRow();renderContacts();connectWs();wnLoad();
   // Safety net while the socket is down or a delta was missed.
-  setInterval(()=>queueSync(),60000);
+  addEventListener('online',()=>{try{paintList()}catch{}});addEventListener('offline',()=>{try{paintList()}catch{}});
+setInterval(()=>queueSync(),60000);
   setInterval(()=>{if(!document.hidden){paintList();renderHeaderCtl()}},30000);
   toParent('ready');hLocPrefetch();startWaAlert();return;
- }catch(e){if(!(await meOk()))return refused();V2=false;boot2=null;counts2=null;views2={};leads=[]}
- try{await meP;await loadLeads(false,true);show();wnLoad();let tick=0;setInterval(()=>loadLeads(false,true,++tick%5!==0),12000);toParent('ready');hLocPrefetch();startWaAlert()}catch(e){$('loadingText').textContent='Session expired — reopen Chats from your dashboard.'}
+ }catch(e){
+  if(!(await meOk()))return refused();
+  // No connection, but this phone's saved list is on screen: keep it (don't fall back to the old
+  // path, which would empty it) and load properly once the connection is back.
+  if(warm&&!e?.status){toParent('ready');whenOnline();return}
+  V2=false;boot2=null;counts2=null;views2={};leads=[]}
+ try{await meP;await loadLeads(false,true);show();wnLoad();let tick=0;setInterval(()=>loadLeads(false,true,++tick%5!==0),12000);toParent('ready');hLocPrefetch();startWaAlert()}catch(e){if(!authFail(e)&&!e?.status){offlineWait();return}$('loadingText').textContent='Session expired — reopen Chats from your dashboard.'}
 }
 // The 12s poll asks only for leads whose LastMsgAt moved since the newest one we hold (delta) and
 // merges them in, instead of re-downloading 200 full lead rows (each with its ConvHistory) every
@@ -919,8 +931,8 @@ function paintList(){
  const el=$('list');if(!el)return;
  const st=V2?views2[viewKey()]:null;
  if(!listItems.length){
-  if(V2&&(!st||!st.loaded)&&!($('search').value||'').trim()){el.innerHTML=`<div class="vlist" style="height:${ROW*8}px">${Array.from({length:8},(_,i)=>`<div class="skel" style="top:${i*ROW}px"><i class="a"></i><div class="t"><i></i><i></i></div></div>`).join('')}</div>`;return}
-  el.innerHTML='<div class="empty-list">No conversations here.</div>';return;
+  if(V2&&(!st||!st.loaded)&&!($('search').value||'').trim()&&navigator.onLine!==false){el.innerHTML=`<div class="vlist" style="height:${ROW*8}px">${Array.from({length:8},(_,i)=>`<div class="skel" style="top:${i*ROW}px"><i class="a"></i><div class="t"><i></i><i></i></div></div>`).join('')}</div>`;return}
+  el.innerHTML=navigator.onLine===false?'<div class="empty-list">📴 You\'re offline — chats will load when you\'re back online.</div>':'<div class="empty-list">No conversations here.</div>';return;
  }
  let inner=el.querySelector('.vlist');if(!inner||inner.querySelector('.skel')){el.innerHTML='<div class="vlist"></div>';inner=el.firstChild}
  inner.style.height=listItems.length*ROW+'px';
@@ -1023,6 +1035,31 @@ async function openConversation(id){
  await refreshMessages(lead,!cached);
  if(!cached)rumMark('thread-visible',t0);
 }
+// Offline: the newest messages of the top chats are fetched in the background while online, so
+// they open with no connection too (kept by the service worker and this device's thread copies,
+// THREAD_SNAP_MAX). At most every 10 minutes, the first 15 chats, one at a time; skipped on Data
+// Saver / 2G and for the chat being read.
+const PREFETCH_N=15,PREFETCH_EVERY_MS=10*60e3;
+function prefetchThreadsSoon(){
+ const conn=navigator.connection||{};
+ if(!V2||navigator.onLine===false||conn.saveData||/(^|-)2g$/.test(conn.effectiveType||''))return;
+ const key=`lv_chats_prefetch_${clientId}`;let last=0;try{last=Number(localStorage.getItem(key))||0}catch{}
+ if(Date.now()-last<PREFETCH_EVERY_MS)return;
+ try{localStorage.setItem(key,String(Date.now()))}catch{}
+ const idle=window.requestIdleCallback||(f=>setTimeout(f,1500));
+ idle(async()=>{
+  const ids=v2Visible().slice(0,PREFETCH_N).map(l=>String(l.Id));
+  for(const id of ids){
+   if(navigator.onLine===false)return;
+   const lead=leads.find(l=>String(l.Id)===id);if(!lead)continue;
+   const row=lead._v2,have=histCache[id],lastTs=have?.length?have[have.length-1].ts:'';
+   if(have?.length&&row?.last_message_at&&lastTs&&lastTs>=row.last_message_at)continue;   // already up to date
+   if(current&&String(current.Id)===id)continue;
+   try{await fetchThread(lead)}catch{return}
+   await new Promise(r=>setTimeout(r,250));
+  }
+ },{timeout:8000});
+}
 async function fetchThread(lead,opts={}){
  const k=String(lead.Id),qs=new URLSearchParams({lead_id:lead.Id,limit:'40'});if(opts.before)qs.set('before',opts.before);
  const d=await apiJson(WORKER+'/chats/v2/thread?'+qs);
@@ -1050,6 +1087,9 @@ async function refreshMessages(lead,stick=false){
  try{const data=await apiJson(`${WORKER}/chat/messages?lead_id=${encodeURIComponent(lead.Id)}`);histCache[k]=[...(data.messages||[]),...keep]}
  catch(e){if(!histCache[k])histCache[k]=hist(lead)}
  if(current&&String(current.Id)===k)drawMessages(stick);
+ // Offline, and this chat was never kept on this phone: say so instead of an empty chat.
+ if(current&&String(current.Id)===k&&navigator.onLine===false&&!(histCache[k]||[]).length&&$('thread'))
+  $('thread').innerHTML='<div style="height:100%;display:grid;place-items:center;text-align:center;padding:24px;color:#667085">📴 You\'re offline.<br>This chat isn\'t saved on this phone yet — it will load when you\'re back online.</div>';
 }
 // 📜 Load full history: the Worker reads every Chatwoot conversation of this customer (older ones
 // too, whoever replied) and adds what the thread is missing; then the thread reloads from the top.
