@@ -32,7 +32,7 @@ import {shopFlowParse,shopFlowIsGreeting,shopFlowIsTrackRequest,shopFlowOrderNum
 import {waShopProcessWebhook,waShopHandleRoute,waShopMaybeSendCatalog,waShopDailySync,waShopLoadClient,waShopOnInbound,WA_SHOP_CONFIG_FIELD,waShopConfig,waShopCheckoutGet,waShopCheckoutSave,waShopGuidedSend,waShopGuidedExplore,waShopGuidedConfirm,waShopGuidedCancel,waShopGuidedShipped,waShopButtonsPayload,WA_SHOP_TAKEN_BY} from './wa-commerce.js';
 import {BSHOP_BUTTONS,babyShopDecide,babyShopText,babyShopStepPrompt,babyShopIsOpen,babyShopItemLines,babyShopMoney} from './ecom-babyshop.js';
 import {chatsV2FillIdentity,chatsV2MarkRecovered,chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd} from './chats-v2.js';
-import {ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipState,ipMediaUrl,ipPrimaryChanging,ipDirectConvFor,ipNoteSendHealth,ipSendAlert,ipCredsStale} from './inbox-pro.js';
+import {ipPushToEmails,ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipState,ipMediaUrl,ipPrimaryChanging,ipDirectConvFor,ipNoteSendHealth,ipSendAlert,ipCredsStale} from './inbox-pro.js';
 import {waExplain,waSendError,waErrorJson} from './wa-errors.js';
 // Inbox Pro: answers Chatwoot API calls for Leadvyne-direct WhatsApp conversations (a reserved id
 // range only — every other request goes to the network unchanged). See inbox-pro.js.
@@ -73,6 +73,8 @@ import {travelSearch} from './travel-search.js';
 import {handleTravelAccounts,tfRunDaily,tfSetupBooks} from './travel-accounts-routes.js';
 import {tfChatScan,TF_CHAT_AI_PROMPT} from './travel-accounts-chat.js';
 import {tfLoadSettings as tfLoadSettingsForScan} from './travel-accounts.js';
+import {tiHandleRoute,tiSyncAllTravelClients} from './travel-insights-routes.js';
+import {tiRunDueFollowups} from './travel-insights.js';
 import {LT_FX_CODES,LT_FX_CURRENCIES,LT_FX_ROUNDING_MODES,ltFxCode,ltFxApplyToOffer,ltFxContext,ltFxRates,ltFxNextSlot,LT_FX_MAX_REFRESHES_PER_DAY,ltFxRefreshIfStale,ltFxSettings,ltFxSaveSettings,ltFxEnsureSettingsTable,ltFxRate,ltFxRateTable,ltFxPoomasContext,ltFxDriftPct,ltFxFormat,ltFxCurrencyFromPhone,ltFxCurrencyFromText} from './live-travel-fx.js';
 // ── WHAT THIS IS ─────────────────────────────────────────────────────────────
 // Thin API proxy, hosted on Cloudflare Workers instead of a self-hosted container
@@ -24059,6 +24061,39 @@ async function handleTravelCrmNumbers(request, env){
   if(c.chatwoot_inbox_id && !numbers.some(n=>n.inbox_id===String(c.chatwoot_inbox_id)) && c.wa_display_phone)
     numbers.push({inbox_id:String(c.chatwoot_inbox_id), name:'', phone:String(c.wa_display_phone)});
   return json({ok:true, numbers});
+}
+// 🧾 Travel Insights (travel-insights-routes.js) — wiring. Route text ("Calicut → Jeddah") → IATA codes
+// with the same reader the chat bot uses; photos go to the ECOM_CATEGORY_MEDIA R2 bucket under tiphoto/.
+export const TI_DEPS={
+  json:(...a)=>json(...a), requireSession:(...a)=>requireSession(...a), getClientById:(...a)=>getClientById(...a),
+  isTravel:c=>travelCrmIsTravelAccount(c), seesAll:(c,email)=>seesAllChannelLeads(c,email),
+  // A country or a town without its own airport ("Calicut → Saudi Arabia") gives the country only
+  // (guessed: the airport is the reader's first pick, not what the customer said).
+  routeCodes:text=>{ try{
+    const t=String(text||'').replace(/\s*(?:→|->|=>|>)\s*/g,' to ');
+    const r=ltParseFlightRoute(t); if(r?.destination) return r;
+    const p=ltParseFlightRoute(t,{places:true}); if(p?.destination) return {origin:r?.origin||p.origin, destination:p.destination, guessed:true};
+    return r&&(r.origin||r.destination)?r:null;
+  }catch(e){ return null; } },
+  bucket:env=>env.ECOM_CATEGORY_MEDIA||null,
+};
+// Every minute: staff follow-ups that fell due → web push (Inbox Pro subscriptions), an in-app
+// toast over the realtime channel, and an email to whoever it is assigned to.
+export async function runTravelFollowupReminders(env, now=new Date()){
+  return tiRunDueFollowups(env, {notify:async f=>{
+    const c=await getClientById(env, f.client_id).catch(()=>null);
+    if(!c) return;
+    let lead=null; try{ lead=await env.DB.prepare(`SELECT name, phone, customer_code FROM travel_enquiries WHERE client_id=? AND lead_id=?`).bind(f.client_id, f.lead_id).first(); }catch(e){}
+    const who=lead?.name||lead?.phone||`Lead ${f.lead_id}`;
+    const title=`⏰ Follow up: ${who}${lead?.customer_code?' · '+lead.customer_code:''}`;
+    const body=f.note||'Follow-up time reached';
+    const to=String(f.assignee||c.authentik_email||'').toLowerCase();
+    try{ await engineBroadcastUpdate(env, f.client_id, {type:'travel_followup_due', lead_id:f.lead_id, followup_id:f.id, title, body, assignee:to, at:now.toISOString()}); }catch(e){}
+    if(to){
+      try{ await ipPushToEmails(env, f.client_id, [to], {title, body, lead_id:f.lead_id}); }catch(e){}
+      try{ await coldReallocEmail(env, to, title, `<p>${esc(body)}</p><p>Customer: ${esc(who)}${lead?.phone?' (+'+esc(lead.phone)+')':''}</p><p>Due: ${esc(new Date(f.due_at).toUTCString())}</p>`); }catch(e){}
+    }
+  }}, now);
 }
 const TCRM_TRIP_COLUMNS=['TravelRoute','TravelRouteBy','TravelTrips','TripStatus','NextTravelDate'];
 async function travelCrmSaveLeadPatch(env, clientId, leadId, patch){
@@ -56089,6 +56124,9 @@ export default {
       else if((url.pathname==='/live-travel/airindia/report' && request.method==='GET')||(['/live-travel/airindia/unanswered','/live-travel/airindia/template'].includes(url.pathname) && request.method==='POST')){ res=await handleAirReport(request,env); }
       // 📲 Travel CRM tools (travel-crm.js): the account's WhatsApp numbers, and replies typed in the
       // WhatsApp Business app (Meta smb_message_echoes — signature-verified, every account).
+      // 🧾 Travel Insights (travel-insights*.js): customer code, phone country / Not Saved, route +
+      // destination country, travel date, lowest fare, WhatsApp times, follow-ups, country analytics — D1 only.
+      else if(url.pathname.startsWith('/travel-insights/')){ res=await tiHandleRoute(request,env,TI_DEPS,ctx); }
       else if(url.pathname==='/travel-crm/numbers' && request.method==='GET'){ res=await handleTravelCrmNumbers(request,env); }
       else if(url.pathname==='/travel-crm/settings' && ['GET','PUT'].includes(request.method)){ res=await handleTravelCrmSettings(request,env); }
       else if(url.pathname==='/travel-crm/detect' && request.method==='POST'){ res=await handleTravelCrmDetect(request,env); }
@@ -56898,6 +56936,8 @@ export default {
     else if(event.cron==='*/15 * * * *'){
       // 💬 Travel accounts: payments spotted in WhatsApp chats → waiting for approval (travel-accounts-chat.js).
       ctx.waitUntil(runTravelChatScanForAllClients(env).catch(e=>reportOpsError(env, 'travel chat scan', e)));
+      // 🧾 Travel Insights — Fast Leads + WhatsApp messages + quotes → travel_enquiries (D1 → D1, incremental).
+      ctx.waitUntil((async()=>tiSyncAllTravelClients(env, (await cmAll(env)).filter(c=>String(c.signup_status||'')!=='archived'), TI_DEPS))().catch(e=>reportOpsError(env, 'travel insights sync', e)));
       // Bot replies queued while Chatwoot was unavailable (chatwoot-outbox.js).
       ctx.waitUntil(runChatwootOutboxDrain(env).catch(e=>reportOpsError(env, 'chatwoot outbox drain', e)));
       // Airindia extras: follow-ups, price alerts, travel-day messages (airRunDueJobs).
@@ -56987,6 +57027,8 @@ export default {
       ctx.waitUntil(ipCron(env, IP_DEPS, ctx).catch(e=>reportOpsError(env, 'inbox pro cron', e)));
       // New leads NocoDB couldn't take — created as soon as it answers again (pending-leads.js).
       ctx.waitUntil(runPendingLeadsDrain(env).catch(e=>reportOpsError(env, 'pending leads drain', e)));
+      // 🧾 Travel Insights: staff follow-ups that are due → push / toast / email (once each).
+      ctx.waitUntil(runTravelFollowupReminders(env).catch(e=>reportOpsError(env, 'travel follow-up reminders', e)));
       // 08:00 UAE: health report + platform errors to OPS_ALERT_WHATSAPP (once a day, D1-locked).
       if(opsReportDueDay(new Date())) ctx.waitUntil(opsMorningReports(env).catch(e=>console.error('[ops] morning report failed', e?.message))); }
     else if(event.cron==='0 9 * * 1'){ ctx.waitUntil(runWeeklyOwnerDigest(env)); ctx.waitUntil(runWeeklyCustomerValueUpdate(env)); ctx.waitUntil(runRqWeeklyMissedDigest(env)); }
