@@ -2,7 +2,7 @@
 // hands a lead to someone who left. NocoDB stubbed.
 import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { departedReassignProcessClient, departedLeadsSummary, presentStaffEmails, staffDisplayName, gsheetParseCols, departedPickLeastLoaded } from './worker.js';
+import { departedReassignProcessClient, departedLeadsSummary, presentStaffEmails, staffDisplayName, gsheetParseCols, departedPickLeastLoaded, staffEmailForOwner } from './worker.js';
 
 const env={NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'nc'};
 const realFetch=globalThis.fetch;
@@ -54,6 +54,22 @@ describe('departed staff', ()=>{
   test('refuses a target who is not on the team, or a source who still is', async()=>{
     await assert.rejects(departedReassignProcessClient(env, client, {to:'gone@x.com'}), /currently on your team/);
     await assert.rejects(departedReassignProcessClient(env, client, {from:'a@x.com'}), /still on your team/);
+  });
+  test('owner saved as a present teammate\'s name (CSV import) is that teammate, not someone who left', async()=>{
+    leads.push({Id:6, Name:'L6', Owner:'  asha ', Stage:'new'}, {Id:7, Name:'L7', Owner:'ACME', Stage:'new'});
+    assert.equal(staffEmailForOwner(client, 'Asha'), 'a@x.com');
+    assert.equal(staffEmailForOwner(client, 'Acme'), 'boss@x.com');
+    assert.equal(staffEmailForOwner(client, 'Rahul'), '');
+    const s=await departedLeadsSummary(env, client);
+    assert.ok(!s.some(x=>x.email==='asha'||x.email==='acme'));
+    const r=await departedReassignProcessClient(env, client, {emailOnly:true});
+    assert.equal(r.renamed, 2);
+    assert.equal(leads.find(l=>l.Id===6).Owner, 'a@x.com');
+    assert.equal(leads.find(l=>l.Id===7).Owner, 'boss@x.com');
+  });
+  test('a name two teammates share resolves to nobody', ()=>{
+    const c2={...client, team_names:'{"a@x.com":"Sam","b@x.com":"sam"}'};
+    assert.equal(staffEmailForOwner(c2, 'Sam'), '');
   });
   test('least-loaded pick', ()=>{
     assert.equal(departedPickLeastLoaded(['a','b','c'], new Map([['a',2],['b',0],['c',1]])), 'b');

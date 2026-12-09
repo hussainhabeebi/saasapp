@@ -22906,6 +22906,26 @@ export function staffDisplayName(c, email){
   const hit=Object.entries(names||{}).find(([k])=>String(k).trim().toLowerCase()===e);
   return String(hit?.[1]||'').trim()||e;
 }
+// A lead's Owner as the present teammate's login email. A CSV/Excel import (or an old setup) can
+// hold the teammate's display name ("Sivadarshana MS") instead of their email; that person is still
+// on the team, so the name resolves to them rather than reading as someone who left. Matching
+// ignores case and extra spaces; a name two teammates share resolves to nobody.
+const staffNameKey=v=>String(v||'').trim().replace(/\s+/g,' ').toLowerCase();
+export function staffEmailForOwner(c, value, present=presentStaffEmails(c)){
+  const v=String(value||'').trim().toLowerCase();
+  if(!v) return '';
+  if(present.has(v)) return v;
+  const key=staffNameKey(value);
+  let names={}; try{ names=JSON.parse(c?.team_names||'{}')||{}; }catch(err){}
+  const hits=new Set();
+  for(const [email, name] of Object.entries(names)){
+    const e=String(email).trim().toLowerCase();
+    if(present.has(e) && staffNameKey(name)===key) hits.add(e);
+  }
+  const owner=String(c?.authentik_email||'').trim().toLowerCase();
+  if(owner && present.has(owner) && staffNameKey(c?.client_name)===key) hits.add(owner);
+  return hits.size===1 ? [...hits][0] : '';
+}
 
 // Location keys the bot may store city/area answers under in QualAnswers — same list as the
 // frontend Splits view so routing and display always agree.
@@ -22999,18 +23019,24 @@ async function engineAssignLeadOwner(env, c, clientId, leadBody, state, isNewLea
   // A channel still assigned to someone who has left the team must not keep feeding them leads.
   const channelOwner=present.has(rawChannelOwner)?rawChannelOwner:'';
   if(channelOwner && !away.has(channelOwner)){
-    const current=String(leadBody.Owner||state?.lead?.Owner||'').trim().toLowerCase();
+    const rawCurrent=String(leadBody.Owner||state?.lead?.Owner||'').trim();
+    // An Owner holding a present teammate's name (imported from a sheet) is that teammate.
+    const current=staffEmailForOwner(c, rawCurrent, present)||rawCurrent.toLowerCase();
     // New leads always go to the channel's user. An existing lead only moves when nobody present
     // owns it (unassigned, a teammate who left, or one on leave): a lead someone deliberately gave
     // to another teammate stays with them instead of snapping back on the customer's next message.
     // Bulk moves are the explicit "Move existing leads" action (backfillChannelLeadOwner).
     const keep=!isNewLead && current && current!==channelOwner && present.has(current) && !away.has(current);
     if(!keep && current!==channelOwner) leadBody.Owner=channelOwner;
+    else if(present.has(current) && rawCurrent.toLowerCase()!==current) leadBody.Owner=current;
     return;
   }
   // An existing lead still owned by someone no longer on the team is re-routed like a new one
   // (and left unassigned for the sweep if nothing matches) — leads only ever sit with present staff.
-  const currentOwner=String(leadBody.Owner||state?.lead?.Owner||'').trim().toLowerCase();
+  const rawOwner=String(leadBody.Owner||state?.lead?.Owner||'').trim();
+  const namedOwner=staffEmailForOwner(c, rawOwner, present);
+  if(namedOwner && namedOwner!==rawOwner.toLowerCase()){ leadBody.Owner=namedOwner; return; }
+  const currentOwner=rawOwner.toLowerCase();
   const departed=!!currentOwner && currentOwner.includes('@') && present.size>0 && !present.has(currentOwner);
   if(departed) leadBody.Owner='';
   else if(!isNewLead || leadBody.Owner) return; // already assigned or not new
@@ -24922,7 +24948,29 @@ export async function assignUnassignedProcessClient(env, c, now=new Date()){
 export const DEPARTED_REASSIGN_MAX_PER_RUN=150;
 export function departedOwnerOf(c, lead, present=presentStaffEmails(c)){
   const o=String(lead?.Owner||'').trim().toLowerCase();
-  return o && !present.has(o) ? o : '';
+  return o && !present.has(o) && !staffEmailForOwner(c, o, present) ? o : '';
+}
+// Leads whose Owner is a present teammate's name (not email) are rewritten to that email: staff
+// only see leads owned by their exact email, so until then the teammate can't see them.
+async function departedFixNamedOwners(env, c, leads, present){
+  const fixes=[];
+  for(const l of leads){
+    const raw=String(l.Owner||'').trim();
+    if(!raw || present.has(raw.toLowerCase())) continue;
+    const email=staffEmailForOwner(c, raw, present);
+    if(email) fixes.push({l, email});
+  }
+  let fixed=0;
+  for(let i=0;i<fixes.length;i+=50){
+    const chunk=fixes.slice(i, i+50);
+    const pr=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:chunk.map(f=>({Id:Number(f.l.Id), Owner:f.email}))});
+    if(!pr.ok){ console.error('[departed-reassign] owner name fix failed', c?.Id, pr.status); continue; }
+    for(const f of chunk){
+      f.l.Owner=f.email; fixed++;
+      await chatsV2ApplyLeadPatch(env, Number(f.l.Id), {Owner:f.email}, {broadcast:engineBroadcastUpdate}).catch(()=>{});
+    }
+  }
+  return fixed;
 }
 // Pool + starting load for the even split: round-robin pool (minus anyone on leave), else every
 // teammate, else the account owner alone.
@@ -24966,12 +25014,13 @@ export async function departedReassignProcessClient(env, c, {from='', to='', ema
   const present=presentStaffEmails(c);
   if(!present.size) return {moved:0, remaining:0};
   const fromN=String(from||'').trim().toLowerCase(), toN=String(to||'').trim().toLowerCase();
-  if(fromN && present.has(fromN)) throw new Error(`${fromN} is still on your team.`);
+  if(fromN && (present.has(fromN)||staffEmailForOwner(c, fromN, present))) throw new Error(`${fromN} is still on your team.`);
   if(toN && !present.has(toN)) throw new Error('Leads can only be assigned to someone currently on your team.');
   const clientId=Number(c.Id);
   const all=await departedFetchOwnedLeads(env, clientId);
+  const renamed=await departedFixNamedOwners(env, c, all, present);
   const pool=toN?[toN]:departedReassignPool(c);
-  if(!pool.length) return {moved:0, remaining:0};
+  if(!pool.length) return {moved:0, remaining:0, renamed};
   const load=new Map(pool.map(e=>[e,0]));
   for(const l of all){ const o=String(l.Owner||'').trim().toLowerCase(); if(load.has(o) && !PIPELINE_TERMINAL_STAGES.has(l.Stage||'')) load.set(o, load.get(o)+1); }
   const targets=all.filter(l=>{
@@ -25019,12 +25068,12 @@ export async function departedReassignProcessClient(env, c, {from='', to='', ema
       }
     }catch(e){}
   }
-  if(moved) await engineBroadcastUpdate(env, clientId, {type:'leads_reassigned', reason:'departed', count:moved, at:nowIso}).catch(()=>{});
+  if(moved||renamed) await engineBroadcastUpdate(env, clientId, {type:'leads_reassigned', reason:'departed', count:moved+renamed, at:nowIso}).catch(()=>{});
   for(const [email, names] of digest){
     await coldReallocEmail(env, email, names.length===1?`Lead reassigned to you: ${names[0]}`:`${names.length} leads reassigned to you`,
       `<p>A teammate has left, so these open leads are now yours. Open Leads to see each chat.</p><ul>${names.slice(0,50).map(n=>`<li><strong>${esc(n)}</strong></li>`).join('')}</ul>${names.length>50?`<p>…and ${names.length-50} more.</p>`:''}`).catch(()=>{});
   }
-  return {moved, remaining:Math.max(0, targets.length-moved)};
+  return {moved, remaining:Math.max(0, targets.length-moved), renamed};
 }
 async function departedRequireOwner(request, env){
   const payload=await requireSession(request, env);
