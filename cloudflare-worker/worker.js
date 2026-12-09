@@ -8,6 +8,8 @@ import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPh
 import {bhSettings,bhShouldHandOff,bhHandoffMessage,bhPickPerson} from './buyer-handoff.js';
 import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT,bpOfficeConfig,bpOfficeHoursHold,bpHourLabel,bpAgentConfig,bpAgentPromptBlock,bpSmartConfig,bpAckReaction,bpPickQuoteTarget,BP_CHECK_RULE,bpExtractCheck,bpCheckReply,bpVoiceSampleOk,bpCleanVoiceText,bpVoicePromptBlock,BP_VOICE_MAX_AUTO,BP_VOICE_MAX_MANUAL,BP_VOICE_DESCRIBE_PROMPT,bpDedupeParts,bpStrictConfig,bpStrictMediaReply,bpIsSilentReply} from './bot-persona.js';
 import {bqConfig,bqPromptBlock,bqMergeFacts,bqOpenMemory,bqMemoryJson,bqReturningLine,bqExtractTags,bqHandoverTrigger,bqHandoverReply,bqStaffNote,bqFailedTwice,bqDropRepeatAsk,bqIsDeadEndReply,bqNextStepButtons,bqCorrectionPair,bqPickCorrections,BQ_CORRECTIONS_MAX,bqLimitsConfig,bqLimitHit,bqDayKey,bqLimitNote,bqScoreChats,bqScoreSummary,bqWeakestChats,bqMaskPhone} from './bot-quality.js';
+import {adminConsoleGuard,adminConsoleHandleRoute,adminConsoleOwnsPath,adminActivityRecord,adminShouldLog,adminSafeEqual} from './admin-console.js';
+import {bhCost as bhCostForAdmin} from './bot-health.js';
 import {bhConfig,bhPromptBlock,bhHumanize,bhDropRepeated,bhAnalyzeRows,bhCountKinds,bhExamples,bhHours,bhScore,bhUsageFromResponse,bhUsageSummary,bhStaffQuality,bhStaffHours,bhHoursSaved,bhEvalTestCase,bhRecentTimings,BH_KIND_LABEL,BH_MIN_TEST_HOURS,BH_MAX_TEST_CASES,BH_DAYS} from './bot-health.js';
 import {trConfig,trMenuText,trIsFareAsk,trDetectKind,trExtractPrompt,trParseExtraction,trMergeSlots,trNextMissing,trQuestion,trSummary,trConfirmText,trConfirmButtons,trIsYes,trIsChange,trWaitText,trDocKind,trDocReply,trRecentChat,TR_SORRY,trSlotButtons} from './travel-bot.js';
 import {hsHandleTurn,hsHandleRoute,hsRunForAllClients,hsIcalExportRoute,hsBalancePaid} from './hospitality-suite.js';
@@ -1976,17 +1978,13 @@ async function requireAdminSession(request, env){
   const token=auth.startsWith('Bearer ')?auth.slice(7):'';
   const [body, sig]=token.split('.');
   if(!body||!sig) return false;
-  if(await hmacSignB64(env, body)!==sig) return false;
+  if(!adminSafeEqual(await hmacSignB64(env, body), sig)) return false;
   let payload;
   try{ payload=JSON.parse(atob(body)); }catch(e){ return false; }
   return payload.role==='admin' && !!payload.exp && payload.exp>=Math.floor(Date.now()/1000);
 }
-async function handleAdminLogin(request, env){
-  if(!env.ADMIN_PASSCODE) return json({error:'Admin login is not configured on the server.'}, 500);
-  const {passcode}=await request.json().catch(()=>({}));
-  if(!passcode||passcode!==env.ADMIN_PASSCODE) return json({error:'Wrong passcode.'}, 401);
-  return json({session_token:await signAdminSession(env)});
-}
+// /admin/login lives in admin-console.js (named admin accounts + the master passcode).
+const ADMIN_CONSOLE_DEPS={json, hmacSignB64, SESSION_TTL_SECONDS, bhCost:bhCostForAdmin};
 async function handleAdminNocodbPassthrough(request, env, upstreamPath){
   if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
   const url=new URL(request.url);
@@ -56453,7 +56451,14 @@ export default {
     }
 
     let res;
+    // Admin console: who is calling and whether their admin role allows this call (admin-console.js).
+    let adminGuard=null;
     try{
+      if(url.pathname.startsWith('/admin/') && url.pathname!=='/admin/login') adminGuard=await adminConsoleGuard(request, env, url, ADMIN_CONSOLE_DEPS);
+      if(adminGuard?.deny) res=adminGuard.deny;
+      else if(adminConsoleOwnsPath(url.pathname)) res=await adminConsoleHandleRoute(request, env, ADMIN_CONSOLE_DEPS, url, adminGuard);
+    }catch(e){ res=json({error:e.message||'Internal error'}, 500); }
+    if(!res) try{
       if(url.pathname.startsWith('/healthcare/')||url.pathname.startsWith('/hc/book')) await hcEnsureOperationsSchema(env);
       if(url.pathname.startsWith('/pm/')) await pmEnsureAutomationSchema(env);
       if(url.pathname==='/health'){ res=json({
@@ -56900,7 +56905,6 @@ export default {
       else if(url.pathname.startsWith('/billing/razorpay/')||url.pathname.startsWith('/admin/razorpay/')||url.pathname.startsWith('/admin/billing/')||url.pathname==='/admin/api-status'){
         res=(await rzpHandleRoute(request, env, RZP_DEPS, url))||json({error:'Not found'}, 404);
       }
-      else if(url.pathname==='/admin/login' && request.method==='POST'){ res=await handleAdminLogin(request, env); }
       else if(url.pathname.startsWith('/admin/nocodb/')){ res=await handleAdminNocodbPassthrough(request, env, url.pathname.slice('/admin/nocodb/'.length)); }
       else if(url.pathname==='/admin/clients-billing' && request.method==='GET'){ res=await handleAdminClientsBilling(request, env); }
       // Leads on D1: which accounts are copied / copying / not started, what D1 can't answer yet,
@@ -57294,6 +57298,11 @@ export default {
     }catch(e){
       res=json({error:e.message||'Internal error'}, 500);
       await reportOpsError(env, `unhandled — ${request.method} ${url.pathname}`, e);
+    }
+    // Admin console: every admin change goes to the activity log (who, what, which client, result).
+    if(adminGuard?.who && adminShouldLog(request.method, url.pathname)){
+      const rec=adminActivityRecord(env, {who:adminGuard.who, method:request.method, path:url.pathname, url, bodyText:adminGuard.bodyText, status:res.status, ip:clientIp(request)});
+      if(ctx?.waitUntil) ctx.waitUntil(rec); else await rec;
     }
     // ⚡ Fast Leads: lead edits this request saved to D1 go on to NocoDB after the response.
     if(ldTakeDirty() && ctx?.waitUntil) ctx.waitUntil(ldDrain(env, LD_DEPS).catch(e=>console.error('[leads-d1] drain:', e?.message||e)));

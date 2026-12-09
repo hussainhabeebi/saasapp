@@ -36,6 +36,7 @@ async function login(page, extra = () => null) {
   await page.goto(adminUrl, { waitUntil: 'domcontentloaded' });
   await page.locator('#f-token').fill('pass');
   await page.locator('#btn-connect').click();
+  await page.locator('#nav-clients').click();
   await expect(page.locator('.client-card')).toHaveCount(3);
   return calls;
 }
@@ -61,7 +62,7 @@ test('health modal shows each check and can re-run them', async ({ page }) => {
   const calls = await login(page, (p) => p === '/admin/clients/health-run'
     ? { json: { ok: true, status: 'ok', checked_at: new Date().toISOString(), results: [{ key: 'whatsapp', label: 'WhatsApp (Meta)', category: 'integration', status: 'ok', detail: '+91 98' }] } }
     : null);
-  await page.locator('#card-1').getByRole('button', { name: '🩺 Health' }).click();
+  await page.locator('#card-1').getByRole('button', { name: 'Health', exact: true }).click();
   await expect(page.locator('#health-modal-body')).toContainText('Token expired');
   await page.locator('#health-run-one').click();
   await expect(page.locator('#health-modal-body')).toContainText('+91 98');
@@ -69,8 +70,8 @@ test('health modal shows each check and can re-run them', async ({ page }) => {
   await page.locator('#health-modal-close').click();
   await expect(page.locator('#card-1 .health-chip')).toContainText('Healthy');
 
-  page.once('dialog', (d) => d.accept());
   await page.locator('#cl-run-all').click();
+  await page.locator('#ui-dlg-ok').click();
   await expect.poll(() => calls.filter((c) => c.path === '/admin/clients/health-run').length).toBe(4);
 });
 
@@ -99,8 +100,8 @@ test('AI agents per client: card chip, quick Off/On, filter tile, dashboard bann
     return null;
   });
   await expect(page.locator('#card-2')).toContainText('Trial expired');
-  page.on('dialog', (d) => d.accept());
   await page.locator('#card-1 [data-ai-card]').click();
+  await page.locator('#ui-dlg-ok').click();
   await expect(page.locator('#card-1')).toContainText('AI agents off');
   expect(calls.find((c) => c.path === '/admin/ai-reply')?.body).toMatchObject({ client_id: 1, action: 'disable' });
   await page.locator('#cl-summary [data-quick="ai_off"]').click();
@@ -130,6 +131,7 @@ test('Alerts: shows the WhatsApp number, saves the sender, sends a test, lists p
     return { json: { ok: true, to: '+919744250000', sender_client_id: sender, sender_from_env: false, template: sender ? 'leadvyne_ops_alert' : '', client_template: sender ? 'leadvyne_client_health' : '', report_time: '08:00 UAE',
       recent: [{ client_id: 1, context: 'Chat send failed', message: 'HTTP 500', created_at: new Date().toISOString() }] } };
   });
+  await page.locator('#nav-tools').click();
   await page.locator('#cl-alerts').click();
   await expect(page.locator('#health-modal-body')).toContainText('+919744250000');
   await expect(page.locator('#health-modal-body')).toContainText('Chat send failed');
@@ -139,8 +141,8 @@ test('Alerts: shows the WhatsApp number, saves the sender, sends a test, lists p
   await expect.poll(() => sender).toBe(2);
   await expect(page.locator('#ops-templates')).toContainText('leadvyne_client_health');
   await expect(page.locator('#health-modal-body')).toContainText('08:00 UAE');
-  page.once('dialog', (d) => d.accept());
   await page.locator('#ops-report').click();
+  await page.locator('#ui-dlg-ok').click();
   await expect.poll(() => calls.some((c) => c.body?.action === 'report')).toBe(true);
   await page.locator('#ops-test').click();
   await expect.poll(() => calls.some((c) => c.path === '/admin/ops-alerts' && c.body?.action === 'test')).toBe(true);
@@ -149,6 +151,7 @@ test('Alerts: shows the WhatsApp number, saves the sender, sends a test, lists p
 test('Storage: shows NocoDB size per table, D1 today and the verdict', async ({ page }) => {
   await login(page, (p) => p === '/admin/storage-report' ? { json: { ok: true, at: new Date().toISOString(), totalBytes: 1.2e9, totalRows: 250000, growthBytes30: 90e6, d1Bytes: 300e6, monthsTo10GB: 94, verdict: 'Fits comfortably in one D1 database.', note: 'Sizes are estimates', errors: ['Old table: HTTP 500'],
     tables: [{ id: 'm1', title: 'Leads', rows: 200000, avgRowBytes: 5500, estBytes: 1.1e9, added30: 15000, biggestFields: [{ field: 'ConvHistory', avgBytes: 4200 }] }, { id: 'm2', title: 'Clients', rows: 120, avgRowBytes: 9000, estBytes: 1.08e6, added30: 4, biggestFields: [] }] } } : null);
+  await page.locator('#nav-tools').click();
   await page.locator('#cl-storage').click();
   await expect(page.locator('#st-summary')).toContainText('1.20 GB');
   await expect(page.locator('#st-summary')).toContainText('94 months');
@@ -164,6 +167,7 @@ test('Fast Leads: shows each account\'s copy state, copies one account now, retr
     outbox: [{ status: 'pending', op: 'create', n: 4 }, { status: 'failed', op: 'create', n: 2 }],
     failed: [{ lead_id: 10000616, client_id: 1, op: 'create', last_error: 'NocoDB 400: ERR_DATABASE_OP_FAILED' }] } }
     : p === '/admin/leads-d1-action' ? { json: { ok: true, note: 'Copied — 900 leads on Fast Leads' } } : null);
+  await page.locator('#nav-tools').click();
   await page.locator('#cl-fastleads').click();
   await expect(page.locator('#fl-summary')).toContainText('1 copied');
   await expect(page.locator('#fl-summary')).toContainText('4 waiting to reach NocoDB');
