@@ -627,7 +627,9 @@ document.getElementById('cl-storage').addEventListener('click', openStorageModal
 // ── ⚡ Fast Leads — every account's leads copied to D1 (rolled out automatically, 20 accounts at a
 // time, every 15 minutes) and the queue of copies to NocoDB. Backend: /admin/leads-d1-overview,
 // /admin/leads-d1-action (handleAdminLeadsD1Action in worker.js).
+let flCopyAllRunning = false;
 async function openFastLeadsModal() {
+  if (flCopyAllRunning) return;
   healthModalId = null;
   document.getElementById('health-modal-title').textContent = 'Fast Leads — leads on D1';
   const body = document.getElementById('health-modal-body');
@@ -649,7 +651,8 @@ async function openFastLeadsModal() {
       ${tile('waiting to reach NocoDB', num(obCount('pending')))}${tile('failed', num(obCount('failed')))}
     </div>
     <p class="muted small">Every account is switched on automatically: up to 20 accounts copy at a time, every 15 minutes, and the rollout pauses while NocoDB is struggling. <b>Copy now</b> copies the next 2,000 leads of one account straight away.</p>
-    <div class="filter-bar"><button class="btn-mini" id="fl-retry" ${obCount('failed') ? '' : 'disabled'}>Retry failed copies to NocoDB</button><button class="btn-mini" id="fl-reload">${icon('refresh')}Refresh</button></div>
+    <div class="filter-bar"><button class="btn-mini primary" id="fl-copy-all" ${accounts.some(a => a.state !== 'copied') ? '' : 'disabled'}>Copy all accounts</button><button class="btn-mini" id="fl-stop" style="display:none">Stop</button><button class="btn-mini" id="fl-retry" ${obCount('failed') ? '' : 'disabled'}>Retry failed copies to NocoDB</button><button class="btn-mini" id="fl-reload">${icon('refresh')}Refresh</button></div>
+    <div class="muted small" id="fl-progress" style="margin:.3rem 0"></div>
     <div class="modal-section-label">Accounts (${accounts.length})</div>
     <div style="overflow:auto"><table class="small" style="width:100%;border-collapse:collapse" id="fl-table">
       <thead><tr style="text-align:left"><th>Account</th><th>State</th><th style="text-align:right">Leads in D1</th><th>Last error</th><th></th></tr></thead>
@@ -657,6 +660,41 @@ async function openFastLeadsModal() {
     </table></div>
     ${(d.failed || []).length ? `<div class="modal-section-label">Latest failed copies to NocoDB</div>${d.failed.map(f => `<div class="check-row fail">${CHECK_ICON.fail}<div class="check-main"><b>Lead ${escHtml(String(f.lead_id))}</b> <span class="check-meta">${escHtml(name(f.client_id))} · ${escHtml(f.op)}</span><div class="muted small">${escHtml(f.last_error || '')}</div></div></div>`).join('')}` : ''}`;
   document.getElementById('fl-reload').addEventListener('click', openFastLeadsModal);
+  // Copy all: one account at a time, one request at a time (each copies up to 2,000 leads), until
+  // every account is copied — never every account at once, so NocoDB isn't flooded. Waits and tries
+  // again while NocoDB isn't answering; Stop ends it after the current request.
+  document.getElementById('fl-copy-all').addEventListener('click', async (ev) => {
+    const todo = accounts.filter(a => a.state !== 'copied').map(a => a.client_id);
+    if (!todo.length || !confirm(`Copy the leads of ${todo.length} account(s) to Fast Leads now? It runs one account at a time — keep this window open until it finishes.`)) return;
+    const prog = document.getElementById('fl-progress'), stop = document.getElementById('fl-stop');
+    let stopped = false; flCopyAllRunning = true;
+    stop.style.display = ''; stop.onclick = () => { stopped = true; prog.textContent = 'Stopping after the current request…'; };
+    ev.target.disabled = true;
+    const td = (cid, n) => body.querySelector(`#fl-table tr[data-cid="${cid}"] td:nth-child(${n})`);
+    const state = (cid, html) => { const c = td(cid, 2); if (c) c.innerHTML = html; };
+    let ok = 0, bad = 0;
+    for (let i = 0; i < todo.length && !stopped; i++) {
+      const cid = todo[i];
+      state(cid, '<span class="sdot warn"></span>Copying…');
+      let done = false, waits = 0;
+      for (let round = 0; round < 500 && !done && !stopped; round++) {
+        prog.textContent = `Account ${i + 1} of ${todo.length}: ${name(cid)} — copying…`;
+        try {
+          const r = await adminApi('/admin/leads-d1-action', { method: 'POST', body: { action: 'copy', client_id: cid } });
+          const c = td(cid, 3); if (c) c.textContent = num(r.leads);
+          if (r.done) done = true;
+          else if (r.last_error) { state(cid, '<span class="sdot fail"></span>' + escHtml(r.last_error)); break; }
+        } catch (e) {
+          if (/not answering/i.test(e.message) && waits < 20) { waits++; prog.textContent = `NocoDB isn't answering — waiting 30 s, then trying ${name(cid)} again (${waits}/20)…`; await new Promise(r => setTimeout(r, 30000)); continue; }
+          state(cid, '<span class="sdot fail"></span>' + escHtml(e.message)); break;
+        }
+      }
+      if (done) { ok++; state(cid, '<span class="sdot ok"></span>Copied'); } else if (!stopped) bad++;
+    }
+    flCopyAllRunning = false; stop.style.display = 'none';
+    showToast(stopped ? `Stopped — ${ok} account(s) copied` : `Done — ${ok} account(s) copied${bad ? `, ${bad} with errors` : ''}`, bad ? 'error' : undefined);
+    if (document.getElementById('fl-progress')) openFastLeadsModal();
+  });
   document.getElementById('fl-retry').addEventListener('click', async (ev) => {
     ev.target.disabled = true;
     try { const r = await adminApi('/admin/leads-d1-action', { method: 'POST', body: { action: 'retry' } }); showToast(r.note || 'Done'); openFastLeadsModal(); }

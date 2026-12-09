@@ -181,3 +181,23 @@ test('Fast Leads: shows each account\'s copy state, copies one account now, retr
   await page.locator('#fl-retry').click();
   await expect.poll(() => calls.some((c) => c.path === '/admin/leads-d1-action' && c.body?.action === 'retry')).toBe(true);
 });
+
+test('Fast Leads → Copy all: copies every account not yet copied, one request at a time, until each is done', async ({ page }) => {
+  const rounds = { 2: 0, 3: 0 };
+  const calls = await login(page, (p, b) => {
+    if (p === '/admin/leads-d1-overview') return { json: { copied: 1, copying: 1, not_started: 1,
+      accounts: [{ client_id: 1, state: 'copied', leads: 10 }, { client_id: 2, state: 'copying', leads: 100 }, { client_id: 3, state: 'not started', leads: 0 }], outbox: [], failed: [] } };
+    if (p === '/admin/leads-d1-action' && b?.action === 'copy') {
+      rounds[b.client_id]++;
+      return { json: { ok: true, done: b.client_id === 3 || rounds[2] >= 2, leads: 2000 * rounds[b.client_id] } };
+    }
+    return null;
+  });
+  await page.locator('#nav-tools').click();
+  await page.locator('#cl-fastleads').click();
+  page.on('dialog', (d) => d.accept());
+  await page.locator('#fl-copy-all').click();
+  await expect.poll(() => calls.filter((c) => c.path === '/admin/leads-d1-overview').length).toBeGreaterThan(1);
+  const copies = calls.filter((c) => c.path === '/admin/leads-d1-action').map((c) => c.body.client_id);
+  expect(copies).toEqual([2, 2, 3]);
+});
