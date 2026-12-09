@@ -1,64 +1,252 @@
-const CACHE = 'lv-v19';
+/* ── Leadvyne service worker ──
+   The light app (m.html) and Chats (chats.html, also inside m.html) work offline and update in the
+   background; every other page (the desktop dashboard…) behaves as before (network first, cache as
+   the offline fallback).
+
+   Light app + Chats:
+   • App files — cached on install and served from the cache at once (stale-while-revalidate): the
+     app opens instantly even with no connection, and the new version downloads in the background.
+     When a page changed, open pages get {type:'lv-update'} and show "New version — tap to refresh".
+   • Data — the Worker's GET answers (leads, chats, counts, session…) are kept per signed-in user
+     (key = URL + a hash of the session) and served when the network is down or slow (6 s), marked
+     x-lv-offline: 1. Searches and live deltas are not kept. Cleared on sign-out ({type:'lv-signout'}).
+   • Edits made offline — the page queues them in lv-outbox.js; Background Sync ('lv-outbox') sends
+     them when the phone is online again, even with the app closed (Android).
+   • Background refresh — Periodic Background Sync ('lv-refresh', installed app on Android) refreshes
+     the app files and the data kept for the signed-in user, so the next open — online or not — is
+     recent. Browsers decide how often (typically every few hours); iPhone has neither sync. */
+// The offline outbox. If it can't load, everything else (pages, caches, push alerts) still works.
+try { importScripts('lv-outbox.js'); } catch (e) { console.error('[sw] lv-outbox.js not loaded', e); }
+if (!self.LVOutbox) {
+  const none = () => Promise.resolve(null);
+  self.LVOutbox = { kvGet: none, kvSet: none, kvDel: none, clear: none, count: () => Promise.resolve(0), flush: () => Promise.resolve({ sent: 0, left: 0, failed: [] }) };
+}
+
+const CACHE = 'lv-v20';                  // pages/files of the rest of the site (as before)
+const SHELL = 'lv-shell-v1';             // light app + Chats files
+const DATA = 'lv-data-v1';               // the Worker's answers, per user
+const KEEP = [CACHE, SHELL, DATA];
 const OFFLINE_URL = '/offline.html';
-const ASSETS = [
-  OFFLINE_URL,
-  'https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js',
-  'https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap'
-];
+const API_ORIGIN = 'https://leadvyne-api-proxy.leadvyne.workers.dev';
+const SHELL_PAGES = ['/m.html', '/chats.html'];
+// Loaded by these pages from script (not in their HTML), so not found by scanning it.
+const SHELL_EXTRA = ['/offline.html', '/manifest.json', '/lv-outbox.js', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png',
+  '/call-score.js?v=8', '/staff-performance.js?v=1', '/followup-v3-bulk.js?v=1', '/vendor/jspdf/jspdf.umd.min.js', '/vendor/lamejs/lame.min.js'];
+const DATA_MAX = 250, API_WAIT_MS = 6000, WARM_MAX = 30;
+const abs = p => new URL(p, self.registration.scope).href;
+const isShellPath = p => SHELL_PAGES.includes(p);
+
+// Local scripts/styles a page's HTML refers to (src=/href=), as absolute URLs.
+function assetsOf(html, base) {
+  const out = new Set();
+  const re = /(?:src|href)="([^"#]+\.(?:js|css)(?:\?[^"]*)?)"/g;
+  let m;
+  while ((m = re.exec(html))) {
+    if (/^(https?:)?\/\//.test(m[1]) || m[1].includes('${')) continue;
+    try { out.add(new URL(m[1], base).href); } catch (e) {}
+  }
+  return [...out];
+}
+async function notify(msg) {
+  const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  wins.forEach(w => { try { w.postMessage(msg); } catch (e) {} });
+}
+// Fetch the shell pages and everything they load into SHELL. Says so when a page changed.
+async function warmShell({ announce = false } = {}) {
+  const c = await caches.open(SHELL);
+  let changed = false;
+  for (const p of SHELL_PAGES) {
+    try {
+      const res = await fetch(abs(p), { cache: 'no-cache' });
+      if (!res.ok) continue;
+      const html = await res.clone().text();
+      const old = await c.match(abs(p));
+      if (old && (await old.text()) !== html) changed = true;
+      await c.put(abs(p), res);
+      await Promise.all(assetsOf(html, abs(p)).map(u => c.match(u).then(hit => hit || fetch(u).then(r => r.ok && c.put(u, r))).catch(() => {})));
+    } catch (e) {}
+  }
+  await Promise.all(SHELL_EXTRA.map(p => c.match(abs(p)).then(hit => hit || fetch(abs(p)).then(r => r.ok && c.put(abs(p), r))).catch(() => {})));
+  if (changed && announce) await notify({ type: 'lv-update' });
+  return changed;
+}
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS).catch(()=>{})));
+  e.waitUntil(Promise.all([
+    caches.open(CACHE).then(c => c.addAll([OFFLINE_URL]).catch(() => {})),
+    warmShell().catch(() => {}),
+  ]));
   self.skipWaiting();
 });
-
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))));
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => !KEEP.includes(k)).map(k => caches.delete(k)))));
   self.clients.claim();
 });
 
-self.addEventListener('fetch', e => {
-  if (e.request.method !== 'GET') return;
+async function clientPath(e) {
+  try {
+    const id = e.clientId || e.resultingClientId;
+    const cl = id ? await self.clients.get(id) : null;
+    return cl ? new URL(cl.url).pathname : '';
+  } catch (err) { return ''; }
+}
+async function authKey(auth) {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(auth || '')));
+  return [...new Uint8Array(d)].slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+async function dataKey(req) {
+  const u = new URL(req.url);
+  u.searchParams.set('__lvu', await authKey(req.headers.get('Authorization')));
+  return u.href;
+}
+// Not kept: searches, live deltas, anything that isn't a plain read of what's on screen.
+const keepable = u => !/[?&](q|updated_since|since)=/.test(u.search) && !/\/(search|ai|send|upload|media)\b/.test(u.pathname);
+async function trimData(c) {
+  const keys = await c.keys();
+  for (let i = 0; i < keys.length - DATA_MAX; i++) await c.delete(keys[i]);
+}
+async function rememberWarm(url) {
+  try {
+    const list = (await LVOutbox.kvGet('warm')) || [];
+    const next = [url, ...list.filter(x => x !== url)].slice(0, WARM_MAX);
+    await LVOutbox.kvSet('warm', next);
+  } catch (e) {}
+}
+function offlineCopy(res) {
+  const h = new Headers(res.headers);
+  h.set('x-lv-offline', '1');
+  return res.blob().then(b => new Response(b, { status: res.status, statusText: res.statusText, headers: h }));
+}
+// Network first (≤ 6 s), the user's kept copy when offline or slow; the copy is refreshed either way.
+async function apiRead(e, req) {
+  const u = new URL(req.url);
+  const keep = keepable(u) && req.headers.get('Authorization');
+  const key = keep ? await dataKey(req) : null;
+  const c = await caches.open(DATA);
+  const net = fetch(req).then(async res => {
+    if (keep && res.ok && /json/.test(res.headers.get('content-type') || '')) {
+      const len = Number(res.headers.get('content-length') || 0);
+      if (!len || len < 3e6) { await c.put(key, res.clone()); trimData(c).catch(() => {}); rememberWarm(u.href).catch(() => {}); }
+    }
+    return res;
+  });
+  if (!keep) return net;
+  const cached = await c.match(key);
+  if (!cached) return net;
+  e.waitUntil(net.catch(() => {}));
+  const slow = new Promise(r => setTimeout(() => r(null), API_WAIT_MS));
+  const first = await Promise.race([net.catch(() => null), slow]);
+  return first || offlineCopy(cached);
+}
+// Cache first, refreshed in the background (the light app's files).
+async function shellRead(e, req, key) {
+  const c = await caches.open(SHELL);
+  const cached = await c.match(key || req, { ignoreSearch: !!key });
+  const net = fetch(req).then(res => {
+    if (res.ok && res.type !== 'opaque') {
+      if (key) res.clone().text().then(async html => {
+        const old = cached ? await cached.clone().text() : null;
+        // The body is already decoded: keep only the type (a copied Content-Encoding would corrupt it).
+        await c.put(key, new Response(html, { headers: { 'Content-Type': res.headers.get('content-type') || 'text/html; charset=utf-8' } }));
+        if (old !== null && old !== html) notify({ type: 'lv-update' });
+        assetsOf(html, key).forEach(u => c.match(u).then(hit => hit || fetch(u).then(r => r.ok && c.put(u, r))).catch(() => {}));
+      }).catch(() => {});
+      else c.put(req, res.clone()).catch(() => {});
+    }
+    return res;
+  });
+  if (cached) { e.waitUntil(net.catch(() => {})); return cached; }
+  return net.catch(() => (key ? caches.match(OFFLINE_URL) : Response.error()));
+}
 
-  if (e.request.mode === 'navigate') {
+self.addEventListener('fetch', e => {
+  const req = e.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+
+  if (req.mode === 'navigate') {
+    if (url.origin === self.location.origin && isShellPath(url.pathname)) {
+      e.respondWith(shellRead(e, req, abs(url.pathname)));
+      return;
+    }
     e.respondWith(
-      fetch(e.request)
+      fetch(req)
         .then(res => {
           const copy = res.clone();
-          caches.open(CACHE).then(c => c.put(e.request, copy)).catch(()=>{});
+          caches.open(CACHE).then(c => c.put(req, copy)).catch(() => {});
           return res;
         })
-        .catch(() => caches.match(e.request).then(cached => cached || caches.match(OFFLINE_URL)))
+        .catch(() => caches.match(req).then(cached => cached || caches.match(OFFLINE_URL)))
     );
     return;
   }
 
-  if (!['script', 'style', 'font', 'image'].includes(e.request.destination)) return;
+  // The Worker's answers for the light app and Chats.
+  if (url.origin === API_ORIGIN) {
+    e.respondWith(clientPath(e).then(p => (isShellPath(p) ? apiRead(e, req) : fetch(req))));
+    return;
+  }
 
-  // The app's own scripts and stylesheets (accounting-ledger.js, ads-report.js, …) keep their
-  // name across deploys, so cache-first served the copy from a phone's FIRST visit forever —
-  // a new page with old code. Network-first keeps them current; the cache is the offline
-  // fallback only. Versioned CDN files, fonts and images stay cache-first below.
-  const sameOrigin = new URL(e.request.url).origin === self.location.origin;
-  if (sameOrigin && (e.request.destination === 'script' || e.request.destination === 'style')) {
-    e.respondWith(
-      fetch(e.request)
+  if (!['script', 'style', 'font', 'image'].includes(req.destination)) return;
+  const sameOrigin = url.origin === self.location.origin;
+  if (sameOrigin && (req.destination === 'script' || req.destination === 'style')) {
+    e.respondWith(clientPath(e).then(p => {
+      // Light app / Chats: from the cache at once, refreshed in the background.
+      if (isShellPath(p)) return shellRead(e, req, null);
+      // Everything else: network first — scripts that keep their name across deploys must not be
+      // served stale from a first visit (the cache is the offline fallback only).
+      return fetch(req)
         .then(res => {
-          if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)).catch(()=>{}); }
+          if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)).catch(() => {}); }
           return res;
         })
-        .catch(() => caches.match(e.request))
-    );
+        .catch(() => caches.match(req));
+    }));
     return;
   }
 
   e.respondWith(
-    caches.match(e.request).then(cached => cached || fetch(e.request).then(res => {
+    caches.match(req).then(cached => cached || fetch(req).then(res => {
       const copy = res.clone();
-      caches.open(CACHE).then(c => c.put(e.request, copy)).catch(()=>{});
+      caches.open(CACHE).then(c => c.put(req, copy)).catch(() => {});
       return res;
     }).catch(() => cached))
   );
 });
+
+// ── messages from the pages ──
+self.addEventListener('message', e => {
+  const d = e.data || {};
+  if (d.type === 'lv-session' && d.token) e.waitUntil(LVOutbox.kvSet('session', { token: d.token, client: d.client || '', at: Date.now() }));
+  else if (d.type === 'lv-signout') e.waitUntil(Promise.all([caches.delete(DATA), LVOutbox.clear(), LVOutbox.kvDel('session'), LVOutbox.kvDel('warm')]));
+  else if (d.type === 'lv-flush') e.waitUntil(flushAndTell());
+  else if (d.type === 'lv-refresh-now') e.waitUntil(backgroundRefresh());
+});
+async function flushAndTell() {
+  const r = await LVOutbox.flush();
+  if (r.sent || r.failed.length) await notify({ type: 'lv-outbox', sent: r.sent, left: r.left, failed: r.failed });
+  return r;
+}
+// Refresh the app files and the signed-in user's kept data (most-used reads first).
+async function backgroundRefresh() {
+  await flushAndTell().catch(() => {});
+  await warmShell({ announce: true }).catch(() => {});
+  const s = await LVOutbox.kvGet('session');
+  const list = (await LVOutbox.kvGet('warm')) || [];
+  if (!s?.token || !list.length) return;
+  const auth = 'Bearer ' + s.token, c = await caches.open(DATA);
+  for (const href of list.slice(0, WARM_MAX)) {
+    try {
+      const req = new Request(href, { headers: { Authorization: auth } });
+      const res = await fetch(req);
+      if (res.status === 401) { await LVOutbox.kvDel('session'); return; }
+      if (res.ok && /json/.test(res.headers.get('content-type') || '')) await c.put(await dataKey(req), res);
+    } catch (e) { return; }   // offline again: stop
+  }
+  await notify({ type: 'lv-refreshed', at: Date.now() });
+}
+self.addEventListener('sync', e => { if (e.tag === 'lv-outbox') e.waitUntil(flushAndTell()); });
+self.addEventListener('periodicsync', e => { if (e.tag === 'lv-refresh') e.waitUntil(backgroundRefresh()); });
 
 // Inbox Pro alerts. Pushes arrive empty (no message text goes through the push service); the
 // service worker asks Leadvyne what to show for this device's subscription.

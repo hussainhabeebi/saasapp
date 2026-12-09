@@ -11,6 +11,8 @@
 <link rel="preconnect" href="https://leadvyne-api-proxy.leadvyne.workers.dev">
 <link rel="stylesheet" href="call-score.css?v=1">
 <script src="twa.js?v=2"></script>
+<!-- Offline: lead edits made with no connection wait here and are sent when it comes back (sw.js too) -->
+<script src="lv-outbox.js?v=1"></script>
 <!-- Leadvyne on a phone: Home · Chats · Leads · More, WhatsApp-style. dashboard.html sends phones here
      (see the script at the top of its <head>). This page is tiny and loads no libraries; Chats is
      chats.html in an iframe (same bridge as the dashboard's Chats tab, see chats.js), and every
@@ -77,6 +79,10 @@ html.ios-short{--sab:0px}.ios-short .thread-open #tabChats{bottom:0}
 .row.unread .nm{font-weight:800}.row.unread .pv{color:var(--ink)}.row.unread .tm{color:var(--green);font-weight:700}
 .bdg{min-width:20px;height:20px;border-radius:10px;background:var(--green);color:#fff;font-size:11.5px;font-weight:700;display:grid;place-items:center;padding:0 6px}
 .empty{padding:28px 16px;text-align:center;color:var(--muted);font-size:14px}
+/* Offline / new-version bars (top of the screen, above the tabs). */
+.netbar{position:fixed;left:0;right:0;top:0;z-index:60;padding:calc(6px + env(safe-area-inset-top)) 14px 6px;font-size:13px;font-weight:600;text-align:center;display:flex;gap:10px;align-items:center;justify-content:center}
+.netbar.off{background:#3a3f45;color:#fff}.netbar.upd{background:var(--blue,#0D9C93);color:#fff}
+.netbar button{background:rgba(255,255,255,.2);color:#fff;border-radius:10px;padding:5px 10px;font-weight:700;font-size:12.5px}
 /* Skeleton rows while data loads: the layout is there at once and nothing jumps when it arrives. */
 @keyframes skShimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
 .sk-list{padding:10px 14px}.sk-item{display:flex;gap:12px;align-items:center;padding:10px 0}
@@ -257,6 +263,8 @@ svg{display:block}
 <!-- After a call: how did it go? Saved to the lead's CallLog like the dashboard's Log Call. -->
 <section class="sheet hidden" id="callSheet" aria-label="Log call"></section>
 <div id="toast" class="toast hidden"></div>
+<div id="netBar" class="netbar off hidden" role="status" aria-live="polite"></div>
+<div id="updBar" class="netbar upd hidden" role="status"><span>✨ A new version of Leadvyne is ready</span><button onclick="location.reload()">Refresh</button></div>
 <div id="mSelBar" class="msel hidden" role="region" aria-label="Selected leads"></div>
 <script>
 'use strict';
@@ -304,7 +312,22 @@ try{clientId=localStorage.getItem('lv_cid')||'';sessionToken=localStorage.getIte
 // Not signed in (or the session is gone): the full dashboard owns sign-in.
 if(!clientId||!sessionToken)location.replace('dashboard.html?full=1');
 const homeKey=`lv_m_home_${clientId}`;
-async function apiSend(path,method,body){const r=await fetch(WORKER+path,{method,headers:{Authorization:'Bearer '+sessionToken,'Content-Type':'application/json'},body:JSON.stringify(body)});if(r.status===401){location.replace('dashboard.html?full=1');throw new Error('signed out')}const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'HTTP '+r.status);return d}
+// Lead edits with no connection: queued on this phone (lv-outbox.js) and sent when it's back — by
+// this page, or by the service worker's Background Sync with the app closed (Android). Returns
+// {queued:true}; the screen updates as if saved and the top bar counts what's waiting.
+async function apiSend(path,method,body,opts={}){
+ if(window.LVOutbox&&LVOutbox.queueable(path,method)&&navigator.onLine===false)return queueEdit(path,method,body,opts);
+ try{return await apiSendNow(path,method,body)}
+ catch(e){if(window.LVOutbox&&LVOutbox.queueable(path,method)&&LVOutbox.isNetworkError(e))return queueEdit(path,method,body,opts);throw e}
+}
+async function queueEdit(path,method,body,opts){
+ await LVOutbox.add({worker:WORKER,path,method,auth:'Bearer '+sessionToken,body,appendCall:opts.appendCall||null,label:opts.label||''});
+ queuedAt=Date.now();
+ try{const reg=await navigator.serviceWorker?.ready;await reg?.sync?.register('lv-outbox')}catch{}
+ renderNetBar();return {queued:true};
+}
+let queuedAt=0;
+async function apiSendNow(path,method,body){const r=await fetch(WORKER+path,{method,headers:{Authorization:'Bearer '+sessionToken,'Content-Type':'application/json'},body:JSON.stringify(body)});if(r.status===401){location.replace('dashboard.html?full=1');throw new Error('signed out')}const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'HTTP '+r.status);return d}
 async function api(path){const r=await fetch(WORKER+path,{headers:{Authorization:'Bearer '+sessionToken}});if(r.status===401){location.replace('dashboard.html?full=1');throw new Error('signed out')}const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'HTTP '+r.status);return d}
 let recoverBusy=false;
 async function recoverMissed(){
@@ -318,7 +341,7 @@ async function recoverMissed(){
  if(last?.nocodb_down)m+='\n\nThe database is slow right now — the rest will be added automatically. Press again in a few minutes.';else if(last?.more)m+='\n\nPress again for the rest.';
  alert(m);if(tot.created||tot.chats){try{loadHome(true)}catch{}try{loadLeads(true)}catch{}}
 }
-function toast(t){const el=$('toast');el.textContent=t;el.classList.remove('hidden');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.add('hidden'),2600)}
+function toast(t){const el=$('toast');if(Date.now()-queuedAt<2000&&!/offline/i.test(t))t+=' · saved offline, syncs when you\'re online';el.textContent=t;el.classList.remove('hidden');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.add('hidden'),2600)}
 function openCrm(page){location.href='dashboard.html?full=1'+(page?'&page='+encodeURIComponent(page):'')}
 
 // ── Tabs. Phone Back: chat → chat list → Home → leave, like WhatsApp. ─────────────────────────
@@ -477,6 +500,9 @@ function loadLeads(force){
  leadsLoading=(async()=>{
   try{
    const [rows]=await Promise.all([fetchLeadRows(),loadEcomOrderPhones(),mtgLoadArenaEvents(),ensureCrmScripts().catch(()=>{})]);
+   // Edits still waiting to sync (made offline) win over the copy just loaded — offline that copy
+   // is the saved one from before the edit.
+   try{const pend=window.LVOutbox?await LVOutbox.all():[];for(const it of pend){const row=rows.find(r=>String(r.Id)===String(it.body?.Id));if(!row)continue;const{Id,...f}=it.body;Object.assign(row,f);if(it.appendCall)row.CallLog=LVOutbox.mergeCall(row.CallLog,it.appendCall)}}catch{}
    // Personal chats and staff (dashboard.html markLeadPersonal) aren't leads: kept out of every list
    // and count here, like the dashboard does.
    allLeads=rows.filter(l=>!personalKind(l));leadsAt=Date.now();
@@ -764,7 +790,7 @@ async function saveCall(){
   await claimIfUnowned(l,'Call log');
   let calls;try{calls=parseCallLog((await api(`${leadsUrl()}/${l.Id}?fields=CallLog`))?.CallLog)}catch{calls=parseCallLog(l.CallLog)}
   calls.unshift(entry);const log=JSON.stringify(calls);
-  await apiSend(leadsUrl(),'PATCH',{Id:l.Id,CallLog:log});
+  await apiSend(leadsUrl(),'PATCH',{Id:l.Id,CallLog:log},{appendCall:entry,label:'Call log'});
   l.CallLog=log;delete l._called;delete l._last;
   try{localStorage.removeItem(callKey())}catch{}
   closeSheets();toast('Call saved ✓');
@@ -778,6 +804,7 @@ async function saveCall(){
 async function noAnswerFollowUp(l){
  const phone=String(l.Phone||'').replace(/[^0-9]/g,'');if(!phone)return;
  const name=String(l.Name||'there').split(' ')[0];
+ if(navigator.onLine===false){toast('📴 Offline — the WhatsApp follow-up needs internet and was not sent');return}
  try{await apiSend('/wa/send','POST',{phone,text:`Hi ${name}, we tried reaching you just now but couldn't connect. We'll try again soon — or feel free to call us back anytime! 😊`,inbox_id:l.InboxId||undefined});toast('💬 WhatsApp follow-up sent')}
  catch(e){toast('WhatsApp follow-up not sent: '+e.message)}
 }
@@ -874,7 +901,42 @@ if(clientId&&sessionToken){
  setInterval(()=>{if(!document.hidden&&(cur==='home'||cur==='leads'))loadLeads()},180000);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&cur==='home')loadHome()});
 }
-if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+// ── Offline ──────────────────────────────────────────────────────────────────────────────────────
+// The service worker (sw.js) keeps this app and its data on the phone; this shows the state, sends
+// queued edits when the connection is back, and asks for background refresh (installed app, Android).
+async function renderNetBar(){
+ const bar=$('netBar');if(!bar)return;
+ const n=window.LVOutbox?await LVOutbox.count():0, off=navigator.onLine===false;
+ if(!off&&!n){bar.classList.add('hidden');return}
+ bar.innerHTML=off?`📴 Offline — showing saved data${n?` · ${n} change${n>1?'s':''} waiting`:''}`:`⏳ ${n} change${n>1?'s':''} waiting to sync <button onclick="flushOutbox(true)">Sync now</button>`;
+ bar.classList.remove('hidden');
+}
+async function flushOutbox(loud){
+ if(!window.LVOutbox||navigator.onLine===false){renderNetBar();return}
+ const r=await LVOutbox.flush();
+ if(r.sent){toast(`✓ ${r.sent} offline change${r.sent>1?'s':''} synced`);loadLeads()}
+ if(r.failed.length)toast(`⚠️ ${r.failed.length} offline change${r.failed.length>1?'s were':' was'} not accepted (${r.failed.map(f=>f.label||'lead edit').join(', ')})`);
+ else if(loud&&!r.sent&&r.left)toast('Still can\'t reach the server — will keep trying');
+ renderNetBar();
+}
+addEventListener('online',()=>{renderNetBar();flushOutbox();if(clientId&&sessionToken){loadHome();loadLeads()}});
+addEventListener('offline',renderNetBar);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)flushOutbox()});
+renderNetBar();if(navigator.onLine!==false)setTimeout(flushOutbox,1500);
+if('serviceWorker'in navigator){
+ navigator.serviceWorker.addEventListener('message',e=>{
+  const d=e.data||{};
+  if(d.type==='lv-update')$('updBar')?.classList.remove('hidden');
+  else if(d.type==='lv-outbox'){if(d.sent){toast(`✓ ${d.sent} offline change${d.sent>1?'s':''} synced`);loadLeads()}renderNetBar()}
+  else if(d.type==='lv-refreshed'&&!document.hidden)loadLeads();
+ });
+ navigator.serviceWorker.register('sw.js').then(async reg=>{
+  const sw=reg.active||(await navigator.serviceWorker.ready).active;
+  if(clientId&&sessionToken)sw?.postMessage({type:'lv-session',token:sessionToken,client:clientId});
+  // Background refresh while the app is closed (installed app on Android; the browser picks the timing).
+  try{const st=await navigator.permissions.query({name:'periodic-background-sync'});if(st.state==='granted'&&reg.periodicSync)await reg.periodicSync.register('lv-refresh',{minInterval:3*3600e3})}catch{}
+ }).catch(()=>{});
+}
 </script>
 </body>
 </html>
