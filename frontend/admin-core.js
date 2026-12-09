@@ -284,7 +284,7 @@ async function toggleAiAgents(clientId, turnOn) {
 function renderClientSummary() {
   const n = (f) => allClients.filter(f).length;
   const tiles = [
-    ['Total', allClients.length, ''],
+    ['All clients', allClients.length, 'all'],
     ['Active', n(isActiveClient), 'active'],
     ['Suspended', n(c => !isActiveClient(c)), 'suspended'],
     ['AI agents off', n(isAiOff), 'ai_off'],
@@ -297,11 +297,12 @@ function renderClientSummary() {
     ...(typeof auOnboarding === 'function' ? [['Setup not finished', n(c => { const o = auOnboarding(c); return o.done < o.total; }), 'onboarding']] : []),
   ];
   document.getElementById('cl-summary').innerHTML = tiles.map(([label, v, key]) =>
-    `<button class="kpi kpi-btn ${key && clientFilterKey() === key ? 'on' : ''}" ${key ? `data-quick="${key}"` : 'disabled'}><div class="kpi-label">${label}</div><div class="kpi-value">${v}</div></button>`).join('');
+    `<button class="kpi kpi-btn ${key && (clientFilterKey() || 'all') === key ? 'on' : ''} ${v ? '' : 'zero'} ${key.startsWith('h-') ? 'dot ' + key : ''}" ${key ? `data-quick="${key}"` : 'disabled'}><div class="kpi-label">${label}</div><div class="kpi-value">${v}</div></button>`).join('');
   document.querySelectorAll('#cl-summary [data-quick]').forEach(b => b.addEventListener('click', () => {
     const k = b.dataset.quick;
     const st = document.getElementById('cl-status'), hf = document.getElementById('cl-health');
-    if (['active', 'suspended', 'ai_off', 'trial_expired', 'onboarding'].includes(k)) { st.value = st.value === k ? '' : k; hf.value = ''; }
+    if (k === 'all') { st.value = ''; hf.value = ''; }
+    else if (['active', 'suspended', 'ai_off', 'trial_expired', 'onboarding'].includes(k)) { st.value = st.value === k ? '' : k; hf.value = ''; }
     else { const h = k.slice(2); hf.value = hf.value === h ? '' : h; st.value = ''; }
     renderClientsView();
   }));
@@ -821,6 +822,7 @@ async function toggleStatus(clientId, action) {
       attachCardListeners();
       document.getElementById(`msgs-${clientId}`) && null; // keep stats if in DOM
     }
+    else renderClientsView(); // table view (or the card is not on screen)
     showToast(action === 'suspend' ? 'Client suspended' : 'Client activated', 'success');
     if (typeof apOnClientsChanged === 'function') apOnClientsChanged();
   } catch(e) {

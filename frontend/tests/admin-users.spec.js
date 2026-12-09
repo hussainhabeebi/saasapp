@@ -43,7 +43,7 @@ async function login(page) {
     return route.fulfill({ json: { ok: true } });
   });
   await page.goto(adminUrl, { waitUntil: 'domcontentloaded' });
-  await page.evaluate(() => localStorage.removeItem('admin_clients_view'));
+  await page.evaluate(() => localStorage.setItem('admin_clients_view', 'cards')); // these tests start from the cards
   await page.locator('#f-token').fill('pass');
   await page.locator('#btn-connect').click();
   await page.locator('#nav-clients').click();
@@ -86,6 +86,8 @@ test('table view lists owner email, sign-up date and user count; remembered', as
   await page.locator('#cl-view [data-view="table"]').click();
   await expect(page.locator('.au-clients-table tbody tr')).toHaveCount(2);
   await expect(page.locator('#row-1')).toContainText('moulavi@aiingo.com');
+  await page.locator('#ct-cols-btn').click(); // Signed up is an optional column
+  await page.locator('#ct-cols [data-col="signup"]').check();
   await expect(page.locator('#row-1')).toContainText('1 Mar 2026');
   await expect(page.locator('#row-1 [data-users]')).toContainText('2');
   await page.locator('#row-1 [data-users]').click();
