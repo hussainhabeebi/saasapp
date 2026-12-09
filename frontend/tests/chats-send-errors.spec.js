@@ -19,7 +19,7 @@ const RAW = "Unsupported post request. Object with ID '231745710012661' does not
 const DETAIL = { kind: 'connection', title: 'WhatsApp number disconnected from Leadvyne', fix: 'Open Settings → Channels and press “Re-detect credentials”.', action: 'reconnect', fallback: true, code: 100, subcode: 33, raw: RAW };
 const ALERT = { title: DETAIL.title, fix: DETAIL.fix, action: 'reconnect', raw: RAW, code: 100, subcode: 33, since: Date.now() - 120000, count: 2 };
 
-async function open(page, { send, alert = null, recheck = null } = {}) {
+async function open(page, { send, alert = null, recheck = null, messages = MESSAGES, extra = null } = {}) {
   const calls = { send: [], health: 0, recheck: 0 };
   const state = { alert };
   await page.route('**/*', async (route) => {
@@ -28,15 +28,16 @@ async function open(page, { send, alert = null, recheck = null } = {}) {
     if (url.protocol === 'file:') return route.continue();
     if (url.pathname.endsWith('/session/me')) return route.fulfill({ json: { email: 'owner@x.test', client: { authentik_email: 'owner@x.test' } } });
     if (/\/nocodb\/api\/v2\/tables\/[^/]+\/records$/.test(url.pathname)) return route.fulfill({ json: { list: [LEAD] } });
-    if (url.pathname.endsWith('/chat/messages')) return route.fulfill({ json: { messages: MESSAGES } });
+    if (url.pathname.endsWith('/chat/messages')) return route.fulfill({ json: { messages } });
     if (url.pathname.endsWith('/chat/wa-health/recheck')) { calls.recheck++; state.alert = recheck ? recheck(state.alert) : state.alert; return route.fulfill({ json: { ok: true, alert: state.alert } }); }
     if (url.pathname.endsWith('/chat/wa-health')) { calls.health++; return route.fulfill({ json: { ok: true, alert: state.alert } }); }
     if (url.pathname.endsWith('/chat/send')) { calls.send.push(req.postDataJSON()); return send(route, calls.send.length); }
+    if (extra) { const done = await extra(route, url, calls); if (done) return; }
     return route.abort();
   });
   await page.goto(chatsUrl, { waitUntil: 'domcontentloaded' });
   await page.locator('#list .contact', { hasText: 'Asha' }).click();
-  await expect(page.locator('#thread .bubble-row')).toHaveCount(1);
+  await expect(page.locator('#thread .bubble-row')).toHaveCount(messages.length);
   return { calls, state };
 }
 const sendText = async (page, text) => { await page.locator('#msg').fill(text); await page.locator('#msg').press('Enter'); };
@@ -103,4 +104,78 @@ test('a reply that went out through Chatwoot says so', async ({ page }) => {
   const row = page.locator('#thread .bubble.out', { hasText: 'Backup route' });
   await expect(row.locator('.tick')).toBeVisible();
   await expect(row.locator('.via-note')).toContainText('Sent via Chatwoot (backup route)');
+});
+
+// A reply WhatsApp accepted and then reported as not delivered (the receipt's ⚠): the server sends
+// the reason with the message; the bubble says it, and Retry sends the text again as a new message.
+const RECEIPT_FAILED = [
+  { role: 'user', content: 'Need visa', ts: minsAgo(30) },
+  { role: 'assistant', content: 'Your visa form is ready', ts: minsAgo(20), sender_type: 'agent', status: 'failed', error: 'Message undeliverable (#131026)',
+    error_detail: { kind: 'customer', title: "Number can't receive this message", fix: 'The number is not on WhatsApp, or is on an old WhatsApp version.', action: 'check_number', raw: 'Message undeliverable · (code 131026)' } },
+];
+test('a reply reported as not delivered shows why, and Retry sends it again once', async ({ page }) => {
+  await page.addInitScript(() => localStorage.removeItem('lv_chat_resent'));
+  const { calls } = await open(page, { messages: RECEIPT_FAILED, send: route => route.fulfill({ json: { ok: true, data: {} } }) });
+  const failed = page.locator('#thread .bubble.out', { hasText: 'Your visa form is ready' }).first();
+  const why = failed.locator('.fail-why');
+  await expect(why).toContainText("Number can't receive this message");
+  await expect(why.locator('.fail-fix')).toContainText('not on WhatsApp');
+  await why.locator('.fail-det summary').click();
+  await expect(why.locator('.fail-det code')).toContainText('code 131026');
+  await why.locator('.fail-acts button', { hasText: 'Retry' }).click();
+  await expect(page.locator('#thread .bubble.out', { hasText: 'Your visa form is ready' })).toHaveCount(2);
+  expect(calls.send).toHaveLength(1);
+  expect(calls.send[0].text).toBe('Your visa form is ready');
+  await expect(why).toContainText('Sent again below');
+  await expect(why.locator('.fail-acts button', { hasText: 'Retry' })).toHaveCount(0);
+});
+
+test('a ⚠ with no reason from WhatsApp still explains and offers Retry', async ({ page }) => {
+  const msgs = [RECEIPT_FAILED[0], { ...RECEIPT_FAILED[1], error: '', error_detail: undefined }];
+  await open(page, { messages: msgs, send: route => route.fulfill({ json: { ok: true, data: {} } }) });
+  const why = page.locator('#thread .fail-why');
+  await expect(why).toContainText('WhatsApp did not say why');
+  await expect(why.locator('.fail-acts button', { hasText: 'Retry' })).toBeVisible();
+});
+
+test('Retry on an undelivered voice note uploads the same recording again', async ({ page }) => {
+  await page.addInitScript(() => localStorage.removeItem('lv_chat_resent'));
+  const voice = { role: 'assistant', content: '', ts: minsAgo(20), sender_type: 'agent', status: 'failed', error: 'Media upload error (#131053)',
+    attachment: { kind: 'voice', url: 'https://media.example.test/v/abc.ogg', name: 'Voice message', duration: 4 },
+    error_detail: { kind: 'media', title: 'File could not be uploaded', fix: 'voice notes must be OGG/Opus, MP3, AAC or M4A', action: '', raw: 'Media upload error · (code 131053)' } };
+  const { calls } = await open(page, {
+    messages: [RECEIPT_FAILED[0], voice],
+    send: route => route.fulfill({ json: { ok: true } }),
+    extra: async (route, url, calls) => {
+      if (url.hostname === 'media.example.test') { await route.fulfill({ body: Buffer.from('OggS-fake'), headers: { 'Content-Type': 'audio/ogg', 'Access-Control-Allow-Origin': '*' } }); return true; }
+      if (url.pathname.endsWith('/quote/send')) { calls.upload = (calls.upload || 0) + 1; calls.uploadBody = route.request().postData() || ''; await route.fulfill({ json: { ok: true, data: {} } }); return true; }
+      return false;
+    },
+  });
+  const why = page.locator('#thread .fail-why');
+  await expect(why).toContainText('File could not be uploaded');
+  await why.locator('.fail-acts button', { hasText: 'Retry' }).click();
+  await expect(page.locator('#thread .bubble.out .vp')).toHaveCount(2);
+  await expect.poll(() => calls.upload).toBe(1);
+  expect(calls.uploadBody).toContain('name="kind"');
+  expect(calls.uploadBody).toContain('voice');
+  expect(calls.send).toHaveLength(0);
+});
+
+// WhatsApp's 24-hour window is per business number: with two numbers, a reply goes from the one the
+// customer last wrote to (`reply`), not the lead's first number (`current`).
+test('with two numbers, a reply defaults to the number the customer last wrote to', async ({ page }) => {
+  const nums = { ok: true, current: '3', reply: '9', numbers: [
+    { inbox_id: '3', phone: '+971529319100', current: true, reply: false },
+    { inbox_id: '9', phone: '+971500005725', current: false, reply: true }] };
+  const { calls } = await open(page, {
+    send: route => route.fulfill({ json: { ok: true, data: {} } }),
+    extra: async (route, url) => { if (url.pathname.endsWith('/chat/numbers')) { await route.fulfill({ json: nums }); return true; } return false; },
+  });
+  const pick = page.locator('#fromNum select');
+  await expect(pick).toHaveValue('9');
+  await expect(pick.locator('option[value="9"]')).toContainText('customer wrote here last');
+  await sendText(page, 'hi');
+  await expect.poll(() => calls.send.length).toBe(1);
+  expect(calls.send[0].inbox_id).toBe('9');
 });

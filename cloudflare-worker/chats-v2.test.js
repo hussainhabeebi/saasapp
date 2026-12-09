@@ -203,6 +203,42 @@ describe('delivery ticks', ()=>{
     assert.equal(t.messages.at(-1).status, 'read');
     assert.equal(t.messages[0].status, undefined);
   });
+  test('a failed receipt keeps WhatsApp\'s reason; the thread explains it; a later delivery clears it', async()=>{
+    await insertMsg(54, {role:'user', content:'hi', ts:T('10:00')});
+    const r=db.prepare(`INSERT INTO lead_messages (lead_id, client_id, role, content, attachment, reply_to, ts, sender_type, kind, cw_id, status) VALUES (54,?,'assistant','Late reply','{}','{}',?,'agent','text',960,'sent')`).run(CID, T('10:01'));
+    await chatsV2AfterInsert(env, 54, CID, {role:'assistant', sender_type:'agent', content:'Late reply', ts:T('10:01')}, Number(r.lastInsertRowid));
+    // The ⚠ arrives first without a reason: the bubble still says something useful.
+    assert.equal(await chatsV2MessageStatus(env, CID, {cwId:960, status:'failed'}), 54);
+    let m=(await chatsV2Thread(env, 54, {})).messages.at(-1);
+    assert.equal(m.status, 'failed'); assert.equal(m.error, '');
+    assert.equal(m.error_detail.title, 'WhatsApp did not say why');
+    // The reason comes in on a second receipt (status unchanged): saved, and the chat is refreshed.
+    sent=[];
+    assert.equal(await chatsV2MessageStatus(env, CID, {cwId:960, status:'failed', error:'Re-engagement message (#131047)'}, {broadcast:deps().broadcast}), 54);
+    assert.equal(sent.length, 1);
+    m=(await chatsV2Thread(env, 54, {})).messages.at(-1);
+    assert.equal(m.error, 'Re-engagement message (#131047)');
+    assert.equal(m.error_detail.title, '24-hour window closed');
+    assert.equal(m.error_detail.action, 'template');
+    // Same receipt again: nothing new.
+    assert.equal(await chatsV2MessageStatus(env, CID, {cwId:960, status:'failed', error:'Re-engagement message (#131047)'}), null);
+    // Delivered after all (Meta retried): the reason goes with the ⚠.
+    assert.equal(await chatsV2MessageStatus(env, CID, {cwId:960, status:'delivered'}), 54);
+    m=(await chatsV2Thread(env, 54, {})).messages.at(-1);
+    assert.equal(m.status, 'delivered'); assert.equal(m.error, undefined); assert.equal(m.error_detail, undefined);
+    assert.equal(db.prepare(`SELECT error FROM lead_messages WHERE cw_id=960`).get().error, '');
+  });
+  test('the poll picks up Chatwoot\'s external_error for a failed reply', async()=>{
+    const now=Date.now(), iso=ms=>new Date(ms).toISOString();
+    await insertMsg(55, {role:'user', content:'hi', ts:iso(now-120e3)});
+    db.prepare(`UPDATE conversations SET conv_id='89' WHERE lead_id=55`).run();
+    db.prepare(`INSERT INTO lead_messages (lead_id, client_id, role, content, attachment, reply_to, ts, sender_type, kind, cw_id, status) VALUES (55,?,'assistant','Voice','{}','{}',?,'agent','text',970,'sent')`).run(CID, iso(now-60e3));
+    const d={cwMessages:async()=>[{id:970, message_type:1, content:'Voice', status:'failed', content_attributes:{external_error:'131053: Media upload error'}}]};
+    assert.equal(await chatsV2PollStatuses(env, d, CLIENT, CID, row(55), now), 1);
+    const m=(await chatsV2Thread(env, 55, {})).messages.at(-1);
+    assert.equal(m.error, 'Media upload error (#131053)');
+    assert.equal(m.error_detail.title, 'File could not be uploaded');
+  });
   test('a bot reply saved before its id was known is linked by conversation and text', async()=>{
     await insertMsg(52, {role:'user', content:'price?', ts:new Date(Date.now()-60e3).toISOString()});
     db.prepare(`UPDATE conversations SET conv_id='77' WHERE lead_id=52`).run();

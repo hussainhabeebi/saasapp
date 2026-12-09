@@ -1,5 +1,10 @@
 /* Settings → Integrations → 🤖 Bot Health Card (below 🩺 Health Check).
-   Reads GET /health/bot-card and shows, for a chatbot account:
+   Reads GET /health/bot-card and shows, for a chatbot account (laid out as a client-ready report):
+     • grade ring with the two halves of the score, and "Path to grade B" — what has to move
+     • "Fix these first": each problem with Why / Example / Fix, a one-click fix and Test in chat tester
+     • ⏱ Reply speed: a gauge for the typical reply time and the last 10 replies, each split into
+       getting ready / AI / sending, with the reason it took that long and how to make it faster
+     • Bot switches and Setup checks (to fix, optional, passing)
      • the bot's health score and grade (A+ … F), its test hours (minimum for a grade), affected
        hours and healthy-hours share, with a 7-day strip
      • every problem kind found in the last 7 days (repeated answers, robotic wording, asked twice,
@@ -48,76 +53,282 @@
     finally{ S.loading=false; render(); }
   }
 
-  const box=(title, body, extra='')=>`<div style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:10px;background:var(--card)">
-    <div style="display:flex;align-items:center;gap:8px;font-weight:700;margin-bottom:6px">${title}<span style="margin-left:auto;font-weight:400">${extra}</span></div>${body}</div>`;
-  const tile=(label, value, sub='', color='')=>`<div style="flex:1;min-width:120px;border:1px solid var(--line);border-radius:10px;padding:8px 10px">
-    <div style="font-size:11px;color:var(--muted)">${label}</div><div style="font-size:20px;font-weight:800;${color?`color:${color}`:''}">${value}</div>${sub?`<div style="font-size:11px;color:var(--muted)">${sub}</div>`:''}</div>`;
-  const btn=(attr, label, muted=false)=>`<button type="button" class="save-btn" ${attr} style="padding:4px 10px;font-size:12px;${muted?'background:var(--muted)':''}">${label}</button>`;
+  // ── Look: one stylesheet, injected once (works in light and dark: surfaces use the dashboard vars) ──
+  const CSS=`
+  #botHealthCard{--bh-teal:#0f766e;--bh-teal-soft:#e6f4f1;--bh-red:#b42318;--bh-red-soft:#fdece9;--bh-amber:#b45309;--bh-amber-soft:#fef3e2;--bh-green:#15803d;--bh-ink:#0f1f1d}
+  #botHealthCard .bh-card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin-bottom:14px}
+  #botHealthCard .bh-h{font-size:15px;font-weight:800;margin:0 0 10px;display:flex;align-items:center;gap:8px}
+  #botHealthCard .bh-h small{margin-left:auto;font-weight:400;font-size:12px;color:var(--muted)}
+  #botHealthCard .bh-top{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px}
+  @media(max-width:860px){#botHealthCard .bh-top,#botHealthCard .bh-two{grid-template-columns:1fr}}
+  #botHealthCard .bh-ring{width:96px;height:96px;flex:none;border-radius:50%;border:6px solid currentColor;display:flex;flex-direction:column;align-items:center;justify-content:center}
+  #botHealthCard .bh-ring b{font-size:34px;line-height:1;font-weight:900}
+  #botHealthCard .bh-ring span{font-size:12px;color:var(--muted);margin-top:2px}
+  #botHealthCard .bh-bar{height:6px;border-radius:6px;background:var(--line);overflow:hidden;margin:4px 0 10px}
+  #botHealthCard .bh-bar i{display:block;height:100%;border-radius:6px}
+  #botHealthCard .bh-row{display:flex;justify-content:space-between;font-size:12px;color:var(--muted)}
+  #botHealthCard .bh-row b{color:inherit}
+  #botHealthCard .bh-path{background:var(--bh-ink);color:#e7f1ef;border-radius:14px;padding:18px 20px}
+  #botHealthCard .bh-path .bh-k{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#8fd3c7;font-weight:700}
+  #botHealthCard .bh-path h3{font-size:16px;line-height:1.35;margin:8px 0 12px;color:#fff}
+  #botHealthCard .bh-path ol{list-style:none;margin:0;padding:0;display:grid;gap:8px;font-size:13px}
+  #botHealthCard .bh-path li{display:flex;gap:10px;align-items:flex-start}
+  #botHealthCard .bh-path li i{font-style:normal;flex:none;width:20px;height:20px;border-radius:50%;background:#24403c;font-size:11px;display:flex;align-items:center;justify-content:center}
+  #botHealthCard .bh-sec{display:flex;align-items:baseline;gap:8px;margin:4px 2px 10px}
+  #botHealthCard .bh-sec h2{font-size:17px;font-weight:800;margin:0}
+  #botHealthCard .bh-sec small{margin-left:auto;color:var(--muted);font-size:12px}
+  #botHealthCard .bh-prob{display:grid;grid-template-columns:34px 1fr 190px;gap:14px;align-items:start}
+  @media(max-width:720px){#botHealthCard .bh-prob{grid-template-columns:34px 1fr}#botHealthCard .bh-prob .bh-acts{grid-column:2}}
+  #botHealthCard .bh-num{width:30px;height:30px;border-radius:50%;background:var(--bh-red-soft);color:var(--bh-red);font-weight:800;display:flex;align-items:center;justify-content:center}
+  #botHealthCard .bh-chip{display:inline-block;font-size:11px;padding:2px 8px;border-radius:999px;background:var(--bh-red-soft);color:var(--bh-red);font-weight:600;white-space:nowrap}
+  #botHealthCard .bh-chip.ok{background:var(--bh-teal-soft);color:var(--bh-teal)}
+  #botHealthCard .bh-chip.amber{background:var(--bh-amber-soft);color:var(--bh-amber)}
+  #botHealthCard .bh-chip.gray{background:var(--line);color:var(--muted)}
+  #botHealthCard .bh-kv{display:grid;grid-template-columns:84px 1fr;gap:4px 12px;font-size:13px;margin-top:8px}
+  #botHealthCard .bh-kv dt{color:var(--muted)}#botHealthCard .bh-kv dd{margin:0}
+  #botHealthCard .bh-acts{display:grid;gap:8px}
+  #botHealthCard .bh-btn{display:block;width:100%;text-align:center;padding:9px 12px;border-radius:9px;font-size:13px;font-weight:600;cursor:pointer;border:1px solid var(--line);background:var(--card);color:inherit;text-decoration:none}
+  #botHealthCard .bh-btn.pri{background:var(--bh-teal);border-color:var(--bh-teal);color:#fff}
+  #botHealthCard .bh-btn.sm{display:inline-block;width:auto;padding:5px 12px;font-size:12px}
+  #botHealthCard .bh-btn:disabled{opacity:.55;cursor:default}
+  #botHealthCard .bh-link{border:0;background:none;color:var(--muted);font-size:12px;cursor:pointer;padding:0;text-decoration:underline}
+  #botHealthCard .bh-two{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.4fr);gap:14px}
+  #botHealthCard .bh-sw{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
+  #botHealthCard .bh-sw:first-of-type{border-top:0}
+  #botHealthCard .bh-sw div{flex:1;font-size:13px;font-weight:600}#botHealthCard .bh-sw div small{display:block;font-weight:400;font-size:11px;color:var(--muted)}
+  #botHealthCard .bh-tg{position:relative;width:40px;height:22px;flex:none}
+  #botHealthCard .bh-tg input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer;z-index:1}
+  #botHealthCard .bh-tg span{position:absolute;inset:0;border-radius:22px;background:var(--line);transition:.15s}
+  #botHealthCard .bh-tg span:after{content:"";position:absolute;width:16px;height:16px;border-radius:50%;background:#fff;top:3px;left:3px;transition:.15s;box-shadow:0 1px 2px rgba(0,0,0,.25)}
+  #botHealthCard .bh-tg input:checked+span{background:var(--bh-teal)}#botHealthCard .bh-tg input:checked+span:after{left:21px}
+  #botHealthCard .bh-tg input:disabled{cursor:default}
+  #botHealthCard .bh-chk{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line);font-size:13px}
+  #botHealthCard .bh-chk:first-of-type{border-top:0}
+  #botHealthCard .bh-chk div{flex:1;min-width:0}#botHealthCard .bh-chk div small{display:block;color:var(--muted);font-size:11px}
+  #botHealthCard .bh-pass{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+  #botHealthCard .bh-strip{display:flex;gap:4px;align-items:flex-end;margin-top:12px}
+  #botHealthCard .bh-meter-top{display:grid;grid-template-columns:200px 1fr;gap:18px;align-items:center;margin-bottom:6px}
+  @media(max-width:640px){#botHealthCard .bh-meter-top{grid-template-columns:1fr}}
+  #botHealthCard .bh-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+  #botHealthCard .bh-stat{border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+  #botHealthCard .bh-stat small{display:block;font-size:11px;color:var(--muted)}#botHealthCard .bh-stat b{font-size:18px}
+  #botHealthCard .bh-msg{display:grid;grid-template-columns:22px 1fr 64px;gap:10px;padding:12px 0;border-top:1px solid var(--line);align-items:start}
+  #botHealthCard .bh-dot{width:10px;height:10px;border-radius:50%;margin-top:5px}
+  #botHealthCard .bh-q{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #botHealthCard .bh-q small{font-weight:400;color:var(--muted)}
+  #botHealthCard .bh-tbar{position:relative;display:flex;height:10px;border-radius:5px;background:var(--line);margin:7px 0 6px;overflow:visible}
+  #botHealthCard .bh-tbar i{display:block;height:100%}#botHealthCard .bh-tbar i:first-child{border-radius:5px 0 0 5px}
+  #botHealthCard .bh-tbar em{position:absolute;top:-3px;bottom:-3px;border-left:2px dashed var(--bh-red);opacity:.6}
+  #botHealthCard .bh-sec-t{font-size:16px;font-weight:800;text-align:right}
+  #botHealthCard .bh-why{font-size:12px;display:grid;grid-template-columns:36px 1fr;gap:2px 8px}
+  #botHealthCard .bh-why dt{color:var(--muted)}#botHealthCard .bh-why dd{margin:0}
+  #botHealthCard .bh-legend{display:flex;gap:14px;font-size:11px;color:var(--muted);flex-wrap:wrap}
+  #botHealthCard .bh-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+  #botHealthCard table{width:100%;font-size:12px;border-collapse:collapse}#botHealthCard th{font-weight:600}
+  #botHealthCard .bh-tiles{display:flex;gap:8px;flex-wrap:wrap}
+  #botHealthCard .bh-tile{flex:1;min-width:120px;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+  #botHealthCard .bh-tile small{display:block;font-size:11px;color:var(--muted)}#botHealthCard .bh-tile b{font-size:20px;font-weight:800}`;
+  function ensureCss(){
+    if(document.getElementById('bhCss')) return;
+    const st=document.createElement('style'); st.id='bhCss'; st.textContent=CSS; document.head.appendChild(st);
+  }
+
+  const box=(title, body, extra='')=>`<div class="bh-card"><div class="bh-h">${title}${extra?`<small>${extra}</small>`:''}</div>${body}</div>`;
+  const tile=(label, value, sub='', color='')=>`<div class="bh-tile"><small>${label}</small><b ${color?`style="color:${color}"`:''}>${value}</b>${sub?`<small>${sub}</small>`:''}</div>`;
+  const btn=(attr, label, muted=false)=>`<button type="button" class="bh-btn sm ${muted?'':'pri'}" ${attr}>${label}</button>`;
+  const sec=ms=>ms==null?'—':ms<10000?`${(ms/1000).toFixed(1)} s`:`${Math.round(ms/1000)} s`;
+  const ago=t=>{ const m=Math.round((Date.now()-Date.parse(t))/60000); return !Number.isFinite(m)?'':m<1?'just now':m<60?`${m} min ago`:m<1440?`${Math.round(m/60)} h ago`:`${Math.round(m/1440)} d ago`; };
+
+  // What each problem means, why it happens and what fixes it, in the client's words.
+  const ADVICE={
+    repeat:{why:'The same answer, welcome line or catalogue prompt goes out more than once in a chat.', fix:'Switch on "Stop repeating answers". Send the catalogue only when the customer asks to see products.'},
+    robotic:{why:'Replies use stock phrases ("Thank you for reaching out", "As an AI…") or too many emojis.', fix:'Switch on "Make replies sound human" — one emoji at most, no stock phrases.'},
+    asked_twice:{why:'The bot asks for details the customer already gave (dates, people, destination).', fix:'Switch on "Never ask twice".'},
+    fallback:{why:'The bot said it didn\'t understand, usually because the answer is not in the Knowledge Base.', fix:'Add the missing answers to the Knowledge Base and switch on "Hand over after a second miss".'},
+    dead_end:{why:'Replies like "Ok" or "Noted" leave the customer with nothing to do next.', fix:'Switch on "Always give a next step".'},
+    leak:{why:'Internal notes or instructions were sent to the customer.', fix:'Remove internal notes from the business prompt, then test in the chat tester.'},
+    ai_error:{why:'The AI gave no answer, so a holding message went out instead.', fix:'Check the AI key in Persona & Tone and switch on "Safe answer when the AI fails".'},
+    wrong_language:{why:'The customer wrote in one script (for example Malayalam in English letters) and the bot answered in another.', fix:'Switch on "Reply in the customer\'s language" and give fixed welcome messages a version in each language.'},
+    not_delivered:{why:'WhatsApp refused or failed to deliver the reply.', fix:'Check the WhatsApp number and connection in Settings → Integrations, then press Retry in the inbox.'},
+    slow:{why:'Replies took longer than 30 seconds.', fix:'See "Reply speed" below for the reason on each message. Filling the Knowledge Base is the usual fix.'},
+  };
+  const GRADE_AT={D:60, C:70, B:80, A:90, 'A+':95};
+  const NEXT={F:'B', D:'B', C:'B', B:'A', A:'A+'};
 
   function headerHtml(c){
     const s=c.score||{}, h=c.hours||{};
     const color=GRADE_COLOR[s.grade]||GRADE_COLOR['—'];
+    const barColor=v=>v==null?'var(--muted)':v>=80?'var(--bh-teal)':v>=60?'#ca8a04':'var(--bh-red)';
     const need=Math.max(0, (h.min_test_hours||10)-(h.tested_hours||0));
     const max=Math.max(1, ...(h.per_day||[]).map(d=>d.tested));
     const strip=(h.per_day||[]).map(d=>{
-      const hh=Math.round(56*d.tested/max), bad=d.tested?Math.round(hh*d.affected/d.tested):0;
+      const hh=Math.round(34*d.tested/max), bad=d.tested?Math.round(hh*d.affected/d.tested):0;
       return `<div title="${esc(d.day)}: ${d.tested} test hour(s), ${d.affected} affected" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:2px">
-        <div style="height:56px;width:100%;max-width:26px;display:flex;flex-direction:column;justify-content:flex-end">
-          <div style="height:${hh-bad}px;background:#16a34a;border-radius:3px 3px 0 0"></div><div style="height:${bad}px;background:#dc2626;${hh-bad?'':'border-radius:3px 3px 0 0'}"></div></div>
+        <div style="height:34px;width:100%;max-width:22px;display:flex;flex-direction:column;justify-content:flex-end">
+          <div style="height:${hh-bad}px;background:var(--bh-teal);border-radius:3px 3px 0 0"></div><div style="height:${bad}px;background:var(--bh-red);${hh-bad?'':'border-radius:3px 3px 0 0'}"></div></div>
         <div style="font-size:10px;color:var(--muted)">${esc(String(d.day).slice(5))}</div></div>`;
     }).join('');
-    return `<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
-      <div style="width:92px;height:92px;border-radius:50%;border:6px solid ${color};display:flex;flex-direction:column;align-items:center;justify-content:center">
-        <div style="font-size:28px;font-weight:900;color:${color};line-height:1">${esc(s.grade||'—')}</div>
-        <div style="font-size:12px;color:var(--muted)">${s.score==null?'no data':`${s.score}/100`}</div></div>
-      <div style="flex:1;min-width:220px">
-        <div style="font-size:16px;font-weight:800">Bot grade: ${esc(s.grade_label||'Not graded')}${s.provisional?' <span class="badge warn" style="font-size:10px">Provisional</span>':''}</div>
-        <div class="s-note" style="margin:2px 0">Score = 50% healthy hours (${s.hour_score??'—'}%) + 50% chatbot checks (${s.check_score??'—'}/100, from the last health check${c.checked_at?` ${esc(new Date(c.checked_at).toLocaleString())}`:''}).</div>
-        ${s.provisional?`<div class="s-note" style="color:#b45309">Needs ${need} more test hour(s) for a full grade (minimum ${h.min_test_hours}). Add saved test questions below so the bot is tested every day.</div>`:''}
-        ${c.bot_on?'':'<div class="s-note" style="color:#b91c1c">Bot replies are turned off for this account.</div>'}
-      </div></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-        ${tile('🧪 Test hours (7 days)', `${num(h.tested_hours)}<span style="font-size:12px;color:var(--muted)"> / min ${h.min_test_hours}</span>`, 'hours the bot answered or was tested')}
-        ${tile('🩹 Affected hours', num(h.affected_hours), 'hours with at least one problem', h.affected_hours?'#dc2626':'')}
-        ${tile('💚 Healthy hours', h.healthy_pct==null?'—':`${h.healthy_pct}%`, `${num(h.healthy_hours)} of ${num(h.tested_hours)}`)}
-        ${tile('💬 Bot replies', num(c.kinds?.turns), 'last 7 days')}
-      </div>
-      <div style="display:flex;gap:4px;align-items:flex-end;padding:6px 2px 0">${strip}</div>
-      <div class="s-note" style="margin-top:2px">🟩 healthy test hours · 🟥 affected hours</div>`;
+    const headline=h.tested_hours?`${esc(s.grade_label||'Not graded')} — ${num(h.affected_hours)} of ${num(h.tested_hours)} hours had a problem`:`${esc(s.grade_label||'Not graded')} — no bot activity yet`;
+    const left=`<div class="bh-card" style="margin:0">
+      <div style="display:flex;gap:18px;align-items:center">
+        <div class="bh-ring" style="color:${color}"><b>${esc(s.grade||'—')}</b><span>${s.score==null?'no data':`${s.score} / 100`}</span></div>
+        <div style="flex:1;min-width:0">
+          <div style="font-size:16px;font-weight:800;margin-bottom:8px">${headline}${s.provisional?' <span class="bh-chip amber">Provisional</span>':''}</div>
+          <div class="bh-row"><span>Healthy hours (half the grade)</span><b style="color:${barColor(s.hour_score)}">${s.hour_score==null?'—':s.hour_score+'%'}</b></div>
+          <div class="bh-bar"><i style="width:${s.hour_score||0}%;background:${barColor(s.hour_score)}"></i></div>
+          <div class="bh-row"><span>Setup checks (half the grade)</span><b style="color:${barColor(s.check_score)}">${s.check_score==null?'—':s.check_score+' / 100'}</b></div>
+          <div class="bh-bar" style="margin-bottom:0"><i style="width:${s.check_score||0}%;background:${barColor(s.check_score)}"></i></div>
+        </div></div>
+      <div class="bh-strip">${strip}</div>
+      <div class="bh-row" style="margin-top:8px"><span>🧪 Test hours ${num(h.tested_hours)} (min ${h.min_test_hours||10}) · 💬 ${num(c.kinds?.turns)} replies</span><span>■ <span style="color:var(--bh-teal)">healthy</span> ■ <span style="color:var(--bh-red)">had a problem</span></span></div>
+      ${s.provisional?`<div class="s-note" style="color:var(--bh-amber);margin-top:6px">Needs ${need} more test hour(s) for a full grade. Save test questions in the chat tester so the bot is tested every day.</div>`:''}
+      ${c.bot_on?'':'<div class="s-note" style="color:var(--bh-red);margin-top:6px">Bot replies are turned off for this account.</div>'}
+    </div>`;
+    return `<div class="bh-top">${left}${pathHtml(c)}</div>`;
   }
 
-  function fixSwitch(fixId){
-    const f=fixId&&S.fixes?.[fixId];
-    if(!f) return '';
-    return `<label style="display:flex;align-items:center;gap:6px;font-size:12px;margin-top:4px;cursor:${S.canEdit?'pointer':'default'}">
-      <input type="checkbox" data-bh-fix="${esc(fixId)}" ${f.on?'checked':''} ${S.canEdit?'':'disabled'}> <b>🛠 ${esc(f.label)}</b>
-      <span class="badge ${f.on?'green':'gray'}" style="font-size:10px">${f.on?'On':'Off'}</span></label>
-      <div style="font-size:11px;color:var(--muted)">${esc(f.desc||'')}</div>`;
+  // "Path to grade B": what has to move, in plain words.
+  function pathHtml(c){
+    const s=c.score||{}, h=c.hours||{}, n=(c.problems||[]).length;
+    if(s.grade==='A+') return `<div class="bh-path"><div class="bh-k">Top grade</div><h3>Excellent — keep it here.</h3>
+      <ol><li><i>1</i>Keep your saved test questions running every day.</li><li><i>2</i>Re-check after you change the prompt or the Knowledge Base.</li></ol></div>`;
+    const target=NEXT[s.grade]||'B', goal=GRADE_AT[target];
+    let line;
+    if(s.score==null) line='Let the bot answer customers (or save test questions) so it can be graded.';
+    else if(s.check_score==null||s.hour_score==null) line=`Get the score from ${s.score} to ${goal}.`;
+    else{
+      let hourNeed=Math.ceil(2*goal-s.check_score), checkNeed=null;
+      if(hourNeed>100){ checkNeed=2*goal-100; hourNeed=100; }
+      const hoursPart=hourNeed>s.hour_score?`Healthy hours must rise from ${s.hour_score}% to about ${hourNeed}%.`:'Healthy hours are already high enough.';
+      const checkPart=checkNeed!=null&&checkNeed>s.check_score?` Setup checks must rise from ${s.check_score} to ${checkNeed}.`:s.check_score>=80?' Setup checks are already fine.':'';
+      line=hoursPart+checkPart;
+    }
+    const steps=[n?`Fix the ${n===1?'problem':`${n} problems`} below — ${n===1?'it causes':'they cause'} almost every bad hour.`:'Fix the setup checks marked “To fix”.',
+      'Test each fix in the chat tester and save it as a test.',
+      `Wait — old bad hours drop out over ${h.days||7} days and the grade climbs.`];
+    return `<div class="bh-path"><div class="bh-k">Path to grade ${esc(target)}</div><h3>${esc(line)}</h3>
+      <ol>${steps.map((t, i)=>`<li><i>${i+1}</i><span>${esc(t)}</span></li>`).join('')}</ol></div>`;
   }
+
   function problemsHtml(c){
     const probs=c.problems||[];
     const checks=new Map((c.checks||[]).map(x=>[x.key, x]));
-    const cleared=(c.checks||[]).filter(x=>x.cleared);
+    const kbEmpty=(c.setup||[]).some(x=>x.key==='bot_kb'&&(x.status==='fail'||x.status==='warn'));
     const bulk=`${S.canEdit&&probs.some(p=>KIND[p.kind]?.fix&&!S.fixes?.[KIND[p.kind].fix]?.on)?btn('data-bh-fixall','🛠 Fix all bot issues'):''}
       ${btn('data-bh-retestall','↻ Re-test bot checks', true)}
       ${S.canEdit&&probs.length?btn('data-bh-clearall','✓ Clear all', true):''}`;
-    if(!probs.length) return box('🩺 Problems found (7 days)', `<div class="s-note">✅ No problems in the bot's replies this week.${cleared.length?` ${cleared.length} cleared check(s).`:''}</div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${bulk}</div>`);
-    const rows=probs.map(p=>{
-      const k=KIND[p.kind]||{}, chk=checks.get(k.check);
-      const ex=(p.examples||[]).map(x=>`<div style="font-size:12px;padding:2px 0 2px 8px;border-left:2px solid var(--line);margin-top:3px">
-        <b>${esc(x.who)}</b>${x.n>1?` · ${x.n}×`:''} — “${esc(x.reply)}”${x.customer?` <span style="color:var(--muted)">(customer: “${esc(x.customer)}”)</span>`:''}${safeUrl(x.url)?` <a href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener">Open chat</a>`:''}</div>`).join('');
-      const acts=[k.check?`<button type="button" data-bh-retest="${esc(k.check)}" style="padding:2px 8px;font-size:11px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:inherit;cursor:pointer">↻ Re-test</button>`:''];
-      if(S.canEdit&&k.check) acts.push(chk?.cleared
-        ?`<button type="button" data-bh-unclear="${esc(k.check)}" style="padding:2px 8px;font-size:11px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:inherit;cursor:pointer">↩ Undo clear</button>`
-        :`<button type="button" data-bh-clear="${esc(k.check)}" style="padding:2px 8px;font-size:11px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:inherit;cursor:pointer">✓ Clear 7 days</button>`);
-      return `<div style="padding:8px 0;border-top:1px solid var(--line)">
-        <div style="display:flex;gap:8px;align-items:center"><span>${k.icon||'•'}</span><b style="text-transform:capitalize">${esc(p.label)}</b>
-          <span class="badge ${p.hours?'red':'warn'}" style="font-size:10px">${p.count} repl(ies) · ${p.hours} hour(s)</span>
-          ${chk?.cleared?'<span class="badge gray" style="font-size:10px">Cleared</span>':''}</div>
-        ${ex}${fixSwitch(k.fix)}<div style="display:flex;gap:6px;margin-top:5px">${acts.join('')}</div></div>`;
+    const head=`<div class="bh-sec"><h2>Fix these first</h2><small>Ranked by bad hours caused, last ${c.hours?.days||7} days</small></div>`;
+    if(!probs.length) return head+box('✅ No problems in the bot\'s replies this week', `<div style="display:flex;gap:6px;flex-wrap:wrap">${bulk}</div>`);
+    const cards=probs.map((p, i)=>{
+      const k=KIND[p.kind]||{}, chk=checks.get(k.check), adv=ADVICE[p.kind]||{why:'', fix:''};
+      const fx=k.fix&&S.fixes?.[k.fix];
+      const ex=(p.examples||[])[0];
+      const why=p.kind==='slow'&&kbEmpty?`${adv.why} The Knowledge Base is empty, so the full product list is sent with every reply.`:adv.why;
+      const more=(p.examples||[]).slice(1).map(x=>`<div style="font-size:12px;color:var(--muted);margin-top:2px">${esc(x.who)}${x.n>1?` · ${x.n}×`:''} — “${esc(x.reply)}”${safeUrl(x.url)?` <a href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener">Open chat</a>`:''}</div>`).join('');
+      const primary=fx
+        ?(fx.on?`<button type="button" class="bh-btn" disabled>✓ ${esc(fx.label)} is on</button>`
+          :S.canEdit?`<button type="button" class="bh-btn pri" data-bh-fixon="${esc(k.fix)}">${esc(fx.label)}</button>`:'')
+        :'';
+      return `<div class="bh-card"><div class="bh-prob">
+        <div class="bh-num">${i+1}</div>
+        <div style="min-width:0">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="font-size:15px;text-transform:capitalize">${esc(p.label)}</b>
+            <span class="bh-chip">${num(p.count)} repl${p.count===1?'y':'ies'} · ${num(p.hours)} hour${p.hours===1?'':'s'}</span>
+            ${chk?.cleared?'<span class="bh-chip gray">Cleared</span>':''}</div>
+          <dl class="bh-kv"><dt>Why</dt><dd>${esc(why)}</dd>
+            ${ex?`<dt>Example</dt><dd>${ex.customer?`Customer: “${esc(ex.customer)}” → `:''}Bot: “${esc(ex.reply)}”${ex.n>1?` · sent ${ex.n}× in one chat`:''}${safeUrl(ex.url)?` <a href="${esc(safeUrl(ex.url))}" target="_blank" rel="noopener">Open chat</a>`:''}${more}</dd>`:''}
+            <dt>Fix</dt><dd>${esc(adv.fix)}</dd></dl>
+          <div style="display:flex;gap:14px;margin-top:8px">
+            ${k.check?`<button type="button" class="bh-link" data-bh-retest="${esc(k.check)}">↻ Re-test</button>`:''}
+            ${S.canEdit&&k.check?(chk?.cleared?`<button type="button" class="bh-link" data-bh-unclear="${esc(k.check)}">↩ Undo clear</button>`:`<button type="button" class="bh-link" data-bh-clear="${esc(k.check)}">✓ Clear 7 days</button>`):''}
+          </div>
+        </div>
+        <div class="bh-acts">${primary}<button type="button" class="bh-btn" data-bh-try="${esc(ex?.customer||'')}">Test in chat tester</button></div>
+      </div></div>`;
     }).join('');
-    return box('🩺 Problems found (7 days)', `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:4px">${bulk}</div>${rows}`);
+    return head+cards+`<div style="display:flex;gap:6px;flex-wrap:wrap;margin:-4px 0 14px">${bulk}</div>`;
+  }
+
+  // ⏱ Reply speed: a gauge for the typical reply, then the last 10 replies with why and fix.
+  function gauge(ms){
+    const cap=60000, v=Math.min(cap, ms||0), a=Math.PI*(1-v/cap);
+    const pt=(r, ang)=>[100+r*Math.cos(ang), 100-r*Math.sin(ang)];
+    const arc=(from, to, col)=>{ const [x1, y1]=pt(80, Math.PI*(1-from/cap)), [x2, y2]=pt(80, Math.PI*(1-to/cap)); return `<path d="M${x1.toFixed(1)} ${y1.toFixed(1)} A80 80 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)}" stroke="${col}" stroke-width="14" fill="none"/>`; };
+    const [nx, ny]=pt(66, a);
+    const col=ms==null?'var(--muted)':ms<=10000?'#15803d':ms<=30000?'#ca8a04':'#dc2626';
+    return `<svg viewBox="0 0 200 118" width="200" role="img" aria-label="Typical reply time ${sec(ms)}">
+      ${arc(0, 10000, '#16a34a')}${arc(10000, 30000, '#eab308')}${arc(30000, 60000, '#ef4444')}
+      ${ms==null?'':`<line x1="100" y1="100" x2="${nx.toFixed(1)}" y2="${ny.toFixed(1)}" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><circle cx="100" cy="100" r="6" fill="currentColor"/>`}
+      <text x="18" y="116" font-size="10" fill="#94a3b8">0 s</text><text x="160" y="116" font-size="10" fill="#94a3b8">60 s+</text>
+      <text x="100" y="82" text-anchor="middle" font-size="20" font-weight="800" fill="${col}">${sec(ms)}</text></svg>`;
+  }
+  function speedHtml(c){
+    const r=c.recent;
+    if(!r) return '';
+    const items=r.items||[], sm=r.summary||{};
+    if(!items.length) return box('⏱ Reply speed — last 10 replies', '<div class="s-note">No customer messages answered by the bot yet.</div>');
+    const scale=Math.max(sm.slow_ms||30000, sm.slowest_ms||0)*1.05;
+    const pct=ms=>`${Math.max(0, 100*ms/scale).toFixed(1)}%`;
+    const COL={fast:'#16a34a', ok:'#ca8a04', slow:'#dc2626', unknown:'#94a3b8'};
+    const rows=items.map(x=>{
+      const t=x.total_ms;
+      const bar=t==null?'<div class="bh-tbar"></div>':`<div class="bh-tbar" title="Getting ready ${sec(x.before_ms)} · AI ${sec(x.ai_ms)} · Sending ${sec(x.after_ms)}">
+        <i style="width:${pct(x.before_ms)};background:#94a3b8"></i><i style="width:${pct(x.ai_ms)};background:var(--bh-teal)"></i><i style="width:${pct(x.after_ms)};background:#f59e0b;border-radius:0 5px 5px 0"></i>
+        <em style="left:${pct(sm.slow_ms||30000)}" title="30 s limit"></em></div>`;
+      const reasons=(x.reasons||[]).slice(0, 3).map(y=>`<dt>Why</dt><dd>${esc(y.why)}</dd><dt>Fix</dt><dd style="color:${y.kind==='ok'?'var(--muted)':'var(--bh-teal)'};font-weight:${y.kind==='ok'?400:600}">${esc(y.fix)}</dd>`).join('');
+      return `<div class="bh-msg">
+        <div class="bh-dot" style="background:${COL[x.speed]||COL.unknown}"></div>
+        <div style="min-width:0">
+          <div class="bh-q">“${esc(x.customer)}” <small>· ${esc(x.who||'')} · ${esc(ago(x.at))}${safeUrl(x.url)?` · <a href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener">Open chat</a>`:''}</small></div>
+          ${bar}
+          <dl class="bh-why">${reasons}</dl>
+        </div>
+        <div class="bh-sec-t" style="color:${COL[x.speed]||COL.unknown}">${sec(t)}${x.attempts?.length>1?`<div style="font-size:10px;font-weight:400;color:var(--muted)">${x.attempts.length} AI tries</div>`:''}</div>
+      </div>`;
+    }).join('');
+    return `<div class="bh-card" data-bh-speed>
+      <div class="bh-h">⏱ Reply speed — last ${items.length} replies<small>under 10 s is fast · over 30 s counts as a problem</small></div>
+      <div class="bh-meter-top">
+        <div style="text-align:center">${gauge(sm.median_ms)}<div style="font-size:12px;color:var(--muted)">Typical reply time</div></div>
+        <div>
+          <div class="bh-stats">
+            <div class="bh-stat"><small>Typical</small><b>${sec(sm.median_ms)}</b></div>
+            <div class="bh-stat"><small>Slowest</small><b>${sec(sm.slowest_ms)}</b></div>
+            <div class="bh-stat"><small>Fast (≤ 10 s)</small><b style="color:#15803d">${num(sm.fast)}</b></div>
+            <div class="bh-stat"><small>Slow (&gt; 30 s)</small><b style="color:${sm.slow?'#dc2626':'inherit'}">${num(sm.slow)}</b></div>
+          </div>
+          <div class="bh-legend" style="margin-top:10px"><span><i style="background:#94a3b8"></i>Getting ready</span><span><i style="background:var(--bh-teal)"></i>AI writing</span><span><i style="background:#f59e0b"></i>Checks &amp; sending</span><span><i style="border-left:2px dashed var(--bh-red);width:0;height:10px"></i>30 s limit</span></div>
+        </div>
+      </div>
+      ${rows}</div>`;
+  }
+
+  // Bot switches (the fixes that change how the bot writes) and the setup checks from the last run.
+  const SWITCH_DESC={bot_language_rule:'Manglish in, Manglish out', bot_no_repeat:'No same sentence twice in a chat', bot_facts_only:'Prices and policies from Knowledge Base',
+    bot_fallback_handover:'A person takes over after 2 “didn\'t understand”', bot_humanize:'One emoji max, no stock phrases', bot_no_repeat_ask:'Never asks for details already given',
+    bot_next_step:'Every reply ends with what to do next', bot_ai_error_path:'A safe answer when the AI fails'};
+  function switchesHtml(){
+    const ids=Object.keys(S.fixes||{}).filter(id=>/^bot_/.test(id));
+    if(!ids.length) return box('Bot switches', '<div class="s-note">No switches for this account.</div>');
+    const rows=ids.map(id=>{ const f=S.fixes[id];
+      return `<label class="bh-sw"><div>${esc(f.label)}<small>${esc(SWITCH_DESC[id]||f.desc||'')}</small></div>
+        <span class="bh-tg"><input type="checkbox" data-bh-fix="${esc(id)}" ${f.on?'checked':''} ${S.canEdit?'':'disabled'} aria-label="${esc(f.label)}"><span></span></span></label>`; }).join('');
+    return box('Bot switches', rows, S.canEdit?'':'owner or admin can change');
+  }
+  function setupHtml(c){
+    const all=(c.setup&&c.setup.length?c.setup:c.checks)||[];
+    const fixByCheck=new Map(Object.entries(S.fixes||{}).filter(([, f])=>f.check).map(([id, f])=>[f.check, {id, ...f}]));
+    const toFix=all.filter(x=>x.status==='fail'||x.status==='warn');
+    const passed=all.filter(x=>x.status==='ok'), optional=all.filter(x=>x.status!=='ok'&&x.status!=='fail'&&x.status!=='warn');
+    const rows=toFix.map(x=>{
+      const f=fixByCheck.get(x.key);
+      const act=f&&!f.on&&S.canEdit?`<button type="button" class="bh-btn sm" data-bh-fixon="${esc(f.id)}">${esc(f.label)}</button>`
+        :`<button type="button" class="bh-btn sm" data-bh-chkretest="${esc(x.key)}">↻ Re-test</button>`;
+      return `<div class="bh-chk"><span class="bh-chip ${x.status==='warn'?'amber':''}">To fix</span><div><b>${esc(x.label)}</b><small>${esc(String(x.detail||'').slice(0, 140))}</small></div>${act}</div>`;
+    }).join('')||'<div class="s-note">Every setup check passed. 🎉</div>';
+    const chips=passed.map(x=>`<span class="bh-chip ok">${esc(x.label)}</span>`).join('');
+    return box('Setup checks', rows, `${passed.length} passed · ${toFix.length} to fix · ${optional.length} optional`)
+      +(chips?`<div class="bh-card bh-pass"><b style="font-size:13px;margin-right:6px">Passing</b>${chips}</div>`:'');
   }
 
   function usageHtml(c){
@@ -192,7 +403,8 @@
     const c=S.card; if(!c) { el.innerHTML=''; return; }
     // A background refresh must not wipe what the user is typing.
     const keep=['bhChatIn','bhTq','bhTe','bhTf'].map(id=>[id, $id(id)?.value||'']), focused=document.activeElement?.id;
-    el.innerHTML=headerHtml(c)+problemsHtml(c)+usageHtml(c)+testerHtml(c)+staffHtml(c);
+    ensureCss();
+    el.innerHTML=headerHtml(c)+problemsHtml(c)+speedHtml(c)+`<div class="bh-two"><div>${switchesHtml()}</div><div>${setupHtml(c)}</div></div>`+testerHtml(c)+usageHtml(c)+staffHtml(c);
     for(const [id, v] of keep){ const i=$id(id); if(i&&v&&!i.value) i.value=v; }
     wire(el);
     if(focused&&keep.some(([id])=>id===focused)) $id(focused)?.focus();
@@ -216,6 +428,16 @@
       const d=await api('/health/fixes',{method:'POST', body:JSON.stringify({fix:b.dataset.bhFix, on:b.checked})});
       S.fixes=d.fixes||S.fixes; showToast?.(`${S.fixes[b.dataset.bhFix]?.label||'Fix'} ${b.checked?'switched on':'switched off'}.`); render(); window.renderHealthResults?.();
     }, b).catch(()=>{ b.checked=!b.checked; })));
+    el.querySelectorAll('[data-bh-fixon]').forEach(b=>b.addEventListener('click',()=>act(async()=>{
+      const d=await api('/health/fixes',{method:'POST', body:JSON.stringify({fix:b.dataset.bhFixon, on:true})});
+      S.fixes=d.fixes||S.fixes; showToast?.(`${S.fixes[b.dataset.bhFixon]?.label||'Fix'} switched on. Test it in the chat tester.`); render(); window.renderHealthResults?.();
+    }, b)));
+    el.querySelectorAll('[data-bh-chkretest]').forEach(b=>b.addEventListener('click',()=>act(async()=>{ await api('/health/run',{method:'POST', body:JSON.stringify({keys:[b.dataset.bhChkretest]})}); showToast?.('Re-tested.'); await refreshAll(); }, b)));
+    el.querySelectorAll('[data-bh-try]').forEach(b=>b.addEventListener('click',()=>{
+      const inp=$id('bhChatIn'); if(!inp) return;
+      if(b.dataset.bhTry) inp.value=b.dataset.bhTry;
+      inp.scrollIntoView({behavior:'smooth', block:'center'}); inp.focus();
+    }));
     el.querySelector('[data-bh-fixall]')?.addEventListener('click',e=>{ if(!confirm('Switch on the fix for every bot problem found this week?')) return; act(async()=>{
       const ids=[...new Set((S.card?.problems||[]).map(p=>KIND[p.kind]?.fix).filter(Boolean))];
       const d=await api('/health/fix-all',{method:'POST', body:JSON.stringify({fixes:ids})});

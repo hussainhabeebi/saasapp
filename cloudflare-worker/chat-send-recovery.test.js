@@ -208,3 +208,35 @@ test('a file refused everywhere: Chatwoot\'s and WhatsApp\'s reasons both come b
   assert.equal(r.error.detail.title, 'WhatsApp number disconnected from Leadvyne');
   assert.match(r.error.detail.chatwoot_error, /Chatwoot HTTP 404/);
 });
+
+// WhatsApp's 24-hour window is per business number: the customer wrote last to the account's other
+// number (inbox 9) while the lead still records inbox 3. A reply that names no number must go out
+// from inbox 9 — through that number's conversation with them — not from 3, which WhatsApp refuses.
+function dbLastWroteTo(inbox, convInbox='3'){
+  const st=sql=>({ bind(){ return this; },
+    async first(){ if(/FROM lead_messages/.test(sql)) return {inbox}; if(/FROM conversations/.test(sql)) return {inbox_id:convInbox}; return null; },
+    async all(){ return {results:/FROM lead_messages/.test(sql)?[{inbox, at:'2026-12-09T11:12:00Z'}]:[]}; },
+    async run(){ return {meta:{}}; } });
+  return {prepare:st};
+}
+test('no number picked: a text reply goes from the number the customer last wrote to', async()=>{
+  cw.dead.clear();
+  const r=await chatSendWithRecovery({...env, DB:dbLastWroteTo('9')}, c, 7, {convId:'100', leadId:55, outText:'hi'});
+  assert.equal(r.conv_id, '140'); assert.equal(r.inbox_id, '9');
+  assert.ok(calls.some(x=>x.method==='POST'&&x.url.endsWith('/conversations/140/messages')));
+  assert.ok(!calls.some(x=>x.method==='POST'&&x.url.endsWith('/conversations/100/messages')));
+});
+test('no number picked: a voice note goes from the number the customer last wrote to', async()=>{
+  cw.dead.clear();
+  const file=new File([new Uint8Array([1,2,3])], 'voice.ogg', {type:'audio/ogg'});
+  const r=await chatSendFileWithRecovery({...env, DB:dbLastWroteTo('9')}, c, 7, {convId:'100', leadId:55, file, voice:true});
+  assert.equal(r.ok, true);
+  assert.ok(calls.some(x=>x.method==='POST'&&x.url.endsWith('/conversations/140/messages')));
+  assert.ok(!calls.some(x=>x.method==='POST'&&x.url.endsWith('/conversations/100/messages')));
+});
+test('the customer last wrote to the lead\'s own number: its conversation is used as before', async()=>{
+  cw.dead.clear();
+  const r=await chatSendWithRecovery({...env, DB:dbLastWroteTo('3')}, c, 7, {convId:'100', leadId:55, outText:'hi'});
+  assert.equal(r.conv_id, '100');
+  assert.ok(!calls.some(x=>x.url.startsWith('https://nc.test')), 'no lead lookup needed');
+});

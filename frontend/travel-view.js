@@ -788,6 +788,7 @@ function renderTravelHomeScoped(){
       ${agency?kpi('Sales this month',tvFmtCur(revenue),`margin ${tvFmtCur(margin)}`,"navigate('tvfinance')"):''}
     </div>
     ${typeof tvAnalyticsHtml==='function'?`<div class="card" style="margin-bottom:14px" id="tvAnalytics">${typeof tvaCachedHtml==='function'&&tvaCachedHtml(leads)||(typeof TVA_SKELETON!=='undefined'?TVA_SKELETON:'')}</div>`:''}
+    ${typeof tiRenderCountries==='function'?`<div class="card" style="margin-bottom:14px${tiCountriesCached()?'':';display:none'}" id="tvCountryInsights">${tiCountriesCached()}</div>`:''}
     <div class="tv-grid">
       <div class="card"><div class="card-title">🛫 Departures & returns — next 7 days</div>
         <div class="tv-list">${upcoming.length?upcoming.slice(0,10).map(u=>u.html).join(''):`<div class="tv-empty">${agency?'Nothing departing this week.':'Enable the Travel Agency module to see departures.'}</div>`}</div></div>
@@ -816,6 +817,7 @@ function renderTravelHomeScoped(){
   if(typeof renderStaffPerformance==='function') renderStaffPerformance($id('tvStaffPerf'));
   if(typeof tvaBindTips==='function') tvaBindTips($id('tvAnalytics'));
   if(typeof tvaFillLater==='function') tvaFillLater(leads);
+  if(typeof tiRenderCountries==='function') tiRenderCountries({auto:true}); // 🌍 Enquiries by country (travel-insights-ui.js)
 }
 
 function tvOpenLeadsCategory(cat){

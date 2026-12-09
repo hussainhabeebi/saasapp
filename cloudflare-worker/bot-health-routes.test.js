@@ -107,6 +107,11 @@ describe('bot health card routes', ()=>{
     assert.equal(r.data.staff[0].agent, 'asha@acme.com');
     assert.ok(r.data.staff[0].weakest[0].issues.includes('one-word reply to a question'));
     assert.equal(r.data.time.staff_total_hours, 1);
+    assert.equal(r.data.recent.items.length, 10);           // last 10 customer messages, newest first
+    assert.equal(r.data.recent.items[0].customer, 'and?');
+    assert.ok(r.data.recent.items.every(x=>x.reasons.length && x.reasons.every(y=>y.why && y.fix)));
+    assert.ok(!('phone' in r.data.recent.items[0]), 'phone is masked');
+    assert.ok(Array.isArray(r.data.setup));
     assert.equal(aiCalls, 0, 'opening the card never asks the AI');
   });
 

@@ -2,7 +2,7 @@
 // whether another route (Chatwoot ↔ direct) is worth trying.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { waExplain, waParseError, waSendError, waErrorJson } from './wa-errors.js';
+import { waExplain, waParseError, waSendError, waErrorJson, waStatusErrorText } from './wa-errors.js';
 
 test('the "object does not exist" error (stale phone number id) is a connection problem with a reconnect fix', ()=>{
   const body={error:{message:"Unsupported post request. Object with ID '231745710012661' does not exist, cannot be loaded due to missing permissions, or does not support this operation.",
@@ -68,4 +68,19 @@ test('waSendError keeps the old message shape and adds the explanation', ()=>{
   assert.equal(j.error, e.message); assert.equal(j.detail.action, 'template');
   // An error that already carries an explanation keeps it.
   assert.equal(waExplain(e).kind, 'customer');
+});
+
+test('a delivery receipt\'s failure reason (Meta status webhook or Chatwoot external_error) is kept with its code and explained', ()=>{
+  const meta=waStatusErrorText({code:131047, title:'Re-engagement message', message:'Re-engagement message',
+    error_data:{details:'Message failed to send because more than 24 hours have passed since the customer last replied to this number.'}});
+  assert.equal(meta, 'Re-engagement message — Message failed to send because more than 24 hours have passed since the customer last replied to this number. (#131047)');
+  assert.equal(waExplain(meta).title, '24-hour window closed');
+  const cw=waStatusErrorText('131026: Message undeliverable');
+  assert.equal(cw, 'Message undeliverable (#131026)');
+  assert.equal(waExplain(cw).kind, 'customer');
+  assert.equal(waExplain(waStatusErrorText('131053: Media upload error')).title, 'File could not be uploaded');
+  assert.equal(waStatusErrorText('Something odd happened'), 'Something odd happened');
+  assert.equal(waStatusErrorText({code:131000}), 'WhatsApp did not deliver the message (#131000)');
+  assert.equal(waStatusErrorText(null), '');
+  assert.equal(waStatusErrorText({}), '');
 });

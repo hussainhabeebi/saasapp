@@ -418,3 +418,54 @@ export function bhEvalTestCase(tc, reply){
   return {pass:!reasons.length, reasons, robotic:bhRoboticFlags(r)};
 }
 export const BH_MAX_TEST_CASES=10;
+
+// ── Reply speed: the last N replies, why each one took its time and how to make it faster ──────
+// Every reply-log row carries its steps with ms since the turn started; the AI attempts also carry
+// took_ms. A reply's time splits into: before the AI (reading the chat, sorting the intent), the AI
+// itself (every attempt, failed ones included) and after it (checks, re-writes, buttons, sending).
+export const BH_FAST_MS=10000;
+export const BH_BIG_PROMPT_TOKENS=12000;
+const AI_STEP_NAME={ai_own_provider:'your own AI key', ai_shared_claude:'shared Claude', ai_shared_gemini:'shared Gemini', ai_openrouter:'OpenRouter'};
+const secs=ms=>`${(ms/1000).toFixed(ms<10000?1:0)} s`;
+export function bhReplyTiming(row){
+  const s=stepsOf(row);
+  const ms=s.map(x=>Number(x?.ms)).filter(Number.isFinite);
+  const total=ms.length?Math.max(...ms):null;
+  const attempts=s.filter(x=>AI_STEP_NAME[x?.step]).map(x=>({provider:AI_STEP_NAME[x.step], model:x.model||'', ms:Math.max(0, Number(x.took_ms)||0), ok:x.ok!==false&&!x.error, error:x.error||'', end:Number(x.ms)||0}));
+  const ai=attempts.reduce((n, a)=>n+a.ms, 0);
+  const aiStart=attempts.length?Math.max(0, attempts[0].end-attempts[0].ms):null;
+  const before=total==null?0:aiStart==null?total:Math.min(total, aiStart);
+  const after=total==null?0:Math.max(0, total-before-ai);
+  const promptChars=Math.max(0, ...s.map(x=>Number(x?.prompt_chars)||0));
+  const promptTokens=Math.round(promptChars/4);
+  const names=new Set(s.map(x=>x?.step));
+  const split=s.find(x=>x?.step==='human_like_split');
+  const reasons=[];
+  const add=(why, fix, kind)=>reasons.push({kind, why, fix});
+  if(row && !row.ok) add('The reply was not delivered to WhatsApp.', 'Check the WhatsApp connection in Settings → Integrations, then press Retry on the message in the inbox.', 'not_delivered');
+  if(names.has('ai_gave_up')) add('Every AI provider failed, so the customer got a holding message.', 'Check the AI key in Persona & Tone and switch on "use shared AI as fallback".', 'ai_error');
+  const failed=attempts.filter(a=>!a.ok);
+  if(failed.length && attempts.some(a=>a.ok)) add(`${failed[0].provider.charAt(0).toUpperCase()+failed[0].provider.slice(1)} failed after ${secs(failed[0].ms)}, then the bot tried again with ${attempts.find(a=>a.ok).provider}.`, `Fix or replace ${failed[0].provider} so the first try works — this alone saves ${secs(failed.reduce((n, a)=>n+a.ms, 0))}.`, 'ai_retry');
+  if(names.has('check_echo') || names.has('checks_failed')) add('The first answer failed a quality check (repeat, invented price or link) and was written again.', 'Add the missing prices, links and FAQs to the Knowledge Base so the first answer passes.', 'rewrite');
+  if(promptTokens>=BH_BIG_PROMPT_TOKENS) add(`The AI had to read a very long prompt (about ${promptTokens.toLocaleString('en-US')} tokens).`, 'Move products, prices and FAQs into the Knowledge Base and keep the last 15 messages of history.', 'big_prompt');
+  if(ai-failed.reduce((n, a)=>n+a.ms, 0)>10000) add(`The AI model itself took ${secs(ai-failed.reduce((n, a)=>n+a.ms, 0))} to answer.`, 'Choose a faster model in Persona & Tone, or shorten the business prompt.', 'slow_model');
+  if(before>5000) add(`Getting ready took ${secs(before)} (reading the chat and working out what the customer wants).`, 'Keep chat history to the last 15 messages; if it only happens at busy times, no action is needed.', 'slow_prepare');
+  if(split && after>3000) add(`The answer was sent as ${split.messages} messages with typing pauses.`, 'Turn off split messages in Persona & Tone if speed matters more than sounding human.', 'split');
+  else if(names.has('buttons_failed') || names.has('list_failed') || names.has('link_button_failed')) add('The button message was refused by WhatsApp and sent again as plain text.', 'Shorten button titles to 20 characters and list rows to 24.', 'buttons');
+  else if(after>5000) add(`Sending took ${secs(after)} after the answer was ready.`, 'Usually WhatsApp or the inbox being slow; if it repeats, check Settings → Integrations.', 'slow_send');
+  if(total==null) add('No timing was recorded for this reply.', 'Timing is recorded for every new reply.', 'no_timing');
+  const speed=total==null?'unknown':total<=BH_FAST_MS?'fast':total<=BH_SLOW_MS?'ok':'slow';
+  if(!reasons.length) add(speed==='fast'?'Answered quickly.':`Took ${secs(total)} with no single cause — the AI and sending were both a little slow.`, speed==='fast'?'Nothing to fix.':'Fill the Knowledge Base and keep history short to bring it under 10 s.', speed==='fast'?'ok':'mixed');
+  return {total_ms:total, before_ms:before, ai_ms:ai, after_ms:after, attempts:attempts.map(({end, ...a})=>a), prompt_tokens:promptTokens||null, speed, reasons};
+}
+// The last n customer messages the bot answered, newest first, with their timing and a summary.
+export function bhRecentTimings(rows=[], {n=10}={}){
+  const list=(rows||[]).filter(r=>r && r.created_at && r.user_text).map(r=>({r, ts:Date.parse(r.created_at)})).filter(x=>Number.isFinite(x.ts))
+    .sort((a, b)=>b.ts-a.ts).slice(0, n)
+    .map(({r})=>({at:r.created_at, phone:r.phone||'', conv_id:r.conv_id||'', customer:String(r.user_text||'').slice(0, 140), reply:String(r.reply||'').slice(0, 160), ok:!!r.ok, ...bhReplyTiming(r)}));
+  const timed=list.map(x=>x.total_ms).filter(v=>v!=null).sort((a, b)=>a-b);
+  return {items:list, summary:{count:list.length, timed:timed.length,
+    median_ms:timed.length?timed[Math.floor(timed.length/2)]:null, slowest_ms:timed.length?timed[timed.length-1]:null,
+    fast:list.filter(x=>x.speed==='fast').length, slow:list.filter(x=>x.speed==='slow').length,
+    fast_ms:BH_FAST_MS, slow_ms:BH_SLOW_MS}};
+}

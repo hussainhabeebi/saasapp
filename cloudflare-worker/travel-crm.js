@@ -11,6 +11,8 @@
        the Chats inbox as a team reply ("WhatsApp Business app") — for every account, not only travel.
    Pure logic + injected deps, so it is unit-tested without a network (travel-crm.test.js). ── */
 
+import { tiParseDayRange } from './travel-insights.js';
+
 export const TCRM_APP_SENDER='📱 WhatsApp Business app';
 export const TCRM_DEFAULT_ENQUIRY_TYPES=['Air Ticket','Holiday Package','Visa','Hotel Booking','Umrah / Hajj','Group Booking','Other'];
 export const TCRM_DEFAULT_ROUTES=['Calicut → Dubai','Calicut → Sharjah','Kochi → Dubai'];
@@ -248,6 +250,19 @@ export function travelCrmDatesFromText(text, parseDate, now=new Date(), {hasRout
   const today=now.toISOString().slice(0,10), max=new Date(now.getTime()+400*864e5).toISOString().slice(0,10);
   const noYearMax=new Date(now.getTime()+330*864e5).toISOString().slice(0,10);
   const out=[];
+  // A day range — "5th to 10th", "from 5 to 10 Jan", "28 Dec to 3 Jan": going on the first day,
+  // back on the last. A month-less range needs ordinals ("5th") or a travel word / route, and a bare
+  // "5-10" stays a day/month date (read below), so "2 to 3 people" is never a trip.
+  const rangeM=/\b\d{1,2}(st|nd|rd|th)?\s*(?:[a-z]{3,9}\.?\s*)?(to|till|until|-|–|—)\s*\d{1,2}(st|nd|rd|th)?\b(?!\s*(?:people|persons?|pax|adults?|kids?|child(?:ren)?|kg|kgs|nights?|days?|hours?|hrs?|pm|am|%))/i.exec(t);
+  if(rangeM){
+    const hasMonth=new RegExp(`\\b(?:${MONTHS})\\b`,'i').test(rangeM[0]+t.slice(rangeM.index+rangeM[0].length, rangeM.index+rangeM[0].length+12));
+    const ordinals=!!(rangeM[1]||rangeM[3]);
+    const dash=/^[-–—]$/.test(rangeM[2]);
+    if(hasMonth || (ordinals && !dash) || (!dash && (hasRoute || DATE_CONTEXT.test(t)))){
+      const r=tiParseDayRange(t.slice(Math.max(0,rangeM.index-5)), now);
+      if(r && r.from>=today && r.from<=max && r.to<=max) return r.to>r.from?[r.from, r.to]:[r.from];
+    }
+  }
   for(const m of t.matchAll(DATE_RE)){
     const raw=m[0];
     let iso='';

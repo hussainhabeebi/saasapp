@@ -8,7 +8,7 @@ import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPh
 import {bhSettings,bhShouldHandOff,bhHandoffMessage,bhPickPerson} from './buyer-handoff.js';
 import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT,bpOfficeConfig,bpOfficeHoursHold,bpHourLabel,bpAgentConfig,bpAgentPromptBlock,bpSmartConfig,bpAckReaction,bpPickQuoteTarget,BP_CHECK_RULE,bpExtractCheck,bpCheckReply,bpVoiceSampleOk,bpCleanVoiceText,bpVoicePromptBlock,BP_VOICE_MAX_AUTO,BP_VOICE_MAX_MANUAL,BP_VOICE_DESCRIBE_PROMPT,bpDedupeParts,bpStrictConfig,bpStrictMediaReply,bpIsSilentReply} from './bot-persona.js';
 import {bqConfig,bqPromptBlock,bqMergeFacts,bqOpenMemory,bqMemoryJson,bqReturningLine,bqExtractTags,bqHandoverTrigger,bqHandoverReply,bqStaffNote,bqFailedTwice,bqDropRepeatAsk,bqIsDeadEndReply,bqNextStepButtons,bqCorrectionPair,bqPickCorrections,BQ_CORRECTIONS_MAX,bqLimitsConfig,bqLimitHit,bqDayKey,bqLimitNote,bqScoreChats,bqScoreSummary,bqWeakestChats,bqMaskPhone} from './bot-quality.js';
-import {bhConfig,bhPromptBlock,bhHumanize,bhDropRepeated,bhAnalyzeRows,bhCountKinds,bhExamples,bhHours,bhScore,bhUsageFromResponse,bhUsageSummary,bhStaffQuality,bhStaffHours,bhHoursSaved,bhEvalTestCase,BH_KIND_LABEL,BH_MIN_TEST_HOURS,BH_MAX_TEST_CASES,BH_DAYS} from './bot-health.js';
+import {bhConfig,bhPromptBlock,bhHumanize,bhDropRepeated,bhAnalyzeRows,bhCountKinds,bhExamples,bhHours,bhScore,bhUsageFromResponse,bhUsageSummary,bhStaffQuality,bhStaffHours,bhHoursSaved,bhEvalTestCase,bhRecentTimings,BH_KIND_LABEL,BH_MIN_TEST_HOURS,BH_MAX_TEST_CASES,BH_DAYS} from './bot-health.js';
 import {trConfig,trMenuText,trIsFareAsk,trDetectKind,trExtractPrompt,trParseExtraction,trMergeSlots,trNextMissing,trQuestion,trSummary,trConfirmText,trConfirmButtons,trIsYes,trIsChange,trWaitText,trDocKind,trDocReply,trRecentChat,TR_SORRY,trSlotButtons} from './travel-bot.js';
 import {hsHandleTurn,hsHandleRoute,hsRunForAllClients,hsIcalExportRoute,hsBalancePaid} from './hospitality-suite.js';
 import {hiHandleRoute,hiRunDue} from './hospitality-import.js';
@@ -34,8 +34,8 @@ import {shopFlowParse,shopFlowIsGreeting,shopFlowIsTrackRequest,shopFlowOrderNum
 import {waShopProcessWebhook,waShopHandleRoute,waShopMaybeSendCatalog,waShopDailySync,waShopLoadClient,waShopOnInbound,WA_SHOP_CONFIG_FIELD,waShopConfig,waShopCheckoutGet,waShopCheckoutSave,waShopGuidedSend,waShopGuidedExplore,waShopGuidedConfirm,waShopGuidedCancel,waShopGuidedShipped,waShopButtonsPayload,WA_SHOP_TAKEN_BY} from './wa-commerce.js';
 import {BSHOP_BUTTONS,babyShopDecide,babyShopText,babyShopStepPrompt,babyShopIsOpen,babyShopItemLines,babyShopMoney} from './ecom-babyshop.js';
 import {chatsV2FillIdentity,chatsV2MarkRecovered,chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd} from './chats-v2.js';
-import {ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipState,ipMediaUrl,ipPrimaryChanging,ipDirectConvFor,ipNoteSendHealth,ipSendAlert,ipCredsStale} from './inbox-pro.js';
-import {waExplain,waSendError,waErrorJson} from './wa-errors.js';
+import {ipPushToEmails,ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipState,ipMediaUrl,ipPrimaryChanging,ipDirectConvFor,ipNoteSendHealth,ipSendAlert,ipCredsStale} from './inbox-pro.js';
+import {waExplain,waSendError,waErrorJson,waStatusErrorText} from './wa-errors.js';
 // Inbox Pro: answers Chatwoot API calls for Leadvyne-direct WhatsApp conversations (a reserved id
 // range only — every other request goes to the network unchanged). See inbox-pro.js.
 ipInstallFetch();
@@ -45,7 +45,8 @@ import {tmLeadLevel,tmChannelPerms,tmApplyChannelPerms,tmLeadWriteRefusal,TM_ROL
 import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow,tfTemplateFlow,tfPackageInMessage,tfMatchTrigger,tfStart,tfAdvance,tfDirectAnswer,tfBuildAiPrompt,tfParseAiReply,tfApplyTurn,tfStepQuestion,tfStepLabel,tfQuestionRows,tfQualAnswers,tfIsContinue,tfIsCancel,tfWantsHuman} from './travel-flows.js';
 import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsrSettings,dsrNormalizeSettings,dsrSettingsPatch,dsrMatch,dsrMatchAll,dsrRotationKey,dsrPickRoundRobin,dsrDestinationLabel,dsrCustomerText,dsrChatButton,dsrStaffAlertParams,dsrStaffAlertText,dsrCustomerTemplateParams,dsrNoteText,dsrStaffLocations,dsrLocationAllowed} from './dest-staff-routing.js';
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
-import {MTN_STATE_TTL_MS,mtnIsStyle,mtnAgencyName,mtnStart,mtnMissing,mtnQualAnswers,mtnSummaryNotes,mtnPkgId,mtnMatchPackage,mtnMediaItems,mtnSplitMessages,mtnPauses,mtnAskNext,mtnGreeting,mtnDoneMessages,mtnReadPlain,mtnApply,mtnBuildAiPrompt,mtnParseAiReply,mtnWantsMedia,mtnWantsHuman,mtnIsRestart,mtnPlan,mtnMediaIntro} from './mountaineers-flow.js';
+import {MTN_STATE_TTL_MS,mtnIsStyle,mtnAgencyName,mtnStart,mtnMissing,mtnQualAnswers,mtnSummaryNotes,mtnPkgId,mtnMatchPackage,mtnMediaItems,mtnCleanReply,mtnAskNext,mtnFallbackGreeting,mtnDoneText,mtnReadPlain,mtnApply,mtnBuildAiPrompt,mtnParseAiReply,mtnWantsMedia,mtnWantsHuman,mtnIsRestart,mtnPackageKnowledge,MTN_HANDOVER_TEXT} from './mountaineers-flow.js';
+import {MTN_KMC_PACKAGES,MTN_KMC_RULES} from './mountaineers-kb.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
 import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airMatchQuestion,airIsFlightAsk,AIR_FLIGHT_DETAILS_ASK,AIR_FLOW_STEPS,AIR_FLOW_NUDGE_CHECK,AIR_FLOW_NUDGE,AIR_EXTRAS_DEFAULTS,AIR_EXTRA_SWITCHES,AIR_PAX_FORM_MODES,airExtrasNormalize,airExtraOn,airOfficeState,airClosedLine,airHotReason,AIR_FOLLOWUP_STEPS,AIR_FOLLOWUP_DELAYS_MS,airBestOffer,airFollowupText,AIR_FARE_CHANGED_TEXT,AIR_ALERT_ROW,airAlertSetText,airAlertDropText,airIsPriceDrop,airVisaWords,airVisaOfferText,AIR_VISA_ROWS,AIR_CROSS_WORDS,airCrossSellText,AIR_PAX_SCREEN,AIR_PAX_FORM_VERSION,airPaxFlowJson,airPaxInviteText,airPaxTextFallback,airPaxClean,airPaxNote,AIR_PAX_DONE_TEXT,airLastRoute,airRepeatText,AIR_REPEAT_BUTTONS,AIR_REPEAT_DATE_TEXT,airFunnelRows,airCheckinText,airSafeTripText,airIsBookedLead,airQuietHours,airLooksPartnerTalk,AIR_PARTNER_STATUSES,AIR_LEDGER_STATUSES,airPartnerPrompt,airParsePartnerReply,airPartnerNoteText,airParseSlots,airAskFor,airOffersAnswer,AIR_SEE_MORE_BUTTON,airSeeMoreText,airRefineText,airNearDates,airShiftTrip,airIsAirline,airDateRows} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
@@ -75,6 +76,8 @@ import {travelSearch} from './travel-search.js';
 import {handleTravelAccounts,tfRunDaily,tfSetupBooks} from './travel-accounts-routes.js';
 import {tfChatScan,TF_CHAT_AI_PROMPT} from './travel-accounts-chat.js';
 import {tfLoadSettings as tfLoadSettingsForScan} from './travel-accounts.js';
+import {tiHandleRoute,tiSyncAllTravelClients} from './travel-insights-routes.js';
+import {tiRunDueFollowups} from './travel-insights.js';
 import {LT_FX_CODES,LT_FX_CURRENCIES,LT_FX_ROUNDING_MODES,ltFxCode,ltFxApplyToOffer,ltFxContext,ltFxRates,ltFxNextSlot,LT_FX_MAX_REFRESHES_PER_DAY,ltFxRefreshIfStale,ltFxSettings,ltFxSaveSettings,ltFxEnsureSettingsTable,ltFxRate,ltFxRateTable,ltFxPoomasContext,ltFxDriftPct,ltFxFormat,ltFxCurrencyFromPhone,ltFxCurrencyFromText} from './live-travel-fx.js';
 // ── WHAT THIS IS ─────────────────────────────────────────────────────────────
 // Thin API proxy, hosted on Cloudflare Workers instead of a self-hosted container
@@ -349,6 +352,7 @@ async function cleanupRateLimitCounters(env){
   try{ await env.DB.prepare(`DELETE FROM rate_limit_counters WHERE expires_at < ?`).bind(Math.floor(Date.now()/1000)).run(); }catch(e){}
   try{ await env.DB.prepare(`DELETE FROM voice_sarvam_daily_usage WHERE usage_date < date('now','-30 days')`).run(); }catch(e){}
   try{ await env.DB.prepare(`DELETE FROM engine_inbound_burst WHERE received_at < ?`).bind(Date.now()-24*60*60*1000).run(); }catch(e){}
+  try{ await env.DB.prepare(`DELETE FROM lead_msg_early WHERE at < ?`).bind(Date.now()-24*60*60*1000).run(); }catch(e){}
 }
 
 /* ── Consecutive-message coalescing ──────────────────────────────────────────────────────────────
@@ -4089,10 +4093,54 @@ function leadMessageStmt(env, leadId, clientId, msg, v2=false){
     msg.ts||new Date().toISOString()
   );
 }
+// ── Customer messages show in the CRM at once ────────────────────────────────────────────────────
+// A customer's message used to reach the Chats thread only together with the bot's reply, after the
+// burst wait and the AI turn (often 30-45 s). engineEarlyInbound writes a text message as soon as the
+// webhook gets it and leaves a marker; when the turn later writes the same text (alone or joined
+// with the rest of its burst), engineConsumeEarly finds the markers and that copy is skipped.
+const EARLY_WINDOW_MS=10*60*1000;
+let earlySchemaReady=null;
+async function engineEnsureEarlySchema(env){
+  if(earlySchemaReady===env.DB) return;
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS lead_msg_early (id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER NOT NULL, content TEXT NOT NULL, at INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0)`).run();
+  await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_lead_msg_early_lead ON lead_msg_early (lead_id, consumed, at)`).run();
+  earlySchemaReady=env.DB;
+}
+const earlyNorm=t=>String(t||'').replace(/\s+/g,' ').trim();
+export async function engineConsumeEarly(env, leadId, msg){
+  if(!env?.DB||msg?.role!=='user'||msg.media||(msg.attachment&&Object.keys(msg.attachment).length)) return false;
+  const text=earlyNorm(msg.content);
+  if(!text) return false;
+  await engineEnsureEarlySchema(env);
+  const {results}=await env.DB.prepare(`SELECT id, content FROM lead_msg_early WHERE lead_id=? AND consumed=0 AND at>=?`)
+    .bind(Number(leadId), Date.now()-EARLY_WINDOW_MS).all();
+  const hit=(results||[]).filter(r=>{ const t=earlyNorm(r.content); return t&&text.includes(t); });
+  if(!hit.length) return false;
+  for(const r of hit) await env.DB.prepare(`UPDATE lead_msg_early SET consumed=1 WHERE id=?`).bind(r.id).run();
+  return true;
+}
+export async function engineEarlyInbound(env, c, body, parsed, {findLead=engineLeadForChatwootBody}={}){
+  if(!env?.DB||!c||!parsed||parsed.mediaType!=='text'||!String(parsed.text||'').trim()) return false;
+  const lead=await findLead(env, Number(c.Id), body, 'Id');
+  if(!lead?.Id) return false; // a brand-new customer: the bot's turn creates the lead and writes it
+  const leadId=Number(lead.Id), text=String(parsed.text).trim(), now=Date.now();
+  // Already in the thread (the turn finished first, or a redelivery).
+  const dup=await env.DB.prepare(`SELECT 1 FROM lead_messages WHERE lead_id=? AND role='user' AND content=? AND ts>=? LIMIT 1`)
+    .bind(leadId, text, new Date(now-120000).toISOString()).first().catch(()=>null);
+  if(dup) return false;
+  await engineEnsureEarlySchema(env);
+  await env.DB.prepare(`INSERT INTO lead_msg_early (lead_id, content, at) VALUES (?,?,?)`).bind(leadId, text, now).run();
+  await d1InsertLeadMessage(env, leadId, Number(c.Id), {role:'user', content:text, ts:new Date(now).toISOString(), inbox_id:String(parsed.inboxId||''), early:true});
+  return true;
+}
 export async function d1InsertLeadMessage(env, leadId, clientId, msg){
   // No lead Id (NocoDB didn't create the lead): writing it would file the message under lead 0,
   // where no chat ever shows it. Callers park it with plParkMessage instead.
   if(!Number(leadId)) return null;
+  // The customer's text was already put in the thread the moment it arrived (engineEarlyInbound):
+  // the bot turn's own copy of it is not written a second time.
+  if(msg?.early) msg={...msg, early:undefined};
+  else if(await engineConsumeEarly(env, leadId, msg).catch(()=>false)) return null;
   let v2=false;
   try{ v2=await chatsV2Ready(env); }catch(e){}
   let res=null;
@@ -4178,6 +4226,8 @@ async function handleGetChatMessages(request, env, ctx){
     try{const rt=JSON.parse(r.reply_to||'{}');if(Object.keys(rt).length)m.reply_to=rt;}catch(e){}
     if(r.sender_type) m.sender_type=r.sender_type;
     if(r.sender_name) m.sender_name=r.sender_name;
+    if(r.status) m.status=r.status;
+    if(r.status==='failed'&&r.error){ m.error=r.error; m.error_detail=waExplain(r.error); }
     return m;
   });
 
@@ -4319,16 +4369,20 @@ async function handleInstagramSendCompat(request, env){
 // One message's delivery status (sent / delivered / read / failed) from Chatwoot's messages API —
 // `after`+`before` around its id returns just that message. '' when it can't be read.
 export async function chatwootMessageStatus(c, convId, msgId){
-  const id=Number(msgId), conv=Number(convId);
-  if(!id||!conv||!c?.chatwoot_base||!c?.chatwoot_account_id||!c?.chatwoot_token) return '';
+  return (await chatwootMessageInfo(c, convId, msgId)).status;
+}
+// The same, with WhatsApp's reason when it failed (content_attributes.external_error).
+export async function chatwootMessageInfo(c, convId, msgId){
+  const id=Number(msgId), conv=Number(convId), none={status:'', error:''};
+  if(!id||!conv||!c?.chatwoot_base||!c?.chatwoot_account_id||!c?.chatwoot_token) return none;
   try{
     const r=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${conv}/messages?after=${id}&before=${id+1}`,
       {headers:{api_access_token:c.chatwoot_token}});
-    if(!r.ok) return '';
+    if(!r.ok) return none;
     const d=await r.json().catch(()=>null);
     const m=(Array.isArray(d?.payload)?d.payload:[]).find(x=>Number(x?.id)===id);
-    return String(m?.status||'');
-  }catch(e){ return ''; }
+    return {status:String(m?.status||''), error:String(m?.content_attributes?.external_error||'')};
+  }catch(e){ return none; }
 }
 
 // The latest page (20) of a conversation's Chatwoot messages, each with its delivery status.
@@ -4418,6 +4472,27 @@ async function chatSendLoadLead(env, clientId, leadId){
 // A reply from a number other than the one the customer last wrote to: only numbers this customer
 // has written to (a stranger's number would only confuse them), through that number's own
 // conversation — direct (Inbox Pro) or Chatwoot — else straight to WhatsApp from it.
+// The WhatsApp number this customer last wrote to: the number tagged on their newest message ('' when
+// that message has no number recorded). WhatsApp's 24-hour window is per business number, so a reply
+// from any other of the account's numbers is refused (131047) even while the customer is chatting.
+export async function chatLastInboundInbox(env, leadId){
+  if(!env?.DB||!Number(leadId)) return '';
+  const r=await env.DB.prepare(`SELECT json_extract(meta,'$.inbox') AS inbox FROM lead_messages WHERE lead_id=? AND role='user' ORDER BY ts DESC, id DESC LIMIT 1`)
+    .bind(Number(leadId)).first().catch(()=>null);
+  return String(r?.inbox||'');
+}
+// Not sure the lead's recorded number is `inbox`? The Chats row (D1) answers without NocoDB when it
+// already matches; anything else (different, or no row) needs the lead itself.
+async function chatInboxMaybeDiffers(env, leadId, inbox){
+  const row=env?.DB?await env.DB.prepare('SELECT inbox_id FROM conversations WHERE lead_id=?').bind(Number(leadId)).first().catch(()=>null):null;
+  return String(row?.inbox_id||'')!==String(inbox);
+}
+// The reply number for a send that didn't name one: where the customer last wrote, when that is not
+// the lead's recorded number (otherwise '' — the lead's own conversation is right).
+async function chatAutoReplyInbox(env, leadId){
+  const last=await chatLastInboundInbox(env, leadId);
+  return last&&await chatInboxMaybeDiffers(env, leadId, last)?last:'';
+}
 async function chatSendFromNumber(env, c, clientId, lead, inboxId, outText){
   const known=await chatLeadNumbers(env, c, lead);
   if(!known.some(n=>n.inbox_id===inboxId)) throw Object.assign(new Error('This customer has not written to that number — reply from a number they wrote to.'), {status:400});
@@ -4492,7 +4567,9 @@ export async function chatLeadNumbers(env, c, lead){
 }
 export async function chatSendWithRecovery(env, c, clientId, {convId, leadId, outText, inboxId}){
   // The salesperson picked which of the account's numbers to reply from (Chats "Replying from"):
-  // that number's conversation with this customer, else straight from that number.
+  // that number's conversation with this customer, else straight from that number. Not picked: the
+  // number the customer last wrote to, when that isn't the lead's recorded one.
+  if(!inboxId) inboxId=await chatAutoReplyInbox(env, leadId);
   if(inboxId){
     const lead=await chatSendLoadLead(env, clientId, leadId);
     if(lead&&String(lead.InboxId||'')!==String(inboxId)) return chatSendFromNumber(env, c, clientId, lead, String(inboxId), outText);
@@ -5193,7 +5270,7 @@ async function handleQuoteSend(request, env){
   if(!c?.chatwoot_base||!c?.chatwoot_account_id||!c?.chatwoot_token) return json({error:'Chatwoot is not configured for this account.'}, 400);
   const access=await chatSendCheckAndClaim(env, c, payload, {leadId:form.get('lead_id'), convId:conv_id});
   if(!access.ok) return json({error:access.error}, 403);
-  const sent=await chatSendFileWithRecovery(env, c, payload.cid, {convId:conv_id, leadId:form.get('lead_id'), file, caption, voice:form.get('kind')==='voice'});
+  const sent=await chatSendFileWithRecovery(env, c, payload.cid, {convId:conv_id, leadId:form.get('lead_id'), file, caption, voice:form.get('kind')==='voice', inboxId:String(form.get('inbox_id')||'')});
   if(!sent.ok) return json({error:sent.error.message, detail:sent.error.detail}, sent.error.status||502);
   const data=sent.data;
   // chats.html sends photos, documents and recorded voice notes through here with lead_id — persist
@@ -5226,7 +5303,28 @@ async function chatwootPostFile(c, convId, file, caption){
   try{ return await fetchWithTimeout(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`, {method:'POST', headers:{api_access_token:c.chatwoot_token}, body:chatwootFileForm(file, caption)}, 60000); }
   catch(e){ return new Response(JSON.stringify({error:e?.name==='AbortError'?'Chatwoot did not answer in time':'Chatwoot unreachable'}), {status:504}); }
 }
-export async function chatSendFileWithRecovery(env, c, clientId, {convId, leadId, file, caption='', voice=false}){
+export async function chatSendFileWithRecovery(env, c, clientId, {convId, leadId, file, caption='', voice=false, inboxId=''}){
+  // Same number rule as a text reply (chatSendWithRecovery): the picked number, else the one the
+  // customer last wrote to — through that number's own conversation with them.
+  const target=String(inboxId||'')||await chatAutoReplyInbox(env, leadId);
+  if(target&&await chatInboxMaybeDiffers(env, leadId, target)){
+    const lead=await chatSendLoadLead(env, clientId, leadId);
+    if(lead&&String(lead.InboxId||'')!==target){
+      if(!(await chatLeadNumbers(env, c, lead)).some(n=>n.inbox_id===target))
+        return {ok:false, error:Object.assign(new Error('This customer has not written to that number — reply from a number they wrote to.'), {status:400})};
+      const conv=await ipDirectConvFor(env, c, lead.Phone, target).catch(()=>null)||await chatwootCurrentConversationFor(c, {...lead, InboxId:target}, '');
+      if(conv) convId=conv;
+      else{
+        const sent=await metaDirectSendFile(env, c, clientId, target, lead.Phone, file, {caption, voice});
+        if(sent.ok){
+          const url=sent.media_id?await ipMediaUrl(env, env.INBOX_PRO_PUBLIC_URL||env.PUBLIC_WORKER_URL||'https://leadvyne-api-proxy.leadvyne.workers.dev', clientId, sent.media_id, target).catch(()=>''):'';
+          return {ok:true, via:'whatsapp', inbox_id:target, data:{id:sent.wamid, via:'whatsapp', attachments:url?[{file_type:sent.type==='audio'?'audio':sent.type==='image'?'image':sent.type==='video'?'video':'file', data_url:url}]:[]}};
+        }
+        if(sent.missing) return {ok:false, error:Object.assign(new Error('That number\'s WhatsApp connection was not found — check Settings → Channels.'), {status:400, detail:waExplain('WhatsApp connection was not found')})};
+        return {ok:false, error:sent.error};
+      }
+    }
+  }
   let r=await chatwootPostFile(c, convId, file, caption);
   if(r.ok){
     const data=await r.json().catch(()=>({}));
@@ -7355,6 +7453,7 @@ async function handleHealthFixes(request, env){
 
 /* ── 🤖 Bot health card (bot-health.js) ──
    GET    /health/bot-card                 score, grade, test hours, affected hours, problem kinds,
+                                           setup checks, reply speed of the last 10 replies (with why and fix),
                                            AI usage & charges, team hours and writing quality
    POST   /health/bot-chat {message, history}  chat tester: the real AI, nothing sent to WhatsApp
    GET    /health/bot-tests                saved test questions
@@ -7479,6 +7578,8 @@ async function handleHealthBotCard(request, env){
   const limits=bqLimitsConfig(c);
   return json({ok:true, bot_on:c.bot_reply_disabled!=='Yes', score, hours, kinds, problems,
     checks:checks.map(r=>({key:r.key, label:r.label, status:r.status, detail:r.detail, cleared:r.cleared||null})),
+    setup:(latest?.results||[]).map(r=>({key:r.key, label:r.label, category:r.category||'', status:r.status, detail:r.detail||'', cleared:r.cleared||null})),
+    recent:(()=>{ const t=bhRecentTimings(botRows||[], {n:10}); return {...t, items:t.items.map(({phone, conv_id, ...x})=>({...x, who:bqMaskPhone(phone)||(conv_id?'chat '+conv_id:''), url:link(conv_id)}))}; })(),
     checked_at:latest?.ts||null,
     time:{bot_turns:botTurns, hours_saved:bhHoursSaved(botTurns), staff_hours:staffHours, staff_total_hours:(staffHours||[]).reduce((n, x)=>n+x.active_hours, 0)},
     usage, usage_note:'Estimated from the tokens each AI provider reported, at list prices in USD. Your provider\'s bill is the final amount.',
@@ -10981,7 +11082,10 @@ async function handleChatNumbers(request, env){
   if(!c||!lead) return json({error:'Lead not found'}, 404);
   if(engineIsInstagramLeadKey(lead.Phone||'')) return json({ok:true, numbers:[], current:'', primary:String(c.chatwoot_inbox_id||'')});
   const numbers=await chatLeadNumbers(env, c, lead);
-  return json({ok:true, numbers, current:String(lead.InboxId||''), primary:String(c.chatwoot_inbox_id||'')});
+  // `reply`: the number the customer last wrote to — the default "Replying from" (24-hour window).
+  const last=await chatLastInboundInbox(env, leadId);
+  const reply=numbers.some(n=>n.inbox_id===last)?last:String(lead.InboxId||'');
+  return json({ok:true, numbers:numbers.map(n=>({...n, reply:n.inbox_id===reply})), current:String(lead.InboxId||''), reply, primary:String(c.chatwoot_inbox_id||'')});
 }
 // Settings → Channels "Make primary": the number that chats started from Leadvyne and anything not
 // tied to a customer's number go out from. Replies always follow the number the customer wrote to.
@@ -24190,6 +24294,39 @@ async function handleTravelCrmNumbers(request, env){
     numbers.push({inbox_id:String(c.chatwoot_inbox_id), name:'', phone:String(c.wa_display_phone)});
   return json({ok:true, numbers});
 }
+// 🧾 Travel Insights (travel-insights-routes.js) — wiring. Route text ("Calicut → Jeddah") → IATA codes
+// with the same reader the chat bot uses; photos go to the ECOM_CATEGORY_MEDIA R2 bucket under tiphoto/.
+export const TI_DEPS={
+  json:(...a)=>json(...a), requireSession:(...a)=>requireSession(...a), getClientById:(...a)=>getClientById(...a),
+  isTravel:c=>travelCrmIsTravelAccount(c), seesAll:(c,email)=>seesAllChannelLeads(c,email),
+  // A country or a town without its own airport ("Calicut → Saudi Arabia") gives the country only
+  // (guessed: the airport is the reader's first pick, not what the customer said).
+  routeCodes:text=>{ try{
+    const t=String(text||'').replace(/\s*(?:→|->|=>|>)\s*/g,' to ');
+    const r=ltParseFlightRoute(t); if(r?.destination) return r;
+    const p=ltParseFlightRoute(t,{places:true}); if(p?.destination) return {origin:r?.origin||p.origin, destination:p.destination, guessed:true};
+    return r&&(r.origin||r.destination)?r:null;
+  }catch(e){ return null; } },
+  bucket:env=>env.ECOM_CATEGORY_MEDIA||null,
+};
+// Every minute: staff follow-ups that fell due → web push (Inbox Pro subscriptions), an in-app
+// toast over the realtime channel, and an email to whoever it is assigned to.
+export async function runTravelFollowupReminders(env, now=new Date()){
+  return tiRunDueFollowups(env, {notify:async f=>{
+    const c=await getClientById(env, f.client_id).catch(()=>null);
+    if(!c) return;
+    let lead=null; try{ lead=await env.DB.prepare(`SELECT name, phone, customer_code FROM travel_enquiries WHERE client_id=? AND lead_id=?`).bind(f.client_id, f.lead_id).first(); }catch(e){}
+    const who=lead?.name||lead?.phone||`Lead ${f.lead_id}`;
+    const title=`⏰ Follow up: ${who}${lead?.customer_code?' · '+lead.customer_code:''}`;
+    const body=f.note||'Follow-up time reached';
+    const to=String(f.assignee||c.authentik_email||'').toLowerCase();
+    try{ await engineBroadcastUpdate(env, f.client_id, {type:'travel_followup_due', lead_id:f.lead_id, followup_id:f.id, title, body, assignee:to, at:now.toISOString()}); }catch(e){}
+    if(to){
+      try{ await ipPushToEmails(env, f.client_id, [to], {title, body, lead_id:f.lead_id}); }catch(e){}
+      try{ await coldReallocEmail(env, to, title, `<p>${esc(body)}</p><p>Customer: ${esc(who)}${lead?.phone?' (+'+esc(lead.phone)+')':''}</p><p>Due: ${esc(new Date(f.due_at).toUTCString())}</p>`); }catch(e){}
+    }
+  }}, now);
+}
 const TCRM_TRIP_COLUMNS=['TravelRoute','TravelRouteBy','TravelTrips','TripStatus','NextTravelDate'];
 async function travelCrmSaveLeadPatch(env, clientId, leadId, patch){
   await ensureLeadsColumns(env, TCRM_TRIP_COLUMNS).catch(()=>{});
@@ -27699,6 +27836,8 @@ export const LT_TRAVEL_SETTINGS_DEFAULTS={itin_share_pdf:false,itin_auto_images:
   // 'greeting' = "Greetings only": the Flyindo welcome once (lt_flyindo_greeting_text, blank = the
   // default), then the chat is the team's and the bot stays silent for that customer.
   lt_chat_style:'',lt_flyindo_destinations:null,lt_flyindo_agency_name:'',lt_flyindo_child_ages:true,lt_flyindo_ai:true,lt_flyindo_greeting_text:'',
+  // 'mountaineers' (mountaineers-flow.js): the built-in KMC package knowledge (mountaineers-kb.js) on / off.
+  lt_mtn_builtin_kb:true,
   // 'airindia' (airindia-flow.js): greeting + Menu → Booking → Travel Details form → "Continue booking"
   // on the agency's portal (lt_airindia_portal_url, blank = the team takes the details); the
   // assistant's name in the greeting (blank = AI.g).
@@ -27756,6 +27895,7 @@ export function ltTravelSettingsNormalize(raw={}){
     lt_flyindo_agency_name:String(raw?.lt_flyindo_agency_name||'').replace(/\s+/g,' ').trim().slice(0,60),
     lt_flyindo_child_ages:ltYesNo(raw?.lt_flyindo_child_ages,d.lt_flyindo_child_ages),
     lt_flyindo_ai:ltYesNo(raw?.lt_flyindo_ai,d.lt_flyindo_ai),
+    lt_mtn_builtin_kb:ltYesNo(raw?.lt_mtn_builtin_kb,d.lt_mtn_builtin_kb),
     lt_flyindo_greeting_text:String(raw?.lt_flyindo_greeting_text||'').replace(/\r/g,'').trim().slice(0,GREETING_TEXT_MAX),
     lt_airindia_portal_url:ltPayQrUrl(raw?.lt_airindia_portal_url),
     lt_airindia_bot_name:String(raw?.lt_airindia_bot_name||'').replace(/\s+/g,' ').trim().slice(0,30),
@@ -27783,7 +27923,7 @@ async function ltTravelSettingsSave(env,clientId,settings,email=''){
     .bind(Number(clientId),'{}',email,ltNow(),JSON.stringify(settings)).run();
   const yn=v=>v?'Yes':'No';
   try{
-    await ensureClientColumns(env,Object.keys(LT_TRAVEL_SETTINGS_DEFAULTS).filter(k=>!k.startsWith('lt_flyindo_')&&!k.startsWith('lt_airindia_')&&k!=='lt_flows_enabled'));
+    await ensureClientColumns(env,Object.keys(LT_TRAVEL_SETTINGS_DEFAULTS).filter(k=>!k.startsWith('lt_flyindo_')&&!k.startsWith('lt_airindia_')&&!k.startsWith('lt_mtn_')&&k!=='lt_flows_enabled'));
     await patchClientFields(env,clientId,{lt_chat_style:settings.lt_chat_style,itin_share_pdf:yn(settings.itin_share_pdf),itin_auto_images:yn(settings.itin_auto_images),lt_show_fares:yn(settings.lt_show_fares),lt_fare_options:String(settings.lt_fare_options),lt_fare_style:settings.lt_fare_style,lt_online_booking:yn(settings.lt_online_booking),lt_contextual_answers:yn(settings.lt_contextual_answers),...Object.fromEntries([...LT_TRAVEL_OPTIONAL_KEYS,...LT_FARE_PICK_KEYS].map(k=>[k,yn(settings[k])])),...Object.fromEntries(LT_PAY_QR_KEYS.map(k=>[k,settings[k]])),lt_min_markup_pax:String(settings.lt_min_markup_pax||0),lt_min_markup_currency:settings.lt_min_markup_currency||''});
   }catch(e){}
 }
@@ -27812,7 +27952,7 @@ async function handleLtTravelSettings(request,env){
   if('lt_airindia_staff_quiet_hours' in body&&!(typeof body.lt_airindia_staff_quiet_hours==='number'&&body.lt_airindia_staff_quiet_hours>=0.25&&body.lt_airindia_staff_quiet_hours<=48))return json({error:'lt_airindia_staff_quiet_hours must be a number of hours from 0.25 to 48'},400);
   for(const k of ['lt_airindia_office_start','lt_airindia_office_end'])if(k in body&&!(Number.isInteger(body[k])&&body[k]>=0&&body[k]<=24))return json({error:`${k} must be an hour from 0 to 24`},400);
   for(const k of ['lt_airindia_template','lt_airindia_template_lang'])if(k in body&&typeof body[k]!=='string')return json({error:`${k} must be text`},400);
-  for(const k of ['lt_flyindo_child_ages','lt_flyindo_ai'])if(k in body&&typeof body[k]!=='boolean')return json({error:`${k} must be true or false`},400);
+  for(const k of ['lt_flyindo_child_ages','lt_flyindo_ai','lt_mtn_builtin_kb'])if(k in body&&typeof body[k]!=='boolean')return json({error:`${k} must be true or false`},400);
   if('lt_flyindo_agency_name' in body&&typeof body.lt_flyindo_agency_name!=='string')return json({error:'lt_flyindo_agency_name must be text'},400);
   if('lt_flyindo_destinations' in body){
     const list=body.lt_flyindo_destinations;
@@ -29405,9 +29545,9 @@ export function engineGreetingOnlyTurn(env,c,clientId,state,userText){
     deliver:async()=>{await engineDeliverReply(env,c,clientId,state.convId,reply,{mediaType:'text',langCode:lang});await engineSendHandoverLabel(c,state.convId);return null;}}};
 }
 
-// ── Mountaineers chat style (mountaineers-flow.js): talks like a person — short separate messages,
-// no buttons, package photos & video — and gathers destination → date → travellers → name, then
-// hands the chat to the team. Per-chat progress in D1 (24 h, like a WhatsApp session).
+// ── Mountaineers chat style (mountaineers-flow.js): a friendly person in Malayalam — one WhatsApp
+// message per reply, no buttons — gathers destination → date → travellers → name in the chat, sends
+// the itinerary at the end and hands the chat to the team. Per-chat progress in D1 (24 h, like a WhatsApp session).
 async function mtnEnsureSchema(env){
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS lt_mountaineers_state (client_id INTEGER NOT NULL, phone TEXT NOT NULL, state_json TEXT NOT NULL DEFAULT '{}', expires_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (client_id,phone))`).run();
 }
@@ -29432,107 +29572,112 @@ function mtnKnownName(state){
   const n=String(state?.lead?.Name||state?.name||'').trim();
   return /\p{L}{2,}/u.test(n)&&!/^\+?\d[\d\s-]+$/.test(n)?n:'';
 }
-async function mtnAiTurn(env,c,st,text,{state,packages,agency,lang,knownName}){
-  const p=mtnBuildAiPrompt(st,{text,agency,mainPrompt:c.main_prompt||'',kb:engineSelectKb(c.kb_summary||'','QUESTION'),packages,
-    history:state.activeHistory||state.history||[],langName:ENGINE_LANG_NAMES[lang]||lang,knownName,today:new Date()});
+async function mtnAiTurn(env,c,st,text,{state,packages,agency,knownName,first}){
+  const packageKnowledge=mtnPackageKnowledge(st,packages,{rules:packages.some(p=>p?.mtn_kb)?MTN_KMC_RULES:''});
+  const p=mtnBuildAiPrompt(st,{text,agency,mainPrompt:c.main_prompt||'',kb:engineSelectKb(c.kb_summary||'','QUESTION'),packages,packageKnowledge,
+    history:state.activeHistory||state.history||[],knownName,today:new Date(),first});
   const system=engineWithContacts(p.system,await bcForBot(env,c).catch(()=>null));
-  const raw=await engineGeminiGenerateWithFallback(env,c,system,p.user,{json:true,maxOutputTokens:700,temperature:0.6,caller:'mountaineers'}).catch(()=>null);
+  const raw=await engineGeminiGenerateWithFallback(env,c,system,p.user,{json:true,maxOutputTokens:900,temperature:0.4,caller:'mountaineers'}).catch(()=>null);
   const ai=mtnParseAiReply(raw);
-  if(ai?.messages?.length){
-    const guarded=await engineGuardContacts(env,c,ai.messages.join('\n'),system,p.user).catch(()=>null);
-    if(guarded)ai.messages=mtnSplitMessages(guarded);
+  if(ai?.reply){
+    const guarded=await engineGuardContacts(env,c,ai.reply,system,p.user).catch(()=>null);
+    if(guarded)ai.reply=mtnCleanReply(guarded);
   }
-  return ai;
+  return ai?.reply?ai:null;
 }
-// Sends one reply: `before` messages → photos / video → `after` messages, each a separate WhatsApp
-// message with a short typing pause (env.MOUNTAINEERS_GAP_MS fixes the pause, e.g. 0 in tests).
-// A photo or video that can't be fetched is skipped — the chat carries on without it.
-async function mtnDeliver(env,c,clientId,convId,plan){
-  const fixed=env.MOUNTAINEERS_GAP_MS??null;
-  const wait=ms=>ms>0?new Promise(r=>setTimeout(r,ms)):null;
-  const say=async list=>{
-    const gaps=mtnPauses(list,{fixed});
-    for(const [i,m] of list.entries()){ await wait(i?gaps[i]:0); await engineSendChatwootReply(env,c,clientId,convId,m); }
-  };
-  await say(plan.before||[]);
-  let sent=0;
-  for(const item of plan.media||[]){
-    await wait(Number(fixed??700));
-    if(await taSendPackageMediaItem(env,c,convId,{...item,caption:''}).catch(()=>false))sent++;
-  }
-  if((plan.after||[]).length){ await wait(Number(fixed??1500)); await say(plan.after); }
-  return sent;
+// The package's full itinerary for the end of the chat: the itinerary text, then the package's
+// own PDF brochure when it has one. A built-in package (mountaineers-kb.js) sends its own
+// itinerary. Never throws; true when the text went out.
+async function mtnSendItinerary(env,c,clientId,convId,pkg){
+  try{
+    if(pkg?.mtn_itinerary)return !!await engineSendChatwootReply(env,c,clientId,convId,pkg.mtn_itinerary);
+    const itin=taMatchItinerary(pkg,await taReadRecords(env,c,clientId,'itineraries').catch(()=>[]));
+    const ok=await engineSendChatwootReply(env,c,clientId,convId,taPackageItineraryText(pkg,itin));
+    if(String(pkg?.pdf_url||'').trim())await taDeliverPackageMedia(env,c,clientId,convId,[pkg],{explicit:true,images:false,pdf:true}).catch(()=>false);
+    return !!ok;
+  }catch(e){await reportOpsError(env,'Mountaineers — itinerary send failed',e,{clientId,convId}).catch(()=>{});return false;}
 }
-// Travel Settings → Chat Style "Mountaineers". null when the style is off, for opt-out words or
-// media, or once the chat is with the team (unless the customer greets again to start a new trip).
-// {turn} for a reply; {introAction} to hand the chat over at once.
+// Travel Settings → Chat Style "Mountaineers". Each customer message gets ONE WhatsApp message back,
+// exactly the text the CRM shows (turn.text, sent whole by engineDeliverReply's sender). null when
+// the style is off, for opt-out words or media, or once the chat is with the team (unless the
+// customer greets again to start a new trip). {turn} for a reply; {introAction} to hand over at once.
 export async function engineHandleMountaineers(env,c,clientId,state,phone,userText,mediaType){
   if(!mtnIsStyle(c)||mediaType!=='text')return null;
   const text=String(userText||'').trim();
   if(!text||ENGINE_OPT_OUT_WORDS.includes(text.toLowerCase()))return null;
   const convId=state.convId;
   if(!convId)return null;
-  const lang=engineScriptLang(text)||engineSessionLanguage(state?.activeHistory,text,c.language||'en')||c.language||'en';
+  const lang='ml'; // Malayalam first, also for Manglish / English messages
   const human=c.handover_enabled!=='No';
   const agency=mtnAgencyName(c);
   const knownName=mtnKnownName(state);
+  // Handed to the team: one Malayalam message (the AI's, else MTN_HANDOVER_TEXT), the details so
+  // far on the lead and a trip, the handover label; the bot is then silent for this customer.
+  const handover=(st,reply)=>{
+    const msg=reply||MTN_HANDOVER_TEXT;
+    return {turn:{route:'human',next:'human_handover',preserveCrmStage:false,intent:'WANTS_HUMAN',lang,serviceCategory:'Package',historyUserText:text,text:msg,
+      qualAnswers:{...(state.qualAnswers||{}),...(st?mtnQualAnswers(st):{})},
+      ...(st?.destination?{tripRequest:{complete:false,notes:mtnSummaryNotes({...st,name:st.name||knownName})}}:{}),
+      deliver:async()=>{await engineSendChatwootReply(env,c,clientId,convId,msg);await engineSendHandoverLabel(c,convId);return null;}}};
+  };
+  let st=await mtnLoad(env,clientId,phone).catch(()=>null);
   if(human&&mtnWantsHuman(text)){
     await mtnClear(env,clientId,phone);
-    return {introAction:{text:'Talk to a human',intent:'WANTS_HUMAN',customerLanguage:lang}};
+    return handover(st,'');
   }
-  let st=await mtnLoad(env,clientId,phone).catch(()=>null);
   const restart=mtnIsRestart(text);
   const handedOver=state.stage==='human_handover'||state.lead?.Handover==='Yes';
   if(!st&&handedOver&&!restart)return null;
-  const fresh=!st||restart;
-  if(fresh)st=mtnStart();
-  const packages=ltLiveAgencyEnabled(c)||taResolveTable(c,'packages')?(await taReadRecords(env,c,clientId,'packages').catch(()=>[])).filter(p=>p?.name&&mtnPkgId(p)):[];
+  const first=!st||restart;
+  if(first)st=mtnStart();
+  // Travel Settings → Mountaineers → "Built-in KMC package knowledge" (on by default) + 📦 Packages.
+  if(c.lt_mtn_builtin_kb==null)c.lt_mtn_builtin_kb=(await ltTravelSettingsStored(env,clientId,c).catch(()=>({}))).lt_mtn_builtin_kb;
+  const packages=[...(c.lt_mtn_builtin_kb===false?[]:MTN_KMC_PACKAGES),
+    ...(await taReadRecords(env,c,clientId,'packages').catch(()=>[])).filter(p=>p?.name&&mtnPkgId(p))];
   const step=mtnMissing(st,{knownName})[0]||'';
-  let messages=[],wantsMedia=mtnWantsMedia(text),newDestination=false;
-  // A bare "hi" to start: the greeting, no AI needed.
-  if(fresh&&restart){
-    messages=mtnGreeting(agency,{name:knownName});
-  }else{
-    const ai=c.lt_flyindo_ai===false?null:await mtnAiTurn(env,c,st,text,{state,packages,agency,lang,knownName}).catch(()=>null);
-    if(ai?.handover&&human){
-      await mtnClear(env,clientId,phone);
-      return {introAction:{text:'Talk to a human',intent:'WANTS_HUMAN',customerLanguage:lang}};
-    }
-    const plain=mtnReadPlain(text,{packages,step});
-    const details=ai?{...plain,...Object.fromEntries(Object.entries(ai).filter(([k,v])=>['destination','pkgId','date','adults','kids','name'].includes(k)&&v))}:plain;
-    const r=mtnApply(st,details,{packages});
-    st=r.state;newDestination=r.newDestination;
-    if(ai?.sendMedia)wantsMedia=true;
-    if(ai)messages=ai.messages;
-    else{
-      const ack=newDestination?[`${st.destination}, nice choice 🙌`]:Object.keys(details).length?['Got it 👍']:[];
-      messages=[...(fresh?mtnGreeting(agency,{name:knownName}).slice(0,2):[]),...ack,...mtnAskNext(st,{knownName})];
-      if(!messages.length)messages=['Got it 👍'];
-    }
+  // Every message — the first "hi" too — goes to the AI, so the greeting is the prompt's own.
+  const ai=c.lt_flyindo_ai===false?null:await mtnAiTurn(env,c,st,text,{state,packages,agency,knownName,first}).catch(()=>null);
+  if(ai?.handover&&human){
+    await mtnClear(env,clientId,phone);
+    return handover(mtnApply(st,ai,{packages}).state,ai.reply&&!/\?/.test(ai.reply)?ai.reply:'');
   }
+  // The AI decides the package (it asks when "Kashmir" fits two); the plain reading only fills in
+  // numbers / a date / a name the AI left out, or everything when there is no AI.
+  const plain=restart?{}:mtnReadPlain(text,{packages,step});
+  if(ai){delete plain.destination;delete plain.pkgId;}
+  const details=ai?{...plain,...Object.fromEntries(Object.entries(ai).filter(([k,v])=>['destination','pkgId','date','adults','kids','kidsAges','route','boarding','sharing','name','interest'].includes(k)&&v))}:plain;
+  st=mtnApply(st,details,{packages}).state;
   st.turns=(Number(st.turns)||0)+1;
-  // Photos & video: the first time a place with a matching package comes up, or when asked for.
+  let reply=ai?.reply||'';
+  if(!reply){
+    // AI unavailable: a short Malayalam line asking for the next detail (greeting first on a new chat).
+    const ask=mtnAskNext(st,{knownName});
+    reply=first?`${mtnFallbackGreeting(agency,{name:knownName}).split('\n')[0]}${ask?`\n${ask}`:''}`:(ask||'ശരി 👍');
+  }
   const pkg=st.pkgId?packages.find(p=>mtnPkgId(p)===st.pkgId):(st.destination?mtnMatchPackage(packages,st.destination):null);
-  const media=pkg&&((newDestination&&!st.mediaSent.includes(mtnPkgId(pkg)))||wantsMedia)?mtnMediaItems(pkg):[];
-  if(media.length)st.mediaSent=[...new Set([...st.mediaSent,mtnPkgId(pkg)])];
+  // Photos / video only when the customer asks for them.
+  const media=pkg&&(mtnWantsMedia(text)||ai?.sendMedia)?mtnMediaItems(pkg):[];
   const base={route:'travel_mountaineers',next:state.stage||'new',preserveCrmStage:true,lang,serviceCategory:'Package',historyUserText:text,
     qualAnswers:{...(state.qualAnswers||{}),...mtnQualAnswers(st)},...(st.name&&!knownName?{leadFields:{Name:st.name}}:{})};
-  // Everything in: "let me check", then the team takes the chat.
+  const sendMedia=async()=>{for(const item of media)await taSendPackageMediaItem(env,c,convId,{...item,caption:''}).catch(()=>false);};
+  // Everything in: one wrap-up message, the full itinerary (only now), then the team takes the chat.
   if(!mtnMissing(st,{knownName}).length){
     await mtnClear(env,clientId,phone);
-    const done=[...messages.filter(m=>!/\?\s*$/.test(m)).slice(0,2),...mtnDoneMessages(st,{knownName})].slice(0,5);
-    // Photos first when the place came up in this same message, then the wrap-up.
-    const plan=media.length?{before:[mtnMediaIntro(st.destination)],media,after:done}:{before:done,media:[],after:[]};
-    const textOut=[...plan.before,...plan.after].join('\n');
-    return {turn:{...base,route:'human',next:'human_handover',preserveCrmStage:false,intent:'BOOKING',text:textOut,
-      tripRequest:{complete:true,notes:mtnSummaryNotes(st)},
-      deliver:async()=>{await mtnDeliver(env,c,clientId,convId,plan);await engineSendHandoverLabel(c,convId);return null;}}};
+    const lead=ai?.reply&&!/\?/.test(ai.reply)?ai.reply:'';
+    const done=[lead,mtnDoneText(st,{knownName,withItinerary:!!pkg})].filter(Boolean).join('\n');
+    return {turn:{...base,route:'human',next:'human_handover',preserveCrmStage:false,intent:'BOOKING',text:done,
+      tripRequest:{complete:true,notes:mtnSummaryNotes({...st,name:st.name||knownName})},
+      deliver:async()=>{
+        await engineSendChatwootReply(env,c,clientId,convId,done);
+        await sendMedia();
+        if(pkg)await mtnSendItinerary(env,c,clientId,convId,pkg);
+        await engineSendHandoverLabel(c,convId);
+        return null;
+      }}};
   }
   await mtnSave(env,clientId,phone,st);
-  const plan=mtnPlan(messages,{media,destination:st.destination});
-  const textOut=[...plan.before,...(media.length?[`[${media.length} photo${media.length===1?'':'s'}/video]`]:[]),...plan.after].join('\n');
-  return {turn:{...base,text:textOut,...(st.destination?{tripRequest:{complete:false}}:{}),
-    deliver:async()=>{await mtnDeliver(env,c,clientId,convId,plan);return null;}}};
+  return {turn:{...base,text:reply,...(st.destination?{tripRequest:{complete:false}}:{}),
+    deliver:async()=>{await engineSendChatwootReply(env,c,clientId,convId,reply);await sendMedia();return null;}}};
 }
 
 // ── Airindia chat style (airindia-flow.js): greeting + Menu → Booking → "Travel Details" form →
@@ -36416,7 +36561,8 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
   // Human-like chat → a person's pause before replying (read receipt + typing switch) and a long
   // reply sent as 2-3 short messages with typing between them (split switch). Photo captions stay whole.
   const bp=bpConfig(c);
-  if(bp.read_typing) await engineBpPauseBeforeReply(env, c, convId, finalText);
+  // Mountaineers chat style replies at once (no extra "typing" pause on top of the AI's own time).
+  if(bp.read_typing&&!mtnIsStyle(c)) await engineBpPauseBeforeReply(env, c, convId, finalText);
   // Settings → Voice: a voice note is answered with a voice note on every plan (engineLiveVoiceAudio — cache,
   // then Sarvam with the client's own key only; no client key → text). Replies with a photo or buttons stay
   // text, and so does anything Sarvam can't produce within 10 seconds.
@@ -38235,10 +38381,12 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     const outgoing=mt!=='incoming'&&mt!==0;
     const msgId=body.id||body.message?.id, convId=body.conversation?.id;
     let status=String(body.status||body.message?.status||'');
-    if(!status&&outgoing) status=await chatwootMessageStatus(c, convId, msgId);
+    // Why WhatsApp refused it ("131047: Re-engagement message"), so the Chats bubble can say so.
+    let extErr=String(body.content_attributes?.external_error||body.message?.content_attributes?.external_error||'');
+    if(outgoing&&(!status||(status==='failed'&&!extErr))){ const info=await chatwootMessageInfo(c, convId, msgId); status=status||info.status; extErr=extErr||info.error; }
     if(outgoing){
       try{
-        await chatsV2MessageStatus(env, c.Id, {cwId:msgId, convId, content:body.content, status}, {broadcast:engineBroadcastUpdate});
+        await chatsV2MessageStatus(env, c.Id, {cwId:msgId, convId, content:body.content, status, error:waStatusErrorText(extErr)}, {broadcast:engineBroadcastUpdate});
       }catch(e){}
       if(status==='failed') await engineRqDeliveryFailed(env, c, convId, body);
     }
@@ -38553,8 +38701,11 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // Consecutive messages are answered once, together (see engineCoalesceBurst). With coalescing
     // on, rapid-fire typing is absorbed into one turn instead of the limiter below silently
     // dropping the second message — so the limiter only applies when coalescing is switched off.
-    const burstOn=engineBurstWaitMs(botConfig)>0;
-    const burst=await engineCoalesceBurst(env, clientId, phone, messageId, text, mediaType, botConfig);
+    // Mountaineers chat style: the webhook's short grouping wait is enough — no second burst wait.
+    const burstConfig=mtnIsStyle(c)?{...(botConfig||{}),burst_wait_ms:0}:botConfig;
+    // (The rate limiter below stays off for it too, so a quick second message is answered, not dropped.)
+    const burstOn=mtnIsStyle(c)||engineBurstWaitMs(burstConfig)>0;
+    const burst=await engineCoalesceBurst(env, clientId, phone, messageId, text, mediaType, burstConfig);
     if(burst.superseded){ await logEngineSkip(env, clientId, phone, convId, 'superseded', 'answered together with the newer message in the same burst'); return json({ok:true, skipped:'superseded'}); }
     if(burst.coalesced) text=burst.text;
     // 🧠 Smarter WhatsApp agent → quote replies: several messages in a row → the reply quotes the
@@ -38871,8 +39022,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       }
       if(flowTurn?.introAction){introAction=flowTurn.introAction;userText=introAction.text;}
     }
-    // Travel Settings → Chat Style "Mountaineers": human-like chat — short separate messages, no
-    // buttons, package photos & video — runs before the menu and every AI path.
+    // Travel Settings → Chat Style "Mountaineers": human-like Malayalam chat — one message per reply,
+    // no buttons or menus — runs before the menu and every AI path.
     if(!introAction){
       const mtnTurn=await engineHandleMountaineers(env,c,clientId,state,phone,userText,mediaType).catch(e=>{reportOpsError(env,'Mountaineers chat failed',e,{clientId}).catch(()=>{});return null;});
       if(mtnTurn?.turn){
@@ -49622,7 +49773,7 @@ export const IP_DEPS={
     return {...out, added:!!landed, ...(landed?{}:{error:'Could not write to the Chats thread'})};
   },
   // How long the bot waits for the customer to finish a burst of messages before answering.
-  burstWaitMs:async c=>{ const strict=bpStrictConfig(c); return strict.waitMs>0?strict.waitMs:rqConfig(c).burst_wait?RQ_BURST_WAIT_MS:ENGINE_MESSAGE_AGGREGATION_MS; },
+  burstWaitMs:async c=>engineAggregationMs(c),
   deliverInbound:(env, c, body, ctx)=>{
     const secret=c.engine_webhook_secret;
     if(!secret) return null;
@@ -55809,6 +55960,15 @@ async function handleInternalChatClear(request, env){
 }
 
 const ENGINE_MESSAGE_AGGREGATION_MS=5000;
+// Mountaineers chat style answers fast: a short grouping wait only, so two messages sent within a
+// second or two still get one reply, but nothing like the 9-30 s waits of the other styles.
+export const ENGINE_FAST_AGGREGATION_MS=1500;
+// How long the webhook holds a customer's message for more messages before the bot's turn starts.
+export function engineAggregationMs(c){
+  if(mtnIsStyle(c)) return ENGINE_FAST_AGGREGATION_MS;
+  const strict=bpStrictConfig(c);
+  return strict.waitMs>0?strict.waitMs:rqConfig(c).burst_wait?RQ_BURST_WAIT_MS:ENGINE_MESSAGE_AGGREGATION_MS;
+}
 // While conversation turns are still running, the client hub's alarm wakes this often to stay alive.
 const CLIENT_HUB_HEARTBEAT_MS=20000;
 const ENGINE_MESSAGE_AGGREGATION_MAX_MS=15000;
@@ -55870,6 +56030,11 @@ async function handleEngineWebhookBuffered(request,env,secret,ctx=null){
   const c=secret?await findClientBySecret(env,secret):null;
   if(!c) return json({ok:true,skipped:secret?'invalid-secret':'no-secret'});
   const parsed=engineParseChatwootPayload(body);
+  // The customer's text goes into the CRM thread now, not only with the bot's reply.
+  if(parsed&&parsed.mediaType==='text'){
+    const early=engineEarlyInbound(env,c,body,parsed).catch(e=>console.error('[early-inbound]',e?.message||e));
+    if(ctx?.waitUntil) ctx.waitUntil(early); else await early;
+  }
   // Human-like chat → 🎯 Reply only when needed: wait for the customer to finish (default 20 s) and
   // answer the whole burst once. Photos / files join the burst (the team gets them, the AI does not).
   const strict=bpStrictConfig(c);
@@ -55900,7 +56065,7 @@ async function handleEngineWebhookBuffered(request,env,secret,ctx=null){
       method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({secret,body,conversationId:String(parsed.convId||parsed.phone),receivedAt:Date.now(),
         // Reply Quality → burst wait: ~9 s so "How much" / "Plz sent dress pic" get one reply.
-        aggregationMs:strict.waitMs>0?strict.waitMs:rqConfig(c).burst_wait?RQ_BURST_WAIT_MS:ENGINE_MESSAGE_AGGREGATION_MS})
+        aggregationMs:engineAggregationMs(c)})
     });
   }catch(e){
     await reportOpsError(env,'message aggregation failed open',e,{clientId:c.Id,convId:parsed.convId});
@@ -56219,6 +56384,9 @@ export default {
       else if((url.pathname==='/live-travel/airindia/report' && request.method==='GET')||(['/live-travel/airindia/unanswered','/live-travel/airindia/template'].includes(url.pathname) && request.method==='POST')){ res=await handleAirReport(request,env); }
       // 📲 Travel CRM tools (travel-crm.js): the account's WhatsApp numbers, and replies typed in the
       // WhatsApp Business app (Meta smb_message_echoes — signature-verified, every account).
+      // 🧾 Travel Insights (travel-insights*.js): customer code, phone country / Not Saved, route +
+      // destination country, travel date, lowest fare, WhatsApp times, follow-ups, country analytics — D1 only.
+      else if(url.pathname.startsWith('/travel-insights/')){ res=await tiHandleRoute(request,env,TI_DEPS,ctx); }
       else if(url.pathname==='/travel-crm/numbers' && request.method==='GET'){ res=await handleTravelCrmNumbers(request,env); }
       else if(url.pathname==='/travel-crm/settings' && ['GET','PUT'].includes(request.method)){ res=await handleTravelCrmSettings(request,env); }
       else if(url.pathname==='/travel-crm/detect' && request.method==='POST'){ res=await handleTravelCrmDetect(request,env); }
@@ -57033,6 +57201,8 @@ export default {
       ctx.waitUntil(cronWatchdog(env).catch(e=>console.error('[cron] watchdog', e?.message)));
       // 💬 Travel accounts: payments spotted in WhatsApp chats → waiting for approval (travel-accounts-chat.js).
       ctx.waitUntil(runTravelChatScanForAllClients(env).catch(e=>reportOpsError(env, 'travel chat scan', e)));
+      // 🧾 Travel Insights — Fast Leads + WhatsApp messages + quotes → travel_enquiries (D1 → D1, incremental).
+      ctx.waitUntil((async()=>tiSyncAllTravelClients(env, (await cmAll(env)).filter(c=>String(c.signup_status||'')!=='archived'), TI_DEPS))().catch(e=>reportOpsError(env, 'travel insights sync', e)));
       // Bot replies queued while Chatwoot was unavailable (chatwoot-outbox.js).
       ctx.waitUntil(runChatwootOutboxDrain(env).catch(e=>reportOpsError(env, 'chatwoot outbox drain', e)));
       // Airindia extras: follow-ups, price alerts, travel-day messages (airRunDueJobs).
@@ -57122,6 +57292,8 @@ export default {
       ctx.waitUntil(ipCron(env, IP_DEPS, ctx).catch(e=>reportOpsError(env, 'inbox pro cron', e)));
       // New leads NocoDB couldn't take — created as soon as it answers again (pending-leads.js).
       ctx.waitUntil(runPendingLeadsDrain(env).catch(e=>reportOpsError(env, 'pending leads drain', e)));
+      // 🧾 Travel Insights: staff follow-ups that are due → push / toast / email (once each).
+      ctx.waitUntil(runTravelFollowupReminders(env).catch(e=>reportOpsError(env, 'travel follow-up reminders', e)));
       // 08:00 UAE: health report + platform errors to OPS_ALERT_WHATSAPP (once a day, D1-locked).
       if(opsReportDueDay(new Date())) ctx.waitUntil(opsMorningReports(env).catch(e=>console.error('[ops] morning report failed', e?.message))); }
     else if(event.cron==='0 9 * * 1'){ ctx.waitUntil(runWeeklyOwnerDigest(env)); ctx.waitUntil(runWeeklyCustomerValueUpdate(env)); ctx.waitUntil(runRqWeeklyMissedDigest(env)); }

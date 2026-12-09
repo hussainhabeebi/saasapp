@@ -18,7 +18,7 @@
 //
 // Imports nothing from worker.js; worker.js passes helpers in as `deps` (IP_DEPS).
 
-import {waExplain} from './wa-errors.js';
+import {waExplain,waStatusErrorText} from './wa-errors.js';
 
 export const IP_CONV_BASE=800000000000;   // Leadvyne-direct conversation ids: IP_CONV_BASE + row id
 export const IP_MSG_BASE=900000000000;    // Leadvyne-direct message ids:      IP_MSG_BASE + row id
@@ -925,9 +925,10 @@ async function ipStatuses(env, deps, c, statuses){
     if(!row) continue;
     const next=ipNextStatus(row.status, status);
     if(!next) continue;
-    const err=status==='failed'?clip(s.errors?.[0]?.error_data?.details||s.errors?.[0]?.title||'', 300):'';
+    // Kept with its code ("… (#131047)") so the Chats bubble can explain it (wa-errors.js).
+    const err=status==='failed'?clip(waStatusErrorText(s.errors?.[0])||'', 300):'';
     await env.DB.prepare(`UPDATE ip_msgs SET status=?, error=CASE WHEN ?<>'' THEN ? ELSE error END WHERE id=?`).bind(next, err, err, row.id).run().catch(()=>{});
-    if(deps.status) await deps.status(env, c.Id, {cwId:IP_MSG_BASE+Number(row.id), convId:row.conv_id, content:row.content, status}).catch(()=>{});
+    if(deps.status) await deps.status(env, c.Id, {cwId:IP_MSG_BASE+Number(row.id), convId:row.conv_id, content:row.content, status, error:err}).catch(()=>{});
   }
 }
 async function ipInbound(env, deps, c, m, contacts, origin, ctx, inbox=''){
@@ -1605,6 +1606,22 @@ async function notifyPeople(env, deps, c, emails, {title, body='', lead_id=null}
   const list=[...new Set((emails||[]).map(lc).filter(Boolean))];
   if(!list.length) return 0;
   const {results}=await env.DB.prepare(`SELECT * FROM ip_push_subs WHERE client_id=? AND email IN (${list.map(()=>'?').join(',')})`).bind(cid, ...list).all().catch(()=>({results:[]}));
+  if(!results?.length) return 0;
+  const keys=await vapidKeys(env);
+  let n=0;
+  for(const sub of results){
+    await env.DB.prepare('INSERT INTO ip_push_queue (sub_id, title, body, lead_id, created_at) VALUES (?,?,?,?,?)').bind(sub.id, clip(title, 120), clip(body, 240), lead_id?Number(lead_id):null, Date.now()).run();
+    if(await pushTo(env, sub, keys)) n++;
+  }
+  return n;
+}
+
+// Push to these teammates' subscribed browsers whether or not Inbox Pro itself is switched on
+// (travel follow-up reminders). Nothing happens for someone who never allowed notifications.
+export async function ipPushToEmails(env, cid, emails, {title, body='', lead_id=null}){
+  const list=[...new Set((emails||[]).map(lc).filter(Boolean))];
+  if(!list.length||!env?.DB) return 0;
+  const {results}=await env.DB.prepare(`SELECT * FROM ip_push_subs WHERE client_id=? AND email IN (${list.map(()=>'?').join(',')})`).bind(Number(cid), ...list).all().catch(()=>({results:[]}));
   if(!results?.length) return 0;
   const keys=await vapidKeys(env);
   let n=0;

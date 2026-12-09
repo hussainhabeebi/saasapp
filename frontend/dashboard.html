@@ -1064,6 +1064,8 @@ hr.div{border:none;border-top:1px solid var(--line);margin:22px 0}
 .leads-view-tabs .lv-tab.active{background:var(--accent);color:#fff;border-color:var(--accent)}
 .leads-view-tabs .lv-tab .lv-x{opacity:.7;margin-left:2px}
 .leads-view-tabs .lv-tab .lv-x:hover{opacity:1}
+.leads-view-tabs .lv-tab-arrow{color:var(--muted);font-size:12px;align-self:center;opacity:.6}
+.leads-view-tabs .lv-tab-sep{width:1px;align-self:stretch;background:var(--line);margin:0 4px}
 .li-actions{display:flex;gap:6px;flex-wrap:nowrap;margin-top:8px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding-bottom:2px}
 .li-actions::-webkit-scrollbar{display:none}
 .li-actions{align-items:center}
@@ -5634,6 +5636,8 @@ const ROLES = {
   <div class="modal-body">
     <!-- actions -->
     <div class="action-row" id="detailActions"></div>
+    <!-- 🧾 Customer card (travel-insights-ui.js) — travel agency accounts, read from D1 -->
+    <div id="detailTravelInsights" style="display:none"></div>
     <!-- 🧳 Travel profile (travel-crm.js) — Travel CRM tools only -->
     <div id="detailTravelCrm" style="display:none"></div>
     <!-- tags -->
@@ -7528,6 +7532,7 @@ function connectLiveUpdates(){
     else if(msg?.type==='trip_request') onLiveTripRequestEvent(msg);
     else if(msg?.type==='lead_reassigned') onLiveReassignEvent(msg);
     else if(msg?.type==='lead_updated') onLiveLeadUpdatedEvent(msg);
+    else if(msg?.type==='travel_followup_due'&&typeof tiOnFollowupDue==='function') tiOnFollowupDue(msg);
     else if(msg?.type==='lead_shared') onLiveSharedEvent(msg);
     else if(msg?.type==='note') onLiveNoteEvent(msg);
   };
@@ -9176,6 +9181,30 @@ function leadFollowupLabel(l){
   if(st==='today') return '⏰ Today';
   return st?'⏰ '+fmtDateShort(String(l.ReminderDate).slice(0,10)):'';
 }
+// Ecommerce: Leads is split into tabs by where each lead is — 📋 All Leads (every lead), 💬 Replied
+// (we've answered them), 🚫 Not Interested and ✅ Success (converted). Nothing is stored for this:
+// a lead's tab is worked out from its Stage, Tags, chat history and orders every time the list
+// renders, so it moves to the right tab on its own as soon as any of those change.
+// Precedence: Success → Not Interested → Replied → (only in All Leads).
+const ECOM_LEAD_TABS=[['all','📋 All Leads'],['ecom_replied','💬 Replied'],['ecom_not_interested','🚫 Not Interested'],['ecom_success','✅ Success']];
+const ECOM_LEAD_EMPTY={
+  ecom_replied:['💬','No replied leads yet. A lead moves here as soon as someone on your team replies to it, or it is moved on from New.'],
+  ecom_not_interested:['🚫','No leads marked Not Interested. Mark a lead Lost or tag it “Not Interested” and it moves here.'],
+  ecom_success:['✅','No successful leads yet. A lead moves here once it is marked Won or the customer places an order.'],
+};
+function isEcomLeadTabs(){ return clientRecord?.industry==='ecommerce'; }
+function leadHasHumanReply(l){
+  if(!l?.ConvHistory) return false;
+  let h; try{ h=typeof l.ConvHistory==='string'?JSON.parse(l.ConvHistory):l.ConvHistory; }catch(e){ return false; }
+  return Array.isArray(h)&&h.some(m=>m&&m.role==='assistant'&&(m.by==='agent'||m.by==='salesperson'));
+}
+function ecomLeadBucket(l){
+  if(isWonLead(l)) return 'ecom_success';
+  if(isLostLead(l)||l.HandoverOutcome==='Spam'||parseTags(l.Tags).some(t=>t.toLowerCase()==='not interested')) return 'ecom_not_interested';
+  // Replied: a person on the team has answered in chat, or the lead has been moved on from New.
+  if(leadHasHumanReply(l)||(l.Stage&&l.Stage!=='new'&&l.Stage!=='human_handover')) return 'ecom_replied';
+  return 'ecom_new';
+}
 function applyLeadsViewFilter(leads){
   let out=leads;
   if(_leadsActiveView!=='unmatched') out=leadsInScope(out); // Unmatched is by definition nobody's
@@ -9184,6 +9213,7 @@ function applyLeadsViewFilter(leads){
   else if(_leadsActiveView==='hot') out=out.filter(isActiveHotLead);
   else if(_leadsActiveView==='followups') out=out.filter(isOpenFollowupLead);
   else if(_leadsActiveView==='unmatched') out=out.filter(l=>!l.Owner);
+  else if(_leadsActiveView.startsWith('ecom_')) out=out.filter(l=>ecomLeadBucket(l)===_leadsActiveView);
 
   const q=($id('leadSearch')?.value||'').toLowerCase();
   if(q){
@@ -9227,7 +9257,7 @@ function applyLeadsViewFilter(leads){
   if(typeof tcFilterLeads==='function') out=tcFilterLeads(out); // 📲 Travel CRM tools — no-op while off
   if(_leadsFilter.stages.length) out=out.filter(l=>_leadsFilter.stages.includes(l.Stage));
   // Spam is hidden unless the stage filter explicitly asks for Lost (where Spam lands)
-  else out=out.filter(l=>l.HandoverOutcome!=='Spam');
+  else if(_leadsActiveView!=='ecom_not_interested') out=out.filter(l=>l.HandoverOutcome!=='Spam');
   if(_leadsFilter.tag) out=out.filter(l=>parseTags(l.Tags).some(t=>t.toLowerCase()===_leadsFilter.tag.toLowerCase()));
   return out;
 }
@@ -9407,6 +9437,21 @@ function renderLeadsViewTabs(){
   const rt=getLeadRouting();
   const showUnmatched=isAccountOwner()&&rt.enabled&&!rt.modes?.includes('roundrobin')&&!rt.catchall;
   const unmatchedCount=showUnmatched?allLeads.filter(l=>!l.Owner).length:0;
+  if(isEcomLeadTabs()){
+    // Needs Action / Reconnect aren't offered here — fall back to the full list.
+    if(_leadsActiveView==='needs_action'||_leadsActiveView==='reactivate') _leadsActiveView='all';
+    const n={all:mine.filter(l=>l.HandoverOutcome!=='Spam').length};
+    for(const l of mine){ const b=ecomLeadBucket(l); if(b==='ecom_new'||(b!=='ecom_not_interested'&&l.HandoverOutcome==='Spam')) continue; n[b]=(n[b]||0)+1; }
+    wrap.innerHTML=
+      ECOM_LEAD_TABS.map(([id,label],i)=>(i?'<span class="lv-tab-arrow" aria-hidden="true">→</span>':'')+tab(id,label,n[id]||0)).join('')+
+      '<span class="lv-tab-sep" aria-hidden="true"></span>'+
+      tab('followups','⏰ Follow-ups',followupCount)+
+      (_leadsActiveView==='hot'?tab('hot','🔥 Hot',mine.filter(isActiveHotLead).length):'')+
+      saved.map(v=>`<span class="lv-tab${_leadsActiveView===v.id?' active':''}" onclick="selectLeadsView('${v.id}')">⭐ ${esc(v.name)}<span class="lv-x" onclick="event.stopPropagation();deleteLeadsSavedView('${v.id}')" title="Delete this view">✕</span></span>`).join('')+
+      (showUnmatched?tab('unmatched','⬡ Unmatched',unmatchedCount):'')+
+      `<button class="lv-tab" onclick="promptSaveLeadsView()">＋ Save current filters</button>`;
+    return;
+  }
   wrap.innerHTML=
     tab('needs_action','🎯 Needs Action',needsActionCount)+
     tab('followups','⏰ Follow-ups',followupCount)+
@@ -9894,6 +9939,8 @@ function renderLeadsList(){
         ? '<div class="empty-state"><div class="ei">⏰</div>No follow-ups scheduled. Set a follow-up date on a lead and it shows up here.</div>'
       : _leadsActiveView==='reactivate'
         ? '<div class="empty-state"><div class="ei">🌱</div>No dormant leads to reconnect with right now.</div>'
+      : ECOM_LEAD_EMPTY[_leadsActiveView]&&!$id('leadSearch')?.value
+        ? `<div class="empty-state"><div class="ei">${ECOM_LEAD_EMPTY[_leadsActiveView][0]}</div>${ECOM_LEAD_EMPTY[_leadsActiveView][1]}</div>`
         : '<div class="empty-state"><div class="ei">💬</div>No leads match your filter.'+leadsShowAllHint()+'</div>';
     return;
   }
@@ -10281,6 +10328,8 @@ function renderLeadsTable(){
       ? '<div class="empty-state" style="padding:24px"><div class="ei">✨</div>You\'re all caught up — nothing needs action right now. Nice work!</div>'
       : _leadsActiveView==='reactivate'
         ? '<div class="empty-state" style="padding:24px"><div class="ei">🌱</div>No dormant leads to reconnect with right now.</div>'
+      : ECOM_LEAD_EMPTY[_leadsActiveView]&&!$id('leadSearch')?.value
+        ? `<div class="empty-state" style="padding:24px"><div class="ei">${ECOM_LEAD_EMPTY[_leadsActiveView][0]}</div>${ECOM_LEAD_EMPTY[_leadsActiveView][1]}</div>`
         : '<div class="empty-state" style="padding:24px">No leads match your filter.'+leadsShowAllHint()+'</div>';
     return;
   }
@@ -11614,6 +11663,7 @@ function openDetail(id){
   `;
   mtgRenderDetailLine(lead);
   if(typeof tcRenderDetail==='function') tcRenderDetail(lead);
+  if(typeof tiRenderDetail==='function') tiRenderDetail(lead); // 🧾 Customer card (travel-insights-ui.js)
 
   // tags
   renderDetailTags(lead);
@@ -27455,16 +27505,17 @@ async function deleteHospBooking(id){
 <script src="call-score.js?v=8"></script>
 <script src="followup-status.js?v=2"></script>
 <script src="health-report-ui.js?v=3"></script>
-<script src="bot-health-ui.js?v=2"></script>
+<script src="bot-health-ui.js?v=3"></script>
 <script src="healthcare-dept-report-ui.js?v=1"></script>
 <script src="followup-pro-ui.js?v=1"></script>
 <script src="followup-v3-bulk.js?v=1"></script>
 <script src="travel-status.js?v=11"></script>
 <link rel="stylesheet" href="travel-kit.css?v=2">
 <script src="travel-kit.js?v=2"></script>
-<script src="travel-view.js?v=24"></script>
+<script src="travel-view.js?v=25"></script>
 <script src="travel-analytics.js?v=4"></script>
 <script src="travel-crm.js?v=4"></script>
+<script src="travel-insights-ui.js?v=1"></script>
 <!-- Hospitality Front Desk menu + new Home on desktop (hospitality-view.js) -->
 <script src="hospitality-view.js?v=1"></script>
 <script src="commerce-view.js?v=3"></script>
