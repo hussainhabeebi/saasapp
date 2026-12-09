@@ -674,7 +674,12 @@ async function boot(){
  // connection) is not an expired session: what's saved on this phone stays on screen, or Chats says
  // it's offline, and it reopens by itself once the connection is back.
  const authFail=e=>!!e&&(e.status===401||e.status===403);
- const whenOnline=()=>addEventListener('online',()=>location.reload(),{once:true});
+ // Back online → reload. The 'online' event alone isn't enough (a weak signal, or a browser that
+ // never reports offline): while waiting, the server is also asked every 5 s.
+ const whenOnline=()=>{
+  addEventListener('online',()=>location.reload(),{once:true});
+  const t=setInterval(async()=>{try{const r=await fetch(WORKER+'/session/me',{headers:headers()});if(r.ok&&r.headers.get('x-lv-offline')!=='1'){clearInterval(t);location.reload()}}catch{}},5000);
+ };
  const offlineWait=()=>{$('app').classList.add('hidden');$('loading').classList.remove('hidden');$('loadingText').textContent='📴 You\'re offline — Chats will open as soon as you\'re back online.';whenOnline()};
  const applyMe=me=>{clientRecord=me.client||{};meEmail=(me.email||me.user?.email||clientRecord.authentik_email||'').trim().toLowerCase()};
  // Fast open: the last /session/me answer for this same sign-in (same token) is kept on this device,

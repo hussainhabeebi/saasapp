@@ -382,7 +382,15 @@ async function renderCalendar(el){
   </div><div id="tapeBox">${skeleton()}</div>
   <div class="row muted" style="margin-top:8px;gap:14px"><span><span class="badge green">■</span> Confirmed</span><span><span class="badge blue">■</span> In-house</span><span><span class="badge warn">■</span> Inquiry</span><span><span class="badge gray">■</span> Checked out</span><span>▨ Blocked</span><span style="color:var(--amber)">₹ amber = special rate</span></div>`;
   try{
-    cal.data=await api(`/hospitality/desk/calendar?start=${cal.start}&end=${end}`);
+    // Two draws in quick succession (the desk's data arriving while the page changes) share one
+    // request for the same dates instead of asking twice; a later draw (after an edit) asks again.
+    const key=`${cal.start}|${end}`;
+    if(!cal.req || cal.req.key!==key || cal.req.done){
+      const req={key, done:false};
+      req.p=api(`/hospitality/desk/calendar?start=${cal.start}&end=${end}`).finally(()=>{ req.done=true; });
+      cal.req=req;
+    }
+    cal.data=await cal.req.p;
     if(page!=='calendar') return;
     $('tapeBox').innerHTML=tapeHtml(cal.data, cal.start, cal.days);
   }catch(e){ $('tapeBox').innerHTML=errBox(e); }
