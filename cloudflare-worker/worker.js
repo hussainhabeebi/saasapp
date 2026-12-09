@@ -350,6 +350,7 @@ async function cleanupRateLimitCounters(env){
   try{ await env.DB.prepare(`DELETE FROM rate_limit_counters WHERE expires_at < ?`).bind(Math.floor(Date.now()/1000)).run(); }catch(e){}
   try{ await env.DB.prepare(`DELETE FROM voice_sarvam_daily_usage WHERE usage_date < date('now','-30 days')`).run(); }catch(e){}
   try{ await env.DB.prepare(`DELETE FROM engine_inbound_burst WHERE received_at < ?`).bind(Date.now()-24*60*60*1000).run(); }catch(e){}
+  try{ await env.DB.prepare(`DELETE FROM lead_msg_early WHERE at < ?`).bind(Date.now()-24*60*60*1000).run(); }catch(e){}
 }
 
 /* ── Consecutive-message coalescing ──────────────────────────────────────────────────────────────
@@ -3991,10 +3992,54 @@ function leadMessageStmt(env, leadId, clientId, msg, v2=false){
     msg.ts||new Date().toISOString()
   );
 }
+// ── Customer messages show in the CRM at once ────────────────────────────────────────────────────
+// A customer's message used to reach the Chats thread only together with the bot's reply, after the
+// burst wait and the AI turn (often 30-45 s). engineEarlyInbound writes a text message as soon as the
+// webhook gets it and leaves a marker; when the turn later writes the same text (alone or joined
+// with the rest of its burst), engineConsumeEarly finds the markers and that copy is skipped.
+const EARLY_WINDOW_MS=10*60*1000;
+let earlySchemaReady=null;
+async function engineEnsureEarlySchema(env){
+  if(earlySchemaReady===env.DB) return;
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS lead_msg_early (id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER NOT NULL, content TEXT NOT NULL, at INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0)`).run();
+  await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_lead_msg_early_lead ON lead_msg_early (lead_id, consumed, at)`).run();
+  earlySchemaReady=env.DB;
+}
+const earlyNorm=t=>String(t||'').replace(/\s+/g,' ').trim();
+export async function engineConsumeEarly(env, leadId, msg){
+  if(!env?.DB||msg?.role!=='user'||msg.media||(msg.attachment&&Object.keys(msg.attachment).length)) return false;
+  const text=earlyNorm(msg.content);
+  if(!text) return false;
+  await engineEnsureEarlySchema(env);
+  const {results}=await env.DB.prepare(`SELECT id, content FROM lead_msg_early WHERE lead_id=? AND consumed=0 AND at>=?`)
+    .bind(Number(leadId), Date.now()-EARLY_WINDOW_MS).all();
+  const hit=(results||[]).filter(r=>{ const t=earlyNorm(r.content); return t&&text.includes(t); });
+  if(!hit.length) return false;
+  for(const r of hit) await env.DB.prepare(`UPDATE lead_msg_early SET consumed=1 WHERE id=?`).bind(r.id).run();
+  return true;
+}
+export async function engineEarlyInbound(env, c, body, parsed, {findLead=engineLeadForChatwootBody}={}){
+  if(!env?.DB||!c||!parsed||parsed.mediaType!=='text'||!String(parsed.text||'').trim()) return false;
+  const lead=await findLead(env, Number(c.Id), body, 'Id');
+  if(!lead?.Id) return false; // a brand-new customer: the bot's turn creates the lead and writes it
+  const leadId=Number(lead.Id), text=String(parsed.text).trim(), now=Date.now();
+  // Already in the thread (the turn finished first, or a redelivery).
+  const dup=await env.DB.prepare(`SELECT 1 FROM lead_messages WHERE lead_id=? AND role='user' AND content=? AND ts>=? LIMIT 1`)
+    .bind(leadId, text, new Date(now-120000).toISOString()).first().catch(()=>null);
+  if(dup) return false;
+  await engineEnsureEarlySchema(env);
+  await env.DB.prepare(`INSERT INTO lead_msg_early (lead_id, content, at) VALUES (?,?,?)`).bind(leadId, text, now).run();
+  await d1InsertLeadMessage(env, leadId, Number(c.Id), {role:'user', content:text, ts:new Date(now).toISOString(), inbox_id:String(parsed.inboxId||''), early:true});
+  return true;
+}
 export async function d1InsertLeadMessage(env, leadId, clientId, msg){
   // No lead Id (NocoDB didn't create the lead): writing it would file the message under lead 0,
   // where no chat ever shows it. Callers park it with plParkMessage instead.
   if(!Number(leadId)) return null;
+  // The customer's text was already put in the thread the moment it arrived (engineEarlyInbound):
+  // the bot turn's own copy of it is not written a second time.
+  if(msg?.early) msg={...msg, early:undefined};
+  else if(await engineConsumeEarly(env, leadId, msg).catch(()=>false)) return null;
   let v2=false;
   try{ v2=await chatsV2Ready(env); }catch(e){}
   let res=null;
@@ -55855,6 +55900,11 @@ async function handleEngineWebhookBuffered(request,env,secret,ctx=null){
   const c=secret?await findClientBySecret(env,secret):null;
   if(!c) return json({ok:true,skipped:secret?'invalid-secret':'no-secret'});
   const parsed=engineParseChatwootPayload(body);
+  // The customer's text goes into the CRM thread now, not only with the bot's reply.
+  if(parsed&&parsed.mediaType==='text'){
+    const early=engineEarlyInbound(env,c,body,parsed).catch(e=>console.error('[early-inbound]',e?.message||e));
+    if(ctx?.waitUntil) ctx.waitUntil(early); else await early;
+  }
   // Human-like chat → 🎯 Reply only when needed: wait for the customer to finish (default 20 s) and
   // answer the whole burst once. Photos / files join the burst (the team gets them, the AI does not).
   const strict=bpStrictConfig(c);
