@@ -1,7 +1,7 @@
 import {cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll,cmQueueWrite,cmPending,cmPendingRaw,cmPendingIds,cmClearPending,cmPendingFailed,cmRowsMentioning} from './clients-d1.js';
 import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbox.js';
 import {bcjHandle,bcjRunDue,bcjVars,bcjFill} from './broadcast-jobs.js';
-import {ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure} from './ecom-d1.js';
+import {ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure,ecCopyStep} from './ecom-d1.js';
 import {hpEnabled,hpHandleTurn,hpHandleRoute,hpRunForAllClients,hpRazorpayLink,hpLoadConfig,hpNormalizeConfig,hpNightlyRates,hpFmtTime,hpFmtDate,hpFmtMoney} from './hospitality-pro.js';
 import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPhotoAskAsEnglish,rqKnownState,rqPromptBlock,rqUsedUnknownReply,rqIsOpenerText,rqBotRepliedWithin,rqIsRecentDuplicate,rqFallbackReply,rqFallbackButtons,rqWelcomeBack,rqIsGreetingOnly,rqNormText,RQ_BURST_WAIT_MS,RQ_DEDUPE_WINDOW_MS,RQ_OPENER_WINDOW_MS,
   rqIsDontUnderstand,rqLastBotWasStuck,rqIsNoReplyNeeded,rqHandoverText,rqCheckingText,rqMissedTopic,rqIsRepeatQuestion,rqSorryText} from './reply-quality.js';
@@ -14175,6 +14175,61 @@ export async function moduleD1Sweep(env, {maxCopying=5, emailUsers=null}={}){
   }
   if(done.length) console.log('[modules-d1] switched on:', done.map(x=>`${x.clientId}:${x.kind}`).join(', '));
   return done;
+}
+// Admin → Tools → Module tables & client settings. Where every account's module tables (Ecom orders
+// / products, Appointments, Email campaigns / sends, Catalogue) stand on D1, how many are still to
+// be switched on, the queue of copies to NocoDB, and the Clients-settings copy.
+export async function adminModulesD1Overview(env){
+  if(!env.DB || !await ecEnsure(env)) return {error:'D1 is not configured'};
+  const rows=(await env.DB.prepare(`SELECT client_id, kind, state, copy_pass, copy_offset, copy_done_at, switched_at, last_error FROM ecom_d1_clients ORDER BY CAST(client_id AS INTEGER), kind`).all()).results||[];
+  const clients=await cmAll(env).catch(()=>[]);
+  const have=new Set(rows.map(r=>`${r.client_id}|${r.kind}`));
+  const taken=new Set(rows.filter(r=>ecIsDedicated(r.kind)).map(r=>r.kind));
+  const users=ncIsUnhealthy()?new Set():await emailMarketingUsers(env).catch(()=>new Set());
+  const waiting=moduleD1Candidates(clients, users).filter(x=>!have.has(`${x.clientId}|${x.kind}`) && !(ecIsDedicated(x.kind) && taken.has(x.kind)));
+  const outbox=(await env.DB.prepare(`SELECT status, COUNT(*) AS n FROM ecom_d1_outbox GROUP BY status`).all().catch(()=>({results:[]}))).results||[];
+  const failed=(await env.DB.prepare(`SELECT client_id, kind, op, last_error FROM ecom_d1_outbox WHERE status='failed' ORDER BY id DESC LIMIT 20`).all().catch(()=>({results:[]}))).results||[];
+  const cm=await env.DB.prepare(`SELECT COUNT(*) AS n, MAX(synced_at) AS last FROM clients_mirror`).first().catch(()=>null);
+  const pend=await env.DB.prepare(`SELECT COUNT(*) AS n FROM clients_pending_writes`).first().catch(()=>null);
+  return {
+    tables:rows.map(r=>({client_id:Number(r.client_id), kind:r.kind, state:r.state==='on'?'on':(Number(r.copy_pass)===2?'checking':'copying'), last_error:r.last_error||''})),
+    on:rows.filter(r=>r.state==='on').length, copying:rows.filter(r=>r.state!=='on').length, not_started:waiting.length,
+    waiting:waiting.slice(0, 100).map(x=>({client_id:Number(x.clientId), kind:x.kind})),
+    outbox, failed,
+    clients:{copied:Number(cm?.n||0), last_sync:cm?.last||null, pending_saves:Number(pend?.n||0), total:clients.length},
+  };
+}
+// {action:'sync-clients'}: the 20-minute copy of every client's settings, now.
+// {action:'step'}: switch on the next few module tables (5 first copies at most at once, like the
+// 15-minute sweep) and run one copy step for each table still copying. The page calls it again
+// until nothing is left but tables in their final check (switched on by the cron once that ends).
+export async function handleAdminModulesD1Action(request, env){
+  const b=await request.json().catch(()=>({}));
+  if(!env.DB) return json({error:'D1 is not configured'}, 503);
+  if(ncIsUnhealthy()) return json({error:'NocoDB is not answering right now — try again in a few minutes'}, 503);
+  if(b.action==='sync-clients'){
+    const r=await runClientsMirrorSync(env);
+    if(!r?.ok) return json({error:`Client settings copy stopped: ${r?.reason||'NocoDB did not answer'}`}, 502);
+    return json({ok:true, rows:r.seen||0, note:`Client settings copied — ${r.seen||0} accounts`});
+  }
+  if(b.action==='step'){
+    if(String(env.MODULES_D1_AUTO||'')==='0') return json({error:'Module tables rollout is switched off (MODULES_D1_AUTO=0)'}, 409);
+    const started=await moduleD1Sweep(env, {maxCopying:5});
+    const {results}=await env.DB.prepare(`SELECT client_id, kind FROM ecom_d1_clients WHERE state='backfilling' ORDER BY enabled_at LIMIT 5`).all();
+    const steps=[];
+    for(const r of results||[]){
+      const x=await ecCopyStep(env, EC_DEPS, r.client_id, r.kind, {maxPages:5}).catch(e=>({state:'backfilling', error:String(e?.message||e)}));
+      steps.push({client_id:Number(r.client_id), kind:r.kind, ...x});
+    }
+    const o=await adminModulesD1Overview(env);
+    const active=steps.filter(x=>x.state==='backfilling' && !x.waiting && !x.error).length;
+    return json({ok:true, started:started.length, steps, not_started:o.not_started, copying:o.copying, on:o.on,
+      // Nothing started and nothing copied this step (the 5 slots are in their final check): stop
+      // asking; the 15-minute cron finishes those and starts the rest.
+      more:started.length>0 || active>0,
+      note:`${o.on} on D1 · ${o.copying} copying · ${o.not_started} not started`});
+  }
+  return json({error:'Unknown action'}, 400);
 }
 // New signups (signup_flow v2) start with Fast Ecom on: nothing to copy yet, D1 primary from order one.
 async function fastEcomForNewSignup(env, clientId){
@@ -56912,6 +56967,14 @@ export default {
       else if(url.pathname==='/admin/leads-d1-overview' && request.method==='GET'){
         if(!await requireAdminSession(request, env)) res=json({error:'Invalid or expired admin session'}, 401);
         else{ const ids=(await cmAll(env)).filter(c=>String(c.signup_status||'')!=='archived').map(c=>c.Id); res=json(await ldOverview(env, ids)); }
+      }
+      else if(url.pathname==='/admin/modules-d1-overview' && request.method==='GET'){
+        if(!await requireAdminSession(request, env)) res=json({error:'Invalid or expired admin session'}, 401);
+        else res=json(await adminModulesD1Overview(env));
+      }
+      else if(url.pathname==='/admin/modules-d1-action' && request.method==='POST'){
+        if(!await requireAdminSession(request, env)) res=json({error:'Invalid or expired admin session'}, 401);
+        else res=await handleAdminModulesD1Action(request, env);
       }
       else if(url.pathname==='/admin/leads-d1-action' && request.method==='POST'){
         if(!await requireAdminSession(request, env)) res=json({error:'Invalid or expired admin session'}, 401);

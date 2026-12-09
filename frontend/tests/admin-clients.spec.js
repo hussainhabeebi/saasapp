@@ -202,3 +202,31 @@ test('Fast Leads → Copy all: copies every account not yet copied, one request 
   const copies = calls.filter((c) => c.path === '/admin/leads-d1-action').map((c) => c.body.client_id);
   expect(copies).toEqual([2, 2, 3]);
 });
+
+test('Module tables & client settings: shows each table\'s state, copies client settings, Copy all steps until nothing is left', async ({ page }) => {
+  let steps = 0;
+  const calls = await login(page, (p, b) => {
+    if (p === '/admin/modules-d1-overview') return { json: { on: 1, copying: 1, not_started: 2,
+      tables: [{ client_id: 1, kind: 'orders', state: 'on', last_error: '' }, { client_id: 2, kind: 'email_campaigns', state: 'copying', last_error: 'NocoDB 503' }],
+      waiting: [{ client_id: 3, kind: 'products' }, { client_id: 3, kind: 'orders' }],
+      outbox: [{ status: 'pending', n: 3 }], failed: [],
+      clients: { copied: 3, total: 3, last_sync: new Date().toISOString(), pending_saves: 1 } } };
+    if (p === '/admin/modules-d1-action' && b?.action === 'step') { steps++; return { json: { ok: true, more: steps < 3, note: `step ${steps}`, not_started: 0, copying: 0 } }; }
+    if (p === '/admin/modules-d1-action' && b?.action === 'sync-clients') return { json: { ok: true, note: 'Client settings copied — 3 accounts' } };
+    return null;
+  });
+  await page.locator('#nav-tools').click();
+  await page.locator('#cl-modulesd1').click();
+  await expect(page.locator('#md-clients')).toContainText('3 / 3');
+  await expect(page.locator('#md-summary')).toContainText('2 not started');
+  await expect(page.locator('#md-table tbody tr').first()).toContainText('Aiingo Technologies LLP');
+  await expect(page.locator('#md-table tbody tr').first()).toContainText('Email campaigns');
+  await expect(page.locator('#md-waiting')).toContainText('Vintage — Ecom products');
+  await page.locator('#md-sync-clients').click();
+  await expect.poll(() => calls.some((c) => c.path === '/admin/modules-d1-action' && c.body?.action === 'sync-clients')).toBe(true);
+  page.on('dialog', (d) => d.accept());
+  await page.locator('#md-copy-all').click();
+  await expect.poll(() => steps).toBe(3);
+  await page.waitForTimeout(300);
+  expect(steps).toBe(3);
+});

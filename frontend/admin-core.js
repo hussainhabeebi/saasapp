@@ -708,6 +708,80 @@ async function openFastLeadsModal() {
   }));
 }
 document.getElementById('cl-fastleads').addEventListener('click', openFastLeadsModal);
+// ── Module tables & client settings — every account's module tables (Ecom orders/products,
+// Appointments, Email campaigns/sends, Catalogue) moved to D1 (rolled out automatically, 5 first
+// copies at a time, every 15 minutes) and the 20-minute copy of every client's settings.
+// Backend: /admin/modules-d1-overview, /admin/modules-d1-action (worker.js).
+let mdCopyAllRunning = false;
+async function openModulesD1Modal() {
+  if (mdCopyAllRunning) return;
+  healthModalId = null;
+  document.getElementById('health-modal-title').textContent = 'Module tables & client settings on D1';
+  const body = document.getElementById('health-modal-body');
+  body.innerHTML = '<p class="muted">Loading…</p>';
+  healthOverlay.classList.remove('hidden');
+  let d;
+  try { d = await adminApi('/admin/modules-d1-overview'); } catch (e) { body.innerHTML = `<p class="muted">Could not load: ${escHtml(e.message)}</p>`; return; }
+  const num = n => Number(n || 0).toLocaleString('en-GB');
+  const name = id => { const c = allClients.find(x => x.Id == id); return c ? (c.client_name || 'Client') : 'Client'; };
+  const tile = (label, value) => `<span><b>${escHtml(String(value))}</b> ${escHtml(label)}</span>`;
+  const obCount = st => (d.outbox || []).filter(r => r.status === st).reduce((a, r) => a + Number(r.n || 0), 0);
+  const kindLabel = k => ({ orders: 'Ecom orders', products: 'Ecom products', email_campaigns: 'Email campaigns', email_sends: 'Email sends' })[k] || (String(k).startsWith('ta_') ? 'Catalogue ' + k.slice(3) : String(k).startsWith('dt:') ? 'Own table ' + k.slice(3) : k);
+  const badge = st => st === 'on' ? '<span class="sdot ok"></span>On D1' : st === 'checking' ? '<span class="sdot warn"></span>Final check' : '<span class="sdot warn"></span>Copying';
+  const order = { copying: 0, checking: 1, on: 2 };
+  const tables = (d.tables || []).slice().sort((a, b) => (order[a.state] - order[b.state]) || (!!b.last_error - !!a.last_error) || name(a.client_id).localeCompare(name(b.client_id)));
+  const cl = d.clients || {};
+  body.innerHTML = `
+    <div class="modal-section-label">Client settings</div>
+    <div class="health-sum" id="md-clients">
+      ${tile('accounts copied', `${num(cl.copied)} / ${num(cl.total)}`)}
+      ${tile('last copy', cl.last_sync ? new Date(cl.last_sync).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : 'never')}
+      ${tile('saves waiting for NocoDB', num(cl.pending_saves))}
+    </div>
+    <p class="muted small">Every client's settings are copied to D1 every 20 minutes and on every save; logins and the bot use the copy whenever NocoDB doesn't answer.</p>
+    <div class="filter-bar"><button class="btn-mini primary" id="md-sync-clients">Copy client settings now</button></div>
+    <div class="modal-section-label">Module tables</div>
+    <div class="health-sum" id="md-summary">
+      ${tile('on D1', d.on)}${tile('copying', d.copying)}${tile('not started', d.not_started)}
+      ${tile('waiting to reach NocoDB', num(obCount('pending')))}${tile('failed', num(obCount('failed')))}
+    </div>
+    <p class="muted small">Switched on automatically for every account: up to 5 first copies at a time, every 15 minutes, paused while NocoDB is struggling. After the copy each table gets a final check before it moves to D1. <b>Copy all</b> runs those steps now, one after another.</p>
+    <div class="filter-bar"><button class="btn-mini primary" id="md-copy-all" ${d.not_started || d.copying ? '' : 'disabled'}>Copy all module tables</button><button class="btn-mini" id="md-stop" style="display:none">Stop</button><button class="btn-mini" id="md-reload">${icon('refresh')}Refresh</button></div>
+    <div class="muted small" id="md-progress" style="margin:.3rem 0"></div>
+    ${tables.length ? `<div style="overflow:auto"><table class="small" style="width:100%;border-collapse:collapse" id="md-table">
+      <thead><tr style="text-align:left"><th>Account</th><th>Table</th><th>State</th><th>Last error</th></tr></thead>
+      <tbody>${tables.map(t => `<tr style="border-top:1px solid var(--line,#e5e7eb)"><td>${escHtml(name(t.client_id))} <span class="muted">#${t.client_id}</span></td><td>${escHtml(kindLabel(t.kind))}</td><td>${badge(t.state)}</td><td class="muted">${escHtml(t.last_error || '')}</td></tr>`).join('')}</tbody>
+    </table></div>` : '<p class="muted small">No module table is on D1 yet.</p>'}
+    ${(d.waiting || []).length ? `<div class="modal-section-label">Not started yet (${num(d.not_started)})</div><div class="muted small" id="md-waiting">${d.waiting.map(w => `${escHtml(name(w.client_id))} — ${escHtml(kindLabel(w.kind))}`).join(' · ')}</div>` : ''}
+    ${(d.failed || []).length ? `<div class="modal-section-label">Latest failed copies to NocoDB</div>${d.failed.map(f => `<div class="check-row fail">${CHECK_ICON.fail}<div class="check-main"><b>${escHtml(kindLabel(f.kind))}</b> <span class="check-meta">${escHtml(name(f.client_id))} · ${escHtml(f.op)}</span><div class="muted small">${escHtml(f.last_error || '')}</div></div></div>`).join('')}` : ''}`;
+  document.getElementById('md-reload').addEventListener('click', openModulesD1Modal);
+  document.getElementById('md-sync-clients').addEventListener('click', async (ev) => {
+    ev.target.disabled = true; ev.target.textContent = 'Copying…';
+    try { const r = await adminApi('/admin/modules-d1-action', { method: 'POST', body: { action: 'sync-clients' } }); showToast(r.note || 'Copied'); openModulesD1Modal(); }
+    catch (e) { showToast(e.message, 'error'); ev.target.disabled = false; ev.target.textContent = 'Copy client settings now'; }
+  });
+  document.getElementById('md-copy-all').addEventListener('click', async (ev) => {
+    if (!confirm('Copy every account\'s module tables to D1 now? It runs a few tables at a time — keep this window open until it finishes.')) return;
+    const prog = document.getElementById('md-progress'), stop = document.getElementById('md-stop');
+    let stopped = false, waits = 0, last = null; mdCopyAllRunning = true;
+    stop.style.display = ''; stop.onclick = () => { stopped = true; prog.textContent = 'Stopping after the current step…'; };
+    ev.target.disabled = true;
+    for (let round = 0; round < 1000 && !stopped; round++) {
+      try {
+        last = await adminApi('/admin/modules-d1-action', { method: 'POST', body: { action: 'step' } });
+        prog.textContent = last.note || '';
+        if (!last.more) break;
+      } catch (e) {
+        if (/not answering/i.test(e.message) && waits < 20) { waits++; prog.textContent = `NocoDB isn't answering — waiting 30 s, then trying again (${waits}/20)…`; await new Promise(r => setTimeout(r, 30000)); continue; }
+        showToast(e.message, 'error'); break;
+      }
+    }
+    mdCopyAllRunning = false; stop.style.display = 'none';
+    if (last) showToast(stopped ? 'Stopped — ' + last.note : (last.not_started || last.copying) ? `${last.note}. The rest finish on their own every 15 minutes.` : 'All module tables are on D1');
+    if (document.getElementById('md-progress')) openModulesD1Modal();
+  });
+}
+document.getElementById('cl-modulesd1').addEventListener('click', openModulesD1Modal);
 async function runClientHealth(clientId, reopen) {
   const btn = reopen && document.getElementById('health-run-one');
   if (btn) { btn.disabled = true; btn.textContent = 'Running…'; }
