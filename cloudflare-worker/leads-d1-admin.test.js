@@ -73,3 +73,17 @@ test('a lead delete still going to NocoDB is listed with the misses (and still g
   o=await ldOverview(env, []);
   assert.equal(o.misses.length, 0);
 });
+
+test('overview groups why copies wait or failed, numbers taken out so one cause is one line', async()=>{
+  const { ldCreateLocal, ldOverview } = await import('./leads-d1.js');
+  const a=await ldCreateLocal(env, {ClientId:'9', Phone:'91980001', Name:'A'});
+  const b=await ldCreateLocal(env, {ClientId:'9', Phone:'91980002', Name:'B'});
+  await ldCreateLocal(env, {ClientId:'9', Phone:'91980003', Name:'C'});
+  db.prepare(`UPDATE leads_d1_outbox SET status='failed', last_error='NocoDB already has lead 4521 for this phone — merge D1 lead '||lead_id||' into it' WHERE lead_id IN (?,?)`).run(a.Id, b.Id);
+  const o=await ldOverview(env, [9]);
+  const failed=o.why.find(w=>w.status==='failed');
+  assert.equal(failed.n, 2);
+  assert.equal(failed.op, 'create');
+  assert.match(failed.why, /NocoDB already has lead # for this phone/);
+  assert.equal(o.why.find(w=>w.status==='pending').why, 'not tried yet');
+});

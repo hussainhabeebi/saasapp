@@ -167,7 +167,8 @@ test('Fast Leads: shows each account\'s copy state, copies one account now, retr
     accounts: [{ client_id: 1, state: 'copied', leads: 5200, last_error: '' }, { client_id: 2, state: 'copying', leads: 800, last_error: 'backfill: NocoDB 503' }, { client_id: 3, state: 'not started', leads: 0, last_error: '' }],
     outbox: [{ status: 'pending', op: 'create', n: 4 }, { status: 'failed', op: 'create', n: 2 }],
     failed: [{ lead_id: 10000616, client_id: 1, op: 'create', last_error: 'NocoDB 400: ERR_DATABASE_OP_FAILED' }],
-    misses: [{ reason: 'DELETE records: not handled in D1 yet', n: 3, last_at: new Date().toISOString(), sample: 'api/v2/tables/mvg6rcw0ia5qqrx/records' }], d1_only: false } }
+    misses: [{ reason: 'DELETE records: not handled in D1 yet', n: 3, last_at: new Date().toISOString(), sample: 'api/v2/tables/mvg6rcw0ia5qqrx/records' }], d1_only: false,
+    why: [{ status: 'failed', op: 'create', why: 'NocoDB already has lead # for this phone — merge D1 lead # into it', n: 2900, oldest: new Date().toISOString() }, { status: 'pending', op: 'patch', why: 'waiting for the lead to reach NocoDB', n: 6100, oldest: new Date().toISOString() }] } }
     : p === '/admin/leads-d1-action' ? { json: { ok: true, note: 'Copied — 900 leads on Fast Leads' } } : null);
   await page.locator('#nav-tools').click();
   await page.locator('#cl-fastleads').click();
@@ -178,6 +179,9 @@ test('Fast Leads: shows each account\'s copy state, copies one account now, retr
   await expect(page.locator('#fl-table tbody tr').first()).toContainText('backfill: NocoDB 503');
   await expect(page.locator('#fl-table .fl-copy')).toHaveCount(2);
   await expect(page.locator('#health-modal-body')).toContainText('Lead 10000616');
+  await expect(page.locator('#fl-why tbody tr').first()).toContainText('2,900');
+  await expect(page.locator('#fl-why tbody tr').first()).toContainText('NocoDB already has lead');
+  await expect(page.locator('#fl-why tbody tr').nth(1)).toContainText('Edit');
   await page.locator('#fl-table tr[data-cid="3"] .fl-copy').click();
   await expect.poll(() => calls.some((c) => c.path === '/admin/leads-d1-action' && c.body?.action === 'copy' && c.body?.client_id === 3)).toBe(true);
   await page.locator('#fl-retry').click();
@@ -238,3 +242,4 @@ test('Module tables & client settings: shows each table\'s state, copies client 
   await page.waitForTimeout(300);
   expect(steps).toBe(3);
 });
+

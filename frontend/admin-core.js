@@ -654,10 +654,16 @@ async function openFastLeadsModal() {
     <p class="muted small">Every account is switched on automatically: up to 20 accounts copy at a time, every 15 minutes, and the rollout pauses while NocoDB is struggling. <b>Copy now</b> copies the next 2,000 leads of one account straight away.</p>
     <div class="filter-bar"><button class="btn-mini primary" id="fl-copy-all" ${accounts.some(a => a.state !== 'copied') ? '' : 'disabled'}>Copy all accounts</button><button class="btn-mini" id="fl-stop" style="display:none">Stop</button><button class="btn-mini" id="fl-retry" ${obCount('failed') ? '' : 'disabled'}>Retry failed copies to NocoDB</button><button class="btn-mini" id="fl-reload">${icon('refresh')}Refresh</button></div>
     <div class="muted small" id="fl-progress" style="margin:.3rem 0"></div>
+    ${(d.why || []).length ? `<div class="modal-section-label">Why copies to NocoDB are waiting or failed</div>
+    <div style="overflow:auto"><table class="small" style="width:100%;border-collapse:collapse" id="fl-why">
+      <thead><tr style="text-align:left"><th style="text-align:right;padding-right:1rem">Leads</th><th>State</th><th>Kind</th><th>Reason</th><th>Oldest</th></tr></thead>
+      <tbody>${d.why.map(w => `<tr style="border-top:1px solid var(--line,#e5e7eb)"><td style="text-align:right;padding-right:1rem"><b>${num(w.n)}</b></td><td>${w.status === 'failed' ? '<span class="sdot fail"></span>Failed' : '<span class="sdot warn"></span>Waiting'}</td><td>${w.op === 'create' ? 'New lead' : w.op === 'patch' ? 'Edit' : escHtml(w.op)}</td><td class="muted" style="word-break:break-word">${escHtml(w.why)}</td><td class="muted">${w.oldest ? escHtml(new Date(w.oldest).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })) : ''}</td></tr>`).join('')}</tbody>
+    </table></div>
+    <div class="filter-bar" style="margin-top:.4rem"><button class="btn-mini" id="fl-why-copy">Copy reasons as text</button></div>` : ''}
     <div class="modal-section-label">Accounts (${accounts.length})</div>
     <div style="overflow:auto"><table class="small" style="width:100%;border-collapse:collapse" id="fl-table">
-      <thead><tr style="text-align:left"><th>Account</th><th>State</th><th style="text-align:right">Leads in D1</th><th>Last error</th><th></th></tr></thead>
-      <tbody>${accounts.map(a => `<tr style="border-top:1px solid var(--line,#e5e7eb)" data-cid="${a.client_id}"><td>${escHtml(name(a.client_id))} <span class="muted">#${a.client_id}</span></td><td>${badge(a.state)}</td><td style="text-align:right">${num(a.leads)}</td><td class="muted">${escHtml(a.last_error || '')}</td><td style="text-align:right">${a.state === 'copied' ? '' : `<button class="btn-mini primary fl-copy" data-cid="${a.client_id}">Copy now</button>`}</td></tr>`).join('')}</tbody>
+      <thead><tr style="text-align:left"><th>Account</th><th>State</th><th style="text-align:right;padding-right:1.2rem">Leads in D1</th><th>Last error</th><th></th></tr></thead>
+      <tbody>${accounts.map(a => `<tr style="border-top:1px solid var(--line,#e5e7eb)" data-cid="${a.client_id}"><td>${escHtml(name(a.client_id))} <span class="muted">#${a.client_id}</span></td><td>${badge(a.state)}</td><td style="text-align:right;padding-right:1.2rem">${num(a.leads)}</td><td class="muted">${escHtml(a.last_error || '')}</td><td style="text-align:right">${a.state === 'copied' ? '' : `<button class="btn-mini primary fl-copy" data-cid="${a.client_id}">Copy now</button>`}</td></tr>`).join('')}</tbody>
     </table></div>
     <div class="modal-section-label">Still going to NocoDB (${(d.misses || []).length})</div>
     <p class="muted small">Lead requests D1 can't answer yet, counted since the list was last cleared. Leads can run on D1 only (no NocoDB at all) once this stays empty through a normal day of work. Now: <b id="fl-d1only">${d.d1_only ? 'D1 only is ON' : 'D1 first, NocoDB for these'}</b>.</p>
@@ -668,6 +674,10 @@ async function openFastLeadsModal() {
     <div class="filter-bar" style="margin-top:.4rem"><button class="btn-mini" id="fl-misses-copy">Copy as text</button><button class="btn-mini" id="fl-misses-clear">Clear the list</button></div>` : '<p class="muted small" id="fl-misses-none">Nothing — every lead request since the last clear was answered from D1.</p>'}
     ${(d.failed || []).length ? `<div class="modal-section-label">Latest failed copies to NocoDB</div>${d.failed.map(f => `<div class="check-row fail">${CHECK_ICON.fail}<div class="check-main"><b>Lead ${escHtml(String(f.lead_id))}</b> <span class="check-meta">${escHtml(name(f.client_id))} · ${escHtml(f.op)}</span><div class="muted small">${escHtml(f.last_error || '')}</div></div></div>`).join('')}` : ''}`;
   document.getElementById('fl-reload').addEventListener('click', openFastLeadsModal);
+  document.getElementById('fl-why-copy')?.addEventListener('click', () => {
+    const txt = ['Copies to NocoDB waiting / failed', ...d.why.map(w => `${w.n} ${w.status} ${w.op}: ${w.why} (oldest ${w.oldest})`)].join('\n');
+    navigator.clipboard?.writeText(txt).then(() => showToast('Copied'), () => showToast('Copy failed', 'error'));
+  });
   document.getElementById('fl-misses-copy')?.addEventListener('click', () => {
     const txt = ['Lead requests still going to NocoDB', ...d.misses.map(x => `${x.n}× ${x.reason} (last ${x.last_at}) e.g. ${x.sample}`)].join('\n');
     navigator.clipboard?.writeText(txt).then(() => showToast('Copied'), () => showToast('Copy failed', 'error'));
