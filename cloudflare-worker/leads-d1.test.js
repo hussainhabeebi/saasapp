@@ -175,6 +175,26 @@ describe('reads from D1, with NocoDB\'s meaning', ()=>{
       '?where=(ClientId,eq,7)&sort=Total',
     ]) assert.equal(await get(q), null, q);
   });
+  test('date compares (NocoDB and ISO formats) and in-lists are answered from D1', async()=>{
+    const ids=async w=>{ const r=await get(`?where=${encodeURIComponent(w)}&sort=Id&limit=50`); assert.ok(r, w); return (await json(r)).list.map(x=>x.Id); };
+    assert.deepEqual(await ids('(ClientId,eq,7)~and(CreatedAt,gte,2026-11-13 00:00:00)'), [3, 4]);
+    assert.deepEqual(await ids('(ClientId,eq,7)~and(CreatedAt,gt,2026-11-12T12:00:00Z)'), [3, 4]);
+    assert.deepEqual(await ids('(ClientId,eq,7)~and(CreatedAt,lt,2026-11-12)'), [1]);
+    assert.deepEqual(await ids('(ClientId,eq,7)~and(CreatedAt,lte,2026-11-12 09:00:00+00:00)'), [1, 2]);
+    assert.deepEqual(await ids('(ClientId,eq,7)~and(Id,in,2,4,99)'), [2, 4]);
+    assert.deepEqual(await ids('(ClientId,eq,7)~and(Stage,in,won)'), [2]);
+    assert.equal(await get(`?where=${encodeURIComponent('(ClientId,eq,7)~and(CreatedAt,eq,2026-11-12)')}`), null, 'date eq → NocoDB');
+    assert.equal(await get(`?where=${encodeURIComponent('(ClientId,eq,7)~and(CreatedAt,gt,yesterday)')}`), null, 'not a date → NocoDB');
+  });
+  test('a field NocoDB added later is found by re-reading the column list', async()=>{
+    assert.ok(await get('?where=(ClientId,eq,7)&limit=1'), 'columns loaded');
+    COLS.push({title:'OptOut', uidt:'SingleLineText'});
+    try{
+      const r=await get(`?where=${encodeURIComponent('(ClientId,eq,7)~and(OptOut,blank)')}&limit=50`);
+      assert.ok(r, 'answered from D1 after the re-read');
+      assert.equal((await json(r)).list.length, 4);
+    } finally { COLS.pop(); }
+  });
   test('where parser', ()=>{
     assert.deepEqual(ldParseWhere('(A,eq,1)~and((B,like,x,y)~or(C,blank))'), {t:'and', items:[{t:'leaf', f:'A', op:'eq', v:'1'}, {t:'or', items:[{t:'leaf', f:'B', op:'like', v:'x,y'}, {t:'leaf', f:'C', op:'blank', v:undefined}]}]});
   });
