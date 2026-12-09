@@ -77,6 +77,13 @@ html.ios-short{--sab:0px}.ios-short .thread-open #tabChats{bottom:0}
 .row.unread .nm{font-weight:800}.row.unread .pv{color:var(--ink)}.row.unread .tm{color:var(--green);font-weight:700}
 .bdg{min-width:20px;height:20px;border-radius:10px;background:var(--green);color:#fff;font-size:11.5px;font-weight:700;display:grid;place-items:center;padding:0 6px}
 .empty{padding:28px 16px;text-align:center;color:var(--muted);font-size:14px}
+/* Skeleton rows while data loads: the layout is there at once and nothing jumps when it arrives. */
+@keyframes skShimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+.sk-list{padding:10px 14px}.sk-item{display:flex;gap:12px;align-items:center;padding:10px 0}
+.sk-item i{display:block;border-radius:8px;background:linear-gradient(90deg,#eef1f0 25%,#f7f9f8 50%,#eef1f0 75%);background-size:200% 100%;animation:skShimmer 1.4s infinite}
+.sk-item .sk-av{width:42px;height:42px;border-radius:50%;flex:none}.sk-item .sk-lines{flex:1;display:flex;flex-direction:column;gap:7px}
+.sk-item .sk-l1{height:12px;width:55%}.sk-item .sk-l2{height:10px;width:80%}
+#chatsLoading .sk-list{text-align:left}
 .quick{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;padding:0 16px}
 .q{display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px 2px;border-radius:18px;font-size:12px;font-weight:600;color:var(--ink);background:var(--bg);border:1px solid var(--line)}
 .q i{width:44px;height:44px;border-radius:14px;display:grid;place-items:center}.q:nth-child(odd) i{background:var(--green-soft);color:var(--green)}.q:nth-child(even) i{background:var(--blue-soft);color:var(--blue-2)}
@@ -191,7 +198,7 @@ svg{display:block}
       </div>
       <div class="pad"><div id="homeArena" style="display:none"></div></div>
       <div class="sec"><h3>Recent chats</h3><button onclick="openChats({filter:'all'})">See all</button></div>
-      <div class="card" id="recent"><div class="empty">Loading…</div></div>
+      <div class="card" id="recent"><div class="sk-list" aria-busy="true" aria-label="Loading"><div class="sk-item"><i class="sk-av"></i><div class="sk-lines"><i class="sk-l1"></i><i class="sk-l2"></i></div></div><div class="sk-item"><i class="sk-av"></i><div class="sk-lines"><i class="sk-l1"></i><i class="sk-l2"></i></div></div><div class="sk-item"><i class="sk-av"></i><div class="sk-lines"><i class="sk-l1"></i><i class="sk-l2"></i></div></div></div></div>
       <div class="sp-card hidden" id="spCard"><div id="homeStaffPerf"></div></div>
       <div class="sec"><h3>Quick open</h3></div>
       <div class="quick">
@@ -204,12 +211,12 @@ svg{display:block}
       <div style="padding:12px 16px 0"><button id="recoverBtn" class="hidden" onclick="recoverMissed()" style="width:100%;padding:13px;border-radius:16px;border:1px solid var(--line);background:var(--bg);font-weight:600;font-size:14px;color:var(--ink)">🛟 Recover missed chats &amp; leads (last 24 h)</button></div>
     </div>
   </section>
-  <section class="tab" id="tabChats"><div class="loading" id="chatsLoading">Opening Chats…</div></section>
+  <section class="tab" id="tabChats"><div class="loading" id="chatsLoading" aria-label="Opening Chats"><div class="sk-list" aria-busy="true"><div class="sk-item"><i class="sk-av"></i><div class="sk-lines"><i class="sk-l1"></i><i class="sk-l2"></i></div></div><div class="sk-item"><i class="sk-av"></i><div class="sk-lines"><i class="sk-l1"></i><i class="sk-l2"></i></div></div><div class="sk-item"><i class="sk-av"></i><div class="sk-lines"><i class="sk-l1"></i><i class="sk-l2"></i></div></div><div class="sk-item"><i class="sk-av"></i><div class="sk-lines"><i class="sk-l1"></i><i class="sk-l2"></i></div></div><div class="sk-item"><i class="sk-av"></i><div class="sk-lines"><i class="sk-l1"></i><i class="sk-l2"></i></div></div><div class="sk-item"><i class="sk-av"></i><div class="sk-lines"><i class="sk-l1"></i><i class="sk-l2"></i></div></div></div></div></section>
   <section class="tab" id="tabLeads">
     <div class="top"><h1>Leads</h1><button class="icon" title="Refresh" onclick="loadLeads(true)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button><button class="icon" title="Add or manage in the full CRM" onclick="openCrm('leads')"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button></div>
     <div class="search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="leadSearch" type="search" placeholder="Search name, phone or LD-number" autocomplete="off" oninput="leadShown=LEAD_PAGE;renderLeads()"></div>
     <div class="chips" id="leadChips"></div>
-    <div class="scroll" id="leadList"><div class="empty">Loading leads…</div></div>
+    <div class="scroll" id="leadList"><div class="sk-list" aria-busy="true" aria-label="Loading leads"><div class="sk-item"><i class="sk-av"></i><div class="sk-lines"><i class="sk-l1"></i><i class="sk-l2"></i></div></div><div class="sk-item"><i class="sk-av"></i><div class="sk-lines"><i class="sk-l1"></i><i class="sk-l2"></i></div></div><div class="sk-item"><i class="sk-av"></i><div class="sk-lines"><i class="sk-l1"></i><i class="sk-l2"></i></div></div><div class="sk-item"><i class="sk-av"></i><div class="sk-lines"><i class="sk-l1"></i><i class="sk-l2"></i></div></div><div class="sk-item"><i class="sk-av"></i><div class="sk-lines"><i class="sk-l1"></i><i class="sk-l2"></i></div></div></div></div>
   </section>
   <section class="tab" id="tabMore">
     <div class="top"><h1>More</h1></div>
@@ -461,6 +468,9 @@ async function mtgLoadArenaEvents(){
  try{const d=await api('/meetings/points?days=40');window._mtgPoints=d.weights||null;
   window._mtgArenaEvents=(d.events||[]).map(e=>({by:String(e.by||'').toLowerCase(),ms:e.ms,kind:e.kind,pts:e.pts,leadId:e.lead_id}));window._mtgArenaSig=JSON.stringify(d.events||[])}catch{}
 }
+// Skeleton rows until the first leads arrive (device copy or server), then real rows or "No leads match."
+const SK_ROWS='<div class="sk-list" aria-busy="true" aria-label="Loading leads">'+'<div class="sk-item"><i class="sk-av"></i><div class="sk-lines"><i class="sk-l1"></i><i class="sk-l2"></i></div></div>'.repeat(5)+'</div>';
+let leadsLoadedOnce=false;
 function loadLeads(force){
  if(leadsLoading)return leadsLoading;
  if(!meLoaded)return Promise.resolve(); // runs again once /session/me is back (boot)
@@ -473,7 +483,7 @@ function loadLeads(force){
    try{localStorage.setItem(leadsKey,JSON.stringify(rows.filter(leadVisibilityFilter()).slice(0,LEAD_PAGE).map(slimForCache)))}catch{}
    renderTeam();renderAttention();renderLeads();checkCallReturn();if(force)toast('Leads updated');
   }catch(e){if(force||cur==='leads')toast('Could not load leads — check your connection')}
-  finally{leadsLoading=null}
+  finally{leadsLoading=null;if(!leadsLoadedOnce){leadsLoadedOnce=true;try{renderLeads()}catch{}}}
  })();
  return leadsLoading;
 }
@@ -532,7 +542,7 @@ function renderLeads(){
  let list=base.filter(leadMatch(leadFilter));
  if(q)list=list.filter(l=>String(l.Name||'').toLowerCase().includes(q)||(qd.length>=3&&String(l.Phone||'').replace(/\D/g,'').includes(qd))||(qid&&Number(l.Id)===qid));
  if(leadFilter==='fu')list=list.slice().sort((a,b)=>String(a.ReminderDate).slice(0,16).localeCompare(String(b.ReminderDate).slice(0,16)));
- if(!list.length){el.innerHTML=`<div class="empty">${leadFilter==='fu'&&(allLeads.length||base.length)?'No follow-ups scheduled. Open a lead and set its Follow-up date.':allLeads.length||base.length?'No leads match.':'Loading leads…'}</div>`;return}
+ if(!list.length){el.innerHTML=`<div class="empty">${leadFilter==='fu'&&(allLeads.length||base.length)?'No follow-ups scheduled. Open a lead and set its Follow-up date.':allLeads.length||base.length?'No leads match.':'Loading leads…'}</div>`;if(!allLeads.length&&!base.length&&!leadsLoadedOnce)el.innerHTML=SK_ROWS;return}
  el.innerHTML=list.slice(0,leadShown).map(l=>leadRowHtml(l,leadFilter==='fu'?followUpWhen(l):undefined)).join('')
   +(list.length>leadShown?`<button class="more-btn" onclick="leadShown+=LEAD_PAGE;renderLeads()">Show more (${list.length-leadShown})</button>`:'');
  if(mSel&&mSel.size)el.querySelectorAll('.lead').forEach(r=>r.classList.toggle('sel',mSel.has(String(r.dataset.id))));

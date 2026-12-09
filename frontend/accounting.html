@@ -13,9 +13,9 @@
 <!-- PDF / chart / Excel libraries are only needed once something is drawn or exported, so they
      download in parallel (defer) instead of holding up the page; init() waits for DOMContentLoaded,
      which fires after they have run, before it renders anything that uses them. -->
-<script defer src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script defer src="vendor/jspdf/jspdf.umd.min.js"></script>
+<script defer src="vendor/jspdf/jspdf.plugin.autotable.min.js"></script>
+<script defer src="vendor/chartjs/chart.umd.min.js"></script>
 <style>
 :root{
   /* Neutral slate surfaces + Leadvyne teal, matching the dashboard. */

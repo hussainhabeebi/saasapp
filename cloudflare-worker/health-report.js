@@ -16,6 +16,7 @@ export const HEALTH_CATEGORIES=[
   {key:'chatbot', label:'AI Chatbot Health'},
   {key:'automation', label:'Automation Health'},
   {key:'database', label:'Database Health'},
+  {key:'reliability', label:'Reliability (Service Targets)'},
 ];
 // Older reports used these category keys — fold them into the new groups.
 const CATEGORY_ALIAS={sheets:'integration', core:'automation'};

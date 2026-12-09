@@ -19,7 +19,7 @@
 }catch(e){}})();
 </script>
 <!-- Android app (TWA) pop-up handling — inert in a normal browser, see twa.js -->
-<script src="twa.js?v=2"></script>
+<script defer src="twa.js?v=2"></script>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16.png">
@@ -31,11 +31,29 @@
 <link rel="preconnect" href="https://secure.leadvyne.com">
 <link rel="preconnect" href="https://leadvyne-api-proxy.leadvyne.workers.dev">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/mammoth@1.6.0/mammoth.browser.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
+<script>
+// Heavy libraries load only when a screen needs them, from this origin (vendor/ — nginx.conf's CSP
+// blocks cdn.jsdelivr.net). They used to be five blocking <script> tags here (~2.5 MB with the PDF
+// worker) that every page load waited for. lvLib('chart'|'jspdf'|'pdfjs'|'mammoth') → Promise.
+(function(){
+  // ?v= is each library's own (pinned) version, so browsers may keep it for a year (nginx.conf).
+  var FILES={chart:['vendor/chartjs/chart.umd.min.js?v=4.4.0'], pdfjs:['vendor/pdfjs/pdf.min.js?v=3.11.174'], mammoth:['vendor/mammoth/mammoth.browser.min.js?v=1.6.0'],
+    jspdf:['vendor/jspdf/jspdf.umd.min.js?v=2.5.1','vendor/jspdf/jspdf.plugin.autotable.min.js?v=3.8.2']};
+  var READY={chart:function(){return !!window.Chart}, pdfjs:function(){return !!window.pdfjsLib}, mammoth:function(){return !!window.mammoth},
+    jspdf:function(){return !!(window.jspdf&&window.jspdf.jsPDF)}};
+  var loading={};
+  function add(src){return new Promise(function(res,rej){var s=document.createElement('script');s.src=src;s.onload=res;
+    s.onerror=function(){s.remove();rej(new Error('Could not load '+src+' — check your connection and try again'))};document.head.appendChild(s)})}
+  window.lvLib=function(name){
+    if(READY[name]&&READY[name]()) return Promise.resolve();
+    if(!FILES[name]) return Promise.reject(new Error('Unknown library '+name));
+    if(!loading[name]) loading[name]=FILES[name].reduce(function(a,src){return a.then(function(){return add(src)})},Promise.resolve())
+      .then(function(){ if(name==='pdfjs'&&window.pdfjsLib) window.pdfjsLib.GlobalWorkerOptions.workerSrc='vendor/pdfjs/pdf.worker.min.js?v=3.11.174'; })
+      .catch(function(e){ delete loading[name]; throw e; });
+    return loading[name];
+  };
+})();
+</script>
 <!-- Chats tab styles — extracted from the inline <style> block below into their own file
      (frontend/chats.css) alongside chats.js, so the Chats view is one step closer to a real
      standalone module instead of living entirely inside this 18k-line file. -->
@@ -6674,7 +6692,7 @@ async function resumeSession(id){
     if(clientRecord?.client_name) localStorage.setItem('lv_cached_name',clientRecord.client_name);
     showApp();
   }catch(e){
-    localStorage.removeItem('lv_cid'); localStorage.removeItem('lv_session'); localStorage.removeItem('lv_me_email'); sessionToken=''; myEmail='';
+    localStorage.removeItem('lv_cid'); localStorage.removeItem('lv_session'); localStorage.removeItem('lv_me_email'); _leadsIdbClear(); sessionToken=''; myEmail='';
     hideResumingGate();
   }
 }
@@ -6691,6 +6709,7 @@ function signOut(){
   localStorage.removeItem('lv_session');
   localStorage.removeItem('lv_me_email');
   if(clientId) sessionStorage.removeItem(_CACHE_KEY());
+  _leadsIdbClear();
   clientId=null; clientRecord=null; sessionToken=''; allLeads=[];
   _aiReplyState=null; _aiReplyStateLoading=false; _planStatus=null;
   try{ renderSiteNotice(); }catch(e){}
@@ -7125,6 +7144,41 @@ function showApp(){
 }
 
 const _CACHE_KEY=()=>`lv_leads_${clientId}`;
+/* Leads kept on this device (IndexedDB) between visits: sessionStorage above only lives as long as
+   the tab, so every new tab or next-day open waited for the server before showing a single lead.
+   loadAll paints from this copy at once, then refreshes in the background (stale-while-revalidate).
+   Keyed by account + signed-in user (lead visibility differs per teammate); cleared on sign-out. */
+const _LEADS_IDB_KEY=()=>`leads|${clientId}|${String(myEmail||'').toLowerCase()}`;
+let _leadsIdbP=null, _leadsIdbT=null;
+function _leadsIdb(){
+  if(_leadsIdbP) return _leadsIdbP;
+  _leadsIdbP=new Promise(res=>{
+    try{
+      const r=indexedDB.open('lv_cache', 1);
+      r.onupgradeneeded=()=>{ try{ r.result.createObjectStore('kv'); }catch(e){} };
+      r.onsuccess=()=>res(r.result); r.onerror=()=>res(null); r.onblocked=()=>res(null);
+    }catch(e){ res(null); }
+  });
+  return _leadsIdbP;
+}
+async function _leadsIdbRead(timeoutMs=600){
+  const read=(async()=>{
+    const db=await _leadsIdb(); if(!db) return null;
+    return new Promise(res=>{ try{ const q=db.transaction('kv').objectStore('kv').get(_LEADS_IDB_KEY()); q.onsuccess=()=>res(q.result||null); q.onerror=()=>res(null); }catch(e){ res(null); } });
+  })();
+  // A slow disk never holds up the network load: after timeoutMs, carry on without the copy.
+  return Promise.race([read, new Promise(r=>setTimeout(()=>r(null), timeoutMs))]);
+}
+function _leadsIdbWriteSoon(list){
+  clearTimeout(_leadsIdbT);
+  _leadsIdbT=setTimeout(async()=>{
+    try{ const db=await _leadsIdb(); if(!db) return;
+      db.transaction('kv','readwrite').objectStore('kv').put({ts:Date.now(), list:list.map(({ConvHistory,...rest})=>rest)}, _LEADS_IDB_KEY()); }catch(e){}
+  }, 1500);
+}
+async function _leadsIdbClear(){
+  try{ const db=await _leadsIdb(); if(db) db.transaction('kv','readwrite').objectStore('kv').clear(); }catch(e){}
+}
 let _leadsStaleWhileHidden=false;
 // Back in the app after skipping polls: refresh once, a moment later, so the screen the rep comes
 // back to (the lead they just called) is interactive first.
@@ -7134,6 +7188,10 @@ document.addEventListener('visibilitychange',()=>{
   setTimeout(()=>{ if(!document.hidden&&$id('app')?.classList.contains('show')){ loadAll(); refreshHdVisibility(); } },1500);
 });
 const _CACHE_TTL=300000; // 5 min
+// Skeleton rows on Leads until the first leads arrive (cache or server), instead of a misleading
+// "No leads match your filter" while they are still on the way.
+let _leadsEverLoaded=false;
+function _leadsSkeleton(n=8, row='sk-row'){ return `<div class="leads-skel" aria-busy="true" aria-label="Loading leads">${'<div class="sk '+row+'"></div>'.repeat(n)}</div>`; }
 
 /* ── PROGRESSIVE LEADS LOAD ──
    Leads arrive in slices so Home and Leads paint from the newest leads instead of waiting on one
@@ -7238,6 +7296,7 @@ function _applyLeadEdits(list, readAt=0){
 let _cacheLeadsT=null;
 function _cacheLeadsSoon(){ clearTimeout(_cacheLeadsT); _cacheLeadsT=setTimeout(()=>{ try{ _cacheLeads(allLeads.concat(_personalLeads)); }catch(e){} }, 400); }
 function _cacheLeads(list){
+  _leadsIdbWriteSoon(list);
   // Transcripts are left out: they're what used to push this past sessionStorage's ~5MB quota.
   try{ sessionStorage.setItem(_CACHE_KEY(),JSON.stringify({ts:Date.now(),list:list.map(({ConvHistory,...rest})=>rest)})); }
   catch(e){ try{ sessionStorage.removeItem(_CACHE_KEY()); }catch(e2){} }
@@ -7304,23 +7363,26 @@ function renderPersonalContacts(){
 async function loadAll(silent=false, force=false){
   const gen=++_leadsLoadGen;
   const hadLeads=allLeads.length>0;
-  // 1. Render from cache instantly if available
+  // 1. Render from cache instantly if available: this tab's copy, else the one kept on the device.
   try{
-    const cached=sessionStorage.getItem(_CACHE_KEY());
+    let cached=null;
+    try{ const c=sessionStorage.getItem(_CACHE_KEY()); if(c) cached=JSON.parse(c); }catch(e){}
+    if(!cached && !hadLeads){ cached=await _leadsIdbRead(); if(gen!==_leadsLoadGen) return; }
     if(cached){
-      const {ts,list}=JSON.parse(cached);
+      const {ts,list}=cached;
       if(list&&list.length){
         // Only a cold start paints from the cache. Once leads are on screen, the in-memory copy is
         // the newest one this page has (a status just changed on the Status Board, a live update),
         // so repainting from the cache would put old values back for a moment — or for minutes.
         if(!hadLeads){
+          _leadsEverLoaded=true;
           allLeads=_splitPersonal(_applyLeadEdits(_carryConvHistory(list), ts));
           loadEcomOrderPhones();
           mtgLoadLeadStates();
           renderHome();
           pdTryRestore(); // restore power dialer if Android killed the tab during a call
           _rerenderVisibleLeads();
-          if(!silent) $id('hUpdated').textContent='Cached · '+new Date(ts).toLocaleTimeString();
+          if(!silent) $id('hUpdated').textContent='Cached · '+(new Date(ts).toDateString()===new Date().toDateString()?new Date(ts).toLocaleTimeString():new Date(ts).toLocaleString())+(!force&&Date.now()-ts<_CACHE_TTL?'':' · refreshing…');
         }
         // If cache is fresh enough, skip network fetch — unless force is set (a live-update event
         // just told us something genuinely changed, so a 5-minute-old cache isn't good enough here
@@ -7350,6 +7412,7 @@ async function loadAll(silent=false, force=false){
       // already on screen (cache or an earlier load) the partial slice is skipped, so totals
       // never visibly drop to 100 and climb back.
       if(!allLeads.length){
+        _leadsEverLoaded=true;
         allLeads=_splitPersonal(_applyLeadEdits(head, fetchStartedAt));
         renderHome();
         _rerenderVisibleLeads();
@@ -7367,6 +7430,7 @@ async function loadAll(silent=false, force=false){
     }
     // The cache keeps personal/staff contacts too, so the next cached paint still knows them.
     // A save made while this fetch was on the way is put back over the (older) server copy.
+    const firstPaint=!_leadsEverLoaded; _leadsEverLoaded=true;
     allLeads=_splitPersonal(_applyLeadEdits(_carryConvHistory(list), fetchStartedAt));
     _leadsThisMonth=_countLeadsThisMonth(allLeads);
     _cacheLeads(allLeads.concat(_personalLeads));
@@ -7375,7 +7439,7 @@ async function loadAll(silent=false, force=false){
     mtgLoadLeadStates();
     renderHome();
     pdTryRestore(); // restore power dialer if Android killed the tab during a call
-    if(!hadLeads) _rerenderVisibleLeads();
+    if(!hadLeads||firstPaint) _rerenderVisibleLeads();
     $id('hUpdated').textContent='Updated '+new Date().toLocaleTimeString()
       +(_leadsTotal>list.length?` · showing newest ${list.length.toLocaleString()} of ${_leadsTotal.toLocaleString()} leads`:'');
     // Transcripts carried over from the last hydrate go stale once anything changed (a new message
@@ -7385,7 +7449,7 @@ async function loadAll(silent=false, force=false){
     _homeLoadFailed(false);
   }catch(e){
     console.error(e);
-    if(gen===_leadsLoadGen && !allLeads.length) _homeLoadFailed(true);
+    if(gen===_leadsLoadGen && !allLeads.length){ _homeLoadFailed(true); if(!_leadsEverLoaded){ _leadsEverLoaded=true; _rerenderVisibleLeads(); } }
   }
 }
 // Leads couldn't be loaded and nothing is on screen: the Home skeletons become a retry message
@@ -8027,6 +8091,7 @@ function dismissOnboarding(){ localStorage.setItem('lv_onb_dismissed_'+clientId,
 function setChartMode(m){ chartMode=m; renderChart(); }
 
 function renderChart(){
+  if(!window.Chart){ lvLib('chart').then(renderChart, ()=>{}); return; }
   const canvas=$id('leadsChart');
   if(!canvas)return;
   const isWeek=chartMode==='week';
@@ -8051,6 +8116,7 @@ function renderChart(){
 /* ── FUNNEL ── */
 let _funnelChart=null;
 function renderFunnel(){
+  if(!window.Chart){ lvLib('chart').then(renderFunnel, ()=>{}); return; }
   const flow=getFlow();
   let stageOrder=pipelineStageIds();
   if(!stageOrder.length){
@@ -8075,6 +8141,7 @@ function renderFunnel(){
 /* ── CONVERSION TREND ── */
 let _convTrendChart=null;
 function renderConvTrend(){
+  if(!window.Chart){ lvLib('chart').then(renderConvTrend, ()=>{}); return; }
   const canvas=$id('convTrendChart');
   if(!canvas)return;
   const labels=[],newCounts=[],convCounts=[];
@@ -9866,7 +9933,7 @@ function renderLeadsList(){
 
   const el=$id('leadsList');
   if(!filtered.length){
-    el.innerHTML=_leadsActiveView==='needs_action'
+    el.innerHTML=!_leadsEverLoaded&&!allLeads.length ? _leadsSkeleton(8) : _leadsActiveView==='needs_action'
       ? '<div class="empty-state"><div class="ei">✨</div>You\'re all caught up — nothing needs action right now. Nice work!</div>'
       : _leadsActiveView==='followups'
         ? '<div class="empty-state"><div class="ei">⏰</div>No follow-ups scheduled. Set a follow-up date on a lead and it shows up here.</div>'
@@ -10257,7 +10324,7 @@ function renderLeadsTable(){
   _leadsLastFiltered=filtered; renderLeadsSelectShortcuts();
   const el=$id('leadsTable');
   if(!filtered.length){
-    el.innerHTML=_leadsActiveView==='needs_action'
+    el.innerHTML=!_leadsEverLoaded&&!allLeads.length ? `<div style="padding:12px">${_leadsSkeleton(10, 'sk-row-sm')}</div>` : _leadsActiveView==='needs_action'
       ? '<div class="empty-state" style="padding:24px"><div class="ei">✨</div>You\'re all caught up — nothing needs action right now. Nice work!</div>'
       : _leadsActiveView==='reactivate'
         ? '<div class="empty-state" style="padding:24px"><div class="ei">🌱</div>No dormant leads to reconnect with right now.</div>'
@@ -16194,7 +16261,7 @@ function quoteBuildPdfDoc(lead,items,total,currency,invoiceNumber){
   return doc;
 }
 
-function quotePreviewPdf(){
+async function quotePreviewPdf(){
   const msg=$id('sendQuoteMsg');
   if(!_quoteSelectedLead){msg.textContent='Select a lead first.';msg.className='save-msg err';return;}
   const {items,total,currency}=quoteBuildItemLines();
@@ -16203,6 +16270,8 @@ function quotePreviewPdf(){
   // Preview only — doesn't consume/increment invoice_number_seq, just shows what the next one
   // would look like, since a preview isn't a real send.
   const previewNum=_quoteMode==='invoice'?('INV-'+String((parseInt(clientRecord.invoice_number_seq)||0)+1).padStart(4,'0')+' (draft)'):null;
+  // The library is ~400 KB and loads in well under the few seconds a click still allows window.open.
+  try{ await lvLib('jspdf'); }catch(e){ msg.textContent=e.message; msg.className='save-msg err'; return; }
   const doc=quoteBuildPdfDoc(_quoteSelectedLead,items,total,currency,previewNum);
   window.open(doc.output('bloburl'),'_blank');
 }
@@ -16225,6 +16294,7 @@ async function quoteSend(){
   btn.disabled=true;msg.textContent='Generating PDF…';msg.className='save-msg';
   let sent=false;
   try{
+    await lvLib('jspdf');
     const doc=quoteBuildPdfDoc(lead,items,total,currency,invoiceNumber);
     const pdfBlob=doc.output('blob');
     msg.textContent='Sending…';
@@ -20063,8 +20133,7 @@ function fmtDate(d){if(!d)return'—';try{return new Date(d).toLocaleDateString(
 function fmtDateShort(d){if(!d)return'—';try{return new Date(d).toLocaleDateString('en-GB',{day:'numeric',month:'short'});}catch{return String(d).slice(0,10);}}
 
 /* ── KNOWLEDGE BASE ── */
-// Configure PDF.js worker
-if(typeof pdfjsLib !== 'undefined') pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+// PDF.js and mammoth load on demand (lvLib), PDF.js with its worker from vendor/pdfjs.
 
 let _kbText = '';
 
@@ -20111,6 +20180,7 @@ async function kbExtract(file){
   if(ext==='pdf'){
     return new Promise(async(res,rej)=>{
       try{
+        await lvLib('pdfjs');
         const buf=await file.arrayBuffer();
         const pdf=await pdfjsLib.getDocument({data:buf}).promise;
         let out='';
@@ -20126,6 +20196,7 @@ async function kbExtract(file){
   if(ext==='docx'||ext==='doc'){
     return new Promise(async(res,rej)=>{
       try{
+        await lvLib('mammoth');
         const buf=await file.arrayBuffer();
         const result=await mammoth.extractRawText({arrayBuffer:buf});
         res(result.value);
@@ -22885,10 +22956,10 @@ function renderReportsLeadsCalls(){
 // Reports → Leads & Calls → "Leads Not Called" tile: the full uncalled list as a downloadable PDF
 // call sheet (full phone numbers — it's for the telecallers to work through). Same jsPDF +
 // autotable the quote/invoice PDF uses.
-function lcUncalledPdf(){
+async function lcUncalledPdf(){
   const list=_lcUncalled||[];
   if(!list.length){ showToast('Every lead in this period has been called ✓','ok'); return; }
-  if(!window.jspdf?.jsPDF){ showToast('PDF library not loaded — check your connection and try again','err'); return; }
+  try{ await lvLib('jspdf'); }catch(e){ showToast('PDF library not loaded — check your connection and try again','err'); return; }
   const {jsPDF}=window.jspdf;
   const doc=new jsPDF({unit:'pt',format:'a4',orientation:'landscape'});
   const marginX=36, pageW=doc.internal.pageSize.getWidth(), pageH=doc.internal.pageSize.getHeight();
@@ -23789,9 +23860,8 @@ async function renderReportsSaas(){
       ${d.expansion_candidates.length?`<div style="overflow-x:auto"><table class="leads-tbl" style="width:100%"><thead><tr><th>Account</th><th>Seats</th></tr></thead><tbody>${d.expansion_candidates.map(e=>`<tr><td>${esc(e.name)}</td><td>${e.seat_count}</td></tr>`).join('')}</tbody></table></div>`:'<div style="color:var(--muted);font-size:12px">None right now.</div>'}
     </div>`;
 
-  // Chart.js loads from a CDN (see <head>) — same fail-open reasoning as renderFunnel/renderLeadsChart
-  // above: the stat tiles and tables render fine without it either way.
-  if(typeof Chart==='undefined') return;
+  // Chart.js loads on demand (lvLib in <head>); the stat tiles and tables render fine without it.
+  try{ await lvLib('chart'); }catch(e){ return; }
   const revCanvas=$id('saasReportsRevenueChart');
   if(revCanvas){
     if(_saasRevenueChart) _saasRevenueChart.destroy();
@@ -27429,12 +27499,12 @@ async function deleteHospBooking(id){
    not a behavior change. See chats.js's own header comment for what it depends on from this
    file. ── */
 </script>
-<script src="chats.js?v=2"></script>
+<script src="chats.js?v=3"></script>
 <script src="hospitality-pro.js?v=1"></script>
 <script src="hospitality-import.js?v=1"></script>
 <script src="call-score.js?v=8"></script>
 <script src="followup-status.js?v=2"></script>
-<script src="health-report-ui.js?v=2"></script>
+<script src="health-report-ui.js?v=3"></script>
 <script src="bot-health-ui.js?v=3"></script>
 <script src="healthcare-dept-report-ui.js?v=1"></script>
 <script src="followup-pro-ui.js?v=1"></script>

@@ -96,3 +96,22 @@ function chatBackToList(){ /* legacy embedded view is no longer opened */ }
   };
   for(const ev of ['pointerover','touchstart','focusin']) document.addEventListener(ev, warm, {passive:true, capture:true});
 })();
+
+// Idle preload: a few seconds after the CRM is up (signed in, leads on screen), Chats starts loading
+// in its hidden frame while the browser has nothing else to do — so the first tap on Chats is
+// instant even without a hover first. Skipped on Data Saver / 2G, where it would cost the user data.
+(function(){
+  const conn=navigator.connection||{};
+  if(conn.saveData||/(^|-)2g$/.test(conn.effectiveType||'')) return;
+  const idle=window.requestIdleCallback||(f=>setTimeout(f, 1500));
+  let tries=0;
+  const t=setInterval(()=>{
+    tries++;
+    let ok=false;
+    try{ ok=!!(clientId&&sessionToken) && !!$id('app')?.classList.contains('show') && (typeof _leadsEverLoaded==='undefined'||_leadsEverLoaded); }catch(e){}
+    if(ok){
+      clearInterval(t);
+      setTimeout(()=>idle(()=>{ if(!_chatsFrame()?.getAttribute('src')) openChatsTab(); }, {timeout:5000}), 3000);
+    }else if(tries>120) clearInterval(t);
+  }, 1000);
+})();

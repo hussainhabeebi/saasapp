@@ -11,7 +11,7 @@
   const LABEL={ok:'Healthy', warn:'Needs Attention', fail:'Critical'};
   const BADGE={ok:'green', warn:'warn', fail:'red', off:'gray'};
   const ORDER={fail:0, warn:1, ok:2, off:3};
-  const CATS=[['integration','Integration Health'],['crm','CRM Functionality'],['chatbot','AI Chatbot Health'],['automation','Automation Health'],['database','Database Health']];
+  const CATS=[['integration','Integration Health'],['crm','CRM Functionality'],['chatbot','AI Chatbot Health'],['automation','Automation Health'],['database','Database Health'],['reliability','Reliability (Service Targets)']];
   const CAT_ALIAS={sheets:'integration', core:'automation'};
   const TRIGGER={daily:'Automatic (daily)', manual:'Manual', admin:'Run by support'};
 
@@ -287,9 +287,10 @@
     .replace(/[^\x00-\xFF—–•…€]/g,'').replace(/\s{2,}/g,' ').trim();
   const pdfCell=v=>typeof v==='string'?pdfText(v):v;
 
-  window.downloadHealthPdf=function(){
+  window.downloadHealthPdf=async function(){
     const rep=ST.report||fallbackReport();
     if(!rep) return;
+    try{ if(window.lvLib) await window.lvLib('jspdf'); }catch(e){}
     if(!window.jspdf?.jsPDF){ showToast?.('PDF library not loaded — check your connection and try again','err'); return; }
     const {jsPDF}=window.jspdf;
     const doc=new jsPDF({unit:'pt',format:'a4'});

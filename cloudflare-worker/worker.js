@@ -23,6 +23,8 @@ import {ceoHandleRoute,ceoRunForAllClients} from './ceo-bot.js';
 import {FOUR_L_STYLE,FOUR_L_MAX_PHOTOS,fourLProductSizes,fourLAskedSizes,fourLStripSizes,fourLSizeCheck,fourLSizeReply,fourLSizeLabels,fourLProductsWithSizes,fourLProductsNamedIn,fourLProductImages,fourLPhotoCaption,fourLCardText,fourLFindProducts,fourLDedupeItems,fourLVariantTitle,fourLProductCard,fourLCheckoutText,fourLIsStyle,ecomStyleIsBabyCare,fourLDecide,fourLHandoffText,fourLExtraKeywords,fourLAgentLabel} from './four-l.js';
 import {buildHealthReport,healthOverall,healthRecurringIssues,healthCriticalAlerts,healthSummaryLine} from './health-report.js';
 import {OPS_KEEP_DAYS,OPS_WA_REPEAT_MS,OPS_WA_MAX_PER_HOUR,OPS_WA_TEMPLATE,CLIENT_HEALTH_WA_TEMPLATE,opsClientIdOf,opsFingerprint,opsFirstLine,opsTemplateParam,opsAlertText,opsHealthResult,opsDigestText,opsReportDueDay,clientHealthParams,clientHealthText} from './ops-events.js';
+import {storageReport,STORAGE_SAMPLE} from './storage-report.js';
+import {REL_CRONS,relCronProblems,relReplyTimeResult,relAnsweredResult,relRetryQueueResult,relCronResult,relExternalResult} from './reliability.js';
 import {rzpHandleRoute,logBillingEvent,guessPlanTier,isLegacyPricingClient} from './razorpay-billing.js';
 import {billingPortalHandleRoute} from './billing-portal.js';
 import {aiReplyGate,aiReplyEnrollNew,aiReleaseChannel,aiCanTurnOnChannel,aiReplyStatus,aiAdminAction,aiAdminLog,aiReplyOverview} from './ai-reply-access.js';
@@ -733,7 +735,7 @@ async function opsMorningReports(env, {force=false}={}){
   }
   const since=new Date(Date.now()-86400000).toISOString();
   const pf=await env.DB.prepare(`SELECT COUNT(*) AS n FROM ops_events WHERE client_id=0 AND created_at>=?`).bind(since).first().catch(()=>null);
-  const summary=opsDigestText({platformErrors:Number(pf?.n)||0, clients:reports.map(x=>({id:x.c.Id, name:x.c.client_name||x.c.business_name||'', status:x.report?.status||'',
+  const summary=opsDigestText({platformErrors:Number(pf?.n)||0, extraLines:[await cronSummaryLine(env).catch(()=>'')].filter(Boolean), clients:reports.map(x=>({id:x.c.Id, name:x.c.client_name||x.c.business_name||'', status:x.report?.status||'',
     failed:x.report?.totals?.failed||0, warnings:x.report?.totals?.warnings||0, errors:x.errs.length}))});
   await opsSendWhatsapp(env, summary);
   let sent=0;
@@ -754,6 +756,105 @@ async function opsPrune(env){
   if(!await opsEnsure(env)) return;
   await env.DB.prepare(`DELETE FROM ops_events WHERE created_at<?`).bind(new Date(Date.now()-OPS_KEEP_DAYS*86400000).toISOString()).run().catch(()=>{});
 }
+/* ── Scheduled job tracking (reliability.js, Phase 2) ──
+   Each cron run is a row in D1 cron_runs: inserted when it starts, completed when every task it
+   handed to ctx.waitUntil has settled (failed = tasks that rejected). The 15-minute cron checks
+   every schedule is on time (relCronProblems) and alerts through reportOpsError (once an hour per
+   schedule); the Reliability → Scheduled jobs check on each client's Health Check shows the same. */
+const _cronReady=new WeakMap();
+async function cronEnsure(env){
+  if(!env?.DB) return false;
+  if(!_cronReady.has(env.DB)) _cronReady.set(env.DB, (async()=>{
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS cron_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, cron TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT, ms INTEGER, tasks INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0, error TEXT)`).run();
+    await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_cron_runs_cron ON cron_runs(cron, started_at)`).run();
+    return true;
+  })().catch(()=>{ _cronReady.delete(env.DB); return false; }));
+  return _cronReady.get(env.DB);
+}
+// A ctx whose waitUntil also remembers each task, so the run can be recorded once they settle.
+function cronTrackCtx(ctx){
+  const tasks=[];
+  return {tasks, ctx:{...ctx, waitUntil:p=>{ tasks.push(Promise.resolve(p)); return ctx.waitUntil(p); }, passThroughOnException:()=>ctx.passThroughOnException?.()}};
+}
+async function cronRecordRun(env, cron, startedAt, tasks){
+  if(!await cronEnsure(env)) return;
+  let id=null;
+  try{ id=(await env.DB.prepare(`INSERT INTO cron_runs (cron, started_at) VALUES (?,?)`).bind(String(cron), new Date(startedAt).toISOString()).run())?.meta?.last_row_id; }catch(e){ return; }
+  // Tasks added after the handler returned are still collected (the array is read once settled).
+  let settled=[], seen=0;
+  while(seen<tasks.length){ const batch=tasks.slice(seen); seen=tasks.length; settled=settled.concat(await Promise.allSettled(batch)); }
+  const bad=settled.filter(x=>x.status==='rejected');
+  const err=bad.length?String(bad[0].reason?.message||bad[0].reason||'').slice(0, 300):null;
+  try{ await env.DB.prepare(`UPDATE cron_runs SET finished_at=?, ms=?, tasks=?, failed=?, error=? WHERE id=?`).bind(new Date().toISOString(), Date.now()-startedAt, settled.length, bad.length, err, id).run(); }catch(e){}
+  if(bad.length) reportOpsError(env, `Scheduled job "${cron}" — ${bad.length} task(s) failed`, bad[0].reason instanceof Error?bad[0].reason:new Error(err||'failed')).catch(()=>{});
+}
+export const _cronForTest={cronTrackCtx:(...a)=>cronTrackCtx(...a), cronRecordRun:(...a)=>cronRecordRun(...a)};
+// Newest run per schedule, failed runs in 24 h, and when tracking started.
+export async function cronStatus(env){
+  if(!await cronEnsure(env)) return null;
+  const all=async(sql, ...b)=>((await env.DB.prepare(sql).bind(...b).all().catch(()=>({results:[]}))).results||[]);
+  const since=new Date(Date.now()-86400000).toISOString();
+  const [lastRows, failRows, first]=await Promise.all([
+    all(`SELECT r.cron, r.started_at, r.finished_at, r.failed, r.error FROM cron_runs r JOIN (SELECT cron, MAX(started_at) AS m FROM cron_runs GROUP BY cron) x ON x.cron=r.cron AND x.m=r.started_at`),
+    all(`SELECT cron, COUNT(*) AS n FROM cron_runs WHERE failed>0 AND started_at>=? GROUP BY cron`, since),
+    all(`SELECT MIN(started_at) AS t FROM cron_runs`),
+  ]);
+  return {last:Object.fromEntries(lastRows.map(r=>[r.cron, r])), fails24:Object.fromEntries(failRows.map(r=>[r.cron, Number(r.n)])), deployedAt:Date.parse(first?.[0]?.t||'')||0};
+}
+async function cronWatchdog(env){
+  const st=await cronStatus(env);
+  if(!st) return;
+  for(const p of relCronProblems(st.last, st.fails24, {deployedAt:st.deployedAt}))
+    if(/late|has not run/.test(p.problem)) await reportOpsError(env, `Scheduled job missed: ${p.label} (${p.cron})`, new Error(p.problem)).catch(()=>{});
+  await env.DB.prepare(`DELETE FROM cron_runs WHERE started_at<?`).bind(new Date(Date.now()-14*86400000).toISOString()).run().catch(()=>{});
+}
+async function cronSummaryLine(env){
+  const st=await cronStatus(env).catch(()=>null);
+  if(!st) return '';
+  const probs=relCronProblems(st.last, st.fails24, {deployedAt:st.deployedAt});
+  return probs.length?`⏱️ Scheduled jobs: ${probs.map(p=>`${p.label.split(' (')[0]} ${p.problem}`).join('; ')}`:`⏱️ Scheduled jobs: all ${Object.keys(REL_CRONS).length} on time`;
+}
+
+/* ── Admin → Clients → 🗄️ Storage (storage-report.js) — how big the NocoDB data is and whether
+   it fits D1. GET /admin/storage-report. Reads only: per table one count, one 25-row sample and
+   one "added in 30 days" count, a few tables at a time. ── */
+async function ncTableRowCount(env, tableId, where=''){
+  const r=await ncFetch(env, `api/v2/tables/${tableId}/records/count${where?`?where=${encodeURIComponent(where)}`:''}`);
+  if(r.ok){ const d=await r.json().catch(()=>({})); if(Number.isFinite(Number(d?.count))) return Number(d.count); }
+  const r2=await ncFetch(env, `api/v2/tables/${tableId}/records?limit=1${where?`&where=${encodeURIComponent(where)}`:''}`);
+  if(!r2.ok) throw new Error(`HTTP ${r2.status}`);
+  const d2=await r2.json().catch(()=>({}));
+  return Number(d2?.pageInfo?.totalRows??(d2?.list||[]).length)||0;
+}
+async function handleAdminStorageReport(request, env){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  const errors=[];
+  const {info}=await ncTableMeta(env, CLIENTS_TABLE).catch(e=>({info:{}}));
+  if(!info?.base_id) return json({error:'NocoDB did not answer the table list — is it up? Try again in a minute.'}, 502);
+  const tr=await ncFetch(env, `api/v2/meta/bases/${info.base_id}/tables`);
+  const metaList=((await tr.json().catch(()=>({})))?.list||[]).filter(t=>t?.id);
+  const since=new Date(Date.now()-30*86400000).toISOString().slice(0, 10);
+  const tables=[];
+  const one=async t=>{
+    try{
+      const rows=await ncTableRowCount(env, t.id);
+      let sr=await ncFetch(env, `api/v2/tables/${t.id}/records?limit=${STORAGE_SAMPLE}&sort=-Id`);
+      if(!sr.ok) sr=await ncFetch(env, `api/v2/tables/${t.id}/records?limit=${STORAGE_SAMPLE}`);   // table without an Id column
+      const sample=sr.ok?((await sr.json().catch(()=>({})))?.list||[]):[];
+      let added30=null;
+      try{ added30=await ncTableRowCount(env, t.id, `(CreatedAt,gte,exactDate,${since})`); }catch(e){}
+      tables.push({id:t.id, title:t.title||t.table_name||t.id, rows, sample, added30});
+    }catch(e){ errors.push(`${t.title||t.id}: ${e.message}`); }
+  };
+  for(let i=0; i<metaList.length; i+=4) await Promise.all(metaList.slice(i, i+4).map(one));
+  // D1 now: the database size D1 reports on any query.
+  let d1Bytes=null;
+  try{ const r=await env.DB.prepare(`SELECT 1`).run(); d1Bytes=Number(r?.meta?.size_after)||null; }catch(e){}
+  const rep=storageReport({tables, d1Bytes, errors});
+  rep.base=info.base_id;
+  return json({ok:true, ...rep});
+}
+
 // Admin → Clients → 🔔 Alerts.
 //   GET  /admin/ops-alerts                       — settings + recent platform-wide errors
 //   POST /admin/ops-alerts {action:'sender', client_id}  — the account whose WhatsApp sends alerts
@@ -6778,8 +6879,37 @@ export const HEALTH_CHECKS=[
     if(!isEcomEnabled(c)) return {status:'off', detail:'E-commerce module not enabled'};
     return checkSheet(c.ecom_orders_sheet, {purpose:'Lets the bot answer order-status questions.'});
   }},
+  /* ── Reliability (Phase 2, reliability.js): service targets for this account ── */
+  { key:'slo_reply_time', label:'Reply-time target (99% within 30 s)', category:'reliability', fn: async (env,c,run)=>{
+    if(c.bot_reply_disabled==='Yes') return {status:'off', detail:'Not measured — bot replies are turned off'};
+    const rows=await run.botRows(7);
+    if(rows===null) return {status:'off', detail:'Not measured — reply log not available'};
+    return relReplyTimeResult(rows);
+  }},
+  { key:'slo_answered', label:'Messages answered (target 99%)', category:'reliability', fn: async (env,c,run)=>{
+    if(c.bot_reply_disabled==='Yes') return {status:'off', detail:'Not measured — bot replies are turned off'};
+    const rows=await run.botRows(7);
+    if(rows===null) return {status:'off', detail:'Not measured — reply log not available'};
+    return relAnsweredResult(rows);
+  }},
+  { key:'reply_retry_queue', label:'Reply retry queue', category:'reliability', fn: async (env,c)=>{
+    if(!chatwootConnected(c)) return {status:'off', detail:'Not used — Chatwoot not connected'};
+    const rows=await healthDb(env, `SELECT status, created_at, last_error FROM chatwoot_outbox WHERE client_id=? AND created_at>=? ORDER BY id DESC LIMIT 500`, Number(c.Id), Date.now()-86400000);
+    return relRetryQueueResult(rows||[]);
+  }},
+  { key:'scheduled_jobs', label:'Scheduled jobs', category:'reliability', fn: async (env)=>{
+    const st=await cronStatus(env);
+    if(!st) return {status:'off', detail:'Not measured — job log not available'};
+    return relCronResult(st.last, st.fails24, {deployedAt:st.deployedAt});
+  }},
+  { key:'external_services', label:'External services (24 h)', category:'reliability', fn: async (env,c)=>{
+    if(!env?.DB) return {status:'off', detail:'Error log not available'};
+    await opsEnsure(env);
+    const rows=await healthDb(env, `SELECT client_id, context, message, created_at FROM ops_events WHERE client_id IN (?,0) AND created_at>=? ORDER BY created_at DESC LIMIT 1000`, Number(c.Id), healthSince(1));
+    return relExternalResult(rows||[], {ncDown:ncIsUnhealthy()});
+  }},
   // Errors inside Leadvyne itself while serving this account (reportOpsError → ops_events).
-  { key:'platform_errors', label:'Platform errors (24 h)', category:'automation', fn: async (env,c)=>{
+  { key:'platform_errors', label:'Platform errors (24 h)', category:'reliability', fn: async (env,c)=>{
     if(!env?.DB) return {status:'off', detail:'Error log not available'};
     return opsHealthResult(await opsEventsForClient(env, c.Id, 24));
   }},
@@ -56632,6 +56762,7 @@ export default {
       else if(url.pathname.startsWith('/admin/clients/users/')){ res=await handleAdminClientUsers(request, env, url.pathname.slice('/admin/clients/users/'.length)); }
       else if(url.pathname==='/admin/clients/health-run' && request.method==='POST'){ res=await handleAdminClientHealthRun(request, env); }
       else if(url.pathname==='/admin/ops-alerts' && (request.method==='GET'||request.method==='POST')){ res=await handleAdminOpsAlerts(request, env); }
+      else if(url.pathname==='/admin/storage-report' && request.method==='GET'){ res=await handleAdminStorageReport(request, env); }
       else if(url.pathname==='/admin/clients/delete' && request.method==='POST'){ res=await handleAdminClientDelete(request, env); }
       else if(url.pathname==='/admin/whatsapp/shared-accounts' && request.method==='GET'){ res=await handleAdminWaSharedAccounts(request, env); }
       else if(url.pathname==='/admin/whatsapp/recover' && request.method==='POST'){ res=await handleAdminWaRecover(request, env); }
@@ -57032,7 +57163,10 @@ export default {
   // would silently misroute it onto the 20-min Shopify sweep instead of ever running), and the
   // Shopify abandoned-cart sweep (the trailing `else`, since it's the only schedule left once the
   // other three are matched explicitly).
-  async scheduled(event, env, ctx){
+  async scheduled(event, env, ctxIn){
+    // Phase 2: every run is recorded in cron_runs once its tasks settle (cronRecordRun).
+    const tracked=cronTrackCtx(ctxIn), ctx=tracked.ctx, cronStartedAt=Date.now();
+    ctxIn.waitUntil(cronRecordRun(env, event.cron, cronStartedAt, tracked.tasks).catch(()=>{}));
     ipBind(env, IP_DEPS);
     if(event.cron==='0 2 * * *'){
       ctx.waitUntil(runDailyHealthCheckForAllClients(env));
@@ -57080,6 +57214,7 @@ export default {
       ctx.waitUntil(runPackagesProForAllClients(env).catch(e=>reportOpsError(env, 'packages pro daily', e)));
     }
     else if(event.cron==='*/15 * * * *'){
+      ctx.waitUntil(cronWatchdog(env).catch(e=>console.error('[cron] watchdog', e?.message)));
       // 💬 Travel accounts: payments spotted in WhatsApp chats → waiting for approval (travel-accounts-chat.js).
       ctx.waitUntil(runTravelChatScanForAllClients(env).catch(e=>reportOpsError(env, 'travel chat scan', e)));
       // 🧾 Travel Insights — Fast Leads + WhatsApp messages + quotes → travel_enquiries (D1 → D1, incremental).

@@ -75,6 +75,13 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      - name: Check the image build step (content-hash stamps + gzip)
+        # frontend/tools/build-assets.sh runs in the Dockerfile; a failure there would stop the deploy.
+        run: |
+          rm -rf /tmp/site && mkdir -p /tmp/site && tar --exclude=node_modules -C frontend -cf - . | tar -xf - -C /tmp/site
+          sh frontend/tools/build-assets.sh /tmp/site
+          grep -Eq 'src="chats\.js\?v=[0-9a-f]{10}"' /tmp/site/dashboard.html
+          test -s /tmp/site/dashboard.html.gz
       - name: Install dependencies
         working-directory: frontend
         run: npm ci

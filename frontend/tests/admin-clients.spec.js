@@ -145,3 +145,15 @@ test('Alerts: shows the WhatsApp number, saves the sender, sends a test, lists p
   await page.locator('#ops-test').click();
   await expect.poll(() => calls.some((c) => c.path === '/admin/ops-alerts' && c.body?.action === 'test')).toBe(true);
 });
+
+test('Storage: shows NocoDB size per table, D1 today and the verdict', async ({ page }) => {
+  await login(page, (p) => p === '/admin/storage-report' ? { json: { ok: true, at: new Date().toISOString(), totalBytes: 1.2e9, totalRows: 250000, growthBytes30: 90e6, d1Bytes: 300e6, monthsTo10GB: 94, verdict: 'Fits comfortably in one D1 database.', note: 'Sizes are estimates', errors: ['Old table: HTTP 500'],
+    tables: [{ id: 'm1', title: 'Leads', rows: 200000, avgRowBytes: 5500, estBytes: 1.1e9, added30: 15000, biggestFields: [{ field: 'ConvHistory', avgBytes: 4200 }] }, { id: 'm2', title: 'Clients', rows: 120, avgRowBytes: 9000, estBytes: 1.08e6, added30: 4, biggestFields: [] }] } } : null);
+  await page.locator('#cl-storage').click();
+  await expect(page.locator('#st-summary')).toContainText('1.20 GB');
+  await expect(page.locator('#st-summary')).toContainText('94 months');
+  await expect(page.locator('#st-verdict')).toContainText('Fits comfortably');
+  await expect(page.locator('#st-table tbody tr').first()).toContainText('Leads');
+  await expect(page.locator('#st-table tbody tr').first()).toContainText('ConvHistory 4 KB');
+  await expect(page.locator('#health-modal-body')).toContainText('Old table: HTTP 500');
+});
