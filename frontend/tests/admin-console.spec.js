@@ -91,10 +91,10 @@ test('Needs attention lists the failing and past-due clients, and snooze hides o
   await expect(list.locator('[data-att="2"]')).toHaveCount(0);
 });
 
-test('Client 360 opens from a client card and shows usage and subscription', async ({ page }) => {
+test('Client 360 opens from a client row and shows usage and subscription', async ({ page }) => {
   await signIn(page);
   await page.click('#nav-clients');
-  await page.locator('#card-1 [data-open="1"]').click();
+  await page.locator('#row-1 .ct-link').click();
   await expect(page).toHaveURL(/#\/client\/1$/);
   const c = page.locator('#c360');
   await expect(c).toContainText('Moulavi Travels');
@@ -150,16 +150,16 @@ test('a saved view restores the Clients filters', async ({ page }) => {
   await signIn(page);
   await page.click('#nav-clients');
   await page.selectOption('#cl-status', 'suspended');
-  await expect(page.locator('#card-3')).toBeVisible();
-  await expect(page.locator('#card-1')).toHaveCount(0);
+  await expect(page.locator('#row-3')).toBeVisible();
+  await expect(page.locator('#row-1')).toHaveCount(0);
   await page.click('#sv-save');
   await page.fill('#ui-dlg-input', 'Suspended');
   await page.click('#ui-dlg-ok');
   await page.selectOption('#cl-status', '');
-  await expect(page.locator('#card-1')).toBeVisible();
+  await expect(page.locator('#row-1')).toBeVisible();
   await page.selectOption('#sv-select', { label: 'Suspended' });
   await expect(page.locator('#cl-status')).toHaveValue('suspended');
-  await expect(page.locator('#card-1')).toHaveCount(0);
+  await expect(page.locator('#row-1')).toHaveCount(0);
 });
 
 test('Ctrl+K finds a client and opens it; the theme toggle switches to dark', async ({ page }) => {

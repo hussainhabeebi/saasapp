@@ -414,57 +414,14 @@ async function auRefreshClient() {
   } catch (e) {}
 }
 
-// ── Table view (Cards ⇄ Table) ──────────────────────────────────
-function clientsViewMode() { return localStorage.getItem('admin_clients_view') || 'cards'; }
+// ── Cards ⇄ Table (the table is the default) ────────────────────
+function clientsViewMode() { return localStorage.getItem('admin_clients_view') || 'table'; }
 function setClientsViewMode(v) {
   localStorage.setItem('admin_clients_view', v);
   document.querySelectorAll('#cl-view [data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === v));
   renderClientsView();
 }
-function renderClientsTable(clients) {
-  const rows = clients.map(c => {
-    const active = c.active === 'Yes';
-    const plan = c.plan_tier && PLAN_TIER_LABELS[c.plan_tier] ? PLAN_TIER_LABELS[c.plan_tier] : 'Legacy';
-    const gateway = c.billing_provider || (c.razorpay_subscription_id ? 'razorpay' : (c.stripe_subscription_id ? 'stripe' : ''));
-    const rowCls = !active ? 'row-bad' : clientHealth(c) === 'fail' ? 'row-bad' : clientHealth(c) === 'warn' ? 'row-warn' : '';
-    return `<tr class="${rowCls}" id="row-${c.Id}">
-      <td><input type="checkbox" class="au-sel" data-sel="${c.Id}" ${auSelected.has(String(c.Id)) ? 'checked' : ''} aria-label="Select ${escHtml(c.client_name || '')}"></td>
-      <td><span class="health-dot ${healthDotClass(c)}" style="display:inline-block;margin:0 .4rem 0 0"></span>
-        <span class="au-avatar">${escHtml((c.client_name || '?').trim().slice(0, 2).toUpperCase())}</span>
-        <b>${escHtml(c.client_name || 'Unnamed')}</b> <span class="muted small mono">#${c.Id}</span>
-        <div class="muted small" style="margin-left:3.1rem">${escHtml(c.industry || '')} ${auTagChips(c)}</div></td>
-      <td class="small">${escHtml(c.authentik_email || '—')}${c.phone ? `<div class="muted small">${escHtml(c.phone)}</div>` : ''}</td>
-      <td class="small">${auFmtDate(auSignupDate(c))}</td>
-      <td><button class="btn-mini" data-users="${c.Id}" title="Manage users">${icon('users')}${auUserCount(c)}</button></td>
-      <td>${auSetupChip(c)}</td>
-      <td><span class="chip plan-chip ${plan === 'Legacy' ? 'legacy' : ''}">${escHtml(plan)}</span></td>
-      <td>${gateway ? statusBadge(c.plan_status) : '<span class="muted small">—</span>'}</td>
-      <td class="small">${escHtml(formatLastSeen(c.last_seen))}</td>
-      <td>${healthChip(c)}</td>
-      <td>${active ? '<span class="badge badge-active">Active</span>' : '<span class="badge badge-suspended">Suspended</span>'}</td>
-      <td class="au-acts">
-        <button class="btn-mini" data-imp="${c.Id}" title="Log in as client (support view)" aria-label="Log in as client">${icon('login')}</button>
-        <button class="btn-mini" data-id="${c.Id}" data-tedit="${c.Id}" title="Edit" aria-label="Edit">${icon('edit')}</button>
-        <button class="btn-mini" data-health="${c.Id}" title="Health" aria-label="Health">${icon('pulse')}</button>
-        <button class="btn-mini" data-delete="${c.Id}" title="Delete" aria-label="Delete">${icon('trash')}</button>
-      </td>
-    </tr>`;
-  }).join('');
-  const visibleIds = clients.map(c => String(c.Id));
-  [...auSelected].forEach(id => { if (!visibleIds.includes(id)) auSelected.delete(id); });
-  const allOn = clients.length && visibleIds.every(id => auSelected.has(id));
-  grid.innerHTML = `${auBulkBarHtml()}<div class="table-wrap" style="grid-column:1/-1"><table class="billing-table au-clients-table">
-    <thead><tr><th><input type="checkbox" id="au-sel-all" ${allOn ? 'checked' : ''} aria-label="Select all"></th><th>Client</th><th>Owner email</th><th>Signed up</th><th>Users</th><th>Setup</th><th>Plan</th><th>Billing</th><th>Last seen</th><th>Health</th><th>Status</th><th>Actions</th></tr></thead>
-    <tbody>${rows}</tbody></table></div>`;
-  grid.querySelectorAll('[data-tedit]').forEach(b => b.addEventListener('click', () => openEditModal(b.dataset.tedit)));
-  grid.querySelectorAll('[data-health]').forEach(b => b.addEventListener('click', () => openHealthModal(b.dataset.health)));
-  grid.querySelectorAll('[data-delete]').forEach(b => b.addEventListener('click', () => openDeleteModal(b.dataset.delete)));
-  grid.querySelectorAll('[data-users]').forEach(b => b.addEventListener('click', () => openUsersModal(b.dataset.users)));
-  grid.querySelectorAll('[data-imp]').forEach(b => b.addEventListener('click', () => auImpersonate(b.dataset.imp)));
-  grid.querySelectorAll('[data-sel]').forEach(b => b.addEventListener('change', () => { b.checked ? auSelected.add(b.dataset.sel) : auSelected.delete(b.dataset.sel); renderClientsView(); }));
-  document.getElementById('au-sel-all').addEventListener('change', e => { visibleIds.forEach(id => e.target.checked ? auSelected.add(id) : auSelected.delete(id)); renderClientsView(); });
-  auWireBulkBar();
-}
+// renderClientsTable lives in admin-table.js.
 
 // ── Bulk actions + CSV ──────────────────────────────────────────
 function auBulkBarHtml() {
@@ -580,11 +537,6 @@ function auExportCsv(list) {
     .au-secret-row code{font-family:var(--mono);background:#fff;padding:.35rem .6rem;border-radius:6px;border:1px solid var(--line);word-break:break-all;user-select:all}
     a.btn-mini{text-decoration:none;display:inline-block}
     .au-audit{font-size:.8rem;display:flex;flex-direction:column;gap:.3rem}
-    .au-clients-table{min-width:1100px}.au-clients-table td{font-size:.8125rem;padding:.6rem .75rem}
-    .au-clients-table .chip,.au-clients-table .btn-mini,.au-clients-table th{white-space:nowrap}
-    .au-clients-table tr.row-bad td{background:#fff5f5}.au-clients-table tr.row-warn td{background:#fffbeb}
-    .au-clients-table tbody tr:hover td{background:var(--accent-soft)}
-    .au-avatar{display:inline-flex;align-items:center;justify-content:center;width:1.9rem;height:1.9rem;border-radius:50%;background:var(--accent-soft);color:var(--accent-ink);font-size:.65rem;font-weight:700;margin-right:.4rem;vertical-align:middle}
     .au-setup{background:#fef9c3;color:#854d0e}.au-setup.done{background:#dcfce7;color:#166534}.au-setup.low{background:#fee2e2;color:#991b1b}
     .au-tag{background:#e0e7ff;color:#3730a3;margin-left:.2rem}
     .au-steps{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:.5rem;margin-bottom:.75rem}
@@ -592,16 +544,13 @@ function auExportCsv(list) {
     .au-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:.6rem;margin-bottom:.75rem}
     .au-notes{display:flex;flex-direction:column;gap:.5rem;margin-bottom:.75rem}
     .au-notes input,.au-notes textarea{width:100%;padding:.5rem .7rem;border:1.5px solid var(--line-strong);border-radius:8px;font:inherit;font-size:.85rem}
-    .au-bulk{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;background:var(--accent-soft);border:1.5px solid var(--accent);border-radius:var(--r);padding:.5rem .75rem;margin-bottom:.6rem;position:sticky;top:0;z-index:5}
-    #cl-view{display:inline-flex;border:1.5px solid var(--line-strong);border-radius:8px;overflow:hidden;margin-right:.35rem}
-    #cl-view button{border:none;background:#fff;padding:.35rem .7rem;font-size:.75rem;font-weight:600;cursor:pointer}
-    #cl-view button.on{background:var(--accent);color:#fff}`;
+`;
   document.head.appendChild(st);
   const reload = document.getElementById('cl-reload');
   if (reload && !document.getElementById('cl-view')) {
     const v = document.createElement('span');
     v.id = 'cl-view';
-    v.innerHTML = `<button data-view="cards">${icon('grid')}Cards</button><button data-view="table">${icon('table')}Table</button>`;
+    v.innerHTML = `<button data-view="table">${icon('table')}Table</button><button data-view="cards">${icon('grid')}Cards</button>`;
     reload.parentNode.insertBefore(v, reload);
     v.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => setClientsViewMode(b.dataset.view)));
     v.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === clientsViewMode()));
