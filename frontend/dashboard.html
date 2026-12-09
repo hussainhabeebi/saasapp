@@ -6710,6 +6710,8 @@ function signOut(){
   localStorage.removeItem('lv_me_email');
   if(clientId) sessionStorage.removeItem(_CACHE_KEY());
   _leadsIdbClear();
+  // The light app's offline copies (sw.js): this user's kept data, queued edits and session.
+  try{ navigator.serviceWorker?.controller?.postMessage({type:'lv-signout'}); }catch(e){}
   clientId=null; clientRecord=null; sessionToken=''; allLeads=[];
   _aiReplyState=null; _aiReplyStateLoading=false; _planStatus=null;
   try{ renderSiteNotice(); }catch(e){}
