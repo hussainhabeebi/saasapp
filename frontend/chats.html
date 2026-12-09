@@ -1305,10 +1305,11 @@ const leadNums={},fromPick={};
 const numShort=p=>{const d=String(p||'').replace(/\D/g,'');return d?'…'+d.slice(-4):''};
 async function loadLeadNums(lead){if(!lead||isIg(lead))return;try{leadNums[String(lead.Id)]=await apiJson(WORKER+'/chat/numbers?lead_id='+encodeURIComponent(lead.Id))}catch(e){return}if(current&&String(current.Id)===String(lead.Id)){paintFromNum();if(multiNum(lead))drawMessages(false)}}
 function multiNum(lead){return (leadNums[String(lead?.Id)]?.numbers||[]).length>1}
-function fromInbox(lead){const k=String(lead.Id),d=leadNums[k];if(!d)return'';return fromPick[k]||d.current||d.numbers?.[0]?.inbox_id||''}
+// Default: the number the customer last wrote to (`reply`) — WhatsApp's 24-hour window is per number.
+function fromInbox(lead){const k=String(lead.Id),d=leadNums[k];if(!d)return'';return fromPick[k]||d.reply||d.current||d.numbers?.[0]?.inbox_id||''}
 function numPhone(lead,inbox){const n=(leadNums[String(lead?.Id)]?.numbers||[]).find(x=>x.inbox_id===String(inbox));return n?(n.phone||n.name||''):''}
 function paintFromNum(){const el=$('fromNum');if(!el)return;if(!current||!multiNum(current)||composeMode==='note'){el.classList.add('hidden');return}const d=leadNums[String(current.Id)],sel=fromInbox(current);
- el.innerHTML=`<span title="Replying from — this customer wrote to more than one of your numbers">📱</span><select onchange="fromPick[String(current.Id)]=this.value" title="Replying from">${d.numbers.map(n=>`<option value="${esc(n.inbox_id)}"${n.inbox_id===sel?' selected':''}>${esc(n.phone||n.name||'Inbox '+n.inbox_id)}${n.current?' · last used':''}</option>`).join('')}</select>`;el.classList.remove('hidden')}
+ el.innerHTML=`<span title="Replying from — this customer wrote to more than one of your numbers">📱</span><select onchange="fromPick[String(current.Id)]=this.value" title="Replying from">${d.numbers.map(n=>`<option value="${esc(n.inbox_id)}"${n.inbox_id===sel?' selected':''}>${esc(n.phone||n.name||'Inbox '+n.inbox_id)}${n.reply?' · customer wrote here last':''}</option>`).join('')}</select>`;el.classList.remove('hidden')}
 function pushLocal(lead,msg){msg.ts=new Date().toISOString();msg._status='pending';if(!msg.sender_type){msg.sender_type='agent';msg.sender_email=meEmail}hist(lead).push(msg);const L=leads.find(x=>String(x.Id)===String(lead.Id));if(L){L.LastMsgAt=msg.ts;if(L._v2)Object.assign(L._v2,{last_message_at:msg.ts,last_message_preview:snippetOf(msg),last_message_dir:'out',last_sender:'agent',waiting_since:null,unread_count:0})}markRead(lead.Id);if(current&&String(current.Id)===String(lead.Id))drawMessages(true);renderContacts();return msg}
 // Plain-language reasons for the errors WhatsApp/Chatwoot return most often.
 function failReason(e){const t=String(e||'');if(/24.?hour|131047|re-?engagement|window/i.test(t))return'24-hour window closed — send a template';if(/131026|not.*whatsapp|undeliverable/i.test(t))return'number not on WhatsApp';if(/131056|rate|too many|429/i.test(t))return'too many messages — wait a moment';if(/Failed to fetch|network|NetworkError/i.test(t))return'no connection';return t.slice(0,80)}
@@ -1378,7 +1379,7 @@ async function sendMessage(){
  await msg._retry();
 }
 async function uploadFile(lead,file,{caption='',kind='',duration=0}={}){
- const fd=new FormData();fd.append('conv_id',convId(lead));fd.append('lead_id',lead.Id);fd.append('caption',caption);if(kind)fd.append('kind',kind);if(duration)fd.append('duration',String(duration));fd.append('file',file,file.name);
+ const fd=new FormData();fd.append('conv_id',convId(lead));fd.append('lead_id',lead.Id);fd.append('caption',caption);const from=multiNum(lead)?fromInbox(lead):'';if(from)fd.append('inbox_id',from);if(kind)fd.append('kind',kind);if(duration)fd.append('duration',String(duration));fd.append('file',file,file.name);
  // A stalled upload on mobile data used to sit on the 🕓 forever; give up after 2 min so it shows Retry.
  const ac='AbortController'in window?new AbortController():null,tm=ac&&setTimeout(()=>ac.abort(),120000);
  try{const r=await fetch(WORKER+'/quote/send',{method:'POST',headers:headers(),body:fd,signal:ac?.signal});const d=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(new Error(d.error||'Upload failed (HTTP '+r.status+')'),{detail:d.detail||null,status:r.status});return d}

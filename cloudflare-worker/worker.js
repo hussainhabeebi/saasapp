@@ -4325,6 +4325,27 @@ async function chatSendLoadLead(env, clientId, leadId){
 // A reply from a number other than the one the customer last wrote to: only numbers this customer
 // has written to (a stranger's number would only confuse them), through that number's own
 // conversation — direct (Inbox Pro) or Chatwoot — else straight to WhatsApp from it.
+// The WhatsApp number this customer last wrote to: the number tagged on their newest message ('' when
+// that message has no number recorded). WhatsApp's 24-hour window is per business number, so a reply
+// from any other of the account's numbers is refused (131047) even while the customer is chatting.
+export async function chatLastInboundInbox(env, leadId){
+  if(!env?.DB||!Number(leadId)) return '';
+  const r=await env.DB.prepare(`SELECT json_extract(meta,'$.inbox') AS inbox FROM lead_messages WHERE lead_id=? AND role='user' ORDER BY ts DESC, id DESC LIMIT 1`)
+    .bind(Number(leadId)).first().catch(()=>null);
+  return String(r?.inbox||'');
+}
+// Not sure the lead's recorded number is `inbox`? The Chats row (D1) answers without NocoDB when it
+// already matches; anything else (different, or no row) needs the lead itself.
+async function chatInboxMaybeDiffers(env, leadId, inbox){
+  const row=env?.DB?await env.DB.prepare('SELECT inbox_id FROM conversations WHERE lead_id=?').bind(Number(leadId)).first().catch(()=>null):null;
+  return String(row?.inbox_id||'')!==String(inbox);
+}
+// The reply number for a send that didn't name one: where the customer last wrote, when that is not
+// the lead's recorded number (otherwise '' — the lead's own conversation is right).
+async function chatAutoReplyInbox(env, leadId){
+  const last=await chatLastInboundInbox(env, leadId);
+  return last&&await chatInboxMaybeDiffers(env, leadId, last)?last:'';
+}
 async function chatSendFromNumber(env, c, clientId, lead, inboxId, outText){
   const known=await chatLeadNumbers(env, c, lead);
   if(!known.some(n=>n.inbox_id===inboxId)) throw Object.assign(new Error('This customer has not written to that number — reply from a number they wrote to.'), {status:400});
@@ -4399,7 +4420,9 @@ export async function chatLeadNumbers(env, c, lead){
 }
 export async function chatSendWithRecovery(env, c, clientId, {convId, leadId, outText, inboxId}){
   // The salesperson picked which of the account's numbers to reply from (Chats "Replying from"):
-  // that number's conversation with this customer, else straight from that number.
+  // that number's conversation with this customer, else straight from that number. Not picked: the
+  // number the customer last wrote to, when that isn't the lead's recorded one.
+  if(!inboxId) inboxId=await chatAutoReplyInbox(env, leadId);
   if(inboxId){
     const lead=await chatSendLoadLead(env, clientId, leadId);
     if(lead&&String(lead.InboxId||'')!==String(inboxId)) return chatSendFromNumber(env, c, clientId, lead, String(inboxId), outText);
@@ -5100,7 +5123,7 @@ async function handleQuoteSend(request, env){
   if(!c?.chatwoot_base||!c?.chatwoot_account_id||!c?.chatwoot_token) return json({error:'Chatwoot is not configured for this account.'}, 400);
   const access=await chatSendCheckAndClaim(env, c, payload, {leadId:form.get('lead_id'), convId:conv_id});
   if(!access.ok) return json({error:access.error}, 403);
-  const sent=await chatSendFileWithRecovery(env, c, payload.cid, {convId:conv_id, leadId:form.get('lead_id'), file, caption, voice:form.get('kind')==='voice'});
+  const sent=await chatSendFileWithRecovery(env, c, payload.cid, {convId:conv_id, leadId:form.get('lead_id'), file, caption, voice:form.get('kind')==='voice', inboxId:String(form.get('inbox_id')||'')});
   if(!sent.ok) return json({error:sent.error.message, detail:sent.error.detail}, sent.error.status||502);
   const data=sent.data;
   // chats.html sends photos, documents and recorded voice notes through here with lead_id — persist
@@ -5133,7 +5156,28 @@ async function chatwootPostFile(c, convId, file, caption){
   try{ return await fetchWithTimeout(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`, {method:'POST', headers:{api_access_token:c.chatwoot_token}, body:chatwootFileForm(file, caption)}, 60000); }
   catch(e){ return new Response(JSON.stringify({error:e?.name==='AbortError'?'Chatwoot did not answer in time':'Chatwoot unreachable'}), {status:504}); }
 }
-export async function chatSendFileWithRecovery(env, c, clientId, {convId, leadId, file, caption='', voice=false}){
+export async function chatSendFileWithRecovery(env, c, clientId, {convId, leadId, file, caption='', voice=false, inboxId=''}){
+  // Same number rule as a text reply (chatSendWithRecovery): the picked number, else the one the
+  // customer last wrote to — through that number's own conversation with them.
+  const target=String(inboxId||'')||await chatAutoReplyInbox(env, leadId);
+  if(target&&await chatInboxMaybeDiffers(env, leadId, target)){
+    const lead=await chatSendLoadLead(env, clientId, leadId);
+    if(lead&&String(lead.InboxId||'')!==target){
+      if(!(await chatLeadNumbers(env, c, lead)).some(n=>n.inbox_id===target))
+        return {ok:false, error:Object.assign(new Error('This customer has not written to that number — reply from a number they wrote to.'), {status:400})};
+      const conv=await ipDirectConvFor(env, c, lead.Phone, target).catch(()=>null)||await chatwootCurrentConversationFor(c, {...lead, InboxId:target}, '');
+      if(conv) convId=conv;
+      else{
+        const sent=await metaDirectSendFile(env, c, clientId, target, lead.Phone, file, {caption, voice});
+        if(sent.ok){
+          const url=sent.media_id?await ipMediaUrl(env, env.INBOX_PRO_PUBLIC_URL||env.PUBLIC_WORKER_URL||'https://leadvyne-api-proxy.leadvyne.workers.dev', clientId, sent.media_id, target).catch(()=>''):'';
+          return {ok:true, via:'whatsapp', inbox_id:target, data:{id:sent.wamid, via:'whatsapp', attachments:url?[{file_type:sent.type==='audio'?'audio':sent.type==='image'?'image':sent.type==='video'?'video':'file', data_url:url}]:[]}};
+        }
+        if(sent.missing) return {ok:false, error:Object.assign(new Error('That number\'s WhatsApp connection was not found — check Settings → Channels.'), {status:400, detail:waExplain('WhatsApp connection was not found')})};
+        return {ok:false, error:sent.error};
+      }
+    }
+  }
   let r=await chatwootPostFile(c, convId, file, caption);
   if(r.ok){
     const data=await r.json().catch(()=>({}));
@@ -10859,7 +10903,10 @@ async function handleChatNumbers(request, env){
   if(!c||!lead) return json({error:'Lead not found'}, 404);
   if(engineIsInstagramLeadKey(lead.Phone||'')) return json({ok:true, numbers:[], current:'', primary:String(c.chatwoot_inbox_id||'')});
   const numbers=await chatLeadNumbers(env, c, lead);
-  return json({ok:true, numbers, current:String(lead.InboxId||''), primary:String(c.chatwoot_inbox_id||'')});
+  // `reply`: the number the customer last wrote to — the default "Replying from" (24-hour window).
+  const last=await chatLastInboundInbox(env, leadId);
+  const reply=numbers.some(n=>n.inbox_id===last)?last:String(lead.InboxId||'');
+  return json({ok:true, numbers:numbers.map(n=>({...n, reply:n.inbox_id===reply})), current:String(lead.InboxId||''), reply, primary:String(c.chatwoot_inbox_id||'')});
 }
 // Settings → Channels "Make primary": the number that chats started from Leadvyne and anything not
 // tied to a customer's number go out from. Replies always follow the number the customer wrote to.
