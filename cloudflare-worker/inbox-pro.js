@@ -1615,6 +1615,22 @@ async function notifyPeople(env, deps, c, emails, {title, body='', lead_id=null}
   return n;
 }
 
+// Push to these teammates' subscribed browsers whether or not Inbox Pro itself is switched on
+// (travel follow-up reminders). Nothing happens for someone who never allowed notifications.
+export async function ipPushToEmails(env, cid, emails, {title, body='', lead_id=null}){
+  const list=[...new Set((emails||[]).map(lc).filter(Boolean))];
+  if(!list.length||!env?.DB) return 0;
+  const {results}=await env.DB.prepare(`SELECT * FROM ip_push_subs WHERE client_id=? AND email IN (${list.map(()=>'?').join(',')})`).bind(Number(cid), ...list).all().catch(()=>({results:[]}));
+  if(!results?.length) return 0;
+  const keys=await vapidKeys(env);
+  let n=0;
+  for(const sub of results){
+    await env.DB.prepare('INSERT INTO ip_push_queue (sub_id, title, body, lead_id, created_at) VALUES (?,?,?,?,?)').bind(sub.id, clip(title, 120), clip(body, 240), lead_id?Number(lead_id):null, Date.now()).run();
+    if(await pushTo(env, sub, keys)) n++;
+  }
+  return n;
+}
+
 // ── Hooks called by worker.js / chats-v2.js ──────────────────────────────────────────────────────
 // After every message write (chatsV2AfterInsert). Fast no-op unless Inbox Pro is on.
 export async function ipAfterMessage(env, deps, cid, leadId, msg, {seed=false}={}){

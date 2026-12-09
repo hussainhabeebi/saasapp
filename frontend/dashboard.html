@@ -5616,6 +5616,8 @@ const ROLES = {
   <div class="modal-body">
     <!-- actions -->
     <div class="action-row" id="detailActions"></div>
+    <!-- 🧾 Customer card (travel-insights-ui.js) — travel agency accounts, read from D1 -->
+    <div id="detailTravelInsights" style="display:none"></div>
     <!-- 🧳 Travel profile (travel-crm.js) — Travel CRM tools only -->
     <div id="detailTravelCrm" style="display:none"></div>
     <!-- tags -->
@@ -7464,6 +7466,7 @@ function connectLiveUpdates(){
     else if(msg?.type==='trip_request') onLiveTripRequestEvent(msg);
     else if(msg?.type==='lead_reassigned') onLiveReassignEvent(msg);
     else if(msg?.type==='lead_updated') onLiveLeadUpdatedEvent(msg);
+    else if(msg?.type==='travel_followup_due'&&typeof tiOnFollowupDue==='function') tiOnFollowupDue(msg);
     else if(msg?.type==='lead_shared') onLiveSharedEvent(msg);
     else if(msg?.type==='note') onLiveNoteEvent(msg);
   };
@@ -11547,6 +11550,7 @@ function openDetail(id){
   `;
   mtgRenderDetailLine(lead);
   if(typeof tcRenderDetail==='function') tcRenderDetail(lead);
+  if(typeof tiRenderDetail==='function') tiRenderDetail(lead); // 🧾 Customer card (travel-insights-ui.js)
 
   // tags
   renderDetailTags(lead);
@@ -27392,9 +27396,10 @@ async function deleteHospBooking(id){
 <script src="travel-status.js?v=11"></script>
 <link rel="stylesheet" href="travel-kit.css?v=2">
 <script src="travel-kit.js?v=2"></script>
-<script src="travel-view.js?v=24"></script>
+<script src="travel-view.js?v=25"></script>
 <script src="travel-analytics.js?v=4"></script>
 <script src="travel-crm.js?v=4"></script>
+<script src="travel-insights-ui.js?v=1"></script>
 <!-- Hospitality Front Desk menu + new Home on desktop (hospitality-view.js) -->
 <script src="hospitality-view.js?v=1"></script>
 <script src="commerce-view.js?v=3"></script>

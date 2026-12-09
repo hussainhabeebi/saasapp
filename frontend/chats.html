@@ -926,8 +926,24 @@ function paintList(){
  inner.style.height=listItems.length*ROW+'px';
  const top=el.scrollTop,h=el.clientHeight||700,a=Math.max(0,Math.floor(top/ROW)-6),b=Math.min(listItems.length,Math.ceil((top+h)/ROW)+6);
  inner.innerHTML=listItems.slice(a,b).map((l,k)=>rowHtml(l,a+k)).join('');
+ tiChipsFor(listItems.slice(a,b));
  if(V2&&st&&!st.done&&top+h>listItems.length*ROW-ROW*8)loadView(true).catch(()=>{});
 }
+// 🧾 Travel agency accounts: customer code, phone country flag, "Not Saved" and the customer's photo
+// on each row, from the Worker's D1 (GET /travel-insights/chips) — fetched for the rows on screen
+// only, once per lead per page visit.
+const tiChips={},tiAsked=new Set();let tiChipT=null;
+function tiChipsFor(rows){
+ if(!wnTravel())return;
+ const ids=rows.map(l=>String(l.Id)).filter(id=>Number(id)&&!tiAsked.has(id));
+ if(!ids.length)return;ids.forEach(id=>tiAsked.add(id));
+ clearTimeout(tiChipT);tiChipT=setTimeout(async()=>{
+  const want=[...tiAsked].filter(id=>!(id in tiChips)).slice(0,300);if(!want.length)return;
+  try{const d=await apiJson(WORKER+'/travel-insights/chips?lead_ids='+want.join(','));want.forEach(id=>{tiChips[id]=d.chips?.[id]||null});renderContacts()}catch{want.forEach(id=>{tiChips[id]=null})}
+ },250);
+}
+function tiChipHtml(l){const c=tiChips[String(l.Id)];if(!c)return '';return `<span class="lbl" title="Customer ID · ${esc(c.country||'')}${c.dest?' · going to '+esc(c.dest):''}">${esc(c.flag||'')} ${esc(c.code)}</span>${c.saved?'':'<span class="lbl" style="background:#FEF3C7;color:#92400E" title="This number is not saved as a contact">Not Saved</span>'}`}
+function tiAvatarHtml(l){const c=tiChips[String(l.Id)];return c?.photo?`<img src="${esc(c.photo)}" alt="" style="width:100%;height:100%;border-radius:50%;object-fit:cover" onerror="this.replaceWith(document.createTextNode('${esc(initials(l)).replace(/'/g,'')}'))">`:esc(initials(l))}
 function waitBadge(r){
  if(!r?.waiting_since||['resolved','snoozed'].includes(r.status))return'';
  const mins=Math.floor((Date.now()-new Date(r.waiting_since))/60000),warn=boot2?.settings?.sla_warn_min||15,breach=boot2?.settings?.sla_breach_min||60;
@@ -952,10 +968,10 @@ function rowHtml(l,i){
  if(draft)p=`<span class="draft">Draft:</span> ${esc(draft.replace(/\s+/g,' ').slice(0,60))}`;
  else if(out)p=`${r?.last_sender==='bot'?'<span class="checks">🤖</span>':''}${tickHtml(r?.last_message_status)} `+p;
  const labels=String(l.Tags||'').split(',').map(x=>x.trim()).filter(Boolean);
- const row3=(wnChip(l)+labels.slice(0,2).map(x=>`<span class="lbl">${esc(x)}</span>`).join('')+(labels.length>2?`<span class="lbl more">+${labels.length-2}</span>`:'')+(r?.priority>=3?`<i class="prio p${r.priority}" title="${r.priority>=4?'Urgent':'High'} priority"></i>`:'')+(sharedList(l).length?`<span class="lbl" title="Shared with ${esc(sharedList(l).map(agentName).join(', '))}">👥 ${sharedList(l).length}</span>`:''));
+ const row3=(tiChipHtml(l)+wnChip(l)+labels.slice(0,2).map(x=>`<span class="lbl">${esc(x)}</span>`).join('')+(labels.length>2?`<span class="lbl more">+${labels.length-2}</span>`:'')+(r?.priority>=3?`<i class="prio p${r.priority}" title="${r.priority>=4?'Urgent':'High'} priority"></i>`:'')+(sharedList(l).length?`<span class="lbl" title="Shared with ${esc(sharedList(l).map(agentName).join(', '))}">👥 ${sharedList(l).length}</span>`:''));
  const owner=String(l.Owner||'').trim();
  const pk=picked.has(String(l.Id));
- return `<div class="contact ${u?'unread':''} ${active?'active':''} ${pk?'picked':''}" style="top:${i*ROW}px" data-id="${esc(l.Id)}" onclick="rowClick(event,'${esc(l.Id)}')" onmouseenter="hoverPrefetch('${esc(l.Id)}')" onmouseleave="hoverPrefetch(null)"><div class="avatar-wrap"><div class="avatar">${esc(initials(l))}</div>${channel==='all'&&r?`<span class="ch-badge" title="${isIg(l)?'Instagram':'WhatsApp'}">${isIg(l)?'📸':'💬'}</span>`:''}${V2?`<span class="ck" title="Select" onclick="event.stopPropagation();togglePick('${esc(l.Id)}')">${pk?'✓':'☐'}</span>`:''}${human?'<i class="handover"></i>':''}</div><div class="info"><div class="row1"><div class="name">${esc(who(l)||'Unknown')}</div><span class="hnd" title="${human?'A person is handling this chat':'The bot is handling this chat'}">${human?'👤':'🤖'}</span><div class="time">${esc(ago(l.LastMsgAt||l.Date))}</div></div><div class="row2">${l.Pinned==='Yes'?'<span class="pin">📌</span>':''}<div class="preview">${p}</div>${waitBadge(r)}${owner?`<span class="asg" title="Assigned to ${esc(agentName(owner))}">${esc(agentInitials(owner))}</span>`:''}${u?`<span class="badge">${r?Math.min(r.unread_count,99):1}</span>`:''}</div>${row3?`<div class="row3">${row3}</div>`:''}</div></div>`;
+ return `<div class="contact ${u?'unread':''} ${active?'active':''} ${pk?'picked':''}" style="top:${i*ROW}px" data-id="${esc(l.Id)}" onclick="rowClick(event,'${esc(l.Id)}')" onmouseenter="hoverPrefetch('${esc(l.Id)}')" onmouseleave="hoverPrefetch(null)"><div class="avatar-wrap"><div class="avatar">${tiAvatarHtml(l)}</div>${channel==='all'&&r?`<span class="ch-badge" title="${isIg(l)?'Instagram':'WhatsApp'}">${isIg(l)?'📸':'💬'}</span>`:''}${V2?`<span class="ck" title="Select" onclick="event.stopPropagation();togglePick('${esc(l.Id)}')">${pk?'✓':'☐'}</span>`:''}${human?'<i class="handover"></i>':''}</div><div class="info"><div class="row1"><div class="name">${esc(who(l)||'Unknown')}</div><span class="hnd" title="${human?'A person is handling this chat':'The bot is handling this chat'}">${human?'👤':'🤖'}</span><div class="time">${esc(ago(l.LastMsgAt||l.Date))}</div></div><div class="row2">${l.Pinned==='Yes'?'<span class="pin">📌</span>':''}<div class="preview">${p}</div>${waitBadge(r)}${owner?`<span class="asg" title="Assigned to ${esc(agentName(owner))}">${esc(agentInitials(owner))}</span>`:''}${u?`<span class="badge">${r?Math.min(r.unread_count,99):1}</span>`:''}</div>${row3?`<div class="row3">${row3}</div>`:''}</div></div>`;
 }
 // Resting on a row for ~150ms fetches its thread, so the click opens from memory.
 let hoverT=null;
