@@ -69,7 +69,7 @@ import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource
 import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
 import {MT_MEDIA_TYPES,mtBuildStandardComponents,mtBuildCarouselComponents,mtBuildSendComponents,mtPreviewText,mtTemplateShape,mtMediaKey,mtMediaKeyValid} from './wa-media-templates.js';
 import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
-import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep,ldCreateLocal,ldFindLocal,ldOverview,ldGetMany,ldUnsentFor,ldFallbackList} from './leads-d1.js';
+import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep,ldCreateLocal,ldFindLocal,ldOverview,ldGetMany,ldUnsentFor,ldFallbackList, ldIsRefusal, ldQueueRefused} from './leads-d1.js';
 import {plPark,plParkMessage,plDrain,plPendingCount,plPeek} from './pending-leads.js';
 import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLatest} from './nc-read-copy.js';
 import {travelSearch} from './travel-search.js';
@@ -282,7 +282,7 @@ function corsHeaders(origin, env){
     headers['Access-Control-Allow-Headers']='Content-Type, Authorization, x-nc-copy-first';
     headers['Access-Control-Allow-Methods']='GET, POST, PUT, PATCH, DELETE, OPTIONS';
     // A NocoDB read answered from its D1 copy (nc-read-copy.js) says so, so the page can show it.
-    headers['Access-Control-Expose-Headers']='x-nc-copy, x-nc-stale';
+    headers['Access-Control-Expose-Headers']='x-nc-copy, x-nc-stale, x-leads-store';
   }
   return headers;
 }
@@ -3902,6 +3902,17 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
     body=unstampedBody;
     r=await ncHttp(`${env.NOCODB_BASE}/${upstream}`, {method, headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'}, body}, undefined, env);
   }
+  // NocoDB refused a lead edit with a server or database error — reads worked, writes failed with its
+  // ERR_DATABASE_OP_FAILED on Edit Lead (2026-12-09). The edit is kept (D1 + the outbox that sends it
+  // to NocoDB later, ldQueueRefused) instead of lost, and the team is alerted with NocoDB's reason.
+  if(!ldHit && !r.ok && method==='PATCH' && env.DB && upstreamPath.startsWith(`api/v2/tables/${DEFAULT_LEADS_TABLE}/records`)){
+    const why=await r.clone().text().catch(()=>'');
+    if(ldIsRefusal(r.status, why)){
+      const queued=await ldQueueRefused(env, LD_DEPS, upstream, body, payload.cid).catch(e=>{ console.error('[leads] keeping a refused edit failed:', e?.message||e); return null; });
+      reportOpsError(env, queued?'NocoDB refused a lead save — kept in D1 and queued':'NocoDB refused a lead save', new Error(`HTTP ${r.status} ${String(why).slice(0, 300)}`), {clientId:payload.cid}).catch(()=>{});
+      if(queued) r=queued;
+    }
+  }
   if(!ldHit){ await ldAfter(env, LD_DEPS, upstream, method, body, r); r=await ldOverlay(env, LD_DEPS, upstream, method, r); }
   // An account whose Catalogue is still being copied into D1: its writes are mirrored there too.
   if(!ldHit && method!=='GET') await ecAfter(env, EC_DEPS, upstream, method, body, r);
@@ -4026,7 +4037,9 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
     const p=nccSave(env, payload.cid, upstream, data);
     if(ctx?.waitUntil) ctx.waitUntil(p); else await p;
   }
-  return new Response(data, {status:r.status, headers:{'Content-Type':'application/json'}});
+  // 'queued' = a lead edit NocoDB refused, kept and waiting to sync (the page says so).
+  const store=r.headers.get('x-leads-store');
+  return new Response(data, {status:r.status, headers:{'Content-Type':'application/json', ...(store==='queued'?{'x-leads-store':store}:{})}});
 }
 
 // Insert one message row into lead_messages (D1). INSERT OR IGNORE on the unique
