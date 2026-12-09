@@ -1,4 +1,5 @@
 import {tmChannelPerms,tmApplyChannelPerms,tmInboxesAt} from './team-admin.js';
+import {waExplain,waStatusErrorText} from './wa-errors.js';
 // ── Chats v2 ─────────────────────────────────────────────────────────────────────────────────────
 // The inbox read model behind frontend/chats.html (design: docs/chats-v2-design.md). One D1 row per
 // conversation (`conversations`) carries everything the chat list shows (preview, assignee, status,
@@ -115,6 +116,9 @@ export const CHATS_V2_MESSAGE_COLUMNS=[
   // (or failed) from its message_updated webhook (chatsV2MessageStatus). '' = not known.
   `ALTER TABLE lead_messages ADD COLUMN cw_id INTEGER`,
   `ALTER TABLE lead_messages ADD COLUMN status TEXT NOT NULL DEFAULT ''`,
+  // Why WhatsApp did not deliver a message (status 'failed'), as the receipt said it
+  // (wa-errors.js waStatusErrorText). '' = not failed, or no reason given.
+  `ALTER TABLE lead_messages ADD COLUMN error TEXT NOT NULL DEFAULT ''`,
 ];
 
 // Additive columns on conversations, same one-by-one "duplicate column is fine" rule.
@@ -366,22 +370,27 @@ export function chatsV2NextStatus(cur, next){
   if(cur==='failed') return next;
   return MSG_STATUS_RANK[next]>(MSG_STATUS_RANK[cur]||0)?next:null;
 }
-export async function chatsV2MessageStatus(env, clientId, {cwId, convId, content, status}, {broadcast}={}){
+// `error` is the receipt's reason for a failure (waStatusErrorText); it is kept with the message so
+// the Chats bubble can say why, and cleared if a later receipt shows it was delivered after all.
+export async function chatsV2MessageStatus(env, clientId, {cwId, convId, content, status, error}, {broadcast}={}){
   cwId=Number(cwId)||0;
   if(!cwId||!['sent','delivered','read','failed'].includes(status)||!await chatsV2Ready(env)) return null;
-  let row=await env.DB.prepare(`SELECT id, lead_id, status FROM lead_messages WHERE client_id=? AND cw_id=? AND role='assistant' LIMIT 1`)
+  let row=await env.DB.prepare(`SELECT id, lead_id, status, error FROM lead_messages WHERE client_id=? AND cw_id=? AND role='assistant' LIMIT 1`)
     .bind(Number(clientId), cwId).first();
   if(!row&&convId&&content){
     const conv=await env.DB.prepare('SELECT lead_id FROM conversations WHERE client_id=? AND conv_id=? LIMIT 1').bind(Number(clientId), String(convId)).first();
-    if(conv) row=await env.DB.prepare(`SELECT id, lead_id, status FROM lead_messages WHERE lead_id=? AND role='assistant' AND cw_id IS NULL AND content=? AND ts>=? ORDER BY ts DESC, id DESC LIMIT 1`)
+    if(conv) row=await env.DB.prepare(`SELECT id, lead_id, status, error FROM lead_messages WHERE lead_id=? AND role='assistant' AND cw_id IS NULL AND content=? AND ts>=? ORDER BY ts DESC, id DESC LIMIT 1`)
       .bind(Number(conv.lead_id), String(content), new Date(Date.now()-2*864e5).toISOString()).first();
   }
   if(!row) return null;
   const next=chatsV2NextStatus(row.status, status);
-  await env.DB.prepare('UPDATE lead_messages SET cw_id=?, status=COALESCE(?, status) WHERE id=?').bind(cwId, next, row.id).run();
-  if(!next) return null;
+  const prevErr=String(row.error||''), failedNow=(next||row.status)==='failed';
+  const err=failedNow?(status==='failed'&&error?String(error).slice(0, 600):prevErr):'';
+  await env.DB.prepare('UPDATE lead_messages SET cw_id=?, status=COALESCE(?, status), error=? WHERE id=?').bind(cwId, next, err, row.id).run();
+  // A reason that arrives after the ⚠ (a second receipt, or the poll) still refreshes the bubble.
+  if(!next&&err===prevErr) return null;
   const now=new Date().toISOString();
-  await env.DB.prepare('UPDATE conversations SET last_message_status=?, updated_at=? WHERE lead_id=? AND last_message_id=?')
+  if(next) await env.DB.prepare('UPDATE conversations SET last_message_status=?, updated_at=? WHERE lead_id=? AND last_message_id=?')
     .bind(next, now, Number(row.lead_id), row.id).run();
   if(broadcast) await broadcast(env, clientId, {type:'conv', lead_ids:[Number(row.lead_id)], dir:''});
   return Number(row.lead_id);
@@ -406,7 +415,8 @@ export async function chatsV2PollStatuses(env, deps, c, cid, row, nowMs=Date.now
   // Newest first, so a text sent twice pairs its newest copy with the newest unlinked row.
   for(const m of [...(msgs||[])].reverse()){
     if(m?.private||!(m?.message_type===1||m?.message_type==='outgoing')||!m.status) continue;
-    if(await chatsV2MessageStatus(env, cid, {cwId:m.id, convId:row.conv_id, content:m.content, status:String(m.status)})) changed++;
+    if(await chatsV2MessageStatus(env, cid, {cwId:m.id, convId:row.conv_id, content:m.content, status:String(m.status),
+      error:waStatusErrorText(m.content_attributes?.external_error)})) changed++;
   }
   return changed;
 }
@@ -851,6 +861,10 @@ export async function chatsV2Counts(env, cid, acc){
     unread_by_channel:{whatsapp:n('unread_whatsapp'), instagram:n('unread_instagram')}, by_category, by_source, by_inbox, by_assignee};
 }
 
+// A ⚠ whose receipt carried no reason (older messages, or Chatwoot didn't pass one on).
+const FAILED_NO_REASON={kind:'unknown', title:'WhatsApp did not say why', action:'retry', fallback:false, code:0, subcode:0, http_status:0, trace:'', source:'',
+  fix:'WhatsApp accepted the message but then reported it as not delivered. Usual causes: the customer\'s 24-hour window had closed (send a template), the number is not on WhatsApp, or the file format was not accepted (voice notes must be OGG/Opus, MP3, AAC or M4A). Retry, or send a template.',
+  raw:'WhatsApp reported this message as not delivered and gave no reason.'};
 export function chatsV2MessageOut(r){
   const m={id:r.id, role:r.role, content:r.content, ts:r.ts};
   const a=safeJson(r.attachment); if(Object.keys(a).length) m.attachment=a;
@@ -860,6 +874,8 @@ export function chatsV2MessageOut(r){
   if(r.sender_email) m.sender_email=r.sender_email;
   if(r.kind&&r.kind!=='text') m.kind=r.kind;
   if(r.status) m.status=r.status;
+  // Not delivered: why, explained the same way as a send that failed straight away (wa-errors.js).
+  if(r.status==='failed'){ m.error=String(r.error||''); m.error_detail=m.error?waExplain(m.error):FAILED_NO_REASON; }
   const meta=safeJson(r.meta); if(Object.keys(meta).length) m.meta=meta;
   return m;
 }

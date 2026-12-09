@@ -141,3 +141,21 @@ export function waErrorJson(err){
   const detail=err?.detail&&typeof err.detail==='object'?err.detail:waExplain(err);
   return {error:String(err?.message||err||detail.title), detail};
 }
+
+// A message WhatsApp accepted and then reported as not delivered (the red ⚠ on a bubble): the
+// reason from the delivery receipt as one line waExplain can read. The receipt comes either from
+// Meta's status webhook (`statuses[].errors[0]` = {code, title, message, error_data:{details}})
+// or from Chatwoot (`content_attributes.external_error`, e.g. "131047: Re-engagement message").
+// '' when the receipt gave no reason.
+export function waStatusErrorText(src){
+  if(!src) return '';
+  if(typeof src==='object'){
+    const code=Number(src.code)||0, title=s(src.title||src.message), det=s(src.error_data?.details);
+    const t=[title, det&&det!==title?det:''].filter(Boolean).join(' — ');
+    if(!t&&!code) return '';
+    return `${t||'WhatsApp did not deliver the message'}${code?` (#${code})`:''}`.slice(0, 600);
+  }
+  const t=s(src);
+  const m=t.match(/^\(?#?(\d{1,7})\)?\s*[:\-–]\s*([\s\S]*)$/);
+  return (m?`${s(m[2])||'WhatsApp did not deliver the message'} (#${m[1]})`:t).slice(0, 600);
+}

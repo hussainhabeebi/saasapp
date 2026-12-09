@@ -18,7 +18,7 @@
 //
 // Imports nothing from worker.js; worker.js passes helpers in as `deps` (IP_DEPS).
 
-import {waExplain} from './wa-errors.js';
+import {waExplain,waStatusErrorText} from './wa-errors.js';
 
 export const IP_CONV_BASE=800000000000;   // Leadvyne-direct conversation ids: IP_CONV_BASE + row id
 export const IP_MSG_BASE=900000000000;    // Leadvyne-direct message ids:      IP_MSG_BASE + row id
@@ -925,9 +925,10 @@ async function ipStatuses(env, deps, c, statuses){
     if(!row) continue;
     const next=ipNextStatus(row.status, status);
     if(!next) continue;
-    const err=status==='failed'?clip(s.errors?.[0]?.error_data?.details||s.errors?.[0]?.title||'', 300):'';
+    // Kept with its code ("… (#131047)") so the Chats bubble can explain it (wa-errors.js).
+    const err=status==='failed'?clip(waStatusErrorText(s.errors?.[0])||'', 300):'';
     await env.DB.prepare(`UPDATE ip_msgs SET status=?, error=CASE WHEN ?<>'' THEN ? ELSE error END WHERE id=?`).bind(next, err, err, row.id).run().catch(()=>{});
-    if(deps.status) await deps.status(env, c.Id, {cwId:IP_MSG_BASE+Number(row.id), convId:row.conv_id, content:row.content, status}).catch(()=>{});
+    if(deps.status) await deps.status(env, c.Id, {cwId:IP_MSG_BASE+Number(row.id), convId:row.conv_id, content:row.content, status, error:err}).catch(()=>{});
   }
 }
 async function ipInbound(env, deps, c, m, contacts, origin, ctx, inbox=''){
