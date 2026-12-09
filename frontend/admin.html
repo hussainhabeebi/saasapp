@@ -461,6 +461,7 @@ body{font-family:var(--body);background:var(--bg);color:var(--ink);min-height:10
     <select id="cl-sort"><option value="name">Sort: Name</option><option value="health">Sort: Health (worst first)</option><option value="last_seen">Sort: Last seen</option><option value="newest">Sort: Newest</option></select>
     <button class="btn-mini" id="cl-run-all" title="Runs the integration health checks for every client shown">🩺 Run health checks</button>
     <button class="btn-mini" id="cl-storage" title="How big the NocoDB data is, and whether it fits Cloudflare D1">🗄️ Storage</button>
+    <button class="btn-mini" id="cl-fastleads" title="Which accounts' leads are on Fast Leads (D1), and the copies waiting to reach NocoDB">⚡ Fast Leads</button>
     <button class="btn-mini" id="cl-alerts" title="Platform error alerts and the daily WhatsApp health report">🔔 Alerts</button>
     <button class="btn-mini" id="cl-reload">↻ Reload</button>
     <span class="muted small" id="cl-count"></span>
@@ -1380,6 +1381,51 @@ async function openStorageModal() {
   });
 }
 document.getElementById('cl-storage').addEventListener('click', openStorageModal);
+// ── ⚡ Fast Leads — every account's leads copied to D1 (rolled out automatically, 20 accounts at a
+// time, every 15 minutes) and the queue of copies to NocoDB. Backend: /admin/leads-d1-overview,
+// /admin/leads-d1-action (handleAdminLeadsD1Action in worker.js).
+async function openFastLeadsModal() {
+  healthModalId = null;
+  document.getElementById('health-modal-title').textContent = '⚡ Fast Leads — leads on D1';
+  const body = document.getElementById('health-modal-body');
+  body.innerHTML = '<p class="muted">Loading…</p>';
+  healthOverlay.classList.remove('hidden');
+  let d;
+  try { d = await adminApi('/admin/leads-d1-overview'); } catch (e) { body.innerHTML = `<p class="muted">Could not load: ${escHtml(e.message)}</p>`; return; }
+  const num = n => Number(n || 0).toLocaleString('en-GB');
+  const name = id => { const c = allClients.find(x => x.Id == id); return c ? (c.client_name || 'Client') : 'Client'; };
+  const tile = (label, value) => `<span><b>${escHtml(String(value))}</b> ${escHtml(label)}</span>`;
+  const ob = d.outbox || [];
+  const obCount = st => ob.filter(r => r.status === st).reduce((a, r) => a + Number(r.n || 0), 0);
+  const order = { 'copying': 0, 'not started': 1, 'copied': 2 };
+  const accounts = (d.accounts || []).slice().sort((a, b) => (order[a.state] - order[b.state]) || (!!b.last_error - !!a.last_error) || name(a.client_id).localeCompare(name(b.client_id)));
+  const badge = st => st === 'copied' ? '✅ Copied' : st === 'copying' ? '⏳ Copying' : '⚪ Not started';
+  body.innerHTML = `
+    <div class="health-sum" id="fl-summary">
+      ${tile('copied', d.copied)}${tile('copying', d.copying)}${tile('not started', d.not_started)}
+      ${tile('waiting to reach NocoDB', num(obCount('pending')))}${tile('failed', num(obCount('failed')))}
+    </div>
+    <p class="muted small">Every account is switched on automatically: up to 20 accounts copy at a time, every 15 minutes, and the rollout pauses while NocoDB is struggling. <b>Copy now</b> copies the next 2,000 leads of one account straight away.</p>
+    <div class="filter-bar"><button class="btn-mini" id="fl-retry" ${obCount('failed') ? '' : 'disabled'}>🔁 Retry failed copies to NocoDB</button><button class="btn-mini" id="fl-reload">↻ Refresh</button></div>
+    <div class="modal-section-label">Accounts (${accounts.length})</div>
+    <div style="overflow:auto"><table class="small" style="width:100%;border-collapse:collapse" id="fl-table">
+      <thead><tr style="text-align:left"><th>Account</th><th>State</th><th style="text-align:right">Leads in D1</th><th>Last error</th><th></th></tr></thead>
+      <tbody>${accounts.map(a => `<tr style="border-top:1px solid var(--line,#e5e7eb)" data-cid="${a.client_id}"><td>${escHtml(name(a.client_id))} <span class="muted">#${a.client_id}</span></td><td>${badge(a.state)}</td><td style="text-align:right">${num(a.leads)}</td><td class="muted">${escHtml(a.last_error || '')}</td><td style="text-align:right">${a.state === 'copied' ? '' : `<button class="btn-mini primary fl-copy" data-cid="${a.client_id}">Copy now</button>`}</td></tr>`).join('')}</tbody>
+    </table></div>
+    ${(d.failed || []).length ? `<div class="modal-section-label">Latest failed copies to NocoDB</div>${d.failed.map(f => `<div class="check-row fail"><span>❌</span><div class="check-main"><b>Lead ${escHtml(String(f.lead_id))}</b> <span class="check-meta">${escHtml(name(f.client_id))} · ${escHtml(f.op)}</span><div class="muted small">${escHtml(f.last_error || '')}</div></div></div>`).join('')}` : ''}`;
+  document.getElementById('fl-reload').addEventListener('click', openFastLeadsModal);
+  document.getElementById('fl-retry').addEventListener('click', async (ev) => {
+    ev.target.disabled = true;
+    try { const r = await adminApi('/admin/leads-d1-action', { method: 'POST', body: { action: 'retry' } }); showToast(r.note || 'Done'); openFastLeadsModal(); }
+    catch (e) { showToast(e.message, 'error'); ev.target.disabled = false; }
+  });
+  body.querySelectorAll('.fl-copy').forEach(btn => btn.addEventListener('click', async () => {
+    btn.disabled = true; btn.textContent = 'Copying…';
+    try { const r = await adminApi('/admin/leads-d1-action', { method: 'POST', body: { action: 'copy', client_id: Number(btn.dataset.cid) } }); showToast(r.note || 'Copied'); openFastLeadsModal(); }
+    catch (e) { showToast(e.message, 'error'); btn.disabled = false; btn.textContent = 'Copy now'; }
+  }));
+}
+document.getElementById('cl-fastleads').addEventListener('click', openFastLeadsModal);
 async function runClientHealth(clientId, reopen) {
   const btn = reopen && document.getElementById('health-run-one');
   if (btn) { btn.disabled = true; btn.textContent = 'Running…'; }

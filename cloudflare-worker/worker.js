@@ -69,7 +69,7 @@ import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource
 import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
 import {MT_MEDIA_TYPES,mtBuildStandardComponents,mtBuildCarouselComponents,mtBuildSendComponents,mtPreviewText,mtTemplateShape,mtMediaKey,mtMediaKeyValid} from './wa-media-templates.js';
 import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
-import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep,ldCreateLocal,ldFindLocal,ldOverview,ldGetMany,ldUnsentFor,ldFallbackList, ldIsRefusal, ldQueueRefused} from './leads-d1.js';
+import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep,ldCreateLocal,ldFindLocal,ldOverview,ldGetMany,ldUnsentFor,ldFallbackList, ldIsRefusal, ldQueueRefused, ldReviveFailed} from './leads-d1.js';
 import {plPark,plParkMessage,plDrain,plPendingCount,plPeek} from './pending-leads.js';
 import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLatest} from './nc-read-copy.js';
 import {travelSearch} from './travel-search.js';
@@ -825,6 +825,32 @@ async function ncTableRowCount(env, tableId, where=''){
   if(!r2.ok) throw new Error(`HTTP ${r2.status}`);
   const d2=await r2.json().catch(()=>({}));
   return Number(d2?.pageInfo?.totalRows??(d2?.list||[]).length)||0;
+}
+// Admin → ⚡ Fast Leads. {action:'copy', client_id}: switch Fast Leads on for that account (if it
+// isn't) and copy its next pages of leads from NocoDB now instead of waiting for the 15-minute
+// rollout. {action:'retry'}: put copies to NocoDB that gave up while NocoDB was down back in the
+// queue and send them. Never all accounts at once: one account's copy is the most one click does.
+export async function handleAdminLeadsD1Action(request, env){
+  const b=await request.json().catch(()=>({}));
+  if(!env.DB) return json({error:'D1 is not configured'}, 503);
+  if(b.action==='retry'){
+    const requeued=await ldReviveFailed(env);
+    const r=await ldDrain(env, LD_DEPS, {batches:10}).catch(e=>({error:String(e?.message||e)}));
+    return json({ok:true, requeued, pushed:r.pushed||0, failed:r.failed||0, note:`${requeued} put back in the queue, ${r.pushed||0} sent to NocoDB`});
+  }
+  if(b.action==='copy'){
+    const cid=Number(b.client_id)||0;
+    if(!cid) return json({error:'client_id required'}, 400);
+    if(String(env.LEADS_D1_OFF||'')==='1') return json({error:'Fast Leads is switched off (LEADS_D1_OFF=1)'}, 409);
+    if(ncIsUnhealthy()) return json({error:'NocoDB is not answering right now — try again in a few minutes'}, 503);
+    await ldEnable(env, cid, 'admin');
+    const r=await ldBackfillStep(env, LD_DEPS, cid, {pages:20});
+    const row=await env.DB.prepare(`SELECT last_error, (SELECT COUNT(*) FROM leads_d1 WHERE client_id=?) AS leads FROM leads_d1_clients WHERE client_id=?`).bind(cid, cid).first().catch(()=>null);
+    const leads=Number(row?.leads||0);
+    return json({ok:true, done:!!r.done, rows:r.rows||0, leads, last_error:row?.last_error||'',
+      note:r.done?`Copied — ${leads} leads on Fast Leads`:row?.last_error?`Stopped: ${row.last_error}`:`${leads} leads copied so far — the rest follow every 15 minutes (or click again)`});
+  }
+  return json({error:'Unknown action'}, 400);
 }
 async function handleAdminStorageReport(request, env){
   if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
@@ -56882,6 +56908,10 @@ export default {
       else if(url.pathname==='/admin/leads-d1-overview' && request.method==='GET'){
         if(!await requireAdminSession(request, env)) res=json({error:'Invalid or expired admin session'}, 401);
         else{ const ids=(await cmAll(env)).filter(c=>String(c.signup_status||'')!=='archived').map(c=>c.Id); res=json(await ldOverview(env, ids)); }
+      }
+      else if(url.pathname==='/admin/leads-d1-action' && request.method==='POST'){
+        if(!await requireAdminSession(request, env)) res=json({error:'Invalid or expired admin session'}, 401);
+        else res=await handleAdminLeadsD1Action(request, env);
       }
       else if(url.pathname==='/admin/clients/notes' && (request.method==='GET'||request.method==='POST')){ res=await handleAdminClientNotes(request, env); }
       else if(url.pathname==='/admin/clients/lead-counts' && request.method==='POST'){ res=await handleAdminLeadCounts(request, env); }
