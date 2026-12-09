@@ -465,7 +465,7 @@ async function renderChatStyle(){
 <label class="wmtoggle" style="margin-bottom:8px"><input type="radio" name="flyStyle" value="greeting" ${fly.style==='greeting'?'checked':''} onchange="flySet('style','greeting')"> <b>Greetings only</b> <span class="sub">— the Flyindo welcome, then the bot goes silent</span></label>
 <label class="wmtoggle" style="margin-bottom:8px"><input type="radio" name="flyStyle" value="resorts_v1" ${fly.style==='resorts_v1'?'checked':''} onchange="flySet('style','resorts_v1')"> <b>Resorts V1</b> <span class="sub">— your 🏨 Resorts &amp; Hotels: locations → resorts with photos &amp; price range → Book</span></label>
 <label class="wmtoggle" style="margin-bottom:8px"><input type="radio" name="flyStyle" value="airindia" ${fly.style==='airindia'?'checked':''} onchange="flySet('style','airindia')"> <b>Airindia</b> <span class="sub">— greeting + Menu → Booking → Travel Details form → checkout on your booking portal</span></label>
-<label class="wmtoggle"><input type="radio" name="flyStyle" value="mountaineers" ${fly.style==='mountaineers'?'checked':''} onchange="flySet('style','mountaineers')"> <b>Mountaineers</b> <span class="sub">— talks like a person: short messages, no buttons, your package photos &amp; video</span></label>
+<label class="wmtoggle"><input type="radio" name="flyStyle" value="mountaineers" ${fly.style==='mountaineers'?'checked':''} onchange="flySet('style','mountaineers')"> <b>Mountaineers</b> <span class="sub">— chats like a friendly person in Malayalam: one message per reply, one question, no buttons; itinerary at the end</span></label>
 <p class="sub" style="margin-top:10px">With <b>Flyindo</b>, every customer is walked through one booking request by tapping options: <b>destination → travel date → adults → children (and their ages)</b>. They then get a summary of the request and the chat is handed to your team, marked as a hot lead. With <b>AI answers</b> on, anything they type — a price, package, hotel or visa question — is answered from your bot prompt and knowledge base, and they're taken straight back to the options to continue booking. With it off, the same options are shown again. Typing "talk to agent" goes straight to your team, and "hi" or "menu" starts over.</p>
 <p class="sub" style="margin-top:6px">With <b>Greetings only</b>, a customer's first message gets the Flyindo welcome — no menu, no AI — and the chat is handed to your team. From then on the bot stays silent for that customer: their messages still land in Chats for your team to answer.</p></div>
 <div class="card" id="rv1Opts" style="${fly.style==='resorts_v1'?'':'display:none'}"><h3>🏨 Resorts V1</h3>
@@ -473,8 +473,8 @@ async function renderChatStyle(){
 <p class="sub">1️⃣ The welcome names your destinations (each property's <b>Location</b>) and lists them as buttons.<br>2️⃣ When the customer picks one, a form asks for <b>name, phone, adults, kids, rooms, check-in date and budget</b> — all optional.<br>3️⃣ Until then the AI answers their questions as usual (price ranges only, never an exact price).<br>4️⃣ Once the details arrive — even partly filled — they become a trip on <b>Trips</b>, the chat is handed to your team, the customer is told your travel expert will send further details, and the bot stays silent for them.</p>
 <p class="sub">The form is a WhatsApp form when your WhatsApp Cloud API is connected; otherwise the same questions go as a message and the customer's reply is read.</p></div>
 <div class="card" id="mtnOpts" style="${fly.style==='mountaineers'?'':'display:none'}"><h3>🏔️ Mountaineers</h3>
-<p class="sub">Replies read like your team texting from a phone: a few <b>short separate messages</b> with a small typing pause, <b>no buttons, lists or menus</b>. The AI answers whatever the customer asks from your bot prompt, knowledge base and 📦 Packages, and asks for one detail at a time: <b>destination → travel date → how many people → name</b>.</p>
-<p class="sub" style="margin-top:6px">When a place matches one of your packages, its <b>photos and video</b> (Packages → Photos &amp; PDF for WhatsApp) go into the chat, then the next question. Customers can also just ask “send pics”. Once the details are in, they're told you'll check and get back, the trip lands in Trips and the chat goes to your team — the bot stays silent until they say “hi” again.</p>
+<p class="sub">Chats like a friendly person, <b>in Malayalam</b> — also when the customer writes Manglish; English only where it's really needed. <b>No buttons, lists or menus.</b> Every customer message gets <b>one WhatsApp message</b> back — exactly what you see in Chats — with a short answer and <b>one question</b>.</p>
+<p class="sub" style="margin-top:6px">The first reply uses <b>the greeting written in your bot prompt</b>. Through the chat it finds out how interested the customer is and collects <b>destination / package → travel date → how many people → name</b>. When everything is in, it sends a wrap-up, then the package's <b>full itinerary</b> (only at the end), adds the trip to Trips and hands the chat to your team — the bot stays silent until they say “hi” again. Photos &amp; video go only when the customer asks.</p>
 <div class="formgrid" style="margin-top:10px"><div class="field span2"><label>Agency name in messages</label><input maxlength="60" placeholder="Leave empty to use your business name" value="${esc(fly.agency)}" oninput="flySet('agency',this.value)"></div></div></div>
 <div class="card" id="airOpts" style="${fly.style==='airindia'?'':'display:none'}"><h3>✈️ Airindia</h3>
 <p class="sub">💬 Every message is short and reads like your staff typing on WhatsApp — never like a bot.</p>
@@ -656,13 +656,13 @@ function flyPreview(){
     return;
   }
   if(fly.style==='mountaineers'){
-    const b=t=>`<div class="wmbubble in">${esc(t)}</div>`,o=t=>`<div class="wmbubble out">${esc(t)}</div>`;
-    el.innerHTML=o('Hi')+b('Hey 👋')+b(`This is ${agency}`)+b('Where are you planning to go?')
-      +o('thinking manali, how much is it?')+b('ooh manali 😍')+b('our 4N/5D trip starts at ₹14,999 per person')+b('Check these out from our Manali trips 📸')
-      +`<div style="text-align:center;margin:8px 0"><span class="sub">📷 Photos · 🎬 Video</span></div>`+b('when are you planning to go?')
-      +o('end of jan')+b('nice, snow will be great then')+b('how many of you?')
-      +o('4 of us')+b('and your name?')+o('Rahul')
-      +b('Perfect Rahul, noted everything 👍')+b('Manali · end of jan · 4 adults')+b('Let me check availability and the best price for you')+b('Will get back to you here shortly')
+    const b=t=>`<div class="wmbubble in">${esc(t).replace(/\n/g,'<br>')}</div>`,o=t=>`<div class="wmbubble out">${esc(t)}</div>`;
+    el.innerHTML=o('Hi')+b('നമസ്കാരം Akshay! '+agency+'-ലേക്ക് സ്വാഗതം 🏔️\nഏത് സ്ഥലത്തേക്കാണ് യാത്ര പ്ലാൻ ചെയ്യുന്നത്?')
+      +`<div style="text-align:center;margin:8px 0"><span class="sub">👆 the greeting from your bot prompt</span></div>`
+      +o('manali trip nu ethra aakum')+b('മണാലി കിടിലൻ ആണ് 😍 4N/5D ട്രിപ്പ് ₹14,999 മുതൽ.\nഎപ്പോഴാണ് പോകാൻ പ്ലാൻ ചെയ്യുന്നത്?')
+      +o('jan end')+b('ജനുവരി അവസാനം നല്ല സ്നോ ഉണ്ടാകും ❄️\nഎത്ര പേരാണ് വരുന്നത്?')
+      +o('4 per')+b('സൂപ്പർ Akshay 👍 എല്ലാ വിവരങ്ങളും കിട്ടി (Manali · jan end · 4 adults). ട്രിപ്പിന്റെ ഫുൾ itinerary താഴെ അയക്കുന്നുണ്ട്. ലഭ്യതയും ബെസ്റ്റ് റേറ്റും നോക്കിയിട്ട് ഞങ്ങളുടെ ടീം ഉടനെ നിങ്ങളെ ബന്ധപ്പെടും 🙏')
+      +`<div style="text-align:center;margin:8px 0"><span class="sub">📄 Full itinerary</span></div>`
       +`<div style="text-align:center;margin:8px 0"><span class="badge ok">🧳 Trip added · 👤 Handed to your team · 🤫 Bot silent</span></div>`;
     return;
   }
@@ -712,7 +712,7 @@ async function saveChatStyle(){
   btn.disabled=true;
   try{
     fareSettings=await api('/live-travel/travel-settings',{method:'PUT',body:JSON.stringify({lt_chat_style:fly.style,lt_flyindo_agency_name:fly.agency.trim(),lt_flyindo_child_ages:!!fly.ages,lt_flyindo_ai:!!fly.ai,lt_flyindo_greeting_text:String(fly.greet||'').trim(),lt_airindia_portal_url:String(fly.portal||'').trim(),lt_airindia_bot_name:String(fly.bot||'').trim(),lt_airindia_handover_text:String(fly.handover||'').trim(),...(fly.x?airExtrasBody():{}),...(dests.length?{lt_flyindo_destinations:dests}:{})})});
-    msg.textContent=fly.style==='mountaineers'?'✓ Saved — customers now get the Mountaineers human-like chat':fly.style==='flyindo'?'✓ Saved — new WhatsApp messages now get the Flyindo booking flow':fly.style==='greeting'?'✓ Saved — new customers get the welcome, then the bot stays silent':fly.style==='resorts_v1'?'✓ Saved — customers now get the Resorts & Hotels flow':fly.style==='airindia'?'✓ Saved — customers now get the Airindia menu, booking form and checkout link':'✓ Saved — the bot answers as before';msg.style.color='var(--green)';
+    msg.textContent=fly.style==='mountaineers'?'✓ Saved — customers now get the Mountaineers chat (Malayalam, one message per reply)':fly.style==='flyindo'?'✓ Saved — new WhatsApp messages now get the Flyindo booking flow':fly.style==='greeting'?'✓ Saved — new customers get the welcome, then the bot stays silent':fly.style==='resorts_v1'?'✓ Saved — customers now get the Resorts & Hotels flow':fly.style==='airindia'?'✓ Saved — customers now get the Airindia menu, booking form and checkout link':'✓ Saved — the bot answers as before';msg.style.color='var(--green)';
   }catch(e){msg.textContent='Error: '+e.message;msg.style.color='var(--red)'}
   finally{btn.disabled=false}
 }
