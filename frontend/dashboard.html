@@ -20730,13 +20730,27 @@ function getTeamMembers(){
 // Renders <option> tags from getTeamMembers(), keeping `currentValue` visible even if it no
 // longer matches any current team member (a lead's Owner set before this unification shipped, or
 // a teammate who's since been removed) — better to show a stale value than silently blank it out.
+// The team member an Owner value means: their email, or their name as typed in an imported sheet
+// ("Sivadarshana MS" — case and extra spaces ignored). A name two members share matches nobody.
+const _staffNameKey=v=>String(v||'').trim().replace(/\s+/g,' ').toLowerCase();
+function findTeamMember(value){
+  const members=getTeamMembers();
+  const byEmail=members.find(m=>sameEmail(m.email,value));
+  if(byEmail || !String(value||'').trim()) return byEmail||null;
+  const key=_staffNameKey(value);
+  const hits=members.filter(m=>_staffNameKey(m.name)===key);
+  return hits.length===1?hits[0]:null;
+}
 function teamMemberName(email){
-  const m=getTeamMembers().find(m=>sameEmail(m.email,email));
+  const m=findTeamMember(email);
   return m?m.name:String(email||'');
 }
 function isPresentStaff(email){ return getTeamMembers().some(m=>sameEmail(m.email,email)); }
 function teamMemberOptions(currentValue){
   const members=getTeamMembers();
+  // An Owner saved as a member's name selects that member, so saving the lead stores their email.
+  const named=findTeamMember(currentValue);
+  if(named) currentValue=named.email;
   const opts=members.map(m=>`<option value="${esc(m.email)}"${sameEmail(m.email,currentValue)?' selected':''}>${esc(m.name)}${m.email===myEmail?' (you)':''}</option>`);
   // Still shown so the field isn't silently blanked, but marked — and patchDetailField refuses to
   // assign anyone new to a person who has left.
@@ -24408,6 +24422,9 @@ async function _runImport(mapping){
     const lead={ClientId:String(clientId)};
     IMPORT_FIELDS.forEach(f=>{if(mapping[f]!==undefined)lead[f]=String(cells[mapping[f]]??'').trim();});
     if(!lead.InterestedProduct)delete lead.InterestedProduct;
+    // Owner may be typed as the teammate's name or email; leads are owned by login email (staff
+    // only see leads whose Owner is their email), so store the email.
+    if(lead.Owner){ const m=findTeamMember(lead.Owner); if(m) lead.Owner=m.email; }
     const phone=String(lead.Phone||'').replace(/[^0-9]/g,'');
     if(!phone){ _importFailed.push({line, cells, reason:lead.Phone?`Phone "${lead.Phone}" has no digits`:'No phone number'}); return; }
     lead.Phone=phone;
