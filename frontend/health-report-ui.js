@@ -287,9 +287,10 @@
     .replace(/[^\x00-\xFF—–•…€]/g,'').replace(/\s{2,}/g,' ').trim();
   const pdfCell=v=>typeof v==='string'?pdfText(v):v;
 
-  window.downloadHealthPdf=function(){
+  window.downloadHealthPdf=async function(){
     const rep=ST.report||fallbackReport();
     if(!rep) return;
+    try{ if(window.lvLib) await window.lvLib('jspdf'); }catch(e){}
     if(!window.jspdf?.jsPDF){ showToast?.('PDF library not loaded — check your connection and try again','err'); return; }
     const {jsPDF}=window.jspdf;
     const doc=new jsPDF({unit:'pt',format:'a4'});
