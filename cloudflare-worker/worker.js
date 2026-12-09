@@ -29614,7 +29614,29 @@ async function mtnSendItinerary(env,c,clientId,convId,pkg){
 // exactly the text the CRM shows (turn.text, sent whole by engineDeliverReply's sender). null when
 // the style is off, for opt-out words or media, or once the chat is with the team (unless the
 // customer greets again to start a new trip). {turn} for a reply; {introAction} to hand over at once.
-export async function engineHandleMountaineers(env,c,clientId,state,phone,userText,mediaType){
+// The agency's packages for a Mountaineers turn. Read from NocoDB on every reply before, which
+// could hold the reply up to NocoDB's 25 s read limit. Kept for 2 min in memory (the turn runs in
+// the account's Durable Object, so the copy is reused across its customers); a read slower than
+// 4 s uses the last copy and refreshes it in the background.
+const MTN_PKG_CACHE=new Map();
+export const MTN_PKG_TTL_MS=2*60*1000, MTN_PKG_WAIT_MS=4000;
+export async function mtnPackagesFast(env,c,clientId,{read=taReadRecords,now=Date.now()}={}){
+  const key=`${clientId}:${taResolveTable(c,'packages')||''}`,hit=MTN_PKG_CACHE.get(key);
+  if(hit&&now-hit.at<MTN_PKG_TTL_MS)return hit.list;
+  const fresh=Promise.resolve().then(()=>read(env,c,clientId,'packages')).catch(()=>[]).then(list=>{
+    list=Array.isArray(list)?list:[];
+    if(list.length||!hit)MTN_PKG_CACHE.set(key,{at:Date.now(),list});
+    return list;
+  });
+  if(!hit)return fresh;
+  let timer;
+  const quick=await Promise.race([fresh,new Promise(r=>{timer=setTimeout(()=>r(null),MTN_PKG_WAIT_MS);})]);
+  clearTimeout(timer);
+  return quick&&quick.length?quick:hit.list;
+}
+export function mtnClearPackageCache(){MTN_PKG_CACHE.clear();}
+export async function engineHandleMountaineers(env,c,clientId,state,phone,userText,mediaType,timing={}){
+  timing.t0=Date.now();
   if(!mtnIsStyle(c)||mediaType!=='text')return null;
   const text=String(userText||'').trim();
   if(!text||ENGINE_OPT_OUT_WORDS.includes(text.toLowerCase()))return null;
@@ -29646,10 +29668,13 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
   // Travel Settings → Mountaineers → "Built-in KMC package knowledge" (on by default) + 📦 Packages.
   if(c.lt_mtn_builtin_kb==null)c.lt_mtn_builtin_kb=(await ltTravelSettingsStored(env,clientId,c).catch(()=>({}))).lt_mtn_builtin_kb;
   const packages=[...(c.lt_mtn_builtin_kb===false?[]:MTN_KMC_PACKAGES),
-    ...(await taReadRecords(env,c,clientId,'packages').catch(()=>[])).filter(p=>p?.name&&mtnPkgId(p))];
+    ...(await mtnPackagesFast(env,c,clientId)).filter(p=>p?.name&&mtnPkgId(p))];
+  timing.packages=Date.now()-timing.t0;
   const step=mtnMissing(st,{knownName})[0]||'';
   // Every message — the first "hi" too — goes to the AI, so the greeting is the prompt's own.
+  const tAi=Date.now();
   const ai=c.lt_flyindo_ai===false?null:await mtnAiTurn(env,c,st,text,{state,packages,agency,knownName,first}).catch(()=>null);
+  timing.ai=Date.now()-tAi;
   if(ai?.handover&&human){
     await mtnClear(env,clientId,phone);
     return handover(mtnApply(st,ai,{packages}).state,ai.reply&&!/\?/.test(ai.reply)?ai.reply:'');
@@ -39038,9 +39063,15 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // Travel Settings → Chat Style "Mountaineers": human-like Malayalam chat — one message per reply,
     // no buttons or menus — runs before the menu and every AI path.
     if(!introAction){
-      const mtnTurn=await engineHandleMountaineers(env,c,clientId,state,phone,userText,mediaType).catch(e=>{reportOpsError(env,'Mountaineers chat failed',e,{clientId}).catch(()=>{});return null;});
+      const mtnTiming={};
+      const mtnTurn=await engineHandleMountaineers(env,c,clientId,state,phone,userText,mediaType,mtnTiming).catch(e=>{reportOpsError(env,'Mountaineers chat failed',e,{clientId}).catch(()=>{});return null;});
       if(mtnTurn?.turn){
+        const tSend=Date.now();
         await enginePersistFirstGreetingTurn(env,c,clientId,state,mtnTurn.turn.historyUserText||userText,messageId,isNewLead,mtnTurn.turn,startMs,mediaType,ctx);
+        // Settings → Conversation Logs: where this reply's time went, step by step.
+        const sec=ms=>`${(Math.max(0,Number(ms)||0)/1000).toFixed(1)} s`;
+        await logEngineSkip(env,clientId,phone,convId,'mountaineers-timing',
+          `getting ready ${sec(mtnTiming.t0-startMs)} · packages ${sec(mtnTiming.packages)} · AI ${sec(mtnTiming.ai)} · send + save ${sec(Date.now()-tSend)} · total ${sec(Date.now()-startMs)}`).catch(()=>{});
         return json({ok:true,route:mtnTurn.turn.route,sent:c.bot_reply_disabled!=='Yes'});
       }
       if(mtnTurn?.introAction){introAction=mtnTurn.introAction;userText=introAction.text;}
