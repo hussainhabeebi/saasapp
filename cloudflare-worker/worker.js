@@ -33,7 +33,7 @@ import {waShopProcessWebhook,waShopHandleRoute,waShopMaybeSendCatalog,waShopDail
 import {BSHOP_BUTTONS,babyShopDecide,babyShopText,babyShopStepPrompt,babyShopIsOpen,babyShopItemLines,babyShopMoney} from './ecom-babyshop.js';
 import {chatsV2FillIdentity,chatsV2MarkRecovered,chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd} from './chats-v2.js';
 import {ipPushToEmails,ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipState,ipMediaUrl,ipPrimaryChanging,ipDirectConvFor,ipNoteSendHealth,ipSendAlert,ipCredsStale} from './inbox-pro.js';
-import {waExplain,waSendError,waErrorJson} from './wa-errors.js';
+import {waExplain,waSendError,waErrorJson,waStatusErrorText} from './wa-errors.js';
 // Inbox Pro: answers Chatwoot API calls for Leadvyne-direct WhatsApp conversations (a reserved id
 // range only — every other request goes to the network unchanged). See inbox-pro.js.
 ipInstallFetch();
@@ -4079,6 +4079,8 @@ async function handleGetChatMessages(request, env, ctx){
     try{const rt=JSON.parse(r.reply_to||'{}');if(Object.keys(rt).length)m.reply_to=rt;}catch(e){}
     if(r.sender_type) m.sender_type=r.sender_type;
     if(r.sender_name) m.sender_name=r.sender_name;
+    if(r.status) m.status=r.status;
+    if(r.status==='failed'&&r.error){ m.error=r.error; m.error_detail=waExplain(r.error); }
     return m;
   });
 
@@ -4220,16 +4222,20 @@ async function handleInstagramSendCompat(request, env){
 // One message's delivery status (sent / delivered / read / failed) from Chatwoot's messages API —
 // `after`+`before` around its id returns just that message. '' when it can't be read.
 export async function chatwootMessageStatus(c, convId, msgId){
-  const id=Number(msgId), conv=Number(convId);
-  if(!id||!conv||!c?.chatwoot_base||!c?.chatwoot_account_id||!c?.chatwoot_token) return '';
+  return (await chatwootMessageInfo(c, convId, msgId)).status;
+}
+// The same, with WhatsApp's reason when it failed (content_attributes.external_error).
+export async function chatwootMessageInfo(c, convId, msgId){
+  const id=Number(msgId), conv=Number(convId), none={status:'', error:''};
+  if(!id||!conv||!c?.chatwoot_base||!c?.chatwoot_account_id||!c?.chatwoot_token) return none;
   try{
     const r=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${conv}/messages?after=${id}&before=${id+1}`,
       {headers:{api_access_token:c.chatwoot_token}});
-    if(!r.ok) return '';
+    if(!r.ok) return none;
     const d=await r.json().catch(()=>null);
     const m=(Array.isArray(d?.payload)?d.payload:[]).find(x=>Number(x?.id)===id);
-    return String(m?.status||'');
-  }catch(e){ return ''; }
+    return {status:String(m?.status||''), error:String(m?.content_attributes?.external_error||'')};
+  }catch(e){ return none; }
 }
 
 // The latest page (20) of a conversation's Chatwoot messages, each with its delivery status.
@@ -38140,10 +38146,12 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     const outgoing=mt!=='incoming'&&mt!==0;
     const msgId=body.id||body.message?.id, convId=body.conversation?.id;
     let status=String(body.status||body.message?.status||'');
-    if(!status&&outgoing) status=await chatwootMessageStatus(c, convId, msgId);
+    // Why WhatsApp refused it ("131047: Re-engagement message"), so the Chats bubble can say so.
+    let extErr=String(body.content_attributes?.external_error||body.message?.content_attributes?.external_error||'');
+    if(outgoing&&(!status||(status==='failed'&&!extErr))){ const info=await chatwootMessageInfo(c, convId, msgId); status=status||info.status; extErr=extErr||info.error; }
     if(outgoing){
       try{
-        await chatsV2MessageStatus(env, c.Id, {cwId:msgId, convId, content:body.content, status}, {broadcast:engineBroadcastUpdate});
+        await chatsV2MessageStatus(env, c.Id, {cwId:msgId, convId, content:body.content, status, error:waStatusErrorText(extErr)}, {broadcast:engineBroadcastUpdate});
       }catch(e){}
       if(status==='failed') await engineRqDeliveryFailed(env, c, convId, body);
     }
