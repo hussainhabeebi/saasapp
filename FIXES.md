@@ -821,6 +821,20 @@ verdict on the edit, loses staff's saves whenever NocoDB's database struggles. S
 `Language` on edit moves old leads to "new today" and switches the bot's language.
 Tests: `cloudflare-worker/leads-d1-refused.test.js`, `frontend/tests/lead-edit-save.spec.js`.
 
+### 46 — [backend] Leads created in D1: NocoDB files them under its own Id
+**Area:** `ldPushCreate` / `ldDrain` / `ldIngest` / `refreshFromNoco` (`cloudflare-worker/leads-d1.js`)
+**Broke:** (2026-12-08 →) NocoDB ignores the Id sent with a new lead and gives its own. Admin → Fast
+Leads showed ~2,500 copies "failed" ("NocoDB gave the lead Id #, not #", then "NocoDB already has
+lead # for this phone") and ~870 edits "waiting for the lead to reach NocoDB" for ever. The NocoDB copy
+existed under NocoDB's Id, and the reconcile read it back into D1 as a second lead of the customer.
+**Fix:** `leads_d1.nc_id` links a D1 lead to NocoDB's Id: set from the POST's answer, or from NocoDB's
+lead for that phone (then only edits made since are sent — an older lead's own values are kept; an ops
+alert when D1 holds that older lead too). Edits and refreshes go to `nc_id`; NocoDB's copy read back
+updates the D1 lead (unless D1 holds that NocoDB lead as a lead of its own). A NocoDB 404 never deletes
+a lead created in D1. Copies that failed with either message are put back in the queue.
+**Don't revert:** Treating a different Id as failure leaves edits stuck and doubles leads in D1.
+Tests: `cloudflare-worker/leads-d1-ncid.test.js`, `cloudflare-worker/leads-d1-create.test.js`.
+
 ---
 
 ## Data contracts (frontend ⇄ backend)
