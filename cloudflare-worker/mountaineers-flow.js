@@ -10,9 +10,12 @@
    Malayalam first: replies are always in Malayalam (Malayalam script), also when the customer
    writes Manglish or English; English only for names, prices and words with no natural Malayalam.
 
-   The conversation itself gathers the booking details — destination / package → travel date →
-   how many people → name (skipped when we have it) — and reads how interested the customer
-   really is. Once everything is in: a wrap-up message, then the package's full itinerary (only
+   The conversation itself gathers the booking details — package / destination → travel date →
+   how many people → children's ages → Kerala boarding station → room sharing → name (each only
+   when it applies; the name is skipped when we have it) — and reads how interested the customer
+   really is. Built-in package knowledge (mountaineers-kb.js: KMC Kashmir 2027 and Kashmir – Agra –
+   Delhi 2027) gives the AI fares, dates, child fares, route fares, inclusions and the rules, and
+   the itinerary sent at the end. Once everything is in: a wrap-up message, then the package's full itinerary (only
    now, at the very end), and the chat goes to the team (Stage human_handover); the bot stays
    silent until the customer says hi again. Photos / video go only when the customer asks.
 
@@ -26,7 +29,8 @@ export const MTN_DEFAULT_NAME='Mountaineers';
 export const MTN_STATE_TTL_MS=24*60*60*1000;
 export const MTN_REPLY_MAX=700;       // characters in one reply
 export const MTN_MAX_PHOTOS=3;
-export const MTN_STEPS=['destination','date','travellers','name'];
+export const MTN_STEPS=['destination','date','travellers','kids_ages','boarding','sharing','name'];
+export const MTN_ROUTES=['kerala','delhi','srinagar'];
 export const MTN_INTEREST=['high','medium','low','unknown'];
 
 const clip=(v,n)=>String(v??'').replace(/\s+/g,' ').trim().slice(0,n);
@@ -43,16 +47,25 @@ export function mtnAgencyName(c){
 
 // ── State ────────────────────────────────────────────────────────────────────
 export function mtnStart(){
-  return {v:2,destination:'',pkgId:'',date:'',adults:0,kids:0,name:'',interest:'unknown',mediaSent:[],turns:0,done:false};
+  return {v:3,destination:'',pkgId:'',date:'',adults:0,kids:0,kidsAges:'',route:'',boarding:'',sharing:'',
+    askBoarding:false,sharingOptions:[],name:'',interest:'unknown',mediaSent:[],turns:0,done:false};
 }
+// The details still to collect, in the order they are asked. Children's ages only with children;
+// the Kerala boarding station and room sharing only for packages that need them (the built-in KMC
+// train packages: pkg.mtn_boarding / pkg.mtn_sharing) — no boarding station for a Delhi-to-Delhi or
+// Srinagar-to-Srinagar trip.
 export function mtnMissing(st,{knownName=''}={}){
   const out=[];
   if(!st?.destination) out.push('destination');
   if(!st?.date) out.push('date');
   if(!(Number(st?.adults)>0)) out.push('travellers');
+  if(Number(st?.kids)>0 && !st?.kidsAges) out.push('kids_ages');
+  if(st?.askBoarding && !st?.boarding && (!st?.route || st.route==='kerala')) out.push('boarding');
+  if((st?.sharingOptions||[]).length && !st?.sharing) out.push('sharing');
   if(!st?.name && !clip(knownName,40)) out.push('name');
   return out;
 }
+const ROUTE_LABEL={kerala:'Kerala-to-Kerala',delhi:'Delhi-to-Delhi',srinagar:'Srinagar-to-Srinagar'};
 export function mtnTravellersText(st){
   const a=Number(st?.adults)||0,k=Number(st?.kids)||0;
   if(!a) return '';
@@ -63,34 +76,38 @@ export function mtnQualAnswers(st){
   if(st.destination) out.destination=st.destination;
   if(st.date) out.travel_date=st.date;
   if(Number(st.adults)>0) out.travellers=mtnTravellersText(st);
+  if(st.kidsAges) out.children_ages=st.kidsAges;
+  if(st.route) out.route=ROUTE_LABEL[st.route]||st.route;
+  if(st.boarding) out.boarding_station=st.boarding;
+  if(st.sharing) out.room_sharing=st.sharing;
   if(st.name) out.name=st.name;
   if(st.interest&&st.interest!=='unknown') out.interest_level=st.interest;
   return out;
 }
 export function mtnSummaryNotes(st){
   return [st.destination&&`Destination: ${st.destination}`,st.date&&`Travel date: ${st.date}`,
-    Number(st.adults)>0&&`Travellers: ${mtnTravellersText(st)}`,st.name&&`Name: ${st.name}`,st.interest&&st.interest!=='unknown'&&`Interest: ${st.interest}`]
+    Number(st.adults)>0&&`Travellers: ${mtnTravellersText(st)}`,st.kidsAges&&`Children's ages: ${st.kidsAges}`,
+    st.route&&`Route: ${ROUTE_LABEL[st.route]||st.route}`,st.boarding&&`Boarding station: ${st.boarding}`,st.sharing&&`Room sharing: ${st.sharing}`,
+    st.name&&`Name: ${st.name}`,st.interest&&st.interest!=='unknown'&&`Interest: ${st.interest}`]
     .filter(Boolean).join('\n');
 }
 
 // ── Packages ─────────────────────────────────────────────────────────────────
 const GENERIC=new Set(['trip','tour','tours','package','packages','holiday','holidays','travel','days','nights','day','night','the','and','with','for','of','to','in','a','trip','special','group','camp','trek','trekking']);
-const keyWords=s=>norm(s).split(' ').filter(w=>w.length>2&&!GENERIC.has(w));
+const keyWords=s=>norm(s).split(' ').filter(w=>w.length>2&&!GENERIC.has(w)&&!/^\d+$/.test(w));
 export function mtnPkgId(p){ return String(p?.Id??p?.id??'').trim(); }
-// The package a message (or a destination the AI read out of it) is about: the destination named
-// in full, else the most of the package name's own words. null when nothing clear matches.
+// The package a message (or a destination the AI read out of it) is about: the most of the
+// package's own name / destination words named ("kashmir agra" → Kashmir – Agra – Delhi, not
+// Kashmir), the full destination breaking a tie. null when nothing clear matches.
 export function mtnMatchPackage(packages,text){
   const t=` ${norm(text)} `;
   if(!t.trim()) return null;
   let best=null,score=0;
   for(const p of packages||[]){
     const dest=norm(p?.destination);
-    let s=0;
-    if(dest&&t.includes(` ${dest} `)) s=10+dest.length;
-    else{
-      const hits=keyWords(p?.name).filter(w=>t.includes(` ${w} `)).length;
-      if(hits) s=hits*3;
-    }
+    const words=[...new Set([...keyWords(p?.name),...keyWords(p?.destination)])];
+    let s=words.filter(w=>t.includes(` ${w} `)).length*5;
+    if(s&&dest&&t.includes(` ${dest} `)) s+=3;
     if(s>score){score=s;best=p;}
   }
   return best;
@@ -142,12 +159,17 @@ const ASK_ML={
   destination:'ഏത് സ്ഥലത്തേക്കാണ് യാത്ര പ്ലാൻ ചെയ്യുന്നത്?',
   date:'എപ്പോഴാണ് പോകാൻ ഉദ്ദേശിക്കുന്നത്? ഡേറ്റ് ഫിക്സ് അല്ലെങ്കിൽ മാസം പറഞ്ഞാലും മതി.',
   travellers:'എത്ര പേരാണ് യാത്രയിൽ ഉള്ളത്?',
+  kids_ages:'കുട്ടികളുടെ പ്രായം എത്രയാണ്?',
+  boarding:'കേരളത്തിലെ ഏത് റെയിൽവേ സ്റ്റേഷനിൽ നിന്നാണ് നിങ്ങൾക്ക് യാത്ര ആരംഭിക്കാൻ സൗകര്യം?',
+  sharing:'റൂം ഷെയറിംഗ് ഏതാണ് വേണ്ടത്?',
   name:'നിങ്ങളുടെ പേര് ഒന്ന് പറയാമോ?',
 };
 export function mtnAskNext(st,{knownName=''}={}){
   const next=mtnMissing(st,{knownName})[0];
+  if(next==='sharing') return `റൂം ഷെയറിംഗ് ഏതാണ് വേണ്ടത് — ${(st.sharingOptions||[]).join(' / ')}?`;
   return next?ASK_ML[next]:'';
 }
+export const MTN_HANDOVER_TEXT='ശരി 👍 ഞങ്ങളുടെ ടീം ഉടനെ നിങ്ങളെ ബന്ധപ്പെടും 🙏';
 // Only when the AI is unavailable — with the AI the greeting comes from the agency's prompt.
 export function mtnFallbackGreeting(agency,{name=''}={}){
   const n=firstName(name);
@@ -155,7 +177,7 @@ export function mtnFallbackGreeting(agency,{name=''}={}){
 }
 export function mtnDoneText(st,{knownName='',withItinerary=false}={}){
   const n=firstName(st?.name||knownName);
-  const sum=[st.destination,st.date,mtnTravellersText(st)].filter(Boolean).join(' · ');
+  const sum=[st.destination,st.date,mtnTravellersText(st),st.boarding,st.sharing&&`${st.sharing} sharing`].filter(Boolean).join(' · ');
   return `സൂപ്പർ${n?` ${n}`:''} 👍 എല്ലാ വിവരങ്ങളും കിട്ടി (${sum}).`
     +(withItinerary?' ട്രിപ്പിന്റെ ഫുൾ itinerary താഴെ അയക്കുന്നുണ്ട്.':'')
     +' ലഭ്യതയും ബെസ്റ്റ് റേറ്റും നോക്കിയിട്ട് ഞങ്ങളുടെ ടീം ഉടനെ നിങ്ങളെ ബന്ധപ്പെടും 🙏';
@@ -173,6 +195,9 @@ export function mtnReadPlain(text,{packages=[],step=''}={}){
   if(adults) out.adults=Number(adults[1]);
   if(kids) out.kids=Number(kids[1]);
   if(!adults&&step==='travellers'){const n=/^\s*(\d{1,2})\s*$/.exec(t);if(n)out.adults=Number(n[1]);}
+  if(step==='kids_ages'&&!adults){const ages=t.match(/\d{1,2}/g);if(ages)out.kidsAges=ages.slice(0,6).join(', ');}
+  if(step==='boarding'&&/^[\p{L} .-]{3,30}$/u.test(t)&&t.split(/\s+/).length<=3) out.boarding=t.replace(/\b\w/g,ch=>ch.toUpperCase());
+  if(step==='sharing'){const m=/\b(double|triple|quad)\b/i.exec(t);if(m)out.sharing=m[1][0].toUpperCase()+m[1].slice(1).toLowerCase();}
   if(/\b(?:just me|only me|solo|alone)\b/i.test(t)) out.adults=1;
   if(/\b(?:couple|me and my (?:wife|husband|partner|gf|bf)|two of us)\b/i.test(t)&&!out.adults) out.adults=2;
   const nm=/\b(?:i am|i'm|im|my name is|this is|name is)\s+([A-Za-z][A-Za-z.'-]{1,20}(?:\s+[A-Za-z][A-Za-z.'-]{1,20})?)\s*$/i.exec(t);
@@ -201,12 +226,27 @@ export function mtnApply(st,d={},{packages=[]}={}){
   if(Number(d.adults)>0&&Number(d.adults)<100) s.adults=Math.round(Number(d.adults));
   if(Number(d.kids)>=0&&Number(d.kids)<50&&d.kids!=null&&d.kids!=='') s.kids=Math.round(Number(d.kids));
   if(d.name) s.name=clip(d.name,40);
+  if(d.kidsAges) s.kidsAges=clip(d.kidsAges,60);
+  if(d.boarding) s.boarding=clip(d.boarding,40);
+  if(d.sharing) s.sharing=clip(d.sharing,20);
+  if(MTN_ROUTES.includes(d.route)) s.route=d.route;
   if(d.interest&&d.interest!=='unknown') s.interest=d.interest;
+  const cur=s.pkgId?(packages||[]).find(p=>mtnPkgId(p)===s.pkgId):null;
+  s.askBoarding=!!cur?.mtn_boarding;
+  s.sharingOptions=Array.isArray(cur?.mtn_sharing)?[...cur.mtn_sharing]:[];
   return {state:s,newDestination:!!s.destination&&norm(s.destination)!==norm(before)};
 }
 
 // ── AI ───────────────────────────────────────────────────────────────────────
-export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packages=[],history=[],knownName='',today=new Date(),first=false}={}){
+// Package knowledge for the prompt: the built-in knowledge (pkg.mtn_kb) of the package being
+// discussed, or of every built-in package while none is chosen yet, plus the shared rules.
+export function mtnPackageKnowledge(st,packages,{rules=''}={}){
+  const withKb=(packages||[]).filter(p=>p?.mtn_kb);
+  if(!withKb.length) return '';
+  const cur=st?.pkgId?withKb.find(p=>mtnPkgId(p)===st.pkgId):null;
+  return [rules,...(cur?[cur]:withKb).map(p=>p.mtn_kb)].filter(Boolean).join('\n\n');
+}
+export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packages=[],packageKnowledge='',history=[],knownName='',today=new Date(),first=false}={}){
   const missing=mtnMissing(st,{knownName});
   const have=mtnQualAnswers(st);
   const hist=(history||[]).slice(-12).map(h=>`${h?.role==='assistant'?'You':'Customer'}: ${clip(h?.content||h?.text,300)}`).join('\n');
@@ -217,9 +257,10 @@ export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packa
     'LANGUAGE — Malayalam first:',
     '- Always reply in Malayalam, written in Malayalam script — also when the customer writes in Manglish (Malayalam in English letters) or in English.',
     '- Use English words only when really needed: place / package names, prices, dates, and words people normally say in English.',
+    '- This language rule overrides any language rule in the agency instructions or the package knowledge below. Suggested replies written there in English are said in Malayalam.',
     '',
     'HOW TO REPLY:',
-    '- ONE short WhatsApp message: 1–3 short sentences. It is sent exactly as you write it.',
+    '- ONE short WhatsApp message: 1–3 short sentences (up to 4 when giving fares or a policy). It is sent exactly as you write it.',
     '- Always reply to what the customer just said: answer their question first, from the facts given here only (never invent prices, dates or inclusions; if you do not know, say the team will confirm).',
     '- Then ask exactly ONE relevant question to keep the chat going. Never two questions.',
     '- Warm and natural, like a person texting. At most one emoji. No bullet points, lists, headings, bold, menus, options or "choose / select / reply with a number".',
@@ -229,22 +270,25 @@ export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packa
       ?'- THIS IS THE FIRST REPLY: start with the greeting written in the agency instructions above (in Malayalam). If they give no greeting, greet warmly in one short Malayalam line. If the customer already asked something, answer it too.'
       :'- Do not greet again or re-introduce the agency.',
     '',
-    'GOAL — through the conversation, find out whether the customer is really interested in a package and collect, one at a time, in this order: destination / package, travel date (a month is fine), number of travellers (adults and kids), name.',
+    'GOAL — through the conversation, find out whether the customer is really interested in a package and collect, one at a time, in this order: package / destination, departure date (a month is fine), number of travellers (adults and children), children\'s ages (when there are children), boarding station in Kerala (train packages starting in Kerala), room sharing (when the package has options), name.',
     `Still missing: ${missing.length?missing.join(', '):'nothing'}.`,
+    st?.sharingOptions?.length?`Room-sharing options for this package: ${st.sharingOptions.join(', ')}.`:'',
     `Already known: ${Object.keys(have).length?JSON.stringify(have):'nothing yet'}.`,
     knownName?`The customer's name is ${clip(knownName,40)} (do not ask for it).`:'',
     `Today is ${today.toISOString().slice(0,10)}.`,
     '',
     packages.length?`Our packages:\n${packages.slice(0,30).map(pkgLine).join('\n')}`:'',
-    kb?`Knowledge base:\n${clip(kb,3000)}`:'',
+    packageKnowledge?`PACKAGE KNOWLEDGE (the facts to answer from — follow its rules exactly):\n${packageKnowledge}`:'',
+    kb?`Knowledge base:\n${clip(kb,6000)}`:'',
     '',
     'Answer with JSON only, no other text:',
-    '{"reply":"one WhatsApp message","destination":"","package_id":"","date":"","adults":0,"kids":0,"name":"","interest":"unknown","send_media":false,"handover":false}',
-    '- destination/date/adults/kids/name: only what THIS customer message gives (empty or 0 otherwise). date as the customer said it, e.g. "15 Jan" or "March".',
-    '- package_id: the id of the package the customer means, when clear.',
+    '{"reply":"one WhatsApp message","destination":"","package_id":"","date":"","adults":0,"kids":0,"kids_ages":"","route":"","boarding_station":"","room_sharing":"","name":"","interest":"unknown","send_media":false,"handover":false}',
+    '- destination/date/adults/kids/kids_ages/boarding_station/room_sharing/name: only what THIS customer message gives (empty or 0 otherwise). date as the customer said it, e.g. "12 March" or "April". kids_ages like "4, 8". room_sharing one of the package\'s options.',
+    '- package_id: the id of the package the customer has clearly chosen. Leave it (and destination) empty while it is still unclear — e.g. "Kashmir" when more than one Kashmir package fits: ask which one.',
+    '- route: "kerala", "delhi" or "srinagar" when the customer says where the trip should start and end (Kerala-to-Kerala, Delhi-to-Delhi, Srinagar-to-Srinagar); empty otherwise.',
     '- interest: how interested the customer seems in booking — "high", "medium", "low" or "unknown".',
     '- send_media: true only when the customer asks for photos, pics or a video.',
-    '- handover: true only when the customer clearly asks for a human / a call / to talk to someone.',
+    '- handover: true when the customer clearly asks for a human / a call / to talk to someone, or the package knowledge says this request goes to the team at once (e.g. a one-way flight, a refund / cancellation dispute). Then "reply" briefly says the team will help, with no question.',
     '- In "reply", do NOT ask for a detail this message just gave you; ask for the next missing one (or, with nothing missing, a short closing line without a question).',
   ].filter(l=>l!=='').join('\n');
   const user=`${hist?`Recent chat:\n${hist}\n\n`:''}Customer: ${clip(text,1500)}`;
@@ -263,8 +307,11 @@ export function mtnParseAiReply(raw){
   if(!reply) return null;
   const num=v=>{const n=Number(v);return Number.isFinite(n)&&n>0?Math.round(n):0;};
   const interest=MTN_INTEREST.includes(String(o.interest||'').toLowerCase())?String(o.interest).toLowerCase():'unknown';
+  const route=String(o.route||'').trim().toLowerCase();
   return {reply,destination:clip(o.destination,60),pkgId:clip(o.package_id,40),date:clip(o.date,40),
-    adults:num(o.adults),kids:num(o.kids),name:clip(o.name,40),interest,sendMedia:o.send_media===true,handover:o.handover===true};
+    adults:num(o.adults),kids:num(o.kids),kidsAges:clip(o.kids_ages,60),route:MTN_ROUTES.includes(route)?route:'',
+    boarding:clip(o.boarding_station,40),sharing:clip(o.room_sharing,20),name:clip(o.name,40),
+    interest,sendMedia:o.send_media===true,handover:o.handover===true};
 }
 // Customer asks for pictures / a video in plain words (Manglish too).
 export function mtnWantsMedia(text){
