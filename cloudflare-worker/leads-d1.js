@@ -72,7 +72,7 @@ let _clients=null, _clientsAt=0;
 let _cols=null, _colsAt=0;
 let _big=null, _bigAt=0;
 let _dirty=false, _hasLocal=false;
-export function ldResetCaches(){ _ready=new WeakMap(); _clients=null; _clientsAt=0; _cols=null; _colsAt=0; _big=null; _bigAt=0; _dirty=false; _hasLocal=false; }
+export function ldResetCaches(){ _revivedAt=Date.now(); _ready=new WeakMap(); _clients=null; _clientsAt=0; _cols=null; _colsAt=0; _big=null; _bigAt=0; _dirty=false; _hasLocal=false; }
 export function ldTakeDirty(){ const d=_dirty; _dirty=false; return d; }
 
 // Columns added after the first release (ALTER fails harmlessly once the column exists).
@@ -717,8 +717,26 @@ async function refreshFromNoco(env, deps, id){
   return true;
 }
 
+// Outbox rows that gave up because NocoDB was down or its database failed (not because NocoDB
+// judged the lead wrong) go back in the queue, so they reach NocoDB once it works again. Before
+// this, the leads created while NocoDB refused writes (2026-12-09) never reached it.
+const LD_REVIVE_MS=30*60000;
+let _revivedAt=0;
+export function ldResetRevive(){ _revivedAt=0; }
+export async function ldReviveFailed(env){
+  if(!env?.DB) return 0;
+  await ldEnsure(env);
+  const r=await env.DB.prepare(`UPDATE leads_d1_outbox SET status='pending', tries=0, next_at=?, claim=NULL, claimed_until=NULL
+      WHERE status='failed' AND (last_error LIKE '%ERR_DATABASE_OP_FAILED%' OR last_error LIKE 'NocoDB 5%' OR last_error LIKE 'NocoDB 429%'
+        OR last_error IN ('network', 'refresh failed', 'retry limit', 'waiting for the lead to reach NocoDB'))`).bind(iso()).run().catch(()=>null);
+  const n=Number(r?.meta?.changes||0);
+  if(n) console.log('[leads-d1] put', n, 'failed outbox rows back in the queue');
+  return n;
+}
+
 export async function ldDrain(env, deps, {batches=6}={}){
   if(!env?.DB) return {pushed:0};
+  if(Date.now()-_revivedAt>=LD_REVIVE_MS){ _revivedAt=Date.now(); await ldReviveFailed(env).catch(()=>{}); }
   // Nothing queued (nobody has Fast Leads on and no lead was created in D1): nothing to do.
   const any=await env.DB.prepare(`SELECT 1 AS x FROM leads_d1_outbox WHERE status='pending' LIMIT 1`).first().catch(()=>null);
   if(!any) return {pushed:0};
@@ -870,9 +888,17 @@ async function ldPushCreate(env, deps, e){
   // Already there (an earlier try landed): send the fields as an edit instead.
   const have=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records/${e.id}?fields=Id`).catch(()=>null);
   if(!have || have.status>=500 || have.status===429) return {retry:true, err:have?`NocoDB ${have.status}`:'network'};
+  // NocoDB's own database failing the write (ERR_DATABASE_OP_FAILED, 2026-12-09) is not a verdict on
+  // the lead: try again later, like an edit. Marking it failed left the lead out of NocoDB for good.
+  const answer=async r=>{
+    if(r?.ok) return null;
+    const t=r?(await r.text().catch(()=>'')).slice(0,300):'';
+    if(!r || ldIsRefusal(r.status, t)) return {retry:true, err:r?`NocoDB ${r.status}: ${t}`.trim():'network'};
+    return {err:`NocoDB ${r.status}: ${t}`};
+  };
   if(have.ok){
     const r=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records`, {method:'PATCH', body:[body]}).catch(()=>null);
-    return r?.ok?{ok:true}:(!r||r.status>=500||r.status===429)?{retry:true, err:r?`NocoDB ${r.status}`:'network'}:{err:`NocoDB ${r.status}: ${(await r.text().catch(()=>'')).slice(0,300)}`};
+    return (await answer(r))||{ok:true};
   }
   // NocoDB has an older lead for this customer (made while D1 couldn't know it): don't double it.
   if(body.Phone){
@@ -888,7 +914,7 @@ async function ldPushCreate(env, deps, e){
     if(got && got!==e.id) return {err:`NocoDB gave the lead Id ${got}, not ${e.id} — it ignores the Id we send`};
     return {ok:true};
   }
-  return (!r||r.status>=500||r.status===429)?{retry:true, err:r?`NocoDB ${r.status}`:'network'}:{err:`NocoDB ${r.status}: ${(await r.text().catch(()=>'')).slice(0,300)}`};
+  return await answer(r);
 }
 
 // Where every account stands (Admin → Fast Leads status): copied, still copying, not started, plus
