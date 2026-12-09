@@ -1,9 +1,8 @@
 /* ── Leadvyne service worker ──
-   The light app (m.html) and Chats (chats.html, also inside m.html) work offline and update in the
-   background; every other page (the desktop dashboard…) behaves as before (network first, cache as
-   the offline fallback).
+   The light app (m.html), Chats (chats.html) and the desktop dashboard work offline and update in
+   the background; every other page behaves as before (network first, cache as the offline fallback).
 
-   Light app + Chats:
+   Light app, Chats and the desktop dashboard (the dashboard once a PC has opened it):
    • App files — cached on install and served from the cache at once (stale-while-revalidate): the
      app opens instantly even with no connection, and the new version downloads in the background.
      When a page changed, open pages get {type:'lv-update'} and show "New version — tap to refresh".
@@ -28,13 +27,18 @@ const DATA = 'lv-data-v1';               // the Worker's answers, per user
 const KEEP = [CACHE, SHELL, DATA];
 const OFFLINE_URL = '/offline.html';
 const API_ORIGIN = 'https://leadvyne-api-proxy.leadvyne.workers.dev';
-const SHELL_PAGES = ['/m.html', '/chats.html'];
+// Kept on the device and served from it first. m.html and Chats are fetched on install; the
+// desktop dashboard (about 2 MB) only once a PC has opened it — phones never download it.
+const SHELL_PAGES = ['/m.html', '/chats.html', '/dashboard.html'];
+const SHELL_PRECACHE = ['/m.html', '/chats.html'];
 // Loaded by these pages from script (not in their HTML), so not found by scanning it.
 const SHELL_EXTRA = ['/offline.html', '/manifest.json', '/lv-outbox.js', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png',
   '/call-score.js?v=8', '/staff-performance.js?v=1', '/followup-v3-bulk.js?v=1', '/vendor/jspdf/jspdf.umd.min.js', '/vendor/lamejs/lame.min.js'];
-const DATA_MAX = 250, API_WAIT_MS = 6000, WARM_MAX = 30;
+const DATA_MAX = 400, API_WAIT_MS = 6000, WARM_MAX = 30, DATA_ITEM_MAX = 3e6;
 const abs = p => new URL(p, self.registration.scope).href;
-const isShellPath = p => SHELL_PAGES.includes(p);
+// app.leadvyne.com/ serves the dashboard (nginx try_files) — the same page as /dashboard.html.
+const shellPathOf = p => (p === '/' && /^app\./.test(self.location.hostname) ? '/dashboard.html' : p);
+const isShellPath = p => SHELL_PAGES.includes(shellPathOf(p));
 
 // Local scripts/styles a page's HTML refers to (src=/href=), as absolute URLs.
 function assetsOf(html, base) {
@@ -55,7 +59,10 @@ async function notify(msg) {
 async function warmShell({ announce = false } = {}) {
   const c = await caches.open(SHELL);
   let changed = false;
-  for (const p of SHELL_PAGES) {
+  // Always m.html and Chats; the dashboard only if this device has it already (a PC that opened it).
+  const pages = [];
+  for (const p of SHELL_PAGES) if (SHELL_PRECACHE.includes(p) || await c.match(abs(p))) pages.push(p);
+  for (const p of pages) {
     try {
       const res = await fetch(abs(p), { cache: 'no-cache' });
       if (!res.ok) continue;
@@ -125,8 +132,12 @@ async function apiRead(e, req) {
   const c = await caches.open(DATA);
   const net = fetch(req).then(async res => {
     if (keep && res.ok && /json/.test(res.headers.get('content-type') || '')) {
-      const len = Number(res.headers.get('content-length') || 0);
-      if (!len || len < 3e6) { await c.put(key, res.clone()); trimData(c).catch(() => {}); rememberWarm(u.href).catch(() => {}); }
+      // Size from the body itself (chunked answers have no Content-Length): big reads aren't kept.
+      const body = await res.clone().blob().catch(() => null);
+      if (body && body.size < DATA_ITEM_MAX) {
+        await c.put(key, new Response(body, { status: res.status, headers: { 'Content-Type': res.headers.get('content-type') || 'application/json' } }));
+        trimData(c).catch(() => {}); rememberWarm(u.href).catch(() => {});
+      }
     }
     return res;
   });
@@ -166,7 +177,7 @@ self.addEventListener('fetch', e => {
 
   if (req.mode === 'navigate') {
     if (url.origin === self.location.origin && isShellPath(url.pathname)) {
-      e.respondWith(shellRead(e, req, abs(url.pathname)));
+      e.respondWith(shellRead(e, req, abs(shellPathOf(url.pathname))));
       return;
     }
     e.respondWith(
