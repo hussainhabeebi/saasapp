@@ -165,7 +165,8 @@ test('Fast Leads: shows each account\'s copy state, copies one account now, retr
   const calls = await login(page, (p) => p === '/admin/leads-d1-overview' ? { json: { copied: 1, copying: 1, not_started: 1,
     accounts: [{ client_id: 1, state: 'copied', leads: 5200, last_error: '' }, { client_id: 2, state: 'copying', leads: 800, last_error: 'backfill: NocoDB 503' }, { client_id: 3, state: 'not started', leads: 0, last_error: '' }],
     outbox: [{ status: 'pending', op: 'create', n: 4 }, { status: 'failed', op: 'create', n: 2 }],
-    failed: [{ lead_id: 10000616, client_id: 1, op: 'create', last_error: 'NocoDB 400: ERR_DATABASE_OP_FAILED' }] } }
+    failed: [{ lead_id: 10000616, client_id: 1, op: 'create', last_error: 'NocoDB 400: ERR_DATABASE_OP_FAILED' }],
+    misses: [{ reason: 'DELETE records: not handled in D1 yet', n: 3, last_at: new Date().toISOString(), sample: 'api/v2/tables/mvg6rcw0ia5qqrx/records' }], d1_only: false } }
     : p === '/admin/leads-d1-action' ? { json: { ok: true, note: 'Copied — 900 leads on Fast Leads' } } : null);
   await page.locator('#nav-tools').click();
   await page.locator('#cl-fastleads').click();
@@ -180,6 +181,13 @@ test('Fast Leads: shows each account\'s copy state, copies one account now, retr
   await expect.poll(() => calls.some((c) => c.path === '/admin/leads-d1-action' && c.body?.action === 'copy' && c.body?.client_id === 3)).toBe(true);
   await page.locator('#fl-retry').click();
   await expect.poll(() => calls.some((c) => c.path === '/admin/leads-d1-action' && c.body?.action === 'retry')).toBe(true);
+  // Requests still going to NocoDB, and clearing that list.
+  await expect(page.locator('#fl-misses tbody tr').first()).toContainText('DELETE records: not handled in D1 yet');
+  await expect(page.locator('#fl-misses tbody tr').first()).toContainText('3');
+  await expect(page.locator('#fl-d1only')).toContainText('D1 first');
+  page.on('dialog', (dlg) => dlg.accept());
+  await page.locator('#fl-misses-clear').click();
+  await expect.poll(() => calls.some((c) => c.path === '/admin/leads-d1-action' && c.body?.action === 'clear-misses')).toBe(true);
 });
 
 test('Fast Leads → Copy all: copies every account not yet copied, one request at a time, until each is done', async ({ page }) => {

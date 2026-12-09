@@ -658,8 +658,25 @@ async function openFastLeadsModal() {
       <thead><tr style="text-align:left"><th>Account</th><th>State</th><th style="text-align:right">Leads in D1</th><th>Last error</th><th></th></tr></thead>
       <tbody>${accounts.map(a => `<tr style="border-top:1px solid var(--line,#e5e7eb)" data-cid="${a.client_id}"><td>${escHtml(name(a.client_id))} <span class="muted">#${a.client_id}</span></td><td>${badge(a.state)}</td><td style="text-align:right">${num(a.leads)}</td><td class="muted">${escHtml(a.last_error || '')}</td><td style="text-align:right">${a.state === 'copied' ? '' : `<button class="btn-mini primary fl-copy" data-cid="${a.client_id}">Copy now</button>`}</td></tr>`).join('')}</tbody>
     </table></div>
+    <div class="modal-section-label">Still going to NocoDB (${(d.misses || []).length})</div>
+    <p class="muted small">Lead requests D1 can't answer yet, counted since the list was last cleared. Leads can run on D1 only (no NocoDB at all) once this stays empty through a normal day of work. Now: <b id="fl-d1only">${d.d1_only ? 'D1 only is ON' : 'D1 first, NocoDB for these'}</b>.</p>
+    ${(d.misses || []).length ? `<div style="overflow:auto"><table class="small" style="width:100%;border-collapse:collapse" id="fl-misses">
+      <thead><tr style="text-align:left"><th>What</th><th style="text-align:right">Times</th><th>Last</th><th>Example</th></tr></thead>
+      <tbody>${d.misses.map(x => `<tr style="border-top:1px solid var(--line,#e5e7eb)"><td>${escHtml(x.reason)}</td><td style="text-align:right">${num(x.n)}</td><td class="muted">${escHtml(new Date(x.last_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }))}</td><td class="muted" style="word-break:break-all">${escHtml(x.sample || '')}</td></tr>`).join('')}</tbody>
+    </table></div>
+    <div class="filter-bar" style="margin-top:.4rem"><button class="btn-mini" id="fl-misses-copy">Copy as text</button><button class="btn-mini" id="fl-misses-clear">Clear the list</button></div>` : '<p class="muted small" id="fl-misses-none">Nothing — every lead request since the last clear was answered from D1.</p>'}
     ${(d.failed || []).length ? `<div class="modal-section-label">Latest failed copies to NocoDB</div>${d.failed.map(f => `<div class="check-row fail">${CHECK_ICON.fail}<div class="check-main"><b>Lead ${escHtml(String(f.lead_id))}</b> <span class="check-meta">${escHtml(name(f.client_id))} · ${escHtml(f.op)}</span><div class="muted small">${escHtml(f.last_error || '')}</div></div></div>`).join('')}` : ''}`;
   document.getElementById('fl-reload').addEventListener('click', openFastLeadsModal);
+  document.getElementById('fl-misses-copy')?.addEventListener('click', () => {
+    const txt = ['Lead requests still going to NocoDB', ...d.misses.map(x => `${x.n}× ${x.reason} (last ${x.last_at}) e.g. ${x.sample}`)].join('\n');
+    navigator.clipboard?.writeText(txt).then(() => showToast('Copied'), () => showToast('Copy failed', 'error'));
+  });
+  document.getElementById('fl-misses-clear')?.addEventListener('click', async (ev) => {
+    if (!confirm('Clear the list and start counting afresh?')) return;
+    ev.target.disabled = true;
+    try { const r = await adminApi('/admin/leads-d1-action', { method: 'POST', body: { action: 'clear-misses' } }); showToast(r.note || 'Cleared'); openFastLeadsModal(); }
+    catch (e) { showToast(e.message, 'error'); ev.target.disabled = false; }
+  });
   // Copy all: one account at a time, one request at a time (each copies up to 2,000 leads), until
   // every account is copied — never every account at once, so NocoDB isn't flooded. Waits and tries
   // again while NocoDB isn't answering; Stop ends it after the current request.

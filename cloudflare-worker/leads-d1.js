@@ -547,12 +547,30 @@ export async function ldQueueRefused(env, deps, path, bodyStr, clientId){
   return resp;
 }
 
+// One lead request that still had to go to NocoDB (counted per reason; Admin → Fast Leads lists them).
+async function ldRecordMiss(env, reason, path){
+  await ldEnsure(env);
+  await env.DB.prepare(`INSERT INTO leads_d1_misses (reason, n, sample, last_at) VALUES (?,1,?,?) ON CONFLICT(reason) DO UPDATE SET n=n+1, sample=excluded.sample, last_at=excluded.last_at`)
+    .bind(String(reason).slice(0, 200), String(path||'').slice(0, 400), iso()).run();
+}
+// Admin → Fast Leads → "Clear the list": start counting afresh (e.g. after a fix).
+export async function ldClearMisses(env){
+  await ldEnsure(env);
+  const r=await env.DB.prepare(`DELETE FROM leads_d1_misses`).run();
+  return Number(r?.meta?.changes||0);
+}
+
 export async function ldServe(env, deps, path, method, bodyStr){
   if(!env?.DB || String(env.LEADS_D1_OFF||'')==='1') return null;
   const pp=ldParsePath(path, deps.leadsTable);
   if(!pp || pp.kind==='other') return null;
   const m=String(method||'GET').toUpperCase();
-  if(!(m==='GET' || (m==='PATCH' && pp.kind==='records'))) return null;
+  if(!(m==='GET' || (m==='PATCH' && pp.kind==='records'))){
+    // Not handled in D1 at all (a delete, an add through the passthrough, …): listed with the misses
+    // too, so Admin → Fast Leads shows everything that still needs NocoDB. Still goes to NocoDB.
+    if(m==='DELETE' || m==='POST' || m==='PATCH') await ldRecordMiss(env, `${m} ${pp.kind}: not handled in D1 yet`, path).catch(()=>{});
+    return null;
+  }
   const cl=await clients(env);
   // Leads created in D1 (ldCreateLocal) are served for every client; lists only for Fast Leads ones.
   if(!cl.size){
@@ -573,8 +591,7 @@ export async function ldServe(env, deps, path, method, bodyStr){
     const cid=pp.readyClient||(m2&&cl.get(Number(m2[1]))?.ready?Number(m2[1]):0);
     if(!cid) return null;
     const why=String(e.message||'').replace(/\d+/g, '#').slice(0, 120);
-    await env.DB.prepare(`INSERT INTO leads_d1_misses (reason, n, sample, last_at) VALUES (?,1,?,?) ON CONFLICT(reason) DO UPDATE SET n=n+1, sample=excluded.sample, last_at=excluded.last_at`)
-      .bind(`${m} ${pp.kind}: ${why}`, String(path).slice(0, 400), iso()).run().catch(()=>{});
+    await ldRecordMiss(env, `${m} ${pp.kind}: ${why}`, path).catch(()=>{});
     if(String(env.LEADS_D1_ONLY||'')==='1') return res({msg:`Leads are served from D1 only; this request isn't supported there yet (${why})`}, 501);
     return null;
   }
