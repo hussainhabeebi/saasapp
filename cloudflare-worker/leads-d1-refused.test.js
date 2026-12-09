@@ -5,7 +5,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { ldCreateLocal, ldServe, ldDrain, ldResetCaches, ldIsRefusal, ldQueueRefused } from './leads-d1.js';
+import { ldCreateLocal, ldServe, ldDrain, ldResetCaches, ldIsRefusal, ldQueueRefused, ldReviveFailed } from './leads-d1.js';
 
 function d1(db){
   const prepare=(sql)=>{ let args=[]; const st={
@@ -114,4 +114,29 @@ test('a real refusal (not a database failure) is reported to the team', async ()
   await ldDrain(env, deps());
   assert.equal(outbox()[0].status, 'failed');
   assert.ok(reports.some(r=>/NocoDB refused a lead edit/.test(r)), reports.join(' | '));
+});
+
+test('a new lead NocoDB\'s database refuses (ERR_DATABASE_OP_FAILED) is retried, and reaches NocoDB once it recovers', async ()=>{
+  const a=await ldCreateLocal(env, {ClientId:'5', Phone:'919800000077', Name:'Ravi'});
+  nc.writeError=DB_FAIL;
+  await ldDrain(env, deps());
+  assert.equal(outbox()[0].status, 'pending', 'kept in the queue, not failed for good');
+  assert.equal(nc.rows.has(a.Id), false);
+  nc.writeError=null;
+  db.prepare(`UPDATE leads_d1_outbox SET next_at='2000-01-01T00:00:00.000Z'`).run();
+  await ldDrain(env, deps());
+  assert.equal(nc.rows.get(a.Id)?.Name, 'Ravi');
+  assert.equal(outbox().length, 0);
+});
+
+test('leads that already gave up while NocoDB was failing go back in the queue; a real refusal stays failed', async ()=>{
+  const a=await ldCreateLocal(env, {ClientId:'5', Phone:'919800000078', Name:'Stuck'});
+  const b=await ldCreateLocal(env, {ClientId:'5', Phone:'919800000079', Name:'Bad'});
+  db.prepare(`UPDATE leads_d1_outbox SET status='failed', tries=12, last_error='NocoDB 400: {"error":"ERR_DATABASE_OP_FAILED"}' WHERE lead_id=?`).run(a.Id);
+  db.prepare(`UPDATE leads_d1_outbox SET status='failed', last_error='NocoDB 400: {"msg":"Invalid value for Stage"}' WHERE lead_id=?`).run(b.Id);
+  assert.equal(await ldReviveFailed(env), 1);
+  await ldDrain(env, deps());
+  assert.equal(nc.rows.get(a.Id)?.Name, 'Stuck');
+  assert.equal(nc.rows.has(b.Id), false);
+  assert.equal(outbox().find(r=>r.lead_id===b.Id).status, 'failed');
 });
