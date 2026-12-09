@@ -145,3 +145,40 @@ test('saved test questions: expected and forbidden phrases', ()=>{
   assert.deepEqual(bad.reasons, ['missing "AED 350"', 'missing "5 days"', 'contains "AED 300"']);
   assert.equal(bhEvalTestCase(tc, '').pass, false);
 });
+
+// ── Reply speed (last 10 replies) ────────────────────────────────────────────────────────────────
+import {bhReplyTiming, bhRecentTimings} from './bot-health.js';
+const tRow=(steps, extra={})=>({user_text:'price?', reply:'AED 300', ok:1, created_at:'2026-12-08T10:00:00Z', steps_json:JSON.stringify(steps), ...extra});
+
+test('reply timing: a fast reply has nothing to fix', ()=>{
+  const t=bhReplyTiming(tRow([{ms:300, step:'routed'}, {ms:400, step:'ai_request', prompt_chars:8000}, {ms:3400, step:'ai_shared_gemini', took_ms:3000, ok:true}, {ms:3900, step:'sent'}]));
+  assert.equal(t.total_ms, 3900); assert.equal(t.ai_ms, 3000); assert.equal(t.before_ms, 400); assert.equal(t.after_ms, 500);
+  assert.equal(t.speed, 'fast'); assert.equal(t.reasons[0].kind, 'ok');
+});
+
+test('reply timing: failed first provider, big prompt and a rewrite each get a reason and a fix', ()=>{
+  const t=bhReplyTiming(tRow([{ms:6000, step:'ai_request', prompt_chars:76000}, {ms:18000, step:'ai_own_provider', took_ms:12000, ok:false, error:'401'},
+    {ms:26000, step:'ai_shared_gemini', took_ms:8000, ok:true}, {ms:26100, step:'checks_failed', repeat:'same'}, {ms:34000, step:'ai_final'}]));
+  assert.equal(t.speed, 'slow');
+  const kinds=t.reasons.map(r=>r.kind);
+  for(const k of ['ai_retry', 'rewrite', 'big_prompt', 'slow_prepare', 'slow_send']) assert.ok(kinds.includes(k), k);
+  assert.match(t.reasons.find(r=>r.kind==='ai_retry').why, /^Your own AI key failed after 12 s/);
+  assert.match(t.reasons.find(r=>r.kind==='big_prompt').why, /19,000 tokens/);
+  assert.ok(t.reasons.every(r=>r.fix));
+});
+
+test('reply timing: not delivered, no AI answer, split messages, no timing', ()=>{
+  assert.equal(bhReplyTiming(tRow([{ms:100, step:'ai_gave_up'}], {ok:0})).reasons.map(r=>r.kind).join(), 'not_delivered,ai_error');
+  const sp=bhReplyTiming(tRow([{ms:0, step:'ai_request'}, {ms:2000, step:'ai_shared_gemini', took_ms:2000}, {ms:2100, step:'human_like_split', messages:3}, {ms:9000, step:'sent'}]));
+  assert.equal(sp.reasons[0].kind, 'split'); assert.match(sp.reasons[0].why, /3 messages/);
+  const none=bhReplyTiming(tRow([]));
+  assert.equal(none.total_ms, null); assert.equal(none.speed, 'unknown'); assert.equal(none.reasons[0].kind, 'no_timing');
+});
+
+test('recent timings: last 10 customer turns, newest first, with a summary', ()=>{
+  const rows=Array.from({length:14}, (_, i)=>tRow([{ms:0, step:'ai_request'}, {ms:(i+1)*3000, step:'ai_shared_gemini', took_ms:(i+1)*3000}], {created_at:new Date(Date.UTC(2026, 11, 8, 10, i)).toISOString(), user_text:'q'+i}));
+  rows.push({...rows[0], user_text:'', created_at:'2026-12-09T00:00:00Z'}); // a bot-started message is not a reply
+  const r=bhRecentTimings(rows);
+  assert.equal(r.items.length, 10); assert.equal(r.items[0].customer, 'q13'); assert.equal(r.items[9].customer, 'q4');
+  assert.equal(r.summary.slowest_ms, 42000); assert.equal(r.summary.slow, 4); assert.equal(r.summary.fast, 0);
+});
