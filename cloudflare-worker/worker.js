@@ -23,6 +23,7 @@ import {ceoHandleRoute,ceoRunForAllClients} from './ceo-bot.js';
 import {FOUR_L_STYLE,FOUR_L_MAX_PHOTOS,fourLProductSizes,fourLAskedSizes,fourLStripSizes,fourLSizeCheck,fourLSizeReply,fourLSizeLabels,fourLProductsWithSizes,fourLProductsNamedIn,fourLProductImages,fourLPhotoCaption,fourLCardText,fourLFindProducts,fourLDedupeItems,fourLVariantTitle,fourLProductCard,fourLCheckoutText,fourLIsStyle,ecomStyleIsBabyCare,fourLDecide,fourLHandoffText,fourLExtraKeywords,fourLAgentLabel} from './four-l.js';
 import {buildHealthReport,healthOverall,healthRecurringIssues,healthCriticalAlerts,healthSummaryLine} from './health-report.js';
 import {OPS_KEEP_DAYS,OPS_WA_REPEAT_MS,OPS_WA_MAX_PER_HOUR,OPS_WA_TEMPLATE,CLIENT_HEALTH_WA_TEMPLATE,opsClientIdOf,opsFingerprint,opsFirstLine,opsTemplateParam,opsAlertText,opsHealthResult,opsDigestText,opsReportDueDay,clientHealthParams,clientHealthText} from './ops-events.js';
+import {storageReport,STORAGE_SAMPLE} from './storage-report.js';
 import {REL_CRONS,relCronProblems,relReplyTimeResult,relAnsweredResult,relRetryQueueResult,relCronResult,relExternalResult} from './reliability.js';
 import {rzpHandleRoute,logBillingEvent,guessPlanTier,isLegacyPricingClient} from './razorpay-billing.js';
 import {billingPortalHandleRoute} from './billing-portal.js';
@@ -808,6 +809,46 @@ async function cronSummaryLine(env){
   if(!st) return '';
   const probs=relCronProblems(st.last, st.fails24, {deployedAt:st.deployedAt});
   return probs.length?`⏱️ Scheduled jobs: ${probs.map(p=>`${p.label.split(' (')[0]} ${p.problem}`).join('; ')}`:`⏱️ Scheduled jobs: all ${Object.keys(REL_CRONS).length} on time`;
+}
+
+/* ── Admin → Clients → 🗄️ Storage (storage-report.js) — how big the NocoDB data is and whether
+   it fits D1. GET /admin/storage-report. Reads only: per table one count, one 25-row sample and
+   one "added in 30 days" count, a few tables at a time. ── */
+async function ncTableRowCount(env, tableId, where=''){
+  const r=await ncFetch(env, `api/v2/tables/${tableId}/records/count${where?`?where=${encodeURIComponent(where)}`:''}`);
+  if(r.ok){ const d=await r.json().catch(()=>({})); if(Number.isFinite(Number(d?.count))) return Number(d.count); }
+  const r2=await ncFetch(env, `api/v2/tables/${tableId}/records?limit=1${where?`&where=${encodeURIComponent(where)}`:''}`);
+  if(!r2.ok) throw new Error(`HTTP ${r2.status}`);
+  const d2=await r2.json().catch(()=>({}));
+  return Number(d2?.pageInfo?.totalRows??(d2?.list||[]).length)||0;
+}
+async function handleAdminStorageReport(request, env){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  const errors=[];
+  const {info}=await ncTableMeta(env, CLIENTS_TABLE).catch(e=>({info:{}}));
+  if(!info?.base_id) return json({error:'NocoDB did not answer the table list — is it up? Try again in a minute.'}, 502);
+  const tr=await ncFetch(env, `api/v2/meta/bases/${info.base_id}/tables`);
+  const metaList=((await tr.json().catch(()=>({})))?.list||[]).filter(t=>t?.id);
+  const since=new Date(Date.now()-30*86400000).toISOString().slice(0, 10);
+  const tables=[];
+  const one=async t=>{
+    try{
+      const rows=await ncTableRowCount(env, t.id);
+      let sr=await ncFetch(env, `api/v2/tables/${t.id}/records?limit=${STORAGE_SAMPLE}&sort=-Id`);
+      if(!sr.ok) sr=await ncFetch(env, `api/v2/tables/${t.id}/records?limit=${STORAGE_SAMPLE}`);   // table without an Id column
+      const sample=sr.ok?((await sr.json().catch(()=>({})))?.list||[]):[];
+      let added30=null;
+      try{ added30=await ncTableRowCount(env, t.id, `(CreatedAt,gte,exactDate,${since})`); }catch(e){}
+      tables.push({id:t.id, title:t.title||t.table_name||t.id, rows, sample, added30});
+    }catch(e){ errors.push(`${t.title||t.id}: ${e.message}`); }
+  };
+  for(let i=0; i<metaList.length; i+=4) await Promise.all(metaList.slice(i, i+4).map(one));
+  // D1 now: the database size D1 reports on any query.
+  let d1Bytes=null;
+  try{ const r=await env.DB.prepare(`SELECT 1`).run(); d1Bytes=Number(r?.meta?.size_after)||null; }catch(e){}
+  const rep=storageReport({tables, d1Bytes, errors});
+  rep.base=info.base_id;
+  return json({ok:true, ...rep});
 }
 
 // Admin → Clients → 🔔 Alerts.
@@ -56537,6 +56578,7 @@ export default {
       else if(url.pathname.startsWith('/admin/clients/users/')){ res=await handleAdminClientUsers(request, env, url.pathname.slice('/admin/clients/users/'.length)); }
       else if(url.pathname==='/admin/clients/health-run' && request.method==='POST'){ res=await handleAdminClientHealthRun(request, env); }
       else if(url.pathname==='/admin/ops-alerts' && (request.method==='GET'||request.method==='POST')){ res=await handleAdminOpsAlerts(request, env); }
+      else if(url.pathname==='/admin/storage-report' && request.method==='GET'){ res=await handleAdminStorageReport(request, env); }
       else if(url.pathname==='/admin/clients/delete' && request.method==='POST'){ res=await handleAdminClientDelete(request, env); }
       else if(url.pathname==='/admin/whatsapp/shared-accounts' && request.method==='GET'){ res=await handleAdminWaSharedAccounts(request, env); }
       else if(url.pathname==='/admin/whatsapp/recover' && request.method==='POST'){ res=await handleAdminWaRecover(request, env); }

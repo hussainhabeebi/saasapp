@@ -460,6 +460,7 @@ body{font-family:var(--body);background:var(--bg);color:var(--ink);min-height:10
     <select id="cl-tier"><option value="">Any plan</option><option value="legacy">Legacy — unlimited</option><option value="basic">Broadcast</option><option value="standard">AI Starter</option><option value="business_intelligence">AI Pro (Travel CRM)</option><option value="marketing_pro">Enterprise</option></select>
     <select id="cl-sort"><option value="name">Sort: Name</option><option value="health">Sort: Health (worst first)</option><option value="last_seen">Sort: Last seen</option><option value="newest">Sort: Newest</option></select>
     <button class="btn-mini" id="cl-run-all" title="Runs the integration health checks for every client shown">🩺 Run health checks</button>
+    <button class="btn-mini" id="cl-storage" title="How big the NocoDB data is, and whether it fits Cloudflare D1">🗄️ Storage</button>
     <button class="btn-mini" id="cl-alerts" title="Platform error alerts and the daily WhatsApp health report">🔔 Alerts</button>
     <button class="btn-mini" id="cl-reload">↻ Reload</button>
     <span class="muted small" id="cl-count"></span>
@@ -1344,6 +1345,41 @@ async function openAlertsModal() {
   document.getElementById('ops-test').addEventListener('click', () => act({ action: 'test' }, 'Test alert sent'));
 }
 document.getElementById('cl-alerts').addEventListener('click', openAlertsModal);
+// ── 🗄️ Storage — NocoDB size per table and the D1 fit (Phase 3 planning). handleAdminStorageReport.
+function fmtBytes(n) { n = Number(n) || 0; return n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : n >= 1e3 ? Math.round(n / 1e3) + ' KB' : n + ' B'; }
+async function openStorageModal() {
+  healthModalId = null;
+  document.getElementById('health-modal-title').textContent = '🗄️ Storage — NocoDB size and D1 fit';
+  const body = document.getElementById('health-modal-body');
+  body.innerHTML = '<p class="muted">Measuring every NocoDB table… this can take a minute.</p>';
+  healthOverlay.classList.remove('hidden');
+  let d;
+  try { d = await adminApi('/admin/storage-report'); } catch (e) { body.innerHTML = `<p class="muted">Could not measure: ${escHtml(e.message)}</p>`; return; }
+  const num = n => Number(n || 0).toLocaleString('en-GB');
+  const tile = (label, value) => `<span><b>${escHtml(value)}</b> ${escHtml(label)}</span>`;
+  body.innerHTML = `
+    <div class="health-sum" id="st-summary">
+      ${tile('in NocoDB (estimate)', fmtBytes(d.totalBytes))}
+      ${tile('rows', num(d.totalRows))}
+      ${tile('added in 30 days', d.growthBytes30 == null ? 'unknown' : fmtBytes(d.growthBytes30))}
+      ${tile('in D1 today', d.d1Bytes == null ? 'unknown' : fmtBytes(d.d1Bytes))}
+      ${tile('to reach 10 GB', d.monthsTo10GB == null ? '—' : d.monthsTo10GB + ' months')}
+    </div>
+    <div class="check-row ${/comfortably/.test(d.verdict) ? 'ok' : 'warn'}" id="st-verdict"><span>${/comfortably/.test(d.verdict) ? '✅' : '⚠️'}</span><div class="check-main"><b>${escHtml(d.verdict)}</b><div class="muted small">${escHtml(d.note || '')}</div></div></div>
+    <div class="modal-section-label">Tables (biggest first)</div>
+    <div style="overflow:auto"><table class="small" style="width:100%;border-collapse:collapse" id="st-table">
+      <thead><tr style="text-align:left"><th>Table</th><th style="text-align:right">Rows</th><th style="text-align:right">Avg row</th><th style="text-align:right">Size</th><th style="text-align:right">+30 days</th><th>Biggest fields</th></tr></thead>
+      <tbody>${d.tables.map(t => `<tr style="border-top:1px solid var(--line,#e5e7eb)"><td>${escHtml(t.title)}</td><td style="text-align:right">${num(t.rows)}</td><td style="text-align:right">${fmtBytes(t.avgRowBytes)}</td><td style="text-align:right"><b>${fmtBytes(t.estBytes)}</b></td><td style="text-align:right">${t.added30 == null ? '—' : num(t.added30) + ' rows'}</td><td class="muted">${escHtml(t.biggestFields.slice(0, 3).map(f => `${f.field} ${fmtBytes(f.avgBytes)}`).join(', '))}</td></tr>`).join('')}</tbody>
+    </table></div>
+    ${d.errors?.length ? `<div class="modal-section-label">Not measured</div><div class="muted small">${d.errors.map(escHtml).join('<br>')}</div>` : ''}
+    <div class="filter-bar" style="margin-top:.6rem"><button class="btn-mini" id="st-copy">📋 Copy as text</button></div>`;
+  document.getElementById('st-copy').addEventListener('click', () => {
+    const txt = [`NocoDB storage report ${d.at}`, `Total ${fmtBytes(d.totalBytes)} in ${num(d.totalRows)} rows; +${d.growthBytes30 == null ? '?' : fmtBytes(d.growthBytes30)} in 30 days; D1 today ${d.d1Bytes == null ? '?' : fmtBytes(d.d1Bytes)}`, d.verdict, '',
+      ...d.tables.map(t => `${t.title}: ${num(t.rows)} rows × ${fmtBytes(t.avgRowBytes)} = ${fmtBytes(t.estBytes)}; +${t.added30 ?? '?'} rows/30d; biggest: ${t.biggestFields.slice(0, 3).map(f => f.field + ' ' + fmtBytes(f.avgBytes)).join(', ')}`)].join('\n');
+    navigator.clipboard?.writeText(txt).then(() => showToast('Copied'), () => showToast('Copy failed', 'error'));
+  });
+}
+document.getElementById('cl-storage').addEventListener('click', openStorageModal);
 async function runClientHealth(clientId, reopen) {
   const btn = reopen && document.getElementById('health-run-one');
   if (btn) { btn.disabled = true; btn.textContent = 'Running…'; }
