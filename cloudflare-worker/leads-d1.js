@@ -69,10 +69,10 @@ const chunk=(a, n)=>{ const out=[]; for(let i=0;i<a.length;i+=n) out.push(a.slic
 // ── caches (per isolate) ─────────────────────────────────────────────────────────────────────────
 let _ready=new WeakMap();
 let _clients=null, _clientsAt=0;
-let _cols=null, _colsAt=0;
+let _cols=null, _colsAt=0, _colsLive=false, _colsRetryAt=0;
 let _big=null, _bigAt=0;
 let _dirty=false, _hasLocal=false;
-export function ldResetCaches(){ _revivedAt=Date.now(); _ready=new WeakMap(); _clients=null; _clientsAt=0; _cols=null; _colsAt=0; _big=null; _bigAt=0; _dirty=false; _hasLocal=false; }
+export function ldResetCaches(){ _revivedAt=Date.now(); _colsRetryAt=0; _colsLive=false; _ready=new WeakMap(); _clients=null; _clientsAt=0; _cols=null; _colsAt=0; _big=null; _bigAt=0; _dirty=false; _hasLocal=false; }
 export function ldTakeDirty(){ const d=_dirty; _dirty=false; return d; }
 
 // Columns added after the first release (ALTER fails harmlessly once the column exists).
@@ -117,7 +117,8 @@ async function columns(env, deps, {optional=false}={}){
     const r=await deps.rawFetch(env, `api/v2/meta/tables/${deps.leadsTable}`);
     if(r?.ok) info=await r.json().catch(()=>null);
   }catch(e){}
-  if(Array.isArray(info?.columns) && info.columns.length){
+  const fresh=Array.isArray(info?.columns) && info.columns.length;
+  if(fresh){
     env.DB.prepare(`INSERT INTO leads_d1_seq (k, v) VALUES ('cols_at', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`).bind(Date.now()).run().catch(()=>{});
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS leads_d1_cols (k TEXT PRIMARY KEY, json TEXT NOT NULL)`).run()
       .then(()=>env.DB.prepare(`INSERT INTO leads_d1_cols (k, json) VALUES ('leads', ?) ON CONFLICT(k) DO UPDATE SET json=excluded.json`).bind(JSON.stringify(info.columns.map(c=>({title:c.title, uidt:c.uidt, system:!!c.system})))).run()).catch(()=>{});
@@ -128,7 +129,7 @@ async function columns(env, deps, {optional=false}={}){
   const m=new Map();
   for(const c of info?.columns||[]) if(c?.title) m.set(c.title, {uidt:String(c.uidt||''), computed:COMPUTED.has(String(c.uidt||'')), system:!!c.system});
   if(!m.size){ if(optional) return null; pass('no columns'); }
-  _cols=m; _colsAt=Date.now();
+  _cols=m; _colsAt=Date.now(); _colsLive=!!fresh;
   return m;
 }
 
@@ -211,6 +212,7 @@ function fieldSql(f, cols, big){
 }
 
 const NUM=/^-?\d+(\.\d+)?$/;
+const LD_DATE_RE=/^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?)?(Z|[+-]\d{2}:?\d{2})?$/;
 function leafSql(n, cols, big, params){
   const {f, op}=n; const v=n.v;
   const x=fieldSql(f, cols, big);
@@ -222,8 +224,24 @@ function leafSql(n, cols, big, params){
     case 'is': if(String(v).toLowerCase()==='null') return `${x.sql} IS NULL`; pass('is');
     case 'isnot': if(String(v).toLowerCase()==='null') return `${x.sql} IS NOT NULL`; pass('isnot');
   }
-  if(isDate) pass('date filter');
   if(v===undefined || v==='') pass('empty value');
+  if(op==='in'){
+    // (Id,in,1,2,3) — one of a list. Text compare, or numbers for a number field.
+    const vals=String(v).split(',').map(x=>x.trim()).filter(Boolean);
+    if(!vals.length || vals.length>500) pass('in list');
+    if(isDate) pass('date in');
+    if(isNum){ if(!vals.every(x=>NUM.test(x))) pass('num'); params.push(...vals.map(Number)); return `CAST(${x.sql} AS REAL) IN (${vals.map(()=>'?').join(',')})`; }
+    params.push(...vals); return `${x.text} IN (${vals.map(()=>'?').join(',')})`;
+  }
+  if(isDate){
+    // Before / after a moment: (Date,gte,2026-12-08 20:17:51). Both sides read as instants by
+    // SQLite's datetime(), so NocoDB's "2026-12-08 20:17:51+00:00", ISO "…T…Z" and a plain date all
+    // compare right (no offset = UTC). NocoDB's sub-ops (exactDate,…), eq and the rest: NocoDB.
+    const sym={gt:'>', lt:'<', gte:'>=', ge:'>=', lte:'<=', le:'<='}[op];
+    if(!sym || !LD_DATE_RE.test(String(v).trim())) pass('date filter');
+    params.push(String(v).trim());
+    return `(${x.sql} IS NOT NULL AND ${x.text}!='' AND datetime(${x.sql}) IS NOT NULL AND datetime(${x.sql})${sym}datetime(?))`;
+  }
   switch(op){
     case 'eq':
       if(isNum){ if(!NUM.test(v)) pass('num'); params.push(Number(v)); return `CAST(${x.sql} AS REAL)=?`; }
@@ -606,11 +624,25 @@ export async function ldServe(env, deps, path, method, bodyStr){
     if(!_hasLocal) _hasLocal=!!(await env.DB.prepare(`SELECT 1 AS x FROM leads_d1 WHERE origin='d1' LIMIT 1`).first().catch(()=>null));
     if(!_hasLocal) return null;
   }
-  try{
-    await ldEnsure(env);
+  const serve=async()=>{
     if(m==='PATCH') return await servePatch(env, deps, bodyStr, cl);
     if(pp.kind==='one') return await serveOne(env, deps, pp, cl);
     return await serveList(env, deps, pp, cl, pp.kind==='count');
+  };
+  try{
+    await ldEnsure(env);
+    const unknown=e=>e instanceof Pass && /^unknown field /.test(e.message);
+    const said=e=>new Pass(`${e.message} (${_colsLive?'not in NocoDB\'s column list':'column list from the saved copy — NocoDB didn\'t answer'})`);
+    try{ return await serve(); }
+    catch(e){
+      if(!unknown(e)) throw e;
+      // A column the app created after D1 last read NocoDB's column list (they are added on demand):
+      // read the list again — at most once a minute — and try once more.
+      if(Date.now()-_colsRetryAt<60000) throw said(e);
+      _colsRetryAt=Date.now(); _cols=null;
+      try{ return await serve(); }
+      catch(e2){ throw unknown(e2)?said(e2):e2; }
+    }
   }catch(e){
     if(!(e instanceof Pass)){ console.error('[leads-d1] serve failed, using NocoDB:', e?.message||e); return null; }
     // A read of a copied (ready) client that D1 can't answer yet: counted in leads_d1_misses — the
