@@ -8,7 +8,7 @@ import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPh
 import {bhSettings,bhShouldHandOff,bhHandoffMessage,bhPickPerson} from './buyer-handoff.js';
 import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT,bpOfficeConfig,bpOfficeHoursHold,bpHourLabel,bpAgentConfig,bpAgentPromptBlock,bpSmartConfig,bpAckReaction,bpPickQuoteTarget,BP_CHECK_RULE,bpExtractCheck,bpCheckReply,bpVoiceSampleOk,bpCleanVoiceText,bpVoicePromptBlock,BP_VOICE_MAX_AUTO,BP_VOICE_MAX_MANUAL,BP_VOICE_DESCRIBE_PROMPT,bpDedupeParts,bpStrictConfig,bpStrictMediaReply,bpIsSilentReply} from './bot-persona.js';
 import {bqConfig,bqPromptBlock,bqMergeFacts,bqOpenMemory,bqMemoryJson,bqReturningLine,bqExtractTags,bqHandoverTrigger,bqHandoverReply,bqStaffNote,bqFailedTwice,bqDropRepeatAsk,bqIsDeadEndReply,bqNextStepButtons,bqCorrectionPair,bqPickCorrections,BQ_CORRECTIONS_MAX,bqLimitsConfig,bqLimitHit,bqDayKey,bqLimitNote,bqScoreChats,bqScoreSummary,bqWeakestChats,bqMaskPhone} from './bot-quality.js';
-import {bhConfig,bhPromptBlock,bhHumanize,bhDropRepeated,bhAnalyzeRows,bhCountKinds,bhExamples,bhHours,bhScore,bhUsageFromResponse,bhUsageSummary,bhStaffQuality,bhStaffHours,bhHoursSaved,bhEvalTestCase,BH_KIND_LABEL,BH_MIN_TEST_HOURS,BH_MAX_TEST_CASES,BH_DAYS} from './bot-health.js';
+import {bhConfig,bhPromptBlock,bhHumanize,bhDropRepeated,bhAnalyzeRows,bhCountKinds,bhExamples,bhHours,bhScore,bhUsageFromResponse,bhUsageSummary,bhStaffQuality,bhStaffHours,bhHoursSaved,bhEvalTestCase,bhRecentTimings,BH_KIND_LABEL,BH_MIN_TEST_HOURS,BH_MAX_TEST_CASES,BH_DAYS} from './bot-health.js';
 import {trConfig,trMenuText,trIsFareAsk,trDetectKind,trExtractPrompt,trParseExtraction,trMergeSlots,trNextMissing,trQuestion,trSummary,trConfirmText,trConfirmButtons,trIsYes,trIsChange,trWaitText,trDocKind,trDocReply,trRecentChat,TR_SORRY,trSlotButtons} from './travel-bot.js';
 import {hsHandleTurn,hsHandleRoute,hsRunForAllClients,hsIcalExportRoute,hsBalancePaid} from './hospitality-suite.js';
 import {hiHandleRoute,hiRunDue} from './hospitality-import.js';
@@ -7277,6 +7277,7 @@ async function handleHealthFixes(request, env){
 
 /* ── 🤖 Bot health card (bot-health.js) ──
    GET    /health/bot-card                 score, grade, test hours, affected hours, problem kinds,
+                                           setup checks, reply speed of the last 10 replies (with why and fix),
                                            AI usage & charges, team hours and writing quality
    POST   /health/bot-chat {message, history}  chat tester: the real AI, nothing sent to WhatsApp
    GET    /health/bot-tests                saved test questions
@@ -7401,6 +7402,8 @@ async function handleHealthBotCard(request, env){
   const limits=bqLimitsConfig(c);
   return json({ok:true, bot_on:c.bot_reply_disabled!=='Yes', score, hours, kinds, problems,
     checks:checks.map(r=>({key:r.key, label:r.label, status:r.status, detail:r.detail, cleared:r.cleared||null})),
+    setup:(latest?.results||[]).map(r=>({key:r.key, label:r.label, category:r.category||'', status:r.status, detail:r.detail||'', cleared:r.cleared||null})),
+    recent:(()=>{ const t=bhRecentTimings(botRows||[], {n:10}); return {...t, items:t.items.map(({phone, conv_id, ...x})=>({...x, who:bqMaskPhone(phone)||(conv_id?'chat '+conv_id:''), url:link(conv_id)}))}; })(),
     checked_at:latest?.ts||null,
     time:{bot_turns:botTurns, hours_saved:bhHoursSaved(botTurns), staff_hours:staffHours, staff_total_hours:(staffHours||[]).reduce((n, x)=>n+x.active_hours, 0)},
     usage, usage_note:'Estimated from the tokens each AI provider reported, at list prices in USD. Your provider\'s bill is the final amount.',
