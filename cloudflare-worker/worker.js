@@ -49539,6 +49539,8 @@ async function handleChatWaHealth(request, env, recheck=false){
 // Inbox Pro (inbox-pro.js) — Leadvyne as the main WhatsApp inbox, per client, off by default.
 export const IP_DEPS={
   json, requireSession, getClientById,
+  // A direct customer text → the Chats thread at once, from D1 only (engineEarlyInbound).
+  earlyInbound:(env, c, p)=>engineEarlyInbound(env, c, {conversation:{id:p.convId}}, {mediaType:'text', text:p.text, inboxId:p.inboxId, phone:p.phone, convId:p.convId}),
   // A direct send Meta refused because of this number's connection: the same message through the
   // customer's Chatwoot conversation on that number, which may still hold a working connection.
   chatwootFallback:(env, c, args)=>chatwootSendFallback(env, c, args),
@@ -55913,8 +55915,9 @@ async function handleEngineWebhookBuffered(request,env,secret,ctx=null){
   const c=secret?await findClientBySecret(env,secret):null;
   if(!c) return json({ok:true,skipped:secret?'invalid-secret':'no-secret'});
   const parsed=engineParseChatwootPayload(body);
-  // The customer's text goes into the CRM thread now, not only with the bot's reply.
-  if(parsed&&parsed.mediaType==='text'){
+  // The customer's text goes into the CRM thread now, not only with the bot's reply. (Direct
+  // Inbox Pro numbers already did this in ipInbound, before the client lookup below.)
+  if(parsed&&parsed.mediaType==='text'&&!ipIsDirectConvId(parsed.convId)){
     const early=engineEarlyInbound(env,c,body,parsed).catch(e=>console.error('[early-inbound]',e?.message||e));
     if(ctx?.waitUntil) ctx.waitUntil(early); else await early;
   }

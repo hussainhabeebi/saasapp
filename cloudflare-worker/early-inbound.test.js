@@ -65,3 +65,17 @@ test('the lead is found in the Chats list (D1) without asking NocoDB', async()=>
   assert.equal(await engineEarlyInbound(h.env, h.c, {}, h.parsed('Hi again')), true);
   assert.deepEqual(h.userRows(), ['Hi again']);
 });
+
+test('Inbox Pro direct: the text is saved from ipInbound, before the client lookup and the bot turn', async()=>{
+  const { IP_DEPS } = await import('./worker.js');
+  const { readFileSync } = await import('node:fs');
+  const h=setup();
+  h.env.DB.db.exec(`CREATE TABLE conversations (lead_id INTEGER PRIMARY KEY, client_id INTEGER, phone TEXT, conv_id TEXT, last_message_at TEXT)`);
+  h.env.DB.db.prepare(`INSERT INTO conversations VALUES (501,7,'919000000000','800000000005',?)`).run(new Date().toISOString());
+  assert.equal(await IP_DEPS.earlyInbound(h.env, h.c, {convId:800000000005, phone:'919000000000', text:'Kashmir', inboxId:''}), true);
+  assert.deepEqual(h.userRows(), ['Kashmir']);
+  const ip=readFileSync(new URL('./inbox-pro.js', import.meta.url), 'utf8');
+  assert.ok(ip.indexOf('deps.earlyInbound(')<ip.indexOf('await deps.deliverInbound('), 'saved before the hand-off to the bot');
+  const w=readFileSync(new URL('./worker.js', import.meta.url), 'utf8');
+  assert.match(w, /parsed\.mediaType==='text'&&!ipIsDirectConvId\(parsed\.convId\)/, 'not saved a second time by the webhook');
+});
