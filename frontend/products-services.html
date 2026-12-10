@@ -220,7 +220,7 @@ function openEditor(id){
   $('fAuto').checked=i.auto_send!==0;$('fActive').checked=i.status!=='inactive';
   $('edTitle').textContent=editing?`Edit ${editing.name}`:'Add item';
   $('delBtn').classList.toggle('hidden',!editing);$('edMsg').textContent='';
-  $('videoHint').textContent='';$('editor').classList.remove('hidden');drawThumbs();setTimeout(()=>$('fName').focus(),30);
+  $('videoHint').textContent='';$('editor').classList.remove('hidden');drawThumbs();setTimeout(()=>{if(!$('editor').contains(document.activeElement))$('fName').focus()},30);   // never steal focus from a field already being typed in
 }
 // How the bot will send the video: a Drive MP4 under WhatsApp's 16 MB plays in the chat; anything
 // else goes as a link. Same Drive read the bot uses (worker /ecom/drive-file-size).

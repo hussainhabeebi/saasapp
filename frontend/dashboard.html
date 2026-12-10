@@ -20,6 +20,8 @@
 </script>
 <!-- Android app (TWA) pop-up handling — inert in a normal browser, see twa.js -->
 <script defer src="twa.js?v=2"></script>
+<!-- Offline: lead edits made with no connection wait here and are sent when it comes back (sw.js too) -->
+<script src="lv-outbox.js?v=1"></script>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16.png">
@@ -7281,6 +7283,7 @@ function _noteLeadEdits(body){
 function _doneLeadEdits(body){ const t=Date.now(); for(const x of [].concat(body||[])){ const e=x&&_leadEdits.get(Number(x.Id)); if(e) e.doneAt=t; } }
 function _dropLeadEdits(body){ for(const x of [].concat(body||[])) if(x&&x.Id!=null) _leadEdits.delete(Number(x.Id)); }
 function _applyLeadEdits(list, readAt=0){
+  _lvApplyPending(list);
   if(!_leadEdits.size||!Array.isArray(list)) return list;
   const now=Date.now();
   for(const [id,e] of _leadEdits){
@@ -17132,9 +17135,16 @@ const _isLeadsRecordsUrl=url=>typeof CONFIG!=='undefined'&&String(url).split('?'
 async function ncPatch(url,body,opts){
   const leadsEdit=_isLeadsRecordsUrl(url);
   if(leadsEdit) _noteLeadEdits(body);
+  // No connection: a lead edit is kept on this PC and sent when it's back (lv-outbox.js). The save
+  // itself is always tried first (other calls failing doesn't mean this one will); queued only when
+  // the browser says it's offline or this save gets no answer at all.
+  if(leadsEdit && navigator.onLine===false && window.LVOutbox) return _lvQueueEdit(url, body);
   let r;
   try{ r=await fetch(url,{method:'PATCH',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify(body),signal:ncTimeoutSignal(opts)}); }
-  catch(e){ if(leadsEdit) _dropLeadEdits(body); throw e; }
+  catch(e){
+    if(leadsEdit && window.LVOutbox && LVOutbox.isNetworkError(e)) return _lvQueueEdit(url, body);
+    if(leadsEdit) _dropLeadEdits(body); throw e;
+  }
   if(leadsEdit){ if(r.ok){ _doneLeadEdits(body); _cacheLeadsSoon(); } else _dropLeadEdits(body); }
   // The CRM database refused the edit for now; the Worker kept it and syncs it on its own.
   if(r.ok && r.headers.get('x-leads-store')==='queued') showToast('Saved ✓ The database is slow right now — your change will sync automatically.','ok');
@@ -27659,11 +27669,101 @@ function showUpdateBanner(){
   $id('_updateBtn').addEventListener('click', ()=>location.reload());
 }
 
+/* ── OFFLINE (desktop) ──────────────────────────────────────────────────────────────────────────
+   sw.js keeps this page, its files and this user's answers from the Worker on the PC, so the CRM
+   opens and shows saved data with no connection. Offline is judged from what actually happens, not
+   only navigator.onLine: an answer from the saved copy (x-lv-offline) or no answer at all means
+   offline, the first fresh answer means back online. Lead edits made offline wait in lv-outbox.js
+   (shown over loaded leads) and are sent when the connection is back — by this page, or by the
+   service worker's Background Sync. Screens that need the server (Settings, integrations, Billing,
+   Broadcasts…) say so through the bar. */
+let _lvNetDown=false, _lvPending=[];
+const _lvOffline=()=>navigator.onLine===false||_lvNetDown;
+function _lvNoteNet(down){ if(down===_lvNetDown) return; _lvNetDown=down; _lvRenderBar(); if(!down) _lvFlush(); }
+(function(){
+  // Watch every call to the Worker for the saved-copy marker / no answer.
+  const base=()=>{ try{ return CONFIG.WORKER_BASE; }catch(e){ return 'https://leadvyne-api-proxy.leadvyne.workers.dev'; } };
+  const orig=window.fetch.bind(window);
+  window.fetch=async function(input, init){
+    const u=String(input&&input.url||input||'');
+    const mine=u.indexOf(base())===0;
+    let r;
+    try{ r=await orig(input, init); }catch(e){ if(mine && e?.name!=='AbortError') _lvNoteNet(true); throw e; }
+    if(mine) _lvNoteNet(r.headers.get('x-lv-offline')==='1');
+    return r;
+  };
+})();
+async function _lvRefreshPending(){ try{ _lvPending=window.LVOutbox?await LVOutbox.all():[]; }catch(e){ _lvPending=[]; } }
+// Edits still waiting to sync win over a list just loaded (offline, that list is the saved copy).
+function _lvApplyPending(list){
+  if(!_lvPending.length||!Array.isArray(list)) return list;
+  for(const it of _lvPending){
+    const body=[].concat(it.body||[]);
+    for(const b of body){
+      const l=list.find(x=>Number(x.Id)===Number(b?.Id)); if(!l) continue;
+      const {Id,...f}=b; Object.assign(l, f);
+      if(it.appendCall&&window.LVOutbox) l.CallLog=LVOutbox.mergeCall(l.CallLog, it.appendCall);
+    }
+  }
+  return list;
+}
+async function _lvQueueEdit(url, body){
+  const u=new URL(url), worker=u.origin, path=u.pathname+u.search;
+  await LVOutbox.add({worker, path, method:'PATCH', auth:ncAuthHeaders().Authorization, body, label:'Lead edit'});
+  await _lvRefreshPending();
+  _doneLeadEdits(body); _cacheLeadsSoon();
+  try{ const reg=await navigator.serviceWorker?.ready; await reg?.sync?.register('lv-outbox'); }catch(e){}
+  showToast('Saved offline ⏳ — it will sync when you\'re back online','ok');
+  _lvRenderBar();
+  return [].concat(body).map(b=>({Id:b?.Id}));
+}
+async function _lvRenderBar(){
+  let bar=$id('_lvNetBar');
+  const n=window.LVOutbox?await LVOutbox.count():0, off=_lvOffline();
+  if(!off&&!n){ bar?.remove(); return; }
+  if(!bar){
+    bar=document.createElement('div'); bar.id='_lvNetBar'; bar.setAttribute('role','status');
+    bar.style.cssText='position:fixed;top:0;left:50%;transform:translateX(-50%);z-index:9999;padding:7px 16px;border-radius:0 0 12px 12px;font-size:13px;font-weight:600;box-shadow:0 4px 14px rgba(0,0,0,.18);display:flex;gap:10px;align-items:center;pointer-events:none';
+    document.body.appendChild(bar);
+  }
+  bar.style.background=off?'#3a3f45':'#0D9C93'; bar.style.color='#fff';
+  bar.innerHTML=off
+    ? `📴 Offline — showing saved data${n?` · ${n} change${n>1?'s':''} waiting`:''} · Settings and reports need internet`
+    : `⏳ ${n} change${n>1?'s':''} waiting to sync <button onclick="_lvFlush(true)" style="pointer-events:auto;background:rgba(255,255,255,.2);color:#fff;border:0;border-radius:8px;padding:4px 10px;font-weight:700;cursor:pointer">Sync now</button>`;
+}
+async function _lvFlush(loud){
+  if(!window.LVOutbox||_lvFlush.busy) return;
+  if(navigator.onLine===false){ _lvRenderBar(); return; }
+  _lvFlush.busy=true;
+  try{
+    const r=await LVOutbox.flush();
+    await _lvRefreshPending();
+    if(r.sent){ showToast(`✓ ${r.sent} offline change${r.sent>1?'s':''} synced`,'ok'); try{ loadAll(true,true); }catch(e){} }
+    if(r.failed.length) showToast(`⚠️ ${r.failed.length} offline change${r.failed.length>1?'s were':' was'} not accepted`,'err');
+    else if(loud&&!r.sent&&r.left) showToast('Still can\'t reach the server — will keep trying','err');
+  }finally{ _lvFlush.busy=false; _lvRenderBar(); }
+}
+addEventListener('online', ()=>{ _lvRenderBar(); _lvFlush(); });
+addEventListener('offline', _lvRenderBar);
+document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) _lvFlush(); });
+setInterval(()=>{ if(_lvPending.length) _lvFlush(); }, 60000);
+_lvRefreshPending().then(_lvRenderBar);
+// The service worker needs this user's session for Background Sync / background refresh.
+function _lvTellSw(){ try{ if(clientId&&sessionToken) navigator.serviceWorker?.controller?.postMessage({type:'lv-session', token:sessionToken, client:clientId}); }catch(e){} }
+if('serviceWorker' in navigator){
+  navigator.serviceWorker.addEventListener('message', e=>{
+    const d=e.data||{};
+    if(d.type==='lv-update') showUpdateBanner();
+    else if(d.type==='lv-outbox'){ _lvRefreshPending().then(_lvRenderBar); if(d.sent){ showToast(`✓ ${d.sent} offline change${d.sent>1?'s':''} synced`,'ok'); try{ loadAll(true,true); }catch(err){} } }
+  });
+  navigator.serviceWorker.addEventListener('controllerchange', _lvTellSw);
+}
+
 /* ── BOOT ── */
 (async function(){
   // Register service worker for HTML/asset caching
   if('serviceWorker' in navigator){
-    navigator.serviceWorker.register('/sw.js').then(reg=>{ if(reg) initSwUpdatePrompt(reg); }).catch(()=>{});
+    navigator.serviceWorker.register('/sw.js').then(reg=>{ if(reg) initSwUpdatePrompt(reg); _lvTellSw(); setTimeout(_lvTellSw, 5000); }).catch(()=>{});
   }
   if(CONFIG.AUTHENTIK_MAGIC_LINK_FLOW) $id('gMagicLink').style.display='block';
   // Authentik redirects back here with ?code=&state= — handle that before falling
