@@ -187,4 +187,26 @@ test.describe('dashboard store workspace links', () => {
     // @ts-ignore
     await expect.poll(() => page.evaluate(() => _chatLeadId)).toBe(2);
   });
+  test('an old cached Chats page (no Commerce Inbox) under the new dashboard is reloaded once', async ({ page }) => {
+    await page.route('**/*', route => (route.request().url().startsWith('file://') ? route.continue() : route.abort()));
+    await page.goto(file('dashboard.html'), { waitUntil: 'domcontentloaded' });
+    const loads = await page.evaluate(async () => {
+      const fake = (hasSkin, src) => {
+        const f = { n: 0, src, getAttribute: () => f.src, removeAttribute: () => {}, setAttribute: (k, v) => { f.n++; f.src = v; },
+          contentDocument: { documentElement: { classList: { contains: c => c === 'skin-c' && hasSkin } } } };
+        return f;
+      };
+      const fresh = fake(true, 'chats.html?client=7&skin=commerce');
+      const plain = fake(false, 'chats.html?client=7');
+      const stale = fake(false, 'chats.html?client=7&skin=commerce');
+      // @ts-ignore
+      _chatsCheckSkin(fresh); _chatsCheckSkin(plain); _chatsCheckSkin(stale); _chatsCheckSkin(stale);
+      await new Promise(r => setTimeout(r, 1700));
+      // @ts-ignore
+      _chatsCheckSkin(stale);
+      await new Promise(r => setTimeout(r, 1700));
+      return [fresh.n, plain.n, stale.n, stale.src];
+    });
+    expect(loads).toEqual([0, 0, 1, 'chats.html?client=7&skin=commerce']);
+  });
 });

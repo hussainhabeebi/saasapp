@@ -49,6 +49,19 @@ function openChatsTab(){
   }
   _flushChatsPending();
 }
+// The service worker opens chats.html from the device first and updates it in the background, so
+// right after a deploy the new dashboard can sit on top of the old Chats page, which ignores
+// skin=commerce. The page asked for the Commerce Inbox but came up without it, so it is that old copy:
+// give the background update a moment, then reload the frame once (the cache is new by then).
+let _chatsSkinRetried=false;
+function _chatsCheckSkin(f){
+  try{
+    if(_chatsSkinRetried||!/[?&]skin=commerce\b/.test(f.getAttribute('src')||'')) return;
+    if(f.contentDocument?.documentElement?.classList.contains('skin-c')) return;
+    _chatsSkinRetried=true;
+    setTimeout(()=>{ const src=f.getAttribute('src'); _chatsReady=false; f.removeAttribute('src'); f.setAttribute('src',src); }, 1500);
+  }catch(e){}
+}
 function _flushChatsPending(){
   const f=_chatsFrame();
   if(!_chatsReady||!_chatsPending||!f?.contentWindow) return;
@@ -58,7 +71,7 @@ window.addEventListener('message', e=>{
   const f=_chatsFrame();
   if(!f||e.source!==f.contentWindow||e.data?.source!=='lv-chats') return;
   const d=e.data;
-  if(d.type==='ready'){ _chatsReady=true; _flushChatsPending(); }
+  if(d.type==='ready'){ _chatsReady=true; _flushChatsPending(); _chatsCheckSkin(f); }
   else if(d.type==='thread'){ _chatLeadId=d.leadId||null; }
   else if(d.type==='read'){ updateChatBadge(); }
   else if(d.type==='home'){ if(typeof navigate==='function') navigate('home'); }
