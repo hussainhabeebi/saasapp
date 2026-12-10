@@ -28,6 +28,7 @@ import {buildHealthReport,healthOverall,healthRecurringIssues,healthCriticalAler
 import {OPS_KEEP_DAYS,OPS_WA_REPEAT_MS,OPS_WA_MAX_PER_HOUR,OPS_WA_TEMPLATE,CLIENT_HEALTH_WA_TEMPLATE,opsClientIdOf,opsFingerprint,opsFirstLine,opsTemplateParam,opsAlertText,opsHealthResult,opsDigestText,opsReportDueDay,clientHealthParams,clientHealthText} from './ops-events.js';
 import {storageReport,STORAGE_SAMPLE} from './storage-report.js';
 import {lmFindDuplicates,lmMergeClient,LM_MAX_PER_RUN} from './lead-merge.js';
+import {bkSettings,bkSaveSettings,bkStart,bkTick,bkRuns,bkLastRun,bkHealth,BK_PAGE} from './backups.js';
 import {REL_CRONS,relCronProblems,relReplyTimeResult,relAnsweredResult,relRetryQueueResult,relCronResult,relExternalResult} from './reliability.js';
 import {rzpHandleRoute,logBillingEvent,guessPlanTier,isLegacyPricingClient} from './razorpay-billing.js';
 import {billingPortalHandleRoute} from './billing-portal.js';
@@ -934,6 +935,57 @@ async function handleAdminLeadDuplicates(request, env){
     if(groups.length) out.push({client_id:c.Id, client_name:c.client_name||'', groups:groups.length, leads:groups.reduce((s, g)=>s+g.dups.length, 0), sample:groups.slice(0, 5)});
   }
   return json({ok:true, clients:out, total:out.reduce((s, x)=>s+x.leads, 0)});
+}
+
+/* ── Lead backups → R2 (backups.js) ──
+   Binding BACKUPS (bucket "leadvyne-backups", created by the deploy workflow; without it the
+   feature says so and nothing else changes). Every account's leads, read 500 at a time (D1 for
+   Fast Leads accounts, else NocoDB), so a backup never pauses the database. */
+function bkDeps(env){
+  return {
+    bucket:env.BACKUPS,
+    listClients:async ()=>(await cmAll(env)).filter(c=>String(c.signup_status||'')!=='archived').map(c=>({Id:c.Id, client_name:c.client_name||c.business_name||''})),
+    fetchLeads:async (cid, after, limit)=>{
+      const where=encodeURIComponent(`(ClientId,eq,${Number(cid)})~and(Id,gt,${Number(after)||0})`);
+      const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${where}&sort=Id&limit=${Number(limit)||BK_PAGE}`);
+      if(!r.ok) throw new Error(`leads not readable (HTTP ${r.status})`);
+      return (await r.json().catch(()=>({})))?.list||[];
+    },
+    report:(title, err)=>reportOpsError(env, title, err),
+  };
+}
+async function handleAdminBackups(request, env, url){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  if(!env.DB) return json({error:'D1 is not bound'}, 500);
+  const configured=!!env.BACKUPS;
+  // GET /admin/backups/download?run=12&client=7 — that account's parts of that run, as one .ndjson.gz.
+  if(url.pathname==='/admin/backups/download'){
+    if(!configured) return json({error:'Backup storage (R2) is not set up'}, 400);
+    const run=(await bkRuns(env, 400)).find(r=>r.id===Number(url.searchParams.get('run')));
+    const cid=Number(url.searchParams.get('client'));
+    if(!run || !cid) return json({error:'Backup not found'}, 404);
+    const prefix=`leads/${run.day}/r${run.id}/client-${cid}/`;
+    const keys=[]; let c;
+    do{ const l=await env.BACKUPS.list({prefix, cursor:c}); keys.push(...(l.objects||[]).map(o=>o.key)); c=l.truncated?l.cursor:undefined; }while(c);
+    if(!keys.length) return json({error:'No file for this account in this backup (no leads, or it was pruned)'}, 404);
+    keys.sort();
+    const {readable, writable}=new TransformStream();
+    (async()=>{ const w=writable.getWriter(); try{ for(const k of keys){ const o=await env.BACKUPS.get(k); if(o) await w.write(new Uint8Array(await o.arrayBuffer())); } } finally{ await w.close(); } })();
+    return new Response(readable, {headers:{'Content-Type':'application/gzip', 'Content-Disposition':`attachment; filename="leads-${cid}-${run.day}-r${run.id}.ndjson.gz"`}});
+  }
+  if(request.method==='POST'){
+    const body=await request.json().catch(()=>({}));
+    if(body.action==='settings') await bkSaveSettings(env, {auto:body.auto, time:body.time});
+    else if(body.action==='run'){
+      if(!configured) return json({error:'Backup storage (R2) is not set up yet — the next deploy creates it.'}, 400);
+      const r=await bkStart(env, bkDeps(env), {trigger:'manual', clientIds:body.client_id?[Number(body.client_id)]:null});
+      if(r.already) return json({error:'A backup is already running — it continues every minute.'}, 409);
+    }
+    else return json({error:'Unknown action'}, 400);
+  }
+  const [settings, runs]=await Promise.all([bkSettings(env), bkRuns(env, 40)]);
+  const last=runs[0]||null;
+  return json({ok:true, configured, settings, runs, health:bkHealth(settings, last)});
 }
 
 // Admin → Clients → 🔔 Alerts.
@@ -7015,6 +7067,12 @@ export const HEALTH_CHECKS=[
     if(!chatwootConnected(c)) return {status:'off', detail:'Not used — Chatwoot not connected'};
     const rows=await healthDb(env, `SELECT status, created_at, last_error FROM chatwoot_outbox WHERE client_id=? AND created_at>=? ORDER BY id DESC LIMIT 500`, Number(c.Id), Date.now()-86400000);
     return relRetryQueueResult(rows||[]);
+  }},
+  { key:'lead_backups', label:'Lead backups (R2)', category:'reliability', fn: async (env)=>{
+    if(!env?.DB) return {status:'off', detail:'Not measured'};
+    if(!env.BACKUPS) return {status:'off', detail:'Backup storage (R2) not set up yet'};
+    const r=bkHealth(await bkSettings(env), await bkLastRun(env));
+    return r.status==='fail'||r.status==='warn' ? {...r, hint:r.hint?`${r.hint} Your data is safe; this is about the Leadvyne team's backups.`:undefined} : r;
   }},
   { key:'scheduled_jobs', label:'Scheduled jobs', category:'reliability', fn: async (env)=>{
     const st=await cronStatus(env);
@@ -57116,6 +57174,7 @@ export default {
       else if(url.pathname==='/admin/ops-alerts' && (request.method==='GET'||request.method==='POST')){ res=await handleAdminOpsAlerts(request, env); }
       else if(url.pathname==='/admin/storage-report' && request.method==='GET'){ res=await handleAdminStorageReport(request, env); }
       else if(url.pathname==='/admin/leads/duplicates' && (request.method==='GET'||request.method==='POST')){ res=await handleAdminLeadDuplicates(request, env); }
+      else if((url.pathname==='/admin/backups' && (request.method==='GET'||request.method==='POST')) || (url.pathname==='/admin/backups/download' && request.method==='GET')){ res=await handleAdminBackups(request, env, url); }
       else if(url.pathname==='/admin/clients/delete' && request.method==='POST'){ res=await handleAdminClientDelete(request, env); }
       else if(url.pathname==='/admin/whatsapp/shared-accounts' && request.method==='GET'){ res=await handleAdminWaSharedAccounts(request, env); }
       else if(url.pathname==='/admin/whatsapp/recover' && request.method==='POST'){ res=await handleAdminWaRecover(request, env); }
@@ -57670,6 +57729,8 @@ export default {
       ctx.waitUntil(runPendingLeadsDrain(env).catch(e=>reportOpsError(env, 'pending leads drain', e)));
       // 🧾 Travel Insights: staff follow-ups that are due → push / toast / email (once each).
       ctx.waitUntil(runTravelFollowupReminders(env).catch(e=>reportOpsError(env, 'travel follow-up reminders', e)));
+      // Lead backups to R2: starts at the time set in Admin, then a 20 s slice a minute until done.
+      if(env.BACKUPS && env.DB) ctx.waitUntil(bkTick(env, bkDeps(env)).catch(e=>reportOpsError(env, 'lead backup', e)));
       // 08:00 UAE: health report + platform errors to OPS_ALERT_WHATSAPP (once a day, D1-locked).
       if(opsReportDueDay(new Date())) ctx.waitUntil(opsMorningReports(env).catch(e=>console.error('[ops] morning report failed', e?.message))); }
     else if(event.cron==='0 9 * * 1'){ ctx.waitUntil(runWeeklyOwnerDigest(env)); ctx.waitUntil(runWeeklyCustomerValueUpdate(env)); ctx.waitUntil(runRqWeeklyMissedDigest(env)); }

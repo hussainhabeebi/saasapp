@@ -259,3 +259,29 @@ test('Duplicates: lists accounts with the same customer twice and merges one acc
   await expect.poll(() => merged).toEqual({ client_id: 1 });
   await expect(page.locator('#dup-sum')).toContainText('No duplicate leads');
 });
+
+test('Backups: settings, back up now, progress and one account\'s download', async ({ page }) => {
+  const posts = []; let started = false, downloads = 0;
+  await login(page, (p, body) => {
+    if (p === '/admin/backups/download') { downloads++; return { status: 200, contentType: 'application/gzip', body: 'gz' }; }
+    if (p !== '/admin/backups') return null;
+    if (body) { posts.push(body); if (body.action === 'run') started = true; }
+    const runs = [{ id: 3, day: '2026-12-09', trigger: 'auto', status: 'done', clients_total: 158, clients_done: 158, leads: 42000, bytes: 9.4e6, files: 120, errors: [] }];
+    if (started) runs.unshift({ id: 4, day: '2026-12-10', trigger: 'manual', status: 'running', clients_total: 158, clients_done: 12, leads: 3100, bytes: 0, files: 9, errors: [] });
+    return { json: { ok: true, configured: true, settings: { auto: posts.some((x) => x.auto) , time: '03:30' }, runs, health: { status: 'ok', detail: 'Last backup 2026-12-09: 42000 leads of 158 accounts' } } };
+  });
+  await page.locator('#nav-tools').click();
+  await page.locator('#cl-backups').click();
+  await expect(page.locator('#bk-sum')).toContainText('42000 leads of 158 accounts');
+  await expect(page.locator('#bk-runs tbody tr').first()).toContainText('42,000');
+  await page.locator('#bk-auto').check();
+  await page.locator('#bk-time').fill('02:15');
+  await page.locator('#bk-save').click();
+  await expect.poll(() => posts.find((x) => x.action === 'settings')).toEqual({ action: 'settings', auto: true, time: '02:15' });
+  await page.locator('#bk-run').click();
+  await expect(page.locator('#bk-run')).toContainText('Backing up… 12/158 accounts');
+  await expect(page.locator('#bk-run')).toBeDisabled();
+  await page.locator('#bk-client').selectOption('1');
+  await page.locator('[data-bk-dl="3"]').click();
+  await expect.poll(() => downloads).toBe(1);
+});

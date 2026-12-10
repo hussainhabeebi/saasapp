@@ -60,6 +60,7 @@ jobs:
         run: |
           cp wrangler.toml wrangler.deploy.toml
           sed -i 's/main = "worker.js"/main = "worker-entry.js"/' wrangler.deploy.toml
+          sh tools/ensure-r2-backups.sh wrangler.deploy.toml
           npx wrangler deploy --config wrangler.deploy.toml
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

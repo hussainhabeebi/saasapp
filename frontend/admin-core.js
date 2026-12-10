@@ -663,6 +663,58 @@ async function openDupsModal() {
   document.getElementById('dup-all')?.addEventListener('click', (e) => { if (confirm('Merge every duplicate lead in every account now?')) run({}, e.target); });
 }
 document.getElementById('cl-dups').addEventListener('click', openDupsModal);
+// ── Backups — every account's leads to R2 (worker backups.js). Auto on/off and time (UAE), back up
+// now, progress while a run is going, past runs, and one account's backup as a .ndjson.gz download.
+let _bkTimer = null;
+async function openBackupsModal() {
+  healthModalId = null; clearTimeout(_bkTimer);
+  document.getElementById('health-modal-title').textContent = 'Backups — leads to private storage (R2)';
+  const body = document.getElementById('health-modal-body');
+  if (!body.querySelector('#bk-sum')) body.innerHTML = '<p class="muted">Loading…</p>';
+  healthOverlay.classList.remove('hidden');
+  let d;
+  try { d = await adminApi('/admin/backups'); } catch (e) { body.innerHTML = `<p class="muted">Could not load: ${escHtml(e.message)}</p>`; return; }
+  const h = d.health || {}, icon = { ok: '✅', warn: '⚠️', fail: '❌', off: '⚪' }[h.status] || '•';
+  const size = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.round((n || 0) / 1e3) + ' KB');
+  const word = { running: 'Running…', done: 'Done', done_with_errors: 'Done (some accounts missing)' };
+  const running = d.runs.find((r) => r.status === 'running');
+  const opts = allClients.slice().sort((a, b) => String(a.client_name || '').localeCompare(String(b.client_name || ''))).map((c) => `<option value="${c.Id}">${escHtml(c.client_name || 'Client')} (#${c.Id})</option>`).join('');
+  body.innerHTML = `
+    ${d.configured ? '' : '<div class="check-row warn"><span>⚠️</span><div class="check-main"><b>Backup storage (R2) is not set up yet</b><div class="muted small">The next Worker deploy creates the private bucket "leadvyne-backups". If it still shows this after a deploy, the Cloudflare API token needs R2 permission.</div></div></div>'}
+    <div class="check-row ${escHtml(h.status || 'off')}" id="bk-sum"><span>${icon}</span><div class="check-main"><b>${escHtml(h.detail || '')}</b>${h.hint ? `<div class="muted small">${escHtml(h.hint)}</div>` : ''}</div></div>
+    <div class="modal-section-label">Automatic backup</div>
+    <div class="filter-bar">
+      <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="bk-auto" ${d.settings.auto ? 'checked' : ''}> Back up every account's leads every day at</label>
+      <input type="time" id="bk-time" value="${escHtml(d.settings.time)}" style="width:110px"> <span class="muted small">UAE time</span>
+      <button class="btn-mini" id="bk-save">Save</button>
+    </div>
+    <div class="muted small" style="margin:.2rem 0 .6rem">Kept: every backup of the last 30 days, then the first of each month for 12 months. Leads are read 500 at a time, so the CRM and the bot never pause.</div>
+    <div class="filter-bar"><button class="btn-mini primary" id="bk-run" ${!d.configured || running ? 'disabled' : ''}>${running ? `Backing up… ${running.clients_done}/${running.clients_total} accounts, ${running.leads} leads` : '💾 Back up now'}</button></div>
+    <div class="modal-section-label">Past backups</div>
+    <div class="filter-bar"><span class="muted small">Download one account:</span><select id="bk-client"><option value="">Choose account…</option>${opts}</select></div>
+    <div style="overflow:auto"><table class="small" style="width:100%;border-collapse:collapse" id="bk-runs">
+      <thead><tr style="text-align:left"><th>Date</th><th>How</th><th>Status</th><th style="text-align:right">Accounts</th><th style="text-align:right">Leads</th><th style="text-align:right">Size</th><th></th></tr></thead>
+      <tbody>${d.runs.map((r) => `<tr style="border-top:1px solid var(--line,#e5e7eb)"><td>${escHtml(r.day)}</td><td>${r.trigger === 'auto' ? 'Automatic' : 'Manual'}</td><td>${escHtml(word[r.status] || r.status)}${r.errors?.length ? ` <span class="muted" title="${escHtml(r.errors.map((e) => `#${e.client}: ${e.error}`).join('\n'))}">(${r.errors.length} ⚠)</span>` : ''}</td>
+        <td style="text-align:right">${r.clients_done}/${r.clients_total}</td><td style="text-align:right">${Number(r.leads).toLocaleString('en-GB')}</td><td style="text-align:right">${size(r.bytes)}</td>
+        <td>${r.status !== 'running' ? `<button class="btn-mini" data-bk-dl="${r.id}">⬇ Download</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No backups yet.</td></tr>'}</tbody>
+    </table></div>`;
+  const post = async (payload, okMsg) => { try { await adminApi('/admin/backups', { method: 'POST', body: payload }); showToast(okMsg); openBackupsModal(); } catch (e) { showToast(e.message, 'error'); } };
+  document.getElementById('bk-save').addEventListener('click', () => post({ action: 'settings', auto: document.getElementById('bk-auto').checked, time: document.getElementById('bk-time').value }, 'Backup settings saved'));
+  document.getElementById('bk-run').addEventListener('click', () => post({ action: 'run' }, 'Backup started — it continues every minute until done'));
+  body.querySelectorAll('[data-bk-dl]').forEach((btn) => btn.addEventListener('click', async () => {
+    const cid = document.getElementById('bk-client').value;
+    if (!cid) { showToast('Choose the account to download first', 'error'); return; }
+    try {
+      const res = await fetch(`${CONFIG.WORKER_BASE}/admin/backups/download?run=${btn.dataset.bkDl}&client=${cid}`, { headers: { Authorization: 'Bearer ' + adminSessionToken } });
+      if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || 'HTTP ' + res.status); }
+      const url = URL.createObjectURL(await res.blob()), a = document.createElement('a');
+      a.href = url; a.download = `leads-${cid}-run${btn.dataset.bkDl}.ndjson.gz`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (e) { showToast(e.message, 'error'); }
+  }));
+  // While a backup runs, refresh the progress every 5 s (only while this view is open).
+  if (running) _bkTimer = setTimeout(() => { if (!healthOverlay.classList.contains('hidden') && document.getElementById('bk-runs')) openBackupsModal(); }, 5000);
+}
+document.getElementById('cl-backups').addEventListener('click', openBackupsModal);
 // ── ⚡ Fast Leads — every account's leads copied to D1 (rolled out automatically, 20 accounts at a
 // time, every 15 minutes) and the queue of copies to NocoDB. Backend: /admin/leads-d1-overview,
 // /admin/leads-d1-action (handleAdminLeadsD1Action in worker.js).
