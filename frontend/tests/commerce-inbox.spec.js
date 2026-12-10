@@ -226,18 +226,28 @@ test.describe('dashboard store workspace links', () => {
 
     await page.evaluate(() => navigate('chats'));
     await expect.poll(() => page.locator('#chatsFrame').getAttribute('src')).toContain('skin=commerce');
-    // Chats runs full width; ☰ in its folder column slides the store menu over it.
+    // On Chats the store menu shrinks to an icon rail (names on hover); a section icon or ☰ opens it in full.
     await expect(page.locator('html')).toHaveClass(/cv-chats/);
-    await expect(page.locator('#commerceSide')).toBeHidden();
-    await page.evaluate(() => cvToggleSide());
-    await expect(page.locator('#commerceSide')).toBeVisible();
+    const side = page.locator('#commerceSide');
+    await expect(side).toBeVisible();
+    expect((await side.boundingBox()).width).toBeLessThan(70);
+    await expect(side.locator('.cv-item[data-cv-page="cvorders"] .cv-lbl')).toBeHidden();
+    await expect(side.locator('.cv-item[data-cv-page="cvorders"]')).toHaveAttribute('title', /^Orders — /);
+    if (process.env.SHOT3) await page.screenshot({ path: process.env.SHOT3 });
+    await side.locator('.cv-grp-h').first().click();
+    await expect(side.locator('.cv-item[data-cv-page="cvorders"] .cv-lbl')).toBeVisible();
+    expect((await side.boundingBox()).width).toBeGreaterThan(200);
+    await expect(side.locator('.cv-grp').first()).toHaveClass(/open/);
     if (process.env.SHOT2) await page.screenshot({ path: process.env.SHOT2 });
     await page.locator('#cvSideBack').click({ position: { x: 900, y: 400 } });
-    await expect(page.locator('#commerceSide')).toBeHidden();
+    expect((await side.boundingBox()).width).toBeLessThan(70);
+    await page.evaluate(() => cvToggleSide());
+    await expect(side.locator('.cv-item[data-cv-page="cvorders"] .cv-lbl')).toBeVisible();
+    await page.locator('#cvSideBack').click({ position: { x: 900, y: 400 } });
 
     // ecom.html's 💬 on an order → that customer's chat.
     await page.evaluate(() => navigate('home'));
-    await expect(page.locator('#commerceSide')).toBeVisible();
+    await expect(page.locator('#commerceSide .cv-item[data-cv-page="cvorders"] .cv-lbl')).toBeVisible();
     await page.evaluate(() => window.postMessage({ source: 'lv-ecom', type: 'ecom:chat', phone: '+91 98000 00002', name: 'Asha' }, '*'));
     await expect(page.locator('#pageChats')).toBeVisible();
     // @ts-ignore

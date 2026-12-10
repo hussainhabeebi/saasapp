@@ -77,6 +77,13 @@ const CV_FOOT=[
 const CV_GROUPS_KEY='lv_cv_groups';
 let _cvOpen=(()=>{ try{ return new Set(JSON.parse(localStorage.getItem(CV_GROUPS_KEY)||'[]')); }catch(e){ return new Set(); } })();
 function cvToggleGroup(g){
+  // On the Chats icon rail a section icon opens the full menu with that section open.
+  const H=document.documentElement;
+  if(H.classList.contains('cv-chats')&&!H.classList.contains('cv-side-open')&&matchMedia('(min-width:1100px)').matches){
+    if(!_cvOpen.has(g)) _cvOpen.add(g);
+    document.querySelector(`#commerceSide .cv-grp[data-cv-group="${g}"]`)?.classList.add('open');
+    cvToggleSide(true); return;
+  }
   if(_cvOpen.has(g)) _cvOpen.delete(g); else _cvOpen.add(g);
   try{ localStorage.setItem(CV_GROUPS_KEY,JSON.stringify([..._cvOpen])); }catch(e){}
   document.querySelector(`#commerceSide .cv-grp[data-cv-group="${g}"]`)?.classList.toggle('open',_cvOpen.has(g));
@@ -140,9 +147,20 @@ html:not(.cv-mode) .cv-home{display:none!important}
 /* Chats (Commerce Inbox) runs full width with its own folder column; the store menu slides over
    it from the ☰ at the top of the folders. */
 @media(min-width:1100px){
-  html.cv-mode.cv-chats #app.show{grid-template-columns:minmax(0,1fr)}
-  html.cv-mode.cv-chats #pages{grid-column:1}
-  html.cv-mode.cv-chats #commerceSide{display:none}
+  /* The store menu becomes an icon rail (names on hover); a section icon or ☰ opens the full menu over Chats. */
+  html.cv-mode.cv-chats #app.show{grid-template-columns:64px minmax(0,1fr)}
+  html.cv-mode.cv-chats #pages{grid-column:2}
+  html.cv-mode.cv-chats:not(.cv-side-open) #commerceSide{width:64px}
+  html.cv-mode.cv-chats:not(.cv-side-open) #commerceSide :is(.cv-lbl,.cv-chev,.cv-badge:not(.hot),.cv-grp-items,.cv-store>div:not(.cv-store-av),.cv-item.under){display:none!important}
+  html.cv-mode.cv-chats:not(.cv-side-open) #commerceSide .cv-store{justify-content:center;padding-left:0;padding-right:0}
+  html.cv-mode.cv-chats:not(.cv-side-open) #commerceSide .cv-scroll{padding:8px 6px;scrollbar-width:none}
+  html.cv-mode.cv-chats:not(.cv-side-open) #commerceSide .cv-foot{padding:6px}
+  html.cv-mode.cv-chats:not(.cv-side-open) #commerceSide :is(.cv-item,.cv-grp-h){justify-content:center;padding:10px 0;position:relative}
+  html.cv-mode.cv-chats:not(.cv-side-open) #commerceSide .cv-ic{width:auto;font-size:18px}
+  html.cv-mode.cv-chats:not(.cv-side-open) #commerceSide .cv-badge.hot{position:absolute;top:3px;right:5px;padding:0 4px;font-size:9px;line-height:14px;min-width:14px;text-align:center}
+  html.cv-mode.cv-chats:not(.cv-side-open) #commerceSide .cv-dot{position:absolute;top:7px;right:10px}
+  html.cv-mode.cv-chats:not(.cv-side-open) #commerceSide .cv-grp.has-badge .cv-dot{display:inline-block}
+  html.cv-mode.cv-chats:not(.cv-side-open) #commerceSide .cv-sep{margin:8px 4px}
   html.cv-mode.cv-chats.cv-side-open #commerceSide{display:flex;position:fixed;left:0;top:var(--hdr);bottom:0;width:236px;z-index:60;box-shadow:12px 0 32px rgba(12,10,30,.18)}
   html.cv-mode.cv-chats.cv-side-open #cvSideBack{display:block}
 }
@@ -266,7 +284,7 @@ function cvEnsurePage(){
 
 function cvItemHtml([page,icon,label,opts={}]){
   if(page==='cvshopify'&&!cvShopifyOn()) label='Connect Shopify';
-  return `<button class="cv-item${opts.under?' under':''}" data-cv-page="${page}"${opts.under?` data-cv-under="${opts.under}"`:''}${opts.hint?` title="${esc(opts.hint)}"`:''} onclick="cvGo('${page}')">
+  return `<button class="cv-item${opts.under?' under':''}" data-cv-page="${page}"${opts.under?` data-cv-under="${opts.under}"`:''} title="${esc(opts.hint?label+' — '+opts.hint:label)}" onclick="cvGo('${page}')">
     <span class="cv-ic">${icon}</span><span class="cv-lbl">${esc(label)}</span>
     ${opts.badge?`<span class="cv-badge hot" data-cv-mirror="${opts.badge}" style="display:none"></span>`:''}
     ${opts.count?`<span class="cv-badge" data-cv-count="${opts.count}" style="display:none"></span>`:''}
@@ -288,7 +306,7 @@ function cvBuildSide(){
       if(!items.length) return '';
       if(!g.group) return items.map(cvItemHtml).join('')+'<div class="cv-sep"></div>';
       return `<div class="cv-grp${_cvOpen.has(g.group)?' open':''}" data-cv-group="${g.group}">
-        <button class="cv-grp-h" onclick="cvToggleGroup('${g.group}')" aria-label="${esc(g.label)}"><span class="cv-ic">${g.icon}</span><span class="cv-lbl">${esc(g.label)}</span><span class="cv-dot"></span><span class="cv-chev">›</span></button>
+        <button class="cv-grp-h" onclick="cvToggleGroup('${g.group}')" aria-label="${esc(g.label)}" title="${esc(g.label)}"><span class="cv-ic">${g.icon}</span><span class="cv-lbl">${esc(g.label)}</span><span class="cv-dot"></span><span class="cv-chev">›</span></button>
         <div class="cv-grp-items">${items.map(cvItemHtml).join('')}</div></div>`;
     }).join('')}</div>
     <div class="cv-foot">${CV_FOOT.filter(i=>cvCanSee(i[0])).map(cvItemHtml).join('')}</div>`;
