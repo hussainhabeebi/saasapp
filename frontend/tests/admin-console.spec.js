@@ -172,3 +172,30 @@ test('Ctrl+K finds a client and opens it; the theme toggle switches to dark', as
   await page.click('#theme-toggle');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 });
+
+test('a name without @ in the email box signs in with the master passcode', async ({ page }) => {
+  const calls = await signIn(page, { email: 'admin', password: 'master-pass' });
+  expect(calls.find(c => c.path === '/admin/login').body).toEqual({ passcode: 'master-pass' });
+});
+
+test('if an admin script is missing, Sign in says which one instead of doing nothing', async ({ page }) => {
+  await page.route('**/admin-core.js*', r => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>dashboard</title>' }));
+  await page.route('https://**', r => r.abort());
+  await page.goto(adminUrl, { waitUntil: 'domcontentloaded' });
+  await page.fill('#f-token', 'pass');
+  await page.click('#btn-connect');
+  await expect(page.locator('#login-error')).toBeVisible();
+  await expect(page.locator('#login-error')).toContainText('missing: admin-core.js');
+});
+
+test('a sign-in the server never answers ends with an error after the timeout', async ({ page }) => {
+  await page.clock.install();
+  await page.route('https://**', () => {}); // never answers
+  await page.goto(adminUrl, { waitUntil: 'domcontentloaded' });
+  await page.fill('#f-token', 'pass');
+  await page.click('#btn-connect');
+  await expect(page.locator('#btn-connect')).toHaveText('Signing in…');
+  await page.clock.runFor(21000);
+  await expect(page.locator('#login-error')).toContainText('did not answer');
+  await expect(page.locator('#btn-connect')).toHaveText('Sign in');
+});

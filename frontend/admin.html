@@ -19,11 +19,11 @@
 <!-- LOGIN -->
 <div id="login-overlay">
   <div class="login-card">
-    <h1><img src="icons/leadvyne-mark.png" alt="">Leadvyne <span class="login-tag">Admin</span></h1>
-    <p>Sign in with your admin account. Owners can still use the master passcode: leave the email empty.</p>
+    <h1><img src="icons/leadvyne-mark.png" alt="" onerror="this.style.display='none'">Leadvyne <span class="login-tag">Admin</span></h1>
+    <p>Sign in with your admin account email. For the master passcode, leave the email empty.</p>
     <div class="form-group">
       <label for="f-email">Email</label>
-      <input type="email" id="f-email" placeholder="you@leadvyne.com" autocomplete="username">
+      <input type="text" inputmode="email" id="f-email" placeholder="you@leadvyne.com (empty for the master passcode)" autocomplete="username" autocapitalize="off" spellcheck="false">
     </div>
     <div class="form-group">
       <label for="f-token" id="f-token-label">Password</label>
@@ -37,7 +37,7 @@
 <div id="app" class="app">
 <!-- SIDEBAR -->
 <aside id="sidebar" class="sidebar" aria-label="Admin navigation">
-  <div class="sb-brand"><img src="icons/leadvyne-mark.png" alt=""><span>Leadvyne</span><span class="sb-tag">Admin</span></div>
+  <div class="sb-brand"><img src="icons/leadvyne-mark.png" alt="" onerror="this.style.display='none'"><span>Leadvyne</span><span class="sb-tag">Admin</span></div>
   <nav class="sb-nav">
     <button class="nav-item" id="nav-overview" data-page="overview" data-icon="home">Overview</button>
     <button class="nav-item" id="nav-attention" data-page="attention" data-icon="alert">Needs attention <span class="nav-badge" id="nav-attention-count"></span></button>
@@ -460,6 +460,21 @@
 <script src="admin-users.js"></script>
 <script src="admin-table.js"></script>
 <script src="admin-pages.js"></script>
+<script>
+// If any admin script failed to load (an old or partial deploy, a blocked file), the page would sit
+// there with a Sign in button that does nothing. Say which file is missing instead.
+(function () {
+  var parts = { 'admin-ui.js': typeof uiGo, 'admin-core.js': typeof adminSignIn, 'admin-users.js': typeof auBulk, 'admin-table.js': typeof ctSorted, 'admin-pages.js': typeof apBilling };
+  var missing = Object.keys(parts).filter(function (k) { return parts[k] !== 'function'; });
+  if (!missing.length) return;
+  var msg = 'The admin page did not load completely (missing: ' + missing.join(', ') + '). Reload with Ctrl+Shift+R. If this keeps happening, the website needs redeploying so every admin file is on the server.';
+  var err = document.getElementById('login-error'), btn = document.getElementById('btn-connect');
+  function show() { err.textContent = msg; err.style.display = 'block'; }
+  show();
+  if (typeof adminSignIn !== 'function') btn.addEventListener('click', show);
+  if (window.console) console.error('[admin] ' + msg);
+})();
+</script>
 <script>if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catch(()=>{});}</script>
 </body>
 </html>

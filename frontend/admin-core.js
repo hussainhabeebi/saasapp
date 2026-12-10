@@ -81,7 +81,10 @@ const billingTbody = document.getElementById('billing-tbody');
 // Both are checked by the Worker (admin-console.js); only the signed session token is kept here.
 let adminMe = null;
 async function adminSignIn() {
-  const email = document.getElementById('f-email').value.trim();
+  // Admin accounts sign in with an email. Anything else in that box ("admin", a name) means the
+  // master passcode, which has no username.
+  const typed = document.getElementById('f-email').value.trim();
+  const email = typed.includes('@') ? typed : '';
   const secret = document.getElementById('f-token').value;
   const errEl = document.getElementById('login-error');
   errEl.style.display = 'none';
@@ -93,12 +96,21 @@ async function adminSignIn() {
   const btn = document.getElementById('btn-connect');
   btn.disabled = true; btn.textContent = 'Signing in…';
   try {
-    const res = await fetch(`${CONFIG.WORKER_BASE}/admin/login`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(email ? { email, password: secret } : { passcode: secret }),
-    });
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 20000);
+    let res;
+    try {
+      res = await fetch(`${CONFIG.WORKER_BASE}/admin/login`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctl.signal,
+        body: JSON.stringify(email ? { email, password: secret } : { passcode: secret }),
+      });
+    } catch (e) {
+      throw new Error(e.name === 'AbortError' ? 'The server did not answer in 20 seconds. Check your connection and try again.' : 'Could not reach the server. Check your connection and try again.');
+    } finally { clearTimeout(timer); }
     const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.session_token) throw new Error(data.error || `HTTP ${res.status}`);
+    if (!res.ok || !data.session_token) {
+      const why = data.error || `HTTP ${res.status}`;
+      throw new Error(res.status === 401 && !email ? `${why} (master passcode sign-in: the email box was left empty or had no @)` : why);
+    }
     adminSessionToken = data.session_token;
     sessionStorage.setItem('lv_admin_session', adminSessionToken);
     if (email) localStorage.setItem('lv_admin_email', email); else localStorage.removeItem('lv_admin_email');
