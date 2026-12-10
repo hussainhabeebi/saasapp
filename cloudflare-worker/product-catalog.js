@@ -146,6 +146,57 @@ function pcCardSections(item){
 export function pcItemCard(item){
   return pcCardSections(item).join('\n\n');
 }
+
+// What the bot sends first when a customer names an item: a short, human summary — name, price,
+// a few short lines (about 5 words each) and up to 3 highlights — never the full feature /
+// included / not-included lists. Those go only when the customer asks (pcWantsDetails).
+const PC_SUMMARY_WORDS_PER_LINE=5;
+const PC_SUMMARY_MAX_WORDS=20;
+const PC_HIGHLIGHT_MAX_WORDS=6;
+function pcShortLines(text,{perLine=PC_SUMMARY_WORDS_PER_LINE,maxWords=PC_SUMMARY_MAX_WORDS}={}){
+  const words=line(text,2000).split(' ').filter(Boolean);
+  if(!words.length) return [];
+  const cut=words.length>maxWords;
+  const kept=words.slice(0,maxWords);
+  if(cut) kept[kept.length-1]=kept[kept.length-1].replace(/[,;:.!?-]+$/,'')+'…';
+  const out=[];
+  for(let i=0;i<kept.length;i+=perLine) out.push(kept.slice(i,i+perLine).join(' '));
+  // A last line of one word reads oddly — fold it into the line before.
+  if(out.length>1&&!out[out.length-1].includes(' ')) out.splice(-2,2,`${out[out.length-2]} ${out[out.length-1]}`);
+  return out;
+}
+const pcShortPhrase=(v,max=PC_HIGHLIGHT_MAX_WORDS)=>{
+  // "Qualifies leads automatically: asks destination…" → the part before the colon / dash.
+  const t=line(v,300),head=t.split(/:\s| [—–-] /)[0];
+  const w=(head.split(' ').length>=2?head:t).split(' ').filter(Boolean);
+  return w.length>max?`${w.slice(0,max).join(' ').replace(/[,;:.!?-]+$/,'')}…`:w.join(' ');
+};
+// The first sentence of the details, when the item has no short description.
+const pcFirstSentence=v=>{ const t=line(v,600); const m=t.match(/^.+?[.!?](?=\s|$)/); return m?m[0]:t; };
+export function pcHasMoreDetails(item){
+  const desc=line(item?.short_description,300)||pcFirstSentence(item?.details);
+  return !!(line(item?.details,6000)&&line(item?.details,6000)!==desc)||pcList(item?.features).length>3
+    ||pcList(item?.inclusions).length>0||pcList(item?.exclusions).length>0
+    ||pcShortLines(desc,{maxWords:1e6}).length>pcShortLines(desc).length;
+}
+export function pcItemSummary(item){
+  const out=[`${item?.kind==='service'?'🛠️':'📦'} *${line(item?.name,120)}*`];
+  const price=pcPriceText(item);
+  if(price) out.push(`💰 ${price}`);
+  const desc=pcShortLines(line(item?.short_description,300)||pcFirstSentence(item?.details));
+  if(desc.length) out.push('',...desc);
+  const feats=pcList(item?.features).slice(0,3).map(f=>pcShortPhrase(f)).filter(Boolean);
+  if(feats.length) out.push('',...feats.map(f=>`✔️ ${f}`));
+  if(pcHasMoreDetails(item)) out.push('','Want the full details?','Just reply *details* 😊');
+  return out.join('\n').replace(/\n{3,}/g,'\n\n').trim();
+}
+// Is the customer asking for an item's full details / features / what's included?
+export function pcWantsDetails(text){
+  const t=` ${norm(text)} `;
+  if(!t.trim()) return false;
+  return /\b(details?|features?|specs?|specifications?|inclusions?|exclusions?|included|include|includes|excluded|full info|more info|more information|tell me more|know more|explain|what s in it|what all|whats included|what is included|what s included|scope)\b/.test(t);
+}
+
 // The card as WhatsApp messages: one message when it fits WhatsApp's text limit; otherwise one
 // message per section (header, details, highlights, included, not included), and a section that is
 // itself too long is split further at paragraph / line / sentence breaks.
@@ -179,7 +230,8 @@ export function pcVideoLinkText(item,url){
 export function pcContextBlock(items,{max=60}={}){
   const list=(items||[]).filter(i=>i&&i.status!=='inactive'&&line(i.name,120)).slice(0,max);
   if(!list.length) return '';
-  const lines=['\n\n## VERIFIED PRODUCTS & SERVICES (use ONLY these facts for names, details and prices — never invent an item, feature or price that is not listed. When an item is named, its details, photos and any voice note or brochure are sent to the customer automatically, so keep your own reply short and don\'t paste the full details again)'];
+  const lines=['\n\n## VERIFIED PRODUCTS & SERVICES (use ONLY these facts for names, details and prices — never invent an item, feature or price that is not listed. When an item is named, its details, photos and any voice note or brochure are sent to the customer automatically, so keep your own reply short and don\'t paste the full details again)',
+    'Talk like a person on WhatsApp, not a brochure: a short summary in 2–4 short lines of about 4–6 words each, no long bullet lists. Do NOT list an item\'s highlights, what\'s included or what\'s not included unless the customer asks for them — when they ask, the full details card is sent automatically (except items marked "Auto-send: off": for those, give the details yourself, still in short lines).'];
   for(const k of PC_KINDS){
     const group=list.filter(i=>(i.kind||'product')===k);
     if(!group.length) continue;
@@ -196,6 +248,7 @@ export function pcContextBlock(items,{max=60}={}){
       if(inc.length) l+=` | Included: ${inc.join('; ')}`;
       if(exc.length) l+=` | NOT included: ${exc.join('; ')}`;
       if(i.details) l+=` | Details: ${line(i.details,500)}`;
+      if(i.auto_send===0) l+=' | Auto-send: off';
       lines.push(l);
     }
   }

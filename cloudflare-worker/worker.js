@@ -67,7 +67,7 @@ import {upOn} from './umrah-pro.js';
 import {TCRM_APP_SENDER,travelCrmOn,travelCrmTripsOn,travelCrmNumbers,travelCrmTripStatusProcessClient,travelCrmProcessEchoes,travelCrmSettingsView,travelCrmSettingsPatch,travelCrmDetect,travelCrmMergeDetection,travelCrmDetectHistory,travelCrmParseTrips} from './travel-crm.js';
 import {taAiItinerary} from './travel-ai-itinerary.js';
 import {hospAiList,HOSP_AI_BROCHURE_MAX,hospAiAgencyPriceHint,hospAiBrochurePhotoList,hospAiBrochurePdfName,hospAiPrice,hospAiPriceLine,hospAiPriceHint,HOSP_AI_PRICE_FOOTNOTE,hospAiParseId,hospAiAgencyProperty,hospAiAgencyRooms,hospAiItinerary,hospAiNights,hospAiDate,hospAiCheckOut,hospAiPhotos,hospAiStayPkg,hospAiStayFacts,hospAiPdfName,HOSP_AI_FOOTNOTE} from './hospitality-ai-itinerary.js';
-import {PC_IMAGE_FIELDS,PC_MEDIA_RESEND_WINDOW_MS,pcVideoLinkText,pcIsOn,pcCleanItem,pcPhotos,pcFindItemsInText,pcItemCard,pcItemCardMessages,pcMediaPlan,pcContextBlock,pcTranscript,pcSelection,pcProposalDraft,pcCleanProposal,pcProposalTotals,pcProposalPdfName,pcBuildProposalPdf,pcCleanCustomer,pcProposalStatus,pcProposalRef,pcProposalValidUntil,PC_PROPOSAL_STATUSES,PC_PROPOSAL_TEMPLATE,pcProposalTemplateParams,pcProposalTemplateText,pcShareToken,pcIsPreviewBot} from './product-catalog.js';
+import {PC_IMAGE_FIELDS,PC_MEDIA_RESEND_WINDOW_MS,pcVideoLinkText,pcIsOn,pcCleanItem,pcPhotos,pcFindItemsInText,pcItemCard,pcItemCardMessages,pcItemSummary,pcWantsDetails,pcMediaPlan,pcContextBlock,pcTranscript,pcSelection,pcProposalDraft,pcCleanProposal,pcProposalTotals,pcProposalPdfName,pcBuildProposalPdf,pcCleanCustomer,pcProposalStatus,pcProposalRef,pcProposalValidUntil,PC_PROPOSAL_STATUSES,PC_PROPOSAL_TEMPLATE,pcProposalTemplateParams,pcProposalTemplateText,pcShareToken,pcIsPreviewBot} from './product-catalog.js';
 import {ppIsOn,PP_DOC_TYPES,PP_MAX_DOCS,ppCleanProfile,ppCleanDocument,ppDocStatus,ppRemindersDue,ppTravelCheck,ppNextOccurrence,ppAge,ppMask,ppFullName,ppPhoneKey,ppToday,ppDaysBetween,ppReminderMessage,ppDigestHtml} from './passenger-profiles.js';
 import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource,bcFindInventedContact,bcStripInvented,bcCorrection,bcContactCard,bcLogoForPages,bcLogoForPdf,bcIsContactRequest,bcContactAskOnly,bcContactReply} from './business-contacts.js';
 import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
@@ -29028,8 +29028,8 @@ async function handleCatalogProposals(request,env){
   return json({proposals});
 }
 
-// Bot: the customer named a catalogue item → its details card, then photos, voice note and
-// brochure, at most once per (lead, item) per PC_MEDIA_RESEND_WINDOW_MS. Items with auto-send off
+// Bot: the customer named a catalogue item → a short summary (the full details card only when they
+// ask for details), then photos, voice note and brochure, at most once per (lead, item) per PC_MEDIA_RESEND_WINDOW_MS. Items with auto-send off
 // are only answered from the AI context.
 async function engineMaybeSendCatalogItems(env,c,clientId,convId,leadId,userText){
   if(!pcIsOn(c)||!userText||!leadId||!convId) return;
@@ -29038,19 +29038,31 @@ async function engineMaybeSendCatalogItems(env,c,clientId,convId,leadId,userText
     const items=(await pcItemsFor(env,clientId,{activeOnly:true})).filter(i=>i.auto_send!==0);
     if(!items.length) return;
     const named=pcFindItemsInText(items,userText);
-    if(!named.length) return;
+    const wantsDetails=pcWantsDetails(userText);
     const cutoff=new Date(Date.now()-PC_MEDIA_RESEND_WINDOW_MS).toISOString();
+    const sendText=async text=>{
+      await hospitalityChatwootText(c,convId,text);
+      await d1InsertLeadMessage(env,leadId,clientId,{role:'assistant',content:text,ts:new Date().toISOString(),sender_type:'bot'}).catch(()=>{});
+    };
+    // Full details (highlights, included, not included) only when the customer asks for them.
+    // Over WhatsApp's text limit the card goes as one message per section, never clipped.
+    const sendFull=async item=>{ for(const part of pcItemCardMessages(item)) await sendText(part); };
+    if(!named.length){
+      // "Details please" with no item named → the item this lead was last shown today.
+      if(!wantsDetails) return;
+      const last=await env.DB.prepare(`SELECT item_id FROM pc_media_sent WHERE lead_id=? AND sent_at>? ORDER BY sent_at DESC LIMIT 1`).bind(Number(leadId),cutoff).first();
+      const item=last&&items.find(i=>i.id===last.item_id);
+      if(item) await sendFull(item);
+      return;
+    }
     for(const item of named){
       const already=await env.DB.prepare(`SELECT 1 AS x FROM pc_media_sent WHERE lead_id=? AND item_id=? AND sent_at>?`).bind(Number(leadId),item.id,cutoff).first();
-      if(already) continue;
+      if(already){ if(wantsDetails) await sendFull(item); continue; }
       // Claim first, so a webhook redelivery of the same message can't send it twice.
       await env.DB.prepare(`INSERT INTO pc_media_sent (client_id,lead_id,item_id,sent_at) VALUES (?,?,?,?) ON CONFLICT(lead_id,item_id) DO UPDATE SET sent_at=excluded.sent_at`)
         .bind(Number(clientId),Number(leadId),item.id,new Date().toISOString()).run();
-      // Over WhatsApp's text limit the card goes as one message per section, never clipped.
-      for(const part of pcItemCardMessages(item)){
-        await hospitalityChatwootText(c,convId,part);
-        await d1InsertLeadMessage(env,leadId,clientId,{role:'assistant',content:part,ts:new Date().toISOString(),sender_type:'bot'}).catch(()=>{});
-      }
+      // First mention: a short, human summary; the full card only if they asked for details.
+      if(wantsDetails) await sendFull(item); else await sendText(pcItemSummary(item));
       for(const m of pcMediaPlan(item)){
         // Video: a Drive file goes as a playable WhatsApp video when it's within WhatsApp's 16 MB;
         // a YouTube/other link, or a Drive video too large to attach, goes as a link to watch.
