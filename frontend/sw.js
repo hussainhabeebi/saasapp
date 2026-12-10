@@ -57,10 +57,31 @@ async function notify(msg) {
   const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
   wins.forEach(w => { try { w.postMessage(msg); } catch (e) {} });
 }
+// "New version" goes only to the windows showing the page that changed (path = its shell path), so
+// a Chats or store-screen deploy no longer pops the dashboard's banner, and the reverse.
+// newClientId: the page being opened right now (a navigation's resultingClientId). It isn't in
+// matchAll until it has loaded — before, the message went to the page being replaced and was lost —
+// so it is waited for (up to 10 s) and told directly.
+async function notifyPageChanged(path, newClientId = '') {
+  const msg = { type: 'lv-update', page: path };
+  const told = new Set();
+  const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  wins.forEach(w => {
+    let p = '';
+    try { p = shellPathOf(new URL(w.url).pathname); } catch (e) {}
+    if (p === path) { try { w.postMessage(msg); told.add(w.id); } catch (e) {} }
+  });
+  if (!newClientId || told.has(newClientId)) return;
+  for (let i = 0; i < 40; i++) {
+    const cl = await self.clients.get(newClientId).catch(() => null);
+    if (cl) { try { cl.postMessage(msg); } catch (e) {} return; }
+    await new Promise(r => setTimeout(r, 250));
+  }
+}
 // Fetch the shell pages and everything they load into SHELL. Says so when a page changed.
 async function warmShell({ announce = false } = {}) {
   const c = await caches.open(SHELL);
-  let changed = false;
+  const changed = [];
   // Always m.html and Chats; the dashboard only if this device has it already (a PC that opened it).
   const pages = [];
   for (const p of SHELL_PAGES) if (SHELL_PRECACHE.includes(p) || await c.match(abs(p))) pages.push(p);
@@ -70,20 +91,20 @@ async function warmShell({ announce = false } = {}) {
       if (!res.ok) continue;
       const html = await res.clone().text();
       const old = await c.match(abs(p));
-      if (old && (await old.text()) !== html) changed = true;
+      if (old && (await old.text()) !== html) changed.push(p);
       await c.put(abs(p), res);
       await Promise.all(assetsOf(html, abs(p)).map(u => c.match(u).then(hit => hit || fetch(u).then(r => r.ok && c.put(u, r))).catch(() => {})));
     } catch (e) {}
   }
   await Promise.all(SHELL_EXTRA.map(p => c.match(abs(p)).then(hit => hit || fetch(abs(p)).then(r => r.ok && c.put(abs(p), r))).catch(() => {})));
-  if (changed && announce) await notify({ type: 'lv-update' });
-  return changed;
+  if (announce) for (const p of changed) await notifyPageChanged(p);
+  return changed.length > 0;
 }
 
 self.addEventListener('install', e => {
   e.waitUntil(Promise.all([
     caches.open(CACHE).then(c => c.addAll([OFFLINE_URL]).catch(() => {})),
-    warmShell().catch(() => {}),
+    warmShell({ announce: true }).catch(() => {}),
   ]));
   self.skipWaiting();
 });
@@ -158,20 +179,22 @@ async function shellRead(e, req, key) {
   // Read the kept page now: once it is handed to the browser its body is used and can't be cloned,
   // which used to throw here and stop the new version from ever being saved.
   const oldText = key && cached ? cached.clone().text().catch(() => null) : Promise.resolve(null);
+  let saved = Promise.resolve();
   const net = fetch(req).then(res => {
     if (res.ok && res.type !== 'opaque') {
-      if (key) res.clone().text().then(async html => {
+      if (key) saved = res.clone().text().then(async html => {
         const old = await oldText;
         // The body is already decoded: keep only the type (a copied Content-Encoding would corrupt it).
         await c.put(key, new Response(html, { headers: { 'Content-Type': res.headers.get('content-type') || 'text/html; charset=utf-8' } }));
-        if (old !== null && old !== html) notify({ type: 'lv-update' });
+        if (old !== null && old !== html) await notifyPageChanged(new URL(key).pathname, e.resultingClientId || '');
         assetsOf(html, key).forEach(u => c.match(u).then(hit => hit || fetch(u).then(r => r.ok && c.put(u, r))).catch(() => {}));
       }).catch(() => {});
       else c.put(req, res.clone()).catch(() => {});
     }
     return res;
   });
-  if (cached) { e.waitUntil(net.catch(() => {})); return cached; }
+  // Keep the worker alive until the new copy is saved and the page has been told about it.
+  if (cached) { e.waitUntil(net.then(() => saved).catch(() => {})); return cached; }
   return net.catch(() => (key ? caches.match(OFFLINE_URL) : Response.error()));
 }
 
