@@ -19,6 +19,7 @@
   const ST={draft:['Draft in chat','warn'],pending:['New','info'],received:['Confirmed','info'],processing:['Packing','info'],
     shipped:['Shipped','ship'],delivered:['Delivered','ok'],cancelled:['Cancelled','bad']};
   let orders=[], products=[], byPhone={}, storeRec=null, cmFilter='', loadedAt=0, loading=null;
+  const memo=new Map(), latestMemo=new Map();   // phone → key, key → latest order (see latest())
 
   /* ── data ── */
   const num=v=>{ const n=parseFloat(v); return isNaN(n)?0:n; };
@@ -29,7 +30,7 @@
     catch(_){ return (cur||'₹')+' '+Math.round(num(v)).toLocaleString('en-IN'); }
   }
   function index(){
-    byPhone={};
+    byPhone={}; latestMemo.clear();
     for(const o of orders){ const k=pk(o.customer_phone); if(k) (byPhone[k]=byPhone[k]||[]).push(o); }
     for(const k in byPhone) byPhone[k].sort((a,b)=>ts(b)-ts(a));
   }
@@ -60,8 +61,11 @@
     return loading;
   }
 
-  const leadOrders=l=>byPhone[pk(l?.Phone)]||[];
-  const latest=l=>{ const list=leadOrders(l); return list.find(o=>st(o)!=='cancelled')||list[0]||null; };
+  // Per-phone memo: the list's counts run these over every chat on each render.
+  const keyOf=l=>{ const p=String(l?.Phone??''); let k=memo.get(p); if(k===undefined){ k=pk(p); memo.set(p,k); } return k; };
+  const leadOrders=l=>byPhone[keyOf(l)]||[];
+  const latest=l=>{ const k=keyOf(l); if(latestMemo.has(k)) return latestMemo.get(k);
+    const list=byPhone[k]||[]; const o=list.find(x=>st(x)!=='cancelled')||list[0]||null; latestMemo.set(k,o); return o; };
 
   /* ── styles ── */
   const css=document.createElement('style');

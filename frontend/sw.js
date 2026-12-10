@@ -151,36 +151,17 @@ async function apiRead(e, req) {
   const first = await Promise.race([net.catch(() => null), slow]);
   return first || offlineCopy(cached);
 }
-const NETWORK_FIRST_PAGES = ['/chats.html', '/dashboard.html', '/ecom.html'], NAV_WAIT_MS = 4000;
-// Network first for a shell page, with the kept copy as the fallback (down, an error, or slower
-// than NAV_WAIT_MS). The fresh page replaces the kept copy, and its files are fetched in the background.
-async function shellFresh(e, req, key) {
-  const c = await caches.open(SHELL);
-  const cached = await c.match(key, { ignoreSearch: true });
-  const net = fetch(req).then(res => {
-    if (res.ok && res.type !== 'opaque') {
-      e.waitUntil(res.clone().text().then(async html => {
-        await c.put(key, new Response(html, { headers: { 'Content-Type': res.headers.get('content-type') || 'text/html; charset=utf-8' } }));
-        await Promise.all(assetsOf(html, key).map(u => c.match(u).then(hit => hit || fetch(u).then(r => r.ok && c.put(u, r))).catch(() => {})));
-      }).catch(() => {}));
-    }
-    return res;
-  });
-  if (!cached) return net.catch(() => caches.match(OFFLINE_URL));
-  const slow = new Promise(r => setTimeout(() => r(null), NAV_WAIT_MS));
-  const first = await Promise.race([net.then(r => (r.ok ? r : null)).catch(() => null), slow]);
-  if (first) return first;
-  e.waitUntil(net.catch(() => {}));
-  return cached;
-}
 // Cache first, refreshed in the background (the light app's files).
 async function shellRead(e, req, key) {
   const c = await caches.open(SHELL);
   const cached = await c.match(key || req, { ignoreSearch: !!key });
+  // Read the kept page now: once it is handed to the browser its body is used and can't be cloned,
+  // which used to throw here and stop the new version from ever being saved.
+  const oldText = key && cached ? cached.clone().text().catch(() => null) : Promise.resolve(null);
   const net = fetch(req).then(res => {
     if (res.ok && res.type !== 'opaque') {
       if (key) res.clone().text().then(async html => {
-        const old = cached ? await cached.clone().text() : null;
+        const old = await oldText;
         // The body is already decoded: keep only the type (a copied Content-Encoding would corrupt it).
         await c.put(key, new Response(html, { headers: { 'Content-Type': res.headers.get('content-type') || 'text/html; charset=utf-8' } }));
         if (old !== null && old !== html) notify({ type: 'lv-update' });
@@ -202,10 +183,9 @@ self.addEventListener('fetch', e => {
   if (req.mode === 'navigate') {
     if (url.origin === self.location.origin && isShellPath(url.pathname)) {
       const key = abs(shellPathOf(url.pathname));
-      // The PC pages (dashboard, Chats, store screens) open from the network first so a deploy shows
-      // on the next load — cache-first kept the old Chats inside the new dashboard until a second
-      // refresh. The kept copy still opens them when the network is down or slow (NAV_WAIT_MS).
-      e.respondWith(NETWORK_FIRST_PAGES.includes(shellPathOf(url.pathname)) ? shellFresh(e, req, key) : shellRead(e, req, key));
+      // From the device at once; the new version downloads in the background and open pages get
+      // {type:'lv-update'} (an idle Chats reloads itself on it, the dashboard offers a refresh).
+      e.respondWith(shellRead(e, req, key));
       return;
     }
     e.respondWith(

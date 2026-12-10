@@ -2707,7 +2707,12 @@ $('list').addEventListener('scroll',()=>requestAnimationFrame(paintList),{passiv
 $('list').addEventListener('contextmenu',e=>{const row=e.target.closest('.contact');if(!row||!V2)return;e.preventDefault();rowMenu(row.dataset.id,e.clientX,e.clientY)});
 {let lp=null;$('list').addEventListener('touchstart',e=>{const row=e.target.closest('.contact');if(!row||!V2)return;const p=e.touches[0];lp=setTimeout(()=>{lp=null;navigator.vibrate?.(15);rowMenu(row.dataset.id,p.clientX,p.clientY)},500)},{passive:true});['touchend','touchmove','touchcancel'].forEach(ev=>$('list').addEventListener(ev,()=>{clearTimeout(lp)},{passive:true}))}
 boot();
-if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+if('serviceWorker'in navigator){navigator.serviceWorker.register('sw.js').catch(()=>{});
+ // Chats opens instantly from the copy on this device; when a newer version has just been downloaded
+ // (lv-update), reload into it at once if nobody is typing or recording, else when the tab is next hidden.
+ let lvUpd=false;const lvIdle=()=>!rec&&!String($('msg')?.value||'').trim();const lvGo=()=>{if(lvUpd&&lvIdle()){lvUpd=false;location.reload()}};
+ navigator.serviceWorker.addEventListener('message',e=>{if(e.data?.type==='lv-update'){lvUpd=true;lvGo()}});
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)lvGo()});}
 </script>
 <script src="inbox-pro-ui.js?v=7"></script>
 <script src="inbox-pro-chats.js?v=1"></script>
