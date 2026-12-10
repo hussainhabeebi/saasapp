@@ -243,3 +243,19 @@ test('Module tables & client settings: shows each table\'s state, copies client 
   expect(steps).toBe(3);
 });
 
+
+test('Duplicates: lists accounts with the same customer twice and merges one account on request', async ({ page }) => {
+  let merged = null;
+  await login(page, (p, body) => {
+    if (p !== '/admin/leads/duplicates') return null;
+    if (body) { merged = body; return { json: { ok: true, merged: 2, errors: [] } }; }
+    return { json: { ok: true, total: merged ? 0 : 2, clients: merged ? [] : [{ client_id: 1, client_name: 'Moulavi Travels', groups: 2, leads: 2, sample: [{ key: '9744250000', primary: 42, dups: [10000618] }] }] } };
+  });
+  await page.locator('#nav-tools').click();
+  await page.locator('#cl-dups').click();
+  await expect(page.locator('#dup-sum')).toContainText('2 duplicate lead(s) in 1 account(s)');
+  await expect(page.locator('#health-modal-body')).toContainText('keep #42, merge #10000618');
+  await page.locator('[data-merge="1"]').click();
+  await expect.poll(() => merged).toEqual({ client_id: 1 });
+  await expect(page.locator('#dup-sum')).toContainText('No duplicate leads');
+});

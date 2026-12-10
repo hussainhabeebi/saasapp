@@ -637,6 +637,32 @@ async function openStorageModal() {
   });
 }
 document.getElementById('cl-storage').addEventListener('click', openStorageModal);
+// ── Duplicate leads — leads of one account sharing a phone (worker lead-merge.js). Merged
+// automatically every 15 minutes; here: how many there are now, and merge them at once.
+async function openDupsModal() {
+  healthModalId = null;
+  document.getElementById('health-modal-title').textContent = 'Duplicate leads — one customer, one chat';
+  const body = document.getElementById('health-modal-body');
+  body.innerHTML = '<p class="muted">Checking every account…</p>';
+  healthOverlay.classList.remove('hidden');
+  let d;
+  try { d = await adminApi('/admin/leads/duplicates'); } catch (e) { body.innerHTML = `<p class="muted">Could not check: ${escHtml(e.message)}</p>`; return; }
+  body.innerHTML = `
+    <div class="check-row ${d.total ? 'warn' : 'ok'}" id="dup-sum"><span>${d.total ? '⚠️' : '✅'}</span><div class="check-main"><b>${d.total ? `${d.total} duplicate lead(s) in ${d.clients.length} account(s)` : 'No duplicate leads'}</b>
+      <div class="muted small">Same WhatsApp number twice in one account. Merged automatically every 15 minutes: the older lead is kept, chats, notes, tags and call logs move onto it, and the other is saved in the merge log before it's removed.</div></div></div>
+    ${d.clients.map((c) => `<div class="check-row warn"><span>🔗</span><div class="check-main"><b>${escHtml(c.client_name || 'Client')} (#${c.client_id})</b> <span class="check-meta">${c.leads} duplicate(s)</span>
+      <div class="muted small">${c.sample.map((g) => `…${escHtml(g.key.slice(-4))}: keep #${g.primary}, merge #${g.dups.join(', #')}`).join(' · ')}</div></div>
+      <button class="btn-mini" data-merge="${c.client_id}">Merge now</button></div>`).join('')}
+    ${d.total ? '<div class="filter-bar" style="margin-top:.6rem"><button class="btn-mini primary" id="dup-all">Merge all now</button></div>' : ''}`;
+  const run = async (payload, btn) => {
+    btn.disabled = true; btn.textContent = 'Merging…';
+    try { const r = await adminApi('/admin/leads/duplicates', { method: 'POST', body: payload }); showToast(`Merged ${r.merged} lead(s)${r.errors?.length ? ` · ${r.errors.length} left (see log)` : ''}`); if (r.errors?.length) console.warn('merge', r.errors); openDupsModal(); }
+    catch (e) { showToast(e.message, 'error'); btn.disabled = false; btn.textContent = 'Merge now'; }
+  };
+  body.querySelectorAll('[data-merge]').forEach((b) => b.addEventListener('click', () => run({ client_id: Number(b.dataset.merge) }, b)));
+  document.getElementById('dup-all')?.addEventListener('click', (e) => { if (confirm('Merge every duplicate lead in every account now?')) run({}, e.target); });
+}
+document.getElementById('cl-dups').addEventListener('click', openDupsModal);
 // ── ⚡ Fast Leads — every account's leads copied to D1 (rolled out automatically, 20 accounts at a
 // time, every 15 minutes) and the queue of copies to NocoDB. Backend: /admin/leads-d1-overview,
 // /admin/leads-d1-action (handleAdminLeadsD1Action in worker.js).

@@ -977,6 +977,38 @@ export async function ldFindLocal(env, clientId, phone){
     return o||null;
   }catch(e){ return null; }
 }
+// Any lead of this account in D1 whose phone ends with the same 10 digits, whatever its format
+// ("+91 97442 50000", "919744250000", "09744250000") — the bot's lookup was exact, so a different
+// format looked like a new customer and a second lead was made (2026-12-10). The older NocoDB lead
+// wins over a D1-created one. null when D1 has none.
+export async function ldFindByPhoneTail(env, clientId, phone){
+  const tail=String(phone||'').replace(/\D/g,'').slice(-10);
+  if(!env?.DB || tail.length<8 || /^ig:/i.test(String(phone||''))) return null;
+  try{
+    await ldEnsure(env);
+    const norm=`replace(replace(replace(replace(replace(replace(COALESCE(phone,''),' ',''),'-',''),'+',''),'(',''),')',''),'.','')`;
+    const row=await env.DB.prepare(`SELECT id, data_json, has_big FROM leads_d1 WHERE client_id=? AND ${norm} LIKE ? ORDER BY (id>=${LD_ID_BASE}), id LIMIT 1`)
+      .bind(Number(clientId)||0, '%'+tail).first();
+    if(!row) return null;
+    const [o]=await loadRows(env, [row]);
+    return o||null;
+  }catch(e){ return null; }
+}
+// Removes a lead merged into another (lead-merge.js): its D1 copy and outbox, and NocoDB's copy —
+// unless that NocoDB record is one of `keep` (a D1 lead linked to the kept lead's NocoDB record
+// must not take it with it).
+export async function ldRemoveLead(env, deps, id, keep=[]){
+  await ldEnsure(env);
+  const row=await env.DB.prepare(`SELECT id, origin, pushed_at, nc_id FROM leads_d1 WHERE id=?`).bind(Number(id)).first().catch(()=>null);
+  const ncId=!row ? Number(id) : row.origin!=='d1' ? Number(id) : Number(row.nc_id)||(row.pushed_at?Number(id):0);
+  const keepSet=new Set(keep.map(Number).filter(Boolean));
+  if(ncId && !keepSet.has(ncId)){
+    const r=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records`, {method:'DELETE', body:[{Id:ncId}]}).catch(()=>null);
+    if(!r || (!r.ok && r.status!==404)) throw new Error(`NocoDB didn't remove lead ${ncId} (${r?r.status:'no answer'}) — tried again next run`);
+  }
+  await deleteLocal(env, [Number(id)]);
+}
+
 // One D1-created lead → NocoDB. {ok} | {retry, err} | {err} (for good).
 async function ldPushCreate(env, deps, e){
   const cid=String(e.fields.ClientId||e.cid);

@@ -26,6 +26,7 @@ import {FOUR_L_STYLE,FOUR_L_MAX_PHOTOS,fourLProductSizes,fourLAskedSizes,fourLSt
 import {buildHealthReport,healthOverall,healthRecurringIssues,healthCriticalAlerts,healthSummaryLine} from './health-report.js';
 import {OPS_KEEP_DAYS,OPS_WA_REPEAT_MS,OPS_WA_MAX_PER_HOUR,OPS_WA_TEMPLATE,CLIENT_HEALTH_WA_TEMPLATE,opsClientIdOf,opsFingerprint,opsFirstLine,opsTemplateParam,opsAlertText,opsHealthResult,opsDigestText,opsReportDueDay,clientHealthParams,clientHealthText} from './ops-events.js';
 import {storageReport,STORAGE_SAMPLE} from './storage-report.js';
+import {lmFindDuplicates,lmMergeClient,LM_MAX_PER_RUN} from './lead-merge.js';
 import {REL_CRONS,relCronProblems,relReplyTimeResult,relAnsweredResult,relRetryQueueResult,relCronResult,relExternalResult} from './reliability.js';
 import {rzpHandleRoute,logBillingEvent,guessPlanTier,isLegacyPricingClient} from './razorpay-billing.js';
 import {billingPortalHandleRoute} from './billing-portal.js';
@@ -35,7 +36,7 @@ import {shopifySyncHandleRoute,shopifySyncOnWebhook,SHOPIFY_SYNC_WEBHOOK_TOPICS,
 import {shopFlowParse,shopFlowIsGreeting,shopFlowIsTrackRequest,shopFlowOrderNumber,shopFlowIsPurchaseIntent,shopFlowInStock,shopFlowMoney,shopFlowMenuItems,shopFlowFindCategory,shopFlowCategoryProducts,shopFlowFindProduct,shopFlowProductHandle,shopFlowSizeOptions,shopFlowMatchOption,shopFlowCartLink,shopFlowProductCaption,shopFlowPhoneKey,shopFlowOrderSummary,shopFlowCustomerOrders,shopFlowProductId} from './shopify-flow.js';
 import {waShopProcessWebhook,waShopHandleRoute,waShopMaybeSendCatalog,waShopDailySync,waShopLoadClient,waShopOnInbound,WA_SHOP_CONFIG_FIELD,waShopConfig,waShopCheckoutGet,waShopCheckoutSave,waShopGuidedSend,waShopGuidedExplore,waShopGuidedConfirm,waShopGuidedCancel,waShopGuidedShipped,waShopButtonsPayload,WA_SHOP_TAKEN_BY} from './wa-commerce.js';
 import {BSHOP_BUTTONS,babyShopDecide,babyShopText,babyShopStepPrompt,babyShopIsOpen,babyShopItemLines,babyShopMoney} from './ecom-babyshop.js';
-import {chatsV2FillIdentity,chatsV2MarkRecovered,chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd} from './chats-v2.js';
+import {chatsV2FillIdentity,chatsV2MarkRecovered,chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd,chatsV2Preview} from './chats-v2.js';
 import {ipPushToEmails,ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipState,ipMediaUrl,ipPrimaryChanging,ipDirectConvFor,ipNoteSendHealth,ipSendAlert,ipCredsStale} from './inbox-pro.js';
 import {waExplain,waSendError,waErrorJson,waStatusErrorText} from './wa-errors.js';
 // Inbox Pro: answers Chatwoot API calls for Leadvyne-direct WhatsApp conversations (a reserved id
@@ -71,7 +72,7 @@ import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource
 import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
 import {MT_MEDIA_TYPES,mtBuildStandardComponents,mtBuildCarouselComponents,mtBuildSendComponents,mtPreviewText,mtTemplateShape,mtMediaKey,mtMediaKeyValid} from './wa-media-templates.js';
 import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
-import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep,ldCreateLocal,ldFindLocal,ldOverview,ldGetMany,ldUnsentFor,ldFallbackList, ldIsRefusal, ldQueueRefused, ldReviveFailed, ldClearMisses} from './leads-d1.js';
+import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep,ldCreateLocal,ldFindLocal,ldOverview,ldGetMany,ldUnsentFor,ldFallbackList, ldIsRefusal, ldQueueRefused, ldReviveFailed, ldClearMisses, ldFindByPhoneTail, ldRemoveLead} from './leads-d1.js';
 import {plPark,plParkMessage,plDrain,plPendingCount,plPeek} from './pending-leads.js';
 import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLatest} from './nc-read-copy.js';
 import {travelSearch} from './travel-search.js';
@@ -885,6 +886,53 @@ async function handleAdminStorageReport(request, env){
   const rep=storageReport({tables, d1Bytes, errors});
   rep.base=info.base_id;
   return json({ok:true, ...rep});
+}
+
+/* ── Duplicate leads → one (lead-merge.js) ──
+   Every 15 minutes (LEAD_AUTO_MERGE=0 turns it off) and from Admin → Clients → 🔗 Duplicates.
+   The account list is the Worker's copy (cmAll), so it runs while NocoDB is down too. */
+function lmDeps(env){
+  return {
+    getLead:async id=>{ const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${Number(id)}`); return r.ok?await r.json().catch(()=>null):null; },
+    patchLead:async (id, fields)=>{
+      const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:{Id:Number(id), ...fields}});
+      if(!r.ok) throw new Error(`lead ${id} not updated (${r.status})`);
+      await chatsV2ApplyLeadPatch(env, Number(id), fields, {broadcast:engineBroadcastUpdate}).catch(()=>{});
+    },
+    removeLead:(id, keep)=>ldRemoveLead(env, LD_DEPS, id, keep),
+    preview:msg=>chatsV2Preview(msg),
+    broadcast:(cid, payload)=>engineBroadcastUpdate(env, cid, payload).catch(()=>{}),
+  };
+}
+export async function runLeadMergeForAllClients(env){
+  if(String(env.LEAD_AUTO_MERGE||'')==='0' || !env.DB) return {merged:0};
+  let left=LM_MAX_PER_RUN*2, merged=0;
+  for(const c of await cmAll(env)){
+    if(left<=0) break;
+    try{
+      const r=await lmMergeClient(env, lmDeps(env), c.Id, {max:Math.min(LM_MAX_PER_RUN, left), by:'auto'});
+      merged+=r.merged; left-=r.merged;
+      if(r.errors.length) console.error('[lead-merge]', c.Id, r.errors.slice(0, 5).join('; '));
+    }catch(e){ console.error('[lead-merge] client', c.Id, e?.message); }
+  }
+  return {merged};
+}
+// GET /admin/leads/duplicates — every account's duplicate groups; POST {client_id?} merges (one or all).
+async function handleAdminLeadDuplicates(request, env){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  if(request.method==='POST'){
+    const {client_id}=await request.json().catch(()=>({}));
+    const ids=client_id?[Number(client_id)]:(await cmAll(env)).map(c=>c.Id);
+    let merged=0; const errors=[];
+    for(const id of ids){ const r=await lmMergeClient(env, lmDeps(env), id, {max:500, by:'admin'}); merged+=r.merged; errors.push(...r.errors.map(e=>`#${id} ${e}`)); }
+    return json({ok:true, merged, errors:errors.slice(0, 50)});
+  }
+  const out=[];
+  for(const c of await cmAll(env)){
+    const groups=await lmFindDuplicates(env, c.Id);
+    if(groups.length) out.push({client_id:c.Id, client_name:c.client_name||'', groups:groups.length, leads:groups.reduce((s, g)=>s+g.dups.length, 0), sample:groups.slice(0, 5)});
+  }
+  return json({ok:true, clients:out, total:out.reduce((s, x)=>s+x.leads, 0)});
 }
 
 // Admin → Clients → 🔔 Alerts.
@@ -25798,6 +25846,9 @@ export async function engineGetLeadState(env, clientId, phone, identityField='Ph
   lead=scoped?.find(l=>String(l.ClientId)===String(clientId))||null;
   // A lead created in D1 (ncCreateLeadD1) is D1's: found here even before NocoDB has its copy.
   if(!lead && identityField==='Phone') lead=await ldFindLocal(env, clientId, phone);
+  // The same customer with the phone in another format, or a lead NocoDB couldn't be asked about:
+  // matched in D1 by the last 10 digits, never a second lead (lead-merge.js merges older ones).
+  if(!lead && identityField==='Phone') lead=await ldFindByPhoneTail(env, clientId, phone);
   if(lead) isDuplicate=lead.IsDuplicate==='Yes';
   else if(String(env.LEADS_D1_ONLY||'')==='1' && scoped && identityField==='Phone' && env.DB){
     // D1 only: this account's copy said "no lead"; another account having the number comes from D1 too.
@@ -56992,6 +57043,7 @@ export default {
       else if(url.pathname==='/admin/clients/health-run' && request.method==='POST'){ res=await handleAdminClientHealthRun(request, env); }
       else if(url.pathname==='/admin/ops-alerts' && (request.method==='GET'||request.method==='POST')){ res=await handleAdminOpsAlerts(request, env); }
       else if(url.pathname==='/admin/storage-report' && request.method==='GET'){ res=await handleAdminStorageReport(request, env); }
+      else if(url.pathname==='/admin/leads/duplicates' && (request.method==='GET'||request.method==='POST')){ res=await handleAdminLeadDuplicates(request, env); }
       else if(url.pathname==='/admin/clients/delete' && request.method==='POST'){ res=await handleAdminClientDelete(request, env); }
       else if(url.pathname==='/admin/whatsapp/shared-accounts' && request.method==='GET'){ res=await handleAdminWaSharedAccounts(request, env); }
       else if(url.pathname==='/admin/whatsapp/recover' && request.method==='POST'){ res=await handleAdminWaRecover(request, env); }
@@ -57449,6 +57501,8 @@ export default {
     }
     else if(event.cron==='*/15 * * * *'){
       ctx.waitUntil(cronWatchdog(env).catch(e=>console.error('[cron] watchdog', e?.message)));
+      // One customer, one lead: leads that share a phone within an account are merged (lead-merge.js).
+      ctx.waitUntil(runLeadMergeForAllClients(env).catch(e=>reportOpsError(env, 'lead merge', e)));
       // 💬 Travel accounts: payments spotted in WhatsApp chats → waiting for approval (travel-accounts-chat.js).
       ctx.waitUntil(runTravelChatScanForAllClients(env).catch(e=>reportOpsError(env, 'travel chat scan', e)));
       // 🧾 Travel Insights — Fast Leads + WhatsApp messages + quotes → travel_enquiries (D1 → D1, incremental).
