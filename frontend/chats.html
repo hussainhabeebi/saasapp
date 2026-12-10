@@ -727,6 +727,7 @@ async function boot(){
  if(cachedMe)applyMe(cachedMe);
  else{try{await meP}catch(e){if(authFail(e))expired();else offlineWait();return}}
  loadMtgChatCfg();
+ loadStaffVoice();
  // v2: paint the last-seen list from this browser at once, then bootstrap + list + counts in
  // parallel. Any failure in that first round drops back to v1, as if v2 didn't exist.
  loadThreadSnaps();
@@ -2394,7 +2395,26 @@ function rowMenu(id,x,y){
 }
 async function rowAct(id,op,args={}){quickAct(op,args,[id],'Done','Could not update').catch(()=>{})}
 // ── Send & resolve ──
-function openSendMore(btn){openDd(btn,`<button onclick="closeDd();sendMessage()">Send</button><button onclick="closeDd();sendAndResolve()">Send &amp; resolve <small style="margin-left:auto;color:var(--muted)">Ctrl+Enter</small></button><hr><div class="hint">Schedule for later</div><div class="fb-row"><input type="datetime-local" id="schedAt"><button onclick="scheduleDraft()">Schedule</button></div><div class="hint">Sent within 15 minutes of the time you pick.</div>`);const t=new Date(Date.now()+86400e3);t.setHours(9,0,0,0);const v=new Date(t-t.getTimezoneOffset()*60000).toISOString().slice(0,16);$('schedAt').value=v}
+function openSendMore(btn){openDd(btn,`<button onclick="closeDd();sendMessage()">Send</button><button onclick="closeDd();sendAndResolve()">Send &amp; resolve <small style="margin-left:auto;color:var(--muted)">Ctrl+Enter</small></button>${staffVoice?'<button onclick="closeDd();sendAsVoice()">🔊 Send as voice note</button>':''}<hr><div class="hint">Schedule for later</div><div class="fb-row"><input type="datetime-local" id="schedAt"><button onclick="scheduleDraft()">Schedule</button></div><div class="hint">Sent within 15 minutes of the time you pick.</div>`);const t=new Date(Date.now()+86400e3);t.setHours(9,0,0,0);const v=new Date(t-t.getTimezoneOffset()*60000).toISOString().slice(0,16);$('schedAt').value=v}
+// Settings → Voice → 🎛️ "Team can send typed messages as voice notes" (worker POST /voice/synthesize):
+// the typed message becomes a voice note in the bot's voice and goes out like a recorded one.
+let staffVoice=false;
+async function loadStaffVoice(){try{staffVoice=!!(await apiJson(WORKER+'/voice/settings')).staff_voice}catch{staffVoice=false}}
+async function sendAsVoice(){
+ const lead=current,box=$('msg');const text=(box?.value||'').trim();
+ if(!lead||!text){toast('Type the message first');return}
+ if(text.length>500){toast('Voice notes are limited to 500 characters');return}
+ toast('Making the voice note…');
+ try{
+  const r=await fetch(WORKER+'/voice/synthesize',{method:'POST',headers:headers({'Content-Type':'application/json'}),body:JSON.stringify({text})});
+  if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.error||'HTTP '+r.status)}
+  const blob=await r.blob();const stamp=new Date().toISOString().slice(0,19).replace(/[:T]/g,'-');
+  const file=new File([blob],`voice-${stamp}.ogg`,{type:'audio/ogg'});
+  if(current&&String(current.Id)===String(lead.Id)){box.value='';grow(box);updateAction()}
+  saveDraft(lead.Id,'');
+  await sendFileMessage(lead,file,{kind:'voice'});
+ }catch(e){toast('Voice note not made: '+e.message)}
+}
 async function sendAndResolve(){const lead=current;if(!lead||!($('msg').value||'').trim())return;const before=hist(lead).length;await sendMessage();const m=hist(lead)[hist(lead).length-1];if(hist(lead).length>before&&m&&!m._status){try{await act('resolve',{},[lead.Id]);toast('Sent and resolved')}catch(e){toast('Sent, but could not resolve')}}}
 // ── Presence: who else has this chat open / is typing ──
 function wsSend(o){try{if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))}catch{}}

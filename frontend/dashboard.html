@@ -3943,6 +3943,147 @@ const ROLES = {
             <div class="s-note" id="sarvamApiKeyStatus" style="margin-top:10px">Checking configuration…</div>
           </div>
         </div>
+        <!-- 🎛️ Voice options (cloudflare-worker/voice-settings.js). Every switch is a bot_config vx_* key,
+             deleted when off, so nothing changes until the account turns one on. -->
+        <div class="card" id="voiceOptionsCard" style="margin-bottom:14px">
+          <div class="settings-section" style="margin-bottom:0">
+            <div class="s-head">🎛️ Voice options</div>
+            <div class="s-note">Extra switches for voice replies. Every one is off until you turn it on, and each works on its own. Press <b>Save voice options</b> at the bottom.</div>
+            <div class="s-head" style="margin-top:22px;font-size:13px;color:var(--muted)">🔉 How the voice sounds</div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🗣️ Choose the voice and speed</label>
+              <div class="s-note">Pick a female or male voice, a different voice per language, and how fast it speaks. Off = the default female voice at normal speed.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_vx_voice_choice"><option value="No">Off</option><option value="Yes">On</option></select></div>
+              <div id="vxVoiceChoiceBox" style="margin-top:10px;display:grid;gap:10px;max-width:520px">
+                <div><label class="form-label" style="font-size:12px">Voice</label>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap"><select class="form-input" id="cfgVxSpeaker" style="max-width:220px" onchange="vxSpeakerOtherSync()"></select>
+                  <input class="form-input" id="cfgVxSpeakerOther" maxlength="30" placeholder="Sarvam speaker name" style="max-width:200px;display:none"></div></div>
+                <div><label class="form-label" style="font-size:12px">Speed</label>
+                  <select class="form-input" id="cfgVxPace" style="max-width:220px"><option value="0.8">Slower</option><option value="0.9">A little slower</option><option value="1">Normal</option><option value="1.1">A little faster</option><option value="1.25">Faster</option></select></div>
+                <details><summary class="s-note" style="cursor:pointer">A different voice per language (optional)</summary>
+                  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:8px">
+                    <div><label class="form-label" style="font-size:11px">English</label><select class="form-input vx-lang-speaker" data-lang="en"></select></div>
+                    <div><label class="form-label" style="font-size:11px">Malayalam</label><select class="form-input vx-lang-speaker" data-lang="ml"></select></div>
+                    <div><label class="form-label" style="font-size:11px">Hindi</label><select class="form-input vx-lang-speaker" data-lang="hi"></select></div>
+                    <div><label class="form-label" style="font-size:11px">Tamil</label><select class="form-input vx-lang-speaker" data-lang="ta"></select></div>
+                    <div><label class="form-label" style="font-size:11px">Telugu</label><select class="form-input vx-lang-speaker" data-lang="te"></select></div>
+                    <div><label class="form-label" style="font-size:11px">Kannada</label><select class="form-input vx-lang-speaker" data-lang="kn"></select></div>
+                    <div><label class="form-label" style="font-size:11px">Bengali</label><select class="form-input vx-lang-speaker" data-lang="bn"></select></div>
+                    <div><label class="form-label" style="font-size:11px">Gujarati</label><select class="form-input vx-lang-speaker" data-lang="gu"></select></div>
+                    <div><label class="form-label" style="font-size:11px">Marathi</label><select class="form-input vx-lang-speaker" data-lang="mr"></select></div>
+                    <div><label class="form-label" style="font-size:11px">Punjabi</label><select class="form-input vx-lang-speaker" data-lang="pa"></select></div>
+                    <div><label class="form-label" style="font-size:11px">Odia</label><select class="form-input vx-lang-speaker" data-lang="or"></select></div>
+                  </div></details>
+              </div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🔤 Say our names correctly</label>
+              <div class="s-note">Fix how brand, product and place names are said. One per line: <code>LeadVyne = Lead Vine</code>.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_vx_pronounce"><option value="No">Off</option><option value="Yes">On</option></select></div>
+              <textarea class="form-input" id="cfgVxPronounceList" rows="3" maxlength="4000" style="margin-top:8px;max-width:520px" placeholder="LeadVyne = Lead Vine&#10;Umrah = Oom-rah"></textarea>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">💰 Say prices out loud</label>
+              <div class="s-note">“AED 1,200” is spoken as “1200 dirhams” instead of being left out of the voice note. The price still shows under the voice note as text.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_vx_speak_prices"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🔀 Manglish / Hinglish read naturally</label>
+              <div class="s-note">A reply written in English letters (e.g. “Ningalkku booking venamo?”) is turned into the language’s own script before it is spoken, so it gets the right accent instead of an English one.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_vx_mixed_lang"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div class="s-head" style="margin-top:22px;font-size:13px;color:var(--muted)">⚡ Speed and reliability</div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">✍️ Show “typing…” while the voice note is made</label>
+              <div class="s-note">The customer sees “typing…” (and blue ticks) right away instead of silence while the voice is made. WhatsApp has no “recording audio…” sign for business numbers, so this is the closest.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_vx_typing"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">💾 Keep made voice notes for 30 days</label>
+              <div class="s-note">A repeated answer (greetings, opening hours, FAQs) is sent at once and Sarvam is not paid twice for it.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_vx_shared_cache"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🚀 Faster long answers</label>
+              <div class="s-note">A long spoken answer is made in 2–3 parts at the same time and sent as 2–3 short voice notes. Fewer “too slow — sent as text”.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_vx_fast_chunks"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🆓 Free backup voices</label>
+              <div class="s-note">If Sarvam fails or is slow, try the free voices (Piper, AI4Bharat) before giving up and sending text. Works without a Sarvam key too, where the free voice service is set up.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_vx_free_backup"><option value="No">Off</option><option value="Yes">On</option></select></div>
+              <div class="s-note" id="vxFreeVoicesNote" style="margin-top:6px"></div>
+            </div>
+            <div class="s-head" style="margin-top:22px;font-size:13px;color:var(--muted)">🎯 What is said</div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🪞 Match the customer</label>
+              <div class="s-note">A short question gets a short spoken answer, and an upset customer gets a calm, sorry-first tone. The full answer still follows in text when the voice is shortened.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_vx_match_length"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div class="s-head" style="margin-top:22px;font-size:13px;color:var(--muted)">💬 Text chats</div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">👋 Welcome as a voice note</label>
+              <div class="s-note">When a new customer <b>texts</b>, the first reply also goes as a voice note in their language, before the text.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_vx_intro_voice"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🙏 Goodbye as a voice note</label>
+              <div class="s-note">When a customer texts “thanks”, “ok bye”, “nanni”, “shukriya”…, the closing reply also goes as a voice note.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_vx_outro_voice"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🔇 Voice note only (no repeated text)</label>
+              <div class="s-note">For the welcome and goodbye voice notes above: send the voice note without the same text after it. Replies with buttons, and long replies that were shortened for voice, still send the text.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_vx_text_voice_only"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div class="s-head" style="margin-top:22px;font-size:13px;color:var(--muted)">👥 Team and summaries</div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🎙️ Team can send typed messages as voice notes</label>
+              <div class="s-note">In Chats, the ▾ next to Send gets “Send as voice note”: type a message and the customer receives it as a voice note in the same voice.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_vx_staff_voice"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">📝 Voice summary in more languages</label>
+              <div class="s-note">The end-of-chat voice summary also for Tamil, Telugu, Kannada, Bengali, Gujarati, Marathi, Punjabi, Odia and English (Malayalam and Hindi already have it). Uses your Sarvam key.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_vx_summary_more_langs"><option value="No">Off</option><option value="Yes">On</option></select></div>
+            </div>
+            <div class="s-head" style="margin-top:22px;font-size:13px;color:var(--muted)">🏷️ Brand voice</div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">🏷️ Reply in our own voice</label>
+              <div class="s-note">Clone your voice (or a staff member’s, with their permission) in ElevenLabs, then paste its voice ID and your ElevenLabs API key here. Voice replies then use that voice; Sarvam stays as the backup.</div>
+              <div style="max-width:300px;margin-top:8px"><select class="form-input" id="cfg_vx_brand_voice"><option value="No">Off</option><option value="Yes">On</option></select></div>
+              <div style="margin-top:10px;display:grid;gap:10px;max-width:520px">
+                <div><label class="form-label" style="font-size:12px">ElevenLabs voice ID</label><input class="form-input" id="cfgVxBrandVoiceId" maxlength="64" placeholder="e.g. 21m00Tcm4TlvDq8ikWAM"></div>
+                <div><label class="form-label" style="font-size:12px">Model</label><select class="form-input" id="cfgVxBrandModel"><option value="eleven_multilingual_v2">Multilingual v2 — best quality</option><option value="eleven_flash_v2_5">Flash v2.5 — fastest</option><option value="eleven_v3">v3 — most languages (incl. Malayalam)</option></select></div>
+                <div><label class="form-label" style="font-size:12px">ElevenLabs API key</label>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input class="form-input" id="cfgVxBrandKey" type="password" autocomplete="new-password" placeholder="Paste ElevenLabs API key" style="max-width:300px">
+                  <button class="save-btn" type="button" onclick="saveVxBrandKey(false)">Save key</button><button class="save-btn" type="button" onclick="saveVxBrandKey(true)">Remove key</button><span class="save-msg" id="saveVxBrandKeyMsg"></span></div>
+                  <div class="s-note" id="vxBrandKeyStatus" style="margin-top:6px"></div></div>
+              </div>
+            </div>
+            <div style="margin-top:18px;display:flex;align-items:center;gap:10px"><button class="save-btn" id="saveVoiceOptions" type="button">Save voice options</button><span class="save-msg" id="saveVoiceOptionsMsg"></span></div>
+            <div style="margin-top:22px;padding-top:14px;border-top:1px solid var(--line)">
+              <label class="form-label">▶️ Hear it before you save</label>
+              <div class="s-note">Type a reply and hear it with the switches as they are set above (saved or not). Uses your Sarvam credits.</div>
+              <textarea class="form-input" id="cfgVxTestText" rows="2" maxlength="500" style="margin-top:8px;max-width:520px" placeholder="Hi! Our Umrah package is AED 1,200 per person. Shall I book it for you?"></textarea>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
+                <select class="form-input" id="cfgVxTestLang" style="max-width:200px"><option value="">Language: automatic</option><option value="en">English</option><option value="ml">Malayalam</option><option value="hi">Hindi</option><option value="ta">Tamil</option><option value="te">Telugu</option><option value="kn">Kannada</option><option value="bn">Bengali</option><option value="gu">Gujarati</option><option value="mr">Marathi</option><option value="pa">Punjabi</option><option value="or">Odia</option></select>
+                <button class="save-btn" type="button" id="vxTestBtn" onclick="vxPreview()">▶ Hear it</button><span class="save-msg" id="vxTestMsg"></span>
+              </div>
+              <audio id="vxTestAudio" controls style="margin-top:10px;max-width:100%;display:none"></audio>
+            </div>
+          </div>
+        </div>
+        <div class="card" id="voiceStatsCard" style="margin-bottom:14px;display:none">
+          <div class="settings-section" style="margin-bottom:0">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+              <div class="s-head" style="margin-bottom:0">📊 Voice numbers</div>
+              <button class="save-btn" type="button" onclick="loadVoiceStats()">↻ Refresh</button>
+            </div>
+            <div class="s-note">Last 30 days: how many voice notes were answered with voice, how fast, and why the rest went as text.</div>
+            <div id="voiceStatsContent"></div>
+          </div>
+        </div>
         <div class="card" id="voiceLogsCard" style="margin-bottom:14px;display:none">
           <div class="settings-section" style="margin-bottom:0">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
@@ -18472,6 +18613,8 @@ async function flowvyneResetContacts(){
 
 // pageVoice — Voice-to-Voice Reply (moved from Integrations) + Voice Follow-ups.
 function voiceInit(){
+  let bc={}; try{ bc=JSON.parse(clientRecord?.bot_config||'{}')||{}; }catch(e){}
+  vxPopulate(bc);
   loadVoiceSettings();
   renderVoiceFollowupCard();
   renderPipelineFollowupCard();
@@ -18661,8 +18804,13 @@ async function loadVoiceSettings(){
     const data=await r.json();
     if(!r.ok) throw new Error(data.error||'Could not load voice settings');
     status.textContent=data.client_key_configured?'Client Sarvam key configured.':'No client Sarvam key — voice notes are answered in text.';
-    const vlc=$id('voiceLogsCard'); if(vlc) vlc.style.display=data.client_key_configured?'':'none';
-    if(data.client_key_configured) loadVoiceLogs();
+    let vx={}; try{ vx=JSON.parse(clientRecord?.bot_config||'{}')||{}; }catch(e){}
+    const anyVoice=data.client_key_configured||data.brand_key_configured||Object.keys(vx).some(k=>/^vx_/.test(k)&&vx[k]===true);
+    const vlc=$id('voiceLogsCard'); if(vlc) vlc.style.display=anyVoice?'':'none';
+    const vsc=$id('voiceStatsCard'); if(vsc) vsc.style.display=anyVoice?'':'none';
+    const bks=$id('vxBrandKeyStatus'); if(bks) bks.textContent=data.brand_key_configured?'ElevenLabs key saved.':'No ElevenLabs key saved.';
+    const fvn=$id('vxFreeVoicesNote'); if(fvn) fvn.textContent=data.free_voices_available?'Free voice service: connected.':'Free voice service: not set up on this server, so this switch has no effect yet.';
+    if(anyVoice){ loadVoiceLogs(); loadVoiceStats(); }
   }catch(e){ status.textContent='Could not check Sarvam configuration: '+e.message; }
 }
 
@@ -18671,8 +18819,13 @@ async function loadVoiceSettings(){
 const VOICE_LOG_LABEL={
   received:{t:'🎤 Voice message received',css:'background:rgba(59,130,246,.1);color:#1d4ed8;border:1px solid rgba(59,130,246,.3)'},
   voice_reply:{t:'🔊 Voice reply given',css:'background:rgba(16,185,129,.12);color:#047857;border:1px solid rgba(16,185,129,.3)'},
-  text_reply:{t:'💬 Answered in text',css:'background:rgba(255,159,10,.12);color:#b26a00;border:1px solid rgba(255,159,10,.35)'}
+  text_reply:{t:'💬 Answered in text',css:'background:rgba(255,159,10,.12);color:#b26a00;border:1px solid rgba(255,159,10,.35)'},
+  intro_voice:{t:'👋 Welcome voice note',css:'background:rgba(16,185,129,.12);color:#047857;border:1px solid rgba(16,185,129,.3)'},
+  outro_voice:{t:'🙏 Goodbye voice note',css:'background:rgba(16,185,129,.12);color:#047857;border:1px solid rgba(16,185,129,.3)'},
+  staff_voice:{t:'🎙️ Team voice note',css:'background:rgba(139,92,246,.12);color:#6d28d9;border:1px solid rgba(139,92,246,.3)'},
+  summary_voice:{t:'📝 Voice summary',css:'background:rgba(16,185,129,.12);color:#047857;border:1px solid rgba(16,185,129,.3)'}
 };
+const VOICE_PROVIDER_LABEL={cache:'saved audio',sarvam:'Sarvam',brand:'brand voice',piper:'Piper (free)',ai4bharat:'AI4Bharat (free)'};
 async function loadVoiceLogs(){
   const el=$id('voiceLogsContent'); if(!el) return;
   el.innerHTML='<div style="text-align:center;padding:24px;color:var(--muted)">Loading…</div>';
@@ -18683,12 +18836,12 @@ async function loadVoiceLogs(){
     logs=d.logs||[];
   }catch(e){ el.innerHTML=`<div style="padding:16px;color:var(--red,#dc3545)">${esc(e.message)}</div>`; return; }
   if(!logs.length){ el.innerHTML='<div style="text-align:center;padding:24px;color:var(--muted)">No voice messages yet.</div>'; return; }
-  const prov={cache:'cached audio',sarvam:'Sarvam'};
+  const prov=VOICE_PROVIDER_LABEL;
   el.innerHTML=`<div style="display:flex;flex-direction:column;gap:8px">${logs.map(l=>{
     const lab=VOICE_LOG_LABEL[l.event]||{t:esc(l.event),css:VOICE_LOG_LABEL.text_reply.css};
     const ts=new Date(l.created_at);
     const meta=[l.provider?`via ${prov[l.provider]||l.provider}`:'',l.ms!=null?`${(l.ms/1000).toFixed(1)} s`:''].filter(Boolean).join(' · ');
-    const who=l.event==='received'?'👤 Customer said':'🤖 Reply';
+    const who=l.event==='received'?'👤 Customer said':l.event==='staff_voice'?'👥 Team':'🤖 Reply';
     return `<div style="display:grid;grid-template-columns:1fr auto;gap:8px 14px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface)">
       <div style="min-width:0">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
@@ -18729,6 +18882,105 @@ async function clearSarvamApiKey(){
     input.value='';msg.textContent='✓ Key removed';await loadVoiceSettings();
   }catch(e){ msg.textContent='Error: '+e.message;msg.className='save-msg err'; }
   finally{ input.disabled=false;setTimeout(()=>msg.textContent='',4000); }
+}
+
+// ── Settings → Voice → 🎛️ Voice options (cloudflare-worker/voice-settings.js) ─────────────────────
+// bot_config vx_* keys, deleted when off. Same Save-button shape as Human-like chat.
+const VX_TOGGLE_KEYS=['vx_voice_choice','vx_speak_prices','vx_pronounce','vx_typing','vx_shared_cache','vx_free_backup',
+  'vx_match_length','vx_mixed_lang','vx_fast_chunks','vx_brand_voice','vx_staff_voice','vx_summary_more_langs',
+  'vx_intro_voice','vx_outro_voice','vx_text_voice_only'];
+const VX_SPEAKERS={Female:['anushka','manisha','vidya','arya'],Male:['abhilash','karun','hitesh']};
+const vxCap=x=>x.charAt(0).toUpperCase()+x.slice(1);
+function vxSpeakerOptions(first){
+  return `<option value="">${first}</option>`+Object.entries(VX_SPEAKERS).map(([g,list])=>`<optgroup label="${g}">${list.map(n=>`<option value="${n}">${vxCap(n)}</option>`).join('')}</optgroup>`).join('');
+}
+function vxSpeakerOtherSync(){ $id('cfgVxSpeakerOther').style.display=$id('cfgVxSpeaker').value==='__other'?'':'none'; }
+function vxPopulate(bc){
+  if(!$id('voiceOptionsCard')) return;
+  VX_TOGGLE_KEYS.forEach(key=>{ $id('cfg_'+key).value=bc[key]===true?'Yes':'No'; });
+  const known=Object.values(VX_SPEAKERS).flat();
+  const sel=$id('cfgVxSpeaker'); sel.innerHTML=vxSpeakerOptions('Default (Anushka)')+'<option value="__other">Other name…</option>';
+  const sp=typeof bc.vx_speaker==='string'?bc.vx_speaker:'';
+  sel.value=!sp?'':known.includes(sp)?sp:'__other';
+  $id('cfgVxSpeakerOther').value=sp&&!known.includes(sp)?sp:''; vxSpeakerOtherSync();
+  const by=bc.vx_speakers&&typeof bc.vx_speakers==='object'?bc.vx_speakers:{};
+  document.querySelectorAll('.vx-lang-speaker').forEach(el=>{ el.innerHTML=vxSpeakerOptions('Same as above'); el.value=known.includes(by[el.dataset.lang])?by[el.dataset.lang]:''; });
+  const pace=String(Number(bc.vx_pace)||1); $id('cfgVxPace').value=[...$id('cfgVxPace').options].some(o=>o.value===pace)?pace:'1';
+  $id('cfgVxPronounceList').value=typeof bc.vx_pronounce_list==='string'?bc.vx_pronounce_list:'';
+  $id('cfgVxBrandVoiceId').value=typeof bc.vx_brand_voice_id==='string'?bc.vx_brand_voice_id:'';
+  $id('cfgVxBrandModel').value=['eleven_multilingual_v2','eleven_flash_v2_5','eleven_v3'].includes(bc.vx_brand_model)?bc.vx_brand_model:'eleven_multilingual_v2';
+}
+// The card's current values as vx_* keys (only what is on / set).
+function vxCollect(){
+  const out={};
+  VX_TOGGLE_KEYS.forEach(key=>{ if($id('cfg_'+key).value==='Yes') out[key]=true; });
+  const sp=$id('cfgVxSpeaker').value==='__other'?$id('cfgVxSpeakerOther').value.trim().toLowerCase().replace(/[^a-z0-9_-]/g,'').slice(0,30):$id('cfgVxSpeaker').value;
+  if(sp) out.vx_speaker=sp;
+  const by={}; document.querySelectorAll('.vx-lang-speaker').forEach(el=>{ if(el.value) by[el.dataset.lang]=el.value; });
+  if(Object.keys(by).length) out.vx_speakers=by;
+  const pace=Number($id('cfgVxPace').value); if(pace&&pace!==1) out.vx_pace=pace;
+  const list=$id('cfgVxPronounceList').value.trim().slice(0,4000); if(list) out.vx_pronounce_list=list;
+  const vid=$id('cfgVxBrandVoiceId').value.trim().replace(/[^A-Za-z0-9_-]/g,'').slice(0,64); if(vid) out.vx_brand_voice_id=vid;
+  if($id('cfgVxBrandModel').value!=='eleven_multilingual_v2') out.vx_brand_model=$id('cfgVxBrandModel').value;
+  return out;
+}
+$id('saveVoiceOptions')?.addEventListener('click',async()=>{
+  const vx=vxCollect(), msg=$id('saveVoiceOptionsMsg');
+  if(vx.vx_brand_voice && !vx.vx_brand_voice_id){ msg.textContent='Paste the ElevenLabs voice ID for “Reply in our own voice”'; msg.className='save-msg err'; return; }
+  if(vx.vx_pronounce && !vx.vx_pronounce_list){ msg.textContent='Add at least one name to “Say our names correctly”'; msg.className='save-msg err'; return; }
+  let botConfig={}; try{ botConfig=JSON.parse(clientRecord.bot_config||'{}'); }catch(e){}
+  Object.keys(botConfig).forEach(k=>{ if(/^vx_/.test(k)) delete botConfig[k]; });
+  Object.assign(botConfig, vx);
+  await saveField('saveVoiceOptions','saveVoiceOptionsMsg',{bot_config:JSON.stringify(botConfig)});
+  loadVoiceSettings();
+});
+let _vxTestUrl='';
+async function vxPreview(){
+  const text=$id('cfgVxTestText').value.trim(), msg=$id('vxTestMsg'), btn=$id('vxTestBtn'), audio=$id('vxTestAudio');
+  if(!text){ msg.textContent='Type something to hear'; msg.className='save-msg err'; return; }
+  btn.disabled=true; msg.textContent='Making the voice…'; msg.className='save-msg';
+  try{
+    const r=await fetch(`${CONFIG.WORKER_BASE}/voice/preview`,{method:'POST',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify({text,lang:$id('cfgVxTestLang').value,settings:vxCollect()})});
+    if(!r.ok){ const d=await r.json().catch(()=>({})); throw new Error(d.error||('HTTP '+r.status)); }
+    const blob=await r.blob(); if(_vxTestUrl) URL.revokeObjectURL(_vxTestUrl); _vxTestUrl=URL.createObjectURL(blob);
+    audio.src=_vxTestUrl; audio.style.display=''; audio.play().catch(()=>{});
+    const p=r.headers.get('X-Voice-Provider'); msg.textContent=p?`✓ Made with ${VOICE_PROVIDER_LABEL[p]||p}`:'✓ Ready';
+  }catch(e){ msg.textContent='Error: '+e.message; msg.className='save-msg err'; }
+  finally{ btn.disabled=false; }
+}
+async function saveVxBrandKey(remove){
+  const input=$id('cfgVxBrandKey'), msg=$id('saveVxBrandKeyMsg');
+  const key=remove?'':input.value.trim();
+  if(!remove && !key){ msg.textContent='Paste the ElevenLabs API key'; msg.className='save-msg err'; return; }
+  input.disabled=true; msg.textContent='Saving…'; msg.className='save-msg';
+  try{
+    const r=await fetch(`${CONFIG.WORKER_BASE}/voice/settings`,{method:'POST',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify({elevenlabs_api_key:key})});
+    const d=await r.json(); if(!r.ok) throw new Error(d.error||'Save failed');
+    input.value=''; msg.textContent=remove?'✓ Key removed':'✓ Key saved'; await loadVoiceSettings();
+  }catch(e){ msg.textContent='Error: '+e.message; msg.className='save-msg err'; }
+  finally{ input.disabled=false; setTimeout(()=>msg.textContent='',4000); }
+}
+async function loadVoiceStats(){
+  const el=$id('voiceStatsContent'); if(!el) return;
+  el.innerHTML='<div style="padding:12px;color:var(--muted)">Loading…</div>';
+  try{
+    const r=await fetch(`${CONFIG.WORKER_BASE}/voice/stats`,{headers:ncAuthHeaders()});
+    const d=await r.json(); if(!r.ok) throw new Error(d.error||'Could not load');
+    const st=d.stats||{};
+    const sec=ms=>ms==null?'—':`${(ms/1000).toFixed(1)} s`;
+    const tile=(label,value,sub='')=>`<div style="padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--surface)"><div style="font-size:11px;color:var(--muted)">${label}</div><div style="font-size:20px;font-weight:700;margin-top:2px">${value}</div>${sub?`<div style="font-size:11px;color:var(--muted);margin-top:2px">${sub}</div>`:''}</div>`;
+    const ex=st.extra||{};
+    const provs=Object.entries(st.providers||{}).sort((a,b)=>b[1]-a[1]).map(([p,n])=>`${esc(VOICE_PROVIDER_LABEL[p]||p)}: ${n}`).join(' · ');
+    el.innerHTML=`<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:10px">
+      ${tile('Voice notes received',st.received||0)}
+      ${tile('Answered with voice',st.voice_rate==null?'—':st.voice_rate+'%',`${st.voice_replies||0} voice · ${st.text_replies||0} text`)}
+      ${tile('Typical time',sec(st.median_ms),`slowest 10%: ${sec(st.p90_ms)}`)}
+      ${tile('From saved audio',st.cached||0,'no Sarvam cost')}
+      ${tile('Other voice notes',(ex.intro||0)+(ex.outro||0)+(ex.staff||0)+(ex.summary||0),`welcome ${ex.intro||0} · goodbye ${ex.outro||0} · team ${ex.staff||0} · summary ${ex.summary||0}`)}
+    </div>
+    ${provs?`<div class="s-note" style="margin-top:10px">Made by: ${provs}</div>`:''}
+    ${(st.top_text_reasons||[]).length?`<div class="s-note" style="margin-top:10px"><b>Why some went as text:</b><ul style="margin:4px 0 0 18px">${st.top_text_reasons.map(x=>`<li>${esc(x.why)} — ${x.count}</li>`).join('')}</ul></div>`:''}`;
+  }catch(e){ el.innerHTML=`<div style="padding:12px;color:var(--red,#dc3545)">${esc(e.message)}</div>`; }
 }
 
 // Voice Follow-ups toggle — independent of Voice-to-Voice Reply above, same pattern. Read by
