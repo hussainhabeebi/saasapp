@@ -27657,6 +27657,8 @@ function initSwUpdatePrompt(registration){
 }
 function showUpdateBanner(){
   if($id('_updateBanner')) return;
+  // Just refreshed for it: this page is the new version, so don't ask again straight away.
+  if(Date.now()-(+sessionStorage.getItem('lv_upd_at')||0)<120000) return;
   const bar=document.createElement('div');
   bar.id='_updateBanner';
   bar.style.cssText='position:fixed;left:16px;right:16px;bottom:16px;max-width:420px;margin:0 auto;background:#0F2C4C;color:#fff;border-radius:14px;padding:14px 16px;box-shadow:0 8px 24px rgba(0,0,0,.25);z-index:9998;display:flex;align-items:center;gap:12px;font-family:var(--body)';
@@ -27670,7 +27672,7 @@ function showUpdateBanner(){
   // "Later" just removes the bar for this session — no permanent dismiss flag like the install
   // banner's, since a client running stale code for days is a worse outcome than a repeat prompt.
   $id('_updateDismiss').addEventListener('click', ()=>bar.remove());
-  $id('_updateBtn').addEventListener('click', ()=>location.reload());
+  $id('_updateBtn').addEventListener('click', ()=>{ try{ sessionStorage.setItem('lv_upd_at', Date.now()); }catch(e){} location.reload(); });
 }
 
 /* ── OFFLINE (desktop) ──────────────────────────────────────────────────────────────────────────
