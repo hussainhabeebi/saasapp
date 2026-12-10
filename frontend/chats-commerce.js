@@ -43,22 +43,36 @@
   (function fromCache(){
     apply(C.get(clientId,'orders')?.data, C.get(clientId,'products')?.data, C.get(clientId,'client')?.data);
   })();
+  // Light on the server: the store data is shared with the dashboard and the Orders screen through
+  // LVEcomCache, so a copy any of them fetched in the last 5 minutes is used as it is. Otherwise only
+  // recent orders (enough for the chips, strips and counts) are fetched; products only when the
+  // product picker is opened. Never more than once per 5 minutes, and only while Chats is on screen.
+  const FRESH=5*60*1000;
+  const fresh=kind=>{ const c=C.get(clientId,kind); return c&&Date.now()-c.at<FRESH; };
+  const getJ=u=>fetch(u).then(r=>r.ok?r.json():null).catch(()=>null);
   function load(force){
     if(loading) return loading;
-    if(!force&&Date.now()-loadedAt<60000) return Promise.resolve();
-    const cid=encodeURIComponent(clientId), get=u=>fetch(u).then(r=>r.ok?r.json():null).catch(()=>null);
+    if(!force&&Date.now()-loadedAt<FRESH) return Promise.resolve();
+    loadedAt=Date.now();
+    if(!force&&fresh('orders')){ apply(C.get(clientId,'orders').data); repaint(); return Promise.resolve(); }
+    const cid=encodeURIComponent(clientId);
     loading=Promise.all([
-      get(`${WORKER}/ecom/orders?client_id=${cid}&sort=-order_date&limit=1000`),
-      get(`${WORKER}/ecom/products?client_id=${cid}&limit=1000&include_inactive=true`),
-      storeRec?null:get(`${WORKER}/ecom/client?client_id=${cid}`),
-    ]).then(([o,p,c])=>{
-      if(o?.list){ C.set(clientId,'orders',o.list); }
-      if(p?.list){ C.set(clientId,'products',p.list); }
-      apply(o?.list,p?.list,c);
-      loadedAt=Date.now();
+      getJ(`${WORKER}/ecom/orders?client_id=${cid}&sort=-order_date&limit=300`),
+      storeRec?null:getJ(`${WORKER}/ecom/client?client_id=${cid}`),
+    ]).then(([o,c])=>{
+      // Keep a bigger copy another screen saved rather than overwrite it with the shorter list.
+      const kept=C.get(clientId,'orders')?.data;
+      if(o?.list&&!(Array.isArray(kept)&&kept.length>o.list.length&&fresh('orders'))) C.set(clientId,'orders',o.list);
+      if(c&&!c.error) C.set(clientId,'client',c);
+      apply(o?.list,null,c);
       repaint();
     }).finally(()=>{ loading=null; });
     return loading;
+  }
+  function loadProducts(){
+    if(products.length&&fresh('products')) return Promise.resolve();
+    const c=C.get(clientId,'products'); if(c&&Array.isArray(c.data)&&c.data.length&&Date.now()-c.at<FRESH){ apply(null,c.data); return Promise.resolve(); }
+    return getJ(`${WORKER}/ecom/products?client_id=${encodeURIComponent(clientId)}&limit=1000&include_inactive=true`).then(p=>{ if(p?.list){ C.set(clientId,'products',p.list); apply(null,p.list); } });
   }
 
   // Per-phone memo: the list's counts run these over every chat on each render.
@@ -198,7 +212,10 @@
   }
   function picker(anchor){
     document.getElementById('cmPick')?.remove();
-    if(!products.length){ toast?.('No products yet — add them in Products'); load(true); return; }
+    if(!products.length||!fresh('products')){
+      loadProducts().then(()=>{ if(products.length) picker(anchor); else { try{ toast('No products yet — add them in Products'); }catch(_){} } });
+      if(!products.length) return;
+    }
     const r=anchor.getBoundingClientRect(), p=document.createElement('div'); p.id='cmPick';
     p.style.top=Math.min(r.bottom+6,innerHeight-390)+'px'; p.style.left=Math.max(8,Math.min(r.left,innerWidth-330))+'px';
     p.innerHTML='<input placeholder="Search products" aria-label="Search products"><div class="l"></div>';
@@ -456,6 +473,6 @@ html.cm4 .main:has(#infoPanel:not(.hidden)) .to-bottom{right:340px}
   let t=null; const obs=new MutationObserver(()=>{ clearTimeout(t); t=setTimeout(paintRow,400); });
   const watch=()=>{ const el=document.getElementById('list'); if(el) obs.observe(el,{childList:true,subtree:true}); };
   watch(); window.addEventListener('load',watch);
-  setInterval(()=>{ if(document.visibilityState==='visible') load(); },60000);
+  setInterval(()=>{ if(document.visibilityState==='visible') load(); },FRESH);
   document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') load(); });
 })();

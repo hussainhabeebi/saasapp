@@ -27,7 +27,7 @@ function conv(id, name, phone) {
 }
 
 async function openChats(page, skin = 'commerce') {
-  const calls = { orders: 0 };
+  const calls = { orders: 0, products: 0 };
   const rows = [conv(1, 'Murshid', '919800000001'), conv(2, 'Asha', '919800000002'), conv(3, 'Binu', '919800000003')];
   await page.route('**/*', route => {
     const req = route.request(), url = new URL(req.url());
@@ -39,7 +39,7 @@ async function openChats(page, skin = 'commerce') {
     if (p.endsWith('/chats/v2/list')) return route.fulfill({ json: { rows: url.searchParams.get('updated_since') !== null ? [] : rows, cursor: null } });
     if (p.endsWith('/chats/v2/thread')) return route.fulfill({ json: { messages: [{ id: 1, role: 'user', content: 'Hi', ts: minsAgo(5) }], has_more: false, conversation: rows[0] } });
     if (p === '/ecom/orders') { calls.orders++; return route.fulfill({ json: { list: ORDERS } }); }
-    if (p === '/ecom/products') return route.fulfill({ json: { list: PRODUCTS } });
+    if (p === '/ecom/products') { calls.products++; return route.fulfill({ json: { list: PRODUCTS } }); }
     if (p === '/ecom/client') return route.fulfill({ json: { Id: 48, review_link: 'https://g.page/r/review' } });
     return route.fulfill({ json: {} });
   });
@@ -136,6 +136,23 @@ test.describe('Chats for store accounts (skin=commerce)', () => {
     await page.route(/\/ecom\/orders/, () => {});           // never answers
     await openChats(page);
     await expect(page.locator('#list .contact', { hasText: 'Murshid' }).locator('.lbl.cm')).toHaveText('₹1,200 · New');
+  });
+
+  test('light on the server: recent orders only, products when the picker opens, a fresh copy is reused', async ({ page }) => {
+    const calls = await openChats(page);
+    await expect(page.locator('#list .contact .lbl.cm').first()).toBeVisible();
+    expect(calls.orders).toBe(1);
+    expect(calls.products).toBe(0);
+    await page.locator('#list .contact', { hasText: 'Murshid' }).click();
+    await page.locator('#cmStrip [data-a="product"]').click();
+    await expect(page.locator('#cmPick button', { hasText: 'Kurta' })).toBeVisible();
+    expect(calls.products).toBe(1);
+    // Opened again within 5 minutes (another tab, a reload): the kept copy is used, nothing is fetched.
+    await page.unroute('**/*');
+    const again = await openChats(page);
+    await expect(page.locator('#list .contact', { hasText: 'Murshid' }).locator('.lbl.cm')).toHaveText('₹1,200 · New');
+    await page.waitForTimeout(500);
+    expect(again.orders).toBe(0);
   });
 
   test('other skins get none of it', async ({ page }) => {

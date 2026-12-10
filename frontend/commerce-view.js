@@ -491,7 +491,12 @@ function cvLoadStore(force){
     const o=LVEcomCache.get(clientId,'orders'), p=LVEcomCache.get(clientId,'products');
     if(o){ _cvOrders=o.data; _cvProducts=p?p.data:[]; cvRenderCounts(); }
   }
-  if(!force&&Date.now()-_cvLoadedAt<60000&&_cvOrders) return Promise.resolve();
+  // At most every 5 minutes, and not at all while a copy Chats or the Orders screen saved is that recent.
+  if(!force&&Date.now()-_cvLoadedAt<300000&&_cvOrders) return Promise.resolve();
+  if(!force&&window.LVEcomCache){
+    const o=LVEcomCache.get(clientId,'orders'), p=LVEcomCache.get(clientId,'products');
+    if(o&&Date.now()-o.at<300000&&!cvShopifyOn()){ _cvOrders=o.data; if(p) _cvProducts=p.data; _cvLoadedAt=o.at; cvRenderCounts(); return Promise.resolve(); }
+  }
   const base=`${CONFIG.WORKER_BASE}`, cid=encodeURIComponent(clientId);
   const get=url=>fetch(url).then(r=>r.ok?r.json():null).catch(()=>null);
   _cvLoading=Promise.all([
