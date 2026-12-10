@@ -144,7 +144,7 @@
   function strip(lead){
     const top=document.querySelector('#main .chat-top'); if(!top) return;
     let s=document.getElementById('cmStrip');
-    if(!s){ s=document.createElement('div'); s.id='cmStrip'; top.insertAdjacentElement('afterend',s); }
+    if(!s){ s=document.createElement('div'); s.id='cmStrip'; (document.getElementById('cmBotBar')||top).insertAdjacentElement('afterend',s); }
     const list=leadOrders(lead), o=latest(lead);
     const real=list.filter(x=>!['cancelled','draft'].includes(st(x)));
     const ltv=real.reduce((a,x)=>a+num(x.total),0);
@@ -214,14 +214,239 @@
     setTimeout(()=>document.addEventListener('click',function off(ev){ if(!p.contains(ev.target)){ p.remove(); document.removeEventListener('click',off); } }),0);
   }
 
-  /* ── wiring ── */
-  window.lvOnThread=lead=>{ strip(lead); };
-  function repaint(){
-    paintRow();
-    try{ renderContacts(); }catch(_){}
-    try{ if(typeof current!=='undefined'&&current) strip(current); }catch(_){}
+  /* ── PC: full-width 4-column inbox (folders · chats · conversation · customer) ── */
+  const WIDE=matchMedia('(min-width:1100px)');
+  const H=document.documentElement;
+  const isWide=()=>H.classList.contains('cm4');
+  const svg=d=>`<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const IC={
+    all:svg('<circle cx="9" cy="8" r="3.2"/><path d="M3 19c.6-3.2 3-5 6-5s5.4 1.8 6 5"/><circle cx="17" cy="9" r="2.4"/><path d="M16 14.2c2.6.2 4.3 1.8 4.9 4.8"/>'),
+    mine:svg('<circle cx="10" cy="8" r="3.4"/><path d="M3.5 19.5c.7-3.4 3.2-5.3 6.5-5.3"/><path d="M15 17.5l2 2 4-4"/>'),
+    unassigned:svg('<circle cx="10" cy="8" r="3.4"/><path d="M3.5 19.5c.7-3.4 3.2-5.3 6.5-5.3"/><path d="M16 15l5 5M21 15l-5 5"/>'),
+    unread:svg('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 6l8.5 7 8.5-7"/>'),
+    needs:svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 016 6v4"/>'),
+    pending:svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
+    snoozed:svg('<path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z"/>'),
+    resolved:svg('<circle cx="12" cy="12" r="8.5"/><path d="M8 12.3l2.7 2.7L16 9.7"/>'),
+    view:svg('<path d="M4 5h16l-6 7.5V19l-4-2v-4.5z"/>'),
+    store:svg('<path d="M4 9l1.5-4.5h13L20 9"/><path d="M4 9h16v2a3 3 0 01-5.3 1.9A3 3 0 0112 14a3 3 0 01-2.7-1.1A3 3 0 014 11z"/><path d="M5.5 13.5V20h13v-6.5"/>'),
+    search:svg('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>'),
+    filter:svg('<path d="M4 5h16l-6 7.5V19l-4-2v-4.5z"/>'),
+    cart:svg('<path d="M3 4h2.2l2.2 11h10.4L20 7.5H6.6"/><circle cx="9.5" cy="19" r="1.3"/><circle cx="16.5" cy="19" r="1.3"/><path d="M13 9.5v4M11 11.5h4"/>'),
+    refresh:svg('<path d="M20 11a8 8 0 10-2.3 6.2"/><path d="M20 4v7h-7"/>'),
+    menu:svg('<path d="M4 7h16M4 12h16M4 17h16"/>'),
+    bot:svg('<rect x="4.5" y="8" width="15" height="11" rx="3"/><path d="M12 4.5V8"/><circle cx="9.3" cy="13.3" r="1.1"/><circle cx="14.7" cy="13.3" r="1.1"/>'),
+  };
+  const FOLDER_NAME={all:'All',mine:'My inbox',unassigned:'Unassigned',unread:'Unread',needs:'Needs you',pending:'Pending',snoozed:'Snoozed',resolved:'Resolved'};
+  const STORE_IC={ordered:'🛍️',confirm:'🆕',packing:'📦',shipped:'🚚',draft:'📝',none:'💬'};
+  css.textContent+=`
+html.cm4 #app{grid-template-columns:220px minmax(300px,360px) minmax(0,1fr)!important;max-width:none!important;box-shadow:none}
+html.cm4 #filters,html.cm4 #cmRow,html.cm4 .side-top{display:none!important}
+html.cm4 .sidebar .search-wrap{display:none}html.cm4.cm-search .sidebar .search-wrap{display:flex}
+#cmFolders{display:none}
+html.cm4 #cmFolders{display:flex;flex-direction:column;min-height:0;overflow:auto;background:#fff;border-right:1px solid var(--line);padding:8px 8px 16px;font-size:13.5px}
+#cmFolders .fh{display:flex;align-items:center;gap:8px;padding:4px 6px 10px;border-bottom:1px solid var(--line);margin-bottom:8px}
+#cmFolders .fh b{font-family:"Space Grotesk",Inter,sans-serif;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#cmFolders .ib{width:32px;height:32px;display:grid;place-items:center;border:0;background:none;border-radius:8px;color:var(--muted);flex:none}
+#cmFolders .ib:hover{background:#F5F3FF;color:#6D28D9}
+#cmFolders .fd{display:flex;align-items:center;gap:10px;width:100%;border:0;background:none;border-radius:8px;padding:8px 10px;color:#2E2850;text-align:left}
+#cmFolders .fd:hover{background:#F7F5FF}
+#cmFolders .fd.on{background:#EDE9FE;color:#5B21B6;font-weight:600}
+#cmFolders .fd .ic{width:18px;display:grid;place-items:center;color:var(--muted);flex:none;font-size:14px}
+#cmFolders .fd.on .ic{color:#6D28D9}
+#cmFolders .fd .t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#cmFolders .fd .n{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:11.5px;color:var(--muted)}
+#cmFolders .sec{margin:14px 10px 4px;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:#8F88AD;font-weight:600}
+#cmListHead{display:none}
+html.cm4 #cmListHead{display:flex;align-items:center;gap:6px;height:52px;padding:0 10px 0 12px;border-bottom:1px solid var(--line);background:#fff;flex:none}
+#cmListHead .seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+#cmListHead .seg button{border:0;background:#fff;padding:5px 13px;font-size:12.5px;color:var(--muted)}
+#cmListHead .seg button+button{border-left:1px solid var(--line)}
+#cmListHead .seg button.on{background:#EDE9FE;color:#5B21B6;font-weight:600}
+#cmListHead .sp{flex:1}
+#cmListHead .ib{width:34px;height:34px;display:grid;place-items:center;border:0;background:none;border-radius:8px;color:#4B4470;position:relative}
+#cmListHead .ib:hover,#cmListHead .ib.on{background:#F5F3FF;color:#6D28D9}
+#cmListHead .ib .dot{position:absolute;top:6px;right:6px;width:7px;height:7px;border-radius:50%;background:#7C3AED}
+#cmBotBar{display:flex;align-items:center;justify-content:center;gap:10px;background:#7C3AED;color:#fff;font-size:12.5px;font-weight:600;padding:5px 12px;flex:none}
+#cmBotBar button{border:1px solid rgba(255,255,255,.55);background:transparent;color:#fff;border-radius:14px;padding:2px 10px;font-size:11.5px;font-weight:600}
+#cmBotBar button:hover{background:rgba(255,255,255,.15)}
+html.cm4 .main:has(#infoPanel:not(.hidden)){padding-right:320px}
+html.cm4 .info-panel{top:0!important;width:320px;box-shadow:none;z-index:30}
+html.cm4 #infoClose{display:none}
+html.cm4 .main:has(#infoPanel:not(.hidden)) .to-bottom{right:340px}
+.cm-prof{text-align:center;padding:22px 16px 12px;border-bottom:1px solid var(--line)}
+.cm-prof .av{width:76px;height:76px;margin:0 auto 10px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#8B5CF6,#6D28D9);color:#fff;font-size:28px;font-weight:700}
+.cm-prof b{display:block;font-size:15.5px}.cm-prof small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}
+.info-panel .cm-sec{display:flex;align-items:center;justify-content:space-between;margin:16px 16px 6px}
+.info-panel .cm-sec h4{margin:0}
+.info-panel .cm-sec a{font-size:12px;color:#6D28D9;cursor:pointer;font-weight:600}
+.cm-ord{display:block;width:calc(100% - 32px);margin:5px 16px;text-align:left;border:1px solid var(--line);border-radius:10px;background:#fff;padding:9px 11px;font-size:12.5px}
+.cm-ord:hover{border-color:#7C3AED}
+.cm-ord .r{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.cm-ord .r+.r{margin-top:4px;color:var(--muted);font-size:11.5px}
+.cm-ord .mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+.cm-tags{display:flex;flex-wrap:wrap;gap:6px;margin:0 16px}
+.cm-tags span{border:1px solid var(--line);border-radius:6px;padding:3px 8px;font-size:12px;background:#FBFAFF}
+.cm-none{margin:0 16px;color:var(--muted);font-size:12.5px}
+#cmMenuBtn{flex:none}
+#cmMenu{position:absolute;bottom:calc(100% + 6px);left:8px;z-index:40;min-width:220px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 34px rgba(12,10,30,.16);padding:6px}
+#cmMenu button{display:flex;gap:10px;align-items:center;width:100%;border:0;background:none;text-align:left;border-radius:8px;padding:8px 10px;font-size:13.5px;color:#2E2850}
+#cmMenu button:hover{background:#F5F3FF;color:#5B21B6}
+#cmMenu button span{width:20px;text-align:center}`;
+
+  // Folders mirror the list's own filter pills (same counts, same staff rules), so nothing is counted twice.
+  function inboxPills(){
+    return [...document.querySelectorAll('#filters .pill')].map(b=>{
+      const m=/setFilter\('([^']+)'\)|applyView\((\d+)\)/.exec(b.getAttribute('onclick')||'');
+      if(!m) return null;
+      const n=b.querySelector('.n')?.textContent||'';
+      return m[1]?{k:m[1],name:FOLDER_NAME[m[1]]||b.firstChild?.textContent||m[1],n,on:b.classList.contains('active')&&!cmFilter}
+        :{view:+m[2],name:b.textContent,n:'',on:b.classList.contains('active')};
+    }).filter(Boolean);
   }
-  const ready=()=>{ paintRow(); load(); };
+  function paintFolders(){
+    if(!isWide()) return;
+    const app=document.getElementById('app'); if(!app) return;
+    let f=document.getElementById('cmFolders');
+    if(!f){
+      f=document.createElement('nav'); f.id='cmFolders'; f.setAttribute('aria-label','Inbox folders');
+      app.insertBefore(f,app.firstChild);
+      f.addEventListener('click',ev=>{
+        const b=ev.target.closest('button'); if(!b) return;
+        if(b.dataset.menu!==undefined){ if(typeof toParent==='function') toParent('menu'); return; }
+        if(b.dataset.k){ cmFilter=''; setFilterFn(); try{ if(customView) customView=null; }catch(_){} try{ setFilter(b.dataset.k); }catch(_){} }
+        else if(b.dataset.view){ cmFilter=''; setFilterFn(); try{ applyView(+b.dataset.view); }catch(_){} }
+        else if(b.dataset.s!==undefined){ cmFilter=cmFilter===b.dataset.s?'':b.dataset.s; setFilterFn(); try{ setFilter('all'); }catch(_){ try{ renderContacts(); }catch(__){} } }
+        paintFolders(); paintRow();
+      });
+    }
+    const ORDER=['all','mine','unassigned','unread','needs','pending','snoozed','resolved'], rank=k=>{ const i=ORDER.indexOf(k); return i<0?99:i; };
+    const pills=inboxPills().sort((a,b)=>(a.k&&b.k)?rank(a.k)-rank(b.k):0), all=(typeof leads!=='undefined'?leads:[]);
+    const name=storeRec?.client_name||storeRec?.store_name||'Store chats';
+    const fd=(attr,ic,t,n,on)=>`<button type="button" class="fd${on?' on':''}" ${attr}><span class="ic">${ic}</span><span class="t">${e(t)}</span><span class="n">${e(n)}</span></button>`;
+    f.innerHTML=`<div class="fh">${typeof embedded!=='undefined'&&embedded?`<button type="button" class="ib" data-menu title="Store menu" aria-label="Store menu">${IC.menu}</button>`:''}<b title="${e(name)}">${e(name)}</b></div>`
+      +pills.filter(p=>p.k).map(p=>fd(`data-k="${e(p.k)}"`,IC[p.k]||IC.all,p.name,p.n,p.on)).join('')
+      +`<div class="sec">Store</div>`
+      +FILTERS.filter(x=>x[0]).map(([k,l,fn])=>fd(`data-s="${k}"`,STORE_IC[k]||IC.store,l,all.filter(fn).length,cmFilter===k)).join('')
+      +(pills.some(p=>p.view)?`<div class="sec">Saved filters</div>`+pills.filter(p=>p.view).map(p=>fd(`data-view="${p.view}"`,IC.view,p.name,'',p.on)).join(''):'');
+  }
+  function paintListHead(){
+    if(!isWide()) return;
+    const side=document.getElementById('sidebar'); if(!side) return;
+    let h=document.getElementById('cmListHead');
+    if(!h){
+      h=document.createElement('div'); h.id='cmListHead';
+      side.insertBefore(h,side.firstChild);
+      h.addEventListener('click',ev=>{
+        const b=ev.target.closest('button'); if(!b) return;
+        const a=b.dataset.a;
+        if(a==='human'||a==='bot'){ try{ setHandler(a); }catch(_){} }
+        else if(a==='search'){ const on=!H.classList.contains('cm-search'); H.classList.toggle('cm-search',on); const q=document.getElementById('search'); if(on) q?.focus(); else if(q&&q.value){ q.value=''; try{ renderContacts(); }catch(_){} } }
+        else if(a==='filter'){ try{ toggleFilterPanel(); }catch(_){} }
+        else if(a==='order'){ goParent('newOrder',{}); }
+        else if(a==='refresh'){ try{ refreshAll(); }catch(_){} load(true); }
+        paintListHead();
+      });
+    }
+    let hf=''; try{ hf=handlerFilter; }catch(_){}
+    const fl=!!document.querySelector('#fltCount:not(.hidden)');
+    h.innerHTML=`<div class="seg" role="group" aria-label="Handled by"><button type="button" data-a="human" class="${hf==='human'?'on':''}">Human</button><button type="button" data-a="bot" class="${hf==='bot'?'on':''}">Bot</button></div><span class="sp"></span>
+      <button type="button" class="ib${H.classList.contains('cm-search')?' on':''}" data-a="search" title="Search" aria-label="Search chats">${IC.search}</button>
+      <button type="button" class="ib" data-a="order" title="New order" aria-label="New order">${IC.cart}</button>
+      <button type="button" class="ib" data-a="filter" title="Filters" aria-label="Filters">${IC.filter}${fl?'<i class="dot"></i>':''}</button>
+      <button type="button" class="ib" data-a="refresh" title="Refresh" aria-label="Refresh">${IC.refresh}</button>`;
+  }
+  // "The bot is active" under the chat header; hidden once a person takes over (Chats' own bar shows then).
+  function paintBotBar(){
+    const l=typeof current!=='undefined'?current:null, top=document.querySelector('#main .chat-top');
+    let b=document.getElementById('cmBotBar');
+    let human=true; try{ human=!l||takenOver(l)||(typeof isPersonal==='function'&&isPersonal(l)); }catch(_){}
+    if(!top||human){ b?.remove(); return; }
+    if(!b){ b=document.createElement('div'); b.id='cmBotBar'; }
+    if(b.previousElementSibling!==top) top.insertAdjacentElement('afterend',b);
+    b.innerHTML=`${IC.bot}<span>The bot is active</span><button type="button" title="Take over from the bot">Take over</button>`;
+    b.querySelector('button').onclick=()=>{ try{ toggleHandover(); }catch(_){} };
+  }
+  // ☰ in the reply box: the store's actions in one place.
+  function paintComposerMenu(lead){
+    const wrap=document.getElementById('inputWrap'); if(!wrap||document.getElementById('cmMenuBtn')) return;
+    const btn=document.createElement('button');
+    btn.type='button'; btn.id='cmMenuBtn'; btn.className='icon-btn'; btn.title='Store actions'; btn.setAttribute('aria-label','Store actions'); btn.innerHTML=IC.menu;
+    wrap.insertBefore(btn,wrap.firstChild);
+    btn.onclick=ev=>{
+      ev.stopPropagation();
+      const old=document.getElementById('cmMenu'); if(old){ old.remove(); return; }
+      const m=document.createElement('div'); m.id='cmMenu'; m.setAttribute('role','menu');
+      const items=[['tpl','📋','Template message'],['product','🛍️','Send products'],['order','🛒','New order'],['emoji','🙂','Insert emoji'],['saved','💬','Insert saved reply'],['note','📝','Internal note']];
+      m.innerHTML=items.map(([k,i,t])=>`<button type="button" role="menuitem" data-m="${k}"><span>${i}</span>${t}</button>`).join('');
+      (document.getElementById('composer')||wrap).appendChild(m);
+      m.onclick=e2=>{
+        const b=e2.target.closest('[data-m]'); if(!b) return; e2.stopPropagation(); m.remove();
+        const k=b.dataset.m, cur=typeof current!=='undefined'?current:lead;
+        if(k==='tpl'){ try{ openTemplates(); }catch(_){} }
+        else if(k==='product'){ picker(btn); }
+        else if(k==='order'){ goParent('newOrder',{name:cur?.Name||'',phone:cur?.Phone||''}); }
+        else if(k==='emoji'){ try{ togglePanel('emojiPanel'); }catch(_){} }
+        else if(k==='saved'){ const x=document.getElementById('msg'); if(x){ if(!x.value.startsWith('/')) x.value='/'+x.value; x.focus(); try{ onType(); }catch(_){} } }
+        else if(k==='note'){ try{ setComposeMode('note'); }catch(_){} }
+      };
+      setTimeout(()=>document.addEventListener('click',function off(e3){ if(!m.contains(e3.target)){ m.remove(); document.removeEventListener('click',off); } }),0);
+    };
+  }
+  // Customer column: a profile head, their orders and tags above Chats' own contact details.
+  function paintInfoExtras(){
+    const p=document.getElementById('infoPanel'), l=typeof current!=='undefined'?current:null;
+    if(!p||!l||p.classList.contains('hidden')) return;
+    p.querySelector('.cm-extra')?.remove();
+    const list=leadOrders(l), nm=(typeof who==='function'?who(l):l.Name)||'Customer';
+    let ig=false; try{ ig=isIg(l); }catch(_){}
+    const ini=(typeof initials==='function'?initials(l):nm.charAt(0))||'?';
+    let tags=[]; try{ tags=labelsOf(l); }catch(_){}
+    const html=`<div class="cm-prof"><div class="av">${e(ini)}</div><b>${e(nm)}</b><small>${e(ig?'Instagram':(l.Phone?'+'+String(l.Phone).replace(/^\+/,''):'WhatsApp'))}</small></div>
+      <div class="cm-sec"><h4>Orders (${list.length})</h4><a data-c="new">＋ New order</a></div>
+      ${list.length?list.slice(0,5).map(o=>{ const [lbl,cls]=ST[st(o)]||[st(o),'info'];
+        return `<button type="button" class="cm-ord" data-o="${e(o.Id)}"><div class="r"><b class="mono">#${e(o.order_id||o.Id)}</b><span class="lbl cm ${cls}" style="padding:1px 6px;border-radius:5px;font-size:10.5px;font-weight:600">${e(lbl)}</span></div><div class="r"><span>${e(o.order_date||'')}${o.payment_method?' · '+e(o.payment_method):''}</span><b class="mono" style="color:var(--ink)">${e(money(o.total,o.currency))}</b></div></button>`; }).join('')
+        :'<div class="cm-none">No orders yet</div>'}
+      <div class="cm-sec"><h4>Tags (${tags.length})</h4><a data-c="tag">Add new</a></div>
+      ${tags.length?`<div class="cm-tags">${tags.map(t=>`<span>${e(t)}</span>`).join('')}</div>`:'<div class="cm-none">No tags</div>'}`;
+    const head=p.querySelector('.info-head');
+    const box=document.createElement('div'); box.className='cm-extra'; box.innerHTML=html;
+    if(head) head.insertAdjacentElement('afterend',box); else p.insertBefore(box,p.firstChild);
+    box.onclick=ev=>{
+      const o=ev.target.closest('[data-o]'); if(o){ goParent('openOrder',{orderId:o.dataset.o}); return; }
+      const c=ev.target.closest('[data-c]'); if(!c) return;
+      if(c.dataset.c==='new') goParent('newOrder',{name:l.Name||'',phone:l.Phone||''});
+      else if(c.dataset.c==='tag'){ try{ openLabelPicker(c); }catch(_){} }
+    };
+  }
+  function wrapGlobal(name,after){
+    const fn=window[name]; if(typeof fn!=='function'||fn.__cm) return;
+    const w=function(){ const r=fn.apply(this,arguments); try{ after(); }catch(_){} return r; };
+    w.__cm=true; window[name]=w;
+  }
+  function setWide(){
+    const on=WIDE.matches;
+    H.classList.toggle('cm4',on);
+    if(on){ paintFolders(); paintListHead(); try{ if(typeof current!=='undefined'&&current) toggleInfo(true); }catch(_){} }
+  }
+
+  /* ── wiring ── */
+  window.lvOnThread=lead=>{
+    strip(lead); paintBotBar(); paintComposerMenu(lead);
+    if(isWide()){ try{ toggleInfo(true); }catch(_){} }
+  };
+  function repaint(){
+    paintRow(); paintFolders();
+    try{ renderContacts(); }catch(_){}
+    try{ if(typeof current!=='undefined'&&current){ strip(current); paintInfoExtras(); } }catch(_){}
+  }
+  const ready=()=>{
+    wrapGlobal('renderFilters',()=>{ paintFolders(); paintListHead(); });
+    wrapGlobal('renderHeaderCtl',paintBotBar);
+    wrapGlobal('renderInfo',paintInfoExtras);
+    setWide(); WIDE.addEventListener?.('change',setWide);
+    paintRow(); load();
+  };
   if(document.querySelector('.search-wrap')) ready(); else window.addEventListener('load',ready);
   // The list re-renders often; keep the filter counts current without re-fetching.
   let t=null; const obs=new MutationObserver(()=>{ clearTimeout(t); t=setTimeout(paintRow,400); });

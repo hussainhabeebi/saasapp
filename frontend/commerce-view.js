@@ -137,6 +137,16 @@ function cvInjectStyle(){
   html.cv-mode .ssnav-btn.active{background:var(--accent);color:#fff}
 }
 html:not(.cv-mode) .cv-home{display:none!important}
+/* Chats (Commerce Inbox) runs full width with its own folder column; the store menu slides over
+   it from the ☰ at the top of the folders. */
+@media(min-width:1100px){
+  html.cv-mode.cv-chats #app.show{grid-template-columns:minmax(0,1fr)}
+  html.cv-mode.cv-chats #pages{grid-column:1}
+  html.cv-mode.cv-chats #commerceSide{display:none}
+  html.cv-mode.cv-chats.cv-side-open #commerceSide{display:flex;position:fixed;left:0;top:var(--hdr);bottom:0;width:236px;z-index:60;box-shadow:12px 0 32px rgba(12,10,30,.18)}
+  html.cv-mode.cv-chats.cv-side-open #cvSideBack{display:block}
+}
+#cvSideBack{display:none;position:fixed;inset:0;z-index:59;background:rgba(12,10,30,.18)}
 #commerceSide{flex-direction:column;min-height:0;background:var(--card);border-right:1px solid var(--line);overflow:hidden}
 .cv-store{display:flex;align-items:center;gap:10px;padding:14px 14px 12px;border-bottom:1px solid var(--line)}
 .cv-store-av{width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,var(--accent),var(--accent-ink));color:#fff;font-family:var(--disp);font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:14px}
@@ -322,6 +332,14 @@ function cvSetActive(page){
 
 // Called from applyTheme() (login + industry change), updateEcomTabVisibility(), and on resize
 // across the desktop breakpoint.
+// ☰ in Chats' folder column → the store menu over Chats (click outside to close).
+function cvToggleSide(force){
+  let back=$id('cvSideBack');
+  if(!back){ back=document.createElement('div'); back.id='cvSideBack'; back.onclick=()=>cvToggleSide(false); }
+  // Same stacking context as the menu, just before it, so it dims Chats and not the menu.
+  const side=$id('commerceSide'); if(side&&back.nextElementSibling!==side) side.insertAdjacentElement('beforebegin',back); else if(!back.parentNode) document.body.appendChild(back);
+  document.documentElement.classList.toggle('cv-side-open',force);
+}
 function cvApply(){
   if(!clientRecord) return;
   cvInjectStyle();
@@ -411,6 +429,8 @@ function cvGo(page){
 
 // Hook from navigate(): render whichever commerce page was just shown.
 function cvOnNavigate(page){
+  document.documentElement.classList.toggle('cv-chats',page==='chats'&&isCommerceView());
+  document.documentElement.classList.remove('cv-side-open');
   if(!isCommerceView()) return;
   cvSetActive(page);
   if(page==='home'||page==='storehome'){ renderStoreHome(); cvLoadStore(); }
