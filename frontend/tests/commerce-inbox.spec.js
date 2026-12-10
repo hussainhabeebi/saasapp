@@ -51,6 +51,7 @@ test.describe('Chats for store accounts (skin=commerce)', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
   test('rows carry the latest order, store filters narrow the list, the chat shows its order', async ({ page }) => {
+    await page.setViewportSize({ width: 1000, height: 800 });
     await openChats(page);
     await expect(page.locator('html')).toHaveClass(/skin-c/);
     const murshid = page.locator('#list .contact', { hasText: 'Murshid' });
@@ -77,6 +78,52 @@ test.describe('Chats for store accounts (skin=commerce)', () => {
     await page.locator('#cmPick input').fill('kur');
     await page.locator('#cmPick button', { hasText: 'Kurta' }).click();
     await expect(page.locator('#msg')).toHaveValue(/\*Kurta\* — ₹600\nhttps:\/\/shop\.example\/kurta$/);
+  });
+
+  test('PC: four columns — folders, chats, the conversation and the customer', async ({ page }) => {
+    await openChats(page);
+    await expect(page.locator('html')).toHaveClass(/cm4/);
+    const folders = page.locator('#cmFolders');
+    await expect(folders).toBeVisible();
+    await expect(folders.locator('.fd[data-k="all"]')).toContainText('All');
+    await expect(folders.locator('.fd[data-k="mine"]')).toContainText('My inbox');
+    await expect(page.locator('#filters')).toBeHidden();
+    // Store folders narrow the list like the pills did on smaller screens.
+    await expect(folders.locator('.fd[data-s="confirm"]')).toContainText('1');
+    await folders.locator('.fd[data-s="none"]').click();
+    await expect(page.locator('#list .contact .name')).toHaveText(['Binu']);
+    await expect(folders.locator('.fd[data-s="none"]')).toHaveClass(/on/);
+    await folders.locator('.fd[data-k="all"]').click();
+    await expect(page.locator('#list .contact')).toHaveCount(3);
+    // List header: Human / Bot and search.
+    const head = page.locator('#cmListHead');
+    await head.locator('[data-a="search"]').click();
+    await expect(page.locator('#search')).toBeVisible();
+    await head.locator('[data-a="human"]').click();
+    await expect(page.locator('#cmListHead [data-a="human"]')).toHaveClass(/on/);
+    await page.locator('#cmListHead [data-a="human"]').click();
+
+    await page.locator('#list .contact', { hasText: 'Asha' }).click();
+    await expect(page.locator('#cmBotBar')).toContainText('The bot is active');
+    const info = page.locator('#infoPanel');
+    await expect(info).toBeVisible();
+    await expect(info.locator('.cm-prof')).toContainText('Asha');
+    await expect(info.locator('.cm-ord')).toHaveCount(2);
+    await expect(info.locator('.cm-ord').first()).toContainText('#ORD-2');
+    // ☰ in the reply box: store actions.
+    await page.locator('#cmMenuBtn').click();
+    await expect(page.locator('#cmMenu')).toContainText('Template message');
+    await page.locator('#cmMenu [data-m="note"]').click();
+    await expect(page.locator('#noteMode')).toHaveClass(/active/);
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  });
+
+  test('narrower screens keep the two-column inbox with store filter pills', async ({ page }) => {
+    await page.setViewportSize({ width: 1000, height: 800 });
+    await openChats(page);
+    await expect(page.locator('#cmRow')).toBeVisible();
+    await expect(page.locator('#cmFolders')).toBeHidden();
+    await expect(page.locator('html')).not.toHaveClass(/cm4/);
   });
 
   test('store data is kept on the device and painted before the network on the next open', async ({ page }) => {
@@ -179,9 +226,18 @@ test.describe('dashboard store workspace links', () => {
 
     await page.evaluate(() => navigate('chats'));
     await expect.poll(() => page.locator('#chatsFrame').getAttribute('src')).toContain('skin=commerce');
+    // Chats runs full width; ☰ in its folder column slides the store menu over it.
+    await expect(page.locator('html')).toHaveClass(/cv-chats/);
+    await expect(page.locator('#commerceSide')).toBeHidden();
+    await page.evaluate(() => cvToggleSide());
+    await expect(page.locator('#commerceSide')).toBeVisible();
+    if (process.env.SHOT2) await page.screenshot({ path: process.env.SHOT2 });
+    await page.locator('#cvSideBack').click({ position: { x: 900, y: 400 } });
+    await expect(page.locator('#commerceSide')).toBeHidden();
 
     // ecom.html's 💬 on an order → that customer's chat.
     await page.evaluate(() => navigate('home'));
+    await expect(page.locator('#commerceSide')).toBeVisible();
     await page.evaluate(() => window.postMessage({ source: 'lv-ecom', type: 'ecom:chat', phone: '+91 98000 00002', name: 'Asha' }, '*'));
     await expect(page.locator('#pageChats')).toBeVisible();
     // @ts-ignore
