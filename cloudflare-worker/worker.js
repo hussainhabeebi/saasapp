@@ -22,6 +22,7 @@ import {SAHARA_LANG_NAMES,SAHARA_CATEGORY_LABELS,SAHARA_REMINDER_BLOCK_LABELS,sa
 import {RV1_FORM_SCREEN,RV1_FORM_VERSION,rv1FormFlowJson,rv1FormInviteText,rv1FormTextFallback,rv1ThanksText,rv1ParseTripDetails,rv1CleanTripDetails,rv1DetailsInText,rv1IsDetailsReply,rv1TripQual,rv1TripNotes,rv1IsStyle,rv1Active,rv1IntroText,rv1Decide,rv1AiCandidates,rv1StripPrices,rv1AiContext} from './hospitality-resorts-v1.js';
 import {H3_NAV,H3_OTHER_LOCATION,h3IsStyle,h3LocationStepOn,h3LocKey,h3Locations,h3UseLocationStep,h3PropertiesIn,h3RoomsOf,h3PropertyDesc,h3RoomDesc,h3RoomCaption,h3LocationTitle,h3PageRows,h3RoomRowDesc,h3PriceText,h3PropertyFromPrice,h3MentionsName,h3Decide,h3Resolve,h3AiCandidates,h3PickCandidate,h3StripPrices} from './hospitality-h3.js';
 import {ceoHandleRoute,ceoRunForAllClients} from './ceo-bot.js';
+import {HUMO_STYLE,HUMO_IMAGE_GAP_MS,humoIsStyle,humoRules,humoExtractProducts,humoResolveProducts,humoProductCaption,humoCleanReply,humoSplitReply,humoTypingDelayMs,humoProductLayout} from './humo-style.js';
 import {FOUR_L_STYLE,FOUR_L_MAX_PHOTOS,fourLProductSizes,fourLAskedSizes,fourLStripSizes,fourLSizeCheck,fourLSizeReply,fourLSizeLabels,fourLProductsWithSizes,fourLProductsNamedIn,fourLProductImages,fourLPhotoCaption,fourLCardText,fourLFindProducts,fourLDedupeItems,fourLVariantTitle,fourLProductCard,fourLCheckoutText,fourLIsStyle,ecomStyleIsBabyCare,fourLDecide,fourLHandoffText,fourLExtraKeywords,fourLAgentLabel} from './four-l.js';
 import {buildHealthReport,healthOverall,healthRecurringIssues,healthCriticalAlerts,healthSummaryLine} from './health-report.js';
 import {OPS_KEEP_DAYS,OPS_WA_REPEAT_MS,OPS_WA_MAX_PER_HOUR,OPS_WA_TEMPLATE,CLIENT_HEALTH_WA_TEMPLATE,opsClientIdOf,opsFingerprint,opsFirstLine,opsTemplateParam,opsAlertText,opsHealthResult,opsDigestText,opsReportDueDay,clientHealthParams,clientHealthText} from './ops-events.js';
@@ -33072,6 +33073,10 @@ BUTTONS — mandatory after EVERY reply:
     }
   }
 
+  // 💬 Chat Style "Humo" (humo-style.js): short, friendly shop-staff texting — split into ≤5 short
+  // messages by engineDeliverReply; ecommerce products go out as stacked photo cards (PRODUCTS: line).
+  if(humoIsStyle(_botCfg)) sys+='\n\n'+humoRules({ecommerce:industry==='ecommerce'});
+
   // Real observed failure (Wellness Virtue): the previous turn ended "...Would you like to know
   // more about them?", the customer replied "yes", and the reply was essentially the SAME pitch
   // and question again, reworded — never the actual extra details asked for. Repeated a second
@@ -34853,6 +34858,17 @@ async function engineBpPauseBeforeReply(env, c, convId, text){
   if(wait<=0) return;
   if(inbound.wamid) await engineBpMarkReadTyping(c, inbound.wamid, inbound.creds);
   await bpSleep(Math.min(wait, 4000));
+}
+// 💬 Humo: "typing…" (Chatwoot + WhatsApp) then a 0.7–2.5 s pause sized to the next message. Before
+// the first message only the part of that pause the AI's own thinking time hasn't already covered.
+async function engineHumoTyping(env, c, convId, nextText, {first=false}={}){
+  const inbound=BP_INBOUND.get(String(convId||''));
+  let wait=humoTypingDelayMs(nextText);
+  if(first && inbound && Date.now()-inbound.at<60000) wait-=Date.now()-inbound.at;
+  if(wait<=0) return;
+  engineSendChatwootTyping(env, c, convId, true);
+  if(inbound?.wamid) await engineBpMarkReadTyping(c, inbound.wamid, inbound.creds);
+  await bpSleep(wait);
 }
 // Between split messages: "typing…" again, then a pause the length of the next message.
 async function engineBpTypingBetween(env, c, convId, nextText){
@@ -36831,7 +36847,16 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
   // reply sent as 2-3 short messages with typing between them (split switch). Photo captions stay whole.
   const bp=bpConfig(c);
   // Mountaineers chat style replies at once (no extra "typing" pause on top of the AI's own time).
-  if(bp.read_typing&&!mtnIsStyle(c)) await engineBpPauseBeforeReply(env, c, convId, finalText);
+  // 💬 Humo: tidy into Humo shape and split into ≤5 short messages (each ≤2 lines); "typing…" and a
+  // 0.7–2.5 s pause before every message. Photo captions stay whole.
+  const humo=humoIsStyle(c);
+  let humoParts=null;
+  if(humo){
+    finalText=humoExtractProducts(finalText).text||finalText;
+    if(!imageUrl && mediaType!=='voice') humoParts=humoSplitReply(finalText);
+    await engineHumoTyping(env, c, convId, humoParts?.[0]||finalText, {first:true});
+  }
+  else if(bp.read_typing&&!mtnIsStyle(c)) await engineBpPauseBeforeReply(env, c, convId, finalText);
   // Settings → Voice: a voice note is answered with a voice note on every plan (engineLiveVoiceAudio — cache,
   // then Sarvam with the client's own key only; no client key → text). Replies with a photo or buttons stay
   // text, and so does anything Sarvam can't produce within 10 seconds.
@@ -36867,7 +36892,17 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
     if(textWhy) await voiceLogEvent(env, c, clientId, convId, 'text_reply', {text:finalText, detail:textWhy});
     await logEngineSkip(env, clientId, BOT_TRACES.get(c)?.turn?.phone||c?._voiceOnce?.phone||null, convId, 'voice-reply', textWhy||(alsoSend?`Voice note sent, then the ${alsoSend==='photo'?'photo':'text with its buttons'}`:'Voice note sent')).catch(()=>{});
   }
-  if(bp.split_messages && !imageUrl){
+  if(humoParts && humoParts.length>1){
+    botTrace(c,'humo_split',{messages:humoParts.length});
+    for(let i=0; i<humoParts.length-1; i++){
+      const ok=await engineSendChatwootReply(env, c, clientId, convId, humoParts[i], {inReplyTo:quoteId});
+      if(ok===false){ finalText=humoParts.slice(i).join('\n\n'); break; }
+      quoteId='';
+      await engineHumoTyping(env, c, convId, humoParts[i+1]);
+      finalText=humoParts[humoParts.length-1];
+    }
+  }
+  else if(bp.split_messages && !imageUrl && !humo){
     // 🧠 Understand previous answers: a part that repeats an earlier part, or a message this chat
     // already got from us, is not sent again.
     const parts=bp.previous_answers?bpDedupeParts(bpSplitReply(finalText), engineBpRecentSent(convId)):bpSplitReply(finalText);
@@ -39046,7 +39081,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     engineSendChatwootTyping(env, c, convId, true);
     // Human-like chat → blue ticks + WhatsApp "typing…" right away (Chatwoot's own typing toggle
     // above never reaches the customer's phone).
-    if(state.channel!=='instagram' && bpConfig(c).read_typing){
+    if(state.channel!=='instagram' && (bpConfig(c).read_typing || humoIsStyle(c))){
       const wamid=String(body.source_id||body.message?.source_id||'');
       const waCreds=resolveMetaCredentials(c, {inbox_id:state.inboxId||''})||null;
       engineBpRememberInbound(convId, wamid, startMs, waCreds);
@@ -41839,6 +41874,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       { const r3=engineBhPostProcess(c, reply, state.activeHistory||state.history||[]);
         if(r3!==reply){ botTrace(c, 'bh_post_process', {before:reply, after:r3}); reply=r3; } }
       reply=engineSubstituteOrderLinkPlaceholder(reply, c, clientId, '');
+      // 💬 Humo: the AI's hidden "PRODUCTS: a | b" line → stacked product photo cards (sent below).
+      let _humoNames=[];
+      if(humoIsStyle(c)){ const hx=humoExtractProducts(reply); _humoNames=hx.names; reply=humoCleanReply(hx.text); }
       const {text:cleanReply, options:replyOptions}=engineExtractReplyOptions(reply);
       reply=cleanReply;
       if(h3IsStyle(c)) reply=await hospH3GuardPrices(env, clientId, reply);
@@ -42014,7 +42052,29 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         const shown=await engineFourLSendPhotos(env, c, clientId, convId, phone, named);
         if(shown) routing.media={url:engineResolveDirectImageUrl(shown), type:'image'};
       }
-      const sentReply=await engineDeliverReply(env, c, clientId, convId, sentText, {mediaType, langCode:replyLang, quickReplies:faqQuickReplies, ctx});
+      // 💬 Humo: intro message → each product's photo with name + price, stacked ~1 s apart (max 4,
+      // never a slider) → the rest of the reply with its buttons.
+      let _humoText=sentText;
+      if(_humoNames.length && !routing.media && !_stuck?.handover && !_bqHand && mediaType!=='voice'){
+        const _hp=humoResolveProducts(_humoNames, await ecomListActiveProducts(env, clientId).catch(()=>[]));
+        if(_hp.length){
+          const {intro, after}=humoProductLayout(sentText, replyLang);
+          if(intro) await engineDeliverReply(env, c, clientId, convId, intro, {mediaType, langCode:replyLang, ctx});
+          let shown='';
+          for(let i=0; i<_hp.length; i++){
+            const p=_hp[i], caption=humoProductCaption(p);
+            if(i>0) await new Promise(r=>setTimeout(r, HUMO_IMAGE_GAP_MS));
+            const sent=(p.image_url||p.image_url_2)?await engineFourLSendPhoto(env, c, clientId, convId, phone, p, caption).catch(()=>''):'';
+            if(sent){ if(!shown) shown=sent; }
+            else if(caption) await engineSendChatwootReply(env, c, clientId, convId, caption);
+          }
+          if(shown) routing.media={url:engineResolveDirectImageUrl(shown), type:'image'};
+          await new Promise(r=>setTimeout(r, HUMO_IMAGE_GAP_MS));
+          _humoText=after;
+          botTrace(c, 'humo_products', {shown:_hp.map(p=>p.name)});
+        }
+      }
+      const sentReply=await engineDeliverReply(env, c, clientId, convId, _humoText, {mediaType, langCode:replyLang, quickReplies:faqQuickReplies, ctx});
       routing.quickReplies=faqQuickReplies?.length ? sentReply : null;
       if(_stuck?.handover) await engineRqHandover(env, c, clientId, convId, state, routing, userText, replyLang, ctx, _stuck.reason);
       else if(_bqHand) await engineBqHandover(env, c, clientId, convId, state, c.handover_enabled==='No'?null:routing, userText, replyLang, ctx, _bqHand);

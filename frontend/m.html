@@ -939,7 +939,7 @@ renderNetBar();if(navigator.onLine!==false)setTimeout(flushOutbox,1500);
 if('serviceWorker'in navigator){
  navigator.serviceWorker.addEventListener('message',e=>{
   const d=e.data||{};
-  if(d.type==='lv-update')$('updBar')?.classList.remove('hidden');
+  if(d.type==='lv-update'&&(!d.page||d.page==='/m.html'))$('updBar')?.classList.remove('hidden');
   else if(d.type==='lv-outbox'){if(d.sent){toast(`✓ ${d.sent} offline change${d.sent>1?'s':''} synced`);loadLeads()}renderNetBar()}
   else if(d.type==='lv-refreshed'&&!document.hidden)loadLeads();
  });

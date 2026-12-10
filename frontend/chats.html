@@ -2722,7 +2722,7 @@ if('serviceWorker'in navigator){navigator.serviceWorker.register('sw.js').catch(
  // Chats opens instantly from the copy on this device; when a newer version has just been downloaded
  // (lv-update), reload into it at once if nobody is typing or recording, else when the tab is next hidden.
  let lvUpd=false;const lvIdle=()=>!rec&&!String($('msg')?.value||'').trim();const lvGo=()=>{if(lvUpd&&lvIdle()){lvUpd=false;/* never more than once in 2 minutes: no reload loop if the page keeps looking new */const t=+sessionStorage.getItem('lv_upd_at')||0;if(Date.now()-t<120000)return;sessionStorage.setItem('lv_upd_at',Date.now());location.reload()}};
- navigator.serviceWorker.addEventListener('message',e=>{if(e.data?.type==='lv-update'){lvUpd=true;lvGo()}});
+ navigator.serviceWorker.addEventListener('message',e=>{if(e.data?.type==='lv-update'&&(!e.data.page||e.data.page==='/chats.html')){lvUpd=true;lvGo()}});
  document.addEventListener('visibilitychange',()=>{if(document.hidden)lvGo()});}
 </script>
 <script src="inbox-pro-ui.js?v=7"></script>

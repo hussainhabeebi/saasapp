@@ -3122,7 +3122,7 @@ const ROLES = {
         <div class="card" style="margin-bottom:14px">
           <div class="settings-section" style="margin-bottom:0">
             <div class="s-head">💬 Chat Style</div>
-            <div class="s-note">Controls how the bot answers customer questions.<br><b>Prompt-First</b> — always gives a direct answer from your prompt or KB before asking anything; no pressure to call.<br><b>InstaFone</b> — D2C ad-to-order flow: immediately presents the product with photo, features &amp; offer price, then shows Buy Now / Product Details / Talk to Agent buttons. Collects delivery address step-by-step, shows order summary, handles COD &amp; UPI payment, sends order confirmation. Designed for products sold via Facebook/Instagram Ads.<br><b>Humanized</b> — warm, natural WhatsApp tone adapted to the customer's language (Malayalam, Hindi, Tamil, Telugu, Kannada, or English). Answers questions directly, avoids robotic phrasing, and closes with a soft, natural nudge based on your industry. Best for businesses where the personal touch matters.</div>
+            <div class="s-note">Controls how the bot answers customer questions.<br><b>Prompt-First</b> — always gives a direct answer from your prompt or KB before asking anything; no pressure to call.<br><b>InstaFone</b> — D2C ad-to-order flow: immediately presents the product with photo, features &amp; offer price, then shows Buy Now / Product Details / Talk to Agent buttons. Collects delivery address step-by-step, shows order summary, handles COD &amp; UPI payment, sends order confirmation. Designed for products sold via Facebook/Instagram Ads.<br><b>Humanized</b> — warm, natural WhatsApp tone adapted to the customer's language (Malayalam, Hindi, Tamil, Telugu, Kannada, or English). Answers questions directly, avoids robotic phrasing, and closes with a soft, natural nudge based on your industry. Best for businesses where the personal touch matters.<br><b>Humo</b> — chats like a friendly shop staff member texting on Instagram or WhatsApp. Replies in the customer's own language (Manglish or simple English), in up to 5 short messages of 1–2 lines each, with "typing…" before each one. Asks one question at a time with 2 choices, offers the nearest option when something is out of stock, and shows products stacked one under another (photo, name and price, up to 4), never as a slider.</div>
             <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:12px">
               <div style="flex:1;min-width:240px;max-width:420px">
                 <label class="form-label">Chat Style</label>
@@ -3131,6 +3131,7 @@ const ROLES = {
                   <option value="prompt_first">Prompt-First (answer before asking)</option>
                   <option value="instafone">InstaFone (D2C ad-to-order flow)</option>
                   <option value="humanized">Humanized (natural local language)</option>
+                  <option value="humo">Humo (shop staff texting)</option>
                 </select>
               </div>
               <button class="save-btn" id="saveChatStyle">Save</button>
@@ -27635,19 +27636,8 @@ function showInstallBanner({text, showInstallBtn}){
 // tab until the user happens to hit refresh on their own. Mirrors showInstallBanner()'s own
 // pattern: a small dismissible on-brand bar, not a jarring auto-reload or the raw browser dialog.
 function initSwUpdatePrompt(registration){
-  // Fires whenever a new sw.js has finished installing and taken control of this page — the
-  // `navigator.serviceWorker.controller` check is what distinguishes a real update (this page was
-  // already being served by a previous worker) from the very first install ever (nothing to
-  // prompt about, there's no "old version" the user was just using).
-  registration.addEventListener('updatefound', ()=>{
-    const newWorker=registration.installing;
-    if(!newWorker) return;
-    newWorker.addEventListener('statechange', ()=>{
-      if(newWorker.state==='installed' && navigator.serviceWorker.controller){
-        showUpdateBanner();
-      }
-    });
-  });
+  // The banner comes from the worker itself ({type:'lv-update', page}), only when this page changed —
+  // not for every new sw.js (that used to show it even when the dashboard was the same).
   // The browser's own background update check can be lazy (up to ~24h by spec) — nudge it
   // whenever the tab becomes visible again, so a client returning to an already-open tab finds
   // out about a new deploy promptly instead of on the next random check.
@@ -27657,6 +27647,8 @@ function initSwUpdatePrompt(registration){
 }
 function showUpdateBanner(){
   if($id('_updateBanner')) return;
+  // "Later" holds for this visit (this tab), so the bar doesn't come back every time the app is reopened.
+  try{ if(sessionStorage.getItem('lv_update_later')==='1') return; }catch(e){}
   // Just refreshed for it: this page is the new version, so don't ask again straight away.
   if(Date.now()-(+sessionStorage.getItem('lv_upd_at')||0)<120000) return;
   const bar=document.createElement('div');
@@ -27671,7 +27663,7 @@ function showUpdateBanner(){
   document.body.appendChild(bar);
   // "Later" just removes the bar for this session — no permanent dismiss flag like the install
   // banner's, since a client running stale code for days is a worse outcome than a repeat prompt.
-  $id('_updateDismiss').addEventListener('click', ()=>bar.remove());
+  $id('_updateDismiss').addEventListener('click', ()=>{ try{ sessionStorage.setItem('lv_update_later','1'); }catch(e){} bar.remove(); });
   $id('_updateBtn').addEventListener('click', ()=>{ try{ sessionStorage.setItem('lv_upd_at', Date.now()); }catch(e){} location.reload(); });
 }
 
@@ -27759,7 +27751,8 @@ function _lvTellSw(){ try{ if(clientId&&sessionToken) navigator.serviceWorker?.c
 if('serviceWorker' in navigator){
   navigator.serviceWorker.addEventListener('message', e=>{
     const d=e.data||{};
-    if(d.type==='lv-update') showUpdateBanner();
+    // Only a new version of THIS page (not Chats, the light app or the store screens).
+    if(d.type==='lv-update' && (!d.page || d.page==='/dashboard.html' || d.page===location.pathname)) showUpdateBanner();
     else if(d.type==='lv-outbox'){ _lvRefreshPending().then(_lvRenderBar); if(d.sent){ showToast(`✓ ${d.sent} offline change${d.sent>1?'s':''} synced`,'ok'); try{ loadAll(true,true); }catch(err){} } }
   });
   navigator.serviceWorker.addEventListener('controllerchange', _lvTellSw);
