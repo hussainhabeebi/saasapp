@@ -1,6 +1,6 @@
-// After a deploy the PC pages (Chats, dashboard, store screens) show the new version on the very next
-// load — the service worker asks the network first and keeps its copy only for when the network is
-// down. (Cache-first used to keep the old Chats inside the new dashboard until a second refresh.)
+// Chats opens instantly from the copy on the device; after a deploy the new version downloads in the
+// background and an idle Chats reloads itself into it (lv-update) — no second refresh by hand — while
+// a reply being typed is never thrown away. The kept copy still opens it offline.
 import { test, expect } from '@playwright/test';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -28,7 +28,7 @@ test.afterAll(() => server?.close());
 
 test.use({ serviceWorkers: 'allow' });
 
-test('a deploy shows on the next load of Chats; the kept copy still opens it offline', async ({ context, page }) => {
+test('after a deploy an idle Chats moves to the new version by itself; the kept copy still opens it offline', async ({ context, page }) => {
   await context.route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) => route.abort());
   deploy = 1;
   const url = base + '/chats.html?client=48&token=t&embed=1';
@@ -41,7 +41,7 @@ test('a deploy shows on the next load of Chats; the kept copy still opens it off
 
   deploy = 2;
   await page.reload();
-  expect(await ver()).toBe('2');
+  await expect.poll(ver, { timeout: 8000 }).toBe('2');
 
   await context.setOffline(true);
   await page.reload();
