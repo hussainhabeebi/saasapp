@@ -53,6 +53,17 @@ function assetsOf(html, base) {
   }
   return [...out];
 }
+// What a page is, for "did it change": Cloudflare adds its own bits to every HTML answer (a bot-check
+// script carrying the request id and time, the analytics beacon, scrambled e-mail links), so two
+// downloads of the very same deploy never match byte for byte. Left in, every visit looked like a new
+// version: the dashboard's "Refresh" banner came back after each refresh and Chats kept reloading.
+const pageSig = html => String(html)
+  .replace(/<script\b[^>]*>(?:(?!<\/script>)[\s\S])*?(?:__CF\$cv\$params|\/cdn-cgi\/|cloudflareinsights)(?:(?!<\/script>)[\s\S])*<\/script>/g, '')
+  .replace(/<script\b[^>]*\b(?:src="[^"]*(?:\/cdn-cgi\/|cloudflareinsights)[^"]*"|data-cf-beacon=(?:'[^']*'|"[^"]*"))[^>]*>\s*<\/script>/g, '')
+  .replace(/\/cdn-cgi\/l\/email-protection#[0-9a-f]+/gi, '')
+  .replace(/\sdata-cfemail="[0-9a-f]*"/gi, '')
+  .replace(/<span class="__cf_email__"[^>]*>\[email&#160;protected\]<\/span>/g, '')
+  .trim();
 async function notify(msg) {
   const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
   wins.forEach(w => { try { w.postMessage(msg); } catch (e) {} });
@@ -91,7 +102,7 @@ async function warmShell({ announce = false } = {}) {
       if (!res.ok) continue;
       const html = await res.clone().text();
       const old = await c.match(abs(p));
-      if (old && (await old.text()) !== html) changed.push(p);
+      if (old && pageSig(await old.text()) !== pageSig(html)) changed.push(p);
       await c.put(abs(p), res);
       await Promise.all(assetsOf(html, abs(p)).map(u => c.match(u).then(hit => hit || fetch(u).then(r => r.ok && c.put(u, r))).catch(() => {})));
     } catch (e) {}
@@ -186,7 +197,7 @@ async function shellRead(e, req, key) {
         const old = await oldText;
         // The body is already decoded: keep only the type (a copied Content-Encoding would corrupt it).
         await c.put(key, new Response(html, { headers: { 'Content-Type': res.headers.get('content-type') || 'text/html; charset=utf-8' } }));
-        if (old !== null && old !== html) await notifyPageChanged(new URL(key).pathname, e.resultingClientId || '');
+        if (old !== null && pageSig(old) !== pageSig(html)) await notifyPageChanged(new URL(key).pathname, e.resultingClientId || '');
         assetsOf(html, key).forEach(u => c.match(u).then(hit => hit || fetch(u).then(r => r.ok && c.put(u, r))).catch(() => {}));
       }).catch(() => {});
       else c.put(req, res.clone()).catch(() => {});
