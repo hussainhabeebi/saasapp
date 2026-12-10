@@ -613,6 +613,17 @@ function connectWs(){
  ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch{return}
   if(m.type==='conv')queueSync(m.lead_ids||[]);
   else if(['message','new_lead','lead_reassigned','lead_shared'].includes(m.type)){queueSync(m.lead_id?[m.lead_id]:[]);if(m.type==='lead_shared'&&lc(m.to)===meEmail)toast(`👥 ${m.lead_name||'A chat'} was shared with you${m.by_name?' by '+m.by_name:''}`)}
+  else if(m.type==='leads_merged'){
+   // Two leads of one customer were merged (worker lead-merge.js): the other row goes at once, an
+   // open chat of it moves to the kept one, and the kept row is refreshed.
+   const gone=new Set((m.merged||[]).map(String));
+   leads=leads.filter(l=>!gone.has(String(l.Id)));
+   for(const st of Object.values(views2))for(const id of gone)st.ids?.delete(id);
+   for(const id of gone)delete histCache[id];
+   if(current&&gone.has(String(current.Id))&&m.primary){queueSync([m.primary]);setTimeout(()=>openConversation(m.primary),600)}
+   else queueSync(m.primary?[m.primary]:[]);
+   renderContacts();
+  }
   else if(m.type==='cfg')loadBootstrap().catch(()=>{});
   else if(m.type==='viewing'||m.type==='typing')onPresence(m);
   else if(m.type==='note')onNoteEvent(m);
