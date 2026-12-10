@@ -2,7 +2,7 @@
 // its details card / media plan / AI context, and Chats → 📑 AI Proposal (prompt, parse, totals, PDF).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {pcIsOn,pcIsDriveLink,pcVideoLinkText,pcCleanItem,pcFindItemsInText,pcItemCard,pcMediaPlan,pcContextBlock,pcPriceText,pcMoney,pcTranscript,pcSelection,
+import {pcIsOn,pcIsDriveLink,pcVideoLinkText,pcCleanItem,pcFindItemsInText,pcItemCard,pcItemSummary,pcWantsDetails,pcMediaPlan,pcContextBlock,pcPriceText,pcMoney,pcTranscript,pcSelection,
   pcProposalPrompt,pcParseProposal,pcProposalDraft,pcCleanProposal,pcProposalTotals,pcProposalPdfName,pcBuildProposalPdf,
   pcCleanCustomer,pcProposalStatus,pcProposalRef,pcProposalValidUntil} from './product-catalog.js';
 
@@ -255,4 +255,26 @@ test('proposal link template: Meta-safe body, filled parameters, private token, 
   assert.ok(pcIsPreviewBot('WhatsApp/2.23.20.0 A'));
   assert.ok(pcIsPreviewBot('facebookexternalhit/1.1'));
   assert.ok(!pcIsPreviewBot('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148'));
+});
+
+test('first mention: a short human summary — short lines, top 3 highlights, no included / not-included lists', ()=>{
+  const item={...HEATER,short_description:'AI sales desk for travel agencies that answers every holiday enquiry on WhatsApp, Instagram and website chat in under 60 seconds and qualifies each lead.',
+    features:'Answers enquiries around the clock on every channel you use\nQualifies leads automatically\nBranded PDF quotes\nSmart handover',
+    inclusions:'3 WhatsApp numbers\n8 users',exclusions:'Meta message charges\nERP setup'};
+  const s=pcItemSummary(item);
+  assert.match(s, /^📦 \*Solar Water Heater\*\n💰 INR 42,000\n\n/);
+  for(const l of s.split('\n').filter(l=>l&&!/^[📦💰✔]/u.test(l))) assert.ok(l.split(' ').length<=6, `line too long: ${l}`);
+  assert.match(s, /✔️ Answers enquiries around the clock on…\n/);
+  assert.match(s, /✔️ Qualifies leads automatically\n/);
+  assert.match(s, /✔️ Branded PDF quotes/);
+  assert.doesNotMatch(s, /Smart handover|WhatsApp numbers|Meta message|included/i);
+  assert.match(s, /Just reply \*details\* 😊$/);
+  // Nothing more to show → no "details" prompt.
+  assert.doesNotMatch(pcItemSummary(AMC), /details/);
+  assert.equal(pcItemSummary(AMC), '🛠️ *Annual Maintenance*\n💰 INR 2,500 / year\n\nYearly service visit.');
+});
+
+test('the full details go only when the customer asks for them', ()=>{
+  for(const t of ['details','Send full details please','what are the features?','What is included?','whats not included','tell me more','more info']) assert.equal(pcWantsDetails(t), true, t);
+  for(const t of ['hi','price of solar water heater?','ok thanks','book a demo','']) assert.equal(pcWantsDetails(t), false, t);
 });
