@@ -19,7 +19,7 @@ function conv(id, over = {}) {
     last_message_dir: 'in', last_sender: 'customer', last_customer_at: minsAgo(id), waiting_since: null, synced: 1, updated_at: minsAgo(60), ...over };
 }
 
-async function open(page, { rows, thread = {}, failBootstrap = false, clock = false, travel = false, myCategories = null, customCategories = [], inboxes = [], byInbox = undefined, byAssignee = undefined } = {}) {
+async function open(page, { rows, thread = {}, failBootstrap = false, clock = false, travel = false, myCategories = null, customCategories = [], inboxes = [], byInbox = undefined, byAssignee = undefined, staffVoice = false } = {}) {
   const calls = { list: [], act: [], thread: [], nocodbList: 0, canned: [] };
   const state = {
     rows: rows || [
@@ -119,6 +119,10 @@ async function open(page, { rows, thread = {}, failBootstrap = false, clock = fa
     if (/\/nocodb\/api\/v2\/tables\/[^/]+\/records$/.test(p)) { calls.nocodbList++; return route.fulfill({ json: { list: [] } }); }
     if (/\/nocodb\/api\/v2\/tables\/[^/]+\/records\/\d+$/.test(p)) return route.fulfill({ json: { NotesList: JSON.stringify([{ text: 'Prefers calls after 6pm', author: 'Shafna' }]), Email: 'asha@example.com', Destination: 'Dubai', Budget: '50000', Source: 'Instagram ad' } });
     if (p.endsWith('/chats/v2/rum')) return route.fulfill({ json: { ok: true } });
+    // Settings → Voice → 🎛️ "Team can send typed messages as voice notes".
+    if (staffVoice && p.endsWith('/voice/settings')) return route.fulfill({ json: { staff_voice: true } });
+    if (staffVoice && p.endsWith('/voice/synthesize')) { calls.synth = (calls.synth || []).concat([req.postDataJSON()]); return route.fulfill({ body: Buffer.concat([Buffer.from('OggS'), Buffer.alloc(600, 1)]), contentType: 'audio/ogg' }); }
+    if (staffVoice && p.endsWith('/quote/send')) { calls.upload = (calls.upload || []).concat([req.postData() || '']); return route.fulfill({ json: { ok: true, data: { attachments: [] } } }); }
     return route.abort();
   });
   await page.goto(chatsUrl, { waitUntil: 'domcontentloaded' });
@@ -723,4 +727,28 @@ test('internal notes: saved through the server, shown to everyone, and kept on f
   await page.locator('#msg').press('Enter');
   await expect(page.locator('#msg')).toHaveValue('This one fails');
   await expect(page.locator('#thread .note', { hasText: 'This one fails' })).toHaveCount(0);
+});
+
+test('staff voice note: typed message → "Send as voice note" → made by the Worker and sent as a voice message', async ({ page }) => {
+  const { calls } = await open(page, { staffVoice: true });
+  await page.locator('#list .contact', { hasText: 'Binu' }).click();
+  await page.locator('#msg').fill('നമസ്കാരം, നിങ്ങളുടെ ബുക്കിംഗ് ശരിയായി');
+  await page.locator('#sendMore').click();
+  await page.locator('#ddMenu button', { hasText: 'Send as voice note' }).click();
+  await expect.poll(() => calls.synth?.[0]).toMatchObject({ text: 'നമസ്കാരം, നിങ്ങളുടെ ബുക്കിംഗ് ശരിയായി' });
+  await expect.poll(() => (calls.upload || []).length).toBe(1);
+  expect(calls.upload[0]).toContain('name="kind"');
+  expect(calls.upload[0]).toContain('voice');
+  expect(calls.upload[0]).toMatch(/filename="voice-[^"]+\.ogg"/);
+  await expect(page.locator('#msg')).toHaveValue('');
+  expect(calls.send || []).toHaveLength(0);
+});
+
+test('staff voice note: hidden while the switch is off', async ({ page }) => {
+  await open(page);
+  await page.locator('#list .contact', { hasText: 'Binu' }).click();
+  await page.locator('#msg').fill('Hello');
+  await page.locator('#sendMore').click();
+  await expect(page.locator('#ddMenu button', { hasText: 'Schedule' })).toHaveCount(1);
+  await expect(page.locator('#ddMenu button', { hasText: 'Send as voice note' })).toHaveCount(0);
 });

@@ -7,6 +7,7 @@ import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPh
   rqIsDontUnderstand,rqLastBotWasStuck,rqIsNoReplyNeeded,rqHandoverText,rqCheckingText,rqMissedTopic,rqIsRepeatQuestion,rqSorryText} from './reply-quality.js';
 import {bhSettings,bhShouldHandOff,bhHandoffMessage,bhPickPerson} from './buyer-handoff.js';
 import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT,bpOfficeConfig,bpOfficeHoursHold,bpHourLabel,bpAgentConfig,bpAgentPromptBlock,bpSmartConfig,bpAckReaction,bpPickQuoteTarget,BP_CHECK_RULE,bpExtractCheck,bpCheckReply,bpVoiceSampleOk,bpCleanVoiceText,bpVoicePromptBlock,BP_VOICE_MAX_AUTO,BP_VOICE_MAX_MANUAL,BP_VOICE_DESCRIBE_PROMPT,bpDedupeParts,bpStrictConfig,bpStrictMediaReply,bpIsSilentReply} from './bot-persona.js';
+import {vxConfig,vxVoiceFor,vxApplyPronounce,vxSpeakPrices,vxIsMostlyLatin,vxDetectScriptLang,vxSplitChunks,vxIsClosingMessage,vxSpokenStyle,vxStats,vxCacheKeyText} from './voice-settings.js';
 import {bqConfig,bqPromptBlock,bqMergeFacts,bqOpenMemory,bqMemoryJson,bqReturningLine,bqExtractTags,bqHandoverTrigger,bqHandoverReply,bqStaffNote,bqFailedTwice,bqDropRepeatAsk,bqIsDeadEndReply,bqNextStepButtons,bqCorrectionPair,bqPickCorrections,BQ_CORRECTIONS_MAX,bqLimitsConfig,bqLimitHit,bqDayKey,bqLimitNote,bqScoreChats,bqScoreSummary,bqWeakestChats,bqMaskPhone} from './bot-quality.js';
 import {adminConsoleGuard,adminConsoleHandleRoute,adminConsoleOwnsPath,adminActivityRecord,adminShouldLog,adminSafeEqual} from './admin-console.js';
 import {bhCost as bhCostForAdmin} from './bot-health.js';
@@ -329,6 +330,8 @@ const RATE_LIMIT_RULES = [
   {test:(p,m)=>p==='/public/chat/config'&&m==='GET', bucket:'public-chat-cfg', limit:60, windowSec:60},
   // Chats v2 AI assist (rewrite / suggest / translate / summarise) spends the client's AI quota.
   {test:(p,m)=>p==='/chats/v2/ai'&&m==='POST', bucket:'chats-ai', limit:60, windowSec:60},
+  // Settings → Voice: "Hear it" preview and Chats "Send as voice note" spend the client's Sarvam credits.
+  {test:(p,m)=>(p==='/voice/preview'||p==='/voice/synthesize')&&m==='POST', bucket:'voice-synth', limit:30, windowSec:60},
 ];
 function clientIp(request){
   return request.headers.get('CF-Connecting-IP')||request.headers.get('X-Forwarded-For')||'unknown';
@@ -501,6 +504,9 @@ async function voiceKeyEnsure(env){
   if(_voiceKeyReady||!env?.DB) return !!env?.DB;
   try{
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS client_voice_keys (client_id INTEGER PRIMARY KEY, sarvam_api_key TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL)`).run();
+    // Settings → Voice → 🎛️ Voice options → Brand voice: the ElevenLabs key sits next to the Sarvam
+    // key. Added by ALTER for tables made before it; "duplicate column" just means it's there.
+    await env.DB.prepare(`ALTER TABLE client_voice_keys ADD COLUMN elevenlabs_api_key TEXT NOT NULL DEFAULT ''`).run().catch(()=>{});
     _voiceKeyReady=true; return true;
   }catch(e){ return false; }
 }
@@ -512,11 +518,26 @@ export async function voiceKeyGet(env, clientId){
   if(hit && Date.now()-hit.at<30000) return hit.key;
   if(!await voiceKeyEnsure(env)) return null;
   try{
-    const r=await env.DB.prepare(`SELECT sarvam_api_key FROM client_voice_keys WHERE client_id=?`).bind(id).first();
+    const r=await env.DB.prepare(`SELECT * FROM client_voice_keys WHERE client_id=?`).bind(id).first();
     const key=r?String(r.sarvam_api_key||'').trim():null;
-    _voiceKeyMem.set(id,{key,at:Date.now()});
+    _voiceKeyMem.set(id,{key,brand:r?String(r.elevenlabs_api_key||'').trim():'',at:Date.now()});
     return key;
   }catch(e){ return null; }
+}
+// The client's ElevenLabs key (Brand voice) — '' when none.
+export async function voiceBrandKeyGet(env, clientId){
+  const id=Number(clientId)||0;
+  if(!id) return '';
+  await voiceKeyGet(env, id);
+  return _voiceKeyMem.get(id)?.brand||'';
+}
+export async function voiceBrandKeySet(env, clientId, apiKey){
+  const id=Number(clientId)||0;
+  if(!id || !await voiceKeyEnsure(env)) throw new Error('Voice key storage is unavailable');
+  const key=String(apiKey||'').trim();
+  await env.DB.prepare(`INSERT INTO client_voice_keys (client_id, sarvam_api_key, elevenlabs_api_key, updated_at) VALUES (?,'',?,?)
+    ON CONFLICT(client_id) DO UPDATE SET elevenlabs_api_key=excluded.elevenlabs_api_key, updated_at=excluded.updated_at`).bind(id, key, new Date().toISOString()).run();
+  _voiceKeyMem.delete(id);
 }
 export async function voiceKeySet(env, clientId, apiKey){
   const id=Number(clientId)||0;
@@ -524,12 +545,14 @@ export async function voiceKeySet(env, clientId, apiKey){
   const key=String(apiKey||'').trim();
   await env.DB.prepare(`INSERT INTO client_voice_keys (client_id, sarvam_api_key, updated_at) VALUES (?,?,?)
     ON CONFLICT(client_id) DO UPDATE SET sarvam_api_key=excluded.sarvam_api_key, updated_at=excluded.updated_at`).bind(id, key, new Date().toISOString()).run();
-  _voiceKeyMem.set(id,{key,at:Date.now()});
+  _voiceKeyMem.delete(id);
 }
 export async function voiceKeyAttach(env, c){
   if(!c?.Id) return c;
   const key=await voiceKeyGet(env, c.Id);
   if(key!==null) c.sarvam_api_key=key;
+  const brand=_voiceKeyMem.get(Number(c.Id))?.brand;
+  if(brand) c.elevenlabs_api_key=brand;
   return c;
 }
 
@@ -548,7 +571,7 @@ async function voiceLogEnsure(env){
 }
 export async function voiceLogEvent(env,c,clientId,convId,event,{phone,text,provider,ms,detail}={}){
   try{
-    if(!env?.DB||!c||!String(c.sarvam_api_key||'').trim()) return;
+    if(!env?.DB||!c||!(String(c.sarvam_api_key||'').trim()||String(c.elevenlabs_api_key||'').trim()||vxConfig(c).any)) return;
     const turn=BOT_TRACES.get(c)?.turn||{};
     if(!await voiceLogEnsure(env)) return;
     await env.DB.prepare(`INSERT INTO voice_message_log (client_id,phone,conv_id,event,text,provider,ms,detail,created_at) VALUES (?,?,?,?,?,?,?,?,?)`)
@@ -1968,7 +1991,7 @@ async function verifyStripeSignature(env, rawBody, sigHeader){
 // the rest of this object (clientRecord) sits in a page-lifetime JS variable in
 // dashboard.html/broadcast.html, inspectable via devtools for as long as the tab is open.
 export function safeClient(rec){
-  const {dashboard_password, resend_api_key, smtp_pass, shopify_access_token, meta_capi_token, gsc_refresh_token, gcal_refresh_token, meta_channel_credentials, wa_token, sarvam_api_key, meta_leadgen_page_token, wa_shop_catalog_token, ...safe}=rec;
+  const {dashboard_password, resend_api_key, smtp_pass, shopify_access_token, meta_capi_token, gsc_refresh_token, gcal_refresh_token, meta_channel_credentials, wa_token, sarvam_api_key, elevenlabs_api_key, meta_leadgen_page_token, wa_shop_catalog_token, ...safe}=rec;
   return {...safe, meta_leadgen_connected:!!meta_leadgen_page_token, meta_capi_connected:!!meta_capi_token, wa_token_connected:!!wa_token, gsc_connected:!!gsc_refresh_token, gcal_connected:!!gcal_refresh_token, sarvam_api_key_configured:!!sarvam_api_key};
 }
 
@@ -4092,6 +4115,7 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
       const rec=JSON.parse(data);
       const configured=!!rec.sarvam_api_key;
       delete rec.sarvam_api_key;
+      delete rec.elevenlabs_api_key;
       rec.sarvam_api_key_configured=configured;
       data=JSON.stringify(rec);
     }catch(_e){}
@@ -35273,6 +35297,9 @@ export function engineSarvamTtsRetryBody(body, status, errText=''){
   const msg=String(errText||'');
   const named=msg.match(/use\s+'([^']+)'\s+instead/i)?.[1];
   if(named && named!==body.model) return {...body, model:named};
+  // Optional extras from Settings → Voice → 🎛️ Voice options go first: a model that refuses them
+  // still speaks, just at normal speed / without number reading.
+  for(const k of ['enable_preprocessing','pace']) if(k in body && (new RegExp(k,'i').test(msg) || !/speaker|sample/i.test(msg))){ const {[k]:_, ...rest}=body; return rest; }
   if('speaker' in body) { const {speaker, ...rest}=body; return rest; }
   if('speech_sample_rate' in body) { const {speech_sample_rate, ...rest}=body; return rest; }
   return null;
@@ -35296,14 +35323,18 @@ export function engineSarvamTtsRetryBody(body, status, errText=''){
 // so "no voice" says why (bad key, quota, wrong speaker…) instead of only "sent as text".
 let ENGINE_TTS_LAST_ERROR={at:0, why:''};
 function engineTtsFail(why){ ENGINE_TTS_LAST_ERROR={at:Date.now(), why:String(why||'').slice(0,240)}; }
-async function engineSarvamTts(env, text, targetLangCode, clientApiKey='', requestTimeoutMs=0){
+async function engineSarvamTts(env, text, targetLangCode, clientApiKey='', requestTimeoutMs=0, opts={}){
   if(!text || !targetLangCode) return null;
   const apiKey=String(clientApiKey||env.SARVAM_API_KEY||'').trim();
   if(!apiKey){ await reportOpsError(env, 'engineSarvamTts — no client or Worker SARVAM_API_KEY configured', new Error('missing secret')); return null; }
   const controller=requestTimeoutMs?new AbortController():null;
   const timer=controller?setTimeout(()=>controller.abort(),requestTimeoutMs):null;
   try{
-    let reqBody={text:text.slice(0,500), target_language_code:targetLangCode, speaker:ENGINE_TTS_SPEAKER, model:String(env.SARVAM_TTS_MODEL||ENGINE_TTS_MODEL), speech_sample_rate:16000, output_audio_codec:'opus'};
+    // Settings → Voice → 🎛️ Voice options: a chosen speaker / speed, and number reading
+    // (enable_preprocessing) when prices are spoken. All optional — the old request is unchanged.
+    let reqBody={text:text.slice(0,500), target_language_code:targetLangCode, speaker:String(opts?.speaker||ENGINE_TTS_SPEAKER), model:String(env.SARVAM_TTS_MODEL||ENGINE_TTS_MODEL), speech_sample_rate:16000, output_audio_codec:'opus'};
+    if(Number(opts?.pace)>0 && Number(opts.pace)!==1) reqBody.pace=Number(opts.pace);
+    if(opts?.preprocess) reqBody.enable_preprocessing=true;
     let r, bodyText='';
     for(let tries=0; ; tries++){
       r=await engineFetchWithRetry('https://api.sarvam.ai/text-to-speech', {
@@ -35421,36 +35452,173 @@ export function engineVoiceCachePut(bcp47, text, audio){
 }
 
 // The text a live voice reply speaks, or '' when this reply can't be voiced. A reply short
-// enough is spoken in full (links/prices stripped — they go in the caption); a longer one is
-// condensed by engineBuildSpokenReply and the full text is also sent (fullTextToo).
-async function engineLiveVoiceScript(env, c, replyText, langCode){
-  const clean=enginePreprocessTtsText(String(replyText||'')
-    .replace(/https?:\/\/\S+/g,'')
-    .replace(/(?:AED|USD|INR|EUR|GBP|₹|\$|€|£)\s?[\d,]+(?:\.\d+)?/gi,'')).replace(/\s{2,}/g,' ').trim();
+// enough is spoken in full (links stripped; prices stripped unless 🎛️ "Say prices out loud" is on —
+// they go in the caption); a longer one is condensed by engineBuildSpokenReply and the full text is
+// also sent (fullTextToo). 🎛️ "Match the customer" lowers the length limit for short questions.
+const ENGINE_PRICE_RE=/(?:AED|USD|INR|EUR|GBP|₹|\$|€|£)\s?[\d,]+(?:\.\d+)?/gi;
+async function engineLiveVoiceScript(env, c, replyText, langCode, cfg=vxConfig(c), customerText=''){
+  let src=String(replyText||'').replace(/https?:\/\/\S+/g,'');
+  src=cfg.speak_prices?vxSpeakPrices(src, langCode):src.replace(ENGINE_PRICE_RE,'');
+  const clean=enginePreprocessTtsText(src).replace(/\s{2,}/g,' ').trim();
   if(!clean) return {text:'', fullTextToo:false};
-  if(clean.length<=ENGINE_LIVE_VOICE_MAX_CHARS) return {text:clean, fullTextToo:false};
-  const spoken=enginePreprocessTtsText(await engineBuildSpokenReply(env, c, replyText, langCode).catch(()=>'')||'');
+  const style=vxSpokenStyle(cfg, customerText);
+  const limit=style.maxChars||ENGINE_LIVE_VOICE_MAX_CHARS;
+  if(clean.length<=limit) return {text:clean, fullTextToo:false};
+  let spoken=enginePreprocessTtsText(await engineBuildSpokenReply(env, c, replyText, langCode, {speakPrices:cfg.speak_prices, note:style.note}).catch(()=>'')||'');
+  if(cfg.speak_prices) spoken=vxSpeakPrices(spoken, langCode);
   return {text:spoken.slice(0,ENGINE_LIVE_VOICE_MAX_CHARS), fullTextToo:true};
 }
 
-// Returns {audio, provider:'cache'|'sarvam', fullTextToo} or null (→ send text).
-export async function engineLiveVoiceAudio(env, c, clientId, replyText, langCode, {budgetMs=ENGINE_LIVE_VOICE_BUDGET_MS, tts=engineSarvamTts}={}){
-  const bcp47=ENGINE_TTS_LANG_MAP[String(langCode||'').toLowerCase()];
-  if(!bcp47 || !String(c?.sarvam_api_key||'').trim()) return null; // client key only
+// ── 🎛️ Voice options: 30-day voice store (vx_shared_cache) ───────────────────────────────────────
+// The per-isolate ENGINE_VOICE_CACHE forgets on every new isolate. With the switch on, made voice
+// notes are also kept for 30 days: in the VOICE_CACHE R2 bucket when it is bound (wrangler.toml),
+// else in Cloudflare's own edge cache (no setup; per data centre). Best effort both ways.
+const VX_STORE_TTL_S=30*24*60*60;
+const VX_STORE_HOST='https://voice-cache.leadvyne.invalid/';
+async function engineVxStoreGet(env, keyText){
+  try{
+    const h=await sha256Hex(keyText);
+    if(env?.VOICE_CACHE?.get){ const o=await env.VOICE_CACHE.get(`voice/${h}.ogg`); if(o) return await o.arrayBuffer(); }
+    if(typeof caches!=='undefined' && caches?.default){ const r=await caches.default.match(VX_STORE_HOST+h); if(r) return await r.arrayBuffer(); }
+  }catch(e){}
+  return null;
+}
+async function engineVxStorePut(env, keyText, audio){
+  if(!audio) return;
+  try{
+    const h=await sha256Hex(keyText);
+    if(env?.VOICE_CACHE?.put){ await env.VOICE_CACHE.put(`voice/${h}.ogg`, audio, {httpMetadata:{contentType:'audio/ogg'}, customMetadata:{at:new Date().toISOString()}}); return; }
+    if(typeof caches!=='undefined' && caches?.default) await caches.default.put(VX_STORE_HOST+h, new Response(audio, {headers:{'Content-Type':'audio/ogg','Cache-Control':`public, max-age=${VX_STORE_TTL_S}`}}));
+  }catch(e){}
+}
+
+// ── 🎛️ Voice options: Manglish / Hinglish → the language's own script (vx_mixed_lang) ───────────
+// Sarvam Transliterate (romanised en-IN → e.g. ml-IN). Returns the converted text, or '' on any failure.
+async function engineSarvamTransliterate(env, text, bcp47, apiKey, timeoutMs=3000){
+  if(!text || !bcp47 || bcp47==='en-IN' || !apiKey || timeoutMs<=200) return '';
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(), timeoutMs);
+  try{
+    const r=await fetch('https://api.sarvam.ai/transliterate', {method:'POST', signal:controller.signal,
+      headers:{'api-subscription-key':apiKey, 'Content-Type':'application/json'},
+      body:JSON.stringify({input:String(text).slice(0,1000), source_language_code:'en-IN', target_language_code:bcp47, spoken_form:true})});
+    if(!r.ok) return '';
+    const d=await r.json().catch(()=>({}));
+    return String(d?.transliterated_text||'').trim();
+  }catch(e){ return ''; }
+  finally{ clearTimeout(timer); }
+}
+
+// ── 🎛️ Voice options: Brand voice (vx_brand_voice) — the business's own cloned voice ───────────
+// ElevenLabs text-to-speech with the client's key (Settings → Voice) and voice id (cloned in their
+// ElevenLabs account). Asks for Ogg/Opus, which WhatsApp plays as a voice note; anything that isn't
+// Ogg is treated as a failure so the reply falls back to Sarvam instead of sending a broken file.
+let ENGINE_BRAND_LAST_ERROR={at:0, why:''};
+async function engineElevenLabsTts(env, text, apiKey, voiceId, model, iso, timeoutMs=0){
+  if(!text || !apiKey || !voiceId || timeoutMs<=200) return null;
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(), timeoutMs);
+  const fail=why=>{ ENGINE_BRAND_LAST_ERROR={at:Date.now(), why:String(why).slice(0,240)}; return null; };
+  try{
+    const body={text:String(text).slice(0,ENGINE_LIVE_VOICE_MAX_CHARS), model_id:model||'eleven_multilingual_v2'};
+    if(iso && body.model_id!=='eleven_multilingual_v2') body.language_code=String(iso).slice(0,2);
+    const r=await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=opus_48000_64`, {
+      method:'POST', signal:controller.signal,
+      headers:{'xi-api-key':apiKey, 'Content-Type':'application/json', Accept:'audio/ogg'},
+      body:JSON.stringify(body)});
+    if(!r.ok) return fail(`Brand voice HTTP ${r.status}: ${(await r.text().catch(()=>'')).slice(0,200)}`);
+    const buf=await r.arrayBuffer();
+    const head=new Uint8Array(buf.slice(0,4));
+    if(buf.byteLength<200 || String.fromCharCode(...head)!=='OggS') return fail(`Brand voice: not Ogg/Opus audio (${buf.byteLength} bytes)`);
+    return buf;
+  }catch(e){ return fail(e?.name==='AbortError'?'Brand voice took too long':`Brand voice error: ${e?.message||e}`); }
+  finally{ clearTimeout(timer); }
+}
+
+// Can this client get a live voice note at all? Their own Sarvam key, a brand voice, or the free
+// voices (🎛️ vx_free_backup). Without one of these every reply stays text, exactly as before.
+export function engineVxCanSpeak(c, cfg=vxConfig(c)){
+  return !!(String(c?.sarvam_api_key||'').trim()
+    || (cfg.brand_voice && cfg.brand_voice_id && String(c?.elevenlabs_api_key||'').trim())
+    || cfg.free_backup);
+}
+
+// One spoken text → {audio, provider, keySource?} or null. Order: memory → 30-day store → brand
+// voice → Sarvam (client key only) → free voices (Piper, AI4Bharat). Every step stays inside the
+// budget that started at `started`.
+export async function engineVxSynth(env, c, text, iso, {budgetMs=ENGINE_LIVE_VOICE_BUDGET_MS, tts=engineSarvamTts, cfg=vxConfig(c), started=Date.now()}={}){
+  const lang=String(iso||'').toLowerCase();
+  const bcp47=ENGINE_TTS_LANG_MAP[lang];
+  let spoken=String(text||'').trim();
+  if(!bcp47 || !spoken) return null;
+  const left=()=>budgetMs-(Date.now()-started);
+  const sarvamKey=String(c?.sarvam_api_key||'').trim();
+  if(cfg.pronounce && cfg.pronounce_list.length) spoken=vxApplyPronounce(spoken, cfg.pronounce_list);
+  if(cfg.mixed_lang && lang!=='en' && sarvamKey && vxIsMostlyLatin(spoken)){
+    const native=await engineSarvamTransliterate(env, spoken, bcp47, sarvamKey, Math.min(3000, left()-2000));
+    if(native) spoken=native;
+  }
+  spoken=spoken.slice(0,ENGINE_LIVE_VOICE_MAX_CHARS);
+  const voice=vxVoiceFor(cfg, lang);
+  const brandKey=String(c?.elevenlabs_api_key||'').trim();
+  const useBrand=!!(cfg.brand_voice && cfg.brand_voice_id && brandKey);
+  const plain=!useBrand && !voice.speaker && voice.pace===1;
+  const keyText=vxCacheKeyText(useBrand?{provider:'eleven', bcp47, voiceId:cfg.brand_voice_id, model:cfg.brand_model, text:spoken}
+    :{provider:'sarvam', bcp47, speaker:voice.speaker, pace:voice.pace, text:spoken});
+  const memKey=plain?spoken:keyText;   // plain = the old cache key, so old entries still hit
+  const hit=engineVoiceCacheGet(bcp47, memKey);
+  if(hit) return {audio:hit, provider:'cache'};
+  if(cfg.shared_cache){
+    const stored=await engineVxStoreGet(env, keyText);
+    if(stored){ engineVoiceCachePut(bcp47, memKey, stored); return {audio:stored, provider:'cache'}; }
+  }
+  let out=null;
+  if(useBrand && left()>300){
+    const audio=await engineElevenLabsTts(env, spoken, brandKey, cfg.brand_voice_id, cfg.brand_model, lang, left()-(sarvamKey?2500:0));
+    if(audio) out={audio, provider:'brand'};
+  }
+  if(!out && sarvamKey && left()>0){
+    // With free voices as backup, leave them ~3 s.
+    const sarvamBudget=cfg.free_backup?Math.max(1000, left()-3000):left();
+    const audio=await tts(env, spoken, bcp47, sarvamKey, sarvamBudget, {speaker:voice.speaker, pace:voice.pace, preprocess:!!(cfg.speak_prices||cfg.mixed_lang)});
+    if(audio) out={audio, provider:'sarvam', keySource:'client'};
+  }
+  if(!out && cfg.free_backup && left()>300){
+    const piperMs=Math.min(left(), ENGINE_PIPER_TTS_DEADLINE_MS);
+    const piper=await engineWithDeadline(enginePiperTts(env, spoken, lang, piperMs).catch(()=>null), piperMs);
+    if(piper) out={audio:piper, provider:'piper'};
+    else if(AI4BHARAT_TTS_LANGS.has(lang) && left()>300){
+      const ai=await engineWithDeadline(engineAi4BharatTts(env, spoken, lang, left()).catch(()=>null), left());
+      if(ai) out={audio:ai, provider:'ai4bharat'};
+    }
+  }
+  if(!out) return null;
+  engineVoiceCachePut(bcp47, memKey, out.audio);
+  if(cfg.shared_cache) await engineVxStorePut(env, keyText, out.audio);
+  return out;
+}
+
+// Returns {audio, audios?, provider, fullTextToo} or null (→ send text). `audios` (🎛️ "Faster long
+// answers") holds 2-3 voice notes made at the same time, sent one after another.
+export async function engineLiveVoiceAudio(env, c, clientId, replyText, langCode, {budgetMs=ENGINE_LIVE_VOICE_BUDGET_MS, tts=engineSarvamTts, customerText}={}){
+  const iso=String(langCode||'').toLowerCase();
+  const cfg=vxConfig(c);
+  if(!ENGINE_TTS_LANG_MAP[iso] || !engineVxCanSpeak(c, cfg)) return null;
   const started=Date.now();
+  const heard=customerText ?? BOT_TRACES.get(c)?.turn?.user_text ?? '';
   const run=async()=>{
-    const script=await engineLiveVoiceScript(env, c, replyText, langCode);
+    const script=await engineLiveVoiceScript(env, c, replyText, iso, cfg, heard);
     if(!script.text) return null;
-    const cached=engineVoiceCacheGet(bcp47, script.text);
-    if(cached) return {audio:cached, provider:'cache', fullTextToo:script.fullTextToo};
-    const clientKey=String(c?.sarvam_api_key||'').trim();
-    if(!clientKey) return null;
-    const remaining=budgetMs-(Date.now()-started);
-    if(remaining<=0) return null;
-    const audio=await tts(env, script.text, bcp47, clientKey, remaining);
-    if(!audio) return null;
-    engineVoiceCachePut(bcp47, script.text, audio);
-    return {audio, provider:'sarvam', keySource:'client', fullTextToo:script.fullTextToo};
+    const chunks=cfg.fast_chunks?vxSplitChunks(script.text):[script.text];
+    if(chunks.length>1){
+      const parts=await Promise.all(chunks.map(t=>engineVxSynth(env, c, t, iso, {budgetMs, tts, cfg, started}).catch(()=>null)));
+      if(parts.every(p=>p?.audio)){
+        const made=parts.find(p=>p.provider!=='cache')||parts[0];
+        return {audio:parts[0].audio, audios:parts.map(p=>p.audio), provider:made.provider, keySource:made.keySource, fullTextToo:script.fullTextToo};
+      }
+    }
+    const one=await engineVxSynth(env, c, script.text, iso, {budgetMs, tts, cfg, started});
+    return one?{...one, fullTextToo:script.fullTextToo}:null;
   };
   return engineWithDeadline(run().catch(()=>null), budgetMs);
 }
@@ -35515,7 +35683,12 @@ const VOICE_SUMMARY_STALE_QUEUED_MS=60*60*1000;   // no callback after this → 
 const VOICE_SUMMARY_MAX_ATTEMPTS=2;
 const VOICE_SUMMARY_WINDOW_MS=23*60*60*1000;      // stay inside WhatsApp's 24h customer-service window
 const VOICE_SUMMARY_BATCH=25;
-const VOICE_SUMMARY_LANG_NAMES={ml:'Malayalam (Malayalam script)', hi:'Hindi (Devanagari script)'};
+const VOICE_SUMMARY_LANG_NAMES={ml:'Malayalam (Malayalam script)', hi:'Hindi (Devanagari script)',
+  ta:'Tamil (Tamil script)', te:'Telugu (Telugu script)', kn:'Kannada (Kannada script)', bn:'Bengali (Bengali script)',
+  gu:'Gujarati (Gujarati script)', mr:'Marathi (Devanagari script)', pa:'Punjabi (Gurmukhi script)', or:'Odia (Odia script)', en:'English'};
+// Settings → Voice → 🎛️ "Voice summary in more languages" (vx_summary_more_langs): these are made with
+// the client's own voice setup (Sarvam / brand voice) right away instead of the self-hosted service.
+const VOICE_SUMMARY_MORE_LANGS=new Set(['ta','te','kn','bn','gu','mr','pa','or','en']);
 
 let voiceSummarySchemaReady=false;
 async function engineEnsureVoiceSummarySchema(env){
@@ -35531,13 +35704,13 @@ async function engineEnsureVoiceSummarySchema(env){
 // Called once per handled inbound WhatsApp turn. A voice note in a summary language starts (or
 // keeps open) the session; any other customer message only pushes an open session's idle clock
 // forward and cancels a job already in flight, so the summary always covers the whole chat.
-async function engineTrackVoiceSummarySession(env, clientId, convId, leadId, mediaType, langCode){
+async function engineTrackVoiceSummarySession(env, clientId, convId, leadId, mediaType, langCode, moreLangs=false){
   if(!env.DB||!convId||!leadId) return;
   const now=new Date().toISOString();
   const lang=String(langCode||'').toLowerCase();
   try{
     await engineEnsureVoiceSummarySchema(env);
-    if(mediaType==='voice' && VOICE_SUMMARY_LANGS.has(lang)){
+    if(mediaType==='voice' && (VOICE_SUMMARY_LANGS.has(lang) || (moreLangs && VOICE_SUMMARY_MORE_LANGS.has(lang)))){
       await env.DB.prepare(`INSERT INTO voice_summary_sessions
         (client_id,conv_id,lead_id,lang,started_at,last_inbound_at,status) VALUES (?,?,?,?,?,?,'pending')
         ON CONFLICT(client_id,conv_id) DO UPDATE SET
@@ -35599,6 +35772,14 @@ async function engineQueueVoiceSummary(env, row){
   if(!c||c.bot_reply_disabled==='Yes'||!c.chatwoot_base||!c.chatwoot_account_id||!c.chatwoot_token){
     return engineVoiceSummarySetStatus(env,row,'skipped',{error:'client missing, bot replies off, or Chatwoot not connected'});
   }
+  const viaService=VOICE_SUMMARY_LANGS.has(row.lang);
+  if(viaService && !(env.MARKETING_RENDER_WEBHOOK_URL&&env.MARKETING_RENDER_WEBHOOK_SECRET&&env.WORKER_BASE_URL)){
+    return engineVoiceSummarySetStatus(env,row,'skipped',{job_id:null,error:'voice service not configured'});
+  }
+  if(!viaService){
+    await voiceKeyAttach(env,c);
+    if(!vxConfig(c).summary_more_langs || !engineVxCanSpeak(c)) return engineVoiceSummarySetStatus(env,row,'skipped',{job_id:null,error:'more-language voice summary is off or no voice is set up'});
+  }
   const {results}=await env.DB.prepare(`SELECT role,content FROM lead_messages
     WHERE lead_id=? AND client_id=? AND ts>=? ORDER BY ts, id LIMIT 200`)
     .bind(Number(row.lead_id),Number(row.client_id),row.started_at).all();
@@ -35610,6 +35791,21 @@ async function engineQueueVoiceSummary(env, row){
     return engineVoiceSummarySetStatus(env,row,retry?'pending':'failed',{job_id:null,error:'summary text generation failed'});
   }
   await engineVoiceSummarySetStatus(env,row,'queued',{summary_text:summary});
+  if(!viaService){
+    // Made here and sent at once with the client's own voice (Sarvam / brand voice / free voices).
+    const made=await engineVxSynth(env,c,summary,row.lang,{budgetMs:30000}).catch(()=>null);
+    if(!made?.audio){
+      const retry=Number(row.attempts||0)+1<VOICE_SUMMARY_MAX_ATTEMPTS;
+      return engineVoiceSummarySetStatus(env,row,retry?'pending':'failed',{job_id:null,error:'voice could not be made'});
+    }
+    const sent=await engineSendChatwootAudioReply(env,c,row.client_id,row.conv_id,made.audio,'',null);
+    await engineVoiceSummarySetStatus(env,row,sent?'sent':'failed',{provider:made.provider,...(sent?{}:{error:'Chatwoot send failed'})});
+    if(sent){
+      await d1InsertLeadMessage(env,row.lead_id,row.client_id,{role:'assistant',content:`🔊 Voice summary: ${summary}`,ts:new Date().toISOString()});
+      await voiceLogEvent(env,c,row.client_id,row.conv_id,'summary_voice',{text:summary,provider:made.provider});
+    }
+    return;
+  }
   const body=JSON.stringify({job_id:jobId, text:summary, language:row.lang, callback_url:`${env.WORKER_BASE_URL}/voice/summary-callback`});
   const sig=await hmacSha256Base64(env.MARKETING_RENDER_WEBHOOK_SECRET, body);
   let r;
@@ -35627,7 +35823,9 @@ async function engineQueueVoiceSummary(env, row){
 // */15 cron. Expires sessions outside WhatsApp's window, re-queues jobs whose callback never came,
 // then queues summaries for every session idle for VOICE_SUMMARY_IDLE_MS.
 async function runVoiceSummariesForAllClients(env){
-  if(!env.DB||!env.MARKETING_RENDER_WEBHOOK_URL||!env.MARKETING_RENDER_WEBHOOK_SECRET||!env.WORKER_BASE_URL) return;
+  // Without the voice service only the 🎛️ more-language summaries (made with Sarvam) can go out;
+  // Malayalam/Hindi rows are then marked skipped in engineQueueVoiceSummary.
+  if(!env.DB) return;
   try{
     await engineEnsureVoiceSummarySchema(env);
     const now=Date.now();
@@ -35683,7 +35881,87 @@ async function handleVoiceSettingsGet(request, env){
   const c=await getClientById(env,session.cid);
   if(!c) return json({error:'Client not found'},404);
   await voiceKeyAttach(env, c);
-  return json({client_key_configured:!!String(c.sarvam_api_key||'').trim(), worker_fallback_available:!!env.SARVAM_API_KEY});
+  const cfg=vxConfig(c);
+  return json({client_key_configured:!!String(c.sarvam_api_key||'').trim(), worker_fallback_available:!!env.SARVAM_API_KEY,
+    brand_key_configured:!!String(c.elevenlabs_api_key||'').trim(), staff_voice:cfg.staff_voice&&engineVxCanSpeak(c,cfg),
+    voice_store:env.VOICE_CACHE?'r2':'edge', free_voices_available:!!(env.MARKETING_RENDER_WEBHOOK_URL&&env.MARKETING_RENDER_WEBHOOK_SECRET)});
+}
+
+// GET /voice/stats — 📊 Voice numbers, last 30 days (vxStats over voice_message_log).
+async function handleVoiceStats(request, env){
+  const session=await requireSession(request,env);
+  if(!session) return json({error:'Invalid or expired session'},401);
+  if(!env.DB || !await voiceLogEnsure(env)) return json({stats:vxStats([])});
+  const since=new Date(Date.now()-30*24*60*60*1000).toISOString();
+  const {results}=await env.DB.prepare(`SELECT event,provider,ms,detail FROM voice_message_log WHERE client_id=? AND created_at>=? ORDER BY id DESC LIMIT 5000`).bind(Number(session.cid)||0,since).all();
+  return json({stats:vxStats(results||[])});
+}
+
+// The language a typed text is spoken in: asked for, else its script, else the account's language
+// for Manglish-style text (🎛️ mixed language on), else English.
+function engineVxTextLang(c, text, asked){
+  const want=String(asked||'').toLowerCase().slice(0,2);
+  if(ENGINE_TTS_LANG_MAP[want]) return want;
+  const byScript=vxDetectScriptLang(text);
+  if(byScript) return byScript;
+  const own=String(c?.language||'').toLowerCase().slice(0,2);
+  return vxConfig(c).mixed_lang && ENGINE_TTS_LANG_MAP[own]?own:'en';
+}
+function engineVxAudioResponse(made){
+  return new Response(made.audio, {headers:{'Content-Type':'audio/ogg', 'X-Voice-Provider':made.provider||'', 'Cache-Control':'no-store'}});
+}
+
+// POST /voice/preview {text, lang?, settings?} — Settings → Voice → "Hear it". `settings` holds the
+// card's unsaved vx_* values so the person hears them before pressing Save. Returns audio/ogg.
+async function handleVoicePreview(request, env){
+  const session=await requireSession(request,env);
+  if(!session) return json({error:'Invalid or expired session'},401);
+  const body=await request.json().catch(()=>({}));
+  const text=String(body.text||'').trim();
+  if(!text) return json({error:'Type something to hear'},400);
+  if(text.length>500) return json({error:'Keep the test to 500 characters'},400);
+  const c=await getClientById(env,session.cid);
+  if(!c) return json({error:'Client not found'},404);
+  await voiceKeyAttach(env,c);
+  const saved=engineParseJsonField(c.bot_config,{});
+  const draft=body.settings&&typeof body.settings==='object'?body.settings:{};
+  const merged={...saved};
+  for(const [k,v] of Object.entries(draft)) if(/^vx_/.test(k)) merged[k]=v;
+  const cp={...c, bot_config:JSON.stringify(merged)};
+  const cfg=vxConfig(cp);
+  if(!engineVxCanSpeak(cp,cfg)) return json({error:'Save a Sarvam key (or set up a brand voice / free voices) first'},400);
+  const lang=engineVxTextLang(cp, text, body.lang);
+  const spoken=cfg.speak_prices?vxSpeakPrices(text, lang):text;
+  const made=await engineVxSynth(env, cp, enginePreprocessTtsText(spoken), lang, {budgetMs:20000, cfg:{...cfg, shared_cache:false}}).catch(()=>null);
+  if(!made?.audio){
+    const why=(ENGINE_BRAND_LAST_ERROR.at>=Date.now()-20000&&ENGINE_BRAND_LAST_ERROR.why)||(ENGINE_TTS_LAST_ERROR.at>=Date.now()-20000&&ENGINE_TTS_LAST_ERROR.why)||'No voice could be made for this text';
+    return json({error:why, lang},502);
+  }
+  return engineVxAudioResponse(made);
+}
+
+// POST /voice/synthesize {text, lang?, conv_id?} — Chats → "Send as voice note" (🎛️ vx_staff_voice).
+// Returns audio/ogg; the Chats page sends it like a recorded voice note.
+async function handleVoiceSynthesize(request, env){
+  const session=await requireSession(request,env);
+  if(!session) return json({error:'Invalid or expired session'},401);
+  const body=await request.json().catch(()=>({}));
+  const text=String(body.text||'').trim();
+  if(!text) return json({error:'Type the message first'},400);
+  if(text.length>500) return json({error:'Voice notes are limited to 500 characters — shorten the message or send it as text'},400);
+  const c=await getClientById(env,session.cid);
+  if(!c) return json({error:'Client not found'},404);
+  await voiceKeyAttach(env,c);
+  const cfg=vxConfig(c);
+  if(!cfg.staff_voice) return json({error:'Turn on "Team can send typed messages as voice notes" in Settings → Voice'},403);
+  if(!engineVxCanSpeak(c,cfg)) return json({error:'Save a Sarvam key in Settings → Voice first'},400);
+  const lang=engineVxTextLang(c, text, body.lang);
+  const spoken=enginePreprocessTtsText((cfg.speak_prices?vxSpeakPrices(text, lang):text).replace(/https?:\/\/\S+/g,''));
+  const started=Date.now();
+  const made=spoken?await engineVxSynth(env, c, spoken, lang, {budgetMs:20000, cfg}).catch(()=>null):null;
+  if(!made?.audio) return json({error:(ENGINE_TTS_LAST_ERROR.at>=Date.now()-20000&&ENGINE_TTS_LAST_ERROR.why)||'No voice could be made for this text', lang},502);
+  await voiceLogEvent(env, c, session.cid, body.conv_id||null, 'staff_voice', {text, provider:made.provider, ms:Date.now()-started, detail:`Sent by ${session.email||'the team'}`});
+  return engineVxAudioResponse(made);
 }
 
 async function handleVoiceLogs(request, env){
@@ -35698,6 +35976,14 @@ async function handleVoiceSettingsUpdate(request, env){
   const session=await requireSession(request,env);
   if(!session) return json({error:'Invalid or expired session'},401);
   const body=await request.json().catch(()=>({}));
+  // 🎛️ Brand voice: the ElevenLabs key is saved on its own and never touches the Sarvam key.
+  if(Object.prototype.hasOwnProperty.call(body,'elevenlabs_api_key')){
+    const brand=String(body.elevenlabs_api_key||'').trim();
+    if(brand && brand.length<20) return json({error:'ElevenLabs API key looks incomplete'},400);
+    await voiceBrandKeySet(env,session.cid,brand);
+    await kvDelClient(env,session.cid).catch(()=>{});
+    return json({ok:true,brand_key_configured:!!brand});
+  }
   const apiKey=String(body.api_key||'').trim();
   if(apiKey && apiKey.length<12) return json({error:'Sarvam API key looks incomplete'},400);
   await voiceKeySet(env,session.cid,apiKey);
@@ -36330,8 +36616,11 @@ async function handleNativeFormEndpoint(request, env){
 // aloud. Same shared Gemini credential as the intent classifier/transcriber. Explicitly told to
 // drop links/prices/long numbers rather than speak them — those are preserved separately as a
 // text caption by engineExtractLinkPriceCaption instead.
-async function engineBuildSpokenReply(env, c, replyText, langCode){
-  const sys='Rewrite the following customer-service reply as ONE short, natural sentence the way a friendly person would actually say it out loud on a voice note — real spoken style, not written text. Keep the exact same language and meaning. Never speak a URL, link, price, currency amount, or long number — if the reply mainly exists to share one of those, say something short and natural instead (for example, that the details are shared below/above in text). Respond with ONLY the spoken sentence — no quotes, no commentary, no markdown.';
+async function engineBuildSpokenReply(env, c, replyText, langCode, {speakPrices=false, note=''}={}){
+  const numbers=speakPrices
+    ?'Never speak a URL or link. Say a price plainly as the number followed by the currency name (for example "1200 dirhams"); never read out other long numbers.'
+    :'Never speak a URL, link, price, currency amount, or long number — if the reply mainly exists to share one of those, say something short and natural instead (for example, that the details are shared below/above in text).';
+  const sys=`Rewrite the following customer-service reply as ONE short, natural sentence the way a friendly person would actually say it out loud on a voice note — real spoken style, not written text. Keep the exact same language and meaning. ${numbers}${note?' '+note:''} Respond with ONLY the spoken sentence — no quotes, no commentary, no markdown.`;
   const spoken=await engineGeminiGenerateWithFallback(env, c, sys, replyText, {temperature:0.4, maxOutputTokens:120, caller:'build-spoken'});
   if(spoken) return spoken;
   // Fallback if Gemini is unavailable: best-effort strip links/prices instead of speaking them,
@@ -36762,6 +37051,30 @@ async function engineVoiceNoteOnly(env, c, clientId, convId, text, langCode){
   await logEngineSkip(env, clientId, BOT_TRACES.get(c)?.turn?.phone||c?._voiceOnce?.phone||null, convId, 'voice-reply', sent?'Voice note sent, then the options':why).catch(()=>{});
   return !!sent;
 }
+// Sends 1-3 voice notes in order (🎛️ "Faster long answers" makes several); the caption goes on the
+// last one. true only when every one went out.
+async function engineVxSendAudios(env, c, clientId, convId, audios, caption){
+  const list=(audios||[]).filter(Boolean);
+  if(!list.length) return false;
+  for(let i=0; i<list.length; i++){
+    const ok=await engineSendChatwootAudioReply(env, c, clientId, convId, list[i], i===list.length-1?caption:'', null);
+    if(!ok) return false;
+  }
+  return true;
+}
+// 'intro' | 'outro' | '' — whether this text turn's reply also goes as a voice note (Settings →
+// Voice → 🎛️ Voice options). Only the first reply of a turn, and only for a real customer turn.
+export function engineVxTextVoiceKind(c){
+  if(!c || c._vxTextVoiceDone) return '';
+  const cfg=vxConfig(c);
+  if(!cfg.intro_voice && !cfg.outro_voice) return '';
+  const turn=BOT_TRACES.get(c)?.turn;
+  if(!turn || (turn.media && turn.media!=='text')) return '';
+  if(cfg.intro_voice && turn.new_lead) return 'intro';
+  if(cfg.outro_voice && vxIsClosingMessage(turn.user_text)) return 'outro';
+  return '';
+}
+
 export async function engineDeliverReply(env, c, clientId, convId, replyText, {mediaType, langCode, imageUrl, quickReplies, ctx}={}){
   // A flow that answers a customer's voice note (Air India) sends with mediaType 'text': its first
   // reply of that turn is answered as a voice note all the same.
@@ -36869,17 +37182,19 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
     const alsoSend=imageUrl?'photo':(quickReplies && quickReplies.length)?'buttons':'';
     {
       const voiceStart=Date.now();
+      // 🎛️ "Show typing…": refresh WhatsApp's indicator while the voice note is made.
+      if(vxConfig(c).typing){ const inb=BP_INBOUND.get(String(convId||'')); if(inb?.wamid) engineBpMarkReadTyping(c, inb.wamid, inb.creds).catch(()=>{}); }
       const voice=await engineLiveVoiceAudio(env, c, clientId, finalText, langCode||c.language||'en');
       const voiceMs=Date.now()-voiceStart;
       textWhy='Voice not ready within 10 seconds (or unsupported language) — sent as text';
       if(voice?.audio){
         const caption=(voice.fullTextToo||alsoSend)?'':engineExtractLinkPriceCaption(finalText);
-        const sentVoice=await engineSendChatwootAudioReply(env, c, clientId, convId, voice.audio, caption, null)
+        const sentVoice=await engineVxSendAudios(env, c, clientId, convId, voice.audios||[voice.audio], caption)
           .catch(e=>{ reportOpsError(env,'voice reply send failed — sending text',e,{clientId}).catch(()=>{}); return false; });
         botTrace(c,'voice_reply',{provider:voice.provider, key:voice.keySource||'', sent:!!sentVoice});
         if(sentVoice){
           const both=alsoSend==='buttons'?'Voice note plus the text with its buttons':alsoSend==='photo'?'Voice note plus the photo':voice.fullTextToo?'Long answer — short voice note plus the full text':'';
-          await voiceLogEvent(env, c, clientId, convId, 'voice_reply', {text:finalText, provider:voice.provider, ms:voiceMs, detail:both});
+          await voiceLogEvent(env, c, clientId, convId, 'voice_reply', {text:finalText, provider:voice.provider, ms:voiceMs, detail:[both, voice.audios?.length>1?`${voice.audios.length} voice notes`:''].filter(Boolean).join(' · ')});
           await botLogReply(env, c, clientId, convId, finalText, {kind:'voice'});
           // The text that follows is the same answer — it must not be dropped as "already sent".
           if(!voice.fullTextToo && !alsoSend){ engineBpRememberSent(convId, finalText); return true; }
@@ -36888,9 +37203,33 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
       }
     }
     if(textWhy && ENGINE_TTS_LAST_ERROR.at>=Date.now()-15000 && /^Voice not ready/.test(textWhy)) textWhy=`${ENGINE_TTS_LAST_ERROR.why} — sent as text`;
-    if(textWhy && !String(c.sarvam_api_key||'').trim()) textWhy='No Sarvam key saved in Settings → Voice — sent as text';
+    else if(textWhy && ENGINE_BRAND_LAST_ERROR.at>=Date.now()-15000 && /^Voice not ready/.test(textWhy)) textWhy=`${ENGINE_BRAND_LAST_ERROR.why} — sent as text`;
+    if(textWhy && !engineVxCanSpeak(c)) textWhy='No Sarvam key saved in Settings → Voice — sent as text';
     if(textWhy) await voiceLogEvent(env, c, clientId, convId, 'text_reply', {text:finalText, detail:textWhy});
     await logEngineSkip(env, clientId, BOT_TRACES.get(c)?.turn?.phone||c?._voiceOnce?.phone||null, convId, 'voice-reply', textWhy||(alsoSend?`Voice note sent, then the ${alsoSend==='photo'?'photo':'text with its buttons'}`:'Voice note sent')).catch(()=>{});
+  }
+  // 🎛️ Voice options → intro / goodbye voice notes in TEXT chats: the first reply to a new customer
+  // (vx_intro_voice) and the reply to a goodbye / thank-you (vx_outro_voice) also go as a voice
+  // note, before the same text (or instead of it with vx_text_voice_only). Once per turn; a photo
+  // reply stays as it is, and any voice failure just leaves the normal text reply.
+  else if(!imageUrl){
+    const kind=engineVxTextVoiceKind(c);
+    if(kind){
+      c._vxTextVoiceDone=true;
+      const vcfg=vxConfig(c);
+      const hasButtons=!!(quickReplies && quickReplies.length);
+      const voiceStart=Date.now();
+      const voice=await engineLiveVoiceAudio(env, c, clientId, finalText, langCode||c.language||'en').catch(()=>null);
+      if(voice?.audio){
+        const voiceOnly=vcfg.text_voice_only && !voice.fullTextToo && !hasButtons;
+        const sent=await engineVxSendAudios(env, c, clientId, convId, voice.audios||[voice.audio], voiceOnly?engineExtractLinkPriceCaption(finalText):'').catch(()=>false);
+        botTrace(c,'vx_text_voice',{kind, provider:voice.provider, sent:!!sent});
+        if(sent){
+          await voiceLogEvent(env, c, clientId, convId, kind==='intro'?'intro_voice':'outro_voice', {text:finalText, provider:voice.provider, ms:Date.now()-voiceStart, detail:voiceOnly?'Voice note only':'Voice note, then the same text'});
+          if(voiceOnly){ await botLogReply(env, c, clientId, convId, finalText, {kind:'voice'}); engineBpRememberSent(convId, finalText); return true; }
+        }
+      }
+    }
   }
   if(humoParts && humoParts.length>1){
     botTrace(c,'humo_split',{messages:humoParts.length});
@@ -39081,7 +39420,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     engineSendChatwootTyping(env, c, convId, true);
     // Human-like chat → blue ticks + WhatsApp "typing…" right away (Chatwoot's own typing toggle
     // above never reaches the customer's phone).
-    if(state.channel!=='instagram' && (bpConfig(c).read_typing || humoIsStyle(c))){
+    // Settings → Voice → 🎛️ "Show typing… while the voice note is made": same WhatsApp indicator,
+    // for voice notes only (that's when the reply takes longest).
+    if(state.channel!=='instagram' && (bpConfig(c).read_typing || humoIsStyle(c) || (mediaType==='voice' && vxConfig(c).typing))){
       const wamid=String(body.source_id||body.message?.source_id||'');
       const waCreds=resolveMetaCredentials(c, {inbox_id:state.inboxId||''})||null;
       engineBpRememberInbound(convId, wamid, startMs, waCreds);
@@ -39170,7 +39511,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         return json({ok:true,route:'media_handover',tag,sent:!!mediaTurn.text&&c.bot_reply_disabled!=='Yes'});
       }
     }
-    botTraceStart(c,{phone,conv_id:parsed.convId!=null?String(parsed.convId):'',user_text:userText||text||`[${mediaType}]`,media:mediaType});
+    botTraceStart(c,{phone,conv_id:parsed.convId!=null?String(parsed.convId):'',user_text:userText||text||`[${mediaType}]`,media:mediaType,new_lead:!!isNewLead});
     if(mediaType==='voice'){
       const unread=/^\(SYSTEM NOTE/i.test(String(userText||''));
       await logEngineSkip(env, clientId, phone, convId, 'voice-transcript', (unread?(/too short/i.test(userText)?'Too short or silent to transcribe':`Could not transcribe${mediaUrl?'':' (no audio link)'}`):`Heard${ENGINE_VOICE_LANG.get(c)?` by Sarvam (${ENGINE_VOICE_LANG.get(c)})`:''}: ${String(userText||'').slice(0,200)}`)+` · Sarvam key: ${String(c.sarvam_api_key||'').trim()?'set':'not set (reply goes as text)'}`);
@@ -42219,7 +42560,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       if(routing.reply) await plParkMessage(env, clientId, phone, {role:'assistant', sender_type:'bot', content:routing.reply, ts:new Date().toISOString(), inbox_id:state.inboxId||''});
     }
     if(resolvedLeadId) await engineMemoryIndexConversationTurn(env, clientId, resolvedLeadId, userText, routing.reply);
-    if(resolvedLeadId) await engineTrackVoiceSummarySession(env, clientId, convId, resolvedLeadId, mediaType, routing.customerLanguage||c.language);
+    if(resolvedLeadId) await engineTrackVoiceSummarySession(env, clientId, convId, resolvedLeadId, mediaType, routing.customerLanguage||c.language, vxConfig(c).summary_more_langs);
     if(resolvedLeadId && leadBody.Stage && leadBody.Stage!==state.stage){
       await engineJournalStageChange(env, clientId, resolvedLeadId, state.stage, leadBody.Stage);
     }
@@ -48123,6 +48464,17 @@ async function handleRazorpayWebhook(request, env, clientIdParam){
 const SAAS_LIFECYCLE_STAGES=new Set(['onboarding','active','at_risk','renewal','expansion','churned']);
 
 // Shared HMAC primitive, same shape as verifyRazorpaySignature above.
+// HMAC-SHA256, base64, over the raw body — the voice service's scheme (render-pipeline/lib/hmac.js
+// sign/verify must match bit for bit). Signs the free-voice (Piper / AI4Bharat) and voice-summary
+// calls and checks /voice/summary-callback. It was called in those places but never defined, so
+// each of those calls threw (ReferenceError) and voice summaries / free voices never went out.
+async function hmacSha256Base64(secret, payload){
+  const key=await crypto.subtle.importKey('raw', new TextEncoder().encode(String(secret||'')), {name:'HMAC', hash:'SHA-256'}, false, ['sign']);
+  const sig=new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(String(payload??''))));
+  let bin=''; for(let i=0;i<sig.length;i++) bin+=String.fromCharCode(sig[i]);
+  return btoa(bin);
+}
+export { hmacSha256Base64 };
 async function hmacSha256Hex(secret, payload){
   const key=await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), {name:'HMAC', hash:'SHA-256'}, false, ['sign']);
   const sig=await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload));
@@ -56650,6 +57002,9 @@ export default {
       else if(url.pathname==='/voice/settings' && request.method==='GET'){ res=await handleVoiceSettingsGet(request, env); }
       else if(url.pathname==='/voice/settings' && request.method==='POST'){ res=await handleVoiceSettingsUpdate(request, env); }
       else if(url.pathname==='/voice/logs' && request.method==='GET'){ res=await handleVoiceLogs(request, env); }
+      else if(url.pathname==='/voice/stats' && request.method==='GET'){ res=await handleVoiceStats(request, env); }
+      else if(url.pathname==='/voice/preview' && request.method==='POST'){ res=await handleVoicePreview(request, env); }
+      else if(url.pathname==='/voice/synthesize' && request.method==='POST'){ res=await handleVoiceSynthesize(request, env); }
       else if(url.pathname==='/voice/summary-callback' && request.method==='POST'){ res=await handleVoiceSummaryCallback(request, env); }
       else if(url.pathname==='/team/create-user' && request.method==='POST'){ res=await handleTeamCreateUser(request, env); }
       else if(url.pathname==='/team/invite' && request.method==='POST'){ res=await handleTeamInvite(request, env); }

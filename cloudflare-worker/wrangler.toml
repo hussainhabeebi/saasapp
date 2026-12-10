@@ -89,6 +89,16 @@ bucket_name = "leadvyne-ecom-category-media"
 # binding = "UMRAH_DOCS"
 # bucket_name = "leadvyne-umrah-docs"
 
+# Settings → Voice → 🎛️ "Keep made voice notes for 30 days" (vx_shared_cache, voice-settings.js).
+# Optional: without this binding the voice notes are kept in Cloudflare's edge cache instead (no setup,
+# but per data centre and it can be evicted early). To keep them in R2 (shared everywhere):
+#   1. wrangler r2 bucket create leadvyne-voice-cache
+#   2. add a 30-day lifecycle rule on the "voice/" prefix so old audio is deleted
+#   3. uncomment the three lines below and deploy.
+# [[r2_buckets]]
+# binding = "VOICE_CACHE"
+# bucket_name = "leadvyne-voice-cache"
+
 # Vectorize — semantic memory (SETUP.md "Semantic memory"). One shared index across all clients
 # (metadata-filtered by client_id/kind per query, not a physical per-client index, since Vectorize
 # indexes are a paid-per-index resource). Holds embeddings of past conversation exchanges plus

@@ -5320,6 +5320,41 @@ sub-page in the Settings sub-nav (alongside General/Channels/Integrations — `S
     language, both TTS providers failing) — a follow-up is never skipped over a voice hiccup, same
     "customer never gets nothing" principle as the live-reply pipeline.
 
+**Voice options (Settings → 🎙️ Voice → 🎛️ Voice options, `cloudflare-worker/voice-settings.js`).**
+Fifteen optional switches on top of live voice-to-voice replies. Each is a `bot_config` key that is
+deleted when off, so an account that never turns one on behaves exactly as before. The rules are
+pure functions in `voice-settings.js` (unit tests: `voice-settings.test.js`); `worker.js` does the
+wiring (`engineVxSynth`, `engineLiveVoiceAudio`, `engineDeliverReply`; tests: `voice-pro.test.js`).
+
+| Switch (`bot_config` key) | What it does |
+|---|---|
+| `vx_voice_choice` (+ `vx_speaker`, `vx_speakers` `{lang:speaker}`, `vx_pace` 0.7–1.5) | Sends the chosen Sarvam speaker / speed. A speaker or speed the model refuses is dropped by `engineSarvamTtsRetryBody` (speed and number reading go first), so the reply still speaks. |
+| `vx_speak_prices` | "AED 1,200" → "1200 dirhams" in the reply language (`vxSpeakPrices`) instead of leaving prices out; sets Sarvam `enable_preprocessing`. The price caption still goes with the voice note. |
+| `vx_pronounce` (+ `vx_pronounce_list`, one `Name = Say as` per line) | Whole-word, case-insensitive replacements before any voice is made. |
+| `vx_typing` | WhatsApp "typing…" (and blue ticks) while a voice note is made. WhatsApp Cloud API has no "recording audio" indicator, so this is the closest. |
+| `vx_shared_cache` | Made voice notes kept 30 days: R2 `VOICE_CACHE` if bound (see `wrangler.toml`), else Cloudflare's edge cache. The key covers provider, language, voice, speed and text. |
+| `vx_free_backup` | Sarvam fails/slow → Piper (2.5 s) → AI4Bharat (ml/hi), inside the same 10 s budget. Also lets an account with no Sarvam key get free voice notes when the voice service is set up. |
+| `vx_match_length` | Customer message ≤ 8 words → spoken answer ≤ 160 chars; ≤ 25 words → ≤ 300; upset wording → "sorry first, calm" note in the spoken rewrite. The full text follows whenever the voice was shortened. |
+| `vx_mixed_lang` | Mostly-Latin text for a non-English voice goes through Sarvam Transliterate (`en-IN` → e.g. `ml-IN`) first. |
+| `vx_fast_chunks` | Spoken script over ~180 chars is split at sentence ends into 2–3 parts, made in parallel and sent as 2–3 voice notes. If any part fails, the whole script is tried once as one note. |
+| `vx_brand_voice` (+ `vx_brand_voice_id`, `vx_brand_model`) | ElevenLabs TTS (`output_format=opus_48000_64`) with the client's key, saved write-only via `POST /voice/settings {elevenlabs_api_key}` into D1 `client_voice_keys.elevenlabs_api_key` (column added by `ALTER` on first use). Audio that isn't Ogg is treated as a failure → Sarvam. |
+| `vx_staff_voice` | Chats → ▾ next to Send → "🔊 Send as voice note": `POST /voice/synthesize` returns `audio/ogg`, sent like a recorded voice note. Language from the text's script (else the account language with mixed language on, else English). 500-char limit. |
+| `vx_summary_more_langs` | End-of-chat voice summary also for ta/te/kn/bn/gu/mr/pa/or/en, made with the client's own voice setup and sent straight away (ml/hi still use the self-hosted service). |
+| `vx_intro_voice` | Text chats: the first reply to a new lead also goes as a voice note, before the same text. |
+| `vx_outro_voice` | Text chats: the reply to a short goodbye / thank-you (`vxIsClosingMessage`, no "?") also goes as a voice note. |
+| `vx_text_voice_only` | For the intro/goodbye notes: voice note only, no repeated text (not when the reply has buttons or the voice was shortened). |
+
+Also on the page: **▶ Hear it** (`POST /voice/preview`, unsaved switches included, 30/min rate limit shared
+with `/voice/synthesize`) and **📊 Voice numbers** (`GET /voice/stats`, last 30 days of `voice_message_log`:
+voice-answer rate, median / 90th-percentile time, saved-audio hits, providers, top reasons for text).
+New log events: `intro_voice`, `outro_voice`, `staff_voice`, `summary_voice`.
+
+**Fix shipped with this:** `hmacSha256Base64` (signs the voice-service calls and checks
+`/voice/summary-callback`) was called but never defined in `worker.js`, so free voices and the ml/hi
+voice summaries threw before any request went out. It is now defined to match
+`render-pipeline/lib/hmac.js` byte for byte. The summary cron also runs without the voice service now
+(for the Sarvam-made languages); ml/hi rows are marked `skipped` there instead of waiting forever.
+
 **Transcription accuracy: business-vocabulary hint.** `engineGeminiTranscribeVoice` now takes an
 optional `vocabHint` (`engineBuildTranscribeVocabHint`) — the client's own business name plus its
 `services` product/service names, capped to 15 terms — appended to the transcription prompt as
