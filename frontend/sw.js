@@ -2,7 +2,7 @@
    The light app (m.html), Chats (chats.html) and the desktop dashboard work offline and update in
    the background; every other page behaves as before (network first, cache as the offline fallback).
 
-   Light app, Chats and the desktop dashboard (the dashboard once a PC has opened it):
+   Light app, Chats and the desktop dashboard (the dashboard and the store screens, ecom.html, once a PC has opened them):
    • App files — cached on install and served from the cache at once (stale-while-revalidate): the
      app opens instantly even with no connection, and the new version downloads in the background.
      When a page changed, open pages get {type:'lv-update'} and show "New version — tap to refresh".
@@ -29,7 +29,9 @@ const OFFLINE_URL = '/offline.html';
 const API_ORIGIN = 'https://leadvyne-api-proxy.leadvyne.workers.dev';
 // Kept on the device and served from it first. m.html and Chats are fetched on install; the
 // desktop dashboard (about 2 MB) only once a PC has opened it — phones never download it.
-const SHELL_PAGES = ['/m.html', '/chats.html', '/dashboard.html'];
+// ecom.html (the store screens inside the desktop store workspace) joins once a PC has opened it, like
+// the dashboard — so Orders/Products open from this device at once and update in the background.
+const SHELL_PAGES = ['/m.html', '/chats.html', '/dashboard.html', '/ecom.html'];
 const SHELL_PRECACHE = ['/m.html', '/chats.html'];
 // Loaded by these pages from script (not in their HTML), so not found by scanning it.
 const SHELL_EXTRA = ['/offline.html', '/manifest.json', '/lv-outbox.js', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png',

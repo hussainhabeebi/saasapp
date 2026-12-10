@@ -6712,6 +6712,7 @@ function signOut(){
   localStorage.removeItem('lv_me_email');
   if(clientId) sessionStorage.removeItem(_CACHE_KEY());
   _leadsIdbClear();
+  try{ window.LVEcomCache?.clear(clientId); }catch(e){}   // store orders/products kept on this PC
   // The light app's offline copies (sw.js): this user's kept data, queued edits and session.
   try{ navigator.serviceWorker?.controller?.postMessage({type:'lv-signout'}); }catch(e){}
   clientId=null; clientRecord=null; sessionToken=''; allLeads=[];
@@ -8440,16 +8441,18 @@ async function kbDrop(e,stage){
 // postMessage so it doesn't reload. In the store workspace the frame hides its own sidebar
 // (&shell=commerce) because the dashboard's sidebar drives it.
 // action='new' also opens that screen's "+ Add …" form (Add product / Create order).
-function renderEcommerce(sub,action){
+// data (optional, from Chats / Customers): {order: Id} opens that order; {name, phone} prefills a new one.
+function renderEcommerce(sub,action,data){
   const frame=$id('ecommerceFrame');
   if(!frame) return;
   if(!frame.getAttribute('src')){
     const shell=(typeof isCommerceView==='function'&&isCommerceView())?'&shell=commerce':'';
-    frame.src=`ecom.html?client=${clientId}&embed=1${shell}${sub?'&tab='+encodeURIComponent(sub):''}${action==='new'?'&action=new':''}`;
+    const extra=data?(data.order!=null?'&order='+encodeURIComponent(data.order):'')+(data.status!==undefined?'&ostatus='+encodeURIComponent(data.status):'')+(data.name?'&cname='+encodeURIComponent(data.name):'')+(data.phone?'&cphone='+encodeURIComponent(data.phone):''):'';
+    frame.src=`ecom.html?client=${clientId}&embed=1${shell}${sub?'&tab='+encodeURIComponent(sub):''}${action==='new'?'&action=new':''}${extra}`;
   } else if(sub){
     // Same origin, so call it directly once loaded; the message covers a frame still loading.
-    try{ if(typeof frame.contentWindow?.ecomGoto==='function'){ frame.contentWindow.ecomGoto(sub,action); return; } }catch(e){}
-    frame.contentWindow?.postMessage({type:'ecom:goto',tab:sub,action},location.protocol==='file:'?'*':location.origin);
+    try{ if(typeof frame.contentWindow?.ecomGoto==='function'){ frame.contentWindow.ecomGoto(sub,action,data); return; } }catch(e){}
+    frame.contentWindow?.postMessage({type:'ecom:goto',tab:sub,action,data},location.protocol==='file:'?'*':location.origin);
   }
 }
 
@@ -27540,7 +27543,7 @@ async function deleteHospBooking(id){
    not a behavior change. See chats.js's own header comment for what it depends on from this
    file. ── */
 </script>
-<script src="chats.js?v=3"></script>
+<script src="chats.js?v=4"></script>
 <script src="hospitality-pro.js?v=1"></script>
 <script src="hospitality-import.js?v=1"></script>
 <script src="call-score.js?v=8"></script>
@@ -27559,7 +27562,8 @@ async function deleteHospBooking(id){
 <script src="travel-insights-ui.js?v=1"></script>
 <!-- Hospitality Front Desk menu + new Home on desktop (hospitality-view.js) -->
 <script src="hospitality-view.js?v=1"></script>
-<script src="commerce-view.js?v=3"></script>
+<script src="lv-ecom-cache.js?v=1"></script>
+<script src="commerce-view.js?v=4"></script>
 <script src="staff-performance.js?v=1"></script>
 <script src="ads-report.js?v=4"></script>
 <script src="people-contacts.js?v=4"></script>

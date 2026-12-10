@@ -117,6 +117,9 @@ function cvInjectStyle(){
   st.textContent=`
 #commerceSide{display:none}
 @media(min-width:768px){
+  /* The store workspace wears the Commerce Inbox colours (same tokens as ecom.html and Chats'
+     skin=commerce). Accent only, so dark mode's neutral colours still apply. */
+  html.cv-mode{--accent:#7C3AED;--accent-ink:#6D28D9;--accent-soft:#EDE9FE}
   html.cv-mode #app.show{display:grid;grid-template-columns:236px minmax(0,1fr);grid-template-rows:var(--hdr) minmax(0,1fr)}
   html.cv-mode #hdr{grid-column:1/-1;grid-row:1}
   html.cv-mode #desktopNav,html.cv-mode #travelNav{display:none!important}
@@ -211,7 +214,7 @@ html:not(.cv-mode) .cv-home{display:none!important}
 .cv-todo .cv-row .ic{width:22px;text-align:center}
 .cv-banner{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--card);margin-bottom:16px;font-size:13px}
 .cv-home-top{margin-bottom:6px}
-.cv-hero{background:linear-gradient(135deg,var(--accent) 0%,#0b7f9a 55%,var(--accent-ink) 100%);color:#fff;border-radius:16px;padding:22px 24px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;box-shadow:0 8px 24px rgba(13,156,147,.18)}
+.cv-hero{background:linear-gradient(135deg,#7C3AED 0%,#6D28D9 55%,#2E1065 100%);color:#fff;border-radius:16px;padding:22px 24px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;box-shadow:0 8px 24px rgba(124,58,237,.2)}
 .cv-hero h1{font-family:var(--disp);font-size:25px;font-weight:700;margin:0;letter-spacing:-.01em}
 .cv-hero .cv-sum{margin-top:6px;font-size:14px;opacity:.92;line-height:1.5}
 .cv-hero .cv-sum b{font-weight:700}
@@ -226,6 +229,13 @@ html:not(.cv-mode) .cv-home{display:none!important}
 .cv-qa b{display:block;font-size:13.5px;font-family:var(--disp)}
 .cv-qa small{display:block;font-size:11.5px;color:var(--muted);margin-top:1px}
 .cv-info{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;border:1px solid var(--ls);color:var(--muted);font-size:9.5px;font-weight:700;cursor:help;margin-left:4px;vertical-align:1px}
+.cv-queue{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:18px}
+.cv-queue button{display:flex;flex-direction:column;gap:3px;text-align:left;background:var(--card);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:12px;padding:11px 13px;cursor:pointer;font-family:inherit;color:var(--ink);box-shadow:var(--shadow);transition:border-color .12s,transform .12s}
+.cv-queue button:hover{border-color:var(--accent);transform:translateY(-1px)}
+.cv-queue button.hot{border-left-color:#DC2626}.cv-queue button.calm{border-left-color:var(--line)}
+.cv-queue .ql{font-size:11.5px;color:var(--muted);display:flex;gap:6px;align-items:center}
+.cv-queue .qn{font-family:var(--mono);font-size:20px;font-weight:600;line-height:1.1}
+.cv-queue .qm{font-family:var(--mono);font-size:11.5px;color:var(--muted)}
 .cv-divider{display:flex;align-items:center;gap:12px;margin:26px 0 16px;font-family:var(--disp);font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
 .cv-divider::after{content:'';flex:1;height:1px;background:var(--line)}
 `;
@@ -322,7 +332,11 @@ function cvApply(){
   if(on){ cvBuildSide(); cvWatchBadges(); }
   cvBuildClassicEntry();
   // The ecom frame's own sidebar differs between views (&shell=commerce) — reload it on next open.
-  if(was!==on) $id('ecommerceFrame')?.removeAttribute('src');
+  if(was!==on){
+    $id('ecommerceFrame')?.removeAttribute('src');
+    // Chats switches skin too (Commerce Inbox in the store workspace) — reload it on next open.
+    const cf=$id('chatsFrame'); if(cf?.getAttribute('src')){ cf.removeAttribute('src'); try{ _chatsReady=false; }catch(e){} }
+  }
   if(on){ cvLoadStore(); cvSchedulePreload(); }
 }
 CV_DESKTOP.addEventListener?.('change',()=>{
@@ -353,11 +367,36 @@ function cvSwitch(mode){
 }
 
 // Opens a store screen with its "+ Add …" form already open (Add product / Create order).
-let _cvNextAction='';
+let _cvNextAction='', _cvNextData=null;
 function cvNew(page){
   _cvNextAction='new';
   navigate(page);
   _cvNextAction='';
+}
+// Opens a store screen from another module (Chats, Customers, Home cards): tab = an ecom.html
+// screen, data = {order: Id} to open one order, or {name, phone} to prefill a new order.
+function cvOpenStore(tab,action,data){
+  const page=CV_TAB_TO_PAGE[tab];
+  if(isCommerceView()&&page){
+    _cvNextAction=action||''; _cvNextData=data||null;
+    navigate(page);
+    _cvNextAction=''; _cvNextData=null;
+  }else{
+    navigate('ecommerce');
+    renderEcommerce(tab,action,data);
+  }
+}
+// Opens the chat with this phone number (from an order in ecom.html, or a Home card).
+function cvOpenChatByPhone(phone,name){
+  const key=window.LVEcomCache?LVEcomCache.phoneKey(phone):String(phone||'').replace(/\D/g,'').slice(-10);
+  const lead=key?(allLeads||[]).find(l=>{ const d=String(l.Phone||'').replace(/\D/g,''); return d&&(d.length>10?d.slice(-10):d)===key; }):null;
+  if(!lead){
+    if(typeof showToast==='function') showToast(`No chat with ${name||phone||'this customer'} yet — they haven't messaged your WhatsApp.`,'err');
+    return false;
+  }
+  navigate('chats');
+  if(typeof chatSelectLead==='function') chatSelectLead(lead.Id);
+  return true;
 }
 function cvShareStore(link,btn){
   const done=()=>{ if(btn){ const t=btn.querySelector('b'); if(t){ const o=t.textContent; t.textContent='Link copied ✓'; setTimeout(()=>{ t.textContent=o; },2000); } } };
@@ -375,14 +414,17 @@ function cvOnNavigate(page){
   if(!isCommerceView()) return;
   cvSetActive(page);
   if(page==='home'||page==='storehome'){ renderStoreHome(); cvLoadStore(); }
-  else if(CV_ECOM_PAGES[page]) renderEcommerce(CV_ECOM_PAGES[page],_cvNextAction);
+  else if(CV_ECOM_PAGES[page]) renderEcommerce(CV_ECOM_PAGES[page],_cvNextAction,_cvNextData);
   else if(page==='ecommerce') cvSetActive('cvorders');
 }
 
 // ecom.html tells us when it switches screens itself (e.g. a "View all orders" link) so the
 // sidebar highlight follows.
 window.addEventListener('message',e=>{
-  if(!(e.origin===location.origin||(location.protocol==='file:'&&e.origin==='null'))||e.data?.source!=='lv-ecom'||e.data.type!=='ecom:tab'||!isCommerceView()) return;
+  if(!(e.origin===location.origin||(location.protocol==='file:'&&e.origin==='null'))||e.data?.source!=='lv-ecom') return;
+  // An order's 💬 button in ecom.html → that customer's chat (classic view too).
+  if(e.data.type==='ecom:chat'){ cvOpenChatByPhone(e.data.phone,e.data.name); return; }
+  if(e.data.type!=='ecom:tab'||!isCommerceView()) return;
   if($id('pageEcommerce')?.classList.contains('hidden')) return;
   const page=CV_TAB_TO_PAGE[e.data.tab]; if(!page) return;
   if(typeof _curPage!=='undefined') _curPage=page;
@@ -406,6 +448,11 @@ function cvSchedulePreload(){
 let _cvOrders=null, _cvProducts=null, _cvShop=null, _cvShopOrders=null, _cvLoadedAt=0, _cvLoading=null;
 function cvLoadStore(force){
   if(_cvLoading) return _cvLoading;
+  // First open on this device session: paint from the copy kept on this PC (LVEcomCache), then refresh.
+  if(_cvOrders===null&&window.LVEcomCache){
+    const o=LVEcomCache.get(clientId,'orders'), p=LVEcomCache.get(clientId,'products');
+    if(o){ _cvOrders=o.data; _cvProducts=p?p.data:[]; cvRenderCounts(); }
+  }
   if(!force&&Date.now()-_cvLoadedAt<60000&&_cvOrders) return Promise.resolve();
   const base=`${CONFIG.WORKER_BASE}`, cid=encodeURIComponent(clientId);
   const get=url=>fetch(url).then(r=>r.ok?r.json():null).catch(()=>null);
@@ -415,8 +462,8 @@ function cvLoadStore(force){
     cvShopifyOn()?fetch(`${base}/shopify/analytics`,{headers:ncAuthHeaders()}).then(r=>r.ok?r.json():null).catch(()=>null):null,
     cvShopifyOn()?get(`${base}/ecom/shopify/orders?client_id=${cid}`):null,
   ]).then(([o,p,s,so])=>{
-    if(o) _cvOrders=o.list||[];
-    if(p) _cvProducts=p.list||[];
+    if(o){ _cvOrders=o.list||[]; window.LVEcomCache?.set(clientId,'orders',_cvOrders); }
+    if(p){ _cvProducts=p.list||[]; window.LVEcomCache?.set(clientId,'products',_cvProducts); }
     _cvShop=s; _cvShopOrders=so?.list||null;
     _cvLoadedAt=Date.now();
   }).finally(()=>{
@@ -544,7 +591,23 @@ function renderStoreHome(){
   const repeat=buyers.filter(k=>perPhone[k]>1).length;
 
   const kpi=(l,v,{badge='',foot='',tone='',go='',hint=''}={})=>`<div class="cv-kpi ${tone}${go?' click':''}"${go?` onclick="${go}"`:''}><div class="cv-kpi-l"><span>${esc(l)}${hint?`<span class="cv-info" title="${esc(hint)}">i</span>`:''}</span>${badge}</div><div class="cv-kpi-v">${v}</div>${foot?`<div class="cv-kpi-f">${foot}</div>`:''}</div>`;
-  const kpis=`<div class="cv-kpis">
+  // Needs attention — the Commerce Inbox queues, each one click from the list behind it.
+  const unreadChats=typeof chatAllConvoLeads==='function'&&typeof chatIsUnread==='function'?chatAllConvoLeads().filter(chatIsUnread).length:0;
+  const human=parseInt($id('dnHdBadge')?.style.display!=='none'?$id('dnHdBadge')?.textContent:'',10)||0;
+  const isS=s=>o=>String(o.status||'').toLowerCase()===s;
+  const newO=orders.filter(isS('pending')), packO=orders.filter(o=>['received','processing'].includes(String(o.status||'').toLowerCase()));
+  const shipO=orders.filter(isS('shipped'));
+  const q=(icon,label,n,money,go,{page='',hot=false}={})=>(!page||cvCanSee(page))?`<button class="${n?(hot?'hot':''):'calm'}" onclick="${go}"><span class="ql">${icon} ${esc(label)}</span><span class="qn">${n}</span>${money?`<span class="qm">${esc(money)}</span>`:''}</button>`:'';
+  const queue=`<div class="cv-queue">
+    ${q('💬','Unread chats',unreadChats,'',"navigate('chats')",{page:'chats',hot:true})}
+    ${q('🙋','Needs a human',human,'',"navigate('humandeals')",{page:'humandeals',hot:true})}
+    ${q('🆕','New orders to confirm',newO.length,newO.length?cvMoney(sum(newO),cur)+' waiting':'',"cvOpenStore('orders','',{status:'pending'})",{page:'cvorders',hot:true})}
+    ${q('📦','To pack',packO.length,packO.length?cvMoney(sum(packO),cur):'',"cvOpenStore('orders','',{status:'processing'})",{page:'cvorders'})}
+    ${q('🚚','Shipped, not delivered',shipO.length,'',"cvOpenStore('orders','',{status:'shipped'})",{page:'cvorders'})}
+    ${q('📝','Drafts in chat',drafts.length,drafts.length?cvMoney(sum(drafts),cur):'',"cvOpenStore('orders','',{status:'draft'})",{page:'cvorders'})}
+    ${q('⚠️','Out of stock',out.length,low.length?low.length+' running low':'',"navigate('cvproducts')",{page:'cvproducts'})}
+  </div>`;
+  const kpis=queue+`<div class="cv-kpis">
     ${kpi('Total sales',cvCompact(sales,cur),{badge:cvDelta(sales,prevSales),foot:`${esc(cvCompact(prevSales,cur))} the ${days} days before`,hint:'Money from orders in this period. Cancelled orders and unfinished WhatsApp drafts are not counted.'})}
     ${kpi('Orders',curO.length.toLocaleString(),{badge:cvDelta(curO.length,prevO.length),foot:`${toFulfil.length} still to pack or ship`,go:"navigate('cvorders')",hint:'Orders placed in this period, from every channel.'})}
     ${kpi('Average order',cvMoney(aov,cur),{badge:cvDelta(aov,prevAov),hint:'How much a customer spends per order, on average.'})}
