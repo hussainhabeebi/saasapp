@@ -13,6 +13,7 @@
 <!-- Self-hosted: nginx.conf's CSP only allows scripts from this origin (see vendor/jspdf/README.md). -->
 <script src="vendor/jspdf/jspdf.umd.min.js"></script>
 <script src="vendor/jspdf/jspdf.plugin.autotable.min.js"></script>
+<script src="lv-ecom-cache.js?v=1"></script>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
 :root{
@@ -52,6 +53,8 @@ main{flex:1;overflow-y:auto;overflow-x:hidden;padding:20px;min-height:0}
 
 /* CARDS */
 .card{background:var(--card);border-radius:var(--r);border:1px solid var(--line);padding:20px;box-shadow:var(--shadow)}
+.order-filter-note{display:flex;align-items:center;gap:8px;margin:0 0 10px;padding:8px 12px;border-radius:10px;background:var(--accent-soft);color:var(--accent-ink);font-size:13px}
+.order-filter-note .icon-btn{margin-left:auto;width:auto;padding:4px 10px;font-size:12px}
 .card-title{font-family:var(--disp);font-size:14px;font-weight:700;color:var(--muted);margin-bottom:14px;text-transform:uppercase;letter-spacing:.04em}
 
 /* STAT ROW */
@@ -1995,9 +1998,12 @@ async function init() {
   if (!clientId) { clientId = prompt('Enter your Client ID:') || ''; }
   if (!clientId) return;
 
+  // Paint the last orders/products kept on this PC straight away; the real ones replace them below.
+  paintFromCache();
   const res = await fetch(`${WORKER_BASE}/ecom/client?client_id=${encodeURIComponent(clientId)}`);
   clientRecord = await res.json();
   if (clientRecord.error) { alert(clientRecord.error); return; }
+  window.LVEcomCache?.set(clientId, 'client', clientRecord);
   try { ecomTableIds = JSON.parse(clientRecord.ecom_table_ids || '{}'); } catch(e) { ecomTableIds = {}; }
   try { botConfig = JSON.parse(clientRecord.bot_config || '{}'); } catch(e) { botConfig = {}; }
 
@@ -2066,6 +2072,16 @@ function onProductStyleChange() {
   });
 }
 
+// The copy of this store's orders/products kept on this device (lv-ecom-cache.js), shown before
+// the network answers. Read-only until init() has the client record — nothing is saved from it.
+function paintFromCache() {
+  const C = window.LVEcomCache; if (!C) return;
+  const o = C.get(clientId, 'orders-page'), p = C.get(clientId, 'products-page');
+  if (o && !allOrders.length) { allOrders = o.data; try { renderOrdersTable(); } catch (e) {} }
+  if (p && !allProducts.length) { allProducts = p.data; try { renderProductsTable(); } catch (e) {} }
+  if (o || p) { try { renderHome(); } catch (e) {} }
+}
+
 // ── TAB NAV ──────────────────────────────────────
 function showTab(name) {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
@@ -2104,6 +2120,7 @@ async function loadProducts() {
     const r = await fetch(`${WORKER_BASE}/ecom/products?client_id=${encodeURIComponent(clientId)}&limit=200`);
     const data = await r.json();
     allProducts = data.list || [];
+    window.LVEcomCache?.set(clientId, 'products-page', allProducts);
     renderHome();
     const liveIds = new Set(allProducts.map(p => p.Id));
     [...selectedProductIds].forEach(id => { if (!liveIds.has(id)) selectedProductIds.delete(id); });
@@ -3435,6 +3452,7 @@ async function loadOrders() {
     const data = await r.json();
     if (!r.ok) { tbody.innerHTML = `<tr><td colspan="${orderColCount()}" class="loading-row">Error: ${esc(data.error||'Failed to load orders')}</td></tr>`; return; }
     allOrders = data.list || [];
+    window.LVEcomCache?.set(clientId, 'orders-page', allOrders);
     renderHome();
     const ids = new Set(allOrders.map(o => o.Id));
     selectedOrderIds.forEach(id => { if (!ids.has(id)) selectedOrderIds.delete(id); });
@@ -3604,8 +3622,9 @@ function filteredOrders() {
   let list = q
     ? allOrders.filter(o => [o.customer_name, o.customer_phone, o.items, String(o.order_id||o.Id||'')].some(v => (v||'').toString().toLowerCase().includes(q)))
     : allOrders;
+  // Status filter: Baby Care's status chips, and Store Home / Chats links (ecomGoto data.status) for every store.
+  if (orderStatusFilter) list = list.filter(o => String(o.status || 'pending').toLowerCase() === orderStatusFilter);
   if (isBabyCareStore()) {
-    if (orderStatusFilter) list = list.filter(o => String(o.status || 'pending').toLowerCase() === orderStatusFilter);
     if (orderDateFilter) list = list.filter(o => orderDay(o) === orderDateFilter);
     if (orderDupOnly) { const dup = duplicateOrderIds(); list = list.filter(o => dup.has(o.Id)); }
     if (orderStaffFilter !== null) list = list.filter(o => takenByKey(o) === orderStaffFilter && String(o.status || '').toLowerCase() !== 'draft');
@@ -3617,6 +3636,7 @@ function filteredOrders() {
 function renderOrdersTable() {
   const tbody = document.getElementById('ordersTbody');
   const list = filteredOrders();
+  renderOrderFilterNote();
   renderOrderBulkBar();
   renderBabyCareOrderPanel();
   const babyCare = isBabyCareStore();
@@ -3649,7 +3669,7 @@ function renderOrdersTable() {
       <td>${esc(o.currency||'INR')} ${Number(o.total||0).toLocaleString()}</td>
       <td><select class="badge ${statusClass(o.status)}" onchange="updateOrderStatus(${o.Id}, this.value)">${opts.map(s => `<option value="${escAttr(s)}" ${s===o.status?'selected':''}>${esc(cap(s))}</option>`).join('')}</select></td>
       ${babyCare ? `<td class="src-cell">${orderSourceCell(o)}</td><td class="taken-by">${takenByCell(o)}</td><td class="assigned-cell">${assignedCell(o)}</td>` : ''}
-      <td><div class="row-actions">${babyCare ? `<button class="icon-btn" onclick="openOrderSession(${o.Id})" title="Order session — the chat behind this order">🕑</button>` : ''}<button class="icon-btn" onclick="openEditOrderModal(${o.Id})" title="Edit order / add details">✏️</button><button class="icon-btn" onclick="exportOrders('orders', [${o.Id}])" title="Download order PDF">📄</button><button class="icon-btn" onclick="exportOrders('packing', [${o.Id}])" title="Download packing list">📦</button><button class="icon-btn danger" onclick="deleteOrderById(${o.Id})" title="Delete order">🗑</button></div></td>
+      <td><div class="row-actions">${babyCare ? `<button class="icon-btn" onclick="openOrderSession(${o.Id})" title="Order session — the chat behind this order">🕑</button>` : ''}${o.customer_phone ? `<button class="icon-btn" onclick="openOrderChat(${o.Id})" title="Open this customer's chat">💬</button>` : ''}<button class="icon-btn" onclick="openEditOrderModal(${o.Id})" title="Edit order / add details">✏️</button><button class="icon-btn" onclick="exportOrders('orders', [${o.Id}])" title="Download order PDF">📄</button><button class="icon-btn" onclick="exportOrders('packing', [${o.Id}])" title="Download packing list">📦</button><button class="icon-btn danger" onclick="deleteOrderById(${o.Id})" title="Delete order">🗑</button></div></td>
     </tr>`;
   }).join('');
 }
@@ -5867,20 +5887,61 @@ if (isCommerceShell && ECOM_TABS.includes(params.get('tab'))) showTab(params.get
 else if (isDesktop()) showTab('home');
 // action 'new' opens the screen's "+ Add …" form — the store Home's "Add a product" / "Create an
 // order" tiles.
-function ecomGoto(tab, action) {
+// data (from Chats / Store Home via the dashboard): {order: Id} opens that order, {status} filters
+// the list, {name, phone} prefills a new order.
+function ecomGoto(tab, action, data) {
   if (!ECOM_TABS.includes(tab)) return;
   showTab(tab);
+  if (tab === 'orders' && data && data.status !== undefined) { orderStatusFilter = String(data.status || ''); orderDupOnly = false; renderOrdersTable(); }
+  if (tab === 'orders' && data && data.order != null) { openOrderWhenLoaded(Number(data.order)); return; }
   if (action !== 'new') return;
   if (tab === 'products') openAddProductModal();
-  else if (tab === 'orders') openAddOrderModal();
+  else if (tab === 'orders') {
+    openAddOrderModal();
+    if (data?.name) document.getElementById('omCustomerName').value = data.name;
+    if (data?.phone) document.getElementById('omCustomerPhone').value = data.phone;
+    if (data?.name && data?.phone) document.getElementById('omItems')?.focus();
+  }
+}
+// The order may still be loading (first open of this screen) — wait for it, up to 15 s.
+function openOrderWhenLoaded(id, tries = 0) {
+  if (allOrders.some(o => o.Id === id)) { orderStatusFilter = ''; openEditOrderModal(id); return; }
+  if (tries > 30) { alert('That order is not in the latest orders list.'); return; }
+  setTimeout(() => openOrderWhenLoaded(id, tries + 1), 500);
+}
+// 💬 on an order → that customer's chat. In the dashboard it opens Chats there; on its own it opens WhatsApp.
+function openOrderChat(id) {
+  const o = allOrders.find(x => x.Id === id); if (!o) return;
+  if (isEmbedded && parent !== window) {
+    try { parent.postMessage({ source: 'lv-ecom', type: 'ecom:chat', phone: o.customer_phone, name: o.customer_name || '' }, location.protocol === 'file:' ? '*' : location.origin); return; } catch (e) {}
+  }
+  const d = String(o.customer_phone || '').replace(/\D/g, '');
+  if (d) window.open('https://wa.me/' + d, '_blank', 'noopener');
+}
+function renderOrderFilterNote() {
+  let n = document.getElementById('orderFilterNote');
+  const tbl = document.getElementById('ordersTbody')?.closest('table');
+  if (!tbl) return;
+  if (!n) { n = document.createElement('div'); n.id = 'orderFilterNote'; n.className = 'order-filter-note'; (tbl.closest('.tbl-wrap') || tbl).insertAdjacentElement('beforebegin', n); }
+  // Baby Care stores already show the status chips; everyone else gets this one-line note.
+  const show = orderStatusFilter && !isBabyCareStore();
+  n.style.display = show ? '' : 'none';
+  if (show) n.innerHTML = `Showing <b>${esc(orderStatusLabel(orderStatusFilter))}</b> orders only <button class="icon-btn" onclick="setOrderStatusFilter('')" title="Show all orders">✕ Show all</button>`;
 }
 window.addEventListener('message', e => {
   if (!(e.origin === location.origin || (location.protocol === 'file:' && e.origin === 'null')) || e.data?.type !== 'ecom:goto') return;
-  ecomGoto(e.data.tab, e.data.action);
+  ecomGoto(e.data.tab, e.data.action, e.data.data);
 });
 
 init().then(() => {
-  if (isCommerceShell && params.get('action') === 'new') ecomGoto(params.get('tab'), 'new');
+  const data = {};
+  if (params.get('order')) data.order = params.get('order');
+  if (params.get('ostatus') !== null) data.status = params.get('ostatus');
+  if (params.get('cname')) data.name = params.get('cname');
+  if (params.get('cphone')) data.phone = params.get('cphone');
+  const has = Object.keys(data).length;
+  if (isCommerceShell && params.get('action') === 'new') ecomGoto(params.get('tab'), 'new', data);
+  else if (has) ecomGoto(params.get('tab') || 'orders', '', data);
 });
 </script>
 <script>if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catch(()=>{});}</script>

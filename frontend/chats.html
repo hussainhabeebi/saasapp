@@ -279,6 +279,28 @@ button:active:not(:disabled){transform:scale(.96);filter:brightness(.94)}
 .wn{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;font-weight:600;border-radius:999px;padding:1px 7px;border:1px solid var(--wn-bd);background:var(--wn-bg);color:var(--wn-fg);max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:none;vertical-align:middle}
 .wn i{width:7px;height:7px;border-radius:50%;background:var(--wn-fg);flex:none}
 .chat-sub .wn{margin-left:6px;max-width:220px}.kv .wn{max-width:none;font-size:12px}
+/* ── skin=commerce: the Commerce Inbox look for store accounts (same tokens as ecom.html) ── */
+html.skin-c{--wa:#7C3AED;--wa-dark:#6D28D9;--wa-soft:#EDE9FE;--paper:#FBFAFF;--ink:#0C0A1E;--muted:#5B5280;--line:#E4E0F5;--header:#fff;--incoming:#fff}
+html.skin-c body{background:#F5F3FF;font-family:Inter,-apple-system,"Segoe UI",Roboto,sans-serif}
+.skin-c .side-top{background:#fff;border-bottom:1px solid var(--line)}.skin-c .side-title{font-family:"Space Grotesk",Inter,sans-serif;font-weight:700;letter-spacing:-.01em}
+.skin-c .brand-avatar{border-radius:9px;background:linear-gradient(135deg,#7C3AED,#6D28D9)}
+.skin-c .searchbox{background:#F5F3FF;border:1px solid var(--line);border-radius:10px}
+.skin-c .pill{border-color:var(--line);color:var(--muted)}.skin-c .pill.active{background:#EDE9FE;color:#6D28D9;border-color:#7C3AED;font-weight:600}
+.skin-c .contact:hover{background:#F7F5FF}.skin-c .contact.active{background:#EDE9FE;box-shadow:inset 3px 0 0 #7C3AED}
+.skin-c .contact .info{border-bottom-color:#F1EEFA}.skin-c .unread .time{color:#6D28D9}
+.skin-c .avatar{background:#EDE9FE;color:#6D28D9}
+.skin-c .chat-top{background:#fff;border-bottom:1px solid var(--line)}
+.skin-c .thread{background-image:none;background-color:#FBFAFF}
+.skin-c .bubble{box-shadow:none;border:1px solid var(--line)}.skin-c .bubble.out{background:#EDE9FE;border-color:#DDD6FE}
+.skin-c .bubble.tail::before{display:none}.skin-c .bubble.tail.in{border-top-left-radius:4px}.skin-c .bubble.tail.out{border-top-right-radius:4px}
+.skin-c .bubble a{color:#6D28D9}.skin-c .quote{border-left-color:#7C3AED}.skin-c .quote b{color:#6D28D9}
+.skin-c .day span{border:1px solid var(--line);box-shadow:none;border-radius:20px;font-weight:600}
+.skin-c .composer{background:#fff;border-top:1px solid var(--line)}.skin-c .input-wrap{border:1px solid var(--line);border-radius:12px;background:#fff}
+.skin-c .input-wrap:focus-within{border-color:#7C3AED;box-shadow:0 0 0 3px #EDE9FE}
+.skin-c .send{background:#7C3AED;border-radius:10px}
+.skin-c .window-bar{background:#FEF3C7;color:#92400E}.skin-c .window-bar button{background:#7C3AED}
+.skin-c .empty-main{background:#FBFAFF;border-bottom-color:#7C3AED}
+.skin-c .lbl.cm{font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:500;max-width:none}
 </style>
 </head>
 <body>
@@ -322,6 +344,9 @@ const embedded=params.get('embed')==='1'&&window.parent!==window;
  window.visualViewport?.addEventListener('resize',()=>setTimeout(pin,50))})();
 if(embedded)document.documentElement.classList.add('embedded');
 if(params.get('skin')==='m')document.documentElement.classList.add('skin-m');
+// skin=commerce: store accounts in the dashboard's store workspace — the Commerce Inbox look plus
+// chats-commerce.js (orders on each chat, order strip, store quick replies).
+if(params.get('skin')==='commerce')document.documentElement.classList.add('skin-c');
 function toParent(type,data={}){if(!embedded)return;try{window.parent.postMessage({source:'lv-chats',type,...data},location.protocol==='file:'?'*':location.origin)}catch{}}
 let leads=[],histCache={},current=null,channel='whatsapp',filter='all',meEmail='',clientRecord={};
 // Composer state for the open conversation. The thread and composer are separate DOM regions so a
@@ -925,6 +950,8 @@ function renderContacts(){
  }else{
   list=base.filter(l=>{if(inboxFilter&&String(l.InboxId||'')!==inboxFilter)return false;if(assigneeFilter&&lc(l.Owner)!==(assigneeFilter==='__none'?'':assigneeFilter))return false;if(filter==='unread'&&!unread(l))return false;if(filter==='needs'&&l.Handover!=='Yes')return false;if(filter==='mine'&&!isMine(l))return false;if(filter==='unassigned'&&(String(l.Owner||'').trim()||l.ConvResolved==='Yes'))return false;if(filter==='resolved'&&l.ConvResolved!=='Yes')return false;if(handlerFilter==='human'&&l.Handover!=='Yes')return false;if(handlerFilter==='bot'&&l.Handover==='Yes')return false;if(q){let msg=false;try{msg=hist(l).some(m=>String(m.content||'').toLowerCase().includes(q))}catch{}return String(l.Name||'').toLowerCase().includes(q)||String(l.Phone||'').includes(q)||msg}return true}).sort((a,b)=>((b.Pinned==='Yes')-(a.Pinned==='Yes'))||String(b.LastMsgAt||b.Date||'').localeCompare(String(a.LastMsgAt||a.Date||'')));
  }
+ // Add-on filters (chats-commerce.js: Orders / COD to confirm / Shipped… for store accounts).
+ if(window.lvListFilter)list=list.filter(window.lvListFilter);
  listItems=list;updateTitle();paintList();if(current)renderHeaderCtl();
  if(list.length&&!listPainted){listPainted=true;rumMark('list-visible')}
  if(list.length&&matchMedia('(hover:none)').matches)warmTopThreads();
@@ -985,7 +1012,7 @@ function rowHtml(l,i){
  if(draft)p=`<span class="draft">Draft:</span> ${esc(draft.replace(/\s+/g,' ').slice(0,60))}`;
  else if(out)p=`${r?.last_sender==='bot'?'<span class="checks">🤖</span>':''}${tickHtml(r?.last_message_status)} `+p;
  const labels=String(l.Tags||'').split(',').map(x=>x.trim()).filter(Boolean);
- const row3=(tiChipHtml(l)+wnChip(l)+labels.slice(0,2).map(x=>`<span class="lbl">${esc(x)}</span>`).join('')+(labels.length>2?`<span class="lbl more">+${labels.length-2}</span>`:'')+(r?.priority>=3?`<i class="prio p${r.priority}" title="${r.priority>=4?'Urgent':'High'} priority"></i>`:'')+(sharedList(l).length?`<span class="lbl" title="Shared with ${esc(sharedList(l).map(agentName).join(', '))}">👥 ${sharedList(l).length}</span>`:''));
+ const row3=((window.lvRowChip?window.lvRowChip(l):'')+tiChipHtml(l)+wnChip(l)+labels.slice(0,2).map(x=>`<span class="lbl">${esc(x)}</span>`).join('')+(labels.length>2?`<span class="lbl more">+${labels.length-2}</span>`:'')+(r?.priority>=3?`<i class="prio p${r.priority}" title="${r.priority>=4?'Urgent':'High'} priority"></i>`:'')+(sharedList(l).length?`<span class="lbl" title="Shared with ${esc(sharedList(l).map(agentName).join(', '))}">👥 ${sharedList(l).length}</span>`:''));
  const owner=String(l.Owner||'').trim();
  const pk=picked.has(String(l.Id));
  return `<div class="contact ${u?'unread':''} ${active?'active':''} ${pk?'picked':''}" style="top:${i*ROW}px" data-id="${esc(l.Id)}" onclick="rowClick(event,'${esc(l.Id)}')" onmouseenter="hoverPrefetch('${esc(l.Id)}')" onmouseleave="hoverPrefetch(null)"><div class="avatar-wrap"><div class="avatar">${tiAvatarHtml(l)}</div>${channel==='all'&&r?`<span class="ch-badge" title="${isIg(l)?'Instagram':'WhatsApp'}">${isIg(l)?'📸':'💬'}</span>`:''}${V2?`<span class="ck" title="Select" onclick="event.stopPropagation();togglePick('${esc(l.Id)}')">${pk?'✓':'☐'}</span>`:''}${human?'<i class="handover"></i>':''}</div><div class="info"><div class="row1"><div class="name">${esc(who(l)||'Unknown')}</div><span class="hnd" title="${human?'A person is handling this chat':'The bot is handling this chat'}">${human?'👤':'🤖'}</span><div class="time">${esc(ago(l.LastMsgAt||l.Date))}</div></div><div class="row2">${l.Pinned==='Yes'?'<span class="pin">📌</span>':''}<div class="preview">${p}</div>${waitBadge(r)}${owner?`<span class="asg" title="Assigned to ${esc(agentName(owner))}">${esc(agentInitials(owner))}</span>`:''}${u?`<span class="badge">${r?Math.min(r.unread_count,99):1}</span>`:''}</div>${row3?`<div class="row3">${row3}</div>`:''}</div></div>`;
@@ -1034,7 +1061,7 @@ async function openConversation(id){
  if(V2)loadNotes(lead);
  startViewing();
  $('main').classList.add('open');$('sidebar').classList.add('thread-open');
- buildShell();applyReadOnlyChannel(lead);renderContacts();paintFollowup(lead);loadFollowup(lead);loadMeetingChip(lead);paintFromNum();loadLeadNums(lead);
+ buildShell();applyReadOnlyChannel(lead);try{window.lvOnThread?.(lead)}catch{}renderContacts();paintFollowup(lead);loadFollowup(lead);loadMeetingChip(lead);paintFromNum();loadLeadNums(lead);
  const cached=!!histCache[String(id)];
  if(cached){drawMessages(true);rumMark('thread-visible',t0)}else $('thread').innerHTML='<div style="height:100%;display:grid;place-items:center"><div class="spinner"></div></div>';
  await refreshMessages(lead,!cached);
@@ -2685,5 +2712,7 @@ if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch((
 <script src="inbox-pro-ui.js?v=7"></script>
 <script src="inbox-pro-chats.js?v=1"></script>
 <script src="travellers-chat.js?v=1"></script>
+<script src="lv-ecom-cache.js?v=1"></script>
+<script src="chats-commerce.js?v=1"></script>
 </body>
 </html>

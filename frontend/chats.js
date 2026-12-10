@@ -43,6 +43,8 @@ function openChatsTab(){
   // conversation, a half-typed reply or a running recording are all still there when you return.
   if(!f.getAttribute('src')){
     const qs=new URLSearchParams({client:String(clientId||''), token:String(sessionToken||''), embed:'1'});
+    // Store accounts in the store workspace get the Commerce Inbox (chats-commerce.js inside Chats).
+    if(typeof isCommerceView==='function'&&isCommerceView()) qs.set('skin','commerce');
     f.src='chats.html?'+qs.toString();
   }
   _flushChatsPending();
@@ -68,6 +70,9 @@ window.addEventListener('message', e=>{
     if(lead&&typeof openMeetingForLead==='function') openMeetingForLead(lead.Id);
     else if(typeof showToast==='function') showToast('This lead isn\'t loaded in the CRM yet — try again after it refreshes.');
   }
+  // Commerce Inbox (skin=commerce) → the store's Orders screen (commerce-view.js).
+  else if(d.type==='openOrder'){ if(typeof cvOpenStore==='function') cvOpenStore('orders','',{order:d.orderId}); }
+  else if(d.type==='newOrder'){ if(typeof cvOpenStore==='function') cvOpenStore('orders','new',{name:d.name||'',phone:d.phone||''}); }
   else if(d.type==='openLead'){
     const lead=(allLeads||[]).find(l=>String(l.Id)===String(d.leadId));
     if(lead&&typeof openDetail==='function') openDetail(lead.Id);
