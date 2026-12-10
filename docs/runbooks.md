@@ -23,3 +23,18 @@ previous Worker. In an emergency, Cloudflare dashboard → Workers → leadvyne-
 → Rollback works at once.
 
 **Testing alerts:** Admin → Clients → 🔔 Alerts → *Send test alert* / *Send today's report now*.
+
+## Lead backups (R2)
+
+**Where:** Admin → Tools → Backups. The private R2 bucket `leadvyne-backups` holds
+`leads/<date>/r<run>/client-<id>/part-NNNN.ndjson.gz` (one lead per line, all fields) and a
+`manifest.json` per run (counts, sizes, SHA-256 per part, errors). Daily at the set UAE time when
+auto backup is on; 30 days of runs plus the first run of each month for 12 months. Code:
+`cloudflare-worker/backups.js`.
+
+| Situation | What to do |
+|---|---|
+| "Lead backups" check fails / WhatsApp alert | Open Admin → Tools → Backups: a run "Done (some accounts missing)" lists each account and why (hover ⚠). Usually NocoDB not answering for an account not yet on Fast Leads — press **Back up now** once it's back. |
+| Storage "not set up" | The deploy creates the bucket. If it can't (API token lacks R2 edit), add that permission to the `CLOUDFLARE_API_TOKEN` secret, or run `npx wrangler r2 bucket create leadvyne-backups` once, then redeploy. |
+| Recover one account's leads | Admin → Backups → choose the account → **Download** on the run wanted. The file is `.ndjson.gz` (one JSON lead per line). Restore only what's needed: compare with the CRM, then re-create or patch those leads (never bulk-overwrite a whole account without checking what changed since). |
+| Whole-database problem within 30 days | D1 Time Travel: note the current bookmark (`npx wrangler d1 time-travel info <db>`), then `npx wrangler d1 time-travel restore <db> --timestamp=<before the problem>`. It rolls the whole database back in place (later writes are lost; the noted bookmark undoes it). These files are the longer-term, off-database copy. |

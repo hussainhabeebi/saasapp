@@ -36,6 +36,13 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
+      - name: Lead backups bucket (R2)
+        working-directory: cloudflare-worker
+        run: sh tools/ensure-r2-backups.sh wrangler.toml
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
       - name: Deploy leadvyne-api-proxy
         working-directory: cloudflare-worker
         run: npx wrangler deploy --config wrangler.toml

@@ -80,6 +80,16 @@ bucket_name = "leadvyne-hospitality-media"
 binding = "ECOM_CATEGORY_MEDIA"
 bucket_name = "leadvyne-ecom-category-media"
 
+# R2 — lead backups (backups.js, Admin → Tools → Backups): every account's leads as gzipped NDJSON,
+# private (never public, no custom domain). The deploy workflows create the bucket when missing
+# (tools/ensure-r2-backups.sh); if that's not possible they deploy without these lines, and the
+# Admin screen says backup storage isn't set up.
+# >>> backups
+[[r2_buckets]]
+binding = "BACKUPS"
+bucket_name = "leadvyne-backups"
+# <<< backups
+
 # R2 — visa copies (PDF / image) for the 🕌 Umrah & Visa Ops module (SETUP.md "Umrah & Visa Ops").
 # Left commented out so a deploy never fails on a bucket that doesn't exist yet: until it is bound,
 # the module works and only the visa-file upload says "File storage is not set up yet". To turn on:

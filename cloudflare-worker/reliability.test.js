@@ -75,7 +75,7 @@ test('external services: grouped by provider, own vs platform-wide, NocoDB down'
 test('Health Check registers the Reliability checks', async()=>{
   const {HEALTH_CHECKS}=await import('./worker.js');
   const rel=HEALTH_CHECKS.filter(c=>c.category==='reliability').map(c=>c.key);
-  assert.deepEqual(rel, ['slo_reply_time', 'slo_answered', 'reply_retry_queue', 'scheduled_jobs', 'external_services', 'platform_errors']);
+  assert.deepEqual(rel, ['slo_reply_time', 'slo_answered', 'reply_retry_queue', 'lead_backups', 'scheduled_jobs', 'external_services', 'platform_errors']);
 });
 
 test('cron runs are recorded once their tasks settle, with failures counted', async()=>{
