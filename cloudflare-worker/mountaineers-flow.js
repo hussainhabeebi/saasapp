@@ -179,7 +179,7 @@ export function mtnDoneText(st,{knownName='',withItinerary=false}={}){
   const n=firstName(st?.name||knownName);
   const sum=[st.destination,st.date,mtnTravellersText(st),st.boarding,st.sharing&&`${st.sharing} sharing`].filter(Boolean).join(' · ');
   return `സൂപ്പർ${n?` ${n}`:''} 👍 എല്ലാ വിവരങ്ങളും കിട്ടി (${sum}).`
-    +(withItinerary?' ട്രിപ്പിന്റെ ഫുൾ itinerary താഴെ അയക്കുന്നുണ്ട്.':'')
+    +(withItinerary?' ട്രിപ്പിന്റെ ഫുൾ ഐറ്റിനററി താഴെ അയക്കുന്നുണ്ട്.':'')
     +' ലഭ്യതയും ബെസ്റ്റ് റേറ്റും നോക്കിയിട്ട് ഞങ്ങളുടെ ടീം ഉടനെ നിങ്ങളെ ബന്ധപ്പെടും 🙏';
 }
 
@@ -240,11 +240,64 @@ export function mtnApply(st,d={},{packages=[]}={}){
 // ── AI ───────────────────────────────────────────────────────────────────────
 // Package knowledge for the prompt: the built-in knowledge (pkg.mtn_kb) of the package being
 // discussed, or of every built-in package while none is chosen yet, plus the shared rules.
-export function mtnPackageKnowledge(st,packages,{rules=''}={}){
+// The client's own itinerary for a package (lt_mtn_itineraries) is added to that package's
+// knowledge, so the AI's answers about the plan match what is sent at the end.
+export function mtnPackageKnowledge(st,packages,{rules='',itineraries=[]}={}){
   const withKb=(packages||[]).filter(p=>p?.mtn_kb);
-  if(!withKb.length) return '';
-  const cur=st?.pkgId?withKb.find(p=>mtnPkgId(p)===st.pkgId):null;
-  return [rules,...(cur?[cur]:withKb).map(p=>p.mtn_kb)].filter(Boolean).join('\n\n');
+  const cur=st?.pkgId?(packages||[]).find(p=>mtnPkgId(p)===st.pkgId):null;
+  const own=cur?mtnItineraryFor(cur,itineraries):'';
+  if(!withKb.length) return own?`CLIENT ITINERARY for ${clip(cur.name,80)}:\n${own}`:'';
+  const list=cur?.mtn_kb?[cur]:withKb;
+  return [rules,...list.map(p=>{
+    const it=mtnItineraryFor(p,itineraries);
+    return it?`${p.mtn_kb}\n\nCLIENT ITINERARY (day-wise plan):\n${it}`:p.mtn_kb;
+  })].filter(Boolean).join('\n\n');
+}
+
+// ── Client itineraries (Travel Settings → 🧭 Chat Style → Mountaineers → 📄 Itineraries) ──
+// lt_mtn_itineraries: [{key, name, text}] — key is a built-in package id (kmc_kashmir, kmc_kad) or
+// '' for one of the agency's own 📦 Packages, matched by name. Only these are ever sent: there is no
+// built-in or automatic itinerary in this style.
+export const MTN_ITIN_MAX=12, MTN_ITIN_TEXT_MAX=8000;
+export function mtnNormalizeItineraries(raw){
+  let list=raw;
+  if(typeof raw==='string'){ try{ list=JSON.parse(raw||'[]'); }catch(e){ list=[]; } }
+  const seen=new Set();
+  return (Array.isArray(list)?list:[]).map(x=>({
+    key:/^[a-z0-9_]{1,40}$/.test(String(x?.key||''))?String(x.key):'',
+    name:clip(x?.name,80),
+    text:String(x?.text??'').replace(/\r/g,'').replace(/[ \t]+\n/g,'\n').replace(/\n{3,}/g,'\n\n').trim().slice(0,MTN_ITIN_TEXT_MAX),
+  })).filter(x=>x.text&&(x.key||x.name)).filter(x=>{
+    const k=x.key||`n:${norm(x.name)}`;
+    if(seen.has(k)) return false;
+    seen.add(k); return true;
+  }).slice(0,MTN_ITIN_MAX);
+}
+export function mtnItineraryFor(pkg,itineraries){
+  if(!pkg) return '';
+  const id=mtnPkgId(pkg),name=norm(pkg.name);
+  const hit=(itineraries||[]).find(x=>x.key&&x.key===id)||(itineraries||[]).find(x=>!x.key&&name&&norm(x.name)===name);
+  return hit?hit.text:'';
+}
+// Malayalam check for the itinerary: at least 40% of its words are in Malayalam script (place
+// names, prices and dates in English are fine).
+export function mtnIsMalayalam(text){
+  // By words (Malayalam vowel signs are not letters): place and train names may stay in English.
+  const words=String(text||'').match(/[\p{L}\p{M}]+/gu)||[];
+  if(!words.length) return false;
+  const ml=words.filter(w=>/[\u0D00-\u0D7F]/.test(w)).length;
+  return ml/words.length>=0.4;
+}
+// An itinerary typed in English → Malayalam, keeping its layout and every fact.
+export function mtnTranslatePrompt(text){
+  return {
+    system:['Translate this travel itinerary into Malayalam (Malayalam script) for a customer on WhatsApp.',
+      '- Keep the same lines, day headings, order and layout (line breaks, *bold* markers, emojis).',
+      '- Keep every fact exactly: days, dates, prices, numbers, meal lists, inclusions and exclusions.',
+      '- Place names, train names (e.g. Vande Bharat) and package names may stay in English letters.',
+      '- Do not add, drop or summarise anything. Reply with the translated itinerary only.'].join('\n'),
+    user:String(text||''),
+  };
 }
 export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packages=[],packageKnowledge='',history=[],knownName='',today=new Date(),first=false}={}){
   const missing=mtnMissing(st,{knownName});
@@ -264,7 +317,7 @@ export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packa
     '- Always reply to what the customer just said: answer their question first, from the facts given here only (never invent prices, dates or inclusions; if you do not know, say the team will confirm).',
     '- Then ask exactly ONE relevant question to keep the chat going. Never two questions.',
     '- Warm and natural, like a person texting. At most one emoji. No bullet points, lists, headings, bold, menus, options or "choose / select / reply with a number".',
-    '- Do not send the full itinerary or day-wise plan — a line or two of highlights is fine; the full itinerary is sent at the end.',
+    '- Do not send the full itinerary or day-wise plan — a line or two of highlights is fine; the client\'s full itinerary is sent at the end. Only use the CLIENT ITINERARY below for the day-wise plan; if there is none, say the team will share it.',
     '- If the customer sincerely asks whether they are talking to a bot, do not deny being an assistant: say you are the agency\'s assistant and the team is here too.',
     first
       ?'- THIS IS THE FIRST REPLY: start with the greeting written in the agency instructions above (in Malayalam). If they give no greeting, greet warmly in one short Malayalam line. If the customer already asked something, answer it too.'

@@ -2,8 +2,10 @@
    MOUNTAINEERS — built-in package knowledge (Kerala Mountaineering Club, 2027)
    Used by the Mountaineers chat style (mountaineers-flow.js) when Travel Settings → 🧭 Chat Style →
    Mountaineers → "Built-in KMC package knowledge" is on (the default). The AI gets the knowledge of
-   the package being discussed (both while the package is still unknown); the itinerary text goes to
-   the customer once, at the end of the chat, just before the team takes over.
+   the package being discussed (both while the package is still unknown).
+
+   No built-in itinerary: the itinerary is the client's own, typed in Travel Settings → 🧭 Chat Style →
+   Mountaineers → 📄 Itineraries (lt_mtn_itineraries), and always goes out in Malayalam.
 
    Source: KMC_Kashmir_2027_Complete_AI_Knowledge_Base and
    KMC_Kashmir_Agra_Delhi_2027_Final_AI_Knowledge_Base (final versions). Their language rule
@@ -27,7 +29,7 @@ export const MTN_KMC_RULES=`KMC RULES (both packages):
 - Boarding: passengers may board at a convenient railway station in Kerala, subject to the train route and ticket availability. Ask "കേരളത്തിലെ ഏത് റെയിൽവേ സ്റ്റേഷനിൽ നിന്നാണ് നിങ്ങൾക്ക് യാത്ര ആരംഭിക്കാൻ സൗകര്യം?" Record it; KMC confirms it (and the return-journey arrangement).
 - Itinerary may change due to weather, road conditions, train delays / cancellations or government restrictions; sightseeing can be changed, postponed or omitted for safety. Extra accommodation, food, transport or ticket-change costs caused by such situations may be payable by passengers. Passenger safety comes first.
 - Hand over to the KMC team at once (handover) for: a one-way flight (Kerala→Srinagar, Srinagar→Kerala, train + one-way flight, flight for one side only), refund / cancellation disputes, a direct request for a person, or anything you cannot answer accurately. Before handing over, say briefly that the KMC team will help: "One-way flight സൗകര്യത്തെക്കുറിച്ച് KMC ടീം പരിശോധിച്ച് നിങ്ങളെ അറിയിക്കുന്നതാണ്."
-- Do not repeat the full itinerary in the chat — the full itinerary is sent at the end.
+- Do not repeat the full itinerary in the chat — the client's itinerary is sent at the end.
 - Contact: ${MTN_KMC_CONTACT}`;
 
 const KASHMIR_KB=`PACKAGE kmc_kashmir — KASHMIR GROUP TOUR 2027
@@ -51,7 +53,6 @@ HOTELS: 4 nights in Srinagar — Real Good Homestay, Hotel Akbar Inn, Hotel Thai
 
 TRIP COORDINATOR: for Kerala-to-Kerala, from departure in Kerala until return to Kerala: "അതെ, Kerala-to-Kerala പാക്കേജിൽ കേരളത്തിൽ നിന്ന് യാത്ര ആരംഭിക്കുന്നതുമുതൽ മടങ്ങിയെത്തുന്നതുവരെ Trip Coordinator ലഭ്യമാണ്." No coordinator promises for Delhi-to-Delhi or Srinagar-to-Srinagar unless KMC confirms.
 
-ITINERARY (summary): D1–2 train Kerala→Delhi · D3 Delhi→Jammu/Katra by train · D4 Katra→Srinagar (Vande Bharat), Srinagar sightseeing, 1-hour Dal Lake Shikara · D5 Sonamarg (Sindh River, Thajiwas Glacier, Zero Point, Zoji La Pass; Sonamarg Union Vehicle included) · D6 Pahalgam (Aru Valley, Betaab Valley, Chandanwari; Pahalgam Union Cab included) · D7 Gulmarg (Gondola Phase 1 included) · D8 Srinagar sightseeing, Srinagar→Katra (Vande Bharat) · D9 Katra→Delhi 3rd AC · D10 Delhi→Kerala · D11 arrive Kerala.
 
 MEALS: 14 included — Breakfast 5, Lunch 5, Dinner 4 (Days 4–7: breakfast, lunch, dinner; Day 8: breakfast, lunch). Food during the Vande Bharat journey is included as specified; other train-journey food is not. Never say all meals for 11 days are included.
 
@@ -79,7 +80,6 @@ ALL-INCLUSIVE for the listed inclusions: deluxe hotels, Double / Triple sharing,
 
 TRAINS: Kerala→Delhi · Delhi→Katra · Katra→Srinagar by Vande Bharat (ticket included, subject to availability; its food included) · Srinagar→Katra · Katra→Delhi · Delhi→Kerala. Never invent train numbers, timings, connections or unconfirmed classes. If Vande Bharat is unavailable, KMC confirms the alternative.
 
-ITINERARY (summary): D1–2 train Kerala→Delhi · D3 Agra: Taj Mahal, Agra Fort, to Delhi hotel · D4 Delhi sightseeing (India Gate, Rashtrapati Bhavan drive past, Qutub Minar, Humayun's Tomb, Lotus Temple, Indira Gandhi Memorial Museum), evening train to Katra · D5 Vande Bharat to Srinagar, Dal Lake Shikara, Shalimar Bagh, Tulip Garden if open · D6 Sonamarg (Zero Point, Zoji La Pass subject to weather / roads; Union Cab included) · D7 Pahalgam (Aru, Betaab, Chandanwari; Union Cab included) · D8 Gulmarg (Gondola Phase 1 included) · D9 Srinagar sightseeing, shopping, to Katra, train to Delhi · D10 Delhi: Red Fort, sightseeing / shopping if time permits, evening train to Kerala · D11 train · D12 arrive Kerala.
 
 MEALS: 17 included — Breakfast 7 (Days 4–10), Lunch 3 (Days 3, 4, 10), Dinner 7 (Days 3–8 and 10). Delhi & Agra: all scheduled meals except Agra breakfast. Kashmir: breakfast and dinner included, lunch not. Ordinary train food not included; Vande Bharat ticket food included. Never say all meals are included.
 
@@ -102,107 +102,13 @@ FLIGHTS: train-based package; a separate Flight Package is not confirmed. One-wa
 
 DETAILS TO COLLECT (one at a time): departure date · number of travellers · children's ages · boarding station in Kerala · room sharing (Double / Triple) · name.`;
 
-const KASHMIR_ITINERARY=`*Kashmir Group Tour 2027* — 11 Days / 10 Nights
-Kerala → Delhi → Katra → Srinagar → Katra → Delhi → Kerala
-
-*Day 1 – Kerala to Delhi*
-Train journey from Kerala to Delhi (3rd AC). Overnight on the train.
-
-*Day 2 – Train journey*
-Continue towards Delhi. Overnight on the train.
-
-*Day 3 – Delhi to Jammu/Katra*
-Arrive in Delhi and continue by train to Jammu/Katra.
-
-*Day 4 – Katra to Srinagar*
-Vande Bharat to Srinagar (subject to ticket availability; otherwise by road). Srinagar local sightseeing and a one-hour Dal Lake Shikara ride.
-Meals: Breakfast, Lunch, Dinner · Stay: Srinagar
-
-*Day 5 – Sonamarg*
-Sonamarg, Sindh River, Thajiwas Glacier, Zero Point, Zoji La Pass. Sonamarg Union Vehicle included.
-Meals: Breakfast, Lunch, Dinner · Stay: Srinagar
-
-*Day 6 – Pahalgam*
-Pahalgam, Aru Valley, Betaab Valley, Chandanwari. Pahalgam Union Cab included.
-Meals: Breakfast, Lunch, Dinner · Stay: Srinagar
-
-*Day 7 – Gulmarg*
-Gulmarg with the Gondola Cable Car Phase 1 ticket (Phase 2 optional, ₹1,050 per person).
-Meals: Breakfast, Lunch, Dinner · Stay: Srinagar
-
-*Day 8 – Srinagar to Katra*
-Remaining Srinagar sightseeing, check out, Vande Bharat to Katra (subject to ticket availability; otherwise by road).
-Meals: Breakfast, Lunch
-
-*Day 9 – Katra to Delhi*
-Train to Delhi (3rd AC). Overnight on the train.
-
-*Day 10 – Delhi to Kerala*
-Arrive in Delhi and board the return train to Kerala. Overnight on the train.
-
-*Day 11 – Arrival in Kerala*
-Tour concludes.
-
-✅ 14 meals included · food during train journeys not included (Vande Bharat food included as specified)
-💰 Double ₹26,499 · Triple / Quad ₹25,499 per person
-Dates, seats, hotels and boarding station are confirmed by the KMC team.`;
-
-const KAD_ITINERARY=`*Kashmir – Agra – Delhi Group Tour 2027* — 12 Days / 11 Nights
-Kerala → Delhi → Agra → Delhi → Katra → Srinagar → Katra → Delhi → Kerala
-
-*Day 1 & 2 – Kerala to Delhi*
-Two-day train journey to Delhi. Overnight on the train.
-
-*Day 3 – Agra to Delhi*
-Fresh-up at Agra, Taj Mahal, Agra Fort, travel to Delhi and check in.
-Meals: Lunch, Dinner · Stay: Delhi
-
-*Day 4 – Delhi to Katra*
-India Gate, Rashtrapati Bhavan (drive past), Qutub Minar, Humayun's Tomb, Lotus Temple, Indira Gandhi Memorial Museum. Evening train to Katra.
-Meals: Breakfast, Lunch, Dinner · Overnight on the train
-
-*Day 5 – Katra to Srinagar*
-Vande Bharat to Srinagar, Dal Lake Shikara ride, Shalimar Bagh, Tulip Garden (if open). Check in.
-Meals: Breakfast, Dinner · Stay: Srinagar
-
-*Day 6 – Sonamarg*
-Sonamarg Valley, Sindh River, snow-covered mountains, Zero Point, Zoji La Pass (subject to weather and road conditions). Sonamarg Union Cab included.
-Meals: Breakfast, Dinner · Stay: Srinagar
-
-*Day 7 – Pahalgam*
-Pahalgam Valley, Aru Valley, Betaab Valley, Chandanwari. Pahalgam Union Cab included.
-Meals: Breakfast, Dinner · Stay: Srinagar
-
-*Day 8 – Gulmarg*
-Gulmarg with Gondola Cable Car Phase 1 (Phase 2 optional, ₹1,050 per person).
-Meals: Breakfast, Dinner · Stay: Srinagar
-
-*Day 9 – Srinagar to Katra to Delhi*
-Remaining Srinagar sightseeing and shopping, travel to Katra, train to Delhi.
-Meals: Breakfast · Overnight on the train
-
-*Day 10 – Delhi to Kerala*
-Fresh-up, Red Fort, more sightseeing and shopping if time permits. Evening train to Kerala.
-Meals: Breakfast, Lunch, Dinner · Overnight on the train
-
-*Day 11 – Train journey*
-Overnight on the train.
-
-*Day 12 – Arrival in Kerala*
-Tour concludes.
-
-✅ 17 meals included · ordinary train food not included · Malayalam-speaking Tour Coordinator
-💰 ₹29,999 per person
-Dates, seats, hotels and boarding station are confirmed by the KMC team.`;
-
 // Built-in packages in the same shape as the agency's own 📦 Packages records, plus:
 //   mtn_kb        the knowledge the AI gets for this package
-//   mtn_itinerary the full itinerary sent at the end of the chat
 //   mtn_boarding  ask the Kerala boarding station (train from Kerala)
 //   mtn_sharing   room-sharing options to ask about
 export const MTN_KMC_PACKAGES=[
   {Id:'kmc_kashmir',name:'Kashmir Group Tour 2027',destination:'Kashmir',nights:10,price:25499,currency:'INR',
-    mtn_kb:KASHMIR_KB,mtn_itinerary:KASHMIR_ITINERARY,mtn_boarding:true,mtn_sharing:['Double','Triple','Quad']},
+    mtn_kb:KASHMIR_KB,mtn_boarding:true,mtn_sharing:['Double','Triple','Quad']},
   {Id:'kmc_kad',name:'Kashmir – Agra – Delhi Group Tour 2027',destination:'Kashmir – Agra – Delhi',nights:11,price:29999,currency:'INR',
-    mtn_kb:KAD_KB,mtn_itinerary:KAD_ITINERARY,mtn_boarding:true,mtn_sharing:['Double','Triple']},
+    mtn_kb:KAD_KB,mtn_boarding:true,mtn_sharing:['Double','Triple']},
 ];
