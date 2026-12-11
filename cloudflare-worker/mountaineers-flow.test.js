@@ -9,7 +9,7 @@ import { engineHandleMountaineers, ltTravelSettingsNormalize } from './worker.js
 import { mtnIsStyle, mtnStart, mtnMissing, mtnCleanReply, mtnMatchPackage, mtnMediaItems, mtnReadPlain, mtnApply, mtnQualAnswers,
   mtnBuildAiPrompt, mtnParseAiReply, mtnFallbackGreeting, mtnDoneText, mtnAskNext, mtnWantsMedia, mtnWantsHuman, mtnIsRestart, mtnPackageKnowledge, MTN_HANDOVER_TEXT,
   mtnNormalizeItineraries, mtnItineraryFor, mtnIsMalayalam, mtnTranslatePrompt, MTN_ITIN_MAX,
-  mtnNightsSaid, mtnClearPackage, mtnMergePackages, mtnFindPackage, mtnHandoverParts, mtnPackageRate, mtnTeamName, MTN_WA_MAX } from './mountaineers-flow.js';
+  mtnNightsSaid, mtnClearPackage, mtnMergePackages, mtnFindPackage, mtnHandoverParts, mtnPackageRate, mtnTeamName, MTN_WA_MAX, MTN_UPGRADES, mtnSummaryNotes } from './mountaineers-flow.js';
 import { MTN_KMC_PACKAGES, MTN_KMC_RULES } from './mountaineers-kb.js';
 
 const PKGS=[
@@ -592,5 +592,26 @@ describe('final handover message', ()=>{
     assert.match(parts[0], /Full Itinerary താഴെ നൽകുന്നു\.$/);
     assert.equal(parts.slice(1).join('\n').replace(/\n\nഇനിയുള്ള[\s\S]*$/,''), long, 'nothing of the itinerary is lost');
     assert.match(parts.at(-1), /Team KMC$/);
+  });
+});
+
+describe('train 2nd AC upgrade (KMC policy)', ()=>{
+  test('in the rules: both options, per person, over the package price, availability confirmed by KMC', ()=>{
+    assert.match(MTN_KMC_RULES, /Up to Delhi \(onward & return\): ₹2,600 additional per person/);
+    assert.match(MTN_KMC_RULES, /Full journey \(complete round trip\): ₹3,400 additional per person/);
+    assert.match(MTN_KMC_RULES, /never promise the upgrade/);
+    const p=mtnBuildAiPrompt(mtnStart(),{text:'2nd ac kittumo',packages:MTN_KMC_PACKAGES,packageKnowledge:mtnPackageKnowledge(mtnStart(),MTN_KMC_PACKAGES,{rules:MTN_KMC_RULES})});
+    assert.match(p.system, /TRAIN 2nd AC UPGRADE/);
+    assert.match(p.system, /train_upgrade: "delhi"/);
+  });
+  test('the choice is read, kept and shown in the final handover; junk ignored', ()=>{
+    assert.equal(mtnParseAiReply('{"reply":"ok","train_upgrade":"Full"}').upgrade, 'full');
+    assert.equal(mtnParseAiReply('{"reply":"ok","train_upgrade":"constructor"}').upgrade, '');
+    const st=mtnApply(mtnStart(),{pkgId:'kmc_kashmir',date:'18 March',adults:2,boarding:'Kozhikode',sharing:'Double',upgrade:'delhi'},{packages:MTN_KMC_PACKAGES}).state;
+    assert.equal(mtnQualAnswers(st).train_upgrade, '2nd AC (Up to Delhi)');
+    assert.match(mtnSummaryNotes(st), /Train upgrade: 2nd AC \(Up to Delhi\) \(\+₹2600 per person; KMC to confirm availability\)/);
+    const [m]=mtnHandoverParts(st,{pkg:MTN_KMC_PACKAGES[0],agency:'Kerala Mountaineering Club'});
+    assert.match(m, /🛏️ Room Preference: Double Sharing\n🚆 Train Upgrade: 2nd AC \(Up to Delhi\) — ₹2,600 അധികം \/ ഒരാൾക്ക് \(ലഭ്യത KMC ഉറപ്പാക്കും\)\n\n💰 Package Rate: ₹26,499 \/ ഒരാൾക്ക്/);
+    assert.equal(MTN_UPGRADES.full.fare, 3400);
   });
 });

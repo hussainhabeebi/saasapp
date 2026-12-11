@@ -30051,7 +30051,7 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
   if(ai&&!ai.pkgId&&!hadPkg&&!restart){
     picked=mtnClearPackage(packages,text)||(Number(st.pkgAsks)>=1?mtnMatchPackage(packages,text):null);
   }
-  const details=ai?{...plain,...Object.fromEntries(Object.entries(ai).filter(([k,v])=>['destination','pkgId','date','adults','kids','kidsAges','route','boarding','sharing','flight','name','interest'].includes(k)&&v)),
+  const details=ai?{...plain,...Object.fromEntries(Object.entries(ai).filter(([k,v])=>['destination','pkgId','date','adults','kids','kidsAges','route','boarding','sharing','flight','upgrade','name','interest'].includes(k)&&v)),
     ...(picked?{pkgId:mtnPkgId(picked),destination:picked.destination||picked.name}:{})}:plain;
   st=mtnApply(st,details,{packages}).state;
   // The customer named a place that fits more than one package and it is still open: "which one?"
