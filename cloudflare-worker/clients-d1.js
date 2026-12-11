@@ -17,9 +17,15 @@ const SCHEMA=[
   // Saves written to the copy FIRST (team members — cmQueueWrite) that NocoDB hasn't confirmed yet.
   // One row per client, fields merged; cleared once NocoDB has them (cmClearPending).
   `CREATE TABLE IF NOT EXISTS clients_pending_writes (id INTEGER PRIMARY KEY, fields_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT)`,
+  // Clients CREATED in D1 (signup, Phase 4A) that NocoDB doesn't have yet. The row lives in
+  // clients_mirror and works everywhere; this queue copies it to NocoDB with the same Id.
+  `CREATE TABLE IF NOT EXISTS clients_pending_creates (id INTEGER PRIMARY KEY, email TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, next_at TEXT)`,
+  // Small settings for client numbers: 'max_id' = the highest client Id ever seen or given out
+  // (deleted clients included, so a number is never reused — their leads still carry it).
+  `CREATE TABLE IF NOT EXISTS clients_meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL DEFAULT 0, note TEXT)`,
 ];
 let _ready=null;
-export function _resetClientsMirror(){ _ready=null; }
+export function _resetClientsMirror(){ _ready=null; _maxSeen=0; }
 export function cmEnsure(env){
   if(!env?.DB) return Promise.resolve(false);
   if(!_ready) _ready=(async()=>{ for(const s of SCHEMA) await env.DB.prepare(s).run(); return true; })().catch(e=>{ _ready=null; console.error('[clients-mirror] schema', e?.message||e); return false; });
@@ -36,6 +42,7 @@ export async function cmPut(env, row){
     await env.DB.prepare(`INSERT INTO clients_mirror (id, authentik_email, team_emails, webhook_secret, row_json, synced_at) VALUES (?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET authentik_email=excluded.authentik_email, team_emails=excluded.team_emails, webhook_secret=excluded.webhook_secret, row_json=excluded.row_json, synced_at=excluded.synced_at`)
       .bind(Number(row.Id), lc(row.authentik_email), lc(row.team_emails), String(row.engine_webhook_secret||''), JSON.stringify(row), new Date().toISOString()).run();
+    await cmSeeId(env, row.Id);
   }catch(e){ console.error('[clients-mirror] put', e?.message||e); }
 }
 
@@ -102,7 +109,8 @@ export async function cmSyncAll(env, {fetchPage, pageSize=100, maxPages=200}={})
     if(!page) return {ok:false, reason:'nocodb', seen};
     for(const row of page.list||[]){ await cmPut(env, row); seen++; }
     if(page.isLastPage || !(page.list||[]).length) {
-      await env.DB.prepare(`DELETE FROM clients_mirror WHERE synced_at<?`).bind(started).run();
+      // A client made in D1 that NocoDB doesn't have yet is not "deleted" — keep it.
+      await env.DB.prepare(`DELETE FROM clients_mirror WHERE synced_at<? AND id NOT IN (SELECT id FROM clients_pending_creates)`).bind(started).run();
       return {ok:true, seen};
     }
     offset+=pageSize;
@@ -162,4 +170,68 @@ export async function cmClearPending(env, id, updatedAt){
 }
 export async function cmPendingFailed(env, id, error){
   try{ await env.DB.prepare(`UPDATE clients_pending_writes SET attempts=attempts+1, last_error=? WHERE id=?`).bind(String(error||'').slice(0,300), Number(id)).run(); }catch(e){}
+}
+
+// ── Client numbers and D1-first creates (Phase 4A: signup works with NocoDB down) ──────────────
+// D1 gives out the next client number, continuing NocoDB's numbers: one above the highest Id
+// ever seen — in this copy, in the leads/chats tables (a deleted client's number is never
+// reused, its leads still carry it) and in NocoDB itself when it answers (`floor`).
+async function metaGet(env, k){ const r=await env.DB.prepare(`SELECT v, note FROM clients_meta WHERE k=?`).bind(k).first().catch(()=>null); return r||null; }
+export async function cmMetaGet(env, k){ if(!await cmEnsure(env)) return null; return metaGet(env, k); }
+export async function cmMetaSet(env, k, v, note=null){
+  if(!await cmEnsure(env)) return;
+  await env.DB.prepare(`INSERT INTO clients_meta (k, v, note) VALUES (?,?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v, note=excluded.note`).bind(k, Number(v)||0, note).run();
+}
+let _maxSeen=0;   // this isolate's highest number already recorded — skips the write on every read
+async function cmSeeId(env, id){
+  id=Number(id)||0; if(!id || id<=_maxSeen) return;
+  _maxSeen=id;
+  await env.DB.prepare(`INSERT INTO clients_meta (k, v) VALUES ('max_id', ?) ON CONFLICT(k) DO UPDATE SET v=MAX(v, excluded.v)`).bind(id).run().catch(()=>{});
+}
+async function maxOf(env, sql){ try{ const r=await env.DB.prepare(sql).first(); return Number(r?.m)||0; }catch(e){ return 0; } }
+export async function cmNextId(env, floor=0){
+  if(!await cmEnsure(env)) throw new Error('D1 is not available');
+  const seen=Math.max(Number(floor)||0,
+    await maxOf(env, `SELECT MAX(id) AS m FROM clients_mirror`),
+    await maxOf(env, `SELECT MAX(client_id) AS m FROM leads_d1`),
+    await maxOf(env, `SELECT MAX(client_id) AS m FROM conversations`));
+  await env.DB.prepare(`INSERT INTO clients_meta (k, v) VALUES ('max_id', ?) ON CONFLICT(k) DO UPDATE SET v=MAX(v, excluded.v)`).bind(seen).run();
+  // One statement: two signups at the same moment can never get the same number.
+  const r=await env.DB.prepare(`UPDATE clients_meta SET v=v+1 WHERE k='max_id' RETURNING v`).first();
+  const id=Number(r?.v)||0;
+  if(!id) throw new Error('could not give out a client number');
+  return id;
+}
+// Creates the client in D1 (the copy every login, bot and page already reads) and queues it for
+// NocoDB. Returns the row. `fields` must not hold an Id.
+export async function cmCreateLocal(env, fields, {floor=0}={}){
+  const id=await cmNextId(env, floor);
+  const now=new Date().toISOString();
+  const row={...fields, Id:id, CreatedAt:now, UpdatedAt:now};
+  await env.DB.prepare(`INSERT INTO clients_pending_creates (id, email, created_at) VALUES (?,?,?)`).bind(id, lc(fields.authentik_email), now).run();
+  await cmPut(env, row);
+  return row;
+}
+export async function cmIsPendingCreate(env, id){
+  try{ if(!id || !await cmEnsure(env)) return false; return !!await env.DB.prepare(`SELECT 1 AS x FROM clients_pending_creates WHERE id=?`).bind(Number(id)).first(); }catch(e){ return false; }
+}
+// Due creates (retry after `next_at`), oldest first.
+export async function cmPendingCreates(env, {all=false, limit=20}={}){
+  try{
+    if(!await cmEnsure(env)) return [];
+    const now=new Date().toISOString();
+    const {results}=await env.DB.prepare(`SELECT * FROM clients_pending_creates ${all?'':'WHERE next_at IS NULL OR next_at<=?'} ORDER BY id LIMIT ?`).bind(...(all?[limit]:[now, limit])).all();
+    return results||[];
+  }catch(e){ return []; }
+}
+export async function cmCreateDone(env, id){ try{ await env.DB.prepare(`DELETE FROM clients_pending_creates WHERE id=?`).bind(Number(id)).run(); }catch(e){} }
+// A failed copy waits longer each time: 1, 2, 4 … up to 60 minutes.
+export async function cmCreateFailed(env, id, error){
+  try{
+    const r=await env.DB.prepare(`SELECT attempts FROM clients_pending_creates WHERE id=?`).bind(Number(id)).first();
+    const n=(Number(r?.attempts)||0)+1, wait=Math.min(60, 2**Math.min(6, n-1));
+    await env.DB.prepare(`UPDATE clients_pending_creates SET attempts=?, last_error=?, next_at=? WHERE id=?`)
+      .bind(n, String(error||'').slice(0, 300), new Date(Date.now()+wait*60000).toISOString(), Number(id)).run();
+    return n;
+  }catch(e){ return 0; }
 }
