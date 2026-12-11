@@ -2143,11 +2143,23 @@ async function handleAdminNocodbPassthrough(request, env, upstreamPath){
     }catch(e){}
   }
 
-  const r=await ncHttp(`${env.NOCODB_BASE}/${upstreamPath}${qs?'?'+qs:''}`, {
-    method,
-    headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
-    body
-  }, undefined, env);
+  let r;
+  try{
+    r=await ncHttp(`${env.NOCODB_BASE}/${upstreamPath}${qs?'?'+qs:''}`, {
+      method,
+      headers:{'xc-token':env.NOCODB_TOKEN, 'Content-Type':'application/json'},
+      body
+    }, undefined, env);
+  }catch(e){ r=new Response(JSON.stringify({error:'NocoDB did not answer: '+String(e?.message||e).slice(0, 120)}), {status:503, headers:{'Content-Type':'application/json'}}); }
+  // NocoDB down or busy: the Clients list comes from D1's copy of every client (the same copy the
+  // bot and sign-in use), marked from_copy so Admin can say so. Edits still need NocoDB.
+  if(!r.ok && (r.status>=500 || r.status===429) && method==='GET'){
+    const copy=await clientsListFromCopy(env, `${upstreamPath}${qs?'?'+qs:''}`).catch(()=>null);
+    if(copy){
+      const d=await copy.json();
+      return json({...d, from_copy:true, nocodb_status:r.status});
+    }
+  }
   // Admin edits always go to NocoDB; ⚡ Fast Leads clients get the change mirrored into D1.
   if(hasBody) await ldAfter(env, LD_DEPS, `${upstreamPath}${qs?'?'+qs:''}`, method, body, r);
   if(r.ok && hasBody) await cmAfterClientWrite(env, upstreamPath, method, body);

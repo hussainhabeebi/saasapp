@@ -232,8 +232,12 @@ async function loadClients() {
     // The Accounting switch lives in D1, not on the NocoDB record — fetched alongside the client pages.
     const modulesReq = fetch(`${CONFIG.WORKER_BASE}/admin/accounting-module`, { headers: { 'Authorization': 'Bearer ' + adminSessionToken } })
       .then(r => r.ok ? r.json() : { modules: [] }).catch(() => ({ modules: [] }));
+    let fromCopy = false;
     for (let offset = 0; offset < 5000; offset += 200) {
-      const data = await apiGet(`${cfg.base}/api/v2/tables/${cfg.clients}/records?limit=200&offset=${offset}`, cfg.token);
+      // NocoDB busy for a moment (503/502/504): one quiet retry before giving up.
+      const page = () => apiGet(`${cfg.base}/api/v2/tables/${cfg.clients}/records?limit=200&offset=${offset}`, cfg.token);
+      const data = await page().catch(async (e) => { if (!/HTTP 50[234]/.test(e.message)) throw e; await new Promise(r => setTimeout(r, 1500)); return page(); });
+      if (data.from_copy) fromCopy = true;
       list.push(...(data.list || []));
       if (data.pageInfo?.isLastPage !== false || !(data.list || []).length) break;
     }
@@ -244,6 +248,9 @@ async function loadClients() {
     allClients = list;
     countBadge.textContent = `${allClients.length} client${allClients.length !== 1 ? 's' : ''}`;
     renderClientsView();
+    // Served from D1's copy because NocoDB isn't answering: say so, and that edits wait for it.
+    document.getElementById('cl-copy-note')?.remove();
+    if (fromCopy) grid.insertAdjacentHTML('beforebegin', `<div id="cl-copy-note" class="check-row warn" style="margin-bottom:.75rem"><span>⚠️</span><div class="check-main"><b>NocoDB is not answering — showing the saved copy of every client</b><div class="muted small">The bots and client sign-in keep working from this copy. Changes to a client can't be saved until NocoDB is back. Check NocoDB in Coolify, then press Reload.</div></div></div>`);
     fetchAllAnalytics();
     if (typeof auAfterClientsLoad === 'function') auAfterClientsLoad();
     if (typeof apAfterClientsLoad === 'function') apAfterClientsLoad();

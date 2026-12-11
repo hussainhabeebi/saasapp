@@ -312,3 +312,28 @@ test('Tools open at once: cards show a status, a window shows the last answer th
   await page.keyboard.press('Escape');
   await expect(page.locator('#health-overlay')).toBeHidden();
 });
+
+test('Clients load while NocoDB is down: one quiet retry, then the saved copy with a warning', async ({ page }) => {
+  let tries = 0;
+  await page.route('**/*', async (route) => {
+    const url = route.request().url();
+    if (url.startsWith('file://')) return route.continue();
+    if (!url.startsWith(WORKER)) return route.abort();
+    const p = new URL(url).pathname;
+    if (p === '/admin/login') return route.fulfill({ json: { session_token: 'adm' } });
+    if (p.includes('/tables/mxl33bg4wi70fqj/records')) {
+      tries++;
+      if (tries === 1) return route.fulfill({ status: 503, json: { error: 'busy' } });
+      return route.fulfill({ json: { list: CLIENTS, pageInfo: { isLastPage: true }, from_copy: true, nocodb_status: 503 } });
+    }
+    return route.fulfill({ json: { ok: true, list: [] } });
+  });
+  await page.goto(adminUrl, { waitUntil: 'domcontentloaded' });
+  await page.evaluate(() => localStorage.setItem('admin_clients_view', 'cards'));
+  await page.locator('#f-token').fill('pass');
+  await page.locator('#btn-connect').click();
+  await page.locator('#nav-clients').click();
+  await expect(page.locator('.client-card')).toHaveCount(3);
+  await expect(page.locator('#cl-copy-note')).toContainText('NocoDB is not answering');
+  expect(tries).toBe(2);
+});
