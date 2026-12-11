@@ -349,6 +349,23 @@ test('Chat Style: Airindia 🤫 staff quiet hours save; 🤝 Partners: approve a
   expect(saved.lt_airindia_see_more).toBe(false);
 });
 
+// The built-in KMC style as /live-travel/mountaineers-defaults gives it (trimmed).
+const MTN_DEFAULTS = {
+  rules: 'KMC RULES (both packages):\n- Never invent fares.',
+  packages: [
+    { id: 'kmc_kashmir', name: 'Kashmir Group Tour 2027', destination: 'Kashmir', nights: 10, sharing: ['Double', 'Triple', 'Quad'], boarding: true,
+      fares: { kerala: { Double: 26499, Triple: 25499, Quad: 25499 }, delhi: { Double: 22099, Triple: 21099, Quad: 21099 } }, advance: 2000, kb: 'PACKAGE: Kashmir Group Tour 2027' },
+    { id: 'kmc_kad', name: 'Kashmir – Agra – Delhi Group Tour 2027', destination: 'Kashmir – Agra – Delhi', nights: 11, sharing: ['Double', 'Triple'], boarding: true,
+      fares: { kerala: { Double: 29999, Triple: 29999 } }, advance: 0, kb: 'PACKAGE: Kashmir – Agra – Delhi' },
+  ],
+  upgrades: { delhi: 2600, full: 3400 },
+  handover: { opening: 'ശരി! നിങ്ങളുടെ എല്ലാ വിവരങ്ങളും ഞങ്ങൾ രേഖപ്പെടുത്തിയിട്ടുണ്ട്.', package: '🌴', departure: '📍 Departure', date: '📅 Travel Date', adults: '👥 Adults',
+    children: '🧒 Children', ages: 'വയസ്സ്', room: '🛏️ Room Preference', sharing: 'Sharing', flight: '✈️ One-way Flight', upgrade: '🚆 Train Upgrade',
+    upgrade_note: 'അധികം / ഒരാൾക്ക് (ലഭ്യത KMC ഉറപ്പാക്കും)', rate: '💰 Package Rate', per_person: '/ ഒരാൾക്ക്', rate_flight: 'ഫൈനൽ തുക അറിയിക്കും',
+    advance: '💳 Booking Advance', itinerary: '📋 യാത്രയുടെ വിശദമായ Full Itinerary താഴെ നൽകുന്നു.',
+    closing: 'ഇനിയുള്ള കാര്യങ്ങൾക്കായി {team} ടീം നിങ്ങളെ ബന്ധപ്പെടും.\n\nനിങ്ങളുടെ താൽപര്യത്തിന് നന്ദി!', signoff: 'Team {team}' },
+};
+
 test('Chat Style: Mountaineers — Malayalam, one message per reply, prompt greeting, client itineraries in Malayalam at the end; previewed and saved', async ({ page }) => {
   let saved = null;
   await page.route('**/*', async (route) => {
@@ -359,6 +376,7 @@ test('Chat Style: Mountaineers — Malayalam, one message per reply, prompt gree
       if (route.request().method() === 'PUT') { saved = JSON.parse(route.request().postData() || '{}'); return route.fulfill({ json: { ...saved } }); }
       return route.fulfill({ json: { lt_chat_style: '' } });
     }
+    if (url.endsWith('/live-travel/mountaineers-defaults')) return route.fulfill({ json: MTN_DEFAULTS });
     return route.abort();
   });
   await page.goto(pageUrl);
@@ -374,7 +392,8 @@ test('Chat Style: Mountaineers — Malayalam, one message per reply, prompt gree
   await expect(page.locator('#flyPreview')).toContainText('ഏത് പാക്കേജിനെക്കുറിച്ചാണ് അറിയേണ്ടത്?');
   await expect(page.locator('#mtnKb')).toBeChecked();
   await expect(page.locator('#mtnOpts')).toContainText('Kashmir – Agra – Delhi Group Tour 2027');
-  await expect(page.locator('#flyPreview')).toContainText('📄 Your itinerary for the package, in Malayalam');
+  await expect(page.locator('#flyPreview')).toContainText('💰 Package Rate: ₹25,499 / ഒരാൾക്ക്');
+  await expect(page.locator('#flyPreview')).toContainText('📋 യാത്രയുടെ വിശദമായ Full Itinerary താഴെ നൽകുന്നു.');
   // 📄 Itineraries: the client's own, sent in Malayalam — a box per KMC package, more rows for other packages.
   await expect(page.locator('#mtnOpts')).toContainText('always in Malayalam');
   await expect(page.locator('#mtnItins .mtnItinText')).toHaveCount(2);
@@ -390,14 +409,84 @@ test('Chat Style: Mountaineers — Malayalam, one message per reply, prompt gree
   await expect(page.locator('#flyPreview .wmbtn')).toHaveCount(0);
   await page.locator('#mtnOpts input[placeholder="Leave empty to use your business name"]').fill('Kerala Mountaineering Club');
   await expect(page.locator('#flyPreview')).toContainText('Kerala Mountaineering Club-ലേക്ക് സ്വാഗതം');
+  await expect(page.locator('#flyPreview')).toContainText('Team KMC');
   await page.getByRole('button', { name: /^Save/ }).first().click();
   await expect.poll(() => saved?.lt_chat_style).toBe('mountaineers');
   expect(saved.lt_flyindo_agency_name).toBe('Kerala Mountaineering Club');
   expect(saved.lt_mtn_builtin_kb).toBe(true);
+  // Nothing edited in ✏️: the built-in KMC style stays (only differences are saved).
+  expect(saved.lt_mtn_kmc).toEqual({ rules: '', packages: null, upgrades: null, handover: {} });
   // Empty boxes are not saved.
   expect(saved.lt_mtn_itineraries).toEqual([
     { key: 'kmc_kashmir', name: 'Kashmir Group Tour 2027', title: 'കാശ്മീർ ഗ്രൂപ്പ് ടൂർ 2027 🏔️', text: 'ദിവസം 1 – കൊച്ചിയിൽ നിന്ന് ഡൽഹി' },
     { key: '', name: 'Ladakh Bike Trip', title: '', text: 'Day 1 – Leh arrival' },
   ]);
   await page.locator('#flyPreview').screenshot({ path: process.env.MTN_SHOT || 'test-results/mountaineers-preview.png' });
+});
+
+test('Chat Style: Mountaineers ✏️ — edit KMC rules, packages (fares, advance) and the final message; only the changes are saved', async ({ page }) => {
+  let saved = null;
+  await page.route('**/*', async (route) => {
+    const url = route.request().url();
+    if (url.startsWith('file://')) return route.continue();
+    if (url.endsWith('/live-travel/bootstrap')) return route.fulfill({ json: bootstrap });
+    if (url.endsWith('/live-travel/travel-settings')) {
+      if (route.request().method() === 'PUT') { saved = JSON.parse(route.request().postData() || '{}'); return route.fulfill({ json: { ...saved } }); }
+      return route.fulfill({ json: { lt_chat_style: 'mountaineers', lt_flyindo_agency_name: 'Kerala Mountaineering Club', lt_mtn_kmc: { rules: '', packages: null, upgrades: { delhi: 2800 }, handover: {} } } });
+    }
+    if (url.endsWith('/live-travel/mountaineers-defaults')) return route.fulfill({ json: MTN_DEFAULTS });
+    return route.abort();
+  });
+  await page.goto(pageUrl);
+  await page.getByRole('button', { name: '⚙️ Travel Settings' }).click();
+  await page.getByRole('button', { name: '🧭 Chat Style' }).click();
+  await page.locator('#mtnEdit summary').click();
+  // Filled with what the bot uses now: the built-in parts, plus the saved upgrade fare.
+  await expect(page.locator('#mtnKRules')).toHaveValue(MTN_DEFAULTS.rules);
+  await expect(page.locator('#mtnKPkgs .mtnKPkg')).toHaveCount(2);
+  await expect(page.locator('#mtnKPkgs .mtnKName').first()).toHaveValue('Kashmir Group Tour 2027');
+  await expect(page.locator('#mtnEditBody')).toContainText('Kerala ↔ Kerala');
+  await expect(page.locator('#mtnEditBody input[onchange="mtnKUp(\'delhi\',this.value)"]')).toHaveValue('2800');
+
+  // Rules, a fare, the advance, the sign-off.
+  await page.locator('#mtnKRules').fill('KMC RULES (edited)');
+  const fare = page.locator('#mtnKPkgs .mtnKPkg').first().locator('.mtnKFares tr').nth(1).locator('input').nth(1); // Kerala, Triple
+  await fare.fill('25999'); await fare.dispatchEvent('change');
+  const adv = page.locator('#mtnKPkgs .mtnKPkg').first().locator('input[placeholder="none"]');
+  await adv.fill('2500'); await adv.dispatchEvent('change');
+  await page.locator('#mtnEditBody .mtnKHo[data-k="signoff"]').fill('Team {team} 🏔️');
+  await expect(page.locator('#flyPreview')).toContainText('💰 Package Rate: ₹25,999 / ഒരാൾക്ക്');
+  await expect(page.locator('#flyPreview')).toContainText('💳 Booking Advance: ₹2,500');
+  await expect(page.locator('#flyPreview')).toContainText('Team KMC 🏔️');
+
+  // A new package: its own fares by its sharing options, and an itinerary box.
+  await page.locator('#mtnKAdd').click();
+  await expect(page.locator('#mtnKPkgs .mtnKPkg')).toHaveCount(3);
+  const np = page.locator('#mtnKPkgs .mtnKPkg').nth(2);
+  await np.locator('.mtnKName').fill('Ladakh Bike Expedition'); await np.locator('.mtnKName').dispatchEvent('change');
+  await np.locator('.mtnKSharing').fill('double, single'); await np.locator('.mtnKSharing').dispatchEvent('change');
+  await expect(page.locator('#mtnKPkgs .mtnKPkg').nth(2).locator('.mtnKFares th')).toHaveText(['', 'Double', 'Single']);
+  const nf = page.locator('#mtnKPkgs .mtnKPkg').nth(2).locator('.mtnKFares tr').nth(1).locator('input').first();
+  await nf.fill('45000'); await nf.dispatchEvent('change');
+  await page.locator('#mtnKPkgs .mtnKPkg').nth(2).locator('.mtnKKb').fill('Leh, Khardung La');
+  await expect(page.locator('#mtnItins .mtnItinText')).toHaveCount(3);
+  await expect(page.locator('#mtnItins')).toContainText('Ladakh Bike Expedition');
+
+  // Remove the second package (confirm).
+  page.once('dialog', d => d.accept());
+  await page.locator('#mtnKPkgs .mtnKPkg').nth(1).getByRole('button', { name: /Remove package/ }).click();
+  await expect(page.locator('#mtnKPkgs .mtnKPkg')).toHaveCount(2);
+  await expect(page.locator('#mtnItins .mtnItinText')).toHaveCount(2);
+
+  await page.getByRole('button', { name: /^Save/ }).first().click();
+  await expect.poll(() => saved?.lt_mtn_kmc).toBeTruthy();
+  const k = saved.lt_mtn_kmc;
+  expect(k.rules).toBe('KMC RULES (edited)');
+  expect(k.packages.map(p => p.name)).toEqual(['Kashmir Group Tour 2027', 'Ladakh Bike Expedition']);
+  expect(k.packages[0].fares.kerala.Triple).toBe(25999);
+  expect(k.packages[0].advance).toBe(2500);
+  expect(k.packages[1]).toMatchObject({ sharing: ['Double', 'Single'], fares: { kerala: { Double: 45000 } }, kb: 'Leh, Khardung La' });
+  expect(k.upgrades).toEqual({ delhi: 2800, full: 3400 });
+  expect(k.handover).toEqual({ signoff: 'Team {team} 🏔️' }, 'only the changed wording');
+  await page.locator('#mtnOpts').screenshot({ path: process.env.MTN_EDIT_SHOT || 'test-results/mtn-edit.png' });
 });
