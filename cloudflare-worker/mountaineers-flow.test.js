@@ -256,7 +256,9 @@ describe('KMC package knowledge', ()=>{
       assert.doesNotMatch(p.mtn_kb, /ITINERARY \(summary\)/);
     }
     assert.match(MTN_KMC_RULES, /Never assume an enquiry is for the Kashmir Group Tour/);
-    assert.match(MTN_KMC_RULES, /one-way flight/);
+    assert.match(MTN_KMC_RULES, /one-way train fare included in the package is deducted/);
+    assert.match(MTN_KMC_RULES, /NEVER quote a revised package price, a flight fare or a train-fare deduction amount/);
+    for(const p of KMC) assert.doesNotMatch(p.mtn_kb, /One-way flight requests → hand over/);
   });
   test('the prompt gets the chosen package only, both before one is chosen; Malayalam rule wins', ()=>{
     const both=mtnPackageKnowledge(mtnStart(),KMC,{rules:MTN_KMC_RULES});
@@ -414,18 +416,35 @@ describe('client itineraries', ()=>{
   });
 });
 
-test('worker: one-way flight → the AI hands over in Malayalam; "talk to someone" too; knowledge can be switched off', async()=>{
+test('worker: one-way flight → KMC\'s policy explained, details still collected, no revised price quoted; a refund dispute and "talk to someone" hand over; knowledge can be switched off', async()=>{
   const h=harness();
   const env={DB:new D1Database(),NOCODB_BASE:'https://nc.test',GEMINI_API_KEY:'k'};
   try{
     const c=client({ta_table_ids:'{}'}),phone='+919800000202',state={convId:'91',stage:'new',lead:{Name:'Akshay'}};
-    h.setAi({reply:'One-way flight സൗകര്യത്തെക്കുറിച്ച് KMC ടീം പരിശോധിച്ച് നിങ്ങളെ അറിയിക്കുന്നതാണ്.',handover:true,package_id:'kmc_kashmir'});
-    let r=await engineHandleMountaineers(env,c,9,state,phone,'srinagar ninnu kerala flight il varan pattumo','text');
+    const POLICY='ഒരു വശത്തേക്ക് ഫ്ലൈറ്റിൽ യാത്ര ചെയ്യാൻ KMC ടിക്കറ്റ് അറേഞ്ച് ചെയ്യും; ആ വശത്തെ ട്രെയിൻ ചാർജ് കുറച്ച്, അധികമുള്ള ഫ്ലൈറ്റ് ചാർജ് മാത്രം നൽകിയാൽ മതി. ഫൈനൽ തുക KMC അറിയിക്കും.\nഏത് ഡേറ്റാണ് നോക്കുന്നത്?';
+    h.setAi({reply:POLICY,package_id:'kmc_kashmir',one_way_flight:'Srinagar → Kerala'});
+    let r=await engineHandleMountaineers(env,c,9,state,phone,'kashmir trip, srinagar ninnu kerala flight il varan pattumo','text');
+    assert.notEqual(r.turn.route, 'human', 'a one-way flight is no longer a handover');
+    assert.equal(r.turn.text, POLICY);
+    assert.equal(r.turn.qualAnswers.one_way_flight, 'Srinagar → Kerala');
+    assert.match(h.prompts.at(-1), /ONE-WAY FLIGHT \(KMC policy, both packages\)/);
+    assert.match(h.prompts.at(-1), /NEVER quote a revised package price/);
+    assert.doesNotMatch(h.prompts.at(-1), /handover\) for: a one-way flight/);
+    for(const [ai,msg] of [[{reply:'എത്ര പേരാണ്?',date:'18 March'},'18 march'],[{reply:'ഏത് സ്റ്റേഷനിൽ നിന്നാണ്?',adults:2},'2 per'],
+      [{reply:'റൂം ഷെയറിംഗ്?',boarding_station:'Kozhikode'},'kozhikode']]){h.setAi(ai);await engineHandleMountaineers(env,c,9,state,phone,msg,'text');}
+    h.sent.length=0;
+    h.setAi({reply:'ok 👍',room_sharing:'Double'});
+    r=await engineHandleMountaineers(env,c,9,state,phone,'double','text');
     assert.equal(r.turn.route, 'human');
-    assert.equal(r.turn.text, 'One-way flight സൗകര്യത്തെക്കുറിച്ച് KMC ടീം പരിശോധിച്ച് നിങ്ങളെ അറിയിക്കുന്നതാണ്.');
-    assert.equal(r.turn.qualAnswers.destination, 'Kashmir');
+    assert.match(r.turn.tripRequest.notes, /One-way flight: Srinagar → Kerala \(KMC to check the flight fare and train-fare deduction/);
+    assert.match(r.turn.text, /🛏️ Room Preference: Double Sharing\n✈️ One-way Flight: Srinagar → Kerala\n\n💰 Package Rate: ഫ്ലൈറ്റ് നിരക്കും ട്രെയിൻ ചാർജ് കുറവും പരിശോധിച്ച ശേഷം ഫൈനൽ തുക അറിയിക്കും\n\n💳 Booking Advance: ₹2,000/);
+    assert.doesNotMatch(r.turn.text, /₹26,499/, 'no package price quoted before the flight fare is checked');
     await r.turn.deliver();
-    assert.equal(h.sent[0].text, r.turn.text); assert.ok(h.sent.at(-1).labels);
+    assert.ok(h.sent.at(-1).labels);
+
+    h.setAi({reply:'റീഫണ്ടിനെക്കുറിച്ച് KMC മാനേജ്മെന്റ് നിങ്ങളെ ബന്ധപ്പെടും.',handover:true});
+    r=await engineHandleMountaineers(env,c,9,{convId:'92',stage:'new',lead:{Name:'Anu'}},'+919800000205','advance thirichu venam','text');
+    assert.equal(r.turn.route, 'human');
 
     r=await engineHandleMountaineers(env,c,9,{...state},'+919800000203','can I talk to someone','text');
     assert.equal(r.turn.route, 'human'); assert.equal(r.turn.text, MTN_HANDOVER_TEXT);

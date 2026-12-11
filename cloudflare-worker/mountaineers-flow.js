@@ -47,7 +47,7 @@ export function mtnAgencyName(c){
 
 // ── State ────────────────────────────────────────────────────────────────────
 export function mtnStart(){
-  return {v:3,destination:'',pkgId:'',date:'',adults:0,kids:0,kidsAges:'',route:'',boarding:'',sharing:'',
+  return {v:3,destination:'',pkgId:'',date:'',adults:0,kids:0,kidsAges:'',route:'',boarding:'',sharing:'',flight:'',
     askBoarding:false,sharingOptions:[],name:'',interest:'unknown',mediaSent:[],turns:0,done:false};
 }
 // The details still to collect, in the order they are asked. Children's ages only with children;
@@ -80,6 +80,7 @@ export function mtnQualAnswers(st){
   if(st.route) out.route=ROUTE_LABEL[st.route]||st.route;
   if(st.boarding) out.boarding_station=st.boarding;
   if(st.sharing) out.room_sharing=st.sharing;
+  if(st.flight) out.one_way_flight=st.flight;
   if(st.name) out.name=st.name;
   if(st.interest&&st.interest!=='unknown') out.interest_level=st.interest;
   return out;
@@ -88,6 +89,7 @@ export function mtnSummaryNotes(st){
   return [st.destination&&`Destination: ${st.destination}`,st.date&&`Travel date: ${st.date}`,
     Number(st.adults)>0&&`Travellers: ${mtnTravellersText(st)}`,st.kidsAges&&`Children's ages: ${st.kidsAges}`,
     st.route&&`Route: ${ROUTE_LABEL[st.route]||st.route}`,st.boarding&&`Boarding station: ${st.boarding}`,st.sharing&&`Room sharing: ${st.sharing}`,
+    st.flight&&`One-way flight: ${st.flight} (KMC to check the flight fare and train-fare deduction, then recalculate the price)`,
     st.name&&`Name: ${st.name}`,st.interest&&st.interest!=='unknown'&&`Interest: ${st.interest}`]
     .filter(Boolean).join('\n');
 }
@@ -258,11 +260,14 @@ export function mtnHandoverParts(st,{pkg=null,agency='',itinerary=''}={}){
     st?.adults?`👥 Adults: ${st.adults}`:'',
     kids?`🧒 Children: ${kids}${st.kidsAges?` (${clip(st.kidsAges,30)} വയസ്സ്)`:''}`:'',
     st?.sharing?`🛏️ Room Preference: ${st.sharing} Sharing`:'',
+    st?.flight?`✈️ One-way Flight: ${clip(st.flight,60)}`:'',
   ].filter(Boolean).join('\n');
   // Blocks with a blank line between them, as in KMC's own message.
   const summary=['ശരി! നിങ്ങളുടെ എല്ലാ വിവരങ്ങളും ഞങ്ങൾ രേഖപ്പെടുത്തിയിട്ടുണ്ട്.',
     `🌴 ${clip(pkg?.name||st?.destination,80)}`,details,
-    rate?`💰 Package Rate: ${inr(rate)} / ഒരാൾക്ക്`:'',
+    // One way by flight: the price is recalculated by KMC — never quoted before the flight fare is checked.
+    st?.flight?'💰 Package Rate: ഫ്ലൈറ്റ് നിരക്കും ട്രെയിൻ ചാർജ് കുറവും പരിശോധിച്ച ശേഷം ഫൈനൽ തുക അറിയിക്കും'
+      :rate?`💰 Package Rate: ${inr(rate)} / ഒരാൾക്ക്`:'',
     pkg?.mtn_advance?`💳 Booking Advance: ${inr(pkg.mtn_advance)}`:'',
     itinerary?'📋 യാത്രയുടെ വിശദമായ Full Itinerary താഴെ നൽകുന്നു.':''].filter(Boolean).join('\n\n');
   const close=`ഇനിയുള്ള കാര്യങ്ങൾക്കായി ${team} ടീം നിങ്ങളെ ബന്ധപ്പെടും.\n\nനിങ്ങളുടെ താൽപര്യത്തിന് നന്ദി!\n\nTeam ${team}`;
@@ -334,6 +339,7 @@ export function mtnApply(st,d={},{packages=[]}={}){
   if(d.kidsAges) s.kidsAges=clip(d.kidsAges,60);
   if(d.boarding) s.boarding=clip(d.boarding,40);
   if(d.sharing) s.sharing=clip(d.sharing,20);
+  if(d.flight) s.flight=clip(d.flight,60);
   if(MTN_ROUTES.includes(d.route)) s.route=d.route;
   if(d.interest&&d.interest!=='unknown') s.interest=d.interest;
   const cur=s.pkgId?mtnFindPackage(packages,s.pkgId):null;
@@ -452,13 +458,14 @@ export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packa
     kb?`Knowledge base:\n${clip(kb,6000)}`:'',
     '',
     'Answer with JSON only, no other text:',
-    '{"reply":"one WhatsApp message","destination":"","package_id":"","date":"","adults":0,"kids":0,"kids_ages":"","route":"","boarding_station":"","room_sharing":"","name":"","interest":"unknown","send_media":false,"handover":false}',
+    '{"reply":"one WhatsApp message","destination":"","package_id":"","date":"","adults":0,"kids":0,"kids_ages":"","route":"","boarding_station":"","room_sharing":"","one_way_flight":"","name":"","interest":"unknown","send_media":false,"handover":false}',
     '- destination/date/adults/kids/kids_ages/boarding_station/room_sharing/name: only what THIS customer message gives (empty or 0 otherwise). date as the customer said it, e.g. "12 March" or "April". kids_ages like "4, 8". room_sharing one of the package\'s options.',
     '- package_id: the id of the package the customer means. Leave it (and destination) empty only when it is really open — e.g. a first "Kashmir" with no other clue, when two Kashmir packages fit: then ask which one, once. After you have asked, pick the most likely one.',
+    '- one_way_flight: when the customer wants to fly one way instead of the train, which way, e.g. "Kerala → Srinagar" or "Srinagar → Kerala" (empty otherwise).',
     '- route: "kerala", "delhi" or "srinagar" when the customer says where the trip should start and end (Kerala-to-Kerala, Delhi-to-Delhi, Srinagar-to-Srinagar); empty otherwise.',
     '- interest: how interested the customer seems in booking — "high", "medium", "low" or "unknown".',
     '- send_media: true only when the customer asks for photos, pics or a video.',
-    '- handover: true when the customer clearly asks for a human / a call / to talk to someone, or the package knowledge says this request goes to the team at once (e.g. a one-way flight, a refund / cancellation dispute). Then "reply" briefly says the team will help, with no question.',
+    '- handover: true when the customer clearly asks for a human / a call / to talk to someone, or the package knowledge says this request goes to the team at once (e.g. a refund / cancellation dispute). Then "reply" briefly says the team will help, with no question.',
     '- In "reply", do NOT ask for a detail this message just gave you; ask for the next missing one (or, with nothing missing, a short closing line without a question).',
   ].filter(l=>l!=='').join('\n');
   const user=`${hist?`Recent chat:\n${hist}\n\n`:''}Customer: ${clip(text,1500)}`;
@@ -480,7 +487,7 @@ export function mtnParseAiReply(raw){
   const route=String(o.route||'').trim().toLowerCase();
   return {reply,destination:clip(o.destination,60),pkgId:clip(o.package_id,40),date:clip(o.date,40),
     adults:num(o.adults),kids:num(o.kids),kidsAges:clip(o.kids_ages,60),route:MTN_ROUTES.includes(route)?route:'',
-    boarding:clip(o.boarding_station,40),sharing:clip(o.room_sharing,20),name:clip(o.name,40),
+    boarding:clip(o.boarding_station,40),sharing:clip(o.room_sharing,20),flight:clip(o.one_way_flight,60),name:clip(o.name,40),
     interest,sendMedia:o.send_media===true,handover:o.handover===true};
 }
 // Customer asks for pictures / a video in plain words (Manglish too).
