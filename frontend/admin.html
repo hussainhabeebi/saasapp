@@ -200,12 +200,12 @@
 <section id="tools-panel" class="panel hidden">
   <div class="panel-sub">Platform-wide jobs and diagnostics. These affect every client.</div>
   <div class="tool-grid">
-    <div class="card-box tool-card"><h3 data-icon="bell">Alerts</h3><p class="muted small">Platform errors sent to WhatsApp, and the daily health report for every account.</p><button class="btn-mini primary" id="cl-alerts">Open alerts</button></div>
-    <div class="card-box tool-card"><h3 data-icon="database">Storage</h3><p class="muted small">How big the NocoDB data is, table by table, and whether it fits Cloudflare D1.</p><button class="btn-mini primary" id="cl-storage">Measure storage</button></div>
-    <div class="card-box tool-card"><h3 data-icon="database">Backups</h3><p class="muted small">Every account's leads backed up to private storage (R2) every day — on/off, time, back up now, download.</p><button class="btn-mini primary" id="cl-backups">Open backups</button></div>
-    <div class="card-box tool-card"><h3 data-icon="refresh">Duplicate leads</h3><p class="muted small">Customers with two leads (same WhatsApp number) in one account. Merged automatically every 15 minutes; merge now from here.</p><button class="btn-mini primary" id="cl-dups">Open duplicates</button></div>
-    <div class="card-box tool-card"><h3 data-icon="zap">Fast Leads</h3><p class="muted small">Which accounts' leads are on Fast Leads (D1), and the copies still waiting to reach NocoDB.</p><button class="btn-mini primary" id="cl-fastleads">Open Fast Leads</button></div>
-    <div class="card-box tool-card"><h3 data-icon="database">Module tables &amp; client settings</h3><p class="muted small">Ecom, Appointments, Email and Catalogue tables of every account on D1, and the copy of every client's settings.</p><button class="btn-mini primary" id="cl-modulesd1">Open module tables</button></div>
+    <div class="card-box tool-card"><h3 data-icon="bell">Alerts</h3><p class="muted small">Platform errors sent to WhatsApp, and the daily health report for every account.</p><div class="tool-stat small" data-tool-stat="alerts"></div><button class="btn-mini primary" id="cl-alerts">Open alerts</button></div>
+    <div class="card-box tool-card"><h3 data-icon="database">Storage</h3><p class="muted small">How big the NocoDB data is, table by table, and whether it fits Cloudflare D1.</p><div class="tool-stat small" data-tool-stat="storage"></div><button class="btn-mini primary" id="cl-storage">Measure storage</button></div>
+    <div class="card-box tool-card"><h3 data-icon="database">Backups</h3><p class="muted small">Every account's leads backed up to private storage (R2) every day — on/off, time, back up now, download.</p><div class="tool-stat small" data-tool-stat="backups"></div><button class="btn-mini primary" id="cl-backups">Open backups</button></div>
+    <div class="card-box tool-card"><h3 data-icon="refresh">Duplicate leads</h3><p class="muted small">Customers with two leads (same WhatsApp number) in one account. Merged automatically every 15 minutes; merge now from here.</p><div class="tool-stat small" data-tool-stat="dups"></div><button class="btn-mini primary" id="cl-dups">Open duplicates</button></div>
+    <div class="card-box tool-card"><h3 data-icon="zap">Fast Leads</h3><p class="muted small">Which accounts' leads are on Fast Leads (D1), and the copies still waiting to reach NocoDB.</p><div class="tool-stat small" data-tool-stat="fastleads"></div><button class="btn-mini primary" id="cl-fastleads">Open Fast Leads</button></div>
+    <div class="card-box tool-card"><h3 data-icon="database">Module tables &amp; client settings</h3><p class="muted small">Ecom, Appointments, Email and Catalogue tables of every account on D1, and the copy of every client's settings.</p><div class="tool-stat small" data-tool-stat="modulesd1"></div><button class="btn-mini primary" id="cl-modulesd1">Open module tables</button></div>
     <div class="card-box tool-card owner-only"><h3 data-icon="refresh">Engine webhooks</h3><p class="muted small">Creates the engine webhook secret and registers /engine/webhook for every client with Chatwoot connected.</p><button class="btn-mini" id="btn-backfill-webhooks">Sync engine webhooks</button></div>
   </div>
 </section>
@@ -239,6 +239,7 @@
   <div class="edit-modal">
     <div class="edit-modal-header">
       <h2 id="health-modal-title">Health</h2>
+      <span class="tool-head hidden" id="tool-head"><span class="muted small" id="tool-status" aria-live="polite"></span><button class="btn-mini" id="tool-refresh" title="Refresh (R)" data-icon="refresh">Refresh</button></span>
       <button class="btn-close" id="health-modal-close" title="Close" aria-label="Close" data-icon="x" data-icon-size="18"></button>
     </div>
     <div class="edit-modal-body" id="health-modal-body"></div>

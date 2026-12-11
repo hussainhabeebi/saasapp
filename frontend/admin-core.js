@@ -146,6 +146,7 @@ function signOutTo(message) {
   adminSessionToken = '';
   adminMe = null;
   sessionStorage.removeItem('lv_admin_session');
+  if (typeof toolForget === 'function') toolForget();
   grid.innerHTML = '';
   document.body.classList.remove('signed-in');
   loginOverlay.classList.remove('hidden');
@@ -231,8 +232,12 @@ async function loadClients() {
     // The Accounting switch lives in D1, not on the NocoDB record — fetched alongside the client pages.
     const modulesReq = fetch(`${CONFIG.WORKER_BASE}/admin/accounting-module`, { headers: { 'Authorization': 'Bearer ' + adminSessionToken } })
       .then(r => r.ok ? r.json() : { modules: [] }).catch(() => ({ modules: [] }));
+    let fromCopy = false;
     for (let offset = 0; offset < 5000; offset += 200) {
-      const data = await apiGet(`${cfg.base}/api/v2/tables/${cfg.clients}/records?limit=200&offset=${offset}`, cfg.token);
+      // NocoDB busy for a moment (503/502/504): one quiet retry before giving up.
+      const page = () => apiGet(`${cfg.base}/api/v2/tables/${cfg.clients}/records?limit=200&offset=${offset}`, cfg.token);
+      const data = await page().catch(async (e) => { if (!/HTTP 50[234]/.test(e.message)) throw e; await new Promise(r => setTimeout(r, 1500)); return page(); });
+      if (data.from_copy) fromCopy = true;
       list.push(...(data.list || []));
       if (data.pageInfo?.isLastPage !== false || !(data.list || []).length) break;
     }
@@ -243,6 +248,9 @@ async function loadClients() {
     allClients = list;
     countBadge.textContent = `${allClients.length} client${allClients.length !== 1 ? 's' : ''}`;
     renderClientsView();
+    // Served from D1's copy because NocoDB isn't answering: say so, and that edits wait for it.
+    document.getElementById('cl-copy-note')?.remove();
+    if (fromCopy) grid.insertAdjacentHTML('beforebegin', `<div id="cl-copy-note" class="check-row warn" style="margin-bottom:.75rem"><span>⚠️</span><div class="check-main"><b>NocoDB is not answering — showing the saved copy of every client</b><div class="muted small">The bots and client sign-in keep working from this copy. Changes to a client can't be saved until NocoDB is back. Check NocoDB in Coolify, then press Reload.</div></div></div>`);
     fetchAllAnalytics();
     if (typeof auAfterClientsLoad === 'function') auAfterClientsLoad();
     if (typeof apAfterClientsLoad === 'function') apAfterClientsLoad();
@@ -520,9 +528,11 @@ async function fetchClientAnalytics(clientId, cfg) {
 
 // ── Health modal ──
 const healthOverlay = document.getElementById('health-overlay');
+let _bkTimer = null;   // Backups: progress refresh while a backup runs
 let healthModalId = null;
-document.getElementById('health-modal-close').addEventListener('click', () => { healthOverlay.classList.add('hidden'); healthModalId = null; });
-healthOverlay.addEventListener('click', e => { if (e.target === healthOverlay) { healthOverlay.classList.add('hidden'); healthModalId = null; } });
+function closeHealthOverlay() { healthOverlay.classList.add('hidden'); healthModalId = null; _toolOpen = null; clearTimeout(_bkTimer); }
+document.getElementById('health-modal-close').addEventListener('click', closeHealthOverlay);
+healthOverlay.addEventListener('click', e => { if (e.target === healthOverlay) closeHealthOverlay(); });
 const CHECK_ICON = { ok: '<span class="sdot ok"></span>', warn: '<span class="sdot warn"></span>', fail: '<span class="sdot fail"></span>', off: '<span class="sdot off"></span>' };
 const CHECK_WORD = { ok: 'OK', warn: 'needs attention', fail: 'failing', off: 'not set up' };
 // Older runs stored "Not configured" warnings for optional items; newer runs mark them "off".
@@ -530,7 +540,8 @@ const STATUS_ORDER = { fail: 0, warn: 1, ok: 2, off: 3 };
 function openHealthModal(clientId) {
   const c = allClients.find(x => x.Id == clientId);
   if (!c) return;
-  healthModalId = clientId;
+  healthModalId = clientId; _toolOpen = null; _toolSeq++;
+  document.getElementById('tool-head').classList.add('hidden');
   document.getElementById('health-modal-title').textContent = `Health — ${c.client_name || 'Client #' + c.Id}`;
   const log = healthLog(c);
   const latest = log[log.length - 1];
@@ -565,16 +576,114 @@ function openHealthModal(clientId) {
   document.getElementById('health-run-one').addEventListener('click', () => runClientHealth(clientId, true));
   healthOverlay.classList.remove('hidden');
 }
+// ── Tools: every tool window opens at once ──
+// Each tool's last answer is kept (this tab; Storage also across visits, it's slow to measure), so
+// a window shows it immediately and refreshes in the background ("Updated 2 min ago" + Refresh in
+// its header). Opening the Tools page fetches the quick ones ahead of time and puts a one-line
+// status on each card. A background answer never replaces a view the admin has started typing in
+// or while a long job (Copy all) runs: the header offers "New data — Refresh" instead.
+const TOOLS = {};            // key → { title, path, render(body, d), stat(d), timeout, persist, prefetch }
+const _toolMem = {}, _toolInflight = {};
+let _toolOpen = null, _toolSeq = 0, _toolDirty = false;
+function toolDefine(key, def) { TOOLS[key] = { timeout: 30000, prefetch: true, ...def }; }
+function _toolStore(key) { return TOOLS[key]?.persist ? localStorage : sessionStorage; }
+function toolCached(key) {
+  if (_toolMem[key]) return _toolMem[key];
+  try { const v = JSON.parse(_toolStore(key).getItem('lv_tool_' + key) || 'null'); if (v?.d) return (_toolMem[key] = v); } catch (_) {}
+  return null;
+}
+function _toolPut(key, d) {
+  const v = _toolMem[key] = { d, at: Date.now() };
+  try { _toolStore(key).setItem('lv_tool_' + key, JSON.stringify(v)); } catch (_) { /* full — memory only */ }
+  _toolCardStat(key);
+}
+function toolForget() { Object.keys(TOOLS).forEach(k => { delete _toolMem[k]; try { sessionStorage.removeItem('lv_tool_' + k); localStorage.removeItem('lv_tool_' + k); } catch (_) {} }); }
+// One request per tool at a time: a prefetch still running is reused when the window opens.
+function _toolFetch(key) {
+  if (!_toolInflight[key]) {
+    const t = TOOLS[key];
+    _toolInflight[key] = adminApi(t.path, { timeout: t.timeout }).then(d => { _toolPut(key, d); return d; })
+      .finally(() => { delete _toolInflight[key]; });
+  }
+  return _toolInflight[key];
+}
+function _toolAgo(at) {
+  const s = Math.max(0, Math.round((Date.now() - at) / 1000));
+  return s < 10 ? 'just now' : s < 60 ? s + ' s ago' : s < 3600 ? Math.round(s / 60) + ' min ago' : s < 86400 ? Math.round(s / 3600) + ' h ago' : new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+}
+function _toolCardStat(key) {
+  const el = document.querySelector(`[data-tool-stat="${key}"]`), c = toolCached(key);
+  if (!el || !c) return;
+  let st = null; try { st = TOOLS[key].stat?.(c.d); } catch (_) {}
+  if (!st) return;
+  el.className = 'tool-stat small ' + (st.level || '');
+  el.textContent = st.text + (TOOLS[key].persist ? ` · ${_toolAgo(c.at)}` : '');
+}
+function _toolHead(text, busy) {
+  const st = document.getElementById('tool-status');
+  st.innerHTML = text; st.classList.toggle('busy', !!busy);
+}
+function _toolSkeleton(msg) {
+  return `<div class="tool-skel" aria-busy="true"><p class="muted small">${escHtml(msg)}</p>${'<div class="skel"></div>'.repeat(2)}<div class="skel" style="width:70%"></div><div class="skel" style="width:85%"></div><div class="skel" style="width:55%"></div></div>`;
+}
+// Open (or refresh) tool `key`. force: show the fresh answer even if the view was touched (after
+// an action the admin just took). A tool already on screen is refreshed in place.
+async function toolOpen(key, { force = false } = {}) {
+  const t = TOOLS[key], body = document.getElementById('health-modal-body');
+  const already = _toolOpen === key && !healthOverlay.classList.contains('hidden');
+  const seq = ++_toolSeq;
+  healthModalId = null; _toolOpen = key;
+  document.getElementById('health-modal-title').textContent = t.title;
+  document.getElementById('tool-head').classList.remove('hidden');
+  healthOverlay.classList.remove('hidden');
+  const draw = (d) => { _toolDirty = false; t.render(body, d); };
+  const cached = toolCached(key);
+  if (!already) {
+    if (cached) { try { draw(cached.d); } catch (e) { console.warn(key, e); body.innerHTML = _toolSkeleton(t.loading || 'Loading…'); } }
+    else body.innerHTML = _toolSkeleton(t.loading || 'Loading…');
+  }
+  _toolHead(cached ? `Updated ${_toolAgo(cached.at)} · updating…` : 'Loading…', true);
+  let d;
+  try { d = await _toolFetch(key); }
+  catch (e) {
+    if (seq !== _toolSeq) return;
+    if (cached || already) { _toolHead(`Could not update: ${escHtml(e.message)}${cached ? ' · showing ' + _toolAgo(cached.at) : ''}`); showToast(e.message, 'error'); }
+    else { _toolHead(''); body.innerHTML = `<div class="check-row warn"><span>⚠️</span><div class="check-main"><b>Could not load</b><div class="muted small">${escHtml(e.message)}</div></div><button class="btn-mini primary" id="tool-retry">Try again</button></div>`; document.getElementById('tool-retry').onclick = () => toolOpen(key); }
+    return;
+  }
+  if (seq !== _toolSeq || _toolOpen !== key || healthOverlay.classList.contains('hidden')) return;
+  if (!force && (t.busy?.() || (_toolDirty && (cached || already)))) { _toolHead('New data ready · <a href="#" id="tool-apply">show it</a>'); document.getElementById('tool-apply').onclick = (e) => { e.preventDefault(); if (!t.busy?.()) toolOpen(key, { force: true }); }; return; }
+  try { draw(d); } catch (e) { console.error(key, e); body.innerHTML = `<p class="muted">Could not show: ${escHtml(e.message)}</p>`; }
+  _toolHead('Updated just now');
+}
+// Opening the Tools page: fetch the quick tools ahead (2 at a time, only what's over 60 s old),
+// so clicking a card shows a fresh answer at once.
+let _toolPrefetching = false;
+async function toolPrefetch() {
+  Object.keys(TOOLS).forEach(_toolCardStat);
+  if (_toolPrefetching || !adminSessionToken) return;
+  _toolPrefetching = true;
+  const due = Object.keys(TOOLS).filter(k => TOOLS[k].prefetch && !(Date.now() - (toolCached(k)?.at || 0) < 60000));
+  const next = async () => { while (due.length) { const k = due.shift(); try { await _toolFetch(k); } catch (_) {} } };
+  try { await Promise.all([next(), next()]); } finally { _toolPrefetching = false; }
+}
+// Header: Refresh, and the keyboard — Esc closes the window, R refreshes it (outside text boxes).
+document.getElementById('tool-refresh').addEventListener('click', () => _toolOpen && toolOpen(_toolOpen, { force: true }));
+document.getElementById('health-modal-body').addEventListener('input', () => { _toolDirty = true; });
+document.addEventListener('keydown', (e) => {
+  if (healthOverlay.classList.contains('hidden') || document.querySelector('#ui-dlg:not(.hidden), #cmdk:not(.hidden)')) return;
+  if (e.key === 'Escape') { closeHealthOverlay(); return; }
+  if ((e.key === 'r' || e.key === 'R') && _toolOpen && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) { e.preventDefault(); toolOpen(_toolOpen, { force: true }); }
+});
+setInterval(() => { if (document.body.dataset.page === 'tools') Object.keys(TOOLS).forEach(_toolCardStat); }, 60000);
+
 // ── 🔔 Alerts — platform errors (ops_events) go to WhatsApp, plus a daily health report at
 // 08:00 UAE (summary + one per client). Backend: handleAdminOpsAlerts in worker.js.
-async function openAlertsModal() {
-  healthModalId = null;
-  document.getElementById('health-modal-title').textContent = 'Alerts — WhatsApp monitoring';
-  const body = document.getElementById('health-modal-body');
-  body.innerHTML = '<p class="muted">Loading…</p>';
-  healthOverlay.classList.remove('hidden');
-  let d;
-  try { d = await adminApi('/admin/ops-alerts'); } catch (e) { body.innerHTML = `<p class="muted">Could not load: ${escHtml(e.message)}</p>`; return; }
+toolDefine('alerts', { title: 'Alerts — WhatsApp monitoring', path: '/admin/ops-alerts', render: renderAlerts,
+  stat: d => Array.isArray(d.recent) && { level: d.recent.length ? 'warn' : 'ok', text: `${d.recent.length ? d.recent.length + ' recent platform error(s)' : 'No platform errors'}${d.sender_client_id || d.sender_from_env ? '' : ' · choose a sender'}` } });
+function openAlertsModal(opts) { return toolOpen('alerts', opts); }
+function renderAlerts(body, d) {
+  d.recent = d.recent || [];
   const name = id => { const c = allClients.find(x => x.Id == id); return c ? `${c.client_name || 'Client'} (#${id})` : (id ? `#${id}` : 'Platform'); };
   const opts = allClients.slice().sort((a, b) => String(a.client_name || '').localeCompare(String(b.client_name || '')))
     .map(c => `<option value="${c.Id}" ${c.Id == d.sender_client_id ? 'selected' : ''}>${escHtml(c.client_name || 'Client')} (#${c.Id})</option>`).join('');
@@ -594,24 +703,34 @@ async function openAlertsModal() {
     <div class="modal-section-label">Latest platform errors (${d.recent.length})</div>
     ${d.recent.length ? d.recent.map(r => `<div class="check-row fail">${CHECK_ICON.fail}<div class="check-main"><b>${escHtml(r.context)}</b> <span class="check-meta">${escHtml(name(r.client_id))}</span><div class="muted small">${escHtml(r.message || '')} — ${escHtml(new Date(r.created_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }))}</div></div></div>`).join('') : '<p class="muted small">No platform errors recorded yet.</p>'}`;
   const act = async (payload, okMsg) => {
-    try { const r = await adminApi('/admin/ops-alerts', { method: 'POST', body: payload }); showToast(r.note || okMsg); openAlertsModal(); }
+    try { const r = await adminApi('/admin/ops-alerts', { method: 'POST', body: payload }); showToast(r.note || okMsg); openAlertsModal({ force: true }); }
     catch (e) { showToast(e.message, 'error'); }
   };
   document.getElementById('ops-sender-save')?.addEventListener('click', () => { const v = document.getElementById('ops-sender').value; if (v) act({ action: 'sender', client_id: Number(v) }, 'Sender saved'); });
   document.getElementById('ops-report').addEventListener('click', async () => { if (await uiConfirm('Send the health report (summary + one message per client) to WhatsApp now?')) act({ action: 'report' }, 'Report sent'); });
   document.getElementById('ops-test').addEventListener('click', () => act({ action: 'test' }, 'Test alert sent'));
 }
-document.getElementById('cl-alerts').addEventListener('click', openAlertsModal);
+document.getElementById('cl-alerts').addEventListener('click', () => openAlertsModal());
 // ── 🗄️ Storage — NocoDB size per table and the D1 fit (Phase 3 planning). handleAdminStorageReport.
 function fmtBytes(n) { n = Number(n) || 0; return n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : n >= 1e3 ? Math.round(n / 1e3) + ' KB' : n + ' B'; }
-async function openStorageModal() {
-  healthModalId = null;
-  document.getElementById('health-modal-title').textContent = 'Storage — NocoDB size and D1 fit';
-  const body = document.getElementById('health-modal-body');
-  body.innerHTML = '<p class="muted">Measuring every NocoDB table… this can take a minute.</p>';
-  healthOverlay.classList.remove('hidden');
-  let d;
-  try { d = await adminApi('/admin/storage-report'); } catch (e) { body.innerHTML = `<p class="muted">Could not measure: ${escHtml(e.message)}</p>`; return; }
+toolDefine('storage', { title: 'Storage — NocoDB size and D1 fit', path: '/admin/storage-report', render: renderStorage, timeout: 180000, persist: true, prefetch: false,
+  loading: 'Measuring every NocoDB table… this can take a minute. You can close this window — the result is kept.',
+  stat: d => d.tables && { level: /comfortably/.test(d.verdict) ? 'ok' : 'warn', text: `${fmtBytes(d.totalBytes)} in NocoDB` } });
+function openStorageModal(opts) {
+  // A measurement under 6 hours old is shown as it is; Refresh measures again.
+  const c = toolCached('storage');
+  if (c && Date.now() - c.at < 6 * 3600e3 && !opts?.force && _toolOpen !== 'storage') {
+    _toolOpen = 'storage'; healthModalId = null; _toolSeq++;
+    document.getElementById('health-modal-title').textContent = TOOLS.storage.title;
+    document.getElementById('tool-head').classList.remove('hidden');
+    healthOverlay.classList.remove('hidden');
+    renderStorage(document.getElementById('health-modal-body'), c.d);
+    _toolHead(`Measured ${_toolAgo(c.at)}`);
+    return;
+  }
+  return toolOpen('storage', opts);
+}
+function renderStorage(body, d) {
   const num = n => Number(n || 0).toLocaleString('en-GB');
   const tile = (label, value) => `<span><b>${escHtml(value)}</b> ${escHtml(label)}</span>`;
   body.innerHTML = `
@@ -636,17 +755,15 @@ async function openStorageModal() {
     navigator.clipboard?.writeText(txt).then(() => showToast('Copied'), () => showToast('Copy failed', 'error'));
   });
 }
-document.getElementById('cl-storage').addEventListener('click', openStorageModal);
+document.getElementById('cl-storage').addEventListener('click', () => openStorageModal());
 // ── Duplicate leads — leads of one account sharing a phone (worker lead-merge.js). Merged
 // automatically every 15 minutes; here: how many there are now, and merge them at once.
-async function openDupsModal() {
-  healthModalId = null;
-  document.getElementById('health-modal-title').textContent = 'Duplicate leads — one customer, one chat';
-  const body = document.getElementById('health-modal-body');
-  body.innerHTML = '<p class="muted">Checking every account…</p>';
-  healthOverlay.classList.remove('hidden');
-  let d;
-  try { d = await adminApi('/admin/leads/duplicates'); } catch (e) { body.innerHTML = `<p class="muted">Could not check: ${escHtml(e.message)}</p>`; return; }
+let _dupBusy = false;
+toolDefine('dups', { title: 'Duplicate leads — one customer, one chat', path: '/admin/leads/duplicates', render: renderDups, loading: 'Checking every account…', busy: () => _dupBusy,
+  stat: d => Array.isArray(d.clients) && { level: d.total ? 'warn' : 'ok', text: d.total ? `${d.total} duplicate(s) in ${d.clients.length} account(s)` : 'No duplicates' } });
+function openDupsModal(opts) { return toolOpen('dups', opts); }
+function renderDups(body, d) {
+  d.clients = d.clients || [];
   body.innerHTML = `
     <div class="check-row ${d.total ? 'warn' : 'ok'}" id="dup-sum"><span>${d.total ? '⚠️' : '✅'}</span><div class="check-main"><b>${d.total ? `${d.total} duplicate lead(s) in ${d.clients.length} account(s)` : 'No duplicate leads'}</b>
       <div class="muted small">Same WhatsApp number twice in one account. Merged automatically every 15 minutes: the older lead is kept, chats, notes, tags and call logs move onto it, and the other is saved in the merge log before it's removed.</div></div></div>
@@ -654,26 +771,30 @@ async function openDupsModal() {
       <div class="muted small">${c.sample.map((g) => `…${escHtml(g.key.slice(-4))}: keep #${g.primary}, merge #${g.dups.join(', #')}`).join(' · ')}</div></div>
       <button class="btn-mini" data-merge="${c.client_id}">Merge now</button></div>`).join('')}
     ${d.total ? '<div class="filter-bar" style="margin-top:.6rem"><button class="btn-mini primary" id="dup-all">Merge all now</button></div>' : ''}`;
+  // Merging one account: its row goes at once (it's done on the server in the background of this
+  // view), and the list is checked again afterwards.
   const run = async (payload, btn) => {
-    btn.disabled = true; btn.textContent = 'Merging…';
-    try { const r = await adminApi('/admin/leads/duplicates', { method: 'POST', body: payload }); showToast(`Merged ${r.merged} lead(s)${r.errors?.length ? ` · ${r.errors.length} left (see log)` : ''}`); if (r.errors?.length) console.warn('merge', r.errors); openDupsModal(); }
-    catch (e) { showToast(e.message, 'error'); btn.disabled = false; btn.textContent = 'Merge now'; }
+    const label = btn.textContent;
+    btn.disabled = true; btn.textContent = 'Merging…'; _dupBusy = true;
+    try {
+      const r = await adminApi('/admin/leads/duplicates', { method: 'POST', body: payload, timeout: 120000 });
+      showToast(`Merged ${r.merged} lead(s)${r.errors?.length ? ` · ${r.errors.length} left (see log)` : ''}`); if (r.errors?.length) console.warn('merge', r.errors);
+      if (payload.client_id && !r.errors?.length) btn.closest('.check-row')?.remove();
+      _dupBusy = false; openDupsModal({ force: true });
+    } catch (e) { _dupBusy = false; showToast(e.message, 'error'); btn.disabled = false; btn.textContent = label; }
   };
   body.querySelectorAll('[data-merge]').forEach((b) => b.addEventListener('click', () => run({ client_id: Number(b.dataset.merge) }, b)));
-  document.getElementById('dup-all')?.addEventListener('click', (e) => { if (confirm('Merge every duplicate lead in every account now?')) run({}, e.target); });
+  document.getElementById('dup-all')?.addEventListener('click', async (e) => { if (await uiConfirm(`Merge all ${d.total} duplicate lead(s) in ${d.clients.length} account(s) now? The older lead is kept; the other is saved in the merge log.`, { title: 'Merge duplicates', okLabel: 'Merge all' })) run({}, e.target); });
 }
-document.getElementById('cl-dups').addEventListener('click', openDupsModal);
+document.getElementById('cl-dups').addEventListener('click', () => openDupsModal());
 // ── Backups — every account's leads to R2 (worker backups.js). Auto on/off and time (UAE), back up
 // now, progress while a run is going, past runs, and one account's backup as a .ndjson.gz download.
-let _bkTimer = null;
-async function openBackupsModal() {
-  healthModalId = null; clearTimeout(_bkTimer);
-  document.getElementById('health-modal-title').textContent = 'Backups — leads to private storage (R2)';
-  const body = document.getElementById('health-modal-body');
-  if (!body.querySelector('#bk-sum')) body.innerHTML = '<p class="muted">Loading…</p>';
-  healthOverlay.classList.remove('hidden');
-  let d;
-  try { d = await adminApi('/admin/backups'); } catch (e) { body.innerHTML = `<p class="muted">Could not load: ${escHtml(e.message)}</p>`; return; }
+toolDefine('backups', { title: 'Backups — leads to private storage (R2)', path: '/admin/backups', render: renderBackups,
+  stat: d => d.settings && { level: !d.configured ? 'warn' : ({ ok: 'ok', warn: 'warn', fail: 'fail' })[d.health?.status] || '', text: !d.configured ? 'Storage not set up yet' : (d.runs || []).some(r => r.status === 'running') ? 'Backing up now…' : `${d.settings.auto ? 'Auto ' + d.settings.time + ' UAE' : 'Auto backup off'}${d.runs?.[0] ? ' · last ' + d.runs[0].day : ''}` } });
+function openBackupsModal(opts) { clearTimeout(_bkTimer); return toolOpen('backups', opts); }
+function renderBackups(body, d) {
+  clearTimeout(_bkTimer);
+  d.runs = d.runs || []; d.settings = d.settings || { auto: false, time: '03:30' };
   const h = d.health || {}, icon = { ok: '✅', warn: '⚠️', fail: '❌', off: '⚪' }[h.status] || '•';
   const size = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.round((n || 0) / 1e3) + ' KB');
   const word = { running: 'Running…', done: 'Done', done_with_errors: 'Done (some accounts missing)' };
@@ -698,36 +819,38 @@ async function openBackupsModal() {
         <td style="text-align:right">${r.clients_done}/${r.clients_total}</td><td style="text-align:right">${Number(r.leads).toLocaleString('en-GB')}</td><td style="text-align:right">${size(r.bytes)}</td>
         <td>${r.status !== 'running' ? `<button class="btn-mini" data-bk-dl="${r.id}">⬇ Download</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No backups yet.</td></tr>'}</tbody>
     </table></div>`;
-  const post = async (payload, okMsg) => { try { await adminApi('/admin/backups', { method: 'POST', body: payload }); showToast(okMsg); openBackupsModal(); } catch (e) { showToast(e.message, 'error'); } };
-  document.getElementById('bk-save').addEventListener('click', () => post({ action: 'settings', auto: document.getElementById('bk-auto').checked, time: document.getElementById('bk-time').value }, 'Backup settings saved'));
-  document.getElementById('bk-run').addEventListener('click', () => post({ action: 'run' }, 'Backup started — it continues every minute until done'));
+  // The window shows the server's answer to each action straight away (it returns the new state).
+  const post = async (payload, okMsg, btn) => {
+    if (btn) btn.disabled = true;
+    try { const r = await adminApi('/admin/backups', { method: 'POST', body: payload }); showToast(okMsg); if (r?.settings) { _toolPut('backups', r); if (_toolOpen === 'backups') { renderBackups(body, r); _toolHead('Updated just now'); } } else openBackupsModal({ force: true }); }
+    catch (e) { showToast(e.message, 'error'); if (btn) btn.disabled = false; }
+  };
+  document.getElementById('bk-save').addEventListener('click', () => post({ action: 'settings', auto: document.getElementById('bk-auto').checked, time: document.getElementById('bk-time').value }, 'Backup settings saved', document.getElementById('bk-save')));
+  document.getElementById('bk-run').addEventListener('click', () => post({ action: 'run' }, 'Backup started — it continues every minute until done', document.getElementById('bk-run')));
   body.querySelectorAll('[data-bk-dl]').forEach((btn) => btn.addEventListener('click', async () => {
     const cid = document.getElementById('bk-client').value;
-    if (!cid) { showToast('Choose the account to download first', 'error'); return; }
+    if (!cid) { showToast('Choose the account to download first', 'error'); document.getElementById('bk-client').focus(); return; }
+    const label = btn.textContent; btn.disabled = true; btn.textContent = 'Downloading…';
     try {
       const res = await fetch(`${CONFIG.WORKER_BASE}/admin/backups/download?run=${btn.dataset.bkDl}&client=${cid}`, { headers: { Authorization: 'Bearer ' + adminSessionToken } });
       if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || 'HTTP ' + res.status); }
       const url = URL.createObjectURL(await res.blob()), a = document.createElement('a');
       a.href = url; a.download = `leads-${cid}-run${btn.dataset.bkDl}.ndjson.gz`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 5000);
     } catch (e) { showToast(e.message, 'error'); }
+    finally { btn.disabled = false; btn.textContent = label; }
   }));
   // While a backup runs, refresh the progress every 5 s (only while this view is open).
-  if (running) _bkTimer = setTimeout(() => { if (!healthOverlay.classList.contains('hidden') && document.getElementById('bk-runs')) openBackupsModal(); }, 5000);
+  if (running) _bkTimer = setTimeout(() => { if (_toolOpen === 'backups' && !healthOverlay.classList.contains('hidden')) openBackupsModal(); }, 5000);
 }
-document.getElementById('cl-backups').addEventListener('click', openBackupsModal);
+document.getElementById('cl-backups').addEventListener('click', () => openBackupsModal());
 // ── ⚡ Fast Leads — every account's leads copied to D1 (rolled out automatically, 20 accounts at a
 // time, every 15 minutes) and the queue of copies to NocoDB. Backend: /admin/leads-d1-overview,
 // /admin/leads-d1-action (handleAdminLeadsD1Action in worker.js).
 let flCopyAllRunning = false;
-async function openFastLeadsModal() {
-  if (flCopyAllRunning) return;
-  healthModalId = null;
-  document.getElementById('health-modal-title').textContent = 'Fast Leads — leads on D1';
-  const body = document.getElementById('health-modal-body');
-  body.innerHTML = '<p class="muted">Loading…</p>';
-  healthOverlay.classList.remove('hidden');
-  let d;
-  try { d = await adminApi('/admin/leads-d1-overview'); } catch (e) { body.innerHTML = `<p class="muted">Could not load: ${escHtml(e.message)}</p>`; return; }
+toolDefine('fastleads', { title: 'Fast Leads — leads on D1', path: '/admin/leads-d1-overview', render: renderFastLeads, busy: () => flCopyAllRunning,
+  stat: d => Array.isArray(d.accounts) && (() => { const f = (d.outbox || []).filter(r => r.status === 'failed').reduce((a, r) => a + Number(r.n || 0), 0); return { level: f ? 'warn' : d.not_started || d.copying ? '' : 'ok', text: `${d.copied} copied · ${d.copying} copying · ${d.not_started} not started${f ? ` · ${f} failed` : ''}` }; })() });
+function openFastLeadsModal(opts) { if (flCopyAllRunning && _toolOpen === 'fastleads') return; return toolOpen('fastleads', { force: true, ...opts }); }
+function renderFastLeads(body, d) {
   const num = n => Number(n || 0).toLocaleString('en-GB');
   const name = id => { const c = allClients.find(x => x.Id == id); return c ? (c.client_name || 'Client') : 'Client'; };
   const tile = (label, value) => `<span><b>${escHtml(String(value))}</b> ${escHtml(label)}</span>`;
@@ -763,7 +886,7 @@ async function openFastLeadsModal() {
     </table></div>
     <div class="filter-bar" style="margin-top:.4rem"><button class="btn-mini" id="fl-misses-copy">Copy as text</button><button class="btn-mini" id="fl-misses-clear">Clear the list</button></div>` : '<p class="muted small" id="fl-misses-none">Nothing — every lead request since the last clear was answered from D1.</p>'}
     ${(d.failed || []).length ? `<div class="modal-section-label">Latest failed copies to NocoDB</div>${d.failed.map(f => `<div class="check-row fail">${CHECK_ICON.fail}<div class="check-main"><b>Lead ${escHtml(String(f.lead_id))}</b> <span class="check-meta">${escHtml(name(f.client_id))} · ${escHtml(f.op)}</span><div class="muted small">${escHtml(f.last_error || '')}</div></div></div>`).join('')}` : ''}`;
-  document.getElementById('fl-reload').addEventListener('click', openFastLeadsModal);
+  document.getElementById('fl-reload').addEventListener('click', () => openFastLeadsModal());
   document.getElementById('fl-why-copy')?.addEventListener('click', () => {
     const txt = ['Copies to NocoDB waiting / failed', ...d.why.map(w => `${w.n} ${w.status} ${w.op}: ${w.why} (oldest ${w.oldest})`)].join('\n');
     navigator.clipboard?.writeText(txt).then(() => showToast('Copied'), () => showToast('Copy failed', 'error'));
@@ -824,21 +947,16 @@ async function openFastLeadsModal() {
     catch (e) { showToast(e.message, 'error'); btn.disabled = false; btn.textContent = 'Copy now'; }
   }));
 }
-document.getElementById('cl-fastleads').addEventListener('click', openFastLeadsModal);
+document.getElementById('cl-fastleads').addEventListener('click', () => { if (!flCopyAllRunning) toolOpen('fastleads'); });
 // ── Module tables & client settings — every account's module tables (Ecom orders/products,
 // Appointments, Email campaigns/sends, Catalogue) moved to D1 (rolled out automatically, 5 first
 // copies at a time, every 15 minutes) and the 20-minute copy of every client's settings.
 // Backend: /admin/modules-d1-overview, /admin/modules-d1-action (worker.js).
 let mdCopyAllRunning = false;
-async function openModulesD1Modal() {
-  if (mdCopyAllRunning) return;
-  healthModalId = null;
-  document.getElementById('health-modal-title').textContent = 'Module tables & client settings on D1';
-  const body = document.getElementById('health-modal-body');
-  body.innerHTML = '<p class="muted">Loading…</p>';
-  healthOverlay.classList.remove('hidden');
-  let d;
-  try { d = await adminApi('/admin/modules-d1-overview'); } catch (e) { body.innerHTML = `<p class="muted">Could not load: ${escHtml(e.message)}</p>`; return; }
+toolDefine('modulesd1', { title: 'Module tables & client settings on D1', path: '/admin/modules-d1-overview', render: renderModulesD1, busy: () => mdCopyAllRunning,
+  stat: d => d.clients && { level: d.not_started || d.copying ? '' : 'ok', text: `${d.on} on D1 · ${d.copying} copying · ${d.not_started} not started` } });
+function openModulesD1Modal(opts) { if (mdCopyAllRunning && _toolOpen === 'modulesd1') return; return toolOpen('modulesd1', { force: true, ...opts }); }
+function renderModulesD1(body, d) {
   const num = n => Number(n || 0).toLocaleString('en-GB');
   const name = id => { const c = allClients.find(x => x.Id == id); return c ? (c.client_name || 'Client') : 'Client'; };
   const tile = (label, value) => `<span><b>${escHtml(String(value))}</b> ${escHtml(label)}</span>`;
@@ -871,7 +989,7 @@ async function openModulesD1Modal() {
     </table></div>` : '<p class="muted small">No module table is on D1 yet.</p>'}
     ${(d.waiting || []).length ? `<div class="modal-section-label">Not started yet (${num(d.not_started)})</div><div class="muted small" id="md-waiting">${d.waiting.map(w => `${escHtml(name(w.client_id))} — ${escHtml(kindLabel(w.kind))}`).join(' · ')}</div>` : ''}
     ${(d.failed || []).length ? `<div class="modal-section-label">Latest failed copies to NocoDB</div>${d.failed.map(f => `<div class="check-row fail">${CHECK_ICON.fail}<div class="check-main"><b>${escHtml(kindLabel(f.kind))}</b> <span class="check-meta">${escHtml(name(f.client_id))} · ${escHtml(f.op)}</span><div class="muted small">${escHtml(f.last_error || '')}</div></div></div>`).join('')}` : ''}`;
-  document.getElementById('md-reload').addEventListener('click', openModulesD1Modal);
+  document.getElementById('md-reload').addEventListener('click', () => openModulesD1Modal());
   document.getElementById('md-sync-clients').addEventListener('click', async (ev) => {
     ev.target.disabled = true; ev.target.textContent = 'Copying…';
     try { const r = await adminApi('/admin/modules-d1-action', { method: 'POST', body: { action: 'sync-clients' } }); showToast(r.note || 'Copied'); openModulesD1Modal(); }
@@ -898,7 +1016,7 @@ async function openModulesD1Modal() {
     if (document.getElementById('md-progress')) openModulesD1Modal();
   });
 }
-document.getElementById('cl-modulesd1').addEventListener('click', openModulesD1Modal);
+document.getElementById('cl-modulesd1').addEventListener('click', () => { if (!mdCopyAllRunning) toolOpen('modulesd1'); });
 async function runClientHealth(clientId, reopen) {
   const btn = reopen && document.getElementById('health-run-one');
   if (btn) { btn.disabled = true; btn.textContent = 'Running…'; }
@@ -1222,7 +1340,7 @@ uiRegisterPage('clients', { title: 'Clients', el: 'main', icon: 'briefcase', onS
 uiRegisterPage('billing', { title: 'Subscriptions', el: 'billing-panel', icon: 'card', onShow: () => loadBillingOverview() });
 uiRegisterPage('plans', { title: 'Plans', el: 'plans-panel', icon: 'layers', onShow: () => loadPlansPanel() });
 uiRegisterPage('api', { title: 'Integrations', el: 'api-panel', icon: 'plug', onShow: () => { loadApiStatus(); loadEvents(); } });
-uiRegisterPage('tools', { title: 'Tools', el: 'tools-panel', icon: 'tool' });
+uiRegisterPage('tools', { title: 'Tools', el: 'tools-panel', icon: 'tool', onShow: () => toolPrefetch() });
 document.querySelectorAll('.nav-item[data-page]').forEach(b => b.addEventListener('click', () => uiGo(b.dataset.page)));
 document.getElementById('cmdk-open').addEventListener('click', uiOpenCmdk);
 document.getElementById('theme-toggle').addEventListener('click', uiToggleTheme);
@@ -1352,12 +1470,19 @@ async function recoverWaNumber(wabaId, phoneId, btn) {
   }
 }
 
-async function adminApi(path, { method = 'GET', body } = {}) {
-  const res = await fetch(`${CONFIG.WORKER_BASE}${path}`, {
-    method,
-    headers: { 'Authorization': 'Bearer ' + adminSessionToken, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+async function adminApi(path, { method = 'GET', body, timeout } = {}) {
+  const ctl = timeout ? new AbortController() : null, tm = ctl && setTimeout(() => ctl.abort(), timeout);
+  let res;
+  try {
+    res = await fetch(`${CONFIG.WORKER_BASE}${path}`, {
+      method,
+      headers: { 'Authorization': 'Bearer ' + adminSessionToken, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: ctl?.signal,
+    });
+  } catch (e) {
+    throw new Error(e?.name === 'AbortError' ? `No answer after ${Math.round(timeout / 1000)} s — try Refresh` : navigator.onLine === false ? 'You are offline' : 'Network error — try Refresh');
+  } finally { clearTimeout(tm); }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;

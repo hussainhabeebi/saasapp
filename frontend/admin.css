@@ -774,3 +774,11 @@ tr:hover .ct-open{color:var(--accent)}
 #cl-summary .kpi:disabled{cursor:default}
 #cl-summary .kpi.dot .kpi-label::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:.4rem;vertical-align:1px;background:var(--line-strong)}
 #cl-summary .kpi.h-ok .kpi-label::before{background:var(--ok)}#cl-summary .kpi.h-warn .kpi-label::before{background:#f59e0b}#cl-summary .kpi.h-fail .kpi-label::before{background:var(--bad)}
+/* Tools: status line on each card, and the Updated/Refresh bit in the tool window's header. */
+.tool-stat{min-height:1.2em;color:var(--muted,#6b7280)}
+.tool-stat.ok{color:var(--ok,#15803d)}.tool-stat.warn{color:var(--warn,#b45309)}.tool-stat.fail{color:var(--fail,#b91c1c)}
+.tool-head{display:flex;align-items:center;gap:.5rem;margin-left:auto;margin-right:.5rem;white-space:nowrap;flex-shrink:0}
+.tool-head.hidden{display:none}
+.tool-head .busy::before{content:"";display:inline-block;width:.7em;height:.7em;margin-right:.35em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:toolspin .8s linear infinite;vertical-align:-1px}
+@keyframes toolspin{to{transform:rotate(360deg)}}
+.tool-skel .skel{height:14px;margin:.55rem 0;border-radius:6px}
