@@ -945,19 +945,25 @@ export async function runLeadMergeForAllClients(env){
 // GET /admin/leads/duplicates — every account's duplicate groups; POST {client_id?} merges (one or all).
 async function handleAdminLeadDuplicates(request, env){
   if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  // Every account is checked 8 at a time (two D1 reads each), so the window opens in about a
+  // second even with hundreds of accounts; "Merge all" then only touches accounts that have any.
+  const scan=async()=>{
+    const clients=await cmAll(env), out=[];
+    for(let i=0; i<clients.length; i+=8){
+      const part=await Promise.all(clients.slice(i, i+8).map(async c=>({c, groups:await lmFindDuplicates(env, c.Id)})));
+      for(const {c, groups} of part) if(groups.length) out.push({client_id:c.Id, client_name:c.client_name||'', groups:groups.length, leads:groups.reduce((s, g)=>s+g.dups.length, 0), sample:groups.slice(0, 5)});
+    }
+    return out;
+  };
   if(request.method==='POST'){
     const {client_id}=await request.json().catch(()=>({}));
-    const ids=client_id?[Number(client_id)]:(await cmAll(env)).map(c=>c.Id);
+    const ids=client_id?[Number(client_id)]:(await scan()).map(x=>x.client_id);
     let merged=0; const errors=[];
     for(const id of ids){ const r=await lmMergeClient(env, lmDeps(env), id, {max:500, by:'admin'}); merged+=r.merged; errors.push(...r.errors.map(e=>`#${id} ${e}`)); }
     return json({ok:true, merged, errors:errors.slice(0, 50)});
   }
-  const out=[];
-  for(const c of await cmAll(env)){
-    const groups=await lmFindDuplicates(env, c.Id);
-    if(groups.length) out.push({client_id:c.Id, client_name:c.client_name||'', groups:groups.length, leads:groups.reduce((s, g)=>s+g.dups.length, 0), sample:groups.slice(0, 5)});
-  }
-  return json({ok:true, clients:out, total:out.reduce((s, x)=>s+x.leads, 0)});
+  const out=await scan();
+  return json({ok:true, clients:out, total:out.reduce((s, x)=>s+x.leads, 0), checked_at:new Date().toISOString()});
 }
 
 /* ── Lead backups → R2 (backups.js) ──

@@ -210,9 +210,11 @@ test('Fast Leads → Copy all: copies every account not yet copied, one request 
   await page.locator('#cl-fastleads').click();
   page.on('dialog', (d) => d.accept());
   await page.locator('#fl-copy-all').click();
-  await expect.poll(() => calls.filter((c) => c.path === '/admin/leads-d1-overview').length).toBeGreaterThan(1);
-  const copies = calls.filter((c) => c.path === '/admin/leads-d1-action').map((c) => c.body.client_id);
-  expect(copies).toEqual([2, 2, 3]);
+  const copies = () => calls.filter((c) => c.path === '/admin/leads-d1-action').map((c) => c.body.client_id);
+  await expect.poll(copies).toEqual([2, 2, 3]);
+  await expect(page.locator('#fl-copy-all')).toBeVisible();
+  await page.waitForTimeout(300);
+  expect(copies()).toEqual([2, 2, 3]);
 });
 
 test('Module tables & client settings: shows each table\'s state, copies client settings, Copy all steps until nothing is left', async ({ page }) => {
@@ -284,4 +286,29 @@ test('Backups: settings, back up now, progress and one account\'s download', asy
   await page.locator('#bk-client').selectOption('1');
   await page.locator('[data-bk-dl="3"]').click();
   await expect.poll(() => downloads).toBe(1);
+});
+
+test('Tools open at once: cards show a status, a window shows the last answer then refreshes, Esc closes', async ({ page }) => {
+  let n = 0, gate = null;
+  const calls = await login(page, (p) => {
+    if (p === '/admin/leads/duplicates') { n++; return { json: { ok: true, total: n, clients: [{ client_id: 1, client_name: 'Moulavi Travels', groups: n, leads: n, sample: [{ key: '9744250000', primary: 42, dups: [10000618] }] }] } }; }
+    if (p === '/admin/backups') return { json: { ok: true, configured: true, settings: { auto: true, time: '03:30' }, runs: [{ id: 3, day: '2026-12-09', trigger: 'auto', status: 'done', clients_total: 2, clients_done: 2, leads: 10, bytes: 1e4, errors: [] }], health: { status: 'ok', detail: 'Last backup fine' } } };
+    return null;
+  });
+  await page.locator('#nav-tools').click();
+  // Prefetched when the Tools page opened — never the slow Storage report.
+  await expect(page.locator('[data-tool-stat="dups"]')).toHaveText('1 duplicate(s) in 1 account(s)');
+  await expect(page.locator('[data-tool-stat="backups"]')).toContainText('Auto 03:30 UAE · last 2026-12-09');
+  expect(calls.some((c) => c.path === '/admin/storage-report')).toBe(false);
+  // Hold the next answer back: the window must still show the last one straight away.
+  await page.route('**/admin/leads/duplicates', async (route) => { await new Promise((r) => { gate = r; }); route.fallback(); });
+  await page.locator('#cl-dups').click();
+  await expect(page.locator('#dup-sum')).toContainText('1 duplicate lead(s)');
+  await expect(page.locator('#tool-status')).toContainText('updating');
+  await expect.poll(() => !!gate).toBe(true);
+  gate();
+  await expect(page.locator('#dup-sum')).toContainText('2 duplicate lead(s)');
+  await expect(page.locator('#tool-status')).toHaveText('Updated just now');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#health-overlay')).toBeHidden();
 });
