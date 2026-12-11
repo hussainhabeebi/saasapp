@@ -1,0 +1,574 @@
+/* ✈️ Travel layer for Chats (chats.html?skin=travel) — travel agency accounts in the dashboard's travel
+   workspace (travel-view.js). Does nothing on any other skin. The same 4-column inbox as the store's
+   Commerce Inbox (chats-commerce.js), built around the trip instead of the order:
+   - PC (≥1100px): folders · chats · conversation · customer/trip column;
+     folders = the inbox's own folders + Sales pipeline (New request → Quoted → Advance paid →
+     Confirmed, No trip yet) + Operations (Visa / docs pending, Balance due, Departing in 7 days,
+     Travelling now, Travelled);
+   - a trip chip on every chat row ("Dubai · 12 Jan · 3 pax" + status), matched by lead id or phone;
+   - a trip strip at the top of the open chat: trip, dates, travellers, price and paid, the trip's
+     stage, the WhatsApp reply-window countdown, Open trip / + New trip, and travel quick replies
+     (quote follow-up, payment reminder, documents, pre-departure, review) that only fill the reply
+     box — nothing is sent until the agent presses Send;
+   - the customer column: trip details, every trip with price and payment progress, visa / document
+     cases, tags — above Chats' own details and the 🧳 Travellers panel (travellers-chat.js).
+   Data — the same rows the Trips and Visa screens use (travel-agency.html ta_bookings / ta_cases,
+   through the Worker's /nocodb passthrough), so every module shows one truth:
+     1. painted at once from the copy kept on this PC (localStorage, per client), or from the
+        dashboard's own Trips copy (sessionStorage lv_tv_ta_<client>) when that one is newer;
+     2. the dashboard pushes fresh trips into this frame whenever it reloads them (travel-view.js
+        tvAfterTaLoad → {source:'lv-dashboard', travel:{bookings}}), so no second fetch;
+     3. otherwise fetched at most once per 2 minutes, only while Chats is on screen, and again right
+        after the agent comes back from opening or creating a trip.
+   Links out (embedded): toParent('openTrip'|'newTrip'|'openTravel') → chats.js → travel-view.js
+   tvOpenTrip / navigate(). Hooks it uses in chats.html: window.lvRowChip, lvListFilter, lvOnThread. */
+(function(){
+  'use strict';
+  if(!document.documentElement.classList.contains('skin-t')) return;
+  if(typeof WORKER==='undefined'||typeof clientId==='undefined'||!clientId) return;
+  const e=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  const pk=p=>{ const d=String(p||'').replace(/\D/g,''); return d.length>10?d.slice(-10):d; };
+  const num=v=>{ const n=parseFloat(v); return isNaN(n)?0:n; };
+  const day=v=>String(v||'').slice(0,10);
+  const isDay=v=>/^\d{4}-\d{2}-\d{2}$/.test(v);
+  const today=()=>{ const d=new Date(); return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10); };
+  const addDays=(iso,n)=>{ const d=new Date(iso+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()+n); return d.toISOString().slice(0,10); };
+  const short=iso=>{ if(!isDay(iso)) return ''; try{ return new Date(iso+'T00:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short'}); }catch(_){ return iso; } };
+
+  /* Trip statuses — the same list and order as Trips (travel-agency.html TA_TRIP_STATUSES). */
+  const ST={requested:['New request','new'],contacted:['Contacted','new'],quoted:['Quoted','warn'],advance_paid:['Advance paid','pay'],
+    confirmed:['Confirmed','ok'],completed:['Travelled','done'],cancelled:['Lost / Cancelled','bad']};
+  const OPEN=['requested','contacted','quoted','advance_paid','confirmed'];
+  const STEPS=[['requested','Request'],['quoted','Quoted'],['advance_paid','Advance'],['confirmed','Confirmed'],['completed','Travelled']];
+  const st=b=>String(b?.status||'quoted').toLowerCase();
+  const stepAt=s=>s==='contacted'?0:STEPS.findIndex(x=>x[0]===s);
+  const dest=b=>String(b?.destination||b?.package_name||b?.service||'Trip').trim();
+  const dep=b=>day(b?.departure_date);
+  const ret=b=>day(b?.return_date);
+  const pax=b=>{ const n=num(b?.adults)+num(b?.children); return n||num(b?.pax)||0; };
+  const price=b=>num(b?.sell_price), paid=b=>num(b?.deposit);
+  const balance=b=>Math.max(0,price(b)-paid(b));
+  function money(v,cur){
+    const c=String(cur||'INR').trim().toUpperCase()||'INR';
+    try{ return new Intl.NumberFormat('en-IN',{style:'currency',currency:c,maximumFractionDigits:0}).format(Math.round(num(v))); }
+    catch(_){ return c+' '+Math.round(num(v)).toLocaleString('en-IN'); }
+  }
+  // Travelling now: a going-ahead trip whose dates include today (no return date → the departure day).
+  function travelling(b,t){ const d=dep(b); if(!isDay(d)||!['advance_paid','confirmed','completed'].includes(st(b))) return false;
+    const r=isDay(ret(b))?ret(b):d; return d<=t&&t<=r; }
+  const caseDone=c=>/complete|approved|issued|done|closed|cancel|reject|deliver/i.test(String(c?.status||'')+' '+String(c?.stage||''));
+
+  /* ── data: kept on this PC, pushed by the dashboard, fetched as a last resort ── */
+  const KEY='lv_tv_inbox1_'+clientId, FRESH=2*60*1000, MAX=2.5e6;
+  let trips=[], cases=[], at=0, loading=null, dirty=false;
+  let byLead={}, byPhone={}, casesByPhone={};
+  const memo=new Map(), primaryMemo=new Map();
+  function index(){
+    byLead={}; byPhone={}; casesByPhone={}; primaryMemo.clear();
+    for(const b of trips){
+      const lid=String(b.lead_id||'').trim(); if(lid) (byLead[lid]=byLead[lid]||[]).push(b);
+      const k=pk(b.client_phone); if(k) (byPhone[k]=byPhone[k]||[]).push(b);
+    }
+    for(const c of cases){ const k=pk(c.client_phone); if(k) (casesByPhone[k]=casesByPhone[k]||[]).push(c); }
+  }
+  function apply(b,c,when){
+    if(Array.isArray(b)) trips=b.filter(Boolean);
+    if(Array.isArray(c)) cases=c.filter(Boolean);
+    if(when) at=when;
+    index();
+  }
+  function save(){
+    try{ const s=JSON.stringify({at,trips,cases}); if(s.length>MAX){ localStorage.removeItem(KEY); return; } localStorage.setItem(KEY,s); }
+    catch(_){ try{ localStorage.removeItem(KEY); }catch(__){} }
+  }
+  (function fromCache(){
+    try{ const c=JSON.parse(localStorage.getItem(KEY)||'null'); if(c) apply(c.trips,c.cases,c.at||0); }catch(_){}
+    // The dashboard's Trips copy for this browser tab (travel-view.js tvCacheTa) — use it if newer.
+    try{ const d=JSON.parse(sessionStorage.getItem('lv_tv_ta_'+clientId)||'null');
+      if(d&&Array.isArray(d.bookings)&&(d.ts||0)>at) apply(d.bookings,null,d.ts); }catch(_){}
+  })();
+  const tableIds=()=>{ try{ return JSON.parse((typeof clientRecord!=='undefined'&&clientRecord?.ta_table_ids)||'{}')||{}; }catch(_){ return {}; } };
+  const getRows=id=>{
+    const url=`${WORKER}/nocodb/api/v2/tables/${encodeURIComponent(id)}/records?where=(client_id,eq,${encodeURIComponent(clientId)})&limit=500&sort=-CreatedAt`;
+    const go=typeof apiJson==='function'?apiJson(url):fetch(url).then(r=>r.ok?r.json():null);
+    return go.then(d=>Array.isArray(d?.list)?d.list:null).catch(()=>null);
+  };
+  function load(force){
+    if(loading) return loading;
+    if(!force&&Date.now()-at<FRESH) return Promise.resolve();
+    const ids=tableIds();
+    if(!ids.bookings) return Promise.resolve();           // Trips not set up (or the session isn't in yet)
+    loading=Promise.all([getRows(ids.bookings), ids.cases?getRows(ids.cases):null]).then(([b,c])=>{
+      if(!b&&!c) return;
+      apply(b,c,Date.now()); save(); repaint();
+    }).finally(()=>{ loading=null; });
+    return loading;
+  }
+  // The dashboard just (re)loaded Trips — take its copy instead of fetching our own.
+  window.addEventListener('message',ev=>{
+    const d=ev.data;
+    if(ev.source!==window.parent||d?.source!=='lv-dashboard'||!d.travel) return;
+    if(Array.isArray(d.travel.bookings)){ apply(d.travel.bookings,d.travel.cases||null,Date.now()); save(); repaint(); }
+  });
+
+  // Per-chat lookups (memoised: the list's counts run these over every chat on each render).
+  const keyOf=l=>{ const p=String(l?.Phone??''); let k=memo.get(p); if(k===undefined){ k=pk(p); memo.set(p,k); } return k; };
+  function leadTrips(l){
+    const seen=new Set(), out=[];
+    for(const b of [...(byLead[String(l?.Id)]||[]),...(byPhone[keyOf(l)]||[])]){ const id=String(b.Id); if(!seen.has(id)){ seen.add(id); out.push(b); } }
+    return out.sort((a,b)=>(dep(b)||day(b.CreatedAt)).localeCompare(dep(a)||day(a.CreatedAt)));
+  }
+  const leadCases=l=>casesByPhone[keyOf(l)]||[];
+  // The trip a chat is about: the soonest open trip from today, else any open one, else the newest.
+  function primary(l){
+    const k=String(l?.Id)+'|'+keyOf(l); if(primaryMemo.has(k)) return primaryMemo.get(k);
+    const list=leadTrips(l), t=today();
+    const open=list.filter(b=>OPEN.includes(st(b)));
+    const up=open.filter(b=>!isDay(dep(b))||dep(b)>=t||travelling(b,t)).sort((a,b)=>(dep(a)||'9').localeCompare(dep(b)||'9'));
+    const p=up[0]||open[0]||list.find(b=>st(b)!=='cancelled')||list[0]||null;
+    primaryMemo.set(k,p); return p;
+  }
+
+  /* ── styles: the travel accent on the 4-column layout ── */
+  const css=document.createElement('style');
+  css.textContent=`
+.tv-row{display:flex;gap:6px;overflow-x:auto;padding:7px 12px;border-bottom:1px solid var(--line);scrollbar-width:none;flex:none;background:#fff}
+.tv-row::-webkit-scrollbar{display:none}
+.tv-row button{border:1px solid var(--line);background:#fff;border-radius:18px;padding:4px 10px;font-size:12px;color:var(--muted);white-space:nowrap;display:flex;gap:5px;align-items:center}
+.tv-row button.on{background:var(--wa-soft);border-color:var(--wa);color:var(--wa-dark);font-weight:600}
+.tv-row button b{font-weight:600;font-size:11px;font-variant-numeric:tabular-nums}
+.contact .row3 .lbl.tv{flex:0 0 auto;width:auto;max-width:none;display:inline-block;align-self:center;padding:1px 6px;font-size:10.5px;line-height:1.5;border-radius:5px;font-weight:600}
+.lbl.tv.trip{background:#F0F9FF;color:#075985;font-weight:500}
+.lbl.tv.new{background:#E0E7FF;color:#3730A3}.lbl.tv.warn{background:#FEF3C7;color:#92400E}.lbl.tv.pay{background:#FCE7F3;color:#9D174D}
+.lbl.tv.ok{background:#DCFCE7;color:#166534}.lbl.tv.done{background:#CCFBF1;color:#115E59}.lbl.tv.bad{background:#FEE2E2;color:#991B1B}
+.lbl.tv.alert{background:#FFF1F2;color:#BE123C}
+#tvStrip{background:#fff;border-bottom:1px solid var(--line);padding:9px 14px 10px;flex:none;font-size:12.5px}
+#tvStrip .top{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap}
+#tvStrip .k{font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+#tvStrip .v{font-size:13.5px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+#tvStrip .v.win-ok{color:#0F766E}#tvStrip .v.win-low{color:#B45309}#tvStrip .v.win-closed{color:#BE123C}
+#tvStrip .acts{margin-left:auto;display:flex;gap:6px}
+#tvStrip .b{border:1px solid var(--line);background:#fff;border-radius:8px;padding:5px 10px;font-size:12px;font-weight:600;color:var(--ink);white-space:nowrap}
+#tvStrip .b.p{background:var(--wa);border-color:var(--wa);color:#fff}
+#tvStrip .b:hover{border-color:var(--wa)}
+#tvStrip .steps{display:flex;margin-top:9px}
+#tvStrip .stp{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;position:relative;font-size:10px;color:#94A3B8}
+#tvStrip .stp::before{content:"";position:absolute;top:4px;left:-50%;width:100%;height:2px;background:var(--line)}
+#tvStrip .stp:first-child::before{display:none}
+#tvStrip .stp i{width:10px;height:10px;border-radius:50%;background:#fff;border:2px solid #CBD5E1;position:relative;z-index:1}
+#tvStrip .stp.d{color:var(--muted)}#tvStrip .stp.d i{background:var(--wa);border-color:var(--wa)}#tvStrip .stp.d::before{background:var(--wa)}
+#tvStrip .stp.cur{color:var(--wa-dark);font-weight:600}
+#tvStrip .qa{display:flex;gap:6px;margin-top:9px;overflow-x:auto;scrollbar-width:none}
+#tvStrip .qa::-webkit-scrollbar{display:none}
+#tvStrip .qa button{border:1px solid var(--line);background:#fff;border-radius:18px;padding:4px 10px;font-size:12px;white-space:nowrap;color:#1E293B}
+#tvStrip .qa button:hover{border-color:var(--wa);color:var(--wa-dark);background:var(--wa-soft)}
+#tvStrip .muted{color:var(--muted)}
+@media(max-width:700px){#tvStrip .steps{display:none}#tvStrip .hide-s{display:none}}`;
+  document.head.appendChild(css);
+
+  /* ── list: trip chip + filters ── */
+  window.lvRowChip=l=>{
+    const b=primary(l); if(!b) return '';
+    const [lbl,cls]=ST[st(b)]||[st(b),'warn'], t=today();
+    const bits=[dest(b), short(dep(b)), pax(b)?pax(b)+' pax':''].filter(Boolean).join(' · ');
+    const alert=travelling(b,t)?['Travelling now','ok']
+      :(OPEN.includes(st(b))&&isDay(dep(b))&&dep(b)>=t&&dep(b)<=addDays(t,7)&&leadCases(l).some(c=>!caseDone(c)))?['Docs pending','alert']:null;
+    return `<span class="lbl tv trip" title="${e(dest(b))}${dep(b)?' · departs '+e(dep(b)):''}">✈ ${e(bits)}</span>`
+      +`<span class="lbl tv ${alert?alert[1]:cls}">${e(alert?alert[0]:lbl)}</span>`;
+  };
+  const has=(l,s)=>{ const b=primary(l); return !!b&&s.includes(st(b)); };
+  const FILTERS=[
+    ['','All chats',()=>true,''],
+    // Sales pipeline
+    ['request','New request',l=>has(l,['requested','contacted']),'sales'],
+    ['quoted','Quoted',l=>has(l,['quoted']),'sales'],
+    ['advance','Advance paid',l=>has(l,['advance_paid']),'sales'],
+    ['confirmed','Confirmed',l=>has(l,['confirmed']),'sales'],
+    ['none','No trip yet',l=>!primary(l),'sales'],
+    // Operations
+    ['docs','Visa / docs pending',l=>leadCases(l).some(c=>!caseDone(c)),'ops'],
+    ['balance','Balance due',l=>{ const b=primary(l); return !!b&&['advance_paid','confirmed'].includes(st(b))&&balance(b)>0; },'ops'],
+    ['soon','Departing in 7 days',l=>{ const b=primary(l), t=today(); return !!b&&OPEN.includes(st(b))&&isDay(dep(b))&&dep(b)>=t&&dep(b)<=addDays(t,7); },'ops'],
+    ['now','Travelling now',l=>{ const b=primary(l); return !!b&&travelling(b,today()); },'ops'],
+    ['done','Travelled',l=>has(l,['completed']),'ops'],
+  ];
+  let tvFilter='';
+  function setFilterFn(){ const f=FILTERS.find(x=>x[0]===tvFilter); window.lvListFilter=tvFilter&&f?f[2]:null; }
+  const allLeads=()=>(typeof leads!=='undefined'?leads:[]);
+  function paintRow(){
+    let row=document.getElementById('tvRow');
+    if(!row){
+      const after=document.querySelector('.search-wrap'); if(!after) return;
+      row=document.createElement('div'); row.id='tvRow'; row.className='tv-row'; row.setAttribute('aria-label','Trip filters');
+      after.insertAdjacentElement('afterend',row);
+      row.addEventListener('click',ev=>{
+        const b=ev.target.closest('button'); if(!b) return;
+        tvFilter=tvFilter===b.dataset.f?'':b.dataset.f; setFilterFn(); paintRow(); paintFolders();
+        try{ renderContacts(); }catch(_){}
+      });
+    }
+    const all=allLeads();
+    row.innerHTML=FILTERS.map(([k,lbl,fn])=>`<button type="button" data-f="${k}" class="${tvFilter===k?'on':''}">${e(lbl)}${k?` <b>${all.filter(fn).length}</b>`:''}</button>`).join('');
+  }
+
+  /* ── open chat: trip strip ── */
+  function windowLeft(lead){
+    let t=''; try{ t=lastCustomerAt(lead); }catch(_){ t=lead?.LastCustomerMsgAt||''; }
+    const ms=t?Date.parse(t):NaN; if(isNaN(ms)) return null;
+    return 24*3600000-(Date.now()-ms);
+  }
+  function windowHtml(lead){
+    let ig=false; try{ ig=isIg(lead); }catch(_){}
+    if(ig) return '';
+    const left=windowLeft(lead); if(left===null) return '';
+    const h=Math.floor(left/3600000), m=Math.floor(left%3600000/60000);
+    const [txt,cls]=left<=0?['Closed — template only','win-closed']:left<3*3600000?[`${h}h ${m}m left`,'win-low']:[`${h}h left`,'win-ok'];
+    return `<div class="hide-s" title="WhatsApp lets you send normal messages for 24 hours after the customer's last message"><div class="k">Reply window</div><div class="v ${cls}">${e(txt)}</div></div>`;
+  }
+  function strip(lead){
+    const top=document.querySelector('#main .chat-top'); if(!top) return;
+    let s=document.getElementById('tvStrip');
+    if(!s){ s=document.createElement('div'); s.id='tvStrip'; }
+    const anchor=document.getElementById('tvBotBar')||top;
+    if(s.previousElementSibling!==anchor) anchor.insertAdjacentElement('afterend',s);
+    const list=leadTrips(lead), b=primary(lead), t=today();
+    const travelled=list.filter(x=>st(x)==='completed').length;
+    const summary=list.length?`${list.length} trip${list.length===1?'':'s'}${travelled?` · ${travelled} travelled`:''}`:'No trips yet';
+    if(!b){
+      s.innerHTML=`<div class="top"><div><div class="k">Customer</div><div class="v">${e(summary)}</div></div>${windowHtml(lead)}
+        <div class="acts"><button class="b" data-a="itin">✨ Itinerary</button><button class="b p" data-a="new">＋ New trip</button></div></div>
+        <div class="qa"><button type="button" data-a="ask">Ask trip details</button><button type="button" data-a="itin">Send itinerary</button></div>`;
+    }else{
+      const cur=st(b), i=stepAt(cur), [lbl]=ST[cur]||[cur];
+      const dates=[short(dep(b)),short(ret(b))].filter(Boolean).join(' – ')||(b.travel_month?String(b.travel_month):'Dates not set');
+      const money1=price(b)?`${money(paid(b),b.currency)} / ${money(price(b),b.currency)}`:'Not quoted';
+      const steps=cur==='cancelled'?`<div class="muted" style="margin-top:6px">This trip was marked lost / cancelled${b.lost_reason?' — '+e(b.lost_reason):''}.</div>`
+        :`<div class="steps">${STEPS.map(([k,l],j)=>`<div class="stp${j<=i?' d':''}${j===i?' cur':''}"><i></i>${l}</div>`).join('')}</div>`;
+      const qa=[];
+      if(['requested','contacted'].includes(cur)) qa.push(['ask','Ask trip details'],['itin','Send itinerary']);
+      if(cur==='quoted') qa.push(['follow','Quote follow-up'],['itin','Send itinerary']);
+      if(['advance_paid','confirmed'].includes(cur)&&balance(b)>0) qa.push(['pay','Payment reminder']);
+      if(OPEN.includes(cur)&&cur!=='requested') qa.push(['docs','Request documents']);
+      if(OPEN.includes(cur)&&isDay(dep(b))&&dep(b)>=t&&dep(b)<=addDays(t,7)) qa.push(['pre','Pre-departure checklist']);
+      if(cur==='completed') qa.push(['review','Ask for review']);
+      if(leadCases(lead).some(c=>!caseDone(c))) qa.push(['visa','Visa update']);
+      s.innerHTML=`<div class="top">
+        <div><div class="k">Trip</div><div class="v">${e(dest(b))}</div></div>
+        <div><div class="k">Dates</div><div class="v">${e(dates)}</div></div>
+        <div class="hide-s"><div class="k">Travellers</div><div class="v">${pax(b)?e(pax(b)+' pax'):'—'}</div></div>
+        <div><div class="k">Paid / price</div><div class="v">${e(money1)}</div></div>
+        <div><div class="k">Status</div><div class="v">${e(lbl)}</div></div>
+        ${windowHtml(lead)}
+        <div class="acts"><button class="b" data-a="open">Open trip</button><button class="b p" data-a="new">＋ New trip</button></div></div>
+        ${steps}${qa.length?`<div class="qa">${qa.map(([k,l])=>`<button type="button" data-a="${k}">${e(l)}</button>`).join('')}</div>`:''}`;
+    }
+    s.onclick=ev=>{ const x=ev.target.closest('[data-a]'); if(x) act(x.dataset.a,lead,b); };
+  }
+  function fill(text){
+    const m=document.getElementById('msg'); if(!m){ try{ toast('Open a chat first'); }catch(_){} return; }
+    m.value=(m.value.trim()?m.value.replace(/\s+$/,'')+'\n':'')+text;
+    try{ grow(m); }catch(_){} try{ onType(); }catch(_){} try{ updateAction(); }catch(_){}
+    m.focus(); m.setSelectionRange(m.value.length,m.value.length);
+  }
+  const first=l=>String((typeof who==='function'?who(l):l?.Name)||'').trim().split(/\s+/)[0]||'there';
+  const reviewLink=()=>{ try{ return clientRecord?.review_link||''; }catch(_){ return ''; } };
+  function act(a,lead,b){
+    const d=b?dest(b):'', when=b&&isDay(dep(b))?short(dep(b)):'';
+    if(a==='open'){ goParent('openTrip',{tripId:b?.Id,leadId:lead?.Id}); return; }
+    if(a==='new'){ goParent('newTrip',{leadId:lead?.Id,name:lead?.Name||'',phone:lead?.Phone||''}); return; }
+    if(a==='itin'){ try{ openAiItin(); }catch(_){ try{ toast('AI Itinerary is not available on this account'); }catch(__){} } return; }
+    if(a==='visa'){ goParent('openTravel',{page:'tvvisa'}); return; }
+    if(a==='ask') fill(`Hi ${first(lead)} 😊 To plan your trip, could you share:\n• Destination\n• Travel dates\n• Number of adults and children (with ages)\n• Departing from\n• Budget and hotel category`);
+    else if(a==='follow') fill(`Hi ${first(lead)}, just checking on the quote for your ${d} trip${price(b)?` (${money(price(b),b.currency)})`:''}. Shall I go ahead and hold it for you? Happy to adjust anything 😊`);
+    else if(a==='pay') fill(`Hi ${first(lead)}, a balance of ${money(balance(b),b.currency)} is due for your ${d} trip${when?' on '+when:''}. Please let us know once it's paid so we can issue your tickets and vouchers ✅`);
+    else if(a==='docs') fill(`Hi ${first(lead)}, to complete your ${d} booking please share clear copies of:\n• Passport (front and back) for every traveller\n• A passport-size photo (white background)\nYou can send them right here 📎`);
+    else if(a==='pre') fill(`Hi ${first(lead)}, your ${d} trip starts${when?' on '+when:' soon'} ✈️ Quick checklist:\n• Passport and visa copies\n• Tickets and hotel vouchers (we'll send them here)\n• Reach the airport 3 hours early\nHave a wonderful trip! 😊`);
+    else if(a==='review') fill(`Welcome back ${first(lead)}! 😊 We hope you loved ${d}. Could you leave us a quick review?${reviewLink()?' '+reviewLink():''}`);
+  }
+  function goParent(type,data){
+    if(typeof embedded!=='undefined'&&embedded&&typeof toParent==='function'){ dirty=true; toParent(type,data); return; }
+    const tab=type==='openTravel'&&data.page==='tvvisa'?'visas':'bookings';
+    window.open(`travel-agency.html?client=${encodeURIComponent(clientId)}&tab=${tab}`,'_blank');
+    dirty=true;
+  }
+  // Back from Trips (the agent clicks into Chats again): pick up what was just saved there.
+  window.addEventListener('focus',()=>{ if(dirty){ dirty=false; load(true); } });
+
+  /* ── PC: full-width 4-column inbox (folders · chats · conversation · customer & trip) ── */
+  const WIDE=matchMedia('(min-width:1100px)');
+  const H=document.documentElement;
+  const isWide=()=>H.classList.contains('tv4');
+  const svg=d=>`<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const IC={
+    all:svg('<circle cx="9" cy="8" r="3.2"/><path d="M3 19c.6-3.2 3-5 6-5s5.4 1.8 6 5"/><circle cx="17" cy="9" r="2.4"/><path d="M16 14.2c2.6.2 4.3 1.8 4.9 4.8"/>'),
+    mine:svg('<circle cx="10" cy="8" r="3.4"/><path d="M3.5 19.5c.7-3.4 3.2-5.3 6.5-5.3"/><path d="M15 17.5l2 2 4-4"/>'),
+    unassigned:svg('<circle cx="10" cy="8" r="3.4"/><path d="M3.5 19.5c.7-3.4 3.2-5.3 6.5-5.3"/><path d="M16 15l5 5M21 15l-5 5"/>'),
+    unread:svg('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 6l8.5 7 8.5-7"/>'),
+    needs:svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 016 6v4"/>'),
+    pending:svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
+    snoozed:svg('<path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z"/>'),
+    resolved:svg('<circle cx="12" cy="12" r="8.5"/><path d="M8 12.3l2.7 2.7L16 9.7"/>'),
+    view:svg('<path d="M4 5h16l-6 7.5V19l-4-2v-4.5z"/>'),
+    request:svg('<path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 20h16"/>'),
+    quoted:svg('<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/><path d="M10 13h6M10 17h4"/>'),
+    advance:svg('<rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 9v.01M18 15v.01"/>'),
+    confirmed:svg('<circle cx="12" cy="12" r="8.5"/><path d="M8 12.3l2.7 2.7L16 9.7"/>'),
+    none:svg('<path d="M4 6h16v10H8l-4 4z"/>'),
+    docs:svg('<rect x="5" y="3" width="14" height="18" rx="2"/><circle cx="12" cy="10" r="2.6"/><path d="M8.5 17c.6-1.8 1.9-2.7 3.5-2.7s2.9.9 3.5 2.7"/>'),
+    balance:svg('<circle cx="12" cy="12" r="8.5"/><path d="M14.8 9.2c-.5-.9-1.5-1.4-2.8-1.4-1.6 0-2.8.8-2.8 2s1.1 1.7 2.8 2.1 2.8.9 2.8 2.1-1.2 2-2.8 2c-1.4 0-2.5-.6-2.9-1.6M12 6v1.8M12 16.2V18"/>'),
+    soon:svg('<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M12 13v3l2 1"/>'),
+    now:svg('<path d="M2.5 16.5l19-7.5-3-2-6 2.3-6-3.3-2 1 4.5 4L5 13.5 3 12.5l-.5 1z"/><path d="M3 20h18"/>'),
+    done:svg('<path d="M3 12l4 4L17 6"/><path d="M11 16l2 2 8-8"/>'),
+    search:svg('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>'),
+    filter:svg('<path d="M4 5h16l-6 7.5V19l-4-2v-4.5z"/>'),
+    plane:svg('<path d="M2.5 13.5l19-7-2.5-2-6.5 2.5-6-3-2 1 4.5 4-4.5 1.8-2-1z"/><path d="M12 15v5M9.5 20h5"/>'),
+    refresh:svg('<path d="M20 11a8 8 0 10-2.3 6.2"/><path d="M20 4v7h-7"/>'),
+    menu:svg('<path d="M4 7h16M4 12h16M4 17h16"/>'),
+    bot:svg('<rect x="4.5" y="8" width="15" height="11" rx="3"/><path d="M12 4.5V8"/><circle cx="9.3" cy="13.3" r="1.1"/><circle cx="14.7" cy="13.3" r="1.1"/>'),
+  };
+  const FOLDER_NAME={all:'All',mine:'My inbox',unassigned:'Unassigned',unread:'Unread',needs:'Needs you',pending:'Pending',snoozed:'Snoozed',resolved:'Resolved'};
+  css.textContent+=`
+html.tv4 #app{grid-template-columns:224px minmax(300px,360px) minmax(0,1fr)!important;max-width:none!important;box-shadow:none}
+html.tv4 #filters,html.tv4 #tvRow,html.tv4 .side-top{display:none!important}
+html.tv4 .sidebar .search-wrap{display:none}html.tv4.tv-search .sidebar .search-wrap{display:flex}
+#tvFolders{display:none}
+html.tv4 #tvFolders{display:flex;flex-direction:column;min-height:0;overflow:auto;background:#fff;border-right:1px solid var(--line);padding:8px 8px 16px;font-size:13.5px}
+#tvFolders .fh{display:flex;align-items:center;gap:8px;padding:4px 6px 10px;border-bottom:1px solid var(--line);margin-bottom:8px}
+#tvFolders .fh b{font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#tvFolders .ib{width:32px;height:32px;display:grid;place-items:center;border:0;background:none;border-radius:8px;color:var(--muted);flex:none}
+#tvFolders .ib:hover{background:var(--wa-soft);color:var(--wa-dark)}
+#tvFolders .fd{display:flex;align-items:center;gap:10px;width:100%;border:0;background:none;border-radius:8px;padding:7px 10px;color:#1E293B;text-align:left}
+#tvFolders .fd:hover{background:#F0FDFA}
+#tvFolders .fd.on{background:var(--wa-soft);color:var(--wa-dark);font-weight:600}
+#tvFolders .fd .ic{width:18px;display:grid;place-items:center;color:var(--muted);flex:none}
+#tvFolders .fd.on .ic{color:var(--wa-dark)}
+#tvFolders .fd .t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#tvFolders .fd .n{font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+#tvFolders .fd .n.hot{background:var(--wa);color:#fff;border-radius:10px;padding:0 6px;font-weight:600}
+#tvFolders .fd .n.red{background:#E11D48;color:#fff;border-radius:10px;padding:0 6px;font-weight:600}
+#tvFolders .sec{margin:14px 10px 4px;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:#94A3B8;font-weight:600}
+#tvListHead{display:none}
+html.tv4 #tvListHead{display:flex;align-items:center;gap:6px;height:52px;padding:0 10px 0 12px;border-bottom:1px solid var(--line);background:#fff;flex:none}
+#tvListHead .seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+#tvListHead .seg button{border:0;background:#fff;padding:5px 13px;font-size:12.5px;color:var(--muted)}
+#tvListHead .seg button+button{border-left:1px solid var(--line)}
+#tvListHead .seg button.on{background:var(--wa-soft);color:var(--wa-dark);font-weight:600}
+#tvListHead .sp{flex:1}
+#tvListHead .ib{width:34px;height:34px;display:grid;place-items:center;border:0;background:none;border-radius:8px;color:#475569;position:relative}
+#tvListHead .ib:hover,#tvListHead .ib.on{background:var(--wa-soft);color:var(--wa-dark)}
+#tvListHead .ib .dot{position:absolute;top:6px;right:6px;width:7px;height:7px;border-radius:50%;background:var(--wa)}
+#tvBotBar{display:flex;align-items:center;justify-content:center;gap:10px;background:var(--wa-soft);color:var(--wa-dark);font-size:12px;font-weight:600;padding:4px 12px;flex:none;border-bottom:1px solid var(--line)}
+#tvBotBar button{border:1px solid var(--wa);background:#fff;color:var(--wa-dark);border-radius:14px;padding:2px 10px;font-size:11.5px;font-weight:600}
+#tvBotBar button:hover{background:var(--wa);color:#fff}
+html.tv4 .main:has(#infoPanel:not(.hidden)){padding-right:320px}
+html.tv4 .info-panel{top:0!important;width:320px;box-shadow:none;z-index:30}
+html.tv4 #infoClose{display:none}
+html.tv4 .main:has(#infoPanel:not(.hidden)) .to-bottom{right:340px}
+.tv-prof{display:flex;gap:12px;align-items:center;padding:16px;border-bottom:1px solid var(--line)}
+.tv-prof .av{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--wa);color:#fff;font-size:17px;font-weight:700;flex:none}
+.tv-prof b{display:block;font-size:15px}.tv-prof small{display:block;color:var(--muted);font-size:12.5px;margin-top:1px}
+.info-panel .tv-sec{display:flex;align-items:center;justify-content:space-between;margin:16px 16px 6px}
+.info-panel .tv-sec h4{margin:0}
+.info-panel .tv-sec a{font-size:12px;color:var(--wa-dark);cursor:pointer;font-weight:600}
+.tv-kv{display:grid;grid-template-columns:96px 1fr;gap:5px 10px;margin:0 16px;font-size:12.5px}
+.tv-kv span{color:var(--muted)}.tv-kv b{font-weight:500;overflow:hidden;text-overflow:ellipsis}
+.tv-trip{display:block;width:calc(100% - 32px);margin:5px 16px;text-align:left;border:1px solid var(--line);border-radius:10px;background:#fff;padding:9px 11px;font-size:12.5px}
+.tv-trip:hover{border-color:var(--wa)}
+.tv-trip .r{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.tv-trip .r+.r{margin-top:4px;color:var(--muted);font-size:11.5px}
+.tv-trip .num{font-variant-numeric:tabular-nums}
+.tv-bar{height:6px;border-radius:4px;background:#E2E8F0;margin-top:6px;overflow:hidden}.tv-bar i{display:block;height:100%;background:var(--wa)}
+.tv-case{display:flex;justify-content:space-between;gap:8px;margin:4px 16px;font-size:12.5px;padding:7px 10px;border-radius:8px;background:#F8FAFC}
+.tv-tags{display:flex;flex-wrap:wrap;gap:6px;margin:0 16px}
+.tv-tags span{border:1px solid var(--line);border-radius:6px;padding:3px 8px;font-size:12px;background:#F8FAFC}
+.tv-none{margin:0 16px;color:var(--muted);font-size:12.5px}
+#tvMenuBtn{flex:none}
+#tvMenu{position:absolute;bottom:calc(100% + 6px);left:8px;z-index:40;min-width:230px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 34px rgba(15,23,42,.16);padding:6px}
+#tvMenu button{display:flex;gap:10px;align-items:center;width:100%;border:0;background:none;text-align:left;border-radius:8px;padding:8px 10px;font-size:13.5px;color:#1E293B}
+#tvMenu button:hover{background:var(--wa-soft);color:var(--wa-dark)}
+#tvMenu button span{width:20px;text-align:center}`;
+
+  // Folders mirror the list's own filter pills (same counts, same staff rules), so nothing is counted twice.
+  function inboxPills(){
+    return [...document.querySelectorAll('#filters .pill')].map(b=>{
+      const m=/setFilter\('([^']+)'\)|applyView\((\d+)\)/.exec(b.getAttribute('onclick')||'');
+      if(!m) return null;
+      const n=b.querySelector('.n')?.textContent||'';
+      return m[1]?{k:m[1],name:FOLDER_NAME[m[1]]||b.firstChild?.textContent||m[1],n,on:b.classList.contains('active')&&!tvFilter}
+        :{view:+m[2],name:b.textContent,n:'',on:b.classList.contains('active')};
+    }).filter(Boolean);
+  }
+  function paintFolders(){
+    if(!isWide()) return;
+    const app=document.getElementById('app'); if(!app) return;
+    let f=document.getElementById('tvFolders');
+    if(!f){
+      f=document.createElement('nav'); f.id='tvFolders'; f.setAttribute('aria-label','Inbox folders');
+      app.insertBefore(f,app.firstChild);
+      f.addEventListener('click',ev=>{
+        const b=ev.target.closest('button'); if(!b) return;
+        if(b.dataset.menu!==undefined){ if(typeof toParent==='function') toParent('menu'); return; }
+        if(b.dataset.k){ tvFilter=''; setFilterFn(); try{ if(customView) customView=null; }catch(_){} try{ setFilter(b.dataset.k); }catch(_){} }
+        else if(b.dataset.view){ tvFilter=''; setFilterFn(); try{ applyView(+b.dataset.view); }catch(_){} }
+        else if(b.dataset.s!==undefined){ tvFilter=tvFilter===b.dataset.s?'':b.dataset.s; setFilterFn(); try{ setFilter('all'); }catch(_){ try{ renderContacts(); }catch(__){} } }
+        paintFolders(); paintRow();
+      });
+    }
+    const ORDER=['all','mine','unassigned','unread','needs','pending','snoozed','resolved'], rank=k=>{ const i=ORDER.indexOf(k); return i<0?99:i; };
+    const pills=inboxPills().sort((a,b)=>(a.k&&b.k)?rank(a.k)-rank(b.k):0), all=allLeads();
+    let name='Travel chats'; try{ name=String(clientRecord?.business_name||'').trim()||clientRecord?.client_name||name; }catch(_){}
+    // Counts that need someone get a filled badge; the rest stay quiet.
+    const HOT={needs:'hot',unread:'hot',request:'hot',docs:'red',balance:'red',soon:'hot'};
+    const fd=(attr,ic,t,n,on,hot)=>`<button type="button" class="fd${on?' on':''}" ${attr}><span class="ic">${ic}</span><span class="t">${e(t)}</span><span class="n${hot&&+n>0?' '+hot:''}">${e(n)}</span></button>`;
+    const group=g=>FILTERS.filter(x=>x[3]===g).map(([k,l,fn])=>fd(`data-s="${k}"`,IC[k]||IC.view,l,all.filter(fn).length,tvFilter===k,HOT[k])).join('');
+    f.innerHTML=`<div class="fh">${typeof embedded!=='undefined'&&embedded?`<button type="button" class="ib" data-menu title="Menu" aria-label="Menu">${IC.menu}</button>`:''}<b title="${e(name)}">${e(name)}</b></div>`
+      +pills.filter(p=>p.k).map(p=>fd(`data-k="${e(p.k)}"`,IC[p.k]||IC.all,p.name,p.n,p.on,HOT[p.k])).join('')
+      +`<div class="sec">Sales pipeline</div>`+group('sales')
+      +`<div class="sec">Operations</div>`+group('ops')
+      +(pills.some(p=>p.view)?`<div class="sec">Saved filters</div>`+pills.filter(p=>p.view).map(p=>fd(`data-view="${p.view}"`,IC.view,p.name,'',p.on)).join(''):'');
+  }
+  function paintListHead(){
+    if(!isWide()) return;
+    const side=document.getElementById('sidebar'); if(!side) return;
+    let h=document.getElementById('tvListHead');
+    if(!h){
+      h=document.createElement('div'); h.id='tvListHead';
+      side.insertBefore(h,side.firstChild);
+      h.addEventListener('click',ev=>{
+        const b=ev.target.closest('button'); if(!b) return;
+        const a=b.dataset.a;
+        if(a==='human'||a==='bot'){ try{ setHandler(a); }catch(_){} }
+        else if(a==='search'){ const on=!H.classList.contains('tv-search'); H.classList.toggle('tv-search',on); const q=document.getElementById('search'); if(on) q?.focus(); else if(q&&q.value){ q.value=''; try{ renderContacts(); }catch(_){} } }
+        else if(a==='filter'){ try{ toggleFilterPanel(); }catch(_){} }
+        else if(a==='trip'){ goParent('newTrip',{}); }
+        else if(a==='refresh'){ try{ refreshAll(); }catch(_){} load(true); }
+        paintListHead();
+      });
+    }
+    let hf=''; try{ hf=handlerFilter; }catch(_){}
+    const fl=!!document.querySelector('#fltCount:not(.hidden)');
+    h.innerHTML=`<div class="seg" role="group" aria-label="Handled by"><button type="button" data-a="human" class="${hf==='human'?'on':''}">Human</button><button type="button" data-a="bot" class="${hf==='bot'?'on':''}">Bot</button></div><span class="sp"></span>
+      <button type="button" class="ib${H.classList.contains('tv-search')?' on':''}" data-a="search" title="Search" aria-label="Search chats">${IC.search}</button>
+      <button type="button" class="ib" data-a="trip" title="New trip" aria-label="New trip">${IC.plane}</button>
+      <button type="button" class="ib" data-a="filter" title="Filters" aria-label="Filters">${IC.filter}${fl?'<i class="dot"></i>':''}</button>
+      <button type="button" class="ib" data-a="refresh" title="Refresh" aria-label="Refresh">${IC.refresh}</button>`;
+  }
+  // A slim "bot is replying" line with Take over; gone once a person takes over (Chats' own bar shows then).
+  function paintBotBar(){
+    const l=typeof current!=='undefined'?current:null, top=document.querySelector('#main .chat-top');
+    let b=document.getElementById('tvBotBar');
+    let human=true; try{ human=!l||takenOver(l)||(typeof isPersonal==='function'&&isPersonal(l)); }catch(_){}
+    if(!top||human){ b?.remove(); return; }
+    if(!b){ b=document.createElement('div'); b.id='tvBotBar'; }
+    if(b.previousElementSibling!==top) top.insertAdjacentElement('afterend',b);
+    b.innerHTML=`${IC.bot}<span>The bot is replying</span><button type="button" title="Take over from the bot">Take over</button>`;
+    b.querySelector('button').onclick=()=>{ try{ toggleHandover(); }catch(_){} };
+    const s=document.getElementById('tvStrip'); if(s&&s.previousElementSibling!==b) b.insertAdjacentElement('afterend',s);
+  }
+  // ☰ in the reply box: the travel actions in one place.
+  function paintComposerMenu(lead){
+    const wrap=document.getElementById('inputWrap'); if(!wrap||document.getElementById('tvMenuBtn')) return;
+    const btn=document.createElement('button');
+    btn.type='button'; btn.id='tvMenuBtn'; btn.className='icon-btn'; btn.title='Travel actions'; btn.setAttribute('aria-label','Travel actions'); btn.innerHTML=IC.menu;
+    wrap.insertBefore(btn,wrap.firstChild);
+    btn.onclick=ev=>{
+      ev.stopPropagation();
+      const old=document.getElementById('tvMenu'); if(old){ old.remove(); return; }
+      const m=document.createElement('div'); m.id='tvMenu'; m.setAttribute('role','menu');
+      const items=[['tpl','📋','Template message'],['itin','✨','AI itinerary / packages'],['trip','✈️','New trip / quote'],['docs','🛂','Request documents'],
+        ['emoji','🙂','Insert emoji'],['saved','💬','Insert saved reply'],['note','📝','Internal note']];
+      m.innerHTML=items.map(([k,i,t])=>`<button type="button" role="menuitem" data-m="${k}"><span>${i}</span>${t}</button>`).join('');
+      (document.getElementById('composer')||wrap).appendChild(m);
+      m.onclick=e2=>{
+        const b=e2.target.closest('[data-m]'); if(!b) return; e2.stopPropagation(); m.remove();
+        const k=b.dataset.m, cur=typeof current!=='undefined'&&current?current:lead;
+        if(k==='tpl'){ try{ openTemplates(); }catch(_){} }
+        else if(k==='itin') act('itin',cur,primary(cur));
+        else if(k==='trip') act('new',cur,primary(cur));
+        else if(k==='docs') act('docs',cur,primary(cur)||{destination:'trip'});
+        else if(k==='emoji'){ try{ togglePanel('emojiPanel'); }catch(_){} }
+        else if(k==='saved'){ const x=document.getElementById('msg'); if(x){ if(!x.value.startsWith('/')) x.value='/'+x.value; x.focus(); try{ onType(); }catch(_){} } }
+        else if(k==='note'){ try{ setComposeMode('note'); }catch(_){} }
+      };
+      setTimeout(()=>document.addEventListener('click',function off(e3){ if(!m.contains(e3.target)){ m.remove(); document.removeEventListener('click',off); } }),0);
+    };
+  }
+  // Customer column: a compact profile, the trip, every trip with payment progress, visa cases and
+  // tags — above Chats' own details and the 🧳 Travellers panel.
+  function paintInfoExtras(){
+    const p=document.getElementById('infoPanel'), l=typeof current!=='undefined'?current:null;
+    if(!p||!l||p.classList.contains('hidden')) return;
+    p.querySelector('.tv-extra')?.remove();
+    const list=leadTrips(l), b=primary(l), cs=leadCases(l), nm=(typeof who==='function'?who(l):l.Name)||'Customer';
+    let ig=false; try{ ig=isIg(l); }catch(_){}
+    const ini=(typeof initials==='function'?initials(l):nm.charAt(0))||'?';
+    let tags=[]; try{ tags=labelsOf(l); }catch(_){}
+    const kv=(k,v)=>v?`<span>${e(k)}</span><b title="${e(v)}">${e(v)}</b>`:'';
+    const tripBox=b?`<div class="tv-kv">${kv('Destination',dest(b))}${kv('Dates',[short(dep(b)),short(ret(b))].filter(Boolean).join(' – ')||String(b.travel_month||''))}
+        ${kv('Travellers',num(b.adults)?`${num(b.adults)} adult${num(b.adults)===1?'':'s'}${num(b.children)?` + ${num(b.children)} child${num(b.children)===1?'':'ren'}`:''}`:pax(b)?pax(b)+' pax':'')}
+        ${kv('From',b.departure_city)}${kv('Service',b.service)}${kv('Status',(ST[st(b)]||[st(b)])[0])}</div>`
+      :'<div class="tv-none">No trip yet — ask for destination, dates and travellers.</div>';
+    const html=`<div class="tv-prof"><div class="av">${e(ini)}</div><div><b>${e(nm)}</b><small>${e(ig?'Instagram':(l.Phone?'+'+String(l.Phone).replace(/^\+/,''):'WhatsApp'))}</small></div></div>
+      <div class="tv-sec"><h4>Trip</h4><a data-c="new">＋ New trip</a></div>${tripBox}
+      <div class="tv-sec"><h4>Trips &amp; payments (${list.length})</h4></div>
+      ${list.length?list.slice(0,5).map(x=>{ const [lbl,cls]=ST[st(x)]||[st(x),'warn'], pr=price(x), pd=paid(x);
+        return `<button type="button" class="tv-trip" data-t="${e(x.Id)}"><div class="r"><b>${e(dest(x))}</b><span class="lbl tv ${cls}">${e(lbl)}</span></div>
+          <div class="r"><span>${e(short(dep(x))||String(x.travel_month||'No date'))}${pax(x)?' · '+pax(x)+' pax':''}</span><b class="num" style="color:var(--ink)">${pr?e(money(pr,x.currency)):'Not quoted'}</b></div>
+          ${pr?`<div class="tv-bar" title="Paid ${e(money(pd,x.currency))} of ${e(money(pr,x.currency))}"><i style="width:${Math.min(100,Math.round(pd/pr*100))}%"></i></div><div class="r"><span>Paid ${e(money(pd,x.currency))}</span><span class="num">${balance(x)>0?'Due '+e(money(balance(x),x.currency)):'Fully paid ✓'}</span></div>`:''}</button>`; }).join('')
+        :'<div class="tv-none">No trips yet</div>'}
+      <div class="tv-sec"><h4>Visa &amp; documents (${cs.length})</h4><a data-c="visa">Open Visa</a></div>
+      ${cs.length?cs.slice(0,4).map(c=>`<div class="tv-case"><span>${e(c.type||'Case')}${c.ref_no?' · '+e(c.ref_no):''}</span><b style="color:${caseDone(c)?'#166534':'#B45309'};font-weight:600">${e(c.status||c.stage||'Open')}</b></div>`).join('')
+        :'<div class="tv-none">No visa cases</div>'}
+      <div class="tv-sec"><h4>Tags (${tags.length})</h4><a data-c="tag">Add new</a></div>
+      ${tags.length?`<div class="tv-tags">${tags.map(t=>`<span>${e(t)}</span>`).join('')}</div>`:'<div class="tv-none">No tags</div>'}`;
+    const head=p.querySelector('.info-head');
+    const box=document.createElement('div'); box.className='tv-extra'; box.innerHTML=html;
+    if(head) head.insertAdjacentElement('afterend',box); else p.insertBefore(box,p.firstChild);
+    box.onclick=ev=>{
+      const t=ev.target.closest('[data-t]'); if(t){ goParent('openTrip',{tripId:t.dataset.t,leadId:l.Id}); return; }
+      const c=ev.target.closest('[data-c]'); if(!c) return;
+      if(c.dataset.c==='new') act('new',l,b);
+      else if(c.dataset.c==='visa') act('visa',l,b);
+      else if(c.dataset.c==='tag'){ try{ openLabelPicker(c); }catch(_){} }
+    };
+  }
+  function wrapGlobal(name,after){
+    const fn=window[name]; if(typeof fn!=='function'||fn.__tv) return;
+    const w=function(){ const r=fn.apply(this,arguments); try{ after(); }catch(_){} return r; };
+    w.__tv=true; window[name]=w;
+  }
+  function setWide(){
+    const on=WIDE.matches;
+    H.classList.toggle('tv4',on);
+    if(on){ paintFolders(); paintListHead(); try{ if(typeof current!=='undefined'&&current) toggleInfo(true); }catch(_){} }
+  }
+
+  /* ── wiring ── */
+  window.lvOnThread=lead=>{
+    strip(lead); paintBotBar(); paintComposerMenu(lead);
+    if(isWide()){ try{ toggleInfo(true); }catch(_){} }
+  };
+  function repaint(){
+    paintRow(); paintFolders();
+    try{ renderContacts(); }catch(_){}
+    try{ if(typeof current!=='undefined'&&current){ strip(current); paintInfoExtras(); } }catch(_){}
+  }
+  const ready=()=>{
+    wrapGlobal('renderFilters',()=>{ paintFolders(); paintListHead(); });
+    wrapGlobal('renderHeaderCtl',paintBotBar);
+    wrapGlobal('renderInfo',paintInfoExtras);
+    setWide(); WIDE.addEventListener?.('change',setWide);
+    paintRow(); load();
+  };
+  if(document.querySelector('.search-wrap')) ready(); else window.addEventListener('load',ready);
+  // The session (and so the Trips table ids) may arrive after this script: try again until it has.
+  let tries=0; const waitIds=setInterval(()=>{ if(at&&Date.now()-at<FRESH||++tries>30){ clearInterval(waitIds); return; } if(tableIds().bookings){ clearInterval(waitIds); load(); } },1000);
+  // The list re-renders often; keep the filter counts current without re-fetching.
+  let t=null; const obs=new MutationObserver(()=>{ clearTimeout(t); t=setTimeout(()=>{ paintRow(); paintFolders(); },400); });
+  const watch=()=>{ const el=document.getElementById('list'); if(el) obs.observe(el,{childList:true,subtree:true}); };
+  watch(); window.addEventListener('load',watch);
+  setInterval(()=>{ if(document.visibilityState==='visible') load(); },FRESH);
+  // Keep the reply-window countdown honest while a chat stays open.
+  setInterval(()=>{ try{ if(document.visibilityState==='visible'&&typeof current!=='undefined'&&current) strip(current); }catch(_){} },60000);
+  document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') load(); });
+})();

@@ -494,13 +494,14 @@ function tvOnNavigate(page){
     const f=$id('tvAccountsFrame');
     if(f && !f.getAttribute('src')) f.src=`travel-accounts.html?client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(sessionToken)}&embed=1`;
   }
-  else if(TV_AGENCY_PAGES[page]) renderAgency(TV_AGENCY_PAGES[page],_tvNextAction);
+  else if(TV_AGENCY_PAGES[page]) renderAgency(TV_AGENCY_PAGES[page],_tvNextAction,_tvNextOpen);
 }
 
 // Called at the end of dashboard.html's taLoad().
 function tvAfterTaLoad(){
   _tvTaLoadedAt=Date.now();
   if(clientRecord?.industry==='travel') tvCacheTa();
+  tvPushToChats();
   if(!$id('pageTravelhome')?.classList.contains('hidden')) renderTravelHome();
   if(!$id('pageDepartures')?.classList.contains('hidden')) renderDepartures();
 }
@@ -514,6 +515,24 @@ function tvRefreshTa(){
   taLoad().catch(()=>{});
 }
 
+// The Travel Inbox (chats.html?skin=travel, chats-travel.js) shows each chat's trip from the same
+// Trips rows: hand it the copy just loaded here, so Chats never fetches it a second time.
+function tvPushToChats(){
+  try{
+    const f=typeof _chatsFrame==='function'?_chatsFrame():null;
+    if(!f?.contentWindow||!/[?&]skin=travel\b/.test(f.getAttribute('src')||'')) return;
+    f.contentWindow.postMessage({source:'lv-dashboard', travel:{bookings:_taBookings}}, location.origin);
+  }catch(e){}
+}
+// From the Travel Inbox: open one trip in Trips, or a new trip pre-filled with the chat's customer.
+function tvOpenTrip(id, prefill){
+  if(!tvAgencyEnabled()){ if(typeof showToast==='function') showToast('Switch on the Travel Agency module to use Trips.'); return; }
+  const open=id?{id:String(id)}:{name:prefill?.name||'', phone:prefill?.phone||'', lead_id:prefill?.leadId||''};
+  _tvNextOpen=open;
+  navigate('tvtrips');
+  _tvNextOpen=null;
+}
+let _tvNextOpen=null;
 // Opens a travel-agency.html sub-page with its "+ New …" form already open.
 let _tvNextAction='';
 function tvNew(page){
