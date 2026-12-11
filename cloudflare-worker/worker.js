@@ -69,7 +69,7 @@ import {upOn} from './umrah-pro.js';
 import {TCRM_APP_SENDER,travelCrmOn,travelCrmTripsOn,travelCrmNumbers,travelCrmTripStatusProcessClient,travelCrmProcessEchoes,travelCrmSettingsView,travelCrmSettingsPatch,travelCrmDetect,travelCrmMergeDetection,travelCrmDetectHistory,travelCrmParseTrips} from './travel-crm.js';
 import {taAiItinerary} from './travel-ai-itinerary.js';
 import {hospAiList,HOSP_AI_BROCHURE_MAX,hospAiAgencyPriceHint,hospAiBrochurePhotoList,hospAiBrochurePdfName,hospAiPrice,hospAiPriceLine,hospAiPriceHint,HOSP_AI_PRICE_FOOTNOTE,hospAiParseId,hospAiAgencyProperty,hospAiAgencyRooms,hospAiItinerary,hospAiNights,hospAiDate,hospAiCheckOut,hospAiPhotos,hospAiStayPkg,hospAiStayFacts,hospAiPdfName,HOSP_AI_FOOTNOTE} from './hospitality-ai-itinerary.js';
-import {PC_IMAGE_FIELDS,PC_MEDIA_RESEND_WINDOW_MS,pcVideoLinkText,pcIsOn,pcCleanItem,pcPhotos,pcFindItemsInText,pcItemCard,pcItemCardMessages,pcItemSummary,pcWantsDetails,pcMediaPlan,pcContextBlock,pcTranscript,pcSelection,pcProposalDraft,pcCleanProposal,pcProposalTotals,pcProposalPdfName,pcBuildProposalPdf,pcCleanCustomer,pcProposalStatus,pcProposalRef,pcProposalValidUntil,PC_PROPOSAL_STATUSES,PC_PROPOSAL_TEMPLATE,pcProposalTemplateParams,pcProposalTemplateText,pcShareToken,pcIsPreviewBot} from './product-catalog.js';
+import {PC_IMAGE_FIELDS,PC_MEDIA_RESEND_WINDOW_MS,pcVideoLinkText,pcIsOn,pcCleanItem,pcPhotos,pcFindItemsInText,pcItemCard,pcItemCardMessages,pcItemSummary,pcWantsDetails,pcShortReply,PC_SHORT_REPLY_RULE,pcMediaPlan,pcContextBlock,pcTranscript,pcSelection,pcProposalDraft,pcCleanProposal,pcProposalTotals,pcProposalPdfName,pcBuildProposalPdf,pcCleanCustomer,pcProposalStatus,pcProposalRef,pcProposalValidUntil,PC_PROPOSAL_STATUSES,PC_PROPOSAL_TEMPLATE,pcProposalTemplateParams,pcProposalTemplateText,pcShareToken,pcIsPreviewBot} from './product-catalog.js';
 import {ppIsOn,PP_DOC_TYPES,PP_MAX_DOCS,ppCleanProfile,ppCleanDocument,ppDocStatus,ppRemindersDue,ppTravelCheck,ppNextOccurrence,ppAge,ppMask,ppFullName,ppPhoneKey,ppToday,ppDaysBetween,ppReminderMessage,ppDigestHtml} from './passenger-profiles.js';
 import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource,bcFindInventedContact,bcStripInvented,bcCorrection,bcContactCard,bcLogoForPages,bcLogoForPdf,bcIsContactRequest,bcContactAskOnly,bcContactReply} from './business-contacts.js';
 import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
@@ -33170,6 +33170,8 @@ BUTTONS — mandatory after EVERY reply:
   // 💬 Chat Style "Humo" (humo-style.js): short, friendly shop-staff texting — split into ≤5 short
   // messages by engineDeliverReply; ecommerce products go out as stacked photo cards (PRODUCTS: line).
   if(humoIsStyle(_botCfg)) sys+='\n\n'+humoRules({ecommerce:industry==='ecommerce'});
+  // General accounts (Products & Services): short, human lines — a summary first, details on ask.
+  else if(pcIsOn(c)) sys+='\n\n'+PC_SHORT_REPLY_RULE;
 
   // Real observed failure (Wellness Virtue): the previous turn ended "...Would you like to know
   // more about them?", the customer replied "yes", and the reply was essentially the SAME pitch
@@ -42290,6 +42292,12 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       if(humoIsStyle(c)){ const hx=humoExtractProducts(reply); _humoNames=hx.names; reply=humoCleanReply(hx.text); }
       const {text:cleanReply, options:replyOptions}=engineExtractReplyOptions(reply);
       reply=cleanReply;
+      // General accounts: the AI still wrote a paragraph → short lines, summary only unless asked.
+      if(pcIsOn(c) && !humoIsStyle(c) && !_bqHand && !_stuck?.handover){
+        const _lastBot=[...(state.activeHistory||state.history||[])].reverse().find(m=>m?.role==='assistant')?.content||'';
+        const r4=pcShortReply(reply, {wantsDetails:pcWantsDetails(userText, {lastReply:_lastBot})});
+        if(r4!==reply){ botTrace(c, 'pc_short_reply', {before:reply, after:r4}); reply=r4; }
+      }
       if(h3IsStyle(c)) reply=await hospH3GuardPrices(env, clientId, reply);
       if(rv1IsStyle(c)) reply=rv1StripPrices(reply, await taPropertiesForClient(env, clientId).catch(()=>[]));
       routing.reply=reply; sentText=reply;

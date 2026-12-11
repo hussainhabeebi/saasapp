@@ -2,7 +2,7 @@
 // its details card / media plan / AI context, and Chats → 📑 AI Proposal (prompt, parse, totals, PDF).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {pcIsOn,pcIsDriveLink,pcVideoLinkText,pcCleanItem,pcFindItemsInText,pcItemCard,pcItemSummary,pcWantsDetails,pcMediaPlan,pcContextBlock,pcPriceText,pcMoney,pcTranscript,pcSelection,
+import {pcIsOn,pcIsDriveLink,pcVideoLinkText,pcCleanItem,pcFindItemsInText,pcItemCard,pcItemSummary,pcWantsDetails,pcShortReply,PC_SHORT_REPLY_RULE,pcMediaPlan,pcContextBlock,pcPriceText,pcMoney,pcTranscript,pcSelection,
   pcProposalPrompt,pcParseProposal,pcProposalDraft,pcCleanProposal,pcProposalTotals,pcProposalPdfName,pcBuildProposalPdf,
   pcCleanCustomer,pcProposalStatus,pcProposalRef,pcProposalValidUntil} from './product-catalog.js';
 
@@ -277,4 +277,28 @@ test('first mention: a short human summary — short lines, top 3 highlights, no
 test('the full details go only when the customer asks for them', ()=>{
   for(const t of ['details','Send full details please','what are the features?','What is included?','whats not included','tell me more','more info']) assert.equal(pcWantsDetails(t), true, t);
   for(const t of ['hi','price of solar water heater?','ok thanks','book a demo','']) assert.equal(pcWantsDetails(t), false, t);
+});
+
+test('General accounts: a paragraph reply becomes a short summary in short lines', ()=>{
+  const para='We set up the CRM, WhatsApp API and AI agent for your agency. It answers enquiries in under a minute. It also qualifies leads, sends quotes and follows up automatically so your team only talks to hot leads. Would you like a demo?';
+  const r=pcShortReply(para);
+  assert.equal(r, 'We set up the CRM,\nWhatsApp API and AI agent\nfor your agency.\nIt answers enquiries in under a minute.\n\nWould you like a demo?');
+  for(const l of r.split('\n')) assert.ok(l.split(' ').length<=7, l);
+  // One long sentence → cut at its first clause, with an offer of more.
+  assert.equal(pcShortReply('Leadvyne is an AI sales desk that works around the clock: it answers every holiday enquiry on WhatsApp, Instagram and website chat in under 60 seconds.'),
+    'Leadvyne is an AI sales\ndesk that works around the clock.\n\nWant the full details? 😊');
+  // Already short → unchanged.
+  assert.equal(pcShortReply('Sure! Plans start at ₹899/month.\nWould you like a demo?'), 'Sure!\nPlans start at ₹899/month.\nWould you like a demo?');
+  // Asked for details → everything kept, list markers gone, still short lines; links never split.
+  const d=pcShortReply('**Highlights**\n• AI sales desk that works around the clock on WhatsApp and Instagram\n• Qualifies leads\n• See https://example.com/plans for every plan and price', {wantsDetails:true});
+  assert.match(d, /^Highlights\nAI sales desk that works\naround the clock on WhatsApp\nand Instagram\nQualifies leads\n/);
+  assert.match(d, /https:\/\/example\.com\/plans/);
+  assert.match(PC_SHORT_REPLY_RULE, /4–6 words/);
+});
+
+test('a plain yes to "Want the full details?" counts as asking for them', ()=>{
+  assert.equal(pcWantsDetails('yes', {lastReply:'Leadvyne is an AI sales desk.\n\nWant the full details? 😊'}), true);
+  assert.equal(pcWantsDetails('Yes please', {lastReply:'Want the full details? 😊'}), true);
+  assert.equal(pcWantsDetails('yes', {lastReply:'Would you like a demo?'}), false);
+  assert.equal(pcWantsDetails('yes'), false);
 });
