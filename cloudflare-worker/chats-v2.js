@@ -1175,6 +1175,9 @@ export function chatsV2TranscriptHtml(row, msgs, business){
 
 // ── Routes ──────────────────────────────────────────────────────────────────────────────────────
 
+// How long the bootstrap waits for the live inbox list (Chatwoot) before using the stored numbers.
+export const INBOXES_WAIT_MS=1500;
+
 async function ensureSynced(env, deps, cid, ctx){
   const st=await env.DB.prepare('SELECT backfilled_at, reconciled_at FROM chat_sync_state WHERE client_id=?').bind(Number(cid)).first().catch(()=>null);
   if(!st?.backfilled_at){ await chatsV2Backfill(env, deps, cid); return; }
@@ -1292,7 +1295,18 @@ export async function chatsV2HandleRoute(request, env, deps, url, ctx=null){
       // Connected inboxes (name + WhatsApp number) for the inbox tabs; channels hidden from this
       // user (Strict) are left out. Best-effort: a Chatwoot hiccup just hides the tabs.
       let inboxes=[];
-      try{ inboxes=deps.inboxes?(await deps.inboxes(env, c)||[]).filter(ib=>!acc.hidden?.includes(String(ib.id))):[]; }catch(e){ inboxes=[]; }
+      // Never hold Chats' first paint on a slow Chatwoot: after INBOXES_WAIT_MS answer with the numbers
+      // stored for the account and let the live call finish (and warm its cache) in the background.
+      try{
+        let list=[];
+        if(deps.inboxes){
+          const live=Promise.resolve(deps.inboxes(env, c)).catch(()=>null);
+          let timer; const late=new Promise(r=>{ timer=setTimeout(()=>r(undefined), INBOXES_WAIT_MS); });
+          list=await Promise.race([live, late]); clearTimeout(timer);
+          if(list===undefined){ if(ctx?.waitUntil) ctx.waitUntil(live); list=deps.inboxesQuick?deps.inboxesQuick(c):[]; }
+        }
+        inboxes=(list||[]).filter(ib=>!acc.hidden?.includes(String(ib.id)));
+      }catch(e){ inboxes=[]; }
       const data={me:{email:acc.me, staff:acc.staff, locked:acc.locked, categories:acc.categories||null, read_inboxes:acc.readInboxes||[]}, travel:c.industry==='travel', categories_custom:c.industry==='travel'?customCategories(c):[], agents:chatsV2Agents(c), labels, inboxes, canned:canned||[], settings,
         views:(views||[]).map(v=>({...v, filter:parse(v.filter, {all:[]})})), macros:(macros||[]).map(m=>({...m, ops:parse(m.ops, [])}))};
       const version=await hashOf(data);
