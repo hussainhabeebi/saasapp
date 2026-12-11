@@ -38570,6 +38570,25 @@ export function engineAppendAgentReply(convHistory, body, ts, {minEchoChars=20, 
 }
 function engineNormText(t){ return String(t||'').replace(/\s+/g,' ').trim().toLowerCase(); }
 export function engineIsStaffTurn(m){ return m?.by==='agent' || m?.by==='template'; }
+// A tapped button / list row arrives as its visible title only. Returns the value that option was
+// sent with, or '' when the text matches no recent bot menu (or title and value are the same).
+// Looks through the bot's last few menus, newest first — not just the very last history entry,
+// since a staff / automation echo or another bot message can be logged after the menu.
+// .normalize('NFC') on both sides: complex scripts (Malayalam) can round-trip through
+// WhatsApp/Chatwoot as a different code point sequence for the same visible text.
+export function engineTapResolve(history, text, {lookback=12, maxMenus=3}={}){
+  const tapped=String(text||'').trim().toLowerCase().normalize('NFC');
+  if(!tapped || !Array.isArray(history)) return '';
+  let menus=0;
+  for(let i=history.length-1; i>=0 && i>=history.length-lookback && menus<maxMenus; i--){
+    const m=history[i];
+    if(m?.role!=='assistant' || !Array.isArray(m.options) || !m.options.length) continue;
+    menus++;
+    const hit=m.options.find(o=>o && String(o.title||'').trim().toLowerCase().normalize('NFC')===tapped);
+    if(hit) return hit.value && String(hit.value)!==String(text) ? String(hit.value) : '';
+  }
+  return '';
+}
 // One "Recent Conversation" line for the reply prompts — staff and template turns are labelled so
 // the model knows who said them.
 export function engineHistoryLine(m){
@@ -38758,6 +38777,16 @@ async function engineV2HandleStaffMessage(env, c, clientId, body){
     const promises=await engineV2ExtractStaffPromises(env, c, text).catch(()=>[]);
     if(promises.length){ await ensureLeadsColumns(env, ['Customer Facts']); patch['Customer Facts']=engineMergeFactsJson(lead['Customer Facts'], promises); }
   }
+  // ConvHistory was read seconds ago (and an AI call ran since): a bot turn that finished in between
+  // — the customer's tap and the bot's answer to it — would be overwritten by that old copy, and
+  // the next turn asks the same question again. Append to the history as it is now instead.
+  const fresh=await engineLeadForChatwootBody(env, clientId, body, 'Id,ConvHistory').catch(()=>null);
+  if(fresh?.Id && fresh.ConvHistory!==lead.ConvHistory){
+    const now2=engineAppendAgentReply(fresh.ConvHistory, body, now, bpPrev?{minEchoChars:12, sentTexts:engineBpRecentSent(convId)}:{});
+    if(now2) patch.ConvHistory=JSON.stringify(now2.slice(-40));
+    else delete patch.ConvHistory;
+  }
+  if(Object.keys(patch).length<2) return;
   await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:patch});
 }
 
@@ -39552,22 +39581,15 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // titles is resolved HERE, deterministically, back to the fuller value that option was always
     // meant to carry — before detectOrderSignal/engineClassifyIntent below ever have to guess from
     // just the short title text. A no-op whenever title and value were already identical.
-    const lastTurn=state.history?.length?state.history[state.history.length-1]:null;
-    if(lastTurn?.role==='assistant' && Array.isArray(lastTurn.options) && lastTurn.options.length){
-      // .normalize('NFC') on both sides — real observed failure, Malayalam-language options
-      // specifically: a tap on a translated (engineLocalizeOptions) option never resolved, even
-      // though the exact same title was visibly, correctly displayed on screen. Complex scripts
-      // like Malayalam can represent the same visible text as different Unicode code point
-      // sequences (precomposed vs. decomposed conjuncts/vowel signs) — a plain string comparison
-      // sees those as different strings even though a person reading both sees identical text.
-      // English/Latin text has essentially no such ambiguity, so this was invisible until a
-      // non-Latin script round-tripped through Chatwoot/WhatsApp with a different normalization
-      // than what was stored. toLowerCase() is a no-op for Malayalam but still matters for other
-      // scripts this same comparison serves.
-      const tappedLower=(text||'').trim().toLowerCase().normalize('NFC');
-      const tappedOption=lastTurn.options.find(o=>o && String(o.title||'').trim().toLowerCase().normalize('NFC')===tappedLower);
-      if(tappedOption?.value && String(tappedOption.value)!==text) text=String(tappedOption.value);
-    }
+    // The buttons a tap answers are not always on the very last history entry: another message
+    // can be logged after the menu (a staff / automation echo, a PDF note, a second bot part).
+    // Real observed failure (Couplo, Dec 2026): a tap on "Affordable (₹650+)" stayed plain text,
+    // so the fabric step re-sent the same menu; the same miss left other bots re-asking a question
+    // the customer had just answered with a tap. engineTapResolve checks the latest bot menus,
+    // newest first. tappedTitle keeps what the customer actually saw (keyword PDFs match on it).
+    const tappedTitle=String(text||'').trim();
+    const tapResolved=engineTapResolve(state.history, text);
+    if(tapResolved) text=tapResolved;
     // 🧠 Smarter WhatsApp agent → emoji reactions: a plain "ok" / "thanks" / 👍 after a bot message
     // that asked nothing gets a 👍 or ❤️ reaction on the customer's message, not another text.
     if(_bpSmart.wa_reactions && state.channel!=='instagram' && mediaType==='text' && !isNewLead && c.bot_reply_disabled!=='Yes' && !engineAutoBotSilenced(c)){
@@ -39821,7 +39843,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     }
     // Leadvyne v2: a keyword in the customer's message (or voice note) sends its PDF brochure.
     if(engineV2On(c) && userText && !introAction)
-      state.keywordPdfsSent=await engineV2SendKeywordPdfs(env, c, clientId, phone, convId, name, userText);
+      state.keywordPdfsSent=await engineV2SendKeywordPdfs(env, c, clientId, phone, convId, name, tapResolved&&userText===tapResolved?tappedTitle:userText);
 
     // Open live-flight options: a pick ("option 1", "Book Option 2", "second one") must reach the
     // booking handler before Flowvyne, the greeting intro or the industry-flow AI can answer it —
@@ -40356,6 +40378,16 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       const _babyIsQuestion=/[?]/.test(userText)
         ||/^(?:what|how|when|where|why|is|are|can|do|does|will|tell|show|explain|describe|price|cost|about|info)/i.test(userText.trim())
         ||(!/^BABY_/i.test(userText.trim())&&userText.trim().split(/\s+/).length>5);
+      // The fabric buttons' own titles ("Affordable (₹650+)", "Premium (₹899+)", "Cancel ❌") count
+      // as the tap even when the title→value lookup found no menu in the history — otherwise the
+      // fabric step's fallback below re-sent the same menu for a tap on it (Couplo, Dec 2026).
+      const _bcTap=String(userText||'').replace(/\p{Extended_Pictographic}|\uFE0F/gu,'').trim().toLowerCase();
+      const _bcIsLabel=(label,word)=>_bcTap&&(_bcTap===String(label||'').replace(/\p{Extended_Pictographic}|\uFE0F/gu,'').trim().toLowerCase()||new RegExp(`^${word}(?:\\s*(?:range|\\(.*\\)|[-—–].*))?$`,'i').test(_bcTap));
+      if(state.stage==='baby_quality_select'){
+        if(_bcIsLabel(_bcMsg('affordable_label','Affordable (₹650+)'),'affordable')) userText='BABY_QUALITY_AFFORDABLE';
+        else if(_bcIsLabel(_bcMsg('premium_label','Premium (₹850+)'),'premium')) userText='BABY_QUALITY_PREMIUM';
+      }
+      if(_isBabyStage&&_bcIsLabel('Cancel','cancel')) userText='BABY_CANCEL';
       // CANCEL: any stage
       if(_isBabyStage&&/^BABY_CANCEL$/i.test(userText)){
         sentText=await engineLocalizeReply(env,c,_bcMsg('cancel_msg','No problem! Feel free to message us any time. 🌸'),replyLang);
