@@ -10,7 +10,7 @@ import {
   toWhatsApp, chatsV2Preview, chatsV2Kind, chatsV2LabelsKey, chatsV2FieldsFromLead, chatsV2Access, chatsV2CreatedVia,
   chatsV2Ready, chatsV2AfterInsert, chatsV2ApplyLeadPatch, chatsV2List, chatsV2Counts, chatsV2Thread,
   chatsV2Act, chatsV2Backfill, chatsV2Reconcile, chatsV2HandleRoute, chatsV2Ai, chatsV2CompileFilter, chatsV2RunScheduled,
-  chatsV2NextStatus, chatsV2MessageStatus, chatsV2PollStatuses, chatsV2NotesSorted,
+  chatsV2NextStatus, chatsV2MessageStatus, chatsV2PollStatuses, chatsV2NotesSorted, INBOXES_WAIT_MS,
 } from './chats-v2.js';
 
 function d1(db){
@@ -548,6 +548,24 @@ describe('sync and routes', ()=>{
     const s=await call('/chats/v2/search?q=yo', {who:'rahul'});
     assert.deepEqual(s.data.rows.map(r=>r.lead_id), []);
     assert.deepEqual((await call('/chats/v2/search?q=hel')).data.rows.map(r=>r.lead_id), [31]);
+  });
+  test('bootstrap never waits long on a slow Chatwoot: stored numbers now, the live call in the background', async()=>{
+    const waits=[], ctx={waitUntil:p=>waits.push(p)};
+    let release; const slow=new Promise(r=>{ release=r; });
+    const d={...deps(), inboxes:()=>slow.then(()=>[{id:'9', name:'Main', phone_number:'+971500000000'}]),
+      inboxesQuick:()=>[{id:'9', name:'', phone_number:'+971500000000'}]};
+    const req=new Request('https://w/chats/v2/bootstrap', {headers:{Authorization:'Bearer owner'}});
+    const t0=Date.now();
+    const data=await (await chatsV2HandleRoute(req, env, d, new URL(req.url), ctx)).json();
+    assert.ok(Date.now()-t0<INBOXES_WAIT_MS+800, 'answered without waiting for Chatwoot');
+    assert.deepEqual(data.inboxes.map(i=>i.id), ['9']);
+    assert.ok(waits.length>=1, 'the live call keeps running in the background');
+    release(); await Promise.all(waits);
+    // A quick Chatwoot is used as before.
+    const fast={...deps(), inboxes:async()=>[{id:'9', name:'Main', phone_number:'+971500000000'}]};
+    const req2=new Request('https://w/chats/v2/bootstrap', {headers:{Authorization:'Bearer owner'}});
+    const data2=await (await chatsV2HandleRoute(req2, env, fast, new URL(req2.url), ctx)).json();
+    assert.equal(data2.inboxes[0].name, 'Main');
   });
 });
 

@@ -100,17 +100,70 @@ export function mtnPkgId(p){ return String(p?.Id??p?.id??'').trim(); }
 // package's own name / destination words named ("kashmir agra" → Kashmir – Agra – Delhi, not
 // Kashmir), the full destination breaking a tie. null when nothing clear matches.
 export function mtnMatchPackage(packages,text){
+  return mtnScorePackages(packages,text)[0]?.p||null;
+}
+// How long the customer says the trip is, as nights: "11 days" → 10, "10 nights" / "10N" → 10,
+// "11 ദിവസം" → 10. 0 when not said.
+export function mtnNightsSaid(text){
+  const t=String(text||'').toLowerCase();
+  const n=/(\d{1,2})\s*(?:nights?|n\b|രാത്രി)/u.exec(t);
+  if(n) return Number(n[1]);
+  const d=/(\d{1,2})\s*(?:days?|d\b|ദിവസ)/u.exec(t);
+  return d&&Number(d[1])>1?Number(d[1])-1:0;
+}
+// Every package the text points at, best first: its name / destination words named (×5), the full
+// destination (+3), the trip length said matching the package's nights (+4).
+function mtnScorePackages(packages,text){
   const t=` ${norm(text)} `;
-  if(!t.trim()) return null;
-  let best=null,score=0;
+  if(!t.trim()) return [];
+  const nights=mtnNightsSaid(text);
+  const out=[];
   for(const p of packages||[]){
     const dest=norm(p?.destination);
     const words=[...new Set([...keyWords(p?.name),...keyWords(p?.destination)])];
     let s=words.filter(w=>t.includes(` ${w} `)).length*5;
     if(s&&dest&&t.includes(` ${dest} `)) s+=3;
-    if(s>score){score=s;best=p;}
+    if(s&&nights&&Number(p?.nights)===nights) s+=4;
+    if(s) out.push({p,s});
   }
-  return best;
+  return out.sort((a,b)=>b.s-a.s);
+}
+// The package the customer clearly means — as a person would read it — or null when it is still
+// open: only one package fits the places named, or the trip length / extra places said leave just
+// one ("kashmir 11 days" → Kashmir Group Tour; "kashmir" alone → still two Kashmir packages).
+export function mtnClearPackage(packages,text){
+  const all=mtnScorePackages(packages,text);
+  if(!all.length) return null;
+  if(all.length===1) return all[0].p;
+  return all[0].s>all[1].s&&(mtnNightsSaid(text)||all[0].s-all[1].s>=5)?all[0].p:null;
+}
+// An agency package (📦 Packages) that is the same trip as a built-in KMC one — the same place and
+// length, no other places in its name (e.g. "Kashmir", 10 nights) — is not offered twice: its
+// photos, video and PDF go on the built-in package and the duplicate is dropped.
+const MTN_MEDIA_FIELDS=['image_url','image_url_2','image_url_3','video_url','pdf_url'];
+export function mtnMergePackages(builtin,agency){
+  const out=(builtin||[]).map(b=>({...b}));
+  const rest=[];
+  for(const p of agency||[]){
+    const kw=[...new Set([...keyWords(p?.name),...keyWords(p?.destination)])];
+    const nights=Number(p?.nights)||0;
+    let same=kw.length?out.filter(b=>{
+      const bw=new Set([...keyWords(b.name),...keyWords(b.destination)]);
+      return kw.every(w=>bw.has(w))&&(!nights||Number(b.nights)===nights);
+    }):[];
+    if(same.length>1) same=same.filter(b=>norm(b.destination)===norm(p?.destination||p?.name));
+    if(same.length!==1){rest.push(p);continue;}
+    const b=same[0];
+    for(const f of MTN_MEDIA_FIELDS) if(!String(b[f]||'').trim()&&String(p?.[f]||'').trim()) b[f]=p[f];
+    b.mtn_alias_ids=[...(b.mtn_alias_ids||[]),mtnPkgId(p)];
+  }
+  return [...out,...rest];
+}
+// A package by id — also by the id of an agency package merged into it.
+export function mtnFindPackage(packages,id){
+  const k=String(id||'');
+  if(!k) return null;
+  return (packages||[]).find(p=>mtnPkgId(p)===k)||(packages||[]).find(p=>(p?.mtn_alias_ids||[]).includes(k))||null;
 }
 // Photos (up to MTN_MAX_PHOTOS) then the video — no formal captions: the chat around them talks.
 export function mtnMediaItems(p){
@@ -179,7 +232,7 @@ export function mtnDoneText(st,{knownName='',withItinerary=false}={}){
   const n=firstName(st?.name||knownName);
   const sum=[st.destination,st.date,mtnTravellersText(st),st.boarding,st.sharing&&`${st.sharing} sharing`].filter(Boolean).join(' · ');
   return `സൂപ്പർ${n?` ${n}`:''} 👍 എല്ലാ വിവരങ്ങളും കിട്ടി (${sum}).`
-    +(withItinerary?' ട്രിപ്പിന്റെ ഫുൾ itinerary താഴെ അയക്കുന്നുണ്ട്.':'')
+    +(withItinerary?' ട്രിപ്പിന്റെ ഫുൾ ഐറ്റിനററി താഴെ അയക്കുന്നുണ്ട്.':'')
     +' ലഭ്യതയും ബെസ്റ്റ് റേറ്റും നോക്കിയിട്ട് ഞങ്ങളുടെ ടീം ഉടനെ നിങ്ങളെ ബന്ധപ്പെടും 🙏';
 }
 
@@ -216,7 +269,7 @@ export function mtnReadPlain(text,{packages=[],step=''}={}){
 export function mtnApply(st,d={},{packages=[]}={}){
   const s={...mtnStart(),...st,mediaSent:[...(st?.mediaSent||[])]};
   const before=s.destination;
-  let pkg=d.pkgId?(packages||[]).find(p=>mtnPkgId(p)===String(d.pkgId)):null;
+  let pkg=d.pkgId?mtnFindPackage(packages,d.pkgId):null;
   if(!pkg&&d.destination) pkg=mtnMatchPackage(packages,d.destination);
   if(d.destination||pkg){
     s.destination=clip(pkg?.destination||d.destination||pkg?.name,60);
@@ -231,7 +284,7 @@ export function mtnApply(st,d={},{packages=[]}={}){
   if(d.sharing) s.sharing=clip(d.sharing,20);
   if(MTN_ROUTES.includes(d.route)) s.route=d.route;
   if(d.interest&&d.interest!=='unknown') s.interest=d.interest;
-  const cur=s.pkgId?(packages||[]).find(p=>mtnPkgId(p)===s.pkgId):null;
+  const cur=s.pkgId?mtnFindPackage(packages,s.pkgId):null;
   s.askBoarding=!!cur?.mtn_boarding;
   s.sharingOptions=Array.isArray(cur?.mtn_sharing)?[...cur.mtn_sharing]:[];
   return {state:s,newDestination:!!s.destination&&norm(s.destination)!==norm(before)};
@@ -240,11 +293,69 @@ export function mtnApply(st,d={},{packages=[]}={}){
 // ── AI ───────────────────────────────────────────────────────────────────────
 // Package knowledge for the prompt: the built-in knowledge (pkg.mtn_kb) of the package being
 // discussed, or of every built-in package while none is chosen yet, plus the shared rules.
-export function mtnPackageKnowledge(st,packages,{rules=''}={}){
+// The client's own itinerary for a package (lt_mtn_itineraries) is added to that package's
+// knowledge, so the AI's answers about the plan match what is sent at the end.
+export function mtnPackageKnowledge(st,packages,{rules='',itineraries=[]}={}){
   const withKb=(packages||[]).filter(p=>p?.mtn_kb);
-  if(!withKb.length) return '';
-  const cur=st?.pkgId?withKb.find(p=>mtnPkgId(p)===st.pkgId):null;
-  return [rules,...(cur?[cur]:withKb).map(p=>p.mtn_kb)].filter(Boolean).join('\n\n');
+  const cur=st?.pkgId?(packages||[]).find(p=>mtnPkgId(p)===st.pkgId):null;
+  const own=cur?mtnItineraryFor(cur,itineraries):'';
+  if(!withKb.length) return own?`CLIENT ITINERARY for ${clip(cur.name,80)}:\n${own}`:'';
+  const list=cur?.mtn_kb?[cur]:withKb;
+  return [rules,...list.map(p=>{
+    const it=mtnItineraryFor(p,itineraries);
+    return it?`${p.mtn_kb}\n\nCLIENT ITINERARY (day-wise plan):\n${it}`:p.mtn_kb;
+  })].filter(Boolean).join('\n\n');
+}
+
+// ── Client itineraries (Travel Settings → 🧭 Chat Style → Mountaineers → 📄 Itineraries) ──
+// lt_mtn_itineraries: [{key, name, text}] — key is a built-in package id (kmc_kashmir, kmc_kad) or
+// '' for one of the agency's own 📦 Packages, matched by name. Only these are ever sent: there is no
+// built-in or automatic itinerary in this style.
+export const MTN_ITIN_MAX=12, MTN_ITIN_TEXT_MAX=8000;
+export function mtnNormalizeItineraries(raw){
+  let list=raw;
+  if(typeof raw==='string'){ try{ list=JSON.parse(raw||'[]'); }catch(e){ list=[]; } }
+  const seen=new Set();
+  return (Array.isArray(list)?list:[]).map(x=>({
+    key:/^[a-z0-9_]{1,40}$/.test(String(x?.key||''))?String(x.key):'',
+    name:clip(x?.name,80),
+    // The heading sent on top of the itinerary (CRM: the box's title); '' = no heading.
+    title:clip(x?.title,120),
+    text:String(x?.text??'').replace(/\r/g,'').replace(/[ \t]+\n/g,'\n').replace(/\n{3,}/g,'\n\n').trim().slice(0,MTN_ITIN_TEXT_MAX),
+  })).filter(x=>x.text&&(x.key||x.name)).filter(x=>{
+    const k=x.key||`n:${norm(x.name)}`;
+    if(seen.has(k)) return false;
+    seen.add(k); return true;
+  }).slice(0,MTN_ITIN_MAX);
+}
+export function mtnItineraryFor(pkg,itineraries){
+  if(!pkg) return '';
+  const id=mtnPkgId(pkg),name=norm(pkg.name);
+  const hit=(itineraries||[]).find(x=>x.key&&x.key===id)||(itineraries||[]).find(x=>!x.key&&name&&norm(x.name)===name);
+  if(!hit) return '';
+  const title=clip(hit.title,120);
+  // The title goes on top in bold, unless the text already starts with it.
+  return title&&!norm(hit.text.split('\n')[0]).startsWith(norm(title))?`*${title}*\n\n${hit.text}`:hit.text;
+}
+// Malayalam check for the itinerary: at least 40% of its words are in Malayalam script (place
+// names, prices and dates in English are fine).
+export function mtnIsMalayalam(text){
+  // By words (Malayalam vowel signs are not letters): place and train names may stay in English.
+  const words=String(text||'').match(/[\p{L}\p{M}]+/gu)||[];
+  if(!words.length) return false;
+  const ml=words.filter(w=>/[\u0D00-\u0D7F]/.test(w)).length;
+  return ml/words.length>=0.4;
+}
+// An itinerary typed in English → Malayalam, keeping its layout and every fact.
+export function mtnTranslatePrompt(text){
+  return {
+    system:['Translate this travel itinerary into Malayalam (Malayalam script) for a customer on WhatsApp.',
+      '- Keep the same lines, day headings, order and layout (line breaks, *bold* markers, emojis).',
+      '- Keep every fact exactly: days, dates, prices, numbers, meal lists, inclusions and exclusions.',
+      '- Place names, train names (e.g. Vande Bharat) and package names may stay in English letters.',
+      '- Do not add, drop or summarise anything. Reply with the translated itinerary only.'].join('\n'),
+    user:String(text||''),
+  };
 }
 export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packages=[],packageKnowledge='',history=[],knownName='',today=new Date(),first=false}={}){
   const missing=mtnMissing(st,{knownName});
@@ -263,8 +374,14 @@ export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packa
     '- ONE short WhatsApp message: 1–3 short sentences (up to 4 when giving fares or a policy). It is sent exactly as you write it.',
     '- Always reply to what the customer just said: answer their question first, from the facts given here only (never invent prices, dates or inclusions; if you do not know, say the team will confirm).',
     '- Then ask exactly ONE relevant question to keep the chat going. Never two questions.',
+    '',
+    'UNDERSTAND LIKE A PERSON:',
+    '- Read what the customer means, not just the words: use every clue — trip length ("11 days" = 10 nights), places, month, price, and the question you just asked. Short answers ("kashmir", "first one", "athu mathi", "same", "yes") answer your last question.',
+    '- When you offered options and the customer repeats a word that fits one of them best, that is their choice: "kashmir" after "Kashmir Group Tour or Kashmir – Agra – Delhi?" means the Kashmir Group Tour; "agra" / "delhi" / "12 days" means Kashmir – Agra – Delhi. Take it and move on.',
+    '- Never ask the same question twice. If an answer is still a little unclear after you asked once, go with the most likely meaning, say it back in a few words (e.g. "ശരി, കാശ്മീർ ഗ്രൂപ്പ് ടൂർ 2027 👍") and ask the next thing — the customer will correct you if needed.',
+    '- Never offer two options that are the same trip; never apologise for not understanding.',
     '- Warm and natural, like a person texting. At most one emoji. No bullet points, lists, headings, bold, menus, options or "choose / select / reply with a number".',
-    '- Do not send the full itinerary or day-wise plan — a line or two of highlights is fine; the full itinerary is sent at the end.',
+    '- Do not send the full itinerary or day-wise plan — a line or two of highlights is fine; the client\'s full itinerary is sent at the end. Only use the CLIENT ITINERARY below for the day-wise plan; if there is none, say the team will share it.',
     '- If the customer sincerely asks whether they are talking to a bot, do not deny being an assistant: say you are the agency\'s assistant and the team is here too.',
     first
       ?'- THIS IS THE FIRST REPLY: start with the greeting written in the agency instructions above (in Malayalam). If they give no greeting, greet warmly in one short Malayalam line. If the customer already asked something, answer it too.'
@@ -274,6 +391,7 @@ export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packa
     `Still missing: ${missing.length?missing.join(', '):'nothing'}.`,
     st?.sharingOptions?.length?`Room-sharing options for this package: ${st.sharingOptions.join(', ')}.`:'',
     `Already known: ${Object.keys(have).length?JSON.stringify(have):'nothing yet'}.`,
+    !st?.pkgId&&Number(st?.pkgAsks)>0?`You have already asked which package ${st.pkgAsks===1?'once':`${st.pkgAsks} times`} — do not ask again: choose the package the customer most likely means and set package_id.`:'',
     knownName?`The customer's name is ${clip(knownName,40)} (do not ask for it).`:'',
     `Today is ${today.toISOString().slice(0,10)}.`,
     '',
@@ -284,7 +402,7 @@ export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packa
     'Answer with JSON only, no other text:',
     '{"reply":"one WhatsApp message","destination":"","package_id":"","date":"","adults":0,"kids":0,"kids_ages":"","route":"","boarding_station":"","room_sharing":"","name":"","interest":"unknown","send_media":false,"handover":false}',
     '- destination/date/adults/kids/kids_ages/boarding_station/room_sharing/name: only what THIS customer message gives (empty or 0 otherwise). date as the customer said it, e.g. "12 March" or "April". kids_ages like "4, 8". room_sharing one of the package\'s options.',
-    '- package_id: the id of the package the customer has clearly chosen. Leave it (and destination) empty while it is still unclear — e.g. "Kashmir" when more than one Kashmir package fits: ask which one.',
+    '- package_id: the id of the package the customer means. Leave it (and destination) empty only when it is really open — e.g. a first "Kashmir" with no other clue, when two Kashmir packages fit: then ask which one, once. After you have asked, pick the most likely one.',
     '- route: "kerala", "delhi" or "srinagar" when the customer says where the trip should start and end (Kerala-to-Kerala, Delhi-to-Delhi, Srinagar-to-Srinagar); empty otherwise.',
     '- interest: how interested the customer seems in booking — "high", "medium", "low" or "unknown".',
     '- send_media: true only when the customer asks for photos, pics or a video.',

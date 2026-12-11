@@ -349,7 +349,7 @@ test('Chat Style: Airindia 🤫 staff quiet hours save; 🤝 Partners: approve a
   expect(saved.lt_airindia_see_more).toBe(false);
 });
 
-test('Chat Style: Mountaineers — Malayalam, one message per reply, prompt greeting, itinerary at the end; previewed and saved', async ({ page }) => {
+test('Chat Style: Mountaineers — Malayalam, one message per reply, prompt greeting, client itineraries in Malayalam at the end; previewed and saved', async ({ page }) => {
   let saved = null;
   await page.route('**/*', async (route) => {
     const url = route.request().url();
@@ -374,13 +374,30 @@ test('Chat Style: Mountaineers — Malayalam, one message per reply, prompt gree
   await expect(page.locator('#flyPreview')).toContainText('ഏത് പാക്കേജിനെക്കുറിച്ചാണ് അറിയേണ്ടത്?');
   await expect(page.locator('#mtnKb')).toBeChecked();
   await expect(page.locator('#mtnOpts')).toContainText('Kashmir – Agra – Delhi Group Tour 2027');
-  await expect(page.locator('#flyPreview')).toContainText('📄 Full day-wise itinerary');
+  await expect(page.locator('#flyPreview')).toContainText('📄 Your itinerary for the package, in Malayalam');
+  // 📄 Itineraries: the client's own, sent in Malayalam — a box per KMC package, more rows for other packages.
+  await expect(page.locator('#mtnOpts')).toContainText('always in Malayalam');
+  await expect(page.locator('#mtnItins .mtnItinText')).toHaveCount(2);
+  // Each box has a title, the package name to start with, that can be changed (or emptied).
+  await expect(page.locator('#mtnItins .mtnItinTitle').first()).toHaveValue('Kashmir Group Tour 2027');
+  await page.locator('#mtnItins .mtnItinTitle').first().fill('കാശ്മീർ ഗ്രൂപ്പ് ടൂർ 2027 🏔️');
+  await page.locator('#mtnItins .mtnItinText').first().fill('ദിവസം 1 – കൊച്ചിയിൽ നിന്ന് ഡൽഹി');
+  await page.locator('#mtnItinAdd').click();
+  await page.locator('#mtnItins .mtnItinName').fill('Ladakh Bike Trip');
+  await page.locator('#mtnItins .mtnItinText').nth(2).fill('Day 1 – Leh arrival');
+  await page.locator('#mtnItinAdd').click();
+  await expect(page.locator('#mtnItins .mtnItinText')).toHaveCount(4);
   await expect(page.locator('#flyPreview .wmbtn')).toHaveCount(0);
-  await page.locator('#mtnOpts input[maxlength]').fill('Kerala Mountaineering Club');
+  await page.locator('#mtnOpts input[placeholder="Leave empty to use your business name"]').fill('Kerala Mountaineering Club');
   await expect(page.locator('#flyPreview')).toContainText('Kerala Mountaineering Club-ലേക്ക് സ്വാഗതം');
   await page.getByRole('button', { name: /^Save/ }).first().click();
   await expect.poll(() => saved?.lt_chat_style).toBe('mountaineers');
   expect(saved.lt_flyindo_agency_name).toBe('Kerala Mountaineering Club');
   expect(saved.lt_mtn_builtin_kb).toBe(true);
+  // Empty boxes are not saved.
+  expect(saved.lt_mtn_itineraries).toEqual([
+    { key: 'kmc_kashmir', name: 'Kashmir Group Tour 2027', title: 'കാശ്മീർ ഗ്രൂപ്പ് ടൂർ 2027 🏔️', text: 'ദിവസം 1 – കൊച്ചിയിൽ നിന്ന് ഡൽഹി' },
+    { key: '', name: 'Ladakh Bike Trip', title: '', text: 'Day 1 – Leh arrival' },
+  ]);
   await page.locator('#flyPreview').screenshot({ path: process.env.MTN_SHOT || 'test-results/mountaineers-preview.png' });
 });

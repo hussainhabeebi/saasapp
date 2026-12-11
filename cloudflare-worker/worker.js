@@ -51,7 +51,7 @@ import {tmLeadLevel,tmChannelPerms,tmApplyChannelPerms,tmLeadWriteRefusal,TM_ROL
 import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow,tfTemplateFlow,tfPackageInMessage,tfMatchTrigger,tfStart,tfAdvance,tfDirectAnswer,tfBuildAiPrompt,tfParseAiReply,tfApplyTurn,tfStepQuestion,tfStepLabel,tfQuestionRows,tfQualAnswers,tfIsContinue,tfIsCancel,tfWantsHuman} from './travel-flows.js';
 import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsrSettings,dsrNormalizeSettings,dsrSettingsPatch,dsrMatch,dsrMatchAll,dsrRotationKey,dsrPickRoundRobin,dsrDestinationLabel,dsrCustomerText,dsrChatButton,dsrStaffAlertParams,dsrStaffAlertText,dsrCustomerTemplateParams,dsrNoteText,dsrStaffLocations,dsrLocationAllowed} from './dest-staff-routing.js';
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
-import {MTN_STATE_TTL_MS,mtnIsStyle,mtnAgencyName,mtnStart,mtnMissing,mtnQualAnswers,mtnSummaryNotes,mtnPkgId,mtnMatchPackage,mtnMediaItems,mtnCleanReply,mtnAskNext,mtnFallbackGreeting,mtnDoneText,mtnReadPlain,mtnApply,mtnBuildAiPrompt,mtnParseAiReply,mtnWantsMedia,mtnWantsHuman,mtnIsRestart,mtnPackageKnowledge,MTN_HANDOVER_TEXT} from './mountaineers-flow.js';
+import {MTN_STATE_TTL_MS,mtnIsStyle,mtnAgencyName,mtnStart,mtnMissing,mtnQualAnswers,mtnSummaryNotes,mtnPkgId,mtnMatchPackage,mtnMediaItems,mtnCleanReply,mtnAskNext,mtnFallbackGreeting,mtnDoneText,mtnReadPlain,mtnApply,mtnBuildAiPrompt,mtnParseAiReply,mtnWantsMedia,mtnWantsHuman,mtnIsRestart,mtnPackageKnowledge,MTN_HANDOVER_TEXT,mtnNormalizeItineraries,mtnItineraryFor,mtnIsMalayalam,mtnTranslatePrompt,MTN_ITIN_MAX,mtnClearPackage,mtnMergePackages,mtnFindPackage} from './mountaineers-flow.js';
 import {MTN_KMC_PACKAGES,MTN_KMC_RULES} from './mountaineers-kb.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
 import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airMatchQuestion,airIsFlightAsk,AIR_FLIGHT_DETAILS_ASK,AIR_FLOW_STEPS,AIR_FLOW_NUDGE_CHECK,AIR_FLOW_NUDGE,AIR_EXTRAS_DEFAULTS,AIR_EXTRA_SWITCHES,AIR_PAX_FORM_MODES,airExtrasNormalize,airExtraOn,airOfficeState,airClosedLine,airHotReason,AIR_FOLLOWUP_STEPS,AIR_FOLLOWUP_DELAYS_MS,airBestOffer,airFollowupText,AIR_FARE_CHANGED_TEXT,AIR_ALERT_ROW,airAlertSetText,airAlertDropText,airIsPriceDrop,airVisaWords,airVisaOfferText,AIR_VISA_ROWS,AIR_CROSS_WORDS,airCrossSellText,AIR_PAX_SCREEN,AIR_PAX_FORM_VERSION,airPaxFlowJson,airPaxInviteText,airPaxTextFallback,airPaxClean,airPaxNote,AIR_PAX_DONE_TEXT,airLastRoute,airRepeatText,AIR_REPEAT_BUTTONS,AIR_REPEAT_DATE_TEXT,airFunnelRows,airCheckinText,airSafeTripText,airIsBookedLead,airQuietHours,airLooksPartnerTalk,AIR_PARTNER_STATUSES,AIR_LEDGER_STATUSES,airPartnerPrompt,airParsePartnerReply,airPartnerNoteText,airParseSlots,airAskFor,airOffersAnswer,AIR_SEE_MORE_BUTTON,airSeeMoreText,airRefineText,airNearDates,airShiftTrip,airIsAirline,airDateRows} from './airindia-flow.js';
@@ -69,7 +69,7 @@ import {upOn} from './umrah-pro.js';
 import {TCRM_APP_SENDER,travelCrmOn,travelCrmTripsOn,travelCrmNumbers,travelCrmTripStatusProcessClient,travelCrmProcessEchoes,travelCrmSettingsView,travelCrmSettingsPatch,travelCrmDetect,travelCrmMergeDetection,travelCrmDetectHistory,travelCrmParseTrips} from './travel-crm.js';
 import {taAiItinerary} from './travel-ai-itinerary.js';
 import {hospAiList,HOSP_AI_BROCHURE_MAX,hospAiAgencyPriceHint,hospAiBrochurePhotoList,hospAiBrochurePdfName,hospAiPrice,hospAiPriceLine,hospAiPriceHint,HOSP_AI_PRICE_FOOTNOTE,hospAiParseId,hospAiAgencyProperty,hospAiAgencyRooms,hospAiItinerary,hospAiNights,hospAiDate,hospAiCheckOut,hospAiPhotos,hospAiStayPkg,hospAiStayFacts,hospAiPdfName,HOSP_AI_FOOTNOTE} from './hospitality-ai-itinerary.js';
-import {PC_IMAGE_FIELDS,PC_MEDIA_RESEND_WINDOW_MS,pcVideoLinkText,pcIsOn,pcCleanItem,pcPhotos,pcFindItemsInText,pcItemCard,pcItemCardMessages,pcItemSummary,pcWantsDetails,pcMediaPlan,pcContextBlock,pcTranscript,pcSelection,pcProposalDraft,pcCleanProposal,pcProposalTotals,pcProposalPdfName,pcBuildProposalPdf,pcCleanCustomer,pcProposalStatus,pcProposalRef,pcProposalValidUntil,PC_PROPOSAL_STATUSES,PC_PROPOSAL_TEMPLATE,pcProposalTemplateParams,pcProposalTemplateText,pcShareToken,pcIsPreviewBot} from './product-catalog.js';
+import {PC_IMAGE_FIELDS,PC_MEDIA_RESEND_WINDOW_MS,pcVideoLinkText,pcIsOn,pcCleanItem,pcPhotos,pcFindItemsInText,pcItemCard,pcItemCardMessages,pcItemSummary,pcWantsDetails,pcShortReply,PC_SHORT_REPLY_RULE,pcMediaPlan,pcContextBlock,pcTranscript,pcSelection,pcProposalDraft,pcCleanProposal,pcProposalTotals,pcProposalPdfName,pcBuildProposalPdf,pcCleanCustomer,pcProposalStatus,pcProposalRef,pcProposalValidUntil,PC_PROPOSAL_STATUSES,PC_PROPOSAL_TEMPLATE,pcProposalTemplateParams,pcProposalTemplateText,pcShareToken,pcIsPreviewBot} from './product-catalog.js';
 import {ppIsOn,PP_DOC_TYPES,PP_MAX_DOCS,ppCleanProfile,ppCleanDocument,ppDocStatus,ppRemindersDue,ppTravelCheck,ppNextOccurrence,ppAge,ppMask,ppFullName,ppPhoneKey,ppToday,ppDaysBetween,ppReminderMessage,ppDigestHtml} from './passenger-profiles.js';
 import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource,bcFindInventedContact,bcStripInvented,bcCorrection,bcContactCard,bcLogoForPages,bcLogoForPdf,bcIsContactRequest,bcContactAskOnly,bcContactReply} from './business-contacts.js';
 import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
@@ -28322,6 +28322,8 @@ export const LT_TRAVEL_SETTINGS_DEFAULTS={itin_share_pdf:false,itin_auto_images:
   lt_chat_style:'',lt_flyindo_destinations:null,lt_flyindo_agency_name:'',lt_flyindo_child_ages:true,lt_flyindo_ai:true,lt_flyindo_greeting_text:'',
   // 'mountaineers' (mountaineers-flow.js): the built-in KMC package knowledge (mountaineers-kb.js) on / off.
   lt_mtn_builtin_kb:true,
+  // 'mountaineers': the client's own itineraries ([{key,name,text}]), the only ones the style sends.
+  lt_mtn_itineraries:[],
   // 'airindia' (airindia-flow.js): greeting + Menu → Booking → Travel Details form → "Continue booking"
   // on the agency's portal (lt_airindia_portal_url, blank = the team takes the details); the
   // assistant's name in the greeting (blank = AI.g).
@@ -28380,6 +28382,7 @@ export function ltTravelSettingsNormalize(raw={}){
     lt_flyindo_child_ages:ltYesNo(raw?.lt_flyindo_child_ages,d.lt_flyindo_child_ages),
     lt_flyindo_ai:ltYesNo(raw?.lt_flyindo_ai,d.lt_flyindo_ai),
     lt_mtn_builtin_kb:ltYesNo(raw?.lt_mtn_builtin_kb,d.lt_mtn_builtin_kb),
+    lt_mtn_itineraries:mtnNormalizeItineraries(raw?.lt_mtn_itineraries),
     lt_flyindo_greeting_text:String(raw?.lt_flyindo_greeting_text||'').replace(/\r/g,'').trim().slice(0,GREETING_TEXT_MAX),
     lt_airindia_portal_url:ltPayQrUrl(raw?.lt_airindia_portal_url),
     lt_airindia_bot_name:String(raw?.lt_airindia_bot_name||'').replace(/\s+/g,' ').trim().slice(0,30),
@@ -28401,7 +28404,7 @@ async function ltTravelSettingsStored(env,clientId,c={}){
   }catch(e){}
   return ltTravelSettingsNormalize(c||{});
 }
-async function ltTravelSettingsSave(env,clientId,settings,email=''){
+export async function ltTravelSettingsSave(env,clientId,settings,email=''){
   await ltMenuEnsureSchema(env);
   await env.DB.prepare(`INSERT INTO live_travel_wa_menu (client_id,menu_json,updated_by,updated_at,travel_settings) VALUES (?,?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET travel_settings=excluded.travel_settings,updated_by=excluded.updated_by,updated_at=excluded.updated_at`)
     .bind(Number(clientId),'{}',email,ltNow(),JSON.stringify(settings)).run();
@@ -28437,6 +28440,7 @@ async function handleLtTravelSettings(request,env){
   for(const k of ['lt_airindia_office_start','lt_airindia_office_end'])if(k in body&&!(Number.isInteger(body[k])&&body[k]>=0&&body[k]<=24))return json({error:`${k} must be an hour from 0 to 24`},400);
   for(const k of ['lt_airindia_template','lt_airindia_template_lang'])if(k in body&&typeof body[k]!=='string')return json({error:`${k} must be text`},400);
   for(const k of ['lt_flyindo_child_ages','lt_flyindo_ai','lt_mtn_builtin_kb'])if(k in body&&typeof body[k]!=='boolean')return json({error:`${k} must be true or false`},400);
+  if('lt_mtn_itineraries' in body&&(!Array.isArray(body.lt_mtn_itineraries)||body.lt_mtn_itineraries.length>MTN_ITIN_MAX||body.lt_mtn_itineraries.some(x=>!x||typeof x.text!=='string')))return json({error:`lt_mtn_itineraries must be a list of up to ${MTN_ITIN_MAX} itineraries ({key, name, text})`},400);
   if('lt_flyindo_agency_name' in body&&typeof body.lt_flyindo_agency_name!=='string')return json({error:'lt_flyindo_agency_name must be text'},400);
   if('lt_flyindo_destinations' in body){
     const list=body.lt_flyindo_destinations;
@@ -30068,8 +30072,8 @@ function mtnKnownName(state){
   const n=String(state?.lead?.Name||state?.name||'').trim();
   return /\p{L}{2,}/u.test(n)&&!/^\+?\d[\d\s-]+$/.test(n)?n:'';
 }
-async function mtnAiTurn(env,c,st,text,{state,packages,agency,knownName,first}){
-  const packageKnowledge=mtnPackageKnowledge(st,packages,{rules:packages.some(p=>p?.mtn_kb)?MTN_KMC_RULES:''});
+async function mtnAiTurn(env,c,st,text,{state,packages,agency,knownName,first,itineraries=[]}){
+  const packageKnowledge=mtnPackageKnowledge(st,packages,{rules:packages.some(p=>p?.mtn_kb)?MTN_KMC_RULES:'',itineraries});
   const p=mtnBuildAiPrompt(st,{text,agency,mainPrompt:c.main_prompt||'',kb:engineSelectKb(c.kb_summary||'','QUESTION'),packages,packageKnowledge,
     history:state.activeHistory||state.history||[],knownName,today:new Date(),first});
   const system=engineWithContacts(p.system,await bcForBot(env,c).catch(()=>null));
@@ -30081,17 +30085,25 @@ async function mtnAiTurn(env,c,st,text,{state,packages,agency,knownName,first}){
   }
   return ai?.reply?ai:null;
 }
-// The package's full itinerary for the end of the chat: the itinerary text, then the package's
-// own PDF brochure when it has one. A built-in package (mountaineers-kb.js) sends its own
-// itinerary. Never throws; true when the text went out.
-async function mtnSendItinerary(env,c,clientId,convId,pkg){
+// The client's itinerary for the end of the chat (Travel Settings → Mountaineers → 📄 Itineraries),
+// always in Malayalam: one typed in Malayalam goes as it is; one typed in English is translated by
+// the AI first (kept for 6 h per text). '' when the package has no itinerary or no Malayalam text
+// could be made — then nothing is sent and the team shares it. There is no built-in itinerary.
+const MTN_ITIN_ML_CACHE=new Map();
+async function mtnItineraryMalayalam(env,c,clientId,pkg,itineraries){
+  const raw=mtnItineraryFor(pkg,itineraries);
+  if(!raw)return '';
+  if(mtnIsMalayalam(raw))return raw;
+  const hit=MTN_ITIN_ML_CACHE.get(raw);
+  if(hit&&Date.now()-hit.at<6*3600000)return hit.text;
   try{
-    if(pkg?.mtn_itinerary)return !!await engineSendChatwootReply(env,c,clientId,convId,pkg.mtn_itinerary);
-    const itin=taMatchItinerary(pkg,await taReadRecords(env,c,clientId,'itineraries').catch(()=>[]));
-    const ok=await engineSendChatwootReply(env,c,clientId,convId,taPackageItineraryText(pkg,itin));
-    if(String(pkg?.pdf_url||'').trim())await taDeliverPackageMedia(env,c,clientId,convId,[pkg],{explicit:true,images:false,pdf:true}).catch(()=>false);
-    return !!ok;
-  }catch(e){await reportOpsError(env,'Mountaineers — itinerary send failed',e,{clientId,convId}).catch(()=>{});return false;}
+    const p=mtnTranslatePrompt(raw);
+    const out=String(await engineGeminiGenerateWithFallback(env,c,p.system,p.user,{maxOutputTokens:4000,temperature:0.2,caller:'mountaineers-itinerary'})||'')
+      .replace(/^```[a-z]*\s*/i,'').replace(/```\s*$/,'').trim();
+    if(mtnIsMalayalam(out)){MTN_ITIN_ML_CACHE.set(raw,{at:Date.now(),text:out});return out;}
+    await reportOpsError(env,'Mountaineers — itinerary not sent: no Malayalam translation',new Error(`package ${mtnPkgId(pkg)} (${String(pkg?.name||'')})`),{clientId}).catch(()=>{});
+  }catch(e){await reportOpsError(env,'Mountaineers — itinerary translation failed',e,{clientId}).catch(()=>{});}
+  return '';
 }
 // Travel Settings → Chat Style "Mountaineers". Each customer message gets ONE WhatsApp message back,
 // exactly the text the CRM shows (turn.text, sent whole by engineDeliverReply's sender). null when
@@ -30149,14 +30161,20 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
   const first=!st||restart;
   if(first)st=mtnStart();
   // Travel Settings → Mountaineers → "Built-in KMC package knowledge" (on by default) + 📦 Packages.
-  if(c.lt_mtn_builtin_kb==null)c.lt_mtn_builtin_kb=(await ltTravelSettingsStored(env,clientId,c).catch(()=>({}))).lt_mtn_builtin_kb;
-  const packages=[...(c.lt_mtn_builtin_kb===false?[]:MTN_KMC_PACKAGES),
-    ...(await mtnPackagesFast(env,c,clientId)).filter(p=>p?.name&&mtnPkgId(p))];
+  if(c.lt_mtn_builtin_kb==null||c.lt_mtn_itineraries==null){
+    const saved=await ltTravelSettingsStored(env,clientId,c).catch(()=>({}));
+    if(c.lt_mtn_builtin_kb==null)c.lt_mtn_builtin_kb=saved.lt_mtn_builtin_kb;
+    if(c.lt_mtn_itineraries==null)c.lt_mtn_itineraries=saved.lt_mtn_itineraries;
+  }
+  const itineraries=mtnNormalizeItineraries(c.lt_mtn_itineraries);
+  // An agency package that repeats a built-in KMC trip (e.g. "Kashmir", 10 nights) is merged into it.
+  const packages=mtnMergePackages(c.lt_mtn_builtin_kb===false?[]:MTN_KMC_PACKAGES,
+    (await mtnPackagesFast(env,c,clientId)).filter(p=>p?.name&&mtnPkgId(p)));
   timing.packages=Date.now()-timing.t0;
   const step=mtnMissing(st,{knownName})[0]||'';
   // Every message — the first "hi" too — goes to the AI, so the greeting is the prompt's own.
   const tAi=Date.now();
-  const ai=c.lt_flyindo_ai===false?null:await mtnAiTurn(env,c,st,text,{state,packages,agency,knownName,first}).catch(()=>null);
+  const ai=c.lt_flyindo_ai===false?null:await mtnAiTurn(env,c,st,text,{state,packages,agency,knownName,first,itineraries}).catch(()=>null);
   timing.ai=Date.now()-tAi;
   if(ai?.handover&&human){
     await mtnClear(env,clientId,phone);
@@ -30166,32 +30184,50 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
   // numbers / a date / a name the AI left out, or everything when there is no AI.
   const plain=restart?{}:mtnReadPlain(text,{packages,step});
   if(ai){delete plain.destination;delete plain.pkgId;}
-  const details=ai?{...plain,...Object.fromEntries(Object.entries(ai).filter(([k,v])=>['destination','pkgId','date','adults','kids','kidsAges','route','boarding','sharing','name','interest'].includes(k)&&v))}:plain;
+  // Read like a person: when the AI left the package open but the message settles it ("kashmir 11
+  // days"), or the customer answers "which package?" a second time, take the package it points at.
+  const hadPkg=!!st.pkgId;
+  let picked=null;
+  if(ai&&!ai.pkgId&&!hadPkg&&!restart){
+    picked=mtnClearPackage(packages,text)||(Number(st.pkgAsks)>=1?mtnMatchPackage(packages,text):null);
+  }
+  const details=ai?{...plain,...Object.fromEntries(Object.entries(ai).filter(([k,v])=>['destination','pkgId','date','adults','kids','kidsAges','route','boarding','sharing','name','interest'].includes(k)&&v)),
+    ...(picked?{pkgId:mtnPkgId(picked),destination:picked.destination||picked.name}:{})}:plain;
   st=mtnApply(st,details,{packages}).state;
+  // The customer named a place that fits more than one package and it is still open: "which one?"
+  // is being asked — counted, so the next answer is taken and the AI does not ask again.
+  if(!st.pkgId&&!first&&mtnMatchPackage(packages,text))st.pkgAsks=(Number(st.pkgAsks)||0)+1;
   st.turns=(Number(st.turns)||0)+1;
   let reply=ai?.reply||'';
+  // The AI was still asking which package, but the message settled it: confirm it in a few words
+  // and ask the next thing instead of asking again.
+  if(picked&&st.pkgId&&/\?/.test(reply)){
+    const ask=mtnAskNext(st,{knownName});
+    reply=`ശരി, ${picked.name} 👍${ask?`\n${ask}`:''}`;
+  }
   if(!reply){
     // AI unavailable: a short Malayalam line asking for the next detail (greeting first on a new chat).
     const ask=mtnAskNext(st,{knownName});
     reply=first?`${mtnFallbackGreeting(agency,{name:knownName}).split('\n')[0]}${ask?`\n${ask}`:''}`:(ask||'ശരി 👍');
   }
-  const pkg=st.pkgId?packages.find(p=>mtnPkgId(p)===st.pkgId):(st.destination?mtnMatchPackage(packages,st.destination):null);
+  const pkg=st.pkgId?mtnFindPackage(packages,st.pkgId):(st.destination?mtnMatchPackage(packages,st.destination):null);
   // Photos / video only when the customer asks for them.
   const media=pkg&&(mtnWantsMedia(text)||ai?.sendMedia)?mtnMediaItems(pkg):[];
   const base={route:'travel_mountaineers',next:state.stage||'new',preserveCrmStage:true,lang,serviceCategory:'Package',historyUserText:text,
     qualAnswers:{...(state.qualAnswers||{}),...mtnQualAnswers(st)},...(st.name&&!knownName?{leadFields:{Name:st.name}}:{})};
   const sendMedia=async()=>{for(const item of media)await taSendPackageMediaItem(env,c,convId,{...item,caption:''}).catch(()=>false);};
-  // Everything in: one wrap-up message, the full itinerary (only now), then the team takes the chat.
+  // Everything in: one wrap-up message, the client's itinerary in Malayalam (only now), then the team.
   if(!mtnMissing(st,{knownName}).length){
     await mtnClear(env,clientId,phone);
     const lead=ai?.reply&&!/\?/.test(ai.reply)?ai.reply:'';
-    const done=[lead,mtnDoneText(st,{knownName,withItinerary:!!pkg})].filter(Boolean).join('\n');
+    const itinerary=pkg?await mtnItineraryMalayalam(env,c,clientId,pkg,itineraries):'';
+    const done=[lead,mtnDoneText(st,{knownName,withItinerary:!!itinerary})].filter(Boolean).join('\n');
     return {turn:{...base,route:'human',next:'human_handover',preserveCrmStage:false,intent:'BOOKING',text:done,
       tripRequest:{complete:true,notes:mtnSummaryNotes({...st,name:st.name||knownName})},
       deliver:async()=>{
         await engineSendChatwootReply(env,c,clientId,convId,done);
         await sendMedia();
-        if(pkg)await mtnSendItinerary(env,c,clientId,convId,pkg);
+        if(itinerary)await engineSendChatwootReply(env,c,clientId,convId,itinerary);
         await engineSendHandoverLabel(c,convId);
         return null;
       }}};
@@ -32011,6 +32047,94 @@ async function handleLtTravelFlows(request,env,sub=''){
   return json({error:'Not found'},404);
 }
 
+// ── Package enquiry details ─────────────────────────────────────────────────────────────────
+// After "✅ Book Now" / "Enquire Now" the bot asks for the travel date, travellers and full name.
+// The answer used to go to the general AI, which lost the package and asked again (Nanthana, Dec
+// 2026: "17 Dec, 1 adult, esha" → "Is this for the Goa package?" → "Yes" → "what's your travel
+// date and how many people?"). Now the answer is read here: what was given is confirmed back with
+// the package, only what is still missing is asked, and the team gets a note when all is in.
+const TA_ENQ_ASK_RE=/Please (?:also )?send:\s*\n(?:•[^\n]*\n?)+/;
+export function taParseEnquiryDetails(text,now=new Date()){
+  const raw=String(text||'');
+  const out={};
+  const nameM=raw.match(/(?:^|\n|[•\-*])\s*(?:your\s+)?(?:full\s+)?name\s*(?:is)?\s*[:=\-]\s*([^\n•]+)/i)
+    ||raw.match(/\b(?:my\s+name\s+is|i\s+am|i'm|this\s+is)\s+([A-Za-z][A-Za-z .']{1,40})/i);
+  let name=nameM?String(nameM[1]).replace(/[*_]/g,'').trim():'';
+  // The customer may answer with bare lines ("17 Dec / 2 adults / Esha"): a line of only letters.
+  if(!name){
+    const bare=raw.split(/\n|,/).map(x=>x.replace(/^[\s•\-*]+/,'').trim())
+      .find(x=>/^[A-Za-z][A-Za-z .']{1,40}$/.test(x)&&!/\b(?:adults?|child(?:ren)?|kids?|infants?|people|persons?|pax|members?|travell?ers?|jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|january|february|march|april|june|july|august|september|october|november|december|today|tomorrow|next|yes|no|ok|okay|hi|hello|thanks?|thank you|please|goa|tour|package|domestic|international)\b/i.test(x));
+    if(bare) name=bare;
+  }
+  if(name&&name.length<=60) out.name=name.replace(/\s+/g,' ').replace(/\b\w/g,ch=>ch.toUpperCase());
+  const adult=raw.match(/\b(\d{1,3})\s*(?:adults?|adlts?)\b/i),child=raw.match(/\b(\d{1,3})\s*(?:children|childs?|kids?)\b/i),infant=raw.match(/\b(\d{1,3})\s*infants?\b/i);
+  const total=raw.match(/\b(\d{1,3})\s*(?:people|persons?|pax|members?|travell?ers?|guests?|nos)\b/i)||raw.match(/travell?ers?[^\d\n]{0,25}(\d{1,3})/i);
+  if(adult||child||infant){out.adults=adult?Number(adult[1]):0;out.children=child?Number(child[1]):0;if(infant)out.infants=Number(infant[1]);if(!out.adults&&!out.children&&!out.infants)delete out.adults;}
+  else if(total&&Number(total[1])>0) out.adults=Number(total[1]);
+  // The date only from what is left once names and traveller counts are taken out.
+  const rest=raw.replace(nameM?nameM[0]:'\u0000','\n').replace(/\b\d{1,3}\s*(?:adults?|adlts?|children|childs?|kids?|infants?|people|persons?|pax|members?|travell?ers?|guests?|nos)\b/gi,' ').replace(/travell?ers?[^\d\n]{0,25}\d{1,3}/gi,' ');
+  const date=ltParseConversationalFlightDate(rest,now);
+  if(date) out.date=date;
+  return out;
+}
+export function taEnquiryPaxText(d){
+  const part=(n,one,many)=>n?`${n} ${n===1?one:many}`:'';
+  return [part(d.adults,'adult','adults'),part(d.children,'child','children'),part(d.infants,'infant','infants')].filter(Boolean).join(', ');
+}
+const taEnquiryDateText=iso=>{const dt=new Date(`${iso}T00:00:00Z`);return Number.isNaN(dt.getTime())?iso:dt.toLocaleDateString('en-GB',{timeZone:'UTC',weekday:'short',day:'numeric',month:'short',year:'numeric'});};
+// The open enquiry in the chat: the package from the bot's last "Please send:" ask (within the last
+// few bot turns) and everything the customer has sent since. null when there is none.
+export function taOpenEnquiry(history){
+  const h=Array.isArray(history)?history:[];
+  let bots=0;
+  for(let i=h.length-1;i>=0&&bots<3;i--){
+    const m=h[i];
+    if(m?.role!=='assistant')continue;
+    bots++;
+    const content=String(m.content||'');
+    if(/Thanks?[^\n]*All noted|team will confirm[^\n]*shortly/i.test(content)&&/✅ \*/.test(content))return null;
+    if(!TA_ENQ_ASK_RE.test(content)||!/travel date|travellers|full name/i.test(content))continue;
+    const pkg=(content.match(/(?:Great choice|Noted)[^*\n]*\*([^*\n]+)\*/i)||[])[1]||'';
+    const since=h.slice(i+1).filter(x=>x?.role==='user').map(x=>String(x.content||''));
+    return {pkg:pkg.trim(),since,askIndex:i};
+  }
+  return null;
+}
+export function taEnquiryReply(pkg,d){
+  const missing=[!d.date&&'your travel date',!(d.adults||d.children)&&'number of travellers (adults / children)',!d.name&&'your full name'].filter(Boolean);
+  const pax=taEnquiryPaxText(d);
+  const lines=[pkg&&`✅ *${pkg}*`,d.date&&`📅 ${taEnquiryDateText(d.date)}`,pax&&`👥 ${pax}`,d.name&&`👤 ${d.name}`].filter(Boolean).join('\n');
+  const hi=d.name?`Thanks, ${d.name.split(' ')[0]}!`:'Thanks!';
+  if(!missing.length)return {done:true,text:`${hi} 🙏 All noted:\n\n${lines}\n\nOur team will confirm availability and the final price here on WhatsApp shortly.`};
+  return {done:false,text:`${hi} Noted${pkg?` for *${pkg}*`:''}:\n${lines.replace(/^✅ \*[^\n]*\n?/,'')||'—'}\n\nPlease also send:\n${missing.map(x=>`• ${x}`).join('\n')}`};
+}
+export async function engineHandleTravelEnquiryDetails(env,c,clientId,state,userText,mediaType){
+  if(mediaType!=='text'||!ltTravelFlowOn(c))return null;
+  const text=String(userText||'').trim();
+  if(!text)return null;
+  const open=taOpenEnquiry(state.history);
+  if(!open)return null;
+  // A question in between ("is hotel included?") is the AI's to answer; the details stay open.
+  const now=taParseEnquiryDetails(text);
+  if(!Object.keys(now).length)return null;
+  const d={};
+  for(const t of [...open.since,text])Object.assign(d,taParseEnquiryDetails(t));
+  const {done,text:reply}=taEnquiryReply(open.pkg,d);
+  const qa={...(state.qualAnswers||{})};
+  if(open.pkg)qa['Package']=open.pkg;
+  if(d.date)qa['Travel date']=d.date;
+  const pax=taEnquiryPaxText(d);if(pax)qa['Travellers']=pax;
+  if(d.name)qa['Full name']=d.name;
+  return {turn:{route:'travel_enquiry',next:state.stage||'new',preserveCrmStage:true,intent:'BOOKING',lang:c.language||'en',serviceCategory:'Package',
+    historyUserText:text,text:reply,qualAnswers:qa,buttons:[],
+    afterSave:done?async()=>{
+      if(!c.chatwoot_base||!c.chatwoot_account_id||!c.chatwoot_token||!state.convId)return;
+      await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${state.convId}/messages`,{method:'POST',
+        headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},
+        body:JSON.stringify({content:`📝 Booking enquiry — ${open.pkg||'Package'}\nDate: ${d.date?taEnquiryDateText(d.date):'—'}\nTravellers: ${pax||'—'}\nName: ${d.name||'—'}\nPlease confirm availability and the final price.`,message_type:'outgoing',private:true})}).catch(()=>{});
+    }:null}};
+}
+
 // "hi" / "menu" / a menu tap. Returns null for anything else so the message continues down the
 // normal path; {turn} for a reply to send and save; {introAction} to hand over to a person.
 export async function engineHandleTravelMenu(env,c,clientId,state,phone,inboxId,userText,mediaType,isNewLead){
@@ -33328,6 +33452,8 @@ BUTTONS — mandatory after EVERY reply:
   // 💬 Chat Style "Humo" (humo-style.js): short, friendly shop-staff texting — split into ≤5 short
   // messages by engineDeliverReply; ecommerce products go out as stacked photo cards (PRODUCTS: line).
   if(humoIsStyle(_botCfg)) sys+='\n\n'+humoRules({ecommerce:industry==='ecommerce'});
+  // General accounts (Products & Services): short, human lines — a summary first, details on ask.
+  else if(pcIsOn(c)) sys+='\n\n'+PC_SHORT_REPLY_RULE;
 
   // Real observed failure (Wellness Virtue): the previous turn ended "...Would you like to know
   // more about them?", the customer replied "yes", and the reply was essentially the SAME pitch
@@ -38690,6 +38816,25 @@ export function engineAppendAgentReply(convHistory, body, ts, {minEchoChars=20, 
 }
 function engineNormText(t){ return String(t||'').replace(/\s+/g,' ').trim().toLowerCase(); }
 export function engineIsStaffTurn(m){ return m?.by==='agent' || m?.by==='template'; }
+// A tapped button / list row arrives as its visible title only. Returns the value that option was
+// sent with, or '' when the text matches no recent bot menu (or title and value are the same).
+// Looks through the bot's last few menus, newest first — not just the very last history entry,
+// since a staff / automation echo or another bot message can be logged after the menu.
+// .normalize('NFC') on both sides: complex scripts (Malayalam) can round-trip through
+// WhatsApp/Chatwoot as a different code point sequence for the same visible text.
+export function engineTapResolve(history, text, {lookback=12, maxMenus=3}={}){
+  const tapped=String(text||'').trim().toLowerCase().normalize('NFC');
+  if(!tapped || !Array.isArray(history)) return '';
+  let menus=0;
+  for(let i=history.length-1; i>=0 && i>=history.length-lookback && menus<maxMenus; i--){
+    const m=history[i];
+    if(m?.role!=='assistant' || !Array.isArray(m.options) || !m.options.length) continue;
+    menus++;
+    const hit=m.options.find(o=>o && String(o.title||'').trim().toLowerCase().normalize('NFC')===tapped);
+    if(hit) return hit.value && String(hit.value)!==String(text) ? String(hit.value) : '';
+  }
+  return '';
+}
 // One "Recent Conversation" line for the reply prompts — staff and template turns are labelled so
 // the model knows who said them.
 export function engineHistoryLine(m){
@@ -38878,6 +39023,16 @@ async function engineV2HandleStaffMessage(env, c, clientId, body){
     const promises=await engineV2ExtractStaffPromises(env, c, text).catch(()=>[]);
     if(promises.length){ await ensureLeadsColumns(env, ['Customer Facts']); patch['Customer Facts']=engineMergeFactsJson(lead['Customer Facts'], promises); }
   }
+  // ConvHistory was read seconds ago (and an AI call ran since): a bot turn that finished in between
+  // — the customer's tap and the bot's answer to it — would be overwritten by that old copy, and
+  // the next turn asks the same question again. Append to the history as it is now instead.
+  const fresh=await engineLeadForChatwootBody(env, clientId, body, 'Id,ConvHistory').catch(()=>null);
+  if(fresh?.Id && fresh.ConvHistory!==lead.ConvHistory){
+    const now2=engineAppendAgentReply(fresh.ConvHistory, body, now, bpPrev?{minEchoChars:12, sentTexts:engineBpRecentSent(convId)}:{});
+    if(now2) patch.ConvHistory=JSON.stringify(now2.slice(-40));
+    else delete patch.ConvHistory;
+  }
+  if(Object.keys(patch).length<2) return;
   await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:patch});
 }
 
@@ -39672,22 +39827,15 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // titles is resolved HERE, deterministically, back to the fuller value that option was always
     // meant to carry — before detectOrderSignal/engineClassifyIntent below ever have to guess from
     // just the short title text. A no-op whenever title and value were already identical.
-    const lastTurn=state.history?.length?state.history[state.history.length-1]:null;
-    if(lastTurn?.role==='assistant' && Array.isArray(lastTurn.options) && lastTurn.options.length){
-      // .normalize('NFC') on both sides — real observed failure, Malayalam-language options
-      // specifically: a tap on a translated (engineLocalizeOptions) option never resolved, even
-      // though the exact same title was visibly, correctly displayed on screen. Complex scripts
-      // like Malayalam can represent the same visible text as different Unicode code point
-      // sequences (precomposed vs. decomposed conjuncts/vowel signs) — a plain string comparison
-      // sees those as different strings even though a person reading both sees identical text.
-      // English/Latin text has essentially no such ambiguity, so this was invisible until a
-      // non-Latin script round-tripped through Chatwoot/WhatsApp with a different normalization
-      // than what was stored. toLowerCase() is a no-op for Malayalam but still matters for other
-      // scripts this same comparison serves.
-      const tappedLower=(text||'').trim().toLowerCase().normalize('NFC');
-      const tappedOption=lastTurn.options.find(o=>o && String(o.title||'').trim().toLowerCase().normalize('NFC')===tappedLower);
-      if(tappedOption?.value && String(tappedOption.value)!==text) text=String(tappedOption.value);
-    }
+    // The buttons a tap answers are not always on the very last history entry: another message
+    // can be logged after the menu (a staff / automation echo, a PDF note, a second bot part).
+    // Real observed failure (Couplo, Dec 2026): a tap on "Affordable (₹650+)" stayed plain text,
+    // so the fabric step re-sent the same menu; the same miss left other bots re-asking a question
+    // the customer had just answered with a tap. engineTapResolve checks the latest bot menus,
+    // newest first. tappedTitle keeps what the customer actually saw (keyword PDFs match on it).
+    const tappedTitle=String(text||'').trim();
+    const tapResolved=engineTapResolve(state.history, text);
+    if(tapResolved) text=tapResolved;
     // 🧠 Smarter WhatsApp agent → emoji reactions: a plain "ok" / "thanks" / 👍 after a bot message
     // that asked nothing gets a 👍 or ❤️ reaction on the customer's message, not another text.
     if(_bpSmart.wa_reactions && state.channel!=='instagram' && mediaType==='text' && !isNewLead && c.bot_reply_disabled!=='Yes' && !engineAutoBotSilenced(c)){
@@ -39921,6 +40069,14 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       }
       if(flyTurn?.introAction){introAction=flyTurn.introAction;userText=introAction.text;}
     }
+    // A package enquiry's details (date, travellers, name) after "Book Now" / "Enquire Now".
+    if(!introAction){
+      const enqTurn=await engineHandleTravelEnquiryDetails(env,c,clientId,state,userText,mediaType).catch(e=>{reportOpsError(env,'Travel enquiry details failed',e,{clientId}).catch(()=>{});return null;});
+      if(enqTurn?.turn){
+        await enginePersistFirstGreetingTurn(env,c,clientId,state,enqTurn.turn.historyUserText||userText,messageId,isNewLead,enqTurn.turn,startMs,mediaType,ctx);
+        return json({ok:true,route:'travel_enquiry',sent:c.bot_reply_disabled!=='Yes'});
+      }
+    }
     if(!introAction){
       const travelMenu=await engineHandleTravelMenu(env,c,clientId,state,phone,parsed.inboxId,userText,mediaType,isNewLead);
       if(travelMenu?.turn){
@@ -39941,7 +40097,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     }
     // Leadvyne v2: a keyword in the customer's message (or voice note) sends its PDF brochure.
     if(engineV2On(c) && userText && !introAction)
-      state.keywordPdfsSent=await engineV2SendKeywordPdfs(env, c, clientId, phone, convId, name, userText);
+      state.keywordPdfsSent=await engineV2SendKeywordPdfs(env, c, clientId, phone, convId, name, tapResolved&&userText===tapResolved?tappedTitle:userText);
 
     // Open live-flight options: a pick ("option 1", "Book Option 2", "second one") must reach the
     // booking handler before Flowvyne, the greeting intro or the industry-flow AI can answer it —
@@ -40476,6 +40632,16 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       const _babyIsQuestion=/[?]/.test(userText)
         ||/^(?:what|how|when|where|why|is|are|can|do|does|will|tell|show|explain|describe|price|cost|about|info)/i.test(userText.trim())
         ||(!/^BABY_/i.test(userText.trim())&&userText.trim().split(/\s+/).length>5);
+      // The fabric buttons' own titles ("Affordable (₹650+)", "Premium (₹899+)", "Cancel ❌") count
+      // as the tap even when the title→value lookup found no menu in the history — otherwise the
+      // fabric step's fallback below re-sent the same menu for a tap on it (Couplo, Dec 2026).
+      const _bcTap=String(userText||'').replace(/\p{Extended_Pictographic}|\uFE0F/gu,'').trim().toLowerCase();
+      const _bcIsLabel=(label,word)=>_bcTap&&(_bcTap===String(label||'').replace(/\p{Extended_Pictographic}|\uFE0F/gu,'').trim().toLowerCase()||new RegExp(`^${word}(?:\\s*(?:range|\\(.*\\)|[-—–].*))?$`,'i').test(_bcTap));
+      if(state.stage==='baby_quality_select'){
+        if(_bcIsLabel(_bcMsg('affordable_label','Affordable (₹650+)'),'affordable')) userText='BABY_QUALITY_AFFORDABLE';
+        else if(_bcIsLabel(_bcMsg('premium_label','Premium (₹850+)'),'premium')) userText='BABY_QUALITY_PREMIUM';
+      }
+      if(_isBabyStage&&_bcIsLabel('Cancel','cancel')) userText='BABY_CANCEL';
       // CANCEL: any stage
       if(_isBabyStage&&/^BABY_CANCEL$/i.test(userText)){
         sentText=await engineLocalizeReply(env,c,_bcMsg('cancel_msg','No problem! Feel free to message us any time. 🌸'),replyLang);
@@ -42448,6 +42614,12 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       if(humoIsStyle(c)){ const hx=humoExtractProducts(reply); _humoNames=hx.names; reply=humoCleanReply(hx.text); }
       const {text:cleanReply, options:replyOptions}=engineExtractReplyOptions(reply);
       reply=cleanReply;
+      // General accounts: the AI still wrote a paragraph → short lines, summary only unless asked.
+      if(pcIsOn(c) && !humoIsStyle(c) && !_bqHand && !_stuck?.handover){
+        const _lastBot=[...(state.activeHistory||state.history||[])].reverse().find(m=>m?.role==='assistant')?.content||'';
+        const r4=pcShortReply(reply, {wantsDetails:pcWantsDetails(userText, {lastReply:_lastBot})});
+        if(r4!==reply){ botTrace(c, 'pc_short_reply', {before:reply, after:r4}); reply=r4; }
+      }
       if(h3IsStyle(c)) reply=await hospH3GuardPrices(env, clientId, reply);
       if(rv1IsStyle(c)) reply=rv1StripPrices(reply, await taPropertiesForClient(env, clientId).catch(()=>[]));
       routing.reply=reply; sentText=reply;
@@ -50462,6 +50634,8 @@ const CHATS_V2_DEPS={
   // Inbox tabs in Chats: connected inboxes with their name and WhatsApp number, whether the number
   // is still connected (active) and whether AI Reply answers on it now (ai_reply).
   inboxes:(env, c)=>chatsInboxesWithAi(env, c),
+  // The numbers stored for the account, without asking Chatwoot — the bootstrap's answer when Chatwoot is slow.
+  inboxesQuick:c=>Object.entries(chatsStoredInboxPhones(c)).map(([id, phone])=>({id, name:'', channel_type:'Channel::Whatsapp', phone_number:phone})),
   syncWebhook:(env, c)=>engineSyncChatwootWebhook(env, c),
   // WhatsApp Cloud API block list (Block contact). Needs the channel's own Meta credentials.
   waBlock:async(env, c, phone, inboxId, block)=>{

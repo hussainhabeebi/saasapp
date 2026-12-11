@@ -191,9 +191,11 @@ export function pcItemSummary(item){
   return out.join('\n').replace(/\n{3,}/g,'\n\n').trim();
 }
 // Is the customer asking for an item's full details / features / what's included?
-export function pcWantsDetails(text){
+// `lastReply`: the bot's previous message — a plain "yes" to its "Want the full details?" counts.
+export function pcWantsDetails(text,{lastReply=''}={}){
   const t=` ${norm(text)} `;
   if(!t.trim()) return false;
+  if(/full details|more details/i.test(lastReply)&&/^ (yes|yeah|yep|yup|ya|sure|ok|okay|pls|please|yes please|ok please|sure please|go ahead|haan|ha|s) $/.test(t)) return true;
   return /\b(details?|features?|specs?|specifications?|inclusions?|exclusions?|included|include|includes|excluded|full info|more info|more information|tell me more|know more|explain|what s in it|what all|whats included|what is included|what s included|scope)\b/.test(t);
 }
 
@@ -719,3 +721,70 @@ export function pcShareToken(rand=n=>crypto.getRandomValues(new Uint8Array(n))){
 // Link-preview crawlers (WhatsApp, Facebook, Telegram, Slack…) fetch the link when it's sent —
 // those aren't the customer opening it.
 export const pcIsPreviewBot=ua=>/WhatsApp|facebookexternalhit|facebookcatalog|Facebot|TelegramBot|Slackbot|Twitterbot|LinkedInBot|Discordbot|SkypeUriPreview|bot\b|crawler|spider/i.test(String(ua||''));
+
+/* ── General accounts: short, human replies ─────────────────────────────────────────────────── */
+
+// The AI's style for General accounts: a person texting on WhatsApp — a short summary in short
+// lines; full details only when the customer asks. Overrides the business prompt's length/format.
+export const PC_SHORT_REPLY_RULE='SHORT HUMAN REPLIES — follow strictly; this overrides any reply length or format guidance above:\n'
+  +'Reply like a real person texting on WhatsApp, never like a brochure.\n'
+  +'• Give a short summary only: 2–4 lines, each line about 4–6 words. Put each sentence on its own line.\n'
+  +'• Never write a paragraph. No headings, no long bullet lists, no feature dumps.\n'
+  +'• Do not list features, plans, what is included or not included unless the customer asks for them. Instead end with one short line offering more, e.g. "Want the full details? 😊".\n'
+  +'• When the customer asks for details, give them, but still in short lines of about 4–6 words, at most 8 lines.\n'
+  +'• At most one emoji. One question at most, at the end.';
+
+const PC_REPLY_SUMMARY_WORDS=22;
+const PC_REPLY_WRAP_OVER=7;
+const PC_REPLY_LINE_WORDS=5;
+const PC_MORE_LINE='Want the full details? 😊';
+const pcWords=s=>String(s||'').split(/\s+/).filter(Boolean);
+// Sentences end at . ! ? followed by a space — so a link, "₹6.5" or "v2.0" is never split.
+const pcSentences=t=>String(t||'').split(/\n|(?<=[.!?])\s+/).map(s=>s.trim()).filter(Boolean);
+// A line of more than ~7 words → lines of ~5 words (a lone last word joins the line before).
+// Words are never split, so a link, price or phone number stays whole.
+function pcWrapLine(l){
+  const w=pcWords(l);
+  if(w.length<=PC_REPLY_WRAP_OVER) return [l.trim()];
+  const out=[];
+  for(let i=0;i<w.length;i+=PC_REPLY_LINE_WORDS) out.push(w.slice(i,i+PC_REPLY_LINE_WORDS).join(' '));
+  if(out.length>1&&pcWords(out[out.length-1]).length===1) out.splice(-2,2,`${out[out.length-2]} ${out[out.length-1]}`);
+  return out;
+}
+// The safety net under PC_SHORT_REPLY_RULE, for when the AI still writes paragraphs: list markers
+// and headings go, each sentence gets its own short lines, and — unless the customer asked for
+// details — only the first ~22 words of sentences are kept, then the AI's closing question if it asked one
+// (else an offer to share more).
+export function pcShortReply(text,{wantsDetails=false}={}){
+  const t=String(text||'').replace(/\r/g,'').trim();
+  if(!t) return t;
+  const paras=t.split(/\n\s*\n/).map(p=>p.split('\n')
+    .map(l=>l.replace(/^\s*(?:[-*•●▪◦✅✔️]\s*|\d{1,2}[.)]\s+|#{1,6}\s+)/u,'').replace(/^\*{1,2}([^*]+)\*{1,2}:?$/,'$1').trim())
+    .filter(Boolean)).filter(p=>p.length);
+  let kept=paras,cut=false;
+  if(!wantsDetails){
+    kept=[];let n=0;
+    outer: for(const p of paras){
+      const q=[];
+      for(const l of p) for(const s of pcSentences(l)){
+        const w=pcWords(s).length;
+        if(n>0&&n+w>PC_REPLY_SUMMARY_WORDS){ cut=true; if(q.length) kept.push(q); break outer; }
+        if(n===0&&w>PC_REPLY_SUMMARY_WORDS){
+          // One long first sentence → up to its first clause break ("…, it answers" / ":" / "—"),
+          // else its first words.
+          const head=s.split(/[:;—–]\s|,\s(?=(?:it|which|and|so|plus|with)\b)/i)[0].trim();
+          const hw=pcWords(head);
+          q.push(hw.length>=4&&hw.length<=PC_REPLY_SUMMARY_WORDS?head.replace(/[,;:]$/,'')+'.':`${pcWords(s).slice(0,20).join(' ').replace(/[,;:.]$/,'')}…`);
+          cut=true; kept.push(q); break outer;
+        }
+        q.push(s); n+=w;
+      }
+      if(q.length) kept.push(q);
+    }
+  } else kept=paras.map(p=>p.flatMap(l=>pcSentences(l)));
+  const body=kept.map(p=>p.flatMap(pcWrapLine).join('\n')).join('\n\n');
+  if(!cut||/\?\s*$/.test(body)) return body;
+  const last=pcSentences(paras.flat().slice(-1)[0]).slice(-1)[0]||'';
+  const ask=/\?$/.test(last)&&pcWords(last).length<=12?last:PC_MORE_LINE;
+  return `${body}\n\n${pcWrapLine(ask).join('\n')}`;
+}

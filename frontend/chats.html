@@ -371,6 +371,12 @@ if(params.get('skin')==='commerce')document.documentElement.classList.add('skin-
 // skin=travel: travel agencies in the dashboard's travel workspace — the same 4-column inbox built
 // around the trip (chats-travel.js: trip on each chat, trip strip, travel folders and quick replies).
 if(params.get('skin')==='travel')document.documentElement.classList.add('skin-t');
+// This device keeps ~5 MB per site, shared with the store and Trips screens' own copies (lv_ecom_c1_*,
+// ta_snapshot_*, lv_tv_inbox1_*). When those filled it, Chats' instant-open copies (list, bootstrap,
+// session) silently failed to save and every open waited for the server. Chats' copies come first:
+// on a full store, drop the others (they download again) and try once more.
+const LS_SPARE=[/^lv_tv_inbox1_/,/^lv_ecom_c1_.*_(orders-page|products)$/,/^lv_chats_threads_/,/^ta_snapshot_/,/^lv_ecom_c1_/];
+function lsSet(k,v){try{localStorage.setItem(k,v);return true}catch{}for(const re of LS_SPARE){let freed=false;try{for(const x of Object.keys(localStorage))if(re.test(x)&&x!==k){localStorage.removeItem(x);freed=true}}catch{}if(freed)try{localStorage.setItem(k,v);return true}catch{}}return false}
 function toParent(type,data={}){if(!embedded)return;try{window.parent.postMessage({source:'lv-chats',type,...data},location.protocol==='file:'?'*':location.origin)}catch{}}
 let leads=[],histCache={},current=null,channel='whatsapp',filter='all',meEmail='',clientRecord={};
 // Composer state for the open conversation. The thread and composer are separate DOM regions so a
@@ -586,10 +592,13 @@ async function loadCounts(){try{counts2=await apiJson(WORKER+'/chats/v2/counts')
 async function loadBootstrap(){
  const snapKey=`lv_chats_boot_${clientId}`;let cached=null;try{cached=JSON.parse(localStorage.getItem(snapKey)||'null')}catch{}
  const d=await apiJson(WORKER+'/chats/v2/bootstrap'+(cached?.version?`?v=${encodeURIComponent(cached.version)}`:''));
- boot2=d.unchanged&&cached?cached:d;if(!d.unchanged)try{localStorage.setItem(snapKey,JSON.stringify(d))}catch{}
+ boot2=d.unchanged&&cached?cached:d;if(!d.unchanged)lsSet(snapKey,JSON.stringify(d))
 }
+// The bootstrap kept on this device for the same person: used at once so the list doesn't wait for the
+// server's bootstrap (which also asks Chatwoot for the inboxes); the fresh one replaces it when it lands.
+function bootCached(){try{const c=JSON.parse(localStorage.getItem(`lv_chats_boot_${clientId}`)||'null');if(c&&c.version&&c.me&&meEmail&&String(c.me.email||'').toLowerCase()===meEmail){boot2=c;return true}}catch{}return false}
 const snapKey=()=>`lv_chats_snap_${clientId}`;
-function saveSnapshot(){if(filter!=='all'||inboxFilter||assigneeFilter||handlerFilter||sortMode!=='newest'||labelFilter.length||customView||channel!=='whatsapp')return;try{const rows=v2Visible().slice(0,60).map(l=>l._v2);localStorage.setItem(snapKey(),JSON.stringify({me:meEmail,channel,rows,counts:counts2}))}catch{}}
+function saveSnapshot(){if(filter!=='all'||inboxFilter||assigneeFilter||handlerFilter||sortMode!=='newest'||labelFilter.length||customView||channel!=='whatsapp')return;try{const rows=v2Visible().slice(0,60).map(l=>l._v2);lsSet(snapKey(),JSON.stringify({me:meEmail,channel,rows,counts:counts2}))}catch{}}
 function loadSnapshot(){try{const s=JSON.parse(localStorage.getItem(snapKey())||'null');if(!s||s.me!==meEmail||!Array.isArray(s.rows))return false;mergeRows(s.rows);counts2=s.counts||null;const st=views2[viewKey()]={ids:new Set(s.rows.map(r=>String(r.lead_id))),cursor:null,done:false,floor:s.rows.filter(r=>!r.pinned).slice(-1)[0]?.last_message_at||'',loading:false,loaded:true};return s.rows.length>0}catch{return false}}
 // Recently opened threads stay on this device (newest 40 messages each, 30 chats), so after a
 // reload a chat opens at once with what was there before and the new messages land behind it —
@@ -747,7 +756,7 @@ async function boot(){
  // parallel with the list and replaces it. A different token (another teammate) never reuses it.
  const meKey=`lv_chats_me_${clientId}`,tokTag=sessionToken.slice(-24);
  let cachedMe=null;try{const m=JSON.parse(localStorage.getItem(meKey)||'null');if(m&&m.t===tokTag&&m.me)cachedMe=m.me}catch{}
- const meP=apiJson(WORKER+'/session/me').then(me=>{applyMe(me);try{localStorage.setItem(meKey,JSON.stringify({t:tokTag,me:{email:me.email||me.user?.email||'',client:me.client||{}}}))}catch{}return me});
+ const meP=apiJson(WORKER+'/session/me').then(me=>{applyMe(me);lsSet(meKey,JSON.stringify({t:tokTag,me:{email:me.email||me.user?.email||'',client:me.client||{}}}));return me});
  if(cachedMe)applyMe(cachedMe);
  else{try{await meP}catch(e){if(authFail(e))expired();else offlineWait();return}}
  loadMtgChatCfg();
@@ -761,7 +770,9 @@ async function boot(){
  const meOk=async()=>!cachedMe||await meP.then(()=>true,e=>!authFail(e));
  const refused=()=>{try{localStorage.removeItem(meKey)}catch{};expired()};
  try{
-  await Promise.all([cachedMe?meP:null,loadBootstrap(),(async()=>{V2=true;await loadView(false)})(),loadCounts()]);
+  const haveBoot=!!cachedMe&&bootCached(),bootP=loadBootstrap();
+  if(haveBoot)bootP.then(()=>{for(const f of [renderCategoryRow,renderInboxRow,renderAgentRow,renderContacts])try{f()}catch{}},()=>{});
+  await Promise.all([cachedMe?meP:null,haveBoot?null:bootP,(async()=>{V2=true;await loadView(false)})(),loadCounts()]);
   if(!boot2)throw new Error('no bootstrap');
   V2=true;show();$('app').classList.add('v2');paintNotifyBtn();renderInboxRow();renderAgentRow();renderContacts();connectWs();wnLoad();
   // Safety net while the socket is down or a delta was missed.
@@ -2774,6 +2785,6 @@ if('serviceWorker'in navigator){navigator.serviceWorker.register('sw.js').catch(
 <script src="travellers-chat.js?v=1"></script>
 <script src="lv-ecom-cache.js?v=1"></script>
 <script src="chats-commerce.js?v=1"></script>
-<script src="chats-travel.js?v=1"></script>
+<script src="chats-travel.js?v=2"></script>
 </body>
 </html>
