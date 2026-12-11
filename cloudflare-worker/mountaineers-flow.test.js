@@ -286,7 +286,7 @@ test('worker: KMC knowledge in the prompt, details through the chat, the client\
   const h=harness();
   const env={DB:new D1Database(),NOCODB_BASE:'https://nc.test',GEMINI_API_KEY:'k'};
   try{
-    const c=client({ta_table_ids:'{}',lt_mtn_itineraries:[{key:'kmc_kashmir',text:KMC_ITIN_ML}]}),phone='+919800000201',state={convId:'90',stage:'new',lead:{Name:'Akshay'}};
+    const c=client({ta_table_ids:'{}',lt_mtn_itineraries:[{key:'kmc_kashmir',title:'കാശ്മീർ ഗ്രൂപ്പ് ടൂർ',text:KMC_ITIN_ML}]}),phone='+919800000201',state={convId:'90',stage:'new',lead:{Name:'Akshay'}};
     h.setAi({reply:'നമസ്കാരം Akshay! 🏔️ ഏത് പാക്കേജിനെക്കുറിച്ചാണ് അറിയേണ്ടത്?'});
     await engineHandleMountaineers(env,c,9,state,phone,'hi','text');
     assert.match(h.prompts[0], /PACKAGE kmc_kashmir/);
@@ -320,7 +320,7 @@ test('worker: KMC knowledge in the prompt, details through the chat, the client\
     const texts=h.sent.filter(x=>x.text).map(x=>x.text);
     assert.equal(texts.length, 2);
     assert.match(texts[0], /Kashmir · 18 March · 2 adults, 1 kid · Thrissur · Triple sharing/);
-    assert.equal(texts[1], KMC_ITIN_ML, 'the client\'s itinerary exactly as typed (already Malayalam)');
+    assert.equal(texts[1], `*കാശ്മീർ ഗ്രൂപ്പ് ടൂർ*\n\n${KMC_ITIN_ML}`, 'the client\'s title and itinerary exactly as typed (already Malayalam)');
     assert.equal(h.translations.length, 0, 'nothing to translate');
     assert.ok(h.sent.at(-1).labels);
   }finally{ h.restore(); }
@@ -365,6 +365,7 @@ describe('client itineraries', ()=>{
       {key:'kmc_kashmir',name:'x',text:'  ദിവസം 1  '},{key:'kmc_kashmir',text:'again'},{name:'Ladakh',text:''},{text:'no package'},'junk',
       {name:' Ladakh Bike ',text:'Day 1'},{name:'ladakh bike',text:'dup'},
     ]).map(x=>[x.key,x.name,x.text]), [['kmc_kashmir','x','ദിവസം 1'],['','Ladakh Bike','Day 1']]);
+    assert.equal(mtnNormalizeItineraries([{key:'kmc_kad',title:'  കാശ്മീർ –  ആഗ്ര ',text:'t'}])[0].title, 'കാശ്മീർ – ആഗ്ര');
     const many=Array.from({length:MTN_ITIN_MAX+5},(_,i)=>({name:`P${i}`,text:'t'}));
     assert.equal(mtnNormalizeItineraries(many).length, MTN_ITIN_MAX);
     assert.deepEqual(ltTravelSettingsNormalize({}).lt_mtn_itineraries, []);
@@ -376,6 +377,13 @@ describe('client itineraries', ()=>{
     assert.equal(mtnItineraryFor(PKGS[0],its), 'MANALI');
     assert.equal(mtnItineraryFor({Id:7,name:'manali  snow trip'},its), 'MANALI');
     assert.equal(mtnItineraryFor(PKGS[1],its), '');
+  });
+  test('the title (changed in the CRM) goes in bold on top; none when empty or already the first line', ()=>{
+    const its=mtnNormalizeItineraries([{key:'kmc_kashmir',title:'കാശ്മീർ ഗ്രൂപ്പ് ടൂർ 2027',text:'ദിവസം 1 – യാത്ര'},
+      {key:'kmc_kad',title:'',text:'ദിവസം 1'},{name:'Manali Snow Trip',title:'Manali Snow Trip',text:'*Manali Snow Trip*\nDay 1'}]);
+    assert.equal(mtnItineraryFor(MTN_KMC_PACKAGES[0],its), '*കാശ്മീർ ഗ്രൂപ്പ് ടൂർ 2027*\n\nദിവസം 1 – യാത്ര');
+    assert.equal(mtnItineraryFor(MTN_KMC_PACKAGES[1],its), 'ദിവസം 1');
+    assert.equal(mtnItineraryFor(PKGS[0],its), '*Manali Snow Trip*\nDay 1');
   });
   test('Malayalam check and the translation prompt', ()=>{
     assert.equal(mtnIsMalayalam('ദിവസം 1 – Srinagar, Gulmarg ഗൊണ്ടോള'), true);
