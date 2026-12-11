@@ -8,7 +8,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { engineHandleMountaineers, ltTravelSettingsNormalize } from './worker.js';
 import { mtnIsStyle, mtnStart, mtnMissing, mtnCleanReply, mtnMatchPackage, mtnMediaItems, mtnReadPlain, mtnApply, mtnQualAnswers,
   mtnBuildAiPrompt, mtnParseAiReply, mtnFallbackGreeting, mtnDoneText, mtnAskNext, mtnWantsMedia, mtnWantsHuman, mtnIsRestart, mtnPackageKnowledge, MTN_HANDOVER_TEXT,
-  mtnNormalizeItineraries, mtnItineraryFor, mtnIsMalayalam, mtnTranslatePrompt, MTN_ITIN_MAX } from './mountaineers-flow.js';
+  mtnNormalizeItineraries, mtnItineraryFor, mtnIsMalayalam, mtnTranslatePrompt, MTN_ITIN_MAX,
+  mtnNightsSaid, mtnClearPackage, mtnMergePackages, mtnFindPackage } from './mountaineers-flow.js';
 import { MTN_KMC_PACKAGES, MTN_KMC_RULES } from './mountaineers-kb.js';
 
 const PKGS=[
@@ -18,6 +19,9 @@ const PKGS=[
   {Id:3,name:'Kedarkantha Winter Trek',destination:'Uttarakhand',nights:5,image_url:'https://img.test/k.jpg'},
 ];
 const ML=/[\u0D00-\u0D7F]/;
+// The agency's own "Kashmir" package (📦 Packages), the same trip as the built-in Kashmir Group Tour.
+const KASHMIR_DUP=[{Id:41,name:'Kashmir',destination:'Kashmir',nights:10,price:25499,image_url:'https://img.test/kas.jpg',video_url:'https://img.test/kas.mp4'},
+  {Id:42,name:'Kerala Backwaters',destination:'Alleppey',nights:2}];
 
 describe('pure', ()=>{
   test('style switch', ()=>{
@@ -120,7 +124,7 @@ function harness(){
     const u=String(url);
     if(u.includes('generativelanguage.googleapis.com')&&String(opts.body||'').includes('Translate this travel itinerary into Malayalam')){translations.push(String(opts.body||''));return Response.json({candidates:[{content:{parts:[{text:translation||''}]}}]});}
     if(u.includes('generativelanguage.googleapis.com')){prompts.push(String(opts.body||''));return Response.json({candidates:[{content:{parts:[{text:typeof ai==='string'?ai:JSON.stringify(ai)}]}}]});}
-    if(u.startsWith('https://nc.test/'))return Response.json({list:u.includes('tblItin')?[]:PKGS});
+    if(u.startsWith('https://nc.test/'))return Response.json({list:u.includes('tblItin')?[]:u.includes('tblPkgK')?KASHMIR_DUP:PKGS});
     if(u.startsWith('https://img.test/'))return new Response(new Blob([new Uint8Array(2048)],{type:u.endsWith('.mp4')?'video/mp4':'image/jpeg'}));
     if(u.startsWith('https://cw.test/')){
       const b=opts.body;
@@ -259,7 +263,7 @@ describe('KMC package knowledge', ()=>{
     assert.match(p.system, /PACKAGE KNOWLEDGE/);
     assert.match(p.system, /This language rule overrides any language rule/);
     assert.match(p.system, /Room-sharing options for this package: Double, Triple/);
-    assert.match(p.system, /Leave it \(and destination\) empty while it is still unclear/);
+    assert.match(p.system, /Leave it \(and destination\) empty only when it is really open/);
   });
   test('matching tells the two Kashmir packages apart', ()=>{
     assert.equal(mtnMatchPackage(KMC,'kashmir agra delhi')?.Id, 'kmc_kad');
@@ -441,4 +445,84 @@ test('packages: read once, reused for 2 min, last copy used when NocoDB is slow'
   assert.ok(Date.now()-t<5000,'does not wait for the slow read');
   assert.deepEqual(list,[{Id:1,name:'Kashmir'}]);
   mtnClearPackageCache();
+});
+
+// ── Understanding like a person: the same trip offered once, "11 days", short answers ──
+describe('reading the customer like a person', ()=>{
+  test('trip length said', ()=>{
+    assert.equal(mtnNightsSaid('kashmir tour package 11 days'), 10);
+    assert.equal(mtnNightsSaid('10 nights'), 10);
+    assert.equal(mtnNightsSaid('10N/11D'), 10);
+    assert.equal(mtnNightsSaid('12 ദിവസം'), 11);
+    assert.equal(mtnNightsSaid('kashmir'), 0);
+  });
+  test('the clear package: trip length or extra places settle it; a bare "kashmir" stays open', ()=>{
+    const K=MTN_KMC_PACKAGES;
+    assert.equal(mtnClearPackage(K,'kashmir tour package 11 days')?.Id, 'kmc_kashmir');
+    assert.equal(mtnClearPackage(K,'kashmir 12 days')?.Id, 'kmc_kad');
+    assert.equal(mtnClearPackage(K,'kashmir agra delhi')?.Id, 'kmc_kad');
+    assert.equal(mtnClearPackage(K,'kashmir'), null);
+    assert.equal(mtnClearPackage(K,'hello'), null);
+    assert.equal(mtnClearPackage(PKGS,'manali'), PKGS[0]);
+  });
+  test('an agency package that repeats a built-in trip is merged into it (its photos too); others stay', ()=>{
+    const all=mtnMergePackages(MTN_KMC_PACKAGES,KASHMIR_DUP);
+    assert.deepEqual(all.map(p=>p.Id), ['kmc_kashmir','kmc_kad',42]);
+    assert.equal(all[0].image_url, 'https://img.test/kas.jpg');
+    assert.equal(all[0].video_url, 'https://img.test/kas.mp4');
+    assert.equal(MTN_KMC_PACKAGES[0].image_url, undefined, 'the built-in list itself is untouched');
+    assert.equal(mtnFindPackage(all,'41')?.Id, 'kmc_kashmir', 'a chat already on the agency package finds it');
+    assert.deepEqual(mtnMergePackages(MTN_KMC_PACKAGES,[{Id:43,name:'Kashmir Honeymoon',destination:'Kashmir',nights:5}]).map(p=>p.Id),
+      ['kmc_kashmir','kmc_kad',43], 'a different Kashmir trip stays its own package');
+    assert.deepEqual(mtnMergePackages(MTN_KMC_PACKAGES,[{Id:44,name:'Kashmir',destination:'Kashmir'}]).map(p=>p.Id),
+      ['kmc_kashmir','kmc_kad'], 'no length given: the plain Kashmir trip');
+  });
+  test('the prompt tells the AI to read like a person and not to ask twice', ()=>{
+    const p=mtnBuildAiPrompt({...mtnStart(),pkgAsks:1},{text:'kashmir',packages:MTN_KMC_PACKAGES});
+    assert.match(p.system, /UNDERSTAND LIKE A PERSON/);
+    assert.match(p.system, /Never ask the same question twice/);
+    assert.match(p.system, /already asked which package once — do not ask again/);
+    assert.doesNotMatch(mtnBuildAiPrompt(mtnStart(),{text:'hi'}).system, /already asked which package/);
+    assert.match(MTN_KMC_RULES, /Ask this once only/);
+  });
+});
+
+test('worker: the chat from the screenshot — one Kashmir trip offered, "11 days" and a repeated "kashmir" are understood', async()=>{
+  const h=harness();
+  const env={DB:new D1Database(),NOCODB_BASE:'https://nc.test',GEMINI_API_KEY:'k'};
+  try{
+    const c=client({ta_table_ids:JSON.stringify({packages:'tblPkgK'})});
+    // "kashmir tour package 11 days": the AI still asks which one — the message settles it.
+    let state={convId:'96',stage:'new',lead:{Name:'Akshay'}};
+    h.setAi({reply:'നമസ്കാരം Akshay! ഏത് പാക്കേജാണ് വേണ്ടത്?'});
+    await engineHandleMountaineers(env,c,9,state,'+919800000401','hi','text');
+    assert.doesNotMatch(h.prompts[0], /- id 41:/, 'the agency "Kashmir" is not offered as a second trip');
+    assert.match(h.prompts[0], /- id kmc_kashmir: Kashmir Group Tour 2027 \(Kashmir\), 10N\/11D, from INR 25499, has photos\/video/);
+    assert.match(h.prompts[0], /- id 42: Kerala Backwaters/);
+    h.setAi({reply:'11 ദിവസത്തെ കാശ്മീർ പാക്കേജുകൾ രണ്ടെണ്ണമുണ്ട്. ഇതിൽ ഏതാണ് വേണ്ടത്?'});
+    let r=await engineHandleMountaineers(env,c,9,state,'+919800000401','kashmir tour package 11 days','text');
+    assert.equal(r.turn.qualAnswers.destination, 'Kashmir');
+    assert.equal(r.turn.text, `ശരി, Kashmir Group Tour 2027 👍\n${mtnAskNext({...mtnStart(),pkgId:'kmc_kashmir',destination:'Kashmir'},{knownName:'Akshay'})}`);
+    assert.doesNotMatch(r.turn.text, /ഏതാണ് വേണ്ടത്/);
+    // Photos asked now come from the merged agency package.
+    h.sent.length=0;
+    h.setAi({reply:'ഇതാ ഫോട്ടോസ് 📸 ഏത് മാസമാണ് പ്ലാൻ?',send_media:true});
+    r=await engineHandleMountaineers(env,c,9,state,'+919800000401','photos undo','text');
+    await r.turn.deliver();
+    assert.deepEqual(h.sent.filter(x=>x.media).map(x=>x.media), ['image/jpeg','video/mp4']);
+
+    // "kashmir" → asked once; "kashmir" again → taken, no third question.
+    state={convId:'97',stage:'new',lead:{Name:'Anu'}};
+    h.setAi({reply:'നമസ്കാരം!'});
+    await engineHandleMountaineers(env,c,9,state,'+919800000402','hi','text');
+    h.setAi({reply:'കാശ്മീരിന് രണ്ട് പാക്കേജ് ഉണ്ട്: Kashmir Group Tour 2027, Kashmir – Agra – Delhi. ഏതാണ് നോക്കുന്നത്?'});
+    r=await engineHandleMountaineers(env,c,9,state,'+919800000402','kashmir','text');
+    assert.equal(r.turn.qualAnswers.destination, undefined, 'a first bare "kashmir" is asked about');
+    h.setAi({reply:'ക്ഷമിക്കണം, കാശ്മീർ ഗ്രൂപ്പ് ടൂർ ആണോ അതോ കാശ്മീർ–ആഗ്ര–ഡൽഹി ആണോ?'});
+    r=await engineHandleMountaineers(env,c,9,state,'+919800000402','kashmir','text');
+    assert.match(h.prompts.at(-1), /already asked which package once — do not ask again/);
+    assert.equal(r.turn.qualAnswers.destination, 'Kashmir');
+    assert.match(r.turn.text, /^ശരി, Kashmir Group Tour 2027 👍\n/);
+    assert.doesNotMatch(r.turn.text, /ക്ഷമിക്കണം|ആണോ അതോ/);
+  }finally{ h.restore(); }
 });

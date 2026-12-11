@@ -21,7 +21,7 @@ export const MTN_KMC_RULES=`KMC RULES (both packages):
 - Never invent fares, departure dates, train numbers, train timings, train connections or arrangements. If something is not in this knowledge, say the KMC team will confirm it.
 - Never claim seats are available — seat availability is always checked by KMC, even for a listed date.
 - Never guarantee a specific hotel, room allocation or boarding station — KMC confirms these.
-- Never assume an enquiry is for the Kashmir Group Tour: if the package is not clear, ask "ഏത് പാക്കേജിനെക്കുറിച്ചാണ് അറിയേണ്ടത്? കാശ്മീർ, കാശ്മീർ–ആഗ്ര–ഡൽഹി, അതോ മറ്റേതെങ്കിലും പാക്കേജാണോ?" Never use one package's fares, dates or policies for another.
+- Never assume an enquiry is for the Kashmir Group Tour: if the package is not clear, ask "ഏത് പാക്കേജിനെക്കുറിച്ചാണ് അറിയേണ്ടത്? കാശ്മീർ, കാശ്മീർ–ആഗ്ര–ഡൽഹി, അതോ മറ്റേതെങ്കിലും പാക്കേജാണോ?" Ask this once only: after that, "Kashmir" / "11 days" means the Kashmir Group Tour and "Agra" / "Delhi" / "12 days" means Kashmir – Agra – Delhi. Never use one package's fares, dates or policies for another.
 - Never say all meals or train-journey food are included. Never describe optional activities or personal expenses as included.
 - Gulmarg Gondola: Phase 1 is included; Phase 2 is optional, ₹1,050 per person extra. Never say Phase 2 is included.
 - Never promise or calculate a refund; never invent advance / instalment amounts or due dates; never say a payment was received unless verified. Refund / cancellation requests go to KMC management.
