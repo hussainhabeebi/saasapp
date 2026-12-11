@@ -51,7 +51,7 @@ import {tmLeadLevel,tmChannelPerms,tmApplyChannelPerms,tmLeadWriteRefusal,TM_ROL
 import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow,tfTemplateFlow,tfPackageInMessage,tfMatchTrigger,tfStart,tfAdvance,tfDirectAnswer,tfBuildAiPrompt,tfParseAiReply,tfApplyTurn,tfStepQuestion,tfStepLabel,tfQuestionRows,tfQualAnswers,tfIsContinue,tfIsCancel,tfWantsHuman} from './travel-flows.js';
 import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsrSettings,dsrNormalizeSettings,dsrSettingsPatch,dsrMatch,dsrMatchAll,dsrRotationKey,dsrPickRoundRobin,dsrDestinationLabel,dsrCustomerText,dsrChatButton,dsrStaffAlertParams,dsrStaffAlertText,dsrCustomerTemplateParams,dsrNoteText,dsrStaffLocations,dsrLocationAllowed} from './dest-staff-routing.js';
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
-import {MTN_STATE_TTL_MS,mtnIsStyle,mtnAgencyName,mtnStart,mtnMissing,mtnQualAnswers,mtnSummaryNotes,mtnPkgId,mtnMatchPackage,mtnMediaItems,mtnCleanReply,mtnAskNext,mtnFallbackGreeting,mtnReadPlain,mtnApply,mtnBuildAiPrompt,mtnParseAiReply,mtnWantsMedia,mtnWantsHuman,mtnIsRestart,mtnPackageKnowledge,MTN_HANDOVER_TEXT,mtnNormalizeItineraries,mtnItineraryFor,mtnIsMalayalam,mtnTranslatePrompt,MTN_ITIN_MAX,mtnClearPackage,mtnMergePackages,mtnFindPackage,mtnHandoverParts} from './mountaineers-flow.js';
+import {MTN_STATE_TTL_MS,mtnIsStyle,mtnAgencyName,mtnStart,mtnMissing,mtnQualAnswers,mtnSummaryNotes,mtnPkgId,mtnMatchPackage,mtnMediaItems,mtnCleanReply,mtnAskNext,mtnFallbackGreeting,mtnReadPlain,mtnApply,mtnBuildAiPrompt,mtnParseAiReply,mtnWantsMedia,mtnWantsHuman,mtnIsRestart,mtnPackageKnowledge,MTN_HANDOVER_TEXT,mtnNormalizeItineraries,mtnItineraryFor,mtnIsMalayalam,mtnTranslatePrompt,MTN_ITIN_MAX,mtnClearPackage,mtnMergePackages,mtnFindPackage,mtnHandoverParts,mtnNormalizeKmc,mtnKmcPackage,mtnKmcEditable,MTN_HANDOVER_TEXT_DEFAULTS,MTN_UPGRADES,MTN_KMC_MAX_PACKAGES,MTN_KMC_TEXT_MAX} from './mountaineers-flow.js';
 import {MTN_KMC_PACKAGES,MTN_KMC_RULES} from './mountaineers-kb.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
 import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airMatchQuestion,airIsFlightAsk,AIR_FLIGHT_DETAILS_ASK,AIR_FLOW_STEPS,AIR_FLOW_NUDGE_CHECK,AIR_FLOW_NUDGE,AIR_EXTRAS_DEFAULTS,AIR_EXTRA_SWITCHES,AIR_PAX_FORM_MODES,airExtrasNormalize,airExtraOn,airOfficeState,airClosedLine,airHotReason,AIR_FOLLOWUP_STEPS,AIR_FOLLOWUP_DELAYS_MS,airBestOffer,airFollowupText,AIR_FARE_CHANGED_TEXT,AIR_ALERT_ROW,airAlertSetText,airAlertDropText,airIsPriceDrop,airVisaWords,airVisaOfferText,AIR_VISA_ROWS,AIR_CROSS_WORDS,airCrossSellText,AIR_PAX_SCREEN,AIR_PAX_FORM_VERSION,airPaxFlowJson,airPaxInviteText,airPaxTextFallback,airPaxClean,airPaxNote,AIR_PAX_DONE_TEXT,airLastRoute,airRepeatText,AIR_REPEAT_BUTTONS,AIR_REPEAT_DATE_TEXT,airFunnelRows,airCheckinText,airSafeTripText,airIsBookedLead,airQuietHours,airLooksPartnerTalk,AIR_PARTNER_STATUSES,AIR_LEDGER_STATUSES,airPartnerPrompt,airParsePartnerReply,airPartnerNoteText,airParseSlots,airAskFor,airOffersAnswer,AIR_SEE_MORE_BUTTON,airSeeMoreText,airRefineText,airNearDates,airShiftTrip,airIsAirline,airDateRows} from './airindia-flow.js';
@@ -28184,6 +28184,9 @@ export const LT_TRAVEL_SETTINGS_DEFAULTS={itin_share_pdf:false,itin_auto_images:
   lt_mtn_builtin_kb:true,
   // 'mountaineers': the client's own itineraries ([{key,name,text}]), the only ones the style sends.
   lt_mtn_itineraries:[],
+  // 'mountaineers': the KMC style as edited in the CRM — rules / packages (fares, advance) / 2nd AC
+  // upgrade fares / final-message wording; '' / null / {} keep the built-in defaults.
+  lt_mtn_kmc:{rules:'',packages:null,upgrades:null,handover:{}},
   // 'airindia' (airindia-flow.js): greeting + Menu → Booking → Travel Details form → "Continue booking"
   // on the agency's portal (lt_airindia_portal_url, blank = the team takes the details); the
   // assistant's name in the greeting (blank = AI.g).
@@ -28243,6 +28246,7 @@ export function ltTravelSettingsNormalize(raw={}){
     lt_flyindo_ai:ltYesNo(raw?.lt_flyindo_ai,d.lt_flyindo_ai),
     lt_mtn_builtin_kb:ltYesNo(raw?.lt_mtn_builtin_kb,d.lt_mtn_builtin_kb),
     lt_mtn_itineraries:mtnNormalizeItineraries(raw?.lt_mtn_itineraries),
+    lt_mtn_kmc:mtnNormalizeKmc(raw?.lt_mtn_kmc),
     lt_flyindo_greeting_text:String(raw?.lt_flyindo_greeting_text||'').replace(/\r/g,'').trim().slice(0,GREETING_TEXT_MAX),
     lt_airindia_portal_url:ltPayQrUrl(raw?.lt_airindia_portal_url),
     lt_airindia_bot_name:String(raw?.lt_airindia_bot_name||'').replace(/\s+/g,' ').trim().slice(0,30),
@@ -28276,6 +28280,13 @@ export async function ltTravelSettingsSave(env,clientId,settings,email=''){
 }
 // GET/PUT /live-travel/travel-settings — Dashboard → Settings → Modules → Travel Agency options.
 // PUT takes any subset of the fields; the rest keep their saved values.
+// GET /live-travel/mountaineers-defaults — the built-in KMC style, for the CRM's editor to show
+// (and to reset to): rules, packages with fares / advance, 2nd AC upgrade fares, final-message wording.
+async function handleLtMountaineersDefaults(request,env){
+  const auth=await ltAuth(request,env); if(!auth)return json({error:'Invalid or expired session'},401);
+  return json({rules:MTN_KMC_RULES,packages:MTN_KMC_PACKAGES.map(mtnKmcEditable),
+    upgrades:Object.fromEntries(Object.entries(MTN_UPGRADES).map(([k,v])=>[k,v.fare])),handover:{...MTN_HANDOVER_TEXT_DEFAULTS}});
+}
 async function handleLtTravelSettings(request,env){
   const auth=await ltAuth(request,env); if(!auth)return json({error:'Invalid or expired session'},401);
   let client=null;try{client=await getClientById(env,auth.cid);}catch(e){}
@@ -28300,6 +28311,14 @@ async function handleLtTravelSettings(request,env){
   for(const k of ['lt_airindia_office_start','lt_airindia_office_end'])if(k in body&&!(Number.isInteger(body[k])&&body[k]>=0&&body[k]<=24))return json({error:`${k} must be an hour from 0 to 24`},400);
   for(const k of ['lt_airindia_template','lt_airindia_template_lang'])if(k in body&&typeof body[k]!=='string')return json({error:`${k} must be text`},400);
   for(const k of ['lt_flyindo_child_ages','lt_flyindo_ai','lt_mtn_builtin_kb'])if(k in body&&typeof body[k]!=='boolean')return json({error:`${k} must be true or false`},400);
+  if('lt_mtn_kmc' in body){
+    const k=body.lt_mtn_kmc;
+    if(!k||typeof k!=='object'||Array.isArray(k))return json({error:'lt_mtn_kmc must be an object'},400);
+    if(k.rules!=null&&(typeof k.rules!=='string'||k.rules.length>MTN_KMC_TEXT_MAX))return json({error:`lt_mtn_kmc.rules must be text up to ${MTN_KMC_TEXT_MAX} characters`},400);
+    if(k.packages!=null&&(!Array.isArray(k.packages)||k.packages.length>MTN_KMC_MAX_PACKAGES||k.packages.some(p=>!p||typeof p.name!=='string'||!p.name.trim()||(p.kb!=null&&(typeof p.kb!=='string'||p.kb.length>MTN_KMC_TEXT_MAX)))))
+      return json({error:`lt_mtn_kmc.packages must be a list of up to ${MTN_KMC_MAX_PACKAGES} packages, each with a name`},400);
+    if(k.handover!=null&&(typeof k.handover!=='object'||Array.isArray(k.handover)))return json({error:'lt_mtn_kmc.handover must be an object'},400);
+  }
   if('lt_mtn_itineraries' in body&&(!Array.isArray(body.lt_mtn_itineraries)||body.lt_mtn_itineraries.length>MTN_ITIN_MAX||body.lt_mtn_itineraries.some(x=>!x||typeof x.text!=='string')))return json({error:`lt_mtn_itineraries must be a list of up to ${MTN_ITIN_MAX} itineraries ({key, name, text})`},400);
   if('lt_flyindo_agency_name' in body&&typeof body.lt_flyindo_agency_name!=='string')return json({error:'lt_flyindo_agency_name must be text'},400);
   if('lt_flyindo_destinations' in body){
@@ -29932,8 +29951,8 @@ function mtnKnownName(state){
   const n=String(state?.lead?.Name||state?.name||'').trim();
   return /\p{L}{2,}/u.test(n)&&!/^\+?\d[\d\s-]+$/.test(n)?n:'';
 }
-async function mtnAiTurn(env,c,st,text,{state,packages,agency,knownName,first,itineraries=[]}){
-  const packageKnowledge=mtnPackageKnowledge(st,packages,{rules:packages.some(p=>p?.mtn_kb)?MTN_KMC_RULES:'',itineraries});
+async function mtnAiTurn(env,c,st,text,{state,packages,agency,knownName,first,itineraries=[],rules=MTN_KMC_RULES}){
+  const packageKnowledge=mtnPackageKnowledge(st,packages,{rules:packages.some(p=>p?.mtn_kb)?rules:'',itineraries});
   const p=mtnBuildAiPrompt(st,{text,agency,mainPrompt:c.main_prompt||'',kb:engineSelectKb(c.kb_summary||'','QUESTION'),packages,packageKnowledge,
     history:state.activeHistory||state.history||[],knownName,today:new Date(),first});
   const system=engineWithContacts(p.system,await bcForBot(env,c).catch(()=>null));
@@ -30007,7 +30026,7 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
     const msg=reply||MTN_HANDOVER_TEXT;
     return {turn:{route:'human',next:'human_handover',preserveCrmStage:false,intent:'WANTS_HUMAN',lang,serviceCategory:'Package',historyUserText:text,text:msg,
       qualAnswers:{...(state.qualAnswers||{}),...(st?mtnQualAnswers(st):{})},
-      ...(st?.destination?{tripRequest:{complete:false,notes:mtnSummaryNotes({...st,name:st.name||knownName})}}:{}),
+      ...(st?.destination?{tripRequest:{complete:false,notes:mtnSummaryNotes({...st,name:st.name||knownName},{upgrades:mtnNormalizeKmc(c.lt_mtn_kmc).upgrades})}}:{}),
       deliver:async()=>{await engineSendChatwootReply(env,c,clientId,convId,msg);await engineSendHandoverLabel(c,convId);return null;}}};
   };
   let st=await mtnLoad(env,clientId,phone).catch(()=>null);
@@ -30021,20 +30040,24 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
   const first=!st||restart;
   if(first)st=mtnStart();
   // Travel Settings → Mountaineers → "Built-in KMC package knowledge" (on by default) + 📦 Packages.
-  if(c.lt_mtn_builtin_kb==null||c.lt_mtn_itineraries==null){
+  if(c.lt_mtn_builtin_kb==null||c.lt_mtn_itineraries==null||c.lt_mtn_kmc==null){
     const saved=await ltTravelSettingsStored(env,clientId,c).catch(()=>({}));
     if(c.lt_mtn_builtin_kb==null)c.lt_mtn_builtin_kb=saved.lt_mtn_builtin_kb;
     if(c.lt_mtn_itineraries==null)c.lt_mtn_itineraries=saved.lt_mtn_itineraries;
+    if(c.lt_mtn_kmc==null)c.lt_mtn_kmc=saved.lt_mtn_kmc;
   }
+  // The KMC style as edited in the CRM, else the built-in one.
+  const kmc=mtnNormalizeKmc(c.lt_mtn_kmc);
+  const kmcRules=kmc.rules||MTN_KMC_RULES;
   const itineraries=mtnNormalizeItineraries(c.lt_mtn_itineraries);
   // An agency package that repeats a built-in KMC trip (e.g. "Kashmir", 10 nights) is merged into it.
-  const packages=mtnMergePackages(c.lt_mtn_builtin_kb===false?[]:MTN_KMC_PACKAGES,
+  const packages=mtnMergePackages(c.lt_mtn_builtin_kb===false?[]:kmc.packages?kmc.packages.map(mtnKmcPackage):MTN_KMC_PACKAGES,
     (await mtnPackagesFast(env,c,clientId)).filter(p=>p?.name&&mtnPkgId(p)));
   timing.packages=Date.now()-timing.t0;
   const step=mtnMissing(st,{knownName})[0]||'';
   // Every message — the first "hi" too — goes to the AI, so the greeting is the prompt's own.
   const tAi=Date.now();
-  const ai=c.lt_flyindo_ai===false?null:await mtnAiTurn(env,c,st,text,{state,packages,agency,knownName,first,itineraries}).catch(()=>null);
+  const ai=c.lt_flyindo_ai===false?null:await mtnAiTurn(env,c,st,text,{state,packages,agency,knownName,first,itineraries,rules:kmcRules}).catch(()=>null);
   timing.ai=Date.now()-tAi;
   if(ai?.handover&&human){
     await mtnClear(env,clientId,phone);
@@ -30081,10 +30104,10 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
   if(!mtnMissing(st,{knownName}).length){
     await mtnClear(env,clientId,phone);
     const itinerary=pkg?await mtnItineraryMalayalam(env,c,clientId,pkg,itineraries):'';
-    const parts=mtnHandoverParts(st,{pkg,agency,itinerary});
+    const parts=mtnHandoverParts(st,{pkg,agency,itinerary,text:kmc.handover,upgrades:kmc.upgrades});
     const done=parts.join('\n\n');
     return {turn:{...base,route:'human',next:'human_handover',preserveCrmStage:false,intent:'BOOKING',text:done,
-      tripRequest:{complete:true,notes:mtnSummaryNotes({...st,name:st.name||knownName})},
+      tripRequest:{complete:true,notes:mtnSummaryNotes({...st,name:st.name||knownName},{upgrades:kmc.upgrades})},
       deliver:async()=>{
         await sendMedia();
         for(const part of parts)await engineSendChatwootReply(env,c,clientId,convId,part);
@@ -57341,6 +57364,7 @@ export default {
       else if(url.pathname==='/live-travel/whatsapp-menu' && ['GET','PUT'].includes(request.method)){ res=await handleLtWhatsappMenu(request,env); }
       else if(url.pathname==='/live-travel/travel-flow' && ['GET','PUT'].includes(request.method)){ res=await handleLtTravelFlow(request,env); }
       else if(url.pathname==='/live-travel/travel-settings' && ['GET','PUT'].includes(request.method)){ res=await handleLtTravelSettings(request,env); }
+      else if(url.pathname==='/live-travel/mountaineers-defaults' && request.method==='GET'){ res=await handleLtMountaineersDefaults(request,env); }
       else if(url.pathname==='/live-travel/airindia/form' && ['GET','POST'].includes(request.method)){ res=await handleAirFormStatus(request,env); }
       else if(['/live-travel/airindia/partners','/live-travel/airindia/ledger'].includes(url.pathname) && (request.method==='POST'||(request.method==='GET'&&url.pathname.endsWith('/partners')))){ res=await handleAirPartners(request,env); }
       else if((url.pathname==='/live-travel/airindia/report' && request.method==='GET')||(['/live-travel/airindia/unanswered','/live-travel/airindia/template'].includes(url.pathname) && request.method==='POST')){ res=await handleAirReport(request,env); }
