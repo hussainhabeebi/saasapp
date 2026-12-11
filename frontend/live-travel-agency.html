@@ -457,7 +457,7 @@ async function renderChatStyle(){
   $('main').innerHTML=title()+'<div class="card"><span class="spinner"></span> Loading…</div>';
   try{fareSettings=await api('/live-travel/travel-settings')}catch(e){$('main').innerHTML=title()+`<div class="error">${esc(e.message)}</div>`;return}
   const f=fareSettings;
-  fly={style:f.lt_chat_style||'',agency:f.lt_flyindo_agency_name||'',ages:f.lt_flyindo_child_ages!==false,ai:f.lt_flyindo_ai!==false,mtnKb:f.lt_mtn_builtin_kb!==false,greet:f.lt_flyindo_greeting_text||'',portal:f.lt_airindia_portal_url||'',bot:f.lt_airindia_bot_name||'',handover:f.lt_airindia_handover_text||'',x:airExtrasFrom(f),dests:(f.lt_flyindo_destinations||FLY_DEFAULT_DESTS).map(d=>({...d}))};
+  fly={style:f.lt_chat_style||'',agency:f.lt_flyindo_agency_name||'',ages:f.lt_flyindo_child_ages!==false,ai:f.lt_flyindo_ai!==false,mtnKb:f.lt_mtn_builtin_kb!==false,itins:mtnItinsFrom(f.lt_mtn_itineraries),greet:f.lt_flyindo_greeting_text||'',portal:f.lt_airindia_portal_url||'',bot:f.lt_airindia_bot_name||'',handover:f.lt_airindia_handover_text||'',x:airExtrasFrom(f),dests:(f.lt_flyindo_destinations||FLY_DEFAULT_DESTS).map(d=>({...d}))};
   $('main').innerHTML=title()+`<div class="wmgrid"><div>
 <div class="card" style="margin-top:0"><h3>🧭 Chat style</h3>
 <label class="wmtoggle" style="margin-bottom:8px"><input type="radio" name="flyStyle" value="" ${!fly.style?'checked':''} onchange="flySet('style','')"> <b>Default</b> <span class="sub">— the bot answers customer questions as it does today</span></label>
@@ -474,10 +474,14 @@ async function renderChatStyle(){
 <p class="sub">The form is a WhatsApp form when your WhatsApp Cloud API is connected; otherwise the same questions go as a message and the customer's reply is read.</p></div>
 <div class="card" id="mtnOpts" style="${fly.style==='mountaineers'?'':'display:none'}"><h3>🏔️ Mountaineers</h3>
 <p class="sub">Chats like a friendly person, <b>in Malayalam</b> — also when the customer writes Manglish; English only where it's really needed. <b>No buttons, lists or menus.</b> Every customer message gets <b>one WhatsApp message</b> back — exactly what you see in Chats — with a short answer and <b>one question</b>.</p>
-<p class="sub" style="margin-top:6px">The first reply uses <b>the greeting written in your bot prompt</b>. Through the chat it finds out how interested the customer is and collects <b>destination / package → travel date → how many people → name</b>. When everything is in, it sends a wrap-up, then the package's <b>full itinerary</b> (only at the end), adds the trip to Trips and hands the chat to your team — the bot stays silent until they say “hi” again. Photos &amp; video go only when the customer asks.</p>
+<p class="sub" style="margin-top:6px">The first reply uses <b>the greeting written in your bot prompt</b>. Through the chat it finds out how interested the customer is and collects <b>destination / package → travel date → how many people → name</b>. When everything is in, it sends a wrap-up, then <b>your itinerary</b> for that package — always <b>in Malayalam</b>, only at the end — adds the trip to Trips and hands the chat to your team — the bot stays silent until they say “hi” again. Photos &amp; video go only when the customer asks.</p>
 <p class="sub" style="margin-top:6px">It asks, one at a time and only when it applies: <b>package → departure date → how many people → children's ages → boarding station in Kerala → room sharing → name</b>.</p>
-<label class="wmtoggle" style="margin-top:8px"><input type="checkbox" id="mtnKb" ${fly.mtnKb?'checked':''} onchange="flySet('mtnKb',this.checked)"> <b>📚 Built-in KMC package knowledge</b> <span class="sub">— Kashmir Group Tour 2027 and Kashmir – Agra – Delhi Group Tour 2027: dates, fares by room sharing, Delhi-to-Delhi / Srinagar-to-Srinagar fares, child fares, meals, inclusions, payment, cancellation and handover rules, and each package's day-wise itinerary for the end of the chat. Answers stay in Malayalam.</span></label>
-<div class="formgrid" style="margin-top:10px"><div class="field span2"><label>Agency name in messages</label><input maxlength="60" placeholder="Leave empty to use your business name" value="${esc(fly.agency)}" oninput="flySet('agency',this.value)"></div></div></div>
+<label class="wmtoggle" style="margin-top:8px"><input type="checkbox" id="mtnKb" ${fly.mtnKb?'checked':''} onchange="flySet('mtnKb',this.checked)"> <b>📚 Built-in KMC package knowledge</b> <span class="sub">— Kashmir Group Tour 2027 and Kashmir – Agra – Delhi Group Tour 2027: dates, fares by room sharing, Delhi-to-Delhi / Srinagar-to-Srinagar fares, child fares, meals, inclusions, payment, cancellation and handover rules. Answers stay in Malayalam. There is no built-in itinerary — only the ones you add below are sent.</span></label>
+<div class="formgrid" style="margin-top:10px"><div class="field span2"><label>Agency name in messages</label><input maxlength="60" placeholder="Leave empty to use your business name" value="${esc(fly.agency)}" oninput="flySet('agency',this.value)"></div></div>
+<h4 style="margin:14px 0 4px">📄 Itineraries</h4>
+<p class="sub">Paste the day-wise itinerary for each package. It is sent <b>at the end of the chat, always in Malayalam</b>: write it in Malayalam to send it exactly as typed; one written in English is translated to Malayalam before it goes. A package with no itinerary here gets none — your team shares it.</p>
+<div id="mtnItins">${mtnItinsHtml()}</div>
+<button type="button" class="btn sm" id="mtnItinAdd" style="margin-top:6px" onclick="mtnItinAdd()">➕ Add itinerary for another package</button></div>
 <div class="card" id="airOpts" style="${fly.style==='airindia'?'':'display:none'}"><h3>✈️ Airindia</h3>
 <p class="sub">💬 Every message is short and reads like your staff typing on WhatsApp — never like a bot.</p>
 <p class="sub">1️⃣ A new chat gets a short hello with a <b>Menu</b> button showing the rows you selected in <b>💬 WhatsApp Menu</b> (when it is switched on) — Live Flights opens the Travel Details form, each catalogue row its list, Talk to an Agent hands over. With the WhatsApp Menu off: Booking, Baggage, Check-in &amp; documents, Manage booking, Talk to an agent.<br>2️⃣ <b>Booking → Book a flight</b> opens the <b>Travel Details</b> form: origin, destination, departure date, adults (12+), children (2–11) and infants (&lt;2).<br>3️⃣ Once the route, date and travellers are known, it searches your connected flight suppliers (Flights → Suppliers) straight away — nothing to confirm — and sends one short message: the flights one per line (non-stop first) and <i>“Which one should I book?”</i> The details are saved on the lead (and on Trips).<br>4️⃣ After the fares, <i>“any cheaper?”</i>, <i>“other dates?”</i>, <i>“another airline?”</i>, <i>“Indigo?”</i> or <i>“next day?”</i> searches the same trip again with only that changed — cheaper flights, nearby days to tap, other airlines — never asking the route again.<br>5️⃣ The chosen flight gets a <b>Continue booking</b> button to add passengers and pay. With no live fares the button opens your booking portal below with the search filled in.</p>
@@ -610,6 +614,22 @@ async function airFormCheck(setup){
   finally{if(b)b.disabled=false}
 }
 function flyStyleLabel(v){return v==='mountaineers'?'Mountaineers':v==='greeting'?'Greetings only':v==='resorts_v1'?'Resorts V1':v==='airindia'?'Airindia':'Flyindo booking flow'}
+// Mountaineers → 📄 Itineraries: the two KMC packages always have a box; more rows name another package.
+const MTN_ITIN_BUILTIN=[{key:'kmc_kashmir',name:'Kashmir Group Tour 2027'},{key:'kmc_kad',name:'Kashmir – Agra – Delhi Group Tour 2027'}];
+function mtnItinsFrom(list){
+  const rows=Array.isArray(list)?list.filter(x=>x&&typeof x==='object'):[];
+  const out=MTN_ITIN_BUILTIN.map(b=>({key:b.key,name:b.name,text:String((rows.find(r=>r.key===b.key)||{}).text||'')}));
+  for(const r of rows)if(!MTN_ITIN_BUILTIN.some(b=>b.key===r.key))out.push({key:'',name:String(r.name||''),text:String(r.text||'')});
+  return out;
+}
+function mtnItinsHtml(){
+  return (fly.itins||[]).map((r,i)=>`<div class="field mtnItin" style="margin-top:8px">${r.key?`<label>${esc(r.name)}</label>`:`<div style="display:flex;gap:6px;align-items:center"><input class="mtnItinName" maxlength="120" placeholder="Package name (as in your packages)" value="${esc(r.name)}" oninput="mtnItinSet(${i},'name',this.value)" style="flex:1"><button type="button" class="btn sm" title="Remove" onclick="mtnItinDel(${i})">✕</button></div>`}<textarea class="mtnItinText" rows="5" maxlength="8000" placeholder="ദിവസം 1 – ...\nദിവസം 2 – ..." oninput="mtnItinSet(${i},'text',this.value)">${esc(r.text)}</textarea></div>`).join('');
+}
+function mtnItinRedraw(){const el=$('mtnItins');if(el)el.innerHTML=mtnItinsHtml()}
+function mtnItinSet(i,k,v){if(fly.itins&&fly.itins[i])fly.itins[i][k]=v}
+function mtnItinAdd(){(fly.itins=fly.itins||[]).push({key:'',name:'',text:''});mtnItinRedraw()}
+function mtnItinDel(i){fly.itins.splice(i,1);mtnItinRedraw()}
+function mtnItinsBody(){return (fly.itins||[]).map(r=>({key:r.key||'',name:String(r.name||'').trim(),text:String(r.text||'').trim()})).filter(r=>r.text&&(r.key||r.name)).slice(0,12)}
 function flySet(k,v){fly[k]=v;if(k==='style'){const o=$('flyOpts');if(o){o.style.opacity=v==='flyindo'?'1':'.55';o.style.display=v==='greeting'||v==='resorts_v1'||v==='airindia'||v==='mountaineers'?'none':''}const m=$('mtnOpts');if(m)m.style.display=v==='mountaineers'?'':'none';const g=$('greetOpts');if(g)g.style.display=v==='greeting'?'':'none';const r=$('rv1Opts');if(r)r.style.display=v==='resorts_v1'?'':'none';const a=$('airOpts');if(a)a.style.display=v==='airindia'?'':'none';if(v==='airindia'){airFormCheck(false);airReportLoad();airPartnersLoad();}const t=$('flyPreviewTitle');if(t)t.textContent='Preview · '+flyStyleLabel(v)}flyPreview()}
 // Same text as greetingOnlyText in the worker (flyindo-flow.js).
 function greetDefault(agency){return `Hello! 👋 Welcome to *${agency}*!\nWe're happy to help you plan your next trip. 🌍\n\nWhere would you like to travel today?\n\nOur travel consultant will reply to you shortly. 😊`}
@@ -665,8 +685,8 @@ function flyPreview(){
       +o('18')+b('ഓക്കെ 👍 എത്ര പേരാണ് യാത്രയിൽ?')
       +o('2 per, oru kuttiyum')+b('കുട്ടിയുടെ പ്രായം എത്രയാണ്?')
       +note('… boarding station · room sharing …')
-      +b('സൂപ്പർ Akshay 👍 എല്ലാ വിവരങ്ങളും കിട്ടി (Kashmir · 18 March · 2 adults, 1 kid · Thrissur · Triple sharing). ട്രിപ്പിന്റെ ഫുൾ itinerary താഴെ അയക്കുന്നുണ്ട്. ലഭ്യതയും ബെസ്റ്റ് റേറ്റും നോക്കിയിട്ട് ഞങ്ങളുടെ ടീം ഉടനെ നിങ്ങളെ ബന്ധപ്പെടും 🙏')
-      +note('📄 Full day-wise itinerary')
+      +b('സൂപ്പർ Akshay 👍 എല്ലാ വിവരങ്ങളും കിട്ടി (Kashmir · 18 March · 2 adults, 1 kid · Thrissur · Triple sharing). ട്രിപ്പിന്റെ ഫുൾ ഐറ്റിനററി താഴെ അയക്കുന്നുണ്ട്. ലഭ്യതയും ബെസ്റ്റ് റേറ്റും നോക്കിയിട്ട് ഞങ്ങളുടെ ടീം ഉടനെ നിങ്ങളെ ബന്ധപ്പെടും 🙏')
+      +note('📄 Your itinerary for the package, in Malayalam')
       +`<div style="text-align:center;margin:8px 0"><span class="badge ok">🧳 Trip added · 👤 Handed to your team · 🤫 Bot silent</span></div>`;
     return;
   }
@@ -715,7 +735,7 @@ async function saveChatStyle(){
   if(dests.length>10){msg.textContent='Up to 10 destinations.';msg.style.color='var(--red)';return}
   btn.disabled=true;
   try{
-    fareSettings=await api('/live-travel/travel-settings',{method:'PUT',body:JSON.stringify({lt_chat_style:fly.style,lt_flyindo_agency_name:fly.agency.trim(),lt_flyindo_child_ages:!!fly.ages,lt_flyindo_ai:!!fly.ai,lt_mtn_builtin_kb:!!fly.mtnKb,lt_flyindo_greeting_text:String(fly.greet||'').trim(),lt_airindia_portal_url:String(fly.portal||'').trim(),lt_airindia_bot_name:String(fly.bot||'').trim(),lt_airindia_handover_text:String(fly.handover||'').trim(),...(fly.x?airExtrasBody():{}),...(dests.length?{lt_flyindo_destinations:dests}:{})})});
+    fareSettings=await api('/live-travel/travel-settings',{method:'PUT',body:JSON.stringify({lt_chat_style:fly.style,lt_flyindo_agency_name:fly.agency.trim(),lt_flyindo_child_ages:!!fly.ages,lt_flyindo_ai:!!fly.ai,lt_mtn_builtin_kb:!!fly.mtnKb,lt_mtn_itineraries:mtnItinsBody(),lt_flyindo_greeting_text:String(fly.greet||'').trim(),lt_airindia_portal_url:String(fly.portal||'').trim(),lt_airindia_bot_name:String(fly.bot||'').trim(),lt_airindia_handover_text:String(fly.handover||'').trim(),...(fly.x?airExtrasBody():{}),...(dests.length?{lt_flyindo_destinations:dests}:{})})});
     msg.textContent=fly.style==='mountaineers'?'✓ Saved — customers now get the Mountaineers chat (Malayalam, one message per reply)':fly.style==='flyindo'?'✓ Saved — new WhatsApp messages now get the Flyindo booking flow':fly.style==='greeting'?'✓ Saved — new customers get the welcome, then the bot stays silent':fly.style==='resorts_v1'?'✓ Saved — customers now get the Resorts & Hotels flow':fly.style==='airindia'?'✓ Saved — customers now get the Airindia menu, booking form and checkout link':'✓ Saved — the bot answers as before';msg.style.color='var(--green)';
   }catch(e){msg.textContent='Error: '+e.message;msg.style.color='var(--red)'}
   finally{btn.disabled=false}
