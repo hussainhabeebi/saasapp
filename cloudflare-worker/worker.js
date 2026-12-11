@@ -1,4 +1,4 @@
-import {cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll,cmQueueWrite,cmPending,cmPendingRaw,cmPendingIds,cmClearPending,cmPendingFailed,cmRowsMentioning} from './clients-d1.js';
+import {cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll,cmQueueWrite,cmPending,cmPendingRaw,cmPendingIds,cmClearPending,cmPendingFailed,cmRowsMentioning,cmCreateLocal,cmIsPendingCreate,cmPendingCreates,cmCreateDone,cmCreateFailed,cmMetaGet,cmMetaSet} from './clients-d1.js';
 import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbox.js';
 import {bcjHandle,bcjRunDue,bcjVars,bcjFill} from './broadcast-jobs.js';
 import {ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure,ecCopyStep} from './ecom-d1.js';
@@ -1710,6 +1710,7 @@ async function cmAfterClientWrite(env, upstreamPath, method, body){
 }
 // Every 20 minutes: full copy of the Clients table into D1 (clients-d1.js).
 async function runClientsMirrorSync(env){
+  await cmFlushCreates(env).catch(e=>console.error('[clients-mirror] creates', e?.message||e));
   await cmFlushAllPending(env).catch(e=>console.error('[clients-mirror] flush', e?.message||e));
   const res=await cmSyncAll(env, {fetchPage:async(offset, limit)=>{
     const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records?limit=${limit}&offset=${offset}&sort=Id`).catch(()=>null);
@@ -1765,8 +1766,112 @@ async function getClientByAuthentikEmail(env, email){
   if(hit){ await cmPut(env, hit); return hit; }
   // Not in NocoDB yet, but added D1-first (User Management while NocoDB was down) and still queued.
   const copy=await cmByEmail(env, email);
+  if(copy?.Id && await cmIsPendingCreate(env, copy.Id)) return copy;   // signed up in D1, copy to NocoDB pending
   if(copy?.Id && await cmPending(env, copy.Id)){ await cmFlushPending(env, copy.Id); return copy; }
   return null;
+}
+
+/* ── Phase 4A: new clients are created in D1 first ──
+   Signup (POST /signup) and first-login provisioning make the client row in D1 (clients-d1.js):
+   D1 gives the next client number, continuing NocoDB's, and the row is live at once for login, the
+   bot, WhatsApp setup and every page (they all read the D1 copy). The row is then copied to NocoDB
+   with the SAME number (cmCopyCreate) — straight away when NocoDB answers, else from a queue
+   every minute. If NocoDB turns out to ignore a chosen number, the stray row is removed, an alert
+   goes out, and new signups go back to NocoDB-first while NocoDB answers (clients_meta nc_takes_id). */
+const CM_CORE_FIELDS=['client_name', 'authentik_email'];
+async function createClientD1First(env, fields){
+  if(!env.DB) return null;
+  const email=String(fields.authentik_email||'').trim().toLowerCase();
+  // Same email made a moment ago (double click, two tabs): that account, never a second one.
+  const same=email?await cmByEmail(env, email):null;
+  if(same?.Id && String(same.authentik_email||'').toLowerCase()===email) return same;
+  const takes=await cmMetaGet(env, 'nc_takes_id').catch(()=>null);
+  if(takes?.v===-1 && !ncIsUnhealthy()) return null;    // NocoDB-first (it gives the number)
+  // NocoDB's highest number, when it answers quickly — D1's own record covers the rest.
+  let floor=0;
+  if(!ncIsUnhealthy()){
+    try{
+      const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records?sort=-Id&limit=1&fields=Id`, {timeoutMs:2500});
+      if(r.ok) floor=Number((await r.json().catch(()=>({})))?.list?.[0]?.Id)||0;
+    }catch(e){}
+  }
+  const row=await cmCreateLocal(env, fields, {floor});
+  console.log('[signup] client', row.Id, 'created in D1 for', email);
+  await cmCopyCreate(env, row.Id).catch(e=>console.error('[signup] copy to NocoDB', e?.message||e));
+  return row;
+}
+// The NocoDB fields of a D1 row (system fields left to NocoDB).
+function cmNcBody(row){ const b={...row}; delete b.CreatedAt; delete b.UpdatedAt; delete b.created_at; delete b.updated_at; return b; }
+// Copies one D1-created client to NocoDB with the same number. 'done' | 'waiting' | 'failed'.
+async function cmCopyCreate(env, id){
+  id=Number(id);
+  const fail=async(why, {alert=false}={})=>{
+    const n=await cmCreateFailed(env, id, why);
+    if(alert && (n===1 || n===10)) await reportOpsError(env, `Signup: client #${id} not yet copied to NocoDB`, new Error(why), {clientId:id}).catch(()=>{});
+    return alert?'failed':'waiting';
+  };
+  if(ncIsUnhealthy()) return fail('NocoDB recently timed out');
+  const row=await cmGet(env, id);
+  if(!row){ await cmCreateDone(env, id); return 'done'; }   // deleted meanwhile
+  // Already there? (an earlier copy that timed out may have gone through)
+  let r;
+  try{ r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records/${id}`, {timeoutMs:NC_CLIENT_LOOKUP_MS}); }
+  catch(e){ return fail(e?.message||'network error'); }
+  if(r.ok){
+    const have=await r.json().catch(()=>null);
+    if(have?.Id){
+      if(String(have.authentik_email||'').toLowerCase()===String(row.authentik_email||'').toLowerCase()){
+        await cmCreateDone(env, id); await cmFlushPending(env, id); return 'done';
+      }
+      return fail(`NocoDB already has a client #${id} (${have.authentik_email||'no email'}) — this number can't be copied`, {alert:true});
+    }
+  } else if(r.status>=500 || r.status===408 || r.status===429) return fail('HTTP '+r.status);
+  // Not there: create it with this number. Columns signup uses are made first; a 4xx is tried once
+  // more with the two core fields, the rest following as a queued save.
+  await ensureClientColumns(env, ['signup_status', 'signup_flow']).catch(()=>{});
+  const post=async body=>{ try{ return await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'POST', body, timeoutMs:NC_CLIENT_SAVE_MS}); }catch(e){ return new Response(JSON.stringify({msg:e?.message||'network error'}), {status:503}); } };
+  let body=cmNcBody(row), c=await post(body), rest=null;
+  if(!c.ok && c.status<500 && c.status!==429){
+    rest=Object.fromEntries(Object.entries(body).filter(([k])=>!['Id', ...CM_CORE_FIELDS].includes(k)));
+    c=await post({Id:id, ...Object.fromEntries(CM_CORE_FIELDS.map(k=>[k, body[k]]))});
+  }
+  if(!c.ok){
+    const why=`HTTP ${c.status} ${(await c.text().catch(()=>'')).slice(0, 200)}`;
+    return fail(why, {alert:c.status<500 && c.status!==429});
+  }
+  const made=await c.json().catch(()=>({}));
+  if(Number(made?.Id)!==id){
+    // NocoDB gave its own number instead: undo that row, alert, and stop choosing numbers.
+    if(made?.Id) await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'DELETE', body:[{Id:Number(made.Id)}]}).catch(()=>{});
+    await cmMetaSet(env, 'nc_takes_id', -1, `NocoDB gave #${made?.Id} for #${id}`);
+    return fail(`NocoDB does not accept a chosen client number (it gave #${made?.Id||'?'} for #${id}). New signups now use NocoDB's numbers while it answers; this client works from D1.`, {alert:true});
+  }
+  await cmMetaSet(env, 'nc_takes_id', 1, null);
+  await cmCreateDone(env, id);
+  if(rest && Object.keys(rest).length) await cmQueueWrite(env, id, rest).catch(()=>{});
+  await cmFlushPending(env, id).catch(()=>{});
+  console.log('[signup] client', id, 'copied to NocoDB');
+  return 'done';
+}
+// Every minute (cheap when the queue is empty) and with the 20-minute client sync.
+async function cmFlushCreates(env){
+  if(!env.DB) return {done:0, left:0};
+  let done=0, left=0;
+  for(const p of await cmPendingCreates(env)){ if(await cmCopyCreate(env, p.id)==='done') done++; else left++; }
+  return {done, left};
+}
+// The one way a client row is made (signup and first login). {rec} or {error}.
+async function createClientRecord(env, fields){
+  try{ const rec=await createClientD1First(env, fields); if(rec) return {rec, store:'d1'}; }
+  catch(e){ await reportOpsError(env, 'Signup: D1 create failed — trying NocoDB', e, {email:fields.authentik_email}).catch(()=>{}); }
+  await ensureClientColumns(env, ['signup_status', 'signup_flow']).catch(()=>{});
+  const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'POST', body:fields}).catch(e=>new Response(JSON.stringify({msg:e?.message||'network error'}), {status:503}));
+  if(!r.ok) return {error:`HTTP ${r.status} ${(await r.text().catch(()=>'')).slice(0,300)}`};
+  const made=await r.json().catch(()=>null);
+  if(!made?.Id) return {error:'NocoDB did not return the new client'};
+  const rec={...fields, ...made};
+  await cmPut(env, rec);
+  return {rec, store:'nocodb'};
 }
 // D1 FIRST, then NocoDB. Used for team members (User Management): the save lands in the Worker's
 // copy (clients-d1.js) and its pending-write queue before NocoDB is asked, so adding a user works
@@ -1807,6 +1912,8 @@ async function cmServeClientPatch(env, clientId, fields){
 async function cmFlushPending(env, clientId, {keepResponse=false}={}){
   const p=await cmPendingRaw(env, clientId);
   if(!p) return true;
+  // Made in D1 and not in NocoDB yet: its saves follow once the create has been copied.
+  if(await cmIsPendingCreate(env, clientId)) return false;
   if(ncIsUnhealthy()){ await cmPendingFailed(env, clientId, 'NocoDB recently timed out'); return false; }
   let fields={}; try{ fields=JSON.parse(p.fields_json)||{}; }catch(e){}
   let r;
@@ -2151,6 +2258,18 @@ async function handleAdminNocodbPassthrough(request, env, upstreamPath){
       body
     }, undefined, env);
   }catch(e){ r=new Response(JSON.stringify({error:'NocoDB did not answer: '+String(e?.message||e).slice(0, 120)}), {status:503, headers:{'Content-Type':'application/json'}}); }
+  // New clients not yet copied to NocoDB (signup made them in D1) join the list's last page.
+  if(r.ok && method==='GET' && upstreamPath===`api/v2/tables/${CLIENTS_TABLE}/records` && !url.searchParams.get('where') && env.DB){
+    const pend=await cmPendingCreates(env, {all:true, limit:200}).catch(()=>[]);
+    if(pend.length){
+      const d=await r.clone().json().catch(()=>null);
+      if(d?.pageInfo?.isLastPage!==false && Array.isArray(d?.list)){
+        const have=new Set(d.list.map(x=>Number(x.Id)));
+        for(const p of pend){ if(!have.has(Number(p.id))){ const row=await cmGet(env, p.id); if(row) d.list.push({...row, _not_in_nocodb:true}); } }
+        return json(d);
+      }
+    }
+  }
   // NocoDB down or busy: the Clients list comes from D1's copy of every client (the same copy the
   // bot and sign-in use), marked from_copy so Admin can say so. Edits still need NocoDB.
   if(!r.ok && (r.status>=500 || r.status===429) && method==='GET'){
@@ -2212,17 +2331,25 @@ async function handleAdminClientDelete(request, env){
   const {client_id, confirm_name}=await request.json().catch(()=>({}));
   const cid=Number(client_id);
   if(!cid) return json({error:'client_id required'}, 400);
-  const r0=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records/${cid}`);
-  if(!r0.ok) return json({error:'Client not found'}, 404);
-  const c=await r0.json().catch(()=>null);
+  // A client made in D1 and not yet copied lives only in D1.
+  const d1Only=await cmIsPendingCreate(env, cid);
+  let c=d1Only?await cmGet(env, cid):null;
+  if(!d1Only){
+    const r0=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records/${cid}`);
+    if(!r0.ok) return json({error:'Client not found'}, 404);
+    c=await r0.json().catch(()=>null);
+  }
   if(!c?.Id) return json({error:'Client not found'}, 404);
   const name=String(c.client_name||'').trim();
   if(String(confirm_name||'').trim()!==(name||`#${cid}`)) return json({error:'The name you typed doesn\'t match this client.'}, 400);
   const rzpLive=c.razorpay_subscription_id && !['created','cancelled','completed','expired'].includes(c.razorpay_status);
   const stripeLive=c.stripe_subscription_id && (c.billing_provider||'stripe')==='stripe' && !['canceled','incomplete_expired'].includes(c.plan_status);
   if(rzpLive||stripeLive) return json({error:`This client has a live ${rzpLive?'Razorpay':'Stripe'} subscription. Cancel it first (Billing → Manage), then delete.`}, 409);
-  const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'DELETE', body:[{Id:cid}]});
-  if(!r.ok) return json({error:'NocoDB refused the delete: HTTP '+r.status}, 502);
+  if(!d1Only){
+    const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'DELETE', body:[{Id:cid}]});
+    if(!r.ok) return json({error:'NocoDB refused the delete: HTTP '+r.status}, 502);
+  }
+  await cmCreateDone(env, cid);
   await kvDelClient(env, cid);
   await cmDelete(env, cid);
   await logBillingEvent(env, {provider:'admin', event_type:'client.deleted', client_id:cid, note:`${name} (${c.authentik_email||'no email'})`});
@@ -2605,6 +2732,17 @@ export async function provisionNewClientRecord(env, email){
   const clientName=deriveBusinessNameServer(email);
   await ensureClientColumns(env, ['signup_flow']).catch(()=>{});
   const full={client_name:clientName, authentik_email:email, language:'en', industry:'general', signup_flow:'v2', bot_reply_disabled:'Yes'};
+  // D1 first (Phase 4A) — NocoDB gets the copy. Without D1, or if NocoDB must give the number, below.
+  if(env.DB){
+    let d1=null;
+    try{ d1=await createClientD1First(env, full); }
+    catch(e){ await reportOpsError(env, 'Signup: D1 create failed — trying NocoDB', e, {email}).catch(()=>{}); }
+    if(d1?.Id){
+      await fastEcomForNewSignup(env, d1.Id);
+      await aiReplyEnrollNew(env, d1.Id).catch(e=>reportOpsError(env, 'AI Reply enroll at signup', e, {clientId:d1.Id}).catch(()=>{}));
+      return {rec:d1};
+    }
+  }
   const create=async body=>{
     const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'POST', body}).catch(e=>new Response(JSON.stringify({msg:e?.message||'network error'}), {status:503}));
     const text=r.ok?'':await r.text().catch(()=>'');
@@ -2686,8 +2824,14 @@ async function handleSignup(request, env){
     return json({error:'Please enter a valid email address.'}, 400);
   const emailNorm=String(email).trim().toLowerCase();
 
-  // Email collision — existing CLIENTS row
-  const existingClient=await getClientByAuthentikEmail(env, emailNorm);
+  // Email collision — existing CLIENTS row. NocoDB not answering: D1's copy holds every client
+  // (and every one made by signup), and Authentik is checked just below as well.
+  let existingClient;
+  try{ existingClient=await getClientByAuthentikEmail(env, emailNorm); }
+  catch(e){
+    if(!env.DB) return json({error:'Signup is temporarily unavailable — please try again in a few minutes.'}, 503);
+    existingClient=await cmByEmail(env, emailNorm);
+  }
   if(existingClient) return json({exists:true, message:'An account with that email already exists.'}, 409);
 
   // Email collision — Authentik user without a CLIENTS row yet
@@ -2717,34 +2861,30 @@ async function handleSignup(request, env){
     return json({error:'Could not finish setting up account — please try again.'}, 502);
   }
 
-  // Pre-provision CLIENTS row (signup_status:'pending' triggers full onboard on first real login)
-  await ensureClientColumns(env, ['signup_status', 'signup_flow']);
+  // Pre-provision CLIENTS row (signup_status:'pending' triggers full onboard on first real login).
+  // Made in D1 first (createClientRecord): signup works while NocoDB is down.
   const newClientName=deriveBusinessNameServer(emailNorm);
-  const createClientR=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'POST', body:{
+  const {rec:created, error:createErr}=await createClientRecord(env, {
     client_name:newClientName, authentik_email:emailNorm,
     language:'en', industry:'general', signup_status:'pending', signup_flow:'v2',
     // Bot starts silent with no prompt — the customer writes their own prompt and switches
     // Settings → Bot Auto-Reply on (see engineAutoBotSilenced). No generic default prompt any more.
     bot_reply_disabled:'Yes'
-  }});
-  if(!createClientR.ok){
-    const why=`HTTP ${createClientR.status} ${(await createClientR.text().catch(()=>'')).slice(0,300)}`;
-    console.error('[signup] client create failed:', why);
-    await reportOpsError(env, 'Signup (home page): could not create the client account', new Error(why), {email:emailNorm}).catch(()=>{});
+  });
+  if(!created){
+    console.error('[signup] client create failed:', createErr);
+    await reportOpsError(env, 'Signup (home page): could not create the client account', new Error(createErr), {email:emailNorm}).catch(()=>{});
     await authentikApiFetch(env, `/core/users/${userId}/`, {method:'DELETE'}).catch(()=>{});
     return json({error:'Could not create your account — please try again.'}, 502);
   }
-  try{ const created=await createClientR.clone().json(); if(created?.Id) await cmPut(env, created); }catch(e){}
+  try{ await fastEcomForNewSignup(env, created.Id); await aiReplyEnrollNew(env, created.Id); }catch(e){}
   // Follow-up V3 on by default for new accounts when the platform opts in (wrangler [vars]
   // FOLLOWUP_V3_NEW_CLIENTS="on"); otherwise each client switches it on in the Follow-up Engine tab.
   // Only leads that arrive after this point are enrolled, and the ladder/templates are set up by the
   // V3 sweep's hourly setup pass once WhatsApp is connected — nothing to configure by hand.
-  try{ const created=await createClientR.clone().json(); if(created?.Id){ await fastEcomForNewSignup(env, created.Id); await aiReplyEnrollNew(env, created.Id); } }catch(e){}
   if(env.FOLLOWUP_V3_NEW_CLIENTS==='on'){
-    try{
-      const created=await createClientR.clone().json();
-      if(created?.Id) await fv3SaveSettings(env, created.Id, {enabled:true, industry:'general'});
-    }catch(e){ await reportOpsError(env, 'signup: enable Follow-up V3', e).catch(()=>{}); }
+    try{ await fv3SaveSettings(env, created.Id, {enabled:true, industry:'general'}); }
+    catch(e){ await reportOpsError(env, 'signup: enable Follow-up V3', e).catch(()=>{}); }
   }
 
   // Recovery/invite link — lets the user set their own password
@@ -58274,6 +58414,8 @@ export default {
       ctx.waitUntil(ipCron(env, IP_DEPS, ctx).catch(e=>reportOpsError(env, 'inbox pro cron', e)));
       // New leads NocoDB couldn't take — created as soon as it answers again (pending-leads.js).
       ctx.waitUntil(runPendingLeadsDrain(env).catch(e=>reportOpsError(env, 'pending leads drain', e)));
+      // New clients made in D1 (signup) → NocoDB with the same number, as soon as it answers.
+      ctx.waitUntil(cmFlushCreates(env).catch(e=>reportOpsError(env, 'signup copy to NocoDB', e)));
       // 🧾 Travel Insights: staff follow-ups that are due → push / toast / email (once each).
       ctx.waitUntil(runTravelFollowupReminders(env).catch(e=>reportOpsError(env, 'travel follow-up reminders', e)));
       // Lead backups to R2: starts at the time set in Admin, then a 20 s slice a minute until done.
