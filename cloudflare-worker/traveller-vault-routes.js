@@ -199,7 +199,7 @@ async function createFromReading(env,cid,{reading,lead,relation='',captureId,med
 /* ── Reading one document sent in a chat ── */
 const IDENTITY=['passport','national_id','residence','birth_certificate'];
 // cap: the tv_captures row (status 'reading'). Returns the capture's final status.
-async function processCapture(env,deps,c,cid,cap,{lead,convId,settings,ask=true}){
+async function processCapture(env,deps,c,cid,cap,{lead,convId,settings,ask=true,botReplies=null}){
   const set=async(fields)=>{
     const cols=Object.keys(fields);
     await env.DB.prepare(`UPDATE tv_captures SET ${cols.map(k=>k+'=?').join(', ')}, updated_at=? WHERE id=?`).bind(...cols.map(k=>fields[k]),now(),cap.id).run();
@@ -223,7 +223,9 @@ async function processCapture(env,deps,c,cid,cap,{lead,convId,settings,ask=true}
   }
   const match=tvMatchTraveller(reading,[...linked,...others]);
   const base={reading, leadId:lead?.Id, captureId:cap.id, mediaUrl:cap.media_url, by:'whatsapp'};
-  const canAsk=ask&&settings.ask_in_chat&&convId;
+  // Never ask in chat while the bot is off for this chat (Bot Auto-Reply off, inbox off, takeover,
+  // handover silence, office hours…): the document is still read and saved, or left for staff.
+  const canAsk=ask&&settings.ask_in_chat&&convId&&(botReplies?await botReplies.catch(()=>false):true);
   if(!reading.quality_ok){
     if(canAsk&&await deps.sendText(env,c,cid,convId,tvResendMessage(reading)).catch(()=>false)) return set({status:'resend', note:'Asked the customer to send a clearer photo.'});
     return set({status:'pending', note:'Photo is hard to read — check it or ask for a clearer one.'});
@@ -259,7 +261,7 @@ async function processCapture(env,deps,c,cid,cap,{lead,convId,settings,ask=true}
 
 /* ── Background job after each customer message (worker.js → ctx.waitUntil) ──
    parsed: engineParseChatwootPayload's result. Never throws. */
-export async function tvAfterInbound(env,deps,c,cid,{body,parsed,wait=8000}={}){
+export async function tvAfterInbound(env,deps,c,cid,{body,parsed,wait=8000,botReplies=null}={}){
   try{
     if(!tvOn(c)||!env.DB||!parsed) return null;
     await tvEnsureSchema(env,deps);
@@ -281,7 +283,7 @@ export async function tvAfterInbound(env,deps,c,cid,{body,parsed,wait=8000}={}){
         .bind(cid,num(lead.Id),ppPhoneKey(parsed.phone||lead.Phone),msgId,String(parsed.mediaUrl).slice(0,1000),at,at).run();
       if(!ins.meta?.changes) return null;
       const cap=await env.DB.prepare(`SELECT * FROM tv_captures WHERE id=?`).bind(ins.meta.last_row_id).first();
-      return await processCapture(env,deps,c,cid,cap,{lead,convId:parsed.convId,settings});
+      return await processCapture(env,deps,c,cid,cap,{lead,convId:parsed.convId,settings,botReplies});
     }
     return await suggestFromChat(env,deps,c,cid,lead,{text:isVoice?'':parsed.text,settings});
   }catch(e){ console.error('[traveller-vault] after inbound', e?.message||e); return null; }
