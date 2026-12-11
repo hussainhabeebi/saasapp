@@ -50398,6 +50398,8 @@ const CHATS_V2_DEPS={
   // Inbox tabs in Chats: connected inboxes with their name and WhatsApp number, whether the number
   // is still connected (active) and whether AI Reply answers on it now (ai_reply).
   inboxes:(env, c)=>chatsInboxesWithAi(env, c),
+  // The numbers stored for the account, without asking Chatwoot — the bootstrap's answer when Chatwoot is slow.
+  inboxesQuick:c=>Object.entries(chatsStoredInboxPhones(c)).map(([id, phone])=>({id, name:'', channel_type:'Channel::Whatsapp', phone_number:phone})),
   syncWebhook:(env, c)=>engineSyncChatwootWebhook(env, c),
   // WhatsApp Cloud API block list (Block contact). Needs the channel's own Meta credentials.
   waBlock:async(env, c, phone, inboxId, block)=>{

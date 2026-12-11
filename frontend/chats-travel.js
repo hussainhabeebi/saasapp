@@ -59,7 +59,7 @@
   const caseDone=c=>/complete|approved|issued|done|closed|cancel|reject|deliver/i.test(String(c?.status||'')+' '+String(c?.stage||''));
 
   /* ── data: kept on this PC, pushed by the dashboard, fetched as a last resort ── */
-  const KEY='lv_tv_inbox1_'+clientId, FRESH=2*60*1000, MAX=2.5e6;
+  const KEY='lv_tv_inbox1_'+clientId, FRESH=2*60*1000, MAX=4e5;
   let trips=[], cases=[], at=0, loading=null, dirty=false;
   let byLead={}, byPhone={}, casesByPhone={};
   const memo=new Map(), primaryMemo=new Map();
@@ -77,9 +77,18 @@
     if(when) at=when;
     index();
   }
+  // Only what the inbox shows is kept (no notes, no long text), so the copy stays small and never
+  // crowds out Chats' own instant-open copies in this device's storage.
+  const TRIP_F=['Id','lead_id','client_name','client_phone','package_name','destination','service','departure_date','return_date',
+    'travel_month','pax','adults','children','departure_city','currency','sell_price','deposit','status','lost_reason','CreatedAt'];
+  const CASE_F=['Id','client_phone','type','stage','status','ref_no','due_date'];
+  const pick=(r,f)=>{ const o={}; for(const k of f) if(r[k]!==undefined&&r[k]!==null&&r[k]!=='') o[k]=typeof r[k]==='string'?r[k].slice(0,120):r[k]; return o; };
   function save(){
-    try{ const s=JSON.stringify({at,trips,cases}); if(s.length>MAX){ localStorage.removeItem(KEY); return; } localStorage.setItem(KEY,s); }
-    catch(_){ try{ localStorage.removeItem(KEY); }catch(__){} }
+    try{
+      const s=JSON.stringify({at,trips:trips.map(r=>pick(r,TRIP_F)),cases:cases.map(r=>pick(r,CASE_F))});
+      if(s.length>MAX){ localStorage.removeItem(KEY); return; }
+      localStorage.setItem(KEY,s);
+    }catch(_){ try{ localStorage.removeItem(KEY); }catch(__){} }
   }
   (function fromCache(){
     try{ const c=JSON.parse(localStorage.getItem(KEY)||'null'); if(c) apply(c.trips,c.cases,c.at||0); }catch(_){}
