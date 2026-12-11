@@ -39383,6 +39383,11 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
   }
 
   let phone=null;
+  // 🧳 Traveller Vault may ask the customer in chat ("whose document is this?", "send a clearer
+  // photo") only when the bot itself answers this message: resolved true once the turn passes every
+  // bot-off / takeover / silence check below, false on any other way out (finally).
+  let tvBotReplies=()=>{};
+  const tvBotReplyDecided=new Promise(r=>{ tvBotReplies=r; });
   try{
     const parsed=engineParseChatwootPayload(body);
     if(!parsed){ await logEngineSkip(env, clientId, null, null, 'not-actionable', engineChatwootPayloadSkipReason(body)); return json({ok:true, skipped:'not-actionable'}); }
@@ -39433,7 +39438,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     if(text && ctx?.waitUntil && travelCrmTripsOn(c)) ctx.waitUntil(engineTravelCrmDetectLater(env, clientId, body, text, {c}).catch(e=>console.error('[travel-crm] detect', e.message)));
     // 🧳 Traveller Vault — documents the customer sends are read and saved to the right traveller; what
     // they write or say about a traveller becomes a suggested profile update. Background, after the turn.
-    if(ctx?.waitUntil) ctx.waitUntil(tvAfterInbound(env, TV_DEPS, c, clientId, {body, parsed}));
+    if(ctx?.waitUntil) ctx.waitUntil(tvAfterInbound(env, TV_DEPS, c, clientId, {body, parsed, botReplies:tvBotReplyDecided}));
     if(engineV2On(c)){
       state.staffNotes=engineActiveStaffNotes(state.lead?.StaffNotes);
       state.winExamples=await engineLoadWinExamples(env, clientId).catch(()=>[]);
@@ -39549,6 +39554,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // customer writes again on their own, the chat reopens. A STOP opt-out stays silent as before.
     if(state.leadOptOut==='Yes' && text.trim().toLowerCase()!=='start' && await engineRqClearSoftOptOut(env, clientId, phone, state)) state.leadOptOut='No';
     if(state.leadOptOut==='Yes' && text.trim().toLowerCase()!=='start'){ await logEngineSkip(env, clientId, phone, convId, 'opted-out'); return json({ok:true, skipped:'opted-out'}); }
+    tvBotReplies(true);
     // Reply Quality → a 👍 / 🙏 / WhatsApp reaction, or "ok" after a statement, needs no reply.
     if(rqConfig(c).ignore_reactions && mediaType==='text' && rqIsNoReplyNeeded(text, state.activeHistory||state.history, engineAttrsObj(body.content_attributes)?.is_reaction===true||engineAttrsObj(body.message?.content_attributes)?.is_reaction===true)){
       await logEngineSkip(env, clientId, phone, convId, 'rq-no-reply-needed', 'Reply Quality: reaction / emoji / acknowledgement — no reply needed');
@@ -42985,6 +42991,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     await reportOpsError(env, 'handleEngineWebhook', e, {clientId, phone});
     await logEngineSkip(env, clientId, phone, null, 'internal-error', e?.message||String(e));
     return json({ok:true, skipped:'internal-error'});
+  }finally{
+    tvBotReplies(false);
   }
 }
 
