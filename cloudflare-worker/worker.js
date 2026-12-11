@@ -31907,6 +31907,94 @@ async function handleLtTravelFlows(request,env,sub=''){
   return json({error:'Not found'},404);
 }
 
+// ── Package enquiry details ─────────────────────────────────────────────────────────────────
+// After "✅ Book Now" / "Enquire Now" the bot asks for the travel date, travellers and full name.
+// The answer used to go to the general AI, which lost the package and asked again (Nanthana, Dec
+// 2026: "17 Dec, 1 adult, esha" → "Is this for the Goa package?" → "Yes" → "what's your travel
+// date and how many people?"). Now the answer is read here: what was given is confirmed back with
+// the package, only what is still missing is asked, and the team gets a note when all is in.
+const TA_ENQ_ASK_RE=/Please (?:also )?send:\s*\n(?:•[^\n]*\n?)+/;
+export function taParseEnquiryDetails(text,now=new Date()){
+  const raw=String(text||'');
+  const out={};
+  const nameM=raw.match(/(?:^|\n|[•\-*])\s*(?:your\s+)?(?:full\s+)?name\s*(?:is)?\s*[:=\-]\s*([^\n•]+)/i)
+    ||raw.match(/\b(?:my\s+name\s+is|i\s+am|i'm|this\s+is)\s+([A-Za-z][A-Za-z .']{1,40})/i);
+  let name=nameM?String(nameM[1]).replace(/[*_]/g,'').trim():'';
+  // The customer may answer with bare lines ("17 Dec / 2 adults / Esha"): a line of only letters.
+  if(!name){
+    const bare=raw.split(/\n|,/).map(x=>x.replace(/^[\s•\-*]+/,'').trim())
+      .find(x=>/^[A-Za-z][A-Za-z .']{1,40}$/.test(x)&&!/\b(?:adults?|child(?:ren)?|kids?|infants?|people|persons?|pax|members?|travell?ers?|jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|january|february|march|april|june|july|august|september|october|november|december|today|tomorrow|next|yes|no|ok|okay|hi|hello|thanks?|thank you|please|goa|tour|package|domestic|international)\b/i.test(x));
+    if(bare) name=bare;
+  }
+  if(name&&name.length<=60) out.name=name.replace(/\s+/g,' ').replace(/\b\w/g,ch=>ch.toUpperCase());
+  const adult=raw.match(/\b(\d{1,3})\s*(?:adults?|adlts?)\b/i),child=raw.match(/\b(\d{1,3})\s*(?:children|childs?|kids?)\b/i),infant=raw.match(/\b(\d{1,3})\s*infants?\b/i);
+  const total=raw.match(/\b(\d{1,3})\s*(?:people|persons?|pax|members?|travell?ers?|guests?|nos)\b/i)||raw.match(/travell?ers?[^\d\n]{0,25}(\d{1,3})/i);
+  if(adult||child||infant){out.adults=adult?Number(adult[1]):0;out.children=child?Number(child[1]):0;if(infant)out.infants=Number(infant[1]);if(!out.adults&&!out.children&&!out.infants)delete out.adults;}
+  else if(total&&Number(total[1])>0) out.adults=Number(total[1]);
+  // The date only from what is left once names and traveller counts are taken out.
+  const rest=raw.replace(nameM?nameM[0]:'\u0000','\n').replace(/\b\d{1,3}\s*(?:adults?|adlts?|children|childs?|kids?|infants?|people|persons?|pax|members?|travell?ers?|guests?|nos)\b/gi,' ').replace(/travell?ers?[^\d\n]{0,25}\d{1,3}/gi,' ');
+  const date=ltParseConversationalFlightDate(rest,now);
+  if(date) out.date=date;
+  return out;
+}
+export function taEnquiryPaxText(d){
+  const part=(n,one,many)=>n?`${n} ${n===1?one:many}`:'';
+  return [part(d.adults,'adult','adults'),part(d.children,'child','children'),part(d.infants,'infant','infants')].filter(Boolean).join(', ');
+}
+const taEnquiryDateText=iso=>{const dt=new Date(`${iso}T00:00:00Z`);return Number.isNaN(dt.getTime())?iso:dt.toLocaleDateString('en-GB',{timeZone:'UTC',weekday:'short',day:'numeric',month:'short',year:'numeric'});};
+// The open enquiry in the chat: the package from the bot's last "Please send:" ask (within the last
+// few bot turns) and everything the customer has sent since. null when there is none.
+export function taOpenEnquiry(history){
+  const h=Array.isArray(history)?history:[];
+  let bots=0;
+  for(let i=h.length-1;i>=0&&bots<3;i--){
+    const m=h[i];
+    if(m?.role!=='assistant')continue;
+    bots++;
+    const content=String(m.content||'');
+    if(/Thanks?[^\n]*All noted|team will confirm[^\n]*shortly/i.test(content)&&/✅ \*/.test(content))return null;
+    if(!TA_ENQ_ASK_RE.test(content)||!/travel date|travellers|full name/i.test(content))continue;
+    const pkg=(content.match(/(?:Great choice|Noted)[^*\n]*\*([^*\n]+)\*/i)||[])[1]||'';
+    const since=h.slice(i+1).filter(x=>x?.role==='user').map(x=>String(x.content||''));
+    return {pkg:pkg.trim(),since,askIndex:i};
+  }
+  return null;
+}
+export function taEnquiryReply(pkg,d){
+  const missing=[!d.date&&'your travel date',!(d.adults||d.children)&&'number of travellers (adults / children)',!d.name&&'your full name'].filter(Boolean);
+  const pax=taEnquiryPaxText(d);
+  const lines=[pkg&&`✅ *${pkg}*`,d.date&&`📅 ${taEnquiryDateText(d.date)}`,pax&&`👥 ${pax}`,d.name&&`👤 ${d.name}`].filter(Boolean).join('\n');
+  const hi=d.name?`Thanks, ${d.name.split(' ')[0]}!`:'Thanks!';
+  if(!missing.length)return {done:true,text:`${hi} 🙏 All noted:\n\n${lines}\n\nOur team will confirm availability and the final price here on WhatsApp shortly.`};
+  return {done:false,text:`${hi} Noted${pkg?` for *${pkg}*`:''}:\n${lines.replace(/^✅ \*[^\n]*\n?/,'')||'—'}\n\nPlease also send:\n${missing.map(x=>`• ${x}`).join('\n')}`};
+}
+export async function engineHandleTravelEnquiryDetails(env,c,clientId,state,userText,mediaType){
+  if(mediaType!=='text'||!ltTravelFlowOn(c))return null;
+  const text=String(userText||'').trim();
+  if(!text)return null;
+  const open=taOpenEnquiry(state.history);
+  if(!open)return null;
+  // A question in between ("is hotel included?") is the AI's to answer; the details stay open.
+  const now=taParseEnquiryDetails(text);
+  if(!Object.keys(now).length)return null;
+  const d={};
+  for(const t of [...open.since,text])Object.assign(d,taParseEnquiryDetails(t));
+  const {done,text:reply}=taEnquiryReply(open.pkg,d);
+  const qa={...(state.qualAnswers||{})};
+  if(open.pkg)qa['Package']=open.pkg;
+  if(d.date)qa['Travel date']=d.date;
+  const pax=taEnquiryPaxText(d);if(pax)qa['Travellers']=pax;
+  if(d.name)qa['Full name']=d.name;
+  return {turn:{route:'travel_enquiry',next:state.stage||'new',preserveCrmStage:true,intent:'BOOKING',lang:c.language||'en',serviceCategory:'Package',
+    historyUserText:text,text:reply,qualAnswers:qa,buttons:[],
+    afterSave:done?async()=>{
+      if(!c.chatwoot_base||!c.chatwoot_account_id||!c.chatwoot_token||!state.convId)return;
+      await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${state.convId}/messages`,{method:'POST',
+        headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},
+        body:JSON.stringify({content:`📝 Booking enquiry — ${open.pkg||'Package'}\nDate: ${d.date?taEnquiryDateText(d.date):'—'}\nTravellers: ${pax||'—'}\nName: ${d.name||'—'}\nPlease confirm availability and the final price.`,message_type:'outgoing',private:true})}).catch(()=>{});
+    }:null}};
+}
+
 // "hi" / "menu" / a menu tap. Returns null for anything else so the message continues down the
 // normal path; {turn} for a reply to send and save; {introAction} to hand over to a person.
 export async function engineHandleTravelMenu(env,c,clientId,state,phone,inboxId,userText,mediaType,isNewLead){
@@ -39840,6 +39928,14 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         return json({ok:true,route:flyTurn.turn.route,sent:c.bot_reply_disabled!=='Yes'});
       }
       if(flyTurn?.introAction){introAction=flyTurn.introAction;userText=introAction.text;}
+    }
+    // A package enquiry's details (date, travellers, name) after "Book Now" / "Enquire Now".
+    if(!introAction){
+      const enqTurn=await engineHandleTravelEnquiryDetails(env,c,clientId,state,userText,mediaType).catch(e=>{reportOpsError(env,'Travel enquiry details failed',e,{clientId}).catch(()=>{});return null;});
+      if(enqTurn?.turn){
+        await enginePersistFirstGreetingTurn(env,c,clientId,state,enqTurn.turn.historyUserText||userText,messageId,isNewLead,enqTurn.turn,startMs,mediaType,ctx);
+        return json({ok:true,route:'travel_enquiry',sent:c.bot_reply_disabled!=='Yes'});
+      }
     }
     if(!introAction){
       const travelMenu=await engineHandleTravelMenu(env,c,clientId,state,phone,parsed.inboxId,userText,mediaType,isNewLead);
