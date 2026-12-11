@@ -228,6 +228,58 @@ export function mtnFallbackGreeting(agency,{name=''}={}){
   const n=firstName(name);
   return `നമസ്കാരം${n?` ${n}`:''} 😊 ${agency||MTN_DEFAULT_NAME}-ലേക്ക് സ്വാഗതം!\n${ASK_ML.destination}`;
 }
+// The final handover (KMC's format): every detail recorded, the package rate and booking advance
+// (only where known — never invented), the client's Malayalam itinerary inside the same message,
+// then the team's sign-off. One WhatsApp message; split only past WhatsApp's length limit
+// (summary · itinerary · sign-off). Each line is left out when its detail is not known.
+export const MTN_WA_MAX=3900;
+const inr=n=>`₹${Number(n).toLocaleString('en-IN')}`;
+// "Kerala Mountaineering Club" → "KMC"; one word stays as it is.
+export function mtnTeamName(agency){
+  const words=clip(agency||MTN_DEFAULT_NAME,60).split(' ').filter(w=>/\p{L}/u.test(w)&&!/^(of|and|the|&)$/i.test(w));
+  return words.length>1?words.map(w=>w[0].toUpperCase()).join(''):(words[0]||MTN_DEFAULT_NAME);
+}
+export function mtnPackageRate(pkg,st){
+  if(!pkg) return 0;
+  if(pkg.mtn_fares){
+    const route=st?.route==='delhi'||st?.route==='srinagar'?st.route:'kerala';
+    return Number(pkg.mtn_fares?.[route]?.[st?.sharing])||0;
+  }
+  return Number(pkg.price_from??pkg.price??pkg.adult_price)||0;
+}
+export function mtnHandoverParts(st,{pkg=null,agency='',itinerary=''}={}){
+  const team=mtnTeamName(agency);
+  const departure=st?.route==='delhi'?'Delhi':st?.route==='srinagar'?'Srinagar':st?.boarding;
+  const rate=mtnPackageRate(pkg,st);
+  const kids=Number(st?.kids)||0;
+  const details=[
+    departure?`📍 Departure: ${clip(departure,40)}`:'',
+    st?.date?`📅 Travel Date: ${clip(st.date,40)}`:'',
+    st?.adults?`👥 Adults: ${st.adults}`:'',
+    kids?`🧒 Children: ${kids}${st.kidsAges?` (${clip(st.kidsAges,30)} വയസ്സ്)`:''}`:'',
+    st?.sharing?`🛏️ Room Preference: ${st.sharing} Sharing`:'',
+  ].filter(Boolean).join('\n');
+  // Blocks with a blank line between them, as in KMC's own message.
+  const summary=['ശരി! നിങ്ങളുടെ എല്ലാ വിവരങ്ങളും ഞങ്ങൾ രേഖപ്പെടുത്തിയിട്ടുണ്ട്.',
+    `🌴 ${clip(pkg?.name||st?.destination,80)}`,details,
+    rate?`💰 Package Rate: ${inr(rate)} / ഒരാൾക്ക്`:'',
+    pkg?.mtn_advance?`💳 Booking Advance: ${inr(pkg.mtn_advance)}`:'',
+    itinerary?'📋 യാത്രയുടെ വിശദമായ Full Itinerary താഴെ നൽകുന്നു.':''].filter(Boolean).join('\n\n');
+  const close=`ഇനിയുള്ള കാര്യങ്ങൾക്കായി ${team} ടീം നിങ്ങളെ ബന്ധപ്പെടും.\n\nനിങ്ങളുടെ താൽപര്യത്തിന് നന്ദി!\n\nTeam ${team}`;
+  const whole=[summary,itinerary,close].filter(Boolean).join('\n\n');
+  if(whole.length<=MTN_WA_MAX) return [whole];
+  // Too long for one WhatsApp message: the summary, the itinerary (in pieces at line breaks), the sign-off.
+  const parts=[summary];
+  let cur='';
+  for(const line of String(itinerary).split('\n')){
+    const next=cur?`${cur}\n${line}`:line;
+    if(next.length>MTN_WA_MAX&&cur){parts.push(cur);cur=line.slice(0,MTN_WA_MAX);}
+    else cur=next.slice(0,MTN_WA_MAX);
+  }
+  if(cur&&`${cur}\n\n${close}`.length<=MTN_WA_MAX) parts.push(`${cur}\n\n${close}`);
+  else{ if(cur) parts.push(cur); parts.push(close); }
+  return parts;
+}
 export function mtnDoneText(st,{knownName='',withItinerary=false}={}){
   const n=firstName(st?.name||knownName);
   const sum=[st.destination,st.date,mtnTravellersText(st),st.boarding,st.sharing&&`${st.sharing} sharing`].filter(Boolean).join(' · ');

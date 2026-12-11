@@ -106,9 +106,16 @@ DETAILS TO COLLECT (one at a time): departure date · number of travellers · ch
 //   mtn_kb        the knowledge the AI gets for this package
 //   mtn_boarding  ask the Kerala boarding station (train from Kerala)
 //   mtn_sharing   room-sharing options to ask about
+//   mtn_fares     per-person fare by route (kerala / delhi / srinagar) and room sharing — for the
+//                 final handover message; a route or sharing not listed shows no rate
+//   mtn_advance   booking advance per person (only where the knowledge fixes one)
 export const MTN_KMC_PACKAGES=[
   {Id:'kmc_kashmir',name:'Kashmir Group Tour 2027',destination:'Kashmir',nights:10,price:25499,currency:'INR',
-    mtn_kb:KASHMIR_KB,mtn_boarding:true,mtn_sharing:['Double','Triple','Quad']},
+    mtn_kb:KASHMIR_KB,mtn_boarding:true,mtn_sharing:['Double','Triple','Quad'],
+    mtn_fares:{kerala:{Double:26499,Triple:25499,Quad:25499},delhi:{Double:22099,Triple:21099,Quad:21099},srinagar:{Double:18099,Triple:17099,Quad:17099}},
+    mtn_advance:2000},
   {Id:'kmc_kad',name:'Kashmir – Agra – Delhi Group Tour 2027',destination:'Kashmir – Agra – Delhi',nights:11,price:29999,currency:'INR',
-    mtn_kb:KAD_KB,mtn_boarding:true,mtn_sharing:['Double','Triple']},
+    mtn_kb:KAD_KB,mtn_boarding:true,mtn_sharing:['Double','Triple'],
+    // One standard fare; the advance is not fixed for this package (KMC confirms it).
+    mtn_fares:{kerala:{Double:29999,Triple:29999}}},
 ];

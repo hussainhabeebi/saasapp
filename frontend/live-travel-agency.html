@@ -474,7 +474,7 @@ async function renderChatStyle(){
 <p class="sub">The form is a WhatsApp form when your WhatsApp Cloud API is connected; otherwise the same questions go as a message and the customer's reply is read.</p></div>
 <div class="card" id="mtnOpts" style="${fly.style==='mountaineers'?'':'display:none'}"><h3>🏔️ Mountaineers</h3>
 <p class="sub">Chats like a friendly person, <b>in Malayalam</b> — also when the customer writes Manglish; English only where it's really needed. <b>No buttons, lists or menus.</b> Every customer message gets <b>one WhatsApp message</b> back — exactly what you see in Chats — with a short answer and <b>one question</b>.</p>
-<p class="sub" style="margin-top:6px">The first reply uses <b>the greeting written in your bot prompt</b>. Through the chat it finds out how interested the customer is and collects <b>destination / package → travel date → how many people → name</b>. When everything is in, it sends a wrap-up, then <b>your itinerary</b> for that package — always <b>in Malayalam</b>, only at the end — adds the trip to Trips and hands the chat to your team — the bot stays silent until they say “hi” again. Photos &amp; video go only when the customer asks.</p>
+<p class="sub" style="margin-top:6px">The first reply uses <b>the greeting written in your bot prompt</b>. Through the chat it finds out how interested the customer is and collects <b>destination / package → travel date → how many people → name</b>. When everything is in, it sends <b>one final message</b>: the details recorded, the package rate and booking advance (only where known), <b>your itinerary</b> for that package — always <b>in Malayalam</b>, only at the end — and the team's sign-off; then it adds the trip to Trips and hands the chat to your team — the bot stays silent until they say “hi” again. Photos &amp; video go only when the customer asks.</p>
 <p class="sub" style="margin-top:6px">It asks, one at a time and only when it applies: <b>package → departure date → how many people → children's ages → boarding station in Kerala → room sharing → name</b>.</p>
 <label class="wmtoggle" style="margin-top:8px"><input type="checkbox" id="mtnKb" ${fly.mtnKb?'checked':''} onchange="flySet('mtnKb',this.checked)"> <b>📚 Built-in KMC package knowledge</b> <span class="sub">— Kashmir Group Tour 2027 and Kashmir – Agra – Delhi Group Tour 2027: dates, fares by room sharing, Delhi-to-Delhi / Srinagar-to-Srinagar fares, child fares, meals, inclusions, payment, cancellation and handover rules. Answers stay in Malayalam. There is no built-in itinerary — only the ones you add below are sent.</span></label>
 <div class="formgrid" style="margin-top:10px"><div class="field span2"><label>Agency name in messages</label><input maxlength="60" placeholder="Leave empty to use your business name" value="${esc(fly.agency)}" oninput="flySet('agency',this.value)"></div></div>
@@ -626,6 +626,8 @@ function mtnItinsFrom(list){
 function mtnItinsHtml(){
   return (fly.itins||[]).map((r,i)=>`<div class="field mtnItin" style="margin-top:12px">${r.key?`<label>📦 ${esc(r.name)}</label>`:`<label>📦 Package</label><div style="display:flex;gap:6px;align-items:center"><input class="mtnItinName" maxlength="80" placeholder="Package name (as in your packages)" value="${esc(r.name)}" oninput="mtnItinSet(${i},'name',this.value)" style="flex:1"><button type="button" class="btn sm" title="Remove" onclick="mtnItinDel(${i})">✕</button></div>`}<input class="mtnItinTitle" maxlength="120" placeholder="Title on top of the itinerary (optional) — e.g. കാശ്മീർ ഗ്രൂപ്പ് ടൂർ 2027" title="Title — sent in bold on top of the itinerary; leave empty for none" value="${esc(r.title||'')}" oninput="mtnItinSet(${i},'title',this.value)" style="margin:6px 0;font-weight:700"><textarea class="mtnItinText" rows="5" maxlength="8000" placeholder="ദിവസം 1 – ...\nദിവസം 2 – ..." oninput="mtnItinSet(${i},'text',this.value)">${esc(r.text)}</textarea></div>`).join('');
 }
+// "Kerala Mountaineering Club" → "KMC" (as the worker's mtnTeamName).
+function mtnTeam(a){const w=String(a||'Mountaineers').split(/\s+/).filter(x=>/\p{L}/u.test(x)&&!/^(of|and|the|&)$/i.test(x));return w.length>1?w.map(x=>x[0].toUpperCase()).join(''):(w[0]||'Mountaineers')}
 function mtnItinRedraw(){const el=$('mtnItins');if(el)el.innerHTML=mtnItinsHtml()}
 function mtnItinSet(i,k,v){if(fly.itins&&fly.itins[i])fly.itins[i][k]=v}
 function mtnItinAdd(){(fly.itins=fly.itins||[]).push({key:'',name:'',title:'',text:''});mtnItinRedraw()}
@@ -686,8 +688,8 @@ function flyPreview(){
       +o('18')+b('ഓക്കെ 👍 എത്ര പേരാണ് യാത്രയിൽ?')
       +o('2 per, oru kuttiyum')+b('കുട്ടിയുടെ പ്രായം എത്രയാണ്?')
       +note('… boarding station · room sharing …')
-      +b('സൂപ്പർ Akshay 👍 എല്ലാ വിവരങ്ങളും കിട്ടി (Kashmir · 18 March · 2 adults, 1 kid · Thrissur · Triple sharing). ട്രിപ്പിന്റെ ഫുൾ ഐറ്റിനററി താഴെ അയക്കുന്നുണ്ട്. ലഭ്യതയും ബെസ്റ്റ് റേറ്റും നോക്കിയിട്ട് ഞങ്ങളുടെ ടീം ഉടനെ നിങ്ങളെ ബന്ധപ്പെടും 🙏')
-      +note('📄 Your itinerary for the package, in Malayalam')
+      +b('ശരി! നിങ്ങളുടെ എല്ലാ വിവരങ്ങളും ഞങ്ങൾ രേഖപ്പെടുത്തിയിട്ടുണ്ട്.\n\n🌴 Kashmir Group Tour 2027\n\n📍 Departure: Thrissur\n📅 Travel Date: 18 March\n👥 Adults: 2\n🧒 Children: 1 (7 വയസ്സ്)\n🛏️ Room Preference: Triple Sharing\n\n💰 Package Rate: ₹25,499 / ഒരാൾക്ക്\n\n💳 Booking Advance: ₹2,000\n\n📋 യാത്രയുടെ വിശദമായ Full Itinerary താഴെ നൽകുന്നു.\n\n📄 [your itinerary, in Malayalam]\n\nഇനിയുള്ള കാര്യങ്ങൾക്കായി '+mtnTeam(agency)+' ടീം നിങ്ങളെ ബന്ധപ്പെടും.\n\nനിങ്ങളുടെ താൽപര്യത്തിന് നന്ദി!\n\nTeam '+mtnTeam(agency))
+      +note('👆 one final message — the rate and advance only where known')
       +`<div style="text-align:center;margin:8px 0"><span class="badge ok">🧳 Trip added · 👤 Handed to your team · 🤫 Bot silent</span></div>`;
     return;
   }

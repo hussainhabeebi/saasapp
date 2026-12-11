@@ -374,7 +374,8 @@ test('Chat Style: Mountaineers — Malayalam, one message per reply, prompt gree
   await expect(page.locator('#flyPreview')).toContainText('ഏത് പാക്കേജിനെക്കുറിച്ചാണ് അറിയേണ്ടത്?');
   await expect(page.locator('#mtnKb')).toBeChecked();
   await expect(page.locator('#mtnOpts')).toContainText('Kashmir – Agra – Delhi Group Tour 2027');
-  await expect(page.locator('#flyPreview')).toContainText('📄 Your itinerary for the package, in Malayalam');
+  await expect(page.locator('#flyPreview')).toContainText('💰 Package Rate: ₹25,499 / ഒരാൾക്ക്');
+  await expect(page.locator('#flyPreview')).toContainText('📋 യാത്രയുടെ വിശദമായ Full Itinerary താഴെ നൽകുന്നു.');
   // 📄 Itineraries: the client's own, sent in Malayalam — a box per KMC package, more rows for other packages.
   await expect(page.locator('#mtnOpts')).toContainText('always in Malayalam');
   await expect(page.locator('#mtnItins .mtnItinText')).toHaveCount(2);
@@ -390,6 +391,7 @@ test('Chat Style: Mountaineers — Malayalam, one message per reply, prompt gree
   await expect(page.locator('#flyPreview .wmbtn')).toHaveCount(0);
   await page.locator('#mtnOpts input[placeholder="Leave empty to use your business name"]').fill('Kerala Mountaineering Club');
   await expect(page.locator('#flyPreview')).toContainText('Kerala Mountaineering Club-ലേക്ക് സ്വാഗതം');
+  await expect(page.locator('#flyPreview')).toContainText('Team KMC');
   await page.getByRole('button', { name: /^Save/ }).first().click();
   await expect.poll(() => saved?.lt_chat_style).toBe('mountaineers');
   expect(saved.lt_flyindo_agency_name).toBe('Kerala Mountaineering Club');
