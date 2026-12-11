@@ -45,6 +45,8 @@ function openChatsTab(){
     const qs=new URLSearchParams({client:String(clientId||''), token:String(sessionToken||''), embed:'1'});
     // Store accounts in the store workspace get the Commerce Inbox (chats-commerce.js inside Chats).
     if(typeof isCommerceView==='function'&&isCommerceView()) qs.set('skin','commerce');
+    // Travel agencies in the travel workspace get the Travel Inbox (chats-travel.js inside Chats).
+    else if(typeof isTravelView==='function'&&isTravelView()) qs.set('skin','travel');
     f.src='chats.html?'+qs.toString();
   }
   _flushChatsPending();
@@ -56,8 +58,9 @@ function openChatsTab(){
 let _chatsSkinRetried=false;
 function _chatsCheckSkin(f){
   try{
-    if(_chatsSkinRetried||!/[?&]skin=commerce\b/.test(f.getAttribute('src')||'')) return;
-    if(f.contentDocument?.documentElement?.classList.contains('skin-c')) return;
+    const m=/[?&]skin=(commerce|travel)\b/.exec(f.getAttribute('src')||'');
+    if(_chatsSkinRetried||!m) return;
+    if(f.contentDocument?.documentElement?.classList.contains(m[1]==='travel'?'skin-t':'skin-c')) return;
     _chatsSkinRetried=true;
     setTimeout(()=>{ const src=f.getAttribute('src'); _chatsReady=false; f.removeAttribute('src'); f.setAttribute('src',src); }, 1500);
   }catch(e){}
@@ -87,6 +90,11 @@ window.addEventListener('message', e=>{
   // Commerce Inbox (skin=commerce) → the store's Orders screen (commerce-view.js).
   else if(d.type==='openOrder'){ if(typeof cvOpenStore==='function') cvOpenStore('orders','',{order:d.orderId}); }
   else if(d.type==='newOrder'){ if(typeof cvOpenStore==='function') cvOpenStore('orders','new',{name:d.name||'',phone:d.phone||''}); }
+  // Travel Inbox (skin=travel) → Trips / Visa in the travel workspace (travel-view.js).
+  else if(d.type==='openTrip'||d.type==='newTrip'){
+    if(typeof tvOpenTrip==='function') tvOpenTrip(d.type==='openTrip'?d.tripId:'', {name:d.name||'', phone:d.phone||'', leadId:d.leadId||''});
+  }
+  else if(d.type==='openTravel'){ if(typeof navigate==='function'&&/^tv[a-z]+$/.test(String(d.page||''))) navigate(d.page); }
   else if(d.type==='openLead'){
     const lead=(allLeads||[]).find(l=>String(l.Id)===String(d.leadId));
     if(lead&&typeof openDetail==='function') openDetail(lead.Id);

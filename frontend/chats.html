@@ -301,6 +301,27 @@ html.skin-c body{background:#F5F3FF;font-family:Inter,-apple-system,"Segoe UI",R
 .skin-c .window-bar{background:#FEF3C7;color:#92400E}.skin-c .window-bar button{background:#7C3AED}
 .skin-c .empty-main{background:#FBFAFF;border-bottom-color:#7C3AED}
 .skin-c .lbl.cm{font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:500;max-width:none}
+/* ── skin=travel: the Travel Inbox look (chats-travel.js) — the Commerce Inbox layout in the travel teal ── */
+html.skin-t{--wa:#0F766E;--wa-dark:#115E59;--wa-soft:#CCFBF1;--paper:#F8FAFC;--ink:#0F172A;--muted:#64748B;--line:#E2E8F0;--header:#fff;--incoming:#fff}
+html.skin-t body{background:#F1F5F9;font-family:Inter,-apple-system,"Segoe UI",Roboto,sans-serif}
+.skin-t .side-top{background:#fff;border-bottom:1px solid var(--line)}.skin-t .side-title{font-weight:700;letter-spacing:-.01em}
+.skin-t .brand-avatar{border-radius:9px;background:linear-gradient(135deg,#0F766E,#0E7490)}
+.skin-t .searchbox{background:#F8FAFC;border:1px solid var(--line);border-radius:10px}
+.skin-t .pill{border-color:var(--line);color:var(--muted)}.skin-t .pill.active{background:#CCFBF1;color:#115E59;border-color:#0F766E;font-weight:600}
+.skin-t .contact:hover{background:#F8FAFC}.skin-t .contact.active{background:#F0FDFA;box-shadow:inset 3px 0 0 #0F766E}
+.skin-t .contact .info{border-bottom-color:#F1F5F9}.skin-t .unread .time{color:#0F766E}
+.skin-t .avatar{background:#CCFBF1;color:#115E59}
+.skin-t .chat-top{background:#fff;border-bottom:1px solid var(--line)}
+.skin-t .thread{background-image:none;background-color:#F8FAFC}
+.skin-t .bubble{box-shadow:none;border:1px solid var(--line)}.skin-t .bubble.out{background:#E6FFFA;border-color:#99F6E4}
+.skin-t .bubble.tail::before{display:none}.skin-t .bubble.tail.in{border-top-left-radius:4px}.skin-t .bubble.tail.out{border-top-right-radius:4px}
+.skin-t .bubble a{color:#0E7490}.skin-t .quote{border-left-color:#0F766E}.skin-t .quote b{color:#115E59}
+.skin-t .day span{border:1px solid var(--line);box-shadow:none;border-radius:20px;font-weight:600}
+.skin-t .composer{background:#fff;border-top:1px solid var(--line)}.skin-t .input-wrap{border:1px solid var(--line);border-radius:12px;background:#fff}
+.skin-t .input-wrap:focus-within{border-color:#0F766E;box-shadow:0 0 0 3px #CCFBF1}
+.skin-t .send{background:#0F766E;border-radius:10px}
+.skin-t .window-bar{background:#FEF3C7;color:#92400E}.skin-t .window-bar button{background:#0F766E}
+.skin-t .empty-main{background:#F8FAFC;border-bottom-color:#0F766E}
 </style>
 </head>
 <body>
@@ -347,6 +368,9 @@ if(params.get('skin')==='m')document.documentElement.classList.add('skin-m');
 // skin=commerce: store accounts in the dashboard's store workspace — the Commerce Inbox look plus
 // chats-commerce.js (orders on each chat, order strip, store quick replies).
 if(params.get('skin')==='commerce')document.documentElement.classList.add('skin-c');
+// skin=travel: travel agencies in the dashboard's travel workspace — the same 4-column inbox built
+// around the trip (chats-travel.js: trip on each chat, trip strip, travel folders and quick replies).
+if(params.get('skin')==='travel')document.documentElement.classList.add('skin-t');
 function toParent(type,data={}){if(!embedded)return;try{window.parent.postMessage({source:'lv-chats',type,...data},location.protocol==='file:'?'*':location.origin)}catch{}}
 let leads=[],histCache={},current=null,channel='whatsapp',filter='all',meEmail='',clientRecord={};
 // Composer state for the open conversation. The thread and composer are separate DOM regions so a
@@ -2750,5 +2774,6 @@ if('serviceWorker'in navigator){navigator.serviceWorker.register('sw.js').catch(
 <script src="travellers-chat.js?v=1"></script>
 <script src="lv-ecom-cache.js?v=1"></script>
 <script src="chats-commerce.js?v=1"></script>
+<script src="chats-travel.js?v=1"></script>
 </body>
 </html>

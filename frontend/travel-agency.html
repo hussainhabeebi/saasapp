@@ -1265,6 +1265,7 @@ async function init(){
       _taFreshPromise.then(()=>{ if(!document.querySelector('.modal.open')) renderAgencySubPage(_taPage); })
         .catch(e=>{ console.warn('Travel Agency refresh failed',e); _taStale=Object.keys(TA_SOURCES); taUpdateLoadBanner(); });
       if(_taPendingNew){ _taPendingNew = false; taOpenNew(_taPage); }
+      if(_taPendingOpen && _taPage === 'bookings'){ const o=_taPendingOpen; _taPendingOpen=null; taApplyOpen(o); }
       return;
     }
     await taLoad();
@@ -1273,6 +1274,7 @@ async function init(){
     _taReady = true;
     renderAgencySubPage(_taPage);
     if(_taPendingNew){ _taPendingNew = false; taOpenNew(_taPage); }
+    if(_taPendingOpen && _taPage === 'bookings'){ const o=_taPendingOpen; _taPendingOpen=null; taApplyOpen(o); }
   }catch(e){
     $id('app').innerHTML=`<div style="padding:30px 16px">${TK.state({...TK.errorText(e),action:{label:'Try again',fn:()=>location.reload()}})}</div>`;
   }
@@ -1393,13 +1395,24 @@ function taOpenNew(page){
   const fn = window[TA_NEW_FORM[page]];
   if(typeof fn === 'function') fn();
 }
+// From the Travel Inbox (chats-travel.js → dashboard tvOpenTrip): {id} opens that trip; otherwise a new
+// trip pre-filled with the chat's customer. Waits for the Trips data like "+ New" does.
+let _taPendingOpen = (()=>{ try{ return JSON.parse(params.get('open')||'null'); }catch(e){ return null; } })();
+function taApplyOpen(o){
+  if(!o || typeof openBookingModal !== 'function') return;
+  if(o.id && _taBookings.some(x=>String(x.Id)===String(o.id))){ openBookingModal(o.id); return; }
+  openBookingModal();
+  if(o.name && $id('bookingClientName')) $id('bookingClientName').value = o.name;
+  if(o.phone && $id('bookingClientPhone')) $id('bookingClientPhone').value = o.phone;
+}
 window.addEventListener('message', e => {
   if(e.origin !== location.origin || e.source !== window.parent) return;
   const d = e.data || {};
   if(d.type !== 'ta:goto' || !TA_PAGES.includes(d.page)) return;
-  if(!_taReady){ _taPage = d.page; if(d.action === 'new') _taPendingNew = true; return; }
+  if(!_taReady){ _taPage = d.page; if(d.action === 'new') _taPendingNew = true; if(d.open) _taPendingOpen = d.open; return; }
   renderAgencySubPage(d.page);
   if(d.action === 'new') taOpenNew(d.page);
+  if(d.open && d.page === 'bookings') taApplyOpen(d.open);
 });
 let _taPackages = [], _taBookings = [], _taCases = [], _taItineraries = [], _taUmrahGroups = [], _taCars = [], _taCarBookings = [];
 let _attestServices = [];
