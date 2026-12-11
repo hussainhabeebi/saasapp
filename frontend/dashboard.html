@@ -24926,14 +24926,16 @@ async function taLoad(){
 // nav (travel-view.js); action='new' also opens that sub-page's "+ New …" form. First load picks it via ?tab=; after that the frame is told by postMessage
 // so it doesn't reload. In the travel workspace the frame hides its own tab bar (&shell=travel)
 // because the dashboard's travel nav drives it.
-function renderAgency(sub,action){
+// open = {id} opens that trip, {name, phone, lead_id} a new trip for that customer (Travel Inbox).
+function renderAgency(sub,action,open){
   const frame=$id('agencyFrame');
   if(!frame) return;
   if(!frame.getAttribute('src')){
     const shell=(typeof isTravelView==='function'&&isTravelView())?'&shell=travel':'';
-    frame.src=`travel-agency.html?client=${clientId}&token=${encodeURIComponent(sessionToken)}&embed=1${shell}${sub?'&tab='+encodeURIComponent(sub):''}${action==='new'?'&action=new':''}`;
+    const op=open?'&open='+encodeURIComponent(JSON.stringify(open)):'';
+    frame.src=`travel-agency.html?client=${clientId}&token=${encodeURIComponent(sessionToken)}&embed=1${shell}${sub?'&tab='+encodeURIComponent(sub):''}${action==='new'?'&action=new':''}${op}`;
   } else if(sub){
-    frame.contentWindow?.postMessage({type:'ta:goto',page:sub,action},location.origin);
+    frame.contentWindow?.postMessage({type:'ta:goto',page:sub,action,...(open?{open}:{})},location.origin);
   }
 }
 
@@ -27796,7 +27798,7 @@ async function deleteHospBooking(id){
    not a behavior change. See chats.js's own header comment for what it depends on from this
    file. ── */
 </script>
-<script src="chats.js?v=4"></script>
+<script src="chats.js?v=5"></script>
 <script src="hospitality-pro.js?v=1"></script>
 <script src="hospitality-import.js?v=1"></script>
 <script src="call-score.js?v=8"></script>
@@ -27809,7 +27811,7 @@ async function deleteHospBooking(id){
 <script src="travel-status.js?v=11"></script>
 <link rel="stylesheet" href="travel-kit.css?v=2">
 <script src="travel-kit.js?v=2"></script>
-<script src="travel-view.js?v=25"></script>
+<script src="travel-view.js?v=26"></script>
 <script src="travel-analytics.js?v=4"></script>
 <script src="travel-crm.js?v=4"></script>
 <script src="travel-insights-ui.js?v=1"></script>
