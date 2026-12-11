@@ -479,7 +479,7 @@ async function renderChatStyle(){
 <label class="wmtoggle" style="margin-top:8px"><input type="checkbox" id="mtnKb" ${fly.mtnKb?'checked':''} onchange="flySet('mtnKb',this.checked)"> <b>📚 Built-in KMC package knowledge</b> <span class="sub">— Kashmir Group Tour 2027 and Kashmir – Agra – Delhi Group Tour 2027: dates, fares by room sharing, Delhi-to-Delhi / Srinagar-to-Srinagar fares, child fares, meals, inclusions, payment, cancellation and handover rules. Answers stay in Malayalam. There is no built-in itinerary — only the ones you add below are sent.</span></label>
 <div class="formgrid" style="margin-top:10px"><div class="field span2"><label>Agency name in messages</label><input maxlength="60" placeholder="Leave empty to use your business name" value="${esc(fly.agency)}" oninput="flySet('agency',this.value)"></div></div>
 <h4 style="margin:14px 0 4px">📄 Itineraries</h4>
-<p class="sub">Paste the day-wise itinerary for each package. It is sent <b>at the end of the chat, always in Malayalam</b>: write it in Malayalam to send it exactly as typed; one written in English is translated to Malayalam before it goes. A package with no itinerary here gets none — your team shares it.</p>
+<p class="sub">Paste the day-wise itinerary for each package; the <b>title</b> above each box goes in bold on top of it (change it as you like, or leave it empty for none). It is sent <b>at the end of the chat, always in Malayalam</b>: write it in Malayalam to send it exactly as typed; one written in English is translated to Malayalam before it goes. A package with no itinerary here gets none — your team shares it.</p>
 <div id="mtnItins">${mtnItinsHtml()}</div>
 <button type="button" class="btn sm" id="mtnItinAdd" style="margin-top:6px" onclick="mtnItinAdd()">➕ Add itinerary for another package</button></div>
 <div class="card" id="airOpts" style="${fly.style==='airindia'?'':'display:none'}"><h3>✈️ Airindia</h3>
@@ -618,18 +618,19 @@ function flyStyleLabel(v){return v==='mountaineers'?'Mountaineers':v==='greeting
 const MTN_ITIN_BUILTIN=[{key:'kmc_kashmir',name:'Kashmir Group Tour 2027'},{key:'kmc_kad',name:'Kashmir – Agra – Delhi Group Tour 2027'}];
 function mtnItinsFrom(list){
   const rows=Array.isArray(list)?list.filter(x=>x&&typeof x==='object'):[];
-  const out=MTN_ITIN_BUILTIN.map(b=>({key:b.key,name:b.name,text:String((rows.find(r=>r.key===b.key)||{}).text||'')}));
-  for(const r of rows)if(!MTN_ITIN_BUILTIN.some(b=>b.key===r.key))out.push({key:'',name:String(r.name||''),text:String(r.text||'')});
+  // A KMC box's title starts as the package name until it is changed; null = never saved.
+  const out=MTN_ITIN_BUILTIN.map(b=>{const r=rows.find(x=>x.key===b.key)||{};return {key:b.key,name:b.name,title:String(r.title||(r.text?'':b.name)),text:String(r.text||'')}});
+  for(const r of rows)if(!MTN_ITIN_BUILTIN.some(b=>b.key===r.key))out.push({key:'',name:String(r.name||''),title:String(r.title||''),text:String(r.text||'')});
   return out;
 }
 function mtnItinsHtml(){
-  return (fly.itins||[]).map((r,i)=>`<div class="field mtnItin" style="margin-top:8px">${r.key?`<label>${esc(r.name)}</label>`:`<div style="display:flex;gap:6px;align-items:center"><input class="mtnItinName" maxlength="120" placeholder="Package name (as in your packages)" value="${esc(r.name)}" oninput="mtnItinSet(${i},'name',this.value)" style="flex:1"><button type="button" class="btn sm" title="Remove" onclick="mtnItinDel(${i})">✕</button></div>`}<textarea class="mtnItinText" rows="5" maxlength="8000" placeholder="ദിവസം 1 – ...\nദിവസം 2 – ..." oninput="mtnItinSet(${i},'text',this.value)">${esc(r.text)}</textarea></div>`).join('');
+  return (fly.itins||[]).map((r,i)=>`<div class="field mtnItin" style="margin-top:12px">${r.key?`<label>📦 ${esc(r.name)}</label>`:`<label>📦 Package</label><div style="display:flex;gap:6px;align-items:center"><input class="mtnItinName" maxlength="80" placeholder="Package name (as in your packages)" value="${esc(r.name)}" oninput="mtnItinSet(${i},'name',this.value)" style="flex:1"><button type="button" class="btn sm" title="Remove" onclick="mtnItinDel(${i})">✕</button></div>`}<input class="mtnItinTitle" maxlength="120" placeholder="Title on top of the itinerary (optional) — e.g. കാശ്മീർ ഗ്രൂപ്പ് ടൂർ 2027" title="Title — sent in bold on top of the itinerary; leave empty for none" value="${esc(r.title||'')}" oninput="mtnItinSet(${i},'title',this.value)" style="margin:6px 0;font-weight:700"><textarea class="mtnItinText" rows="5" maxlength="8000" placeholder="ദിവസം 1 – ...\nദിവസം 2 – ..." oninput="mtnItinSet(${i},'text',this.value)">${esc(r.text)}</textarea></div>`).join('');
 }
 function mtnItinRedraw(){const el=$('mtnItins');if(el)el.innerHTML=mtnItinsHtml()}
 function mtnItinSet(i,k,v){if(fly.itins&&fly.itins[i])fly.itins[i][k]=v}
-function mtnItinAdd(){(fly.itins=fly.itins||[]).push({key:'',name:'',text:''});mtnItinRedraw()}
+function mtnItinAdd(){(fly.itins=fly.itins||[]).push({key:'',name:'',title:'',text:''});mtnItinRedraw()}
 function mtnItinDel(i){fly.itins.splice(i,1);mtnItinRedraw()}
-function mtnItinsBody(){return (fly.itins||[]).map(r=>({key:r.key||'',name:String(r.name||'').trim(),text:String(r.text||'').trim()})).filter(r=>r.text&&(r.key||r.name)).slice(0,12)}
+function mtnItinsBody(){return (fly.itins||[]).map(r=>({key:r.key||'',name:String(r.name||'').trim(),title:String(r.title||'').trim(),text:String(r.text||'').trim()})).filter(r=>r.text&&(r.key||r.name)).slice(0,12)}
 function flySet(k,v){fly[k]=v;if(k==='style'){const o=$('flyOpts');if(o){o.style.opacity=v==='flyindo'?'1':'.55';o.style.display=v==='greeting'||v==='resorts_v1'||v==='airindia'||v==='mountaineers'?'none':''}const m=$('mtnOpts');if(m)m.style.display=v==='mountaineers'?'':'none';const g=$('greetOpts');if(g)g.style.display=v==='greeting'?'':'none';const r=$('rv1Opts');if(r)r.style.display=v==='resorts_v1'?'':'none';const a=$('airOpts');if(a)a.style.display=v==='airindia'?'':'none';if(v==='airindia'){airFormCheck(false);airReportLoad();airPartnersLoad();}const t=$('flyPreviewTitle');if(t)t.textContent='Preview · '+flyStyleLabel(v)}flyPreview()}
 // Same text as greetingOnlyText in the worker (flyindo-flow.js).
 function greetDefault(agency){return `Hello! 👋 Welcome to *${agency}*!\nWe're happy to help you plan your next trip. 🌍\n\nWhere would you like to travel today?\n\nOur travel consultant will reply to you shortly. 😊`}

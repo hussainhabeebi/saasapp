@@ -378,6 +378,9 @@ test('Chat Style: Mountaineers — Malayalam, one message per reply, prompt gree
   // 📄 Itineraries: the client's own, sent in Malayalam — a box per KMC package, more rows for other packages.
   await expect(page.locator('#mtnOpts')).toContainText('always in Malayalam');
   await expect(page.locator('#mtnItins .mtnItinText')).toHaveCount(2);
+  // Each box has a title, the package name to start with, that can be changed (or emptied).
+  await expect(page.locator('#mtnItins .mtnItinTitle').first()).toHaveValue('Kashmir Group Tour 2027');
+  await page.locator('#mtnItins .mtnItinTitle').first().fill('കാശ്മീർ ഗ്രൂപ്പ് ടൂർ 2027 🏔️');
   await page.locator('#mtnItins .mtnItinText').first().fill('ദിവസം 1 – കൊച്ചിയിൽ നിന്ന് ഡൽഹി');
   await page.locator('#mtnItinAdd').click();
   await page.locator('#mtnItins .mtnItinName').fill('Ladakh Bike Trip');
@@ -393,8 +396,8 @@ test('Chat Style: Mountaineers — Malayalam, one message per reply, prompt gree
   expect(saved.lt_mtn_builtin_kb).toBe(true);
   // Empty boxes are not saved.
   expect(saved.lt_mtn_itineraries).toEqual([
-    { key: 'kmc_kashmir', name: 'Kashmir Group Tour 2027', text: 'ദിവസം 1 – കൊച്ചിയിൽ നിന്ന് ഡൽഹി' },
-    { key: '', name: 'Ladakh Bike Trip', text: 'Day 1 – Leh arrival' },
+    { key: 'kmc_kashmir', name: 'Kashmir Group Tour 2027', title: 'കാശ്മീർ ഗ്രൂപ്പ് ടൂർ 2027 🏔️', text: 'ദിവസം 1 – കൊച്ചിയിൽ നിന്ന് ഡൽഹി' },
+    { key: '', name: 'Ladakh Bike Trip', title: '', text: 'Day 1 – Leh arrival' },
   ]);
   await page.locator('#flyPreview').screenshot({ path: process.env.MTN_SHOT || 'test-results/mountaineers-preview.png' });
 });

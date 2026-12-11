@@ -266,6 +266,8 @@ export function mtnNormalizeItineraries(raw){
   return (Array.isArray(list)?list:[]).map(x=>({
     key:/^[a-z0-9_]{1,40}$/.test(String(x?.key||''))?String(x.key):'',
     name:clip(x?.name,80),
+    // The heading sent on top of the itinerary (CRM: the box's title); '' = no heading.
+    title:clip(x?.title,120),
     text:String(x?.text??'').replace(/\r/g,'').replace(/[ \t]+\n/g,'\n').replace(/\n{3,}/g,'\n\n').trim().slice(0,MTN_ITIN_TEXT_MAX),
   })).filter(x=>x.text&&(x.key||x.name)).filter(x=>{
     const k=x.key||`n:${norm(x.name)}`;
@@ -277,7 +279,10 @@ export function mtnItineraryFor(pkg,itineraries){
   if(!pkg) return '';
   const id=mtnPkgId(pkg),name=norm(pkg.name);
   const hit=(itineraries||[]).find(x=>x.key&&x.key===id)||(itineraries||[]).find(x=>!x.key&&name&&norm(x.name)===name);
-  return hit?hit.text:'';
+  if(!hit) return '';
+  const title=clip(hit.title,120);
+  // The title goes on top in bold, unless the text already starts with it.
+  return title&&!norm(hit.text.split('\n')[0]).startsWith(norm(title))?`*${title}*\n\n${hit.text}`:hit.text;
 }
 // Malayalam check for the itinerary: at least 40% of its words are in Malayalam script (place
 // names, prices and dates in English are fine).
