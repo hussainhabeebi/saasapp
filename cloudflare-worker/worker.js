@@ -5231,9 +5231,23 @@ export function chatwootHistoryRows(m){
 }
 const CW_HISTORY_SAME_TEXT_MS=15*60*1000, CW_HISTORY_MEDIA_MS=3*60*1000;
 function cwHistoryNorm(t){ return String(t||'').replace(/\s+/g,' ').trim().toLowerCase(); }
+// The bot sends a long reply as several WhatsApp messages (human-like split, a quick-reply question
+// at the end), each its own Chatwoot message, but the thread keeps the whole reply once as "AI Bot"
+// (engineDropBotPartRows removes the per-part rows, and their Chatwoot ids with them). Without this
+// every part came back from Chatwoot as a teammate message under the Chatwoot user's name
+// ("Leadvyne") next to the full reply, so the reply showed twice. A part: outgoing text of at least
+// CW_HISTORY_PART_MIN characters that sits inside a longer bot reply written up to
+// CW_HISTORY_PART_MS after it. * _ ~ ` are ignored (sends use WhatsApp formatting).
+export const CW_HISTORY_PART_MS=30*60*1000, CW_HISTORY_PART_MIN=12;
+const cwPartNorm=t=>cwHistoryNorm(String(t||'').replace(/[*_~`]/g, ''));
+function cwHistoryIsBotPart(idx, content, ms){
+  const n=cwPartNorm(content);
+  if(n.length<CW_HISTORY_PART_MIN || !Number.isFinite(ms)) return false;
+  return (idx.out||[]).some(o=>o.n.length>n.length && Number.isFinite(o.ms) && o.ms>=ms-60000 && o.ms-ms<=CW_HISTORY_PART_MS && o.n.includes(n));
+}
 // What the thread already holds, for chatwootHistoryDedupe.
 export function chatwootHistoryIndex(rows){
-  const idx={cw:new Set(), text:new Map(), media:new Map()};
+  const idx={cw:new Set(), text:new Map(), media:new Map(), out:[]};
   for(const r of rows||[]) chatwootHistoryRemember(idx, r);
   return idx;
 }
@@ -5250,6 +5264,7 @@ function chatwootHistoryRemember(idx, r){
   }
   const n=cwHistoryNorm(r?.content);
   if(!n) return;
+  if(r.role==='assistant' && r.sender_type!=='agent') idx.out.push({n:cwPartNorm(r.content), ms:Number.isFinite(ms)?ms:NaN});
   const k=`${r.role}|${n}`;
   if(!idx.text.has(k)) idx.text.set(k, []);
   idx.text.get(k).push(Number.isFinite(ms)?ms:NaN);
@@ -5268,6 +5283,7 @@ export function chatwootHistoryDedupe(idx, rows){
       const n=cwHistoryNorm(r.content);
       const seen=idx.text.get(`${r.role}|${n}`)||[];
       if(seen.some(t=>!Number.isFinite(t)||Math.abs(t-ms)<=CW_HISTORY_SAME_TEXT_MS||n.length>=25)) continue;
+      if(r.role==='assistant' && r.sender_type!=='bot' && cwHistoryIsBotPart(idx, r.content, ms)) continue;
     }
     out.push(r);
   }
@@ -5317,10 +5333,38 @@ export async function chatsDropMediaPlaceholders(env, leadId){
   }
   return dropped;
 }
+// Teammate rows (sender_type 'agent') that are really a part of the bot's own split reply: the text
+// sits inside a later bot reply (cwHistoryIsBotPart) AND the bot's send log has exactly that text
+// for this account, so a message a person typed is never removed. Returns how many went.
+export async function chatsDropBotPartDuplicates(env, leadId, clientId){
+  if(!env?.DB||!Number(leadId)) return 0;
+  const {results}=await env.DB.prepare(`SELECT id, content, ts, sender_type FROM lead_messages WHERE lead_id=? AND role='assistant' ORDER BY ts DESC LIMIT 300`)
+    .bind(Number(leadId)).all().catch(()=>({results:[]}));
+  const rows=results||[];
+  if(!rows.some(r=>r.sender_type==='agent')) return 0;
+  const idx={out:[]};
+  for(const r of rows) if(r.sender_type!=='agent'){ const ms=Date.parse(r.ts||''); idx.out.push({n:cwPartNorm(r.content), ms:Number.isFinite(ms)?ms:NaN}); }
+  const cands=rows.filter(r=>r.sender_type==='agent' && cwHistoryIsBotPart(idx, r.content, Date.parse(r.ts||'')));
+  if(!cands.length) return 0;
+  const times=cands.map(r=>Date.parse(r.ts));
+  const from=new Date(Math.min(...times)-10*60000).toISOString(), to=new Date(Math.max(...times)+10*60000).toISOString();
+  const {results:sent}=await env.DB.prepare(`SELECT reply FROM bot_reply_log WHERE client_id=? AND ok=1 AND created_at>=? AND created_at<=? LIMIT 5000`)
+    .bind(Number(clientId)||0, from, to).all().catch(()=>({results:[]}));
+  const botSent=new Set((sent||[]).map(x=>cwPartNorm(x.reply)).filter(Boolean));
+  let dropped=0;
+  for(const r of cands){
+    if(!botSent.has(cwPartNorm(r.content))) continue;
+    await env.DB.prepare('DELETE FROM lead_messages WHERE id=?').bind(Number(r.id)).run().catch(()=>{});
+    dropped++;
+  }
+  return dropped;
+}
 // force: run again even if done before (Chats → "Load full history"), at most once a minute.
 export async function chatsImportChatwootHistory(env, c, clientId, lead, {force=false}={}){
   if(!env?.DB||!Number(lead?.Id)||!c?.chatwoot_base||!c?.chatwoot_account_id||!c?.chatwoot_token) return {added:0, skipped:'not-configured'};
   const leadId=Number(lead.Id), now=new Date().toISOString();
+  // Every open: bot split parts an earlier import (or a missed echo) saved as a teammate go again.
+  await chatsDropBotPartDuplicates(env, leadId, clientId).catch(()=>0);
   await env.DB.prepare('CREATE TABLE IF NOT EXISTS lead_history_import (lead_id INTEGER PRIMARY KEY, at TEXT, added INTEGER NOT NULL DEFAULT 0, convs INTEGER NOT NULL DEFAULT 0)').run().catch(()=>{});
   let claimed;
   if(force){
@@ -5332,7 +5376,7 @@ export async function chatsImportChatwootHistory(env, c, clientId, lead, {force=
     if(!claimed?.meta?.changes) return {added:0, skipped:'done'};
   }
   const convIds=await chatwootContactConversationIds(c, lead);
-  const {results}=await env.DB.prepare('SELECT role, content, ts, attachment, cw_id FROM lead_messages WHERE lead_id=? ORDER BY ts DESC LIMIT 5000')
+  const {results}=await env.DB.prepare('SELECT role, content, ts, attachment, cw_id, sender_type FROM lead_messages WHERE lead_id=? ORDER BY ts DESC LIMIT 5000')
     .bind(leadId).all().catch(async()=>env.DB.prepare('SELECT role, content, ts, attachment FROM lead_messages WHERE lead_id=? ORDER BY ts DESC LIMIT 5000').bind(leadId).all().catch(()=>({results:[]})));
   const idx=chatwootHistoryIndex(results||[]);
   let added=0;
@@ -5353,6 +5397,7 @@ export async function chatsImportChatwootHistory(env, c, clientId, lead, {force=
       if(!isFinite(before)) break;
     }
   }
+  if(added) await chatsDropBotPartDuplicates(env, leadId, clientId).catch(()=>0);
   if(added||force) await chatsDropMediaPlaceholders(env, leadId).catch(()=>0);
   await env.DB.prepare('UPDATE lead_history_import SET added=added+?, convs=? WHERE lead_id=?').bind(added, convIds.length, leadId).run().catch(()=>{});
   return {added, conversations:convIds.length};
