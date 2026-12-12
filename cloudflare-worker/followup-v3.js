@@ -517,6 +517,9 @@ export function fv3Decide(input){
   if(manual==='paused' && (!pauseUntil || pauseUntil>now)) return out('paused', 'manual_pause', pauseUntil?`Paused by your team until ${fv3FmtLocal(pauseUntil, tz)}.`:'Paused by your team until someone resumes it.', pauseUntil?{paused_until:new Date(pauseUntil).toISOString()}:{});
   const enrolled=manual==='enrolled';
   if(lead?.Handover==='Yes' || stage==='human_handover') return out('human', 'human_handling', 'A person from your team is handling this chat — follow-ups are on hold.');
+  // 🎯 Closing Mode (closing-mode.js) owns every follow-up of a lead with a quote in front of it, so
+  // the lead never gets two sequences at once. The leads-table mirror says so; V3 resumes when it closes.
+  if(['full','soft'].includes(String(lead?.ClosingMode||'').toLowerCase())) return out('paused', 'closing_mode', 'Closing Mode is following up this lead (it has a quote) — these follow-ups wait until it closes.');
   // Meeting Scheduled: held only until the meeting has happened; then the after-meeting track runs.
   if(meetingTrack && meeting){
     if(meeting.outcome==='not_interested') return out('stopped', 'closed', 'Meeting outcome: not interested — no more follow-ups.');
@@ -1158,7 +1161,9 @@ const LEAD_FIELDS=['Id', 'Name', 'Phone', 'Stage', 'Handover', 'OptOut', 'LastMs
   'ConversationID', 'conv_id', 'ConversationId', 'chatwoot_conv_id', 'InboxId', 'InterestedProduct', 'LastObjectionCategory', 'DealValue',
   'Follow up 1', 'Follow up 2', 'Follow up 3', 'Follow up 4', 'Follow up 5',
   // Pro add-ons: quote product matching and the next-best-action score.
-  'LastProductSku', 'Brand', 'ProductCategory', 'Sentiment', 'WinProbability', 'Score', 'Owner', 'AssignedTo', 'SharedWith'];
+  'LastProductSku', 'Brand', 'ProductCategory', 'Sentiment', 'WinProbability', 'Score', 'Owner', 'AssignedTo', 'SharedWith',
+  // Closing Mode mirror (closing-mode.js): a lead in closing mode gets no V3 follow-ups.
+  'ClosingMode'];
 const digits10=(p)=>String(p||'').replace(/\D/g, '').slice(-10);
 // NocoDB refuses a whole read when `fields` names a column the table doesn't have, and most of
 // LEAD_FIELDS are optional (conv_id, DealValue, LastObjectionCategory… exist only on some bases).

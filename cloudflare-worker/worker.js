@@ -46,6 +46,7 @@ import {waExplain,waSendError,waErrorJson,waStatusErrorText} from './wa-errors.j
 // range only — every other request goes to the network unchanged). See inbox-pro.js.
 ipInstallFetch();
 import {FV3_PROPOSAL_STAGE,FV3_MEETING_STAGE,fv3HandleRoute,fv3RunForAllClients,fv3IsEnabled,fv3OnInbound,fv3SaveSettings,fv3EnsureSchema,fv3GetSettings,fv3RunClient,fv3Schedule,fv3DeliveryStatus} from './followup-v3.js';
+import {cmHandleRoute,cmRunForAllClients,cmHandlePayRedirect,cmOnPaymentPaid,cmOnProposal,cmEngineLoad,cmEngineCustomerTurn,cmEnginePromptBlock,cmEngineGuard,cmEngineAfterTurn,cmLeadInClosing,cmActiveLeadIds,CM_LEAD_FIELDS} from './closing-mode.js';
 import {marHandleRoute,marRunDue,marPurchaseLabels,marHasPurchaseLabel,marAdCode,marCapiFunnelSettings,marPublicPixel} from './meta-ads-report.js';
 import {tmLeadLevel,tmChannelPerms,tmApplyChannelPerms,tmLeadWriteRefusal,TM_ROLE_KEYS,TM_MODULE_KEYS,TM_BULK_MAX,TM_EMAIL_RE,tmEmail,tmTeamEmails,tmJson,tmIsOwner,tmRoleOf,tmCanManage,tmIsOrphanAccount,tmEmailMessage,tmMemberView,tmMembers,tmApplyMemberUpdate,tmParseBulk,tmAuditText} from './team-admin.js';
 import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow,tfTemplateFlow,tfPackageInMessage,tfMatchTrigger,tfStart,tfAdvance,tfDirectAnswer,tfBuildAiPrompt,tfParseAiReply,tfApplyTurn,tfStepQuestion,tfStepLabel,tfQuestionRows,tfQualAnswers,tfIsContinue,tfIsCancel,tfWantsHuman} from './travel-flows.js';
@@ -9562,6 +9563,8 @@ async function classicFollowupProcessClient(env, c){
   await ensureLeadsColumns(env, ['Follow up 4','Follow up 5']);
   // Leads with a meeting booked/agreed get meeting reminders, not ladder follow-ups.
   const meetingLeads=await mtgActiveLeadIds(env, c.Id);
+  // 🎯 Leads in Closing Mode get its own follow-up ladder instead (closing-mode.js).
+  const closingLeads=await cmActiveLeadIds(env, c.Id).catch(()=>new Set());
   const where=`(ClientId,eq,${c.Id})~and(OptOut,neq,Yes)~and(Handover,neq,Yes)`;
   let page=1;
   while(true){
@@ -9575,6 +9578,7 @@ async function classicFollowupProcessClient(env, c){
     for(const lead of leadRows){
       if(followupNormalBlocked(lead.Stage)) continue;
       if(meetingLeads.has(Number(lead.Id))) continue;
+      if(closingLeads.has(Number(lead.Id))) continue;
       const lastRealMs=lead.LastMsgAt||lead.Date;
       if(!lastRealMs) continue;
       // Skip leads where a human agent replied more recently than the customer — the rep is
@@ -23648,6 +23652,8 @@ export function hotLeadAlertReasonText(reason, detail){
   if(reason==='bot_handover') return detail?`needs a person, the bot could not answer: "${d}"`:'needs a person, the bot could not answer';
   if(reason==='fare_request') return detail?`wants fares: ${d}`:'wants fares';
   if(reason==='document') return detail?`sent a ${d}`:'sent a document';
+  if(reason==='closing') return detail?`has a quote and is deciding: ${d}`:'has a quote and is deciding';
+  if(reason==='closing_floor') return detail?`wants a lower price, ${d}: please call`:'wants a lower price: please call';
   if(reason==='test') return 'is a test alert, all set';
   if(reason==='sahara_urgent') return detail?`URGENT, ${d}: call them now`:'URGENT: call them now';
   if(reason==='sahara_escalation') return detail?`needs staff: ${d}`:'is waiting for staff';
@@ -29111,7 +29117,7 @@ async function handleCatalogChatProposalSend(request,env){
       JSON.stringify(proposal.items.map(r=>({id:r.id,name:r.name,qty:r.qty,unit_price:r.unit_price}))),name,String(payload.email||''),sentAt,
       ref,JSON.stringify(proposal.customer),JSON.stringify(proposal),pdfUrl,pcProposalValidUntil(proposal,nowDate),'sent',sentAt,token,viaTemplate?'template':'chat').run()
     .catch(e=>reportOpsError(env,'Chats AI proposal — log failed',e,{clientId:payload.cid,leadId}));
-  const stage=await pcMarkProposalSent(env,payload.cid,lead,{at:sentAt,total:totals.priced?totals.total:null});
+  const stage=await pcMarkProposalSent(env,payload.cid,lead,{at:sentAt,total:totals.priced?totals.total:null,title:proposal.title||'',currency:totals.currency||''});
   return json({ok:true,via:viaTemplate?'template':'chat',content,link,photos_sent:photosSent,name,ref,total:totals.total,stage,data});
 }
 
@@ -29194,8 +29200,12 @@ async function handleProposalPublicPdf(request,env,token){
 // V3 sends only the proposal templates and every other follow-up sender skips it
 // (followupNormalBlocked). A lead already won or booked keeps its stage. Returns the lead's stage.
 const PC_KEEP_STAGES=new Set(['won','converted','Converted','consultation_booked','visit_booked','appt_booked']);
-async function pcMarkProposalSent(env,cid,lead,{at,total}={}){
-  return leadMoveStage(env,cid,lead,FV3_PROPOSAL_STAGE,total&&!(Number(lead.DealValue)>0)?{DealValue:total}:{});
+async function pcMarkProposalSent(env,cid,lead,{at,total,title='',currency=''}={}){
+  const stage=await leadMoveStage(env,cid,lead,FV3_PROPOSAL_STAGE,total&&!(Number(lead.DealValue)>0)?{DealValue:total}:{});
+  // 🎯 Closing Mode: a sent proposal starts full closing (a no-op unless the account switched it on).
+  const c=await getClientById(env,cid).catch(()=>null);
+  if(c) await cmOnProposal(env,CLOSING_MODE_DEPS,c,{...lead,Stage:stage},{total:Number(total)||0,title,currency});
+  return stage;
 }
 // Moves a lead to `stage` (Proposal Sent, Meeting Scheduled): Leads, the Chats v2 read model, the
 // stage journal and the follow-up schedule. A lead already won or booked keeps its stage. `extra`
@@ -33575,6 +33585,8 @@ BUTTONS — mandatory after EVERY reply:
   sys+=engineReplyStyleRules(c);
   sys+=engineReplyQualityPromptBlock(c, state, lang);
   sys+=engineBotPersonaPromptBlock(c, state);
+  // 🎯 Closing Mode: this customer has a price in front of them (closing-mode.js). Last, so it wins.
+  if(state?.closing) sys+=cmEnginePromptBlock(state.closing, {currency:state.closing.state?.currency||c.deal_currency||''});
   return sys;
 }
 
@@ -34106,6 +34118,8 @@ function engineBuildObjectionSystemPrompt(c, state, objectionCategory, replyLang
   sys+=engineReplyStyleRules(c);
   sys+=engineReplyQualityPromptBlock(c, state, lang);
   sys+=engineBotPersonaPromptBlock(c, state);
+  // 🎯 Closing Mode: this customer has a price in front of them (closing-mode.js). Last, so it wins.
+  if(state?.closing) sys+=cmEnginePromptBlock(state.closing, {currency:state.closing.state?.currency||c.deal_currency||''});
   return sys;
 }
 
@@ -39194,6 +39208,8 @@ export function engineV2NudgeSettings(c){
 export function engineV2NudgeDue(lead, hours, nowMs){
   if(!lead || lead.OptOut==='Yes' || lead.Handover==='Yes' || !lead.ConversationID) return false;
   if(['won','converted','lost'].includes(String(lead.Stage||''))) return false;
+  if(cmLeadInClosing(lead)) return false; // 🎯 Closing Mode follows this lead up itself
+
   let h=[]; try{ h=JSON.parse(lead.ConvHistory||'[]'); }catch(e){}
   const last=h[h.length-1];
   if(!last || last.role!=='assistant' || engineIsStaffTurn(last)) return false;
@@ -39583,6 +39599,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     const state=await engineGetLeadState(env, clientId, phone);
     if(parsed.channel==='instagram' && !state.lead) await engineAdoptLegacyInstagramLead(env, clientId, state, parsed);
     if(parsed.channel!=='instagram' && !state.lead) await engineAdoptLeadBySameNumber(env, clientId, state, phone);
+    // 🎯 Closing Mode (closing-mode.js): null unless the account switched it on.
+    state.closing=await cmEngineLoad(env, clientId, state.leadId).catch(e=>{ reportOpsError(env,'closing load',e,{clientId}).catch(()=>{}); return null; });
     state.phone=phone; state.name=name; state.convId=convId; state.inboxId=parsed.inboxId||null;
     state.channel=parsed.channel||'whatsapp';
     if(parsed.igId) state.igId=parsed.igId;
@@ -40384,6 +40402,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     const _rqIsPhoto=t=>ecomIsPhotoRequest(t)||(_rq.photo_first&&rqIsPhotoAsk(t));
     const routing=engineRouteFlow(c, state, userText, cls, mediaType);
     if(routing.softOptOut) await engineRqMarkSoftOptOut(env, clientId, phone);
+    // 🎯 Closing Mode: move the closing stage from what the customer just said, before the reply is written.
+    if(state.closing){ try{ cmEngineCustomerTurn(state.closing, {text:userText, cls, lead:state.lead, tz:botConfig.timezone||'Asia/Kolkata'}); }catch(e){ reportOpsError(env,'closing customer turn',e,{clientId}).catch(()=>{}); } }
     botTraceTurn(c,{route:routing.route,intent:routing.intent||cls?.intent||''});
     botTrace(c,'routed',{route:routing.route,intent:routing.intent||cls?.intent,stage:state.stage,next:routing.next,language:cls?.customerLanguage});
     if(introAction) routing.historyUserText=parsed.text;
@@ -42651,6 +42671,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       }
       if(h3IsStyle(c)) reply=await hospH3GuardPrices(env, clientId, reply);
       if(rv1IsStyle(c)) reply=rv1StripPrices(reply, await taPropertiesForClient(env, clientId).catch(()=>[]));
+      // 🎯 Closing Mode: never send a price below the owner's floor (closing-mode.js cmGuardReply).
+      if(state.closing){ const g=cmEngineGuard(state.closing, reply); if(g.blocked){ botTrace(c, 'closing_floor_guard', {before:reply, after:g.reply}); reply=g.reply; } }
       routing.reply=reply; sentText=reply;
       let faqQuickReplies=null;
       // The LLM never creates Ecom navigation. Exact categories/products are handled before this
@@ -42872,6 +42894,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       reply=engineSubstituteOrderLinkPlaceholder(reply, c, clientId, '');
       if(h3IsStyle(c)) reply=await hospH3GuardPrices(env, clientId, reply);
       if(rv1IsStyle(c)) reply=rv1StripPrices(reply, await taPropertiesForClient(env, clientId).catch(()=>[]));
+      // 🎯 Closing Mode: never send a price below the owner's floor (closing-mode.js cmGuardReply).
+      if(state.closing){ const g=cmEngineGuard(state.closing, reply); if(g.blocked){ botTrace(c, 'closing_floor_guard', {before:reply, after:g.reply}); reply=g.reply; } }
       routing.reply=reply; sentText=reply;
       // A customer who just raised an objection benefits from explicit, one-tap next steps
       // alongside the LLM's own answer, rather than only ever reachable by typing something a
@@ -42959,6 +42983,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // Page the owner on WhatsApp the moment this turn made the lead hot (Settings → 👥 User
     // Management → 🔥 Hot Lead Alerts). Never throws; a no-op unless enabled.
     if(resolvedLeadId) await engineMaybeSendHotLeadAlert(env, c, clientId, resolvedLeadId, state.lead, leadBody, {inboxId:state.inboxId});
+    // 🎯 Closing Mode: the bot's own quote starts/upgrades closing, then save, alert, payment link.
+    if(resolvedLeadId && state.closing) await cmEngineAfterTurn(env, CLOSING_MODE_DEPS, state.closing, {c, leadId:resolvedLeadId, lead:{...(state.lead||{}), ...leadBody, Id:resolvedLeadId}, sentText:routing.reply||sentText||'', convId});
     // Conversions API: an ad click's Lead and the bot's Hot score go back to Meta (Reports → 💸 Ads ROI).
     if(resolvedLeadId) await engineReportCapiFromTurn(env, c, resolvedLeadId, state, leadBody);
     if(resolvedLeadId && leadBody.Stage && leadBody.Stage!==state.lead?.Stage) await capiFunnelFromStages(env, clientId, [{Id:resolvedLeadId, Stage:leadBody.Stage}]);
@@ -48857,6 +48883,11 @@ async function handleRazorpayWebhook(request, env, clientIdParam){
   const linkNotes=data.payload?.payment_link?.entity?.notes||notes;
   // Invoice payment links (accounting-ledger.js ensurePaymentLink) carry acc_invoice_id — mark that
   // invoice paid (Receipt + collection via fpRecordInvoicePaidSideEffects) instead of a bare collection.
+  // 🎯 Closing Mode payment links carry cm_lead_id → the lead is won (closing-mode.js cmOnPaymentPaid).
+  if(linkNotes.cm_lead_id){
+    try{ if(await cmOnPaymentPaid(env, CLOSING_MODE_DEPS, clientId, linkNotes, {amount, paymentId})) return json({ok:true, closing_lead_id:Number(linkNotes.cm_lead_id)}); }
+    catch(e){ await reportOpsError(env, 'razorpay webhook — closing payment link', e, {clientId}); }
+  }
   if(linkNotes.acc_invoice_id){
     try{ if(await accLedgerOnPaymentLinkPaid(env, clientId, linkNotes, ACC_LEDGER_DEPS)) return json({ok:true, invoice_id:Number(linkNotes.acc_invoice_id)}); }
     catch(e){ await reportOpsError(env, 'razorpay webhook — invoice payment link', e, {clientId}); }
@@ -50991,6 +51022,46 @@ export class FollowupV3Scheduler {
   }
 }
 
+// 🎯 Closing Mode (closing-mode.js): the helpers it needs from here. See that file's header.
+async function cmGetLeadRow(env, id){
+  const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${Number(id)}`).catch(()=>null);
+  return r?.ok?await r.json().catch(()=>null):null;
+}
+const CLOSING_MODE_DEPS={
+  json, requireSession, getClientById, reportOpsError,
+  publicBase:env=>String(env.PUBLIC_WORKER_URL||env.WORKER_BASE_URL||'https://leadvyne-api-proxy.leadvyne.workers.dev').replace(/\/$/,''),
+  getLead:cmGetLeadRow,
+  ensureLeadColumns:env=>ensureLeadsColumns(env, CM_LEAD_FIELDS),
+  patchLead:async(env, id, fields)=>{
+    await ensureLeadsColumns(env, CM_LEAD_FIELDS).catch(()=>{});
+    const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:{Id:Number(id), ...fields}});
+    if(!r.ok) throw new Error('lead patch failed: HTTP '+r.status);
+    await chatsV2ApplyLeadPatch(env, id, fields, {broadcast:engineBroadcastUpdate}).catch(()=>{});
+  },
+  leadNames:async(env, ids)=>{
+    const out={}; const list=[...new Set(ids.map(Number).filter(Boolean))];
+    for(let i=0;i<list.length;i+=100){
+      const chunk=list.slice(i, i+100);
+      const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${encodeURIComponent(`(Id,in,${chunk.join(',')})`)}&limit=${chunk.length}&fields=Id,Name,Phone`).catch(()=>null);
+      const d=r?.ok?await r.json().catch(()=>({})):{};
+      for(const l of d.list||[]) out[l.Id]=l.Name||(l.Phone?'+'+String(l.Phone).replace(/\D/g,''):'');
+    }
+    return out;
+  },
+  sendText:(c, convId, text)=>cwSendText(c, convId, text),
+  // Outside the 24-hour window: the account's approved template ({{1}} = the customer's first name).
+  sendTemplate:async(env, c, lead, {template_name, template_language})=>{
+    const creds=FOLLOWUP_V3_DEPS.metaCreds(c, lead);
+    if(!creds) return {ok:false, error:'WhatsApp Business API not connected'};
+    const first=String(lead?.Name||'').trim().split(/\s+/)[0]||'there';
+    await sendFollowupLadderStep(env, c, lead, 31, {step:31, type:'template', template_name, template_language, template_body_vars:1}, {creds, templateParams:[first], kind:'closing', selectedVariant:'A'});
+    return {ok:true};
+  },
+  ai:(env, c, systemText, userText, opts)=>engineGeminiGenerateWithFallback(env, c, systemText, userText, opts),
+  // Team alert through Hot Lead Alerts (Settings → 👥 User Management → 🔥 Hot Lead Alerts).
+  alert:(env, c, leadId, lead, reason, detail)=>engineMaybeSendHotLeadAlert(env, c, c.Id, leadId, lead, lead||{}, {reason, detail, inboxId:lead?.InboxId||''}),
+  markWon:async(env, cid, lead, {amount=0}={})=>leadMoveStage(env, cid, lead, 'won', amount&&!(Number(lead.DealValue)>0)?{DealValue:amount}:{}),
+};
 const FOLLOWUP_V3_DEPS={
   json, requireSession, getClientById, ncFetch, ensureLeadsColumns, reportOpsError,
   leadsTable:DEFAULT_LEADS_TABLE,
@@ -56604,6 +56675,8 @@ export class LeadFollowupAgent{
     if(!leadR.ok){ await this.state.storage.setAlarm(Date.now()+1800000); return; }
     const lead=await leadR.json().catch(()=>null);
     if(!lead||followupNormalBlocked(lead.Stage)||lead.OptOut==='Yes'||lead.Handover==='Yes') return;
+    // 🎯 In Closing Mode its own ladder follows up (closing-mode.js) — check again in 6h.
+    if(cmLeadInClosing(lead)){ await this.state.storage.setAlarm(Date.now()+6*3600000); return; }
     // Skip if a human agent replied more recently than the customer — rep is already in contact.
     const lastCustomerMs=new Date(lead.LastMsgAt||lead.Date||0).getTime();
     if(lead.LastAgentMsgAt && new Date(lead.LastAgentMsgAt).getTime()>lastCustomerMs){ await this._arm(); return; }
@@ -57540,6 +57613,8 @@ export default {
       else if(url.pathname==='/catalog/chat-proposal/send' && request.method==='POST'){ res=await handleCatalogChatProposalSend(request,env); }
       else if(url.pathname==='/catalog/proposal-template' && ['GET','POST'].includes(request.method)){ res=await handleCatalogProposalTemplate(request,env); }
       else if(url.pathname.startsWith('/p/') && ['GET','HEAD'].includes(request.method)){ res=await handleProposalPublicPdf(request,env,url.pathname.slice(3)); }
+      // 🎯 Closing Mode tracked payment link: notes the open, then redirects to Razorpay (public, unguessable token).
+      else if(url.pathname.startsWith('/c/pay/') && request.method==='GET'){ res=await cmHandlePayRedirect(env, url.pathname.slice(7)); }
       else if((url.pathname==='/catalog/proposals' && ['GET','PATCH'].includes(request.method))||(url.pathname==='/catalog/proposals/pdf' && request.method==='GET')){ res=await handleCatalogProposals(request,env); }
       else if(url.pathname==='/live-travel/passengers' && ['POST','PATCH','DELETE'].includes(request.method)){ res=await handleLtPassengers(request, env); }
       else if(url.pathname==='/live-travel/payments' && request.method==='POST'){ res=await handleLtPayment(request, env); }
@@ -58058,6 +58133,8 @@ export default {
         }else res=json({error:'Method not allowed'},405);
       }
       else if(url.pathname.startsWith('/followups/v3/')){ res=await fv3HandleRoute(request, env, FOLLOWUP_V3_DEPS, url); }
+      // 🎯 Closing Mode settings, pipeline and per-lead actions (closing-mode.js).
+      else if(url.pathname.startsWith('/closing/')){ res=await cmHandleRoute(request, env, CLOSING_MODE_DEPS, url); }
       else if(url.pathname.startsWith('/rq/')){ res=await handleRqRoute(request, env, url); }
       else if(url.pathname.startsWith('/bp-voice/')){ res=await handleBpVoiceRoute(request, env, url); }
       else if(url.pathname.startsWith('/bq-corrections/')){ res=await handleBqCorrectionsRoute(request, env, url); }
@@ -58392,6 +58469,8 @@ export default {
       ctx.waitUntil(runAutomationFlowsForAllClients(env)); ctx.waitUntil(sweepReviewRequests(env)); ctx.waitUntil(runClassicFollowupsForAllClients(env));
       // Follow-up V3 — only clients who switched it on (the classic sweep above skips them). See followup-v3.js.
       ctx.waitUntil(fv3RunForAllClients(env, FOLLOWUP_V3_DEPS).catch(e=>reportOpsError(env, 'followup v3 sweep', e)));
+      // 🎯 Closing Mode follow-up ladder + payment-link nudges — only accounts that switched it on.
+      ctx.waitUntil(cmRunForAllClients(env, CLOSING_MODE_DEPS).catch(e=>reportOpsError(env, 'closing mode sweep', e)));
       // Reply Quality: dead-end spike alert (see runRqFallbackSpikeCheck).
       ctx.waitUntil(runRqFallbackSpikeCheck(env));
       // Baby Care product summary follow-up (Ecom → Settings) — see babyCareSummaryDue.

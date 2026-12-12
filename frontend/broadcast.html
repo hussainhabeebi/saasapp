@@ -548,6 +548,7 @@ input:focus,select:focus,textarea:focus{box-shadow:0 0 0 3px rgba(14,124,90,.1)}
       <button role="tab" data-fu="sequence" onclick="openFuPane('sequence')">Sequence</button>
       <button role="tab" data-fu="upcoming" onclick="openFuPane('upcoming')">Upcoming</button>
       <button role="tab" data-fu="leads" onclick="openFuPane('leads')">Leads</button>
+      <button role="tab" data-fu="closing" onclick="openFuPane('closing')">🎯 Closing</button>
       <button role="tab" data-fu="settings" onclick="openFuPane('settings')">Settings</button>
     </div>
   </div>
@@ -977,6 +978,8 @@ input:focus,select:focus,textarea:focus{box-shadow:0 0 0 3px rgba(14,124,90,.1)}
       <div id="fv3Upcoming" style="margin-top:10px"></div>
     </div>
     </div>
+    <!-- 🎯 Closing Mode (cloudflare-worker/closing-mode.js, frontend/closing-mode-ui.js): settings + pipeline. -->
+    <div class="fu-pane" data-pane="closing" style="display:none"><div id="cmPane"></div></div>
     <div class="fu-pane" data-pane="settings" style="display:none">
       <!-- Follow-up V3 (cloudflare-worker/followup-v3.js) — off until switched on here. -->
     <div class="card" id="fv3Card">
@@ -2049,6 +2052,7 @@ input:focus,select:focus,textarea:focus{box-shadow:0 0 0 3px rgba(14,124,90,.1)}
 </div><!-- /main -->
 
 <script src="template-gallery.js?v=1"></script>
+<script src="closing-mode-ui.js?v=1"></script>
 <script>
 // WORKER_BASE is the Cloudflare Worker proxy (cloudflare-worker/worker.js) — it holds the
 // master NocoDB token and each client's Chatwoot/Meta tokens server-side, per request, so
@@ -2266,6 +2270,7 @@ function openFuPane(pane){
   if($id('view-fuengine').style.display==='none') showTab('fuengine');
   document.querySelectorAll('#view-fuengine .fu-pane').forEach(el=>{ el.style.display=el.dataset.pane===pane?'':'none'; });
   if(pane==='upcoming' && fv3State?.enabled) fv3LoadUpcoming();
+  if(pane==='closing') window.ClosingModeUI?.renderPane($id('cmPane'), CONFIG.WORKER_BASE, sessionToken);
 }
 async function fuTurnOnV3(){
   openFuPane('settings');

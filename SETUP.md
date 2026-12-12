@@ -2850,6 +2850,105 @@ respects `WinProbabilityManual`, so a rep's own edit is never overwritten. This 
 a real trained model later without changing anything downstream — `Code · Prep lead` only cares
 that `sc.aiWinProbability` is a number.
 
+## 🎯 Closing Mode (`cloudflare-worker/closing-mode.js`, 🔁 Follow-ups → 🎯 Closing)
+Takes over a lead once it has a price in front of it. **Off until the account switches it on**; with it
+off, nothing in the bot, the follow-up engines or the dashboard changes.
+
+**When it starts**
+| Trigger | Mode |
+|---|---|
+| A proposal is sent (Chats → 📑 AI Proposal, `pcMarkProposalSent`) | Full |
+| The bot's reply quotes a total / package / per-person price (`cmDetectReplyQuote`) | Full |
+| The bot's reply gives a bare item price, a range, "starting from", or a menu of prices | Soft (only if "Soft closing" is on) |
+| The customer asks how to pay / for the final price / for a discount (`cmDetectIntent`) | Full (only if "Start on buying words" is on) |
+| A rep clicks **Start closing now** on the lead | Full |
+
+Soft closing collects the missing details and gets two light check-ins; the full quote upgrades it.
+A new quote restarts the ladder; a soft quote never downgrades a full one. Won, lost, opted-out and
+handed-over leads never enter.
+
+**Stages** (`closing_leads.stage`): quoted → checkin → blocker → negotiate → commit → pay → won, plus
+parked ("I'll ask my husband and tell you tomorrow" — the date is parsed with `fpParseLater`) and lost
+("not interested", the ladder used up, or the lead's own Stage moved to a lost stage). The customer's
+message moves the stage *before* the reply is written (`cmOnCustomerMessage`), so the reply already
+works toward the right goal.
+
+**What changes in the bot** — `cmPromptSection` is appended last to the FAQ and objection prompts:
+the current quote and its real expiry date, the goal for this stage, the known blocker, the lowest
+price allowed, the allowed concessions (one at a time, only in exchange for a commitment) and the
+rules: end every reply with exactly one question or next step, never invent prices / discounts /
+seats / deadlines, no pressure. Methods borrowed: Sandler (up-front contract, takeaway), LAER
+objection handling, Harvard (interests, alternatives), Voss (labeling, calibrated questions,
+shrinking concessions), assumptive and alternative-choice closes.
+
+**Price floor, enforced in code** — `cmGuardReply` runs on the final reply text of the FAQ and
+objection routes. A price below `quote × (1 − max discount %)`, at least half the quote, in a sentence
+that offers it as a lower price ("final price", "special", "for you", "can do"…), is replaced with
+"Let me check the best I can do with the team…" and the team gets a Hot Lead Alert
+(`closing_floor`). Naming a cheaper alternative package is still allowed. Max discount defaults to
+0 %: the bot never gives a cash discount until the owner allows one.
+
+**Follow-ups** (`cmDecide`, every 15 minutes in `scheduled()`): 3h reaction → 24h value → 72h blocker
+→ 120h validity reminder (only if the quote has an expiry) → 216h "keep it open or close it?", then
+lost. Any customer reply resets the ladder. Quiet hours 21–9 in the account's timezone; a hard cap
+per lead (default 6). Inside the 24-hour window the message is AI-written from the quote and the
+chat (checked against the floor; falls back to fixed wording); outside it the account's approved
+template (`template_name`, `{{1}}` = first name) goes out, or the step is skipped. Handover pauses
+everything.
+
+**One sequence per lead** — while a lead is in closing mode, only Closing Mode sends it follow-ups:
+- Follow-up V3 (`fv3Decide`) pauses it (`closing_mode`) — including the proposal day 1/3/7 track.
+- The classic cron and the Smart Follow-ups Durable Object skip it.
+- The v2 nudge skips it.
+- `backend/recovery.js` skips it.
+
+The Worker mirrors the state onto the lead as **`ClosingMode`** (`full` / `soft` / blank) and
+**`ClosingStage`**. These leads-table columns are auto-created; the lead chip, recovery.js and nba.js
+read them. The classic cron and the DO read D1 (`cmActiveLeadIds`) instead, because they ask NocoDB
+for a fixed column list.
+
+**Payment links** (optional, "Send a payment link when they ask how to pay"):
+- Needs the account's Razorpay keys and webhook secret (Financial Planning → Settings, `fp_config`).
+- On "how do I pay?" the bot sends a Razorpay Payment Link for the quote, or for the deposit % if one
+  is set. The link carries `notes.cm_lead_id`.
+- The customer sees a tracked URL, `/c/pay/<token>` (public, unguessable). It records the first open
+  and redirects to Razorpay.
+- An opened-but-unpaid link gets a help nudge after 45 minutes. A link never opened is resent once
+  after 24h.
+- `payment_link.paid` on the existing `/financial/razorpay-webhook/<clientId>` marks the deal won
+  (`cmOnPaymentPaid` → `leadMoveStage('won')`).
+- Reps can also create or copy the link from the lead panel.
+
+**Team alerts** — set "Alert the team for quotes from" (or "on every full closing") to page the
+team when full closing starts. This goes through the existing Hot Lead Alerts recipients, so that
+card must be on.
+
+**Dashboard**
+- 🔁 Follow-ups → 🎯 Closing: the settings, and the closing pipeline (count per stage, open quote
+  value, won / close rate / median quote→paid over 30 days, top blockers, open deals with their next
+  follow-up).
+- The lead panel shows the deal (quote, expiry, blocker, floor, payment link state, next follow-up)
+  with **Create/Copy payment link**, **Mark won** and **Stop closing** actions.
+- A 🎯 stage chip on the lead row, kanban card and lead panel (`frontend/closing-mode-ui.js`).
+
+**Storage** — D1 `closing_settings`, `closing_leads` and `closing_events` (an event log: entries,
+stage moves, follow-ups, concessions, guard blocks, payment link opens and payments).
+`migrations/0150_closing_mode.sql` creates them; applying it is optional, since `cmEnsureSchema`
+creates them lazily.
+
+**API** (session-gated)
+- `GET/POST /closing/settings`
+- `GET /closing/pipeline`
+- `GET /closing/lead/<id>`
+- `POST /closing/lead/<id>/action {action: start | exit | won | lost | stage | pay_link}`
+
+**Known limits**
+- Price detection needs a currency marker (₹, Rs, INR, AED, SAR, $, "/-"…).
+- The floor guard covers the FAQ and objection routes, not the deterministic product cards. Those
+  only ever show catalog prices.
+- Template sends outside 24h reuse `sendFollowupLadderStep` as step 31, so they appear in
+  `followup_sends`.
+
 ## Revenue Forecast dashboard (`frontend/dashboard.html` — Team page)
 Adds a trended view under 📊 Team Performance, next to the existing (snapshot-only) Funnel
 Analytics: **Forecast vs. Actual by month**, **Win Rate Trend**, **Pipeline by Stage**, and a
