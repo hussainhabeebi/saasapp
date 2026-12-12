@@ -24,7 +24,7 @@
 //   isAccountingEnabled(c, env)→bool|Promise<bool>, onExpenseCreated(env,cid,expenseId), logTemplateSend(env,cid,info),
 //   reportOpsError }
 
-const GRAPH='https://graph.facebook.com/v23.0';
+export const GRAPH='https://graph.facebook.com/v23.0';
 const H=3600000, D=24*H;
 export const MAR_BACKFILL_DAYS=90;
 export const MAR_DAILY_DAYS=3;
@@ -324,14 +324,14 @@ export async function marEnsureSchema(env){
   }catch(e){ console.error('[ads-report] schema', e.message); }
   return _schemaOk;
 }
-async function getState(env, cid){
+export async function getState(env, cid){
   return await env.DB.prepare(`SELECT * FROM meta_ads_report_state WHERE client_id=?`).bind(Number(cid)).first()||null;
 }
-async function ensureState(env, cid){
+export async function ensureState(env, cid){
   await env.DB.prepare(`INSERT OR IGNORE INTO meta_ads_report_state (client_id, config_json, updated_at) VALUES (?, '{}', ?)`).bind(Number(cid), new Date().toISOString()).run();
   return getState(env, cid);
 }
-async function patchState(env, cid, fields){
+export async function patchState(env, cid, fields){
   const keys=Object.keys(fields); if(!keys.length) return;
   await env.DB.prepare(`UPDATE meta_ads_report_state SET ${keys.map(k=>k+'=?').join(', ')}, updated_at=? WHERE client_id=?`)
     .bind(...keys.map(k=>fields[k]), new Date().toISOString(), Number(cid)).run();
@@ -339,13 +339,13 @@ async function patchState(env, cid, fields){
 
 /* ── Spend sync (Ads Insights → meta_ads_daily) ── */
 export function marConnected(c){ return !!(c?.meta_ad_account_id && c?.meta_capi_token); }
-function acctPath(c){ return `act_${String(c.meta_ad_account_id||'').trim().replace(/^act_/,'')}`; }
-async function graphGet(url){
+export function acctPath(c){ return `act_${String(c.meta_ad_account_id||'').trim().replace(/^act_/,'')}`; }
+export async function graphGet(url){
   const r=await fetch(url, {signal:AbortSignal.timeout?.(25000)});
   const data=await r.json().catch(()=>({}));
   return {ok:r.ok, status:r.status, data};
 }
-function graphErr(res, what){
+export function graphErr(res, what){
   const e=res.data?.error||{};
   const m=e.message||'HTTP '+res.status;
   if(e.code===190||/access token/i.test(m))
@@ -725,7 +725,7 @@ export async function marHashContact(lead){
   const em=String(lead?.Email||'').trim().toLowerCase(), ph=String(lead?.Phone||'').replace(/[^0-9]/g,'');
   return {em:em.includes('@')?await sha256Hex(em):'', ph:ph.length>=7?await sha256Hex(ph):''};
 }
-async function graphWrite(c, path, body, {form=false}={}){
+export async function graphWrite(c, path, body, {form=false}={}){
   const url=`${GRAPH}/${path}${path.includes('?')?'&':'?'}access_token=${encodeURIComponent(c.meta_capi_token)}`;
   const r=await fetch(url, form
     ? {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:new URLSearchParams(body), signal:AbortSignal.timeout?.(30000)}
@@ -733,7 +733,7 @@ async function graphWrite(c, path, body, {form=false}={}){
   const data=await r.json().catch(()=>({}));
   return {ok:r.ok && data?.success!==false, status:r.status, data};
 }
-function writeErr(res, what){
+export function writeErr(res, what){
   const m=res.data?.error?.error_user_msg||res.data?.error?.message||'HTTP '+res.status;
   return new Error(/permission|ads_management|\(#(200|10|294)\)/i.test(m)?`${what}: ${m} — the token needs ads_management on this ad account.`
     :/terms|tos/i.test(m)?`${what}: ${m} — accept Meta's Custom Audience terms once in Ads Manager → Audiences.`:`${what}: ${m}`);
@@ -763,7 +763,7 @@ export function marAudienceMembers(leads, labels, nowMs=Date.now()){
 }
 // Replaces the audience's members in one session (Meta's usersreplace) — a daily refresh drops
 // people who no longer qualify, which /users (add-only) can't.
-async function marReplaceAudience(c, audienceId, rows, schema){
+export async function marReplaceAudience(c, audienceId, rows, schema){
   const session_id=Math.floor(Math.random()*9e15)+1;
   const batches=Math.max(1, Math.ceil(rows.length/10000));
   for(let i=0;i<batches;i++){
@@ -853,21 +853,34 @@ export async function marApplyAction(env, c, actor, body, cfg){
   if(!res.ok) throw writeErr(res, 'Meta refused the change');
   return {id:ins.meta?.last_row_id, name:cur.data.name||'', before, after};
 }
+// Undo any logged change (rule approvals, Meta Ads → Controls, schedule / cap holds, audience
+// attach): puts back what before_json recorded — status, daily budget, targeting — or, for a
+// duplicate, pauses the copy LeadVyne made.
+export function marUndoUpdate(row){
+  let before={}, after={}; try{ before=JSON.parse(row.before_json||'{}'); after=JSON.parse(row.after_json||'{}'); }catch(e){}
+  if(row.action==='duplicate') return after.copy_id?{id:String(after.copy_id), update:{status:'PAUSED'}}:null;
+  if(row.action==='pause' && !('daily_budget' in after && after.daily_budget!==before.daily_budget)) return {id:row.target_id, update:{status:before.status||'ACTIVE'}};
+  const update={};
+  if(before.status && after.status && before.status!==after.status) update.status=before.status;
+  if(Number(before.daily_budget)>0 && Number(after.daily_budget)!==Number(before.daily_budget)) update.daily_budget=Number(before.daily_budget);
+  if(before.targeting && typeof before.targeting==='object') update.targeting=JSON.stringify(before.targeting);
+  return Object.keys(update).length?{id:row.target_id, update}:null;
+}
 export async function marUndoAction(env, c, actor, actionId){
   const cid=Number(c.Id);
   const row=await env.DB.prepare(`SELECT * FROM meta_ads_actions WHERE id=? AND client_id=?`).bind(Number(actionId), cid).first();
   if(!row || row.status!=='ok' || row.undone_at || row.action==='undo') throw Object.assign(new Error('Nothing to undo.'), {status:404});
-  let before={}; try{ before=JSON.parse(row.before_json||'{}'); }catch(e){}
-  const update=row.action==='pause'?{status:before.status||'ACTIVE'}:{daily_budget:before.daily_budget};
-  const res=await graphWrite(c, row.target_id, update);
+  const u=marUndoUpdate(row);
+  if(!u) throw Object.assign(new Error('Nothing to undo.'), {status:404});
+  const res=await graphWrite(c, u.id, u.update);
   if(!res.ok) throw writeErr(res, 'Meta refused the undo');
   const now=new Date().toISOString();
   await env.DB.batch([
     env.DB.prepare(`UPDATE meta_ads_actions SET undone_at=?, status='undone' WHERE id=?`).bind(now, row.id),
     env.DB.prepare(`INSERT INTO meta_ads_actions (client_id, at, actor, target_type, target_id, target_name, action, before_json, after_json, reason, status) VALUES (?,?,?,?,?,?,'undo',?,?,?,'ok')`)
-      .bind(cid, now, actor||null, row.target_type, row.target_id, row.target_name, row.after_json, JSON.stringify(update), `Undo of #${row.id}`),
+      .bind(cid, now, actor||null, row.target_type, u.id, row.target_name, row.after_json, JSON.stringify(u.update), `Undo of #${row.id}`),
   ]);
-  return {ok:true, restored:update};
+  return {ok:true, restored:u.update};
 }
 
 /* ── Tracking health: what reached Meta, what it refused, how strongly events match ── */

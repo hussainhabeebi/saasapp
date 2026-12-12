@@ -1669,6 +1669,7 @@ const MODULE_PERMISSIONS = [
   {key:'tasks', label:'✅ Tasks'},
   {key:'team', label:'📊 Team'},
   {key:'reports', label:'📈 Reports'},
+  {key:'metaads', label:'🎯 Meta Ads (Insights)'},
   {key:'knowledgebase', label:'📚 Knowledge Base'},
   {key:'accounting', label:'💰 Accounting'},
   {key:'billing', label:'💳 Billing'},
@@ -1715,7 +1716,7 @@ const ROLES = {
                         homeHide:[], leadsDefaultMine:false,
                         heroSubline:'Your pipeline & team performance today',
                         homeActionsHide:['email','projects'], quickActionsHide:['email','settings'] },
-  marketing_manager:  { label:'📢 Marketing Manager', modules:['home','humandeals','chats','leads','tasks','reports','knowledgebase','broadcast'],
+  marketing_manager:  { label:'📢 Marketing Manager', modules:['home','humandeals','chats','leads','tasks','reports','metaads','knowledgebase','broadcast'],
                         homeHide:['homeAgentCard'], leadsDefaultMine:false,
                         heroSubline:'Campaigns, funnels & lead sources today',
                         homeActionsHide:['pipeline','projects'], quickActionsHide:['pipeline','settings'] },
@@ -1814,6 +1815,7 @@ const ROLES = {
       <div class="dnDropdown">
         <button class="dnTab" data-page="reports" id="dnReportsTab">📈 Reports</button>
         <button class="dnTab" data-page="team" id="dnTeamTab">📊 Team</button>
+        <button class="dnTab" data-page="metaads" id="dnMetaadsTab">🎯 Meta Ads</button>
       </div>
     </div>
     <button class="dnTab" data-page="accounting" id="dnAccountingTab">💰 Accounting</button>
@@ -2715,6 +2717,8 @@ const ROLES = {
          renderReportsSubPage(page) dispatcher. Sales/Team reuse the exact same allLeads-driven
          computation as Team Performance/Revenue Forecast (no new backend route needed for those
          two); Marketing/WhatsApp/Shopify/Product/SEO are genuinely new. -->
+    <!-- Insights → 🎯 Meta Ads — filled by meta-ads-control.js (renderMetaAds) -->
+    <div class="page hidden" id="pageMetaads"><div id="macRoot"></div></div>
     <div class="page hidden" id="pageReports">
       <div id="reportsSubNav" style="background:var(--card);border-bottom:1px solid var(--line);padding:0 16px;display:flex;gap:0;overflow-x:auto;flex-shrink:0;position:sticky;top:0;z-index:10">
         <button class="hosp-tab active" data-reports="overview">🧭 Overview</button>
@@ -5481,6 +5485,7 @@ const ROLES = {
       <button class="more-item" onclick="window.open('email-marketing.html','_blank');closeMoreSheet()"><span class="bnIcon">✉️</span><span class="bnLabel">Email Marketing</span></button>
       <button class="more-item" data-page="team" id="moreTeamTab"><span class="bnIcon">📊</span><span class="bnLabel">Team</span></button>
       <button class="more-item" data-page="reports" id="moreReportsTab"><span class="bnIcon">📈</span><span class="bnLabel">Reports</span></button>
+      <button class="more-item" data-page="metaads" id="moreMetaadsTab"><span class="bnIcon">🎯</span><span class="bnLabel">Meta Ads</span></button>
       <button class="more-item" data-page="knowledgebase" id="moreKbTab"><span class="bnIcon">📚</span><span class="bnLabel">Knowledge Base</span></button>
       <button class="more-item" data-page="accounting" id="moreAccountingTab"><span class="bnIcon">💰</span><span class="bnLabel">Accounting</span></button>
       <button class="more-item" data-page="billing" style="position:relative"><span class="bnIcon">💳</span><span class="bnLabel">Billing</span><span id="bnBillingBadge" style="display:none;position:absolute;top:8px;right:12px;width:8px;height:8px;border-radius:50%;background:#ef4444"></span></button>
@@ -6955,7 +6960,7 @@ const SETTINGS_GROUP=['settings','peoplecontacts','usermanagement','notification
 const HUMANDEALS_GROUP=['humandeals','quotation'];
 // Pages moved into the mobile bottom nav's "More" sheet — anything not in the 5 daily-driver
 // tabs (home/chats/leads/pipeline/tasks). Used only to decide when to highlight the More button.
-const MORE_GROUP=['broadcast','followups','team','reports','humandeals','knowledgebase','ecommerce','b2b','accounting','agency','recruit','appointments','hospitality','realestate','healthcare','education',...SETTINGS_GROUP.filter(k=>k!=='knowledgebase'),'billing','profiles'];
+const MORE_GROUP=['broadcast','followups','team','reports','metaads','humandeals','knowledgebase','ecommerce','b2b','accounting','agency','recruit','appointments','hospitality','realestate','healthcare','education',...SETTINGS_GROUP.filter(k=>k!=='knowledgebase'),'billing','profiles'];
 
 // Settings sub-nav: one grouped list, drawn into the visible settings page's <nav class="s-nav">.
 // `show` hides an item that doesn't apply to this account (no industry module on, no billing access).
@@ -7129,6 +7134,7 @@ function navigate(page){
   }
   if(page==='team') renderTeamPerformance();
   if(page==='reports') renderReports();
+  if(page==='metaads') renderMetaAds();
   if(page==='humandeals'){ renderHumanDeals(); refreshHdVisibility(); }
   if(page==='saasops') renderSaasOps();
   if(page==='ecommerce') renderEcommerce();
@@ -14756,7 +14762,7 @@ function closeUserProfile(){ closeModal('modalUserProfile'); }
 // general modules always, industry-specific ones only when their nav/more-menu tab
 // is not display:none (i.e. the tenant has that module enabled).
 function getEnabledModuleKeys(){
-  const general=new Set(['home','humandeals','chats','leads','tasks','team','reports','knowledgebase','accounting','billing','broadcast','settings']);
+  const general=new Set(['home','humandeals','chats','leads','tasks','team','reports','metaads','knowledgebase','accounting','billing','broadcast','settings']);
   const enabled=[];
   for(const m of MODULE_PERMISSIONS){
     if(general.has(m.key)){
@@ -27833,6 +27839,7 @@ async function deleteHospBooking(id){
 <script src="commerce-view.js?v=4"></script>
 <script src="staff-performance.js?v=1"></script>
 <script src="ads-report.js?v=4"></script>
+<script src="meta-ads-control.js?v=1"></script>
 <script src="people-contacts.js?v=4"></script>
 <script src="inbox-pro-ui.js?v=7"></script>
 <script>
