@@ -42,6 +42,32 @@ async function openTravel(page, client) {
 test.describe('travel workspace', () => {
   test.use({ viewport: { width: 1400, height: 900 } });
 
+  test('wide screens get one top bar: logo, travel tabs, search and account in the header', async ({ page }) => {
+    await openTravel(page, { industry: 'travel', ta_enabled: 'Yes', client_name: 'Acme Travels' });
+    await expect(page.locator('html')).toHaveClass(/tv-onebar/);
+    await expect(page.locator('#hdr > #travelNav')).toBeVisible();
+    await expect(page.locator('#desktopNav')).toBeHidden();
+    const hdr = await page.locator('#hdr').boundingBox();
+    expect(hdr.height).toBeLessThanOrEqual(57);
+    // The page starts right under the one bar (no second row of tabs).
+    const nav = await page.locator('#travelNav').boundingBox();
+    expect(nav.y).toBeGreaterThanOrEqual(hdr.y);
+    expect(nav.y + nav.height).toBeLessThanOrEqual(hdr.y + hdr.height + 1);
+    await expect(page.locator('#hUpdated')).toBeHidden();
+    await expect(page.locator('#hdr #profileBtn')).toBeVisible();
+    // Tabs still work from the header, dropdowns included.
+    await page.locator('#travelNav .dnGroup:has([data-page="departures"]) .dnGroupBtn').hover();
+    await expect(page.locator('#travelNav .dnTab[data-page="departures"]')).toBeVisible();
+    if (process.env.SHOT3) await page.screenshot({ path: process.env.SHOT3 });
+    // Narrower: the tabs go back to their own row.
+    await page.setViewportSize({ width: 1100, height: 900 });
+    await expect(page.locator('html')).not.toHaveClass(/tv-onebar/);
+    await expect(page.locator('#hdr > #travelNav')).toHaveCount(0);
+    await expect(page.locator('#travelNav')).toBeVisible();
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await expect(page.locator('#hdr > #travelNav')).toHaveCount(1);
+  });
+
   test('travel client gets the travel nav and Today home', async ({ page }) => {
     await openTravel(page, { industry: 'travel', ta_enabled: 'Yes', client_name: 'Acme Travels' });
     await expect(page.locator('#travelNav')).toBeVisible();
@@ -316,13 +342,13 @@ for (const tz of ['Asia/Kolkata', 'Asia/Dubai', 'America/New_York']) {
 }
 
 test.describe('travel Today — lazy analytics', () => {
-  test.use({ viewport: { width: 1400, height: 120 } });
+  test.use({ viewport: { width: 1400, height: 100 } });
   test('Inquiry analytics stays a skeleton until scrolled near, then fills in', async ({ page }) => {
     await openTravel(page, { industry: 'travel', ta_enabled: 'Yes' });
     const card = page.locator('#tvAnalytics');
     await page.waitForTimeout(300);
     const top = await card.evaluate((el) => el.getBoundingClientRect().top);
-    expect(top).toBeGreaterThan(120 + 200); // further than the 200px look-ahead
+    expect(top).toBeGreaterThan(100 + 200); // further than the 200px look-ahead
     await expect(card.locator('.tva-sk')).toHaveCount(1);
     await card.scrollIntoViewIfNeeded();
     await expect(card.locator('.tva-tile').first()).toBeVisible();
