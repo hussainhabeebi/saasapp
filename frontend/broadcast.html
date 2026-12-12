@@ -2953,10 +2953,30 @@ function bcTravelCategories(){
 }
 // The status the Status Board shows for a lead (travel-status.js tsStatusOf): a Won / Lost
 // pipeline outcome wins, then what staff set, else "First call done" once a call is logged.
+// The account's customised stages (⚙️ Customise stages → flow_json.travelStages): renamed labels,
+// order, and its own added stages (c_… keys, with a won/lost/open outcome).
+let _bcTsCache={raw:null,list:null};
+function bcTravelStatuses(){
+  const raw=clientRecord?.flow_json||'';
+  if(_bcTsCache.raw===raw&&_bcTsCache.list) return _bcTsCache.list;
+  _bcTsCache={raw, list:bcTravelStatusesBuild()};
+  return _bcTsCache.list;
+}
+function bcTravelStatusesBuild(){
+  let cfg=null; try{ const f=JSON.parse(clientRecord?.flow_json||'{}'); if(Array.isArray(f?.travelStages)) cfg=f.travelStages; }catch(e){}
+  if(!cfg) return BC_TRAVEL_STATUSES;
+  const base=Object.fromEntries(BC_TRAVEL_STATUSES), out=[], seen=new Set();
+  cfg.forEach(c=>{ const k=String(c?.key||''); if(!k||seen.has(k)||(!base[k]&&!/^c_[a-z0-9_]{1,40}$/.test(k))) return;
+    seen.add(k); out.push([k, String(c.label||'').trim()||base[k]||k, c.outcome]); });
+  BC_TRAVEL_STATUSES.forEach(([k,l])=>{ if(!seen.has(k)) out.push([k,l]); });
+  return out;
+}
 function bcTravelStatusOf(l){
-  const k=BC_TS_KEYS.has(l.TravelStatus)?l.TravelStatus:'';
-  if((l.Stage==='won'||l.Stage==='converted')&&!BC_TS_WON.has(k)) return 'booking_closed';
-  if(l.Stage==='lost'&&!BC_TS_LOST.has(k)) return 'booking_not_done';
+  const st=bcTravelStatuses(), keys=new Set(st.map(s=>s[0]));
+  const won=new Set([...BC_TS_WON, ...st.filter(s=>s[2]==='won').map(s=>s[0])]), lost=new Set([...BC_TS_LOST, ...st.filter(s=>s[2]==='lost').map(s=>s[0])]);
+  const k=keys.has(l.TravelStatus)?l.TravelStatus:'';
+  if((l.Stage==='won'||l.Stage==='converted')&&!won.has(k)) return 'booking_closed';
+  if(l.Stage==='lost'&&!lost.has(k)) return 'booking_not_done';
   if(k) return k;
   const log=String(l.CallLog||'').trim();
   let calls=false; try{ const a=JSON.parse(log); calls=Array.isArray(a)&&a.length>0; }catch(e){ calls=log.length>2; }
@@ -3051,7 +3071,7 @@ function populateLeadFilters(){
       const sf=$id(id); if(!sf) return;
       const prev=sf.value;
       while(sf.options.length>1) sf.remove(1);
-      BC_TRAVEL_STATUSES.forEach(([k,label])=>{ const o=document.createElement('option'); o.value=k; o.textContent=`${label} (${counts[k]||0})`; sf.appendChild(o); });
+      bcTravelStatuses().forEach(([k,label])=>{ const o=document.createElement('option'); o.value=k; o.textContent=`${label} (${counts[k]||0})`; sf.appendChild(o); });
       if(prev) sf.value=prev;
     });
   }

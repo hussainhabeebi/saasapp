@@ -419,7 +419,7 @@ test('Chat Style: Mountaineers — Malayalam, one message per reply, prompt gree
   // Empty boxes are not saved.
   expect(saved.lt_mtn_itineraries).toEqual([
     { key: 'kmc_kashmir', name: 'Kashmir Group Tour 2027', title: 'കാശ്മീർ ഗ്രൂപ്പ് ടൂർ 2027 🏔️', text: 'ദിവസം 1 – കൊച്ചിയിൽ നിന്ന് ഡൽഹി' },
-    { key: '', name: 'Ladakh Bike Trip', title: '', text: 'Day 1 – Leh arrival' },
+    { key: '', name: 'Ladakh Bike Trip', title: 'Ladakh Bike Trip', text: 'Day 1 – Leh arrival' },
   ]);
   await page.locator('#flyPreview').screenshot({ path: process.env.MTN_SHOT || 'test-results/mountaineers-preview.png' });
 });
@@ -489,4 +489,35 @@ test('Chat Style: Mountaineers ✏️ — edit KMC rules, packages (fares, advan
   expect(k.upgrades).toEqual({ delhi: 2800, full: 3400 });
   expect(k.handover).toEqual({ signoff: 'Team {team} 🏔️' }, 'only the changed wording');
   await page.locator('#mtnOpts').screenshot({ path: process.env.MTN_EDIT_SHOT || 'test-results/mtn-edit.png' });
+});
+
+test('Chat Style: Mountaineers 📄 — an itinerary saved without a title shows its package name as an editable title; editing it turns it on', async ({ page }) => {
+  let saved = null;
+  await page.route('**/*', async (route) => {
+    const url = route.request().url();
+    if (url.startsWith('file://')) return route.continue();
+    if (url.endsWith('/live-travel/bootstrap')) return route.fulfill({ json: bootstrap });
+    if (url.endsWith('/live-travel/travel-settings')) {
+      if (route.request().method() === 'PUT') { saved = JSON.parse(route.request().postData() || '{}'); return route.fulfill({ json: { ...saved } }); }
+      return route.fulfill({ json: { lt_chat_style: 'mountaineers', lt_mtn_itineraries: [
+        { key: 'kmc_kashmir', name: 'Kashmir Group Tour 2027', title: '', text: 'കേരളം → ഡൽഹി → കത്ര' },
+        { key: 'kmc_kad', name: 'Kashmir – Agra – Delhi Group Tour 2027', title: '', text: '❄️ കാശ്മീർ – ആഗ്ര – ഡൽഹി ഗ്രൂപ്പ് ടൂർ 2027 ❄️' }] } });
+    }
+    if (url.endsWith('/live-travel/mountaineers-defaults')) return route.fulfill({ json: MTN_DEFAULTS });
+    return route.abort();
+  });
+  await page.goto(pageUrl);
+  await page.getByRole('button', { name: '⚙️ Travel Settings' }).click();
+  await page.getByRole('button', { name: '🧭 Chat Style' }).click();
+  const titles = page.locator('#mtnItins .mtnItinTitle'), shows = page.locator('#mtnItins .mtnItinShow');
+  await expect(titles.nth(0)).toHaveValue('Kashmir Group Tour 2027');
+  await expect(titles.nth(1)).toHaveValue('Kashmir – Agra – Delhi Group Tour 2027');
+  await expect(shows.nth(0)).not.toBeChecked();
+  await expect(shows.nth(1)).not.toBeChecked();
+  await titles.first().fill('🏔️ കാശ്മീർ ഗ്രൂപ്പ് ടൂർ 2027');
+  await expect(shows.nth(0)).toBeChecked();
+  await page.getByRole('button', { name: /^Save/ }).first().click();
+  await expect.poll(() => saved?.lt_mtn_itineraries).toBeTruthy();
+  expect(saved.lt_mtn_itineraries.map(r => [r.key, r.title])).toEqual([['kmc_kashmir', '🏔️ കാശ്മീർ ഗ്രൂപ്പ് ടൂർ 2027'], ['kmc_kad', '']]);
+  await page.locator('#mtnItins').screenshot({ path: process.env.MTN_TITLE_SHOT || 'test-results/mtn-titles.png' });
 });

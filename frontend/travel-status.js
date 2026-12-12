@@ -31,8 +31,12 @@ const tsDestination=l=>typeof leadDestination==='function'?leadDestination(l):St
 const tsDestKey=l=>typeof leadDestKey==='function'?leadDestKey(tsDestination(l)):tsDestination(l).toLowerCase();
 const tsDestOn=()=>typeof travelLeadFieldsOn==='function'?travelLeadFieldsOn():true;
 
-// [key, label, icon, colour group]. Order = the inquiry's usual journey.
-const TS_STATUSES=[
+// [key, label, icon, colour group]. Order = the inquiry's usual journey. These are the defaults:
+// each account can rename, re-icon, recolour, reorder and hide them, and add its own stages
+// (⚙️ Customise stages — tsOpenStageEditor), saved in flow_json.travelStages. TS_STATUSES /
+// TS_BY_KEY / TS_WON / TS_LOST below are filled from that by tsSyncStages(), in place, so every
+// existing reader keeps working.
+const TS_BASE_STATUSES=[
   ['new','New inquiry','🆕','gray'],
   ['first_call','First call done','📞','blue'],
   ['not_reachable','Not reachable','📵','amber'],
@@ -48,9 +52,62 @@ const TS_STATUSES=[
   ['booking_not_done','Booking not done','❌','red'],
   ['cancelled','Cancelled','🚫','red'],
 ];
-const TS_BY_KEY=Object.fromEntries(TS_STATUSES.map(s=>[s[0],s]));
-const TS_WON=new Set(['booking_closed','ticket_issued','travelled']);
-const TS_LOST=new Set(['booking_not_done','cancelled']);
+const TS_BASE_WON=new Set(['booking_closed','ticket_issued','travelled']);
+const TS_BASE_LOST=new Set(['booking_not_done','cancelled']);
+// Stages the board relies on (the auto status of a new / called / won / lost inquiry, and the
+// follow-up date step): they can be renamed and moved, never hidden.
+const TS_LOCKED=new Set(['new','first_call','follow_up_pending','booking_closed','booking_not_done']);
+const TS_COLOURS=[['gray','Grey'],['blue','Blue'],['amber','Amber'],['green','Green'],['red','Red']];
+// Visible stages, in the account's order. Each row also carries .outcome ('open'|'won'|'lost').
+const TS_STATUSES=[];
+// Every known stage, hidden ones included (a lead can still sit in a hidden stage).
+const TS_BY_KEY={};
+const TS_WON=new Set();
+const TS_LOST=new Set();
+let _tsStagesRaw=null;
+function tsStageConfig(){
+  try{ const f=JSON.parse(clientRecord?.flow_json||'{}'); return Array.isArray(f?.travelStages)?f.travelStages:null; }catch(e){ return null; }
+}
+// The account's full stage list as editable objects: [{key,label,icon,grp,outcome,hidden,base}].
+function tsStageList(cfg){
+  const base=TS_BASE_STATUSES.map(([key,label,icon,grp])=>({key,label,icon,grp,outcome:TS_BASE_WON.has(key)?'won':TS_BASE_LOST.has(key)?'lost':'open',hidden:false,base:true}));
+  if(!Array.isArray(cfg)) return base;
+  const byBase=Object.fromEntries(base.map(b=>[b.key,b])), seen=new Set(), out=[];
+  const grpOk=g=>TS_COLOURS.some(c=>c[0]===g);
+  cfg.forEach(c=>{
+    const key=String(c?.key||'');
+    if(!key||seen.has(key)) return;
+    const label=String(c.label||'').trim().slice(0,40), icon=String(c.icon||'').trim().slice(0,4);
+    if(byBase[key]){
+      const b=byBase[key];
+      out.push({...b, label:label||b.label, icon:icon||b.icon, grp:grpOk(c.grp)?c.grp:b.grp, hidden:!TS_LOCKED.has(key)&&!!c.hidden});
+    } else if(/^c_[a-z0-9_]{1,40}$/.test(key)&&label){
+      out.push({key, label, icon:icon||'📌', grp:grpOk(c.grp)?c.grp:'blue', outcome:['won','lost'].includes(c.outcome)?c.outcome:'open', hidden:!!c.hidden, base:false});
+    } else return;
+    seen.add(key);
+  });
+  // A default stage missing from a saved list (added in a later release) joins next to its neighbours.
+  base.forEach((b,i)=>{ if(seen.has(b.key)) return;
+    const prev=base.slice(0,i).reverse().find(p=>seen.has(p.key)); const at=prev?out.findIndex(o=>o.key===prev.key)+1:0;
+    out.splice(at,0,b); seen.add(b.key); });
+  return out;
+}
+// Refill TS_STATUSES / TS_BY_KEY / TS_WON / TS_LOST when the account's flow_json changed. Cheap:
+// a string compare unless it did.
+function tsSyncStages(force){
+  const raw=(typeof clientRecord!=='undefined'&&clientRecord?.flow_json)||'';
+  if(!force&&raw===_tsStagesRaw) return;
+  _tsStagesRaw=raw;
+  const list=tsStageList(tsStageConfig());
+  TS_STATUSES.length=0; Object.keys(TS_BY_KEY).forEach(k=>delete TS_BY_KEY[k]); TS_WON.clear(); TS_LOST.clear();
+  list.forEach(s=>{
+    const row=[s.key,s.label,s.icon,s.grp]; row.outcome=s.outcome; row.hidden=s.hidden;
+    TS_BY_KEY[s.key]=row;
+    if(s.outcome==='won') TS_WON.add(s.key); else if(s.outcome==='lost') TS_LOST.add(s.key);
+    if(!s.hidden) TS_STATUSES.push(row);
+  });
+}
+tsSyncStages(true);
 const tsStageWon=l=>l?.Stage==='won'||l?.Stage==='converted';
 const tsStageLost=l=>l?.Stage==='lost';
 // The pipeline Stage a travel status puts the lead in, or null to leave Stage as it is.
@@ -68,6 +125,17 @@ const TS_LOST_REASONS=['Price too high','Dates didn\'t work','Booked with a comp
 // The usual next step from each open status — a swipe right on a phone card moves it there.
 const TS_NEXT={new:'first_call', first_call:'quote_sent', not_reachable:'first_call', quote_sent:'negotiating', follow_up_pending:'follow_up_done',
   follow_up_done:'negotiating', negotiating:'payment_pending', docs_pending:'payment_pending', payment_pending:'booking_closed', booking_closed:'ticket_issued', ticket_issued:'travelled'};
+// The next step for a stage: its usual one (TS_NEXT) while that is shown, else the next shown open
+// stage after it in the account's order.
+function tsNextOf(key){
+  tsSyncStages();
+  const n=TS_NEXT[key];
+  if(n&&TS_BY_KEY[n]&&!TS_BY_KEY[n].hidden) return n;
+  if(!TS_BY_KEY[key]||TS_BY_KEY[key].outcome!=='open') return n&&TS_BY_KEY[n]?n:undefined;
+  const i=TS_STATUSES.findIndex(s=>s[0]===key);
+  const after=TS_STATUSES.slice(i+1).find(s=>s.outcome==='open'&&s[0]!=='follow_up_pending');
+  return after?after[0]:undefined;
+}
 const TS_LOG_MAX=200;
 const TS_PAGE_SIZE=100;
 
@@ -77,6 +145,7 @@ let _tsFieldsReady=false;
 
 // The status an inquiry is shown with: what staff set, else derived from its calls.
 function tsStatusOf(l){
+  tsSyncStages();
   // The pipeline outcome wins: a lead marked Won / Lost elsewhere (Mark Won, kanban, the bot) never
   // keeps showing an open travel status.
   const k=TS_BY_KEY[l.TravelStatus]?l.TravelStatus:'';
@@ -93,6 +162,7 @@ function tsFollowUpState(l){
 }
 
 function tsInjectStyle(){
+  tsSyncStages();
   if($id('tsStyle')) return;
   const st=document.createElement('style'); st.id='tsStyle';
   st.textContent=`
@@ -133,11 +203,11 @@ function tsInjectStyle(){
 .ts-rpt-tbl{width:100%;min-width:720px}
 /* ── Status Board v2: group cards, one status-chip row, rows that become cards on a phone,
    and a status picker (popover on PC, bottom sheet on a phone). Colour tokens follow dark mode. */
-#pageTvstatus,.tsb-sheet,#kanbanWrap.tsk-host{--tsg-bg:#F1F5F9;--tsg-fg:#475569;--tsg-bd:#CBD5E1;--tsb-bg:#E0F2FE;--tsb-fg:#075985;--tsb-bd:#7DD3FC;
+#pageTvstatus,.tsb-sheet,#kanbanWrap.tsk-host,#modalTsStages{--tsg-bg:#F1F5F9;--tsg-fg:#475569;--tsg-bd:#CBD5E1;--tsb-bg:#E0F2FE;--tsb-fg:#075985;--tsb-bd:#7DD3FC;
   --tsa-bg:#FEF3C7;--tsa-fg:#92400E;--tsa-bd:#FBBF24;--tsn-bg:#DCFCE7;--tsn-fg:#166534;--tsn-bd:#34D399;--tsr-bg:#FEE2E2;--tsr-fg:#991B1B;--tsr-bd:#F87171}
-html.dark #pageTvstatus,html.dark .tsb-sheet,html.dark #kanbanWrap.tsk-host{--tsg-bg:#1E293B;--tsg-fg:#CBD5E1;--tsg-bd:#334155;--tsb-bg:#0C2A3F;--tsb-fg:#7DD3FC;--tsb-bd:#0369A1;
+html.dark #pageTvstatus,html.dark .tsb-sheet,html.dark #kanbanWrap.tsk-host,html.dark #modalTsStages{--tsg-bg:#1E293B;--tsg-fg:#CBD5E1;--tsg-bd:#334155;--tsb-bg:#0C2A3F;--tsb-fg:#7DD3FC;--tsb-bd:#0369A1;
   --tsa-bg:#3A2A12;--tsa-fg:#FCD34D;--tsa-bd:#B45309;--tsn-bg:#0F2E22;--tsn-fg:#6EE7B7;--tsn-bd:#047857;--tsr-bg:#3B1416;--tsr-fg:#FCA5A5;--tsr-bd:#B91C1C}
-@media(prefers-color-scheme:dark){html:not(.light):not(.dark) #pageTvstatus,html:not(.light):not(.dark) .tsb-sheet,html:not(.light):not(.dark) #kanbanWrap.tsk-host{--tsg-bg:#1E293B;--tsg-fg:#CBD5E1;--tsg-bd:#334155;--tsb-bg:#0C2A3F;--tsb-fg:#7DD3FC;--tsb-bd:#0369A1;
+@media(prefers-color-scheme:dark){html:not(.light):not(.dark) #pageTvstatus,html:not(.light):not(.dark) .tsb-sheet,html:not(.light):not(.dark) #kanbanWrap.tsk-host,html:not(.light):not(.dark) #modalTsStages{--tsg-bg:#1E293B;--tsg-fg:#CBD5E1;--tsg-bd:#334155;--tsb-bg:#0C2A3F;--tsb-fg:#7DD3FC;--tsb-bd:#0369A1;
   --tsa-bg:#3A2A12;--tsa-fg:#FCD34D;--tsa-bd:#B45309;--tsn-bg:#0F2E22;--tsn-fg:#6EE7B7;--tsn-bd:#047857;--tsr-bg:#3B1416;--tsr-fg:#FCA5A5;--tsr-bd:#B91C1C}}
 .tsb-c-gray{--c-bg:var(--tsg-bg);--c-fg:var(--tsg-fg);--c-bd:var(--tsg-bd)}.tsb-c-blue{--c-bg:var(--tsb-bg);--c-fg:var(--tsb-fg);--c-bd:var(--tsb-bd)}
 .tsb-c-amber{--c-bg:var(--tsa-bg);--c-fg:var(--tsa-fg);--c-bd:var(--tsa-bd)}.tsb-c-green{--c-bg:var(--tsn-bg);--c-fg:var(--tsn-fg);--c-bd:var(--tsn-bd)}.tsb-c-red{--c-bg:var(--tsr-bg);--c-fg:var(--tsr-fg);--c-bd:var(--tsr-bd)}
@@ -242,27 +312,92 @@ html.dark #pageTvstatus,html.dark .tsb-sheet,html.dark #kanbanWrap.tsk-host{--ts
 .tsb-row[data-swipe]:not([data-swipe=""])::after{content:attr(data-swipe);position:absolute;top:-11px;padding:2px 10px;border-radius:999px;font-size:11.5px;font-weight:700;background:var(--ink);color:var(--card);pointer-events:none}
 .tsb-row.sw-right::after{left:12px}.tsb-row.sw-left::after{right:12px}
 /* ▦ Board (kanban) */
-.tsk-wrap{display:flex;gap:12px;overflow-x:auto;padding:2px 2px 14px;align-items:flex-start;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch}
-.tsk-col{flex:0 0 260px;background:color-mix(in srgb,var(--c-bg) 55%,var(--card));border:1px solid var(--line);border-top:3px solid var(--c-bd);border-radius:12px;display:flex;flex-direction:column;max-height:calc(100vh - 260px);min-height:160px;scroll-snap-align:start;transition:box-shadow .15s}
-.tsk-col.over{box-shadow:0 0 0 2px var(--c-bd) inset;background:var(--c-bg)}
-.tsk-hd{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 12px;font-size:12.5px;font-weight:700;color:var(--c-fg);position:sticky;top:0}
-.tsk-ct{font-size:11px;border-radius:999px;padding:1px 8px;background:var(--card);color:var(--ink);border:1px solid var(--line)}
-.tsk-cards{display:flex;flex-direction:column;gap:8px;padding:0 8px 10px;overflow-y:auto;min-height:60px}
-.tsk-empty{font-size:12px;color:var(--muted);text-align:center;padding:16px 6px;border:1.5px dashed var(--line);border-radius:10px}
-.tsk-card{background:var(--card);border:1px solid var(--line);border-left:3px solid var(--c-bd);border-radius:10px;padding:9px 10px;font-size:12.5px;cursor:grab;box-shadow:0 1px 2px rgba(0,0,0,.04)}
-.tsk-card:hover{border-color:var(--c-bd)}
-.tsk-card.dragging{opacity:.45}
-.tsk-top{display:flex;gap:8px;align-items:center;cursor:pointer;min-width:0}
-.tsk-top>div{min-width:0}.tsk-top b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tsk-card .tsb-av{width:28px;height:28px;font-size:11px}
-.tsk-meta{margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tsk-foot{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:7px}
+.tsk-wrap{display:flex;gap:14px;overflow-x:auto;padding:4px 2px 16px;align-items:flex-start;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch;scrollbar-width:thin}
+.tsk-col{flex:0 0 280px;background:color-mix(in srgb,var(--c-bg) 28%,var(--bg,#F8FAFC));border:1px solid color-mix(in srgb,var(--c-bd) 35%,var(--line));border-radius:16px;display:flex;flex-direction:column;max-height:calc(100vh - 290px);min-height:180px;scroll-snap-align:start;transition:box-shadow .18s,background .18s,flex-basis .2s;position:relative;overflow:hidden}
+.tsk-col::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:var(--c-bd)}
+.tsk-col.over{box-shadow:0 0 0 2px var(--c-bd),0 10px 28px rgba(15,23,42,.12);background:color-mix(in srgb,var(--c-bg) 70%,var(--card))}
+.tsk-col.hiddenstage{opacity:.8;border-style:dashed}
+.tsk-hd{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:14px 14px 8px;font-size:13px;font-weight:700;color:var(--ink);position:sticky;top:0;z-index:1;background:inherit}
+.tsk-ttl{display:flex;align-items:center;gap:8px;min-width:0}
+.tsk-ico{flex:none;width:28px;height:28px;border-radius:9px;display:grid;place-items:center;font-size:14px;background:var(--c-bg);box-shadow:inset 0 0 0 1px var(--c-bd)}
+.tsk-lbl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.005em}
+.tsk-tag{flex:none;font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;border-radius:6px;padding:2px 6px;background:var(--c-bg);color:var(--c-fg)}
+.tsk-ct{flex:none;min-width:24px;text-align:center;font-size:11.5px;font-weight:700;border-radius:999px;padding:3px 9px;background:var(--card);color:var(--c-fg);border:1px solid color-mix(in srgb,var(--c-bd) 60%,var(--line))}
+.tsk-prog{height:4px;margin:0 14px 10px;border-radius:4px;background:color-mix(in srgb,var(--c-bd) 22%,transparent);overflow:hidden}
+.tsk-prog i{display:block;height:100%;background:var(--c-bd);border-radius:4px;min-width:0;transition:width .3s}
+.tsk-cards{display:flex;flex-direction:column;gap:10px;padding:2px 10px 12px;overflow-y:auto;min-height:70px;scrollbar-width:thin}
+.tsk-empty{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:12px;color:var(--muted);text-align:center;padding:22px 8px;border:1.5px dashed color-mix(in srgb,var(--c-bd) 55%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--card) 55%,transparent)}
+.tsk-empty span{font-size:17px;opacity:.6}
+.tsk-card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:11px 12px;font-size:12.5px;cursor:grab;box-shadow:0 1px 2px rgba(15,23,42,.05),0 1px 1px rgba(15,23,42,.03);transition:box-shadow .16s,transform .16s,border-color .16s;position:relative}
+.tsk-card:hover{border-color:color-mix(in srgb,var(--c-bd) 70%,var(--line));box-shadow:0 8px 22px rgba(15,23,42,.10);transform:translateY(-2px)}
+.tsk-card:active{cursor:grabbing}
+.tsk-card.dragging{opacity:.5;transform:rotate(1.5deg) scale(.98)}
+.tsk-top{display:flex;gap:10px;align-items:center;cursor:pointer;min-width:0}
+.tsk-top>div{min-width:0}.tsk-top b{display:block;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.005em}
+.tsk-ph{font-variant-numeric:tabular-nums}
+.tsk-card .tsb-av{width:34px;height:34px;font-size:12px;border-radius:11px;box-shadow:inset 0 0 0 1px var(--c-bd)}
+.tsk-cat{margin-top:9px}
+.tsk-meta{margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tsk-foot{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:10px;padding-top:9px;border-top:1px solid var(--line)}
 .tsk-foot .tsb-fu{padding:3px 7px;font-size:11px}
-.tsk-owner{margin-left:auto;max-width:110px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tsk-move{font:inherit;font-size:14px;line-height:1;width:28px;height:28px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer;flex:none}
-.tsk-move:hover{border-color:var(--accent)}
-.tsk-more{font:inherit;font-size:12px;border:none;background:none;color:var(--accent-ink);cursor:pointer;padding:6px;text-decoration:underline}
-.tsk-note{margin-bottom:10px}
+.tsk-owner{margin-left:auto;max-width:130px;display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tsk-oav{flex:none;width:18px;height:18px;border-radius:50%;display:grid;place-items:center;font-size:8.5px;font-weight:700;background:var(--accent-soft);color:var(--accent-ink)}
+.tsk-move{font:inherit;font-size:13px;line-height:1;width:28px;height:28px;border-radius:8px;border:1px solid transparent;background:transparent;color:var(--muted);cursor:pointer;flex:none;transition:background .15s,border-color .15s,color .15s}
+.tsk-move:hover{border-color:var(--line);background:var(--accent-soft);color:var(--accent-ink)}
+.tsk-more{font:inherit;font-size:12px;font-weight:600;border:1px dashed var(--line);border-radius:10px;background:var(--card);color:var(--accent-ink);cursor:pointer;padding:8px}
+.tsk-note{margin:0 2px 10px}
+/* Folded (empty) stage: a slim vertical strip that still takes drops. */
+.tsk-col.folded{flex:0 0 52px;min-height:260px;cursor:default}
+.tsk-col.folded .tsk-hd{flex-direction:column;justify-content:flex-start;padding:14px 0;gap:10px;height:100%}
+.tsk-col.folded .tsk-ttl{flex-direction:column;gap:10px}
+.tsk-col.folded .tsk-lbl{writing-mode:vertical-rl;transform:rotate(180deg);font-size:12px;color:var(--muted);max-height:190px}
+.tsk-col.folded .tsk-tag{display:none}
+.tsk-col.folded .tsk-ct{order:-1;background:transparent;border-color:transparent;color:var(--muted)}
+/* Compact cards */
+.tsk-wrap.compact .tsk-col:not(.folded){flex-basis:240px}
+.tsk-wrap.compact .tsk-card{padding:8px 10px}
+.tsk-wrap.compact .tsk-card .tsb-av{width:26px;height:26px;font-size:10px;border-radius:8px}
+.tsk-wrap.compact .tsk-top b{font-size:12.5px}
+.tsk-wrap.compact .tsk-cat,.tsk-wrap.compact .tsk-meta{margin-top:5px}
+.tsk-wrap.compact .tsk-foot{margin-top:6px;padding-top:6px}
+.tsk-wrap.compact .tsk-cards{gap:7px}
+/* Toolbar */
+.tsk-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:4px 0 10px;padding:10px 12px;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+.tsk-stats{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.tsk-stat{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);padding:5px 10px;border-radius:999px;background:var(--bg,#F8FAFC);border:1px solid var(--line)}
+.tsk-stat b{color:var(--ink);font-size:13px;font-variant-numeric:tabular-nums}
+.tsk-stat i{width:8px;height:8px;border-radius:50%;background:var(--tsb-bd)}
+.tsk-stat.won i{background:var(--tsn-bd)}.tsk-stat.lost i{background:var(--tsr-bd)}
+.tsk-acts{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tsk-btn,.tsk-sel{font:inherit;font-size:12.5px;font-weight:600;display:inline-flex;align-items:center;gap:6px;border-radius:10px;padding:7px 12px;min-height:36px;box-sizing:border-box;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer;text-decoration:none;white-space:nowrap}
+.tsk-sel{font-weight:500;max-width:240px}
+.tsk-btn:hover,.tsk-sel:hover{border-color:var(--accent)}
+.tsk-btn.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-ink)}
+.tsk-btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.tsk-btn.primary:hover{filter:brightness(1.07)}
+/* ⚙️ Stage editor */
+.tse-list{display:flex;flex-direction:column;gap:6px;max-height:52vh;overflow:auto;padding:2px}
+.tse-row{display:grid;grid-template-columns:22px 30px 46px minmax(0,1fr) 112px 92px;gap:6px;align-items:center;padding:6px 8px;border:1px solid var(--line);border-left:4px solid var(--c-bd);border-radius:10px;background:var(--card)}
+.tse-row.off{opacity:.55}
+.tse-row.drag{opacity:.4}
+.tse-row.dropbefore{box-shadow:0 -2px 0 var(--accent)}
+.tse-grip{cursor:grab;color:var(--muted);text-align:center;user-select:none;font-size:14px}
+.tse-arrows{display:flex;flex-direction:column}
+.tse-arrows button,.tse-ic{font:inherit;font-size:11px;line-height:1;border:none;background:none;color:var(--muted);cursor:pointer;padding:2px 4px;border-radius:6px}
+.tse-arrows button:disabled{opacity:.3;cursor:default}
+.tse-ic{font-size:15px;padding:6px}
+.tse-ic:hover,.tse-arrows button:not(:disabled):hover{background:var(--accent-soft);color:var(--ink)}
+.tse-row input,.tse-row select,.tse-add input,.tse-add select{font:inherit;font-size:13px;padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);min-width:0;box-sizing:border-box;width:100%}
+.tse-row input.emo{text-align:center;padding:7px 2px}
+.tse-sw{display:flex;gap:4px}
+.tse-sw button{width:18px;height:18px;border-radius:50%;border:2px solid transparent;cursor:pointer;padding:0;background:var(--c-bd)}
+.tse-sw button.on{border-color:var(--ink)}
+.tse-end{display:flex;align-items:center;gap:2px;justify-content:flex-end}
+.tse-out{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;border-radius:6px;padding:2px 6px;background:var(--c-bg);color:var(--c-fg);white-space:nowrap}
+.tse-add{display:grid;grid-template-columns:52px minmax(0,1fr) 110px auto;gap:6px;margin-top:12px}
+.tse-help{font-size:12px;color:var(--muted);margin:0 0 12px;line-height:1.5}
+.tse-err{color:#B23A2E;font-size:12px;margin-top:8px;min-height:14px}
+@media(max-width:767px){.tse-row{grid-template-columns:30px 40px minmax(0,1fr) auto}.tse-grip,.tse-sw{display:none}.tse-add{grid-template-columns:48px minmax(0,1fr)}.tse-add select,.tse-add button{grid-column:span 1}}
 #kanbanWrap.tsk-host{display:block;min-height:0}
 @media(max-width:1023px){.tsb-groups{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:767px){
@@ -303,8 +438,11 @@ html.dark #pageTvstatus,html.dark .tsb-sheet,html.dark #kanbanWrap.tsk-host{--ts
   .tsb-row .tsb-ck{width:22px;height:22px}
   .tsb-bulk{bottom:calc(var(--nav,60px) + 12px);left:12px;right:12px;transform:none;justify-content:space-between}
   .tsb-bulk .tsb-bbtn,.tsb-bulk .tsb-bsel{flex:1;min-height:42px;font-size:14px}
-  .tsk-col{flex:0 0 82vw;max-height:none}
-  .tsk-card{font-size:14px;padding:11px 12px}.tsk-move{width:38px;height:38px;font-size:17px}
+  .tsk-col,.tsk-col.folded,.tsk-wrap.compact .tsk-col:not(.folded){flex:0 0 82vw;max-height:none;min-height:140px}
+  .tsk-col.folded .tsk-hd{flex-direction:row;justify-content:space-between;padding:14px;height:auto}.tsk-col.folded .tsk-ttl{flex-direction:row}
+  .tsk-col.folded .tsk-lbl{writing-mode:horizontal-tb;transform:none;font-size:13px;color:var(--ink)}
+  .tsk-card{font-size:14px;padding:11px 12px}.tsk-move{width:38px;height:38px;font-size:17px;border-color:var(--line)}
+  .tsk-toolbar{padding:10px}.tsk-acts{width:100%}.tsk-acts>*{flex:1 1 auto;justify-content:center}.tsk-sel{max-width:none;width:100%}
   .tsk-cards{overflow:visible}
 }
 @media(max-width:767px){.ts-cat{width:100%;max-width:none;font-size:16px;min-height:42px}.ts-sel-inline{width:100%;max-width:none;font-size:16px;min-height:42px;padding:6px 2px 6px 6px;letter-spacing:-.2px}.ts-inline .ts-due{margin-left:0}}
@@ -439,6 +577,7 @@ function renderTravelStatus(){
           <button class="${board?'':'on'}" data-view="list" onclick="tsSetView('list')" aria-pressed="${!board}">☰ List</button>
           <button class="${board?'on':''}" data-view="board" onclick="tsSetView('board')" aria-pressed="${board}">▦ Board</button>
         </div>
+        <button class="tsb-preset" onclick="tsOpenStageEditor()" title="Rename, reorder, recolour, hide or add stages">⚙️ <span class="tsb-full">Customise stages</span><span class="tsb-short">Stages</span></button>
         <div class="tsb-search"><span>⌕</span><input id="tsSearch" type="search" placeholder="Search name, phone, destination…" value="${esc(_tsFilter.q)}" oninput="tsSetFilter('q',this.value)" aria-label="Search inquiries"></div>
       </div>
     </div>
@@ -462,7 +601,7 @@ function renderTravelStatus(){
       ${filtered?'<button class="tsb-clear" onclick="tsClearFilters()">Clear filters</button>':''}
       <span class="ts-meta">${board?`${list.length} on the board`:`Showing ${Math.min(list.length,_tsShown)} of ${list.length}`}</span>
     </div>
-    ${board?tsKanbanHTML(list):`
+    ${board?tsKbToolbarHTML(list)+tsKanbanHTML(list):`
     <div class="tsb-list${all?'':' nostaff'}">
       <div class="tsb-cols"><span class="tsb-ckh"><input type="checkbox" class="tsb-ck" aria-label="Select all shown" ${allPicked?'checked':''} onchange="tsPickAll(this.checked)">Inquiry</span><span>Service</span>${all?'<span>Staff</span>':''}<span>Status</span><span>Follow-up</span><span>Updated</span><span></span></div>
       ${list.length?visible.map(l=>tsRowHTML(l,all)).join(''):`<div class="tsb-empty"><b>🔍</b>No inquiries match these filters.${filtered?'<br><button class="tsb-clear" onclick="tsClearFilters()">Clear filters</button>':''}</div>`}
@@ -582,7 +721,7 @@ function tsBindSwipe(el){
     dx=Math.max(-140, Math.min(140, mx));
     row.style.transform=`translateX(${dx}px)`; row.style.transition='none';
     row.classList.toggle('sw-right', dx>40); row.classList.toggle('sw-left', dx<-40);
-    const next=TS_NEXT[row.dataset.status];
+    const next=tsNextOf(row.dataset.status);
     row.dataset.swipe=dx>40?(next?`${TS_BY_KEY[next][2]} ${TS_BY_KEY[next][1]}`:'No next step'):dx<-40?'⏰ Follow up':'';
   }, {passive:true});
   const end=()=>{
@@ -598,7 +737,7 @@ function tsBindSwipe(el){
 }
 async function tsSwipeNext(id){
   const lead=allLeads.find(l=>Number(l.Id)===Number(id)); if(!lead) return;
-  const cur=tsStatusOf(lead).key, next=TS_NEXT[cur];
+  const cur=tsStatusOf(lead).key, next=tsNextOf(cur);
   if(!next){ if(typeof showToast==='function') showToast('This inquiry has no next step — tap its status to change it'); return; }
   if(next==='follow_up_pending'||TS_LOST.has(next)) return tsChoose([id], next, null);
   const prev={TravelStatus:lead.TravelStatus||'', TravelFollowUpAt:lead.TravelFollowUpAt||''};
@@ -707,32 +846,75 @@ function tsPickReason(key, reason){
    column on PC; on a phone the columns scroll sideways and each card's status button moves it. The
    same filters apply. Also used as Leads → 🗂 Pipeline for a travel account (tsRenderLeadsKanban). ── */
 const TS_KB_MAX=60;
+// Board preferences (this browser): fold empty stages into slim strips; compact cards.
+const _tsKbPrefs=(()=>{ try{ return JSON.parse(localStorage.getItem('tsKbPrefs')||'{}')||{}; }catch(e){ return {}; } })();
+function tsKbPref(k,v){ _tsKbPrefs[k]=v; try{ localStorage.setItem('tsKbPrefs', JSON.stringify(_tsKbPrefs)); }catch(e){} }
+function tsKbToggle(k){
+  tsKbPref(k, !_tsKbPrefs[k]);
+  if($id('tsBody')) renderTravelStatus();
+  if(typeof renderKanban==='function'&&$id('kanbanWrap')?.classList.contains('tsk-host')) renderKanban();
+}
 function tsKanbanHTML(list, opts={}){
+  tsSyncStages();
   const by={}; TS_STATUSES.forEach(s=>{ by[s[0]]=[]; });
-  list.forEach(l=>{ by[tsStatusOf(l).key].push(l); });
-  const col=([k,label,icon,grp])=>{
-    const cards=by[k];
-    return `<section class="tsk-col tsb-c-${grp}" data-col="${k}" ondragover="tsKbOver(event)" ondragleave="tsKbLeave(event)" ondrop="tsKbDrop(event,'${k}')" aria-label="${esc(label)}">
-      <header class="tsk-hd"><span>${icon} ${esc(label)}</span><span class="tsk-ct">${cards.length}</span></header>
-      <div class="tsk-cards">${cards.slice(0,TS_KB_MAX).map(tsKbCard).join('')||'<div class="tsk-empty">Drop here</div>'}
-      ${cards.length>TS_KB_MAX?`<button class="tsk-more" onclick="_tsView='list';_tsFilter.status='${k}';renderTravelStatus()${opts.fromLeads?";navigate('tvstatus')":''}">+${cards.length-TS_KB_MAX} more in List</button>`:''}</div>
+  list.forEach(l=>{ const k=tsStatusOf(l).key; (by[k]=by[k]||[]).push(l); });
+  // A hidden stage that still holds leads keeps a column, so those leads never vanish from the board.
+  const cols=[...TS_STATUSES, ...Object.keys(by).filter(k=>!TS_STATUSES.some(s=>s[0]===k)&&by[k].length&&TS_BY_KEY[k]).map(k=>TS_BY_KEY[k])];
+  const fold=!!_tsKbPrefs.fold, total=list.length||1;
+  const col=(row)=>{
+    const [k,label,icon,grp]=row, cards=by[k]||[], n=cards.length;
+    const folded=fold&&!n;
+    const pct=Math.round(n*100/total);
+    const tag=row.outcome==='won'?'<span class="tsk-tag won">Won</span>':row.outcome==='lost'?'<span class="tsk-tag lost">Lost</span>':'';
+    return `<section class="tsk-col tsb-c-${grp}${folded?' folded':''}${row.hidden?' hiddenstage':''}" data-col="${k}" ondragover="tsKbOver(event)" ondragleave="tsKbLeave(event)" ondrop="tsKbDrop(event,'${k}')" aria-label="${esc(label)}"${folded?` title="${esc(label)} — empty. Drop a card here."`:''}>
+      <header class="tsk-hd">
+        <span class="tsk-ttl"><span class="tsk-ico">${icon}</span><span class="tsk-lbl">${esc(label)}</span>${tag}</span>
+        <span class="tsk-ct">${n}</span>
+      </header>
+      ${folded?'':`<div class="tsk-prog" aria-hidden="true"><i style="width:${pct}%"></i></div>
+      <div class="tsk-cards">${cards.slice(0,TS_KB_MAX).map(tsKbCard).join('')||'<div class="tsk-empty"><span>⤓</span>Drop a card here</div>'}
+      ${n>TS_KB_MAX?`<button class="tsk-more" onclick="_tsView='list';_tsFilter.status='${k}';renderTravelStatus()${opts.fromLeads?";navigate('tvstatus')":''}">+${n-TS_KB_MAX} more in List</button>`:''}</div>`}
     </section>`;
   };
-  return `<div class="tsk-wrap">${TS_STATUSES.map(col).join('')}</div>`;
+  return `<div class="tsk-wrap${_tsKbPrefs.compact?' compact':''}">${cols.map(col).join('')}</div>`;
+}
+// The board's toolbar: totals, view options and ⚙️ Customise stages.
+function tsKbToolbarHTML(list, extra=''){
+  let open=0, won=0, lost=0;
+  list.forEach(l=>{ const g=tsGroupOf(tsStatusOf(l).key); if(g==='won') won++; else if(g==='lost') lost++; else open++; });
+  const rate=won+lost?Math.round(won*100/(won+lost)):0;
+  return `<div class="tsk-toolbar">
+    <div class="tsk-stats">
+      <span class="tsk-stat"><b>${list.length}</b> leads</span>
+      <span class="tsk-stat open"><i></i><b>${open}</b> open</span>
+      <span class="tsk-stat won"><i></i><b>${won}</b> won</span>
+      <span class="tsk-stat lost"><i></i><b>${lost}</b> lost</span>
+      ${won+lost?`<span class="tsk-stat"><b>${rate}%</b> win rate</span>`:''}
+    </div>
+    <div class="tsk-acts">
+      ${extra}
+      <button class="tsk-btn${_tsKbPrefs.fold?' on':''}" onclick="tsKbToggle('fold')" aria-pressed="${!!_tsKbPrefs.fold}" title="Fold empty stages into slim columns">⇔ Fold empty</button>
+      <button class="tsk-btn${_tsKbPrefs.compact?' on':''}" onclick="tsKbToggle('compact')" aria-pressed="${!!_tsKbPrefs.compact}" title="Smaller cards">☷ Compact</button>
+      <button class="tsk-btn primary" onclick="tsOpenStageEditor()" title="Rename, reorder, recolour, hide or add stages">⚙️ Customise stages</button>
+    </div>
+  </div>`;
 }
 function tsKbCard(l){
   const st=tsStatusOf(l), id=Number(l.Id), fu=tsFollowUpState(l);
   const meta=[tsDestination(l)].filter(Boolean).map(esc).join(' · ');
-  return `<article class="tsk-card tsb-c-${TS_BY_KEY[st.key][3]} ${tsOriginClass(l)}" draggable="true" data-lead="${id}" ondragstart="tsKbStart(event,${id})" ondragend="tsKbEnd(event)">
-    <div class="tsk-top" onclick="openDetail(${id})"><span class="tsb-av">${esc(tsInitials(l))}</span><div><b>${esc(tsLeadName(l))}</b>${tsOriginBadge(l)}<div class="ts-meta">${esc(tsPhone(l))}</div></div></div>
+  const owner=l.Owner?tsOwnerName(l.Owner):'';
+  const ownerIni=owner?String(owner).trim().split(/\s+/).map(w=>w[0]||'').join('').slice(0,2).toUpperCase():'';
+  const grp=(TS_BY_KEY[st.key]||[])[3]||'gray';
+  return `<article class="tsk-card tsb-c-${grp} ${tsOriginClass(l)}" draggable="true" data-lead="${id}" ondragstart="tsKbStart(event,${id})" ondragend="tsKbEnd(event)">
+    <div class="tsk-top" onclick="openDetail(${id})"><span class="tsb-av">${esc(tsInitials(l))}</span><div><b>${esc(tsLeadName(l))}</b>${tsOriginBadge(l)}<div class="ts-meta tsk-ph">${esc(tsPhone(l))}</div></div></div>
     <div class="tsk-cat">${tsCatPillHTML(l)}</div>
-    ${meta?`<div class="ts-meta tsk-meta">${meta}</div>`:''}
+    ${meta?`<div class="ts-meta tsk-meta">📍 ${meta}</div>`:''}
     ${typeof tcChipsHTML==='function'?tcChipsHTML(l):''}
     <div class="tsk-foot">
       ${st.key==='follow_up_pending'&&l.TravelFollowUpAt?`<button class="tsb-fu ${fu==='overdue'?'overdue':fu==='today'?'today':''}" onclick="tsPick(${id},this,'date')">⏰ ${esc(tsFmtDate(l.TravelFollowUpAt))}</button>`:''}
       ${TS_LOST.has(st.key)&&l.TravelLostReason?`<span class="ts-meta">${esc(l.TravelLostReason)}</span>`:''}
       ${st.auto?'<span class="ts-auto">auto</span>':''}
-      <span class="tsk-owner ts-meta">${l.Owner?esc(tsOwnerName(l.Owner)):'Unassigned'}</span>
+      <span class="tsk-owner" title="${owner?esc(owner):'Unassigned'}">${owner?`<span class="tsk-oav">${esc(ownerIni)}</span>${esc(owner)}`:'<span class="ts-meta">Unassigned</span>'}</span>
       <button class="tsk-move" onclick="tsPick(${id},this)" aria-label="Move ${esc(tsLeadName(l))} to another status" title="Move to…">⇄</button>
     </div>
   </article>`;
@@ -757,7 +939,7 @@ function tsKbCatBarHTML(list){
   list.forEach(l=>{ const c=String(l.ServiceCategory||'').trim()||'__none'; n[c]=(n[c]||0)+1; });
   const all=[...new Set([...cats, ...Object.keys(n).filter(k=>k!=='__none')])];
   const o=(v,label,c)=>`<option value="${esc(v)}"${_tsKbCat===v?' selected':''}>${esc(label)}${c!==undefined?` (${c||0})`:''}</option>`;
-  return `<div class="tsk-kbbar"><select aria-label="Service category" title="Show one service category" onchange="tsSetKbCat(this.value)">${o('','🗂️ All service categories')}${all.map(c=>o(c,`${serviceCategoryIcon(c)} ${c}`,n[c])).join('')}${o('__none','No category',n.__none)}</select></div>`;
+  return `<select class="tsk-sel" aria-label="Service category" title="Show one service category" onchange="tsSetKbCat(this.value)">${o('','🗂️ All service categories')}${all.map(c=>o(c,`${serviceCategoryIcon(c)} ${c}`,n[c])).join('')}${o('__none','No category',n.__none)}</select>`;
 }
 function tsRenderLeadsKanban(wrap){
   if(!wrap) return; tsInjectStyle();
@@ -766,7 +948,8 @@ function tsRenderLeadsKanban(wrap){
   if(typeof tcFilterLeads==='function') list=tcFilterLeads(list); // 📲 Travel CRM filters (travel-crm.js)
   const catBar=tsKbCatBarHTML(list);
   if(_tsKbCat) list=list.filter(l=>(String(l.ServiceCategory||'').trim()||'__none')===_tsKbCat);
-  wrap.innerHTML=`${typeof tcBarHTML==='function'?tcBarHTML():''}${catBar}<div class="tsk-note ts-meta">Stages from the 📌 Status Board — drag a card to move it. <a href="#" onclick="navigate('tvstatus');return false">Open the Status Board →</a></div>${tsKanbanHTML(tsSort(list),{fromLeads:true})}`;
+  const sorted=tsSort(list);
+  wrap.innerHTML=`${typeof tcBarHTML==='function'?tcBarHTML():''}${tsKbToolbarHTML(sorted, catBar+`<a class="tsk-btn" href="#" onclick="navigate('tvstatus');return false" title="Same stages, as a list">📌 Status Board</a>`)}<div class="tsk-note ts-meta">Drag a card to another stage, or tap ⇄ on a card to move it.</div>${tsKanbanHTML(sorted,{fromLeads:true})}`;
 }
 
 function tsSetFilter(k,v){
@@ -1073,4 +1256,116 @@ function tsRptSet(k,v){
   _tsRpt[k]=v; if(k!=='shown') _tsRpt.shown=300;
   if(k==='q') _tsRpt._focus=true;
   renderReportsTravelStatus();
+}
+
+/* ── ⚙️ Customise stages (travel): rename, re-icon, recolour, reorder (drag or ▲▼), hide, add and
+   remove the stages used by the Leads → Pipeline board and the 📌 Status Board. Saved in
+   flow_json.travelStages as the full ordered list [{key,label,icon,grp,outcome,hidden}].
+   Default stages keep their key, so leads in them are never touched; "won"/"lost" outcome of a
+   default stage is fixed (it drives the lead's Won/Lost pipeline Stage). Added stages get a
+   c_<slug> key and an outcome the admin picks. ── */
+let _tseList=[], _tseDrag=-1;
+function tsOpenStageEditor(){
+  tsInjectStyle();
+  _tseList=tsStageList(tsStageConfig()).map(s=>({...s}));
+  let m=$id('modalTsStages');
+  if(!m){
+    m=document.createElement('div');
+    m.className='modal'; m.id='modalTsStages'; m.style.width='640px'; m.style.maxWidth='calc(100vw - 24px)';
+    m.innerHTML=`<span class="modal-drag"></span>
+      <div class="modal-hd"><div class="modal-title">⚙️ Customise pipeline stages</div><button class="icon-btn" onclick="closeModal('modalTsStages')" aria-label="Close">✕</button></div>
+      <div class="modal-body">
+        <p class="tse-help">Used by the Pipeline board, the 📌 Status Board and every status picker. Drag <b>⠿</b> (or use ▲▼) to reorder, click the emoji or name to edit, pick a colour, and 👁 to hide a stage you don't use. Leads keep their stage when you rename it.</p>
+        <div class="tse-list" id="tseList"></div>
+        <div class="tse-add">
+          <input id="tseNewIcon" class="emo" placeholder="📌" maxlength="4" aria-label="New stage emoji" style="text-align:center">
+          <input id="tseNewLabel" placeholder="New stage name, e.g. Visa applied" maxlength="40" onkeydown="if(event.key==='Enter')tsStageAdd()" aria-label="New stage name">
+          <select id="tseNewOut" aria-label="New stage outcome"><option value="open">In progress</option><option value="won">Counts as won</option><option value="lost">Counts as lost</option></select>
+          <button class="btn btn-secondary btn-sm" style="white-space:nowrap" onclick="tsStageAdd()">+ Add stage</button>
+        </div>
+        <div class="tse-err" id="tseErr"></div>
+      </div>
+      <div style="display:flex;gap:8px;padding:14px 22px 18px;flex-wrap:wrap">
+        <button class="btn btn-primary" id="tseSave" onclick="tsStageSave()">Save stages</button>
+        <button class="btn btn-secondary" onclick="tsStageReset()">Reset to defaults</button>
+        <button class="btn btn-secondary" onclick="closeModal('modalTsStages')">Cancel</button>
+      </div>`;
+    document.body.appendChild(m);
+  }
+  $id('tseErr').textContent='';
+  tsStageRows();
+  if(typeof openModal==='function') openModal('modalTsStages'); else m.style.display='block';
+}
+function tsStageCount(key){ return (typeof allLeads!=='undefined'?allLeads:[]).filter(l=>tsStatusOf(l).key===key).length; }
+function tsStageRows(){
+  const el=$id('tseList'); if(!el) return;
+  const last=_tseList.length-1;
+  el.innerHTML=_tseList.map((s,i)=>{
+    const locked=TS_LOCKED.has(s.key), n=tsStageCount(s.key);
+    const out=s.outcome==='won'?'Won':s.outcome==='lost'?'Lost':'';
+    return `<div class="tse-row tsb-c-${s.grp}${s.hidden?' off':''}" draggable="true" data-i="${i}" ondragstart="tsStageDragStart(event,${i})" ondragover="tsStageDragOver(event,${i})" ondragleave="this.classList.remove('dropbefore')" ondrop="tsStageDrop(event,${i})" ondragend="tsStageDragEnd()">
+      <span class="tse-grip" title="Drag to reorder">⠿</span>
+      <span class="tse-arrows"><button title="Move up" ${i===0?'disabled':''} onclick="tsStageMove(${i},-1)">▲</button><button title="Move down" ${i===last?'disabled':''} onclick="tsStageMove(${i},1)">▼</button></span>
+      <input class="emo" value="${esc(s.icon)}" maxlength="4" aria-label="Emoji" oninput="_tseList[${i}].icon=this.value">
+      <input value="${esc(s.label)}" maxlength="40" aria-label="Stage name" oninput="_tseList[${i}].label=this.value">
+      <span class="tse-sw" role="group" aria-label="Colour">${TS_COLOURS.map(([g,gl])=>`<button type="button" class="tsb-c-${g}${s.grp===g?' on':''}" title="${gl}" aria-label="${gl}" aria-pressed="${s.grp===g}" onclick="tsStageSet(${i},'grp','${g}')"></button>`).join('')}</span>
+      <span class="tse-end">
+        ${out?`<span class="tse-out" title="Moving a lead here marks it ${out}">${out}</span>`:''}
+        ${n?`<span class="ts-meta" title="Leads in this stage now" style="margin:0 4px">${n}</span>`:''}
+        ${locked?'<span class="tse-ic" title="Always shown — the board uses this stage" style="cursor:default">🔒</span>':`<button class="tse-ic" title="${s.hidden?'Show this stage':'Hide this stage'}" onclick="tsStageSet(${i},'hidden',${!s.hidden})">${s.hidden?'🙈':'👁'}</button>`}
+        ${s.base?'':`<button class="tse-ic" title="Delete stage" onclick="tsStageRemove(${i})">🗑️</button>`}
+      </span>
+    </div>`;
+  }).join('');
+}
+function tsStageSet(i,k,v){ if(!_tseList[i]) return; _tseList[i][k]=v; tsStageRows(); }
+function tsStageMove(i,d){ const j=i+d; if(j<0||j>=_tseList.length) return; [_tseList[i],_tseList[j]]=[_tseList[j],_tseList[i]]; tsStageRows(); }
+function tsStageDragStart(e,i){ _tseDrag=i; try{ e.dataTransfer.effectAllowed='move'; e.dataTransfer.setData('text/plain',String(i)); }catch(x){} e.currentTarget.classList.add('drag'); }
+function tsStageDragOver(e,i){ if(_tseDrag<0) return; e.preventDefault(); e.currentTarget.classList.add('dropbefore'); }
+function tsStageDragEnd(){ _tseDrag=-1; document.querySelectorAll('.tse-row').forEach(r=>r.classList.remove('drag','dropbefore')); }
+function tsStageDrop(e,i){
+  e.preventDefault(); const from=_tseDrag; tsStageDragEnd();
+  if(from<0||from===i) return;
+  const [row]=_tseList.splice(from,1); _tseList.splice(from<i?i-1:i,0,row); tsStageRows();
+}
+function tsStageRemove(i){
+  const s=_tseList[i]; if(!s||s.base) return;
+  const n=tsStageCount(s.key);
+  if(n&&!confirm(`${n} lead(s) are in "${s.label}". Delete the stage anyway? Those leads go back to New inquiry / First call done until you move them.`)) return;
+  _tseList.splice(i,1); tsStageRows();
+}
+function tsStageAdd(){
+  const err=$id('tseErr'), inp=$id('tseNewLabel'), label=inp.value.trim().slice(0,40);
+  const slug=label.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'').slice(0,36);
+  if(!label){ err.textContent='Type a stage name.'; return; }
+  let key='c_'+(slug||'stage'), k=2; while(_tseList.some(s=>s.key===key)) key=`c_${(slug||'stage').slice(0,33)}_${k++}`;
+  if(_tseList.some(s=>s.label.trim().toLowerCase()===label.toLowerCase())){ err.textContent='A stage with that name already exists.'; return; }
+  const outcome=$id('tseNewOut').value||'open';
+  const row={key,label,icon:$id('tseNewIcon').value.trim().slice(0,4)||'📌',grp:outcome==='won'?'green':outcome==='lost'?'red':'blue',outcome,hidden:false,base:false};
+  // A new in-progress stage goes before the first won/lost stage; a won/lost one at the end of its group.
+  const at=outcome==='open'?_tseList.findIndex(s=>s.outcome!=='open'):(()=>{ let j=-1; _tseList.forEach((s,x)=>{ if(s.outcome===outcome) j=x; }); return j>=0?j+1:-1; })();
+  if(at>=0) _tseList.splice(at,0,row); else _tseList.push(row);
+  inp.value=''; $id('tseNewIcon').value=''; err.textContent=''; tsStageRows();
+  setTimeout(()=>{ const rows=document.querySelectorAll('.tse-row'); rows[at>=0?at:rows.length-1]?.scrollIntoView({block:'nearest'}); },0);
+}
+function tsStageReset(){
+  if(!confirm('Reset to the default travel stages? Stages you added are removed (their leads go back to New inquiry / First call done).')) return;
+  _tseList=tsStageList(null).map(s=>({...s})); tsStageRows();
+}
+async function tsStageSave(){
+  const err=$id('tseErr'), btn=$id('tseSave');
+  if(_tseList.some(s=>!String(s.label||'').trim())){ err.textContent='Every stage needs a name.'; return; }
+  const clean=_tseList.map(s=>({key:s.key,label:String(s.label).trim().slice(0,40),icon:String(s.icon||'').trim().slice(0,4)||'📌',grp:s.grp,outcome:s.outcome,hidden:!!s.hidden}));
+  btn.disabled=true; err.textContent='';
+  try{
+    let flow={}; try{ flow=JSON.parse(clientRecord?.flow_json||'{}')||{}; }catch(e){}
+    await patchClient({flow_json:JSON.stringify({...flow, travelStages:clean})});
+    tsSyncStages(true);
+    if(typeof closeModal==='function') closeModal('modalTsStages');
+    if(typeof showToast==='function') showToast('✓ Pipeline stages saved');
+    if($id('kanbanWrap')?.classList.contains('tsk-host')&&typeof renderKanban==='function') renderKanban();
+    if($id('tsBody')) renderTravelStatus();
+    if(typeof renderPipelineStagesSettings==='function') renderPipelineStagesSettings();
+  }catch(e){ err.textContent='Could not save: '+(e?.message||e); }
+  finally{ btn.disabled=false; }
 }

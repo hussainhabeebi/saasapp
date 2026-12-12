@@ -8423,7 +8423,8 @@ function pipelineStageSlug(label){
 /* ⚙️ Customise stages editor */
 let _plEdit=[];
 function openPipelineStagesEditor(){
-  if(pipelineUsesStatusBoard()){ alert('Travel pipelines use the 📌 Status Board stages — customise them there.'); return; }
+  // Travel: the board's stages are the 📌 Status Board's (travel-status.js) — its own editor.
+  if(pipelineUsesStatusBoard()){ if(typeof tsOpenStageEditor==='function') tsOpenStageEditor(); return; }
   const flowIds=Object.keys(getFlow().stages||{}).filter(k=>k!=='new'&&k!=='human_handover');
   const defs=pipelineStageDefs();
   _plEdit=pipelineStageIds().map(id=>{ const d=defs.find(s=>s.id===id); return {id, label:d?.label||stageLabel(id), bot:flowIds.includes(id)}; });
@@ -8516,7 +8517,11 @@ async function savePipelineStages(){
 // Settings → "Pipeline Stages" summary row.
 function renderPipelineStagesSettings(){
   const el=$id('pipelineStagesSummary'); if(!el) return;
-  const sec=$id('pipelineStagesSection'); if(sec) (sec.closest('.card')||sec).style.display=pipelineUsesStatusBoard()?'none':'';
+  if(pipelineUsesStatusBoard()&&typeof TS_STATUSES!=='undefined'){
+    if(typeof tsSyncStages==='function') tsSyncStages();
+    el.innerHTML=TS_STATUSES.map(s=>`<span class="seg-chip">${s[2]} ${esc(s[1])}</span>`).join(' ');
+    return;
+  }
   el.innerHTML=pipelineBoardStages().map(s=>`<span class="seg-chip">${esc(stageLabel(s))}</span>`).join(' ');
 }
 
@@ -27815,7 +27820,7 @@ async function deleteHospBooking(id){
 <script src="followup-pro-ui.js?v=1"></script>
 <script src="closing-mode-ui.js?v=1"></script>
 <script src="followup-v3-bulk.js?v=1"></script>
-<script src="travel-status.js?v=11"></script>
+<script src="travel-status.js?v=12"></script>
 <link rel="stylesheet" href="travel-kit.css?v=2">
 <script src="travel-kit.js?v=2"></script>
 <script src="travel-view.js?v=26"></script>
