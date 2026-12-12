@@ -333,6 +333,11 @@
     plane:svg('<path d="M2.5 13.5l19-7-2.5-2-6.5 2.5-6-3-2 1 4.5 4-4.5 1.8-2-1z"/><path d="M12 15v5M9.5 20h5"/>'),
     refresh:svg('<path d="M20 11a8 8 0 10-2.3 6.2"/><path d="M20 4v7h-7"/>'),
     menu:svg('<path d="M4 7h16M4 12h16M4 17h16"/>'),
+    collapse:svg('<path d="M11 6l-6 6 6 6M19 6l-6 6 6 6"/>'),
+    expand:svg('<path d="M13 6l6 6-6 6M5 6l6 6-6 6"/>'),
+    panel:svg('<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15"/>'),
+    focus:svg('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'),
+    unfocus:svg('<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>'),
     bot:svg('<rect x="4.5" y="8" width="15" height="11" rx="3"/><path d="M12 4.5V8"/><circle cx="9.3" cy="13.3" r="1.1"/><circle cx="14.7" cy="13.3" r="1.1"/>'),
   };
   const FOLDER_NAME={all:'All',mine:'My inbox',unassigned:'Unassigned',unread:'Unread',needs:'Needs you',pending:'Pending',snoozed:'Snoozed',resolved:'Resolved'};
@@ -356,6 +361,26 @@ html.tv4 #tvFolders{display:flex;flex-direction:column;min-height:0;overflow:aut
 #tvFolders .fd .n.hot{background:var(--wa);color:#fff;border-radius:10px;padding:0 6px;font-weight:600}
 #tvFolders .fd .n.red{background:#E11D48;color:#fff;border-radius:10px;padding:0 6px;font-weight:600}
 #tvFolders .sec{margin:14px 10px 4px;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:#94A3B8;font-weight:600}
+/* Folder column as an icon bar (« in its header; remembered on this PC) */
+html.tv4.tv-rail #app{grid-template-columns:60px minmax(300px,360px) minmax(0,1fr)!important}
+html.tv-rail #tvFolders{padding:8px 6px 16px;overflow-x:hidden}
+html.tv-rail #tvFolders .fh{flex-direction:column;gap:4px;padding:0 0 8px}
+html.tv-rail #tvFolders .fh b,html.tv-rail #tvFolders .fd .t{display:none}
+html.tv-rail #tvFolders .fd{justify-content:center;padding:9px 0;position:relative}
+html.tv-rail #tvFolders .fd .ic{width:auto}
+html.tv-rail #tvFolders .fd .n{position:absolute;top:1px;right:3px;font-size:9.5px;line-height:15px;min-width:15px;text-align:center;padding:0 4px}
+html.tv-rail #tvFolders .fd .n:not(.hot):not(.red){display:none}
+html.tv-rail #tvFolders .sec{font-size:0;height:1px;background:var(--line);margin:8px 6px;padding:0}
+#tvFolders .fh .rail{margin-left:auto}
+html.tv-rail #tvFolders .fh .rail{margin-left:0}
+/* Focus mode: only the conversation (header button or the \ key) */
+html.tv4.tv-focus #app{grid-template-columns:minmax(0,1fr)!important}
+html.tv4.tv-focus #tvFolders,html.tv4.tv-focus #sidebar,html.tv4.tv-focus .info-panel{display:none!important}
+html.tv4.tv-focus .main{padding-right:0!important}
+html.tv4.tv-focus .main .to-bottom{right:20px!important}
+.tv-hb{width:36px;height:36px;display:grid;place-items:center;border:0;background:none;border-radius:8px;color:#475569;flex:none;padding:0}
+.tv-hb:hover,.tv-hb.on{background:var(--wa-soft);color:var(--wa-dark)}
+html:not(.tv4) .tv-hb{display:none}
 #tvListHead{display:none}
 html.tv4 #tvListHead{display:flex;align-items:center;gap:6px;height:52px;padding:0 10px 0 12px;border-bottom:1px solid var(--line);background:#fff;flex:none}
 #tvListHead .seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
@@ -371,7 +396,6 @@ html.tv4 #tvListHead{display:flex;align-items:center;gap:6px;height:52px;padding
 #tvBotBar button:hover{background:var(--wa);color:#fff}
 html.tv4 .main:has(#infoPanel:not(.hidden)){padding-right:320px}
 html.tv4 .info-panel{top:0!important;width:320px;box-shadow:none;z-index:30}
-html.tv4 #infoClose{display:none}
 html.tv4 .main:has(#infoPanel:not(.hidden)) .to-bottom{right:340px}
 .tv-prof{display:flex;gap:12px;align-items:center;padding:16px;border-bottom:1px solid var(--line)}
 .tv-prof .av{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--wa);color:#fff;font-size:17px;font-weight:700;flex:none}
@@ -417,6 +441,7 @@ html.tv4 .main:has(#infoPanel:not(.hidden)) .to-bottom{right:340px}
       f.addEventListener('click',ev=>{
         const b=ev.target.closest('button'); if(!b) return;
         if(b.dataset.menu!==undefined){ if(typeof toParent==='function') toParent('menu'); return; }
+        if(b.dataset.rail!==undefined){ setRail(!railOn()); return; }
         if(b.dataset.k){ tvFilter=''; setFilterFn(); try{ if(customView) customView=null; }catch(_){} try{ setFilter(b.dataset.k); }catch(_){} }
         else if(b.dataset.view){ tvFilter=''; setFilterFn(); try{ applyView(+b.dataset.view); }catch(_){} }
         else if(b.dataset.s!==undefined){ tvFilter=tvFilter===b.dataset.s?'':b.dataset.s; setFilterFn(); try{ setFilter('all'); }catch(_){ try{ renderContacts(); }catch(__){} } }
@@ -428,9 +453,9 @@ html.tv4 .main:has(#infoPanel:not(.hidden)) .to-bottom{right:340px}
     let name='Travel chats'; try{ name=String(clientRecord?.business_name||'').trim()||clientRecord?.client_name||name; }catch(_){}
     // Counts that need someone get a filled badge; the rest stay quiet.
     const HOT={needs:'hot',unread:'hot',request:'hot',docs:'red',balance:'red',soon:'hot'};
-    const fd=(attr,ic,t,n,on,hot)=>`<button type="button" class="fd${on?' on':''}" ${attr}><span class="ic">${ic}</span><span class="t">${e(t)}</span><span class="n${hot&&+n>0?' '+hot:''}">${e(n)}</span></button>`;
+    const fd=(attr,ic,t,n,on,hot)=>`<button type="button" class="fd${on?' on':''}" ${attr} title="${e(t)}${n!==''&&n!==undefined?' · '+e(n):''}"><span class="ic">${ic}</span><span class="t">${e(t)}</span><span class="n${hot&&+n>0?' '+hot:''}">${e(n)}</span></button>`;
     const group=g=>FILTERS.filter(x=>x[3]===g).map(([k,l,fn])=>fd(`data-s="${k}"`,IC[k]||IC.view,l,all.filter(fn).length,tvFilter===k,HOT[k])).join('');
-    f.innerHTML=`<div class="fh">${typeof embedded!=='undefined'&&embedded?`<button type="button" class="ib" data-menu title="Menu" aria-label="Menu">${IC.menu}</button>`:''}<b title="${e(name)}">${e(name)}</b></div>`
+    f.innerHTML=`<div class="fh">${typeof embedded!=='undefined'&&embedded?`<button type="button" class="ib" data-menu title="Menu" aria-label="Menu">${IC.menu}</button>`:''}<b title="${e(name)}">${e(name)}</b><button type="button" class="ib rail" data-rail title="${railOn()?'Show folder names':'Collapse folders to icons'}" aria-label="${railOn()?'Show folder names':'Collapse folders to icons'}">${railOn()?IC.expand:IC.collapse}</button></div>`
       +pills.filter(p=>p.k).map(p=>fd(`data-k="${e(p.k)}"`,IC[p.k]||IC.all,p.name,p.n,p.on,HOT[p.k])).join('')
       +`<div class="sec">Sales pipeline</div>`+group('sales')
       +`<div class="sec">Operations</div>`+group('ops')
@@ -546,16 +571,58 @@ html.tv4 .main:has(#infoPanel:not(.hidden)) .to-bottom{right:340px}
     const w=function(){ const r=fn.apply(this,arguments); try{ after(); }catch(_){} return r; };
     w.__tv=true; window[name]=w;
   }
+  /* ── Layout on a PC: folder icon bar, contact panel, focus mode (kept per browser) ── */
+  const pref=(k,def)=>{ try{ const v=localStorage.getItem(k); return v===null?def:v==='1'; }catch(_){ return def; } };
+  const setPref=(k,on)=>{ try{ localStorage.setItem(k,on?'1':'0'); }catch(_){} };
+  // Folders as icons: remembered; first time, on by itself below 1400px wide.
+  const railOn=()=>pref('lv_tv_rail',innerWidth<1400);
+  function setRail(on){ setPref('lv_tv_rail',on); H.classList.toggle('tv-rail',on); paintFolders(); }
+  // Contact panel: Chats' own lv_chats_info choice (toggleInfo saves it); first time, open from 1600px.
+  const infoPref=()=>pref('lv_chats_info',innerWidth>=1600);
+  const focusOn=()=>H.classList.contains('tv-focus');
+  function setFocus(on){
+    let cur=null; try{ cur=current; }catch(_){}
+    if(on&&!cur){ try{ toast('Open a chat first'); }catch(_){} return; }
+    H.classList.toggle('tv-focus',!!on);
+    try{ sessionStorage.setItem('lv_tv_focus',on?'1':'0'); }catch(_){}
+    paintHeadBtns();
+  }
+  function paintHeadBtns(){
+    const acts=document.querySelector('#main .chat-top .chat-actions'); if(!acts) return;
+    let box=document.getElementById('tvHeadBtns');
+    if(!box){
+      box=document.createElement('span'); box.id='tvHeadBtns'; box.style.cssText='display:flex;align-items:center;gap:2px';
+      acts.insertBefore(box,acts.firstChild);
+      box.addEventListener('click',ev=>{
+        const b=ev.target.closest('button'); if(!b) return;
+        if(b.dataset.h==='focus') setFocus(!focusOn());
+        else if(b.dataset.h==='info'){ if(focusOn()) setFocus(false); try{ toggleInfo(); }catch(_){} paintHeadBtns(); }
+      });
+    }
+    const open=!document.getElementById('infoPanel')?.classList.contains('hidden')&&!focusOn(), f=focusOn();
+    box.innerHTML=`<button type="button" class="tv-hb${f?' on':''}" data-h="focus" title="${f?'Exit focus mode':'Focus mode — only this conversation'} (\\)" aria-label="${f?'Exit focus mode':'Focus mode'}" aria-pressed="${f}">${f?IC.unfocus:IC.focus}</button>`
+      +`<button type="button" class="tv-hb${open?' on':''}" data-h="info" title="${open?'Hide':'Show'} contact & trip panel" aria-label="${open?'Hide':'Show'} contact and trip panel" aria-pressed="${open}">${IC.panel}</button>`;
+  }
+  // \ toggles focus mode (not while typing).
+  document.addEventListener('keydown',ev=>{
+    if(ev.key!=='\\'||ev.ctrlKey||ev.metaKey||ev.altKey||!isWide()) return;
+    const t=ev.target; if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    ev.preventDefault(); setFocus(!focusOn());
+  });
   function setWide(){
     const on=WIDE.matches;
     H.classList.toggle('tv4',on);
-    if(on){ paintFolders(); paintListHead(); try{ if(typeof current!=='undefined'&&current) toggleInfo(true); }catch(_){} }
+    H.classList.toggle('tv-rail',on&&railOn());
+    if(!on) H.classList.remove('tv-focus');
+    if(on){ paintFolders(); paintListHead(); try{ if(typeof current!=='undefined'&&current) toggleInfo(infoPref()); }catch(_){} paintHeadBtns(); }
   }
 
   /* ── wiring ── */
   window.lvOnThread=lead=>{
     strip(lead); paintBotBar(); paintComposerMenu(lead);
-    if(isWide()){ try{ toggleInfo(true); }catch(_){} }
+    if(isWide()){ try{ toggleInfo(infoPref()); }catch(_){} }
+    try{ if(isWide()&&!focusOn()&&sessionStorage.getItem('lv_tv_focus')==='1') H.classList.add('tv-focus'); }catch(_){}
+    paintHeadBtns();
   };
   function repaint(){
     paintRow(); paintFolders();
@@ -564,7 +631,10 @@ html.tv4 .main:has(#infoPanel:not(.hidden)) .to-bottom{right:340px}
   }
   const ready=()=>{
     wrapGlobal('renderFilters',()=>{ paintFolders(); paintListHead(); });
-    wrapGlobal('renderHeaderCtl',paintBotBar);
+    wrapGlobal('renderHeaderCtl',()=>{ paintBotBar(); paintHeadBtns(); });
+    wrapGlobal('toggleInfo',paintHeadBtns);
+    // Closing the chat leaves focus mode, so the list is back.
+    wrapGlobal('closeConversation',()=>{ H.classList.remove('tv-focus'); });
     wrapGlobal('renderInfo',paintInfoExtras);
     setWide(); WIDE.addEventListener?.('change',setWide);
     paintRow(); load();

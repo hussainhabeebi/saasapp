@@ -101,6 +101,9 @@ test.describe('Chats for travel agencies (skin=travel)', () => {
     await page.locator('#list .contact', { hasText: 'Asha' }).click();
     await expect(page.locator('#tvBotBar')).toContainText('The bot is replying');
     const info = page.locator('#infoPanel');
+    // Below 1600px the contact panel starts closed; the header button opens it.
+    await expect(info).toBeHidden();
+    await page.locator('#tvHeadBtns [data-h="info"]').click();
     await expect(info).toBeVisible();
     await expect(info.locator('.tv-prof')).toContainText('Asha');
     await expect(info.locator('.tv-kv')).toContainText('Thailand');
@@ -112,6 +115,52 @@ test.describe('Chats for travel agencies (skin=travel)', () => {
     await page.locator('#tvMenu [data-m="note"]').click();
     await expect(page.locator('#noteMode')).toHaveClass(/active/);
     if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  });
+
+  test('PC layout: folders collapse to icons, the contact panel hides, focus mode shows only the chat — all remembered', async ({ page }) => {
+    await page.setViewportSize({ width: 1700, height: 900 });
+    await openChats(page);
+    const folders = page.locator('#tvFolders');
+    await expect(folders.locator('.fd[data-s="quoted"] .t')).toBeVisible();
+    // « collapses the folders to an icon bar; urgent counts stay as badges, names move to tooltips.
+    await folders.locator('[data-rail]').click();
+    await expect(page.locator('html')).toHaveClass(/tv-rail/);
+    await expect(folders.locator('.fd[data-s="quoted"] .t')).toBeHidden();
+    await expect(folders.locator('.fd[data-s="quoted"]')).toHaveAttribute('title', 'Quoted · 1');
+    await expect(folders.locator('.fd[data-s="docs"] .n')).toBeVisible();
+    expect(await folders.evaluate(el => el.getBoundingClientRect().width)).toBeLessThan(70);
+
+    // From 1600px the panel opens with the chat; the header button (or its ✕) closes it.
+    await page.locator('#list .contact', { hasText: 'Asha' }).click();
+    const info = page.locator('#infoPanel');
+    await expect(info).toBeVisible();
+    await page.locator('#tvHeadBtns [data-h="info"]').click();
+    await expect(info).toBeHidden();
+    await page.locator('#list .contact', { hasText: 'Murshid' }).click();
+    await expect(info).toBeHidden();                       // stays closed on the next chat
+
+    // Focus mode: only the conversation, by button or the \ key.
+    await page.locator('#tvHeadBtns [data-h="focus"]').click();
+    await expect(page.locator('html')).toHaveClass(/tv-focus/);
+    await expect(page.locator('#sidebar')).toBeHidden();
+    await expect(folders).toBeHidden();
+    const w = await page.locator('#main').evaluate(el => el.getBoundingClientRect().width);
+    expect(w).toBeGreaterThan(1600);
+    await page.keyboard.press('\\');
+    await expect(page.locator('html')).not.toHaveClass(/tv-focus/);
+    await expect(page.locator('#sidebar')).toBeVisible();
+    // Typing a backslash in the reply box doesn't switch modes.
+    await page.locator('#msg').fill('');
+    await page.locator('#msg').press('\\');
+    await expect(page.locator('html')).not.toHaveClass(/tv-focus/);
+
+    // Remembered: the next open still has icon folders and the panel closed.
+    await page.unroute('**/*');
+    await openChats(page);
+    await expect(page.locator('html')).toHaveClass(/tv-rail/);
+    await page.locator('#list .contact', { hasText: 'Asha' }).click();
+    await expect(page.locator('#infoPanel')).toBeHidden();
+    if (process.env.SHOT2) { await page.locator('#tvHeadBtns [data-h="focus"]').click(); await page.locator('#tvHeadBtns [data-h="focus"]').click(); await page.screenshot({ path: process.env.SHOT2 }); }
   });
 
   test('trips are kept on the PC: the next open paints them before the network answers, and reuses a fresh copy', async ({ page }) => {
