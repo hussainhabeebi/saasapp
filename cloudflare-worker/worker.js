@@ -48,6 +48,7 @@ ipInstallFetch();
 import {FV3_PROPOSAL_STAGE,FV3_MEETING_STAGE,fv3HandleRoute,fv3RunForAllClients,fv3IsEnabled,fv3OnInbound,fv3SaveSettings,fv3EnsureSchema,fv3GetSettings,fv3RunClient,fv3Schedule,fv3DeliveryStatus} from './followup-v3.js';
 import {cmHandleRoute,cmRunForAllClients,cmHandlePayRedirect,cmOnPaymentPaid,cmOnProposal,cmEngineLoad,cmEngineCustomerTurn,cmEnginePromptBlock,cmEngineGuard,cmEngineAfterTurn,cmLeadInClosing,cmActiveLeadIds,CM_LEAD_FIELDS} from './closing-mode.js';
 import {marHandleRoute,marRunDue,marPurchaseLabels,marHasPurchaseLabel,marAdCode,marCapiFunnelSettings,marPublicPixel} from './meta-ads-report.js';
+import {mcHandleRoute,mcRunDue} from './meta-ads-control.js';
 import {tmLeadLevel,tmChannelPerms,tmApplyChannelPerms,tmLeadWriteRefusal,TM_ROLE_KEYS,TM_MODULE_KEYS,TM_BULK_MAX,TM_EMAIL_RE,tmEmail,tmTeamEmails,tmJson,tmIsOwner,tmRoleOf,tmCanManage,tmIsOrphanAccount,tmEmailMessage,tmMemberView,tmMembers,tmApplyMemberUpdate,tmParseBulk,tmAuditText} from './team-admin.js';
 import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow,tfTemplateFlow,tfPackageInMessage,tfMatchTrigger,tfStart,tfAdvance,tfDirectAnswer,tfBuildAiPrompt,tfParseAiReply,tfApplyTurn,tfStepQuestion,tfStepLabel,tfQuestionRows,tfQualAnswers,tfIsContinue,tfIsCancel,tfWantsHuman} from './travel-flows.js';
 import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsrSettings,dsrNormalizeSettings,dsrSettingsPatch,dsrMatch,dsrMatchAll,dsrRotationKey,dsrPickRoundRobin,dsrDestinationLabel,dsrCustomerText,dsrChatButton,dsrStaffAlertParams,dsrStaffAlertText,dsrCustomerTemplateParams,dsrNoteText,dsrStaffLocations,dsrLocationAllowed} from './dest-staff-routing.js';
@@ -58139,6 +58140,7 @@ export default {
       else if(url.pathname.startsWith('/bp-voice/')){ res=await handleBpVoiceRoute(request, env, url); }
       else if(url.pathname.startsWith('/bq-corrections/')){ res=await handleBqCorrectionsRoute(request, env, url); }
       else if(url.pathname.startsWith('/meta/ads-report/')){ res=await marHandleRoute(request, env, META_ADS_REPORT_DEPS, url); }
+      else if(url.pathname.startsWith('/meta/ads-control/')){ res=await mcHandleRoute(request, env, META_ADS_REPORT_DEPS, url); }
       else if(url.pathname==='/re/init' && request.method==='GET'){ res=await handleReInit(request, env); }
       else if(url.pathname==='/re/webhook/lead' && request.method==='POST'){ res=await handleReLeadWebhook(request, env); }
       else if(url.pathname==='/re/leads' && request.method==='POST'){ res=await handleReLeadCreate(request, env); }
@@ -58504,6 +58506,9 @@ export default {
       // Reports → 💸 Ads ROI — each account's morning spend sync, monthly expense post and daily
       // summary/alerts, a few accounts per tick from 01:00 UTC. See marRunDue.
       ctx.waitUntil(marRunDue(env, META_ADS_REPORT_DEPS).catch(e=>reportOpsError(env, 'ads report daily run', e)));
+      // Insights → 🎯 Meta Ads — dayparting, monthly limit / pacing, self-applying rules and their
+      // reviews, daily segment audiences. Only accounts with one of them on. See meta-ads-control.js.
+      ctx.waitUntil(mcRunDue(env, META_ADS_REPORT_DEPS).catch(e=>reportOpsError(env, 'meta ads control tick', e)));
       // ⚡ Fast Leads (Integrations) — first copy, NocoDB → D1 catch-up, outbox → NocoDB. Only clients
       // who switched it on; nothing at all otherwise. See leads-d1.js.
       // Fast Leads for every account — a few more each tick (ldAutoEnableStep), skipped while
