@@ -483,7 +483,7 @@ async function renderChatStyle(){
 <div id="mtnEditBody">${mtnEditHtml()}</div></details>
 <div class="formgrid" style="margin-top:10px"><div class="field span2"><label>Agency name in messages</label><input maxlength="60" placeholder="Leave empty to use your business name" value="${esc(fly.agency)}" oninput="flySet('agency',this.value)"></div></div>
 <h4 style="margin:14px 0 4px">📄 Itineraries</h4>
-<p class="sub">Paste the day-wise itinerary for each package; the <b>title</b> above each box goes in bold on top of it (change it as you like, or leave it empty for none). It is sent <b>at the end of the chat, always in Malayalam</b>: write it in Malayalam to send it exactly as typed; one written in English is translated to Malayalam before it goes. A package with no itinerary here gets none — your team shares it.</p>
+<p class="sub">Paste the day-wise itinerary for each package. The <b>✏️ title</b> above each box is sent in bold on top of it — click it to change it, or untick <b>Show on top</b> when the itinerary already starts with its own heading. It is sent <b>at the end of the chat, always in Malayalam</b>: write it in Malayalam to send it exactly as typed; one written in English is translated to Malayalam before it goes. A package with no itinerary here gets none — your team shares it.</p>
 <div id="mtnItins">${mtnItinsHtml()}</div>
 <button type="button" class="btn sm" id="mtnItinAdd" style="margin-top:6px" onclick="mtnItinAdd()">➕ Add itinerary for another package</button></div>
 <div class="card" id="airOpts" style="${fly.style==='airindia'?'':'display:none'}"><h3>✈️ Airindia</h3>
@@ -625,18 +625,26 @@ function mtnItinBuiltin(){const p=fly?.kmc?.packages;return p&&p.length?p.map(x=
 function mtnItinsFrom(list){
   const rows=Array.isArray(list)?list.filter(x=>x&&typeof x==='object'):[];
   const builtin=mtnItinBuiltin();
-  // A KMC box's title starts as the package name until it is changed; null = never saved.
-  const out=builtin.map(b=>{const r=rows.find(x=>x.key===b.key)||{};return {key:b.key,name:b.name,title:String(r.title||(r.text?'':b.name)),text:String(r.text||'')}});
-  for(const r of rows)if(!r.key)out.push({key:'',name:String(r.name||''),title:String(r.title||''),text:String(r.text||'')});
+  // Each box's heading is its editable title: the saved title, else the package name. "Show on top"
+  // is on when a title was saved or the box is new; off for an itinerary saved without one (it
+  // may carry its own heading line).
+  const row=(r,key,name)=>({key,name,title:String(r.title||name||''),show:r.show!=null?!!r.show:(!!r.title||!r.text),text:String(r.text||'')});
+  const out=builtin.map(b=>row(rows.find(x=>x.key===b.key)||{},b.key,b.name));
+  for(const r of rows)if(!r.key)out.push(row(r,'',String(r.name||'')));
   return out;
 }
 function mtnItinsHtml(){
-  return (fly.itins||[]).map((r,i)=>`<div class="field mtnItin" style="margin-top:12px">${r.key?`<label>📦 ${esc(r.name)}</label>`:`<label>📦 Package</label><div style="display:flex;gap:6px;align-items:center"><input class="mtnItinName" maxlength="80" placeholder="Package name (as in your packages)" value="${esc(r.name)}" oninput="mtnItinSet(${i},'name',this.value)" style="flex:1"><button type="button" class="btn sm" title="Remove" onclick="mtnItinDel(${i})">✕</button></div>`}<input class="mtnItinTitle" maxlength="120" placeholder="Title on top of the itinerary (optional) — e.g. കാശ്മീർ ഗ്രൂപ്പ് ടൂർ 2027" title="Title — sent in bold on top of the itinerary; leave empty for none" value="${esc(r.title||'')}" oninput="mtnItinSet(${i},'title',this.value)" style="margin:6px 0;font-weight:700"><textarea class="mtnItinText" rows="5" maxlength="8000" placeholder="ദിവസം 1 – ...\nദിവസം 2 – ..." oninput="mtnItinSet(${i},'text',this.value)">${esc(r.text)}</textarea></div>`).join('');
+  return (fly.itins||[]).map((r,i)=>`<div class="mtnItin wmitem" style="margin-top:12px">
+${r.key?'':`<div class="field"><label>📦 Package</label><div style="display:flex;gap:6px;align-items:center"><input class="mtnItinName" maxlength="80" placeholder="Package name (as in your packages)" value="${esc(r.name)}" oninput="mtnItinSet(${i},'name',this.value)" style="flex:1"><button type="button" class="btn sm" title="Remove" onclick="mtnItinDel(${i})">✕</button></div></div>`}
+<div style="display:flex;gap:8px;align-items:center;margin-top:${r.key?'0':'8px'}"><span title="Title — sent in bold on top of the itinerary">✏️</span><input class="mtnItinTitle" maxlength="120" placeholder="Title (sent in bold on top)" value="${esc(r.title||'')}" oninput="mtnItinSet(${i},'title',this.value)" style="flex:1;font-weight:800;font-size:15px;border:1px solid var(--line);border-radius:8px;padding:9px 10px;${r.show?'':'opacity:.55'}">
+<label class="wmtoggle" style="font-size:12px;white-space:nowrap" title="Send this title in bold on top of the itinerary"><input type="checkbox" class="mtnItinShow" ${r.show?'checked':''} onchange="mtnItinSet(${i},'show',this.checked)"> Show on top</label></div>
+${r.key?`<div class="sub" style="margin:4px 0 0 26px">📦 Package: ${esc(r.name)}</div>`:''}
+<div class="field" style="margin-top:6px"><textarea class="mtnItinText" rows="5" maxlength="8000" placeholder="ദിവസം 1 – ...\nദിവസം 2 – ..." oninput="mtnItinSet(${i},'text',this.value)">${esc(r.text)}</textarea></div></div>`).join('');
 }
 // "Kerala Mountaineering Club" → "KMC" (as the worker's mtnTeamName).
 function mtnTeam(a){const w=String(a||'Mountaineers').split(/\s+/).filter(x=>/\p{L}/u.test(x)&&!/^(of|and|the|&)$/i.test(x));return w.length>1?w.map(x=>x[0].toUpperCase()).join(''):(w[0]||'Mountaineers')}
 // Packages added / removed / renamed in the editor: the itinerary boxes follow, keeping what is typed.
-function mtnItinSync(){fly.itins=mtnItinsFrom((fly.itins||[]).map(r=>({key:r.key,name:r.name,title:r.title,text:r.text})));mtnItinRedraw()}
+function mtnItinSync(){fly.itins=mtnItinsFrom((fly.itins||[]).map(r=>({key:r.key,name:r.name,title:r.title,show:r.show,text:r.text})));mtnItinRedraw()}
 // ── ✏️ Edit KMC knowledge, packages & final message (lt_mtn_kmc) ──
 // Shown filled with what the bot uses now (your edits, else KMC's built-in ones from
 // /live-travel/mountaineers-defaults). Only what differs from the built-in style is saved, so later
@@ -716,10 +724,19 @@ function mtnKmcBody(){
     upgrades:same({delhi:k.upgrades.delhi,full:k.upgrades.full},{delhi:d.upgrades.delhi,full:d.upgrades.full})?null:k.upgrades,handover};
 }
 function mtnItinRedraw(){const el=$('mtnItins');if(el)el.innerHTML=mtnItinsHtml()}
-function mtnItinSet(i,k,v){if(fly.itins&&fly.itins[i])fly.itins[i][k]=v}
-function mtnItinAdd(){(fly.itins=fly.itins||[]).push({key:'',name:'',title:'',text:''});mtnItinRedraw()}
+function mtnItinSet(i,k,v){
+  const r=fly.itins&&fly.itins[i];if(!r)return;
+  const box=document.querySelectorAll('#mtnItins .mtnItin')[i],title=box?.querySelector('.mtnItinTitle'),show=box?.querySelector('.mtnItinShow');
+  // An extra package's title follows its name until the title is changed on its own.
+  if(k==='name'&&(!r.title||r.title===r.name)){r.title=v;if(title)title.value=v}
+  r[k]=v;
+  if(k==='title'&&!r.show){r.show=true;if(show)show.checked=true}
+  if(title)title.style.opacity=r.show?'1':'.55';
+}
+function mtnItinAdd(){(fly.itins=fly.itins||[]).push({key:'',name:'',title:'',show:true,text:''});mtnItinRedraw()}
 function mtnItinDel(i){fly.itins.splice(i,1);mtnItinRedraw()}
-function mtnItinsBody(){return (fly.itins||[]).map(r=>({key:r.key||'',name:String(r.name||'').trim(),title:String(r.title||'').trim(),text:String(r.text||'').trim()})).filter(r=>r.text&&(r.key||r.name)).slice(0,12)}
+// "Show on top" off = no title; on with the box emptied = the package name.
+function mtnItinsBody(){return (fly.itins||[]).map(r=>({key:r.key||'',name:String(r.name||'').trim(),title:r.show?(String(r.title||'').trim()||String(r.name||'').trim()):'',text:String(r.text||'').trim()})).filter(r=>r.text&&(r.key||r.name)).slice(0,12)}
 function flySet(k,v){fly[k]=v;if(k==='style'){const o=$('flyOpts');if(o){o.style.opacity=v==='flyindo'?'1':'.55';o.style.display=v==='greeting'||v==='resorts_v1'||v==='airindia'||v==='mountaineers'?'none':''}const m=$('mtnOpts');if(m)m.style.display=v==='mountaineers'?'':'none';const g=$('greetOpts');if(g)g.style.display=v==='greeting'?'':'none';const r=$('rv1Opts');if(r)r.style.display=v==='resorts_v1'?'':'none';const a=$('airOpts');if(a)a.style.display=v==='airindia'?'':'none';if(v==='airindia'){airFormCheck(false);airReportLoad();airPartnersLoad();}const t=$('flyPreviewTitle');if(t)t.textContent='Preview · '+flyStyleLabel(v)}flyPreview()}
 // Same text as greetingOnlyText in the worker (flyindo-flow.js).
 function greetDefault(agency){return `Hello! 👋 Welcome to *${agency}*!\nWe're happy to help you plan your next trip. 🌍\n\nWhere would you like to travel today?\n\nOur travel consultant will reply to you shortly. 😊`}
