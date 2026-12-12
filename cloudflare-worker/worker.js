@@ -70,7 +70,9 @@ import {upOn} from './umrah-pro.js';
 import {TCRM_APP_SENDER,travelCrmOn,travelCrmTripsOn,travelCrmNumbers,travelCrmTripStatusProcessClient,travelCrmProcessEchoes,travelCrmSettingsView,travelCrmSettingsPatch,travelCrmDetect,travelCrmMergeDetection,travelCrmDetectHistory,travelCrmParseTrips} from './travel-crm.js';
 import {taAiItinerary} from './travel-ai-itinerary.js';
 import {hospAiList,HOSP_AI_BROCHURE_MAX,hospAiAgencyPriceHint,hospAiBrochurePhotoList,hospAiBrochurePdfName,hospAiPrice,hospAiPriceLine,hospAiPriceHint,HOSP_AI_PRICE_FOOTNOTE,hospAiParseId,hospAiAgencyProperty,hospAiAgencyRooms,hospAiItinerary,hospAiNights,hospAiDate,hospAiCheckOut,hospAiPhotos,hospAiStayPkg,hospAiStayFacts,hospAiPdfName,HOSP_AI_FOOTNOTE} from './hospitality-ai-itinerary.js';
-import {PC_IMAGE_FIELDS,PC_MEDIA_RESEND_WINDOW_MS,pcVideoLinkText,pcIsOn,pcCleanItem,pcPhotos,pcFindItemsInText,pcItemCard,pcItemCardMessages,pcItemSummary,pcWantsDetails,pcShortReply,PC_SHORT_REPLY_RULE,pcMediaPlan,pcContextBlock,pcTranscript,pcSelection,pcProposalDraft,pcCleanProposal,pcProposalTotals,pcProposalPdfName,pcBuildProposalPdf,pcCleanCustomer,pcProposalStatus,pcProposalRef,pcProposalValidUntil,PC_PROPOSAL_STATUSES,PC_PROPOSAL_TEMPLATE,pcProposalTemplateParams,pcProposalTemplateText,pcShareToken,pcIsPreviewBot} from './product-catalog.js';
+import {PCA_MAX_ITEMS,PCA_RESEND_WINDOW_MS,pcaWantsProposal,pcaMarket,pcaLanguage,pcaPriceText,pcaPrompt,pcaParseAi,pcaAssemble,pcaBuildPdf,pcaShaper,pcaPdfName,pcaPickItems,pcaItemsKey,pcaCaption} from './pc-auto-proposal.js';
+import {psLoadHarfBuzz} from './pdf-shaper.js';
+import {PC_IMAGE_FIELDS,PC_MEDIA_RESEND_WINDOW_MS,pcPrice,pcCurrency,pcVideoLinkText,pcIsOn,pcCleanItem,pcPhotos,pcFindItemsInText,pcItemCard,pcItemCardMessages,pcItemSummary,pcWantsDetails,pcShortReply,PC_SHORT_REPLY_RULE,pcMediaPlan,pcContextBlock,pcTranscript,pcSelection,pcProposalDraft,pcCleanProposal,pcProposalTotals,pcProposalPdfName,pcBuildProposalPdf,pcCleanCustomer,pcProposalStatus,pcProposalRef,pcProposalValidUntil,PC_PROPOSAL_STATUSES,PC_PROPOSAL_TEMPLATE,pcProposalTemplateParams,pcProposalTemplateText,pcShareToken,pcIsPreviewBot} from './product-catalog.js';
 import {ppIsOn,PP_DOC_TYPES,PP_MAX_DOCS,ppCleanProfile,ppCleanDocument,ppDocStatus,ppRemindersDue,ppTravelCheck,ppNextOccurrence,ppAge,ppMask,ppFullName,ppPhoneKey,ppToday,ppDaysBetween,ppReminderMessage,ppDigestHtml} from './passenger-profiles.js';
 import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource,bcFindInventedContact,bcStripInvented,bcCorrection,bcContactCard,bcLogoForPages,bcLogoForPdf,bcIsContactRequest,bcContactAskOnly,bcContactReply} from './business-contacts.js';
 import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
@@ -28905,6 +28907,10 @@ async function pcEnsureSchema(env){
   await env.DB.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS idx_pc_proposals_token ON pc_proposals(share_token)`).run().catch(()=>null);
   // The account's "proposal link" WhatsApp template (PC_PROPOSAL_TEMPLATE) and its Meta status.
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS pc_settings (client_id INTEGER PRIMARY KEY, tpl_name TEXT, tpl_lang TEXT, tpl_status TEXT, tpl_reason TEXT, tpl_checked_at TEXT)`).run().catch(()=>null);
+  // Auto proposal (pc-auto-proposal.js): on unless the account turned it off (NULL = on), and the
+  // per-lead claim that keeps the same items from going to the same lead twice within a day.
+  await env.DB.prepare(`ALTER TABLE pc_settings ADD COLUMN auto_proposal INTEGER`).run().catch(()=>null);
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS pc_auto_sent (lead_id INTEGER NOT NULL, items_key TEXT NOT NULL, sent_at TEXT NOT NULL, PRIMARY KEY (lead_id, items_key))`).run().catch(()=>null);
   _pcSchemaEnsured.add(env.DB);
 }
 async function pcItemsFor(env,clientId,{activeOnly=false}={}){
@@ -29015,6 +29021,119 @@ async function pcRenderProposalPdf(env,c,proposal,{customer='',ref='',now=new Da
     ...proposal.items.map(r=>{const u=pcPhotos(byId.get(r.id))[0];return u?hospChatPdfImage(env,u):null;})]);
   const images=new Map(proposal.items.map((r,i)=>[r.id,imgs[i]]).filter(([,img])=>img));
   return pcBuildProposalPdf(proposal,{...lh,customer,logo,images,ref,now});
+}
+// A stored proposal (pc_proposals.proposal_json) → its PDF: the bot's auto proposal (4 pages, in
+// the customer's language and currency) or one an agent sent from Chats → 📑 AI Proposal.
+async function pcRenderStoredProposalPdf(env,c,proposal,{ref='',now=new Date()}={}){
+  if(proposal?.auto) return pcaRenderPdf(env,c,proposal,{now});
+  return pcRenderProposalPdf(env,c,pcCleanProposal(proposal,await pcItemsFor(env,c.Id)),{ref,now});
+}
+
+/* ── Auto proposal (pc-auto-proposal.js) ──────────────────────────────────────────────────────── */
+// HarfBuzz + the Noto fonts, loaded on the first Malayalam / Hindi / Tamil PDF of an isolate.
+let _pcaAssets=null;
+async function pcaShaperFor(lang){
+  if(lang==='en') return pcaShaper('en');
+  if(!_pcaAssets) _pcaAssets=import('./pdf-shaper-assets.js').then(m=>m.default).catch(e=>{ _pcaAssets=null; throw e; });
+  const assets=await _pcaAssets;
+  return pcaShaper(lang,{hb:await psLoadHarfBuzz(assets.wasm),fonts:assets.fonts});
+}
+async function pcaRenderPdf(env,c,p,{now=new Date()}={}){
+  const lh=await pcLetterhead(env,c);
+  const items=await pcItemsFor(env,c.Id);const byId=new Map(items.map(i=>[String(i.id),i]));
+  const [logo,...imgs]=await Promise.all([lh.logoUrl?hospChatPdfImage(env,lh.logoUrl):null,
+    ...p.items.map(r=>{const u=pcPhotos(byId.get(r.id))[0];return u?hospChatPdfImage(env,u):null;})]);
+  const images=new Map(p.items.map((r,i)=>[r.id,imgs[i]]).filter(([,img])=>img));
+  const shaper=await pcaShaperFor(p.lang);
+  return pcaBuildPdf(p,{...lh,shaper,logo,images,now});
+}
+async function pcAutoProposalOn(env,cid){
+  await pcEnsureSchema(env);
+  const row=await env.DB.prepare(`SELECT auto_proposal FROM pc_settings WHERE client_id=?`).bind(Number(cid)).first().catch(()=>null);
+  return !(row&&row.auto_proposal!==null&&Number(row.auto_proposal)===0);
+}
+// GET/PUT /catalog/settings {auto_proposal} — Products & Services → "Auto proposal".
+async function handleCatalogSettings(request,env){
+  const {res,payload}=await pcSessionClient(request,env);
+  if(res) return res;
+  const cid=Number(payload.cid);
+  if(request.method==='PUT'){
+    const b=await request.json().catch(()=>({}));
+    const on=b?.auto_proposal===false||b?.auto_proposal===0?0:1;
+    await env.DB.prepare(`INSERT INTO pc_settings (client_id,auto_proposal) VALUES (?,?) ON CONFLICT(client_id) DO UPDATE SET auto_proposal=excluded.auto_proposal`).bind(cid,on).run();
+  }
+  return json({auto_proposal:await pcAutoProposalOn(env,cid)});
+}
+// The AI's words for an auto proposal, capped so a slow model can't hold up the chat; null on any
+// failure (the proposal then goes in English from the catalogue's own text).
+const PCA_AI_TIMEOUT_MS=25000;
+async function pcaAiWords(env,c,opts){
+  try{
+    const {system,user}=pcaPrompt(opts);
+    const gen=taAiItineraryGenerator(env,c,'pc-auto-proposal');
+    const out=await Promise.race([gen(system,user),new Promise(r=>setTimeout(()=>r({error:'timeout'}),PCA_AI_TIMEOUT_MS))]);
+    if(!out||typeof out!=='string') return null;
+    return pcaParseAi(out,{lang:opts.lang});
+  }catch(e){ return null; }
+}
+// Builds and sends the auto proposal for `pick` (catalogue rows) into the chat. → true when sent.
+async function pcaSendAutoProposal(env,c,clientId,convId,leadId,pick,{phone='',userText='',classifierLang=''}={}){
+  const key=pcaItemsKey(pick);
+  const now=new Date(),cutoff=new Date(now.getTime()-PCA_RESEND_WINDOW_MS).toISOString();
+  // Claim first, so a webhook redelivery (or the same question twice) can't send it twice in a day.
+  const claim=await env.DB.prepare(`INSERT INTO pc_auto_sent (lead_id,items_key,sent_at) VALUES (?,?,?) ON CONFLICT(lead_id,items_key) DO UPDATE SET sent_at=excluded.sent_at WHERE pc_auto_sent.sent_at<?`)
+    .bind(Number(leadId),key,now.toISOString(),cutoff).run().catch(()=>null);
+  if(!(claim?.meta?.changes>0)) return false;
+  const unclaim=()=>env.DB.prepare(`DELETE FROM pc_auto_sent WHERE lead_id=? AND items_key=?`).bind(Number(leadId),key).run().catch(()=>{});
+  try{
+    const lr=await ncFetch(env,`api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${Number(leadId)}`);
+    const lead=lr.ok?await lr.json().catch(()=>null):null;
+    const ph=String(phone||lead?.Phone||'');
+    const {market,currency}=pcaMarket(ph);
+    const {results:rows}=await env.DB.prepare(`SELECT role, content FROM lead_messages WHERE lead_id=? ORDER BY ts DESC LIMIT 40`).bind(Number(leadId)).all().catch(()=>({results:[]}));
+    const prevUser=(rows||[]).filter(r=>r.role==='user').map(r=>String(r.content||'')).filter(t=>t.trim()&&t.trim()!==String(userText).trim()).slice(0,3);
+    const lang=pcaLanguage({market,texts:[userText,...prevUser],classifierLang});
+    // Rates only when a price has to change currency (an INR catalogue to an Indian customer needs none).
+    const needFx=pick.some(i=>pcPrice(i.price)!==null&&pcCurrency(i.currency)!==currency);
+    const fx=needFx?await ltFxRates(env).catch(()=>null):null;
+    const selection=pick.slice(0,PCA_MAX_ITEMS).map(item=>({item,qty:1}));
+    const customer=String(lead?.Name||'').trim();
+    const business=String(c.quote_header_title||c.client_name||'').trim();
+    const ai=await pcaAiWords(env,c,{business,customer,lang,selection,transcript:pcTranscript((rows||[]).slice().reverse())});
+    const seq=await env.DB.prepare(`SELECT COUNT(*) AS n FROM pc_proposals WHERE client_id=?`).bind(Number(clientId)).first().catch(()=>null);
+    const ref=pcProposalRef((Number(seq?.n)||0)+1,now);
+    const p=pcaAssemble({selection,ai,lang,currency,rates:fx?.rates||null,customer:{name:customer,phone:/^ig:/i.test(ph)?'':ph},business,now,ref});
+    const bytes=await pcaRenderPdf(env,c,p,{now});
+    const name=pcaPdfName(p);
+    const token=pcShareToken();
+    if(env.ECOM_CATEGORY_MEDIA) await env.ECOM_CATEGORY_MEDIA.put(`proposals/${token}.pdf`,bytes,{httpMetadata:{contentType:'application/pdf'},customMetadata:{name}})
+      .catch(e=>reportOpsError(env,'Auto proposal — PDF store failed',e,{clientId,leadId}));
+    const content=pcaCaption(p);
+    const fd=new FormData();
+    fd.append('content',content); fd.append('message_type','outgoing'); fd.append('private','false');
+    fd.append('attachments[]',new Blob([bytes],{type:'application/pdf'}),name);
+    const r=await hospChatPost(c,convId,fd);
+    if(!r.ok){ await unclaim(); await reportOpsError(env,'Auto proposal — send failed',new Error('HTTP '+r.status),{clientId,leadId}).catch(()=>{}); return false; }
+    const data=await r.json().catch(()=>({}));
+    const sent=data?.attachments?.[0]||{};
+    const pdfUrl=String(sent.data_url||sent.file_url||'');
+    await d1InsertLeadMessage(env,leadId,clientId,{role:'assistant',content,ts:now.toISOString(),sender_type:'bot',
+      attachment:{kind:'document',type:'application/pdf',name,size:bytes.length||0,url:pdfUrl,...(data?.id?{cw_id:Number(data.id)}:{})}}).catch(()=>{});
+    // Logged with the agents' proposals (Dashboard → 📑 Proposals), sent_by "bot".
+    const totals=pcProposalTotals(p);
+    const sentAt=now.toISOString();
+    await env.DB.prepare(`INSERT INTO pc_proposals (client_id,lead_id,title,total,currency,items_json,pdf_name,sent_by,sent_at,ref,customer_json,proposal_json,pdf_url,valid_until,status,status_at,share_token,sent_via) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .bind(Number(clientId),Number(leadId),p.title,totals.priced?totals.total:null,totals.currency,
+        JSON.stringify(p.items.map(x=>({id:x.id,name:x.name,qty:x.qty,unit_price:x.unit_price}))),name,'bot',sentAt,
+        ref,JSON.stringify(p.customer),JSON.stringify(p),pdfUrl,new Date(now.getTime()+p.valid_days*864e5).toISOString(),'sent',sentAt,token,'bot').run()
+      .catch(e=>reportOpsError(env,'Auto proposal — log failed',e,{clientId,leadId}));
+    if(lead) await pcMarkProposalSent(env,clientId,lead,{at:sentAt,total:totals.priced?totals.total:null,title:p.title||'',currency:totals.currency||''}).catch(()=>{});
+    return true;
+  }catch(e){
+    await unclaim();
+    await reportOpsError(env,'Auto proposal — build failed',e,{clientId,leadId}).catch(()=>{});
+    return false;
+  }
 }
 // POST /catalog/chat-proposal/send {lead_id, proposal, caption?, send_photos?, window_closed?}
 // Inside the 24-hour window: the item photos (optional, the first photo of up to 3 items) and the
@@ -29192,7 +29311,7 @@ async function handleProposalPublicPdf(request,env,token){
   const c=proposal?await getClientById(env,row.client_id).catch(()=>null):null;
   if(!c) return new Response('This proposal is no longer available.',{status:410,headers:{'Content-Type':'text/plain; charset=utf-8'}});
   try{
-    const bytes=await pcRenderProposalPdf(env,c,pcCleanProposal(proposal,await pcItemsFor(env,row.client_id)),{ref:row.ref||'',now:new Date(row.sent_at)});
+    const bytes=await pcRenderStoredProposalPdf(env,c,proposal,{ref:row.ref||'',now:new Date(row.sent_at)});
     return new Response(request.method==='HEAD'?null:bytes,{headers});
   }catch(e){ await reportOpsError(env,'Proposal link — PDF rebuild failed',e,{clientId:row.client_id}).catch(()=>{}); return new Response('Could not open this proposal right now.',{status:500}); }
 }
@@ -29269,9 +29388,8 @@ async function handleCatalogProposals(request,env){
     const proposal=pcJsonOr(row.proposal_json,null);
     if(!proposal){ return row.pdf_url?json({url:row.pdf_url}):json({error:'This proposal was sent before PDFs were kept — open it from the chat.'},404); }
     try{
-      const clean=pcCleanProposal(proposal,await pcItemsFor(env,cid));
-      if(!clean.items.length&&row.pdf_url) return json({url:row.pdf_url});
-      const bytes=await pcRenderProposalPdf(env,c,clean,{ref:row.ref||'',now:new Date(row.sent_at)});
+      if(!proposal.auto&&!pcCleanProposal(proposal,await pcItemsFor(env,cid)).items.length&&row.pdf_url) return json({url:row.pdf_url});
+      const bytes=await pcRenderStoredProposalPdf(env,c,proposal,{ref:row.ref||'',now:new Date(row.sent_at)});
       return new Response(bytes,{headers:{'Content-Type':'application/pdf','Content-Disposition':`inline; filename="${String(row.pdf_name||'Proposal.pdf').replace(/[^\w.-]/g,'_')}"`}});
     }catch(e){ await reportOpsError(env,'Proposals — PDF rebuild failed',e,{clientId:cid}).catch(()=>{}); return json({error:'Could not build the PDF'},500); }
   }
@@ -29304,10 +29422,33 @@ async function handleCatalogProposals(request,env){
 // Bot: the customer named a catalogue item → a short summary (the full details card only when they
 // ask for details), then photos, voice note and brochure, at most once per (lead, item) per PC_MEDIA_RESEND_WINDOW_MS. Items with auto-send off
 // are only answered from the AI context.
-async function engineMaybeSendCatalogItems(env,c,clientId,convId,leadId,userText){
+// Auto proposal (on unless the account turned it off): when the customer asks for a price or
+// details, a customised 4-page proposal PDF — their currency, their language — goes instead
+// (pcaSendAutoProposal), and the brochure PDF attached to an item is never sent.
+async function engineMaybeSendCatalogItems(env,c,clientId,convId,leadId,userText,{phone='',classifierLang='',lastReply=''}={}){
   if(!pcIsOn(c)||!userText||!leadId||!convId) return;
   if(!c.chatwoot_base||!c.chatwoot_account_id||!c.chatwoot_token) return;
   try{
+    const autoOn=await pcAutoProposalOn(env,clientId);
+    if(autoOn&&pcaWantsProposal(userText,{lastReply})){
+      const all=await pcItemsFor(env,clientId,{activeOnly:true});
+      const namedAll=pcFindItemsInText(all,userText,{max:PCA_MAX_ITEMS});
+      let lastShownId=null;
+      if(!namedAll.length){
+        const last=await env.DB.prepare(`SELECT item_id FROM pc_media_sent WHERE lead_id=? AND sent_at>? ORDER BY sent_at DESC LIMIT 1`)
+          .bind(Number(leadId),new Date(Date.now()-PC_MEDIA_RESEND_WINDOW_MS).toISOString()).first().catch(()=>null);
+        lastShownId=last?.item_id??null;
+      }
+      const pick=pcaPickItems(all,namedAll,{lastShownId});
+      if(pick.length&&await pcaSendAutoProposal(env,c,clientId,convId,leadId,pick,{phone,userText,classifierLang})){
+        // The proposal carries the details and photos: mark the items shown so the next mention
+        // doesn't send them all again.
+        const at=new Date().toISOString();
+        for(const it of pick) await env.DB.prepare(`INSERT INTO pc_media_sent (client_id,lead_id,item_id,sent_at) VALUES (?,?,?,?) ON CONFLICT(lead_id,item_id) DO UPDATE SET sent_at=excluded.sent_at`)
+          .bind(Number(clientId),Number(leadId),it.id,at).run().catch(()=>{});
+        return;
+      }
+    }
     const items=(await pcItemsFor(env,clientId,{activeOnly:true})).filter(i=>i.auto_send!==0);
     if(!items.length) return;
     const named=pcFindItemsInText(items,userText);
@@ -29337,6 +29478,8 @@ async function engineMaybeSendCatalogItems(env,c,clientId,convId,leadId,userText
       // First mention: a short, human summary; the full card only if they asked for details.
       if(wantsDetails) await sendFull(item); else await sendText(pcItemSummary(item));
       for(const m of pcMediaPlan(item)){
+        // With auto proposal on, the customised proposal replaces the item's preset brochure PDF.
+        if(autoOn&&m.kind==='document') continue;
         // Video: a Drive file goes as a playable WhatsApp video when it's within WhatsApp's 16 MB;
         // a YouTube/other link, or a Drive video too large to attach, goes as a link to watch.
         if(m.kind==='video'){
@@ -42545,7 +42688,12 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       else if(c.industry==='ev_charging' && c.ev_charging_enabled==='Yes') contextBlock=await engineBuildEvChargingContext(env, clientId);
       // General accounts: the Products & Services catalogue, so answers use its real details and prices.
       if(pcIsOn(c)){
-        const pcCtx=pcContextBlock(await pcItemsFor(env, clientId, {activeOnly:true}).catch(()=>[]));
+        // Prices in the customer's currency (India → INR, everyone else → AED), as in the auto proposal.
+        const pcAll=await pcItemsFor(env, clientId, {activeOnly:true}).catch(()=>[]);
+        const pcCur=pcaMarket(phone).currency;
+        const pcFx=pcAll.some(i=>pcPrice(i.price)!==null&&pcCurrency(i.currency)!==pcCur)?await ltFxRates(env).catch(()=>null):null;
+        const pcCtx=pcContextBlock(pcAll, {currency:pcCur, priceOf:i=>pcaPriceText(i, pcCur, pcFx?.rates||null),
+          autoProposal:await pcAutoProposalOn(env, clientId).catch(()=>false)});
         if(pcCtx) contextBlock=(contextBlock||'')+pcCtx;
       }
       // Resort follow-up: inject verified D1 property+room data so the LLM answers from real records
@@ -43102,7 +43250,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     await engineMaybeSendRealEstateMedia(env, c, clientId, convId, resolvedLeadId, userText);
     // Products & Services (General accounts, product-catalog.js) — the first time in a day this lead
     // names a catalogue item, its details card, photos, voice note and brochure go into the chat.
-    await engineMaybeSendCatalogItems(env, c, clientId, convId, resolvedLeadId, userText);
+    await engineMaybeSendCatalogItems(env, c, clientId, convId, resolvedLeadId, userText,
+      {phone, classifierLang:routing?.customerLanguage||'', lastReply:[...(state.activeHistory||[])].reverse().find(m=>m?.role==='assistant')?.content||''});
     // Ecommerce categories (migrations/0012_ecom_categories.sql) — separate from and never
     // overriding the per-product image send above (orderHandledInline gates it out when a
     // specific product was already handled this turn); see engineMaybeSendEcomCategoryMedia's own
@@ -57612,6 +57761,7 @@ export default {
       else if(url.pathname==='/catalog/ai-proposal' && request.method==='POST'){ res=await handleCatalogAiProposal(request,env); }
       else if(url.pathname==='/catalog/chat-proposal/send' && request.method==='POST'){ res=await handleCatalogChatProposalSend(request,env); }
       else if(url.pathname==='/catalog/proposal-template' && ['GET','POST'].includes(request.method)){ res=await handleCatalogProposalTemplate(request,env); }
+      else if(url.pathname==='/catalog/settings' && ['GET','PUT'].includes(request.method)){ res=await handleCatalogSettings(request,env); }
       else if(url.pathname.startsWith('/p/') && ['GET','HEAD'].includes(request.method)){ res=await handleProposalPublicPdf(request,env,url.pathname.slice(3)); }
       // 🎯 Closing Mode tracked payment link: notes the open, then redirects to Razorpay (public, unguessable token).
       else if(url.pathname.startsWith('/c/pay/') && request.method==='GET'){ res=await cmHandlePayRedirect(env, url.pathname.slice(7)); }

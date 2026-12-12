@@ -32,6 +32,15 @@ main{padding:20px 16px 40px}
 .intro{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;box-shadow:var(--shadow);display:flex;gap:14px;align-items:flex-start}
 .intro h1{font-family:var(--disp);font-size:20px;margin-bottom:4px}
 .intro p{color:var(--muted);font-size:13.5px;line-height:1.5}
+.auto{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 18px;box-shadow:var(--shadow);display:flex;gap:14px;align-items:center}
+.auto h3{font-family:var(--disp);font-size:15px;margin-bottom:3px}
+.auto p{color:var(--muted);font-size:12.8px;line-height:1.5}
+.auto .sw{margin-left:auto;flex:none;position:relative;width:46px;height:26px}
+.auto .sw input{opacity:0;width:0;height:0}
+.auto .sw span{position:absolute;inset:0;background:#cbd5e1;border-radius:26px;cursor:pointer;transition:.2s}
+.auto .sw span::before{content:"";position:absolute;width:20px;height:20px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.auto .sw input:checked+span{background:var(--accent)}
+.auto .sw input:checked+span::before{transform:translateX(20px)}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
 .stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
 .stat b{display:block;font-family:var(--disp);font-size:22px;color:var(--accent-ink)}
@@ -98,6 +107,12 @@ main{padding:20px 16px 40px}
     <div style="font-size:30px">📦</div>
     <div><h1>Products &amp; Services</h1>
       <p>List what you sell with full details, photos, a voice note and a brochure. When a customer names an item in chat, the bot sends its details and media automatically. In <b>Chats → Attach → 📑 AI Proposal</b> you can pick items and let AI write a proposal from the conversation.</p></div>
+  </div>
+  <div class="auto" id="autoBox">
+    <div style="font-size:26px">📑</div>
+    <div><h3>Auto proposal on price / details questions</h3>
+      <p>When a customer asks the price or details of an item, the bot sends a customised 4-page proposal PDF with your logo instead of the item's brochure. Prices are in the customer's currency (Indian numbers: INR; UAE, GCC and all other countries: AED) and the proposal is written in their language — Malayalam, Hindi or Tamil for Indian customers who write in it, otherwise English.</p></div>
+    <label class="sw" title="Auto proposal"><input type="checkbox" id="autoProposal" onchange="saveAuto(this.checked)" disabled><span></span></label>
   </div>
   <div class="stats" id="stats"></div>
   <div class="toolbar">
@@ -184,6 +199,25 @@ function thumb(u){
   const id=(u.match(/\/file\/d\/([a-zA-Z0-9_-]+)/)||u.match(/[?&]id=([a-zA-Z0-9_-]+)/)||[])[1];
   return id?`https://drive.google.com/thumbnail?id=${id}&sz=w400`:u;
 }
+async function loadAuto(){
+  try{
+    const r=await fetch(WORKER_BASE+'/catalog/settings',{headers:{'Authorization':'Bearer '+sessionToken}});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok||d.error) throw new Error(d.error||'HTTP '+r.status);
+    $('autoProposal').checked=d.auto_proposal!==false;$('autoProposal').disabled=false;
+  }catch(e){$('autoBox').style.display='none'}
+}
+async function saveAuto(on){
+  const el=$('autoProposal');el.disabled=true;
+  try{
+    const r=await fetch(WORKER_BASE+'/catalog/settings',{method:'PUT',headers:{'Authorization':'Bearer '+sessionToken,'Content-Type':'application/json'},body:JSON.stringify({auto_proposal:on})});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok||d.error) throw new Error(d.error||'HTTP '+r.status);
+    el.checked=d.auto_proposal!==false;
+    toast(el.checked?'Auto proposal is on':'Auto proposal is off — brochures are sent as before');
+  }catch(e){el.checked=!on;toast('Could not save: '+e.message)}
+  el.disabled=false;
+}
 async function load(){
   try{items=(await api('GET')).items||[];draw()}
   catch(e){$('list').innerHTML=`<div class="empty"><b>Could not load your catalogue</b>${esc(e.message)}</div>`}
@@ -260,8 +294,8 @@ async function removeItem(){
   catch(e){$('edMsg').textContent=e.message}
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('editor').classList.contains('hidden'))closeEditor()});
-if(!sessionToken){$('list').innerHTML='<div class="empty"><b>Please sign in</b>Open this page from your Leadvyne dashboard.</div>';$('addBtn').disabled=true}
-else load();
+if(!sessionToken){$('list').innerHTML='<div class="empty"><b>Please sign in</b>Open this page from your Leadvyne dashboard.</div>';$('addBtn').disabled=true;$('autoBox').style.display='none'}
+else{load();loadAuto();}
 </script>
 </body>
 </html>
