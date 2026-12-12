@@ -163,6 +163,26 @@ function tvInjectStyle(){
 /* Active tab: brand underline + tinted text so "where am I" reads at a glance */
 #travelNav .dnTab.active,#travelNav .dnGroup:has(.dnTab.active)>.dnGroupBtn{color:var(--accent-ink)}
 #travelNav .dnTab:hover,#travelNav .dnGroupBtn:hover{color:var(--ink)}
+/* One top bar on wide screens: logo · tabs · search · account (the module tabs move into the header) */
+html.tv-onebar #hdr{height:56px;padding:0 14px 0 18px;gap:8px}
+html.tv-onebar #travelNav{display:flex;flex:1 1 auto;align-self:stretch;min-width:0;border-bottom:0;background:none;padding:0 4px;margin-left:8px}
+html.tv-onebar #travelNav .dnTab,html.tv-onebar #travelNav .dnGroupBtn{padding:0 11px;margin-bottom:0}
+html.tv-onebar #travelNav .dnGroup{display:flex}
+html.tv-onebar #travelNav .tv-sep{margin:16px 6px}
+html.tv-onebar #travelNav .tv-dd{top:calc(100% + 1px)}
+html.tv-onebar #travelNav .tv-dd .dnTab{padding:8px 12px}
+html.tv-onebar #travelNav .tk-searchbtn{min-width:0;margin-right:4px}
+html.tv-onebar #travelNav .tv-srch-more{display:none}
+html.tv-onebar #hUpdated{display:none!important}
+html.tv-onebar .hchip{max-width:120px}
+html.tv-onebar #hdr .hright{margin-left:0}
+@media(max-width:1599px){
+  html.tv-onebar #travelNav .dnTab:not(.active)>.tv-lbl,html.tv-onebar #travelNav .dnGroup:not(:has(.dnTab.active))>.dnGroupBtn>.tv-lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  html.tv-onebar #travelNav .tv-dd .dnTab>.tv-lbl{position:static;width:auto;height:auto;clip:auto}
+  html.tv-onebar #travelNav .dnTab,html.tv-onebar #travelNav .dnGroupBtn{padding:0 10px}
+  html.tv-onebar #travelNav .tk-searchbtn .tv-lbl{display:none}
+  html.tv-onebar .hchip{display:none}
+}
 html.tv-mode #hUpdated{padding:3px 9px;border-radius:999px;background:var(--bg);border:1px solid var(--line)}
 html.tv-mode #hUpdated:empty{display:none}
 html.tv-mode .tv-hide{display:none!important}
@@ -410,8 +430,27 @@ function tvApply(){
     tvBuildMobileNav();
   }
   tvBuildClassicEntry();
+  tvMergeTopBar();
   if(on){ tvSeedFromCache(); tvSchedulePreload(); }
   tvApplyBrand();
+}
+
+/* ── One top bar on wide screens: the travel tabs sit in the header (logo · tabs · search · account),
+   saving a whole row for the page. Narrower screens keep the tabs in their own row. ── */
+const TV_ONEBAR=window.matchMedia?matchMedia('(min-width:1280px)'):null;
+let _tvOnebarWired=false;
+function tvMergeTopBar(){
+  const nav=$id('travelNav'), hdr=$id('hdr'); if(!nav||!hdr) return;
+  const on=!!(TV_ONEBAR&&TV_ONEBAR.matches)&&document.documentElement.classList.contains('tv-mode');
+  document.documentElement.classList.toggle('tv-onebar',on);
+  if(on){ if(nav.parentNode!==hdr) hdr.insertBefore(nav,hdr.querySelector('.hright')); }
+  else if(nav.parentNode===hdr){ const dn=$id('desktopNav'); if(dn) dn.insertAdjacentElement('afterend',nav); else hdr.insertAdjacentElement('afterend',nav); }
+  if(!_tvOnebarWired){
+    _tvOnebarWired=true;
+    TV_ONEBAR?.addEventListener?.('change',tvMergeTopBar);
+    // "Updated 10:42" is hidden in the one bar: it shows on the refresh button instead.
+    $id('hRefresh')?.addEventListener('mouseenter',ev=>{ const u=($id('hUpdated')?.textContent||'').trim(); ev.currentTarget.title=u?'Refresh · '+u:'Refresh'; });
+  }
 }
 
 /* ── speed: cached trip data + background preload ── */

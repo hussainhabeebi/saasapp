@@ -176,14 +176,19 @@
   document.head.appendChild(css);
 
   /* ── list: trip chip + filters ── */
-  window.lvRowChip=l=>{
-    const b=primary(l); if(!b) return '';
+  // The lead's trip in a row: what (destination · date · pax) and where it stands (status or an alert).
+  const rowTrip=l=>{
+    const b=primary(l); if(!b) return null;
     const [lbl,cls]=ST[st(b)]||[st(b),'warn'], t=today();
     const bits=[dest(b), short(dep(b)), pax(b)?pax(b)+' pax':''].filter(Boolean).join(' · ');
     const alert=travelling(b,t)?['Travelling now','ok']
       :(OPEN.includes(st(b))&&isDay(dep(b))&&dep(b)>=t&&dep(b)<=addDays(t,7)&&leadCases(l).some(c=>!caseDone(c)))?['Docs pending','alert']:null;
-    return `<span class="lbl tv trip" title="${e(dest(b))}${dep(b)?' · departs '+e(dep(b)):''}">✈ ${e(bits)}</span>`
-      +`<span class="lbl tv ${alert?alert[1]:cls}">${e(alert?alert[0]:lbl)}</span>`;
+    return {b,bits,lbl:alert?alert[0]:lbl,cls:alert?alert[1]:cls};
+  };
+  window.lvRowChip=l=>{
+    const r=rowTrip(l); if(!r) return '';
+    return `<span class="lbl tv trip" title="${e(dest(r.b))}${dep(r.b)?' · departs '+e(dep(r.b)):''}">✈ ${e(r.bits)}</span>`
+      +`<span class="lbl tv ${r.cls}">${e(r.lbl)}</span>`;
   };
   const has=(l,s)=>{ const b=primary(l); return !!b&&s.includes(st(b)); };
   const FILTERS=[
@@ -245,7 +250,7 @@
     const summary=list.length?`${list.length} trip${list.length===1?'':'s'}${travelled?` · ${travelled} travelled`:''}`:'No trips yet';
     if(!b){
       s.innerHTML=`<div class="top"><div><div class="k">Customer</div><div class="v">${e(summary)}</div></div>${windowHtml(lead)}
-        <div class="acts"><button class="b" data-a="itin">✨ Itinerary</button><button class="b p" data-a="new">＋ New trip</button></div></div>
+        <div class="acts"><button class="b" data-a="itin">${IC.spark}Itinerary</button><button class="b p" data-a="new">＋ New trip</button></div></div>
         <div class="qa"><button type="button" data-a="ask">Ask trip details</button><button type="button" data-a="itin">Send itinerary</button></div>`;
     }else{
       const cur=st(b), i=stepAt(cur), [lbl]=ST[cur]||[cur];
@@ -339,6 +344,14 @@
     focus:svg('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'),
     unfocus:svg('<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>'),
     bot:svg('<rect x="4.5" y="8" width="15" height="11" rx="3"/><path d="M12 4.5V8"/><circle cx="9.3" cy="13.3" r="1.1"/><circle cx="14.7" cy="13.3" r="1.1"/>'),
+    person:svg('<circle cx="12" cy="8" r="3.6"/><path d="M5 20c.8-3.8 3.6-6 7-6s6.2 2.2 7 6"/>'),
+    mute:svg('<path d="M6 9v6h3l5 4V5L9 9z"/><path d="M17 9.5l4 5M21 9.5l-4 5"/>'),
+    folder:svg('<path d="M3.5 6.5a1.5 1.5 0 011.5-1.5h4l2 2.2h8a1.5 1.5 0 011.5 1.5V18a1.5 1.5 0 01-1.5 1.5H5A1.5 1.5 0 013.5 18z"/>'),
+    spark:svg('<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>'),
+    smile:svg('<circle cx="12" cy="12" r="8.5"/><path d="M8.5 14.5c.9 1.3 2.1 2 3.5 2s2.6-.7 3.5-2"/><path d="M9.2 9.8v.01M14.8 9.8v.01"/>'),
+    reply:svg('<path d="M4 6h16v10H9l-5 4z"/><path d="M8 10h8M8 13h5"/>'),
+    note:svg('<path d="M5 4h10l4 4v12H5z"/><path d="M15 4v4h4"/><path d="M8.5 12.5h7M8.5 16h4"/>'),
+    auto:svg('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path d="M9 12h6"/>'),
   };
   const FOLDER_NAME={all:'All',mine:'My inbox',unassigned:'Unassigned',unread:'Unread',needs:'Needs you',pending:'Pending',snoozed:'Snoozed',resolved:'Resolved'};
   css.textContent+=`
@@ -419,7 +432,72 @@ html.tv4 .main:has(#infoPanel:not(.hidden)) .to-bottom{right:340px}
 #tvMenu{position:absolute;bottom:calc(100% + 6px);left:8px;z-index:40;min-width:230px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 34px rgba(15,23,42,.16);padding:6px}
 #tvMenu button{display:flex;gap:10px;align-items:center;width:100%;border:0;background:none;text-align:left;border-radius:8px;padding:8px 10px;font-size:13.5px;color:#1E293B}
 #tvMenu button:hover{background:var(--wa-soft);color:var(--wa-dark)}
-#tvMenu button span{width:20px;text-align:center}`;
+#tvMenu button span{width:20px;display:grid;place-items:center;color:var(--muted)}
+#tvMenu button:hover span{color:var(--wa-dark)}
+#tvMenu .sep{height:1px;background:var(--line);margin:5px 6px}
+#tvMenu .sw{margin-left:auto;width:28px;height:16px;border-radius:9px;background:#CBD5E1;position:relative;flex:none;transition:background .15s}
+#tvMenu .sw::after{content:'';position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#fff;transition:left .15s}
+#tvMenu .sw.on{background:var(--wa)}#tvMenu .sw.on::after{left:14px}
+/* ── Typography: one font, tabular numbers, semibold only for unread ── */
+html.skin-t .contact .name{font-size:14.5px;font-weight:500;color:#0F172A;letter-spacing:-.005em}
+html.skin-t .contact.unread .name{font-weight:600}
+html.skin-t .contact .preview{font-size:13px;color:#64748B}
+html.skin-t .contact.unread .preview{color:#334155}
+html.skin-t .time,html.skin-t .badge,html.skin-t .tv-st,html.skin-t .chat-sub{font-variant-numeric:tabular-nums}
+html.skin-t .time{font-size:11.5px}
+html.skin-t .badge{font-size:10.5px;font-weight:600;min-width:18px;height:18px}
+html.skin-t .contact .avatar{font-weight:600;font-size:15px}
+html.skin-t .contact .row1{gap:6px;margin-bottom:5px}
+html.skin-t .contact .row2{gap:6px}
+html.skin-t .contact{height:76px;box-sizing:border-box}
+html.skin-t .contact .info{padding:0;border-bottom:0}
+html.skin-t .contact::after{content:'';position:absolute;left:74px;right:12px;bottom:0;height:1px;background:#F1F5F9}
+html.tv4.tv-typing .contact::after{display:none}
+html.skin-t .tv-i{flex:none;vertical-align:-2px;display:inline-block;width:14px;height:14px}
+html.skin-t .hnd.tv-bot .tv-i,html.skin-t .pin .tv-i{width:13px;height:13px}
+html.skin-t .preview .tv-i{color:#94A3B8;margin-right:3px}
+html.skin-t .hnd.tv-bot{color:#94A3B8;opacity:1;display:grid;place-items:center}
+html.skin-t .pin{color:#94A3B8;display:grid;place-items:center}
+html.skin-t .checks{display:inline;color:#94A3B8;margin-right:2px}
+html.skin-t .row1 .asg{width:18px;height:18px;font-size:9px;font-weight:600;background:#E2E8F0;color:#334155}
+#tvStrip .b svg{display:inline-block;width:14px;height:14px;vertical-align:-2px;margin-right:5px}
+html.skin-t .tv-st{display:inline-flex;align-items:center;gap:5px;flex:none;max-width:118px;font-size:11px;font-weight:500;color:#475569;background:#F1F5F9;border-radius:6px;padding:1px 7px 1px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:17px}
+html.skin-t .tv-st i{width:6px;height:6px;border-radius:50%;flex:none;background:#94A3B8}
+html.skin-t .tv-st.new i{background:#6366F1}html.skin-t .tv-st.warn i{background:#F59E0B}html.skin-t .tv-st.pay i{background:#DB2777}
+html.skin-t .tv-st.ok i{background:#16A34A}html.skin-t .tv-st.done i{background:#0F766E}html.skin-t .tv-st.bad i,html.skin-t .tv-st.alert i{background:#E11D48}
+html.skin-t .tv-st.alert{color:#BE123C;background:#FFF1F2}
+html.skin-t .tv-more{font-size:11px;color:#94A3B8;flex:none;font-variant-numeric:tabular-nums}
+/* ── Chat header: name + number; call · WhatsApp | focus · panel · ⋮ ── */
+html.tv4 .chat-top{height:60px;gap:12px}
+html.tv4 .chat-top .chat-name{font-size:15.5px;font-weight:600;letter-spacing:-.01em}
+html.tv4 .chat-top .chat-sub{font-size:12.5px}
+html.tv4 .main:has(#infoPanel:not(.hidden)) :is(#wnHdr,#fuChip,#catBtn){display:none!important}
+html.tv4 .chat-actions{display:flex;align-items:center;gap:2px}
+html.tv4 .chat-actions #callBtn{order:1}html.tv4 .chat-actions #waBtn{order:2}
+html.tv4 .chat-actions #tvHeadBtns{order:4;border-left:1px solid var(--line);margin-left:6px;padding-left:6px}
+html.tv4 .chat-actions #menuBtn{order:5}html.tv4 .chat-actions #chatMenu{order:6}
+html.skin-t .hdr-pill svg,html.skin-t .hdr-btn svg{width:15px;height:15px;flex:none}
+html.skin-t .hdr-pill,html.skin-t .hdr-btn{display:inline-flex;align-items:center;gap:6px}
+.tv-conv{display:flex;flex-direction:column;gap:7px;margin:0 16px;font-size:12.5px}
+.tv-conv .r{display:flex;align-items:center;gap:8px;min-width:0}
+.tv-conv .r>span:first-child{width:88px;flex:none;color:var(--muted)}
+.tv-conv .wn{max-width:190px}
+.tv-conv .hdr-btn{max-width:190px}
+/* ── Typing: folders and the contact panel step aside; chats shrink to an avatar bar ── */
+html.tv4.tv-typing #app{grid-template-columns:72px minmax(0,1fr)!important}
+html.tv4.tv-typing #tvFolders,html.tv4.tv-typing .info-panel{display:none!important}
+html.tv4.tv-typing .main{padding-right:0!important}
+html.tv4.tv-typing .main .to-bottom{right:20px!important}
+html.tv4.tv-typing #sidebar>:not(.list){display:none!important}
+html.tv4.tv-typing #sidebar{cursor:e-resize}
+html.tv4.tv-typing .contact{padding:0;justify-content:center}
+html.tv4.tv-typing .contact .info,html.tv4.tv-typing .contact .ck,html.tv4.tv-typing .contact .ch-badge{display:none!important}
+html.tv4.tv-typing .contact.unread .avatar-wrap::after{content:'';position:absolute;top:0;right:0;width:10px;height:10px;border-radius:50%;background:var(--wa);box-shadow:0 0 0 2px #fff}
+html.tv4.tv-typing .contact.active{box-shadow:inset 3px 0 0 var(--wa)}
+html.tv4.tv-typing .list{scrollbar-width:none}
+@keyframes tvIn{from{opacity:0;transform:translateX(-6px)}to{opacity:1;transform:none}}
+html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-panel{animation:tvIn .2s ease}
+@media (prefers-reduced-motion:reduce){html.tv4.tv-back *{animation:none!important}}`;
 
   // Folders mirror the list's own filter pills (same counts, same staff rules), so nothing is counted twice.
   function inboxPills(){
@@ -509,9 +587,10 @@ html.tv4 .main:has(#infoPanel:not(.hidden)) .to-bottom{right:340px}
       ev.stopPropagation();
       const old=document.getElementById('tvMenu'); if(old){ old.remove(); return; }
       const m=document.createElement('div'); m.id='tvMenu'; m.setAttribute('role','menu');
-      const items=[['tpl','📋','Template message'],['itin','✨','AI itinerary / packages'],['trip','✈️','New trip / quote'],['docs','🛂','Request documents'],
-        ['emoji','🙂','Insert emoji'],['saved','💬','Insert saved reply'],['note','📝','Internal note']];
-      m.innerHTML=items.map(([k,i,t])=>`<button type="button" role="menuitem" data-m="${k}"><span>${i}</span>${t}</button>`).join('');
+      const items=[['tpl',IC.quoted,'Template message'],['itin',IC.spark,'AI itinerary / packages'],['trip',IC.plane,'New trip / quote'],['docs',IC.docs,'Request documents'],
+        ['emoji',IC.smile,'Insert emoji'],['saved',IC.reply,'Insert saved reply'],['note',IC.note,'Internal note']];
+      m.innerHTML=items.map(([k,i,t])=>`<button type="button" role="menuitem" data-m="${k}"><span>${i}</span>${t}</button>`).join('')
+        +(isWide()?`<div class="sep"></div><button type="button" role="menuitemcheckbox" aria-checked="${autoOn()}" data-m="auto"><span>${IC.auto}</span>Auto-focus while typing<i class="sw${autoOn()?' on':''}"></i></button>`:'');
       (document.getElementById('composer')||wrap).appendChild(m);
       m.onclick=e2=>{
         const b=e2.target.closest('[data-m]'); if(!b) return; e2.stopPropagation(); m.remove();
@@ -523,6 +602,7 @@ html.tv4 .main:has(#infoPanel:not(.hidden)) .to-bottom{right:340px}
         else if(k==='emoji'){ try{ togglePanel('emojiPanel'); }catch(_){} }
         else if(k==='saved'){ const x=document.getElementById('msg'); if(x){ if(!x.value.startsWith('/')) x.value='/'+x.value; x.focus(); try{ onType(); }catch(_){} } }
         else if(k==='note'){ try{ setComposeMode('note'); }catch(_){} }
+        else if(k==='auto'){ const on=!autoOn(); setPref('lv_tv_autofocus',on); if(!on) setTyping(false); try{ toast(on?'Auto-focus on — the side panels step aside while you type':'Auto-focus off'); }catch(_){} }
       };
       setTimeout(()=>document.addEventListener('click',function off(e3){ if(!m.contains(e3.target)){ m.remove(); document.removeEventListener('click',off); } }),0);
     };
@@ -542,7 +622,9 @@ html.tv4 .main:has(#infoPanel:not(.hidden)) .to-bottom{right:340px}
         ${kv('Travellers',num(b.adults)?`${num(b.adults)} adult${num(b.adults)===1?'':'s'}${num(b.children)?` + ${num(b.children)} child${num(b.children)===1?'':'ren'}`:''}`:pax(b)?pax(b)+' pax':'')}
         ${kv('From',b.departure_city)}${kv('Service',b.service)}${kv('Status',(ST[st(b)]||[st(b)])[0])}</div>`
       :'<div class="tv-none">No trip yet — ask for destination, dates and travellers.</div>';
-    const html=`<div class="tv-prof"><div class="av">${e(ini)}</div><div><b>${e(nm)}</b><small>${e(ig?'Instagram':(l.Phone?'+'+String(l.Phone).replace(/^\+/,''):'WhatsApp'))}</small></div></div>
+    const [avb,avf]=avColor(l);
+    const html=`<div class="tv-prof"><div class="av" style="background:${avb};color:${avf}">${e(iniOf(l)||ini)}</div><div><b title="${e(nm)}">${e(nameOf(l))}</b><small>${e(ig?'Instagram':(l.Phone?'+'+String(l.Phone).replace(/^\+/,''):'WhatsApp'))}</small></div></div>
+      <div class="tv-sec tv-conv-h"><h4>Conversation</h4></div><div class="tv-conv"></div>
       <div class="tv-sec"><h4>Trip</h4><a data-c="new">＋ New trip</a></div>${tripBox}
       <div class="tv-sec"><h4>Trips &amp; payments (${list.length})</h4></div>
       ${list.length?list.slice(0,5).map(x=>{ const [lbl,cls]=ST[st(x)]||[st(x),'warn'], pr=price(x), pd=paid(x);
@@ -558,6 +640,7 @@ html.tv4 .main:has(#infoPanel:not(.hidden)) .to-bottom{right:340px}
     const head=p.querySelector('.info-head');
     const box=document.createElement('div'); box.className='tv-extra'; box.innerHTML=html;
     if(head) head.insertAdjacentElement('afterend',box); else p.insertBefore(box,p.firstChild);
+    paintConv();
     box.onclick=ev=>{
       const t=ev.target.closest('[data-t]'); if(t){ goParent('openTrip',{tripId:t.dataset.t,leadId:l.Id}); return; }
       const c=ev.target.closest('[data-c]'); if(!c) return;
@@ -613,12 +696,148 @@ html.tv4 .main:has(#infoPanel:not(.hidden)) .to-bottom{right:340px}
     const on=WIDE.matches;
     H.classList.toggle('tv4',on);
     H.classList.toggle('tv-rail',on&&railOn());
-    if(!on) H.classList.remove('tv-focus');
+    if(!on){ H.classList.remove('tv-focus'); setTyping(false); }
     if(on){ paintFolders(); paintListHead(); try{ if(typeof current!=='undefined'&&current) toggleInfo(infoPref()); }catch(_){} paintHeadBtns(); }
   }
 
+  /* ── Tidier chat rows: two lines, line icons, soft avatar colours, plain names ── */
+  const si=d=>`<svg class="tv-i" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  // What the list's previews start with (📷 Photo, 🎤 Voice note …) → one line-icon set.
+  const MI={
+    '📋':si('<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h3"/>'),
+    '📷':si('<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>'),
+    '📸':si('<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>'),
+    '🎥':si('<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/>'),
+    '🎤':si('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/>'),
+    '🎧':si('<path d="M4 15v-3a8 8 0 0116 0v3"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/>'),
+    '📍':si('<path d="M12 21s-7-6.2-7-11.5A7 7 0 0119 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>'),
+    '👤':si('<circle cx="12" cy="8" r="3.6"/><path d="M5 20c.8-3.8 3.6-6 7-6s6.2 2.2 7 6"/>'),
+    '📄':si('<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>'),
+    '📎':si('<path d="M20 11.5l-8 8a5 5 0 01-7-7l8.5-8.5a3.5 3.5 0 015 5L10 17.5a2 2 0 01-3-3l7.5-7.5"/>'),
+    '🤖':si('<rect x="4.5" y="8" width="15" height="11" rx="3"/><path d="M12 4.5V8"/><circle cx="9.3" cy="13.3" r="1.1"/><circle cx="14.7" cy="13.3" r="1.1"/>'),
+    '📌':si('<path d="M9 3h6l-1 6 3 3H7l3-3z"/><path d="M12 12v9"/>'),
+    '⏱':si('<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5M9.5 2.5h5"/>'),
+  };
+  const MI_RE=new RegExp('('+Object.keys(MI).join('|')+')\\uFE0F?','gu');
+  const icons=h=>h.replace(MI_RE,(m,k)=>MI[k]);
+  // Names as plain text: no emoji or symbols ("◆ Ali 🌴" → "Ali"); nothing left → the phone number.
+  const plain=s=>String(s||'').replace(/[\p{Extended_Pictographic}\p{So}\p{Sk}\p{Co}\u200d\ufe0f\u20e3]/gu,'').replace(/^[^\p{L}\p{N}+(]+/u,'').replace(/\s{2,}/g,' ').trim();
+  const phoneOf=l=>{ const d=String(l?.Phone||'').replace(/\D/g,''); return d?'+'+d:''; };
+  const nameOf=l=>{ let n=''; try{ n=who(l); }catch(_){ n=l?.Name; } return plain(n)||phoneOf(l)||'Unknown'; };
+  const iniOf=l=>{ const m=/[\p{L}\p{N}]/u.exec(plain((()=>{ try{ return who(l); }catch(_){ return l?.Name; } })()||'')); return m?m[0].toUpperCase():'#'; };
+  // Soft colours, the same one for a name every time.
+  const AV=[['#E0F2FE','#075985'],['#DCFCE7','#166534'],['#FEF3C7','#92400E'],['#FCE7F3','#9D174D'],['#EDE9FE','#5B21B6'],['#CCFBF1','#115E59'],['#FFE4E6','#9F1239'],['#E0E7FF','#3730A3'],['#F1F5F9','#334155'],['#FFEDD5','#9A3412']];
+  const avColor=l=>{ const k=String(l?.Phone||l?.Id||nameOf(l)); let h=0; for(let i=0;i<k.length;i++) h=(h*31+k.charCodeAt(i))|0; return AV[Math.abs(h)%AV.length]; };
+  function tidyRow(html,l){
+    try{
+      // Avatar: soft colour + a real letter (only when there is no WhatsApp photo).
+      html=html.replace(/<div class="avatar">([^<]*)<\/div>/,()=>{ const [bg,fg]=avColor(l); return `<div class="avatar" style="background:${bg};color:${fg}">${e(iniOf(l))}</div>`; });
+      // Name: plain text, the full name kept as a tooltip.
+      html=html.replace(/<div class="name">[\s\S]*?<\/div>/,()=>{ let full=''; try{ full=who(l)||''; }catch(_){} return `<div class="name" title="${e(full||nameOf(l))}">${e(nameOf(l))}</div>`; });
+      // Bot/person mark: only a quiet bot icon when the bot is handling it.
+      html=html.replace(/<span class="hnd"([^>]*)>(🤖|👤)<\/span>/,(m,a,k)=>k==='🤖'?`<span class="hnd tv-bot"${a}>${MI['🤖']}</span>`:'');
+      // Assignee: a small avatar beside the time.
+      const asg=/<span class="asg"[^>]*>[^<]*<\/span>/.exec(html);
+      if(asg){ html=html.replace(asg[0],'').replace('<div class="time">',asg[0]+'<div class="time">'); }
+      // Preview, pin, waiting clock: line icons.
+      html=html.replace(/(<span class="checks">)🤖(<\/span>)/,'$1'+MI['🤖']+'$2').replace(/<span class="pin">📌<\/span>/,`<span class="pin">${MI['📌']}</span>`);
+      html=html.replace(/(<div class="preview">)([\s\S]*?)(<\/div>)/,(m,a,b,c)=>a+icons(b)+c);
+      html=html.replace(/⏱\uFE0F?/g,MI['⏱']);
+      // Third line → one status chip at the end of line two (the rest in its tooltip).
+      const r3=/<div class="row3">([\s\S]*)<\/div><\/div><\/div>$/.exec(html);
+      const t=rowTrip(l);
+      if(r3||t){
+        const body=r3?r3[1]:'';
+        const prio=/<i class="prio[^>]*><\/i>/.exec(body);
+        const chips=(body.match(/class="(lbl|wn)[ "]/g)||[]).length-(t?2:0)-(/class="lbl more"/.test(body)?1:0);
+        const rest=body.replace(/<i class="prio[^>]*><\/i>/,'').replace(/<[^>]+>/g,' ').replace(/[✈]/g,'').replace(/\s+/g,' ').trim();
+        let chip='';
+        if(t) chip=`<span class="tv-st ${t.cls}" title="${e(t.bits?t.bits+' · ':'')}${e(t.lbl)}"><i></i>${e(t.lbl)}</span>`;
+        else{ const first=/<span class="lbl"[^>]*>([^<]*)<\/span>/.exec(body)||/<span class="wn"[^>]*><i><\/i>([^<]*)<\/span>/.exec(body); if(first) chip=`<span class="tv-st">${e(first[1])}</span>`; }
+        const more=(t?chips:chips-1)>0?`<span class="tv-more" title="${e(rest)}">+${t?chips:chips-1}</span>`:'';
+        if(r3) html=html.replace(r3[0],'</div></div>');
+        const slot=html.lastIndexOf('<span class="badge">');
+        const ins=chip+more;
+        html=slot>0?html.slice(0,slot)+ins+html.slice(slot):html.replace(/<\/div><\/div><\/div>$/,ins+'</div></div></div>');
+        if(prio) html=html.replace('<div class="name"',prio[0]+'<div class="name"');
+      }
+    }catch(_){}
+    return html;
+  }
+  function wrapRows(){
+    const fn=window.rowHtml; if(typeof fn!=='function'||fn.__tv) return;
+    const w=function(l){ return tidyRow(fn.apply(this,arguments),l); };
+    w.__tv=true; window.rowHtml=w;
+  }
+
+  /* ── Chat header: line icons for Bot / Assign / Category; the chips move to the panel ── */
+  function tidyHeader(){
+    const sw=(id,ic)=>{ const b=document.getElementById(id), n=b?.firstChild; if(n&&n.nodeType===3&&/\S/.test(n.nodeValue)){ const s=document.createElement('span'); s.style.display='contents'; s.innerHTML=ic; b.replaceChild(s,n); } };
+    const pill=document.getElementById('botPill');
+    if(pill){ const t=pill.firstChild?.nodeValue||''; sw('botPill',t.includes('👤')?IC.person:t.includes('🔕')?IC.mute:IC.bot); }
+    sw('assignBtn',IC.person); sw('catBtn',IC.folder);
+    document.querySelectorAll('#subMeta, #tvStrip').forEach(el=>{ if(/[⏳⌛]/u.test(el.innerHTML)) el.innerHTML=el.innerHTML.replace(/[⏳⌛]\uFE0F?/gu,MI['⏱']); });
+    let l=null; try{ l=current; }catch(_){}
+    const av=document.querySelector('#main .chat-top>.avatar');
+    if(l&&av&&!av.querySelector('img')){ const [bg,fg]=avColor(l); av.style.background=bg; av.style.color=fg; av.textContent=iniOf(l); }
+    const nm=document.querySelector('#main .chat-top .chat-name');
+    if(l&&nm&&!nm.dataset.tv){ nm.dataset.tv='1'; nm.title=nm.textContent; nm.textContent=nameOf(l); }
+    paintConv();
+  }
+  // Contact panel → "Conversation": the WhatsApp number it came in on, follow-up and category.
+  function paintConv(){
+    const box=document.querySelector('#infoPanel .tv-conv'); if(!box) return;
+    const wn=document.getElementById('wnHdr')?.innerHTML||'', fu=(document.getElementById('fuChip')?.textContent||'').replace(/^\s*·\s*/,'').trim();
+    const cat=document.getElementById('catBtn');
+    const row=(k,v)=>v?`<div class="r"><span>${e(k)}</span>${v}</div>`:'';
+    box.innerHTML=row('Number',wn)+row('Follow-up',fu?`<b style="font-weight:500">${e(fu)}</b>`:'')+(cat?row('Category','<span data-cat></span>'):'');
+    if(cat){ const c=cat.cloneNode(true); c.removeAttribute('id'); c.style.display=''; box.querySelector('[data-cat]').replaceWith(c); }
+    box.previousElementSibling.style.display=box.innerHTML?'':'none';
+  }
+  const convObs=new MutationObserver(()=>{ clearTimeout(convObs.t); convObs.t=setTimeout(paintConv,50); });
+  function watchConv(){ convObs.disconnect(); for(const id of ['wnHdr','fuChip','hdrCtl']){ const el=document.getElementById(id); if(el) convObs.observe(el,{childList:true,subtree:true,characterData:true}); } }
+
+  /* ── Auto-focus while typing: folders and the contact panel step aside, chats become an avatar bar.
+     They come back on send, on an empty box, on Esc, when the mouse rests on the left, or on another chat. ── */
+  const autoOn=()=>pref('lv_tv_autofocus',innerWidth<1600);
+  const typing=()=>H.classList.contains('tv-typing');
+  let typT=null, held=false, backT=null, hoverT=null;
+  function setTyping(on){
+    clearTimeout(typT); typT=null;
+    if(typing()===!!on) return;
+    H.classList.toggle('tv-typing',!!on);
+    if(!on){ H.classList.add('tv-back'); clearTimeout(backT); backT=setTimeout(()=>H.classList.remove('tv-back'),260); }
+    else{ const m=document.getElementById('tvMenu'); m?.remove(); }
+  }
+  function canHide(){
+    if(!isWide()||focusOn()||held||!autoOn()) return false;
+    try{ if(composeMode==='note') return false; }catch(_){}
+    try{ if(!current) return false; }catch(_){ return false; }
+    return true;
+  }
+  function onMsgInput(){
+    const v=document.getElementById('msg')?.value||'';
+    if(!v.trim()){ held=false; setTyping(false); return; }
+    if(typing()||!canHide()) return;
+    if(v.length>=15){ setTyping(true); return; }
+    if(!typT) typT=setTimeout(()=>{ typT=null; if((document.getElementById('msg')?.value||'').trim()&&canHide()) setTyping(true); },2000);
+  }
+  // Brought back by hand: stay back until this message is sent or the box is cleared.
+  function comeBack(){ if(!typing()) return; held=true; setTyping(false); }
+  document.addEventListener('input',ev=>{ if(ev.target&&ev.target.id==='msg') onMsgInput(); },true);
+  document.addEventListener('keydown',ev=>{ if(ev.key==='Escape'&&typing()){ ev.preventDefault(); ev.stopPropagation(); comeBack(); } },true);
+  // Mouse to the left edge (the avatar bar): back after a short rest, so passing by doesn't flicker.
+  document.addEventListener('mousemove',ev=>{
+    if(!typing()){ clearTimeout(hoverT); hoverT=null; return; }
+    const side=document.getElementById('sidebar'), edge=side?side.getBoundingClientRect().right:72;
+    if(ev.clientX<=edge){ if(!hoverT) hoverT=setTimeout(()=>{ hoverT=null; comeBack(); },200); }
+    else{ clearTimeout(hoverT); hoverT=null; }
+  });
+  document.addEventListener('mouseleave',()=>{ clearTimeout(hoverT); hoverT=null; });
+
   /* ── wiring ── */
   window.lvOnThread=lead=>{
+    held=false; setTyping(false);
     strip(lead); paintBotBar(); paintComposerMenu(lead);
     if(isWide()){ try{ toggleInfo(infoPref()); }catch(_){} }
     try{ if(isWide()&&!focusOn()&&sessionStorage.getItem('lv_tv_focus')==='1') H.classList.add('tv-focus'); }catch(_){}
@@ -631,10 +850,14 @@ html.tv4 .main:has(#infoPanel:not(.hidden)) .to-bottom{right:340px}
   }
   const ready=()=>{
     wrapGlobal('renderFilters',()=>{ paintFolders(); paintListHead(); });
-    wrapGlobal('renderHeaderCtl',()=>{ paintBotBar(); paintHeadBtns(); });
+    wrapGlobal('renderHeaderCtl',()=>{ paintBotBar(); paintHeadBtns(); tidyHeader(); watchConv(); });
+    // Sent: the side panels come back.
+    for(const f of ['sendMessage','sendTemplate','sendAndResolve']) wrapGlobal(f,()=>{ held=false; setTyping(false); });
+    wrapGlobal('setComposeMode',()=>{ try{ if(composeMode==='note') setTyping(false); }catch(_){} });
+    wrapRows();
     wrapGlobal('toggleInfo',paintHeadBtns);
     // Closing the chat leaves focus mode, so the list is back.
-    wrapGlobal('closeConversation',()=>{ H.classList.remove('tv-focus'); });
+    wrapGlobal('closeConversation',()=>{ H.classList.remove('tv-focus'); held=false; setTyping(false); });
     wrapGlobal('renderInfo',paintInfoExtras);
     setWide(); WIDE.addEventListener?.('change',setWide);
     paintRow(); load();
