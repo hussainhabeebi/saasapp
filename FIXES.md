@@ -395,6 +395,446 @@ instructions still in place.
 **Tested:** `worker.test.js` → `engineFindHallucinatedLink`, including the exact Wellness Virtue
 case as a named test.
 
+### 22 — [backend] Voice notes at the final funnel stage wrongly triggered human handoff
+**Area:** `engineRouteFlow` (`cloudflare-worker/worker.js`)
+**Broke:** A customer who sent a voice note in reply to the bot's final-stage question (e.g. "Are
+you free tomorrow evening?") received "Sure 🙏 connecting you to our advisor now" immediately —
+even when the voice note couldn't be transcribed (returned the `(sent a voice note)` placeholder).
+The `isFinalStage + POSITIVE` heuristic was firing because the AI classifier, given the context
+of the previous yes/no question, was returning `AFFIRMATIVE` or `SHORT_NEUTRAL` for the opaque
+placeholder text, and both are in the `POSITIVE` set that triggers the heuristic.
+**Fix:** `engineRouteFlow` now accepts an optional `mediaType` parameter (default `'text'`).
+The `isFinalStage + POSITIVE` human-handoff heuristic is skipped entirely when `mediaType ===
+'voice'`. Only an explicit `WANTS_HUMAN` intent (resolved from a successful transcription) still
+routes voice-note senders to a human — the ambiguous-intent heuristic no longer fires on them.
+Both main call sites (`handleEngineWebhook` and the Instagram batch handler) pass `mediaType`
+through.
+**Don't revert:** Reverting restores the false-positive handoff for every voice note sent at the
+final stage, which was observed triggering the `human-requested` Chatwoot label and pulling a
+human agent into the conversation prematurely.
+**Tested:** `worker.test.js` → `engineRouteFlow — voice notes do not trigger isFinalStage+POSITIVE handoff`
+(three cases: text affirmative after 5 turns still hands off, voice note does not, explicit WANTS_HUMAN from voice still hands off).
+
+### 23 — [backend] Initial phase of conversation must be handled by bot prompt/industry module
+**Area:** `engineRouteFlow` (`cloudflare-worker/worker.js`)
+**Broke:** The bot was automatically routing to human too early — final-stage-positive heuristic,
+low-confidence escalation, or frustrated-sentiment detection could all trigger human handoff in
+the very first few exchanges, before the bot had a chance to engage the customer through its
+configured prompt and industry module (travel_faq, ecom_faq, faq, etc.).
+**Fix:** After all routing decisions are resolved, a final guard checks `botTurnCount` — the number
+of assistant turns already in `state.history`. If fewer than 5, any non-explicit human route is
+overridden back to the industry FAQ route. Only `humanReason='explicit'` (a genuine
+`WANTS_HUMAN` intent from the customer) bypasses this gate — customers who explicitly ask for a
+human are always connected regardless of where the conversation stands. After 5 bot turns, all
+handoff paths proceed as before.
+**Don't revert:** Removing this guard restores premature automatic handoffs during the initial
+phase of every conversation, bypassing the configured bot prompt and industry knowledge base
+before the customer has even been engaged properly.
+**Tested:** `worker.test.js` → `engineRouteFlow — initial phase (< 5 bot turns) handled by industry module`
+(four cases: 0 turns → FAQ, 4 turns → FAQ, 5 turns → human allowed, explicit WANTS_HUMAN on turn 1 → human).
+
+
+### 24 — [backend] Greetings and language preferences never trigger an anti-loop handover
+**Area:** `engineIsNonHandoverSmallTalk`, `engineGetLeadState` (looping), `engineClassifyIntent`,
+`engineRouteFlow` (`cloudflare-worker/worker.js`)
+**Broke:** Couplo (baby care ecom): "Hi" then "Hy" each correctly got the same welcome, which the
+anti-loop detector (fix #1) read as a stuck bot. The next message ("Hy", "Only English/Hindi") was
+force-routed to a human ("connecting you to our advisor"). With handover silence on, the bot then
+went quiet. The AI classifier also sometimes labelled "Only English/Hindi" as WANTS_HUMAN.
+**Fix:** Two similar bot replies to two greetings don't count as a loop. A loop never escalates a
+greeting or language-preference message, and the classifier's WANTS_HUMAN is ignored for those.
+Explicit keyword asks ("talk to a person", "agent", …) and the 2-reply threshold are unchanged.
+**Don't revert:** Removing any one guard re-opens the path from a greeting to a silent bot.
+**Tested:** `handover-small-talk.test.js`.
+
+### 25 — [backend] Photo asks for the whole range send real images
+**Area:** `ecomIsPhotoRequest`, `ecomPlanGallery`, `engineMaybeSendEcomGallery`, `handleEngineWebhook`
+(`cloudflare-worker/worker.js`)
+**Broke:** "send all photos" / "I want to see photos" matched no photo regex, so they reached the
+FAQ LLM or the catalogue list: product names, no images.
+**Fix:** Such asks send one photo per category (Ecom → Categories image, else that category's first
+product photo), then a category picker. Naming a category ("photos of frocks") sends that category's
+photos plus its products with name + price. A named product, or a bare "Pictures" right after a
+product, still goes to the product flow (fix for #783).
+**Tested:** `ecom-photo-request.test.js` → `ecomPlanGallery`.
+
+### 26 — [backend] Product style fields: repair a missing or mis-titled NocoDB column
+**Area:** `ecomRepairFieldType`, `ecomVerifyProductWrite` (`cloudflare-worker/worker.js`)
+**Broke:** "Age group" / "Set includes" reported "didn't stick" on every save. The repair only
+converted a column's type. It did nothing when the column was missing, or when it existed under
+another title (e.g. a hand-made "Age Group"). In that case ensureEcomProductStyleFields' create
+also fails on the duplicate column_name, and NocoDB silently ignores writes keyed by an unknown title.
+**Fix:** The column is matched by normalised title/column_name and retitled to the exact key, or
+created if missing. The retry waits out NocoDB's schema-cache lag, and the per-isolate "ensured"
+memo is cleared when a field is dropped.
+
+### 27 — [frontend] Standalone Chats: staff see only their routed chats
+**Area:** `staffLocked`/`baseLeads`/`loadLeads` (`frontend/chats.html`)
+**Broke:** chats.html listed every lead for the client, whoever was signed in. Only the dashboard's
+Leads tab locked staff to their own leads when Lead Routing is on.
+**Fix:** A non-owner never sees a chat whose Owner is someone else, whether Lead Routing set the owner
+or someone assigned it by hand in the Leads panel. Unassigned chats are hidden while routing is on
+and shown while it's off, matching the Leads tab. The query is also narrowed by Owner so the
+200-row cap can't hide their chats. The account owner sees everything.
+(A first version locked staff only when routing was on, so manually assigned chats still showed to
+every teammate.)
+Teammates with the Admin or General Manager role (`team_permissions[email].role`) see every chat,
+same as the owner. If the Owner-narrowed query fails, loadLeads retries without it and filters in
+the page, so the chat list never goes blank over a filter error (it did after the change above).
+**Tested:** also covers admin roles and the fallback.
+**Tested:** `frontend/tests/chats-staff-scope.spec.js`.
+
+
+### 28 — [backend] Opt-in "Always send photos" (Ecom → Settings → Image Send Settings)
+**Area:** `ecomPhotosUnrestricted`, `handleEngineWebhook` product branches, `engineMaybeSendEcomCategoryMedia`
+(`cloudflare-worker/worker.js`); `frontend/ecom.html`
+**What:** `bot_config.ecom_photos_unrestricted` (off by default). When on, a product's main photo goes
+out on every mention or photo ask, even inside the 5-hour tier window and on branches that answer
+via the FAQ LLM (Baby Care product questions, follow-ups). Category photos go out every time a
+category is named, with no once-per-customer dedup and no text nudge in their place. The tier
+window still governs the full media bundle.
+**Don't:** make it default-on. Every existing gate must behave exactly as before while it's off.
+**Tested:** `ecom-photo-request.test.js` → `"Always send photos" is only on when explicitly enabled`.
+
+
+### 29 — [backend] No link → take the order in the chat, conversationally (no handover)
+**Area:** `ecomChatOrderSeed`/`ecomChatOrderSystemPrompt`/`ecomApplyChatOrderTurn`/`engineHandleChatOrder`,
+stage `chat_order`, enquiry + Baby Care product branches in `handleEngineWebhook` (`cloudflare-worker/worker.js`)
+**Broke:** Couplo: a product with no product/store link got "An online product link is not available.
+I'll connect you with our team." plus a human handover, which ended the conversation. The only
+in-chat ordering was a fixed two-question ladder, or Baby Care's button-only Custom Order flow.
+**Fix:** The card now offers "Would you like to order this? I can take your order right here 😊"
+(Baby Care adds an "Order this 🛒" button). Only when the customer wants to order (order intent or
+the button) does stage `chat_order` start. There, an LLM talks like a shop assistant: it asks only
+what the product's description calls for (e.g. baby's name), answers side questions from the
+product row, and summarises before asking for confirmation. Code-enforced guards: no order is saved
+without a summary shown first, then an explicit yes, plus a name and address. Off-topic messages
+leave the order and route normally, and an explicit ask for a person still hands over.
+"Talk to sales team" (`ecom_order_link_enabled='Human'`) keeps its handover. Fashion, Electronics
+and Medical keep their own order flows.
+**Tested:** `chat-order.test.js`.
+
+
+### 30 — [backend] Category enquiry: answer what was asked first, product picker second
+**Area:** `engineEcomCategoryAnswer`, `engineSendAnswerThenPicker`, category branch in `handleEngineWebhook`
+(`cloudflare-worker/worker.js`)
+**Broke:** Couplo: "New born baby aanu" and then "23 days aayittulloo" each got only "Please choose
+a product from Premium Baby Set:" plus a picker. The deterministic category branch never produced
+an answer at all.
+**Fix:** The AI first replies to what the customer actually said (business prompt + verified
+catalogue only), sent as its own message. The verified product choices then follow as a short,
+separate picker ("Tap a set to see details and photos 👇"). Kept separate because WhatsApp caps an
+interactive body at 1024 chars. If the AI fails, it falls back to the old picker intro.
+**Tested:** `answer-then-picker.test.js`.
+
+
+### 31 — [backend] Baby Care: product summary follow-up ~30 min after the customer goes quiet (opt-in)
+**Area:** `babyCareSummaryDue`, `babyCareWriteSummary`, `runBabyCareSummaryFollowupsForAllClients`
+(15-min cron) (`cloudflare-worker/worker.js`); Ecom → Settings toggle in `frontend/ecom.html`
+**What:** `bot_config.baby_care_summary_followup_enabled` (off by default) and `_mins` (default 30).
+A Baby Care customer who asked about a product and went quiet gets ONE warm recap: the product,
+its price, and anything they told us. It comes with "Order this 🛒" / "Talk to Us 💬" buttons, or
+no buttons while an in-chat order is in progress. The recap is AI-written from the product row +
+conversation only, with a plain template fallback.
+**Guards (tested):** it sends only when the bot had the last word, no staff replied after the
+customer, the chat isn't handed over / opted out / won, it's inside WhatsApp's 24h window, and at
+most once per 24h. It never sends right after an in-chat order (`routing.orderPlaced` stamps
+`ProductSummarySentAt`). The lead is claimed before sending, so overlapping ticks can't double-send.
+The message is appended to ConvHistory with its options, so button taps resolve.
+**Tested:** `baby-summary-followup.test.js`.
+
+
+### 32 — [backend] Product question: answer first, then the product card + photo
+**Area:** `ecomIsProductQuestion`, `engineEcomProductAnswer`, Baby Care card branch and generic enquiry
+branch in `handleEngineWebhook` (`cloudflare-worker/worker.js`)
+**Broke:** Couplo: "Ith oru jodi alliyo" ("isn't this a pair?") about Kids T-Shirt V2 got only the
+verbatim product card + order offer, with no answer, so staff had to reply "it's only a T-shirt".
+Baby Care instead sent first-time product questions to the FAQ LLM with no photo at all.
+**Fix:** When the message names a product (not a follow-up via Last Product Sku) and asks something
+(English / Manglish / Hindi / Malayalam-script markers), the AI first answers from that product's
+own row + the business prompt only. If a fact isn't stated, it says the team will confirm. Then
+the product card + photo go out. A bare product name/tap, a photo ask, or a sent image still gets
+just the card. Follow-up questions about the same product stay answer-only.
+**Tested:** `product-question.test.js`.
+
+
+### 33 — [backend] A customer photo that can't be read never becomes "I can't see images"
+**Area:** `engineGeminiDescribeImage`, `engineImageMimeType`, `ENGINE_IMAGE_UNREADABLE_NOTE`,
+`engineResolveUserText`, `engineBuildFaqSystemPrompt` (`cloudflare-worker/worker.js`)
+**Broke:** Couplo: a customer sent a photo, then "Pic sent", and the bot replied "I can't see images
+here, but I can help you if you describe the item". When image reading failed (silently: nothing
+logged), the photo reached the LLM as a bare "(image received)". The OpenRouter fallback was also
+called even with no key.
+**Fix:** Chatwoot/S3's `application/octet-stream` is sent to Gemini as `image/jpeg`, with one retry
+on 429/5xx. Every failure is reported to the ops log. The OpenRouter fallback is skipped without a
+key. An unreadable photo becomes a SYSTEM NOTE telling the bot to ask which product it is or to
+resend, never to claim it can't see images. Every FAQ prompt now forbids saying images can't be
+seen, received or sent.
+**Tested:** `image-read.test.js`.
+
+### 34 — [frontend + backend] Chats loads faster: delta poll, batched D1 inserts
+**Area:** `loadLeads`/`fetchLeads`/`boot` (`frontend/chats.html`); `d1InsertLeadMessages`,
+`handleGetChatMessages`, `chatsBackfillChatwootMedia`, `engineRecordOutgoingChatwootMedia`
+(`cloudflare-worker/worker.js`)
+**Broke:** Chats was slow. Every 12s the page downloaded all 200 leads again, each one with its
+full `ConvHistory`. The first open of a chat also wrote its history and backfilled photos into D1
+one INSERT at a time.
+**Fix:** The 12s poll asks only for leads with `LastMsgAt` ≥ the newest one already loaded and
+merges them into the list. First load, the Refresh button and every 5th tick (~1 min) still do a
+full reload, which also picks up pin, resolve and owner changes, and a delta that fails falls back
+to a full reload. D1 message writes for seeding and media backfill go through `env.DB.batch` in
+chunks of 100. If a batch fails, the rows are written one by one.
+**Tested:** `frontend/tests/chats-delta-poll.spec.js`, `chat-media.test.js`.
+
+### 35 — [frontend + backend] Chats: manual "Take over from bot"; Matrimonial link removed
+**Area:** `menuHtml`/`toggleHandover`/`updateHandoverBar` (`frontend/chats.html`);
+`handleChatHandover`, `engineManualTakeoverActive`, `handleEngineWebhook`, Instagram `inboxReason`
+(`cloudflare-worker/worker.js`)
+**Broke:** Staff could not stop the bot from Chats to reply themselves. A handover only silenced
+the bot when Settings → "Silence bot after handover" was on. The ⋮ menu also linked to the
+Matrimonial profile, which doesn't belong in Chats.
+**Fix:** The ⋮ menu has "Take over from bot" / "Hand back to bot" (POST `/chat/handover`). Taking
+over sets `Handover='Yes'`, a new `HandoverBy` (staff email) and `HandoverAt`, and sets `SlaAlerted='Yes'` so no
+"waiting for a human" alert fires. While `HandoverBy` is set and `Handover='Yes'`, the WhatsApp and
+Instagram engines stay silent on that lead whatever the silence setting says, but the customer's
+message is still saved to the Chats thread and bumps `LastMsgAt`. Stage is not changed, so handing
+back clears both fields and the bot resumes where the lead was. A bar in the thread shows while a
+chat is handed over, with a Hand back button. A bot-triggered handover (`HandoverBy` blank) behaves
+as before. The Matrimonial menu item and `goMatrimonial` are removed.
+**Tested:** `frontend/tests/chats-handover.spec.js`, `manual-takeover.test.js`.
+
+
+### 36 — [frontend + backend] Baby Care: half-taken chat orders show on the Orders tab and follow the chat
+**Area:** `engineTrackBabyCareChatOrder`, `engineSyncDraftChatOrder`, `ecomDraftOrderFields`,
+`engineMaybeApplyCustomerOrderUpdate`, `engineSilentBabyCareOrderUpdate`, `finalizeChatOrder`,
+`POST /ecom/orders/sync-chats`, `POST /ecom/orders/from-chat` (`cloudflare-worker/worker.js`);
+Orders tab in `frontend/ecom.html`
+**Broke:** A Baby Care customer who showed order intent but hadn't confirmed yet (stage `chat_order`
+or any `baby_*` custom-set step) left nothing on the Orders tab, so staff couldn't see or follow up
+on it. Orders couldn't be edited, and a customer changing their address/name/items after ordering
+never reached the order.
+**Fix:** Every order-taking turn upserts one `draft` order row ("Draft (in chat)"), its row Id kept
+on the `OrderCollect` seed as `draftOrderId`. Only fields whose chat-derived value changed that turn
+are written, so staff edits survive. On confirmation `finalizeChatOrder` turns that row into the
+`pending` order (keeps its order id, staff notes and a staff-entered total) instead of adding a
+second row. A restarted order reuses the customer's latest draft from the last 7 days. Outside the
+order steps, a text message from a customer with an open order (draft/pending/received/processing,
+last 30 days) is checked by the LLM for a change; real changes are patched and a dated
+"Customer update via chat: …" line is appended to notes. That also runs while the bot is silent
+(handover silence, manual takeover). Orders tab: ✏️ Edit order (all fields, any status),
+"💬 Fill from chat" (reads the conversation, fills the modal, nothing saved until Save), and
+"🔄 Sync from chats" (creates/refreshes drafts for leads already partway through an order).
+Drafts are left out of Revenue.
+**Don't:** let any of this change what the customer is sent. It runs after the reply, never throws,
+and the change check runs in `ctx.waitUntil`.
+**Tested:** `chat-order-draft.test.js`, `frontend/tests/ecom-chat-orders.spec.js`.
+
+### 37 — [frontend + backend] Leads: one lead, one staff member
+**Area:** `seesAllLeads`/`leadVisibleToMe`/`applyLeadsViewFilter`/`claimLeadIfUnowned`
+(`frontend/dashboard.html`); `engineNextRoundRobinSlot`/`engineAssignLeadOwner`
+(`cloudflare-worker/worker.js`), migration `0111_lead_rr_counter.sql`
+**Broke:** The same leads showed in several staff members' lists. Staff were scoped to "mine +
+unassigned", so every unassigned lead showed to the whole team even with Lead Routing on. With
+routing off, staff could also flip the Mine/All toggle and see everyone's leads. Two teammates
+acting on the same unassigned lead both "claimed" it, and the second overwrote the first. And two
+leads arriving together could read the same round-robin `rrIndex` and go to the same rep.
+**Fix:** A teammate never sees a lead owned by someone else. Unassigned leads show to staff only
+while routing is off, same rule as Chats (fix #27). The account owner and Admin/General Manager
+roles can see everything. Everyone except the account owner opens on "👤 My leads" (assigned to
+them only). The toggle widens it: to every lead for owner/Admin/GM, and to "mine + unassigned" for
+staff while routing is off. Staff never get the owner filter, and get no toggle with routing on.
+The old Mine checkbox is gone (saved views' `mineOnly` now sets the toggle). An empty My leads list
+offers "Show all" in place. Tab counts follow the toggle. The claim re-reads Owner from NocoDB first and backs
+off if someone else got there. Round-robin takes its slot from one atomic D1 UPSERT…RETURNING.
+Until the migration is applied, it falls back to the old NocoDB pointer.
+**Don't revert:** Going back to "mine + unassigned" for staff shows every unassigned lead to every
+teammate again.
+**Tested:** `frontend/tests/leads-staff-scope.spec.js`; `worker.test.js` "engineResolveLeadOwner
+round-robin".
+
+### 38 — [frontend] Phones: light Home · Chats · More app; photos from a phone actually send
+**Area:** `m.html` (new), phone redirect + `?page=` + bottom-nav hook (`frontend/dashboard.html`);
+`shrinkImage`/`withType`/`uploadFile`/`sendFileMessage`, `#fileInput`, parent `close`/`filter`
+messages (`frontend/chats.html`)
+**Broke:** On a phone the Chats tab sometimes didn't work and photos sometimes didn't send. Chats
+ran inside the full dashboard (several MB of page + CDN libraries), and Android often killed that
+tab while the gallery/camera was open, so the picked photo was lost. Photos that did get through
+were 3–12 MB camera files: slow on mobile data, and over WhatsApp's 5 MB image limit. Some gallery
+apps hand over files with no type, so a photo went as a "document".
+**Fix:** A signed-in phone opening dashboard.html (no query params) is sent to `m.html`: Home
+(chat counts, recent chats, quick links), Chats (chats.html, full-screen while a chat is open, phone
+Back closes it) and More (every other page, opened as `dashboard.html?full=1&page=<page>`). Photos
+over 900 KB are resized to 1600 px JPEG before upload (falls back to the original if it can't be
+decoded); a missing file type is filled from the extension; an upload gives up after 2 min and
+shows Retry; the file input is off-screen instead of `display:none`.
+**Don't revert:** Putting phones back on the full dashboard brings back the lost-photo reloads;
+dropping the shrink brings back photos WhatsApp refuses.
+**Tested:** `frontend/tests/mobile-app.spec.js`.
+
+### 39 — [backend] 4L Fashion: real size availability, photos only when asked, related products not categories
+**Area:** `four-l.js` (`fourLAskedSizes`, `fourLSizeCheck`, `fourLSizeReply`), `engineFourLSizeTurn`,
+the 4L FAQ menu + photo blocks, `engineFourLProductTurn`, `engineFourLVariantChooser`,
+`ecomChatOrderSeed` / `ecomChatOrderSystemPrompt` (`cloudflare-worker/worker.js`), `wsProductFields`
+(`cloudflare-worker/website-sync.js`)
+**Broke:** (1) A Kurti stocked only in XL was offered in 3XL; products with sizes "3, 4, 5, XL" were
+offered in sizes never added — the AI decided availability. (2) Up to 4–5 photos of products the
+customer never asked about went out (AI-named products, search results, colour variants) plus the
+extra gallery with every card. (3) Every 4L product answer had the category menu appended.
+**Fix:** A size ask is answered deterministically from the product's own `size` list and `stock`
+(XXL = 2XL, "Extra Large" = XL, …); not available → says so, lists the sizes that are and offers only
+same-category products that have that size. The in-chat order prompt gets the size list and may not
+take any other size. Website Sync no longer lists sizes whose variant has stock 0. Photos go out only
+when the customer asks for photos (max 3); a product card keeps its one main photo; the order tap
+doesn't resend it. Under a 4L answer the buttons are the products it's about, else View Collection /
+Talk to Us — never the category list.
+**Don't revert:** Letting the AI judge size availability, or re-adding photos to every list/answer,
+brings back exactly what the client reported.
+
+### 44 — [backend] 503 "circuit open" while NocoDB itself was healthy
+**Symptom:** Edit Lead and other saves failed with HTTP 503 and bot steps stalled, on every account,
+for a minute at a time, while NocoDB's own status page showed it healthy.
+**Cause:** The NocoDB circuit breaker (worker.js ncHttp) opened for 60 s, for all accounts and all
+Worker instances, after a single timeout or connection error. One heavy request (a big list or report
+taking more than 25 s) was enough. The dashboard passthrough calls also didn't pass `env`, so their
+successes couldn't clear the shared KV "down" mark.
+**Fix:** The breaker opens only after 3 failures within 30 s with no successful answer in between.
+Any answer resets the count, a failed probe while open re-opens it, and the first probe waits
+NC_PROBE_MS. All ncHttp calls pass `env`. Opening logs `[nocodb] circuit OPEN …` and other
+failures log `[nocodb] request failed:` to Cloudflare logs.
+**Don't revert:** Going back to a single-failure trip makes one slow query take the whole CRM down
+for a minute.
+
+### 43 — [backend] Leads panel showed only the new D1 leads while NocoDB was down
+
+**Problem:** with NocoDB not answering, the Leads list (phone `m.html` and dashboard, both through
+`/nocodb/*`) showed only the few leads created in D1 that day. Fix #42 answered a failed list with
+those leads alone, which also hid the error that used to make the page fall back.
+
+**Fix (`worker.js` `leadsListWhenDown`, `leads-d1.js` `ldFallbackList`):** when a Leads list read gets
+5xx/429 or no answer from NocoDB:
+1. the saved copy of that exact read (`nc-read-copy.js`), with the new D1 leads put on top;
+2. no saved copy: every lead D1 holds for the account (the Fast Leads copy, even while still being
+   made, plus leads created in D1), plus customers from the Chats copy (`conversations`: Id, name,
+   phone, last message time) for leads D1 doesn't hold yet. The request's filter, sort, page and
+   fields are applied; a row a filter can't be checked on is left out, so a staff member's own-leads
+   filter never shows someone else's lead. Header `x-leads-store: d1-partial`;
+3. D1 has nothing → NocoDB's error, as before.
+With NocoDB answering, nothing changes: its list with unsent D1 leads on top. The saved copy served
+first (`x-nc-copy-first`) also gets the new D1 leads.
+
+**Limit:** Chats-only rows carry just name, phone and dates (`Date` = last customer message); the
+full rows come back with NocoDB or the Fast Leads copy.
+
+### 42 — [backend] New leads are created in D1 for every client; NocoDB is their backup copy
+**Why:** A new customer's lead used to exist only once NocoDB answered the create; with NocoDB down
+(2026-12-08) there was no lead Id, so nothing about the chat could be saved and every message looked
+like a first message.
+**Now:** `ncCreateLead` → `ncCreateLeadD1` for one lead with ClientId + Phone, every client. Looks
+for the customer first (a D1-created lead for that phone, the Fast Leads copy when complete, NocoDB
+when it answers in 6 s), else `ldCreateLocal`: Id from `leads_d1_seq` (from 10,000,000, so never a
+NocoDB Id), row in `leads_d1` with `origin='d1'`, outbox op `create`. `ldServe` reads / edits such
+leads from D1 for any client; `engineGetLeadState` finds them (`ldFindLocal`). `ldDrain` POSTs the
+lead to NocoDB with the same Id (edits folded in); edits wait behind an unsent create; NocoDB already
+having a lead for that phone → no second lead, outbox `failed` + ops alert "merge"; a create is never
+"refreshed" from NocoDB and a NocoDB 404 never deletes an unsent D1 lead. Leads-table layout is kept
+in D1 (`leads_d1_cols`) for when NocoDB can't give it. `LEADS_D1_CREATE=0` = create in NocoDB.
+Dashboard Add lead / import (passthrough POST, every row with a phone) → D1 too, own account only.
+**Old leads:** every account is copied into D1 (auto-rollout, 20 copying at a time,
+`LEADS_D1_MAX_COPYING`); a copied account's reads / edits are D1's. A read D1 can't answer yet is
+counted in `leads_d1_misses`; `LEADS_D1_ONLY=1` refuses those (501) instead of asking NocoDB, and
+takes the cross-account duplicate check from D1. `GET /admin/leads-d1-overview` (admin): copied /
+copying / not started, the misses, the outbox.
+**Not yet D1:** accounts whose copy isn't finished (needs NocoDB up), leads with no phone
+(Instagram-only), and the read types listed in `leads_d1_misses`. Tests: `leads-d1-create.test.js`.
+**Don't revert:** with NocoDB as the only place a lead can be born, one NocoDB outage loses leads.
+**Then:** Cloudnine's new chats showed "Unknown" (the Chats row asked NocoDB, which didn't have the
+D1 lead yet, for its name), new leads were missing from Leads (list from NocoDB), and Recover missed
+leads stopped at the first NocoDB failure. Now: Chats rows fill from D1 first (`ldGetMany`,
+`deps.d1Leads`); the Leads list's first page adds unsent D1 leads matching the filter (`ldUnsentFor`;
+alone when NocoDB can't answer; a filter D1 can't check leaves them out); recovery looks in D1 first
+(chat rows, D1 leads, claims) and a NocoDB failure is "not found" → the lead is created in D1.
+
+---
+
+### 41 — [backend] NocoDB slow or down: the bot re-sent the welcome intro to every message
+**Broke:** 2026-12-08, every account: existing customers got only the intro ("Welcome to …! How can
+I help you today?", or the agency's first greeting again) for "Yes", "Ai accounting", a button tap…
+`engineGetLeadState` looked the lead up by phone alone, a query Fast Leads (D1) can't answer, so it
+always went to NocoDB; NocoDB timed out (504), the empty answer was read as "no lead", and every
+turn ran as a brand-new lead with no history.
+**Fix:** Lookup scoped to the client first (`(ClientId,eq,…)~and(Phone,eq,…)`, answered from D1 for
+Fast Leads accounts); the unscoped lookup only when not found (keeps IsDuplicate). A failed read is
+`lookupFailed`, never "no lead". NocoDB down → a lead parked in D1 (`plPeek`) supplies the chat and
+counts as existing (`state.parked`). Nothing at all → no bot reply, message parked, Logs line
+`lead-lookup-failed`. Test: `lead-lookup-failed.test.js`.
+**Don't revert:** Treating a failed lookup as "new lead" re-greets every existing customer.
+**Then (same day):** bots — Fast Leads accounts too — stopped replying at all. Every other NocoDB
+call on the reply path (Leads column checks on every message, claims, saves…) waited its full
+25–45 s, in sequence, so the turn ran out of time before sending. `ncHttp` is now a circuit breaker:
+after a timeout / unreachable NocoDB, calls fail at once (503) for 60 s, one probe per 15 s, the
+"down" mark shared through KV (`nocodb_down_until`). A quick answer, even an error, closes it.
+`ensureLeadsColumns` remembers known columns for 10 min and never treats a failed layout read as
+"no columns". **Don't revert:** without the breaker one NocoDB outage silences every bot.
+**And:** an account not on Fast Leads stayed silent while NocoDB was down. `engineLeadFromD1Chats`
+now recognises the customer from the chats D1 keeps for every account (`conversations` phone →
+lead, `lead_messages` last 30 messages): an existing customer carries on their chat (no intro), a
+phone with no chat in D1 is a new customer. Only if D1 can't be read is the reply skipped. Such a
+lead's save never writes ConvHistory / QualAnswers / ConvSummary / Customer Facts (partial copies).
+
+---
+
+### 40 — [backend + frontend] NocoDB slow or down: no lost leads, no endless "Loading…"
+**Broke:** With NocoDB answering slowly (Cloudnine, 2026-12-08) a customer's "Hi" got the bot reply
+~4 minutes later and the customer never appeared in Chats or Leads. The new-lead POST timed out
+(45 s); with no lead Id nothing else could be saved (Chats rows and messages are keyed on it) and
+nothing tried again — the lead was gone. Messages written without an Id landed under lead 0. The
+phone Home's chat list waited up to 2×25 s on NocoDB to fill new rows; the dashboard Home's first
+request downloaded every transcript and showed skeletons forever if it failed.
+**Fix:** `ncCreateLead` parks a lead NocoDB refuses in D1 (`pending-leads.js`, table
+`pending_leads`), with the turn's messages; the every-minute cron reuses the lead if NocoDB has one
+for that phone by then, else creates it, replays the messages into Chats and records the
+`lead_create_claims` Id (backoff 1 → 30 min, 7 days, ops alert after 3 tries). While NocoDB is
+marked unhealthy the POST waits 12 s, not 45. `d1InsertLeadMessage` refuses lead 0. Chats list:
+`fillUnsynced` skips NocoDB while unhealthy, 5 s limit, no second try after a 5xx. Dashboard Home:
+first page without ConvHistory, 20 s limit, then a "Try again" card and one auto-retry.
+**Don't revert:** Returning to "POST once and move on" loses real customers whenever NocoDB hiccups.
+
+### 45 — [backend+frontend] Edit Lead: "Could not save the lead: ERR_DATABASE_OP_FAILED"
+**Area:** `servePatch` / `ldQueueRefused` / `ldDrain` (`cloudflare-worker/leads-d1.js`),
+`handleNocodbPassthrough` (`cloudflare-worker/worker.js`), `saveLeadNow` / `ncPatch`
+(`frontend/dashboard.html`)
+**Broke:** (2026-12-09) Saving an imported lead (Id 10000616+, created in D1) showed NocoDB's raw
+`ERR_DATABASE_OP_FAILED` and the edit was lost. Edits that D1 could not judge (a field missing
+from NocoDB's table, e.g. `CompanyDomain`) were handed to NocoDB, even for leads NocoDB didn't have
+yet. Any write NocoDB's own database failed came back as that code, while reads kept working. The
+outbox treated that 400 as a final refusal and reverted D1. Edit Lead also reset the lead's `Date`
+(its arrival date) and `Language` (what the bot replies in) on every save.
+**Fix:** A lead created in D1 is always edited in D1 (an unknown field is kept, a computed one
+dropped). A lead PATCH NocoDB refuses with 5xx/429/no answer/`ERR_DATABASE_OP_FAILED` is kept in
+D1 (if held) and the outbox (`x-leads-store: queued`, only the signed-in account's own leads),
+overlaid on NocoDB reads, sent when NocoDB recovers, and reported to the ops alerts. The outbox
+retries `ERR_DATABASE_OP_FAILED` instead of reverting, and reports real refusals and edits that
+give up. The page says "Saved ✓ … will sync" or a plain sentence instead of the code. `Date` and
+`Language` are only sent for a new lead.
+**Don't revert:** Passing D1 leads' edits to NocoDB, or treating `ERR_DATABASE_OP_FAILED` as a
+verdict on the edit, loses staff's saves whenever NocoDB's database struggles. Sending `Date` /
+`Language` on edit moves old leads to "new today" and switches the bot's language.
+Tests: `cloudflare-worker/leads-d1-refused.test.js`, `frontend/tests/lead-edit-save.spec.js`.
+
+### 46 — [backend] Leads created in D1: NocoDB files them under its own Id
+**Area:** `ldPushCreate` / `ldDrain` / `ldIngest` / `refreshFromNoco` (`cloudflare-worker/leads-d1.js`)
+**Broke:** (2026-12-08 →) NocoDB ignores the Id sent with a new lead and gives its own. Admin → Fast
+Leads showed ~2,500 copies "failed" ("NocoDB gave the lead Id #, not #", then "NocoDB already has
+lead # for this phone") and ~870 edits "waiting for the lead to reach NocoDB" for ever. The NocoDB copy
+existed under NocoDB's Id, and the reconcile read it back into D1 as a second lead of the customer.
+**Fix:** `leads_d1.nc_id` links a D1 lead to NocoDB's Id: set from the POST's answer, or from NocoDB's
+lead for that phone (then only edits made since are sent — an older lead's own values are kept; an ops
+alert when D1 holds that older lead too). Edits and refreshes go to `nc_id`; NocoDB's copy read back
+updates the D1 lead (unless D1 holds that NocoDB lead as a lead of its own). A NocoDB 404 never deletes
+a lead created in D1. Copies that failed with either message are put back in the queue.
+**Don't revert:** Treating a different Id as failure leaves edits stuck and doubles leads in D1.
+Tests: `cloudflare-worker/leads-d1-ncid.test.js`, `cloudflare-worker/leads-d1-create.test.js`.
+
 ---
 
 ## Data contracts (frontend ⇄ backend)

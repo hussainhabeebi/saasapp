@@ -1,0 +1,60 @@
+# Runbooks — what to do when an alert arrives
+
+Alerts reach the operator WhatsApp (`OPS_ALERT_WHATSAPP`, set in `cloudflare-worker/wrangler.toml`):
+- instant alerts for platform errors, at most once an hour per kind of error;
+- every day at 08:00 UAE, a summary of all accounts and one report per client.
+
+Every client's Health Check shows the same signals under **Reliability (Service Targets)**. The
+code is in `cloudflare-worker/ops-events.js` and `cloudflare-worker/reliability.js`.
+
+| Alert / check | First look | Usual fix |
+|---|---|---|
+| **NocoDB not answering — circuit OPEN** | Admin → 🔔 Alerts (latest errors); open NocoDB (`NOCODB_BASE`) in a browser | Restart NocoDB or its database on the host. Bots keep replying from the D1 copy meanwhile. Leads created during the outage are copied back by `runPendingLeadsDrain` (every minute) once NocoDB answers. |
+| **Scheduled job missed: …** | Cloudflare dashboard → Workers → leadvyne-api-proxy → Triggers / Logs | Check that the cron trigger still exists (a `wrangler deploy` with an edited `crons` list removes it), then look for an exception at the start of `scheduled()`. Redeploying from main restores the triggers. |
+| **Scheduled job "…" — N task(s) failed** | The error text in the alert; Worker logs filtered to that time | Fix the failing task. The other tasks in the same run are not affected. |
+| **Reply-time target** below 99% | Health Check → Response Time; Settings → Logs for slow chats | Usually a slow AI provider. Check its status page and switch provider or model in AI settings. A very long Knowledge Base also slows replies. |
+| **Messages answered** below 99% | Settings → Logs (why each chat got no reply) | WhatsApp token expired → reconnect in Settings → Channels. AI errors → check the provider key and quota. |
+| **Reply retry queue**: replies lost or waiting | Health Check item detail (last error) | Chatwoot down or its token revoked. Replies are retried for 2 hours and then dropped as stale. |
+| **External services** errors | The item list shows which provider | Check that provider's status page. If only one account is affected, its own credentials are the cause (reconnect in Settings). |
+| **Platform errors** on one account | The Health Check item list (grouped by kind) | Reproduce in that account. `FIXES.md` lists areas that have broken before. |
+
+**Rolling back a bad deploy:** revert the merge commit on `main` and push. CI then redeploys the
+previous Worker. In an emergency, Cloudflare dashboard → Workers → leadvyne-api-proxy → Deployments
+→ Rollback works at once.
+
+**Testing alerts:** Admin → Clients → 🔔 Alerts → *Send test alert* / *Send today's report now*.
+
+## Lead backups (R2)
+
+**Where:** Admin → Tools → Backups. The private R2 bucket `leadvyne-backups` holds
+`leads/<date>/r<run>/client-<id>/part-NNNN.ndjson.gz` (one lead per line, all fields) and a
+`manifest.json` per run (counts, sizes, SHA-256 per part, errors). Daily at the set UAE time when
+auto backup is on; 30 days of runs plus the first run of each month for 12 months. Code:
+`cloudflare-worker/backups.js`.
+
+| Situation | What to do |
+|---|---|
+| "Lead backups" check fails / WhatsApp alert | Open Admin → Tools → Backups: a run "Done (some accounts missing)" lists each account and why (hover ⚠). Usually NocoDB not answering for an account not yet on Fast Leads — press **Back up now** once it's back. |
+| Storage "not set up" | The deploy creates the bucket. If it can't (API token lacks R2 edit), add that permission to the `CLOUDFLARE_API_TOKEN` secret, or run `npx wrangler r2 bucket create leadvyne-backups` once, then redeploy. |
+| Recover one account's leads | Admin → Backups → choose the account → **Download** on the run wanted. The file is `.ndjson.gz` (one JSON lead per line). Restore only what's needed: compare with the CRM, then re-create or patch those leads (never bulk-overwrite a whole account without checking what changed since). |
+| Whole-database problem within 30 days | D1 Time Travel: note the current bookmark (`npx wrangler d1 time-travel info <db>`), then `npx wrangler d1 time-travel restore <db> --timestamp=<before the problem>`. It rolls the whole database back in place (later writes are lost; the noted bookmark undoes it). These files are the longer-term, off-database copy. |
+
+## Signup on D1 (Phase 4A)
+
+New clients (home-page signup and first-login provisioning) are created in **D1 first**
+(`createClientD1First` in `worker.js`, `cmCreateLocal` in `clients-d1.js`):
+
+- D1 gives the next client number: one above the highest ever seen — in the D1 client copy, in
+  `leads_d1` / `conversations` (so a deleted client's number is never reused) and NocoDB's own
+  highest Id when it answers. Stored in `clients_meta` (`max_id`).
+- The account works at once (login, bot, WhatsApp setup read the D1 copy).
+- The row is copied to NocoDB **with the same number** (`cmCopyCreate`): at signup if NocoDB
+  answers, else from `clients_pending_creates` every minute (waits 1, 2, 4 … 60 min between tries).
+  Saves to that client wait until the create is copied. The 20-minute sync never drops it.
+- If NocoDB ignores a chosen number, the stray NocoDB row is deleted, a WhatsApp alert is sent,
+  `clients_meta.nc_takes_id` is set to -1 and new signups go back to NocoDB-first while NocoDB
+  answers (D1-first only while it's down). The affected client keeps working from D1.
+- A number already used in NocoDB by another email is never overwritten: alert, client stays in D1.
+
+Check what's waiting: `SELECT * FROM clients_pending_creates;` · reset the mode after fixing
+NocoDB: `UPDATE clients_meta SET v=0 WHERE k='nc_takes_id';`

@@ -1,0 +1,292 @@
+// Travel Inbox: Chats with skin=travel for travel agencies (chats-travel.js) — the 4-column inbox built
+// around the trip, reading the same Trips / Visa rows as travel-agency.html (ta_bookings / ta_cases)
+// and keeping them on the PC so the next open paints before the network. Hermetic file:// setup.
+import { test, expect } from '@playwright/test';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const file = p => 'file://' + path.resolve(__dirname, '..', p);
+const minsAgo = m => new Date(Date.now() - m * 60000).toISOString();
+const plus = n => { const d = new Date(); d.setDate(d.getDate() + n); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+
+const TRIPS = [
+  { Id: 11, client_id: '48', client_name: 'Murshid', client_phone: '919800000001', destination: 'Dubai', departure_date: plus(20), adults: '2', children: '1', currency: 'INR', sell_price: 150000, deposit: 0, status: 'quoted', CreatedAt: minsAgo(60) },
+  { Id: 12, client_id: '48', client_name: 'Asha', client_phone: '+91 98000 00002', destination: 'Thailand', departure_date: plus(5), return_date: plus(11), pax: 3, currency: 'INR', sell_price: 182000, deposit: 60000, status: 'advance_paid', CreatedAt: minsAgo(600) },
+  { Id: 13, client_id: '48', client_name: 'Asha', client_phone: '919800000002', destination: 'Kashmir', departure_date: plus(-200), return_date: plus(-195), pax: 2, currency: 'INR', sell_price: 70000, deposit: 70000, status: 'completed', CreatedAt: minsAgo(400000) },
+];
+const CASES = [{ Id: 5, client_id: '48', client_phone: '919800000002', type: 'Thailand visa', status: 'Submitted', ref_no: 'TV-77' }];
+
+function conv(id, name, phone) {
+  return { lead_id: id, client_id: 48, channel: 'whatsapp', name, phone, conv_id: String(500 + id), inbox_id: '9', status: 'open', handover: 'No', assignee_email: '',
+    priority: 0, labels: '', labels_key: ',', pinned: 0, unread_count: 0, last_read_at: minsAgo(9999), last_message_id: id, last_message_at: minsAgo(id),
+    last_message_preview: `hello ${id}`, last_message_dir: 'in', last_sender: 'customer', last_customer_at: minsAgo(id), synced: 1, updated_at: minsAgo(60) };
+}
+
+async function openChats(page, skin = 'travel', { slowTrips = false, extra = [] } = {}) {
+  const calls = { trips: 0, cases: 0 };
+  const rows = [conv(1, 'Murshid', '919800000001'), conv(2, 'Asha', '919800000002'), conv(3, 'Binu', '919800000003'), ...extra];
+  await page.route('**/*', route => {
+    const req = route.request(), url = new URL(req.url());
+    if (url.protocol === 'file:') return route.continue();
+    const p = url.pathname;
+    if (p.endsWith('/session/me')) return route.fulfill({ json: { email: 'o@x.test', client: { authentik_email: 'o@x.test', industry: 'travel', business_name: 'Skyline Travels', ta_enabled: 'Yes', review_link: 'https://g.page/r/sky', ta_table_ids: JSON.stringify({ bookings: 'bk', cases: 'cs' }) } } });
+    if (p.endsWith('/chats/v2/bootstrap')) return route.fulfill({ json: { version: 'v1', me: { email: 'o@x.test', staff: false }, agents: [], labels: [], inboxes: [], canned: [], settings: {}, views: [], macros: [] } });
+    if (p.endsWith('/chats/v2/counts')) return route.fulfill({ json: { all: 3, unread: 0, unread_by_channel: { whatsapp: 0, instagram: 0 } } });
+    if (p.endsWith('/chats/v2/list')) return route.fulfill({ json: { rows: url.searchParams.get('updated_since') !== null ? [] : rows, cursor: null } });
+    if (p.endsWith('/chats/v2/thread')) return route.fulfill({ json: { messages: [{ id: 1, role: 'user', content: 'Hi', ts: minsAgo(5) }], has_more: false, conversation: rows[0] } });
+    if (p.endsWith('/tables/bk/records')) { calls.trips++; return slowTrips ? undefined : route.fulfill({ json: { list: TRIPS } }); }
+    if (p.endsWith('/tables/cs/records')) { calls.cases++; return slowTrips ? undefined : route.fulfill({ json: { list: CASES } }); }
+    return route.fulfill({ json: {} });
+  });
+  await page.goto(file('chats.html') + `?client=48&token=t${skin ? '&skin=' + skin : ''}`, { waitUntil: 'domcontentloaded' });
+  return calls;
+}
+
+test.describe('Chats for travel agencies (skin=travel)', () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test('rows carry the trip, trip filters narrow the list, the chat shows its trip', async ({ page }) => {
+    await page.setViewportSize({ width: 1000, height: 800 });
+    await openChats(page);
+    await expect(page.locator('html')).toHaveClass(/skin-t/);
+    const murshid = page.locator('#list .contact', { hasText: 'Murshid' });
+    // Two lines: one status chip; the trip itself is in its tooltip.
+    await expect(murshid.locator('.tv-st')).toHaveText('Quoted');
+    await expect(murshid.locator('.tv-st')).toHaveAttribute('title', /Dubai.*3 pax/);
+    await expect(murshid.locator('.row3')).toHaveCount(0);
+    // Asha's upcoming trip wins over the old travelled one; the phone format differs; her visa is open
+    // and she departs within a week, so the row says so.
+    const asha = page.locator('#list .contact', { hasText: 'Asha' });
+    await expect(asha.locator('.tv-st')).toHaveAttribute('title', /Thailand/);
+    await expect(asha.locator('.tv-st')).toHaveText('Docs pending');
+    await expect(page.locator('#list .contact', { hasText: 'Binu' }).locator('.tv-st')).toHaveCount(0);
+
+    await page.locator('#tvRow button[data-f="none"]').click();
+    await expect(page.locator('#list .contact .name')).toHaveText(['Binu']);
+    await page.locator('#tvRow button[data-f="none"]').click();
+    await page.locator('#tvRow button[data-f="balance"]').click();
+    await expect(page.locator('#list .contact .name')).toHaveText(['Asha']);
+    await page.locator('#tvRow button[data-f="balance"]').click();
+    await expect(page.locator('#list .contact')).toHaveCount(3);
+
+    await asha.click();
+    const strip = page.locator('#tvStrip');
+    await expect(strip).toContainText('Thailand');
+    await expect(strip).toContainText('₹60,000 / ₹1,82,000');
+    await expect(strip.locator('.stp.cur')).toHaveText('Advance');
+    await expect(strip).toContainText('Reply window');
+    // Quick replies only fill the reply box — nothing is sent until the agent presses Send.
+    await strip.locator('[data-a="pay"]').click();
+    await expect(page.locator('#msg')).toHaveValue(/balance of ₹1,22,000 is due for your Thailand trip/);
+  });
+
+  test('PC: four columns — folders with the trip pipeline, chats, the conversation and the trip', async ({ page }) => {
+    await openChats(page);
+    await expect(page.locator('html')).toHaveClass(/tv4/);
+    const folders = page.locator('#tvFolders');
+    await expect(folders).toBeVisible();
+    await expect(folders.locator('.fh')).toContainText('Skyline Travels');
+    await expect(folders.locator('.fd[data-k="all"]')).toContainText('All');
+    await expect(folders).toContainText('Sales pipeline');
+    await expect(folders).toContainText('Operations');
+    await expect(folders.locator('.fd[data-s="quoted"] .n')).toHaveText('1');
+    await expect(folders.locator('.fd[data-s="soon"] .n')).toHaveText('1');
+    await expect(folders.locator('.fd[data-s="docs"] .n')).toHaveClass(/red/);
+    await folders.locator('.fd[data-s="quoted"]').click();
+    await expect(page.locator('#list .contact .name')).toHaveText(['Murshid']);
+    await expect(folders.locator('.fd[data-s="quoted"]')).toHaveClass(/on/);
+    await folders.locator('.fd[data-k="all"]').click();
+    await expect(page.locator('#list .contact')).toHaveCount(3);
+
+    await page.locator('#list .contact', { hasText: 'Asha' }).click();
+    await expect(page.locator('#tvBotBar')).toContainText('The bot is replying');
+    const info = page.locator('#infoPanel');
+    // Below 1600px the contact panel starts closed; the header button opens it.
+    await expect(info).toBeHidden();
+    await page.locator('#tvHeadBtns [data-h="info"]').click();
+    await expect(info).toBeVisible();
+    await expect(info.locator('.tv-prof')).toContainText('Asha');
+    await expect(info.locator('.tv-kv')).toContainText('Thailand');
+    await expect(info.locator('.tv-trip')).toHaveCount(2);
+    await expect(info.locator('.tv-trip').first()).toContainText('Due ₹1,22,000');
+    await expect(info.locator('.tv-case')).toContainText('TV-77');
+    await page.locator('#tvMenuBtn').click();
+    await expect(page.locator('#tvMenu')).toContainText('New trip / quote');
+    await page.locator('#tvMenu [data-m="note"]').click();
+    await expect(page.locator('#noteMode')).toHaveClass(/active/);
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  });
+
+  test('PC layout: folders collapse to icons, the contact panel hides, focus mode shows only the chat — all remembered', async ({ page }) => {
+    await page.setViewportSize({ width: 1700, height: 900 });
+    await openChats(page);
+    const folders = page.locator('#tvFolders');
+    await expect(folders.locator('.fd[data-s="quoted"] .t')).toBeVisible();
+    // « collapses the folders to an icon bar; urgent counts stay as badges, names move to tooltips.
+    await folders.locator('[data-rail]').click();
+    await expect(page.locator('html')).toHaveClass(/tv-rail/);
+    await expect(folders.locator('.fd[data-s="quoted"] .t')).toBeHidden();
+    await expect(folders.locator('.fd[data-s="quoted"]')).toHaveAttribute('title', 'Quoted · 1');
+    await expect(folders.locator('.fd[data-s="docs"] .n')).toBeVisible();
+    expect(await folders.evaluate(el => el.getBoundingClientRect().width)).toBeLessThan(70);
+
+    // From 1600px the panel opens with the chat; the header button (or its ✕) closes it.
+    await page.locator('#list .contact', { hasText: 'Asha' }).click();
+    const info = page.locator('#infoPanel');
+    await expect(info).toBeVisible();
+    await page.locator('#tvHeadBtns [data-h="info"]').click();
+    await expect(info).toBeHidden();
+    await page.locator('#list .contact', { hasText: 'Murshid' }).click();
+    await expect(info).toBeHidden();                       // stays closed on the next chat
+
+    // Focus mode: only the conversation, by button or the \ key.
+    await page.locator('#tvHeadBtns [data-h="focus"]').click();
+    await expect(page.locator('html')).toHaveClass(/tv-focus/);
+    await expect(page.locator('#sidebar')).toBeHidden();
+    await expect(folders).toBeHidden();
+    const w = await page.locator('#main').evaluate(el => el.getBoundingClientRect().width);
+    expect(w).toBeGreaterThan(1600);
+    await page.keyboard.press('\\');
+    await expect(page.locator('html')).not.toHaveClass(/tv-focus/);
+    await expect(page.locator('#sidebar')).toBeVisible();
+    // Typing a backslash in the reply box doesn't switch modes.
+    await page.locator('#msg').fill('');
+    await page.locator('#msg').press('\\');
+    await expect(page.locator('html')).not.toHaveClass(/tv-focus/);
+
+    // Remembered: the next open still has icon folders and the panel closed.
+    await page.unroute('**/*');
+    await openChats(page);
+    await expect(page.locator('html')).toHaveClass(/tv-rail/);
+    await page.locator('#list .contact', { hasText: 'Asha' }).click();
+    await expect(page.locator('#infoPanel')).toBeHidden();
+    if (process.env.SHOT2) { await page.locator('#tvHeadBtns [data-h="focus"]').click(); await page.locator('#tvHeadBtns [data-h="focus"]').click(); await page.screenshot({ path: process.env.SHOT2 }); }
+  });
+
+  test('trips are kept on the PC: the next open paints them before the network answers, and reuses a fresh copy', async ({ page }) => {
+    const calls = await openChats(page);
+    await expect(page.locator('#list .contact .tv-st').first()).toBeVisible();
+    expect(calls.trips).toBe(1);
+    await page.unroute('**/*');
+    const again = await openChats(page, 'travel', { slowTrips: true });
+    await expect(page.locator('#list .contact', { hasText: 'Murshid' }).locator('.tv-st')).toHaveAttribute('title', /Dubai/);
+    await page.waitForTimeout(500);
+    expect(again.trips).toBe(0);   // copy is under 2 minutes old: nothing fetched
+  });
+
+  test('the dashboard can hand Chats its fresh trips without a second fetch', async ({ page }) => {
+    await openChats(page);
+    await expect(page.locator('#list .contact .tv-st').first()).toBeVisible();
+    // Simulate the parent's message (chats only accepts it from window.parent, which is itself here).
+    await page.evaluate(trips => window.postMessage({ source: 'lv-dashboard', travel: { bookings: trips } }, '*'),
+      [{ Id: 99, client_phone: '919800000003', destination: 'Maldives', status: 'confirmed', pax: 2 }]);
+    await expect(page.locator('#list .contact', { hasText: 'Binu' }).locator('.tv-st')).toHaveAttribute('title', /Maldives/);
+  });
+
+  test('other skins get none of it', async ({ page }) => {
+    const calls = await openChats(page, '');
+    await expect(page.locator('#list .contact')).toHaveCount(3);
+    await expect(page.locator('#tvRow')).toHaveCount(0);
+    await expect(page.locator('.lbl.tv')).toHaveCount(0);
+    await expect(page.locator('.tv-st')).toHaveCount(0);
+    expect(calls.trips).toBe(0);
+  });
+
+  test('tidier rows: plain names, real initials, soft colours, line icons, semibold only when unread', async ({ page }) => {
+    const riya = { ...conv(4, '◆ Riya 🌴', '919800000004'), unread_count: 2, last_message_preview: '🎤 Voice note' };
+    const odd = { ...conv(5, '🌴✨', '919800000005'), last_message_dir: 'out', last_sender: 'bot', last_message_preview: '📷 Photo' };
+    await openChats(page, 'travel', { extra: [riya, odd] });
+    const r = page.locator('#list .contact[data-id="4"]');
+    await expect(r.locator('.name')).toHaveText('Riya');
+    await expect(r.locator('.name')).toHaveAttribute('title', '◆ Riya 🌴');
+    await expect(r.locator('.avatar')).toHaveText('R');
+    await expect(r.locator('.preview')).toHaveText(/^\s*Voice note$/);
+    await expect(r.locator('.preview svg.tv-i')).toHaveCount(1);
+    expect(await r.locator('.name').evaluate(el => getComputedStyle(el).fontWeight)).toBe('600');
+    const o = page.locator('#list .contact[data-id="5"]');
+    await expect(o.locator('.name')).toHaveText('+919800000005');   // nothing readable left → the number
+    await expect(o.locator('.avatar')).toHaveText('#');
+    await expect(o.locator('.preview')).not.toContainText('🤖');
+    await expect(o.locator('.preview')).not.toContainText('📷');
+    expect(await o.locator('.name').evaluate(el => getComputedStyle(el).fontWeight)).toBe('500');
+    // The same name always gets the same soft colour, and not every row shares one.
+    const bgs = await page.locator('#list .contact .avatar').evaluateAll(els => els.map(el => getComputedStyle(el).backgroundColor));
+    expect(new Set(bgs).size).toBeGreaterThan(1);
+    // No emoji left in the list's own marks.
+    expect(await page.locator('#list').innerText()).not.toMatch(/[🤖👤📌⏱]/u);
+
+    // Header: line icons, call · WhatsApp | focus · panel · ⋮
+    await page.locator('#list .contact', { hasText: 'Asha' }).click();
+    await expect(page.locator('#botPill svg')).toHaveCount(1);
+    expect(await page.locator('#hdrCtl').innerText()).not.toMatch(/[🤖👤🗂]/u);
+    const order = await page.locator('.chat-actions > *:visible').evaluateAll(els => els.map(el => [el.id, +getComputedStyle(el).order]).sort((a, b) => a[1] - b[1]).map(x => x[0]));
+    expect(order.indexOf('callBtn')).toBeLessThan(order.indexOf('tvHeadBtns'));
+    expect(order.indexOf('tvHeadBtns')).toBeLessThan(order.indexOf('menuBtn'));
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  });
+
+  test('typing hides the side panels; they come back on the left edge, Esc, an empty box, send or another chat', async ({ page }) => {
+    await openChats(page);
+    const html = page.locator('html');
+    await page.locator('#list .contact', { hasText: 'Asha' }).click();
+    await page.locator('#tvHeadBtns [data-h="info"]').click();
+    await expect(page.locator('#infoPanel')).toBeVisible();
+    const msg = page.locator('#msg');
+    // A few letters: nothing moves yet.
+    await msg.pressSequentially('Hi');
+    await expect(html).not.toHaveClass(/tv-typing/);
+    await msg.pressSequentially(' Asha, your Thailand');
+    await expect(html).toHaveClass(/tv-typing/);
+    await expect(page.locator('#tvFolders')).toBeHidden();
+    await expect(page.locator('#infoPanel')).toBeHidden();
+    expect(await page.locator('#sidebar').evaluate(el => el.getBoundingClientRect().width)).toBeLessThan(80);
+    await expect(page.locator('#list .contact .avatar').first()).toBeVisible();
+    if (process.env.SHOT2) await page.screenshot({ path: process.env.SHOT2 });
+
+    // Mouse to the left edge → back, and they stay back while this message is typed.
+    await page.mouse.move(600, 400);
+    await page.mouse.move(30, 400);
+    await expect(html).not.toHaveClass(/tv-typing/);
+    await expect(page.locator('#tvFolders')).toBeVisible();
+    await expect(page.locator('#infoPanel')).toBeVisible();
+    await page.mouse.move(900, 400);
+    await msg.pressSequentially(' trip is confirmed');
+    await page.waitForTimeout(300);
+    await expect(html).not.toHaveClass(/tv-typing/);
+
+    // An empty box starts over; Esc brings them back.
+    await msg.fill('');
+    await msg.pressSequentially('Your visa has been approved');
+    await expect(html).toHaveClass(/tv-typing/);
+    await page.keyboard.press('Escape');
+    await expect(html).not.toHaveClass(/tv-typing/);
+
+    // A short message still hides them after about 2 seconds.
+    await msg.fill('');
+    await msg.pressSequentially('ok');
+    await expect(html).toHaveClass(/tv-typing/, { timeout: 4000 });
+    // Another chat → back.
+    await page.mouse.move(900, 400);
+    await page.evaluate(() => openConversation(1));
+    await expect(html).not.toHaveClass(/tv-typing/);
+
+    // Internal notes don't trigger it.
+    await page.locator('#tvMenuBtn').click();
+    await page.locator('#tvMenu [data-m="note"]').click();
+    await msg.pressSequentially('Customer asked about the visa fee again');
+    await page.waitForTimeout(300);
+    await expect(html).not.toHaveClass(/tv-typing/);
+
+    // The ☰ switch turns it off (remembered).
+    await page.evaluate(() => setComposeMode('reply'));
+    await msg.fill('');
+    await page.locator('#tvMenuBtn').click();
+    await expect(page.locator('#tvMenu [data-m="auto"] .sw')).toHaveClass(/on/);
+    await page.locator('#tvMenu [data-m="auto"]').click();
+    await msg.pressSequentially('This message is long enough to hide');
+    await page.waitForTimeout(300);
+    await expect(html).not.toHaveClass(/tv-typing/);
+    expect(await page.evaluate(() => localStorage.getItem('lv_tv_autofocus'))).toBe('0');
+  });
+});
