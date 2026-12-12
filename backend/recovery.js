@@ -172,6 +172,9 @@ function regularFollowupsPending(lead, client) {
 // ── DECIDE: does this lead need a recovery message right now, and which stage? ─
 function decide(lead, client) {
   if (TERMINAL_STAGES.has(lead.Stage) || lead.Stage === PROPOSAL_STAGE) return null;
+  // Closing Mode (cloudflare-worker/closing-mode.js) runs its own follow-up ladder for a lead with a
+  // quote in front of it; the Worker mirrors that onto the lead as ClosingMode = full / soft.
+  if (['full', 'soft'].includes(String(lead.ClosingMode || '').toLowerCase())) return null;
   if (truthy(lead.OptOut)) return null;
   if (truthy(lead.Handover)) return null; // human is already on this conversation
   if (client.recovery_enabled === 'No' || client.recovery_enabled === false) return null;

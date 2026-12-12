@@ -5847,6 +5847,8 @@ const ROLES = {
     <div id="recoveryChipWrap" style="display:none;margin-top:12px">
       <div class="recovery-chip" id="recoveryChip"></div>
     </div>
+    <!-- 🎯 Closing Mode (closing-mode-ui.js) — only shown while Closing Mode is on for the account -->
+    <div id="cmLeadWrap" style="display:none;margin-top:12px;border:1px solid var(--line,#e5e7eb);border-radius:10px;padding:10px 12px"></div>
     <!-- Follow-up V3 status (followup-status.js) — only shown while Follow-up V3 is on -->
     <div id="fuV3Wrap" style="display:none;margin-top:12px;border:1px solid var(--line,#e5e7eb);border-radius:10px;padding:10px 12px">
       <div style="font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin-bottom:6px">🚀 Follow-up status</div>
@@ -8557,7 +8559,7 @@ function kbCard(l){
     onclick="openDetail(${l.Id})">
     <div class="kb-name">${esc(leadDisplayName(l)||'Unknown')}${leadOriginBadge(l)}${sentimentIcon?` <span title="${esc(l.Sentiment)}">${sentimentIcon}</span>`:''}${overdue?' <span title="SLA breached">⏱️</span>':''}</div>
     <div class="kb-phone">${maskPhone(l.Phone)}</div>
-    <div class="kb-meta">${scoreBadge(l.Score)}${leadMeetingBadge(l)}${dealHealthChip(l)}${l.DealValue?`<span style="font-size:10px;color:var(--accent-ink);font-weight:600">${esc(l.DealCurrency||'')} ${Number(l.DealValue).toLocaleString()}</span>`:''}${l.Owner?`<span style="font-size:10px;color:var(--muted)">${esc(l.Owner)}</span>`:''}</div>
+    <div class="kb-meta">${scoreBadge(l.Score)}${leadMeetingBadge(l)}${dealHealthChip(l)}${window.ClosingModeUI?ClosingModeUI.chipHtml(l):''}${l.DealValue?`<span style="font-size:10px;color:var(--accent-ink);font-weight:600">${esc(l.DealCurrency||'')} ${Number(l.DealValue).toLocaleString()}</span>`:''}${l.Owner?`<span style="font-size:10px;color:var(--muted)">${esc(l.Owner)}</span>`:''}</div>
   </div>`;
 }
 
@@ -10129,7 +10131,7 @@ function renderLeadsList(){
       </div>
       <div class="li-right">
         ${scoreBadge(l.Score)}
-        ${dealHealthChip(l)}
+        ${dealHealthChip(l)}${window.ClosingModeUI?ClosingModeUI.chipHtml(l):''}
         ${window.FollowupBulk?FollowupBulk.pillHtml(l.Id):''}
         <span class="li-date">${fmtDateShort(l.Date)}</span>
         ${l.ReminderDate?(_leadsActiveView==='followups'||$id('leadFollowupFilter')?.value)&&leadFollowupState(l)
@@ -11867,6 +11869,8 @@ function openDetail(id){
   renderNbaChip(lead);
   renderRecoveryChip(lead);
   renderFollowupV3Status(lead);
+  // 🎯 Closing Mode block (closing-mode-ui.js) — hidden unless the account has it on.
+  if(window.ClosingModeUI){ const cmEl=$id('cmLeadWrap'); if(cmEl){ cmEl.style.display='none'; ClosingModeUI.renderLead(cmEl, CONFIG.WORKER_BASE, sessionToken, lead.Id, {isCurrent:()=>currentLead===lead}); } }
   renderLeadProfile(lead);
   renderWaReply(lead);
   openLeadDetailModal();
@@ -13243,6 +13247,8 @@ function renderDetailSignals(lead){
   if(wait){
     chips.push(`<span class="tag" style="background:${wait.overdue?'#FEE2E2':'#F1F5F9'};color:${wait.overdue?'#991B1B':'var(--muted)'}">⏱ waiting ${wait.mins}m${wait.overdue?' — SLA breached':''}</span>`);
   }
+  // 🎯 Closing Mode stage, from the leads-table mirror (closing-mode-ui.js).
+  { const cm=window.ClosingModeUI?.chipHtml(lead); if(cm) chips.push(cm); }
   $id('detailSignals').innerHTML=chips.join('');
 }
 
@@ -27812,6 +27818,7 @@ async function deleteHospBooking(id){
 <script src="bot-health-ui.js?v=3"></script>
 <script src="healthcare-dept-report-ui.js?v=1"></script>
 <script src="followup-pro-ui.js?v=1"></script>
+<script src="closing-mode-ui.js?v=1"></script>
 <script src="followup-v3-bulk.js?v=1"></script>
 <script src="travel-status.js?v=12"></script>
 <link rel="stylesheet" href="travel-kit.css?v=2">
