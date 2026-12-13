@@ -83,7 +83,7 @@ import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnab
 import {plPark,plParkMessage,plDrain,plPendingCount,plPeek} from './pending-leads.js';
 import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLatest} from './nc-read-copy.js';
 import {travelSearch} from './travel-search.js';
-import {handleTravelAccounts,tfRunDaily,tfSetupBooks} from './travel-accounts-routes.js';
+import {handleTravelAccounts,tfRunDaily,tfSetupBooks,tfInvoicePublic} from './travel-accounts-routes.js';
 import {tfChatScan,TF_CHAT_AI_PROMPT} from './travel-accounts-chat.js';
 import {tfLoadSettings as tfLoadSettingsForScan} from './travel-accounts.js';
 import {tiHandleRoute,tiSyncAllTravelClients} from './travel-insights-routes.js';
@@ -15912,6 +15912,22 @@ async function getClientByIdD1First(env, clientId){
   if(copy){ await kvSetClient(env,copy); return copy; }
   return getClientByIdFresh(env, clientId);
 }
+/* 🖨️ Trip Accounts → invoice on WhatsApp (travel-invoice-wa.js): Meta credentials, the customer's chat
+   (lead + latest inbound message, for the 24-hour window) and the Chats record of what was sent. */
+const TF_INVOICE_WA_DEPS={
+  metaCreds:(env,c,cid)=>resolveOrDetectMetaCredentials(env,c,cid,{}),
+  waChat:async(env,c,cid,phone)=>{
+    const tail=String(phone||'').replace(/\D/g,'').slice(-9); if(tail.length<7) return null;
+    const r=await ncFetch(env,`api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${encodeURIComponent(`(ClientId,eq,${Number(cid)})~and(Phone,like,%${tail})`)}&fields=Id,Phone&sort=-Id&limit=10`);
+    const list=(r.ok?(await r.json().catch(()=>({}))).list:null)||[];
+    const ids=list.filter(l=>String(l.Phone||'').replace(/\D/g,'').endsWith(tail)).map(l=>Number(l.Id)).filter(Boolean);
+    if(!ids.length) return null;
+    const row=await env.DB.prepare(`SELECT lead_id, MAX(ts) AS at FROM lead_messages WHERE lead_id IN (${ids.map(()=>'?').join(',')}) AND role='user' GROUP BY lead_id ORDER BY at DESC LIMIT 1`).bind(...ids).first().catch(()=>null);
+    return {lead_id:Number(row?.lead_id)||ids[0], last_in:row?.at||''};
+  },
+  recordChat:(env,cid,leadId,content,tplName)=>chatsRecordOutgoing(env,cid,leadId,{content,...(tplName?{attachment:chatsTemplateAttachment(tplName)}:{})}),
+  logTemplate:(env,cid,{template,phone,leadId})=>logWaTemplateSend(env,cid,'travel_invoice',{template,phone,leadId}),
+};
 const UO_DEPS={requireSession, getClientById:getClientByIdD1First, ensureClientColumns, patchClientFields, json, gemini:uoGeminiRead, waSend:uoWaSend};
 /* ── 🧳 Traveller Vault (traveller-vault-routes.js) — travellers on every chat, documents read from
    WhatsApp, checks, suggested profile updates. What it needs from this file: ── */
@@ -57944,7 +57960,7 @@ export default {
       }
       else if(url.pathname.startsWith('/travel-acc/')){
         // 💼 Travel Agency → Accounts: trip money, suppliers, reports, approvals (travel-accounts-routes.js).
-        res=await handleTravelAccounts(request, env, {requireSession, getClient:getClientByIdD1First, json, nccLatest, waSend:uoWaSend, aiExtract:tfChatAiExtract});
+        res=await handleTravelAccounts(request, env, {requireSession, getClient:getClientByIdD1First, json, nccLatest, waSend:uoWaSend, aiExtract:tfChatAiExtract, ...TF_INVOICE_WA_DEPS});
       }
       else if(url.pathname==='/live-travel/bootstrap' && request.method==='GET'){ res=await handleLtBootstrap(request, env); }
       else if(url.pathname==='/live-travel/suppliers' && request.method==='PATCH'){ res=await handleLtSuppliersUpdate(request, env); }
@@ -57992,6 +58008,8 @@ export default {
       else if(url.pathname==='/catalog/chat-proposal/send' && request.method==='POST'){ res=await handleCatalogChatProposalSend(request,env); }
       else if(url.pathname==='/catalog/proposal-template' && ['GET','POST'].includes(request.method)){ res=await handleCatalogProposalTemplate(request,env); }
       else if(url.pathname==='/catalog/settings' && ['GET','PUT'].includes(request.method)){ res=await handleCatalogSettings(request,env); }
+      // 🖨️ Trip Accounts invoice sent on WhatsApp: the customer's live invoice page (public, unguessable token).
+      else if(url.pathname.startsWith('/inv/') && ['GET','HEAD'].includes(request.method)){ res=await tfInvoicePublic(request, env, url.pathname.slice(5), {getClient:getClientByIdD1First}); }
       else if(url.pathname.startsWith('/p/') && ['GET','HEAD'].includes(request.method)){ res=await handleProposalPublicPdf(request,env,url.pathname.slice(3)); }
       // 🎯 Closing Mode tracked payment link: notes the open, then redirects to Razorpay (public, unguessable token).
       else if(url.pathname.startsWith('/c/pay/') && request.method==='GET'){ res=await cmHandlePayRedirect(env, url.pathname.slice(7)); }
