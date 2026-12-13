@@ -337,3 +337,39 @@ test('Clients load while NocoDB is down: one quiet retry, then the saved copy wi
   await expect(page.locator('#cl-copy-note')).toContainText('NocoDB is not answering');
   expect(tries).toBe(2);
 });
+
+test('Backups: drop warning, restore check, and Restore — preview first, then only the missing leads come back', async ({ page }) => {
+  const posts = []; let left = 230, verified = false;
+  await login(page, (p, body) => {
+    if (p === '/admin/backups/restore') {
+      posts.push(body);
+      if (!body.apply) return { json: { ok: true, run: 3, day: '2026-12-12', client: 1, backup: 1200, current: 970, missing: 230, no_phone: 0, sample: [{ id: 5, name: 'Rafi', phone: '•••••••0011', stage: 'new' }] } };
+      const n = Math.min(200, left); left -= n;
+      return { json: { ok: true, restored: n, left, errors: [] } };
+    }
+    if (p !== '/admin/backups') return null;
+    if (body?.action === 'verify') verified = true;
+    const compare = { alert: true, prev_day: '2026-12-12', prev_leads: 42398, leads: 38837, prev_accounts: 159, accounts: 151, gone: [{ id: 1, name: 'Moulavi Travels', was: 1200 }], emptied: [], shrunk: [] };
+    return { json: { ok: true, configured: true, settings: { auto: true, time: '03:30', verify: verified ? { ok: true, at: '2026-12-13T05:00:00Z', detail: '1,200 leads of Moulavi Travels read back from 2026-12-12 — all files complete' } : null },
+      runs: [{ id: 4, day: '2026-12-13', trigger: 'auto', status: 'done', clients_total: 151, clients_done: 151, leads: 38837, bytes: 1.1e7, errors: [], compare, d1: [{ table: 'conversations', rows: 9000 }] },
+             { id: 3, day: '2026-12-12', trigger: 'auto', status: 'done', clients_total: 159, clients_done: 159, leads: 42398, bytes: 1.2e7, errors: [], d1: [] }],
+      health: { status: 'warn', detail: 'Last backup 2026-12-13 — 3,561 fewer leads' } } };
+  });
+  await page.locator('#nav-tools').click();
+  await page.locator('#cl-backups').click();
+  await expect(page.locator('#bk-compare')).toContainText('3,561 fewer leads, 8 fewer accounts');
+  await expect(page.locator('#bk-compare')).toContainText('No longer backed up: Moulavi Travels #1');
+  await expect(page.locator('#bk-runs tbody tr').first()).toContainText('+1 tables');
+  await expect(page.locator('#bk-verify')).toContainText('No restore check yet');
+  await page.locator('#bk-verify-now').click();
+  await expect(page.locator('#bk-verify')).toContainText('all files complete');
+  await page.locator('#bk-client').selectOption('1');
+  await page.locator('[data-bk-restore="3"]').click();
+  await expect(page.locator('#ui-dlg-msg')).toContainText('230 lead(s)');
+  await expect(page.locator('#ui-dlg-msg')).toContainText('Rafi');
+  expect(posts).toEqual([{ run: 3, client: 1 }]);
+  await page.locator('#ui-dlg-ok').click();
+  await expect.poll(() => posts.filter((x) => x.apply).length).toBe(2);
+  await expect(page.locator('[data-bk-restore="3"]')).toHaveText('↺ Restore');
+  expect(left).toBe(0);
+});

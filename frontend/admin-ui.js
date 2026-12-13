@@ -99,12 +99,13 @@ function _uiDlgEnsure() {
     if (e.key === 'Enter' && e.target.id === 'ui-dlg-input') document.getElementById('ui-dlg-ok').click();
   });
 }
-function _uiDialog({ title, message, okLabel = 'OK', cancelLabel = 'Cancel', danger = false, input = false, value = '', placeholder = '', alertOnly = false }) {
+function _uiDialog({ title, message, okLabel = 'OK', cancelLabel = 'Cancel', danger = false, input = false, value = '', placeholder = '', alertOnly = false, html = false }) {
   _uiDlgEnsure();
   if (_uiDlgResolve) _uiDlgResolve(input ? null : false);
   const el = document.getElementById('ui-dlg');
   document.getElementById('ui-dlg-title').textContent = title || (alertOnly ? 'Notice' : input ? 'Enter a value' : 'Are you sure?');
-  document.getElementById('ui-dlg-msg').textContent = message || '';
+  // html: the caller has escaped every value it put in (used for short formatted summaries).
+  if (html) document.getElementById('ui-dlg-msg').innerHTML = message || ''; else document.getElementById('ui-dlg-msg').textContent = message || '';
   const inp = document.getElementById('ui-dlg-input');
   inp.classList.toggle('hidden', !input); inp.value = value || ''; inp.placeholder = placeholder || '';
   const ok = document.getElementById('ui-dlg-ok');

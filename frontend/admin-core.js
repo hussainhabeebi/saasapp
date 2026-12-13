@@ -810,14 +810,22 @@ function renderBackups(body, d) {
       <button class="btn-mini" id="bk-save">Save</button>
     </div>
     <div class="muted small" style="margin:.2rem 0 .6rem">Kept: every backup of the last 30 days, then the first of each month for 12 months. Leads are read 500 at a time, so the CRM and the bot never pause.</div>
-    <div class="filter-bar"><button class="btn-mini primary" id="bk-run" ${!d.configured || running ? 'disabled' : ''}>${running ? `Backing up… ${running.clients_done}/${running.clients_total} accounts, ${running.leads} leads` : '💾 Back up now'}</button></div>
+    <div class="filter-bar"><button class="btn-mini primary" id="bk-run" ${!d.configured || running ? 'disabled' : ''}>${running ? (running.stage === 'd1' ? `Backing up… leads done, now chats, settings and other tables` : `Backing up… ${running.clients_done}/${running.clients_total} accounts, ${running.leads} leads`) : '💾 Back up now'}</button></div>
+    <div class="muted small" style="margin:.2rem 0 .6rem">Each full backup holds every account's leads, plus all D1 tables: client settings, chats and messages, orders, products, appointments, catalogue.</div>
+    ${(() => { const c = d.runs.find((r) => r.compare && r.status !== 'running')?.compare; if (!c?.alert) return ''; const who = (l) => l.map((x) => `${escHtml(x.name || 'Client')} #${x.id}`).join(', ');
+      return `<div class="check-row warn" id="bk-compare"><span>⚠️</span><div class="check-main"><b>${Number(c.prev_leads - c.leads).toLocaleString('en-GB')} fewer leads, ${c.prev_accounts - c.accounts} fewer accounts than the backup of ${escHtml(c.prev_day || 'before')}</b>
+        <div class="muted small">${c.gone.length ? `No longer backed up: ${who(c.gone)}. ` : ''}${c.emptied.length ? `Now with no leads: ${who(c.emptied)}. ` : ''}${c.shrunk.length ? `Far fewer leads: ${who(c.shrunk)}. ` : ''}If they were deleted or archived on purpose, nothing to do — otherwise choose the account below and press <b>Restore</b> on the earlier backup.</div></div></div>`; })()}
+    <div class="modal-section-label">Restore check</div>
+    <div class="check-row ${d.settings.verify ? (d.settings.verify.ok ? 'ok' : 'warn') : 'off'}" id="bk-verify"><span>${d.settings.verify ? (d.settings.verify.ok ? '✅' : '⚠️') : '⚪'}</span><div class="check-main"><b>${d.settings.verify ? escHtml(d.settings.verify.detail) : 'No restore check yet'}</b>
+      <div class="muted small">${d.settings.verify ? `Checked ${escHtml(String(d.settings.verify.at).slice(0, 10))}. ` : ''}Once a month one random account's backup is read back in full and checked against what was recorded.</div></div>
+      <button class="btn-mini" id="bk-verify-now" ${!d.configured || !d.runs.some((r) => r.status !== 'running') ? 'disabled' : ''}>Check a backup now</button></div>
     <div class="modal-section-label">Past backups</div>
-    <div class="filter-bar"><span class="muted small">Download one account:</span><select id="bk-client"><option value="">Choose account…</option>${opts}</select></div>
+    <div class="filter-bar"><span class="muted small">Account to download or restore:</span><select id="bk-client"><option value="">Choose account…</option>${opts}</select></div>
     <div style="overflow:auto"><table class="small" style="width:100%;border-collapse:collapse" id="bk-runs">
       <thead><tr style="text-align:left"><th>Date</th><th>How</th><th>Status</th><th style="text-align:right">Accounts</th><th style="text-align:right">Leads</th><th style="text-align:right">Size</th><th></th></tr></thead>
-      <tbody>${d.runs.map((r) => `<tr style="border-top:1px solid var(--line,#e5e7eb)"><td>${escHtml(r.day)}</td><td>${r.trigger === 'auto' ? 'Automatic' : 'Manual'}</td><td>${escHtml(word[r.status] || r.status)}${r.errors?.length ? ` <span class="muted" title="${escHtml(r.errors.map((e) => `#${e.client}: ${e.error}`).join('\n'))}">(${r.errors.length} ⚠)</span>` : ''}</td>
-        <td style="text-align:right">${r.clients_done}/${r.clients_total}</td><td style="text-align:right">${Number(r.leads).toLocaleString('en-GB')}</td><td style="text-align:right">${size(r.bytes)}</td>
-        <td>${r.status !== 'running' ? `<button class="btn-mini" data-bk-dl="${r.id}">⬇ Download</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No backups yet.</td></tr>'}</tbody>
+      <tbody>${d.runs.map((r) => `<tr style="border-top:1px solid var(--line,#e5e7eb)"><td>${escHtml(r.day)}${r.partial ? ' <span class="muted">(one account)</span>' : ''}</td><td>${r.trigger === 'auto' ? 'Automatic' : 'Manual'}</td><td>${escHtml(word[r.status] || r.status)}${r.errors?.length ? ` <span class="muted" title="${escHtml(r.errors.map((e) => e.table ? `table ${e.table}: ${e.error}` : `#${e.client}: ${e.error}`).join('\n'))}">(${r.errors.length} ⚠)</span>` : ''}${r.compare?.alert ? ` <span class="tool-stat warn" title="Compared with ${escHtml(r.compare.prev_day || '')}">−${Number(r.compare.prev_leads - r.compare.leads).toLocaleString('en-GB')} leads</span>` : ''}</td>
+        <td style="text-align:right">${r.clients_done}/${r.clients_total}</td><td style="text-align:right" title="${r.d1?.length ? escHtml(r.d1.length + ' D1 tables: ' + r.d1.map((t) => `${t.table} ${t.rows}`).join(', ')) : ''}">${Number(r.leads).toLocaleString('en-GB')}${r.d1?.length ? ` <span class="muted">+${r.d1.length} tables</span>` : ''}</td><td style="text-align:right">${size(r.bytes)}</td>
+        <td style="white-space:nowrap">${r.status !== 'running' ? `<button class="btn-mini" data-bk-dl="${r.id}">⬇ Download</button> <button class="btn-mini" data-bk-restore="${r.id}" data-day="${escHtml(r.day)}">↺ Restore</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No backups yet.</td></tr>'}</tbody>
     </table></div>`;
   // The window shows the server's answer to each action straight away (it returns the new state).
   const post = async (payload, okMsg, btn) => {
@@ -827,6 +835,30 @@ function renderBackups(body, d) {
   };
   document.getElementById('bk-save').addEventListener('click', () => post({ action: 'settings', auto: document.getElementById('bk-auto').checked, time: document.getElementById('bk-time').value }, 'Backup settings saved', document.getElementById('bk-save')));
   document.getElementById('bk-run').addEventListener('click', () => post({ action: 'run' }, 'Backup started — it continues every minute until done', document.getElementById('bk-run')));
+  document.getElementById('bk-verify-now').addEventListener('click', (e) => { e.target.textContent = 'Checking…'; post({ action: 'verify' }, 'Backup checked', e.target); });
+  // Restore one account: first what would come back, then (after a yes) the missing leads only,
+  // 200 per request until none are left. Existing leads are never changed.
+  body.querySelectorAll('[data-bk-restore]').forEach((btn) => btn.addEventListener('click', async () => {
+    const sel = document.getElementById('bk-client'), cid = sel.value;
+    if (!cid) { showToast('Choose the account to restore first', 'error'); sel.focus(); return; }
+    const who = sel.options[sel.selectedIndex].text, label = btn.textContent;
+    btn.disabled = true; btn.textContent = 'Checking…'; _bkTimer && clearTimeout(_bkTimer);
+    try {
+      const p = await adminApi('/admin/backups/restore', { method: 'POST', body: { run: Number(btn.dataset.bkRestore), client: Number(cid) }, timeout: 120000 });
+      if (!p.missing) { await uiAlert(`${who}: nothing to restore. The backup of ${p.day} has ${p.backup.toLocaleString('en-GB')} lead(s); every one is still there (or merged into a lead with the same phone).${p.no_phone ? ` ${p.no_phone} lead(s) without a phone can't be matched and are not restored.` : ''}`, { title: 'Restore' }); return; }
+      const list = p.sample.map((x) => `• ${escHtml(x.name || 'No name')} ${escHtml(x.phone)}${x.stage ? ' — ' + escHtml(x.stage) : ''}`).join('<br>');
+      if (!await uiConfirm(`<b>${p.missing.toLocaleString('en-GB')} lead(s)</b> of ${escHtml(who)} are in the backup of ${escHtml(p.day)} but not in the account now (backup ${p.backup.toLocaleString('en-GB')}, now ${p.current.toLocaleString('en-GB')}).<br><br>${list}${p.missing > p.sample.length ? '<br>…' : ''}<br><br>Restore adds them back as leads of this account. Nothing that is there now is changed.`, { title: 'Restore leads', okLabel: `Restore ${p.missing.toLocaleString('en-GB')} lead(s)`, html: true })) return;
+      let done = 0, left = p.missing, failed = 0;
+      for (let i = 0; i < 100 && left > 0; i++) {
+        btn.textContent = `Restoring… ${done.toLocaleString('en-GB')}/${p.missing.toLocaleString('en-GB')}`;
+        const r = await adminApi('/admin/backups/restore', { method: 'POST', body: { run: Number(btn.dataset.bkRestore), client: Number(cid), apply: true }, timeout: 120000 });
+        done += r.restored; failed = r.errors?.length || 0; left = r.left;
+        if (!r.restored) break;
+      }
+      showToast(`Restored ${done.toLocaleString('en-GB')} lead(s) to ${who}${left ? ` · ${left} not restored${failed ? ' (see console)' : ''}` : ''}`, left ? 'error' : undefined);
+    } catch (e) { showToast(e.message, 'error'); }
+    finally { btn.disabled = false; btn.textContent = label; }
+  }));
   body.querySelectorAll('[data-bk-dl]').forEach((btn) => btn.addEventListener('click', async () => {
     const cid = document.getElementById('bk-client').value;
     if (!cid) { showToast('Choose the account to download first', 'error'); document.getElementById('bk-client').focus(); return; }

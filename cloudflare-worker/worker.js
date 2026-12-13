@@ -29,7 +29,7 @@ import {buildHealthReport,healthOverall,healthRecurringIssues,healthCriticalAler
 import {OPS_KEEP_DAYS,OPS_WA_REPEAT_MS,OPS_WA_MAX_PER_HOUR,OPS_WA_TEMPLATE,CLIENT_HEALTH_WA_TEMPLATE,opsClientIdOf,opsFingerprint,opsFirstLine,opsTemplateParam,opsAlertText,opsHealthResult,opsDigestText,opsReportDueDay,clientHealthParams,clientHealthText} from './ops-events.js';
 import {storageReport,STORAGE_SAMPLE} from './storage-report.js';
 import {lmFindDuplicates,lmMergeClient,LM_MAX_PER_RUN} from './lead-merge.js';
-import {bkSettings,bkSaveSettings,bkStart,bkTick,bkRuns,bkLastRun,bkHealth,BK_PAGE} from './backups.js';
+import {bkSettings,bkSaveSettings,bkStart,bkTick,bkRuns,bkLastRun,bkHealth,BK_PAGE,bkVerify,bkReadClient,bkRestorePlan,bkRestoreBody} from './backups.js';
 import {REL_CRONS,relCronProblems,relReplyTimeResult,relAnsweredResult,relRetryQueueResult,relCronResult,relExternalResult} from './reliability.js';
 import {rzpHandleRoute,logBillingEvent,guessPlanTier,isLegacyPricingClient} from './razorpay-billing.js';
 import {billingPortalHandleRoute} from './billing-portal.js';
@@ -981,7 +981,27 @@ function bkDeps(env){
       return (await r.json().catch(()=>({})))?.list||[];
     },
     report:(title, err)=>reportOpsError(env, title, err),
+    // Every D1 table with rowids (Cloudflare's own tables left out).
+    d1Tables:async ()=>{
+      const {results}=await env.DB.prepare(`SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'd1_%' ORDER BY name`).all();
+      return (results||[]).filter(t=>/^[A-Za-z0-9_]+$/.test(t.name) && !/WITHOUT\s+ROWID/i.test(String(t.sql||''))).map(t=>t.name);
+    },
+    d1Read:async (table, after, limit)=>{
+      if(!/^[A-Za-z0-9_]+$/.test(table)) throw new Error('bad table name');
+      return (await env.DB.prepare(`SELECT rowid AS _rowid, * FROM "${table}" WHERE rowid>? ORDER BY rowid LIMIT ?`).bind(Number(after)||0, Number(limit)||1000).all()).results||[];
+    },
   };
+}
+// Every lead an account has now (D1 for Fast Leads accounts, else NocoDB), 500 at a time.
+async function bkCurrentLeads(env, cid){
+  const deps=bkDeps(env), out=[];
+  for(let after=0, i=0; i<400; i++){
+    const rows=await deps.fetchLeads(cid, after, BK_PAGE);
+    out.push(...rows);
+    if(rows.length<BK_PAGE) break;
+    after=Math.max(...rows.map(r=>Number(r.Id)||0), after);
+  }
+  return out;
 }
 async function handleAdminBackups(request, env, url){
   if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
@@ -1002,9 +1022,41 @@ async function handleAdminBackups(request, env, url){
     (async()=>{ const w=writable.getWriter(); try{ for(const k of keys){ const o=await env.BACKUPS.get(k); if(o) await w.write(new Uint8Array(await o.arrayBuffer())); } } finally{ await w.close(); } })();
     return new Response(readable, {headers:{'Content-Type':'application/gzip', 'Content-Disposition':`attachment; filename="leads-${cid}-${run.day}-r${run.id}.ndjson.gz"`}});
   }
+  // POST /admin/backups/restore {run, client, apply} — missing leads of one account back from a backup.
+  // apply:false → the plan (how many would come back); apply:true → creates up to 200 of them per
+  // call (the Admin window repeats until none are left). Only adds: never changes or removes a lead.
+  if(url.pathname==='/admin/backups/restore'){
+    if(!configured) return json({error:'Backup storage (R2) is not set up'}, 400);
+    const body=await request.json().catch(()=>({}));
+    const run=(await bkRuns(env, 400)).find(r=>r.id===Number(body.run));
+    const cid=Number(body.client);
+    if(!run || !cid) return json({error:'Choose a backup and an account'}, 400);
+    if(run.status==='running') return json({error:'That backup is still running'}, 409);
+    let backup, current;
+    try{ backup=await bkReadClient(bkDeps(env), run, cid); }catch(e){ return json({error:'Could not read the backup: '+e.message}, 502); }
+    try{ current=await bkCurrentLeads(env, cid); }catch(e){ return json({error:'Could not read the account\'s leads now: '+e.message}, 502); }
+    const plan=bkRestorePlan(backup, current);
+    const sample=plan.missing.slice(0, 8).map(r=>({id:r.Id, name:r.Name||'', phone:String(r.Phone||'').replace(/\d(?=\d{4})/g, '•'), stage:r.Stage||''}));
+    if(!body.apply) return json({ok:true, run:run.id, day:run.day, client:cid, backup:plan.backup, current:plan.current, missing:plan.missing.length, no_phone:plan.no_phone, sample});
+    let restored=0; const errors=[];
+    const t0=Date.now();
+    for(const r of plan.missing.slice(0, 200)){
+      if(Date.now()-t0>20000) break;
+      try{
+        const res=await ncCreateLead(env, bkRestoreBody(r, cid));
+        if(res?.ok) restored++; else errors.push(`#${r.Id}: HTTP ${res?.status}`);
+      }catch(e){ errors.push(`#${r.Id}: ${String(e?.message||e).slice(0, 100)}`); }
+    }
+    return json({ok:true, restored, left:Math.max(0, plan.missing.length-restored-errors.length), errors:errors.slice(0, 20)});
+  }
   if(request.method==='POST'){
     const body=await request.json().catch(()=>({}));
     if(body.action==='settings') await bkSaveSettings(env, {auto:body.auto, time:body.time});
+    else if(body.action==='verify'){
+      if(!configured) return json({error:'Backup storage (R2) is not set up'}, 400);
+      try{ await bkVerify(env, bkDeps(env), {runId:body.run||null, clientId:body.client||null}); }
+      catch(e){ return json({error:e.message}, 400); }
+    }
     else if(body.action==='run'){
       if(!configured) return json({error:'Backup storage (R2) is not set up yet — the next deploy creates it.'}, 400);
       const r=await bkStart(env, bkDeps(env), {trigger:'manual', clientIds:body.client_id?[Number(body.client_id)]:null});
@@ -1158,8 +1210,16 @@ const EC_DEPS={rawFetch:ncRawFetch,
 // reads and edits are answered from D1 first (leads-d1.js); everything else — and every client
 // without it — goes to NocoDB exactly as before.
 const LD_DEPS={leadsTable:DEFAULT_LEADS_TABLE, ncDown:()=>ncIsUnhealthy(), rawFetch:ncRawFetch, report:(env, title, err, meta)=>reportOpsError(env, title, err, meta)};
-async function ncFetch(env, path, {method='GET', body, timeoutMs}={}){
+async function ncFetch(env, path, {method='GET', body, timeoutMs, direct=false}={}){
   const bodyStr=body?JSON.stringify(body):undefined;
+  // Phase 4B: a save to a client row goes to the D1 copy first (then NocoDB, now or queued) —
+  // every caller, not only the ones that already used patchClientFields. `direct` = the copy's
+  // own sends to NocoDB.
+  if(!direct && env.DB && String(method).toUpperCase()==='PATCH' && body && !Array.isArray(body) && body.Id && path.split('?')[0]===`api/v2/tables/${CLIENTS_TABLE}/records`){
+    const {Id, ...fields}=body;
+    const served=await cmServeClientPatch(env, Number(Id), fields).catch(e=>{ console.error('[clients-mirror] D1-first save', e?.message||e); return null; });
+    if(served) return served;
+  }
   const hit=await ldServe(env, LD_DEPS, path, method, bodyStr).catch(()=>null);
   if(hit) return hit;
   const ecHit=await ecServe(env, EC_DEPS, path, method, bodyStr).catch(()=>null);
@@ -1917,7 +1977,7 @@ async function cmFlushPending(env, clientId, {keepResponse=false}={}){
   if(ncIsUnhealthy()){ await cmPendingFailed(env, clientId, 'NocoDB recently timed out'); return false; }
   let fields={}; try{ fields=JSON.parse(p.fields_json)||{}; }catch(e){}
   let r;
-  try{ r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'PATCH', body:{Id:Number(clientId), ...fields}, timeoutMs:NC_CLIENT_SAVE_MS}); }
+  try{ r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'PATCH', body:{Id:Number(clientId), ...fields}, timeoutMs:NC_CLIENT_SAVE_MS, direct:true}); }
   catch(e){ await cmPendingFailed(env, clientId, e?.message||'network error'); return false; }
   const transient=r.status>=500 || r.status===408 || r.status===429;
   if(transient){ await cmPendingFailed(env, clientId, 'HTTP '+r.status); return false; }
@@ -1946,7 +2006,7 @@ async function patchClientFields(env, clientId, fields){
   return patchClientFieldsNc(env, clientId, fields);
 }
 async function patchClientFieldsNc(env, clientId, fields){
-  const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'PATCH', body:{Id:Number(clientId), ...fields}});
+  const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'PATCH', body:{Id:Number(clientId), ...fields}, direct:true});
   if(!r.ok) throw new Error('Failed to save client record: HTTP '+r.status);
   // A D1-first save still queued for this client must not later overwrite this newer value.
   if(await cmPending(env, clientId)) await cmQueueWrite(env, clientId, fields).catch(()=>{});
@@ -2250,6 +2310,36 @@ async function handleAdminNocodbPassthrough(request, env, upstreamPath){
     }catch(e){}
   }
 
+  // Phase 4B — Clients table, D1 first: the list (no filter) and one client are read from the D1
+  // copy (instant, never a NocoDB 503); saves land in the copy first and reach NocoDB now or from
+  // the queue. Filtered / sorted queries and other tables still go to NocoDB.
+  const clientsPath=`api/v2/tables/${CLIENTS_TABLE}/records`;
+  if(env.DB && upstreamPath.startsWith(clientsPath)){
+    if(method==='GET' && upstreamPath===clientsPath){
+      const copy=await clientsListFromCopy(env, `${upstreamPath}${qs?'?'+qs:''}`).catch(()=>null);
+      if(copy){ const d=await copy.json(); return json({...d, store:'d1'}); }
+    }
+    const one=upstreamPath.slice(clientsPath.length).match(/^\/(\d+)$/);
+    if(method==='GET' && one){
+      const row=await cmGet(env, Number(one[1]));
+      if(row){ const pend=await cmPending(env, row.Id); return json(pend?{...row, ...pend, Id:row.Id}:row); }
+    }
+    if(method==='PATCH' && upstreamPath===clientsPath && body){
+      let parsed=null; try{ parsed=JSON.parse(body); }catch(e){}
+      const rows=[].concat(parsed||[]).filter(x=>x && x.Id);
+      if(rows.length && rows.length===[].concat(parsed).length){
+        const out=[]; let refused=null;
+        for(const {Id, ...fields} of rows){
+          const res=await cmServeClientPatch(env, Number(Id), fields).catch(()=>null);
+          if(!res){ out.length=0; break; }                       // not in the copy → NocoDB below
+          if(!res.ok){ refused=res; break; }
+          out.push({Id:Number(Id)});
+        }
+        if(refused) return new Response(await refused.text(), {status:refused.status, headers:{'Content-Type':'application/json'}});
+        if(out.length===rows.length) return json(Array.isArray(parsed)?out:out[0]);
+      }
+    }
+  }
   let r;
   try{
     r=await ncHttp(`${env.NOCODB_BASE}/${upstreamPath}${qs?'?'+qs:''}`, {
@@ -57861,7 +57951,7 @@ export default {
       else if(url.pathname==='/admin/ops-alerts' && (request.method==='GET'||request.method==='POST')){ res=await handleAdminOpsAlerts(request, env); }
       else if(url.pathname==='/admin/storage-report' && request.method==='GET'){ res=await handleAdminStorageReport(request, env); }
       else if(url.pathname==='/admin/leads/duplicates' && (request.method==='GET'||request.method==='POST')){ res=await handleAdminLeadDuplicates(request, env); }
-      else if((url.pathname==='/admin/backups' && (request.method==='GET'||request.method==='POST')) || (url.pathname==='/admin/backups/download' && request.method==='GET')){ res=await handleAdminBackups(request, env, url); }
+      else if((url.pathname==='/admin/backups' && (request.method==='GET'||request.method==='POST')) || (url.pathname==='/admin/backups/download' && request.method==='GET') || (url.pathname==='/admin/backups/restore' && request.method==='POST')){ res=await handleAdminBackups(request, env, url); }
       else if(url.pathname==='/admin/clients/delete' && request.method==='POST'){ res=await handleAdminClientDelete(request, env); }
       else if(url.pathname==='/admin/whatsapp/shared-accounts' && request.method==='GET'){ res=await handleAdminWaSharedAccounts(request, env); }
       else if(url.pathname==='/admin/whatsapp/recover' && request.method==='POST'){ res=await handleAdminWaRecover(request, env); }

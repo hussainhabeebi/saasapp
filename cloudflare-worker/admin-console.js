@@ -194,6 +194,8 @@ export function adminActivitySummary(method, path, body) {
   }
   if (path.startsWith('/admin/team')) return `Admin accounts: ${b.action || 'change'}${b.email ? ' ' + b.email : ''}${b.role ? ` (${b.role})` : ''}`;
   if (path.startsWith('/admin/me/')) return 'Changed own password';
+  if (path === '/admin/backups/restore') return `Backups: ${b.apply ? 'restored missing leads' : 'checked what a restore would bring back'} for client #${b.client || '?'} from backup run ${b.run || '?'}`;
+  if (path === '/admin/backups') return `Backups: ${b.action === 'run' ? 'back up now' : b.action === 'verify' ? 'checked a backup' : b.action === 'settings' ? `settings (auto ${b.auto ? 'on' : 'off'}, ${b.time || ''})` : b.action || 'change'}`;
   if (path.startsWith('/admin/nocodb/')) {
     const fields = Object.keys(b || {}).filter(k => k !== 'Id' && !SECRET_KEYS.test(k));
     const isClients = path.includes('mxl33bg4wi70fqj');

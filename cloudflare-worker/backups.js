@@ -18,13 +18,23 @@
    for 12 months (bkPruneDates). A run that finishes with errors, or no backup for 26 h while auto is
    on, alerts the team (worker.js) and shows in the Reliability section.
 
+   After the leads, a full run also copies every D1 table (clients, chats, messages, orders,
+   appointments, catalogue … — everything Fast Leads and Phase 4 moved to D1), 1,000 rows per file:
+     leads/2026-12-10/r12/d1/<table>/part-0001.ndjson.gz    one row per line, with _rowid
+
+   Checks: each finished run is compared with the previous full run (bkCompare) — fewer accounts,
+   fewer leads (> 5 %), an account emptied or shrunk by > 20 % → WhatsApp alert naming them. Once a
+   month (and on demand) one random account's files are read back and checked (bkVerify).
+
    deps = { bucket (R2), listClients() → [{Id, client_name}], fetchLeads(clientId, afterId, limit) → rows,
-            report(title, error) } */
+            report(title, error), d1Tables() → [names] (optional), d1Read(table, afterRowid, limit) → rows } */
 
 export const BK_PAGE=500;
 export const BK_TICK_MS=20000;
 export const BK_KEEP_DAYS=30, BK_KEEP_MONTHS=12;
 export const BK_STALE_MS=26*3600*1000;
+export const BK_D1_PAGE=1000;
+export const BK_VERIFY_EVERY_MS=30*86400000;
 const UAE_OFFSET_MS=4*3600*1000;
 
 export const uaeDay=(ms=Date.now())=>new Date(ms+UAE_OFFSET_MS).toISOString().slice(0, 10);
@@ -47,7 +57,8 @@ export async function bkSettings(env){
   await bkEnsure(env);
   const rows=(await env.DB.prepare(`SELECT k, v FROM backup_settings`).all()).results||[];
   const m=Object.fromEntries(rows.map(r=>[r.k, r.v]));
-  return {auto:m.auto==='1', time:/^\d{1,2}:\d{2}$/.test(m.time||'')?m.time:'03:30'};
+  let verify=null; try{ verify=m.verify?JSON.parse(m.verify):null; }catch(e){}
+  return {auto:m.auto==='1', time:/^\d{1,2}:\d{2}$/.test(m.time||'')?m.time:'03:30', verify};
 }
 export async function bkSaveSettings(env, {auto, time}={}){
   await bkEnsure(env);
@@ -94,8 +105,45 @@ export async function bkLastRun(env){
 }
 export async function bkRuns(env, limit=40){
   await bkEnsure(env);
-  return ((await env.DB.prepare(`SELECT id, day, trigger, started_at, finished_at, status, clients_total, clients_done, leads, bytes, files, errors FROM backup_runs ORDER BY id DESC LIMIT ?`).bind(limit).all()).results||[])
-    .map(r=>({...r, errors:JSON.parse(r.errors||'[]')}));
+  return ((await env.DB.prepare(`SELECT id, day, trigger, started_at, finished_at, status, clients_total, clients_done, leads, bytes, files, errors, cursor_json FROM backup_runs ORDER BY id DESC LIMIT ?`).bind(limit).all()).results||[])
+    .map(({cursor_json, ...r})=>{
+      let c={}; try{ c=JSON.parse(cursor_json||'{}'); }catch(e){}
+      const d1=c.d1?Object.entries(c.d1).map(([table, v])=>({table, rows:v.rows, bytes:v.bytes})):[];
+      return {...r, errors:JSON.parse(r.errors||'[]'), partial:!!c.partial, stage:c.stage||null, compare:c.compare||null, d1};
+    });
+}
+// The cursor (per-account counts, names) of the full run before `beforeId`.
+async function bkPrevFull(env, beforeId){
+  const {results}=await env.DB.prepare(`SELECT id, day, cursor_json FROM backup_runs WHERE id<? AND status IN ('done','done_with_errors') ORDER BY id DESC LIMIT 10`).bind(beforeId).all();
+  for(const r of results||[]){ try{ const c=JSON.parse(r.cursor_json||'{}'); if(!c.partial && c.per) return {...c, run:r.id, day:r.day}; }catch(e){} }
+  return null;
+}
+// Compares a finished run with the previous full one. alert = something to look at.
+export function bkCompare(prev, cur){
+  if(!prev?.per || !cur?.per) return null;
+  const cnt=(c, id)=>Number(c.per?.[id]?.count||0);
+  const name=id=>cur.names?.[id]||prev.names?.[id]||'';
+  const sum=c=>(c.ids||[]).reduce((s, id)=>s+cnt(c, id), 0);
+  const prevTotal=sum(prev), curTotal=sum(cur);
+  const curSet=new Set(cur.ids||[]), prevSet=new Set(prev.ids||[]);
+  const gone=(prev.ids||[]).filter(id=>!curSet.has(id) && cnt(prev, id)>0).map(id=>({id, name:name(id), was:cnt(prev, id)}));
+  const emptied=(cur.ids||[]).filter(id=>prevSet.has(id) && cnt(prev, id)>0 && cnt(cur, id)===0).map(id=>({id, name:name(id), was:cnt(prev, id)}));
+  const shrunk=(cur.ids||[]).filter(id=>{ const a=cnt(prev, id), b=cnt(cur, id); return a>=50 && b>0 && b<a*0.8; }).map(id=>({id, name:name(id), was:cnt(prev, id), now:cnt(cur, id)}));
+  const leadDrop=prevTotal?(prevTotal-curTotal)/prevTotal:0;
+  const acctDrop=prev.ids?.length?(prev.ids.length-(cur.ids||[]).length)/prev.ids.length:0;
+  const alert=leadDrop>0.05 || acctDrop>0.05 || gone.length>0 || emptied.length>0 || shrunk.length>0;
+  return {alert, prev_run:prev.run||null, prev_day:prev.day||null, prev_leads:prevTotal, leads:curTotal, prev_accounts:(prev.ids||[]).length, accounts:(cur.ids||[]).length,
+    gone:gone.slice(0, 30), emptied:emptied.slice(0, 30), shrunk:shrunk.slice(0, 30)};
+}
+export function bkCompareText(c){
+  const n=v=>Number(v||0).toLocaleString('en-GB');
+  const who=list=>list.map(x=>`${x.name||'Client'} #${x.id} (${n(x.was)}${x.now!=null?' → '+n(x.now):''} leads)`).join(', ');
+  const lines=[`Previous backup ${c.prev_day||''}: ${n(c.prev_accounts)} accounts, ${n(c.prev_leads)} leads. This one: ${n(c.accounts)} accounts, ${n(c.leads)} leads.`];
+  if(c.gone.length) lines.push(`Accounts no longer backed up: ${who(c.gone)}`);
+  if(c.emptied.length) lines.push(`Accounts now with no leads: ${who(c.emptied)}`);
+  if(c.shrunk.length) lines.push(`Accounts with far fewer leads: ${who(c.shrunk)}`);
+  lines.push('If these were deleted or archived on purpose, nothing to do. The previous backup still has them (Admin → Tools → Backups).');
+  return lines.join('\n');
 }
 
 // Starts a run (all accounts, or `clientIds`). An unfinished run stays the only one.
@@ -104,7 +152,7 @@ export async function bkStart(env, deps, {trigger='manual', clientIds=null, now=
   const running=await env.DB.prepare(`SELECT id FROM backup_runs WHERE status='running' LIMIT 1`).first();
   if(running) return {id:running.id, already:true};
   const clients=(await deps.listClients()).filter(c=>c?.Id && (!clientIds || clientIds.includes(Number(c.Id))));
-  const cursor={ids:clients.map(c=>Number(c.Id)), names:Object.fromEntries(clients.map(c=>[c.Id, String(c.client_name||'')])), i:0, after:0, part:1, per:{}};
+  const cursor={ids:clients.map(c=>Number(c.Id)), names:Object.fromEntries(clients.map(c=>[c.Id, String(c.client_name||'')])), i:0, after:0, part:1, per:{}, partial:!!clientIds, stage:'leads'};
   const r=await env.DB.prepare(`INSERT INTO backup_runs (day, trigger, started_at, clients_total, cursor_json) VALUES (?,?,?,?,?)`)
     .bind(uaeDay(now), trigger, new Date(now).toISOString(), cursor.ids.length, JSON.stringify(cursor)).run();
   return {id:r.meta.last_row_id};
@@ -145,11 +193,37 @@ export async function bkTick(env, deps, {now=()=>Date.now(), budgetMs=BK_TICK_MS
     }
     if(rows.length<BK_PAGE){ cur.i++; cur.after=0; cur.part=1; done++; }
   }
-  const finished=cur.i>=cur.ids.length;
+  // Stage 2 (full runs): every D1 table, 1,000 rows per file.
+  if(cur.i>=cur.ids.length && !cur.partial && deps.d1Tables && deps.d1Read && cur.stage!=='done' && now()-t0<budgetMs){
+    if(cur.stage!=='d1'){ cur.stage='d1'; cur.tables=await deps.d1Tables().catch(e=>{ errors.push({table:'(list)', error:String(e?.message||e).slice(0, 200)}); return []; }); cur.t=0; cur.rowid=0; cur.tpart=1; cur.d1={}; }
+    while(cur.t<cur.tables.length && now()-t0<budgetMs){
+      const table=cur.tables[cur.t];
+      let rows;
+      try{ rows=await deps.d1Read(table, cur.rowid, BK_D1_PAGE); }
+      catch(e){ errors.push({table, error:String(e?.message||e).slice(0, 200)}); cur.t++; cur.rowid=0; cur.tpart=1; continue; }
+      const st=cur.d1[table]||(cur.d1[table]={rows:0, bytes:0, parts:0});
+      if(rows.length){
+        const body=await gzip(rows.map(r=>JSON.stringify(r)).join('\n')+'\n');
+        await deps.bucket.put(`${base}/d1/${table}/part-${String(cur.tpart).padStart(4, '0')}.ndjson.gz`, body, {httpMetadata:{contentType:'application/gzip'}, customMetadata:{table, rows:String(rows.length)}});
+        st.rows+=rows.length; st.bytes+=body.byteLength; st.parts++;
+        bytes+=body.byteLength; files++;
+        cur.rowid=Math.max(...rows.map(r=>Number(r._rowid)||0), cur.rowid); cur.tpart++;
+      }
+      if(rows.length<BK_D1_PAGE){ cur.t++; cur.rowid=0; cur.tpart=1; }
+    }
+    if(cur.t>=cur.tables.length) cur.stage='done';
+  }
+  const finished=cur.i>=cur.ids.length && (cur.partial || !deps.d1Tables || !deps.d1Read || cur.stage==='done');
+  let compare=null;
   if(finished){
+    if(!cur.partial){
+      compare=bkCompare(await bkPrevFull(env, run.id).catch(()=>null), cur);
+      if(compare) cur.compare=compare;
+    }
     const manifest={run:run.id, day:run.day, trigger:run.trigger, started_at:run.started_at, finished_at:new Date(now()).toISOString(),
       format:'gzip NDJSON, one lead per line; parts of an account concatenated = one .gz', leads, bytes, files, errors,
-      clients:cur.ids.map(id=>({id, name:cur.names?.[id]||'', ...(cur.per[id]||{count:0, bytes:0, parts:0, sha:[]})}))};
+      clients:cur.ids.map(id=>({id, name:cur.names?.[id]||'', ...(cur.per[id]||{count:0, bytes:0, parts:0, sha:[]})})),
+      d1:cur.d1||{}, compare};
     await deps.bucket.put(`${base}/manifest.json`, JSON.stringify(manifest, null, 1), {httpMetadata:{contentType:'application/json'}});
     files++;
   }
@@ -157,8 +231,18 @@ export async function bkTick(env, deps, {now=()=>Date.now(), budgetMs=BK_TICK_MS
     .bind(leads, bytes, files, done, JSON.stringify(errors.slice(-50)), JSON.stringify(cur), finished?(errors.length?'done_with_errors':'done'):'running',
       finished?new Date(now()).toISOString():null, run.id).run();
   if(finished){
-    if(errors.length) await deps.report?.(`Lead backup finished with ${errors.length} account(s) not backed up`, new Error(errors.slice(0, 3).map(e=>`#${e.client}: ${e.error}`).join('; ')));
+    const accErr=errors.filter(e=>!e.table).length, tabErr=errors.length-accErr;
+    if(errors.length) await deps.report?.(`Lead backup finished with ${[accErr?`${accErr} account(s)`:'', tabErr?`${tabErr} table(s)`:''].filter(Boolean).join(' and ')} not backed up`, new Error(errors.slice(0, 3).map(e=>e.table?`table ${e.table}: ${e.error}`:`#${e.client}: ${e.error}`).join('; ')));
+    if(compare?.alert){
+      const diff=compare.prev_leads-compare.leads;
+      await deps.report?.(diff>0?`Lead backup: ${diff.toLocaleString('en-GB')} fewer leads than the previous backup`:`Lead backup: accounts missing or emptied since the previous backup`, new Error(bkCompareText(compare)));
+    }
     await bkPrune(env, deps, now()).catch(e=>console.error('[backups] prune', e?.message));
+    // Monthly: read one account's files back and check them.
+    if(!cur.partial){
+      const v=(await bkSettings(env)).verify;
+      if(!v || now()-Date.parse(v.at||0)>BK_VERIFY_EVERY_MS) await bkVerify(env, deps, {runId:run.id, now:now()}).catch(e=>console.error('[backups] verify', e?.message));
+    }
   }
   return await env.DB.prepare(`SELECT * FROM backup_runs WHERE id=?`).bind(run.id).first();
 }
@@ -191,8 +275,95 @@ export function bkHealth(settings, last, now=Date.now()){
   if(!last) return {status:'warn', detail:'No backup has run yet', hint:'It runs at the time set in Admin → Tools → Backups, or press "Back up now".'};
   const age=now-Date.parse(last.finished_at||last.started_at);
   if(last.status==='running') return {status:age>6*3600000?'warn':'ok', detail:`Backup running: ${last.clients_done}/${last.clients_total} accounts, ${last.leads} leads so far`};
-  const detail=`Last backup ${last.day}: ${last.leads} leads of ${last.clients_total} accounts${last.status==='done_with_errors'?' — some accounts were not backed up':''}`;
+  const detail=`Last backup ${last.day}: ${last.leads} leads of ${last.clients_total} accounts${last.status==='done_with_errors'?' — some parts were not backed up':''}`;
   if(settings?.auto && age>BK_STALE_MS) return {status:'fail', detail:`${detail} — over 26 hours ago`, hint:'Automatic backups have stopped: check Admin → Tools → Backups.'};
   if(last.status==='done_with_errors') return {status:'warn', detail, hint:'Open Admin → Tools → Backups to see which accounts and why.'};
-  return {status:'ok', detail};
+  const v=settings?.verify;
+  if(v && !v.ok) return {status:'warn', detail:`${detail} — restore check failed on ${String(v.at||'').slice(0, 10)}: ${v.detail}`, hint:'Open Admin → Tools → Backups → Check a backup now.'};
+  let cmp=last.compare; if(cmp===undefined){ try{ cmp=JSON.parse(last.cursor_json||'{}').compare; }catch(e){} }
+  if(cmp?.alert) return {status:'warn', detail:`${detail} — ${Number(cmp.prev_leads-cmp.leads).toLocaleString('en-GB')} fewer leads / ${cmp.prev_accounts-cmp.accounts} fewer accounts than ${cmp.prev_day||'the previous backup'}`, hint:'If accounts were deleted or archived on purpose, nothing to do. Otherwise compare in Admin → Tools → Backups.'};
+  return {status:'ok', detail:v?.ok?`${detail} · restore check OK (${String(v.at).slice(0, 10)})`:detail};
+}
+
+async function gunzip(bytes){
+  return await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+}
+// All backed-up leads of one account in one run (parts in order).
+export async function bkReadClient(deps, run, clientId){
+  const prefix=`leads/${run.day}/r${run.id}/client-${Number(clientId)}/`;
+  const keys=[]; let c;
+  do{ const l=await deps.bucket.list({prefix, cursor:c}); keys.push(...(l.objects||[]).map(o=>o.key)); c=l.truncated?l.cursor:undefined; }while(c);
+  keys.sort();
+  const out=[];
+  for(const k of keys){
+    const o=await deps.bucket.get(k);
+    if(!o) throw new Error('missing file '+k);
+    const text=await gunzip(new Uint8Array(await o.arrayBuffer()));
+    for(const line of text.split('\n')) if(line.trim()) out.push(JSON.parse(line));
+  }
+  return out;
+}
+
+// Restore check: one account (random, with leads) of a finished full run is read back — every file
+// there, SHA-256 as recorded, every line valid JSON of that account, as many leads as recorded.
+export async function bkVerify(env, deps, {runId=null, clientId=null, now=Date.now(), random=Math.random}={}){
+  await bkEnsure(env);
+  const run=runId?await env.DB.prepare(`SELECT * FROM backup_runs WHERE id=?`).bind(Number(runId)).first()
+    :await env.DB.prepare(`SELECT * FROM backup_runs WHERE status IN ('done','done_with_errors') ORDER BY id DESC LIMIT 1`).first();
+  if(!run) throw new Error('No finished backup to check yet');
+  const cur=JSON.parse(run.cursor_json||'{}');
+  const ids=(cur.ids||[]).filter(id=>Number(cur.per?.[id]?.count||0)>0);
+  if(!ids.length) throw new Error('That backup has no leads to check');
+  const cid=clientId?Number(clientId):ids[Math.floor(random()*ids.length)];
+  const per=cur.per?.[cid]||{count:0, parts:0, sha:[]};
+  const res={at:new Date(now).toISOString(), run:run.id, day:run.day, client:cid, name:cur.names?.[cid]||'', expected:per.count, found:0, ok:false, detail:''};
+  try{
+    const base=`leads/${run.day}/r${run.id}/client-${cid}/`;
+    for(let p=1; p<=per.parts; p++){
+      const key=`${base}part-${String(p).padStart(4, '0')}.ndjson.gz`;
+      const o=await deps.bucket.get(key);
+      if(!o) throw new Error(`file ${p} of ${per.parts} is missing`);
+      const bytes=new Uint8Array(await o.arrayBuffer());
+      if(per.sha?.[p-1] && await sha256Hex(bytes)!==per.sha[p-1]) throw new Error(`file ${p} is damaged (checksum differs)`);
+      for(const line of (await gunzip(bytes)).split('\n')){
+        if(!line.trim()) continue;
+        const row=JSON.parse(line);
+        if(row.ClientId!=null && Number(row.ClientId)!==cid) throw new Error(`file ${p} holds another account's lead`);
+        res.found++;
+      }
+    }
+    if(res.found!==per.count) throw new Error(`${res.found} leads read back, ${per.count} recorded`);
+    res.ok=true; res.detail=`${res.found.toLocaleString('en-GB')} leads of ${res.name||'#'+cid} read back from ${run.day} — all files complete`;
+  }catch(e){ res.detail=String(e?.message||e).slice(0, 200); }
+  await env.DB.prepare(`INSERT INTO backup_settings (k, v) VALUES ('verify', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`).bind(JSON.stringify(res)).run();
+  if(!res.ok) await deps.report?.('Backup restore check failed', new Error(`${res.name||'#'+cid} in backup ${run.day}: ${res.detail}`));
+  return res;
+}
+
+// Restore plan for one account: backed-up leads that are no longer there — not by Id, and not by
+// phone (a merged duplicate keeps its phone on the lead it was merged into, so it isn't "missing").
+// Leads without a phone can't be matched safely and are only counted.
+const tail=p=>String(p||'').replace(/\D/g, '').slice(-9);
+export function bkRestorePlan(backup, current){
+  const ids=new Set(current.map(r=>Number(r.Id))), phones=new Set(current.map(r=>tail(r.Phone)).filter(t=>t.length>=6));
+  const missing=[], seen=new Set(); let noPhone=0;
+  for(const r of backup){
+    if(ids.has(Number(r.Id))) continue;
+    const t=tail(r.Phone);
+    if(t.length<6){ noPhone++; continue; }
+    if(phones.has(t) || seen.has(t)) continue;
+    seen.add(t); missing.push(r);
+  }
+  return {backup:backup.length, current:current.length, missing, no_phone:noPhone};
+}
+// The fields of a backed-up lead to create it again (system fields left to the database).
+export function bkRestoreBody(row, clientId){
+  const out={};
+  for(const [k, v] of Object.entries(row||{})){
+    if(['Id', 'CreatedAt', 'UpdatedAt', 'created_at', 'updated_at'].includes(k) || /^nc_/.test(k) || v==null) continue;
+    if(typeof v==='object') continue;      // links / attachments: not re-creatable as plain fields
+    out[k]=v;
+  }
+  out.ClientId=String(clientId);
+  return out;
 }
