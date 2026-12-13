@@ -228,3 +228,44 @@ test('Trip Accounts: 💬 From chats — a payment in WhatsApp waits, then is ap
   await expect(page.locator('#stLedger')).toBeChecked();
   await expect(page.locator('#app')).toContainText('Set up on');
 });
+
+test('Trip Accounts: 📤 invoice / receipt PDF from my own WhatsApp (share sheet, or download + chat)', async ({ page }) => {
+  await backend(page);
+  // A phone: the share sheet takes files. Keep what was shared.
+  await page.addInitScript(() => {
+    window.__shared = [];
+    navigator.canShare = d => !!d?.files?.length;
+    navigator.share = async d => { const f = d.files[0]; window.__shared.push({ name: f.name, type: f.type, text: d.text, body: new TextDecoder('latin1').decode(await f.arrayBuffer()) }); };
+  });
+  await page.goto(PAGE('boss@x.com'), { waitUntil: 'domcontentloaded' });
+  await page.click('#tabs >> text=Trips');
+  await page.locator('#tripsTable tbody tr', { hasText: 'Ahmed Ali' }).click();
+  await page.click('text=Use the quoted prices');
+  await page.click('#modal button:has-text("Invoice PDF → WhatsApp")');
+  await expect.poll(() => page.evaluate(() => window.__shared.length)).toBe(1);
+  const inv = await page.evaluate(() => window.__shared[0]);
+  expect(inv.type).toBe('application/pdf'); expect(inv.name).toBe('Invoice-TINV-00001.pdf');
+  expect(inv.body.startsWith('%PDF')).toBe(true);
+  expect(inv.body).toContain('Invoice TINV-00001'); expect(inv.body).toContain('Ahmed Ali'); expect(inv.body).toContain('Balance due');
+  expect(inv.text).toContain('TINV-00001');
+  // Receipt row → its PDF.
+  await page.click('#addSeg button:has-text("Receipt")'); await page.fill('#aAmt', '2000'); await page.click('#aGo');
+  await page.click('#modal tr:has-text("TR-00001") button[aria-label="Receipt PDF to WhatsApp"]');
+  await expect.poll(() => page.evaluate(() => window.__shared.length)).toBe(2);
+  const rc = await page.evaluate(() => window.__shared[1]);
+  expect(rc.body).toContain('Receipt TR-00001'); expect(rc.text).toContain('TR-00001');
+});
+
+test('Trip Accounts: 📤 PDF on a computer — downloads, then the customer chat opens', async ({ page }) => {
+  await backend(page);
+  await page.addInitScript(() => { navigator.canShare = () => false; });
+  await page.goto(PAGE('boss@x.com'), { waitUntil: 'domcontentloaded' });
+  await page.click('#tabs >> text=Trips');
+  await page.locator('#tripsTable tbody tr', { hasText: 'Ahmed Ali' }).click();
+  await page.click('text=Use the quoted prices');
+  const dl = page.waitForEvent('download');
+  await page.click('#modal button:has-text("Invoice PDF → WhatsApp")');
+  expect((await dl).suggestedFilename()).toBe('Invoice-TINV-00001.pdf');
+  await expect(page.locator('.tk-msg')).toContainText('Attach the downloaded PDF');
+  await expect(page.locator('.tk-msg')).toContainText('Ahmed Ali');
+});

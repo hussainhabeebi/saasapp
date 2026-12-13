@@ -235,7 +235,7 @@ function tripsBulk(){
 /* ── one trip ── */
 let T=null;
 async function openTrip(id){
-  try{ T=await api('GET','/travel-acc/trip?id='+id); }catch(e){ return toast(e.message); }
+  try{ T=await api('GET','/travel-acc/trip?id='+id); }catch(e){ return toast(e.message); } pdfWarm();
   const t=T.trip, s=T.summary, closed=!!t.closed_at, sup=new Map(T.suppliers.map(x=>[x.id,x.name]));
   const lines=k=>T.lines.filter(l=>l.kind===k);
   const nFiles=(ent,id)=>T.files.filter(f=>f.entity===ent&&f.entity_id===id).length;
@@ -243,7 +243,7 @@ async function openTrip(id){
   const lineRow=l=>`<tr class="${l.status==='cancelled'||l.status==='rejected'?'off':''}"><td>${esc(cap(l.product))}${l.mode==='agent'?' <span class="pill m" title="Only the margin is your revenue">agent</span>':''}${l.status==='pending'?' <span class="pill a">waiting approval</span>':''}${l.kind==='cost'&&l.status==='active'&&Number(l.bill_ok)===0?` <span class="pill r" title="The supplier's bill differs from the expected cost">bill ${num(l.amount)} ≠ expected ${num(l.expected)}</span>`:''}${l.bill_no&&Number(l.bill_ok)!==0?' <span class="pill g" title="Supplier bill checked">bill ✓</span>':''}<div class="muted" style="font-size:12px">${[l.kind==='cost'&&l.supplier_id?'<b>'+esc(sup.get(l.supplier_id)||'')+'</b>':'', esc(l.description||''), l.ref?esc(l.ref):'', l.bill_no?'bill '+esc(l.bill_no):'', l.fc_currency?`${esc(l.fc_currency)} ${num(l.fc_amount)} @ ${l.fx_rate}`:'', l.block_id?'from block '+esc((T.blocks.find(b=>b.id===l.block_id)||{}).name||'#'+l.block_id):'', l.due_date?'due '+fdate(l.due_date):'', l.foreign_vat?'Saudi/foreign VAT '+num(l.foreign_vat):''].filter(Boolean).join(' · ')}</div>${l.reason?`<div class="muted" style="font-size:12px">↳ ${esc(l.reason)}</div>`:''}</td>
     <td class="n">${l.list_amount>l.amount?`<s class="muted">${num(l.list_amount)}</s> `:''}${num(l.amount)}</td><td style="width:1%;white-space:nowrap">${l.kind==='cost'&&l.status==='active'&&!closed&&can('costs')?`<button class="btn sm" onclick="billCheck(${l.id})" aria-label="Supplier bill" title="Enter the supplier's actual bill">🧾</button> `:''}${l.kind==='cost'&&Number(l.bill_ok)===0&&can('approve_bills')?`<button class="btn sm" onclick="billAccept(${l.id})" title="Accept the difference">Accept</button> `:''}${clip('line',l.id)} ${!closed&&can('cancel')&&['active','pending'].includes(l.status)?`<button class="btn sm d" onclick="cancelLine(${l.id})" aria-label="Cancel line">✕</button>`:''}</td></tr>`;
   const moneyRow=m=>`<tr class="${m.status==='cancelled'||m.status==='rejected'?'off':''}"><td><span class="mono">${esc(m.no)}</span> ${m.kind==='refund'?'<span class="pill r">refund</span>':''}${m.status==='pending'?' <span class="pill a">waiting approval</span>':''}${m.bank_line_id?' <span class="pill g" title="Matched to the bank statement">bank ✓</span>':''}<div class="muted" style="font-size:12px">${fdate(m.date)} · ${esc(m.method)}${m.ref?' · '+esc(m.ref):''}${m.note?' · '+esc(m.note):''} · ${esc(m.created_by)}</div>${m.reason?`<div class="muted" style="font-size:12px">↳ ${esc(m.reason)}</div>`:''}</td>
-    <td class="n">${m.kind==='refund'?'−':''}${num(m.amount)}</td><td style="width:1%;white-space:nowrap">${m.status==='posted'&&m.kind==='receipt'?`<button class="btn sm" onclick="printReceipt(${m.id})" aria-label="Print receipt">🖨️</button>`:''} ${clip('money',m.id)}${!closed&&can('cancel')&&['posted','pending'].includes(m.status)?` <button class="btn sm d" onclick="cancelMoney(${m.id})" aria-label="Cancel">✕</button>`:''}</td></tr>`;
+    <td class="n">${m.kind==='refund'?'−':''}${num(m.amount)}</td><td style="width:1%;white-space:nowrap">${m.status==='posted'&&m.kind==='receipt'?`<button class="btn sm" onclick="printReceipt(${m.id})" aria-label="Print receipt">🖨️</button><button class="btn sm" onclick="sendReceiptPdf(${m.id})" aria-label="Receipt PDF to WhatsApp" title="Receipt PDF → WhatsApp">📤</button>`:''} ${clip('money',m.id)}${!closed&&can('cancel')&&['posted','pending'].includes(m.status)?` <button class="btn sm d" onclick="cancelMoney(${m.id})" aria-label="Cancel">✕</button>`:''}</td></tr>`;
   const box=(l,v,cls)=>`<div class="stat ${cls||''}"><div class="l">${l}</div><div class="v" style="font-size:18px">${v}</div></div>`;
   openModal(`<div class="mh"><h3>${esc(t.name||'Trip #'+t.trip_id)} · ${esc(t.package||'')}</h3>${statusPill(t.status)}${closed?'<span class="pill m">closed</span>':''}<button class="btn sm" onclick="closeModal()">✕</button></div>
   <div class="mb">
@@ -270,7 +270,7 @@ async function openTrip(id){
       <table>${T.audit.map(a=>`<tr><td class="muted" style="white-space:nowrap;font-size:12px">${fdt(a.at)}</td><td style="font-size:12.5px"><b>${esc(cap(a.action))}</b> ${esc(a.detail)} <span class="muted">— ${esc(a.by)}</span></td></tr>`).join('')||'<tr><td class="muted">No changes yet</td></tr>'}</table>
     </details>
   </div>
-  <div class="mf">${s.sales>0?`<button class="btn" onclick="printInvoice()">🖨️ ${t.invoice_no?'Invoice':'Issue invoice'}</button>`:''}${s.sales>0&&t.phone&&can('sale_lines')?`<button class="btn" id="invWaBtn" onclick="sendInvoiceWa()" title="Sends the invoice link from your WhatsApp Business number — works inside and after the 24-hour window">📲 Invoice on WhatsApp</button>`:''}${s.balance>0&&t.phone?`<button class="btn" onclick="remindOne()">💬 Remind balance</button>`:''}${T.pay_link?`<button class="btn" onclick="sendPayLink()">🔗 Payment link</button>`:''}
+  <div class="mf">${s.sales>0?`<button class="btn" onclick="printInvoice()">🖨️ ${t.invoice_no?'Invoice':'Issue invoice'}</button>`:''}${s.sales>0&&t.phone&&can('sale_lines')?`<button class="btn" id="invWaBtn" onclick="sendInvoiceWa()" title="Sends the invoice link from your WhatsApp Business number — works inside and after the 24-hour window">📲 Invoice on WhatsApp</button>`:''}${s.sales>0?`<button class="btn" onclick="sendInvoicePdf()" title="The invoice as a PDF, sent from your own WhatsApp (share sheet on a phone; on a computer it downloads and opens the chat)">📤 Invoice PDF → WhatsApp</button>`:''}${s.balance>0&&t.phone?`<button class="btn" onclick="remindOne()">💬 Remind balance</button>`:''}${T.pay_link?`<button class="btn" onclick="sendPayLink()">🔗 Payment link</button>`:''}
     ${closed?(can('reopen_trip')?'<button class="btn" onclick="tripClose(false)">Reopen</button>':''):(can('close_trip')?'<button class="btn" onclick="tripClose(true)">🔒 Close trip</button>':'')}</div>`);
   if(!closed) addKind(document.querySelector('#addSeg button')?.dataset.k||'receipt');
 }
@@ -370,6 +370,69 @@ async function letterhead(){
   try{ const d=await api('GET','/umrah-ops/plus/letterheads'); S.lh=d.list?.find(x=>x.id===d.default_id)||d.list?.[0]||null; }catch(e){ S.lh=null; }
   return S.lh;
 }
+/* 📤 Any document as a PDF from your own WhatsApp: the same letterhead + content as printDoc, built as a
+   real PDF (self-hosted jsPDF). On a phone (and the Android app) the share sheet opens with the PDF
+   attached — pick WhatsApp, then the chat. Where files can't be shared (most computers) the PDF is
+   downloaded and the customer's WhatsApp chat opens with the message ready, to attach it. */
+let _jsPdfLoading=null;
+function loadJsPdf(){
+  if(window.jspdf?.jsPDF?.API?.autoTable) return Promise.resolve();
+  const add=src=>new Promise((res,rej)=>{ const el=document.createElement('script'); el.src=src; el.onload=res; el.onerror=()=>rej(new Error('PDF library unavailable — check your connection.')); document.head.appendChild(el); });
+  return _jsPdfLoading||(_jsPdfLoading=add('vendor/jspdf/jspdf.umd.min.js').then(()=>add('vendor/jspdf/jspdf.plugin.autotable.min.js')).catch(e=>{ _jsPdfLoading=null; throw e; }));
+}
+// jsPDF's built-in font covers Latin text only: arrows, emoji and the like are swapped or dropped.
+const pdfText=x=>String(x||'').replace(/→/g,'->').replace(/←/g,'<-').replace(/[−–]/g,'-').replace(/[\u2018\u2019]/g,"'").replace(/[\u201C\u201D]/g,'"').replace(/✓|✔/g,'ok').replace(/[^\x09\x0A\x0D\x20-\x7E\u00A0-\u00FF\u2014\u2022\u20AC]/g,'').replace(/[ \t]+\n/g,'\n').trim();
+const hexRgb=h=>{ const m=/^#?([0-9a-f]{6})$/i.exec(String(h||'')); return m?[0,2,4].map(i=>parseInt(m[1].slice(i,i+2),16)):[3,105,161]; };
+async function docPdf(title,bodyHtml){
+  await loadJsPdf(); const lh=await letterhead();
+  const {jsPDF}=window.jspdf, doc=new jsPDF({unit:'pt',format:'a4'}), W=doc.internal.pageSize.getWidth(), H=doc.internal.pageSize.getHeight(), M=40, color=hexRgb(lh?.color);
+  let y=M;
+  const need=h=>{ if(y+h>H-M){ doc.addPage(); y=M; } };
+  // letterhead
+  let x=M;
+  if(lh?.logo&&/^data:image\/(png|jpe?g)/i.test(lh.logo)){ try{ const p=doc.getImageProperties(lh.logo), h=48, w=Math.min(140,p.width*h/p.height); doc.addImage(lh.logo,/png/i.test(lh.logo)?'PNG':'JPEG',M,y,w,h); x=M+w+12; }catch(e){} }
+  doc.setFont('helvetica','bold').setFontSize(15).setTextColor(17); doc.text(pdfText(lh?.name||S.me.agency||''),x,y+18);
+  const sub=pdfText([lh?.address,lh?.phone,lh?.email,lh?.reg].filter(Boolean).join(' · '));
+  if(sub){ doc.setFont('helvetica','normal').setFontSize(8.5).setTextColor(85); doc.text(doc.splitTextToSize(sub,W-x-M),x,y+32); }
+  y+=56; doc.setDrawColor(...color).setLineWidth(2.5).line(M,y,W-M,y); y+=22;
+  doc.setFont('helvetica','bold').setFontSize(14).setTextColor(17); doc.text(pdfText(title),M,y); y+=16;
+  // content: tables as tables, everything else as text, in page order
+  const box=document.createElement('div'); box.style.cssText='position:fixed;left:-10000px;top:0;width:760px'; box.innerHTML=bodyHtml;
+  box.querySelectorAll('button,script,style,input,select,textarea').forEach(el=>el.remove()); document.body.appendChild(box);
+  const text=(str,bold)=>{ const t=pdfText(str); if(!t) return; doc.setFont('helvetica',bold?'bold':'normal').setFontSize(10).setTextColor(17);
+    for(const line of doc.splitTextToSize(t,W-2*M)){ need(14); y+=13; doc.text(line,M,y); } y+=5; };
+  const table=el=>{ doc.autoTable({html:el,startY:y+4,margin:{left:M,right:M},theme:'grid',styles:{fontSize:9,cellPadding:4,textColor:17,lineColor:[210,214,220]},
+    didParseCell:d=>{ const c=d.cell.raw, r=d.row.raw; d.cell.text=(d.cell.text||[]).map(pdfText);
+      if(c?.classList?.contains('n')) d.cell.styles.halign='right';
+      if(c?.tagName==='TH'){ d.cell.styles.fontStyle='bold'; d.cell.styles.fillColor=[241,245,249]; }
+      if(r?.classList?.contains('tot')||c?.parentElement?.classList?.contains('tot')) d.cell.styles.fontStyle='bold'; }});
+    y=doc.lastAutoTable.finalY+8; };
+  const BLOCK='table,p,div,h1,h2,h3,h4,h5,ul,ol,li,details,section';
+  const walk=el=>{ for(const ch of el.children){
+    if(ch.tagName==='TABLE') table(ch);
+    else if(ch.querySelector(BLOCK)) walk(ch);
+    else if(/^(H\d|B|STRONG)$/.test(ch.tagName)) text(ch.innerText,true);
+    else text(ch.innerText,false); } };
+  try{ if(!box.children.length) text(box.innerText); else walk(box); } finally{ box.remove(); }
+  if(lh?.footer){ need(30); y+=14; doc.setFont('helvetica','normal').setFontSize(8.5).setTextColor(85); doc.text(doc.splitTextToSize(pdfText(lh.footer),W-2*M),M,y); }
+  return doc.output('blob');
+}
+async function sendPdf(title,bodyHtml,{name='',phone='',text=''}={}){
+  let file;
+  try{ const blob=await docPdf(title,bodyHtml); file=new File([blob],`${title.replace(/[^\w.-]+/g,'-').replace(/^-|-$/g,'')||'document'}.pdf`,{type:'application/pdf'}); }
+  catch(e){ return toast(e.message||'Could not build the PDF'); }
+  const msg=text||`${title} — ${S.me.agency||''}`;
+  if(navigator.canShare?.({files:[file]})){
+    try{ await navigator.share({files:[file],title,text:msg}); return; }
+    catch(e){ if(e.name==='AbortError') return; }   // lost the tap (slow build) or refused: download instead
+  }
+  const url=URL.createObjectURL(file), a=document.createElement('a'); a.href=url; a.download=file.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),60000);
+  toast('PDF downloaded — attach it in the WhatsApp chat');
+  if(phone) TK.message([{name,phone}],msg,{title:'Attach the downloaded PDF in WhatsApp'});
+  else window.open('https://wa.me/?text='+encodeURIComponent(msg),'_blank','noopener');
+}
+// Warm up (library + letterhead) when a trip opens, so the PDF is ready within the tap's share window.
+const pdfWarm=()=>{ loadJsPdf().catch(()=>{}); letterhead().catch(()=>{}); };
 async function printDoc(title,bodyHtml){
   const lh=await letterhead(), w=window.open('','_blank'); if(!w) return toast('Allow pop-ups to print.');
   const head=lh?`<div style="display:flex;gap:14px;align-items:center;border-bottom:3px solid ${esc(lh.color||'#0369A1')};padding-bottom:10px;margin-bottom:16px">${lh.logo?`<img src="${lh.logo}" style="max-height:60px">`:''}<div><div style="font-size:18px;font-weight:700">${esc(lh.name)}</div><div style="font-size:11px;color:#555">${esc([lh.address,lh.phone,lh.email,lh.reg].filter(Boolean).join(' · '))}</div></div></div>`
@@ -377,15 +440,19 @@ async function printDoc(title,bodyHtml){
   w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{font:12.5px/1.45 Arial,sans-serif;margin:28px;color:#111}h1{font-size:17px;margin:0 0 10px}table{border-collapse:collapse;width:100%;margin:8px 0}th,td{border:1px solid #ccc;padding:6px 8px;text-align:left}th{background:#F1F5F9}td.n,th.n{text-align:right}.tot td{font-weight:700}@media print{button{display:none}}</style></head><body>${head}<h1>${esc(title)}</h1>${bodyHtml}${lh?.footer?`<p style="font-size:11px;color:#555;margin-top:24px">${esc(lh.footer)}</p>`:''}<p><button onclick="print()">Print / Save as PDF</button></p></body></html>`);
   w.document.close();
 }
-async function printInvoice(){
+// Invoice / receipt documents: {title, body, name, phone, text} — printed (printDoc) or sent as a PDF (sendPdf).
+async function invoiceDoc(){
   let t=T.trip;
-  if(!t.invoice_no){ try{ const r=await api('POST','/travel-acc/trip/invoice',{id:t.trip_id}); t.invoice_no=r.invoice_no; t.invoice_date=r.invoice_date; }catch(e){ return toast(e.message); } }
+  if(!t.invoice_no){ try{ const r=await api('POST','/travel-acc/trip/invoice',{id:t.trip_id}); t.invoice_no=r.invoice_no; t.invoice_date=r.invoice_date; S.cache={}; }catch(e){ toast(e.message); return null; } }
   const sale=T.lines.filter(l=>l.kind==='sale'&&l.status==='active'), s=T.summary;
-  printDoc(`Invoice ${t.invoice_no}`,`<p><b>${esc(t.name)}</b>${t.phone?' · '+esc(t.phone):''}<br>Date: ${fdate(t.invoice_date)} · Trip: ${esc(t.package||'')} ${t.depart_date?'· travels '+fdate(t.depart_date):''} · ${t.pax} pax</p>
+  return {title:`Invoice ${t.invoice_no}`, name:t.name, phone:t.phone,
+    text:`Dear ${t.name||'customer'}, please find attached invoice ${t.invoice_no}${t.package?' for '+t.package:''}. Total ${money(s.sales)}, balance due ${money(s.balance)}. Thank you — ${S.me.agency||''}`,
+    body:`<p><b>${esc(t.name)}</b>${t.phone?' · '+esc(t.phone):''}<br>Date: ${fdate(t.invoice_date)} · Trip: ${esc(t.package||'')} ${t.depart_date?'· travels '+fdate(t.depart_date):''} · ${t.pax} pax</p>
     <table><tr><th>Description</th><th class="n">Amount (${esc(cur())})</th></tr>${sale.map(l=>`<tr><td>${esc(cap(l.product))}${l.description?' — '+esc(l.description):''}${l.list_amount>l.amount?` <small>(discount ${num(l.list_amount-l.amount)})</small>`:''}</td><td class="n">${num(l.amount)}</td></tr>`).join('')}
-    <tr class="tot"><td>Total${s.vat?` (incl. ${esc(S.me.settings?.vat_name||'VAT')} ${num(s.vat)})`:''}</td><td class="n">${num(s.sales)}</td></tr><tr><td>Received</td><td class="n">${num(s.received)}</td></tr><tr class="tot"><td>Balance due</td><td class="n">${num(s.balance)}</td></tr></table>`);
-  S.cache={};
+    <tr class="tot"><td>Total${s.vat?` (incl. ${esc(S.me.settings?.vat_name||'VAT')} ${num(s.vat)})`:''}</td><td class="n">${num(s.sales)}</td></tr><tr><td>Received</td><td class="n">${num(s.received)}</td></tr><tr class="tot"><td>Balance due</td><td class="n">${num(s.balance)}</td></tr></table>`};
 }
+async function printInvoice(){ const d=await invoiceDoc(); if(d) printDoc(d.title,d.body); }
+async function sendInvoicePdf(){ const d=await invoiceDoc(); if(d) sendPdf(d.title,d.body,d); }
 /* 📲 Invoice on WhatsApp: the worker sends the invoice link (approved template — works inside and after the
    24-hour window — or a normal message inside it). When it can't (no Business API, template not approved
    yet and the window closed), the message opens in the agent's own WhatsApp instead. */
@@ -401,15 +468,19 @@ async function sendInvoiceWa(){
   TK.message([{name:t.name,phone:r.phone||t.phone}],r.text||'',{title:'Send the invoice from your WhatsApp'});
   try{ r.link&&navigator.clipboard?.writeText(r.link); }catch(e){}
 }
-function printReceipt(id){
+function receiptDoc(id){
   const m=T.money.find(x=>x.id===id), t=T.trip, s=T.summary;
-  printDoc(`Receipt ${m.no}`,`<p>Received from <b>${esc(t.name)}</b> the sum of <b>${money(m.amount)}</b> by ${esc(m.method)}${m.ref?' (ref '+esc(m.ref)+')':''} on ${fdate(m.date)}<br>for ${esc(t.package||'Trip #'+t.trip_id)}${t.invoice_no?' · invoice '+esc(t.invoice_no):''}.</p>
-    <table><tr><td>Trip total</td><td class="n">${num(s.sales)}</td></tr><tr><td>Received to date</td><td class="n">${num(s.received)}</td></tr><tr class="tot"><td>Balance</td><td class="n">${num(s.balance)}</td></tr></table><p style="margin-top:30px">Received by: ${esc(m.created_by)}</p>`);
+  return {title:`Receipt ${m.no}`, name:t.name, phone:t.phone,
+    text:`Dear ${t.name||'customer'}, please find attached receipt ${m.no} for ${money(m.amount)} received on ${fdate(m.date)}. Balance: ${money(s.balance)}. Thank you — ${S.me.agency||''}`,
+    body:`<p>Received from <b>${esc(t.name)}</b> the sum of <b>${money(m.amount)}</b> by ${esc(m.method)}${m.ref?' (ref '+esc(m.ref)+')':''} on ${fdate(m.date)}<br>for ${esc(t.package||'Trip #'+t.trip_id)}${t.invoice_no?' · invoice '+esc(t.invoice_no):''}.</p>
+    <table><tr><td>Trip total</td><td class="n">${num(s.sales)}</td></tr><tr><td>Received to date</td><td class="n">${num(s.received)}</td></tr><tr class="tot"><td>Balance</td><td class="n">${num(s.balance)}</td></tr></table><p style="margin-top:30px">Received by: ${esc(m.created_by)}</p>`};
 }
+function printReceipt(id){ const d=receiptDoc(id); printDoc(d.title,d.body); }
+function sendReceiptPdf(id){ const d=receiptDoc(id); sendPdf(d.title,d.body,d); }
 async function openCustomer(key){
   try{ const d=await api('GET','/travel-acc/customer?key='+encodeURIComponent(key)); const rows=d.rows;
     const html=`<p><b>${esc(d.customer.name)}</b> ${esc(d.customer.phone)} · as of ${fdate(today())}</p><table><tr><th>Date</th><th>Details</th><th class="n">Charged</th><th class="n">Paid</th><th class="n">Balance</th></tr>${rows.map(r=>`<tr><td>${fdate(r.date)}</td><td>${esc(r.text)}</td><td class="n">${r.debit?num(r.debit):''}</td><td class="n">${r.credit?num(r.credit):''}</td><td class="n">${num(r.balance)}</td></tr>`).join('')}<tr class="tot"><td colspan="4">Balance due</td><td class="n">${num(d.balance)}</td></tr></table>${d.wallet?.balance>0?`<p><b>Credit held for your next trip: ${money(d.wallet.balance)}</b></p>`:''}`;
-    openModal(`<div class="mh"><h3>📄 Statement — ${esc(d.customer.name)}</h3><button class="btn sm" onclick="closeModal()">✕</button></div><div class="mb tw">${html.replace(/<p>/,'<p class="muted">')}</div><div class="mf">${d.customer.phone?`<button class="btn" onclick='TK.message([{name:${JSON.stringify(d.customer.name)},phone:${JSON.stringify(d.customer.phone)}}],"Dear {name}, your statement with us shows a balance of ${esc(money(d.balance))}. Thank you — ${esc(S.me.agency||'')}")'>💬 WhatsApp</button>`:''}<button class="btn p" onclick='printDoc("Statement of account",${JSON.stringify(html).replace(/'/g,"&#39;")})'>🖨️ Print</button></div>`);
+    openModal(`<div class="mh"><h3>📄 Statement — ${esc(d.customer.name)}</h3><button class="btn sm" onclick="closeModal()">✕</button></div><div class="mb tw">${html.replace(/<p>/,'<p class="muted">')}</div><div class="mf">${d.customer.phone?`<button class="btn" onclick='TK.message([{name:${JSON.stringify(d.customer.name)},phone:${JSON.stringify(d.customer.phone)}}],"Dear {name}, your statement with us shows a balance of ${esc(money(d.balance))}. Thank you — ${esc(S.me.agency||'')}")'>💬 WhatsApp</button>`:''}<button class="btn" onclick='sendPdf("Statement of account",${JSON.stringify(html).replace(/'/g,"&#39;")},${JSON.stringify({name:d.customer.name,phone:d.customer.phone,text:`Dear ${d.customer.name}, please find attached your statement of account. Balance due: ${money(d.balance)}. Thank you — ${S.me.agency||''}`}).replace(/'/g,"&#39;")})'>📤 PDF → WhatsApp</button><button class="btn p" onclick='printDoc("Statement of account",${JSON.stringify(html).replace(/'/g,"&#39;")})'>🖨️ Print</button></div>`);
   }catch(e){ toast(e.message); }
 }
 
@@ -466,7 +537,7 @@ async function openSupplier(id){
       ${d.supplier.currency?`<label class="f">Paid in ${esc(d.supplier.currency)}<input id="pFcAmt" type="number" step="0.01" min="0" placeholder="${esc(d.supplier.currency)} amount"></label><label class="f">Rate today (1 ${esc(d.supplier.currency)} = ? ${esc(cur())})<input id="pFx" type="number" step="0.0001" min="0" oninput="if($('pFcAmt').value)$('pAmt').value=(Number($('pFcAmt').value)*Number(this.value)).toFixed(2)"></label>`:''}
       ${(S.blocks||[]).some(b=>b.supplier_id===id&&b.status==='open')?`<label class="f">Advance for block<select id="pBlock"><option value="">—</option>${S.blocks.filter(b=>b.supplier_id===id&&b.status==='open').map(b=>`<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select></label>`:''}</div><div class="row" style="margin-top:8px"><span class="err" id="pErr"></span><span class="sp"></span><button class="btn p" onclick="paySupplier(${id})">Record payment</button></div></div>`:''}
     <details><summary>Statement</summary><div class="tw">${stmt}</div></details></div>
-    <div class="mf">${can('suppliers')?`<button class="btn" onclick='editSupplier(${JSON.stringify(d.detail).replace(/'/g,"&#39;")})'>Edit</button>`:''}<button class="btn" onclick='printDoc(${JSON.stringify("Supplier statement — "+d.supplier.name).replace(/'/g,"&#39;")},${JSON.stringify(stmt).replace(/'/g,"&#39;")})'>🖨️ Statement</button></div>`);
+    <div class="mf">${can('suppliers')?`<button class="btn" onclick='editSupplier(${JSON.stringify(d.detail).replace(/'/g,"&#39;")})'>Edit</button>`:''}<button class="btn" onclick='printDoc(${JSON.stringify("Supplier statement — "+d.supplier.name).replace(/'/g,"&#39;")},${JSON.stringify(stmt).replace(/'/g,"&#39;")})'>🖨️ Statement</button><button class="btn" onclick='sendPdf(${JSON.stringify("Supplier statement — "+d.supplier.name).replace(/'/g,"&#39;")},${JSON.stringify(stmt).replace(/'/g,"&#39;")},${JSON.stringify({name:d.supplier.name,phone:d.supplier.phone||d.detail?.phone||''}).replace(/'/g,"&#39;")})'>📤 PDF → WhatsApp</button></div>`);
 }
 async function paySupplier(id,force){
   const fcAmt=v('pFcAmt');
@@ -537,7 +608,7 @@ async function vReports(){
     ${k==='profit_by'?`<select onchange="S.repBy=this.value;render()" style="width:auto">${[['salesperson','Salesperson'],['agent','B2B agent'],['package','Package'],['month','Month'],['product','Product'],['branch','Branch']].map(([x,l])=>`<option value="${x}" ${x===S.repBy?'selected':''}>${l}</option>`).join('')}</select>`:''}
     ${k==='month_pack'||k==='commission'?`<input type="month" value="${S.month}" onchange="S.month=this.value;render()" style="width:auto">`:''}${k==='yoy'||k==='year_end'?`<input type="number" min="2000" max="2100" value="${S.year||today().slice(0,4)}" onchange="S.year=this.value;render()" style="width:90px" aria-label="Year">`:''}${range}</div>
     <div class="card tw">${t.html}</div>
-    <div class="row"><span class="sp"></span>${t.cols?`<button class="btn" onclick="repExport()">⬇️ Export CSV</button>`:''}<button class="btn p" onclick="repPrint()">🖨️ Print / PDF</button></div>`;
+    <div class="row"><span class="sp"></span>${t.cols?`<button class="btn" onclick="repExport()">⬇️ Export CSV</button>`:''}<button class="btn" onclick="repSharePdf()">📤 PDF → WhatsApp</button><button class="btn p" onclick="repPrint()">🖨️ Print / PDF</button></div>`;
 }
 function tbl(cols,rows,foot){ S.repCols=cols; S.repRows=rows; return `<table><thead><tr>${cols.map(c=>`<th class="${c.n?'n':''}">${esc(c.l)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr ${r._trip?`class="click" onclick="openTrip(${r._trip})"`:''}>${cols.map((c,i)=>`<td class="${c.n?'n':''}">${c.n?signed(r[i]):esc(r[i])}</td>`).join('')}</tr>`).join('')||`<tr><td colspan="${cols.length}" class="muted">Nothing in this period</td></tr>`}</tbody>${foot?`<tfoot><tr>${foot.map((x,i)=>`<td class="${cols[i]?.n?'n':''}">${x===''?'':cols[i]?.n?num(x):esc(x)}</td>`).join('')}</tr></tfoot>`:''}</table>`; }
 const withTrip=(arr,ids)=>arr.map((r,i)=>Object.assign(r,{_trip:ids[i]}));
@@ -599,6 +670,8 @@ async function exportKind(kind){
     const cols=Object.keys(d.rows[0]); TK.exportCsv(`${kind}-${S.from||'all'}-${S.to||today()}`,cols.map(cap),d.rows.map(r=>cols.map(c=>r[c]))); }catch(e){ toast(e.message); }
 }
 function repExport(){ TK.exportCsv(`${S.rep}-${today()}`,S.repCols.map(c=>c.l),S.repRows.map(r=>r.slice(0,S.repCols.length))); }
+function repDoc(){ const el=document.querySelector('#app .card'); return {title:REPORTS.find(x=>x[0]===S.rep)[1]+(S.from||S.to?` (${S.from||'…'} → ${S.to||'…'})`:''), body:el.innerHTML.replace(/onclick="[^"]*"/g,'')}; }
+function repSharePdf(){ const d=repDoc(); sendPdf(d.title,d.body); }
 function repPrint(){ const el=document.querySelector('#app .card'); printDoc(REPORTS.find(x=>x[0]===S.rep)[1]+(S.from||S.to?` (${S.from||'…'} → ${S.to||'…'})`:''),el.innerHTML.replace(/onclick="[^"]*"/g,'')); }
 
 /* ── 💵 cash book & day close ── */
