@@ -5033,7 +5033,7 @@ const ROLES = {
                 <option value="houseboat">Houseboat</option>
                 <option value="h3">H3 — Location guided</option>
                 <option value="resorts_v1">Resorts V1 — Agency Resorts &amp; Hotels</option>
-                <option value="hillora">Hillora — Details → options → payment → voucher</option>
+                <option value="hillora">Hillora — Intro + details form → handover to the team</option>
               </select>
               <button class="save-btn" id="saveHospitalityStyle">Save</button>
               <span class="save-msg" id="saveHospitalityStyleMsg"></span>
@@ -5055,7 +5055,7 @@ const ROLES = {
             </div>
 
             <div id="hospHilloraSettingsRow" style="display:none;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0 10px 48px;border-bottom:1px solid var(--line)">
-              <div style="flex:1;min-width:180px"><b style="font-size:13px;font-weight:600">↳ Hillora · Staff WhatsApp</b><div class="s-note" style="margin:2px 0 0">Hillora bot flow: 1) The greeting asks for name, check-in, check-out, rooms, requirement (Resort / Homestay), pool preference, adults (above 12), age 6–12 and below 6 — edit it below. 2) The bot checks your <b>Hospitality → Units</b> calendar (bookings, blocked dates, other guests' holds) and rates (base / weekend rate, date overrides) × nights × rooms. 3) <b>Available Stay Options</b> go out as photo cards (type, dates, rooms, guests, pool, facilities, total) — best fit first, then by price, no property pushed. 4) The guest picks one → <b>Booking Details</b> with the final amount and payment, held for them. 5) Payment: a Razorpay link that confirms itself, or your UPI / bank text — “PAID” or a screenshot is flagged for you to press <b>Confirm</b> in Hospitality → ⭐ Pro → Holds (payment settings, advance % and hold time are in ⭐ Pro → Settings — turn on Hospitality Pro). 6) Confirmed → the booking is saved as Confirmed and the guest gets “🎉 Booking Confirmed!” and the <b>Booking Voucher PDF</b>. 7) Any other message is answered by the AI at any step. A unit with no rate set goes to your team: the guest gets a <b>“Chat with Staff”</b> button that opens this WhatsApp number (blank = the lead owner's WhatsApp number); that handover lifts after 2 days.</div></div>
+              <div style="flex:1;min-width:180px"><b style="font-size:13px;font-weight:600">↳ Hillora · Staff WhatsApp</b><div class="s-note" style="margin:2px 0 0">Hillora bot flow: 1) The intro asks for name, check-in, check-out, rooms, requirement (Resort / Homestay), pool preference, adults (above 12), age 6–12 and below 6 — edit it below. 2) The guest's reply is saved on the lead. 3) The chat is handed to your team straight away: the guest gets a <b>“Chat with Staff”</b> button that opens this WhatsApp number (blank = the lead owner's WhatsApp number) and you get a private note with the details to quote and take the payment. The bot stays silent for that guest; the handover lifts after 2 days. Any question before the details are in is answered by the AI.</div></div>
               <input class="form-input" id="cfgHilloraStaffPhone" placeholder="+91 98765 43210" style="max-width:180px">
               <button class="save-btn" id="saveHilloraStaffPhone">Save</button>
               <span class="save-msg" id="saveHilloraStaffPhoneMsg"></span>

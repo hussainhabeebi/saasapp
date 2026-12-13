@@ -15,7 +15,7 @@ import {bhConfig,bhPromptBlock,bhHumanize,bhDropRepeated,bhAnalyzeRows,bhCountKi
 import {trConfig,trMenuText,trIsFareAsk,trDetectKind,trExtractPrompt,trParseExtraction,trMergeSlots,trNextMissing,trQuestion,trSummary,trConfirmText,trConfirmButtons,trIsYes,trIsChange,trWaitText,trDocKind,trDocReply,trRecentChat,TR_SORRY,trSlotButtons} from './travel-bot.js';
 import {hsHandleTurn,hsHandleRoute,hsRunForAllClients,hsIcalExportRoute,hsBalancePaid} from './hospitality-suite.js';
 import {hiHandleRoute,hiRunDue} from './hospitality-import.js';
-import {HILLORA_CHAT_BUTTON,HILLORA_UNITS_PROMPT,HILLORA_WAITING,HILLORA_LISTED,HILLORA_PAYING,HILLORA_OPTIONS_HEADER,HILLORA_SELECT_PROMPT,HILLORA_MAX_OPTIONS,HILLORA_PAID_TEXT,hilloraIsStyle,hilloraDecide,hilloraUnitPage,hilloraUnitDetailsText,hilloraPhotoUrls,hilloraIntroText,hilloraUnitQuestionsText,hilloraAskMissingText,hilloraMissing,hilloraThanksText,hilloraStaffLink,hilloraCleanDetails,hilloraParseDetails,hilloraIsDetailsReply,hilloraMergeDetails,hilloraDetailsFromQual,hilloraQual,hilloraSummaryLines,hilloraHandoverLiftable,hilloraReleasePatch,hilloraParty,hilloraFits,hilloraQuote,hilloraOrderOptions,hilloraOptionText,hilloraOptionRows,hilloraNoOptionsText,hilloraGuestsText,hilloraBookingDetailsText,hilloraConfirmedText,hilloraBookingRef,hilloraVoucherName,hilloraVoucherNotes,hilloraBuildVoucherPdf,hilloraAiContextText} from './hospitality-hillora.js';
+import {HILLORA_CHAT_BUTTON,HILLORA_UNITS_PROMPT,HILLORA_WAITING,HILLORA_LISTED,HILLORA_PAYING,HILLORA_OPTIONS_HEADER,HILLORA_SELECT_PROMPT,HILLORA_MAX_OPTIONS,HILLORA_PAID_TEXT,hilloraIsStyle,hilloraDecide,hilloraUnitPage,hilloraUnitDetailsText,hilloraPhotoUrls,hilloraIntroText,hilloraUnitQuestionsText,hilloraAskMissingText,hilloraMissing,hilloraHasDetails,hilloraThanksText,hilloraStaffLink,hilloraCleanDetails,hilloraParseDetails,hilloraIsDetailsReply,hilloraMergeDetails,hilloraDetailsFromQual,hilloraQual,hilloraSummaryLines,hilloraHandoverLiftable,hilloraReleasePatch,hilloraParty,hilloraFits,hilloraQuote,hilloraOrderOptions,hilloraOptionText,hilloraOptionRows,hilloraNoOptionsText,hilloraGuestsText,hilloraBookingDetailsText,hilloraConfirmedText,hilloraBookingRef,hilloraVoucherName,hilloraVoucherNotes,hilloraBuildVoucherPdf,hilloraAiContextText} from './hospitality-hillora.js';
 import {wsHandleRoute,wsRunDue} from './website-sync.js';
 import {hcPhoneKey,hcPatientProfile,hcMemoryLine,hcRecallAudience,hcDashboard,hcGroupByPatient,hcApptValue,HC_ATTRIBUTION_DAYS,hcLastWeek,hcDigestLines} from './healthcare-growth.js';
 import {hdAssignLeads,hdAppointmentsByDept} from './healthcare-dept-report.js';
@@ -40222,8 +40222,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         return json({ok:true,route:rv1Turn.turn.route==='human'?'resorts_v1_booked':'resorts_v1',sent:c.bot_reply_disabled!=='Yes'});
       }
     }
-    // Hillora (Hospitality sub-style): greeting with the stay questions → details → availability +
-    // rates → stay options → Booking Details + payment (a screenshot counts) → confirmed + voucher.
+    // Hillora (Hospitality sub-style): intro with the stay questions (the form) → details → auto
+    // handover to the team.
     // Runs here, before menus and greeting intros, like Resorts V1. Everything else is the AI's.
     if(!introAction && hilloraIsStyle(c) && convId && ((mediaType==='text' && userText) || (['image','document'].includes(mediaType) && mediaUrl))
       && !ENGINE_OPT_OUT_WORDS.includes(String(userText||'').toLowerCase().trim())){
@@ -52199,11 +52199,11 @@ export async function engineResortsV1Turn(env, c, clientId, state, userText, isN
   return {patch:()=>patch, turn};
 }
 
-// ── Hospitality style "Hillora" (hospitality-hillora.js): greeting with the stay questions →
-// details → live availability + rates → Available Stay Options (photo cards) → option → Booking
-// Details + Hospitality Pro hold + payment → verified (Razorpay webhook / staff Confirm) →
-// "Booking Confirmed!" + Booking Voucher PDF. 100% AI in between: everything else is the AI's,
-// with this guest's details, options and booking in its context (hospHilloraAiContext).
+// ── Hospitality style "Hillora" (hospitality-hillora.js): intro with the stay questions (the form)
+// → the guest's details → auto handover to the team (thanks + "Chat with Staff" + a private note
+// with the details). The bot does no availability check, options or payment; the AI answers
+// questions in between. The hold / payment / voucher code below only serves guests already
+// mid-booking from the earlier version of this flow (and the staff Confirm → voucher).
 // The guest's step is kept in hosp_h3_state (unit, form); the details in the lead's
 // qualification answers (hillora_*); the booking in hosp_pro_holds → hospitality_bookings.
 // Every active unit — except one linked to a property that has been switched off.
@@ -52487,21 +52487,19 @@ async function hospHilloraSendHandover(env, c, clientId, convId, phone, inboxId,
   return text;
 }
 // A stay details WhatsApp form from an earlier version of this flow (still open on a guest's
-// phone) is submitted: the details are saved and the availability check runs as for a typed reply.
+// phone) is submitted: the details are saved and the guest is handed to the team, as for a typed reply.
 export async function hospHilloraFormSubmitted(env, c, clientId, {phone, convId, unit=''}, f){
   const state=await engineGetLeadState(env, clientId, phone, 'Phone');
   state.phone=phone; state.convId=convId||state.lead?.ConversationID||null;
   if(!state.leadId || !state.convId) return;
   const details=hilloraMergeDetails(hilloraCleanDetails(hilloraDetailsFromQual(state.qualAnswers||{})), f);
   const qual={...(state.qualAnswers||{}), ...hilloraQual(details, unit)};
-  await engineUpsertLead(env, 'PATCH', state.leadId, {QualAnswers:JSON.stringify(qual), LastMsgAt:new Date().toISOString(),
+  // Intro + form only: the team takes it from here (the bot is silent until the handover lifts).
+  const nowIso=new Date().toISOString();
+  await engineUpsertLead(env, 'PATCH', state.leadId, {QualAnswers:JSON.stringify(qual), LastMsgAt:nowIso, Stage:'human_handover', Handover:'Yes', HandoverAt:nowIso,
     ...(details.name && !String(state.lead?.Name||'').trim()?{Name:details.name}:{})});
-  const {properties, units}=await hospHilloraLoadData(env, clientId);
-  const options=await hospHilloraOptions(env, clientId, units, properties, details, {leadId:state.leadId, preferName:unit});
-  if(options===null){ await hospitalityChatwootText(c, state.convId, hilloraAskMissingText(details)); await hospH3SaveCtx(env, clientId, state.leadId, {form:'asked'}); return; }
-  if(!options.length) await hospitalityChatwootText(c, state.convId, hilloraNoOptionsText(details));
-  else await hospHilloraSendOptions(env, c, clientId, state.convId, state.leadId, options, details);
-  await hospH3SaveCtx(env, clientId, state.leadId, {form:'options', unit:unit||''});
+  await hospHilloraSendHandover(env, c, clientId, state.convId, phone, state.inboxId||state.lead?.InboxId||null, state.lead, unit, details);
+  await hospH3SaveCtx(env, clientId, state.leadId, {form:'done', unit:unit||''});
 }
 
 // The early Hillora turn (handleEngineWebhook, before menus and greeting intros): a step the flow
@@ -52525,7 +52523,7 @@ export async function engineHilloraTurn(env, c, clientId, state, userText, isNew
   const qualAnswers=(unit='')=>({...(state.qualAnswers||{}), ...hilloraQual(details, unit||ctx.unit||'')});
   // Handed to the team (no rate set / the hold couldn't be made): the bot is silent after this.
   const handoverTurn=(unit, before)=>({route:'human', next:'human_handover', preserveCrmStage:false, intent:'BOOKING', lang, text:hilloraThanksText(unit), historyUserText:userText,
-    qualAnswers:qualAnswers(unit),
+    qualAnswers:qualAnswers(unit), leadFields:{Handover:'Yes'},
     deliver:async()=>{ if(before) await before(); await hospHilloraSendHandover(env, c, clientId, convId, phone, inboxId, state.lead, unit, details); return null; }});
   // The Available Stay Options for the details (or why there are none).
   const optionsTurn=async(page=1, preferName=ctx.unit||'')=>{
@@ -52554,57 +52552,32 @@ export async function engineHilloraTurn(env, c, clientId, state, userText, isNew
     return hold?withPatch({form:'claimed'}, say(HILLORA_PAID_TEXT, {intent:'BOOKING'})):null;
   }
   if(a.type==='intro') return withPatch({form:'sent'}, say(hilloraIntroText(c)));
+  // Intro + form only: the stay details in → straight to the team (thanks + "Chat with Staff" +
+  // a private note with the details). No availability check, options or payment by the bot.
+  const handover=(unit='')=>{
+    patch={form:'done', ...(unit?{unit}:{})};
+    return {patch:()=>patch, leadPatch, turn:handoverTurn(unit)};
+  };
   if(a.type==='details'){
-    // The dates are the minimum: asked for once if missing; after that the AI carries the chat
-    // (no question is asked twice). Anything else missing is never asked — the options follow.
-    if(hilloraMissing(details).length){
-      if(ctx.form==='asked') return null;
-      return withPatch({form:'asked'}, say(hilloraAskMissingText(details), {qualAnswers:qualAnswers()}));
-    }
-    // New details while a hold was waiting for payment: that hold is let go.
+    // A hold from the earlier flow still waiting for payment is let go — the team takes it from here.
     if(ctx.form==='confirm' && state.leadId) await env.DB.prepare(`UPDATE hosp_pro_holds SET status='released', updated_at=? WHERE client_id=? AND lead_id=? AND status='active'`)
       .bind(new Date().toISOString(), Number(clientId), Number(state.leadId)).run().catch(()=>{});
-    return await optionsTurn(1);
+    return handover(ctx.unit||'');
   }
   if(a.type==='options'){
-    if(!hilloraMissing(details).length) return await optionsTurn(a.page||1);
-    if(HILLORA_WAITING.includes(ctx.form)) return null; // the AI answers; the questions are already out
-    const text=HILLORA_UNITS_PROMPT;
-    return withPatch({unit:''}, {route:'faq', next:state.stage||'new', preserveCrmStage:true, intent:'FLOW_ENTRY', lang, text, historyUserText:userText,
-      deliver:()=>hospHilloraSendUnits(env, c, clientId, convId, units, a.page||1, text, details)});
+    // Before the greeting: the greeting (with the form). After it: the AI answers.
+    if(!ctx.form) return withPatch({form:'sent'}, say(hilloraIntroText(c)));
+    return null;
   }
   if(a.type==='unit'){
     const u=units.find(x=>Number(x.id)===Number(a.unitId));
     if(!u) return null;
     const prop=u.property_id ? properties.find(p=>Number(p.id)===Number(u.property_id)) : null;
-    // Details not in yet → this stay's photos & details; the stay questions follow only when the
-    // greeting hasn't asked them yet (never repeated).
-    if(hilloraMissing(details).length){
-      if(HILLORA_WAITING.includes(ctx.form)){
-        return withPatch({unit:u.name, ...(prop?{property:prop.name}:{})}, say(hilloraUnitDetailsText(u, prop), {
-          deliver:async()=>{ await hospHilloraSendUnit(env, c, clientId, convId, state.leadId||null, u, prop); return null; }}));
-      }
-      const text=hilloraUnitQuestionsText(u.name, c);
-      return withPatch({unit:u.name, form:'sent', ...(prop?{property:prop.name}:{})}, say(text, {
-        deliver:async()=>{ await hospHilloraSendUnit(env, c, clientId, convId, state.leadId||null, u, prop); await hospitalityChatwootText(c, convId, text); return null; }}));
-    }
-    // Still free for these dates and guests?
-    const [o]=await hospHilloraOptions(env, clientId, units, properties, details, {leadId:state.leadId, only:u.id})||[];
-    if(!o){
-      const others=(await hospHilloraOptions(env, clientId, units, properties, details, {leadId:state.leadId}))||[];
-      if(!others.length) return withPatch({form:'options', unit:''}, say(hilloraNoOptionsText(details)));
-      await hospitalityChatwootText(c, convId, `Sorry 🙏 *${u.name}* isn't free for ${hpFmtDate(details.checkin)} → ${hpFmtDate(details.checkout)} for ${hilloraGuestsText(details)}. Here's what is available:`);
-      return await optionsTurn(1, '');
-    }
-    // No rate set for this stay → the team quotes it and takes the payment.
-    const hold=o.quote.priced?await hospHilloraCreateHold(env, c, clientId, state, o, details):null;
-    if(!hold){
-      patch={unit:u.name, form:'done', ...(prop?{property:prop.name}:{})};
-      return {patch:()=>patch, leadPatch, turn:handoverTurn(u.name)};
-    }
-    const text=hilloraBookingDetailsText(o, details, {deposit:hold.deposit, payUrl:hold.payUrl, payText:hold.payText, until:hold.until, terms:String(c.hillora_terms||'').trim()});
-    if(convId) await hospitalityProPrivateNote(c, convId, `🔒 Hillora — hold #${hold.holdId}: ${u.name}, ${details.checkin} → ${details.checkout}, ${hilloraParty(details).rooms} room(s), ${hilloraGuestsText(details)}. Total ${hpFmtMoney(o.quote.total, o.quote.currency)}, to pay now ${hpFmtMoney(hold.deposit, o.quote.currency)}${hold.payUrl?' (Razorpay link — confirms itself when paid)':''}. Held until ${hold.until}.${hold.payUrl||hold.payText?'':' ⚠️ No payment details set (Hospitality → ⭐ Pro → Settings) — please send them to the guest.'} Confirm the payment in Hospitality → ⭐ Pro → Holds; the voucher PDF then goes out automatically.`).catch(()=>{});
-    return withPatch({unit:u.name, form:'confirm', ...(prop?{property:prop.name}:{})}, say(text, {intent:'BOOKING', qualAnswers:qualAnswers(u.name)}));
+    // A guest from the earlier flow who already gave the details and now picks a stay → the team.
+    if(HILLORA_LISTED.includes(ctx.form) && hilloraHasDetails(details)) return handover(u.name);
+    // Before the greeting: the form, naming the stay. Once the form is out it isn't repeated.
+    if(ctx.form) return null;
+    return withPatch({unit:u.name, form:'sent', ...(prop?{property:prop.name}:{})}, say(hilloraUnitQuestionsText(u.name, c)));
   }
   return null;
 }

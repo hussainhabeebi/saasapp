@@ -1,6 +1,6 @@
 // Hillora (hospitality-hillora.js) end to end on an in-memory D1 with the real Hospitality and
-// Hospitality Pro tables: greeting → details → live availability + rates → stay options → option
-// → Booking Details + hold + payment → "paid" → confirmed (hpConfirmHold) → confirmation + voucher.
+// Hospitality Pro tables: intro → details form → auto handover; and a guest already mid-payment
+// from the earlier flow → "paid" → confirmed (hpConfirmHold) → confirmation + voucher.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -79,138 +79,87 @@ const content=x=>String(x.body?.content||'');
 const items=x=>{ let a=x.body?.content_attributes; if(typeof a==='string'){ try{ a=JSON.parse(a); }catch(e){ a={}; } } return (a?.items||[]).map(i=>i.title); };
 const DETAILS='Name: Asha\nCheck-in Date: 20 Dec 2026\nCheck-out Date: 22 Dec 2026\nHow many rooms: 1\nRequirement: Homestay\nPool Preference: With Pool\nAdults (Above 12 years): 2\nAge 6–12 years: 1\nBelow 6 years: 0';
 
-test('greeting → details → available options with rates → option → booking details → paid → confirmed + voucher', ()=>run(async({say, ctx, state, sent, db, env, deps, cid})=>{
+const setCtx=(db, cid, form, unit='')=>db.prepare(`INSERT OR REPLACE INTO hosp_h3_state (client_id, lead_id, location, property, unit, form, updated_at) VALUES (?,?,?,?,?,?,?)`).run(cid, 42, '', '', unit, form, 'now');
+
+test('intro → details form → auto handover to the team (no options, no payment)', ()=>run(async({say, ctx, state, sent, db, cid})=>{
   let {r, out}=await say('Hi', {isNewLead:true});
   assert.match(content(out[0]), /^Greetings From \*Hillora Tales Vagamon\* 🌲😊/);
   assert.equal(ctx().form, 'sent');
 
-  ({r, out}=await say(DETAILS));
-  assert.equal(r.leadPatch.Name, 'Asha');
-  assert.equal(ctx().form, 'options');
-  assert.equal(content(out[0]), '*Available Stay Options 🌲*');
-  const cards=out.filter(x=>/^\*Option \d – /.test(content(x)));
-  // Tea Homestay is booked; the homestay with a pool first, the rest by price; the unpriced one last.
-  // Tea Homestay is booked; Hill Cottage (2 adults, no children) doesn't fit 2 adults + 1 child.
-  assert.deepEqual(cards.map(x=>content(x).match(/^\*Option \d – ([^*]+)\*/)[1]), ['Pine Homestay', 'Mist Resort Room']);
-  const pine=content(cards[0]);
-  assert.match(pine, /💰 Total: \*₹16,000\* \(₹8,000\/night\)/); // 7,000 weekend (Sun) + 9,000 festival (Mon)
-  assert.match(pine, /🏊 Pool: With Pool/);
-  const list=out.find(x=>items(x).length);
-  assert.equal(content(list), 'Please select your preferred stay option to proceed with the booking enquiry. 😊');
-  assert.deepEqual(items(list), ['Pine Homestay', 'Mist Resort Room']);
-
-  // AI in between: a question at the options step is the AI's.
+  // A question in between is the AI's; the form is not repeated.
   ({r}=await say('is breakfast included with the homestay?'));
   assert.equal(r, null);
 
-  ({r, out}=await say('Pine Homestay'));
-  assert.equal(ctx().form, 'confirm');
-  const booking=content(out[0]);
-  for(const re of [/^\*Booking Details 🌲\*/, /Stay: \*Pine Homestay\*/, /Rooms: 1/, /Guests: 2 Adults, 1 Child \(6–12\)/, /Total Amount: \*₹16,000\*/,
-    /Advance to confirm: \*₹4,000\*/, /\*Please proceed with the payment to confirm your booking\.\*/, /reply \*PAID\*/]) assert.match(booking, re);
-  const hold=db.prepare(`SELECT * FROM hosp_pro_holds WHERE client_id=?`).get(cid);
-  assert.equal(hold.status, 'active');
-  assert.equal(hold.total_amount, 16000);
-  assert.equal(hold.deposit_amount, 4000);
-  assert.equal(hold.check_in, '2026-12-20');
-
-  // The held stay is not offered to another guest.
-  ({r, out}=await say('payment done'));
-  assert.equal(ctx().form, 'claimed');
-  assert.match(content(out[0]), /noted your payment/);
-  assert.equal(db.prepare(`SELECT status FROM hosp_pro_holds WHERE id=?`).get(hold.id).status, 'payment_claimed');
-  assert.ok(sent.some(x=>String(x.body?.private)==='true' && /Hillora — guest says the payment for hold/.test(content(x))));
-
-  // Staff confirm (or the Razorpay webhook): Hillora's confirmation and the voucher PDF.
   const from=sent.length;
-  const conf=await hpConfirmHold(env, deps, cid, hold.id, {paymentRef:'UPI 12345'});
-  assert.equal(conf.ok, true);
-  const b=db.prepare(`SELECT * FROM hospitality_bookings WHERE id=?`).get(conf.booking_id);
-  assert.equal(b.status, 'confirmed');
-  assert.equal(b.total_amount, 16000);
-  const after=sent.slice(from);
-  const confirmed=after.find(x=>/Booking Confirmed!/.test(content(x)));
-  assert.ok(confirmed);
-  assert.match(content(confirmed), /Thank you for choosing \*Hillora Tales Vagamon\*/);
-  assert.match(content(confirmed), new RegExp(`Booking ID: HT-${String(conf.booking_id).padStart(5, '0')}`));
-  assert.match(content(confirmed), /Paid: ₹4,000 · Balance: ₹12,000/);
-  const pdf=after.find(x=>x.body?.['attachments[]']);
-  assert.ok(pdf, 'voucher PDF sent');
-  assert.equal(pdf.body['attachments[]'].type, 'application/pdf');
-  assert.match(pdf.body['attachments[]'].name, /^Booking-Voucher-HT-\d{5}\.pdf$/);
-  const pdfText=new TextDecoder('latin1').decode(new Uint8Array(await pdf.body['attachments[]'].arrayBuffer()));
-  for(const s of ['BOOKING VOUCHER', 'Asha', 'Pine Homestay', 'INR 16,000', 'UPI 12345']) assert.ok(pdfText.includes(s), s);
-  // Pro's own generic message is not sent for Hillora.
-  assert.ok(!after.some(x=>/We can't wait to host you/.test(content(x))));
-  assert.equal(ctx().form, 'booked');
-  // After the booking, chat is the AI's.
-  ({r}=await say('thank you so much'));
-  assert.equal(r, null);
+  ({r, out}=await say(DETAILS));
+  assert.equal(r.turn.route, 'human');
+  assert.equal(r.turn.next, 'human_handover');
+  assert.equal(r.turn.leadFields.Handover, 'Yes');
+  assert.equal(r.leadPatch.Name, 'Asha');
+  assert.equal(ctx().form, 'done');
+  assert.equal(state.qualAnswers.hillora_name, 'Asha');
+  assert.equal(state.qualAnswers.hillora_checkin, '2026-12-20');
+  assert.equal(state.qualAnswers.hillora_adults, '2');
+  const all=sent.slice(from);
+  assert.ok(!all.some(x=>/Available Stay Options|Booking Details|Option \d –/.test(content(x))));
+  assert.ok(all.some(x=>/Hillora — stay details received/.test(content(x)) && /Check-in Date: 2026-12-20/.test(content(x))));
+  assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM hosp_pro_holds`).get().n, 0);
 }));
 
-test('a payment screenshot counts as paid; elsewhere a photo is the AI\'s', ()=>run(async({say, ctx, db, cid})=>{
-  let {r}=await say('https://x/photo.jpg', {mediaType:'image', mediaUrl:'https://x/photo.jpg'});
-  assert.equal(r, null);
+test('details without dates still hand over — nothing is asked again', ()=>run(async({say, ctx, state})=>{
   await say('hello', {isNewLead:true});
-  await say(DETAILS);
-  await say('Mist Resort Room');
-  assert.equal(ctx().form, 'confirm');
-  ({r}=await say('', {mediaType:'image', mediaUrl:'https://x/receipt.jpg'}));
-  assert.ok(r);
-  assert.equal(ctx().form, 'claimed');
-  assert.equal(db.prepare(`SELECT payment_ref FROM hosp_pro_holds WHERE client_id=?`).get(cid).payment_ref, 'https://x/receipt.jpg');
-}, {settings:{deposit_pct:100}}));
-
-test('full payment when the advance is 100%, with the Pro UPI / bank text', ()=>run(async({say})=>{
-  await say('hi', {isNewLead:true});
-  await say(DETAILS);
-  const {out}=await say('Pine Homestay');
-  assert.doesNotMatch(content(out[0]), /Advance to confirm/);
-  assert.match(content(out[0]), /UPI: hillora@okhdfc/);
-}, {settings:{deposit_pct:100, payment_instructions:'UPI: hillora@okhdfc'}}));
-
-test('dates are the minimum: asked once, then never again; nothing free → other dates; no rate → the team', ()=>run(async({say, ctx, state})=>{
-  await say('hello', {isNewLead:true});
-  let {r, out}=await say('Name: Ravi\nHow many rooms: 1\nRequirement: Homestay');
-  assert.match(content(out[0]), /please also share:\n\n\*Check-in Date:\*\n\*Check-out Date:\*$/);
-  assert.doesNotMatch(content(out[0]), /Adults/);
-  assert.equal(ctx().form, 'asked');
-  // Still no dates: not asked again — the AI carries the chat.
-  ({r}=await say('Name: Ravi\nAdults: 2'));
-  assert.equal(r, null);
-  assert.equal(ctx().form, 'asked');
-  // 9 adults in one room fits nowhere.
-  ({out}=await say('20 Dec to 22 Dec, 9 adults'));
-  assert.match(content(out[0]), /couldn't find a stay that's free/);
-  assert.equal(ctx().form, 'options');
-  // New dates, 2 adults → Hill Cottage (no rate) offered "on request".
-  ({out}=await say('25 Dec to 27 Dec, 2 adults'));
-  const card=out.find(x=>/Hill Cottage/.test(content(x)) && /Option/.test(content(x)));
-  assert.match(content(card), /Rate: shared by our team on request/);
-  ({r}=await say('Hill Cottage'));
+  const {r, out}=await say('Name: Ravi\nHow many rooms: 1\nRequirement: Homestay');
   assert.equal(r.turn.route, 'human');
+  assert.ok(!out.some(x=>/please also share/.test(content(x))));
   assert.equal(ctx().form, 'done');
   assert.equal(state.qualAnswers.hillora_name, 'Ravi');
 }));
 
-test('Rahul\'s reply: name + dates + pool, no guest count → straight to the options, nothing asked', ()=>run(async({say, ctx})=>{
+test('Rahul\'s free-text reply → handover', ()=>run(async({say, ctx})=>{
   await say('Hi', {isNewLead:true});
-  const {out}=await say('Rahul kumar R\nDec 31\nJan 1\n10to 12\nAvailable\nWith pool');
-  assert.ok(!out.some(x=>/please also share/.test(content(x))));
-  assert.equal(content(out[0]), '*Available Stay Options 🌲*');
-  const cards=out.filter(x=>/^\*Option \d – /.test(content(x)));
-  assert.ok(cards.length>=2);
-  assert.match(content(cards[0]), /Guests: To be confirmed/);
-  // The pool stays first.
-  assert.match(content(cards[0]), /🏊 Pool: With Pool/);
-  assert.equal(ctx().form, 'options');
+  const {r}=await say('Rahul kumar R\nDec 31\nJan 1\n10to 12\nAvailable\nWith pool');
+  assert.equal(r.turn.route, 'human');
+  assert.equal(ctx().form, 'done');
 }));
 
-test('a stay picked before the details: its photos and the questions, then the options with it first', ()=>run(async({say, ctx})=>{
+test('a stay named before the intro: the form naming it, then the handover carries it', ()=>run(async({say, ctx, state})=>{
   let {out}=await say('Mist Resort Room', {isNewLead:true});
   assert.ok(out.some(x=>/great choice![\s\S]*Please provide the following details/.test(content(x))));
   assert.deepEqual(ctx(), {unit:'Mist Resort Room', form:'sent'});
-  ({out}=await say(DETAILS));
-  const list=out.find(x=>items(x).length);
-  assert.equal(items(list)[0], 'Mist Resort Room');
+  // Once the form is out a stay name is the AI's — no photos, no options.
+  let r;
+  ({r}=await say('Pine Homestay'));
+  assert.equal(r, null);
+  ({r}=await say(DETAILS));
+  assert.equal(r.turn.route, 'human');
+  assert.equal(state.qualAnswers.hillora_unit, 'Mist Resort Room');
+}));
+
+test('a photo is the AI\'s', ()=>run(async({say})=>{
+  const {r}=await say('', {mediaType:'image', mediaUrl:'https://x/photo.jpg'});
+  assert.equal(r, null);
+}));
+
+test('a guest already mid-payment from the earlier flow: "paid" → staff confirm → confirmation + voucher', ()=>run(async({say, ctx, state, sent, db, env, deps, cid})=>{
+  state.qualAnswers={hillora_name:'Asha', hillora_checkin:'2026-12-20', hillora_checkout:'2026-12-22', hillora_rooms:'1', hillora_adults:'2', hillora_kids_6_12:'1'};
+  const now=new Date().toISOString(), later=new Date(Date.now()+3600e3).toISOString();
+  db.prepare(`INSERT INTO hosp_pro_holds (client_id, unit_id, lead_id, conv_id, guest_name, guest_phone, check_in, check_out, nights, adults, children,
+      room_total, discount_label, discount_amount, addons_json, addons_total, total_amount, deposit_amount, currency, status, expires_at, created_at, updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,0,'[]',0,?,?,?,'active',?,?,?)`).run(cid, 2, 42, '55', 'Asha', state.phone, '2026-12-20', '2026-12-22', 2, 2, 1, 16000, 'Hillora · 1 room', 16000, 4000, 'INR', later, now, now);
+  setCtx(db, cid, 'confirm', 'Pine Homestay');
+  const {out}=await say('payment done');
+  assert.equal(ctx().form, 'claimed');
+  assert.match(content(out[0]), /noted your payment/);
+  const hold=db.prepare(`SELECT * FROM hosp_pro_holds WHERE client_id=?`).get(cid);
+  assert.equal(hold.status, 'payment_claimed');
+
+  const from=sent.length;
+  const conf=await hpConfirmHold(env, deps, cid, hold.id, {paymentRef:'UPI 12345'});
+  assert.equal(conf.ok, true);
+  const after=sent.slice(from);
+  assert.ok(after.some(x=>/Booking Confirmed!/.test(content(x))));
+  const pdf=after.find(x=>x.body?.['attachments[]']);
+  assert.ok(pdf, 'voucher PDF sent');
+  assert.match(pdf.body['attachments[]'].name, /^Booking-Voucher-HT-\d{5}\.pdf$/);
+  assert.equal(ctx().form, 'booked');
 }));
