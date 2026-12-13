@@ -103,3 +103,37 @@ test('🤫 Silent for unknown questions saves as bp_silent_unknown and loads bac
   // @ts-ignore
   expect(JSON.parse((await page.evaluate(() => window.__saved))[0].bot_config)).toEqual({});
 });
+
+// 🎚️ Bot mode: Receptionist / Normal / Closer (bp_bot_mode, deleted for Normal).
+test('Bot mode: Normal by default, and saving Normal keeps bot_config unchanged', async ({ page }) => {
+  await setup(page, { bp_empathy: true });
+  // @ts-ignore
+  await page.evaluate(() => populateBotBehaviorPage());
+  await expect(page.locator('#bpModeCard')).toContainText('🎚️ Bot mode');
+  await expect(page.locator('input[name="bpBotMode"][value="normal"]')).toBeChecked();
+  await expect(page.locator('#bpReceptionFieldsWrap')).toHaveCSS('display', 'none');
+  // @ts-ignore
+  await page.evaluate(() => document.getElementById('saveBpMode').click());
+  // @ts-ignore
+  await expect.poll(() => page.evaluate(() => window.__saved.length)).toBe(1);
+  // @ts-ignore
+  const saved = await page.evaluate(() => JSON.parse(window.__saved.at(-1).bot_config));
+  expect(saved).toEqual({ bp_empathy: true });
+});
+
+test('Bot mode: Receptionist saves the mode and fields, and tags the features it turns off', async ({ page }) => {
+  await setup(page, { bp_answer_first: true });
+  // @ts-ignore
+  await page.evaluate(() => populateBotBehaviorPage());
+  await page.evaluate(() => { const r = document.querySelector('input[name="bpBotMode"][value="receptionist"]'); r.checked = true; r.dispatchEvent(new Event('change')); });
+  await expect(page.locator('#bpReceptionFieldsWrap')).not.toHaveCSS('display', 'none');
+  await expect(page.locator('#bpModeAlignNote')).toContainText('Closing Mode');
+  await page.evaluate(() => { document.getElementById('cfgBpReceptionFields').value = 'name, location, budget'; document.getElementById('saveBpMode').click(); });
+  // @ts-ignore
+  await expect.poll(() => page.evaluate(() => window.__saved.length)).toBe(1);
+  // @ts-ignore
+  const saved = await page.evaluate(() => JSON.parse(window.__saved.at(-1).bot_config));
+  expect(saved).toEqual({ bp_answer_first: true, bp_bot_mode: 'receptionist', bp_reception_fields: 'name, location, budget' });
+  await expect.poll(() => page.locator('.bp-mode-tag').count()).toBeGreaterThan(0);
+  await expect(page.locator('.bp-mode-tag').first()).toContainText('Off in Receptionist');
+});

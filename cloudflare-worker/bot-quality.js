@@ -289,6 +289,7 @@ export const BQ_HANDOVER_WHY={
   failed_twice:'the bot could not answer twice in a row',
   unverified_price:'the bot was about to quote a price that is not in your data',
   limit_chat:'this chat reached the daily bot-reply limit',
+  reception_handoff:'the receptionist collected the customer\'s details',
 };
 // What the customer reads when the chat is handed over (English, Malayalam, Tamil, Hindi, Arabic;
 // worker.js translates for any other language).
