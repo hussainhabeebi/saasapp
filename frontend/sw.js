@@ -33,6 +33,13 @@ const API_ORIGIN = 'https://leadvyne-api-proxy.leadvyne.workers.dev';
 // the dashboard — so Orders/Products open from this device at once and update in the background.
 const SHELL_PAGES = ['/m.html', '/chats.html', '/dashboard.html', '/ecom.html', '/flight-crm.html'];
 const SHELL_PRECACHE = ['/m.html', '/chats.html'];
+// The Leadvyne pages the Flight CRM (flight-crm.html) opens inside itself. Served from the device
+// like the shell pages, but only inside the CRM: its frames carry fcframe=1 in their address (as do
+// the scripts and Worker reads those frames make, through their client's URL). Opened anywhere else
+// they load from the network as before. Cached when first opened, or when the CRM asks (lv-cache-pages).
+const FRAME_PAGES = ['/travel-agency.html', '/live-travel-agency.html', '/profiles.html', '/umrah-ops.html', '/travel-accounts.html',
+  '/accounting.html', '/broadcast.html', '/proposals.html', '/meetings-calendar.html'];
+const isCrmFrame = u => { try { const x = new URL(u); return FRAME_PAGES.includes(x.pathname) && x.searchParams.get('fcframe') === '1'; } catch (e) { return false; } };
 // Loaded by these pages from script (not in their HTML), so not found by scanning it.
 const SHELL_EXTRA = ['/offline.html', '/manifest.json', '/lv-outbox.js', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png',
   '/call-score.js?v=8', '/staff-performance.js?v=1', '/followup-v3-bulk.js?v=1', '/vendor/jspdf/jspdf.umd.min.js', '/vendor/lamejs/lame.min.js'];
@@ -80,7 +87,7 @@ async function notifyPageChanged(path, newClientId = '') {
   wins.forEach(w => {
     let p = '';
     try { p = shellPathOf(new URL(w.url).pathname); } catch (e) {}
-    if (p === path) { try { w.postMessage(msg); told.add(w.id); } catch (e) {} }
+    if (p === path || (p === '/flight-crm.html' && FRAME_PAGES.includes(path))) { try { w.postMessage(msg); told.add(w.id); } catch (e) {} }
   });
   if (!newClientId || told.has(newClientId)) return;
   for (let i = 0; i < 40; i++) {
@@ -89,24 +96,27 @@ async function notifyPageChanged(path, newClientId = '') {
     await new Promise(r => setTimeout(r, 250));
   }
 }
+// Download one page and the scripts/styles it refers to into SHELL; true when it changed.
+async function cachePage(c, p) {
+  try {
+    const res = await fetch(abs(p), { cache: 'no-cache' });
+    if (!res.ok) return false;
+    const html = await res.clone().text();
+    const old = await c.match(abs(p));
+    const changed = !!old && pageSig(await old.text()) !== pageSig(html);
+    await c.put(abs(p), res);
+    await Promise.all(assetsOf(html, abs(p)).map(u => c.match(u).then(hit => hit || fetch(u).then(r => r.ok && c.put(u, r))).catch(() => {})));
+    return changed;
+  } catch (e) { return false; }
+}
 // Fetch the shell pages and everything they load into SHELL. Says so when a page changed.
 async function warmShell({ announce = false } = {}) {
   const c = await caches.open(SHELL);
   const changed = [];
   // Always m.html and Chats; the dashboard only if this device has it already (a PC that opened it).
   const pages = [];
-  for (const p of SHELL_PAGES) if (SHELL_PRECACHE.includes(p) || await c.match(abs(p))) pages.push(p);
-  for (const p of pages) {
-    try {
-      const res = await fetch(abs(p), { cache: 'no-cache' });
-      if (!res.ok) continue;
-      const html = await res.clone().text();
-      const old = await c.match(abs(p));
-      if (old && pageSig(await old.text()) !== pageSig(html)) changed.push(p);
-      await c.put(abs(p), res);
-      await Promise.all(assetsOf(html, abs(p)).map(u => c.match(u).then(hit => hit || fetch(u).then(r => r.ok && c.put(u, r))).catch(() => {})));
-    } catch (e) {}
-  }
+  for (const p of [...SHELL_PAGES, ...FRAME_PAGES]) if (SHELL_PRECACHE.includes(p) || await c.match(abs(p))) pages.push(p);
+  for (const p of pages) if (await cachePage(c, p)) changed.push(p);
   await Promise.all(SHELL_EXTRA.map(p => c.match(abs(p)).then(hit => hit || fetch(abs(p)).then(r => r.ok && c.put(abs(p), r))).catch(() => {})));
   if (announce) for (const p of changed) await notifyPageChanged(p);
   return changed.length > 0;
@@ -124,13 +134,15 @@ self.addEventListener('activate', e => {
   self.clients.claim();
 });
 
-async function clientPath(e) {
+async function clientUrl(e) {
   try {
     const id = e.clientId || e.resultingClientId;
     const cl = id ? await self.clients.get(id) : null;
-    return cl ? new URL(cl.url).pathname : '';
+    return cl ? cl.url : '';
   } catch (err) { return ''; }
 }
+// From the device first: the shell pages, and the Flight CRM's own frames.
+async function fromDevice(e) { const u = await clientUrl(e); if (!u) return false; if (isCrmFrame(u)) return true; try { return isShellPath(new URL(u).pathname); } catch (err) { return false; } }
 async function authKey(auth) {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(auth || '')));
   return [...new Uint8Array(d)].slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('');
@@ -222,6 +234,10 @@ self.addEventListener('fetch', e => {
       e.respondWith(shellRead(e, req, key));
       return;
     }
+    if (url.origin === self.location.origin && isCrmFrame(req.url)) {
+      e.respondWith(shellRead(e, req, abs(url.pathname)));
+      return;
+    }
     e.respondWith(
       fetch(req)
         .then(res => {
@@ -236,16 +252,16 @@ self.addEventListener('fetch', e => {
 
   // The Worker's answers for the light app and Chats.
   if (url.origin === API_ORIGIN) {
-    e.respondWith(clientPath(e).then(p => (isShellPath(p) ? apiRead(e, req) : fetch(req))));
+    e.respondWith(fromDevice(e).then(dev => (dev ? apiRead(e, req) : fetch(req))));
     return;
   }
 
   if (!['script', 'style', 'font', 'image'].includes(req.destination)) return;
   const sameOrigin = url.origin === self.location.origin;
   if (sameOrigin && (req.destination === 'script' || req.destination === 'style')) {
-    e.respondWith(clientPath(e).then(p => {
-      // Light app / Chats: from the cache at once, refreshed in the background.
-      if (isShellPath(p)) return shellRead(e, req, null);
+    e.respondWith(fromDevice(e).then(dev => {
+      // Light app / Chats / the Flight CRM's frames: from the cache at once, refreshed in the background.
+      if (dev) return shellRead(e, req, null);
       // Everything else: network first — scripts that keep their name across deploys must not be
       // served stale from a first visit (the cache is the offline fallback only).
       return fetch(req)
@@ -274,6 +290,10 @@ self.addEventListener('message', e => {
   else if (d.type === 'lv-signout') e.waitUntil(Promise.all([caches.delete(DATA), LVOutbox.clear(), LVOutbox.kvDel('session'), LVOutbox.kvDel('warm')]));
   else if (d.type === 'lv-flush') e.waitUntil(flushAndTell());
   else if (d.type === 'lv-refresh-now') e.waitUntil(backgroundRefresh());
+  // The Flight CRM keeps the module pages it can open on this device, so the first open is instant too.
+  else if (d.type === 'lv-cache-pages' && Array.isArray(d.pages)) e.waitUntil(caches.open(SHELL).then(async c => {
+    for (const p of d.pages.filter(x => FRAME_PAGES.includes(x)).slice(0, FRAME_PAGES.length)) if (!(await c.match(abs(p)))) await cachePage(c, p);
+  }).catch(() => {}));
 });
 async function flushAndTell() {
   const r = await LVOutbox.flush();

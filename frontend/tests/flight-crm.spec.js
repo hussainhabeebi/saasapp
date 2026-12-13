@@ -209,12 +209,12 @@ test('travel agency modules and the inbox open inside the CRM and link back to t
     await expect(page.locator(`#sideNav [data-page="${p}"]`)).toHaveCount(1);
   await expect(page.locator('#sideNav [data-page="umrahops"]')).toHaveCount(0); // module switched off
   await page.click('#sideNav [data-page="trips"]');
-  await expect(page.locator('#frames iframe.on')).toHaveAttribute('src', /travel-agency\.html\?client=7&token=t&embed=1&shell=travel&tab=bookings/);
+  await expect(page.locator('#frames iframe.on')).toHaveAttribute('src', /travel-agency\.html\?client=7&token=t&embed=1&fcframe=1&shell=travel&tab=bookings/);
   await expect(page.locator('#pageTitle')).toHaveText('Trips & Bookings');
   // A lead record opens its WhatsApp chat in the inbox frame.
   await page.evaluate(() => openLead(1));
   await page.click('#drActs [data-act="inbox"]');
-  await expect(page.locator('#frames iframe.on')).toHaveAttribute('src', /chats\.html\?client=7&token=t&embed=1&skin=travel/);
+  await expect(page.locator('#frames iframe.on')).toHaveAttribute('src', /chats\.html\?client=7&token=t&embed=1&fcframe=1&skin=travel/);
   await expect(page.locator('#frames iframe')).toHaveCount(2);           // the trips frame is kept alive
   // "Open lead" from a module opens this CRM's lead record.
   const chats = page.frames().find(f => /chats\.html/.test(f.url()));
@@ -238,4 +238,21 @@ test('second visit opens from the device copy before the server answers', async 
   await page.click('#sideNav [data-page="leads"]', { timeout: 1500 });
   await expect(page.locator('#leadsBody')).toContainText('Mohammed', { timeout: 1500 });
   slow = false;
+});
+
+test('offline: opens from the device copy, with the chat saved on this device', async ({ page, context }) => {
+  await boot(page);
+  await page.evaluate(() => openLead(1));
+  await page.click('.dr-tabs [data-pane="chat"]');
+  await expect(page.locator('#thread')).toContainText('Need ticket Calicut to Jeddah');
+  await page.waitForTimeout(1500);                                   // device copy saved
+  await context.setOffline(true);
+  await page.route(WORKER + '/**', route => route.abort('internetdisconnected'));
+  await page.reload().catch(() => {});
+  if (!(await page.locator('#app').isVisible())) test.skip(true, 'file:// page cannot reload offline in this browser');
+  await expect(page.locator('#loadBanner')).toContainText('Offline');
+  await page.evaluate(() => openLead(1));
+  await page.click('.dr-tabs [data-pane="chat"]');
+  await expect(page.locator('#thread')).toContainText('Need ticket Calicut to Jeddah');
+  await expect(page.locator('#drTop')).toContainText('Mohammed');
 });
