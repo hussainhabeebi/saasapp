@@ -24,6 +24,7 @@
 // `deps` (CLOSING_MODE_DEPS) — see cmHandleRoute / cmRunCron for the list.
 
 import {fpParseLater} from './followup-pro.js';
+import {bpBotMode} from './bot-persona.js';
 
 const MIN=60000, H=3600000, D=24*H;
 
@@ -565,11 +566,12 @@ const convIdOf=(lead)=>lead?.ConversationID||lead?.conv_id||lead?.ConversationId
 
 // ══ Engine hooks (worker.js handleEngineWebhook) ══════════════════════════════════════════════════
 // 1. cmEngineLoad — right after the lead state is loaded. null when the account has it off.
-export async function cmEngineLoad(env, cid, leadId){
+// force: 🎚️ Bot mode = Closer — closing is on for this account even if its switch was never saved.
+export async function cmEngineLoad(env, cid, leadId, {force=false}={}){
   const s=await cmGetSettings(env, cid);
-  if(!s.enabled) return null;
+  if(!s.enabled && !force) return null;
   const state=leadId?await cmGetLeadState(env, cid, leadId):null;
-  return {cid:Number(cid), cfg:s.cfg, state, prev:state?{...state}:null, patch:{}, events:[], payIntent:false, guardBlocked:null};
+  return {cid:Number(cid), cfg:{...s.cfg, enabled:true}, state, prev:state?{...state}:null, patch:{}, events:[], payIntent:false, guardBlocked:null};
 }
 
 // 2. cmEngineCustomerTurn — after classification, before the reply is written: moves the stage
@@ -669,9 +671,10 @@ export async function cmOnProposal(env, deps, c, lead, {total=0, title='', curre
   try{
     const cid=Number(c?.Id);
     const s=await cmGetSettings(env, cid);
-    if(!s.enabled||!lead?.Id) return null;
+    const mode=bpBotMode(c);
+    if(mode==='receptionist'||!(s.enabled||mode==='closer')||!lead?.Id) return null;
     const prev=await cmGetLeadState(env, cid, lead.Id);
-    const e=cmEntryFor({cfg:s.cfg, state:prev, event:{kind:'proposal', amount:Number(total)||0, title}, lead});
+    const e=cmEntryFor({cfg:{...s.cfg, enabled:true}, state:prev, event:{kind:'proposal', amount:Number(total)||0, title}, lead});
     if(!e) return prev;
     if(currency) e.currency=currency;
     let state=await applyState(env, deps, cid, lead.Id, prev, e, {lead, event:{kind:prev&&CM_OPEN_STAGES.has(prev.stage)?'requote':'enter', detail:{trigger:'proposal', amount:total, title}}});
@@ -840,6 +843,8 @@ export async function cmRunForAllClients(env, deps, {now=Date.now()}={}){
       try{
         const c=await deps.getClientById(env, cid);
         if(!c||c.active==='No') continue;
+        // 🎚️ Bot mode = Receptionist: no closing follow-ups.
+        if(bpBotMode(c)==='receptionist') continue;
         const s=await cmGetSettings(env, cid, {fresh:true});
         if(!s.enabled) continue;
         const res=await cmProcessClient(env, deps, c, s, {now});

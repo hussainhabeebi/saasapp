@@ -6,7 +6,7 @@ import {hpEnabled,hpHandleTurn,hpHandleRoute,hpRunForAllClients,hpRazorpayLink,h
 import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPhotoAskAsEnglish,rqKnownState,rqPromptBlock,rqUsedUnknownReply,rqIsOpenerText,rqBotRepliedWithin,rqIsRecentDuplicate,rqFallbackReply,rqFallbackButtons,rqWelcomeBack,rqIsGreetingOnly,rqNormText,RQ_BURST_WAIT_MS,RQ_DEDUPE_WINDOW_MS,RQ_OPENER_WINDOW_MS,
   rqIsDontUnderstand,rqLastBotWasStuck,rqIsNoReplyNeeded,rqHandoverText,rqCheckingText,rqMissedTopic,rqIsRepeatQuestion,rqSorryText} from './reply-quality.js';
 import {bhSettings,bhShouldHandOff,bhHandoffMessage,bhPickPerson} from './buyer-handoff.js';
-import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT,bpOfficeConfig,bpOfficeHoursHold,bpHourLabel,bpAgentConfig,bpAgentPromptBlock,bpSmartConfig,bpAckReaction,bpPickQuoteTarget,BP_CHECK_RULE,bpExtractCheck,bpCheckReply,bpVoiceSampleOk,bpCleanVoiceText,bpVoicePromptBlock,BP_VOICE_MAX_AUTO,BP_VOICE_MAX_MANUAL,BP_VOICE_DESCRIBE_PROMPT,bpDedupeParts,bpStrictConfig,bpStrictMediaReply,bpIsSilentReply} from './bot-persona.js';
+import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT,bpOfficeConfig,bpOfficeHoursHold,bpHourLabel,bpAgentConfig,bpAgentPromptBlock,bpSmartConfig,bpAckReaction,bpPickQuoteTarget,BP_CHECK_RULE,bpExtractCheck,bpCheckReply,bpVoiceSampleOk,bpCleanVoiceText,bpVoicePromptBlock,BP_VOICE_MAX_AUTO,BP_VOICE_MAX_MANUAL,BP_VOICE_DESCRIBE_PROMPT,bpDedupeParts,bpStrictConfig,bpStrictMediaReply,bpIsSilentReply,bpBotMode,bpReceptionFields,bpModePromptBlock,bpReceptionHandoffReply} from './bot-persona.js';
 import {vxConfig,vxVoiceFor,vxApplyPronounce,vxSpeakPrices,vxIsMostlyLatin,vxDetectScriptLang,vxSplitChunks,vxIsClosingMessage,vxSpokenStyle,vxStats,vxCacheKeyText} from './voice-settings.js';
 import {bqConfig,bqPromptBlock,bqMergeFacts,bqOpenMemory,bqMemoryJson,bqReturningLine,bqExtractTags,bqHandoverTrigger,bqHandoverReply,bqStaffNote,bqFailedTwice,bqDropRepeatAsk,bqIsDeadEndReply,bqNextStepButtons,bqCorrectionPair,bqPickCorrections,BQ_CORRECTIONS_MAX,bqLimitsConfig,bqLimitHit,bqDayKey,bqLimitNote,bqScoreChats,bqScoreSummary,bqWeakestChats,bqMaskPhone} from './bot-quality.js';
 import {adminConsoleGuard,adminConsoleHandleRoute,adminConsoleOwnsPath,adminActivityRecord,adminShouldLog,adminSafeEqual} from './admin-console.js';
@@ -26672,9 +26672,10 @@ export function engineRouteFlow(c, state, userText, cls, mediaType='text'){
   else if(sentiment==='Negative' && typeof confidence==='number' && confidence<0.35 && route!=='human' && c.handover_enabled!=='No' && botConfig.proactive_handover_enabled===true){
     route='human'; humanReason='low_confidence';
     reply=botConfig.callback_msg_lowconf||botConfig.callback_msg_frustrated||botConfig.callback_msg||"I want to make sure you get the right answer — connecting you with a member of our team now.";
-  } else if(objectionCategory!=='none' && ['faq','ecom_faq','travel_faq'].includes(route) && botConfig.objection_handling_enabled!==false
+  } else if(objectionCategory!=='none' && ['faq','ecom_faq','travel_faq'].includes(route) && (botConfig.objection_handling_enabled!==false||bpBotMode(c)==='closer')
     // A clinic's patients get a plain answer — never sales objection handling ("I'm convinced" buttons).
-    && c.industry!=='healthcare' && !saharaIsStyle(c)){
+    // 🎚️ Receptionist never sells; Closer always handles objections.
+    && c.industry!=='healthcare' && !saharaIsStyle(c) && bpBotMode(c)!=='receptionist'){
     route='objection';
   }
 
@@ -33804,8 +33805,11 @@ export function engineReplyQualityPromptBlock(c, state, lang){
 export function engineBotPersonaPromptBlock(c, state){
   const agent=bpAgentConfig(c);
   const agentBlock=agent.on?bpAgentPromptBlock(agent, {businessName:c?.client_name||'', history:state?.activeHistory||state?.history||[]}):'';
+  // 🎚️ Bot mode goes last so its rules win over everything before it. Normal adds nothing.
+  const mode=bpBotMode(c);
   return agentBlock+engineBotPersonaHumanBlock(c, state)+engineBotSmartPromptBlock(c, state)+engineBotQualityPromptBlock(c, state)
-    +bhPromptBlock(bhConfig(c), {recentReplies:bhBotTexts(state?.activeHistory||state?.history||[]).slice(-3)});
+    +bhPromptBlock(bhConfig(c), {recentReplies:bhBotTexts(state?.activeHistory||state?.history||[]).slice(-3)})
+    +bpModePromptBlock(mode, {fields:bpReceptionFields(c), businessName:c?.client_name||''});
 }
 // 🛡️ Answer quality & safety (bot-quality.js): facts only, not-sure handover, never ask twice,
 // returning customers, next step and the team's corrections. state.bq* is loaded by
@@ -33819,6 +33823,8 @@ export function engineBotQualityPromptBlock(c, state){
 // into state.bpVoiceSamples by the webhook). Empty unless one of those switches is on.
 export function engineBotSmartPromptBlock(c, state){
   const smart=bpSmartConfig(c);
+  // 🎚️ Receptionist: "let me check" stands aside — the receptionist hands over instead.
+  if(bpBotMode(c)==='receptionist') smart.let_me_check=false;
   if(!smart.let_me_check && !smart.learn_voice) return '';
   let out='';
   if(smart.learn_voice) out+=bpVoicePromptBlock({notes:smart.voice_notes, samples:state?.bpVoiceSamples||[], userText:state?.rqUserText||''});
@@ -33827,6 +33833,8 @@ export function engineBotSmartPromptBlock(c, state){
 }
 function engineBotPersonaHumanBlock(c, state){
   const bp=bpConfig(c);
+  // 🎚️ Receptionist: never answers questions, so "answer first" and "silent for unknown" stand aside.
+  if(bpBotMode(c)==='receptionist'){ bp.answer_first=false; bp.silent_unknown=false; }
   if(!bp.any) return '';
   const history=state?.activeHistory||state?.history||[];
   const userMsgs=[...history.filter(m=>m?.role==='user').map(m=>String(m.content||'')), String(state?.rqUserText||'')];
@@ -35079,6 +35087,8 @@ function engineFormatBotText(c, text){
 export async function engineSendChatwootReply(env, c, clientId, convId, text, {inReplyTo=''}={}){
   // 🧠 "Let me check" is on: a CHECK: line that skipped engineDeliverReply is never sent.
   if(typeof text==='string' && bpSmartConfig(c).let_me_check) text=bpExtractCheck(text).text;
+  // 🎚️ Receptionist: a HANDOVER: line that skipped engineDeliverReply is never sent.
+  if(typeof text==='string' && bpBotMode(c)==='receptionist'){ const tg=bqExtractTags(text); if(tg.handover||tg.check) text=tg.text; }
   // 🧑 Silent for unknown questions: the AI's SILENT answer never reaches the customer.
   if(typeof text==='string' && bpConfig(c).silent_unknown && bpIsSilentReply(text)) return false;
   if(typeof text==='string') text=engineFormatBotText(c, text);
@@ -37709,6 +37719,15 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
   // it becomes the bot-checking label + a private note for the team.
   // 🛡️ Answer quality → safety net for replies that didn't pass through the FAQ path's own handling:
   // a HANDOVER: / CHECK: line never reaches the customer; the team gets the note and labels.
+  // 🎚️ Receptionist → a HANDOVER: line from any other AI path: details note + handover, never sent.
+  if(bpBotMode(c)==='receptionist'){
+    const tg=bqExtractTags(finalText);
+    if(tg.handover){
+      finalText=tg.text||bpReceptionHandoffReply(langCode);
+      await engineBqHandover(env, c, clientId, convId, null, c.handover_enabled==='No'?null:{}, '', langCode, ctx,
+        {reason:'reception_handoff', detail:tg.handover}).catch(()=>{});
+    } else if(tg.check) finalText=tg.text||finalText;
+  }
   const _bqd=bqConfig(c);
   if(_bqd.facts_only || _bqd.smart_handover){
     const tg=bqExtractTags(finalText);
@@ -39789,7 +39808,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     if(parsed.channel==='instagram' && !state.lead) await engineAdoptLegacyInstagramLead(env, clientId, state, parsed);
     if(parsed.channel!=='instagram' && !state.lead) await engineAdoptLeadBySameNumber(env, clientId, state, phone);
     // 🎯 Closing Mode (closing-mode.js): null unless the account switched it on.
-    state.closing=await cmEngineLoad(env, clientId, state.leadId).catch(e=>{ reportOpsError(env,'closing load',e,{clientId}).catch(()=>{}); return null; });
+    // 🎚️ Bot mode: Receptionist never enters closing; Closer always does.
+    state.closing=bpBotMode(c)==='receptionist'?null:await cmEngineLoad(env, clientId, state.leadId, {force:bpBotMode(c)==='closer'}).catch(e=>{ reportOpsError(env,'closing load',e,{clientId}).catch(()=>{}); return null; });
     state.phone=phone; state.name=name; state.convId=convId; state.inboxId=parsed.inboxId||null;
     state.channel=parsed.channel||'whatsapp';
     if(parsed.igId) state.igId=parsed.igId;
@@ -42812,7 +42832,21 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       }
       // 🛡️ Answer quality: the AI's hidden HANDOVER: (not sure) and CHECK: (not in our data) lines.
       let _bqHand=null;
-      if((_bq.facts_only||_bq.smart_handover) && !_rqUsedFallback){
+      // 🎚️ Receptionist: the AI's HANDOVER: line carries the collected details → Human Deals.
+      if(bpBotMode(c)==='receptionist' && !_rqUsedFallback){
+        const tg=bqExtractTags(reply);
+        if(tg.handover){
+          _bqHand={reason:'reception_handoff', detail:tg.handover};
+          let said=tg.text;
+          if(!said){
+            said=bpReceptionHandoffReply(replyLang);
+            if(!['en','ml','ta','hi','ar'].includes(replyLang)) said=await engineLocalizeReply(env, c, said, replyLang);
+          }
+          reply=said;
+          botTrace(c, 'reception_handoff', {detail:tg.handover});
+        } else if(tg.check) reply=tg.text||reply;
+      }
+      if(!_bqHand && (_bq.facts_only||_bq.smart_handover) && !_rqUsedFallback){
         const tg=bqExtractTags(reply);
         if(tg.handover && _bq.smart_handover) _bqHand={reason:'not_sure', detail:tg.handover};
         else if(tg.check && _bq.facts_only) _bqHand={reason:'facts_check', detail:tg.check};
