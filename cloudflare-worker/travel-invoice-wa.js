@@ -7,29 +7,20 @@
      24-hour window, when WhatsApp allows free-form messages;
    • otherwise (no Business API, or the window closed before the template was approved) the caller gets
      the link and the text back, so the agent can send it from their own WhatsApp in one tap.
-   The template is created in the account's WABA automatically, the first time an invoice is issued or
-   sent (no setup step); its Meta status is re-read at most every 10 minutes until approved. ── */
+   The template is the account's single invoice template (wa-invoice-template.js), shared with every other
+   invoice the account sends on WhatsApp; it is created automatically the first time an invoice is issued
+   or sent. ── */
 import {pcShareToken,pcIsPreviewBot} from './product-catalog.js';
+import {WA_INVOICE_TEMPLATE,WA_WINDOW_MS,waInvoiceParams,waInvoiceText,waInvoiceMessage,waInvoiceTemplateState,waInvoiceTemplateNote} from './wa-invoice-template.js';
 
-// Meta rules: an example for every {{n}}, the body can't start or end with a variable, few variables
-// for its length (UTILITY: a transactional message about a booking the customer made).
-export const TF_INVOICE_TEMPLATE={
-  name:'leadvyne_invoice_link', category:'UTILITY', language:'en',
-  body:'Hello {{1}}, thank you for booking with us. Your invoice {{2}} for {{3}} is ready. You can view and download it here: {{4}}\n\nPlease reply to this message if you have any questions.',
-  example:['Ahmed','TINV-00012','QAR 4,500.00','https://leadvyne-api-proxy.leadvyne.workers.dev/inv/Xk29fLq8vN3mR7tYw4pQ2a'],
-};
-export const TF_WINDOW_MS=24*3600*1000;
-const TPL_RECHECK_MS=10*60*1000;
+export const TF_INVOICE_TEMPLATE=WA_INVOICE_TEMPLATE;
+export const TF_WINDOW_MS=WA_WINDOW_MS;
+export const tfInvoiceTemplateParams=waInvoiceParams;
+export const tfInvoiceTemplateText=waInvoiceText;
+export const tfInvoiceTemplateState=waInvoiceTemplateState;
+export const tfInvoiceTemplateNote=waInvoiceTemplateNote;
 const GRAPH='https://graph.facebook.com/v18.0';
-
-// Template parameter text: no line breaks or tabs, no runs of 4+ spaces, never empty.
-const tplParam=(v,max,fallback)=>String(v??'').replace(/[\r\n\t]+/g,' ').replace(/ {4,}/g,'   ').trim().slice(0,max)||fallback;
 export const tfMoneyText=(cur,n)=>`${cur?cur+' ':''}${(Number(n)||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
-export function tfInvoiceTemplateParams({name='',invoice_no='',amount='',link=''}={}){
-  return [tplParam(String(name).split(/\s+/)[0],60,'there'),tplParam(invoice_no,40,'invoice'),tplParam(amount,60,'your trip'),tplParam(link,500,'')];
-}
-// The template's text with its values filled in — what the chat shows for the sent message.
-export const tfInvoiceTemplateText=params=>TF_INVOICE_TEMPLATE.body.replace(/\{\{(\d)\}\}/g,(m,n)=>params[Number(n)-1]??m);
 // The free-form message (inside the 24-hour window, or sent by hand from the agent's own WhatsApp).
 export function tfInvoiceMessage({t,s,cur,link,agency=''}){
   const first=String(t?.name||'').trim().split(/\s+/)[0]||'';
@@ -51,8 +42,7 @@ export const tfAccountCc=c=>{ try{ return String(JSON.parse(c?.umrah_ops_config|
 
 const SCHEMA=[
   `CREATE TABLE IF NOT EXISTS tf_invoice_links (token TEXT PRIMARY KEY, client_id INTEGER NOT NULL, trip_id INTEGER NOT NULL, created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, view_count INTEGER NOT NULL DEFAULT 0, last_viewed_at TEXT NOT NULL DEFAULT '', sent_at TEXT NOT NULL DEFAULT '', sent_via TEXT NOT NULL DEFAULT '', sent_by TEXT NOT NULL DEFAULT '')`,
-  `CREATE UNIQUE INDEX IF NOT EXISTS idx_tf_invoice_links_trip ON tf_invoice_links(client_id, trip_id)`,
-  `CREATE TABLE IF NOT EXISTS tf_wa_tpl (client_id INTEGER PRIMARY KEY, name TEXT NOT NULL, lang TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'NONE', reason TEXT NOT NULL DEFAULT '', checked_at TEXT NOT NULL DEFAULT '')`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_tf_invoice_links_trip ON tf_invoice_links(client_id, trip_id)`
 ];
 const _ready=new WeakSet();
 export async function tfInvoiceEnsureSchema(env){
@@ -67,51 +57,6 @@ export async function tfInvoiceToken(env,cid,tripId,by=''){
   let r=await sel(); if(r?.token) return r.token;
   await env.DB.prepare(`INSERT OR IGNORE INTO tf_invoice_links (token, client_id, trip_id, created_by, created_at) VALUES (?,?,?,?,?)`).bind(pcShareToken(),cid,Number(tripId),String(by||''),new Date().toISOString()).run();
   r=await sel(); return r.token;
-}
-
-/* The template's state in the account's WABA → {name, language, status: APPROVED|PENDING|REJECTED|PAUSED|
-   DISABLED|NONE|NO_WABA|ERROR, reason}. create: add it when it isn't there. Never throws. */
-export async function tfInvoiceTemplateState(env,cid,creds,{create=false,force=false,fetchFn=fetch}={}){
-  const T=TF_INVOICE_TEMPLATE, base={name:T.name,language:T.language,body:T.body};
-  try{
-    await tfInvoiceEnsureSchema(env);
-    const row=await env.DB.prepare(`SELECT * FROM tf_wa_tpl WHERE client_id=?`).bind(cid).first();
-    const out=r=>({...base,status:r?.status||'NONE',reason:r?.reason||''});
-    if(row?.status==='APPROVED'&&!force) return out(row);
-    if(row?.status&&row.status!=='ERROR'&&row.status!=='NONE'&&!force&&Date.now()-new Date(row.checked_at||0).getTime()<TPL_RECHECK_MS) return out(row);
-    if(!creds?.waba_id||!creds?.wa_token) return {...base,status:'NO_WABA',reason:'Connect the WhatsApp Business API in Settings → Channels.'};
-    const save=async(status,reason='')=>{
-      reason=String(reason||'').slice(0,300);
-      await env.DB.prepare(`INSERT INTO tf_wa_tpl (client_id, name, lang, status, reason, checked_at) VALUES (?,?,?,?,?,?)
-        ON CONFLICT(client_id) DO UPDATE SET name=excluded.name, lang=excluded.lang, status=excluded.status, reason=excluded.reason, checked_at=excluded.checked_at`)
-        .bind(cid,T.name,T.language,status,reason,new Date().toISOString()).run().catch(()=>{});
-      return {...base,status,reason};
-    };
-    const auth={Authorization:`Bearer ${creds.wa_token}`};
-    const g=await fetchFn(`${GRAPH}/${creds.waba_id}/message_templates?name=${encodeURIComponent(T.name)}&fields=name,status,language,rejected_reason&limit=20`,{headers:auth}).catch(()=>null);
-    const gd=g?await g.json().catch(()=>({})):{};
-    const list=Array.isArray(gd?.data)?gd.data:[];
-    const found=list.find(x=>x.name===T.name&&x.language===T.language)||list.find(x=>x.name===T.name);
-    if(found) return save(String(found.status||'PENDING').toUpperCase(),found.rejected_reason&&found.rejected_reason!=='NONE'?found.rejected_reason:'');
-    if(!create) return row?out(row):{...base,status:'NONE',reason:''};
-    const r=await fetchFn(`${GRAPH}/${creds.waba_id}/message_templates`,{method:'POST',headers:{...auth,'Content-Type':'application/json'},
-      body:JSON.stringify({name:T.name,category:T.category,language:T.language,allow_category_change:true,
-        components:[{type:'BODY',text:T.body,example:{body_text:[T.example]}}]})}).catch(()=>null);
-    const d=r?await r.json().catch(()=>({})):{};
-    if(!r?.ok){
-      const msg=d?.error?.error_user_msg||d?.error?.message||'HTTP '+(r?.status||'?');
-      if(/already exists|duplicate/i.test(msg)) return save('PENDING');
-      return save('ERROR',msg);
-    }
-    return save(String(d?.status||'PENDING').toUpperCase());
-  }catch(e){ return {...base,status:'ERROR',reason:String(e?.message||e).slice(0,300)}; }
-}
-export function tfInvoiceTemplateNote(t){
-  if(t.status==='APPROVED') return '';
-  if(t.status==='NO_WABA') return t.reason;
-  if(['PENDING','IN_APPEAL','NONE'].includes(t.status)) return `The invoice template "${t.name}" is waiting for Meta's approval (usually minutes, up to 24 hours).`;
-  if(t.status==='REJECTED') return `Meta rejected the invoice template "${t.name}"${t.reason?` (${t.reason})`:''}.`;
-  return `The invoice template "${t.name}" can't be used right now (${t.status}${t.reason?`: ${t.reason}`:''}).`;
 }
 
 /* Sends the invoice link to the customer. → {ok, via:'template'|'text'|'manual', link, text, phone, template, note, window}
@@ -148,7 +93,7 @@ export async function tfInvoiceWaSend(env,{c,cid,t,s,cur,link,agency,by,force_wi
   // 1. The approved template: valid inside the 24-hour window and after it.
   if(tpl.status==='APPROVED'){
     const params=tfInvoiceTemplateParams({name:t.name,invoice_no:t.invoice_no,amount:tfMoneyText(cur,s.sales),link});
-    const r=await post({type:'template',template:{name:tpl.name,language:{code:tpl.language},components:[{type:'body',parameters:params.map(x=>({type:'text',text:x}))}]}});
+    const r=await post(waInvoiceMessage(params));
     if(r.ok) return done('template',tfInvoiceTemplateText(params),r.id);
     tplError=r.error;
   }

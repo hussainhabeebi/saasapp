@@ -126,3 +126,17 @@ test('public invoice page: live totals, view count, bad token', async()=>{
   assert.equal((await open('nope')).status,404); assert.equal((await open('A'.repeat(22))).status,404);
   const trip=(await t.call('GET','/travel-acc/trip?id=101')).body; assert.equal(trip.invoice_link.view_count,2);
 });
+
+test('one invoice template per account, shared with every invoice sender', async()=>{
+  const {WA_INVOICE_TEMPLATE,waInvoiceTemplateState}=await import('./wa-invoice-template.js');
+  assert.equal(TF_INVOICE_TEMPLATE,WA_INVOICE_TEMPLATE,'Trip Accounts uses the shared template');
+  assert.ok(!/booking|trip/i.test(WA_INVOICE_TEMPLATE.body),'the wording fits any invoice');
+  const t=env0({lastIn:hoursAgo(2)}); await t.setup();
+  await t.call('POST','/travel-acc/trip/invoice',{id:101});
+  await t.call('POST','/travel-acc/trip/invoice/whatsapp',{id:101});
+  // Another sender (Dashboard → Invoice) reads the same state: no second template is created.
+  const st=await waInvoiceTemplateState(t.env,7,{waba_id:'W1',wa_token:'tok'},{create:true,fetchFn:t.g.fetchFn});
+  assert.equal(st.name,'leadvyne_invoice_link');
+  assert.equal(t.g.calls.filter(c=>c.method==='POST'&&/message_templates$/.test(c.url)).length,1,'created once');
+  const rows=(await t.env.DB.prepare(`SELECT COUNT(*) n FROM wa_invoice_tpl`).first()).n; assert.equal(rows,1);
+});
