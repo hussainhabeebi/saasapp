@@ -15,7 +15,7 @@
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" onload="this.onload=null;this.rel='stylesheet'">
 <script src="lv-impersonate.js?v=1"></script>
 <style>
 :root{
@@ -289,6 +289,38 @@ td.num,th.num{text-align:right}
 .rem:hover{background:#F7FBFF}
 .rem b{font-size:13px}
 
+/* sidebar groups */
+nav.side{overflow-y:auto;flex:1;min-height:0;margin-right:-6px;padding-right:6px}
+nav.side .grp{font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#6F93B3;padding:14px 12px 4px;display:flex;align-items:center;justify-content:space-between;cursor:pointer;user-select:none}
+nav.side .grp::after{content:"▾";font-size:10px;transition:.15s}
+nav.side .grp.shut::after{transform:rotate(-90deg)}
+nav.side .grp-b{display:flex;flex-direction:column;gap:2px}
+nav.side .grp.shut+.grp-b{display:none}
+nav.side button{padding:8px 12px}
+.side-foot{margin-top:8px}
+/* embedded modules */
+.content.framed{padding:0;overflow:hidden}
+#page-frame{max-width:none;height:100%;margin:0}
+#frames{position:relative;height:100%}
+#frames iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:none;background:var(--bg)}
+#frames iframe.on{display:block}
+#frames .fload{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);pointer-events:none}
+/* lead quick actions (drawer) */
+.dr-acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.dr-acts .btn{padding:6px 10px;font-size:12px}
+/* skeleton while the first copy loads */
+.skel{background:linear-gradient(90deg,#EAF1F7 25%,#F5F9FC 50%,#EAF1F7 75%);background-size:200% 100%;animation:sk 1.2s infinite;border-radius:12px}
+@keyframes sk{to{background-position:-200% 0}}
+/* More sheet (phones) */
+#moreSheet{position:fixed;inset:0;background:rgba(11,37,64,.4);z-index:50;display:flex;align-items:flex-end}
+#moreSheet .sheet{background:#fff;width:100%;max-height:80vh;overflow:auto;border-radius:18px 18px 0 0;padding:14px 14px calc(14px + env(safe-area-inset-bottom))}
+#moreSheet .sheet-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+#moreSheet h5{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:12px 0 6px}
+#moreSheet .mgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+#moreSheet .mgrid button{border:1px solid var(--line);background:var(--bg);border-radius:12px;padding:10px 4px;font-size:11.5px;font-weight:600;display:flex;flex-direction:column;align-items:center;gap:4px}
+#moreSheet .mgrid button .ic{font-size:20px}
+@media(max-width:900px){.content.framed{padding:0 0 64px}}
+
 /* bottom nav (phones) */
 nav.bottom{display:none}
 @media(max-width:900px){
@@ -321,14 +353,7 @@ nav.bottom{display:none}
 <div id="app" class="hidden">
   <aside>
     <div class="brand" id="brand"></div>
-    <nav class="side" id="sideNav">
-      <button data-page="dashboard" class="active"><span class="ic">📊</span>Dashboard</button>
-      <button data-page="leads"><span class="ic">🧾</span>Leads<span class="cnt" id="cntLeads">0</span></button>
-      <button data-page="pipeline"><span class="ic">🗂️</span>Pipeline</button>
-      <button data-page="followups"><span class="ic">⏰</span>Follow-ups<span class="cnt" id="cntFu">0</span></button>
-      <button data-page="reports"><span class="ic">📈</span>Reports</button>
-      <button data-page="settings" id="navSettings" class="hidden"><span class="ic">⚙️</span>Settings</button>
-    </nav>
+    <nav class="side" id="sideNav"></nav>
     <div class="side-foot" id="sideFoot"></div>
   </aside>
 
@@ -447,6 +472,9 @@ nav.bottom{display:none}
         <div class="card" id="reportCard"></div>
       </section>
 
+      <!-- ═════ EMBEDDED MODULES (Inbox, Trips, Quotes, Live Flights, Finance…) ═════ -->
+      <section class="page" id="page-frame"><div id="frames"></div></section>
+
       <!-- ═════ SETTINGS ═════ -->
       <section class="page" id="page-settings">
         <div class="card">
@@ -474,6 +502,11 @@ nav.bottom{display:none}
           </div>
           <p class="muted small" style="margin-top:10px">Staff get a phone / desktop notification and an email when a follow-up is due. If the customer still has not been updated, the reminder repeats the next day — until the lead is marked Booked or Lost.</p>
         </div>
+        <div class="card" id="fastCard">
+          <div class="card-h"><h3>⚡ Fast loading (Fast Leads)</h3><span class="sub" id="fastStatus">Checking…</span></div>
+          <p class="muted small">Keeps a fast copy of your leads so this CRM, the inbox and every lead action open in a fraction of the time. Once switched on it stays on.</p>
+          <div style="margin-top:10px"><button class="btn" id="btnFast" disabled>Switch on Fast Leads</button></div>
+        </div>
         <div><button class="btn primary" id="btnSaveSettings">Save settings</button></div>
       </section>
     </div>
@@ -483,10 +516,11 @@ nav.bottom{display:none}
 <nav class="bottom" id="bottomNav">
   <button data-page="dashboard" class="active"><span class="ic">📊</span>Home</button>
   <button data-page="leads"><span class="ic">🧾</span>Leads</button>
-  <button data-page="pipeline"><span class="ic">🗂️</span>Pipeline</button>
+  <button data-page="inbox"><span class="ic">💬</span>Inbox</button>
   <button data-page="followups"><span class="ic">⏰</span>Follow-ups</button>
-  <button data-page="reports"><span class="ic">📈</span>Reports</button>
+  <button id="btnMore"><span class="ic">☰</span>More</button>
 </nav>
+<div id="moreSheet" class="hidden"><div class="sheet"><div class="sheet-h"><b>All modules</b><button class="dr-close" id="moreClose">✕</button></div><div id="moreBody"></div></div></div>
 
 <!-- ═════ LEAD DRAWER ═════ -->
 <div id="drawerBg"></div>
@@ -516,6 +550,6 @@ nav.bottom{display:none}
 <div id="toasts"></div>
 
 <datalist id="airports"></datalist>
-<script src="flight-crm.js?v=1"></script>
+<script src="flight-crm.js?v=2"></script>
 </body>
 </html>

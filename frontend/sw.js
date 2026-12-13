@@ -31,7 +31,7 @@ const API_ORIGIN = 'https://leadvyne-api-proxy.leadvyne.workers.dev';
 // desktop dashboard (about 2 MB) only once a PC has opened it — phones never download it.
 // ecom.html (the store screens inside the desktop store workspace) joins once a PC has opened it, like
 // the dashboard — so Orders/Products open from this device at once and update in the background.
-const SHELL_PAGES = ['/m.html', '/chats.html', '/dashboard.html', '/ecom.html'];
+const SHELL_PAGES = ['/m.html', '/chats.html', '/dashboard.html', '/ecom.html', '/flight-crm.html'];
 const SHELL_PRECACHE = ['/m.html', '/chats.html'];
 // Loaded by these pages from script (not in their HTML), so not found by scanning it.
 const SHELL_EXTRA = ['/offline.html', '/manifest.json', '/lv-outbox.js', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png',
