@@ -1,28 +1,17 @@
-// Hospitality style "Hillora" — a guided WhatsApp booking chat over the Hospitality module's units.
+// Hospitality style "Hillora" — a WhatsApp intro + stay-details form, then the team takes over.
 // Picked in Settings → Modules → Hospitality → Sub-style "Hillora".
 //
-//   1. Greeting: "Greetings From *Hillora Tales Vagamon* 🌲😊" with the stay questions (name,
+//   1. Intro: "Greetings From *Hillora Tales Vagamon* 🌲😊" with the stay questions (name,
 //      check-in, check-out, rooms, requirement Resort / Homestay, pool preference, adults above
 //      12, age 6–12, below 6). The text can be changed in Settings (hillora_intro).
-//   2. The guest's reply is read as the details (labelled lines, numbered or free text). The dates
-//      are the minimum: once they are in the flow moves on with whatever else was given; missing
-//      dates are asked for once, never again.
-//   3. Check availability (bookings, blocked dates, other guests' live holds) for those dates and
-//      guests, with the rates (base / weekend rate, per-date overrides) × nights × rooms.
-//   4. Available Stay Options: one card per stay (photo, type, dates, rooms, guests, pool,
-//      facilities, total), best fit first, then the cheaper ones — every property on equal
-//      terms, none pushed — and "Please select your preferred stay option…" with the buttons.
-//   5. Option tap → Booking Details with the final amount, a Hospitality Pro hold, and the
-//      payment (Razorpay link, else the Pro UPI / bank text). "PAID" / a screenshot is noted for
-//      the team.
-//   6. Payment verified (Razorpay webhook, or staff "Confirm" in Hospitality → Pro → Holds) →
-//      the booking row is Confirmed, "🎉 Booking Confirmed!" and the Booking Voucher PDF go to
-//      the guest (worker.js: hospHilloraBookingConfirmed).
-//   7. 100% AI in between: any message that isn't a step of the flow is answered by the AI, which
-//      is given the guest's details, options and booking. The stay questions are not repeated
-//      after its answer.
-//   A stay with no rate set → Booking Details + handover to the team ("Chat with Staff"); that
-//   handover lifts by itself after 2 days (hilloraReleaseLead).
+//   2. The guest's reply is read as the details (labelled lines, numbered or free text) and saved
+//      on the lead (hillora_* qualification answers).
+//   3. Auto handover: thanks + "Chat with Staff" button, a private note with the details for the
+//      team, and the bot stays silent for that guest. The handover lifts by itself after 2 days
+//      (hilloraReleaseLead) and the flow starts again.
+//   Any question in between is answered by the AI; the stay questions are never repeated.
+//   (The availability / options / hold / voucher helpers below only serve guests already mid-booking
+//   from the earlier version of this flow and the staff "Confirm" → voucher.)
 //
 // Pure decisions only (no I/O) so they can be unit-tested; worker.js sends the messages.
 
