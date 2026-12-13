@@ -786,6 +786,7 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
       <button class="btn btn-primary" id="saveBookingBtn" onclick="saveBooking()">Save</button>
       <span class="save-msg" id="saveBookingMsg"></span>
       <button class="btn btn-secondary" id="bookingMoneyBtn" style="display:none" onclick="taOpenTripMoney()" title="Sales, supplier costs, receipts, profit">💰 Money &amp; profit</button>
+      <button class="btn btn-secondary" id="bookingFileBtn" style="display:none" onclick="tpOpen(_editBookingId)" title="Flights, hotel, transfers and excursions · vouchers · guest link">🧳 Trip file</button>
       <button class="btn btn-secondary" onclick="closeModal('modalBooking')">Cancel</button>
     </div>
   </div>
@@ -4820,7 +4821,10 @@ function renderTaBookings(){
   return `
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;gap:8px;flex-wrap:wrap">
     <div style="font-family:var(--disp);font-size:16px;font-weight:700">🎫 Trips</div>
-    <button class="btn btn-primary btn-sm" onclick="openBookingModal()">+ New Quote</button>
+    <div style="display:flex;gap:6px">
+      ${typeof tpBoard==='function'?'<button class="btn btn-secondary btn-sm" onclick="tpBoard()" title="Services to confirm, starting soon and supplier payments due">🧳 This week</button>':''}
+      <button class="btn btn-primary btn-sm" onclick="openBookingModal()">+ New Quote</button>
+    </div>
   </div>
   <div class="ta-trip-pipe">
     ${TA_TRIP_STATUSES.map(([s,l,bg,col])=>`
@@ -4862,6 +4866,7 @@ function renderBookingRow(b){
     st==='requested'?`<button class="ta-ta" onclick="event.stopPropagation();taSetTripStatus('${id}','contacted')">✓ Contacted</button>`:'',
     taTripIsRequest(b)?`<button class="ta-ta" onclick="event.stopPropagation();taBuildTripItinerary('${id}')">🗺️ Itinerary</button>`:'',
     taTripIsRequest(b)?`<button class="ta-ta" onclick="event.stopPropagation();openBookingModal('${id}','quote')">💰 Quote</button>`:'',
+    !taTripIsRequest(b)&&st!=='cancelled'&&typeof tpOpen==='function'?`<button class="ta-ta" onclick="event.stopPropagation();tpOpen('${id}')">🧳 Trip file</button>`:'',
   ].filter(Boolean).join('');
   return `
   <div class="booking-row${late?' late':''}" data-id="${id}" onclick="openBookingModal('${id}')">
@@ -4937,6 +4942,8 @@ function openBookingModal(id,focus){
   const b=id?(_taBookings.find(x=>String(x.Id)===String(id))||{}):{};
   // 💰 Trip Accounts (travel workspace only): receipts, supplier costs and profit for this trip.
   { const mb=$id('bookingMoneyBtn'); if(mb) mb.style.display=id&&window.parent!==window?'':'none'; }
+  // 🧳 Trip file (trip-file.js): the trip's services, vouchers and guest link.
+  { const fb=$id('bookingFileBtn'); if(fb) fb.style.display=id&&typeof tpOpen==='function'?'':'none'; }
   $id('bookingModalTitle').textContent=id?(taTripIsRequest(b)?'Trip request':'Edit Booking'):'New Quote / Booking';
   $id('bookingClientName').value=b.client_name||''; $id('bookingClientPhone').value=b.client_phone||'';
   $id('bookingPackage').value=b.package_name||''; $id('bookingDep').value=b.departure_date?String(b.departure_date).slice(0,10):'';
@@ -6396,4 +6403,6 @@ function closeAllModals(){
 }
 init();
 </script>
+<!-- 🧳 Trip file: services timeline, vouchers, guest link (server: cloudflare-worker/trip-file.js) -->
+<script src="trip-file.js?v=1"></script>
 </body></html>
