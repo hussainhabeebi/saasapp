@@ -7251,7 +7251,7 @@ function taMergeLocal(){const loc=taLoadLocal();if(loc.ta_enabled&&!clientRecord
 const CUSTOM_DASHBOARDS={'flight-crm':'flight-crm.html'};
 function customDashboardUrl(){
   const page=CUSTOM_DASHBOARDS[String(clientRecord?.custom_dashboard||'').trim()];
-  if(!page||new URLSearchParams(location.search).get('classic')==='1'||window.LV_TWA) return '';
+  if(!page||new URLSearchParams(location.search).get('classic')==='1') return '';
   return page;
 }
 function showApp(){

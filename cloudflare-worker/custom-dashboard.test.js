@@ -67,3 +67,10 @@ test('the signed-in client record carries the D1 choice over the NocoDB value', 
     assert.equal(me.data.client.custom_dashboard, 'flight-crm');
   });
 });
+
+test('an older Admin page sending custom_dashboard in the NocoDB PATCH still lands in D1', async ()=>{
+  await run({203:{Id:203, client_name:'Zamra Travels'}}, async ({db, call, admin})=>{
+    await call(`/admin/nocodb/api/v2/tables/${CLIENTS}/records`, {method:'PATCH', token:admin, body:{Id:203, custom_dashboard:'flight-crm', client_name:'Zamra Travels'}});
+    assert.equal(db.prepare(`SELECT custom_dashboard FROM client_dashboards WHERE client_id=203`).get()?.custom_dashboard, 'flight-crm');
+  });
+});
