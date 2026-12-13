@@ -1,4 +1,4 @@
-import {cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll,cmQueueWrite,cmPending,cmPendingRaw,cmPendingIds,cmClearPending,cmPendingFailed,cmRowsMentioning,cmCreateLocal,cmIsPendingCreate,cmPendingCreates,cmCreateDone,cmCreateFailed,cmMetaGet,cmMetaSet} from './clients-d1.js';
+import {cmOwn,cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll,cmQueueWrite,cmPending,cmPendingRaw,cmPendingIds,cmClearPending,cmPendingFailed,cmRowsMentioning,cmCreateLocal,cmIsPendingCreate,cmPendingCreates,cmCreateDone,cmCreateFailed,cmMetaGet,cmMetaSet} from './clients-d1.js';
 import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbox.js';
 import {bcjHandle,bcjRunDue,bcjVars,bcjFill} from './broadcast-jobs.js';
 import {ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure,ecCopyStep} from './ecom-d1.js';
@@ -1647,17 +1647,23 @@ async function getClientById(env, clientId){
 // NocoDB not answering (timeout, network error, 5xx) → the Worker's copy (clients-d1.js) instead;
 // a 4xx (e.g. no such client) is still "not found", exactly as before.
 async function getClientByIdFresh(env, clientId){
+  // D1 is the store: the Worker's copy answers first (with every save made in D1). NocoDB is only
+  // asked for a client the copy doesn't hold yet.
+  const d1=await cmGet(env, clientId);
+  if(d1?.Id){
+    // A save NocoDB's backup copy hasn't got yet: send it now (D1 already has it either way).
+    if(await cmPending(env, d1.Id)) await cmFlushPending(env, d1.Id).catch(()=>{});
+    await kvSetClient(env, d1);
+    return d1;
+  }
   if(!ncIsUnhealthy()){
     let r=null;
     try{ r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records/${clientId}`, {timeoutMs:NC_CLIENT_LOOKUP_MS}); }catch(e){}
     if(r?.ok){
       const data=await r.json().catch(()=>null);
       if(data?.Id){
-        await cmPut(env,data);
-        // A D1-first save NocoDB hasn't got yet: send it now, and serve the row with it either way.
-        const pend=await cmPending(env,data.Id);
-        const sent=pend?await cmFlushPending(env,data.Id):true;
-        const row=pend&&sent!=='refused'?{...data, ...pend, Id:data.Id}:data;
+        // Stored with D1's own saved fields laid over NocoDB's row.
+        const row=await cmPut(env,data)||data;
         await kvSetClient(env,row);
         return row;
       }
@@ -1684,12 +1690,13 @@ export async function findClientBySecret(env,secret){
     if(c) return c;
     // cached id points to a deleted/changed row — fall through to live query
   }
-  // NocoDB not answering → the Worker's copy, so inbound messages still find their client.
-  let c=null, failed=ncIsUnhealthy();
+  // D1 is the store: the Worker's copy first; NocoDB only for a client the copy doesn't hold yet.
+  let c=await cmBySecret(env,secret), failed=ncIsUnhealthy();
+  if(c){ await kvSetClientIdBySecret(env,secret,c.Id); await kvSetClient(env,c); return c; }
   if(!failed){
     try{
       const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records?where=(engine_webhook_secret,eq,${encodeURIComponent(secret)})&limit=1`, {timeoutMs:NC_CLIENT_LOOKUP_MS});
-      if(r.ok){ c=(await r.json().catch(()=>({})))?.list?.[0]||null; if(c) await cmPut(env,c); }
+      if(r.ok){ c=(await r.json().catch(()=>({})))?.list?.[0]||null; if(c) c=await cmPut(env,c)||c; }
       else if(r.status>=500) failed=true;
     }catch(e){ failed=true; }
   }
@@ -1707,6 +1714,8 @@ async function cmAfterClientWrite(env, upstreamPath, method, body){
     if(String(method).toUpperCase()!=='PATCH' || !String(upstreamPath).startsWith(`api/v2/tables/${CLIENTS_TABLE}/records`)) return;
     const rows=[].concat(JSON.parse(body||'null')).filter(x=>x&&x.Id);
     for(const row of rows){
+      const {Id:_id, ...fields}=row;
+      await cmOwn(env, row.Id, fields).catch(()=>{});
       await cmMerge(env, row.Id, row);
       await kvDelClient(env, row.Id);
     }
@@ -1743,6 +1752,8 @@ async function getClientByAuthentikEmail(env, email){
     if(copy){ console.warn('[clients-mirror] login client', copy.Id, 'served from the Worker copy (NocoDB unavailable:', why+')'); return copy; }
     throw new Error('Account lookup unavailable — NocoDB is not answering ('+why+')');
   };
+  // D1 is the store: the Worker's copy first (owner email, then an exact team_emails entry).
+  { const d1=await cmByEmail(env, email); if(d1?.Id){ if(await cmPending(env, d1.Id)) await cmFlushPending(env, d1.Id).catch(()=>{}); return d1; } }
   if(ncIsUnhealthy()) return fromCopy('recently timed out');
   let r;
   try{ r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records?where=(authentik_email,eq,${encodeURIComponent(email)})&limit=1`, {timeoutMs:NC_CLIENT_LOOKUP_MS}); }
@@ -1750,7 +1761,7 @@ async function getClientByAuthentikEmail(env, email){
   if(r.status>=500) return fromCopy('HTTP '+r.status);
   if(!r.ok) return null;
   const data=await r.json();
-  if(data?.list?.[0]){ await cmPut(env, data.list[0]); return data.list[0]; }
+  if(data?.list?.[0]) return await cmPut(env, data.list[0])||data.list[0];
 
   // Multi-user support: team_emails is a comma-separated list of additional Authentik emails
   // that log into the same CLIENTS row with full access (no separate invite flow — the owner
@@ -1767,7 +1778,7 @@ async function getClientByAuthentikEmail(env, email){
   const data2=await r2.json().catch(()=>({}));
   const wanted=email.toLowerCase();
   const hit=(data2?.list||[]).find(row=>(row.team_emails||'').split(',').map(e=>e.trim().toLowerCase()).includes(wanted))||null;
-  if(hit){ await cmPut(env, hit); return hit; }
+  if(hit) return await cmPut(env, hit)||hit;
   // Not in NocoDB yet, but added D1-first (User Management while NocoDB was down) and still queued.
   const copy=await cmByEmail(env, email);
   if(copy?.Id && await cmIsPendingCreate(env, copy.Id)) return copy;   // signed up in D1, copy to NocoDB pending
@@ -1888,10 +1899,11 @@ async function patchClientFieldsD1First(env, c, clientId, fields){
   if(!base) return patchClientFieldsNc(env, clientId, fields); // a partial row must never become the copy
   const queued=await cmQueueWrite(env, clientId, fields).catch(()=>false);
   if(!queued) return patchClientFieldsNc(env, clientId, fields);
+  // D1 owns the saved fields: NocoDB refusing its backup copy no longer undoes the save.
+  await cmOwn(env, clientId, fields).catch(()=>{});
   await cmPut(env, {...base, ...fields, Id:Number(clientId)});
   await kvDelClient(env, clientId);
-  const res=await cmFlushPending(env, clientId);
-  if(res==='refused') throw new Error('Failed to save client record: NocoDB refused the update');
+  await cmFlushPending(env, clientId);
   return {};
 }
 // The dashboard passthrough's Clients-row PATCH, D1 first. Returns a NocoDB-shaped Response, or
@@ -1903,11 +1915,14 @@ async function cmServeClientPatch(env, clientId, fields){
   const base=await cmGet(env, clientId);
   if(!base) return null;
   if(!await cmQueueWrite(env, clientId, fields).catch(()=>false)) return null;
+  // D1 is the store: the save is final here. NocoDB gets a backup copy; if it refuses (4xx) the
+  // save still stands and the dashboard gets 200 (x-nc-backup: refused), never NocoDB's error.
+  await cmOwn(env, clientId, fields).catch(()=>{});
   await cmPut(env, {...base, ...fields, Id:Number(clientId)});
   await kvDelClient(env, clientId);
   const res=await cmFlushPending(env, clientId, {keepResponse:true});
-  if(res?.response) return res.response;
-  return new Response(JSON.stringify([{Id:Number(clientId)}]), {status:200, headers:{'Content-Type':'application/json', 'x-store':'d1-pending'}});
+  const backup=res?.response?(res.response.ok?'ok':'refused'):'pending';
+  return new Response(JSON.stringify([{Id:Number(clientId)}]), {status:200, headers:{'Content-Type':'application/json', 'x-store':'d1', 'x-nc-backup':backup}});
 }
 // Sends one client's queued D1-first fields to NocoDB. true = NocoDB has them (or none queued);
 // false = not now (slow/down/429 — stays queued); 'refused' = NocoDB rejected them (4xx): the queue
@@ -1927,12 +1942,10 @@ async function cmFlushPending(env, clientId, {keepResponse=false}={}){
   if(transient){ await cmPendingFailed(env, clientId, 'HTTP '+r.status); return false; }
   await cmClearPending(env, clientId, p.updated_at);
   if(!r.ok){
-    console.error('[clients-mirror] NocoDB refused a D1-first save for client', clientId, 'HTTP', r.status, Object.keys(fields).join(','));
-    await kvDelClient(env, clientId);
-    try{
-      const fr=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records/${clientId}`, {timeoutMs:NC_CLIENT_LOOKUP_MS});
-      if(fr.ok){ const row=await fr.json().catch(()=>null); if(row?.Id) await cmPut(env, row); }
-    }catch(e){}
+    // D1 is the store: the save stays in D1 (clients_d1_owned); only NocoDB's backup copy is missing it.
+    const why=(await r.clone().text().catch(()=>'')).slice(0, 300);
+    console.error('[clients-mirror] NocoDB refused the backup copy of a save for client', clientId, 'HTTP', r.status, Object.keys(fields).join(','), why);
+    await reportOpsError(env, 'NocoDB refused the backup copy of a client save (kept in D1)', new Error(`HTTP ${r.status} ${why}`), {clientId, fields:Object.keys(fields).join(',')}).catch(()=>{});
     return keepResponse?{response:r}:'refused';
   }
   return keepResponse?{response:r}:true;
@@ -1954,6 +1967,7 @@ async function patchClientFieldsNc(env, clientId, fields){
   if(!r.ok) throw new Error('Failed to save client record: HTTP '+r.status);
   // A D1-first save still queued for this client must not later overwrite this newer value.
   if(await cmPending(env, clientId)) await cmQueueWrite(env, clientId, fields).catch(()=>{});
+  await cmOwn(env, clientId, fields).catch(()=>{});
   await cmMerge(env, clientId, fields);
   await kvDelClient(env,clientId);
   return r.json().catch(()=>({}));
@@ -3956,6 +3970,12 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
   }
   const singleClientRecord=upstreamPath.match(new RegExp(`tables/${CLIENTS_TABLE}/records/(\\d+)$`));
   if(singleClientRecord && singleClientRecord[1]!==payload.cid) return json({error:'client_id mismatch'}, 403);
+  // D1 is the store for the client row: the dashboard's own-row read (Settings load, the save's
+  // merge base and its read-back check) is answered from the Worker's copy, not NocoDB.
+  if(singleClientRecord && request.method==='GET'){
+    const d1=await getClientByIdFresh(env, payload.cid).catch(()=>null);
+    if(d1?.Id) return new Response(JSON.stringify(d1), {status:200, headers:{'Content-Type':'application/json', 'x-store':'d1'}});
+  }
 
   const method=request.method;
   const hasBody=!['GET','HEAD'].includes(method);
@@ -14250,6 +14270,7 @@ const BILLING_PORTAL_DEPS={
   // Straight from NocoDB, then re-cached: a KV delete can take a while to show at the edge, so the
   // page's next read could otherwise still get the pre-link record and show "no plan".
   freshClient:async (env, clientId)=>{
+    { const d1=await cmGet(env, clientId); if(d1?.Id){ await kvSetClient(env, d1); return d1; } }
     const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records/${clientId}`);
     if(!r.ok) return null;
     const data=await r.json().catch(()=>null);
@@ -23594,8 +23615,8 @@ async function engineAssignLeadOwner(env, c, clientId, leadBody, state, isNewLea
       // hand consecutive leads to the same rep — read the live pointer straight from NocoDB.
       let live=routing;
       try{
-        const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records/${clientId}`);
-        if(r.ok){ const fresh=await r.json(); live=JSON.parse(fresh?.lead_routing||'{}')||routing; }
+        const fresh=await getClientByIdFresh(env, clientId);
+        if(fresh) live=JSON.parse(fresh?.lead_routing||'{}')||routing;
       }catch(e){}
       const idx=(Number(live.rrIndex)||0)%pool.length;
       leadBody.Owner=pool[idx];
@@ -54478,7 +54499,7 @@ async function handleReInit(request, env){
   await ensureRealEstateClientFields(env);
   // Issue a webhook secret the first time the module is opened, so the "🔌 Lead Capture" tab has
   // something to show immediately instead of a chicken-and-egg "generate a secret" extra step.
-  const client=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records/${payload.cid}`).then(r=>r.json()).catch(()=>null);
+  const client=await getClientByIdFresh(env, payload.cid).catch(()=>null);
   if(client && !client.re_webhook_secret){
     const secret=crypto.randomUUID().replace(/-/g,'');
     await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'PATCH', body:{Id:Number(payload.cid), re_webhook_secret:secret}});
@@ -54547,7 +54568,7 @@ async function reProcessNewLead(env, clientId, fields){
     const data=await r.json().catch(()=>({list:[]}));
     existing=(data.list||[]).find(l=>normalizePhone(l.Phone)===phone10)||null;
   }
-  const clientRes=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records/${clientId}`).then(r=>r.json()).catch(()=>({}));
+  const clientRes=await getClientByIdFresh(env, clientId).catch(()=>null)||{};
   let routingRules=[]; try{ routingRules=JSON.parse(clientRes.re_agent_routing_json||'[]'); }catch(e){}
   let rrState={}; try{ rrState=JSON.parse(clientRes.re_rr_state_json||'{}'); }catch(e){}
 
@@ -54601,7 +54622,7 @@ async function handleReLeadWebhook(request, env){
   const clientId=url.searchParams.get('client_id');
   const secret=url.searchParams.get('secret');
   if(!clientId||!secret) return json({error:'client_id and secret are required'}, 400);
-  const client=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records/${clientId}`).then(r=>r.json()).catch(()=>null);
+  const client=await getClientByIdFresh(env, clientId).catch(()=>null);
   if(!client||!client.re_webhook_secret||client.re_webhook_secret!==secret) return json({error:'Invalid client_id/secret'}, 401);
   const body=await request.json().catch(()=>({}));
   if(!body.phone && !body.Phone) return json({error:'phone is required'}, 400);
@@ -54656,7 +54677,7 @@ async function handleReAssignLead(request, env){
   if(!payload) return json({error:'Invalid or expired session'}, 401);
   const body=await request.json().catch(()=>({}));
   if(!body.lead_id) return json({error:'lead_id required'}, 400);
-  const client=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records/${payload.cid}`).then(r=>r.json()).catch(()=>({}));
+  const client=await getClientByIdFresh(env, payload.cid).catch(()=>null)||{};
   let routingRules=[]; try{ routingRules=JSON.parse(client.re_agent_routing_json||'[]'); }catch(e){}
   let rrState={}; try{ rrState=JSON.parse(client.re_rr_state_json||'{}'); }catch(e){}
   const {agent, rrState:newRrState}=pickRoundRobinAgent(routingRules, rrState, {zone:body.zone, project:body.project, language:body.language}, presentStaffEmails(client));
