@@ -414,3 +414,16 @@ test('Custom dashboard saves to D1 through its own route (even when the NocoDB s
   await page.locator('#card-1 .btn-edit[data-id]').click();
   await expect(page.locator('#e-custom-dashboard')).toHaveValue('flight-crm');
 });
+
+test('Custom dashboard shown from D1\'s copy of the client but never saved to D1 is sent on the next save', async ({ page }) => {
+  const prev = CLIENTS[0].custom_dashboard;
+  CLIENTS[0].custom_dashboard = 'flight-crm';
+  try {
+    const calls = await login(page, (p, body) => (p === '/admin/custom-dashboard' && !body ? { json: { dashboards: [] } } : null));
+    await page.locator('#card-1 .btn-edit[data-id]').click();
+    await expect(page.locator('#e-custom-dashboard')).toHaveValue('flight-crm');
+    await page.locator('#btn-save-modal').click();
+    await expect(page.locator('#save-status')).toContainText('Saved');
+    expect(calls.find((c) => c.path === '/admin/custom-dashboard' && c.body)?.body).toMatchObject({ custom_dashboard: 'flight-crm' });
+  } finally { CLIENTS[0].custom_dashboard = prev; }
+});

@@ -254,7 +254,10 @@ async function loadClients() {
     loadAiOverview();
     for (const m of modules || []) { const c = list.find(x => x.Id == m.client_id); if (c) c.accounting_enabled = m.accounting_enabled; }
     const { dashboards } = await dashReq;
-    for (const d of dashboards || []) { const c = list.find(x => x.Id == d.client_id); if (c) c.custom_dashboard = d.custom_dashboard; }
+    // What the dashboard really uses: the D1 choice. A value only in D1's copy of the client (an older
+    // save NocoDB dropped) shows in the form but isn't saved yet — _dash_saved tells the save to send it.
+    for (const c of list) c._dash_saved = null;
+    for (const d of dashboards || []) { const c = list.find(x => x.Id == d.client_id); if (c) { c.custom_dashboard = d.custom_dashboard; c._dash_saved = d.custom_dashboard; } }
     allClients = list;
     countBadge.textContent = `${allClients.length} client${allClients.length !== 1 ? 's' : ''}`;
     renderClientsView();
@@ -1319,7 +1322,7 @@ document.getElementById('btn-save-modal').addEventListener('click', async () => 
 
   // Custom dashboard (flight-crm.html) is saved in D1 through its own route, after the NocoDB save.
   const customDash = document.getElementById('e-custom-dashboard').value;
-  const customDashChanged = customDash !== (cur.custom_dashboard || '');
+  const customDashChanged = customDash !== (cur._dash_saved == null ? '' : cur._dash_saved);
 
   // The primary WhatsApp inbox is changed in the client's Settings → Channels ("Make primary"); a
   // list loaded before that change must not write the old one back when another field is saved.
@@ -1336,7 +1339,7 @@ document.getElementById('btn-save-modal').addEventListener('click', async () => 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error('Custom dashboard: ' + (data.error || `HTTP ${res.status}`));
       const c = allClients.find(x => x.Id == editingId);
-      if (c) c.custom_dashboard = customDash;
+      if (c) { c.custom_dashboard = customDash; c._dash_saved = customDash; }
     }
     await apiPatch(`${cfg.base}/api/v2/tables/${cfg.clients}/records`, cfg.token, patch);
     // CEO Bot flag goes through its own admin route (creates the column on first use) and only

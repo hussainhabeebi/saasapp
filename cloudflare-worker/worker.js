@@ -2259,6 +2259,13 @@ async function safeClientWithDashboard(env, rec){
   const out=safeClient(rec);
   const d=await customDashboardFor(env, rec?.Id);
   if(d!==null) out.custom_dashboard=d;
+  else if(!String(out.custom_dashboard||'').trim()){
+    // Saved before client_dashboards existed: an Admin save NocoDB dropped still reached D1's copy
+    // of the client (clients_mirror), and Admin shows it from there — use it rather than lose it.
+    const m=await cmGet(env, rec?.Id).catch(()=>null);
+    const v=String(m?.custom_dashboard||'').trim();
+    if(v && CUSTOM_DASHBOARD_VALUES.has(v)) out.custom_dashboard=v;
+  }
   return out;
 }
 // POST /admin/custom-dashboard {client_id, custom_dashboard: '' | 'flight-crm'}
