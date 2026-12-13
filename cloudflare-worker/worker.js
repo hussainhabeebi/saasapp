@@ -2292,11 +2292,16 @@ async function handleAdminNocodbPassthrough(request, env, upstreamPath){
   }
   // NocoDB down or busy: the Clients list comes from D1's copy of every client (the same copy the
   // bot and sign-in use), marked from_copy so Admin can say so. Edits still need NocoDB.
-  if(!r.ok && (r.status>=500 || r.status===429) && method==='GET'){
+  // A 400 on the plain Clients list (a broken/renamed column, a bad view or field in NocoDB) used
+  // to blank Admin → Clients with "HTTP 400"; it gets the same copy, with NocoDB's own reason.
+  if(!r.ok && (r.status>=500 || r.status===429 || r.status===400) && method==='GET'){
     const copy=await clientsListFromCopy(env, `${upstreamPath}${qs?'?'+qs:''}`).catch(()=>null);
     if(copy){
       const d=await copy.json();
-      return json({...d, from_copy:true, nocodb_status:r.status});
+      let reason='';
+      try{ const e=await r.clone().json(); reason=String(e?.msg||e?.message||e?.error||'').slice(0, 300); }catch(e){}
+      if(r.status===400) console.error('[admin clients] NocoDB 400 on', upstreamPath, qs, reason);
+      return json({...d, from_copy:true, nocodb_status:r.status, nocodb_error:reason});
     }
   }
   // Admin edits always go to NocoDB; ⚡ Fast Leads clients get the change mirrored into D1.
