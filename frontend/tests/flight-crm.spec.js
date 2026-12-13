@@ -256,3 +256,27 @@ test('offline: opens from the device copy, with the chat saved on this device', 
   await expect(page.locator('#thread')).toContainText('Need ticket Calicut to Jeddah');
   await expect(page.locator('#drTop')).toContainText('Mohammed');
 });
+
+test('left menu folds to an icon rail on Leads / Inbox and stays full on the Dashboard; ☰ keeps it open', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 800 });
+  await boot(page, { clientExtra: { ta_enabled: 'Yes' } });
+  const aside = page.locator('aside');
+  await expect(page.locator('#app')).not.toHaveClass(/mini/);
+  await page.click('#sideNav [data-page="leads"]');
+  await expect(page.locator('#app')).toHaveClass(/mini/);
+  await page.mouse.move(900, 400);
+  await expect.poll(async () => (await aside.boundingBox()).width).toBeLessThan(80);
+  await page.click('#sideNav [data-page="inbox"]');                  // still usable as a rail
+  await expect(page.locator('#app')).toHaveClass(/mini/);
+  await page.mouse.move(900, 400); await page.hover('aside');        // resting on the rail opens it over the page
+  await expect.poll(async () => (await aside.boundingBox()).width).toBeGreaterThan(200);
+  await page.click('#sideNav [data-page="dashboard"]');
+  await expect(page.locator('#app')).not.toHaveClass(/mini/);
+  await page.click('#sideNav [data-page="leads"]');
+  await page.click('#btnMenu');                                       // keep it open
+  await expect(page.locator('#app')).not.toHaveClass(/mini/);
+  await page.click('#sideNav [data-page="pipeline"]');
+  await expect(page.locator('#app')).not.toHaveClass(/mini/);
+  await page.click('#btnMenu');                                       // back to auto
+  await expect(page.locator('#app')).toHaveClass(/mini/);
+});

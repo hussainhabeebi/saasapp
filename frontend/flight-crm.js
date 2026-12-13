@@ -404,10 +404,25 @@ function tint(h,p){ return rgbHex(hexToRgb(h).map(v=>v+(255-v)*p)); }
 
 /* ═════════ Navigation & wiring ═════════ */
 const TITLES={dashboard:'Dashboard',leads:'Leads',pipeline:'Pipeline',followups:'Follow-ups',reports:'Reports',settings:'Settings'};
+// The left menu is full on the Dashboard and folds to an icon rail on every other page (more room
+// for the leads table, the inbox and the modules); hovering the rail opens it over the page.
+// ☰ keeps it open (or folded) everywhere: the choice is remembered on this device.
+let _menuPin=localStorage.getItem('fc_menu_pin')||'';   // '' auto · 'open' · 'mini'
+function setMenu(){ $('app').classList.toggle('mini',_menuPin==='mini'||(_menuPin!=='open'&&page!=='dashboard')); peek(false); }
+// Opens a moment after the pointer rests on the rail; picking a page folds it again at once.
+let _peekT=null;
+function peek(on){ clearTimeout(_peekT); const a=document.querySelector('aside'); if(!on) return a.classList.remove('peek'); _peekT=setTimeout(()=>a.classList.add('peek'),150); }
+function toggleMenu(){
+  const mini=$('app').classList.contains('mini');
+  _menuPin=mini?'open':(page==='dashboard'?'mini':'');   // folding on a working page = back to auto
+  localStorage.setItem('fc_menu_pin',_menuPin); setMenu();
+  if(!mini) document.activeElement?.blur();
+}
 function go(p,opts={}){
   if(MODULES[p]&&!moduleOn(p)) p='dashboard';
   page=p;
   const mod=MODULES[p];
+  setMenu();
   $('content').classList.toggle('framed',!!mod);
   if(!mod) Object.values(_frames).forEach(f=>{ if(f.dataset.stale) reloadFrame(f); });
   document.querySelectorAll('.page').forEach(s=>s.classList.toggle('active',s.id===(mod?'page-frame':'page-'+p)));
@@ -421,6 +436,10 @@ function go(p,opts={}){
 }
 function wire(){
   document.addEventListener('click',ev=>{ const b=ev.target.closest('[data-page]'); if(b&&!b.closest('#frames')){ go(b.dataset.page); } });
+  $('btnMenu').onclick=toggleMenu;
+  const side=document.querySelector('aside');
+  side.addEventListener('mouseenter',()=>{ if($('app').classList.contains('mini')) peek(true); });
+  side.addEventListener('mouseleave',()=>peek(false));
   $('btnMore').onclick=()=>{ buildMore(); $('moreSheet').classList.remove('hidden'); };
   $('moreClose').onclick=()=>$('moreSheet').classList.add('hidden');
   $('moreSheet').onclick=ev=>{ if(ev.target.id==='moreSheet') $('moreSheet').classList.add('hidden'); };
@@ -467,7 +486,7 @@ function render(){
   const rows=allRows();
   $('cntLeads').textContent=rows.filter(r=>!isClosed(r.e.status)).length;
   const due=myDue().length;
-  $('cntFu').textContent=due; $('bellDot').textContent=due; $('bellDot').classList.toggle('hidden',!due);
+  $('cntFu').textContent=due; $('cntFu').toggleAttribute('data-z',!due); $('bellDot').textContent=due; $('bellDot').classList.toggle('hidden',!due);
   if(page==='dashboard') renderDashboard(rows);
   else if(page==='leads') renderLeads(rows);
   else if(page==='pipeline') renderPipeline(rows);
@@ -1341,7 +1360,7 @@ const _navShut=new Set(JSON.parse(localStorage.getItem('fc_nav_shut')||'["Catalo
 function buildNav(){
   const item=p=>{ const m=MODULES[p]; const lbl=m?m.label:TITLES[p]; const ic=m?m.icon:CRM_ICONS[p];
     const cnt=p==='leads'?'<span class="cnt" id="cntLeads">0</span>':p==='followups'?'<span class="cnt" id="cntFu">0</span>':'';
-    return `<button data-page="${p}" ${p==='settings'?'id="navSettings"':''} class="${p===page?'active':''}"><span class="ic">${ic}</span>${esc(lbl)}${cnt}</button>`; };
+    return `<button data-page="${p}" title="${esc(lbl)}" ${p==='settings'?'id="navSettings"':''} class="${p===page?'active':''}"><span class="ic">${ic}</span>${esc(lbl)}${cnt}</button>`; };
   $('sideNav').innerHTML=NAV.map(([g,items])=>{ const on=items.filter(pageOn); if(!on.length) return '';
     return g?`<div class="grp ${_navShut.has(g)?'shut':''}" data-grp="${esc(g)}">${esc(g)}</div><div class="grp-b">${on.map(item).join('')}</div>`:`<div class="grp-b">${on.map(item).join('')}</div>`; }).join('');
   $('sideNav').querySelectorAll('[data-grp]').forEach(h=>h.onclick=()=>{ const g=h.dataset.grp; h.classList.toggle('shut'); h.classList.contains('shut')?_navShut.add(g):_navShut.delete(g); localStorage.setItem('fc_nav_shut',JSON.stringify([..._navShut])); });
