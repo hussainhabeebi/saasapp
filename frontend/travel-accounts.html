@@ -247,7 +247,7 @@ async function openTrip(id){
   const box=(l,v,cls)=>`<div class="stat ${cls||''}"><div class="l">${l}</div><div class="v" style="font-size:18px">${v}</div></div>`;
   openModal(`<div class="mh"><h3>${esc(t.name||'Trip #'+t.trip_id)} · ${esc(t.package||'')}</h3>${statusPill(t.status)}${closed?'<span class="pill m">closed</span>':''}<button class="btn sm" onclick="closeModal()">✕</button></div>
   <div class="mb">
-    <div class="muted" style="font-size:12.5px;margin-bottom:10px">${t.depart_date?`Travels ${fdate(t.depart_date)}${t.return_date?' → '+fdate(t.return_date):''} · `:''}${t.pax} pax · ${esc(t.phone||'no mobile')}${t.assigned_to?' · '+esc(t.assigned_to):''}${t.invoice_no?` · Invoice <b class="mono">${esc(t.invoice_no)}</b>`:''}</div>
+    <div class="muted" style="font-size:12.5px;margin-bottom:10px">${t.depart_date?`Travels ${fdate(t.depart_date)}${t.return_date?' → '+fdate(t.return_date):''} · `:''}${t.pax} pax · ${esc(t.phone||'no mobile')}${t.assigned_to?' · '+esc(t.assigned_to):''}${t.invoice_no?` · Invoice <b class="mono">${esc(t.invoice_no)}</b>`:''}${T.invoice_link?.sent_at?` · <span title="${esc(T.invoice_link.sent_by||'')}">📲 sent ${fdate(T.invoice_link.sent_at)}${T.invoice_link.sent_via==='template'?' (template)':''}${Number(T.invoice_link.view_count)?` · opened ${T.invoice_link.view_count}×`:' · not opened yet'}</span>`:''}</div>
     <div class="grid">${s.cancelled?box('Kept (cancelled)',money(s.kept),'warn'):box('Sales',money(s.sales))}${box('Costs',money(s.costs))}${box('Profit',money(s.profit),s.profit<0?'bad':'good')}${box('Received',money(s.received))}${box('Balance due',money(s.balance),s.balance>0?'warn':'')}</div>
     ${T.min_margin_pct&&s.recorded&&!s.cancelled&&s.sales>0&&s.margin_pct<T.min_margin_pct?`<div class="box" style="border-color:#FCD34D;background:var(--amber-soft)">⚠️ Margin <b>${s.margin_pct}%</b> is below your minimum of ${T.min_margin_pct}%.</div>`:''}
     ${T.wallet>0?`<div class="box row" style="background:var(--green-soft);border-color:#6EE7B7"><span>💳 This customer has <b>${money(T.wallet)}</b> credit from a cancelled trip.</span><span class="sp"></span>${!closed&&can('receipts')&&s.balance>0?`<button class="btn sm" onclick="useCredit()">Use it on this trip</button>`:''}</div>`:''}
@@ -270,7 +270,7 @@ async function openTrip(id){
       <table>${T.audit.map(a=>`<tr><td class="muted" style="white-space:nowrap;font-size:12px">${fdt(a.at)}</td><td style="font-size:12.5px"><b>${esc(cap(a.action))}</b> ${esc(a.detail)} <span class="muted">— ${esc(a.by)}</span></td></tr>`).join('')||'<tr><td class="muted">No changes yet</td></tr>'}</table>
     </details>
   </div>
-  <div class="mf">${s.sales>0?`<button class="btn" onclick="printInvoice()">🖨️ ${t.invoice_no?'Invoice':'Issue invoice'}</button>`:''}${s.balance>0&&t.phone?`<button class="btn" onclick="remindOne()">💬 Remind balance</button>`:''}${T.pay_link?`<button class="btn" onclick="sendPayLink()">🔗 Payment link</button>`:''}
+  <div class="mf">${s.sales>0?`<button class="btn" onclick="printInvoice()">🖨️ ${t.invoice_no?'Invoice':'Issue invoice'}</button>`:''}${s.sales>0&&t.phone&&can('sale_lines')?`<button class="btn" id="invWaBtn" onclick="sendInvoiceWa()" title="Sends the invoice link from your WhatsApp Business number — works inside and after the 24-hour window">📲 Invoice on WhatsApp</button>`:''}${s.balance>0&&t.phone?`<button class="btn" onclick="remindOne()">💬 Remind balance</button>`:''}${T.pay_link?`<button class="btn" onclick="sendPayLink()">🔗 Payment link</button>`:''}
     ${closed?(can('reopen_trip')?'<button class="btn" onclick="tripClose(false)">Reopen</button>':''):(can('close_trip')?'<button class="btn" onclick="tripClose(true)">🔒 Close trip</button>':'')}</div>`);
   if(!closed) addKind(document.querySelector('#addSeg button')?.dataset.k||'receipt');
 }
@@ -385,6 +385,21 @@ async function printInvoice(){
     <table><tr><th>Description</th><th class="n">Amount (${esc(cur())})</th></tr>${sale.map(l=>`<tr><td>${esc(cap(l.product))}${l.description?' — '+esc(l.description):''}${l.list_amount>l.amount?` <small>(discount ${num(l.list_amount-l.amount)})</small>`:''}</td><td class="n">${num(l.amount)}</td></tr>`).join('')}
     <tr class="tot"><td>Total${s.vat?` (incl. ${esc(S.me.settings?.vat_name||'VAT')} ${num(s.vat)})`:''}</td><td class="n">${num(s.sales)}</td></tr><tr><td>Received</td><td class="n">${num(s.received)}</td></tr><tr class="tot"><td>Balance due</td><td class="n">${num(s.balance)}</td></tr></table>`);
   S.cache={};
+}
+/* 📲 Invoice on WhatsApp: the worker sends the invoice link (approved template — works inside and after the
+   24-hour window — or a normal message inside it). When it can't (no Business API, template not approved
+   yet and the window closed), the message opens in the agent's own WhatsApp instead. */
+async function sendInvoiceWa(){
+  const t=T.trip, b=$('invWaBtn'); if(b){ b.disabled=true; b.textContent='📲 Sending…'; }
+  let r; try{ r=await api('POST','/travel-acc/trip/invoice/whatsapp',{id:t.trip_id}); }
+  catch(e){ if(b){ b.disabled=false; b.textContent='📲 Invoice on WhatsApp'; } return toast(e.message); }
+  S.cache={};
+  if(r.ok){ toast(`Invoice ${r.invoice_no} sent on WhatsApp${r.via==='template'?' (template)':''}`); return openTrip(t.trip_id); }
+  if(b){ b.disabled=false; b.textContent='📲 Invoice on WhatsApp'; }
+  t.invoice_no=r.invoice_no||t.invoice_no; t.invoice_date=r.invoice_date||t.invoice_date;
+  if(r.note) toast(r.note);
+  TK.message([{name:t.name,phone:r.phone||t.phone}],r.text||'',{title:'Send the invoice from your WhatsApp'});
+  try{ r.link&&navigator.clipboard?.writeText(r.link); }catch(e){}
 }
 function printReceipt(id){
   const m=T.money.find(x=>x.id===id), t=T.trip, s=T.summary;
