@@ -83,7 +83,8 @@ import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnab
 import {plPark,plParkMessage,plDrain,plPendingCount,plPeek} from './pending-leads.js';
 import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLatest} from './nc-read-copy.js';
 import {travelSearch} from './travel-search.js';
-import {handleTravelAccounts,tfRunDaily,tfSetupBooks} from './travel-accounts-routes.js';
+import {handleTravelAccounts,tfRunDaily,tfSetupBooks,tfInvoicePublic} from './travel-accounts-routes.js';
+import {WA_WINDOW_MS,waInvoiceParams,waInvoiceText,waInvoiceMessage,waInvoiceTemplateState,waInvoiceTemplateNote} from './wa-invoice-template.js';
 import {tfChatScan,TF_CHAT_AI_PROMPT} from './travel-accounts-chat.js';
 import {tfLoadSettings as tfLoadSettingsForScan} from './travel-accounts.js';
 import {tiHandleRoute,tiSyncAllTravelClients} from './travel-insights-routes.js';
@@ -5858,6 +5859,11 @@ async function handleQuoteSend(request, env){
   const conv_id=form.get('conv_id'), caption=form.get('caption')||'', file=form.get('file');
   if(!conv_id||!file) return json({error:'conv_id and file required'}, 400);
   const c=await getClientById(env, payload.cid);
+  // Dashboard → Invoice: after the customer's 24-hour window it goes as the account's one invoice template.
+  if(form.get('doc_kind')==='invoice'){
+    const out=await quoteInvoiceViaTemplate(request, env, c, payload, form, file);
+    if(out) return out;
+  }
   if(!c?.chatwoot_base||!c?.chatwoot_account_id||!c?.chatwoot_token) return json({error:'Chatwoot is not configured for this account.'}, 400);
   const access=await chatSendCheckAndClaim(env, c, payload, {leadId:form.get('lead_id'), convId:conv_id});
   if(!access.ok) return json({error:access.error}, 403);
@@ -5877,6 +5883,51 @@ async function handleQuoteSend(request, env){
       attachment:{kind, type, name:file.name||'', size:file.size||0, url:att.data_url||att.file_url||'', ...(duration?{duration}:{}), ...(data?.id&&Number(data.id)?{cw_id:Number(data.id)}:{})}}, payload);
   }
   return json({ok:true, data, via:sent.via, ...(sent.fallback_reason?{fallback_reason:sent.fallback_reason}:{})});
+}
+// Dashboard → Quotation / Invoice, invoice mode (form: doc_kind=invoice, invoice_no, amount, customer, phone,
+// lead_ref). Inside the 24-hour window → null (the PDF goes into the chat as before; the invoice template is
+// created meanwhile, so it is approved by the time it's needed). Window closed → the PDF is kept in R2 behind
+// a private link (/inv/<token>) and the account's single invoice template (wa-invoice-template.js) goes
+// straight from the WhatsApp Business number — or a clear refusal while Meta hasn't approved it yet.
+async function quoteInvoiceViaTemplate(request, env, c, payload, form, file){
+  const cid=Number(payload.cid);
+  const creds=await resolveOrDetectMetaCredentials(env, c, cid, {}).catch(()=>null);
+  const tpl=await waInvoiceTemplateState(env, cid, creds, {create:true});
+  const phone=String(form.get('phone')||'').replace(/\D/g,'');
+  let leadId=Number(form.get('lead_ref'))||0, lastIn='';
+  if(leadId){ const r=await env.DB.prepare(`SELECT MAX(ts) AS at FROM lead_messages WHERE lead_id=? AND role='user'`).bind(leadId).first().catch(()=>null); lastIn=r?.at||''; }
+  else if(phone){ const ch=await TF_INVOICE_WA_DEPS.waChat(env, c, cid, phone).catch(()=>null); leadId=ch?.lead_id||0; lastIn=ch?.last_in||''; }
+  if(lastIn&&Date.now()-new Date(lastIn).getTime()<WA_WINDOW_MS) return null;
+  // No record of the customer writing: the approved template if there is one (valid any time), else the chat send as before.
+  if(!lastIn&&(!phone||tpl.status!=='APPROVED'||!creds?.wa_phone_id)) return null;
+  const closed="This customer's 24-hour WhatsApp window has closed, so the invoice must go as the WhatsApp invoice template. ";
+  if(!creds?.wa_phone_id||!creds?.wa_token) return json({error:closed+'Connect the WhatsApp Business API in Settings → Channels.', code:'NO_WABA'}, 400);
+  if(tpl.status!=='APPROVED') return json({error:closed+waInvoiceTemplateNote(tpl), code:'TEMPLATE_NOT_READY', template:tpl}, 409);
+  if(!phone) return json({error:closed+'This lead has no WhatsApp number.'}, 400);
+  if(!env.ECOM_CATEGORY_MEDIA) return json({error:closed+'File storage is not set up for invoice links.'}, 500);
+  const token=pcShareToken(), name=String(file.name||'Invoice.pdf').replace(/[^\w.-]/g,'_').slice(0,120);
+  await env.ECOM_CATEGORY_MEDIA.put(`invoices/${token}.pdf`, await file.arrayBuffer(), {httpMetadata:{contentType:'application/pdf'}, customMetadata:{name, client_id:String(cid)}});
+  const link=`${new URL(request.url).origin}/inv/${token}`;
+  const params=waInvoiceParams({name:form.get('customer'), invoice_no:form.get('invoice_no'), amount:form.get('amount'), link});
+  const r=await fetch(`https://graph.facebook.com/v18.0/${creds.wa_phone_id}/messages`, {method:'POST', headers:{Authorization:`Bearer ${creds.wa_token}`, 'Content-Type':'application/json'},
+    body:JSON.stringify({messaging_product:'whatsapp', to:phone, ...waInvoiceMessage(params)})});
+  const data=await r.json().catch(()=>({}));
+  if(!r.ok) return json({error:'WhatsApp template send failed: '+(data?.error?.error_user_msg||data?.error?.message||'HTTP '+r.status)}, 502);
+  const content=waInvoiceText(params);
+  await logWaTemplateSend(env, cid, 'invoice', {template:tpl.name, phone, leadId:leadId||null});
+  if(leadId) await chatsRecordOutgoing(env, cid, leadId, {content, attachment:chatsTemplateAttachment(tpl.name)}, payload).catch(()=>{});
+  return json({ok:true, via:'template', link, content, data});
+}
+// GET /inv/<token> — an invoice link: a stored invoice PDF (Dashboard invoices), else the live Trip Accounts invoice page.
+async function handleInvoicePublic(request, env, token){
+  if(/^[A-Za-z0-9]{16,40}$/.test(token)&&env.ECOM_CATEGORY_MEDIA){
+    const obj=await env.ECOM_CATEGORY_MEDIA.get(`invoices/${token}.pdf`).catch(()=>null);
+    if(obj){
+      const fname=String(obj.customMetadata?.name||'Invoice.pdf').replace(/[^\w.-]/g,'_');
+      return new Response(request.method==='HEAD'?null:obj.body, {headers:{'Content-Type':'application/pdf', 'Content-Disposition':`inline; filename="${fname}"`, 'Cache-Control':'private, max-age=300', 'X-Robots-Tag':'noindex', 'Referrer-Policy':'no-referrer'}});
+    }
+  }
+  return tfInvoicePublic(request, env, token, {getClient:getClientByIdD1First});
 }
 // A photo / document / voice note from Chats, with the same recovery as a text reply
 // (chatSendWithRecovery): the lead's Chatwoot conversation; if Chatwoot says it's gone, the
@@ -15912,6 +15963,22 @@ async function getClientByIdD1First(env, clientId){
   if(copy){ await kvSetClient(env,copy); return copy; }
   return getClientByIdFresh(env, clientId);
 }
+/* 🖨️ Trip Accounts → invoice on WhatsApp (travel-invoice-wa.js): Meta credentials, the customer's chat
+   (lead + latest inbound message, for the 24-hour window) and the Chats record of what was sent. */
+const TF_INVOICE_WA_DEPS={
+  metaCreds:(env,c,cid)=>resolveOrDetectMetaCredentials(env,c,cid,{}),
+  waChat:async(env,c,cid,phone)=>{
+    const tail=String(phone||'').replace(/\D/g,'').slice(-9); if(tail.length<7) return null;
+    const r=await ncFetch(env,`api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${encodeURIComponent(`(ClientId,eq,${Number(cid)})~and(Phone,like,%${tail})`)}&fields=Id,Phone&sort=-Id&limit=10`);
+    const list=(r.ok?(await r.json().catch(()=>({}))).list:null)||[];
+    const ids=list.filter(l=>String(l.Phone||'').replace(/\D/g,'').endsWith(tail)).map(l=>Number(l.Id)).filter(Boolean);
+    if(!ids.length) return null;
+    const row=await env.DB.prepare(`SELECT lead_id, MAX(ts) AS at FROM lead_messages WHERE lead_id IN (${ids.map(()=>'?').join(',')}) AND role='user' GROUP BY lead_id ORDER BY at DESC LIMIT 1`).bind(...ids).first().catch(()=>null);
+    return {lead_id:Number(row?.lead_id)||ids[0], last_in:row?.at||''};
+  },
+  recordChat:(env,cid,leadId,content,tplName)=>chatsRecordOutgoing(env,cid,leadId,{content,...(tplName?{attachment:chatsTemplateAttachment(tplName)}:{})}),
+  logTemplate:(env,cid,{template,phone,leadId})=>logWaTemplateSend(env,cid,'travel_invoice',{template,phone,leadId}),
+};
 const UO_DEPS={requireSession, getClientById:getClientByIdD1First, ensureClientColumns, patchClientFields, json, gemini:uoGeminiRead, waSend:uoWaSend};
 /* ── 🧳 Traveller Vault (traveller-vault-routes.js) — travellers on every chat, documents read from
    WhatsApp, checks, suggested profile updates. What it needs from this file: ── */
@@ -57944,7 +58011,7 @@ export default {
       }
       else if(url.pathname.startsWith('/travel-acc/')){
         // 💼 Travel Agency → Accounts: trip money, suppliers, reports, approvals (travel-accounts-routes.js).
-        res=await handleTravelAccounts(request, env, {requireSession, getClient:getClientByIdD1First, json, nccLatest, waSend:uoWaSend, aiExtract:tfChatAiExtract});
+        res=await handleTravelAccounts(request, env, {requireSession, getClient:getClientByIdD1First, json, nccLatest, waSend:uoWaSend, aiExtract:tfChatAiExtract, ...TF_INVOICE_WA_DEPS});
       }
       else if(url.pathname==='/live-travel/bootstrap' && request.method==='GET'){ res=await handleLtBootstrap(request, env); }
       else if(url.pathname==='/live-travel/suppliers' && request.method==='PATCH'){ res=await handleLtSuppliersUpdate(request, env); }
@@ -57992,6 +58059,8 @@ export default {
       else if(url.pathname==='/catalog/chat-proposal/send' && request.method==='POST'){ res=await handleCatalogChatProposalSend(request,env); }
       else if(url.pathname==='/catalog/proposal-template' && ['GET','POST'].includes(request.method)){ res=await handleCatalogProposalTemplate(request,env); }
       else if(url.pathname==='/catalog/settings' && ['GET','PUT'].includes(request.method)){ res=await handleCatalogSettings(request,env); }
+      // 🖨️ Trip Accounts invoice sent on WhatsApp: the customer's live invoice page (public, unguessable token).
+      else if(url.pathname.startsWith('/inv/') && ['GET','HEAD'].includes(request.method)){ res=await handleInvoicePublic(request, env, url.pathname.slice(5)); }
       else if(url.pathname.startsWith('/p/') && ['GET','HEAD'].includes(request.method)){ res=await handleProposalPublicPdf(request,env,url.pathname.slice(3)); }
       // 🎯 Closing Mode tracked payment link: notes the open, then redirects to Razorpay (public, unguessable token).
       else if(url.pathname.startsWith('/c/pay/') && request.method==='GET'){ res=await cmHandlePayRedirect(env, url.pathname.slice(7)); }

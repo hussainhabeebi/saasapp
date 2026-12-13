@@ -10,6 +10,9 @@
    POST /travel-acc/trip/meta {id, agent, branch}
    POST /travel-acc/trip/from-quote {id}     first sale + cost line from the trip's quoted prices
    POST /travel-acc/trip/invoice {id}        issue the next invoice number
+   POST /travel-acc/trip/invoice/whatsapp {id, window_closed?}  invoice link to the customer on WhatsApp
+                                             (approved template, or text inside the 24-hour window — travel-invoice-wa.js)
+   GET  /travel-acc/invoice-template?refresh=1   the invoice template's Meta status (created automatically)
    POST /travel-acc/trip/close | /reopen {id}
    POST /travel-acc/lines {...}  /lines/cancel {id, reason}
    POST /travel-acc/money {...}  /money/cancel {id, reason}
@@ -36,6 +39,7 @@ import {tfWallet,tfPlanFor,tfAgentCreditCheck,tfProReport,TF_PRO_REPORTS,tfPlanR
 import {tfProRoutes,tfPayWebhook,tfPayLink} from './travel-accounts-pro-routes.js';
 import {accLedgerEnsureSchema,getSettings,ensureCoa,ledgerSync} from './accounting-core.js';
 import {tfChatScan} from './travel-accounts-chat.js';
+import {tfInvoiceToken,tfInvoiceTemplateState,tfInvoiceTemplateNote,tfInvoiceWaSend,tfInvoiceLinkLookup,tfInvoicePageHtml,tfInvoiceEnsureSchema} from './travel-invoice-wa.js';
 
 const clip=(v,n=200)=>String(v??'').replace(/[\r\n]+/g,' ').trim().slice(0,n);
 const nowIso=()=>new Date().toISOString();
@@ -68,8 +72,32 @@ export async function tfSyncFromCopy(env,cid,c,nccLatest,{force=false}={}){
   }catch(e){ return 0; }
 }
 
+// The trip's invoice link: when it last went on WhatsApp, and how often the customer opened it.
+async function invoiceLinkInfo(env,cid,tripId){
+  try{ await tfInvoiceEnsureSchema(env); const r=await env.DB.prepare(`SELECT sent_at, sent_via, sent_by, view_count, last_viewed_at FROM tf_invoice_links WHERE client_id=? AND trip_id=?`).bind(cid,Number(tripId)).first(); return r||null; }catch(e){ return null; }
+}
+// GET /inv/<token> — public invoice page (see travel-invoice-wa.js). deps: getClient.
+export async function tfInvoicePublic(request,env,token,{getClient}){
+  const html=(b,status=200)=>new Response(request.method==='HEAD'?null:b,{status,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','X-Robots-Tag':'noindex','Referrer-Policy':'no-referrer'}});
+  const msg=t=>html(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><p style="font:15px Arial;margin:40px auto;max-width:480px;text-align:center">${t}</p>`,404);
+  try{
+    await tfEnsureSchema(env);
+    const row=await tfInvoiceLinkLookup(env,token,request.method==='GET'?request.headers.get('user-agent'):'WhatsApp');
+    if(!row) return msg('This invoice link is not valid.');
+    const cid=Number(row.client_id), id=Number(row.trip_id);
+    const t=await env.DB.prepare(`SELECT * FROM tf_trips WHERE client_id=? AND trip_id=?`).bind(cid,id).first();
+    if(!t||!t.invoice_no) return msg('This invoice is no longer available.');
+    const q=async sql=>((await env.DB.prepare(sql).bind(cid,id).all()).results)||[];
+    const [lines,money,settings,c,lhRow]=await Promise.all([q(`SELECT * FROM tf_lines WHERE client_id=? AND trip_id=?`),q(`SELECT * FROM tf_money WHERE client_id=? AND trip_id=?`),
+      tfLoadSettings(env,cid),getClient(env,cid).catch(()=>null),env.DB.prepare(`SELECT data_json FROM uo_letterheads WHERE client_id=?`).bind(cid).first().catch(()=>null)]);
+    const lhs=J(lhRow?.data_json,{}), lh=(lhs.list||[]).find(x=>x.id===lhs.default_id)||(lhs.list||[])[0]||null;
+    const s=tfTripSummary(t,lines,money,settings);
+    return html(tfInvoicePageHtml({t,lines,s,cur:tfCurrency(c,settings),agency:c?.client_name||c?.business_name||'',lh,vatName:settings.vat_name||'VAT'}));
+  }catch(e){ return html('Could not open this invoice right now.',500); }
+}
+
 export async function handleTravelAccounts(request,env,deps){
-  const {requireSession,getClient,json,nccLatest,waSend}=deps;
+  const {requireSession,getClient,json,nccLatest,waSend,metaCreds}=deps;
   const url=new URL(request.url), path=url.pathname, method=request.method, qp=k=>url.searchParams.get(k);
   try{
     // Payment-provider callback: no session — checked against the account's secret instead.
@@ -146,7 +174,8 @@ export async function handleTravelAccounts(request,env,deps){
       const blocks=data.blocks.filter(b=>b.status==='open').map(b=>({id:b.id, name:b.name, supplier_id:b.supplier_id, unit_cost:b.unit_cost}));
       return json({trip:t, lines, money, summary, audit:au, suppliers:sup, customer_key:key, lock_date:await lockDate(env,cid),
         plan:tfPlanFor(data,id,null,today), wallet:tfWallet(key,data).balance, files, blocks, agents:data.agents.filter(a=>Number(a.active)!==0).map(a=>a.name),
-        pay_link:settings.pay_link.template&&summary.balance>0.004?tfPayLink(settings,t,summary.balance):'', min_margin_pct:settings.min_margin_pct});
+        pay_link:settings.pay_link.template&&summary.balance>0.004?tfPayLink(settings,t,summary.balance):'', min_margin_pct:settings.min_margin_pct,
+        invoice_link:await invoiceLinkInfo(env,cid,id)});
     }
 
     if(path==='/travel-acc/trip/meta' && method==='POST'){
@@ -176,7 +205,33 @@ export async function handleTravelAccounts(request,env,deps){
       const no=await nextNo(env,cid,'invoice');
       await env.DB.prepare(`UPDATE tf_trips SET invoice_no=?, invoice_date=? WHERE client_id=? AND trip_id=? AND invoice_no=''`).bind(no,today,cid,t.trip_id).run();
       await audit(env,cid,t.trip_id,'trip',t.trip_id,'invoice',no,by);
+      // The WhatsApp invoice template is created in the WABA now, so it is approved by the time it's needed.
+      if(metaCreds){ const cr=await metaCreds(env,c,cid).catch(()=>null); if(cr) await tfInvoiceTemplateState(env,cid,cr,{create:true}); }
       const r=await getTrip(t.trip_id); return json({ok:true, invoice_no:r.invoice_no, invoice_date:r.invoice_date});
+    }
+
+    if(path==='/travel-acc/trip/invoice/whatsapp' && method==='POST'){
+      need('sale_lines'); let t=await getTrip(body.id);
+      const q=async sql=>((await env.DB.prepare(sql).bind(cid,t.trip_id).all()).results)||[];
+      let [lines,money]=await Promise.all([q(`SELECT * FROM tf_lines WHERE client_id=? AND trip_id=?`),q(`SELECT * FROM tf_money WHERE client_id=? AND trip_id=?`)]);
+      if(!lines.some(l=>l.kind==='sale'&&l.status==='active')) return json({error:'Add the sale first.'},400);
+      if(!t.invoice_no){
+        const no=await nextNo(env,cid,'invoice');
+        await env.DB.prepare(`UPDATE tf_trips SET invoice_no=?, invoice_date=? WHERE client_id=? AND trip_id=? AND invoice_no=''`).bind(no,today,cid,t.trip_id).run();
+        await audit(env,cid,t.trip_id,'trip',t.trip_id,'invoice',no,by); t=await getTrip(t.trip_id);
+      }
+      const s=tfTripSummary(t,lines,money,settings);
+      const link=`${url.origin}/inv/${await tfInvoiceToken(env,cid,t.trip_id,by)}`;
+      const out=await tfInvoiceWaSend(env,{c,cid,t,s,cur:currency,link,agency:c.client_name||c.business_name||'',by,force_window_closed:body.window_closed===true},
+        {metaCreds,chat:deps.waChat,record:deps.recordChat,logTemplate:deps.logTemplate});
+      if(out.ok) await audit(env,cid,t.trip_id,'trip',t.trip_id,'invoice_whatsapp',`${t.invoice_no} → ${out.phone} (${out.via==='template'?'WhatsApp template':'WhatsApp message'})`,by);
+      return json({...out, invoice_no:t.invoice_no, invoice_date:t.invoice_date});
+    }
+
+    if(path==='/travel-acc/invoice-template' && method==='GET'){
+      const cr=metaCreds?await metaCreds(env,c,cid).catch(()=>null):null;
+      const tpl=await tfInvoiceTemplateState(env,cid,cr,{create:true,force:qp('refresh')==='1'});
+      return json({template:tpl, note:tfInvoiceTemplateNote(tpl)});
     }
 
     if((path==='/travel-acc/trip/close'||path==='/travel-acc/trip/reopen') && method==='POST'){
