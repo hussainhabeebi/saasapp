@@ -2178,6 +2178,51 @@ export function safeClient(rec){
   return {...safe, meta_leadgen_connected:!!meta_leadgen_page_token, meta_capi_connected:!!meta_capi_token, wa_token_connected:!!wa_token, gsc_connected:!!gsc_refresh_token, gcal_connected:!!gcal_refresh_token, sarvam_api_key_configured:!!sarvam_api_key};
 }
 
+// Leadvyne Admin → Edit client → "Custom dashboard" lives in D1 (client_dashboards,
+// migrations/0152), not a NocoDB column: creating that column on first save could fail or be
+// refused by NocoDB, and the choice was then silently lost. A client with no D1 row keeps any
+// value the old NocoDB column still has.
+const CLIENT_DASHBOARDS_DDL=`CREATE TABLE IF NOT EXISTS client_dashboards (client_id INTEGER PRIMARY KEY, custom_dashboard TEXT NOT NULL DEFAULT '', updated_at TEXT, updated_by TEXT)`;
+const CUSTOM_DASHBOARD_VALUES=new Set(['', 'flight-crm']);
+const _clientDashboardsReady=new WeakMap();
+function ensureClientDashboards(env){
+  let p=_clientDashboardsReady.get(env.DB);
+  if(!p){ p=env.DB.prepare(CLIENT_DASHBOARDS_DDL).run().catch(e=>{ _clientDashboardsReady.delete(env.DB); throw e; }); _clientDashboardsReady.set(env.DB, p); }
+  return p;
+}
+async function customDashboardFor(env, clientId){
+  if(!env?.DB || !Number(clientId)) return null;
+  try{ const row=await env.DB.prepare(`SELECT custom_dashboard FROM client_dashboards WHERE client_id=?`).bind(Number(clientId)).first(); return row?String(row.custom_dashboard||''):null; }
+  catch(e){ return null; } // table not created yet
+}
+async function safeClientWithDashboard(env, rec){
+  const out=safeClient(rec);
+  const d=await customDashboardFor(env, rec?.Id);
+  if(d!==null) out.custom_dashboard=d;
+  return out;
+}
+// POST /admin/custom-dashboard {client_id, custom_dashboard: '' | 'flight-crm'}
+async function handleAdminCustomDashboardSet(request, env){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  const {client_id, custom_dashboard}=await request.json().catch(()=>({}));
+  const cid=Number(client_id), val=String(custom_dashboard||'').trim();
+  if(!cid) return json({error:'client_id required'}, 400);
+  if(!CUSTOM_DASHBOARD_VALUES.has(val)) return json({error:'Unknown dashboard: '+val}, 400);
+  if(!env.DB) return json({error:'Database not configured'}, 500);
+  await ensureClientDashboards(env);
+  await env.DB.prepare(`INSERT INTO client_dashboards (client_id, custom_dashboard, updated_at, updated_by) VALUES (?,?,?,'admin')
+    ON CONFLICT(client_id) DO UPDATE SET custom_dashboard=excluded.custom_dashboard, updated_at=excluded.updated_at, updated_by=excluded.updated_by`).bind(cid, val, new Date().toISOString()).run();
+  await kvDelClient(env, cid).catch(()=>{});
+  return json({ok:true, client_id:cid, custom_dashboard:val});
+}
+// GET /admin/custom-dashboard — every client's saved choice (Admin's client list and edit form).
+async function handleAdminCustomDashboardList(request, env){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  if(!env.DB) return json({dashboards:[]});
+  try{ const {results}=await env.DB.prepare(`SELECT client_id, custom_dashboard FROM client_dashboards`).all(); return json({dashboards:(results||[]).map(r=>({client_id:r.client_id, custom_dashboard:String(r.custom_dashboard||'')}))}); }
+  catch(e){ return json({dashboards:[]}); }
+}
+
 /* ── Session token: HMAC-signed, not a full JWT — just enough to avoid a
    database round-trip on every request and to avoid depending on Authentik's
    short-lived access tokens for the rest of the session. `email` is the
@@ -2265,8 +2310,6 @@ async function handleAdminNocodbPassthrough(request, env, upstreamPath){
       // Admin → Edit client → "Banner on client dashboard" (dashboard.html renderSiteNotice).
       if(parsed && ('dashboard_notice' in parsed || 'dashboard_notice_text' in parsed))
         await ensureClientColumns(env, ['dashboard_notice','dashboard_notice_text'], {dashboard_notice_text:'LongText'});
-      // Admin → Edit client → "Custom dashboard" (dashboard.html opens flight-crm.html for 'flight-crm').
-      if(parsed && 'custom_dashboard' in parsed) await ensureClientColumns(env, ['custom_dashboard']);
     }catch(e){}
   }
 
@@ -2731,7 +2774,7 @@ async function handleSessionExchangeInner(request, env, timings){
   // The frontend keeps this for "assigned to me" task filtering; the Worker also keeps it (signed
   // into the session token itself, see signSession) so the /nocodb passthrough can tell which
   // specific teammate is behind a request, not just which shared account.
-  return json({session_token, client_id:String(rec.Id), client:safeClient(rec), email, isNewSignup});
+  return json({session_token, client_id:String(rec.Id), client:await safeClientWithDashboard(env, rec), email, isNewSignup});
 }
 
 // Fetches with a hard timeout, for slow external dependencies. This Worker's fetch
@@ -2840,7 +2883,7 @@ async function handleAutoProvision(request, env){
 
   const session_token=await signSession(env, rec.Id, email);
 
-  return json({session_token, client_id:String(rec.Id), client:safeClient(rec), email, isNewSignup});
+  return json({session_token, client_id:String(rec.Id), client:await safeClientWithDashboard(env, rec), email, isNewSignup});
 }
 
 async function handleSignup(request, env){
@@ -2960,10 +3003,10 @@ async function handleSessionMe(request, env){
   // Admin "Log in as client" sessions keep their short expiry: hand the same token back.
   if(payload.imp){
     const auth=request.headers.get('Authorization')||'';
-    return json({client_id:String(rec.Id), client:safeClient(rec), session_token:auth.slice(7), email, impersonating:true, expires_at:new Date(payload.exp*1000).toISOString()});
+    return json({client_id:String(rec.Id), client:await safeClientWithDashboard(env, rec), session_token:auth.slice(7), email, impersonating:true, expires_at:new Date(payload.exp*1000).toISOString()});
   }
   const session_token=await signSession(env, rec.Id, email);
-  return json({client_id:String(rec.Id), client:safeClient(rec), session_token, email});
+  return json({client_id:String(rec.Id), client:await safeClientWithDashboard(env, rec), session_token, email});
 }
 
 /* ── Team user creation (User Management) — provisions a real Authentik account (username +
@@ -58213,6 +58256,8 @@ export default {
       else if(url.pathname==='/billing/ai-reply-status' && request.method==='GET'){ res=await handleAiReplyStatus(request, env); }
       else if(url.pathname==='/admin/accounting-module' && request.method==='POST'){ res=await handleAdminAccountingToggle(request, env); }
       else if(url.pathname==='/admin/accounting-module' && request.method==='GET'){ res=await handleAdminAccountingList(request, env); }
+      else if(url.pathname==='/admin/custom-dashboard' && request.method==='POST'){ res=await handleAdminCustomDashboardSet(request, env); }
+      else if(url.pathname==='/admin/custom-dashboard' && request.method==='GET'){ res=await handleAdminCustomDashboardList(request, env); }
       else if(url.pathname==='/accounting/module-status' && request.method==='GET'){ res=await handleAccountingModuleStatus(request, env); }
       else if(url.pathname==='/admin/billing-reset-anchor' && request.method==='POST'){ res=await handleAdminBillingResetAnchor(request, env); }
       else if(url.pathname==='/b2b/init' && request.method==='GET'){ res=await handleB2bInit(request, env); }

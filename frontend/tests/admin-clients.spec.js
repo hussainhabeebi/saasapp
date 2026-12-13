@@ -358,3 +358,23 @@ test('Clients load when NocoDB refuses the list (HTTP 400): saved copy with Noco
   await expect(page.locator('#cl-copy-note')).toContainText('HTTP 400');
   await expect(page.locator('#cl-copy-note')).toContainText("Field 'xyz' not found");
 });
+
+test('Custom dashboard saves to D1 through its own route (even when the NocoDB save fails) and shows on reopen', async ({ page }) => {
+  let saved = [];
+  const calls = await login(page, (p, body) => {
+    if (p === '/admin/custom-dashboard' && body) { saved = [{ client_id: body.client_id, custom_dashboard: body.custom_dashboard }]; return { json: { ok: true, ...body } }; }
+    if (p === '/admin/custom-dashboard') return { json: { dashboards: saved } };
+    return null;
+  });
+  await page.route(/\/tables\/mxl33bg4wi70fqj\/records$/, (route) => route.request().method() === 'PATCH'
+    ? route.fulfill({ status: 400, json: { msg: 'NocoDB refused' } }) : route.fallback());
+  await page.locator('#card-1 .btn-edit[data-id]').click();
+  await page.locator('#e-custom-dashboard').selectOption('flight-crm');
+  await page.locator('#btn-save-modal').click();
+  await expect(page.locator('#save-status')).toContainText('HTTP 400');
+  expect(calls.find((c) => c.path === '/admin/custom-dashboard' && c.body)?.body).toMatchObject({ custom_dashboard: 'flight-crm' });
+  expect(calls.some((c) => c.body && 'custom_dashboard' in c.body && c.path.includes('/records'))).toBe(false);
+  await page.locator('#btn-cancel-modal').click();
+  await page.locator('#card-1 .btn-edit[data-id]').click();
+  await expect(page.locator('#e-custom-dashboard')).toHaveValue('flight-crm');
+});
