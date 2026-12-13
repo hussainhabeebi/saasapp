@@ -58,3 +58,30 @@ New clients (home-page signup and first-login provisioning) are created in **D1 
 
 Check what's waiting: `SELECT * FROM clients_pending_creates;` · reset the mode after fixing
 NocoDB: `UPDATE clients_meta SET v=0 WHERE k='nc_takes_id';`
+
+## Backups: checks, D1 tables and restore
+
+- **What a full backup holds:** every account's leads (`leads/<day>/r<id>/client-<cid>/`) and
+  every D1 table (`leads/<day>/r<id>/d1/<table>/part-NNNN.ndjson.gz`, one row per line with
+  `_rowid`): client settings (`clients_mirror`), chats and messages, Fast Leads, orders,
+  appointments, catalogue … Note the client rows include integration tokens: the bucket is private.
+- **Drop alert:** each finished full run is compared with the previous one. Fewer accounts or
+  > 5 % fewer leads, an account now empty, or an account down > 20 % → WhatsApp alert naming the
+  accounts, a warning in Admin → Tools → Backups and in the health report. Deleted or archived on
+  purpose → nothing to do.
+- **Restore check:** once a month (and "Check a backup now") one random account's files are read
+  back: every file present, checksum as recorded, every line that account's, count as recorded.
+  A failure alerts and shows in the health report.
+- **Restore one account:** Admin → Tools → Backups → choose the account → **↺ Restore** on a run.
+  It first shows how many leads would come back, then adds only leads that are gone (not there by
+  Id, and no lead with the same phone — merged duplicates are not "gone"), 200 per request.
+  Existing leads are never changed. Leads without a phone are counted, not restored.
+  Chats/settings restore is manual from the `d1/` files.
+
+## Phase 4B: client saves D1-first
+
+Every client-row save goes to the D1 copy first, then NocoDB (now, or from the queue when NocoDB is
+slow/down): `patchClientFields`, the dashboard and Admin passthroughs, and any `ncFetch` PATCH to
+the Clients table (caught in `ncFetch`; `direct:true` is only the copy's own sends). Admin → Clients
+reads the list and single clients from D1. A NocoDB refusal (4xx) is shown and the copy goes back
+to NocoDB's value. Edits made directly in the NocoDB UI reach the copy at the 20-minute sync.

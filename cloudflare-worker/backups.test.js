@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { gunzipSync } from 'node:zlib';
-import { bkIsDue, bkPruneDates, bkTick, bkStart, bkSaveSettings, bkSettings, bkRuns, bkHealth, bkPrune, uaeDay, BK_PAGE } from './backups.js';
+import { bkIsDue, bkPruneDates, bkTick, bkStart, bkSaveSettings, bkSettings, bkRuns, bkHealth, bkPrune, uaeDay, BK_PAGE, bkCompare, bkVerify, bkReadClient, bkRestorePlan, bkRestoreBody } from './backups.js';
 
 function d1(db){
   const prepare=(sql)=>{ let args=[]; const st={
@@ -79,7 +79,8 @@ test('automatic: starts by itself when due, once a day; health goes stale after 
   const at=ms('2026-12-10T00:00:00Z');
   assert.equal(await bkTick(env, deps, {now:()=>at}), null, 'off by default');
   await bkSaveSettings(env, {auto:true, time:'03:30'});
-  assert.deepEqual(await bkSettings(env), {auto:true, time:'03:30'});
+  const st=await bkSettings(env);
+  assert.equal(st.auto, true); assert.equal(st.time, '03:30');
   const run=await bkTick(env, deps, {now:()=>at});
   assert.equal(run.status, 'done'); assert.equal(run.trigger, 'auto'); assert.equal(run.leads, 1);
   assert.equal(await bkTick(env, deps, {now:()=>at+3600000}), null, 'not twice the same day');
@@ -95,4 +96,80 @@ test('pruning removes whole old runs and keeps the monthly ones', async ()=>{
   for(const d of ['2026-12-09', '2026-10-01', '2026-10-20']) await b.put(`leads/${d}/r1/client-7/part-0001.ndjson.gz`, new Uint8Array([1]));
   await bkPrune(env, {bucket:b}, ms('2026-12-10T06:00:00Z'));
   assert.deepEqual([...b.m.keys()].map(k=>k.split('/')[1]).sort(), ['2026-10-01', '2026-12-09']);
+});
+
+// Runs one full backup to the end with these accounts → lead counts.
+async function fullRun(env, b, counts, {clock, reports=[], tables=null}={}){
+  const leads=Object.fromEntries(Object.entries(counts).map(([id, n])=>[id, Array.from({length:n}, (_, i)=>({Id:Number(id)*10000+i+1, ClientId:Number(id), Phone:'9198'+id+String(i).padStart(6, '0')}))]));
+  const deps={bucket:b, listClients:async ()=>Object.keys(counts).map(id=>({Id:Number(id), client_name:'C'+id})),
+    fetchLeads:async (cid, after, limit)=>(leads[cid]||[]).filter(l=>l.Id>after).slice(0, limit),
+    report:async (t, e)=>reports.push(t+'\n'+e.message)};
+  if(tables){ deps.d1Tables=async ()=>Object.keys(tables); deps.d1Read=async (t, after, limit)=>tables[t].filter(r=>r._rowid>after).slice(0, limit); }
+  await bkStart(env, deps, {trigger:'auto', now:clock});
+  let run, n=0; do{ run=await bkTick(env, deps, {now:()=>clock}); }while(run.status==='running' && ++n<50);
+  return {run, deps, leads};
+}
+
+test('drop alert: fewer accounts / leads than the previous full backup names the accounts', async ()=>{
+  const db=new DatabaseSync(':memory:'); const env={DB:d1(db)}; const b=bucket();
+  const reports=[];
+  await fullRun(env, b, {1:600, 2:300, 3:100, 4:80}, {clock:ms('2026-12-12T00:00:00Z'), reports});
+  assert.equal(reports.filter(r=>/fewer leads/.test(r)).length, 0, 'first run: nothing to compare');
+  const {run}=await fullRun(env, b, {1:600, 2:200, 4:0}, {clock:ms('2026-12-13T00:00:00Z'), reports});
+  const alert=reports.find(r=>/fewer leads than the previous backup/.test(r));
+  assert.ok(alert, reports.join(' | '));
+  assert.match(alert, /no longer backed up: C3 #3 \(100 leads\)/);
+  assert.match(alert, /now with no leads: C4 #4/);
+  assert.match(alert, /far fewer leads: C2 #2 \(300 → 200 leads\)/);
+  const last=(await bkRuns(env))[0];
+  assert.equal(last.compare.alert, true);
+  assert.equal(bkHealth({auto:true}, last, ms('2026-12-13T01:00:00Z')).status, 'warn');
+  // A normal day (a few new leads) is not an alert.
+  assert.equal(bkCompare({ids:[1], per:{1:{count:100}}}, {ids:[1], per:{1:{count:103}}}).alert, false);
+});
+
+test('a full run also copies every D1 table, 1,000 rows per file', async ()=>{
+  const db=new DatabaseSync(':memory:'); const env={DB:d1(db)}; const b=bucket();
+  const tables={clients_mirror:[{_rowid:1, id:1, row_json:'{}'}], lead_messages:Array.from({length:2500}, (_, i)=>({_rowid:i+1, lead_id:1, text:'m'+i}))};
+  const {run}=await fullRun(env, b, {1:10}, {clock:ms('2026-12-13T00:00:00Z'), tables});
+  assert.equal(run.status, 'done');
+  const base=`leads/2026-12-13/r${run.id}/d1`;
+  const parts=[...b.m.keys()].filter(k=>k.startsWith(base+'/lead_messages/')).sort();
+  assert.equal(parts.length, 3);
+  const rows=Buffer.concat(parts.map(k=>Buffer.from(b.m.get(k))));
+  assert.equal(gunzipSync(rows).toString().trim().split('\n').length, 2500);
+  assert.ok(b.m.has(base+'/clients_mirror/part-0001.ndjson.gz'));
+  const r=(await bkRuns(env))[0];
+  assert.deepEqual(r.d1.map(x=>[x.table, x.rows]), [['clients_mirror', 1], ['lead_messages', 2500]]);
+});
+
+test('restore check: one account read back — OK, and a damaged file is caught and reported', async ()=>{
+  const db=new DatabaseSync(':memory:'); const env={DB:d1(db)}; const b=bucket();
+  const reports=[];
+  const {run, deps}=await fullRun(env, b, {5:1200}, {clock:ms('2026-12-13T00:00:00Z'), reports});
+  const auto=(await bkSettings(env)).verify;
+  assert.equal(auto?.ok, true, 'monthly check ran after the first full backup');
+  assert.equal(auto.found, 1200);
+  // Damage one file: the next check fails, says which, and alerts.
+  const key=`leads/2026-12-13/r${run.id}/client-5/part-0002.ndjson.gz`;
+  const bad=new Uint8Array(b.m.get(key)); bad[bad.length-5]^=0xff; b.m.set(key, bad);
+  const v=await bkVerify(env, deps, {runId:run.id});
+  assert.equal(v.ok, false); assert.match(v.detail, /file 2 is damaged/);
+  assert.ok(reports.some(r=>/restore check failed/i.test(r)));
+  assert.equal(bkHealth({auto:true, verify:v}, (await bkRuns(env))[0], ms('2026-12-13T01:00:00Z')).status, 'warn');
+});
+
+test('restore: only leads that are gone (not by Id, not by phone) come back, as new leads of that account', async ()=>{
+  const db=new DatabaseSync(':memory:'); const env={DB:d1(db)}; const b=bucket();
+  const {run, deps, leads}=await fullRun(env, b, {6:700}, {clock:ms('2026-12-13T00:00:00Z')});
+  const backup=await bkReadClient(deps, run, 6);
+  assert.equal(backup.length, 700);
+  // Now: 690 still there, 1 merged into another lead (same phone, other Id), 9 deleted.
+  const current=leads[6].slice(0, 690).concat([{Id:999999, Phone:leads[6][690].Phone}]);
+  const plan=bkRestorePlan(backup.concat([{Id:5, Name:'no phone'}]), current);
+  assert.equal(plan.missing.length, 9);
+  assert.equal(plan.no_phone, 1);
+  const body=bkRestoreBody({...plan.missing[0], CreatedAt:'x', nc_order:3, Tags:[{a:1}]}, 6);
+  assert.equal(body.Id, undefined); assert.equal(body.CreatedAt, undefined); assert.equal(body.nc_order, undefined); assert.equal(body.Tags, undefined);
+  assert.equal(body.ClientId, '6'); assert.equal(body.Phone, plan.missing[0].Phone);
 });
