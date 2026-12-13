@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import worker from './worker.js';
+import { cmPut, _resetClientsMirror } from './clients-d1.js';
 
 const CLIENTS='mxl33bg4wi70fqj';
 function d1(db){
@@ -72,5 +73,15 @@ test('an older Admin page sending custom_dashboard in the NocoDB PATCH still lan
   await run({203:{Id:203, client_name:'Zamra Travels'}}, async ({db, call, admin})=>{
     await call(`/admin/nocodb/api/v2/tables/${CLIENTS}/records`, {method:'PATCH', token:admin, body:{Id:203, custom_dashboard:'flight-crm', client_name:'Zamra Travels'}});
     assert.equal(db.prepare(`SELECT custom_dashboard FROM client_dashboards WHERE client_id=203`).get()?.custom_dashboard, 'flight-crm');
+  });
+});
+
+test('a choice saved only in D1\'s copy of the client (before client_dashboards) still opens the custom dashboard', async ()=>{
+  await run({204:{Id:204, client_name:'Zamra Travels', authentik_email:'boss@x.com'}}, async ({env, call})=>{
+    _resetClientsMirror();
+    await cmPut(env, {Id:204, client_name:'Zamra Travels', authentik_email:'boss@x.com', custom_dashboard:'flight-crm'});
+    const me=await call('/session/me', {token:await sign(env.SESSION_SIGNING_KEY, {cid:204, email:'boss@x.com'})});
+    assert.equal(me.status, 200, JSON.stringify(me.data));
+    assert.equal(me.data.client.custom_dashboard, 'flight-crm');
   });
 });
