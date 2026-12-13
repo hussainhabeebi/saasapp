@@ -85,6 +85,7 @@ import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLates
 import {travelSearch} from './travel-search.js';
 import {handleTravelAccounts,tfRunDaily,tfSetupBooks,tfInvoicePublic} from './travel-accounts-routes.js';
 import {WA_WINDOW_MS,waInvoiceParams,waInvoiceText,waInvoiceMessage,waInvoiceTemplateState,waInvoiceTemplateNote} from './wa-invoice-template.js';
+import {handleTripFile} from './trip-file.js';
 import {tfChatScan,TF_CHAT_AI_PROMPT} from './travel-accounts-chat.js';
 import {tfLoadSettings as tfLoadSettingsForScan} from './travel-accounts.js';
 import {tiHandleRoute,tiSyncAllTravelClients} from './travel-insights-routes.js';
@@ -58012,6 +58013,10 @@ export default {
       else if(url.pathname.startsWith('/travel-acc/')){
         // 💼 Travel Agency → Accounts: trip money, suppliers, reports, approvals (travel-accounts-routes.js).
         res=await handleTravelAccounts(request, env, {requireSession, getClient:getClientByIdD1First, json, nccLatest, waSend:uoWaSend, aiExtract:tfChatAiExtract, ...TF_INVOICE_WA_DEPS});
+      }
+      else if(url.pathname.startsWith('/trip-file/')){
+        // 🧳 Travel Agency → Trips → Trip file: services timeline, vouchers, guest link (trip-file.js).
+        res=await handleTripFile(request, env, {requireSession, getClient:getClientByIdD1First, json, nccLatest, readDoc:uoGeminiRead});
       }
       else if(url.pathname==='/live-travel/bootstrap' && request.method==='GET'){ res=await handleLtBootstrap(request, env); }
       else if(url.pathname==='/live-travel/suppliers' && request.method==='PATCH'){ res=await handleLtSuppliersUpdate(request, env); }
