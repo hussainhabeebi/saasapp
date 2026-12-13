@@ -2310,6 +2310,15 @@ async function handleAdminNocodbPassthrough(request, env, upstreamPath){
       // Admin → Edit client → "Banner on client dashboard" (dashboard.html renderSiteNotice).
       if(parsed && ('dashboard_notice' in parsed || 'dashboard_notice_text' in parsed))
         await ensureClientColumns(env, ['dashboard_notice','dashboard_notice_text'], {dashboard_notice_text:'LongText'});
+      // "Custom dashboard" from an Admin page still sending it to NocoDB (an older admin-core.js):
+      // kept in D1 like /admin/custom-dashboard, since NocoDB has no such column and drops it.
+      for(const row of [].concat(parsed||[])){
+        if(row && row.Id && 'custom_dashboard' in row && CUSTOM_DASHBOARD_VALUES.has(String(row.custom_dashboard||'').trim()) && env.DB){
+          await ensureClientDashboards(env);
+          await env.DB.prepare(`INSERT INTO client_dashboards (client_id, custom_dashboard, updated_at, updated_by) VALUES (?,?,?,'admin')
+            ON CONFLICT(client_id) DO UPDATE SET custom_dashboard=excluded.custom_dashboard, updated_at=excluded.updated_at, updated_by=excluded.updated_by`).bind(Number(row.Id), String(row.custom_dashboard||'').trim(), new Date().toISOString()).run();
+        }
+      }
     }catch(e){}
   }
 

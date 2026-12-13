@@ -142,3 +142,22 @@ test('a large phone photo is shrunk to a JPEG before upload', async ({ page }) =
   expect(body.toString('latin1')).toContain('filename="IMG_2041.jpg"');
   expect(body.toString('latin1')).toContain('Content-Type: image/jpeg');
 });
+
+test.describe('phone, custom dashboard', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  test('a client set to the Flight Lead CRM is sent from m.html to flight-crm.html; ?classic=1 stays', async ({ page }) => {
+    await page.route('**/*', (route) => {
+      const url = new URL(route.request().url());
+      if (url.protocol === 'file:') return url.pathname.endsWith('/flight-crm.html') ? route.fulfill({ contentType: 'text/html', body: '<p id="fc">flight</p>' }) : route.continue();
+      if (url.pathname.endsWith('/session/me')) return route.fulfill({ json: { email: 'o@x.test', client: { authentik_email: 'o@x.test', client_name: 'Zamra', custom_dashboard: 'flight-crm' } } });
+      return route.fulfill({ json: {} });
+    });
+    await page.goto(mUrl);
+    await page.evaluate(() => { localStorage.setItem('lv_cid', '48'); localStorage.setItem('lv_session', 't'); });
+    await page.goto(mUrl);
+    await expect(page).toHaveURL(/flight-crm\.html$/);
+    await page.goto(mUrl + '?classic=1');
+    await page.waitForTimeout(800);
+    await expect(page).toHaveURL(/m\.html$/);
+  });
+});
