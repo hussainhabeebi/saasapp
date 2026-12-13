@@ -163,6 +163,7 @@ const SUMMARY = {
   '/admin/billing-reset-anchor': 'Reset the billing cycle',
   '/admin/ceo-bot': 'Changed the CEO Bot switch',
   '/admin/accounting-module': 'Changed the Accounting switch',
+  '/admin/custom-dashboard': 'Changed the custom dashboard',
   '/admin/ops-alerts': 'Changed platform alerts',
   '/admin/leads-d1-action': 'Fast Leads action',
 };
@@ -181,6 +182,7 @@ export function adminActivitySummary(method, path, body) {
   if (SUMMARY[path]) {
     let s = SUMMARY[path];
     if (path === '/admin/ceo-bot' || path === '/admin/accounting-module') s += b.enabled != null ? ` → ${b.enabled === true || b.enabled === 'Yes' ? 'on' : 'off'}` : '';
+    if (path === '/admin/custom-dashboard') s += ` → ${b.custom_dashboard || 'standard'}`;
     if (path === '/admin/clients/notes' && b.add_tag) s = `Added tag “${b.add_tag}”`;
     if (path === '/admin/clients/notes' && b.remove_tag) s = `Removed tag “${b.remove_tag}”`;
     if (path === '/admin/ops-alerts' && b.action) s += ` (${b.action})`;

@@ -48,7 +48,12 @@ function showToast(msg, type = '') {
 // ── NocoDB API (via the Worker's admin-authenticated passthrough) ──────────────
 async function apiGet(url, token) {
   const res = await fetch(url, { headers: { 'Authorization': 'Bearer ' + token } });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) {
+    // Keep "HTTP <status>" first (callers match on it) and add the server's own reason after it.
+    let reason = '';
+    try { const e = await res.json(); reason = String(e?.msg || e?.message || e?.error || '').slice(0, 200); } catch (_) {}
+    throw new Error(`HTTP ${res.status}${reason ? ' — ' + reason : ''}`);
+  }
   return res.json();
 }
 
@@ -232,12 +237,15 @@ async function loadClients() {
     // The Accounting switch lives in D1, not on the NocoDB record — fetched alongside the client pages.
     const modulesReq = fetch(`${CONFIG.WORKER_BASE}/admin/accounting-module`, { headers: { 'Authorization': 'Bearer ' + adminSessionToken } })
       .then(r => r.ok ? r.json() : { modules: [] }).catch(() => ({ modules: [] }));
-    let fromCopy = false;
+    // "Custom dashboard" lives in D1 too (Worker /admin/custom-dashboard).
+    const dashReq = fetch(`${CONFIG.WORKER_BASE}/admin/custom-dashboard`, { headers: { 'Authorization': 'Bearer ' + adminSessionToken } })
+      .then(r => r.ok ? r.json() : { dashboards: [] }).catch(() => ({ dashboards: [] }));
+    let fromCopy = false, copyStatus = 0, copyReason = '';
     for (let offset = 0; offset < 5000; offset += 200) {
       // NocoDB busy for a moment (503/502/504): one quiet retry before giving up.
       const page = () => apiGet(`${cfg.base}/api/v2/tables/${cfg.clients}/records?limit=200&offset=${offset}`, cfg.token);
       const data = await page().catch(async (e) => { if (!/HTTP 50[234]/.test(e.message)) throw e; await new Promise(r => setTimeout(r, 1500)); return page(); });
-      if (data.from_copy) fromCopy = true;
+      if (data.from_copy) { fromCopy = true; copyStatus = data.nocodb_status || 0; copyReason = data.nocodb_error || ''; }
       list.push(...(data.list || []));
       if (data.pageInfo?.isLastPage !== false || !(data.list || []).length) break;
     }
@@ -245,17 +253,20 @@ async function loadClients() {
     const { modules } = await modulesReq;
     loadAiOverview();
     for (const m of modules || []) { const c = list.find(x => x.Id == m.client_id); if (c) c.accounting_enabled = m.accounting_enabled; }
+    const { dashboards } = await dashReq;
+    for (const d of dashboards || []) { const c = list.find(x => x.Id == d.client_id); if (c) c.custom_dashboard = d.custom_dashboard; }
     allClients = list;
     countBadge.textContent = `${allClients.length} client${allClients.length !== 1 ? 's' : ''}`;
     renderClientsView();
     // Served from D1's copy because NocoDB isn't answering: say so, and that edits wait for it.
     document.getElementById('cl-copy-note')?.remove();
-    if (fromCopy) grid.insertAdjacentHTML('beforebegin', `<div id="cl-copy-note" class="check-row warn" style="margin-bottom:.75rem"><span>⚠️</span><div class="check-main"><b>NocoDB is not answering — showing the saved copy of every client</b><div class="muted small">The bots and client sign-in keep working from this copy. Changes to a client can't be saved until NocoDB is back. Check NocoDB in Coolify, then press Reload.</div></div></div>`);
+    if (fromCopy && copyStatus === 400) grid.insertAdjacentHTML('beforebegin', `<div id="cl-copy-note" class="check-row warn" style="margin-bottom:.75rem"><span>⚠️</span><div class="check-main"><b>NocoDB refused the Clients list (HTTP 400) — showing the saved copy of every client</b><div class="muted small">NocoDB says: ${escHtml(copyReason || 'no reason given')}. This is usually a broken or renamed column on the Clients table in NocoDB. The bots and client sign-in keep working from this copy; saving a client may also fail until the table is fixed.</div></div></div>`);
+    else if (fromCopy) grid.insertAdjacentHTML('beforebegin', `<div id="cl-copy-note" class="check-row warn" style="margin-bottom:.75rem"><span>⚠️</span><div class="check-main"><b>NocoDB is not answering — showing the saved copy of every client</b><div class="muted small">The bots and client sign-in keep working from this copy. Changes to a client can't be saved until NocoDB is back. Check NocoDB in Coolify, then press Reload.</div></div></div>`);
     fetchAllAnalytics();
     if (typeof auAfterClientsLoad === 'function') auAfterClientsLoad();
     if (typeof apAfterClientsLoad === 'function') apAfterClientsLoad();
   } catch(e) {
-    if (e.message.includes('401')) {
+    if (/^HTTP 401\b/.test(e.message)) {
       // Session expired — send back to the login screen instead of an error the user can't act on.
       signOutTo('Your session has ended. Please sign in again.');
       return;
@@ -1196,6 +1207,7 @@ function openEditModal(clientId) {
   document.getElementById('e-accounting-enabled').value = c.accounting_enabled === 'Yes' ? 'Yes' : 'No';
   document.getElementById('e-dashboard-notice').value = NOTICE_LABELS[c.dashboard_notice] ? c.dashboard_notice : '';
   document.getElementById('e-dashboard-notice-text').value = c.dashboard_notice_text || '';
+  document.getElementById('e-custom-dashboard').value = c.custom_dashboard === 'flight-crm' ? 'flight-crm' : '';
 
   const status = document.getElementById('save-status');
   status.style.display = 'none';
@@ -1305,11 +1317,27 @@ document.getElementById('btn-save-modal').addEventListener('click', async () => 
     patch.dashboard_notice_text = noticeText;
   }
 
+  // Custom dashboard (flight-crm.html) is saved in D1 through its own route, after the NocoDB save.
+  const customDash = document.getElementById('e-custom-dashboard').value;
+  const customDashChanged = customDash !== (cur.custom_dashboard || '');
+
   // The primary WhatsApp inbox is changed in the client's Settings → Channels ("Make primary"); a
   // list loaded before that change must not write the old one back when another field is saved.
   const inboxVal = document.getElementById('e-chatwoot-inbox').value;
   if (inboxVal !== String((allClients.find(c => c.Id == editingId) || {}).chatwoot_inbox_id || '')) patch.chatwoot_inbox_id = inboxVal;
   try {
+    // Saved first: it doesn't need NocoDB, so it sticks even when the NocoDB save below fails.
+    if (customDashChanged) {
+      const res = await fetch(`${CONFIG.WORKER_BASE}/admin/custom-dashboard`, {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + adminSessionToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ client_id: editingId, custom_dashboard: customDash }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error('Custom dashboard: ' + (data.error || `HTTP ${res.status}`));
+      const c = allClients.find(x => x.Id == editingId);
+      if (c) c.custom_dashboard = customDash;
+    }
     await apiPatch(`${cfg.base}/api/v2/tables/${cfg.clients}/records`, cfg.token, patch);
     // CEO Bot flag goes through its own admin route (creates the column on first use) and only
     // when it actually changed, so saving any other field never touches it.

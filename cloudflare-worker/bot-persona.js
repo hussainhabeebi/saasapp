@@ -645,3 +645,67 @@ export function bpVoicePromptBlock({notes='', samples=[], userText=''}={}){
 }
 // Prompt for "✨ Describe our tone" (the business reviews and edits the result before saving it).
 export const BP_VOICE_DESCRIBE_PROMPT='You study how a small business\'s team writes to customers on WhatsApp. From the real replies given, describe their writing style in 4-6 short bullet points: greeting and sign-off, formality, sentence length, language mix (e.g. English, Manglish, Malayalam), emoji use, and typical phrases they repeat. Write instructions another writer can follow ("Start with \'Hi dear\'", "Mix Malayalam words like \'sheri\' and \'undo\'"). Describe style only, never prices, products or customer details. Plain text, one bullet per line starting with "- ".';
+
+// ── Bot mode (Settings → Persona & Tone → 🎚️ Bot mode) ──────────────────────────────────────────
+// One choice that sets how far the bot goes with a customer:
+//   bp_bot_mode  'receptionist'  collect the first details, then hand the chat to the team. Never
+//                                answers questions outside that (prices, product details, unknown or
+//                                personal questions): it says the team will help and keeps collecting.
+//                                Once the details are in, the AI writes a HANDOVER: line → the chat goes
+//                                to Human Deals (bot paused), label reception-handoff, private note with
+//                                the details, owner alert. Closing Mode, objection handling, "let me
+//                                check", "answer first" and "silent for unknown questions" stand aside.
+//                (missing)       Normal — exactly the bot every existing account already has.
+//   'closer'                     deep sales: needs → recommend → objections → commitment, one next step
+//                                in every reply; Closing Mode and objection handling are always on.
+//   bp_reception_fields          what the receptionist collects (comma separated, at most 6 items).
+export const BP_BOT_MODES=['receptionist', 'normal', 'closer'];
+export const BP_RECEPTION_FIELDS_DEFAULT=['name', 'what they need', 'best time for our team to contact them'];
+export function bpBotMode(cOrBotConfig){
+  const bc=parseObj(cOrBotConfig&&Object.prototype.hasOwnProperty.call(cOrBotConfig,'bot_config')?cOrBotConfig.bot_config:cOrBotConfig);
+  return bc.bp_bot_mode==='receptionist'||bc.bp_bot_mode==='closer'?bc.bp_bot_mode:'normal';
+}
+export function bpReceptionFields(cOrBotConfig){
+  const bc=parseObj(cOrBotConfig&&Object.prototype.hasOwnProperty.call(cOrBotConfig,'bot_config')?cOrBotConfig.bot_config:cOrBotConfig);
+  const raw=Array.isArray(bc.bp_reception_fields)?bc.bp_reception_fields.join(','):String(bc.bp_reception_fields||'');
+  const list=raw.split(/[,\n]/).map(s=>s.replace(/\s+/g, ' ').trim().slice(0, 60)).filter(Boolean).slice(0, 6);
+  return list.length?list:BP_RECEPTION_FIELDS_DEFAULT.slice();
+}
+// Which other features each mode turns off (true = stands aside) or always on. Normal changes nothing.
+export function bpModeAlignment(mode){
+  if(mode==='receptionist') return {closing:'off', objection:'off', let_me_check:'off', answer_first:'off', silent_unknown:'off'};
+  if(mode==='closer') return {closing:'on', objection:'on'};
+  return {};
+}
+export function bpModePromptBlock(mode, {fields=BP_RECEPTION_FIELDS_DEFAULT, businessName=''}={}){
+  const biz=String(businessName||'').trim()||'the business';
+  if(mode==='receptionist'){
+    const list=(fields&&fields.length?fields:BP_RECEPTION_FIELDS_DEFAULT).join(', ');
+    return '\n\nRECEPTIONIST MODE (set by the business — this overrides every instruction above about answering, selling, prices or next steps):\n'+[
+      `You are ${biz}'s receptionist on WhatsApp. Your only job is to welcome the customer, collect these details: ${list}, and then pass the chat to the team.`,
+      'Ask for one missing detail at a time, politely and briefly. Never ask again for a detail the customer already gave, earlier in this chat or in the same message.',
+      'Do NOT answer questions about prices, offers, availability, product or service details, policies or anything else, even if the information above contains the answer. Say in one short line that our team will help with that, then ask for the next missing detail.',
+      'Do NOT answer unknown, general-knowledge or off-topic questions, and do NOT answer personal questions (about you, the staff, the owner, or anything private). Do not guess. Say politely that our team will help, then continue collecting the details.',
+      'No selling, no offers, no recommendations, no negotiation, no payment links.',
+      'When you have all the details (or the customer asks for a person, is upset, or will not share them), thank the customer and say our team will contact them shortly. Then write, as the very FIRST line of your reply, HANDOVER: followed by the collected details in English in under 25 words (e.g. "HANDOVER: Name Ravi; needs 3BHK flat in Kochi; call after 6 PM"). That line is removed before the customer sees the reply.',
+    ].map(l=>'- '+l).join('\n');
+  }
+  if(mode==='closer'){
+    return '\n\nCLOSER MODE (set by the business — deep sales):\n'+[
+      'Your goal is to help the customer decide and buy, honestly. Work through: understand the need → recommend the best-fit option from the information above with the reason it fits → handle any doubt → ask for the decision.',
+      'Before recommending, find out the one or two facts that matter most (budget, dates, quantity, who it is for) if they are not known yet — one question at a time.',
+      'When the customer hesitates (price, timing, trust, a competitor, needs to ask family), acknowledge it, ask what exactly worries them, and answer that real concern with facts from the information above.',
+      'End every reply with one clear next step the customer can say yes to (confirm the option, share details for the quote, choose a date, make the booking or payment).',
+      'Never invent prices, discounts, stock, deadlines or scarcity, and never pressure or repeat the same push. If the customer says no or goes quiet, stay friendly and leave the door open.',
+    ].map(l=>'- '+l).join('\n');
+  }
+  return '';
+}
+// What the customer reads when the receptionist hands over and the AI wrote only the HANDOVER: line.
+export function bpReceptionHandoffReply(lang){
+  if(lang==='ml') return 'നന്ദി 🙏 ഞങ്ങളുടെ ടീം ഉടനെ നിങ്ങളെ ബന്ധപ്പെടും.';
+  if(lang==='ta') return 'நன்றி 🙏 எங்கள் டீம் விரைவில் உங்களைத் தொடர்பு கொள்வார்கள்.';
+  if(lang==='hi') return 'धन्यवाद 🙏 हमारी टीम जल्द ही आपसे संपर्क करेगी।';
+  if(lang==='ar') return 'شكرًا لك 🙏 سيتواصل معك فريقنا قريبًا.';
+  return 'Thank you 🙏 Our team will contact you shortly.';
+}

@@ -31,6 +31,9 @@ export const MTN_REPLY_MAX=700;       // characters in one reply
 export const MTN_MAX_PHOTOS=3;
 export const MTN_STEPS=['destination','date','travellers','kids_ages','boarding','sharing','name'];
 export const MTN_ROUTES=['kerala','delhi','srinagar'];
+// KMC's train 2nd AC upgrade (Mountaineers only): per person, over the standard package price.
+export const MTN_UPGRADES={delhi:{label:'2nd AC (Up to Delhi)',fare:2600},full:{label:'2nd AC (Full Journey)',fare:3400}};
+const upgradeKey=v=>{const k=String(v||'').toLowerCase();return Object.hasOwn(MTN_UPGRADES,k)?k:'';};
 export const MTN_INTEREST=['high','medium','low','unknown'];
 
 const clip=(v,n)=>String(v??'').replace(/\s+/g,' ').trim().slice(0,n);
@@ -47,7 +50,7 @@ export function mtnAgencyName(c){
 
 // ── State ────────────────────────────────────────────────────────────────────
 export function mtnStart(){
-  return {v:3,destination:'',pkgId:'',date:'',adults:0,kids:0,kidsAges:'',route:'',boarding:'',sharing:'',
+  return {v:3,destination:'',pkgId:'',date:'',adults:0,kids:0,kidsAges:'',route:'',boarding:'',sharing:'',flight:'',upgrade:'',
     askBoarding:false,sharingOptions:[],name:'',interest:'unknown',mediaSent:[],turns:0,done:false};
 }
 // The details still to collect, in the order they are asked. Children's ages only with children;
@@ -80,14 +83,19 @@ export function mtnQualAnswers(st){
   if(st.route) out.route=ROUTE_LABEL[st.route]||st.route;
   if(st.boarding) out.boarding_station=st.boarding;
   if(st.sharing) out.room_sharing=st.sharing;
+  if(st.flight) out.one_way_flight=st.flight;
+  if(st.upgrade&&MTN_UPGRADES[st.upgrade]) out.train_upgrade=MTN_UPGRADES[st.upgrade].label;
   if(st.name) out.name=st.name;
   if(st.interest&&st.interest!=='unknown') out.interest_level=st.interest;
   return out;
 }
-export function mtnSummaryNotes(st){
+export function mtnSummaryNotes(st,{upgrades=null}={}){
+  const up=mtnUpgrades(upgrades);
   return [st.destination&&`Destination: ${st.destination}`,st.date&&`Travel date: ${st.date}`,
     Number(st.adults)>0&&`Travellers: ${mtnTravellersText(st)}`,st.kidsAges&&`Children's ages: ${st.kidsAges}`,
     st.route&&`Route: ${ROUTE_LABEL[st.route]||st.route}`,st.boarding&&`Boarding station: ${st.boarding}`,st.sharing&&`Room sharing: ${st.sharing}`,
+    st.upgrade&&up[st.upgrade]&&`Train upgrade: ${up[st.upgrade].label} (+₹${up[st.upgrade].fare} per person; KMC to confirm availability)`,
+    st.flight&&`One-way flight: ${st.flight} (KMC to check the flight fare and train-fare deduction, then recalculate the price)`,
     st.name&&`Name: ${st.name}`,st.interest&&st.interest!=='unknown'&&`Interest: ${st.interest}`]
     .filter(Boolean).join('\n');
 }
@@ -228,6 +236,96 @@ export function mtnFallbackGreeting(agency,{name=''}={}){
   const n=firstName(name);
   return `നമസ്കാരം${n?` ${n}`:''} 😊 ${agency||MTN_DEFAULT_NAME}-ലേക്ക് സ്വാഗതം!\n${ASK_ML.destination}`;
 }
+// The final handover (KMC's format): every detail recorded, the package rate and booking advance
+// (only where known — never invented), the client's Malayalam itinerary inside the same message,
+// then the team's sign-off. One WhatsApp message; split only past WhatsApp's length limit
+// (summary · itinerary · sign-off). Each line is left out when its detail is not known.
+export const MTN_WA_MAX=3900;
+const inr=n=>`₹${Number(n).toLocaleString('en-IN')}`;
+// "Kerala Mountaineering Club" → "KMC"; one word stays as it is.
+export function mtnTeamName(agency){
+  const words=clip(agency||MTN_DEFAULT_NAME,60).split(' ').filter(w=>/\p{L}/u.test(w)&&!/^(of|and|the|&)$/i.test(w));
+  return words.length>1?words.map(w=>w[0].toUpperCase()).join(''):(words[0]||MTN_DEFAULT_NAME);
+}
+export function mtnPackageRate(pkg,st){
+  if(!pkg) return 0;
+  if(pkg.mtn_fares){
+    const route=st?.route==='delhi'||st?.route==='srinagar'?st.route:'kerala';
+    return Number(pkg.mtn_fares?.[route]?.[st?.sharing])||0;
+  }
+  return Number(pkg.price_from??pkg.price??pkg.adult_price)||0;
+}
+// The final message's wording (Travel Settings → Mountaineers → ✏️ Final message); {team} = the
+// team name ("KMC"). Every key can be changed; an empty one keeps this default.
+export const MTN_HANDOVER_TEXT_DEFAULTS={
+  opening:'ശരി! നിങ്ങളുടെ എല്ലാ വിവരങ്ങളും ഞങ്ങൾ രേഖപ്പെടുത്തിയിട്ടുണ്ട്.',
+  package:'🌴',
+  departure:'📍 Departure',
+  date:'📅 Travel Date',
+  adults:'👥 Adults',
+  children:'🧒 Children',
+  ages:'വയസ്സ്',
+  room:'🛏️ Room Preference',
+  sharing:'Sharing',
+  flight:'✈️ One-way Flight',
+  upgrade:'🚆 Train Upgrade',
+  upgrade_note:'അധികം / ഒരാൾക്ക് (ലഭ്യത KMC ഉറപ്പാക്കും)',
+  rate:'💰 Package Rate',
+  per_person:'/ ഒരാൾക്ക്',
+  rate_flight:'ഫ്ലൈറ്റ് നിരക്കും ട്രെയിൻ ചാർജ് കുറവും പരിശോധിച്ച ശേഷം ഫൈനൽ തുക അറിയിക്കും',
+  advance:'💳 Booking Advance',
+  itinerary:'📋 യാത്രയുടെ വിശദമായ Full Itinerary താഴെ നൽകുന്നു.',
+  closing:'ഇനിയുള്ള കാര്യങ്ങൾക്കായി {team} ടീം നിങ്ങളെ ബന്ധപ്പെടും.\n\nനിങ്ങളുടെ താൽപര്യത്തിന് നന്ദി!',
+  signoff:'Team {team}',
+};
+// The 2nd AC upgrade fares per person (edited fares win over these).
+export function mtnUpgrades(fares){
+  const o={};
+  for(const [k,v] of Object.entries(MTN_UPGRADES)) o[k]={label:v.label,fare:Number(fares?.[k])>0?Number(fares[k]):v.fare};
+  return o;
+}
+export function mtnHandoverParts(st,{pkg=null,agency='',itinerary='',text={},upgrades=null}={}){
+  const team=mtnTeamName(agency);
+  const t={...MTN_HANDOVER_TEXT_DEFAULTS};
+  for(const [k,v] of Object.entries(text||{})) if(Object.hasOwn(t,k)&&String(v||'').trim()) t[k]=String(v).replace(/\r/g,'').trim();
+  const fill=v=>v.replace(/\{team\}/g,team);
+  const up=mtnUpgrades(upgrades);
+  const departure=st?.route==='delhi'?'Delhi':st?.route==='srinagar'?'Srinagar':st?.boarding;
+  const rate=mtnPackageRate(pkg,st);
+  const kids=Number(st?.kids)||0;
+  const upg=st?.upgrade&&up[st.upgrade];
+  const details=[
+    departure?`${t.departure}: ${clip(departure,40)}`:'',
+    st?.date?`${t.date}: ${clip(st.date,40)}`:'',
+    st?.adults?`${t.adults}: ${st.adults}`:'',
+    kids?`${t.children}: ${kids}${st.kidsAges?` (${clip(st.kidsAges,30)} ${t.ages})`:''}`:'',
+    st?.sharing?`${t.room}: ${st.sharing} ${t.sharing}`:'',
+    st?.flight?`${t.flight}: ${clip(st.flight,60)}`:'',
+    upg?`${t.upgrade}: ${upg.label} — ${inr(upg.fare)} ${t.upgrade_note}`:'',
+  ].filter(Boolean).join('\n');
+  // Blocks with a blank line between them, as in KMC's own message.
+  const summary=[fill(t.opening),
+    `${t.package} ${clip(pkg?.name||st?.destination,80)}`,details,
+    // One way by flight: the price is recalculated by KMC — never quoted before the flight fare is checked.
+    st?.flight?`${t.rate}: ${t.rate_flight}`
+      :rate?`${t.rate}: ${inr(rate)} ${t.per_person}`:'',
+    pkg?.mtn_advance?`${t.advance}: ${inr(pkg.mtn_advance)}`:'',
+    itinerary?fill(t.itinerary):''].filter(Boolean).join('\n\n');
+  const close=[fill(t.closing),fill(t.signoff)].filter(Boolean).join('\n\n');
+  const whole=[summary,itinerary,close].filter(Boolean).join('\n\n');
+  if(whole.length<=MTN_WA_MAX) return [whole];
+  // Too long for one WhatsApp message: the summary, the itinerary (in pieces at line breaks), the sign-off.
+  const parts=[summary];
+  let cur='';
+  for(const line of String(itinerary).split('\n')){
+    const next=cur?`${cur}\n${line}`:line;
+    if(next.length>MTN_WA_MAX&&cur){parts.push(cur);cur=line.slice(0,MTN_WA_MAX);}
+    else cur=next.slice(0,MTN_WA_MAX);
+  }
+  if(cur&&`${cur}\n\n${close}`.length<=MTN_WA_MAX) parts.push(`${cur}\n\n${close}`);
+  else{ if(cur) parts.push(cur); parts.push(close); }
+  return parts;
+}
 export function mtnDoneText(st,{knownName='',withItinerary=false}={}){
   const n=firstName(st?.name||knownName);
   const sum=[st.destination,st.date,mtnTravellersText(st),st.boarding,st.sharing&&`${st.sharing} sharing`].filter(Boolean).join(' · ');
@@ -282,6 +380,8 @@ export function mtnApply(st,d={},{packages=[]}={}){
   if(d.kidsAges) s.kidsAges=clip(d.kidsAges,60);
   if(d.boarding) s.boarding=clip(d.boarding,40);
   if(d.sharing) s.sharing=clip(d.sharing,20);
+  if(d.flight) s.flight=clip(d.flight,60);
+  if(upgradeKey(d.upgrade)) s.upgrade=upgradeKey(d.upgrade);
   if(MTN_ROUTES.includes(d.route)) s.route=d.route;
   if(d.interest&&d.interest!=='unknown') s.interest=d.interest;
   const cur=s.pkgId?mtnFindPackage(packages,s.pkgId):null;
@@ -400,13 +500,15 @@ export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packa
     kb?`Knowledge base:\n${clip(kb,6000)}`:'',
     '',
     'Answer with JSON only, no other text:',
-    '{"reply":"one WhatsApp message","destination":"","package_id":"","date":"","adults":0,"kids":0,"kids_ages":"","route":"","boarding_station":"","room_sharing":"","name":"","interest":"unknown","send_media":false,"handover":false}',
+    '{"reply":"one WhatsApp message","destination":"","package_id":"","date":"","adults":0,"kids":0,"kids_ages":"","route":"","boarding_station":"","room_sharing":"","one_way_flight":"","train_upgrade":"","name":"","interest":"unknown","send_media":false,"handover":false}',
     '- destination/date/adults/kids/kids_ages/boarding_station/room_sharing/name: only what THIS customer message gives (empty or 0 otherwise). date as the customer said it, e.g. "12 March" or "April". kids_ages like "4, 8". room_sharing one of the package\'s options.',
     '- package_id: the id of the package the customer means. Leave it (and destination) empty only when it is really open — e.g. a first "Kashmir" with no other clue, when two Kashmir packages fit: then ask which one, once. After you have asked, pick the most likely one.',
+    '- train_upgrade: "delhi" when the customer chooses the 2nd AC upgrade up to Delhi (onward & return), "full" for the full round trip; empty otherwise.',
+    '- one_way_flight: when the customer wants to fly one way instead of the train, which way, e.g. "Kerala → Srinagar" or "Srinagar → Kerala" (empty otherwise).',
     '- route: "kerala", "delhi" or "srinagar" when the customer says where the trip should start and end (Kerala-to-Kerala, Delhi-to-Delhi, Srinagar-to-Srinagar); empty otherwise.',
     '- interest: how interested the customer seems in booking — "high", "medium", "low" or "unknown".',
     '- send_media: true only when the customer asks for photos, pics or a video.',
-    '- handover: true when the customer clearly asks for a human / a call / to talk to someone, or the package knowledge says this request goes to the team at once (e.g. a one-way flight, a refund / cancellation dispute). Then "reply" briefly says the team will help, with no question.',
+    '- handover: true when the customer clearly asks for a human / a call / to talk to someone, or the package knowledge says this request goes to the team at once (e.g. a refund / cancellation dispute). Then "reply" briefly says the team will help, with no question.',
     '- In "reply", do NOT ask for a detail this message just gave you; ask for the next missing one (or, with nothing missing, a short closing line without a question).',
   ].filter(l=>l!=='').join('\n');
   const user=`${hist?`Recent chat:\n${hist}\n\n`:''}Customer: ${clip(text,1500)}`;
@@ -428,7 +530,7 @@ export function mtnParseAiReply(raw){
   const route=String(o.route||'').trim().toLowerCase();
   return {reply,destination:clip(o.destination,60),pkgId:clip(o.package_id,40),date:clip(o.date,40),
     adults:num(o.adults),kids:num(o.kids),kidsAges:clip(o.kids_ages,60),route:MTN_ROUTES.includes(route)?route:'',
-    boarding:clip(o.boarding_station,40),sharing:clip(o.room_sharing,20),name:clip(o.name,40),
+    boarding:clip(o.boarding_station,40),sharing:clip(o.room_sharing,20),flight:clip(o.one_way_flight,60),upgrade:upgradeKey(o.train_upgrade),name:clip(o.name,40),
     interest,sendMedia:o.send_media===true,handover:o.handover===true};
 }
 // Customer asks for pictures / a video in plain words (Manglish too).
@@ -440,4 +542,62 @@ export function mtnWantsHuman(text){
 }
 export function mtnIsRestart(text){
   return /^(?:hi+|hello+|hey+|hii+|hai+|helo+|namaskaram|നമസ്കാരം|ഹായ്|start|restart|start over|new trip|new booking)[!. ]*$/i.test(String(text||'').trim());
+}
+
+// ── The KMC style, edited in the CRM (Travel Settings → Chat Style → Mountaineers → ✏️) ──
+// lt_mtn_kmc = {rules, packages, upgrades, handover}: rules '' / packages null / upgrades null /
+// handover {} keep the built-in defaults (mountaineers-kb.js), so later fixes to them still reach
+// clients who did not change that part.
+export const MTN_KMC_MAX_PACKAGES=8, MTN_KMC_TEXT_MAX=15000;
+const money=v=>{const n=Math.round(Number(v));return Number.isFinite(n)&&n>0&&n<10000000?n:0;};
+export function mtnNormalizeKmc(raw){
+  let o=raw;
+  if(typeof raw==='string'){ try{ o=JSON.parse(raw||'{}'); }catch(e){ o={}; } }
+  o=o&&typeof o==='object'&&!Array.isArray(o)?o:{};
+  const text=v=>String(v??'').replace(/\r/g,'').trim().slice(0,MTN_KMC_TEXT_MAX);
+  let packages=null;
+  if(Array.isArray(o.packages)){
+    const seen=new Set();
+    packages=o.packages.filter(p=>p&&typeof p==='object'&&clip(p.name,80)).slice(0,MTN_KMC_MAX_PACKAGES).map((p,i)=>{
+      const name=clip(p.name,80);
+      let base=String(p.id||'').toLowerCase();
+      if(!/^kmc_[a-z0-9_]{1,30}$/.test(base)) base=`kmc_${norm(name).replace(/ /g,'_').replace(/[^a-z0-9_]/g,'').slice(0,24)||`pkg${i+1}`}`;
+      let id=base,n=2;
+      while(seen.has(id)) id=`${base.slice(0,30)}_${n++}`;
+      seen.add(id);
+      const list=Array.isArray(p.sharing)?p.sharing:String(p.sharing||'').split(/[,/]+/);
+      const sharing=[...new Set(list.map(x=>clip(x,20)).filter(Boolean).map(x=>x[0].toUpperCase()+x.slice(1)))].slice(0,4);
+      const fares={};
+      for(const r of MTN_ROUTES){
+        const row={};
+        for(const sh of sharing){const v=money(p.fares?.[r]?.[sh]);if(v)row[sh]=v;}
+        if(Object.keys(row).length) fares[r]=row;
+      }
+      const nights=Math.round(Number(p.nights));
+      return {id,name,destination:clip(p.destination,60)||name,nights:nights>0&&nights<61?nights:0,sharing,
+        boarding:p.boarding!==false,fares,advance:money(p.advance),kb:text(p.kb)};
+    });
+    if(!packages.length) packages=null;
+  }
+  let upgrades=null;
+  if(o.upgrades&&typeof o.upgrades==='object'){
+    const u={};
+    for(const k of Object.keys(MTN_UPGRADES)){const v=money(o.upgrades[k]);if(v)u[k]=v;}
+    upgrades=Object.keys(u).length?u:null;
+  }
+  const handover={};
+  if(o.handover&&typeof o.handover==='object')
+    for(const k of Object.keys(MTN_HANDOVER_TEXT_DEFAULTS)){const v=String(o.handover[k]??'').replace(/\r/g,'').trim().slice(0,600);if(v)handover[k]=v;}
+  return {rules:text(o.rules),packages,upgrades,handover};
+}
+// An edited package in the shape of the 📦 Packages records the flow reads.
+export function mtnKmcPackage(p){
+  const all=Object.values(p.fares||{}).flatMap(r=>Object.values(r)).filter(Boolean);
+  return {Id:p.id,name:p.name,destination:p.destination,nights:p.nights,price:all.length?Math.min(...all):0,currency:'INR',
+    mtn_kb:p.kb||`${p.name}`,mtn_boarding:!!p.boarding,mtn_sharing:[...p.sharing],mtn_fares:p.fares,...(p.advance?{mtn_advance:p.advance}:{})};
+}
+// The other way, for the CRM's editor.
+export function mtnKmcEditable(p){
+  return {id:p.Id,name:p.name,destination:p.destination,nights:p.nights||0,sharing:[...(p.mtn_sharing||[])],boarding:!!p.mtn_boarding,
+    fares:JSON.parse(JSON.stringify(p.mtn_fares||{})),advance:p.mtn_advance||0,kb:p.mtn_kb||''};
 }

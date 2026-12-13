@@ -1,4 +1,4 @@
-import {cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll,cmQueueWrite,cmPending,cmPendingRaw,cmPendingIds,cmClearPending,cmPendingFailed,cmRowsMentioning,cmCreateLocal,cmIsPendingCreate,cmPendingCreates,cmCreateDone,cmCreateFailed,cmMetaGet,cmMetaSet} from './clients-d1.js';
+import {cmOwn,cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll,cmQueueWrite,cmPending,cmPendingRaw,cmPendingIds,cmClearPending,cmPendingFailed,cmRowsMentioning,cmCreateLocal,cmIsPendingCreate,cmPendingCreates,cmCreateDone,cmCreateFailed,cmMetaGet,cmMetaSet} from './clients-d1.js';
 import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbox.js';
 import {bcjHandle,bcjRunDue,bcjVars,bcjFill} from './broadcast-jobs.js';
 import {ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure,ecCopyStep} from './ecom-d1.js';
@@ -6,7 +6,7 @@ import {hpEnabled,hpHandleTurn,hpHandleRoute,hpRunForAllClients,hpRazorpayLink,h
 import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPhotoAskAsEnglish,rqKnownState,rqPromptBlock,rqUsedUnknownReply,rqIsOpenerText,rqBotRepliedWithin,rqIsRecentDuplicate,rqFallbackReply,rqFallbackButtons,rqWelcomeBack,rqIsGreetingOnly,rqNormText,RQ_BURST_WAIT_MS,RQ_DEDUPE_WINDOW_MS,RQ_OPENER_WINDOW_MS,
   rqIsDontUnderstand,rqLastBotWasStuck,rqIsNoReplyNeeded,rqHandoverText,rqCheckingText,rqMissedTopic,rqIsRepeatQuestion,rqSorryText} from './reply-quality.js';
 import {bhSettings,bhShouldHandOff,bhHandoffMessage,bhPickPerson} from './buyer-handoff.js';
-import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT,bpOfficeConfig,bpOfficeHoursHold,bpHourLabel,bpAgentConfig,bpAgentPromptBlock,bpSmartConfig,bpAckReaction,bpPickQuoteTarget,BP_CHECK_RULE,bpExtractCheck,bpCheckReply,bpVoiceSampleOk,bpCleanVoiceText,bpVoicePromptBlock,BP_VOICE_MAX_AUTO,BP_VOICE_MAX_MANUAL,BP_VOICE_DESCRIBE_PROMPT,bpDedupeParts,bpStrictConfig,bpStrictMediaReply,bpIsSilentReply} from './bot-persona.js';
+import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT,bpOfficeConfig,bpOfficeHoursHold,bpHourLabel,bpAgentConfig,bpAgentPromptBlock,bpSmartConfig,bpAckReaction,bpPickQuoteTarget,BP_CHECK_RULE,bpExtractCheck,bpCheckReply,bpVoiceSampleOk,bpCleanVoiceText,bpVoicePromptBlock,BP_VOICE_MAX_AUTO,BP_VOICE_MAX_MANUAL,BP_VOICE_DESCRIBE_PROMPT,bpDedupeParts,bpStrictConfig,bpStrictMediaReply,bpIsSilentReply,bpBotMode,bpReceptionFields,bpModePromptBlock,bpReceptionHandoffReply} from './bot-persona.js';
 import {vxConfig,vxVoiceFor,vxApplyPronounce,vxSpeakPrices,vxIsMostlyLatin,vxDetectScriptLang,vxSplitChunks,vxIsClosingMessage,vxSpokenStyle,vxStats,vxCacheKeyText} from './voice-settings.js';
 import {bqConfig,bqPromptBlock,bqMergeFacts,bqOpenMemory,bqMemoryJson,bqReturningLine,bqExtractTags,bqHandoverTrigger,bqHandoverReply,bqStaffNote,bqFailedTwice,bqDropRepeatAsk,bqIsDeadEndReply,bqNextStepButtons,bqCorrectionPair,bqPickCorrections,BQ_CORRECTIONS_MAX,bqLimitsConfig,bqLimitHit,bqDayKey,bqLimitNote,bqScoreChats,bqScoreSummary,bqWeakestChats,bqMaskPhone} from './bot-quality.js';
 import {adminConsoleGuard,adminConsoleHandleRoute,adminConsoleOwnsPath,adminActivityRecord,adminShouldLog,adminSafeEqual} from './admin-console.js';
@@ -15,7 +15,7 @@ import {bhConfig,bhPromptBlock,bhHumanize,bhDropRepeated,bhAnalyzeRows,bhCountKi
 import {trConfig,trMenuText,trIsFareAsk,trDetectKind,trExtractPrompt,trParseExtraction,trMergeSlots,trNextMissing,trQuestion,trSummary,trConfirmText,trConfirmButtons,trIsYes,trIsChange,trWaitText,trDocKind,trDocReply,trRecentChat,TR_SORRY,trSlotButtons} from './travel-bot.js';
 import {hsHandleTurn,hsHandleRoute,hsRunForAllClients,hsIcalExportRoute,hsBalancePaid} from './hospitality-suite.js';
 import {hiHandleRoute,hiRunDue} from './hospitality-import.js';
-import {HILLORA_CHAT_BUTTON,HILLORA_UNITS_PROMPT,HILLORA_WAITING,HILLORA_LISTED,HILLORA_PAYING,HILLORA_OPTIONS_HEADER,HILLORA_SELECT_PROMPT,HILLORA_MAX_OPTIONS,HILLORA_PAID_TEXT,hilloraIsStyle,hilloraDecide,hilloraUnitPage,hilloraUnitDetailsText,hilloraPhotoUrls,hilloraIntroText,hilloraUnitQuestionsText,hilloraAskMissingText,hilloraMissing,hilloraThanksText,hilloraStaffLink,hilloraCleanDetails,hilloraParseDetails,hilloraIsDetailsReply,hilloraMergeDetails,hilloraDetailsFromQual,hilloraQual,hilloraSummaryLines,hilloraHandoverLiftable,hilloraReleasePatch,hilloraParty,hilloraFits,hilloraQuote,hilloraOrderOptions,hilloraOptionText,hilloraOptionRows,hilloraNoOptionsText,hilloraGuestsText,hilloraBookingDetailsText,hilloraConfirmedText,hilloraBookingRef,hilloraVoucherName,hilloraVoucherNotes,hilloraBuildVoucherPdf,hilloraAiContextText} from './hospitality-hillora.js';
+import {HILLORA_CHAT_BUTTON,HILLORA_UNITS_PROMPT,HILLORA_WAITING,HILLORA_LISTED,HILLORA_PAYING,HILLORA_OPTIONS_HEADER,HILLORA_SELECT_PROMPT,HILLORA_MAX_OPTIONS,HILLORA_PAID_TEXT,hilloraIsStyle,hilloraDecide,hilloraUnitPage,hilloraUnitDetailsText,hilloraPhotoUrls,hilloraIntroText,hilloraUnitQuestionsText,hilloraAskMissingText,hilloraMissing,hilloraHasDetails,hilloraThanksText,hilloraStaffLink,hilloraCleanDetails,hilloraParseDetails,hilloraIsDetailsReply,hilloraMergeDetails,hilloraDetailsFromQual,hilloraQual,hilloraSummaryLines,hilloraHandoverLiftable,hilloraReleasePatch,hilloraParty,hilloraFits,hilloraQuote,hilloraOrderOptions,hilloraOptionText,hilloraOptionRows,hilloraNoOptionsText,hilloraGuestsText,hilloraBookingDetailsText,hilloraConfirmedText,hilloraBookingRef,hilloraVoucherName,hilloraVoucherNotes,hilloraBuildVoucherPdf,hilloraAiContextText} from './hospitality-hillora.js';
 import {wsHandleRoute,wsRunDue} from './website-sync.js';
 import {hcPhoneKey,hcPatientProfile,hcMemoryLine,hcRecallAudience,hcDashboard,hcGroupByPatient,hcApptValue,HC_ATTRIBUTION_DAYS,hcLastWeek,hcDigestLines} from './healthcare-growth.js';
 import {hdAssignLeads,hdAppointmentsByDept} from './healthcare-dept-report.js';
@@ -46,12 +46,14 @@ import {waExplain,waSendError,waErrorJson,waStatusErrorText} from './wa-errors.j
 // range only — every other request goes to the network unchanged). See inbox-pro.js.
 ipInstallFetch();
 import {FV3_PROPOSAL_STAGE,FV3_MEETING_STAGE,fv3HandleRoute,fv3RunForAllClients,fv3IsEnabled,fv3OnInbound,fv3SaveSettings,fv3EnsureSchema,fv3GetSettings,fv3RunClient,fv3Schedule,fv3DeliveryStatus} from './followup-v3.js';
+import {cmHandleRoute,cmRunForAllClients,cmHandlePayRedirect,cmOnPaymentPaid,cmOnProposal,cmEngineLoad,cmEngineCustomerTurn,cmEnginePromptBlock,cmEngineGuard,cmEngineAfterTurn,cmLeadInClosing,cmActiveLeadIds,CM_LEAD_FIELDS} from './closing-mode.js';
 import {marHandleRoute,marRunDue,marPurchaseLabels,marHasPurchaseLabel,marAdCode,marCapiFunnelSettings,marPublicPixel} from './meta-ads-report.js';
+import {mcHandleRoute,mcRunDue} from './meta-ads-control.js';
 import {tmLeadLevel,tmChannelPerms,tmApplyChannelPerms,tmLeadWriteRefusal,TM_ROLE_KEYS,TM_MODULE_KEYS,TM_BULK_MAX,TM_EMAIL_RE,tmEmail,tmTeamEmails,tmJson,tmIsOwner,tmRoleOf,tmCanManage,tmIsOrphanAccount,tmEmailMessage,tmMemberView,tmMembers,tmApplyMemberUpdate,tmParseBulk,tmAuditText} from './team-admin.js';
 import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow,tfTemplateFlow,tfPackageInMessage,tfMatchTrigger,tfStart,tfAdvance,tfDirectAnswer,tfBuildAiPrompt,tfParseAiReply,tfApplyTurn,tfStepQuestion,tfStepLabel,tfQuestionRows,tfQualAnswers,tfIsContinue,tfIsCancel,tfWantsHuman} from './travel-flows.js';
 import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsrSettings,dsrNormalizeSettings,dsrSettingsPatch,dsrMatch,dsrMatchAll,dsrRotationKey,dsrPickRoundRobin,dsrDestinationLabel,dsrCustomerText,dsrChatButton,dsrStaffAlertParams,dsrStaffAlertText,dsrCustomerTemplateParams,dsrNoteText,dsrStaffLocations,dsrLocationAllowed} from './dest-staff-routing.js';
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
-import {MTN_STATE_TTL_MS,mtnIsStyle,mtnAgencyName,mtnStart,mtnMissing,mtnQualAnswers,mtnSummaryNotes,mtnPkgId,mtnMatchPackage,mtnMediaItems,mtnCleanReply,mtnAskNext,mtnFallbackGreeting,mtnDoneText,mtnReadPlain,mtnApply,mtnBuildAiPrompt,mtnParseAiReply,mtnWantsMedia,mtnWantsHuman,mtnIsRestart,mtnPackageKnowledge,MTN_HANDOVER_TEXT,mtnNormalizeItineraries,mtnItineraryFor,mtnIsMalayalam,mtnTranslatePrompt,MTN_ITIN_MAX,mtnClearPackage,mtnMergePackages,mtnFindPackage} from './mountaineers-flow.js';
+import {MTN_STATE_TTL_MS,mtnIsStyle,mtnAgencyName,mtnStart,mtnMissing,mtnQualAnswers,mtnSummaryNotes,mtnPkgId,mtnMatchPackage,mtnMediaItems,mtnCleanReply,mtnAskNext,mtnFallbackGreeting,mtnReadPlain,mtnApply,mtnBuildAiPrompt,mtnParseAiReply,mtnWantsMedia,mtnWantsHuman,mtnIsRestart,mtnPackageKnowledge,MTN_HANDOVER_TEXT,mtnNormalizeItineraries,mtnItineraryFor,mtnIsMalayalam,mtnTranslatePrompt,MTN_ITIN_MAX,mtnClearPackage,mtnMergePackages,mtnFindPackage,mtnHandoverParts,mtnNormalizeKmc,mtnKmcPackage,mtnKmcEditable,MTN_HANDOVER_TEXT_DEFAULTS,MTN_UPGRADES,MTN_KMC_MAX_PACKAGES,MTN_KMC_TEXT_MAX} from './mountaineers-flow.js';
 import {MTN_KMC_PACKAGES,MTN_KMC_RULES} from './mountaineers-kb.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
 import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airMatchQuestion,airIsFlightAsk,AIR_FLIGHT_DETAILS_ASK,AIR_FLOW_STEPS,AIR_FLOW_NUDGE_CHECK,AIR_FLOW_NUDGE,AIR_EXTRAS_DEFAULTS,AIR_EXTRA_SWITCHES,AIR_PAX_FORM_MODES,airExtrasNormalize,airExtraOn,airOfficeState,airClosedLine,airHotReason,AIR_FOLLOWUP_STEPS,AIR_FOLLOWUP_DELAYS_MS,airBestOffer,airFollowupText,AIR_FARE_CHANGED_TEXT,AIR_ALERT_ROW,airAlertSetText,airAlertDropText,airIsPriceDrop,airVisaWords,airVisaOfferText,AIR_VISA_ROWS,AIR_CROSS_WORDS,airCrossSellText,AIR_PAX_SCREEN,AIR_PAX_FORM_VERSION,airPaxFlowJson,airPaxInviteText,airPaxTextFallback,airPaxClean,airPaxNote,AIR_PAX_DONE_TEXT,airLastRoute,airRepeatText,AIR_REPEAT_BUTTONS,AIR_REPEAT_DATE_TEXT,airFunnelRows,airCheckinText,airSafeTripText,airIsBookedLead,airQuietHours,airLooksPartnerTalk,AIR_PARTNER_STATUSES,AIR_LEDGER_STATUSES,airPartnerPrompt,airParsePartnerReply,airPartnerNoteText,airParseSlots,airAskFor,airOffersAnswer,AIR_SEE_MORE_BUTTON,airSeeMoreText,airRefineText,airNearDates,airShiftTrip,airIsAirline,airDateRows} from './airindia-flow.js';
@@ -69,7 +71,9 @@ import {upOn} from './umrah-pro.js';
 import {TCRM_APP_SENDER,travelCrmOn,travelCrmTripsOn,travelCrmNumbers,travelCrmTripStatusProcessClient,travelCrmProcessEchoes,travelCrmSettingsView,travelCrmSettingsPatch,travelCrmDetect,travelCrmMergeDetection,travelCrmDetectHistory,travelCrmParseTrips} from './travel-crm.js';
 import {taAiItinerary} from './travel-ai-itinerary.js';
 import {hospAiList,HOSP_AI_BROCHURE_MAX,hospAiAgencyPriceHint,hospAiBrochurePhotoList,hospAiBrochurePdfName,hospAiPrice,hospAiPriceLine,hospAiPriceHint,HOSP_AI_PRICE_FOOTNOTE,hospAiParseId,hospAiAgencyProperty,hospAiAgencyRooms,hospAiItinerary,hospAiNights,hospAiDate,hospAiCheckOut,hospAiPhotos,hospAiStayPkg,hospAiStayFacts,hospAiPdfName,HOSP_AI_FOOTNOTE} from './hospitality-ai-itinerary.js';
-import {PC_IMAGE_FIELDS,PC_MEDIA_RESEND_WINDOW_MS,pcVideoLinkText,pcIsOn,pcCleanItem,pcPhotos,pcFindItemsInText,pcItemCard,pcItemCardMessages,pcItemSummary,pcWantsDetails,pcShortReply,PC_SHORT_REPLY_RULE,pcMediaPlan,pcContextBlock,pcTranscript,pcSelection,pcProposalDraft,pcCleanProposal,pcProposalTotals,pcProposalPdfName,pcBuildProposalPdf,pcCleanCustomer,pcProposalStatus,pcProposalRef,pcProposalValidUntil,PC_PROPOSAL_STATUSES,PC_PROPOSAL_TEMPLATE,pcProposalTemplateParams,pcProposalTemplateText,pcShareToken,pcIsPreviewBot} from './product-catalog.js';
+import {PCA_MAX_ITEMS,PCA_RESEND_WINDOW_MS,pcaWantsProposal,pcaMarket,pcaLanguage,pcaPriceText,pcaPrompt,pcaParseAi,pcaAssemble,pcaBuildPdf,pcaShaper,pcaPdfName,pcaPickItems,pcaItemsKey,pcaCaption} from './pc-auto-proposal.js';
+import {psLoadHarfBuzz} from './pdf-shaper.js';
+import {PC_IMAGE_FIELDS,PC_MEDIA_RESEND_WINDOW_MS,pcPrice,pcCurrency,pcVideoLinkText,pcIsOn,pcCleanItem,pcPhotos,pcFindItemsInText,pcItemCard,pcItemCardMessages,pcItemSummary,pcWantsDetails,pcShortReply,PC_SHORT_REPLY_RULE,pcMediaPlan,pcContextBlock,pcTranscript,pcSelection,pcProposalDraft,pcCleanProposal,pcProposalTotals,pcProposalPdfName,pcBuildProposalPdf,pcCleanCustomer,pcProposalStatus,pcProposalRef,pcProposalValidUntil,PC_PROPOSAL_STATUSES,PC_PROPOSAL_TEMPLATE,pcProposalTemplateParams,pcProposalTemplateText,pcShareToken,pcIsPreviewBot} from './product-catalog.js';
 import {ppIsOn,PP_DOC_TYPES,PP_MAX_DOCS,ppCleanProfile,ppCleanDocument,ppDocStatus,ppRemindersDue,ppTravelCheck,ppNextOccurrence,ppAge,ppMask,ppFullName,ppPhoneKey,ppToday,ppDaysBetween,ppReminderMessage,ppDigestHtml} from './passenger-profiles.js';
 import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource,bcFindInventedContact,bcStripInvented,bcCorrection,bcContactCard,bcLogoForPages,bcLogoForPdf,bcIsContactRequest,bcContactAskOnly,bcContactReply} from './business-contacts.js';
 import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
@@ -1703,17 +1707,23 @@ async function getClientById(env, clientId){
 // NocoDB not answering (timeout, network error, 5xx) → the Worker's copy (clients-d1.js) instead;
 // a 4xx (e.g. no such client) is still "not found", exactly as before.
 async function getClientByIdFresh(env, clientId){
+  // D1 is the store: the Worker's copy answers first (with every save made in D1). NocoDB is only
+  // asked for a client the copy doesn't hold yet.
+  const d1=await cmGet(env, clientId);
+  if(d1?.Id){
+    // A save NocoDB's backup copy hasn't got yet: send it now (D1 already has it either way).
+    if(await cmPending(env, d1.Id)) await cmFlushPending(env, d1.Id).catch(()=>{});
+    await kvSetClient(env, d1);
+    return d1;
+  }
   if(!ncIsUnhealthy()){
     let r=null;
     try{ r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records/${clientId}`, {timeoutMs:NC_CLIENT_LOOKUP_MS}); }catch(e){}
     if(r?.ok){
       const data=await r.json().catch(()=>null);
       if(data?.Id){
-        await cmPut(env,data);
-        // A D1-first save NocoDB hasn't got yet: send it now, and serve the row with it either way.
-        const pend=await cmPending(env,data.Id);
-        const sent=pend?await cmFlushPending(env,data.Id):true;
-        const row=pend&&sent!=='refused'?{...data, ...pend, Id:data.Id}:data;
+        // Stored with D1's own saved fields laid over NocoDB's row.
+        const row=await cmPut(env,data)||data;
         await kvSetClient(env,row);
         return row;
       }
@@ -1740,12 +1750,13 @@ export async function findClientBySecret(env,secret){
     if(c) return c;
     // cached id points to a deleted/changed row — fall through to live query
   }
-  // NocoDB not answering → the Worker's copy, so inbound messages still find their client.
-  let c=null, failed=ncIsUnhealthy();
+  // D1 is the store: the Worker's copy first; NocoDB only for a client the copy doesn't hold yet.
+  let c=await cmBySecret(env,secret), failed=ncIsUnhealthy();
+  if(c){ await kvSetClientIdBySecret(env,secret,c.Id); await kvSetClient(env,c); return c; }
   if(!failed){
     try{
       const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records?where=(engine_webhook_secret,eq,${encodeURIComponent(secret)})&limit=1`, {timeoutMs:NC_CLIENT_LOOKUP_MS});
-      if(r.ok){ c=(await r.json().catch(()=>({})))?.list?.[0]||null; if(c) await cmPut(env,c); }
+      if(r.ok){ c=(await r.json().catch(()=>({})))?.list?.[0]||null; if(c) c=await cmPut(env,c)||c; }
       else if(r.status>=500) failed=true;
     }catch(e){ failed=true; }
   }
@@ -1763,6 +1774,8 @@ async function cmAfterClientWrite(env, upstreamPath, method, body){
     if(String(method).toUpperCase()!=='PATCH' || !String(upstreamPath).startsWith(`api/v2/tables/${CLIENTS_TABLE}/records`)) return;
     const rows=[].concat(JSON.parse(body||'null')).filter(x=>x&&x.Id);
     for(const row of rows){
+      const {Id:_id, ...fields}=row;
+      await cmOwn(env, row.Id, fields).catch(()=>{});
       await cmMerge(env, row.Id, row);
       await kvDelClient(env, row.Id);
     }
@@ -1799,6 +1812,8 @@ async function getClientByAuthentikEmail(env, email){
     if(copy){ console.warn('[clients-mirror] login client', copy.Id, 'served from the Worker copy (NocoDB unavailable:', why+')'); return copy; }
     throw new Error('Account lookup unavailable — NocoDB is not answering ('+why+')');
   };
+  // D1 is the store: the Worker's copy first (owner email, then an exact team_emails entry).
+  { const d1=await cmByEmail(env, email); if(d1?.Id){ if(await cmPending(env, d1.Id)) await cmFlushPending(env, d1.Id).catch(()=>{}); return d1; } }
   if(ncIsUnhealthy()) return fromCopy('recently timed out');
   let r;
   try{ r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records?where=(authentik_email,eq,${encodeURIComponent(email)})&limit=1`, {timeoutMs:NC_CLIENT_LOOKUP_MS}); }
@@ -1806,7 +1821,7 @@ async function getClientByAuthentikEmail(env, email){
   if(r.status>=500) return fromCopy('HTTP '+r.status);
   if(!r.ok) return null;
   const data=await r.json();
-  if(data?.list?.[0]){ await cmPut(env, data.list[0]); return data.list[0]; }
+  if(data?.list?.[0]) return await cmPut(env, data.list[0])||data.list[0];
 
   // Multi-user support: team_emails is a comma-separated list of additional Authentik emails
   // that log into the same CLIENTS row with full access (no separate invite flow — the owner
@@ -1823,7 +1838,7 @@ async function getClientByAuthentikEmail(env, email){
   const data2=await r2.json().catch(()=>({}));
   const wanted=email.toLowerCase();
   const hit=(data2?.list||[]).find(row=>(row.team_emails||'').split(',').map(e=>e.trim().toLowerCase()).includes(wanted))||null;
-  if(hit){ await cmPut(env, hit); return hit; }
+  if(hit) return await cmPut(env, hit)||hit;
   // Not in NocoDB yet, but added D1-first (User Management while NocoDB was down) and still queued.
   const copy=await cmByEmail(env, email);
   if(copy?.Id && await cmIsPendingCreate(env, copy.Id)) return copy;   // signed up in D1, copy to NocoDB pending
@@ -1944,10 +1959,11 @@ async function patchClientFieldsD1First(env, c, clientId, fields){
   if(!base) return patchClientFieldsNc(env, clientId, fields); // a partial row must never become the copy
   const queued=await cmQueueWrite(env, clientId, fields).catch(()=>false);
   if(!queued) return patchClientFieldsNc(env, clientId, fields);
+  // D1 owns the saved fields: NocoDB refusing its backup copy no longer undoes the save.
+  await cmOwn(env, clientId, fields).catch(()=>{});
   await cmPut(env, {...base, ...fields, Id:Number(clientId)});
   await kvDelClient(env, clientId);
-  const res=await cmFlushPending(env, clientId);
-  if(res==='refused') throw new Error('Failed to save client record: NocoDB refused the update');
+  await cmFlushPending(env, clientId);
   return {};
 }
 // The dashboard passthrough's Clients-row PATCH, D1 first. Returns a NocoDB-shaped Response, or
@@ -1959,11 +1975,14 @@ async function cmServeClientPatch(env, clientId, fields){
   const base=await cmGet(env, clientId);
   if(!base) return null;
   if(!await cmQueueWrite(env, clientId, fields).catch(()=>false)) return null;
+  // D1 is the store: the save is final here. NocoDB gets a backup copy; if it refuses (4xx) the
+  // save still stands and the dashboard gets 200 (x-nc-backup: refused), never NocoDB's error.
+  await cmOwn(env, clientId, fields).catch(()=>{});
   await cmPut(env, {...base, ...fields, Id:Number(clientId)});
   await kvDelClient(env, clientId);
   const res=await cmFlushPending(env, clientId, {keepResponse:true});
-  if(res?.response) return res.response;
-  return new Response(JSON.stringify([{Id:Number(clientId)}]), {status:200, headers:{'Content-Type':'application/json', 'x-store':'d1-pending'}});
+  const backup=res?.response?(res.response.ok?'ok':'refused'):'pending';
+  return new Response(JSON.stringify([{Id:Number(clientId)}]), {status:200, headers:{'Content-Type':'application/json', 'x-store':'d1', 'x-nc-backup':backup}});
 }
 // Sends one client's queued D1-first fields to NocoDB. true = NocoDB has them (or none queued);
 // false = not now (slow/down/429 — stays queued); 'refused' = NocoDB rejected them (4xx): the queue
@@ -1983,12 +2002,10 @@ async function cmFlushPending(env, clientId, {keepResponse=false}={}){
   if(transient){ await cmPendingFailed(env, clientId, 'HTTP '+r.status); return false; }
   await cmClearPending(env, clientId, p.updated_at);
   if(!r.ok){
-    console.error('[clients-mirror] NocoDB refused a D1-first save for client', clientId, 'HTTP', r.status, Object.keys(fields).join(','));
-    await kvDelClient(env, clientId);
-    try{
-      const fr=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records/${clientId}`, {timeoutMs:NC_CLIENT_LOOKUP_MS});
-      if(fr.ok){ const row=await fr.json().catch(()=>null); if(row?.Id) await cmPut(env, row); }
-    }catch(e){}
+    // D1 is the store: the save stays in D1 (clients_d1_owned); only NocoDB's backup copy is missing it.
+    const why=(await r.clone().text().catch(()=>'')).slice(0, 300);
+    console.error('[clients-mirror] NocoDB refused the backup copy of a save for client', clientId, 'HTTP', r.status, Object.keys(fields).join(','), why);
+    await reportOpsError(env, 'NocoDB refused the backup copy of a client save (kept in D1)', new Error(`HTTP ${r.status} ${why}`), {clientId, fields:Object.keys(fields).join(',')}).catch(()=>{});
     return keepResponse?{response:r}:'refused';
   }
   return keepResponse?{response:r}:true;
@@ -2010,6 +2027,7 @@ async function patchClientFieldsNc(env, clientId, fields){
   if(!r.ok) throw new Error('Failed to save client record: HTTP '+r.status);
   // A D1-first save still queued for this client must not later overwrite this newer value.
   if(await cmPending(env, clientId)) await cmQueueWrite(env, clientId, fields).catch(()=>{});
+  await cmOwn(env, clientId, fields).catch(()=>{});
   await cmMerge(env, clientId, fields);
   await kvDelClient(env,clientId);
   return r.json().catch(()=>({}));
@@ -2220,6 +2238,51 @@ export function safeClient(rec){
   return {...safe, meta_leadgen_connected:!!meta_leadgen_page_token, meta_capi_connected:!!meta_capi_token, wa_token_connected:!!wa_token, gsc_connected:!!gsc_refresh_token, gcal_connected:!!gcal_refresh_token, sarvam_api_key_configured:!!sarvam_api_key};
 }
 
+// Leadvyne Admin → Edit client → "Custom dashboard" lives in D1 (client_dashboards,
+// migrations/0152), not a NocoDB column: creating that column on first save could fail or be
+// refused by NocoDB, and the choice was then silently lost. A client with no D1 row keeps any
+// value the old NocoDB column still has.
+const CLIENT_DASHBOARDS_DDL=`CREATE TABLE IF NOT EXISTS client_dashboards (client_id INTEGER PRIMARY KEY, custom_dashboard TEXT NOT NULL DEFAULT '', updated_at TEXT, updated_by TEXT)`;
+const CUSTOM_DASHBOARD_VALUES=new Set(['', 'flight-crm']);
+const _clientDashboardsReady=new WeakMap();
+function ensureClientDashboards(env){
+  let p=_clientDashboardsReady.get(env.DB);
+  if(!p){ p=env.DB.prepare(CLIENT_DASHBOARDS_DDL).run().catch(e=>{ _clientDashboardsReady.delete(env.DB); throw e; }); _clientDashboardsReady.set(env.DB, p); }
+  return p;
+}
+async function customDashboardFor(env, clientId){
+  if(!env?.DB || !Number(clientId)) return null;
+  try{ const row=await env.DB.prepare(`SELECT custom_dashboard FROM client_dashboards WHERE client_id=?`).bind(Number(clientId)).first(); return row?String(row.custom_dashboard||''):null; }
+  catch(e){ return null; } // table not created yet
+}
+async function safeClientWithDashboard(env, rec){
+  const out=safeClient(rec);
+  const d=await customDashboardFor(env, rec?.Id);
+  if(d!==null) out.custom_dashboard=d;
+  return out;
+}
+// POST /admin/custom-dashboard {client_id, custom_dashboard: '' | 'flight-crm'}
+async function handleAdminCustomDashboardSet(request, env){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  const {client_id, custom_dashboard}=await request.json().catch(()=>({}));
+  const cid=Number(client_id), val=String(custom_dashboard||'').trim();
+  if(!cid) return json({error:'client_id required'}, 400);
+  if(!CUSTOM_DASHBOARD_VALUES.has(val)) return json({error:'Unknown dashboard: '+val}, 400);
+  if(!env.DB) return json({error:'Database not configured'}, 500);
+  await ensureClientDashboards(env);
+  await env.DB.prepare(`INSERT INTO client_dashboards (client_id, custom_dashboard, updated_at, updated_by) VALUES (?,?,?,'admin')
+    ON CONFLICT(client_id) DO UPDATE SET custom_dashboard=excluded.custom_dashboard, updated_at=excluded.updated_at, updated_by=excluded.updated_by`).bind(cid, val, new Date().toISOString()).run();
+  await kvDelClient(env, cid).catch(()=>{});
+  return json({ok:true, client_id:cid, custom_dashboard:val});
+}
+// GET /admin/custom-dashboard — every client's saved choice (Admin's client list and edit form).
+async function handleAdminCustomDashboardList(request, env){
+  if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
+  if(!env.DB) return json({dashboards:[]});
+  try{ const {results}=await env.DB.prepare(`SELECT client_id, custom_dashboard FROM client_dashboards`).all(); return json({dashboards:(results||[]).map(r=>({client_id:r.client_id, custom_dashboard:String(r.custom_dashboard||'')}))}); }
+  catch(e){ return json({dashboards:[]}); }
+}
+
 /* ── Session token: HMAC-signed, not a full JWT — just enough to avoid a
    database round-trip on every request and to avoid depending on Authentik's
    short-lived access tokens for the rest of the session. `email` is the
@@ -2307,6 +2370,15 @@ async function handleAdminNocodbPassthrough(request, env, upstreamPath){
       // Admin → Edit client → "Banner on client dashboard" (dashboard.html renderSiteNotice).
       if(parsed && ('dashboard_notice' in parsed || 'dashboard_notice_text' in parsed))
         await ensureClientColumns(env, ['dashboard_notice','dashboard_notice_text'], {dashboard_notice_text:'LongText'});
+      // "Custom dashboard" from an Admin page still sending it to NocoDB (an older admin-core.js):
+      // kept in D1 like /admin/custom-dashboard, since NocoDB has no such column and drops it.
+      for(const row of [].concat(parsed||[])){
+        if(row && row.Id && 'custom_dashboard' in row && CUSTOM_DASHBOARD_VALUES.has(String(row.custom_dashboard||'').trim()) && env.DB){
+          await ensureClientDashboards(env);
+          await env.DB.prepare(`INSERT INTO client_dashboards (client_id, custom_dashboard, updated_at, updated_by) VALUES (?,?,?,'admin')
+            ON CONFLICT(client_id) DO UPDATE SET custom_dashboard=excluded.custom_dashboard, updated_at=excluded.updated_at, updated_by=excluded.updated_by`).bind(Number(row.Id), String(row.custom_dashboard||'').trim(), new Date().toISOString()).run();
+        }
+      }
     }catch(e){}
   }
 
@@ -2362,11 +2434,16 @@ async function handleAdminNocodbPassthrough(request, env, upstreamPath){
   }
   // NocoDB down or busy: the Clients list comes from D1's copy of every client (the same copy the
   // bot and sign-in use), marked from_copy so Admin can say so. Edits still need NocoDB.
-  if(!r.ok && (r.status>=500 || r.status===429) && method==='GET'){
+  // A 400 on the plain Clients list (a broken/renamed column, a bad view or field in NocoDB) used
+  // to blank Admin → Clients with "HTTP 400"; it gets the same copy, with NocoDB's own reason.
+  if(!r.ok && (r.status>=500 || r.status===429 || r.status===400) && method==='GET'){
     const copy=await clientsListFromCopy(env, `${upstreamPath}${qs?'?'+qs:''}`).catch(()=>null);
     if(copy){
       const d=await copy.json();
-      return json({...d, from_copy:true, nocodb_status:r.status});
+      let reason='';
+      try{ const e=await r.clone().json(); reason=String(e?.msg||e?.message||e?.error||'').slice(0, 300); }catch(e){}
+      if(r.status===400) console.error('[admin clients] NocoDB 400 on', upstreamPath, qs, reason);
+      return json({...d, from_copy:true, nocodb_status:r.status, nocodb_error:reason});
     }
   }
   // Admin edits always go to NocoDB; ⚡ Fast Leads clients get the change mirrored into D1.
@@ -2796,7 +2873,7 @@ async function handleSessionExchangeInner(request, env, timings){
   // The frontend keeps this for "assigned to me" task filtering; the Worker also keeps it (signed
   // into the session token itself, see signSession) so the /nocodb passthrough can tell which
   // specific teammate is behind a request, not just which shared account.
-  return json({session_token, client_id:String(rec.Id), client:safeClient(rec), email, isNewSignup});
+  return json({session_token, client_id:String(rec.Id), client:await safeClientWithDashboard(env, rec), email, isNewSignup});
 }
 
 // Fetches with a hard timeout, for slow external dependencies. This Worker's fetch
@@ -2905,7 +2982,7 @@ async function handleAutoProvision(request, env){
 
   const session_token=await signSession(env, rec.Id, email);
 
-  return json({session_token, client_id:String(rec.Id), client:safeClient(rec), email, isNewSignup});
+  return json({session_token, client_id:String(rec.Id), client:await safeClientWithDashboard(env, rec), email, isNewSignup});
 }
 
 async function handleSignup(request, env){
@@ -3025,10 +3102,10 @@ async function handleSessionMe(request, env){
   // Admin "Log in as client" sessions keep their short expiry: hand the same token back.
   if(payload.imp){
     const auth=request.headers.get('Authorization')||'';
-    return json({client_id:String(rec.Id), client:safeClient(rec), session_token:auth.slice(7), email, impersonating:true, expires_at:new Date(payload.exp*1000).toISOString()});
+    return json({client_id:String(rec.Id), client:await safeClientWithDashboard(env, rec), session_token:auth.slice(7), email, impersonating:true, expires_at:new Date(payload.exp*1000).toISOString()});
   }
   const session_token=await signSession(env, rec.Id, email);
-  return json({client_id:String(rec.Id), client:safeClient(rec), session_token, email});
+  return json({client_id:String(rec.Id), client:await safeClientWithDashboard(env, rec), session_token, email});
 }
 
 /* ── Team user creation (User Management) — provisions a real Authentik account (username +
@@ -4042,6 +4119,12 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
   }
   const singleClientRecord=upstreamPath.match(new RegExp(`tables/${CLIENTS_TABLE}/records/(\\d+)$`));
   if(singleClientRecord && singleClientRecord[1]!==payload.cid) return json({error:'client_id mismatch'}, 403);
+  // D1 is the store for the client row: the dashboard's own-row read (Settings load, the save's
+  // merge base and its read-back check) is answered from the Worker's copy, not NocoDB.
+  if(singleClientRecord && request.method==='GET'){
+    const d1=await getClientByIdFresh(env, payload.cid).catch(()=>null);
+    if(d1?.Id) return new Response(JSON.stringify(d1), {status:200, headers:{'Content-Type':'application/json', 'x-store':'d1'}});
+  }
 
   const method=request.method;
   const hasBody=!['GET','HEAD'].includes(method);
@@ -5317,9 +5400,23 @@ export function chatwootHistoryRows(m){
 }
 const CW_HISTORY_SAME_TEXT_MS=15*60*1000, CW_HISTORY_MEDIA_MS=3*60*1000;
 function cwHistoryNorm(t){ return String(t||'').replace(/\s+/g,' ').trim().toLowerCase(); }
+// The bot sends a long reply as several WhatsApp messages (human-like split, a quick-reply question
+// at the end), each its own Chatwoot message, but the thread keeps the whole reply once as "AI Bot"
+// (engineDropBotPartRows removes the per-part rows, and their Chatwoot ids with them). Without this
+// every part came back from Chatwoot as a teammate message under the Chatwoot user's name
+// ("Leadvyne") next to the full reply, so the reply showed twice. A part: outgoing text of at least
+// CW_HISTORY_PART_MIN characters that sits inside a longer bot reply written up to
+// CW_HISTORY_PART_MS after it. * _ ~ ` are ignored (sends use WhatsApp formatting).
+export const CW_HISTORY_PART_MS=30*60*1000, CW_HISTORY_PART_MIN=12;
+const cwPartNorm=t=>cwHistoryNorm(String(t||'').replace(/[*_~`]/g, ''));
+function cwHistoryIsBotPart(idx, content, ms){
+  const n=cwPartNorm(content);
+  if(n.length<CW_HISTORY_PART_MIN || !Number.isFinite(ms)) return false;
+  return (idx.out||[]).some(o=>o.n.length>n.length && Number.isFinite(o.ms) && o.ms>=ms-60000 && o.ms-ms<=CW_HISTORY_PART_MS && o.n.includes(n));
+}
 // What the thread already holds, for chatwootHistoryDedupe.
 export function chatwootHistoryIndex(rows){
-  const idx={cw:new Set(), text:new Map(), media:new Map()};
+  const idx={cw:new Set(), text:new Map(), media:new Map(), out:[]};
   for(const r of rows||[]) chatwootHistoryRemember(idx, r);
   return idx;
 }
@@ -5336,6 +5433,7 @@ function chatwootHistoryRemember(idx, r){
   }
   const n=cwHistoryNorm(r?.content);
   if(!n) return;
+  if(r.role==='assistant' && r.sender_type!=='agent') idx.out.push({n:cwPartNorm(r.content), ms:Number.isFinite(ms)?ms:NaN});
   const k=`${r.role}|${n}`;
   if(!idx.text.has(k)) idx.text.set(k, []);
   idx.text.get(k).push(Number.isFinite(ms)?ms:NaN);
@@ -5354,6 +5452,7 @@ export function chatwootHistoryDedupe(idx, rows){
       const n=cwHistoryNorm(r.content);
       const seen=idx.text.get(`${r.role}|${n}`)||[];
       if(seen.some(t=>!Number.isFinite(t)||Math.abs(t-ms)<=CW_HISTORY_SAME_TEXT_MS||n.length>=25)) continue;
+      if(r.role==='assistant' && r.sender_type!=='bot' && cwHistoryIsBotPart(idx, r.content, ms)) continue;
     }
     out.push(r);
   }
@@ -5403,10 +5502,38 @@ export async function chatsDropMediaPlaceholders(env, leadId){
   }
   return dropped;
 }
+// Teammate rows (sender_type 'agent') that are really a part of the bot's own split reply: the text
+// sits inside a later bot reply (cwHistoryIsBotPart) AND the bot's send log has exactly that text
+// for this account, so a message a person typed is never removed. Returns how many went.
+export async function chatsDropBotPartDuplicates(env, leadId, clientId){
+  if(!env?.DB||!Number(leadId)) return 0;
+  const {results}=await env.DB.prepare(`SELECT id, content, ts, sender_type FROM lead_messages WHERE lead_id=? AND role='assistant' ORDER BY ts DESC LIMIT 300`)
+    .bind(Number(leadId)).all().catch(()=>({results:[]}));
+  const rows=results||[];
+  if(!rows.some(r=>r.sender_type==='agent')) return 0;
+  const idx={out:[]};
+  for(const r of rows) if(r.sender_type!=='agent'){ const ms=Date.parse(r.ts||''); idx.out.push({n:cwPartNorm(r.content), ms:Number.isFinite(ms)?ms:NaN}); }
+  const cands=rows.filter(r=>r.sender_type==='agent' && cwHistoryIsBotPart(idx, r.content, Date.parse(r.ts||'')));
+  if(!cands.length) return 0;
+  const times=cands.map(r=>Date.parse(r.ts));
+  const from=new Date(Math.min(...times)-10*60000).toISOString(), to=new Date(Math.max(...times)+10*60000).toISOString();
+  const {results:sent}=await env.DB.prepare(`SELECT reply FROM bot_reply_log WHERE client_id=? AND ok=1 AND created_at>=? AND created_at<=? LIMIT 5000`)
+    .bind(Number(clientId)||0, from, to).all().catch(()=>({results:[]}));
+  const botSent=new Set((sent||[]).map(x=>cwPartNorm(x.reply)).filter(Boolean));
+  let dropped=0;
+  for(const r of cands){
+    if(!botSent.has(cwPartNorm(r.content))) continue;
+    await env.DB.prepare('DELETE FROM lead_messages WHERE id=?').bind(Number(r.id)).run().catch(()=>{});
+    dropped++;
+  }
+  return dropped;
+}
 // force: run again even if done before (Chats → "Load full history"), at most once a minute.
 export async function chatsImportChatwootHistory(env, c, clientId, lead, {force=false}={}){
   if(!env?.DB||!Number(lead?.Id)||!c?.chatwoot_base||!c?.chatwoot_account_id||!c?.chatwoot_token) return {added:0, skipped:'not-configured'};
   const leadId=Number(lead.Id), now=new Date().toISOString();
+  // Every open: bot split parts an earlier import (or a missed echo) saved as a teammate go again.
+  await chatsDropBotPartDuplicates(env, leadId, clientId).catch(()=>0);
   await env.DB.prepare('CREATE TABLE IF NOT EXISTS lead_history_import (lead_id INTEGER PRIMARY KEY, at TEXT, added INTEGER NOT NULL DEFAULT 0, convs INTEGER NOT NULL DEFAULT 0)').run().catch(()=>{});
   let claimed;
   if(force){
@@ -5418,7 +5545,7 @@ export async function chatsImportChatwootHistory(env, c, clientId, lead, {force=
     if(!claimed?.meta?.changes) return {added:0, skipped:'done'};
   }
   const convIds=await chatwootContactConversationIds(c, lead);
-  const {results}=await env.DB.prepare('SELECT role, content, ts, attachment, cw_id FROM lead_messages WHERE lead_id=? ORDER BY ts DESC LIMIT 5000')
+  const {results}=await env.DB.prepare('SELECT role, content, ts, attachment, cw_id, sender_type FROM lead_messages WHERE lead_id=? ORDER BY ts DESC LIMIT 5000')
     .bind(leadId).all().catch(async()=>env.DB.prepare('SELECT role, content, ts, attachment FROM lead_messages WHERE lead_id=? ORDER BY ts DESC LIMIT 5000').bind(leadId).all().catch(()=>({results:[]})));
   const idx=chatwootHistoryIndex(results||[]);
   let added=0;
@@ -5439,6 +5566,7 @@ export async function chatsImportChatwootHistory(env, c, clientId, lead, {force=
       if(!isFinite(before)) break;
     }
   }
+  if(added) await chatsDropBotPartDuplicates(env, leadId, clientId).catch(()=>0);
   if(added||force) await chatsDropMediaPlaceholders(env, leadId).catch(()=>0);
   await env.DB.prepare('UPDATE lead_history_import SET added=added+?, convs=? WHERE lead_id=?').bind(added, convIds.length, leadId).run().catch(()=>{});
   return {added, conversations:convIds.length};
@@ -9652,6 +9780,8 @@ async function classicFollowupProcessClient(env, c){
   await ensureLeadsColumns(env, ['Follow up 4','Follow up 5']);
   // Leads with a meeting booked/agreed get meeting reminders, not ladder follow-ups.
   const meetingLeads=await mtgActiveLeadIds(env, c.Id);
+  // 🎯 Leads in Closing Mode get its own follow-up ladder instead (closing-mode.js).
+  const closingLeads=await cmActiveLeadIds(env, c.Id).catch(()=>new Set());
   const where=`(ClientId,eq,${c.Id})~and(OptOut,neq,Yes)~and(Handover,neq,Yes)`;
   let page=1;
   while(true){
@@ -9665,6 +9795,7 @@ async function classicFollowupProcessClient(env, c){
     for(const lead of leadRows){
       if(followupNormalBlocked(lead.Stage)) continue;
       if(meetingLeads.has(Number(lead.Id))) continue;
+      if(closingLeads.has(Number(lead.Id))) continue;
       const lastRealMs=lead.LastMsgAt||lead.Date;
       if(!lastRealMs) continue;
       // Skip leads where a human agent replied more recently than the customer — the rep is
@@ -14288,6 +14419,7 @@ const BILLING_PORTAL_DEPS={
   // Straight from NocoDB, then re-cached: a KV delete can take a while to show at the edge, so the
   // page's next read could otherwise still get the pre-link record and show "no plan".
   freshClient:async (env, clientId)=>{
+    { const d1=await cmGet(env, clientId); if(d1?.Id){ await kvSetClient(env, d1); return d1; } }
     const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records/${clientId}`);
     if(!r.ok) return null;
     const data=await r.json().catch(()=>null);
@@ -23632,8 +23764,8 @@ async function engineAssignLeadOwner(env, c, clientId, leadBody, state, isNewLea
       // hand consecutive leads to the same rep — read the live pointer straight from NocoDB.
       let live=routing;
       try{
-        const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records/${clientId}`);
-        if(r.ok){ const fresh=await r.json(); live=JSON.parse(fresh?.lead_routing||'{}')||routing; }
+        const fresh=await getClientByIdFresh(env, clientId);
+        if(fresh) live=JSON.parse(fresh?.lead_routing||'{}')||routing;
       }catch(e){}
       const idx=(Number(live.rrIndex)||0)%pool.length;
       leadBody.Owner=pool[idx];
@@ -23738,6 +23870,8 @@ export function hotLeadAlertReasonText(reason, detail){
   if(reason==='bot_handover') return detail?`needs a person, the bot could not answer: "${d}"`:'needs a person, the bot could not answer';
   if(reason==='fare_request') return detail?`wants fares: ${d}`:'wants fares';
   if(reason==='document') return detail?`sent a ${d}`:'sent a document';
+  if(reason==='closing') return detail?`has a quote and is deciding: ${d}`:'has a quote and is deciding';
+  if(reason==='closing_floor') return detail?`wants a lower price, ${d}: please call`:'wants a lower price: please call';
   if(reason==='test') return 'is a test alert, all set';
   if(reason==='sahara_urgent') return detail?`URGENT, ${d}: call them now`:'URGENT: call them now';
   if(reason==='sahara_escalation') return detail?`needs staff: ${d}`:'is waiting for staff';
@@ -26708,9 +26842,10 @@ export function engineRouteFlow(c, state, userText, cls, mediaType='text'){
   else if(sentiment==='Negative' && typeof confidence==='number' && confidence<0.35 && route!=='human' && c.handover_enabled!=='No' && botConfig.proactive_handover_enabled===true){
     route='human'; humanReason='low_confidence';
     reply=botConfig.callback_msg_lowconf||botConfig.callback_msg_frustrated||botConfig.callback_msg||"I want to make sure you get the right answer — connecting you with a member of our team now.";
-  } else if(objectionCategory!=='none' && ['faq','ecom_faq','travel_faq'].includes(route) && botConfig.objection_handling_enabled!==false
+  } else if(objectionCategory!=='none' && ['faq','ecom_faq','travel_faq'].includes(route) && (botConfig.objection_handling_enabled!==false||bpBotMode(c)==='closer')
     // A clinic's patients get a plain answer — never sales objection handling ("I'm convinced" buttons).
-    && c.industry!=='healthcare' && !saharaIsStyle(c)){
+    // 🎚️ Receptionist never sells; Closer always handles objections.
+    && c.industry!=='healthcare' && !saharaIsStyle(c) && bpBotMode(c)!=='receptionist'){
     route='objection';
   }
 
@@ -28414,6 +28549,9 @@ export const LT_TRAVEL_SETTINGS_DEFAULTS={itin_share_pdf:false,itin_auto_images:
   lt_mtn_builtin_kb:true,
   // 'mountaineers': the client's own itineraries ([{key,name,text}]), the only ones the style sends.
   lt_mtn_itineraries:[],
+  // 'mountaineers': the KMC style as edited in the CRM — rules / packages (fares, advance) / 2nd AC
+  // upgrade fares / final-message wording; '' / null / {} keep the built-in defaults.
+  lt_mtn_kmc:{rules:'',packages:null,upgrades:null,handover:{}},
   // 'airindia' (airindia-flow.js): greeting + Menu → Booking → Travel Details form → "Continue booking"
   // on the agency's portal (lt_airindia_portal_url, blank = the team takes the details); the
   // assistant's name in the greeting (blank = AI.g).
@@ -28473,6 +28611,7 @@ export function ltTravelSettingsNormalize(raw={}){
     lt_flyindo_ai:ltYesNo(raw?.lt_flyindo_ai,d.lt_flyindo_ai),
     lt_mtn_builtin_kb:ltYesNo(raw?.lt_mtn_builtin_kb,d.lt_mtn_builtin_kb),
     lt_mtn_itineraries:mtnNormalizeItineraries(raw?.lt_mtn_itineraries),
+    lt_mtn_kmc:mtnNormalizeKmc(raw?.lt_mtn_kmc),
     lt_flyindo_greeting_text:String(raw?.lt_flyindo_greeting_text||'').replace(/\r/g,'').trim().slice(0,GREETING_TEXT_MAX),
     lt_airindia_portal_url:ltPayQrUrl(raw?.lt_airindia_portal_url),
     lt_airindia_bot_name:String(raw?.lt_airindia_bot_name||'').replace(/\s+/g,' ').trim().slice(0,30),
@@ -28506,6 +28645,13 @@ export async function ltTravelSettingsSave(env,clientId,settings,email=''){
 }
 // GET/PUT /live-travel/travel-settings — Dashboard → Settings → Modules → Travel Agency options.
 // PUT takes any subset of the fields; the rest keep their saved values.
+// GET /live-travel/mountaineers-defaults — the built-in KMC style, for the CRM's editor to show
+// (and to reset to): rules, packages with fares / advance, 2nd AC upgrade fares, final-message wording.
+async function handleLtMountaineersDefaults(request,env){
+  const auth=await ltAuth(request,env); if(!auth)return json({error:'Invalid or expired session'},401);
+  return json({rules:MTN_KMC_RULES,packages:MTN_KMC_PACKAGES.map(mtnKmcEditable),
+    upgrades:Object.fromEntries(Object.entries(MTN_UPGRADES).map(([k,v])=>[k,v.fare])),handover:{...MTN_HANDOVER_TEXT_DEFAULTS}});
+}
 async function handleLtTravelSettings(request,env){
   const auth=await ltAuth(request,env); if(!auth)return json({error:'Invalid or expired session'},401);
   let client=null;try{client=await getClientById(env,auth.cid);}catch(e){}
@@ -28530,6 +28676,14 @@ async function handleLtTravelSettings(request,env){
   for(const k of ['lt_airindia_office_start','lt_airindia_office_end'])if(k in body&&!(Number.isInteger(body[k])&&body[k]>=0&&body[k]<=24))return json({error:`${k} must be an hour from 0 to 24`},400);
   for(const k of ['lt_airindia_template','lt_airindia_template_lang'])if(k in body&&typeof body[k]!=='string')return json({error:`${k} must be text`},400);
   for(const k of ['lt_flyindo_child_ages','lt_flyindo_ai','lt_mtn_builtin_kb'])if(k in body&&typeof body[k]!=='boolean')return json({error:`${k} must be true or false`},400);
+  if('lt_mtn_kmc' in body){
+    const k=body.lt_mtn_kmc;
+    if(!k||typeof k!=='object'||Array.isArray(k))return json({error:'lt_mtn_kmc must be an object'},400);
+    if(k.rules!=null&&(typeof k.rules!=='string'||k.rules.length>MTN_KMC_TEXT_MAX))return json({error:`lt_mtn_kmc.rules must be text up to ${MTN_KMC_TEXT_MAX} characters`},400);
+    if(k.packages!=null&&(!Array.isArray(k.packages)||k.packages.length>MTN_KMC_MAX_PACKAGES||k.packages.some(p=>!p||typeof p.name!=='string'||!p.name.trim()||(p.kb!=null&&(typeof p.kb!=='string'||p.kb.length>MTN_KMC_TEXT_MAX)))))
+      return json({error:`lt_mtn_kmc.packages must be a list of up to ${MTN_KMC_MAX_PACKAGES} packages, each with a name`},400);
+    if(k.handover!=null&&(typeof k.handover!=='object'||Array.isArray(k.handover)))return json({error:'lt_mtn_kmc.handover must be an object'},400);
+  }
   if('lt_mtn_itineraries' in body&&(!Array.isArray(body.lt_mtn_itineraries)||body.lt_mtn_itineraries.length>MTN_ITIN_MAX||body.lt_mtn_itineraries.some(x=>!x||typeof x.text!=='string')))return json({error:`lt_mtn_itineraries must be a list of up to ${MTN_ITIN_MAX} itineraries ({key, name, text})`},400);
   if('lt_flyindo_agency_name' in body&&typeof body.lt_flyindo_agency_name!=='string')return json({error:'lt_flyindo_agency_name must be text'},400);
   if('lt_flyindo_destinations' in body){
@@ -28970,6 +29124,10 @@ async function pcEnsureSchema(env){
   await env.DB.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS idx_pc_proposals_token ON pc_proposals(share_token)`).run().catch(()=>null);
   // The account's "proposal link" WhatsApp template (PC_PROPOSAL_TEMPLATE) and its Meta status.
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS pc_settings (client_id INTEGER PRIMARY KEY, tpl_name TEXT, tpl_lang TEXT, tpl_status TEXT, tpl_reason TEXT, tpl_checked_at TEXT)`).run().catch(()=>null);
+  // Auto proposal (pc-auto-proposal.js): on unless the account turned it off (NULL = on), and the
+  // per-lead claim that keeps the same items from going to the same lead twice within a day.
+  await env.DB.prepare(`ALTER TABLE pc_settings ADD COLUMN auto_proposal INTEGER`).run().catch(()=>null);
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS pc_auto_sent (lead_id INTEGER NOT NULL, items_key TEXT NOT NULL, sent_at TEXT NOT NULL, PRIMARY KEY (lead_id, items_key))`).run().catch(()=>null);
   _pcSchemaEnsured.add(env.DB);
 }
 async function pcItemsFor(env,clientId,{activeOnly=false}={}){
@@ -29081,6 +29239,119 @@ async function pcRenderProposalPdf(env,c,proposal,{customer='',ref='',now=new Da
   const images=new Map(proposal.items.map((r,i)=>[r.id,imgs[i]]).filter(([,img])=>img));
   return pcBuildProposalPdf(proposal,{...lh,customer,logo,images,ref,now});
 }
+// A stored proposal (pc_proposals.proposal_json) → its PDF: the bot's auto proposal (4 pages, in
+// the customer's language and currency) or one an agent sent from Chats → 📑 AI Proposal.
+async function pcRenderStoredProposalPdf(env,c,proposal,{ref='',now=new Date()}={}){
+  if(proposal?.auto) return pcaRenderPdf(env,c,proposal,{now});
+  return pcRenderProposalPdf(env,c,pcCleanProposal(proposal,await pcItemsFor(env,c.Id)),{ref,now});
+}
+
+/* ── Auto proposal (pc-auto-proposal.js) ──────────────────────────────────────────────────────── */
+// HarfBuzz + the Noto fonts, loaded on the first Malayalam / Hindi / Tamil PDF of an isolate.
+let _pcaAssets=null;
+async function pcaShaperFor(lang){
+  if(lang==='en') return pcaShaper('en');
+  if(!_pcaAssets) _pcaAssets=import('./pdf-shaper-assets.js').then(m=>m.default).catch(e=>{ _pcaAssets=null; throw e; });
+  const assets=await _pcaAssets;
+  return pcaShaper(lang,{hb:await psLoadHarfBuzz(assets.wasm),fonts:assets.fonts});
+}
+async function pcaRenderPdf(env,c,p,{now=new Date()}={}){
+  const lh=await pcLetterhead(env,c);
+  const items=await pcItemsFor(env,c.Id);const byId=new Map(items.map(i=>[String(i.id),i]));
+  const [logo,...imgs]=await Promise.all([lh.logoUrl?hospChatPdfImage(env,lh.logoUrl):null,
+    ...p.items.map(r=>{const u=pcPhotos(byId.get(r.id))[0];return u?hospChatPdfImage(env,u):null;})]);
+  const images=new Map(p.items.map((r,i)=>[r.id,imgs[i]]).filter(([,img])=>img));
+  const shaper=await pcaShaperFor(p.lang);
+  return pcaBuildPdf(p,{...lh,shaper,logo,images,now});
+}
+async function pcAutoProposalOn(env,cid){
+  await pcEnsureSchema(env);
+  const row=await env.DB.prepare(`SELECT auto_proposal FROM pc_settings WHERE client_id=?`).bind(Number(cid)).first().catch(()=>null);
+  return !(row&&row.auto_proposal!==null&&Number(row.auto_proposal)===0);
+}
+// GET/PUT /catalog/settings {auto_proposal} — Products & Services → "Auto proposal".
+async function handleCatalogSettings(request,env){
+  const {res,payload}=await pcSessionClient(request,env);
+  if(res) return res;
+  const cid=Number(payload.cid);
+  if(request.method==='PUT'){
+    const b=await request.json().catch(()=>({}));
+    const on=b?.auto_proposal===false||b?.auto_proposal===0?0:1;
+    await env.DB.prepare(`INSERT INTO pc_settings (client_id,auto_proposal) VALUES (?,?) ON CONFLICT(client_id) DO UPDATE SET auto_proposal=excluded.auto_proposal`).bind(cid,on).run();
+  }
+  return json({auto_proposal:await pcAutoProposalOn(env,cid)});
+}
+// The AI's words for an auto proposal, capped so a slow model can't hold up the chat; null on any
+// failure (the proposal then goes in English from the catalogue's own text).
+const PCA_AI_TIMEOUT_MS=25000;
+async function pcaAiWords(env,c,opts){
+  try{
+    const {system,user}=pcaPrompt(opts);
+    const gen=taAiItineraryGenerator(env,c,'pc-auto-proposal');
+    const out=await Promise.race([gen(system,user),new Promise(r=>setTimeout(()=>r({error:'timeout'}),PCA_AI_TIMEOUT_MS))]);
+    if(!out||typeof out!=='string') return null;
+    return pcaParseAi(out,{lang:opts.lang});
+  }catch(e){ return null; }
+}
+// Builds and sends the auto proposal for `pick` (catalogue rows) into the chat. → true when sent.
+async function pcaSendAutoProposal(env,c,clientId,convId,leadId,pick,{phone='',userText='',classifierLang=''}={}){
+  const key=pcaItemsKey(pick);
+  const now=new Date(),cutoff=new Date(now.getTime()-PCA_RESEND_WINDOW_MS).toISOString();
+  // Claim first, so a webhook redelivery (or the same question twice) can't send it twice in a day.
+  const claim=await env.DB.prepare(`INSERT INTO pc_auto_sent (lead_id,items_key,sent_at) VALUES (?,?,?) ON CONFLICT(lead_id,items_key) DO UPDATE SET sent_at=excluded.sent_at WHERE pc_auto_sent.sent_at<?`)
+    .bind(Number(leadId),key,now.toISOString(),cutoff).run().catch(()=>null);
+  if(!(claim?.meta?.changes>0)) return false;
+  const unclaim=()=>env.DB.prepare(`DELETE FROM pc_auto_sent WHERE lead_id=? AND items_key=?`).bind(Number(leadId),key).run().catch(()=>{});
+  try{
+    const lr=await ncFetch(env,`api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${Number(leadId)}`);
+    const lead=lr.ok?await lr.json().catch(()=>null):null;
+    const ph=String(phone||lead?.Phone||'');
+    const {market,currency}=pcaMarket(ph);
+    const {results:rows}=await env.DB.prepare(`SELECT role, content FROM lead_messages WHERE lead_id=? ORDER BY ts DESC LIMIT 40`).bind(Number(leadId)).all().catch(()=>({results:[]}));
+    const prevUser=(rows||[]).filter(r=>r.role==='user').map(r=>String(r.content||'')).filter(t=>t.trim()&&t.trim()!==String(userText).trim()).slice(0,3);
+    const lang=pcaLanguage({market,texts:[userText,...prevUser],classifierLang});
+    // Rates only when a price has to change currency (an INR catalogue to an Indian customer needs none).
+    const needFx=pick.some(i=>pcPrice(i.price)!==null&&pcCurrency(i.currency)!==currency);
+    const fx=needFx?await ltFxRates(env).catch(()=>null):null;
+    const selection=pick.slice(0,PCA_MAX_ITEMS).map(item=>({item,qty:1}));
+    const customer=String(lead?.Name||'').trim();
+    const business=String(c.quote_header_title||c.client_name||'').trim();
+    const ai=await pcaAiWords(env,c,{business,customer,lang,selection,transcript:pcTranscript((rows||[]).slice().reverse())});
+    const seq=await env.DB.prepare(`SELECT COUNT(*) AS n FROM pc_proposals WHERE client_id=?`).bind(Number(clientId)).first().catch(()=>null);
+    const ref=pcProposalRef((Number(seq?.n)||0)+1,now);
+    const p=pcaAssemble({selection,ai,lang,currency,rates:fx?.rates||null,customer:{name:customer,phone:/^ig:/i.test(ph)?'':ph},business,now,ref});
+    const bytes=await pcaRenderPdf(env,c,p,{now});
+    const name=pcaPdfName(p);
+    const token=pcShareToken();
+    if(env.ECOM_CATEGORY_MEDIA) await env.ECOM_CATEGORY_MEDIA.put(`proposals/${token}.pdf`,bytes,{httpMetadata:{contentType:'application/pdf'},customMetadata:{name}})
+      .catch(e=>reportOpsError(env,'Auto proposal — PDF store failed',e,{clientId,leadId}));
+    const content=pcaCaption(p);
+    const fd=new FormData();
+    fd.append('content',content); fd.append('message_type','outgoing'); fd.append('private','false');
+    fd.append('attachments[]',new Blob([bytes],{type:'application/pdf'}),name);
+    const r=await hospChatPost(c,convId,fd);
+    if(!r.ok){ await unclaim(); await reportOpsError(env,'Auto proposal — send failed',new Error('HTTP '+r.status),{clientId,leadId}).catch(()=>{}); return false; }
+    const data=await r.json().catch(()=>({}));
+    const sent=data?.attachments?.[0]||{};
+    const pdfUrl=String(sent.data_url||sent.file_url||'');
+    await d1InsertLeadMessage(env,leadId,clientId,{role:'assistant',content,ts:now.toISOString(),sender_type:'bot',
+      attachment:{kind:'document',type:'application/pdf',name,size:bytes.length||0,url:pdfUrl,...(data?.id?{cw_id:Number(data.id)}:{})}}).catch(()=>{});
+    // Logged with the agents' proposals (Dashboard → 📑 Proposals), sent_by "bot".
+    const totals=pcProposalTotals(p);
+    const sentAt=now.toISOString();
+    await env.DB.prepare(`INSERT INTO pc_proposals (client_id,lead_id,title,total,currency,items_json,pdf_name,sent_by,sent_at,ref,customer_json,proposal_json,pdf_url,valid_until,status,status_at,share_token,sent_via) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .bind(Number(clientId),Number(leadId),p.title,totals.priced?totals.total:null,totals.currency,
+        JSON.stringify(p.items.map(x=>({id:x.id,name:x.name,qty:x.qty,unit_price:x.unit_price}))),name,'bot',sentAt,
+        ref,JSON.stringify(p.customer),JSON.stringify(p),pdfUrl,new Date(now.getTime()+p.valid_days*864e5).toISOString(),'sent',sentAt,token,'bot').run()
+      .catch(e=>reportOpsError(env,'Auto proposal — log failed',e,{clientId,leadId}));
+    if(lead) await pcMarkProposalSent(env,clientId,lead,{at:sentAt,total:totals.priced?totals.total:null,title:p.title||'',currency:totals.currency||''}).catch(()=>{});
+    return true;
+  }catch(e){
+    await unclaim();
+    await reportOpsError(env,'Auto proposal — build failed',e,{clientId,leadId}).catch(()=>{});
+    return false;
+  }
+}
 // POST /catalog/chat-proposal/send {lead_id, proposal, caption?, send_photos?, window_closed?}
 // Inside the 24-hour window: the item photos (optional, the first photo of up to 3 items) and the
 // proposal PDF go into the chat. Outside it (the chat says so, or the customer's last message is
@@ -29182,7 +29453,7 @@ async function handleCatalogChatProposalSend(request,env){
       JSON.stringify(proposal.items.map(r=>({id:r.id,name:r.name,qty:r.qty,unit_price:r.unit_price}))),name,String(payload.email||''),sentAt,
       ref,JSON.stringify(proposal.customer),JSON.stringify(proposal),pdfUrl,pcProposalValidUntil(proposal,nowDate),'sent',sentAt,token,viaTemplate?'template':'chat').run()
     .catch(e=>reportOpsError(env,'Chats AI proposal — log failed',e,{clientId:payload.cid,leadId}));
-  const stage=await pcMarkProposalSent(env,payload.cid,lead,{at:sentAt,total:totals.priced?totals.total:null});
+  const stage=await pcMarkProposalSent(env,payload.cid,lead,{at:sentAt,total:totals.priced?totals.total:null,title:proposal.title||'',currency:totals.currency||''});
   return json({ok:true,via:viaTemplate?'template':'chat',content,link,photos_sent:photosSent,name,ref,total:totals.total,stage,data});
 }
 
@@ -29257,7 +29528,7 @@ async function handleProposalPublicPdf(request,env,token){
   const c=proposal?await getClientById(env,row.client_id).catch(()=>null):null;
   if(!c) return new Response('This proposal is no longer available.',{status:410,headers:{'Content-Type':'text/plain; charset=utf-8'}});
   try{
-    const bytes=await pcRenderProposalPdf(env,c,pcCleanProposal(proposal,await pcItemsFor(env,row.client_id)),{ref:row.ref||'',now:new Date(row.sent_at)});
+    const bytes=await pcRenderStoredProposalPdf(env,c,proposal,{ref:row.ref||'',now:new Date(row.sent_at)});
     return new Response(request.method==='HEAD'?null:bytes,{headers});
   }catch(e){ await reportOpsError(env,'Proposal link — PDF rebuild failed',e,{clientId:row.client_id}).catch(()=>{}); return new Response('Could not open this proposal right now.',{status:500}); }
 }
@@ -29265,8 +29536,12 @@ async function handleProposalPublicPdf(request,env,token){
 // V3 sends only the proposal templates and every other follow-up sender skips it
 // (followupNormalBlocked). A lead already won or booked keeps its stage. Returns the lead's stage.
 const PC_KEEP_STAGES=new Set(['won','converted','Converted','consultation_booked','visit_booked','appt_booked']);
-async function pcMarkProposalSent(env,cid,lead,{at,total}={}){
-  return leadMoveStage(env,cid,lead,FV3_PROPOSAL_STAGE,total&&!(Number(lead.DealValue)>0)?{DealValue:total}:{});
+async function pcMarkProposalSent(env,cid,lead,{at,total,title='',currency=''}={}){
+  const stage=await leadMoveStage(env,cid,lead,FV3_PROPOSAL_STAGE,total&&!(Number(lead.DealValue)>0)?{DealValue:total}:{});
+  // 🎯 Closing Mode: a sent proposal starts full closing (a no-op unless the account switched it on).
+  const c=await getClientById(env,cid).catch(()=>null);
+  if(c) await cmOnProposal(env,CLOSING_MODE_DEPS,c,{...lead,Stage:stage},{total:Number(total)||0,title,currency});
+  return stage;
 }
 // Moves a lead to `stage` (Proposal Sent, Meeting Scheduled): Leads, the Chats v2 read model, the
 // stage journal and the follow-up schedule. A lead already won or booked keeps its stage. `extra`
@@ -29330,9 +29605,8 @@ async function handleCatalogProposals(request,env){
     const proposal=pcJsonOr(row.proposal_json,null);
     if(!proposal){ return row.pdf_url?json({url:row.pdf_url}):json({error:'This proposal was sent before PDFs were kept — open it from the chat.'},404); }
     try{
-      const clean=pcCleanProposal(proposal,await pcItemsFor(env,cid));
-      if(!clean.items.length&&row.pdf_url) return json({url:row.pdf_url});
-      const bytes=await pcRenderProposalPdf(env,c,clean,{ref:row.ref||'',now:new Date(row.sent_at)});
+      if(!proposal.auto&&!pcCleanProposal(proposal,await pcItemsFor(env,cid)).items.length&&row.pdf_url) return json({url:row.pdf_url});
+      const bytes=await pcRenderStoredProposalPdf(env,c,proposal,{ref:row.ref||'',now:new Date(row.sent_at)});
       return new Response(bytes,{headers:{'Content-Type':'application/pdf','Content-Disposition':`inline; filename="${String(row.pdf_name||'Proposal.pdf').replace(/[^\w.-]/g,'_')}"`}});
     }catch(e){ await reportOpsError(env,'Proposals — PDF rebuild failed',e,{clientId:cid}).catch(()=>{}); return json({error:'Could not build the PDF'},500); }
   }
@@ -29365,10 +29639,33 @@ async function handleCatalogProposals(request,env){
 // Bot: the customer named a catalogue item → a short summary (the full details card only when they
 // ask for details), then photos, voice note and brochure, at most once per (lead, item) per PC_MEDIA_RESEND_WINDOW_MS. Items with auto-send off
 // are only answered from the AI context.
-async function engineMaybeSendCatalogItems(env,c,clientId,convId,leadId,userText){
+// Auto proposal (on unless the account turned it off): when the customer asks for a price or
+// details, a customised 4-page proposal PDF — their currency, their language — goes instead
+// (pcaSendAutoProposal), and the brochure PDF attached to an item is never sent.
+async function engineMaybeSendCatalogItems(env,c,clientId,convId,leadId,userText,{phone='',classifierLang='',lastReply=''}={}){
   if(!pcIsOn(c)||!userText||!leadId||!convId) return;
   if(!c.chatwoot_base||!c.chatwoot_account_id||!c.chatwoot_token) return;
   try{
+    const autoOn=await pcAutoProposalOn(env,clientId);
+    if(autoOn&&pcaWantsProposal(userText,{lastReply})){
+      const all=await pcItemsFor(env,clientId,{activeOnly:true});
+      const namedAll=pcFindItemsInText(all,userText,{max:PCA_MAX_ITEMS});
+      let lastShownId=null;
+      if(!namedAll.length){
+        const last=await env.DB.prepare(`SELECT item_id FROM pc_media_sent WHERE lead_id=? AND sent_at>? ORDER BY sent_at DESC LIMIT 1`)
+          .bind(Number(leadId),new Date(Date.now()-PC_MEDIA_RESEND_WINDOW_MS).toISOString()).first().catch(()=>null);
+        lastShownId=last?.item_id??null;
+      }
+      const pick=pcaPickItems(all,namedAll,{lastShownId});
+      if(pick.length&&await pcaSendAutoProposal(env,c,clientId,convId,leadId,pick,{phone,userText,classifierLang})){
+        // The proposal carries the details and photos: mark the items shown so the next mention
+        // doesn't send them all again.
+        const at=new Date().toISOString();
+        for(const it of pick) await env.DB.prepare(`INSERT INTO pc_media_sent (client_id,lead_id,item_id,sent_at) VALUES (?,?,?,?) ON CONFLICT(lead_id,item_id) DO UPDATE SET sent_at=excluded.sent_at`)
+          .bind(Number(clientId),Number(leadId),it.id,at).run().catch(()=>{});
+        return;
+      }
+    }
     const items=(await pcItemsFor(env,clientId,{activeOnly:true})).filter(i=>i.auto_send!==0);
     if(!items.length) return;
     const named=pcFindItemsInText(items,userText);
@@ -29398,6 +29695,8 @@ async function engineMaybeSendCatalogItems(env,c,clientId,convId,leadId,userText
       // First mention: a short, human summary; the full card only if they asked for details.
       if(wantsDetails) await sendFull(item); else await sendText(pcItemSummary(item));
       for(const m of pcMediaPlan(item)){
+        // With auto proposal on, the customised proposal replaces the item's preset brochure PDF.
+        if(autoOn&&m.kind==='document') continue;
         // Video: a Drive file goes as a playable WhatsApp video when it's within WhatsApp's 16 MB;
         // a YouTube/other link, or a Drive video too large to attach, goes as a link to watch.
         if(m.kind==='video'){
@@ -30162,8 +30461,8 @@ function mtnKnownName(state){
   const n=String(state?.lead?.Name||state?.name||'').trim();
   return /\p{L}{2,}/u.test(n)&&!/^\+?\d[\d\s-]+$/.test(n)?n:'';
 }
-async function mtnAiTurn(env,c,st,text,{state,packages,agency,knownName,first,itineraries=[]}){
-  const packageKnowledge=mtnPackageKnowledge(st,packages,{rules:packages.some(p=>p?.mtn_kb)?MTN_KMC_RULES:'',itineraries});
+async function mtnAiTurn(env,c,st,text,{state,packages,agency,knownName,first,itineraries=[],rules=MTN_KMC_RULES}){
+  const packageKnowledge=mtnPackageKnowledge(st,packages,{rules:packages.some(p=>p?.mtn_kb)?rules:'',itineraries});
   const p=mtnBuildAiPrompt(st,{text,agency,mainPrompt:c.main_prompt||'',kb:engineSelectKb(c.kb_summary||'','QUESTION'),packages,packageKnowledge,
     history:state.activeHistory||state.history||[],knownName,today:new Date(),first});
   const system=engineWithContacts(p.system,await bcForBot(env,c).catch(()=>null));
@@ -30237,7 +30536,7 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
     const msg=reply||MTN_HANDOVER_TEXT;
     return {turn:{route:'human',next:'human_handover',preserveCrmStage:false,intent:'WANTS_HUMAN',lang,serviceCategory:'Package',historyUserText:text,text:msg,
       qualAnswers:{...(state.qualAnswers||{}),...(st?mtnQualAnswers(st):{})},
-      ...(st?.destination?{tripRequest:{complete:false,notes:mtnSummaryNotes({...st,name:st.name||knownName})}}:{}),
+      ...(st?.destination?{tripRequest:{complete:false,notes:mtnSummaryNotes({...st,name:st.name||knownName},{upgrades:mtnNormalizeKmc(c.lt_mtn_kmc).upgrades})}}:{}),
       deliver:async()=>{await engineSendChatwootReply(env,c,clientId,convId,msg);await engineSendHandoverLabel(c,convId);return null;}}};
   };
   let st=await mtnLoad(env,clientId,phone).catch(()=>null);
@@ -30251,20 +30550,24 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
   const first=!st||restart;
   if(first)st=mtnStart();
   // Travel Settings → Mountaineers → "Built-in KMC package knowledge" (on by default) + 📦 Packages.
-  if(c.lt_mtn_builtin_kb==null||c.lt_mtn_itineraries==null){
+  if(c.lt_mtn_builtin_kb==null||c.lt_mtn_itineraries==null||c.lt_mtn_kmc==null){
     const saved=await ltTravelSettingsStored(env,clientId,c).catch(()=>({}));
     if(c.lt_mtn_builtin_kb==null)c.lt_mtn_builtin_kb=saved.lt_mtn_builtin_kb;
     if(c.lt_mtn_itineraries==null)c.lt_mtn_itineraries=saved.lt_mtn_itineraries;
+    if(c.lt_mtn_kmc==null)c.lt_mtn_kmc=saved.lt_mtn_kmc;
   }
+  // The KMC style as edited in the CRM, else the built-in one.
+  const kmc=mtnNormalizeKmc(c.lt_mtn_kmc);
+  const kmcRules=kmc.rules||MTN_KMC_RULES;
   const itineraries=mtnNormalizeItineraries(c.lt_mtn_itineraries);
   // An agency package that repeats a built-in KMC trip (e.g. "Kashmir", 10 nights) is merged into it.
-  const packages=mtnMergePackages(c.lt_mtn_builtin_kb===false?[]:MTN_KMC_PACKAGES,
+  const packages=mtnMergePackages(c.lt_mtn_builtin_kb===false?[]:kmc.packages?kmc.packages.map(mtnKmcPackage):MTN_KMC_PACKAGES,
     (await mtnPackagesFast(env,c,clientId)).filter(p=>p?.name&&mtnPkgId(p)));
   timing.packages=Date.now()-timing.t0;
   const step=mtnMissing(st,{knownName})[0]||'';
   // Every message — the first "hi" too — goes to the AI, so the greeting is the prompt's own.
   const tAi=Date.now();
-  const ai=c.lt_flyindo_ai===false?null:await mtnAiTurn(env,c,st,text,{state,packages,agency,knownName,first,itineraries}).catch(()=>null);
+  const ai=c.lt_flyindo_ai===false?null:await mtnAiTurn(env,c,st,text,{state,packages,agency,knownName,first,itineraries,rules:kmcRules}).catch(()=>null);
   timing.ai=Date.now()-tAi;
   if(ai?.handover&&human){
     await mtnClear(env,clientId,phone);
@@ -30281,7 +30584,7 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
   if(ai&&!ai.pkgId&&!hadPkg&&!restart){
     picked=mtnClearPackage(packages,text)||(Number(st.pkgAsks)>=1?mtnMatchPackage(packages,text):null);
   }
-  const details=ai?{...plain,...Object.fromEntries(Object.entries(ai).filter(([k,v])=>['destination','pkgId','date','adults','kids','kidsAges','route','boarding','sharing','name','interest'].includes(k)&&v)),
+  const details=ai?{...plain,...Object.fromEntries(Object.entries(ai).filter(([k,v])=>['destination','pkgId','date','adults','kids','kidsAges','route','boarding','sharing','flight','upgrade','name','interest'].includes(k)&&v)),
     ...(picked?{pkgId:mtnPkgId(picked),destination:picked.destination||picked.name}:{})}:plain;
   st=mtnApply(st,details,{packages}).state;
   // The customer named a place that fits more than one package and it is still open: "which one?"
@@ -30306,18 +30609,18 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
   const base={route:'travel_mountaineers',next:state.stage||'new',preserveCrmStage:true,lang,serviceCategory:'Package',historyUserText:text,
     qualAnswers:{...(state.qualAnswers||{}),...mtnQualAnswers(st)},...(st.name&&!knownName?{leadFields:{Name:st.name}}:{})};
   const sendMedia=async()=>{for(const item of media)await taSendPackageMediaItem(env,c,convId,{...item,caption:''}).catch(()=>false);};
-  // Everything in: one wrap-up message, the client's itinerary in Malayalam (only now), then the team.
+  // Everything in: the final handover message — the details recorded, rate and advance, the
+  // client's itinerary in Malayalam (only now) and the team's sign-off — then the team.
   if(!mtnMissing(st,{knownName}).length){
     await mtnClear(env,clientId,phone);
-    const lead=ai?.reply&&!/\?/.test(ai.reply)?ai.reply:'';
     const itinerary=pkg?await mtnItineraryMalayalam(env,c,clientId,pkg,itineraries):'';
-    const done=[lead,mtnDoneText(st,{knownName,withItinerary:!!itinerary})].filter(Boolean).join('\n');
+    const parts=mtnHandoverParts(st,{pkg,agency,itinerary,text:kmc.handover,upgrades:kmc.upgrades});
+    const done=parts.join('\n\n');
     return {turn:{...base,route:'human',next:'human_handover',preserveCrmStage:false,intent:'BOOKING',text:done,
-      tripRequest:{complete:true,notes:mtnSummaryNotes({...st,name:st.name||knownName})},
+      tripRequest:{complete:true,notes:mtnSummaryNotes({...st,name:st.name||knownName},{upgrades:kmc.upgrades})},
       deliver:async()=>{
-        await engineSendChatwootReply(env,c,clientId,convId,done);
         await sendMedia();
-        if(itinerary)await engineSendChatwootReply(env,c,clientId,convId,itinerary);
+        for(const part of parts)await engineSendChatwootReply(env,c,clientId,convId,part);
         await engineSendHandoverLabel(c,convId);
         return null;
       }}};
@@ -33642,6 +33945,8 @@ BUTTONS — mandatory after EVERY reply:
   sys+=engineReplyStyleRules(c);
   sys+=engineReplyQualityPromptBlock(c, state, lang);
   sys+=engineBotPersonaPromptBlock(c, state);
+  // 🎯 Closing Mode: this customer has a price in front of them (closing-mode.js). Last, so it wins.
+  if(state?.closing) sys+=cmEnginePromptBlock(state.closing, {currency:state.closing.state?.currency||c.deal_currency||''});
   return sys;
 }
 
@@ -33670,8 +33975,11 @@ export function engineReplyQualityPromptBlock(c, state, lang){
 export function engineBotPersonaPromptBlock(c, state){
   const agent=bpAgentConfig(c);
   const agentBlock=agent.on?bpAgentPromptBlock(agent, {businessName:c?.client_name||'', history:state?.activeHistory||state?.history||[]}):'';
+  // 🎚️ Bot mode goes last so its rules win over everything before it. Normal adds nothing.
+  const mode=bpBotMode(c);
   return agentBlock+engineBotPersonaHumanBlock(c, state)+engineBotSmartPromptBlock(c, state)+engineBotQualityPromptBlock(c, state)
-    +bhPromptBlock(bhConfig(c), {recentReplies:bhBotTexts(state?.activeHistory||state?.history||[]).slice(-3)});
+    +bhPromptBlock(bhConfig(c), {recentReplies:bhBotTexts(state?.activeHistory||state?.history||[]).slice(-3)})
+    +bpModePromptBlock(mode, {fields:bpReceptionFields(c), businessName:c?.client_name||''});
 }
 // 🛡️ Answer quality & safety (bot-quality.js): facts only, not-sure handover, never ask twice,
 // returning customers, next step and the team's corrections. state.bq* is loaded by
@@ -33685,6 +33993,8 @@ export function engineBotQualityPromptBlock(c, state){
 // into state.bpVoiceSamples by the webhook). Empty unless one of those switches is on.
 export function engineBotSmartPromptBlock(c, state){
   const smart=bpSmartConfig(c);
+  // 🎚️ Receptionist: "let me check" stands aside — the receptionist hands over instead.
+  if(bpBotMode(c)==='receptionist') smart.let_me_check=false;
   if(!smart.let_me_check && !smart.learn_voice) return '';
   let out='';
   if(smart.learn_voice) out+=bpVoicePromptBlock({notes:smart.voice_notes, samples:state?.bpVoiceSamples||[], userText:state?.rqUserText||''});
@@ -33693,6 +34003,8 @@ export function engineBotSmartPromptBlock(c, state){
 }
 function engineBotPersonaHumanBlock(c, state){
   const bp=bpConfig(c);
+  // 🎚️ Receptionist: never answers questions, so "answer first" and "silent for unknown" stand aside.
+  if(bpBotMode(c)==='receptionist'){ bp.answer_first=false; bp.silent_unknown=false; }
   if(!bp.any) return '';
   const history=state?.activeHistory||state?.history||[];
   const userMsgs=[...history.filter(m=>m?.role==='user').map(m=>String(m.content||'')), String(state?.rqUserText||'')];
@@ -34173,6 +34485,8 @@ function engineBuildObjectionSystemPrompt(c, state, objectionCategory, replyLang
   sys+=engineReplyStyleRules(c);
   sys+=engineReplyQualityPromptBlock(c, state, lang);
   sys+=engineBotPersonaPromptBlock(c, state);
+  // 🎯 Closing Mode: this customer has a price in front of them (closing-mode.js). Last, so it wins.
+  if(state?.closing) sys+=cmEnginePromptBlock(state.closing, {currency:state.closing.state?.currency||c.deal_currency||''});
   return sys;
 }
 
@@ -34943,6 +35257,8 @@ function engineFormatBotText(c, text){
 export async function engineSendChatwootReply(env, c, clientId, convId, text, {inReplyTo=''}={}){
   // 🧠 "Let me check" is on: a CHECK: line that skipped engineDeliverReply is never sent.
   if(typeof text==='string' && bpSmartConfig(c).let_me_check) text=bpExtractCheck(text).text;
+  // 🎚️ Receptionist: a HANDOVER: line that skipped engineDeliverReply is never sent.
+  if(typeof text==='string' && bpBotMode(c)==='receptionist'){ const tg=bqExtractTags(text); if(tg.handover||tg.check) text=tg.text; }
   // 🧑 Silent for unknown questions: the AI's SILENT answer never reaches the customer.
   if(typeof text==='string' && bpConfig(c).silent_unknown && bpIsSilentReply(text)) return false;
   if(typeof text==='string') text=engineFormatBotText(c, text);
@@ -37573,6 +37889,15 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
   // it becomes the bot-checking label + a private note for the team.
   // 🛡️ Answer quality → safety net for replies that didn't pass through the FAQ path's own handling:
   // a HANDOVER: / CHECK: line never reaches the customer; the team gets the note and labels.
+  // 🎚️ Receptionist → a HANDOVER: line from any other AI path: details note + handover, never sent.
+  if(bpBotMode(c)==='receptionist'){
+    const tg=bqExtractTags(finalText);
+    if(tg.handover){
+      finalText=tg.text||bpReceptionHandoffReply(langCode);
+      await engineBqHandover(env, c, clientId, convId, null, c.handover_enabled==='No'?null:{}, '', langCode, ctx,
+        {reason:'reception_handoff', detail:tg.handover}).catch(()=>{});
+    } else if(tg.check) finalText=tg.text||finalText;
+  }
   const _bqd=bqConfig(c);
   if(_bqd.facts_only || _bqd.smart_handover){
     const tg=bqExtractTags(finalText);
@@ -39261,6 +39586,8 @@ export function engineV2NudgeSettings(c){
 export function engineV2NudgeDue(lead, hours, nowMs){
   if(!lead || lead.OptOut==='Yes' || lead.Handover==='Yes' || !lead.ConversationID) return false;
   if(['won','converted','lost'].includes(String(lead.Stage||''))) return false;
+  if(cmLeadInClosing(lead)) return false; // 🎯 Closing Mode follows this lead up itself
+
   let h=[]; try{ h=JSON.parse(lead.ConvHistory||'[]'); }catch(e){}
   const last=h[h.length-1];
   if(!last || last.role!=='assistant' || engineIsStaffTurn(last)) return false;
@@ -39613,6 +39940,11 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
   }
 
   let phone=null;
+  // 🧳 Traveller Vault may ask the customer in chat ("whose document is this?", "send a clearer
+  // photo") only when the bot itself answers this message: resolved true once the turn passes every
+  // bot-off / takeover / silence check below, false on any other way out (finally).
+  let tvBotReplies=()=>{};
+  const tvBotReplyDecided=new Promise(r=>{ tvBotReplies=r; });
   try{
     const parsed=engineParseChatwootPayload(body);
     if(!parsed){ await logEngineSkip(env, clientId, null, null, 'not-actionable', engineChatwootPayloadSkipReason(body)); return json({ok:true, skipped:'not-actionable'}); }
@@ -39645,6 +39977,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     const state=await engineGetLeadState(env, clientId, phone);
     if(parsed.channel==='instagram' && !state.lead) await engineAdoptLegacyInstagramLead(env, clientId, state, parsed);
     if(parsed.channel!=='instagram' && !state.lead) await engineAdoptLeadBySameNumber(env, clientId, state, phone);
+    // 🎯 Closing Mode (closing-mode.js): null unless the account switched it on.
+    // 🎚️ Bot mode: Receptionist never enters closing; Closer always does.
+    state.closing=bpBotMode(c)==='receptionist'?null:await cmEngineLoad(env, clientId, state.leadId, {force:bpBotMode(c)==='closer'}).catch(e=>{ reportOpsError(env,'closing load',e,{clientId}).catch(()=>{}); return null; });
     state.phone=phone; state.name=name; state.convId=convId; state.inboxId=parsed.inboxId||null;
     state.channel=parsed.channel||'whatsapp';
     if(parsed.igId) state.igId=parsed.igId;
@@ -39663,7 +39998,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     if(text && ctx?.waitUntil && travelCrmTripsOn(c)) ctx.waitUntil(engineTravelCrmDetectLater(env, clientId, body, text, {c}).catch(e=>console.error('[travel-crm] detect', e.message)));
     // 🧳 Traveller Vault — documents the customer sends are read and saved to the right traveller; what
     // they write or say about a traveller becomes a suggested profile update. Background, after the turn.
-    if(ctx?.waitUntil) ctx.waitUntil(tvAfterInbound(env, TV_DEPS, c, clientId, {body, parsed}));
+    if(ctx?.waitUntil) ctx.waitUntil(tvAfterInbound(env, TV_DEPS, c, clientId, {body, parsed, botReplies:tvBotReplyDecided}));
     if(engineV2On(c)){
       state.staffNotes=engineActiveStaffNotes(state.lead?.StaffNotes);
       state.winExamples=await engineLoadWinExamples(env, clientId).catch(()=>[]);
@@ -39779,6 +40114,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // customer writes again on their own, the chat reopens. A STOP opt-out stays silent as before.
     if(state.leadOptOut==='Yes' && text.trim().toLowerCase()!=='start' && await engineRqClearSoftOptOut(env, clientId, phone, state)) state.leadOptOut='No';
     if(state.leadOptOut==='Yes' && text.trim().toLowerCase()!=='start'){ await logEngineSkip(env, clientId, phone, convId, 'opted-out'); return json({ok:true, skipped:'opted-out'}); }
+    tvBotReplies(true);
     // Reply Quality → a 👍 / 🙏 / WhatsApp reaction, or "ok" after a statement, needs no reply.
     if(rqConfig(c).ignore_reactions && mediaType==='text' && rqIsNoReplyNeeded(text, state.activeHistory||state.history, engineAttrsObj(body.content_attributes)?.is_reaction===true||engineAttrsObj(body.message?.content_attributes)?.is_reaction===true)){
       await logEngineSkip(env, clientId, phone, convId, 'rq-no-reply-needed', 'Reply Quality: reaction / emoji / acknowledgement — no reply needed');
@@ -40035,8 +40371,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         return json({ok:true,route:rv1Turn.turn.route==='human'?'resorts_v1_booked':'resorts_v1',sent:c.bot_reply_disabled!=='Yes'});
       }
     }
-    // Hillora (Hospitality sub-style): greeting with the stay questions → details → availability +
-    // rates → stay options → Booking Details + payment (a screenshot counts) → confirmed + voucher.
+    // Hillora (Hospitality sub-style): intro with the stay questions (the form) → details → auto
+    // handover to the team.
     // Runs here, before menus and greeting intros, like Resorts V1. Everything else is the AI's.
     if(!introAction && hilloraIsStyle(c) && convId && ((mediaType==='text' && userText) || (['image','document'].includes(mediaType) && mediaUrl))
       && !ENGINE_OPT_OUT_WORDS.includes(String(userText||'').toLowerCase().trim())){
@@ -40445,6 +40781,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     const _rqIsPhoto=t=>ecomIsPhotoRequest(t)||(_rq.photo_first&&rqIsPhotoAsk(t));
     const routing=engineRouteFlow(c, state, userText, cls, mediaType);
     if(routing.softOptOut) await engineRqMarkSoftOptOut(env, clientId, phone);
+    // 🎯 Closing Mode: move the closing stage from what the customer just said, before the reply is written.
+    if(state.closing){ try{ cmEngineCustomerTurn(state.closing, {text:userText, cls, lead:state.lead, tz:botConfig.timezone||'Asia/Kolkata'}); }catch(e){ reportOpsError(env,'closing customer turn',e,{clientId}).catch(()=>{}); } }
     botTraceTurn(c,{route:routing.route,intent:routing.intent||cls?.intent||''});
     botTrace(c,'routed',{route:routing.route,intent:routing.intent||cls?.intent,stage:state.stage,next:routing.next,language:cls?.customerLanguage});
     if(introAction) routing.historyUserText=parsed.text;
@@ -42586,7 +42924,12 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       else if(c.industry==='ev_charging' && c.ev_charging_enabled==='Yes') contextBlock=await engineBuildEvChargingContext(env, clientId);
       // General accounts: the Products & Services catalogue, so answers use its real details and prices.
       if(pcIsOn(c)){
-        const pcCtx=pcContextBlock(await pcItemsFor(env, clientId, {activeOnly:true}).catch(()=>[]));
+        // Prices in the customer's currency (India → INR, everyone else → AED), as in the auto proposal.
+        const pcAll=await pcItemsFor(env, clientId, {activeOnly:true}).catch(()=>[]);
+        const pcCur=pcaMarket(phone).currency;
+        const pcFx=pcAll.some(i=>pcPrice(i.price)!==null&&pcCurrency(i.currency)!==pcCur)?await ltFxRates(env).catch(()=>null):null;
+        const pcCtx=pcContextBlock(pcAll, {currency:pcCur, priceOf:i=>pcaPriceText(i, pcCur, pcFx?.rates||null),
+          autoProposal:await pcAutoProposalOn(env, clientId).catch(()=>false)});
         if(pcCtx) contextBlock=(contextBlock||'')+pcCtx;
       }
       // Resort follow-up: inject verified D1 property+room data so the LLM answers from real records
@@ -42659,7 +43002,21 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       }
       // 🛡️ Answer quality: the AI's hidden HANDOVER: (not sure) and CHECK: (not in our data) lines.
       let _bqHand=null;
-      if((_bq.facts_only||_bq.smart_handover) && !_rqUsedFallback){
+      // 🎚️ Receptionist: the AI's HANDOVER: line carries the collected details → Human Deals.
+      if(bpBotMode(c)==='receptionist' && !_rqUsedFallback){
+        const tg=bqExtractTags(reply);
+        if(tg.handover){
+          _bqHand={reason:'reception_handoff', detail:tg.handover};
+          let said=tg.text;
+          if(!said){
+            said=bpReceptionHandoffReply(replyLang);
+            if(!['en','ml','ta','hi','ar'].includes(replyLang)) said=await engineLocalizeReply(env, c, said, replyLang);
+          }
+          reply=said;
+          botTrace(c, 'reception_handoff', {detail:tg.handover});
+        } else if(tg.check) reply=tg.text||reply;
+      }
+      if(!_bqHand && (_bq.facts_only||_bq.smart_handover) && !_rqUsedFallback){
         const tg=bqExtractTags(reply);
         if(tg.handover && _bq.smart_handover) _bqHand={reason:'not_sure', detail:tg.handover};
         else if(tg.check && _bq.facts_only) _bqHand={reason:'facts_check', detail:tg.check};
@@ -42712,6 +43069,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       }
       if(h3IsStyle(c)) reply=await hospH3GuardPrices(env, clientId, reply);
       if(rv1IsStyle(c)) reply=rv1StripPrices(reply, await taPropertiesForClient(env, clientId).catch(()=>[]));
+      // 🎯 Closing Mode: never send a price below the owner's floor (closing-mode.js cmGuardReply).
+      if(state.closing){ const g=cmEngineGuard(state.closing, reply); if(g.blocked){ botTrace(c, 'closing_floor_guard', {before:reply, after:g.reply}); reply=g.reply; } }
       routing.reply=reply; sentText=reply;
       let faqQuickReplies=null;
       // The LLM never creates Ecom navigation. Exact categories/products are handled before this
@@ -42933,6 +43292,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       reply=engineSubstituteOrderLinkPlaceholder(reply, c, clientId, '');
       if(h3IsStyle(c)) reply=await hospH3GuardPrices(env, clientId, reply);
       if(rv1IsStyle(c)) reply=rv1StripPrices(reply, await taPropertiesForClient(env, clientId).catch(()=>[]));
+      // 🎯 Closing Mode: never send a price below the owner's floor (closing-mode.js cmGuardReply).
+      if(state.closing){ const g=cmEngineGuard(state.closing, reply); if(g.blocked){ botTrace(c, 'closing_floor_guard', {before:reply, after:g.reply}); reply=g.reply; } }
       routing.reply=reply; sentText=reply;
       // A customer who just raised an objection benefits from explicit, one-tap next steps
       // alongside the LLM's own answer, rather than only ever reachable by typing something a
@@ -43020,6 +43381,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // Page the owner on WhatsApp the moment this turn made the lead hot (Settings → 👥 User
     // Management → 🔥 Hot Lead Alerts). Never throws; a no-op unless enabled.
     if(resolvedLeadId) await engineMaybeSendHotLeadAlert(env, c, clientId, resolvedLeadId, state.lead, leadBody, {inboxId:state.inboxId});
+    // 🎯 Closing Mode: the bot's own quote starts/upgrades closing, then save, alert, payment link.
+    if(resolvedLeadId && state.closing) await cmEngineAfterTurn(env, CLOSING_MODE_DEPS, state.closing, {c, leadId:resolvedLeadId, lead:{...(state.lead||{}), ...leadBody, Id:resolvedLeadId}, sentText:routing.reply||sentText||'', convId});
     // Conversions API: an ad click's Lead and the bot's Hot score go back to Meta (Reports → 💸 Ads ROI).
     if(resolvedLeadId) await engineReportCapiFromTurn(env, c, resolvedLeadId, state, leadBody);
     if(resolvedLeadId && leadBody.Stage && leadBody.Stage!==state.lead?.Stage) await capiFunnelFromStages(env, clientId, [{Id:resolvedLeadId, Stage:leadBody.Stage}]);
@@ -43137,7 +43500,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     await engineMaybeSendRealEstateMedia(env, c, clientId, convId, resolvedLeadId, userText);
     // Products & Services (General accounts, product-catalog.js) — the first time in a day this lead
     // names a catalogue item, its details card, photos, voice note and brochure go into the chat.
-    await engineMaybeSendCatalogItems(env, c, clientId, convId, resolvedLeadId, userText);
+    await engineMaybeSendCatalogItems(env, c, clientId, convId, resolvedLeadId, userText,
+      {phone, classifierLang:routing?.customerLanguage||'', lastReply:[...(state.activeHistory||[])].reverse().find(m=>m?.role==='assistant')?.content||''});
     // Ecommerce categories (migrations/0012_ecom_categories.sql) — separate from and never
     // overriding the per-product image send above (orderHandledInline gates it out when a
     // specific product was already handled this turn); see engineMaybeSendEcomCategoryMedia's own
@@ -43215,6 +43579,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     await reportOpsError(env, 'handleEngineWebhook', e, {clientId, phone});
     await logEngineSkip(env, clientId, phone, null, 'internal-error', e?.message||String(e));
     return json({ok:true, skipped:'internal-error'});
+  }finally{
+    tvBotReplies(false);
   }
 }
 
@@ -48916,6 +49282,11 @@ async function handleRazorpayWebhook(request, env, clientIdParam){
   const linkNotes=data.payload?.payment_link?.entity?.notes||notes;
   // Invoice payment links (accounting-ledger.js ensurePaymentLink) carry acc_invoice_id — mark that
   // invoice paid (Receipt + collection via fpRecordInvoicePaidSideEffects) instead of a bare collection.
+  // 🎯 Closing Mode payment links carry cm_lead_id → the lead is won (closing-mode.js cmOnPaymentPaid).
+  if(linkNotes.cm_lead_id){
+    try{ if(await cmOnPaymentPaid(env, CLOSING_MODE_DEPS, clientId, linkNotes, {amount, paymentId})) return json({ok:true, closing_lead_id:Number(linkNotes.cm_lead_id)}); }
+    catch(e){ await reportOpsError(env, 'razorpay webhook — closing payment link', e, {clientId}); }
+  }
   if(linkNotes.acc_invoice_id){
     try{ if(await accLedgerOnPaymentLinkPaid(env, clientId, linkNotes, ACC_LEDGER_DEPS)) return json({ok:true, invoice_id:Number(linkNotes.acc_invoice_id)}); }
     catch(e){ await reportOpsError(env, 'razorpay webhook — invoice payment link', e, {clientId}); }
@@ -51050,6 +51421,46 @@ export class FollowupV3Scheduler {
   }
 }
 
+// 🎯 Closing Mode (closing-mode.js): the helpers it needs from here. See that file's header.
+async function cmGetLeadRow(env, id){
+  const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${Number(id)}`).catch(()=>null);
+  return r?.ok?await r.json().catch(()=>null):null;
+}
+const CLOSING_MODE_DEPS={
+  json, requireSession, getClientById, reportOpsError,
+  publicBase:env=>String(env.PUBLIC_WORKER_URL||env.WORKER_BASE_URL||'https://leadvyne-api-proxy.leadvyne.workers.dev').replace(/\/$/,''),
+  getLead:cmGetLeadRow,
+  ensureLeadColumns:env=>ensureLeadsColumns(env, CM_LEAD_FIELDS),
+  patchLead:async(env, id, fields)=>{
+    await ensureLeadsColumns(env, CM_LEAD_FIELDS).catch(()=>{});
+    const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:{Id:Number(id), ...fields}});
+    if(!r.ok) throw new Error('lead patch failed: HTTP '+r.status);
+    await chatsV2ApplyLeadPatch(env, id, fields, {broadcast:engineBroadcastUpdate}).catch(()=>{});
+  },
+  leadNames:async(env, ids)=>{
+    const out={}; const list=[...new Set(ids.map(Number).filter(Boolean))];
+    for(let i=0;i<list.length;i+=100){
+      const chunk=list.slice(i, i+100);
+      const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${encodeURIComponent(`(Id,in,${chunk.join(',')})`)}&limit=${chunk.length}&fields=Id,Name,Phone`).catch(()=>null);
+      const d=r?.ok?await r.json().catch(()=>({})):{};
+      for(const l of d.list||[]) out[l.Id]=l.Name||(l.Phone?'+'+String(l.Phone).replace(/\D/g,''):'');
+    }
+    return out;
+  },
+  sendText:(c, convId, text)=>cwSendText(c, convId, text),
+  // Outside the 24-hour window: the account's approved template ({{1}} = the customer's first name).
+  sendTemplate:async(env, c, lead, {template_name, template_language})=>{
+    const creds=FOLLOWUP_V3_DEPS.metaCreds(c, lead);
+    if(!creds) return {ok:false, error:'WhatsApp Business API not connected'};
+    const first=String(lead?.Name||'').trim().split(/\s+/)[0]||'there';
+    await sendFollowupLadderStep(env, c, lead, 31, {step:31, type:'template', template_name, template_language, template_body_vars:1}, {creds, templateParams:[first], kind:'closing', selectedVariant:'A'});
+    return {ok:true};
+  },
+  ai:(env, c, systemText, userText, opts)=>engineGeminiGenerateWithFallback(env, c, systemText, userText, opts),
+  // Team alert through Hot Lead Alerts (Settings → 👥 User Management → 🔥 Hot Lead Alerts).
+  alert:(env, c, leadId, lead, reason, detail)=>engineMaybeSendHotLeadAlert(env, c, c.Id, leadId, lead, lead||{}, {reason, detail, inboxId:lead?.InboxId||''}),
+  markWon:async(env, cid, lead, {amount=0}={})=>leadMoveStage(env, cid, lead, 'won', amount&&!(Number(lead.DealValue)>0)?{DealValue:amount}:{}),
+};
 const FOLLOWUP_V3_DEPS={
   json, requireSession, getClientById, ncFetch, ensureLeadsColumns, reportOpsError,
   leadsTable:DEFAULT_LEADS_TABLE,
@@ -51937,11 +52348,11 @@ export async function engineResortsV1Turn(env, c, clientId, state, userText, isN
   return {patch:()=>patch, turn};
 }
 
-// ── Hospitality style "Hillora" (hospitality-hillora.js): greeting with the stay questions →
-// details → live availability + rates → Available Stay Options (photo cards) → option → Booking
-// Details + Hospitality Pro hold + payment → verified (Razorpay webhook / staff Confirm) →
-// "Booking Confirmed!" + Booking Voucher PDF. 100% AI in between: everything else is the AI's,
-// with this guest's details, options and booking in its context (hospHilloraAiContext).
+// ── Hospitality style "Hillora" (hospitality-hillora.js): intro with the stay questions (the form)
+// → the guest's details → auto handover to the team (thanks + "Chat with Staff" + a private note
+// with the details). The bot does no availability check, options or payment; the AI answers
+// questions in between. The hold / payment / voucher code below only serves guests already
+// mid-booking from the earlier version of this flow (and the staff Confirm → voucher).
 // The guest's step is kept in hosp_h3_state (unit, form); the details in the lead's
 // qualification answers (hillora_*); the booking in hosp_pro_holds → hospitality_bookings.
 // Every active unit — except one linked to a property that has been switched off.
@@ -52225,21 +52636,19 @@ async function hospHilloraSendHandover(env, c, clientId, convId, phone, inboxId,
   return text;
 }
 // A stay details WhatsApp form from an earlier version of this flow (still open on a guest's
-// phone) is submitted: the details are saved and the availability check runs as for a typed reply.
+// phone) is submitted: the details are saved and the guest is handed to the team, as for a typed reply.
 export async function hospHilloraFormSubmitted(env, c, clientId, {phone, convId, unit=''}, f){
   const state=await engineGetLeadState(env, clientId, phone, 'Phone');
   state.phone=phone; state.convId=convId||state.lead?.ConversationID||null;
   if(!state.leadId || !state.convId) return;
   const details=hilloraMergeDetails(hilloraCleanDetails(hilloraDetailsFromQual(state.qualAnswers||{})), f);
   const qual={...(state.qualAnswers||{}), ...hilloraQual(details, unit)};
-  await engineUpsertLead(env, 'PATCH', state.leadId, {QualAnswers:JSON.stringify(qual), LastMsgAt:new Date().toISOString(),
+  // Intro + form only: the team takes it from here (the bot is silent until the handover lifts).
+  const nowIso=new Date().toISOString();
+  await engineUpsertLead(env, 'PATCH', state.leadId, {QualAnswers:JSON.stringify(qual), LastMsgAt:nowIso, Stage:'human_handover', Handover:'Yes', HandoverAt:nowIso,
     ...(details.name && !String(state.lead?.Name||'').trim()?{Name:details.name}:{})});
-  const {properties, units}=await hospHilloraLoadData(env, clientId);
-  const options=await hospHilloraOptions(env, clientId, units, properties, details, {leadId:state.leadId, preferName:unit});
-  if(options===null){ await hospitalityChatwootText(c, state.convId, hilloraAskMissingText(details)); await hospH3SaveCtx(env, clientId, state.leadId, {form:'asked'}); return; }
-  if(!options.length) await hospitalityChatwootText(c, state.convId, hilloraNoOptionsText(details));
-  else await hospHilloraSendOptions(env, c, clientId, state.convId, state.leadId, options, details);
-  await hospH3SaveCtx(env, clientId, state.leadId, {form:'options', unit:unit||''});
+  await hospHilloraSendHandover(env, c, clientId, state.convId, phone, state.inboxId||state.lead?.InboxId||null, state.lead, unit, details);
+  await hospH3SaveCtx(env, clientId, state.leadId, {form:'done', unit:unit||''});
 }
 
 // The early Hillora turn (handleEngineWebhook, before menus and greeting intros): a step the flow
@@ -52263,7 +52672,7 @@ export async function engineHilloraTurn(env, c, clientId, state, userText, isNew
   const qualAnswers=(unit='')=>({...(state.qualAnswers||{}), ...hilloraQual(details, unit||ctx.unit||'')});
   // Handed to the team (no rate set / the hold couldn't be made): the bot is silent after this.
   const handoverTurn=(unit, before)=>({route:'human', next:'human_handover', preserveCrmStage:false, intent:'BOOKING', lang, text:hilloraThanksText(unit), historyUserText:userText,
-    qualAnswers:qualAnswers(unit),
+    qualAnswers:qualAnswers(unit), leadFields:{Handover:'Yes'},
     deliver:async()=>{ if(before) await before(); await hospHilloraSendHandover(env, c, clientId, convId, phone, inboxId, state.lead, unit, details); return null; }});
   // The Available Stay Options for the details (or why there are none).
   const optionsTurn=async(page=1, preferName=ctx.unit||'')=>{
@@ -52292,57 +52701,32 @@ export async function engineHilloraTurn(env, c, clientId, state, userText, isNew
     return hold?withPatch({form:'claimed'}, say(HILLORA_PAID_TEXT, {intent:'BOOKING'})):null;
   }
   if(a.type==='intro') return withPatch({form:'sent'}, say(hilloraIntroText(c)));
+  // Intro + form only: the stay details in → straight to the team (thanks + "Chat with Staff" +
+  // a private note with the details). No availability check, options or payment by the bot.
+  const handover=(unit='')=>{
+    patch={form:'done', ...(unit?{unit}:{})};
+    return {patch:()=>patch, leadPatch, turn:handoverTurn(unit)};
+  };
   if(a.type==='details'){
-    // The dates are the minimum: asked for once if missing; after that the AI carries the chat
-    // (no question is asked twice). Anything else missing is never asked — the options follow.
-    if(hilloraMissing(details).length){
-      if(ctx.form==='asked') return null;
-      return withPatch({form:'asked'}, say(hilloraAskMissingText(details), {qualAnswers:qualAnswers()}));
-    }
-    // New details while a hold was waiting for payment: that hold is let go.
+    // A hold from the earlier flow still waiting for payment is let go — the team takes it from here.
     if(ctx.form==='confirm' && state.leadId) await env.DB.prepare(`UPDATE hosp_pro_holds SET status='released', updated_at=? WHERE client_id=? AND lead_id=? AND status='active'`)
       .bind(new Date().toISOString(), Number(clientId), Number(state.leadId)).run().catch(()=>{});
-    return await optionsTurn(1);
+    return handover(ctx.unit||'');
   }
   if(a.type==='options'){
-    if(!hilloraMissing(details).length) return await optionsTurn(a.page||1);
-    if(HILLORA_WAITING.includes(ctx.form)) return null; // the AI answers; the questions are already out
-    const text=HILLORA_UNITS_PROMPT;
-    return withPatch({unit:''}, {route:'faq', next:state.stage||'new', preserveCrmStage:true, intent:'FLOW_ENTRY', lang, text, historyUserText:userText,
-      deliver:()=>hospHilloraSendUnits(env, c, clientId, convId, units, a.page||1, text, details)});
+    // Before the greeting: the greeting (with the form). After it: the AI answers.
+    if(!ctx.form) return withPatch({form:'sent'}, say(hilloraIntroText(c)));
+    return null;
   }
   if(a.type==='unit'){
     const u=units.find(x=>Number(x.id)===Number(a.unitId));
     if(!u) return null;
     const prop=u.property_id ? properties.find(p=>Number(p.id)===Number(u.property_id)) : null;
-    // Details not in yet → this stay's photos & details; the stay questions follow only when the
-    // greeting hasn't asked them yet (never repeated).
-    if(hilloraMissing(details).length){
-      if(HILLORA_WAITING.includes(ctx.form)){
-        return withPatch({unit:u.name, ...(prop?{property:prop.name}:{})}, say(hilloraUnitDetailsText(u, prop), {
-          deliver:async()=>{ await hospHilloraSendUnit(env, c, clientId, convId, state.leadId||null, u, prop); return null; }}));
-      }
-      const text=hilloraUnitQuestionsText(u.name, c);
-      return withPatch({unit:u.name, form:'sent', ...(prop?{property:prop.name}:{})}, say(text, {
-        deliver:async()=>{ await hospHilloraSendUnit(env, c, clientId, convId, state.leadId||null, u, prop); await hospitalityChatwootText(c, convId, text); return null; }}));
-    }
-    // Still free for these dates and guests?
-    const [o]=await hospHilloraOptions(env, clientId, units, properties, details, {leadId:state.leadId, only:u.id})||[];
-    if(!o){
-      const others=(await hospHilloraOptions(env, clientId, units, properties, details, {leadId:state.leadId}))||[];
-      if(!others.length) return withPatch({form:'options', unit:''}, say(hilloraNoOptionsText(details)));
-      await hospitalityChatwootText(c, convId, `Sorry 🙏 *${u.name}* isn't free for ${hpFmtDate(details.checkin)} → ${hpFmtDate(details.checkout)} for ${hilloraGuestsText(details)}. Here's what is available:`);
-      return await optionsTurn(1, '');
-    }
-    // No rate set for this stay → the team quotes it and takes the payment.
-    const hold=o.quote.priced?await hospHilloraCreateHold(env, c, clientId, state, o, details):null;
-    if(!hold){
-      patch={unit:u.name, form:'done', ...(prop?{property:prop.name}:{})};
-      return {patch:()=>patch, leadPatch, turn:handoverTurn(u.name)};
-    }
-    const text=hilloraBookingDetailsText(o, details, {deposit:hold.deposit, payUrl:hold.payUrl, payText:hold.payText, until:hold.until, terms:String(c.hillora_terms||'').trim()});
-    if(convId) await hospitalityProPrivateNote(c, convId, `🔒 Hillora — hold #${hold.holdId}: ${u.name}, ${details.checkin} → ${details.checkout}, ${hilloraParty(details).rooms} room(s), ${hilloraGuestsText(details)}. Total ${hpFmtMoney(o.quote.total, o.quote.currency)}, to pay now ${hpFmtMoney(hold.deposit, o.quote.currency)}${hold.payUrl?' (Razorpay link — confirms itself when paid)':''}. Held until ${hold.until}.${hold.payUrl||hold.payText?'':' ⚠️ No payment details set (Hospitality → ⭐ Pro → Settings) — please send them to the guest.'} Confirm the payment in Hospitality → ⭐ Pro → Holds; the voucher PDF then goes out automatically.`).catch(()=>{});
-    return withPatch({unit:u.name, form:'confirm', ...(prop?{property:prop.name}:{})}, say(text, {intent:'BOOKING', qualAnswers:qualAnswers(u.name)}));
+    // A guest from the earlier flow who already gave the details and now picks a stay → the team.
+    if(HILLORA_LISTED.includes(ctx.form) && hilloraHasDetails(details)) return handover(u.name);
+    // Before the greeting: the form, naming the stay. Once the form is out it isn't repeated.
+    if(ctx.form) return null;
+    return withPatch({unit:u.name, form:'sent', ...(prop?{property:prop.name}:{})}, say(hilloraUnitQuestionsText(u.name, c)));
   }
   return null;
 }
@@ -54237,7 +54621,7 @@ async function handleReInit(request, env){
   await ensureRealEstateClientFields(env);
   // Issue a webhook secret the first time the module is opened, so the "🔌 Lead Capture" tab has
   // something to show immediately instead of a chicken-and-egg "generate a secret" extra step.
-  const client=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records/${payload.cid}`).then(r=>r.json()).catch(()=>null);
+  const client=await getClientByIdFresh(env, payload.cid).catch(()=>null);
   if(client && !client.re_webhook_secret){
     const secret=crypto.randomUUID().replace(/-/g,'');
     await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records`, {method:'PATCH', body:{Id:Number(payload.cid), re_webhook_secret:secret}});
@@ -54306,7 +54690,7 @@ async function reProcessNewLead(env, clientId, fields){
     const data=await r.json().catch(()=>({list:[]}));
     existing=(data.list||[]).find(l=>normalizePhone(l.Phone)===phone10)||null;
   }
-  const clientRes=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records/${clientId}`).then(r=>r.json()).catch(()=>({}));
+  const clientRes=await getClientByIdFresh(env, clientId).catch(()=>null)||{};
   let routingRules=[]; try{ routingRules=JSON.parse(clientRes.re_agent_routing_json||'[]'); }catch(e){}
   let rrState={}; try{ rrState=JSON.parse(clientRes.re_rr_state_json||'{}'); }catch(e){}
 
@@ -54360,7 +54744,7 @@ async function handleReLeadWebhook(request, env){
   const clientId=url.searchParams.get('client_id');
   const secret=url.searchParams.get('secret');
   if(!clientId||!secret) return json({error:'client_id and secret are required'}, 400);
-  const client=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records/${clientId}`).then(r=>r.json()).catch(()=>null);
+  const client=await getClientByIdFresh(env, clientId).catch(()=>null);
   if(!client||!client.re_webhook_secret||client.re_webhook_secret!==secret) return json({error:'Invalid client_id/secret'}, 401);
   const body=await request.json().catch(()=>({}));
   if(!body.phone && !body.Phone) return json({error:'phone is required'}, 400);
@@ -54415,7 +54799,7 @@ async function handleReAssignLead(request, env){
   if(!payload) return json({error:'Invalid or expired session'}, 401);
   const body=await request.json().catch(()=>({}));
   if(!body.lead_id) return json({error:'lead_id required'}, 400);
-  const client=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records/${payload.cid}`).then(r=>r.json()).catch(()=>({}));
+  const client=await getClientByIdFresh(env, payload.cid).catch(()=>null)||{};
   let routingRules=[]; try{ routingRules=JSON.parse(client.re_agent_routing_json||'[]'); }catch(e){}
   let rrState={}; try{ rrState=JSON.parse(client.re_rr_state_json||'{}'); }catch(e){}
   const {agent, rrState:newRrState}=pickRoundRobinAgent(routingRules, rrState, {zone:body.zone, project:body.project, language:body.language}, presentStaffEmails(client));
@@ -56663,6 +57047,8 @@ export class LeadFollowupAgent{
     if(!leadR.ok){ await this.state.storage.setAlarm(Date.now()+1800000); return; }
     const lead=await leadR.json().catch(()=>null);
     if(!lead||followupNormalBlocked(lead.Stage)||lead.OptOut==='Yes'||lead.Handover==='Yes') return;
+    // 🎯 In Closing Mode its own ladder follows up (closing-mode.js) — check again in 6h.
+    if(cmLeadInClosing(lead)){ await this.state.storage.setAlarm(Date.now()+6*3600000); return; }
     // Skip if a human agent replied more recently than the customer — rep is already in contact.
     const lastCustomerMs=new Date(lead.LastMsgAt||lead.Date||0).getTime();
     if(lead.LastAgentMsgAt && new Date(lead.LastAgentMsgAt).getTime()>lastCustomerMs){ await this._arm(); return; }
@@ -57571,6 +57957,7 @@ export default {
       else if(url.pathname==='/live-travel/whatsapp-menu' && ['GET','PUT'].includes(request.method)){ res=await handleLtWhatsappMenu(request,env); }
       else if(url.pathname==='/live-travel/travel-flow' && ['GET','PUT'].includes(request.method)){ res=await handleLtTravelFlow(request,env); }
       else if(url.pathname==='/live-travel/travel-settings' && ['GET','PUT'].includes(request.method)){ res=await handleLtTravelSettings(request,env); }
+      else if(url.pathname==='/live-travel/mountaineers-defaults' && request.method==='GET'){ res=await handleLtMountaineersDefaults(request,env); }
       else if(url.pathname==='/live-travel/airindia/form' && ['GET','POST'].includes(request.method)){ res=await handleAirFormStatus(request,env); }
       else if(['/live-travel/airindia/partners','/live-travel/airindia/ledger'].includes(url.pathname) && (request.method==='POST'||(request.method==='GET'&&url.pathname.endsWith('/partners')))){ res=await handleAirPartners(request,env); }
       else if((url.pathname==='/live-travel/airindia/report' && request.method==='GET')||(['/live-travel/airindia/unanswered','/live-travel/airindia/template'].includes(url.pathname) && request.method==='POST')){ res=await handleAirReport(request,env); }
@@ -57597,7 +57984,10 @@ export default {
       else if(url.pathname==='/catalog/ai-proposal' && request.method==='POST'){ res=await handleCatalogAiProposal(request,env); }
       else if(url.pathname==='/catalog/chat-proposal/send' && request.method==='POST'){ res=await handleCatalogChatProposalSend(request,env); }
       else if(url.pathname==='/catalog/proposal-template' && ['GET','POST'].includes(request.method)){ res=await handleCatalogProposalTemplate(request,env); }
+      else if(url.pathname==='/catalog/settings' && ['GET','PUT'].includes(request.method)){ res=await handleCatalogSettings(request,env); }
       else if(url.pathname.startsWith('/p/') && ['GET','HEAD'].includes(request.method)){ res=await handleProposalPublicPdf(request,env,url.pathname.slice(3)); }
+      // 🎯 Closing Mode tracked payment link: notes the open, then redirects to Razorpay (public, unguessable token).
+      else if(url.pathname.startsWith('/c/pay/') && request.method==='GET'){ res=await cmHandlePayRedirect(env, url.pathname.slice(7)); }
       else if((url.pathname==='/catalog/proposals' && ['GET','PATCH'].includes(request.method))||(url.pathname==='/catalog/proposals/pdf' && request.method==='GET')){ res=await handleCatalogProposals(request,env); }
       else if(url.pathname==='/live-travel/passengers' && ['POST','PATCH','DELETE'].includes(request.method)){ res=await handleLtPassengers(request, env); }
       else if(url.pathname==='/live-travel/payments' && request.method==='POST'){ res=await handleLtPayment(request, env); }
@@ -57965,6 +58355,8 @@ export default {
       else if(url.pathname==='/billing/ai-reply-status' && request.method==='GET'){ res=await handleAiReplyStatus(request, env); }
       else if(url.pathname==='/admin/accounting-module' && request.method==='POST'){ res=await handleAdminAccountingToggle(request, env); }
       else if(url.pathname==='/admin/accounting-module' && request.method==='GET'){ res=await handleAdminAccountingList(request, env); }
+      else if(url.pathname==='/admin/custom-dashboard' && request.method==='POST'){ res=await handleAdminCustomDashboardSet(request, env); }
+      else if(url.pathname==='/admin/custom-dashboard' && request.method==='GET'){ res=await handleAdminCustomDashboardList(request, env); }
       else if(url.pathname==='/accounting/module-status' && request.method==='GET'){ res=await handleAccountingModuleStatus(request, env); }
       else if(url.pathname==='/admin/billing-reset-anchor' && request.method==='POST'){ res=await handleAdminBillingResetAnchor(request, env); }
       else if(url.pathname==='/b2b/init' && request.method==='GET'){ res=await handleB2bInit(request, env); }
@@ -58116,10 +58508,13 @@ export default {
         }else res=json({error:'Method not allowed'},405);
       }
       else if(url.pathname.startsWith('/followups/v3/')){ res=await fv3HandleRoute(request, env, FOLLOWUP_V3_DEPS, url); }
+      // 🎯 Closing Mode settings, pipeline and per-lead actions (closing-mode.js).
+      else if(url.pathname.startsWith('/closing/')){ res=await cmHandleRoute(request, env, CLOSING_MODE_DEPS, url); }
       else if(url.pathname.startsWith('/rq/')){ res=await handleRqRoute(request, env, url); }
       else if(url.pathname.startsWith('/bp-voice/')){ res=await handleBpVoiceRoute(request, env, url); }
       else if(url.pathname.startsWith('/bq-corrections/')){ res=await handleBqCorrectionsRoute(request, env, url); }
       else if(url.pathname.startsWith('/meta/ads-report/')){ res=await marHandleRoute(request, env, META_ADS_REPORT_DEPS, url); }
+      else if(url.pathname.startsWith('/meta/ads-control/')){ res=await mcHandleRoute(request, env, META_ADS_REPORT_DEPS, url); }
       else if(url.pathname==='/re/init' && request.method==='GET'){ res=await handleReInit(request, env); }
       else if(url.pathname==='/re/webhook/lead' && request.method==='POST'){ res=await handleReLeadWebhook(request, env); }
       else if(url.pathname==='/re/leads' && request.method==='POST'){ res=await handleReLeadCreate(request, env); }
@@ -58450,6 +58845,8 @@ export default {
       ctx.waitUntil(runAutomationFlowsForAllClients(env)); ctx.waitUntil(sweepReviewRequests(env)); ctx.waitUntil(runClassicFollowupsForAllClients(env));
       // Follow-up V3 — only clients who switched it on (the classic sweep above skips them). See followup-v3.js.
       ctx.waitUntil(fv3RunForAllClients(env, FOLLOWUP_V3_DEPS).catch(e=>reportOpsError(env, 'followup v3 sweep', e)));
+      // 🎯 Closing Mode follow-up ladder + payment-link nudges — only accounts that switched it on.
+      ctx.waitUntil(cmRunForAllClients(env, CLOSING_MODE_DEPS).catch(e=>reportOpsError(env, 'closing mode sweep', e)));
       // Reply Quality: dead-end spike alert (see runRqFallbackSpikeCheck).
       ctx.waitUntil(runRqFallbackSpikeCheck(env));
       // Baby Care product summary follow-up (Ecom → Settings) — see babyCareSummaryDue.
@@ -58483,6 +58880,9 @@ export default {
       // Reports → 💸 Ads ROI — each account's morning spend sync, monthly expense post and daily
       // summary/alerts, a few accounts per tick from 01:00 UTC. See marRunDue.
       ctx.waitUntil(marRunDue(env, META_ADS_REPORT_DEPS).catch(e=>reportOpsError(env, 'ads report daily run', e)));
+      // Insights → 🎯 Meta Ads — dayparting, monthly limit / pacing, self-applying rules and their
+      // reviews, daily segment audiences. Only accounts with one of them on. See meta-ads-control.js.
+      ctx.waitUntil(mcRunDue(env, META_ADS_REPORT_DEPS).catch(e=>reportOpsError(env, 'meta ads control tick', e)));
       // ⚡ Fast Leads (Integrations) — first copy, NocoDB → D1 catch-up, outbox → NocoDB. Only clients
       // who switched it on; nothing at all otherwise. See leads-d1.js.
       // Fast Leads for every account — a few more each tick (ldAutoEnableStep), skipped while

@@ -6,7 +6,7 @@ import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { chatwootHistoryRows, chatwootHistoryIndex, chatwootHistoryDedupe, chatsImportChatwootHistory, engineRecordStaffReply, chatwootBodyPhone, engineDropBotPartRows, engineIsBotEcho } from './worker.js';
+import { chatwootHistoryRows, chatwootHistoryIndex, chatwootHistoryDedupe, chatsImportChatwootHistory, engineRecordStaffReply, chatwootBodyPhone, engineDropBotPartRows, engineIsBotEcho, chatsDropBotPartDuplicates } from './worker.js';
 import { chatsV2Ready } from './chats-v2.js';
 
 const sec=iso=>Math.floor(Date.parse(iso)/1000);
@@ -189,5 +189,38 @@ describe('import and live capture', ()=>{
     assert.equal(await engineDropBotPartRows(env, 19, `${part1}\n\n${part2}`, since), 0, 'without the chat, teammate rows are never touched');
     assert.equal(await engineDropBotPartRows(env, 19, `${part1}\n\n${part2}`, since, {clientId:7, convId:'800000000009'}), 2);
     assert.deepEqual(thread(19).map(r=>[r.content, r.sender_name]), [['Shall we set up a quick demo', 'Safana']]);
+  });
+
+  // Real case (Dec 2026): the bot's reply went out as two WhatsApp messages (the question with
+  // buttons last); the thread kept the whole reply once as "AI Bot". Opening the chat imported the
+  // Chatwoot history, and each part came back as a teammate message under the Chatwoot user
+  // "Leadvyne" — the reply showed twice.
+  test("opening the chat does not bring the bot's split parts back as the teammate 'Leadvyne'", async()=>{
+    const part1='WhatsApp-ൽ ബിസിനസ്സ് ഗ്രൂപ്പുകളിൽ മെസ്സേജുകൾ അയച്ചും, സ്റ്റാറ്റസ് വഴി പുതിയ പാക്കേജുകൾ ഷെയർ ചെയ്തുമാണ് ആദ്യം ആളുകളിലേക്ക് എത്തുന്നത്.';
+    const part2='ഇതിൽ ഏതാണ് ആദ്യം ചെയ്ത് നോക്കാൻ താൽപ്പര്യമുള്ളത്?';
+    raw.prepare(`INSERT INTO lead_messages (lead_id, client_id, role, content, ts, sender_type) VALUES (9,7,'user','hello again','2026-10-01T09:00:00.801Z','')`).run();
+    raw.prepare(`INSERT INTO lead_messages (lead_id, client_id, role, content, ts, sender_type) VALUES (9,7,'assistant',?,'2026-10-01T09:00:40.000Z','bot')`).run(`**${part1}**\n\n${part2}`);
+    const user={type:'user', name:'Leadvyne'};
+    cw[80].push({id:802, message_type:1, content:`*${part1}*`, created_at:sec('2026-10-01T09:00:20Z'), sender:user},
+                {id:803, message_type:1, content:part2, created_at:sec('2026-10-01T09:00:35Z'), sender:user},
+                {id:804, message_type:1, content:'Our office opens at 10 am tomorrow', created_at:sec('2026-10-01T09:05:00Z'), sender:{type:'user', name:'Safana'}});
+    await chatsImportChatwootHistory(env, C, 7, leads[0]);
+    assert.deepEqual(thread(9).filter(r=>r.role==='assistant').map(r=>[r.sender_type, r.sender_name]), [
+      ['agent', 'Rahul'], ['bot', ''], ['agent', 'Safana'],
+    ]);
+  });
+  test('parts an earlier import saved as "Leadvyne" go on the next open; a teammate\'s own words stay', async()=>{
+    raw.exec(`CREATE TABLE IF NOT EXISTS bot_reply_log (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, phone TEXT, conv_id TEXT, user_text TEXT, route TEXT, reply TEXT, kind TEXT, ok INTEGER, steps_json TEXT, created_at TEXT NOT NULL)`);
+    const part1='Nalla karyam! WhatsApp status and groups, plus daily updates and travel tips.';
+    const part2='Shall we look at any other way as well?';
+    for(const t of [part1, part2]) raw.prepare(`INSERT INTO bot_reply_log (client_id, conv_id, reply, kind, ok, created_at) VALUES (7,'80',?,'text',1,'2026-10-01T09:00:21.000Z')`).run(t);
+    const add=(content, ts, type, name)=>raw.prepare(`INSERT INTO lead_messages (lead_id, client_id, role, content, ts, sender_type, sender_name) VALUES (9,7,'assistant',?,?,?,?)`).run(content, ts, type, name);
+    add(part1, '2026-10-01T09:00:20.802Z', 'agent', 'Leadvyne');
+    add(part2, '2026-10-01T09:00:30.803Z', 'agent', 'Leadvyne');
+    add('Shall we look at any other way', '2026-10-01T09:00:31.000Z', 'agent', 'Safana'); // typed by a person: not in the bot's send log
+    add(`${part1}\n\n${part2}`, '2026-10-01T09:00:40.000Z', 'bot', '');
+    assert.equal(await chatsDropBotPartDuplicates(env, 9, 7), 1+1);
+    assert.deepEqual(thread(9).map(r=>[r.sender_type, r.sender_name]), [['agent', 'Safana'], ['bot', '']]);
+    assert.equal(await chatsDropBotPartDuplicates(env, 9, 7), 0);
   });
 });

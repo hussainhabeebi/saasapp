@@ -9,7 +9,8 @@ import { engineHandleMountaineers, ltTravelSettingsNormalize } from './worker.js
 import { mtnIsStyle, mtnStart, mtnMissing, mtnCleanReply, mtnMatchPackage, mtnMediaItems, mtnReadPlain, mtnApply, mtnQualAnswers,
   mtnBuildAiPrompt, mtnParseAiReply, mtnFallbackGreeting, mtnDoneText, mtnAskNext, mtnWantsMedia, mtnWantsHuman, mtnIsRestart, mtnPackageKnowledge, MTN_HANDOVER_TEXT,
   mtnNormalizeItineraries, mtnItineraryFor, mtnIsMalayalam, mtnTranslatePrompt, MTN_ITIN_MAX,
-  mtnNightsSaid, mtnClearPackage, mtnMergePackages, mtnFindPackage } from './mountaineers-flow.js';
+  mtnNightsSaid, mtnClearPackage, mtnMergePackages, mtnFindPackage, mtnHandoverParts, mtnPackageRate, mtnTeamName, MTN_WA_MAX, MTN_UPGRADES, mtnSummaryNotes,
+  mtnNormalizeKmc, mtnKmcPackage, mtnKmcEditable, MTN_HANDOVER_TEXT_DEFAULTS } from './mountaineers-flow.js';
 import { MTN_KMC_PACKAGES, MTN_KMC_RULES } from './mountaineers-kb.js';
 
 const PKGS=[
@@ -190,12 +191,18 @@ test('worker: prompt greeting, one WhatsApp message per reply (= CRM text), phot
     assert.match(r.turn.tripRequest.notes, /Destination: Manali\nTravel date: January\nTravellers: 4 adults\nName: Akshay\nInterest: high/);
     await r.turn.deliver();
     const texts=h.sent.filter(x=>x.text).map(x=>x.text);
-    assert.equal(texts[0], r.turn.text, 'the wrap-up is one message, as in the CRM');
-    assert.match(texts[0], /^4 പേർ, സൂപ്പർ!\nസൂപ്പർ Akshay 👍 എല്ലാ വിവരങ്ങളും കിട്ടി \(Manali · January · 4 adults\)/);
-    assert.match(texts[0], /ഐറ്റിനററി താഴെ/);
+    assert.deepEqual(texts, [r.turn.text], 'the final handover is one message, as in the CRM');
+    assert.equal(texts[0], [
+      'ശരി! നിങ്ങളുടെ എല്ലാ വിവരങ്ങളും ഞങ്ങൾ രേഖപ്പെടുത്തിയിട്ടുണ്ട്.','',
+      '🌴 Manali Snow Trip','',
+      '📅 Travel Date: January','👥 Adults: 4','',
+      '💰 Package Rate: ₹14,999 / ഒരാൾക്ക്','',
+      '📋 യാത്രയുടെ വിശദമായ Full Itinerary താഴെ നൽകുന്നു.','',
+      '*ദിവസം 1 – മണാലിയിൽ എത്തുന്നു*','ദിവസം 2 – സോളാങ് വാലി','',
+      'ഇനിയുള്ള കാര്യങ്ങൾക്കായി KMC ടീം നിങ്ങളെ ബന്ധപ്പെടും.','','നിങ്ങളുടെ താൽപര്യത്തിന് നന്ദി!','','Team KMC'].join('\n'),
+      'details, rate, the itinerary in Malayalam inside the same message, sign-off — no advance for an agency package');
     assert.equal(h.translations.length, 1, 'the English itinerary was translated');
     assert.match(h.translations[0], /Day 2 – Solang valley/);
-    assert.deepEqual(texts.slice(1), ['*ദിവസം 1 – മണാലിയിൽ എത്തുന്നു*\nദിവസം 2 – സോളാങ് വാലി'], 'then the itinerary, in Malayalam');
     assert.doesNotMatch(texts.join('\n'), /Arrive Manali|Solang valley/);
     assert.ok(h.sent.at(-1).labels, 'handover label last');
 
@@ -230,7 +237,7 @@ test('worker: without the AI a short Malayalam line asks for the next detail, on
     assert.equal(r.turn.text, 'കുട്ടികളുടെ പ്രായം എത്രയാണ്?');
     r=await engineHandleMountaineers(env,c,9,state,phone,'6 vayas','text');
     assert.equal(r.turn.route, 'human', 'name already known → straight to the team');
-    assert.match(r.turn.text, /Spiti · 15 june · 2 adults, 1 kid/);
+    assert.match(r.turn.text, /🌴 Spiti Valley Expedition\n\n📅 Travel Date: 15 june\n👥 Adults: 2\n🧒 Children: 1 \(6 വയസ്സ്\)\n\n💰 Package Rate: ₹24,999/);
     assert.match(r.turn.tripRequest.notes, /Children's ages: 6/);
     assert.equal(h.prompts.length, 0);
   }finally{ h.restore(); }
@@ -250,7 +257,9 @@ describe('KMC package knowledge', ()=>{
       assert.doesNotMatch(p.mtn_kb, /ITINERARY \(summary\)/);
     }
     assert.match(MTN_KMC_RULES, /Never assume an enquiry is for the Kashmir Group Tour/);
-    assert.match(MTN_KMC_RULES, /one-way flight/);
+    assert.match(MTN_KMC_RULES, /one-way train fare included in the package is deducted/);
+    assert.match(MTN_KMC_RULES, /NEVER quote a revised package price, a flight fare or a train-fare deduction amount/);
+    for(const p of KMC) assert.doesNotMatch(p.mtn_kb, /One-way flight requests → hand over/);
   });
   test('the prompt gets the chosen package only, both before one is chosen; Malayalam rule wins', ()=>{
     const both=mtnPackageKnowledge(mtnStart(),KMC,{rules:MTN_KMC_RULES});
@@ -322,9 +331,16 @@ test('worker: KMC knowledge in the prompt, details through the chat, the client\
     assert.match(r.turn.tripRequest.notes, /Children's ages: 7\nBoarding station: Thrissur\nRoom sharing: Triple/);
     await r.turn.deliver();
     const texts=h.sent.filter(x=>x.text).map(x=>x.text);
-    assert.equal(texts.length, 2);
-    assert.match(texts[0], /Kashmir · 18 March · 2 adults, 1 kid · Thrissur · Triple sharing/);
-    assert.equal(texts[1], `*കാശ്മീർ ഗ്രൂപ്പ് ടൂർ*\n\n${KMC_ITIN_ML}`, 'the client\'s title and itinerary exactly as typed (already Malayalam)');
+    assert.equal(texts.length, 1);
+    assert.equal(texts[0], [
+      'ശരി! നിങ്ങളുടെ എല്ലാ വിവരങ്ങളും ഞങ്ങൾ രേഖപ്പെടുത്തിയിട്ടുണ്ട്.','',
+      '🌴 Kashmir Group Tour 2027','',
+      '📍 Departure: Thrissur','📅 Travel Date: 18 March','👥 Adults: 2','🧒 Children: 1 (7 വയസ്സ്)','🛏️ Room Preference: Triple Sharing','',
+      '💰 Package Rate: ₹25,499 / ഒരാൾക്ക്','','💳 Booking Advance: ₹2,000','',
+      '📋 യാത്രയുടെ വിശദമായ Full Itinerary താഴെ നൽകുന്നു.','',
+      `*കാശ്മീർ ഗ്രൂപ്പ് ടൂർ*\n\n${KMC_ITIN_ML}`,'',
+      'ഇനിയുള്ള കാര്യങ്ങൾക്കായി KMC ടീം നിങ്ങളെ ബന്ധപ്പെടും.','','നിങ്ങളുടെ താൽപര്യത്തിന് നന്ദി!','','Team KMC'].join('\n'),
+      'KMC\'s format: the client\'s title and itinerary exactly as typed (already Malayalam), inside the message');
     assert.equal(h.translations.length, 0, 'nothing to translate');
     assert.ok(h.sent.at(-1).labels);
   }finally{ h.restore(); }
@@ -343,8 +359,9 @@ test('worker: no client itinerary → none is sent (no built-in or NocoDB one); 
   };
   try{
     let {r,texts}=await finish(client(),'+919800000301');
-    assert.equal(texts.length, 1, 'only the wrap-up — Manali\'s NocoDB itinerary is not used');
-    assert.doesNotMatch(r.turn.text, /ഐറ്റിനററി/, 'and it does not promise one');
+    assert.equal(texts.length, 1, 'only the handover — Manali\'s NocoDB itinerary is not used');
+    assert.doesNotMatch(r.turn.text, /Itinerary|Day 1/, 'and it does not promise one');
+    assert.match(r.turn.text, /Team KMC$/);
     assert.ok(h.sent.at(-1).labels);
 
     // An English itinerary the AI could not turn into Malayalam is not sent in English.
@@ -358,7 +375,8 @@ test('worker: no client itinerary → none is sent (no built-in or NocoDB one); 
     const {ltTravelSettingsSave}=await import('./worker.js');
     await ltTravelSettingsSave(env,9,{lt_mtn_itineraries:[{name:'Manali Snow Trip',text:'ദിവസം 1 – മണാലി'}]});
     ({texts}=await finish(client(),'+919800000303'));
-    assert.deepEqual(texts.slice(1), ['ദിവസം 1 – മണാലി']);
+    assert.equal(texts.length, 1);
+    assert.match(texts[0], /Full Itinerary താഴെ നൽകുന്നു\.\n\nദിവസം 1 – മണാലി\n\nഇനിയുള്ള/);
   }finally{ h.restore(); }
 });
 
@@ -399,18 +417,35 @@ describe('client itineraries', ()=>{
   });
 });
 
-test('worker: one-way flight → the AI hands over in Malayalam; "talk to someone" too; knowledge can be switched off', async()=>{
+test('worker: one-way flight → KMC\'s policy explained, details still collected, no revised price quoted; a refund dispute and "talk to someone" hand over; knowledge can be switched off', async()=>{
   const h=harness();
   const env={DB:new D1Database(),NOCODB_BASE:'https://nc.test',GEMINI_API_KEY:'k'};
   try{
     const c=client({ta_table_ids:'{}'}),phone='+919800000202',state={convId:'91',stage:'new',lead:{Name:'Akshay'}};
-    h.setAi({reply:'One-way flight സൗകര്യത്തെക്കുറിച്ച് KMC ടീം പരിശോധിച്ച് നിങ്ങളെ അറിയിക്കുന്നതാണ്.',handover:true,package_id:'kmc_kashmir'});
-    let r=await engineHandleMountaineers(env,c,9,state,phone,'srinagar ninnu kerala flight il varan pattumo','text');
+    const POLICY='ഒരു വശത്തേക്ക് ഫ്ലൈറ്റിൽ യാത്ര ചെയ്യാൻ KMC ടിക്കറ്റ് അറേഞ്ച് ചെയ്യും; ആ വശത്തെ ട്രെയിൻ ചാർജ് കുറച്ച്, അധികമുള്ള ഫ്ലൈറ്റ് ചാർജ് മാത്രം നൽകിയാൽ മതി. ഫൈനൽ തുക KMC അറിയിക്കും.\nഏത് ഡേറ്റാണ് നോക്കുന്നത്?';
+    h.setAi({reply:POLICY,package_id:'kmc_kashmir',one_way_flight:'Srinagar → Kerala'});
+    let r=await engineHandleMountaineers(env,c,9,state,phone,'kashmir trip, srinagar ninnu kerala flight il varan pattumo','text');
+    assert.notEqual(r.turn.route, 'human', 'a one-way flight is no longer a handover');
+    assert.equal(r.turn.text, POLICY);
+    assert.equal(r.turn.qualAnswers.one_way_flight, 'Srinagar → Kerala');
+    assert.match(h.prompts.at(-1), /ONE-WAY FLIGHT \(KMC policy, both packages\)/);
+    assert.match(h.prompts.at(-1), /NEVER quote a revised package price/);
+    assert.doesNotMatch(h.prompts.at(-1), /handover\) for: a one-way flight/);
+    for(const [ai,msg] of [[{reply:'എത്ര പേരാണ്?',date:'18 March'},'18 march'],[{reply:'ഏത് സ്റ്റേഷനിൽ നിന്നാണ്?',adults:2},'2 per'],
+      [{reply:'റൂം ഷെയറിംഗ്?',boarding_station:'Kozhikode'},'kozhikode']]){h.setAi(ai);await engineHandleMountaineers(env,c,9,state,phone,msg,'text');}
+    h.sent.length=0;
+    h.setAi({reply:'ok 👍',room_sharing:'Double'});
+    r=await engineHandleMountaineers(env,c,9,state,phone,'double','text');
     assert.equal(r.turn.route, 'human');
-    assert.equal(r.turn.text, 'One-way flight സൗകര്യത്തെക്കുറിച്ച് KMC ടീം പരിശോധിച്ച് നിങ്ങളെ അറിയിക്കുന്നതാണ്.');
-    assert.equal(r.turn.qualAnswers.destination, 'Kashmir');
+    assert.match(r.turn.tripRequest.notes, /One-way flight: Srinagar → Kerala \(KMC to check the flight fare and train-fare deduction/);
+    assert.match(r.turn.text, /🛏️ Room Preference: Double Sharing\n✈️ One-way Flight: Srinagar → Kerala\n\n💰 Package Rate: ഫ്ലൈറ്റ് നിരക്കും ട്രെയിൻ ചാർജ് കുറവും പരിശോധിച്ച ശേഷം ഫൈനൽ തുക അറിയിക്കും\n\n💳 Booking Advance: ₹2,000/);
+    assert.doesNotMatch(r.turn.text, /₹26,499/, 'no package price quoted before the flight fare is checked');
     await r.turn.deliver();
-    assert.equal(h.sent[0].text, r.turn.text); assert.ok(h.sent.at(-1).labels);
+    assert.ok(h.sent.at(-1).labels);
+
+    h.setAi({reply:'റീഫണ്ടിനെക്കുറിച്ച് KMC മാനേജ്മെന്റ് നിങ്ങളെ ബന്ധപ്പെടും.',handover:true});
+    r=await engineHandleMountaineers(env,c,9,{convId:'92',stage:'new',lead:{Name:'Anu'}},'+919800000205','advance thirichu venam','text');
+    assert.equal(r.turn.route, 'human');
 
     r=await engineHandleMountaineers(env,c,9,{...state},'+919800000203','can I talk to someone','text');
     assert.equal(r.turn.route, 'human'); assert.equal(r.turn.text, MTN_HANDOVER_TEXT);
@@ -524,5 +559,124 @@ test('worker: the chat from the screenshot — one Kashmir trip offered, "11 day
     assert.equal(r.turn.qualAnswers.destination, 'Kashmir');
     assert.match(r.turn.text, /^ശരി, Kashmir Group Tour 2027 👍\n/);
     assert.doesNotMatch(r.turn.text, /ക്ഷമിക്കണം|ആണോ അതോ/);
+  }finally{ h.restore(); }
+});
+
+describe('final handover message', ()=>{
+  const K=MTN_KMC_PACKAGES;
+  test('KMC\'s format; rate by route and room sharing; advance only where fixed; never invented', ()=>{
+    const st={destination:'Kashmir – Agra – Delhi',date:'March 11',adults:14,boarding:'Kozhikode',sharing:'Double'};
+    const [m]=mtnHandoverParts(st,{pkg:K[1],agency:'Kerala Mountaineering Club',itinerary:'ദിവസം 1 – യാത്ര'});
+    assert.equal(m, ['ശരി! നിങ്ങളുടെ എല്ലാ വിവരങ്ങളും ഞങ്ങൾ രേഖപ്പെടുത്തിയിട്ടുണ്ട്.','','🌴 Kashmir – Agra – Delhi Group Tour 2027','',
+      '📍 Departure: Kozhikode','📅 Travel Date: March 11','👥 Adults: 14','🛏️ Room Preference: Double Sharing','',
+      '💰 Package Rate: ₹29,999 / ഒരാൾക്ക്','','📋 യാത്രയുടെ വിശദമായ Full Itinerary താഴെ നൽകുന്നു.','','ദിവസം 1 – യാത്ര','',
+      'ഇനിയുള്ള കാര്യങ്ങൾക്കായി KMC ടീം നിങ്ങളെ ബന്ധപ്പെടും.','','നിങ്ങളുടെ താൽപര്യത്തിന് നന്ദി!','','Team KMC'].join('\n'),
+      'Kashmir – Agra – Delhi: ₹29,999 and no advance line (the knowledge fixes none)');
+    assert.equal(mtnPackageRate(K[0],{sharing:'Double'}), 26499);
+    assert.equal(mtnPackageRate(K[0],{sharing:'Quad',route:'delhi'}), 21099);
+    assert.equal(mtnPackageRate(K[0],{sharing:'Triple',route:'srinagar'}), 17099);
+    assert.equal(mtnPackageRate(K[1],{sharing:'Quad'}), 0, 'no Quad on this package: no rate');
+    assert.equal(mtnPackageRate(PKGS[2],{}), 0);
+    const [d]=mtnHandoverParts({destination:'Kashmir',date:'May',adults:2,route:'delhi',sharing:'Triple'},{pkg:K[0],agency:'Kerala Mountaineering Club'});
+    assert.match(d, /📍 Departure: Delhi\n/);
+    assert.match(d, /💰 Package Rate: ₹21,099 \/ ഒരാൾക്ക്\n\n💳 Booking Advance: ₹2,000\n\nഇനിയുള്ള/);
+    assert.doesNotMatch(d, /Itinerary/);
+  });
+  test('team name; a long itinerary is split at line breaks within WhatsApp\'s limit', ()=>{
+    assert.equal(mtnTeamName('Kerala Mountaineering Club'), 'KMC');
+    assert.equal(mtnTeamName('Mountaineers'), 'Mountaineers');
+    assert.equal(mtnTeamName('Club of the Hills'), 'CH');
+    const long=Array.from({length:120},(_,i)=>`ദിവസം ${i} – ${'ക'.repeat(60)}`).join('\n');
+    const parts=mtnHandoverParts({destination:'Kashmir',adults:2},{pkg:K[0],agency:'KMC',itinerary:long});
+    assert.ok(parts.length>2);
+    assert.ok(parts.every(p=>p.length<=MTN_WA_MAX));
+    assert.match(parts[0], /Full Itinerary താഴെ നൽകുന്നു\.$/);
+    assert.equal(parts.slice(1).join('\n').replace(/\n\nഇനിയുള്ള[\s\S]*$/,''), long, 'nothing of the itinerary is lost');
+    assert.match(parts.at(-1), /Team KMC$/);
+  });
+});
+
+describe('train 2nd AC upgrade (KMC policy)', ()=>{
+  test('in the rules: both options, per person, over the package price, availability confirmed by KMC', ()=>{
+    assert.match(MTN_KMC_RULES, /Up to Delhi \(onward & return\): ₹2,600 additional per person/);
+    assert.match(MTN_KMC_RULES, /Full journey \(complete round trip\): ₹3,400 additional per person/);
+    assert.match(MTN_KMC_RULES, /never promise the upgrade/);
+    const p=mtnBuildAiPrompt(mtnStart(),{text:'2nd ac kittumo',packages:MTN_KMC_PACKAGES,packageKnowledge:mtnPackageKnowledge(mtnStart(),MTN_KMC_PACKAGES,{rules:MTN_KMC_RULES})});
+    assert.match(p.system, /TRAIN 2nd AC UPGRADE/);
+    assert.match(p.system, /train_upgrade: "delhi"/);
+  });
+  test('the choice is read, kept and shown in the final handover; junk ignored', ()=>{
+    assert.equal(mtnParseAiReply('{"reply":"ok","train_upgrade":"Full"}').upgrade, 'full');
+    assert.equal(mtnParseAiReply('{"reply":"ok","train_upgrade":"constructor"}').upgrade, '');
+    const st=mtnApply(mtnStart(),{pkgId:'kmc_kashmir',date:'18 March',adults:2,boarding:'Kozhikode',sharing:'Double',upgrade:'delhi'},{packages:MTN_KMC_PACKAGES}).state;
+    assert.equal(mtnQualAnswers(st).train_upgrade, '2nd AC (Up to Delhi)');
+    assert.match(mtnSummaryNotes(st), /Train upgrade: 2nd AC \(Up to Delhi\) \(\+₹2600 per person; KMC to confirm availability\)/);
+    const [m]=mtnHandoverParts(st,{pkg:MTN_KMC_PACKAGES[0],agency:'Kerala Mountaineering Club'});
+    assert.match(m, /🛏️ Room Preference: Double Sharing\n🚆 Train Upgrade: 2nd AC \(Up to Delhi\) — ₹2,600 അധികം \/ ഒരാൾക്ക് \(ലഭ്യത KMC ഉറപ്പാക്കും\)\n\n💰 Package Rate: ₹26,499 \/ ഒരാൾക്ക്/);
+    assert.equal(MTN_UPGRADES.full.fare, 3400);
+  });
+});
+
+describe('KMC style edited in the CRM', ()=>{
+  test('normalize: defaults kept when untouched; packages cleaned (ids, sharing, fares, advance); junk dropped', ()=>{
+    assert.deepEqual(mtnNormalizeKmc(null), {rules:'',packages:null,upgrades:null,handover:{}});
+    assert.deepEqual(mtnNormalizeKmc({packages:[]}).packages, null, 'no packages = the built-in ones');
+    const k=mtnNormalizeKmc({rules:'  R  ',packages:[{id:'kmc_kashmir',name:'Kashmir',sharing:'double, triple,double',fares:{kerala:{Double:'27,000',Triple:26000,Quad:9},delhi:{Double:-5}},advance:'2500',nights:'10',kb:'K'},
+      {name:'Kashmir',sharing:['Double'],fares:{kerala:{Double:1}}},{name:''},null],upgrades:{delhi:'2700',full:0,constructor:5},handover:{signoff:' Team X ',nope:'y',opening:''}});
+    assert.equal(k.rules, 'R');
+    assert.deepEqual(k.packages.map(p=>p.id), ['kmc_kashmir','kmc_kashmir_2']);
+    assert.deepEqual(k.packages[0].sharing, ['Double','Triple']);
+    assert.deepEqual(k.packages[0].fares, {kerala:{Triple:26000}}, '"27,000" is not a number; Quad is not an option; negatives dropped');
+    assert.equal(k.packages[0].advance, 2500); assert.equal(k.packages[0].nights, 10); assert.equal(k.packages[0].boarding, true);
+    assert.deepEqual(k.upgrades, {delhi:2700});
+    assert.deepEqual(k.handover, {signoff:'Team X'});
+  });
+  test('editable ⇄ package shape round-trips the built-in packages', ()=>{
+    for(const p of MTN_KMC_PACKAGES){
+      const back=mtnKmcPackage(mtnNormalizeKmc({packages:[mtnKmcEditable(p)]}).packages[0]);
+      for(const f of ['Id','name','destination','nights','mtn_kb','mtn_boarding','mtn_sharing','mtn_fares']) assert.deepEqual(back[f], p[f], `${p.Id}.${f}`);
+      assert.equal(back.mtn_advance, p.mtn_advance);
+    }
+  });
+  test('the final message uses the edited wording, upgrade fare and {team}', ()=>{
+    const st={destination:'Kashmir',date:'May',adults:2,sharing:'Double',upgrade:'delhi'};
+    const [m]=mtnHandoverParts(st,{pkg:MTN_KMC_PACKAGES[0],agency:'Kerala Mountaineering Club',
+      text:{opening:'നന്ദി! വിവരങ്ങൾ കിട്ടി.',rate:'💵 Rate',closing:'{team} ഉടനെ വിളിക്കും.',signoff:'— {team} 🏔️'},upgrades:{delhi:2800}});
+    assert.match(m, /^നന്ദി! വിവരങ്ങൾ കിട്ടി\.\n\n🌴 Kashmir Group Tour 2027/);
+    assert.match(m, /— ₹2,800 അധികം/);
+    assert.match(m, /💵 Rate: ₹26,499 \/ ഒരാൾക്ക്/);
+    assert.match(m, /KMC ഉടനെ വിളിക്കും\.\n\n— KMC 🏔️$/);
+    assert.match(mtnSummaryNotes(st,{upgrades:{delhi:2800}}), /\+₹2800 per person/);
+    assert.equal(Object.keys(MTN_HANDOVER_TEXT_DEFAULTS).length, 19);
+  });
+});
+
+test('worker: the edited KMC style is what the bot uses — rules, packages, fares, advance, final message', async()=>{
+  const h=harness();
+  const env={DB:new D1Database(),NOCODB_BASE:'https://nc.test',GEMINI_API_KEY:'k'};
+  try{
+    const lt_mtn_kmc={rules:'KMC RULES (edited): Ladakh bikes need a licence.',
+      packages:[{id:'kmc_ladakh',name:'Ladakh Bike Expedition',destination:'Ladakh',nights:8,sharing:['Double','Triple'],boarding:false,
+        fares:{kerala:{Double:45000,Triple:42000}},advance:5000,kb:'LADAKH FACTS: Leh, Khardung La.'}],handover:{signoff:'Team KMC 🏍️'}};
+    const c=client({ta_table_ids:'{}',lt_mtn_kmc}),phone='+919800000501',state={convId:'99',stage:'new',lead:{Name:'Akshay'}};
+    h.setAi({reply:'നമസ്കാരം!'});
+    await engineHandleMountaineers(env,c,9,state,phone,'hi','text');
+    assert.match(h.prompts[0], /KMC RULES \(edited\)/);
+    assert.match(h.prompts[0], /LADAKH FACTS/);
+    assert.doesNotMatch(h.prompts[0], /kmc_kashmir|kmc_kad|PACKAGE kmc_/, 'the built-in packages are replaced');
+    h.setAi({reply:'ok',package_id:'kmc_ladakh',date:'June',adults:2,room_sharing:'Triple'});
+    const r=await engineHandleMountaineers(env,c,9,state,phone,'ladakh june 2 per triple','text');
+    assert.equal(r.turn.route, 'human', 'no boarding station for this package');
+    assert.match(r.turn.text, /🌴 Ladakh Bike Expedition/);
+    assert.match(r.turn.text, /💰 Package Rate: ₹42,000 \/ ഒരാൾക്ക്\n\n💳 Booking Advance: ₹5,000/);
+    assert.match(r.turn.text, /Team KMC 🏍️$/);
+
+    // Saved in Travel Settings (no value on the client row) → read from there.
+    const {ltTravelSettingsSave,ltTravelSettingsNormalize:norm}=await import('./worker.js');
+    await ltTravelSettingsSave(env,9,norm({lt_mtn_kmc:{rules:'SAVED RULES'}}));
+    h.setAi({reply:'നമസ്കാരം!'});
+    await engineHandleMountaineers(env,client({ta_table_ids:'{}'}),9,{convId:'98',stage:'new'},'+919800000502','hi','text');
+    assert.match(h.prompts.at(-1), /SAVED RULES/);
+    assert.match(h.prompts.at(-1), /kmc_kashmir/, 'packages not edited: the built-in ones');
   }finally{ h.restore(); }
 });

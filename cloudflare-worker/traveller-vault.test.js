@@ -138,7 +138,7 @@ function setup(clientExtra={}){
     return {status:res.status, body:await res.json().catch(()=>null)};
   };
   let n=0;
-  const inbound=async(url,ai)=>{ docs.set(url,ai); n++; return tvAfterInbound(env,deps,client,7,{body:{id:1000+n,conversation:{id:55}},parsed:{phone:'919800000001',convId:55,mediaType:'image',mediaUrl:url,text:''},wait:0}); };
+  const inbound=async(url,ai,extra={})=>{ docs.set(url,ai); n++; return tvAfterInbound(env,deps,client,7,{body:{id:1000+n,conversation:{id:55}},parsed:{phone:'919800000001',convId:55,mediaType:'image',mediaUrl:url,text:''},wait:0,...extra}); };
   return {env,deps,client,leads,call,inbound,sent,buttons,recorded,DB};
 }
 
@@ -180,6 +180,18 @@ test('unsure → the customer is asked with buttons; their tap saves it and the 
   assert.equal((await t.call('POST','/travellers/capture',{id:pending.id,profile_id:rashid})).status,200);
   const after=(await t.call('GET','/travellers/lead?lead_id=101')).body;
   assert.equal(after.travellers.find(x=>x.id===rashid).docs.filter(d=>d.type==='photo').length,1);
+});
+
+test('bot off for this chat → nothing is asked in chat; the document waits for staff instead', async ()=>{
+  const t=setup();
+  const off={botReplies:Promise.resolve(false)};
+  await t.inbound('https://cw/p1.jpg',passportAi({surname:'K',given:'Rashid',number:'R7654321',dob:'1980-01-01',exp:addDays(2000)}),off);
+  await t.inbound('https://cw/p2.jpg',passportAi({surname:'Rahman',given:'Fathima',number:'X1234567',dob:'1990-05-02',exp:addDays(2000)}),off);
+  assert.equal(await t.inbound('https://cw/photo.jpg',{doc_type:'photo',quality:{readable:true,issues:[]},fields:{}},off),'pending');
+  assert.equal(await t.inbound('https://cw/b.jpg',passportAi({surname:'K',given:'Rashid',number:'R7654321',dob:'1980-01-01',exp:addDays(2000),quality:{readable:true,issues:['blurry']}}),off),'pending');
+  assert.equal(t.sent.length+t.buttons.length,0);
+  // The bot replying → asked as before.
+  assert.equal(await t.inbound('https://cw/photo3.jpg',{doc_type:'photo',quality:{readable:true,issues:[]},fields:{}},{botReplies:Promise.resolve(true)}),'asked');
 });
 
 test('a blurry passport gets a "please resend" message; non-documents are ignored', async ()=>{

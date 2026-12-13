@@ -229,11 +229,15 @@ export function pcVideoLinkText(item,url){
 }
 
 // Verified catalogue for the AI's grounded answers (appended to the FAQ prompt's context).
-export function pcContextBlock(items,{max=60}={}){
+// priceOf(item): the price text to show (the bot passes the customer's currency — pc-auto-proposal
+// pcaPriceText); autoProposal: a proposal PDF follows when the customer asks for price / details.
+export function pcContextBlock(items,{max=60,priceOf=pcPriceText,autoProposal=false,currency=''}={}){
   const list=(items||[]).filter(i=>i&&i.status!=='inactive'&&line(i.name,120)).slice(0,max);
   if(!list.length) return '';
   const lines=['\n\n## VERIFIED PRODUCTS & SERVICES (use ONLY these facts for names, details and prices — never invent an item, feature or price that is not listed. When an item is named, its details, photos and any voice note or brochure are sent to the customer automatically, so keep your own reply short and don\'t paste the full details again)',
     'Talk like a person on WhatsApp, not a brochure: a short summary in 2–4 short lines of about 4–6 words each, no long bullet lists. Do NOT list an item\'s highlights, what\'s included or what\'s not included unless the customer asks for them — when they ask, the full details card is sent automatically (except items marked "Auto-send: off": for those, give the details yourself, still in short lines).'];
+  if(currency) lines.push(`This customer is quoted in ${currency}: give every price exactly as listed here, with its currency — never convert a price yourself.`);
+  if(autoProposal) lines.push('When the customer asks for a price or details, a detailed proposal PDF (prices, full details, what is included) is sent automatically right after your reply: give the price in one short line and say the detailed proposal is on its way — don\'t list the details yourself.');
   for(const k of PC_KINDS){
     const group=list.filter(i=>(i.kind||'product')===k);
     if(!group.length) continue;
@@ -241,7 +245,7 @@ export function pcContextBlock(items,{max=60}={}){
     for(const i of group){
       let l=`- **${line(i.name,120)}**`;
       if(i.category) l+=` | Category: ${line(i.category,80)}`;
-      const price=pcPriceText(i);
+      const price=priceOf(i);
       l+=` | Price: ${price||'on request — the team shares it'}`;
       if(i.short_description) l+=` | ${line(i.short_description,200)}`;
       const feats=pcList(i.features).slice(0,6);

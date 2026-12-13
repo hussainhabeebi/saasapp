@@ -889,6 +889,8 @@ async function loadMe(){
   // Same sliding refresh the dashboard does (resumeSession): keep the reissued token.
   if(me.session_token){sessionToken=me.session_token;try{localStorage.setItem('lv_session',sessionToken)}catch{}}
   myEmail=String(me.email||'').trim().toLowerCase();clientRecord=c;meLoaded=true;
+  // Leadvyne Admin → Edit client → "Custom dashboard": this client works in its own page (same as dashboard.html).
+  if(String(c.custom_dashboard||'').trim()==='flight-crm'&&!LV_CLASSIC){location.replace('flight-crm.html');return true}
   try{if(myEmail)localStorage.setItem('lv_me_email',myEmail)}catch{}
   try{$('recoverBtn').classList.toggle('hidden',!seesAllLeads())}catch{}
   const mine=getTeamMembers().find(m=>sameEmail(m.email,myEmail));
@@ -902,6 +904,7 @@ paintCounts(cache.counts);paintRecent(cache.rows);
 try{const a=localStorage.getItem(attnKey);if(a){$id('attn').innerHTML=a;$id('attn').classList.remove('hidden')}}catch{}
 try{const t=JSON.parse(localStorage.getItem(teamKey)||'null');if(t?.arena){$id('homeArena').innerHTML=t.arena;$id('homeArena').style.display=''}if(t?.sp){$id('homeStaffPerf').innerHTML=t.sp;$id('spCard').classList.remove('hidden')}}catch{}
 const startTab=['chats','leads','more'].includes(location.hash.slice(1))?location.hash.slice(1):'home';
+const LV_CLASSIC=/[?&]classic=1/.test(location.search); // read before the URL is tidied below
 history.replaceState(startTab==='home'?null:{lvTab:startTab},'',startTab==='home'?location.pathname:'#'+startTab);
 if(clientId&&sessionToken){
  render(startTab);

@@ -2,6 +2,13 @@ name = "leadvyne-api-proxy"
 main = "worker-entry.js"
 compatibility_date = "2026-01-01"
 
+# Fonts embedded in PDFs written in Malayalam / Hindi / Tamil (pdf-shaper-assets.js) are imported
+# as ArrayBuffers. (.wasm — the HarfBuzz text shaper — is CompiledWasm by default.)
+[[rules]]
+type = "Data"
+globs = ["**/*.ttf"]
+fallthrough = true
+
 # Enabled via the dashboard (Observability tab) to debug the voice-to-voice transcription issue —
 # committed here so a future `wrangler deploy` from this config doesn't silently turn it back off.
 [observability.logs]

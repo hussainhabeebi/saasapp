@@ -1,5 +1,13 @@
 // Worker copy of the NocoDB Clients table, kept in D1 (clients_mirror).
 //
+// D1 IS THE STORE FOR EVERY SAVE (Dec 2026): a field saved through this Worker (dashboard Settings,
+// bot settings, server-side saves) is recorded in clients_d1_owned and always wins over NocoDB's
+// value — on every NocoDB read, the 20-minute sync and NocoDB refusing the backup copy alike.
+// Reads of a client row (bot, login, dashboard, settings) are served from this copy first; NocoDB
+// is only asked for a client this copy doesn't hold yet. NocoDB still receives every save as a
+// backup copy; when it refuses one (e.g. HTTP 400), the save still stands in D1.
+//
+// History (before D1 was the store):
 // Why: every login, every dashboard load and every inbound WhatsApp message needs the client's row,
 // and NocoDB is a single server — when it was too slow to answer, nobody could log in. This copy is
 // a fallback only: reads still go to NocoDB first, and the copy is used when NocoDB fails or doesn't
@@ -23,6 +31,9 @@ const SCHEMA=[
   // Small settings for client numbers: 'max_id' = the highest client Id ever seen or given out
   // (deleted clients included, so a number is never reused — their leads still carry it).
   `CREATE TABLE IF NOT EXISTS clients_meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL DEFAULT 0, note TEXT)`,
+  // Every field saved through this Worker, per client, merged. D1 owns these values: they are laid
+  // over any row read from NocoDB (cmPut), so NocoDB never takes a saved setting back.
+  `CREATE TABLE IF NOT EXISTS clients_d1_owned (id INTEGER PRIMARY KEY, fields_json TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 ];
 let _ready=null;
 export function _resetClientsMirror(){ _ready=null; _maxSeen=0; }
@@ -33,17 +44,39 @@ export function cmEnsure(env){
 }
 const lc=v=>String(v||'').trim().toLowerCase();
 
+// Returns the row as stored (with D1's own fields laid over it), or undefined when D1 isn't there.
 export async function cmPut(env, row){
   try{
     if(!row?.Id || !await cmEnsure(env)) return;
-    // A row read from NocoDB must not wipe a save NocoDB hasn't received yet.
+    // A row read from NocoDB must not wipe a save made in D1 — NocoDB refused it, or hasn't got it yet.
+    const owned=await cmOwned(env, row.Id);
     const pend=await cmPending(env, row.Id);
-    if(pend) row={...row, ...pend, Id:row.Id};
+    if(owned||pend) row={...row, ...(owned||{}), ...(pend||{}), Id:row.Id};
     await env.DB.prepare(`INSERT INTO clients_mirror (id, authentik_email, team_emails, webhook_secret, row_json, synced_at) VALUES (?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET authentik_email=excluded.authentik_email, team_emails=excluded.team_emails, webhook_secret=excluded.webhook_secret, row_json=excluded.row_json, synced_at=excluded.synced_at`)
       .bind(Number(row.Id), lc(row.authentik_email), lc(row.team_emails), String(row.engine_webhook_secret||''), JSON.stringify(row), new Date().toISOString()).run();
     await cmSeeId(env, row.Id);
+    return row;
   }catch(e){ console.error('[clients-mirror] put', e?.message||e); }
+}
+
+// ── D1-owned fields ──────────────────────────────────────────────────────────────────────────────
+export async function cmOwn(env, id, fields){
+  if(!id || !fields || !await cmEnsure(env)) return false;
+  const cur=await cmOwned(env, id)||{};
+  const next={...cur, ...fields}; delete next.Id;
+  const now=new Date().toISOString();
+  await env.DB.prepare(`INSERT INTO clients_d1_owned (id, fields_json, updated_at) VALUES (?,?,?)
+    ON CONFLICT(id) DO UPDATE SET fields_json=excluded.fields_json, updated_at=excluded.updated_at`)
+    .bind(Number(id), JSON.stringify(next), now).run();
+  return true;
+}
+export async function cmOwned(env, id){
+  try{
+    if(!id || !await cmEnsure(env)) return null;
+    const r=await env.DB.prepare(`SELECT fields_json FROM clients_d1_owned WHERE id=?`).bind(Number(id)).first();
+    return r?JSON.parse(r.fields_json):null;
+  }catch(e){ return null; }
 }
 
 // Merges saved fields into the copy (no-op if this client isn't in it yet — the next read or the
@@ -119,7 +152,11 @@ export async function cmSyncAll(env, {fetchPage, pageSize=100, maxPages=200}={})
 }
 
 export async function cmDelete(env, id){
-  try{ if(id && await cmEnsure(env)) await env.DB.prepare(`DELETE FROM clients_mirror WHERE id=?`).bind(Number(id)).run(); }catch(e){}
+  try{
+    if(!id || !await cmEnsure(env)) return;
+    await env.DB.prepare(`DELETE FROM clients_mirror WHERE id=?`).bind(Number(id)).run();
+    await env.DB.prepare(`DELETE FROM clients_d1_owned WHERE id=?`).bind(Number(id)).run();
+  }catch(e){}
 }
 
 // Every client row in the copy (Admin → Clients overview). [] when D1 isn't there.

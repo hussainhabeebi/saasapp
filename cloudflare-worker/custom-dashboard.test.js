@@ -1,0 +1,76 @@
+// Admin → Edit client → "Custom dashboard" is stored in D1 (client_dashboards), not a NocoDB
+// column, and handed to dashboard.html on the client record so it opens flight-crm.html.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import worker from './worker.js';
+
+const CLIENTS='mxl33bg4wi70fqj';
+function d1(db){
+  const prepare=(sql)=>{ let args=[]; const st={
+    bind(...a){ args=a.map(v=>v===undefined?null:v); return st; },
+    async run(){ const r=db.prepare(sql).run(...args); return {meta:{changes:Number(r.changes), last_row_id:Number(r.lastInsertRowid)}}; },
+    async all(){ return {results:db.prepare(sql).all(...args)}; },
+    async first(){ return db.prepare(sql).get(...args)||null; } }; return st; };
+  return {prepare, async batch(stmts){ const out=[]; for(const s of stmts) out.push(await s.run()); return out; }};
+}
+async function sign(secret, payload){
+  const body=btoa(JSON.stringify({...payload, exp:Math.floor(Date.now()/1000)+3600}));
+  const key=await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), {name:'HMAC', hash:'SHA-256'}, false, ['sign']);
+  const sig=await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body));
+  return `${body}.${btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}`;
+}
+// records: NocoDB client rows by id (the legacy column). Every NocoDB write is counted — the toggle
+// must not depend on NocoDB any more.
+async function run(records, fn){
+  const db=new DatabaseSync(':memory:');
+  const env={SESSION_SIGNING_KEY:'s', NOCODB_BASE:'https://nc.test', NOCODB_TOKEN:'t', DB:d1(db)};
+  const nc={writes:0};
+  const realFetch=globalThis.fetch;
+  globalThis.fetch=async (url, opts={})=>{
+    const u=String(url);
+    if(opts.method && opts.method!=='GET'){ nc.writes++; return Response.json({}); }
+    const m=u.match(new RegExp(`/tables/${CLIENTS}/records/(\\d+)`));
+    if(m) return records[m[1]]?Response.json(records[m[1]]):new Response('{}', {status:404});
+    return Response.json({list:[]});
+  };
+  const call=async (path, {method='GET', token, body}={})=>{
+    const r=await worker.fetch(new Request('https://worker.test'+path, {method, headers:{...(token?{Authorization:`Bearer ${token}`}:{}), 'Content-Type':'application/json'}, ...(body?{body:JSON.stringify(body)}:{})}), env, {waitUntil(){}});
+    return {status:r.status, data:await r.json()};
+  };
+  try{ return await fn({env, db, nc, call, admin:await sign(env.SESSION_SIGNING_KEY, {role:'admin'}), client:cid=>sign(env.SESSION_SIGNING_KEY, {cid})}); }
+  finally{ globalThis.fetch=realFetch; }
+}
+
+
+test('admin sets the custom dashboard in D1 with no NocoDB write; list and validation', async ()=>{
+  await run({201:{Id:201, client_name:'Zamra Travels'}}, async ({db, nc, call, admin, client})=>{
+    const set=await call('/admin/custom-dashboard', {method:'POST', token:admin, body:{client_id:201, custom_dashboard:'flight-crm'}});
+    assert.equal(set.status, 200);
+    assert.equal(set.data.custom_dashboard, 'flight-crm');
+    assert.equal(nc.writes, 0);
+    assert.equal(db.prepare(`SELECT custom_dashboard FROM client_dashboards WHERE client_id=201`).get().custom_dashboard, 'flight-crm');
+    assert.deepEqual((await call('/admin/custom-dashboard', {token:admin})).data.dashboards, [{client_id:201, custom_dashboard:'flight-crm'}]);
+    assert.equal((await call('/admin/custom-dashboard', {method:'POST', token:admin, body:{client_id:201, custom_dashboard:'nope'}})).status, 400);
+    assert.equal((await call('/admin/custom-dashboard', {method:'POST', token:await client(201), body:{client_id:201, custom_dashboard:''}})).status, 401);
+    await call('/admin/custom-dashboard', {method:'POST', token:admin, body:{client_id:201, custom_dashboard:''}});
+    assert.equal(db.prepare(`SELECT custom_dashboard FROM client_dashboards WHERE client_id=201`).get().custom_dashboard, '');
+  });
+});
+
+test('the signed-in client record carries the D1 choice over the NocoDB value', async ()=>{
+  await run({202:{Id:202, client_name:'Zamra Travels', authentik_email:'boss@x.com'}}, async ({env, call, admin})=>{
+    await call('/admin/custom-dashboard', {method:'POST', token:admin, body:{client_id:202, custom_dashboard:'flight-crm'}});
+    const tok=await sign(env.SESSION_SIGNING_KEY, {cid:202, email:'boss@x.com'});
+    const me=await call('/session/me', {token:tok});
+    assert.equal(me.status, 200, JSON.stringify(me.data));
+    assert.equal(me.data.client.custom_dashboard, 'flight-crm');
+  });
+});
+
+test('an older Admin page sending custom_dashboard in the NocoDB PATCH still lands in D1', async ()=>{
+  await run({203:{Id:203, client_name:'Zamra Travels'}}, async ({db, call, admin})=>{
+    await call(`/admin/nocodb/api/v2/tables/${CLIENTS}/records`, {method:'PATCH', token:admin, body:{Id:203, custom_dashboard:'flight-crm', client_name:'Zamra Travels'}});
+    assert.equal(db.prepare(`SELECT custom_dashboard FROM client_dashboards WHERE client_id=203`).get()?.custom_dashboard, 'flight-crm');
+  });
+});
