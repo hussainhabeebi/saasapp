@@ -1164,6 +1164,7 @@ function openEditModal(clientId) {
   document.getElementById('e-accounting-enabled').value = c.accounting_enabled === 'Yes' ? 'Yes' : 'No';
   document.getElementById('e-dashboard-notice').value = NOTICE_LABELS[c.dashboard_notice] ? c.dashboard_notice : '';
   document.getElementById('e-dashboard-notice-text').value = c.dashboard_notice_text || '';
+  document.getElementById('e-custom-dashboard').value = c.custom_dashboard === 'flight-crm' ? 'flight-crm' : '';
 
   const status = document.getElementById('save-status');
   status.style.display = 'none';
@@ -1272,6 +1273,10 @@ document.getElementById('btn-save-modal').addEventListener('click', async () => 
     patch.dashboard_notice = noticeVal;
     patch.dashboard_notice_text = noticeText;
   }
+
+  // Custom dashboard (flight-crm.html) — only sent when changed, so the column is made on first use.
+  const customDash = document.getElementById('e-custom-dashboard').value;
+  if (customDash !== (cur.custom_dashboard || '')) patch.custom_dashboard = customDash;
 
   // The primary WhatsApp inbox is changed in the client's Settings → Channels ("Make primary"); a
   // list loaded before that change must not write the old one back when another field is saved.

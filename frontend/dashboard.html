@@ -7246,7 +7246,17 @@ function taSaveLocal(key,val){try{const k='lv_ta_'+clientId;const c=JSON.parse(l
 function taLoadLocal(){try{return JSON.parse(localStorage.getItem('lv_ta_'+clientId)||'{}');}catch(e){return{};}}
 function taMergeLocal(){const loc=taLoadLocal();if(loc.ta_enabled&&!clientRecord.ta_enabled)clientRecord.ta_enabled=loc.ta_enabled;if(loc.ta_table_ids&&!clientRecord.ta_table_ids)clientRecord.ta_table_ids=loc.ta_table_ids;}
 
+// Leadvyne Admin → Edit client → "Custom dashboard": this client works in a separate page.
+// ?classic=1 (its menu's "Full dashboard" link) stays here.
+const CUSTOM_DASHBOARDS={'flight-crm':'flight-crm.html'};
+function customDashboardUrl(){
+  const page=CUSTOM_DASHBOARDS[String(clientRecord?.custom_dashboard||'').trim()];
+  if(!page||new URLSearchParams(location.search).get('classic')==='1'||window.LV_TWA) return '';
+  return page;
+}
 function showApp(){
+  const custom=customDashboardUrl();
+  if(custom){ location.replace(custom); return; }
   $id('gate').classList.add('hidden');
   $id('app').classList.add('show');
   $id('hChip').textContent=companyDisplayName();

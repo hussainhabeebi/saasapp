@@ -2265,6 +2265,8 @@ async function handleAdminNocodbPassthrough(request, env, upstreamPath){
       // Admin → Edit client → "Banner on client dashboard" (dashboard.html renderSiteNotice).
       if(parsed && ('dashboard_notice' in parsed || 'dashboard_notice_text' in parsed))
         await ensureClientColumns(env, ['dashboard_notice','dashboard_notice_text'], {dashboard_notice_text:'LongText'});
+      // Admin → Edit client → "Custom dashboard" (dashboard.html opens flight-crm.html for 'flight-crm').
+      if(parsed && 'custom_dashboard' in parsed) await ensureClientColumns(env, ['custom_dashboard']);
     }catch(e){}
   }
 
