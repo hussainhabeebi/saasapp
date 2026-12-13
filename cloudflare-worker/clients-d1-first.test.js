@@ -81,12 +81,16 @@ describe('Settings save with NocoDB down', ()=>{
     assert.equal(await cmPending(env, 7), null);
   });
 
-  test('NocoDB refusing the save (4xx) is an error, and the copy goes back to NocoDB\'s row', async()=>{
+  test('NocoDB refusing its backup copy (4xx) does not fail the save: D1 keeps it', async()=>{
     nocodb='refuse';
     const save=await nc('PATCH', `api/v2/tables/${CLIENTS}/records`, {Id:7, lead_routing:ROUTING});
-    assert.equal(save.status, 400);
-    assert.equal(await cmPending(env, 7), null);
-    assert.equal((await cmGet(env, 7)).lead_routing, '{}');
+    assert.equal(save.status, 200);
+    assert.equal((await cmGet(env, 7)).lead_routing, ROUTING);
+    // The dashboard reads the row back from D1, and a later NocoDB read never takes the value back.
+    const back=await nc('GET', `api/v2/tables/${CLIENTS}/records/7`);
+    assert.equal(back.data.lead_routing, ROUTING);
+    await cmPut(env, {...client});
+    assert.equal((await cmGet(env, 7)).lead_routing, ROUTING);
   });
 
   test('another account\'s row cannot be written', async()=>{
