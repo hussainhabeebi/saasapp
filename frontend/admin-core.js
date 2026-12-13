@@ -237,6 +237,9 @@ async function loadClients() {
     // The Accounting switch lives in D1, not on the NocoDB record — fetched alongside the client pages.
     const modulesReq = fetch(`${CONFIG.WORKER_BASE}/admin/accounting-module`, { headers: { 'Authorization': 'Bearer ' + adminSessionToken } })
       .then(r => r.ok ? r.json() : { modules: [] }).catch(() => ({ modules: [] }));
+    // "Custom dashboard" lives in D1 too (Worker /admin/custom-dashboard).
+    const dashReq = fetch(`${CONFIG.WORKER_BASE}/admin/custom-dashboard`, { headers: { 'Authorization': 'Bearer ' + adminSessionToken } })
+      .then(r => r.ok ? r.json() : { dashboards: [] }).catch(() => ({ dashboards: [] }));
     let fromCopy = false, copyStatus = 0, copyReason = '';
     for (let offset = 0; offset < 5000; offset += 200) {
       // NocoDB busy for a moment (503/502/504): one quiet retry before giving up.
@@ -250,6 +253,8 @@ async function loadClients() {
     const { modules } = await modulesReq;
     loadAiOverview();
     for (const m of modules || []) { const c = list.find(x => x.Id == m.client_id); if (c) c.accounting_enabled = m.accounting_enabled; }
+    const { dashboards } = await dashReq;
+    for (const d of dashboards || []) { const c = list.find(x => x.Id == d.client_id); if (c) c.custom_dashboard = d.custom_dashboard; }
     allClients = list;
     countBadge.textContent = `${allClients.length} client${allClients.length !== 1 ? 's' : ''}`;
     renderClientsView();
@@ -1280,15 +1285,27 @@ document.getElementById('btn-save-modal').addEventListener('click', async () => 
     patch.dashboard_notice_text = noticeText;
   }
 
-  // Custom dashboard (flight-crm.html) — only sent when changed, so the column is made on first use.
+  // Custom dashboard (flight-crm.html) is saved in D1 through its own route, after the NocoDB save.
   const customDash = document.getElementById('e-custom-dashboard').value;
-  if (customDash !== (cur.custom_dashboard || '')) patch.custom_dashboard = customDash;
+  const customDashChanged = customDash !== (cur.custom_dashboard || '');
 
   // The primary WhatsApp inbox is changed in the client's Settings → Channels ("Make primary"); a
   // list loaded before that change must not write the old one back when another field is saved.
   const inboxVal = document.getElementById('e-chatwoot-inbox').value;
   if (inboxVal !== String((allClients.find(c => c.Id == editingId) || {}).chatwoot_inbox_id || '')) patch.chatwoot_inbox_id = inboxVal;
   try {
+    // Saved first: it doesn't need NocoDB, so it sticks even when the NocoDB save below fails.
+    if (customDashChanged) {
+      const res = await fetch(`${CONFIG.WORKER_BASE}/admin/custom-dashboard`, {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + adminSessionToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ client_id: editingId, custom_dashboard: customDash }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error('Custom dashboard: ' + (data.error || `HTTP ${res.status}`));
+      const c = allClients.find(x => x.Id == editingId);
+      if (c) c.custom_dashboard = customDash;
+    }
     await apiPatch(`${cfg.base}/api/v2/tables/${cfg.clients}/records`, cfg.token, patch);
     // CEO Bot flag goes through its own admin route (creates the column on first use) and only
     // when it actually changed, so saving any other field never touches it.
