@@ -172,10 +172,11 @@ test('Airindia: a package books through its booking link when it has one, else m
     {Id:10,client_id:'7',name:'Desert Safari',destination:'Dubai',nights:0,currency:'AED',sell_price:150,keywords:'desert safari, safari',
       notes:'Pickup 3 PM from Dubai hotels. Dune bashing, camel ride, BBQ dinner and tanoura show.',pdf_url:'https://files.test/safari.pdf'},
   ];
-  const realFetch=globalThis.fetch,meta=[],chatwoot=[],files=[];
+  const realFetch=globalThis.fetch,meta=[],chatwoot=[],files=[],asked=[];
   globalThis.fetch=async(url,opts={})=>{
     const u=String(url);
     if(u==='https://files.test/safari.pdf')return new Response('%PDF-1.4 safari',{headers:{'content-type':'application/pdf'}});
+    if(u.includes('generativelanguage.googleapis.com')){asked.push(String(opts.body||''));}
     if(u.includes('generativelanguage.googleapis.com'))return Response.json({candidates:[{content:{parts:[{text:'{"known":false,"answer":"","book":false,"agent":false}'}]}}]});
     if(u.startsWith('https://nc.test/api/v2/tables/tpk/'))return Response.json({list:packages});
     if(u.startsWith('https://nc.test/api/v2/tables/'))return Response.json({list:[]});
@@ -217,6 +218,14 @@ test('Airindia: a package books through its booking link when it has one, else m
     assert.equal(files[0].name,'Desert-Safari.pdf');
     assert.match(files[0].caption,/^🏝️ \*Desert Safari\*[\s\S]*Pickup 3 PM from Dubai hotels\. Dune bashing, camel ride, BBQ dinner and tanoura show\./);
     assert.equal(chatwoot.slice(c0).filter(b=>b.includes('Dune bashing')).length,1,'not sent twice');
+    // A follow-up about the item just sent ("the trip") is read against it: no "Which one do you
+    // mean?", and the AI gets the item's full details.
+    const a0=asked.length;
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','This shows 30 December as the date for the trip','text');
+    assert.ok(!r?.turn||!/Which one do you mean/.test(r.turn.text),'no doubtful buttons');
+    assert.equal(asked.length,a0+1,'the AI reads it');
+    assert.match(asked.at(-1),/What we just sent this customer/);
+    assert.match(asked.at(-1),/Dune bashing, camel ride/);
     const bookId='TENQUIRE:packages:10';
     r=await engineHandleAirIndia(env,c,7,state,phone,'',bookId,'text');
     assert.equal(r.turn.text,'👍 Great choice — *Desert Safari*.\nPlease send your travel date, number of travellers (adults / children) and your full name.');

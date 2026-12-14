@@ -366,6 +366,24 @@ test('greetings in an ongoing chat: airIsGreetingOnly / airChatOngoing', async()
   assert.equal(airChatOngoing(null,null,now),false);
 });
 
+test('AI prompt: the item sent last is what the conversation is about', async()=>{
+  const { airBuildAiPrompt } = await import('./airindia-flow.js');
+  const p=airBuildAiPrompt({text:'This shows 30 December as the date for the trip',agency:'Tripcod',lastItem:'🏝️ *YEAR END FARM TRIP*\n📅 30 December\n💰 AED 150 per person'});
+  assert.match(p.system,/What we just sent this customer[\s\S]*YEAR END FARM TRIP[\s\S]*refer to it/);
+  assert.doesNotMatch(airBuildAiPrompt({text:'hi'}).system,/What we just sent/);
+});
+
+test('dates and numbers never pick a catalogue item: "This shows 30 December as the date for the trip"', async()=>{
+  const { airMatchCatalogue } = await import('./airindia-flow.js');
+  const E=[{source:'packages',id:'a',title:'ARMAENIA IN DECEMBER',terms:['ARMAENIA IN DECEMBER','Armenia']},
+    {source:'visas',id:'v',title:'DUBAI 30 DAYS VISA',terms:['DUBAI 30 DAYS VISA','DUBAI']},
+    {source:'packages',id:'f',title:'YEAR END FARM TRIP',terms:['YEAR END FARM TRIP','KHORFAKKAN']}];
+  for(const t of ['This shows 30 December as the date for the trip','30 days','next friday','is it on 25 dec?']) assert.equal(airMatchCatalogue(E,t),null,t);
+  assert.equal(airMatchCatalogue(E,'armenia december')?.sure?.id,'a');
+  assert.equal(airMatchCatalogue(E,'dubai 30 days visa')?.sure?.id,'v');
+  assert.equal(airMatchCatalogue(E,'khorfakkan')?.sure?.id,'f');
+});
+
 test('chat replies never send a catalogue item: "I will call back", "Oru meeting laan", "K"', async()=>{
   const { airMatchCatalogue, airIsChatReply } = await import('./airindia-flow.js');
   // The agency typed everyday words into the package's keywords.
