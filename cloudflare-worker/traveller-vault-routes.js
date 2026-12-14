@@ -430,6 +430,43 @@ export async function handleTravellers(request,env,deps){
     return json({profiles:(results||[]).map(r=>{ const p=rowProfile(r); return {id:p.id, name:ppFullName(p)||r.name, date_of_birth:p.date_of_birth||'', phone:p.whatsapp||p.phone||''}; })});
   }
 
+  // 👤 Profile page → this traveller's chats (leads), and each chat's trips / quotes.
+  if(path==='/travellers/profile'&&method==='GET'){
+    const row=await profileRow(env,cid,url.searchParams.get('profile_id'));
+    if(!row) return json({error:'Traveller not found'},404);
+    const {results:ls}=await env.DB.prepare(`SELECT lead_id, relation, source, created_at FROM tv_links WHERE client_id=? AND profile_id=? ORDER BY id DESC LIMIT 50`).bind(cid,row.id).all();
+    const removed=new Set((ls||[]).filter(l=>num(l.lead_id)<0).map(l=>-num(l.lead_id)));
+    const links=new Map();
+    for(const l of ls||[]) if(num(l.lead_id)>0) links.set(num(l.lead_id),l);
+    if(num(row.lead_id)>0&&!removed.has(num(row.lead_id))&&!links.has(num(row.lead_id))) links.set(num(row.lead_id),{lead_id:num(row.lead_id),relation:'',source:'profile'});
+    const ids=[...links.keys()];
+    const leads=ids.length?await deps.leadsByIds(env,cid,ids).catch(()=>[]):[];
+    const byId=new Map((leads||[]).map(l=>[num(l.Id),l]));
+    const trips=deps.tripsForLeads&&ids.length?await deps.tripsForLeads(env,c,cid,ids).catch(()=>[]):[];
+    const quotes=deps.quotesForLeads&&ids.length?await deps.quotesForLeads(env,cid,ids).catch(()=>[]):[];
+    // Chats on this traveller's own number that aren't linked yet (and weren't removed): one tap to link.
+    const pk=String(row.phone_key||'');
+    const same=pk.length>=7&&deps.searchLeads?await deps.searchLeads(env,cid,pk).catch(()=>[]):[];
+    const suggested=(same||[]).filter(l=>num(l.Id)>0&&!links.has(num(l.Id))&&!removed.has(num(l.Id))).slice(0,5)
+      .map(l=>({id:num(l.Id), name:l.Name||'', phone:l.Phone||'', stage:l.Stage||''}));
+    return json({suggested,
+      leads:ids.filter(id=>byId.has(id)).map(id=>{ const l=byId.get(id), k=links.get(id);
+        return {id, name:l.Name||'', phone:l.Phone||'', stage:l.Stage||'', relation:k.relation||'', source:k.source||'', created_at:l.CreatedAt||''}; }),
+      trips:(trips||[]).map(b=>({id:b.Id, lead_id:num(b.lead_id), package_name:b.package_name||'', destination:b.destination||'', service:b.service||'',
+        departure_date:b.departure_date||'', return_date:b.return_date||'', travel_month:b.travel_month||'', pax:b.pax||'', status:b.status||'quoted',
+        currency:b.currency||'', sell_price:b.sell_price||'', deposit:b.deposit||''})),
+      quotes:(quotes||[]).map(q=>({id:q.id, lead_id:num(q.lead_id), ref:q.quote_ref||'', status:q.status||'', currency:q.currency||'', total:q.total_amount||0, valid_until:q.valid_until||'', created_at:q.created_at||''})),
+    });
+  }
+
+  // Find a chat (lead) to link a traveller to, by name or phone.
+  if(path==='/travellers/leads'&&method==='GET'){
+    const q=String(url.searchParams.get('q')||'').trim().slice(0,60);
+    if(q.length<2||!deps.searchLeads) return json({leads:[]});
+    const list=await deps.searchLeads(env,cid,q).catch(()=>[]);
+    return json({leads:(list||[]).slice(0,20).map(l=>({id:num(l.Id), name:l.Name||'', phone:l.Phone||'', stage:l.Stage||''}))});
+  }
+
   if(path==='/travellers/link'||path==='/travellers/unlink'){
     if(method!=='POST') return json({error:'Method not allowed'},405);
     const lead=await needLead(body.lead_id);

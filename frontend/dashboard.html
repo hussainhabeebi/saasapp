@@ -25457,6 +25457,9 @@ window.addEventListener('message', e=>{
   const d=e.data||{};
   if(d.type==='ta:openLead' && d.leadId){ openDetail(d.leadId); }
   else if(d.type==='pc:openChat' && d.leadId){ openLeadChat(d.leadId); }
+  // 👤 Profiles → a traveller's trip / quote, or a new quote for one of their chats (travel-view.js).
+  else if(d.type==='pc:openTrip' && typeof tvOpenTrip==='function'){ tvOpenTrip(d.tripId?String(d.tripId):'', {name:d.name||'', phone:d.phone||'', leadId:d.leadId||''}); }
+  else if(d.type==='pc:openLead' && d.leadId && typeof openDetail==='function'){ openDetail(d.leadId); }
   else if(d.type==='ta:badge'){ updateAgencyBadge(d.count||0); }
   else if(d.type==='ta:openLeadCategory' && d.category){
     navigate('leads');
@@ -27925,7 +27928,7 @@ async function deleteHospBooking(id){
    not a behavior change. See chats.js's own header comment for what it depends on from this
    file. ── */
 </script>
-<script src="chats.js?v=5"></script>
+<script src="chats.js?v=6"></script>
 <script src="hospitality-pro.js?v=1"></script>
 <script src="hospitality-import.js?v=1"></script>
 <script src="call-score.js?v=8"></script>

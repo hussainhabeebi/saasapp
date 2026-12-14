@@ -136,6 +136,7 @@ main{padding:20px 16px 40px}
       <div id="docForm" class="docform hidden"></div>
       <div class="list" id="docList"></div>
       <div id="uoHist"></div>
+      <div id="pLinks"></div>
       <h4><button class="btn sm sec" onclick="toggleAudit()">🕑 Activity log</button></h4>
       <div class="audit hidden" id="auditBox"></div>
     </div>
@@ -427,6 +428,84 @@ function drawDocs(){
       <span class="pill st-${esc(d.status)}">${esc(STATUS[d.status])}${d.expiry_date&&d.status!=='replaced'?' · '+esc(d.days_left<0?`${-d.days_left}d ago`:inDays(d.days_left)):''}</span>
       <div class="acts">${d.file_key||d.uo_visa_id&&d.has_copy?`<button class="btn sm sec" onclick="openCopy(${d.id})" title="Copy saved from Umrah &amp; Visa Ops">📎 Copy</button>`:''}<button class="btn sm sec" onclick="openDoc(${d.id})">Edit</button></div></div>`).join(''):'<div class="sub">No documents yet.</div>';
   drawUmrah();
+  drawLinks();
+}
+/* ── 🔗 Chats, trips & quotes (Traveller Vault: /travellers/profile, /leads, /link, /unlink) ──
+   The chats (leads) this traveller is on — as the booker or a family member — with each chat's
+   trips / quotes. Link to another chat, remove a link, open the chat or a trip, start a new quote. */
+let linksOff=GUEST, lkTimer=null, lkData=null;
+const TRIP_ST={requested:'New request',contacted:'Contacted',quoted:'Quoted',advance_paid:'Advance paid',confirmed:'Confirmed',completed:'Travelled',cancelled:'Cancelled',lost:'Lost'};
+const REL_L={self:'Booker',spouse:'Spouse',child:'Child',parent:'Parent',sibling:'Sibling',relative:'Relative',friend:'Friend',colleague:'Colleague',other:'Other'};
+const money=(v,c)=>{const n=Number(v);return n?`${c?esc(c)+' ':''}${n.toLocaleString(undefined,{maximumFractionDigits:2})}`:''};
+async function drawLinks(){
+  const box=$('pLinks'); if(!box) return;
+  if(linksOff||!editing){box.innerHTML='';return}
+  const id=editing.id, head=`<h4>🔗 Chats, trips &amp; quotes</h4>`;
+  if(!lkData||lkData.id!==id) box.innerHTML=head+'<div class="sub">Loading…</div>';
+  let d; try{ d=await api('/travellers/profile?profile_id='+id); }
+  catch(e){ if(e.status===403){linksOff=true;box.innerHTML='';return} if(editing&&editing.id===id) box.innerHTML=head+`<div class="sub">${esc(e.message)}</div>`; return; }
+  if(!editing||editing.id!==id) return;
+  lkData={id,...d};
+  const tripRow=t=>`<div class="doc click" style="margin-left:18px;cursor:pointer" data-trip="${esc(t.id)}" onclick="openTripFor(${Number(t.id)||0},${t.lead_id})"><div class="main">
+      <b>🗺️ ${esc(t.package_name||t.destination||t.service||'Trip')}</b>
+      <div class="sub">${t.departure_date?'🗓️ '+esc(fmt(String(t.departure_date).slice(0,10)))+(t.return_date?' → '+esc(fmt(String(t.return_date).slice(0,10))):''):esc(t.travel_month||'No dates yet')}${t.pax?' · '+esc(t.pax)+' pax':''}${t.destination&&t.package_name?' · '+esc(t.destination):''}</div></div>
+      <span class="pill">${esc(TRIP_ST[t.status]||t.status)}</span><b class="sub" style="color:var(--ink)">${money(t.sell_price,t.currency)||'Not quoted'}</b></div>`;
+  const quoteRow=q=>`<div class="doc" style="margin-left:18px"><div class="main"><b>🧾 Quote ${esc(q.ref)}</b>
+      <div class="sub">${q.created_at?esc(fmt(String(q.created_at).slice(0,10))):''}${q.valid_until?' · valid until '+esc(fmt(String(q.valid_until).slice(0,10))):''}</div></div>
+      <span class="pill">${esc(String(q.status||'').replace(/_/g,' '))}</span><b class="sub" style="color:var(--ink)">${money(q.total,q.currency)}</b></div>`;
+  const leads=d.leads||[];
+  const body=leads.map(l=>{
+    const trips=(d.trips||[]).filter(t=>t.lead_id===l.id), quotes=(d.quotes||[]).filter(q=>q.lead_id===l.id);
+    return `<div class="doc" data-lead="${l.id}"><div class="main"><b>💬 ${esc(l.name||l.phone||'Chat #'+l.id)}</b>
+      <div class="sub">${[l.phone,l.stage,REL_L[l.relation]?'traveller is '+(l.relation==='self'?'the booker':'the booker\'s '+REL_L[l.relation].toLowerCase()):''].filter(Boolean).map(esc).join(' · ')||'&nbsp;'}</div></div>
+      <div class="acts"><button class="btn sm" onclick="openChat(${l.id})">Open chat</button>
+        <button class="btn sm sec" onclick="newQuoteFor(${l.id})">＋ Quote</button>
+        <button class="btn sm sec" onclick="openLeadCard(${l.id})">Lead</button>
+        <button class="btn sm sec" onclick="unlinkLead(${l.id})" title="Remove this traveller from the chat">Unlink</button></div></div>
+      ${trips.map(tripRow).join('')}${quotes.map(quoteRow).join('')}
+      ${!trips.length&&!quotes.length?'<div class="sub" style="margin-left:18px">No trips or quotes on this chat yet.</div>':''}`;
+  }).join('');
+  const sug=(d.suggested||[]).map(l=>`<div class="doc"><div class="main"><b>💡 ${esc(l.name||l.phone)}</b><div class="sub">Chat on this ${WHO}'s number${l.stage?' · '+esc(l.stage):''}</div></div><div class="acts"><button class="btn sm sec" onclick="linkLead(${l.id})">＋ Link</button></div></div>`).join('');
+  box.innerHTML=head+`<div class="list">${body||`<div class="sub">Not on any chat yet. Link this ${WHO} to the chat of the person booking to see their trips and quotes here.</div>`}${sug}</div>
+    <div class="f" style="margin-top:6px"><label for="lkQ">Link to a chat (lead)</label><input id="lkQ" type="search" placeholder="Search the booker's name or phone" oninput="lkSearch(this.value)" autocomplete="off"></div>
+    <div class="picker hidden" id="lkRes"></div>`;
+}
+function lkSearch(v){
+  clearTimeout(lkTimer); const res=$('lkRes'); const q=String(v||'').trim();
+  if(q.length<2){res.classList.add('hidden');res.innerHTML='';return}
+  lkTimer=setTimeout(async()=>{
+    try{ const d=await api('/travellers/leads?q='+encodeURIComponent(q)); if($('lkQ')?.value.trim()!==q) return;
+      const have=new Set((lkData?.leads||[]).map(l=>l.id));
+      const list=(d.leads||[]).filter(l=>!have.has(l.id));
+      res.innerHTML=list.length?list.map(l=>`<label onclick="linkLead(${l.id})"><b>💬 ${esc(l.name||l.phone||'Chat #'+l.id)}</b> <span class="sub">${esc([l.phone,l.stage].filter(Boolean).join(' · '))}</span></label>`).join(''):'<div class="sub" style="padding:8px">No chat matches.</div>';
+      res.classList.remove('hidden');
+    }catch(e){ res.innerHTML=`<div class="sub" style="padding:8px">${esc(e.message)}</div>`; res.classList.remove('hidden'); }
+  },300);
+}
+async function linkLead(leadId){
+  if(!editing) return;
+  try{ await api('/travellers/link',{method:'POST',body:JSON.stringify({lead_id:leadId,profile_id:editing.id})}); toast('✓ Linked to the chat'); drawLinks(); }
+  catch(e){ toast(e.message); }
+}
+async function unlinkLead(leadId){
+  if(!editing) return; const l=(lkData?.leads||[]).find(x=>x.id===leadId);
+  if(!confirm(`Remove ${editing.name} from ${l?.name||'this chat'}? The profile and the chat both stay; only the link goes.`)) return;
+  try{ await api('/travellers/unlink',{method:'POST',body:JSON.stringify({lead_id:leadId,profile_id:editing.id})}); toast('Unlinked'); drawLinks(); }
+  catch(e){ toast(e.message); }
+}
+function toDash(type,data){ if(embedded&&window.parent!==window){ window.parent.postMessage({type,...data},location.origin); return true; } return false; }
+function openTripFor(tripId,leadId){
+  if(toDash('pc:openTrip',{tripId,leadId})) return;
+  window.open(`travel-agency.html?client=${encodeURIComponent(params.get('client')||'')}&tab=bookings`,'_blank');
+}
+function newQuoteFor(leadId){
+  const l=(lkData?.leads||[]).find(x=>x.id===leadId)||{};
+  if(toDash('pc:openTrip',{tripId:'',leadId,name:l.name||'',phone:l.phone||''})) return;
+  window.open(`travel-agency.html?client=${encodeURIComponent(params.get('client')||'')}&tab=bookings`,'_blank');
+}
+function openLeadCard(leadId){
+  if(toDash('pc:openLead',{leadId})) return;
+  openChat(leadId);
 }
 // 🕌 Umrah & Visa Ops: copies saved there (passport scan, visa copy) and this traveller's trips and visas.
 async function openCopy(docId){
@@ -538,7 +617,7 @@ if(!GUEST) TK.theme();
 TK.searchKey();
 TK.onOpen(async m=>{ if(m.kind!=='profile') return; for(let i=0;i<60&&!profiles.some(p=>p.id===Number(m.id));i++){ if(i===8) await load(true); await new Promise(r=>setTimeout(r,250)); } if(tab!=='profiles') setTab('profiles'); openProfile(Number(m.id)); });
 if(!sessionToken){$('list').innerHTML=TK.state({icon:'🔒',title:'Please sign in',text:'Open this page from your Leadvyne dashboard.'})}
-else load();
+else load().then(()=>{ const pid=Number(params.get('profile')); if(pid&&profiles.some(p=>p.id===pid)){ if(tab!=='profiles') setTab('profiles'); openProfile(pid); } });
 </script>
 </body>
 </html>
