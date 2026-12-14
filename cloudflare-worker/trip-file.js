@@ -30,7 +30,8 @@
    ═══════════════════════════════════════════════════════════════════════════════════════════════ */
 import {J,m2,day,todayIso,addDays,tfOn,tfRoleFor,tfCan,tfCanMap,tfEnsureSchema,tfLoadSettings,tfLoad,tfTripSummary,tfSupplierLedger,tfSnapFromTrip,tfUpsertSnaps,tfCancelled,tfTaxRuleFor,tfVatLines,tfCustomerKey,tfLive,TF_METHODS,TF_CREDIT} from './travel-accounts.js';
 import {tfPlanFor,tfWallet,tfAgentCreditCheck} from './travel-accounts-pro.js';
-import {tfCurrency,nextNo} from './travel-accounts-routes.js';
+import {nextNo} from './travel-accounts-routes.js';
+import {accountCurrency} from './books-link.js';
 import {tsSyncTrip,tsAdopt,tsLines,tsHandMade,TS_PRODUCT} from './trip-sync.js';
 import {ltFxRates,ltFxRate} from './live-travel-fx.js';
 
@@ -172,7 +173,7 @@ export async function handleTripFile(request,env,deps){
     if(!tfOn(c)) return json({error:'Trip files are only for travel-agency accounts. Switch on Travel Agency first.'},403);
     await tpEnsureSchema(env);
     const settings=await tfLoadSettings(env,cid), role=tfRoleFor(c,sess.email,settings), by=String(sess.email||'owner').toLowerCase();
-    const currency=tfCurrency(c,settings), today=todayIso();
+    const currency=(await accountCurrency(env,cid,c,settings.currency)).currency, today=todayIso();
     const body=method==='POST'?await request.json().catch(()=>({})):{};
     const audit=(trip,entity,id,action,detail)=>env.DB.prepare(`INSERT INTO tf_audit (client_id, trip_id, entity, entity_id, action, detail, by, at) VALUES (?,?,?,?,?,?,?,?)`)
       .bind(cid,trip==null?null:Number(trip),entity,id==null?null:Number(id),action,String(detail||'').slice(0,500),by,nowIso()).run().catch(()=>{});
@@ -394,5 +395,5 @@ async function publicView(env,deps,raw){
   const settings=await tfLoadSettings(env,cid);
   const lines=((await env.DB.prepare(`SELECT * FROM tf_lines WHERE client_id=? AND trip_id=?`).bind(cid,share.trip_id).all()).results)||[];
   const money=((await env.DB.prepare(`SELECT * FROM tf_money WHERE client_id=? AND trip_id=?`).bind(cid,share.trip_id).all()).results)||[];
-  return json(tpGuestView(c,trip,list,tfTripSummary(trip,lines,money,settings),tfCurrency(c,settings)));
+  return json(tpGuestView(c,trip,list,tfTripSummary(trip,lines,money,settings),(await accountCurrency(env,cid,c,settings.currency)).currency));
 }

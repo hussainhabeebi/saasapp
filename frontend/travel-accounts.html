@@ -171,7 +171,8 @@ function overviewHtml(o){
   const mgr=can('reports');
   const stat=(l,v,s,cls,fn)=>`<button class="stat ${cls||''}" ${fn?`onclick="${fn}"`:''}><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s||''}</div></button>`;
   const due7=o.pay_list?.total||0;
-  return `<h2>💼 Trip Accounts</h2><div class="sub">The money side of your trips — who owes you, who you owe, what you keep. Amounts in ${esc(cur())}.</div>
+  return `<h2>💼 Trip Accounts</h2><div class="sub">The money side of your trips — who owes you, who you owe, what you keep. Amounts in ${esc(cur())} — the same books as Umrah and Finance.</div>
+  ${mgr&&S.me.books?.differs?`<div class="box" style="background:#FEE2E2;color:#991B1B;margin-bottom:12px">⚠️ The books are in ${esc(S.me.books.currency)} but the CRM currency is ${esc(S.me.books.crm)}. Everything here stays in ${esc(S.me.books.currency)}; set the CRM currency back, or ask your accountant before changing the books.</div>`:''}
   <div class="grid">
     ${stat('Deposits held',money(o.deposits),'money for trips not travelled yet — not profit','', "showReport('deposits')")}
     ${stat('Customers owe',money(o.customer_due),`${o.customer_due_count} trip${o.customer_due_count===1?'':'s'} with a balance`,o.customer_due>0?'warn':'',"go('trips')")}
@@ -885,7 +886,7 @@ async function vSettings(){
     <div style="font-size:12.5px;margin-top:3px">${s.tax_confirmed?`✅ Tax rules confirmed by ${esc(s.tax_confirmed.by)} on ${fdate(s.tax_confirmed.at)}`:'<span style="color:#92400E">⚠️ Tax rules not yet confirmed by your CA (setup, step 3)</span>'}</div></div>
     <button class="btn ${s.setup_done?'':'p'}" onclick="S.suf=null;go('setup')">${s.setup_done?'Run setup again':'Start setup'}</button></div>
   <div class="cols">
-  <div class="card"><h3>📒 Books of accounts</h3><label class="f chk"><input type="checkbox" id="stLedger" ${s.ledger?'checked':''}> Post trips to the General Ledger (Accounting) — on by default</label>
+  <div class="card"><h3>📒 Books of accounts</h3><div class="su-note" style="margin-bottom:8px">One set of books and one currency (${esc(d.currency)}) for Trip Accounts, Umrah and Finance — every trip, Umrah booking, expense and bill lands in the same ledger, so Accounting → P&amp;L and these reports agree.${S.me.books?.differs?` <b style="color:#991B1B">The books are in ${esc(S.me.books.currency)} but the CRM currency is ${esc(S.me.books.crm)} — set the CRM currency back to ${esc(S.me.books.currency)}, or ask your accountant before changing the books.</b>`:''}</div><label class="f chk"><input type="checkbox" id="stLedger" ${s.ledger?'checked':''}> Post trips to the General Ledger (Accounting) — on by default</label>
     <div class="help">A travel chart of accounts: revenue and cost for air tickets, hotels, visas, transport, insurance and packages; customer deposits; supplier payables; commission and VAT. Money before travel sits in Customer Deposits; revenue counts on the travel date; costs before travel are prepaid.${s.books_setup?` Set up on ${fdate(s.books_setup)}.`:''}</div>
     <div class="fg" style="margin-top:8px"><label class="f">Post from (optional)<input type="date" id="stSince" value="${esc(s.since)}"></label>
     ${acc.length?['Cash','Card','Bank transfer','Cheque','Online link'].map(m=>`<label class="f">${m} goes to<select data-meth="${m}" class="stMeth"><option value="">Default</option>${acc.map(a=>`<option value="${a.id}" ${Number(s.methods[m])===a.id?'selected':''}>${esc(a.code+' '+a.name)}</option>`).join('')}</select></label>`).join(''):''}</div></div>

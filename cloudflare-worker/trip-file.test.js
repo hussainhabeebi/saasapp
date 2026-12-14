@@ -259,3 +259,35 @@ test('tax rules: per agent / principal, confirmed by the CA, cleared when they c
   await acc('boss@x.com','POST','/travel-acc/setup',{country:'IN',currency:'INR',tax_name:'GST',tax_rules:{...rules,hotel:{rate:5,on:'full'}}});
   assert.equal((await acc('boss@x.com','GET','/travel-acc/settings')).body.settings.tax_confirmed,null);
 });
+
+test('one set of books, one currency: setup sets the account currency; Umrah follows; Finance report shows the rest of the books', async()=>{
+  const set=[];
+  const {acc,env,client}=env0({deal_currency:'QAR'},{setClientFields:async(e,cid,f)=>{ set.push(f); }});
+  // Finance setup in AED: the CRM (and so Umrah, quotes, reports) moves to AED with it.
+  const r=(await acc('boss@x.com','POST','/travel-acc/setup',{country:'AE',currency:'AED',tax_name:'VAT',tax_rate:5,tax_on:'margin'})).body;
+  assert.equal(r.currency,'AED'); assert.deepEqual(set,[{deal_currency:'AED'}]);
+  client.deal_currency='AED';
+  let me=(await acc('boss@x.com','GET','/travel-acc/me')).body;
+  assert.equal(me.currency,'AED'); assert.equal(me.books.differs,false);
+  // Umrah posts to the same books without anyone switching it on.
+  const {umrahAccLink}=await import('./umrah-accounting.js');
+  assert.equal((await umrahAccLink(env,7)).enabled,true);
+  // An office expense entered in general Finance (the ledger) shows in the travel Finance report; trip entries are not repeated.
+  const {accountCurrency,booksOtherExpenses}=await import('./books-link.js');
+  const ex=await env.DB.prepare(`SELECT id FROM acc_accounts WHERE client_id=7 AND type='expense' AND COALESCE(subtype,'')<>'cogs' LIMIT 1`).first();
+  const j=await env.DB.prepare(`INSERT INTO acc_journals (client_id, entry_no, entry_date, memo, source_type, source_ref, status, total, created_by, created_at, updated_at) VALUES (7,1,'2026-12-01','Office rent','expense','E1','posted',5000,'x','x','x')`).run();
+  await env.DB.prepare(`INSERT INTO acc_journal_lines (client_id, journal_id, account_id, debit, credit) VALUES (7,?,?,5000,0)`).bind(j.meta.last_row_id,ex.id).run();
+  const j2=await env.DB.prepare(`INSERT INTO acc_journals (client_id, entry_no, entry_date, memo, source_type, source_ref, status, total, created_by, created_at, updated_at) VALUES (7,2,'2026-12-01','Trip expense','trip_expense','TEX1','posted',100,'x','x','x')`).run();
+  await env.DB.prepare(`INSERT INTO acc_journal_lines (client_id, journal_id, account_id, debit, credit) VALUES (7,?,?,100,0)`).bind(j2.meta.last_row_id,ex.id).run();
+  assert.deepEqual((await booksOtherExpenses(env,7)).map(x=>[x.amount,x.note]),[[5000,'Office rent']]);
+  const f=(await acc('boss@x.com','GET','/travel-acc/finance')).body;
+  assert.equal(f.other_expenses.length,1); assert.equal(f.books.umrah,true); assert.equal(f.books.currency,'AED');
+  // Once the books hold entries, their currency is the account's — a different CRM currency is flagged.
+  client.deal_currency='INR';
+  const a=await accountCurrency(env,7,client,'');
+  assert.deepEqual([a.currency,a.differs],['AED',true]);
+  me=(await acc('boss@x.com','GET','/travel-acc/me')).body; assert.equal(me.currency,'AED'); assert.equal(me.books.differs,true);
+  // Setup can't move the account to another currency while the books hold entries.
+  const r2=(await acc('boss@x.com','POST','/travel-acc/setup',{country:'IN',currency:'INR'})).body;
+  assert.equal(r2.currency,'AED');
+});

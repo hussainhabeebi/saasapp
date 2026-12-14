@@ -37,6 +37,7 @@ import {J,m2,day,todayIso,addDays,tfOn,tfRoleFor,tfCan,tfCanMap,tfSettings,tfLoa
   TF_COA,TF_TAX_PRESETS,TF_CURRENCIES,TF_METHODS,TF_PRODUCTS,TF_CREDIT,TF_EXPENSE_CATS} from './travel-accounts.js';
 import {tfWallet,tfPlanFor,tfAgentCreditCheck,tfProReport,TF_PRO_REPORTS,tfPlanReminders,tfOwnerSummary} from './travel-accounts-pro.js';
 import {tfProRoutes,tfPayWebhook,tfPayLink} from './travel-accounts-pro-routes.js';
+import {accountCurrency,crmCurrency,booksOtherExpenses} from './books-link.js';
 import {accLedgerEnsureSchema,getSettings,ensureCoa,ledgerSync} from './accounting-core.js';
 import {tfChatScan} from './travel-accounts-chat.js';
 import {tfInvoiceToken,tfInvoiceTemplateState,tfInvoiceTemplateNote,tfInvoiceWaSend,tfInvoiceLinkLookup,tfInvoicePageHtml,tfInvoiceEnsureSchema} from './travel-invoice-wa.js';
@@ -52,8 +53,10 @@ export function tfPendingLineText(l,data,sup){
 }
 const nowIso=()=>new Date().toISOString();
 const err=(status,message)=>Object.assign(new Error(message),{status});
-// The currency chosen on the Finance setup screen wins; then the CRM's deal currency, then Umrah's.
-export const tfCurrency=(c,s)=>{ if(s?.currency) return s.currency; let cur=String(c?.deal_currency||'').trim().toUpperCase(); if(!cur){ try{ cur=JSON.parse(c?.umrah_ops_config||'{}').currency||''; }catch(e){} } return cur||'QAR'; };
+// One currency for the whole account (books-link.js): the CRM's deal currency — Finance setup changes it
+// for everyone — then what Trip Accounts stored before, then Umrah's. Routes use accountCurrency(), which
+// also follows the books once they hold entries.
+export const tfCurrency=(c,s)=>crmCurrency(c,s?.currency);
 
 const audit=(env,cid,trip,entity,id,action,detail,by)=>env.DB.prepare(`INSERT INTO tf_audit (client_id, trip_id, entity, entity_id, action, detail, by, at) VALUES (?,?,?,?,?,?,?,?)`)
   .bind(cid,trip==null?null:Number(trip),entity,id==null?null:Number(id),action,String(detail||'').slice(0,500),String(by||''),nowIso()).run().catch(()=>{});
@@ -102,12 +105,12 @@ export async function tfInvoicePublic(request,env,token,{getClient}){
       tfLoadSettings(env,cid),getClient(env,cid).catch(()=>null),env.DB.prepare(`SELECT data_json FROM uo_letterheads WHERE client_id=?`).bind(cid).first().catch(()=>null)]);
     const lhs=J(lhRow?.data_json,{}), lh=(lhs.list||[]).find(x=>x.id===lhs.default_id)||(lhs.list||[])[0]||null;
     const s=tfTripSummary(t,lines,money,settings);
-    return html(tfInvoicePageHtml({t,lines,s,cur:tfCurrency(c,settings),agency:c?.client_name||c?.business_name||'',lh,vatName:settings.vat_name||'VAT'}));
+    return html(tfInvoicePageHtml({t,lines,s,cur:(await accountCurrency(env,cid,c,settings.currency)).currency,agency:c?.client_name||c?.business_name||'',lh,vatName:settings.vat_name||'VAT'}));
   }catch(e){ return html('Could not open this invoice right now.',500); }
 }
 
 export async function handleTravelAccounts(request,env,deps){
-  const {requireSession,getClient,json,nccLatest,waSend,metaCreds}=deps;
+  const {requireSession,getClient,json,nccLatest,waSend,metaCreds,setClientFields}=deps;
   const url=new URL(request.url), path=url.pathname, method=request.method, qp=k=>url.searchParams.get(k);
   try{
     // Payment-provider callback: no session — checked against the account's secret instead.
@@ -123,7 +126,7 @@ export async function handleTravelAccounts(request,env,deps){
     if(!settings.books_setup){ try{ await tfSetupBooks(env,cid,c,'auto',{sync:false}); settings=await tfLoadSettings(env,cid); }catch(e){} }
     const need=cap=>{ if(!tfCan(role,cap)) throw err(403,`Your role (${role}) can't do this — ask a manager.`); };
     const body=method==='POST'||method==='PUT'?await request.json().catch(()=>({})):{};
-    const currency=tfCurrency(c,settings), today=todayIso();
+    const AC=await accountCurrency(env,cid,c,settings.currency), currency=AC.currency, today=todayIso();
     const load=async()=>{ await tfSyncFromCopy(env,cid,c,nccLatest); return tfLoad(env,cid); };
     const getTrip=async id=>{ const sel=()=>env.DB.prepare(`SELECT * FROM tf_trips WHERE client_id=? AND trip_id=?`).bind(cid,Number(id)).first(); let t=await sel(); if(!t){ await tfSyncFromCopy(env,cid,c,nccLatest,{force:true}); t=await sel(); } if(!t) throw err(404,'Trip not found — open it once in Trips, then try again.'); return t; };
     const editable=async(t,date)=>{
@@ -138,7 +141,7 @@ export async function handleTravelAccounts(request,env,deps){
     };
 
     if(path==='/travel-acc/me' && method==='GET')
-      return json({role, can:tfCanMap(role), currency, setup_needed:!settings.setup_done, methods:TF_METHODS, products:TF_PRODUCTS, branches:settings.branches, settings:tfCan(role,'settings')?{...settings, pay_link:{template:settings.pay_link.template, secret:settings.pay_link.secret?'set':''}}:{vat_rate:settings.vat_rate, vat_name:settings.vat_name, vat_on:settings.vat_on, approvals:settings.approvals, min_margin_pct:settings.min_margin_pct, bill_tolerance_pct:settings.bill_tolerance_pct},
+      return json({role, can:tfCanMap(role), currency, books:{currency:AC.books, crm:AC.crm, differs:AC.differs, journals:AC.journals}, setup_needed:!settings.setup_done, methods:TF_METHODS, products:TF_PRODUCTS, branches:settings.branches, settings:tfCan(role,'settings')?{...settings, pay_link:{template:settings.pay_link.template, secret:settings.pay_link.secret?'set':''}}:{vat_rate:settings.vat_rate, vat_name:settings.vat_name, vat_on:settings.vat_on, approvals:settings.approvals, min_margin_pct:settings.min_margin_pct, bill_tolerance_pct:settings.bill_tolerance_pct},
         agency:c.client_name||c.business_name||'', credit_method:TF_CREDIT, min_margin_pct:settings.min_margin_pct, expense_cats:TF_EXPENSE_CATS.map(([k,n])=>[k,n]), pay_link:!!settings.pay_link.template,
         agents:((await env.DB.prepare(`SELECT name FROM tf_agents WHERE client_id=? AND active=1 ORDER BY name`).bind(cid).all()).results||[]).map(a=>a.name)});
 
@@ -461,7 +464,7 @@ export async function handleTravelAccounts(request,env,deps){
     if(path==='/travel-acc/setup' && method==='POST'){
       need('settings');
       const country=TF_TAX_PRESETS[body.country]?body.country:'XX', P=TF_TAX_PRESETS[country];
-      const cur=/^[A-Z]{3}$/.test(String(body.currency||'').toUpperCase())?String(body.currency).toUpperCase():(P.currency||currency);
+      let cur=/^[A-Z]{3}$/.test(String(body.currency||'').toUpperCase())?String(body.currency).toUpperCase():(P.currency||currency);
       const fy=Math.min(12,Math.max(1,Math.round(Number(body.fy_start_month)||P.fy)));
       const rules=body.tax_rules&&typeof body.tax_rules==='object'?body.tax_rules:{};
       const next=tfSettings({...settings, country, currency:cur, vat_name:clip(body.tax_name,20)||P.tax, vat_rate:body.tax_rate??P.rate, vat_on:body.tax_on||P.on,
@@ -472,6 +475,10 @@ export async function handleTravelAccounts(request,env,deps){
       const book=await bookState(env,cid);
       // The book's currency and year can change only while nothing is posted in it.
       const locked=book.journals>0&&(book.base_currency&&book.base_currency!==cur||book.fy&&book.fy!==fy);
+      // One currency for the account: once the books hold entries theirs stays; the CRM (and so Umrah,
+      // quotes and reports) follows the currency chosen here.
+      if(book.journals>0&&book.base_currency&&book.base_currency!==cur){ cur=book.base_currency; next.currency=cur; }
+      if(cur!==String(c?.deal_currency||'').trim().toUpperCase()&&setClientFields){ try{ await setClientFields(env,cid,{deal_currency:cur}); c.deal_currency=cur; }catch(e){} }
       await tfEnsureSchema(env); await accLedgerEnsureSchema(env);
       await env.DB.prepare(`INSERT INTO tf_settings (client_id, data_json, updated_by, updated_at) VALUES (?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET data_json=excluded.data_json, updated_by=excluded.updated_by, updated_at=excluded.updated_at`).bind(cid,JSON.stringify(next),by,nowIso()).run();
       const name=c?.client_name||c?.business_name||null;
@@ -653,7 +660,7 @@ export async function tfRunDaily(env,c,cid,{waSend,nccLatest}={}){
   await tfEnsureSchema(env);
   const settings=await tfLoadSettings(env,cid), today=todayIso();
   await tfSyncFromCopy(env,cid,c,nccLatest,{force:true});
-  const data=await tfLoad(env,cid), cur=tfCurrency(c,settings), money=n=>`${cur} ${Number(n||0).toLocaleString('en-US',{maximumFractionDigits:2})}`;
+  const data=await tfLoad(env,cid), cur=(await accountCurrency(env,cid,c,settings.currency)).currency, money=n=>`${cur} ${Number(n||0).toLocaleString('en-US',{maximumFractionDigits:2})}`;
   const agency=c?.client_name||c?.business_name||'', out={reminders_sent:0, reminders_queued:0, closed:0, supplier_alert:false, errors:[]};
   const cc=(()=>{ try{ return String(JSON.parse(c?.umrah_ops_config||'{}').wa?.country_code||'974'); }catch(e){ return '974'; } })();
   const phone=raw=>{ let d=String(raw||'').replace(/\D/g,''); if(d.startsWith('00')) d=d.slice(2); if(d.length<=8&&cc) d=cc+d; return d.length>=8?d:''; };
