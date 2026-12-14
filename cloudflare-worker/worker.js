@@ -51613,6 +51613,10 @@ const CEO_DEPS={
 // needed adding by hand and could silently drop writes. A client with no D1 row yet falls back to
 // that legacy column once and the value is copied into D1, so clients already switched on stay on.
 function isAccountingEnabledRecord(c){ return String(c?.accounting_enabled||'')==='Yes'; }
+// Accounting comes with the plan from AI Pro up — no admin switch needed. On these tiers it's always
+// on (the admin switch only matters for lower plans).
+const ACCOUNTING_PLAN_TIERS=['business_intelligence','marketing_pro'];
+function accountingInPlan(c){ return ACCOUNTING_PLAN_TIERS.includes(String(c?.plan_tier||'').trim()); }
 const CLIENT_MODULES_DDL=`CREATE TABLE IF NOT EXISTS client_modules (client_id INTEGER PRIMARY KEY, accounting_enabled INTEGER NOT NULL DEFAULT 0, updated_at TEXT, updated_by TEXT)`;
 const _clientModulesReady=new WeakMap();
 function ensureClientModules(env){
@@ -51630,6 +51634,12 @@ async function isAccountingEnabled(env, clientId, record){
   const hit=_accFlagMemo.get(cid);
   if(hit && Date.now()-hit.at<ACC_FLAG_TTL_MS) return hit.on;
   let on=null;
+  if(record ? accountingInPlan(record) : true){
+    let c=record;
+    if(!c){ try{ c=await getClientById(env, cid); }catch(e){ c=null; } }
+    if(accountingInPlan(c)){ _accFlagMemo.set(cid, {on:true, at:Date.now()}); return true; }
+    if(c) record=c;
+  }
   if(env?.DB){
     try{ const row=await env.DB.prepare(`SELECT accounting_enabled FROM client_modules WHERE client_id=?`).bind(cid).first(); if(row) on=Number(row.accounting_enabled)===1; }
     catch(e){} // table not created yet — use the legacy column below
@@ -51663,9 +51673,9 @@ async function handleAdminAccountingToggle(request, env){
 // edit form). Includes clients still on the legacy NocoDB column, which admin.html already has.
 async function handleAdminAccountingList(request, env){
   if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
-  if(!env.DB) return json({modules:[]});
-  try{ const {results}=await env.DB.prepare(`SELECT client_id, accounting_enabled FROM client_modules`).all(); return json({modules:(results||[]).map(r=>({client_id:r.client_id, accounting_enabled:Number(r.accounting_enabled)===1?'Yes':'No'}))}); }
-  catch(e){ return json({modules:[]}); }
+  if(!env.DB) return json({included_tiers:ACCOUNTING_PLAN_TIERS, modules:[]});
+  try{ const {results}=await env.DB.prepare(`SELECT client_id, accounting_enabled FROM client_modules`).all(); return json({included_tiers:ACCOUNTING_PLAN_TIERS, modules:(results||[]).map(r=>({client_id:r.client_id, accounting_enabled:Number(r.accounting_enabled)===1?'Yes':'No'}))}); }
+  catch(e){ return json({included_tiers:ACCOUNTING_PLAN_TIERS, modules:[]}); }
 }
 // GET /accounting/module-status — is Accounting on for the signed-in client (dashboard tab + accounting.html gate).
 async function handleAccountingModuleStatus(request, env){

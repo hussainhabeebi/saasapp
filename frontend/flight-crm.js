@@ -1327,7 +1327,7 @@ const MODULES={
   cars:       {label:'Cars',                 icon:'🚗', ta:'cars'},
   finance:    {label:'Reports & P&L',        icon:'💰', ta:'finance'},
   accounts:   {label:'Trip Accounts',        icon:'💼', src:()=>`travel-accounts.html?${qsAuth()}`},
-  accounting: {label:'Accounting (books)',   icon:'📒', src:()=>`accounting.html?${qsAuth()}`, on:c=>yes(c.accounting_enabled), perm:'accounting', admin:true},
+  accounting: {label:'Accounting (books)',   icon:'📒', src:()=>`accounting.html?${qsAuth()}`, on:c=>yes(c.accounting_enabled)||['business_intelligence','marketing_pro'].includes(String(c.plan_tier||'').trim()), perm:'accounting', admin:true},
   campaigns:  {label:'Campaigns',            icon:'📣', src:()=>`broadcast.html?embed=1&fcframe=1&view=campaigns`, perm:'broadcast'},
   proposals:  {label:'Proposals',            icon:'📄', src:()=>`proposals.html?${qsAuth()}`},
   calendar:   {label:'Meetings Calendar',    icon:'📅', src:()=>`meetings-calendar.html?${qsAuth()}`},
