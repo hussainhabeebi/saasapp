@@ -524,7 +524,19 @@ const MATCH_FILLER=new Set(('a an the and or of to in on at for from with by is 
   'pls plz please kindly details detail info information price prices rate rates cost how much what which when where any available availability '+
   'send share give tell want need like book booking about package packages tour tours trip trips holiday holidays visa visas umrah group groups fare fares '+
   'ticket tickets plan plans offer offers new hi hello sir madam bro ok okay yes no can could will would should get show more full day days night nights '+
-  'person per pax adult adults child children kid kids cheap cheapest best rent rental car cars service services').split(/\s+/));
+  'person per pax adult adults child children kid kids cheap cheapest best rent rental car cars service services '+
+  // Everyday chat words: "I will call back", "in a meeting", "busy now" never name a product,
+  // even when an agency typed one of them into a package's keywords ("call us", "meeting point").
+  'call calls calling called back later busy meeting now today tomorrow tonight morning evening time free wait waiting reach reached '+
+  'come coming going sure thanks thank thx fine good noted done sorry minute minutes min mins hour hours soon talk speak contact number phone').split(/\s+/));
+// A chat reply rather than a product question: "I will call back", "Oru meeting laan", "busy now",
+// "ok", "K", "thanks". The catalogue is never matched against these (the AI reads them instead).
+export function airIsChatReply(text){
+  const t=String(text||'').toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu,' ').replace(/\s+/g,' ').trim();
+  if(!t) return true;
+  if(/^(?:k|kk|ok+|okay|okey|oky|hmm+|hm|fine|sure|done|noted|yes|yeah|yep|no|nope|thanks?|thank you|thx|tnx|ty|good|great|nice|alright|all right|seen)(?: (?:sir|bro|dear|madam|ji|thanks?|thank you))?$/.test(t)) return true;
+  return /\b(?:(?:will|i ll|ill|shall|can|let me|please|pls|plz) (?:call|ring|phone|contact|reach|message|msg|text|get) (?:you )?(?:back|later|soon|tomorrow|after)|call (?:you |u )?(?:back|later)|callback|call me (?:back|later)|in a meeting|(?:on|at) (?:a )?(?:meeting|call|work|duty|drive|driving)|busy (?:now|right now|today|at the moment)|i m busy|am busy|meeting (?:laan|aanu|aan|ann|anu)|talk (?:to you )?later|ttyl|catch you later|later (?:sir|bro)|after (?:some )?(?:time|sometime)|give me (?:some|a) (?:time|minute|min)|one (?:minute|min)|wait (?:a )?(?:minute|min|bit)|driving now)\b/.test(t);
+}
 const mNorm=s=>String(s||'').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 const mWords=s=>mNorm(s).split(' ').filter(w=>w&&(w.length>=3||/\d/.test(w)));
 function editDistance(a,b){
@@ -575,7 +587,14 @@ export function airMatchCatalogue(entries, text){
     // Every word of its title was said (exactly): the customer named this very item.
     const titleWords=mWords(e.title).filter(w=>!MATCH_FILLER.has(w));
     const titleFull=titleWords.length>0&&titleWords.every(t=>said.includes(t));
-    scored.push({e,covered,exactHits,termBest,titleFull,anyFuzzy});
+    // Words of the item's own names (title, name, destination — not the agency's free-typed
+    // keywords). A match made only of keyword words is clear only when a keyword word of 5+ letters
+    // ("safari", "kalba") or two of them were said exactly; otherwise the customer is asked.
+    const kw=new Set((e.keywords||[]).map(k=>mNorm(k)));
+    const core=new Set((e.terms&&e.terms.length?e.terms:[e.title]).filter(t=>!kw.has(mNorm(t))).concat(e.title).flatMap(t=>mWords(t)));
+    const exactWords=said.filter(w=>all.includes(w));
+    const strong=exactWords.some(w=>core.has(w)||w.length>=5)||exactWords.length>=2;
+    scored.push({e,covered,exactHits,termBest,titleFull,anyFuzzy,strong});
   }
   if(!scored.length) return null;
   scored.sort((a,b)=>b.covered-a.covered||(b.titleFull-a.titleFull)||b.termBest-a.termBest);
@@ -583,6 +602,8 @@ export function airMatchCatalogue(entries, text){
   const close=scored.filter(x=>x.covered===top.covered);
   if(close.length===1){
     // The only item that fits: sure when matched exactly or on 2+ words; a lone misspelling → ask.
+    // A match only on short keyword words ("call us" for "call") is never sure — ask instead.
+    if(!top.strong&&!top.titleFull) return {options:[top.e],typo:top.exactHits===0};
     return top.exactHits>=1||top.covered>=2?{sure:top.e}:{options:[top.e],typo:true};
   }
   const named=close.filter(x=>x.titleFull);
