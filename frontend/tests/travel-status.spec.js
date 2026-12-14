@@ -608,9 +608,9 @@ test('pipeline cards show the service category as a coloured label that can be c
   expect(await colour(pill(2))).toBe(await colour(pill(1)));       // same category, same colour
 
   // Filter the pipeline to one category.
-  await page.locator('#kanbanWrap .tsk-kbbar select').selectOption('Visa');
+  await page.locator('#kanbanWrap select.tsk-sel[aria-label="Service category"]').selectOption('Visa');
   await expect(page.locator('#kanbanWrap .tsk-card')).toHaveCount(2);
-  await page.locator('#kanbanWrap .tsk-kbbar select').selectOption('__none');
+  await page.locator('#kanbanWrap select.tsk-sel[aria-label="Service category"]').selectOption('__none');
   await expect(page.locator('#kanbanWrap .tsk-card')).toHaveCount(1);
   await expect(card(3)).toBeVisible();
 

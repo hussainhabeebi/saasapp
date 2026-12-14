@@ -190,6 +190,10 @@ test('Fast Leads: shows each account\'s copy state, copies one account now, retr
   await expect(page.locator('#fl-misses tbody tr').first()).toContainText('DELETE records: not handled in D1 yet');
   await expect(page.locator('#fl-misses tbody tr').first()).toContainText('3');
   await expect(page.locator('#fl-d1only')).toContainText('D1 first');
+  await expect(page.locator('#fl-mode')).toContainText('NocoDB decides some saves');
+  await page.locator('#fl-mode-btn').click();
+  await page.locator('#ui-dlg-ok').click();
+  await expect.poll(() => calls.some((c) => c.path === '/admin/leads-d1-action' && c.body?.action === 'mode' && c.body?.on === true)).toBe(true);
   page.on('dialog', (dlg) => dlg.accept());
   await page.locator('#fl-misses-clear').click();
   await expect.poll(() => calls.some((c) => c.path === '/admin/leads-d1-action' && c.body?.action === 'clear-misses')).toBe(true);
