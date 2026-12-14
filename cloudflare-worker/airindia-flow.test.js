@@ -313,6 +313,27 @@ test('catalogue matching: names, keywords, destinations, misspellings; doubtful 
   for(const t of ['hello','I want to book','what is the weather','Air Arabia baggage','package details pls']) assert.equal(airMatchCatalogue(E,t),null,t);
 });
 
+test('chat replies never send a catalogue item: "I will call back", "Oru meeting laan", "K"', async()=>{
+  const { airMatchCatalogue, airIsChatReply } = await import('./airindia-flow.js');
+  // The agency typed everyday words into the package's keywords.
+  const E=[
+    {source:'packages',id:'1',title:'DESERT SAFARI BUDGET PACKAGE',terms:['DESERT SAFARI BUDGET PACKAGE','DUBAI','call us','meeting point','black dunes','pick up and drop back'],
+      keywords:['call us','meeting point','black dunes','pick up and drop back']},
+    {source:'packages',id:'2',title:'Baku 4N/5D',terms:['Baku 4N/5D','Baku','azerbaijan','bbq'],keywords:['azerbaijan','bbq']},
+  ];
+  for(const t of ['I will call back','Oru meeting laan','Oru meeting laan I will call back','busy now','call later','K','ok sir','thanks'])
+    assert.equal(airIsChatReply(t),true,t);
+  for(const t of ['I will call back','Oru meeting laan','call me back later','in a meeting, will reach you'])
+    assert.equal(airMatchCatalogue(E,t)?.sure,undefined,t);
+  // A short keyword word alone is doubtful — asked, never sent.
+  assert.equal(airMatchCatalogue(E,'bbq')?.sure,undefined);
+  // Real product questions still match.
+  for(const t of ['desert safari budget','Open aan','Dubai visa?','Baku trip','call me for desert safari price']) assert.equal(airIsChatReply(t),false,t);
+  assert.equal(airMatchCatalogue(E,'desert safari budget price')?.sure?.id,'1');
+  assert.equal(airMatchCatalogue(E,'azerbaijan trip')?.sure?.id,'2','a 5+ letter keyword is still clear');
+  assert.equal(airMatchCatalogue(E,'Baku')?.sure?.id,'2');
+});
+
 test('typed flight details: brackets, day-only dates, return dates; flight questions are never silent', async()=>{
   const { airParseTyped, airPortalLink } = await import('./airindia-flow.js');
   const T=new Date('2026-12-05T10:00:00Z');

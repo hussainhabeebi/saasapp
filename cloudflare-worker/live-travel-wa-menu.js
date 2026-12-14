@@ -516,7 +516,8 @@ export function ltPortalRows(source,records,{today=new Date().toISOString().slic
     }
     if(row){
       const media=ltCatalogueMedia(r,row.title);
-      rows.push({id,title:clip(row.title,60),description:clip(row.description,72),detail:row.detail,...(row.region!==undefined?{region:row.region}:{}),...(media.length?{media}:{}),terms:ltCatalogueTerms(source,r,row.title)});
+      rows.push({id,title:clip(row.title,60),description:clip(row.description,72),detail:row.detail,...(row.region!==undefined?{region:row.region}:{}),...(media.length?{media}:{}),terms:ltCatalogueTerms(source,r,row.title),
+        ...(source==='packages'&&r.keywords?{keywords:String(r.keywords).split(/[,;\n]/).map(x=>x.replace(/\s+/g,' ').trim()).filter(Boolean)}:{})});
     }
   }
   // Packages sharing a name ("INTERNATIONAL TOUR") get told apart by destination and nights.
