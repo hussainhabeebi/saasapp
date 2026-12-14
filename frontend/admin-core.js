@@ -1,6 +1,10 @@
 // Leadvyne Admin — core: sign-in, clients, billing, plans, integrations. Loaded by admin.html.
 'use strict';
 
+// Plans that include Accounting (sent by /admin/accounting-module; this default matches worker.js).
+let ACC_PLAN_TIERS = ['business_intelligence', 'marketing_pro'];
+const accInPlan = c => ACC_PLAN_TIERS.includes(String(c?.plan_tier || '').trim());
+
 // ── CONFIG — no secrets here anymore. The Worker holds the master NocoDB token, the admin
 // passcode, and the Stripe/Razorpay keys server-side; this page only ever sends/receives a short-lived
 // signed session token, the same way dashboard.html does for per-client logins. ──
@@ -250,9 +254,12 @@ async function loadClients() {
       if (data.pageInfo?.isLastPage !== false || !(data.list || []).length) break;
     }
     // A client with no D1 row yet keeps its old NocoDB value (the Worker copies it over on first use).
-    const { modules } = await modulesReq;
+    const { modules, included_tiers } = await modulesReq;
+    if (Array.isArray(included_tiers)) ACC_PLAN_TIERS = included_tiers;
     loadAiOverview();
     for (const m of modules || []) { const c = list.find(x => x.Id == m.client_id); if (c) c.accounting_enabled = m.accounting_enabled; }
+    // AI Pro and up: Accounting comes with the plan (worker.js ACCOUNTING_PLAN_TIERS) — always on.
+    for (const c of list) if (accInPlan(c)) c.accounting_enabled = 'Yes';
     const { dashboards } = await dashReq;
     // What the dashboard really uses: the D1 choice. A value only in D1's copy of the client (an older
     // save NocoDB dropped) shows in the form but isn't saved yet — _dash_saved tells the save to send it.
@@ -1207,7 +1214,11 @@ function openEditModal(clientId) {
   document.getElementById('e-followup-messages').value = c.followup_messages || '';
   document.getElementById('e-ai-assistant-enabled').value = c.ai_assistant_enabled === 'Yes' ? 'Yes' : 'No';
   document.getElementById('e-ceo-bot-enabled').value = c.ceo_bot_enabled === 'Yes' ? 'Yes' : 'No';
-  document.getElementById('e-accounting-enabled').value = c.accounting_enabled === 'Yes' ? 'Yes' : 'No';
+  const accSel = document.getElementById('e-accounting-enabled'), accPlan = accInPlan(c);
+  accSel.value = accPlan || c.accounting_enabled === 'Yes' ? 'Yes' : 'No';
+  accSel.disabled = accPlan;
+  const accNote = document.getElementById('e-accounting-plan-note');
+  if (accNote) accNote.style.display = accPlan ? 'block' : 'none';
   document.getElementById('e-dashboard-notice').value = NOTICE_LABELS[c.dashboard_notice] ? c.dashboard_notice : '';
   document.getElementById('e-dashboard-notice-text').value = c.dashboard_notice_text || '';
   document.getElementById('e-custom-dashboard').value = c.custom_dashboard === 'flight-crm' ? 'flight-crm' : '';
@@ -1359,7 +1370,7 @@ document.getElementById('btn-save-modal').addEventListener('click', async () => 
     // Accounting module flag — same pattern as CEO Bot: its own admin route, only when changed.
     const accVal = document.getElementById('e-accounting-enabled').value;
     const accPrev = (allClients.find(c => c.Id == editingId) || {}).accounting_enabled === 'Yes' ? 'Yes' : 'No';
-    if (accVal !== accPrev) {
+    if (accVal !== accPrev && !document.getElementById('e-accounting-enabled').disabled) {
       const res = await fetch(`${CONFIG.WORKER_BASE}/admin/accounting-module`, {
         method: 'POST',
         headers: { 'Authorization': 'Bearer ' + adminSessionToken, 'Content-Type': 'application/json' },
