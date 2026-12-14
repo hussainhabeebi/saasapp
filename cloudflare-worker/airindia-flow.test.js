@@ -196,6 +196,14 @@ test('worker: greeting → Booking → form → portal; short answers; out of sc
       assert.match(chatwoot.slice(cw).map(x=>x.body).join('\n'), /the bot did not reply/, type);
     }
     assert.equal(prompts.length, nPrompts, 'no AI call for unreadable media');
+    // "heyy" right after the bot sent the farm details: no welcome intro again (silent, team note);
+    // "menu" still opens the menu; a greeting in a brand-new chat still gets the welcome.
+    const ongoing={...state,convId:77,lastMsgAt:new Date().toISOString(),activeHistory:[{role:'user',content:'farm trip'},{role:'assistant',content:'✅ Includes • Farm R • Location: Khorfakkan'}]};
+    cw=chatwoot.length;
+    assert.deepEqual(await engineHandleAirIndia(env,c,9,ongoing,'+971500000123','','heyy','text'), {silent:true,reason:'greeting-ongoing'});
+    assert.match(chatwoot.slice(cw).map(x=>x.body).join('\n'), /did not send the welcome again/);
+    assert.match((await engineHandleAirIndia(env,c,9,ongoing,'+971500000123','','menu','text')).turn.text, /Welcome to/);
+    assert.match((await engineHandleAirIndia(env,c,9,{...state,lastMsgAt:null,activeHistory:[]},'+971500000124','','hi','text')).turn.text, /Welcome to/);
     // Once the chat is with the team, nothing from the bot.
     assert.deepEqual(await engineHandleAirIndia(env,c,9,{...state,stage:'human_handover'},phone,'','hi','text'), {silent:true});
     await engineHandleAirIndia(env,c,9,state,phone,'','AIR:book','text');
@@ -322,6 +330,17 @@ test('catalogue matching: names, keywords, destinations, misspellings; doubtful 
   assert.deepEqual(ask('Dubai'),['1','2','11']);
   assert.equal(airMatchCatalogue(E,'kalbaa').typo,true);
   for(const t of ['hello','I want to book','what is the weather','Air Arabia baggage','package details pls']) assert.equal(airMatchCatalogue(E,t),null,t);
+});
+
+test('greetings in an ongoing chat: airIsGreetingOnly / airChatOngoing', async()=>{
+  const { airIsGreetingOnly, airChatOngoing, AIR_ONGOING_MS } = await import('./airindia-flow.js');
+  for(const t of ['hi','heyy','Hello!','salam','good morning']) assert.equal(airIsGreetingOnly(t),true,t);
+  for(const t of ['menu','Main menu','start','restart','hi I need a visa']) assert.equal(airIsGreetingOnly(t),false,t);
+  const now=Date.parse('2026-12-14T16:00:00Z');
+  assert.equal(airChatOngoing({t:now-60000},null,now),true);
+  assert.equal(airChatOngoing(null,'2026-12-14T15:00:00Z',now),true);
+  assert.equal(airChatOngoing({t:now-AIR_ONGOING_MS-1},'2026-12-13T01:00:00Z',now),false);
+  assert.equal(airChatOngoing(null,null,now),false);
 });
 
 test('chat replies never send a catalogue item: "I will call back", "Oru meeting laan", "K"', async()=>{

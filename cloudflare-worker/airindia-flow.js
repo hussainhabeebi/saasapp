@@ -393,6 +393,19 @@ export function airTapValue(input, {human=true}={}){
 export function airIsMenuWord(text){
   return /^(?:menu|main menu|start|restart|start over|hi+|hii+|hello+|hey+|helo|hai|namaste|salam|assalamu ?alaikum|good (?:morning|afternoon|evening))[\s!.]*$/i.test(String(text||'').trim());
 }
+// A bare greeting ("hi", "heyy", "salam") — not "menu" / "start", which always open the menu.
+export function airIsGreetingOnly(text){
+  const t=String(text||'').trim();
+  return airIsMenuWord(t)&&!/^(?:menu|main menu|start|restart|start over)\b/i.test(t);
+}
+// The chat is already going (the bot or the team wrote in it within the last 12 hours): a greeting
+// then is not a new chat and never gets the welcome intro again.
+export const AIR_ONGOING_MS=12*60*60*1000;
+export function airChatOngoing(st, lastMsgAt, now=Date.now()){
+  if(st&&Number(st.t)&&now-Number(st.t)<AIR_ONGOING_MS) return true;
+  const at=Date.parse(String(lastMsgAt||''));
+  return Number.isFinite(at)&&now-at<AIR_ONGOING_MS;
+}
 export function airIsAgentRequest(text){
   return /^(?:👤\s*)?(?:talk|speak|chat|connect)\s+(?:to|with)\s+(?:an?\s+)?(?:agent|human|person|team|staff|consultant|someone)\b/i.test(String(text||'').trim());
 }
