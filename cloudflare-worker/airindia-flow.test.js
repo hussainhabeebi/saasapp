@@ -169,7 +169,7 @@ test('worker: greeting → Booking → form → portal; short answers; out of sc
     await r.turn.deliver();
 
     // Outside a booking (the menu): business but unknown → silent + note; personal → silent;
-    // unclear → a short question with taps.
+    // unclear → strict: no clarifying question, silent + note.
     const p2='+971500000099';
     await engineHandleAirIndia(env,c,9,state,p2,'','hi','text');
     aiReply={known:false,answer:'',topic:'night lounge',kind:'business',book:false,agent:false};
@@ -184,7 +184,18 @@ test('worker: greeting → Booking → form → portal; short answers; out of sc
     assert.match(chatwoot.slice(cw).map(x=>x.body).join('\n'), /Personal \/ unrelated message/);
     aiReply={known:false,answer:'',kind:'unclear',clarify:"Is this about a trip you're planning? 🙂",options:['Yes, a trip','Visa','Something else'],book:false,agent:false};
     r=await engineHandleAirIndia(env,c,9,state,p2,'','can you help me with something','text');
-    assert.equal(r.turn.text, "Is this about a trip you're planning? 🙂");
+    assert.deepEqual(r, {silent:true,reason:'not-in-scope'});
+    // A voice note that couldn't be transcribed, a photo or a file: no reply at all (never the
+    // normal bot's "voice notes aren't coming through…"), a note for the team.
+    const nPrompts=prompts.length;
+    for(const [txt,type] of [["(SYSTEM NOTE — NOT THE CUSTOMER'S WORDS: the customer sent a voice note but transcription failed due to a technical issue.)",'voice'],
+      ["(SYSTEM NOTE — NOT THE CUSTOMER'S WORDS: the customer's voice note was too short/silent to transcribe.)",'voice'],['a photo of a passport','image'],['ticket.pdf','document']]){
+      cw=chatwoot.length;
+      r=await engineHandleAirIndia(env,c,9,{...state,convId:77},p2,'',txt,type);
+      assert.deepEqual(r, {silent:true,reason:'unreadable'}, type);
+      assert.match(chatwoot.slice(cw).map(x=>x.body).join('\n'), /the bot did not reply/, type);
+    }
+    assert.equal(prompts.length, nPrompts, 'no AI call for unreadable media');
     // Once the chat is with the team, nothing from the bot.
     assert.deepEqual(await engineHandleAirIndia(env,c,9,{...state,stage:'human_handover'},phone,'','hi','text'), {silent:true});
     await engineHandleAirIndia(env,c,9,state,phone,'','AIR:book','text');

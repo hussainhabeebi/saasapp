@@ -31786,10 +31786,19 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
   return r;
 }
 async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userText,mediaType,ctx=null){
-  // A voice note arrives here as its transcript and is answered like a typed message; a failed /
-  // silent recording (a SYSTEM NOTE, not the customer's words) is left to the normal bot.
-  if(!airIsStyle(c)||!['text','voice'].includes(mediaType))return null;
-  if(mediaType==='voice'&&/^\(SYSTEM NOTE/i.test(String(userText||'')))return null;
+  // A voice note arrives here as its transcript and is answered like a typed message. Strict: a
+  // recording that couldn't be transcribed, or a photo / file, gets no reply at all — never the
+  // normal bot (it would improvise: "voice notes aren't coming through…"). The team gets a note.
+  if(!airIsStyle(c))return null;
+  const unreadable=!['text','voice'].includes(mediaType)||(mediaType==='voice'&&/^\(SYSTEM NOTE/i.test(String(userText||'')));
+  if(unreadable){
+    if(state.stage==='human_handover'||state.lead?.Handover==='Yes')return {silent:true};
+    const what=mediaType==='voice'?'a voice note that could not be transcribed':mediaType==='image'?'a photo':`a ${mediaType||'file'}`;
+    if(state.convId&&c.chatwoot_base)await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${state.convId}/messages`,{method:'POST',
+      headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},
+      body:JSON.stringify({content:`🎙️ The customer sent ${what} — the bot did not reply. Please check it.`,message_type:'outgoing',private:true})}).catch(()=>{});
+    return {silent:true,reason:'unreadable'};
+  }
   const text=String(userText||'').trim();
   if(!text||ENGINE_OPT_OUT_WORDS.includes(text.toLowerCase()))return null;
   const convId=state.convId,today=new Date(),human=c.handover_enabled!=='No';
@@ -32220,13 +32229,8 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
           return null;
         }}};
       }
-      // Can't tell whether it is about the business: ask, with a few taps.
-      if(ai?.kind==='unclear'&&ai.clarify){
-        await airSave(env,clientId,phone,{...keep,t:stamp});
-        const rows=(ai.options.length?ai.options:['Yes, a trip','Something else']).map(o=>({title:o,value:o}));
-        if(rows.length<3)rows.push({title:'📋 Menu',value:`${AIR_PREFIX}menu`});
-        return {turn:{...base,text:ai.clarify,deliver:()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,ai.clarify,rows)}};
-      }
+      // Can't tell what it is about: strict — no clarifying question; it goes the not-in-scope way
+      // below (no reply, a note for the team).
       // Personal / unrelated (chit-chat, a wrong number, forwards): no reply; a quiet note only.
       if(ai?.kind==='personal'){
         await airSave(env,clientId,phone,{...keep,t:stamp});
@@ -40545,7 +40549,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // checkout on the portal. A question the prompt / knowledge base doesn't cover gets no reply
     // (saved to Chats for the team) until the customer taps a flow option or says "menu".
     if(!introAction){
-      const airTurn=await engineHandleAirIndia(env,c,clientId,state,phone,parsed.inboxId,userText,mediaType,ctx).catch(e=>{reportOpsError(env,'Airindia flow failed',e,{clientId}).catch(()=>{});return null;});
+      // A failure inside the flow stays silent (strict) — never the normal bot improvising.
+      const airTurn=await engineHandleAirIndia(env,c,clientId,state,phone,parsed.inboxId,userText,mediaType,ctx).catch(e=>{reportOpsError(env,'Airindia flow failed',e,{clientId}).catch(()=>{});return airIsStyle(c)?{silent:true,reason:'error'}:null;});
       if(airTurn?.silent){
         await engineCollectLeadWithoutReply(env,c,clientId,body,state,parsed,text);
         if(airTurn.reason==='personal'){
@@ -40556,7 +40561,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
           await logEngineSkip(env,clientId,phone,convId,'airindia-not-in-scope','not in the prompt, knowledge base or catalogues — no reply, waiting for the next question (team note added)');
           return json({ok:true,skipped:'airindia-not-in-scope',lead_collected:true});
         }
-        const why={'staff-active':'a teammate wrote in this chat recently — the bot stays quiet (Extras → Staff active)','partner':'partner / supplier chat — no booking flow (team note added)','nudged':'second message in a row — one nudge already sent'}[airTurn.reason];
+        const why={'staff-active':'a teammate wrote in this chat recently — the bot stays quiet (Extras → Staff active)','partner':'partner / supplier chat — no booking flow (team note added)','nudged':'second message in a row — one nudge already sent',
+          'unreadable':'voice note / photo / file the bot cannot read — no reply (team note added)','error':'the flow failed — no reply (strict, never the normal bot)'}[airTurn.reason];
         if(why){
           await logEngineSkip(env,clientId,phone,convId,`airindia-${airTurn.reason}`,why);
           return json({ok:true,skipped:`airindia-${airTurn.reason}`,lead_collected:true});
