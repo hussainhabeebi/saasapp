@@ -16,6 +16,7 @@ async function backend(page) {
   const deps = {
     requireSession: async req => { const t = (req.headers.get('Authorization') || '').slice(7); return t ? { cid: '7', email: t } : null; },
     getClient: async () => client,
+    setClientFields: async (e, cid, f) => { Object.assign(client, f); },
     json: (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'Content-Type': 'application/json' } }),
     nccLatest: async () => ({ text: JSON.stringify({ list: [] }) }),
     waSend: async () => 'wamid.1',

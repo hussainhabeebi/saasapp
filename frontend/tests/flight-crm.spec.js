@@ -201,3 +201,82 @@ test('reports export CSV and follow-ups list overdue reminders', async ({ page }
   expect(dl.suggestedFilename()).toMatch(/^sector-report-.*\.csv$/);
   expect(leads.length).toBe(3);
 });
+
+test('travel agency modules and the inbox open inside the CRM and link back to the lead', async ({ page }) => {
+  await boot(page, { clientExtra: { ta_enabled: 'Yes' } });
+  // Grouped sidebar: CRM pages beside the travel agency modules.
+  for (const p of ['inbox', 'trips', 'quotes', 'live', 'travellers', 'packages', 'visas', 'finance', 'accounts'])
+    await expect(page.locator(`#sideNav [data-page="${p}"]`)).toHaveCount(1);
+  await expect(page.locator('#sideNav [data-page="umrahops"]')).toHaveCount(0); // module switched off
+  await page.click('#sideNav [data-page="trips"]');
+  await expect(page.locator('#frames iframe.on')).toHaveAttribute('src', /travel-agency\.html\?client=7&token=t&embed=1&fcframe=1&shell=travel&tab=bookings/);
+  await expect(page.locator('#pageTitle')).toHaveText('Trips & Bookings');
+  // A lead record opens its WhatsApp chat in the inbox frame.
+  await page.evaluate(() => openLead(1));
+  await page.click('#drActs [data-act="inbox"]');
+  await expect(page.locator('#frames iframe.on')).toHaveAttribute('src', /chats\.html\?client=7&token=t&embed=1&fcframe=1&skin=travel/);
+  await expect(page.locator('#frames iframe')).toHaveCount(2);           // the trips frame is kept alive
+  // "Open lead" from a module opens this CRM's lead record.
+  const chats = page.frames().find(f => /chats\.html/.test(f.url()));
+  await chats.evaluate(() => parent.postMessage({ source: 'lv-chats', type: 'openLead', leadId: 2 }, '*'));
+  await expect(page.locator('#drawer')).toBeVisible();
+  await expect(page.locator('#drTop')).toContainText('Fathima');
+});
+
+test('staff without travel agency access do not get the modules', async ({ page }) => {
+  await boot(page, { me: STAFF1, clientExtra: { ta_enabled: 'Yes', team_permissions: JSON.stringify({ [STAFF1]: { leads: 'write', modules: ['chats'] } }) } });
+  await expect(page.locator('#sideNav [data-page="inbox"]')).toHaveCount(1);
+  await expect(page.locator('#sideNav [data-page="trips"]')).toHaveCount(0);
+});
+
+test('second visit opens from the device copy before the server answers', async ({ page }) => {
+  await boot(page);
+  await page.waitForTimeout(1800);                                   // device copy saved
+  let slow = true;
+  await page.route(WORKER + '/session/me', async (route) => { if (slow) await new Promise(r => setTimeout(r, 4000)); route.fallback(); });
+  await page.reload();
+  await page.click('#sideNav [data-page="leads"]', { timeout: 1500 });
+  await expect(page.locator('#leadsBody')).toContainText('Mohammed', { timeout: 1500 });
+  slow = false;
+});
+
+test('offline: opens from the device copy, with the chat saved on this device', async ({ page, context }) => {
+  await boot(page);
+  await page.evaluate(() => openLead(1));
+  await page.click('.dr-tabs [data-pane="chat"]');
+  await expect(page.locator('#thread')).toContainText('Need ticket Calicut to Jeddah');
+  await page.waitForTimeout(1500);                                   // device copy saved
+  await context.setOffline(true);
+  await page.route(WORKER + '/**', route => route.abort('internetdisconnected'));
+  await page.reload().catch(() => {});
+  if (!(await page.locator('#app').isVisible())) test.skip(true, 'file:// page cannot reload offline in this browser');
+  await expect(page.locator('#loadBanner')).toContainText('Offline');
+  await page.evaluate(() => openLead(1));
+  await page.click('.dr-tabs [data-pane="chat"]');
+  await expect(page.locator('#thread')).toContainText('Need ticket Calicut to Jeddah');
+  await expect(page.locator('#drTop')).toContainText('Mohammed');
+});
+
+test('left menu folds to an icon rail on Leads / Inbox and stays full on the Dashboard; ☰ keeps it open', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 800 });
+  await boot(page, { clientExtra: { ta_enabled: 'Yes' } });
+  const aside = page.locator('aside');
+  await expect(page.locator('#app')).not.toHaveClass(/mini/);
+  await page.click('#sideNav [data-page="leads"]');
+  await expect(page.locator('#app')).toHaveClass(/mini/);
+  await page.mouse.move(900, 400);
+  await expect.poll(async () => (await aside.boundingBox()).width).toBeLessThan(80);
+  await page.click('#sideNav [data-page="inbox"]');                  // still usable as a rail
+  await expect(page.locator('#app')).toHaveClass(/mini/);
+  await page.mouse.move(900, 400); await page.hover('aside');        // resting on the rail opens it over the page
+  await expect.poll(async () => (await aside.boundingBox()).width).toBeGreaterThan(200);
+  await page.click('#sideNav [data-page="dashboard"]');
+  await expect(page.locator('#app')).not.toHaveClass(/mini/);
+  await page.click('#sideNav [data-page="leads"]');
+  await page.click('#btnMenu');                                       // keep it open
+  await expect(page.locator('#app')).not.toHaveClass(/mini/);
+  await page.click('#sideNav [data-page="pipeline"]');
+  await expect(page.locator('#app')).not.toHaveClass(/mini/);
+  await page.click('#btnMenu');                                       // back to auto
+  await expect(page.locator('#app')).toHaveClass(/mini/);
+});

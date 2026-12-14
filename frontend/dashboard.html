@@ -8750,7 +8750,7 @@ function renderAccounting(){
     return;
   }
   $id('accountingDisabledNote')?.remove(); if(frame) frame.style.display='block';
-  if(frame && !frame.getAttribute('src')) frame.src=`accounting.html?client=${clientId}&token=${encodeURIComponent(sessionToken)}&embed=1`;
+  if(frame && !frame.getAttribute('src')) frame.src=`accounting.html?client=${clientId}&token=${encodeURIComponent(sessionToken)}&embed=1${typeof tvFinFrameParams==='function'?tvFinFrameParams('accounting'):''}`;
 }
 
 // Same pattern as renderB2b above — real-estate.html needs the session token too, for the same
@@ -16518,12 +16518,18 @@ async function quoteSend(){
     fd.append('conv_id',convId);
     fd.append('caption',caption);
     fd.append('file',pdfBlob,`${isInvoice?'Invoice':'Quotation'}-${(leadDisplayName(lead)||'lead').replace(/[^a-z0-9]+/gi,'-')}.pdf`);
+    // Invoices: once the customer's 24-hour window has closed the Worker sends the account's single
+    // WhatsApp invoice template (leadvyne_invoice_link) with a private link to this PDF instead.
+    if(isInvoice){
+      fd.append('doc_kind','invoice'); fd.append('invoice_no',invoiceNumber||''); fd.append('amount',`${currency} ${total.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}`);
+      fd.append('customer',leadDisplayName(lead)||''); fd.append('phone',String(lead.Phone||'')); if(lead.Id) fd.append('lead_ref',String(lead.Id));
+    }
     const r=await fetch(`${CONFIG.WORKER_BASE}/quote/send`,{
       method:'POST',headers:ncAuthHeaders(),body:fd
     });
     const data=await r.json().catch(()=>({}));
     if(!r.ok) throw new Error(data.error||'Send failed (HTTP '+r.status+')');
-    sent=true;
+    sent=data.via==='template'?'template':true;
   }catch(e){
     msg.textContent='Error: '+e.message;msg.className='save-msg err';
     btn.disabled=false;
@@ -16556,7 +16562,7 @@ async function quoteSend(){
     lead.ConvHistory=JSON.stringify(hist);
     lead.QuoteSentAt=sentAt;
     lead.QuoteSentTotal=`${currency} ${total.toLocaleString()}`;
-    msg.textContent='✓ Sent';msg.className='save-msg';
+    msg.textContent=sent==='template'?'✓ Sent as the WhatsApp invoice template (24-hour window had closed)':'✓ Sent';msg.className='save-msg';
   }catch(e){
     msg.textContent='✓ Sent (log not saved — will still show as sent in Chatwoot)';msg.className='save-msg';
   }

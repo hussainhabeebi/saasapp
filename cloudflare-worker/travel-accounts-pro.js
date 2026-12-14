@@ -281,7 +281,7 @@ export function tfExport(kind,data,settings,p={}){
 export function tfOwnerSummary(data,settings,{currency='QAR',agency='',today=todayIso()}={}){
   const y=addDays(today,-1), money=n=>`${currency} ${Number(n||0).toLocaleString('en-US',{maximumFractionDigits:0})}`;
   const posted=data.money.filter(m=>m.status==='posted'&&m.date===y&&m.method!==TF_CREDIT);
-  const got=sumBy(posted.filter(m=>m.kind==='receipt'),m=>m.amount), ref=sumBy(posted.filter(m=>m.kind==='refund'),m=>m.amount), paid=sumBy(posted.filter(m=>m.kind==='supplier_payment'),m=>m.amount);
+  const got=sumBy(posted.filter(m=>m.kind==='receipt'),m=>m.amount), ref=sumBy(posted.filter(m=>m.kind==='refund'),m=>m.amount), paid=sumBy(posted.filter(m=>m.kind==='supplier_payment'),m=>m.amount)-sumBy(posted.filter(m=>m.kind==='supplier_refund'),m=>m.amount);
   const exp=sumBy((data.expenses||[]).filter(x=>x.status==='posted'&&x.date===y),x=>x.amount);
   const S=summaries(data,settings), m=today.slice(0,7);
   const month=data.trips.filter(t=>(tfDate(t)||'').slice(0,7)===m&&tfDate(t)<=today).reduce((a,t)=>{ const s=S.get(Number(t.trip_id)); return s.recorded||s.cancelled?a+s.profit:a; },0);

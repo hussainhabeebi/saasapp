@@ -19,6 +19,7 @@
    Payment methods map to ledger accounts (default: Cash → Cash in Hand, others → Undeposited Funds).
    Optional "post from" date: earlier Umrah transactions are left to the books as they are. ── */
 import {newEntry, dr, cr} from './accounting-core.js';
+import {travelBooksOn} from './books-link.js';
 
 const J=(s,d)=>{ try{ return s?JSON.parse(s):d; }catch(e){ return d; } };
 const m2=n=>Math.round((Number(n)||0)*100)/100;
@@ -32,6 +33,8 @@ const linkSchema=`CREATE TABLE IF NOT EXISTS uo_acc_link (client_id INTEGER PRIM
 const _linkReady=new WeakSet();
 export async function umrahAccLink(env,cid){
   try{ if(!_linkReady.has(env.DB)){ await env.DB.prepare(linkSchema).run(); _linkReady.add(env.DB); } const r=await env.DB.prepare(`SELECT enabled, data_json FROM uo_acc_link WHERE client_id=?`).bind(cid).first();
+    // Never set here: Umrah posts to the same books as Trip Accounts once those are set up (books-link.js).
+    if(!r){ const on=await travelBooksOn(env,cid); return {enabled:on, auto:on, since:'', methods:{}}; }
     const d=J(r?.data_json,{}); return {enabled:!!r?.enabled, since:/^\d{4}-\d{2}-\d{2}$/.test(d.since||'')?d.since:'', methods:d.methods&&typeof d.methods==='object'?d.methods:{}}; }
   catch(e){ return {enabled:false, since:'', methods:{}}; }
 }

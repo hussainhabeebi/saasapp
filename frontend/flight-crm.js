@@ -146,21 +146,64 @@ function ensureCrmCols(){
   return _colsReady;
 }
 
-const LEAD_FIELDS=['Id','Name','Phone','Owner','SharedWith','InboxId','Date','CreatedAt','LastMsgAt','LastCustomerMsgAt','Stage','Destination','TravelDates',
-  'PaxCount','QuoteSentTotal','QuoteSentAt','DealValue','TravelStatus','TravelFollowUpAt','TravelStatusAt','TravelStatusBy','TravelLostReason','TravelStatusLog',
-  'TravelRoute','TravelTrips','NextTravelDate','ConversationID','ConversationId','Channel','CreatedVia','FcEnquiries','FcAudit','SpecialRequests','Notes'];
-async function loadLeads(){
+// Only what the lists need. The status log, notes and audit log are long texts that came with every
+// lead on every load; they now come with the one record when a lead is opened (fetchFresh).
+const LEAD_FIELDS=['Id','Name','Phone','Owner','SharedWith','InboxId','Date','CreatedAt','UpdatedAt','LastMsgAt','LastCustomerMsgAt','Stage','Destination',
+  'PaxCount','QuoteSentTotal','QuoteSentAt','DealValue','TravelStatus','TravelFollowUpAt','TravelStatusAt','TravelStatusBy','TravelLostReason',
+  'TravelRoute','TravelTrips','NextTravelDate','ConversationID','ConversationId','CreatedVia','FcEnquiries'];
+function leadQs(extra){
   const fields=leadCols.size?LEAD_FIELDS.filter(f=>leadCols.has(f)):null;
-  const out=[];
+  const qs=new URLSearchParams({where:`(ClientId,eq,${clientId})`, ...extra});
+  if(fields) qs.set('fields',fields.join(','));
+  return qs;
+}
+// Newest 300 first (on screen at once), then the rest in pages of 1000.
+async function loadLeads(onFirst){
+  const first=await ncGet(`${NC}/api/v2/tables/${LEADS_TABLE}/records?${leadQs({limit:'300',sort:'-Id'})}`);
+  const out=[...(first.list||[])];
+  if(onFirst) onFirst(out.slice());
+  if(out.length<300||first.pageInfo?.isLastPage) return out;
   for(let pg=0; pg<12; pg++){
-    const qs=new URLSearchParams({where:`(ClientId,eq,${clientId})`, limit:'1000', offset:String(pg*1000), sort:'-Id'});
-    if(fields) qs.set('fields',fields.join(','));
-    const d=await ncGet(`${NC}/api/v2/tables/${LEADS_TABLE}/records?${qs}`);
-    const list=d.list||[];
-    out.push(...list);
+    const d=await ncGet(`${NC}/api/v2/tables/${LEADS_TABLE}/records?${leadQs({limit:'1000',offset:String(300+pg*1000),sort:'-Id'})}`);
+    const list=d.list||[]; out.push(...list);
     if(list.length<1000||d.pageInfo?.isLastPage) break;
   }
   return out;
+}
+// Leads changed since the last look (newest UpdatedAt first) — the minute-by-minute refresh, instead
+// of downloading every lead again.
+async function loadChanged(){
+  if(!leadCols.has('UpdatedAt')) return null;
+  const d=await ncGet(`${NC}/api/v2/tables/${LEADS_TABLE}/records?${leadQs({limit:'150',sort:'-UpdatedAt'})}`);
+  return d.list||[];
+}
+
+/* ═════════ Device copy (IndexedDB) — the CRM opens from it at once, then refreshes ═════════ */
+const IDB_NAME='lv-fcrm', IDB_STORE='kv';
+function idb(){ return new Promise((res,rej)=>{ try{ const r=indexedDB.open(IDB_NAME,1); r.onupgradeneeded=()=>r.result.createObjectStore(IDB_STORE); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }catch(e){ rej(e); } }); }
+async function idbGet(k){ try{ const db=await idb(); return await new Promise(res=>{ const q=db.transaction(IDB_STORE).objectStore(IDB_STORE).get(k); q.onsuccess=()=>res(q.result||null); q.onerror=()=>res(null); }); }catch(e){ return null; } }
+async function idbSet(k,v){ try{ const db=await idb(); await new Promise(res=>{ const t=db.transaction(IDB_STORE,'readwrite'); t.objectStore(IDB_STORE).put(v,k); t.oncomplete=t.onerror=()=>res(); }); }catch(e){} }
+const snapKey=(cid,email)=>`snap_${cid}_${String(email||'').toLowerCase()}`;
+let _saveT=null, _chatIds=[];
+const FULL_KEEP=150, CHAT_KEEP=60;
+async function idbDel(k){ try{ const db=await idb(); await new Promise(res=>{ const t=db.transaction(IDB_STORE,'readwrite'); t.objectStore(IDB_STORE).delete(k); t.oncomplete=t.onerror=()=>res(); }); }catch(e){} }
+// Chat history of the last CHAT_KEEP leads opened on this device: the chat tab shows it at once.
+const chatKey=id=>`chat_${clientId}_${String(myEmail).toLowerCase()}_${id}`;
+function keepChat(id,thread){
+  idbSet(chatKey(id),{at:Date.now(),messages:(thread.messages||[]).slice(-120),before:thread.before,has_more:thread.has_more});
+  _chatIds=[Number(id),..._chatIds.filter(x=>x!==Number(id))];
+  _chatIds.splice(CHAT_KEEP).forEach(x=>idbDel(chatKey(x)));
+  saveSnapSoon();
+}
+function saveSnapSoon(){
+  clearTimeout(_saveT);
+  _saveT=setTimeout(()=>{ if(!clientId) return;
+    // Leads opened on this device keep every column (notes, status history, audit), up to FULL_KEEP.
+    const fullIds=new Set(leads.filter(l=>l._full).sort((a,b)=>(b._openedAt||0)-(a._openedAt||0)).slice(0,FULL_KEEP).map(l=>l.Id));
+    const slim=leads.map(l=>{ if(fullIds.has(l.Id)){ const o={...l}; delete o._enqs; delete o._audit; return o; }
+      const o={}; for(const k of LEAD_FIELDS) if(l[k]!=null&&l[k]!=='') o[k]=l[k]; return o; });
+    idbSet(snapKey(clientId,myEmail),{at:Date.now(), client:clientRecord, leads:slim, numbers, assignments, cols:[...leadCols], chats:_chatIds});
+  },800);
 }
 
 /* ═════════ Team, numbers, permissions ═════════ */
@@ -270,32 +313,72 @@ function fuState(e){
 function myDue(){ return allRows().filter(({e})=>{ const s=fuState(e); return s==='over'||s==='today'; }); }
 
 /* ═════════ Boot ═════════ */
+// Opens from this device's last copy at once (no waiting), while the session, numbers, staff and
+// leads are all asked for at the same time; the screen updates when they arrive.
 async function boot(){
   if(!sessionToken){ location.replace('dashboard.html'); return; }
+  const cid=localStorage.getItem('lv_cid')||'';
+  const snap=cid?await idbGet(snapKey(cid,myEmail)):null;
+  const meP=fetch(`${WORKER}/session/me`,{headers:authH()}).catch(()=>{ throw new Error('offline'); }).then(async r=>{ const d=await r.json().catch(()=>({})); if(!r.ok||!d.client_id) throw new Error('session'); return d; });
+  const colsP=loadLeadCols();
+  const numsP=loadNumbers(), asgP=loadAssignments();
+  let shown=false;
+  if(snap&&snap.client){
+    clientId=cid; clientRecord=snap.client; leads=(snap.leads||[]).map(l=>(l.Notes!==undefined||l.TravelStatusLog!==undefined||l.FcAudit!==undefined)?{...l,_full:true}:l); numbers=snap.numbers||[]; assignments=snap.assignments||{}; leadCols=new Set(snap.cols||[]); _chatIds=snap.chats||[];
+    showApp(); shown=true;
+    if(snap.at) setSaved(snap.at);
+  }
+  let me;
+  try{ me=await meP; }
+  catch(e){
+    // No network (not a signed-out session): stay on the copy kept on this device.
+    if(shown&&(e.message!=='session'||!navigator.onLine)){ goOffline(); return; }
+    location.replace('dashboard.html'); return;
+  }
+  if(shown&&String(me.client_id)!==String(cid)){ leads=[]; numbers=[]; assignments={}; }
+  clientId=String(me.client_id); clientRecord=me.client||{};
+  localStorage.setItem('lv_cid',clientId);
+  if(me.session_token && !window.LV_IMPERSONATING){ sessionToken=me.session_token; localStorage.setItem('lv_session',sessionToken); }
+  if(me.email){ myEmail=String(me.email).trim().toLowerCase(); localStorage.setItem('lv_me_email',myEmail); }
+  if(CUSTOM_PAGE_GUARD()) return;
+  if(!shown){ showApp(); shown=true; } else { applyBrand(); buildNav(); render(); }
+  await colsP;
   try{
-    const r=await fetch(`${WORKER}/session/me`,{headers:authH()});
-    const d=await r.json().catch(()=>({}));
-    if(!r.ok||!d.client_id) throw new Error('session');
-    clientId=String(d.client_id); clientRecord=d.client||{};
-    if(d.session_token && !window.LV_IMPERSONATING){ sessionToken=d.session_token; localStorage.setItem('lv_session',sessionToken); }
-    if(d.email){ myEmail=String(d.email).trim().toLowerCase(); localStorage.setItem('lv_me_email',myEmail); }
-  }catch(e){ location.replace('dashboard.html'); return; }
-  applyBrand();
-  $('splashText').textContent='Loading enquiries…';
-  await loadLeadCols();
-  const [lr]=await Promise.allSettled([loadLeads(), loadNumbers(), loadAssignments()]);
-  if(lr.status==='fulfilled') leads=lr.value;
-  else showBanner('Could not load leads: '+(lr.reason?.message||'error')+'. <button class="btn sm" onclick="location.reload()">Retry</button>');
-  _lastSig=sigOf(leads);
-  $('splash').classList.add('hidden'); $('app').classList.remove('hidden');
-  wire();
-  render();
+    const all=await loadLeads(first=>{ if(!leads.length){ leads=first; render(); } });
+    leads=all; _lastSig=sigOf(leads); _lastFull=Date.now();
+  }catch(e){ showBanner('Could not load leads: '+esc(e.message||'error')+'. <button class="btn sm" onclick="location.reload()">Retry</button>'); }
+  await Promise.allSettled([numsP,asgP]);
+  $('loadBanner').classList.toggle('hidden',!$('loadBanner').innerHTML||!!leads.length);
+  render(); saveSnapSoon(); setSaved(Date.now());
   runAutomations().catch(()=>{});
-  _pollTimer=setInterval(poll,60000);
+  cacheModulePages();
+  _pollTimer=setInterval(poll,45000);
   setInterval(checkDesktopReminders,5*60000); setTimeout(checkDesktopReminders,4000);
 }
+// A teammate switched to the standard dashboard in Admin while this page was open on this device.
+function CUSTOM_PAGE_GUARD(){ return false; }
+function showApp(){
+  applyBrand(); buildNav();
+  $('splash').classList.add('hidden'); $('app').classList.remove('hidden');
+  if(!_wired){ wire(); _wired=true; }
+  const start=new URLSearchParams(location.search).get('page')||location.hash.slice(1);
+  if(start&&(TITLES[start]||MODULES[start])) go(start); else render();
+}
+let _wired=false, _lastFull=0;
 async function loadNumbers(){ try{ const d=await api(WORKER+'/travel-crm/numbers'); numbers=Array.isArray(d.numbers)?d.numbers:[]; }catch(e){ numbers=[]; } }
 async function loadAssignments(){ try{ const d=await api(WORKER+'/channels/inbox-assignments'); assignments={}; (d.assignments||[]).forEach(a=>{ if(a.assigned_email) assignments[String(a.inbox_id)]=String(a.assigned_email).toLowerCase(); }); }catch(e){ assignments={}; } }
+// Offline: the device copy stays on screen; it reloads by itself when the connection is back.
+function goOffline(){
+  showBanner('📴 Offline — showing the copy saved on this device. Changes can be saved once you are back online.');
+  window.addEventListener('online',()=>location.reload(),{once:true});
+}
+function setSaved(at){ const el=$('savedAt'); if(el) el.textContent='Saved on this device · '+new Date(at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}); }
+// Ask the service worker to keep the module pages this login can open, so they open instantly too.
+function cacheModulePages(){
+  const pages=[...new Set(Object.keys(MODULES).filter(moduleOn).map(p=>'/'+frameSrc(p,{}).split('?')[0]))];
+  const send=()=>navigator.serviceWorker?.controller?.postMessage({type:'lv-cache-pages',pages});
+  (window.requestIdleCallback||setTimeout)(()=>{ if(navigator.serviceWorker?.controller) send(); else navigator.serviceWorker?.addEventListener('controllerchange',send,{once:true}); },3000);
+}
 function showBanner(html){ const b=$('loadBanner'); b.innerHTML=html; b.classList.remove('hidden'); }
 
 function applyBrand(){
@@ -310,9 +393,8 @@ function applyBrand(){
   $('mobBrand').innerHTML=mark;
   document.title=`${name} · ${title}`;
   const me=team().find(m=>m.email===myEmail);
-  $('sideFoot').innerHTML=`<b>${esc(me?.name||myEmail||'')}</b>${seesAll()?'Admin access':'Staff'} ${seesAll()?'· <a href="dashboard.html?classic=1">Full dashboard</a>':''}<br><a href="chats.html">WhatsApp inbox</a><button id="btnLogout">Sign out</button>`;
+  $('sideFoot').innerHTML=`<b>${esc(me?.name||myEmail||'')}</b>${seesAll()?'Admin access':'Staff'} ${seesAll()?'· <a href="dashboard.html?classic=1">Full dashboard</a>':''}<br><span id="savedAt" class="saved-at"></span><br><a href="chats.html">WhatsApp inbox</a><button id="btnLogout">Sign out</button>`;
   $('btnLogout').onclick=()=>{ if(window.LV_IMPERSONATING&&window.lvEndImpersonation) return window.lvEndImpersonation(); location.href='dashboard.html?logout=1'; };
-  $('navSettings').classList.toggle('hidden',!seesAll());
   if(!canWrite()) $('btnNewLead').classList.add('hidden');
 }
 function hexToRgb(h){ const n=parseInt(h.slice(1),16); return [n>>16&255,n>>8&255,n&255]; }
@@ -322,16 +404,51 @@ function tint(h,p){ return rgbHex(hexToRgb(h).map(v=>v+(255-v)*p)); }
 
 /* ═════════ Navigation & wiring ═════════ */
 const TITLES={dashboard:'Dashboard',leads:'Leads',pipeline:'Pipeline',followups:'Follow-ups',reports:'Reports',settings:'Settings'};
-function go(p){
+// The left menu is full on the Dashboard and folds to an icon rail on every other page (more room
+// for the leads table, the inbox and the modules); hovering the rail opens it over the page.
+// ☰ keeps it open (or folded) everywhere: the choice is remembered on this device.
+let _menuPin=localStorage.getItem('fc_menu_pin')||'';   // '' auto · 'open' · 'mini'
+function setMenu(){ $('app').classList.toggle('mini',_menuPin==='mini'||(_menuPin!=='open'&&page!=='dashboard')); peek(false); }
+// Opens a moment after the pointer rests on the rail; picking a page folds it again at once.
+let _peekT=null;
+function peek(on){ clearTimeout(_peekT); const a=document.querySelector('aside'); if(!on) return a.classList.remove('peek'); _peekT=setTimeout(()=>a.classList.add('peek'),150); }
+function toggleMenu(){
+  const mini=$('app').classList.contains('mini');
+  _menuPin=mini?'open':(page==='dashboard'?'mini':'');   // folding on a working page = back to auto
+  localStorage.setItem('fc_menu_pin',_menuPin); setMenu();
+  if(!mini) document.activeElement?.blur();
+}
+function go(p,opts={}){
+  if(MODULES[p]&&!moduleOn(p)) p='dashboard';
   page=p;
-  document.querySelectorAll('.page').forEach(s=>s.classList.toggle('active',s.id==='page-'+p));
+  const mod=MODULES[p];
+  setMenu();
+  $('content').classList.toggle('framed',!!mod);
+  if(!mod) Object.values(_frames).forEach(f=>{ if(f.dataset.stale) reloadFrame(f); });
+  document.querySelectorAll('.page').forEach(s=>s.classList.toggle('active',s.id===(mod?'page-frame':'page-'+p)));
   document.querySelectorAll('[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===p));
-  $('pageTitle').textContent=TITLES[p]||'';
+  $('pageTitle').textContent=mod?mod.label:(TITLES[p]||'');
   $('content').scrollTop=0;
+  $('moreSheet').classList.add('hidden');
+  if(mod) showModule(p,opts);
+  try{ history.replaceState(null,'',location.pathname+location.search.replace(/([?&])page=[^&]*&?/,'$1').replace(/[?&]$/,'')+(p==='dashboard'?'':'#'+p)); }catch(e){}
   render();
 }
 function wire(){
-  document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>go(b.dataset.page));
+  document.addEventListener('click',ev=>{ const b=ev.target.closest('[data-page]'); if(b&&!b.closest('#frames')){ go(b.dataset.page); } });
+  $('btnMenu').onclick=toggleMenu;
+  const side=document.querySelector('aside');
+  side.addEventListener('mouseenter',()=>{ if($('app').classList.contains('mini')) peek(true); });
+  side.addEventListener('mouseleave',()=>peek(false));
+  $('btnMore').onclick=()=>{ buildMore(); $('moreSheet').classList.remove('hidden'); };
+  $('moreClose').onclick=()=>$('moreSheet').classList.add('hidden');
+  $('moreSheet').onclick=ev=>{ if(ev.target.id==='moreSheet') $('moreSheet').classList.add('hidden'); };
+  window.addEventListener('message',onFrameMessage);
+  $('btnFast').onclick=enableFast;
+  if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(()=>{});
+    navigator.serviceWorker.addEventListener('message',e=>{ if(e.data?.type!=='lv-update') return;
+      if(!e.data.page||e.data.page==='/flight-crm.html') _updReady=true;
+      else frameUpdated(e.data.page); }); }
   document.addEventListener('click',ev=>{
     const g=ev.target.closest('[data-go]'); if(g){ go(g.dataset.go); return; }
     const o=ev.target.closest('[data-open]'); if(o){ ev.preventDefault(); openLead(Number(o.dataset.open),o.dataset.enq); return; }
@@ -355,7 +472,11 @@ function wire(){
   $('drawerBg').onclick=closeDrawer; $('btnDrClose').onclick=closeDrawer; $('btnDrSave').onclick=saveDrawer;
   document.querySelectorAll('.dr-tabs [data-pane]').forEach(b=>b.onclick=()=>setPane(b.dataset.pane));
   document.addEventListener('keydown',ev=>{ if(ev.key==='Escape'){ if($('modalRoot').innerHTML) closeModal(); else if(dr) closeDrawer(); } });
-  document.addEventListener('visibilitychange',()=>{ if(!document.hidden) poll(); });
+  document.addEventListener('visibilitychange',()=>{
+    if(!document.hidden){ poll(); return; }
+    // A newer version was downloaded in the background: switch to it while nobody is looking.
+    if(_updReady&&!dr?.dirty&&!MODULES[page]){ _updReady=false; location.reload(); }
+  });
   $('airports').innerHTML=AIRPORTS.map(([c,n])=>`<option value="${esc(n)} (${c})">`).join('');
   window.addEventListener('beforeunload',ev=>{ if(dr?.dirty){ ev.preventDefault(); ev.returnValue=''; } });
 }
@@ -365,7 +486,7 @@ function render(){
   const rows=allRows();
   $('cntLeads').textContent=rows.filter(r=>!isClosed(r.e.status)).length;
   const due=myDue().length;
-  $('cntFu').textContent=due; $('bellDot').textContent=due; $('bellDot').classList.toggle('hidden',!due);
+  $('cntFu').textContent=due; $('cntFu').toggleAttribute('data-z',!due); $('bellDot').textContent=due; $('bellDot').classList.toggle('hidden',!due);
   if(page==='dashboard') renderDashboard(rows);
   else if(page==='leads') renderLeads(rows);
   else if(page==='pipeline') renderPipeline(rows);
@@ -373,6 +494,7 @@ function render(){
   else if(page==='reports') renderReports(rows);
   else if(page==='settings') renderSettings();
 }
+let _updReady=false;
 
 function staffOptions(sel,{all='All staff',unassigned=true}={}){
   const t=team();
@@ -615,6 +737,7 @@ function exportFollowups(){
 /* ═════════ Settings ═════════ */
 function renderSettings(){
   if(!seesAll()){ go('dashboard'); return; }
+  loadFastStatus();
   const c=cfg();
   $('sPrefix').value=c.prefix||prefix(); $('sTitle').value=c.title||''; $('sCurrency').value=c.currency||'INR';
   $('sLost').value=(c.lost&&c.lost.length?c.lost:DEFAULT_LOST).join('\n');
@@ -649,14 +772,15 @@ function openLead(id,enqId,opts={}){
   renderDrawer();
   setPane(dr.pane);
   if(opts.focusStatus) setTimeout(()=>$('dStatus')?.focus(),300);
-  fetchFresh(l).catch(()=>{});
+  l._openedAt=Date.now();
+  fetchFresh(l).then(saveSnapSoon).catch(()=>{});
 }
 // The full row (TravelStatusLog, notes…) and the newest saved enquiries, in case another staff
 // member changed it since the list loaded.
 async function fetchFresh(l){
   const f=await ncGet(`${NC}/api/v2/tables/${LEADS_TABLE}/records/${l.Id}`);
-  const changed=String(f.FcEnquiries||'')!==String(l.FcEnquiries||'')||String(f.Owner||'')!==String(l.Owner||'')||String(f.TravelStatusLog||'')!==String(l.TravelStatusLog||'');
-  Object.assign(l,f); l._full=true;
+  const changed=String(f.FcEnquiries||'')!==String(l.FcEnquiries||'')||String(f.Owner||'')!==String(l.Owner||'')||(!l.FcEnquiries&&!l._full&&!!f.TravelStatusLog);
+  Object.assign(l,f); l._full=true; delete l._audit;
   if(changed){ delete l._enqs; delete l._audit; if(dr&&Number(dr.leadId)===Number(l.Id)&&!dr.dirty){ const list=enqsOf(l); dr.idx=Math.min(dr.idx,list.length-1); dr.draft=JSON.parse(JSON.stringify(list[dr.idx])); dr.owner=owner(l); renderDrawer(); setPane(dr.pane); } render(); }
   else if(dr&&Number(dr.leadId)===Number(l.Id)&&dr.pane==='history') renderHistory();
 }
@@ -677,8 +801,18 @@ function renderDrawer(){
   const l=findLead(dr.leadId); const list=enqsOf(l); const e=dr.draft;
   const prior=list.filter(x=>x.status==='booked').length;
   $('drTop').innerHTML=`<div class="av">${esc(initials(nameOf(l)))}</div><div style="min-width:0"><h2>${esc(nameOf(l))}</h2><div class="meta"><span class="tag gray mono">${esc(leadCode(l,e))}</span><span class="tag gray">📞 ${esc(phoneOf(l))}</span>${numberBadge(l.InboxId)}${list.length>1?`<span class="tag violet">🔁 Returning customer · ${list.length} enquiries</span>`:''}${prior?`<span class="tag green">🎫 Booked ${prior}× before</span>`:''}</div></div>
-    <div style="margin-left:auto;display:flex;gap:6px">${waLink(l)?`<a class="btn sm" href="${waLink(l)}" target="_blank" rel="noopener" title="Open in WhatsApp">💬</a>`:''}<button class="dr-close" id="drX">✕</button></div>`;
+    <div style="margin-left:auto;display:flex;gap:6px"><button class="dr-close" id="drX">✕</button></div>`;
   $('drX').onclick=closeDrawer;
+  const acts=[
+    moduleOn('inbox')?`<button class="btn" data-act="inbox">💬 Open in Inbox</button>`:(waLink(l)?`<a class="btn" href="${waLink(l)}" target="_blank" rel="noopener">💬 WhatsApp</a>`:''),
+    moduleOn('trips')?`<button class="btn" data-act="trip">🎫 Create trip / booking</button>`:'',
+    moduleOn('quotes')?`<button class="btn" data-act="quote">🗺️ New quote / itinerary</button>`:'',
+    moduleOn('live')?`<button class="btn" data-act="live">🔴 Search live fares</button>`:'',
+    moduleOn('travellers')?`<button class="btn" data-act="travellers">🧳 Travellers</button>`:'',
+  ].filter(Boolean).join('');
+  let box=$('drActs'); if(!box){ box=document.createElement('div'); box.id='drActs'; box.className='dr-acts'; $('drTop').after(box); }
+  box.innerHTML=acts; box.classList.toggle('hidden',!acts);
+  box.onclick=ev=>{ const b=ev.target.closest('[data-act]'); if(!b) return; leadAction(l,b.dataset.act); };
   $('enqBar').innerHTML=list.map((x,i)=>`<button class="${i===dr.idx?'active':''}" data-i="${i}">${SECTOR_BY_KEY[x.sector]?.flag||'✈️'} #${x.seq} ${esc(routeText(x)||'Enquiry')} · ${ST[x.status].icon}</button>`).join('')+(canWrite()?'<button data-new="1">＋ New enquiry</button>':'');
   $('enqBar').onclick=ev=>{ const b=ev.target.closest('button'); if(!b) return; if(b.dataset.new) return newEnquiryFor(l); const i=Number(b.dataset.i); if(i===dr.idx) return; if(dr.dirty&&!confirm('Discard unsaved changes?')) return; dr.idx=i; dr.draft=JSON.parse(JSON.stringify(list[i])); dr.dirty=false; renderDrawer(); setPane(dr.pane); };
   renderDetails();
@@ -832,8 +966,8 @@ async function persist(l,ch){
   Object.assign(patch,mirrorPatch(tmp,list,at,by));
   for(const k of Object.keys(patch)) if(k!=='Id'&&leadCols.size&&!leadCols.has(k)) delete patch[k];
   await ncPatch(`${NC}/api/v2/tables/${LEADS_TABLE}/records`,patch);
-  Object.assign(l,fresh,patch); delete l._enqs; delete l._audit;
-  _lastSig=sigOf(leads);
+  Object.assign(l,fresh,patch); delete l._enqs; delete l._audit; l._full=true;
+  _lastSig=sigOf(leads); saveSnapSoon();
   return list[idx];
 }
 // The active (last) enquiry → the dashboard's travel columns, so the full dashboard, its reports and
@@ -909,11 +1043,15 @@ async function renderChat(){
     $('btnSend').onclick=()=>sendMsg();
     box.onkeydown=ev=>{ if(ev.key==='Enter'&&(ev.ctrlKey||ev.metaKey)){ ev.preventDefault(); sendMsg(); } };
   }
+  // The copy kept on this device first, then the server's.
+  const kept=await idbGet(chatKey(l.Id));
+  if(kept&&dr&&dr.leadId===l.Id&&!dr.thread){ dr.thread={messages:kept.messages||[],before:kept.before,has_more:kept.has_more,kept:true}; drawThread(); }
   try{
     const d=await api(`${WORKER}/chats/v2/thread?${new URLSearchParams({lead_id:l.Id,limit:'80'})}`);
     if(!dr||dr.leadId!==l.Id) return;
     dr.thread={messages:d.messages||[],before:d.before,has_more:d.has_more};
-  }catch(err){ if(dr) dr.thread={messages:[],error:err.message}; }
+    keepChat(l.Id,dr.thread);
+  }catch(err){ if(!dr||dr.leadId!==l.Id) return; if(dr.thread?.kept){ toast('Offline — showing the chat saved on this device'); return; } dr.thread={messages:[],error:err.message}; }
   drawThread();
 }
 function drawThread(){
@@ -1113,14 +1251,33 @@ async function runAutomations(){
 function sigOf(list){ let h=list.length; for(const l of list){ const s=`${l.Id}|${l.LastMsgAt||''}|${l.Owner||''}|${l.TravelStatus||''}|${String(l.FcEnquiries||'').length}|${l.Name||''}`; for(let i=0;i<s.length;i++) h=(h*31+s.charCodeAt(i))|0; } return h; }
 let _polling=false;
 async function poll(){
-  if(_polling||document.hidden) return; _polling=true;
+  if(_polling||document.hidden||!clientId) return; _polling=true;
   try{
-    const fresh=await loadLeads(); const sig=sigOf(fresh);
-    if(sig!==_lastSig){
-      _lastSig=sig; leads=fresh;
+    let changed=false;
+    const delta=Date.now()-_lastFull<10*60e3?await loadChanged().catch(()=>null):null;
+    if(delta){
+      const byId=new Map(leads.map(l=>[Number(l.Id),l]));
+      for(const row of delta){
+        const cur=byId.get(Number(row.Id));
+        if(!cur){ leads.unshift(row); changed=true; continue; }
+        if(String(cur.UpdatedAt||'')===String(row.UpdatedAt||'')&&String(cur.FcEnquiries||'')===String(row.FcEnquiries||'')) continue;
+        Object.assign(cur,row); delete cur._enqs; delete cur._audit; changed=true;
+      }
+    }else{
+      const fresh=await loadLeads(); _lastFull=Date.now();
+      const sig=sigOf(fresh);
+      if(sig!==_lastSig){
+        const keep=new Map(leads.filter(l=>l._full).map(l=>[Number(l.Id),l]));
+        leads=fresh.map(r=>{ const k=keep.get(Number(r.Id)); return k&&String(k.FcEnquiries||'')===String(r.FcEnquiries||'')?Object.assign(k,r):r; });
+        changed=true;
+      }
+    }
+    if(changed){
+      _lastSig=sigOf(leads); saveSnapSoon();
       if(dr){ const l=findLead(dr.leadId); if(l&&!dr.dirty){ const list=enqsOf(l); dr.idx=Math.min(dr.idx,list.length-1); dr.draft=JSON.parse(JSON.stringify(list[dr.idx])); dr.owner=owner(l); renderDrawer(); setPane(dr.pane); } }
       render();
     }
+    setSaved(Date.now());
   }catch(e){}
   finally{ _polling=false; }
 }
@@ -1143,6 +1300,162 @@ function checkDesktopReminders(){
     seen[k]=1;
   }
   try{ localStorage.setItem(key,JSON.stringify(seen)); }catch(e){}
+}
+
+/* ═════════ Travel Agency modules & Inbox inside the CRM ═════════
+   The existing Leadvyne pages open inside this CRM (kept alive once opened, so switching back is
+   instant) and talk to it: a chat's "open lead", a trip's customer or a quote's lead opens this
+   CRM's lead record; the lead record opens its chat, a new trip or a new quote for that customer.
+     ta:  — a travel-agency.html sub-page (one shared frame, moved with a 'ta:goto' message)
+     src: — its own page                                                                     */
+const qsAuth=()=>`client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(sessionToken)}&embed=1&fcframe=1`;
+const MODULES={
+  inbox:      {label:'WhatsApp Inbox',       icon:'💬', src:()=>`chats.html?${qsAuth()}&skin=travel`, frame:'chats', perm:'chats'},
+  trips:      {label:'Trips & Bookings',     icon:'🎫', ta:'bookings'},
+  quotes:     {label:'Quotes & Itineraries', icon:'🗺️', ta:'itineraries'},
+  live:       {label:'Live Flights',         icon:'🔴', src:()=>`live-travel-agency.html?${qsAuth()}`},
+  travellers: {label:'Travellers',           icon:'🧳', src:()=>`profiles.html?${qsAuth()}`, on:()=>true},
+  umrahops:   {label:'Umrah & Visa Ops',     icon:'🕋', src:()=>`umrah-ops.html?${qsAuth()}&tab=dashboard`, on:c=>yes(c.umrah_ops_enabled)},
+  packages:   {label:'Packages',             icon:'📦', ta:'packages'},
+  pkgpro:     {label:'Travel Packages Pro',  icon:'🧳', ta:'pkgpro', on:c=>yes(c.pkg_pro_enabled)},
+  visas:      {label:'Visa & Docs',          icon:'🛂', ta:'visas'},
+  umrah:      {label:'Umrah / Hajj',         icon:'🕌', ta:'umrah'},
+  groupfares: {label:'Group Fares',          icon:'👥', ta:'groupfares'},
+  specialfares:{label:'Special Fares',       icon:'🎟️', ta:'specialfares'},
+  services:   {label:'Services',             icon:'🗂️', ta:'services'},
+  attestation:{label:'Attestation',          icon:'📋', ta:'attestation'},
+  cars:       {label:'Cars',                 icon:'🚗', ta:'cars'},
+  finance:    {label:'Reports & P&L',        icon:'💰', ta:'finance'},
+  accounts:   {label:'Trip Accounts',        icon:'💼', src:()=>`travel-accounts.html?${qsAuth()}`},
+  accounting: {label:'Accounting (books)',   icon:'📒', src:()=>`accounting.html?${qsAuth()}`, on:c=>yes(c.accounting_enabled)||['business_intelligence','marketing_pro'].includes(String(c.plan_tier||'').trim()), perm:'accounting', admin:true},
+  campaigns:  {label:'Campaigns',            icon:'📣', src:()=>`broadcast.html?embed=1&fcframe=1&view=campaigns`, perm:'broadcast'},
+  proposals:  {label:'Proposals',            icon:'📄', src:()=>`proposals.html?${qsAuth()}`},
+  calendar:   {label:'Meetings Calendar',    icon:'📅', src:()=>`meetings-calendar.html?${qsAuth()}`},
+};
+const yes=v=>String(v||'').trim().toLowerCase()==='yes';
+// Sidebar: [group, [page…]] — CRM pages and modules side by side, in the order an agent works.
+const NAV=[
+  ['', ['dashboard']],
+  ['Sales', ['leads','pipeline','followups','inbox','quotes']],
+  ['Operations', ['trips','live','travellers','umrahops']],
+  ['Catalogue', ['packages','pkgpro','visas','umrah','groupfares','specialfares','services','attestation','cars']],
+  ['Finance', ['finance','accounts','accounting']],
+  ['Grow', ['reports','campaigns','proposals','calendar']],
+  ['', ['settings']],
+];
+const CRM_ICONS={dashboard:'📊',leads:'🧾',pipeline:'🗂️',followups:'⏰',reports:'📈',settings:'⚙️'};
+function isTravelAccount(){ const c=clientRecord||{}; return String(c.industry||'').toLowerCase()==='travel'||c.ta_enabled==='Yes'; }
+function moduleOn(p){
+  const m=MODULES[p]; if(!m) return false; const c=clientRecord||{};
+  if(m.admin&&!seesAll()) return false;
+  if(m.on&&!m.on(c)) return false;
+  if(m.ta||['live','accounts','umrahops'].includes(p)){ if(!isTravelAccount()) return false; }
+  // User Management → module access (owner / no saved restriction = everything).
+  const mods=isOwner()?null:perms()[myEmail]?.modules;
+  if(Array.isArray(mods)){ const key=m.perm||(m.ta||['live','accounts','umrahops','travellers'].includes(p)?'agency':null); if(key&&!mods.includes(key)) return false; }
+  return true;
+}
+function pageOn(p){ if(MODULES[p]) return moduleOn(p); if(p==='settings') return seesAll(); return !!TITLES[p]; }
+const _navShut=new Set(JSON.parse(localStorage.getItem('fc_nav_shut')||'["Catalogue"]'));
+function buildNav(){
+  const item=p=>{ const m=MODULES[p]; const lbl=m?m.label:TITLES[p]; const ic=m?m.icon:CRM_ICONS[p];
+    const cnt=p==='leads'?'<span class="cnt" id="cntLeads">0</span>':p==='followups'?'<span class="cnt" id="cntFu">0</span>':'';
+    return `<button data-page="${p}" title="${esc(lbl)}" ${p==='settings'?'id="navSettings"':''} class="${p===page?'active':''}"><span class="ic">${ic}</span>${esc(lbl)}${cnt}</button>`; };
+  $('sideNav').innerHTML=NAV.map(([g,items])=>{ const on=items.filter(pageOn); if(!on.length) return '';
+    return g?`<div class="grp ${_navShut.has(g)?'shut':''}" data-grp="${esc(g)}">${esc(g)}</div><div class="grp-b">${on.map(item).join('')}</div>`:`<div class="grp-b">${on.map(item).join('')}</div>`; }).join('');
+  $('sideNav').querySelectorAll('[data-grp]').forEach(h=>h.onclick=()=>{ const g=h.dataset.grp; h.classList.toggle('shut'); h.classList.contains('shut')?_navShut.add(g):_navShut.delete(g); localStorage.setItem('fc_nav_shut',JSON.stringify([..._navShut])); });
+  document.querySelector('#bottomNav [data-page="inbox"]')?.classList.toggle('hidden',!moduleOn('inbox'));
+}
+function buildMore(){
+  $('moreBody').innerHTML=NAV.map(([g,items])=>{ const on=items.filter(pageOn); if(!on.length) return '';
+    return `${g?`<h5>${esc(g)}</h5>`:''}<div class="mgrid">${on.map(p=>{ const m=MODULES[p]; return `<button data-page="${p}"><span class="ic">${m?m.icon:CRM_ICONS[p]}</span>${esc(m?m.label:TITLES[p])}</button>`; }).join('')}</div>`; }).join('');
+}
+
+const _frames={}, _frameReady={}, _framePending={};
+function frameKey(p){ const m=MODULES[p]; return m.ta?'ta':(m.frame||p); }
+function frameSrc(p,opts){
+  const m=MODULES[p];
+  if(m.ta){ let u=`travel-agency.html?${qsAuth()}&shell=travel&tab=${encodeURIComponent(m.ta)}`; if(opts.action==='new') u+='&action=new'; if(opts.open) u+='&open='+encodeURIComponent(JSON.stringify(opts.open)); return u; }
+  return m.src();
+}
+function showModule(p,opts={}){
+  const key=frameKey(p), m=MODULES[p];
+  let f=_frames[key];
+  if(!f){
+    f=document.createElement('iframe'); f.dataset.key=key; f.title=m.label;
+    f.setAttribute('allow','clipboard-write; microphone; camera; geolocation');
+    $('frames').appendChild(f); _frames[key]=f;
+    f.src=frameSrc(p,opts);
+    f.onload=()=>{ if(key==='ta') _frameReady.ta=true; if(key!=='chats') { _frameReady[key]=true; flushFrame(key); } };
+    opts={...opts, _fresh:true};
+  }
+  Object.values(_frames).forEach(x=>{ if(x!==f&&x.classList.contains('on')&&x.dataset.stale) reloadFrame(x); x.classList.toggle('on',x===f); });
+  if(m.ta&&!opts._fresh) postFrame('ta',{type:'ta:goto',page:m.ta,...(opts.action?{action:opts.action}:{}),...(opts.open?{open:opts.open}:{})});
+  if(key==='chats'&&opts.leadId) postFrame('chats',{source:'lv-dashboard',leadId:opts.leadId});
+}
+function postFrame(key,msg){
+  const f=_frames[key]; if(!f) return;
+  if(!_frameReady[key]){ _framePending[key]={...(_framePending[key]||{}),...msg}; return; }
+  try{ f.contentWindow.postMessage(msg,location.protocol==='file:'?'*':location.origin); }catch(e){}
+}
+function flushFrame(key){ const m=_framePending[key]; if(m){ delete _framePending[key]; postFrame(key,m); } }
+// A new version of a module page was saved on this device: frames not on screen reload at once,
+// the one on screen when the user leaves it (so nothing typed there is lost).
+function frameUpdated(path){
+  Object.values(_frames).forEach(f=>{ if(new URL(f.src,location.href).pathname.endsWith(path)&&f.dataset.key!=='chats'){ if(f.classList.contains('on')) f.dataset.stale='1'; else reloadFrame(f); } });
+}
+function reloadFrame(f){ delete f.dataset.stale; _frameReady[f.dataset.key]=false; f.src=f.src; }
+function frameOf(win){ return Object.entries(_frames).find(([,f])=>f.contentWindow===win)?.[0]||''; }
+const TV_TO_MODULE={tvlive:'live',tvumrahops:'umrahops',tvumrahfin:'umrahops',tvquotes:'quotes',tvaccounts:'accounts',tvtrips:'trips',tvpackages:'packages',tvvisa:'visas',tvumrah:'umrah',tvfinance:'finance'};
+function onFrameMessage(e){
+  if(location.protocol!=='file:'&&e.origin!==location.origin) return;
+  const key=frameOf(e.source); if(!key) return;
+  const d=e.data||{};
+  if(d.source==='lv-chats'){
+    if(d.type==='ready'){ _frameReady.chats=true; flushFrame('chats'); }
+    else if(d.type==='openLead') openLeadAnywhere(d.leadId);
+    else if(d.type==='home') go('dashboard');
+    return;
+  }
+  if(d.type==='ta:openLead'||d.type==='pc:openLead') openLeadAnywhere(d.leadId);
+  else if(d.type==='pc:openChat') openInbox(d.leadId);
+  else if(d.type==='ta:navigate'&&TV_TO_MODULE[d.page]) go(TV_TO_MODULE[d.page]);
+  else if(d.type==='ta:openLeadCategory') go('leads');
+}
+async function openLeadAnywhere(id){
+  id=Number(id); if(!id) return;
+  if(!findLead(id)){
+    try{ const row=await ncGet(`${NC}/api/v2/tables/${LEADS_TABLE}/records/${id}`); if(row?.Id&&String(row.ClientId||clientId)===String(clientId)){ leads.unshift(row); } }catch(e){}
+  }
+  if(!findLead(id)||!visible(findLead(id))){ toast('This lead is not in your list','err'); return; }
+  openLead(id);
+}
+function openInbox(leadId){ if(!moduleOn('inbox')){ const l=findLead(leadId); if(l&&waLink(l)) window.open(waLink(l),'_blank'); return; } if(dr&&!dr.dirty) closeDrawer(); go('inbox',{leadId}); }
+function leadAction(l,act){
+  if(dr?.dirty&&!confirm('You have unsaved changes on this lead. Leave without saving?')) return;
+  const e=dr?.draft||active(l), name=nameOf(l), phone=String(l.Phone||'');
+  dr&&(dr.dirty=false);
+  if(act==='inbox') return openInbox(l.Id);
+  closeDrawer();
+  if(act==='trip') go('trips',{open:{name,phone,lead_id:l.Id,route:routeText(e),depart:e.depart||''}});
+  else if(act==='quote') go('quotes',{action:'new'});
+  else if(act==='live') go('live');
+  else if(act==='travellers') go('travellers');
+}
+
+/* ═════════ ⚡ Fast Leads (Settings) ═════════ */
+async function loadFastStatus(){
+  try{ const d=await api(WORKER+'/leads-d1/status');
+    $('fastStatus').innerHTML=d.enabled?(d.ready?'<span class="tag green">On</span>':'<span class="tag amber">Copying leads…</span>'):'<span class="tag gray">Off</span>';
+    $('btnFast').disabled=!!d.enabled||d.available===false; $('btnFast').textContent=d.enabled?'Fast Leads is on':'Switch on Fast Leads';
+  }catch(e){ $('fastStatus').textContent='Not available'; }
+}
+async function enableFast(){
+  if(!confirm('Switch on Fast Leads?\n\nYour leads get a fast copy so this CRM and the inbox load much quicker. It cannot be switched off afterwards.')) return;
+  $('btnFast').disabled=true;
+  try{ await api(WORKER+'/leads-d1/enable',{method:'POST',body:JSON.stringify({confirm:true})}); toast('Fast Leads switched on — the first copy takes a few minutes','ok'); }
+  catch(e){ toast('Could not switch on: '+e.message,'err'); }
+  loadFastStatus();
 }
 
 boot();

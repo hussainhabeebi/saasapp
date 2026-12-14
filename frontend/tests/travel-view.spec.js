@@ -357,31 +357,44 @@ test.describe('travel Today — lazy analytics', () => {
   });
 });
 
-test('💰 Finance: one menu for every money page, joined by a Finance bar', async ({ page }) => {
+test('💰 Finance: one left menu for all accounting — Trip Accounts, Umrah, books and one Settings', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
-  await openTravel(page, { industry: 'travel', ta_enabled: 'Yes', umrah_ops_enabled: 'Yes', umrah_finance_enabled: 'Yes' });
+  await openTravel(page, { industry: 'travel', ta_enabled: 'Yes', umrah_ops_enabled: 'Yes', umrah_finance_enabled: 'Yes', accounting_enabled: 'Yes' });
   const menu = page.locator('#travelNav .dnGroup', { hasText: 'Finance' });
   for (const p of ['tvfinance', 'tvaccounts', 'tvumrahfin', 'accounting']) await expect(menu.locator(`[data-page="${p}"]`)).toHaveCount(1);
-  // Accounting is no longer hidden under More.
   await expect(page.locator('#travelNav .dnGroup', { hasText: 'More' }).locator('[data-page="accounting"]')).toHaveCount(0);
-  // Trip Accounts → the Finance bar links all four, current one highlighted.
+  // Trip Accounts → the Finance menu sits on the left, grouped, the frame beside it.
   await page.evaluate(() => navigate('tvaccounts'));
   const bar = page.locator('#pageTvaccounts #tvFinBar');
   await expect(bar).toBeVisible();
-  await expect(bar.locator('button')).toHaveText(['📊 Reports & P&L', '💼 Trip Accounts', '🕌 Umrah Finance', '📒 Accounting (books)']);
-  await expect(bar.locator('button.on')).toHaveText('💼 Trip Accounts');
-  await expect(page.locator('#tvAccountsFrame')).toBeVisible();
-  // Bar → Accounting (books): the same bar moves with it.
-  await bar.locator('text=Accounting (books)').click();
-  await expect(page.locator('#pageAccounting #tvFinBar button.on')).toHaveText('📒 Accounting (books)');
-  // Bar → Umrah Finance opens Umrah & Visa Ops on its Reports tab.
-  await page.locator('#tvFinBar >> text=Umrah Finance').click();
-  await expect(page.locator('#pageTvumrahops #tvFinBar button.on')).toHaveText('🕌 Umrah Finance');
-  await expect(page.locator('#tvUmrahOpsFrame')).toHaveAttribute('src', /tab=reports/);
-  // Bar → Reports & P&L (Travel Agency → Finance).
-  await page.locator('#tvFinBar >> text=Reports & P&L').click();
-  await expect(page.locator('#pageAgency #tvFinBar button.on')).toHaveText('📊 Reports & P&L');
-  // Umrah & Visa Ops itself (Operations) has no Finance bar.
+  await expect(bar.locator('.tv-fin-g')).toHaveText(['Trips', 'Umrah', 'Books', 'Settings']);
+  await expect(bar.locator('button.on .t')).toHaveText('Trip money');
+  const [mb, fb] = await Promise.all([bar.boundingBox(), page.locator('#tvAccountsFrame').boundingBox()]);
+  expect(mb.x + mb.width).toBeLessThanOrEqual(fb.x + 1); // menu left of the page
+  await expect(page.locator('#tvAccountsFrame')).toHaveAttribute('src', /fin=1/);
+  // One Settings group for everything.
+  const st = bar.locator('.tv-fin-g', { hasText: 'Settings' });
+  await expect(st).toHaveCount(1);
+  for (const t of ['Country, currency & tax', 'Trip money rules', 'Books & accounts', 'Umrah → books link']) await expect(bar.locator('button .t', { hasText: t })).toHaveCount(1);
+  // Menu → Books & accounts (Accounting settings): the books open on Settings, own bar hidden.
+  await bar.locator('button', { hasText: 'Books & accounts' }).click();
+  await expect(page.locator('#accountingFrame')).toHaveAttribute('src', /fin=1&tab=settings/);
+  await expect(page.locator('#pageAccounting #tvFinBar button.on .t')).toHaveText('Books & accounts');
+  // Menu → Umrah invoices opens Umrah & Visa Ops in finance mode on that tab.
+  await page.locator('#tvFinBar button', { hasText: 'Umrah invoices' }).click();
+  await expect(page.locator('#pageTvumrahops #tvFinBar button.on .t')).toHaveText('Umrah invoices');
+  await expect(page.locator('#tvUmrahOpsFrame')).toHaveAttribute('src', /tab=invoices&fin=1/);
+  // Menu → Reports & P&L (Travel Agency → Finance).
+  await page.locator('#tvFinBar button', { hasText: 'Reports & P&L' }).click();
+  await expect(page.locator('#pageAgency #tvFinBar button.on .t')).toHaveText('Reports & P&L');
+  // A page inside reports where it is: the menu follows, and lists only what the role may open.
+  await page.route('**/travel-accounts.html*', r => r.fulfill({ contentType: 'text/html', body: '<!doctype html><p>stub</p>' }));
+  await page.evaluate(() => { const f = document.getElementById('tvAccountsFrame'); f.removeAttribute('src'); navigate('tvaccounts'); });
+  await expect(page.locator('#tvAccountsFrame')).toHaveAttribute('src', /travel-accounts/);
+  await page.evaluate(() => window.postMessage({ type: 'fin:at', page: 'tvaccounts', tab: 'suppliers', tabs: ['overview', 'trips', 'suppliers'], approvals: 3 }, '*'));
+  await expect(page.locator('#pageTvaccounts #tvFinBar button.on .t')).toHaveText('Suppliers');
+  await expect(page.locator('#tvFinBar button', { hasText: 'Month end' })).toHaveCount(0);
+  // Umrah & Visa Ops itself (Operations) has no Finance menu.
   await page.evaluate(() => navigate('tvumrahops'));
   await expect(page.locator('#tvFinBar')).toHaveCount(0);
   await expect(page.locator('#pageTvumrahops')).not.toHaveClass(/tv-fin-host/);
@@ -392,5 +405,6 @@ test('💰 Finance: Umrah Finance only shows when it is switched on', async ({ p
   await openTravel(page, { industry: 'travel', ta_enabled: 'Yes', umrah_ops_enabled: 'Yes' });
   await expect(page.locator('#travelNav [data-page="tvumrahfin"]')).toHaveCount(0);
   await page.evaluate(() => navigate('tvfinance'));
-  await expect(page.locator('#tvFinBar button')).toHaveText(['📊 Reports & P&L', '💼 Trip Accounts', '📒 Accounting (books)']);
+  await expect(page.locator('#tvFinBar .tv-fin-g')).toHaveText(['Trips', 'Books', 'Settings']);
+  await expect(page.locator('#tvFinBar button', { hasText: 'Umrah' })).toHaveCount(0);
 });

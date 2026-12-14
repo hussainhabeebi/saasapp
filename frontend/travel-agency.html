@@ -786,6 +786,7 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
       <button class="btn btn-primary" id="saveBookingBtn" onclick="saveBooking()">Save</button>
       <span class="save-msg" id="saveBookingMsg"></span>
       <button class="btn btn-secondary" id="bookingMoneyBtn" style="display:none" onclick="taOpenTripMoney()" title="Sales, supplier costs, receipts, profit">💰 Money &amp; profit</button>
+      <button class="btn btn-secondary" id="bookingFileBtn" style="display:none" onclick="tpOpen(_editBookingId)" title="Flights, hotel, transfers and excursions · vouchers · guest link">🧳 Trip file</button>
       <button class="btn btn-secondary" onclick="closeModal('modalBooking')">Cancel</button>
     </div>
   </div>
@@ -4820,7 +4821,10 @@ function renderTaBookings(){
   return `
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;gap:8px;flex-wrap:wrap">
     <div style="font-family:var(--disp);font-size:16px;font-weight:700">🎫 Trips</div>
-    <button class="btn btn-primary btn-sm" onclick="openBookingModal()">+ New Quote</button>
+    <div style="display:flex;gap:6px">
+      ${typeof tpBoard==='function'?'<button class="btn btn-secondary btn-sm" onclick="tpBoard()" title="Services to confirm, starting soon and supplier payments due">🧳 This week</button>':''}
+      <button class="btn btn-primary btn-sm" onclick="openBookingModal()">+ New Quote</button>
+    </div>
   </div>
   <div class="ta-trip-pipe">
     ${TA_TRIP_STATUSES.map(([s,l,bg,col])=>`
@@ -4862,6 +4866,7 @@ function renderBookingRow(b){
     st==='requested'?`<button class="ta-ta" onclick="event.stopPropagation();taSetTripStatus('${id}','contacted')">✓ Contacted</button>`:'',
     taTripIsRequest(b)?`<button class="ta-ta" onclick="event.stopPropagation();taBuildTripItinerary('${id}')">🗺️ Itinerary</button>`:'',
     taTripIsRequest(b)?`<button class="ta-ta" onclick="event.stopPropagation();openBookingModal('${id}','quote')">💰 Quote</button>`:'',
+    !taTripIsRequest(b)&&st!=='cancelled'&&typeof tpOpen==='function'?`<button class="ta-ta" onclick="event.stopPropagation();tpOpen('${id}')">🧳 Trip file</button>`:'',
   ].filter(Boolean).join('');
   return `
   <div class="booking-row${late?' late':''}" data-id="${id}" onclick="openBookingModal('${id}')">
@@ -4910,6 +4915,21 @@ async function taApplyTripStatus(b,status,extra={}){
   await taUpdate('bookings',b.Id,body);
   const stage=TA_TRIP_LEAD_STAGE[status];
   if(b.lead_id&&stage&&taTripStatus(b)!==status) await patchLead(b.lead_id,{Stage:stage}).catch(()=>{});
+  if(TA_BOOKS_LIVE.includes(status)&&!TA_BOOKS_LIVE.includes(taTripStatus(b))) taTripConfirmedBooks({...b,...body});
+}
+// ✅ A trip just confirmed (or an advance paid): the Trip file's services — or the quoted price — go to
+// Trip Accounts and the invoice number is issued (cloudflare-worker/trip-file.js). Travel agencies only;
+// runs in the background and only speaks when something was posted or needs a person.
+const TA_BOOKS_LIVE=['advance_paid','confirmed','completed'];
+async function taTripConfirmedBooks(row){
+  try{
+    const r=await fetch(`${WORKER_BASE}/trip-file/confirmed`,{method:'POST',headers:{...ncAuthHeaders(),'Content-Type':'application/json'},body:JSON.stringify({trip_id:Number(row.Id), trip_row:row})});
+    if(!r.ok) return; const d=await r.json().catch(()=>({})); if(d.skipped) return;
+    const bits=[]; if(d.invoice_no) bits.push(`invoice ${d.invoice_no}`); if(d.from_quote) bits.push('quoted price in the accounts');
+    if(d.books?.blocked?.length) bits.push(`over ${d.books.blocked[0].agent}'s credit limit — a manager must pass it`);
+    if(d.books?.mode==='manual') bits.push('accounts entered by hand kept');
+    if(bits.length&&window.TK?.toast) TK.toast(`💼 Trip Accounts: ${bits.join(' · ')}`);
+  }catch(e){}
 }
 async function taSetTripStatus(id,status){
   const b=_taBookings.find(x=>String(x.Id)===String(id));
@@ -4937,6 +4957,8 @@ function openBookingModal(id,focus){
   const b=id?(_taBookings.find(x=>String(x.Id)===String(id))||{}):{};
   // 💰 Trip Accounts (travel workspace only): receipts, supplier costs and profit for this trip.
   { const mb=$id('bookingMoneyBtn'); if(mb) mb.style.display=id&&window.parent!==window?'':'none'; }
+  // 🧳 Trip file (trip-file.js): the trip's services, vouchers and guest link.
+  { const fb=$id('bookingFileBtn'); if(fb) fb.style.display=id&&typeof tpOpen==='function'?'':'none'; }
   $id('bookingModalTitle').textContent=id?(taTripIsRequest(b)?'Trip request':'Edit Booking'):'New Quote / Booking';
   $id('bookingClientName').value=b.client_name||''; $id('bookingClientPhone').value=b.client_phone||'';
   $id('bookingPackage').value=b.package_name||''; $id('bookingDep').value=b.departure_date?String(b.departure_date).slice(0,10):'';
@@ -5355,7 +5377,10 @@ function finFiltered(range=finRange(),allLines=false){
 }
 function finExpenses(range=finRange()){
   const [from,to]=range;
-  return (_fin.tf?.expenses||[]).filter(x=>(!from||x.date>=from)&&(!to||x.date<=to));
+  // Trip Accounts' office expenses plus the rest of the same books (general Finance expenses, bills,
+  // payroll…), so this report and Accounting → P&L show the same net profit.
+  const other=(_fin.tf?.other_expenses||[]).map(x=>({...x, category:x.category||'Other', source:'Finance'}));
+  return [...(_fin.tf?.expenses||[]),...other].filter(x=>(!from||x.date>=from)&&(!to||x.date<=to));
 }
 const finN=n=>Math.round(Number(n||0)).toLocaleString();
 const finPct=(p,r)=>r?Math.round(p/r*1000)/10+'%':'—';
@@ -5516,7 +5541,7 @@ function renderTaFinance(){
       ${pl.months.length?`<div class="tbl-wrap fx-tbl"><table id="finPL" class="fx-pl"><thead><tr><th></th>${pl.months.map(m=>`<th class="r">${finMonthName(m)}</th>`).join('')}<th class="r">Total</th></tr></thead><tbody>
       ${pl.rows.map(r=>r.vals?`<tr class="${r.cls||''}"><td style="white-space:pre">${esc(r.label)}</td>${r.vals.map((v,i)=>`<td class="r mono" style="${r.cls==='g'?`color:${v>=0?'#166534':'#991B1B'}`:''}">${r.cls==='p'?(i===r.vals.length-1?finPct(pl.rows.find(x=>x.label==='Gross profit').vals[i],pl.rows.find(x=>x.label==='Total revenue').vals[i]):v+'%'):finN(v)}</td>`).join('')}</tr>`
         :`<tr class="h"><td colspan="${pl.months.length+2}">${esc(r.label)}</td></tr>`).join('')}
-      </tbody></table></div><div class="fx-note">Revenue and costs are counted in the month of ${_fin.dateBy==='booked'?'booking':'travel'}. ${_fin.tf?'Office expenses come from Trip Accounts → Expenses.':'Record office expenses in Trip Accounts → Expenses to see net profit.'}</div>`
+      </tbody></table></div><div class="fx-note">Revenue and costs are counted in the month of ${_fin.dateBy==='booked'?'booking':'travel'}. ${_fin.tf?.books?.currency?`One set of books (${esc(_fin.tf.books.currency)}) for Trip Accounts${_fin.tf.books.umrah?', Umrah':''} and Finance. `:''}${_fin.tf?'Office expenses come from Trip Accounts → Expenses and from Finance.':'Record office expenses in Trip Accounts → Expenses to see net profit.'}</div>`
       :finEmpty()}</div>`;
   } else if(_fin.view==='ledger'){
     const led=[]; for(const e of rows) for(const [ln,pp] of Object.entries(_fin.line?{[_fin.line]:{revenue:e.revenue,cost:e.cost}}:e.parts)) led.push({...e,line:ln,revenue:pp.revenue,cost:pp.cost});
@@ -6396,4 +6421,6 @@ function closeAllModals(){
 }
 init();
 </script>
+<!-- 🧳 Trip file: services timeline, vouchers, guest link (server: cloudflare-worker/trip-file.js) -->
+<script src="trip-file.js?v=2"></script>
 </body></html>

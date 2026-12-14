@@ -78,3 +78,14 @@ test('the switch and the list need an admin session; the status needs a client s
     assert.equal((await call('/accounting/module-status')).status, 401);
   });
 });
+
+test('AI Pro and Enterprise plans include Accounting — on without the admin switch, even if the switch says off', async ()=>{
+  await run({104:{Id:104, client_name:'Pro Travels', plan_tier:'business_intelligence'}, 105:{Id:105, client_name:'Big Co', plan_tier:'marketing_pro'}, 106:{Id:106, client_name:'Starter', plan_tier:'standard'}}, async ({db, call, admin, client})=>{
+    assert.equal((await call('/accounting/module-status', {token:await client(104)})).data.accounting_enabled, 'Yes');
+    assert.equal((await call('/accounting/module-status', {token:await client(105)})).data.accounting_enabled, 'Yes');
+    assert.equal((await call('/accounting/module-status', {token:await client(106)})).data.accounting_enabled, 'No');
+    await call('/admin/accounting-module', {method:'POST', token:admin, body:{client_id:104, enabled:'No'}});
+    assert.equal((await call('/accounting/module-status', {token:await client(104)})).data.accounting_enabled, 'Yes');
+    assert.deepEqual((await call('/admin/accounting-module', {token:admin})).data.included_tiers, ['business_intelligence','marketing_pro']);
+  });
+});
