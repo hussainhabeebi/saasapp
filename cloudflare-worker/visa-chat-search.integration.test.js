@@ -190,7 +190,7 @@ test('Airindia: a package books through its booking link when it has one, else m
 
     // With a booking link: the package details, then a Book Now button that opens the link.
     let phone='+919778400101';
-    await engineHandleAirIndia(env,c,7,state,phone,'','hi','text');
+    await engineHandleAirIndia(env,c,7,state,phone,'','menu','text');
     let r=await engineHandleAirIndia(env,c,7,state,phone,'','TPORTAL:packages:9','text');
     await r.turn.deliver();
     let cta=meta.at(-1).interactive;
@@ -205,7 +205,7 @@ test('Airindia: a package books through its booking link when it has one, else m
 
     // Without a link: ✅ Book Now → the booking details → the team (handover + trip + note).
     phone='+919778400102';
-    await engineHandleAirIndia(env,c,7,state,phone,'','hi','text');
+    await engineHandleAirIndia(env,c,7,state,phone,'','menu','text');
     r=await engineHandleAirIndia(env,c,7,state,phone,'','TPORTAL:packages:10','text');
     const m0=meta.length,c0=chatwoot.length;
     await r.turn.deliver();
@@ -269,7 +269,7 @@ test('Airindia: near keywords, destinations and misspellings find catalogue item
     assert.match(r.turn.text,/^🏝️ \*DESERT SAFARI PREMIUM\*/);
 
     // Clear (even misspelt) matches open the item directly.
-    phone=fresh();await engineHandleAirIndia(env,c,7,state,phone,'','hi','text');
+    phone=fresh();await engineHandleAirIndia(env,c,7,state,phone,'','menu','text');
     r=await engineHandleAirIndia(env,c,7,state,phone,'','Air Tomb Kalba Farm details please','text');
     assert.match(r.turn.text,/^🏝️ \*AIR TOMB KALBA FARM\*/);
     r=await engineHandleAirIndia(env,c,7,state,phone,'','premium dezert safari price?','text');
@@ -322,7 +322,7 @@ test('Airindia: the menu shows the agency\'s WhatsApp Menu rows (Travel Settings
     const state={convId:'81',stage:'new'};
 
     // WhatsApp Menu off → the built-in topics.
-    let r=await engineHandleAirIndia(env,c,7,state,'+919778600001','','hi','text');
+    let r=await engineHandleAirIndia(env,c,7,state,'+919778600001','','menu','text');
     await r.turn.deliver();
     assert.ok(meta.at(-1).interactive.action.sections[0].rows.some(x=>x.id==='AIR:booking'));
 
@@ -330,7 +330,7 @@ test('Airindia: the menu shows the agency\'s WhatsApp Menu rows (Travel Settings
     const cur=await call('/live-travel/whatsapp-menu','GET');
     await call('/live-travel/whatsapp-menu','PUT',{menu:{...cur.menu,enabled:true,button_label:'Our services'}});
     const phone='+919778600002';
-    r=await engineHandleAirIndia(env,c,7,state,phone,'','hi','text');
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','menu','text');
     assert.match(r.turn.text,/^Hi 👋 Welcome to \*Tripcod\*/);
     await r.turn.deliver();
     const list=meta.at(-1).interactive;

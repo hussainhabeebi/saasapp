@@ -118,7 +118,7 @@ test('worker: greeting → Booking → form → portal; short answers; out of sc
     assert.equal(await engineHandleAirIndia(env,{...c,lt_chat_style:''},9,state,phone,'','hi','text'), null, 'off by default');
     assert.equal(await engineHandleAirIndia(env,c,9,state,phone,'','stop','text'), null, 'opt-out keeps its own path');
 
-    let r=await engineHandleAirIndia(env,c,9,state,phone,'','Hi','text');
+    let r=await engineHandleAirIndia(env,c,9,state,phone,'','menu','text');
     assert.equal(r.turn.text, 'Hi 👋 Welcome to *ABC Travels*! How can I help you today?\nTap *Menu* or just type your question.');
     await r.turn.deliver();
     let list=meta.at(-1).interactive;
@@ -171,7 +171,7 @@ test('worker: greeting → Booking → form → portal; short answers; out of sc
     // Outside a booking (the menu): business but unknown → silent + note; personal → silent;
     // unclear → strict: no clarifying question, silent + note.
     const p2='+971500000099';
-    await engineHandleAirIndia(env,c,9,state,p2,'','hi','text');
+    await engineHandleAirIndia(env,c,9,state,p2,'','menu','text');
     aiReply={known:false,answer:'',topic:'night lounge',kind:'business',book:false,agent:false};
     cw=chatwoot.length;
     r=await engineHandleAirIndia(env,c,9,state,p2,'','is the lounge open at night?','text');
@@ -196,14 +196,23 @@ test('worker: greeting → Booking → form → portal; short answers; out of sc
       assert.match(chatwoot.slice(cw).map(x=>x.body).join('\n'), /the bot did not reply/, type);
     }
     assert.equal(prompts.length, nPrompts, 'no AI call for unreadable media');
-    // "heyy" right after the bot sent the farm details: no welcome intro again (silent, team note);
-    // "menu" still opens the menu; a greeting in a brand-new chat still gets the welcome.
-    const ongoing={...state,convId:77,lastMsgAt:new Date().toISOString(),activeHistory:[{role:'user',content:'farm trip'},{role:'assistant',content:'✅ Includes • Farm R • Location: Khorfakkan'}]};
-    cw=chatwoot.length;
-    assert.deepEqual(await engineHandleAirIndia(env,c,9,ongoing,'+971500000123','','heyy','text'), {silent:true,reason:'greeting-ongoing'});
-    assert.match(chatwoot.slice(cw).map(x=>x.body).join('\n'), /did not send the welcome again/);
-    assert.match((await engineHandleAirIndia(env,c,9,ongoing,'+971500000123','','menu','text')).turn.text, /Welcome to/);
-    assert.match((await engineHandleAirIndia(env,c,9,{...state,lastMsgAt:null,activeHistory:[]},'+971500000124','','hi','text')).turn.text, /Welcome to/);
+    // A greeting alone ("Good evening", "heyy" after the farm details) gets no reply — the bot waits.
+    // The next message that gets an answer starts with the greeting back; only once.
+    const g1='+971500000123';
+    assert.deepEqual(await engineHandleAirIndia(env,c,9,{...state,convId:77},g1,'','Good evening','text'), {silent:true,reason:'greeting'});
+    assert.deepEqual(await engineHandleAirIndia(env,c,9,{...state,convId:77},g1,'','heyy','text'), {silent:true,reason:'greeting'});
+    aiReply={known:false,answer:'',topic:'night lounge',kind:'business',book:false,agent:false};
+    assert.deepEqual(await engineHandleAirIndia(env,c,9,{...state,convId:77},g1,'','is the lounge open at night?','text'), {silent:true,reason:'not-in-scope'}, 'unknown: still silent');
+    aiReply={known:true,answer:'Economy fares include *30 kg* checked baggage.',book:false,agent:false};
+    r=await engineHandleAirIndia(env,c,9,{...state,convId:77},g1,'','how much baggage can I take?','text');
+    await r.turn.deliver?.();
+    assert.match(r.turn.text+chatwoot.slice(-3).map(x=>x.body).join('\n'), /Hey 👋 Economy fares include/, 'the answer starts with the greeting back');
+    r=await engineHandleAirIndia(env,c,9,{...state,convId:77},g1,'','and for children?','text');
+    assert.doesNotMatch(r.turn.text, /👋/, 'the greeting goes once');
+    // "menu" still opens the menu, with the greeting back when one is waiting.
+    const g2='+971500000124';
+    await engineHandleAirIndia(env,c,9,state,g2,'','Good evening sir','text');
+    assert.match((await engineHandleAirIndia(env,c,9,state,g2,'','menu','text')).turn.text, /^Good evening 👋 Welcome to/);
     // Once the chat is with the team, nothing from the bot.
     assert.deepEqual(await engineHandleAirIndia(env,c,9,{...state,stage:'human_handover'},phone,'','hi','text'), {silent:true});
     await engineHandleAirIndia(env,c,9,state,phone,'','AIR:book','text');
@@ -286,7 +295,7 @@ test('worker: the Travel Details form uses the inbox\'s WhatsApp credentials and
     const c={Id:11,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',lt_airindia_office_hours:false,chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',
       meta_channel_credentials:JSON.stringify([{inbox_id:'5',waba_id:'WABA9',wa_phone_id:'PHONE9',wa_token:'TOK9'}])};
     const phone='+919778488122',state={convId:'99',stage:'new'};
-    await engineHandleAirIndia(env,c,11,state,phone,'5','hi','text');
+    await engineHandleAirIndia(env,c,11,state,phone,'5','menu','text');
     const r=await engineHandleAirIndia(env,c,11,state,phone,'5','✈️ Book a flight','text');
     await r.turn.deliver();
     assert.equal(r.turn.text, 'Sure 😊 Tap *Book now* and fill in your travel details.');
@@ -301,7 +310,7 @@ test('worker: the Travel Details form uses the inbox\'s WhatsApp credentials and
     assert.equal(body.interactive.action.parameters.flow_cta,'Book now');
     // The form is remembered for this WhatsApp account: the next customer gets it without a new setup.
     const created=calls.filter(x=>x.u.endsWith('/WABA9/flows')).length;
-    await engineHandleAirIndia(env,c,11,state,'+919800000077','5','hi','text');
+    await engineHandleAirIndia(env,c,11,state,'+919800000077','5','menu','text');
     const r2=await engineHandleAirIndia(env,c,11,state,'+919800000077','5','AIR:book','text');
     await r2.turn.deliver();
     assert.equal(calls.filter(x=>x.u.endsWith('/WABA9/flows')).length, created);
@@ -330,6 +339,20 @@ test('catalogue matching: names, keywords, destinations, misspellings; doubtful 
   assert.deepEqual(ask('Dubai'),['1','2','11']);
   assert.equal(airMatchCatalogue(E,'kalbaa').typo,true);
   for(const t of ['hello','I want to book','what is the weather','Air Arabia baggage','package details pls']) assert.equal(airMatchCatalogue(E,t),null,t);
+});
+
+test('the welcome greets back the way the customer greeted', async()=>{
+  const { airWelcomeText, airIsMenuWord } = await import('./airindia-flow.js');
+  const w=t=>airWelcomeText('Tripcod','',t).split(' Welcome')[0];
+  assert.equal(w('Good evening'),'Good evening 👋');
+  assert.equal(w('gud morning sir'),'Good morning 👋');
+  assert.equal(w('Assalamu alaikum'),'Wa alaikum assalam 👋');
+  assert.equal(w('Hello'),'Hello 👋');
+  assert.equal(w('heyy'),'Hey 👋');
+  assert.equal(w('Hi'),'Hi 👋');
+  assert.equal(w(''),'Hi 👋');
+  for(const t of ['good evening sir','Good evening 🙏','hi bro 👋','salam']) assert.equal(airIsMenuWord(t),true,t);
+  for(const t of ['good evening, I need a Dubai visa','hi what is the price']) assert.equal(airIsMenuWord(t),false,t);
 });
 
 test('greetings in an ongoing chat: airIsGreetingOnly / airChatOngoing', async()=>{
@@ -385,7 +408,7 @@ test('typed flight details: brackets, day-only dates, return dates; flight quest
   try{
     const c={Id:12,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',lt_airindia_office_hours:false,lt_airindia_portal_url:'https://b.test/f',chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
     const state={convId:'91',stage:'new'},phone='+971585435377';
-    await engineHandleAirIndia(env,c,12,state,phone,'','hi','text');
+    await engineHandleAirIndia(env,c,12,state,phone,'','menu','text');
     await engineHandleAirIndia(env,c,12,state,phone,'','AIR:book','text');
     // The screenshot's two messages, answered together.
     let r=await engineHandleAirIndia(env,c,12,state,phone,'','AUH to KUT ( Georgia) 25th  and return January 2nd\nHow much is the flight ticket?','text');
@@ -397,7 +420,7 @@ test('typed flight details: brackets, day-only dates, return dates; flight quest
     assert.equal(meta.at(-1).interactive.type,'cta_url');
     // A flight question on its own is answered — never the out-of-scope silence.
     const p2='+971585435378';
-    await engineHandleAirIndia(env,c,12,state,p2,'','hi','text');
+    await engineHandleAirIndia(env,c,12,state,p2,'','menu','text');
     r=await engineHandleAirIndia(env,c,12,state,p2,'','How much is the flight ticket?','text');
     assert.match(r.turn.text,/^Sure ✈️\nWhere from, where to, and on which date\?/);
     // …and the reply to it is read as the details.
@@ -405,7 +428,7 @@ test('typed flight details: brackets, day-only dates, return dates; flight quest
     assert.equal(r.turn.qualAnswers.travel_date,'2026-12-25');
     // A route typed from the menu (not after Book a flight) is read too; a missing date is asked.
     const p3='+971585435379';
-    await engineHandleAirIndia(env,c,12,state,p3,'','hi','text');
+    await engineHandleAirIndia(env,c,12,state,p3,'','menu','text');
     r=await engineHandleAirIndia(env,c,12,state,p3,'','AUH to KUT please','text');
     assert.equal(r.turn.text,"Abu Dhabi (AUH) → KUT, nice 👍\nWhich date are you travelling? (and the return date if it's a round trip 🙂)");
   }finally{ globalThis.fetch=realFetch; }
