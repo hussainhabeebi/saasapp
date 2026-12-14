@@ -58012,7 +58012,9 @@ export default {
       }
       else if(url.pathname.startsWith('/travel-acc/')){
         // 💼 Travel Agency → Accounts: trip money, suppliers, reports, approvals (travel-accounts-routes.js).
-        res=await handleTravelAccounts(request, env, {requireSession, getClient:getClientByIdD1First, json, nccLatest, waSend:uoWaSend, aiExtract:tfChatAiExtract, ...TF_INVOICE_WA_DEPS});
+        res=await handleTravelAccounts(request, env, {requireSession, getClient:getClientByIdD1First, json, nccLatest, waSend:uoWaSend, aiExtract:tfChatAiExtract, ...TF_INVOICE_WA_DEPS,
+          // Finance setup's currency becomes the account's (CRM deal currency, so Umrah and quotes follow).
+          setClientFields:async(e,cid,fields)=>{ await ensureClientColumns(e,Object.keys(fields)); await patchClientFields(e,cid,fields); }});
       }
       else if(url.pathname.startsWith('/trip-file/')){
         // 🧳 Travel Agency → Trips → Trip file: services timeline, vouchers, guest link (trip-file.js).

@@ -16,6 +16,8 @@
    POST /travel-acc/pay-link/secret          new webhook secret (manager)
    POST /travel-acc/pay-webhook?c=&k=        payment provider callback (no session) ── */
 import {m2,day,tfOn,tfEnsureSchema,tfLoadSettings,tfLoad,tfSettings,tfBlockUse,TF_METHODS,TF_EXPENSE_CATS} from './travel-accounts.js';
+import {booksOtherExpenses,booksInfo} from './books-link.js';
+import {umrahAccLink} from './umrah-accounting.js';
 import {tfWallet,tfPlanFor,tfAgentStatement,tfAgentsSummary,tfBlocksSummary,tfBspParse,tfBspRecon,tfCommission,tfExport,tfOwnerSummary,tfExpenseReport} from './travel-accounts-pro.js';
 
 const MAX_FILE=4*1024*1024;
@@ -218,7 +220,11 @@ export async function tfProRoutes(x){
   if(P('finance')&&method==='GET'){
     need('reports'); const data=await load();
     return json({currency, setup_needed:!settings.setup_done, tax:{name:settings.vat_name, country:settings.country}, lines:tfExport('lines',data,settings,{}).filter(l=>l.status==='active'), trips:tfExport('trips',data,settings,{}),
-      expenses:tfExport('expenses',data,settings,{}).filter(x=>x.status==='posted')});
+      expenses:tfExport('expenses',data,settings,{}).filter(x=>x.status==='posted'),
+      // The rest of the business from the same books: general Finance expenses, bills, payroll… — so this
+      // report and Accounting → P&L agree. Trip Accounts' and Umrah's own entries are not repeated.
+      other_expenses:settings.ledger?await booksOtherExpenses(env,cid):[],
+      books:{...(await booksInfo(env,cid)), trips:!!settings.ledger, umrah:(await umrahAccLink(env,cid)).enabled}});
   }
   if(P('owner-summary')&&method==='GET'){ need('reports'); return json({text:tfOwnerSummary(await load(),settings,{currency,agency:c.client_name||c.business_name||'',today})}); }
   if(P('pay-link/secret')&&method==='POST'){

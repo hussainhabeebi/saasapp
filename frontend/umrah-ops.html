@@ -149,11 +149,18 @@ const bkPill=s=>`<span class="pill ${s==='confirmed'?'g':s==='hold'?'a':s==='wai
 const CORE_TABS=[['dashboard','📊 Dashboard'],['departures','🚌 Departures'],['visas','🛂 Visas'],['payments','💳 Payments & Refunds'],['insights','📈 Insights']];
 // 💼 Umrah Finance tabs (umrah-finance-ui.js) appear only while that module is on.
 const allTabs=()=>[...CORE_TABS,...(typeof UF_TABS==='function'?UF_TABS():[]),...(typeof UP_TABS==='function'?UP_TABS():[]),['settings','⚙️ Settings']];
+// 💰 Opened as Umrah Finance in the travel workspace, the one left Finance menu (travel-view.js) is the
+// menu: this bar steps aside ({type:'uo:nav', show:false}) and tab changes are reported (fin:at).
+let FIN_MODE=params.get('fin')==='1';
+function finTell(){ if(FIN_MODE&&window.parent!==window) try{ window.parent.postMessage({type:'fin:at', page:'tvumrahfin', tab:S.tab, tabs:allTabs().filter(([k])=>k!=='settings'||S.can?.settings).map(([k])=>k)},location.origin==='null'?'*':location.origin); }catch(e){} }
 function renderTabs(){
+  finTell();
+  if(FIN_MODE){ $('tabs').style.display='none'; return; }
   $('tabs').style.display='flex';
   $('tabs').innerHTML=allTabs().filter(([k])=>k!=='settings'||S.can.settings).map(([k,l])=>`<button class="tab${S.tab===k?' active':''}" onclick="go('${k}')">${l}</button>`).join('');
 }
 // The dashboard's 💰 Finance bar opens Umrah Finance on its Reports tab ({type:'uo:goto', tab}).
+window.addEventListener('message',e=>{ if(e.origin!==location.origin) return; const d=e.data||{}; if(d.type==='uo:nav'){ FIN_MODE=d.show===false; if(S.settings) renderTabs(); } });
 window.addEventListener('message',e=>{ if(e.origin!==location.origin) return; const d=e.data||{}; if(d.type==='uo:goto'&&typeof d.tab==='string'&&S.settings?.enabled&&allTabs().some(([k])=>k===d.tab)&&S.tab!==d.tab) go(d.tab); });
 function go(tab,opts={}){ S.tab=tab; if(tab==='departures'&&!('depId' in opts)) S.depId=null; if(tab==='agents') UF.agentId=null; if(tab==='suppliers') UF.supId=null; Object.assign(S,opts); renderTabs(); render(); try{ window.scrollTo(0,0); }catch(e){} }
 // ⚡ Slow extras (alerts, Finance cards, trip P&L, cash-up…) render as placeholders, so the page shows

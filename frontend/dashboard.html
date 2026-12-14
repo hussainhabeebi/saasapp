@@ -8750,7 +8750,7 @@ function renderAccounting(){
     return;
   }
   $id('accountingDisabledNote')?.remove(); if(frame) frame.style.display='block';
-  if(frame && !frame.getAttribute('src')) frame.src=`accounting.html?client=${clientId}&token=${encodeURIComponent(sessionToken)}&embed=1`;
+  if(frame && !frame.getAttribute('src')) frame.src=`accounting.html?client=${clientId}&token=${encodeURIComponent(sessionToken)}&embed=1${typeof tvFinFrameParams==='function'?tvFinFrameParams('accounting'):''}`;
 }
 
 // Same pattern as renderB2b above — real-estate.html needs the session token too, for the same
