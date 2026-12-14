@@ -142,8 +142,15 @@ const signed=n=>`<span class="${n<0?'neg':''}">${num(n)}</span>`;
 
 /* ── tabs ── */
 const TABS=[['setup','🧭 Setup',c=>c.settings,true],['overview','🏠 Overview'],['trips','🧳 Trips'],['suppliers','🏨 Suppliers'],['agents','🤝 Agents',c=>c.agents],['expenses','🧾 Expenses',c=>c.expenses],['reports','📊 Reports',c=>c.reports],['cash','💵 Cash book',c=>c.dayclose],['chats','💬 From chats',c=>c.chat_tx],['approvals','✅ Approvals'],['month','📅 Month end',c=>c.reports],['settings','⚙️ Settings',c=>c.settings]];
+// 💰 In the travel workspace (fin=1) the one left Finance menu (travel-view.js) is the only menu: this
+// bar steps aside and every tab change is reported to it (fin:at, with the tabs this role may open).
+const FIN=params.get('fin')==='1';
+const tabsAllowed=()=>TABS.filter(t=>!t[2]||t[2](S.me.can)).map(t=>t[0]);
+function finTell(){ if(FIN&&window.parent!==window) try{ window.parent.postMessage({type:'fin:at', page:'tvaccounts', tab:S.tab, tabs:tabsAllowed(), approvals:S.cache.overview?.approvals||0, chats:S.cache.overview?.chat_pending||0},TK.target()); }catch(e){} }
 function renderTabs(){
   const n=S.cache.overview?.approvals||0, nc=S.cache.overview?.chat_pending||0;
+  finTell();
+  if(FIN){ $('tabs').style.display='none'; return; }
   $('tabs').style.display='flex';
   $('tabs').innerHTML=TABS.filter(t=>(!t[2]||t[2](S.me.can))&&(!t[3]||S.tab===t[0])).map(([k,l])=>`<button class="tab${S.tab===k?' active':''}" onclick="go('${k}')">${l}${k==='approvals'&&n?`<span class="n">${n}</span>`:''}${k==='chats'&&nc?`<span class="n">${nc}</span>`:''}</button>`).join('');
 }
@@ -957,10 +964,12 @@ async function previewSummary(){ try{ const r=await api('GET','/travel-acc/owner
   catch(e){ $('app').innerHTML=TK.state({...TK.errorText(e),action:{label:'Try again',fn:()=>location.reload()}}); return; }
   let skip=false; try{ skip=sessionStorage.getItem('tfSetupSkip:'+clientId)==='1'; }catch(e){}
   if(can('settings')&&(params.get('tab')==='setup'||(S.me.setup_needed&&!skip&&!t))){ S.tab='setup'; pOv.then(o=>{ S.cache.overview=o; S.ov=o; if(S.tab==='setup') renderTabs(); }).catch(()=>{}); }
+  { const pt=params.get('tab'); if(pt&&pt!=='setup'&&tabsAllowed().includes(pt)) S.tab=pt; }
   renderTabs(); await render(); if(t) openTrip(Number(t));
 })();
 // The dashboard's Finance → "Start setup" while this page is already open.
-window.addEventListener('message',e=>{ if(e.origin!==location.origin) return; const d=e.data||{}; if(d.type==='tf:goto'&&d.tab==='setup'&&S.me&&can('settings')){ S.suf=null; go('setup'); } });
+window.addEventListener('message',e=>{ if(e.origin!==location.origin) return; const d=e.data||{}; if(d.type==='tf:goto'&&d.tab==='setup'&&S.me&&can('settings')){ S.suf=null; go('setup'); }
+  if(d.type==='fin:goto'&&d.page==='tvaccounts'&&S.me&&tabsAllowed().includes(d.tab)){ if(d.tab==='setup') S.suf=null; if(S.tab!==d.tab) go(d.tab); else finTell(); } });
 </script>
 </body>
 </html>
