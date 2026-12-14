@@ -240,7 +240,7 @@ async function openTrip(id){
   const lines=k=>T.lines.filter(l=>l.kind===k);
   const nFiles=(ent,id)=>T.files.filter(f=>f.entity===ent&&f.entity_id===id).length;
   const clip=(ent,id)=>can('files')?`<button class="btn sm" onclick="attachFiles('${ent}',${id},${t.trip_id})" aria-label="Attachments" title="Bills, receipts, tickets">📎${nFiles(ent,id)||''}</button>`:'';
-  const lineRow=l=>`<tr class="${l.status==='cancelled'||l.status==='rejected'?'off':''}"><td>${esc(cap(l.product))}${l.mode==='agent'?' <span class="pill m" title="Only the margin is your revenue">agent</span>':''}${l.status==='pending'?' <span class="pill a">waiting approval</span>':''}${l.kind==='cost'&&l.status==='active'&&Number(l.bill_ok)===0?` <span class="pill r" title="The supplier's bill differs from the expected cost">bill ${num(l.amount)} ≠ expected ${num(l.expected)}</span>`:''}${l.bill_no&&Number(l.bill_ok)!==0?' <span class="pill g" title="Supplier bill checked">bill ✓</span>':''}<div class="muted" style="font-size:12px">${[l.kind==='cost'&&l.supplier_id?'<b>'+esc(sup.get(l.supplier_id)||'')+'</b>':'', esc(l.description||''), l.ref?esc(l.ref):'', l.bill_no?'bill '+esc(l.bill_no):'', l.fc_currency?`${esc(l.fc_currency)} ${num(l.fc_amount)} @ ${l.fx_rate}`:'', l.block_id?'from block '+esc((T.blocks.find(b=>b.id===l.block_id)||{}).name||'#'+l.block_id):'', l.due_date?'due '+fdate(l.due_date):'', l.foreign_vat?'Saudi/foreign VAT '+num(l.foreign_vat):''].filter(Boolean).join(' · ')}</div>${l.reason?`<div class="muted" style="font-size:12px">↳ ${esc(l.reason)}</div>`:''}</td>
+  const lineRow=l=>`<tr class="${l.status==='cancelled'||l.status==='rejected'?'off':''}"><td>${esc(cap(l.product))}${l.service_id?' <span class="pill m" title="Kept in step with the Trip file — change it there">🧳 trip file</span>':''}${l.mode==='agent'?' <span class="pill m" title="Only the margin is your revenue">agent</span>':''}${l.status==='pending'?' <span class="pill a">waiting approval</span>':''}${l.kind==='cost'&&l.status==='active'&&Number(l.bill_ok)===0?` <span class="pill r" title="The supplier's bill differs from the expected cost">bill ${num(l.amount)} ≠ expected ${num(l.expected)}</span>`:''}${l.bill_no&&Number(l.bill_ok)!==0?' <span class="pill g" title="Supplier bill checked">bill ✓</span>':''}<div class="muted" style="font-size:12px">${[l.kind==='cost'&&l.supplier_id?'<b>'+esc(sup.get(l.supplier_id)||'')+'</b>':'', esc(l.description||''), l.ref?esc(l.ref):'', l.bill_no?'bill '+esc(l.bill_no):'', l.fc_currency?`${esc(l.fc_currency)} ${num(l.fc_amount)} @ ${l.fx_rate}`:'', l.block_id?'from block '+esc((T.blocks.find(b=>b.id===l.block_id)||{}).name||'#'+l.block_id):'', l.due_date?'due '+fdate(l.due_date):'', l.foreign_vat?'Saudi/foreign VAT '+num(l.foreign_vat):''].filter(Boolean).join(' · ')}</div>${l.reason?`<div class="muted" style="font-size:12px">↳ ${esc(l.reason)}</div>`:''}</td>
     <td class="n">${l.list_amount>l.amount?`<s class="muted">${num(l.list_amount)}</s> `:''}${num(l.amount)}</td><td style="width:1%;white-space:nowrap">${l.kind==='cost'&&l.status==='active'&&!closed&&can('costs')?`<button class="btn sm" onclick="billCheck(${l.id})" aria-label="Supplier bill" title="Enter the supplier's actual bill">🧾</button> `:''}${l.kind==='cost'&&Number(l.bill_ok)===0&&can('approve_bills')?`<button class="btn sm" onclick="billAccept(${l.id})" title="Accept the difference">Accept</button> `:''}${clip('line',l.id)} ${!closed&&can('cancel')&&['active','pending'].includes(l.status)?`<button class="btn sm d" onclick="cancelLine(${l.id})" aria-label="Cancel line">✕</button>`:''}</td></tr>`;
   const moneyRow=m=>`<tr class="${m.status==='cancelled'||m.status==='rejected'?'off':''}"><td><span class="mono">${esc(m.no)}</span> ${m.kind==='refund'?'<span class="pill r">refund</span>':''}${m.status==='pending'?' <span class="pill a">waiting approval</span>':''}${m.bank_line_id?' <span class="pill g" title="Matched to the bank statement">bank ✓</span>':''}<div class="muted" style="font-size:12px">${fdate(m.date)} · ${esc(m.method)}${m.ref?' · '+esc(m.ref):''}${m.note?' · '+esc(m.note):''} · ${esc(m.created_by)}</div>${m.reason?`<div class="muted" style="font-size:12px">↳ ${esc(m.reason)}</div>`:''}</td>
     <td class="n">${m.kind==='refund'?'−':''}${num(m.amount)}</td><td style="width:1%;white-space:nowrap">${m.status==='posted'&&m.kind==='receipt'?`<button class="btn sm" onclick="printReceipt(${m.id})" aria-label="Print receipt">🖨️</button><button class="btn sm" onclick="sendReceiptPdf(${m.id})" aria-label="Receipt PDF to WhatsApp" title="Receipt PDF → WhatsApp">📤</button>`:''} ${clip('money',m.id)}${!closed&&can('cancel')&&['posted','pending'].includes(m.status)?` <button class="btn sm d" onclick="cancelMoney(${m.id})" aria-label="Cancel">✕</button>`:''}</td></tr>`;
@@ -258,7 +258,7 @@ async function openTrip(id){
     <div class="cols">
       <div><h3>Sale</h3><table>${lines('sale').map(lineRow).join('')||'<tr><td class="muted">No sale yet</td></tr>'}</table>
         <h3 style="margin-top:14px">Supplier costs</h3><table>${lines('cost').map(lineRow).join('')||'<tr><td class="muted">No costs yet</td></tr>'}</table></div>
-      <div><h3>Money received</h3><table>${T.money.filter(m=>m.kind!=='supplier_payment').map(moneyRow).join('')||'<tr><td class="muted">Nothing received yet</td></tr>'}</table></div>
+      <div><h3>Money received</h3><table>${T.money.filter(m=>m.kind!=='supplier_payment'&&m.kind!=='supplier_refund').map(moneyRow).join('')||'<tr><td class="muted">Nothing received yet</td></tr>'}</table></div>
     </div>
     ${closed?`<div class="box" style="margin-top:12px">🔒 Closed ${fdt(t.closed_at)} by ${esc(t.closed_by)}. Nothing can be added or changed.</div>`:`
     <div class="box" style="margin-top:14px"><div class="row" style="margin-bottom:10px"><b>Add</b><span class="seg" id="addSeg">${[['sale','Sale',can('sale_lines')],['cost','Supplier cost',can('costs')],['receipt','Receipt',can('receipts')],['refund','Refund',can('refunds')]].filter(x=>x[2]).map(([k,l],i)=>`<button type="button" data-k="${k}" class="${i?'':'on'}" onclick="addKind('${k}')">${l}</button>`).join('')}</span></div><div id="addForm"></div></div>`}
@@ -535,7 +535,7 @@ async function openSupplier(id){
     ${d.open.length?`<h3>Open bills (oldest due first)</h3><table>${d.open.map(b=>`<tr ${b.trip_id?`class="click" onclick="closeModal();openTrip(${b.trip_id})"`:''}><td>${esc(b.text)}${b.ref?' · '+esc(b.ref):''}</td><td>${b.due?(b.due<today()?'<span class="pill r">overdue</span> ':'')+fdate(b.due):''}</td><td class="n">${num(b.open)}</td></tr>`).join('')}</table>`:''}
     ${can('supplier_payments')?`<div class="box" style="margin-top:12px"><b>Pay this supplier</b><div class="fg" style="margin-top:8px"><label class="f">Amount<input id="pAmt" type="number" step="0.01" min="0" value="${d.balance>0?d.balance:''}"></label><label class="f">Method<select id="pMethod">${S.me.methods.map(m=>`<option ${m==='Bank transfer'?'selected':''}>${m}</option>`).join('')}</select></label><label class="f">Date<input id="pDate" type="date" value="${today()}" max="${today()}"></label><label class="f">Ref<input id="pRef"></label>
       ${d.supplier.currency?`<label class="f">Paid in ${esc(d.supplier.currency)}<input id="pFcAmt" type="number" step="0.01" min="0" placeholder="${esc(d.supplier.currency)} amount"></label><label class="f">Rate today (1 ${esc(d.supplier.currency)} = ? ${esc(cur())})<input id="pFx" type="number" step="0.0001" min="0" oninput="if($('pFcAmt').value)$('pAmt').value=(Number($('pFcAmt').value)*Number(this.value)).toFixed(2)"></label>`:''}
-      ${(S.blocks||[]).some(b=>b.supplier_id===id&&b.status==='open')?`<label class="f">Advance for block<select id="pBlock"><option value="">—</option>${S.blocks.filter(b=>b.supplier_id===id&&b.status==='open').map(b=>`<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select></label>`:''}</div><div class="row" style="margin-top:8px"><span class="err" id="pErr"></span><span class="sp"></span><button class="btn p" onclick="paySupplier(${id})">Record payment</button></div></div>`:''}
+      ${(S.blocks||[]).some(b=>b.supplier_id===id&&b.status==='open')?`<label class="f">Advance for block<select id="pBlock"><option value="">—</option>${S.blocks.filter(b=>b.supplier_id===id&&b.status==='open').map(b=>`<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select></label>`:''}</div><div class="row" style="margin-top:8px"><span class="err" id="pErr"></span><span class="sp"></span><button class="btn" onclick="refundSupplier(${id})" title="The supplier paid money back (cancellation, overpayment)">↩️ Refund received</button><button class="btn p" onclick="paySupplier(${id})">Record payment</button></div></div>`:''}
     <details><summary>Statement</summary><div class="tw">${stmt}</div></details></div>
     <div class="mf">${can('suppliers')?`<button class="btn" onclick='editSupplier(${JSON.stringify(d.detail).replace(/'/g,"&#39;")})'>Edit</button>`:''}<button class="btn" onclick='printDoc(${JSON.stringify("Supplier statement — "+d.supplier.name).replace(/'/g,"&#39;")},${JSON.stringify(stmt).replace(/'/g,"&#39;")})'>🖨️ Statement</button><button class="btn" onclick='sendPdf(${JSON.stringify("Supplier statement — "+d.supplier.name).replace(/'/g,"&#39;")},${JSON.stringify(stmt).replace(/'/g,"&#39;")},${JSON.stringify({name:d.supplier.name,phone:d.supplier.phone||d.detail?.phone||''}).replace(/'/g,"&#39;")})'>📤 PDF → WhatsApp</button></div>`);
 }
@@ -543,6 +543,12 @@ async function paySupplier(id,force){
   const fcAmt=v('pFcAmt');
   try{ const r=await api('POST','/travel-acc/money',{kind:'supplier_payment',supplier_id:id,amount:v('pAmt'),method:v('pMethod'),date:v('pDate'),ref:v('pRef'),fc_currency:fcAmt?S.supCur:'',fc_amount:fcAmt,fx_rate:v('pFx'),block_id:v('pBlock'),force:!!force}); toast(r.message||`${r.no} saved`); S.cache={}; openSupplier(id); }
   catch(e){ if(e.data?.code==='bill_diff'&&!force&&confirm(e.message+'\n\nPay anyway?')) return paySupplier(id,true); $('pErr').textContent=e.message; }
+}
+
+async function refundSupplier(id){
+  if(!(Number(v('pAmt'))>0)) return $('pErr').textContent='Enter the amount the supplier paid back.';
+  try{ const r=await api('POST','/travel-acc/money',{kind:'supplier_refund',supplier_id:id,amount:v('pAmt'),method:v('pMethod'),date:v('pDate'),ref:v('pRef'),note:'Refund from supplier'}); toast(`${r.no} — refund recorded`); S.cache={}; openSupplier(id); }
+  catch(e){ $('pErr').textContent=e.message; }
 }
 
 /* ── 🤝 B2B agents ── */
@@ -798,19 +804,23 @@ async function vSetup(){
 }
 function suCountry(k,quiet){
   const P=S.su.presets[k]; if(!P) return; const f=S.suf;
+  if(!quiet) f.caDirty=true;
   Object.assign(f,{country:k, currency:P.currency||f.currency, fy:P.fy, tax_name:P.tax, tax_rate:P.rate, tax_on:P.on, per:Object.keys(P.rules).length>0, rules:JSON.parse(JSON.stringify(P.rules))});
   if(!quiet) $('app').innerHTML=suHtml();
 }
-function suSet(k,v){ S.suf[k]=v; if(['per','tax_on','coa','country'].includes(k)) $('app').innerHTML=suHtml(); }
-function suRule(p,k,v){ const r=S.suf.rules[p]||(S.suf.rules[p]={rate:S.suf.tax_rate,on:S.suf.tax_on}); r[k]=k==='rate'?Number(v)||0:v; }
+function suSet(k,v){ S.suf[k]=v; if(['tax_rate','tax_on','per','country'].includes(k)) S.suf.caDirty=true; if(['per','tax_on','coa','country'].includes(k)) $('app').innerHTML=suHtml(); }
+// One rule per line of business and per way of selling: our own sale (principal) or on commission (agent).
+const suGet=(p,m)=>{ const f=S.suf; return f.rules[p+':'+m]||f.rules[p]||{rate:f.tax_rate,on:f.tax_on}; };
+function suRule(p,k,v,m='principal'){ const key=p+':'+m; const r=S.suf.rules[key]||(S.suf.rules[key]={...suGet(p,m)}); r[k]=k==='rate'?Number(v)||0:v; S.suf.caDirty=true; }
 function suHtml(){
   const d=S.su, P=d.presets, f=S.suf, p=P[f.country]||P.XX, book=d.book, first=!d.settings.setup_done;
   const locked=book.journals>0;
   const curs=[...new Set([f.currency,...d.currencies].filter(Boolean))];
   const prods=d.products.map(k=>[k,SU_PROD[k]||cap(k)]);
-  const rules=prods.map(([k,l])=>{ const r=f.rules[k]||{rate:f.tax_rate,on:f.tax_on};
-    return `<tr><td>${l}</td><td><input type="number" min="0" max="50" step="0.01" value="${r.rate}" style="width:80px" data-surate="${k}" onchange="suRule('${k}','rate',this.value)"></td>
-      <td><select data-suon="${k}" onchange="suRule('${k}','on',this.value)">${Object.entries(SU_ON).map(([o,ol])=>`<option value="${o}" ${r.on===o?'selected':''}>${ol}</option>`).join('')}</select></td></tr>`; }).join('');
+  const cell=(k,m)=>{ const r=suGet(k,m); return `<td><input type="number" min="0" max="50" step="0.01" value="${r.rate}" style="width:70px" data-surate="${k}${m==='agent'?':agent':''}" onchange="suRule('${k}','rate',this.value,'${m}')">
+      <select data-suon="${k}${m==='agent'?':agent':''}" onchange="suRule('${k}','on',this.value,'${m}')">${Object.entries(SU_ON).map(([o,ol])=>`<option value="${o}" ${r.on===o?'selected':''}>${ol}</option>`).join('')}</select></td>`; };
+  const rules=prods.map(([k,l])=>`<tr><td>${l}</td>${cell(k,'principal')}${cell(k,'agent')}</tr>`).join('');
+  const ca=d.settings.tax_confirmed;
   const regLabel=p.reg||'Tax registration no.';
   return `<div class="su">
   <h2>🧭 ${first?'Set up Finance':'Finance setup'}</h2>
@@ -830,10 +840,13 @@ function suHtml(){
       <label class="f">${esc(regLabel)}<input id="suReg" value="${esc(f.reg)}" placeholder="${f.country==='IN'?'e.g. 32ABCDE1234F1Z5':''}" onchange="suSet('reg',this.value)"></label>
       ${f.country==='IN'?`<label class="f">State code (place of supply)<input id="suState" maxlength="2" value="${esc(f.state||String(f.reg||'').slice(0,2))}" placeholder="32 = Kerala" onchange="suSet('state',this.value)"></label>`:''}</div>
     <label class="f chk" style="margin-top:10px"><input type="checkbox" id="suPer" ${f.per?'checked':''} onchange="suSet('per',this.checked)"> Different rate for each line of business${f.country==='IN'?' (needed for GST)':''}</label>
-    ${f.per?`<div class="tw" style="margin-top:8px"><table class="su-rules"><tr><th>Line of business</th><th>Rate %</th><th>Charged on</th></tr>${rules}</table></div>`
+    ${f.per?`<div class="tw" style="margin-top:8px"><table class="su-rules"><tr><th>Line of business</th><th>Our own sale (principal)</th><th>On commission (agent)</th></tr>${rules}</table></div>`
     :`<div class="fg" style="margin-top:8px"><label class="f">Rate %<input id="suRate" type="number" min="0" max="50" step="0.01" value="${f.tax_rate}" onchange="suSet('tax_rate',Number(this.value)||0)"></label>
       <label class="f">Charged on<select id="suOn" onchange="suSet('tax_on',this.value)">${Object.entries(SU_ON).map(([o,ol])=>`<option value="${o}" ${f.tax_on===o?'selected':''}>${ol}</option>`).join('')}</select></label></div>`}
-    <div class="help"><b>Full price</b>: your selling price includes the tax (packages you sell as principal). <b>Our margin</b>: tax only on your commission / service fee (tickets and hotels you book as an agent). These are common starting points, not tax advice — confirm with your accountant.</div></div></div>
+    <div class="help"><b>Full price</b>: your selling price includes the tax (packages you sell as principal). <b>Our margin</b>: tax only on your commission / service fee (tickets and hotels you book as an agent). These are common starting points, not tax advice — confirm with your accountant.</div>
+    <div class="su-note" style="margin-top:10px">${ca&&!f.caDirty?`✅ Confirmed by <b>${esc(ca.by)}</b> on ${fdate(ca.at)}${ca.note?' — '+esc(ca.note):''}. Changing a rule asks for a new confirmation.`:'⚠️ Not yet confirmed by your CA / tax adviser. Each trip line (flight, hotel, houseboat…) is taxed by the row above for how it was sold.'}</div>
+    <div class="fg" style="margin-top:6px"><label class="f">Checked by (CA / tax adviser)<input id="suCaBy" value="${esc(f.ca_by||'')}" placeholder="e.g. CA Anil Kumar, M.No. 212345" oninput="S.suf.ca_by=this.value"></label>
+      <label class="f">Note (optional)<input id="suCaNote" value="${esc(f.ca_note||'')}" placeholder="e.g. Checked against our GST registration" oninput="S.suf.ca_note=this.value"></label></div></div></div>
 
   <div class="card su-step"><div class="su-n">4</div><div><h3>Chart of accounts</h3>
     <div class="su-cc" style="grid-template-columns:repeat(auto-fill,minmax(240px,1fr))">
@@ -848,7 +861,8 @@ function suHtml(){
 }
 async function suSave(){
   const f=S.suf, b={country:f.country, currency:f.currency, fy_start_month:f.fy, tax_name:f.tax_name, tax_rate:f.tax_rate, tax_on:f.tax_on,
-    tax_rules:f.per?Object.fromEntries((S.su.products||[]).map(k=>[k,f.rules[k]||{rate:f.tax_rate,on:f.tax_on}])):{}, tax_reg_no:f.reg, state_code:f.state, coa:f.coa, ledger:f.ledger};
+    tax_rules:f.per?Object.fromEntries((S.su.products||[]).flatMap(k=>[[k,suGet(k,'principal')],[k+':principal',suGet(k,'principal')],[k+':agent',suGet(k,'agent')]])):{}, tax_reg_no:f.reg, state_code:f.state, coa:f.coa, ledger:f.ledger,
+    tax_confirmed_by:(f.ca_by||'').trim(), tax_confirmed_note:(f.ca_note||'').trim()};
   if(f.country==='IN'&&f.reg&&!/^\d{2}[A-Z0-9]{13}$/i.test(f.reg)) return $('suErr').textContent='A GSTIN has 15 characters, starting with the 2-digit state code.';
   $('suGo').disabled=true;
   try{ const r=await api('POST','/travel-acc/setup',b);
@@ -867,7 +881,8 @@ async function vSettings(){
   const pre={QA:'🇶🇦 Qatar',AE:'🇦🇪 UAE',SA:'🇸🇦 Saudi Arabia',BH:'🇧🇭 Bahrain',OM:'🇴🇲 Oman',KW:'🇰🇼 Kuwait',IN:'🇮🇳 India',XX:'🌍 Other'};
   return `<h2>⚙️ Settings</h2><div class="sub">Only managers see this page.</div>
   <div class="card" id="stSetup" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><span style="font-size:22px">🧭</span><div style="flex:1;min-width:220px"><b>Country, currency, tax &amp; chart of accounts</b>
-    <div class="muted" style="font-size:12.5px">${s.setup_done?`${esc(pre[s.country]||s.country||'—')} · ${esc(d.currency)} · ${esc(s.vat_name)} ${Object.keys(s.tax_rules||{}).length?'by line of business':s.vat_on==='none'?'off':s.vat_rate+'% on '+(s.vat_on==='full'?'full price':'margin')} · ${s.coa==='simple'?'simple':'detailed'} chart${s.tax_reg_no?' · '+esc(s.tax_reg_no):''}`:'Not set up yet — GCC and India ready-made.'}</div></div>
+    <div class="muted" style="font-size:12.5px">${s.setup_done?`${esc(pre[s.country]||s.country||'—')} · ${esc(d.currency)} · ${esc(s.vat_name)} ${Object.keys(s.tax_rules||{}).length?'by line of business':s.vat_on==='none'?'off':s.vat_rate+'% on '+(s.vat_on==='full'?'full price':'margin')} · ${s.coa==='simple'?'simple':'detailed'} chart${s.tax_reg_no?' · '+esc(s.tax_reg_no):''}`:'Not set up yet — GCC and India ready-made.'}</div>
+    <div style="font-size:12.5px;margin-top:3px">${s.tax_confirmed?`✅ Tax rules confirmed by ${esc(s.tax_confirmed.by)} on ${fdate(s.tax_confirmed.at)}`:'<span style="color:#92400E">⚠️ Tax rules not yet confirmed by your CA (setup, step 3)</span>'}</div></div>
     <button class="btn ${s.setup_done?'':'p'}" onclick="S.suf=null;go('setup')">${s.setup_done?'Run setup again':'Start setup'}</button></div>
   <div class="cols">
   <div class="card"><h3>📒 Books of accounts</h3><label class="f chk"><input type="checkbox" id="stLedger" ${s.ledger?'checked':''}> Post trips to the General Ledger (Accounting) — on by default</label>
@@ -885,7 +900,9 @@ async function vSettings(){
     <label class="f chk" style="margin-top:10px"><input type="checkbox" id="stSup" ${s.supplier_alert.on?'checked':''}> Morning WhatsApp to the manager with supplier payments due</label>
     <div class="fg"><label class="f">Manager's mobile<input id="stSupPh" value="${esc(s.supplier_alert.phone)}"></label><label class="f">Due within (days)<input id="stSupD" type="number" min="0" value="${s.supplier_alert.days}"></label></div></div>
   <div class="card"><h3>✅ Approvals & closing</h3><div class="fg"><label class="f">Discount needing approval (%)<input id="stDisc" type="number" min="0" max="100" value="${s.approvals.discount_pct}"></label><label class="f">Refund over (0 = never)<input id="stRef" type="number" min="0" value="${s.approvals.refund_over}"></label><label class="f">Supplier payment over (0 = never)<input id="stSpay" type="number" min="0" value="${s.approvals.supplier_pay_over}"></label></div>
-    <label class="f chk" style="margin-top:10px"><input type="checkbox" id="stAuto" ${s.auto_close.on?'checked':''}> Close trips automatically when fully paid and suppliers are settled</label><label class="f" style="max-width:220px">Days after return<input id="stAutoD" type="number" min="0" value="${s.auto_close.days}"></label></div>
+    <label class="f chk" style="margin-top:10px"><input type="checkbox" id="stAuto" ${s.auto_close.on?'checked':''}> Close trips automatically when fully paid and suppliers are settled</label><label class="f" style="max-width:220px">Days after return<input id="stAutoD" type="number" min="0" value="${s.auto_close.days}"></label>
+    <label class="f chk" style="margin-top:10px"><input type="checkbox" id="stCreditHard" ${s.agent_credit?.hard?'checked':''}> Stop bookings for a B2B sub-agent over their credit limit</label>
+    <div class="help">Off: a sale over the limit waits for a manager's approval. On: it is refused (a manager can still pass it from the Trip file).</div></div>
   <div class="card"><h3>💹 Profit checks</h3><div class="fg"><label class="f">Minimum margin % (warn below)<input id="stMinM" type="number" min="0" max="100" step="0.5" value="${s.min_margin_pct}"></label>
     <label class="f">Supplier bill may differ by (%)<input id="stTol" type="number" min="0" max="100" step="0.5" value="${s.bill_tolerance_pct}"></label><label class="f">Office expense over (needs approval, 0 = never)<input id="stExpO" type="number" min="0" value="${s.expense_over}"></label></div>
     <div class="help">The minimum margin warns on the trip and in the Trips booking form when a price is too low. A supplier bill further from the expected cost is flagged before payment.</div>
@@ -915,7 +932,7 @@ async function saveSettings(){
     auto_close:{on:$('stAuto').checked, days:Number(v('stAutoD'))||0}, branches:v('stBr').split(',').map(x=>x.trim()).filter(Boolean), roles,
     min_margin_pct:Number(v('stMinM'))||0, bill_tolerance_pct:Number(v('stTol'))||0, expense_over:Number(v('stExpO'))||0,
     commission:{on:$('stComm').checked, pct:Number(v('stCommP'))||0, rates:Object.fromEntries(v('stCommR').split('\n').map(l=>l.split('=').map(x=>x.trim())).filter(([e,r])=>e&&r!==undefined&&r!=='').map(([e,r])=>[e.toLowerCase(),Number(r)]))},
-    plan_reminders:{on:$('stPlanR').checked, before:Number(v('stPlanB'))||0}, pay_link:{template:v('stPayT')}, owner_summary:{on:$('stOwn').checked, phone:v('stOwnPh')}, chat_scan:{on:$('stChat').checked, min_confidence:Number(v('stChatC'))||0.5}};
+    plan_reminders:{on:$('stPlanR').checked, before:Number(v('stPlanB'))||0}, pay_link:{template:v('stPayT')}, owner_summary:{on:$('stOwn').checked, phone:v('stOwnPh')}, chat_scan:{on:$('stChat').checked, min_confidence:Number(v('stChatC'))||0.5}, agent_credit:{hard:$('stCreditHard').checked}};
   try{ const r=await api('POST','/travel-acc/settings',{settings:s}); S.me=await api('GET','/travel-acc/me');
     toast(r.sync?.warnings?.length?r.sync.warnings[0]:r.sync?`Saved — ${r.sync.posted||0} entries posted to the books`:'Saved'); S.cache={}; }
   catch(e){ $('stErr').textContent=e.message; }

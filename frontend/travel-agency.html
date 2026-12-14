@@ -4915,6 +4915,21 @@ async function taApplyTripStatus(b,status,extra={}){
   await taUpdate('bookings',b.Id,body);
   const stage=TA_TRIP_LEAD_STAGE[status];
   if(b.lead_id&&stage&&taTripStatus(b)!==status) await patchLead(b.lead_id,{Stage:stage}).catch(()=>{});
+  if(TA_BOOKS_LIVE.includes(status)&&!TA_BOOKS_LIVE.includes(taTripStatus(b))) taTripConfirmedBooks({...b,...body});
+}
+// ✅ A trip just confirmed (or an advance paid): the Trip file's services — or the quoted price — go to
+// Trip Accounts and the invoice number is issued (cloudflare-worker/trip-file.js). Travel agencies only;
+// runs in the background and only speaks when something was posted or needs a person.
+const TA_BOOKS_LIVE=['advance_paid','confirmed','completed'];
+async function taTripConfirmedBooks(row){
+  try{
+    const r=await fetch(`${WORKER_BASE}/trip-file/confirmed`,{method:'POST',headers:{...ncAuthHeaders(),'Content-Type':'application/json'},body:JSON.stringify({trip_id:Number(row.Id), trip_row:row})});
+    if(!r.ok) return; const d=await r.json().catch(()=>({})); if(d.skipped) return;
+    const bits=[]; if(d.invoice_no) bits.push(`invoice ${d.invoice_no}`); if(d.from_quote) bits.push('quoted price in the accounts');
+    if(d.books?.blocked?.length) bits.push(`over ${d.books.blocked[0].agent}'s credit limit — a manager must pass it`);
+    if(d.books?.mode==='manual') bits.push('accounts entered by hand kept');
+    if(bits.length&&window.TK?.toast) TK.toast(`💼 Trip Accounts: ${bits.join(' · ')}`);
+  }catch(e){}
 }
 async function taSetTripStatus(id,status){
   const b=_taBookings.find(x=>String(x.Id)===String(id));
@@ -6404,5 +6419,5 @@ function closeAllModals(){
 init();
 </script>
 <!-- 🧳 Trip file: services timeline, vouchers, guest link (server: cloudflare-worker/trip-file.js) -->
-<script src="trip-file.js?v=1"></script>
+<script src="trip-file.js?v=2"></script>
 </body></html>
