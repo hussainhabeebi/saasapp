@@ -424,12 +424,15 @@ export function airIsAgentRequest(text){
 }
 
 // ── AI: answer only from the prompt / knowledge base, two lines at most ─────
-export function airBuildAiPrompt({text='', agency='', mainPrompt='', kb='', catalogue='', history=[], langName='English', today=new Date()}={}){
+export function airBuildAiPrompt({text='', agency='', mainPrompt='', kb='', catalogue='', history=[], langName='English', today=new Date(), lastItem=''}={}){
   const system=[
     `You are a friendly staff member of ${agency||'a travel agency'}, chatting with a customer on WhatsApp.`,
     mainPrompt?`## Business instructions\n${clip(mainPrompt,3500)}`:'',
     kb?`## Knowledge base\n${clip(kb,3000)}`:'',
     catalogue?`## Our products (live catalogue — packages, Umrah groups, visas, cars, fares)\n${String(catalogue).replace(/\r/g,'').trim().slice(0,6000)}`:'',
+    // What we sent this customer last: their follow-ups ("the date for the trip", "how much",
+    // "is food included") are about this, the way a person reading the chat would take them.
+    lastItem?`## What we just sent this customer (the conversation is about this)\n${clip(lastItem,2500)}\nRead the customer's latest message as being about THIS item unless they clearly name something else: "the trip", "it", "this", a date or a price they mention all refer to it. Answer from these details only.`:'',
     `Read the customer's latest message together with the recent chat: it may answer something just asked, follow up on a staff message, or be a voice-note transcript with small errors. A staff message is what our team already said — stay consistent with it.
 The customer is using a guided menu to book flights; after your answer they are shown "Book a flight" and "Menu" buttons, so never list options or ask booking questions yourself.
 Decide whether the customer's latest message can be answered from the Business instructions, Knowledge base and Our products above ONLY. A question about anything listed in Our products (a package, visa, Umrah group, car, fare, its price, stay, documents or inclusions) CAN be answered.
@@ -555,7 +558,11 @@ const MATCH_FILLER=new Set(('a an the and or of to in on at for from with by is 
   // Everyday chat words: "I will call back", "in a meeting", "busy now" never name a product,
   // even when an agency typed one of them into a package's keywords ("call us", "meeting point").
   'call calls calling called back later busy meeting now today tomorrow tonight morning evening time free wait waiting reach reached '+
-  'come coming going sure thanks thank thx fine good noted done sorry minute minutes min mins hour hours soon talk speak contact number phone').split(/\s+/));
+  'come coming going sure thanks thank thx fine good noted done sorry minute minutes min mins hour hours soon talk speak contact number phone '+
+  // Dates are not product names: "30 December", "next Friday" never pick "ARMENIA IN DECEMBER".
+  'january february march april may june july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec '+
+  'monday tuesday wednesday thursday friday saturday sunday mon tue tues wed thu thur thurs fri sat sun weekend week weeks month months year years '+
+  'date dates dated next last this coming shows show showing says said mentioned written there here same also only just still').split(/\s+/));
 // A chat reply rather than a product question: "I will call back", "Oru meeting laan", "busy now",
 // "ok", "K", "thanks". The catalogue is never matched against these (the AI reads them instead).
 export function airIsChatReply(text){
@@ -594,9 +601,10 @@ export function airMatchCatalogue(entries, text){
     // Best single name: how much of it was said (a misspelling counts 0.8).
     let termBest=0,anyFuzzy=false;
     for(const tw of terms){
-      let sum=0,hits=0;
-      for(const t of tw){const ws=Math.max(0,...said.map(w=>wordScore(w,t)));if(ws>0){sum+=ws;hits++;}}
-      if(!hits) continue;
+      let sum=0,hits=0,wordHit=false;
+      for(const t of tw){const ws=Math.max(0,...said.map(w=>wordScore(w,t)));if(ws>0){sum+=ws;hits++;if(!/^\d+$/.test(t))wordHit=true;}}
+      // A number alone ("30" in "DUBAI 30 DAYS VISA") never makes an item a candidate.
+      if(!hits||!wordHit) continue;
       // A place / name word of 5+ letters said on its own ("sharjah" in "SALAM AIR SHARJAH",
       // or misspelt: "safri") is enough to be a candidate.
       const longExact=tw.some(t=>t.length>=5&&said.includes(t));
@@ -637,6 +645,9 @@ export function airMatchCatalogue(entries, text){
   if(named.length===1) return {sure:named[0].e};
   return {options:close.slice(0,10).map(x=>x.e),typo:false};
 }
+// A message that points back at what we just sent ("this", "it", "the trip", "same package"): read
+// against that item, never "Which one do you mean?".
+export const AIR_BACK_REF=/\b(?:this|that|it|its|same|the\s+(?:trip|package|tour|farm|offer|visa|stay|place|booking|program(?:me)?|plan|one|date|price|rate))\b/i;
 export function airMatchQuestion(options, typo){
   if(options.length===1) return `Did you mean *${options[0].title}*? 👇`;
   return 'Which one do you mean? 👇';
