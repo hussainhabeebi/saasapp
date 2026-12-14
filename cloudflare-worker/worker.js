@@ -79,7 +79,7 @@ import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource
 import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
 import {MT_MEDIA_TYPES,mtBuildStandardComponents,mtBuildCarouselComponents,mtBuildSendComponents,mtPreviewText,mtTemplateShape,mtMediaKey,mtMediaKeyValid} from './wa-media-templates.js';
 import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
-import {ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep,ldCreateLocal,ldFindLocal,ldOverview,ldGetMany,ldUnsentFor,ldFallbackList, ldIsRefusal, ldQueueRefused, ldReviveFailed, ldClearMisses, ldFindByPhoneTail, ldRemoveLead} from './leads-d1.js';
+import {ldSetMode,ldMode,ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep,ldCreateLocal,ldFindLocal,ldOverview,ldGetMany,ldUnsentFor,ldFallbackList, ldIsRefusal, ldQueueRefused, ldReviveFailed, ldClearMisses, ldFindByPhoneTail, ldRemoveLead} from './leads-d1.js';
 import {plPark,plParkMessage,plDrain,plPendingCount,plPeek} from './pending-leads.js';
 import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLatest} from './nc-read-copy.js';
 import {travelSearch} from './travel-search.js';
@@ -871,6 +871,12 @@ export async function handleAdminLeadsD1Action(request, env){
     const requeued=await ldReviveFailed(env);
     const r=await ldDrain(env, LD_DEPS, {batches:10}).catch(e=>({error:String(e?.message||e)}));
     return json({ok:true, requeued, pushed:r.pushed||0, failed:r.failed||0, note:`${requeued} put back in the queue, ${r.pushed||0} sent to NocoDB`});
+  }
+  // D1 only on/off (Phase 4C). LEADS_D1_ONLY in wrangler.toml, when set, overrides this.
+  if(b.action==='mode'){
+    if(String(env.LEADS_D1_ONLY??'')!=='') return json({error:`Set by LEADS_D1_ONLY=${env.LEADS_D1_ONLY} in wrangler.toml — change it there`}, 409);
+    const mode=await ldSetMode(env, !!b.on);
+    return json({ok:true, mode, note:mode==='off'?'D1 only is OFF — edits NocoDB lacks a column for go to NocoDB again':'D1 only is ON — every lead save stays in D1, NocoDB gets a copy'});
   }
   if(b.action==='clear-misses'){
     const n=await ldClearMisses(env);

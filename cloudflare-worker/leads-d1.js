@@ -72,7 +72,33 @@ let _clients=null, _clientsAt=0;
 let _cols=null, _colsAt=0, _colsLive=false, _colsRetryAt=0;
 let _big=null, _bigAt=0;
 let _dirty=false, _hasLocal=false;
-export function ldResetCaches(){ _revivedAt=Date.now(); _colsRetryAt=0; _colsLive=false; _ready=new WeakMap(); _clients=null; _clientsAt=0; _cols=null; _colsAt=0; _big=null; _bigAt=0; _dirty=false; _hasLocal=false; }
+let _mode=null, _modeAt=0;
+
+// ── D1-only mode (Phase 4C) ──────────────────────────────────────────────────────────────────────
+// 'on' (default): D1 is where leads live. Every edit, delete and new lead of an account on Fast
+// Leads is saved in D1 and copied to NocoDB in the background — NocoDB is never asked first, so its
+// refusals (HTTP 400, ERR_DATABASE_OP_FAILED, a column it lacks) can't fail a save any more. A read
+// D1 can't answer yet still goes to NocoDB (listed in Admin → Fast Leads).
+// 'strict': also those reads are refused (env LEADS_D1_ONLY=1). 'off': the earlier D1-first mode.
+// Admin → Tools → Fast Leads switches on/off (leads_d1_seq 'd1_only'); env LEADS_D1_ONLY wins.
+export async function ldMode(env){
+  const e=String(env?.LEADS_D1_ONLY??'');
+  if(e==='1') return 'strict';
+  if(e==='0') return 'off';
+  if(!env?.DB) return 'off';
+  if(_mode && Date.now()-_modeAt<30000) return _mode;
+  let v=null;
+  try{ v=await env.DB.prepare(`SELECT v FROM leads_d1_seq WHERE k='d1_only'`).first(); }catch(x){}   // no table yet → default
+  _mode=v && Number(v.v)===0?'off':'on'; _modeAt=Date.now();
+  return _mode;
+}
+export async function ldSetMode(env, on){
+  await ldEnsure(env);
+  await env.DB.prepare(`INSERT INTO leads_d1_seq (k, v) VALUES ('d1_only', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`).bind(on?1:0).run();
+  _mode=null;
+  return ldMode(env);
+}
+export function ldResetCaches(){ _mode=null; _modeAt=0; _revivedAt=Date.now(); _colsRetryAt=0; _colsLive=false; _ready=new WeakMap(); _clients=null; _clientsAt=0; _cols=null; _colsAt=0; _big=null; _bigAt=0; _dirty=false; _hasLocal=false; }
 export function ldTakeDirty(){ const d=_dirty; _dirty=false; return d; }
 
 // Columns added after the first release (ALTER fails harmlessly once the column exists).
@@ -496,7 +522,7 @@ async function serveOne(env, deps, pp, cl){
   return res(shape(o, fields, cols));
 }
 
-async function servePatch(env, deps, bodyStr, cl){
+async function servePatch(env, deps, bodyStr, cl, mode='off'){
   let parsed; try{ parsed=JSON.parse(bodyStr||'null'); }catch(e){ pass('body'); }
   const many=Array.isArray(parsed);
   const rows=many?parsed:[parsed];
@@ -510,7 +536,7 @@ async function servePatch(env, deps, bodyStr, cl){
   }
   if(ids.some(id=>!held.has(id) || !(cl.get(held.get(id))?.ready || local.has(id)))) pass('not held');
   // Every lead here created in D1: served even when NocoDB can't give its column list.
-  const cols=await columns(env, deps, {optional:ids.every(id=>local.has(id))});
+  const cols=await columns(env, deps, {optional:mode!=='off' || ids.every(id=>local.has(id))});
   // NocoDB not answering (deps.ncDown): a field its table doesn't have is left out rather than
   // sending the whole edit to a NocoDB that can only fail it — NocoDB itself ignores such a field.
   const down=!!deps.ncDown?.();
@@ -531,7 +557,8 @@ async function servePatch(env, deps, bodyStr, cl){
       // is never handed to NocoDB — that ended in NocoDB's ERR_DATABASE_OP_FAILED on Edit Lead
       // (2026-12-09). A field NocoDB's table lacks is kept here (NocoDB ignores it when the lead is
       // sent); one NocoDB computes itself is dropped.
-      if(local.has(Number(r.Id))){ if(c && (c.computed || c.system)) delete r[k]; continue; }
+      // D1-only: every lead here is D1's — same rule, so no edit is handed to NocoDB to refuse.
+      if(local.has(Number(r.Id)) || mode!=='off'){ if(c && (c.computed || c.system)) delete r[k]; continue; }
       if(!c || c.computed || c.system) pass('field '+k);   // NocoDB decides
     }
   }
@@ -611,6 +638,11 @@ export async function ldServe(env, deps, path, method, bodyStr){
   const pp=ldParsePath(path, deps.leadsTable);
   if(!pp || pp.kind==='other') return null;
   const m=String(method||'GET').toUpperCase();
+  const mode=await ldMode(env);
+  if(mode!=='off' && (m==='POST' || m==='DELETE') && (pp.kind==='records' || pp.kind==='one')){
+    const r=await (m==='POST'?serveCreate(env, bodyStr, await clients(env)):serveDelete(env, deps, pp, bodyStr, await clients(env))).catch(e=>{ console.error('[leads-d1] D1-only', m, e?.message||e); return null; });
+    if(r) return r;
+  }
   if(!(m==='GET' || (m==='PATCH' && pp.kind==='records'))){
     // Not handled in D1 at all (a delete, an add through the passthrough, …): listed with the misses
     // too, so Admin → Fast Leads shows everything that still needs NocoDB. Still goes to NocoDB.
@@ -625,7 +657,7 @@ export async function ldServe(env, deps, path, method, bodyStr){
     if(!_hasLocal) return null;
   }
   const serve=async()=>{
-    if(m==='PATCH') return await servePatch(env, deps, bodyStr, cl);
+    if(m==='PATCH') return await servePatch(env, deps, bodyStr, cl, mode);
     if(pp.kind==='one') return await serveOne(env, deps, pp, cl);
     return await serveList(env, deps, pp, cl, pp.kind==='count');
   };
@@ -652,9 +684,51 @@ export async function ldServe(env, deps, path, method, bodyStr){
     if(!cid) return null;
     const why=String(e.message||'').replace(/\d+/g, '#').slice(0, 120);
     await ldRecordMiss(env, `${m} ${pp.kind}: ${why}`, path).catch(()=>{});
-    if(String(env.LEADS_D1_ONLY||'')==='1') return res({msg:`Leads are served from D1 only; this request isn't supported there yet (${why})`}, 501);
+    if(mode==='strict') return res({msg:`Leads are served from D1 only; this request isn't supported there yet (${why})`}, 501);
     return null;
   }
+}
+
+// D1-only: a new lead (or several) of an account on Fast Leads, made in D1 and queued for NocoDB.
+// Answered as NocoDB would ({Id} / [{Id}]). null → not for D1 (account not copied yet, odd body).
+async function serveCreate(env, bodyStr, cl){
+  let parsed; try{ parsed=JSON.parse(bodyStr||'null'); }catch(e){ return null; }
+  const many=Array.isArray(parsed), rows=(many?parsed:[parsed]).filter(Boolean);
+  if(!rows.length || rows.length>100) return null;
+  if(rows.some(r=>typeof r!=='object' || r.Id || !cl.get(Number(r.ClientId))?.ready)) return null;
+  await ldEnsure(env);
+  const out=[];
+  for(const r of rows) out.push({Id:(await ldCreateLocal(env, r)).Id});
+  const resp=res(many?out:out[0]);
+  resp.headers.set('x-leads-store', 'd1');
+  return resp;
+}
+// D1-only: deleting leads of an account on Fast Leads — gone from D1 at once, NocoDB's copy is
+// deleted in the background (outbox 'delete'). null → not all of them are D1's to delete.
+async function serveDelete(env, deps, pp, bodyStr, cl){
+  let ids;
+  if(pp.kind==='one') ids=[Number(pp.id)];
+  else{ let parsed; try{ parsed=JSON.parse(bodyStr||'null'); }catch(e){ return null; } ids=[].concat(parsed||[]).map(x=>Number(x?.Id)).filter(Boolean); }
+  if(!ids.length || ids.length>100) return null;
+  await ldEnsure(env);
+  const rows=[];
+  for(const part of chunk(ids, 90)) rows.push(...((await env.DB.prepare(`SELECT id, client_id, origin, pushed_at, nc_id FROM leads_d1 WHERE id IN (${part.map(()=>'?').join(',')})`).bind(...part).all()).results||[]));
+  if(rows.length!==new Set(ids).size || rows.some(r=>!(cl.get(Number(r.client_id))?.ready || r.origin==='d1'))) return null;
+  await ldDeleteQueued(env, rows);
+  const out=ids.map(Id=>({Id}));
+  const resp=res(pp.kind==='one'?out[0]:out);
+  resp.headers.set('x-leads-store', 'd1');
+  return resp;
+}
+// Removes leads from D1 and queues NocoDB's copy for deletion (only where NocoDB has one).
+async function ldDeleteQueued(env, rows){
+  const st=[];
+  await deleteLocal(env, rows.map(r=>Number(r.id)));
+  for(const r of rows){
+    const ncId=r.origin!=='d1'?Number(r.id):Number(r.nc_id)||(r.pushed_at?Number(r.id):0);
+    if(ncId) st.push(enqueue(env, Number(r.id), Number(r.client_id), 'delete', {nc_id:ncId}));
+  }
+  for(const part of chunk(st, 80)) await env.DB.batch(part);
 }
 
 // ── mirror what went to NocoDB ───────────────────────────────────────────────────────────────────
@@ -835,7 +909,8 @@ export async function ldDrain(env, deps, {batches=6}={}){
     for(const r of rows){
       const e=byLead.get(r.lead_id)||{id:Number(r.lead_id), cid:Number(r.client_id), ids:[], fields:{}, refresh:false, create:false, tries:0};
       e.ids.push(r.id); e.tries=Math.max(e.tries, Number(r.tries)||0);
-      if(r.op==='patch' || r.op==='create'){
+      if(r.op==='delete'){ let f={}; try{ f=JSON.parse(r.fields_json||'{}'); }catch(x){} e.del=Number(f.nc_id)||Number(r.lead_id); }
+      else if(r.op==='patch' || r.op==='create'){
         let f={}; try{ f=JSON.parse(r.fields_json||'{}'); }catch(x){}
         Object.assign(e.fields, f);
         if(r.op==='patch'){ e.pfields=e.pfields||{}; Object.assign(e.pfields, f); }
@@ -846,9 +921,24 @@ export async function ldDrain(env, deps, {batches=6}={}){
     }
     const leads=[...byLead.values()];
     const done=[], retry=[], bad=[];
+    const mode=await ldMode(env);
+    // Only fields NocoDB's table has (and doesn't compute) are sent: the rest live in D1 only.
+    // Needs NocoDB's live column list; without it the fields go as they are.
+    const cols=await columns(env, deps, {optional:true}).catch(()=>null);
+    if(cols && _colsLive) for(const e of leads){
+      for(const k of Object.keys(e.fields)){ const c=cols.get(k); if(k!=='Id' && k!=='ClientId' && (!c || c.computed || c.system)) delete e.fields[k]; }
+      if(e.pfields) for(const k of Object.keys(e.pfields)){ const c=cols.get(k); if(!c || c.computed || c.system) delete e.pfields[k]; }
+    }
+    // Deletes (D1-only): NocoDB's copy goes; already gone (404) is fine. Nothing else for that lead.
+    for(const e of leads.filter(x=>x.del)){
+      const r=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records`, {method:'DELETE', body:[{Id:e.del}]}).catch(()=>null);
+      if(r?.ok || r?.status===404) e.deleted=true;
+      else { e.err=r?`NocoDB ${r.status}`:'network'; retry.push(e); }
+    }
+    for(const e of leads) if(e.del){ e.create=false; e.fields={}; e.refresh=false; }
     // Leads created in D1: NocoDB gets the same lead, same Id (its backup copy), with every edit
     // made since folded in. Never a second lead for a customer NocoDB already has.
-    for(const e of leads.filter(x=>x.create)){
+    for(const e of leads.filter(x=>x.create && !x.del)){
       const r=await ldPushCreate(env, deps, e).catch(x=>({err:String(x?.message||x)}));
       if(r.ok){ e.pushed=true; e.ncId=r.ncId||e.id; }
       else if(r.retry){ e.err=r.err; retry.push(e); }
@@ -857,11 +947,11 @@ export async function ldDrain(env, deps, {batches=6}={}){
     // Edits of a D1-created lead whose create hasn't reached NocoDB (it failed, or is waiting):
     // they wait too — sent as a PATCH, NocoDB's 404 would read as "lead deleted".
     const unsent=new Set();
-    for(const part of chunk(leads.filter(e=>!e.create).map(e=>e.id), 90)){
+    for(const part of chunk(leads.filter(e=>!e.create && !e.del).map(e=>e.id), 90)){
       const rs=await env.DB.prepare(`SELECT id FROM leads_d1 WHERE id IN (${part.map(()=>'?').join(',')}) AND origin='d1' AND pushed_at IS NULL`).bind(...part).all();
       for(const r of rs.results||[]) unsent.add(Number(r.id));
     }
-    for(const e of leads) if(!e.create && unsent.has(e.id)){ e.err='waiting for the lead to reach NocoDB'; retry.push(e); }
+    for(const e of leads) if(!e.create && !e.del && unsent.has(e.id)){ e.err='waiting for the lead to reach NocoDB'; retry.push(e); }
     const patches=leads.filter(e=>!e.create && !unsent.has(e.id) && Object.keys(e.fields).length);
     // A lead created in D1 that NocoDB filed under its own Id: the edit goes to that Id.
     const ncOf=await ldNcIdsOf(env, patches.map(e=>e.id));
@@ -888,6 +978,7 @@ export async function ldDrain(env, deps, {batches=6}={}){
     }
     for(const e of leads){
       if(retry.includes(e) || bad.includes(e)) continue;
+      if(e.del){ done.push(e); continue; }
       if(e.gone){
         // A lead created in D1 is D1's own: NocoDB not having it (any more) never deletes it here.
         const own=await env.DB.prepare(`SELECT 1 AS x FROM leads_d1 WHERE id=? AND origin='d1'`).bind(e.id).first().catch(()=>null);
@@ -926,7 +1017,8 @@ export async function ldDrain(env, deps, {batches=6}={}){
       console.error('[leads-d1] NocoDB refused lead', e.id, e.err);
       if(!e.create){
         await deps.report?.(env, 'NocoDB refused a lead edit — it was not saved there', new Error(e.err||'refused'), {leadId:e.id, clientId:e.cid}).catch?.(()=>{});
-        await refreshFromNoco(env, deps, e.id).catch(()=>{});
+        // D1-only: D1 holds the real lead — it keeps the edit; only NocoDB's copy lags.
+        if(mode==='off') await refreshFromNoco(env, deps, e.id).catch(()=>{});
       }
     }
     // Gave up after MAX_TRIES (NocoDB's database kept failing): tell the team, D1 keeps the edit.
@@ -999,9 +1091,15 @@ export async function ldFindByPhoneTail(env, clientId, phone){
 // must not take it with it).
 export async function ldRemoveLead(env, deps, id, keep=[]){
   await ldEnsure(env);
-  const row=await env.DB.prepare(`SELECT id, origin, pushed_at, nc_id FROM leads_d1 WHERE id=?`).bind(Number(id)).first().catch(()=>null);
+  const row=await env.DB.prepare(`SELECT id, client_id, origin, pushed_at, nc_id FROM leads_d1 WHERE id=?`).bind(Number(id)).first().catch(()=>null);
   const ncId=!row ? Number(id) : row.origin!=='d1' ? Number(id) : Number(row.nc_id)||(row.pushed_at?Number(id):0);
   const keepSet=new Set(keep.map(Number).filter(Boolean));
+  // D1-only: gone from D1 now; NocoDB's copy (unless kept) is deleted in the background.
+  if(row && await ldMode(env)!=='off'){
+    await deleteLocal(env, [Number(id)]);
+    if(ncId && !keepSet.has(ncId)) await env.DB.batch([enqueue(env, Number(id), Number(row.client_id), 'delete', {nc_id:ncId})]);
+    return;
+  }
   if(ncId && !keepSet.has(ncId)){
     const r=await deps.rawFetch(env, `api/v2/tables/${deps.leadsTable}/records`, {method:'DELETE', body:[{Id:ncId}]}).catch(()=>null);
     if(!r || (!r.ok && r.status!==404)) throw new Error(`NocoDB didn't remove lead ${ncId} (${r?r.status:'no answer'}) — tried again next run`);
@@ -1086,7 +1184,8 @@ export async function ldOverview(env, clientIds=[]){
   }
   const why=[...byWhy.values()].sort((a,b)=>b.n-a.n).slice(0, 25);
   const count=k=>accounts.filter(a=>a.state===k).length;
-  return {copied:count('copied'), copying:count('copying'), not_started:count('not started'), accounts, misses, outbox, failed, why, d1_only:String(env.LEADS_D1_ONLY||'')==='1'};
+  const mode=await ldMode(env);
+  return {copied:count('copied'), copying:count('copying'), not_started:count('not started'), accounts, misses, outbox, failed, why, d1_only:mode!=='off', d1_mode:mode, d1_mode_env:String(env.LEADS_D1_ONLY??'')!==''};
 }
 
 // Leads D1 holds, by Id (any client state, any origin) — for screens that only need the lead's own

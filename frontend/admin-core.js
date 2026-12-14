@@ -933,6 +933,9 @@ function renderFastLeads(body, d) {
     </table></div>
     <div class="modal-section-label">Still going to NocoDB (${(d.misses || []).length})</div>
     <p class="muted small">Lead requests D1 can't answer yet, counted since the list was last cleared. Leads can run on D1 only (no NocoDB at all) once this stays empty through a normal day of work. Now: <b id="fl-d1only">${d.d1_only ? 'D1 only is ON' : 'D1 first, NocoDB for these'}</b>.</p>
+    <div class="check-row ${d.d1_only ? 'ok' : 'warn'}" id="fl-mode"><span>${d.d1_only ? '✅' : '⚠️'}</span><div class="check-main"><b>${d.d1_only ? 'Leads: D1 only' : 'Leads: D1 first, NocoDB decides some saves'}</b>
+      <div class="muted small">${d.d1_only ? 'Every edit, delete and new lead of an account on Fast Leads is saved in D1; NocoDB gets a copy in the background and can no longer fail a save. A read D1 can\'t answer yet still asks NocoDB (listed above).' : 'Edits with a field NocoDB doesn\'t have, deletes and adds through the passthrough go to NocoDB first — a NocoDB refusal fails the save.'}${d.d1_mode_env ? ' Set in wrangler.toml (LEADS_D1_ONLY).' : ''}</div></div>
+      ${d.d1_mode_env ? '' : `<button class="btn-mini ${d.d1_only ? '' : 'primary'}" id="fl-mode-btn">${d.d1_only ? 'Switch off' : 'Switch D1 only on'}</button>`}</div>
     ${(d.misses || []).length ? `<div style="overflow:auto"><table class="small" style="width:100%;border-collapse:collapse" id="fl-misses">
       <thead><tr style="text-align:left"><th>What</th><th style="text-align:right">Times</th><th>Last</th><th>Example</th></tr></thead>
       <tbody>${d.misses.map(x => `<tr style="border-top:1px solid var(--line,#e5e7eb)"><td>${escHtml(x.reason)}</td><td style="text-align:right">${num(x.n)}</td><td class="muted">${escHtml(new Date(x.last_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }))}</td><td class="muted" style="word-break:break-all">${escHtml(x.sample || '')}</td></tr>`).join('')}</tbody>
@@ -940,6 +943,13 @@ function renderFastLeads(body, d) {
     <div class="filter-bar" style="margin-top:.4rem"><button class="btn-mini" id="fl-misses-copy">Copy as text</button><button class="btn-mini" id="fl-misses-clear">Clear the list</button></div>` : '<p class="muted small" id="fl-misses-none">Nothing — every lead request since the last clear was answered from D1.</p>'}
     ${(d.failed || []).length ? `<div class="modal-section-label">Latest failed copies to NocoDB</div>${d.failed.map(f => `<div class="check-row fail">${CHECK_ICON.fail}<div class="check-main"><b>Lead ${escHtml(String(f.lead_id))}</b> <span class="check-meta">${escHtml(name(f.client_id))} · ${escHtml(f.op)}</span><div class="muted small">${escHtml(f.last_error || '')}</div></div></div>`).join('')}` : ''}`;
   document.getElementById('fl-reload').addEventListener('click', () => openFastLeadsModal());
+  document.getElementById('fl-mode-btn')?.addEventListener('click', async (ev) => {
+    const on = !d.d1_only;
+    if (!await uiConfirm(on ? 'Switch leads to D1 only? Every save stays in D1 and NocoDB gets a copy in the background.' : 'Switch D1 only off? Saves with a field NocoDB lacks, deletes and passthrough adds go to NocoDB first again — its refusals fail those saves.', { title: 'Leads: D1 only', okLabel: on ? 'Switch on' : 'Switch off', danger: !on })) return;
+    ev.target.disabled = true;
+    try { const r = await adminApi('/admin/leads-d1-action', { method: 'POST', body: { action: 'mode', on } }); showToast(r.note || 'Saved'); openFastLeadsModal(); }
+    catch (e) { showToast(e.message, 'error'); ev.target.disabled = false; }
+  });
   document.getElementById('fl-why-copy')?.addEventListener('click', () => {
     const txt = ['Copies to NocoDB waiting / failed', ...d.why.map(w => `${w.n} ${w.status} ${w.op}: ${w.why} (oldest ${w.oldest})`)].join('\n');
     navigator.clipboard?.writeText(txt).then(() => showToast('Copied'), () => showToast('Copy failed', 'error'));

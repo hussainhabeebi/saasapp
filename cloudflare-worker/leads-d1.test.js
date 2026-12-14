@@ -81,7 +81,7 @@ async function enableReady(cid=7){ await ldEnable(env, cid, 'boss@acme.com'); co
 beforeEach(()=>{
   ldResetCaches(); ldTakeDirty();
   db=new DatabaseSync(':memory:');
-  env={DB:d1(db)};
+  env={DB:d1(db), LEADS_D1_ONLY:'0'};   // the D1-first mode; D1-only is tested in leads-d1-only.test.js
   nc=fakeNoco();
   deps={leadsTable:T, rawFetch:nc.fetch};
 });

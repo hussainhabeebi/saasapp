@@ -85,3 +85,17 @@ slow/down): `patchClientFields`, the dashboard and Admin passthroughs, and any `
 the Clients table (caught in `ncFetch`; `direct:true` is only the copy's own sends). Admin → Clients
 reads the list and single clients from D1. A NocoDB refusal (4xx) is shown and the copy goes back
 to NocoDB's value. Edits made directly in the NocoDB UI reach the copy at the 20-minute sync.
+
+## Leads: D1 only (Phase 4C, on by default)
+
+For every account on Fast Leads, a lead's edits, deletes and new leads (also through the NocoDB
+passthrough) are saved in D1 and copied to NocoDB in the background (`leads_d1_outbox`, ops
+`patch` / `create` / `delete`). NocoDB is never asked first, so its refusals — HTTP 400, a column it
+lacks (e.g. the Chats handover's `HandoverAt`, `SlaAlerted`), `ERR_DATABASE_OP_FAILED` — can't fail
+a save. The copy sends only the fields NocoDB's table has; a refused copy is listed as failed in
+Admin → Tools → Fast Leads and **D1 keeps the edit** (D1 is the real lead).
+
+- Reads D1 can't answer yet still go to NocoDB and are listed under "Still going to NocoDB".
+- Switch: Admin → Tools → Fast Leads → Switch off / on (`leads_d1_seq` key `d1_only`).
+  `LEADS_D1_ONLY` in wrangler.toml overrides it: `0` = off, `1` = strict (those reads are refused too).
+- Accounts not on Fast Leads yet are unchanged (NocoDB first).
