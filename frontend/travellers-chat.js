@@ -58,7 +58,7 @@
     for(const t of d.travellers||[]){
       const r=byId.get(t.id)||{items:[],issues:[]};
       const age=r.age!=null?` · ${r.age}y`:'';
-      h+=`<div class="tv-card"><div class="tv-name"><span>${e(t.name||'Traveller')} <small>${e(REL[t.relation]||t.relation||'')}${age}</small></span>
+      h+=`<div class="tv-card"><div class="tv-name"><span><a href="#" title="Open the profile in 👤 Profiles" onclick="event.preventDefault();TravellersChat.profile(${t.id})">${e(t.name||'Traveller')}</a> <small>${e(REL[t.relation]||t.relation||'')}${age}</small></span>
         <button class="tv-x" title="Remove from this chat (the profile stays in 👤 Profiles)" onclick="TravellersChat.unlink(${t.id})">✕</button></div>
         <div class="tv-chips">${(r.items||[]).map(i=>`<span class="tv-chip ${i.state}" title="${e(i.expiry_date?'Expires '+i.expiry_date:'')}">${ICON[i.state]||''} ${e(i.label)}${STATE[i.state]?' '+STATE[i.state]:''}</span>`).join('')}</div>
         ${(r.issues||[]).map(i=>`<div class="tv-issue ${i.level==='error'?'error':''}">${i.level==='error'?'⛔':'⚠️'} ${e(i.message)}</div>`).join('')}
@@ -130,6 +130,12 @@
 
   window.TravellersChat={
     paint,
+    // 👤 The traveller's profile: in the dashboard, its Profiles tab; on its own, profiles.html.
+    profile:id=>{
+      try{ if(typeof embedded!=='undefined'&&embedded&&typeof toParent==='function'){ toParent('openProfile',{profileId:id}); return; } }catch(_){ }
+      let cid=''; try{ cid=(typeof clientId!=='undefined'&&clientId)||''; }catch(_){ }
+      window.open(`profiles.html?client=${encodeURIComponent(cid)}&profile=${encodeURIComponent(id)}`,'_blank');
+    },
     unlink:id=>{ if(confirm('Remove this traveller from this chat? Their profile stays in 👤 Profiles.')) act('/travellers/unlink',{lead_id:curId(),profile_id:id},'Removed from this chat'); },
     saveCapture:id=>{ const v=document.getElementById('tvCap'+id)?.value; act('/travellers/capture',{id,profile_id:v==='new'?'new':Number(v)},'✓ Saved to the traveller'); },
     dismissCapture:id=>act('/travellers/capture',{id,dismiss:true},'Ignored'),

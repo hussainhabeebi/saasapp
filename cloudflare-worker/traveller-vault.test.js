@@ -247,3 +247,30 @@ test('a traveller removed from a chat stays removed; other accounts are refused'
   const other=setup({industry:'hospitality', ta_enabled:'No'});
   assert.equal((await other.call('GET','/travellers/lead?lead_id=101')).status,403);
 });
+
+test('profile page: the traveller\'s chats with their trips and quotes; link, suggested chats, unlink', async ()=>{
+  const t=setup();
+  t.leads.set(102,{Id:102, ClientId:7, Name:'Sara M', Phone:'+919800000077', Stage:'Quoted'});
+  t.deps.tripsForLeads=async(e,c,cid,ids)=>[{Id:9, lead_id:'101', package_name:'Umrah 14N', status:'quoted', currency:'INR', sell_price:85000, departure_date:addDays(40)}].filter(b=>ids.includes(Number(b.lead_id)));
+  t.deps.quotesForLeads=async(e,cid,ids)=>ids.includes(102)?[{id:3, quote_ref:'Q-3', lead_id:'102', status:'sent', currency:'AED', total_amount:1200}]:[];
+  t.deps.searchLeads=async(e,cid,q)=>[...t.leads.values()].filter(l=>(/\d{5}/.test(q)&&l.Phone.replace(/\D/g,'').includes(q.replace(/\D/g,'')))||l.Name.toLowerCase().includes(q.toLowerCase()));
+  const add=await t.call('POST','/travellers/add',{lead_id:101, first_name:'Fathima', last_name:'Rahman', relation:'spouse', whatsapp:'+919800000077'});
+  const pid=add.body.profile_id;
+  let {body}=await t.call('GET','/travellers/profile?profile_id='+pid);
+  assert.deepEqual(body.leads.map(l=>[l.id,l.name,l.relation]),[[101,'Rashid K','spouse']]);
+  assert.deepEqual(body.trips.map(x=>[x.id,x.lead_id,x.status,x.sell_price]),[[9,101,'quoted',85000]]);
+  assert.deepEqual(body.suggested.map(l=>l.id),[102]);   // a chat on her own number, not linked yet
+  // Find and link a second chat: its quotes come along.
+  assert.deepEqual((await t.call('GET','/travellers/leads?q=Sara')).body.leads.map(l=>l.id),[102]);
+  assert.equal((await t.call('POST','/travellers/link',{lead_id:102, profile_id:pid})).status,200);
+  body=(await t.call('GET','/travellers/profile?profile_id='+pid)).body;
+  assert.deepEqual(body.leads.map(l=>l.id).sort(),[101,102]);
+  assert.deepEqual(body.quotes.map(q=>[q.ref,q.lead_id,q.total]),[['Q-3',102,1200]]);
+  assert.deepEqual(body.suggested,[]);
+  // Unlinked chats stay gone (not offered again either).
+  assert.equal((await t.call('POST','/travellers/unlink',{lead_id:102, profile_id:pid})).status,200);
+  body=(await t.call('GET','/travellers/profile?profile_id='+pid)).body;
+  assert.deepEqual(body.leads.map(l=>l.id),[101]);
+  assert.deepEqual(body.suggested,[]);
+  assert.equal((await t.call('GET','/travellers/profile?profile_id=999')).status,404);
+});

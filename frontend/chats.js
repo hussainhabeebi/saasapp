@@ -94,6 +94,8 @@ window.addEventListener('message', e=>{
   else if(d.type==='openTrip'||d.type==='newTrip'){
     if(typeof tvOpenTrip==='function') tvOpenTrip(d.type==='openTrip'?d.tripId:'', {name:d.name||'', phone:d.phone||'', leadId:d.leadId||''});
   }
+  // Travellers panel → the traveller's 👤 Profile (travel-view.js tvSearchGo opens it inside the Profiles frame).
+  else if(d.type==='openProfile'&&d.profileId){ if(typeof tvSearchGo==='function') tvSearchGo({open:{page:'profiles',kind:'profile',id:d.profileId}}); }
   else if(d.type==='openTravel'){ if(typeof navigate==='function'&&/^tv[a-z]+$/.test(String(d.page||''))) navigate(d.page); }
   else if(d.type==='openLead'){
     const lead=(allLeads||[]).find(l=>String(l.Id)===String(d.leadId));

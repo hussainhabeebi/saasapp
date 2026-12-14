@@ -16017,7 +16017,36 @@ async function tvFetchMedia(url){
   }
   return {mime: mime==='image/jpg'?'image/jpeg':mime, base64:engineArrayBufferToBase64(buf)};
 }
+// 👤 Profile → chats → trips / quotes: the agency's Trips (ta bookings) rows of these leads.
+async function tvTripsForLeads(env, c, cid, ids){
+  const table=taResolveTable(c, 'bookings');
+  if(!table||!/^[A-Za-z0-9_]+$/.test(String(table))) return [];
+  const out=[];
+  for(const id of [...new Set((ids||[]).map(Number).filter(Boolean))].slice(0,20)){
+    const r=await ncFetch(env, `api/v2/tables/${table}/records?where=(client_id,eq,${Number(cid)})~and(lead_id,eq,${id})&limit=50&sort=-CreatedAt`);
+    if(r.ok) out.push(...(((await r.json().catch(()=>({})))?.list)||[]));
+  }
+  return out;
+}
+// …and Live Travel quotes made for them (D1; the table exists once Live Travel has been used).
+async function tvQuotesForLeads(env, cid, ids){
+  const list=[...new Set((ids||[]).map(Number).filter(Boolean))].slice(0,50).map(String);
+  if(!list.length) return [];
+  const {results}=await env.DB.prepare(`SELECT id, quote_ref, lead_id, status, currency, total_amount, valid_until, created_at FROM live_travel_quotes WHERE client_id=? AND lead_id IN (${list.map(()=>'?').join(',')}) ORDER BY id DESC LIMIT 100`)
+    .bind(Number(cid), ...list).all().catch(()=>({results:[]}));
+  return results||[];
+}
+// Leads by name or phone (the Profile page's "Link to a chat" search).
+async function tvSearchLeads(env, cid, q){
+  const s=String(q||'').replace(/[(),~]/g,' ').trim().slice(0,60);
+  if(s.length<2) return [];
+  const d=s.replace(/\D/g,'');
+  const cond=d.length>=5?`(Phone,like,%${d.slice(-9)}%)`:`(Name,like,%${encodeURIComponent(s)}%)`;
+  const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=(ClientId,eq,${Number(cid)})~and${cond}&limit=20&sort=-Id`);
+  return r.ok?(((await r.json().catch(()=>({})))?.list)||[]):[];
+}
 const TV_DEPS={json, requireSession, getClient:getClientByIdD1First, ppEnsureSchema, leadOf:tvLeadOf, leadsByIds:tvLeadsByIds,
+  tripsForLeads:tvTripsForLeads, quotesForLeads:tvQuotesForLeads, searchLeads:tvSearchLeads,
   leadForBody:(env,cid,body)=>engineLeadForChatwootBody(env, cid, body),
   readDoc:uoGeminiRead,
   generate:(env,system,user,{cid}={})=>engineGeminiGenerate(env, system, user, {temperature:0, maxOutputTokens:600, caller:'traveller-suggest', usageClientId:cid}),
