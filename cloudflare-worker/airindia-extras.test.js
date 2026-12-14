@@ -281,7 +281,7 @@ describe('extras: worker', ()=>{
   test('unanswered questions → report; a saved answer is used by the bot next time', async()=>{
     const h=await harness();
     try{
-      await h.say('hi');
+      await h.say('menu');
       h.ai={known:false,answer:'',topic:'Canton fair',kind:'business',book:false,agent:false};
       const r=await engineHandleAirIndia(h.env,h.c,7,h.state,PHONE,'','Do you arrange Canton fair passes?','text');
       assert.equal(r.silent,true);
@@ -335,7 +335,7 @@ describe('extras: worker', ()=>{
   test('an English-typing customer on a Malayalam account stays in English; taps keep the last language', async()=>{
     const h=await harness({client:{language:'ml'}});
     try{
-      await h.say('hello there');
+      await h.say('menu');
       assert.notEqual(h.meta.map(m=>m.body.interactive).filter(Boolean).at(-1).body.text,'[ML] translated');
       await h.say('ഹലോ');
       await h.say('AIR:menu');
@@ -427,7 +427,7 @@ describe('partners & staff: worker', ()=>{
       assert.deepEqual(list.ledger.map(e=>[e.item,e.status,e.review]),[['Visa x2','pending','ok'],['5 tickets','paid','ok']]);
       // Not a partner after all → the bot is back.
       assert.equal((await h.call('/live-travel/airindia/partners','POST',{phone:PHONE,status:'customer'})).status,200);
-      r=await h.say('hi');
+      r=await h.say('menu');
       assert.ok(r.turn,'the bot replies again');
       assert.equal((await (await h.call('/live-travel/airindia/partners')).json()).partners.length,0);
       assert.equal((await h.call('/live-travel/airindia/partners','POST',{phone:'12',status:'partner'})).status,400);

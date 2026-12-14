@@ -79,9 +79,21 @@ export function airBackRows(){
 
 // ── Messages ────────────────────────────────────────────────────────────────
 // Every message reads like a staff member typing on WhatsApp: short, warm, plain words.
-export function airWelcomeText(agency, bot=''){
+// The greeting back, matching what the customer said: "Good evening" → "Good evening 👋",
+// "Assalamu alaikum" → "Wa alaikum assalam 👋", "Hello" → "Hello 👋"; anything else "Hi 👋".
+export function airGreetBack(text=''){
+  const t=String(text||'').toLowerCase();
+  if(/\b(?:as+alam|as+alamu|salam|salaam)\b|السلام/.test(t)) return 'Wa alaikum assalam 👋';
+  const gd=/\bgood\s*(morning|afternoon|evening|night)\b/.exec(t)||/\bgud\s*(morning|afternoon|evening|night)\b/.exec(t);
+  if(gd) return `Good ${gd[1]==='night'?'evening':gd[1]} 👋`;
+  if(/\bnamaste|namaskar/.test(t)) return 'Namaste 🙏';
+  if(/^\s*hel+o+\b/.test(t)) return 'Hello 👋';
+  if(/^\s*hey+\b/.test(t)) return 'Hey 👋';
+  return 'Hi 👋';
+}
+export function airWelcomeText(agency, bot='', said=''){
   const who=bot?`I'm ${bot} from *${agency||'our team'}*.`:`Welcome to *${agency||'our travel team'}*!`;
-  return `Hi 👋 ${who} How can I help you today?\nTap *Menu* or just type your question.`;
+  return `${airGreetBack(said)} ${who} How can I help you today?\nTap *Menu* or just type your question.`;
 }
 export const AIR_BOOKING_TEXT='Sure! What would you like to do? 👇';
 export function airFormInviteText(){
@@ -391,7 +403,8 @@ export function airTapValue(input, {human=true}={}){
   return '';
 }
 export function airIsMenuWord(text){
-  return /^(?:menu|main menu|start|restart|start over|hi+|hii+|hello+|hey+|helo|hai|namaste|salam|assalamu ?alaikum|good (?:morning|afternoon|evening))[\s!.]*$/i.test(String(text||'').trim());
+  // A greeting may end with a polite word or a wave: "good evening sir", "hi bro 👋".
+  return /^(?:menu|main menu|start|restart|start over|(?:hi+|hii+|hello+|hey+|helo|hai|namaste|namaskar|salam|salaam|as+alamu? ?alaikum|as+alam ?alaikum|good ?(?:morning|afternoon|evening|night)|gud ?(?:morning|afternoon|evening|night))(?:[\s,!.]+(?:sir|bro|brother|dear|madam|mam|maam|ji|team|there|all|everyone))?)[\s!.,🙏👋😊🙂]*$/iu.test(String(text||'').trim());
 }
 // A bare greeting ("hi", "heyy", "salam") — not "menu" / "start", which always open the menu.
 export function airIsGreetingOnly(text){

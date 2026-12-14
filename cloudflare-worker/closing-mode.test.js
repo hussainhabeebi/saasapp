@@ -406,7 +406,8 @@ describe('closing mode with D1', ()=>{
   test('payment link: pay intent sends a tracked link; open is recorded; paid → won', async()=>{
     const env=freshEnv();
     env.raw.prepare(`INSERT INTO fp_config VALUES (5, 'rzp_k', 'rzp_s')`).run();
-    await cmSaveSettings(env, 5, {enabled:true, config:{payment_links:true, deposit_pct:20}});
+    // No quiet hours: the unpaid nudge below runs on the real clock (it failed every evening IST).
+    await cmSaveSettings(env, 5, {enabled:true, config:{payment_links:true, deposit_pct:20, quiet_start:0, quiet_end:0}});
     const leads={12:{Id:12, ClientId:5, Name:'Asha', Phone:'919876543210', ConversationID:'96'}};
     const {deps, sent, won}=fakeDeps(leads);
     await cmOnProposal(env, deps, {Id:5}, leads[12], {total:100000, title:'Umrah Premium', currency:'INR'});
