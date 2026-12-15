@@ -12,9 +12,9 @@ const WORKER = 'https://leadvyne-api-proxy.leadvyne.workers.dev';
 const PRESET = { name: 'hot_lead_alert_leadvyne', language: 'en', body: '🔥 Hot lead for you: {{1}} ({{2}}) {{3}}.' };
 const CFG = { enabled: false, template_name: '', template_lang: 'en', notify_owner_too: false, on_hot: true, on_hot_moment: true, on_lead_ad: true, cooldown_hours: 12 };
 
-async function boot(page, { pageId, me = 'boss@x.com', teamWhatsapp = {}, leadgen } = {}) {
+async function boot(page, { pageId, me = 'boss@x.com', teamWhatsapp = {}, leadgen, config, template } = {}) {
   const calls = [];
-  let cfg = { ...CFG };
+  let cfg = { ...CFG, ...(config || {}) };
   let wa = { ...teamWhatsapp };
   await page.route('**/*', async (route) => {
     const req = route.request();
@@ -24,7 +24,7 @@ async function boot(page, { pageId, me = 'boss@x.com', teamWhatsapp = {}, leadge
       const p = new URL(url).pathname;
       const body = req.postData() ? JSON.parse(req.postData()) : null;
       calls.push({ path: p, method: req.method(), body });
-      if (p === '/hot-alerts/config' && req.method() === 'GET') return route.fulfill({ json: { config: cfg, team_whatsapp: wa, preset: PRESET, log: [] } });
+      if (p === '/hot-alerts/config' && req.method() === 'GET') return route.fulfill({ json: { config: cfg, ...(template ? { template: typeof template === 'function' ? template(p, url) : template } : {}), team_whatsapp: wa, preset: PRESET, log: [] } });
       if (p === '/hot-alerts/config') { cfg = { ...cfg, ...body }; return route.fulfill({ json: { ok: true, config: cfg } }); }
       if (p === '/hot-alerts/template-preset') return route.fulfill({ json: { ok: true, name: PRESET.name, language: 'en', status: 'PENDING' } });
       if (p === '/team/whatsapp') { wa = { ...wa, [body.email]: body.phone.replace(/\D/g, '') }; return route.fulfill({ json: { ok: true, team_whatsapp: wa } }); }
@@ -59,12 +59,55 @@ test('owner turns alerts on, creates the template and sees who is missing a numb
 
   await card.getByRole('button', { name: '✨ Create ready-made template' }).click();
   await expect(card.locator('#haTemplate')).toHaveValue('hot_lead_alert_leadvyne');
-  await card.locator('#haEnabled').check();
+  await card.locator('#haToggleWrap').click();
+  await expect(card.locator('#haToggleMsg')).toHaveText('✓ Alerts turned on');
+  await expect(card.locator('#hotAlertsBadge')).toHaveText('On');
   await card.locator('#haOwnerToo').check();
   await card.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(card.locator('#hotAlertsBadge')).toHaveText('On');
-  const save = calls.find((c) => c.path === '/hot-alerts/config' && c.method === 'POST');
+  const save = calls.filter((c) => c.path === '/hot-alerts/config' && c.method === 'POST').at(-1);
   expect(save.body).toMatchObject({ enabled: true, notify_owner_too: true, template_name: 'hot_lead_alert_leadvyne', cooldown_hours: 12 });
+});
+
+test('the switch turns alerts off and on at once, without pressing Save', async ({ page }) => {
+  const calls = await boot(page, { pageId: 'pageUsermanagement', teamWhatsapp: { 'boss@x.com': '919000000001' }, config: { enabled: true, template_name: 'hot_lead_alert_leadvyne' } });
+  await page.evaluate(() => window.renderHotAlertsCard());
+  const card = page.locator('#hotAlertsCard');
+  await expect(card.locator('#haToggleLabel')).toContainText('ON');
+  await card.locator('#haToggleWrap').click();
+  await expect(card.locator('#haToggleMsg')).toHaveText('✓ Alerts turned off');
+  await expect(card.locator('#hotAlertsBadge')).toHaveText('Off');
+  await expect(card.locator('#haToggleLabel')).toContainText('OFF');
+  await card.locator('#haToggleWrap').click();
+  await expect(card.locator('#haToggleMsg')).toHaveText('✓ Alerts turned on');
+  const saves = calls.filter((c) => c.path === '/hot-alerts/config' && c.method === 'POST').map((c) => c.body);
+  expect(saves).toEqual([{ enabled: false }, { enabled: true }]);
+});
+
+test('a teammate sees the switch but cannot flip it', async ({ page }) => {
+  await boot(page, { pageId: 'pageUsermanagement', me: 'a@x.com', config: { enabled: true } });
+  await page.evaluate(() => window.renderHotAlertsCard());
+  await expect(page.locator('#haEnabled')).toBeDisabled();
+});
+
+test('alerts stay on hold until Meta approves the template', async ({ page }) => {
+  let approved = false;
+  await boot(page, {
+    pageId: 'pageUsermanagement', teamWhatsapp: { 'boss@x.com': '919000000001' },
+    config: { enabled: true, template_name: 'hot_lead_alert_leadvyne' },
+    template: () => approved
+      ? { name: 'hot_lead_alert_leadvyne', language: 'en', status: 'APPROVED', ready: true, note: '' }
+      : { name: 'hot_lead_alert_leadvyne', language: 'en', status: 'PENDING', ready: false, note: 'Template "hot_lead_alert_leadvyne" is still waiting for Meta\'s approval' },
+  });
+  await page.evaluate(() => window.renderHotAlertsCard());
+  const card = page.locator('#hotAlertsCard');
+  await expect(card.locator('#hotAlertsBadge')).toHaveText('On · waiting for template');
+  await expect(card.locator('#haTplStatus')).toContainText("waiting for Meta's approval");
+  await expect(card.locator('#haTplStatus')).toContainText('no alerts are sent until it is approved');
+  approved = true;
+  await card.getByRole('link', { name: '↻ Check again' }).click();
+  await expect(card.locator('#hotAlertsBadge')).toHaveText('On');
+  await expect(card.locator('#haTplStatus')).toContainText('Approved by Meta');
 });
 
 test('a teammate can add their own WhatsApp number from their profile', async ({ page }) => {

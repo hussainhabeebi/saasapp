@@ -15,6 +15,10 @@ import {
   hotLeadAlertParams,
   hotLeadAlertLink,
   engineMaybeSendHotLeadAlert,
+  hotAlertTemplateState,
+  hotAlertTemplateCacheClear,
+  hotAlertIsStaffTemplate,
+  hotAlertOnHandover,
   metaLeadgenSettings,
   metaLeadgenParseFields,
   metaLeadgenTemplateParams,
@@ -142,15 +146,19 @@ describe('helpers', ()=>{
 });
 
 describe('engineMaybeSendHotLeadAlert', ()=>{
-  let db, env, origFetch, sent;
+  let db, env, origFetch, sent, tplStatus, leadRows;
   beforeEach(()=>{
     db=freshDb();
     env={LEADS_D1_CREATE:'0', DB:d1(db), NOCODB_BASE:'https://noco.test', NOCODB_TOKEN:'x', APP_BASE_URL:'https://app.test/dashboard.html'};
-    sent=[];
+    sent=[]; tplStatus='APPROVED'; leadRows={};
+    hotAlertTemplateCacheClear();
     origFetch=globalThis.fetch;
     globalThis.fetch=async (url, init={})=>{
       url=String(url);
       if(url.includes('graph.facebook.com') && url.endsWith('/messages')){ sent.push(JSON.parse(init.body)); return new Response(JSON.stringify({messages:[{id:'wamid.'+sent.length}]})); }
+      if(url.includes('graph.facebook.com') && url.includes('/message_templates')) return new Response(JSON.stringify({data:tplStatus?[{name:'hot_lead_alert_leadvyne', language:'en', status:tplStatus}]:[]}));
+      const m=url.match(/\/records\/(\d+)$/);
+      if(m && leadRows[m[1]]) return new Response(JSON.stringify(leadRows[m[1]]));
       return new Response('{}');
     };
   });
@@ -184,15 +192,64 @@ describe('engineMaybeSendHotLeadAlert', ()=>{
     assert.equal(db.prepare("SELECT status FROM hot_lead_alerts").get().status, 'skipped');
   });
 
-  test('falls back to plain text when no template is set', async ()=>{
+  test('no template set: nothing is sent (no plain-text fallback)', async ()=>{
     const c=client({hot_lead_alert_config:JSON.stringify(ON)});
-    await engineMaybeSendHotLeadAlert(env, c, 7, 44, null, {Name:'Ravi', Phone:'919111111111', HotMoment:'Yes', HotMomentText:'price?'});
-    assert.equal(sent[0].type, 'text');
-    assert.match(sent[0].text.body, /Ravi \(\+919111111111\) asked: "price\?"/);
+    const res=await engineMaybeSendHotLeadAlert(env, c, 7, 44, null, {Name:'Ravi', Phone:'919111111111', HotMoment:'Yes', HotMomentText:'price?'});
+    assert.equal(res.skipped, 'template-not-approved');
+    assert.equal(sent.length, 0);
+    assert.match(db.prepare('SELECT detail FROM hot_lead_alerts').get().detail, /No hot-lead alert template/);
+  });
+
+  test('waits for Meta to approve the template, then sends', async ()=>{
+    tplStatus='PENDING';
+    const body={Name:'Priya', Phone:'919876543210', Score:'Hot', Owner:'a@x.com'};
+    const res=await engineMaybeSendHotLeadAlert(env, client(), 7, 46, {Score:'Warm'}, body);
+    assert.deepEqual(res, {skipped:'template-not-approved', template:'PENDING'});
+    assert.equal(sent.length, 0);
+    assert.match(db.prepare('SELECT detail FROM hot_lead_alerts').get().detail, /waiting for Meta's approval/);
+    tplStatus='APPROVED'; hotAlertTemplateCacheClear();
+    const ok=await engineMaybeSendHotLeadAlert(env, client(), 7, 46, {Score:'Warm'}, body);
+    assert.equal(ok.results[0].ok, true);
+    assert.equal(sent.length, 1);
+    tplStatus=null; hotAlertTemplateCacheClear();
+    assert.equal((await hotAlertTemplateState(7, {waba_id:'W', wa_token:'T'}, {template_name:'hot_lead_alert_leadvyne', template_lang:'en'})).status, 'NOT_FOUND');
+  });
+
+  test('teammates the lead is shared with are alerted alongside the owner', async ()=>{
+    const c=client({team_whatsapp:JSON.stringify({'boss@x.com':'919000000001', 'a@x.com':'919000000002', 'b@x.com':'919000000003'})});
+    const cfg=hotLeadAlertSettings(c);
+    assert.deepEqual(hotLeadAlertRecipients(c, 'a@x.com', cfg, ',b@x.com,').map(r=>r.email), ['a@x.com', 'b@x.com']);
+    await engineMaybeSendHotLeadAlert(env, c, 7, 47, {Score:'Warm'}, {Name:'Priya', Phone:'919876543210', Score:'Hot', Owner:'a@x.com', SharedWith:',b@x.com,'});
+    assert.deepEqual(sent.map(m=>m.to), ['919000000002', '919000000003']);
+  });
+
+  test('a hot lead reassigned or shared alerts the new person once, even inside the cooldown', async ()=>{
+    const c=client({team_whatsapp:JSON.stringify({'boss@x.com':'919000000001', 'a@x.com':'919000000002', 'b@x.com':'919000000003'})});
+    await engineMaybeSendHotLeadAlert(env, c, 7, 48, {Score:'Warm'}, {Name:'Priya', Phone:'919876543210', Score:'Hot', Owner:'a@x.com'});
+    assert.deepEqual(sent.map(m=>m.to), ['919000000002']);
+    leadRows['48']={Id:48, ClientId:'7', Name:'Priya', Phone:'919876543210', Score:'Hot', Owner:'b@x.com'};
+    await hotAlertOnHandover(env, c, 7, [{lead_id:48, to:'b@x.com'}], 'reassigned');
+    assert.deepEqual(sent.map(m=>m.to), ['919000000002', '919000000003']);
+    assert.equal(sent[1].template.components[0].parameters[2].text, 'was just assigned to you and is hot');
+    await hotAlertOnHandover(env, c, 7, [{lead_id:48, to:'b@x.com'}], 'reassigned');
+    assert.equal(sent.length, 2, 'same person, same lead: once per cooldown');
+    // Not hot, another client's lead, or the card switched off: nothing.
+    leadRows['49']={Id:49, ClientId:'7', Score:'Warm', Owner:'b@x.com'};
+    leadRows['50']={Id:50, ClientId:'8', Score:'Hot', Owner:'b@x.com'};
+    await hotAlertOnHandover(env, c, 7, [{lead_id:49, to:'b@x.com'}, {lead_id:50, to:'b@x.com'}], 'shared');
+    await hotAlertOnHandover(env, client({hot_lead_alert_config:'{}'}), 7, [{lead_id:48, to:'a@x.com'}], 'shared');
+    assert.equal(sent.length, 2);
+  });
+
+  test('the alert template is staff-only', ()=>{
+    assert.equal(hotAlertIsStaffTemplate(client(), 'hot_lead_alert_leadvyne'), true);
+    assert.equal(hotAlertIsStaffTemplate(client({hot_lead_alert_config:JSON.stringify({template_name:'my_staff_ping'})}), 'My_Staff_Ping'), true);
+    assert.equal(hotAlertIsStaffTemplate(client(), 'leadvyne_invoice_link'), false);
   });
 
   test('a Graph API failure is logged, never thrown', async ()=>{
-    globalThis.fetch=async ()=>new Response(JSON.stringify({error:{message:'Template not approved'}}), {status:400});
+    const prev=globalThis.fetch;
+    globalThis.fetch=async (url, init)=>String(url).endsWith('/messages')?new Response(JSON.stringify({error:{message:'Template not approved'}}), {status:400}):prev(url, init);
     const res=await engineMaybeSendHotLeadAlert(env, client(), 7, 45, null, {Score:'Hot', Owner:'a@x.com'});
     assert.equal(res.results[0].ok, false);
     assert.equal(db.prepare('SELECT detail FROM hot_lead_alerts').get().detail, 'Template not approved');
@@ -221,6 +278,7 @@ describe('processMetaLeadgenChange', ()=>{
       if(url.startsWith('https://graph.facebook.com')){
         if(url.endsWith('/messages')){ sent.push(JSON.parse(init.body)); return new Response(JSON.stringify({messages:[{id:'wamid.'+sent.length}]})); }
         if(url.includes('/LG1?')) return new Response(JSON.stringify(leadgen));
+        if(url.includes('/message_templates')) return new Response(JSON.stringify({data:[{name:'hot_lead_alert_leadvyne', language:'en', status:'APPROVED'}]}));
         if(url.includes('/F1?')) return new Response(JSON.stringify({name:'Goa enquiry form'}));
         return new Response(JSON.stringify({error:{message:'unexpected '+url}}), {status:400});
       }
