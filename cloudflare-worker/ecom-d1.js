@@ -356,7 +356,7 @@ async function upsertCopy(env, kind, tableId, rec, fromWrite=false, ownerId=null
 
 // ── Switching on ─────────────────────────────────────────────────────────────────────────────────
 // newClient: a brand-new signup with nothing in NocoDB yet → on straight away (no copy needed).
-export async function ecEnable(env, deps, clientId, kind, tableId, {by='', newClient=false}={}){
+export async function ecEnable(env, deps, clientId, kind, tableId, {by='', newClient=false, skipColumn=false}={}){
   const ded=ecIsDedicated(kind);
   if(ded && kind!==ecDedicatedKind(tableId)) return {ok:false, error:'A dedicated kind must name its own table.'};
   if((!ded && !EC_KINDS.includes(kind)) || !tableId || !await ecEnsure(env)) return {ok:false, error:'Fast Ecom is not available.'};
@@ -375,7 +375,8 @@ export async function ecEnable(env, deps, clientId, kind, tableId, {by='', newCl
   await env.DB.prepare(`INSERT INTO ecom_d1_clients (client_id, kind, table_id, state, enabled_at, enabled_by, switched_at) VALUES (?,?,?,?,?,?,?)`)
     .bind(String(clientId), kind, String(tableId), newClient?'on':'backfilling', t, String(by), newClient?t:null).run();
   _cache=null;
-  if(deps?.ensureColumn) await deps.ensureColumn(env, tableId, 'fast_ecom_id').catch(()=>{});
+  // skipColumn (sign-in / signup, Phase 5C): no NocoDB call — the copy retries without the column.
+  if(deps?.ensureColumn && !skipColumn) await deps.ensureColumn(env, tableId, 'fast_ecom_id').catch(()=>{});
   if(!newClient) await ecCopyStep(env, deps, String(clientId), kind, {maxPages:5}).catch(e=>console.error('[fast-ecom] first copy step', e?.message||e));
   return {ok:true, state:newClient?'on':'backfilling'};
 }

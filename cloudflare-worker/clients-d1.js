@@ -36,7 +36,7 @@ const SCHEMA=[
   `CREATE TABLE IF NOT EXISTS clients_d1_owned (id INTEGER PRIMARY KEY, fields_json TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 ];
 let _ready=null;
-export function _resetClientsMirror(){ _ready=null; _maxSeen=0; }
+export function _resetClientsMirror(){ _ready=null; _maxSeen=0; _trust=null; _trustAt=0; }
 export function cmEnsure(env){
   if(!env?.DB) return Promise.resolve(false);
   if(!_ready) _ready=(async()=>{ for(const s of SCHEMA) await env.DB.prepare(s).run(); return true; })().catch(e=>{ _ready=null; console.error('[clients-mirror] schema', e?.message||e); return false; });
@@ -144,6 +144,8 @@ export async function cmSyncAll(env, {fetchPage, pageSize=100, maxPages=200}={})
     if(page.isLastPage || !(page.list||[]).length) {
       // A client made in D1 that NocoDB doesn't have yet is not "deleted" — keep it.
       await env.DB.prepare(`DELETE FROM clients_mirror WHERE synced_at<? AND id NOT IN (SELECT id FROM clients_pending_creates)`).bind(started).run();
+      await cmMetaSet(env, 'full_sync_at', Math.floor(Date.now()/1000), `${seen} clients`).catch(()=>{});
+      _trust=null;
       return {ok:true, seen};
     }
     offset+=pageSize;
@@ -272,3 +274,27 @@ export async function cmCreateFailed(env, id, error){
     return n;
   }catch(e){ return 0; }
 }
+
+// ── D1 is the clients' master (Phase 5C) ─────────────────────────────────────────────────────────
+// Since signup creates clients in D1 (4A) and every client save lands in D1 first (4B), the copy is
+// complete: it is trusted to answer "who is this?" on its own — sign-in, signup and every client
+// lookup — without asking NocoDB. "Trusted" = it holds clients and a full sync from NocoDB ran in the
+// last 24 h (catches rows someone edited straight in NocoDB). A fresh database falls back to NocoDB.
+let _trust=null, _trustAt=0;
+export async function cmTrusted(env){
+  if(String(env?.CLIENTS_D1_ONLY??'')==='0' || !env?.DB) return false;
+  if(_trust!==null && Date.now()-_trustAt<60000) return _trust;
+  let ok=false;
+  try{
+    if(await cmEnsure(env)){
+      // A complete pass of the 20-minute sync (cmSyncAll) in the last 24 h — one saved client alone
+      // never makes the copy "complete".
+      const m=await metaGet(env, 'full_sync_at');
+      const r=await env.DB.prepare(`SELECT COUNT(*) AS n FROM clients_mirror`).first();
+      ok=Number(r?.n)>0 && Number(m?.v)>0 && Date.now()-Number(m.v)*1000<24*3600*1000;
+    }
+  }catch(e){ ok=false; }
+  _trust=ok; _trustAt=Date.now();
+  return ok;
+}
+export function _resetCmTrust(){ _trust=null; _trustAt=0; }

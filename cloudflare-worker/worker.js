@@ -1,4 +1,4 @@
-import {cmOwn,cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll,cmQueueWrite,cmPending,cmPendingRaw,cmPendingIds,cmClearPending,cmPendingFailed,cmRowsMentioning,cmCreateLocal,cmIsPendingCreate,cmPendingCreates,cmCreateDone,cmCreateFailed,cmMetaGet,cmMetaSet} from './clients-d1.js';
+import {cmOwn,cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll,cmQueueWrite,cmPending,cmPendingRaw,cmPendingIds,cmClearPending,cmPendingFailed,cmRowsMentioning,cmCreateLocal,cmIsPendingCreate,cmPendingCreates,cmCreateDone,cmCreateFailed,cmMetaGet,cmMetaSet,cmTrusted} from './clients-d1.js';
 import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbox.js';
 import {bcjHandle,bcjRunDue,bcjVars,bcjFill} from './broadcast-jobs.js';
 import {ecMode,ecSetMode,ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure,ecCopyStep} from './ecom-d1.js';
@@ -1721,8 +1721,8 @@ async function getClientByIdFresh(env, clientId){
   // asked for a client the copy doesn't hold yet.
   const d1=await cmGet(env, clientId);
   if(d1?.Id){
-    // A save NocoDB's backup copy hasn't got yet: send it now (D1 already has it either way).
-    if(await cmPending(env, d1.Id)) await cmFlushPending(env, d1.Id).catch(()=>{});
+    // A save NocoDB's backup copy hasn't got yet is sent by the every-minute queue — a read never
+    // waits on NocoDB (Phase 5C).
     await kvSetClient(env, d1);
     return d1;
   }
@@ -1793,6 +1793,7 @@ async function cmAfterClientWrite(env, upstreamPath, method, body){
 }
 // Every 20 minutes: full copy of the Clients table into D1 (clients-d1.js).
 async function runClientsMirrorSync(env){
+  await ensureClientColumns(env, ['cross_sell_rules']).catch(()=>{});
   await cmFlushCreates(env).catch(e=>console.error('[clients-mirror] creates', e?.message||e));
   await cmFlushAllPending(env).catch(e=>console.error('[clients-mirror] flush', e?.message||e));
   const res=await cmSyncAll(env, {fetchPage:async(offset, limit)=>{
@@ -1823,7 +1824,10 @@ async function getClientByAuthentikEmail(env, email){
     throw new Error('Account lookup unavailable — NocoDB is not answering ('+why+')');
   };
   // D1 is the store: the Worker's copy first (owner email, then an exact team_emails entry).
-  { const d1=await cmByEmail(env, email); if(d1?.Id){ if(await cmPending(env, d1.Id)) await cmFlushPending(env, d1.Id).catch(()=>{}); return d1; } }
+  { const d1=await cmByEmail(env, email); if(d1?.Id) return d1; }
+  // Phase 5C: D1 holds every client (signup creates there, saves land there first) — "not in D1" is
+  // final, NocoDB is not asked. Sign-in and signup no longer wait on, or fail with, NocoDB.
+  if(await cmTrusted(env)) return null;
   if(ncIsUnhealthy()) return fromCopy('recently timed out');
   let r;
   try{ r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records?where=(authentik_email,eq,${encodeURIComponent(email)})&limit=1`, {timeoutMs:NC_CLIENT_LOOKUP_MS}); }
@@ -1872,9 +1876,10 @@ async function createClientD1First(env, fields){
   if(same?.Id && String(same.authentik_email||'').toLowerCase()===email) return same;
   const takes=await cmMetaGet(env, 'nc_takes_id').catch(()=>null);
   if(takes?.v===-1 && !ncIsUnhealthy()) return null;    // NocoDB-first (it gives the number)
-  // NocoDB's highest number, when it answers quickly — D1's own record covers the rest.
+  // NocoDB's highest number — only before D1 is trusted (Phase 5C); after that D1's record of every
+  // number ever seen gives the next one and signup never waits on NocoDB.
   let floor=0;
-  if(!ncIsUnhealthy()){
+  if(!await cmTrusted(env) && !ncIsUnhealthy()){
     try{
       const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records?sort=-Id&limit=1&fields=Id`, {timeoutMs:2500});
       if(r.ok) floor=Number((await r.json().catch(()=>({})))?.list?.[0]?.Id)||0;
@@ -1882,7 +1887,8 @@ async function createClientD1First(env, fields){
   }
   const row=await cmCreateLocal(env, fields, {floor});
   console.log('[signup] client', row.Id, 'created in D1 for', email);
-  await cmCopyCreate(env, row.Id).catch(e=>console.error('[signup] copy to NocoDB', e?.message||e));
+  // Copied to NocoDB (same number) by the every-minute queue; before D1 is trusted, right away.
+  if(!await cmTrusted(env)) await cmCopyCreate(env, row.Id).catch(e=>console.error('[signup] copy to NocoDB', e?.message||e));
   return row;
 }
 // The NocoDB fields of a D1 row (system fields left to NocoDB).
@@ -1963,7 +1969,7 @@ async function createClientRecord(env, fields){
 // while NocoDB is down — the copy is what login and the team checks read when NocoDB doesn't
 // answer, and the queued fields reach NocoDB on the next read of the client or the 20-minute sync.
 // No D1 binding → plain patchClientFields (NocoDB only, throws on failure), as before.
-async function patchClientFieldsD1First(env, c, clientId, fields){
+async function patchClientFieldsD1First(env, c, clientId, fields, {flush=true}={}){
   if(!env.DB) return patchClientFieldsNc(env, clientId, fields);
   const base=await cmGet(env, clientId)||(c?.Id?c:null);
   if(!base) return patchClientFieldsNc(env, clientId, fields); // a partial row must never become the copy
@@ -1973,7 +1979,7 @@ async function patchClientFieldsD1First(env, c, clientId, fields){
   await cmOwn(env, clientId, fields).catch(()=>{});
   await cmPut(env, {...base, ...fields, Id:Number(clientId)});
   await kvDelClient(env, clientId);
-  await cmFlushPending(env, clientId);
+  if(flush) await cmFlushPending(env, clientId);   // else: the every-minute queue sends it
   return {};
 }
 // The dashboard passthrough's Clients-row PATCH, D1 first. Returns a NocoDB-shaped Response, or
@@ -2853,7 +2859,7 @@ async function handleSessionExchangeInner(request, env, timings){
   // Cloudflare first: the Worker's D1 copy of the Clients table answers an existing user's login;
   // NocoDB is asked only when the copy doesn't have them (new signup, or a row not copied yet).
   let rec=await loginStep(timings, 'd1-find-client', loginClientFromD1(env, email), 5000).catch(()=>null)
-    || await loginStep(timings, 'nocodb-find-client', getClientByAuthentikEmail(env, email), 15000);
+    || (await cmTrusted(env)?null:await loginStep(timings, 'nocodb-find-client', getClientByAuthentikEmail(env, email), 15000));
   let isNewSignup=false;
   if(!rec||!rec.Id){
     // Added through User Management but no longer on that team (removed, deactivated, or a create
@@ -2875,7 +2881,8 @@ async function handleSessionExchangeInner(request, env, timings){
     // external n8n onboarding webhook it used to call here was removed (it made a per-client n8n
     // bot workflow the built-in engine replaces, and was the slowest step of every signup).
     isNewSignup=true;
-    await loginStep(timings, 'nocodb-mark-active', patchClientFields(env, rec.Id, {signup_status:'active'}), 8000).catch(()=>{});
+    // Saved in D1 and queued for NocoDB — sign-in never waits on NocoDB (Phase 5C).
+    await loginStep(timings, 'd1-mark-active', (env.DB && await cmGet(env, rec.Id))?patchClientFieldsD1First(env, null, rec.Id, {signup_status:'active'}, {flush:false}):patchClientFields(env, rec.Id, {signup_status:'active'}), 8000).catch(()=>{});
   }
   const session_token=await signSession(env, rec.Id, email);
   await loginStep(timings, 'd1-record-login', tmRecordLogin(env, rec.Id, email), 5000).catch(e=>console.error('[session-exchange]', e.message));
@@ -2884,7 +2891,8 @@ async function handleSessionExchangeInner(request, env, timings){
   // single JSON CLIENTS field, same convention as `services`. Ensured here — login, not every
   // /session/me resume — so it's provisioned the moment an existing client next signs in, same
   // "runs the moment a client connects" reasoning as the ig_* fields above.
-  if(!ncIsUnhealthy()) await loginStep(timings, 'nocodb-ensure-columns', ensureClientColumns(env, ['cross_sell_rules']), 6000).catch(e=>console.error('[session-exchange]', e.message));
+  // (Once D1 is trusted the cross_sell_rules column is made by the 20-minute client sync, not here.)
+  if(!await cmTrusted(env) && !ncIsUnhealthy()) await loginStep(timings, 'nocodb-ensure-columns', ensureClientColumns(env, ['cross_sell_rules']), 6000).catch(e=>console.error('[session-exchange]', e.message));
   // Individual verified email of whoever just logged in — distinct from the account's own
   // authentik_email when a teammate (added via team_emails) signs in to a shared client account.
   // The frontend keeps this for "assigned to me" task filtering; the Worker also keeps it (signed
@@ -2914,7 +2922,8 @@ function deriveBusinessNameServer(email){
 // against Authentik's own /userinfo endpoint.
 export async function provisionNewClientRecord(env, email){
   const clientName=deriveBusinessNameServer(email);
-  await ensureClientColumns(env, ['signup_flow']).catch(()=>{});
+  // D1 only (Phase 5C): no NocoDB call at sign-in — the column is made when the copy reaches it.
+  if(!await cmTrusted(env)) await ensureClientColumns(env, ['signup_flow']).catch(()=>{});
   const full={client_name:clientName, authentik_email:email, language:'en', industry:'general', signup_flow:'v2', bot_reply_disabled:'Yes'};
   // D1 first (Phase 4A) — NocoDB gets the copy. Without D1, or if NocoDB must give the number, below.
   if(env.DB){
@@ -14855,7 +14864,7 @@ export async function handleAdminModulesD1Action(request, env){
 async function fastEcomForNewSignup(env, clientId){
   try{
     const tableId=await ecomResolveTable(env, clientId, 'orders');
-    if(tableId) await ecEnable(env, EC_DEPS, clientId, 'orders', tableId, {by:'signup', newClient:true});
+    if(tableId) await ecEnable(env, EC_DEPS, clientId, 'orders', tableId, {by:'signup', newClient:true, skipColumn:await cmTrusted(env)});
   }catch(e){ await reportOpsError(env, 'fast ecom on for new signup', e, {clientId}).catch(()=>{}); }
 }
 async function handleEcomClientGet(request, env){
@@ -59159,6 +59168,8 @@ export default {
       ctx.waitUntil(runPendingLeadsDrain(env).catch(e=>reportOpsError(env, 'pending leads drain', e)));
       // New clients made in D1 (signup) → NocoDB with the same number, as soon as it answers.
       ctx.waitUntil(cmFlushCreates(env).catch(e=>reportOpsError(env, 'signup copy to NocoDB', e)));
+      // Client saves waiting for NocoDB (reads no longer send them — Phase 5C).
+      ctx.waitUntil(cmFlushAllPending(env).catch(e=>console.error('[clients-mirror] flush', e?.message||e)));
       // 🧾 Travel Insights: staff follow-ups that are due → push / toast / email (once each).
       ctx.waitUntil(runTravelFollowupReminders(env).catch(e=>reportOpsError(env, 'travel follow-up reminders', e)));
       // Lead backups to R2: starts at the time set in Admin, then a 20 s slice a minute until done.
