@@ -1,3 +1,4 @@
+import {onceForKey} from './isolate-once.js';
 /* ── Leadvyne Admin console: named admin accounts, roles, the admin activity log and reports ──
    Used by admin.html. Everything here sits behind the admin session that /admin/login signs.
 
@@ -93,14 +94,13 @@ export function adminRoleAllows(role, method, path) {
 const _ready = new WeakMap();
 export async function adminConsoleEnsure(env) {
   if (!env?.DB) return false;
-  if (!_ready.has(env.DB)) _ready.set(env.DB, (async () => {
+  return onceForKey(_ready, env.DB, ()=>(async () => {
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS admin_users (email TEXT PRIMARY KEY, name TEXT, role TEXT NOT NULL, pass_hash TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at TEXT, created_by TEXT, last_login_at TEXT, password_changed_at TEXT)`).run();
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS admin_activity (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, actor TEXT, actor_name TEXT, role TEXT, method TEXT, path TEXT, client_id INTEGER, status INTEGER, summary TEXT, ip TEXT)`).run();
     await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_admin_activity_client ON admin_activity(client_id, id DESC)`).run();
     await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_admin_activity_actor ON admin_activity(actor, id DESC)`).run();
     return true;
   })().catch(e => { _ready.delete(env.DB); console.error('[admin-console] schema', e?.message || e); return false; }));
-  return _ready.get(env.DB);
 }
 
 // ── Sessions ───────────────────────────────────────────────────────────────────────────────────

@@ -1,3 +1,4 @@
+import {isolateOnce} from './isolate-once.js';
 // ── ⚡ Fast Ecom (D1 primary for ecommerce orders/products) ──────────────────────────────────────
 // For a client with Fast Ecom on, D1 is the primary store of their ecommerce rows and NocoDB is the
 // backup: every read is answered from D1 and every write goes to D1 first, then is copied to NocoDB
@@ -56,7 +57,7 @@ export const EC_SCHEMA=[
   `CREATE INDEX IF NOT EXISTS idx_ecom_d1_outbox_row ON ecom_d1_outbox(kind, row_id, status)`,
   `CREATE TABLE IF NOT EXISTS ecom_d1_seq (kind TEXT PRIMARY KEY, next_id INTEGER NOT NULL)`,
 ];
-let _ready=null;
+const _ready=isolateOnce(async env=>{ for(const s of EC_SCHEMA) await env.DB.prepare(s).run(); return true; });
 let _mode=null, _modeAt=0;
 // ── D1 only for module tables (Phase 5B) ─────────────────────────────────────────────────────────
 // 'on' (default): for an account whose table is on D1, a request D1 can't answer is refused (as
@@ -82,13 +83,12 @@ export async function ecSetMode(env, on){
 export function _resetEcMode(){ _mode=null; _modeAt=0; }
 export function ecEnsure(env){
   if(!env?.DB) return Promise.resolve(false);
-  if(!_ready) _ready=(async()=>{ for(const s of EC_SCHEMA) await env.DB.prepare(s).run(); return true; })().catch(e=>{ _ready=null; console.error('[fast-ecom] schema', e?.message||e); return false; });
-  return _ready;
+  return _ready(env).catch(e=>{ console.error('[fast-ecom] schema', e?.message||e); return false; });
 }
 // Per-isolate cache of the clients table: table ids that matter at all (so every other NocoDB call
 // costs nothing) and each client's state.
 let _cache=null, _cacheAt=0;
-export function _resetFastEcom(){ _ready=null; _cache=null; _cacheAt=0; }
+export function _resetFastEcom(){ _ready.reset(); _cache=null; _cacheAt=0; }
 async function clients(env, fresh=false){
   if(!fresh && _cache && Date.now()-_cacheAt<CACHE_MS) return _cache;
   const c={tables:new Map(), state:new Map(), owner:new Map()};

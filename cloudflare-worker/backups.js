@@ -1,3 +1,4 @@
+import {onceForKey} from './isolate-once.js';
 /* ── LEAD BACKUPS → R2 (Admin → Tools → Backups) ────────────────────────────────────────────────
    Every account's leads, every day, to a private R2 bucket (binding BACKUPS, "leadvyne-backups").
 
@@ -49,8 +50,7 @@ const SCHEMA=[
 ];
 const _ready=new WeakMap();
 export function bkEnsure(env){
-  if(!_ready.has(env.DB)) _ready.set(env.DB, (async()=>{ for(const s of SCHEMA) await env.DB.prepare(s).run(); })().catch(e=>{ _ready.delete(env.DB); throw e; }));
-  return _ready.get(env.DB);
+  return onceForKey(_ready, env.DB, ()=>(async()=>{ for(const s of SCHEMA) await env.DB.prepare(s).run(); })().catch(e=>{ _ready.delete(env.DB); throw e; }));
 }
 
 export async function bkSettings(env){

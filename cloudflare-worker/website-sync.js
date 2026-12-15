@@ -1,3 +1,4 @@
+import {onceForKey} from './isolate-once.js';
 // ── Ecom → 🌐 Website Sync (a merchant's own e-commerce website) ─────────────────────────────────
 // Connects a custom store website that exposes a small REST API — e.g. 4L Fashion's
 //   Base URL https://…/api/v1 · Authorization: Bearer <key>
@@ -50,11 +51,7 @@ const SCHEMA=[
 ];
 const _ready=new WeakMap();
 export function wsEnsureSchema(env){
-  let p=_ready.get(env.DB);
-  if(!p){
-    p=(async()=>{ for(const sql of SCHEMA) await env.DB.prepare(sql).run(); })().catch(e=>{ _ready.delete(env.DB); throw e; });
-    _ready.set(env.DB, p);
-  }
+  const p=onceForKey(_ready, env.DB, ()=>(async()=>{ for(const sql of SCHEMA) await env.DB.prepare(sql).run(); })().catch(e=>{ _ready.delete(env.DB); throw e; }));
   return p;
 }
 const all=async(env, sql, ...a)=>(await env.DB.prepare(sql).bind(...a).all()).results||[];

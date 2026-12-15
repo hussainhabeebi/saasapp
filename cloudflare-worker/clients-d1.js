@@ -1,3 +1,4 @@
+import {isolateOnce} from './isolate-once.js';
 // Worker copy of the NocoDB Clients table, kept in D1 (clients_mirror).
 //
 // D1 IS THE STORE FOR EVERY SAVE (Dec 2026): a field saved through this Worker (dashboard Settings,
@@ -35,12 +36,11 @@ const SCHEMA=[
   // over any row read from NocoDB (cmPut), so NocoDB never takes a saved setting back.
   `CREATE TABLE IF NOT EXISTS clients_d1_owned (id INTEGER PRIMARY KEY, fields_json TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 ];
-let _ready=null;
-export function _resetClientsMirror(){ _ready=null; _maxSeen=0; _trust=null; _trustAt=0; }
+const _ready=isolateOnce(async env=>{ for(const s of SCHEMA) await env.DB.prepare(s).run(); return true; });
+export function _resetClientsMirror(){ _ready.reset(); _maxSeen=0; _trust=null; _trustAt=0; }
 export function cmEnsure(env){
   if(!env?.DB) return Promise.resolve(false);
-  if(!_ready) _ready=(async()=>{ for(const s of SCHEMA) await env.DB.prepare(s).run(); return true; })().catch(e=>{ _ready=null; console.error('[clients-mirror] schema', e?.message||e); return false; });
-  return _ready;
+  return _ready(env).catch(e=>{ console.error('[clients-mirror] schema', e?.message||e); return false; });
 }
 const lc=v=>String(v||'').trim().toLowerCase();
 

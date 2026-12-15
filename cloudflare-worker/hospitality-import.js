@@ -1,3 +1,4 @@
+import {onceForKey} from './isolate-once.js';
 // ── Hospitality → API Import ─────────────────────────────────────────────────────────────────────
 // Lets a hospitality client point us at another system's property API — e.g. a property site that
 // says "GET https://example.com/api/v1/properties, send the key as Authorization: Bearer <key>" —
@@ -41,11 +42,7 @@ const SCHEMA=[
 ];
 const _ready=new WeakMap();
 export function hiEnsureSchema(env){
-  let p=_ready.get(env.DB);
-  if(!p){
-    p=(async()=>{ for(const sql of SCHEMA) await env.DB.prepare(sql).run(); })().catch(e=>{ _ready.delete(env.DB); throw e; });
-    _ready.set(env.DB, p);
-  }
+  const p=onceForKey(_ready, env.DB, ()=>(async()=>{ for(const sql of SCHEMA) await env.DB.prepare(sql).run(); })().catch(e=>{ _ready.delete(env.DB); throw e; }));
   return p;
 }
 
