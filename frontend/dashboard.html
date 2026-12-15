@@ -17736,13 +17736,20 @@ async function loadChannelsStatus(){
     const data=await r.json();
     if(!r.ok) throw new Error(data.error||'HTTP '+r.status);
     _channelsStatus=data;
-  }catch(e){ _channelsStatus={ok:false, inboxes:[], has_whatsapp:!!(clientRecord.chatwoot_inbox_id&&clientRecord.wa_phone_id)}; }
+  }catch(e){ _channelsStatus={ok:false, account:clientRecord.chatwoot_account_id?{chatwoot_base:clientRecord.chatwoot_base, chatwoot_account_id:clientRecord.chatwoot_account_id}:null, inboxes:[], has_whatsapp:!!(clientRecord.chatwoot_inbox_id&&clientRecord.wa_phone_id)}; }
   renderChannelsPage();
 }
 
 function renderChannelsPage(){
-  const hasAccount=!!(clientRecord.chatwoot_account_id && clientRecord.chatwoot_token);
   const status=_channelsStatus||{inboxes:[], has_whatsapp:false};
+  // /channels/status reads the client row server-side, so it sees an account even when this page's
+  // clientRecord is stale (the silent auto-create only learns the id, never the token, and an
+  // offline/cached record may predate the account entirely). Adopt it so the page never offers
+  // "Create Chatwoot Account" for an account that already exists.
+  if(status.account?.chatwoot_account_id){
+    Object.assign(clientRecord,{chatwoot_base:status.account.chatwoot_base, chatwoot_account_id:String(status.account.chatwoot_account_id)});
+  }
+  const hasAccount=!!status.account?.chatwoot_account_id || !!(clientRecord.chatwoot_account_id && clientRecord.chatwoot_token);
   // Manually-wired Meta credentials (waba_id/wa_token, no phone number required) also count as
   // "connected" for the purposes of this page — they're enough for template create/list/send even
   // without a Chatwoot WhatsApp inbox or an Embedded Signup phone number.
@@ -19397,8 +19404,7 @@ async function createChatwootAccount(){
     if(!r.ok) throw new Error(data.error||'HTTP '+r.status);
     Object.assign(clientRecord,{chatwoot_base:data.chatwoot_base, chatwoot_account_id:data.chatwoot_account_id});
     msg.textContent='';
-    renderChannelsPage();
-    loadChannelsStatus();
+    await loadChannelsStatus();
   }catch(e){ msg.textContent='Error: '+e.message; }
 }
 

@@ -11158,7 +11158,9 @@ async function handleChannelsCreateAccount(request, env){
   if(!env.CHATWOOT_PLATFORM_TOKEN||!env.CHATWOOT_INSTANCE_BASE) return json({error:'Chatwoot platform credentials are not configured on the server.'}, 500);
   const c=await getClientById(env, payload.cid);
   if(!c) return json({error:'Client not found'}, 404);
-  if(c.chatwoot_account_id && c.chatwoot_token) return json({error:'A Chatwoot account is already connected for this client.'}, 400);
+  // Already provisioned (e.g. by the silent auto-create right after signup, or in another tab):
+  // hand back the existing account instead of erroring, so the dashboard just picks it up.
+  if(c.chatwoot_account_id && c.chatwoot_token) return json({ok:true, already_connected:true, chatwoot_base:c.chatwoot_base, chatwoot_account_id:String(c.chatwoot_account_id)});
 
   const acctR=await chatwootPlatformFetch(env, '/platform/api/v1/accounts', {method:'POST', body:{name:c.client_name||`Leadvyne client ${c.Id}`}});
   const acct=await acctR.json().catch(()=>({}));
