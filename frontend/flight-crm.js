@@ -355,8 +355,13 @@ async function boot(){
   _pollTimer=setInterval(poll,45000);
   setInterval(checkDesktopReminders,5*60000); setTimeout(checkDesktopReminders,4000);
 }
-// A teammate switched to the standard dashboard in Admin while this page was open on this device.
-function CUSTOM_PAGE_GUARD(){ return false; }
+// The account's skin is no longer the Flight CRM (an owner / admin picked Classic in the skin picker,
+// or Leadvyne Admin changed it): everyone goes to the Classic dashboard. ?skin=preview stays here.
+function CUSTOM_PAGE_GUARD(){
+  if(new URLSearchParams(location.search).get('skin')==='preview') return false;
+  if(String(clientRecord?.custom_dashboard||'').trim()==='flight-crm') return false;
+  location.replace('dashboard.html'); return true;
+}
 function showApp(){
   applyBrand(); buildNav();
   $('splash').classList.add('hidden'); $('app').classList.remove('hidden');
@@ -445,6 +450,7 @@ function wire(){
   $('moreSheet').onclick=ev=>{ if(ev.target.id==='moreSheet') $('moreSheet').classList.add('hidden'); };
   window.addEventListener('message',onFrameMessage);
   $('btnFast').onclick=enableFast;
+  $('btnSkin').onclick=openSkinPicker;
   if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(()=>{});
     navigator.serviceWorker.addEventListener('message',e=>{ if(e.data?.type!=='lv-update') return;
       if(!e.data.page||e.data.page==='/flight-crm.html') _updReady=true;
@@ -1441,6 +1447,14 @@ function leadAction(l,act){
   else if(act==='quote') go('quotes',{action:'new'});
   else if(act==='live') go('live');
   else if(act==='travellers') go('travellers');
+}
+
+/* ═════════ 🎨 Dashboard skin (dashboard-skins.js) ═════════ */
+function openSkinPicker(){
+  if(!window.LVSkins) return;
+  LVSkins.open({current:String(clientRecord?.custom_dashboard||'flight-crm').trim()||'flight-crm', canChange:seesAll(), token:sessionToken,
+    onSaved:(skin,page)=>{ clientRecord.custom_dashboard=skin; saveSnapSoon();
+      if(page&&!/flight-crm\.html$/.test(page)){ toast('Opening the Classic dashboard…','ok'); setTimeout(()=>location.replace(page),400); } }});
 }
 
 /* ═════════ ⚡ Fast Leads (Settings) ═════════ */

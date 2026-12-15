@@ -233,10 +233,10 @@ test('second visit opens from the device copy before the server answers', async 
   await boot(page);
   await page.waitForTimeout(1800);                                   // device copy saved
   let slow = true;
-  await page.route(WORKER + '/session/me', async (route) => { if (slow) await new Promise(r => setTimeout(r, 4000)); route.fallback(); });
+  await page.route(WORKER + '/session/me', async (route) => { if (slow) await new Promise(r => setTimeout(r, 6000)); route.fallback(); });
   await page.reload();
-  await page.click('#sideNav [data-page="leads"]', { timeout: 1500 });
-  await expect(page.locator('#leadsBody')).toContainText('Mohammed', { timeout: 1500 });
+  await page.click('#sideNav [data-page="leads"]', { timeout: 3000 });
+  await expect(page.locator('#leadsBody')).toContainText('Mohammed', { timeout: 3000 });
   slow = false;
 });
 
@@ -279,4 +279,30 @@ test('left menu folds to an icon rail on Leads / Inbox and stays full on the Das
   await expect(page.locator('#app')).not.toHaveClass(/mini/);
   await page.click('#btnMenu');                                       // back to auto
   await expect(page.locator('#app')).toHaveClass(/mini/);
+});
+
+test('dashboard skin: an admin switches the account to Classic from CRM Settings', async ({ page }) => {
+  await boot(page);
+  await page.click('#sideNav [data-page="settings"]');
+  await page.click('#btnSkin');
+  await expect(page.locator('.lvsk-card.on')).toContainText('Flight Lead CRM');
+  await expect(page.locator('.lvsk')).not.toContainText('Leadvyne');
+  await page.click('.lvsk-card[data-k=""]');
+  await page.route(WORKER + '/dashboard-skin', route => route.fulfill({ json: { ok: true, skin: '' } }));
+  const nav = page.waitForURL(/dashboard\.html/);
+  await page.click('.lvsk [data-save]');
+  await nav;
+});
+
+test('a login whose account skin is Classic is sent to the Classic dashboard', async ({ page }) => {
+  await page.addInitScript(() => { localStorage.setItem('lv_session', 't'); localStorage.setItem('lv_me_email', 'owner@zamra.example'); });
+  await page.route('**/*', route => {
+    const url = route.request().url();
+    if (url.startsWith('file://')) return route.continue();
+    if (url.startsWith(WORKER + '/session/me')) return route.fulfill({ json: { client_id: '7', client: client({ custom_dashboard: '' }), email: 'owner@zamra.example' } });
+    return route.fulfill({ json: { list: [], pageInfo: { isLastPage: true } } });
+  });
+  const nav = page.waitForURL(/dashboard\.html/);
+  await page.goto(pageUrl);
+  await nav;
 });

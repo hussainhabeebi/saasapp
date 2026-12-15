@@ -85,3 +85,21 @@ test('a choice saved only in D1\'s copy of the client (before client_dashboards)
     assert.equal(me.data.client.custom_dashboard, 'flight-crm');
   });
 });
+
+test('the account owner / an admin picks the dashboard skin from the app; staff cannot', async ()=>{
+  const rec={Id:205, client_name:'Zamra Travels', authentik_email:'boss@x.com', team_emails:'staff@x.com,mgr@x.com',
+    team_permissions:JSON.stringify({'mgr@x.com':{role:'admin'}, 'staff@x.com':{role:'agent'}})};
+  await run({205:rec}, async ({env, db, nc, call})=>{
+    const as=email=>sign(env.SESSION_SIGNING_KEY, {cid:205, email});
+    assert.equal((await call('/dashboard-skin', {method:'POST', body:{skin:'flight-crm'}})).status, 401);
+    assert.equal((await call('/dashboard-skin', {method:'POST', token:await as('staff@x.com'), body:{skin:'flight-crm'}})).status, 403);
+    assert.equal((await call('/dashboard-skin', {method:'POST', token:await as('boss@x.com'), body:{skin:'nope'}})).status, 400);
+    const set=await call('/dashboard-skin', {method:'POST', token:await as('boss@x.com'), body:{skin:'flight-crm'}});
+    assert.equal(set.status, 200, JSON.stringify(set.data));
+    assert.equal(nc.writes, 0);
+    assert.equal((await call('/session/me', {token:await as('staff@x.com')})).data.client.custom_dashboard, 'flight-crm');
+    assert.equal((await call('/dashboard-skin', {method:'POST', token:await as('mgr@x.com'), body:{skin:''}})).status, 200);
+    const row=db.prepare(`SELECT custom_dashboard, updated_by FROM client_dashboards WHERE client_id=205`).get();
+    assert.equal(row.custom_dashboard, ''); assert.equal(row.updated_by, 'mgr@x.com');
+  });
+});
