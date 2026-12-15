@@ -1564,6 +1564,13 @@ async function sendPreview(){
 }
 function viewImage(src){let ov=$('lightbox');if(!ov){ov=document.createElement('div');ov.id='lightbox';ov.className='overlay lightbox';document.body.appendChild(ov);ov.addEventListener('click',e=>{if(e.target===ov||e.target.classList.contains('img-wrap'))ov.classList.add('hidden')})}ov.innerHTML=`<div class="bar"><div style="flex:1"></div><a class="icon-btn" href="${esc(src)}" target="_blank" rel="noopener" download title="Open original">⬇</a><button class="icon-btn" title="Close" onclick="$('lightbox').classList.add('hidden')">${IC.close}</button></div><div class="img-wrap"><img src="${esc(src)}" alt=""></div>`;ov.classList.remove('hidden')}
 
+// The hot-lead alert template goes to staff only (sent automatically to the lead's owner) — never
+// offered for a customer chat. The Worker refuses it too.
+function isStaffOnlyTemplate(name){
+ const n=String(name||'').trim().toLowerCase();
+ let cfg='';try{cfg=String(JSON.parse(clientRecord?.hot_lead_alert_config||'{}')?.template_name||'').trim().toLowerCase()}catch(e){}
+ return n==='hot_lead_alert_leadvyne'||(!!cfg&&n===cfg);
+}
 // ── WhatsApp 24-hour window & approved templates ────────────────────────────────────────────
 // Outside 24h since the customer's last message WhatsApp only delivers approved templates, so the
 // composer shows a banner with a shortcut to the picker. Unknown timing counts as open (no banner).
@@ -1589,7 +1596,7 @@ async function openTemplates(){
 }
 async function loadTemplateList(force){
  const key=String(current?.InboxId||'');
- try{if(force||!tplCache[key]){const d=await apiJson(WORKER+'/wa/templates'+(key?`?inbox_id=${encodeURIComponent(key)}`:''));tplCache[key]=(d.data||[]).filter(t=>String(t.status||'').toUpperCase()==='APPROVED').sort((a,b)=>String(a.name).localeCompare(String(b.name)))}tplList=tplCache[key];drawTemplateList()}
+ try{if(force||!tplCache[key]){const d=await apiJson(WORKER+'/wa/templates'+(key?`?inbox_id=${encodeURIComponent(key)}`:''));tplCache[key]=(d.data||[]).filter(t=>String(t.status||'').toUpperCase()==='APPROVED'&&!isStaffOnlyTemplate(t.name)).sort((a,b)=>String(a.name).localeCompare(String(b.name)))}tplList=tplCache[key];drawTemplateList()}
  catch(e){const el=$('tplItems');if(el)el.innerHTML=`<div class="tpl-empty">Could not load templates.<br><small>${esc(e.message)}</small></div>`}
 }
 function drawTemplateList(){
