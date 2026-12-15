@@ -286,6 +286,19 @@ test('Airindia: near keywords, destinations and misspellings find catalogue item
     r=await engineHandleAirIndia(env,c,7,state,phone,'','kalba farm stay?','text');
     assert.match(r.turn.text,/^🏝️ \*AIR TOMB KALBA FARM\*/);
 
+    // A teammate replied ("Yes" from the WhatsApp Business app): the bot stays quiet — except for a
+    // package the customer clearly names, which is still sent.
+    {
+      const { airTrackStaffOutgoing } = await import('./worker.js');
+      const sp=fresh();
+      await airTrackStaffOutgoing(env,c,7,{message_type:'outgoing',private:false,conversation:{id:Number(state.convId)},content:'Yes'});
+      assert.deepEqual(await engineHandleAirIndia(env,c,7,state,sp,'','is it fun?','text'),{silent:true,reason:'staff-active'});
+      const named=await engineHandleAirIndia(env,c,7,state,sp,'','air tomb kalba farm','text');
+      assert.match(named.turn.text,/^🏝️ \*AIR TOMB KALBA FARM\*/,'a named package still goes out');
+      assert.deepEqual(await engineHandleAirIndia(env,c,7,state,sp,'','what do you have in Dubai?','text'),{silent:true,reason:'staff-active'},'doubtful → quiet');
+      await env.DB.prepare(`DELETE FROM lt_airindia_staff`).run();
+    }
+
     // A destination several items share → choose among them (buttons; a list when more than three).
     r=await engineHandleAirIndia(env,c,7,state,phone,'','what do you have in Dubai?','text');
     assert.equal(r.turn.text,'Which one do you mean? 👇');
