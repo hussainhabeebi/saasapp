@@ -231,3 +231,78 @@ test('closing Log Call by hand forgets the pending call so it does not pop back'
   await expect(modal).not.toHaveClass(/open/);
   expect(await page.evaluate(() => Object.keys(_callInProgress).length)).toBe(0);
 });
+
+// Three agents on one account: each Power Dial queue and Pipeline holds only that agent's leads.
+async function asStaff(page, me = 'anu@x.com') {
+  await page.route('**/*', (route) => (route.request().url().startsWith('file://') ? route.continue() : route.abort()));
+  await page.goto(dashboardUrl, { waitUntil: 'domcontentloaded' });
+  await page.evaluate((me) => {
+    document.getElementById('app').classList.add('show');
+    document.getElementById('gate')?.style.setProperty('display', 'none');
+    // @ts-ignore
+    window.__patches = []; window.ncPatch = async (_u, body) => { window.__patches.push(body); };
+    // @ts-ignore
+    window.__notes = [];
+    const realFetch = window.fetch;
+    // @ts-ignore
+    window.fetch = async (url, opts) => {
+      if (String(url).endsWith('/chats/v2/note')) { const b = JSON.parse(opts.body); window.__notes.push(b); return new Response(JSON.stringify({ ok: true, notes: [{ text: b.text }] }), { status: 200 }); }
+      if (String(url).includes('fields=Owner')) return new Response('{"Owner":""}', { status: 200 });
+      return realFetch(url, opts);
+    };
+    // @ts-ignore
+    window.autoWaFollowUp = () => {}; window.renderLeadsCurrentView = () => {}; window.freshConvHistory = async () => [];
+    // @ts-ignore
+    myEmail = me;
+    // @ts-ignore
+    clientRecord = { authentik_email: 'boss@x.com', team_emails: 'anu@x.com,ben@x.com,cy@x.com', lead_routing: JSON.stringify({ enabled: true }) };
+    const cb = JSON.stringify([{ outcome: 'No Answer', at: new Date().toISOString() }]);
+    // @ts-ignore
+    allLeads = [
+      { Id: 1, Name: 'Mine', Phone: '919800000001', Stage: 'new', Owner: 'anu@x.com', CallLog: cb },
+      { Id: 2, Name: 'Bens', Phone: '919800000002', Stage: 'new', Owner: 'ben@x.com', CallLog: cb },
+      { Id: 3, Name: 'Cys', Phone: '919800000003', Stage: 'contacted', Owner: 'CY@x.com', CallLog: cb },
+    ];
+  }, me);
+}
+
+test('staff Power Dial queue holds only their own leads, even when given other ids', async ({ page }) => {
+  await asStaff(page);
+  const queue = await page.evaluate(() => { buildPowerDialerQueue(); const a = _pdQueue.map((l) => l.Id); buildPowerDialerQueue([1, 2, 3]); return [a, _pdQueue.map((l) => l.Id)]; });
+  expect(queue).toEqual([[1], [1]]);
+});
+
+test('staff Pipeline board shows only their own leads', async ({ page }) => {
+  await asStaff(page);
+  const names = await page.evaluate(() => { clientRecord.industry = 'general'; renderKanban(); return [...document.querySelectorAll('#kanbanWrap .kb-name')].map((e) => e.textContent.trim()); });
+  expect(names).toEqual(['Mine']);
+});
+
+test('the account owner still sees every lead in the Pipeline', async ({ page }) => {
+  await asStaff(page, 'boss@x.com');
+  const names = await page.evaluate(() => { clientRecord.industry = 'general'; _leadsOwnerScope = 'all'; allLeads.forEach((l) => { l.Stage = 'new'; }); renderKanban(); return [...document.querySelectorAll('#kanbanWrap .kb-name')].map((e) => e.textContent.trim()); });
+  expect(names).toEqual(['Mine', 'Bens', 'Cys']);
+});
+
+test('call notes: stage prompt is only a placeholder; typed notes are saved to the call and the Notes list', async ({ page }) => {
+  await asStaff(page);
+  const pd = page.locator('#powerDialer');
+  await page.evaluate(() => buildPowerDialerQueue());
+  await expect(pd.locator('#pdNoteInput')).toHaveValue('');
+  await page.evaluate(() => pdSetState('outcome'));
+  await pd.locator('#pdNoteInput').fill('Wants pricing on Monday');
+  await pd.getByRole('button', { name: /Answered/ }).click();
+  await expect.poll(() => page.evaluate(() => window.__notes.length)).toBe(1);
+  const r = await page.evaluate(() => ({ call: JSON.parse(allLeads[0].CallLog)[0], note: window.__notes[0] }));
+  expect(r.call.notes).toBe('Wants pricing on Monday');
+  expect(r.note).toEqual({ lead_id: 1, text: '📞 Answered — Wants pricing on Monday' });
+});
+
+test('an untouched notes box saves no notes', async ({ page }) => {
+  await asStaff(page);
+  await page.evaluate(() => { buildPowerDialerQueue(); pdSetState('outcome'); });
+  await page.locator('#powerDialer').getByRole('button', { name: /No answer/ }).click();
+  await expect.poll(() => page.evaluate(() => JSON.parse(allLeads[0].CallLog).length)).toBe(2);
+  const r = await page.evaluate(() => ({ notes: JSON.parse(allLeads[0].CallLog)[0].notes, sent: window.__notes.length }));
+  expect(r).toEqual({ notes: '', sent: 0 });
+});

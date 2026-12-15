@@ -945,6 +945,8 @@ function tsRenderLeadsKanban(wrap){
   if(!wrap) return; tsInjectStyle();
   wrap.classList.add('tsk-host');
   let list=(typeof allLeads!=='undefined'?allLeads:[]).slice();
+  // Leads → Pipeline shows only the leads this user may see (dashboard.html leadsInScope), like the List.
+  if(typeof leadsInScope==='function') list=leadsInScope(list);
   if(typeof tcFilterLeads==='function') list=tcFilterLeads(list); // 📲 Travel CRM filters (travel-crm.js)
   const catBar=tsKbCatBarHTML(list);
   if(_tsKbCat) list=list.filter(l=>(String(l.ServiceCategory||'').trim()||'__none')===_tsKbCat);

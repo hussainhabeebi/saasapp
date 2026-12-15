@@ -8583,8 +8583,11 @@ function renderKanban(){
   $id('kanbanWrap')?.classList.remove('tsk-host');
   const stages=pipelineBoardStages();
   const wrap=$id('kanbanWrap');
+  // Same scope as the List view (leadsInScope): staff see their own leads, never a teammate's —
+  // the board used to read allLeads directly, so every agent saw everyone's pipeline.
+  const scoped=leadsInScope(allLeads);
   wrap.innerHTML=stages.map(s=>{
-    const cards=allLeads.filter(l=>(l.Stage||'new')===s);
+    const cards=scoped.filter(l=>(l.Stage||'new')===s);
     return `<div class="kb-col" id="kbc-${s}" ondragover="kbOver(event,'${s}')" ondragleave="kbLeave(event,'${s}')" ondrop="kbDrop(event,'${s}')">
       <div class="kb-hd">${esc(stageLabel(s))} <span class="kb-hd-ct">${cards.length}</span></div>
       ${cards.map(l=>kbCard(l)).join('')}
@@ -12859,10 +12862,13 @@ function pdTryRestore(){
   }catch(e){}
 }
 
+// Only leads this user may work: the default queue (callback leads) used to be built from every
+// lead on the account, so each agent's Power Dial dialed — and logged on — everyone's leads.
 function buildPowerDialerQueue(leadIds){
   _pdQueue=[];
-  const ids=leadIds&&leadIds.length?leadIds:[...allLeads].filter(l=>leadNeedsCallback(l)).map(l=>l.Id);
-  ids.forEach(id=>{const l=allLeads.find(x=>x.Id===id);if(l)_pdQueue.push(l);});
+  const mine=leadVisibilityFilter();
+  const ids=leadIds&&leadIds.length?leadIds:leadsInScope(allLeads).filter(l=>leadNeedsCallback(l)).map(l=>l.Id);
+  ids.forEach(id=>{const l=allLeads.find(x=>x.Id===id);if(l&&mine(l))_pdQueue.push(l);});
   if(!_pdQueue.length){showToast('No callback leads found','err');return;}
   _pdIdx=0;
   _pdCallStart=null; _pdCallEnd=null;
@@ -12977,8 +12983,11 @@ function pdRenderCurrent(restoring){
   if(btn){ btn.dataset.phone=phone; btn.href=`tel:+${phone}`; }
   $id('powerDialer').classList.remove('pd-sheet-open');
   if(!restoring){
-    // Only reset notes and timer when moving to a new lead
-    $id('pdNoteInput').value=callNotesTemplate(l.Stage||'')||'';
+    // Only reset notes and timer when moving to a new lead. The stage prompt is a placeholder, not
+    // the box's text — prefilled, an untouched prompt was saved as the call's "notes".
+    const notesBox=$id('pdNoteInput');
+    notesBox.value='';
+    notesBox.placeholder=callNotesTemplate(l.Stage||'')||'Notes';
     _pdCallStart=null; _pdCallEnd=null;
     _pdSaveState();
     pdSetState('idle');
@@ -12989,7 +12998,19 @@ function pdRenderCurrent(restoring){
   }
 }
 
+// A lead a teammate picked up since the queue was built isn't ours to dial.
+function _pdTakenByOther(l){ return !!(l?.Owner&&!leadVisibleToMe(l)); }
+
 function pdStartCall(e){
+  const cur=_pdQueue[_pdIdx];
+  if(_pdTakenByOther(cur)){
+    if(e) e.preventDefault();
+    showToast(`${cur.Name||'This lead'} is assigned to ${cur.Owner} — skipped`,'err');
+    pdNext();
+    return;
+  }
+  // First to dial an unassigned lead owns it, so it leaves the other agents' lists and queues.
+  if(cur) claimLeadIfUnowned(cur.Id,'Power Dial call');
   _pdCallStart=Date.now(); _pdCallEnd=null;
   _pdSaveState(); // full queue + idx + callStart persisted for Android tab-kill recovery
   pdSetState('live');
@@ -13026,9 +13047,16 @@ async function _pdLogOutcome(outcome,{advance=true,toast=true}={}){
   }
   const durationMins=_pdCallStart?Math.round(((_pdCallEnd||Date.now())-_pdCallStart)/60000):0;
   const notes=($id('pdNoteInput')?.value||'').trim();
+  claimLeadIfUnowned(l.Id,'Power Dial call');
   try{
-    await appendCallLog(l,{outcome,duration:durationMins,notes,date:new Date().toLocaleString(),at:new Date().toISOString(),by:myEmail,...callEvidence(_pdCallStart)});
-  }catch(e){showToast('Save failed — check connection','err');return false;}
+    // Timeout like saveCall(): a request that never answered kept _pdLogging set, so every later
+    // outcome tap was silently ignored and nothing more got saved until a reload.
+    await appendCallLog(l,{outcome,duration:durationMins,notes,date:new Date().toLocaleString(),at:new Date().toISOString(),by:myEmail,...callEvidence(_pdCallStart)},{timeout:20000});
+  }catch(e){showToast('Call not saved — check your connection and try again. Your notes are still in the box.','err');return false;}
+  // The notes also go on the lead's Notes list, where the team looks for them (they were only in
+  // the call history line before).
+  if(notes) _pdSaveCallNote(l,`📞 ${outcome}${durationMins?` · ${durationMins} min`:''} — ${notes}`);
+  if(currentLead?.Id===l.Id&&$id('detailCalls')) renderDetailCalls(l);
   const memIdx=allLeads.findIndex(x=>x.Id===l.Id);
   window.csAfterCall?.(l.Id);
   if(outcome==='No Answer'){const prev=currentLead;currentLead=l;autoWaFollowUp(l.Id);currentLead=prev;}
@@ -13041,6 +13069,23 @@ async function _pdLogOutcome(outcome,{advance=true,toast=true}={}){
   if(toast) showToast(`${outcome} · ${l.Name||'Lead'}`,'ok');
   if(advance) pdNext();
   return true;
+}
+
+// Best-effort: the call (with its notes) is already in the CallLog; this adds the same notes to the
+// lead's Notes list, through the same Worker route as the lead page's "Save note".
+async function _pdSaveCallNote(lead,text){
+  const temp={text,date:new Date().toLocaleString(),ts:new Date().toISOString(),author:myEmail};
+  try{
+    let r=null, d={};
+    try{
+      r=await fetch(`${CONFIG.WORKER_BASE}/chats/v2/note`,{method:'POST',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify({lead_id:Number(lead.Id),text})});
+      d=await r.json().catch(()=>({}));
+    }catch(e){ r=null; }
+    if(r&&r.ok&&Array.isArray(d.notes)) lead.NotesList=JSON.stringify([...d.notes].reverse());
+    else if(!r||!r.ok) await _directSaveNote(lead,temp);
+    for(const x of allLeads) if(x.Id===lead.Id&&x!==lead) x.NotesList=lead.NotesList;
+    if(currentLead?.Id===lead.Id){ currentLead.NotesList=lead.NotesList; if($id('detailNotes')) renderDetailNotes(currentLead); }
+  }catch(e){ console.warn('pd: call note not added to Notes',e); }
 }
 
 function pdNext(){
