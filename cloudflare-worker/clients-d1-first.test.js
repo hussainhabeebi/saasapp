@@ -50,6 +50,9 @@ beforeEach(async()=>{
 });
 afterEach(()=>{ globalThis.fetch=realFetch; _resetNcHealth(); });
 
+
+// The every-minute job (it sends client saves that wait for NocoDB — reads no longer do, Phase 5C).
+async function minuteCron(env){ const ps=[]; await worker.scheduled({cron:'* * * * *'}, env, {waitUntil:p=>ps.push(p)}).catch(()=>{}); await Promise.allSettled(ps); }
 const ROUTING=JSON.stringify({enabled:true, coldRealloc:{enabled:true, days:2, maxHops:7}});
 
 describe('Settings save with NocoDB down', ()=>{
@@ -65,11 +68,11 @@ describe('Settings save with NocoDB down', ()=>{
     assert.equal(back.status, 200);
     assert.equal(back.data.lead_routing, ROUTING);
 
-    // NocoDB back: the next read of the row sends the queued save.
+    // NocoDB back: the every-minute job sends the queued save (a read never waits on NocoDB).
     nocodb='up'; _resetNcHealth();
     const live=await nc('GET', `api/v2/tables/${CLIENTS}/records/7`);
     assert.equal(live.data.lead_routing, ROUTING);
-    await worker.fetch(new Request('https://w.test/session/me', {headers:{Authorization:'Bearer '+await session(7,'boss@x.com')}}), env, {});
+    await minuteCron(env);
     assert.equal(client.lead_routing, ROUTING, 'NocoDB has it');
     assert.equal(await cmPending(env, 7), null, 'queue cleared');
   });

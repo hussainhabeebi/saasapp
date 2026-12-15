@@ -121,3 +121,17 @@ Appointments always worked this way). A copy NocoDB refuses (400/422) is sent on
 the table's columns; D1 keeps every field. Switch: Admin → Tools → Module tables
 (`ecom_d1_settings` `d1_only`); `MODULES_D1_ONLY` in wrangler.toml overrides (`0` off, `1` on).
 Lead copies NocoDB refused for a column it lacks are put back in the queue (`ldReviveFailed`).
+
+## Phase 5C: sign-in and signup from D1 only
+
+Once the D1 copy of the clients has had a **complete** 20-minute sync in the last 24 h
+(`clients_meta.full_sync_at`), D1's answer is final (`cmTrusted`):
+- Sign-in, the home-page signup and first-time accounts never call NocoDB: the email lookup is D1
+  only ("not in D1" = no account → a new account is made in D1, numbered after every client D1 has
+  ever seen), and the new row is copied to NocoDB by the every-minute queue.
+- Client lookups (`getClientByIdFresh`, `getClientByAuthentikEmail`) never wait for NocoDB; client
+  saves waiting for NocoDB are sent by the every-minute job (`cmFlushAllPending`), not by reads.
+- Before a complete sync (a fresh database), NocoDB is still asked, and a NocoDB failure still stops
+  a brand-new account from being made (so nobody gets a duplicate).
+- `CLIENTS_D1_ONLY=0` in wrangler.toml turns this off.
+- A client edited straight in the NocoDB screen reaches D1 at the next 20-minute sync.
