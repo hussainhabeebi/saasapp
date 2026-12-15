@@ -96,6 +96,8 @@ window.addEventListener('message', e=>{
   }
   // Travellers panel → the traveller's 👤 Profile (travel-view.js tvSearchGo opens it inside the Profiles frame).
   else if(d.type==='openProfile'&&d.profileId){ if(typeof tvSearchGo==='function') tvSearchGo({open:{page:'profiles',kind:'profile',id:d.profileId}}); }
+  // Inbox 💰 Accounts → Trip Accounts (on the trip when one is given).
+  else if(d.type==='openAccounts'){ if(typeof tvSearchGo==='function'&&Number(d.tripId)>0) tvSearchGo({open:{page:'tvaccounts',kind:'trip',id:Number(d.tripId)}}); else if(typeof navigate==='function') navigate('tvaccounts'); }
   else if(d.type==='openTravel'){ if(typeof navigate==='function'&&/^tv[a-z]+$/.test(String(d.page||''))) navigate(d.page); }
   // 💬 Inbox status / follow-up change (chats-travel.js, already saved) → the same lead here, so the
   // 📌 Status Board, Pipeline and Today page show it straight away.

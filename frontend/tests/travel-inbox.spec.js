@@ -4,6 +4,8 @@
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { sqliteD1 } from '../../cloudflare-worker/umrah-test-env.js';
+import { handleTravelAccounts } from '../../cloudflare-worker/travel-accounts-routes.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const file = p => 'file://' + path.resolve(__dirname, '..', p);
@@ -23,13 +25,20 @@ function conv(id, name, phone) {
     last_message_preview: `hello ${id}`, last_message_dir: 'in', last_sender: 'customer', last_customer_at: minsAgo(id), synced: 1, updated_at: minsAgo(60) };
 }
 
-async function openChats(page, skin = 'travel', { slowTrips = false, extra = [] } = {}) {
-  const calls = { trips: 0, cases: 0 };
+async function openChats(page, skin = 'travel', { slowTrips = false, extra = [], accounts = null } = {}) {
+  const calls = { trips: 0, cases: 0, tripPatch: [] };
   const rows = [conv(1, 'Murshid', '919800000001'), conv(2, 'Asha', '919800000002'), conv(3, 'Binu', '919800000003'), ...extra];
-  await page.route('**/*', route => {
+  await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url());
     if (url.protocol === 'file:') return route.continue();
     const p = url.pathname;
+    // 💰 Accounts: the real Trip Accounts handler on in-memory SQLite, reading the same Trips rows.
+    if (p.startsWith('/travel-acc/')) {
+      if (!accounts) return route.fulfill({ status: 403, json: { error: 'Travel accounts are only for travel-agency accounts. Switch on Travel Agency first.' } });
+      const res = await handleTravelAccounts(new Request(url.href, { method: req.method(), headers: { 'Content-Type': 'application/json', Authorization: 'Bearer o@x.test' }, body: req.method() === 'GET' ? undefined : req.postData() }), accounts.env, accounts.deps);
+      return route.fulfill({ status: res.status, body: Buffer.from(await res.arrayBuffer()), headers: { 'Content-Type': 'application/json' } });
+    }
+    if (p.endsWith('/tables/bk/records') && req.method() === 'PATCH') { calls.tripPatch.push(JSON.parse(req.postData() || '{}')); return route.fulfill({ json: {} }); }
     if (p.endsWith('/session/me')) return route.fulfill({ json: { email: 'o@x.test', client: { authentik_email: 'o@x.test', industry: 'travel', business_name: 'Skyline Travels', ta_enabled: 'Yes', review_link: 'https://g.page/r/sky', ta_table_ids: JSON.stringify({ bookings: 'bk', cases: 'cs' }) } } });
     if (p.endsWith('/chats/v2/bootstrap')) return route.fulfill({ json: { version: 'v1', me: { email: 'o@x.test', staff: false }, agents: [], labels: [], inboxes: [], canned: [], settings: {}, views: [], macros: [] } });
     if (p.endsWith('/chats/v2/counts')) return route.fulfill({ json: { all: 3, unread: 0, unread_by_channel: { whatsapp: 0, instagram: 0 } } });
@@ -288,5 +297,49 @@ test.describe('Chats for travel agencies (skin=travel)', () => {
     await page.waitForTimeout(300);
     await expect(html).not.toHaveClass(/tv-typing/);
     expect(await page.evaluate(() => localStorage.getItem('lv_tv_autofocus'))).toBe('0');
+  });
+
+  test('💰 Accounts in the side panel: value, paid and balance from the finance module; + Payment records a receipt and puts it in the reply', async ({ page }) => {
+    const client = { Id: 48, ta_enabled: 'Yes', authentik_email: 'o@x.test', client_name: 'Skyline Travels', deal_currency: 'INR', ta_table_ids: JSON.stringify({ bookings: 'bk' }) };
+    const accounts = { env: { DB: sqliteD1() }, deps: {
+      requireSession: async () => ({ cid: '48', email: 'o@x.test' }), getClient: async () => client,
+      json: (d, st = 200) => new Response(JSON.stringify(d), { status: st, headers: { 'Content-Type': 'application/json' } }),
+      nccLatest: async (e, cid, prefix) => prefix.includes('bk') ? { text: JSON.stringify({ list: TRIPS }), savedAt: '' } : null } };
+    const calls = await openChats(page, 'travel', { accounts });
+    await page.locator('#list .contact', { hasText: 'Asha' }).click();
+    await page.locator('#tvHeadBtns [data-h="info"]').click();
+    const box = page.locator('#infoPanel .tv-acc');
+    // Thailand (quote 1,82,000, 60,000 typed on the trip) + Kashmir (fully paid).
+    await expect(box.locator('.tv-acc-tot')).toContainText('₹2,52,000');
+    await expect(box.locator('.tv-acc-tot')).toContainText('₹1,22,000');
+    const thai = box.locator('.tv-acc-t', { hasText: 'Thailand' });
+    await expect(thai).toContainText('not in the books yet');
+    await thai.locator('[data-c="acc-pay"]').click();
+    await expect(thai.locator('.a-amt')).toHaveValue('122000');
+    if (process.env.SHOT) await box.screenshot({ path: process.env.SHOT });
+    await thai.locator('.a-amt').fill('60000');
+    await thai.locator('.a-mtd').selectOption('Bank transfer');
+    await thai.locator('.a-ref').fill('UTR1');
+    await thai.locator('[data-c="acc-save"]').click();
+    // Recorded in the books (the quote became the sale), receipt in the reply box — not sent.
+    await expect(thai.locator('.tv-rc')).toContainText('TR-00001');
+    await expect(thai).not.toContainText('not in the books yet');
+    await expect(page.locator('#msg')).toHaveValue(/Payment receipt TR-00001[\s\S]*₹60,000[\s\S]*Bank transfer · ref UTR1[\s\S]*Balance ₹1,22,000/);
+    expect(calls.tripPatch).toEqual([{ Id: 12, deposit: 60000 }]);
+    const rows = accounts.env.DB;
+    const m = await rows.prepare(`SELECT no, amount, method, ref, status FROM tf_money WHERE trip_id=12`).all();
+    expect(m.results).toEqual([{ no: 'TR-00001', amount: 60000, method: 'Bank transfer', ref: 'UTR1', status: 'posted' }]);
+    // 🧾 puts that receipt in the reply again.
+    await page.locator('#msg').fill('');
+    await thai.locator('[data-c="acc-rc"]').click();
+    await expect(page.locator('#msg')).toHaveValue(/Payment receipt TR-00001/);
+  });
+
+  test('💰 Accounts stays out of the way when Trip Accounts is not on', async ({ page }) => {
+    await openChats(page);
+    await page.locator('#list .contact', { hasText: 'Asha' }).click();
+    await page.locator('#tvHeadBtns [data-h="info"]').click();
+    await expect(page.locator('#infoPanel .tv-trip')).toHaveCount(2);
+    await expect(page.locator('#infoPanel .tv-acc')).toBeEmpty();
   });
 });
