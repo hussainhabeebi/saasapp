@@ -2297,6 +2297,25 @@ async function handleAdminCustomDashboardSet(request, env){
   await kvDelClient(env, cid).catch(()=>{});
   return json({ok:true, client_id:cid, custom_dashboard:val});
 }
+// POST /dashboard-skin {skin: '' | 'flight-crm'} — the account owner / admin / general manager picks
+// the account's dashboard skin from the app itself (dashboard.html profile menu, Flight CRM settings).
+// Same D1 row as Leadvyne Admin's "Custom dashboard"; everyone on the account opens that skin.
+async function handleDashboardSkinSet(request, env){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  const c=await getClientById(env, payload.cid);
+  if(!c) return json({error:'Account not found'}, 404);
+  if(!seesAllChannelLeads(c, payload.email)) return json({error:'Only the account owner or an admin can change the dashboard skin.'}, 403);
+  const {skin}=await request.json().catch(()=>({}));
+  const val=String(skin||'').trim();
+  if(!CUSTOM_DASHBOARD_VALUES.has(val)) return json({error:'Unknown skin: '+val}, 400);
+  if(!env.DB) return json({error:'Database not configured'}, 500);
+  await ensureClientDashboards(env);
+  await env.DB.prepare(`INSERT INTO client_dashboards (client_id, custom_dashboard, updated_at, updated_by) VALUES (?,?,?,?)
+    ON CONFLICT(client_id) DO UPDATE SET custom_dashboard=excluded.custom_dashboard, updated_at=excluded.updated_at, updated_by=excluded.updated_by`).bind(Number(payload.cid), val, new Date().toISOString(), String(payload.email||'owner')).run();
+  await kvDelClient(env, Number(payload.cid)).catch(()=>{});
+  return json({ok:true, skin:val});
+}
 // GET /admin/custom-dashboard — every client's saved choice (Admin's client list and edit form).
 async function handleAdminCustomDashboardList(request, env){
   if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
@@ -58799,6 +58818,7 @@ export default {
       else if(url.pathname==='/health/fix-all' && request.method==='POST'){ res=await handleHealthFixAll(request, env); }
       else if(url.pathname==='/leads-d1/status' && request.method==='GET'){ res=await handleLeadsD1Status(request, env); }
       else if(url.pathname==='/leads-d1/enable' && request.method==='POST'){ res=await handleLeadsD1Enable(request, env, ctx); }
+      else if(url.pathname==='/dashboard-skin' && request.method==='POST'){ res=await handleDashboardSkinSet(request, env); }
       else if(url.pathname==='/leads-d1/nocodb-hook' && request.method==='POST'){ res=await ldHandleHook(request, env, LD_DEPS, ctx); }
       else if(url.pathname==='/leads/recover-missed' && request.method==='POST'){ res=await handleLeadsRecoverMissed(request, env); }
       else if(url.pathname==='/leads/created-via/backfill' && request.method==='POST'){ res=await handleLeadsCreatedViaBackfill(request, env); }

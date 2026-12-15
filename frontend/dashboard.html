@@ -1781,6 +1781,7 @@ const ROLES = {
           <button class="pm-item" id="hDarkToggle" role="menuitemcheckbox" aria-checked="false" onclick="toggleDarkMode()"><span class="pm-ic" id="pmThemeIcon">🌙</span><span id="pmThemeLabel">Night mode</span><span class="pm-sw"></span></button>
           <button class="pm-item" role="menuitem" title="Sign in with Face ID/Touch ID/Windows Hello instead of typing your password" onclick="closeProfileMenu();openPasskeySetup()"><span class="pm-ic">🔑</span>Passkey</button>
           <button class="pm-item" role="menuitem" onclick="closeProfileMenu();generateReport()"><span class="pm-ic">📄</span>PDF Report</button>
+          <button class="pm-item" role="menuitem" id="pmSkin" title="Choose how your team's dashboard looks" onclick="closeProfileMenu();openSkinPicker()"><span class="pm-ic">🎨</span>Dashboard skin</button>
           <div class="pm-sep"></div>
           <button class="pm-item pm-danger" id="hLogout" role="menuitem"><span class="pm-ic">⏻</span>Sign out</button>
         </div>
@@ -7253,6 +7254,14 @@ function customDashboardUrl(){
   const page=CUSTOM_DASHBOARDS[String(clientRecord?.custom_dashboard||'').trim()];
   if(!page||new URLSearchParams(location.search).get('classic')==='1') return '';
   return page;
+}
+// Profile menu → 🎨 Dashboard skin (dashboard-skins.js): owner / admin pick the account's skin here.
+function openSkinPicker(){
+  if(!window.LVSkins){ showToast('Still loading — try again in a moment','err'); return; }
+  LVSkins.open({current:String(clientRecord?.custom_dashboard||'').trim(), canChange:seesAllLeads(), token:sessionToken,
+    onSaved:(skin,page)=>{ clientRecord.custom_dashboard=skin;
+      if(skin&&page&&page!=='dashboard.html'){ showToast('Opening your new dashboard…'); setTimeout(()=>location.replace(page),400); }
+      else showToast('Classic dashboard is now the skin for your team'); }});
 }
 function showApp(){
   const custom=customDashboardUrl();
@@ -28029,6 +28038,7 @@ async function deleteHospBooking(id){
    not a behavior change. See chats.js's own header comment for what it depends on from this
    file. ── */
 </script>
+<script src="dashboard-skins.js?v=1" defer></script>
 <script src="chats.js?v=8"></script>
 <script src="hospitality-pro.js?v=1"></script>
 <script src="hospitality-import.js?v=1"></script>
