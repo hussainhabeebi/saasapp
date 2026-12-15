@@ -14194,9 +14194,12 @@ async function renderHotAlertsCard(refresh){
     </div>`:''}
     ${log?`<div style="margin-top:14px;padding-top:10px;border-top:1px solid var(--line)"><div style="font-weight:700;font-size:13px;margin-bottom:4px">Recent alerts</div>${log}</div>`:''}
   </div>`;
+  paintHotAlertsBadge(cfg);
+}
+function paintHotAlertsBadge(cfg){
   const badge=$id('hotAlertsBadge');
   if(badge){
-    const waiting=cfg.enabled&&_hotAlerts.template&&!_hotAlerts.template.ready;
+    const waiting=cfg.enabled&&_hotAlerts?.template&&!_hotAlerts.template.ready;
     badge.textContent=!cfg.enabled?'Off':waiting?'On · waiting for template':'On';
     badge.style.background=waiting?'#FEF3C7':cfg.enabled?'#DCFCE7':'var(--bg)'; badge.style.color=waiting?'#92400E':cfg.enabled?'#166534':'var(--muted)';
   }
@@ -14211,9 +14214,11 @@ async function toggleHotAlerts(){
   try{
     const data=await hotAlertsApi('/hot-alerts/config', {enabled:on});
     clientRecord.hot_lead_alert_config=JSON.stringify(data.config);
-    await renderHotAlertsCard();
-    const m=$id('haToggleMsg');
-    if(m){ m.textContent=on?(_hotAlerts?.template&&!_hotAlerts.template.ready?'✓ On — alerts start once the template is approved':'✓ Alerts turned on'):'✓ Alerts turned off'; m.className='save-msg ok'; }
+    // Only the switch and badge change — the card isn't redrawn, so unsaved edits elsewhere stay.
+    if(_hotAlerts) _hotAlerts.config={..._hotAlerts.config, enabled:!!data.config?.enabled};
+    input.disabled=false;
+    paintHotAlertsBadge({enabled:!!data.config?.enabled});
+    msg.textContent=on?(_hotAlerts?.template&&!_hotAlerts.template.ready?'✓ On — alerts start once the template is approved':'✓ Alerts turned on'):'✓ Alerts turned off'; msg.className='save-msg ok';
   }catch(e){
     input.checked=!on; input.disabled=false; label.textContent=hotAlertToggleText(!on);
     msg.textContent='Error: '+e.message; msg.className='save-msg err';
