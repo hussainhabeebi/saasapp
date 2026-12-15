@@ -21,6 +21,8 @@ const TEMPLATES = { data: [
     { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Track order' }] },
   ] },
   { name: 'draft_one', status: 'PENDING', language: 'en', components: [{ type: 'BODY', text: 'x' }] },
+  // Staff-only: the hot-lead alert goes to the lead's owner, never into a customer chat.
+  { name: 'hot_lead_alert_leadvyne', status: 'APPROVED', language: 'en', category: 'UTILITY', components: [{ type: 'BODY', text: '🔥 Hot lead for you: {{1}} ({{2}}) {{3}}. Open: {{4}} - sent by Leadvyne.' }] },
 ] };
 
 async function open(page, lead) {
@@ -74,7 +76,8 @@ test('after 24h the composer offers a template; sending one fills {{1}} with the
   const calls = await open(page, LEAD);
   await expect(page.locator('#windowBar')).toBeVisible();
   await page.locator('#windowBar button').click();
-  await expect(page.locator('#tplItems .tpl-item')).toHaveCount(1); // only APPROVED templates
+  await expect(page.locator('#tplItems .tpl-item')).toHaveCount(1); // only APPROVED templates, never the staff hot-lead alert
+  await expect(page.locator('#tplItems')).not.toContainText('hot_lead_alert_leadvyne');
   await page.locator('#tplItems .tpl-item', { hasText: 'order_update' }).click();
   await expect(page.locator('#tplV_1')).toHaveValue('Asha');
   await page.locator('#tplV_2').fill('#1042');

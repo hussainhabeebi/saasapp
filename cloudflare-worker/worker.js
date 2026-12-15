@@ -6200,6 +6200,8 @@ async function handleWaSendTemplate(request, env){
   const c=await getClientById(env, payload.cid);
   const to=waTemplateRecipient(phone, hotLeadAlertDefaultCc(c));
   if(!to) return json({error:`"${String(phone).slice(0,40)}" is not a valid phone number.`}, 400);
+  if(hotAlertIsStaffTemplate(c, template_name) && !Object.values(parseTeamWhatsapp(c)).includes(to))
+    return json({error:HOT_ALERT_STAFF_ONLY_TEXT, code:'STAFF_ONLY_TEMPLATE'}, 400);
   // From the number this customer last wrote to, when the caller didn't name one.
   const inbox_id=metaHasSeveralNumbers(c)?await customerReplyInbox(env, payload.cid, {inboxId:askedInbox, leadId:lead_id, phone:to}):askedInbox;
   const creds=await resolveOrDetectMetaCredentials(env,c,payload.cid,{inbox_id});
@@ -9342,6 +9344,7 @@ async function handleBroadcastSendTemplate(request, env){
   const {conv_id, content, template_name, category, language, processed_params, lead_id, buttons}=await request.json().catch(()=>({}));
   if(!conv_id||!content||!template_name) return json({error:'conv_id, content, and template_name required'}, 400);
   const c=await getClientById(env, payload.cid);
+  if(hotAlertIsStaffTemplate(c, template_name)) return json({error:HOT_ALERT_STAFF_ONLY_TEXT, code:'STAFF_ONLY_TEMPLATE'}, 400);
   if(!c?.chatwoot_base||!c?.chatwoot_account_id||!c?.chatwoot_token) return json({error:'Chatwoot is not configured for this account.'}, 400);
   const r=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${conv_id}/messages`, {
     method:'POST', headers:{api_access_token:c.chatwoot_token, 'Content-Type':'application/json'},
@@ -24027,10 +24030,14 @@ async function engineAssignLeadOwner(env, c, clientId, leadBody, state, isNewLea
       cooldown_hours}
    Sent from the client's own WhatsApp Business number via Meta's Graph API. A staff member almost
    never has an open 24h window with their own company's number, so a real alert needs an approved
-   template — HOT_LEAD_ALERT_TEMPLATE below is created in one click from the settings card. Without
-   one it falls back to plain text, which only reaches someone who messaged the number in the last
-   24h. Every attempt (sent / failed / skipped) is logged to D1 hot_lead_alerts, which is also what
+   template — HOT_LEAD_ALERT_TEMPLATE below is created in one click from the settings card. Nothing
+   is sent until the card is switched on AND Meta has approved that template (hotAlertTemplateState);
+   there is no plain-text fallback. Recipients are the lead's owner plus teammates it is shared with;
+   a hot lead handed to a new owner or newly shared also alerts that person (hotAlertOnHandover).
+   The template is staff-only: the chat "send template" routes refuse it for a customer.
+   Every attempt (sent / failed / skipped) is logged to D1 hot_lead_alerts, which is also what
    the per-lead cooldown reads. ── */
+const HOT_ALERT_STAFF_ONLY_TEXT='This is the hot-lead alert template for your staff. Leadvyne sends it automatically to the lead\'s owner (and teammates it is shared with) — it can\'t be sent to a customer.';
 const HOT_LEAD_ALERT_TEMPLATE={
   name:'hot_lead_alert_leadvyne', category:'UTILITY', language:'en',
   // Meta rejects a body that starts or ends on a variable, so the link is never last.
@@ -24074,9 +24081,10 @@ export function hotLeadAlertReason(prevLead, body, cfg){
   if(cfg.on_hot_moment && body?.HotMoment==='Yes' && prevLead?.HotMoment!=='Yes') return 'hot_moment';
   return null;
 }
-// The lead's own owner first. The account owner is added when the lead has no owner, the owner
-// has no WhatsApp number on file, or "also notify me" is on. Deduped by phone.
-export function hotLeadAlertRecipients(c, ownerEmail, cfg){
+// The lead's own owner first, then every teammate the lead is shared with (LEADS.SharedWith) —
+// they work the lead alongside the owner, so they hear about it too. The account owner is added
+// when nobody on the lead has a WhatsApp number on file, or "also notify me" is on. Deduped by phone.
+export function hotLeadAlertRecipients(c, ownerEmail, cfg, sharedWith){
   const phones=parseTeamWhatsapp(c);
   const out=[];
   const add=email=>{
@@ -24084,6 +24092,7 @@ export function hotLeadAlertRecipients(c, ownerEmail, cfg){
     if(e && p && !out.some(r=>r.phone===p)) out.push({email:e, phone:p});
   };
   add(ownerEmail);
+  for(const e of leadSharedList(sharedWith)) add(e);
   if(!out.length || cfg.notify_owner_too) add(c?.authentik_email);
   return out;
 }
@@ -24104,6 +24113,8 @@ export function hotLeadAlertReasonText(reason, detail){
   if(reason==='document') return detail?`sent a ${d}`:'sent a document';
   if(reason==='closing') return detail?`has a quote and is deciding: ${d}`:'has a quote and is deciding';
   if(reason==='closing_floor') return detail?`wants a lower price, ${d}: please call`:'wants a lower price: please call';
+  if(reason==='reassigned') return detail?`was just assigned to you and is hot: ${d}`:'was just assigned to you and is hot';
+  if(reason==='shared') return detail?`was just shared with you and is hot: ${d}`:'was just shared with you and is hot';
   if(reason==='test') return 'is a test alert, all set';
   if(reason==='sahara_urgent') return detail?`URGENT, ${d}: call them now`:'URGENT: call them now';
   if(reason==='sahara_escalation') return detail?`needs staff: ${d}`:'is waiting for staff';
@@ -24136,16 +24147,63 @@ async function hotAlertLog(env, clientId, leadId, recipient, reason, status, det
       .bind(Number(clientId)||0, leadId?Number(leadId):null, recipient?.email||null, recipient?.phone||null, reason, status, String(detail||'').slice(0,300), new Date().toISOString()).run();
   }catch(e){ console.error('[hotAlertLog]', e.message); }
 }
+// Alerts go out only as the approved template: a staff member almost never has an open 24h window
+// with their own company's number, so plain text would just fail (or, worse, land in a customer's
+// chat). The caller has already checked hotAlertTemplateState(...).status==='APPROVED'.
 async function hotAlertSendOne(creds, cfg, to, params){
-  const msg=cfg.template_name
-    ? {type:'template', template:{name:cfg.template_name, language:{code:cfg.template_lang}, components:[{type:'body', parameters:params.map(text=>({type:'text', text}))}]}}
-    : {type:'text', text:{body:`🔥 Hot lead: ${params[0]} (${params[1]}) ${params[2]}.\nCall now or open the lead: ${params[3]}`}};
+  const msg={type:'template', template:{name:cfg.template_name, language:{code:cfg.template_lang}, components:[{type:'body', parameters:params.map(text=>({type:'text', text}))}]}};
   const r=await fetch(`https://graph.facebook.com/v18.0/${creds.wa_phone_id}/messages`, {
     method:'POST', headers:{Authorization:`Bearer ${creds.wa_token}`, 'Content-Type':'application/json'},
     body:JSON.stringify({messaging_product:'whatsapp', to, ...msg})
   });
   const data=await r.json().catch(()=>({}));
   return r.ok ? {ok:true, detail:data?.messages?.[0]?.id||'sent'} : {ok:false, detail:data?.error?.message||'HTTP '+r.status};
+}
+
+// Meta's review status of the alert template in this account's WABA, re-read at most every 5
+// minutes while it is pending (hourly once approved) per Worker isolate.
+// → {name, language, status: APPROVED|PENDING|REJECTED|PAUSED|DISABLED|NOT_FOUND|NONE|NO_WABA|ERROR, reason}
+const _hotAlertTplCache=new Map();
+export function hotAlertTemplateCacheClear(){ _hotAlertTplCache.clear(); }
+export async function hotAlertTemplateState(clientId, creds, cfg, {force=false}={}){
+  const name=cfg?.template_name||'', language=cfg?.template_lang||'en';
+  if(!name) return {name, language, status:'NONE', reason:'No alert template chosen yet'};
+  if(!creds?.waba_id || !creds?.wa_token) return {name, language, status:'NO_WABA', reason:'WhatsApp Business Account not connected'};
+  const key=`${clientId}|${creds.waba_id}|${name}|${language}`;
+  const hit=_hotAlertTplCache.get(key);
+  if(hit && !force && Date.now()-hit.at<(hit.status==='APPROVED'?3600000:300000)) return hit;
+  let out;
+  try{
+    const r=await fetch(`https://graph.facebook.com/v18.0/${creds.waba_id}/message_templates?name=${encodeURIComponent(name)}&fields=name,status,language,rejected_reason&limit=50`, {headers:{Authorization:`Bearer ${creds.wa_token}`}});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(d?.error?.message||'HTTP '+r.status);
+    const list=(d?.data||[]).filter(x=>x?.name===name);
+    const found=list.find(x=>x.language===language)||list[0];
+    out=found
+      ? {name, language, status:String(found.status||'PENDING').toUpperCase(), reason:found.rejected_reason&&found.rejected_reason!=='NONE'?String(found.rejected_reason):''}
+      : {name, language, status:'NOT_FOUND', reason:'Not in your WhatsApp account yet — create it on the Hot Lead Alerts card'};
+  }catch(e){
+    // Meta not answering: keep what we last knew rather than dropping an approved template's alerts.
+    if(hit) return hit;
+    out={name, language, status:'ERROR', reason:String(e?.message||e).slice(0,200)};
+  }
+  out.at=Date.now();
+  if(out.status!=='ERROR' && out.status!=='NOT_FOUND') _hotAlertTplCache.set(key, out);
+  return out;
+}
+export function hotAlertTemplateBlockedText(t){
+  if(t.status==='NONE') return 'No hot-lead alert template set — create it on the Hot Lead Alerts card';
+  if(t.status==='NO_WABA') return 'WhatsApp Business Account not connected';
+  if(t.status==='PENDING'||t.status==='IN_APPEAL') return `Template "${t.name}" is still waiting for Meta's approval`;
+  if(t.status==='REJECTED') return `Meta rejected template "${t.name}"${t.reason?` (${t.reason})`:''}`;
+  if(t.status==='NOT_FOUND') return `Template "${t.name}" (${t.language}) is not in your WhatsApp account`;
+  return `Template "${t.name}" can't be used right now (${t.status}${t.reason?`: ${t.reason}`:''})`;
+}
+// The alert template is for staff only — it must never be sent into a customer's chat by hand.
+export function hotAlertIsStaffTemplate(c, name){
+  const n=String(name||'').trim().toLowerCase();
+  if(!n) return false;
+  return n===HOT_LEAD_ALERT_TEMPLATE.name || n===hotLeadAlertSettings(c).template_name.toLowerCase();
 }
 // Never throws — a failed alert must never cost the customer their bot reply. `opts.reason` forces
 // a reason (lead-form leads, the settings card's test button) instead of reading the transition.
@@ -24158,25 +24216,39 @@ export async function engineMaybeSendHotLeadAlert(env, c, clientId, leadId, prev
     if(reason==='lead_ad' && !cfg.on_lead_ad) return null;
     if(reason==='trip_request' && !cfg.on_trip_request) return null;
     await hotAlertEnsureSchema(env);
+    const owner=body?.Owner||prevLead?.Owner||'';
+    let recipients=opts.recipients || hotLeadAlertRecipients(c, owner, cfg, body?.SharedWith??prevLead?.SharedWith);
+    const since=new Date(Date.now()-cfg.cooldown_hours*3600000).toISOString();
+    if(opts.handover && env.DB){
+      // A lead handed to a new owner / shared teammate: they hear about it even if the previous
+      // owner was alerted a moment ago — but each person only once per cooldown.
+      const fresh=[];
+      for(const r of recipients){
+        const seen=await env.DB.prepare(`SELECT 1 AS x FROM hot_lead_alerts WHERE client_id=? AND lead_id=? AND recipient_email=? AND status='sent' AND created_at>? LIMIT 1`)
+          .bind(Number(clientId)||0, Number(leadId), r.email, since).first().catch(()=>null);
+        if(!seen) fresh.push(r);
+      }
+      if(!fresh.length) return {skipped:'cooldown'};
+      recipients=fresh;
     // A trip request pages once per trip (tripRequestSync's alerted_at), even if the lead had a
     // hot alert a moment ago.
-    if(!['test','trip_request','sahara_urgent','sahara_escalation'].includes(reason) && env.DB){
-      const since=new Date(Date.now()-cfg.cooldown_hours*3600000).toISOString();
+    }else if(!['test','trip_request','sahara_urgent','sahara_escalation'].includes(reason) && env.DB){
       const recent=await env.DB.prepare(`SELECT 1 AS x FROM hot_lead_alerts WHERE client_id=? AND lead_id=? AND status='sent' AND created_at>? LIMIT 1`)
         .bind(Number(clientId)||0, Number(leadId), since).first().catch(()=>null);
       if(recent) return {skipped:'cooldown'};
     }
-    const owner=body?.Owner||prevLead?.Owner||'';
-    const recipients=opts.recipients || hotLeadAlertRecipients(c, owner, cfg);
     if(!recipients.length){ await hotAlertLog(env, clientId, leadId, null, reason, 'skipped', 'No staff WhatsApp number on file (User Management → profile)'); return {skipped:'no-recipient'}; }
     const creds=await resolveOrDetectMetaCredentials(env, c, clientId, {inbox_id:opts.inboxId||body?.InboxId||prevLead?.InboxId||''});
     if(!creds?.wa_phone_id || !creds?.wa_token){ await hotAlertLog(env, clientId, leadId, null, reason, 'skipped', 'WhatsApp Business API not connected'); return {skipped:'no-credentials'}; }
+    // Only once Meta has approved the alert template.
+    const tpl=await hotAlertTemplateState(clientId, creds, cfg);
+    if(tpl.status!=='APPROVED'){ await hotAlertLog(env, clientId, leadId, null, reason, 'skipped', hotAlertTemplateBlockedText(tpl)); return {skipped:'template-not-approved', template:tpl.status}; }
     const detail=opts.detail ?? (reason==='hot_moment' ? (body?.HotMomentText||'') : '');
     const params=hotLeadAlertParams({name:body?.Name||prevLead?.Name, phone:body?.Phone||prevLead?.Phone, reason, detail, link:hotLeadAlertLink(env, leadId)});
     const results=[];
     for(const rcpt of recipients){
       const res=await hotAlertSendOne(creds, cfg, rcpt.phone, params).catch(e=>({ok:false, detail:e.message}));
-      if(res.ok && cfg.template_name) await logWaTemplateSend(env, clientId, 'hot_alert', {template:cfg.template_name, phone:rcpt.phone, leadId});
+      if(res.ok) await logWaTemplateSend(env, clientId, 'hot_alert', {template:cfg.template_name, phone:rcpt.phone, leadId});
       await hotAlertLog(env, clientId, leadId, rcpt, reason, res.ok?'sent':'failed', res.detail);
       results.push({...rcpt, ...res});
     }
@@ -24185,6 +24257,28 @@ export async function engineMaybeSendHotLeadAlert(env, c, clientId, leadId, prev
     console.error('[engineMaybeSendHotLeadAlert]', e.message);
     return {error:e.message};
   }
+}
+
+// A lead that is already hot, just given to a new owner or shared with a teammate (Leads tab, Edit
+// Lead, bulk assign, Chats → Assign / 👥 Share): that person gets the hot-lead alert too, so they
+// call while the customer is still interested. items: [{lead_id, to}]. Never throws.
+export function hotLeadIsHot(lead){ return lead?.Score==='Hot' || lead?.HotMoment==='Yes'; }
+export async function hotAlertOnHandover(env, c, cid, items, kind){
+  try{
+    if(!hotLeadAlertSettings(c).enabled) return [];
+    const phones=parseTeamWhatsapp(c);
+    const out=[];
+    for(const it of (items||[]).slice(0,50)){
+      const to=String(it?.to||'').trim().toLowerCase(), leadId=Number(it?.lead_id);
+      if(!to || !leadId || !phones[to]) continue;
+      const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${leadId}`).catch(()=>null);
+      const lead=r?.ok?await r.json().catch(()=>null):null;
+      if(!lead || String(lead.ClientId)!==String(cid) || !hotLeadIsHot(lead)) continue;
+      out.push(await engineMaybeSendHotLeadAlert(env, c, cid, leadId, null, lead,
+        {reason:kind==='shared'?'shared':'reassigned', handover:true, recipients:[{email:to, phone:phones[to]}], inboxId:lead.InboxId||''}));
+    }
+    return out;
+  }catch(e){ console.error('[hotAlertOnHandover]', e.message); return []; }
 }
 
 function isClientOwner(c, email){
@@ -24237,7 +24331,12 @@ async function handleHotAlertsConfigGet(request, env){
       log=(await env.DB.prepare(`SELECT lead_id, recipient_email, reason, status, detail, created_at FROM hot_lead_alerts WHERE client_id=? ORDER BY id DESC LIMIT 20`).bind(Number(payload.cid)).all())?.results||[];
     }catch(e){}
   }
-  return json({config:hotLeadAlertSettings(c), team_whatsapp:parseTeamWhatsapp(c), preset:{name:HOT_LEAD_ALERT_TEMPLATE.name, language:HOT_LEAD_ALERT_TEMPLATE.language, body:HOT_LEAD_ALERT_TEMPLATE.body}, log});
+  const cfg=hotLeadAlertSettings(c);
+  const force=new URL(request.url).searchParams.get('refresh')==='1';
+  const creds=cfg.template_name?await resolveOrDetectMetaCredentials(env, c, payload.cid, {}).catch(()=>null):null;
+  const tpl=await hotAlertTemplateState(payload.cid, creds, cfg, {force}).catch(e=>({status:'ERROR', reason:e.message}));
+  const template={name:cfg.template_name, language:cfg.template_lang, status:tpl.status, reason:tpl.reason||'', ready:tpl.status==='APPROVED', note:tpl.status==='APPROVED'?'':hotAlertTemplateBlockedText({...tpl, name:cfg.template_name, language:cfg.template_lang})};
+  return json({config:cfg, template, team_whatsapp:parseTeamWhatsapp(c), preset:{name:HOT_LEAD_ALERT_TEMPLATE.name, language:HOT_LEAD_ALERT_TEMPLATE.language, body:HOT_LEAD_ALERT_TEMPLATE.body}, log});
 }
 async function handleHotAlertsConfigSet(request, env){
   const payload=await requireSession(request, env);
@@ -24304,13 +24403,15 @@ async function handleHotAlertsTest(request, env){
   const cfg=hotLeadAlertSettings(c);
   const creds=await resolveOrDetectMetaCredentials(env, c, payload.cid, {});
   if(!creds?.wa_phone_id||!creds?.wa_token) return json({error:'WhatsApp Business API not connected — connect WhatsApp in Settings → Channels first.'}, 400);
+  const tpl=await hotAlertTemplateState(payload.cid, creds, cfg, {force:true});
+  if(tpl.status!=='APPROVED') return json({error:hotAlertTemplateBlockedText(tpl)+'. Alerts start once Meta approves it (usually minutes).', code:'TEMPLATE_NOT_READY', template:tpl}, 409);
   const params=hotLeadAlertParams({name:'Test Lead', phone, reason:'test', link:appDashboardBase(env)});
   const out=await hotAlertSendOne(creds, cfg, phone, params).catch(e=>({ok:false, detail:e.message}));
-  if(out.ok && cfg.template_name) await logWaTemplateSend(env, payload.cid, 'hot_alert', {template:cfg.template_name, phone});
+  if(out.ok) await logWaTemplateSend(env, payload.cid, 'hot_alert', {template:cfg.template_name, phone});
   await hotAlertEnsureSchema(env).catch(()=>{});
   await hotAlertLog(env, payload.cid, null, {email:target, phone}, 'test', out.ok?'sent':'failed', out.detail);
   if(out.ok) return json({ok:true});
-  return json({error:out.detail+(cfg.template_name?'':' — no template set, so plain text only reaches someone who messaged your business number in the last 24h. Create the template first.')}, 502);
+  return json({error:out.detail}, 502);
 }
 
 /* ── DESTINATION STAFF ROUTING (dest-staff-routing.js · Lead Routing → 📍 Destination Staff Routing) ──
@@ -25074,6 +25175,7 @@ export async function notifyLeadsAssigned(env, c, cid, items, byEmail){
     if(!to||to===by||to===lower(it.from)||!Number(it.lead_id)) continue;
     (groups[to]=groups[to]||[]).push(it);
   }
+  await hotAlertOnHandover(env, c, cid, Object.values(groups).flat(), 'reassigned');
   for(const [to, list] of Object.entries(groups)){
     for(const it of list.slice(0,20)){
       try{ await engineBroadcastUpdate(env, cid, {type:'lead_reassigned', reason:'manual', lead_id:Number(it.lead_id), lead_name:String(it.lead_name||''), to, from:lower(it.from), by, by_name:by?nameOf(by):'', at}); }catch(e){}
@@ -25099,6 +25201,7 @@ export async function notifyLeadsShared(env, c, cid, items, byEmail){
     if(!to||to===by||!Number(it.lead_id)) continue;
     (groups[to]=groups[to]||[]).push(it);
   }
+  await hotAlertOnHandover(env, c, cid, Object.values(groups).flat(), 'shared');
   for(const [to, list] of Object.entries(groups)){
     for(const it of list.slice(0,20)){
       try{ await engineBroadcastUpdate(env, cid, {type:'lead_shared', lead_id:Number(it.lead_id), lead_name:String(it.lead_name||''), to, by, by_name:by?nameOf(by):'', at}); }catch(e){}

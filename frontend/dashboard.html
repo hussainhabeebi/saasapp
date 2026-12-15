@@ -14136,12 +14136,25 @@ function userWhatsappCardHTML(email){
 }
 
 let _hotAlerts=null;
-async function renderHotAlertsCard(){
+function isHotAlertStaffTemplate(name){
+  const n=String(name||'').trim().toLowerCase();
+  if(!n) return false;
+  let cfgName=''; try{ cfgName=String(JSON.parse(clientRecord?.hot_lead_alert_config||'{}')?.template_name||'').trim().toLowerCase(); }catch(e){}
+  return n==='hot_lead_alert_leadvyne'||(!!cfgName&&n===cfgName);
+}
+function hotAlertTemplateBadge(t){
+  if(!t) return '';
+  if(!t.name) return '<span style="color:var(--red)">No template yet — create it below. Alerts start once Meta approves it.</span>';
+  if(t.status==='APPROVED') return '<span style="color:#166534;font-weight:700">✅ Approved by Meta — alerts are live</span>';
+  const pending=t.status==='PENDING'||t.status==='IN_APPEAL';
+  return `<span style="color:${pending?'#B45309':'var(--red)'};font-weight:700">${pending?'⏳':'⚠️'} ${esc(t.note||t.status)}</span> <span style="color:var(--muted)">— no alerts are sent until it is approved.</span>`;
+}
+async function renderHotAlertsCard(refresh){
   const card=$id('hotAlertsCard'); if(!card) return;
   const head=`<div class="settings-section" style="margin-bottom:0"><div class="s-head">🔥 Hot Lead Alerts <span id="hotAlertsBadge" style="font-size:11px;font-weight:600;padding:2px 8px;border-radius:10px;margin-left:6px;background:var(--bg);border:1px solid var(--line);color:var(--muted)">Off</span></div>
-    <div class="s-note">The moment a lead is ready to book, asks about price, or fills a Facebook/Instagram lead form, its owner gets a WhatsApp message with the customer's number (tap to call) and a link straight to the lead. Leads without an owner — or whose owner has no number — go to the account owner.</div>`;
+    <div class="s-note">The moment a lead is ready to book, asks about price, or fills a Facebook/Instagram lead form, its owner — and any teammate the lead is shared with — gets a WhatsApp message with the customer's number (tap to call) and a link straight to the lead. A hot lead that is reassigned or shared alerts the new person too. Leads without an owner — or whose owner has no number — go to the account owner. Alerts go out only while this card is on and the template below is approved by Meta, and they are never sent to customers.</div>`;
   card.innerHTML=head+'<div class="s-note">Loading…</div></div>';
-  try{ _hotAlerts=await hotAlertsApi('/hot-alerts/config'); }
+  try{ _hotAlerts=await hotAlertsApi('/hot-alerts/config'+(refresh?'?refresh=1':'')); }
   catch(e){ card.innerHTML=head+`<div class="s-note" style="color:var(--red)">Couldn't load alert settings: ${esc(e.message)}</div></div>`; return; }
   const cfg=_hotAlerts.config, owner=isAccountOwner(), dis=owner?'':'disabled';
   const nums=_hotAlerts.team_whatsapp||{};
@@ -14154,7 +14167,14 @@ async function renderHotAlertsCard(){
   const log=(_hotAlerts.log||[]).slice(0,8).map(r=>`<div style="font-size:12px;padding:3px 0;color:${r.status==='sent'?'var(--ink)':'var(--muted)'}">${r.status==='sent'?'✅':r.status==='failed'?'⚠️':'⏭️'} ${esc(new Date(r.created_at).toLocaleString())} · ${esc(r.reason)}${r.lead_id?` · <a href="#" onclick="openLeadFromAlert(${Number(r.lead_id)});return false">lead ${Number(r.lead_id)}</a>`:''}${r.recipient_email?' → '+esc(r.recipient_email):''}${r.status!=='sent'?' — '+esc(r.detail||r.status):''}</div>`).join('');
   card.innerHTML=head+`
     ${owner?'':'<div class="s-note" style="margin:6px 0">Only the account owner can change these settings. You can add your own number from your profile.</div>'}
-    <label style="display:flex;align-items:center;gap:8px;margin:10px 0;font-weight:700;font-size:13px"><input type="checkbox" id="haEnabled" ${cfg.enabled?'checked':''} ${dis}> Send hot-lead alerts on WhatsApp</label>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0">
+      <label class="tgl-wrap${owner?'':' disabled'}" id="haToggleWrap" title="${owner?'Turn hot-lead alerts on or off':'Only the account owner can turn alerts on or off'}">
+        <input type="checkbox" id="haEnabled" ${cfg.enabled?'checked':''} ${dis} onchange="toggleHotAlerts()">
+        <span class="tgl-track"></span>
+        <span class="tgl-label" id="haToggleLabel" style="font-weight:700;font-size:13px">${hotAlertToggleText(cfg.enabled)}</span>
+      </label>
+      <span class="save-msg" id="haToggleMsg"></span>
+    </div>
     <div style="display:flex;flex-wrap:wrap;gap:12px;font-size:13px;margin-bottom:10px">
       <label><input type="checkbox" id="haOnHot" ${cfg.on_hot?'checked':''} ${dis}> Lead is ready to book</label>
       <label><input type="checkbox" id="haOnMoment" ${cfg.on_hot_moment?'checked':''} ${dis}> Lead asks about price / availability</label>
@@ -14172,6 +14192,7 @@ async function renderHotAlertsCard(){
       <input class="form-input" id="haTemplateLang" type="text" value="${esc(cfg.template_lang)}" placeholder="en" style="max-width:70px" ${dis}>
       ${owner?`<button class="save-btn sec" type="button" onclick="createHotAlertTemplate()">✨ Create ready-made template</button>`:''}
     </div>
+    ${_hotAlerts.template?`<div class="s-note" id="haTplStatus" style="margin-bottom:6px;font-size:12.5px">${hotAlertTemplateBadge(_hotAlerts.template)} <a href="#" onclick="renderHotAlertsCard(true);return false" style="font-size:12px;margin-left:4px">↻ Check again</a></div>`:''}
     <div class="s-note" style="margin-bottom:12px;font-style:italic">"${esc(_hotAlerts.preset.body)}"</div>
     <label class="form-label">Who gets alerts</label>
     <div style="margin-bottom:12px">${roster}</div>
@@ -14182,8 +14203,35 @@ async function renderHotAlertsCard(){
     </div>`:''}
     ${log?`<div style="margin-top:14px;padding-top:10px;border-top:1px solid var(--line)"><div style="font-weight:700;font-size:13px;margin-bottom:4px">Recent alerts</div>${log}</div>`:''}
   </div>`;
+  paintHotAlertsBadge(cfg);
+}
+function paintHotAlertsBadge(cfg){
   const badge=$id('hotAlertsBadge');
-  if(badge){ badge.textContent=cfg.enabled?'On':'Off'; badge.style.background=cfg.enabled?'#DCFCE7':'var(--bg)'; badge.style.color=cfg.enabled?'#166534':'var(--muted)'; }
+  if(badge){
+    const waiting=cfg.enabled&&_hotAlerts?.template&&!_hotAlerts.template.ready;
+    badge.textContent=!cfg.enabled?'Off':waiting?'On · waiting for template':'On';
+    badge.style.background=waiting?'#FEF3C7':cfg.enabled?'#DCFCE7':'var(--bg)'; badge.style.color=waiting?'#92400E':cfg.enabled?'#166534':'var(--muted)';
+  }
+}
+function hotAlertToggleText(on){ return on?'Hot-lead alerts are ON — owners get a WhatsApp alert':'Hot-lead alerts are OFF — no alerts are sent'; }
+// The on/off switch saves at once (no Save click needed); the other settings still use Save.
+async function toggleHotAlerts(){
+  const input=$id('haEnabled'), msg=$id('haToggleMsg'), label=$id('haToggleLabel');
+  const on=input.checked;
+  label.textContent=hotAlertToggleText(on); msg.textContent='Saving…'; msg.className='save-msg';
+  input.disabled=true;
+  try{
+    const data=await hotAlertsApi('/hot-alerts/config', {enabled:on});
+    clientRecord.hot_lead_alert_config=JSON.stringify(data.config);
+    // Only the switch and badge change — the card isn't redrawn, so unsaved edits elsewhere stay.
+    if(_hotAlerts) _hotAlerts.config={..._hotAlerts.config, enabled:!!data.config?.enabled};
+    input.disabled=false;
+    paintHotAlertsBadge({enabled:!!data.config?.enabled});
+    msg.textContent=on?(_hotAlerts?.template&&!_hotAlerts.template.ready?'✓ On — alerts start once the template is approved':'✓ Alerts turned on'):'✓ Alerts turned off'; msg.className='save-msg ok';
+  }catch(e){
+    input.checked=!on; input.disabled=false; label.textContent=hotAlertToggleText(!on);
+    msg.textContent='Error: '+e.message; msg.className='save-msg err';
+  }
 }
 async function saveHotAlerts(){
   const msg=$id('haMsg'); msg.textContent='Saving…'; msg.className='save-msg';
@@ -20987,7 +21035,8 @@ async function loadCalendarEventTemplates(){
     const r=await fetch(`${CONFIG.WORKER_BASE}/broadcast/templates`,{headers:ncAuthHeaders()});
     const data=await r.json().catch(()=>({}));
     if(!r.ok) throw new Error(data.error||'HTTP '+r.status);
-    _ceTemplates=(data.templates||[]).filter(t=>(t.status||'').toLowerCase()==='approved');
+    // The hot-lead alert template is for staff only — never offered for a customer send.
+    _ceTemplates=(data.templates||[]).filter(t=>(t.status||'').toLowerCase()==='approved'&&!isHotAlertStaffTemplate(t.name));
     const cur=sel.value;
     sel.innerHTML='<option value="">No template — just a calendar reminder</option>'+_ceTemplates.map(t=>`<option value="${esc(t.name)}">${esc(t.name)}</option>`).join('');
     sel.value=cur;
