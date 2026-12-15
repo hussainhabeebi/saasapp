@@ -7,6 +7,9 @@ import { DatabaseSync } from 'node:sqlite';
 import worker, { _resetNcHealth, handleTeamCreateUser, handleTeamCheckUser } from './worker.js';
 import { cmPut, cmGet, cmByEmail, cmPending, _resetClientsMirror } from './clients-d1.js';
 
+// The every-minute job (it sends client saves that wait for NocoDB — reads no longer do, Phase 5C).
+async function minuteCron(env){ const ps=[]; await worker.scheduled({cron:'* * * * *'}, env, {waitUntil:p=>ps.push(p)}).catch(()=>{}); await Promise.allSettled(ps); }
+
 class St { constructor(db,sql,args=[]){this.db=db;this.sql=sql;this.args=args;}
   bind(...a){return new St(this.db,this.sql,a);}
   async run(){const r=this.db.prepare(this.sql).run(...this.args);return {success:true,meta:{last_row_id:Number(r.lastInsertRowid),changes:r.changes}};}
@@ -78,6 +81,7 @@ describe('create login while NocoDB is down', ()=>{
     const d=await r.json();
     assert.equal(r.status, 200, JSON.stringify(d));
     assert.equal(d.client_id, '7');
+    await minuteCron(env);   // sends the queued save (sign-in no longer waits on NocoDB)
     assert.equal(client.team_emails, 'anjali@x.com');
     assert.equal(await cmPending(env, 7), null, 'queue cleared');
   });
