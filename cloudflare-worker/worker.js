@@ -16215,8 +16215,37 @@ async function tppCapi(env, c, eventKey, who, extra){
   }
   return sendMetaCapiEvent(env, c, eventKey, lead, extra);
 }
+// 📦 Packages Pro bookings ↔ Lead, 👤 Profile and 💼 Trip Accounts (tpp-links.js).
+const TPP_LINK_DEPS={
+  findLead:async (env, cid, {lead_id, phone})=>{
+    const l=await mtgFindLead(env, cid, {leadId:Number(lead_id)||0, phone:String(phone||'')});
+    return l&&String(l.ClientId)===String(cid)?l:null;
+  },
+  createLead:async (env, body)=>{
+    const r=await ncCreateLead(env, body);
+    if(!r.ok) throw new Error('Leads HTTP '+r.status);
+    const id=Number((await r.json().catch(()=>null))?.Id)||0;
+    if(id) try{ await engineBroadcastUpdate(env, body.ClientId, {type:'lead_updated', lead_ids:[id], fields:['Stage','TravelStatus'], by:'packages_pro', at:new Date().toISOString()}); }catch(e){}
+    return id;
+  },
+  patchLead:async (env, cid, id, patch)=>{
+    const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:{Id:Number(id), ...patch}});
+    if(!r.ok) throw new Error('Leads HTTP '+r.status);
+    try{ await engineBroadcastUpdate(env, cid, {type:'lead_updated', lead_ids:[Number(id)], fields:Object.keys(patch), by:'packages_pro', at:new Date().toISOString()}); }catch(e){}
+  },
+  // The account's Trips table (Travel Agency → Trips): null when it has none yet.
+  tripWrite:async (env, c, cid, method, body)=>{
+    const tableId=taResolveTable(c,'bookings');
+    if(!tableId) return null;
+    await tripEnsureColumns(env, tableId).catch(()=>{});
+    const r=await ncFetch(env, `api/v2/tables/${tableId}/records`, {method, body:{...body, client_id:String(cid)}});
+    if(!r.ok) throw new Error(`Trips HTTP ${r.status}: ${(await r.text().catch(()=>'')).slice(0,160)}`);
+    return await r.json().catch(()=>({}));
+  },
+  ppEnsure:env=>ppEnsureSchema(env),
+};
 const TPP_DEPS={requireSession, getClientById, ensureClientColumns, patchClientFields, json,
-  readTa:(env,c,cid,kind)=>taReadRecords(env,c,cid,kind), liveFare:tppLiveFare, waSend:tppWaSend, capi:tppCapi};
+  readTa:(env,c,cid,kind)=>taReadRecords(env,c,cid,kind), liveFare:tppLiveFare, waSend:tppWaSend, capi:tppCapi, links:TPP_LINK_DEPS};
 // Daily (2am cron): release alerts, instalment reminders, trip-day messages, review requests and
 // live fares for accounts with Travel Packages Pro on.
 async function runPackagesProForAllClients(env){

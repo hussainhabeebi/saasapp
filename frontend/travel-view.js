@@ -1071,6 +1071,8 @@ window.addEventListener('message',e=>{
     }
     navigate(d.page);
   }
+  // Packages Pro departure desk → a passenger's 👤 Profile.
+  if(d.type==='ta:openProfile' && Number(d.profileId)>0){ if(tvCanSee('profiles')) tvSearchGo({open:{page:'profiles',kind:'profile',id:Number(d.profileId)}}); return; }
   // Travel Agency → 🧩 Modules switched 📦 Travel Packages Pro on or off: show / hide its nav entries.
   if(d.type==='tpp:settings' && clientRecord){
     clientRecord.pkg_pro_enabled=d.enabled?'Yes':'No';
