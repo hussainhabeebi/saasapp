@@ -301,6 +301,7 @@
   }
   function goParent(type,data){
     if(typeof embedded!=='undefined'&&embedded&&typeof toParent==='function'){ dirty=true; toParent(type,data); return; }
+    if(type==='openAccounts'){ window.open(`travel-accounts.html?client=${encodeURIComponent(clientId)}${data.tripId?'&trip='+encodeURIComponent(data.tripId):''}`,'_blank'); return; }
     const tab=type==='openTravel'&&data.page==='tvvisa'?'visas':'bookings';
     window.open(`travel-agency.html?client=${encodeURIComponent(clientId)}&tab=${tab}`,'_blank');
     dirty=true;
@@ -436,6 +437,13 @@ html.tv4 .main:has(#infoPanel:not(.hidden)) .to-bottom{right:340px}
 .tv-q{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:4px 16px 8px;padding:10px;border:1px solid var(--line);border-radius:10px;background:#F8FAFC}
 .tv-q .w{grid-column:1/-1}.tv-q label{display:grid;gap:2px;font-size:11px;color:var(--muted)}.tv-q .acts{grid-column:1/-1;display:flex;gap:6px;justify-content:flex-end}
 .tv-q .err{grid-column:1/-1;color:#B91C1C;font-size:12px}
+.tv-acc-tot{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:0 16px 6px}.tv-acc-tot div{background:#F8FAFC;border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+.tv-acc-tot span{display:block;font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}.tv-acc-tot b{font-size:13px;font-variant-numeric:tabular-nums}
+.tv-acc-t{margin:5px 16px;border:1px solid var(--line);border-radius:10px;background:#fff;padding:9px 11px;font-size:12.5px}
+.tv-acc-t .r{display:flex;justify-content:space-between;align-items:center;gap:8px}.tv-acc-t .r+.r{margin-top:4px;color:var(--muted);font-size:11.5px}.tv-acc-t .num{font-variant-numeric:tabular-nums}
+.tv-acc-t .acts{display:flex;gap:10px;margin-top:6px;font-size:12px}.tv-acc-t .acts a{color:var(--wa-dark);font-weight:600;cursor:pointer}
+.tv-rc{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:4px;font-size:11.5px;color:var(--muted)}.tv-rc.x{text-decoration:line-through;opacity:.6}
+.tv-acc-n{margin-top:4px;color:var(--muted);font-size:11px}.tv-rc a{cursor:pointer;text-decoration:none}.tv-acc-t .tv-q{margin:8px 0 0}
 #tvMenuBtn{flex:none}
 #tvMenu{position:absolute;bottom:calc(100% + 6px);left:8px;z-index:40;min-width:230px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 34px rgba(15,23,42,.16);padding:6px}
 #tvMenu button{display:flex;gap:10px;align-items:center;width:100%;border:0;background:none;text-align:left;border-radius:8px;padding:8px 10px;font-size:13.5px;color:#1E293B}
@@ -782,6 +790,115 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
     if(saved){ load(true); try{ toast('📤 Quote saved to Trips — check it and press Send'); }catch(_){} }
     else { paintInfoExtras(); try{ toast('Quote is in the reply box (Trips is not set up, so it was not filed)'); }catch(_){} }
   }
+  /* ── 💰 Accounts: this customer's money as the finance module (Trip Accounts) has it — package value,
+     paid and balance per trip, each receipt, and + Payment, which records a receipt in the books (a
+     departure booking's payment goes through Packages Pro, which posts it to the books itself) and
+     puts the receipt in the reply box. Nothing goes to the customer until the agent presses Send. ── */
+  const acc={}; let accForm='';
+  const accBusy=new Set();
+  const accUrl=p=>`${WORKER}${p}`;
+  const accPost=(p,body)=>apiJson(accUrl(p),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  function accLoad(l,force){
+    const id=String(l.Id), a=acc[id];
+    if(!force&&a&&(a.off||Date.now()-a.at<60000)) return;
+    if(accBusy.has(id)) return; accBusy.add(id);
+    accFetch(l)
+      .catch(err=>{ acc[id]=err?.status===403&&/Travel Agency/.test(err.message)?{at:Date.now(), off:true}:{at:Date.now()-50000, err:err?.message||'Could not load accounts'}; })
+      .finally(()=>{ accBusy.delete(id); accPaint(l); });
+  }
+  function accFetch(l){
+    const ids=leadTrips(l).map(b=>b.Id).filter(Boolean).slice(0,50).join(',');
+    return apiJson(accUrl(`/travel-acc/lead?phone=${encodeURIComponent(String(l.Phone||''))}&trips=${encodeURIComponent(ids)}`))
+      .then(d=>{ acc[String(l.Id)]={at:Date.now(), d}; return d; });
+  }
+  function accPaint(l){
+    if(typeof current==='undefined'||!current||String(current.Id)!==String(l.Id)) return;
+    const el=document.querySelector('#infoPanel .tv-acc'); if(el&&!el.contains(document.activeElement)) el.innerHTML=accHtml(l);
+  }
+  function accHtml(l){
+    const a=acc[String(l.Id)];
+    if(a?.off) return '';
+    const head=`<div class="tv-sec"><h4>💰 Accounts</h4><a data-c="acc-open">Open accounts</a></div>`;
+    if(!a) return head+'<div class="tv-none">Loading…</div>';
+    if(a.err) return head+`<div class="tv-none">${e(a.err)} · <a data-c="acc-retry" style="cursor:pointer;color:var(--wa-dark)">Retry</a></div>`;
+    const d=a.d, cur=d.currency, T=d.totals;
+    if(!d.trips.length) return head+'<div class="tv-none">No trips with money yet.</div>';
+    const fmtD=x=>isDay(x)?short(x):'';
+    const trips=d.trips.slice(0,5).map(t=>{
+      const c=t.currency||cur, open=accForm===String(t.trip_id), canPay=d.can.receipts&&!t.cancelled&&!t.closed&&(t.balance>0||!(t.value>0));
+      const rc=t.receipts.slice(0,4).map(r=>`<div class="tv-rc${r.status==='posted'?'':' x'}"><span>${e(r.no)} · ${e(fmtD(r.date)||r.date)} · ${e(r.method)}${r.status==='pending'?' · waiting for approval':''}</span>
+          <span class="num"><b style="color:var(--ink)">${r.kind==='refund'?'−':''}${e(money(r.amount,c))}</b>${r.status==='posted'&&r.kind==='receipt'?` <a data-c="acc-rc" data-trip="${t.trip_id}" data-rc="${r.id}" title="Put this receipt in the reply">🧾</a>`:''}</span></div>`).join('');
+      return `<div class="tv-acc-t" data-trip="${t.trip_id}"><div class="r"><b>${e(t.package||'Trip')}</b><span>${e(fmtD(t.depart_date))}</span></div>
+        <div class="r"><span>Value <b class="num" style="color:var(--ink)">${e(money(t.value,c))}</b></span><span>Paid <b class="num" style="color:var(--ink)">${e(money(t.paid,c))}</b></span>
+          <span>${t.cancelled?'Cancelled':t.balance>0?`Due <b class="num" style="color:#B45309">${e(money(t.balance,c))}</b>`:'Fully paid ✓'}</span></div>
+        ${t.value>0?`<div class="tv-bar"><i style="width:${Math.min(100,Math.round(t.paid/t.value*100))}%"></i></div>`:''}
+        ${t.from_quote?`<div class="tv-acc-n" title="${t.paid>0?'The paid amount is the one typed on the trip':''}">From the quote · not in the books yet</div>`:''}
+        ${rc}
+        <div class="acts">${canPay&&!open?`<a data-c="acc-pay" data-trip="${t.trip_id}">＋ Payment</a>`:''}<a data-c="acc-open" data-trip="${t.trip_id}">Open in accounts</a>${t.packages_pro?`<span style="color:var(--muted)">${e(t.packages_pro.ref)}</span>`:''}</div>
+        ${open?accForm2(t,d):''}</div>`;
+    }).join('');
+    return head+`<div class="tv-acc-tot"><div><span>Package value</span><b>${e(money(T.value,cur))}</b></div><div><span>Paid</span><b>${e(money(T.paid,cur))}</b></div><div><span>Balance</span><b style="color:${T.balance>0?'#B45309':'#166534'}">${e(money(T.balance,cur))}</b></div></div>`+trips;
+  }
+  function accForm2(t,d){
+    return `<div class="tv-q" role="group" aria-label="Record a payment">
+      <label>Amount<input class="a-amt" type="number" min="0" step="0.01" value="${t.balance>0?e(t.balance):''}"></label>
+      <label>Date<input class="a-date" type="date" value="${e(d.today||today())}" max="${e(d.today||today())}"></label>
+      <label>Method<select class="a-mtd">${(d.methods||['Cash']).map(m=>`<option>${e(m)}</option>`).join('')}</select></label>
+      <label>Reference<input class="a-ref" maxlength="60" placeholder="UTR / cheque no."></label>
+      ${t.from_quote&&t.paid>0?`<div class="w" style="font-size:11px;color:var(--muted)">The trip shows ${e(money(t.paid,t.currency||d.currency))} paid, but that isn't in the books — record it here too if it was received.</div>`:''}
+      <div class="err" aria-live="polite"></div>
+      <div class="acts"><button type="button" class="ghost" data-c="acc-cancel">Cancel</button><button type="button" data-c="acc-save" data-trip="${t.trip_id}">Save &amp; put receipt in reply</button></div></div>`;
+  }
+  function accReceiptText(l,t,r,d){
+    const c=t.currency||d.currency, agency=(()=>{ try{ return clientRecord?.client_name||clientRecord?.business_name||''; }catch(_){ return ''; } })();
+    return [`🧾 *Payment receipt ${r.no}*`, `Hi ${first(l)}, we have received *${money(r.amount,c)}* with thanks (${r.method}${r.ref?' · ref '+r.ref:''}) on ${short(r.date)||r.date}.`,
+      `For: ${t.package||'your trip'}${isDay(t.depart_date)?' · '+short(t.depart_date):''}`,
+      `Paid so far ${money(t.paid,c)} of ${money(t.value,c)} · ${t.balance>0?`*Balance ${money(t.balance,c)}*`:'*Fully paid* ✅'}`, agency?`— ${agency}`:''].filter(Boolean).join('\n');
+  }
+  async function accClick(l,c){
+    const id=String(l.Id), d=acc[id]?.d, tid=Number(c.dataset.trip)||0, t=d?.trips.find(x=>x.trip_id===tid);
+    const k=c.dataset.c;
+    if(k==='acc-retry'){ accLoad(l,true); return; }
+    if(k==='acc-open'){ goParent('openAccounts',{tripId:tid||''}); return; }
+    if(k==='acc-pay'){ accForm=String(tid); accPaintForce(l); document.querySelector('#infoPanel .tv-acc .a-amt')?.focus(); return; }
+    if(k==='acc-cancel'){ accForm=''; accPaintForce(l); return; }
+    if(k==='acc-rc'&&t){ const r=t.receipts.find(x=>String(x.id)===c.dataset.rc); if(r) fill(accReceiptText(l,t,r,d)); return; }
+    if(k==='acc-save'&&t) accSave(l,t,d,c);
+  }
+  function accPaintForce(l){ const el=document.querySelector('#infoPanel .tv-acc'); if(el) el.innerHTML=accHtml(l); }
+  async function accSave(l,t,d,btn){
+    const f=btn.closest('.tv-q'), v=s=>String(f.querySelector(s)?.value||'').trim(), err=f.querySelector('.err');
+    const amount=Math.round(num(v('.a-amt'))*100)/100, date=v('.a-date')||today(), method=v('.a-mtd')||'Cash', ref=v('.a-ref');
+    if(!(amount>0)){ err.textContent='Enter the amount received.'; return; }
+    if(!t.recorded&&!(t.value>0)&&!t.packages_pro){ err.textContent='Add the price on the trip first (Open trip).'; return; }
+    btn.disabled=true; err.textContent='';
+    try{
+      let text='', pending='';
+      if(t.packages_pro){
+        // A departure booking: Packages Pro keeps its own ledger and receipt, and posts it to the books.
+        const r=await accPost('/packages-pro/payments',{booking_id:t.packages_pro.booking_id, amount, method, paid_on:date, ref});
+        const rc=await accPost('/packages-pro/receipt/send',{payment_id:r.payment.id}).catch(()=>null);
+        text=rc?.text||''; load(true);
+      }else{
+        if(!t.recorded) await accPost('/travel-acc/trip/from-quote',{id:t.trip_id}).catch(x=>{ if(x?.status!==409) throw x; });
+        const r=await accPost('/travel-acc/money',{kind:'receipt', trip_id:t.trip_id, amount, method, date, ref});
+        if(r.status==='pending') pending=r.message||'Sent to a manager for approval.';
+        text=`__tf:${r.no}`;
+      }
+      accForm='';
+      const nd=await accFetch(l).catch(()=>d), nt=nd.trips.find(x=>x.trip_id===t.trip_id)||t;
+      if(text.startsWith('__tf:')){ const r=nt.receipts.find(x=>x.no===text.slice(5)); text=r&&r.status==='posted'?accReceiptText(l,nt,r,nd):''; accTripDeposit(nt); }
+      accPaintForce(l);
+      if(text) fill(text);
+      try{ toast(pending?'💰 '+pending:'💰 Payment saved to accounts — check the receipt and press Send'); }catch(_){}
+    }catch(x){ err.textContent=x?.message||'Could not save the payment.'; btn.disabled=false; }
+  }
+  // The trip row (Trips) shows the same paid amount as the books, so Trips & payments above agrees.
+  function accTripDeposit(t){
+    const ids=tableIds(); if(!ids.bookings||!(t.trip_id>0)) return;
+    apiJson(`${WORKER}/nocodb/api/v2/tables/${encodeURIComponent(ids.bookings)}/records`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({Id:t.trip_id, deposit:t.paid})})
+      .then(()=>load(true)).catch(()=>{});
+  }
   function paintInfoExtras(){
     const p=document.getElementById('infoPanel'), l=typeof current!=='undefined'?current:null;
     if(!p||!l||p.classList.contains('hidden')) return;
@@ -806,6 +923,7 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
           <div class="r"><span>${e(short(dep(x))||String(x.travel_month||'No date'))}${pax(x)?' · '+pax(x)+' pax':''}</span><b class="num" style="color:var(--ink)">${pr?e(money(pr,x.currency)):'Not quoted'}</b></div>
           ${pr?`<div class="tv-bar" title="Paid ${e(money(pd,x.currency))} of ${e(money(pr,x.currency))}"><i style="width:${Math.min(100,Math.round(pd/pr*100))}%"></i></div><div class="r"><span>Paid ${e(money(pd,x.currency))}</span><span class="num">${balance(x)>0?'Due '+e(money(balance(x),x.currency)):'Fully paid ✓'}</span></div>`:''}</button>`; }).join('')
         :'<div class="tv-none">No trips yet</div>'}
+      <div class="tv-acc">${accHtml(l)}</div>
       <div class="tv-sec"><h4>Visa &amp; documents (${cs.length})</h4><a data-c="visa">Open Visa</a></div>
       ${cs.length?cs.slice(0,4).map(c=>`<div class="tv-case"><span>${e(c.type||'Case')}${c.ref_no?' · '+e(c.ref_no):''}</span><b style="color:${caseDone(c)?'#166534':'#B45309'};font-weight:600">${e(c.status||c.stage||'Open')}</b></div>`).join('')
         :'<div class="tv-none">No visa cases</div>'}
@@ -815,6 +933,7 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
     const box=document.createElement('div'); box.className='tv-extra'; box.innerHTML=html;
     if(head) head.insertAdjacentElement('afterend',box); else p.insertBefore(box,p.firstChild);
     paintConv();
+    accLoad(l);
     box.onchange=ev=>{ if(ev.target.matches('.tv-lst select')) statusPicked(l,ev.target); };
     box.onclick=ev=>{
       const t=ev.target.closest('[data-t]'); if(t){ goParent('openTrip',{tripId:t.dataset.t,leadId:l.Id}); return; }
@@ -823,6 +942,7 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
       if(c.dataset.c==='q-cancel'){ quoteOpen=''; paintInfoExtras(); return; }
       if(c.dataset.c==='q-save'){ saveQuote(l,b,c); return; }
       if(c.dataset.c==='st-save'){ saveStatus(l,c); return; }
+      if(c.dataset.c.startsWith('acc-')){ accClick(l,c); return; }
       if(c.dataset.c==='new') act('new',l,b);
       else if(c.dataset.c==='visa') act('visa',l,b);
       else if(c.dataset.c==='tag'){ try{ openLabelPicker(c); }catch(_){} }

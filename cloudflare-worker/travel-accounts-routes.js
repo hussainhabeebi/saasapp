@@ -40,6 +40,7 @@ import {tfProRoutes,tfPayWebhook,tfPayLink} from './travel-accounts-pro-routes.j
 import {accountCurrency,crmCurrency,booksOtherExpenses} from './books-link.js';
 import {accLedgerEnsureSchema,getSettings,ensureCoa,ledgerSync} from './accounting-core.js';
 import {tfChatScan} from './travel-accounts-chat.js';
+import {caLeadAccounts,caPackagesProLinks} from './chat-accounts.js';
 import {tfInvoiceToken,tfInvoiceTemplateState,tfInvoiceTemplateNote,tfInvoiceWaSend,tfInvoiceLinkLookup,tfInvoicePageHtml,tfInvoiceEnsureSchema} from './travel-invoice-wa.js';
 
 const clip=(v,n=200)=>String(v??'').replace(/[\r\n]+/g,' ').trim().slice(0,n);
@@ -386,6 +387,14 @@ export async function handleTravelAccounts(request,env,deps){
     if(path==='/travel-acc/supplier' && method==='GET'){
       need('reports'); const s=await env.DB.prepare(`SELECT * FROM tf_suppliers WHERE client_id=? AND id=?`).bind(cid,Number(qp('id'))).first(); if(!s) return json({error:'Supplier not found.'},404);
       return json({...tfSupplierLedger(s,await tfLoad(env,cid)), detail:s, currency});
+    }
+    // 💬 Inbox side panel: this chat's customer — trips with value / paid / balance and their receipts.
+    if(path==='/travel-acc/lead' && method==='GET'){
+      const ids=String(qp('trips')||'').split(',').map(Number).filter(n=>n>0).slice(0,50);
+      const data=await load(), r=caLeadAccounts(data,settings,{ids, phone:qp('phone'), currency});
+      const pp=await caPackagesProLinks(env,cid,r.trips.map(t=>t.trip_id));
+      for(const t of r.trips) t.packages_pro=pp.get(t.trip_id)||null;
+      return json({...r, can:{receipts:tfCan(role,'receipts'), sale_lines:tfCan(role,'sale_lines'), cancel:tfCan(role,'cancel')}, methods:TF_METHODS, lock_date:await lockDate(env,cid), today});
     }
     if(path==='/travel-acc/customer' && method==='GET'){
       const key=clip(qp('key'),140); if(!key) return json({error:'key required'},400);
