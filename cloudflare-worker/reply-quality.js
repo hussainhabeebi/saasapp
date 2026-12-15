@@ -72,6 +72,7 @@ export function rqScriptLang(text){
 const LANG_WORDS={
   ml:['malayalam','malayalm','malyalam','മലയാളം','മലയാളത്തിൽ'], ta:['tamil','thamil','தமிழ்','தமிழில்'], en:['english','eng','ഇംഗ്ലീഷ്'],
   hi:['hindi','हिंदी','हिन्दी'], te:['telugu','తెలుగు'], kn:['kannada','ಕನ್ನಡ'], ar:['arabic','عربي'],
+  bn:['bengali','bangla','বাংলা'], gu:['gujarati','ગુજરાતી'], pa:['punjabi','ਪੰਜਾਬੀ'], or:['odia','oriya'], ur:['urdu','اردو'],
 };
 const LANG_WORD_TO_CODE=new Map(Object.entries(LANG_WORDS).flatMap(([code, ws])=>ws.map(w=>[w, code])));
 // "Tamil", "in Malayalam", "reply in tamil please", "can you speak hindi?", "malayalathil parayamo"

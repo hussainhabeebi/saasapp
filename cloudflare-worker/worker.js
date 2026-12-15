@@ -4,7 +4,7 @@ import {bcjHandle,bcjRunDue,bcjVars,bcjFill} from './broadcast-jobs.js';
 import {ecMode,ecSetMode,ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure,ecCopyStep} from './ecom-d1.js';
 import {hpEnabled,hpHandleTurn,hpHandleRoute,hpRunForAllClients,hpRazorpayLink,hpLoadConfig,hpNormalizeConfig,hpNightlyRates,hpFmtTime,hpFmtDate,hpFmtMoney} from './hospitality-pro.js';
 import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPhotoAskAsEnglish,rqKnownState,rqPromptBlock,rqUsedUnknownReply,rqIsOpenerText,rqBotRepliedWithin,rqIsRecentDuplicate,rqFallbackReply,rqFallbackButtons,rqWelcomeBack,rqIsGreetingOnly,rqNormText,RQ_BURST_WAIT_MS,RQ_DEDUPE_WINDOW_MS,RQ_OPENER_WINDOW_MS,
-  rqIsDontUnderstand,rqLastBotWasStuck,rqIsNoReplyNeeded,rqHandoverText,rqCheckingText,rqMissedTopic,rqIsRepeatQuestion,rqSorryText} from './reply-quality.js';
+  rqIsDontUnderstand,rqLastBotWasStuck,rqIsNoReplyNeeded,rqHandoverText,rqCheckingText,rqMissedTopic,rqIsRepeatQuestion,rqSorryText,rqIsManglish,rqExplicitLanguageRequest} from './reply-quality.js';
 import {bhSettings,bhShouldHandOff,bhHandoffMessage,bhPickPerson} from './buyer-handoff.js';
 import {bpConfig,bpPromptBlock,bpPolishReply,bpSplitReply,bpTypingDelayMs,bpFollowupHold,bpBackOffHold,bpParseImageTag,bpUnrelatedMediaReply,BP_IMAGE_TAG_PROMPT,bpOfficeConfig,bpOfficeHoursHold,bpHourLabel,bpAgentConfig,bpAgentPromptBlock,bpSmartConfig,bpAckReaction,bpPickQuoteTarget,BP_CHECK_RULE,bpExtractCheck,bpCheckReply,bpVoiceSampleOk,bpCleanVoiceText,bpVoicePromptBlock,BP_VOICE_MAX_AUTO,BP_VOICE_MAX_MANUAL,BP_VOICE_DESCRIBE_PROMPT,bpDedupeParts,bpStrictConfig,bpStrictMediaReply,bpIsSilentReply,bpBotMode,bpReceptionFields,bpModePromptBlock,bpReceptionHandoffReply} from './bot-persona.js';
 import {vxConfig,vxVoiceFor,vxApplyPronounce,vxSpeakPrices,vxIsMostlyLatin,vxDetectScriptLang,vxSplitChunks,vxIsClosingMessage,vxSpokenStyle,vxStats,vxCacheKeyText} from './voice-settings.js';
@@ -39639,6 +39639,27 @@ export function engineSessionLanguage(history, userText, detectedLang){
   return top && top!==detectedLang ? top : null;
 }
 
+// Last check on the reply language, after the classifier / session / Reply Quality / Sarvam steps.
+// Real case (mattress shop, Kerala): a customer wrote Malayalam and the bot answered in Bengali —
+// the classifier's (or Sarvam's) language label is a guess, and nothing checked it against the text.
+// 1. The customer's own message written in a script proves its language: that always wins.
+// 2. A language whose script never appears in the chat, picked for a message typed in English
+//    letters, has no evidence behind it: Manglish → Malayalam, otherwise the script the customer has
+//    been writing in, else the client's default. Hindi / Tamil / Urdu stay (often typed in English
+//    letters), as does a language the customer asked for by name, and a voice note's Sarvam label.
+const ENGINE_LATIN_TYPED_LANGS=new Set(['en','hi','ta','ur','ml']);
+export function engineGuardReplyLanguage({userText, history, lang, fallback, mediaType}={}){
+  const own=engineScriptLang(userText);
+  if(own) return own;
+  if(!lang || ENGINE_LATIN_TYPED_LANGS.has(lang) || mediaType==='voice') return lang;
+  const userMsgs=(history||[]).filter(m=>m?.role==='user' && typeof m.content==='string').slice(-6).map(m=>m.content);
+  const seen=userMsgs.map(engineScriptLang).filter(Boolean);
+  if(seen.includes(lang)) return lang;
+  if([userText, ...userMsgs].some(t=>rqExplicitLanguageRequest(t)===lang)) return lang;
+  if(rqIsManglish(userText)) return 'ml';
+  return seen[seen.length-1] || fallback || 'en';
+}
+
 // Promise detection (#6): a cheap filter before spending an LLM call on a staff message.
 export function engineLooksLikeStaffPromise(text){
   return /\b(i'?ll|i will|we'?ll|we will|will (call|send|share|update|confirm|check|arrange|deliver)|tomorrow|tonight|by (today|evening|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|at \d{1,2}(:\d{2})?\s*(am|pm)?|within \d+|guarantee|promise)\b/i.test(String(text||''));
@@ -41070,6 +41091,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     if(_rq.language_rule && mediaType==='text') cls.customerLanguage=rqDecideLanguage({text:userText, history:state.activeHistory, detected:cls.customerLanguage, fallback:c.language||'en'}).lang;
     // A voice note is answered in the language Sarvam heard it in (more reliable than guessing from the transcript).
     if(mediaType==='voice' && ENGINE_VOICE_LANG.get(c)) cls.customerLanguage=ENGINE_VOICE_LANG.get(c);
+    cls.customerLanguage=engineGuardReplyLanguage({userText, history:state.activeHistory, lang:cls.customerLanguage, fallback:c.language||'en', mediaType});
     state.rqUserText=userText;
     // 🛡️ Answer quality → never ask twice / returning customers / team corrections.
     await engineBqPrepareTurn(env, c, clientId, state, userText).catch(e=>reportOpsError(env, 'engineBqPrepareTurn', e, {clientId}));
