@@ -57,7 +57,7 @@ const ST=Object.fromEntries(STATUSES.map((s,i)=>[s.key,{...s,i}]));
 const QUOTED_I=ST.quoted.i;
 const FROM_TS={new:'new',first_call:'contacted',not_reachable:'contacted',follow_up_done:'contacted',quote_sent:'quoted',
   follow_up_pending:'followup',negotiating:'interested',docs_pending:'payment',payment_pending:'payment',
-  booking_closed:'booked',ticket_issued:'booked',travelled:'booked',booking_not_done:'lost',cancelled:'lost'};
+  booking_closed:'booked',ticket_issued:'booked',travelled:'booked',booking_not_done:'lost',cancelled:'lost',lost:'lost'};
 const isClosed=k=>k==='booked'||k==='lost';
 const DEFAULT_LOST=['Price too high','Booked with another agency','No response from customer','Plan changed / postponed','Visa / document issue','Dates not available','Just checking fares'];
 

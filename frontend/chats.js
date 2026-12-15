@@ -97,6 +97,19 @@ window.addEventListener('message', e=>{
   // Travellers panel → the traveller's 👤 Profile (travel-view.js tvSearchGo opens it inside the Profiles frame).
   else if(d.type==='openProfile'&&d.profileId){ if(typeof tvSearchGo==='function') tvSearchGo({open:{page:'profiles',kind:'profile',id:d.profileId}}); }
   else if(d.type==='openTravel'){ if(typeof navigate==='function'&&/^tv[a-z]+$/.test(String(d.page||''))) navigate(d.page); }
+  // 💬 Inbox status / follow-up change (chats-travel.js, already saved) → the same lead here, so the
+  // 📌 Status Board, Pipeline and Today page show it straight away.
+  else if(d.type==='lead_patch'&&d.leadId&&d.patch&&typeof d.patch==='object'){
+    const lead=(allLeads||[]).find(l=>String(l.Id)===String(d.leadId));
+    const ok=['TravelStatus','TravelFollowUpAt','TravelStatusAt','TravelStatusBy','TravelStatusLog','TravelLostReason','Stage'];
+    const patch=Object.fromEntries(Object.entries(d.patch).filter(([k])=>ok.includes(k)));
+    if(lead&&Object.keys(patch).length){
+      Object.assign(lead, patch);
+      if(typeof _noteLeadEdits==='function') _noteLeadEdits({Id:lead.Id, ...patch});
+      if(typeof tsRefreshViews==='function') tsRefreshViews();
+      if(patch.Stage&&!$id('pageLeads')?.classList.contains('hidden')&&typeof renderLeadsCurrentView==='function') renderLeadsCurrentView();
+    }
+  }
   else if(d.type==='openLead'){
     const lead=(allLeads||[]).find(l=>String(l.Id)===String(d.leadId));
     if(lead&&typeof openDetail==='function') openDetail(lead.Id);
@@ -104,6 +117,13 @@ window.addEventListener('message', e=>{
   }
 });
 
+// 📌 Status Board → the open Inbox: a status / follow-up saved here shows on the Inbox's customer
+// panel too (chats-travel.js). Nothing to do before the Inbox has loaded — it reads fresh leads then.
+function chatsPushLeadPatch(leadId, patch){
+  const f=_chatsFrame();
+  if(!_chatsReady||!f?.contentWindow||!leadId||!patch) return;
+  try{ f.contentWindow.postMessage({source:'lv-dashboard', leadPatch:{leadId:Number(leadId), patch}}, _chatsTargetOrigin()); }catch(e){}
+}
 // Kept as lightweight compatibility hooks for the dashboard's existing live-notification handler.
 // Both are forwarded to the embedded Chats page (queued until it has loaded).
 function setChatChannel(ch){ CHAT_CHANNEL=ch||'whatsapp'; _chatsPending={..._chatsPending, channel:CHAT_CHANNEL}; _flushChatsPending(); }
