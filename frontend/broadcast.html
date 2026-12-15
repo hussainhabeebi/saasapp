@@ -118,6 +118,10 @@ textarea{resize:vertical;min-height:90px;line-height:1.6}
 .tpl-lang{font-size:11px;color:var(--muted);margin-bottom:6px}
 .tpl-body{font-size:12px;color:var(--ink);line-height:1.6;max-height:60px;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
 .tpl-status{margin-top:8px}
+.tpl-card{position:relative}
+.tpl-del{position:absolute;top:8px;right:8px;width:28px;height:28px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--muted);cursor:pointer;font-size:13px;line-height:1;display:flex;align-items:center;justify-content:center;opacity:.75}
+.tpl-del:hover{opacity:1;color:var(--red);border-color:var(--red)}
+.tpl-card .tpl-name{padding-right:30px}
 
 /* PREVIEW BUBBLE */
 .preview-bubble{background:#DCF8C6;border-radius:16px 16px 4px 16px;padding:13px 15px;font-size:13px;line-height:1.7;max-width:320px;color:#1A1A1A;white-space:pre-wrap;word-break:break-word;box-shadow:0 1px 4px rgba(0,0,0,.08)}
@@ -2458,6 +2462,7 @@ function renderRichTemplateCards(){
         <button class="btn btn-ghost btn-sm" onclick="openSeqBuilder('${escHtml(name)}')">🔁 Follow-up Seq.</button>
         <button class="btn btn-ghost btn-sm" onclick="openVariantManager('${escHtml(name)}')">🔀 Variants</button>
         <button class="btn btn-ghost btn-sm" onclick="openSendModal('${escHtml(name)}')">📣 Send Broadcast</button>
+        <button class="btn btn-ghost btn-sm" style="color:var(--red)" onclick="deleteTemplate('${escHtml(name)}')">🗑 Delete</button>
       </div>`;
     wrap.appendChild(card);
   });
@@ -3542,13 +3547,15 @@ async function refreshTemplates(){
 
 function renderTemplateGrid(){
   const grid=$id('tplGrid');
-  if(!allTemplates.length){ $id('tplNone').classList.remove('hidden'); return; }
+  if(!allTemplates.length){ $id('tplNone').classList.remove('hidden'); grid.classList.add('hidden'); return; }
+  $id('tplNone').classList.add('hidden');
   grid.innerHTML=allTemplates.map((t,i)=>{
     const body=getTemplateBody(t);
     const sh=rtShape(t);
     const kindBadge=sh.kind==='carousel'?`<span class="badge purple">🎠 Carousel · ${sh.cards.length} cards</span>`
       :sh.header_format==='IMAGE'?'<span class="badge blue">🖼️ Image</span>':sh.header_format==='VIDEO'?'<span class="badge blue">🎥 Video</span>':'';
     return `<div class="tpl-card" id="tc${i}" onclick="selectTemplate(${i})">
+      <button class="tpl-del" title="Delete template" onclick="event.stopPropagation();deleteTemplate('${escAttr(t.name)}')">🗑</button>
       <div class="tpl-name">${esc(t.name)} ${kindBadge}</div>
       <div class="tpl-lang">${esc(t.language||t.language_code||'')} · ${esc(t.category||'')}</div>
       <div class="tpl-body">${esc(body)}</div>
@@ -3584,6 +3591,27 @@ function renderTemplateList(templates){
   const sbStat=$id('sbStatTemplates'); if(sbStat) sbStat.textContent=approved||'—';
   // Re-render rich cards if templates tab is open
   if(document.querySelector('#view-templates')?.style?.display!=='none') renderRichTemplateCards();
+}
+
+// Delete from Meta. The worker refuses (409 + list) while a follow-up, monthly rule, automation,
+// alert or running broadcast still uses it, so nothing scheduled breaks.
+async function deleteTemplate(name){
+  if(!name) return;
+  if(!confirm(`Delete template "${name}"?\n\nIt is removed from WhatsApp (all languages) and can't be undone. Meta won't let you reuse this name for about 30 days.`)) return;
+  try{
+    const r=await fetch(`${CONFIG.WORKER_BASE}/broadcast/templates`,{method:'DELETE',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify({name, inbox_id:_selectedInboxId||undefined})});
+    const data=await r.json().catch(()=>({}));
+    if(r.status===409){ alert(`Can't delete "${name}" — it's still assigned to:\n\n• ${(data.uses||[]).join('\n• ')}\n\nSwitch those to another template (or remove them), then delete.`); return; }
+    if(!r.ok) throw new Error(data.error||('HTTP '+r.status));
+    if(selectedTemplate?.name===name){
+      selectedTemplate=null;
+      ['varCard','metaLeadsCard','metaSendCard'].forEach(id=>{ const el=$id(id); if(el) el.style.display='none'; });
+    }
+    allTemplates=allTemplates.filter(t=>t.name!==name);
+    _allTemplatesAny=(_allTemplatesAny||[]).filter(t=>t.name!==name);
+    renderTemplateGrid(); renderTemplateList(_allTemplatesAny); updateCampaignHomeTemplates();
+    await sleep(2500); loadTemplates();
+  }catch(e){ alert('Delete failed: '+e.message); }
 }
 
 function getTemplateBody(t){

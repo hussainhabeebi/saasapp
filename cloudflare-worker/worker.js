@@ -2,6 +2,7 @@ import {isolateOnce,onceForKey} from './isolate-once.js';
 import {cmOwn,cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll,cmQueueWrite,cmPending,cmPendingRaw,cmPendingIds,cmClearPending,cmPendingFailed,cmRowsMentioning,cmCreateLocal,cmIsPendingCreate,cmPendingCreates,cmCreateDone,cmCreateFailed,cmMetaGet,cmMetaSet,cmTrusted} from './clients-d1.js';
 import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbox.js';
 import {bcjHandle,bcjRunDue,bcjVars,bcjFill} from './broadcast-jobs.js';
+import {tuFindUses} from './template-usage.js';
 import {ecMode,ecSetMode,ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure,ecCopyStep} from './ecom-d1.js';
 import {hpEnabled,hpHandleTurn,hpHandleRoute,hpRunForAllClients,hpRazorpayLink,hpLoadConfig,hpNormalizeConfig,hpNightlyRates,hpFmtTime,hpFmtDate,hpFmtMoney} from './hospitality-pro.js';
 import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPhotoAskAsEnglish,rqKnownState,rqPromptBlock,rqUsedUnknownReply,rqIsOpenerText,rqBotRepliedWithin,rqIsRecentDuplicate,rqFallbackReply,rqFallbackButtons,rqWelcomeBack,rqIsGreetingOnly,rqNormText,RQ_BURST_WAIT_MS,RQ_DEDUPE_WINDOW_MS,RQ_OPENER_WINDOW_MS,
@@ -9094,6 +9095,34 @@ async function handleBroadcastTemplatesCreate(request, env){
   if(!r.ok) return json({error:data?.error?.error_user_msg||data?.error?.message||'HTTP '+r.status}, 502);
   if(media) await bcTemplateMediaSave(env, payload.cid, name, media);
   return json({ok:true, data});
+}
+
+// DELETE /broadcast/templates — {name, inbox_id}. Refused (409, with the list) while the template
+// is still assigned anywhere (template-usage.js), so nothing scheduled starts failing. Meta deletes
+// every language of a template by name; Chatwoot's cached copy is refreshed right after.
+async function handleBroadcastTemplatesDelete(request, env){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  const input=await request.json().catch(()=>({}));
+  const name=String(input.name||'').trim();
+  if(!/^[a-z0-9_]{1,512}$/.test(name)) return json({error:'A valid template name is required.'}, 400);
+  const c=await getClientByIdFresh(env, payload.cid);
+  if(!c) return json({error:'Client not found'}, 404);
+  const uses=await tuFindUses(env, c, payload.cid, name);
+  if(uses.length) return json({error:'This template is still in use. Remove it from these first:', uses}, 409);
+  const creds=await resolveOrDetectMetaCredentials(env,c,payload.cid,{inbox_id:input.inbox_id});
+  if(!creds?.waba_id||!creds?.wa_token) return json({error:'Deleting a template requires Meta credentials for the selected WhatsApp channel. Use Detect credentials beside that channel in Settings → Channels.'}, 400);
+  const r=await fetch(`https://graph.facebook.com/v18.0/${creds.waba_id}/message_templates?name=${encodeURIComponent(name)}`, {
+    method:'DELETE', headers:{Authorization:`Bearer ${creds.wa_token}`}
+  });
+  const data=await r.json().catch(()=>({}));
+  if(!r.ok) return json({error:data?.error?.error_user_msg||data?.error?.message||'HTTP '+r.status}, 502);
+  try{ if(env.DB) await env.DB.prepare(`DELETE FROM wa_template_media WHERE client_id=? AND template_name=?`).bind(Number(payload.cid), name).run(); }catch(e){}
+  const inboxId=Number(input.inbox_id||0)||Number(c.chatwoot_inbox_id)||0;
+  if(inboxId&&c.chatwoot_base&&c.chatwoot_account_id&&c.chatwoot_token){
+    try{ await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/inboxes/${inboxId}/sync_templates`, {method:'POST', headers:{api_access_token:c.chatwoot_token}}); }catch(e){}
+  }
+  return json({ok:true});
 }
 
 /* ── Rich templates (image/video header, carousel) — media storage and sending ──
@@ -58599,6 +58628,7 @@ export default {
       else if(url.pathname==='/ai/booking-signal' && request.method==='POST'){ res=await handleAiBookingSignal(request, env); }
       else if(url.pathname==='/broadcast/templates' && request.method==='GET'){ res=await handleBroadcastTemplatesGet(request, env); }
       else if(url.pathname==='/broadcast/templates' && request.method==='POST'){ res=await handleBroadcastTemplatesCreate(request, env); }
+      else if(url.pathname==='/broadcast/templates' && request.method==='DELETE'){ res=await handleBroadcastTemplatesDelete(request, env); }
       else if(url.pathname==='/broadcast/templates/sync' && request.method==='POST'){ res=await handleBroadcastTemplatesSync(request, env); }
       else if(url.pathname==='/broadcast/send-dm' && request.method==='POST'){ res=await handleBroadcastSendDm(request, env); }
       else if(url.pathname==='/broadcast/send-template' && request.method==='POST'){ res=await handleBroadcastSendTemplate(request, env); }
