@@ -34,7 +34,7 @@ async function tppDepartureView(aid,keepOpen){
     const st=b.status==='confirmed'?'green':b.status==='cancelled'?'red':'gray';
     return `<tr id="tdkRow_${b.id}">
       <td><b>${esc(b.ref)}</b>${b.invoice_no?`<div style="font-size:11px;color:var(--muted)">${esc(b.invoice_no)}</div>`:''}</td>
-      <td>${esc(b.name)}<div style="font-size:11.5px;color:var(--muted)">${esc(b.phone||'')}${b.wa_consent?' · 💬':''}</div></td>
+      <td>${esc(b.name)}<div style="font-size:11.5px;color:var(--muted)">${esc(b.phone||'')}${b.wa_consent?' · 💬':''}</div>${tdkLinks(b)}</td>
       <td>${b.pax}<div style="font-size:11px;color:var(--muted)">${b.passengers.length} named</div></td>
       <td>${esc(tdkM(m.total))}</td><td>${esc(tdkM(m.paid))}${m.advance?`<div style="font-size:11px;color:var(--muted)">adv ${esc(tdkM(m.advance))}</div>`:''}</td>
       <td><b style="color:${m.balance>0?'#B45309':'#047857'}">${esc(tdkM(m.balance))}</b></td>
@@ -87,11 +87,21 @@ function tdkPaxFields(p={},pre){
     ${f('notes','Notes')}</div><datalist id="tdkRooms">${TDK_ROOMS.filter(Boolean).map(r=>`<option value="${r}">`).join('')}</datalist>`;
 }
 const tdkPaxRead=pre=>Object.fromEntries(['name','phone','age','gender','travel_from','travel_to','boarding_point','room_sharing','notes'].map(k=>[k,$id(pre+k)?.value??'']));
+/* Links a booking keeps to the rest of the CRM: its lead, its Trip Accounts trip, and (per passenger) the traveller profile. */
+function tdkOpen(type,extra){ try{ window.parent.postMessage({type,...extra},location.origin); }catch(e){} }
+function tdkLinks(b){
+  const out=[];
+  if(Number(b.lead_id)>0) out.push(`<a href="#" onclick="tdkOpen('ta:openLead',{leadId:${Number(b.lead_id)}});return false">💬 Lead</a>`);
+  if(Number(b.trip_id)>0) out.push(`<a href="#" onclick="tdkOpen('ta:navigate',{page:'tvaccounts',trip:${Number(b.trip_id)}});return false">💼 Accounts</a>`);
+  const le=b.link_errors||{}, errs=Object.entries(le).filter(([,v])=>v).map(([k,v])=>`${k}: ${v}`);
+  if(errs.length) out.push(`<span title="${esc(errs.join('\n'))}" style="color:#B45309">⚠ not linked: ${esc(Object.keys(le).filter(k=>le[k]).join(', '))}</span>`);
+  return out.length?`<div class="tdk-links" style="font-size:11.5px;display:flex;gap:8px;flex-wrap:wrap;margin-top:2px">${out.join('')}</div>`:'';
+}
 function tdkPaxPanel(b){
   const a=_tdk.d.departure;
   const list=b.passengers.map((p,i)=>`<tr><td>${i+1}</td><td><b>${esc(p.name)}</b></td><td>${esc(p.phone||'')}</td><td>${p.age??''}</td><td>${esc(p.gender||'')}</td>
     <td>${esc(p.travel_from||a.depart_date||'')}${(p.travel_to||a.return_date)?` → ${esc(p.travel_to||a.return_date)}`:''}</td><td>${esc(p.boarding_point||a.boarding_point||'')}</td><td>${esc(p.room_sharing||'')}</td>
-    <td class="row-actions"><button class="btn-ghost" onclick="tdkPaxEdit(${b.id},${p.id})">Edit</button><button class="icon-btn danger" onclick="tdkPaxRemove(${p.id})">Remove</button></td></tr>`).join('');
+    <td class="row-actions">${p.profile_id?`<button class="btn-ghost" title="Open traveller profile" onclick="tdkOpen('ta:openProfile',{profileId:${Number(p.profile_id)}})">👤 Profile</button>`:''}<button class="btn-ghost" onclick="tdkPaxEdit(${b.id},${p.id})">Edit</button><button class="icon-btn danger" onclick="tdkPaxRemove(${p.id})">Remove</button></td></tr>`).join('');
   return `<div style="padding:6px 2px">
     ${b.passengers.length?`<div class="tbl-wrap"><table><thead><tr><th>#</th><th>Name</th><th>Mobile</th><th>Age</th><th>Gender</th><th>Travel dates</th><th>Boarding</th><th>Room</th><th></th></tr></thead><tbody>${list}</tbody></table></div>`:'<div class="s-note">No passengers named on this booking yet.</div>'}
     <div id="tdkPaxForm_${b.id}">${b.status!=='cancelled'?`<button class="save-btn sec" style="margin-top:8px" onclick="tdkPaxEdit(${b.id},0)">+ Add passenger</button>`:''}</div></div>`;

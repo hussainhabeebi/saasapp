@@ -99,7 +99,9 @@ function tvAgencyEnabled(){ return clientRecord?.ta_enabled==='Yes'; }
 function tvUmrahOpsEnabled(){ return tvAgencyEnabled() && String(clientRecord?.umrah_ops_enabled||'').toLowerCase()==='yes'; }
 // 📦 Travel Packages Pro: a Travel Agency add-on, hidden until activated in Travel Agency → 🧩 Modules.
 function tvUmrahFinEnabled(){ return tvUmrahOpsEnabled() && String(clientRecord?.umrah_finance_enabled||'').toLowerCase()==='yes'; }
-function tvPkgProEnabled(){ return tvAgencyEnabled() && String(clientRecord?.pkg_pro_enabled||'').toLowerCase()==='yes'; }
+// On by default for travel accounts (blank = on); an explicit "No" turns it off — worker tppSwitchOn.
+function tvPkgProSwitch(c){ const v=String(c?.pkg_pro_enabled||'').trim().toLowerCase(); return v==='yes'||(v===''&&c?.industry==='travel'); }
+function tvPkgProEnabled(){ return tvAgencyEnabled() && tvPkgProSwitch(clientRecord); }
 // Same rule as applyUserModulePermissions(): owner or no saved restriction = everything.
 function tvCanSee(page){
   if(TV_AGENCY_GATED.has(page)){
@@ -1069,6 +1071,8 @@ window.addEventListener('message',e=>{
     }
     navigate(d.page);
   }
+  // Packages Pro departure desk → a passenger's 👤 Profile.
+  if(d.type==='ta:openProfile' && Number(d.profileId)>0){ if(tvCanSee('profiles')) tvSearchGo({open:{page:'profiles',kind:'profile',id:Number(d.profileId)}}); return; }
   // Travel Agency → 🧩 Modules switched 📦 Travel Packages Pro on or off: show / hide its nav entries.
   if(d.type==='tpp:settings' && clientRecord){
     clientRecord.pkg_pro_enabled=d.enabled?'Yes':'No';

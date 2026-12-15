@@ -29,7 +29,7 @@ function d1() {
   return { prepare: sql => stmt(sql), batch: async list => { db.exec('BEGIN'); try { const o = list.map(s => exec(s.sql, s.args, 'run')); db.exec('COMMIT'); return o; } catch (e) { db.exec('ROLLBACK'); throw e; } } };
 }
 
-async function backend(page, { trips = [] } = {}) {
+async function backend(page, { trips = [], links = false } = {}) {
   const client = { Id: 7, client_name: 'Sky Travels', ta_enabled: 'Yes', ta_table_ids: JSON.stringify(ids), authentik_email: 'boss@x.com', team_emails: 'boss@x.com,sales@x.com' };
   Object.assign(client, tppSettingsPatch({ enabled: true }, client).fields);
   const env = { DB: d1() };
@@ -40,6 +40,13 @@ async function backend(page, { trips = [] } = {}) {
     readTa: async (e, c, cid, kind) => ({ packages: PKGS }[kind] || []),
     waSend: async (e, c, cid, body) => { (client._wa ||= []).push(body); return 'wamid.1'; },
     json: (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'Content-Type': 'application/json' } }),
+  };
+  if (links) deps.links = {
+    findLead: async () => null,
+    createLead: async () => 501,
+    patchLead: async () => {},
+    tripWrite: async (_e, _c, _cid, method, body) => method === 'POST' ? { Id: 77 } : { Id: body.Id },
+    ppEnsure: async e => { await e.DB.prepare(`CREATE TABLE IF NOT EXISTS pp_profiles (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '', phone_key TEXT NOT NULL DEFAULT '', lead_id INTEGER, date_of_birth TEXT NOT NULL DEFAULT '', anniversary TEXT NOT NULL DEFAULT '', family_group TEXT NOT NULL DEFAULT '', data_json TEXT NOT NULL DEFAULT '{}', created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_by TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL)`).run(); },
   };
   const api = async (method, p, body) => {
     const res = await handlePackagesPro(new Request(WORKER + p, { method, headers: { Authorization: 'Bearer boss@x.com', 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }), env, deps);
@@ -189,4 +196,32 @@ test('quotations in 🎫 Trips: convert an accepted quote to a departure booking
   page.on('dialog', d => d.accept());
   await page.click('.booking-row[data-id="56"] button[title="Delete quotation"]');
   await expect.poll(() => calls.tb.some(c => c.method === 'DELETE'), { timeout: 15000 }).toBe(true);
+});
+
+test('departure desk links a booking to its 💬 Lead, 💼 Trip Accounts and each passenger\'s 👤 Profile', async ({ page }) => {
+  const { api } = await backend(page, { links: true });
+  const a = (await api('POST', '/packages-pro/allotments', { package_id: '12', depart_date: future(30), seats_total: 10, price_adult: 40000 })).allotment
+    || (await api('GET', '/packages-pro/allotments')).allotments?.[0];
+  const bk = await api('POST', '/packages-pro/bookings', { allotment_id: a.id, name: 'Ravi Kumar', phone: '919876543210', adults: 2,
+    passengers: [{ name: 'Ravi Kumar', phone: '919876543210', age: 40, gender: 'male' }, { name: 'Asha Kumar', age: 36, gender: 'female' }] });
+  expect(bk.links?.lead_id).toBe('501');
+  await page.goto(TA('pkgpro'), { waitUntil: 'domcontentloaded' });
+  // file:// has origin "null", so postMessage can't deliver: capture what the desk sends instead.
+  await page.evaluate(() => { window._msgs = []; window.postMessage = m => window._msgs.push(m); });
+  await page.click('text=💺 Departures & Bookings');
+  await page.click('button:has-text("🧭 Manage")');
+  const panel = page.locator('#tppBkPanel');
+  await expect(panel).toContainText('TRIP-0001');
+  await panel.locator('a:has-text("💬 Lead")').click();
+  await panel.locator('a:has-text("💼 Accounts")').click();
+  await page.click('#tppBkPanel button:has-text("👥 Passengers")');
+  await expect(panel.locator('button:has-text("👤 Profile")')).toHaveCount(2);
+  await panel.locator('tr:has-text("Asha Kumar"):not(:has(tr)) button:has-text("👤 Profile")').click();
+  const sent = () => page.evaluate(() => window._msgs.filter(m => /^ta:(openLead|navigate|openProfile)$/.test(m?.type)));
+  await expect.poll(async () => (await sent()).length).toBe(3);
+  const msgs = await sent();
+  expect(msgs[0]).toEqual({ type: 'ta:openLead', leadId: 501 });
+  expect(msgs[1]).toEqual({ type: 'ta:navigate', page: 'tvaccounts', trip: 77 });
+  expect(msgs[2].type).toBe('ta:openProfile');
+  expect(msgs[2].profileId).toBeGreaterThan(0);
 });

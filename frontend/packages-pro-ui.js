@@ -19,7 +19,8 @@ const TPP_SUBS=[
   {key:'agents',   label:'🤝 Sub-agents', needs:['subagents']},
   {key:'settings', label:'⚙️ Settings', needs:[]},
 ];
-function tppOnLocal(){ return String(clientRecord?.pkg_pro_enabled||'').toLowerCase()==='yes'; }
+// On by default for travel accounts (blank = on); an explicit "No" turns it off — worker tppSwitchOn.
+function tppOnLocal(){ const v=String(clientRecord?.pkg_pro_enabled||'').trim().toLowerCase(); return v==='yes'||(v===''&&clientRecord?.industry==='travel'); }
 function tppRefreshTab(){ const t=$id('taTppTab'); if(t) t.style.display=tppOnLocal()?'':'none'; }
 async function tppApi(path,opts={}){
   const r=await fetch(`${CONFIG.WORKER_BASE}${path}`,{...opts,headers:ncAuthHeaders({'Content-Type':'application/json'})});

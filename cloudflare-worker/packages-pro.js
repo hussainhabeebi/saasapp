@@ -32,7 +32,13 @@ const norm=s=>String(s||'').toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N
 
 /* ── activation ── */
 export function tppAvailable(c){ return String(c?.ta_enabled||'')==='Yes'; }
-export function tppOn(c){ return tppAvailable(c) && yes(c?.pkg_pro_enabled); }
+// On by default for travel accounts: a travel agency that never touched the switch has it on; only
+// an explicit "No" (Travel Agency → 🧩 Modules) turns it off. Other industries still opt in.
+export function tppSwitchOn(c){
+  const v=String(c?.pkg_pro_enabled??'').trim().toLowerCase();
+  return v==='yes' || (v==='' && String(c?.industry||'')==='travel');
+}
+export function tppOn(c){ return tppAvailable(c) && tppSwitchOn(c); }
 export const tppCanActivate=uoCanActivate;
 // Owner / CRM admin / general manager = manager (sees costs, margins, P&L, commissions, settings).
 // Everyone else = staff (quotes, allotments, bookings, messages — never costs).

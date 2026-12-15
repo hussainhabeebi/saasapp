@@ -36,6 +36,7 @@ import {
   tppRepeatCandidates,tppFunnel,tppCleanSubagent,tppCommission,tppPhone,tppWaMessage,tppMoney,tppMoneyText,tppDay,tppAddDays,tppDaysBetween,
 } from './packages-pro.js';
 import {taMatchItinerary,taParseNotesPlan} from './travel-itinerary.js';
+import {tlSyncBooking} from './tpp-links.js';
 import {
   tdTripCode,tdReceiptNo,tdInvoiceNo,tdDeparturePrice,tdCleanPassenger,tdCleanPassengers,tdCleanMethod,tdPaymentKind,tdBookingMoney,
   tdDepartureTotals,tdBalanceReminderDue,tdInvoiceHtml,tdReceiptHtml,tdReceiptText,tdBalanceReminderText,tdExportSheet,TD_EXPORT_KINDS,TD_METHODS,
@@ -80,6 +81,9 @@ export async function tppEnsureSchema(env){
   // Trip ID per departure — added to tables created before it existed (fails harmlessly once there).
   try{ await env.DB.prepare(`ALTER TABLE tpp_allotments ADD COLUMN trip_code TEXT NOT NULL DEFAULT ''`).run(); }catch(e){}
   try{ await env.DB.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS uq_tpp_trip_code ON tpp_allotments(client_id, trip_code) WHERE trip_code<>''`).run(); }catch(e){}
+  // 👤 / 💼 links (tpp-links.js): a passenger's traveller profile, a payment's Trip Accounts receipt.
+  try{ await env.DB.prepare(`ALTER TABLE tpp_passengers ADD COLUMN profile_id INTEGER`).run(); }catch(e){}
+  try{ await env.DB.prepare(`ALTER TABLE tpp_payments ADD COLUMN acc_money_id INTEGER`).run(); }catch(e){}
   _ensured.add(env.DB);
 }
 // Every departure gets its Trip ID once — new ones when they are added, older ones the first time
@@ -425,7 +429,7 @@ async function applyPayment(env,cid,b,amount,ts){
 const randToken=()=>{ const b=new Uint8Array(16); crypto.getRandomValues(b); return [...b].map(x=>x.toString(16).padStart(2,'0')).join(''); };
 const DOC_TOKEN=/^[a-f0-9]{32}$/;
 const rowPayment=r=>r&&({id:r.id, booking_id:r.booking_id, allotment_id:r.allotment_id, receipt_no:r.receipt_no, kind:r.kind, paid_on:r.paid_on, amount:r.amount, method:r.method, ref:r.ref, note:r.note, paid_before:r.paid_before, status:r.status, created_by:r.created_by, created_at:r.created_at});
-const rowPassenger=r=>r&&({id:r.id, booking_id:r.booking_id, allotment_id:r.allotment_id, name:r.name, phone:r.phone, age:r.age, gender:r.gender, boarding_point:r.boarding_point, room_sharing:r.room_sharing, travel_from:r.travel_from, travel_to:r.travel_to, notes:r.notes, status:r.status});
+const rowPassenger=r=>r&&({id:r.id, booking_id:r.booking_id, allotment_id:r.allotment_id, name:r.name, phone:r.phone, age:r.age, gender:r.gender, boarding_point:r.boarding_point, room_sharing:r.room_sharing, travel_from:r.travel_from, travel_to:r.travel_to, notes:r.notes, status:r.status, profile_id:r.profile_id||null});
 async function docLink(env,cid,kind,targetId,origin){
   await env.DB.prepare(`INSERT OR IGNORE INTO tpp_doc_links (token, client_id, kind, target_id, origin, created_at) VALUES (?,?,?,?,?,?)`).bind(randToken(),cid,kind,Number(targetId),String(origin||''),nowIso()).run();
   const r=await env.DB.prepare(`SELECT token, origin FROM tpp_doc_links WHERE client_id=? AND kind=? AND target_id=?`).bind(cid,kind,Number(targetId)).first();
@@ -543,6 +547,8 @@ export async function handlePackagesPro(request,env,deps){
   const cid=Number(payload.cid), by=String(payload.email||'owner');
   const role=tppRole(c,payload.email);
   deps={...deps, origin:url.origin};
+  // Lead, 👤 profiles and 💼 Trip Accounts for one booking (tpp-links.js) — after every change to it.
+  const linkSync=id=>deps.links&&id?tlSyncBooking(env,c,cid,id,deps.links,{currency:tppConfig(c).currency||String(c?.deal_currency||''), by}).catch(e=>({error:e.message})):null;
 
   if(path==='/packages-pro/settings'){
     const view=cc=>{ const cfg=tppConfig(cc); return {available:tppAvailable(cc), enabled:tppOn(cc), can_activate:tppCanActivate(cc,payload.email), role,
@@ -699,7 +705,8 @@ export async function handlePackagesPro(request,env,deps){
     if(method!=='POST') return json({error:'Method not allowed'},405);
     const r=await createBooking(env,c,cid,deps,cfg,role,by,body);
     if(r.error) return json({error:r.error,...(r.full?{full:true}:{})},r.status||400);
-    return json(r);
+    const links=await linkSync(r.booking?.id);
+    return json({...r, links});
   }
   if(path==='/packages-pro/bookings/action' && method==='POST'){
     const b=rowBooking(await env.DB.prepare(`SELECT * FROM tpp_bookings WHERE id=? AND client_id=?`).bind(Number(body.id)||0,cid).first());
@@ -714,6 +721,7 @@ export async function handlePackagesPro(request,env,deps){
       if(b.status==='cancelled' && a && a.seats_total-used.pax<b.pax) return json({error:'Not enough seats left to reopen this booking.'},409);
     }
     await env.DB.prepare(`UPDATE tpp_bookings SET status=?, updated_at=? WHERE id=? AND client_id=?`).bind(next,nowIso(),b.id,cid).run();
+    await linkSync(b.id);
     return json({booking:hideBooking(rowBooking(await env.DB.prepare(`SELECT * FROM tpp_bookings WHERE id=?`).bind(b.id).first()),role)});
   }
   if(path==='/packages-pro/bookings/pay' && method==='POST'){
@@ -721,6 +729,7 @@ export async function handlePackagesPro(request,env,deps){
     if(!b) return json({error:'Booking not found.'},404);
     const r=await recordPayment(env,c,cid,deps,cfg,by,b,{amount:body.amount,method:body.method,paid_on:body.paid_on,ref:body.ref,note:body.note,send:body.send===true&&b.wa_consent},url.origin);
     if(r.error) return json({error:r.error},400);
+    await linkSync(b.id);
     return json({booking:hideBooking(r.booking,role), payment:r.payment, receipt_url:r.link, whatsapp:r.whatsapp});
   }
 
@@ -764,6 +773,7 @@ export async function handlePackagesPro(request,env,deps){
         grew=true;
       }
       const r=await insPassenger(env,cid,b.id,b.allotment_id,o.passenger,by,ts).run();
+      await linkSync(b.id);
       const row=rowPassenger(await env.DB.prepare(`SELECT * FROM tpp_passengers WHERE id=?`).bind(Number(r.meta?.last_row_id)).first());
       return json({passenger:row, seat_added:grew});
     }
@@ -774,6 +784,9 @@ export async function handlePackagesPro(request,env,deps){
       const p=o.passenger;
       await env.DB.prepare(`UPDATE tpp_passengers SET name=?, phone=?, age=?, gender=?, boarding_point=?, room_sharing=?, travel_from=?, travel_to=?, notes=?, updated_at=? WHERE id=? AND client_id=?`)
         .bind(p.name,p.phone,p.age,p.gender,p.boarding_point,p.room_sharing,p.travel_from,p.travel_to,p.notes,ts,prev.id,cid).run();
+      // A renamed passenger is a different traveller: link the profile again.
+      if(p.name.toLowerCase()!==String(prev.name||'').toLowerCase()) await env.DB.prepare(`UPDATE tpp_passengers SET profile_id=NULL WHERE id=?`).bind(prev.id).run();
+      await linkSync(prev.booking_id);
       return json({passenger:rowPassenger(await env.DB.prepare(`SELECT * FROM tpp_passengers WHERE id=?`).bind(prev.id).first())});
     }
     if(method==='DELETE'){
@@ -784,6 +797,7 @@ export async function handlePackagesPro(request,env,deps){
         const r=await env.DB.prepare(`UPDATE tpp_bookings SET pax=pax-1, updated_at=? WHERE id=? AND client_id=? AND pax>1 AND status<>'cancelled'`).bind(ts,prev.booking_id,cid).run();
         released=!!r.meta?.changes;
       }
+      await linkSync(prev.booking_id);
       return json({ok:true, seat_released:released});
     }
     return json({error:'Method not allowed'},405);
@@ -801,6 +815,7 @@ export async function handlePackagesPro(request,env,deps){
       const send=body.send===true&&(b.wa_consent||body.consent===true);
       const r=await recordPayment(env,c,cid,deps,cfg,by,b,{amount:body.amount,method:body.method,paid_on:body.paid_on,ref:body.ref,note:body.note,send},url.origin);
       if(r.error) return json({error:r.error},400);
+      await linkSync(b.id);
       return json({booking:hideBooking(r.booking,role), payment:r.payment, receipt_url:r.link, whatsapp:r.whatsapp});
     }
     if(method==='DELETE'){
@@ -813,6 +828,7 @@ export async function handlePackagesPro(request,env,deps){
         env.DB.prepare(`UPDATE tpp_bookings SET collected=MAX(0,collected-?), updated_at=? WHERE id=? AND client_id=?`).bind(tppMoney(p.amount),ts,p.booking_id,cid)]);
       const b=rowBooking(await env.DB.prepare(`SELECT * FROM tpp_bookings WHERE id=?`).bind(p.booking_id).first());
       await reallocate(env,cid,b.id,b.collected,ts);
+      await linkSync(b.id);
       return json({ok:true, booking:hideBooking(b,role)});
     }
     return json({error:'Method not allowed'},405);

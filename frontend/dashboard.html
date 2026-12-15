@@ -25298,7 +25298,8 @@ $id('saveUpEnabled').addEventListener('click',()=>uoSettingsSave({pro_enabled:$i
 // 📦 Travel Packages Pro switch (worker PUT /packages-pro/settings — owner or CRM admin only; the
 // worker refuses anyone else and says so). Same switch as Travel Agency → 🧩 Modules.
 function tppSettingsFill(){
-  const on=clientRecord.pkg_pro_enabled==='Yes';
+  const v=String(clientRecord.pkg_pro_enabled||'').trim().toLowerCase();
+  const on=v==='yes'||(v===''&&clientRecord.industry==='travel'); // on by default for travel accounts
   const a=$id('cfgTppEnabled'); if(a) a.value=on?'Yes':'No';
   _renderModuleBadge('tppStatusBadge',on);
 }
@@ -27993,7 +27994,7 @@ async function deleteHospBooking(id){
 <script src="travel-status.js?v=13"></script>
 <link rel="stylesheet" href="travel-kit.css?v=2">
 <script src="travel-kit.js?v=2"></script>
-<script src="travel-view.js?v=27"></script>
+<script src="travel-view.js?v=28"></script>
 <script src="travel-analytics.js?v=4"></script>
 <script src="travel-crm.js?v=4"></script>
 <script src="travel-insights-ui.js?v=1"></script>
