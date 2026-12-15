@@ -93,6 +93,7 @@ async function tppLoad(sub){
   const body=$id('tppBody');
   try{ body.innerHTML=await ({overview:tppOverview,pricing:tppPricing,departures:tppDepartures,ops:tppOps,leads:tppLeads,money:tppMoneyPage,trip:tppTrip,agents:tppAgents,settings:tppSettings}[_tpp.sub])(); }
   catch(e){ body.innerHTML=`<div class="card" style="color:var(--red)">${esc(e.message)}</div>`; }
+  if(typeof tdkApplyPendingBook==='function') tdkApplyPendingBook();
 }
 
 /* 📊 Overview — the chain and where each package stands */
@@ -204,16 +205,18 @@ async function tppDepartures(){
   const d=await tppApi('/packages-pro/allotments');
   _tpp.cache.allots=d.allotments;
   const rows=d.allotments.map(a=>`<tr>
+    <td><b style="font-family:monospace">${esc(a.trip_code||'')}</b></td>
     <td><b>${esc(a.package_name)}</b>${a.airline||a.hotel?`<div style="font-size:11.5px;color:var(--muted)">${esc([a.airline,a.hotel].filter(Boolean).join(' · '))}</div>`:''}</td>
     <td>${esc(a.depart_date)}${a.return_date?` → ${esc(a.return_date)}`:''}</td>
     <td><b>${a.seats_left}</b> / ${a.seats_total}${a.rooms_total?`<div style="font-size:11.5px;color:var(--muted)">rooms ${a.rooms_left}/${a.rooms_total}</div>`:''}<div style="height:5px;background:var(--line);border-radius:3px;margin-top:4px;width:90px"><div style="height:5px;border-radius:3px;background:var(--accent);width:${Math.min(100,a.fill_pct)}%"></div></div></td>
     <td>${a.release_date?`${esc(a.release_date)}${a.release_warn?' <span class="badge red">release soon</span>':''}`:'—'}</td>
     <td><span class="badge ${a.status==='open'?'green':'gray'}">${esc(a.status)}</span></td>
-    <td class="row-actions">${a.status==='open'?`<button class="btn-ghost" onclick="tppBookForm(${a.id})">+ Book</button>`:''}<button class="btn-ghost" onclick="tppShowBookings(${a.id})">Travellers</button>${tppMgr()?`<button class="btn-ghost" onclick="tppEditDeparture(${a.id})">Edit</button>`:''}</td></tr>`).join('');
+    <td>${a.price_adult?esc(tppMoney(a.price_adult)):'<span style="color:var(--muted)">package</span>'}</td>
+    <td class="row-actions"><button class="btn-ghost" onclick="tppDepartureView(${a.id})">🧭 Manage</button>${a.status==='open'?`<button class="btn-ghost" onclick="tppBookForm(${a.id})">+ Book</button>`:''}${tppMgr()?`<button class="btn-ghost" onclick="tppEditDeparture(${a.id})">Edit</button>`:''}</td></tr>`).join('');
   return `<div class="card"><div class="card-title-row"><div class="card-title">💺 Departures (seat &amp; room allotments)</div>${tppMgr()?'<button class="save-btn" onclick="tppNewDeparture()">+ New departure</button>':''}</div>
     <div id="tppDepForm"></div>
-    ${d.allotments.length?`<div class="tbl-wrap"><table><thead><tr><th>Package</th><th>Dates</th><th>Seats left</th><th>Release</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
-      :'<div class="empty-state" style="padding:20px">No departures yet. Add one with the seats (and rooms) you hold for a package — bookings then take from it and can never overbook.</div>'}</div>
+    ${d.allotments.length?`<div class="tbl-wrap"><table><thead><tr><th>Trip ID</th><th>Package</th><th>Dates</th><th>Seats left</th><th>Release</th><th>Status</th><th>Price / adult</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
+      :'<div class="empty-state" style="padding:20px">No departures yet. Add one with the seats (and rooms) you hold for a package — each gets its own Trip ID, and bookings then take from it and can never overbook.</div>'}</div>
     <div id="tppBkPanel" style="margin-top:14px"></div>`;
 }
 function tppNewDeparture(pid){ if(_tpp.sub!=='departures'){ _tpp.cache.newDepPkg=pid; tppLoad('departures').then(()=>tppDepForm({package_id:pid})); return; } tppDepForm({package_id:pid}); }
@@ -225,6 +228,8 @@ function tppDepForm(a={}){
     <div><label class="s-lbl">Package</label><select class="s-input" id="tppD_package_id">${tppPkgOptions(a.package_id)}</select></div>
     ${f('depart_date','Departure','date')}${f('return_date','Return','date')}${f('release_date','Release unsold seats on','date')}
     ${f('seats_total','Seats held','number')}${f('rooms_total','Rooms held (0 = not tracked)','number')}
+    ${f('price_adult','Price per adult (blank = package price)','number')}${f('price_child','Price per child','number')}${f('price_infant','Price per infant','number')}
+    ${f('boarding_point','Boarding point')}
     ${f('airline','Airline / PNR')}${f('hotel','Hotel')}${f('guide_name','Guide / tour leader')}${f('guide_phone','Guide phone')}
     ${a.id?`<div><label class="s-lbl">Status</label><select class="s-input" id="tppD_status">${['open','closed','departed'].map(s=>`<option ${a.status===s?'selected':''}>${s}</option>`).join('')}</select></div>`:''}
   </div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="save-btn" onclick="tppDepSave(${a.id||0})">${a.id?'Save departure':'Add departure'}</button><button class="save-btn sec" onclick="$id('tppDepForm').innerHTML=''">Cancel</button>${a.id?`<button class="icon-btn danger" onclick="tppDepDelete(${a.id})">Delete</button>`:''}<span class="save-msg" id="tppDepMsg"></span></div></div>`;
@@ -232,7 +237,8 @@ function tppDepForm(a={}){
 async function tppDepSave(id){
   const g=k=>$id('tppD_'+k)?.value??'';
   const pid=g('package_id'), p=(_tpp.ov.packages||[]).find(x=>String(x.package_id)===String(pid));
-  const body={package_id:pid, package_name:p?.name||'', depart_date:g('depart_date'), return_date:g('return_date'), release_date:g('release_date'), seats_total:g('seats_total'), rooms_total:g('rooms_total')||0, airline:g('airline'), hotel:g('hotel'), guide_name:g('guide_name'), guide_phone:g('guide_phone')};
+  const body={package_id:pid, package_name:p?.name||'', depart_date:g('depart_date'), return_date:g('return_date'), release_date:g('release_date'), seats_total:g('seats_total'), rooms_total:g('rooms_total')||0, airline:g('airline'), hotel:g('hotel'), guide_name:g('guide_name'), guide_phone:g('guide_phone'),
+    price_adult:g('price_adult'), price_child:g('price_child'), price_infant:g('price_infant'), boarding_point:g('boarding_point')};
   if(id){ body.id=id; body.status=g('status')||'open'; }
   try{ await tppApi('/packages-pro/allotments',{method:id?'PATCH':'POST',body:JSON.stringify(body)}); tppLoad('departures'); }
   catch(e){ tppMsg('tppDepMsg',e.message,true); }
@@ -256,6 +262,7 @@ function tppBookForm(aid){
       ${tppF('instalments')?'<div><label class="s-lbl">Deposit (blank = account default)</label><input class="s-input" id="tppB_deposit"></div><div><label class="s-lbl">Monthly instalments</label><input class="s-input" id="tppB_months" type="number" min="1" max="24" placeholder="default"></div>':''}
       ${tppF('subagents')?'<div><label class="s-lbl">Sub-agent code</label><input class="s-input" id="tppB_sub" placeholder="optional"></div>':''}
     </div>
+    ${typeof tdkBookExtras==='function'?tdkBookExtras(a):''}
     <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:4px 0"><input type="checkbox" id="tppB_consent"> Customer agreed to booking &amp; trip updates on WhatsApp</label>
     ${tppF('instalments')?'<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:4px 0"><input type="checkbox" id="tppB_inst" checked> Create an instalment plan</label>':''}
     <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:4px 0"><input type="checkbox" id="tppB_copy" checked> Also add it to 🎫 Bookings</label>
@@ -265,24 +272,42 @@ function tppBookForm(aid){
 }
 async function tppBookSave(aid){
   const g=k=>$id('tppB_'+k)?.value??'', btn=$id('tppBkBtn');
+  const a=(_tpp.cache.allots||[]).find(x=>x.id===aid)||{};
   const body={allotment_id:aid, name:g('name'), phone:g('phone'), adults:g('adults'), children:g('children'), infants:g('infants'), rooms:g('rooms')||0,
     wa_consent:!!$id('tppB_consent')?.checked, subagent_code:g('sub')};
   if(tppMgr()&&g('total')) body.total=g('total');
   if(tppF('instalments')){ body.instalments=!!$id('tppB_inst')?.checked; if(g('deposit')) body.deposit=g('deposit'); if(g('months')) body.months=g('months'); }
+  // 🧭 Departure desk: named passengers (more names than seats → more adults) and the advance.
+  if(typeof tdkBookPassengers==='function'){
+    const px=tdkBookPassengers(), heads=['adults','children','infants'].reduce((s,k)=>s+(Math.floor(Number(body[k]))||0),0);
+    if(px.length){ body.passengers=px; if(px.length>heads) body.adults=(Math.floor(Number(body.adults))||0)+px.length-heads; }
+    if(Number(g('advance'))>0){ body.advance=g('advance'); body.advance_method=g('advance_method'); body.advance_ref=g('advance_ref'); }
+  }
+  if(_tpp.cache.bookFromTrip){ body.trip_id=_tpp.cache.bookFromTrip.trip_id; if(_tpp.cache.bookFromTrip.lead_id) body.lead_id=_tpp.cache.bookFromTrip.lead_id; }
   btn.disabled=true; tppMsg('tppBkMsg','Booking…');
   try{
     const d=await tppApi('/packages-pro/bookings',{method:'POST',body:JSON.stringify(body)});
     const b=d.booking;
     // 🎫 Bookings: the same trip in the existing Bookings list, so nothing else has to change.
     let copied='';
-    if($id('tppB_copy')?.checked && typeof taCreate==='function'){
+    const from=_tpp.cache.bookFromTrip; _tpp.cache.bookFromTrip=null;
+    if(from?.trip && typeof taApplyTripStatus==='function'){
+      // ✅ Converted quotation: the same trip is confirmed with the Booking ID (no second copy).
+      try{
+        await taApplyTripStatus(from.trip,'confirmed',{deposit:b.collected||0, sell_price:b.total, pax:b.pax, departure_date:b.depart_date, package_name:b.package_name,
+          notes:[from.trip.notes||'',`Booked ${b.ref} on ${a.trip_code||''} (${b.depart_date})`].filter(Boolean).join('\n')});
+        copied=' · quotation confirmed in 🎫 Trips';
+        if(typeof taLoad==='function'){ _taLoaded=false; taLoad(['bookings']).catch(()=>{}); }
+      }catch(e){ copied=` · couldn't update the quotation (${e.message})`; }
+    }
+    else if($id('tppB_copy')?.checked && typeof taCreate==='function'){
       try{
         await taCreate('bookings',{client_name:b.name, client_phone:b.phone, package_name:b.package_name, departure_date:b.depart_date, pax:b.pax, currency:d.currency||'', sell_price:b.total, ...(b.cost!=null?{cost_price:b.cost}:{}), deposit:b.collected||0, status:'confirmed', notes:`Travel Packages Pro ${b.ref}`});
         copied=' · added to 🎫 Bookings';
         if(typeof taLoad==='function') taLoad(['bookings']).catch(()=>{});
       }catch(e){ copied=` · couldn't add to 🎫 Bookings (${e.message})`; }
     }
-    tppMsg('tppBkMsg',`✓ ${b.ref} confirmed${copied}`);
+    tppMsg('tppBkMsg',`✓ ${b.ref} confirmed${copied}${d.payment?` · advance ${d.payment.receipt_no}`:''}${d.advance_error?` · advance not saved: ${d.advance_error}`:''}`);
     $id('tppBkResult').innerHTML=`<div class="card" style="background:var(--bg);margin-top:12px">
       <div><b>${esc(b.ref)}</b> · ${esc(b.name)} · ${b.pax} traveller(s) · <b>${esc(tppMoney(b.total))}</b></div>
       ${d.visa?`<div style="margin-top:6px">🛂 Visa pack attached: ${esc(d.visa.country)} ${esc(d.visa.type)}${d.visa.processing_time?` (${esc(d.visa.processing_time)})`:''}</div>`:''}
@@ -291,6 +316,7 @@ async function tppBookSave(aid){
       ${d.whatsapp?`<div style="margin-top:6px">💬 WhatsApp confirmation: ${d.whatsapp.sent?'sent':esc(d.whatsapp.error||d.whatsapp.skipped||'')}</div>`:''}</div>`;
     btn.disabled=false;
     _tpp.cache.allots=(await tppApi('/packages-pro/allotments')).allotments;
+    if(typeof _tdk!=='undefined'&&_tdk.aid===aid&&$id('tppBkResult')){ const keep=$id('tppBkResult').innerHTML; await tppDepartureView(aid); $id('tppBkPanel')?.insertAdjacentHTML('afterbegin',`<div class="card" style="margin-bottom:10px">✓ ${esc(b.ref)} booked${esc(copied)}${keep}</div>`); }
   }catch(e){ btn.disabled=false; tppMsg('tppBkMsg',e.message,true); }
 }
 async function tppShowBookings(aid){
@@ -474,9 +500,11 @@ function tppSettings(){
       ${inp('deposit_pct','Deposit %')}${inp('instalment_months','Monthly instalments')}${inp('last_due_days_before','Last payment due (days before departure)')}
       ${inp('review_delay_days','Ask for a review (days after return)')}${inp('repeat_after_days','Repeat offer after (days since last trip)')}
       ${inp('hot_score','Hot lead score')}${inp('warm_score','Warm lead score')}${inp('country_code','Phone country code for local numbers','text')}
+      ${inp('balance_reminder_days','Balance reminder every N days after the advance (0 = off)')}
     </div>
+    <div><label class="s-lbl">Refund policy (printed on every receipt and invoice — blank = standard policy)</label><textarea class="s-input" id="tppC_refund_policy" rows="3">${esc(c.refund_policy||'')}</textarea></div>
     <div class="sec-hd">WhatsApp templates (optional — for messages outside the 24-hour window)</div>
-    <div class="modal-grid">${['release_alert','instalment_due','trip_day','review_request','repeat_offer','broadcast','booking_confirmed'].map(ev=>`<div><label class="s-lbl">${esc(ev.replace('_',' '))}</label><input class="s-input" id="tppT_${ev}" placeholder="approved template name" value="${escAttr(c.templates?.[ev]?.name||'')}"></div>`).join('')}</div>
+    <div class="modal-grid">${['release_alert','instalment_due','trip_day','review_request','repeat_offer','broadcast','booking_confirmed','payment_receipt','balance_reminder','invoice'].map(ev=>`<div><label class="s-lbl">${esc(ev.replace(/_/g,' '))}</label><input class="s-input" id="tppT_${ev}" placeholder="approved template name" value="${escAttr(c.templates?.[ev]?.name||'')}"></div>`).join('')}</div>
     <div class="s-note">The template gets the message text as its one body variable ({{1}}). Without one, a message is sent as plain text, which WhatsApp only delivers within 24 hours of the customer's last message.</div>
     <div style="display:flex;gap:8px;align-items:center"><button class="save-btn" onclick="tppConfigSave()">Save defaults</button><span class="save-msg" id="tppCfgMsg"></span></div></div>`;
 }
@@ -486,8 +514,8 @@ async function tppFeature(key,on){
 }
 async function tppConfigSave(){
   const g=k=>$id('tppC_'+k)?.value??'';
-  const config={}; for(const k of ['currency','margin_type','margin_value','release_warn_days','deposit_pct','instalment_months','last_due_days_before','review_delay_days','repeat_after_days','hot_score','warm_score','country_code']) config[k]=g(k);
-  config.templates={}; for(const ev of ['release_alert','instalment_due','trip_day','review_request','repeat_offer','broadcast','booking_confirmed']){ const n=$id('tppT_'+ev)?.value.trim(); if(n) config.templates[ev]={name:n,lang:'en'}; }
+  const config={}; for(const k of ['currency','margin_type','margin_value','release_warn_days','deposit_pct','instalment_months','last_due_days_before','review_delay_days','repeat_after_days','hot_score','warm_score','country_code','balance_reminder_days','refund_policy']) config[k]=g(k);
+  config.templates={}; for(const ev of ['release_alert','instalment_due','trip_day','review_request','repeat_offer','broadcast','booking_confirmed','payment_receipt','balance_reminder','invoice']){ const n=$id('tppT_'+ev)?.value.trim(); if(n) config.templates[ev]={name:n,lang:'en'}; }
   try{ const d=await tppApi('/packages-pro/settings',{method:'PUT',body:JSON.stringify({config})}); _tpp.st=d; tppMsg('tppCfgMsg','✓ Saved'); }
   catch(e){ tppMsg('tppCfgMsg',e.message,true); }
 }

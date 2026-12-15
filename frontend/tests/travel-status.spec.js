@@ -488,7 +488,7 @@ test('Board view: a column per status; drag a card or use its move button', asyn
   // @ts-ignore
   await page.evaluate(() => navigate('tvstatus'));
   await page.locator('.tsb-seg button[data-view="board"]').click();
-  await expect(page.locator('.tsk-col')).toHaveCount(14);
+  await expect(page.locator('.tsk-col')).toHaveCount(15);
   await expect(page.locator('.tsk-col[data-col="new"] .tsk-card')).toHaveCount(1);
   await kbDrag(page, '.tsk-card[data-lead="1"]', '.tsk-col[data-col="negotiating"]');
   await expect.poll(() => patches.length).toBe(1);
@@ -506,7 +506,7 @@ test('Leads → Pipeline for a travel account uses the Status Board stages', asy
   const { patches } = await boot(page);
   // @ts-ignore
   await page.evaluate(() => { navigate('leads'); setLeadsViewMode('pipeline'); });
-  await expect(page.locator('#kanbanWrap .tsk-col')).toHaveCount(14);
+  await expect(page.locator('#kanbanWrap .tsk-col')).toHaveCount(15);
   await expect(page.locator('#kanbanWrap .tsk-col[data-col="booking_closed"] .tsk-card')).toContainText('John');
   await kbDrag(page, '#kanbanWrap .tsk-card[data-lead="1"]', '#kanbanWrap .tsk-col[data-col="quote_sent"]');
   await expect.poll(() => patches.length).toBe(1);

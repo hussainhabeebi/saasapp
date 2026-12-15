@@ -428,6 +428,14 @@ html.tv4 .main:has(#infoPanel:not(.hidden)) .to-bottom{right:340px}
 .tv-tags{display:flex;flex-wrap:wrap;gap:6px;margin:0 16px}
 .tv-tags span{border:1px solid var(--line);border-radius:6px;padding:3px 8px;font-size:12px;background:#F8FAFC}
 .tv-none{margin:0 16px;color:var(--muted);font-size:12.5px}
+.tv-lst{display:flex;flex-wrap:wrap;gap:6px;margin:0 16px;align-items:center}
+.tv-lst select,.tv-lst input,.tv-q input,.tv-q textarea,.tv-q select{font:inherit;font-size:12.5px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:#fff;color:inherit;min-width:0}
+.tv-lst select{flex:1 1 100%}.tv-lst input{flex:1}.tv-lst small{color:var(--muted);font-size:11.5px;flex:1 1 100%}
+.tv-lst button,.tv-q button{border:1px solid var(--wa);background:var(--wa);color:#fff;border-radius:8px;padding:6px 10px;font-size:12px;font-weight:600;cursor:pointer}
+.tv-lst button.ghost,.tv-q button.ghost{background:#fff;color:var(--wa-dark)}
+.tv-q{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:4px 16px 8px;padding:10px;border:1px solid var(--line);border-radius:10px;background:#F8FAFC}
+.tv-q .w{grid-column:1/-1}.tv-q label{display:grid;gap:2px;font-size:11px;color:var(--muted)}.tv-q .acts{grid-column:1/-1;display:flex;gap:6px;justify-content:flex-end}
+.tv-q .err{grid-column:1/-1;color:#B91C1C;font-size:12px}
 #tvMenuBtn{flex:none}
 #tvMenu{position:absolute;bottom:calc(100% + 6px);left:8px;z-index:40;min-width:230px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 34px rgba(15,23,42,.16);padding:6px}
 #tvMenu button{display:flex;gap:10px;align-items:center;width:100%;border:0;background:none;text-align:left;border-radius:8px;padding:8px 10px;font-size:13.5px;color:#1E293B}
@@ -609,6 +617,171 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
   }
   // Customer column: a compact profile, the trip, every trip with payment progress, visa cases and
   // tags — above Chats' own details and the 🧳 Travellers panel.
+  /* ── 📌 Enquiry status + follow-up, in the customer column. The same lead fields the dashboard's
+     📌 Status Board uses (travel-status.js): TravelStatus, TravelFollowUpAt ("YYYY-MM-DD" or with
+     "THH:MM"), TravelStatusAt / By, TravelStatusLog, TravelLostReason, and Stage for won / lost.
+     A change here goes to the dashboard (toParent 'lead_patch' → chats.js) so the board updates at
+     once; a change there comes back here ({source:'lv-dashboard', leadPatch}). ── */
+  const BASE=[['new','New inquiry','🆕'],['first_call','First call done','📞'],['not_reachable','Not reachable','📵'],['quote_sent','Quote sent','📤'],
+    ['follow_up_pending','Follow up pending','⏰'],['follow_up_done','Follow up done','✅'],['negotiating','Negotiating','🤝'],['docs_pending','Documents pending','📄'],
+    ['payment_pending','Payment pending','💳'],['booking_closed','Booking closed','🎉'],['ticket_issued','Ticket / voucher issued','🎫'],['travelled','Travelled','🧳'],
+    ['booking_not_done','Booking not done','❌'],['cancelled','Cancelled','🚫'],['lost','Lost','🥀']];
+  const BASE_WON=['booking_closed','ticket_issued','travelled'], BASE_LOST=['booking_not_done','cancelled','lost'];
+  const LOCKED=['new','first_call','not_reachable','follow_up_pending','booking_closed','booking_not_done','lost'];
+  // The account's stages (flow_json.travelStages: renamed / reordered / hidden / added), as the board shows them.
+  function stages(){
+    const base=BASE.map(([key,label,icon])=>({key,label,icon,outcome:BASE_WON.includes(key)?'won':BASE_LOST.includes(key)?'lost':'open',hidden:false}));
+    let cfg=null; try{ const f=JSON.parse((typeof clientRecord!=='undefined'&&clientRecord?.flow_json)||'{}'); cfg=Array.isArray(f?.travelStages)?f.travelStages:null; }catch(_){}
+    if(!cfg) return base;
+    const by=Object.fromEntries(base.map(b=>[b.key,b])), seen=new Set(), out=[];
+    for(const c of cfg){ const key=String(c?.key||''); if(!key||seen.has(key)) continue;
+      const label=String(c.label||'').trim().slice(0,40), icon=String(c.icon||'').trim().slice(0,4);
+      if(by[key]) out.push({...by[key], label:label||by[key].label, icon:icon||by[key].icon, hidden:!LOCKED.includes(key)&&!!c.hidden});
+      else if(/^c_[a-z0-9_]{1,40}$/.test(key)&&label) out.push({key,label,icon:icon||'📌',outcome:['won','lost'].includes(c.outcome)?c.outcome:'open',hidden:!!c.hidden});
+      else continue;
+      seen.add(key); }
+    base.forEach(b=>{ if(!seen.has(b.key)) out.push(b); });
+    return out;
+  }
+  const stageWon=l=>l?.Stage==='won'||l?.Stage==='converted';
+  function statusOf(l){
+    const all=stages(), k=all.some(s=>s.key===l?.TravelStatus)?l.TravelStatus:'';
+    const o=k?all.find(s=>s.key===k).outcome:'';
+    if(stageWon(l)&&o!=='won') return 'booking_closed';
+    if(l?.Stage==='lost'&&o!=='lost') return 'booking_not_done';
+    if(k) return k;
+    try{ if(parseCallLog(l.CallLog).length) return 'first_call'; }catch(_){}
+    return 'new';
+  }
+  const LOST_REASONS=['Price too high','Dates didn\'t work','Booked with a competitor','No response','Changed plans','Visa issue'];
+  const fuParts=v=>{ const s=String(v||''); return {d:s.slice(0,10), t:(/T(\d{2}:\d{2})/.exec(s)||[])[1]||''}; };
+  function statusBox(l){
+    const all=stages(), cur=statusOf(l), vis=all.filter(s=>!s.hidden||s.key===cur), fu=fuParts(l.TravelFollowUpAt);
+    const grp=(t,o)=>{ const xs=vis.filter(s=>s.outcome===o); return xs.length?`<optgroup label="${t}">${xs.map(s=>`<option value="${e(s.key)}"${s.key===cur?' selected':''}>${e(s.icon+' '+s.label)}</option>`).join('')}</optgroup>`:''; };
+    const curS=all.find(s=>s.key===cur);
+    const fuDue=cur==='follow_up_pending'&&fu.d?(fu.d<today()?' · overdue':fu.d===today()?' · today':''):'';
+    return `<div class="tv-sec"><h4>Status</h4>${l.TravelStatusAt?`<small style="color:var(--muted);font-size:11px">${e(short(day(l.TravelStatusAt)))}</small>`:''}</div>
+      <div class="tv-lst" data-cur="${e(cur)}"><select aria-label="Enquiry status">${grp('In progress','open')}${grp('Won','won')}${grp('Lost','lost')}</select>
+        <span class="tv-st-x" style="display:contents">${cur==='follow_up_pending'?fuInputs(fu):''}${curS?.outcome==='lost'&&l.TravelLostReason?`<small>Reason: ${e(l.TravelLostReason)}</small>`:''}</span>
+        ${cur==='follow_up_pending'&&fu.d?`<small>⏰ Follow up ${e(short(fu.d))}${fu.t?' '+e(fu.t):''}${fuDue}</small>`:''}</div>`;
+  }
+  const fuInputs=fu=>`<input type="date" class="tv-fu-d" aria-label="Follow-up date" value="${e(fu.d||addDays(today(),1))}"><input type="time" class="tv-fu-t" aria-label="Follow-up time" value="${e(fu.t)}"><button type="button" data-c="st-save">Save</button>`;
+  // Picking Follow up pending asks for the date (and time); a lost stage asks why; others save at once.
+  function statusPicked(l,sel){
+    const key=sel.value, s=stages().find(x=>x.key===key), x=sel.closest('.tv-lst')?.querySelector('.tv-st-x');
+    if(!s||!x) return;
+    if(key==='follow_up_pending'){ x.innerHTML=fuInputs(fuParts(l.TravelFollowUpAt)); x.querySelector('input')?.focus(); return; }
+    if(s.outcome==='lost'){ x.innerHTML=`<select class="tv-why" aria-label="Why was it lost?"><option value="">Why was it lost? (optional)</option>${LOST_REASONS.map(r=>`<option>${e(r)}</option>`).join('')}</select><button type="button" data-c="st-save">Save</button>`; return; }
+    x.innerHTML=''; saveStatus(l,sel);
+  }
+  let colsReady=null;
+  function ensureCols(){
+    if(colsReady) return colsReady;
+    const meta=`${WORKER}/nocodb/api/v2/meta/tables/${LEADS_TABLE}`;
+    colsReady=apiJson(meta).then(info=>{
+      const have=new Set((info?.columns||[]).map(c=>c.title));
+      const need=[['TravelStatus'],['TravelFollowUpAt'],['TravelStatusAt'],['TravelStatusBy'],['TravelStatusLog','LongText'],['TravelLostReason']].filter(([n])=>!have.has(n));
+      return Promise.all(need.map(([n,u])=>apiJson(meta+'/columns',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({column_name:n,title:n,uidt:u||'SingleLineText'})}).catch(()=>{})));
+    }).catch(()=>{ colsReady=null; });
+    return colsReady;
+  }
+  async function saveStatus(l,el){
+    const box=el.closest('.tv-lst'), key=box?.querySelector('select')?.value;
+    const s=stages().find(x=>x.key===key); if(!s) return;
+    const now=new Date().toISOString(), from=statusOf(l);
+    const patch={TravelStatus:key, TravelStatusAt:now, TravelStatusBy:(typeof meEmail!=='undefined'&&meEmail)||''};
+    if(key==='follow_up_pending'){
+      const d=box.querySelector('.tv-fu-d')?.value||addDays(today(),1), t=box.querySelector('.tv-fu-t')?.value||'';
+      patch.TravelFollowUpAt=d+(/^\d{2}:\d{2}$/.test(t)?'T'+t:'');
+    }
+    if(s.outcome==='lost') patch.TravelLostReason=String(box.querySelector('.tv-why')?.value||'').slice(0,120);
+    // Won / lost moves the pipeline Stage too, and an open status reopens a won / lost lead.
+    if(s.outcome==='won'&&!stageWon(l)) patch.Stage='won';
+    else if(s.outcome==='lost'&&l.Stage!=='lost') patch.Stage='lost';
+    else if(s.outcome==='open'&&(stageWon(l)||l.Stage==='lost')) patch.Stage='new';
+    if(key!==l.TravelStatus){
+      let log=[]; try{ const v=typeof l.TravelStatusLog==='string'?JSON.parse(l.TravelStatusLog||'[]'):l.TravelStatusLog; log=Array.isArray(v)?v:[]; }catch(_){}
+      const entry={at:now, by:patch.TravelStatusBy, from, to:key};
+      if(patch.TravelFollowUpAt) entry.fu=patch.TravelFollowUpAt;
+      if(patch.TravelLostReason) entry.reason=patch.TravelLostReason;
+      patch.TravelStatusLog=JSON.stringify([entry,...log].slice(0,200));
+    }
+    const before={}; Object.keys(patch).forEach(k=>{ before[k]=l[k]; });
+    el.disabled=true;
+    try{
+      await ensureCols();
+      await patchLead(l,patch);
+      if(typeof embedded!=='undefined'&&embedded&&typeof toParent==='function') toParent('lead_patch',{leadId:l.Id, patch});
+      try{ toast(`${s.icon} ${s.label}${patch.TravelFollowUpAt?' · '+short(patch.TravelFollowUpAt.slice(0,10))+(patch.TravelFollowUpAt.slice(11)?' '+patch.TravelFollowUpAt.slice(11):''):''}`); }catch(_){}
+    }catch(err){
+      Object.assign(l,before);
+      try{ toast('Could not save status — '+(err?.message||err)); }catch(_){}
+    }
+    paintInfoExtras();
+  }
+  // The dashboard saved a status / follow-up for a lead (📌 Status Board, Pipeline…): show it here too.
+  window.addEventListener('message',ev=>{
+    const d=ev.data;
+    if(ev.source!==window.parent||d?.source!=='lv-dashboard'||!d.leadPatch) return;
+    const {leadId,patch}=d.leadPatch||{}; if(!leadId||!patch||typeof patch!=='object') return;
+    try{ const L=leads.find(x=>String(x.Id)===String(leadId)); if(L) Object.assign(L,patch);
+      if(typeof current!=='undefined'&&current&&String(current.Id)===String(leadId)){ if(current!==L) Object.assign(current,patch); paintInfoExtras(); } }catch(_){}
+  });
+
+  /* ── 📤 Quote from the Inbox: a short form under Trip. Save files it as a Quoted trip (the same
+     ta_bookings row the Trips screen shows), marks the enquiry Quote sent, and puts the quote in the
+     reply box — nothing goes to the customer until the agent presses Send, like every quick reply. ── */
+  let quoteOpen='';
+  const curOf=b=>String(b?.currency||(typeof clientRecord!=='undefined'&&clientRecord?.currency)||'INR').toUpperCase().slice(0,3)||'INR';
+  function quoteForm(l,b){
+    const d=b?dest(b):'', dp=b?dep(b):'', n=b?pax(b)||'':'';
+    return `<div class="tv-q" role="group" aria-label="New quote">
+      <label class="w">Package / destination<input class="q-dest" value="${e(d)}" placeholder="e.g. Kashmir 5N/6D" maxlength="120"></label>
+      <label>Travel date<input class="q-dep" type="date" value="${e(isDay(dp)?dp:'')}"></label>
+      <label>Travellers<input class="q-pax" type="number" min="1" max="99" value="${e(n)}"></label>
+      <label>Price (total)<input class="q-price" type="number" min="0" step="1" value="${b&&price(b)?e(price(b)):''}"></label>
+      <label>Currency<input class="q-cur" value="${e(curOf(b))}" maxlength="3"></label>
+      <label class="w">Includes<textarea class="q-inc" rows="2" maxlength="600" placeholder="Hotels, transfers, sightseeing, meals…"></textarea></label>
+      <label>Valid till<input class="q-valid" type="date" value="${e(addDays(today(),3))}"></label>
+      <label>Advance to book<input class="q-adv" type="number" min="0" step="1" placeholder="optional"></label>
+      <div class="err" aria-live="polite"></div>
+      <div class="acts"><button type="button" class="ghost" data-c="q-cancel">Cancel</button><button type="button" data-c="q-save">Save &amp; put in reply</button></div></div>`;
+  }
+  async function saveQuote(l,b,btn){
+    const f=btn.closest('.tv-q'), v=c=>String(f.querySelector(c)?.value||'').trim(), err=f.querySelector('.err');
+    const q={dest:v('.q-dest'), dep:v('.q-dep'), pax:parseInt(v('.q-pax'))||0, price:Math.round(num(v('.q-price'))), cur:(v('.q-cur')||'INR').toUpperCase(), inc:v('.q-inc'), valid:v('.q-valid'), adv:Math.round(num(v('.q-adv')))};
+    if(!q.dest){ err.textContent='Add the package or destination.'; return; }
+    if(!(q.price>0)){ err.textContent='Add the price.'; return; }
+    btn.disabled=true; err.textContent='';
+    const nm=(typeof who==='function'?who(l):l.Name)||l.Name||'';
+    const note=[`Quote sent from the Inbox${q.valid?' · valid till '+q.valid:''}`, q.inc?'Includes: '+q.inc:'', q.adv?`Advance to book: ${q.cur} ${q.adv}`:''].filter(Boolean).join('\n');
+    const row={client_name:nm||String(l.Phone||''), client_phone:String(l.Phone||''), package_name:q.dest, destination:q.dest, departure_date:q.dep||null, pax:q.pax||1,
+      adults:q.pax||'', currency:q.cur, sell_price:q.price, deposit:0, status:'quoted', status_changed_at:new Date().toISOString(), created_at:today(), lead_id:String(l.Id), source:'whatsapp_chat', notes:note, client_id:String(clientId)};
+    const ids=tableIds();
+    let saved=false;
+    if(ids.bookings){
+      const url=`${WORKER}/nocodb/api/v2/tables/${encodeURIComponent(ids.bookings)}/records`, post=body=>apiJson(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      try{ await post(row); saved=true; }
+      catch(_){ // an account whose Trips table predates the newer columns: the core fields only
+        const core={}; for(const k of ['client_name','client_phone','package_name','departure_date','pax','currency','sell_price','deposit','status','notes','client_id']) core[k]=row[k];
+        try{ await post(core); saved=true; }catch(e2){ err.textContent='Could not save the quote to Trips — '+(e2?.message||e2); btn.disabled=false; return; }
+      }
+    }
+    const when=isDay(q.dep)?short(q.dep):'';
+    const money2=n=>money(n,q.cur);
+    fill([`Hi ${first(l)} 😊 Here is your quote:`, `✈️ *${q.dest}*${when?' · '+when:''}${q.pax?` · ${q.pax} traveller${q.pax===1?'':'s'}`:''}`,
+      `💰 Total: *${money2(q.price)}*${q.pax>1?` (${money2(Math.round(q.price/q.pax))} per person)`:''}`, q.inc?`✅ Includes: ${q.inc}`:'',
+      q.adv?`To confirm, an advance of ${money2(q.adv)} is needed.`:'', q.valid?`This price is valid till ${short(q.valid)||q.valid}.`:'', 'Shall I go ahead and book it for you?'].filter(Boolean).join('\n'));
+    quoteOpen='';
+    // The enquiry moves to Quote sent (unless it is already further along: won / lost stay).
+    const curKey=statusOf(l), st=stages().find(x=>x.key===curKey);
+    if(st?.outcome==='open'&&['new','first_call','not_reachable','follow_up_pending','follow_up_done'].includes(curKey)&&stages().some(x=>x.key==='quote_sent')){
+      const fake=document.createElement('div'); fake.className='tv-lst'; fake.innerHTML='<select><option value="quote_sent" selected></option></select><button></button>';
+      await saveStatus(l,fake.querySelector('button'));
+    }
+    if(saved){ load(true); try{ toast('📤 Quote saved to Trips — check it and press Send'); }catch(_){} }
+    else { paintInfoExtras(); try{ toast('Quote is in the reply box (Trips is not set up, so it was not filed)'); }catch(_){} }
+  }
   function paintInfoExtras(){
     const p=document.getElementById('infoPanel'), l=typeof current!=='undefined'?current:null;
     if(!p||!l||p.classList.contains('hidden')) return;
@@ -625,7 +798,8 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
     const [avb,avf]=avColor(l);
     const html=`<div class="tv-prof"><div class="av" style="background:${avb};color:${avf}">${e(iniOf(l)||ini)}</div><div><b title="${e(nm)}">${e(nameOf(l))}</b><small>${e(ig?'Instagram':(l.Phone?'+'+String(l.Phone).replace(/^\+/,''):'WhatsApp'))}</small></div></div>
       <div class="tv-sec tv-conv-h"><h4>Conversation</h4></div><div class="tv-conv"></div>
-      <div class="tv-sec"><h4>Trip</h4><a data-c="new">＋ New trip</a></div>${tripBox}
+      ${statusBox(l)}
+      <div class="tv-sec"><h4>Trip</h4><span><a data-c="quote">＋ Quote</a> · <a data-c="new">＋ New trip</a></span></div>${quoteOpen===String(l.Id)?quoteForm(l,b):''}${tripBox}
       <div class="tv-sec"><h4>Trips &amp; payments (${list.length})</h4></div>
       ${list.length?list.slice(0,5).map(x=>{ const [lbl,cls]=ST[st(x)]||[st(x),'warn'], pr=price(x), pd=paid(x);
         return `<button type="button" class="tv-trip" data-t="${e(x.Id)}"><div class="r"><b>${e(dest(x))}</b><span class="lbl tv ${cls}">${e(lbl)}</span></div>
@@ -641,9 +815,14 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
     const box=document.createElement('div'); box.className='tv-extra'; box.innerHTML=html;
     if(head) head.insertAdjacentElement('afterend',box); else p.insertBefore(box,p.firstChild);
     paintConv();
+    box.onchange=ev=>{ if(ev.target.matches('.tv-lst select')) statusPicked(l,ev.target); };
     box.onclick=ev=>{
       const t=ev.target.closest('[data-t]'); if(t){ goParent('openTrip',{tripId:t.dataset.t,leadId:l.Id}); return; }
       const c=ev.target.closest('[data-c]'); if(!c) return;
+      if(c.dataset.c==='quote'){ quoteOpen=quoteOpen===String(l.Id)?'':String(l.Id); paintInfoExtras(); p.querySelector('.tv-q input')?.focus(); return; }
+      if(c.dataset.c==='q-cancel'){ quoteOpen=''; paintInfoExtras(); return; }
+      if(c.dataset.c==='q-save'){ saveQuote(l,b,c); return; }
+      if(c.dataset.c==='st-save'){ saveStatus(l,c); return; }
       if(c.dataset.c==='new') act('new',l,b);
       else if(c.dataset.c==='visa') act('visa',l,b);
       else if(c.dataset.c==='tag'){ try{ openLabelPicker(c); }catch(_){} }

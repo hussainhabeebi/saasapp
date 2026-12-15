@@ -2943,9 +2943,9 @@ const BC_TRAVEL_CATEGORIES=['Package','Package + Hotel (Single)','Hotel','Family
 const BC_TRAVEL_STATUSES=[['new','New inquiry'],['first_call','First call done'],['not_reachable','Not reachable'],['quote_sent','Quote sent'],
   ['follow_up_pending','Follow up pending'],['follow_up_done','Follow up done'],['negotiating','Negotiating'],['docs_pending','Documents pending'],
   ['payment_pending','Payment pending'],['booking_closed','Booking closed'],['ticket_issued','Ticket / voucher issued'],['travelled','Travelled'],
-  ['booking_not_done','Booking not done'],['cancelled','Cancelled']];
+  ['booking_not_done','Booking not done'],['cancelled','Cancelled'],['lost','Lost']];
 const BC_TS_KEYS=new Set(BC_TRAVEL_STATUSES.map(s=>s[0]));
-const BC_TS_WON=new Set(['booking_closed','ticket_issued','travelled']), BC_TS_LOST=new Set(['booking_not_done','cancelled']);
+const BC_TS_WON=new Set(['booking_closed','ticket_issued','travelled']), BC_TS_LOST=new Set(['booking_not_done','cancelled','lost']);
 function bcTravelCategories(){
   let custom=[]; try{ const v=JSON.parse(clientRecord?.lead_categories_custom||'[]'); if(Array.isArray(v)) custom=v.map(x=>String(x||'').trim().slice(0,60)).filter(Boolean); }catch(e){}
   const onLeads=allLeads.map(l=>String(l.ServiceCategory||'').trim()).filter(Boolean);

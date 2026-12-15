@@ -4,7 +4,7 @@
    inquiry with an inline status picker.
    Stored on the lead (NocoDB Leads, created on first use like every other optional lead column):
      TravelStatus        status key (TS_STATUSES below)
-     TravelFollowUpAt    YYYY-MM-DD, for follow_up_pending
+     TravelFollowUpAt    YYYY-MM-DD, or YYYY-MM-DDTHH:MM with a time, for follow_up_pending
      TravelStatusAt/By   when / who last changed it
      TravelStatusLog     JSON history, newest first: [{at, by, from, to, fu}] — Reports → 📌 Status Changes
    An inquiry with no status yet shows "New inquiry", or "First call done (auto)" once a call is in
@@ -51,12 +51,15 @@ const TS_BASE_STATUSES=[
   ['travelled','Travelled','🧳','green'],
   ['booking_not_done','Booking not done','❌','red'],
   ['cancelled','Cancelled','🚫','red'],
+  ['lost','Lost','🥀','red'],
 ];
 const TS_BASE_WON=new Set(['booking_closed','ticket_issued','travelled']);
-const TS_BASE_LOST=new Set(['booking_not_done','cancelled']);
+const TS_BASE_LOST=new Set(['booking_not_done','cancelled','lost']);
 // Stages the board relies on (the auto status of a new / called / won / lost inquiry, and the
 // follow-up date step): they can be renamed and moved, never hidden.
-const TS_LOCKED=new Set(['new','first_call','follow_up_pending','booking_closed','booking_not_done']);
+// First call done / Not reachable / Lost are the Inbox's quick statuses too (chats-travel.js), and Lost is
+// where 📨 Auto follow-up messages put an inquiry that never replied (travel-followup-auto.js).
+const TS_LOCKED=new Set(['new','first_call','not_reachable','follow_up_pending','booking_closed','booking_not_done','lost']);
 const TS_COLOURS=[['gray','Grey'],['blue','Blue'],['amber','Amber'],['green','Green'],['red','Red']];
 // Visible stages, in the account's order. Each row also carries .outcome ('open'|'won'|'lost').
 const TS_STATUSES=[];
@@ -158,8 +161,14 @@ function tsStatusOf(l){
 function tsFollowUpState(l){
   if(l.TravelStatus!=='follow_up_pending'||!l.TravelFollowUpAt) return '';
   const d=String(l.TravelFollowUpAt).slice(0,10);
+  if(d===TODAY){ const t=tsFuTime(l.TravelFollowUpAt); if(t&&t<tsNowHM()) return 'overdue'; }
   return d<TODAY?'overdue':d===TODAY?'today':'later';
 }
+// Follow-up time (HH:MM) when one was set — TravelFollowUpAt is "YYYY-MM-DD" or "YYYY-MM-DDTHH:MM".
+function tsFuTime(v){ const m=/T(\d{2}:\d{2})/.exec(String(v||'')); return m?m[1]:''; }
+function tsNowHM(){ const d=new Date(); return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); }
+function tsFmtTime(t){ if(!t) return ''; const [h,m]=t.split(':').map(Number); return `${(h%12)||12}:${String(m).padStart(2,'0')} ${h<12?'AM':'PM'}`; }
+function tsFmtFu(v){ const t=tsFuTime(v); return tsFmtDate(v)+(t?' · '+tsFmtTime(t):''); }
 
 function tsInjectStyle(){
   tsSyncStages();
@@ -502,7 +511,7 @@ function tsInitials(l){ const n=String(tsLeadName(l)||'?').trim().split(/\s+/); 
 function tsFmtDate(d){ try{ return new Date(String(d).slice(0,10)+'T00:00:00').toLocaleDateString([], {day:'numeric', month:'short'}); }catch(e){ return String(d||''); } }
 const tsIsPhone=()=>window.matchMedia('(max-width:767px)').matches;
 let _tsPickerOpen=false, _tsRenderPending=false;
-let _tsView='list';           // 'list' | 'board' (kanban)
+let _tsView='list';           // 'list' | 'board' (kanban) | 'cal' (📅 follow-up calendar)
 let _tsPicked=new Set();      // bulk selection (lead Ids)
 let _tsPrefsLoaded=false;
 
@@ -512,7 +521,7 @@ function tsReadPref(){ try{ return JSON.parse(localStorage.getItem(tsPrefKey())|
 function tsLoadPrefs(){
   if(_tsPrefsLoaded) return; _tsPrefsLoaded=true;
   const p=tsReadPref(); if(!p) return;
-  if(p.view==='board'||p.view==='list') _tsView=p.view;
+  if(p.view==='board'||p.view==='list'||p.view==='cal') _tsView=p.view;
   if(p.filter&&typeof p.filter==='object') _tsFilter={status:'',owner:'',cat:'',dest:'',q:'',...p.filter,q:''};
 }
 function tsSaveDefault(){
@@ -522,7 +531,7 @@ function tsSaveDefault(){
 }
 function tsIsDefault(){ const p=tsReadPref(); return !!p&&p.view===_tsView&&(p.filter?.status||'')===_tsFilter.status&&(p.filter?.owner||'')===_tsFilter.owner&&(p.filter?.cat||'')===_tsFilter.cat&&(p.filter?.dest||'')===(_tsFilter.dest||''); }
 function tsMyFollowups(){ _tsFilter={status:'__overdue', owner:typeof myEmail!=='undefined'?myEmail:'', cat:'', dest:'', q:''}; _tsShown=TS_PAGE_SIZE; renderTravelStatus(); }
-function tsSetView(v){ _tsView=v==='board'?'board':'list'; renderTravelStatus(); }
+function tsSetView(v){ _tsView=v==='board'||v==='cal'?v:'list'; renderTravelStatus(); }
 
 /* ── Due-count badge on the Status Board tab (desktop nav, phone More sheet + More button) ── */
 function tsDueCount(){
@@ -561,7 +570,7 @@ function renderTravelStatus(){
   const groupOn=k=>k===f||(k==='__'+activeGroup&&TS_BY_KEY[f]);
   const chipStatuses=TS_STATUSES.filter(s=>!activeGroup||tsGroupOf(s[0])===activeGroup);
   const filtered=!!(f||_tsFilter.owner||_tsFilter.cat||_tsFilter.dest||_tsFilter.q);
-  const board=_tsView==='board';
+  const board=_tsView==='board', cal=_tsView==='cal';
   const staffSel=all?`<select aria-label="Staff" onchange="tsSetFilter('owner',this.value)">
         <option value="">👤 All staff</option>
         ${getTeamMembers().map(m=>`<option value="${esc(m.email)}"${sameEmail(_tsFilter.owner,m.email)?' selected':''}>${esc(m.name||m.email)}</option>`).join('')}
@@ -576,6 +585,7 @@ function renderTravelStatus(){
         <div class="tsb-seg" role="group" aria-label="View">
           <button class="${board?'':'on'}" data-view="list" onclick="tsSetView('list')" aria-pressed="${!board}">☰ List</button>
           <button class="${board?'on':''}" data-view="board" onclick="tsSetView('board')" aria-pressed="${board}">▦ Board</button>
+          <button class="${cal?'on':''}" data-view="cal" onclick="tsSetView('cal')" aria-pressed="${cal}" title="Follow-ups by day">📅 <span class="tsb-full">Calendar</span></button>
         </div>
         <button class="tsb-preset" onclick="tsOpenStageEditor()" title="Rename, reorder, recolour, hide or add stages">⚙️ <span class="tsb-full">Customise stages</span><span class="tsb-short">Stages</span></button>
         <div class="tsb-search"><span>⌕</span><input id="tsSearch" type="search" placeholder="Search name, phone, destination…" value="${esc(_tsFilter.q)}" oninput="tsSetFilter('q',this.value)" aria-label="Search inquiries"></div>
@@ -597,11 +607,12 @@ function renderTravelStatus(){
       </select>
       <button class="tsb-preset" onclick="tsMyFollowups()" title="Follow-ups due on inquiries you own">🔔 My <span class="tsb-full">follow-ups</span><span class="tsb-short">due</span></button>
       <button class="tsb-preset${tsIsDefault()?' on':''}" onclick="tsSaveDefault()" title="Open the board with these filters and view next time">${tsIsDefault()?'★ My default':'☆ <span class="tsb-full">Save as default</span><span class="tsb-short">Default</span>'}</button>
+      ${all?`<button class="tsb-preset${tsFuaCfg().enabled?' on':''}" data-fua="1" onclick="tsOpenFuaSettings()" title="Send the customer a follow-up message after a set number of days; a reply moves the inquiry on, no reply after the last one marks it Lost">📨 <span class="tsb-full">Auto messages</span><span class="tsb-short">Msgs</span>: ${tsFuaCfg().enabled?'On':'Off'}</button>`:''}
       ${all?`<button class="tsb-preset${tsAutoOn()?' on':''}" data-auto="1" onclick="tsToggleAuto()" title="Inquiries left 2+ days at Quote sent / Negotiating / Documents / Payment pending become a follow-up due today, and the owner gets an email (checked every morning)">🤖 <span class="tsb-full">Auto follow-up</span><span class="tsb-short">Auto</span>: ${tsAutoOn()?'On':'Off'}</button>`:''}
       ${filtered?'<button class="tsb-clear" onclick="tsClearFilters()">Clear filters</button>':''}
       <span class="ts-meta">${board?`${list.length} on the board`:`Showing ${Math.min(list.length,_tsShown)} of ${list.length}`}</span>
     </div>
-    ${board?tsKbToolbarHTML(list)+tsKanbanHTML(list):`
+    ${board?tsKbToolbarHTML(list)+tsKanbanHTML(list):cal?tsCalHTML(list):`
     <div class="tsb-list${all?'':' nostaff'}">
       <div class="tsb-cols"><span class="tsb-ckh"><input type="checkbox" class="tsb-ck" aria-label="Select all shown" ${allPicked?'checked':''} onchange="tsPickAll(this.checked)">Inquiry</span><span>Service</span>${all?'<span>Staff</span>':''}<span>Status</span><span>Follow-up</span><span>Updated</span><span></span></div>
       ${list.length?visible.map(l=>tsRowHTML(l,all)).join(''):`<div class="tsb-empty"><b>🔍</b>No inquiries match these filters.${filtered?'<br><button class="tsb-clear" onclick="tsClearFilters()">Clear filters</button>':''}</div>`}
@@ -610,7 +621,7 @@ function renderTravelStatus(){
     ${tsIsPhone()&&list.length?'<div class="tsb-hint">Tip: swipe a card right to move it to the next step, left to set a follow-up.</div>':''}`}
     ${_tsPicked.size?tsBulkBarHTML(all):''}`;
   tsUpdateBadge();
-  if(!board) tsBindSwipe(el);
+  if(!board&&!cal) tsBindSwipe(el);
 }
 // 📍 Destination chips (travel agencies): one per destination with its count, most inquiries first,
 // the same as the status chips — tap Goa to see only Goa inquiries, tap it again to see all.
@@ -632,7 +643,7 @@ function tsRowHTML(l, all){
   const st=tsStatusOf(l), s=TS_BY_KEY[st.key], grp=s[3], fu=tsFollowUpState(l), id=Number(l.Id);
   const tel=String(l.Phone||'').startsWith('ig:')?'':String(l.Phone||'').replace(/[^0-9+]/g,'');
   const fuCell=st.key==='follow_up_pending'
-    ?`<button class="tsb-fu ${fu==='overdue'?'overdue':fu==='today'?'today':''}" onclick="tsPick(${id},this,'date')" aria-label="Follow-up date">⏰ ${l.TravelFollowUpAt?esc(tsFmtDate(l.TravelFollowUpAt)):'Set date'}${fu==='overdue'?' · Overdue':fu==='today'?' · Today':''}</button>`
+    ?`<button class="tsb-fu ${fu==='overdue'?'overdue':fu==='today'?'today':''}" onclick="tsPick(${id},this,'date')" aria-label="Follow-up date">⏰ ${l.TravelFollowUpAt?esc(tsFmtFu(l.TravelFollowUpAt)):'Set date'}${fu==='overdue'?' · Overdue':fu==='today'?' · Today':''}</button>`
     :'<span class="ts-meta">—</span>';
   const reason=TS_LOST.has(st.key)&&l.TravelLostReason?`<span class="ts-meta tsb-why" title="Why it was lost">· ${esc(l.TravelLostReason)}</span>`:'';
   const picked=_tsPicked.has(id);
@@ -709,7 +720,7 @@ function tsBindSwipe(el){
   if(el._tsSwipe) return; el._tsSwipe=true;
   let row=null, x0=0, y0=0, dx=0, locked=null;
   el.addEventListener('touchstart', e=>{
-    if(!tsIsPhone()||_tsView==='board') return;
+    if(!tsIsPhone()||_tsView!=='list') return;
     const r=e.target.closest('.tsb-row'); if(!r||e.target.closest('select,input,a')) { row=null; return; }
     row=r; x0=e.touches[0].clientX; y0=e.touches[0].clientY; dx=0; locked=null;
   }, {passive:true});
@@ -787,7 +798,7 @@ function tsPick(id, anchor, step, ids, presetKey){
       const quick=[['Today',0],['Tomorrow',1],['In 3 days',3],['Next week',7]];
       sh.innerHTML=`<div class="grab"></div><h4>⏰ Follow up when? · ${who}</h4>
         <div class="tsb-dates">${quick.map(([l,d])=>`<button data-days="${d}" onclick="tsPickDate('${tsIsoIn(d)}')">${l}<small>${esc(tsFmtDate(tsIsoIn(d)))}</small></button>`).join('')}</div>
-        <div class="tsb-custom"><input type="date" id="tsbDate" aria-label="Pick a date" min="${tsIsoIn(0)}" value="${esc((!bulk&&String(lead.TravelFollowUpAt||'').slice(0,10))||tsIsoIn(1))}"><button onclick="tsPickDate($id('tsbDate').value)">Save</button></div>
+        <div class="tsb-custom"><input type="date" id="tsbDate" aria-label="Pick a date" min="${tsIsoIn(0)}" value="${esc((!bulk&&String(lead.TravelFollowUpAt||'').slice(0,10))||tsIsoIn(1))}"><input type="time" id="tsbTime" aria-label="Time (optional)" title="Time (optional)" value="${esc(bulk?'':tsFuTime(lead.TravelFollowUpAt))}" style="max-width:118px"><button onclick="tsPickDate($id('tsbDate').value)">Save</button></div>
         ${cur==='follow_up_pending'?'':'<button class="tsb-backlink" onclick="tsPickBack()">← Back to statuses</button>'}`;
     } else if(mode==='reason'){
       const s=TS_BY_KEY[key];
@@ -830,6 +841,9 @@ function tsPickStatus(key){
 }
 function tsPickDate(date){
   if(!date) return;
+  // The optional time box applies to whichever day was picked (a quick button or the date box).
+  const t=String($id('tsbTime')?.value||'');
+  if(/^\d{2}:\d{2}$/.test(t)) date=String(date).slice(0,10)+'T'+t;
   const ids=tsPickIds();
   tsPickClose();
   const one=ids.length===1&&allLeads.find(l=>Number(l.Id)===ids[0]);
@@ -911,7 +925,7 @@ function tsKbCard(l){
     ${meta?`<div class="ts-meta tsk-meta">📍 ${meta}</div>`:''}
     ${typeof tcChipsHTML==='function'?tcChipsHTML(l):''}
     <div class="tsk-foot">
-      ${st.key==='follow_up_pending'&&l.TravelFollowUpAt?`<button class="tsb-fu ${fu==='overdue'?'overdue':fu==='today'?'today':''}" onclick="tsPick(${id},this,'date')">⏰ ${esc(tsFmtDate(l.TravelFollowUpAt))}</button>`:''}
+      ${st.key==='follow_up_pending'&&l.TravelFollowUpAt?`<button class="tsb-fu ${fu==='overdue'?'overdue':fu==='today'?'today':''}" onclick="tsPick(${id},this,'date')">⏰ ${esc(tsFmtFu(l.TravelFollowUpAt))}</button>`:''}
       ${TS_LOST.has(st.key)&&l.TravelLostReason?`<span class="ts-meta">${esc(l.TravelLostReason)}</span>`:''}
       ${st.auto?'<span class="ts-auto">auto</span>':''}
       <span class="tsk-owner" title="${owner?esc(owner):'Unassigned'}">${owner?`<span class="tsk-oav">${esc(ownerIni)}</span>${esc(owner)}`:'<span class="ts-meta">Unassigned</span>'}</span>
@@ -1007,6 +1021,8 @@ async function tsSave(id,patch,opts={}){
       lead.TravelStatusLog=full.TravelStatusLog;
     }
     await ncPatch(`${CONFIG.NOCODB_BASE}/api/v2/tables/${CONFIG.LEADS_TABLE_ID}/records`,{Id:id,...full});
+    // The open 💬 Inbox (chats.html in its frame) shows the same status — keep it in step.
+    if(typeof chatsPushLeadPatch==='function') chatsPushLeadPatch(id, full);
     if(stage && typeof reportLeadQualityChange==='function') reportLeadQualityChange(id, {Stage:before.Stage, DealValue:lead.DealValue, DealCurrency:lead.DealCurrency}, {Stage:stage, DealValue:lead.DealValue, DealCurrency:lead.DealCurrency});
     if(stage && !$id('pageLeads')?.classList.contains('hidden') && typeof renderLeadsCurrentView==='function') renderLeadsCurrentView();
     if(!opts.quiet && typeof showToast==='function') showToast(stage?`Status saved — lead moved to ${typeof stageLabel==='function'?stageLabel(stage):stage}`:'Status saved');
@@ -1370,4 +1386,117 @@ async function tsStageSave(){
     if(typeof renderPipelineStagesSettings==='function') renderPipelineStagesSettings();
   }catch(e){ err.textContent='Could not save: '+(e?.message||e); }
   finally{ btn.disabled=false; }
+}
+
+
+/* ── 📅 Follow-up calendar: today's pending follow-ups (overdue first), then a month grid of every
+   inquiry with a follow-up date. The board's filters (staff, service, destination, search) apply.
+   A name opens the inquiry; its ⏰ moves the date. ── */
+let _tsCalMonth='';            // 'YYYY-MM' shown in the grid
+function tsCalShift(n){
+  const [y,m]=(_tsCalMonth||TODAY.slice(0,7)).split('-').map(Number);
+  const d=new Date(y, m-1+n, 1);
+  _tsCalMonth=n===0?TODAY.slice(0,7):`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
+  renderTravelStatus();
+}
+function tsCalHTML(list){
+  const fus=list.filter(l=>tsStatusOf(l).key==='follow_up_pending'&&l.TravelFollowUpAt)
+    .sort((a,b)=>String(a.TravelFollowUpAt).localeCompare(String(b.TravelFollowUpAt)));
+  const byDay={}; fus.forEach(l=>{ const d=String(l.TravelFollowUpAt).slice(0,10); (byDay[d]=byDay[d]||[]).push(l); });
+  const item=l=>{ const t=tsFuTime(l.TravelFollowUpAt), f=tsFollowUpState(l);
+    return `<div class="tsc-it ${f}" data-lead="${Number(l.Id)}"><button class="tsc-nm" onclick="openDetail(${Number(l.Id)})" title="Open inquiry">${t?`<b>${esc(tsFmtTime(t))}</b> `:''}${esc(tsLeadName(l))}</button><button class="tsc-mv" onclick="tsPick(${Number(l.Id)},this,'date')" aria-label="Change follow-up date" title="Change date">⏰</button></div>`; };
+  const due=fus.filter(l=>{ const f=tsFollowUpState(l); return f==='overdue'||f==='today'; });
+  const month=_tsCalMonth||TODAY.slice(0,7);
+  const [y,m]=month.split('-').map(Number);
+  const first=new Date(y,m-1,1), days=new Date(y,m,0).getDate(), lead=(first.getDay()+6)%7; // weeks start Monday
+  const cells=[];
+  for(let i=0;i<lead;i++) cells.push('<div class="tsc-day off"></div>');
+  for(let d=1; d<=days; d++){
+    const iso=`${month}-${String(d).padStart(2,'0')}`, ls=byDay[iso]||[];
+    cells.push(`<div class="tsc-day${iso===TODAY?' today':''}${iso<TODAY?' past':''}" data-day="${iso}"><div class="tsc-dn">${d}${ls.length?`<span class="tsc-n">${ls.length}</span>`:''}</div>${ls.slice(0,4).map(item).join('')}${ls.length>4?`<div class="ts-meta">+${ls.length-4} more</div>`:''}</div>`);
+  }
+  const title=first.toLocaleDateString([], {month:'long', year:'numeric'});
+  const later=fus.filter(l=>String(l.TravelFollowUpAt).slice(0,10)>TODAY).length;
+  return `<div class="tsc">
+    <div class="tsc-today" aria-label="Today's follow-ups"><h3>🔔 Today's follow-ups <span class="ts-meta">${due.length} pending${later?` · ${later} upcoming`:''}</span></h3>
+      ${due.length?due.map(item).join(''):'<div class="ts-meta">Nothing due today 🎉</div>'}</div>
+    <div class="tsc-cal"><div class="tsc-nav"><button class="tsb-preset" onclick="tsCalShift(-1)" aria-label="Previous month">‹</button><b>${esc(title)}</b><button class="tsb-preset" onclick="tsCalShift(1)" aria-label="Next month">›</button><button class="tsb-preset" onclick="tsCalShift(0)">Today</button></div>
+      <div class="tsc-grid">${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d=>`<div class="tsc-wd">${d}</div>`).join('')}${cells.join('')}</div></div>
+  </div>`;
+}
+(function tsCalStyle(){
+  if(typeof document==='undefined'||document.getElementById('tscStyle')) return;
+  const st=document.createElement('style'); st.id='tscStyle';
+  st.textContent=`.tsc{display:grid;grid-template-columns:260px 1fr;gap:14px;align-items:start}
+.tsc-today,.tsc-cal{background:var(--card);border:1.5px solid var(--line);border-radius:12px;padding:12px}
+.tsc-today h3{font-size:14px;margin:0 0 8px}
+.tsc-nav{display:flex;gap:8px;align-items:center;margin-bottom:8px}.tsc-nav b{min-width:150px;text-align:center}
+.tsc-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.tsc-wd{font-size:10.5px;font-weight:700;color:var(--muted);text-transform:uppercase;text-align:center}
+.tsc-day{min-height:84px;border:1px solid var(--line);border-radius:8px;padding:4px;font-size:11.5px;overflow:hidden}
+.tsc-day.off{border:none}.tsc-day.past{opacity:.75}.tsc-day.today{border-color:var(--accent);background:var(--accent-soft)}
+.tsc-dn{font-weight:700;display:flex;justify-content:space-between}.tsc-n{background:var(--accent);color:#fff;border-radius:999px;padding:0 6px;font-size:10px}
+.tsc-it{display:flex;align-items:center;gap:2px;margin-top:3px;border-radius:6px;background:var(--bg,rgba(0,0,0,.03))}
+.tsc-it.overdue{background:#FEE2E2}.tsc-it.today{background:#FEF3C7}
+.tsc-nm{flex:1;min-width:0;text-align:left;border:none;background:none;font:inherit;font-size:11.5px;color:inherit;cursor:pointer;padding:3px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tsc-mv{border:none;background:none;cursor:pointer;font-size:11px;padding:2px 4px}
+.tsc-today .tsc-it{padding:2px}.tsc-today .tsc-nm{font-size:13px}
+@media (max-width:767px){.tsc{grid-template-columns:1fr}.tsc-day{min-height:52px}.tsc-day .tsc-it{display:none}}`;
+  document.head.appendChild(st);
+})();
+
+/* ── 📨 Auto follow-up messages (worker travel-followup-auto.js, run every morning). Saved on the
+   account as clients.travel_followup_auto (JSON). Off until an admin turns it on. ── */
+const TS_FUA_DEFAULT={enabled:false, after_days:2, max_followups:3, statuses:['quote_sent','follow_up_pending','not_reachable'],
+  message:'Hi {name}, just checking in on your {destination} trip enquiry. Would you like us to go ahead, or change anything in the plan?',
+  template:'', template_lang:'en', reply_stage:'auto', lost_after:true};
+function tsFuaCfg(){
+  let v={}; try{ const raw=clientRecord?.travel_followup_auto; v=typeof raw==='string'?JSON.parse(raw||'{}'):(raw||{}); }catch(e){}
+  return {...TS_FUA_DEFAULT, ...(v&&typeof v==='object'?v:{})};
+}
+function tsOpenFuaSettings(){
+  tsInjectStyle();
+  const c=tsFuaCfg();
+  let m=$id('modalTsFua');
+  if(!m){ m=document.createElement('div'); m.className='modal'; m.id='modalTsFua'; m.style.width='560px'; m.style.maxWidth='calc(100vw - 24px)'; document.body.appendChild(m); }
+  const open=TS_STATUSES.filter(s=>s.outcome==='open');
+  m.innerHTML=`<span class="modal-drag"></span>
+    <div class="modal-hd"><div class="modal-title">📨 Auto follow-up messages</div><button class="icon-btn" onclick="closeModal('modalTsFua')" aria-label="Close">✕</button></div>
+    <div class="modal-body" style="display:grid;gap:12px">
+      <label style="display:flex;gap:8px;align-items:center;font-weight:600"><input type="checkbox" id="fuaOn" ${c.enabled?'checked':''}> Send follow-up messages automatically</label>
+      <div class="ts-meta">Checked every morning. An inquiry that sits at one of the stages below with no reply from the customer gets a WhatsApp message every <b>N days</b>. When the customer replies it moves to the next active stage; after the last message with no reply it is marked <b>Lost</b> (reason "No response").</div>
+      <div style="display:flex;gap:12px;flex-wrap:wrap">
+        <label>Every <input class="form-input" type="number" id="fuaDays" min="1" max="30" value="${Number(c.after_days)||2}" style="width:70px"> days</label>
+        <label>Up to <input class="form-input" type="number" id="fuaMax" min="1" max="10" value="${Number(c.max_followups)||3}" style="width:70px"> messages</label>
+      </div>
+      <div><b style="font-size:12.5px">At these stages</b><div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:4px">${open.map(([k,l,i])=>`<label style="font-size:13px"><input type="checkbox" class="fuaSt" value="${k}" ${c.statuses.includes(k)?'checked':''}> ${i} ${esc(l)}</label>`).join('')}</div></div>
+      <label><b style="font-size:12.5px">Message</b> <span class="ts-meta">{name}, {destination} and {business} are filled in</span>
+        <textarea class="form-input" id="fuaMsg" rows="3" maxlength="1000" style="width:100%">${esc(c.message)}</textarea></label>
+      <div style="display:flex;gap:10px;flex-wrap:wrap"><label style="flex:1;min-width:200px"><b style="font-size:12.5px">WhatsApp template</b> <span class="ts-meta">needed: follow-ups go out days after the last chat, when WhatsApp only allows an approved template ({{1}} = first name). The message above is used if the customer wrote in the last 24 hours.</span><input class="form-input" id="fuaTpl" value="${esc(c.template)}" placeholder="approved template name" style="width:100%"></label>
+        <label><b style="font-size:12.5px">Language</b><input class="form-input" id="fuaLang" value="${esc(c.template_lang)}" style="width:80px"></label></div>
+      <label><b style="font-size:12.5px">When the customer replies, move to</b>
+        <select class="form-input" id="fuaReply"><option value="auto"${c.reply_stage==='auto'?' selected':''}>The usual next step (Quote sent → Negotiating, Not reachable → First call done…)</option>${open.map(([k,l,i])=>`<option value="${k}"${c.reply_stage===k?' selected':''}>${i} ${esc(l)}</option>`).join('')}</select></label>
+      <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="fuaLost" ${c.lost_after!==false?'checked':''}> Mark Lost when the last message gets no reply</label>
+      <div class="tse-err" id="fuaErr"></div>
+    </div>
+    <div style="display:flex;gap:8px;padding:14px 22px 18px"><button class="btn btn-primary" id="fuaSave" onclick="tsSaveFua()">Save</button><button class="btn btn-secondary" onclick="closeModal('modalTsFua')">Cancel</button></div>`;
+  if(typeof openModal==='function') openModal('modalTsFua'); else m.style.display='block';
+}
+async function tsSaveFua(){
+  const v={enabled:!!$id('fuaOn')?.checked, after_days:Math.min(30,Math.max(1,Number($id('fuaDays').value)||2)), max_followups:Math.min(10,Math.max(1,Number($id('fuaMax').value)||3)),
+    statuses:[...document.querySelectorAll('#modalTsFua .fuaSt:checked')].map(x=>x.value), message:String($id('fuaMsg').value||'').trim().slice(0,1000),
+    template:String($id('fuaTpl').value||'').trim().slice(0,120), template_lang:String($id('fuaLang').value||'en').trim().slice(0,10)||'en', reply_stage:$id('fuaReply').value||'auto', lost_after:!!$id('fuaLost')?.checked};
+  const err=$id('fuaErr');
+  if(v.enabled&&!v.statuses.length){ err.textContent='Pick at least one stage.'; return; }
+  if(v.enabled&&!v.template){ err.textContent='Give the name of an approved WhatsApp template — without one, WhatsApp blocks messages sent more than 24 hours after the customer last wrote.'; return; }
+  const prev=clientRecord.travel_followup_auto, raw=JSON.stringify(v);
+  $id('fuaSave').disabled=true;
+  try{
+    if(typeof ensureClientField==='function') await ensureClientField('travel_followup_auto','LongText');
+    await ncPatch(`${CONFIG.NOCODB_BASE}/api/v2/tables/${CONFIG.CLIENTS_TABLE_ID}/records`,{Id:Number(clientId), travel_followup_auto:raw});
+    clientRecord.travel_followup_auto=raw;
+    closeModal('modalTsFua'); renderTravelStatus();
+    if(typeof showToast==='function') showToast(v.enabled?`📨 Auto follow-up messages on — every ${v.after_days} day${v.after_days===1?'':'s'}, up to ${v.max_followups}`:'Auto follow-up messages are off');
+  }catch(e){ clientRecord.travel_followup_auto=prev; err.textContent='Could not save — '+e.message; }
+  finally{ const b=$id('fuaSave'); if(b) b.disabled=false; }
 }

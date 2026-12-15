@@ -62,6 +62,7 @@ import {LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFI
 import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyContextLines,taResortLeadCategory,taPropertyFolderId,TA_PROPERTY_FOLDER_SEND_EXPLICIT,TA_PROPERTY_FOLDER_SEND_VOLUNTEERED,taPropertiesSorted} from './ta-properties.js';
 import {TA_PKG_PREFIX,TA_PKG_PDF_PREFIX,TA_PKG_ENQUIRE_PREFIX,taFindPackageInText,taPackagesForLocation,taPackageHasMedia,taPackageMediaItems,taMoney,taPackagePrice,taPackageFollowUp,taMatchItinerary,taPackageItineraryText,taBuildItineraryPdf,taFetchItineraryAssets,taItineraryPdfName,taPrepareImage,TA_PKG_REGIONS,TA_PKG_REGION_PREFIX,taPackageRegion,taPackageRegionCounts,taRegionInText,taPackagesNamedInText,taPackageListRows,taPackagesByKeyword,taPackageKeywords,taPackageBookingUrl,taPackageBookingCta} from './travel-itinerary.js';
 import {travelStaleProcessClient,travelAutoFollowupOn} from './travel-status-auto.js';
+import {fuaOn,fuaProcessClient,fuaOnCustomerMessage,FUA_FIELDS} from './travel-followup-auto.js';
 import {handleUmrahOps} from './umrah-ops-routes.js';
 import {handleTravellers,tvAfterInbound,tvBeforeEngine} from './traveller-vault-routes.js';
 import {upRunReminders} from './umrah-pro-routes.js';
@@ -25075,6 +25076,62 @@ export async function runTravelStaleFollowupsForAllClients(env, now=new Date()){
   }
 }
 
+// 📨 Travel auto follow-up messages (travel-followup-auto.js): the injected deps.
+function fuaDeps(env){
+  return {
+    listLeads:async (cid, statuses)=>{
+      await ensureLeadsColumns(env, FUA_FIELDS).catch(()=>{});
+      const where=encodeURIComponent(`(ClientId,eq,${cid})~and(${[...statuses.map(x=>`(TravelStatus,eq,${x})`), '(TravelAutoFuCount,gt,0)'].join('~or')})`);
+      const fields='Id,Name,Phone,Destination,Stage,OptOut,InboxId,ConversationID,TravelStatus,TravelStatusAt,TravelStatusBy,TravelStatusLog,TravelFollowUpAt,LastCustomerMsgAt,TravelAutoFuCount,TravelAutoFuLastAt';
+      let out=[];
+      for(let off=0; off<5000; off+=200){
+        const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${where}&fields=${fields}&limit=200&offset=${off}`);
+        if(!r.ok) break;
+        const list=(await r.json().catch(()=>({})))?.list||[];
+        out=out.concat(list);
+        if(list.length<200) break;
+      }
+      return out;
+    },
+    // Inside WhatsApp's 24-hour window: a normal chat reply (Chats shows it, from the team);
+    // outside it: the approved template, logged in the chat as "[template: name]".
+    send:async (c, lead, {text, template, lang, session})=>{
+      if(engineIsInstagramLead(lead)) return {ok:false};
+      const convId=lead.ConversationID||lead.ConversationId||lead.chatwoot_conv_id;
+      if(session&&convId&&c?.chatwoot_base){
+        await chatSendTextCore(env, c, {cid:c.Id, email:''}, {conv_id:convId, lead_id:lead.Id, text, sender_type:'bot'});
+        return {ok:true, via:'session'};
+      }
+      if(!template||!lead.Phone) return {ok:false};
+      const msg=params=>({type:'template', template:{name:template, language:{code:lang||'en'}, ...(params?{components:[{type:'body', parameters:[{type:'text', text:String(lead.Name||'there').split(/\s+/)[0]||'there'}]}]}:{})}});
+      let sent=await metaDirectSend(env, c, c.Id, String(lead.InboxId||''), lead.Phone, msg(true));
+      // A template with no {{1}}: Meta refuses the name parameter (132000) — send it without.
+      if(!sent.ok&&!sent.missing) sent=await metaDirectSend(env, c, c.Id, String(lead.InboxId||''), lead.Phone, msg(false));
+      if(!sent.ok) return {ok:false};
+      await logWaTemplateSend(env, c.Id, 'travel_followup', {template, phone:lead.Phone, leadId:lead.Id}).catch(()=>{});
+      await d1InsertLeadMessage(env, lead.Id, c.Id, {role:'assistant', content:`[template: ${template}]`, ts:new Date().toISOString(), sender_type:'bot'}).catch(()=>{});
+      return {ok:true, via:'template'};
+    },
+    patch:async rows=>{ const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:rows}); if(!r.ok) throw new Error('NocoDB '+r.status); },
+    broadcast:(cid, msg)=>engineBroadcastUpdate(env, cid, msg),
+  };
+}
+// Daily: travel-followup-auto.js over every travel account that turned it on.
+export async function runTravelFollowupAutoForAllClients(env, now=new Date()){
+  const deps=fuaDeps(env);
+  for(let page=1;;page++){
+    const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records?limit=200&offset=${(page-1)*200}`);
+    if(!r.ok) break;
+    const rows=(await r.json().catch(()=>({})))?.list||[];
+    for(const c of rows){
+      if(!fuaOn(c)) continue;
+      try{ await fuaProcessClient(c, deps, now); }
+      catch(e){ console.error('[travel-fua] failed for client', c.Id, e.message); }
+    }
+    if(rows.length<200) break;
+  }
+}
+
 // Daily: 📲 Travel CRM tools — TripStatus / NextTravelDate for every lead with travel dates.
 export async function runTravelCrmTripStatusForAllClients(env, now=new Date()){
   const deps={
@@ -40237,6 +40294,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     }
     // 🧳 Route & travel dates from what the customer wrote (travel-crm.js) — in the background, after
     // the turn has saved the lead, whichever path below answers this message.
+    // 📨 An enquiry we were auto-following-up just got a reply → its active stage (travel-followup-auto.js).
+    if(ctx?.waitUntil && Number(state.lead?.TravelAutoFuCount)>0 && fuaOn(c)) ctx.waitUntil(fuaOnCustomerMessage(c, state.lead, fuaDeps(env)).catch(e=>console.error('[travel-fua] reply', e.message)));
     if(text && ctx?.waitUntil && travelCrmTripsOn(c)) ctx.waitUntil(engineTravelCrmDetectLater(env, clientId, body, text, {c}).catch(e=>console.error('[travel-crm] detect', e.message)));
     // 🧳 Traveller Vault — documents the customer sends are read and saved to the right traveller; what
     // they write or say about a traveller becomes a suggested profile update. Background, after the turn.
@@ -59056,6 +59115,8 @@ export default {
       // Travel 📌 Status Board — inquiries stuck 2+ days at Quote sent / Negotiating / Docs / Payment
       // pending become a follow-up due today, and their owner is emailed (travel-status-auto.js).
       ctx.waitUntil(runTravelStaleFollowupsForAllClients(env).catch(e=>reportOpsError(env, 'travel stale follow-ups', e)));
+      // 📨 Travel auto follow-up messages — opt-in per account (travel-followup-auto.js).
+      ctx.waitUntil(runTravelFollowupAutoForAllClients(env).catch(e=>reportOpsError(env, 'travel auto follow-up messages', e)));
       // 📲 Travel CRM tools — enquiries whose travel date has passed read Completed (travel-crm.js).
       ctx.waitUntil(runTravelCrmTripStatusForAllClients(env).catch(e=>reportOpsError(env, 'travel crm trip status', e)));
       // 👤 Profiles — passport / visa expiry, birthday and anniversary reminders (passenger-profiles.js).
