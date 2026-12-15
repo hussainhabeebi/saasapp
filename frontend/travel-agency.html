@@ -780,6 +780,7 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
         <div class="form-group" id="bookingLostWrap" style="display:none"><label class="form-label">Lost reason</label><select class="form-input" id="bookingLostReason"><option value="">—</option><option>Price too high</option><option>Booked elsewhere</option><option>Trip postponed</option><option>Trip cancelled</option><option>No response</option><option>Dates not available</option><option>Just enquiring</option><option>Other</option></select></div>
         <div class="form-group" id="bookingReqInfo" style="grid-column:1/-1;display:none"></div>
         <div class="form-group" style="grid-column:1/-1"><label class="form-label">Notes</label><textarea class="form-input" id="bookingNotes" rows="4"></textarea></div>
+        <div class="form-group" id="bookingConvertBox" style="grid-column:1/-1;display:none"></div>
       </div>
     </div>
     <div class="modal-footer">
@@ -787,6 +788,8 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
       <span class="save-msg" id="saveBookingMsg"></span>
       <button class="btn btn-secondary" id="bookingMoneyBtn" style="display:none" onclick="taOpenTripMoney()" title="Sales, supplier costs, receipts, profit">💰 Money &amp; profit</button>
       <button class="btn btn-secondary" id="bookingFileBtn" style="display:none" onclick="tpOpen(_editBookingId)" title="Flights, hotel, transfers and excursions · vouchers · guest link">🧳 Trip file</button>
+      <button class="btn btn-secondary" id="bookingConvertBtn" style="display:none" onclick="taConvertQuote()" title="The customer accepted — book them on a departure and confirm the trip">✅ Convert to booking</button>
+      <button class="btn btn-secondary" id="bookingDeleteBtn" style="display:none;color:var(--red)" onclick="taDeleteQuote()" title="Delete this quotation (only while nothing is booked or paid)">🗑 Delete quotation</button>
       <button class="btn btn-secondary" onclick="closeModal('modalBooking')">Cancel</button>
     </div>
   </div>
@@ -1055,7 +1058,9 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
 
 <!-- 📦 Travel Packages Pro — optional Travel Agency add-on, hidden until activated in 🧩 Modules -->
 <script src="travel-kit.js?v=2"></script>
-<script src="packages-pro-ui.js?v=1"></script>
+<script src="packages-pro-ui.js?v=2"></script>
+<script src="umrah-ops-xlsx.js?v=1"></script>
+<script src="tpp-desk-ui.js?v=1"></script>
 <script>
 const WORKER_BASE = 'https://leadvyne-api-proxy.leadvyne.workers.dev';
 const CONFIG = {
@@ -4867,6 +4872,8 @@ function renderBookingRow(b){
     taTripIsRequest(b)?`<button class="ta-ta" onclick="event.stopPropagation();taBuildTripItinerary('${id}')">🗺️ Itinerary</button>`:'',
     taTripIsRequest(b)?`<button class="ta-ta" onclick="event.stopPropagation();openBookingModal('${id}','quote')">💰 Quote</button>`:'',
     !taTripIsRequest(b)&&st!=='cancelled'&&typeof tpOpen==='function'?`<button class="ta-ta" onclick="event.stopPropagation();tpOpen('${id}')">🧳 Trip file</button>`:'',
+    st==='quoted'?`<button class="ta-ta" onclick="event.stopPropagation();openBookingModal('${id}');taConvertQuote('${id}')">✅ Convert</button>`:'',
+    taQuoteDeletable(b)&&st!=='requested'?`<button class="ta-ta" onclick="event.stopPropagation();taDeleteQuote('${id}')" title="Delete quotation">🗑</button>`:'',
   ].filter(Boolean).join('');
   return `
   <div class="booking-row${late?' late':''}" data-id="${id}" onclick="openBookingModal('${id}')">
@@ -4959,6 +4966,11 @@ function openBookingModal(id,focus){
   { const mb=$id('bookingMoneyBtn'); if(mb) mb.style.display=id&&window.parent!==window?'':'none'; }
   // 🧳 Trip file (trip-file.js): the trip's services, vouchers and guest link.
   { const fb=$id('bookingFileBtn'); if(fb) fb.style.display=id&&typeof tpOpen==='function'?'':'none'; }
+  // ✅ / 🗑 Quotations: convert an accepted quote into a booking; delete one nothing hangs off yet.
+  { const st=taTripStatus(b), cb=$id('bookingConvertBtn'), db=$id('bookingDeleteBtn'), box=$id('bookingConvertBox');
+    if(cb) cb.style.display=id&&['requested','contacted','quoted'].includes(st)?'':'none';
+    if(db) db.style.display=id&&taQuoteDeletable(b)?'':'none';
+    if(box){ box.innerHTML=''; box.style.display='none'; } }
   $id('bookingModalTitle').textContent=id?(taTripIsRequest(b)?'Trip request':'Edit Booking'):'New Quote / Booking';
   $id('bookingClientName').value=b.client_name||''; $id('bookingClientPhone').value=b.client_phone||'';
   $id('bookingPackage').value=b.package_name||''; $id('bookingDep').value=b.departure_date?String(b.departure_date).slice(0,10):'';
@@ -5018,6 +5030,56 @@ async function saveBooking(){
     msg.textContent='✓ Saved';_taLoaded=false;setTimeout(async()=>{closeModal('modalBooking');await taLoad(['bookings']);renderAgencySubPage('bookings');},600);
   }catch(e){msg.textContent='Error: '+e.message;msg.className='save-msg err';}
   finally{btn.disabled=false;}
+}
+
+// 🗑 A quotation can be deleted while it is still only a quote: not booked, nothing paid.
+function taQuoteDeletable(b){ return ['requested','contacted','quoted','cancelled'].includes(taTripStatus(b))&&!(parseFloat(b.deposit)>0); }
+async function taDeleteQuote(id=_editBookingId){
+  const b=_taBookings.find(x=>String(x.Id)===String(id));
+  if(!b||!taQuoteDeletable(b)){ alert('Only a quotation that is not booked or paid can be deleted — mark it Lost / Cancelled instead.'); return; }
+  if(!confirm(`Delete the quotation for ${b.client_name||'this customer'}${b.package_name?` (${b.package_name})`:''}? This can't be undone after a few seconds.`)) return;
+  await deleteBooking(id);
+}
+// ✅ Accepted quotation → confirmed booking. With Travel Packages Pro: pick a departure (Trip ID) and
+// book the customer on it (seats, passengers, advance, receipt) — the trip is then marked confirmed
+// with the Booking ID. Without a departure: the trip is simply confirmed (Trip Accounts + invoice).
+async function taConvertQuote(id=_editBookingId){
+  const b=_taBookings.find(x=>String(x.Id)===String(id)); if(!b) return;
+  const box=$id('bookingConvertBox'); if(!box) return;
+  box.style.display=''; box.innerHTML='<div class="ta-req-box">Looking for departures…</div>';
+  let deps=[];
+  if(typeof tppOnLocal==='function'&&tppOnLocal()){
+    try{ const d=await tppApi('/packages-pro/allotments'); const today=new Date().toISOString().slice(0,10);
+      const name=String(b.package_name||b.destination||'').toLowerCase();
+      deps=(d.allotments||[]).filter(a=>a.status==='open'&&a.seats_left>0&&a.depart_date>=today)
+        .map(a=>({...a,_m:(name&&String(a.package_name||'').toLowerCase().includes(name.split(/[·,(]/)[0].trim()))?0:1,_d:b.departure_date&&String(b.departure_date).slice(0,10)===a.depart_date?0:1}))
+        .sort((x,y)=>x._m-y._m||x._d-y._d||x.depart_date.localeCompare(y.depart_date)); }
+    catch(e){ deps=[]; }
+  }
+  box.innerHTML=`<div class="ta-req-box"><div style="font-weight:700;margin-bottom:6px">✅ Convert to booking</div>
+    ${deps.length?`<label class="form-label">Departure (Trip ID)</label><select class="form-input" id="taConvDep">${deps.map(a=>`<option value="${a.id}">${esc(a.trip_code||'')} · ${esc(a.package_name)} · ${esc(a.depart_date)} · ${a.seats_left} seats left</option>`).join('')}</select>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn btn-primary btn-sm" onclick="taConvertToDeparture('${escAttr(String(b.Id))}')">Book on this departure →</button>
+      <button class="btn btn-secondary btn-sm" onclick="taConvertConfirm('${escAttr(String(b.Id))}')">Just mark confirmed</button></div>
+      <div style="font-size:12px;color:var(--muted);margin-top:6px">Booking on a departure takes the seats, adds the passengers and the advance, and gives the Booking ID + receipt.</div>`
+    :`<div style="font-size:13px">${typeof tppOnLocal==='function'&&tppOnLocal()?'No open departure with free seats — add one in 📦 Packages Pro → 💺 Departures, or':'Turn on 📦 Packages Pro for departures with seats and Trip IDs, or'} confirm the trip now.</div>
+      <button class="btn btn-primary btn-sm" style="margin-top:8px" onclick="taConvertConfirm('${escAttr(String(b.Id))}')">Mark confirmed</button>`}</div>`;
+}
+async function taConvertConfirm(id){
+  const b=_taBookings.find(x=>String(x.Id)===String(id)); if(!b) return;
+  try{ await taApplyTripStatus(b,'confirmed'); TK.toast?.('✅ Trip confirmed'); closeModal('modalBooking'); _taLoaded=false; await taLoad(['bookings']); renderAgencySubPage('bookings'); }
+  catch(e){ alert(e.message); }
+}
+async function taConvertToDeparture(id){
+  const b=_taBookings.find(x=>String(x.Id)===String(id)); if(!b) return;
+  const aid=Number($id('taConvDep')?.value); if(!aid) return;
+  closeModal('modalBooking');
+  // Opened by Packages Pro once its 💺 Departures screen has loaded (tdkApplyPendingBook) — the travel
+  // workspace re-renders this page when its own nav moves, so the form can't be filled before that.
+  _tpp.cache.bookFromTrip={trip_id:b.Id, lead_id:b.lead_id||'', trip:b};
+  _tpp.cache.pendingBook={aid, trip:b};
+  _tpp.sub='departures';
+  if(isTravelShell) window.parent.postMessage({type:'ta:navigate', page:'tvpkgpro'}, location.origin);
+  else renderAgencySubPage('pkgpro');
 }
 
 async function deleteBooking(id){
