@@ -88,6 +88,7 @@ export const TPP_DEFAULT_CONFIG={
   review_delay_days:2, repeat_after_days:180,
   country_code:'',
   hot_score:60, warm_score:30,
+  refund_policy:'', balance_reminder_days:7,
   templates:{},
 };
 export function tppConfig(c){
@@ -109,6 +110,10 @@ export function tppConfig(c){
     country_code:String(cfg.country_code||'').replace(/\D/g,'').slice(0,4),
     hot_score:int(cfg.hot_score??TPP_DEFAULT_CONFIG.hot_score,1,100),
     warm_score:int(cfg.warm_score??TPP_DEFAULT_CONFIG.warm_score,1,100),
+    // 🧭 Departure desk: printed on every receipt / invoice; a balance reminder every N days after
+    // the advance (0 = off) for bookings without an instalment plan.
+    refund_policy:String(cfg.refund_policy??'').trim().slice(0,1500),
+    balance_reminder_days:int(cfg.balance_reminder_days??TPP_DEFAULT_CONFIG.balance_reminder_days,0,60),
     templates,
   };
 }
@@ -232,7 +237,9 @@ export function tppCleanAllotment(b,prev={}){
   for(const k of ['depart_date','return_date','release_date']) if(k in b) o[k]=tppDay(b[k]);
   if('seats_total' in b) o.seats_total=int(b.seats_total,0,5000);
   if('rooms_total' in b) o.rooms_total=int(b.rooms_total,0,2000);
-  for(const k of ['airline','pnr','hotel','notes','guide_name','guide_phone']) if(k in b) o[k]=clip(b[k],k==='notes'?600:120);
+  for(const k of ['airline','pnr','hotel','notes','guide_name','guide_phone','boarding_point']) if(k in b) o[k]=clip(b[k],k==='notes'?600:120);
+  // Its own price per head (blank = the package's price) — each departure date can sell at its own.
+  for(const k of ['price_adult','price_child','price_infant']) if(k in b){ const v=String(b[k]??'').trim(); o[k]=v===''?'':pos(v); }
   if('status' in b) o.status=['open','closed','departed'].includes(b.status)?b.status:'open';
   if(!o.package_id) return {error:'Choose the package.'};
   if(!o.depart_date) return {error:'Departure date is required.'};
@@ -460,7 +467,7 @@ export function tppCleanSubagent(b,prev={}){
 export function tppCommission(total,pct){ return tppMoney(pos(total)*Math.min(100,pos(pct))/100); }
 
 /* ── WhatsApp ── */
-export const TPP_WA_EVENTS=['release_alert','instalment_due','trip_day','review_request','repeat_offer','broadcast','booking_confirmed'];
+export const TPP_WA_EVENTS=['release_alert','instalment_due','trip_day','review_request','repeat_offer','broadcast','booking_confirmed','payment_receipt','balance_reminder','invoice'];
 export function tppPhone(raw,cc=''){
   let d=String(raw||'').replace(/[^\d+]/g,'');
   if(d.startsWith('+')) d=d.slice(1); else if(d.startsWith('00')) d=d.slice(2);

@@ -36,6 +36,11 @@ import {
   tppRepeatCandidates,tppFunnel,tppCleanSubagent,tppCommission,tppPhone,tppWaMessage,tppMoney,tppMoneyText,tppDay,tppAddDays,tppDaysBetween,
 } from './packages-pro.js';
 import {taMatchItinerary,taParseNotesPlan} from './travel-itinerary.js';
+import {
+  tdTripCode,tdReceiptNo,tdInvoiceNo,tdDeparturePrice,tdCleanPassenger,tdCleanPassengers,tdCleanMethod,tdPaymentKind,tdBookingMoney,
+  tdDepartureTotals,tdBalanceReminderDue,tdInvoiceHtml,tdReceiptHtml,tdReceiptText,tdBalanceReminderText,tdExportSheet,TD_EXPORT_KINDS,TD_METHODS,
+  TD_DEFAULT_REFUND_POLICY,tdDay,
+} from './tpp-desk.js';
 
 const J=(s,d)=>{ try{ return s?JSON.parse(s):d; }catch(e){ return d; } };
 const nowIso=()=>new Date().toISOString();
@@ -63,8 +68,25 @@ export async function tppEnsureSchema(env){
     env.DB.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS uq_tpp_review_bk ON tpp_reviews(client_id, booking_id) WHERE booking_id IS NOT NULL`),
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS tpp_subagents (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, code TEXT NOT NULL, name ${T}, phone ${T}, commission_pct REAL NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, UNIQUE(client_id, code))`),
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS tpp_counters (client_id INTEGER NOT NULL, kind TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(client_id, kind))`),
+    // 🧭 Departure desk (tpp-desk.js): passengers per booking, the payment ledger, share links.
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS tpp_passengers (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, booking_id INTEGER NOT NULL, allotment_id INTEGER NOT NULL, name ${T}, phone ${T}, age INTEGER, gender ${T}, boarding_point ${T}, room_sharing ${T}, travel_from ${T}, travel_to ${T}, notes ${T}, status TEXT NOT NULL DEFAULT 'active', created_by ${T}, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`),
+    env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_tpp_px_allot ON tpp_passengers(client_id, allotment_id, status)`),
+    env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_tpp_px_bk ON tpp_passengers(client_id, booking_id, status)`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS tpp_payments (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, booking_id INTEGER NOT NULL, allotment_id INTEGER NOT NULL, receipt_no TEXT NOT NULL, kind ${T}, paid_on TEXT NOT NULL, amount REAL NOT NULL DEFAULT 0, method ${T}, ref ${T}, note ${T}, paid_before REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'ok', created_by ${T}, created_at TEXT NOT NULL, UNIQUE(client_id, receipt_no))`),
+    env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_tpp_pay_bk ON tpp_payments(client_id, booking_id)`),
+    env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_tpp_pay_allot ON tpp_payments(client_id, allotment_id)`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS tpp_doc_links (token TEXT PRIMARY KEY, client_id INTEGER NOT NULL, kind TEXT NOT NULL, target_id INTEGER NOT NULL, origin ${T}, views INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, UNIQUE(client_id, kind, target_id))`),
   ]);
+  // Trip ID per departure — added to tables created before it existed (fails harmlessly once there).
+  try{ await env.DB.prepare(`ALTER TABLE tpp_allotments ADD COLUMN trip_code TEXT NOT NULL DEFAULT ''`).run(); }catch(e){}
+  try{ await env.DB.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS uq_tpp_trip_code ON tpp_allotments(client_id, trip_code) WHERE trip_code<>''`).run(); }catch(e){}
   _ensured.add(env.DB);
+}
+// Every departure gets its Trip ID once — new ones when they are added, older ones the first time
+// the account's departures are read.
+async function ensureTripCodes(env,cid){
+  const {results}=await env.DB.prepare(`SELECT id FROM tpp_allotments WHERE client_id=? AND trip_code='' ORDER BY depart_date, id`).bind(cid).all();
+  for(const r of results||[]) await env.DB.prepare(`UPDATE tpp_allotments SET trip_code=? WHERE id=? AND client_id=? AND trip_code=''`).bind(tdTripCode(await nextNo(env,cid,'trip')),r.id,cid).run();
 }
 async function nextNo(env,cid,kind){
   const r=await env.DB.prepare(`INSERT INTO tpp_counters (client_id, kind, n) VALUES (?,?,1) ON CONFLICT(client_id, kind) DO UPDATE SET n=n+1 RETURNING n`).bind(cid,kind).first();
@@ -72,7 +94,7 @@ async function nextNo(env,cid,kind){
 }
 
 /* ── rows ── */
-const rowAllot=r=>r&&({...J(r.data_json,{}), id:r.id, package_id:r.package_id, package_name:r.package_name, depart_date:r.depart_date, return_date:r.return_date, release_date:r.release_date, seats_total:r.seats_total, rooms_total:r.rooms_total, status:r.status});
+const rowAllot=r=>r&&({...J(r.data_json,{}), id:r.id, trip_code:r.trip_code||'', package_id:r.package_id, package_name:r.package_name, depart_date:r.depart_date, return_date:r.return_date, release_date:r.release_date, seats_total:r.seats_total, rooms_total:r.rooms_total, status:r.status});
 const rowBooking=r=>r&&({...J(r.data_json,{}), id:r.id, ref:r.ref, allotment_id:r.allotment_id, package_id:r.package_id, package_name:r.package_name, depart_date:r.depart_date, return_date:r.return_date, name:r.name, phone:r.phone, pax:r.pax, rooms:r.rooms, total:r.total, cost:r.cost, commission:r.commission, collected:r.collected, status:r.status, subagent_id:r.subagent_id, lead_id:r.lead_id, created_by:r.created_by, created_at:r.created_at});
 const hideBooking=(b,role)=>{ if(!b||role==='manager') return b; const {cost,commission,...rest}=b; return rest; };
 
@@ -81,6 +103,7 @@ async function usedByAllot(env,cid){
   return new Map((results||[]).map(r=>[Number(r.allotment_id),{pax:Number(r.pax)||0,rooms:Number(r.rooms)||0}]));
 }
 async function loadAllots(env,cid,cfg,where='',args=[]){
+  await ensureTripCodes(env,cid);
   const [{results},used]=await Promise.all([
     env.DB.prepare(`SELECT * FROM tpp_allotments WHERE client_id=? ${where} ORDER BY depart_date, id`).bind(cid,...args).all(),
     usedByAllot(env,cid),
@@ -231,6 +254,27 @@ export async function tppRunDaily(env,c,cid,deps,today=todayIso()){
       if(note(await waOnce(env,c,cid,deps,cfg,'instalment_due',`${r.id}:${r.state}`,r.phone,text))) out.instalment_reminders++;
     }
   }
+  // 💰 Balance reminder after the advance (bookings without an instalment plan; those get the
+  // instalment reminders above) — every balance_reminder_days days since the last payment.
+  if(F.allotment && cfg.balance_reminder_days>0){
+    out.balance_reminders=0;
+    const {results}=await env.DB.prepare(`SELECT * FROM tpp_bookings WHERE client_id=? AND status='confirmed' AND collected>0 AND collected<total-0.005 AND depart_date>=?`).bind(cid,today).all();
+    const list=(results||[]).map(rowBooking).filter(b=>b.wa_consent);
+    if(list.length){
+      const ids=list.map(b=>Number(b.id));
+      const [led,inst]=await Promise.all([ledgerFor(env,cid,`AND booking_id IN (${ids.map(()=>'?').join(',')})`,ids),instalmentsFor(env,cid,ids)]);
+      const byBk=groupBy(led,'booking_id');
+      for(const b of list){
+        const plan=(inst.get(Number(b.id))||[]).some(r=>Number(r.paid_amount)<Number(r.amount)-0.005);
+        const m=tdBookingMoney(b,byBk.get(Number(b.id))||[],inst.get(Number(b.id))||[],today);
+        const n=tdBalanceReminderDue(m,{today,everyDays:cfg.balance_reminder_days,hasPlan:plan,departDate:b.depart_date});
+        if(!n) continue;
+        const link=b.invoice_no?await docLink(env,cid,'invoice',b.id,''):'';
+        const text=tdBalanceReminderText(b,m,b.currency||cfg.currency||'',ag,link);
+        if(note(await waOnce(env,c,cid,deps,cfg,'balance_reminder',`${b.id}:${m.last_paid_on}:${n}`,b.phone,text))) out.balance_reminders++;
+      }
+    }
+  }
   // 🧭 Today's day of the itinerary → every traveller on a departure that is under way.
   if(F.trip_messages){
     for(const a of allots.filter(x=>x.depart_date&&x.depart_date<=today&&(!x.return_date||x.return_date>=today))){
@@ -280,14 +324,19 @@ async function createBooking(env,c,cid,deps,cfg,role,by,body){
   const a=rowAllot(await env.DB.prepare(`SELECT * FROM tpp_allotments WHERE id=? AND client_id=?`).bind(Number(body.allotment_id)||0,cid).first());
   if(!a) return {status:404,error:'Departure not found.'};
   if(a.status!=='open') return {error:'This departure is closed for booking.'};
-  const pax=tppPax(body), heads=pax.adults+pax.children+pax.infants;
+  const px=tdCleanPassengers(body.passengers);
+  if(px.error) return {error:px.error};
+  // Passengers named but no head-count given → one adult seat each.
+  const counted=['adults','children','infants'].some(k=>String(body[k]??'').trim()!=='');
+  const pax=tppPax(!counted&&px.passengers.length?{adults:px.passengers.length}:body), heads=pax.adults+pax.children+pax.infants;
+  if(px.passengers.length>heads) return {error:`${px.passengers.length} passengers named but only ${heads} seat(s) booked — add them to the head-count.`};
   const rooms=Math.max(0,Math.floor(Number(body.rooms)||0));
   const name=String(body.name||'').trim().slice(0,120), phone=String(body.phone||'').replace(/[^\d+]/g,'').slice(0,20);
   if(!name) return {error:'Customer name is required.'};
   const pkgs=await deps.readTa(env,c,cid,'packages');
   const pkg=(pkgs||[]).find(p=>pkgId(p)===String(a.package_id))||{name:a.package_name};
   const pr=(await loadPricing(env,cid)).get(String(a.package_id));
-  const price=tppPrice(pkg,pr?.pricing,pax,{fare:pr?.fare,cfg});
+  const price=tdDeparturePrice(a,pax)||tppPrice(pkg,pr?.pricing,pax,{fare:pr?.fare,cfg});
   const total=role==='manager'&&body.total!==undefined&&body.total!==''?tppMoney(body.total):price.total;
   if(!(total>0)) return {error:'This package has no price yet — set its price in Pricing or enter a total.'};
   const cost=role==='manager'&&body.cost!==undefined&&body.cost!==''?tppMoney(body.cost):(price.cost||0);
@@ -298,7 +347,11 @@ async function createBooking(env,c,cid,deps,cfg,role,by,body){
     commission=tppCommission(total,sub.commission_pct);
   }
   const ref=`PK-${String(await nextNo(env,cid,'booking')).padStart(5,'0')}`, ts=nowIso();
-  const data={adults:pax.adults, children:pax.children, infants:pax.infants, wa_consent:body.wa_consent===true||body.wa_consent==='true'||body.wa_consent==='on', notes:String(body.notes||'').slice(0,600), price_source:price.source, flight:pr?.pricing?.flight_mode&&pr.pricing.flight_mode!=='none'};
+  const data={adults:pax.adults, children:pax.children, infants:pax.infants, wa_consent:body.wa_consent===true||body.wa_consent==='true'||body.wa_consent==='on', notes:String(body.notes||'').slice(0,600), price_source:price.source, flight:pr?.pricing?.flight_mode&&pr.pricing.flight_mode!=='none',
+    price_lines:role==='manager'&&body.total!==undefined&&body.total!==''?[]:(price.lines||[]).map(l=>({label:String(l.label||''),amount:tppMoney(l.amount)})).slice(0,12),
+    // The trip / quotation in 🎫 Trips this booking came from (Convert quote → booking).
+    ...(body.trip_id?{trip_id:String(body.trip_id).replace(/\D/g,'').slice(0,12)}:{}),
+    balance_due:a.depart_date?tppAddDays(a.depart_date,-cfg.last_due_days_before):'', currency:currencyOf(cfg,pkg,c)};
   // One statement: the row only goes in while the seats (and rooms) still fit.
   const ins=await env.DB.prepare(`INSERT INTO tpp_bookings (client_id, ref, allotment_id, package_id, package_name, depart_date, return_date, name, phone, pax, rooms, total, cost, commission, collected, status, subagent_id, lead_id, data_json, created_by, created_at, updated_at)
     SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'confirmed',?,?,?,?,?,?
@@ -311,7 +364,8 @@ async function createBooking(env,c,cid,deps,cfg,role,by,body){
     return {status:409, full:true, error:`Not enough space: ${st.seats_left} seat(s)${a.rooms_total?` and ${st.rooms_left} room(s)`:''} left on this departure.`};
   }
   const id=Number(ins.meta.last_row_id);
-  const booking=rowBooking(await env.DB.prepare(`SELECT * FROM tpp_bookings WHERE id=?`).bind(id).first());
+  if(px.passengers.length) await env.DB.batch(px.passengers.map(p=>insPassenger(env,cid,id,a.id,p,by,ts)));
+  let booking=rowBooking(await env.DB.prepare(`SELECT * FROM tpp_bookings WHERE id=?`).bind(id).first());
   const extras={};
   // 🗓️ Instalments.
   if(F.instalments && body.instalments!==false){
@@ -341,7 +395,17 @@ async function createBooking(env,c,cid,deps,cfg,role,by,body){
     if(agencyName(c)) lines.push('',`— ${agencyName(c)}`);
     extras.whatsapp=await waOnce(env,c,cid,deps,cfg,'booking_confirmed',id,phone,lines.join('\n')).catch(e=>({error:e.message}));
   }
+  // 💰 The advance taken with the booking → the ledger, its receipt and (with consent) the receipt on WhatsApp.
+  const adv=tppMoney(body.advance);
+  if(adv>0){
+    const r=await recordPayment(env,c,cid,deps,cfg,by,booking,{amount:Math.min(adv,total), method:body.advance_method, paid_on:body.advance_date, ref:body.advance_ref, send:data.wa_consent},deps.origin||'');
+    if(r.error) extras.advance_error=r.error; else{ extras.payment=r.payment; extras.receipt=r.whatsapp; booking=r.booking; }
+  }
   return {booking:hideBooking(booking,role), ...extras, currency:currencyOf(cfg,pkg,c)};
+}
+function insPassenger(env,cid,bookingId,allotId,p,by,ts){
+  return env.DB.prepare(`INSERT INTO tpp_passengers (client_id, booking_id, allotment_id, name, phone, age, gender, boarding_point, room_sharing, travel_from, travel_to, notes, status, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?, 'active', ?,?,?)`)
+    .bind(cid,bookingId,allotId,p.name,p.phone||'',p.age??null,p.gender||'',p.boarding_point||'',p.room_sharing||'',p.travel_from||'',p.travel_to||'',p.notes||'',by,ts,ts);
 }
 async function applyPayment(env,cid,b,amount,ts){
   let left=tppMoney(amount);
@@ -357,9 +421,120 @@ async function applyPayment(env,cid,b,amount,ts){
   await env.DB.batch(stmts);
 }
 
+/* ── 🧭 departure desk: payment ledger, receipts / invoices, passengers (rules in tpp-desk.js) ── */
+const randToken=()=>{ const b=new Uint8Array(16); crypto.getRandomValues(b); return [...b].map(x=>x.toString(16).padStart(2,'0')).join(''); };
+const DOC_TOKEN=/^[a-f0-9]{32}$/;
+const rowPayment=r=>r&&({id:r.id, booking_id:r.booking_id, allotment_id:r.allotment_id, receipt_no:r.receipt_no, kind:r.kind, paid_on:r.paid_on, amount:r.amount, method:r.method, ref:r.ref, note:r.note, paid_before:r.paid_before, status:r.status, created_by:r.created_by, created_at:r.created_at});
+const rowPassenger=r=>r&&({id:r.id, booking_id:r.booking_id, allotment_id:r.allotment_id, name:r.name, phone:r.phone, age:r.age, gender:r.gender, boarding_point:r.boarding_point, room_sharing:r.room_sharing, travel_from:r.travel_from, travel_to:r.travel_to, notes:r.notes, status:r.status});
+async function docLink(env,cid,kind,targetId,origin){
+  await env.DB.prepare(`INSERT OR IGNORE INTO tpp_doc_links (token, client_id, kind, target_id, origin, created_at) VALUES (?,?,?,?,?,?)`).bind(randToken(),cid,kind,Number(targetId),String(origin||''),nowIso()).run();
+  const r=await env.DB.prepare(`SELECT token, origin FROM tpp_doc_links WHERE client_id=? AND kind=? AND target_id=?`).bind(cid,kind,Number(targetId)).first();
+  const o=r?.origin||origin||'';
+  return r&&o?`${o}/packages-pro/doc/${r.token}`:'';
+}
+async function ledgerFor(env,cid,where,args){
+  const {results}=await env.DB.prepare(`SELECT * FROM tpp_payments WHERE client_id=? ${where} ORDER BY paid_on, id`).bind(cid,...args).all();
+  return (results||[]).map(rowPayment);
+}
+async function instalmentsFor(env,cid,bookingIds){
+  if(!bookingIds.length) return new Map();
+  const {results}=await env.DB.prepare(`SELECT * FROM tpp_instalments WHERE client_id=? AND booking_id IN (${bookingIds.map(()=>'?').join(',')}) ORDER BY seq`).bind(cid,...bookingIds).all();
+  const m=new Map(); for(const r of results||[]){ const k=Number(r.booking_id); if(!m.has(k)) m.set(k,[]); m.get(k).push(r); }
+  return m;
+}
+const groupBy=(list,k)=>{ const m=new Map(); for(const x of list){ const v=Number(x[k]); if(!m.has(v)) m.set(v,[]); m.get(v).push(x); } return m; };
+// Everything an invoice or receipt shows about one booking.
+async function bookingDocCtx(env,c,cid,cfg,b){
+  const [a,payments,inst,pax]=await Promise.all([
+    env.DB.prepare(`SELECT trip_code, data_json FROM tpp_allotments WHERE id=? AND client_id=?`).bind(b.allotment_id,cid).first(),
+    ledgerFor(env,cid,'AND booking_id=?',[b.id]), instalmentsFor(env,cid,[b.id]),
+    env.DB.prepare(`SELECT * FROM tpp_passengers WHERE client_id=? AND booking_id=? AND status='active' ORDER BY id`).bind(cid,b.id).all()]);
+  const passengers=(pax.results||[]).map(rowPassenger);
+  return {agency:agencyName(c), agency_contact:[c?.wa_display_phone?'+'+String(c.wa_display_phone).replace(/^\+/,''):'',c?.business_email||''].filter(Boolean).join(' · '),
+    currency:b.currency||cfg.currency||String(c?.deal_currency||'').toUpperCase(), trip_code:a?.trip_code||'', booking:b, payments, passengers,
+    money:tdBookingMoney(b,payments,inst.get(Number(b.id))||[],todayIso()), refund_policy:cfg.refund_policy||TD_DEFAULT_REFUND_POLICY,
+    boarding:J(a?.data_json,{}).boarding_point||passengers.find(p=>p.boarding_point)?.boarding_point||'', lines:b.price_lines||[]};
+}
+// Spread what has been collected over the instalment plan, oldest first (after a payment is voided).
+async function reallocate(env,cid,bookingId,collected,ts){
+  const {results}=await env.DB.prepare(`SELECT * FROM tpp_instalments WHERE client_id=? AND booking_id=? ORDER BY seq`).bind(cid,bookingId).all();
+  let left=tppMoney(collected); const st=[];
+  for(const r of results||[]){ const take=Math.max(0,Math.min(tppMoney(r.amount),left)); left=tppMoney(left-take); st.push(env.DB.prepare(`UPDATE tpp_instalments SET paid_amount=?, paid_at=? WHERE id=?`).bind(take,take>0?(r.paid_at||ts):'',r.id)); }
+  if(st.length) await env.DB.batch(st);
+}
+// One payment in: the ledger row (receipt RC-…), the instalments it pays, the booking's collected
+// total, the receipt link and — when asked and allowed — the receipt on WhatsApp.
+async function recordPayment(env,c,cid,deps,cfg,by,b,{amount,method,paid_on,ref,note,send},origin){
+  const amt=tppMoney(amount);
+  if(!(amt>0)) return {error:'Enter the amount received.'};
+  if(b.status==='cancelled') return {error:'This booking is cancelled.'};
+  const due=tppMoney(b.total-b.collected);
+  if(amt>due+0.01) return {error:`That's more than the ${due} still due.`};
+  const on=paid_on?tdDay(paid_on):todayIso();
+  if(!on) return {error:'Payment date must be YYYY-MM-DD.'};
+  const ts=nowIso(), no=tdReceiptNo(await nextNo(env,cid,'receipt'));
+  const kind=tdPaymentKind(b.collected,amt,b.total);
+  const ins=await env.DB.prepare(`INSERT INTO tpp_payments (client_id, booking_id, allotment_id, receipt_no, kind, paid_on, amount, method, ref, note, paid_before, status, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?, 'ok', ?,?) RETURNING id`)
+    .bind(cid,b.id,b.allotment_id,no,kind,on,amt,tdCleanMethod(method),String(ref||'').slice(0,80),String(note||'').slice(0,300),tppMoney(b.collected),by,ts).first();
+  await applyPayment(env,cid,b,amt,ts);
+  const booking=rowBooking(await env.DB.prepare(`SELECT * FROM tpp_bookings WHERE id=?`).bind(b.id).first());
+  const payment=rowPayment(await env.DB.prepare(`SELECT * FROM tpp_payments WHERE id=?`).bind(ins.id).first());
+  const link=await docLink(env,cid,'receipt',payment.id,origin);
+  let whatsapp=null;
+  if(send){
+    const ctx={...await bookingDocCtx(env,c,cid,cfg,booking), payment};
+    whatsapp=await waOnce(env,c,cid,deps,cfg,'payment_receipt',payment.id,booking.phone,tdReceiptText(ctx,link)).catch(e=>({error:e.message}));
+  }
+  return {payment, booking, link, whatsapp};
+}
+async function departureDetail(env,c,cid,cfg,role,id){
+  const a=(await loadAllots(env,cid,cfg,'AND id=?',[id]))[0];
+  if(!a) return null;
+  const bookings=await loadBookings(env,cid,'AND allotment_id=?',[id]);
+  const [payments,pxr,inst]=await Promise.all([ledgerFor(env,cid,'AND allotment_id=?',[id]),
+    env.DB.prepare(`SELECT * FROM tpp_passengers WHERE client_id=? AND allotment_id=? AND status='active' ORDER BY booking_id, id`).bind(cid,id).all(),
+    instalmentsFor(env,cid,bookings.map(b=>Number(b.id)))]);
+  const led=groupBy(payments,'booking_id'), passengers=(pxr.results||[]).map(rowPassenger), byBk=groupBy(passengers,'booking_id');
+  const today=todayIso();
+  const list=bookings.map(b=>({...hideBooking(b,role), money:tdBookingMoney(b,led.get(Number(b.id))||[],inst.get(Number(b.id))||[],today), passengers:byBk.get(Number(b.id))||[]}));
+  return {departure:a, bookings:list, passengers, payments, totals:tdDepartureTotals(list)};
+}
+
+// GET /packages-pro/doc/<token> — the invoice (per booking) or receipt (per payment) the token was
+// made for, as a printable page, always worked out from the ledger as it stands now.
+async function tdPublicDoc(request,env,deps){
+  const html=(body,status=200)=>new Response(body,{status,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Robots-Tag':'noindex','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'}});
+  const gone=()=>html('<!DOCTYPE html><meta charset="utf-8"><title>Not found</title><p style="font-family:sans-serif;padding:40px">This document link is not valid any more.</p>',404);
+  if(!['GET','HEAD'].includes(request.method)||!env.DB) return gone();
+  const token=new URL(request.url).pathname.slice('/packages-pro/doc/'.length);
+  if(!DOC_TOKEN.test(token)) return gone();
+  await tppEnsureSchema(env);
+  const link=await env.DB.prepare(`SELECT * FROM tpp_doc_links WHERE token=?`).bind(token).first();
+  if(!link) return gone();
+  const cid=Number(link.client_id);
+  const c=await deps.getClientById(env,cid).catch(()=>null);
+  if(!c||!tppOn(c)) return gone();
+  const cfg=tppConfig(c);
+  let b=null, payment=null;
+  if(link.kind==='receipt'){
+    payment=rowPayment(await env.DB.prepare(`SELECT * FROM tpp_payments WHERE id=? AND client_id=?`).bind(link.target_id,cid).first());
+    if(!payment) return gone();
+    b=rowBooking(await env.DB.prepare(`SELECT * FROM tpp_bookings WHERE id=? AND client_id=?`).bind(payment.booking_id,cid).first());
+  }else{
+    b=rowBooking(await env.DB.prepare(`SELECT * FROM tpp_bookings WHERE id=? AND client_id=?`).bind(link.target_id,cid).first());
+  }
+  if(!b) return gone();
+  const ctx=await bookingDocCtx(env,c,cid,cfg,b);
+  if(!/bot|preview|crawler|facebookexternalhit|whatsapp/i.test(request.headers.get('user-agent')||'')) await env.DB.prepare(`UPDATE tpp_doc_links SET views=views+1 WHERE token=?`).bind(token).run().catch(()=>{});
+  if(link.kind==='receipt') return html(tdReceiptHtml({...ctx, payment, paid_before:payment.paid_before}));
+  return html(tdInvoiceHtml({...ctx, invoice_no:b.invoice_no||b.ref, invoice_date:b.invoice_date||String(b.created_at||'').slice(0,10)}));
+}
+
 /* ── the handler ── */
 export async function handlePackagesPro(request,env,deps){
   const {requireSession,getClientById,ensureClientColumns,patchClientFields,json}=deps;
+  // 🧾 Public invoice / receipt page — no login; the 32-hex token is the only key.
+  if(new URL(request.url).pathname.startsWith('/packages-pro/doc/')) return tdPublicDoc(request,env,deps);
   const payload=await requireSession(request,env);
   if(!payload) return json({error:'Invalid or expired session'},401);
   const c=await getClientById(env,payload.cid).catch(()=>null);
@@ -367,6 +542,7 @@ export async function handlePackagesPro(request,env,deps){
   const url=new URL(request.url), path=url.pathname, method=request.method, q=url.searchParams;
   const cid=Number(payload.cid), by=String(payload.email||'owner');
   const role=tppRole(c,payload.email);
+  deps={...deps, origin:url.origin};
 
   if(path==='/packages-pro/settings'){
     const view=cc=>{ const cfg=tppConfig(cc); return {available:tppAvailable(cc), enabled:tppOn(cc), can_activate:tppCanActivate(cc,payload.email), role,
@@ -493,7 +669,7 @@ export async function handlePackagesPro(request,env,deps){
       const o=tppCleanAllotment(body,prev); if(o.error) return json({error:o.error},400);
       const used=(await usedByAllot(env,cid)).get(id)||{pax:0,rooms:0};
       if(o.allotment.seats_total<used.pax) return json({error:`${used.pax} seat(s) are already sold — the allotment can't be smaller than that.`},400);
-      const {id:_i,package_id,package_name,depart_date,return_date,release_date,seats_total,rooms_total,status,seats_left,rooms_left,sold,days_to_release,days_to_departure,release_warn,fill_pct,scarcity,...rest}=o.allotment;
+      const {id:_i,trip_code:_t,package_id,package_name,depart_date,return_date,release_date,seats_total,rooms_total,status,seats_left,rooms_left,sold,days_to_release,days_to_departure,release_warn,fill_pct,scarcity,...rest}=o.allotment;
       await env.DB.prepare(`UPDATE tpp_allotments SET package_id=?, package_name=?, depart_date=?, return_date=?, release_date=?, seats_total=?, rooms_total=?, status=?, data_json=?, updated_at=? WHERE id=? AND client_id=?`)
         .bind(package_id,package_name||'',depart_date,return_date||'',release_date||'',seats_total,rooms_total||0,status||'open',JSON.stringify(rest),ts,id,cid).run();
       // Bookings follow their departure's dates.
@@ -543,10 +719,133 @@ export async function handlePackagesPro(request,env,deps){
   if(path==='/packages-pro/bookings/pay' && method==='POST'){
     const b=rowBooking(await env.DB.prepare(`SELECT * FROM tpp_bookings WHERE id=? AND client_id=?`).bind(Number(body.id)||0,cid).first());
     if(!b) return json({error:'Booking not found.'},404);
-    const amt=tppMoney(body.amount); if(!(amt>0)) return json({error:'Enter the amount received.'},400);
-    if(amt>tppMoney(b.total-b.collected)+0.01) return json({error:`That's more than the ${tppMoney(b.total-b.collected)} still due.`},400);
-    await applyPayment(env,cid,b,amt,nowIso());
-    return json({booking:hideBooking(rowBooking(await env.DB.prepare(`SELECT * FROM tpp_bookings WHERE id=?`).bind(b.id).first()),role)});
+    const r=await recordPayment(env,c,cid,deps,cfg,by,b,{amount:body.amount,method:body.method,paid_on:body.paid_on,ref:body.ref,note:body.note,send:body.send===true&&b.wa_consent},url.origin);
+    if(r.error) return json({error:r.error},400);
+    return json({booking:hideBooking(r.booking,role), payment:r.payment, receipt_url:r.link, whatsapp:r.whatsapp});
+  }
+
+  /* 🧭 departure desk — one departure (Trip ID) with its bookings, passengers and payments */
+  if(path==='/packages-pro/departure' && method==='GET'){
+    if(!F.allotment) return off('allotment');
+    const d=await departureDetail(env,c,cid,cfg,role,Number(q.get('id'))||0);
+    if(!d) return json({error:'Departure not found.'},404);
+    return json({...d, methods:TD_METHODS, currency:cfg.currency||String(c?.deal_currency||'').toUpperCase()});
+  }
+  if(path==='/packages-pro/departure/export' && method==='GET'){
+    if(!F.allotment) return off('allotment');
+    const kind=String(q.get('kind')||'');
+    if(!TD_EXPORT_KINDS.includes(kind)) return json({error:'kind must be passengers or payments'},400);
+    const d=await departureDetail(env,c,cid,cfg,role,Number(q.get('id'))||0);
+    if(!d) return json({error:'Departure not found.'},404);
+    return json(tdExportSheet(kind,d));
+  }
+  if(path==='/packages-pro/passengers'){
+    if(!F.allotment) return off('allotment');
+    if(method==='GET'){
+      const bid=Number(q.get('booking_id'))||0, aid=Number(q.get('allotment_id'))||0;
+      if(!bid&&!aid) return json({error:'booking_id or allotment_id required'},400);
+      const {results}=await env.DB.prepare(`SELECT * FROM tpp_passengers WHERE client_id=? AND ${bid?'booking_id':'allotment_id'}=? AND status='active' ORDER BY booking_id, id`).bind(cid,bid||aid).all();
+      return json({passengers:(results||[]).map(rowPassenger)});
+    }
+    const ts=nowIso();
+    if(method==='POST'){
+      const b=rowBooking(await env.DB.prepare(`SELECT * FROM tpp_bookings WHERE id=? AND client_id=?`).bind(Number(body.booking_id)||0,cid).first());
+      if(!b) return json({error:'Booking not found.'},404);
+      if(b.status==='cancelled') return json({error:'This booking is cancelled.'},400);
+      const o=tdCleanPassenger(body); if(o.error) return json({error:o.error},400);
+      const n=await env.DB.prepare(`SELECT COUNT(*) n FROM tpp_passengers WHERE client_id=? AND booking_id=? AND status='active'`).bind(cid,b.id).first();
+      let grew=false;
+      if(Number(n?.n)+1>b.pax){
+        // One more traveller than seats held → take one more seat, only while the departure has one.
+        const up=await env.DB.prepare(`UPDATE tpp_bookings SET pax=pax+1, updated_at=? WHERE id=? AND client_id=?
+          AND (SELECT seats_total FROM tpp_allotments WHERE id=? AND client_id=?) - (SELECT COALESCE(SUM(pax),0) FROM tpp_bookings WHERE client_id=? AND allotment_id=? AND status<>'cancelled') >= 1`)
+          .bind(ts,b.id,cid,b.allotment_id,cid,cid,b.allotment_id).run();
+        if(!up.meta?.changes) return json({error:'No seat left on this departure for another passenger.',full:true},409);
+        grew=true;
+      }
+      const r=await insPassenger(env,cid,b.id,b.allotment_id,o.passenger,by,ts).run();
+      const row=rowPassenger(await env.DB.prepare(`SELECT * FROM tpp_passengers WHERE id=?`).bind(Number(r.meta?.last_row_id)).first());
+      return json({passenger:row, seat_added:grew});
+    }
+    const prev=await env.DB.prepare(`SELECT * FROM tpp_passengers WHERE id=? AND client_id=? AND status='active'`).bind(Number(body.id)||0,cid).first();
+    if(!prev) return json({error:'Passenger not found.'},404);
+    if(method==='PATCH'){
+      const o=tdCleanPassenger(body,rowPassenger(prev)); if(o.error) return json({error:o.error},400);
+      const p=o.passenger;
+      await env.DB.prepare(`UPDATE tpp_passengers SET name=?, phone=?, age=?, gender=?, boarding_point=?, room_sharing=?, travel_from=?, travel_to=?, notes=?, updated_at=? WHERE id=? AND client_id=?`)
+        .bind(p.name,p.phone,p.age,p.gender,p.boarding_point,p.room_sharing,p.travel_from,p.travel_to,p.notes,ts,prev.id,cid).run();
+      return json({passenger:rowPassenger(await env.DB.prepare(`SELECT * FROM tpp_passengers WHERE id=?`).bind(prev.id).first())});
+    }
+    if(method==='DELETE'){
+      await env.DB.prepare(`UPDATE tpp_passengers SET status='removed', updated_at=? WHERE id=? AND client_id=?`).bind(ts,prev.id,cid).run();
+      // Their seat goes back to the departure unless the agent keeps it (the price is not changed).
+      let released=false;
+      if(body.release_seat!==false){
+        const r=await env.DB.prepare(`UPDATE tpp_bookings SET pax=pax-1, updated_at=? WHERE id=? AND client_id=? AND pax>1 AND status<>'cancelled'`).bind(ts,prev.booking_id,cid).run();
+        released=!!r.meta?.changes;
+      }
+      return json({ok:true, seat_released:released});
+    }
+    return json({error:'Method not allowed'},405);
+  }
+  if(path==='/packages-pro/payments'){
+    if(!F.allotment) return off('allotment');
+    if(method==='GET'){
+      const bid=Number(q.get('booking_id'))||0, aid=Number(q.get('allotment_id'))||0;
+      if(!bid&&!aid) return json({error:'booking_id or allotment_id required'},400);
+      return json({payments:await ledgerFor(env,cid,bid?'AND booking_id=?':'AND allotment_id=?',[bid||aid])});
+    }
+    if(method==='POST'){
+      const b=rowBooking(await env.DB.prepare(`SELECT * FROM tpp_bookings WHERE id=? AND client_id=?`).bind(Number(body.booking_id)||0,cid).first());
+      if(!b) return json({error:'Booking not found.'},404);
+      const send=body.send===true&&(b.wa_consent||body.consent===true);
+      const r=await recordPayment(env,c,cid,deps,cfg,by,b,{amount:body.amount,method:body.method,paid_on:body.paid_on,ref:body.ref,note:body.note,send},url.origin);
+      if(r.error) return json({error:r.error},400);
+      return json({booking:hideBooking(r.booking,role), payment:r.payment, receipt_url:r.link, whatsapp:r.whatsapp});
+    }
+    if(method==='DELETE'){
+      // A wrong entry is cancelled (kept on the ledger as void), never deleted — owner / admin only.
+      if(role!=='manager') return mgr();
+      const p=rowPayment(await env.DB.prepare(`SELECT * FROM tpp_payments WHERE id=? AND client_id=? AND status='ok'`).bind(Number(body.id)||0,cid).first());
+      if(!p) return json({error:'Payment not found.'},404);
+      const ts=nowIso();
+      await env.DB.batch([env.DB.prepare(`UPDATE tpp_payments SET status='void', note=? WHERE id=?`).bind(String(`${p.note?p.note+' · ':''}Cancelled by ${by}${body.reason?': '+String(body.reason).slice(0,120):''}`).slice(0,300),p.id),
+        env.DB.prepare(`UPDATE tpp_bookings SET collected=MAX(0,collected-?), updated_at=? WHERE id=? AND client_id=?`).bind(tppMoney(p.amount),ts,p.booking_id,cid)]);
+      const b=rowBooking(await env.DB.prepare(`SELECT * FROM tpp_bookings WHERE id=?`).bind(p.booking_id).first());
+      await reallocate(env,cid,b.id,b.collected,ts);
+      return json({ok:true, booking:hideBooking(b,role)});
+    }
+    return json({error:'Method not allowed'},405);
+  }
+  if(path==='/packages-pro/receipt/send' && method==='POST'){
+    const p=rowPayment(await env.DB.prepare(`SELECT * FROM tpp_payments WHERE id=? AND client_id=?`).bind(Number(body.payment_id)||0,cid).first());
+    if(!p) return json({error:'Payment not found.'},404);
+    const b=rowBooking(await env.DB.prepare(`SELECT * FROM tpp_bookings WHERE id=? AND client_id=?`).bind(p.booking_id,cid).first());
+    const link=await docLink(env,cid,'receipt',p.id,url.origin);
+    const ctx={...await bookingDocCtx(env,c,cid,cfg,b), payment:p};
+    const text=tdReceiptText(ctx,link);
+    if(body.send!==true) return json({receipt_url:link, text, phone:b.phone});
+    const r=await waOnce(env,c,cid,deps,cfg,'payment_receipt',`${p.id}:${Date.now()}`,b.phone,text).catch(e=>({error:e.message}));
+    return json({receipt_url:link, text, phone:b.phone, whatsapp:r});
+  }
+  if(path==='/packages-pro/invoice' && method==='POST'){
+    if(!F.allotment) return off('allotment');
+    let b=rowBooking(await env.DB.prepare(`SELECT * FROM tpp_bookings WHERE id=? AND client_id=?`).bind(Number(body.booking_id)||0,cid).first());
+    if(!b) return json({error:'Booking not found.'},404);
+    if(!b.invoice_no){
+      // The invoice number is given once and kept (re-sharing shows the same invoice, up to date).
+      const raw=J((await env.DB.prepare(`SELECT data_json FROM tpp_bookings WHERE id=?`).bind(b.id).first())?.data_json,{});
+      raw.invoice_no=tdInvoiceNo(await nextNo(env,cid,'invoice')); raw.invoice_date=todayIso();
+      await env.DB.prepare(`UPDATE tpp_bookings SET data_json=?, updated_at=? WHERE id=? AND client_id=?`).bind(JSON.stringify(raw),nowIso(),b.id,cid).run();
+      b=rowBooking(await env.DB.prepare(`SELECT * FROM tpp_bookings WHERE id=?`).bind(b.id).first());
+    }
+    const link=await docLink(env,cid,'invoice',b.id,url.origin);
+    const ctx=await bookingDocCtx(env,c,cid,cfg,b), m=ctx.money;
+    const t=v=>tppMoneyText(v,ctx.currency);
+    const text=[`📄 *Invoice ${b.invoice_no}* — ${b.package_name} (${b.ref})`,`📅 ${b.depart_date}${b.return_date?` → ${b.return_date}`:''} · 👥 ${b.pax}`,`Total ${t(m.total)} · Paid ${t(m.paid)} · *Balance ${t(m.balance)}*`,'',`View / download: ${link}`,...(ctx.agency?['',`— ${ctx.agency}`]:[])].join('\n');
+    if(body.send!==true) return json({invoice_no:b.invoice_no, invoice_url:link, text, phone:b.phone});
+    const r=await waOnce(env,c,cid,deps,cfg,'invoice',`${b.id}:${Date.now()}`,b.phone,text).catch(e=>({error:e.message}));
+    return json({invoice_no:b.invoice_no, invoice_url:link, text, phone:b.phone, whatsapp:r});
   }
 
   /* ops tasks */
