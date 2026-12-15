@@ -31973,7 +31973,7 @@ export async function engineHandleAirIndia(env,c,clientId,state,phone,inboxId,us
   }
   // A teammate replied while the bot was working on this message (a voice note being transcribed,
   // the AI thinking): the team has it — the bot's reply is dropped.
-  if(r?.turn&&airIsStyle(c)&&!/^[A-Z_]{2,12}:/.test(String(userText||''))
+  if(r?.turn&&!r.turn._staffOk&&airIsStyle(c)&&!/^[A-Z_]{2,12}:/.test(String(userText||''))
     &&await airStaffActiveAt(env,c,clientId,{convId:state.convId,leadId:state.leadId,lead:state.lead}).catch(()=>''))
     return {silent:true,reason:'staff-active'};
   // A reply the pipeline sends itself (no deliver): in the customer's language too.
@@ -32022,7 +32022,22 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
     }
   }
   // A teammate wrote in this chat within the quiet hours (Extras → staff_quiet): they have it.
-  if(await airStaffActiveAt(env,c,clientId,{convId,leadId:state.leadId,lead:state.lead}))return {silent:true,reason:'staff-active'};
+  // Exception: a package / item the customer clearly names ("year end farm trip") is still sent —
+  // that is known, never improvised. Anything else stays with the teammate.
+  let staffOk=false;
+  if(await airStaffActiveAt(env,c,clientId,{convId,leadId:state.leadId,lead:state.lead})){
+    if(/^(?:TPORTAL|TENQUIRE):/i.test(text))staffOk=true;
+    else if(!airIsChatReply(text)&&!airIsGreetingOnly(text)){
+      const cache=new Map(),entries=[];
+      for(const source of Object.keys(LT_PORTAL_SOURCES)){
+        const rows=await ltPortalListings(env,c,clientId,source,cache).catch(()=>[]);
+        for(const r of rows)entries.push({source,id:r.id,title:r.title,terms:r.terms||[r.title],keywords:r.keywords||[]});
+      }
+      const m=airMatchCatalogue(entries,text);
+      if(m?.sure)staffOk=true;
+    }
+    if(!staffOk)return {silent:true,reason:'staff-active'};
+  }
   // A row of the agency's WhatsApp menu (Travel Settings → 💬 WhatsApp Menu), tapped or its title
   // typed: handled here, the way that row is set up.
   let menuItem=null;
@@ -32037,7 +32052,9 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
     await airSave(env,clientId,phone,{...(st||{}),greet:text.slice(0,60),greetAt:Date.now()});
     return {silent:true,reason:'greeting'};
   }
-  const d=menuItem?{type:'menu_item'}:airDecide(st,text,{human,today,isPlace:airPlaceKnown,isCountry:v=>!!airPlaceCountry(v)});
+  const d0=menuItem?{type:'menu_item'}:airDecide(st,text,{human,today,isPlace:airPlaceKnown,isCountry:v=>!!airPlaceCountry(v)});
+  // A teammate is active: only the named item (or a tapped one) — no welcome, AI or flow step.
+  const d=staffOk&&!['portal','enquire'].includes(d0.type)?{type:'staff_item'}:d0;
   const base={route:'travel_airindia',next:state.stage||'new',preserveCrmStage:true,lang,historyUserText:text,qualAnswers:state.qualAnswers||{},...(c._airLang?{_airLang:c._airLang}:{})};
   const picker=(t,rows,o={})=>()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,t,rows,o);
   // A short answer now, the current step again AIR_FLOW_DELAY_MS later.
@@ -32202,6 +32219,11 @@ async function engineHandleAirIndiaCore(env,c,clientId,state,phone,inboxId,userT
     return {turn:{...base,text:q,deliver:()=>ltSendPicker(env,c,clientId,convId,phone,inboxId,q,rows,interactive?{interactive}:{})}};
   };
   switch(d.type){
+    case 'staff_item':{
+      const mt=await matchTurn().catch(()=>null);
+      if(mt?.turn){mt.turn._staffOk=true;return mt;}
+      return {silent:true,reason:'staff-active'};
+    }
     case 'menu_item':{
       const it=menuItem,meta=LT_PORTAL_SOURCES[it.source]||{};
       const mBase={...base,historyUserText:ltMenuRowTitle(it),serviceCategory:it.category||meta.category||''};
