@@ -106,17 +106,14 @@ export function ldTakeDirty(){ const d=_dirty; _dirty=false; return d; }
 // gave its own, 2026-12-08), so the two are linked here; edits and NocoDB's copy go through it.
 const LD_ALTERS=[`ALTER TABLE leads_d1 ADD COLUMN origin TEXT`, `ALTER TABLE leads_d1 ADD COLUMN nc_id INTEGER`];
 export async function ldEnsure(env){
-  let p=_ready.get(env.DB);
-  if(!p){
-    p=(async()=>{
-      for(const sql of LD_SCHEMA) await env.DB.prepare(sql).run();
-      for(const sql of LD_ALTERS) await env.DB.prepare(sql).run().catch(()=>{});
-      await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_leads_d1_origin ON leads_d1(client_id, phone, origin)`).run();
-      await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_leads_d1_ncid ON leads_d1(nc_id)`).run();
-    })().catch(e=>{ _ready.delete(env.DB); throw e; });
-    _ready.set(env.DB, p);
-  }
-  return p;
+  // Done once per D1 binding; only the finished result is kept (isolate-once.js — a pending promise
+  // shared with a later request fails it with HTTP 500).
+  if(_ready.get(env.DB)) return;
+  for(const sql of LD_SCHEMA) await env.DB.prepare(sql).run();
+  for(const sql of LD_ALTERS) await env.DB.prepare(sql).run().catch(()=>{});
+  await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_leads_d1_origin ON leads_d1(client_id, phone, origin)`).run();
+  await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_leads_d1_ncid ON leads_d1(nc_id)`).run();
+  _ready.set(env.DB, true);
 }
 
 // client_id → {ready} for every client that switched Fast Leads on. Empty (and cached) when the

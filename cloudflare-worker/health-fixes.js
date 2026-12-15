@@ -1,3 +1,4 @@
+import {onceForKey} from './isolate-once.js';
 // ── Health Check → one-click fixes (Settings → Integrations → 🩺 Health Check) ────────────────────
 // A switch next to the health checks that have a safe automatic fix. Every fix is OFF until the
 // account owner / an admin switches it on, and each one fails open: if its own lookup errors, the
@@ -69,8 +70,7 @@ let _on=new Map();   // `${cid}` → {at, set:Set(fix)}
 export function hfResetCaches(){ _ready=new WeakMap(); _on=new Map(); }
 
 export async function hfEnsure(env){
-  let p=_ready.get(env.DB);
-  if(!p){ p=(async()=>{ for(const s of SCHEMA) await env.DB.prepare(s).run(); })().catch(e=>{ _ready.delete(env.DB); throw e; }); _ready.set(env.DB, p); }
+  const p=onceForKey(_ready, env.DB, ()=>(async()=>{ for(const s of SCHEMA) await env.DB.prepare(s).run(); })().catch(e=>{ _ready.delete(env.DB); throw e; }));
   return p;
 }
 

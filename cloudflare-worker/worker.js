@@ -1,3 +1,4 @@
+import {isolateOnce,onceForKey} from './isolate-once.js';
 import {cmOwn,cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll,cmQueueWrite,cmPending,cmPendingRaw,cmPendingIds,cmClearPending,cmPendingFailed,cmRowsMentioning,cmCreateLocal,cmIsPendingCreate,cmPendingCreates,cmCreateDone,cmCreateFailed,cmMetaGet,cmMetaSet,cmTrusted} from './clients-d1.js';
 import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbox.js';
 import {bcjHandle,bcjRunDue,bcjVars,bcjFill} from './broadcast-jobs.js';
@@ -636,12 +637,11 @@ const _opsReady=new WeakMap(), _opsLastSent=new Map(), _opsNames=new Map();
 let _opsBusy=0;
 async function opsEnsure(env){
   if(!env?.DB) return false;
-  if(!_opsReady.has(env.DB)) _opsReady.set(env.DB, (async()=>{
+  return onceForKey(_opsReady, env.DB, ()=>(async()=>{
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS ops_events (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, context TEXT NOT NULL, message TEXT, fingerprint TEXT NOT NULL, extra_json TEXT)`).run();
     await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_ops_events_client ON ops_events(client_id, created_at)`).run();
     return true;
   })().catch(()=>{ _opsReady.delete(env.DB); return false; }));
-  return _opsReady.get(env.DB);
 }
 const opsHash=s=>{ let h=5381; for(let i=0;i<s.length;i++) h=((h<<5)+h+s.charCodeAt(i))|0; return (h>>>0).toString(36); };
 const opsTo=env=>String(env?.OPS_ALERT_WHATSAPP||'').replace(/\D/g,'').replace(/^00/,'');
@@ -799,12 +799,11 @@ async function opsPrune(env){
 const _cronReady=new WeakMap();
 async function cronEnsure(env){
   if(!env?.DB) return false;
-  if(!_cronReady.has(env.DB)) _cronReady.set(env.DB, (async()=>{
+  return onceForKey(_cronReady, env.DB, ()=>(async()=>{
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS cron_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, cron TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT, ms INTEGER, tasks INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0, error TEXT)`).run();
     await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_cron_runs_cron ON cron_runs(cron, started_at)`).run();
     return true;
   })().catch(()=>{ _cronReady.delete(env.DB); return false; }));
-  return _cronReady.get(env.DB);
 }
 // A ctx whose waitUntil also remembers each task, so the run can be recorded once they settle.
 function cronTrackCtx(ctx){
@@ -1350,10 +1349,9 @@ async function ensureLeadsColumns(env, names){
      calendar  a Google Calendar contact
      unknown   an older lead the backfill (handleLeadsCreatedViaBackfill) couldn't place ── */
 export const LEAD_CREATED_VIA=['chatwoot','manual','import','lead_ad','web','partner','calendar','unknown'];
-let _createdViaColumns=null;
+const _createdViaColumns=isolateOnce(env=>ensureLeadsColumns(env, ['CreatedVia','CreatedBy']));
 function ensureCreatedViaColumns(env){
-  if(!_createdViaColumns) _createdViaColumns=ensureLeadsColumns(env, ['CreatedVia','CreatedBy']).catch(()=>{ _createdViaColumns=null; });
-  return _createdViaColumns;
+  return _createdViaColumns(env).catch(()=>{});
 }
 // POST one new lead. Never lets the origin stamp cost a lead: if NocoDB refuses the row (the
 // columns couldn't be created on this base), it is created again without them.
@@ -2263,8 +2261,7 @@ const CLIENT_DASHBOARDS_DDL=`CREATE TABLE IF NOT EXISTS client_dashboards (clien
 const CUSTOM_DASHBOARD_VALUES=new Set(['', 'flight-crm']);
 const _clientDashboardsReady=new WeakMap();
 function ensureClientDashboards(env){
-  let p=_clientDashboardsReady.get(env.DB);
-  if(!p){ p=env.DB.prepare(CLIENT_DASHBOARDS_DDL).run().catch(e=>{ _clientDashboardsReady.delete(env.DB); throw e; }); _clientDashboardsReady.set(env.DB, p); }
+  const p=onceForKey(_clientDashboardsReady, env.DB, ()=>env.DB.prepare(CLIENT_DASHBOARDS_DDL).run().catch(e=>{ _clientDashboardsReady.delete(env.DB); throw e; }));
   return p;
 }
 async function customDashboardFor(env, clientId){
@@ -4035,8 +4032,11 @@ async function leadsSharedWithProbe(env){
   return !!r?.ok;
 }
 export function leadsSharedWithReady(env){
-  if(!_leadsSharedReady && _leadsSharedFailedAt && Date.now()-_leadsSharedFailedAt<LEADS_SHARED_RETRY_MS) return Promise.resolve(false);
-  if(!_leadsSharedReady) _leadsSharedReady=(async()=>{
+  if(_leadsSharedReady) return Promise.resolve(true);
+  if(_leadsSharedFailedAt && Date.now()-_leadsSharedFailedAt<LEADS_SHARED_RETRY_MS) return Promise.resolve(false);
+  // Only the finished result is kept (isolate-once.js): a pending promise shared with a later
+  // request fails that request with HTTP 500.
+  return (async()=>{
     if(await leadsSharedWithProbe(env)) return true;
     const cr=await ncFetch(env, `api/v2/meta/tables/${DEFAULT_LEADS_TABLE}/fields`, {method:'POST', body:{column_name:'SharedWith', title:'SharedWith', uidt:'LongText'}}).catch(e=>({ok:false, status:0, text:async()=>e.message}));
     if(!cr.ok) console.error('[shared-access] could not create the SharedWith column:', cr.status, await cr.text().catch(()=>''));
@@ -4046,8 +4046,7 @@ export function leadsSharedWithReady(env){
     if(await leadsSharedWithProbe(env)) return true;
     console.error('[shared-access] SharedWith column still missing after create; /columns status', cr2?.status);
     throw new Error('SharedWith column missing');
-  })().catch(()=>{ _leadsSharedReady=null; _leadsSharedFailedAt=Date.now(); return false; });
-  return _leadsSharedReady;
+  })().then(ok=>{ _leadsSharedReady=true; return ok; },()=>{ _leadsSharedFailedAt=Date.now(); return false; });
 }
 export function _resetLeadsSharedReady(){ _leadsSharedReady=null; _leadsSharedFailedAt=0; }
 
@@ -6123,12 +6122,8 @@ const WA_TEMPLATE_SENDS_SCHEMA=[
 const waTemplateSendsReady=new WeakMap();
 async function waTemplateSendsEnsureSchema(env){
   if(!env?.DB) return false;
-  let p=waTemplateSendsReady.get(env.DB);
-  if(!p){
-    p=(async()=>{ for(const sql of WA_TEMPLATE_SENDS_SCHEMA) await env.DB.prepare(sql).run(); return true; })()
-      .catch(()=>{ waTemplateSendsReady.delete(env.DB); return false; });
-    waTemplateSendsReady.set(env.DB, p);
-  }
+  const p=onceForKey(waTemplateSendsReady, env.DB, ()=>(async()=>{ for(const sql of WA_TEMPLATE_SENDS_SCHEMA) await env.DB.prepare(sql).run(); return true; })()
+      .catch(()=>{ waTemplateSendsReady.delete(env.DB); return false; }));
   return p;
 }
 export async function logWaTemplateSend(env, clientId, source, {template='', phone='', leadId=null}={}){
@@ -8075,12 +8070,11 @@ const HEALTH_REPORT_KEEP_DAYS=90;
 const _healthReportsReady=new WeakMap();
 async function healthReportsEnsure(env){
   if(!env?.DB) return false;
-  if(!_healthReportsReady.has(env.DB)) _healthReportsReady.set(env.DB, (async()=>{
+  return onceForKey(_healthReportsReady, env.DB, ()=>(async()=>{
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS health_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, created_at TEXT NOT NULL, run_trigger TEXT NOT NULL DEFAULT 'manual', status TEXT NOT NULL, totals_json TEXT NOT NULL DEFAULT '{}', report_json TEXT NOT NULL)`).run();
     await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_health_reports_client ON health_reports(client_id, created_at)`).run();
     return true;
   })().catch(e=>{ _healthReportsReady.delete(env.DB); return false; }));
-  return _healthReportsReady.get(env.DB);
 }
 export async function healthReportsList(env, clientId, limit=30){
   if(!await healthReportsEnsure(env)) return [];
@@ -8163,7 +8157,7 @@ async function handleHealthFixes(request, env){
 const _bhTestsReady=new WeakMap();
 async function bhTestsEnsure(env){
   if(!env?.DB) return false;
-  if(!_bhTestsReady.has(env.DB)) _bhTestsReady.set(env.DB, (async()=>{
+  return onceForKey(_bhTestsReady, env.DB, ()=>(async()=>{
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS bh_test_cases (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, question TEXT NOT NULL, expect TEXT NOT NULL DEFAULT '', forbid TEXT NOT NULL DEFAULT '', last_reply TEXT, last_pass INTEGER, last_reasons TEXT, last_run_at TEXT, created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`).run();
     await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_bh_test_cases_client ON bh_test_cases(client_id)`).run();
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS bh_test_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, case_id INTEGER NOT NULL, ts TEXT NOT NULL, pass INTEGER NOT NULL)`).run();
@@ -8171,7 +8165,6 @@ async function bhTestsEnsure(env){
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS health_dismissed (client_id INTEGER NOT NULL, key TEXT NOT NULL, until TEXT NOT NULL, by TEXT NOT NULL DEFAULT '', at TEXT NOT NULL, PRIMARY KEY (client_id, key))`).run();
     return true;
   })().catch(e=>{ _bhTestsReady.delete(env.DB); return false; }));
-  return _bhTestsReady.get(env.DB);
 }
 async function bhTestCases(env, cid){
   if(!await bhTestsEnsure(env)) return null;
@@ -14071,10 +14064,9 @@ async function fulfillAddon(env, clientId, priceId, idempotencyKey){
 
 // billing_provider (stripe/razorpay/manual) is newer than the Stripe fields — created once per
 // isolate before the first Stripe sync writes it, so that write can never fail the webhook.
-let _billingProviderColumn=null;
+const _billingProviderColumn=isolateOnce(env=>ensureClientColumns(env, ['billing_provider']));
 function ensureBillingProviderColumn(env){
-  if(!_billingProviderColumn) _billingProviderColumn=ensureClientColumns(env, ['billing_provider']).catch(()=>{ _billingProviderColumn=null; });
-  return _billingProviderColumn;
+  return _billingProviderColumn(env).catch(()=>{});
 }
 // Shared by both the checkout.session.completed direct-fetch path and the customer.subscription.*
 // event path, so a Subscription object is synced onto CLIENTS the same way regardless of how we
@@ -14499,8 +14491,10 @@ async function stripePlanPrices(env){
   const stale=out.some(p=>p.active && PLAN_TIER_AED_PRICES[p.metadata.plan_tier] && p.lookup_key===STRIPE_AED_LOOKUP(p.metadata.plan_tier)
     && Number(p.unit_amount)!==PLAN_TIER_AED_PRICES[p.metadata.plan_tier]);
   if(!_stripeAedEnsured && (stale || Object.keys(PLAN_TIER_AED_PRICES).some(t=>!aedTiers.has(t)))){
-    _stripeAedEnsured=ensureStripeAedPlanPrices(env).catch(e=>({ok:false, errors:[String(e?.message||e)]}));
-    const r=await _stripeAedEnsured;
+    // The flag is set before the await (one attempt per isolate, as before); the promise itself is
+    // never shared with another request.
+    _stripeAedEnsured=true;
+    const r=await ensureStripeAedPlanPrices(env).catch(e=>({ok:false, errors:[String(e?.message||e)]}));
     if(r.created?.length) out=await fetchAll();
     else if(!r.ok) console.warn('ensureStripeAedPlanPrices:', (r.errors||[r.error]).join('; '));
   }
@@ -21072,9 +21066,9 @@ export async function hcEnsureOperationsSchema(env){
     for(const col of [`languages TEXT NOT NULL DEFAULT ''`,`gender TEXT NOT NULL DEFAULT ''`]) await env.DB.prepare(`ALTER TABLE healthcare_doctors ADD COLUMN ${col}`).run().catch(()=>null);
     // service_type column added by migration 0081_healthcare_service_type.sql
   })();
-  hcOperationsSchemaReady.set(env.DB,pending);
-  try{ await pending; }
-  catch(error){ hcOperationsSchemaReady.delete(env.DB); throw error; }
+  // Kept only once finished (isolate-once.js): never a pending promise another request could wait on.
+  await pending;
+  hcOperationsSchemaReady.set(env.DB, true);
 }
 async function hcListActiveServices(env, clientId){
   await hcEnsureOperationsSchema(env);
@@ -23303,9 +23297,8 @@ async function engineSharedGenerate(env, c, systemText, userText, opts={}){
 const _aiUsageReady=new WeakMap();
 async function aiUsageEnsure(env){
   if(!env?.DB) return false;
-  if(!_aiUsageReady.has(env.DB)) _aiUsageReady.set(env.DB, env.DB.prepare(`CREATE TABLE IF NOT EXISTS ai_usage_daily (client_id INTEGER NOT NULL, day TEXT NOT NULL, model TEXT NOT NULL, caller TEXT NOT NULL, calls INTEGER NOT NULL DEFAULT 0, in_tokens INTEGER NOT NULL DEFAULT 0, out_tokens INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (client_id, day, model, caller))`).run()
+  return onceForKey(_aiUsageReady, env.DB, ()=>env.DB.prepare(`CREATE TABLE IF NOT EXISTS ai_usage_daily (client_id INTEGER NOT NULL, day TEXT NOT NULL, model TEXT NOT NULL, caller TEXT NOT NULL, calls INTEGER NOT NULL DEFAULT 0, in_tokens INTEGER NOT NULL DEFAULT 0, out_tokens INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (client_id, day, model, caller))`).run()
     .then(()=>true).catch(()=>{ _aiUsageReady.delete(env.DB); return false; }));
-  return _aiUsageReady.get(env.DB);
 }
 export async function aiUsageRecord(env, clientId, model, caller, usage){
   try{
@@ -24334,10 +24327,9 @@ export function dsrAssignedChat(c, lead){
 // Round-robin counters for teammates sharing a destination (D1 dsr_rotation: one row per client +
 // group). dsrRotationNext claims the next turn (0, 1, 2…) atomically; dsrRotationPeek reads it
 // without claiming (the settings preview). No D1 → turn 0 (the first teammate, as before).
-let _dsrRotationSchema=null;
+const _dsrRotationSchema=isolateOnce(env=>env.DB.prepare(`CREATE TABLE IF NOT EXISTS dsr_rotation (client_id INTEGER NOT NULL, key TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, last_email TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (client_id, key))`).run());
 function dsrRotationSchema(env){
-  if(!_dsrRotationSchema) _dsrRotationSchema=env.DB.prepare(`CREATE TABLE IF NOT EXISTS dsr_rotation (client_id INTEGER NOT NULL, key TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, last_email TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (client_id, key))`).run().catch(e=>{ _dsrRotationSchema=null; throw e; });
-  return _dsrRotationSchema;
+  return _dsrRotationSchema(env);
 }
 async function dsrRotationNext(env, clientId, key){
   if(!env.DB) return 0;
@@ -26067,11 +26059,10 @@ export function unattendedDecide({lead, track, openedMs, cfg, onLeave, nowMs}){
   if((Number(openedMs)||0)>=since) return 'none';
   return nowMs-since>=cfg.hours*3600000 ? 'unopened' : 'none';
 }
-let _leadOpensSchema=null;
+const _leadOpensSchema=isolateOnce(env=>env.DB.prepare(`CREATE TABLE IF NOT EXISTS lead_opens (client_id INTEGER NOT NULL, lead_id INTEGER NOT NULL, email TEXT NOT NULL, first_opened_at TEXT NOT NULL, last_opened_at TEXT NOT NULL, PRIMARY KEY (client_id, lead_id, email))`).run());
 function ensureLeadOpensSchema(env){
   if(!env?.DB) return Promise.resolve();
-  if(!_leadOpensSchema) _leadOpensSchema=env.DB.prepare(`CREATE TABLE IF NOT EXISTS lead_opens (client_id INTEGER NOT NULL, lead_id INTEGER NOT NULL, email TEXT NOT NULL, first_opened_at TEXT NOT NULL, last_opened_at TEXT NOT NULL, PRIMARY KEY (client_id, lead_id, email))`).run().catch(e=>{ _leadOpensSchema=null; throw e; });
-  return _leadOpensSchema;
+  return _leadOpensSchema(env);
 }
 export async function recordLeadOpen(env, clientId, leadId, email, now=new Date()){
   const e=String(email||'').trim().toLowerCase();
@@ -45466,9 +45457,9 @@ async function accEnsureSchema(env){
     ];
     for(const a of alters) await env.DB.prepare(a).run().catch(()=>{});
   })();
-  accSchemaReady.set(env.DB,pending);
-  try{ await pending; }
-  catch(e){ accSchemaReady.delete(env.DB); throw e; }
+  // Kept only once finished (isolate-once.js): never a pending promise another request could wait on.
+  await pending;
+  accSchemaReady.set(env.DB, true);
 }
 
 // Helper: auto-create a payment entry for an income/expense record if account_id is provided.
@@ -47635,8 +47626,9 @@ export async function pmEnsureAutomationSchema(env){
     // task_reminders_enabled + overdue_escalation_enabled added by migration 0058_project_automation.sql
     for(const statement of PM_AUTOMATION_SCHEMA) await env.DB.prepare(statement).run();
   })();
-  pmAutomationSchemaReady.set(env.DB,pending);
-  try{ await pending; }catch(error){ pmAutomationSchemaReady.delete(env.DB); throw error; }
+  // Kept only once finished (isolate-once.js): never a pending promise another request could wait on.
+  await pending;
+  pmAutomationSchemaReady.set(env.DB, true);
 }
 function pmCoerce(spec, raw){
   if(raw===undefined||raw===null||raw===''){
@@ -51923,8 +51915,7 @@ function accountingInPlan(c){ return ACCOUNTING_PLAN_TIERS.includes(String(c?.pl
 const CLIENT_MODULES_DDL=`CREATE TABLE IF NOT EXISTS client_modules (client_id INTEGER PRIMARY KEY, accounting_enabled INTEGER NOT NULL DEFAULT 0, updated_at TEXT, updated_by TEXT)`;
 const _clientModulesReady=new WeakMap();
 function ensureClientModules(env){
-  let p=_clientModulesReady.get(env.DB);
-  if(!p){ p=env.DB.prepare(CLIENT_MODULES_DDL).run().catch(e=>{ _clientModulesReady.delete(env.DB); throw e; }); _clientModulesReady.set(env.DB, p); }
+  const p=onceForKey(_clientModulesReady, env.DB, ()=>env.DB.prepare(CLIENT_MODULES_DDL).run().catch(e=>{ _clientModulesReady.delete(env.DB); throw e; }));
   return p;
 }
 // Checked on every accounting request, so a short per-isolate memo saves a D1 round trip each time;
@@ -52320,13 +52311,11 @@ async function hospH3BuildAiContext(env, c, clientId, lead, userText=''){
 // Where the guest is in the H3 flow (location / property / room), kept in D1 so it's always read
 // back on the next message — the lead's HospSelected* fields are a best-effort copy (and the
 // fallback for state saved before this table existed). Created on first use.
-let _h3StateReady=null;
+const _h3StateReady=isolateOnce(env=>env.DB.prepare(`CREATE TABLE IF NOT EXISTS hosp_h3_state (client_id INTEGER NOT NULL, lead_id INTEGER NOT NULL, location TEXT NOT NULL DEFAULT '', property TEXT NOT NULL DEFAULT '', unit TEXT NOT NULL DEFAULT '', updated_at TEXT, PRIMARY KEY (client_id, lead_id))`).run()
+    .then(()=>env.DB.prepare(`ALTER TABLE hosp_h3_state ADD COLUMN form TEXT NOT NULL DEFAULT ''`).run().catch(()=>null)));
 function hospH3EnsureState(env){
   // form (Resorts V1): '' → 'sent' (the trip details form went out) → 'done' (details received).
-  if(!_h3StateReady) _h3StateReady=env.DB.prepare(`CREATE TABLE IF NOT EXISTS hosp_h3_state (client_id INTEGER NOT NULL, lead_id INTEGER NOT NULL, location TEXT NOT NULL DEFAULT '', property TEXT NOT NULL DEFAULT '', unit TEXT NOT NULL DEFAULT '', updated_at TEXT, PRIMARY KEY (client_id, lead_id))`).run()
-    .then(()=>env.DB.prepare(`ALTER TABLE hosp_h3_state ADD COLUMN form TEXT NOT NULL DEFAULT ''`).run().catch(()=>null))
-    .catch(e=>{ _h3StateReady=null; throw e; });
-  return _h3StateReady;
+  return _h3StateReady(env);
 }
 async function hospH3GetCtx(env, clientId, leadId, lead){
   const fallback={location:lead?.HospSelectedLocation||'', property:lead?.HospSelectedProperty||'', unit:lead?.HospSelectedUnit||'', form:''};
@@ -53278,8 +53267,9 @@ export async function saharaEnsureSchema(env){
     for(const s of SAHARA_SCHEMA) await env.DB.prepare(s).run();
     for(const s of SAHARA_ALTERS) await env.DB.prepare(s).run().catch(()=>null);
   })();
-  _saharaSchemaReady.set(env.DB, p);
-  try{ await p; }catch(e){ _saharaSchemaReady.delete(env.DB); throw e; }
+  // Kept only once finished (isolate-once.js): never a pending promise another request could wait on.
+  await p;
+  _saharaSchemaReady.set(env.DB, true);
 }
 function saharaPhoneKey(phone){ return String(phone||'').replace(/[^\d]/g,'') || String(phone||''); }
 async function saharaGetCtx(env, clientId, phone){

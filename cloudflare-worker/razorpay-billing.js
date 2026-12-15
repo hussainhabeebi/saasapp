@@ -1,3 +1,4 @@
+import {isolateOnce,onceForKey} from './isolate-once.js';
 // ── Razorpay subscriptions (Indian customers) + admin billing / API console ─────────────────────
 // Stripe stays the gateway for everyone else (worker.js "Billing module (Stripe)"); this adds
 // Razorpay as the INR gateway so Indian customers can pay with UPI AutoPay, RuPay/Indian cards
@@ -130,17 +131,12 @@ const SCHEMA=[
 const _schemaReady=new WeakMap();
 export function rzpEnsureSchema(env){
   if(!env?.DB) return Promise.resolve();
-  let p=_schemaReady.get(env.DB);
-  if(!p){
-    p=(async()=>{ for(const s of SCHEMA) await env.DB.prepare(s).run(); })().catch(e=>{ _schemaReady.delete(env.DB); throw e; });
-    _schemaReady.set(env.DB, p);
-  }
+  const p=onceForKey(_schemaReady, env.DB, ()=>(async()=>{ for(const s of SCHEMA) await env.DB.prepare(s).run(); })().catch(e=>{ _schemaReady.delete(env.DB); throw e; }));
   return p;
 }
-let _columnsReady=null;
+const _columnsReady=isolateOnce((env, deps)=>Promise.resolve(deps.ensureClientColumns(env, RZP_CLIENT_COLUMNS)));
 function ensureColumns(env, deps){
-  if(!_columnsReady) _columnsReady=Promise.resolve(deps.ensureClientColumns(env, RZP_CLIENT_COLUMNS)).catch(()=>{ _columnsReady=null; });
-  return _columnsReady;
+  return _columnsReady(env, deps).catch(()=>{});
 }
 
 // Best-effort audit row. A duplicate (provider, event_id) is ignored; returns whether it was new.

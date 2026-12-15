@@ -1,3 +1,4 @@
+import {isolateOnce} from './isolate-once.js';
 // Pending leads — a new customer is never lost because NocoDB was slow or down.
 //
 // A new chat lead is born with one NocoDB POST (ncCreateLead in worker.js). Its Id is what every
@@ -35,12 +36,11 @@ export const PL_MAX_MESSAGES=60;
 const PL_CLAIM_MS=5*60*1000;   // a drain that dies mid-row hands the row back after this
 const PL_REPORT_AT_TRIES=3;    // tell ops once a lead has been waiting a few minutes
 
-let _ready=null;
-export function _resetPendingLeads(){ _ready=null; }
+const _ready=isolateOnce(async env=>{ for(const s of PL_SCHEMA) await env.DB.prepare(s).run(); return true; });
+export function _resetPendingLeads(){ _ready.reset(); }
 async function plEnsure(env){
   if(!env?.DB) return false;
-  if(!_ready) _ready=(async()=>{ for(const s of PL_SCHEMA) await env.DB.prepare(s).run(); return true; })().catch(e=>{ _ready=null; throw e; });
-  return _ready;
+  return _ready(env);
 }
 const plKey=phone=>String(phone||'').trim();
 

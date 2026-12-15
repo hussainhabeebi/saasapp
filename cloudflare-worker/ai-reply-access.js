@@ -1,3 +1,4 @@
+import {onceForKey} from './isolate-once.js';
 // AI Reply access per client: plan limits, the free AI period, and the Leadvyne admin switch.
 //
 // Who is affected: only clients with a row in ai_reply_access whose policy is 'v1'. Signup adds that
@@ -33,8 +34,7 @@ export const AI_ACCESS_DDL=[
 ];
 const _ready=new WeakMap();
 export function aiAccessEnsure(env){
-  let p=_ready.get(env.DB);
-  if(!p){ p=(async()=>{ for(const s of AI_ACCESS_DDL) await env.DB.prepare(s).run(); })().catch(e=>{ _ready.delete(env.DB); throw e; }); _ready.set(env.DB, p); }
+  const p=onceForKey(_ready, env.DB, ()=>(async()=>{ for(const s of AI_ACCESS_DDL) await env.DB.prepare(s).run(); })().catch(e=>{ _ready.delete(env.DB); throw e; }));
   return p;
 }
 

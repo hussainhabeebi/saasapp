@@ -1,3 +1,4 @@
+import {onceForKey} from './isolate-once.js';
 // ── Inbox Pro ────────────────────────────────────────────────────────────────────────────────────
 // Per-client add-on that makes Leadvyne the main WhatsApp inbox. Off by default; nothing here runs
 // for an account until Settings → Inbox Pro is switched on, and switching it off restores the old
@@ -170,11 +171,7 @@ const SCHEMA=[
 const ready=new WeakMap();
 export function ipEnsure(env){
   if(!env?.DB) return Promise.resolve(false);
-  let p=ready.get(env.DB);
-  if(!p){
-    p=(async()=>{ for(const s of SCHEMA) await env.DB.prepare(s).run(); await migrateConvs(env); return true; })().catch(e=>{ ready.delete(env.DB); console.error('[inbox-pro] schema', e?.message||e); return false; });
-    ready.set(env.DB, p);
-  }
+  const p=onceForKey(ready, env.DB, ()=>(async()=>{ for(const s of SCHEMA) await env.DB.prepare(s).run(); await migrateConvs(env); return true; })().catch(e=>{ ready.delete(env.DB); console.error('[inbox-pro] schema', e?.message||e); return false; }));
   return p;
 }
 // First release kept one direct conversation per customer phone; conversations are now per

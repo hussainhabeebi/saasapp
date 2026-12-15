@@ -1,3 +1,4 @@
+import {onceForKey} from './isolate-once.js';
 // ── NocoDB read copies (D1) ─────────────────────────────────────────────────────────────────────
 // The dashboard's generic /nocodb/* passthrough answers every page that reads NocoDB straight from
 // the browser (Catalogue / travel-agency.html, Leads, Settings…). When the NocoDB host has a bad
@@ -28,11 +29,7 @@ export function nccResetCaches(){ _ready=new WeakMap(); _lastSave.clear(); }
 
 async function ensure(env){
   if(!env?.DB) return false;
-  let p=_ready.get(env.DB);
-  if(!p){
-    p=(async()=>{ for(const sql of NCC_SCHEMA) await env.DB.prepare(sql).run(); })().catch(e=>{ _ready.delete(env.DB); throw e; });
-    _ready.set(env.DB, p);
-  }
+  const p=onceForKey(_ready, env.DB, ()=>(async()=>{ for(const sql of NCC_SCHEMA) await env.DB.prepare(sql).run(); })().catch(e=>{ _ready.delete(env.DB); throw e; }));
   await p;
   return true;
 }

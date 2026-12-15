@@ -429,7 +429,9 @@ const WIKI_UA='LeadvyneItinerary/1.0 (https://app.leadvyne.com; travel itinerary
 const wikiCache=new Map();
 function wikiLookup(query,place,fetchImpl,timeoutMs){
   const key=norm(query);
-  if(wikiCache.has(key))return wikiCache.get(key);
+  // Only finished answers are cached (a pending fetch shared with a later request fails it —
+  // isolate-once.js).
+  if(wikiCache.has(key))return Promise.resolve(wikiCache.get(key));
   const work=(async()=>{
     const url=`https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&generator=search&gsrlimit=1&gsrsearch=${encodeURIComponent(query)}&prop=pageimages%7Cextracts&piprop=thumbnail&pithumbsize=720&exintro=1&explaintext=1&exsentences=2&redirects=1`;
     const ctrl=new AbortController(),t=setTimeout(()=>ctrl.abort(),timeoutMs);
@@ -445,10 +447,10 @@ function wikiLookup(query,place,fetchImpl,timeoutMs){
       return {title:page.title,extract,thumb:page.thumbnail?.source||''};
     }catch(e){return null;}finally{clearTimeout(t);}
   })();
-  wikiCache.set(key,work);
-  if(wikiCache.size>300)wikiCache.delete(wikiCache.keys().next().value);
-  work.then(v=>{if(!v)wikiCache.delete(key);});
-  return work;
+  return work.then(v=>{
+    if(v){wikiCache.set(key,v);if(wikiCache.size>300)wikiCache.delete(wikiCache.keys().next().value);}
+    return v;
+  });
 }
 
 const placeKey=s=>norm(s);

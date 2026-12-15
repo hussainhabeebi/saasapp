@@ -1,3 +1,4 @@
+import {onceForKey} from './isolate-once.js';
 // ── Follow-up V3 ─────────────────────────────────────────────────────────────────────────────────
 // A switch-on layer over the Follow-up Engine's 5-step ladder (worker.js FOLLOWUP_LADDER_STEP_SHAPE,
 // followup_ladder_steps). Off until the client turns it on (🔁 Follow-ups → Settings →
@@ -880,18 +881,14 @@ const SEND_COLUMNS=[
 const schemaReady=new WeakMap();
 export async function fv3EnsureSchema(env){
   if(!env?.DB) return false;
-  let p=schemaReady.get(env.DB);
-  if(!p){
-    p=(async()=>{
+  const p=onceForKey(schemaReady, env.DB, ()=>(async()=>{
       for(const sql of SCHEMA) await env.DB.prepare(sql).run();
       for(const sql of SEND_COLUMNS){ try{ await env.DB.prepare(sql).run(); }catch(e){ if(!/duplicate column/i.test(String(e?.message))) throw e; } }
       await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_followup_sends_client_sent ON followup_sends(client_id, sent_at)`).run();
       await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_followup_sends_provider ON followup_sends(provider_message_id)`).run();
       await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_followup_v3_jobs_status ON followup_v3_jobs(client_id,status)`).run();
       return true;
-    })().catch(()=>{ schemaReady.delete(env.DB); return false; });
-    schemaReady.set(env.DB, p);
-  }
+    })().catch(()=>{ schemaReady.delete(env.DB); return false; }));
   return p;
 }
 

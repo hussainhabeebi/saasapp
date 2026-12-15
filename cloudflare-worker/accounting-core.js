@@ -116,8 +116,9 @@ export async function accLedgerEnsureSchema(env){
     if(typeof env.DB.batch==='function'){ for(let i=0;i<missing.length;i+=50) await env.DB.batch(missing.slice(i,i+50).map(s=>env.DB.prepare(s))); }
     else for(const s of missing) await env.DB.prepare(s).run();
   })();
-  schemaReady.set(env.DB, pending);
-  try{ await pending; }catch(e){ schemaReady.delete(env.DB); throw e; }
+  // Kept only once finished (isolate-once.js): never a pending promise another request could wait on.
+  await pending;
+  schemaReady.set(env.DB, true);
 }
 
 // D1 batch() runs its statements in one transaction and returns one result per statement; falls
@@ -725,7 +726,9 @@ export function depreciationSchedule(a){
 const syncing=new Map();
 export async function ledgerSync(env, clientId, actor, settings){
   const key=String(clientId);
-  if(syncing.has(key)) return syncing.get(key);
+  // A sync already running is never waited on: its promise may belong to another request, which
+  // fails this one with HTTP 500 if that request ended first (isolate-once.js). This call runs its
+  // own pass; the UNIQUE fallback below reconciles two passes racing.
   const p=(async()=>{
     try{ return await ledgerSyncOnce(env, clientId, actor, settings); }
     catch(e){
@@ -736,7 +739,7 @@ export async function ledgerSync(env, clientId, actor, settings){
     }
   })();
   syncing.set(key, p);
-  try{ return await p; } finally{ syncing.delete(key); }
+  try{ return await p; } finally{ if(syncing.get(key)===p) syncing.delete(key); }
 }
 // `settings` may be passed in when the caller just loaded them (the route handler does), saving a
 // round trip; every independent read below runs in parallel — on D1 each one is a network hop.

@@ -1,3 +1,4 @@
+import {isolateOnce} from './isolate-once.js';
 // ── Template Broadcast jobs (Campaigns → Template Broadcast, broadcast.html) ──────────────────────
 // A template broadcast is stored as a job plus one row per recipient, and sent by the Worker in
 // batches — by default 250 recipients, then a 5-minute break, then the next 250 — until every
@@ -23,12 +24,11 @@ const SCHEMA=[
 ];
 export const BCJ_BATCH_DEFAULT=250, BCJ_GAP_MIN_DEFAULT=5, BCJ_MAX_RECIPIENTS=50000;
 const CLAIM_MS=20*60*1000;
-let _ready=null;
-export function _resetBroadcastJobs(){ _ready=null; }
+const _ready=isolateOnce(async env=>{ for(const s of SCHEMA) await env.DB.prepare(s).run(); return true; });
+export function _resetBroadcastJobs(){ _ready.reset(); }
 export function bcjEnsure(env){
   if(!env?.DB) return Promise.resolve(false);
-  if(!_ready) _ready=(async()=>{ for(const s of SCHEMA) await env.DB.prepare(s).run(); return true; })().catch(e=>{ _ready=null; console.error('[broadcast-jobs] schema', e?.message||e); return false; });
-  return _ready;
+  return _ready(env).catch(e=>{ console.error('[broadcast-jobs] schema', e?.message||e); return false; });
 }
 
 // ── Mobile number check ──

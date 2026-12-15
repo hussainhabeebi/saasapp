@@ -1,3 +1,4 @@
+import {isolateOnce} from './isolate-once.js';
 // Bot replies that Chatwoot couldn't take right now (no answer in time, network error, 5xx, 429)
 // are kept in D1 (chatwoot_outbox) and sent again as soon as Chatwoot answers, instead of being
 // lost. Sent again from: the next incoming message for that client (proof Chatwoot is back), and
@@ -12,12 +13,11 @@ const SCHEMA=[
 ];
 export const CWO_MAX_AGE_MS=2*60*60*1000;
 const CLAIM_MS=2*60*1000;
-let _ready=null;
-export function _resetChatwootOutbox(){ _ready=null; }
+const _ready=isolateOnce(async env=>{ for(const s of SCHEMA) await env.DB.prepare(s).run(); return true; });
+export function _resetChatwootOutbox(){ _ready.reset(); }
 export function cwoEnsure(env){
   if(!env?.DB) return Promise.resolve(false);
-  if(!_ready) _ready=(async()=>{ for(const s of SCHEMA) await env.DB.prepare(s).run(); return true; })().catch(e=>{ _ready=null; console.error('[chatwoot-outbox] schema', e?.message||e); return false; });
-  return _ready;
+  return _ready(env).catch(e=>{ console.error('[chatwoot-outbox] schema', e?.message||e); return false; });
 }
 // Worth trying again later: no answer / network error (status 0), timeout, rate limit, server error.
 export function cwoIsTransient(status){ const s=Number(status)||0; return s===0||s===408||s===429||s>=500; }
