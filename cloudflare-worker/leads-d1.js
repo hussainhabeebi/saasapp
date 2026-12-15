@@ -882,7 +882,9 @@ export async function ldReviveFailed(env){
   const r=await env.DB.prepare(`UPDATE leads_d1_outbox SET status='pending', tries=0, next_at=?, claim=NULL, claimed_until=NULL
       WHERE status='failed' AND (last_error LIKE '%ERR_DATABASE_OP_FAILED%' OR last_error LIKE 'NocoDB 5%' OR last_error LIKE 'NocoDB 429%'
         OR last_error IN ('network', 'refresh failed', 'retry limit', 'waiting for the lead to reach NocoDB')
-        OR last_error LIKE 'NocoDB gave the lead Id%' OR last_error LIKE 'NocoDB already has lead%')`).bind(iso()).run().catch(()=>null);
+        OR last_error LIKE 'NocoDB gave the lead Id%' OR last_error LIKE 'NocoDB already has lead%'
+        -- Refused for a column NocoDB lacks: the copy now sends only NocoDB's columns (Phase 4C/5B).
+        OR (last_error LIKE 'NocoDB 4%' AND last_error LIKE '%not found%' AND last_error NOT LIKE '%Record%'))`).bind(iso()).run().catch(()=>null);
   const n=Number(r?.meta?.changes||0);
   if(n) console.log('[leads-d1] put', n, 'failed outbox rows back in the queue');
   return n;
@@ -1419,4 +1421,37 @@ export async function ldAutoEnableStep(env, clientIds, {maxCopying=Number(env?.L
   const next=[...new Set((clientIds||[]).map(Number).filter(n=>n>0 && !on.has(n)))].sort((a,b)=>a-b).slice(0, room);
   for(const cid of next) await ldEnable(env, cid, 'auto-rollout');
   return {enabled:next, waiting:Math.max(0, new Set((clientIds||[]).map(Number)).size-on.size-next.length)};
+}
+
+// ── Health checks (Phase 5A): an account's leads straight from D1 ───────────────────────────────
+// Is this account's lead copy complete (Fast Leads ready)? Then D1 holds its real leads.
+export async function ldClientReady(env, clientId){
+  if(!env?.DB) return false;
+  try{ return !!(await env.DB.prepare(`SELECT backfill_done_at FROM leads_d1_clients WHERE client_id=?`).bind(Number(clientId)||0).first())?.backfill_done_at; }catch(e){ return false; }
+}
+// The newest `limit` leads of a ready account (newest Id first), or null when D1 doesn't hold them.
+export async function ldRecent(env, clientId, limit=200){
+  if(!await ldClientReady(env, clientId)) return null;
+  try{
+    const rs=await env.DB.prepare(`SELECT id, data_json, has_big FROM leads_d1 WHERE client_id=? ORDER BY id DESC LIMIT ?`).bind(Number(clientId), Number(limit)||200).all();
+    return await loadRows(env, rs.results||[]);
+  }catch(e){ return null; }
+}
+// Phones (last 10 digits) on more than one lead of a ready account: {leads, dupPhones, dupLeads}, or null.
+export async function ldDuplicatePhones(env, clientId){
+  if(!await ldClientReady(env, clientId)) return null;
+  try{
+    const norm=`substr(replace(replace(replace(replace(replace(replace(COALESCE(phone,''),' ',''),'-',''),'+',''),'(',''),')',''),'.',''), -10)`;
+    const tot=await env.DB.prepare(`SELECT COUNT(*) AS n FROM leads_d1 WHERE client_id=?`).bind(Number(clientId)).first();
+    const d=await env.DB.prepare(`SELECT COUNT(*) AS phones, COALESCE(SUM(n),0) AS leads FROM (SELECT ${norm} AS k, COUNT(*) AS n FROM leads_d1 WHERE client_id=? AND length(${norm})>=7 GROUP BY k HAVING COUNT(*)>1)`).bind(Number(clientId)).first();
+    return {leads:Number(tot?.n)||0, dupPhones:Number(d?.phones)||0, dupLeads:Number(d?.leads)||0};
+  }catch(e){ return null; }
+}
+// What of this account still waits to reach NocoDB (its background copy).
+export async function ldCopyQueue(env, clientId){
+  if(!env?.DB) return null;
+  try{
+    const r=await env.DB.prepare(`SELECT SUM(status='pending') AS pending, SUM(status='failed') AS failed, MIN(CASE WHEN status='pending' THEN created_at END) AS oldest FROM leads_d1_outbox WHERE client_id=?`).bind(Number(clientId)).first();
+    return {pending:Number(r?.pending)||0, failed:Number(r?.failed)||0, oldest:r?.oldest||null};
+  }catch(e){ return null; }
 }

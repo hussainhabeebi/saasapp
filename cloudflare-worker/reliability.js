@@ -112,7 +112,7 @@ export const REL_PROVIDERS=[
   ['Chatwoot', /chatwoot|outbox/i],
   ['AI provider', /\bai\b|gemini|openai|anthropic|claude|llm|groq|classif|workers ai/i],
   ['Voice / transcription', /voice|tts|stt|sarvam|piper|ai4bharat|transcri/i],
-  ['CRM database (NocoDB)', /nocodb|circuit|nc /i],
+  ['Backup copy (NocoDB)', /nocodb|circuit|nc /i],
   ['Email (Resend)', /resend|email/i],
   ['Shopify', /shopify/i],
   ['Google Sheets', /sheet|gsheet/i],
@@ -136,11 +136,15 @@ export function relExternalResult(events, {ncDown=false}={}){
   }
   const items=[...by.entries()].sort((a, b)=>b[1].n-a[1].n)
     .map(([name, g])=>({label:`${name} · ${g.n} error(s)`, detail:g.mine?`${g.mine} while serving this account`:'platform-wide'}));
-  if(ncDown) items.unshift({label:'CRM database (NocoDB)', detail:'not answering right now — the platform is serving from its backup copy'});
-  const mine=[...by.values()].reduce((s, g)=>s+g.mine, 0);
-  if(!items.length) return {status:'ok', detail:'No errors from WhatsApp, Chatwoot, AI, voice, CRM database, email or other services in 24 h'};
-  const status=ncDown||mine>=10?'fail':'warn';
-  return {status, detail:`${by.size} service(s) had errors in 24 h${ncDown?' · CRM database down now':''}`,
+  // Phase 5A: accounts' data lives in D1; NocoDB is a background copy. Its errors (and it being
+  // down) are listed for the team but never make this check fail or warn for the customer.
+  const BK='Backup copy (NocoDB)';
+  if(ncDown) items.unshift({label:BK, detail:'not answering right now — your data is saved; the copy catches up by itself'});
+  const real=[...by.entries()].filter(([name])=>name!==BK);
+  const mine=real.reduce((s, [, g])=>s+g.mine, 0);
+  if(!real.length) return {status:'ok', detail:`No errors from WhatsApp, Chatwoot, AI, voice, email or other services in 24 h${ncDown?' · backup copy catching up':''}`, ...(items.length?{items}:{})};
+  const status=mine>=10?'fail':'warn';
+  return {status, detail:`${real.length} service(s) had errors in 24 h`,
     hint:'Errors from services Leadvyne depends on. Calls are retried and fall back where possible; the Leadvyne team is alerted. If one service keeps failing for this account only, check its connection in Settings.',
     items};
 }

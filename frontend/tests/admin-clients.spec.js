@@ -240,6 +240,10 @@ test('Module tables & client settings: shows each table\'s state, copies client 
   await expect(page.locator('#md-table tbody tr').first()).toContainText('Aiingo Technologies LLP');
   await expect(page.locator('#md-table tbody tr').first()).toContainText('Email campaigns');
   await expect(page.locator('#md-waiting')).toContainText('Vintage — Ecom products');
+  await expect(page.locator('#md-mode')).toContainText('can fall back to NocoDB');
+  await page.locator('#md-mode-btn').click();
+  await page.locator('#ui-dlg-ok').click();
+  await expect.poll(() => calls.some((c) => c.path === '/admin/modules-d1-action' && c.body?.action === 'mode' && c.body?.on === true)).toBe(true);
   await page.locator('#md-sync-clients').click();
   await expect.poll(() => calls.some((c) => c.path === '/admin/modules-d1-action' && c.body?.action === 'sync-clients')).toBe(true);
   page.on('dialog', (d) => d.accept());
