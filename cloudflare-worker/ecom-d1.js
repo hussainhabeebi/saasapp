@@ -57,6 +57,29 @@ export const EC_SCHEMA=[
   `CREATE TABLE IF NOT EXISTS ecom_d1_seq (kind TEXT PRIMARY KEY, next_id INTEGER NOT NULL)`,
 ];
 let _ready=null;
+let _mode=null, _modeAt=0;
+// ── D1 only for module tables (Phase 5B) ─────────────────────────────────────────────────────────
+// 'on' (default): for an account whose table is on D1, a request D1 can't answer is refused (as
+// Catalogue and Appointments always were) instead of reading/writing the NocoDB backup — a save
+// there would look lost. 'off': orders / products / email fall back to NocoDB as before.
+// Admin → Tools → Module tables switches it (ecom_d1_settings 'd1_only'); env MODULES_D1_ONLY wins.
+export async function ecMode(env){
+  const e=String(env?.MODULES_D1_ONLY??'');
+  if(e==='0') return 'off';
+  if(e==='1') return 'on';
+  if(!env?.DB) return 'off';
+  if(_mode && Date.now()-_modeAt<30000) return _mode;
+  let v=null; try{ v=await env.DB.prepare(`SELECT v FROM ecom_d1_settings WHERE k='d1_only'`).first(); }catch(x){}
+  _mode=v && Number(v.v)===0?'off':'on'; _modeAt=Date.now();
+  return _mode;
+}
+export async function ecSetMode(env, on){
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS ecom_d1_settings (k TEXT PRIMARY KEY, v INTEGER NOT NULL)`).run();
+  await env.DB.prepare(`INSERT INTO ecom_d1_settings (k, v) VALUES ('d1_only', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`).bind(on?1:0).run();
+  _mode=null;
+  return ecMode(env);
+}
+export function _resetEcMode(){ _mode=null; _modeAt=0; }
 export function ecEnsure(env){
   if(!env?.DB) return Promise.resolve(false);
   if(!_ready) _ready=(async()=>{ for(const s of EC_SCHEMA) await env.DB.prepare(s).run(); return true; })().catch(e=>{ _ready=null; console.error('[fast-ecom] schema', e?.message||e); return false; });
@@ -196,7 +219,7 @@ export async function ecServe(env, deps, path, method, bodyStr, opts={}){
     // Another account's dedicated table: never served, never passed through.
     if(ded && asClient && owner && asClient!==owner && on(owner)) return resp({msg:'Record not found'}, 404);
     // Catalogue / dedicated tables: for an account that is on, never fall through to the NocoDB backup.
-    strict=(CATALOGUE.has(kind)||ded) && !!(ded?owner:asClient) && on(ded?owner:asClient);
+    strict=(CATALOGUE.has(kind)||ded||await ecMode(env)!=='off') && !!(ded?owner:asClient) && on(ded?owner:asClient);
     const refuse=(msg, status=400)=>strict?resp({msg, error:msg}, status):null;
     const m=String(method||'GET').toUpperCase();
     let body=null; try{ body=bodyStr?JSON.parse(bodyStr):null; }catch(e){ return refuse('The request body is not valid JSON.'); }
@@ -432,7 +455,18 @@ async function listIds(env, deps, tableId, clientId){
 const transient=s=>{ s=Number(s)||0; return s===0||s===408||s===429||s>=500; };
 const backoff=t=>Math.min(30*60*1000, 30*1000*2**Math.max(0, t-1));
 async function pushOne(env, deps, ob, row, timeoutMs){
-  const fields=JSON.parse(ob.fields_json||'{}');
+  const res=await pushOnce(env, deps, ob, row, timeoutMs, null);
+  // NocoDB refusing the copy (e.g. a field its table has no column for): once more with only the
+  // columns it has. D1 keeps every field either way — it is the real row.
+  if(!res.ok && !res.wait && (res.status===400 || res.status===422) && deps.columns){
+    const cols=await Promise.resolve(deps.columns(env, ob.table_id)).catch(()=>null);
+    if(cols?.size) return pushOnce(env, deps, ob, row, timeoutMs, cols);
+  }
+  return res;
+}
+async function pushOnce(env, deps, ob, row, timeoutMs, cols){
+  let fields=JSON.parse(ob.fields_json||'{}');
+  if(cols) fields=Object.fromEntries(Object.entries(fields).filter(([k])=>cols.has(k)));
   const base=`api/v2/tables/${ob.table_id}/records`;
   if(ob.op==='insert'){
     const r=await deps.rawFetch(env, base, {method:'POST', body:{...fields, client_id:ob.client_id, fast_ecom_id:Number(ob.row_id)}, timeoutMs});

@@ -1039,6 +1039,9 @@ function renderModulesD1(body, d) {
     <p class="muted small">Every client's settings are copied to D1 every 20 minutes and on every save; logins and the bot use the copy whenever NocoDB doesn't answer.</p>
     <div class="filter-bar"><button class="btn-mini primary" id="md-sync-clients">Copy client settings now</button></div>
     <div class="modal-section-label">Module tables</div>
+    <div class="check-row ${d.d1_only ? 'ok' : 'warn'}" id="md-mode"><span>${d.d1_only ? '✅' : '⚠️'}</span><div class="check-main"><b>${d.d1_only ? 'Module tables: D1 only' : 'Module tables: orders, products and email can fall back to NocoDB'}</b>
+      <div class="muted small">${d.d1_only ? 'For every table on D1, saves stay in D1 and NocoDB gets a copy in the background; a request D1 can\'t answer is refused rather than saved only in NocoDB.' : 'A request D1 can\'t answer for orders, products or email goes to NocoDB — a save there would not show in D1.'}${d.d1_mode_env ? ' Set in wrangler.toml (MODULES_D1_ONLY).' : ''}</div></div>
+      ${d.d1_mode_env ? '' : `<button class="btn-mini ${d.d1_only ? '' : 'primary'}" id="md-mode-btn">${d.d1_only ? 'Switch off' : 'Switch D1 only on'}</button>`}</div>
     <div class="health-sum" id="md-summary">
       ${tile('on D1', d.on)}${tile('copying', d.copying)}${tile('not started', d.not_started)}
       ${tile('waiting to reach NocoDB', num(obCount('pending')))}${tile('failed', num(obCount('failed')))}
@@ -1053,6 +1056,13 @@ function renderModulesD1(body, d) {
     ${(d.waiting || []).length ? `<div class="modal-section-label">Not started yet (${num(d.not_started)})</div><div class="muted small" id="md-waiting">${d.waiting.map(w => `${escHtml(name(w.client_id))} — ${escHtml(kindLabel(w.kind))}`).join(' · ')}</div>` : ''}
     ${(d.failed || []).length ? `<div class="modal-section-label">Latest failed copies to NocoDB</div>${d.failed.map(f => `<div class="check-row fail">${CHECK_ICON.fail}<div class="check-main"><b>${escHtml(kindLabel(f.kind))}</b> <span class="check-meta">${escHtml(name(f.client_id))} · ${escHtml(f.op)}</span><div class="muted small">${escHtml(f.last_error || '')}</div></div></div>`).join('')}` : ''}`;
   document.getElementById('md-reload').addEventListener('click', () => openModulesD1Modal());
+  document.getElementById('md-mode-btn')?.addEventListener('click', async (ev) => {
+    const on = !d.d1_only;
+    if (!await uiConfirm(on ? 'Switch module tables to D1 only?' : 'Switch D1 only off for module tables? Requests D1 can\'t answer for orders, products and email go to NocoDB again.', { title: 'Module tables: D1 only', okLabel: on ? 'Switch on' : 'Switch off', danger: !on })) return;
+    ev.target.disabled = true;
+    try { const r = await adminApi('/admin/modules-d1-action', { method: 'POST', body: { action: 'mode', on } }); showToast(r.note || 'Saved'); openModulesD1Modal(); }
+    catch (e) { showToast(e.message, 'error'); ev.target.disabled = false; }
+  });
   document.getElementById('md-sync-clients').addEventListener('click', async (ev) => {
     ev.target.disabled = true; ev.target.textContent = 'Copying…';
     try { const r = await adminApi('/admin/modules-d1-action', { method: 'POST', body: { action: 'sync-clients' } }); showToast(r.note || 'Copied'); openModulesD1Modal(); }

@@ -58,7 +58,7 @@ test('scheduled jobs: late, never run and failing schedules', ()=>{
 test('external services: grouped by provider, own vs platform-wide, NocoDB down', ()=>{
   assert.equal(relProviderOf('Chatwoot outbox drain'), 'Chatwoot');
   assert.equal(relProviderOf('sendFollowupLadderStep — voice send failed'), 'Voice / transcription');
-  assert.equal(relProviderOf('NocoDB not answering — circuit OPEN'), 'CRM database (NocoDB)');
+  assert.equal(relProviderOf('NocoDB not answering — circuit OPEN'), 'Backup copy (NocoDB)');
   assert.equal(relExternalResult([]).status, 'ok');
   const r=relExternalResult([
     {client_id:5, context:'Chatwoot send', message:'HTTP 502', created_at:ago(5)},
@@ -66,10 +66,12 @@ test('external services: grouped by provider, own vs platform-wide, NocoDB down'
     {client_id:5, context:'Signup', message:'weird', created_at:ago(1)},
   ]);
   assert.equal(r.status, 'warn');
-  assert.deepEqual(r.items.map(i=>i.label), ['Chatwoot · 1 error(s)', 'CRM database (NocoDB) · 1 error(s)']);
+  assert.deepEqual(r.items.map(i=>i.label), ['Chatwoot · 1 error(s)', 'Backup copy (NocoDB) · 1 error(s)']);
   assert.equal(r.items[1].detail, 'platform-wide');
   const down=relExternalResult([], {ncDown:true});
-  assert.equal(down.status, 'fail'); assert.match(down.items[0].detail, /backup copy/);
+  // Phase 5A: NocoDB is only the background copy now — listed, never a fail/warn for the customer.
+  assert.equal(down.status, 'ok'); assert.match(down.items[0].detail, /your data is saved/);
+  assert.equal(relExternalResult([{client_id:0, context:'NocoDB not answering — circuit OPEN', message:'x', created_at:ago(1)}]).status, 'ok');
 });
 
 test('Health Check registers the Reliability checks', async()=>{

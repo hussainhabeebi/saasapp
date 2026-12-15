@@ -99,3 +99,25 @@ Admin → Tools → Fast Leads and **D1 keeps the edit** (D1 is the real lead).
 - Switch: Admin → Tools → Fast Leads → Switch off / on (`leads_d1_seq` key `d1_only`).
   `LEADS_D1_ONLY` in wrangler.toml overrides it: `0` = off, `1` = strict (those reads are refused too).
 - Accounts not on Fast Leads yet are unchanged (NocoDB first).
+
+## Phase 5A: health checks match D1
+
+- **Database Connectivity:** D1 down is critical. NocoDB down for an account whose leads and
+  settings are on D1 is `ok` with a note ("Backup copy not answering — your data is saved") and a
+  WhatsApp ops alert (`reportOpsError`, once an hour) — no critical email to the client owner.
+  Accounts not on Fast Leads yet: NocoDB down is still critical for them.
+- **Reliability → External services:** NocoDB is listed as "Backup copy (NocoDB)" and never makes
+  the check warn/fail.
+- **Lead checks** (creation, assignment, contacts, reports, lead updates, duplicates) read the
+  account's leads from D1 (`ldRecent`, `ldDuplicatePhones`), so they run while NocoDB is down.
+- **Backup Copy** (new, information only): saves waiting to reach NocoDB and copies the team is
+  looking at.
+
+## Phase 5B: module tables D1 only (on by default)
+
+For an account whose orders / products / email / catalogue / appointments table is on D1, a request
+D1 can't answer is refused instead of reading or writing the NocoDB backup (Catalogue and
+Appointments always worked this way). A copy NocoDB refuses (400/422) is sent once more with only
+the table's columns; D1 keeps every field. Switch: Admin → Tools → Module tables
+(`ecom_d1_settings` `d1_only`); `MODULES_D1_ONLY` in wrangler.toml overrides (`0` off, `1` on).
+Lead copies NocoDB refused for a column it lacks are put back in the queue (`ldReviveFailed`).

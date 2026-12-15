@@ -1,7 +1,7 @@
 import {cmOwn,cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll,cmQueueWrite,cmPending,cmPendingRaw,cmPendingIds,cmClearPending,cmPendingFailed,cmRowsMentioning,cmCreateLocal,cmIsPendingCreate,cmPendingCreates,cmCreateDone,cmCreateFailed,cmMetaGet,cmMetaSet} from './clients-d1.js';
 import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbox.js';
 import {bcjHandle,bcjRunDue,bcjVars,bcjFill} from './broadcast-jobs.js';
-import {ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure,ecCopyStep} from './ecom-d1.js';
+import {ecMode,ecSetMode,ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure,ecCopyStep} from './ecom-d1.js';
 import {hpEnabled,hpHandleTurn,hpHandleRoute,hpRunForAllClients,hpRazorpayLink,hpLoadConfig,hpNormalizeConfig,hpNightlyRates,hpFmtTime,hpFmtDate,hpFmtMoney} from './hospitality-pro.js';
 import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPhotoAskAsEnglish,rqKnownState,rqPromptBlock,rqUsedUnknownReply,rqIsOpenerText,rqBotRepliedWithin,rqIsRecentDuplicate,rqFallbackReply,rqFallbackButtons,rqWelcomeBack,rqIsGreetingOnly,rqNormText,RQ_BURST_WAIT_MS,RQ_DEDUPE_WINDOW_MS,RQ_OPENER_WINDOW_MS,
   rqIsDontUnderstand,rqLastBotWasStuck,rqIsNoReplyNeeded,rqHandoverText,rqCheckingText,rqMissedTopic,rqIsRepeatQuestion,rqSorryText} from './reply-quality.js';
@@ -79,7 +79,7 @@ import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource
 import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
 import {MT_MEDIA_TYPES,mtBuildStandardComponents,mtBuildCarouselComponents,mtBuildSendComponents,mtPreviewText,mtTemplateShape,mtMediaKey,mtMediaKeyValid} from './wa-media-templates.js';
 import {hfReuseDuplicateLead,hfReplyClaim,hfReplyRelease,hfRunDaily,hfList,hfSet} from './health-fixes.js';
-import {ldSetMode,ldMode,ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep,ldCreateLocal,ldFindLocal,ldOverview,ldGetMany,ldUnsentFor,ldFallbackList, ldIsRefusal, ldQueueRefused, ldReviveFailed, ldClearMisses, ldFindByPhoneTail, ldRemoveLead} from './leads-d1.js';
+import {ldClientReady,ldRecent,ldDuplicatePhones,ldCopyQueue,ldSetMode,ldMode,ldServe,ldAfter,ldOverlay,ldDrain,ldRunCron,ldHandleHook,ldStatus,ldEnable,ldBackfillStep,ldTakeDirty,ldAutoEnableStep,ldCreateLocal,ldFindLocal,ldOverview,ldGetMany,ldUnsentFor,ldFallbackList, ldIsRefusal, ldQueueRefused, ldReviveFailed, ldClearMisses, ldFindByPhoneTail, ldRemoveLead} from './leads-d1.js';
 import {plPark,plParkMessage,plDrain,plPendingCount,plPeek} from './pending-leads.js';
 import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLatest} from './nc-read-copy.js';
 import {travelSearch} from './travel-search.js';
@@ -1217,6 +1217,8 @@ async function ncRawFetch(env, path, {method='GET', body, timeoutMs}={}){
 // NocoDB is their backup, written through this (straight to NocoDB, never back into ecServe).
 const EC_DEPS={rawFetch:ncRawFetch,
   ensureColumn:(env, tableId, name)=>ncEnsureColumnProbed(env, tableId, name, 'Number'),
+  // A NocoDB table's own column titles (the copy retries with only these when refused).
+  columns:async (env, tableId)=>{ const {names}=await ncTableMeta(env, tableId); return new Set(names||[]); },
   onFailed:(env, ob, res)=>reportOpsError(env, `${String(ob.kind).startsWith('ta_')?'Catalogue (D1)':'Fast Ecom'} — NocoDB backup refused a change`, new Error(`HTTP ${res.status} ${String(res.error||'').slice(0,300)}`), {clientId:ob.client_id, kind:ob.kind, rowId:ob.row_id, op:ob.op})};
 // Every NocoDB call in this Worker. For a client with ⚡ Fast Leads on (Integrations), Leads-table
 // reads and edits are answered from D1 first (leads-d1.js); everything else — and every client
@@ -7618,7 +7620,7 @@ export const HEALTH_CHECKS=[
   /* ── CRM functionality — read from the leads table and the task/campaign logs ── */
   { key:'crm_lead_creation', label:'Lead Creation', category:'crm', fn: async (env,c,run)=>{
     const leads=await run.recentLeads();
-    if(!leads) return {status:'off', detail:'Not tested — CRM database not reachable from this check'};
+    if(!leads) return {status:'off', detail:'Not tested — leads could not be read right now'};
     const inbound7d=await run.inboundCount(7);
     if(!leads.length) return waConnected(c)
       ? {status:inbound7d?'fail':'warn', detail:inbound7d?`${inbound7d} message(s) received this week, but no lead was ever created`:'No leads yet', hint:inbound7d?'Incoming chats are not turning into leads — check the Chatwoot webhook and the leads table link.':'Leads appear here once customers message your WhatsApp number.'}
@@ -7633,7 +7635,7 @@ export const HEALTH_CHECKS=[
   }},
   { key:'crm_lead_assignment', label:'Lead Assignment', category:'crm', fn: async (env,c,run)=>{
     const leads=await run.recentLeads();
-    if(!leads) return {status:'off', detail:'Not tested — CRM database not reachable'};
+    if(!leads) return {status:'off', detail:'Not tested — leads could not be read right now'};
     const recent=leads.filter(l=>l.CreatedAt&&Date.now()-Date.parse(l.CreatedAt)<7*86400000);
     if(!recent.length) return {status:'off', detail:'Not tested — no new leads in the last 7 days'};
     const unassigned=recent.filter(l=>!String(l.Owner||'').trim()).length;
@@ -7644,7 +7646,7 @@ export const HEALTH_CHECKS=[
   }},
   { key:'crm_contacts', label:'Contact Management', category:'crm', fn: async (env,c,run)=>{
     const leads=await run.recentLeads();
-    if(!leads) return {status:'off', detail:'Not tested — CRM database not reachable'};
+    if(!leads) return {status:'off', detail:'Not tested — leads could not be read right now'};
     if(!leads.length) return {status:'off', detail:'Not tested — no contacts yet'};
     const noContact=leads.filter(l=>!String(l.Phone||'').trim()&&!String(l.Email||'').trim()).length;
     const detail=`${leads.length} most recent contact(s) checked`;
@@ -7686,7 +7688,7 @@ export const HEALTH_CHECKS=[
   }},
   { key:'crm_reports', label:'Reports Data', category:'crm', fn: async (env,c,run)=>{
     const leads=await run.recentLeads();
-    if(!leads) return {status:'off', detail:'Not tested — CRM database not reachable'};
+    if(!leads) return {status:'off', detail:'Not tested — leads could not be read right now'};
     if(!leads.length) return {status:'off', detail:'Not tested — no leads to report on yet'};
     const staged=leads.filter(l=>String(l.Stage||'').trim());
     const stages=new Set(staged.map(l=>l.Stage)).size;
@@ -7900,7 +7902,15 @@ export const HEALTH_CHECKS=[
       try{ const r=await ncFetch(env, `api/v2/tables/${CLIENTS_TABLE}/records/${Number(c.Id)}?fields=Id`); if(!r.ok) ncErr=`HTTP ${r.status}`; }catch(e){ ncErr=e.message||'unreachable'; }
       ncMs=Date.now()-t1;
     }
-    const detail=[`App database ${d1Err?'unreachable — '+d1Err:`OK (${d1Ms} ms)`}`, env.NOCODB_BASE&&`CRM database ${ncErr?'unreachable — '+ncErr:`OK (${ncMs} ms)`}`].filter(Boolean).join(' · ');
+    // Phase 5A: an account whose leads and settings live in D1 has NocoDB only as a background copy.
+    // NocoDB not answering is then the Leadvyne team's matter (WhatsApp ops alert), never a
+    // critical for the customer: their data is saved and the copy catches up on its own.
+    const onD1=!d1Err && !!(await cmGet(env, c.Id).catch(()=>null)) && await ldClientReady(env, c.Id) && await ldMode(env)!=='off';
+    if(!d1Err && ncErr && onD1){
+      await reportOpsError(env, 'NocoDB (backup copy) not answering', new Error(ncErr), {clientId:c.Id}).catch(()=>{});
+      return {status:'ok', detail:`App database OK (${d1Ms} ms) · Backup copy not answering right now (${ncErr}) — your data is saved; the copy catches up by itself`, ms:d1Ms};
+    }
+    const detail=[`App database ${d1Err?'unreachable — '+d1Err:`OK (${d1Ms} ms)`}`, env.NOCODB_BASE&&`${onD1?'Backup copy':'CRM database'} ${ncErr?'unreachable — '+ncErr:`OK (${ncMs} ms)`}`].filter(Boolean).join(' · ');
     if(d1Err||ncErr) return {status:'fail', detail, hint:'A database is not answering — data may not be saved. Contact support immediately.', ms:Math.max(d1Ms, ncMs||0)};
     if(Math.max(d1Ms, ncMs||0)>5000) return {status:'warn', detail, hint:'The database is answering slowly — pages and the bot may feel slow.', ms:Math.max(d1Ms, ncMs||0)};
     return {status:'ok', detail, ms:Math.max(d1Ms, ncMs||0)};
@@ -7918,7 +7928,7 @@ export const HEALTH_CHECKS=[
   }},
   { key:'db_lead_updates', label:'Lead & Contact Updates', category:'database', fn: async (env,c,run)=>{
     const leads=await run.recentLeads();
-    if(!leads) return {status:'off', detail:'Not tested — CRM database not reachable'};
+    if(!leads) return {status:'off', detail:'Not tested — leads could not be read right now'};
     if(!leads.length) return {status:'off', detail:'Not tested — no leads yet'};
     const last=leads.map(l=>l.UpdatedAt||l.CreatedAt).filter(Boolean).sort().pop();
     const inbound=await run.inboundCount(1);
@@ -7927,6 +7937,14 @@ export const HEALTH_CHECKS=[
     return {status:'ok', detail};
   }},
   { key:'db_duplicates', label:'Duplicate Records', category:'database', fn: async (env,c)=>{
+    const d1=await ldDuplicatePhones(env, c.Id);
+    if(d1){
+      if(!d1.leads) return {status:'off', detail:'Not tested — no leads yet'};
+      const detail=`${d1.leads.toLocaleString('en-US')} lead(s) checked`;
+      if(!d1.dupPhones) return {status:'ok', detail:`${detail} — no duplicate phone numbers`};
+      const extra=d1.dupLeads-d1.dupPhones;
+      return {status:extra>d1.leads*0.1?'fail':'warn', detail:`${detail} — ${d1.dupPhones} phone number(s) appear on ${d1.dupLeads} leads`, hint:'Duplicates of the same WhatsApp number are merged automatically every 15 minutes; others can be merged from Leads → filter by phone.'};
+    }
     if(!env.NOCODB_BASE) return {status:'off', detail:'Not tested — CRM database not configured'};
     const rows=await ncListLeads(env, `(ClientId,eq,${Number(c.Id)})`, 'Id,Phone', 5);
     if(!rows.length) return {status:'off', detail:'Not tested — no leads yet'};
@@ -7937,6 +7955,18 @@ export const HEALTH_CHECKS=[
     const detail=`${rows.length.toLocaleString('en-US')} lead(s) checked`;
     if(!extra) return {status:'ok', detail:`${detail} — no duplicate phone numbers`};
     return {status:extra>rows.length*0.1?'fail':'warn', detail:`${detail} — ${dupPhones.length} phone number(s) appear on ${extra+dupPhones.length} leads`, hint:'Merge duplicates from Leads → filter by phone. Duplicates split a customer\'s history and can trigger double follow-ups.'};
+  }},
+  // Information only (Phase 5A): saves waiting to be copied to the backup copy (NocoDB). The
+  // customer's data is already saved in D1; a stuck copy is the Leadvyne team's matter.
+  { key:'db_copy_queue', label:'Backup Copy', category:'database', fn: async (env,c)=>{
+    if(!await ldClientReady(env, c.Id)) return {status:'off', detail:'Not used — this account\'s leads are not on the main database yet'};
+    const q=await ldCopyQueue(env, c.Id);
+    const cp=await cmPending(env, c.Id).catch(()=>null);
+    if(!q) return {status:'off', detail:'Not measured'};
+    const waiting=q.pending+(cp?1:0);
+    if(!waiting && !q.failed) return {status:'ok', detail:'Everything is copied to the backup'};
+    const parts=[waiting?`${waiting} save(s) waiting to be copied${q.oldest?` (oldest ${healthAgo(q.oldest)})`:''}`:'', q.failed?`${q.failed} the Leadvyne team is looking at`:''].filter(Boolean);
+    return {status:'ok', detail:`Your data is saved · ${parts.join(' · ')}`};
   }},
 
 ];
@@ -7959,6 +7989,9 @@ function healthRunContext(env, c){
   return {
     // The newest 200 leads — enough to judge creation, assignment and data quality.
     recentLeads:()=>once('leads', async()=>{
+      // Phase 5A: an account on Fast Leads is checked from D1 (its real leads), NocoDB not needed.
+      const d1=await ldRecent(env, id, 200);
+      if(d1) return d1;
       if(!env.NOCODB_BASE) return null;
       const q=f=>ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${encodeURIComponent(`(ClientId,eq,${id})`)}&sort=-Id&limit=200&fields=${f}`);
       let r=await q('Id,Phone,Email,Owner,Stage,CreatedAt,UpdatedAt');
@@ -14777,6 +14810,7 @@ export async function adminModulesD1Overview(env){
     waiting:waiting.slice(0, 100).map(x=>({client_id:Number(x.clientId), kind:x.kind})),
     outbox, failed,
     clients:{copied:Number(cm?.n||0), last_sync:cm?.last||null, pending_saves:Number(pend?.n||0), total:clients.length},
+    d1_only:await ecMode(env)!=='off', d1_mode_env:String(env.MODULES_D1_ONLY??'')!=='',
   };
 }
 // {action:'sync-clients'}: the 20-minute copy of every client's settings, now.
@@ -14786,6 +14820,12 @@ export async function adminModulesD1Overview(env){
 export async function handleAdminModulesD1Action(request, env){
   const b=await request.json().catch(()=>({}));
   if(!env.DB) return json({error:'D1 is not configured'}, 503);
+  // D1 only on/off for module tables (Phase 5B) — needs no NocoDB. MODULES_D1_ONLY overrides it.
+  if(b.action==='mode'){
+    if(String(env.MODULES_D1_ONLY??'')!=='') return json({error:`Set by MODULES_D1_ONLY=${env.MODULES_D1_ONLY} in wrangler.toml — change it there`}, 409);
+    const mode=await ecSetMode(env, !!b.on);
+    return json({ok:true, mode, note:mode==='off'?'Module tables: D1 only is OFF — orders, products and email fall back to NocoDB for requests D1 can\'t answer':'Module tables: D1 only is ON — every table on D1 is saved only there, NocoDB gets a copy'});
+  }
   if(ncIsUnhealthy()) return json({error:'NocoDB is not answering right now — try again in a few minutes'}, 503);
   if(b.action==='sync-clients'){
     const r=await runClientsMirrorSync(env);

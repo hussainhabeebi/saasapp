@@ -125,3 +125,14 @@ test('an account not on Fast Leads yet, and D1 only switched off: as before (Noc
   assert.equal(await send('PATCH', '', {Id:1, HandoverAt:'x'}), null, 'off: a field NocoDB lacks is NocoDB\'s call again');
   assert.equal(await send('DELETE', '/1'), null);
 });
+
+test('a copy refused earlier for a column NocoDB lacks is sent again, without that field', async()=>{
+  const {ldReviveFailed}=await import('./leads-d1.js');
+  const now=new Date().toISOString();
+  db.prepare(`INSERT INTO leads_d1_outbox (lead_id, client_id, op, fields_json, status, next_at, created_at, last_error) VALUES (1, 7, 'patch', ?, 'failed', ?, ?, ?)`)
+    .run(JSON.stringify({Stage:'won', HandoverAt:'x'}), now, now, "NocoDB 400: {\"msg\":\"Field 'HandoverAt' not found\"}");
+  assert.equal(await ldReviveFailed(env), 1);
+  await drainNow();
+  assert.equal(nc.rows[0].Stage, 'won');
+  assert.equal(db.prepare(`SELECT COUNT(*) n FROM leads_d1_outbox`).get().n, 0);
+});
