@@ -68,6 +68,11 @@ test('settings: needs Travel Agency, first activation turns the whole chain on, 
   const again=tppSettingsPatch({enabled:true},{ta_enabled:'Yes',...offF}).fields;
   assert.equal(JSON.parse(again.pkg_pro_config).features.pnl,false, 'reactivating keeps the saved switches');
   assert.equal(tppOn({ta_enabled:'No',pkg_pro_enabled:'Yes'}),false);
+  // On by default for travel accounts; an explicit No turns it off; other industries opt in.
+  assert.equal(tppOn({ta_enabled:'Yes',industry:'travel'}),true);
+  assert.equal(tppOn({ta_enabled:'Yes',industry:'travel',pkg_pro_enabled:'No'}),false);
+  assert.equal(tppOn({ta_enabled:'Yes',industry:'education'}),false);
+  assert.equal(tppOn({ta_enabled:'Yes',industry:'education',pkg_pro_enabled:'Yes'}),true);
 });
 
 test('pricing: package price, fixed breakdown, live fare and margin', ()=>{

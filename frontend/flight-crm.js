@@ -1317,7 +1317,7 @@ const MODULES={
   travellers: {label:'Travellers',           icon:'🧳', src:()=>`profiles.html?${qsAuth()}`, on:()=>true},
   umrahops:   {label:'Umrah & Visa Ops',     icon:'🕋', src:()=>`umrah-ops.html?${qsAuth()}&tab=dashboard`, on:c=>yes(c.umrah_ops_enabled)},
   packages:   {label:'Packages',             icon:'📦', ta:'packages'},
-  pkgpro:     {label:'Travel Packages Pro',  icon:'🧳', ta:'pkgpro', on:c=>yes(c.pkg_pro_enabled)},
+  pkgpro:     {label:'Travel Packages Pro',  icon:'🧳', ta:'pkgpro', on:c=>yes(c.pkg_pro_enabled)||(!String(c.pkg_pro_enabled||'').trim()&&c.industry==='travel')}, // on by default for travel
   visas:      {label:'Visa & Docs',          icon:'🛂', ta:'visas'},
   umrah:      {label:'Umrah / Hajj',         icon:'🕌', ta:'umrah'},
   groupfares: {label:'Group Fares',          icon:'👥', ta:'groupfares'},

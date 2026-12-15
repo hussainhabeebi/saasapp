@@ -25298,7 +25298,8 @@ $id('saveUpEnabled').addEventListener('click',()=>uoSettingsSave({pro_enabled:$i
 // 📦 Travel Packages Pro switch (worker PUT /packages-pro/settings — owner or CRM admin only; the
 // worker refuses anyone else and says so). Same switch as Travel Agency → 🧩 Modules.
 function tppSettingsFill(){
-  const on=clientRecord.pkg_pro_enabled==='Yes';
+  const v=String(clientRecord.pkg_pro_enabled||'').trim().toLowerCase();
+  const on=v==='yes'||(v===''&&clientRecord.industry==='travel'); // on by default for travel accounts
   const a=$id('cfgTppEnabled'); if(a) a.value=on?'Yes':'No';
   _renderModuleBadge('tppStatusBadge',on);
 }
