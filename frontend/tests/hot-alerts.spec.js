@@ -59,12 +59,35 @@ test('owner turns alerts on, creates the template and sees who is missing a numb
 
   await card.getByRole('button', { name: '✨ Create ready-made template' }).click();
   await expect(card.locator('#haTemplate')).toHaveValue('hot_lead_alert_leadvyne');
-  await card.locator('#haEnabled').check();
+  await card.locator('#haToggleWrap').click();
+  await expect(card.locator('#haToggleMsg')).toHaveText('✓ Alerts turned on');
+  await expect(card.locator('#hotAlertsBadge')).toHaveText('On');
   await card.locator('#haOwnerToo').check();
   await card.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(card.locator('#hotAlertsBadge')).toHaveText('On');
-  const save = calls.find((c) => c.path === '/hot-alerts/config' && c.method === 'POST');
+  const save = calls.filter((c) => c.path === '/hot-alerts/config' && c.method === 'POST').at(-1);
   expect(save.body).toMatchObject({ enabled: true, notify_owner_too: true, template_name: 'hot_lead_alert_leadvyne', cooldown_hours: 12 });
+});
+
+test('the switch turns alerts off and on at once, without pressing Save', async ({ page }) => {
+  const calls = await boot(page, { pageId: 'pageUsermanagement', teamWhatsapp: { 'boss@x.com': '919000000001' }, config: { enabled: true, template_name: 'hot_lead_alert_leadvyne' } });
+  await page.evaluate(() => window.renderHotAlertsCard());
+  const card = page.locator('#hotAlertsCard');
+  await expect(card.locator('#haToggleLabel')).toContainText('ON');
+  await card.locator('#haToggleWrap').click();
+  await expect(card.locator('#haToggleMsg')).toHaveText('✓ Alerts turned off');
+  await expect(card.locator('#hotAlertsBadge')).toHaveText('Off');
+  await expect(card.locator('#haToggleLabel')).toContainText('OFF');
+  await card.locator('#haToggleWrap').click();
+  await expect(card.locator('#haToggleMsg')).toHaveText('✓ Alerts turned on');
+  const saves = calls.filter((c) => c.path === '/hot-alerts/config' && c.method === 'POST').map((c) => c.body);
+  expect(saves).toEqual([{ enabled: false }, { enabled: true }]);
+});
+
+test('a teammate sees the switch but cannot flip it', async ({ page }) => {
+  await boot(page, { pageId: 'pageUsermanagement', me: 'a@x.com', config: { enabled: true } });
+  await page.evaluate(() => window.renderHotAlertsCard());
+  await expect(page.locator('#haEnabled')).toBeDisabled();
 });
 
 test('alerts stay on hold until Meta approves the template', async ({ page }) => {

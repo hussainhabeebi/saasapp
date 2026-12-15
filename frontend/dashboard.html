@@ -14158,7 +14158,14 @@ async function renderHotAlertsCard(refresh){
   const log=(_hotAlerts.log||[]).slice(0,8).map(r=>`<div style="font-size:12px;padding:3px 0;color:${r.status==='sent'?'var(--ink)':'var(--muted)'}">${r.status==='sent'?'✅':r.status==='failed'?'⚠️':'⏭️'} ${esc(new Date(r.created_at).toLocaleString())} · ${esc(r.reason)}${r.lead_id?` · <a href="#" onclick="openLeadFromAlert(${Number(r.lead_id)});return false">lead ${Number(r.lead_id)}</a>`:''}${r.recipient_email?' → '+esc(r.recipient_email):''}${r.status!=='sent'?' — '+esc(r.detail||r.status):''}</div>`).join('');
   card.innerHTML=head+`
     ${owner?'':'<div class="s-note" style="margin:6px 0">Only the account owner can change these settings. You can add your own number from your profile.</div>'}
-    <label style="display:flex;align-items:center;gap:8px;margin:10px 0;font-weight:700;font-size:13px"><input type="checkbox" id="haEnabled" ${cfg.enabled?'checked':''} ${dis}> Send hot-lead alerts on WhatsApp</label>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0">
+      <label class="tgl-wrap${owner?'':' disabled'}" id="haToggleWrap" title="${owner?'Turn hot-lead alerts on or off':'Only the account owner can turn alerts on or off'}">
+        <input type="checkbox" id="haEnabled" ${cfg.enabled?'checked':''} ${dis} onchange="toggleHotAlerts()">
+        <span class="tgl-track"></span>
+        <span class="tgl-label" id="haToggleLabel" style="font-weight:700;font-size:13px">${hotAlertToggleText(cfg.enabled)}</span>
+      </label>
+      <span class="save-msg" id="haToggleMsg"></span>
+    </div>
     <div style="display:flex;flex-wrap:wrap;gap:12px;font-size:13px;margin-bottom:10px">
       <label><input type="checkbox" id="haOnHot" ${cfg.on_hot?'checked':''} ${dis}> Lead is ready to book</label>
       <label><input type="checkbox" id="haOnMoment" ${cfg.on_hot_moment?'checked':''} ${dis}> Lead asks about price / availability</label>
@@ -14192,6 +14199,24 @@ async function renderHotAlertsCard(refresh){
     const waiting=cfg.enabled&&_hotAlerts.template&&!_hotAlerts.template.ready;
     badge.textContent=!cfg.enabled?'Off':waiting?'On · waiting for template':'On';
     badge.style.background=waiting?'#FEF3C7':cfg.enabled?'#DCFCE7':'var(--bg)'; badge.style.color=waiting?'#92400E':cfg.enabled?'#166534':'var(--muted)';
+  }
+}
+function hotAlertToggleText(on){ return on?'Hot-lead alerts are ON — owners get a WhatsApp alert':'Hot-lead alerts are OFF — no alerts are sent'; }
+// The on/off switch saves at once (no Save click needed); the other settings still use Save.
+async function toggleHotAlerts(){
+  const input=$id('haEnabled'), msg=$id('haToggleMsg'), label=$id('haToggleLabel');
+  const on=input.checked;
+  label.textContent=hotAlertToggleText(on); msg.textContent='Saving…'; msg.className='save-msg';
+  input.disabled=true;
+  try{
+    const data=await hotAlertsApi('/hot-alerts/config', {enabled:on});
+    clientRecord.hot_lead_alert_config=JSON.stringify(data.config);
+    await renderHotAlertsCard();
+    const m=$id('haToggleMsg');
+    if(m){ m.textContent=on?(_hotAlerts?.template&&!_hotAlerts.template.ready?'✓ On — alerts start once the template is approved':'✓ Alerts turned on'):'✓ Alerts turned off'; m.className='save-msg ok'; }
+  }catch(e){
+    input.checked=!on; input.disabled=false; label.textContent=hotAlertToggleText(!on);
+    msg.textContent='Error: '+e.message; msg.className='save-msg err';
   }
 }
 async function saveHotAlerts(){
