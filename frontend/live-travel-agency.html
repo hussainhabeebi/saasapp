@@ -455,11 +455,12 @@ const FLY_DEFAULT_DESTS=[{emoji:'🏔️',name:'Munnar'},{emoji:'🏖️',name:'
 async function renderChatStyle(){
   const title=()=>settingsTabs()+head('Chat Style','How the WhatsApp bot talks to customers');
   $('main').innerHTML=title()+'<div class="card"><span class="spinner"></span> Loading…</div>';
-  let kmcDef=null;
-  try{[fareSettings,kmcDef]=await Promise.all([api('/live-travel/travel-settings'),api('/live-travel/mountaineers-defaults').catch(()=>null)])}catch(e){$('main').innerHTML=title()+`<div class="error">${esc(e.message)}</div>`;return}
+  let kmcDef=null,b2bDef=null;
+  try{[fareSettings,kmcDef,b2bDef]=await Promise.all([api('/live-travel/travel-settings'),api('/live-travel/mountaineers-defaults').catch(()=>null),api('/live-travel/b2b-defaults').catch(()=>null)])}catch(e){$('main').innerHTML=title()+`<div class="error">${esc(e.message)}</div>`;return}
   const f=fareSettings;
   fly={style:f.lt_chat_style||'',agency:f.lt_flyindo_agency_name||'',ages:f.lt_flyindo_child_ages!==false,ai:f.lt_flyindo_ai!==false,mtnKb:f.lt_mtn_builtin_kb!==false,kmcDef,kmc:mtnKmcFrom(f.lt_mtn_kmc,kmcDef),greet:f.lt_flyindo_greeting_text||'',portal:f.lt_airindia_portal_url||'',bot:f.lt_airindia_bot_name||'',handover:f.lt_airindia_handover_text||'',x:airExtrasFrom(f),dests:(f.lt_flyindo_destinations||FLY_DEFAULT_DESTS).map(d=>({...d}))};
   fly.itins=mtnItinsFrom(f.lt_mtn_itineraries);
+  fly.b2bDef=b2bDef&&Array.isArray(b2bDef.questions)?b2bDef:B2B_FALLBACK;fly.b2b=b2bFrom(f.lt_b2b,fly.b2bDef);
   $('main').innerHTML=title()+`<div class="wmgrid"><div>
 <div class="card" style="margin-top:0"><h3>🧭 Chat style</h3>
 <label class="wmtoggle" style="margin-bottom:8px"><input type="radio" name="flyStyle" value="" ${!fly.style?'checked':''} onchange="flySet('style','')"> <b>Default</b> <span class="sub">— the bot answers customer questions as it does today</span></label>
@@ -467,6 +468,7 @@ async function renderChatStyle(){
 <label class="wmtoggle" style="margin-bottom:8px"><input type="radio" name="flyStyle" value="greeting" ${fly.style==='greeting'?'checked':''} onchange="flySet('style','greeting')"> <b>Greetings only</b> <span class="sub">— the Flyindo welcome, then the bot goes silent</span></label>
 <label class="wmtoggle" style="margin-bottom:8px"><input type="radio" name="flyStyle" value="resorts_v1" ${fly.style==='resorts_v1'?'checked':''} onchange="flySet('style','resorts_v1')"> <b>Resorts V1</b> <span class="sub">— your 🏨 Resorts &amp; Hotels: locations → resorts with photos &amp; price range → Book</span></label>
 <label class="wmtoggle" style="margin-bottom:8px"><input type="radio" name="flyStyle" value="airindia" ${fly.style==='airindia'?'checked':''} onchange="flySet('style','airindia')"> <b>Airindia</b> <span class="sub">— greeting + Menu → Booking → Travel Details form → checkout on your booking portal</span></label>
+<label class="wmtoggle" style="margin-bottom:8px"><input type="radio" name="flyStyle" value="b2b_leads" ${fly.style==='b2b_leads'?'checked':''} onchange="flySet('style','b2b_leads')"> <b>B2B Leads</b> <span class="sub">— welcome → name → phone → city → your tap-to-answer questions → thank-you; every answer saved on the lead, then your sales team</span></label>
 <label class="wmtoggle"><input type="radio" name="flyStyle" value="mountaineers" ${fly.style==='mountaineers'?'checked':''} onchange="flySet('style','mountaineers')"> <b>Mountaineers</b> <span class="sub">— chats like a friendly person in Malayalam: one message per reply, one question, no buttons; itinerary at the end</span></label>
 <p class="sub" style="margin-top:10px">With <b>Flyindo</b>, every customer is walked through one booking request by tapping options: <b>destination → travel date → adults → children (and their ages)</b>. They then get a summary of the request and the chat is handed to your team, marked as a hot lead. With <b>AI answers</b> on, anything they type — a price, package, hotel or visa question — is answered from your bot prompt and knowledge base, and they're taken straight back to the options to continue booking. With it off, the same options are shown again. Typing "talk to agent" goes straight to your team, and "hi" or "menu" starts over.</p>
 <p class="sub" style="margin-top:6px">With <b>Greetings only</b>, a customer's first message gets the Flyindo welcome — no menu, no AI — and the chat is handed to your team. From then on the bot stays silent for that customer: their messages still land in Chats for your team to answer.</p></div>
@@ -486,6 +488,14 @@ async function renderChatStyle(){
 <p class="sub">Paste the day-wise itinerary for each package. The <b>✏️ title</b> above each box is sent in bold on top of it — click it to change it, or untick <b>Show on top</b> when the itinerary already starts with its own heading. It is sent <b>at the end of the chat, always in Malayalam</b>: write it in Malayalam to send it exactly as typed; one written in English is translated to Malayalam before it goes. A package with no itinerary here gets none — your team shares it.</p>
 <div id="mtnItins">${mtnItinsHtml()}</div>
 <button type="button" class="btn sm" id="mtnItinAdd" style="margin-top:6px" onclick="mtnItinAdd()">➕ Add itinerary for another package</button></div>
+<div class="card" id="b2bOpts" style="${fly.style==='b2b_leads'?'':'display:none'}"><h3>🤝 B2B Leads</h3>
+<p class="sub">For B2B lead campaigns — travel agencies, freelance consultants and tour operators. One question per message, and the customer taps an answer instead of typing it.</p>
+<p class="sub">1️⃣ <b>Welcome</b> → 2️⃣ <b>full name</b> → 3️⃣ <b>phone</b> (they confirm their WhatsApp number or send another; it is checked and can be corrected) → 4️⃣ <b>city</b> → 5️⃣ <b>your questions</b>, each with buttons or a list → 6️⃣ the <b>thank-you</b> message.</p>
+<p class="sub">📋 Every answer is saved on the lead in its own column (<code>B2BQ1</code>, <code>B2BQ2</code> … one per question, plus <code>B2BContactPhone</code>, <code>B2BCity</code>, <code>B2BPriority</code>, <code>B2BStatus</code> = New). Your team also gets a summary note in Chats, the chat is handed to them, and the bot stays silent for that customer — unless they type <i>start again</i>. A customer who writes again is the same lead (one lead per WhatsApp number).</p>
+<p class="sub">🔥 <b>Follow-up priority</b>: tag any option High, Medium or Nurture — the highest tag among the customer's answers becomes the lead's priority.</p>
+<p class="sub">🤖 With <b>AI answers</b> on, a question typed in the middle (<i>“what's the commission?”</i>) gets one or two lines from your bot prompt and knowledge base, then the same question again. With it off, or when the reply isn't clear, they get your reminder and the options again. <i>Talk to agent</i> sends your handover message and hands the chat over with the answers so far.</p>
+<div id="b2bEditBody">${b2bEditHtml()}</div>
+<div class="formgrid" style="margin-top:10px"><div class="field span2"><label>Agency name in messages</label><input maxlength="60" placeholder="Leave empty to use your business name" value="${esc(fly.agency)}" oninput="flySet('agency',this.value)"></div></div></div>
 <div class="card" id="airOpts" style="${fly.style==='airindia'?'':'display:none'}"><h3>✈️ Airindia</h3>
 <p class="sub">💬 Every message is short and reads like your staff typing on WhatsApp — never like a bot.</p>
 <p class="sub">1️⃣ A new chat gets a short hello with a <b>Menu</b> button showing the rows you selected in <b>💬 WhatsApp Menu</b> (when it is switched on) — Live Flights opens the Travel Details form, each catalogue row its list, Talk to an Agent hands over. With the WhatsApp Menu off: Booking, Baggage, Check-in &amp; documents, Manage booking, Talk to an agent.<br>2️⃣ <b>Booking → Book a flight</b> opens the <b>Travel Details</b> form: origin, destination, departure date, adults (12+), children (2–11) and infants (&lt;2).<br>3️⃣ Once the route, date and travellers are known, it searches your connected flight suppliers (Flights → Suppliers) straight away — nothing to confirm — and sends one short message: the flights one per line (non-stop first) and <i>“Which one should I book?”</i> The details are saved on the lead (and on Trips).<br>4️⃣ After the fares, <i>“any cheaper?”</i>, <i>“other dates?”</i>, <i>“another airline?”</i>, <i>“Indigo?”</i> or <i>“next day?”</i> searches the same trip again with only that changed — cheaper flights, nearby days to tap, other airlines — never asking the route again.<br>5️⃣ The chosen flight gets a <b>Continue booking</b> button to add passengers and pay. With no live fares the button opens your booking portal below with the search filled in.</p>
@@ -506,7 +516,7 @@ ${airExtrasHtml()}
 <div class="card" id="greetOpts" style="${fly.style==='greeting'?'':'display:none'}"><h3>👋 Greeting message</h3>
 <p class="sub" style="margin-top:-6px">Leave empty to use the Flyindo welcome. <code>{agency}</code> becomes your agency name.</p>
 <div class="field"><textarea id="flyGreet" rows="6" maxlength="1000" placeholder="${esc(greetDefault('{agency}'))}" oninput="flySet('greet',this.value)">${esc(fly.greet)}</textarea></div></div>
-<div class="card" id="flyOpts" style="${fly.style==='flyindo'?'':'opacity:.55'};${fly.style==='greeting'||fly.style==='resorts_v1'||fly.style==='airindia'||fly.style==='mountaineers'?'display:none':''}"><h3>Destinations <span class="badge ${fly.dests.length>10?'bad':'ok'}" id="flyCount">${fly.dests.length} / 10</span></h3>
+<div class="card" id="flyOpts" style="${fly.style==='flyindo'?'':'opacity:.55'};${fly.style==='greeting'||fly.style==='resorts_v1'||fly.style==='airindia'||fly.style==='mountaineers'||fly.style==='b2b_leads'?'display:none':''}"><h3>Destinations <span class="badge ${fly.dests.length>10?'bad':'ok'}" id="flyCount">${fly.dests.length} / 10</span></h3>
 <p class="sub" style="margin-top:-6px">Shown as a WhatsApp list in step 2 (up to 10).</p>
 <div id="flyDests"></div><button class="btn" onclick="flyAddDest()">＋ Add destination</button>
 <div class="formgrid" style="margin-top:14px">
@@ -617,7 +627,7 @@ async function airFormCheck(setup){
   }catch(e){el.textContent='Error: '+e.message}
   finally{if(b)b.disabled=false}
 }
-function flyStyleLabel(v){return v==='mountaineers'?'Mountaineers':v==='greeting'?'Greetings only':v==='resorts_v1'?'Resorts V1':v==='airindia'?'Airindia':'Flyindo booking flow'}
+function flyStyleLabel(v){return v==='b2b_leads'?'B2B Leads':v==='mountaineers'?'Mountaineers':v==='greeting'?'Greetings only':v==='resorts_v1'?'Resorts V1':v==='airindia'?'Airindia':'Flyindo booking flow'}
 // Mountaineers → 📄 Itineraries: the two KMC packages always have a box; more rows name another package.
 const MTN_ITIN_BUILTIN=[{key:'kmc_kashmir',name:'Kashmir Group Tour 2027'},{key:'kmc_kad',name:'Kashmir – Agra – Delhi Group Tour 2027'}];
 // The KMC packages as edited below (else the built-in two): one itinerary box each.
@@ -737,7 +747,7 @@ function mtnItinAdd(){(fly.itins=fly.itins||[]).push({key:'',name:'',title:'',sh
 function mtnItinDel(i){fly.itins.splice(i,1);mtnItinRedraw()}
 // "Show on top" off = no title; on with the box emptied = the package name.
 function mtnItinsBody(){return (fly.itins||[]).map(r=>({key:r.key||'',name:String(r.name||'').trim(),title:r.show?(String(r.title||'').trim()||String(r.name||'').trim()):'',text:String(r.text||'').trim()})).filter(r=>r.text&&(r.key||r.name)).slice(0,12)}
-function flySet(k,v){fly[k]=v;if(k==='style'){const o=$('flyOpts');if(o){o.style.opacity=v==='flyindo'?'1':'.55';o.style.display=v==='greeting'||v==='resorts_v1'||v==='airindia'||v==='mountaineers'?'none':''}const m=$('mtnOpts');if(m)m.style.display=v==='mountaineers'?'':'none';const g=$('greetOpts');if(g)g.style.display=v==='greeting'?'':'none';const r=$('rv1Opts');if(r)r.style.display=v==='resorts_v1'?'':'none';const a=$('airOpts');if(a)a.style.display=v==='airindia'?'':'none';if(v==='airindia'){airFormCheck(false);airReportLoad();airPartnersLoad();}const t=$('flyPreviewTitle');if(t)t.textContent='Preview · '+flyStyleLabel(v)}flyPreview()}
+function flySet(k,v){fly[k]=v;if(k==='style'){const o=$('flyOpts');if(o){o.style.opacity=v==='flyindo'?'1':'.55';o.style.display=v==='greeting'||v==='resorts_v1'||v==='airindia'||v==='mountaineers'||v==='b2b_leads'?'none':''}const bb=$('b2bOpts');if(bb)bb.style.display=v==='b2b_leads'?'':'none';const m=$('mtnOpts');if(m)m.style.display=v==='mountaineers'?'':'none';const g=$('greetOpts');if(g)g.style.display=v==='greeting'?'':'none';const r=$('rv1Opts');if(r)r.style.display=v==='resorts_v1'?'':'none';const a=$('airOpts');if(a)a.style.display=v==='airindia'?'':'none';if(v==='airindia'){airFormCheck(false);airReportLoad();airPartnersLoad();}const t=$('flyPreviewTitle');if(t)t.textContent='Preview · '+flyStyleLabel(v)}flyPreview()}
 // Same text as greetingOnlyText in the worker (flyindo-flow.js).
 function greetDefault(agency){return `Hello! 👋 Welcome to *${agency}*!\nWe're happy to help you plan your next trip. 🌍\n\nWhere would you like to travel today?\n\nOur travel consultant will reply to you shortly. 😊`}
 function flyRenderDests(){
@@ -784,6 +794,7 @@ function flyPreview(){
 <div style="text-align:center;margin:8px 0"><span class="badge ok">👤 Handed to your team · 🤫 bot silent</span></div>`;
     return;
   }
+  if(fly.style==='b2b_leads'){el.innerHTML=b2bPreviewHtml(agency);return}
   if(fly.style==='mountaineers'){
     const b=t=>`<div class="wmbubble in">${esc(t).replace(/\n/g,'<br>')}</div>`,o=t=>`<div class="wmbubble out">${esc(t)}</div>`,note=t=>`<div style="text-align:center;margin:8px 0"><span class="sub">${t}</span></div>`;
     el.innerHTML=o('Hi')+b('നമസ്കാരം Akshay! '+agency+'-ലേക്ക് സ്വാഗതം 🏔️\nഏത് പാക്കേജിനെക്കുറിച്ചാണ് അറിയേണ്ടത്?')+note('👆 the greeting from your bot prompt')
@@ -834,16 +845,110 @@ ${fly.ages?`<div class="wmbubble in">${fmt('🎂 Child 1 — how old is your chi
 <div class="wmbubble in">${fmt(`Thank you for sharing your travel details! 🎉\n\nHere is your booking request:\n\n📍 Destination: ${first}\n📅 Travel Date: Tue, 15 December 2026\n👨 Adults: 2\n👧 Children: 1${fly.ages?"\n🎂 Children's ages: 5 – 7 years":''}\n\nOur travel consultant will contact you shortly to discuss package details, pricing and booking confirmation.\n\nThank you for choosing *${agency}*! ❤️`)}</div>
 <div style="text-align:center;margin:8px 0"><span class="badge ok">👤 Handed to your team · 🔥 Hot lead</span></div>`;
 }
+// ── 🤝 B2B Leads (worker: b2b-leads-flow.js, lt_b2b) ──
+// Shown filled with what the bot uses now (your edits, else the built-in texts from
+// /live-travel/b2b-defaults). The worker saves only what differs from the built-in ones.
+const B2B_FALLBACK={welcome:"Hello! Welcome to {agency}'s B2B Travel Partnership Program. We help travel businesses with travel solutions and destination support. Please answer a few quick questions so our team can understand your business requirements.",
+  name_q:'May we know your full name?',phone_q:'Can we contact you on this WhatsApp number {phone}?',phone_yes:'✅ Yes, use this',phone_other:'📞 Another number',
+  phone_ask:'Please share your contact number (with country code).',phone_invalid:"That doesn't look like a valid phone number 🙏 Please send it again with the country code, e.g. +91 98765 43210.",
+  city_q:'Which city are you based in?',fallback:'Please choose one of the options above 👆',
+  done:'Thank you for sharing your business details with {agency}. Your information has been submitted successfully. Our B2B team will review your requirements and contact you shortly.',
+  handover:'Sure 👍 Our B2B team will contact you shortly 📞',ai:true,
+  questions:[{q:'What type of travel leads are you looking for?',options:['International Travel Leads','Domestic & International Travel Leads']},
+    {q:'How many years of experience do you have in the travel business?',options:['Less than 1 year','1–3 years','Above 3 years']},
+    {q:'How many travel leads do you need per month?',options:['50 leads','100 leads']},
+    {q:'What type of travel business do you represent?',options:['Travel Agency','Freelance Travel Consultant','Tour Operator']},
+    {q:'Which international destinations does your business currently offer?',options:['Asia','All International Destinations']},
+    {q:'What type of B2B support are you looking for from {agency}?',options:['Holiday Package Support','International Hotel & Flight Rates','Visa Assistance','Customized Tour Packages','Complete B2B Travel Solutions']},
+    {q:'When are you planning to start working with us?',options:[{text:'Immediately',priority:'high'},{text:'Within 15 Days',priority:'high'},{text:'Within 1 Month',priority:'medium'},{text:'Just Exploring',priority:'nurture'}]}]};
+const B2B_TEXTS=[['welcome','👋 Welcome message','{agency} becomes your agency name.',true],['name_q','👤 Ask full name','',false],
+  ['phone_q','📞 Confirm WhatsApp number','{phone} becomes their WhatsApp number.',false],['phone_yes','Button: use this number','Up to 20 characters.',false,20],['phone_other','Button: another number','Up to 20 characters.',false,20],
+  ['phone_ask','📞 Ask for another number','',false],['phone_invalid','⚠️ Invalid phone number','',false],['city_q','📍 Ask city','',false],
+  ['fallback','🔁 Reminder when the reply is not one of the options','',false],['done','✅ Thank-you message','Sent after the last question; then the chat goes to your team.',true],
+  ['handover','👤 Handover message','Sent when the customer asks for a person.',false]];
+const B2B_MAXQ=10,B2B_MAXO=10;
+const b2bOpt=o=>typeof o==='string'?{text:o,priority:''}:{text:String(o?.text||''),priority:String(o?.priority||'')};
+function b2bFrom(saved,def){
+  const s=saved&&typeof saved==='object'?saved:{},d=def||B2B_FALLBACK,out={};
+  for(const [k] of B2B_TEXTS)out[k]=String(s[k]||d[k]||'');
+  const qs=Array.isArray(s.questions)&&s.questions.length?s.questions:d.questions;
+  out.questions=qs.map(q=>({q:String(q.q||''),options:(q.options||[]).map(b2bOpt)}));
+  out.ai=s.ai!==false;
+  return out;
+}
+function b2bEditHtml(){
+  const b=fly.b2b;if(!b)return '';
+  const pr=(i,j,v)=>`<select title="Follow-up priority" onchange="b2bOptSet(${i},${j},'priority',this.value)" style="width:118px;border:1px solid var(--line);border-radius:8px;padding:8px"><option value="" ${!v?'selected':''}>No priority</option><option value="high" ${v==='high'?'selected':''}>🔥 High</option><option value="medium" ${v==='medium'?'selected':''}>Medium</option><option value="nurture" ${v==='nurture'?'selected':''}>Nurture</option></select>`;
+  const qs=b.questions.map((q,i)=>`<div class="wmitem" style="margin-top:10px">
+<div class="wmhead"><b style="min-width:28px">Q${i+1}</b><input class="wmtitle" maxlength="300" placeholder="Question" value="${esc(q.q)}" oninput="b2bQSet(${i},this.value)">
+<button type="button" class="btn sm" title="Move up" ${i?'':'disabled'} onclick="b2bQMove(${i},-1)">↑</button><button type="button" class="btn sm" title="Move down" ${i<b.questions.length-1?'':'disabled'} onclick="b2bQMove(${i},1)">↓</button><button type="button" class="btn sm danger" title="Remove question" ${b.questions.length>1?'':'disabled'} onclick="b2bQDel(${i})">✕</button></div>
+<div class="wmfields" style="padding-left:34px">${q.options.map((o,j)=>`<div class="wmhead" style="margin-bottom:6px"><span class="sub" style="min-width:16px">${j+1}.</span><input class="wmtitle" style="font-weight:500" maxlength="72" placeholder="Option" value="${esc(o.text)}" oninput="b2bOptSet(${i},${j},'text',this.value)">${pr(i,j,o.priority)}<button type="button" class="btn sm danger" title="Remove option" ${q.options.length>2?'':'disabled'} onclick="b2bOptDel(${i},${j})">✕</button></div>`).join('')}
+<button type="button" class="btn sm" ${q.options.length>=B2B_MAXO?'disabled':''} onclick="b2bOptAdd(${i})">＋ Option</button></div></div>`).join('');
+  return `<label class="wmtoggle" style="margin-top:8px"><input type="checkbox" ${b.ai?'checked':''} onchange="b2bSet('ai',this.checked)"> <b>🤖 AI answers questions</b> <span class="sub">— a typed question gets a short answer from your bot prompt and knowledge base, then the same question again</span></label>
+<details style="margin-top:10px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#FBFDFD"><summary style="cursor:pointer;font-weight:700">✏️ Messages</summary>
+<div class="formgrid" style="margin-top:10px">${B2B_TEXTS.map(([k,label,hint,wide,max])=>`<div class="field ${wide?'span4':'span2'}"><label>${esc(label)}</label>${wide?`<textarea rows="3" maxlength="1000" oninput="b2bSet('${k}',this.value)">${esc(b[k])}</textarea>`:`<input maxlength="${max||1000}" value="${esc(b[k])}" oninput="b2bSet('${k}',this.value)">`}${hint?`<span class="sub">${esc(hint)}</span>`:''}</div>`).join('')}</div></details>
+<h4 style="margin:14px 0 4px">❓ Questions <span class="badge ok">${b.questions.length} / ${B2B_MAXQ}</span></h4>
+<p class="sub">Asked one at a time, in this order. Up to 3 short options (20 characters) go as buttons; more, or longer ones, as a WhatsApp list. Each needs 2–${B2B_MAXO} options.</p>
+${qs}
+<div style="display:flex;gap:8px;margin-top:8px"><button type="button" class="btn sm" ${b.questions.length>=B2B_MAXQ?'disabled':''} onclick="b2bQAdd()">＋ Add question</button><button type="button" class="btn sm" onclick="b2bReset()">↺ Reset to the default questions &amp; messages</button></div>`;
+}
+function b2bRedraw(){const el=$('b2bEditBody');if(el)el.innerHTML=b2bEditHtml();flyPreview()}
+function b2bSet(k,v){fly.b2b[k]=v;flyPreview()}
+function b2bQSet(i,v){fly.b2b.questions[i].q=v;flyPreview()}
+function b2bOptSet(i,j,k,v){fly.b2b.questions[i].options[j][k]=v;flyPreview()}
+function b2bOptAdd(i){const o=fly.b2b.questions[i].options;if(o.length<B2B_MAXO){o.push({text:'',priority:''});b2bRedraw()}}
+function b2bOptDel(i,j){const o=fly.b2b.questions[i].options;if(o.length>2){o.splice(j,1);b2bRedraw()}}
+function b2bQAdd(){const q=fly.b2b.questions;if(q.length<B2B_MAXQ){q.push({q:'',options:[{text:'',priority:''},{text:'',priority:''}]});b2bRedraw()}}
+function b2bQDel(i){const q=fly.b2b.questions;if(q.length>1&&confirm(`Remove question ${i+1}?`)){q.splice(i,1);b2bRedraw()}}
+function b2bQMove(i,d){const q=fly.b2b.questions,j=i+d;if(j<0||j>=q.length)return;[q[i],q[j]]=[q[j],q[i]];b2bRedraw()}
+function b2bReset(){if(!confirm('Reset every B2B Leads message and question to the defaults? (Saved when you click Save.)'))return;fly.b2b=b2bFrom({},fly.b2bDef);b2bRedraw()}
+function b2bBody(){
+  const b=fly.b2b,out={ai:!!b.ai};
+  for(const [k] of B2B_TEXTS)out[k]=String(b[k]||'').trim();
+  out.questions=b.questions.map(q=>({q:String(q.q||'').trim(),options:q.options.map(o=>({text:String(o.text||'').trim(),priority:o.priority||''})).filter(o=>o.text)}));
+  return out;
+}
+function b2bCheck(){
+  const qs=b2bBody().questions;
+  for(const [i,q] of qs.entries()){
+    if(!q.q)return `Question ${i+1} needs its text.`;
+    if(q.options.length<2)return `Question ${i+1} needs at least 2 options.`;
+    const seen=new Set();for(const o of q.options){const k=o.text.toLowerCase();if(seen.has(k))return `Question ${i+1} has “${o.text}” twice.`;seen.add(k)}
+  }
+  return '';
+}
+function b2bPreviewHtml(agency){
+  const b=fly.b2b||b2bFrom({},B2B_FALLBACK),fill=t=>String(t||'').replace(/\{agency\}/gi,agency).replace(/\{phone\}/gi,'+91 98765 43210');
+  const fmt=t=>esc(fill(t)).replace(/\*([^*\n]+)\*/g,'<b>$1</b>').replace(/\n/g,'<br>');
+  const i=t=>`<div class="wmbubble in">${fmt(t)}</div>`,o=t=>`<div class="wmbubble out">${esc(t)}</div>`,note=t=>`<div style="text-align:center;margin:8px 0"><span class="sub">${t}</span></div>`;
+  const qs=b.questions.filter(q=>String(q.q||'').trim()),n=qs.length;
+  const qHtml=(q,k)=>{const opts=q.options.filter(x=>String(x.text||'').trim()),list=opts.length>3||opts.some(x=>x.text.length>20);
+    return `<div class="wmbubble in">${fmt(`*${k+1}/${n}.* ${q.q}`)}${list?`<div class="wmbtn">☰ Choose</div>`:opts.map(x=>`<div class="wmbtn">${esc(x.text)}</div>`).join('')}</div>`
+      +(list?`<div class="wmsheet" style="margin:6px 0 10px;border-radius:12px"><div class="wmsec">Question ${k+1}</div>${opts.map(x=>`<div class="wmrow"><div><b>${esc(x.text)}</b></div><i></i></div>`).join('')}</div>`:'')
+      +(opts[0]?o(opts[opts.length-1].text):'');};
+  const top=qs.map(q=>q.options.find(x=>x.priority==='high'||x.priority==='medium'||x.priority==='nurture')).find(Boolean);
+  return o('Hi')+i(b.welcome)+i(b.name_q)+o('Rahul Nair')
+    +`<div class="wmbubble in">${fmt(b.phone_q)}<div class="wmbtn">${esc(b.phone_yes)}</div><div class="wmbtn">${esc(b.phone_other)}</div></div>`+o(b.phone_yes)
+    +i(b.city_q)+o('Kochi')
+    +(qs[0]?qHtml(qs[0],0):'')
+    +(b.ai?o('What is the commission?')+i('Our B2B team will explain the commission on the call 😊\n\n'+(qs[1]?`*2/${n}.* ${qs[1].q}`:b.done))+note('🤖 answered from your bot prompt / knowledge base, then the question again'):'')
+    +(n>2?note(`… questions 2 – ${n-1} …`):'')
+    +(n>1?qHtml(qs[n-1],n-1):'')
+    +i(b.done)
+    +`<div style="text-align:center;margin:8px 0"><span class="badge ok">📋 Answers on the lead${top?' · 🔥 priority':''} · 👤 Handed to your team · 🤫 Bot silent</span></div>`;
+}
 async function saveChatStyle(){
   const btn=$('flySave'),msg=$('flyMsg');msg.textContent='';
   const dests=fly.dests.map(d=>({emoji:String(d.emoji||'').trim(),name:String(d.name||'').trim()})).filter(d=>d.name);
   if(fly.style==='flyindo'&&!dests.length){msg.textContent='Add at least one destination.';msg.style.color='var(--red)';return}
   if(fly.style==='airindia'&&String(fly.portal||'').trim()&&!/^https:\/\/\S+$/i.test(String(fly.portal).trim())){msg.textContent='The booking portal link must start with https://';msg.style.color='var(--red)';return}
   if(dests.length>10){msg.textContent='Up to 10 destinations.';msg.style.color='var(--red)';return}
+  const b2bErr=fly.style==='b2b_leads'?b2bCheck():'';
+  if(b2bErr){msg.textContent=b2bErr;msg.style.color='var(--red)';return}
   btn.disabled=true;
   try{
-    fareSettings=await api('/live-travel/travel-settings',{method:'PUT',body:JSON.stringify({lt_chat_style:fly.style,lt_flyindo_agency_name:fly.agency.trim(),lt_flyindo_child_ages:!!fly.ages,lt_flyindo_ai:!!fly.ai,lt_mtn_builtin_kb:!!fly.mtnKb,lt_mtn_itineraries:mtnItinsBody(),...(mtnKmcBody()?{lt_mtn_kmc:mtnKmcBody()}:{}),lt_flyindo_greeting_text:String(fly.greet||'').trim(),lt_airindia_portal_url:String(fly.portal||'').trim(),lt_airindia_bot_name:String(fly.bot||'').trim(),lt_airindia_handover_text:String(fly.handover||'').trim(),...(fly.x?airExtrasBody():{}),...(dests.length?{lt_flyindo_destinations:dests}:{})})});
-    msg.textContent=fly.style==='mountaineers'?'✓ Saved — customers now get the Mountaineers chat (Malayalam, one message per reply)':fly.style==='flyindo'?'✓ Saved — new WhatsApp messages now get the Flyindo booking flow':fly.style==='greeting'?'✓ Saved — new customers get the welcome, then the bot stays silent':fly.style==='resorts_v1'?'✓ Saved — customers now get the Resorts & Hotels flow':fly.style==='airindia'?'✓ Saved — customers now get the Airindia menu, booking form and checkout link':'✓ Saved — the bot answers as before';msg.style.color='var(--green)';
+    fareSettings=await api('/live-travel/travel-settings',{method:'PUT',body:JSON.stringify({lt_chat_style:fly.style,lt_flyindo_agency_name:fly.agency.trim(),lt_flyindo_child_ages:!!fly.ages,lt_flyindo_ai:!!fly.ai,lt_mtn_builtin_kb:!!fly.mtnKb,lt_mtn_itineraries:mtnItinsBody(),...(mtnKmcBody()?{lt_mtn_kmc:mtnKmcBody()}:{}),lt_flyindo_greeting_text:String(fly.greet||'').trim(),lt_airindia_portal_url:String(fly.portal||'').trim(),lt_airindia_bot_name:String(fly.bot||'').trim(),lt_airindia_handover_text:String(fly.handover||'').trim(),...(fly.b2b?{lt_b2b:b2bBody()}:{}),...(fly.x?airExtrasBody():{}),...(dests.length?{lt_flyindo_destinations:dests}:{})})});
+    msg.textContent=fly.style==='b2b_leads'?'✓ Saved — customers now get the B2B Leads questions; answers land on each lead':fly.style==='mountaineers'?'✓ Saved — customers now get the Mountaineers chat (Malayalam, one message per reply)':fly.style==='flyindo'?'✓ Saved — new WhatsApp messages now get the Flyindo booking flow':fly.style==='greeting'?'✓ Saved — new customers get the welcome, then the bot stays silent':fly.style==='resorts_v1'?'✓ Saved — customers now get the Resorts & Hotels flow':fly.style==='airindia'?'✓ Saved — customers now get the Airindia menu, booking form and checkout link':'✓ Saved — the bot answers as before';msg.style.color='var(--green)';
   }catch(e){msg.textContent='Error: '+e.message;msg.style.color='var(--red)'}
   finally{btn.disabled=false}
 }

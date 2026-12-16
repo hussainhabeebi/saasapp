@@ -521,3 +521,72 @@ test('Chat Style: Mountaineers 📄 — an itinerary saved without a title shows
   expect(saved.lt_mtn_itineraries.map(r => [r.key, r.title])).toEqual([['kmc_kashmir', '🏔️ കാശ്മീർ ഗ്രൂപ്പ് ടൂർ 2027'], ['kmc_kad', '']]);
   await page.locator('#mtnItins').screenshot({ path: process.env.MTN_TITLE_SHOT || 'test-results/mtn-titles.png' });
 });
+
+test('Chat Style: B2B Leads — default questions shown, edited (text, options, priority), previewed and saved', async ({ page }) => {
+  let saved = null;
+  await page.route('**/*', async (route) => {
+    const url = route.request().url();
+    if (url.startsWith('file://')) return route.continue();
+    if (url.endsWith('/live-travel/bootstrap')) return route.fulfill({ json: bootstrap });
+    if (url.endsWith('/live-travel/travel-settings')) {
+      if (route.request().method() === 'PUT') { saved = JSON.parse(route.request().postData() || '{}'); return route.fulfill({ json: { ...saved } }); }
+      return route.fulfill({ json: { lt_chat_style: '', lt_b2b: {} } });
+    }
+    // Defaults endpoint unavailable (older worker): the page's built-in copy is used.
+    return route.abort();
+  });
+  await page.goto(pageUrl);
+  await page.getByRole('button', { name: '⚙️ Travel Settings' }).click();
+  await page.getByRole('button', { name: '🧭 Chat Style' }).click();
+  await expect(page.locator('#b2bOpts')).toBeHidden();
+  await page.locator('input[name="flyStyle"][value="b2b_leads"]').check();
+  await expect(page.locator('#b2bOpts')).toBeVisible();
+  await expect(page.locator('#flyOpts')).toBeHidden();
+  await expect(page.locator('#mtnOpts')).toBeHidden();
+  await expect(page.locator('#airOpts')).toBeHidden();
+  await expect(page.locator('#flyPreviewTitle')).toHaveText('Preview · B2B Leads');
+  // The seven handover-plan questions, Q7's options tagged for follow-up priority.
+  const q = page.locator('#b2bEditBody .wmitem');
+  await expect(q).toHaveCount(7);
+  await expect(q.nth(0).locator('input.wmtitle').first()).toHaveValue('What type of travel leads are you looking for?');
+  await expect(q.nth(6).locator('select').first()).toHaveValue('high');
+  await expect(page.locator('#flyPreview')).toContainText('May we know your full name?');
+  await expect(page.locator('#flyPreview')).toContainText('1/7. What type of travel leads are you looking for?');
+
+  await page.locator('#b2bOpts input[placeholder="Leave empty to use your business name"]').fill('Tripeeto International');
+  await expect(page.locator('#flyPreview')).toContainText("Welcome to Tripeeto International's B2B Travel Partnership Program");
+  // Edit: a new question with three options, one tagged High; Q3 removed.
+  await page.locator('#b2bEditBody').getByRole('button', { name: '＋ Add question' }).click();
+  await expect(q).toHaveCount(8);
+  await q.nth(7).locator('input.wmtitle').first().fill('Do you have an IATA licence?');
+  await q.nth(7).locator('input[placeholder="Option"]').nth(0).fill('Yes');
+  await q.nth(7).locator('input[placeholder="Option"]').nth(1).fill('No');
+  await q.nth(7).getByRole('button', { name: '＋ Option' }).click();
+  await q.nth(7).locator('input[placeholder="Option"]').nth(2).fill('Applying');
+  await q.nth(7).locator('select').nth(0).selectOption('high');
+  page.once('dialog', d => d.accept());
+  await q.nth(2).getByRole('button', { name: '✕' }).first().click();
+  await expect(q).toHaveCount(7);
+  await expect(page.locator('#flyPreview')).toContainText('7/7. Do you have an IATA licence?');
+  await page.locator('#b2bOpts summary', { hasText: '✏️ Messages' }).click();
+  await page.locator('#b2bOpts textarea').last().fill('Thanks {agency}! We will call you.');
+  await expect(page.locator('#flyPreview')).toContainText('Thanks Tripeeto International! We will call you.');
+
+  await page.getByRole('button', { name: /^Save/ }).first().click();
+  await expect.poll(() => saved?.lt_chat_style).toBe('b2b_leads');
+  expect(saved.lt_flyindo_agency_name).toBe('Tripeeto International');
+  expect(saved.lt_b2b.ai).toBe(true);
+  expect(saved.lt_b2b.done).toBe('Thanks {agency}! We will call you.');
+  expect(saved.lt_b2b.questions).toHaveLength(7);
+  expect(saved.lt_b2b.questions.map(x => x.q)).not.toContain('How many travel leads do you need per month?');
+  expect(saved.lt_b2b.questions[6]).toEqual({ q: 'Do you have an IATA licence?', options: [{ text: 'Yes', priority: 'high' }, { text: 'No', priority: '' }, { text: 'Applying', priority: '' }] });
+  await expect(page.locator('#flyMsg')).toContainText('B2B Leads');
+  await page.locator('#flyPreview').screenshot({ path: process.env.B2B_SHOT || 'test-results/b2b-preview.png' });
+
+  // A question left with one option is not saved.
+  await q.nth(0).locator('input[placeholder="Option"]').nth(1).fill('');
+  saved = null;
+  await page.getByRole('button', { name: /^Save/ }).first().click();
+  await expect(page.locator('#flyMsg')).toHaveText('Question 1 needs at least 2 options.');
+  expect(saved).toBeNull();
+});
