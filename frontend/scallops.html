@@ -93,6 +93,10 @@ nav.side .grp-b{display:flex;flex-direction:column;gap:3px}
 #frames{position:relative;height:100%}
 #frames iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:none;background:var(--bg)}
 #frames iframe.on{display:block}
+#frames.ibar iframe[data-key="chats"]{top:46px;height:calc(100% - 46px)}
+.inboxbar{position:absolute;top:0;left:0;right:0;height:46px;display:flex;align-items:center;gap:8px;padding:0 14px;background:var(--card,#fff);border-bottom:1px solid var(--line);z-index:2;overflow-x:auto;white-space:nowrap}
+.inboxbar.hidden{display:none}
+.inboxbar .ib-n{font-weight:600;font-size:13px;margin-right:auto;overflow:hidden;text-overflow:ellipsis}
 
 /* page head (icon tile + title + filters) */
 .phead{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;box-shadow:var(--shadow)}
@@ -135,6 +139,39 @@ nav.side .grp-b{display:flex;flex-direction:column;gap:3px}
 .imp-prev{max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:10px}
 .imp-prev table{font-size:12px}.imp-prev td,.imp-prev th{padding:6px 8px}
 .modal.wide{width:min(860px,100%)}
+/* 🧮 Quotation calculation */
+.calc .toggle button{min-width:44px;padding:7px 12px}
+.calc .g4{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+@media(max-width:700px){.calc .g4{grid-template-columns:1fr 1fr}}
+.charges{display:flex;flex-direction:column;gap:6px}
+.chg{display:grid;grid-template-columns:1fr 110px 150px auto;gap:6px;align-items:center}
+@media(max-width:600px){.chg{grid-template-columns:1fr 90px}}
+.calcsum{margin-top:6px;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.calcsum .cl{display:flex;justify-content:space-between;gap:10px;padding:8px 12px;font-size:13px;border-top:1px solid var(--line)}
+.calcsum .cl:first-child{border-top:0}
+.calcsum .cl.discount b{color:#B42318}.calcsum .cl.tax{color:var(--muted)}
+.calcsum .cl.total{background:var(--accent-soft);font-size:15px}.calcsum .cl.total b{color:var(--accent-ink)}
+.calcsum .cl.per{font-size:12px;color:var(--muted)}
+/* 📤 Send documents */
+.dstep{border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:12px;background:#fff}
+.dstep-h{display:flex;align-items:center;gap:8px;font-weight:700;font-size:13.5px;margin-bottom:10px}
+.dstep-h .n{width:22px;height:22px;border-radius:50%;background:var(--accent);color:#fff;font-size:12px;display:inline-flex;align-items:center;justify-content:center}
+.dkinds{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px}
+.dkind{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;border:1.5px solid var(--line2);background:#fff;border-radius:12px;padding:10px 12px;cursor:pointer;font:inherit;color:var(--ink)}
+.dkind .i{font-size:20px}
+.dkind:hover:not([disabled]){border-color:var(--accent)}
+.dkind.on{border-color:var(--accent);background:#EEF5FF;box-shadow:inset 0 0 0 1px var(--accent)}
+.dkind.on::after{content:'✓';position:absolute;top:8px;right:10px;color:var(--accent);font-weight:800}
+.dkind[disabled]{opacity:.5;cursor:not-allowed}
+.dkind.file input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.dfiles{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.dfile{background:var(--slate-bg);border-radius:16px;padding:4px 6px 4px 10px;font-size:12.5px;display:inline-flex;gap:6px;align-items:center}
+.dfile button{border:0;background:transparent;cursor:pointer;color:var(--muted)}
+.dquote{margin-top:10px;padding:10px 12px;border-radius:12px;background:#F8FAFD;border:1px dashed var(--line2)}
+.dquote .g3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+@media(max-width:640px){.dquote .g3{grid-template-columns:1fr}}
+.dres{padding:10px 12px;border-radius:10px;margin-bottom:8px;font-size:13.5px}
+.dres.ok{background:#EAF8EF;color:#14532D}.dres.bad{background:#FDECEC;color:#8B1C1C}
 .field .stepper-num{align-self:flex-start}
 .field .stepper-num input{border:none;width:52px;padding:0;box-shadow:none}
 a.btn{text-decoration:none}
@@ -224,6 +261,19 @@ td.num,th.num{text-align:right}
 .toggle button{min-width:76px;border:1.5px solid var(--line2);background:#fff;border-radius:20px;padding:7px 18px;font-weight:700;font-size:13px}
 .toggle button.on{background:var(--accent-ink);border-color:var(--accent-ink);color:#fff}
 .opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
+.opts.two{grid-template-columns:1fr 1fr}
+@media(max-width:640px){.opts.two{grid-template-columns:1fr}}
+.opt.cat{padding:18px}.opt.cat b{font-size:16px}.opt.cat .oi{font-size:30px}
+.pkgs{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;max-height:340px;overflow:auto;padding:2px}
+.pkgc{position:relative;border:1.5px solid var(--line2);background:#fff;border-radius:12px;padding:10px 12px;text-align:left;display:flex;flex-direction:column;gap:3px;cursor:pointer;font:inherit;color:var(--ink)}
+.pkgc span{font-size:12px;color:var(--muted)}.pkgc .pr{color:var(--accent-ink);font-weight:700;font-size:13px}
+.pkgc:hover{border-color:var(--accent)}.pkgc.on{border-color:var(--accent);background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--accent)}
+.pkgc.on::after{content:'✓';position:absolute;top:8px;right:10px;color:var(--accent);font-weight:800}
+.resbox{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
+.resgrp{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fff}
+.resh{font-weight:700;font-size:13px;margin-bottom:6px}
+.resrow{display:grid;grid-template-columns:auto 1fr auto auto;gap:8px;align-items:center;padding:5px 0;border-top:1px dashed var(--line);font-size:13px;cursor:pointer}
+.resrow:first-of-type{border-top:0}.resrow input{width:auto}
 .opt{position:relative;border:2px solid var(--line);background:#fff;border-radius:14px;padding:14px;text-align:left;display:flex;flex-direction:column;gap:5px;transition:.12s}
 .opt:hover{border-color:#9DBCE6}
 .opt .oi{font-size:24px}
@@ -356,7 +406,7 @@ td.num,th.num{text-align:right}
 .modal-h{padding:16px 18px 4px;display:flex;align-items:center;justify-content:space-between}
 .modal-h h3{font-size:16px;font-weight:800}
 .modal-b{padding:10px 18px;display:flex;flex-direction:column;gap:12px}
-.modal-f{padding:12px 18px 16px;display:flex;justify-content:flex-end;gap:8px}
+.modal-f{padding:12px 18px 16px;display:flex;justify-content:flex-end;gap:8px;position:sticky;bottom:0;background:#fff;border-top:1px solid var(--line);border-radius:0 0 16px 16px}
 .xbtn{border:none;background:var(--slate-bg);width:32px;height:32px;border-radius:9px;font-size:15px}
 #toasts{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:90;display:flex;flex-direction:column;gap:8px;align-items:center}
 .toast{background:var(--navy);color:#fff;padding:10px 16px;border-radius:12px;font-size:13px;box-shadow:var(--shadow-lg);max-width:90vw}
@@ -571,6 +621,15 @@ nav.bottom{display:none}
             </div>
           </div>
           <div class="card">
+            <div class="card-h"><h3>🔀 Telecaller auto-assignment</h3><span class="sub">Every new enquiry gets a responsible telecaller</span></div>
+            <div class="g2">
+              <div class="field"><label>New enquiries and leads go to</label><select id="sTcAssign"><option value="least">The available telecaller with the fewest open enquiries</option><option value="round">Each available telecaller in turn</option><option value="none">Nobody — an admin assigns them</option></select>
+                <span class="hint">WhatsApp and website leads are shared in turn the moment they arrive, even when nobody has this page open. Enquiries a telecaller captures stay with them.</span></div>
+              <div class="field"><label>Leads waiting without a telecaller</label><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span id="sUnassigned" class="muted small">—</span><button class="btn sm" id="btnAssignNow">🔀 Assign them now</button></div>
+                <span class="hint">Tick <b>Takes new leads</b> above for the telecallers who are working; untick anyone on leave.</span></div>
+            </div>
+          </div>
+          <div class="card">
             <div class="card-h"><h3>🏝️ Destination lists</h3><span class="sub">One per line — shown as quick picks to the telecallers</span></div>
             <div class="g4">
               <div class="field"><label>Islands</label><textarea id="sIslands" rows="8"></textarea></div>
@@ -584,12 +643,18 @@ nav.bottom{display:none}
             </div>
           </div>
           <div class="card">
-            <div class="card-h"><h3>🔗 Links the telecallers share</h3><span class="sub">Added to the WhatsApp message when a telecaller shares them</span></div>
+            <div class="card-h"><h3>📚 Resources for Basic Enquiries</h3><span class="sub">B2B rate sheets, brochures and itineraries the telecallers view, pick and send — a PDF link (Google Drive "Anyone with the link") is sent as the file itself</span></div>
+            <div id="sRes"></div>
+            <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" data-addres="rates">+ 💼 B2B rate sheet</button><button class="btn sm" data-addres="brochure">+ 📘 Brochure</button><button class="btn sm" data-addres="itin">+ 🗺️ Itinerary</button></div>
+          </div>
+          <div class="card">
+            <div class="card-h"><h3>🧮 Quotation calculation</h3><span class="sub">Defaults for the Quotation Calculation tab</span></div>
             <div class="g3">
-              <div class="field"><label>B2B rate sheet link</label><input id="sLinkRates" placeholder="https://…"></div>
-              <div class="field"><label>Brochure link</label><input id="sLinkBrochure" placeholder="https://…"></div>
-              <div class="field"><label>Itinerary link</label><input id="sLinkItin" placeholder="https://…"></div>
+              <div class="field"><label>Tax (GST) %</label><input id="sTax" type="number" min="0" max="40" step="0.5" placeholder="5"></div>
+              <div class="field"><label>Child price, % of the adult price</label><input id="sChildPct" type="number" min="0" max="100" placeholder="50"></div>
+              <div class="field"><label>Quotation valid for (days)</label><input id="sValidDays" type="number" min="1" max="90" placeholder="7"></div>
             </div>
+            <div class="field" style="margin-top:10px"><label>Common extra charges <span class="hint">(one per line: name, amount, "per person" or "total")</span></label><textarea id="sCharges" rows="4" placeholder="Ferry tickets, 1500, per person&#10;Entry permit, 400, per person&#10;Airport transfer, 1200, total"></textarea></div>
           </div>
           <div class="card" id="fastCard">
             <div class="card-h"><h3>⚡ Fast loading (Fast Leads)</h3><span class="sub" id="fastStatus">Checking…</span></div>
@@ -622,6 +687,6 @@ nav.bottom{display:none}
 <div id="toasts"></div>
 
 <script src="dashboard-skins.js?v=2"></script>
-<script src="scallops.js?v=2"></script>
+<script src="scallops.js?v=4"></script>
 </body>
 </html>

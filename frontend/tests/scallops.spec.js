@@ -34,9 +34,9 @@ const LEADS = () => [
     ScEnquiries: JSON.stringify([quoteEnq({ id: 'q2', islands: ['Bangaram'], nights: 4, adults: 4, status: 'in_progress', qAssignee: QT })]) },
   { Id: 27, Name: 'Walk-in WhatsApp', Phone: '919800000027', Owner: '', Date: now, Stage: 'new', CreatedVia: 'whatsapp' },
 ];
-const COLS = ['Id', 'Name', 'Phone', 'Owner', 'SharedWith', 'InboxId', 'Date', 'Stage', 'Destination', 'CreatedVia', 'ScEnquiries', 'ScCustomer', 'ScAudit', 'UpdatedAt'];
+const COLS = ['Id', 'Name', 'Phone', 'Owner', 'SharedWith', 'InboxId', 'Date', 'Stage', 'Destination', 'CreatedVia', 'ScEnquiries', 'ScCustomer', 'ScAudit', 'UpdatedAt', 'ServiceCategory'];
 
-async function boot(page, { me = OWNER, clientExtra = {}, hash = '' } = {}) {
+async function boot(page, { me = OWNER, clientExtra = {}, hash = '', docsReply = { json: {} } } = {}) {
   const calls = [];
   const leads = LEADS();
   const cols = new Set(COLS);
@@ -46,8 +46,13 @@ async function boot(page, { me = OWNER, clientExtra = {}, hash = '' } = {}) {
     if (url.startsWith('file://')) return route.continue();
     if (!url.startsWith(WORKER)) return route.abort();
     const p = url.slice(WORKER.length);
-    const body = req.postData() ? JSON.parse(req.postData()) : null;
-    calls.push({ m, p, body });
+    let body = null; try { body = req.postData() ? JSON.parse(req.postData()) : null; } catch (e) { body = null; }
+    calls.push({ m, p, body, raw: p.startsWith('/lead-docs/send') ? req.postDataBuffer()?.toString('latin1') : undefined });
+    if (p === '/lead-docs/packages') return route.fulfill({ json: { packages: [
+      { id: '7', name: 'Agatti Island 3N', nights: 3, price: 24000, currency: 'INR', brochure: true },
+      { id: '8', name: 'Bangaram Escape 4N', nights: 4, price: 0, currency: 'INR', brochure: false }],
+      email: { ready: true, from: 'sales@scallops.example' } } });
+    if (p === '/lead-docs/send') return route.fulfill(docsReply);
     if (p === '/session/me') return route.fulfill({ json: { client_id: '9', client: client(clientExtra), email: me } });
     if (p.startsWith('/travel-crm/numbers')) return route.fulfill({ json: { ok: true, numbers: [] } });
     if (p.startsWith('/channels/inbox-assignments')) return route.fulfill({ json: { ok: true, assignments: [] } });
@@ -90,23 +95,33 @@ test('telecaller: B2B rates + brochure are shared and saved — no quotation fie
   await page.fill('#wiz input[data-w="cust.name"]', 'Priya Nair');
   await page.fill('#wiz input[data-w="cust.agency"]', 'Dream Travels');
   await page.click('#wiz .chip[data-v="Phone Call"]');
+  await page.fill('#wiz input[data-w="cust.email"]', 'priya@dream');
+  await page.click('#wiz [data-wnext]');
+  await expect(page.locator('#wiz .field.err input[data-w="cust.email"]')).toHaveCount(1);   // not a valid address
+  await page.fill('#wiz input[data-w="cust.email"]', 'priya@dream.example');
+  await expect(page.locator('#wiz')).toContainText('Telecaller: Riya Tele — you');
   await page.click('#wiz [data-wnext]');
   await expect(page.locator('.custbar')).toContainText('Dream Travels');
-  // Step 2: what they want.
+  await expect(page.locator('.custbar')).toContainText('priya@dream.example');
+  // Step 2: enquiry type, then what they want.
+  await page.click('#wiz [data-wnext]');
+  await expect(page.locator('#wiz')).toContainText('Choose Package Enquiry or Basic Enquiry');
+  await page.click('#wiz [data-cat="basic"]');
   await page.click('#wiz [data-ask="b2b_rates"]');
   await page.click('#wiz [data-ask="brochure"]');
   await page.click('#wiz [data-wnext]');
   // Step 3: share & status — none of the quotation fields.
-  await expect(page.locator('#wiz')).toContainText('Share & update status');
+  await expect(page.locator('#wiz')).toContainText('Resources & status');
   await expect(page.locator('#wiz')).not.toContainText('Preferred island');
   await expect(page.locator('#wiz')).not.toContainText('Meal plan');
   await page.click('#wiz [data-wsave]');
-  await expect(page.locator('#wiz')).toContainText('saved');
+  await expect(page.locator('#wiz .done-box')).toContainText('saved');
+  await expect(page.locator('#wiz .done-box')).toContainText('Telecaller: Riya Tele');
   const row = leads.find(l => l.Id === 99);
   expect(row.Owner).toBe(TC);
-  expect(JSON.parse(row.ScCustomer)).toMatchObject({ type: 'B2B', agency: 'Dream Travels', source: 'Phone Call' });
+  expect(JSON.parse(row.ScCustomer)).toMatchObject({ type: 'B2B', agency: 'Dream Travels', source: 'Phone Call', email: 'priya@dream.example' });
   const e = enqOf(row)[0];
-  expect(e).toMatchObject({ kind: 'info', status: 'shared', asks: ['b2b_rates', 'brochure'], shared: ['b2b_rates', 'brochure'] });
+  expect(e).toMatchObject({ kind: 'info', cat: 'basic', status: 'shared', asks: ['b2b_rates', 'brochure'], shared: ['b2b_rates', 'brochure'] });
   expect(e.qAssignee).toBeUndefined();
 });
 
@@ -119,9 +134,13 @@ test('telecaller: a quotation opens the travel fields and goes to the Quotation 
   await page.fill('#wiz input[data-w="cust.name"]', 'John Dsouza');
   await page.click('#wiz .chip[data-v="WhatsApp"]');
   await page.click('#wiz [data-wnext]');
-  await page.click('#wiz [data-ask="quote"]');
+  await page.click('#wiz [data-cat="package"]');
+  await page.click('#wiz [data-wnext]');
+  await expect(page.locator('#wiz .field.err')).toContainText('Which package');
+  await page.click('#wiz [data-pkg="7"]');
   await page.click('#wiz [data-wnext]');
   await expect(page.locator('#wiz')).toContainText('Travel requirements');
+  await expect(page.locator('#wiz')).toContainText('Package: Agatti Island 3N · 3 nights · INR 24,000 per person');
   // Children's ages appear only when there are children.
   await expect(page.locator('#wiz input[data-w="req.childAges"]')).toHaveCount(0);
   await page.locator('#wiz input[data-w="req.children"]').locator('..').locator('[data-inc="1"]').click();
@@ -140,8 +159,9 @@ test('telecaller: a quotation opens the travel fields and goes to the Quotation 
   await expect(page.locator('#wiz')).toContainText('sent to the Quotation Team');
   const row = leads.find(l => l.Id === 99);
   const e = enqOf(row)[0];
-  expect(e).toMatchObject({ kind: 'quotation', status: 'pending', islands: ['Kavaratti'], resort: '4 Star', nights: 3, children: 1, childAges: '6', meal: 'Half Board (MAP)', qAssignee: QT, travelDate: '2027-01-10' });
+  expect(e).toMatchObject({ kind: 'quotation', cat: 'package', pkgId: '7', pkgName: 'Agatti Island 3N', pkgPrice: 24000, status: 'pending', islands: ['Kavaratti'], resort: '4 Star', nights: 3, children: 1, childAges: '6', meal: 'Half Board (MAP)', qAssignee: QT, travelDate: '2027-01-10' });
   expect(row.SharedWith).toContain(QT);
+  expect(row.ServiceCategory).toBe('Package');                 // the dashboard's lead category
   // The telecaller sees the status, read-only.
   await page.click('#sideNav [data-page="enquiries"]');
   await page.click('#enqBody tr:has-text("John Dsouza")');
@@ -250,4 +270,191 @@ test('admin: tick customers and assign them to a telecaller; reassign one from i
   await expect.poll(() => leads.find(l => l.Id === 27).Owner).toBe('');
   expect(leads.find(l => l.Id === 27).ScEnquiries).toBeUndefined();
   expect(JSON.parse(leads.find(l => l.Id === 27).ScAudit)[0].detail).toContain('Riya Tele → Unassigned');
+});
+
+test('quotation team: sends the quotation + itinerary by email and WhatsApp; the enquiry is marked Sent', async ({ page }) => {
+  const docsReply = { json: { ok: true, docs: [{ kind: 'itinerary', name: 'Agatti-Island-3N-Itinerary.pdf' }, { kind: 'quotation', name: 'Quotation-Q-SCQ1025.pdf' }],
+    links: [], skipped: [], email: { ok: true, to: 'anita@example.com' }, whatsapp: { ok: true, sent: 3, via: 'chat' } } };
+  const { leads, calls } = await boot(page, { me: QT, docsReply });
+  await page.click('#qBody tr:has-text("Anita Sharma") .view-btn');
+  await page.click('#qDetail [data-act="senddocs"]');
+  const m = page.locator('#modalRoot');
+  await expect(m).toContainText('Send documents — Anita Sharma');
+  await expect(m.locator('[data-doc]')).toHaveCount(0);          // documents open once a package is chosen
+  await m.locator('#docPkg').selectOption('7');
+  await expect(m.locator('[data-doc="quotation"]')).toHaveClass(/on/);
+  await m.locator('[data-doc="itinerary"]').click();
+  await expect(m.locator('#docGo')).toBeDisabled();             // no amount yet
+  await m.locator('[data-q="amount"]').fill('85000');
+  await expect(m.locator('[data-via="email"]')).toHaveClass(/on/);
+  await expect(m.locator('[data-via="whatsapp"]')).toHaveClass(/on/);
+  await expect(m.locator('#docEmail')).toHaveValue('anita@example.com');
+  await m.locator('#docGo').click();
+  await expect(m).toContainText('Email — sent to anita@example.com');
+  await expect(m).toContainText('WhatsApp — sent (3 messages)');
+  await expect(m).toContainText('quotation marked Sent today');
+  const raw = calls.find(c => c.p === '/lead-docs/send').raw;
+  for (const want of ['name="lead_id"\r\n\r\n25', 'name="package_id"\r\n\r\n7', 'name="via"\r\n\r\nwhatsapp,email', '"amount":"85000"'])
+    expect(raw).toContain(want);
+  expect(raw).toMatch(/name="docs"\r\n\r\n(quotation,itinerary|itinerary,quotation)/);
+  await expect.poll(() => enqOf(leads[0])[0].status).toBe('sent');
+  const e = enqOf(leads[0])[0];
+  expect(e).toMatchObject({ qSentAt: today, qAmount: 85000, qRef: 'Q-SCQ1025', qAssignee: QT });
+  expect(e.docsSent[0]).toMatchObject({ pkgName: 'Agatti Island 3N', via: ['Email', 'WhatsApp'], email: 'anita@example.com', by: QT });
+  expect(JSON.parse(leads[0].ScAudit)[0].detail).toContain('📤 Itinerary, Quotation (Agatti Island 3N) sent by Email & WhatsApp');
+  await m.getByRole('button', { name: 'Done' }).click();
+  await expect(m.locator('.modal')).toHaveCount(0);
+  await expect(page.locator('#qDetail')).toContainText('Documents sent');
+});
+
+test('telecaller: no quotation option, brochure only when the package has one; a failed send is not recorded', async ({ page }) => {
+  const docsReply = { status: 502, json: { ok: false, docs: [{ kind: 'itinerary', name: 'x.pdf' }], links: [], skipped: [],
+    whatsapp: { ok: false, sent: 0, error: "Customer's 24-hour window has closed" } } };
+  const { leads } = await boot(page, { me: TC, docsReply });
+  await page.click('#sideNav [data-page="enquiries"]');
+  await page.click('#enqBody tr:has-text("Anita Sharma") td:nth-child(3)');
+  await page.click('#drawer [data-act="senddocs"]');
+  const m = page.locator('#modalRoot');
+  await m.locator('#docPkg').selectOption('8');
+  await expect(m.locator('[data-doc="quotation"]')).toHaveCount(0);
+  await expect(m.locator('[data-doc="brochure"]')).toBeDisabled();
+  await m.locator('[data-doc="itinerary"]').click();
+  await m.locator('[data-via="email"]').click();                 // WhatsApp only
+  await m.locator('#docGo').click();
+  await expect(m).toContainText("WhatsApp — not sent: Customer's 24-hour window has closed");
+  await expect(m.locator('#docRetry')).toBeVisible();
+  expect(enqOf(leads[0])[0].docsSent).toBeUndefined();
+  expect(enqOf(leads[0])[0].status).toBe('pending');
+});
+
+test('quotation team: Quotation Calculation tab — package price, charges, discount, tax → saved and sent with the breakdown', async ({ page }) => {
+  const docsReply = { json: { ok: true, docs: [{ kind: 'quotation', name: 'Quotation.pdf' }], links: [], skipped: [], whatsapp: { ok: true, sent: 2, via: 'chat' } } };
+  const { leads, calls } = await boot(page, { me: QT, docsReply });
+  await page.click('#qBody tr:has-text("Anita Sharma") .view-btn');
+  await page.click('#qDetail [data-edtab="calc"]');
+  const box = page.locator('#calcBox');
+  await box.locator('[data-c="pkgId"]').selectOption('7');
+  await expect(box.locator('[data-c="adultPrice"]')).toHaveValue('24000');
+  await box.locator('[data-addch="Ferry tickets"]').click();
+  await box.locator('[data-ch="0"][data-k="amount"]').fill('1500');
+  await box.locator('[data-c="disc"]').fill('10');
+  // 2 × 24000 + ferry 1500 × 2 = 51000; −10% = 45900; +5% GST = 48195
+  await expect(box.locator('.calcsum .cl.total')).toContainText('48,195');
+  await expect(box.locator('.calcsum')).toContainText('Discount 10%');
+  await box.locator('[data-calc="save"]').click();
+  await expect.poll(() => enqOf(leads[0])[0].calc?.total).toBe(48195);
+  expect(enqOf(leads[0])[0].qAmount).toBe(48195);
+  expect(JSON.parse(leads[0].ScAudit)[0].detail).toContain('Quotation');
+  // Send → the send-documents modal opens on the package with the calculated total and breakdown.
+  await page.click('#qDetail [data-edtab="calc"]');
+  await page.locator('#calcBox [data-calc="send"]').click();
+  const m = page.locator('#modalRoot');
+  await expect(m.locator('#docPkg')).toHaveValue('7');
+  await expect(m.locator('[data-q="amount"]')).toHaveValue('48195');
+  await expect(m).toContainText('price breakdown from the Quotation Calculation tab');
+  await m.locator('[data-via="email"]').click();
+  await m.locator('#docGo').click();
+  await expect(m).toContainText('WhatsApp — sent (2 messages)');
+  const raw = calls.find(c => c.p === '/lead-docs/send').raw;
+  expect(raw).toContain('"lines":[');
+  expect(raw).toContain('Ferry tickets');
+  await expect.poll(() => enqOf(leads[0])[0].status).toBe('sent');
+});
+
+test('telecaller: Send message by WhatsApp and Email — logged on the enquiry', async ({ page }) => {
+  const docsReply = { json: { ok: true, docs: [], links: [], skipped: [], email: { ok: true, to: 'anita@example.com' }, whatsapp: { ok: true, sent: 1, via: 'chat' } } };
+  const { leads, calls } = await boot(page, { me: TC, docsReply });
+  await page.click('#sideNav [data-page="enquiries"]');
+  await page.click('#enqBody tr:has-text("Anita Sharma") td:nth-child(3)');
+  await page.click('#drawer [data-act="sendmsg"]');
+  const m = page.locator('#modalRoot');
+  await expect(m).toContainText('Send message — Anita Sharma');
+  await expect(m.locator('[data-mvia="whatsapp"]')).toHaveClass(/on/);
+  await expect(m.locator('#msgGo')).toBeDisabled();
+  await m.locator('[data-mvia="email"]').click();
+  await expect(m.locator('#msgEmail')).toHaveValue('anita@example.com');
+  await m.locator('[data-mtpl="0"]').click();
+  await expect(m.locator('#msgText')).toHaveValue(/Hi Anita, just following up/);
+  await m.locator('#msgGo').click();
+  await expect(m).toContainText('WhatsApp — sent');
+  await expect(m).toContainText('Email — sent to anita@example.com');
+  await expect(m).toContainText('Recorded on the enquiry');
+  const raw = calls.find(c => c.p === '/lead-docs/send').raw;
+  for (const want of ['name="mode"\r\n\r\nmessage', 'name="via"\r\n\r\nwhatsapp,email', 'name="email"\r\n\r\nanita@example.com', 'Hi Anita, just following up'])
+    expect(raw).toContain(want);
+  await expect.poll(() => enqOf(leads[0])[0].msgsSent?.length).toBe(1);
+  expect(enqOf(leads[0])[0].msgsSent[0]).toMatchObject({ via: ['Email', 'WhatsApp'], by: TC });
+  expect(JSON.parse(leads[0].ScAudit)[0].detail).toContain('Message sent by Email & WhatsApp');
+});
+
+test('WhatsApp Inbox: the open conversation gets Send documents / Send message / Enquiry actions', async ({ page }) => {
+  await boot(page, { me: QT, hash: '#inbox' });
+  const fr = page.locator('#frames iframe[data-key="chats"]');
+  await expect(fr).toHaveCount(1);
+  await expect(page.locator('#inboxBar')).toBeHidden();
+  const child = page.frames().find(f => f.url().includes('chats.html'));
+  await child.evaluate(() => window.parent.postMessage({ source: 'lv-chats', type: 'thread', leadId: 25 }, '*'));
+  const bar = page.locator('#inboxBar');
+  await expect(bar).toContainText('Anita Sharma');
+  await expect(page.locator('#frames')).toHaveClass(/ibar/);
+  await bar.locator('[data-ib="msg"]').click();
+  await expect(page.locator('#modalRoot')).toContainText('Send message — Anita Sharma');
+  await page.locator('#modalRoot [data-close]').first().click();
+  await bar.locator('[data-ib="docs"]').click();
+  await expect(page.locator('#modalRoot')).toContainText('Send documents — Anita Sharma');
+  await page.locator('#modalRoot [data-close]').first().click();
+  await child.evaluate(() => window.parent.postMessage({ source: 'lv-chats', type: 'thread', leadId: null }, '*'));
+  await expect(bar).toBeHidden();
+  await expect(page.locator('#frames')).not.toHaveClass(/ibar/);
+});
+
+test('admin settings: auto-assignment pool → Lead Routing, assign waiting leads now, resources library', async ({ page }) => {
+  const { leads, calls } = await boot(page);
+  await page.click('#sideNav [data-page="settings"]');
+  await expect(page.locator('#sUnassigned')).toContainText('1 lead without a telecaller');
+  page.once('dialog', d => d.accept());
+  await page.click('#btnAssignNow');
+  await expect.poll(() => leads.find(l => l.Id === 27).Owner).toBe(TC);
+  await page.selectOption('#sTcAssign', 'round');
+  await page.click('[data-addres="rates"]');
+  await page.locator('#sRes [data-k="name"]').last().fill('B2B rates 2027');
+  await page.locator('#sRes [data-k="url"]').last().fill('https://example.com/rates.pdf');
+  await page.fill('#sCharges', 'Ferry tickets, 1500, per person\nAirport transfer, 1200, total');
+  await page.click('#btnSaveSettings');
+  await expect.poll(() => calls.some(c => c.m === 'PATCH' && c.body?.lead_routing)).toBe(true);
+  const cfgPatch = calls.find(c => c.m === 'PATCH' && c.body?.scallops_config);
+  const cfg = JSON.parse(cfgPatch.body.scallops_config);
+  expect(cfg).toMatchObject({ tcAssign: 'round', tcAway: [], links: { rates: 'https://example.com/rates.pdf' } });
+  expect(cfg.resources[0]).toMatchObject({ kind: 'rates', name: 'B2B rates 2027' });
+  expect(cfg.charges).toEqual([{ label: 'Ferry tickets', amount: 1500, per: 'person' }, { label: 'Airport transfer', amount: 1200, per: 'total' }]);
+  const routing = JSON.parse(calls.find(c => c.m === 'PATCH' && c.body?.lead_routing).body.lead_routing);
+  expect(routing).toMatchObject({ enabled: true, scallops: true, rules: { [TC]: { inPool: true }, [QT]: { inPool: false } } });
+  expect(routing.modes).toContain('roundrobin');
+});
+
+test('admin: a Basic Enquiry goes to the available telecaller and the picked rate sheet is sent at once', async ({ page }) => {
+  const docsReply = { json: { ok: true, docs: [{ kind: 'resource', rkind: 'rates', name: 'B2B-rates-2027.pdf' }], links: [], skipped: [], whatsapp: { ok: true, sent: 2, via: 'meta' } } };
+  const { leads, calls } = await boot(page, { docsReply, clientExtra: { scallops_config: JSON.stringify({ roles: { [TC]: 'tc', [QT]: 'qt' },
+    resources: [{ id: 'r1', kind: 'rates', name: 'B2B rates 2027', url: 'https://example.com/rates.pdf' }] }) } });
+  await page.click('#sideNav [data-page="newenq"]');
+  await page.click('#wiz .chip[data-v="B2B"]');
+  await page.fill('#wiz input[data-w="cust.phone"]', '+91 90000 22222');
+  await page.fill('#wiz input[data-w="cust.name"]', 'Kiran Das');
+  await page.fill('#wiz input[data-w="cust.agency"]', 'Blue Seas');
+  await page.click('#wiz .chip[data-v="Phone Call"]');
+  await expect(page.locator('#wiz select[data-w="tc"]')).toContainText('Automatic — Riya Tele');
+  await page.click('#wiz [data-wnext]');
+  await page.click('#wiz [data-cat="basic"]');
+  await page.click('#wiz [data-ask="b2b_rates"]');
+  await page.click('#wiz [data-wnext]');
+  await page.check('#wiz [data-wres="r:r1"]');
+  await page.click('#wiz .chip[data-v="whatsapp"]');
+  await page.click('#wiz [data-wsave]');
+  await expect(page.locator('#wiz .done-box')).toContainText('Telecaller: Riya Tele');
+  const row = leads.find(l => l.Id === 99);
+  expect(row.Owner).toBe(TC);
+  const raw = calls.find(c => c.p === '/lead-docs/send').raw;
+  expect(raw).toContain('name="resources"\r\n\r\nr1');
+  expect(raw).toContain('name="via"\r\n\r\nwhatsapp');
+  await expect.poll(() => enqOf(leads.find(l => l.Id === 99))[0].docsSent?.length).toBe(1);
 });
