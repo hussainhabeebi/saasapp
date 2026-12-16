@@ -59,6 +59,7 @@ import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsr
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
 import {MTN_STATE_TTL_MS,mtnIsStyle,mtnAgencyName,mtnStart,mtnMissing,mtnQualAnswers,mtnSummaryNotes,mtnPkgId,mtnMatchPackage,mtnMediaItems,mtnCleanReply,mtnAskNext,mtnFallbackGreeting,mtnReadPlain,mtnApply,mtnBuildAiPrompt,mtnParseAiReply,mtnWantsMedia,mtnWantsHuman,mtnIsRestart,mtnPackageKnowledge,MTN_HANDOVER_TEXT,mtnNormalizeItineraries,mtnItineraryFor,mtnIsMalayalam,mtnTranslatePrompt,MTN_ITIN_MAX,mtnClearPackage,mtnMergePackages,mtnFindPackage,mtnHandoverParts,mtnNormalizeKmc,mtnKmcPackage,mtnKmcEditable,MTN_HANDOVER_TEXT_DEFAULTS,MTN_UPGRADES,MTN_KMC_MAX_PACKAGES,MTN_KMC_TEXT_MAX} from './mountaineers-flow.js';
 import {MTN_KMC_PACKAGES,MTN_KMC_RULES} from './mountaineers-kb.js';
+import {B2B_STYLE,B2B_STATE_TTL_MS,b2bIsStyle,b2bAgencyName,b2bNormalizeConfig,b2bConfigForSave,b2bStart,b2bPrompt,b2bAdvance,b2bDone,b2bLeadFields,b2bQualAnswers,b2bSummaryNote,b2bWelcomeText,b2bDoneText,b2bHandoverText,b2bWantsHuman,b2bIsRestart,b2bBuildAiPrompt,b2bParseAiReply,b2bLooksLikeQuestion,B2B_MAX_RETRIES,B2B_MAX_QUESTIONS,B2B_MAX_OPTIONS,B2B_DEFAULTS} from './b2b-leads-flow.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
 import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airIsGreetingOnly,airChatOngoing,airGreetBack,AIR_ONGOING_MS,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airIsChatReply,AIR_BACK_REF,airMatchQuestion,airIsFlightAsk,AIR_FLIGHT_DETAILS_ASK,AIR_FLOW_STEPS,AIR_FLOW_NUDGE_CHECK,AIR_FLOW_NUDGE,AIR_EXTRAS_DEFAULTS,AIR_EXTRA_SWITCHES,AIR_PAX_FORM_MODES,airExtrasNormalize,airExtraOn,airOfficeState,airClosedLine,airHotReason,AIR_FOLLOWUP_STEPS,AIR_FOLLOWUP_DELAYS_MS,airBestOffer,airFollowupText,AIR_FARE_CHANGED_TEXT,AIR_ALERT_ROW,airAlertSetText,airAlertDropText,airIsPriceDrop,airVisaWords,airVisaOfferText,AIR_VISA_ROWS,AIR_CROSS_WORDS,airCrossSellText,AIR_PAX_SCREEN,AIR_PAX_FORM_VERSION,airPaxFlowJson,airPaxInviteText,airPaxTextFallback,airPaxClean,airPaxNote,AIR_PAX_DONE_TEXT,airLastRoute,airRepeatText,AIR_REPEAT_BUTTONS,AIR_REPEAT_DATE_TEXT,airFunnelRows,airCheckinText,airSafeTripText,airIsBookedLead,airQuietHours,airLooksPartnerTalk,AIR_PARTNER_STATUSES,AIR_LEDGER_STATUSES,airPartnerPrompt,airParsePartnerReply,airPartnerNoteText,airParseSlots,airAskFor,airOffersAnswer,AIR_SEE_MORE_BUTTON,airSeeMoreText,airRefineText,airNearDates,airShiftTrip,airIsAirline,airDateRows} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
@@ -29291,6 +29292,10 @@ export const LT_TRAVEL_SETTINGS_DEFAULTS={itin_share_pdf:false,itin_auto_images:
   // 'mountaineers': the KMC style as edited in the CRM — rules / packages (fares, advance) / 2nd AC
   // upgrade fares / final-message wording; '' / null / {} keep the built-in defaults.
   lt_mtn_kmc:{rules:'',packages:null,upgrades:null,handover:{}},
+  // 'b2b_leads' (b2b-leads-flow.js): welcome → name → phone → city → the agency's tap questions →
+  // thank-you, every answer on the lead, then the sales team. Only what differs from the built-in
+  // texts / questions is saved ({} = all defaults).
+  lt_b2b:{},
   // 'airindia' (airindia-flow.js): greeting + Menu → Booking → Travel Details form → "Continue booking"
   // on the agency's portal (lt_airindia_portal_url, blank = the team takes the details); the
   // assistant's name in the greeting (blank = AI.g).
@@ -29351,6 +29356,7 @@ export function ltTravelSettingsNormalize(raw={}){
     lt_mtn_builtin_kb:ltYesNo(raw?.lt_mtn_builtin_kb,d.lt_mtn_builtin_kb),
     lt_mtn_itineraries:mtnNormalizeItineraries(raw?.lt_mtn_itineraries),
     lt_mtn_kmc:mtnNormalizeKmc(raw?.lt_mtn_kmc),
+    lt_b2b:b2bConfigForSave(raw?.lt_b2b),
     lt_flyindo_greeting_text:String(raw?.lt_flyindo_greeting_text||'').replace(/\r/g,'').trim().slice(0,GREETING_TEXT_MAX),
     lt_airindia_portal_url:ltPayQrUrl(raw?.lt_airindia_portal_url),
     lt_airindia_bot_name:String(raw?.lt_airindia_bot_name||'').replace(/\s+/g,' ').trim().slice(0,30),
@@ -29378,7 +29384,7 @@ export async function ltTravelSettingsSave(env,clientId,settings,email=''){
     .bind(Number(clientId),'{}',email,ltNow(),JSON.stringify(settings)).run();
   const yn=v=>v?'Yes':'No';
   try{
-    await ensureClientColumns(env,Object.keys(LT_TRAVEL_SETTINGS_DEFAULTS).filter(k=>!k.startsWith('lt_flyindo_')&&!k.startsWith('lt_airindia_')&&!k.startsWith('lt_mtn_')&&k!=='lt_flows_enabled'));
+    await ensureClientColumns(env,Object.keys(LT_TRAVEL_SETTINGS_DEFAULTS).filter(k=>!k.startsWith('lt_flyindo_')&&!k.startsWith('lt_airindia_')&&!k.startsWith('lt_mtn_')&&k!=='lt_b2b'&&k!=='lt_flows_enabled'));
     await patchClientFields(env,clientId,{lt_chat_style:settings.lt_chat_style,itin_share_pdf:yn(settings.itin_share_pdf),itin_auto_images:yn(settings.itin_auto_images),lt_show_fares:yn(settings.lt_show_fares),lt_fare_options:String(settings.lt_fare_options),lt_fare_style:settings.lt_fare_style,lt_online_booking:yn(settings.lt_online_booking),lt_contextual_answers:yn(settings.lt_contextual_answers),...Object.fromEntries([...LT_TRAVEL_OPTIONAL_KEYS,...LT_FARE_PICK_KEYS].map(k=>[k,yn(settings[k])])),...Object.fromEntries(LT_PAY_QR_KEYS.map(k=>[k,settings[k]])),lt_min_markup_pax:String(settings.lt_min_markup_pax||0),lt_min_markup_currency:settings.lt_min_markup_currency||''});
   }catch(e){}
 }
@@ -29390,6 +29396,12 @@ async function handleLtMountaineersDefaults(request,env){
   const auth=await ltAuth(request,env); if(!auth)return json({error:'Invalid or expired session'},401);
   return json({rules:MTN_KMC_RULES,packages:MTN_KMC_PACKAGES.map(mtnKmcEditable),
     upgrades:Object.fromEntries(Object.entries(MTN_UPGRADES).map(([k,v])=>[k,v.fare])),handover:{...MTN_HANDOVER_TEXT_DEFAULTS}});
+}
+// GET /live-travel/b2b-defaults — the B2B Leads style's built-in texts and questions, for the CRM's
+// editor to show (and to reset to).
+async function handleLtB2bDefaults(request,env){
+  const auth=await ltAuth(request,env); if(!auth)return json({error:'Invalid or expired session'},401);
+  return json(b2bNormalizeConfig({}));
 }
 async function handleLtTravelSettings(request,env){
   const auth=await ltAuth(request,env); if(!auth)return json({error:'Invalid or expired session'},401);
@@ -29404,7 +29416,21 @@ async function handleLtTravelSettings(request,env){
   if('lt_fare_options' in body){const n=Number(body.lt_fare_options);if(!Number.isInteger(n)||n<1||n>LT_FARE_OPTIONS_MAX)return json({error:`lt_fare_options must be a whole number from 1 to ${LT_FARE_OPTIONS_MAX}`},400);}
   for(const k of ['lt_pay_qr_1_url','lt_pay_qr_2_url'])if(k in body&&String(body[k]||'').trim()&&!ltPayQrUrl(body[k]))return json({error:`${k} must be an https:// link (Google Drive or a direct image link)`},400);
   for(const k of ['lt_pay_qr_1_label','lt_pay_qr_2_label'])if(k in body&&typeof body[k]!=='string')return json({error:`${k} must be text`},400);
-  if('lt_chat_style' in body&&!['',...CHAT_STYLES].includes(String(body.lt_chat_style||'')))return json({error:`lt_chat_style must be "", "${FLYINDO_STYLE}", "${GREETING_STYLE}", "resorts_v1", "airindia" or "mountaineers"`},400);
+  if('lt_chat_style' in body&&!['',...CHAT_STYLES].includes(String(body.lt_chat_style||'')))return json({error:`lt_chat_style must be "", "${FLYINDO_STYLE}", "${GREETING_STYLE}", "resorts_v1", "airindia", "mountaineers" or "${B2B_STYLE}"`},400);
+  if('lt_b2b' in body){
+    const b=body.lt_b2b;
+    if(!b||typeof b!=='object'||Array.isArray(b))return json({error:'lt_b2b must be an object'},400);
+    for(const k of Object.keys(B2B_DEFAULTS).filter(k=>k!=='questions'))if(b[k]!=null&&typeof b[k]!=='string')return json({error:`lt_b2b.${k} must be text`},400);
+    if(b.ai!=null&&typeof b.ai!=='boolean')return json({error:'lt_b2b.ai must be true or false'},400);
+    if(b.questions!=null){
+      if(!Array.isArray(b.questions)||!b.questions.length||b.questions.length>B2B_MAX_QUESTIONS)return json({error:`lt_b2b.questions must be a list of 1 to ${B2B_MAX_QUESTIONS} questions`},400);
+      for(const [i,q] of b.questions.entries()){
+        const opts=Array.isArray(q?.options)?q.options.filter(o=>String((typeof o==='string'?o:o?.text)||'').trim()):[];
+        if(!String(q?.q||'').trim())return json({error:`Question ${i+1} needs its text`},400);
+        if(opts.length<2||opts.length>B2B_MAX_OPTIONS)return json({error:`Question ${i+1} needs 2 to ${B2B_MAX_OPTIONS} options`},400);
+      }
+    }
+  }
   if('lt_airindia_portal_url' in body&&String(body.lt_airindia_portal_url||'').trim()&&!ltPayQrUrl(body.lt_airindia_portal_url))return json({error:'lt_airindia_portal_url must be an https:// link'},400);
   if('lt_airindia_bot_name' in body&&typeof body.lt_airindia_bot_name!=='string')return json({error:'lt_airindia_bot_name must be text'},400);
   if('lt_airindia_handover_text' in body&&typeof body.lt_airindia_handover_text!=='string')return json({error:'lt_airindia_handover_text must be text'},400);
@@ -31382,6 +31408,123 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
   await mtnSave(env,clientId,phone,st);
   return {turn:{...base,text:reply,...(st.destination?{tripRequest:{complete:false}}:{}),
     deliver:async()=>{await engineSendChatwootReply(env,c,clientId,convId,reply);await sendMedia();return null;}}};
+}
+
+// ── B2B Leads chat style (b2b-leads-flow.js): welcome → name → phone → city → the agency's tap
+// questions → thank-you; each answer in its own lead column, a summary note and the sales team.
+// Per-chat progress in D1 for 24 h, like Flyindo / Mountaineers.
+async function b2bEnsureSchema(env){
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS lt_b2b_state (client_id INTEGER NOT NULL, phone TEXT NOT NULL, state_json TEXT NOT NULL DEFAULT '{}', expires_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (client_id,phone))`).run();
+}
+async function b2bLoad(env,clientId,phone){
+  if(!phone)return null;
+  await b2bEnsureSchema(env);
+  const row=await env.DB.prepare(`SELECT state_json FROM lt_b2b_state WHERE client_id=? AND phone=? AND expires_at>?`).bind(Number(clientId),String(phone),new Date().toISOString()).first();
+  return row?ltJson(row.state_json,null):null;
+}
+async function b2bSave(env,clientId,phone,st){
+  if(!phone)return;
+  await b2bEnsureSchema(env);
+  const now=new Date();
+  await env.DB.prepare(`INSERT INTO lt_b2b_state (client_id,phone,state_json,expires_at,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(client_id,phone) DO UPDATE SET state_json=excluded.state_json,expires_at=excluded.expires_at,updated_at=excluded.updated_at`)
+    .bind(Number(clientId),String(phone),JSON.stringify(st),new Date(now.getTime()+B2B_STATE_TTL_MS).toISOString(),now.toISOString()).run();
+}
+async function b2bClear(env,clientId,phone){
+  if(phone)await env.DB.prepare(`DELETE FROM lt_b2b_state WHERE client_id=? AND phone=?`).bind(Number(clientId),String(phone)).run().catch(()=>{});
+}
+// A private note in Chats for the sales team (never sent to the customer).
+async function b2bTeamNote(c,convId,content){
+  if(!convId||!c?.chatwoot_base)return;
+  await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`,{method:'POST',
+    headers:{'Content-Type':'application/json',api_access_token:c.chatwoot_token},body:JSON.stringify({content,message_type:'outgoing',private:true})}).catch(()=>{});
+}
+// A typed question on any step: one or two lines from the bot prompt and knowledge base (as
+// Airindia does), then the step again. null when the AI is off, unavailable or says nothing usable.
+async function b2bAiTurn(env,c,st,cfg,text,{state,agency}){
+  if(cfg.ai===false||c.lt_flyindo_ai===false)return null;
+  const p=b2bBuildAiPrompt(st,cfg,{text,agency,mainPrompt:c.main_prompt||'',kb:engineSelectKb(c.kb_summary||'','QUESTION'),history:state.activeHistory||state.history||[]});
+  const system=engineWithContacts(p.system,await bcForBot(env,c).catch(()=>null));
+  const raw=await engineGeminiGenerateWithFallback(env,c,system,p.user,{json:true,maxOutputTokens:400,temperature:0.3,caller:'b2b_leads'}).catch(()=>null);
+  const ai=b2bParseAiReply(raw);
+  if(ai?.answer)ai.answer=await engineGuardContacts(env,c,ai.answer,system,p.user).catch(()=>ai.answer);
+  return ai;
+}
+// Sends one step: its text with the options as buttons (up to 3 short ones) or a WhatsApp list.
+async function b2bSendStep(env,c,clientId,convId,phone,inboxId,p){
+  if(!p.rows?.length){await engineSendChatwootReply(env,c,clientId,convId,p.text);return null;}
+  const interactive=p.list&&p.rows.length<=3
+    ?{type:'list',body:{text:String(p.text).slice(0,1024)},action:{button:p.button||'Choose',sections:[{title:engineTruncateButtonTitle(p.section||'Options',24),
+      rows:p.rows.map(r=>({id:r.value,title:engineTruncateButtonTitle(r.title,24),...(r.description?{description:engineTruncateButtonTitle(r.description,72)}:{})}))}]}}
+    :null;
+  return ltSendPicker(env,c,clientId,convId,phone,inboxId,p.text,p.rows,{button:p.button||'Choose',section:p.section||'Options',interactive});
+}
+// Travel Settings → Chat Style "B2B Leads". null when the style is off, for opt-out words or media
+// (photos etc. go to Chats as usual), or once the chat is with the team (unless the customer asks
+// to start again); {turn} for the next step.
+export async function engineHandleB2bLeads(env,c,clientId,state,phone,inboxId,userText,mediaType){
+  if(!b2bIsStyle(c)||mediaType!=='text')return null;
+  const text=String(userText||'').trim();
+  if(!text||ENGINE_OPT_OUT_WORDS.includes(text.toLowerCase()))return null;
+  const convId=state.convId;
+  if(!convId)return null;
+  if(c.lt_b2b==null){const saved=await ltTravelSettingsStored(env,clientId,c).catch(()=>({}));c.lt_b2b=saved.lt_b2b||{};}
+  const cfg=b2bNormalizeConfig(c.lt_b2b);
+  const agency=b2bAgencyName(c);
+  const lang=c.language||'en';
+  const human=c.handover_enabled!=='No';
+  const waPhone=String(phone||state.lead?.Phone||'');
+  const restart=b2bIsRestart(text);
+  const handedOver=state.stage==='human_handover'||state.lead?.Handover==='Yes';
+  let st=await b2bLoad(env,clientId,phone).catch(()=>null);
+  if(!st&&handedOver&&!restart)return null;
+  const base={route:'travel_b2b_leads',next:state.stage||'new',preserveCrmStage:true,lang,serviceCategory:'B2B',historyUserText:text};
+  const toTeam=(s,msg,intent)=>{
+    const note=s?b2bSummaryNote(s,cfg,{agency}):'';
+    return {turn:{...base,route:'human',next:'human_handover',preserveCrmStage:false,intent,text:msg,
+      qualAnswers:{...(state.qualAnswers||{}),...(s?b2bQualAnswers(s,cfg,{agency}):{})},
+      ...(s?{leadFields:b2bLeadFields(s,cfg)}:{}),
+      deliver:async()=>{
+        await engineSendChatwootReply(env,c,clientId,convId,msg);
+        if(note)await b2bTeamNote(c,convId,note);
+        await engineSendHandoverLabel(c,convId);
+        return null;
+      }}};
+  };
+  // "Talk to an agent" at any point: the handover message, the answers so far, then the team.
+  if(human&&st&&b2bWantsHuman(text)){
+    await b2bClear(env,clientId,phone);
+    return toTeam(st,b2bHandoverText(cfg,{agency}),'WANTS_HUMAN');
+  }
+  // A new chat (or "start again"): the welcome, then the first question as its own message.
+  if(!st||restart){
+    st=b2bStart();
+    await b2bSave(env,clientId,phone,st);
+    const welcome=b2bWelcomeText(cfg,{agency});
+    const p=b2bPrompt(st,cfg,{agency,waPhone});
+    return {turn:{...base,intent:'FLOW_ENTRY',text:`${welcome}\n\n${p.text}`,qualAnswers:state.qualAnswers||{},
+      deliver:async()=>{await engineSendChatwootReply(env,c,clientId,convId,welcome);return b2bSendStep(env,c,clientId,convId,phone,inboxId,p);}}};
+  }
+  const adv=b2bAdvance(st,text,cfg,{waPhone});
+  let note=adv.note||'';
+  if(adv.ai){
+    const ai=await b2bAiTurn(env,c,st,cfg,text,{state,agency}).catch(()=>null);
+    if(ai?.handover&&human){
+      await b2bClear(env,clientId,phone);
+      return toTeam(st,b2bHandoverText(cfg,{agency}),'WANTS_HUMAN');
+    }
+    if(ai?.answer)note=ai.answer;
+  }
+  st=adv.state;
+  // Still unclear after a few tries: say how to reach a person (the options come again).
+  if(note&&human&&(Number(st.retries)||0)>=B2B_MAX_RETRIES)note=`${note}\nOr type *agent* to talk to our team.`;
+  if(b2bDone(st)){
+    await b2bClear(env,clientId,phone);
+    return toTeam(st,b2bDoneText(cfg,{agency}),'BOOKING');
+  }
+  await b2bSave(env,clientId,phone,st);
+  const p=b2bPrompt(st,cfg,{agency,waPhone,note});
+  return {turn:{...base,text:p.text,qualAnswers:{...(state.qualAnswers||{}),...b2bQualAnswers(st,cfg,{agency})},
+    deliver:()=>b2bSendStep(env,c,clientId,convId,phone,inboxId,p)}};
 }
 
 // ── Airindia chat style (airindia-flow.js): greeting + Menu → Booking → "Travel Details" form →
@@ -39494,11 +39637,15 @@ export async function engineHandoverSilenceTurn(env, c, clientId, body, state, p
   // the team has the chat and the bot stays silent — a fresh "hi" starts a new trip (below).
   const mountaineers=!healthcare && !configured && !greetingOnly && !resortsV1 && !destRouted && !hillora && handedOver && mtnIsStyle(c)
     && !mtnIsRestart(text);
-  if(!healthcare && !configured && !greetingOnly && !resortsV1 && !destRouted && !hillora && !mountaineers) return null;
+  // Travel Settings → Chat Style "B2B Leads": once the answers are in (and so handed over) the sales
+  // team has the chat and the bot stays silent — "start again" begins a new form.
+  const b2bLeads=!healthcare && !configured && !greetingOnly && !resortsV1 && !destRouted && !hillora && !mountaineers && handedOver && b2bIsStyle(c)
+    && !b2bIsRestart(text);
+  if(!healthcare && !configured && !greetingOnly && !resortsV1 && !destRouted && !hillora && !mountaineers && !b2bLeads) return null;
   await engineCollectLeadWithoutReply(env, c, clientId, body, state, parsed, text);
   // A Baby Care customer changing their order still updates it.
   if(configured) await engineSilentBabyCareOrderUpdate(env, c, clientId, parsed.phone, text, state.lead, ctx);
-  const reason=healthcare?'healthcare-handover-5h':greetingOnly?'greeting-only':destRouted?'destination-routed':resortsV1?'resorts-v1-booked':hillora?'hillora-handover':mountaineers?'mountaineers-handover':'handed-over';
+  const reason=healthcare?'healthcare-handover-5h':greetingOnly?'greeting-only':destRouted?'destination-routed':resortsV1?'resorts-v1-booked':hillora?'hillora-handover':mountaineers?'mountaineers-handover':b2bLeads?'b2b-leads-handover':'handed-over';
   await logEngineSkip(env,clientId,parsed.phone,parsed.convId,reason,`stage ${state.stage||''} — message saved to Chats, no bot reply`);
   return json({ok:true,skipped:reason,lead_collected:true});
 }
@@ -41369,6 +41516,15 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         return json({ok:true,route:flowTurn.turn.route,sent:c.bot_reply_disabled!=='Yes'});
       }
       if(flowTurn?.introAction){introAction=flowTurn.introAction;userText=introAction.text;}
+    }
+    // Travel Settings → Chat Style "B2B Leads": welcome → name → phone → city → tap questions →
+    // thank-you and the sales team — runs before the menu and every AI path.
+    if(!introAction){
+      const b2bTurn=await engineHandleB2bLeads(env,c,clientId,state,phone,parsed.inboxId,userText,mediaType).catch(e=>{reportOpsError(env,'B2B Leads flow failed',e,{clientId}).catch(()=>{});return null;});
+      if(b2bTurn?.turn){
+        await enginePersistFirstGreetingTurn(env,c,clientId,state,b2bTurn.turn.historyUserText||userText,messageId,isNewLead,b2bTurn.turn,startMs,mediaType,ctx);
+        return json({ok:true,route:b2bTurn.turn.route,sent:c.bot_reply_disabled!=='Yes'});
+      }
     }
     // Travel Settings → Chat Style "Mountaineers": human-like Malayalam chat — one message per reply,
     // no buttons or menus — runs before the menu and every AI path.
@@ -58864,6 +59020,7 @@ export default {
       else if(url.pathname==='/live-travel/travel-flow' && ['GET','PUT'].includes(request.method)){ res=await handleLtTravelFlow(request,env); }
       else if(url.pathname==='/live-travel/travel-settings' && ['GET','PUT'].includes(request.method)){ res=await handleLtTravelSettings(request,env); }
       else if(url.pathname==='/live-travel/mountaineers-defaults' && request.method==='GET'){ res=await handleLtMountaineersDefaults(request,env); }
+      else if(url.pathname==='/live-travel/b2b-defaults' && request.method==='GET'){ res=await handleLtB2bDefaults(request,env); }
       else if(url.pathname==='/live-travel/airindia/form' && ['GET','POST'].includes(request.method)){ res=await handleAirFormStatus(request,env); }
       else if(['/live-travel/airindia/partners','/live-travel/airindia/ledger'].includes(url.pathname) && (request.method==='POST'||(request.method==='GET'&&url.pathname.endsWith('/partners')))){ res=await handleAirPartners(request,env); }
       else if((url.pathname==='/live-travel/airindia/report' && request.method==='GET')||(['/live-travel/airindia/unanswered','/live-travel/airindia/template'].includes(url.pathname) && request.method==='POST')){ res=await handleAirReport(request,env); }

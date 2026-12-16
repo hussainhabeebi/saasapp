@@ -33,7 +33,10 @@ export const AIRINDIA_STYLE='airindia';
 // Chat Style "Mountaineers": human-like chat, short messages, no buttons, package photos & video
 // (mountaineers-flow.js).
 export const MOUNTAINEERS_STYLE='mountaineers';
-export const CHAT_STYLES=[FLYINDO_STYLE,GREETING_STYLE,RESORTS_V1_STYLE,AIRINDIA_STYLE,MOUNTAINEERS_STYLE];
+// Chat Style "B2B Leads": welcome → name → phone → city → tap questions → thank-you, answers on the
+// lead, then the sales team (b2b-leads-flow.js).
+export const B2B_LEADS_STYLE='b2b_leads';
+export const CHAT_STYLES=[FLYINDO_STYLE,GREETING_STYLE,RESORTS_V1_STYLE,AIRINDIA_STYLE,MOUNTAINEERS_STYLE,B2B_LEADS_STYLE];
 export const GREETING_TEXT_MAX=1000;
 export const FLYINDO_MAX_DESTINATIONS=10;
 export const FLYINDO_MAX_DAYS_AHEAD=550;   // ~18 months
