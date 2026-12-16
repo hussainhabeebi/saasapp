@@ -617,14 +617,16 @@ function saveThreadSnaps(){
 }
 // A delta names chats that changed; fetch just those rows (scoped by the server to what this
 // person may see), refresh the counts, and the open thread if it's one of them.
+// Chats already alerted from their live lead_reassigned / lead_shared event — runSync must not repeat it.
+const alertedMine=new Set();
 function queueSync(ids=[]){ids.forEach(i=>syncIds.add(String(i)));clearTimeout(syncTimer);syncTimer=setTimeout(runSync,250)}
 async function runSync(){
  const ids=new Set(syncIds);syncIds.clear();
  try{const d=await apiJson(WORKER+'/chats/v2/list?updated_since='+encodeURIComponent(rowsUpdatedAt||''));
   for(const r of d.rows||[]){const old=leads.find(l=>String(l.Id)===String(r.lead_id))?._v2;const viewing=current&&String(current.Id)===String(r.lead_id)&&!document.hidden;
    if(old&&r.last_message_dir==='in'&&r.last_message_at>old.last_message_at&&!viewing)notify(r.name||r.phone||'New message',r.last_message_preview||'',r.lead_id);
-   else if(old&&lc(r.assignee_email)===meEmail&&lc(old.assignee_email)!==meEmail)notify('Assigned to you',r.name||r.phone||'',r.lead_id)}
-  mergeRows(d.rows);(d.rows||[]).forEach(r=>ids.add(String(r.lead_id)))}catch{}
+   else if(old&&lc(r.assignee_email)===meEmail&&lc(old.assignee_email)!==meEmail&&!alertedMine.delete(String(r.lead_id)))notify('Assigned to you',r.name||r.phone||'',r.lead_id,true)}
+  mergeRows(d.rows);(d.rows||[]).forEach(r=>{ids.add(String(r.lead_id));alertedMine.delete(String(r.lead_id))})}catch{}
  renderContacts();loadCounts();
  if(current&&ids.has(String(current.Id))){await refreshMessages(current);renderHeaderCtl()}
 }
@@ -638,14 +640,20 @@ setInterval(async()=>{
  const before=ticks();
  try{await fetchThread(current);if(current&&String(current.Id)===k&&ticks()!==before)drawMessages(false)}catch{}
 },20000);
-function connectWs(){
- if(!V2||ws||!('WebSocket'in window)||location.protocol==='file:')return;
- const name=(boot2?.agents||[]).find(a=>a.email===meEmail)?.name||meEmail;
- try{ws=new WebSocket(`${WORKER.replace(/^http/,'ws')}/engine/live?token=${encodeURIComponent(sessionToken)}&email=${encodeURIComponent(meEmail)}&name=${encodeURIComponent(name)}`)}catch{return}
- ws.onopen=()=>{if(wsTries)queueSync();wsTries=0};
- ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch{return}
+// One live event from /engine/live (named so tests can feed events without a socket).
+function onLiveEvent(m){
   if(m.type==='conv')queueSync(m.lead_ids||[]);
-  else if(['message','new_lead','lead_reassigned','lead_shared'].includes(m.type)){queueSync(m.lead_id?[m.lead_id]:[]);if(m.type==='lead_shared'&&lc(m.to)===meEmail)toast(`👥 ${m.lead_name||'A chat'} was shared with you${m.by_name?' by '+m.by_name:''}`)}
+  else if(['message','new_lead','lead_reassigned','lead_shared'].includes(m.type)){
+   // A chat given to me or shared with me: alerted straight from the event (toast + sound + desktop
+   // notification), not after the row sync — that was late, and silent for a chat I couldn't see before.
+   if((m.type==='lead_shared'||m.type==='lead_reassigned')&&m.lead_id&&lc(m.to)===meEmail&&lc(m.by)!==meEmail){
+    const shared=m.type==='lead_shared',name=m.lead_name||'A chat',by=m.by_name?' by '+m.by_name:'';
+    alertedMine.add(String(m.lead_id));
+    toast(shared?`👥 ${name} was shared with you${by}`:`👤 ${name} was assigned to you${by}`);
+    notify(shared?'Shared with you':'Assigned to you',name+(m.by_name?` · from ${m.by_name}`:''),m.lead_id,true);
+   }
+   queueSync(m.lead_id?[m.lead_id]:[]);
+  }
   else if(m.type==='leads_merged'){
    // Two leads of one customer were merged (worker lead-merge.js): the other row goes at once, an
    // open chat of it moves to the kept one, and the kept row is refreshed.
@@ -661,7 +669,13 @@ function connectWs(){
   else if(m.type==='viewing'||m.type==='typing')onPresence(m);
   else if(m.type==='note')onNoteEvent(m);
   else if(m.type==='mention'&&lc(m.to)===meEmail){const l=leads.find(x=>String(x.Id)===String(m.lead_id));toast(`${m.name} mentioned you in a note`);const was=notifyOn;notifyOn=true;notify(`${m.name} mentioned you`,l?(who(l)):'Open the chat',m.lead_id);notifyOn=was}
- };
+}
+function connectWs(){
+ if(!V2||ws||!('WebSocket'in window)||location.protocol==='file:')return;
+ const name=(boot2?.agents||[]).find(a=>a.email===meEmail)?.name||meEmail;
+ try{ws=new WebSocket(`${WORKER.replace(/^http/,'ws')}/engine/live?token=${encodeURIComponent(sessionToken)}&email=${encodeURIComponent(meEmail)}&name=${encodeURIComponent(name)}`)}catch{return}
+ ws.onopen=()=>{if(wsTries)queueSync();wsTries=0};
+ ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch{return}onLiveEvent(m)};
  ws.onclose=()=>{ws=null;const wait=[1000,2000,5000,10000][Math.min(wsTries++,3)];setTimeout(connectWs,wait)};
  ws.onerror=()=>{try{ws.close()}catch{}};
 }
@@ -2474,13 +2488,23 @@ function updateCollide(){
 // ── Desktop notifications + sound (per agent, this browser) ──
 function toggleNotify(){
  if(!notifyOn&&'Notification'in window&&Notification.permission==='default')Notification.requestPermission().catch(()=>{});
- notifyOn=!notifyOn;try{localStorage.setItem('lv_chats_notify',notifyOn?'1':'0')}catch{}paintNotifyBtn();toast(notifyOn?'Notifications on for new messages and assignments':'Notifications off')
+ notifyOn=!notifyOn;try{localStorage.setItem('lv_chats_notify',notifyOn?'1':'0')}catch{}paintNotifyBtn();toast(notifyOn?'Notifications on for new messages':'New-message notifications off — chats assigned or shared to you still alert')
 }
 function paintNotifyBtn(){const b=$('notifyBtn');if(!b)return;b.classList.toggle('hidden',!V2||embedded);b.textContent=notifyOn?'🔔':'🔕'}
-function beep(){try{const AC=window.AudioContext||window.webkitAudioContext,c=new AC(),o=c.createOscillator(),g=c.createGain();o.frequency.value=880;g.gain.setValueAtTime(.08,c.currentTime);g.gain.exponentialRampToValueAtTime(.0001,c.currentTime+.25);o.connect(g).connect(c.destination);o.start();o.stop(c.currentTime+.26);setTimeout(()=>c.close(),400)}catch{}}
-function notify(title,body,id){
- if(!notifyOn||embedded)return;beep();
- try{if('Notification'in window&&Notification.permission==='granted'){const n=new Notification(title,{body,tag:'lv-chat-'+id});n.onclick=()=>{window.focus();openConversation(id);n.close()}}}catch{}
+// One AudioContext, unlocked by the first click / key (browsers keep audio muted until then) — a
+// fresh one per beep stayed muted when no click had happened since the page loaded.
+let beepCtx=null;
+function beepContext(){const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return null;if(!beepCtx||beepCtx.state==='closed')beepCtx=new AC();if(beepCtx.state==='suspended')beepCtx.resume().catch(()=>{});return beepCtx}
+function beep(){try{const c=beepContext();if(!c)return;const o=c.createOscillator(),g=c.createGain();o.frequency.value=880;g.gain.setValueAtTime(.08,c.currentTime);g.gain.exponentialRampToValueAtTime(.0001,c.currentTime+.25);o.connect(g).connect(c.destination);o.start();o.stop(c.currentTime+.26)}catch{}}
+// First click / key: unlock the beep and ask once for desktop notification permission, so alerts
+// for chats assigned / shared to me can sound and show (embedded in the dashboard, it alerts instead).
+function unlockAlerts(){document.removeEventListener('pointerdown',unlockAlerts,true);document.removeEventListener('keydown',unlockAlerts,true);if(embedded)return;try{beepContext()}catch{}try{if('Notification'in window&&Notification.permission==='default')Notification.requestPermission().catch(()=>{})}catch{}}
+document.addEventListener('pointerdown',unlockAlerts,true);document.addEventListener('keydown',unlockAlerts,true);
+// force: a chat assigned / shared to me always sounds and shows, whatever the 🔔 toggle (that is for
+// new messages).
+function notify(title,body,id,force){
+ if((!notifyOn&&!force)||embedded)return;beep();
+ try{if('Notification'in window&&Notification.permission==='granted'){const n=new Notification(title,{body,tag:'lv-chat-'+id,renotify:true});n.onclick=()=>{window.focus();openConversation(id);n.close()}}}catch{}
 }
 // ── Keyboard shortcuts ──
 document.addEventListener('keydown',e=>{
