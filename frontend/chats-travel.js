@@ -1098,7 +1098,10 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
 
   /* ── Auto-focus while typing: folders and the contact panel step aside, chats become an avatar bar.
      They come back on send, on an empty box, on Esc, when the mouse rests on the left, or on another chat. ── */
-  const autoOn=()=>pref('lv_tv_autofocus',innerWidth<1600);
+  // Inside the Flight CRM (fcframe=1): on by default at any width, and the side panels step aside
+  // from the first letter typed; opening or clicking in a chat folds the folder column to icons.
+  const IN_CRM=new URLSearchParams(location.search).get('fcframe')==='1';
+  const autoOn=()=>pref('lv_tv_autofocus',IN_CRM||innerWidth<1600);
   const typing=()=>H.classList.contains('tv-typing');
   let typT=null, held=false, backT=null, hoverT=null;
   function setTyping(on){
@@ -1118,7 +1121,7 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
     const v=document.getElementById('msg')?.value||'';
     if(!v.trim()){ held=false; setTyping(false); return; }
     if(typing()||!canHide()) return;
-    if(v.length>=15){ setTyping(true); return; }
+    if(v.length>=15||IN_CRM){ setTyping(true); return; }
     if(!typT) typT=setTimeout(()=>{ typT=null; if((document.getElementById('msg')?.value||'').trim()&&canHide()) setTyping(true); },2000);
   }
   // Brought back by hand: stay back until this message is sent or the box is cleared.
@@ -1135,8 +1138,11 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
   document.addEventListener('mouseleave',()=>{ clearTimeout(hoverT); hoverT=null; });
 
   /* ── wiring ── */
+  // Folders → icon bar for this visit only (the « choice saved on the PC is left as it is).
+  function squeezeFolders(){ if(!IN_CRM||!isWide()||H.classList.contains('tv-rail')) return; H.classList.add('tv-rail'); paintFolders(); }
+  if(IN_CRM) document.addEventListener('pointerdown',ev=>{ if(ev.target.closest&&ev.target.closest('#main, #sidebar .contact')) squeezeFolders(); },true);
   window.lvOnThread=lead=>{
-    held=false; setTyping(false);
+    held=false; setTyping(false); squeezeFolders();
     strip(lead); paintBotBar(); paintComposerMenu(lead);
     if(isWide()){ try{ toggleInfo(infoPref()); }catch(_){} }
     try{ if(isWide()&&!focusOn()&&sessionStorage.getItem('lv_tv_focus')==='1') H.classList.add('tv-focus'); }catch(_){}

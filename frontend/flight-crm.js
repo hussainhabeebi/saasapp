@@ -413,18 +413,24 @@ const TITLES={dashboard:'Dashboard',leads:'Leads',pipeline:'Pipeline',followups:
 // for the leads table, the inbox and the modules); hovering the rail opens it over the page.
 // ☰ keeps it open (or folded) everywhere: the choice is remembered on this device.
 let _menuPin=localStorage.getItem('fc_menu_pin')||'';   // '' auto · 'open' · 'mini'
-function setMenu(){ $('app').classList.toggle('mini',_menuPin==='mini'||(_menuPin!=='open'&&page!=='dashboard')); peek(false); }
+// _squeezed: the user started working in a page (clicked or typed in the Inbox / a module, or typed
+// a reply in a lead's chat) — the menu folds even if ☰ keeps it open, until ☰ or another page.
+let _squeezed=false;
+function setMenu(){ $('app').classList.toggle('mini',_squeezed||_menuPin==='mini'||(_menuPin!=='open'&&page!=='dashboard')); peek(false); }
+function squeezeMenu(){ if(_squeezed||innerWidth<=900) return; _squeezed=true; setMenu(); }
 // Opens a moment after the pointer rests on the rail; picking a page folds it again at once.
 let _peekT=null;
 function peek(on){ clearTimeout(_peekT); const a=document.querySelector('aside'); if(!on) return a.classList.remove('peek'); _peekT=setTimeout(()=>a.classList.add('peek'),150); }
 function toggleMenu(){
   const mini=$('app').classList.contains('mini');
+  if(_squeezed){ _squeezed=false; if(mini){ setMenu(); if(!$('app').classList.contains('mini')) return; } }
   _menuPin=mini?'open':(page==='dashboard'?'mini':'');   // folding on a working page = back to auto
   localStorage.setItem('fc_menu_pin',_menuPin); setMenu();
   if(!mini) document.activeElement?.blur();
 }
 function go(p,opts={}){
   if(MODULES[p]&&!moduleOn(p)) p='dashboard';
+  if(p!==page) _squeezed=false;
   page=p;
   const mod=MODULES[p];
   setMenu();
@@ -442,6 +448,10 @@ function go(p,opts={}){
 function wire(){
   document.addEventListener('click',ev=>{ const b=ev.target.closest('[data-page]'); if(b&&!b.closest('#frames')){ go(b.dataset.page); } });
   $('btnMenu').onclick=toggleMenu;
+  // A click or typing inside a module frame moves the focus into it: this window loses focus.
+  window.addEventListener('blur',()=>setTimeout(()=>{ const a=document.activeElement; if(a&&a.tagName==='IFRAME'&&a.closest('#frames')) squeezeMenu(); },0));
+  // Typing a reply in a lead's WhatsApp chat tab.
+  document.addEventListener('input',ev=>{ if(ev.target&&ev.target.id==='msgBox') squeezeMenu(); });
   const side=document.querySelector('aside');
   side.addEventListener('mouseenter',()=>{ if($('app').classList.contains('mini')) peek(true); });
   side.addEventListener('mouseleave',()=>peek(false));

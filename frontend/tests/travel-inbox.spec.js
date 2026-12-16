@@ -25,7 +25,7 @@ function conv(id, name, phone) {
     last_message_preview: `hello ${id}`, last_message_dir: 'in', last_sender: 'customer', last_customer_at: minsAgo(id), synced: 1, updated_at: minsAgo(60) };
 }
 
-async function openChats(page, skin = 'travel', { slowTrips = false, extra = [], accounts = null } = {}) {
+async function openChats(page, skin = 'travel', { slowTrips = false, extra = [], accounts = null, qs = '' } = {}) {
   const calls = { trips: 0, cases: 0, tripPatch: [] };
   const rows = [conv(1, 'Murshid', '919800000001'), conv(2, 'Asha', '919800000002'), conv(3, 'Binu', '919800000003'), ...extra];
   await page.route('**/*', async route => {
@@ -48,7 +48,7 @@ async function openChats(page, skin = 'travel', { slowTrips = false, extra = [],
     if (p.endsWith('/tables/cs/records')) { calls.cases++; return slowTrips ? undefined : route.fulfill({ json: { list: CASES } }); }
     return route.fulfill({ json: {} });
   });
-  await page.goto(file('chats.html') + `?client=48&token=t${skin ? '&skin=' + skin : ''}`, { waitUntil: 'domcontentloaded' });
+  await page.goto(file('chats.html') + `?client=48&token=t${skin ? '&skin=' + skin : ''}${qs}`, { waitUntil: 'domcontentloaded' });
   return calls;
 }
 
@@ -233,6 +233,29 @@ test.describe('Chats for travel agencies (skin=travel)', () => {
     expect(order.indexOf('callBtn')).toBeLessThan(order.indexOf('tvHeadBtns'));
     expect(order.indexOf('tvHeadBtns')).toBeLessThan(order.indexOf('menuBtn'));
     if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  });
+
+  test('inside the Flight CRM (wide screen): opening a chat folds the folders; the first letter hides the side panels', async ({ page }) => {
+    await page.setViewportSize({ width: 1900, height: 900 });
+    await openChats(page, 'travel', { qs: '&embed=1&fcframe=1' });
+    const html = page.locator('html');
+    await expect(html).not.toHaveClass(/tv-rail/);
+    await page.locator('#list .contact', { hasText: 'Asha' }).click();
+    await expect(html).toHaveClass(/tv-rail/);
+    expect(await page.evaluate(() => localStorage.getItem('lv_tv_rail'))).toBeNull();   // the saved « choice is untouched
+    await page.locator('#msg').pressSequentially('H');
+    await expect(html).toHaveClass(/tv-typing/);
+    await expect(page.locator('#tvFolders')).toBeHidden();
+  });
+
+  test('outside the CRM, a wide screen keeps its folders when a chat opens', async ({ page }) => {
+    await page.setViewportSize({ width: 1900, height: 900 });
+    await openChats(page);
+    await page.locator('#list .contact', { hasText: 'Asha' }).click();
+    await page.locator('#msg').pressSequentially('Hi');
+    await page.waitForTimeout(300);
+    await expect(page.locator('html')).not.toHaveClass(/tv-rail/);
+    await expect(page.locator('html')).not.toHaveClass(/tv-typing/);
   });
 
   test('typing hides the side panels; they come back on the left edge, Esc, an empty box, send or another chat', async ({ page }) => {
