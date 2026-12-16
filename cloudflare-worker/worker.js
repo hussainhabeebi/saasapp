@@ -28264,10 +28264,17 @@ function ltOfferFareId(raw){
 async function ltEnsureChatCheckoutSchema(env){
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS live_travel_chat_checkout_state (
     client_id INTEGER NOT NULL, phone TEXT NOT NULL, step TEXT NOT NULL DEFAULT 'select',
-    offers_json TEXT NOT NULL DEFAULT '[]', selected_offer_json TEXT, passenger_json TEXT,
+    offers_json TEXT NOT NULL DEFAULT '[]', selected_offer_json TEXT, passenger_json TEXT, return_offers_json TEXT,
     expires_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (client_id, phone)
   )`).run();
+  // return_offers_json: a round trip's return flights (TRZ → SIN), listed like the onward ones and
+  // picked after the onward flight (step 'select_return').
+  if(!_ltCheckoutReturnColumn){
+    await env.DB.prepare(`ALTER TABLE live_travel_chat_checkout_state ADD COLUMN return_offers_json TEXT`).run().catch(()=>{});
+    _ltCheckoutReturnColumn=true;
+  }
 }
+let _ltCheckoutReturnColumn=false;
 function ltOfferStops(o){
   const leg=Array.isArray(o?.itinerary)?o.itinerary[0]||{}:{};
   return Number(leg.stops||0);
@@ -28320,22 +28327,23 @@ export function ltChatFarePrefs(c={}){
 // The stored copy of a listed fare (what Book Option N books). A separate return fare is stored
 // with it; returnMissing marks an onward-only fare on a round-trip search.
 export function ltStoredChatOffer(o){
-  const leg=Array.isArray(o.itinerary)?o.itinerary[0]||{}:{};return {fareId:o.supplier_offer_id,supplier:String(o.raw?._poomas_supplier||o.raw?.supplier||o.poomas_supplier||'').toUpperCase(),airline:o.airline_name||o.airline_code||'Flight',flightNumber:o.flight_numbers||'',origin:leg.origin||'',destination:leg.destination||'',departureTime:leg.departureTime||'',arrivalTime:leg.arrivalTime||'',duration:Number(leg.duration||0),stops:Number(leg.stops||0),cabin:o.cabin||'economy',baggage:o.baggage||{},seatsLeft:o.seats_left,currency:o.currency,total:o.total_amount,supplierCurrency:o.supplier_currency||o.currency,supplierTotal:Number(o.supplier_total||o.total_amount),fxStatus:o.fx_status||'native',displayCurrency:o.currency,checkoutBase:o.raw?._checkout_base??'https://flypoomas.com',connector:o.supplier==='custom'?'custom':o.manual?o.supplier:'poomas',...(o.manual?{manual:true,supplier:String(o.supplier||'').toUpperCase()}:{}),...(o.raw?._fixed_currency?{fixedCurrency:true}:{}),...(o.min_markup?{minMarkup:o.min_markup}:{}),...(o.return_offer?{returnFare:ltStoredChatOffer(o.return_offer)}:{}),...(o.return_missing?{returnMissing:true}:{}),...(o.return_date&&(o.return_offer||o.return_missing)?{returnDate:o.return_date}:{})};
+  const leg=Array.isArray(o.itinerary)?o.itinerary[0]||{}:{};return {fareId:o.supplier_offer_id,supplier:String(o.raw?._poomas_supplier||o.raw?.supplier||o.poomas_supplier||'').toUpperCase(),airline:o.airline_name||o.airline_code||'Flight',flightNumber:o.flight_numbers||'',origin:leg.origin||'',destination:leg.destination||'',departureTime:leg.departureTime||'',arrivalTime:leg.arrivalTime||'',duration:Number(leg.duration||0),stops:Number(leg.stops||0),cabin:o.cabin||'economy',baggage:o.baggage||{},seatsLeft:o.seats_left,currency:o.currency,total:o.total_amount,supplierCurrency:o.supplier_currency||o.currency,supplierTotal:Number(o.supplier_total||o.total_amount),fxStatus:o.fx_status||'native',displayCurrency:o.currency,checkoutBase:o.raw?._checkout_base??'https://flypoomas.com',connector:o.supplier==='custom'?'custom':o.manual?o.supplier:'poomas',...(o.manual?{manual:true,supplier:String(o.supplier||'').toUpperCase()}:{}),...(o.raw?._fixed_currency?{fixedCurrency:true}:{}),...(o.min_markup?{minMarkup:o.min_markup}:{}),...(o.return_offer?{returnFare:ltStoredChatOffer(o.return_offer)}:{}),...(o.return_missing?{returnMissing:true}:{}),...(o.return_choice?{returnChoice:true}:{}),...(o.return_date&&(o.return_offer||o.return_missing||o.return_choice)?{returnDate:o.return_date}:{})};
 }
-async function ltSaveChatOffers(env,clientId,phone,offers,sort='',limit){
+async function ltSaveChatOffers(env,clientId,phone,offers,sort='',limit,returnOffers=[]){
   if(!phone)return;
   await ltEnsureChatCheckoutSchema(env);
   const top=ltBookableChatOffers(offers,sort,limit);
+  const backs=top.some(o=>o?.return_choice)?(returnOffers||[]).map(ltStoredChatOffer):[];
   if(!top.length){
     await env.DB.prepare(`DELETE FROM live_travel_chat_checkout_state WHERE client_id=? AND phone=?`).bind(Number(clientId),String(phone)).run();
     return;
   }
   const safe=top.map(ltStoredChatOffer);
   const now=new Date(),expires=new Date(now.getTime()+2*60*60*1000).toISOString();
-  await env.DB.prepare(`INSERT INTO live_travel_chat_checkout_state (client_id,phone,step,offers_json,selected_offer_json,passenger_json,expires_at,updated_at)
-    VALUES (?,?,'select',?,NULL,NULL,?,?)
-    ON CONFLICT(client_id,phone) DO UPDATE SET step='select',offers_json=excluded.offers_json,selected_offer_json=NULL,passenger_json=NULL,expires_at=excluded.expires_at,updated_at=excluded.updated_at`)
-    .bind(Number(clientId),String(phone),JSON.stringify(safe),expires,now.toISOString()).run();
+  await env.DB.prepare(`INSERT INTO live_travel_chat_checkout_state (client_id,phone,step,offers_json,selected_offer_json,passenger_json,return_offers_json,expires_at,updated_at)
+    VALUES (?,?,'select',?,NULL,NULL,?,?,?)
+    ON CONFLICT(client_id,phone) DO UPDATE SET step='select',offers_json=excluded.offers_json,selected_offer_json=NULL,passenger_json=NULL,return_offers_json=excluded.return_offers_json,expires_at=excluded.expires_at,updated_at=excluded.updated_at`)
+    .bind(Number(clientId),String(phone),JSON.stringify(safe),JSON.stringify(backs),expires,now.toISOString()).run();
 }
 // The link the customer pays on: POOMAS's booking site, or the Custom API's checkout session /
 // checkout link. '' when a Custom API fare has no way to check out.
@@ -28388,7 +28396,7 @@ export function ltStoredFareTotal(o){
   return back>0?Math.round((out+back)*100)/100:out;
 }
 export function ltStoredOfferText(offers,{showFares=true}={}){
-  const rows=(offers||[]).slice(0,LT_FARE_OPTIONS_MAX).map((o,i)=>`${i+1}. ${o.airline||'Flight'}${o.flightNumber?' · '+o.flightNumber:''}${showFares?` — ${ltFxFormat(ltStoredFareTotal(o),o.currency)}`:''}\n${o.origin||'—'} → ${o.destination||'—'}${o.returnFare?` · return ${o.returnFare.airline||''}${o.returnFare.flightNumber?' '+o.returnFare.flightNumber:''}`.trimEnd():o.returnMissing?' · onward only':''}`);
+  const rows=(offers||[]).slice(0,LT_FARE_OPTIONS_MAX).map((o,i)=>`${i+1}. ${o.airline||'Flight'}${o.flightNumber?' · '+o.flightNumber:''}${showFares?` — ${ltFxFormat(ltStoredFareTotal(o),o.currency)}`:''}\n${o.origin||'—'} → ${o.destination||'—'}${o.returnFare?` · return ${o.returnFare.airline||''}${o.returnFare.flightNumber?' '+o.returnFare.flightNumber:''}`.trimEnd():o.returnMissing?' · onward only':o.returnChoice?' · return flight chosen next':''}`);
   return `Previous live flight options:\n\n${rows.join('\n\n')}${showFares?ltChatFxNote((offers||[]).map(o=>({fx_status:o.fxStatus,supplier_currency:o.supplierCurrency}))):''}\n\nSelect a flight below.`;
 }
 const LT_OPTION_ORDINALS=['first','second','third','fourth','fifth'];
@@ -28434,6 +28442,8 @@ export function ltFormatChatOffers(offers,opts={}){
   const withReturn=(o,text)=>{const r=ltOfferReturnLine(o,{...opts,showFares});return r?`${text}\n${r}`:text;};
   // One-way results: say round trips are one reply away.
   const tripHint=opts.tripHint&&!roundTrip?'\n🔁 Need a return ticket too? Reply *round trip*.':'';
+  // Round trip with the way back priced on its own: the return flights are listed after a pick.
+  const returnNote=roundTrip&&top.some(o=>o?.return_choice)?`🔁 *Return flights${retLabel?` (${retLabel})`:''}:* ${showFares?'the fares above are for the onward flight. ':''}After you pick your onward flight, I'll show ${opts.returnCount>1?`${opts.returnCount} return flights`:'the return flight'} from ${ltAirportCityName(to)||to||'your destination'} to choose from${showFares?', each with its own fare':''}.`:'';
   if(opts.note)lines.unshift(opts.note);
   const tags=opts.style==='highlighted'?ltChatFareTags(top,showFares):[];
   // Settings → Travel Settings → Fare card style "Nanthana": a trip summary, then each flight as a
@@ -28442,6 +28452,7 @@ export function ltFormatChatOffers(offers,opts={}){
   if(opts.style==='nanthana'){
     const out=[...(opts.note?[opts.note]:[]),ltNanthanaSummary(top[0],opts),...top.map((o,i)=>withReturn(o,ltNanthanaFareCard(o,i,showFares)))];
     const pick=ltRecommendLine(top,showFares);if(pick)out.push(pick);
+    if(returnNote)out.push(returnNote);
     out.push(showFares
       ?`Tap the option you'd like to book below.${opts.filterHint?'\nTo filter, reply e.g. *direct only*, *morning*, *cheapest*, *under 30000* or an airline like *flynas only*.':''}${tripHint}\n_Fares may change until checkout._${ltChatFxNote(top)}`
       :`Tap the option you'd like to book below — the fare is shown at checkout.${opts.filterHint?'\nTo filter, reply e.g. *direct only*, *morning* or an airline like *flynas only*.':''}${tripHint}`);
@@ -28475,6 +28486,7 @@ export function ltFormatChatOffers(offers,opts={}){
   });
   // ⭐ One recommended option, the way an agent would point to it.
   const pick=ltRecommendLine(top,showFares);if(pick)lines.push(pick);
+  if(returnNote)lines.push(returnNote);
   lines.push(showFares
     ?`Tap the option you'd like to book below.${opts.filterHint?'\nTo filter, reply e.g. *direct only*, *morning*, *cheapest*, *under 30000* or an airline like *flynas only*.':''}${tripHint}\n_Fares may change until checkout._${ltChatFxNote(top)}`
     :`Tap the option you'd like to book below — the fare is shown at checkout.${opts.filterHint?'\nTo filter, reply e.g. *direct only*, *morning* or an airline like *flynas only*.':''}${tripHint}`);
@@ -28664,17 +28676,42 @@ export function ltOfferIncludesReturn(o,destination=''){
   const raw=o?.raw||{},kind=String(raw.tripType||raw.trip_type||raw.journeyType||raw.journey_type||'');
   return raw.isRoundTrip===true||raw.is_round_trip===true||/round|return/i.test(kind);
 }
-// Pairs one-way onward fares with the best fare for the way back (same order as the options:
-// direct first, then cheapest), searched separately. A fare that already includes the return is
-// left as it is; with no return fare found it is marked return_missing so it is never shown as a
-// round-trip price.
+// Round trip with one-way onward fares: the way back is searched separately and its flights are
+// listed like the onward ones (each with its own fare); the customer picks one after the onward
+// flight (ltReturnChoiceText). A fare that already includes the return is left as it is. An onward
+// fare is marked return_choice when there is a return flight in its currency to pick, else
+// return_missing so it is never shown as a round-trip price.
 export function ltAttachReturnFares(offers,returnOffers,{destination='',returnDate=''}={}){
-  const back=ltBookableChatOffers(returnOffers||[],'',1)[0]||null;
+  const currencies=new Set((returnOffers||[]).filter(b=>b?.bookable&&b?.supplier_offer_id&&Number(b?.total_amount)>0).map(b=>String(b.currency||'').toUpperCase()));
   return (offers||[]).map(o=>{
     if(!o||ltOfferIncludesReturn(o,destination))return o;
-    const usable=back&&String(back.currency||'').toUpperCase()===String(o.currency||'').toUpperCase();
-    return usable?{...o,return_offer:back,return_date:returnDate}:{...o,return_offer:null,return_missing:true,return_date:returnDate};
+    return currencies.has(String(o.currency||'').toUpperCase())?{...o,return_offer:null,return_choice:true,return_date:returnDate}:{...o,return_offer:null,return_missing:true,return_date:returnDate};
   });
+}
+// A stored fare back in the shape ltFormatChatOffers lists, so the return flights use the same
+// fare cards as the onward ones.
+function ltOfferFromStored(s){
+  return {supplier_offer_id:s.fareId,bookable:true,airline_name:s.airline,flight_numbers:s.flightNumber,cabin:s.cabin,baggage:s.baggage||{},seats_left:s.seatsLeft,currency:s.currency,total_amount:Number(s.total)||0,supplier_currency:s.supplierCurrency,supplier_total:s.supplierTotal,fx_status:s.fxStatus,
+    itinerary:[{origin:s.origin,destination:s.destination,departureTime:s.departureTime,arrivalTime:s.arrivalTime,duration:s.duration,stops:s.stops}]};
+}
+export function ltReturnChoiceButtons(backs){
+  return (backs||[]).slice(0,LT_FARE_OPTIONS_MAX).map((_,i)=>({title:`Return Option ${i+1}`,value:`return option ${i+1}`}));
+}
+// "Return Option 2", "return 2", "2", "second" → the return flight's index; -1 otherwise.
+export function ltReturnSelectionIndex(backs,input){
+  const text=String(input||'').trim().replace(/^[^\p{L}\p{N}]+/u,'');
+  const m=text.match(/^(?:book\s+)?return(?:\s+flight)?(?:\s+option)?\s+(.+)$/i);
+  return ltStoredOfferSelectionIndex(backs,m?m[1]:text);
+}
+// The return flights for the chosen onward flight: the same fare cards, numbering and fare
+// settings as the onward list, each with its own fare.
+export function ltReturnChoiceText(selected,backs,opts={}){
+  const showFares=opts.showFares!==false;
+  const onward=`✅ *Onward flight selected:* ${selected.airline||'Flight'}${selected.flightNumber?' '+selected.flightNumber:''} · ${selected.origin||'—'} → ${selected.destination||'—'}${selected.departureTime?` · ${ltFlightDate(selected.departureTime)}, ${ltFlightTime(selected.departureTime)}`:''}${showFares?` · ${ltFxFormat(selected.total,selected.currency)}`:''}`;
+  const list=ltFormatChatOffers(backs.map(ltOfferFromStored),{...opts,sort:'',limit:backs.length,tripType:'one_way',tripHint:false,filterHint:false,filterLabel:'',note:''})
+    .replace(/^✈️ I found /,'🔁 *Return flights:* I found ')
+    .replace(/Tap the option you'd like to book below/,"Tap *Return Option* for the flight back you'd like");
+  return `${onward}\n\n${list}`;
 }
 // The price a customer sees for an option: onward + return when the return is a separate fare.
 export function ltOfferFareTotal(o){
@@ -28701,6 +28738,8 @@ function ltOfferReturnLine(o,opts={}){
     return `🔁 *Return:* ${ltFlightTime(r.departureTime)}${r.arrivalTime?` → ${ltFlightTime(r.arrivalTime)}${plus?` (+${plus})`:''}`:''}${r.flightNumber?` · ${r.flightNumber}`:''}${r.stops?` · ${r.stops} stop${r.stops===1?'':'s'}`:''} (included in this fare)`;
   }
   if(ltOfferIncludesReturn(o,opts.destination))return dateLabel?`🔁 *Return:* ${dateLabel} (included in this fare)`:'';
+  // The return flight is picked from its own list after this one (see the note under the list).
+  if(o?.return_choice)return '';
   return `🔁 *Return${dateLabel?` ${dateLabel}`:''}:* not included — this is the onward fare only. Our team will quote the return flight.`;
 }
 
@@ -28749,6 +28788,38 @@ async function ltSaveChatLastSearch(env,clientId,phone,input){
     ON CONFLICT(client_id,phone) DO UPDATE SET input_json=excluded.input_json,expires_at=excluded.expires_at,updated_at=excluded.updated_at`)
     .bind(Number(clientId),String(phone),JSON.stringify(saved),expires,now.toISOString()).run();
 }
+// Round trip: the return flights listed for a chosen onward flight (repriced like the onward
+// fares; only those in the onward fare's currency, so the two add up).
+async function ltReturnChoices(env,clientId,phone,row,selected){
+  const stored=ltJson(row?.return_offers_json,[]);
+  if(!selected?.returnChoice||!Array.isArray(stored)||!stored.length)return [];
+  const cur=String(selected.currency||'').toUpperCase();
+  return (await ltRepriceStoredChatOffers(env,clientId,phone,stored,selected.displayCurrency||selected.currency)).filter(b=>b?.fareId&&String(b.currency||'').toUpperCase()===cur);
+}
+// After the onward pick on a round trip: lists the return flights (step 'select_return') and
+// returns {turn}. With none to pick, returns {selected} — the onward fare, marked onward-only.
+async function ltAskReturnFlight(env,c,clientId,convId,phone,row,selected){
+  if(!selected?.returnChoice)return {selected};
+  const backs=await ltReturnChoices(env,clientId,phone,row,selected);
+  if(!backs.length){const {returnChoice,...onward}=selected;return {selected:{...onward,returnMissing:true}};}
+  await env.DB.prepare(`UPDATE live_travel_chat_checkout_state SET step='select_return',selected_offer_json=?,passenger_json=NULL,updated_at=? WHERE client_id=? AND phone=?`).bind(JSON.stringify(selected),new Date().toISOString(),Number(clientId),String(phone)).run();
+  const prefs=ltChatFarePrefs(c),pax=await ltLoadChatLastSearch(env,clientId,phone).catch(()=>null)||{};
+  await engineSendChatwootQuickReply(env,c,clientId,convId,ltReturnChoiceText(selected,backs,{showFares:prefs.showFares,style:prefs.style,directList:prefs.directList,pax}),ltReturnChoiceButtons(backs));
+  return {turn:{handled:true,step:'select_return'}};
+}
+// Step 'select_return': "Return Option N" (or just "2") completes the round trip with that return
+// flight. undefined = not a return pick, so the caller carries on as before.
+async function ltPickReturnFlight(env,clientId,phone,row,input,send,finish){
+  if(row.step!=='select_return'||/^book\b/i.test(input))return undefined;
+  const explicit=/^[^\p{L}\p{N}]*return\b/iu.test(input);
+  if(!explicit&&(ltChatFlightIntent(input)||await ltLoadChatSearchDraft(env,clientId,phone)))return undefined;
+  if(!explicit&&ltChatFlightFilterRefinement(input))return undefined;
+  const pending=ltJson(row.selected_offer_json,{}),backs=await ltReturnChoices(env,clientId,phone,row,pending);
+  const idx=ltReturnSelectionIndex(backs,input);
+  if(idx<0)return explicit&&backs.length?send('Please select one return flight.',ltReturnChoiceButtons(backs)):undefined;
+  const {returnChoice,...onward}=pending;
+  return finish({...onward,returnFare:backs[idx]});
+}
 // Travel Flow off (the default) → the original checkout, unchanged: a pick sends the booking link.
 async function engineHandleLiveTicketCheckoutChatClassic(env,c,clientId,convId,phone,text,mediaType,inboxId){
   await ltEnsureChatCheckoutSchema(env);
@@ -28780,20 +28851,8 @@ async function engineHandleLiveTicketCheckoutChatClassic(env,c,clientId,convId,p
     await engineSendTravelCheckoutCta(env,c,clientId,convId,phone,url,inboxId);
     return {handled:true,step:'checkout_ready'};
   }
-  // After one pick the listed options stay bookable: "book option 2" still sends that link.
-  if(row.step==='select'||row.step==='checkout_ready'){
-    // While the customer is answering a NEW search (a draft is open, or the message itself is a
-    // flight request), only an explicit "Book Option N" tap may pick from the older options.
-    if(!/^book\b/i.test(input)&&(ltChatFlightIntent(input)||await ltLoadChatSearchDraft(env,clientId,phone)))return null;
-    // "direct only", "flynas flights", "show all" narrow the search instead of picking an option.
-    if(ltChatFlightFilterRefinement(input))return null;
-    const stored=ltJson(row.offers_json,[]),idx=ltStoredOfferSelectionIndex(stored,input);
-    if(idx<0){
-      if(row.step==='select'&&(/\bbook\b/i.test(input)||mediaType==='image'||mediaType==='document'))return send('Please select one flight.',ltBookButtons(stored));
-      return null;
-    }
-    const selected=(await ltRepriceStoredChatOffers(env,clientId,phone,[stored[idx]]))[0];
-    if(!selected?.fareId)return send('This fare has no booking ID. Please run a new search.');
+  // A picked fare (with its return flight, on a round trip): the details, then the booking link.
+  const finishPick=async selected=>{
     await env.DB.prepare(`UPDATE live_travel_chat_checkout_state SET step='checkout_ready',selected_offer_json=?,updated_at=? WHERE client_id=? AND phone=?`).bind(JSON.stringify(selected),new Date().toISOString(),Number(clientId),String(phone)).run();
     const url=await ltChatCheckoutLink(env,clientId,selected,{phone});
     if(!url)return send('The booking link for this fare is not available right now. Please try again shortly or ask our team to book it for you.');
@@ -28809,6 +28868,26 @@ async function engineHandleLiveTicketCheckoutChatClassic(env,c,clientId,convId,p
       else await engineDeliverReply(env,c,clientId,convId,`🔁 Return flight: ${ltSelectedFlightLine(back)}\nOur team will book this return flight for you and confirm it here.`,{mediaType:'text',langCode:c.language||'en'});
     }
     return {handled:true,step:'checkout_ready'};
+  };
+  const returnPick=await ltPickReturnFlight(env,clientId,phone,row,input,send,finishPick);
+  if(returnPick)return returnPick;
+  // After one pick the listed options stay bookable: "book option 2" still sends that link.
+  if(row.step==='select'||row.step==='select_return'||row.step==='checkout_ready'){
+    // While the customer is answering a NEW search (a draft is open, or the message itself is a
+    // flight request), only an explicit "Book Option N" tap may pick from the older options.
+    if(!/^book\b/i.test(input)&&(ltChatFlightIntent(input)||await ltLoadChatSearchDraft(env,clientId,phone)))return null;
+    // "direct only", "flynas flights", "show all" narrow the search instead of picking an option.
+    if(ltChatFlightFilterRefinement(input))return null;
+    const stored=ltJson(row.offers_json,[]),idx=ltStoredOfferSelectionIndex(stored,input);
+    if(idx<0){
+      if(row.step==='select'&&(/\bbook\b/i.test(input)||mediaType==='image'||mediaType==='document'))return send('Please select one flight.',ltBookButtons(stored));
+      return null;
+    }
+    const picked=(await ltRepriceStoredChatOffers(env,clientId,phone,[stored[idx]]))[0];
+    if(!picked?.fareId)return send('This fare has no booking ID. Please run a new search.');
+    // Round trip: the return flights are listed next; the booking link follows that pick.
+    const next=await ltAskReturnFlight(env,c,clientId,convId,phone,row,picked);
+    return next.turn||finishPick(next.selected);
   }
   return null;
 }
@@ -28918,8 +28997,19 @@ export async function engineHandleLiveTicketCheckoutChat(env,c,clientId,convId,p
     if(!selectedNow.fareId)return send('This fare has expired. Please run a new search.');
     return openCheckout(selectedNow,ltJson(row.passenger_json,{})||{});
   }
+  // A picked fare (with its return flight, on a round trip): flight details first; the booking
+  // form and the booking site follow only on "Proceed".
+  const showPicked=async selected=>{
+    await setStep('confirm',{selected_offer_json:JSON.stringify(selected),passenger_json:null});
+    const showFares=ltChatFarePrefs(c).showFares;
+    const details=ltFlightDetailsText(selected,{formatMoney:ltFxFormat,showFare:showFares})+(showFares&&selected.supplierCurrency&&selected.supplierCurrency!==selected.currency?`\nCharged at checkout: ${ltFxFormat(selected.supplierTotal,selected.supplierCurrency)}`:'')+'\n\nWould you like to book this flight?';
+    await engineSendChatwootQuickReply(env,c,clientId,convId,details,[{title:'✅ Proceed to Book',value:'proceed to book'},{title:'🔁 Other Flights',value:'other flights'},{title:'🆕 New Search',value:'new search'}]);
+    return {handled:true,step:'confirm'};
+  };
+  const returnPick=await ltPickReturnFlight(env,clientId,phone,row,input,send,showPicked);
+  if(returnPick)return returnPick;
   // After one pick the listed options stay bookable: "book option 2" still shows that flight.
-  if(['select','confirm','form','checkout_ready'].includes(row.step)){
+  if(['select','select_return','confirm','form','checkout_ready'].includes(row.step)){
     // While the customer is answering a NEW search (a draft is open, or the message itself is a
     // flight request), only an explicit "Book Option N" tap may pick from the older options.
     if(!/^book\b/i.test(input)&&(ltChatFlightIntent(input)||await ltLoadChatSearchDraft(env,clientId,phone)))return null;
@@ -28930,14 +29020,11 @@ export async function engineHandleLiveTicketCheckoutChat(env,c,clientId,convId,p
       if(row.step==='select'&&(/\bbook\b/i.test(input)||mediaType==='image'||mediaType==='document'))return send('Please select one flight.',ltBookButtons(stored));
       return null;
     }
-    const selected=(await ltRepriceStoredChatOffers(env,clientId,phone,[stored[idx]]))[0];
-    if(!selected?.fareId)return send('This fare has no booking ID. Please run a new search.');
-    // Flight details first; the booking form and the booking site follow only on "Proceed".
-    await setStep('confirm',{selected_offer_json:JSON.stringify(selected),passenger_json:null});
-    const showFares=ltChatFarePrefs(c).showFares;
-    const details=ltFlightDetailsText(selected,{formatMoney:ltFxFormat,showFare:showFares})+(showFares&&selected.supplierCurrency&&selected.supplierCurrency!==selected.currency?`\nCharged at checkout: ${ltFxFormat(selected.supplierTotal,selected.supplierCurrency)}`:'')+'\n\nWould you like to book this flight?';
-    await engineSendChatwootQuickReply(env,c,clientId,convId,details,[{title:'✅ Proceed to Book',value:'proceed to book'},{title:'🔁 Other Flights',value:'other flights'},{title:'🆕 New Search',value:'new search'}]);
-    return {handled:true,step:'confirm'};
+    const picked=(await ltRepriceStoredChatOffers(env,clientId,phone,[stored[idx]]))[0];
+    if(!picked?.fareId)return send('This fare has no booking ID. Please run a new search.');
+    // Round trip: the return flights are listed next; the flight details follow that pick.
+    const next=await ltAskReturnFlight(env,c,clientId,convId,phone,row,picked);
+    return next.turn||showPicked(next.selected);
   }
   return null;
 }
@@ -33926,6 +34013,7 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
     // Round trip: fares that cover only the onward flight get the way back searched on its own
     // (destination → origin on the return date) and added to their price, never shown as if the
     // return were included.
+    let returnOptions=[];
     if(input.trip_type==='round_trip'&&input.return_date&&allOffers.some(o=>!ltOfferIncludesReturn(o,input.destination))){
       let back=[];
       try{
@@ -33933,7 +34021,10 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
         back=ltPreferOnlineChatOffers(ltExactRouteOffers(ret.filter(Array.isArray).flat(),input.destination,input.origin,'one_way'));
         if(prefs.directOnly&&back.some(o=>ltOfferStops(o)===0))back=back.filter(o=>ltOfferStops(o)===0);
       }catch(e){await reportOpsError(env,'Live ticketing chat search (return flight)',e,{clientId}).catch(()=>{});}
-      allOffers=ltAttachReturnFares(allOffers,back,{destination:input.destination,returnDate:input.return_date});
+      // The return flights: listed like the onward ones (same number of options, one per flight,
+      // airline variety), each with its own fare.
+      returnOptions=ltBookableChatOffers(back,'',prefs.limit,{variety:prefs.variety,onePerFlight:prefs.onePerFlight});
+      allOffers=ltAttachReturnFares(allOffers,returnOptions,{destination:input.destination,returnDate:input.return_date});
     }
     // Travel Settings → ✈️ Only direct flights: connecting flights never reach the customer.
     const offers=prefs.directOnly?allOffers.filter(o=>ltOfferStops(o)===0):allOffers;
@@ -33951,7 +34042,7 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
     const fallback=!!narrowed&&!ltBookableChatOffers(matching).length&&ltBookableChatOffers(offers).length>0;
     const bookingOffers=ltBookableChatOffers(fallback?offers:matching,filters.sort,prefs.limit,{variety:prefs.variety,onePerFlight:prefs.onePerFlight});
     const note=bookingAsk&&!ltChatFlightIntent(userText)?'Those fares were refreshed. Tap *Book Option* on your flight below to get the secure booking link.':fallback?`No ${narrowed} flights found from ${input.origin} to ${input.destination} on ${input.departure_date}. Here are the other available options:`:'';
-    await ltSaveChatOffers(env,clientId,phone,bookingOffers,filters.sort,prefs.limit);
+    await ltSaveChatOffers(env,clientId,phone,bookingOffers,filters.sort,prefs.limit,returnOptions);
     await ltSaveChatLastSearch(env,clientId,phone,input);
     await ltRememberChatSearch(env,clientId,phone,input).catch(()=>{});
     await ltClearChatSearchDraft(env,clientId,phone);
@@ -33961,7 +34052,7 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
       const when=`${input.departure_date}${input.trip_type==='round_trip'&&input.return_date?` (return ${input.return_date})`:''}`;
       return {handled:true,reply:`${note?note+'\n\n':''}✈️ No fares were found from *${ltAirportCityName(input.origin)||input.origin}* to *${ltAirportCityName(input.destination)||input.destination}* on ${when}.\n\n${rows.length?'Tap *Try other options* to search nearby dates or airports, or send':'Please send'} another date — or reply *talk to agent* and our team will check it for you.`,...(rows.length?{buttons:rows,picker:{button:'Try other options',section:'Try instead'}}:{})};
     }
-    return {handled:true,reply:ltFormatChatOffers(bookingOffers,{sort:filters.sort,limit:prefs.limit,showFares:prefs.showFares,style:prefs.style,directList:prefs.directList,pax:input,tripType:input.trip_type,returnDate:input.return_date,destination:input.destination,tripHint:true,note,filterLabel:fallback?'':ltChatFlightFilterLabel(filters),filterHint:!ltHasChatFlightFilters(filters)||fallback}),buttons:ltBookButtons(bookingOffers)};
+    return {handled:true,reply:ltFormatChatOffers(bookingOffers,{sort:filters.sort,limit:prefs.limit,showFares:prefs.showFares,style:prefs.style,directList:prefs.directList,pax:input,tripType:input.trip_type,returnDate:input.return_date,destination:input.destination,returnCount:returnOptions.length,tripHint:true,note,filterLabel:fallback?'':ltChatFlightFilterLabel(filters),filterHint:!ltHasChatFlightFilters(filters)||fallback}),buttons:ltBookButtons(bookingOffers)};
   }catch(e){
     await reportOpsError(env,'Live ticketing chat search',e,{clientId});
     return {handled:true,reply:'I could not reach the live ticketing system just now. Please try again shortly, or ask our team to check this route manually.'};
