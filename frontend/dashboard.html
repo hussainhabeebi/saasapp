@@ -1441,6 +1441,8 @@ hr.div{border:none;border-top:1px solid var(--line);margin:22px 0}
 .asg-s{font-size:13px;margin-top:3px;overflow-wrap:anywhere}
 .asg-by{color:var(--muted,#6B7280)}
 .asg-btns{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.asg-notif{font-size:12px;color:var(--muted,#6B7280);margin-top:6px}
+.asg-notif-on{background:none;border:0;padding:0;color:var(--accent,#0D9C93);font-weight:600;cursor:pointer;text-decoration:underline;font-size:12px}
 .asg-close{position:absolute;top:6px;right:8px;background:none;border:0;font-size:14px;cursor:pointer;color:var(--muted,#6B7280);padding:4px}
 @keyframes asgIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
 @media (max-width:640px){#asgPopups{top:auto;bottom:84px;right:16px;left:16px;width:auto;max-width:none}}
@@ -7806,6 +7808,22 @@ async function onLiveMessageEvent(msg){
 // page may hold — after a busy stretch (say, messages arriving during a call) that leaked memory
 // and audio resources until the OS closed the app.
 let _chimeCtx=null;
+// Sound and desktop alerts for leads assigned / shared to me must just work. Browsers keep audio
+// muted, and only show the notification permission prompt, after the user has clicked or typed on
+// the page — so the first click / key after sign-in unlocks the chime and asks for permission
+// (once; 'granted' or 'denied' are never asked again).
+function unlockAlerts(){
+  if(!$id('app')?.classList.contains('show')) return; // not signed in yet: wait for a later click
+  document.removeEventListener('pointerdown', unlockAlerts, true);
+  document.removeEventListener('keydown', unlockAlerts, true);
+  try{
+    if(!_chimeCtx||_chimeCtx.state==='closed') _chimeCtx=new (window.AudioContext||window.webkitAudioContext)();
+    if(_chimeCtx.state==='suspended') _chimeCtx.resume().catch(()=>{});
+  }catch(e){}
+  try{ if('Notification' in window && Notification.permission==='default') Notification.requestPermission().then(()=>{ try{ renderChatNotifyBanner(); }catch(e){} }).catch(()=>{}); }catch(e){}
+}
+document.addEventListener('pointerdown', unlockAlerts, true);
+document.addEventListener('keydown', unlockAlerts, true);
 function playChime(tones,vol){
   try{
     if(!_chimeCtx||_chimeCtx.state==='closed') _chimeCtx=new (window.AudioContext||window.webkitAudioContext)();
@@ -7916,7 +7934,7 @@ async function onLiveReassignEvent(msg){
   // full leads reload (liveRefresh → loadAll) made it seconds late.
   const refreshed=liveRefresh();
   if(!mine){ await refreshed; return; }
-  notifyNewLead({...msg, reassigned:true});
+  notifyNewLead({...msg, reassigned:true}, {chime:false}); // desktop notification; the popup below plays the chime
   showAssignPopup({kind:'assigned', lead_id:msg.lead_id, lead_name:msg.lead_name, by_name:msg.by_name, reason:msg.reason});
   // Given by hand (Leads / Edit Lead / Chats → Assign): also kept in the 🔔 bell.
   if(msg.reason==='manual'){
@@ -7938,7 +7956,7 @@ async function onLiveSharedEvent(msg){
   showAssignPopup({kind:'shared', lead_id:msg.lead_id, lead_name:msg.lead_name, by_name:msg.by_name});
   if('Notification' in window && Notification.permission==='granted'){
     try{
-      const n=new Notification(`👥 Lead shared with you: ${msg.lead_name||'Lead #'+msg.lead_id}`,{body:`${msg.by_name?msg.by_name+' shared it with you':'Shared with you'} — you can view and reply in Chats`,tag:'lv-shared-'+msg.lead_id});
+      const n=new Notification(`👥 Lead shared with you: ${msg.lead_name||'Lead #'+msg.lead_id}`,{body:`${msg.by_name?msg.by_name+' shared it with you':'Shared with you'} — you can view and reply in Chats`,tag:'lv-shared-'+msg.lead_id, renotify:true});
       n.onclick=()=>{ window.focus(); openAssignedLead(msg.lead_id); };
     }catch(e){}
   }
@@ -7986,6 +8004,13 @@ function asgCheckNewlyMine(){
   if(fresh.length>3){ showAssignPopup({kind:'many', count:fresh.length}); return; }
   fresh.forEach(l=>showAssignPopup({kind:sameEmail(l.Owner,myEmail)?'assigned':'shared', lead_id:l.Id, lead_name:(typeof leadDisplayName==='function'?leadDisplayName(l):'')||l.Name||l.Phone}));
 }
+// Shown on the popup while desktop notifications are off, so a missed alert has a visible fix.
+function asgDesktopHint(){
+  if(!('Notification' in window) || Notification.permission==='granted') return '';
+  return Notification.permission==='denied'
+    ? '<div class="asg-notif">🔕 Desktop alerts are blocked — allow notifications for this site in your browser settings.</div>'
+    : '<div class="asg-notif">🔕 Desktop alerts are off. <button type="button" class="asg-notif-on">Turn on</button></div>';
+}
 function showAssignPopup(p){
   let box=$id('asgPopups');
   if(!box){ box=document.createElement('div'); box.id='asgPopups'; box.setAttribute('role','region'); box.setAttribute('aria-label','Lead notifications'); document.body.appendChild(box); }
@@ -7999,10 +8024,13 @@ function showAssignPopup(p){
   const card=document.createElement('div');
   card.className='asg-pop'; card.dataset.key=key; card.setAttribute('role','alert');
   card.innerHTML=`<div class="asg-ic">${icon}</div><div class="asg-tx"><div class="asg-t">${esc(title)}</div><div class="asg-s">${sub}</div>
+    ${asgDesktopHint()}
     <div class="asg-btns"><button class="btn btn-primary btn-sm asg-open">${p.kind==='many'?'View my leads':'Open lead'}</button><button class="btn btn-secondary btn-sm asg-x">Dismiss</button></div></div>
     <button class="asg-close" aria-label="Close">✕</button>`;
   const close=()=>card.remove();
   card.querySelector('.asg-x').onclick=close;
+  const on=card.querySelector('.asg-notif-on');
+  if(on) on.onclick=()=>{ try{ Notification.requestPermission().then(()=>{ document.querySelectorAll('.asg-notif').forEach(x=>{ if(Notification.permission==='granted') x.remove(); else x.outerHTML=asgDesktopHint(); }); try{ renderChatNotifyBanner(); }catch(e){} }); }catch(e){} };
   card.querySelector('.asg-close').onclick=close;
   card.querySelector('.asg-open').onclick=()=>{
     close();
@@ -8013,17 +8041,17 @@ function showAssignPopup(p){
   [...box.querySelectorAll('.asg-pop')].slice(4).forEach(x=>x.remove());
   try{ playChime([[660,0,0.25],[880,0.18,0.25]], 0.18); }catch(e){}
 }
-function notifyNewLead(msg){
+function notifyNewLead(msg, opts={}){
   // Distinct two-tone chime (660 Hz → 880 Hz) so agents can tell a new enquiry apart from a
   // chat reply purely by sound — no visual required when heads-down in another window.
-  playChime([[660,0,0.25],[880,0.18,0.25]], 0.18);
+  if(opts.chime!==false) playChime([[660,0,0.25],[880,0.18,0.25]], 0.18);
   // OS browser notification — only fires when the rep has granted permission (same opt-in path
   // as requestChatNotifyPermission; never auto-prompted on load).
   if('Notification' in window && Notification.permission==='granted'){
     try{
       const n=new Notification(msg.reassigned?`${msg.reason==='manual'?'👤 Lead':msg.reason==='unassigned'?'🎯 Lead':msg.reason?'📞 Lead':'🔥 Hot lead'} for you: ${msg.lead_name||'New Lead'}`:`🔔 New lead: ${msg.lead_name||'New Lead'}`, {
         body:msg.reason==='manual'?`Assigned to you${msg.by_name?' by '+msg.by_name:''} — you can view and reply in Chats`:msg.reassigned?'Reassigned to you — call them now':'Call within 5 minutes for 2× points — tap to open',
-        tag:'lv-new-lead-'+msg.lead_id
+        tag:'lv-new-lead-'+msg.lead_id, renotify:true
       });
       n.onclick=()=>{ window.focus(); openAssignedLead(msg.lead_id); };
     }catch(e){}

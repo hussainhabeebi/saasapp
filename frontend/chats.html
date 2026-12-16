@@ -625,7 +625,7 @@ async function runSync(){
  try{const d=await apiJson(WORKER+'/chats/v2/list?updated_since='+encodeURIComponent(rowsUpdatedAt||''));
   for(const r of d.rows||[]){const old=leads.find(l=>String(l.Id)===String(r.lead_id))?._v2;const viewing=current&&String(current.Id)===String(r.lead_id)&&!document.hidden;
    if(old&&r.last_message_dir==='in'&&r.last_message_at>old.last_message_at&&!viewing)notify(r.name||r.phone||'New message',r.last_message_preview||'',r.lead_id);
-   else if(old&&lc(r.assignee_email)===meEmail&&lc(old.assignee_email)!==meEmail&&!alertedMine.delete(String(r.lead_id)))notify('Assigned to you',r.name||r.phone||'',r.lead_id)}
+   else if(old&&lc(r.assignee_email)===meEmail&&lc(old.assignee_email)!==meEmail&&!alertedMine.delete(String(r.lead_id)))notify('Assigned to you',r.name||r.phone||'',r.lead_id,true)}
   mergeRows(d.rows);(d.rows||[]).forEach(r=>{ids.add(String(r.lead_id));alertedMine.delete(String(r.lead_id))})}catch{}
  renderContacts();loadCounts();
  if(current&&ids.has(String(current.Id))){await refreshMessages(current);renderHeaderCtl()}
@@ -650,7 +650,7 @@ function onLiveEvent(m){
     const shared=m.type==='lead_shared',name=m.lead_name||'A chat',by=m.by_name?' by '+m.by_name:'';
     alertedMine.add(String(m.lead_id));
     toast(shared?`👥 ${name} was shared with you${by}`:`👤 ${name} was assigned to you${by}`);
-    notify(shared?'Shared with you':'Assigned to you',name+(m.by_name?` · from ${m.by_name}`:''),m.lead_id);
+    notify(shared?'Shared with you':'Assigned to you',name+(m.by_name?` · from ${m.by_name}`:''),m.lead_id,true);
    }
    queueSync(m.lead_id?[m.lead_id]:[]);
   }
@@ -2488,13 +2488,23 @@ function updateCollide(){
 // ── Desktop notifications + sound (per agent, this browser) ──
 function toggleNotify(){
  if(!notifyOn&&'Notification'in window&&Notification.permission==='default')Notification.requestPermission().catch(()=>{});
- notifyOn=!notifyOn;try{localStorage.setItem('lv_chats_notify',notifyOn?'1':'0')}catch{}paintNotifyBtn();toast(notifyOn?'Notifications on for new messages and assignments':'Notifications off')
+ notifyOn=!notifyOn;try{localStorage.setItem('lv_chats_notify',notifyOn?'1':'0')}catch{}paintNotifyBtn();toast(notifyOn?'Notifications on for new messages':'New-message notifications off — chats assigned or shared to you still alert')
 }
 function paintNotifyBtn(){const b=$('notifyBtn');if(!b)return;b.classList.toggle('hidden',!V2||embedded);b.textContent=notifyOn?'🔔':'🔕'}
-function beep(){try{const AC=window.AudioContext||window.webkitAudioContext,c=new AC(),o=c.createOscillator(),g=c.createGain();o.frequency.value=880;g.gain.setValueAtTime(.08,c.currentTime);g.gain.exponentialRampToValueAtTime(.0001,c.currentTime+.25);o.connect(g).connect(c.destination);o.start();o.stop(c.currentTime+.26);setTimeout(()=>c.close(),400)}catch{}}
-function notify(title,body,id){
- if(!notifyOn||embedded)return;beep();
- try{if('Notification'in window&&Notification.permission==='granted'){const n=new Notification(title,{body,tag:'lv-chat-'+id});n.onclick=()=>{window.focus();openConversation(id);n.close()}}}catch{}
+// One AudioContext, unlocked by the first click / key (browsers keep audio muted until then) — a
+// fresh one per beep stayed muted when no click had happened since the page loaded.
+let beepCtx=null;
+function beepContext(){const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return null;if(!beepCtx||beepCtx.state==='closed')beepCtx=new AC();if(beepCtx.state==='suspended')beepCtx.resume().catch(()=>{});return beepCtx}
+function beep(){try{const c=beepContext();if(!c)return;const o=c.createOscillator(),g=c.createGain();o.frequency.value=880;g.gain.setValueAtTime(.08,c.currentTime);g.gain.exponentialRampToValueAtTime(.0001,c.currentTime+.25);o.connect(g).connect(c.destination);o.start();o.stop(c.currentTime+.26)}catch{}}
+// First click / key: unlock the beep and ask once for desktop notification permission, so alerts
+// for chats assigned / shared to me can sound and show (embedded in the dashboard, it alerts instead).
+function unlockAlerts(){document.removeEventListener('pointerdown',unlockAlerts,true);document.removeEventListener('keydown',unlockAlerts,true);if(embedded)return;try{beepContext()}catch{}try{if('Notification'in window&&Notification.permission==='default')Notification.requestPermission().catch(()=>{})}catch{}}
+document.addEventListener('pointerdown',unlockAlerts,true);document.addEventListener('keydown',unlockAlerts,true);
+// force: a chat assigned / shared to me always sounds and shows, whatever the 🔔 toggle (that is for
+// new messages).
+function notify(title,body,id,force){
+ if((!notifyOn&&!force)||embedded)return;beep();
+ try{if('Notification'in window&&Notification.permission==='granted'){const n=new Notification(title,{body,tag:'lv-chat-'+id,renotify:true});n.onclick=()=>{window.focus();openConversation(id);n.close()}}}catch{}
 }
 // ── Keyboard shortcuts ──
 document.addEventListener('keydown',e=>{

@@ -50,3 +50,17 @@ test('assigned / shared to me: instant toast + desktop notification; others stay
   // @ts-ignore — the later row sync must not alert the same chat again
   expect(await page.evaluate(() => alertedMine.has('6'))).toBe(true);
 });
+
+test('the 🔔 toggle off (new messages) does not silence a chat assigned / shared to me', async ({ page }) => {
+  await open(page);
+  // @ts-ignore
+  await page.evaluate(() => { notifyOn = false; window.__beeps = 0; const b = beep; beep = () => { window.__beeps++; }; });
+  // @ts-ignore
+  await page.evaluate(() => onLiveEvent({ type: 'lead_shared', lead_id: 9, lead_name: 'Chitra', to: 'vinaya@couplo.test', by: 'reshma@couplo.test', by_name: 'Reshma' }));
+  // @ts-ignore
+  expect(await page.evaluate(() => [window.__beeps, window.__notes.length])).toEqual([1, 1]);
+  // @ts-ignore — a new message still follows the toggle
+  await page.evaluate(() => notify('New message', 'hi', 9));
+  // @ts-ignore
+  expect(await page.evaluate(() => [window.__beeps, window.__notes.length])).toEqual([1, 1]);
+});

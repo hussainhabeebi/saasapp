@@ -123,3 +123,42 @@ test('assigned / shared popups appear at once, before a slow leads reload finish
   await expect(page.locator('.asg-pop', { hasText: 'Lead shared with you' })).toHaveCount(1, { timeout: 1000 });
   release();
 });
+
+// Both cases: one chime and a desktop notification each, at once; a hint on the card when off.
+test('assigned and shared each play one chime and show a desktop notification', async ({ page }) => {
+  await page.addInitScript(() => {
+    // @ts-ignore
+    window.__notes = [];
+    // @ts-ignore
+    window.Notification = class { constructor(t, o) { window.__notes.push(t); } static permission = 'granted'; static requestPermission() { return Promise.resolve('granted'); } };
+  });
+  await setup(page, BASE);
+  // @ts-ignore
+  await page.evaluate(() => { window.__chimes = 0; playChime = () => { window.__chimes++; }; });
+  // @ts-ignore
+  await page.evaluate(() => onLiveReassignEvent({ type: 'lead_reassigned', reason: 'manual', lead_id: 2, lead_name: 'Alice lead', to: 'bob@biz.com', by_name: 'Owner' }));
+  // @ts-ignore
+  expect(await page.evaluate(() => [window.__chimes, window.__notes.length])).toEqual([1, 1]);
+  await expect(page.locator('.asg-notif')).toHaveCount(0);
+  // @ts-ignore
+  await page.evaluate(() => onLiveSharedEvent({ type: 'lead_shared', lead_id: 1, lead_name: 'Old lead', to: 'bob@biz.com', by_name: 'Alice' }));
+  // @ts-ignore
+  expect(await page.evaluate(() => [window.__chimes, window.__notes])).toEqual([2, ['👤 Lead for you: Alice lead', '👥 Lead shared with you: Old lead']]);
+});
+
+test('desktop alerts off: the card says so and Turn on asks for permission', async ({ page }) => {
+  await page.addInitScript(() => {
+    // @ts-ignore
+    window.__asked = 0;
+    // @ts-ignore
+    window.Notification = class { static permission = 'default'; static requestPermission() { window.__asked++; Notification.permission = 'granted'; return Promise.resolve('granted'); } };
+  });
+  await setup(page, BASE);
+  // @ts-ignore
+  await page.evaluate(() => onLiveSharedEvent({ type: 'lead_shared', lead_id: 2, lead_name: 'Alice lead', to: 'bob@biz.com', by_name: 'Alice' }));
+  await expect(page.locator('.asg-notif')).toContainText('Desktop alerts are off');
+  await page.locator('.asg-notif-on').click();
+  await expect(page.locator('.asg-notif')).toHaveCount(0);
+  // @ts-ignore
+  expect(await page.evaluate(() => window.__asked)).toBeGreaterThanOrEqual(1);
+});
