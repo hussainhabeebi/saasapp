@@ -31,7 +31,9 @@ const API_ORIGIN = 'https://leadvyne-api-proxy.leadvyne.workers.dev';
 // desktop dashboard (about 2 MB) only once a PC has opened it — phones never download it.
 // ecom.html (the store screens inside the desktop store workspace) joins once a PC has opened it, like
 // the dashboard — so Orders/Products open from this device at once and update in the background.
-const SHELL_PAGES = ['/m.html', '/chats.html', '/dashboard.html', '/ecom.html', '/flight-crm.html'];
+const SHELL_PAGES = ['/m.html', '/chats.html', '/dashboard.html', '/ecom.html', '/flight-crm.html', '/scallops.html'];
+// The skins that open Leadvyne pages inside themselves as frames (Flight CRM, Scallops).
+const CRM_SHELLS = ['/flight-crm.html', '/scallops.html'];
 const SHELL_PRECACHE = ['/m.html', '/chats.html'];
 // The Leadvyne pages the Flight CRM (flight-crm.html) opens inside itself. Served from the device
 // like the shell pages, but only inside the CRM: its frames carry fcframe=1 in their address (as do
@@ -87,7 +89,7 @@ async function notifyPageChanged(path, newClientId = '') {
   wins.forEach(w => {
     let p = '';
     try { p = shellPathOf(new URL(w.url).pathname); } catch (e) {}
-    if (p === path || (p === '/flight-crm.html' && FRAME_PAGES.includes(path))) { try { w.postMessage(msg); told.add(w.id); } catch (e) {} }
+    if (p === path || (CRM_SHELLS.includes(p) && FRAME_PAGES.includes(path))) { try { w.postMessage(msg); told.add(w.id); } catch (e) {} }
   });
   if (!newClientId || told.has(newClientId)) return;
   for (let i = 0; i < 40; i++) {
@@ -223,7 +225,7 @@ async function apiReadCacheFirst(e, req, frameUrl) {
 async function tellDataChanged(frameUrl, path) {
   const msg = { type: 'lv-data-changed', frame: frameUrl, path };
   const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-  wins.forEach(w => { try { if (w.url === frameUrl || new URL(w.url).pathname === '/flight-crm.html') w.postMessage(msg); } catch (e) {} });
+  wins.forEach(w => { try { if (w.url === frameUrl || CRM_SHELLS.includes(new URL(w.url).pathname)) w.postMessage(msg); } catch (e) {} });
 }
 // A save, from any page: this user's kept reads are dropped, so whatever is read next comes from
 // the server and nothing shows the old copy after a change.
@@ -266,7 +268,7 @@ self.addEventListener('fetch', e => {
     // Not answered here (the browser sends it as usual); only the kept reads are dropped.
     // Saves from the Flight CRM and its module frames only (Chats' read receipts etc. don't count).
     if (req.method !== 'OPTIONS' && req.url.startsWith(API_ORIGIN) && !/\/(read|seen|typing|presence|track|search|preview|revalidate)\b/.test(new URL(req.url).pathname))
-      e.waitUntil(clientUrl(e).then(cu => { try { if (cu && (isCrmFrame(cu) || new URL(cu).pathname === '/flight-crm.html')) return purgeUserData(req); } catch (err) {} }).catch(() => {}));
+      e.waitUntil(clientUrl(e).then(cu => { try { if (cu && (isCrmFrame(cu) || CRM_SHELLS.includes(new URL(cu).pathname))) return purgeUserData(req); } catch (err) {} }).catch(() => {}));
     return;
   }
   const url = new URL(req.url);

@@ -1504,7 +1504,7 @@ function openSkinPicker(){
   if(!window.LVSkins) return;
   LVSkins.open({current:String(clientRecord?.custom_dashboard||'flight-crm').trim()||'flight-crm', canChange:seesAll(), token:sessionToken,
     onSaved:(skin,page)=>{ clientRecord.custom_dashboard=skin; saveSnapSoon();
-      if(page&&!/flight-crm\.html$/.test(page)){ toast('Opening the Classic dashboard…','ok'); setTimeout(()=>location.replace(page),400); } }});
+      if(page&&!/flight-crm\.html$/.test(page)){ toast(skin?'Opening the new skin…':'Opening the Classic dashboard…','ok'); setTimeout(()=>location.replace(page),400); } }});
 }
 
 /* ═════════ ⚡ Fast Leads (Settings) ═════════ */

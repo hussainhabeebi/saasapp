@@ -15,6 +15,9 @@
     {key:'flight-crm', name:'Flight Lead CRM', page:'flight-crm.html', tag:'Fast · WhatsApp sales',
      desc:'A focused, quick-loading CRM for WhatsApp enquiries: lead IDs, sectors, 9-stage pipeline, follow-up reminders, staff and number reports — with the Inbox and Travel Agency modules inside it. Works offline from the device.',
      prev:'crm'},
+    {key:'scallops', name:'Scallops — Enquiries & Quotations', page:'scallops.html', tag:'Telecallers + Quotation team',
+     desc:'For destination and tour operators: telecallers capture each call step by step (customer, B2B/B2C, what to share or a quotation) and quotation requests go straight to the Quotation Team, who update pending, in progress, sent and booked. Travel Agency modules and the Inbox are inside it.',
+     prev:'scallops'},
   ];
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const CSS=`
@@ -46,6 +49,17 @@
 .lvsk-pv.crm .k{display:flex;gap:5px}.lvsk-pv.crm .k i{flex:1;height:22px;border-radius:5px;background:#fff;border:1px solid #E3EAF2}
 .lvsk-pv.crm .k i:first-child{background:#0f766e;border:0}
 .lvsk-pv.crm .r{height:9px;border-radius:3px;background:#fff;border:1px solid #E3EAF2}
+.lvsk-pv.scallops{flex-direction:column}
+.lvsk-pv.scallops .t{height:16px;background:linear-gradient(90deg,#0B3A6E,#0E6BA8)}
+.lvsk-pv.scallops .w{flex:1;display:flex}
+.lvsk-pv.scallops .s{width:24%;background:#0B3A6E;padding:6px 5px;display:flex;flex-direction:column;gap:4px}
+.lvsk-pv.scallops .s i{height:6px;border-radius:3px;background:rgba(255,255,255,.2)}
+.lvsk-pv.scallops .s i:nth-child(2){background:#2F80ED}
+.lvsk-pv.scallops .m{flex:1;padding:6px;display:flex;flex-direction:column;gap:4px}
+.lvsk-pv.scallops .k{display:flex;gap:4px}.lvsk-pv.scallops .k i{flex:1;height:16px;border-radius:4px}
+.lvsk-pv.scallops .k i:nth-child(1){background:#DCE9FB}.lvsk-pv.scallops .k i:nth-child(2){background:#E3EEFF}.lvsk-pv.scallops .k i:nth-child(3){background:#DDF5E6}.lvsk-pv.scallops .k i:nth-child(4){background:#FDEBD8}
+.lvsk-pv.scallops .r{height:7px;border-radius:3px;background:#fff;border:1px solid #E3EAF2}
+.lvsk-pv.scallops .d{flex:1;border-radius:5px;background:#fff;border:1px solid #E3EAF2;border-top:5px solid #0B3A6E}
 .lvsk-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:16px;flex-wrap:wrap}
 .lvsk-note{font-size:12px;color:#5B7089;flex:1;min-width:200px}
 .lvsk-btn{border:1px solid #D5DFEA;background:#fff;border-radius:10px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer;color:#0B2540}
@@ -56,6 +70,7 @@ body.dark .lvsk,html.dark .lvsk{background:#16212e;color:#E6EDF5}
 body.dark .lvsk-card,html.dark .lvsk-card{background:#1c2938;border-color:#2b3b4e}
 body.dark .lvsk-btn,html.dark .lvsk-btn{background:#1c2938;color:#E6EDF5;border-color:#2b3b4e}`;
   function prev(kind){
+    if(kind==='scallops') return '<div class="lvsk-pv scallops"><div class="t"></div><div class="w"><div class="s"><i></i><i></i><i></i><i></i><i></i></div><div class="m"><div class="k"><i></i><i></i><i></i><i></i></div><div class="r"></div><div class="r"></div><div class="d"></div></div></div></div>';
     return kind==='crm'
       ? '<div class="lvsk-pv crm"><div class="s"><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="m"><div class="k"><i></i><i></i><i></i></div><div class="r"></div><div class="r"></div><div class="r"></div><div class="r"></div></div></div>'
       : '<div class="lvsk-pv classic"><div class="t"><i></i><i></i><i></i><i></i><i></i></div><div class="b"><i></i><i></i><i></i><i></i><i></i></div></div>';
