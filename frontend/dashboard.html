@@ -16079,17 +16079,15 @@ $id('saveKb').addEventListener('click',async()=>{
   // 2. Trigger KB processor workflow to build summary
   msgEl.textContent='Processing with AI…';msgEl.className='save-msg';
   try{
-    const n8nBase=(clientRecord?.n8n_base||'https://apps.leadvyne.com').replace(/\/$/,'');
-    const r=await fetch(n8nBase+'/webhook/leadvyne-kb-process',{
+    const r=await fetch(`${CONFIG.WORKER_BASE}/kb/process`,{
       method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({client_id:clientId,kb_text:buildKbProcessorText(txt)})
+      headers:ncAuthHeaders({'Content-Type':'application/json'}),
+      body:JSON.stringify({kb_text:buildKbProcessorText(txt)})
     });
-    const d=await r.json();
-    msgEl.textContent=d.ok?`✓ Processed — ${(d.chars||0).toLocaleString()} chars summary`:'Saved (processor unavailable)';
-    // update local record
+    const d=await r.json().catch(()=>({}));
+    msgEl.textContent=d.ok?`✓ Ready for the bot — ${(d.chars||0).toLocaleString()} chars`:'Saved, but the bot copy was not updated — try Save again';
     if(d.ok)clientRecord.kb_summary='updated';
-  }catch(e){msgEl.textContent='Saved (processor offline — will use raw text)';}
+  }catch(e){msgEl.textContent='Saved, but the bot copy was not updated — try Save again';}
   btn.disabled=false;
   setTimeout(()=>msgEl.textContent='',5000);
 });
@@ -22784,9 +22782,10 @@ async function kbDeleteEntry(id){
 }
 
 // Enriches the raw kb_text with policy grounding, social proof and order-link instructions
-// before it is sent to the n8n KB processor webhook. This is additive to the *payload* only —
-// the stored kb_text field (what reps see/edit in Settings) is never mutated — so the bot picks
-// up trust-signal + order-link behavior purely through KB content, with zero n8n workflow edits.
+// before it is sent to the Worker's KB processor (POST /kb/process → kb_summary, what the bot
+// reads). This is additive to the *payload* only — the stored kb_text field (what reps see/edit
+// in Settings) is never mutated — so the bot picks up trust-signal + order-link behavior purely
+// through KB content.
 function buildKbProcessorText(rawText){
   let extra='';
   // Structured Q&A entries (Knowledge Base page, kb_entries — separate from the freeform kb_text
@@ -22835,8 +22834,7 @@ function buildKbProcessorText(rawText){
 }
 async function triggerKbRefresh(){
   try{
-    const n8nBase=(clientRecord?.n8n_base||'https://apps.leadvyne.com').replace(/\/$/,'');
-    await fetch(n8nBase+'/webhook/leadvyne-kb-process',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id:clientId,kb_text:buildKbProcessorText(clientRecord.kb_text||'')})});
+    await fetch(`${CONFIG.WORKER_BASE}/kb/process`,{method:'POST',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify({kb_text:buildKbProcessorText(clientRecord.kb_text||'')})});
   }catch(e){}
 }
 

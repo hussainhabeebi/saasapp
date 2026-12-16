@@ -1268,7 +1268,7 @@ body.cv-shell .save-btn.sec{background:var(--accent-soft);color:var(--accent-ink
 
     <div style="background:var(--accent-soft);border-radius:10px;padding:14px;font-size:13px;color:var(--accent-ink);margin-top:14px">
       <strong>How it works:</strong><br>
-      Changing an order's status automatically sends the matching WhatsApp template to the customer, and also notifies your other connected systems.<br><br>
+      Changing an order's status automatically sends the matching WhatsApp template to the customer.<br><br>
       • Status → <strong>received / confirmed / processing</strong> → sends the "Order Received" template<br>
       • Status → <strong>shipped / dispatched / out_for_delivery</strong> → sends the "Order Shipped" template<br>
       • Status → <strong>delivered / completed</strong> → sends the "Order Delivered" template<br><br>
@@ -1276,8 +1276,7 @@ body.cv-shell .save-btn.sec{background:var(--accent-soft);color:var(--accent-ink
       <details style="margin-top:10px">
         <summary style="cursor:pointer;font-weight:600">Technical details</summary>
         <div style="margin-top:6px">
-          Changing an order's status here (or via NocoDB) fires a webhook on the <em>ecom_orders</em> table → <em>after.update</em> → POST to:<br>
-          <code style="font-family:var(--mono);font-size:11px;word-break:break-all;overflow-wrap:anywhere;display:block;margin-top:4px">https://n8n.aiingo.com/webhook/leadvyne-ecom-order-event</code>
+          Sent by the LeadVyne server when an order's status is changed on the Orders tab or by an Orders sheet sync. Editing a row directly in NocoDB does not send it. Orders that came from Shopify use the Shopify notifications instead.
         </div>
       </details>
     </div>
@@ -1875,7 +1874,6 @@ body.cv-shell .save-btn.sec{background:var(--accent-soft);color:var(--accent-ink
 // NocoDB token stays server-side there, never in this page. See worker.js's
 // top-of-file comment and the ECOM_* handlers for how access is scoped.
 const WORKER_BASE = 'https://leadvyne-api-proxy.leadvyne.workers.dev';
-const N8N_BASE = 'https://apps.leadvyne.com';
 
 const params = new URLSearchParams(location.search);
 let clientId = params.get('client') || '';
@@ -3842,6 +3840,9 @@ function deleteOrderById(id) {
 
 // Guided WhatsApp shop: the Worker sends "Your order is on the way" when a cart order turns Shipped.
 function reportWhatsAppShipped(d) {
+  const t = d && d.whatsapp_status_template;
+  if (t && t.status === 'sent') showMsg('ordersSyncMsg', `📩 Sent the “${t.kind}” WhatsApp template to the customer`, 6000);
+  else if (t && t.status === 'failed') alert(`Order saved, but the “${t.kind}” WhatsApp template was not sent: ${t.detail || 'WhatsApp refused it'}`);
   const w = d && d.whatsapp_shipped;
   if (!w) return;
   if (w.ok) showMsg('ordersSyncMsg', '🚚 Sent “Your order is on the way” to the customer on WhatsApp', 6000);
@@ -4131,12 +4132,13 @@ async function detectColumns(type) {
   if (!sheetUrl) { showMsg(msgId, 'Enter a sheet URL first'); return; }
   showMsg(msgId, 'Detecting…', 10000);
   try {
-    const r = await fetch(`${N8N_BASE}/webhook/leadvyne-ecom-sheet-headers`, {
+    const r = await fetch(`${WORKER_BASE}/ecom/orders/sheet-headers`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ gsheet_url: sheetUrl })
+      body: JSON.stringify({ client_id: clientId, gsheet_url: sheetUrl })
     });
-    const data = await r.json();
+    const data = await r.json().catch(() => ({}));
+    if (data.error) { showMsg(msgId, data.error, 8000); return; }
     const headers = data.headers || [];
     if (!headers.length) { showMsg(msgId, 'No columns found — check the sheet & sharing'); return; }
     sheetHeaders[type] = headers;
@@ -4184,14 +4186,15 @@ function updateColumnMap(type, key, value) {
 async function loadWaTemplates() {
   showMsg('waTemplatesMsg', 'Loading…', 10000);
   try {
-    const r = await fetch(`${N8N_BASE}/webhook/leadvyne-ecom-wa-templates`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ client_id: clientId })
-    });
-    const data = await r.json();
+    const r = await fetch(`${WORKER_BASE}/ecom/wa-templates?client_id=${encodeURIComponent(clientId)}`);
+    const data = await r.json().catch(() => ({}));
     if (data.error) { showMsg('waTemplatesMsg', data.error, 6000); return; }
-    waTemplates = data.templates || [];
+    // Meta's list → approved templates with how many {{n}} variables their body has.
+    waTemplates = (data.data || []).filter(t => String(t.status || '').toUpperCase() === 'APPROVED').map(t => {
+      const body = (t.components || []).find(c => String(c.type || '').toUpperCase() === 'BODY');
+      const nums = [...String(body?.text || '').matchAll(/\{\{\s*(\d+)\s*\}\}/g)].map(m => Number(m[1]));
+      return { name: t.name, language: t.language, var_count: nums.length ? Math.max(...nums) : 0 };
+    });
     if (!waTemplates.length) { showMsg('waTemplatesMsg', 'No approved templates found'); return; }
     WA_TEMPLATE_KINDS.forEach(k => renderWaTemplateBlock(k.key, k.label));
     showMsg('waTemplatesMsg', `Found ${waTemplates.length} templates ✓`);
@@ -4333,22 +4336,20 @@ async function saveOrdersSheet() {
 async function syncSheet(type) {
   const msgId = 'ordSheetMsg';
   const sheetUrl = document.getElementById('cfgOrdersSheet').value.trim() || clientRecord?.ecom_orders_sheet || '';
-  const tableId = ecomTableIds.orders || '';
   if (!sheetUrl) { showMsg(msgId, 'No sheet URL set'); return; }
-  if (!tableId)  { showMsg(msgId, 'No table ID set'); return; }
-  showMsg(msgId, 'Syncing…', 10000);
+  showMsg(msgId, 'Syncing…', 60000);
   try {
-    await fetch(`${N8N_BASE}/webhook/leadvyne-ecom-sync`, {
+    const r = await fetch(`${WORKER_BASE}/ecom/orders/sheet-sync`, {
       method: 'POST',
-      mode: 'no-cors',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ client_id: clientId, sync_type: type, gsheet_url: sheetUrl, table_id: tableId, column_map: columnMaps[type] || {} })
+      body: JSON.stringify({ client_id: clientId, gsheet_url: sheetUrl, column_map: columnMaps[type] || {} })
     });
-    showMsg(msgId, 'Sync started ✓', 5000);
-    setTimeout(loadOrders, 4000);
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d.error) throw new Error(d.error || ('HTTP ' + r.status));
+    showMsg(msgId, `Synced ✓ ${d.created} new, ${d.updated} updated${d.skipped ? `, ${d.skipped} rows without an Order ID skipped` : ''}${d.notified ? `, ${d.notified} WhatsApp updates sent` : ''}`, 8000);
+    loadOrders();
   } catch(e) {
-    showMsg(msgId, 'Sync sent ✓', 5000);
-    setTimeout(loadOrders, 4000);
+    showMsg(msgId, 'Sync failed: ' + e.message, 8000);
   }
 }
 

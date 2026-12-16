@@ -1265,8 +1265,7 @@ Ecommerce module's own Orders page (`ecom.html`) too, not just as a WhatsApp not
 3. **Notifications** — set up per-event WhatsApp templates on the same **Ecommerce → 🛍️ Shopify**
    page (`GET /ecom/wa-templates` pulls approved templates
    straight from Meta's Graph API — no n8n
-   hop, unlike the existing Order Delivery Notifications section which still uses the
-   `leadvyne-ecom-wa-templates` n8n webhook). `POST /shopify/webhook` verifies each webhook's
+   hop; the Settings tab's Order Delivery Notifications picker uses the same route now). `POST /shopify/webhook` verifies each webhook's
    HMAC over the raw body, then sends the matching template via `sendShopifyNotification` and
    appends the attempt (sent/skipped/failed) to `shopify_notify_log`.
    - **No template yet for an event?** Each event block has a "✨ Create Suggested Template"
@@ -10337,3 +10336,35 @@ Settings → Connections → **Inbox Pro**.
 - **Self-healing.** On a Meta "token expired" (code 190) the token is re-read from the channel and the
   call retried once. Hourly, each Inbox Pro account is re-checked: the webhook is pointed back if it
   drifted, the app re-subscribed, and the owner gets one push alert when something needs a person.
+
+## Knowledge base summary and Ecom Orders sheet/notifications — moved off n8n into the Worker
+
+The last n8n webhooks the app itself called now run in the Worker. **Nothing in the frontend calls
+n8n any more.**
+
+- **Knowledge base → `kb_summary`** (`POST /kb/process`, session). The bot only reads `kb_summary`;
+  this used to be written only by the n8n `leadvyne-kb-process` webhook, so with n8n down a
+  client's knowledge-base edits never reached the bot (the dashboard's "will use raw text" message
+  was not true). Both dashboard call sites (Save Knowledge Base and `triggerKbRefresh()`) now send
+  `buildKbProcessorText()`'s enriched text here. Text up to ~1,900 characters is stored as-is;
+  longer text is condensed by the shared AI into `## ` sections (what `engineSelectKb` splits on),
+  any URL the summary dropped is put back under `## LINKS`, and if the AI fails the text itself is
+  stored. Rate limit: 40 an hour.
+- **Orders Google Sheet** (Ecommerce → Settings → Orders Sheet Sync). `POST /ecom/orders/sheet-headers`
+  and `POST /ecom/orders/sheet-sync` replace the `leadvyne-ecom-sheet-headers` / `leadvyne-ecom-sync`
+  webhooks. The sheet is read with the Google service account (`GOOGLE_SHEETS_SA_JSON`) when the
+  client shared it with that account, else as a public CSV ("Anyone with the link → Viewer").
+  Sync is a real upsert on `order_id` (the n8n version added a duplicate on every re-sync) and
+  reports created / updated / skipped counts to the page. New rows without a status become
+  `received`.
+- **Order status → WhatsApp template** (Received / Shipped / Delivered, `ecom_wa_templates`). Sent by
+  the Worker when a status changes on the Orders page (`PATCH /ecom/orders`) or through a sheet
+  sync (at most 50 per sync). It only sends when the *kind* changes (received → processing sends
+  nothing new). It skips Shopify orders (Shopify notifications cover them) and the guided WhatsApp
+  shop's own "on the way" message. Logic lives in `ecom-sheet-orders.js`. **Editing a row directly
+  in NocoDB no longer sends anything.** The template picker uses `GET /ecom/wa-templates`.
+- **Switch off on the n8n / NocoDB side once this is deployed:** the NocoDB `ecom_orders`
+  after.update webhook that called `leadvyne-ecom-order-event` (otherwise customers get each status
+  template twice), and the `leadvyne-kb-process`, `leadvyne-ecom-sheet-headers`,
+  `leadvyne-ecom-sync` and `leadvyne-ecom-wa-templates` workflows. The `clientRecord.n8n_base`
+  field is no longer read.

@@ -1,4 +1,5 @@
 import {isolateOnce,onceForKey} from './isolate-once.js';
+import {esoParseCsv,esoHeaders,esoMapRows,esoPlanUpsert,esoNotifyKind,esoTemplateConfig,esoTemplateVars,esoPhone} from './ecom-sheet-orders.js';
 import {cmOwn,cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll,cmQueueWrite,cmPending,cmPendingRaw,cmPendingIds,cmClearPending,cmPendingFailed,cmRowsMentioning,cmCreateLocal,cmIsPendingCreate,cmPendingCreates,cmCreateDone,cmCreateFailed,cmMetaGet,cmMetaSet,cmTrusted} from './clients-d1.js';
 import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbox.js';
 import {bcjHandle,bcjRunDue,bcjVars,bcjFill} from './broadcast-jobs.js';
@@ -327,6 +328,8 @@ const RATE_LIMIT_RULES = [
   {test:(p,m)=>p==='/ecom/public/order'&&m==='POST', bucket:'ecom-order', limit:20, windowSec:600},
   // Each resync pulls up to ~3k Shopify records, so a handful an hour is plenty.
   {test:(p,m)=>p==='/ecom/shopify/resync'&&m==='POST', bucket:'shopify-resync', limit:6, windowSec:3600},
+  {test:(p,m)=>p==='/kb/process'&&m==='POST', bucket:'kb-process', limit:40, windowSec:3600},
+  {test:(p,m)=>(p==='/ecom/orders/sheet-sync'||p==='/ecom/orders/sheet-headers')&&m==='POST', bucket:'ecom-sheet', limit:30, windowSec:3600},
   // 🌐 Website Sync: a full sync reads the whole catalogue; webhooks are per-store and cheap.
   {test:(p,m)=>(p==='/ecom/website/sync'||p==='/ecom/website/connect'||p==='/ecom/website/test')&&m==='POST', bucket:'website-sync', limit:20, windowSec:3600},
   {test:(p,m)=>p.startsWith('/ecom/website/hook/')&&m==='POST', bucket:'website-hook', limit:600, windowSec:600},
@@ -8753,6 +8756,52 @@ async function handleAdminBackfillEngineWebhooks(request, env){
   return json({ok:true, processed, synced, skipped, errors});
 }
 
+/* ── Knowledge base → kb_summary (POST /kb/process, session) ─────────────────────────────────
+   The bot only ever reads kb_summary (engineSelectKb and the prompt builders take its first
+   ~1000–2000 characters, split on "## " headings). This used to be written only by the n8n
+   `leadvyne-kb-process` webhook, so with n8n down a client's edits never reached the bot. Now:
+   text that already fits is stored as-is; longer text is condensed by the shared AI into "## "
+   sections, and if the AI fails the text itself is stored (the bot reads its first part) — a
+   save always lands. Links in the input that the summary dropped are appended so the ORDER /
+   BOOKING / MEETING LINK instructions survive. ── */
+const KB_SUMMARY_FIT=1900;
+const KB_PROCESS_MAX_INPUT=60000;
+export function kbLinksMissing(input, summary){
+  const urls=[...new Set(String(input||'').match(/https?:\/\/[^\s)<>"']+/g)||[])].map(u=>u.replace(/[.,;:!?]+$/,''));
+  return urls.filter(u=>!String(summary||'').includes(u));
+}
+export function kbWithLinks(input, summary){
+  const missing=kbLinksMissing(input, summary);
+  if(!missing.length) return summary;
+  return `## LINKS\n${missing.map(u=>'- '+u).join('\n')}\n\n${summary}`;
+}
+async function kbBuildSummary(env, c, text){
+  const t=String(text||'').trim().slice(0, KB_PROCESS_MAX_INPUT);
+  if(!t) return {summary:'', via:'empty'};
+  if(t.length<=KB_SUMMARY_FIT) return {summary:t, via:'as_is'};
+  const system=[
+    'You condense a business\'s knowledge base for a WhatsApp sales assistant.',
+    `Write at most ${KB_SUMMARY_FIT-100} characters of plain text, organised as short sections that each start with a line "## <TOPIC>" (e.g. ## ABOUT, ## PRODUCTS & PRICING, ## PAYMENT, ## DELIVERY, ## STORE POLICIES, ## FAQ, ## ORDER LINK, ## BOOKING LINK).`,
+    'Keep every price, number, timing, policy term, phone number and URL exactly as written. Never invent anything. Keep sections that tell the assistant when to share a link, with the link itself.',
+    'Most important facts first. No preamble, no closing remarks.'
+  ].join('\n');
+  const out=await engineGeminiGenerateWithFallback(env, c, system, t, {temperature:0.1, maxOutputTokens:1200, caller:'kb_process', cfBackup:true}).catch(()=>null);
+  const s=String(out||'').replace(/^```[a-z]*\s*|\s*```$/g,'').trim();
+  if(!s) return {summary:t, via:'raw'};
+  return {summary:kbWithLinks(t, s), via:'ai'};
+}
+async function handleKbProcess(request, env){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  const c=await getClientById(env, payload.cid);
+  if(!c) return json({error:'Client not found'}, 404);
+  const body=await request.json().catch(()=>({}));
+  const text=typeof body.kb_text==='string'?body.kb_text:String(c.kb_text||'');
+  const {summary, via}=await kbBuildSummary(env, c, text);
+  await patchClientFields(env, c.Id, {kb_summary:summary});
+  return json({ok:true, chars:summary.length, via});
+}
+
 async function handleAiComplete(request, env){
   const payload=await requireSession(request, env);
   if(!payload) return json({error:'Invalid or expired session'}, 401);
@@ -15060,6 +15109,108 @@ const SHOPIFY_TEMPLATE_PRESETS={
     params:['customer_name','store_name','checkout_url']
   },
 };
+/* ── Ecom Orders without n8n (ecom-sheet-orders.js) ───────────────────────────────────────────
+   Three things ecom.html used to hand to n8n now run here:
+   • POST /ecom/orders/sheet-headers {client_id, gsheet_url} → {headers}
+   • POST /ecom/orders/sheet-sync {client_id, gsheet_url?, column_map?} → {ok, created, updated, …}
+     upserts the Orders sheet into Ecom Orders by order_id (the n8n version created a duplicate
+     row on every re-sync, and ran fire-and-forget so the page never saw a failure).
+   • order status change → the Received / Shipped / Delivered WhatsApp template chosen on the
+     Settings tab (ecom_wa_templates), sent from handleEcomUpdate and from the sheet sync. Used to
+     be a NocoDB after.update webhook → n8n `leadvyne-ecom-order-event`; that webhook must be
+     switched off in NocoDB, or both would send.
+   The sheet is read with the Google service account when the client shared it with that account,
+   else as a public CSV ("Anyone with the link → Viewer"). ── */
+async function ecomSheetRows(env, sheetUrl){
+  const parsed=gsheetParseUrl(sheetUrl);
+  if(!parsed) throw new Error('Not a valid Google Sheets link.');
+  let saError='';
+  if(gsheetServiceAccount(env)){
+    try{
+      const meta=await gsheetApi(env, `${parsed.spreadsheetId}?fields=sheets.properties(sheetId,title)`);
+      const sheets=meta.sheets||[];
+      const tab=(parsed.gid!==null && sheets.find(s=>s.properties?.sheetId===parsed.gid)) || sheets[0];
+      if(!tab) throw new Error('That spreadsheet has no tabs.');
+      const title="'"+String(tab.properties.title).replace(/'/g,"''")+"'";
+      const data=await gsheetApi(env, `${parsed.spreadsheetId}/values/${encodeURIComponent(title)}?majorDimension=ROWS`);
+      return (data.values||[]).map(r=>(r||[]).map(v=>String(v??'').trim())).filter(r=>r.some(Boolean));
+    }catch(e){ saError=String(e?.message||e); }
+  }
+  const csvUrl=sheetCsvUrl(sheetUrl);
+  const r=await fetch(csvUrl, {redirect:'follow', signal:AbortSignal.timeout(15000)}).catch(()=>null);
+  const type=r?.headers?.get('content-type')||'';
+  if(r?.ok && !/text\/html/i.test(type)) return esoParseCsv(await r.text());
+  const sa=gsheetServiceAccount(env)?.client_email;
+  throw new Error(`Can't read this sheet — set sharing to "Anyone with the link → Viewer"${sa?`, or share it with ${sa}`:''}.${saError&&!/share it with/.test(saError)?' ('+saError+')':''}`);
+}
+
+async function handleEcomSheetHeaders(request, env){
+  const body=await request.json().catch(()=>({}));
+  const clientId=String(body.client_id||'');
+  if(!clientId) return json({error:'client_id required'},400);
+  if(!await getClientById(env, clientId)) return json({error:'Client not found'},404);
+  try{
+    const rows=await ecomSheetRows(env, body.gsheet_url);
+    return json({headers:esoHeaders(rows), rows:Math.max(0, rows.length-1)});
+  }catch(e){ return json({error:String(e?.message||e), headers:[]}, 400); }
+}
+
+async function handleEcomSheetSync(request, env){
+  const body=await request.json().catch(()=>({}));
+  const clientId=String(body.client_id||'');
+  if(!clientId) return json({error:'client_id required'},400);
+  const c=await getClientById(env, clientId);
+  if(!c) return json({error:'Client not found'},404);
+  let saved={}; try{ saved=JSON.parse(c.ecom_orders_column_map||'{}'); }catch(e){}
+  const sheetUrl=String(body.gsheet_url||c.ecom_orders_sheet||'').trim();
+  const columnMap=(body.column_map&&typeof body.column_map==='object'&&Object.keys(body.column_map).length)?body.column_map:(saved.map||{});
+  if(!sheetUrl) return json({error:'No Orders sheet URL set'},400);
+  const tableId=await ecomResolveTable(env, clientId, 'orders');
+  if(!tableId) return json({error:'orders table not configured for this client'},400);
+  try{
+    const rows=await ecomSheetRows(env, sheetUrl);
+    const mapped=esoMapRows(rows, columnMap);
+    if(mapped.error) return json({error:mapped.error},400);
+    const existing=await ecomListClientRows(env, tableId, clientId, '', 'Id,order_id,status,customer_name,customer_phone,customer_email,order_date,items,total,currency,delivery_address,notes,taken_by');
+    const plan=esoPlanUpsert(existing, mapped.orders);
+    if(plan.create.length) await ecomBulkWrite(env, tableId, 'POST', plan.create.map(o=>({client_id:clientId, ...o, status:o.status||'received'})));
+    if(plan.update.length) await ecomBulkWrite(env, tableId, 'PATCH', plan.update.map(u=>({Id:u.Id, ...u.fields})));
+    // Status moves that came in from the sheet send their template too (as the NocoDB → n8n hook
+    // did), capped so a first sync of an old sheet can't fire a flood of messages.
+    let notified=0;
+    for(const u of plan.update){
+      if(!('status' in u.fields) || notified>=50) continue;
+      const res=await ecomNotifyOrderStatus(env, c, u.before, {...u.before, ...u.fields}).catch(()=>null);
+      if(res?.status==='sent') notified++;
+    }
+    return json({ok:true, rows:Math.max(0, rows.length-1), created:plan.create.length, updated:plan.update.length, skipped:mapped.skipped, notified});
+  }catch(e){ return json({error:String(e?.message||e)}, 400); }
+}
+
+// Sends the template for this status change, if the client picked one. Returns
+// {status:'sent'|'skipped'|'failed', kind, detail}; never throws for a Meta refusal.
+async function ecomNotifyOrderStatus(env, c, before, after){
+  const kind=esoNotifyKind(before?.status, after?.status);
+  if(!kind) return {status:'skipped', detail:'No status change that sends a template'};
+  const cfg=esoTemplateConfig(c?.ecom_wa_templates)[kind];
+  if(!cfg?.name) return {status:'skipped', kind, detail:'No template chosen for this status'};
+  if(after?.shopify_order_id) return {status:'skipped', kind, detail:'Shopify order — Shopify notifications handle it'};
+  if(!c.wa_phone_id||!c.wa_token) return {status:'skipped', kind, detail:'WhatsApp not connected'};
+  const phone=esoPhone(after?.customer_phone, c);
+  if(!phone) return {status:'skipped', kind, detail:'No customer phone on this order'};
+  const vars=esoTemplateVars(after, c);
+  const params=Array.isArray(cfg.params)?cfg.params:[];
+  const components=params.length?[{type:'body', parameters:params.map(key=>({type:'text', text:String((key&&vars[key])||'-')}))}]:[];
+  const r=await fetch(`https://graph.facebook.com/v18.0/${c.wa_phone_id}/messages`, {
+    method:'POST', headers:{Authorization:`Bearer ${c.wa_token}`, 'Content-Type':'application/json'},
+    body:JSON.stringify({messaging_product:'whatsapp', to:phone, type:'template', template:{name:cfg.name, language:{code:cfg.lang||'en'}, components}})
+  }).catch(e=>({ok:false, status:0, json:async()=>({error:{message:String(e?.message||e)}})}));
+  const data=await r.json().catch(()=>({}));
+  if(!r.ok) return {status:'failed', kind, detail:data?.error?.message||('HTTP '+r.status)};
+  await logWaTemplateSend(env, c.Id, 'ecom_order', {template:cfg.name, phone});
+  return {status:'sent', kind, detail:data?.messages?.[0]?.id||'sent'};
+}
+
 async function handleEcomWaTemplatesCreatePreset(request, env){
   const {client_id, kind}=await request.json().catch(()=>({}));
   if(!client_id||!kind) return json({error:'client_id and kind required'}, 400);
@@ -15264,7 +15415,16 @@ async function handleEcomUpdate(request, env, kind){
     if(c) whatsappShipped=await waShopGuidedShipped(env, WA_SHOP_DEPS, c, {...existing, ...fields}).catch(e=>({ok:false, error:String(e?.message||e)}));
     if(whatsappShipped?.skipped) whatsappShipped=null;
   }
-  const out=droppedFields.length?{...data, dropped_fields:droppedFields}:data;
+  // Settings → Order Delivery Notifications: the Received / Shipped / Delivered template (was the
+  // NocoDB → n8n order-event hook). Skipped when the guided-shop message above already went out.
+  let statusTemplate=null;
+  if(kind==='orders' && r.ok && 'status' in fields && !whatsappShipped?.ok){
+    const c=await getClientById(env, clientId);
+    if(c) statusTemplate=await ecomNotifyOrderStatus(env, c, existing, {...existing, ...fields}).catch(e=>({status:'failed', detail:String(e?.message||e)}));
+    if(statusTemplate?.status==='skipped') statusTemplate=null;
+  }
+  let out=droppedFields.length?{...data, dropped_fields:droppedFields}:data;
+  if(statusTemplate) out={...out, whatsapp_status_template:statusTemplate};
   return json(whatsappShipped?{...out, whatsapp_shipped:{ok:!!whatsappShipped.ok, error:whatsappShipped.error||''}}:out, r.status);
 }
 
@@ -58789,6 +58949,8 @@ export default {
       else if(url.pathname==='/ecom/orders' && request.method==='PATCH'){ res=await handleEcomUpdate(request, env, 'orders'); }
       else if(url.pathname==='/ecom/orders' && request.method==='DELETE'){ res=await handleEcomDelete(request, env, 'orders'); }
       else if(url.pathname==='/ecom/orders/sync-chats' && request.method==='POST'){ res=await handleEcomOrdersSyncChats(request, env); }
+      else if(url.pathname==='/ecom/orders/sheet-headers' && request.method==='POST'){ res=await handleEcomSheetHeaders(request, env); }
+      else if(url.pathname==='/ecom/orders/sheet-sync' && request.method==='POST'){ res=await handleEcomSheetSync(request, env); }
       else if(url.pathname==='/ecom/orders/from-chat' && request.method==='POST'){ res=await handleEcomOrderFromChat(request, env); }
       else if(url.pathname==='/ecom/orders/insights' && request.method==='GET'){ res=await handleEcomOrdersInsights(request, env); }
       else if(url.pathname==='/ecom/orders/session' && request.method==='GET'){ res=await handleEcomOrderSession(request, env); }
@@ -58913,6 +59075,7 @@ export default {
       else if(url.pathname==='/ecom/wa-templates/create-preset' && request.method==='POST'){ res=await handleEcomWaTemplatesCreatePreset(request, env); }
       else if(url.pathname==='/ecom/wa-templates/create-from-library' && request.method==='POST'){ res=await handleEcomWaTemplatesCreateFromLibrary(request, env); }
       else if(url.pathname==='/ai/complete' && request.method==='POST'){ res=await handleAiComplete(request, env); }
+      else if(url.pathname==='/kb/process' && request.method==='POST'){ res=await handleKbProcess(request, env); }
       else if(url.pathname==='/ai/business-chat' && request.method==='POST'){ res=await handleAiBusinessChat(request, env); }
       else if(url.pathname==='/ai/objection-reply' && request.method==='POST'){ res=await handleAiObjectionReply(request, env); }
       else if(url.pathname==='/ai/order-signal' && request.method==='POST'){ res=await handleAiOrderSignal(request, env); }
