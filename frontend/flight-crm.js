@@ -381,7 +381,12 @@ function setSaved(at){ const el=$('savedAt'); if(el) el.textContent='Saved on th
 // Ask the service worker to keep the module pages this login can open, so they open instantly too.
 function cacheModulePages(){
   const pages=[...new Set(Object.keys(MODULES).filter(moduleOn).map(p=>'/'+frameSrc(p,{}).split('?')[0]))];
-  const send=()=>navigator.serviceWorker?.controller?.postMessage({type:'lv-cache-pages',pages});
+  const send=()=>{ const sw=navigator.serviceWorker?.controller; if(!sw) return;
+    sw.postMessage({type:'lv-cache-pages',pages});
+    // The modules' data this device has read before is refreshed in the background, so the next
+    // open shows today's copy at once (sw.js backgroundRefresh, same as the light app).
+    sw.postMessage({type:'lv-session',token:sessionToken,client:clientId});
+    sw.postMessage({type:'lv-refresh-now'}); };
   (window.requestIdleCallback||setTimeout)(()=>{ if(navigator.serviceWorker?.controller) send(); else navigator.serviceWorker?.addEventListener('controllerchange',send,{once:true}); },3000);
 }
 function showBanner(html){ const b=$('loadBanner'); b.innerHTML=html; b.classList.remove('hidden'); }
@@ -462,7 +467,8 @@ function wire(){
   $('btnFast').onclick=enableFast;
   $('btnSkin').onclick=openSkinPicker;
   if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(()=>{});
-    navigator.serviceWorker.addEventListener('message',e=>{ if(e.data?.type!=='lv-update') return;
+    navigator.serviceWorker.addEventListener('message',e=>{ if(e.data?.type!=='lv-update'&&e.data?.type!=='lv-data-changed') return;
+      if(e.data.type==='lv-data-changed'){ dataChanged(e.data.frame); return; }
       if(!e.data.page||e.data.page==='/flight-crm.html') _updReady=true;
       else frameUpdated(e.data.page); }); }
   document.addEventListener('click',ev=>{
@@ -1402,7 +1408,7 @@ function showModule(p,opts={}){
     f.setAttribute('allow','clipboard-write; microphone; camera; geolocation');
     $('frames').appendChild(f); _frames[key]=f;
     f.src=frameSrc(p,opts);
-    f.onload=()=>{ if(key==='ta') _frameReady.ta=true; if(key!=='chats') { _frameReady[key]=true; flushFrame(key); } };
+    f.onload=()=>{ if(key==='ta') _frameReady.ta=true; if(key!=='chats') { _frameReady[key]=true; flushFrame(key); } watchFrame(f); };
     opts={...opts, _fresh:true};
   }
   Object.values(_frames).forEach(x=>{ if(x!==f&&x.classList.contains('on')&&x.dataset.stale) reloadFrame(x); x.classList.toggle('on',x===f); });
@@ -1419,6 +1425,40 @@ function flushFrame(key){ const m=_framePending[key]; if(m){ delete _framePendin
 // the one on screen when the user leaves it (so nothing typed there is lost).
 function frameUpdated(path){
   Object.values(_frames).forEach(f=>{ if(new URL(f.src,location.href).pathname.endsWith(path)&&f.dataset.key!=='chats'){ if(f.classList.contains('on')) f.dataset.stale='1'; else reloadFrame(f); } });
+}
+/* ── Live updates for the modules: they open from the device (sw.js apiReadCacheFirst) and the
+   service worker says when the server's copy differs. The module then refreshes by itself — at once
+   when it isn't on screen, and on screen only while nobody is typing, has a window open or has
+   touched it in the last 15 s (checked again every 5 s). Travel Agency refreshes its lists in
+   place (taRetryLoad); a page with window.lvLiveRefresh uses that; any other page reloads, which
+   is instant since its files and data are on the device. Chats has its own live updates. */
+function watchFrame(f){
+  try{ const d=f.contentDocument; if(!d||d._lvWatched) return; d._lvWatched=true;
+    const mark=()=>{ f._lastAct=Date.now(); }; ['pointerdown','keydown','input','wheel'].forEach(t=>d.addEventListener(t,mark,true)); }catch(e){}
+}
+function frameBusy(f){
+  if(Date.now()-(f._lastAct||0)<15000) return true;
+  try{
+    const d=f.contentDocument; if(!d) return false;
+    const a=d.activeElement; if(a&&(a.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return true;
+    return !![...d.querySelectorAll('.modal.open,.modal.show,.modal-bg.show,.overlay.show,.ov,.tk-ov,dialog[open],[role="dialog"],[aria-modal="true"]')].find(el=>el.offsetParent!==null||getComputedStyle(el).position==='fixed'&&getComputedStyle(el).display!=='none');
+  }catch(e){ return true; }
+}
+function dataChanged(frameUrl){
+  const f=Object.values(_frames).find(x=>x.dataset.key!=='chats'&&x.contentWindow&&(()=>{ try{ return x.contentWindow.location.href===frameUrl; }catch(e){ return x.src===frameUrl; } })());
+  if(!f) return;
+  clearTimeout(f._liveT); f._liveT=setTimeout(()=>liveRefresh(f),1200);   // several reads change together
+}
+function liveRefresh(f){
+  clearTimeout(f._liveT); f._liveT=null;
+  if(!f.isConnected) return;
+  if(f.classList.contains('on')&&!document.hidden&&frameBusy(f)){ f._liveT=setTimeout(()=>liveRefresh(f),5000); return; }
+  try{
+    const w=f.contentWindow;
+    if(typeof w.lvLiveRefresh==='function'){ w.lvLiveRefresh(); return; }
+    if(typeof w.taRetryLoad==='function'){ w.taRetryLoad(null,{quiet:true}); return; }
+  }catch(e){}
+  reloadFrame(f);
 }
 function reloadFrame(f){ delete f.dataset.stale; _frameReady[f.dataset.key]=false; f.src=f.src; }
 function frameOf(win){ return Object.entries(_frames).find(([,f])=>f.contentWindow===win)?.[0]||''; }
