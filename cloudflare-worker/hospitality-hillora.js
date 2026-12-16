@@ -206,7 +206,9 @@ export function hilloraDecide({text, isNewLead=false, ctx={}, units=[], gotDetai
   const named=longestBy(list, u=>h3MentionsName(t, u.name)) || uniqueBy(list, u=>h3WordsMatch(t, u.name));
   if(named && t.split(/\s+/).length<=6) return {type:'unit', unitId:named.id};
 
-  if(GREETING_RE.test(t)) return listed?{type:'options', page:1}:{type:'intro'};
+  // A "hi" while the stay questions are already out is the AI's (a short hello back): sending the
+  // whole intro again is the repeat guests complained about (hospitality audit, Dec 2026).
+  if(GREETING_RE.test(t)) return listed?{type:'options', page:1}:(waiting && !/^\s*(start|menu|restart)\b/i.test(t)?null:{type:'intro'});
   if(isNewLead) return {type:'intro'};
   if(ENQUIRY_RE.test(t) && t.split(/\s+/).length<=4){
     if(listed) return {type:'options', page:1};

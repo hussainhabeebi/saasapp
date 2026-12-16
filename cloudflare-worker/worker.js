@@ -4,6 +4,7 @@ import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbo
 import {bcjHandle,bcjRunDue,bcjVars,bcjFill} from './broadcast-jobs.js';
 import {tuFindUses} from './template-usage.js';
 import {ecMode,ecSetMode,ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure,ecCopyStep} from './ecom-d1.js';
+import {hospBotPromptBlock} from './hospitality-bot-context.js';
 import {hpEnabled,hpHandleTurn,hpHandleRoute,hpRunForAllClients,hpRazorpayLink,hpLoadConfig,hpNormalizeConfig,hpNightlyRates,hpFmtTime,hpFmtDate,hpFmtMoney} from './hospitality-pro.js';
 import {rqConfig,rqDecideLanguage,rqIsSoftOptOut,rqOptOutReply,rqIsPhotoAsk,rqPhotoAskAsEnglish,rqKnownState,rqPromptBlock,rqUsedUnknownReply,rqIsOpenerText,rqBotRepliedWithin,rqIsRecentDuplicate,rqFallbackReply,rqFallbackButtons,rqWelcomeBack,rqIsGreetingOnly,rqNormText,RQ_BURST_WAIT_MS,RQ_DEDUPE_WINDOW_MS,RQ_OPENER_WINDOW_MS,
   rqIsDontUnderstand,rqLastBotWasStuck,rqIsNoReplyNeeded,rqHandoverText,rqCheckingText,rqMissedTopic,rqIsRepeatQuestion,rqSorryText,rqIsManglish,rqExplicitLanguageRequest} from './reply-quality.js';
@@ -5291,6 +5292,15 @@ async function chatHandoverCore(env, payload, lead_id, takeover){
     // SlaAlerted 'Yes': someone is already on it, so no "waiting for a human" SLA alert.
     ?{Id:Number(lead_id), Handover:'Yes', HandoverBy:by, HandoverAt:new Date().toISOString(), SlaAlerted:'Yes'}
     :{Id:Number(lead_id), Handover:'No', HandoverBy:'', HandoverAt:'', SlaAlerted:'No'};
+  // Hospitality: handing back also moves the lead off the "human_handover" stage — Follow-up V3
+  // and the classic engine treat that stage as a hold, so a handed-back guest never got another
+  // follow-up (hospitality audit, Dec 2026). Other industries keep their stage as before.
+  if(!takeover && lead.Stage==='human_handover'){
+    try{
+      const c=await getClientById(env, payload.cid);
+      if(c && (c.hospitality_enabled==='Yes' || c.industry==='hospitality')) patch.Stage='contacted';
+    }catch(e){}
+  }
   // Leadvyne v2: on hand-back, what was agreed during the takeover becomes Customer Facts.
   if(!takeover && engineManualTakeoverActive(lead)){
     try{
@@ -8205,11 +8215,45 @@ export function engineBhPostProcess(c, reply, history=[]){
 }
 // Chat tester: the account's general AI answer path (business prompt, Knowledge Base, reply rules)
 // with the conversation so far. Nothing is sent and nothing is saved to a lead.
+// The hospitality part of the FAQ reply's context block, per style. Shared by the live reply and the
+// 🤖 Bot health tester (bhTesterReply), which used to run with no stays data at all — so every saved
+// hospitality test question got "the team will follow up" and failed (hospitality audit, Dec 2026).
+async function hospAiContextBlock(env, c, clientId, state, userText){
+  let out='';
+  // Resort follow-up: inject verified D1 property+room data so the LLM answers from real records
+  // only — prices, names, amenities. First-ever enquiries are suppressed by orderHandledInline above.
+  // Hotel / Houseboat (and an unset style) get the same verified rooms + rates: before, only Resort
+  // did, so a hotel guest asking "share the cost" got "the team will follow up" even with every
+  // rate filled in under Hospitality (hospitality audit, Dec 2026).
+  if(c.hospitality_enabled==='Yes' && (c.hospitality_style==='resort' || hospRatesStyle(c))){
+    const resortCtx=await engineBuildResortContext(env, clientId);
+    if(resortCtx) out+=resortCtx;
+  }
+  // H3 / Hillora: the Hospitality module's live stays catalogue — every location, full details
+  // for the one the guest is browsing. Hillora adds this guest's details, the live options with
+  // their rates and the booking, so the AI quotes only real numbers.
+  if(h3IsStyle(c) || hilloraIsStyle(c)){
+    const h3Ctx=await hospH3BuildAiContext(env, c, clientId, state.lead, userText).catch(()=>'');
+    if(h3Ctx) out+=h3Ctx;
+  }
+  if(hilloraIsStyle(c)){
+    const hlCtx=await hospHilloraAiContext(env, c, clientId, state).catch(()=>'');
+    if(hlCtx) out+=hlCtx;
+  }
+  // Resorts V1: the Agency Resorts & Hotels with price ranges only (no exact prices).
+  if(rv1IsStyle(c)){
+    const rv1Ctx=rv1AiContext(await taPropertiesForClient(env, clientId).catch(()=>[]),
+      {location:state.lead?.HospSelectedLocation||'', property:state.lead?.HospSelectedProperty||''});
+    if(rv1Ctx) out+=rv1Ctx;
+  }
+  return out;
+}
 async function bhTesterReply(env, c, text, history=[]){
   const hist=(history||[]).slice(-10).map(h=>({role:h.role==='assistant'?'assistant':'user', content:String(h.content||'').slice(0, 800)}));
   const state={activeHistory:hist, history:hist, stage:'new', lead:null, rqUserText:text};
   const lang=engineScriptLang(text)||c.language||'en';
-  let sys=engineBuildFaqSystemPrompt(c, state, null, c.industry||'general', lang, !hist.length, '');
+  const ctx=c.hospitality_enabled==='Yes' || rv1IsStyle(c) ? (await hospAiContextBlock(env, c, Number(c.Id), state, text).catch(()=>''))||null : null;
+  let sys=engineBuildFaqSystemPrompt(c, state, ctx, c.industry||'general', lang, !hist.length, '');
   try{ sys+=engineBotPersonaPromptBlock(c, state); }catch(e){}
   const t0=Date.now();
   const raw=await engineCallLlm(env, c, sys, text, 300);
@@ -23850,7 +23894,29 @@ export async function engineResolveLeadOwner(env, c, clientId, leadBody, state, 
   }
   const before=leadBody.Owner;
   await engineAssignLeadOwner(env, c, clientId, leadBody, state, isNewLead);
+  // Hospitality: no lead is left without an owner (audit, Dec 2026 — a resort had 131 unassigned
+  // leads because routing was off and the account owner is never routable). When nothing above
+  // picked one — new lead, or an existing unassigned lead messaging again — it goes to the next
+  // present teammate in the round-robin rotation, else to the account owner.
+  if(hospOwnerFallbackOn(c) && !String(leadBody.Owner||'').trim() && (leadBody.Owner==='' || !String(state?.lead?.Owner||'').trim())){
+    const fb=await hospFallbackLeadOwner(env, c, clientId);
+    if(fb) leadBody.Owner=fb;
+  }
   if(leadBody.Owner && leadBody.Owner!==before) await engineSyncChatwootAssignee(c, state?.convId, leadBody.Owner);
+}
+// Hospitality clients (any sub-style, plus Resorts V1 travel agencies). Lead Routing's own
+// "fallbackOwner": false switches the fallback off for a client that wants leads left unassigned.
+export function hospOwnerFallbackOn(c){
+  if(!c || !(c.hospitality_enabled==='Yes' || rv1IsStyle(c))) return false;
+  return engineGetLeadRouting(c)?.fallbackOwner!==false;
+}
+async function hospFallbackLeadOwner(env, c, clientId){
+  const pool=assignUnassignedPool(c);
+  if(pool.length){
+    const slot=await engineNextRoundRobinSlot(env, clientId, engineGetLeadRouting(c));
+    return pool[(slot??0)%pool.length];
+  }
+  return String(c?.authentik_email||'').trim().toLowerCase();
 }
 // Next round-robin slot (0-based, ever increasing) from D1 lead_rr_counter, or null when D1 is
 // unavailable so the caller falls back to the NocoDB rrIndex. A client's first row starts from its
@@ -25910,8 +25976,11 @@ export function assignUnassignedEligible(lead){
 }
 export async function assignUnassignedProcessClient(env, c, now=new Date()){
   const routing=engineGetLeadRouting(c);
-  if(!assignUnassignedSettings(routing).enabled) return {assigned:0};
-  const pool=assignUnassignedPool(c, routing);
+  // Hospitality: the sweep is on unless switched off explicitly, and with no teammates the leads go
+  // to the account owner (departedReassignPool) — the backlog of unassigned leads clears by itself.
+  const hosp=hospOwnerFallbackOn(c);
+  if(!assignUnassignedSettings(routing).enabled && !(hosp && routing?.assignUnassigned?.enabled!==false)) return {assigned:0};
+  const pool=hosp?departedReassignPool(c):assignUnassignedPool(c, routing);
   if(!pool.length) return {assigned:0};
   const clientId=Number(c.Id);
   const nowIso=now.toISOString();
@@ -33902,6 +33971,11 @@ export async function engineHandleLiveTicketingChat(env,c,clientId,userText,hist
 // Builds verified resort property + room data for injection into the LLM system prompt so
 // follow-up questions are answered from real D1 records — no hallucinated prices or names.
 // opts.location (H3 only): keep just that location's properties and their rooms, when any match.
+// Hotel / Houseboat / no style picked: the plain Hospitality module styles with no guided flow of
+// their own. They read the same verified rooms + rates as Resort (engineBuildResortContext).
+export function hospRatesStyle(c){
+  return !!c && c.hospitality_enabled==='Yes' && ['hotel','houseboat',''].includes(String(c.hospitality_style||'').trim());
+}
 async function engineBuildResortContext(env, clientId, opts={}){
   const lines=['\n\n## VERIFIED RESORT DATA (use ONLY these facts for prices, names, descriptions, amenities — never invent or infer anything not listed here)'];
   const [{results:properties},{results:units}]=await Promise.all([
@@ -34081,7 +34155,7 @@ export function engineBuildFaqSystemPrompt(c, state, contextBlock, industry, rep
     const askedAge=history.some(m=>m?.role==='assistant' && /how old|baby'?s age|age of (?:the|your) baby|months old|prayam|പ്രായം|വയസ്സ്|എത്ര മാസ/i.test(String(m.content||'')));
     sys+=babyProfilePromptBlock(state.babyProfile, {askedAge});
   }
-  if(isResort){
+  if(isResort || (hospRatesStyle(c) && contextBlock?.includes('VERIFIED RESORT DATA'))){
     const hasResortData=contextBlock && contextBlock.includes('VERIFIED RESORT DATA');
     if(hasResortData && h3IsStyle(c)){
       sys+='\n\nHOSPITALITY ZERO-HALLUCINATION LOCK: VERIFIED RESORT DATA above is the single, authoritative source for every property name, room name, location/destination, description, amenity and capacity. The business prompt is for general tone and context only — it is NOT a source of property or room facts. Never invent property/room details, availability or destination names. LOCATION RULE: Never mention, list, or suggest any destination, city, or location that is not explicitly present in VERIFIED RESORT DATA. NUMBERED-LIST RULE: Never present destinations, properties, or rooms as a numbered list — the system sends tappable selection buttons automatically; answer in words and end with OPTIONS: listing verified names. ORDINAL CONTEXT RULE: a bare number ("1", "2") answers the MOST RECENT question you asked. NO-PRICE RULE: Never give any price, rate, tariff, discount, offer amount or total for a stay or room — our booking team gives the price personally at checkout. If asked, say so warmly and suggest tapping 📅 Book now. If a customer asks for a fact absent from VERIFIED RESORT DATA, say it is not confirmed and offer to connect them with the team. When answering questions about available rooms or properties, end with OPTIONS: followed by the exact property or room names from VERIFIED RESORT DATA.';
@@ -34093,7 +34167,16 @@ export function engineBuildFaqSystemPrompt(c, state, contextBlock, industry, rep
       sys+='\n\nHOSPITALITY PROMPT FALLBACK: No verified room or property data is available yet. Answer the customer\'s question using only the information in the business prompt above. For specific room types, rates, or availability that are not mentioned in the business prompt, let the customer know you\'ll have the team follow up with the exact details rather than guessing.';
     }
     sys+='\n\nPHOTO/MEDIA RULE: The system automatically sends actual photos and images — you must NEVER write text like "(send Classic Room photos)", "(send photos)", "(send images)" or any parenthetical placeholder suggesting a photo action. Never announce or describe that photos are being sent. Simply answer the customer\'s question in words; the system handles all media delivery.';
-    sys+=`\n\nCURRENT DATE: Today is ${new Date().toISOString().slice(0,10)}. CRITICAL DATE RULE: Dates that appear in conversation history may be from a previous session and are no longer valid as the customer's current intent. NEVER carry forward a booking date from history without the customer explicitly stating it again in their latest message. If dates look stale or were not mentioned in the current session, ask the customer to confirm their check-in and check-out dates afresh.`;
+    // Today's date, the weekday of each night and the date rules now come from hospBotPromptBlock
+    // below, for every hospitality style (this line used to tell the model to re-ask dates afresh).
+  }
+  // Every hospitality client (Hotel / Resort / Houseboat / H3 / Hillora / Resorts V1): today and the
+  // weekday of each night of the guest's stay (computed in IST, the zone Hospitality Pro also
+  // defaults to), the details the guest already gave, the short-reply / cost / tone rules. See
+  // hospitality-bot-context.js for the audit failures this fixes.
+  if(c.hospitality_enabled==='Yes' || rv1IsStyle(c)){
+    sys+=hospBotPromptBlock({history, lead:state.lead, qualAnswers:state.qualAnswers,
+      noPrices:h3IsStyle(c) || rv1IsStyle(c)});
   }
   if(industry==='healthcare' || saharaIsStyle(c)){
     if(saharaIsStyle(c)) sys+=saharaPromptRules(c._saharaLang||c.language||'en', c._saharaFacts||{})+(c._saharaMemory||'');
@@ -43461,29 +43544,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
           autoProposal:await pcAutoProposalOn(env, clientId).catch(()=>false)});
         if(pcCtx) contextBlock=(contextBlock||'')+pcCtx;
       }
-      // Resort follow-up: inject verified D1 property+room data so the LLM answers from real records
-      // only — prices, names, amenities. First-ever enquiries are suppressed by orderHandledInline above.
-      if(c.hospitality_enabled==='Yes' && c.hospitality_style==='resort'){
-        const resortCtx=await engineBuildResortContext(env, clientId);
-        if(resortCtx) contextBlock=(contextBlock||'')+resortCtx;
-      }
-      // H3 / Hillora: the Hospitality module's live stays catalogue — every location, full details
-      // for the one the guest is browsing. Hillora adds this guest's details, the live options with
-      // their rates and the booking, so the AI quotes only real numbers.
-      if(h3IsStyle(c) || hilloraIsStyle(c)){
-        const h3Ctx=await hospH3BuildAiContext(env, c, clientId, state.lead, userText).catch(()=>'');
-        if(h3Ctx) contextBlock=(contextBlock||'')+h3Ctx;
-      }
-      if(hilloraIsStyle(c)){
-        const hlCtx=await hospHilloraAiContext(env, c, clientId, state).catch(()=>'');
-        if(hlCtx) contextBlock=(contextBlock||'')+hlCtx;
-      }
-      // Resorts V1: the Agency Resorts & Hotels with price ranges only (no exact prices).
-      if(rv1IsStyle(c)){
-        const rv1Ctx=rv1AiContext(await taPropertiesForClient(env, clientId).catch(()=>[]),
-          {location:state.lead?.HospSelectedLocation||'', property:state.lead?.HospSelectedProperty||''});
-        if(rv1Ctx) contextBlock=(contextBlock||'')+rv1Ctx;
-      }
+      // Hospitality: the verified stays data for this style (Resort / Hotel / Houseboat rooms + rates,
+      // H3 / Hillora catalogue, Hillora guest details, Resorts V1 price ranges) — hospAiContextBlock.
+      { const hospCtx=await hospAiContextBlock(env, c, clientId, state, userText); if(hospCtx) contextBlock=(contextBlock||'')+hospCtx; }
       // Product/category recall only makes sense for ecom_faq — other industries have no such
       // catalog concept indexed into memory_chunks at all, so a query there would just return
       // nothing for those kinds anyway; scoping it here avoids the wasted Vectorize round-trip.
@@ -43604,7 +43667,11 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       let faqQuickReplies=null;
       // The LLM never creates Ecom navigation. Exact categories/products are handled before this
       // branch; general/additional Ecom questions receive prompt text only.
-      if(botConfig.quick_reply_buttons_enabled!==false && routing.route!=='ecom_faq'){
+      // H3 / Resorts V1 / Hillora with an AI-first plan send their own list right after this reply
+      // (hospH3Execute etc.): the AI's OPTIONS buttons on top made the guest see the same picker
+      // twice (hospitality audit, Dec 2026: duplicate messages). The OPTIONS line is already stripped.
+      const hospFlowListFollows=!!(h3Plan || rv1Plan || hilloraPlan);
+      if(botConfig.quick_reply_buttons_enabled!==false && routing.route!=='ecom_faq' && !hospFlowListFollows){
         // Education course/category menus must use the verified D1 names actually shown in the
         // reply. With 4-10 names, engineSendChatwootQuickReply renders a native WhatsApp list;
         // this takes priority over generic legacy choices such as "Browse Courses" that the model
@@ -53048,8 +53115,10 @@ async function hospHilloraLatestHold(env, clientId, leadId){
 // "PAID" or a screenshot: the hold is marked payment_claimed and the team is told to verify it.
 async function hospHilloraClaimPaid(env, c, clientId, state, mediaUrl=''){
   const hold=await hospHilloraLatestHold(env, clientId, state.leadId);
-  if(!hold || hold.status==='converted') return null;
-  if(hold.status!=='payment_claimed'){
+  // Already claimed → null, so the same "thank you" + staff note isn't sent twice (a screenshot and
+  // "paid" arrive as two turns); the AI answers anything else (hospitality audit, Dec 2026).
+  if(!hold || hold.status==='converted' || hold.status==='payment_claimed') return null;
+  {
     await env.DB.prepare(`UPDATE hosp_pro_holds SET status='payment_claimed', payment_ref=COALESCE(payment_ref, ?), updated_at=? WHERE id=?`)
       .bind(mediaUrl?String(mediaUrl).slice(0,500):null, new Date().toISOString(), hold.id).run().catch(()=>{});
   }

@@ -288,7 +288,9 @@ export function rv1Decide({text, isNewLead=false, ctx={}, properties=[]}){
 
   // 4. Greetings and a new guest's first message get the destinations (after the AI's answer when
   // they asked something); every other message is the AI's.
-  if(RV1_GREETING_RE.test(t)) return start(true);
+  // Once the guest has picked a destination or the details form is out, a "hi" is the AI's — the
+  // destinations intro is not sent again (hospitality audit, Dec 2026: repeated messages).
+  if(RV1_GREETING_RE.test(t)) return (ctx.location || ctx.form) && !/^\s*(start|menu|restart)\b/i.test(t) ? null : start(true);
   if(isNewLead) return isQuestion?{...start(true), aiFirst:true}:start(true);
   if(!ctx.location && !ctx.form && RV1_ENQUIRY_RE.test(t) && t.split(/\s+/).length<=4) return start();
   return null;
