@@ -323,3 +323,22 @@ test('working in the inbox folds the left menu even when ☰ keeps it open', asy
   await page.fill('#msgBox', 'Hello');
   await expect(page.locator('#app')).toHaveClass(/mini/);
 });
+
+test('live updates: a module not on screen refreshes at once; the one on screen waits while it is in use', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 800 });
+  await boot(page, { clientExtra: { ta_enabled: 'Yes' } });
+  await page.click('#sideNav [data-page="live"]');
+  const live = page.locator('#frames iframe[data-key="live"]');
+  await expect(live).toHaveCount(1);
+  await page.click('#sideNav [data-page="leads"]');           // live flights now off screen
+  const src = await live.getAttribute('src');
+  await page.evaluate(() => { window._reloads = 0; const f = document.querySelector('#frames iframe[data-key="live"]'); f.addEventListener('load', () => window._reloads++); });
+  await page.evaluate((u) => dataChanged(new URL(u, location.href).href), src);
+  await expect.poll(() => page.evaluate(() => window._reloads), { timeout: 5000 }).toBe(1);
+
+  await page.click('#sideNav [data-page="live"]');            // on screen and just used
+  await page.evaluate(() => { document.querySelector('#frames iframe[data-key="live"]')._lastAct = Date.now(); });
+  await page.evaluate((u) => dataChanged(new URL(u, location.href).href), src);
+  await page.waitForTimeout(2500);
+  expect(await page.evaluate(() => window._reloads)).toBe(1);   // held back
+});

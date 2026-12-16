@@ -195,6 +195,45 @@ async function apiRead(e, req) {
   const first = await Promise.race([net.catch(() => null), slow]);
   return first || offlineCopy(cached);
 }
+// The Flight CRM's module frames (travel agency, live flights, travellers, Umrah ops, accounts…):
+// a read the device already has answers at once from the kept copy; the live answer is fetched
+// behind it, kept, and when it differs the frame and the CRM are told ({type:'lv-data-changed'}),
+// so the CRM refreshes that module quietly. Reads that must be live (fares, searches, wallet,
+// session…) and reads the device doesn't have yet go to the network first as before.
+const LIVE_ONLY = /\/(session|search|offers?|revalidate|wallet|fares?|availability|pric(e|es|ing)|preview|status|file|hold|book)\b/;
+let _purgedAt = 0;   // last save seen from this device: a background answer started before it is not kept
+async function apiReadCacheFirst(e, req, frameUrl) {
+  const u = new URL(req.url);
+  if (!keepable(u) || LIVE_ONLY.test(u.pathname) || !req.headers.get('Authorization')) return apiRead(e, req);
+  const key = await dataKey(req), c = await caches.open(DATA);
+  const cached = await c.match(key);
+  if (!cached) return apiRead(e, req);
+  const started = Date.now(), oldText = cached.clone().text().catch(() => null);
+  e.waitUntil(fetch(req).then(async res => {
+    if (!res.ok || !/json/.test(res.headers.get('content-type') || '')) return;
+    const body = await res.text();
+    if (body.length >= DATA_ITEM_MAX || started < _purgedAt) return;
+    await c.put(key, new Response(body, { headers: { 'Content-Type': res.headers.get('content-type') || 'application/json' } }));
+    rememberWarm(u.href).catch(() => {});
+    if ((await oldText) !== body) await tellDataChanged(frameUrl, u.pathname);
+  }).catch(() => {}));
+  const h = new Headers(cached.headers); h.set('x-lv-cached', '1');
+  return new Response(await cached.blob(), { status: cached.status, headers: h });
+}
+async function tellDataChanged(frameUrl, path) {
+  const msg = { type: 'lv-data-changed', frame: frameUrl, path };
+  const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  wins.forEach(w => { try { if (w.url === frameUrl || new URL(w.url).pathname === '/flight-crm.html') w.postMessage(msg); } catch (e) {} });
+}
+// A save, from any page: this user's kept reads are dropped, so whatever is read next comes from
+// the server and nothing shows the old copy after a change.
+async function purgeUserData(req) {
+  _purgedAt = Date.now();
+  const auth = req.headers.get('Authorization'); if (!auth) return;
+  const who = await authKey(auth), c = await caches.open(DATA);
+  for (const k of await c.keys()) { try { if (new URL(k.url).searchParams.get('__lvu') === who) await c.delete(k); } catch (e) {} }
+}
+
 // Cache first, refreshed in the background (the light app's files).
 async function shellRead(e, req, key) {
   const c = await caches.open(SHELL);
@@ -223,7 +262,13 @@ async function shellRead(e, req, key) {
 
 self.addEventListener('fetch', e => {
   const req = e.request;
-  if (req.method !== 'GET') return;
+  if (req.method !== 'GET') {
+    // Not answered here (the browser sends it as usual); only the kept reads are dropped.
+    // Saves from the Flight CRM and its module frames only (Chats' read receipts etc. don't count).
+    if (req.method !== 'OPTIONS' && req.url.startsWith(API_ORIGIN) && !/\/(read|seen|typing|presence|track|search|preview|revalidate)\b/.test(new URL(req.url).pathname))
+      e.waitUntil(clientUrl(e).then(cu => { try { if (cu && (isCrmFrame(cu) || new URL(cu).pathname === '/flight-crm.html')) return purgeUserData(req); } catch (err) {} }).catch(() => {}));
+    return;
+  }
   const url = new URL(req.url);
 
   if (req.mode === 'navigate') {
@@ -252,7 +297,10 @@ self.addEventListener('fetch', e => {
 
   // The Worker's answers for the light app and Chats.
   if (url.origin === API_ORIGIN) {
-    e.respondWith(fromDevice(e).then(dev => (dev ? apiRead(e, req) : fetch(req))));
+    e.respondWith(clientUrl(e).then(cu => {
+      if (cu && isCrmFrame(cu)) return apiReadCacheFirst(e, req, cu);
+      return fromDevice(e).then(dev => (dev ? apiRead(e, req) : fetch(req)));
+    }));
     return;
   }
 
