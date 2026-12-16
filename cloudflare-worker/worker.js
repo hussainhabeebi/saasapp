@@ -25419,11 +25419,12 @@ export async function notifyLeadsAssigned(env, c, cid, items, byEmail){
     if(!to||to===by||to===lower(it.from)||!Number(it.lead_id)) continue;
     (groups[to]=groups[to]||[]).push(it);
   }
+  // The live alert goes out first, all at once: it is what the new owner sees on screen, and it
+  // used to wait behind the hot-lead WhatsApp alert (a NocoDB read + a send per lead) — seconds late.
+  await Promise.all(Object.entries(groups).flatMap(([to, list])=>list.slice(0,20).map(it=>
+    engineBroadcastUpdate(env, cid, {type:'lead_reassigned', reason:'manual', lead_id:Number(it.lead_id), lead_name:String(it.lead_name||''), to, from:lower(it.from), by, by_name:by?nameOf(by):'', at}).catch(()=>{}))));
   await hotAlertOnHandover(env, c, cid, Object.values(groups).flat(), 'reassigned');
   for(const [to, list] of Object.entries(groups)){
-    for(const it of list.slice(0,20)){
-      try{ await engineBroadcastUpdate(env, cid, {type:'lead_reassigned', reason:'manual', lead_id:Number(it.lead_id), lead_name:String(it.lead_name||''), to, from:lower(it.from), by, by_name:by?nameOf(by):'', at}); }catch(e){}
-    }
     const leadNames=list.map(x=>String(x.lead_name||'').trim()||`Lead #${x.lead_id}`);
     const who=by?esc(nameOf(by)):'Your team';
     await coldReallocEmail(env, to, leadNames.length===1?`👤 Lead assigned to you: ${leadNames[0]}`:`👤 ${leadNames.length} leads assigned to you`,
@@ -25445,11 +25446,11 @@ export async function notifyLeadsShared(env, c, cid, items, byEmail){
     if(!to||to===by||!Number(it.lead_id)) continue;
     (groups[to]=groups[to]||[]).push(it);
   }
+  // Live alert first, all at once (see notifyLeadsAssigned).
+  await Promise.all(Object.entries(groups).flatMap(([to, list])=>list.slice(0,20).map(it=>
+    engineBroadcastUpdate(env, cid, {type:'lead_shared', lead_id:Number(it.lead_id), lead_name:String(it.lead_name||''), to, by, by_name:by?nameOf(by):'', at}).catch(()=>{}))));
   await hotAlertOnHandover(env, c, cid, Object.values(groups).flat(), 'shared');
   for(const [to, list] of Object.entries(groups)){
-    for(const it of list.slice(0,20)){
-      try{ await engineBroadcastUpdate(env, cid, {type:'lead_shared', lead_id:Number(it.lead_id), lead_name:String(it.lead_name||''), to, by, by_name:by?nameOf(by):'', at}); }catch(e){}
-    }
     const leadNames=list.map(x=>String(x.lead_name||'').trim()||`Lead #${x.lead_id}`);
     const who=by?esc(nameOf(by)):'Your team';
     await coldReallocEmail(env, to, leadNames.length===1?`👥 Lead shared with you: ${leadNames[0]}`:`👥 ${leadNames.length} leads shared with you`,

@@ -106,3 +106,20 @@ test('no popup for a lead I assigned to myself or created', async ({ page }) => 
   }, ME);
   await expect(page.locator('.asg-pop')).toHaveCount(0);
 });
+
+// The card is shown from the live event itself, not after the full leads reload: with a slow
+// Leads API it used to appear only once the reload finished (seconds late).
+test('assigned / shared popups appear at once, before a slow leads reload finishes', async ({ page }) => {
+  const state = await setup(page, BASE);
+  let release; const gate = new Promise((r) => { release = r; });
+  await page.route('**/records?*', async (route) => { await gate; route.fulfill({ json: { list: state.leads, pageInfo: { isLastPage: true } } }); });
+  await page.route('**/records', async (route) => { await gate; route.fulfill({ json: { list: state.leads, pageInfo: { isLastPage: true } } }); });
+  state.leads[1].Owner = ME;
+  // @ts-ignore — not awaited: the reload stays blocked until released
+  await page.evaluate(() => { onLiveReassignEvent({ type: 'lead_reassigned', reason: 'manual', lead_id: 2, lead_name: 'Alice lead', to: 'bob@biz.com', by_name: 'Owner', at: new Date().toISOString() }); });
+  await expect(page.locator('.asg-pop')).toContainText('New lead assigned to you', { timeout: 1000 });
+  // @ts-ignore
+  await page.evaluate(() => { onLiveSharedEvent({ type: 'lead_shared', lead_id: 1, lead_name: 'Old lead', to: 'bob@biz.com', by_name: 'Alice' }); });
+  await expect(page.locator('.asg-pop', { hasText: 'Lead shared with you' })).toHaveCount(1, { timeout: 1000 });
+  release();
+});

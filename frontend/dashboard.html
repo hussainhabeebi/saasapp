@@ -7912,8 +7912,10 @@ async function onLiveLeadUpdatedEvent(msg){
 async function onLiveReassignEvent(msg){
   const mine=!!myEmail && sameEmail(msg.to,myEmail);
   if(mine) asgMarkKnown([msg.lead_id]); // the popup below covers it; the catch-up must not repeat it
-  await liveRefresh();
-  if(!mine) return;
+  // Alert first, refresh after: the popup needs only the event's own fields, and waiting for the
+  // full leads reload (liveRefresh → loadAll) made it seconds late.
+  const refreshed=liveRefresh();
+  if(!mine){ await refreshed; return; }
   notifyNewLead({...msg, reassigned:true});
   showAssignPopup({kind:'assigned', lead_id:msg.lead_id, lead_name:msg.lead_name, by_name:msg.by_name, reason:msg.reason});
   // Given by hand (Leads / Edit Lead / Chats → Assign): also kept in the 🔔 bell.
@@ -7922,6 +7924,7 @@ async function onLiveReassignEvent(msg){
     pollNotifications();
     if(typeof showToast==='function') showToast(`👤 ${msg.lead_name||'A lead'} was assigned to you${msg.by_name?' by '+msg.by_name:''}`);
   }
+  await refreshed;
   window.csNewLeadAlert?.(allLeads.find(l=>l.Id===msg.lead_id)||{Id:msg.lead_id, Name:msg.lead_name}, msg.reason==='unassigned'||msg.reason==='manual'?'assigned':msg.reason?'reassigned-idle':'reassigned');
 }
 // A lead was shared with someone (Edit Lead → 👥 Shared with, Chats → 👥 Share): refresh, and tell
@@ -7929,18 +7932,28 @@ async function onLiveReassignEvent(msg){
 async function onLiveSharedEvent(msg){
   const mine=!!myEmail && sameEmail(msg.to,myEmail);
   if(mine) asgMarkKnown([msg.lead_id]);
-  await liveRefresh();
-  if(!mine) return;
+  // Alert first, refresh in the background (see onLiveReassignEvent).
+  const refreshed=liveRefresh();
+  if(!mine){ await refreshed; return; }
   showAssignPopup({kind:'shared', lead_id:msg.lead_id, lead_name:msg.lead_name, by_name:msg.by_name});
   if('Notification' in window && Notification.permission==='granted'){
     try{
       const n=new Notification(`👥 Lead shared with you: ${msg.lead_name||'Lead #'+msg.lead_id}`,{body:`${msg.by_name?msg.by_name+' shared it with you':'Shared with you'} — you can view and reply in Chats`,tag:'lv-shared-'+msg.lead_id});
-      n.onclick=()=>{ window.focus(); navigate('leads'); if(msg.lead_id) openDetail(msg.lead_id); };
+      n.onclick=()=>{ window.focus(); openAssignedLead(msg.lead_id); };
     }catch(e){}
   }
   _liveAssignNotifs=[{id:'shr_'+msg.lead_id+'_'+(msg.at||''),icon:'👥',text:`Shared with you${msg.by_name?' by '+msg.by_name:''}: ${msg.lead_name||'Lead #'+msg.lead_id}`,time:String(msg.at||'').slice(0,19).replace('T',' '),lead_id:msg.lead_id},..._liveAssignNotifs].slice(0,20);
   pollNotifications();
   if(typeof showToast==='function') showToast(`👥 ${msg.lead_name||'A lead'} was shared with you${msg.by_name?' by '+msg.by_name:''}`);
+  await refreshed;
+}
+// The popup now shows before the leads reload finishes, so a just-assigned lead may not be in
+// allLeads yet when it is clicked: wait for that reload (liveRefresh returns the one running).
+async function openAssignedLead(id){
+  id=Number(id); navigate('leads');
+  if(!id) return;
+  if(!allLeads.some(l=>l.Id===id)){ try{ await liveRefresh(); }catch(e){} }
+  openDetail(id);
 }
 /* ── 🔔 Assignment popups ──────────────────────────────────────────────────────────────────────────
    A lead given to me (assigned by hand, by Lead routing / round robin, reallocated) or shared with
@@ -7993,9 +8006,8 @@ function showAssignPopup(p){
   card.querySelector('.asg-close').onclick=close;
   card.querySelector('.asg-open').onclick=()=>{
     close();
-    navigate('leads');
-    if(p.kind==='many'){ try{ if(_leadsOwnerScope!=='mine') toggleLeadsOwnerScope(); }catch(e){} }
-    else if(p.lead_id) openDetail(Number(p.lead_id));
+    if(p.kind==='many'){ navigate('leads'); try{ if(_leadsOwnerScope!=='mine') toggleLeadsOwnerScope(); }catch(e){} }
+    else openAssignedLead(p.lead_id);
   };
   box.prepend(card);
   [...box.querySelectorAll('.asg-pop')].slice(4).forEach(x=>x.remove());
@@ -8013,7 +8025,7 @@ function notifyNewLead(msg){
         body:msg.reason==='manual'?`Assigned to you${msg.by_name?' by '+msg.by_name:''} — you can view and reply in Chats`:msg.reassigned?'Reassigned to you — call them now':'Call within 5 minutes for 2× points — tap to open',
         tag:'lv-new-lead-'+msg.lead_id
       });
-      n.onclick=()=>{ window.focus(); navigate('leads'); if(msg.lead_id) openDetail(msg.lead_id); };
+      n.onclick=()=>{ window.focus(); openAssignedLead(msg.lead_id); };
     }catch(e){}
   }
 }
@@ -25554,7 +25566,7 @@ function toggleNotifDropdown(){
   if(!dd)return;
   if(dd.style.display==='none'){
     dd.style.display='block';
-    dd.innerHTML=_notifItems.length?_notifItems.map(i=>`<div style="padding:10px 14px;border-bottom:1px solid var(--line);font-size:13px;display:flex;gap:10px${i.lead_id?';cursor:pointer':''}"${i.lead_id?` onclick="navigate('leads');openDetail(${Number(i.lead_id)})"`:''}><span>${i.icon}</span><div><div>${esc(i.text)}</div><div style="font-size:11px;color:var(--muted)">${i.time||''}</div></div></div>`).join(''):'<div style="padding:16px;color:var(--muted);font-size:13px">No recent notifications</div>';
+    dd.innerHTML=_notifItems.length?_notifItems.map(i=>`<div style="padding:10px 14px;border-bottom:1px solid var(--line);font-size:13px;display:flex;gap:10px${i.lead_id?';cursor:pointer':''}"${i.lead_id?` onclick="openAssignedLead(${Number(i.lead_id)})"`:''}><span>${i.icon}</span><div><div>${esc(i.text)}</div><div style="font-size:11px;color:var(--muted)">${i.time||''}</div></div></div>`).join(''):'<div style="padding:16px;color:var(--muted);font-size:13px">No recent notifications</div>';
     _notifSeen=[..._notifItems.map(i=>i.id)];
     const badge=$id('notifBadge');if(badge)badge.style.display='none';
   } else { dd.style.display='none'; }
