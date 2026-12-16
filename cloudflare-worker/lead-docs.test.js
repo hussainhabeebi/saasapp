@@ -96,3 +96,53 @@ test('the real itinerary builder makes the quotation PDF', async ()=>{
   assert.match(text, /QUOTED PRICE/);
   assert.match(text, /85,000/);
 });
+
+test('message only: no documents needed, text goes by both channels', async ()=>{
+  const {calls, d}=deps({loadResources:async()=>[]});
+  assert.match(leadDocsParse(form({lead_id:42, via:'whatsapp', mode:'message'})).error, /Write the message/);
+  const req=leadDocsParse(form({lead_id:42, via:'email,whatsapp', mode:'message', email:'a@b.co', message:'Your ferry is confirmed for 12 Jan.'}));
+  const out=await leadDocsSend({client_name:'Scallops'}, req, d);
+  assert.equal(out.status, 200);
+  assert.equal(calls.email[0].subject, 'Message from Scallops');
+  assert.equal(calls.email[0].attachments.length, 0);
+  assert.match(calls.email[0].html, /ferry is confirmed/);
+  assert.deepEqual([calls.wa[0].files.length, calls.wa[0].text], [0, 'Your ferry is confirmed for 12 Jan.']);
+});
+
+test('resources: picked from the Settings library by id — a PDF is attached, anything else goes as a link', async ()=>{
+  const lib=[{id:'r1', kind:'rates', name:'B2B Rates 2027', url:'https://example.com/rates.pdf'}, {id:'r2', kind:'itin', name:'Agatti 4N plan', url:'https://example.com/plan'}];
+  const {calls, d}=deps({loadResources:async()=>lib, fetchPdf:async url=>url.endsWith('.pdf')?new TextEncoder().encode('%PDF-1.4'):null});
+  const req=leadDocsParse(form({lead_id:42, via:'whatsapp', resources:'r1,r2,gone'}));
+  const out=await leadDocsSend({}, req, d);
+  assert.equal(out.status, 200);
+  assert.deepEqual(out.body.docs, [{kind:'resource', rkind:'rates', name:'B2B-Rates-2027.pdf'}]);
+  assert.deepEqual(out.body.links.map(l=>[l.rkind, l.label]), [['itin', 'Agatti 4N plan']]);
+  assert.equal(out.body.skipped.length, 1);
+  assert.match(calls.wa[0].text, /📎 Agatti 4N plan: https:\/\/example\.com\/plan/);
+});
+
+test('quotation breakdown lines reach the PDF', async ()=>{
+  const {taBuildItineraryPdf}=await import('./travel-itinerary.js');
+  const q=leadDocsParse(form({lead_id:42, via:'whatsapp', docs:'quotation', package_id:7, quote:JSON.stringify({amount:52500,
+    lines:[{label:'Package: 2 adults x Rs.24,000', amount:48000}, {label:'Ferry tickets', amount:3000, kind:'charge'}, {label:'Discount 5%', amount:-2550, kind:'discount'}, {label:'GST 5%', amount:2422.5, kind:'tax'}, {label:'Total', amount:50872.5, kind:'total'}]})})).quote;
+  const o=leadDocsQuotePdfOpts(q, {nights:3});
+  assert.deepEqual(o.priceLines[2], ['Discount 5%', '- Rs. 2,550', {bold:false, minus:true}]);
+  const text=Buffer.from(taBuildItineraryPdf({name:'Agatti 3N', nights:3}, null, o)).toString('latin1');
+  assert.match(text, /Price Breakdown/);
+  assert.match(text, /Ferry tickets/);
+  assert.match(text, /50,872\.5/);
+});
+
+test('module links: a saved itinerary (Travel Agency → Itineraries) and package brochures (Packages)', async ()=>{
+  const {calls, d}=deps({
+    loadItinerary:async id=>id==='3'?{Id:3, title:'Kadmat Dive Week', days:'[{"title":"Arrive"}]'}:null,
+    buildItinPdf:async it=>new TextEncoder().encode('%PDF-1.4 '+it.title),
+    loadPackage:async id=>id==='7'?PKG:id==='8'?{Id:8, name:'Bangaram 4N', pdf_url:''}:null,
+  });
+  const req=leadDocsParse(form({lead_id:42, via:'whatsapp', itins:'3,99', pkg_brochures:'7,8'}));
+  const out=await leadDocsSend({}, req, d);
+  assert.equal(out.status, 200);
+  assert.deepEqual(out.body.docs.map(x=>[x.kind, x.name]), [['itinerary','Kadmat-Dive-Week-Itinerary.pdf'], ['brochure','Agatti-Island-3N-Brochure.pdf']]);
+  assert.deepEqual(out.body.skipped.map(x=>x.reason), ['An itinerary was removed from Travel Agency → Itineraries.', '"Bangaram 4N" has no PDF brochure.']);
+  assert.equal(calls.wa[0].files.length, 2);
+});

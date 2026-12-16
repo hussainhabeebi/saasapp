@@ -532,7 +532,7 @@ export const taPdf={safe:pdfSafe,esc,wrap,textWidth,hexRgb};
 // Optional (Hospitality → stay itinerary): `tag` replaces "TRAVEL ITINERARY", `facts` replaces the
 // key-fact boxes ([[LABEL,value]…]), `footNote` replaces the price/availability line, and
 // assets.gallery ([{title,text,image}]) adds a "Your Stay" section of photo cards after the intro.
-export function taBuildItineraryPdf(pkg,itin,{agencyName='',agencyPhone='',accent='#0F7377',assets={},tag:tagText='TRAVEL ITINERARY',facts:factsIn=null,footNote=null,galleryTitle='Your Stay',priceBand=null,galleryMax=6,galleryPhotoH=130,galleryCols=2,incExcFirst=false,incExcSeparate=false}={}){
+export function taBuildItineraryPdf(pkg,itin,{agencyName='',agencyPhone='',accent='#0F7377',assets={},tag:tagText='TRAVEL ITINERARY',facts:factsIn=null,footNote=null,galleryTitle='Your Stay',priceBand=null,galleryMax=6,galleryPhotoH=130,galleryCols=2,incExcFirst=false,incExcSeparate=false,priceLines=null}={}){
   const W=595,H=842,MX=44,CW=W-MX*2,BOTTOM=64;
   const AC=hexRgb(accent,[0.06,0.45,0.47]).map(v=>v.toFixed(3)).join(' ');
   const plan=taItineraryPlan(pkg,itin);
@@ -634,6 +634,21 @@ export function taBuildItineraryPdf(pkg,itin,{agencyName='',agencyPhone='',accen
     txt(MX+16,y-35,wrap(value,15,true,CW-28,1)[0],15,true,AC);
     let ny=y-48;note.forEach(l=>{txt(MX+16,ny,l,8.5,false,'0.4 0.43 0.48');ny-=11;});
     y-=bh+6;
+  }
+  // ── Price breakdown (a quotation): one row per line — [label, amount, {bold, minus}] — under the band ──
+  if(Array.isArray(priceLines)&&priceLines.length){
+    const rows=priceLines.slice(0,30).map(([k,v,o])=>[pdfSafe(k).slice(0,90),pdfSafe(v).slice(0,40),o||{}]).filter(r=>r[0]);
+    section('Price Breakdown');
+    rows.forEach(([k,v,o],i)=>{
+      need(20);
+      if(o.bold){rect(MX,y-19,CW,19,'0.95 0.97 0.97');}
+      else if(i%2)rect(MX,y-19,CW,19,'0.985 0.99 0.99');
+      txt(MX+10,y-13.5,wrap(k,9.5,!!o.bold,CW-150,1)[0],9.5,!!o.bold,'0.2 0.23 0.27');
+      const vs=o.bold?10.5:9.5;
+      txt(MX+CW-10-textWidth(v,vs,!!o.bold),y-13.5,v,vs,!!o.bold,o.minus?'0.7 0.2 0.2':o.bold?AC:'0.2 0.23 0.27');
+      y-=19;
+    });
+    y-=6;
   }
   // ── About the destination ──
   if(assets.cover?.extract){

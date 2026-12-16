@@ -30,8 +30,13 @@ export function leadDocsParse(form){
   const docs=[...new Set(String(get('docs')||'').split(',').map(s=>s.trim()).filter(k=>LEAD_DOCS_KINDS.includes(k)))];
   const via=[...new Set(String(get('via')||'').split(',').map(s=>s.trim()).filter(k=>LEAD_DOCS_VIA.includes(k)))];
   const files=(form.getAll?.('files')||[]).filter(f=>f&&typeof f==='object'&&Number(f.size)>0);
+  const ids=k=>[...new Set(String(get(k)||'').split(',').map(s=>str(s,40)).filter(Boolean))].slice(0,10);
+  const resources=ids('resources'), itins=ids('itins'), pkgBrochures=ids('pkg_brochures');
+  const messageOnly=String(get('mode')||'')==='message';
+  const message=String(get('message')||'').trim().slice(0,4000);
   if(!via.length) return {error:'Choose Email, WhatsApp or both.'};
-  if(!docs.length&&!files.length) return {error:'Choose at least one document to send.'};
+  if(messageOnly&&!message) return {error:'Write the message first.'};
+  if(!messageOnly&&!docs.length&&!files.length&&!resources.length&&!itins.length&&!pkgBrochures.length) return {error:'Choose at least one document to send.'};
   if(files.length>LEAD_DOCS_MAX_FILES) return {error:`Attach at most ${LEAD_DOCS_MAX_FILES} files.`};
   const big=files.find(f=>f.size>LEAD_DOCS_FILE_MAX);
   if(big) return {error:`"${str(big.name,80)}" is larger than 10 MB.`};
@@ -41,8 +46,8 @@ export function leadDocsParse(form){
   if(via.includes('email')&&!EMAIL_RE.test(email)) return {error:'Enter the customer\'s email address.'};
   let quote={}; try{ quote=JSON.parse(String(get('quote')||'{}'))||{}; }catch(e){ quote={}; }
   if(docs.includes('quotation')&&!(Number(quote.amount)>0)) return {error:'Enter the quoted amount for the quotation.'};
-  return {leadId, packageId, docs, via, files, email, quote:leadDocsQuote(quote),
-    subject:str(get('subject'),200), message:String(get('message')||'').trim().slice(0,2000)};
+  return {leadId, packageId, docs, via, files, resources, itins, pkgBrochures, messageOnly, email, quote:leadDocsQuote(quote),
+    subject:str(get('subject'),200), message};
 }
 
 // Only the fields the quotation PDF prints, each cut to size: a browser can't slip anything else in.
@@ -50,7 +55,9 @@ export function leadDocsQuote(q={}){
   const n=v=>Math.max(0,Math.round(Number(v)||0));
   return {amount:Math.max(0,Number(q.amount)||0), currency:str(q.currency,8)||'INR', ref:str(q.ref,60), validUntil:str(q.validUntil,10),
     travelDate:str(q.travelDate,10), nights:n(q.nights), adults:n(q.adults), children:n(q.children), rooms:n(q.rooms),
-    meal:str(q.meal,60), resort:str(q.resort,80), islands:str(q.islands,120), note:String(q.note||'').trim().slice(0,600)};
+    meal:str(q.meal,60), resort:str(q.resort,80), islands:str(q.islands,120), note:String(q.note||'').trim().slice(0,600),
+    lines:(Array.isArray(q.lines)?q.lines:[]).slice(0,30).map(x=>({label:str(x?.label,90), amount:Math.round((Number(x?.amount)||0)*100)/100,
+      kind:['item','charge','discount','tax','total'].includes(x?.kind)?x.kind:'item'})).filter(x=>x.label)};
 }
 const fmtDate=d=>{ const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(d||'')); if(!m) return ''; return `${Number(m[3])} ${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][Number(m[2])-1]} ${m[1]}`; };
 export function leadDocsMoney(amount, currency='INR'){
@@ -68,6 +75,7 @@ export function leadDocsQuotePdfOpts(q, pkg){
   const note=[q.ref?`Quotation ${q.ref}`:'', q.validUntil?`valid until ${fmtDate(q.validUntil)}`:'', q.resort?`Stay: ${q.resort}`:''].filter(Boolean).join(' · ');
   return {tag:'QUOTATION', facts:facts.length?facts:null,
     priceBand:{label:'QUOTED PRICE (TOTAL)', value:leadDocsMoney(q.amount,q.currency), note:[note,q.note].filter(Boolean).join(' — ')},
+    priceLines:q.lines?.length?q.lines.map(x=>[x.label, (x.kind==='discount'?'- ':'')+leadDocsMoney(Math.abs(x.amount),q.currency), {bold:x.kind==='total', minus:x.kind==='discount'}]):null,
     footNote:'This quotation is subject to availability at the time of booking. Rates may change until the booking is confirmed and paid.'};
 }
 export const leadDocsFileName=(kind,pkg,q={})=>{
@@ -96,6 +104,8 @@ ${agency?`<p style="margin:22px 0 0;font-size:12px;color:#6b7280">${escHtml(agen
 /* The send. Returns the JSON body and status for the route.
    deps: {loadLead(id) → lead|null, checkAccess(lead) → ''|refusal, loadPackage(id) → pkg|null,
           buildPdf(pkg, opts|null) → Uint8Array (opts null = itinerary), fetchPdf(url) → Uint8Array|null,
+          loadResources() → [{id, kind:'rates'|'brochure'|'itin', name, url}] (Settings → Resources),
+          loadItinerary(id) → itinerary record|null, buildItinPdf(itin) → Uint8Array (Travel Agency → Itineraries),
           sendEmail({to, subject, html, attachments}) → {ok, error},
           sendWhatsApp(lead, {files:[File], text}) → {ok, sent, error, via}} */
 export async function leadDocsSend(c, req, deps){
@@ -120,26 +130,52 @@ export async function leadDocsSend(c, req, deps){
       files.push({kind, name:leadDocsFileName(kind,pkg,req.quote), type:'application/pdf', bytes});
     }catch(e){ skipped.push({doc:kind, reason:`Could not create the ${leadDocsLabel(kind).toLowerCase()} PDF.`}); }
   }
+  if(req.resources.length){
+    const lib=await deps.loadResources();
+    for(const id of req.resources){
+      const r=(lib||[]).find(x=>String(x?.id)===id);
+      if(!r||!/^https?:\/\//i.test(String(r.url||''))){ skipped.push({doc:'resource', reason:`A resource was removed from Settings → Resources.`}); continue; }
+      const bytes=await deps.fetchPdf(String(r.url)).catch(()=>null);
+      const name=str(r.name,80)||'Document';
+      if(bytes?.length) files.push({kind:'resource', rkind:r.kind, name:name.replace(/[^\w\- ]+/g,'').trim().replace(/\s+/g,'-')+'.pdf', type:'application/pdf', bytes});
+      else links.push({kind:'resource', rkind:r.kind, label:name, url:String(r.url)});
+    }
+  }
+  // Travel Agency → Itineraries: each picked one as its own itinerary PDF.
+  for(const id of req.itins||[]){
+    const it=await deps.loadItinerary(id).catch(()=>null);
+    if(!it){ skipped.push({doc:'itinerary', reason:'An itinerary was removed from Travel Agency → Itineraries.'}); continue; }
+    try{ files.push({kind:'itinerary', rkind:'itin', name:leadDocsFileName('itinerary',{name:it.title}), type:'application/pdf', bytes:await deps.buildItinPdf(it)}); }
+    catch(e){ skipped.push({doc:'itinerary', reason:`Could not create the PDF for "${str(it.title,60)}".`}); }
+  }
+  // Travel Agency → Packages: the brochures of the packages picked.
+  for(const id of req.pkgBrochures||[]){
+    const p=await deps.loadPackage(id).catch(()=>null), url=String(p?.pdf_url||'').trim();
+    if(!url){ skipped.push({doc:'brochure', reason:`${p?`"${str(p.name,60)}" has`:'A package has'} no PDF brochure.`}); continue; }
+    const bytes=await deps.fetchPdf(url).catch(()=>null);
+    if(bytes?.length) files.push({kind:'brochure', rkind:'brochure', name:leadDocsFileName('brochure',p), type:'application/pdf', bytes});
+    else links.push({kind:'brochure', rkind:'brochure', label:`${str(p.name,60)} brochure`, url});
+  }
   for(const f of req.files) files.push({kind:'other', name:str(f.name,120)||'document', type:String(f.type||'application/octet-stream'), bytes:new Uint8Array(await f.arrayBuffer())});
-  if(!files.length&&!links.length) return {status:400, body:{error:skipped[0]?.reason||'Nothing to send.', skipped}};
+  if(!req.messageOnly&&!files.length&&!links.length) return {status:400, body:{error:skipped[0]?.reason||'Nothing to send.', skipped}};
 
   const agency=str(c?.quote_header_title||c?.client_name,120);
-  const kinds=[...req.docs.filter(k=>!skipped.some(s=>s.doc===k)).map(leadDocsLabel), ...(req.files.length?['other documents']:[])].map(s=>s.toLowerCase());
+  const kinds=[...req.docs.filter(k=>!skipped.some(s=>s.doc===k)).map(leadDocsLabel), ...(req.resources.length||req.files.length||req.itins.length||req.pkgBrochures.length?['documents']:[])].map(s=>s.toLowerCase());
   const text=req.message||leadDocsDefaultText({name:str(lead.Name,80), pkg:pkg?str(pkg.name,120):'', kinds, agency});
-  const out={ok:false, docs:files.map(f=>({kind:f.kind, name:f.name})), links, skipped};
+  const out={ok:false, docs:files.map(f=>({kind:f.kind, name:f.name, ...(f.rkind?{rkind:f.rkind}:{})})), links, skipped};
 
   if(req.via.includes('email')){
     const total=files.reduce((n,f)=>n+f.bytes.length,0);
     if(total>LEAD_DOCS_EMAIL_MAX) out.email={ok:false, to:req.email, error:'The files are too large for one email (30 MB).'};
     else{
-      const r=await deps.sendEmail({to:req.email, subject:req.subject||`${pkg?str(pkg.name,120)+' — ':''}${kinds.length?kinds.map(k=>k[0].toUpperCase()+k.slice(1)).join(', '):'Documents'}${agency?` | ${agency}`:''}`,
+      const r=await deps.sendEmail({to:req.email, subject:req.subject||(req.messageOnly?`Message from ${agency||'us'}`:null)||`${pkg?str(pkg.name,120)+' — ':''}${kinds.length?kinds.map(k=>k[0].toUpperCase()+k.slice(1)).join(', '):'Documents'}${agency?` | ${agency}`:''}`,
         html:leadDocsEmailHtml({text, links, agency, accent:c?.quote_accent_color||'#0B2E6B'}),
         attachments:files.map(f=>({filename:f.name, content:leadDocsB64(f.bytes)}))}).catch(e=>({ok:false, error:e.message}));
       out.email={ok:!!r?.ok, to:req.email, ...(r?.ok?{}:{error:r?.error||'Email not sent'})};
     }
   }
   if(req.via.includes('whatsapp')){
-    const linkText=links.map(l=>`📘 ${l.label}: ${l.url}`).join('\n');
+    const linkText=links.map(l=>`${l.kind==='brochure'?'📘':'📎'} ${l.label}: ${l.url}`).join('\n');
     const waFiles=files.map(f=>new File([f.bytes], f.name, {type:f.type}));
     const r=await deps.sendWhatsApp(lead, {files:waFiles, text:[text,linkText].filter(Boolean).join('\n\n')}).catch(e=>({ok:false, error:e.message}));
     out.whatsapp={ok:!!r?.ok, sent:r?.sent||0, ...(r?.via?{via:r.via}:{}), ...(r?.ok?{}:{error:r?.error||'WhatsApp not sent'})};

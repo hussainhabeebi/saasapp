@@ -29608,10 +29608,15 @@ async function handleLeadDocsPackages(request,env){
   if(!payload)return json({error:'Invalid or expired session'},401);
   const c=await getClientById(env,payload.cid).catch(()=>null);
   if(!c)return json({error:'Client not found'},404);
-  const list=(await taReadRecords(env,c,payload.cid,'packages')).map(p=>({...taChatPkgFields(p),brochure:!!String(p?.pdf_url||'').trim()}))
+  const list=(await taReadRecords(env,c,payload.cid,'packages')).map(p=>({...taChatPkgFields(p),brochure:!!String(p?.pdf_url||'').trim(),
+      pdf_url:String(p?.pdf_url||'').trim().slice(0,500),child_price:Number(p?.child_price)||0}))
     .filter(p=>p.id&&p.name&&!/^(inactive|archived|draft|no|false)$/.test(p.active))
     .map(({active,...p})=>p).sort((a,b)=>a.name.localeCompare(b.name));
-  return json({packages:list, catalogue:!!taResolveTable(c,'packages'),
+  // Travel Agency → Itineraries with a day plan (the ones a PDF can be built from).
+  const itineraries=(await taReadRecords(env,c,payload.cid,'itineraries')).map(it=>{ let d=it?.days; if(typeof d==='string'){ try{ d=JSON.parse(d); }catch(e){ d=[]; } }
+      return {id:String(it?.Id??''),title:String(it?.title||'').trim(),destination:String(it?.destination||'').trim(),days:Array.isArray(d)?d.length:0}; })
+    .filter(it=>it.id&&it.title&&it.days).sort((a,b)=>a.title.localeCompare(b.title));
+  return json({packages:list, itineraries, catalogue:!!taResolveTable(c,'packages'),
     email:{ready:!!(c.resend_api_key&&c.resend_from_email), from:c.resend_from_email||''},
     whatsapp:{ready:!!(c.chatwoot_token||c.wa_token||c.meta_channel_credentials)}});
 }
@@ -29680,17 +29685,30 @@ async function handleLeadDocsSend(request,env){
   const me=String(payload.email||'').trim().toLowerCase();
   let perms={}; try{ perms=JSON.parse(c.team_permissions||'{}')||{}; }catch(e){}
   if(me&&me!==String(c.authentik_email||'').trim().toLowerCase()&&perms[me]?.leads==='read')return json({error:'You have read-only access to leads.'},403);
-  let assets=null;
+  const assetsFor=new Map();
+  const brand=async(pkg,itin)=>{
+    const key=String(pkg?.name||'')+'|'+String(itin?.Id||'');
+    if(!assetsFor.has(key)) assetsFor.set(key,await taFetchItineraryAssets(pkg,itin,{logoUrl:String(itin?.logo_url||bcLogoForPdf(await bcForClient(env,c),c)||'').trim()}));
+    return {agencyName:c.quote_header_title||c.client_name||'',agencyPhone:c.support_phone||c.phone||'',accent:c.quote_accent_color||'',assets:assetsFor.get(key)};
+  };
   const out=await leadDocsSend(c,req,{
     loadLead:async id=>{ const r=await ncFetch(env,`api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${Number(id)}`); const l=r.ok?await r.json().catch(()=>null):null; return l&&String(l.ClientId)===String(payload.cid)?l:null; },
     checkAccess:async lead=>{ const a=await chatSendCheckAndClaim(env,c,payload,{leadId:lead.Id}); return a.ok?'':(a.error||'You cannot send to this customer.'); },
     loadPackage:id=>taChatPackage(env,c,payload.cid,id),
     buildPdf:async(pkg,opts)=>{
       const itin=taMatchItinerary(pkg,await taReadRecords(env,c,payload.cid,'itineraries'));
-      assets=assets||await taFetchItineraryAssets(pkg,itin,{logoUrl:String(itin?.logo_url||bcLogoForPdf(await bcForClient(env,c),c)||'').trim()});
-      return taBuildItineraryPdf(pkg,itin,{agencyName:c.quote_header_title||c.client_name||'',agencyPhone:c.support_phone||c.phone||'',accent:c.quote_accent_color||'',assets,...(opts||{})});
+      return taBuildItineraryPdf(pkg,itin,{...await brand(pkg,itin),...(opts||{})});
+    },
+    loadItinerary:async id=>(await taReadRecords(env,c,payload.cid,'itineraries')).find(it=>String(it?.Id??'')===String(id))||null,
+    // An itinerary on its own: its package (same title) supplies the price and inclusions when there is one.
+    buildItinPdf:async it=>{
+      const itin={...it,days:typeof it.days==='string'?(()=>{ try{ return JSON.parse(it.days); }catch(e){ return []; } })():it.days};
+      const pkgs=await taReadRecords(env,c,payload.cid,'packages');
+      const pkg=pkgs.find(p=>taMatchItinerary(p,[itin]))||{name:String(it.title||'Itinerary'),destination:String(it.destination||''),nights:Math.max(0,(itin.days||[]).length-1)};
+      return taBuildItineraryPdf(pkg,itin,await brand(pkg,itin));
     },
     fetchPdf:leadDocsFetchPdf,
+    loadResources:async()=>{ try{ const r=JSON.parse(c.scallops_config||'{}')?.resources; return Array.isArray(r)?r:[]; }catch(e){ return []; } },
     sendEmail:msg=>sendClientResendEmail(c,msg).then(r=>r.ok||!/^(Connect Resend|Set a from-email)/.test(r.error||'')?r:{...r,error:r.error+' (Settings → Email Marketing)'}),
     sendWhatsApp:(lead,msg)=>leadDocsWhatsApp(env,c,payload,lead,msg),
   });
