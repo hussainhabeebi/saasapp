@@ -889,6 +889,11 @@ async function persist(l,ch){
     }
     if(_remark){ cur.remarks=[...(cur.remarks||[]),{at,by,..._remark}]; add('remark',`${code}: ${_remark.text.slice(0,80)}`,cur.id); }
   }
+  if(ch.docs){
+    const d={at,by,...ch.docs};
+    if(!untouched) cur.docsSent=[...(cur.docsSent||[]),d].slice(-20);
+    add('docs',`${enqCode(tmp,cur)}: 📤 ${docsText(d)} sent by ${d.via.join(' & ')}`,cur.id);
+  }
   if(!untouched){ delete cur.derived; await syncServerFollowup(tmp,cur).catch(()=>{}); }
   const patch={Id:Number(l.Id)};
   if(ch.cust){ const old=custOf(tmp), next={...old,...ch.cust}; if(!same(old,next)){ patch.ScCustomer=JSON.stringify(next); if(old.type&&old.type!==next.type) add('edit',`Customer type ${old.type} → ${next.type}`); if(old.agency!==next.agency&&next.agency) add('edit',`Agency ${old.agency||'—'} → ${next.agency}`); } }
@@ -1022,6 +1027,7 @@ function edLeft(l,e){
         <span>Telecaller</span><span>${canAssign()?`<select class="inp" id="edOwner" style="padding:4px 8px;font-size:12.5px"><option value="">Unassigned</option>${team().filter(m=>isTC(m.email)||m.email===owner(l)).map(m=>`<option value="${esc(m.email)}" ${owner(l)===m.email?'selected':''}>${esc(m.name)}</option>`).join('')}</select>`:esc(staffName(owner(l)))}</span></div>
       ${c.note?`<div class="small muted" style="margin-top:4px">📝 ${esc(c.note)}</div>`:''}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+        ${canSendDocs(l)?'<button class="btn sm blue" data-act="senddocs">📤 Send documents</button>':''}
         ${canEditTc(l)?'<button class="btn sm" data-act="editcust">✏️ Edit customer</button>':''}
         ${moduleOn('inbox')?'<button class="btn sm" data-act="chat">💬 Chat</button>':waLink(l)?`<a class="btn sm" target="_blank" rel="noopener" href="${esc(waLink(l))}">💬 WhatsApp</a>`:''}
         ${String(l.Phone||'').startsWith('ig:')?'':`<a class="btn sm" href="tel:${esc(digits(l.Phone))}">📞 Call</a>`}
@@ -1038,6 +1044,7 @@ function edLeft(l,e){
         ${e.followUp?`<span>Call back</span><span>${fmtDate(e.followUp)}${e.followTime?' '+esc(e.followTime):''}${e.followNote?' · '+esc(e.followNote):''}</span>`:''}
         ${e.lostReason?`<span>Reason</span><span>${esc(e.lostReason)}</span>`:''}
         ${e.note?`<span>Notes</span><span>${esc(e.note)}</span>`:''}`}
+        ${(e.docsSent||[]).length?`<span>Documents sent</span><span>${e.docsSent.slice(-3).reverse().map(d=>`<div class="small">📤 ${esc(docsText(d))} · ${esc(d.via.join(', '))} <span class="muted">${esc(fmtDT(d.at))}</span></div>`).join('')}</span>`:''}
         <span>Created</span><span>${esc(fmtDT(e.createdAt)||'—')}</span>
       </div></div>`;
   }
@@ -1095,7 +1102,7 @@ function edRight(l,e){
         ${f.status==='followup'||(f.sent==='yes'&&f.status!=='confirmed'&&f.status!=='lost')?`<div class="actrow"><label>Follow-up on</label><input type="date" class="inp" data-f="followUp" value="${esc(f.followUp)}" min="${todayStr()}"></div>`:''}
         ${f.status==='lost'?`<div class="actrow"><label>Reason</label><select class="inp" data-f="lostReason"><option value="">—</option>${list('lost').map(r=>`<option ${f.lostReason===r?'selected':''}>${esc(r)}</option>`).join('')}</select></div>`:''}
         <div class="actrow" style="align-items:flex-start"><label>Remarks :</label><textarea class="inp" data-f="remark" rows="2" placeholder="Add remarks...">${esc(f.remark)}</textarea></div>
-        <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap"><button class="btn primary" data-act="qupdate">✓ Update</button><button class="btn outline" data-act="addfu">📅 Add Follow-up</button></div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap"><button class="btn blue" data-act="senddocs">📤 Send quotation</button><button class="btn primary" data-act="qupdate">✓ Update</button><button class="btn outline" data-act="addfu">📅 Add Follow-up</button></div>
         ${(e.remarks||[]).length?`<div><div class="small b" style="margin:4px 0 6px">Latest remarks</div>${remarksHTML({remarks:(e.remarks||[]).slice(-3)})}</div>`:''}`;
     }
     return `<h4>📝 Quotation status</h4>
@@ -1134,6 +1141,7 @@ async function detailAction(act,l,e,btn){
   const f=sel.form||{};
   const run=async(fn,okMsg)=>{ btn.disabled=true; try{ await fn(); sel.dirty=false; sel.form=null; toast(okMsg,'ok'); render(); }catch(err){ toast('Could not save: '+err.message,'err'); btn.disabled=false; } };
   if(act==='chat') return openInbox(l.Id);
+  if(act==='senddocs') return openSendDocs(l,e);
   if(act==='capture'||act==='toquote'){ if(sel.dirty&&!confirm('Discard the changes you have not saved?')) return; const id=sel.enqId; sel.dirty=false; if(sel.where==='drawer') closeDrawer(); sel=null; startWizard({leadId:l.Id,enqId:id}); go('newenq'); return; }
   if(act==='editcust') return editCustomer(l);
   if(act==='editreq') return editRequirements(l,e);
@@ -1543,6 +1551,149 @@ async function bulkAssign(){
     toast(`${ok} assigned`,'ok'); picked.clear();
   }catch(err){ toast(`Could not assign${ok?` (${ok} saved before the error)`:''}: ${err.message}`,'err'); }
   finally{ btn.disabled=false; btn.textContent='👤 Assign'; _lastSig=sigOf(leads); saveSnapSoon(); render(); }
+}
+
+/* ═════════ 📤 Send documents (Enquiry details → 📤 Send documents / Send quotation) ═════════
+   Step by step: pick one of the agency's Packages (Travel Agency → Packages), then the documents —
+   🗺️ Itinerary, 📘 Brochure, 📝 Quotation (Quotation Team only, on a quotation enquiry) and 📎 any
+   other files — then Email (the client's Resend account) and / or WhatsApp. The worker builds and
+   sends them (POST /lead-docs/send, lead-docs.js); what went out is then recorded on the enquiry:
+   its "Documents sent" list and history, the items it marks as Shared, and — for a quotation — the
+   status Sent with today's date and the amount. */
+const DOC_KINDS=[
+  {key:'itinerary', icon:'🗺️', label:'Itinerary',  desc:'Day-by-day PDF of the package'},
+  {key:'brochure',  icon:'📘', label:'Brochure',   desc:"The package's own PDF brochure"},
+  {key:'quotation', icon:'📝', label:'Quotation',  desc:'Branded PDF with the quoted price'},
+];
+const DOC_LABEL={itinerary:'Itinerary',brochure:'Brochure',quotation:'Quotation',other:'Other documents'};
+function docsText(d){ const k=(d.docs||[]).map(x=>DOC_LABEL[x]||x).join(', ')||'Documents'; return d.pkgName?`${k} (${d.pkgName})`:k; }
+function canSendDocs(l){ return canWrite()&&(canEditTc(l)||canQuote()); }
+let DOCS=null, PKGS=null;
+async function loadPackages(force){ if(PKGS&&!force) return PKGS; PKGS=await api(WORKER+'/lead-docs/packages'); return PKGS; }
+function openSendDocs(l,e){
+  if(!canSendDocs(l)) return toast('You cannot send documents to this customer','err');
+  const c=custOf(l), quoteOk=canQuote()&&e.kind==='quotation';
+  const noWa=!digits(l.Phone)||String(l.Phone||'').startsWith('ig:');
+  DOCS={leadId:l.Id, enqId:e.id, pkg:'', docs:new Set(quoteOk?['quotation']:[]), files:[], quoteOk, noWa,
+    via:new Set([...(noWa?[]:['whatsapp']),...(c.email?['email']:[])]), email:c.email||'', subject:'', message:'',
+    quote:{amount:e.qAmount||'', currency:'INR', ref:e.qRef&&!/^https?:\/\//.test(e.qRef)?e.qRef:'Q-'+enqCode(l,e), validUntil:addDays(todayStr(),7), note:'',
+      travelDate:e.travelDate||'', nights:e.nights||'', adults:e.adults||'', children:e.children||'', rooms:e.rooms||'', meal:e.meal||'', resort:e.resort||'', islands:(e.islands||[]).join(', ')}};
+  modal(`<div class="modal-h"><h3>📤 Send documents — ${esc(nameOf(l))}</h3><button class="xbtn" data-close>✕</button></div>
+    <div class="modal-b" id="docBody"><div class="muted small">Loading packages…</div></div>
+    <div class="modal-f" id="docFoot"><button class="btn" data-close>Cancel</button><button class="btn primary" id="docGo" disabled>📤 Send</button></div>`);
+  document.querySelector('#modalRoot .modal').classList.add('wide');
+  $('docGo').onclick=runSendDocs;
+  loadPackages().then(()=>{ if(DOCS?.leadId===l.Id) renderSendDocs(); })
+    .catch(err=>{ const b=$('docBody'); if(b) b.innerHTML=`<div class="notice">Could not load the packages: ${esc(err.message)}</div>`; });
+}
+function docsReady(){
+  const D=DOCS; if(!D) return '';
+  if(!D.pkg) return 'Choose a package';
+  if(!D.docs.size&&!D.files.length) return 'Choose what to send';
+  if(D.docs.has('quotation')&&!(Number(D.quote.amount)>0)) return 'Enter the quoted amount';
+  if(!D.via.size) return 'Choose Email or WhatsApp';
+  if(D.via.has('email')&&!/^[^\s@,;<>]+@[^\s@,;<>]+\.[a-z]{2,}$/i.test(D.email.trim())) return "Enter the customer's email";
+  return '';
+}
+function syncDocsGo(){ const b=$('docGo'); if(!b) return; const why=docsReady(); b.disabled=!!why; b.title=why; b.textContent=why&&DOCS.pkg?why:'📤 Send'; }
+function renderSendDocs(){
+  const D=DOCS, box=$('docBody'); if(!D||!box) return;
+  const l=findLead(D.leadId), P=PKGS||{packages:[]};
+  const pk=(P.packages||[]).find(p=>String(p.id)===String(D.pkg));
+  const step=(n,t,body)=>`<div class="dstep"><div class="dstep-h"><span class="n">${n}</span>${t}</div>${body}</div>`;
+  let h=step(1,'Package',`<select class="inp" id="docPkg"><option value="">— choose a package —</option>
+      ${(P.packages||[]).map(p=>`<option value="${esc(p.id)}" ${String(D.pkg)===String(p.id)?'selected':''}>${esc(p.name)}${p.nights?` · ${p.nights}N`:''}${p.price?` · ${esc(p.currency)} ${Number(p.price).toLocaleString('en-IN')}`:''}</option>`).join('')}
+      <option value="__none" ${D.pkg==='__none'?'selected':''}>No package — only attach files</option></select>
+    ${(P.packages||[]).length?'':'<div class="small muted" style="margin-top:6px">No packages yet — add them in Travel Agency → 📦 Packages (photos, itinerary and PDF brochure).</div>'}`);
+  if(D.pkg){
+    const kinds=D.pkg==='__none'?[]:DOC_KINDS.filter(k=>k.key!=='quotation'||D.quoteOk);
+    h+=step(2,'Documents',`<div class="dkinds">${kinds.map(k=>{ const off=k.key==='brochure'&&!pk?.brochure;
+        return `<button type="button" class="dkind ${D.docs.has(k.key)?'on':''}" data-doc="${k.key}" ${off?'disabled title="This package has no PDF brochure"':''}><span class="i">${k.icon}</span><b>${k.label}</b><span class="small muted">${off?'No brochure on this package':k.desc}</span></button>`; }).join('')}
+        <label class="dkind file"><span class="i">📎</span><b>Other documents</b><span class="small muted">Rate sheet, visa / permit checklist… (PDF, image, 10 MB each)</span><input type="file" id="docFiles" multiple accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx"></label></div>
+      ${D.files.length?`<div class="dfiles">${D.files.map((f,i)=>`<span class="dfile">📎 ${esc(f.name)} <button type="button" data-rmfile="${i}" title="Remove">✕</button></span>`).join('')}</div>`:''}
+      ${D.docs.has('quotation')?`<div class="dquote"><div class="g3">
+          <div class="field"><label>Quoted amount (total) *</label><input class="inp" type="number" min="0" data-q="amount" value="${esc(D.quote.amount)}" placeholder="₹"></div>
+          <div class="field"><label>Quotation ref</label><input class="inp" data-q="ref" value="${esc(D.quote.ref)}"></div>
+          <div class="field"><label>Valid until</label><input class="inp" type="date" data-q="validUntil" value="${esc(D.quote.validUntil)}" min="${todayStr()}"></div></div>
+        <div class="field"><label>Note on the quotation</label><input class="inp" data-q="note" value="${esc(D.quote.note)}" placeholder="Includes ferry tickets and permit; flights extra"></div>
+        <div class="small muted">Also printed: ${esc([D.quote.travelDate&&fmtDate(D.quote.travelDate), D.quote.nights&&D.quote.nights+' nights', [D.quote.adults&&D.quote.adults+' adults', D.quote.children&&D.quote.children+' children'].filter(Boolean).join(', '), D.quote.rooms&&D.quote.rooms+' rooms', D.quote.meal].filter(Boolean).join(' · ')||'the travel requirements')}</div></div>`:''}`);
+  }
+  if(D.pkg&&(D.docs.size||D.files.length)){
+    const em=P.email||{};
+    h+=step(3,'Send via',`<div class="dkinds">
+        <button type="button" class="dkind ${D.via.has('email')?'on':''}" data-via="email" ${em.ready?'':'disabled'}><span class="i">✉️</span><b>Email</b><span class="small muted">${em.ready?`From ${esc(em.from)}`:'Connect Resend in Settings → Email Marketing'}</span></button>
+        <button type="button" class="dkind ${D.via.has('whatsapp')?'on':''}" data-via="whatsapp" ${D.noWa?'disabled':''}><span class="i">💬</span><b>WhatsApp</b><span class="small muted">${D.noWa?'No WhatsApp number':esc(phoneOf(l))}</span></button></div>
+      ${D.via.has('email')?`<div class="g2"><div class="field"><label>Email to *</label><input class="inp" type="email" id="docEmail" value="${esc(D.email)}" placeholder="customer@example.com"></div>
+        <div class="field"><label>Subject</label><input class="inp" id="docSubject" value="${esc(D.subject)}" placeholder="${esc(pk?pk.name+' — '+[...D.docs].map(k=>DOC_LABEL[k]).join(', '):'Documents')}"></div></div>`:''}
+      <div class="field"><label>Message</label><textarea class="inp" id="docMsg" rows="4" placeholder="Dear ${esc(nameOf(l))}, please find attached…">${esc(D.message)}</textarea>
+        <div class="small muted">Left empty, a short greeting naming the documents and the package is sent.</div></div>
+      ${D.via.has('whatsapp')?'<div class="small muted">💬 WhatsApp only delivers within 24 hours of the customer\'s last message — after that, use Email or send them a template first.</div>':''}`);
+  }
+  box.innerHTML=h;
+  const re=()=>{ renderSendDocs(); };
+  box.querySelector('#docPkg').onchange=ev=>{ D.pkg=ev.target.value; if(D.pkg==='__none') D.docs.clear(); else if(!(PKGS.packages||[]).find(p=>String(p.id)===D.pkg)?.brochure) D.docs.delete('brochure'); re(); };
+  box.querySelectorAll('[data-doc]').forEach(b=>b.onclick=()=>{ const k=b.dataset.doc; D.docs.has(k)?D.docs.delete(k):D.docs.add(k); re(); });
+  box.querySelectorAll('[data-via]').forEach(b=>b.onclick=()=>{ const k=b.dataset.via; D.via.has(k)?D.via.delete(k):D.via.add(k); re(); });
+  box.querySelectorAll('[data-rmfile]').forEach(b=>b.onclick=()=>{ D.files.splice(Number(b.dataset.rmfile),1); re(); });
+  const fi=box.querySelector('#docFiles'); if(fi) fi.onchange=()=>{ for(const f of fi.files){ if(f.size>10e6){ toast(`${f.name} is larger than 10 MB`,'err'); continue; } if(D.files.length>=5){ toast('At most 5 files','err'); break; } D.files.push(f); } re(); };
+  box.querySelectorAll('[data-q]').forEach(i=>i.oninput=()=>{ D.quote[i.dataset.q]=i.value; syncDocsGo(); });
+  [['docEmail','email'],['docSubject','subject'],['docMsg','message']].forEach(([id,k])=>{ const i=box.querySelector('#'+id); if(i) i.oninput=()=>{ D[k]=i.value; syncDocsGo(); }; });
+  syncDocsGo();
+}
+async function runSendDocs(){
+  const D=DOCS; if(!D||docsReady()) return;
+  const l=findLead(D.leadId); if(!l) return;
+  const e=findEnq(l,D.enqId), pk=(PKGS?.packages||[]).find(p=>String(p.id)===String(D.pkg));
+  const fd=new FormData();
+  fd.append('lead_id',l.Id);
+  if(pk) fd.append('package_id',pk.id);
+  fd.append('docs',[...D.docs].join(','));
+  fd.append('via',[...D.via].join(','));
+  if(D.via.has('email')){ fd.append('email',D.email.trim()); fd.append('subject',D.subject.trim()); }
+  fd.append('message',D.message.trim());
+  if(D.docs.has('quotation')) fd.append('quote',JSON.stringify(D.quote));
+  D.files.forEach(f=>fd.append('files',f,f.name));
+  const btn=$('docGo'); btn.disabled=true; btn.textContent='Sending…';
+  let d;
+  try{
+    const r=await fetch(WORKER+'/lead-docs/send',{method:'POST',headers:authH(),body:fd});
+    d=await r.json().catch(()=>({}));
+    if(!r.ok&&!d.email&&!d.whatsapp) throw new Error(d.error||('HTTP '+r.status));
+  }catch(err){ toast('Not sent: '+err.message,'err'); syncDocsGo(); return; }
+  const via=[d.email?.ok&&'Email', d.whatsapp?.ok&&'WhatsApp'].filter(Boolean);
+  let recorded='';
+  if(via.length){
+    const kinds=[...new Set((d.docs||[]).map(x=>x.kind).concat((d.links||[]).map(x=>x.kind)))];
+    const rec={pkg:pk?String(pk.id):'', pkgName:pk?.name||'', docs:kinds, files:(d.docs||[]).map(x=>x.name), via,
+      email:d.email?.ok?d.email.to:'', wa:d.whatsapp?.ok?String(l.Phone||''):''};
+    const patch={};
+    if(!e.derived&&e.kind!=='quotation'){
+      const add=kinds.filter(k=>k==='itinerary'||k==='brochure'); if(pk) add.push('packages');
+      const shared=[...new Set([...(e.shared||[]),...add.filter(k=>(e.asks||[]).includes(k))])];
+      if(shared.length!==(e.shared||[]).length){ patch.shared=shared; patch.shareVia=via.join(' + '); }
+    }
+    if(!e.derived&&e.kind==='quotation'&&kinds.includes('quotation')&&canQuote()){
+      if(OPEN_Q.includes(e.status)) patch.status='sent';
+      patch.qSentAt=todayStr(); patch.qAmount=Number(D.quote.amount)||e.qAmount||0; if(D.quote.ref) patch.qRef=D.quote.ref.trim();
+      if(!e.qAssignee) patch.qAssignee=myEmail;
+    }
+    try{ await persist(l,{enqId:e.id,patch,docs:rec}); recorded='ok'; }
+    catch(err){ recorded=err.message; }
+    if(sel&&sel.leadId===l.Id){ sel.form=null; sel.dirty=false; }
+    render();
+  }
+  const line=(icon,t,r)=>r?`<div class="dres ${r.ok?'ok':'bad'}">${icon} <b>${t}</b> — ${r.ok?`sent${r.to?' to '+esc(r.to):''}${r.sent?` (${r.sent} message${r.sent>1?'s':''})`:''}`:'not sent: '+esc(r.error||'')}</div>`:'';
+  $('docBody').innerHTML=`<div class="dresults">
+    ${line('✉️','Email',d.email)}${line('💬','WhatsApp',d.whatsapp)}
+    ${(d.docs||[]).length?`<div class="small muted" style="margin-top:6px">Documents: ${(d.docs||[]).map(x=>esc(x.name)).join(', ')}</div>`:''}
+    ${(d.links||[]).length?`<div class="small muted">Sent as a link (the file could not be downloaded): ${(d.links||[]).map(x=>esc(x.label)).join(', ')}</div>`:''}
+    ${(d.skipped||[]).map(x=>`<div class="small" style="color:#8A4B08">⚠️ ${esc(DOC_LABEL[x.doc]||x.doc)}: ${esc(x.reason)}</div>`).join('')}
+    ${recorded==='ok'?`<div class="notice green" style="margin-top:10px">✓ Recorded on the enquiry${e.kind==='quotation'&&(d.docs||[]).some(x=>x.kind==='quotation')&&canQuote()?' — quotation marked Sent today':''}.</div>`
+      :recorded?`<div class="notice" style="margin-top:10px">Sent, but it could not be recorded on the enquiry: ${esc(recorded)}</div>`:''}</div>`;
+  $('docFoot').innerHTML=`${via.length<(d.email?1:0)+(d.whatsapp?1:0)?'<button class="btn" id="docRetry">↩ Back</button>':''}<button class="btn primary" data-close>Done</button>`;
+  $('docFoot').querySelector('[data-close]').onclick=closeModal;
+  const rb=$('docRetry'); if(rb) rb.onclick=()=>{ $('docFoot').innerHTML='<button class="btn" data-close>Cancel</button><button class="btn primary" id="docGo">📤 Send</button>'; $('docFoot').querySelector('[data-close]').onclick=closeModal; $('docGo').onclick=runSendDocs; if(via.includes('Email')) D.via.delete('email'); if(via.includes('WhatsApp')) D.via.delete('whatsapp'); renderSendDocs(); };
+  toast(via.length?`Sent by ${via.join(' & ')}`:'Not sent',via.length?'ok':'err');
 }
 
 /* ═════════ ⬆️ Import leads from a CSV file (Enquiries tab) ═════════

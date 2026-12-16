@@ -36,7 +36,7 @@ const LEADS = () => [
 ];
 const COLS = ['Id', 'Name', 'Phone', 'Owner', 'SharedWith', 'InboxId', 'Date', 'Stage', 'Destination', 'CreatedVia', 'ScEnquiries', 'ScCustomer', 'ScAudit', 'UpdatedAt'];
 
-async function boot(page, { me = OWNER, clientExtra = {}, hash = '' } = {}) {
+async function boot(page, { me = OWNER, clientExtra = {}, hash = '', docsReply = { json: {} } } = {}) {
   const calls = [];
   const leads = LEADS();
   const cols = new Set(COLS);
@@ -46,8 +46,13 @@ async function boot(page, { me = OWNER, clientExtra = {}, hash = '' } = {}) {
     if (url.startsWith('file://')) return route.continue();
     if (!url.startsWith(WORKER)) return route.abort();
     const p = url.slice(WORKER.length);
-    const body = req.postData() ? JSON.parse(req.postData()) : null;
-    calls.push({ m, p, body });
+    let body = null; try { body = req.postData() ? JSON.parse(req.postData()) : null; } catch (e) { body = null; }
+    calls.push({ m, p, body, raw: p.startsWith('/lead-docs/send') ? req.postDataBuffer()?.toString('latin1') : undefined });
+    if (p === '/lead-docs/packages') return route.fulfill({ json: { packages: [
+      { id: '7', name: 'Agatti Island 3N', nights: 3, price: 24000, currency: 'INR', brochure: true },
+      { id: '8', name: 'Bangaram Escape 4N', nights: 4, price: 0, currency: 'INR', brochure: false }],
+      email: { ready: true, from: 'sales@scallops.example' } } });
+    if (p === '/lead-docs/send') return route.fulfill(docsReply);
     if (p === '/session/me') return route.fulfill({ json: { client_id: '9', client: client(clientExtra), email: me } });
     if (p.startsWith('/travel-crm/numbers')) return route.fulfill({ json: { ok: true, numbers: [] } });
     if (p.startsWith('/channels/inbox-assignments')) return route.fulfill({ json: { ok: true, assignments: [] } });
@@ -250,4 +255,59 @@ test('admin: tick customers and assign them to a telecaller; reassign one from i
   await expect.poll(() => leads.find(l => l.Id === 27).Owner).toBe('');
   expect(leads.find(l => l.Id === 27).ScEnquiries).toBeUndefined();
   expect(JSON.parse(leads.find(l => l.Id === 27).ScAudit)[0].detail).toContain('Riya Tele → Unassigned');
+});
+
+test('quotation team: sends the quotation + itinerary by email and WhatsApp; the enquiry is marked Sent', async ({ page }) => {
+  const docsReply = { json: { ok: true, docs: [{ kind: 'itinerary', name: 'Agatti-Island-3N-Itinerary.pdf' }, { kind: 'quotation', name: 'Quotation-Q-SCQ1025.pdf' }],
+    links: [], skipped: [], email: { ok: true, to: 'anita@example.com' }, whatsapp: { ok: true, sent: 3, via: 'chat' } } };
+  const { leads, calls } = await boot(page, { me: QT, docsReply });
+  await page.click('#qBody tr:has-text("Anita Sharma") .view-btn');
+  await page.click('#qDetail [data-act="senddocs"]');
+  const m = page.locator('#modalRoot');
+  await expect(m).toContainText('Send documents — Anita Sharma');
+  await expect(m.locator('[data-doc]')).toHaveCount(0);          // documents open once a package is chosen
+  await m.locator('#docPkg').selectOption('7');
+  await expect(m.locator('[data-doc="quotation"]')).toHaveClass(/on/);
+  await m.locator('[data-doc="itinerary"]').click();
+  await expect(m.locator('#docGo')).toBeDisabled();             // no amount yet
+  await m.locator('[data-q="amount"]').fill('85000');
+  await expect(m.locator('[data-via="email"]')).toHaveClass(/on/);
+  await expect(m.locator('[data-via="whatsapp"]')).toHaveClass(/on/);
+  await expect(m.locator('#docEmail')).toHaveValue('anita@example.com');
+  await m.locator('#docGo').click();
+  await expect(m).toContainText('Email — sent to anita@example.com');
+  await expect(m).toContainText('WhatsApp — sent (3 messages)');
+  await expect(m).toContainText('quotation marked Sent today');
+  const raw = calls.find(c => c.p === '/lead-docs/send').raw;
+  for (const want of ['name="lead_id"\r\n\r\n25', 'name="package_id"\r\n\r\n7', 'name="via"\r\n\r\nwhatsapp,email', '"amount":"85000"'])
+    expect(raw).toContain(want);
+  expect(raw).toMatch(/name="docs"\r\n\r\n(quotation,itinerary|itinerary,quotation)/);
+  await expect.poll(() => enqOf(leads[0])[0].status).toBe('sent');
+  const e = enqOf(leads[0])[0];
+  expect(e).toMatchObject({ qSentAt: today, qAmount: 85000, qRef: 'Q-SCQ1025', qAssignee: QT });
+  expect(e.docsSent[0]).toMatchObject({ pkgName: 'Agatti Island 3N', via: ['Email', 'WhatsApp'], email: 'anita@example.com', by: QT });
+  expect(JSON.parse(leads[0].ScAudit)[0].detail).toContain('📤 Itinerary, Quotation (Agatti Island 3N) sent by Email & WhatsApp');
+  await m.getByRole('button', { name: 'Done' }).click();
+  await expect(m.locator('.modal')).toHaveCount(0);
+  await expect(page.locator('#qDetail')).toContainText('Documents sent');
+});
+
+test('telecaller: no quotation option, brochure only when the package has one; a failed send is not recorded', async ({ page }) => {
+  const docsReply = { status: 502, json: { ok: false, docs: [{ kind: 'itinerary', name: 'x.pdf' }], links: [], skipped: [],
+    whatsapp: { ok: false, sent: 0, error: "Customer's 24-hour window has closed" } } };
+  const { leads } = await boot(page, { me: TC, docsReply });
+  await page.click('#sideNav [data-page="enquiries"]');
+  await page.click('#enqBody tr:has-text("Anita Sharma") td:nth-child(3)');
+  await page.click('#drawer [data-act="senddocs"]');
+  const m = page.locator('#modalRoot');
+  await m.locator('#docPkg').selectOption('8');
+  await expect(m.locator('[data-doc="quotation"]')).toHaveCount(0);
+  await expect(m.locator('[data-doc="brochure"]')).toBeDisabled();
+  await m.locator('[data-doc="itinerary"]').click();
+  await m.locator('[data-via="email"]').click();                 // WhatsApp only
+  await m.locator('#docGo').click();
+  await expect(m).toContainText("WhatsApp — not sent: Customer's 24-hour window has closed");
+  await expect(m.locator('#docRetry')).toBeVisible();
+  expect(enqOf(leads[0])[0].docsSent).toBeUndefined();
+  expect(enqOf(leads[0])[0].status).toBe('pending');
 });

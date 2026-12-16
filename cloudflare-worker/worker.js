@@ -65,6 +65,7 @@ import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
 import {LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine,ltVisaAsk,ltVisaMatchRows} from './live-travel-wa-menu.js';
 import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyContextLines,taResortLeadCategory,taPropertyFolderId,TA_PROPERTY_FOLDER_SEND_EXPLICIT,TA_PROPERTY_FOLDER_SEND_VOLUNTEERED,taPropertiesSorted} from './ta-properties.js';
+import {leadDocsParse,leadDocsSend} from './lead-docs.js';
 import {TA_PKG_PREFIX,TA_PKG_PDF_PREFIX,TA_PKG_ENQUIRE_PREFIX,taFindPackageInText,taPackagesForLocation,taPackageHasMedia,taPackageMediaItems,taMoney,taPackagePrice,taPackageFollowUp,taMatchItinerary,taPackageItineraryText,taBuildItineraryPdf,taFetchItineraryAssets,taItineraryPdfName,taPrepareImage,TA_PKG_REGIONS,TA_PKG_REGION_PREFIX,taPackageRegion,taPackageRegionCounts,taRegionInText,taPackagesNamedInText,taPackageListRows,taPackagesByKeyword,taPackageKeywords,taPackageBookingUrl,taPackageBookingCta} from './travel-itinerary.js';
 import {travelStaleProcessClient,travelAutoFollowupOn} from './travel-status-auto.js';
 import {fuaOn,fuaProcessClient,fuaOnCustomerMessage,FUA_FIELDS} from './travel-followup-auto.js';
@@ -29600,6 +29601,101 @@ async function handleTravelChatItinerarySend(request,env){
     attachment:{kind:'document',type:'application/pdf',name,size:bytes.length||0,url:sent.data_url||sent.file_url||'',...(data?.id?{cw_id:Number(data.id)}:{})}},payload).catch(()=>{});
   return json({ok:true,data});
 }
+// ── 📤 Send documents (Scallops → Enquiry details): lead-docs.js does the work. ──
+// GET /lead-docs/packages → the agency's packages, plus whether Email / WhatsApp can send.
+async function handleLeadDocsPackages(request,env){
+  const payload=await requireSession(request,env);
+  if(!payload)return json({error:'Invalid or expired session'},401);
+  const c=await getClientById(env,payload.cid).catch(()=>null);
+  if(!c)return json({error:'Client not found'},404);
+  const list=(await taReadRecords(env,c,payload.cid,'packages')).map(p=>({...taChatPkgFields(p),brochure:!!String(p?.pdf_url||'').trim()}))
+    .filter(p=>p.id&&p.name&&!/^(inactive|archived|draft|no|false)$/.test(p.active))
+    .map(({active,...p})=>p).sort((a,b)=>a.name.localeCompare(b.name));
+  return json({packages:list, catalogue:!!taResolveTable(c,'packages'),
+    email:{ready:!!(c.resend_api_key&&c.resend_from_email), from:c.resend_from_email||''},
+    whatsapp:{ready:!!(c.chatwoot_token||c.wa_token||c.meta_channel_credentials)}});
+}
+// A PDF from a package's brochure link: the Drive file itself, or any direct PDF link. null when
+// it can't be fetched as a PDF (then the link goes instead).
+async function leadDocsFetchPdf(url){
+  const fileId=driveFileId(url);
+  let raw=null;
+  if(fileId){
+    raw=(await driveFetchFile(fileId,url).catch(()=>null))?.blob||null;
+    if(!await taIsPdfBlob(raw)){ const r=await fetch(`https://drive.usercontent.google.com/download?id=${fileId}&export=download&confirm=t`).catch(()=>null); raw=r?.ok?await r.blob():null; }
+  }else{ const r=await fetch(url).catch(()=>null); raw=r?.ok?await r.blob():null; }
+  if(!await taIsPdfBlob(raw)||raw.size>WA_PDF_LIMIT)return null;
+  return new Uint8Array(await raw.arrayBuffer());
+}
+// The documents into the customer's WhatsApp chat (Chatwoot), or straight from the WhatsApp
+// Business number when there is no chat yet. The message first, then each file; stops at the
+// first refusal (e.g. the 24-hour window closed) and says how many went.
+async function leadDocsWhatsApp(env,c,payload,lead,{files,text}){
+  const cid=Number(payload.cid), leadId=Number(lead.Id);
+  if(!lead.Phone||engineIsInstagramLeadKey(lead.Phone))return {ok:false,error:'This customer has no WhatsApp number.'};
+  const phone=waTemplateRecipient(lead.Phone,hotLeadAlertDefaultCc(c));
+  if(!phone)return {ok:false,error:`"${String(lead.Phone).slice(0,30)}" is not a valid WhatsApp number.`};
+  const conv=(c?.chatwoot_base&&c?.chatwoot_account_id&&c?.chatwoot_token)?await chatResolveConvId(env,c,cid,leadId).catch(()=>({})):{};
+  const why=e=>e?.detail?.title?`${e.detail.title}${e.detail.fix?' — '+e.detail.fix:''}`:(e?.message||'not sent');
+  const record=msg=>chatsRecordOutgoing(env,cid,leadId,msg,payload).catch(()=>{});
+  let sent=0;
+  if(text){
+    if(conv.conv_id){
+      try{ await chatSendTextCore(env,c,payload,{conv_id:conv.conv_id,lead_id:leadId,text}); }
+      catch(e){ return {ok:false,sent,error:why(e)}; }
+    }else{
+      const r=await metaDirectSend(env,c,cid,lead.InboxId||'',phone,{type:'text',text:{body:text}});
+      if(!r.ok)return {ok:false,sent,error:r.missing?'WhatsApp is not connected — Settings → Channels.':why(r.error)};
+      await record({content:text});
+    }
+    sent++;
+  }
+  for(const file of files){
+    const doc={kind:'document',type:file.type,name:file.name,size:file.size};
+    if(conv.conv_id){
+      const r=await chatSendFileWithRecovery(env,c,cid,{convId:conv.conv_id,leadId,file,caption:file.name});
+      if(!r.ok)return {ok:false,sent,error:`${file.name}: ${why(r.error)}`};
+      const att=r.data?.attachments?.[0]||{};
+      await record({content:file.name,attachment:{...doc,url:att.data_url||att.file_url||'',...(r.data?.id&&Number(r.data.id)?{cw_id:Number(r.data.id)}:{})}});
+    }else{
+      const r=await metaDirectSendFile(env,c,cid,lead.InboxId||'',phone,file,{caption:file.name});
+      if(!r.ok)return {ok:false,sent,error:r.missing?'WhatsApp is not connected — Settings → Channels.':`${file.name}: ${why(r.error)}`};
+      await record({content:file.name,attachment:doc});
+    }
+    sent++;
+  }
+  return {ok:true,sent,via:conv.conv_id?'chat':'whatsapp'};
+}
+// POST /lead-docs/send (multipart: lead_id, package_id, docs, via, email, subject, message, quote, files…)
+async function handleLeadDocsSend(request,env){
+  const payload=await requireSession(request,env);
+  if(!payload)return json({error:'Invalid or expired session'},401);
+  const form=await request.formData().catch(()=>null);
+  if(!form)return json({error:'Send the documents as a form.'},400);
+  const req=leadDocsParse(form);
+  if(req.error)return json({error:req.error},400);
+  const c=await getClientById(env,payload.cid).catch(()=>null);
+  if(!c)return json({error:'Client not found'},404);
+  // User Management → Leads: Read only (the same flag the dashboards read).
+  const me=String(payload.email||'').trim().toLowerCase();
+  let perms={}; try{ perms=JSON.parse(c.team_permissions||'{}')||{}; }catch(e){}
+  if(me&&me!==String(c.authentik_email||'').trim().toLowerCase()&&perms[me]?.leads==='read')return json({error:'You have read-only access to leads.'},403);
+  let assets=null;
+  const out=await leadDocsSend(c,req,{
+    loadLead:async id=>{ const r=await ncFetch(env,`api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${Number(id)}`); const l=r.ok?await r.json().catch(()=>null):null; return l&&String(l.ClientId)===String(payload.cid)?l:null; },
+    checkAccess:async lead=>{ const a=await chatSendCheckAndClaim(env,c,payload,{leadId:lead.Id}); return a.ok?'':(a.error||'You cannot send to this customer.'); },
+    loadPackage:id=>taChatPackage(env,c,payload.cid,id),
+    buildPdf:async(pkg,opts)=>{
+      const itin=taMatchItinerary(pkg,await taReadRecords(env,c,payload.cid,'itineraries'));
+      assets=assets||await taFetchItineraryAssets(pkg,itin,{logoUrl:String(itin?.logo_url||bcLogoForPdf(await bcForClient(env,c),c)||'').trim()});
+      return taBuildItineraryPdf(pkg,itin,{agencyName:c.quote_header_title||c.client_name||'',agencyPhone:c.support_phone||c.phone||'',accent:c.quote_accent_color||'',assets,...(opts||{})});
+    },
+    fetchPdf:leadDocsFetchPdf,
+    sendEmail:msg=>sendClientResendEmail(c,msg).then(r=>r.ok||!/^(Connect Resend|Set a from-email)/.test(r.error||'')?r:{...r,error:r.error+' (Settings → Email Marketing)'}),
+    sendWhatsApp:(lead,msg)=>leadDocsWhatsApp(env,c,payload,lead,msg),
+  });
+  return json(out.body,out.status);
+}
 // ── Chats → ✨ AI Itinerary (Hospitality accounts) ──
 // Pick a property (and optionally a room) in a chat, fill in the guest profile and stay dates, the
 // AI drafts a day-by-day stay plan (hospitality-ai-itinerary.js); review it with the property's
@@ -59039,6 +59135,8 @@ export default {
       else if(url.pathname==='/travel/ai-itinerary' && request.method==='POST'){ res=await handleTravelAiItinerary(request,env); }
       else if(url.pathname==='/travel/chat-packages' && request.method==='GET'){ res=await handleTravelChatPackages(request,env); }
       else if(url.pathname==='/travel/chat-itinerary/send' && request.method==='POST'){ res=await handleTravelChatItinerarySend(request,env); }
+      else if(url.pathname==='/lead-docs/packages' && request.method==='GET'){ res=await handleLeadDocsPackages(request,env); }
+      else if(url.pathname==='/lead-docs/send' && request.method==='POST'){ res=await handleLeadDocsSend(request,env); }
       else if(url.pathname==='/hospitality/chat-properties' && request.method==='GET'){ res=await handleHospitalityChatProperties(request,env); }
       else if(url.pathname==='/hospitality/chat-property-photos' && request.method==='GET'){ res=await handleHospitalityChatPropertyPhotos(request,env); }
       else if(url.pathname==='/hospitality/ai-itinerary' && request.method==='POST'){ res=await handleHospitalityAiItinerary(request,env); }
