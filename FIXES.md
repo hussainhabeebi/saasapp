@@ -873,3 +873,19 @@ either.
 - **`CLIENTS.qual_questions`** (JSON string) — array of either a plain string (legacy, always
   required, no choices) or `{text: string, optional: boolean, options: string[]}`. `options` empty
   or absent = free text. See fix #8, #11.
+
+### 48 — [backend] Every kind of inbound WhatsApp media reaches the Chats thread as itself
+**Area:** `chatwootAttachmentKind`, `chatwootMediaRows`, `engineParseChatwootPayload`,
+`engineInboundMediaFields`, `enginePersistFirstGreetingTurn`, `handleEngineWebhook` D1 dual-write
+(`cloudflare-worker/worker.js`)
+**Broke:** Customer media arriving live from WhatsApp often did not show correctly in the CRM:
+a video whose stored file had no extension showed as a "Document"; every audio file showed as a
+voice note; a shared location or contact card was dropped as "not-actionable" and never saved;
+a file or video sent without a caption had no text, so it was never written to the thread. Turns
+saved through `enginePersistFirstGreetingTurn` (intro, reaction, buyer handoff…) also lost the
+customer's media.
+**Fix:** One kind helper reads Chatwoot's `file_type` (and `meta.is_recorded_audio` / extension
+for voice vs audio, sticker → image). The parser keeps the attachment (`mediaAtt`); a location or
+contact becomes a readable line for the bot plus a map / contact card in the thread. The media
+row is written even with no caption, and on every path that saves the turn.
+**Tested:** `chat-media.test.js`.
