@@ -29524,6 +29524,14 @@ async function pcItemsFor(env,clientId,{activeOnly=false}={}){
   const {results}=await env.DB.prepare(`SELECT * FROM pc_items WHERE client_id=?${activeOnly?` AND status='active'`:''} ORDER BY sort_order ASC, name COLLATE NOCASE ASC LIMIT 500`).bind(Number(clientId)).all();
   return results||[];
 }
+// True when this is a General client with at least one active Products & Services item.
+async function pcHasCatalogue(env,clientId,c){
+  if(!pcIsOn(c)) return false;
+  try{
+    await pcEnsureSchema(env);
+    return !!await env.DB.prepare(`SELECT 1 AS x FROM pc_items WHERE client_id=? AND status='active' LIMIT 1`).bind(Number(clientId)).first();
+  }catch(e){ return false; }
+}
 async function pcSessionClient(request,env){
   const payload=await requireSession(request,env);
   if(!payload) return {res:json({error:'Invalid or expired session'},401)};
@@ -30030,7 +30038,8 @@ async function handleCatalogProposals(request,env){
 // are only answered from the AI context.
 // Auto proposal (on unless the account turned it off): when the customer asks for a price or
 // details, a customised 4-page proposal PDF — their currency, their language — goes instead
-// (pcaSendAutoProposal), and the brochure PDF attached to an item is never sent.
+// (pcaSendAutoProposal). The brochure PDF attached to an item is never sent, auto proposal on or
+// off (pcMediaPlan leaves it out): General clients only get a custom-prepared proposal.
 async function engineMaybeSendCatalogItems(env,c,clientId,convId,leadId,userText,{phone='',classifierLang='',lastReply=''}={}){
   if(!pcIsOn(c)||!userText||!leadId||!convId) return;
   if(!c.chatwoot_base||!c.chatwoot_account_id||!c.chatwoot_token) return;
@@ -30084,8 +30093,6 @@ async function engineMaybeSendCatalogItems(env,c,clientId,convId,leadId,userText
       // First mention: a short, human summary; the full card only if they asked for details.
       if(wantsDetails) await sendFull(item); else await sendText(pcItemSummary(item));
       for(const m of pcMediaPlan(item)){
-        // With auto proposal on, the customised proposal replaces the item's preset brochure PDF.
-        if(autoOn&&m.kind==='document') continue;
         // Video: a Drive file goes as a playable WhatsApp video when it's within WhatsApp's 16 MB;
         // a YouTube/other link, or a Drive video too large to attach, goes as a link to watch.
         if(m.kind==='video'){
@@ -30110,7 +30117,7 @@ async function engineMaybeSendCatalogItems(env,c,clientId,convId,leadId,userText
             if((await hospChatPost(c,convId,fd).catch(()=>null))?.ok) continue;
           }
         }
-        await sendDriveMediaToChatwoot(c,convId,m.url,m.caption,m.kind==='voice'?'voice-note.mp3':m.kind==='document'?`${item.name}.pdf`:'').catch(()=>false);
+        await sendDriveMediaToChatwoot(c,convId,m.url,m.caption,m.kind==='voice'?'voice-note.mp3':'').catch(()=>false);
       }
     }
   }catch(e){ await reportOpsError(env,'engineMaybeSendCatalogItems',e,{clientId,convId}); }
@@ -41040,8 +41047,10 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         return json({ok:true,route:'travel_package',sent:c.bot_reply_disabled!=='Yes'});
       }
     }
-    // Leadvyne v2: a keyword in the customer's message (or voice note) sends its PDF brochure.
-    if(engineV2On(c) && userText && !introAction)
+    // Leadvyne v2: a keyword in the customer's message (or voice note) sends its PDF brochure —
+    // except for a General client with Products & Services listed: they only ever get a
+    // custom-prepared proposal, never a brochure PDF.
+    if(engineV2On(c) && userText && !introAction && !await pcHasCatalogue(env,clientId,c))
       state.keywordPdfsSent=await engineV2SendKeywordPdfs(env, c, clientId, phone, convId, name, tapResolved&&userText===tapResolved?tappedTitle:userText);
 
     // Open live-flight options: a pick ("option 1", "Book Option 2", "second one") must reach the

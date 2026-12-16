@@ -9,7 +9,8 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <!-- Products & Services for General accounts (Dashboard → 📦 Products & Services). Each item has
-     full details, a price and Google Drive links for photos, a voice note and a brochure. The bot
+     full details, a price and Google Drive links for photos, a voice note and a brochure (kept for
+     reference only — never sent to customers; they only get a custom proposal). The bot
      sends an item's details and media when a customer names it in chat, and Chats → 📑 AI Proposal
      builds proposals from these items. Worker routes: /catalog/items (session-gated). -->
 <style>
@@ -106,12 +107,12 @@ main{padding:20px 16px 40px}
   <div class="intro">
     <div style="font-size:30px">📦</div>
     <div><h1>Products &amp; Services</h1>
-      <p>List what you sell with full details, photos, a voice note and a brochure. When a customer names an item in chat, the bot sends its details and media automatically. In <b>Chats → Attach → 📑 AI Proposal</b> you can pick items and let AI write a proposal from the conversation.</p></div>
+      <p>List what you sell with full details, photos, a voice note and a brochure. When a customer names an item in chat, the bot sends its details, photos, video and voice note automatically. Brochure PDFs are never sent to customers — they only receive a custom-prepared proposal. In <b>Chats → Attach → 📑 AI Proposal</b> you can pick items and let AI write a proposal from the conversation.</p></div>
   </div>
   <div class="auto" id="autoBox">
     <div style="font-size:26px">📑</div>
     <div><h3>Auto proposal on price / details questions</h3>
-      <p>When a customer asks the price or details of an item, the bot sends a customised 4-page proposal PDF with your logo instead of the item's brochure. Prices are in the customer's currency (Indian numbers: INR; UAE, GCC and all other countries: AED) and the proposal is written in their language — Malayalam, Hindi or Tamil for Indian customers who write in it, otherwise English.</p></div>
+      <p>When a customer asks the price or details of an item, the bot sends a customised 4-page proposal PDF with your logo (the item's brochure is never sent). Prices are in the customer's currency (Indian numbers: INR; UAE, GCC and all other countries: AED) and the proposal is written in their language — Malayalam, Hindi or Tamil for Indian customers who write in it, otherwise English.</p></div>
     <label class="sw" title="Auto proposal"><input type="checkbox" id="autoProposal" onchange="saveAuto(this.checked)" disabled><span></span></label>
   </div>
   <div class="stats" id="stats"></div>
@@ -162,7 +163,7 @@ main{padding:20px 16px 40px}
         <div class="thumbs" id="thumbs" style="grid-column:span 6"></div>
         <label>🎬 Video<input id="fVideo" placeholder="https://drive.google.com/file/d/… or a YouTube link" onblur="checkVideo()" oninput="$('videoHint').textContent=''"><span class="hint" id="videoHint" aria-live="polite"></span></label>
         <label class="s3">🎙️ Voice note<input id="fVoice" placeholder="https://drive.google.com/file/d/…"></label>
-        <label class="s3">📄 Brochure (PDF)<input id="fBrochure" placeholder="https://drive.google.com/file/d/…"></label>
+        <label class="s3">📄 Brochure (PDF) — reference only, never sent to customers<input id="fBrochure" placeholder="https://drive.google.com/file/d/…"></label>
       </div>
       <div class="checks">
         <label><input type="checkbox" id="fAuto" checked>Bot sends this when a customer names it</label>
@@ -214,7 +215,7 @@ async function saveAuto(on){
     const d=await r.json().catch(()=>({}));
     if(!r.ok||d.error) throw new Error(d.error||'HTTP '+r.status);
     el.checked=d.auto_proposal!==false;
-    toast(el.checked?'Auto proposal is on':'Auto proposal is off — brochures are sent as before');
+    toast(el.checked?'Auto proposal is on':'Auto proposal is off — send proposals from Chats → 📑 AI Proposal (brochures are never sent)');
   }catch(e){el.checked=!on;toast('Could not save: '+e.message)}
   el.disabled=false;
 }
