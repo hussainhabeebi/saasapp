@@ -63,14 +63,18 @@ test('the bot finds the item the customer named — whole words, longest name fi
   assert.deepEqual(pcFindItemsInText(items,''), []);
 });
 
-test('details card, then photos, voice note and brochure', ()=>{
+test('details card, then photos and voice note — never the brochure PDF', ()=>{
   const card=pcItemCard(HEATER);
   assert.match(card, /^📦 \*Solar Water Heater\*/);
   assert.match(card, /💰 INR 42,000/);
   assert.match(card, /Stainless steel tank/);
   assert.match(card, /• 200 litre tank\n• Works on cloudy days/);
   assert.match(pcItemCard(AMC), /^🛠️ \*Annual Maintenance\*/);
-  assert.deepEqual(pcMediaPlan(HEATER).map(m=>m.kind), ['image','voice','document']);
+  // HEATER has a brochure_url, but General clients only ever get a custom proposal.
+  assert.deepEqual(pcMediaPlan(HEATER).map(m=>m.kind), ['image','voice']);
+  assert.ok(!pcMediaPlan(HEATER).some(m=>m.url===HEATER.brochure_url));
+  assert.doesNotMatch(pcContextBlock([HEATER]), /voice note or brochure are sent/);
+  assert.match(pcContextBlock([HEATER]), /Never send or promise a brochure/);
   assert.equal(pcMediaPlan(HEATER)[0].caption, '📷 Solar Water Heater');
   assert.deepEqual(pcMediaPlan(AMC), []);
 });
@@ -195,9 +199,9 @@ test('video link: Drive videos go as a file (worker falls back to the link), oth
   assert.equal(pcCleanItem({name:'X',video_url:' https://youtu.be/abc '}).video_url, 'https://youtu.be/abc');
   assert.equal(pcIsDriveLink('https://drive.google.com/file/d/v1/view'), true);
   assert.equal(pcIsDriveLink('https://www.youtube.com/watch?v=abc'), false);
-  // Photos first, then the video, then the voice note and brochure.
+  // Photos first, then the video, then the voice note (never the brochure).
   const plan=pcMediaPlan({...HEATER,video_url:'https://drive.google.com/file/d/vid1/view'});
-  assert.deepEqual(plan.map(m=>m.kind), ['image','video','voice','document']);
+  assert.deepEqual(plan.map(m=>m.kind), ['image','video','voice']);
   assert.deepEqual(plan[1], {url:'https://drive.google.com/file/d/vid1/view',kind:'video',drive:true,caption:'🎬 Solar Water Heater'});
   assert.equal(pcMediaPlan({...AMC,video_url:'https://youtu.be/abc'})[0].drive, false);
   assert.equal(pcVideoLinkText(HEATER,'https://youtu.be/abc'), '🎬 Watch the Solar Water Heater video: https://youtu.be/abc');

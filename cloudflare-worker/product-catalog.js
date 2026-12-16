@@ -3,9 +3,10 @@
 // The account lists what it sells — products and services, with full details, a price, photos,
 // an optional video, voice note and brochure, all as Google Drive share links (a video may also be
 // a YouTube or other link). Two things read it:
-//  - the bot: when a customer names an item in chat, its details card, photos, video, voice note
-//    and brochure go into the chat (once per lead per item per day), and the AI's answers are
-//    grounded on the catalogue (pcContextBlock);
+//  - the bot: when a customer names an item in chat, its details card, photos, video and voice
+//    note go into the chat (once per lead per item per day), and the AI's answers are grounded on
+//    the catalogue (pcContextBlock). An item's brochure PDF is never sent to a customer: General
+//    clients only ever get a custom-prepared proposal (auto proposal or 📑 AI Proposal);
 //  - Chats → 📑 AI Proposal: the agent picks items and quantities, the AI writes the proposal's
 //    words from the chat (pcProposalPrompt / pcProposalDraft), the agent reviews and edits it, and
 //    "Approve & send" puts a proposal PDF into the chat (pcBuildProposalPdf).
@@ -210,8 +211,9 @@ export function pcItemCardMessages(item,max=WA_TEXT_MAX){
 
 // A Google Drive link (sent as the file itself); anything else (YouTube, Vimeo…) goes as a link.
 export const pcIsDriveLink=u=>/^https?:\/\/(drive|docs)\.google\.com\//i.test(String(u||'').trim());
-// What the bot sends after the card, in order: photos, the video, the voice note, then the brochure.
+// What the bot sends after the card, in order: photos, the video, then the voice note.
 // A video is a Drive file sent as a WhatsApp video when it fits (worker.js), else its link.
+// The item's brochure PDF is never in the plan: General clients only get a custom proposal.
 export function pcMediaPlan(item){
   const plan=pcPhotos(item).map((url,i)=>({url,kind:'image',caption:i===0?`📷 ${line(item?.name,120)}`:''}));
   if(isLink(item?.video_url)){
@@ -219,7 +221,6 @@ export function pcMediaPlan(item){
     plan.push({url,kind:'video',drive:pcIsDriveLink(url),caption:`🎬 ${line(item?.name,120)}`});
   }
   if(isLink(item?.voice_note_url)) plan.push({url:line(item.voice_note_url,1000),kind:'voice',caption:''});
-  if(isLink(item?.brochure_url)) plan.push({url:line(item.brochure_url,1000),kind:'document',caption:`📄 ${line(item?.name,120)} — brochure`});
   return plan;
 }
 
@@ -234,7 +235,7 @@ export function pcVideoLinkText(item,url){
 export function pcContextBlock(items,{max=60,priceOf=pcPriceText,autoProposal=false,currency=''}={}){
   const list=(items||[]).filter(i=>i&&i.status!=='inactive'&&line(i.name,120)).slice(0,max);
   if(!list.length) return '';
-  const lines=['\n\n## VERIFIED PRODUCTS & SERVICES (use ONLY these facts for names, details and prices — never invent an item, feature or price that is not listed. When an item is named, its details, photos and any voice note or brochure are sent to the customer automatically, so keep your own reply short and don\'t paste the full details again)',
+  const lines=['\n\n## VERIFIED PRODUCTS & SERVICES (use ONLY these facts for names, details and prices — never invent an item, feature or price that is not listed. When an item is named, its details, photos and any voice note are sent to the customer automatically, so keep your own reply short and don\'t paste the full details again. Never send or promise a brochure or catalogue PDF — the only document a customer gets is a custom-prepared proposal)',
     'Talk like a person on WhatsApp, not a brochure: a short summary in 2–4 short lines of about 4–6 words each, no long bullet lists. Do NOT list an item\'s highlights, what\'s included or what\'s not included unless the customer asks for them — when they ask, the full details card is sent automatically (except items marked "Auto-send: off": for those, give the details yourself, still in short lines).'];
   if(currency) lines.push(`This customer is quoted in ${currency}: give every price exactly as listed here, with its currency — never convert a price yourself.`);
   if(autoProposal) lines.push('When the customer asks for a price or details, a detailed proposal PDF (prices, full details, what is included) is sent automatically right after your reply: give the price in one short line and say the detailed proposal is on its way — don\'t list the details yourself.');
