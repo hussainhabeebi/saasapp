@@ -98,3 +98,46 @@ describe('d1InsertLeadMessages', ()=>{
     assert.deepEqual(DB.batches, []);
   });
 });
+
+// Every kind of WhatsApp media a customer sends must reach the Chats thread as itself.
+import { engineParseChatwootPayload, chatwootAttachmentKind } from './worker.js';
+describe('inbound WhatsApp media of every kind', ()=>{
+  const wa=(attachments, content='')=>({message_type:'incoming', id:901, content, attachments,
+    conversation:{id:5, inbox_id:2, meta:{sender:{phone_number:'+919800000001', name:'Asha'}}}});
+  const fields=b=>{ const p=engineParseChatwootPayload(b); return engineInboundMediaFields(p.mediaType, p.mediaUrl, p.text, b.id, p.mediaAtt); };
+  test('a video with no file extension is a video, not a document', ()=>{
+    const f=fields(wa([{file_type:'video', data_url:'https://cw.test/rails/blobs/abc/attachments', file_size:900}]));
+    assert.equal(f.userAttachment.kind, 'video');
+    assert.equal(f.userAttachment.url, 'https://cw.test/rails/blobs/abc/attachments');
+  });
+  test('an mp3 file is audio; a voice note (no extension or .ogg) is voice', ()=>{
+    assert.equal(fields(wa([{file_type:'audio', data_url:'https://cw.test/song.mp3'}])).userAttachment.kind, 'audio');
+    assert.equal(fields(wa([{file_type:'audio', data_url:'https://cw.test/x/attachments'}])).userAttachment.kind, 'voice');
+    assert.equal(fields(wa([{file_type:'audio', data_url:'https://cw.test/v.ogg'}])).userAttachment.kind, 'voice');
+    assert.equal(chatwootAttachmentKind({file_type:'audio', meta:{is_recorded_audio:true}}, 'a.mp3'), 'voice');
+  });
+  test('a sticker is shown as an image', ()=>{
+    assert.equal(chatwootAttachmentKind({file_type:'sticker'}, 's.webp'), 'image');
+  });
+  test('a PDF keeps its name and size', ()=>{
+    const f=fields(wa([{file_type:'file', data_url:'https://cw.test/Visa%20Copy.pdf', file_size:2048}]));
+    assert.deepEqual(f.userAttachment, {kind:'document', url:'https://cw.test/Visa%20Copy.pdf', name:'Visa Copy.pdf', size:2048, cw_id:901});
+  });
+  test('a shared location is no longer dropped, and shows as a map card', ()=>{
+    const b=wa([{file_type:'location', coordinates_lat:10.5, coordinates_long:76.2, fallback_title:'Thrissur'}]);
+    const p=engineParseChatwootPayload(b);
+    assert.ok(p, 'location payload parsed');
+    assert.match(p.text, /Shared location: Thrissur \(10\.5, 76\.2\)/);
+    const f=fields(b);
+    assert.equal(f.userAttachment.kind, 'location');
+    assert.equal(f.userAttachment.url, 'https://maps.google.com/?q=10.5,76.2');
+    assert.equal(f.userAttachment.ai_text, true);
+    assert.equal(f.userAttachment.caption, '');
+  });
+  test('a shared contact card is no longer dropped', ()=>{
+    const b=wa([{file_type:'contact', fallback_title:'+971500000000', meta:{first_name:'Ravi', last_name:'K'}}]);
+    const p=engineParseChatwootPayload(b);
+    assert.match(p.text, /Shared contact: Ravi K \+971500000000/);
+    assert.equal(fields(b).userAttachment.kind, 'contacts');
+  });
+});

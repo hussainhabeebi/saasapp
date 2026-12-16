@@ -5355,6 +5355,23 @@ export function chatwootOutgoingMediaRows(body){
 }
 // Same rows for any Chatwoot message (webhook or messages API shape). `content` goes on the
 // first row only — used for a customer's own caption when backfilling older photos.
+// What kind a Chatwoot attachment is in the Chats thread. A WhatsApp voice note is audio Chatwoot
+// flags as recorded (meta.is_recorded_audio) or saves as .ogg/.opus — and often with no extension
+// at all (Meta's media link has no file name); a music/audio FILE keeps its extension (.mp3, .m4a…).
+// Stickers are images (.webp).
+const CW_AUDIO_FILE_RE=/\.(mp3|m4a|aac|wav|amr|flac|mp4|mpeg|wma)$/i;
+export function chatwootAttachmentKind(a, name=''){
+  const ft=String(a?.file_type||'').toLowerCase();
+  if(ft==='image'||ft==='sticker') return 'image';
+  if(ft==='video') return 'video';
+  if(ft==='audio'){
+    if(a?.meta?.is_recorded_audio===true || /\.(ogg|opus|oga)$/i.test(name)) return 'voice';
+    return CW_AUDIO_FILE_RE.test(name)?'audio':'voice';
+  }
+  if(ft==='location') return 'location';
+  if(ft==='contact') return 'contacts';
+  return 'document';
+}
 export function chatwootMediaRows(body, role, content){
   const atts=body.attachments||body.message?.attachments||[];
   const raw=body.created_at??body.message?.created_at;
@@ -5378,7 +5395,7 @@ export function chatwootMediaRows(body, role, content){
     const url=a.data_url||a.file_url||'';
     if(!url) return null;
     let name='';try{name=decodeURIComponent(url.split('?')[0].split('/').pop()||'');}catch(e){}
-    const kind=ft==='image'?'image':ft==='video'?'video':ft==='audio'?(/\.(ogg|opus|oga)$/i.test(name)?'voice':'audio'):'document';
+    const kind=chatwootAttachmentKind(a, name);
     return {role, content:i===0?String(content||''):'', ts:at,
       attachment:{kind, url, name, size:Number(a.file_size)||0, ...(cwId?{cw_id:cwId}:{})}};
   }).filter(Boolean);
@@ -26733,12 +26750,18 @@ export function engineParseChatwootPayload(body){
     else if((a.file_type||'').includes('image')) mediaType='image';
     else if(mediaUrl) mediaType='document';
   }
-  const text=(body.content||body.message?.content||'').trim();
+  let text=(body.content||body.message?.content||'').trim();
   if(!phone) return null;
+  // The first attachment as the Chats thread shows it (video / audio / location / contact card…).
+  const mediaAtt=atts.length?(chatwootMediaRows(body, 'user', '')[0]?.attachment||null):null;
+  // A shared location or contact has no file and usually no text: it used to be dropped here, so
+  // it never reached the CRM. It now goes through as a line the bot can read, with the card.
+  if(mediaType==='text' && !text && mediaAtt?.kind==='location') text=`📍 Shared location: ${mediaAtt.name&&mediaAtt.name!=='Location'?mediaAtt.name+' ':''}(${mediaAtt.lat}, ${mediaAtt.lng})`;
+  if(mediaType==='text' && !text && mediaAtt?.kind==='contacts') text=`👤 Shared contact: ${[mediaAtt.name, mediaAtt.phone].filter(Boolean).join(' ')}`;
   if(mediaType==='text' && !text) return null;
   const name=sender.name||(igUsername?'@'+igUsername:'');
   return {convId:conv?.id||null, inboxId:conv?.inbox_id||null, phone, name, text, mediaType, mediaUrl,
-    channel, ...(channel==='instagram'?{igId, igUsername}:{})};
+    ...(mediaAtt?{mediaAtt}:{}), channel, ...(channel==='instagram'?{igId, igUsername}:{})};
 }
 // Diagnostic-only twin of the null branches above — recomputes just enough to say *which* check
 // dropped a payload, without touching engineParseChatwootPayload's return contract or behavior at
@@ -27087,13 +27110,24 @@ function engineBuildTranscribeVocabHint(c){
 // turn's history content, so the bot keeps its context — but the thread should show the real
 // photo with the customer's own caption, like WhatsApp. `caption` marks that the content is the
 // AI's reading of the media, so chats.html shows the caption instead of the description.
-export function engineInboundMediaFields(mediaType, mediaUrl, caption, cwId){
-  if(!mediaUrl) return {};
-  const cap={caption:String(caption||'').trim(), ai_text:true, ...(Number(cwId)?{cw_id:Number(cwId)}:{})};
+// `att` (optional): the attachment as chatwootMediaRows reads it — its kind wins over the file name,
+// so a WhatsApp video / audio file / shared location / contact card shows as itself, not a document.
+export function engineInboundMediaFields(mediaType, mediaUrl, caption, cwId, att=null){
+  const id=Number(cwId)?{cw_id:Number(cwId)}:{};
+  const cap={caption:String(caption||'').trim(), ai_text:true, ...id};
+  if(!mediaUrl){
+    // No file: a shared location / contact. The thread shows the card; the line the bot read
+    // ("📍 Shared location…") stays out of the bubble (ai_text, empty caption).
+    if(att&&(att.kind==='location'||att.kind==='contacts')){ const {cw_id, ...rest}=att; return {userAttachment:{...rest, caption:'', ai_text:true, ...id}}; }
+    return {};
+  }
   if(mediaType==='image') return {userMedia:{type:'image', url:mediaUrl, ...cap}};
-  if(mediaType==='voice') return {userAttachment:{kind:'voice', url:mediaUrl, ...cap}};
-  const name=decodeURIComponent(String(mediaUrl).split('?')[0].split('/').pop()||'')||'Document';
-  return {userAttachment:{kind:/\.(mp4|mov|3gp|webm)$/i.test(name)?'video':'document', url:mediaUrl, name, ...(Number(cwId)?{cw_id:Number(cwId)}:{})}};
+  if(mediaType==='voice'&&att?.kind!=='audio') return {userAttachment:{kind:'voice', url:mediaUrl, ...cap}};
+  let name=decodeURIComponent(String(mediaUrl).split('?')[0].split('/').pop()||'');
+  if(att?.name) name=att.name;
+  const kind=att&&['video','audio','document'].includes(att.kind)?att.kind:/\.(mp4|mov|3gp|webm)$/i.test(name)?'video':mediaType==='voice'?'audio':'document';
+  return {userAttachment:{kind, url:mediaUrl, name:name||(kind==='video'?'Video':kind==='audio'?'Audio':'Document'),
+    ...(att?.size?{size:att.size}:{}), ...id}};
 }
 
 // Downloads a photo for the client's own vision-capable model (aiClientReadImage). Null on any failure.
@@ -35259,13 +35293,17 @@ async function enginePersistFirstGreetingTurn(env,c,clientId,state,userText,mess
       // with the same time would be dropped as duplicates.
       const at=i=>new Date(startMs+i).toISOString();
       for(const [i, it] of turn.userMediaItems.entries()){
-        const f=engineInboundMediaFields(it.type, it.url, it.caption, it.id);
+        const f=engineInboundMediaFields(it.type, it.url, it.caption, it.id, it.att||null);
         await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:it.caption||'',ts:at(i),...inboxTag,
           ...(f.userMedia?{media:f.userMedia}:{}),...(f.userAttachment?{attachment:f.userAttachment}:{})});
       }
       if(turn.d1UserText) await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:turn.d1UserText,ts:at(turn.userMediaItems.length),...inboxTag});
     }
-    else await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:userText,ts:new Date(startMs).toISOString(),...inboxTag});
+    else if(userText||state.inboundMedia?.userMedia||state.inboundMedia?.userAttachment){
+      const f=state.inboundMedia||{};
+      await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'user',content:userText||'',ts:new Date(startMs).toISOString(),...inboxTag,
+        ...(f.userMedia?{media:f.userMedia}:{}),...(f.userAttachment?{attachment:f.userAttachment}:{})});
+    }
     if(replyText) await engineDropBotPartRows(env,resolvedLeadId,replyText,new Date(startMs).toISOString(),{clientId,convId:state.convId}).catch(()=>{});
     await d1InsertLeadMessage(env,resolvedLeadId,clientId,{role:'assistant',sender_type:'bot',content:replyText,ts:new Date().toISOString(),...inboxTag,...(routing.quickReplies?.length?{options:routing.quickReplies}:{})});
     await engineMemoryIndexConversationTurn(env,clientId,resolvedLeadId,userText,replyText);
@@ -39682,7 +39720,7 @@ export async function engineFourLGate(env, c, clientId, body, state, parsed, {us
 }
 
 async function engineCollectLeadWithoutReply(env, c, clientId, body, state, parsed, text){
-  const {phone, name, convId, mediaType, mediaUrl}=parsed;
+  const {phone, name, convId, mediaType, mediaUrl, mediaAtt}=parsed;
   const msgId=String(body.id||body.message?.id||'');
   if(msgId && state.lead?.LastProcessedMessageId===msgId) return state.leadId;
   const isFirstMsg=!state.leadId;
@@ -39690,7 +39728,7 @@ async function engineCollectLeadWithoutReply(env, c, clientId, body, state, pars
   if(!state.leadId) state.leadId=await engineCreateLeadOnce(env, clientId, phone, {ClientId:String(clientId), Phone:phone, Stage:'new', ...engineLeadChannelFields(phone)}).catch(()=>null);
   const now=new Date().toISOString();
   {
-    const media=engineInboundMediaFields(mediaType, mediaUrl, text, msgId);
+    const media=engineInboundMediaFields(mediaType, mediaUrl, text, msgId, mediaAtt);
     const m={role:'user', content:text||'', ts:now, inbox_id:state.inboxId||'',
       ...(media.userMedia?{media:media.userMedia}:{}), ...(media.userAttachment?{attachment:media.userAttachment}:{})};
     if(state.leadId){
@@ -40838,6 +40876,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     state.closing=bpBotMode(c)==='receptionist'?null:await cmEngineLoad(env, clientId, state.leadId, {force:bpBotMode(c)==='closer'}).catch(e=>{ reportOpsError(env,'closing load',e,{clientId}).catch(()=>{}); return null; });
     state.phone=phone; state.name=name; state.convId=convId; state.inboxId=parsed.inboxId||null;
     state.channel=parsed.channel||'whatsapp';
+    // The customer's photo / video / voice note / file / location as the Chats thread shows it —
+    // for every path that saves this turn (enginePersistFirstGreetingTurn included), not just the AI one.
+    state.inboundMedia=engineInboundMediaFields(mediaType, mediaUrl, parsed.text, body.id||body.message?.id, parsed.mediaAtt);
     if(parsed.igId) state.igId=parsed.igId;
     // Click-to-WhatsApp ad click (ctwa_clid + ad id) — captured before ANY early exit below
     // (manual takeover, bot off, handover silence, won-lead support, burst "superseded", rate
@@ -40879,7 +40920,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       if(msgId && state.lead.LastProcessedMessageId===msgId) return json({ok:true, skipped:'duplicate-delivery'});
       if(msgId) state.leadId=await engineClaimMessage(env, clientId, phone, state.leadId, msgId)||state.leadId;
       const now=new Date().toISOString();
-      const media=engineInboundMediaFields(mediaType, mediaUrl, text, msgId);
+      const media=engineInboundMediaFields(mediaType, mediaUrl, text, msgId, parsed.mediaAtt);
       await d1InsertLeadMessage(env, state.leadId, clientId, {role:'user', content:text||'', ts:now, inbox_id:state.inboxId||'',
         ...(media.userMedia?{media:media.userMedia}:{}), ...(media.userAttachment?{attachment:media.userAttachment}:{})});
       // Leadvyne v2: ConvHistory too, so after "Hand back to bot" the bot sees both sides of what
@@ -41147,7 +41188,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       const strictTurn=await engineBpStrictMediaTurn(env, c, clientId, convId, state, kinds, text, _bpStrict);
       // The photos / files themselves go to the Chats thread (each one), not just "(sent a photo)".
       const items=Array.isArray(body.bp_burst_items)&&body.bp_burst_items.length?body.bp_burst_items
-        :(mediaUrl&&(mediaType==='image'||mediaType==='document')?[{type:mediaType, url:mediaUrl, caption:String(text||'').trim(), id:messageId}]:[]);
+        :(mediaUrl&&(mediaType==='image'||mediaType==='document')?[{type:mediaType, url:mediaUrl, caption:String(text||'').trim(), id:messageId, ...(parsed.mediaAtt?{att:parsed.mediaAtt}:{})}]:[]);
       if(items.length){
         const captions=new Set(items.map(x=>x.caption).filter(Boolean));
         strictTurn.userMediaItems=items;
@@ -41649,7 +41690,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     botTraceTurn(c,{route:routing.route,intent:routing.intent||cls?.intent||''});
     botTrace(c,'routed',{route:routing.route,intent:routing.intent||cls?.intent,stage:state.stage,next:routing.next,language:cls?.customerLanguage});
     if(introAction) routing.historyUserText=parsed.text;
-    Object.assign(routing, engineInboundMediaFields(mediaType, mediaUrl, parsed.text, body.id||body.message?.id));
+    Object.assign(routing, state.inboundMedia||{});
     // A generic ad CTA/business-information request must be answered from the client's prompt,
     // even if the probabilistic intent model guesses that the pronoun "this" means a product.
     // Explicit human/opt-out routes still win; explicit product language never matches the helper.
@@ -44237,8 +44278,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     if(resolvedLeadId){
       const userTs=new Date(startMs).toISOString();
       const botTs=new Date().toISOString();
-      if(userText) await d1InsertLeadMessage(env, resolvedLeadId, clientId,
-        {role:'user', content:routing.historyUserText||userText, ts:userTs, inbox_id:state.inboxId||'',
+      // A file / video sent with no caption has no userText, but it must still reach the thread.
+      if(userText||routing.userMedia||routing.userAttachment) await d1InsertLeadMessage(env, resolvedLeadId, clientId,
+        {role:'user', content:routing.historyUserText||userText||'', ts:userTs, inbox_id:state.inboxId||'',
          ...(routing.userMedia?{media:routing.userMedia}:{}),
          ...(routing.userAttachment?{attachment:routing.userAttachment}:{})});
       // No `media` here: the photo itself was posted to Chatwoot and is recorded from its
@@ -44255,7 +44297,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     else if(phone){
       // NocoDB didn't create the lead: the lead body was parked by ncCreateLead; keep this turn's
       // messages with it so they show in Chats once the cron creates the lead.
-      if(userText) await plParkMessage(env, clientId, phone, {role:'user', content:routing.historyUserText||userText, ts:new Date(startMs).toISOString(), inbox_id:state.inboxId||'',
+      if(userText||routing.userMedia||routing.userAttachment) await plParkMessage(env, clientId, phone, {role:'user', content:routing.historyUserText||userText||'', ts:new Date(startMs).toISOString(), inbox_id:state.inboxId||'',
         ...(routing.userMedia?{media:routing.userMedia}:{}), ...(routing.userAttachment?{attachment:routing.userAttachment}:{})});
       if(routing.reply) await plParkMessage(env, clientId, phone, {role:'assistant', sender_type:'bot', content:routing.reply, ts:new Date().toISOString(), inbox_id:state.inboxId||''});
     }
@@ -58428,7 +58470,7 @@ export function engineCombineBufferedChatwootBodies(entries){
   // message's body is kept above).
   const items=unique.map(entry=>{
     const p=engineParseChatwootPayload(entry.body);
-    return p?.mediaUrl&&(p.mediaType==='image'||p.mediaType==='document')?{type:p.mediaType, url:p.mediaUrl, caption:String(p.text||'').trim(), id:engineWebhookMessageId(entry.body)}:null;
+    return p?.mediaUrl&&(p.mediaType==='image'||p.mediaType==='document')?{type:p.mediaType, url:p.mediaUrl, caption:String(p.text||'').trim(), id:engineWebhookMessageId(entry.body), ...(p.mediaAtt?{att:p.mediaAtt}:{})}:null;
   }).filter(Boolean);
   if(items.length) body.bp_burst_items=items;
   if(combined){
