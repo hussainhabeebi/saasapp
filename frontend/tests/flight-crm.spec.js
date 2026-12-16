@@ -306,3 +306,20 @@ test('a login whose account skin is Classic is sent to the Classic dashboard', a
   await page.goto(pageUrl);
   await nav;
 });
+
+test('working in the inbox folds the left menu even when ☰ keeps it open', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 800 });
+  await boot(page, { clientExtra: { ta_enabled: 'Yes' } });
+  await page.click('#sideNav [data-page="inbox"]');
+  await page.click('#btnMenu');                                       // keep it open
+  await expect(page.locator('#app')).not.toHaveClass(/mini/);
+  await page.mouse.move(900, 400);
+  await page.evaluate(() => { const f = document.querySelector('#frames iframe.on'); window.dispatchEvent(new Event('blur')); f.focus(); window.dispatchEvent(new Event('blur')); });
+  await expect(page.locator('#app')).toHaveClass(/mini/);
+  await page.click('#btnMenu');                                       // ☰ brings it back
+  await expect(page.locator('#app')).not.toHaveClass(/mini/);
+  await page.evaluate(() => openLead(1));
+  await page.click('.dr-tabs [data-pane="chat"]');
+  await page.fill('#msgBox', 'Hello');
+  await expect(page.locator('#app')).toHaveClass(/mini/);
+});
