@@ -1453,6 +1453,11 @@ hr.div{border:none;border-top:1px solid var(--line);margin:22px 0}
 // master NocoDB token and each client's Chatwoot/Meta tokens server-side; the browser never
 // sees them. REPLACE with your deployed Worker URL (e.g. https://leadvyne-api-proxy.<sub>.workers.dev).
 const WORKER_BASE = 'https://leadvyne-api-proxy.leadvyne.workers.dev';
+// Clients' own web addresses for this app (white-label). Login returns to the address it was
+// started from, so each one must also be on the Authentik provider's Redirect URIs
+// (<origin>/dashboard.html and <origin>/auth-silent.html) and on the Worker's ALLOWED_ORIGINS.
+const CUSTOM_APP_ORIGINS = ['https://leadvyne.zamrabooking.com'];
+const APP_ORIGIN = CUSTOM_APP_ORIGINS.includes(location.origin) ? location.origin : 'https://app.leadvyne.com';
 const CONFIG = {
   NOCODB_BASE:      WORKER_BASE+'/nocodb',
   CLIENTS_TABLE_ID: 'mxl33bg4wi70fqj',
@@ -1465,10 +1470,10 @@ const CONFIG = {
   // see startAuthentikLogin()/handleAuthentikCallback() below.
   AUTHENTIK_BASE:        'https://secure.leadvyne.com',
   AUTHENTIK_CLIENT_ID:   'G6pEIZKDGdtLCZ57WYHrOfNMRpJPzfnItmtPTLWw',
-  AUTHENTIK_REDIRECT_URI:'https://app.leadvyne.com/dashboard.html',
+  AUTHENTIK_REDIRECT_URI:APP_ORIGIN+'/dashboard.html',
   // trySilentAuthentikLogin()'s hidden-iframe target — must also be registered on the Authentik
   // provider's redirect_uris (see authentik/leadvyne-blueprint.yaml).
-  AUTHENTIK_REDIRECT_URI_SILENT:'https://app.leadvyne.com/auth-silent.html',
+  AUTHENTIK_REDIRECT_URI_SILENT:APP_ORIGIN+'/auth-silent.html',
   // Flows from authentik/leadvyne-team-access-blueprint.yaml. AUTHENTIK_INVITE_FLOW is where a
   // teammate's emailed invite (dashboard.html?invite=<id>) sends them to pick their password.
   // AUTHENTIK_MAGIC_LINK_FLOW turns on the gate's "Email me a sign-in link" option — leave it ''
