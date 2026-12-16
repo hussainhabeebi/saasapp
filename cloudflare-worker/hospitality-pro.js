@@ -757,7 +757,11 @@ async function hpCreateHold(ctx, st, units){
 
 async function hpClaimPayment(ctx, hold){
   const {env, deps, t, nowIso}=ctx;
-  if(hold.status!=='payment_claimed'){
+  // Already claimed: a second "paid" / screenshot (often the photo and the text of one message,
+  // arriving as two turns) must not send the same thank-you and staff note again — the AI answers
+  // whatever else the guest wrote (hospitality audit, Dec 2026: duplicate messages).
+  if(hold.status==='payment_claimed') return {handled:false};
+  {
     await env.DB.prepare(`UPDATE hosp_pro_holds SET status='payment_claimed', payment_ref=COALESCE(payment_ref, ?), updated_at=? WHERE id=?`)
       .bind(ctx.isMedia?String(t.mediaUrl).slice(0,500):null, nowIso, hold.id).run();
     await deps.sendPrivateNote?.(t.c, t.convId, `💳 Guest says the deposit for hold #${hold.id} is paid${ctx.isMedia?' (screenshot above)':''}${hold.status==='expired'?' — note: the hold had already expired':''}. Verify and confirm it in Hospitality → ⭐ Pro → Holds.`);

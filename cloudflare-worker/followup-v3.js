@@ -521,6 +521,9 @@ export function fv3Decide(input){
   // 🎯 Closing Mode (closing-mode.js) owns every follow-up of a lead with a quote in front of it, so
   // the lead never gets two sequences at once. The leads-table mirror says so; V3 resumes when it closes.
   if(['full','soft'].includes(String(lead?.ClosingMode||'').toLowerCase())) return out('paused', 'closing_mode', 'Closing Mode is following up this lead (it has a quote) — these follow-ups wait until it closes.');
+  // Hospitality Pro's abandoned-inquiry recovery is already nudging this guest about their quote:
+  // one sequence at a time, or the guest gets four nudges on day one (hospitality audit, Dec 2026).
+  if(input.hospRecovery) return out('paused', 'hospitality_recovery', 'Hospitality Pro is following up this guest\'s quote — these follow-ups wait until it finishes.');
   // Meeting Scheduled: held only until the meeting has happened; then the after-meeting track runs.
   if(meetingTrack && meeting){
     if(meeting.outcome==='not_interested') return out('stopped', 'closed', 'Meeting outcome: not interested — no more follow-ups.');
@@ -794,6 +797,18 @@ export const FV3_SESSION_PRESETS={
   2:{a:'Hi {name}, quick follow-up on {product}. Would you like me to share more details or the next steps?',
      b:'Hi {name}, still thinking it over? Tell me what matters most to you and I\'ll point you to the best option.'},
 };
+// Hospitality (industry 'hospitality' or the Hospitality module on): about the stay, not "the product"
+// — the guest already gave dates and guest counts, so the nudge offers the next step instead of
+// asking again (hospitality audit, Dec 2026). Templates (steps 3-5) stay the generic approved ones.
+export const FV3_SESSION_PRESETS_HOSPITALITY={
+  1:{a:'Hi {name}! 🌿 Just checking in — shall we go ahead and check availability for your dates, or would you like the room and package details again?',
+     b:'Hi {name}, any questions about your stay with {business}? Reply here and we\'ll help right away 😊'},
+  2:{a:'Hi {name}, rooms for your dates are still open but weekends fill up fast. Would you like us to hold one for you? Just reply YES.',
+     b:'Hi {name}, still planning your stay? Tell us what matters most — view, pool, budget — and we\'ll suggest the best room.'},
+};
+export function fv3SessionPresets(c){
+  return c && (c.industry==='hospitality' || c.hospitality_enabled==='Yes') ? FV3_SESSION_PRESETS_HOSPITALITY : FV3_SESSION_PRESETS;
+}
 
 // ── Report (pure) ───────────────────────────────────────────────────────────────────────────────
 const pct=(a, b)=>b?Math.round(a/b*1000)/10:0;
@@ -1012,7 +1027,7 @@ export async function fv3Setup(env, deps, c, settings, {resubmit=false}={}){
   const steps=await ladderRows(env, cid);
   // Nudges 1-2: keep whatever the merchant wrote; fill only what's empty.
   for(const s of [1, 2]){
-    const row=steps[s], preset=FV3_SESSION_PRESETS[s];
+    const row=steps[s], preset=fv3SessionPresets(c)[s];
     if(!row){
       const b=cfg.ai_variant_b?(await aiVariantB(env, deps, c, preset.a))||preset.b:'';
       await env.DB.prepare(`INSERT INTO followup_ladder_steps (client_id, step, type, hours, days, message, message_b, updated_at) VALUES (?,?,?,?,?,?,?,?)`)
@@ -1151,6 +1166,15 @@ export async function fv3OnInbound(env, c, leadId, {optOut=false, at=Date.now(),
     }
   }catch(e){ /* best-effort — never break the live reply path */ }
   return true;
+}
+
+// Leads Hospitality Pro's recovery is actively nudging (empty when Pro is off or has no table).
+export async function fv3HospRecoveryLeadIds(env, c){
+  if(!(c?.hospitality_enabled==='Yes' && c?.hospitality_pro_enabled==='Yes') || !env?.DB) return new Set();
+  try{
+    const {results}=await env.DB.prepare(`SELECT lead_id FROM hosp_pro_recovery WHERE client_id=? AND status='active'`).bind(Number(c.Id)).all();
+    return new Set((results||[]).map(r=>Number(r.lead_id)));
+  }catch(e){ return new Set(); }
 }
 
 // ── Sweep (every 15 min) ─────────────────────────────────────────────────────────────────────────
@@ -1305,6 +1329,7 @@ export async function fv3ProcessClient(env, deps, c, settings, {now=Date.now(), 
   const where=`(ClientId,eq,${cid})`;
   const fields=fv3LeadFields(await deps.leadColumns?.(env).catch(()=>null));
   const meetingLeads=await deps.meetingLeadIds?.(env, cid)||new Set();
+  const hospRecoveryLeads=await fv3HospRecoveryLeadIds(env, c);
   const due=[];
   const stateWrites=[]; let checked=0; const reasons={}; const sample=[];
   for(let page=1; page<=30; page++){
@@ -1323,7 +1348,7 @@ export async function fv3ProcessClient(env, deps, c, settings, {now=Date.now(), 
       const recent=sends.some(s=>(ms(s.sent_at)||0)>now-CONVERSION_WINDOW_DAYS*D);
       const hasOrder=lead.Phone?fv3OrderCounts((await getOrders())?.[digits10(lead.Phone)], lead):false;
       const re=reFor(lead, cfg);
-      const d=fv3Decide({lead, steps:stepsFor(lead, cfg), cfg, state, sends, enabledAt:settings.enabled_at, now, tz, hasOrder, reengageReady:!!re.template, reengageStage:re.stageLabel, hasMeeting:meetingLeads.has(Number(lead.Id)), accountHour,
+      const d=fv3Decide({lead, steps:stepsFor(lead, cfg), cfg, state, sends, enabledAt:settings.enabled_at, now, tz, hasOrder, reengageReady:!!re.template, reengageStage:re.stageLabel, hasMeeting:meetingLeads.has(Number(lead.Id)), hospRecovery:hospRecoveryLeads.has(Number(lead.Id)), accountHour,
         proposal:proposals[lead.Id]||null, meeting:meetings[lead.Id]||null, proposalTemplates});
       checked++; reasons[d.reason]=(reasons[d.reason]||0)+1;
       if(sample.length<100) sample.push({lead_id:lead.Id,name:lead.Name,status:d.status,reason:d.reason,next:d.next});

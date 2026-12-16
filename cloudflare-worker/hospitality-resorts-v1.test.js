@@ -221,3 +221,11 @@ test('flow: destinations → (one picked) the details form; everything else is t
   // Inactive resorts' locations are not destinations.
   assert.equal(decide('Goa'), null);
 });
+
+// Hospitality audit (Dec 2026): a "hi" mid-flow no longer re-sends the destinations intro.
+test('greeting after a destination / form is the AI\'s; "menu" still restarts', ()=>{
+  assert.equal(decide('hi', {ctx:{location:'munnar', form:'sent'}}), null);
+  assert.equal(decide('hello', {ctx:{form:'sent'}}), null);
+  assert.ok(decide('menu', {ctx:{location:'munnar', form:'sent'}}));
+  assert.ok(decide('hi'));
+});

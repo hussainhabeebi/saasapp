@@ -86,6 +86,26 @@ describe('assignUnassignedProcessClient', ()=>{
     assert.equal((await assignUnassignedProcessClient(env, client())).assigned, UNASSIGNED_ASSIGN_MAX_PER_RUN);
   });
 
+  // Hospitality audit (Dec 2026): a resort with routing never set up had 131 unassigned leads.
+  test('hospitality: on by default, and a solo owner gets the leads', async ()=>{
+    const solo={Id:5, authentik_email:'boss@x.com', team_emails:'boss@x.com', lead_routing:'', hospitality_enabled:'Yes', hospitality_style:'resort'};
+    const r=await assignUnassignedProcessClient(env, solo);
+    assert.equal(r.assigned, 4);
+    assert.ok(patches.every(p=>p.Owner==='boss@x.com'));
+    assert.equal(patches.find(p=>p.Id===4), undefined, 'a lost lead stays put');
+  });
+  test('hospitality: teammates share the backlog; an explicit off is respected', async ()=>{
+    const hosp=lr=>({...client(lr), hospitality_enabled:'Yes', hospitality_style:'hotel'});
+    assert.deepEqual(await assignUnassignedProcessClient(env, hosp(JSON.stringify({enabled:false, assignUnassigned:{enabled:false}}))), {assigned:0});
+    const r=await assignUnassignedProcessClient(env, hosp(JSON.stringify({enabled:false})));
+    assert.equal(r.assigned, 4);
+    assert.ok(patches.every(p=>['a@x.com', 'b@x.com', 'c@x.com'].includes(p.Owner)), 'never the owner while teammates exist');
+  });
+  test('non-hospitality accounts keep the default off', async ()=>{
+    const solo={Id:5, authentik_email:'boss@x.com', team_emails:'boss@x.com', lead_routing:''};
+    assert.deepEqual(await assignUnassignedProcessClient(env, solo), {assigned:0});
+  });
+
   test('does nothing when switched off', async ()=>{
     const off=client(routing({assignUnassigned:{enabled:false}}));
     assert.deepEqual(await assignUnassignedProcessClient(env, off), {assigned:0});
@@ -140,5 +160,38 @@ describe('with NocoDB behind or down', ()=>{
     nocoLeads=[{Id:1, Name:'Old', Owner:'', Stage:'new', NotesList:''}];
     await runAssignUnassignedForAllClients(env);
     assert.equal(nocoLeads[0].Owner, 'a@x.com');
+  });
+});
+
+// New leads (engineResolveLeadOwner): hospitality never leaves one without an owner.
+describe('hospitality new-lead owner fallback', ()=>{
+  let db, env;
+  beforeEach(()=>{
+    db=new DatabaseSync(':memory:');
+    db.exec(`CREATE TABLE lead_rr_counter (client_id INTEGER PRIMARY KEY, n INTEGER NOT NULL, updated_at TEXT);`);
+    env={DB:d1(db)};
+  });
+  afterEach(()=>db.close());
+  const resolve=async (c, body={}, lead=null, isNew=true)=>{
+    const { engineResolveLeadOwner } = await import('./worker.js');
+    await engineResolveLeadOwner(env, c, 5, body, {phone:'919800000001', lead}, isNew);
+    return body.Owner;
+  };
+  test('routing off, owner only → the account owner', async ()=>{
+    assert.equal(await resolve({Id:5, authentik_email:'boss@x.com', team_emails:'boss@x.com', hospitality_enabled:'Yes', hospitality_style:'resort'}), 'boss@x.com');
+  });
+  test('routing off, teammates → rotation across them', async ()=>{
+    const c={Id:5, authentik_email:'boss@x.com', team_emails:'boss@x.com,a@x.com,b@x.com', hospitality_enabled:'Yes', hospitality_style:'h3'};
+    assert.deepEqual([await resolve(c), await resolve(c), await resolve(c)], ['a@x.com', 'b@x.com', 'a@x.com']);
+  });
+  test('an existing unassigned lead gets one on its next message; an owned one is left alone', async ()=>{
+    const c={Id:5, authentik_email:'boss@x.com', team_emails:'boss@x.com', hospitality_enabled:'Yes', hospitality_style:'hillora'};
+    assert.equal(await resolve(c, {}, {Owner:''}, false), 'boss@x.com');
+    assert.equal(await resolve(c, {}, {Owner:'boss@x.com'}, false), undefined);
+  });
+  test('off for other industries and when Lead Routing says fallbackOwner:false', async ()=>{
+    assert.equal(await resolve({Id:5, authentik_email:'boss@x.com', team_emails:'boss@x.com'}), undefined);
+    assert.equal(await resolve({Id:5, authentik_email:'boss@x.com', team_emails:'boss@x.com', hospitality_enabled:'Yes',
+      lead_routing:JSON.stringify({fallbackOwner:false})}), undefined);
   });
 });
