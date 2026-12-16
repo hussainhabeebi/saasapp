@@ -345,3 +345,10 @@ test('Hillora cron: lifts only expired bot handovers', async()=>{
   // Not a Hillora client → nothing.
   assert.deepEqual(await hilloraReleaseProcessClient(env, {...hc, hospitality_style:'h3'}), {released:0});
 });
+
+// Hospitality audit (Dec 2026): a "hi" while the stay questions are out doesn't send them again.
+test('greeting while waiting for the details is the AI\'s; "restart" still sends the intro', ()=>{
+  assert.equal(decide('hi', {ctx:{form:'sent'}}), null);
+  assert.equal(decide('restart', {ctx:{form:'sent'}})?.type, 'intro');
+  assert.equal(decide('hi')?.type, 'intro');
+});

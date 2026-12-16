@@ -835,6 +835,33 @@ a lead created in D1. Copies that failed with either message are put back in the
 **Don't revert:** Treating a different Id as failure leaves edits stuck and doubles leads in D1.
 Tests: `cloudflare-worker/leads-d1-ncid.test.js`, `cloudflare-worker/leads-d1-create.test.js`.
 
+### 47 — [backend] Hospitality audit: dates, memory, rates, owners, follow-ups, duplicates
+**Area:** `hospitality-bot-context.js` (new), `engineBuildFaqSystemPrompt`, `hospAiContextBlock`,
+`engineResolveLeadOwner`, `assignUnassignedProcessClient`, `chatHandoverCore`, `bhTesterReply`
+(`worker.js`); `followup-v3.js`; `hpClaimPayment`; `hilloraDecide`; `rv1Decide`.
+**Broke:** (Dec 2026, resort client, same paths for every hospitality client) a "6 Feb" enquiry
+in December got the wrong year and weekday (the prompt held a bare UTC date, and only for resort
+and H3); the bot re-asked dates, rooms, children and guests (the old date rule said to ask the dates
+"afresh"); a "no" to "any children?" was read as declining; hotel and houseboat clients' room rates
+never reached the AI, so "share the cost" got "the team will follow up"; 131 leads had no owner
+(the account owner is never routable, and routing and the unassigned sweep are off by default);
+the same "payment noted" message, intro or picker went out twice; the 🤖 Bot health tester ran
+with no stays data, so hospitality test questions failed.
+**Fix:** `hospBotPromptBlock` (every hospitality style) gives today's date and the weekday and
+weekend flag of each night in IST, the year rule, the details the guest already gave (read from
+the last 21 days of the chat plus the lead's fields), and rules for short replies, cost questions
+and tone. Hotel, houseboat and unset styles read the same verified rooms and rates as resort.
+Hospitality leads that routing leaves unowned go to a teammate in rotation, else the account
+owner; the unassigned sweep is on for hospitality unless switched off. A hand-back moves the
+stage off `human_handover`. Follow-up V3 uses stay wording for nudges 1–2 and waits while Pro
+recovery is active. Payment claims, the Hillora and Resorts V1 intros, and the AI picker are no
+longer sent twice. The tester uses the same context as live replies.
+**Don't revert:** Bringing back "ask the dates afresh" or a bare `toISOString()` date brings back
+the repeated questions and the wrong-year and weekday rates.
+`lead_routing.fallbackOwner:false` / `assignUnassigned.enabled:false` are the per-client opt-outs.
+Tests: `hospitality-bot-context.test.js`, `followup-v3-hospitality.test.js`,
+`assign-unassigned.test.js`, `hospitality-hillora.test.js`, `hospitality-resorts-v1.test.js`.
+
 ---
 
 ## Data contracts (frontend ⇄ backend)
