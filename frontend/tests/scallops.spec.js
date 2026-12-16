@@ -60,7 +60,9 @@ async function boot(page, { me = OWNER, clientExtra = {}, hash = '' } = {}) {
     const one = /\/nocodb\/api\/v2\/tables\/[^/]+\/records\/(\d+)/.exec(p);
     if (one) return route.fulfill({ json: leads.find(l => String(l.Id) === one[1]) || {} });
     if (p.startsWith('/nocodb/api/v2/tables/')) {
+      if (m === 'PATCH' && Array.isArray(body)) { body.forEach(b => { const l = leads.find(x => x.Id === b.Id); if (l) Object.assign(l, b); }); return route.fulfill({ json: body.map(b => ({ Id: b.Id })) }); }
       if (m === 'PATCH') { const l = leads.find(x => x.Id === body.Id); if (l) Object.assign(l, body); return route.fulfill({ json: { Id: body.Id } }); }
+      if (m === 'POST' && Array.isArray(body)) { const out = body.map((b, i) => { const row = { ...b, Id: 200 + leads.length + i }; return row; }); leads.push(...out); return route.fulfill({ json: out.map(r => ({ Id: r.Id })) }); }
       if (m === 'POST') { const row = { ...body, Id: 99 }; leads.push(row); return route.fulfill({ json: { Id: 99 } }); }
       return route.fulfill({ json: { list: leads, pageInfo: { isLastPage: true } } });
     }
@@ -202,4 +204,50 @@ test('admin: dashboard, WhatsApp leads to capture, team roles in settings', asyn
   const saved = JSON.parse(calls.find(c => c.m === 'PATCH' && c.body?.scallops_config).body.scallops_config);
   expect(saved.roles[TC]).toBe('both');
   expect(saved.islands).toContain('Agatti');
+});
+
+test('admin: import leads from a CSV file — duplicates skipped, shared between telecallers', async ({ page }) => {
+  const { leads } = await boot(page);
+  await page.click('#sideNav [data-page="enquiries"]');
+  await page.click('#btnImport');
+  const csv = 'Name,Mobile No,Customer Type,Agency Name,Lead Source,Remarks\n'
+    + 'Kiran P,9845012345,B2B,Blue Lagoon Tours,Website,"Wants rates, March"\n'
+    + 'Anita again,+91 98765 43210,B2C,,,\n'          // already a customer (#25)
+    + 'No phone,,B2C,,,\n'
+    + 'Meera,9000000002,direct,,Referral,\n';
+  await page.setInputFiles('#impFile', { name: 'leads.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  await expect(page.locator('#impStep')).toContainText('2 new customers to import');
+  await expect(page.locator('#impStep')).toContainText('1 already in your list');
+  await expect(page.locator('#impStep select[data-map="phone"]')).toHaveValue('1');
+  await page.selectOption('#impAssign', '__share');
+  await page.click('#impGo');
+  await expect(page.locator('#enqBody')).toContainText('Kiran P');
+  const kiran = leads.find(l => l.Name === 'Kiran P');
+  expect(kiran).toMatchObject({ Phone: '919845012345', CreatedVia: 'import', Owner: TC });
+  expect(JSON.parse(kiran.ScCustomer)).toMatchObject({ type: 'B2B', agency: 'Blue Lagoon Tours', source: 'Website', note: 'Wants rates, March' });
+  expect(kiran.ScEnquiries).toBeUndefined();                     // to capture: the telecaller calls first
+  expect(JSON.parse(leads.find(l => l.Name === 'Meera').ScCustomer).type).toBe('B2C');
+  expect(leads.filter(l => l.CreatedVia === 'import')).toHaveLength(2);
+});
+
+test('admin: tick customers and assign them to a telecaller; reassign one from its details', async ({ page }) => {
+  const { leads, calls } = await boot(page);
+  await page.click('#sideNav [data-page="enquiries"]');
+  await page.click('#enqTypes [data-type="derived"]');
+  await expect(page.locator('#bulkBar')).toBeHidden();
+  await page.check('#enqBody [data-ck="27"]');
+  await expect(page.locator('#bulkBar')).toContainText('1 customer selected');
+  await expect(page.locator('#drawer')).not.toHaveClass(/show/);   // ticking does not open it
+  await page.selectOption('#bulkWho', TC);
+  page.once('dialog', d => d.accept());
+  await page.click('#bulkGo');
+  await expect.poll(() => leads.find(l => l.Id === 27).Owner).toBe(TC);
+  expect(calls.some(c => c.m === 'PATCH' && Array.isArray(c.body) && c.body[0].Owner === TC)).toBe(true);
+  await expect(page.locator('#bulkBar')).toBeHidden();
+  // Reassigning from the details keeps a not-yet-captured lead "to capture".
+  await page.click('#enqBody tr:has-text("Walk-in WhatsApp") td:nth-child(3)');
+  await page.selectOption('#edOwner', '');
+  await expect.poll(() => leads.find(l => l.Id === 27).Owner).toBe('');
+  expect(leads.find(l => l.Id === 27).ScEnquiries).toBeUndefined();
+  expect(JSON.parse(leads.find(l => l.Id === 27).ScAudit)[0].detail).toContain('Riya Tele → Unassigned');
 });
