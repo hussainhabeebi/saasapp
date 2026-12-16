@@ -128,6 +128,13 @@ nav.side .grp-b{display:flex;flex-direction:column;gap:3px}
 .field input:focus,.field select:focus,.field textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 .field textarea{min-height:70px;resize:vertical}
 .field input[type=checkbox],.field input[type=radio]{width:auto}
+.ck{width:34px;text-align:center}
+.ck input{width:16px;height:16px;cursor:pointer}
+.bulkbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#E9F1FD;border:1px solid #BFD4F2;border-radius:12px;padding:8px 12px;position:sticky;top:0;z-index:3}
+.imp-map{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
+.imp-prev{max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:10px}
+.imp-prev table{font-size:12px}.imp-prev td,.imp-prev th{padding:6px 8px}
+.modal.wide{width:min(860px,100%)}
 .field .stepper-num{align-self:flex-start}
 .field .stepper-num input{border:none;width:52px;padding:0;box-shadow:none}
 a.btn{text-decoration:none}
@@ -457,6 +464,7 @@ nav.bottom{display:none}
             <div class="flt">
               <div class="seg" data-period-for="enquiries"></div>
               <div class="searchbox"><input class="inp" id="qEnq" type="search" placeholder="Search name, phone, agency, ID…" autocomplete="off"></div>
+              <button class="btn" id="btnImport">⬆️ Import CSV</button>
               <button class="btn blue" data-go="newenq">📞 New Enquiry</button>
             </div>
           </div>
@@ -470,8 +478,13 @@ nav.bottom{display:none}
             <span class="muted small" id="enqCount"></span>
             <button class="btn sm" id="btnExportEnq">⬇️ Export</button>
           </div>
+          <div class="bulkbar hidden" id="bulkBar"><b id="bulkN">0 selected</b>
+            <span class="muted small">Assign to</span>
+            <select class="inp" id="bulkWho"></select>
+            <button class="btn primary sm" id="bulkGo">👤 Assign</button>
+            <button class="btn sm" id="bulkClear">Clear</button></div>
           <div class="tbl-wrap list"><table>
-            <thead><tr><th>Enquiry ID</th><th>Customer</th><th>Type</th><th>Agency</th><th>Enquiry</th><th>Travel Details</th><th>Status</th><th>Telecaller</th><th>Quotation by</th><th>Created</th></tr></thead>
+            <thead><tr><th class="ck hidden" id="ckHead"><input type="checkbox" id="ckAll" title="Select all shown"></th><th>Enquiry ID</th><th>Customer</th><th>Type</th><th>Agency</th><th>Enquiry</th><th>Travel Details</th><th>Status</th><th>Telecaller</th><th>Quotation by</th><th>Created</th></tr></thead>
             <tbody id="enqBody"></tbody></table></div>
           <div class="mcards" id="enqCards"></div>
           <div style="text-align:center"><button class="btn hidden" id="btnMoreEnq">Show more</button></div>
@@ -609,6 +622,6 @@ nav.bottom{display:none}
 <div id="toasts"></div>
 
 <script src="dashboard-skins.js?v=2"></script>
-<script src="scallops.js?v=1"></script>
+<script src="scallops.js?v=2"></script>
 </body>
 </html>

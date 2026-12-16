@@ -216,11 +216,11 @@ function visible(l){
 }
 
 /* ═════════ Customer & enquiries ═════════ */
-function custOf(l){ if(!l._cust){ const c=parseJSON(l.ScCustomer,{})||{}; l._cust={type:c.type==='B2B'?'B2B':c.type==='B2C'?'B2C':'',agency:c.agency||'',source:c.source||'',email:c.email||String(l.Email||''),city:c.city||''}; } return l._cust; }
+function custOf(l){ if(!l._cust){ const c=parseJSON(l.ScCustomer,{})||{}; l._cust={type:c.type==='B2B'?'B2B':c.type==='B2C'?'B2C':'',agency:c.agency||'',source:c.source||'',email:c.email||String(l.Email||''),city:c.city||'',note:c.note||''}; } return l._cust; }
 function deriveEnquiry(l){
   const via=String(l.CreatedVia||'').toLowerCase();
-  return {id:'d'+l.Id, seq:1, derived:true, kind:'', asks:[], shared:[], status:'new', createdAt:l.Date||l.CreatedAt||'', createdBy:via==='manual'?'':'whatsapp',
-    source:via==='manual'?'':'WhatsApp', islands:String(l.Destination||'').trim()?[String(l.Destination).trim()]:[], remarks:[], statusLog:[]};
+  return {id:'d'+l.Id, seq:1, derived:true, kind:'', asks:[], shared:[], status:'new', createdAt:l.Date||l.CreatedAt||'', createdBy:via==='manual'||via==='import'?'':'whatsapp',
+    source:via==='import'?(custOf(l).source||'Imported list'):via==='manual'?'':'WhatsApp', imported:via==='import', islands:String(l.Destination||'').trim()?[String(l.Destination).trim()]:[], remarks:[], statusLog:[]};
 }
 function enqsOf(l){
   if(l._enqs) return l._enqs;
@@ -237,10 +237,10 @@ function findLead(id){ return leads.find(l=>Number(l.Id)===Number(id)); }
 function findEnq(l,id){ return enqsOf(l).find(e=>e.id===id)||active(l); }
 const paxNum=e=>(Number(e.adults)||0)+(Number(e.children)||0);
 function paxText(e){ const a=Number(e.adults)||0,c=Number(e.children)||0; if(!a&&!c) return ''; return `${a} Adult${a!==1?'s':''}${c?`, ${c} Child${c>1?'ren':''}`:''}`; }
-function typeLabel(e){ if(e.derived) return 'Not captured'; if(e.kind==='quotation') return 'Quotation'; const a=(e.asks||[]).map(k=>ASK[k]?.label).filter(Boolean); return a.join(', ')||'Enquiry'; }
+function typeLabel(e){ if(e.derived) return e.imported?'Imported — to call':'Not captured'; if(e.kind==='quotation') return 'Quotation'; const a=(e.asks||[]).map(k=>ASK[k]?.label).filter(Boolean); return a.join(', ')||'Enquiry'; }
 function islandText(e){ return (e.islands||[]).filter(x=>x&&x!=='Not decided').join(', ')||((e.islands||[]).length?'Not decided':''); }
 function travelText(e){
-  if(e.kind!=='quotation'){ return e.derived?'<span class="muted">WhatsApp lead — not captured yet</span>':esc((e.shared?.length?'Shared: '+e.shared.map(k=>ASK[k]?.label||k).join(', '):'')||'—'); }
+  if(e.kind!=='quotation'){ return e.derived?`<span class="muted">${e.imported?'Imported lead — call and capture':'WhatsApp lead — not captured yet'}</span>`:esc((e.shared?.length?'Shared: '+e.shared.map(k=>ASK[k]?.label||k).join(', '):'')||'—'); }
   const parts=[islandText(e)||'Island not decided', e.nights?`${e.nights} Night${e.nights>1?'s':''}`:'', paxNum(e)?`${paxNum(e)} Pax`:''].filter(Boolean);
   return esc(parts.join(' • '));
 }
@@ -491,7 +491,7 @@ function wire(){
   document.addEventListener('click',ev=>{
     const pg=ev.target.closest('[data-page]'); if(pg&&!pg.closest('#frames')){ go(pg.dataset.page); return; }
     const g=ev.target.closest('[data-go]'); if(g){ go(g.dataset.go,g.dataset.go==='newenq'?{fresh:true}:{}); return; }
-    const o=ev.target.closest('[data-open]'); if(o){ ev.preventDefault(); openEnquiry(Number(o.dataset.open),o.dataset.enq,{where:o.dataset.where}); return; }
+    const o=ev.target.closest('[data-open]'); if(o&&!ev.target.closest('.ck')){ ev.preventDefault(); openEnquiry(Number(o.dataset.open),o.dataset.enq,{where:o.dataset.where}); return; }
     if(!ev.target.closest('#remPanel')&&!ev.target.closest('#btnBell')) $('remPanel').classList.add('hidden');
     if(!ev.target.closest('#meMenu')&&!ev.target.closest('#btnMe')) $('meMenu').classList.add('hidden');
   });
@@ -514,6 +514,11 @@ function wire(){
   $('btnSaveSettings').onclick=saveSettings;
   $('btnPrint').onclick=()=>window.print();
   $('btnExportEnq').onclick=exportEnquiries;
+  $('btnImport').onclick=openImport;
+  $('ckAll').onchange=()=>{ const ids=[...document.querySelectorAll('#enqBody [data-ck]')].map(c=>Number(c.dataset.ck)); ids.forEach(id=>$('ckAll').checked?picked.add(id):picked.delete(id)); render(); };
+  $('bulkClear').onclick=()=>{ picked.clear(); render(); };
+  $('bulkGo').onclick=bulkAssign;
+  $('enqBody').addEventListener('change',ev=>{ const c=ev.target.closest('[data-ck]'); if(!c) return; const id=Number(c.dataset.ck); c.checked?picked.add(id):picked.delete(id); render(); });
   $('btnMoreEnq').onclick=()=>{ enqShown+=100; render(); };
   document.querySelectorAll('[data-period-for]').forEach(renderSeg);
   $('qEnq').oninput=()=>{ filt.q=$('qEnq').value.trim().toLowerCase(); enqShown=80; render(); };
@@ -853,7 +858,7 @@ async function persist(l,ch){
   let arr=enqsOf(tmp).map(x=>JSON.parse(JSON.stringify(x)));
   const audit=auditOf(tmp).slice();
   const add=(act,detail,enq)=>audit.unshift({at,by,act,detail,enq:enq||''});
-  let cur;
+  let cur, untouched=false;
   if(ch.newEnquiry){
     arr=arr.filter(x=>!x.derived);
     const seq=Math.max(0,...arr.map(x=>x.seq||0))+1;
@@ -868,7 +873,9 @@ async function persist(l,ch){
     if(!cur&&String(ch.enqId).startsWith('d')) cur=arr.find(x=>x.derived);
     if(!cur) throw new Error('This enquiry was changed by someone else — open it again');
     const code=enqCode(tmp,cur);
-    if(cur.derived){ cur.id=uid(); delete cur.derived; cur.createdAt=at; cur.createdBy=by; add('enquiry',`${code}: WhatsApp lead captured`,cur.id); }
+    // Only an owner / customer change on a lead nobody has captured yet: leave it "to capture".
+    if(cur.derived&&!Object.keys(ch.patch||{}).length) untouched=true;
+    else if(cur.derived){ cur.id=uid(); delete cur.derived; cur.createdAt=at; cur.createdBy=by; add('enquiry',`${code}: WhatsApp lead captured`,cur.id); }
     const {_remark,status,...p}=ch.patch||{};
     for(const k of Object.keys(p)){
       if(same(cur[k],p[k])) continue;
@@ -882,21 +889,20 @@ async function persist(l,ch){
     }
     if(_remark){ cur.remarks=[...(cur.remarks||[]),{at,by,..._remark}]; add('remark',`${code}: ${_remark.text.slice(0,80)}`,cur.id); }
   }
-  delete cur.derived;
-  await syncServerFollowup(tmp,cur).catch(()=>{});
+  if(!untouched){ delete cur.derived; await syncServerFollowup(tmp,cur).catch(()=>{}); }
   const patch={Id:Number(l.Id)};
   if(ch.cust){ const old=custOf(tmp), next={...old,...ch.cust}; if(!same(old,next)){ patch.ScCustomer=JSON.stringify(next); if(old.type&&old.type!==next.type) add('edit',`Customer type ${old.type} → ${next.type}`); if(old.agency!==next.agency&&next.agency) add('edit',`Agency ${old.agency||'—'} → ${next.agency}`); } }
   if(ch.name!==undefined&&ch.name.trim()&&ch.name.trim()!==String(tmp.Name||'').trim()){ add('edit',`Customer name ${tmp.Name||'—'} → ${ch.name.trim()}`); patch.Name=ch.name.trim(); }
-  if(ch.claim&&!owner(tmp)&&myEmail){ patch.Owner=myEmail; add('assign',`Telecaller: ${staffName(myEmail)}`); }
-  patch.ScEnquiries=JSON.stringify(arr);
+  if(ch.owner!==undefined&&String(ch.owner||'')!==owner(tmp)){ patch.Owner=ch.owner||''; add('assign',`Telecaller ${staffName(owner(tmp))} → ${staffName(ch.owner)}`); }
+  else if(ch.claim&&!owner(tmp)&&myEmail){ patch.Owner=myEmail; add('assign',`Telecaller: ${staffName(myEmail)}`); }
+  if(!untouched){ patch.ScEnquiries=JSON.stringify(arr); Object.assign(patch,mirrorPatch(tmp,arr,at,by)); }
   patch.ScAudit=JSON.stringify(audit.slice(0,AUDIT_MAX));
-  Object.assign(patch,mirrorPatch(tmp,arr,at,by));
   for(const k of Object.keys(patch)) if(k!=='Id'&&leadCols.size&&!leadCols.has(k)) delete patch[k];
   await ncPatch(`${NC}/api/v2/tables/${LEADS_TABLE}/records`,patch);
   Object.assign(l,fresh,patch); delete l._enqs; delete l._audit; delete l._cust;
   await shareWithTeam(l,[...(ch.share||[]),cur.qAssignee].filter(Boolean));
   _lastSig=sigOf(leads); saveSnapSoon();
-  return findEnq(l,cur.id);
+  return untouched?active(l):findEnq(l,cur.id);
 }
 // The Quotation Team must see the lead whichever WhatsApp number it came from: they are added to
 // SharedWith. Allowed to the lead's owner and admins; anyone else's try is simply skipped.
@@ -1013,7 +1019,8 @@ function edLeft(l,e){
       <div class="kvl" style="margin-top:8px;border-top:1px solid var(--line);padding-top:10px">
         <span>Customer Type</span><span>${c.type?`<span class="pill ${c.type==='B2B'?'blue':'violet'}">${c.type}</span>`:'<span class="muted">Not set</span>'}</span>
         <span>Lead Source</span><span>${esc(e.source||c.source||'—')}</span>
-        <span>Telecaller</span><span>${esc(staffName(owner(l)))}</span></div>
+        <span>Telecaller</span><span>${canAssign()?`<select class="inp" id="edOwner" style="padding:4px 8px;font-size:12.5px"><option value="">Unassigned</option>${team().filter(m=>isTC(m.email)||m.email===owner(l)).map(m=>`<option value="${esc(m.email)}" ${owner(l)===m.email?'selected':''}>${esc(m.name)}</option>`).join('')}</select>`:esc(staffName(owner(l)))}</span></div>
+      ${c.note?`<div class="small muted" style="margin-top:4px">📝 ${esc(c.note)}</div>`:''}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
         ${canEditTc(l)?'<button class="btn sm" data-act="editcust">✏️ Edit customer</button>':''}
         ${moduleOn('inbox')?'<button class="btn sm" data-act="chat">💬 Chat</button>':waLink(l)?`<a class="btn sm" target="_blank" rel="noopener" href="${esc(waLink(l))}">💬 WhatsApp</a>`:''}
@@ -1119,6 +1126,9 @@ function wireDetail(box,l,e){
   });
   box.querySelectorAll('[data-sent]').forEach(b=>b.onclick=()=>{ f.sent=b.dataset.sent; if(f.sent==='yes'&&OPEN_Q.includes(f.status)) f.status='sent'; if(f.sent==='no'&&['sent','followup'].includes(f.status)) f.status='in_progress'; sel.dirty=false; renderDetail(); sel.dirty=true; });
   box.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>detailAction(b.dataset.act,l,e,b));
+  const eo=box.querySelector('#edOwner'); if(eo) eo.onchange=async()=>{ eo.disabled=true;
+    try{ await persist(l,{enqId:e.id,patch:{},owner:eo.value}); toast(eo.value?`Assigned to ${staffName(eo.value)}`:'Unassigned','ok'); render(); }
+    catch(err){ toast('Could not assign: '+err.message,'err'); eo.disabled=false; } };
 }
 async function detailAction(act,l,e,btn){
   const f=sel.form||{};
@@ -1252,7 +1262,7 @@ function renderEnquiries(rows){
   const rg=periodRange(period.enquiries);
   const inP=rows.filter(r=>period.enquiries==='all'||inRange(r.e.createdAt,rg));
   const cnt=k=>inP.filter(r=>k==='quotation'?r.e.kind==='quotation':k==='derived'?r.e.derived:(r.e.asks||[]).includes(k)).length;
-  $('enqTypes').innerHTML=[['','All',inP.filter(r=>!r.e.derived).length],['quotation','📝 Quotation',cnt('quotation')],...ASKS.map(a=>[a.key,`${a.icon} ${a.label}`,cnt(a.key)]),['derived','💬 Not captured (WhatsApp)',cnt('derived')]]
+  $('enqTypes').innerHTML=[['','All',inP.filter(r=>!r.e.derived).length],['quotation','📝 Quotation',cnt('quotation')],...ASKS.map(a=>[a.key,`${a.icon} ${a.label}`,cnt(a.key)]),['derived','💬 To capture (WhatsApp / imported)',cnt('derived')]]
     .map(([k,t,n])=>`<button class="chip ${filt.type===k?'on':''}" data-type="${k}">${t} <span class="c">${n}</span></button>`).join('');
   $('enqTypes').querySelectorAll('[data-type]').forEach(b=>b.onclick=()=>{ filt.type=b.dataset.type; enqShown=80; render(); });
   fillSelect('fStatus',[['','All status'],...STATUSES.map(s=>[s.key,s.label])],filt.status);
@@ -1262,12 +1272,19 @@ function renderEnquiries(rows){
   const out=inP.filter(enqMatches).sort((a,b)=>String(b.e.createdAt||b.l.Date||'').localeCompare(String(a.e.createdAt||a.l.Date||'')));
   $('enqCount').textContent=`${out.length} enquir${out.length===1?'y':'ies'}`;
   const show=out.slice(0,enqShown);
-  $('enqBody').innerHTML=show.length?show.map(({l,e})=>{ const c=custOf(l); return `<tr class="click" data-open="${l.Id}" data-enq="${esc(e.id)}">
-    <td class="nowrap b">#${esc(enqCode(l,e))}</td><td><div class="cust"><span class="av">${esc(initials(nameOf(l)))}</span><div><b>${esc(nameOf(l))}</b><span class="small muted">${esc(phoneOf(l))}</span></div></div></td>
+  const ca=canAssign();
+  $('ckHead').classList.toggle('hidden',!ca);
+  [...picked].forEach(id=>{ const l=findLead(id); if(!l||!visible(l)) picked.delete(id); });
+  $('bulkBar').classList.toggle('hidden',!ca||!picked.size);
+  if(ca&&picked.size){ $('bulkN').textContent=`${picked.size} customer${picked.size>1?'s':''} selected`; fillSelect('bulkWho',[['','— choose —'],['__share','Share equally between telecallers'],...team().filter(m=>isTC(m.email)).map(m=>[m.email,m.name]),['__none','Nobody (unassigned)']],$('bulkWho').value||''); }
+  const shownIds=[...new Set(show.map(r=>Number(r.l.Id)))];
+  $('ckAll').checked=ca&&shownIds.length>0&&shownIds.every(id=>picked.has(id));
+  $('enqBody').innerHTML=show.length?show.map(({l,e})=>{ const c=custOf(l); return `<tr class="click ${picked.has(Number(l.Id))?'sel':''}" data-open="${l.Id}" data-enq="${esc(e.id)}">
+    ${ca?`<td class="ck"><input type="checkbox" data-ck="${l.Id}" ${picked.has(Number(l.Id))?'checked':''}></td>`:''}<td class="nowrap b">#${esc(enqCode(l,e))}</td><td><div class="cust"><span class="av">${esc(initials(nameOf(l)))}</span><div><b>${esc(nameOf(l))}</b><span class="small muted">${esc(phoneOf(l))}</span></div></div></td>
     <td>${c.type?`<span class="pill ${c.type==='B2B'?'blue':'violet'}">${c.type}</span>`:'<span class="muted">—</span>'}</td><td>${esc(c.agency||'—')}</td>
     <td>${esc(typeLabel(e))}</td><td>${travelText(e)}</td><td>${pill(e.status)}</td><td class="nowrap">${esc(staffName(owner(l)))}</td>
     <td class="nowrap">${e.kind==='quotation'?esc(staffName(e.qAssignee)):'<span class="muted">—</span>'}</td><td class="nowrap small muted">${esc(fmtShort(e.createdAt))}</td></tr>`; }).join('')
-    :`<tr><td colspan="10"><div class="empty"><div class="e">📋</div>No enquiries match.</div></td></tr>`;
+    :`<tr><td colspan="11"><div class="empty"><div class="e">📋</div>No enquiries match.</div></td></tr>`;
   $('enqCards').innerHTML=show.map(({l,e})=>{ const c=custOf(l); return `<div class="mcard" data-open="${l.Id}" data-enq="${esc(e.id)}"><div class="t"><span class="av">${esc(initials(nameOf(l)))}</span><div style="flex:1"><b>${esc(nameOf(l))}</b><div class="small muted">#${esc(enqCode(l,e))} · ${esc(phoneOf(l))}</div></div>${pill(e.status)}</div>
     <div class="m">${c.type?`<span class="pill ${c.type==='B2B'?'blue':'violet'}">${c.type}</span>`:''}${c.agency?`<span class="small">${esc(c.agency)}</span>`:''}<span class="small b">${esc(typeLabel(e))}</span></div><div class="small">${travelText(e)}</div></div>`; }).join('')||'<div class="empty">No enquiries match.</div>';
   $('btnMoreEnq').classList.toggle('hidden',out.length<=enqShown);
@@ -1495,6 +1512,146 @@ function checkDesktopReminders(){
     seen[k]=1;
   }
   try{ localStorage.setItem(key,JSON.stringify(seen)); }catch(e){}
+}
+
+/* ═════════ 👤 Assign leads (Enquiries tab, owner / admins) ═════════
+   Ticked customers get a telecaller (the lead's Owner): one person, shared equally between the
+   telecallers (fewest open first), or nobody. Saved 50 at a time; the server tells each new owner. */
+const picked=new Set();
+function canAssign(){ return seesAll()&&canWrite(); }
+async function bulkAssign(){
+  const who=$('bulkWho').value; if(!who) return toast('Choose who to assign them to','err');
+  const ids=[...picked].filter(id=>findLead(id));
+  let targets;
+  if(who==='__share'){
+    const tcs=team().filter(m=>isTC(m.email)&&!isOwner(m.email)).map(m=>m.email);
+    if(!tcs.length) return toast('No telecallers yet — set roles in Settings → Team roles','err');
+    const load=Object.fromEntries(tcs.map(e=>[e,leads.filter(l=>owner(l)===e&&!isClosed(active(l).status)).length]));
+    targets=ids.map(()=>{ const e=tcs.slice().sort((a,b)=>load[a]-load[b])[0]; load[e]++; return e; });
+  }else targets=ids.map(()=>who==='__none'?'':who);
+  const rows=ids.map((id,i)=>({Id:id,Owner:targets[i]})).filter(r=>owner(findLead(r.Id))!==r.Owner);
+  if(!rows.length){ toast('They are already assigned that way','ok'); picked.clear(); render(); return; }
+  if(!confirm(`Assign ${rows.length} customer${rows.length>1?'s':''}?`)) return;
+  const btn=$('bulkGo'); btn.disabled=true; let ok=0;
+  try{
+    for(let i=0;i<rows.length;i+=50){
+      const part=rows.slice(i,i+50);
+      btn.textContent=`Saving ${i+part.length}/${rows.length}…`;
+      await ncPatch(`${NC}/api/v2/tables/${LEADS_TABLE}/records`,part);
+      part.forEach(r=>{ const l=findLead(r.Id); if(l) l.Owner=r.Owner; }); ok+=part.length;
+    }
+    toast(`${ok} assigned`,'ok'); picked.clear();
+  }catch(err){ toast(`Could not assign${ok?` (${ok} saved before the error)`:''}: ${err.message}`,'err'); }
+  finally{ btn.disabled=false; btn.textContent='👤 Assign'; _lastSig=sigOf(leads); saveSnapSoon(); render(); }
+}
+
+/* ═════════ ⬆️ Import leads from a CSV file (Enquiries tab) ═════════
+   One row per customer: name and phone, plus any of customer type, agency, email, city, lead
+   source, notes and telecaller. Columns are matched by their heading and can be changed before
+   importing. Numbers already in the list are skipped. The new customers show under
+   "To capture" for the telecallers to call; CreatedVia is 'import'. */
+const IMP_FIELDS=[
+  ['name','Customer name',/^(customer\s*)?(full\s*)?name$|^customer$|^contact\s*name$/i],
+  ['phone','Phone / WhatsApp *',/phone|mobile|whats\s*app|contact\s*(no|number)|^number$|^tel/i],
+  ['type','B2B / B2C',/b2b|b2c|customer\s*type|^type$|category/i],
+  ['agency','Agency',/agency|company|firm|business/i],
+  ['email','Email',/e-?mail/i],
+  ['city','City',/city|place|location|district/i],
+  ['source','Lead source',/source|channel|campaign/i],
+  ['note','Notes',/note|remark|comment|requirement|enquiry|inquiry/i],
+  ['owner','Telecaller',/telecaller|owner|assign|staff|agent\s*name|executive/i],
+];
+let IMP=null;
+function parseCsv(text){
+  const rows=[]; let row=[], f='', q=false;
+  text=String(text).replace(/^\ufeff/,'');
+  const sep=(text.split('\n')[0].match(/;/g)||[]).length>(text.split('\n')[0].match(/,/g)||[]).length?';':(text.split('\n')[0].includes('\t')&&!text.split('\n')[0].includes(',')?'\t':',');
+  for(let i=0;i<text.length;i++){
+    const ch=text[i];
+    if(q){ if(ch==='"'){ if(text[i+1]==='"'){ f+='"'; i++; } else q=false; } else f+=ch; continue; }
+    if(ch==='"'&&f==='') q=true;
+    else if(ch===sep){ row.push(f); f=''; }
+    else if(ch==='\n'||ch==='\r'){ if(ch==='\r'&&text[i+1]==='\n') i++; row.push(f); f=''; if(row.some(x=>x.trim())) rows.push(row); row=[]; }
+    else f+=ch;
+  }
+  row.push(f); if(row.some(x=>x.trim())) rows.push(row);
+  return rows;
+}
+function openImport(){
+  if(!canCapture()) return toast('Only telecallers and admins can import leads','err');
+  IMP=null;
+  modal(`<div class="modal-h"><h3>⬆️ Import leads from CSV</h3><button class="xbtn" data-close>✕</button></div><div class="modal-b" id="impBody">
+    <p class="small muted">One row per customer. Needed: a <b>phone</b> column. Also read: name, B2B/B2C, agency, email, city, lead source, notes, telecaller. Excel: <i>File → Save as → CSV</i>.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input type="file" id="impFile" accept=".csv,text/csv,text/plain"><button class="btn sm" id="impTpl">⬇️ Sample file</button></div>
+    <div id="impStep"></div>
+  </div><div class="modal-f"><button class="btn" data-close>Cancel</button><button class="btn primary" id="impGo" disabled>Import</button></div>`);
+  document.querySelector('#modalRoot .modal').classList.add('wide');
+  $('impTpl').onclick=()=>downloadCsv('scallops-import-sample.csv',[['Name','Phone','Customer type','Agency','Email','City','Lead source','Notes','Telecaller'],['Anita Sharma','919876543210','B2B','Travel World','anita@example.com','Kochi','Phone Call','Wants Agatti rates',''],['Rahul K','918765432109','B2C','','','Bengaluru','Instagram / Facebook','Honeymoon, March','']]);
+  $('impFile').onchange=async()=>{ const file=$('impFile').files[0]; if(!file) return;
+    if(file.size>5e6) return toast('The file is too large (5 MB max)','err');
+    const rows=parseCsv(await file.text());
+    if(rows.length<2) return toast('No rows found under the heading row','err');
+    const head=rows[0].map(h=>h.trim());
+    const map={}; IMP_FIELDS.forEach(([k,,re])=>{ const i=head.findIndex((h,ix)=>re.test(h)&&!Object.values(map).includes(ix)); if(i>=0) map[k]=i; });
+    IMP={head,rows:rows.slice(1,5001),map,assign:''}; renderImport(); };
+  $('impGo').onclick=runImport;
+}
+function impRows(){
+  const {rows,map}=IMP; const val=(r,k)=>map[k]!==undefined?String(r[map[k]]??'').trim():'';
+  const seen=new Set(leads.map(l=>digits(l.Phone).slice(-10)).filter(Boolean));
+  const out={ok:[],dup:[],bad:[]};
+  rows.forEach((r,i)=>{
+    const ph=digits(val(r,'phone'));
+    if(ph.length<8){ out.bad.push(i+2); return; }
+    const k=ph.slice(-10); if(seen.has(k)){ out.dup.push(i+2); return; } seen.add(k);
+    const t=val(r,'type').toUpperCase();
+    const own=val(r,'owner'); const m=own?team().find(x=>x.email===own.toLowerCase()||x.name.toLowerCase()===own.toLowerCase()):null;
+    out.ok.push({phone:ph.length===10?'91'+ph:ph,name:val(r,'name'),type:t.includes('B2B')||/agent|agency/i.test(t)?'B2B':t.includes('B2C')||/direct|customer/i.test(t)?'B2C':'',
+      agency:val(r,'agency'),email:val(r,'email'),city:val(r,'city'),source:val(r,'source'),note:val(r,'note').slice(0,500),owner:m?m.email:''});
+  });
+  return out;
+}
+function renderImport(){
+  const {head,rows,map}=IMP, r=impRows();
+  const tcs=team().filter(m=>isTC(m.email));
+  $('impStep').innerHTML=`<div class="card-h" style="margin:8px 0 0"><h3>Match the columns</h3><span class="sub">${rows.length} row${rows.length>1?'s':''} in the file</span></div>
+    <div class="imp-map">${IMP_FIELDS.map(([k,lbl])=>`<div class="field"><label>${esc(lbl)}</label><select data-map="${k}"><option value="">— not in file —</option>${head.map((h,i)=>`<option value="${i}" ${map[k]===i?'selected':''}>${esc(h||'Column '+(i+1))}</option>`).join('')}</select></div>`).join('')}</div>
+    <div class="field"><label>Telecaller for these leads</label><select id="impAssign">
+      ${canAssign()?`<option value="" ${IMP.assign===''?'selected':''}>${map.owner!==undefined?'From the Telecaller column (others unassigned)':'Nobody yet (assign later)'}</option><option value="__share" ${IMP.assign==='__share'?'selected':''}>Share equally between telecallers</option>${tcs.map(m=>`<option value="${esc(m.email)}" ${IMP.assign===m.email?'selected':''}>${esc(m.name)}</option>`).join('')}`
+        :`<option value="${esc(myEmail)}">Me (${esc(staffName(myEmail))})</option>`}</select></div>
+    <div class="notice ${r.ok.length?'green':''}">✅ <b>${r.ok.length}</b> new customer${r.ok.length===1?'':'s'} to import${r.dup.length?` · 🔁 ${r.dup.length} already in your list (skipped)`:''}${r.bad.length?` · ⚠️ ${r.bad.length} without a valid phone (rows ${r.bad.slice(0,8).join(', ')}${r.bad.length>8?'…':''})`:''}</div>
+    ${r.ok.length?`<div class="imp-prev"><table><thead><tr><th>Name</th><th>Phone</th><th>Type</th><th>Agency</th><th>Source</th><th>Telecaller</th></tr></thead><tbody>${r.ok.slice(0,8).map(x=>`<tr><td>${esc(x.name||'—')}</td><td>${esc(x.phone)}</td><td>${esc(x.type||'—')}</td><td>${esc(x.agency||'—')}</td><td>${esc(x.source||'—')}</td><td>${esc(x.owner?staffName(x.owner):'—')}</td></tr>`).join('')}</tbody></table></div>`:''}`;
+  $('impStep').querySelectorAll('[data-map]').forEach(sl=>sl.onchange=()=>{ if(sl.value==='') delete IMP.map[sl.dataset.map]; else IMP.map[sl.dataset.map]=Number(sl.value); renderImport(); });
+  $('impAssign').onchange=()=>{ IMP.assign=$('impAssign').value; };
+  if(!canAssign()) IMP.assign=myEmail;
+  $('impGo').disabled=!r.ok.length||IMP.map.phone===undefined;
+  $('impGo').textContent=r.ok.length?`Import ${r.ok.length}`:'Import';
+}
+async function runImport(){
+  const r=impRows().ok; if(!r.length) return;
+  const btn=$('impGo'); btn.disabled=true;
+  await ensureCols();
+  const at=new Date().toISOString();
+  let owners;
+  if(IMP.assign==='__share'){ const tcs=team().filter(m=>isTC(m.email)&&!isOwner(m.email)).map(m=>m.email); const load=Object.fromEntries(tcs.map(e=>[e,0]));
+    owners=r.map(()=>{ if(!tcs.length) return ''; const e=tcs.slice().sort((a,b)=>load[a]-load[b])[0]; load[e]++; return e; }); }
+  else owners=r.map(x=>IMP.assign||x.owner||'');
+  const body=r.map((x,i)=>{ const o={ClientId:String(clientId),Name:x.name,Phone:x.phone,Stage:'new',Owner:owners[i],Date:at,CreatedVia:'import',Language:clientRecord.language||'en',
+      ScCustomer:JSON.stringify({type:x.type,agency:x.type==='B2C'?'':x.agency,source:x.source||'Imported list',email:x.email,city:x.city,note:x.note}),
+      ScAudit:JSON.stringify([{at,by:myEmail,act:'create',detail:'Imported from a CSV file'}])};
+    for(const k of Object.keys(o)) if(leadCols.size&&!leadCols.has(k)&&!['ClientId','Name','Phone','Stage','Owner','Date'].includes(k)) delete o[k];
+    return o; });
+  let saved=0, failed=0;
+  for(let i=0;i<body.length;i+=100){
+    const part=body.slice(i,i+100);
+    btn.textContent=`Importing ${Math.min(i+100,body.length)}/${body.length}…`;
+    try{ const d=await ncPost(`${NC}/api/v2/tables/${LEADS_TABLE}/records`,part); const ids=[].concat(d||[]);
+      part.forEach((row,j)=>{ const id=Number(ids[j]?.Id); if(id){ leads.unshift({...row,Id:id}); saved++; } else failed++; }); }
+    catch(err){ failed+=part.length; toast('Some rows were not imported: '+err.message,'err'); }
+  }
+  closeModal(); _lastSig=sigOf(leads); saveSnapSoon();
+  toast(`Imported ${saved} lead${saved===1?'':'s'}${failed?` · ${failed} not imported`:''}`,saved?'ok':'err');
+  filt.type='derived'; enqShown=80; go('enquiries');
 }
 
 boot();
