@@ -1,0 +1,205 @@
+// Scallops (frontend/scallops.html + scallops.js): the enquiry & quotation skin for a destination /
+// tour operator (custom_dashboard 'scallops'). Telecallers capture a call step by step; quotation
+// requests go to the Quotation Team's own section. Every request is mocked.
+import { test, expect } from '@playwright/test';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const pageUrl = 'file://' + path.resolve(__dirname, '../scallops.html');
+const WORKER = 'https://leadvyne-api-proxy.leadvyne.workers.dev';
+const OWNER = 'owner@scallops.example';
+const TC = 'tele@scallops.example';
+const QT = 'quote@scallops.example';
+const now = new Date().toISOString();
+const today = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+
+function client(extra = {}) {
+  return {
+    Id: 9, client_name: 'Scallops Holidays', industry: 'travel', authentik_email: OWNER,
+    team_emails: `${TC},${QT}`, team_names: JSON.stringify({ [TC]: 'Riya Tele', [QT]: 'Arun Quotes' }),
+    team_permissions: '{}', custom_dashboard: 'scallops',
+    scallops_config: JSON.stringify({ roles: { [TC]: 'tc', [QT]: 'qt' } }), ...extra,
+  };
+}
+const quoteEnq = (extra = {}) => ({ id: 'q1', seq: 1, createdAt: now, createdBy: TC, source: 'Phone Call', kind: 'quotation', asks: [], shared: [],
+  adults: 2, children: 0, islands: ['Agatti'], resort: '3 Star', travelDate: '2026-12-20', nights: 3, rooms: 1, meal: 'Full Board (AP)', extras: [],
+  status: 'pending', submittedAt: now, submittedBy: TC, qAssignee: '', remarks: [], statusLog: [{ at: now, by: TC, from: '', to: 'pending' }], ...extra });
+const LEADS = () => [
+  { Id: 25, Name: 'Anita Sharma', Phone: '919876543210', Owner: TC, Date: now, Stage: 'new',
+    ScCustomer: JSON.stringify({ type: 'B2B', agency: 'Travel World', source: 'Phone Call', email: 'anita@example.com' }),
+    ScEnquiries: JSON.stringify([quoteEnq()]) },
+  { Id: 26, Name: 'Riya Mehta', Phone: '919800000026', Owner: TC, Date: now, Stage: 'new',
+    ScCustomer: JSON.stringify({ type: 'B2B', agency: 'Sky Travels', source: 'WhatsApp' }),
+    ScEnquiries: JSON.stringify([quoteEnq({ id: 'q2', islands: ['Bangaram'], nights: 4, adults: 4, status: 'in_progress', qAssignee: QT })]) },
+  { Id: 27, Name: 'Walk-in WhatsApp', Phone: '919800000027', Owner: '', Date: now, Stage: 'new', CreatedVia: 'whatsapp' },
+];
+const COLS = ['Id', 'Name', 'Phone', 'Owner', 'SharedWith', 'InboxId', 'Date', 'Stage', 'Destination', 'CreatedVia', 'ScEnquiries', 'ScCustomer', 'ScAudit', 'UpdatedAt'];
+
+async function boot(page, { me = OWNER, clientExtra = {}, hash = '' } = {}) {
+  const calls = [];
+  const leads = LEADS();
+  const cols = new Set(COLS);
+  await page.addInitScript(({ me }) => { localStorage.setItem('lv_session', 't'); localStorage.setItem('lv_me_email', me); }, { me });
+  await page.route('**/*', async (route) => {
+    const req = route.request(); const url = req.url(); const m = req.method();
+    if (url.startsWith('file://')) return route.continue();
+    if (!url.startsWith(WORKER)) return route.abort();
+    const p = url.slice(WORKER.length);
+    const body = req.postData() ? JSON.parse(req.postData()) : null;
+    calls.push({ m, p, body });
+    if (p === '/session/me') return route.fulfill({ json: { client_id: '9', client: client(clientExtra), email: me } });
+    if (p.startsWith('/travel-crm/numbers')) return route.fulfill({ json: { ok: true, numbers: [] } });
+    if (p.startsWith('/channels/inbox-assignments')) return route.fulfill({ json: { ok: true, assignments: [] } });
+    if (p.startsWith('/travel-insights/followups')) return route.fulfill({ json: { ok: true, followup: { id: 77 } } });
+    if (p.startsWith('/leads-d1/status')) return route.fulfill({ json: { enabled: false } });
+    if (p.startsWith('/nocodb/api/v2/meta/tables/')) {
+      if (m === 'POST') { cols.add(body.title); return route.fulfill({ json: {} }); }
+      return route.fulfill({ json: { columns: [...cols].map(title => ({ title })) } });
+    }
+    const one = /\/nocodb\/api\/v2\/tables\/[^/]+\/records\/(\d+)/.exec(p);
+    if (one) return route.fulfill({ json: leads.find(l => String(l.Id) === one[1]) || {} });
+    if (p.startsWith('/nocodb/api/v2/tables/')) {
+      if (m === 'PATCH') { const l = leads.find(x => x.Id === body.Id); if (l) Object.assign(l, body); return route.fulfill({ json: { Id: body.Id } }); }
+      if (m === 'POST') { const row = { ...body, Id: 99 }; leads.push(row); return route.fulfill({ json: { Id: 99 } }); }
+      return route.fulfill({ json: { list: leads, pageInfo: { isLastPage: true } } });
+    }
+    return route.fulfill({ status: 404, json: { error: 'not mocked' } });
+  });
+  await page.goto(pageUrl + hash);
+  await expect(page.locator('#app')).toBeVisible();
+  return { calls, leads };
+}
+const enqOf = (lead) => JSON.parse(lead.ScEnquiries);
+
+test('telecaller: B2B rates + brochure are shared and saved — no quotation fields', async ({ page }) => {
+  const { leads } = await boot(page, { me: TC });
+  await expect(page.locator('#brand')).toContainText('Scallops');
+  await expect(page.locator('#brand')).toContainText('Destination • Lakshadweep');
+  // A telecaller has no Quotation Team section.
+  await expect(page.locator('#sideNav [data-page="quotation"]')).toHaveCount(0);
+  await expect(page.locator('#sideNav [data-page="queue"]')).toHaveCount(0);
+  await page.click('#sideNav [data-page="newenq"]');
+  // Step 1: the customer first.
+  await page.click('#wiz [data-wnext]');
+  await expect(page.locator('#wiz .field.err')).toHaveCount(4);   // type, phone, name, source
+  await page.click('#wiz .chip[data-v="B2B"]');
+  await page.fill('#wiz input[data-w="cust.phone"]', '+91 90000 11111');
+  await page.fill('#wiz input[data-w="cust.name"]', 'Priya Nair');
+  await page.fill('#wiz input[data-w="cust.agency"]', 'Dream Travels');
+  await page.click('#wiz .chip[data-v="Phone Call"]');
+  await page.click('#wiz [data-wnext]');
+  await expect(page.locator('.custbar')).toContainText('Dream Travels');
+  // Step 2: what they want.
+  await page.click('#wiz [data-ask="b2b_rates"]');
+  await page.click('#wiz [data-ask="brochure"]');
+  await page.click('#wiz [data-wnext]');
+  // Step 3: share & status — none of the quotation fields.
+  await expect(page.locator('#wiz')).toContainText('Share & update status');
+  await expect(page.locator('#wiz')).not.toContainText('Preferred island');
+  await expect(page.locator('#wiz')).not.toContainText('Meal plan');
+  await page.click('#wiz [data-wsave]');
+  await expect(page.locator('#wiz')).toContainText('saved');
+  const row = leads.find(l => l.Id === 99);
+  expect(row.Owner).toBe(TC);
+  expect(JSON.parse(row.ScCustomer)).toMatchObject({ type: 'B2B', agency: 'Dream Travels', source: 'Phone Call' });
+  const e = enqOf(row)[0];
+  expect(e).toMatchObject({ kind: 'info', status: 'shared', asks: ['b2b_rates', 'brochure'], shared: ['b2b_rates', 'brochure'] });
+  expect(e.qAssignee).toBeUndefined();
+});
+
+test('telecaller: a quotation opens the travel fields and goes to the Quotation Team', async ({ page }) => {
+  const { leads } = await boot(page, { me: TC });
+  await page.click('#sideNav [data-page="newenq"]');
+  await page.click('#wiz .chip[data-v="B2C"]');
+  await expect(page.locator('#wiz input[data-w="cust.agency"]')).toHaveCount(0);   // agency only for B2B
+  await page.fill('#wiz input[data-w="cust.phone"]', '9811122233');
+  await page.fill('#wiz input[data-w="cust.name"]', 'John Dsouza');
+  await page.click('#wiz .chip[data-v="WhatsApp"]');
+  await page.click('#wiz [data-wnext]');
+  await page.click('#wiz [data-ask="quote"]');
+  await page.click('#wiz [data-wnext]');
+  await expect(page.locator('#wiz')).toContainText('Travel requirements');
+  // Children's ages appear only when there are children.
+  await expect(page.locator('#wiz input[data-w="req.childAges"]')).toHaveCount(0);
+  await page.locator('#wiz input[data-w="req.children"]').locator('..').locator('[data-inc="1"]').click();
+  await expect(page.locator('#wiz input[data-w="req.childAges"]')).toHaveCount(1);
+  await page.fill('#wiz input[data-w="req.childAges"]', '6');
+  await page.click('#wiz .chips[data-w="req.islands"] .chip[data-v="Kavaratti"]');
+  await page.click('#wiz .chips[data-w="req.resort"] .chip[data-v="4 Star"]');
+  await page.fill('#wiz input[data-w="req.travelDate"]', '2027-01-10');
+  await page.locator('#wiz input[data-w="req.travelDate"]').dispatchEvent('change');
+  await page.click('#wiz .chips[data-w="req.meal"] .chip[data-v="Half Board (MAP)"]');
+  await expect(page.locator('#wiz')).toContainText('4 Days / 3 Nights');
+  await page.click('#wiz [data-wnext]');
+  await expect(page.locator('#wiz')).toContainText('Review & submit');
+  await expect(page.locator('#wiz select[data-w="assignee"]')).toContainText('Arun Quotes');
+  await page.click('#wiz [data-wsave]');
+  await expect(page.locator('#wiz')).toContainText('sent to the Quotation Team');
+  const row = leads.find(l => l.Id === 99);
+  const e = enqOf(row)[0];
+  expect(e).toMatchObject({ kind: 'quotation', status: 'pending', islands: ['Kavaratti'], resort: '4 Star', nights: 3, children: 1, childAges: '6', meal: 'Half Board (MAP)', qAssignee: QT, travelDate: '2027-01-10' });
+  expect(row.SharedWith).toContain(QT);
+  // The telecaller sees the status, read-only.
+  await page.click('#sideNav [data-page="enquiries"]');
+  await page.click('#enqBody tr:has-text("John Dsouza")');
+  await expect(page.locator('#drawer')).toContainText('Quotation Pending');
+  await expect(page.locator('#drawer')).toContainText('Updated by the Quotation Team');
+  await expect(page.locator('#drawer [data-act="qupdate"]')).toHaveCount(0);
+});
+
+test('quotation team: lands on its section, updates the status and the sent date', async ({ page }) => {
+  const { leads } = await boot(page, { me: QT });
+  await expect(page.locator('#page-quotation')).toBeVisible();
+  await expect(page.locator('#sideNav [data-page="newenq"]')).toHaveCount(0);
+  await expect(page.locator('#qKpis')).toContainText('Quotation Pending');
+  await expect(page.locator('#qBody tr')).toHaveCount(2);     // Anita (unassigned) + Riya (mine)
+  await expect(page.locator('#qBody')).toContainText('Agatti • 3 Nights • 2 Pax');
+  await page.click('#qBody tr:has-text("Anita Sharma") .view-btn');
+  const d = page.locator('#qDetail');
+  await expect(d).toContainText('Enquiry Details – #SCQ1025');
+  await expect(d).toContainText('Travel World');
+  await expect(d).toContainText('Quotation Team Actions');
+  await d.locator('[data-act="takeme"]').click();
+  await expect.poll(() => enqOf(leads[0])[0].qAssignee).toBe(QT);
+  expect(enqOf(leads[0])[0].status).toBe('in_progress');
+  await d.locator('[data-sent="yes"]').click();
+  await d.locator('[data-f="qSentAt"]').fill(today);
+  await d.locator('[data-f="qAmount"]').fill('42000');
+  await d.locator('[data-f="remark"]').fill('Sent 2 resort options');
+  await d.locator('[data-act="qupdate"]').click();
+  await expect.poll(() => enqOf(leads[0])[0].status).toBe('sent');
+  const e = enqOf(leads[0])[0];
+  expect(e).toMatchObject({ qSentAt: today, qAmount: 42000 });
+  expect(e.remarks.at(-1)).toMatchObject({ text: 'Sent 2 resort options', who: 'qt' });
+  expect(e.followUp).toBeTruthy();                             // a follow-up is set once sent
+  expect(leads[0].TravelStatus).toBe('quote_sent');            // mirrored for the full dashboard
+  await expect(page.locator('#qBody tr:has-text("Anita Sharma")')).toContainText(today.split('-').reverse().join('-'));
+});
+
+test('quotation queue: pick up an unassigned request', async ({ page }) => {
+  const { leads } = await boot(page, { me: QT, hash: '#queue' });
+  await expect(page.locator('#qboard')).toContainText('Waiting to be picked up');
+  await page.click('#qboard [data-qpick]');
+  await expect.poll(() => enqOf(leads[0])[0].qAssignee).toBe(QT);
+  expect(enqOf(leads[0])[0].status).toBe('in_progress');
+});
+
+test('admin: dashboard, WhatsApp leads to capture, team roles in settings', async ({ page }) => {
+  const { calls } = await boot(page);
+  await expect(page.locator('#dashKpis')).toContainText('Quotations requested');
+  await expect(page.locator('#dashKpis')).toContainText('WhatsApp leads to capture');
+  await page.click('#sideNav [data-page="enquiries"]');
+  await page.click('#enqTypes [data-type="derived"]');
+  await page.click('#enqBody tr:has-text("Walk-in WhatsApp")');
+  await expect(page.locator('#drawer [data-act="capture"]')).toBeVisible();
+  await page.click('#drawer [data-act="capture"]');
+  await expect(page.locator('#wiz input[data-w="cust.name"]')).toHaveValue('Walk-in WhatsApp');
+  await page.click('#sideNav [data-page="settings"]');
+  await page.selectOption(`[data-role="${TC}"]`, 'both');
+  await page.click('#btnSaveSettings');
+  await expect.poll(() => calls.some(c => c.m === 'PATCH' && c.body?.scallops_config)).toBe(true);
+  const saved = JSON.parse(calls.find(c => c.m === 'PATCH' && c.body?.scallops_config).body.scallops_config);
+  expect(saved.roles[TC]).toBe('both');
+  expect(saved.islands).toContain('Agatti');
+});
