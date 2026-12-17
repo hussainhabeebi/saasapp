@@ -42,6 +42,13 @@ test('which messages are visa questions, and which visas they ask for', ()=>{
   const none=ltVisaMatchRows(rows,'oman visa');
   assert.equal(none.matched, false);
   assert.equal(none.rows.length, 3, 'nothing matched → everything we offer');
+  // Words that aren't places are no visa name: a general visa question → every visa.
+  const general=ltVisaMatchRows(rows,'I need visa for my mother in law');
+  assert.equal(general.matched, true);
+  assert.deepEqual(general.rows.map(r=>r.id), ['1','2','3']);
+  assert.equal(ltVisaMatchRows(rows,'visa for my wife 2 months').matched, true);
+  assert.equal(ltVisaMatchRows(rows,'UK visa for my mother').matched, false, 'a real place we don\'t list');
+  assert.equal(ltVisaMatchRows(rows,'saudi arabia visa').matched, false);
 });
 
 test('chat: "Dubai visa" lists the Visa Catalogue\'s Dubai visas; a tap shows the details', async()=>{
@@ -147,11 +154,17 @@ test('Airindia chat style: catalogue questions get the catalogue, never "our tea
     assert.equal(sentNow.filter(b=>b.includes('AED 460')).length,1,'sent once');
     assert.equal(sentNow.at(-1),'Would you like to book this? 👇','the booking question comes last');
 
+    // The screenshot: "I need visa for my mother in law" is a general visa question → every visa
+    // we have, never "We don't have that listed".
+    {
+      const g=await engineHandleAirIndia(env,c,7,{convId:'63',stage:'new'},'+919778400003','','I need visa for my mother in law','text');
+      assert.equal(g.turn.text,'🛂 We have 3 visas 👇\nTap *View list* for details.');
+    }
     // A visa that isn't in the Visa Catalogue → "Our team will assist you soon" and the chat goes
     // to the team — no "We don't have that listed" list.
     {
       const st2={convId:'62',stage:'new'},m=meta.length;
-      const h=await engineHandleAirIndia(env,c,7,st2,'+919778400002','','I need visa for my mother in law','text');
+      const h=await engineHandleAirIndia(env,c,7,st2,'+919778400002','','I need UK visa for my mother in law','text');
       assert.equal(h.turn.text,'Our team will assist you soon 🙏');
       assert.equal(h.turn.route,'human');
       assert.equal(h.turn.next,'human_handover');
