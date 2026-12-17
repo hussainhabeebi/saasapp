@@ -31485,6 +31485,10 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
   // next question as a second message. Anything else asked: the AI's answer first, then the question.
   const wantsItin=!!pkg&&(mtnWantsItinerary(text)||ai?.itinerary===true);
   const askedItin=wantsItin?await mtnItineraryMalayalam(env,c,clientId,pkg,itineraries):'';
+  // Every customer gets the itinerary once: asked for (any time, again on every ask), else in the
+  // final message — which leaves it out when it was already sent for this package in this chat.
+  const itinSentBefore=!!pkg&&(st.itinSentFor||[]).includes(mtnPkgId(pkg));
+  if(askedItin)st.itinSentFor=[...new Set([...(st.itinSentFor||[]),mtnPkgId(pkg)])];
   // The package PDF only when asked for — or for an itinerary asked when the package has no
   // itinerary text (then the PDF is the answer).
   const docs=pkg&&(mtnWantsDoc(text)||ai?.sendDoc||(wantsItin&&!askedItin))?mtnDocItems(pkg):[];
@@ -31496,12 +31500,12 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
   // What the customer asked for (PDF, photos / video), sent before the next question.
   const sendMedia=async()=>{for(const item of [...docs,...media])await taSendPackageMediaItem(env,c,convId,{...item,caption:''}).catch(()=>false);};
   // Everything in: the final handover message — the details recorded, rate and advance, the
-  // client's itinerary in Malayalam (the one thing sent unasked, here at the final step) and the
-  // team's sign-off — then the team. An itinerary asked for in this same message goes inside it,
-  // not twice.
+  // client's itinerary in Malayalam (the one thing sent unasked, here at the final step — unless it
+  // was already sent in this chat) and the team's sign-off — then the team. An itinerary asked for
+  // in this same message goes inside it, not twice.
   if(!mtnMissing(st,{knownName}).length){
     await mtnClear(env,clientId,phone);
-    const itinerary=askedItin||(pkg?await mtnItineraryMalayalam(env,c,clientId,pkg,itineraries):'');
+    const itinerary=askedItin||(pkg&&!itinSentBefore?await mtnItineraryMalayalam(env,c,clientId,pkg,itineraries):'');
     const parts=mtnHandoverParts(st,{pkg,agency,itinerary,text:kmc.handover,upgrades:kmc.upgrades});
     const before=mtnTurnMessages({answer:askedItin?'':lead.join('\n\n')});
     const done=[...before,...parts].join('\n\n');

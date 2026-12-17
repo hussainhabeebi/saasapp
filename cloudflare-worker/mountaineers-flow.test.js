@@ -865,6 +865,32 @@ test('handover silence lifts after 15 quiet days (customer, team and bot)', asyn
   assert.equal(await engineHandoverSilenceTurn(env,c,9,{},fresh(16),parsed,'I want Ladakh'), null, 'after 15 quiet days: the bot answers');
 });
 
+test('worker: every customer gets the itinerary once — on ask (again on every ask), else at the end; not repeated at the end', async()=>{
+  const h=harness();
+  const env={DB:new D1Database(),NOCODB_BASE:'https://nc.test',GEMINI_API_KEY:'k'};
+  try{
+    const c=client({ta_table_ids:'{}',lt_mtn_itineraries:[{key:'kmc_kashmir',title:'കാശ്മീർ ഗ്രൂപ്പ് ടൂർ 2027',text:KMC_ITIN_ML}]});
+    const phone='+919800001001',state={convId:'140',stage:'new',lead:{Name:'Sana'}};
+    const run=async(text,ai)=>{h.setAi(ai);h.sent.length=0;const r=await engineHandleMountaineers(env,c,9,state,phone,text,'text');await r.turn.deliver();return {r,texts:h.sent.filter(x=>x.text).map(x=>x.text)};};
+    const ITIN=`*കാശ്മീർ ഗ്രൂപ്പ് ടൂർ 2027*\n\n${KMC_ITIN_ML}`;
+    await run('hi',{reply:'നമസ്കാരം!'});
+    await run('kashmir group tour',{reply:'Travel date ഏതാണ്?',package_id:'kmc_kashmir',destination:'Kashmir'});
+    let {texts}=await run('itinerary ayakkamo',{reply:'Travel date ഏതാണ്?',itinerary:true});
+    assert.deepEqual(texts, [ITIN,'Travel date ഏതാണ്?'], 'asked: sent at once');
+    ({texts}=await run('itinerary onnu koode ayakkamo',{reply:'എത്ര പേരുണ്ട്?',itinerary:true}));
+    assert.deepEqual(texts, [ITIN,'എത്ര പേരുണ്ട്?'], 'asked again: sent again');
+    await run('march 18',{reply:'എത്ര പേരുണ്ട്?',date:'18 March'});
+    await run('2 per',{reply:'Kerala-യിൽ ഏത് station?',adults:2});
+    await run('thrissur',{reply:'Room sharing?',boarding_station:'Thrissur'});
+    let r;
+    ({r,texts}=await run('triple',{reply:'👍',room_sharing:'Triple'}));
+    assert.equal(r.turn.route, 'human');
+    assert.equal(texts.length, 1);
+    assert.match(texts[0], /💰 Package Rate: ₹25,499/, 'the quotation is in the final message');
+    assert.doesNotMatch(texts[0], /Full Itinerary|ദിവസം 7 – ഗുൽമർഗ്/, 'already sent: not repeated at the end');
+  }finally{ h.restore(); }
+});
+
 describe('final handover message', ()=>{
   const K=MTN_KMC_PACKAGES;
   test('KMC\'s format; rate by route and room sharing; advance only where fixed; never invented', ()=>{

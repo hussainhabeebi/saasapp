@@ -28,7 +28,8 @@
    the itinerary. Once everything is in: the final handover message, and the chat goes to the team
    (Stage human_handover); the bot stays silent until the customer says hi again. During the chat
    nothing is sent unasked: the itinerary, the package PDF and photos / video go only when the
-   customer asks. The final handover message carries the client's itinerary (KMC's format).
+   customer asks. The final handover message carries the client's itinerary (KMC's format) unless it
+   was already sent in the chat — every customer gets it once; asked again, it is sent again.
 
    Without the AI (off, no key, an error) a short Malayalam script asks for the next detail.
 
