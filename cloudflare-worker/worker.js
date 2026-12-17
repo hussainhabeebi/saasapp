@@ -57,7 +57,7 @@ import {tmLeadLevel,tmChannelPerms,tmApplyChannelPerms,tmLeadWriteRefusal,TM_ROL
 import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow,tfTemplateFlow,tfPackageInMessage,tfMatchTrigger,tfStart,tfAdvance,tfDirectAnswer,tfBuildAiPrompt,tfParseAiReply,tfApplyTurn,tfStepQuestion,tfStepLabel,tfQuestionRows,tfQualAnswers,tfIsContinue,tfIsCancel,tfWantsHuman} from './travel-flows.js';
 import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsrSettings,dsrNormalizeSettings,dsrSettingsPatch,dsrMatch,dsrMatchAll,dsrRotationKey,dsrPickRoundRobin,dsrDestinationLabel,dsrCustomerText,dsrChatButton,dsrStaffAlertParams,dsrStaffAlertText,dsrCustomerTemplateParams,dsrNoteText,dsrStaffLocations,dsrLocationAllowed} from './dest-staff-routing.js';
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
-import {MTN_STATE_TTL_MS,mtnIsStyle,mtnAgencyName,mtnStart,mtnMissing,mtnQualAnswers,mtnSummaryNotes,mtnPkgId,mtnMatchPackage,mtnMediaItems,mtnCleanReply,mtnAskNext,mtnFallbackGreeting,mtnReadPlain,mtnApply,mtnBuildAiPrompt,mtnParseAiReply,mtnWantsMedia,mtnWantsHuman,mtnIsRestart,mtnPackageKnowledge,MTN_HANDOVER_TEXT,mtnNormalizeItineraries,mtnItineraryFor,mtnIsMalayalam,mtnTranslatePrompt,MTN_ITIN_MAX,mtnClearPackage,mtnMergePackages,mtnFindPackage,mtnHandoverParts,mtnWantsItinerary,mtnTurnMessages,mtnCleanAnswer,mtnRecordAsk,mtnSkipUnanswered,mtnReturning,mtnReturningLine,mtnDocItems,mtnWantsDoc,mtnNormalizeKmc,mtnKmcPackage,mtnKmcEditable,MTN_HANDOVER_TEXT_DEFAULTS,MTN_UPGRADES,MTN_KMC_MAX_PACKAGES,MTN_KMC_TEXT_MAX} from './mountaineers-flow.js';
+import {MTN_STATE_TTL_MS,mtnIsStyle,mtnAgencyName,mtnStart,mtnMissing,mtnQualAnswers,mtnSummaryNotes,mtnPkgId,mtnMatchPackage,mtnMediaItems,mtnCleanReply,mtnAskNext,mtnFallbackGreeting,mtnReadPlain,mtnApply,mtnBuildAiPrompt,mtnParseAiReply,mtnWantsMedia,mtnWantsHuman,mtnIsRestart,mtnPackageKnowledge,MTN_HANDOVER_TEXT,mtnNormalizeItineraries,mtnItineraryFor,mtnIsMalayalam,mtnTranslatePrompt,MTN_ITIN_MAX,mtnClearPackage,mtnMergePackages,mtnFindPackage,mtnHandoverParts,mtnWantsItinerary,mtnTurnMessages,mtnCleanAnswer,mtnRecordAsk,mtnSkipUnanswered,mtnReturning,mtnReturningLine,mtnHandoverExpired,mtnChatLang,mtnDetectLang,mtnLine,mtnDocItems,mtnWantsDoc,mtnNormalizeKmc,mtnKmcPackage,mtnKmcEditable,MTN_HANDOVER_TEXT_DEFAULTS,MTN_UPGRADES,MTN_KMC_MAX_PACKAGES,MTN_KMC_TEXT_MAX} from './mountaineers-flow.js';
 import {MTN_KMC_PACKAGES,MTN_KMC_RULES} from './mountaineers-kb.js';
 import {B2B_STYLE,B2B_STATE_TTL_MS,b2bIsStyle,b2bAgencyName,b2bNormalizeConfig,b2bConfigForSave,b2bStart,b2bPrompt,b2bAdvance,b2bDone,b2bLeadFields,b2bQualAnswers,b2bSummaryNote,b2bWelcomeText,b2bDoneText,b2bHandoverText,b2bWantsHuman,b2bIsRestart,b2bBuildAiPrompt,b2bParseAiReply,b2bLooksLikeQuestion,B2B_MAX_RETRIES,B2B_MAX_QUESTIONS,B2B_MAX_OPTIONS,B2B_DEFAULTS} from './b2b-leads-flow.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
@@ -31300,6 +31300,12 @@ async function mtnLastSave(env,clientId,phone,pkg){
   await env.DB.prepare(`INSERT INTO lt_mountaineers_last (client_id,phone,pkg_id,pkg_name,at) VALUES (?,?,?,?,?) ON CONFLICT(client_id,phone) DO UPDATE SET pkg_id=excluded.pkg_id,pkg_name=excluded.pkg_name,at=excluded.at`)
     .bind(Number(clientId),String(phone),String(mtnPkgId(pkg)),String(pkg.name||'').slice(0,80),new Date().toISOString()).run();
 }
+// The handover silence lifts once the chat has been quiet for 15 days — the customer's and the
+// team's last messages (the lead) and the bot's last Mountaineers turn with a package.
+async function mtnSilenceLifted(env,clientId,phone,state){
+  const last=await mtnLastLoad(env,clientId,phone).catch(()=>null);
+  return mtnHandoverExpired([state?.lastCustomerMsgAt,state?.lead?.LastCustomerMsgAt,state?.lead?.LastAgentMsgAt,last?.at]);
+}
 async function mtnClear(env,clientId,phone){
   if(phone)await env.DB.prepare(`DELETE FROM lt_mountaineers_state WHERE client_id=? AND phone=?`).bind(Number(clientId),String(phone)).run().catch(()=>{});
 }
@@ -31379,14 +31385,15 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
   if(!text||ENGINE_OPT_OUT_WORDS.includes(text.toLowerCase()))return null;
   const convId=state.convId;
   if(!convId)return null;
-  const lang='ml'; // Malayalam first, also for Manglish / English messages
+  // One language per chat (st.lang, below); the turn's own lang follows it.
+  let lang='ml';
   const human=c.handover_enabled!=='No';
   const agency=mtnAgencyName(c);
   const knownName=mtnKnownName(state);
   // Handed to the team: one Malayalam message (the AI's, else MTN_HANDOVER_TEXT), the details so
   // far on the lead and a trip, the handover label; the bot is then silent for this customer.
   const handover=(st,reply)=>{
-    const msg=reply||MTN_HANDOVER_TEXT;
+    const msg=reply||mtnLine('handover',st?.lang||mtnDetectLang(text));
     return {turn:{route:'human',next:'human_handover',preserveCrmStage:false,intent:'WANTS_HUMAN',lang,serviceCategory:'Package',historyUserText:text,text:msg,
       qualAnswers:{...(state.qualAnswers||{}),...(st?mtnQualAnswers(st):{})},
       ...(st?.destination?{tripRequest:{complete:false,notes:mtnSummaryNotes({...st,name:st.name||knownName},{upgrades:mtnNormalizeKmc(c.lt_mtn_kmc).upgrades})}}:{}),
@@ -31399,9 +31406,14 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
   }
   const restart=mtnIsRestart(text);
   const handedOver=state.stage==='human_handover'||state.lead?.Handover==='Yes';
-  if(!st&&handedOver&&!restart)return null;
+  // With the team: silent — until the customer says hi again, or the chat has been quiet for 15
+  // days (customer, team and bot alike); then it starts again as a new chat.
+  if(!st&&handedOver&&!restart&&!await mtnSilenceLifted(env,clientId,phone,state))return null;
   const first=!st||restart;
   if(first)st=mtnStart();
+  // The chat's language: set by the customer's first clear message, kept until they ask to change.
+  st={...st,lang:mtnChatLang(st,text)};
+  lang=st.lang==='en'?'en':'ml';
   // Travel Settings → Mountaineers → "Built-in KMC package knowledge" (on by default) + 📦 Packages.
   if(c.lt_mtn_builtin_kb==null||c.lt_mtn_itineraries==null||c.lt_mtn_kmc==null){
     const saved=await ltTravelSettingsStored(env,clientId,c).catch(()=>({}));
@@ -31458,13 +31470,13 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
   // and ask the next thing instead of asking again.
   if(picked&&st.pkgId&&/\?/.test(reply)){
     const ask=mtnAskNext(st,{knownName});
-    reply=`ശരി, ${picked.name} 👍${ask?`\n${ask}`:''}`;
+    reply=`${mtnLine('picked',st.lang,picked.name)}${ask?`\n${ask}`:''}`;
     asking='';
   }
   if(!reply&&!ai?.answer){
     // AI unavailable: a short Malayalam line asking for the next detail (greeting first on a new chat).
     const ask=mtnAskNext(st,{knownName});
-    reply=first?(previous?mtnReturningLine(previous):mtnFallbackGreeting(agency,{name:knownName})):(ask||'ശരി 👍');
+    reply=first?(previous?mtnReturningLine(previous,{lang:st.lang||'ml'}):mtnFallbackGreeting(agency,{name:knownName,lang:st.lang||'ml'})):(ask||mtnLine('ok',st.lang));
   }
   const pkg=st.pkgId?mtnFindPackage(packages,st.pkgId):(st.destination?mtnMatchPackage(packages,st.destination):null);
   // A settled package is remembered for a customer who comes back (within 15 days).
@@ -39752,8 +39764,10 @@ export async function engineHandoverSilenceTurn(env, c, clientId, body, state, p
   const hillora=!healthcare && !configured && !greetingOnly && !resortsV1 && !destRouted && handedOver && hilloraIsStyle(c);
   // Travel Settings → Chat Style "Mountaineers": once the trip details are in (and so handed over)
   // the team has the chat and the bot stays silent — a fresh "hi" starts a new trip (below).
+  // The silence also lifts after 15 quiet days (mtnSilenceLifted) — the customer is then answered
+  // as a new chat.
   const mountaineers=!healthcare && !configured && !greetingOnly && !resortsV1 && !destRouted && !hillora && handedOver && mtnIsStyle(c)
-    && !mtnIsRestart(text);
+    && !mtnIsRestart(text) && !await mtnSilenceLifted(env,clientId,parsed?.phone,state);
   // Travel Settings → Chat Style "B2B Leads": once the answers are in (and so handed over) the sales
   // team has the chat and the bot stays silent — "start again" begins a new form.
   const b2bLeads=!healthcare && !configured && !greetingOnly && !resortsV1 && !destRouted && !hillora && !mountaineers && handedOver && b2bIsStyle(c)

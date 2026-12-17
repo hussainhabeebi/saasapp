@@ -12,7 +12,8 @@ import { mtnIsStyle, mtnStart, mtnMissing, mtnCleanReply, mtnMatchPackage, mtnMe
   mtnNightsSaid, mtnClearPackage, mtnMergePackages, mtnFindPackage, mtnHandoverParts, mtnPackageRate, mtnTeamName, MTN_WA_MAX, MTN_UPGRADES, mtnSummaryNotes,
   mtnNormalizeKmc, mtnKmcPackage, mtnKmcEditable, MTN_HANDOVER_TEXT_DEFAULTS,
   mtnWantsItinerary, mtnCleanAnswer, mtnTurnMessages, mtnSplitWa, MTN_ANSWER_MAX,
-  mtnRecordAsk, mtnSkipUnanswered, mtnAskedEnough, mtnReturning, mtnReturningLine, MTN_RETURN_DAYS, mtnDocItems, mtnWantsDoc } from './mountaineers-flow.js';
+  mtnRecordAsk, mtnSkipUnanswered, mtnAskedEnough, mtnReturning, mtnReturningLine, MTN_RETURN_DAYS,
+  mtnDetectLang, mtnLangRequest, mtnChatLang, mtnHandoverExpired, MTN_HANDOVER_TEXT_EN, mtnDocItems, mtnWantsDoc } from './mountaineers-flow.js';
 import { MTN_KMC_PACKAGES, MTN_KMC_RULES } from './mountaineers-kb.js';
 
 const PKGS=[
@@ -77,7 +78,7 @@ describe('pure', ()=>{
       history:[{role:'assistant',content:'എപ്പോഴാണ് പോകുന്നത്?'}]});
     assert.ok(p.system.startsWith('AGENCY INSTRUCTIONS'), 'the agency prompt leads');
     assert.match(p.system, /കേരള മൗണ്ടനീയറിംഗ് ക്ലബ്ബിലേക്ക് സ്വാഗതം/);
-    assert.match(p.system, /short, simple Malayalam mixed with English[\s\S]*Never write long Malayalam paragraphs[\s\S]*clear English is always better than wrong or unnatural Malayalam/);
+    assert.match(p.system, /LANGUAGE — not clear yet[\s\S]*Short, simple everyday Malayalam[\s\S]*Never write long Malayalam paragraphs[\s\S]*Use this ONE language in every message/);
     assert.match(p.system, /THIS IS THE FIRST REPLY — a new enquiry: start with the greeting written in the agency instructions/);
     assert.match(p.system, /usually ONE relevant, natural question/);
     assert.match(p.system, /BE A TRAVEL CONSULTANT, NOT A QUESTIONNAIRE[\s\S]*never hold an answer back to collect details first[\s\S]*There is no fixed sequence[\s\S]*Never ask for anything the customer already told you[\s\S]*do not repeat it or push/);
@@ -229,7 +230,7 @@ test('worker: without the AI a short Malayalam line asks for the next detail, on
   try{
     const c=client({lt_flyindo_ai:false}),phone='+919800000102',state={convId:'78',stage:'new',lead:{Name:'Anu Mathew'}};
     let r=await engineHandleMountaineers(env,c,9,state,phone,'hey','text');
-    assert.match(r.turn.text, /^Welcome to Kerala Mountaineering Club, Anu! 😊\nWhich destination or travel package are you looking for\?$/);
+    assert.match(r.turn.text, /^നമസ്കാരം Anu 😊 Kerala Mountaineering Club-ലേക്ക് സ്വാഗതം!\nഏത് destination \/ package ആണ് നോക്കുന്നത്\?$/, 'language not clear yet ("hey"): Malayalam');
     await r.turn.deliver();
     assert.equal(h.sent.length, 1);
     r=await engineHandleMountaineers(env,c,9,state,phone,'spiti','text');
@@ -273,7 +274,7 @@ describe('KMC package knowledge', ()=>{
     assert.equal(mtnPackageKnowledge(mtnStart(),PKGS), '', 'agency packages alone add no knowledge');
     const p=mtnBuildAiPrompt(st,{text:'price?',packages:KMC,packageKnowledge:one});
     assert.match(p.system, /PACKAGE KNOWLEDGE/);
-    assert.match(p.system, /This language rule overrides any language rule/);
+    assert.match(p.system, /This rule overrides any language rule written there/);
     assert.match(p.system, /Room-sharing options for this package: Double, Triple/);
     assert.match(p.system, /Leave it \(and destination\) empty only when it is really open/);
   });
@@ -310,7 +311,7 @@ test('worker: KMC knowledge in the prompt, details through the chat, the client\
 
     // "Kashmir" alone: the AI asks which package — the plain reading must not pick one.
     h.setAi({reply:'കാശ്മീരിന് രണ്ട് പാക്കേജ് ഉണ്ട്. ഏതാണ് നോക്കുന്നത്?'});
-    let r=await engineHandleMountaineers(env,c,9,state,phone,'kashmir trip details','text');
+    let r=await engineHandleMountaineers(env,c,9,state,phone,'kashmir trip details ariyanam','text');
     assert.equal(r.turn.qualAnswers.destination, undefined);
 
     h.setAi({reply:'മാർച്ചിൽ 12, 14, 18, 23, 28 തീയതികളുണ്ട്. ഏത് ഡേറ്റാണ് സൗകര്യം?',package_id:'kmc_kashmir',destination:'Kashmir'});
@@ -481,7 +482,9 @@ test('worker: one-way flight → KMC\'s policy explained, details still collecte
     assert.equal(r.turn.route, 'human');
 
     r=await engineHandleMountaineers(env,c,9,{...state},'+919800000203','can I talk to someone','text');
-    assert.equal(r.turn.route, 'human'); assert.equal(r.turn.text, MTN_HANDOVER_TEXT);
+    assert.equal(r.turn.route, 'human'); assert.equal(r.turn.text, 'Sure 👍 Our team will contact you shortly 🙏', 'asked in English: answered in English');
+    r=await engineHandleMountaineers(env,c,9,{...state},'+919800000206','onnu vilikkamo','text');
+    assert.equal(r.turn.text, MTN_HANDOVER_TEXT, 'asked in Manglish: Malayalam');
 
     h.setAi({reply:'നമസ്കാരം!'});
     await engineHandleMountaineers(env,{...c,lt_mtn_builtin_kb:false},9,state,'+919800000204','hi','text');
@@ -570,7 +573,7 @@ test('worker: the chat from the screenshot — one Kashmir trip offered, "11 day
     h.setAi({reply:'11 ദിവസത്തെ കാശ്മീർ പാക്കേജുകൾ രണ്ടെണ്ണമുണ്ട്. ഇതിൽ ഏതാണ് വേണ്ടത്?'});
     let r=await engineHandleMountaineers(env,c,9,state,'+919800000401','kashmir tour package 11 days','text');
     assert.equal(r.turn.qualAnswers.destination, 'Kashmir');
-    assert.equal(r.turn.text, `ശരി, Kashmir Group Tour 2027 👍\n${mtnAskNext({...mtnStart(),pkgId:'kmc_kashmir',destination:'Kashmir'},{knownName:'Akshay'})}`);
+    assert.equal(r.turn.text, `ശരി, Kashmir Group Tour 2027 👍\n${mtnAskNext({...mtnStart(),pkgId:'kmc_kashmir',destination:'Kashmir'},{knownName:'Akshay'})}`, 'travel words alone do not set the language');
     assert.doesNotMatch(r.turn.text, /ഏതാണ് വേണ്ടത്/);
     // Photos asked now come from the merged agency package.
     h.sent.length=0;
@@ -769,9 +772,97 @@ test('worker: never insists — a detail asked twice is let go, a known one is n
     await engineHandleMountaineers(env,c,9,{convId:'103',stage:'new',lead:{Name:'Nisha'}},'+919800000603','hi','text');
     assert.doesNotMatch(h.prompts.at(-1), /RETURNING CUSTOMER/);
     gone(); days(3);
-    r=await engineHandleMountaineers(env,{...c,lt_flyindo_ai:false},9,back,phone,'hi','text');
+    r=await engineHandleMountaineers(env,{...c,lt_flyindo_ai:false},9,back,phone,'hi there, any update?','text');
     assert.match(r.turn.text, /^Hello! 😊 We had a conversation a few days ago regarding one of our travel packages — Kashmir Group Tour 2027\. Are you still interested/);
+    gone();
+    r=await engineHandleMountaineers(env,{...c,lt_flyindo_ai:false},9,back,phone,'hi','text');
+    assert.match(r.turn.text, /^Hello! 😊 കുറച്ച് ദിവസം മുമ്പ് Kashmir Group Tour 2027-നെ കുറിച്ച്/, 'language not clear yet: Malayalam');
   }finally{ h.restore(); }
+});
+
+describe('one language per chat', ()=>{
+  test('the language a message is written in; travel words alone do not decide it', ()=>{
+    for(const t of ['Give travel packages','What is the price?','Can you send the itinerary','I want to book','Please share details']) assert.equal(mtnDetectLang(t), 'en', t);
+    for(const t of ['kashmir trip ethra aakum','itinerary ayakkamo','2 per undu','date ariyanam','ഫോട്ടോ ഉണ്ടോ','കാശ്മീർ']) assert.equal(mtnDetectLang(t), 'ml', t);
+    for(const t of ['Hi','ok','Kashmir','january','march: 12','2 adults 1 kid','kashmir tour package 11 days','👍']) assert.equal(mtnDetectLang(t), '', t);
+  });
+  test('set by the first clear message, kept until the customer asks for the other language', ()=>{
+    assert.equal(mtnChatLang({},'Hi'), '');
+    assert.equal(mtnChatLang({},'Give travel packages'), 'en');
+    assert.equal(mtnChatLang({lang:'en'},'kashmir ethra aakum'), 'en', 'not switched by a Manglish message');
+    assert.equal(mtnChatLang({lang:'ml'},'What is the price?'), 'ml', 'not switched by an English message');
+    assert.equal(mtnChatLang({lang:'en'},'malayalathil parayamo'), 'ml');
+    assert.equal(mtnChatLang({lang:'ml'},'reply in English please'), 'en');
+    assert.equal(mtnLangRequest('english please'), 'en');
+    assert.equal(mtnLangRequest('മലയാളത്തിൽ പറയാമോ'), 'ml');
+    assert.equal(mtnLangRequest('kashmir price'), '');
+  });
+  test('the prompt holds the AI to the chat\'s language; English chats get English fixed lines and final message', ()=>{
+    const en=mtnBuildAiPrompt({...mtnStart(),lang:'en'},{text:'Kashmir'}).system;
+    assert.match(en, /LANGUAGE — English[\s\S]*No Malayalam words or Malayalam script at all[\s\S]*Never switch, not even for one message, unless the customer asks/);
+    assert.doesNotMatch(en, /Malayalam \(Malayalam script\) mixed/);
+    const ml=mtnBuildAiPrompt({...mtnStart(),lang:'ml'},{text:'kashmir'}).system;
+    assert.match(ml, /LANGUAGE — Malayalam[\s\S]*never send a whole message in English[\s\S]*Never switch/);
+    assert.equal(mtnAskNext({...mtnStart(),lang:'en',destination:'Kashmir'},{knownName:'A'}), 'When would you like to travel? The month is fine.');
+    const [m]=mtnHandoverParts({destination:'Kashmir',date:'March 12',adults:2,sharing:'Triple',lang:'en'},{pkg:MTN_KMC_PACKAGES[0],agency:'Kerala Mountaineering Club'});
+    assert.match(m, /^Great! We have noted all your details\./);
+    assert.match(m, /💰 Package Rate: ₹25,499 \/ person/);
+    assert.match(m, /The KMC team will contact you for the next steps\.\n\nThank you for your interest!\n\nTeam KMC$/);
+    assert.doesNotMatch(m.replace(/Kashmir/g,''), /[\u0D00-\u0D7F]/, 'no Malayalam in an English chat\'s final message');
+    const [c]=mtnHandoverParts({destination:'Kashmir',adults:2,lang:'en'},{pkg:MTN_KMC_PACKAGES[0],agency:'KMC',text:{opening:'Custom opening'}});
+    assert.match(c, /^Custom opening/, 'a line changed in the CRM is used as written');
+    assert.equal(MTN_HANDOVER_TEXT_EN.closing.includes('{team}'), true);
+  });
+});
+
+test('worker: the chat from the screenshot — English from "Give travel packages" on, every message, until Malayalam is asked for', async()=>{
+  const h=harness();
+  const env={DB:new D1Database(),NOCODB_BASE:'https://nc.test',GEMINI_API_KEY:'k'};
+  try{
+    const c=client({ta_table_ids:'{}'}),phone='+919800000801',state={convId:'120',stage:'new',lead:{Name:'Arun'}};
+    h.setAi({reply:'Welcome to Kerala Mountaineering Club! 😊 Which destination or travel package are you looking for?'});
+    await engineHandleMountaineers(env,c,9,state,phone,'Hi','text');
+    assert.match(h.prompts.at(-1), /LANGUAGE — not clear yet/);
+    h.setAi({answer:'Kashmir, Kashmir – Agra – Delhi, Rajasthan Royal Tour',reply:'Which package would you like to know about?'});
+    let r=await engineHandleMountaineers(env,c,9,state,phone,'Give travel packages','text');
+    assert.match(h.prompts.at(-1), /LANGUAGE — English/);
+    assert.equal(r.turn.lang, 'en');
+    h.setAi({reply:'When would you like to travel?',package_id:'kmc_kashmir',destination:'Kashmir'});
+    await engineHandleMountaineers(env,c,9,state,phone,'Kashmir','text');
+    assert.match(h.prompts.at(-1), /LANGUAGE — English/, '"Kashmir" keeps the chat in English');
+    h.setAi({reply:'How many people are travelling?',date:'January'});
+    await engineHandleMountaineers(env,c,9,state,phone,'january','text');
+    assert.match(h.prompts.at(-1), /LANGUAGE — English/);
+    // The AI asks again for a detail already given → the next one, in English too.
+    h.setAi({reply:'When would you like to travel?',asking:'date'});
+    r=await engineHandleMountaineers(env,c,9,state,phone,'ok','text');
+    assert.equal(r.turn.text, 'How many people are travelling?');
+    // Asked for Malayalam: from now on Malayalam.
+    h.setAi({reply:'എത്ര പേരുണ്ട് trip-ൽ?'});
+    await engineHandleMountaineers(env,c,9,state,phone,'malayalathil parayamo','text');
+    assert.match(h.prompts.at(-1), /LANGUAGE — Malayalam/);
+    h.setAi({reply:'Kids-ന്റെ age എത്രയാണ്?',adults:2,kids:1});
+    r=await engineHandleMountaineers(env,c,9,state,phone,'2 adults, 1 kid','text');
+    assert.match(h.prompts.at(-1), /LANGUAGE — Malayalam/);
+    assert.equal(r.turn.lang, 'ml');
+  }finally{ h.restore(); }
+});
+
+test('handover silence lifts after 15 quiet days (customer, team and bot)', async()=>{
+  const now=Date.parse('2026-12-17T10:00:00Z'),day=86400000,ago=d=>new Date(now-d*day).toISOString();
+  assert.equal(mtnHandoverExpired([ago(16),ago(20)],{now}), true);
+  assert.equal(mtnHandoverExpired([ago(16),ago(3)],{now}), false, 'the team wrote 3 days ago: still with the team');
+  assert.equal(mtnHandoverExpired([ago(15)],{now}), true);
+  assert.equal(mtnHandoverExpired([null,undefined,''],{now}), false, 'nothing known: stays silent');
+  const {engineHandoverSilenceTurn}=await import('./worker.js');
+  const env={DB:new D1Database()};
+  const c={...client(),handover_silence_enabled:'No'};
+  const parsed={phone:'+919800000901',convId:'130'};
+  const fresh=d=>({stage:'human_handover',lead:{Handover:'Yes',LastAgentMsgAt:new Date(Date.now()-d*day).toISOString(),LastCustomerMsgAt:new Date(Date.now()-d*day).toISOString()},lastCustomerMsgAt:new Date(Date.now()-d*day).toISOString()});
+  const silent=await engineHandoverSilenceTurn(env,c,9,{},fresh(3),parsed,'I want Ladakh');
+  assert.ok(silent instanceof Response, 'within 15 days: still silent');
+  assert.equal((await silent.json()).skipped, 'mountaineers-handover');
+  assert.equal(await engineHandoverSilenceTurn(env,c,9,{},fresh(16),parsed,'I want Ladakh'), null, 'after 15 quiet days: the bot answers');
 });
 
 describe('final handover message', ()=>{
