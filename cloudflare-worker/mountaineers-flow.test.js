@@ -10,7 +10,9 @@ import { mtnIsStyle, mtnStart, mtnMissing, mtnCleanReply, mtnMatchPackage, mtnMe
   mtnBuildAiPrompt, mtnParseAiReply, mtnFallbackGreeting, mtnDoneText, mtnAskNext, mtnWantsMedia, mtnWantsHuman, mtnIsRestart, mtnPackageKnowledge, MTN_HANDOVER_TEXT,
   mtnNormalizeItineraries, mtnItineraryFor, mtnIsMalayalam, mtnTranslatePrompt, MTN_ITIN_MAX,
   mtnNightsSaid, mtnClearPackage, mtnMergePackages, mtnFindPackage, mtnHandoverParts, mtnPackageRate, mtnTeamName, MTN_WA_MAX, MTN_UPGRADES, mtnSummaryNotes,
-  mtnNormalizeKmc, mtnKmcPackage, mtnKmcEditable, MTN_HANDOVER_TEXT_DEFAULTS } from './mountaineers-flow.js';
+  mtnNormalizeKmc, mtnKmcPackage, mtnKmcEditable, MTN_HANDOVER_TEXT_DEFAULTS,
+  mtnWantsItinerary, mtnCleanAnswer, mtnTurnMessages, mtnSplitWa, MTN_ANSWER_MAX,
+  mtnRecordAsk, mtnSkipUnanswered, mtnAskedEnough, mtnPreviousEnquiry } from './mountaineers-flow.js';
 import { MTN_KMC_PACKAGES, MTN_KMC_RULES } from './mountaineers-kb.js';
 
 const PKGS=[
@@ -75,11 +77,11 @@ describe('pure', ()=>{
       history:[{role:'assistant',content:'എപ്പോഴാണ് പോകുന്നത്?'}]});
     assert.ok(p.system.startsWith('AGENCY INSTRUCTIONS'), 'the agency prompt leads');
     assert.match(p.system, /കേരള മൗണ്ടനീയറിംഗ് ക്ലബ്ബിലേക്ക് സ്വാഗതം/);
-    assert.match(p.system, /Always reply in Malayalam, written in Malayalam script — also when the customer writes in Manglish/);
+    assert.match(p.system, /short, simple Malayalam mixed with English[\s\S]*Never write long Malayalam paragraphs[\s\S]*clear English is always better than wrong or unnatural Malayalam/);
     assert.match(p.system, /THIS IS THE FIRST REPLY: start with the greeting written in the agency instructions/);
-    assert.match(p.system, /exactly ONE relevant question/);
-    assert.match(p.system, /ONE short WhatsApp message/);
-    assert.match(p.system, /Do not send the full itinerary/);
+    assert.match(p.system, /usually ONE relevant, natural question/);
+    assert.match(p.system, /BE A TRAVEL CONSULTANT, NOT A QUESTIONNAIRE[\s\S]*never hold an answer back to collect details first[\s\S]*There is no fixed sequence[\s\S]*Never ask for anything the customer already told you[\s\S]*do not repeat it or push/);
+    assert.match(p.system, /Never write out a day-wise plan yourself/);
     assert.match(p.system, /Still missing: date, travellers, name/);
     assert.match(p.system, /id 1: Manali Snow Trip \(Manali\), 4N\/5D, from INR 14999/);
     assert.match(p.user, /You: എപ്പോഴാണ് പോകുന്നത്\?/);
@@ -96,7 +98,7 @@ describe('pure', ()=>{
   });
   test('no-AI lines are Malayalam, one message, one question', ()=>{
     const g=mtnFallbackGreeting('Kerala Mountaineering Club',{name:'Akshay K'});
-    assert.match(g, /^നമസ്കാരം Akshay 😊 Kerala Mountaineering Club-ലേക്ക് സ്വാഗതം!/);
+    assert.match(g, /^നമസ്കാരം Akshay 😊 Welcome to Kerala Mountaineering Club!/);
     assert.equal((g.match(/\?/g)||[]).length, 1);
     assert.ok(ML.test(mtnAskNext(mtnStart())));
     const d=mtnDoneText({destination:'Manali',date:'Jan',adults:2,kids:1,name:'Anu'},{withItinerary:true});
@@ -230,11 +232,11 @@ test('worker: without the AI a short Malayalam line asks for the next detail, on
     await r.turn.deliver();
     assert.equal(h.sent.length, 1);
     r=await engineHandleMountaineers(env,c,9,state,phone,'spiti','text');
-    assert.match(r.turn.text, /^എപ്പോഴാണ് പോകാൻ/);
+    assert.match(r.turn.text, /^Travel date ഏതാണ്\?/);
     r=await engineHandleMountaineers(env,c,9,state,phone,'15 june','text');
-    assert.equal(r.turn.text, 'എത്ര പേരാണ് യാത്രയിൽ ഉള്ളത്?');
+    assert.equal(r.turn.text, 'എത്ര പേരുണ്ട് trip-ൽ?');
     r=await engineHandleMountaineers(env,c,9,state,phone,'2 adults 1 kid','text');
-    assert.equal(r.turn.text, 'കുട്ടികളുടെ പ്രായം എത്രയാണ്?');
+    assert.equal(r.turn.text, 'Kids-ന്റെ age എത്രയാണ്?');
     r=await engineHandleMountaineers(env,c,9,state,phone,'6 vayas','text');
     assert.equal(r.turn.route, 'human', 'name already known → straight to the team');
     assert.match(r.turn.text, /🌴 Spiti Valley Expedition\n\n📅 Travel Date: 15 june\n👥 Adults: 2\n🧒 Children: 1 \(6 വയസ്സ്\)\n\n💰 Package Rate: ₹24,999/);
@@ -282,8 +284,8 @@ describe('KMC package knowledge', ()=>{
   test('details: children\'s ages, boarding (Kerala route only), room sharing', ()=>{
     let s=mtnApply(mtnStart(),{pkgId:'kmc_kashmir',date:'18 March',adults:2,kids:1},{packages:KMC}).state;
     assert.deepEqual(mtnMissing(s,{knownName:'Akshay'}), ['kids_ages','boarding','sharing']);
-    assert.equal(mtnAskNext({...s,kidsAges:'7'},{knownName:'Akshay'}), 'കേരളത്തിലെ ഏത് റെയിൽവേ സ്റ്റേഷനിൽ നിന്നാണ് നിങ്ങൾക്ക് യാത്ര ആരംഭിക്കാൻ സൗകര്യം?');
-    assert.equal(mtnAskNext({...s,kidsAges:'7',boarding:'Thrissur'},{knownName:'Akshay'}), 'റൂം ഷെയറിംഗ് ഏതാണ് വേണ്ടത് — Double / Triple / Quad?');
+    assert.equal(mtnAskNext({...s,kidsAges:'7'},{knownName:'Akshay'}), 'Kerala-യിൽ ഏത് railway station-ൽ നിന്നാണ് കയറുന്നത്?');
+    assert.equal(mtnAskNext({...s,kidsAges:'7',boarding:'Thrissur'},{knownName:'Akshay'}), 'Room sharing ഏതാണ് വേണ്ടത് — Double / Triple / Quad?');
     s=mtnApply(s,{route:'delhi',kidsAges:'7',sharing:'Triple'},{packages:KMC}).state;
     assert.deepEqual(mtnMissing(s,{knownName:'Akshay'}), [], 'no Kerala boarding station on a Delhi-to-Delhi trip');
     const q=mtnQualAnswers(s);
@@ -559,6 +561,158 @@ test('worker: the chat from the screenshot — one Kashmir trip offered, "11 day
     assert.equal(r.turn.qualAnswers.destination, 'Kashmir');
     assert.match(r.turn.text, /^ശരി, Kashmir Group Tour 2027 👍\n/);
     assert.doesNotMatch(r.turn.text, /ക്ഷമിക്കണം|ആണോ അതോ/);
+  }finally{ h.restore(); }
+});
+
+describe('answer first, then the next question', ()=>{
+  test('itinerary asks are recognised (English, Manglish, Malayalam, typos)', ()=>{
+    for(const t of ['Itinerary','itinerary venam','itinary ayakkamo','itenary','Iteneray pls','day wise plan','full plan undo','ഇറ്റിനററി','ദിവസവാര പ്ലാൻ'])
+      assert.ok(mtnWantsItinerary(t), t);
+    for(const t of ['kozhikode','price ethra','18 march','ok']) assert.ok(!mtnWantsItinerary(t), t);
+  });
+  test('the answer has no question; the turn is the answer (or the itinerary) then the question', ()=>{
+    assert.equal(mtnCleanAnswer('## Fares\n**₹25,499** per person. Which date suits you?'), 'Fares\n₹25,499 per person.');
+    assert.ok(mtnCleanAnswer('x '.repeat(2000)).length<=MTN_ANSWER_MAX+1);
+    assert.deepEqual(mtnTurnMessages({answer:'A',reply:'Q?'}), ['A','Q?']);
+    assert.deepEqual(mtnTurnMessages({itinerary:'IT',answer:'A',reply:'Q?'}), ['IT','Q?'], 'the client itinerary wins over the AI\'s words');
+    assert.deepEqual(mtnTurnMessages({reply:'Q?'}), ['Q?']);
+    const long=Array.from({length:120},(_,i)=>`ദിവസം ${i} – ${'ക'.repeat(60)}`).join('\n');
+    const msgs=mtnTurnMessages({itinerary:long,reply:'Q?'});
+    assert.ok(msgs.length>2 && msgs.every(m=>m.length<=MTN_WA_MAX));
+    assert.equal(msgs.slice(0,-1).join('\n'), long);
+    assert.deepEqual(mtnSplitWa('a\nb',3), ['a\nb']);
+  });
+  test('the AI\'s answer and reply are read apart; an answer repeated as the reply is kept once', ()=>{
+    const a=mtnParseAiReply('{"answer":"മാർച്ചിൽ 12, 14, 18 തീയതികൾ ഉണ്ട്.","reply":"ഏത് തീയതിയാണ് സൗകര്യം?","itinerary":true}');
+    assert.equal(a.answer, 'മാർച്ചിൽ 12, 14, 18 തീയതികൾ ഉണ്ട്.');
+    assert.equal(a.reply, 'ഏത് തീയതിയാണ് സൗകര്യം?');
+    assert.equal(a.itinerary, true);
+    assert.equal(mtnParseAiReply('{"answer":"ok 👍","reply":"ok 👍"}').answer, '');
+    assert.equal(mtnParseAiReply('{"answer":"Only an answer."}').answer, 'Only an answer.');
+    const p=mtnBuildAiPrompt(mtnStart(),{text:'itinerary'}).system;
+    assert.match(p, /answer first, then ask, as two WhatsApp messages/);
+    assert.match(p, /"answer":"","reply":"one question","asking":"","itinerary":false/);
+    assert.doesNotMatch(p, /client\\?'s full itinerary is sent at the end/);
+  });
+});
+
+test('worker: the chat from the screenshot — "Itinerary" gets the client\'s itinerary, then the next question as a second message', async()=>{
+  const h=harness();
+  const env={DB:new D1Database(),NOCODB_BASE:'https://nc.test',GEMINI_API_KEY:'k'};
+  try{
+    const c=client({ta_table_ids:'{}',lt_mtn_itineraries:[{key:'kmc_kashmir',title:'കാശ്മീർ ഗ്രൂപ്പ് ടൂർ 2027',text:KMC_ITIN_ML}]});
+    const phone='+919800000501',state={convId:'98',stage:'new',lead:{Name:'Emmachi'}};
+    h.setAi({reply:'നമസ്കാരം! ഏത് പാക്കേജാണ് വേണ്ടത്?'});
+    await engineHandleMountaineers(env,c,9,state,phone,'hi','text');
+    h.setAi({reply:'കേരളത്തിലെ ഏത് സ്റ്റേഷനിൽ നിന്നാണ്?',package_id:'kmc_kashmir',destination:'Kashmir'});
+    await engineHandleMountaineers(env,c,9,state,phone,'kashmir group tour','text');
+    h.setAi({reply:'കോഴിക്കോട് രേഖപ്പെടുത്തി. മാർച്ചിൽ ഏത് തീയതിയാണ് യാത്ര തുടങ്ങാൻ സൗകര്യം?',boarding_station:'Kozhikode'});
+    await engineHandleMountaineers(env,c,9,state,phone,'Kozhikkod 👍','text');
+    // "Itinerary": the itinerary itself, then the question — not a promise to send it later.
+    h.sent.length=0;
+    h.setAi({answer:'Kashmir Group Tour-ന്റെ ദിവസവാര് പ്ലാൻ യാത്ര ഉറപ്പായ ശേഷം അയച്ചുതരും.',reply:'മാർച്ചിൽ ഏത് തീയതിയാണ് യാത്ര തുടങ്ങാൻ സൗകര്യം?',itinerary:true});
+    let r=await engineHandleMountaineers(env,c,9,state,phone,'Itinerary','text');
+    await r.turn.deliver();
+    const texts=h.sent.filter(x=>x.text).map(x=>x.text);
+    assert.equal(texts.length, 2, 'two messages');
+    assert.match(texts[0], /^\*കാശ്മീർ ഗ്രൂപ്പ് ടൂർ 2027\*\n\n/);
+    assert.ok(texts[0].includes(KMC_ITIN_ML.split('\n')[0]) && /ദിവസം 7 – ഗുൽമർഗ്/.test(texts[0]), 'the client\'s itinerary, word for word');
+    assert.doesNotMatch(texts[0], /അയച്ചുതരും/, 'not the AI\'s "will send later"');
+    assert.equal(texts[1], 'മാർച്ചിൽ ഏത് തീയതിയാണ് യാത്ര തുടങ്ങാൻ സൗകര്യം?');
+    assert.equal(r.turn.text, texts.join('\n\n'), 'the CRM shows both');
+    assert.notEqual(r.turn.route, 'human');
+    // Anything else asked: the AI's answer, then the question.
+    h.sent.length=0;
+    h.setAi({answer:'Double sharing-ന് ₹26,499 ആണ് ഒരാൾക്ക്.',reply:'മാർച്ചിൽ ഏത് തീയതിയാണ് സൗകര്യം?'});
+    r=await engineHandleMountaineers(env,c,9,state,phone,'rate ethra','text');
+    await r.turn.deliver();
+    assert.deepEqual(h.sent.filter(x=>x.text).map(x=>x.text), ['Double sharing-ന് ₹26,499 ആണ് ഒരാൾക്ക്.','മാർച്ചിൽ ഏത് തീയതിയാണ് സൗകര്യം?']);
+    // A package with no client itinerary: the AI's answer (the team will share it), then the question.
+    const state2={convId:'99',stage:'new',lead:{Name:'Anu'}};
+    h.setAi({reply:'നമസ്കാരം!'});
+    await engineHandleMountaineers(env,c,9,state2,'+919800000502','hi','text');
+    h.setAi({reply:'ഏത് മാസമാണ്?',package_id:'kmc_kad',destination:'Kashmir – Agra – Delhi'});
+    await engineHandleMountaineers(env,c,9,state2,'+919800000502','agra delhi trip','text');
+    h.sent.length=0;
+    h.setAi({answer:'ദിവസവാര പ്ലാൻ ടീം ഷെയർ ചെയ്യും.',reply:'ഏത് മാസമാണ് യാത്ര?',itinerary:true});
+    r=await engineHandleMountaineers(env,c,9,state2,'+919800000502','itinerary venam','text');
+    await r.turn.deliver();
+    assert.deepEqual(h.sent.filter(x=>x.text).map(x=>x.text), ['ദിവസവാര പ്ലാൻ ടീം ഷെയർ ചെയ്യും.','ഏത് മാസമാണ് യാത്ര?']);
+    // A plain answer to our question: one message, as before.
+    h.sent.length=0;
+    h.setAi({reply:'എത്ര പേരാണ്?',date:'April'});
+    r=await engineHandleMountaineers(env,c,9,state2,'+919800000502','april','text');
+    await r.turn.deliver();
+    assert.deepEqual(h.sent.filter(x=>x.text).map(x=>x.text), ['എത്ര പേരാണ്?']);
+  }finally{ h.restore(); }
+});
+
+describe('not a questionnaire: no insisting, no repeats, returning customers', ()=>{
+  test('a detail asked twice and still not given is let go; the package never is', ()=>{
+    let s=mtnApply(mtnStart(),{pkgId:'kmc_kashmir'},{packages:MTN_KMC_PACKAGES}).state;
+    s=mtnRecordAsk(s,'date');
+    assert.deepEqual(mtnSkipUnanswered(s), s, 'asked once: still asked');
+    s=mtnRecordAsk(s,'date');
+    assert.deepEqual(mtnAskedEnough(s), ['date']);
+    assert.match(mtnBuildAiPrompt(s,{text:'price?'}).system, /Already asked twice — do NOT ask for these again[^\n]*: date\./);
+    const skipped=mtnSkipUnanswered(s);
+    assert.deepEqual(skipped.skipped, ['date']);
+    assert.ok(!mtnMissing(skipped).includes('date'));
+    assert.match(mtnBuildAiPrompt(skipped,{text:'ok'}).system, /passed over these — never ask for them again: date\./);
+    assert.deepEqual(mtnSkipUnanswered({...mtnRecordAsk(s,'date'),date:'May'}).skipped, undefined, 'given on the 3rd turn: nothing skipped');
+    let d=mtnRecordAsk(mtnRecordAsk(mtnStart(),'destination'),'destination');
+    assert.deepEqual(mtnSkipUnanswered(d), d, 'the package is never let go');
+    assert.equal(mtnRecordAsk(s,'').lastAsk, '');
+    assert.equal(mtnParseAiReply('{"reply":"എത്ര പേരുണ്ട്?","asking":"Travellers"}').asking, 'travellers');
+    assert.equal(mtnParseAiReply('{"reply":"ok","asking":"passport"}').asking, '');
+  });
+  test('returning customer: welcomed back, current plan asked before the old details are used', ()=>{
+    assert.equal(mtnPreviousEnquiry({destination:'Kashmir',travel_date:'March',travellers:'2 adults',boarding_station:'Kozhikode'}), 'Kashmir · March · 2 adults');
+    assert.equal(mtnPreviousEnquiry(null), '');
+    const p=mtnBuildAiPrompt(mtnStart(),{text:'hi',first:true,previous:'Kashmir · March · 2 adults'}).system;
+    assert.match(p, /RETURNING CUSTOMER: they enquired before \(Kashmir · March · 2 adults\)[\s\S]*still looking at that trip or planning something new[\s\S]*Do not use or repeat the earlier details/);
+    assert.doesNotMatch(p, /THIS IS THE FIRST REPLY/);
+    assert.match(mtnBuildAiPrompt(mtnStart(),{text:'hi',first:true}).system, /THIS IS THE FIRST REPLY/);
+  });
+});
+
+test('worker: never insists — a detail asked twice is let go, a known one is not asked again, a returning customer is asked what they want now', async()=>{
+  const h=harness();
+  const env={DB:new D1Database(),NOCODB_BASE:'https://nc.test',GEMINI_API_KEY:'k'};
+  try{
+    const c=client({ta_table_ids:'{}'});
+    const phone='+919800000601',state={convId:'101',stage:'new',lead:{Name:'Rahul'}};
+    h.setAi({reply:'നമസ്കാരം! ഏത് package ആണ് നോക്കുന്നത്?',asking:'destination'});
+    await engineHandleMountaineers(env,c,9,state,phone,'hi','text');
+    h.setAi({reply:'Travel date ഏതാണ്?',asking:'date',package_id:'kmc_kashmir',destination:'Kashmir'});
+    await engineHandleMountaineers(env,c,9,state,phone,'kashmir group tour','text');
+    // The customer asks about the price instead of the date — answered, the date asked once more.
+    h.setAi({answer:'Double sharing ₹26,499 per person.',reply:'Travel date ഏതാണ്?',asking:'date'});
+    await engineHandleMountaineers(env,c,9,state,phone,'rate ethra','text');
+    // Passed over again: the date is let go — not in the prompt's missing list any more.
+    h.setAi({answer:'Food included ആണ്.',reply:'എത്ര പേരുണ്ട് trip-ൽ?',asking:'travellers'});
+    let r=await engineHandleMountaineers(env,c,9,state,phone,'food undo','text');
+    assert.match(h.prompts.at(-1), /Already asked twice — do NOT ask for these again[^\n]*date/);
+    h.setAi({reply:'Kids-ന്റെ age എത്രയാണ്?',asking:'kids_ages',adults:2,kids:1});
+    await engineHandleMountaineers(env,c,9,state,phone,'2 per, oru kutti','text');
+    assert.match(h.prompts.at(-1), /Still missing: travellers, boarding, sharing\.|passed over these — never ask for them again: date/);
+    assert.doesNotMatch(h.prompts.at(-1), /Still missing: date/);
+    // The AI asks again for something already given → the next detail is asked instead.
+    h.setAi({reply:'എത്ര പേരുണ്ട് trip-ൽ?',asking:'travellers'});
+    r=await engineHandleMountaineers(env,c,9,state,phone,'ok','text');
+    assert.equal(r.turn.text, 'Kids-ന്റെ age എത്രയാണ്?');
+
+    // Returning after a handover: welcomed back, asked what they want now.
+    const back={convId:'102',stage:'human_handover',lead:{Name:'Rahul',Handover:'Yes'},qualAnswers:{destination:'Kashmir',travel_date:'March',travellers:'2 adults'},
+      history:[{role:'user',content:'kashmir'},{role:'assistant',content:'Travel date ഏതാണ്?'}]};
+    h.setAi({reply:'Welcome back Rahul 😊 ഇപ്പോഴും Kashmir trip ആണോ നോക്കുന്നത്, അതോ പുതിയ plan ആണോ?'});
+    r=await engineHandleMountaineers(env,c,9,back,'+919800000602','hi','text');
+    assert.match(h.prompts.at(-1), /RETURNING CUSTOMER: they enquired before \(Kashmir · March · 2 adults\)/);
+    assert.equal(r.turn.qualAnswers.destination, 'Kashmir', 'the lead keeps its old answers');
+    const fresh={convId:'103',stage:'new',lead:{Name:'Nisha'},qualAnswers:{destination:'Kashmir'}};
+    h.setAi({reply:'നമസ്കാരം!'});
+    await engineHandleMountaineers(env,c,9,fresh,'+919800000603','hi','text');
+    assert.doesNotMatch(h.prompts.at(-1), /RETURNING CUSTOMER/, 'a first chat (no earlier replies) is not "welcome back"');
   }finally{ h.restore(); }
 });
 
