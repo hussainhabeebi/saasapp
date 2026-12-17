@@ -24,8 +24,9 @@
    really is. Built-in package knowledge (mountaineers-kb.js: KMC Kashmir 2027 and Kashmir – Agra –
    Delhi 2027) gives the AI fares, dates, child fares, route fares, inclusions and the rules, and
    the itinerary. Once everything is in: the final handover message, and the chat goes to the team
-   (Stage human_handover); the bot stays silent until the customer says hi again. Nothing is sent
-   unasked: the itinerary, the package PDF and photos / video go only when the customer asks.
+   (Stage human_handover); the bot stays silent until the customer says hi again. During the chat
+   nothing is sent unasked: the itinerary, the package PDF and photos / video go only when the
+   customer asks. The final handover message carries the client's itinerary (KMC's format).
 
    Without the AI (off, no key, an error) a short Malayalam script asks for the next detail.
 

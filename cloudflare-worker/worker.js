@@ -31463,16 +31463,20 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
     qualAnswers:{...(state.qualAnswers||{}),...mtnQualAnswers(st)},...(st.name&&!knownName?{leadFields:{Name:st.name}}:{})};
   // What the customer asked for (PDF, photos / video), sent before the next question.
   const sendMedia=async()=>{for(const item of [...docs,...media])await taSendPackageMediaItem(env,c,convId,{...item,caption:''}).catch(()=>false);};
-  // Everything in: the final handover message — the details recorded, rate and advance and the
-  // team's sign-off — then the team. No itinerary unless the customer asked for it (sent above).
+  // Everything in: the final handover message — the details recorded, rate and advance, the
+  // client's itinerary in Malayalam (the one thing sent unasked, here at the final step) and the
+  // team's sign-off — then the team. An itinerary asked for in this same message goes inside it,
+  // not twice.
   if(!mtnMissing(st,{knownName}).length){
     await mtnClear(env,clientId,phone);
-    const parts=mtnHandoverParts(st,{pkg,agency,text:kmc.handover,upgrades:kmc.upgrades});
-    const done=[...lead,...parts].join('\n\n');
+    const itinerary=askedItin||(pkg?await mtnItineraryMalayalam(env,c,clientId,pkg,itineraries):'');
+    const parts=mtnHandoverParts(st,{pkg,agency,itinerary,text:kmc.handover,upgrades:kmc.upgrades});
+    const before=mtnTurnMessages({answer:askedItin?'':lead.join('\n\n')});
+    const done=[...before,...parts].join('\n\n');
     return {turn:{...base,route:'human',next:'human_handover',preserveCrmStage:false,intent:'BOOKING',text:done,
       tripRequest:{complete:true,notes:mtnSummaryNotes({...st,name:st.name||knownName},{upgrades:kmc.upgrades})},
       deliver:async()=>{
-        for(const part of lead)await engineSendChatwootReply(env,c,clientId,convId,part);
+        for(const part of before)await engineSendChatwootReply(env,c,clientId,convId,part);
         await sendMedia();
         for(const part of parts)await engineSendChatwootReply(env,c,clientId,convId,part);
         await engineSendHandoverLabel(c,convId);

@@ -366,7 +366,7 @@ const MTN_DEFAULTS = {
     closing: 'ഇനിയുള്ള കാര്യങ്ങൾക്കായി {team} ടീം നിങ്ങളെ ബന്ധപ്പെടും.\n\nനിങ്ങളുടെ താൽപര്യത്തിന് നന്ദി!', signoff: 'Team {team}' },
 };
 
-test('Chat Style: Mountaineers — Malayalam, one message per reply, prompt greeting, client itineraries in Malayalam only when asked; previewed and saved', async ({ page }) => {
+test('Chat Style: Mountaineers — Malayalam, one message per reply, prompt greeting, client itineraries in Malayalam at the end; previewed and saved', async ({ page }) => {
   let saved = null;
   await page.route('**/*', async (route) => {
     const url = route.request().url();
@@ -393,8 +393,8 @@ test('Chat Style: Mountaineers — Malayalam, one message per reply, prompt gree
   await expect(page.locator('#mtnKb')).toBeChecked();
   await expect(page.locator('#mtnOpts')).toContainText('Kashmir – Agra – Delhi Group Tour 2027');
   await expect(page.locator('#flyPreview')).toContainText('💰 Package Rate: ₹25,499 / ഒരാൾക്ക്');
-  await expect(page.locator('#flyPreview')).not.toContainText('Full Itinerary');
-  await expect(page.locator('#mtnOpts')).toContainText('Nothing is sent unasked');
+  await expect(page.locator('#flyPreview')).toContainText('📋 യാത്രയുടെ വിശദമായ Full Itinerary താഴെ നൽകുന്നു.');
+  await expect(page.locator('#mtnOpts')).toContainText('During the chat nothing is sent unasked');
   // 📄 Itineraries: the client's own, sent in Malayalam — a box per KMC package, more rows for other packages.
   await expect(page.locator('#mtnOpts')).toContainText('always in Malayalam');
   await expect(page.locator('#mtnItins .mtnItinText')).toHaveCount(2);
