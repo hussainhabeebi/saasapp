@@ -2,13 +2,21 @@
    MOUNTAINEERS CHAT STYLE — a friendly person on WhatsApp, in Malayalam
    Flights → ⚙️ Travel Settings → 🧭 Chat Style → "Mountaineers". Optional and off by default.
 
-   No buttons, lists or menus. Every customer message gets ONE WhatsApp message back — exactly what
-   the CRM shows — with a short, relevant answer and at most one question. The first reply greets
+   No buttons, lists or menus. Every customer message gets one short WhatsApp message back — exactly
+   what the CRM shows — with at most one question. When the customer asks for something (the
+   itinerary, fares, a detail), the answer goes first as its own message and the next question
+   follows as a second message; an itinerary asked for is the client's own, sent as it is. The first reply greets
    with the greeting written in the agency's bot prompt (there is no built-in greeting while the
    AI works).
 
-   Malayalam first: replies are always in Malayalam (Malayalam script), also when the customer
-   writes Manglish or English; English only for names, prices and words with no natural Malayalam.
+   Language: short, simple Malayalam mixed with English (travel words, places, dates and prices in
+   English), never long Malayalam paragraphs; plain English whenever the Malayalam would not be
+   correct and natural. The client's itinerary is still sent in Malayalam.
+
+   A travel consultant, not a questionnaire: the customer's own question is answered first; the
+   details are gathered naturally, never asked again once given, and a detail the customer passes
+   over twice is not asked again (mtnSkipUnanswered). A returning customer is welcomed back and asked
+   what they are looking for now before the earlier enquiry is used.
 
    The conversation itself gathers the booking details — package / destination → travel date →
    how many people → children's ages → Kerala boarding station → room sharing → name (each only
@@ -58,6 +66,11 @@ export function mtnStart(){
 // train packages: pkg.mtn_boarding / pkg.mtn_sharing) — no boarding station for a Delhi-to-Delhi or
 // Srinagar-to-Srinagar trip.
 export function mtnMissing(st,{knownName=''}={}){
+  const skip=new Set(Array.isArray(st?.skipped)?st.skipped:[]);
+  return mtnMissingAll(st,{knownName}).filter(k=>!skip.has(k));
+}
+// Every detail still unknown, those the customer passed over included.
+function mtnMissingAll(st,{knownName=''}={}){
   const out=[];
   if(!st?.destination) out.push('destination');
   if(!st?.date) out.push('date');
@@ -68,6 +81,32 @@ export function mtnMissing(st,{knownName=''}={}){
   if(!st?.name && !clip(knownName,40)) out.push('name');
   return out;
 }
+// Not insisting: each detail the bot asks for is counted (mtnRecordAsk); one asked twice and still
+// not given is let go (mtnSkipUnanswered) — not asked again, and the team picks it up. The package
+// itself is never let go (the trip cannot be handed over without it).
+export const MTN_MAX_ASKS=2;
+export function mtnRecordAsk(st,step){
+  const s={...st,asks:{...(st?.asks||{})}};
+  if(step&&MTN_STEPS.includes(step)){s.asks[step]=(Number(s.asks[step])||0)+1;s.lastAsk=step;}
+  else s.lastAsk='';
+  return s;
+}
+export function mtnSkipUnanswered(st,{knownName=''}={}){
+  const k=st?.lastAsk;
+  if(!k||k==='destination'||(Number(st?.asks?.[k])||0)<MTN_MAX_ASKS||!mtnMissingAll(st,{knownName}).includes(k)) return st;
+  return {...st,skipped:[...new Set([...(st.skipped||[]),k])],lastAsk:''};
+}
+// Details asked for MTN_MAX_ASKS times already — the AI is told not to ask for them again.
+export function mtnAskedEnough(st,{knownName=''}={}){
+  const miss=mtnMissing(st,{knownName});
+  return Object.entries(st?.asks||{}).filter(([k,n])=>Number(n)>=MTN_MAX_ASKS&&miss.includes(k)&&k!=='destination').map(([k])=>k);
+}
+// The earlier enquiry of a returning customer (the lead's saved answers), for the welcome back.
+export function mtnPreviousEnquiry(qual){
+  const q=qual&&typeof qual==='object'?qual:{};
+  return [q.destination,q.travel_date,q.travellers].map(v=>clip(v,60)).filter(Boolean).join(' · ');
+}
+
 const ROUTE_LABEL={kerala:'Kerala-to-Kerala',delhi:'Delhi-to-Delhi',srinagar:'Srinagar-to-Srinagar'};
 export function mtnTravellersText(st){
   const a=Number(st?.adults)||0,k=Number(st?.kids)||0;
@@ -215,26 +254,64 @@ export function mtnCleanReply(input){
   return out;
 }
 
+// The answer to what the customer asked, sent before the question as its own WhatsApp message:
+// list markers kept (an answer may list dates or fares), headings and markdown bold dropped, and
+// no question in it — the question goes in the second message.
+export const MTN_ANSWER_MAX=1500;
+export function mtnCleanAnswer(input){
+  const raw=Array.isArray(input)?input.map(x=>String(x??'')).join('\n'):String(input??'');
+  const lines=raw.replace(/\r/g,'').split('\n')
+    .map(l=>l.replace(/^#+\s*/,'').replace(/\*{2}([^*\n]+?)\*{2}/g,'$1').trim())
+    .map(l=>(l.match(SENTENCE_RE)||[l]).map(x=>x.trim()).filter(sn=>sn&&!/\?/.test(sn)).join(' '))
+    .filter(Boolean);
+  let out=lines.join('\n').trim();
+  if(out.length>MTN_ANSWER_MAX) out=out.slice(0,MTN_ANSWER_MAX).replace(/\s+\S*$/,'')+'…';
+  return out;
+}
+// The customer asks for the itinerary / day-wise plan (English, Manglish, Malayalam; common typos).
+export function mtnWantsItinerary(text){
+  return /\b(?:it[ei]?n[ae]?r[ae]?r?[iy]e?s?|day[\s-]*(?:wise|by[\s-]*day)|full\s+plan|trip\s+plan|tour\s+plan|schedule|programme)\b|ഇറ്റിന|ഐറ്റിന|യാത്രാ\s*പ്ലാൻ|ദിവസവാര|ഷെഡ്യൂൾ/i.test(String(text||''));
+}
+// A long text in WhatsApp-sized pieces, cut at line breaks.
+export function mtnSplitWa(text,max=MTN_WA_MAX){
+  const parts=[];let cur='';
+  for(const line of String(text||'').split('\n')){
+    const next=cur?`${cur}\n${line}`:line;
+    if(next.length>max&&cur){parts.push(cur);cur=line.slice(0,max);}
+    else cur=next.slice(0,max);
+  }
+  if(cur.trim()) parts.push(cur);
+  return parts;
+}
+// The messages for one turn, in order: what the customer asked for (the client's itinerary when
+// they asked for it and the package has one, else the AI's answer), then the reply with the next
+// question. Empty parts are left out.
+export function mtnTurnMessages({itinerary='',answer='',reply=''}={}){
+  const it=String(itinerary||'').trim(), an=String(answer||'').trim(), re=String(reply||'').trim();
+  return [...(it?mtnSplitWa(it):an?[an]:[]),...(re?[re]:[])];
+}
+
 // ── Script (no AI): one Malayalam message ────────────────────────────────────
+// Short, simple Malayalam mixed with English, as people in Kerala text.
 const ASK_ML={
-  destination:'ഏത് സ്ഥലത്തേക്കാണ് യാത്ര പ്ലാൻ ചെയ്യുന്നത്?',
-  date:'എപ്പോഴാണ് പോകാൻ ഉദ്ദേശിക്കുന്നത്? ഡേറ്റ് ഫിക്സ് അല്ലെങ്കിൽ മാസം പറഞ്ഞാലും മതി.',
-  travellers:'എത്ര പേരാണ് യാത്രയിൽ ഉള്ളത്?',
-  kids_ages:'കുട്ടികളുടെ പ്രായം എത്രയാണ്?',
-  boarding:'കേരളത്തിലെ ഏത് റെയിൽവേ സ്റ്റേഷനിൽ നിന്നാണ് നിങ്ങൾക്ക് യാത്ര ആരംഭിക്കാൻ സൗകര്യം?',
-  sharing:'റൂം ഷെയറിംഗ് ഏതാണ് വേണ്ടത്?',
-  name:'നിങ്ങളുടെ പേര് ഒന്ന് പറയാമോ?',
+  destination:'ഏത് package ആണ് നോക്കുന്നത്?',
+  date:'Travel date ഏതാണ്? Month പറഞ്ഞാലും മതി.',
+  travellers:'എത്ര പേരുണ്ട് trip-ൽ?',
+  kids_ages:'Kids-ന്റെ age എത്രയാണ്?',
+  boarding:'Kerala-യിൽ ഏത് railway station-ൽ നിന്നാണ് കയറുന്നത്?',
+  sharing:'Room sharing ഏതാണ് വേണ്ടത്?',
+  name:'നിങ്ങളുടെ പേര് പറയാമോ?',
 };
 export function mtnAskNext(st,{knownName=''}={}){
   const next=mtnMissing(st,{knownName})[0];
-  if(next==='sharing') return `റൂം ഷെയറിംഗ് ഏതാണ് വേണ്ടത് — ${(st.sharingOptions||[]).join(' / ')}?`;
+  if(next==='sharing') return `Room sharing ഏതാണ് വേണ്ടത് — ${(st.sharingOptions||[]).join(' / ')}?`;
   return next?ASK_ML[next]:'';
 }
 export const MTN_HANDOVER_TEXT='ശരി 👍 ഞങ്ങളുടെ ടീം ഉടനെ നിങ്ങളെ ബന്ധപ്പെടും 🙏';
 // Only when the AI is unavailable — with the AI the greeting comes from the agency's prompt.
 export function mtnFallbackGreeting(agency,{name=''}={}){
   const n=firstName(name);
-  return `നമസ്കാരം${n?` ${n}`:''} 😊 ${agency||MTN_DEFAULT_NAME}-ലേക്ക് സ്വാഗതം!\n${ASK_ML.destination}`;
+  return `നമസ്കാരം${n?` ${n}`:''} 😊 Welcome to ${agency||MTN_DEFAULT_NAME}!\n${ASK_ML.destination}`;
 }
 // The final handover (KMC's format): every detail recorded, the package rate and booking advance
 // (only where known — never invented), the client's Malayalam itinerary inside the same message,
@@ -457,38 +534,51 @@ export function mtnTranslatePrompt(text){
     user:String(text||''),
   };
 }
-export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packages=[],packageKnowledge='',history=[],knownName='',today=new Date(),first=false}={}){
+export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packages=[],packageKnowledge='',history=[],knownName='',today=new Date(),first=false,previous=''}={}){
   const missing=mtnMissing(st,{knownName});
+  const enough=mtnAskedEnough(st,{knownName});
+  const skipped=(st?.skipped||[]).filter(Boolean);
   const have=mtnQualAnswers(st);
   const hist=(history||[]).slice(-12).map(h=>`${h?.role==='assistant'?'You':'Customer'}: ${clip(h?.content||h?.text,300)}`).join('\n');
   const system=[
     mainPrompt?`AGENCY INSTRUCTIONS (follow these first — tone, greeting, facts):\n${clip(mainPrompt,4000)}\n`:'',
     `You are a friendly travel consultant at ${agency||MTN_DEFAULT_NAME}, chatting with a customer on WhatsApp like a real person.`,
     '',
-    'LANGUAGE — Malayalam first:',
-    '- Always reply in Malayalam, written in Malayalam script — also when the customer writes in Manglish (Malayalam in English letters) or in English.',
-    '- Use English words only when really needed: place / package names, prices, dates, and words people normally say in English.',
-    '- This language rule overrides any language rule in the agency instructions or the package knowledge below. Suggested replies written there in English are said in Malayalam.',
+    'LANGUAGE — short, simple Malayalam mixed with English, the way people in Kerala text:',
+    '- Write short everyday Malayalam (Malayalam script) mixed with English words: package / place names, dates, prices and travel words (package, booking, train, flight, room sharing, itinerary, confirm, advance, details) stay in English.',
+    '- Never write long Malayalam paragraphs. At most one or two short Malayalam sentences per message; give details (fares, dates, inclusions, policies) as short English lines.',
+    '- Spelling and grammar must be correct and natural. If you are not sure a Malayalam sentence is correct and natural, write it in simple English instead — clear English is always better than wrong or unnatural Malayalam. If the customer writes in English, replying fully in English is fine.',
+    '- This language rule overrides any language rule in the agency instructions or the package knowledge below.',
     '',
-    'HOW TO REPLY:',
-    '- ONE short WhatsApp message: 1–3 short sentences (up to 4 when giving fares or a policy). It is sent exactly as you write it.',
-    '- Always reply to what the customer just said: answer their question first, from the facts given here only (never invent prices, dates or inclusions; if you do not know, say the team will confirm).',
-    '- Then ask exactly ONE relevant question to keep the chat going. Never two questions.',
+    'BE A TRAVEL CONSULTANT, NOT A QUESTIONNAIRE:',
+    '- First understand what the customer actually wants and help with exactly that. Answer every question fully and at once — never hold an answer back to collect details first, and never insist on details before helping.',
+    '- Gather the details naturally along the way, one at a time, only when it fits the conversation. There is no fixed sequence: follow the customer\'s lead and ask what is most relevant now.',
+    '- Never ask for anything the customer already told you — check "Already known" below AND the recent chat (an earlier message counts).',
+    '- If the customer skips or avoids a question, do not repeat it or push: keep helping with what they ask. The team can collect it later.',
+    '',
+    'HOW TO REPLY — answer first, then ask, as two WhatsApp messages:',
+    '- "answer": when the customer asks for something (a question, fares, dates, inclusions, a policy, details), give the answer here in full, from the facts given here only (never invent prices, dates or inclusions; if you do not know, say the team will confirm). It is sent first, as its own message, with NO question in it. Leave it empty when the customer only answered your question.',
+    '- "reply": 1–2 short sentences sent right after the answer as a second message — usually ONE relevant, natural question to keep the chat going. Never two questions. Do not repeat the answer here. When a question would feel pushy, "reply" may be a short friendly line or empty.',
+    '- "asking": which detail your "reply" asks for — destination, date, travellers, kids_ages, boarding, sharing or name — or empty when it asks none of them.',
     '',
     'UNDERSTAND LIKE A PERSON:',
     '- Read what the customer means, not just the words: use every clue — trip length ("11 days" = 10 nights), places, month, price, and the question you just asked. Short answers ("kashmir", "first one", "athu mathi", "same", "yes") answer your last question.',
     '- When you offered options and the customer repeats a word that fits one of them best, that is their choice: "kashmir" after "Kashmir Group Tour or Kashmir – Agra – Delhi?" means the Kashmir Group Tour; "agra" / "delhi" / "12 days" means Kashmir – Agra – Delhi. Take it and move on.',
-    '- Never ask the same question twice. If an answer is still a little unclear after you asked once, go with the most likely meaning, say it back in a few words (e.g. "ശരി, കാശ്മീർ ഗ്രൂപ്പ് ടൂർ 2027 👍") and ask the next thing — the customer will correct you if needed.',
+    '- Never ask the same question twice in a row. If an answer is still a little unclear after you asked once, go with the most likely meaning, say it back in a few words (e.g. "ശരി, കാശ്മീർ ഗ്രൂപ്പ് ടൂർ 2027 👍") and ask the next thing — the customer will correct you if needed.',
     '- Never offer two options that are the same trip; never apologise for not understanding.',
-    '- Warm and natural, like a person texting. At most one emoji. No bullet points, lists, headings, bold, menus, options or "choose / select / reply with a number".',
-    '- Do not send the full itinerary or day-wise plan — a line or two of highlights is fine; the client\'s full itinerary is sent at the end. Only use the CLIENT ITINERARY below for the day-wise plan; if there is none, say the team will share it.',
+    '- Warm, polite and natural, like a professional consultant texting. At most one emoji. No headings, bold, menus or "choose / select / reply with a number"; in "reply" no lists (short lines in "answer" are fine for fares or dates).',
+    '- ITINERARY: when the customer asks for the itinerary / day-wise plan, set "itinerary": true. If the package is known and a CLIENT ITINERARY is given below for it, it is sent for you word for word as the answer — leave "answer" empty, do not retype or summarise it, and just ask the next question in "reply". If there is none, "answer" says the team will share the day-wise plan. If the package is not known yet, ask which package in "reply". Never write out a day-wise plan yourself.',
     '- If the customer sincerely asks whether they are talking to a bot, do not deny being an assistant: say you are the agency\'s assistant and the team is here too.',
-    first
-      ?'- THIS IS THE FIRST REPLY: start with the greeting written in the agency instructions above (in Malayalam). If they give no greeting, greet warmly in one short Malayalam line. If the customer already asked something, answer it too.'
+    first&&previous
+      ?`- RETURNING CUSTOMER: they enquired before (${clip(previous,160)}). Welcome them back warmly in one short line (no full agency greeting), then — unless their message already says what they want — ask whether they are still looking at that trip or planning something new. Do not use or repeat the earlier details (date, travellers, station…) until the customer confirms them; ask only about what they want now. If they already asked something, answer it first.`
+      :first
+      ?'- THIS IS THE FIRST REPLY: start with the greeting written in the agency instructions above. If they give no greeting, greet warmly in one short line. If the customer already asked something, answer it too.'
       :'- Do not greet again or re-introduce the agency.',
     '',
-    'GOAL — through the conversation, find out whether the customer is really interested in a package and collect, one at a time, in this order: package / destination, departure date (a month is fine), number of travellers (adults and children), children\'s ages (when there are children), boarding station in Kerala (train packages starting in Kerala), room sharing (when the package has options), name.',
+    'GOAL — while helping, find out naturally whether the customer is really interested, and over the conversation learn (any order that fits, one at a time): package / destination, departure date (a month is fine), number of travellers (adults and children), children\'s ages (when there are children), boarding station in Kerala (train packages starting in Kerala), room sharing (when the package has options), name.',
     `Still missing: ${missing.length?missing.join(', '):'nothing'}.`,
+    enough.length?`Already asked twice — do NOT ask for these again (use them only if the customer gives them): ${enough.join(', ')}.`:'',
+    skipped.length?`The customer passed over these — never ask for them again: ${skipped.join(', ')}.`:'',
     st?.sharingOptions?.length?`Room-sharing options for this package: ${st.sharingOptions.join(', ')}.`:'',
     `Already known: ${Object.keys(have).length?JSON.stringify(have):'nothing yet'}.`,
     !st?.pkgId&&Number(st?.pkgAsks)>0?`You have already asked which package ${st.pkgAsks===1?'once':`${st.pkgAsks} times`} — do not ask again: choose the package the customer most likely means and set package_id.`:'',
@@ -500,7 +590,7 @@ export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packa
     kb?`Knowledge base:\n${clip(kb,6000)}`:'',
     '',
     'Answer with JSON only, no other text:',
-    '{"reply":"one WhatsApp message","destination":"","package_id":"","date":"","adults":0,"kids":0,"kids_ages":"","route":"","boarding_station":"","room_sharing":"","one_way_flight":"","train_upgrade":"","name":"","interest":"unknown","send_media":false,"handover":false}',
+    '{"answer":"","reply":"one question","asking":"","itinerary":false,"destination":"","package_id":"","date":"","adults":0,"kids":0,"kids_ages":"","route":"","boarding_station":"","room_sharing":"","one_way_flight":"","train_upgrade":"","name":"","interest":"unknown","send_media":false,"handover":false}',
     '- destination/date/adults/kids/kids_ages/boarding_station/room_sharing/name: only what THIS customer message gives (empty or 0 otherwise). date as the customer said it, e.g. "12 March" or "April". kids_ages like "4, 8". room_sharing one of the package\'s options.',
     '- package_id: the id of the package the customer means. Leave it (and destination) empty only when it is really open — e.g. a first "Kashmir" with no other clue, when two Kashmir packages fit: then ask which one, once. After you have asked, pick the most likely one.',
     '- train_upgrade: "delhi" when the customer chooses the 2nd AC upgrade up to Delhi (onward & return), "full" for the full round trip; empty otherwise.',
@@ -508,7 +598,7 @@ export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packa
     '- route: "kerala", "delhi" or "srinagar" when the customer says where the trip should start and end (Kerala-to-Kerala, Delhi-to-Delhi, Srinagar-to-Srinagar); empty otherwise.',
     '- interest: how interested the customer seems in booking — "high", "medium", "low" or "unknown".',
     '- send_media: true only when the customer asks for photos, pics or a video.',
-    '- handover: true when the customer clearly asks for a human / a call / to talk to someone, or the package knowledge says this request goes to the team at once (e.g. a refund / cancellation dispute). Then "reply" briefly says the team will help, with no question.',
+    '- handover: true when the customer clearly asks for a human / a call / to talk to someone, or the package knowledge says this request goes to the team at once (e.g. a refund / cancellation dispute). Then "reply" briefly says the team will help, with no question, and "answer" is empty.',
     '- In "reply", do NOT ask for a detail this message just gave you; ask for the next missing one (or, with nothing missing, a short closing line without a question).',
   ].filter(l=>l!=='').join('\n');
   const user=`${hist?`Recent chat:\n${hist}\n\n`:''}Customer: ${clip(text,1500)}`;
@@ -524,11 +614,14 @@ export function mtnParseAiReply(raw){
   }
   if(!o||typeof o!=='object') return null;
   const reply=mtnCleanReply(o.reply??o.messages??'');
-  if(!reply) return null;
+  let answer=mtnCleanAnswer(o.answer??'');
+  if(answer&&norm(answer)===norm(reply)) answer='';  // the answer repeated as the reply: once
+  if(!reply&&!answer) return null;
   const num=v=>{const n=Number(v);return Number.isFinite(n)&&n>0?Math.round(n):0;};
   const interest=MTN_INTEREST.includes(String(o.interest||'').toLowerCase())?String(o.interest).toLowerCase():'unknown';
   const route=String(o.route||'').trim().toLowerCase();
-  return {reply,destination:clip(o.destination,60),pkgId:clip(o.package_id,40),date:clip(o.date,40),
+  const asking=String(o.asking||'').trim().toLowerCase();
+  return {reply,answer,asking:MTN_STEPS.includes(asking)?asking:'',itinerary:o.itinerary===true,destination:clip(o.destination,60),pkgId:clip(o.package_id,40),date:clip(o.date,40),
     adults:num(o.adults),kids:num(o.kids),kidsAges:clip(o.kids_ages,60),route:MTN_ROUTES.includes(route)?route:'',
     boarding:clip(o.boarding_station,40),sharing:clip(o.room_sharing,20),flight:clip(o.one_way_flight,60),upgrade:upgradeKey(o.train_upgrade),name:clip(o.name,40),
     interest,sendMedia:o.send_media===true,handover:o.handover===true};
