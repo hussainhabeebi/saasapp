@@ -533,6 +533,25 @@ export function ltPortalRows(source,records,{today=new Date().toISOString().slic
 // customer who types gets exactly what a customer who taps gets.
 const VISA_ASK_RE=/\b(?:visas?|vısa|e-?visa)\b|വിസ|ویزا|تأشيرة|वीज़ा|वीसा/i;
 const VISA_STOP=new Set(['visa','visas','evisa','visit','visiting','tourist','tourism','price','prices','rate','rates','cost','fee','fees','charge','charges','how','much','what','which','the','for','and','with','need','needed','want','looking','details','detail','info','information','available','availability','please','pls','plz','can','you','get','give','send','tell','about','any','have','there','single','multiple','multi','entry','entries','days','day','month','months','year','new','apply','processing','time','required','documents','docs','from','to','in','is','are','do','does','my','me','i','a','an','of','on','it','its','we','our','your','kitna','ethra','evide','undo','und','venam','details?']);
+// Countries and cities customers ask visas for. A typed word only counts as "the visa they want"
+// when it names a catalogue visa or one of these places: "I need visa for my mother in law" is a
+// general visa question (every visa), never an unlisted "mother" / "law" visa.
+const VISA_PLACES=['UAE','Emirates','Dubai','Abu Dhabi','Sharjah','Ajman','Ras Al Khaimah','Fujairah','Saudi Arabia','KSA','Riyadh','Jeddah',
+  'Makkah','Mecca','Madinah','Medina','Umrah','Hajj','Oman','Muscat','Salalah','Qatar','Doha','Kuwait','Bahrain','Jordan','Amman','Egypt','Cairo',
+  'Iraq','Baghdad','Iran','Tehran','Lebanon','Beirut','Syria','Yemen','Turkey','Istanbul','Israel','Georgia','Tbilisi','Armenia','Yerevan',
+  'Azerbaijan','Baku','Kazakhstan','Almaty','Uzbekistan','Tashkent','Kyrgyzstan','Bishkek','Tajikistan','Turkmenistan','Russia','Moscow',
+  'Ukraine','Belarus','India','Pakistan','Bangladesh','Nepal','Bhutan','Sri Lanka','Lanka','Maldives','Afghanistan','China','Beijing','Shanghai',
+  'Hong Kong','Macau','Taiwan','Japan','Tokyo','Korea','Seoul','Mongolia','Thailand','Bangkok','Phuket','Malaysia','Kuala Lumpur','Singapore',
+  'Indonesia','Bali','Jakarta','Vietnam','Cambodia','Laos','Myanmar','Philippines','Manila','Brunei','Australia','Sydney','Melbourne',
+  'New Zealand','Zealand','Fiji','USA','America','American','Canada','Mexico','Brazil','Argentina','Chile','Peru','Colombia','Cuba',
+  'UK','Britain','British','England','London','Scotland','Ireland','Schengen','Europe','European','France','Paris','Germany','Italy','Spain',
+  'Portugal','Netherlands','Holland','Belgium','Switzerland','Austria','Greece','Poland','Czech','Hungary','Romania','Bulgaria','Croatia',
+  'Serbia','Albania','Sweden','Norway','Denmark','Finland','Iceland','Malta','Cyprus','Estonia','Latvia','Lithuania','Slovakia','Slovenia',
+  'Luxembourg','Montenegro','Macedonia','Bosnia','Moldova','Africa','Kenya','Tanzania','Zanzibar','Uganda','Rwanda','Ethiopia','Nigeria',
+  'Ghana','Morocco','Tunisia','Algeria','Libya','Sudan','Somalia','Djibouti','Mauritius','Seychelles','Madagascar','Zambia','Zimbabwe',
+  'Botswana','Namibia','Azerbaijan','Gulf','GCC','Mauritania','Senegal','Angola','Mozambique'];
+const VISA_PLACE_GENERIC=new Set(['abu','new','south','north','united','states','kingdom','arab','republic','al','ras','kuala','hong','sri']);
+const VISA_PLACE_WORDS=new Set(VISA_PLACES.flatMap(p=>p.toLowerCase().split(/\s+/)).filter(w=>w.length>=2&&!VISA_PLACE_GENERIC.has(w)));
 export function ltVisaAsk(text){
   const t=String(text||'').trim();
   if(!t||t.length>120)return false;
@@ -551,6 +570,12 @@ export function ltVisaMatchRows(rows, text){
   let out=list;
   if(stay)out=out.filter(r=>new RegExp(`\\b${stay}\\s*days?\\b`).test(hay(r)));
   const byWords=words.length?out.filter(r=>words.some(w=>hay(r).includes(w))):out;
-  if(words.length&&!byWords.length)return {rows:list,matched:false,words};
+  // Nothing in the catalogue fits: an unlisted visa only when a place was named ("Oman visa");
+  // other words ("I need visa for my mother in law") → a general visa question, every visa.
+  if(words.length&&!byWords.length){
+    const places=[...new Set(low.replace(/[^\p{L}\p{N}\s]/gu,' ').split(/\s+/).filter(w=>VISA_PLACE_WORDS.has(w)))];
+    if(places.length)return {rows:list,matched:false,words:places};
+    return {rows:stay&&out.length?out:list,matched:true,words:[]};
+  }
   return {rows:byWords.length?byWords:list,matched:byWords.length>0||!stay,words};
 }
