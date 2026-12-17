@@ -9,9 +9,10 @@
    with the greeting written in the agency's bot prompt (there is no built-in greeting while the
    AI works).
 
-   Language: short, simple Malayalam mixed with English (travel words, places, dates and prices in
-   English), never long Malayalam paragraphs; plain English whenever the Malayalam would not be
-   correct and natural. The client's itinerary is still sent in Malayalam.
+   Language: one language per chat (st.lang), set by the customer's first clear message — English,
+   or Malayalam (Malayalam script / Manglish) — and kept until the customer asks for the other one
+   (mtnChatLang). Malayalam is short and simple, mixed with English travel words, never long
+   paragraphs. The client's itinerary is still sent in Malayalam.
 
    A travel consultant, not a questionnaire: the customer's own question is answered first; the
    details are gathered naturally, never asked again once given, and a detail the customer passes
@@ -27,7 +28,8 @@
    the itinerary. Once everything is in: the final handover message, and the chat goes to the team
    (Stage human_handover); the bot stays silent until the customer says hi again. During the chat
    nothing is sent unasked: the itinerary, the package PDF and photos / video go only when the
-   customer asks. The final handover message carries the client's itinerary (KMC's format).
+   customer asks. The final handover message carries the client's itinerary (KMC's format) unless it
+   was already sent in the chat — every customer gets it once; asked again, it is sent again.
 
    Without the AI (off, no key, an error) a short Malayalam script asks for the next detail.
 
@@ -114,8 +116,17 @@ export function mtnReturning(last,{now=Date.now()}={}){
   if(days<0||days>MTN_RETURN_DAYS) return null;
   return {pkgId:clip(last.pkgId,40),name,days};
 }
+// After a handover the bot stays silent while the team has the chat — until the customer says hi
+// again, or the chat has been quiet for MTN_RETURN_DAYS: no message from the customer, the team or
+// the bot in that time (the newest known one counts). Nothing known → still silent.
+export function mtnHandoverExpired(times,{now=Date.now()}={}){
+  const ms=(times||[]).map(t=>Date.parse(t||'')).filter(Number.isFinite);
+  if(!ms.length) return false;
+  return now-Math.max(...ms)>=MTN_RETURN_DAYS*86400000;
+}
 // Without the AI: the two openings, in KMC's words.
-export function mtnReturningLine(prev){
+export function mtnReturningLine(prev,{lang='en'}={}){
+  if(lang==='ml') return `Hello! 😊 കുറച്ച് ദിവസം മുമ്പ്${prev?.name?` ${clip(prev.name,80)}`:' ഒരു travel package'}-നെ കുറിച്ച് നമ്മൾ സംസാരിച്ചിരുന്നു. അതേ package തന്നെയാണോ, അതോ another destination നോക്കുന്നുണ്ടോ?`;
   return 'Hello! 😊 We had a conversation a few days ago regarding one of our travel packages'
     +`${prev?.name?` — ${clip(prev.name,80)}`:''}. Are you still interested in the same package, or would you like to explore another destination?`;
 }
@@ -256,6 +267,18 @@ function pkgLine(p){
 
 // ── One reply ────────────────────────────────────────────────────────────────
 const SENTENCE_RE=/[^.!?…]+(?:[.!?…]+|$)/gu;
+// The prompt's language rules for the chat's language (one language for the whole chat).
+function mtnLanguageRules(lang){
+  const common='- Use this ONE language in every message — "answer" and "reply" alike — for the whole chat. Never switch, not even for one message, unless the customer asks for the other language. Suggested lines in the agency instructions or the package knowledge (and their greeting) are said in this language. This rule overrides any language rule written there.';
+  if(lang==='en') return ['LANGUAGE — English (the customer writes in English):',
+    '- Reply only in simple, clear, polite English. No Malayalam words or Malayalam script at all.',common];
+  const ml=['- Short, simple everyday Malayalam (Malayalam script) mixed with English words: package / place names, dates, prices and travel words (package, booking, train, flight, room sharing, itinerary, confirm, advance, details) stay in English.',
+    '- Never write long Malayalam paragraphs: one or two short Malayalam sentences per message; fares, dates and inclusions as short lines. Keep every sentence simple so its spelling and grammar are correct and natural — and keep the Malayalam: never send a whole message in English.'];
+  if(lang==='ml') return ['LANGUAGE — Malayalam (the customer writes in Malayalam / Manglish):',...ml,common];
+  return ['LANGUAGE — not clear yet (the customer has only greeted):',
+    '- Write in the language of the agency\'s greeting above; if there is none, in short, simple Malayalam mixed with English as below. Once the customer writes clearly in English or Malayalam, the chat continues in that language.',...ml,common];
+}
+
 // The AI's reply → one WhatsApp message: list markers, headings and bold dropped, blank-line
 // runs closed up, and only the first question kept (one question per reply).
 export function mtnCleanReply(input){
@@ -316,6 +339,43 @@ export function mtnTurnMessages({itinerary='',answer='',reply=''}={}){
 }
 
 // ── Script (no AI): one Malayalam message ────────────────────────────────────
+// ── One language per chat ──
+// The customer asks for a language: "reply in English", "english please", "malayalathil parayamo"…
+export function mtnLangRequest(text){
+  const t=String(text||'').toLowerCase();
+  if(/\b(?:in|reply in|talk in|speak in|chat in|use|only|switch to|change to)\s+english\b|\benglish\s*(?:please|pls|plz|il|ilu|mathi|venam|only)\b|^english\W*$|ഇംഗ്ലീഷ്/.test(t)) return 'en';
+  if(/\bmalayal[ae]?m?\w*|\bmalayalathil\b|മലയാള/.test(t)) return 'ml';
+  return '';
+}
+const MANGLISH=/\b(?:ethra|ethre|entha|enthu|enth|undo|undu|und|illa|venam|veno|vendi|aano|ano|aanu|anu|ayakk\w*|ayachu|tharam|tharumo|kittum\w*|parayam\w*|paranju|mathi|onnu|evide|eppo|eppol|engane|alle|aa+no|cheyy\w*|kond\w*|nokk\w*|kuttik\w*|kutti|per|vayas\w*|sheri|shari|okke|ningal\w*|njan|njangal\w*|ente|enik\w*|varum|pokan|povan|poya|paisa|rate\w*nu|aakum|akum|ariy\w*|kanum|kaanum|pattum|pattumo|cheyyamo|thanne|ithu|athu|athinu|ivide|avide)\b/;
+const ENGLISH_WORDS=/\b(?:give|send|show|tell|share|what|which|when|where|how|much|many|please|pls|want|need|looking|interested|available|we|my|me|you|your|is|are|the|for|and|can|could|would|should|do|does|any|about|thanks?|thank|hello|there|have|has|this|that|with|i'm|i am)\b/g;
+// The language a message is clearly written in: 'ml' (Malayalam script or Manglish), 'en', or ''
+// when it does not say ("hi", "ok", "Kashmir", "january", "12").
+export function mtnDetectLang(text){
+  const t=String(text||'');
+  const mal=(t.match(/[\u0D00-\u0D7F]/g)||[]).length, lat=(t.match(/[a-z]/gi)||[]).length;
+  if(mal>=2&&mal>=lat/3) return 'ml';
+  const low=t.toLowerCase();
+  if(MANGLISH.test(low)) return 'ml';
+  // Travel words (package, tour, adults, kids, price…) are said in Manglish too: only plain English
+  // words count.
+  if((low.match(ENGLISH_WORDS)||[]).length>=1) return 'en';
+  return '';
+}
+// The chat's language for this turn: a request wins; otherwise the language already set stays;
+// otherwise the first clear message sets it. '' while not known yet.
+export function mtnChatLang(st,text){
+  return mtnLangRequest(text)||(st?.lang==='en'||st?.lang==='ml'?st.lang:'')||mtnDetectLang(text);
+}
+const ASK_EN={
+  destination:'Which package are you looking for?',
+  date:'When would you like to travel? The month is fine.',
+  travellers:'How many people are travelling?',
+  kids_ages:'How old are the kids?',
+  boarding:'Which railway station in Kerala would you like to board from?',
+  sharing:'Which room sharing would you like?',
+  name:'May I have your name?',
+};
 // Short, simple Malayalam mixed with English, as people in Kerala text.
 const ASK_ML={
   destination:'ഏത് package ആണ് നോക്കുന്നത്?',
@@ -328,13 +388,23 @@ const ASK_ML={
 };
 export function mtnAskNext(st,{knownName=''}={}){
   const next=mtnMissing(st,{knownName})[0];
-  if(next==='sharing') return `Room sharing ഏതാണ് വേണ്ടത് — ${(st.sharingOptions||[]).join(' / ')}?`;
-  return next?ASK_ML[next]:'';
+  const en=st?.lang==='en';
+  if(next==='sharing') return en?`Which room sharing would you like — ${(st.sharingOptions||[]).join(' / ')}?`:`Room sharing ഏതാണ് വേണ്ടത് — ${(st.sharingOptions||[]).join(' / ')}?`;
+  return next?(en?ASK_EN:ASK_ML)[next]:'';
+}
+// The few fixed lines the bot says itself, in the chat's language.
+export function mtnLine(key,lang,v=''){
+  const en=lang==='en';
+  if(key==='ok') return en?'OK 👍':'ശരി 👍';
+  if(key==='picked') return en?`Great, ${v} 👍`:`ശരി, ${v} 👍`;
+  if(key==='handover') return en?'Sure 👍 Our team will contact you shortly 🙏':MTN_HANDOVER_TEXT;
+  return '';
 }
 export const MTN_HANDOVER_TEXT='ശരി 👍 ഞങ്ങളുടെ ടീം ഉടനെ നിങ്ങളെ ബന്ധപ്പെടും 🙏';
 // Only when the AI is unavailable — with the AI the greeting comes from the agency's prompt.
-export function mtnFallbackGreeting(agency,{name=''}={}){
+export function mtnFallbackGreeting(agency,{name='',lang='en'}={}){
   const n=firstName(name);
+  if(lang==='ml') return `നമസ്കാരം${n?` ${n}`:''} 😊 ${agency||MTN_DEFAULT_NAME}-ലേക്ക് സ്വാഗതം!\nഏത് destination / package ആണ് നോക്കുന്നത്?`;
   return `Welcome to ${agency||MTN_DEFAULT_NAME}${n?`, ${n}`:''}! 😊\nWhich destination or travel package are you looking for?`;
 }
 // The final handover (KMC's format): every detail recorded, the package rate and booking advance
@@ -379,15 +449,25 @@ export const MTN_HANDOVER_TEXT_DEFAULTS={
   closing:'ഇനിയുള്ള കാര്യങ്ങൾക്കായി {team} ടീം നിങ്ങളെ ബന്ധപ്പെടും.\n\nനിങ്ങളുടെ താൽപര്യത്തിന് നന്ദി!',
   signoff:'Team {team}',
 };
+// The same lines for a chat in English (used where the client has not changed that line in the CRM).
+export const MTN_HANDOVER_TEXT_EN={
+  opening:'Great! We have noted all your details.',
+  ages:'yrs',
+  upgrade_note:'extra / person (KMC will confirm availability)',
+  per_person:'/ person',
+  rate_flight:'The final amount will be shared after checking the flight fare and the train-fare deduction',
+  itinerary:'📋 The full itinerary is below.',
+  closing:'The {team} team will contact you for the next steps.\n\nThank you for your interest!',
+};
 // The 2nd AC upgrade fares per person (edited fares win over these).
 export function mtnUpgrades(fares){
   const o={};
   for(const [k,v] of Object.entries(MTN_UPGRADES)) o[k]={label:v.label,fare:Number(fares?.[k])>0?Number(fares[k]):v.fare};
   return o;
 }
-export function mtnHandoverParts(st,{pkg=null,agency='',itinerary='',text={},upgrades=null}={}){
+export function mtnHandoverParts(st,{pkg=null,agency='',itinerary='',text={},upgrades=null,lang=''}={}){
   const team=mtnTeamName(agency);
-  const t={...MTN_HANDOVER_TEXT_DEFAULTS};
+  const t={...MTN_HANDOVER_TEXT_DEFAULTS,...((lang||st?.lang)==='en'?MTN_HANDOVER_TEXT_EN:{})};
   for(const [k,v] of Object.entries(text||{})) if(Object.hasOwn(t,k)&&String(v||'').trim()) t[k]=String(v).replace(/\r/g,'').trim();
   const fill=v=>v.replace(/\{team\}/g,team);
   const up=mtnUpgrades(upgrades);
@@ -568,11 +648,7 @@ export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packa
     mainPrompt?`AGENCY INSTRUCTIONS (follow these first — tone, greeting, facts):\n${clip(mainPrompt,4000)}\n`:'',
     `You are a friendly travel consultant at ${agency||MTN_DEFAULT_NAME}, chatting with a customer on WhatsApp like a real person.`,
     '',
-    'LANGUAGE — short, simple Malayalam mixed with English, the way people in Kerala text:',
-    '- Write short everyday Malayalam (Malayalam script) mixed with English words: package / place names, dates, prices and travel words (package, booking, train, flight, room sharing, itinerary, confirm, advance, details) stay in English.',
-    '- Never write long Malayalam paragraphs. At most one or two short Malayalam sentences per message; give details (fares, dates, inclusions, policies) as short English lines.',
-    '- Spelling and grammar must be correct and natural. If you are not sure a Malayalam sentence is correct and natural, write it in simple English instead — clear English is always better than wrong or unnatural Malayalam. If the customer writes in English, replying fully in English is fine.',
-    '- This language rule overrides any language rule in the agency instructions or the package knowledge below.',
+    ...mtnLanguageRules(st?.lang),
     '',
     'BE A TRAVEL CONSULTANT, NOT A QUESTIONNAIRE:',
     '- First understand what the customer actually wants and help with exactly that. Answer every question fully and at once — never hold an answer back to collect details first, and never insist on details before helping.',
