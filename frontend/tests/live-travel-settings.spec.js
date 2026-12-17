@@ -394,6 +394,7 @@ test('Chat Style: Mountaineers — Malayalam, one message per reply, prompt gree
   await expect(page.locator('#mtnOpts')).toContainText('Kashmir – Agra – Delhi Group Tour 2027');
   await expect(page.locator('#flyPreview')).toContainText('💰 Package Rate: ₹25,499 / ഒരാൾക്ക്');
   await expect(page.locator('#flyPreview')).toContainText('📋 യാത്രയുടെ വിശദമായ Full Itinerary താഴെ നൽകുന്നു.');
+  await expect(page.locator('#mtnOpts')).toContainText('During the chat nothing is sent unasked');
   // 📄 Itineraries: the client's own, sent in Malayalam — a box per KMC package, more rows for other packages.
   await expect(page.locator('#mtnOpts')).toContainText('always in Malayalam');
   await expect(page.locator('#mtnItins .mtnItinText')).toHaveCount(2);

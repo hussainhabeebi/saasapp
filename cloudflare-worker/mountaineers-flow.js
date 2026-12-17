@@ -15,17 +15,19 @@
 
    A travel consultant, not a questionnaire: the customer's own question is answered first; the
    details are gathered naturally, never asked again once given, and a detail the customer passes
-   over twice is not asked again (mtnSkipUnanswered). A returning customer is welcomed back and asked
-   what they are looking for now before the earlier enquiry is used.
+   over twice is not asked again (mtnSkipUnanswered). A customer back within MTN_RETURN_DAYS (15)
+   whose last chat settled a package is asked whether they still want it or another destination;
+   anyone else starts as a new enquiry — old chat history is never carried into a new chat.
 
    The conversation itself gathers the booking details — package / destination → travel date →
    how many people → children's ages → Kerala boarding station → room sharing → name (each only
    when it applies; the name is skipped when we have it) — and reads how interested the customer
    really is. Built-in package knowledge (mountaineers-kb.js: KMC Kashmir 2027 and Kashmir – Agra –
    Delhi 2027) gives the AI fares, dates, child fares, route fares, inclusions and the rules, and
-   the itinerary sent at the end. Once everything is in: a wrap-up message, then the package's full itinerary (only
-   now, at the very end), and the chat goes to the team (Stage human_handover); the bot stays
-   silent until the customer says hi again. Photos / video go only when the customer asks.
+   the itinerary. Once everything is in: the final handover message, and the chat goes to the team
+   (Stage human_handover); the bot stays silent until the customer says hi again. During the chat
+   nothing is sent unasked: the itinerary, the package PDF and photos / video go only when the
+   customer asks. The final handover message carries the client's itinerary (KMC's format).
 
    Without the AI (off, no key, an error) a short Malayalam script asks for the next detail.
 
@@ -101,10 +103,21 @@ export function mtnAskedEnough(st,{knownName=''}={}){
   const miss=mtnMissing(st,{knownName});
   return Object.entries(st?.asks||{}).filter(([k,n])=>Number(n)>=MTN_MAX_ASKS&&miss.includes(k)&&k!=='destination').map(([k])=>k);
 }
-// The earlier enquiry of a returning customer (the lead's saved answers), for the welcome back.
-export function mtnPreviousEnquiry(qual){
-  const q=qual&&typeof qual==='object'?qual:{};
-  return [q.destination,q.travel_date,q.travellers].map(v=>clip(v,60)).filter(Boolean).join(' · ');
+// A customer back after a while: their last chat's package ({pkgId, name, at} — saved whenever a
+// chat settles one) counts only within MTN_RETURN_DAYS. null → a new enquiry.
+export const MTN_RETURN_DAYS=15;
+export function mtnReturning(last,{now=Date.now()}={}){
+  const at=Date.parse(last?.at||'');
+  const name=clip(last?.name,80);
+  if(!name||!Number.isFinite(at)) return null;
+  const days=Math.floor((now-at)/86400000);
+  if(days<0||days>MTN_RETURN_DAYS) return null;
+  return {pkgId:clip(last.pkgId,40),name,days};
+}
+// Without the AI: the two openings, in KMC's words.
+export function mtnReturningLine(prev){
+  return 'Hello! 😊 We had a conversation a few days ago regarding one of our travel packages'
+    +`${prev?.name?` — ${clip(prev.name,80)}`:''}. Are you still interested in the same package, or would you like to explore another destination?`;
 }
 
 const ROUTE_LABEL={kerala:'Kerala-to-Kerala',delhi:'Delhi-to-Delhi',srinagar:'Srinagar-to-Srinagar'};
@@ -221,6 +234,17 @@ export function mtnMediaItems(p){
   if(/^https:\/\//i.test(video)) items.push({kind:'video',url:video});
   return items;
 }
+// The package PDF (📦 Packages → pdf_url), only when the customer asks for it.
+export function mtnDocItems(p){
+  const url=String(p?.pdf_url||'').trim();
+  if(!/^https?:\/\//i.test(url)) return [];
+  const name=clip(p?.name,60).replace(/[^\p{L}\p{N} ._-]+/gu,'').trim()||'itinerary';
+  return [{kind:'pdf',url,filename:`${name}.pdf`}];
+}
+// The customer asks for a PDF / brochure / document.
+export function mtnWantsDoc(text){
+  return /\b(?:pdf|brochure|broch[ue]r|brocher|broucher|docs?|documents?|file)\b|ബ്രോഷർ|പിഡിഎഫ്|ഡോക്യുമെന്റ്/i.test(String(text||''));
+}
 export function mtnHasMedia(p){ return mtnMediaItems(p).length>0; }
 function pkgLine(p){
   const price=Number(p?.price_from??p?.price??p?.adult_price)||0;
@@ -311,7 +335,7 @@ export const MTN_HANDOVER_TEXT='ശരി 👍 ഞങ്ങളുടെ ടീ�
 // Only when the AI is unavailable — with the AI the greeting comes from the agency's prompt.
 export function mtnFallbackGreeting(agency,{name=''}={}){
   const n=firstName(name);
-  return `നമസ്കാരം${n?` ${n}`:''} 😊 Welcome to ${agency||MTN_DEFAULT_NAME}!\n${ASK_ML.destination}`;
+  return `Welcome to ${agency||MTN_DEFAULT_NAME}${n?`, ${n}`:''}! 😊\nWhich destination or travel package are you looking for?`;
 }
 // The final handover (KMC's format): every detail recorded, the package rate and booking advance
 // (only where known — never invented), the client's Malayalam itinerary inside the same message,
@@ -534,7 +558,7 @@ export function mtnTranslatePrompt(text){
     user:String(text||''),
   };
 }
-export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packages=[],packageKnowledge='',history=[],knownName='',today=new Date(),first=false,previous=''}={}){
+export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packages=[],packageKnowledge='',history=[],knownName='',today=new Date(),first=false,previous=null}={}){
   const missing=mtnMissing(st,{knownName});
   const enough=mtnAskedEnough(st,{knownName});
   const skipped=(st?.skipped||[]).filter(Boolean);
@@ -569,10 +593,10 @@ export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packa
     '- Warm, polite and natural, like a professional consultant texting. At most one emoji. No headings, bold, menus or "choose / select / reply with a number"; in "reply" no lists (short lines in "answer" are fine for fares or dates).',
     '- ITINERARY: when the customer asks for the itinerary / day-wise plan, set "itinerary": true. If the package is known and a CLIENT ITINERARY is given below for it, it is sent for you word for word as the answer — leave "answer" empty, do not retype or summarise it, and just ask the next question in "reply". If there is none, "answer" says the team will share the day-wise plan. If the package is not known yet, ask which package in "reply". Never write out a day-wise plan yourself.',
     '- If the customer sincerely asks whether they are talking to a bot, do not deny being an assistant: say you are the agency\'s assistant and the team is here too.',
-    first&&previous
-      ?`- RETURNING CUSTOMER: they enquired before (${clip(previous,160)}). Welcome them back warmly in one short line (no full agency greeting), then — unless their message already says what they want — ask whether they are still looking at that trip or planning something new. Do not use or repeat the earlier details (date, travellers, station…) until the customer confirms them; ask only about what they want now. If they already asked something, answer it first.`
+    first&&previous?.name
+      ?`- RETURNING CUSTOMER: ${previous.days<1?'earlier today':previous.days===1?'yesterday':`${previous.days} days ago`} they chatted with us about ${clip(previous.name,80)}${previous.pkgId?` (id ${clip(previous.pkgId,40)})`:''}. Unless their message already says what they want, politely ask — in the language style above — like: "Hello! We had a conversation ${previous.days<2?'recently':'a few days ago'} regarding ${clip(previous.name,80)}. Are you still interested in the same package, or would you like to explore another destination?" No full agency greeting. If they say yes / the same one, set package_id to that id. Do not assume or reuse any other earlier detail (date, travellers, station…) — ask again only what is needed. If they already asked something, answer it first.`
       :first
-      ?'- THIS IS THE FIRST REPLY: start with the greeting written in the agency instructions above. If they give no greeting, greet warmly in one short line. If the customer already asked something, answer it too.'
+      ?'- THIS IS THE FIRST REPLY — a new enquiry: start with the greeting written in the agency instructions above; if they give none, greet like "Welcome to '+clip(agency||MTN_DEFAULT_NAME,60)+'! 😊 Which destination or travel package are you looking for?". Treat it as a brand-new enquiry: do not assume anything from any earlier chat. If the customer already asked something, answer it too.'
       :'- Do not greet again or re-introduce the agency.',
     '',
     'GOAL — while helping, find out naturally whether the customer is really interested, and over the conversation learn (any order that fits, one at a time): package / destination, departure date (a month is fine), number of travellers (adults and children), children\'s ages (when there are children), boarding station in Kerala (train packages starting in Kerala), room sharing (when the package has options), name.',
@@ -590,7 +614,7 @@ export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packa
     kb?`Knowledge base:\n${clip(kb,6000)}`:'',
     '',
     'Answer with JSON only, no other text:',
-    '{"answer":"","reply":"one question","asking":"","itinerary":false,"destination":"","package_id":"","date":"","adults":0,"kids":0,"kids_ages":"","route":"","boarding_station":"","room_sharing":"","one_way_flight":"","train_upgrade":"","name":"","interest":"unknown","send_media":false,"handover":false}',
+    '{"answer":"","reply":"one question","asking":"","itinerary":false,"destination":"","package_id":"","date":"","adults":0,"kids":0,"kids_ages":"","route":"","boarding_station":"","room_sharing":"","one_way_flight":"","train_upgrade":"","name":"","interest":"unknown","send_media":false,"send_doc":false,"handover":false}',
     '- destination/date/adults/kids/kids_ages/boarding_station/room_sharing/name: only what THIS customer message gives (empty or 0 otherwise). date as the customer said it, e.g. "12 March" or "April". kids_ages like "4, 8". room_sharing one of the package\'s options.',
     '- package_id: the id of the package the customer means. Leave it (and destination) empty only when it is really open — e.g. a first "Kashmir" with no other clue, when two Kashmir packages fit: then ask which one, once. After you have asked, pick the most likely one.',
     '- train_upgrade: "delhi" when the customer chooses the 2nd AC upgrade up to Delhi (onward & return), "full" for the full round trip; empty otherwise.',
@@ -598,6 +622,7 @@ export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packa
     '- route: "kerala", "delhi" or "srinagar" when the customer says where the trip should start and end (Kerala-to-Kerala, Delhi-to-Delhi, Srinagar-to-Srinagar); empty otherwise.',
     '- interest: how interested the customer seems in booking — "high", "medium", "low" or "unknown".',
     '- send_media: true only when the customer asks for photos, pics or a video.',
+    '- send_doc: true only when the customer asks for the PDF / brochure / document. Never send anything the customer did not ask for.',
     '- handover: true when the customer clearly asks for a human / a call / to talk to someone, or the package knowledge says this request goes to the team at once (e.g. a refund / cancellation dispute). Then "reply" briefly says the team will help, with no question, and "answer" is empty.',
     '- In "reply", do NOT ask for a detail this message just gave you; ask for the next missing one (or, with nothing missing, a short closing line without a question).',
   ].filter(l=>l!=='').join('\n');
@@ -624,7 +649,7 @@ export function mtnParseAiReply(raw){
   return {reply,answer,asking:MTN_STEPS.includes(asking)?asking:'',itinerary:o.itinerary===true,destination:clip(o.destination,60),pkgId:clip(o.package_id,40),date:clip(o.date,40),
     adults:num(o.adults),kids:num(o.kids),kidsAges:clip(o.kids_ages,60),route:MTN_ROUTES.includes(route)?route:'',
     boarding:clip(o.boarding_station,40),sharing:clip(o.room_sharing,20),flight:clip(o.one_way_flight,60),upgrade:upgradeKey(o.train_upgrade),name:clip(o.name,40),
-    interest,sendMedia:o.send_media===true,handover:o.handover===true};
+    interest,sendMedia:o.send_media===true,sendDoc:o.send_doc===true,handover:o.handover===true};
 }
 // Customer asks for pictures / a video in plain words (Manglish too).
 export function mtnWantsMedia(text){
