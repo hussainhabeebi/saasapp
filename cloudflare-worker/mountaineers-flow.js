@@ -15,8 +15,9 @@
 
    A travel consultant, not a questionnaire: the customer's own question is answered first; the
    details are gathered naturally, never asked again once given, and a detail the customer passes
-   over twice is not asked again (mtnSkipUnanswered). A returning customer is welcomed back and asked
-   what they are looking for now before the earlier enquiry is used.
+   over twice is not asked again (mtnSkipUnanswered). A customer back within MTN_RETURN_DAYS (15)
+   whose last chat settled a package is asked whether they still want it or another destination;
+   anyone else starts as a new enquiry — old chat history is never carried into a new chat.
 
    The conversation itself gathers the booking details — package / destination → travel date →
    how many people → children's ages → Kerala boarding station → room sharing → name (each only
@@ -102,10 +103,21 @@ export function mtnAskedEnough(st,{knownName=''}={}){
   const miss=mtnMissing(st,{knownName});
   return Object.entries(st?.asks||{}).filter(([k,n])=>Number(n)>=MTN_MAX_ASKS&&miss.includes(k)&&k!=='destination').map(([k])=>k);
 }
-// The earlier enquiry of a returning customer (the lead's saved answers), for the welcome back.
-export function mtnPreviousEnquiry(qual){
-  const q=qual&&typeof qual==='object'?qual:{};
-  return [q.destination,q.travel_date,q.travellers].map(v=>clip(v,60)).filter(Boolean).join(' · ');
+// A customer back after a while: their last chat's package ({pkgId, name, at} — saved whenever a
+// chat settles one) counts only within MTN_RETURN_DAYS. null → a new enquiry.
+export const MTN_RETURN_DAYS=15;
+export function mtnReturning(last,{now=Date.now()}={}){
+  const at=Date.parse(last?.at||'');
+  const name=clip(last?.name,80);
+  if(!name||!Number.isFinite(at)) return null;
+  const days=Math.floor((now-at)/86400000);
+  if(days<0||days>MTN_RETURN_DAYS) return null;
+  return {pkgId:clip(last.pkgId,40),name,days};
+}
+// Without the AI: the two openings, in KMC's words.
+export function mtnReturningLine(prev){
+  return 'Hello! 😊 We had a conversation a few days ago regarding one of our travel packages'
+    +`${prev?.name?` — ${clip(prev.name,80)}`:''}. Are you still interested in the same package, or would you like to explore another destination?`;
 }
 
 const ROUTE_LABEL={kerala:'Kerala-to-Kerala',delhi:'Delhi-to-Delhi',srinagar:'Srinagar-to-Srinagar'};
@@ -323,7 +335,7 @@ export const MTN_HANDOVER_TEXT='ശരി 👍 ഞങ്ങളുടെ ടീ�
 // Only when the AI is unavailable — with the AI the greeting comes from the agency's prompt.
 export function mtnFallbackGreeting(agency,{name=''}={}){
   const n=firstName(name);
-  return `നമസ്കാരം${n?` ${n}`:''} 😊 Welcome to ${agency||MTN_DEFAULT_NAME}!\n${ASK_ML.destination}`;
+  return `Welcome to ${agency||MTN_DEFAULT_NAME}${n?`, ${n}`:''}! 😊\nWhich destination or travel package are you looking for?`;
 }
 // The final handover (KMC's format): every detail recorded, the package rate and booking advance
 // (only where known — never invented), the client's Malayalam itinerary inside the same message,
@@ -546,7 +558,7 @@ export function mtnTranslatePrompt(text){
     user:String(text||''),
   };
 }
-export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packages=[],packageKnowledge='',history=[],knownName='',today=new Date(),first=false,previous=''}={}){
+export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packages=[],packageKnowledge='',history=[],knownName='',today=new Date(),first=false,previous=null}={}){
   const missing=mtnMissing(st,{knownName});
   const enough=mtnAskedEnough(st,{knownName});
   const skipped=(st?.skipped||[]).filter(Boolean);
@@ -581,10 +593,10 @@ export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packa
     '- Warm, polite and natural, like a professional consultant texting. At most one emoji. No headings, bold, menus or "choose / select / reply with a number"; in "reply" no lists (short lines in "answer" are fine for fares or dates).',
     '- ITINERARY: when the customer asks for the itinerary / day-wise plan, set "itinerary": true. If the package is known and a CLIENT ITINERARY is given below for it, it is sent for you word for word as the answer — leave "answer" empty, do not retype or summarise it, and just ask the next question in "reply". If there is none, "answer" says the team will share the day-wise plan. If the package is not known yet, ask which package in "reply". Never write out a day-wise plan yourself.',
     '- If the customer sincerely asks whether they are talking to a bot, do not deny being an assistant: say you are the agency\'s assistant and the team is here too.',
-    first&&previous
-      ?`- RETURNING CUSTOMER: they enquired before (${clip(previous,160)}). Welcome them back warmly in one short line (no full agency greeting), then — unless their message already says what they want — ask whether they are still looking at that trip or planning something new. Do not use or repeat the earlier details (date, travellers, station…) until the customer confirms them; ask only about what they want now. If they already asked something, answer it first.`
+    first&&previous?.name
+      ?`- RETURNING CUSTOMER: ${previous.days<1?'earlier today':previous.days===1?'yesterday':`${previous.days} days ago`} they chatted with us about ${clip(previous.name,80)}${previous.pkgId?` (id ${clip(previous.pkgId,40)})`:''}. Unless their message already says what they want, politely ask — in the language style above — like: "Hello! We had a conversation ${previous.days<2?'recently':'a few days ago'} regarding ${clip(previous.name,80)}. Are you still interested in the same package, or would you like to explore another destination?" No full agency greeting. If they say yes / the same one, set package_id to that id. Do not assume or reuse any other earlier detail (date, travellers, station…) — ask again only what is needed. If they already asked something, answer it first.`
       :first
-      ?'- THIS IS THE FIRST REPLY: start with the greeting written in the agency instructions above. If they give no greeting, greet warmly in one short line. If the customer already asked something, answer it too.'
+      ?'- THIS IS THE FIRST REPLY — a new enquiry: start with the greeting written in the agency instructions above; if they give none, greet like "Welcome to '+clip(agency||MTN_DEFAULT_NAME,60)+'! 😊 Which destination or travel package are you looking for?". Treat it as a brand-new enquiry: do not assume anything from any earlier chat. If the customer already asked something, answer it too.'
       :'- Do not greet again or re-introduce the agency.',
     '',
     'GOAL — while helping, find out naturally whether the customer is really interested, and over the conversation learn (any order that fits, one at a time): package / destination, departure date (a month is fine), number of travellers (adults and children), children\'s ages (when there are children), boarding station in Kerala (train packages starting in Kerala), room sharing (when the package has options), name.',
