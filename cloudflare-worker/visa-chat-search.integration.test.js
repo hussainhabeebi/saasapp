@@ -147,6 +147,19 @@ test('Airindia chat style: catalogue questions get the catalogue, never "our tea
     assert.equal(sentNow.filter(b=>b.includes('AED 460')).length,1,'sent once');
     assert.equal(sentNow.at(-1),'Would you like to book this? 👇','the booking question comes last');
 
+    // A visa that isn't in the Visa Catalogue → "Our team will assist you soon" and the chat goes
+    // to the team — no "We don't have that listed" list.
+    {
+      const st2={convId:'62',stage:'new'},m=meta.length;
+      const h=await engineHandleAirIndia(env,c,7,st2,'+919778400002','','I need visa for my mother in law','text');
+      assert.equal(h.turn.text,'Our team will assist you soon 🙏');
+      assert.equal(h.turn.route,'human');
+      assert.equal(h.turn.next,'human_handover');
+      await h.turn.deliver();
+      assert.ok(!meta.slice(m).some(x=>x.interactive),'no list sent');
+      assert.ok(!chatwoot.some(b=>/have that listed/.test(b)));
+    }
+
     // A package named by its keywords → that package.
     r=await engineHandleAirIndia(env,c,7,state,phone,'','baku trip price?','text');
     assert.match(r.turn.text,/^🏝️ \*Baku 4N\/5D\*/,'one clear match opens the package itself');

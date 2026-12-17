@@ -111,6 +111,13 @@ export function airHandoverText(lang='en', custom=''){
   if(t) return t;
   return lang==='ml'?AIR_HANDOVER_TEXT_ML:AIR_HANDOVER_TEXT;
 }
+// A visa the agency hasn't listed in its Visa Catalogue: no "here's what we offer" list — the
+// chat goes straight to the team.
+export const AIR_VISA_UNLISTED_TEXT='Our team will assist you soon 🙏';
+export const AIR_VISA_UNLISTED_TEXT_ML='ഞങ്ങളുടെ ടീം ഉടൻ സഹായിക്കും 🙏';
+export function airVisaUnlistedText(lang='en'){
+  return lang==='ml'?AIR_VISA_UNLISTED_TEXT_ML:AIR_VISA_UNLISTED_TEXT;
+}
 export const AIR_RESUME_TEXT='Anything else? Tap *Menu* 👇';
 
 // ── Travel details ──────────────────────────────────────────────────────────
