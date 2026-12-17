@@ -57,7 +57,7 @@ import {tmLeadLevel,tmChannelPerms,tmApplyChannelPerms,tmLeadWriteRefusal,TM_ROL
 import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow,tfTemplateFlow,tfPackageInMessage,tfMatchTrigger,tfStart,tfAdvance,tfDirectAnswer,tfBuildAiPrompt,tfParseAiReply,tfApplyTurn,tfStepQuestion,tfStepLabel,tfQuestionRows,tfQualAnswers,tfIsContinue,tfIsCancel,tfWantsHuman} from './travel-flows.js';
 import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsrSettings,dsrNormalizeSettings,dsrSettingsPatch,dsrMatch,dsrMatchAll,dsrRotationKey,dsrPickRoundRobin,dsrDestinationLabel,dsrCustomerText,dsrChatButton,dsrStaffAlertParams,dsrStaffAlertText,dsrCustomerTemplateParams,dsrNoteText,dsrStaffLocations,dsrLocationAllowed} from './dest-staff-routing.js';
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
-import {MTN_STATE_TTL_MS,mtnIsStyle,mtnAgencyName,mtnStart,mtnMissing,mtnQualAnswers,mtnSummaryNotes,mtnPkgId,mtnMatchPackage,mtnMediaItems,mtnCleanReply,mtnAskNext,mtnFallbackGreeting,mtnReadPlain,mtnApply,mtnBuildAiPrompt,mtnParseAiReply,mtnWantsMedia,mtnWantsHuman,mtnIsRestart,mtnPackageKnowledge,MTN_HANDOVER_TEXT,mtnNormalizeItineraries,mtnItineraryFor,mtnIsMalayalam,mtnTranslatePrompt,MTN_ITIN_MAX,mtnClearPackage,mtnMergePackages,mtnFindPackage,mtnHandoverParts,mtnWantsItinerary,mtnTurnMessages,mtnCleanAnswer,mtnRecordAsk,mtnSkipUnanswered,mtnPreviousEnquiry,mtnNormalizeKmc,mtnKmcPackage,mtnKmcEditable,MTN_HANDOVER_TEXT_DEFAULTS,MTN_UPGRADES,MTN_KMC_MAX_PACKAGES,MTN_KMC_TEXT_MAX} from './mountaineers-flow.js';
+import {MTN_STATE_TTL_MS,mtnIsStyle,mtnAgencyName,mtnStart,mtnMissing,mtnQualAnswers,mtnSummaryNotes,mtnPkgId,mtnMatchPackage,mtnMediaItems,mtnCleanReply,mtnAskNext,mtnFallbackGreeting,mtnReadPlain,mtnApply,mtnBuildAiPrompt,mtnParseAiReply,mtnWantsMedia,mtnWantsHuman,mtnIsRestart,mtnPackageKnowledge,MTN_HANDOVER_TEXT,mtnNormalizeItineraries,mtnItineraryFor,mtnIsMalayalam,mtnTranslatePrompt,MTN_ITIN_MAX,mtnClearPackage,mtnMergePackages,mtnFindPackage,mtnHandoverParts,mtnWantsItinerary,mtnTurnMessages,mtnCleanAnswer,mtnRecordAsk,mtnSkipUnanswered,mtnPreviousEnquiry,mtnDocItems,mtnWantsDoc,mtnNormalizeKmc,mtnKmcPackage,mtnKmcEditable,MTN_HANDOVER_TEXT_DEFAULTS,MTN_UPGRADES,MTN_KMC_MAX_PACKAGES,MTN_KMC_TEXT_MAX} from './mountaineers-flow.js';
 import {MTN_KMC_PACKAGES,MTN_KMC_RULES} from './mountaineers-kb.js';
 import {B2B_STYLE,B2B_STATE_TTL_MS,b2bIsStyle,b2bAgencyName,b2bNormalizeConfig,b2bConfigForSave,b2bStart,b2bPrompt,b2bAdvance,b2bDone,b2bLeadFields,b2bQualAnswers,b2bSummaryNote,b2bWelcomeText,b2bDoneText,b2bHandoverText,b2bWantsHuman,b2bIsRestart,b2bBuildAiPrompt,b2bParseAiReply,b2bLooksLikeQuestion,B2B_MAX_RETRIES,B2B_MAX_QUESTIONS,B2B_MAX_OPTIONS,B2B_DEFAULTS} from './b2b-leads-flow.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
@@ -31453,18 +31453,21 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
   // next question as a second message. Anything else asked: the AI's answer first, then the question.
   const wantsItin=!!pkg&&(mtnWantsItinerary(text)||ai?.itinerary===true);
   const askedItin=wantsItin?await mtnItineraryMalayalam(env,c,clientId,pkg,itineraries):'';
-  const lead=mtnTurnMessages({itinerary:askedItin,answer:ai?.answer||''});
+  // The package PDF only when asked for — or for an itinerary asked when the package has no
+  // itinerary text (then the PDF is the answer).
+  const docs=pkg&&(mtnWantsDoc(text)||ai?.sendDoc||(wantsItin&&!askedItin))?mtnDocItems(pkg):[];
+  const lead=mtnTurnMessages({itinerary:askedItin,answer:wantsItin&&!askedItin&&docs.length?'':ai?.answer||''});
   // Photos / video only when the customer asks for them.
   const media=pkg&&(mtnWantsMedia(text)||ai?.sendMedia)?mtnMediaItems(pkg):[];
   const base={route:'travel_mountaineers',next:state.stage||'new',preserveCrmStage:true,lang,serviceCategory:'Package',historyUserText:text,
     qualAnswers:{...(state.qualAnswers||{}),...mtnQualAnswers(st)},...(st.name&&!knownName?{leadFields:{Name:st.name}}:{})};
-  const sendMedia=async()=>{for(const item of media)await taSendPackageMediaItem(env,c,convId,{...item,caption:''}).catch(()=>false);};
-  // Everything in: the final handover message — the details recorded, rate and advance, the
-  // client's itinerary in Malayalam (only now) and the team's sign-off — then the team.
+  // What the customer asked for (PDF, photos / video), sent before the next question.
+  const sendMedia=async()=>{for(const item of [...docs,...media])await taSendPackageMediaItem(env,c,convId,{...item,caption:''}).catch(()=>false);};
+  // Everything in: the final handover message — the details recorded, rate and advance and the
+  // team's sign-off — then the team. No itinerary unless the customer asked for it (sent above).
   if(!mtnMissing(st,{knownName}).length){
     await mtnClear(env,clientId,phone);
-    const itinerary=pkg?await mtnItineraryMalayalam(env,c,clientId,pkg,itineraries):'';
-    const parts=mtnHandoverParts(st,{pkg,agency,itinerary,text:kmc.handover,upgrades:kmc.upgrades});
+    const parts=mtnHandoverParts(st,{pkg,agency,text:kmc.handover,upgrades:kmc.upgrades});
     const done=[...lead,...parts].join('\n\n');
     return {turn:{...base,route:'human',next:'human_handover',preserveCrmStage:false,intent:'BOOKING',text:done,
       tripRequest:{complete:true,notes:mtnSummaryNotes({...st,name:st.name||knownName},{upgrades:kmc.upgrades})},
@@ -31480,9 +31483,14 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
   st=mtnRecordAsk(st,asking||(/\?/.test(reply)?mtnMissing(st,{knownName})[0]||'':''));
   await mtnSave(env,clientId,phone,st);
   // What was asked for first (its own message), then the reply with the next question.
-  const msgs=mtnTurnMessages({itinerary:askedItin,answer:ai?.answer||'',reply});
+  const msgs=[...lead,...(reply?[reply]:[])];
   return {turn:{...base,text:msgs.join('\n\n'),...(st.destination?{tripRequest:{complete:false}}:{}),
-    deliver:async()=>{for(const m of msgs)await engineSendChatwootReply(env,c,clientId,convId,m);await sendMedia();return null;}}};
+    deliver:async()=>{
+      for(const m of lead)await engineSendChatwootReply(env,c,clientId,convId,m);
+      await sendMedia();
+      if(reply)await engineSendChatwootReply(env,c,clientId,convId,reply);
+      return null;
+    }}};
 }
 
 // ── B2B Leads chat style (b2b-leads-flow.js): welcome → name → phone → city → the agency's tap

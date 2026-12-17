@@ -23,9 +23,9 @@
    when it applies; the name is skipped when we have it) — and reads how interested the customer
    really is. Built-in package knowledge (mountaineers-kb.js: KMC Kashmir 2027 and Kashmir – Agra –
    Delhi 2027) gives the AI fares, dates, child fares, route fares, inclusions and the rules, and
-   the itinerary sent at the end. Once everything is in: a wrap-up message, then the package's full itinerary (only
-   now, at the very end), and the chat goes to the team (Stage human_handover); the bot stays
-   silent until the customer says hi again. Photos / video go only when the customer asks.
+   the itinerary. Once everything is in: the final handover message, and the chat goes to the team
+   (Stage human_handover); the bot stays silent until the customer says hi again. Nothing is sent
+   unasked: the itinerary, the package PDF and photos / video go only when the customer asks.
 
    Without the AI (off, no key, an error) a short Malayalam script asks for the next detail.
 
@@ -220,6 +220,17 @@ export function mtnMediaItems(p){
   const video=String(p?.video_url||'').trim();
   if(/^https:\/\//i.test(video)) items.push({kind:'video',url:video});
   return items;
+}
+// The package PDF (📦 Packages → pdf_url), only when the customer asks for it.
+export function mtnDocItems(p){
+  const url=String(p?.pdf_url||'').trim();
+  if(!/^https?:\/\//i.test(url)) return [];
+  const name=clip(p?.name,60).replace(/[^\p{L}\p{N} ._-]+/gu,'').trim()||'itinerary';
+  return [{kind:'pdf',url,filename:`${name}.pdf`}];
+}
+// The customer asks for a PDF / brochure / document.
+export function mtnWantsDoc(text){
+  return /\b(?:pdf|brochure|broch[ue]r|brocher|broucher|docs?|documents?|file)\b|ബ്രോഷർ|പിഡിഎഫ്|ഡോക്യുമെന്റ്/i.test(String(text||''));
 }
 export function mtnHasMedia(p){ return mtnMediaItems(p).length>0; }
 function pkgLine(p){
@@ -590,7 +601,7 @@ export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packa
     kb?`Knowledge base:\n${clip(kb,6000)}`:'',
     '',
     'Answer with JSON only, no other text:',
-    '{"answer":"","reply":"one question","asking":"","itinerary":false,"destination":"","package_id":"","date":"","adults":0,"kids":0,"kids_ages":"","route":"","boarding_station":"","room_sharing":"","one_way_flight":"","train_upgrade":"","name":"","interest":"unknown","send_media":false,"handover":false}',
+    '{"answer":"","reply":"one question","asking":"","itinerary":false,"destination":"","package_id":"","date":"","adults":0,"kids":0,"kids_ages":"","route":"","boarding_station":"","room_sharing":"","one_way_flight":"","train_upgrade":"","name":"","interest":"unknown","send_media":false,"send_doc":false,"handover":false}',
     '- destination/date/adults/kids/kids_ages/boarding_station/room_sharing/name: only what THIS customer message gives (empty or 0 otherwise). date as the customer said it, e.g. "12 March" or "April". kids_ages like "4, 8". room_sharing one of the package\'s options.',
     '- package_id: the id of the package the customer means. Leave it (and destination) empty only when it is really open — e.g. a first "Kashmir" with no other clue, when two Kashmir packages fit: then ask which one, once. After you have asked, pick the most likely one.',
     '- train_upgrade: "delhi" when the customer chooses the 2nd AC upgrade up to Delhi (onward & return), "full" for the full round trip; empty otherwise.',
@@ -598,6 +609,7 @@ export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packa
     '- route: "kerala", "delhi" or "srinagar" when the customer says where the trip should start and end (Kerala-to-Kerala, Delhi-to-Delhi, Srinagar-to-Srinagar); empty otherwise.',
     '- interest: how interested the customer seems in booking — "high", "medium", "low" or "unknown".',
     '- send_media: true only when the customer asks for photos, pics or a video.',
+    '- send_doc: true only when the customer asks for the PDF / brochure / document. Never send anything the customer did not ask for.',
     '- handover: true when the customer clearly asks for a human / a call / to talk to someone, or the package knowledge says this request goes to the team at once (e.g. a refund / cancellation dispute). Then "reply" briefly says the team will help, with no question, and "answer" is empty.',
     '- In "reply", do NOT ask for a detail this message just gave you; ask for the next missing one (or, with nothing missing, a short closing line without a question).',
   ].filter(l=>l!=='').join('\n');
@@ -624,7 +636,7 @@ export function mtnParseAiReply(raw){
   return {reply,answer,asking:MTN_STEPS.includes(asking)?asking:'',itinerary:o.itinerary===true,destination:clip(o.destination,60),pkgId:clip(o.package_id,40),date:clip(o.date,40),
     adults:num(o.adults),kids:num(o.kids),kidsAges:clip(o.kids_ages,60),route:MTN_ROUTES.includes(route)?route:'',
     boarding:clip(o.boarding_station,40),sharing:clip(o.room_sharing,20),flight:clip(o.one_way_flight,60),upgrade:upgradeKey(o.train_upgrade),name:clip(o.name,40),
-    interest,sendMedia:o.send_media===true,handover:o.handover===true};
+    interest,sendMedia:o.send_media===true,sendDoc:o.send_doc===true,handover:o.handover===true};
 }
 // Customer asks for pictures / a video in plain words (Manglish too).
 export function mtnWantsMedia(text){

@@ -12,13 +12,13 @@ import { mtnIsStyle, mtnStart, mtnMissing, mtnCleanReply, mtnMatchPackage, mtnMe
   mtnNightsSaid, mtnClearPackage, mtnMergePackages, mtnFindPackage, mtnHandoverParts, mtnPackageRate, mtnTeamName, MTN_WA_MAX, MTN_UPGRADES, mtnSummaryNotes,
   mtnNormalizeKmc, mtnKmcPackage, mtnKmcEditable, MTN_HANDOVER_TEXT_DEFAULTS,
   mtnWantsItinerary, mtnCleanAnswer, mtnTurnMessages, mtnSplitWa, MTN_ANSWER_MAX,
-  mtnRecordAsk, mtnSkipUnanswered, mtnAskedEnough, mtnPreviousEnquiry } from './mountaineers-flow.js';
+  mtnRecordAsk, mtnSkipUnanswered, mtnAskedEnough, mtnPreviousEnquiry, mtnDocItems, mtnWantsDoc } from './mountaineers-flow.js';
 import { MTN_KMC_PACKAGES, MTN_KMC_RULES } from './mountaineers-kb.js';
 
 const PKGS=[
   {Id:1,name:'Manali Snow Trip',destination:'Manali',nights:4,price:14999,currency:'INR',image_url:'https://img.test/m1.jpg',image_url_2:'https://img.test/m2.jpg',video_url:'https://img.test/m.mp4',
     itinerary:'Day 1: Arrive Manali\nDay 2: Solang valley'},
-  {Id:2,name:'Spiti Valley Expedition',destination:'Spiti',nights:7,price:24999,currency:'INR'},
+  {Id:2,name:'Spiti Valley Expedition',destination:'Spiti',nights:7,price:24999,currency:'INR',pdf_url:'https://img.test/spiti.pdf'},
   {Id:3,name:'Kedarkantha Winter Trek',destination:'Uttarakhand',nights:5,image_url:'https://img.test/k.jpg'},
 ];
 const ML=/[\u0D00-\u0D7F]/;
@@ -128,6 +128,7 @@ function harness(){
     if(u.includes('generativelanguage.googleapis.com')&&String(opts.body||'').includes('Translate this travel itinerary into Malayalam')){translations.push(String(opts.body||''));return Response.json({candidates:[{content:{parts:[{text:translation||''}]}}]});}
     if(u.includes('generativelanguage.googleapis.com')){prompts.push(String(opts.body||''));return Response.json({candidates:[{content:{parts:[{text:typeof ai==='string'?ai:JSON.stringify(ai)}]}}]});}
     if(u.startsWith('https://nc.test/'))return Response.json({list:u.includes('tblItin')?[]:u.includes('tblPkgK')?KASHMIR_DUP:PKGS});
+    if(u.startsWith('https://img.test/')&&u.endsWith('.pdf'))return new Response(new Blob([new TextEncoder().encode('%PDF-1.4\n'+'x'.repeat(2000))],{type:'application/pdf'}));
     if(u.startsWith('https://img.test/'))return new Response(new Blob([new Uint8Array(2048)],{type:u.endsWith('.mp4')?'video/mp4':'image/jpeg'}));
     if(u.startsWith('https://cw.test/')){
       const b=opts.body;
@@ -143,7 +144,7 @@ const client=(o={})=>({Id:9,industry:'travel',client_name:'Kerala Mountaineering
   main_prompt:'Greeting: നമസ്കാരം! കേരള മൗണ്ടനീയറിംഗ് ക്ലബ്ബിലേക്ക് സ്വാഗതം 🏔️',
   ta_table_ids:JSON.stringify({packages:'tblPkg',itineraries:'tblItin'}),chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',...o});
 
-test('worker: prompt greeting, one WhatsApp message per reply (= CRM text), photos only on ask, client itinerary in Malayalam at the end', async()=>{
+test('worker: prompt greeting, one WhatsApp message per reply (= CRM text), photos only on ask, no itinerary unasked at the end', async()=>{
   const h=harness();
   const env={DB:new D1Database(),NOCODB_BASE:'https://nc.test',GEMINI_API_KEY:'k'};
   try{
@@ -182,8 +183,8 @@ test('worker: prompt greeting, one WhatsApp message per reply (= CRM text), phot
     assert.equal(h.sent.filter(x=>x.text).length, 1);
     assert.deepEqual(h.sent.filter(x=>x.media).map(x=>x.media), ['image/jpeg','image/jpeg','video/mp4']);
 
-    // Last detail in: one wrap-up message, then the client's itinerary (typed in English → sent in
-    // Malayalam), then the team. NocoDB's own itinerary for the package is never used.
+    // Last detail in: the final handover message, then the team — no itinerary, the customer did
+    // not ask for one.
     h.sent.length=0;
     h.setAi({reply:'4 പേർ, സൂപ്പർ!',adults:4});
     h.setTranslation('*ദിവസം 1 – മണാലിയിൽ എത്തുന്നു*\nദിവസം 2 – സോളാങ് വാലി');
@@ -199,13 +200,11 @@ test('worker: prompt greeting, one WhatsApp message per reply (= CRM text), phot
       '🌴 Manali Snow Trip','',
       '📅 Travel Date: January','👥 Adults: 4','',
       '💰 Package Rate: ₹14,999 / ഒരാൾക്ക്','',
-      '📋 യാത്രയുടെ വിശദമായ Full Itinerary താഴെ നൽകുന്നു.','',
-      '*ദിവസം 1 – മണാലിയിൽ എത്തുന്നു*','ദിവസം 2 – സോളാങ് വാലി','',
       'ഇനിയുള്ള കാര്യങ്ങൾക്കായി KMC ടീം നിങ്ങളെ ബന്ധപ്പെടും.','','നിങ്ങളുടെ താൽപര്യത്തിന് നന്ദി!','','Team KMC'].join('\n'),
-      'details, rate, the itinerary in Malayalam inside the same message, sign-off — no advance for an agency package');
-    assert.equal(h.translations.length, 1, 'the English itinerary was translated');
-    assert.match(h.translations[0], /Day 2 – Solang valley/);
-    assert.doesNotMatch(texts.join('\n'), /Arrive Manali|Solang valley/);
+      'details, rate, sign-off — no itinerary unasked, no advance for an agency package');
+    assert.equal(h.translations.length, 0, 'nothing translated: no itinerary was asked for');
+    assert.doesNotMatch(texts.join('\n'), /Itinerary|ദിവസം|Arrive Manali/);
+    assert.ok(!h.sent.some(x=>x.media), 'no PDF or photos unasked');
     assert.ok(h.sent.at(-1).labels, 'handover label last');
 
     // With the team now: silent, until the customer says hi again (prompt greeting again).
@@ -297,7 +296,7 @@ describe('KMC package knowledge', ()=>{
 });
 
 const KMC_ITIN_ML='*ദിവസം 1 – കേരളത്തിൽ നിന്ന് യാത്ര*\nട്രെയിനിൽ ഡൽഹിയിലേക്ക്.\n*ദിവസം 7 – ഗുൽമർഗ്*\nഗൊണ്ടോള റൈഡ്.';
-test('worker: KMC knowledge in the prompt, details through the chat, the client\'s Malayalam itinerary at the end', async()=>{
+test('worker: KMC knowledge in the prompt, details through the chat, the itinerary asked with the last detail goes first, then the handover', async()=>{
   const h=harness();
   const env={DB:new D1Database(),NOCODB_BASE:'https://nc.test',GEMINI_API_KEY:'k'};
   try{
@@ -327,40 +326,39 @@ test('worker: KMC knowledge in the prompt, details through the chat, the client\
     r=await engineHandleMountaineers(env,c,9,state,phone,'thrissur','text');
     assert.notEqual(r.turn.route, 'human');
     h.sent.length=0;
-    h.setAi({reply:'Triple sharing ok 👍',room_sharing:'Triple'});
-    r=await engineHandleMountaineers(env,c,9,state,phone,'triple','text');
+    h.setAi({reply:'Triple sharing ok 👍',room_sharing:'Triple',itinerary:true});
+    r=await engineHandleMountaineers(env,c,9,state,phone,'triple, itinerary koode ayakkamo','text');
     assert.equal(r.turn.route, 'human');
     assert.match(r.turn.tripRequest.notes, /Children's ages: 7\nBoarding station: Thrissur\nRoom sharing: Triple/);
     await r.turn.deliver();
     const texts=h.sent.filter(x=>x.text).map(x=>x.text);
-    assert.equal(texts.length, 1);
-    assert.equal(texts[0], [
+    assert.equal(texts.length, 2, 'asked for: the itinerary, then the handover');
+    assert.equal(texts[0], `*കാശ്മീർ ഗ്രൂപ്പ് ടൂർ*\n\n${KMC_ITIN_ML}`, 'the client\'s title and itinerary exactly as typed (already Malayalam)');
+    assert.equal(texts[1], [
       'ശരി! നിങ്ങളുടെ എല്ലാ വിവരങ്ങളും ഞങ്ങൾ രേഖപ്പെടുത്തിയിട്ടുണ്ട്.','',
       '🌴 Kashmir Group Tour 2027','',
       '📍 Departure: Thrissur','📅 Travel Date: 18 March','👥 Adults: 2','🧒 Children: 1 (7 വയസ്സ്)','🛏️ Room Preference: Triple Sharing','',
       '💰 Package Rate: ₹25,499 / ഒരാൾക്ക്','','💳 Booking Advance: ₹2,000','',
-      '📋 യാത്രയുടെ വിശദമായ Full Itinerary താഴെ നൽകുന്നു.','',
-      `*കാശ്മീർ ഗ്രൂപ്പ് ടൂർ*\n\n${KMC_ITIN_ML}`,'',
       'ഇനിയുള്ള കാര്യങ്ങൾക്കായി KMC ടീം നിങ്ങളെ ബന്ധപ്പെടും.','','നിങ്ങളുടെ താൽപര്യത്തിന് നന്ദി!','','Team KMC'].join('\n'),
-      'KMC\'s format: the client\'s title and itinerary exactly as typed (already Malayalam), inside the message');
+      'KMC\'s format, the itinerary not repeated in it');
     assert.equal(h.translations.length, 0, 'nothing to translate');
     assert.ok(h.sent.at(-1).labels);
   }finally{ h.restore(); }
 });
 
-test('worker: no client itinerary → none is sent (no built-in or NocoDB one); no Malayalam translation → none either', async()=>{
+test('worker: itinerary / PDF only when asked; no client itinerary → none (no built-in or NocoDB one); no Malayalam translation → none either', async()=>{
   const h=harness();
   const env={DB:new D1Database(),NOCODB_BASE:'https://nc.test',GEMINI_API_KEY:'k'};
-  const finish=async(c,phone)=>{
+  const finish=async(c,phone,ask='')=>{
     const state={convId:'95',stage:'new',lead:{Name:'Akshay'}};
     h.setAi({reply:'സൂപ്പർ!',package_id:'1',destination:'Manali',date:'January',adults:2});
-    const r=await engineHandleMountaineers(env,c,9,state,phone,'manali jan 2 per','text');
+    const r=await engineHandleMountaineers(env,c,9,state,phone,`manali jan 2 per${ask}`,'text');
     assert.equal(r.turn.route, 'human');
     h.sent.length=0; await r.turn.deliver();
     return {r,texts:h.sent.filter(x=>x.text).map(x=>x.text)};
   };
   try{
-    let {r,texts}=await finish(client(),'+919800000301');
+    let {r,texts}=await finish(client(),'+919800000301',', itinerary ayakkamo');
     assert.equal(texts.length, 1, 'only the handover — Manali\'s NocoDB itinerary is not used');
     assert.doesNotMatch(r.turn.text, /Itinerary|Day 1/, 'and it does not promise one');
     assert.match(r.turn.text, /Team KMC$/);
@@ -368,7 +366,7 @@ test('worker: no client itinerary → none is sent (no built-in or NocoDB one); 
 
     // An English itinerary the AI could not turn into Malayalam is not sent in English.
     h.setTranslation('Day 1 – Arrive Manali');
-    ({r,texts}=await finish(client({lt_mtn_itineraries:[{name:'manali snow trip',text:'Day 1 – Arrive Manali (v2)'}]}),'+919800000302'));
+    ({r,texts}=await finish(client({lt_mtn_itineraries:[{name:'manali snow trip',text:'Day 1 – Arrive Manali (v2)'}]}),'+919800000302',', itinerary venam'));
     assert.equal(h.translations.length, 1);
     assert.equal(texts.length, 1);
     assert.doesNotMatch(texts.join('\n'), /Arrive Manali/);
@@ -377,8 +375,41 @@ test('worker: no client itinerary → none is sent (no built-in or NocoDB one); 
     const {ltTravelSettingsSave}=await import('./worker.js');
     await ltTravelSettingsSave(env,9,{lt_mtn_itineraries:[{name:'Manali Snow Trip',text:'ദിവസം 1 – മണാലി'}]});
     ({texts}=await finish(client(),'+919800000303'));
-    assert.equal(texts.length, 1);
-    assert.match(texts[0], /Full Itinerary താഴെ നൽകുന്നു\.\n\nദിവസം 1 – മണാലി\n\nഇനിയുള്ള/);
+    assert.equal(texts.length, 1, 'not asked: not sent');
+    assert.doesNotMatch(texts[0], /ദിവസം 1 – മണാലി|Itinerary/);
+    ({texts}=await finish(client(),'+919800000304',', itinerary ayakkamo'));
+    assert.deepEqual(texts.slice(0,1), ['ദിവസം 1 – മണാലി'], 'asked: sent first, then the handover');
+    assert.equal(texts.length, 2);
+    assert.doesNotMatch(texts[1], /ദിവസം 1 – മണാലി|Itinerary/);
+  }finally{ h.restore(); }
+});
+
+test('worker: the package PDF only when the customer asks for it — and for an itinerary when there is no itinerary text', async()=>{
+  const h=harness();
+  const env={DB:new D1Database(),NOCODB_BASE:'https://nc.test',GEMINI_API_KEY:'k'};
+  try{
+    const c=client(),phone='+919800000701',state={convId:'110',stage:'new',lead:{Name:'Akshay'}};
+    assert.deepEqual(mtnDocItems(PKGS[1]), [{kind:'pdf',url:'https://img.test/spiti.pdf',filename:'Spiti Valley Expedition.pdf'}]);
+    assert.deepEqual(mtnDocItems(PKGS[0]), []);
+    for(const t of ['pdf ayakkamo','brochure undo','send the document','ബ്രോഷർ']) assert.ok(mtnWantsDoc(t), t);
+    for(const t of ['spiti','price ethra','2 per']) assert.ok(!mtnWantsDoc(t), t);
+    h.setAi({reply:'നമസ്കാരം!'});
+    await engineHandleMountaineers(env,c,9,state,phone,'hi','text');
+    h.sent.length=0;
+    h.setAi({answer:'Spiti 7N/8D ₹24,999 മുതൽ.',reply:'Travel date ഏതാണ്?',package_id:'2',destination:'Spiti'});
+    let r=await engineHandleMountaineers(env,c,9,state,phone,'spiti trip price','text');
+    await r.turn.deliver();
+    assert.ok(!h.sent.some(x=>x.media), 'not asked: no PDF');
+    h.sent.length=0;
+    h.setAi({answer:'ഇതാ PDF 👇',reply:'Travel date ഏതാണ്?'});
+    r=await engineHandleMountaineers(env,c,9,state,phone,'pdf ayakkamo','text');
+    await r.turn.deliver();
+    assert.deepEqual(h.sent.map(x=>x.text||x.media), ['ഇതാ PDF 👇','application/pdf','Travel date ഏതാണ്?'], 'answer, the PDF, then the question');
+    h.sent.length=0;
+    h.setAi({answer:'Day-wise plan team share ചെയ്യും.',reply:'Travel date ഏതാണ്?',itinerary:true});
+    r=await engineHandleMountaineers(env,c,9,state,phone,'itinerary venam','text');
+    await r.turn.deliver();
+    assert.deepEqual(h.sent.map(x=>x.text||x.media), ['application/pdf','Travel date ഏതാണ്?'], 'no itinerary text: the PDF is the answer');
   }finally{ h.restore(); }
 });
 
