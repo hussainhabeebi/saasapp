@@ -125,6 +125,8 @@
     const opts=enabled
       ?[['enroll', 'Start V3 sequence'], ['pause', 'Pause…'], ['resume', 'Resume'], ['skip_next', 'Skip next step'], ['send_now', 'Send next step now…'], ['stop', 'Stop for good…']]
       :[['__off', 'Turn on Follow-up V3…']];
+    // 🧩 Campaign builder (campaign-builder-ui.js): put the selected leads into a hand-built campaign.
+    if(enabled && window.CampaignBuilderUI) opts.push(['__campaign', 'Add to campaign…']);
     if(cfg.setReminder) opts.push(['reminder', 'Set reminder date…']);
     return `<select class="form-input fb-menu" aria-label="Follow-up actions for the selected leads" style="max-width:190px"
       onchange="const v=this.value;this.value='';if(v)FollowupBulk.fromMenu(v)"><option value="">Follow-up…</option>${opts.map(([v, t])=>`<option value="${v}">${t}</option>`).join('')}</select>`;
@@ -132,6 +134,7 @@
   let menuIds=()=>[];
   function fromMenu(v){
     if(v==='__off'){ cfg.openSettings?.(); return; }
+    if(v==='__campaign'){ const ids=menuIds(); if(!ids.length) return; window.CampaignBuilderUI?.enrollLeads(cfg.workerBase, cfg.token(), ids); return; }
     start(v, menuIds());
   }
 
