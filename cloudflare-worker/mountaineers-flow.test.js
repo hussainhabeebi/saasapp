@@ -6,7 +6,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { engineHandleMountaineers, ltTravelSettingsNormalize } from './worker.js';
-import { mtnIsStyle, mtnStart, mtnMissing, mtnCleanReply, mtnMatchPackage, mtnMediaItems, mtnReadPlain, mtnApply, mtnQualAnswers,
+import { mtnLooksLikeItinerary, mtnItinAlreadySent, mtnIsStyle, mtnStart, mtnMissing, mtnCleanReply, mtnMatchPackage, mtnMediaItems, mtnReadPlain, mtnApply, mtnQualAnswers,
   mtnBuildAiPrompt, mtnParseAiReply, mtnFallbackGreeting, mtnDoneText, mtnAskNext, mtnWantsMedia, mtnWantsHuman, mtnIsRestart, mtnPackageKnowledge, MTN_HANDOVER_TEXT,
   mtnNormalizeItineraries, mtnItineraryFor, mtnIsMalayalam, mtnTranslatePrompt, MTN_ITIN_MAX,
   mtnNightsSaid, mtnClearPackage, mtnMergePackages, mtnFindPackage, mtnHandoverParts, mtnPackageRate, mtnTeamName, MTN_WA_MAX, MTN_UPGRADES, mtnSummaryNotes,
@@ -888,6 +888,37 @@ test('worker: every customer gets the itinerary once — on ask (again on every 
     assert.equal(texts.length, 1);
     assert.match(texts[0], /💰 Package Rate: ₹25,499/, 'the quotation is in the final message');
     assert.doesNotMatch(texts[0], /Full Itinerary|ദിവസം 7 – ഗുൽമർഗ്/, 'already sent: not repeated at the end');
+  }finally{ h.restore(); }
+});
+
+test('itinerary already in the chat: a day-by-day plan, its opening line, or the sent flag', ()=>{
+  assert.equal(mtnLooksLikeItinerary('ദിവസം 1 – യാത്ര\nദിവസം 2 – ശ്രീനഗർ\nദിവസം 3 – ഗുൽമർഗ്'), true);
+  assert.equal(mtnLooksLikeItinerary('Day 1: Kochi\nDay 2: Delhi\nDay 3: Srinagar'), true);
+  assert.equal(mtnLooksLikeItinerary('Travel date ഏതാണ്? Day 1 of March?'), false);
+  assert.equal(mtnItinAlreadySent({sent:true}), true);
+  assert.equal(mtnItinAlreadySent({history:[{role:'user',content:'Day 1 Day 2 Day 3'}]}), false, 'the customer\'s own words don\'t count');
+  assert.equal(mtnItinAlreadySent({history:[{role:'assistant',content:'[itinerary sent]\nTravel date?'}]}), true);
+  assert.equal(mtnItinAlreadySent({itinerary:'Kashmir Group Tour 2027 – full plan\nDay 1…',history:[{role:'assistant',content:'Here it is: Kashmir Group Tour 2027 – full plan'}]}), true);
+  assert.equal(mtnItinAlreadySent({itinerary:'Kashmir Group Tour 2027 – full plan',history:[{role:'assistant',content:'Travel date ഏതാണ്?'}]}), false);
+});
+
+test('worker: an itinerary already in the chat (sent before the chat restarted, or by the team) is not sent again at the end', async()=>{
+  const h=harness();
+  const env={DB:new D1Database(),NOCODB_BASE:'https://nc.test',GEMINI_API_KEY:'k'};
+  try{
+    const c=client({ta_table_ids:'{}',lt_mtn_itineraries:[{key:'kmc_kashmir',title:'കാശ്മീർ ഗ്രൂപ്പ് ടൂർ 2027',text:KMC_ITIN_ML}]});
+    const phone='+919800001002',state={convId:'141',stage:'new',lead:{Name:'Sana'},
+      activeHistory:[{role:'user',content:'itinerary?'},{role:'assistant',content:`*കാശ്മീർ ഗ്രൂപ്പ് ടൂർ 2027*\n\n${KMC_ITIN_ML}`}]};
+    const run=async(text,ai)=>{h.setAi(ai);h.sent.length=0;const r=await engineHandleMountaineers(env,c,9,state,phone,text,'text');await r.turn.deliver();return {r,texts:h.sent.filter(x=>x.text).map(x=>x.text)};};
+    await run('hi',{reply:'നമസ്കാരം!'});
+    await run('kashmir group tour',{reply:'Travel date ഏതാണ്?',package_id:'kmc_kashmir',destination:'Kashmir'});
+    await run('march 18',{reply:'എത്ര പേരുണ്ട്?',date:'18 March'});
+    await run('2 per',{reply:'Kerala-യിൽ ഏത് station?',adults:2});
+    await run('thrissur',{reply:'Room sharing?',boarding_station:'Thrissur'});
+    const {r,texts}=await run('triple',{reply:'👍',room_sharing:'Triple'});
+    assert.equal(r.turn.route, 'human');
+    assert.match(texts.join('\n'), /💰 Package Rate/);
+    assert.doesNotMatch(texts.join('\n'), /Full Itinerary|ദിവസം 7 – ഗുൽമർഗ്/, 'already in the chat: not repeated at the end');
   }finally{ h.restore(); }
 });
 

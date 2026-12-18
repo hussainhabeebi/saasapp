@@ -33,7 +33,7 @@
    POST /travel-acc/chat-tx/approve {id, kind, trip_id, amount, method, date, ref, supplier_id, product}
    POST /travel-acc/chat-tx/reject {id, reason} ── */
 import {J,m2,day,todayIso,addDays,tfOn,tfRoleFor,tfCan,tfCanMap,tfSettings,tfLoadSettings,tfEnsureSchema,tfSnapFromTrip,tfUpsertSnaps,tfLoad,
-  tfTripSummary,tfSummaries,tfSupplierLedger,tfCustomerKey,tfCustomerStatement,tfReport,tfExceptions,tfMonthChecklist,tfReminderStage,tfReadyToClose,tfCancelled,tfDate,
+  tfTripSummary,tfSummaries,tfSupplierLedger,tfCustomerKey,tfCustomerStatement,tfReport,tfExceptions,tfMonthChecklist,tfReminderStage,tfAdvanceReminderStage,tfReadyToClose,tfCancelled,tfDate,
   TF_COA,TF_TAX_PRESETS,TF_CURRENCIES,TF_METHODS,TF_PRODUCTS,TF_CREDIT,TF_EXPENSE_CATS} from './travel-accounts.js';
 import {tfWallet,tfPlanFor,tfAgentCreditCheck,tfProReport,TF_PRO_REPORTS,tfPlanReminders,tfOwnerSummary} from './travel-accounts-pro.js';
 import {tfProRoutes,tfPayWebhook,tfPayLink} from './travel-accounts-pro-routes.js';
@@ -444,7 +444,7 @@ export async function handleTravelAccounts(request,env,deps){
     }
 
     if(path==='/travel-acc/reminders' && method==='GET'){
-      const data=await load(); return json({rows:await reminderQueue(env,cid,data,settings,today), text:settings.reminders.text, agency:c.client_name||c.business_name||'', currency});
+      const data=await load(); return json({rows:await reminderQueue(env,cid,data,settings,today), text:settings.reminders.text, after_text:settings.reminders.after_text, agency:c.client_name||c.business_name||'', currency});
     }
     if(path==='/travel-acc/reminders/mark' && method==='POST'){
       need('receipts'); const stage=clip(body.stage,10);
@@ -626,14 +626,18 @@ async function accountsFor(env,cid){
 
 /* ── balance reminders: who is due a reminder today, and what was already sent ── */
 async function reminderQueue(env,cid,data,settings,today){
-  if(!settings.reminders.on) return [];
+  const before=settings.reminders.on, after=settings.reminders.after_days>0;
+  if(!before&&!after) return [];
   const S=tfSummaries(data,settings);
   const sent=new Map((((await env.DB.prepare(`SELECT trip_id, stage, status, at FROM tf_reminders WHERE client_id=?`).bind(cid).all()).results)||[]).map(r=>[`${r.trip_id}:${r.stage}`,r]));
   const out=[];
   for(const t of data.trips){
-    const s=S.get(Number(t.trip_id)), st=tfReminderStage(t,s,settings,today); if(!st) continue;
-    const log=sent.get(`${t.trip_id}:${st.stage}`);
-    out.push({trip_id:t.trip_id, name:t.name, phone:t.phone, package:t.package, depart_date:t.depart_date, balance:s.balance, stage:st.stage, days_left:st.days_left, status:log?.status||'to_send', at:log?.at||''});
+    const s=S.get(Number(t.trip_id)), row=(st,log)=>({trip_id:t.trip_id, name:t.name, phone:t.phone, package:t.package, depart_date:t.depart_date, balance:s.balance, stage:st.stage, days_left:st.days_left, after:!!st.after, status:log?.status||'to_send', at:log?.at||''});
+    // Days before travel first; the after-advance reminder only on a day that one isn't going out.
+    const st=before?tfReminderStage(t,s,settings,today):null, log=st&&sent.get(`${t.trip_id}:${st.stage}`);
+    if(st) out.push(row(st,log));
+    const st2=after?tfAdvanceReminderStage(t,s,data.money,settings,today):null;
+    if(st2&&(!st||(log&&log.status==='sent'&&String(log.at).slice(0,10)!==today))) out.push(row(st2,sent.get(`${t.trip_id}:${st2.stage}`)));
   }
   return out.sort((a,b)=>a.days_left-b.days_left);
 }
@@ -680,8 +684,8 @@ export async function tfRunDaily(env,c,cid,{waSend,nccLatest}={}){
     const msg=r.template?{messaging_product:'whatsapp',to,type:'template',template:{name:r.template,language:{code:r.language||'en'},components:params.length?[{type:'body',parameters:params}]:[]}}:{messaging_product:'whatsapp',to,type:'text',text:{body:text}};
     return waSend(env,c,cid,msg);
   };
-  /* 1. balance reminders (30 / 14 / 7 days before travel by default) */
-  if(settings.reminders.on){
+  /* 1. balance reminders (30 / 14 / 7 days before travel by default, and every N days after an advance) */
+  if(settings.reminders.on||settings.reminders.after_days>0){
     for(const r of await reminderQueue(env,cid,data,settings,today)){
       if(r.status!=='to_send') continue;
       const claim=await env.DB.prepare(`INSERT OR IGNORE INTO tf_reminders (client_id, trip_id, stage, status, at) VALUES (?,?,?,'queued',?)`).bind(cid,r.trip_id,r.stage,nowIso()).run();
@@ -689,7 +693,7 @@ export async function tfRunDaily(env,c,cid,{waSend,nccLatest}={}){
       const vars={name:r.name, package:r.package, date:r.depart_date, balance:money(r.balance), days:r.days_left, agency};
       const to=phone(r.phone);
       if(waSend&&to){
-        try{ await send(to,fill(settings.reminders.text,vars),vars); await env.DB.prepare(`UPDATE tf_reminders SET status='sent', detail='WhatsApp (automatic)', at=? WHERE client_id=? AND trip_id=? AND stage=?`).bind(nowIso(),cid,r.trip_id,r.stage).run(); out.reminders_sent++; continue; }
+        try{ await send(to,fill(r.after?settings.reminders.after_text:settings.reminders.text,vars),vars); await env.DB.prepare(`UPDATE tf_reminders SET status='sent', detail='WhatsApp (automatic)', at=? WHERE client_id=? AND trip_id=? AND stage=?`).bind(nowIso(),cid,r.trip_id,r.stage).run(); out.reminders_sent++; continue; }
         catch(e){ await env.DB.prepare(`UPDATE tf_reminders SET status='queued', detail=? WHERE client_id=? AND trip_id=? AND stage=?`).bind(('Could not send: '+String(e.message||e)).slice(0,200),cid,r.trip_id,r.stage).run(); }
       }
       out.reminders_queued++;

@@ -1449,7 +1449,7 @@ function tsCalHTML(list){
    account as clients.travel_followup_auto (JSON). Off until an admin turns it on. ── */
 const TS_FUA_DEFAULT={enabled:false, after_days:2, max_followups:3, statuses:['quote_sent','follow_up_pending','not_reachable'],
   message:'Hi {name}, just checking in on your {destination} trip enquiry. Would you like us to go ahead, or change anything in the plan?',
-  template:'', template_lang:'en', reply_stage:'auto', lost_after:true};
+  template:'', template_lang:'en', reply_stage:'auto', lost_after:true, move_on_reply:true};
 function tsFuaCfg(){
   let v={}; try{ const raw=clientRecord?.travel_followup_auto; v=typeof raw==='string'?JSON.parse(raw||'{}'):(raw||{}); }catch(e){}
   return {...TS_FUA_DEFAULT, ...(v&&typeof v==='object'?v:{})};
@@ -1476,6 +1476,7 @@ function tsOpenFuaSettings(){
         <label><b style="font-size:12.5px">Language</b><input class="form-input" id="fuaLang" value="${esc(c.template_lang)}" style="width:80px"></label></div>
       <label><b style="font-size:12.5px">When the customer replies, move to</b>
         <select class="form-input" id="fuaReply"><option value="auto"${c.reply_stage==='auto'?' selected':''}>The usual next step (Quote sent → Negotiating, Not reachable → First call done…)</option>${open.map(([k,l,i])=>`<option value="${k}"${c.reply_stage===k?' selected':''}>${i} ${esc(l)}</option>`).join('')}</select></label>
+      <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="fuaMove" ${c.move_on_reply!==false?'checked':''}> Move the enquiry on whenever the customer replies (Not reachable, Quote sent, Follow up pending), even before an auto message</label>
       <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="fuaLost" ${c.lost_after!==false?'checked':''}> Mark Lost when the last message gets no reply</label>
       <div class="tse-err" id="fuaErr"></div>
     </div>
@@ -1485,7 +1486,7 @@ function tsOpenFuaSettings(){
 async function tsSaveFua(){
   const v={enabled:!!$id('fuaOn')?.checked, after_days:Math.min(30,Math.max(1,Number($id('fuaDays').value)||2)), max_followups:Math.min(10,Math.max(1,Number($id('fuaMax').value)||3)),
     statuses:[...document.querySelectorAll('#modalTsFua .fuaSt:checked')].map(x=>x.value), message:String($id('fuaMsg').value||'').trim().slice(0,1000),
-    template:String($id('fuaTpl').value||'').trim().slice(0,120), template_lang:String($id('fuaLang').value||'en').trim().slice(0,10)||'en', reply_stage:$id('fuaReply').value||'auto', lost_after:!!$id('fuaLost')?.checked};
+    template:String($id('fuaTpl').value||'').trim().slice(0,120), template_lang:String($id('fuaLang').value||'en').trim().slice(0,10)||'en', reply_stage:$id('fuaReply').value||'auto', lost_after:!!$id('fuaLost')?.checked, move_on_reply:!!$id('fuaMove')?.checked};
   const err=$id('fuaErr');
   if(v.enabled&&!v.statuses.length){ err.textContent='Pick at least one stage.'; return; }
   if(v.enabled&&!v.template){ err.textContent='Give the name of an approved WhatsApp template — without one, WhatsApp blocks messages sent more than 24 hours after the customer last wrote.'; return; }

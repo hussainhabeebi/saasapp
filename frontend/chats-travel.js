@@ -826,6 +826,7 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
     const fmtD=x=>isDay(x)?short(x):'';
     const trips=d.trips.slice(0,5).map(t=>{
       const c=t.currency||cur, open=accForm===String(t.trip_id), canPay=d.can.receipts&&!t.cancelled&&!t.closed&&(t.balance>0||!(t.value>0));
+      const canInv=d.can.sale_lines&&!t.cancelled&&!t.packages_pro&&t.value>0;
       const rc=t.receipts.slice(0,4).map(r=>`<div class="tv-rc${r.status==='posted'?'':' x'}"><span>${e(r.no)} · ${e(fmtD(r.date)||r.date)} · ${e(r.method)}${r.status==='pending'?' · waiting for approval':''}</span>
           <span class="num"><b style="color:var(--ink)">${r.kind==='refund'?'−':''}${e(money(r.amount,c))}</b>${r.status==='posted'&&r.kind==='receipt'?` <a data-c="acc-rc" data-trip="${t.trip_id}" data-rc="${r.id}" title="Put this receipt in the reply">🧾</a>`:''}</span></div>`).join('');
       return `<div class="tv-acc-t" data-trip="${t.trip_id}"><div class="r"><b>${e(t.package||'Trip')}</b><span>${e(fmtD(t.depart_date))}</span></div>
@@ -834,7 +835,7 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
         ${t.value>0?`<div class="tv-bar"><i style="width:${Math.min(100,Math.round(t.paid/t.value*100))}%"></i></div>`:''}
         ${t.from_quote?`<div class="tv-acc-n" title="${t.paid>0?'The paid amount is the one typed on the trip':''}">From the quote · not in the books yet</div>`:''}
         ${rc}
-        <div class="acts">${canPay&&!open?`<a data-c="acc-pay" data-trip="${t.trip_id}">＋ Payment</a>`:''}<a data-c="acc-open" data-trip="${t.trip_id}">Open in accounts</a>${t.packages_pro?`<span style="color:var(--muted)">${e(t.packages_pro.ref)}</span>`:''}</div>
+        <div class="acts">${canPay&&!open?`<a data-c="acc-pay" data-trip="${t.trip_id}">＋ Payment</a>`:''}${canInv?`<a data-c="acc-inv" data-trip="${t.trip_id}" title="Send the invoice link to the customer on WhatsApp">🧾 ${t.invoice_no?'Invoice '+e(t.invoice_no):'Invoice'}</a>`:''}<a data-c="acc-open" data-trip="${t.trip_id}">Open in accounts</a>${t.packages_pro?`<span style="color:var(--muted)">${e(t.packages_pro.ref)}</span>`:''}</div>
         ${open?accForm2(t,d):''}</div>`;
     }).join('');
     return head+`<div class="tv-acc-tot"><div><span>Package value</span><b>${e(money(T.value,cur))}</b></div><div><span>Paid</span><b>${e(money(T.paid,cur))}</b></div><div><span>Balance</span><b style="color:${T.balance>0?'#B45309':'#166534'}">${e(money(T.balance,cur))}</b></div></div>`+trips;
@@ -864,6 +865,20 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
     if(k==='acc-cancel'){ accForm=''; accPaintForce(l); return; }
     if(k==='acc-rc'&&t){ const r=t.receipts.find(x=>String(x.id)===c.dataset.rc); if(r) fill(accReceiptText(l,t,r,d)); return; }
     if(k==='acc-save'&&t) accSave(l,t,d,c);
+    if(k==='acc-inv'&&t) accInvoice(l,t,c);
+  }
+  /* 🧾 Invoice from the Inbox: the same route as Trip Accounts' "📲 Invoice on WhatsApp" — it numbers the
+     invoice (once) and sends the customer the private invoice link (approved template, or a normal
+     message inside the 24-hour window). When it can't send, the message goes into the reply box. */
+  async function accInvoice(l,t,btn){
+    if(btn.dataset.busy) return; btn.dataset.busy='1'; const was=btn.textContent; btn.textContent='🧾 Sending…';
+    try{
+      if(!t.recorded) await accPost('/travel-acc/trip/from-quote',{id:t.trip_id}).catch(x=>{ if(x?.status!==409) throw x; });
+      const r=await accPost('/travel-acc/trip/invoice/whatsapp',{id:t.trip_id});
+      if(r.ok){ try{ toast(`🧾 Invoice ${r.invoice_no} sent on WhatsApp${r.via==='template'?' (template)':''}`); }catch(_){} }
+      else{ if(r.text) fill(r.text); try{ toast('🧾 Invoice '+(r.invoice_no||'')+' is in the reply box'+(r.note?' — '+r.note:'')); }catch(_){} }
+      await accFetch(l).catch(()=>{}); accPaintForce(l);
+    }catch(x){ btn.textContent=was; delete btn.dataset.busy; try{ toast('Could not send the invoice — '+(x?.message||x)); }catch(_){} }
   }
   function accPaintForce(l){ const el=document.querySelector('#infoPanel .tv-acc'); if(el) el.innerHTML=accHtml(l); }
   async function accSave(l,t,d,btn){
@@ -899,6 +914,54 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
     apiJson(`${WORKER}/nocodb/api/v2/tables/${encodeURIComponent(ids.bookings)}/records`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({Id:t.trip_id, deposit:t.paid})})
       .then(()=>load(true)).catch(()=>{});
   }
+  /* ── ↪ Transfer the chat to another WhatsApp number (worker /chat/transfer, chat-transfer.js): that
+     number gets an alert with the customer's details and a wa.me link; the customer's message (the
+     new contact) goes into the reply box for the agent to send; optionally the lead is assigned to
+     that teammate and the bot stops for this customer. ── */
+  let trOpen='';
+  function teamPhones(){
+    let raw={}; try{ raw=JSON.parse((typeof clientRecord!=='undefined'&&clientRecord?.team_whatsapp)||'{}')||{}; }catch(_){}
+    let list=[]; try{ list=agentsList(); }catch(_){}
+    const names=Object.fromEntries(list.map(a=>[String(a.email||'').toLowerCase(),a.name]));
+    return Object.entries(raw).map(([em,ph])=>({email:String(em).trim().toLowerCase(), phone:String(ph||'').replace(/\D/g,''), name:names[String(em).trim().toLowerCase()]||String(em).split('@')[0]}))
+      .filter(x=>x.email&&x.phone.length>=8);
+  }
+  function transferForm(l){
+    const team=teamPhones();
+    return `<div class="tv-q tv-tr" role="group" aria-label="Transfer this chat">
+      ${team.length?`<label class="w">Transfer to<select class="t-who"><option value="">Another number…</option>${team.map(t=>`<option value="${e(t.email)}" data-ph="${e(t.phone)}" data-nm="${e(t.name)}">${e(t.name)} · +${e(t.phone)}</option>`).join('')}</select></label>`:''}
+      <label>Name<input class="t-name" maxlength="60" placeholder="e.g. Rahul"></label>
+      <label>WhatsApp number<input class="t-ph" inputmode="tel" maxlength="20" placeholder="+91 98xxx xxxxx"></label>
+      <label class="w">Note for them<textarea class="t-note" rows="2" maxlength="600" placeholder="What the customer needs, what was promised…"></textarea></label>
+      ${team.length?`<label class="w" style="display:flex;gap:6px;align-items:center"><input type="checkbox" class="t-assign" checked style="width:auto"> Assign the lead to them</label>`:''}
+      <label class="w" style="display:flex;gap:6px;align-items:center"><input type="checkbox" class="t-stop" checked style="width:auto"> Stop the bot for this customer</label>
+      <div class="err" aria-live="polite"></div>
+      <div class="acts"><button type="button" class="ghost" data-c="tr-cancel">Cancel</button><button type="button" data-c="tr-save">Transfer &amp; put message in reply</button></div></div>`;
+  }
+  function transferPicked(sel){
+    const f=sel.closest('.tv-tr'), o=sel.selectedOptions[0];
+    if(!f||!o) return;
+    f.querySelector('.t-name').value=o.dataset.nm||''; f.querySelector('.t-ph').value=o.dataset.ph?'+'+o.dataset.ph:'';
+  }
+  async function saveTransfer(l,btn){
+    const f=btn.closest('.tv-tr'), v=c=>String(f.querySelector(c)?.value||'').trim(), err=f.querySelector('.err');
+    const ph=v('.t-ph').replace(/[^\d+]/g,''), email=v('.t-who');
+    if(ph.replace(/\D/g,'').length<8){ err.textContent='Enter the WhatsApp number with its country code.'; return; }
+    const curS=stages().find(x=>x.key===statusOf(l));
+    btn.disabled=true; err.textContent='';
+    try{
+      const r=await apiJson(`${WORKER}/chat/transfer`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lead_id:l.Id, to_phone:ph, to_name:v('.t-name'), note:v('.t-note'),
+        takeover:!!f.querySelector('.t-stop')?.checked, status_label:curS?curS.label:''})});
+      Object.assign(l,r.lead||{});
+      trOpen='';
+      if(r.customer_text) fill(r.customer_text);
+      if(email&&f.querySelector('.t-assign')?.checked){ try{ await assignTo(email); }catch(_){} }
+      try{ updateHandoverBar(); }catch(_){}
+      try{ renderContacts(); }catch(_){}
+      paintInfoExtras();
+      try{ toast(r.alert_sent?`↪ ${r.to} has been alerted — check the customer's message and press Send`:`↪ Transferred, but ${r.to} was not alerted: ${r.alert_detail}`); }catch(_){}
+    }catch(x){ err.textContent=x?.message||'Could not transfer.'; btn.disabled=false; }
+  }
   function paintInfoExtras(){
     const p=document.getElementById('infoPanel'), l=typeof current!=='undefined'?current:null;
     if(!p||!l||p.classList.contains('hidden')) return;
@@ -914,7 +977,7 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
       :'<div class="tv-none">No trip yet — ask for destination, dates and travellers.</div>';
     const [avb,avf]=avColor(l);
     const html=`<div class="tv-prof"><div class="av" style="background:${avb};color:${avf}">${e(iniOf(l)||ini)}</div><div><b title="${e(nm)}">${e(nameOf(l))}</b><small>${e(ig?'Instagram':(l.Phone?'+'+String(l.Phone).replace(/^\+/,''):'WhatsApp'))}</small></div></div>
-      <div class="tv-sec tv-conv-h"><h4>Conversation</h4></div><div class="tv-conv"></div>
+      <div class="tv-sec tv-conv-h"><h4>Conversation</h4><a data-c="transfer" title="Move this chat to another WhatsApp number">↪ Transfer</a></div>${trOpen===String(l.Id)?transferForm(l):''}${l.TransferredTo?`<div class="tv-none" style="padding-top:0">↪ Transferred to ${e(l.TransferredTo)}${l.TransferredAt?' · '+e(short(day(l.TransferredAt))):''}</div>`:''}<div class="tv-conv"></div>
       ${statusBox(l)}
       <div class="tv-sec"><h4>Trip</h4><span><a data-c="quote">＋ Quote</a> · <a data-c="new">＋ New trip</a></span></div>${quoteOpen===String(l.Id)?quoteForm(l,b):''}${tripBox}
       <div class="tv-sec"><h4>Trips &amp; payments (${list.length})</h4></div>
@@ -934,7 +997,7 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
     if(head) head.insertAdjacentElement('afterend',box); else p.insertBefore(box,p.firstChild);
     paintConv();
     accLoad(l);
-    box.onchange=ev=>{ if(ev.target.matches('.tv-lst select')) statusPicked(l,ev.target); };
+    box.onchange=ev=>{ if(ev.target.matches('.tv-lst select')) statusPicked(l,ev.target); else if(ev.target.matches('.t-who')) transferPicked(ev.target); };
     box.onclick=ev=>{
       const t=ev.target.closest('[data-t]'); if(t){ goParent('openTrip',{tripId:t.dataset.t,leadId:l.Id}); return; }
       const c=ev.target.closest('[data-c]'); if(!c) return;
@@ -942,6 +1005,9 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
       if(c.dataset.c==='q-cancel'){ quoteOpen=''; paintInfoExtras(); return; }
       if(c.dataset.c==='q-save'){ saveQuote(l,b,c); return; }
       if(c.dataset.c==='st-save'){ saveStatus(l,c); return; }
+      if(c.dataset.c==='transfer'){ trOpen=trOpen===String(l.Id)?'':String(l.Id); paintInfoExtras(); p.querySelector('.tv-tr select, .tv-tr .t-name')?.focus(); return; }
+      if(c.dataset.c==='tr-cancel'){ trOpen=''; paintInfoExtras(); return; }
+      if(c.dataset.c==='tr-save'){ saveTransfer(l,c); return; }
       if(c.dataset.c.startsWith('acc-')){ accClick(l,c); return; }
       if(c.dataset.c==='new') act('new',l,b);
       else if(c.dataset.c==='visa') act('visa',l,b);
@@ -1091,7 +1157,7 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
     const row=(k,v)=>v?`<div class="r"><span>${e(k)}</span>${v}</div>`:'';
     box.innerHTML=row('Number',wn)+row('Follow-up',fu?`<b style="font-weight:500">${e(fu)}</b>`:'')+(cat?row('Category','<span data-cat></span>'):'');
     if(cat){ const c=cat.cloneNode(true); c.removeAttribute('id'); c.style.display=''; box.querySelector('[data-cat]').replaceWith(c); }
-    box.previousElementSibling.style.display=box.innerHTML?'':'none';
+    // The header stays: it holds ↪ Transfer.
   }
   const convObs=new MutationObserver(()=>{ clearTimeout(convObs.t); convObs.t=setTimeout(paintConv,50); });
   function watchConv(){ convObs.disconnect(); for(const id of ['wnHdr','fuChip','hdrCtl']){ const el=document.getElementById(id); if(el) convObs.observe(el,{childList:true,subtree:true,characterData:true}); } }

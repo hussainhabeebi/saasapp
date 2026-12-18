@@ -330,6 +330,26 @@ export function mtnSplitWa(text,max=MTN_WA_MAX){
   if(cur.trim()) parts.push(cur);
   return parts;
 }
+// A day-by-day plan in a message (an itinerary, typed by the team or sent earlier): three or more
+// "Day 1" / "ദിവസം 1" / "1-ാം ദിവസം" markers.
+export function mtnLooksLikeItinerary(text){
+  const t=String(text||'');
+  const n=(t.match(/(?:\bday\s*[-:]?\s*\d{1,2}\b|ദിവസം\s*[-:]?\s*\d{1,2}|\d{1,2}\s*(?:-?\s*ാം|ആം)?\s*ദിവസം)/gi)||[]).length;
+  return n>=3;
+}
+// Was the itinerary already sent in this chat? Asked for and sent (the chat-level flag), the PDF
+// sent for it, or a day-by-day plan / the itinerary's own opening line among the recent messages
+// from us (the bot or the team). Then the final message leaves it out.
+export function mtnItinAlreadySent({sent=false,history=[],itinerary=''}={}){
+  if(sent) return true;
+  const head=String(itinerary||'').split('\n').map(x=>x.trim()).find(x=>x.length>=15)||'';
+  const key=head.replace(/\s+/g,' ').slice(0,40).toLowerCase();
+  return (Array.isArray(history)?history:[]).some(h=>{
+    if(!h||h.role==='user') return false;
+    const c=String(h.content||'');
+    return /\[itinerary sent\]/.test(c)||mtnLooksLikeItinerary(c)||(key&&c.replace(/\s+/g,' ').toLowerCase().includes(key));
+  });
+}
 // The messages for one turn, in order: what the customer asked for (the client's itinerary when
 // they asked for it and the package has one, else the AI's answer), then the reply with the next
 // question. Empty parts are left out.

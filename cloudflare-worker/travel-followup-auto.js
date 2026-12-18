@@ -8,7 +8,9 @@
        TravelAutoFuLastAt);
      • the customer wrote after our follow-up → the enquiry moves to the active stage (reply_stage,
        or the usual next step: Quote sent → Negotiating, Not reachable → First call done, Follow up
-       pending → Follow up done) and the count starts again. The same check also runs the moment a
+       pending → Follow up done) and the count starts again. With move_on_reply (on unless turned
+       off) a reply moves Not reachable / Quote sent / Follow up pending on even before any auto
+       message went out. The same check also runs the moment a
        customer message comes in (fuaOnCustomerMessage), so the board doesn't wait for the morning;
      • `max_followups` sent and still no reply `after_days` later → Lost, reason "No response"
        (unless lost_after is off).
@@ -26,7 +28,9 @@ export const FUA_BY='auto';
 export const FUA_FIELDS=['TravelAutoFuCount','TravelAutoFuLastAt'];
 export const FUA_DEFAULT={enabled:false, after_days:2, max_followups:3, statuses:['quote_sent','follow_up_pending','not_reachable'],
   message:'Hi {name}, just checking in on your {destination} trip enquiry. Would you like us to go ahead, or change anything in the plan?',
-  template:'', template_lang:'en', reply_stage:'auto', lost_after:true};
+  template:'', template_lang:'en', reply_stage:'auto', lost_after:true, move_on_reply:true};
+// A customer reply moves an enquiry on from these stages even before any auto message went out.
+export const FUA_MOVE_FROM=['not_reachable','quote_sent','follow_up_pending'];
 // The usual active stage once the customer answers.
 export const FUA_REPLY_NEXT={new:'first_call', first_call:'follow_up_done', not_reachable:'first_call', quote_sent:'negotiating',
   follow_up_pending:'follow_up_done', follow_up_done:'negotiating', negotiating:'negotiating', docs_pending:'docs_pending', payment_pending:'payment_pending'};
@@ -49,6 +53,7 @@ export function fuaConfig(c){
     template_lang:String(v.template_lang||'en').trim().slice(0,10)||'en',
     reply_stage:/^[a-z0-9_]{1,48}$/.test(String(v.reply_stage||''))?String(v.reply_stage):'auto',
     lost_after:v.lost_after!==false,
+    move_on_reply:v.move_on_reply!==false,
   };
 }
 export function fuaOn(c){
@@ -92,6 +97,11 @@ export function fuaDecide(lead, cfg, nowMs){
     const to=fuaReplyStage(cfg, status);
     return to&&to!==status?{kind:'reply', to}:{kind:'reset'};
   }
+  // The customer wrote after the stage was set (no auto message yet): the enquiry moves on too.
+  if(!count&&cfg.move_on_reply&&FUA_MOVE_FROM.includes(status)&&lastIn>ms(lead?.TravelStatusAt)+60e3&&ms(lead?.TravelStatusAt)){
+    const to=fuaReplyStage(cfg, status);
+    if(to&&to!==status) return {kind:'reply', to};
+  }
   if(!cfg.statuses.includes(status)||String(lead?.OptOut||'')==='Yes') return {kind:'none'};
   // A follow-up dated in the future waits for its day.
   if(status==='follow_up_pending'){
@@ -112,7 +122,7 @@ function statusPatch(lead, to, now, extra={}, note=''){
     TravelStatusLog:JSON.stringify([entry, ...parseLog(lead.TravelStatusLog)].slice(0,LOG_MAX))};
 }
 export function fuaReplyPatch(lead, to, now=new Date()){
-  return statusPatch(lead, to, now, {TravelAutoFuCount:0, TravelAutoFuLastAt:''}, 'Customer replied to a follow-up');
+  return statusPatch(lead, to, now, {TravelAutoFuCount:0, TravelAutoFuLastAt:''}, Number(lead?.TravelAutoFuCount)>0?'Customer replied to a follow-up':'Customer replied');
 }
 export function fuaLostPatch(lead, cfg, now=new Date()){
   return statusPatch(lead, 'lost', now, {TravelLostReason:'No response', TravelAutoFuCount:0, TravelAutoFuLastAt:'', Stage:'lost'},
@@ -155,8 +165,8 @@ export async function fuaProcessClient(c, deps, now=new Date()){
 export async function fuaOnCustomerMessage(c, lead, deps, now=new Date()){
   if(!fuaOn(c)||!lead?.Id) return null;
   const {count}=fuaState(lead);
-  if(!count) return null;
   const cfg=fuaConfig(c);
+  if(!count&&!(cfg.move_on_reply&&FUA_MOVE_FROM.includes(String(lead.TravelStatus||'')))) return null;
   const d=fuaDecide({...lead, LastCustomerMsgAt:now.toISOString()}, cfg, now.getTime());
   if(d.kind!=='reply'&&d.kind!=='reset') return null;
   const patch=d.kind==='reply'?fuaReplyPatch(lead, d.to, now):{Id:Number(lead.Id), TravelAutoFuCount:0, TravelAutoFuLastAt:''};

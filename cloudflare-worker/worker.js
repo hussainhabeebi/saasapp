@@ -58,7 +58,7 @@ import {tmLeadLevel,tmChannelPerms,tmApplyChannelPerms,tmLeadWriteRefusal,TM_ROL
 import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow,tfTemplateFlow,tfPackageInMessage,tfMatchTrigger,tfStart,tfAdvance,tfDirectAnswer,tfBuildAiPrompt,tfParseAiReply,tfApplyTurn,tfStepQuestion,tfStepLabel,tfQuestionRows,tfQualAnswers,tfIsContinue,tfIsCancel,tfWantsHuman} from './travel-flows.js';
 import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsrSettings,dsrNormalizeSettings,dsrSettingsPatch,dsrMatch,dsrMatchAll,dsrRotationKey,dsrPickRoundRobin,dsrDestinationLabel,dsrCustomerText,dsrChatButton,dsrStaffAlertParams,dsrStaffAlertText,dsrCustomerTemplateParams,dsrNoteText,dsrStaffLocations,dsrLocationAllowed} from './dest-staff-routing.js';
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
-import {MTN_STATE_TTL_MS,mtnIsStyle,mtnAgencyName,mtnStart,mtnMissing,mtnQualAnswers,mtnSummaryNotes,mtnPkgId,mtnMatchPackage,mtnMediaItems,mtnCleanReply,mtnAskNext,mtnFallbackGreeting,mtnReadPlain,mtnApply,mtnBuildAiPrompt,mtnParseAiReply,mtnWantsMedia,mtnWantsHuman,mtnIsRestart,mtnPackageKnowledge,MTN_HANDOVER_TEXT,mtnNormalizeItineraries,mtnItineraryFor,mtnIsMalayalam,mtnTranslatePrompt,MTN_ITIN_MAX,mtnClearPackage,mtnMergePackages,mtnFindPackage,mtnHandoverParts,mtnWantsItinerary,mtnTurnMessages,mtnCleanAnswer,mtnRecordAsk,mtnSkipUnanswered,mtnReturning,mtnReturningLine,mtnHandoverExpired,mtnChatLang,mtnDetectLang,mtnLine,mtnDocItems,mtnWantsDoc,mtnNormalizeKmc,mtnKmcPackage,mtnKmcEditable,MTN_HANDOVER_TEXT_DEFAULTS,MTN_UPGRADES,MTN_KMC_MAX_PACKAGES,MTN_KMC_TEXT_MAX} from './mountaineers-flow.js';
+import {MTN_STATE_TTL_MS,mtnIsStyle,mtnAgencyName,mtnStart,mtnMissing,mtnQualAnswers,mtnSummaryNotes,mtnPkgId,mtnMatchPackage,mtnMediaItems,mtnCleanReply,mtnAskNext,mtnFallbackGreeting,mtnReadPlain,mtnApply,mtnBuildAiPrompt,mtnParseAiReply,mtnWantsMedia,mtnWantsHuman,mtnIsRestart,mtnPackageKnowledge,MTN_HANDOVER_TEXT,mtnNormalizeItineraries,mtnItineraryFor,mtnIsMalayalam,mtnTranslatePrompt,MTN_ITIN_MAX,mtnClearPackage,mtnMergePackages,mtnFindPackage,mtnHandoverParts,mtnWantsItinerary,mtnTurnMessages,mtnLooksLikeItinerary,mtnItinAlreadySent,mtnCleanAnswer,mtnRecordAsk,mtnSkipUnanswered,mtnReturning,mtnReturningLine,mtnHandoverExpired,mtnChatLang,mtnDetectLang,mtnLine,mtnDocItems,mtnWantsDoc,mtnNormalizeKmc,mtnKmcPackage,mtnKmcEditable,MTN_HANDOVER_TEXT_DEFAULTS,MTN_UPGRADES,MTN_KMC_MAX_PACKAGES,MTN_KMC_TEXT_MAX} from './mountaineers-flow.js';
 import {MTN_KMC_PACKAGES,MTN_KMC_RULES} from './mountaineers-kb.js';
 import {B2B_STYLE,B2B_STATE_TTL_MS,b2bIsStyle,b2bAgencyName,b2bNormalizeConfig,b2bConfigForSave,b2bStart,b2bPrompt,b2bAdvance,b2bDone,b2bLeadFields,b2bQualAnswers,b2bSummaryNote,b2bWelcomeText,b2bDoneText,b2bHandoverText,b2bWantsHuman,b2bIsRestart,b2bBuildAiPrompt,b2bParseAiReply,b2bLooksLikeQuestion,B2B_MAX_RETRIES,B2B_MAX_QUESTIONS,B2B_MAX_OPTIONS,B2B_DEFAULTS} from './b2b-leads-flow.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
@@ -70,6 +70,7 @@ import {leadDocsParse,leadDocsSend} from './lead-docs.js';
 import {TA_PKG_PREFIX,TA_PKG_PDF_PREFIX,TA_PKG_ENQUIRE_PREFIX,taFindPackageInText,taPackagesForLocation,taPackageHasMedia,taPackageMediaItems,taMoney,taPackagePrice,taPackageFollowUp,taMatchItinerary,taPackageItineraryText,taBuildItineraryPdf,taFetchItineraryAssets,taItineraryPdfName,taPrepareImage,TA_PKG_REGIONS,TA_PKG_REGION_PREFIX,taPackageRegion,taPackageRegionCounts,taRegionInText,taPackagesNamedInText,taPackageListRows,taPackagesByKeyword,taPackageKeywords,taPackageBookingUrl,taPackageBookingCta} from './travel-itinerary.js';
 import {travelStaleProcessClient,travelAutoFollowupOn} from './travel-status-auto.js';
 import {fuaOn,fuaProcessClient,fuaOnCustomerMessage,FUA_FIELDS} from './travel-followup-auto.js';
+import {ctDigits,ctValidNumber,ctAlertText,ctCustomerText} from './chat-transfer.js';
 import {handleUmrahOps} from './umrah-ops-routes.js';
 import {handleTravellers,tvAfterInbound,tvBeforeEngine} from './traveller-vault-routes.js';
 import {upRunReminders} from './umrah-pro-routes.js';
@@ -5276,6 +5277,55 @@ export function engineKeepStaffLeadChanges(body, state, fresh){
     delete body.Stage; delete body.Handover; delete body.HandoverAt; delete body.SlaAlerted;
   }
   return body;
+}
+/* ↪ Transfer a conversation to another WhatsApp number (chat-transfer.js). Body {lead_id, to_phone,
+   to_name, note, takeover}: alerts that number from the main WhatsApp number (text, or the
+   Destination Staff Routing alert template when set), records it on the lead (TransferredTo / At /
+   By) and, with takeover, stops the bot for this customer. Returns the customer's message for the
+   reply box — the agent sends it. */
+async function handleChatTransfer(request, env){
+  const payload=await requireSession(request, env);
+  if(!payload) return json({error:'Invalid or expired session'}, 401);
+  const body=await request.json().catch(()=>({}));
+  const leadId=Number(body.lead_id)||0, to=ctDigits(body.to_phone);
+  if(!leadId) return json({error:'lead_id required'}, 400);
+  if(!ctValidNumber(to)) return json({error:'Enter the WhatsApp number with its country code.'}, 400);
+  const c=await getClientById(env, payload.cid);
+  if(!c) return json({error:'Account not found'}, 404);
+  const guard=await chatSendCheckAndClaim(env, c, payload, {leadId});
+  if(!guard.ok) return json({error:guard.error||'Not allowed'}, 403);
+  const leadR=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${leadId}`);
+  const lead=leadR.ok?await leadR.json().catch(()=>null):null;
+  if(!lead||String(lead.ClientId)!==String(payload.cid)) return json({error:'Lead not found'}, 404);
+  const custDigits=engineIsInstagramLeadKey(String(lead.Phone||''))?'':ctDigits(lead.Phone);
+  if(custDigits&&custDigits===to) return json({error:'That is the customer\'s own number.'}, 400);
+  const by=String(payload.email||payload.sub||'Team').slice(0,120);
+  const toName=String(body.to_name||'').trim().slice(0,60), note=String(body.note||'').trim().slice(0,600);
+  const business=dsrBusinessName(c), destination=String(lead.Destination||'').trim().slice(0,80);
+  const status=String(body.status_label||'').trim().slice(0,60);
+  let alert={ok:false, detail:''};
+  const creds=await resolveOrDetectMetaCredentials(env, c, payload.cid, {inbox_id:lead.InboxId||''}).catch(()=>null);
+  if(!creds?.wa_phone_id||!creds?.wa_token) alert.detail='WhatsApp Business API not connected';
+  else{
+    const cfg=dsrSettings(c);
+    const msg=cfg.staff_template_name
+      ?{type:'template', template:{name:cfg.staff_template_name, language:{code:cfg.staff_template_lang},
+        components:[{type:'body', parameters:dsrStaffAlertParams({kind:'package', customerName:lead.Name||'', customerPhone:custDigits, destination:destination||'a trip', staffName:toName, business}).map(text=>({type:'text', text}))}]}}
+      :{type:'text', text:{body:ctAlertText({customerName:lead.Name||'', customerPhone:custDigits, destination, status, note, by:payload.name||by, business, toName})}};
+    alert=await dsrSendWa(creds, to, msg).catch(e=>({ok:false, detail:e.message}));
+    if(alert.ok&&cfg.staff_template_name) await logWaTemplateSend(env, payload.cid, 'chat_transfer', {template:cfg.staff_template_name, phone:to, leadId}).catch(()=>{});
+    // Outside that number's 24-hour window a normal message is refused: say what to do.
+    if(!alert.ok&&!cfg.staff_template_name&&/re-?engagement|24|131047|window/i.test(String(alert.detail))) alert.detail='That number has not messaged your WhatsApp number in the last 24 hours — ask them to send a "hi" first, or set an approved alert template in Destination Staff Routing.';
+  }
+  await ensureLeadsColumns(env, ['TransferredTo','TransferredAt','TransferredBy']).catch(()=>{});
+  const at=new Date().toISOString();
+  const patch={TransferredTo:`${toName?toName+' ':''}+${to}`.slice(0,120), TransferredAt:at, TransferredBy:by};
+  await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:{Id:leadId, ...patch}}).catch(()=>{});
+  await chatsV2ApplyLeadPatch(env, leadId, patch, {broadcast:engineBroadcastUpdate}).catch(()=>{});
+  let handover=null;
+  if(body.takeover) handover=await chatHandoverCore(env, payload, leadId, true).catch(()=>null);
+  return json({ok:true, alert_sent:!!alert.ok, alert_detail:alert.ok?'':String(alert.detail||'Could not send'), lead:{...patch, ...(handover||{})},
+    customer_text:ctCustomerText({customerName:lead.Name||'', toName, toPhone:to, destination, business}), to:`+${to}`});
 }
 async function handleChatHandover(request, env){
   const payload=await requireSession(request, env);
@@ -31625,11 +31675,16 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
   const askedItin=wantsItin?await mtnItineraryMalayalam(env,c,clientId,pkg,itineraries):'';
   // Every customer gets the itinerary once: asked for (any time, again on every ask), else in the
   // final message — which leaves it out when it was already sent for this package in this chat.
-  const itinSentBefore=!!pkg&&(st.itinSentFor||[]).includes(mtnPkgId(pkg));
-  if(askedItin)st.itinSentFor=[...new Set([...(st.itinSentFor||[]),mtnPkgId(pkg)])];
+  // Sent once in this chat (for any package, as text or as the PDF, or an itinerary the team typed
+  // in the chat) → never again at the end.
+  const itinSentBefore=!!(st.itinSent||(pkg&&(st.itinSentFor||[]).includes(mtnPkgId(pkg))));
+  if(askedItin){st.itinSentFor=[...new Set([...(st.itinSentFor||[]),mtnPkgId(pkg)])];st.itinSent=true;}
   // The package PDF only when asked for — or for an itinerary asked when the package has no
   // itinerary text (then the PDF is the answer).
   const docs=pkg&&(mtnWantsDoc(text)||ai?.sendDoc||(wantsItin&&!askedItin))?mtnDocItems(pkg):[];
+  if(docs.length&&(wantsItin||mtnWantsDoc(text)||ai?.sendDoc))st.itinSent=true;
+  // The AI's own answer was the day-by-day plan: that counts too.
+  if(mtnLooksLikeItinerary(ai?.answer))st.itinSent=true;
   const lead=mtnTurnMessages({itinerary:askedItin,answer:wantsItin&&!askedItin&&docs.length?'':ai?.answer||''});
   // Photos / video only when the customer asks for them.
   const media=pkg&&(mtnWantsMedia(text)||ai?.sendMedia)?mtnMediaItems(pkg):[];
@@ -31643,7 +31698,10 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
   // in this same message goes inside it, not twice.
   if(!mtnMissing(st,{knownName}).length){
     await mtnClear(env,clientId,phone);
-    const itinerary=askedItin||(pkg&&!itinSentBefore?await mtnItineraryMalayalam(env,c,clientId,pkg,itineraries):'');
+    const hist=state.activeHistory||state.history||[];
+    const already=itinSentBefore||mtnItinAlreadySent({sent:!!st.itinSent&&!askedItin,history:hist,
+      itinerary:pkg?mtnItineraryFor(pkg,itineraries):''});
+    const itinerary=askedItin||(pkg&&!already?await mtnItineraryMalayalam(env,c,clientId,pkg,itineraries):'');
     const parts=mtnHandoverParts(st,{pkg,agency,itinerary,text:kmc.handover,upgrades:kmc.upgrades});
     const before=mtnTurnMessages({answer:askedItin?'':lead.join('\n\n')});
     const done=[...before,...parts].join('\n\n');
@@ -41372,7 +41430,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // 🧳 Route & travel dates from what the customer wrote (travel-crm.js) — in the background, after
     // the turn has saved the lead, whichever path below answers this message.
     // 📨 An enquiry we were auto-following-up just got a reply → its active stage (travel-followup-auto.js).
-    if(ctx?.waitUntil && Number(state.lead?.TravelAutoFuCount)>0 && fuaOn(c)) ctx.waitUntil(fuaOnCustomerMessage(c, state.lead, fuaDeps(env)).catch(e=>console.error('[travel-fua] reply', e.message)));
+    if(ctx?.waitUntil && state.lead?.Id && fuaOn(c)) ctx.waitUntil(fuaOnCustomerMessage(c, state.lead, fuaDeps(env)).catch(e=>console.error('[travel-fua] reply', e.message)));
     if(text && ctx?.waitUntil && travelCrmTripsOn(c)) ctx.waitUntil(engineTravelCrmDetectLater(env, clientId, body, text, {c}).catch(e=>console.error('[travel-crm] detect', e.message)));
     // 🧳 Traveller Vault — documents the customer sends are read and saved to the right traveller; what
     // they write or say about a traveller becomes a suggested profile update. Background, after the turn.
@@ -59409,6 +59467,7 @@ export default {
       else if(url.pathname==='/chat/pin' && request.method==='POST'){ res=await handleChatPinLead(request, env); }
       else if(url.pathname==='/chat/resolve' && request.method==='POST'){ res=await handleChatResolveLead(request, env); }
       else if(url.pathname==='/chat/handover' && request.method==='POST'){ res=await handleChatHandover(request, env); }
+      else if(url.pathname==='/chat/transfer' && request.method==='POST'){ res=await handleChatTransfer(request, env); }
       else if(url.pathname==='/reports/staff-score' && request.method==='GET'){ res=await handleStaffScore(request, env); }
       else if(url.pathname==='/quote/send' && request.method==='POST'){ res=await handleQuoteSend(request, env); }
       else if(url.pathname==='/wa/templates' && request.method==='GET'){ res=await handleWaTemplatesGet(request, env); }

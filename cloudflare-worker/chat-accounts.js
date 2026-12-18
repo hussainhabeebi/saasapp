@@ -25,7 +25,7 @@ export function caLeadAccounts(data,settings,{ids=[],phone='',currency='',pp=new
     const link=pp.get(Number(t.trip_id))||null;
     return {trip_id:Number(t.trip_id), package:t.package, depart_date:t.depart_date, status:t.status, cancelled, closed:!!t.closed_at, recorded:s.recorded,
       currency:currency||t.currency||'', value, paid:m2(paid), balance:cancelled?0:m2(Math.max(0,value-paid)), from_quote:quote&&(value>0||paid>0),
-      receipts, packages_pro:link};
+      invoice_no:String(t.invoice_no||''), receipts, packages_pro:link};
   }).sort((a,b)=>String(b.depart_date||'').localeCompare(String(a.depart_date||'')));
   const live=trips.filter(t=>!t.cancelled), sum=f=>m2(live.reduce((a,t)=>a+f(t),0));
   return {currency, trips, totals:{value:sum(t=>t.value), paid:sum(t=>t.paid), balance:sum(t=>t.balance), trips:live.length}};
