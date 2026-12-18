@@ -62,6 +62,10 @@ const ASKS=[
   {key:'general',   label:'General info',    icon:'ℹ️', desc:'Permit, ship, flights, best season…'},
 ];
 const ASK=Object.fromEntries(ASKS.map(a=>[a.key,a]));
+// The outcome of the last call to the customer (kept on the customer, ScCustomer.callSt) — filterable on Enquiries.
+const CALL_ST=[{key:'dna',label:'Did Not Answer',icon:'📵'},{key:'busy',label:'Busy',icon:'⛔'},{key:'notint',label:'Not Interested',icon:'✖'},
+  {key:'call',label:'Call',icon:'📞'},{key:'followback',label:'Follow Back',icon:'🔁'},{key:'later',label:'Call Later',icon:'⏰'}];
+const CST=Object.fromEntries(CALL_ST.map(c=>[c.key,c]));
 const DEF={
   islands:['Agatti','Bangaram','Kavaratti','Kadmat','Minicoy','Kalpeni','Thinnakara','Kiltan','Not decided'],
   resorts:['Budget / Homestay','3 Star','4 Star','Premium / Luxury','Government resort','Any'],
@@ -78,7 +82,7 @@ let clientId='', clientRecord=null, leadCols=new Set();
 let leads=[], numbers=[], assignments={};
 let page='dashboard';
 const period={dashboard:'month', enquiries:'all', reports:'month'};
-const filt={type:'', status:'', cust:'', tc:'', source:'', q:''};
+const filt={type:'', status:'', call:'', cust:'', staff:[], qt:'', source:'', q:''};
 const qf={from:'', to:'', status:'', who:'', q:''};
 let enqShown=80, reportTab='tc';
 let sel=null;          // open enquiry: {leadId, enqId, tab, where:'inline'|'drawer'}
@@ -110,6 +114,21 @@ function prefix(){ return String(cfg().prefix||'SCQ').toUpperCase(); }
 function enqCode(l,e){ const base=prefix()+(1000+Number(l.Id)); return e&&e.seq>1?`${base}-${e.seq}`:base; }
 function phoneOf(l){ const p=String(l?.Phone||''); return p.startsWith('ig:')?'Instagram':p; }
 function nameOf(l){ return String(l?.Name||'').trim()||phoneOf(l)||'Customer'; }
+// 💬 / ✉️ Contact the customer straight from the user's own WhatsApp and email app.
+function senderEmail(){ return String(cfg().senderEmail||'hello@thescallops.com').trim(); }
+function waNum(p){ if(String(p||'').startsWith('ig:')) return ''; let d=digits(p); if(d.length===10) d=String(cfg().cc||'91')+d; return d.length>=10?d:''; }
+function greetText(name){ const n=String(name||'').trim().split(/\s+/)[0]; return `Hello${n?' '+n:''},\nThank you for contacting ${cfg().name||'Scallops'}.`; }
+function waHref(phone,name){ const d=waNum(phone); return d?`https://wa.me/${d}?text=${encodeURIComponent(greetText(name))}`:''; }
+function mailHref(email,name){
+  const sign=`\n\nRegards,\n${cfg().name||'Scallops'}\n${senderEmail()}`;
+  return `mailto:${String(email||'').trim()}?subject=${encodeURIComponent('Your Lakshadweep enquiry — '+(cfg().name||'Scallops'))}&body=${encodeURIComponent(greetText(name)+sign)}`;
+}
+function contactCustomer(kind,{phone,email,name}){
+  if(kind==='wa'){ const h=waHref(phone,name); if(!h) return toast('Enter a valid contact number first','err'); window.open(h,'_blank','noopener'); return; }
+  if(!validEmail(email)) return toast("Enter the customer's email address first",'err');
+  const a=document.createElement('a'); a.href=mailHref(email,name); a.rel='noopener'; document.body.appendChild(a); a.click(); a.remove();
+}
+function contactBtnsHTML(sm){ return `<button type="button" class="btn ${sm?'sm':''} wa" data-contact="wa">💬 WhatsApp</button><button type="button" class="btn ${sm?'sm':''} blue" data-contact="mail">✉️ Email</button>`; }
 function waLink(l,text){ const d=digits(l?.Phone); return d?`https://wa.me/${d}${text?'?text='+encodeURIComponent(text):''}`:''; }
 const pill=(k,txt)=>{ const s=ST[k]||ST.new; return `<span class="pill ${s.pill}">${esc(txt||s.label)}</span>`; };
 
@@ -133,9 +152,10 @@ async function ensureLeadCol(name,uidt='SingleLineText'){
 let _colsReady=null;
 function ensureCols(){
   if(!_colsReady) _colsReady=(async()=>{
-    for(const [n,t] of [['ScEnquiries','LongText'],['ScAudit','LongText'],['ScCustomer','LongText'],['TravelStatus'],['TravelFollowUpAt'],['TravelStatusAt'],['TravelStatusBy'],['TravelLostReason'],['NextTravelDate'],['InboxId'],['CreatedVia']])
-      await ensureLeadCol(n,t||'SingleLineText');
-  })();
+    if(!leadCols.size) await loadLeadCols();     // unknown columns → read them once instead of trying to create all 11
+    await Promise.all([['ScEnquiries','LongText'],['ScAudit','LongText'],['ScCustomer','LongText'],['TravelStatus'],['TravelFollowUpAt'],['TravelStatusAt'],['TravelStatusBy'],['TravelLostReason'],['NextTravelDate'],['InboxId'],['CreatedVia']]
+      .map(([n,t])=>ensureLeadCol(n,t||'SingleLineText')));
+  })().catch(()=>{});
   return _colsReady;
 }
 const LEAD_FIELDS=['Id','Name','Phone','Owner','SharedWith','InboxId','Date','CreatedAt','UpdatedAt','LastMsgAt','LastCustomerMsgAt','Stage','Destination',
@@ -209,14 +229,15 @@ function sharedWith(l){ return String(l.SharedWith||'').toLowerCase().split(/[,\
 function visible(l){
   if(seesAll()) return true;
   const own=owner(l);
+  if(!isTC(myEmail)) return own===myEmail||enqsOf(l).some(e=>e.kind==='quotation'&&(e.qAssignee===myEmail||!e.qAssignee));
   if(own===myEmail||sharedWith(l).includes(myEmail)) return true;
   if(!own){ const ib=String(l.InboxId||''); if(!ib||!assignments[ib]||myInboxes().has(ib)) return true; }
-  if(isQT(myEmail)&&enqsOf(l).some(e=>e.kind==='quotation')) return true;
+  if(isQT(myEmail)&&enqsOf(l).some(e=>e.kind==='quotation'&&(e.qAssignee===myEmail||!e.qAssignee))) return true;
   return false;
 }
 
 /* ═════════ Customer & enquiries ═════════ */
-function custOf(l){ if(!l._cust){ const c=parseJSON(l.ScCustomer,{})||{}; l._cust={type:c.type==='B2B'?'B2B':c.type==='B2C'?'B2C':'',agency:c.agency||'',source:c.source||'',email:c.email||String(l.Email||''),city:c.city||'',note:c.note||''}; } return l._cust; }
+function custOf(l){ if(!l._cust){ const c=parseJSON(l.ScCustomer,{})||{}; l._cust={type:c.type==='B2B'?'B2B':c.type==='B2C'?'B2C':'',agency:c.agency||'',source:c.source||'',email:c.email||String(l.Email||''),city:c.city||'',note:c.note||'',callSt:CST[c.callSt]?c.callSt:'',callAt:c.callAt||'',callBy:c.callBy||''}; } return l._cust; }
 function deriveEnquiry(l){
   const via=String(l.CreatedVia||'').toLowerCase();
   return {id:'d'+l.Id, seq:1, derived:true, kind:'', asks:[], shared:[], status:'new', createdAt:l.Date||l.CreatedAt||'', createdBy:via==='manual'||via==='import'?'':'whatsapp',
@@ -373,10 +394,10 @@ const MODULES={
   proposals:  {label:'Proposals',            icon:'📄', src:()=>`proposals.html?${qsAuth()}`},
   calendar:   {label:'Meetings Calendar',    icon:'📅', src:()=>`meetings-calendar.html?${qsAuth()}`},
 };
-const TITLES={dashboard:'Dashboard',newenq:'New Enquiry',enquiries:'Enquiries',quotation:'Quotation Team',queue:'Quotation Queue',followups:'Follow-ups',reports:'Reports',settings:'Settings'};
-const ICONS={dashboard:'🏠',newenq:'📞',enquiries:'📋',quotation:'📝',queue:'🗂️',followups:'⏰',reports:'📊',settings:'⚙️'};
+const TITLES={dashboard:'Dashboard',newenq:'New Enquiry',enquiries:'Enquiries',quotation:'Quotation Team',queue:'Quotation Queue',followups:'Follow-ups',catalogue:'Package Catalogue',reports:'Reports',settings:'Settings'};
+const ICONS={dashboard:'🏠',newenq:'📞',enquiries:'📋',quotation:'📝',queue:'🗂️',followups:'⏰',catalogue:'📚',reports:'📊',settings:'⚙️'};
 const NAV=[
-  ['', ['dashboard','newenq','enquiries','quotation','queue','followups']],
+  ['', ['dashboard','newenq','enquiries','quotation','queue','followups','catalogue']],
   ['Sales', ['inbox','quotes','packages','pkgpro','proposals','campaigns']],
   ['Operations', ['trips','travellers','services','calendar']],
   ['Finance', ['finance','accounts','accounting']],
@@ -508,6 +529,7 @@ function go(p,opts={}){
   if(mod) showModule(p,opts);
   renderInboxBar();
   if(p==='newenq'&&(!W||opts.fresh||W.saved)) startWizard(opts.wiz||{});
+  if(p==='settings'){ _setDirty=false; S_RES=null; }
   if(p!=='quotation'&&sel?.where==='inline') sel=null;
   try{ history.replaceState(null,'',location.pathname+location.search.replace(/([?&])page=[^&]*&?/,'$1').replace(/[?&]$/,'')+(p==='dashboard'?'':'#'+p)); }catch(e){}
   render();
@@ -516,6 +538,9 @@ function wire(){
   document.addEventListener('click',ev=>{
     const pg=ev.target.closest('[data-page]'); if(pg&&!pg.closest('#frames')){ go(pg.dataset.page); return; }
     const g=ev.target.closest('[data-go]'); if(g){ go(g.dataset.go,g.dataset.go==='newenq'?{fresh:true}:{}); return; }
+    const ct=ev.target.closest('[data-contact]'); if(ct){ ev.preventDefault();
+      const l=ct.dataset.lead?findLead(ct.dataset.lead):null;
+      contactCustomer(ct.dataset.contact,l?{phone:l.Phone,email:custOf(l).email,name:nameOf(l)}:{phone:W?.cust.phone,email:W?.cust.email,name:W?.cust.name}); return; }
     const o=ev.target.closest('[data-open]'); if(o&&!ev.target.closest('.ck')){ ev.preventDefault(); openEnquiry(Number(o.dataset.open),o.dataset.enq,{where:o.dataset.where}); return; }
     if(!ev.target.closest('#remPanel')&&!ev.target.closest('#btnBell')) $('remPanel').classList.add('hidden');
     if(!ev.target.closest('#meMenu')&&!ev.target.closest('#btnMe')) $('meMenu').classList.add('hidden');
@@ -538,6 +563,9 @@ function wire(){
   $('btnSkin').onclick=openSkinPicker;
   $('btnSaveSettings').onclick=saveSettings;
   $('btnAssignNow').onclick=assignUnassignedNow;
+  ['input','change'].forEach(t=>$('page-settings').addEventListener(t,ev=>{ if(ev.target.closest('input,select,textarea')) _setDirty=true; }));
+  $('btnCatUp').onclick=openCatUpload; $('catCancel').onclick=()=>$('catUp').classList.add('hidden'); $('catGo').onclick=uploadCatDoc;
+  $('catQ').oninput=()=>{ catF.q=$('catQ').value.trim().toLowerCase(); renderCatalogue(); };
   document.querySelectorAll('[data-addres]').forEach(b=>b.onclick=()=>addResource(b.dataset.addres));
   $('btnPrint').onclick=()=>window.print();
   $('btnExportEnq').onclick=exportEnquiries;
@@ -549,7 +577,9 @@ function wire(){
   $('btnMoreEnq').onclick=()=>{ enqShown+=100; render(); };
   document.querySelectorAll('[data-period-for]').forEach(renderSeg);
   $('qEnq').oninput=()=>{ filt.q=$('qEnq').value.trim().toLowerCase(); enqShown=80; render(); };
-  [['fStatus','status'],['fCust','cust'],['fTc','tc'],['fSource','source']].forEach(([id,k])=>$(id).onchange=()=>{ filt[k]=$(id).value; enqShown=80; render(); });
+  $('fStaffBtn').onclick=ev=>{ ev.stopPropagation(); const p=$('fStaffPop'); p.classList.toggle('hidden'); if(!p.classList.contains('hidden')) renderStaffPop(); };
+  document.addEventListener('click',ev=>{ if(!ev.target.closest('#fStaff')) $('fStaffPop')?.classList.add('hidden'); });
+  [['fStatus','status'],['fCust','cust'],['fQt','qt'],['fSource','source']].forEach(([id,k])=>$(id).onchange=()=>{ filt[k]=$(id).value; enqShown=80; render(); });
   [['qFrom','from'],['qTo','to'],['qStatus','status'],['qWho','who']].forEach(([id,k])=>$(id).onchange=()=>{ qf[k]=$(id).value; render(); });
   $('qSearch').oninput=()=>{ qf.q=$('qSearch').value.trim().toLowerCase(); render(); };
   $('queueSent').onchange=render; $('fuWho').onchange=render;
@@ -586,6 +616,7 @@ function render(){
   else if(page==='quotation') renderQuotation(rows);
   else if(page==='queue') renderQueue(rows);
   else if(page==='followups') renderFollowups(rows);
+  else if(page==='catalogue') renderCatalogue();
   else if(page==='reports') renderReports(rows);
   else if(page==='settings') renderSettings();
   if(sel) renderDetail();
@@ -597,14 +628,14 @@ function render(){
    3b Travel requirements (only for a quotation) → 4 Review & submit to the Quotation Team. */
 function blankReq(){ return {adults:2,children:0,childAges:'',islands:[],resort:'',travelDate:'',flexible:false,nights:3,rooms:1,meal:'',extras:[],budget:'',reqNote:'',qNote:''}; }
 function startWizard(o={}){
-  W={step:1, leadId:null, convert:null, cust:{type:'',name:'',phone:'',agency:'',source:'',email:'',city:''}, asks:[], quote:false, cat:'', pkg:null,
+  W={step:1, leadId:null, convert:null, cust:{type:'',name:'',phone:'',agency:'',source:'',email:'',city:'',callSt:''}, asks:[], quote:false, cat:'', pkg:null,
      share:{done:[],via:'whatsapp',outcome:'shared',followUp:addDays(todayStr(),1),followTime:'',followNote:'',lostReason:'',note:'',res:[]},
-     req:blankReq(), assignee:'auto', tc:seesAll()?'auto':myEmail, saved:null, dirty:false, errs:{}};
+     req:blankReq(), assignee:quoteTeam().length?'pick':'auto', tc:seesAll()?'auto':myEmail, saved:null, dirty:false, errs:{}};
   if(!PKGS) loadPackages().then(()=>{ if(page==='newenq'&&W&&!W.saved) renderWizard(); }).catch(()=>{});
   const l=o.leadId?findLead(o.leadId):null;
   if(l){
     const c=custOf(l);
-    W.leadId=l.Id; W.cust={type:c.type,name:String(l.Name||'').trim(),phone:String(l.Phone||''),agency:c.agency,source:c.source,email:c.email,city:c.city};
+    W.leadId=l.Id; W.cust={type:c.type,name:String(l.Name||'').trim(),phone:String(l.Phone||''),agency:c.agency,source:c.source,email:c.email,city:c.city,callSt:''};
     const e=o.enqId?findEnq(l,o.enqId):null;
     if(e&&e.derived){ W.convert=e.id; if(!W.cust.source) W.cust.source=e.source||'WhatsApp'; }
     else if(e&&e.kind==='info'){            // "Customer now wants a quotation"
@@ -645,7 +676,8 @@ function custBarHTML(){
     <div class="kv">Customer type <b>${c.type?`<span class="pill ${c.type==='B2B'?'blue':'violet'}">${c.type}</span>`:'—'}</b></div>
     ${c.type==='B2B'?`<div class="kv">Agency <b>${esc(c.agency||'—')}</b></div>`:''}
     <div class="kv">Lead source <b>${esc(c.source||'—')}</b></div>
-    ${ex?`<div class="kv">Customer ID <b>#${esc(enqCode(ex))}</b> · ${enqsOf(ex).filter(e=>!e.derived).length} earlier enquir${enqsOf(ex).filter(e=>!e.derived).length===1?'y':'ies'}</div>`:''}</div>`;
+    ${ex?`<div class="kv">Customer ID <b>#${esc(enqCode(ex))}</b> · ${enqsOf(ex).filter(e=>!e.derived).length} earlier enquir${enqsOf(ex).filter(e=>!e.derived).length===1?'y':'ies'}</div>`:''}
+    <div class="contact">${contactBtnsHTML(true)}</div></div>`;
 }
 function stepSummary(i){
   const r=W.req, s=W.share;
@@ -669,6 +701,9 @@ function stepHTML(i){
       ${c.type==='B2B'?`<div class="g2"><div class="field${errC('agency')}"><label>Agency name <span class="req">*</span></label><input data-w="cust.agency" placeholder="Travel World" value="${esc(c.agency)}"></div><div class="field"><label>City</label><input data-w="cust.city" placeholder="Kochi" value="${esc(c.city)}"></div></div>`:''}
       <div class="field${errC('source')}"><label>Lead source <span class="req">*</span></label>${chipsHTML('cust.source',list('sources'),c.source,{mode:'single'})}</div>
       <div class="g2"><div class="field${errC('email')}"><label>Email address <span class="hint">(for sending documents and quotations)</span></label><input data-w="cust.email" type="email" placeholder="name@email.com" value="${esc(c.email)}" autocomplete="off"></div>${c.type==='B2B'?'':`<div class="field"><label>City <span class="hint">(optional)</span></label><input data-w="cust.city" value="${esc(c.city)}"></div>`}</div>
+      <div class="field"><label>Contact the customer <span class="hint">(opens your WhatsApp / your email app)</span></label><div class="contact">${contactBtnsHTML()}
+        <span class="hint">WhatsApp: from your WhatsApp to ${esc(waNum(c.phone)?'+'+waNum(c.phone):"the customer's number")}. Email: from <b>${esc(senderEmail())}</b> to ${esc(validEmail(c.email)?c.email.trim():"the customer's email")}.</span></div></div>
+      <div class="field"><label>Call status <span class="hint">(optional — how did the call go?)</span></label>${chipsHTML('cust.callSt',CALL_ST.map(x=>[x.key,x.icon+' '+x.label]),c.callSt||'',{mode:'single'})}</div>
       ${tcPickHTML(ex)}
     </div><div class="wf"><button class="btn" data-wcancel>Clear</button><button class="btn blue lg" data-wnext>Continue →</button></div></div>`;
   }
@@ -741,9 +776,10 @@ function stepHTML(i){
       ${r.reqNote?`<span>Special requests</span><span>${esc(r.reqNote)}</span>`:''}</div>
     ${others.length?`<div class="field"><label>Also shared on this call</label><div class="chips" data-pick data-w="share.done" data-mode="multi">${others.map(k=>`<button type="button" class="chip ${W.share.done.includes(k)?'on':''}" data-v="${k}">${W.share.done.includes(k)?'✅':'⬜'} ${esc(ASK[k].label)}</button>`).join('')}</div></div>`:''}
     <div class="g2">
-      <div class="field"><label>Send to</label><select data-w="assignee">
+      <div class="field${errC('assignee')}"><label>Quotation team member <span class="req">*</span> <span class="hint">(only this person gets the request)</span></label><select data-w="assignee">
+        <option value="pick" ${W.assignee==='pick'?'selected':''} disabled>— choose who prepares the quotation —</option>
+        ${qt.map(m=>`<option value="${esc(m.email)}" ${W.assignee===m.email?'selected':''}>👤 ${esc(m.name)}</option>`).join('')}
         <option value="auto" ${W.assignee==='auto'?'selected':''}>Automatic${auto?` — ${esc(staffName(auto))}`:' — the team picks it up'}</option>
-        ${qt.map(m=>`<option value="${esc(m.email)}" ${W.assignee===m.email?'selected':''}>${esc(m.name)}</option>`).join('')}
         <option value="" ${W.assignee===''?'selected':''}>Quotation Queue (anyone in the team)</option></select>
         ${qt.length?'':`<span class="hint">⚠️ No Quotation Team set yet${seesAll()?' — choose who is in it in Settings → Team roles':' — your admin can set it in Settings'}. It will wait in the queue.</span>`}</div>
       <div class="field"><label>Note for the Quotation Team</label><input data-w="req.qNote" placeholder="Customer prefers a beach villa" value="${esc(r.qNote)}"></div>
@@ -810,6 +846,7 @@ function wizValidate(step){
   if(step===3&&!W.quote&&W.share.outcome==='callback'&&!W.share.followUp) e.followUp=1;
   if(step===3&&!W.quote&&W.share.res.length&&['email','both'].includes(W.share.via)&&!validEmail(c.email)) e.email=1;
   if(step===1&&c.email.trim()&&!validEmail(c.email)) e.email=1;
+  if(step===4&&W.assignee==='pick') e.assignee=1;
   W.errs=e; return !Object.keys(e).length;
 }
 function wizNext(){
@@ -863,6 +900,7 @@ function pkgPickHTML(){
 // Travel Agency → Packages and the saved Travel Agency → Itineraries. Values: r:<id>, pb:<package id>, it:<itinerary id>.
 function resOptions(ask){
   const lib=resources(), P=PKGS||{};
+  if(ask==='packages') return lib.filter(r=>r.kind==='package').map(r=>({v:'r:'+r.id,icon:'🏝️',name:r.name,url:r.url,from:'Catalogue'}));
   if(ask==='b2b_rates') return lib.filter(r=>r.kind==='rates').map(r=>({v:'r:'+r.id,icon:'💼',name:r.name,url:r.url,from:'Resources'}));
   if(ask==='brochure') return [...lib.filter(r=>r.kind==='brochure').map(r=>({v:'r:'+r.id,icon:'📘',name:r.name,url:r.url,from:'Resources'})),
     ...(P.packages||[]).filter(p=>p.brochure).map(p=>({v:'pb:'+p.id,icon:'📘',name:`${p.name} — brochure`,url:p.pdf_url,from:'Packages'}))];
@@ -870,14 +908,14 @@ function resOptions(ask){
     ...(P.itineraries||[]).map(it=>({v:'it:'+it.id,icon:'🗺️',name:`${it.title}${it.days?` · ${it.days} day${it.days>1?'s':''}`:''}`,url:'',from:'Itineraries'}))];
   return [];
 }
-function resAsk(v){ for(const a of ['b2b_rates','brochure','itinerary']) if(resOptions(a).some(o=>o.v===v)) return a; return ''; }
+function resAsk(v){ for(const a of ['b2b_rates','brochure','itinerary','packages']) if(resOptions(a).some(o=>o.v===v)) return a; return ''; }
 function resPickHTML(){
-  const asks=W.asks.filter(a=>['b2b_rates','brochure','itinerary'].includes(a));
+  const asks=W.asks.filter(a=>['b2b_rates','brochure','itinerary','packages'].includes(a));
   if(!asks.length) return '';
   if(!PKGS) loadPackages().then(()=>{ if(page==='newenq'&&W&&W.step===3) renderWizard(); }).catch(()=>{});
   return `<div class="field"><label>Pick what to send <span class="hint">(view any first)</span></label><div class="resbox">${asks.map(a=>{ const opts=resOptions(a);
     return `<div class="resgrp"><div class="resh">${ASK[a].icon} ${esc(ASK[a].label)}</div>${opts.length?opts.map(o=>`<label class="resrow"><input type="checkbox" data-wres="${esc(o.v)}" ${W.share.res.includes(o.v)?'checked':''}><span>${esc(o.name)}</span><span class="small muted">${esc(o.from)}</span>${o.url?`<a href="${esc(o.url)}" target="_blank" rel="noopener" class="small">👁 View</a>`:''}</label>`).join('')
-      :`<div class="small muted">Nothing saved yet${seesAll()?' — add them in Settings → Resources':''}${a==='itinerary'?' or Travel Agency → Itineraries':a==='brochure'?' or on a package':''}.</div>`}</div>`; }).join('')}</div></div>`;
+      :`<div class="small muted">Nothing saved yet — upload PDFs in 📚 Package Catalogue${a==='itinerary'?' or Travel Agency → Itineraries':a==='brochure'?' or on a package':''}.</div>`}</div>`; }).join('')}</div></div>`;
 }
 // Sends the picked resources (and records it on the enquiry) — after a Basic Enquiry is saved.
 async function sendPicked(l,e,picked,viaKey,email){
@@ -907,7 +945,7 @@ async function saveWizard(){
   if(!wizValidate(W.step)){ renderWizard(); toast('Please fill in the marked fields','err'); return; }
   const btn=document.querySelector('[data-wsave]'); if(btn){ btn.disabled=true; btn.textContent='Saving…'; }
   const at=new Date().toISOString(), c=W.cust, r=W.req, s=W.share;
-  const cust={type:c.type,agency:c.type==='B2B'?c.agency.trim():'',source:c.source,email:c.email.trim(),city:c.city.trim()};
+  const cust={type:c.type,agency:c.type==='B2B'?c.agency.trim():'',source:c.source,email:c.email.trim(),city:c.city.trim(),...(c.callSt?{callSt:c.callSt,callAt:at,callBy:myEmail}:{})};
   let e, share=[];
   if(W.quote){
     const asg=W.assignee==='auto'?autoAssignee():W.assignee;
@@ -915,7 +953,7 @@ async function saveWizard(){
       adults:Number(r.adults)||0,children:Number(r.children)||0,childAges:r.children?r.childAges:'',islands:r.islands,resort:r.resort,travelDate:r.travelDate,flexible:!!r.flexible,
       nights:Number(r.nights)||0,rooms:Number(r.rooms)||0,meal:r.meal,extras:r.extras,budget:r.budget,reqNote:r.reqNote,
       status:'pending',submittedAt:at,submittedBy:myEmail,qAssignee:asg||'',followUp:'',followNote:'',followBy:''};
-    share=quoteTeam().map(m=>m.email);
+    share=asg?[asg]:quoteTeam().map(m=>m.email);   // a chosen member only; the queue: the whole team
     if(r.qNote.trim()) e._remark={text:r.qNote.trim(),who:'tc'};
   }else{
     e={kind:'info',cat:'basic',source:c.source,asks:W.asks,shared:s.done,shareVia:s.via,status:s.outcome,note:s.note.trim(),
@@ -1025,21 +1063,33 @@ async function persist(l,ch){
   }
   if(!untouched){ delete cur.derived; await syncServerFollowup(tmp,cur).catch(()=>{}); }
   const patch={Id:Number(l.Id)};
-  if(ch.cust){ const old=custOf(tmp), next={...old,...ch.cust}; if(!same(old,next)){ patch.ScCustomer=JSON.stringify(next); if(old.type&&old.type!==next.type) add('edit',`Customer type ${old.type} → ${next.type}`); if(old.agency!==next.agency&&next.agency) add('edit',`Agency ${old.agency||'—'} → ${next.agency}`); } }
+  if(ch.cust){ const old=custOf(tmp), next={...old,...ch.cust}; if(!same(old,next)){ patch.ScCustomer=JSON.stringify(next); if(old.type&&old.type!==next.type) add('edit',`Customer type ${old.type} → ${next.type}`); if(old.agency!==next.agency&&next.agency) add('edit',`Agency ${old.agency||'—'} → ${next.agency}`); if(next.callSt&&old.callSt!==next.callSt) add('call',`📞 Call status: ${CST[next.callSt].label}`); } }
   if(ch.name!==undefined&&ch.name.trim()&&ch.name.trim()!==String(tmp.Name||'').trim()){ add('edit',`Customer name ${tmp.Name||'—'} → ${ch.name.trim()}`); patch.Name=ch.name.trim(); }
   if(ch.owner!==undefined&&String(ch.owner||'')!==owner(tmp)){ patch.Owner=ch.owner||''; add('assign',`Telecaller ${staffName(owner(tmp))} → ${staffName(ch.owner)}`); }
   else if(ch.claim&&!owner(tmp)&&myEmail){ patch.Owner=myEmail; add('assign',`Telecaller: ${staffName(myEmail)}`); }
   if(!untouched){ patch.ScEnquiries=JSON.stringify(arr); Object.assign(patch,mirrorPatch(tmp,arr,at,by)); }
   patch.ScAudit=JSON.stringify(audit.slice(0,AUDIT_MAX));
-  for(const k of Object.keys(patch)) if(k!=='Id'&&leadCols.size&&!leadCols.has(k)) delete patch[k];
+  // Sharing with the Quotation Team rides in the same save (one request instead of two) when this
+  // user may set it; otherwise it is tried after the save without holding it up.
+  const shareTo=[...(ch.share||[]),cur.qAssignee].filter(Boolean);
+  const sw=sharedPatch(tmp,shareTo,patch.Owner!==undefined?patch.Owner:owner(tmp));
+  const inline=sw&&(seesAll()||owner(tmp)===myEmail);
+  if(inline) patch.SharedWith=sw;
+  for(const k of Object.keys(patch)) if(k!=='Id'&&leadCols.size&&!leadCols.has(k)&&k!=='SharedWith') delete patch[k];
   await ncPatch(`${NC}/api/v2/tables/${LEADS_TABLE}/records`,patch);
   Object.assign(l,fresh,patch); delete l._enqs; delete l._audit; delete l._cust;
-  await shareWithTeam(l,[...(ch.share||[]),cur.qAssignee].filter(Boolean));
+  if(sw&&!inline) shareWithTeam(l,shareTo).catch(()=>{});
   _lastSig=sigOf(leads); saveSnapSoon();
   return untouched?active(l):findEnq(l,cur.id);
 }
 // The Quotation Team must see the lead whichever WhatsApp number it came from: they are added to
 // SharedWith. Allowed to the lead's owner and admins; anyone else's try is simply skipped.
+// The SharedWith value with these people added — '' when nothing changes.
+function sharedPatch(l,emails,own=owner(l)){
+  const have=sharedWith(l);
+  const add=[...new Set(emails.map(e=>String(e).toLowerCase()))].filter(e=>e&&e!==own&&!have.includes(e));
+  return add.length?','+[...have,...add].join(',')+',':'';
+}
 async function shareWithTeam(l,emails){
   const own=owner(l), have=sharedWith(l);
   const add=[...new Set(emails.map(e=>String(e).toLowerCase()))].filter(e=>e&&e!==own&&!have.includes(e));
@@ -1086,11 +1136,11 @@ async function createLead(c,cust,e0,share,own=myEmail){
   const tmp={Id:0};
   const body={ClientId:String(clientId),Name:c.name.trim(),Phone:c.phone.replace(/[^0-9+]/g,''),Stage:'new',Owner:own||myEmail,Date:at,Language:clientRecord.language||'en',CreatedVia:'manual',
     ScCustomer:JSON.stringify(cust),ScEnquiries:JSON.stringify([e]),ScAudit:JSON.stringify([{at,by:myEmail,act:'create',detail:`Customer added — ${typeLabel(e)}${(own||myEmail)!==myEmail?` · telecaller ${staffName(own)}`:''}`}]),...mirrorPatch(tmp,[e],at,myEmail)};
-  for(const k of Object.keys(body)) if(leadCols.size&&!leadCols.has(k)&&!['ClientId','Name','Phone','Stage','Owner','Date'].includes(k)) delete body[k];
+  const sw=sharedPatch({SharedWith:''},[...share,e.qAssignee].filter(Boolean),own||myEmail); if(sw) body.SharedWith=sw;
+  for(const k of Object.keys(body)) if(leadCols.size&&!leadCols.has(k)&&!['ClientId','Name','Phone','Stage','Owner','Date','SharedWith'].includes(k)) delete body[k];
   const created=await ncPost(`${NC}/api/v2/tables/${LEADS_TABLE}/records`,body);
   const l={...body,Id:created.Id};
   leads.unshift(l);
-  await shareWithTeam(l,[...share,e.qAssignee].filter(Boolean));
   if(e.followUp) syncServerFollowup(l,e).then(()=>{ if(e.fuId) ncPatch(`${NC}/api/v2/tables/${LEADS_TABLE}/records`,{Id:l.Id,ScEnquiries:JSON.stringify([e])}).then(()=>{ l.ScEnquiries=JSON.stringify([e]); delete l._enqs; }).catch(()=>{}); }).catch(()=>{});
   _lastSig=sigOf(leads); saveSnapSoon();
   return {l,e:enqsOf(l)[0]};
@@ -1155,11 +1205,14 @@ function edLeft(l,e){
         <span>Customer Type</span><span>${c.type?`<span class="pill ${c.type==='B2B'?'blue':'violet'}">${c.type}</span>`:'<span class="muted">Not set</span>'}</span>
         <span>Lead Source</span><span>${esc(e.source||c.source||'—')}</span>
         <span>Telecaller</span><span>${canAssign()?`<select class="inp" id="edOwner" style="padding:4px 8px;font-size:12.5px"><option value="">Unassigned</option>${team().filter(m=>isTC(m.email)||m.email===owner(l)).map(m=>`<option value="${esc(m.email)}" ${owner(l)===m.email?'selected':''}>${esc(m.name)}</option>`).join('')}</select>`:esc(staffName(owner(l)))}</span></div>
+      <div class="kvl" style="margin-top:0"><span>Call status</span><span>${callPill(c)||'<span class="muted">Not set</span>'}${c.callAt?` <span class="small muted">${esc(fmtDT(c.callAt))} · ${esc(staffName(c.callBy))}</span>`:''}</span></div>
+      ${canEditTc(l)?`<div class="chips callst">${CALL_ST.map(x=>`<button type="button" class="chip ${c.callSt===x.key?'on':''}" data-callst="${x.key}">${x.icon} ${esc(x.label)}</button>`).join('')}</div>`:''}
       ${c.note?`<div class="small muted" style="margin-top:4px">📝 ${esc(c.note)}</div>`:''}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+        ${waNum(l.Phone)?`<button type="button" class="btn sm wa" data-contact="wa" data-lead="${l.Id}">💬 WhatsApp</button>`:''}${c.email?`<button type="button" class="btn sm" data-contact="mail" data-lead="${l.Id}">✉️ Email</button>`:''}
         ${canSendDocs(l)?'<button class="btn sm blue" data-act="senddocs">📤 Send documents</button><button class="btn sm blue" data-act="sendmsg">✉️ Send message</button>':''}
         ${canEditTc(l)?'<button class="btn sm" data-act="editcust">✏️ Edit customer</button>':''}
-        ${moduleOn('inbox')?'<button class="btn sm" data-act="chat">💬 Chat</button>':waLink(l)?`<a class="btn sm" target="_blank" rel="noopener" href="${esc(waLink(l))}">💬 WhatsApp</a>`:''}
+        ${moduleOn('inbox')?'<button class="btn sm" data-act="chat">💬 Inbox</button>':''}
         ${String(l.Phone||'').startsWith('ig:')?'':`<a class="btn sm" href="tel:${esc(digits(l.Phone))}">📞 Call</a>`}
       </div></div>
       <div class="kvl">
@@ -1256,6 +1309,13 @@ function edRight(l,e){
 }
 function wireDetail(box,l,e){
   if(sel.tab==='calc') wireCalc(box,l,e);
+  box.querySelectorAll('[data-callst]').forEach(b=>b.onclick=async()=>{
+    const k=b.dataset.callst; if(custOf(l).callSt===k) return;
+    box.querySelectorAll('[data-callst]').forEach(x=>x.disabled=true);
+    try{ await persist(l,{enqId:e.id,patch:{},cust:{callSt:k,callAt:new Date().toISOString(),callBy:myEmail}}); toast(`Call status: ${CST[k].label}`,'ok');
+      sel.form=null; render(); if(['later','followback'].includes(k)) addFollowup(findLead(l.Id),findEnq(findLead(l.Id),e.id)); }
+    catch(err){ toast('Could not save: '+err.message,'err'); box.querySelectorAll('[data-callst]').forEach(x=>x.disabled=false); }
+  });
   const f=sel.form;
   box.querySelectorAll('[data-f]').forEach(el=>{
     if(el.classList.contains('chips')){ el.addEventListener('pick',()=>{ const on=[...el.querySelectorAll('.chip.on')].map(c=>c.dataset.v); f[el.dataset.f]=el.dataset.mode==='single'?(on[0]||''):on; sel.dirty=false; renderDetail(); sel.dirty=true; }); return; }
@@ -1393,13 +1453,32 @@ function enqMatches(r){
   if(filt.type==='derived'&&!e.derived) return false;
   if(filt.type==='basic'&&(e.kind!=='info'||e.derived)) return false;
   if(filt.type&&!['quotation','derived','basic'].includes(filt.type)&&!(e.asks||[]).includes(filt.type)) return false;
-  if(!filt.type&&e.derived&&!filt.q) return false;     // WhatsApp leads not captured: under their own chip
+  if(!filt.type&&e.derived&&!filt.q&&!filt.call) return false;     // WhatsApp leads not captured: under their own chip
   if(filt.status&&e.status!==filt.status) return false;
+  if(filt.call&&!callIs(l,e,filt.call)) return false;
   if(filt.cust&&c.type!==filt.cust) return false;
-  if(filt.tc&&(filt.tc==='__none'?owner(l):owner(l)!==filt.tc)) return false;
+  if(filt.staff.length&&!filt.staff.some(x=>x==='__none'?!owner(l):(owner(l)===x||(e.kind==='quotation'&&e.qAssignee===x)))) return false;
+  if(filt.qt&&(e.kind!=='quotation'||(filt.qt==='__none'?!!e.qAssignee:e.qAssignee!==filt.qt))) return false;
   if(filt.source&&(e.source||c.source)!==filt.source) return false;
   if(filt.q){ const hay=[nameOf(l),l.Phone,c.agency,c.email,enqCode(l,e),islandText(e),typeLabel(e)].join(' ').toLowerCase(); if(!hay.includes(filt.q)&&!digits(l.Phone).includes(digits(filt.q)||'@')) return false; }
   return true;
+}
+// Call status filter: "Not Interested" also takes enquiries closed as not interested, "Call Later" the call-backs.
+function callIs(l,e,k){ const cs=custOf(l).callSt; if(k==='notint') return cs==='notint'||e.status==='lost'; if(k==='later') return cs==='later'||e.status==='callback'; return cs===k; }
+function callPill(c){ const x=CST[c.callSt]; return x?`<span class="pill ${['dna','busy','notint'].includes(x.key)?'gray':'violet'} callpill">${x.icon} ${esc(x.label)}</span>`:''; }
+// 👥 Staff filter: any number of team members (their customers and the quotations given to them).
+function staffBtnText(){ const f=filt.staff; if(!f.length) return '👥 All staff'; if(f.length===1) return '👥 '+(f[0]==='__none'?'Not assigned':staffName(f[0])); return `👥 ${f.length} staff`; }
+function renderStaffPop(){
+  const pop=$('fStaffPop'); if(!pop) return;
+  const r=m=>{ const ro=roleOf(m.email); return isOwner(m.email)?'Admin':ro==='qt'?'Quotation Team':ro==='both'?'Telecaller · Quotation':'Telecaller'; };
+  pop.innerHTML=`<label class="mrow"><input type="checkbox" data-staff="" ${filt.staff.length?'':'checked'}> <b>All staff</b></label>
+    ${team().map(m=>`<label class="mrow"><input type="checkbox" data-staff="${esc(m.email)}" ${filt.staff.includes(m.email)?'checked':''}> ${esc(m.name)} <span class="small muted">${r(m)}</span></label>`).join('')}
+    <label class="mrow"><input type="checkbox" data-staff="__none" ${filt.staff.includes('__none')?'checked':''}> <i>Not assigned</i></label>
+    <div class="mfoot"><button type="button" class="btn sm" data-staffdone>Done</button></div>`;
+  pop.querySelectorAll('[data-staff]').forEach(cb=>cb.onchange=()=>{ const v=cb.dataset.staff;
+    filt.staff=!v?[]:cb.checked?[...new Set([...filt.staff,v])]:filt.staff.filter(x=>x!==v);
+    enqShown=80; renderStaffPop(); render(); });
+  pop.querySelector('[data-staffdone]').onclick=()=>pop.classList.add('hidden');
 }
 function renderEnquiries(rows){
   const rg=periodRange(period.enquiries);
@@ -1409,9 +1488,14 @@ function renderEnquiries(rows){
     .map(([k,t,n])=>`<button class="chip ${filt.type===k?'on':''}" data-type="${k}">${t} <span class="c">${n}</span></button>`).join('');
   $('enqTypes').querySelectorAll('[data-type]').forEach(b=>b.onclick=()=>{ filt.type=b.dataset.type; enqShown=80; render(); });
   fillSelect('fStatus',[['','All status'],...STATUSES.map(s=>[s.key,s.label])],filt.status);
-  fillSelect('fTc',[['','All telecallers'],...team().map(m=>[m.email,m.name]),['__none','Not assigned']],filt.tc);
+  $('fStaffBtn').textContent=staffBtnText(); $('fStaffBtn').classList.toggle('on',!!filt.staff.length);
+  fillSelect('fQt',[['','All quotation team'],...quoteTeam().map(m=>[m.email,'📝 '+m.name]),['__none','📝 Not assigned (queue)']],filt.qt);
+  const cn=k=>inP.filter(r=>callIs(r.l,r.e,k)).length;
+  $('enqCalls').innerHTML=`<span class="small muted b">📞 Call status</span>`+CALL_ST.map(x=>`<button class="chip ${filt.call===x.key?'on':''}" data-call="${x.key}">${x.icon} ${esc(x.label)} <span class="c">${cn(x.key)}</span></button>`).join('');
+  $('enqCalls').querySelectorAll('[data-call]').forEach(b=>b.onclick=()=>{ filt.call=filt.call===b.dataset.call?'':b.dataset.call; enqShown=80; render(); });
   fillSelect('fSource',[['','All sources'],...list('sources').map(s=>[s,s])],filt.source);
-  $('fTc').classList.toggle('hidden',!seesAll()&&!isQT(myEmail));
+  $('fStaff').classList.toggle('hidden',!seesAll()&&!isQT(myEmail));
+  $('fQt').classList.toggle('hidden',!seesAll()&&isTC(myEmail));
   const out=inP.filter(enqMatches).sort((a,b)=>String(b.e.createdAt||b.l.Date||'').localeCompare(String(a.e.createdAt||a.l.Date||'')));
   $('enqCount').textContent=`${out.length} enquir${out.length===1?'y':'ies'}`;
   const show=out.slice(0,enqShown);
@@ -1425,7 +1509,7 @@ function renderEnquiries(rows){
   $('enqBody').innerHTML=show.length?show.map(({l,e})=>{ const c=custOf(l); return `<tr class="click ${picked.has(Number(l.Id))?'sel':''}" data-open="${l.Id}" data-enq="${esc(e.id)}">
     ${ca?`<td class="ck"><input type="checkbox" data-ck="${l.Id}" ${picked.has(Number(l.Id))?'checked':''}></td>`:''}<td class="nowrap b">#${esc(enqCode(l,e))}</td><td><div class="cust"><span class="av">${esc(initials(nameOf(l)))}</span><div><b>${esc(nameOf(l))}</b><span class="small muted">${esc(phoneOf(l))}</span></div></div></td>
     <td>${c.type?`<span class="pill ${c.type==='B2B'?'blue':'violet'}">${c.type}</span>`:'<span class="muted">—</span>'}</td><td>${esc(c.agency||'—')}</td>
-    <td>${esc(typeLabel(e))}</td><td>${travelText(e)}</td><td>${pill(e.status)}</td><td class="nowrap">${esc(staffName(owner(l)))}</td>
+    <td>${esc(typeLabel(e))}</td><td>${travelText(e)}</td><td>${pill(e.status)}${c.callSt?`<div style="margin-top:3px">${callPill(c)}</div>`:''}</td><td class="nowrap">${esc(staffName(owner(l)))}</td>
     <td class="nowrap">${e.kind==='quotation'?esc(staffName(e.qAssignee)):'<span class="muted">—</span>'}</td><td class="nowrap small muted">${esc(fmtShort(e.createdAt))}</td></tr>`; }).join('')
     :`<tr><td colspan="11"><div class="empty"><div class="e">📋</div>No enquiries match.</div></td></tr>`;
   $('enqCards').innerHTML=show.map(({l,e})=>{ const c=custOf(l); return `<div class="mcard" data-open="${l.Id}" data-enq="${esc(e.id)}"><div class="t"><span class="av">${esc(initials(nameOf(l)))}</span><div style="flex:1"><b>${esc(nameOf(l))}</b><div class="small muted">#${esc(enqCode(l,e))} · ${esc(phoneOf(l))}</div></div>${pill(e.status)}</div>
@@ -1558,11 +1642,17 @@ function exportEnquiries(){
 }
 
 /* ═════════ ⚙️ Settings ═════════ */
+// Edits not saved yet: a background refresh must not put the saved values back over them.
+let _setDirty=false;
 function renderSettings(){
   if(!seesAll()){ go(homePage()); return; }
   loadFastStatus();
+  const waiting=unassignedLeads().length;
+  $('sUnassigned').innerHTML=waiting?`<b>${waiting}</b> lead${waiting>1?'s':''} without a telecaller`:'None — every lead has a telecaller';
+  $('btnAssignNow').disabled=!waiting;
+  if(_setDirty) return;
   const c=cfg();
-  $('sName').value=c.name||''; $('sTag').value=c.tag||''; $('sPrefix').value=c.prefix||'';
+  $('sName').value=c.name||''; $('sTag').value=c.tag||''; $('sPrefix').value=c.prefix||''; $('sSender').value=c.senderEmail||''; $('sCc').value=c.cc||'';
   $('sAssign').value=c.assign||'least'; $('sFuDays').value=String(c.fuDays||2);
   [['sIslands','islands'],['sResorts','resorts'],['sMeals','meals'],['sSources','sources'],['sExtras','extras'],['sLost','lost']].forEach(([id,k])=>{ if(document.activeElement!==$(id)) $(id).value=list(k).join('\n'); });
   $('sTcAssign').value=c.tcAssign||'least';
@@ -1570,9 +1660,6 @@ function renderSettings(){
   if(document.activeElement!==$('sCharges')) $('sCharges').value=chargePresets().map(x=>`${x.label}, ${x.amount}, ${x.per==='person'?'per person':'total'}`).join('\n');
   if(!S_RES) S_RES=resources().map(r=>({...r}));
   renderResEditor();
-  const waiting=unassignedLeads().length;
-  $('sUnassigned').innerHTML=waiting?`<b>${waiting}</b> lead${waiting>1?'s':''} without a telecaller`:'None — every lead has a telecaller';
-  $('btnAssignNow').disabled=!waiting;
   const members=team();
   $('sRoles').innerHTML=`<div class="tbl-wrap" style="box-shadow:none"><table><thead><tr><th>Team member</th><th>Role in Scallops</th><th>Takes new leads</th><th>Sees</th></tr></thead><tbody>${members.map(m=>{ const own=isOwner(m.email); const r=roleOf(m.email);
     return `<tr><td><b>${esc(m.name)}</b><div class="small muted">${esc(m.email)}</div></td><td>${own?'<span class="pill navy">Admin — everything</span>':`<select class="inp" data-role="${esc(m.email)}"><option value="tc" ${r==='tc'?'selected':''}>📞 Telecaller</option><option value="qt" ${r==='qt'?'selected':''}>📝 Quotation Team</option><option value="both" ${r==='both'?'selected':''}>📞 + 📝 Both</option></select>`}</td>
@@ -1585,25 +1672,30 @@ async function saveSettings(){
   try{
     const roles={}; document.querySelectorAll('[data-role]').forEach(s=>{ roles[s.dataset.role]=s.value; });
     const away=[...document.querySelectorAll('[data-avail]')].filter(x=>!x.checked&&!x.disabled).map(x=>x.dataset.avail);
-    const res=(S_RES||resources()).map(r=>({id:r.id||uid(),kind:r.kind,name:String(r.name||'').trim().slice(0,80),url:String(r.url||'').trim().slice(0,500)})).filter(r=>r.name&&/^https?:\/\//i.test(r.url)).slice(0,60);
+    const res=(S_RES||resources()).map(r=>({...r,id:r.id||uid(),kind:r.kind,name:String(r.name||'').trim().slice(0,80),url:String(r.url||'').trim().slice(0,500)})).filter(r=>r.name&&/^https?:\/\//i.test(r.url)).slice(0,60);
     const bad=(S_RES||[]).filter(r=>(r.name||r.url)&&!(String(r.name||'').trim()&&/^https?:\/\//i.test(String(r.url||'').trim())));
     if(bad.length){ toast('Each resource needs a name and a link starting with https://','err'); btn.disabled=false; return; }
     const num=(id,min,max)=>{ const v=$(id).value.trim(); if(v==='') return undefined; const n=Number(v); return isFinite(n)?Math.min(max,Math.max(min,n)):undefined; };
     const L=id=>lines($(id).value).slice(0,40);
     const next={...cfg(), name:$('sName').value.trim().slice(0,40), tag:$('sTag').value.trim().slice(0,50), prefix:$('sPrefix').value.trim().toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,5),
+      senderEmail:validEmail($('sSender').value)?$('sSender').value.trim().toLowerCase():'', cc:digits($('sCc').value).slice(0,4),
       roles, assign:$('sAssign').value, fuDays:Number($('sFuDays').value)||2,
       islands:L('sIslands'), resorts:L('sResorts'), meals:L('sMeals'), sources:L('sSources'), extras:L('sExtras'), lost:L('sLost'),
       tcAssign:$('sTcAssign').value, tcAway:away, resources:res,
       links:{rates:res.find(r=>r.kind==='rates')?.url||'',brochure:res.find(r=>r.kind==='brochure')?.url||'',itin:res.find(r=>r.kind==='itin')?.url||''},
       tax:num('sTax',0,40), childPct:num('sChildPct',0,100), validDays:num('sValidDays',1,90), charges:parseCharges($('sCharges').value)};
-    try{ const m=await ncGet(`${NC}/api/v2/meta/tables/${CLIENTS_TABLE}`); if(!(m.columns||[]).some(c=>c.title==='scallops_config')) await ncPost(`${NC}/api/v2/meta/tables/${CLIENTS_TABLE}/columns`,{column_name:'scallops_config',title:'scallops_config',uidt:'LongText'}); }catch(e){}
+    if(!clientRecord||!('scallops_config' in clientRecord)) try{ const m=await ncGet(`${NC}/api/v2/meta/tables/${CLIENTS_TABLE}`); if(!(m.columns||[]).some(c=>c.title==='scallops_config')) await ncPost(`${NC}/api/v2/meta/tables/${CLIENTS_TABLE}/columns`,{column_name:'scallops_config',title:'scallops_config',uidt:'LongText'}); }catch(e){}
     const val=JSON.stringify(next);
     await ncPatch(`${NC}/api/v2/tables/${CLIENTS_TABLE}/records`,{Id:Number(clientId),scallops_config:val});
-    clientRecord.scallops_config=val; saveSnapSoon(); S_RES=null;
+    clientRecord.scallops_config=val; saveSnapSoon(); S_RES=null; _setDirty=false;
     await saveRouting(next).catch(err=>toast('Saved, but automatic assignment of WhatsApp leads could not be switched: '+err.message,'err'));
     // Quotation team members newly named see the open requests at once.
     const qt=quoteTeam().map(m=>m.email);
-    for(const l of leads){ if(enqsOf(l).some(e=>e.kind==='quotation'&&!['confirmed','lost'].includes(e.status))) await shareWithTeam(l,qt); }
+    // Open requests still in the queue (no member chosen) → shared with the team in batches of 50.
+    const rows=leads.filter(l=>enqsOf(l).some(e=>e.kind==='quotation'&&!e.qAssignee&&!['confirmed','lost'].includes(e.status)))
+      .map(l=>({l,v:sharedPatch(l,qt)})).filter(x=>x.v);
+    for(let i=0;i<rows.length;i+=50){ const part=rows.slice(i,i+50);
+      try{ await ncPatch(`${NC}/api/v2/tables/${LEADS_TABLE}/records`,part.map(x=>({Id:Number(x.l.Id),SharedWith:x.v}))); part.forEach(x=>{ x.l.SharedWith=x.v; }); }catch(e){ console.warn('share',e.message); } }
     applyBrand(); buildNav(); toast('Settings saved','ok'); render();
   }catch(e){ toast('Could not save settings: '+e.message,'err'); }
   finally{ btn.disabled=false; }
@@ -1667,8 +1759,70 @@ async function saveRouting(next){
   clientRecord.lead_routing=val; saveSnapSoon();
 }
 
+/* ═════════ 📚 Package Catalogue ═════════
+   PDFs the staff upload (POST /lead-docs/upload → stored on the server, listed in scallops_config.resources)
+   plus the brochures already on Travel Agency → Packages. Each opens in the browser; the same documents
+   are offered in 📤 Send documents and in a Basic Enquiry's "Pick what to send". */
+const catF={kind:'',q:''};
+function fmtSize(n){ n=Number(n)||0; return n>=1048576?(n/1048576).toFixed(1)+' MB':n?Math.max(1,Math.round(n/1024))+' KB':''; }
+function catItems(){
+  const P=PKGS?.packages||[], pkName=id=>P.find(p=>String(p.id)===String(id))?.name||'';
+  const lib=resources().map(r=>({...r,pkgName:pkName(r.pkgId),src:'lib'}));
+  const pk=P.filter(p=>p.pdf_url).map(p=>({id:'pb:'+p.id,kind:'brochure',name:`${p.name} — brochure`,url:p.pdf_url,pkgId:String(p.id),pkgName:p.name,src:'pkg'}));
+  return [...lib,...pk];
+}
+function renderCatalogue(){
+  if(!PKGS) loadPackages().then(()=>{ if(page==='catalogue') renderCatalogue(); }).catch(()=>{});
+  const all=catItems(), q=catF.q;
+  $('btnCatUp').classList.toggle('hidden',!canWrite());
+  $('catKinds').innerHTML=[['','All',all.length],...Object.entries(RES_KINDS).map(([k,v])=>[k,`${v.icon} ${v.label}`,all.filter(x=>x.kind===k).length])]
+    .map(([k,t,n])=>`<button class="chip ${catF.kind===k?'on':''}" data-catk="${k}">${t} <span class="c">${n}</span></button>`).join('');
+  $('catKinds').querySelectorAll('[data-catk]').forEach(b=>b.onclick=()=>{ catF.kind=b.dataset.catk; renderCatalogue(); });
+  const out=all.filter(x=>(!catF.kind||x.kind===catF.kind)&&(!q||[x.name,x.pkgName].join(' ').toLowerCase().includes(q)));
+  const canRm=x=>x.src==='lib'&&canWrite()&&(seesAll()||x.by===myEmail);
+  $('catList').innerHTML=out.length?out.map(x=>{ const k=RES_KINDS[x.kind]||RES_KINDS.package; return `<div class="catc"><div class="t"><span class="ic">${k.icon}</span><div style="flex:1;min-width:0"><div class="nm">${esc(x.name)}</div>
+      <div class="meta">${esc(k.label)}${x.pkgName?` · 🏝️ ${esc(x.pkgName)}`:''}${x.size?` · ${fmtSize(x.size)}`:''}</div>
+      <div class="meta">${x.src==='pkg'?'From Travel Agency → Packages':x.file?`Uploaded${x.by?' by '+esc(staffName(x.by)):''}${x.at?' · '+esc(fmtShort(x.at)):''}`:'Link'}</div></div></div>
+      <div class="acts"><a class="btn sm blue" href="${esc(x.url)}" target="_blank" rel="noopener">👁 Open PDF</a>${canRm(x)?`<button class="btn sm" data-catrm="${esc(x.id)}">🗑 Remove</button>`:''}</div></div>`; }).join('')
+    :`<div class="empty"><div class="e">📚</div>${all.length?'No documents match.':'No documents yet — upload your package PDFs, brochures and itineraries.'}</div>`;
+  $('catList').querySelectorAll('[data-catrm]').forEach(b=>b.onclick=()=>removeCatDoc(b.dataset.catrm));
+}
+function openCatUpload(){
+  const box=$('catUp'); box.classList.remove('hidden');
+  fillSelect('catKind',Object.entries(RES_KINDS).map(([k,v])=>[k,`${v.icon} ${v.label}`]),$('catKind').value||'package');
+  fillSelect('catPkg',[['','— not for one package —'],...(PKGS?.packages||[]).map(p=>[String(p.id),p.name])],$('catPkg').value||'');
+  $('catFile').value=''; $('catName').value='';
+}
+async function uploadCatDoc(){
+  const f=$('catFile').files[0];
+  if(!f) return toast('Choose a PDF file','err');
+  if(!/\.pdf$/i.test(f.name)&&f.type!=='application/pdf') return toast('Only PDF files can be uploaded','err');
+  if(f.size>20*1048576) return toast('The PDF is larger than 20 MB','err');
+  const fd=new FormData(); fd.append('file',f,f.name); fd.append('kind',$('catKind').value); fd.append('package_id',$('catPkg').value);
+  fd.append('name',$('catName').value.trim()||f.name.replace(/\.pdf$/i,''));
+  const b=$('catGo'); b.disabled=true; b.textContent='Uploading…';
+  try{
+    const r=await fetch(WORKER+'/lead-docs/upload',{method:'POST',headers:authH(),body:fd});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
+    clientRecord.scallops_config=d.scallops_config; saveSnapSoon();
+    $('catUp').classList.add('hidden'); toast(`Uploaded — ${d.item.name}`,'ok'); renderCatalogue();
+  }catch(err){ toast('Not uploaded: '+err.message,'err'); }
+  finally{ b.disabled=false; b.textContent='⬆️ Upload'; }
+}
+async function removeCatDoc(id){
+  const x=resources().find(r=>String(r.id)===String(id)); if(!x) return;
+  if(!confirm(`Remove "${x.name}" from the catalogue?`)) return;
+  try{
+    if(x.file){ const d=await api(WORKER+'/lead-docs/remove',{method:'POST',body:JSON.stringify({id})}); clientRecord.scallops_config=d.scallops_config; }
+    else{ const next={...cfg(),resources:resources().filter(r=>r!==x)}; const val=JSON.stringify(next);
+      await ncPatch(`${NC}/api/v2/tables/${CLIENTS_TABLE}/records`,{Id:Number(clientId),scallops_config:val}); clientRecord.scallops_config=val; }
+    saveSnapSoon(); toast('Removed','ok'); renderCatalogue();
+  }catch(err){ toast('Could not remove: '+err.message,'err'); }
+}
+
 /* ── 📚 Resources (Settings) — B2B rate sheets, brochures, itineraries for Basic Enquiries ── */
-const RES_KINDS={rates:{icon:'💼',label:'B2B Rates',ask:'b2b_rates'},brochure:{icon:'📘',label:'Brochure',ask:'brochure'},itin:{icon:'🗺️',label:'Itinerary',ask:'itinerary'}};
+const RES_KINDS={package:{icon:'🏝️',label:'Package PDF',ask:'packages'},rates:{icon:'💼',label:'B2B Rates',ask:'b2b_rates'},brochure:{icon:'📘',label:'Brochure',ask:'brochure'},itin:{icon:'🗺️',label:'Itinerary',ask:'itinerary'}};
 let S_RES=null;
 function resources(){
   const c=cfg();
@@ -1685,9 +1839,9 @@ function renderResEditor(){
       <td style="white-space:nowrap">${/^https?:\/\//.test(r.url||'')?`<a class="btn sm" target="_blank" rel="noopener" href="${esc(r.url)}">👁</a>`:''}<button class="btn sm" data-rmres="${i}" title="Remove">✕</button></td></tr>`).join('')}</tbody></table></div>`
     :'<div class="muted small">No resources yet — add your B2B rate sheets, brochures and sample itineraries.</div>';
   box.querySelectorAll('[data-res]').forEach(el=>el.addEventListener(el.tagName==='SELECT'?'change':'input',()=>{ S_RES[Number(el.dataset.res)][el.dataset.k]=el.value; }));
-  box.querySelectorAll('[data-rmres]').forEach(b=>b.onclick=()=>{ S_RES.splice(Number(b.dataset.rmres),1); renderResEditor(); });
+  box.querySelectorAll('[data-rmres]').forEach(b=>b.onclick=()=>{ _setDirty=true; S_RES.splice(Number(b.dataset.rmres),1); renderResEditor(); });
 }
-function addResource(kind){ if(!S_RES) S_RES=resources().map(r=>({...r})); S_RES.push({id:uid(),kind,name:'',url:''}); renderResEditor(); const ins=$('sRes').querySelectorAll('[data-k="name"]'); ins[ins.length-1]?.focus(); }
+function addResource(kind){ _setDirty=true; if(!S_RES) S_RES=resources().map(r=>({...r})); S_RES.push({id:uid(),kind,name:'',url:''}); renderResEditor(); const ins=$('sRes').querySelectorAll('[data-k="name"]'); ins[ins.length-1]?.focus(); }
 
 /* ── 🧮 Quotation calculation defaults ── */
 const DEF_CHARGES=[{label:'Ferry tickets',amount:0,per:'person'},{label:'Entry permit',amount:0,per:'person'},{label:'Airport transfer',amount:0,per:'total'}];
@@ -1904,7 +2058,7 @@ const DOC_KINDS=[
   {key:'brochure',  icon:'📘', label:'Brochure',   desc:"The package's own PDF brochure"},
   {key:'quotation', icon:'📝', label:'Quotation',  desc:'Branded PDF with the quoted price'},
 ];
-const DOC_LABEL={itinerary:'Itinerary',brochure:'Brochure',quotation:'Quotation',other:'Other documents'};
+const DOC_LABEL={itinerary:'Itinerary',brochure:'Brochure',quotation:'Quotation',other:'Other documents',resource:'Catalogue documents',rates:'B2B rates',packages:'Package PDF'};
 function docsText(d){ const k=(d.docs||[]).map(x=>DOC_LABEL[x]||x).join(', ')||'Documents'; return d.pkgName?`${k} (${d.pkgName})`:k; }
 function canSendDocs(l){ return canWrite()&&(canEditTc(l)||canQuote()); }
 let DOCS=null, PKGS=null;
@@ -1913,7 +2067,7 @@ function openSendDocs(l,e,o={}){
   if(!canSendDocs(l)) return toast('You cannot send documents to this customer','err');
   const c=custOf(l), quoteOk=canQuote()&&e.kind==='quotation';
   const noWa=!digits(l.Phone)||String(l.Phone||'').startsWith('ig:');
-  DOCS={leadId:l.Id, enqId:e.id, pkg:String(o.calc?.pkgId||e.pkgId||''), docs:new Set(quoteOk?['quotation']:[]), files:[], quoteOk, noWa,
+  DOCS={res:new Set(), leadId:l.Id, enqId:e.id, pkg:String(o.calc?.pkgId||e.pkgId||''), docs:new Set(quoteOk?['quotation']:[]), files:[], quoteOk, noWa,
     via:new Set([...(noWa?[]:['whatsapp']),...(c.email?['email']:[])]), email:c.email||'', subject:'', message:'',
     quote:{amount:o.calc?.total||e.qAmount||'', lines:o.calc?.lines||e.calc?.lines||[], currency:'INR', ref:e.qRef&&!/^https?:\/\//.test(e.qRef)?e.qRef:'Q-'+enqCode(l,e), validUntil:addDays(todayStr(),Number(cfg().validDays)||7), note:o.calc?.note||e.calc?.note||'',
       travelDate:e.travelDate||'', nights:e.nights||'', adults:e.adults||'', children:e.children||'', rooms:e.rooms||'', meal:e.meal||'', resort:e.resort||'', islands:(e.islands||[]).join(', ')}};
@@ -1925,10 +2079,17 @@ function openSendDocs(l,e,o={}){
   loadPackages().then(()=>{ if(DOCS?.leadId===l.Id){ if(DOCS.pkg&&!(PKGS.packages||[]).some(p=>String(p.id)===DOCS.pkg)) DOCS.pkg=''; renderSendDocs(); } })
     .catch(err=>{ const b=$('docBody'); if(b) b.innerHTML=`<div class="notice">Could not load the packages: ${esc(err.message)}</div>`; });
 }
+// 📚 Catalogue documents in the send window: the chosen package's first, then the rest.
+function catPickHTML(D){
+  const lib=resources(); if(!lib.length) return '';
+  const mine=lib.filter(r=>D.pkg&&String(r.pkgId||'')===String(D.pkg)), rest=lib.filter(r=>!mine.includes(r));
+  const row=r=>`<label><input type="checkbox" data-dres="${esc(r.id)}" ${D.res.has(String(r.id))?'checked':''}> ${RES_KINDS[r.kind]?.icon||'📄'} ${esc(r.name)} <a class="small" href="${esc(r.url)}" target="_blank" rel="noopener">👁</a></label>`;
+  return `<div class="dres-pick"><div class="small b">📚 From the Package Catalogue</div>${mine.map(row).join('')}${rest.length?`<details ${mine.length?'':'open'}><summary class="small muted">${mine.length?'Other documents':'All documents'} (${rest.length})</summary>${rest.map(row).join('')}</details>`:''}</div>`;
+}
 function docsReady(){
   const D=DOCS; if(!D) return '';
   if(!D.pkg) return 'Choose a package';
-  if(!D.docs.size&&!D.files.length) return 'Choose what to send';
+  if(!D.docs.size&&!D.files.length&&!D.res.size) return 'Choose what to send';
   if(D.docs.has('quotation')&&!(Number(D.quote.amount)>0)) return 'Enter the quoted amount';
   if(!D.via.size) return 'Choose Email or WhatsApp';
   if(D.via.has('email')&&!/^[^\s@,;<>]+@[^\s@,;<>]+\.[a-z]{2,}$/i.test(D.email.trim())) return "Enter the customer's email";
@@ -1949,6 +2110,7 @@ function renderSendDocs(){
     h+=step(2,'Documents',`<div class="dkinds">${kinds.map(k=>{ const off=k.key==='brochure'&&!pk?.brochure;
         return `<button type="button" class="dkind ${D.docs.has(k.key)?'on':''}" data-doc="${k.key}" ${off?'disabled title="This package has no PDF brochure"':''}><span class="i">${k.icon}</span><b>${k.label}</b><span class="small muted">${off?'No brochure on this package':k.desc}</span></button>`; }).join('')}
         <label class="dkind file"><span class="i">📎</span><b>Other documents</b><span class="small muted">Rate sheet, visa / permit checklist… (PDF, image, 10 MB each)</span><input type="file" id="docFiles" multiple accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx"></label></div>
+      ${catPickHTML(D)}
       ${D.files.length?`<div class="dfiles">${D.files.map((f,i)=>`<span class="dfile">📎 ${esc(f.name)} <button type="button" data-rmfile="${i}" title="Remove">✕</button></span>`).join('')}</div>`:''}
       ${D.docs.has('quotation')?`<div class="dquote"><div class="g3">
           <div class="field"><label>Quoted amount (total) *</label><input class="inp" type="number" min="0" data-q="amount" value="${esc(D.quote.amount)}" placeholder="₹"></div>
@@ -1958,7 +2120,7 @@ function renderSendDocs(){
         ${D.quote.lines?.length?`<div class="small" style="color:var(--accent-ink)">🧮 The price breakdown from the Quotation Calculation tab (${D.quote.lines.length} lines) is printed on the PDF.</div>`:''}
         <div class="small muted">Also printed: ${esc([D.quote.travelDate&&fmtDate(D.quote.travelDate), D.quote.nights&&D.quote.nights+' nights', [D.quote.adults&&D.quote.adults+' adults', D.quote.children&&D.quote.children+' children'].filter(Boolean).join(', '), D.quote.rooms&&D.quote.rooms+' rooms', D.quote.meal].filter(Boolean).join(' · ')||'the travel requirements')}</div></div>`:''}`);
   }
-  if(D.pkg&&(D.docs.size||D.files.length)){
+  if(D.pkg&&(D.docs.size||D.files.length||D.res.size)){
     const em=P.email||{};
     h+=step(3,'Send via',`<div class="dkinds">
         <button type="button" class="dkind ${D.via.has('email')?'on':''}" data-via="email" ${em.ready?'':'disabled'}><span class="i">✉️</span><b>Email</b><span class="small muted">${em.ready?`From ${esc(em.from)}`:'Connect Resend in Settings → Email Marketing'}</span></button>
@@ -1974,6 +2136,7 @@ function renderSendDocs(){
   box.querySelector('#docPkg').onchange=ev=>{ D.pkg=ev.target.value; if(D.pkg==='__none') D.docs.clear(); else if(!(PKGS.packages||[]).find(p=>String(p.id)===D.pkg)?.brochure) D.docs.delete('brochure'); re(); };
   box.querySelectorAll('[data-doc]').forEach(b=>b.onclick=()=>{ const k=b.dataset.doc; D.docs.has(k)?D.docs.delete(k):D.docs.add(k); re(); });
   box.querySelectorAll('[data-via]').forEach(b=>b.onclick=()=>{ const k=b.dataset.via; D.via.has(k)?D.via.delete(k):D.via.add(k); re(); });
+  box.querySelectorAll('[data-dres]').forEach(cb=>cb.onchange=()=>{ const v=cb.dataset.dres; cb.checked?D.res.add(v):D.res.delete(v); re(); });
   box.querySelectorAll('[data-rmfile]').forEach(b=>b.onclick=()=>{ D.files.splice(Number(b.dataset.rmfile),1); re(); });
   const fi=box.querySelector('#docFiles'); if(fi) fi.onchange=()=>{ for(const f of fi.files){ if(f.size>10e6){ toast(`${f.name} is larger than 10 MB`,'err'); continue; } if(D.files.length>=5){ toast('At most 5 files','err'); break; } D.files.push(f); } re(); };
   box.querySelectorAll('[data-q]').forEach(i=>i.oninput=()=>{ D.quote[i.dataset.q]=i.value;
@@ -1996,6 +2159,7 @@ async function runSendDocs(){
   fd.append('message',D.message.trim());
   if(D.docs.has('quotation')) fd.append('quote',JSON.stringify(D.quote));
   D.files.forEach(f=>fd.append('files',f,f.name));
+  if(D.res.size) fd.append('resources',[...D.res].join(','));
   const btn=$('docGo'); btn.disabled=true; btn.textContent='Sending…';
   let d;
   try{

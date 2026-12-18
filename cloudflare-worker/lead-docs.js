@@ -134,7 +134,7 @@ export async function leadDocsSend(c, req, deps){
     const lib=await deps.loadResources();
     for(const id of req.resources){
       const r=(lib||[]).find(x=>String(x?.id)===id);
-      if(!r||!/^https?:\/\//i.test(String(r.url||''))){ skipped.push({doc:'resource', reason:`A resource was removed from Settings → Resources.`}); continue; }
+      if(!r||!/^https?:\/\//i.test(String(r.url||''))){ skipped.push({doc:'resource', reason:`A document was removed from the Package Catalogue.`}); continue; }
       const bytes=await deps.fetchPdf(String(r.url)).catch(()=>null);
       const name=str(r.name,80)||'Document';
       if(bytes?.length) files.push({kind:'resource', rkind:r.kind, name:name.replace(/[^\w\- ]+/g,'').trim().replace(/\s+/g,'-')+'.pdf', type:'application/pdf', bytes});

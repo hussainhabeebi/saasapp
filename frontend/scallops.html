@@ -93,6 +93,30 @@ nav.side .grp-b{display:flex;flex-direction:column;gap:3px}
 #frames{position:relative;height:100%}
 #frames iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:none;background:var(--bg)}
 #frames iframe.on{display:block}
+.catgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px;margin-top:12px}
+.catc{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:8px}
+.catc .t{display:flex;gap:10px;align-items:flex-start}
+.catc .ic{font-size:26px;line-height:1}
+.catc .nm{font-weight:700;font-size:14px;word-break:break-word}
+.catc .meta{font-size:12px;color:var(--muted)}
+.catc .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:auto}
+.dres-pick{display:flex;flex-direction:column;gap:4px;margin-top:8px}
+.dres-pick label{display:flex;gap:8px;align-items:center;font-size:13px}
+.msel{position:relative}
+.msel-b{cursor:pointer;min-width:150px;text-align:left}
+.msel-b.on{border-color:var(--accent);background:var(--accent-soft);font-weight:600}
+.msel-p{position:absolute;top:calc(100% + 4px);left:0;z-index:30;background:#fff;border:1px solid var(--line2);border-radius:12px;box-shadow:0 10px 30px rgba(15,23,42,.15);padding:6px;min-width:260px;max-height:340px;overflow:auto}
+.msel-p .mrow{display:flex;gap:8px;align-items:center;padding:7px 8px;border-radius:8px;font-size:13px;cursor:pointer}
+.msel-p .mrow:hover{background:var(--bg)}
+.msel-p .mrow .small{margin-left:auto}
+.msel-p .mfoot{display:flex;justify-content:flex-end;padding:4px 4px 2px;border-top:1px solid var(--line);margin-top:4px}
+.callchips{align-items:center}
+.callpill{font-size:11px}
+.chips.callst{margin-top:4px}
+.chips.callst .chip{font-size:12px;padding:4px 10px}
+.contact{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.btn.wa{background:#25D366;border-color:#25D366;color:#fff}
+.custbar .contact{margin-left:auto}
 #frames.ibar iframe[data-key="chats"]{top:46px;height:calc(100% - 46px)}
 .inboxbar{position:absolute;top:0;left:0;right:0;height:46px;display:flex;align-items:center;gap:8px;padding:0 14px;background:var(--card,#fff);border-bottom:1px solid var(--line);z-index:2;overflow-x:auto;white-space:nowrap}
 .inboxbar.hidden{display:none}
@@ -519,10 +543,12 @@ nav.bottom{display:none}
             </div>
           </div>
           <div class="chips" id="enqTypes"></div>
+          <div class="chips callchips" id="enqCalls"></div>
           <div class="flt">
             <select class="inp" id="fStatus"></select>
             <select class="inp" id="fCust"><option value="">B2B &amp; B2C</option><option value="B2B">B2B only</option><option value="B2C">B2C only</option></select>
-            <select class="inp" id="fTc"></select>
+            <div class="msel" id="fStaff"><button type="button" class="inp msel-b" id="fStaffBtn">👥 All staff</button><div class="msel-p hidden" id="fStaffPop"></div></div>
+            <select class="inp" id="fQt"></select>
             <select class="inp" id="fSource"></select>
             <div style="flex:1"></div>
             <span class="muted small" id="enqCount"></span>
@@ -584,6 +610,29 @@ nav.bottom{display:none}
           <div id="fuWrap" style="display:flex;flex-direction:column;gap:18px"></div>
         </section>
 
+        <!-- ═════ PACKAGE CATALOGUE ═════ -->
+        <section class="page" id="page-catalogue">
+          <div class="phead">
+            <div class="tile">📚</div>
+            <div><h1>Package Catalogue</h1><div class="sub">Package PDFs, travel brochures and tour itineraries — upload once, open and send from any enquiry</div></div>
+            <div class="grow"></div>
+            <div class="searchbox"><input class="inp" id="catQ" type="search" placeholder="Search documents…" autocomplete="off"></div>
+            <button class="btn blue" id="btnCatUp">⬆️ Upload PDF</button>
+          </div>
+          <div class="card hidden" id="catUp">
+            <div class="card-h"><h3>⬆️ Upload a PDF</h3><span class="sub">PDF only, up to 20 MB</span></div>
+            <div class="g4">
+              <div class="field"><label>Type</label><select id="catKind"></select></div>
+              <div class="field"><label>Package <span class="hint">(optional)</span></label><select id="catPkg"></select></div>
+              <div class="field" style="grid-column:span 2"><label>Name</label><input id="catName" maxlength="80" placeholder="Agatti Island 3N — package details"></div>
+            </div>
+            <div class="field" style="margin-top:8px"><label>PDF file</label><input id="catFile" type="file" accept="application/pdf,.pdf"></div>
+            <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px"><button class="btn" id="catCancel">Cancel</button><button class="btn primary" id="catGo">⬆️ Upload</button></div>
+          </div>
+          <div class="chips" id="catKinds"></div>
+          <div class="catgrid" id="catList"></div>
+        </section>
+
         <!-- ═════ REPORTS ═════ -->
         <section class="page" id="page-reports">
           <div class="phead">
@@ -610,6 +659,10 @@ nav.bottom{display:none}
               <div class="field"><label>Name on top</label><input id="sName" maxlength="40" placeholder="Scallops"></div>
               <div class="field"><label>Line under the name</label><input id="sTag" maxlength="50" placeholder="Destination • Lakshadweep"></div>
               <div class="field"><label>Enquiry ID prefix</label><input id="sPrefix" maxlength="5" placeholder="SCQ"><span class="hint">SCQ → #SCQ1025</span></div>
+            </div>
+            <div class="g3" style="margin-top:10px">
+              <div class="field"><label>Email button — sender address</label><input id="sSender" type="email" maxlength="80" placeholder="hello@thescallops.com"><span class="hint">The ✉️ Email button opens the device's email app to the customer, signed from this address. Add it as the account in each device's email app.</span></div>
+              <div class="field"><label>Country code for 10-digit numbers</label><input id="sCc" maxlength="4" inputmode="numeric" placeholder="91"></div>
             </div>
           </div>
           <div class="card">
@@ -687,6 +740,6 @@ nav.bottom{display:none}
 <div id="toasts"></div>
 
 <script src="dashboard-skins.js?v=2"></script>
-<script src="scallops.js?v=4"></script>
+<script src="scallops.js?v=5"></script>
 </body>
 </html>
