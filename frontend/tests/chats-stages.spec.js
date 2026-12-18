@@ -24,6 +24,7 @@ async function open(page) {
     conv(4, { name: 'Vijayakumaran nair', stage: 'contacted' }),
     conv(5, { name: 'Gifty Shaji', stage: 'won' }),
     conv(6, { name: 'No stage yet' }),
+    conv(7, { name: 'Aiingo Hussain', labels: 'No Answer, Trial Started', labels_key: ',no answer,trial started,' }),
   ];
   await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url());
@@ -45,7 +46,7 @@ async function open(page) {
     return route.fulfill({ json: {} });
   });
   await page.goto(chatsUrl);
-  await expect(page.locator('.contact')).toHaveCount(6);
+  await expect(page.locator('.contact')).toHaveCount(7);
   return lists;
 }
 
@@ -61,13 +62,16 @@ test('rows show a coloured stage chip and tint; the stage strip filters', async 
   expect(await edge('Mujeeb')).toContain('rgb(220, 38, 38)'); // lost = red
   expect(await edge('sudheer')).toContain('rgb(22, 163, 74)'); // new = green
   expect(await edge('Gifty')).toContain('rgb(4, 120, 87)'); // won = deep green
+  // No Stage, but tags: tag chips are coloured and the row takes its first tag's colour.
+  expect(await edge('Aiingo')).toContain('rgb(2, 132, 199)'); // "No Answer" = follow-up blue
+  await expect(row('Aiingo').locator('.lbl.tagc')).toHaveCount(2);
   const strip = page.locator('#stageRow');
   await expect(strip).toBeVisible();
-  await expect(strip.locator('.stp').first()).toContainText('All stages6');
+  await expect(strip.locator('.stp').first()).toContainText('All stages7');
   if (process.env.STAGE_SHOT) await page.screenshot({ path: process.env.STAGE_SHOT });
   await strip.locator('.stp', { hasText: 'Lost' }).click();
   await expect(page.locator('.contact')).toHaveCount(1);
   expect(lists.some(q => q.stage === 'lost')).toBe(true);
   await strip.locator('.stp', { hasText: 'All stages' }).click();
-  await expect(page.locator('.contact')).toHaveCount(6);
+  await expect(page.locator('.contact')).toHaveCount(7);
 });
