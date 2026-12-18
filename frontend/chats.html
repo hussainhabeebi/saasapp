@@ -124,6 +124,20 @@ button,input,textarea,select{font:inherit}button{cursor:pointer}.hidden{display:
 .hnd{font-size:12px;flex:none;opacity:.85}.asg{width:20px;height:20px;border-radius:50%;background:#e1e6ea;color:#3b4a54;font-size:10px;font-weight:700;display:grid;place-items:center;flex:none}
 .wait{font-size:11px;font-weight:650;border-radius:9px;padding:1px 6px;flex:none;white-space:nowrap}.wait.warn{background:#fff3d6;color:#9a6400}.wait.breach{background:#ffe1e3;color:#c4001c}
 .lbl{font-size:10.5px;border-radius:4px;padding:1px 6px;background:#eef1f3;color:#54656f;max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:none}.lbl.more{background:transparent;padding:0}
+/* 🎯 Lead stage: row tint + coloured left edge, stage chip, stage strip */
+.contact.stg{background:rgba(var(--st-rgb),.055);box-shadow:inset 4px 0 0 var(--st)}
+.contact.stg:hover{background:rgba(var(--st-rgb),.10)}
+.contact.stg.active{background:rgba(var(--st-rgb),.16)}
+.contact.stg.picked{background:#e7fce9}
+.contact.stg .info{border-bottom-color:rgba(var(--st-rgb),.14)}
+.contact.stg .avatar{box-shadow:0 0 0 2px #fff,0 0 0 4px rgba(var(--st-rgb),.55)}
+.lbl.stg{background:rgba(var(--st-rgb),.12);color:var(--st);border:1px solid rgba(var(--st-rgb),.35);font-weight:600;border-radius:7px;padding:0 7px;max-width:130px;line-height:15px}
+.stage-row{display:flex;gap:6px;overflow-x:auto;padding:7px 12px;scrollbar-width:none;flex:none;border-bottom:1px solid var(--line)}.stage-row::-webkit-scrollbar{display:none}
+.stage-row .stp{flex:none;display:inline-flex;align-items:center;gap:5px;border:1px solid rgba(var(--st-rgb,100,116,139),.35);background:rgba(var(--st-rgb,100,116,139),.08);color:var(--st,#475569);border-radius:14px;padding:3px 10px;font-size:12px;font-weight:600;white-space:nowrap;cursor:pointer}
+.stage-row .stp i{width:8px;height:8px;border-radius:50%;background:var(--st)}
+.stage-row .stp .n{font-size:11px;font-weight:700;opacity:.75}
+.stage-row .stp.active{background:var(--st,#334155);border-color:var(--st,#334155);color:#fff}.stage-row .stp.active i{background:#fff}.stage-row .stp.active .n{opacity:.9}
+@media(max-width:380px){.stage-row{padding-left:8px;padding-right:8px}}
 .prio{width:8px;height:8px;border-radius:50%;flex:none}.prio.p3{background:#f59e0b}.prio.p4{background:#e5484d}
 .skel{position:absolute;left:0;right:0;height:76px;display:flex;gap:12px;align-items:center;padding:0 12px}.skel i{display:block;border-radius:6px;background:linear-gradient(90deg,#eef1f3 25%,#f6f8f9 50%,#eef1f3 75%);background-size:200% 100%;animation:sk 1.2s infinite}.skel .a{width:49px;height:49px;border-radius:50%;flex:none}.skel .t{flex:1;display:grid;gap:8px}.skel .t i:first-child{height:12px;width:55%}.skel .t i:last-child{height:10px;width:80%}@keyframes sk{to{background-position:-200% 0}}
 .sidebar{position:relative}
@@ -334,6 +348,7 @@ html.skin-t body{background:#F1F5F9;font-family:Inter,-apple-system,"Segoe UI",R
     <div class="flt-back hidden" id="fltBack" onclick="toggleFilterPanel(false)"></div>
     <div class="flt-panel hidden" id="fltPanel" role="dialog" aria-label="Filters"></div>
     <div class="filter-row" id="filters"></div>
+    <div class="stage-row hidden" id="stageRow" aria-label="Lead stages"></div>
     <div id="waAlert" class="hidden"></div>
     <div class="list" id="list"></div>
   </aside>
@@ -530,7 +545,7 @@ async function apiJson(url,opts={}){const r=await fetch(url,{...opts,headers:hea
 // NocoDB lead list + 12s poll), so nothing here can leave Chats blank.
 // Travel inbox: one ServiceCategory ('' = all, '__none' = chats with no category) — chips built
 // from /chats/v2/counts by_category, so a business that never sets categories sees none.
-let catFilter='';
+let catFilter='',stageFilter='';
 // Lead origin chips (conversations.created_via — worker.js LEAD_CREATED_VIA), from /chats/v2/counts
 // by_source; shown only when the open chats come from more than one source.
 let srcFilter='';
@@ -543,7 +558,7 @@ const ROW=76;
 let customView=null,labelFilter=[],picked=new Set(),viewers={},notifyOn=false,typingSentAt=0,viewingTimer=null;
 try{notifyOn=localStorage.getItem('lv_chats_notify')==='1'}catch{}
 const lc=s=>String(s||'').trim().toLowerCase();
-function rowToLead(r){return {Id:r.lead_id,Name:r.name,Phone:r.phone,Channel:r.channel,Owner:r.assignee_email,Handover:r.handover,HandoverBy:r.handover_by,ConvResolved:r.status==='resolved'?'Yes':'No',Pinned:r.pinned?'Yes':'No',Tags:r.labels,LastMsgAt:r.last_message_at,LastCustomerMsgAt:r.last_customer_at||'',ConversationID:r.conv_id,InboxId:r.inbox_id,ServiceCategory:r.service_category||'',SharedWith:r.shared_with||'',_v2:r}}
+function rowToLead(r){return {Id:r.lead_id,Name:r.name,Phone:r.phone,Channel:r.channel,Owner:r.assignee_email,Handover:r.handover,HandoverBy:r.handover_by,ConvResolved:r.status==='resolved'?'Yes':'No',Pinned:r.pinned?'Yes':'No',Tags:r.labels,LastMsgAt:r.last_message_at,LastCustomerMsgAt:r.last_customer_at||'',ConversationID:r.conv_id,InboxId:r.inbox_id,ServiceCategory:r.service_category||'',SharedWith:r.shared_with||'',Stage:r.stage||'',_v2:r}}
 function mergeRows(rows){
  for(const r of rows||[]){
   const fresh=rowToLead(r),i=leads.findIndex(l=>String(l.Id)===String(r.lead_id));
@@ -560,12 +575,13 @@ function v2Match(l){
  if(labelFilter.length&&!labelFilter.some(x=>String(r.labels_key||'').includes(','+lc(x)+',')))return false;
  if(catFilter&&String(r.service_category||'')!==(catFilter==='__none'?'':catFilter))return false;
  if(srcFilter&&String(r.created_via||'')!==srcFilter)return false;
+ if(stageFilter&&stageKey(r.stage)!==(stageFilter==='__none'?'':stageFilter))return false;
  if(inboxFilter&&String(r.inbox_id||'')!==inboxFilter)return false;
  if(assigneeFilter&&lc(r.assignee_email)!==(assigneeFilter==='__none'?'':assigneeFilter))return false;
  const done=['resolved','snoozed'].includes(r.status);
  switch(filter){case'unread':return r.unread_count>0&&r.status!=='snoozed';case'needs':return r.handover==='Yes'&&!done;case'mine':return (lc(r.assignee_email)===meEmail||sharedWithMe(l))&&r.status!=='snoozed';case'unassigned':return !r.assignee_email&&!done;case'pending':return r.status==='pending';case'snoozed':return r.status==='snoozed';case'resolved':return r.status==='resolved';default:return r.status!=='snoozed'}
 }
-const viewKey=()=>[filter,channel,handlerFilter,sortMode,labelFilter.join(','),customView?JSON.stringify(customView.filter):'',catFilter,srcFilter,inboxFilter,assigneeFilter].join('|');
+const viewKey=()=>[filter,channel,handlerFilter,sortMode,labelFilter.join(','),customView?JSON.stringify(customView.filter):'',catFilter,stageFilter,srcFilter,inboxFilter,assigneeFilter].join('|');
 function v2Visible(){
  const st=views2[viewKey()];
  let list=leads.filter(v2Match);
@@ -577,7 +593,7 @@ async function loadView(more=false){
  const k=viewKey(),st=views2[k]||(views2[k]={ids:new Set(),cursor:null,done:false,floor:'',loading:false,loaded:false});
  if(st.loading||(more&&(st.done||!st.cursor)))return;st.loading=true;
  try{
-  const qs=new URLSearchParams({view:filter,channel,limit:'40',sort:sortMode});if(handlerFilter)qs.set('handler',handlerFilter);if(labelFilter.length)qs.set('labels',labelFilter.join(','));if(customView)qs.set('filter',JSON.stringify(customView.filter));if(catFilter)qs.set('category',catFilter);if(srcFilter)qs.set('source',srcFilter);if(inboxFilter)qs.set('inbox',inboxFilter);if(assigneeFilter)qs.set('assignee',assigneeFilter);if(more)qs.set('cursor',st.cursor);
+  const qs=new URLSearchParams({view:filter,channel,limit:'40',sort:sortMode});if(handlerFilter)qs.set('handler',handlerFilter);if(labelFilter.length)qs.set('labels',labelFilter.join(','));if(customView)qs.set('filter',JSON.stringify(customView.filter));if(catFilter)qs.set('category',catFilter);if(stageFilter)qs.set('stage',stageFilter);if(srcFilter)qs.set('source',srcFilter);if(inboxFilter)qs.set('inbox',inboxFilter);if(assigneeFilter)qs.set('assignee',assigneeFilter);if(more)qs.set('cursor',st.cursor);
   const d=await apiJson(WORKER+'/chats/v2/list?'+qs);
   if(!more)st.ids=new Set();
   mergeRows(d.rows);(d.rows||[]).forEach(r=>st.ids.add(String(r.lead_id)));
@@ -588,7 +604,7 @@ async function loadView(more=false){
  }finally{st.loading=false}
  if(k===viewKey())renderContacts();
 }
-async function loadCounts(){try{counts2=await apiJson(WORKER+'/chats/v2/counts');renderFilters([]);renderCategoryRow();renderSourceRow();renderInboxRow();renderAgentRow();updateTitle()}catch{}}
+async function loadCounts(){try{counts2=await apiJson(WORKER+'/chats/v2/counts');renderFilters([]);renderStageRow();renderCategoryRow();renderSourceRow();renderInboxRow();renderAgentRow();updateTitle()}catch{}}
 async function loadBootstrap(){
  const snapKey=`lv_chats_boot_${clientId}`;let cached=null;try{cached=JSON.parse(localStorage.getItem(snapKey)||'null')}catch{}
  const d=await apiJson(WORKER+'/chats/v2/bootstrap'+(cached?.version?`?v=${encodeURIComponent(cached.version)}`:''));
@@ -764,7 +780,7 @@ async function boot(){
   const t=setInterval(async()=>{try{const r=await fetch(WORKER+'/session/me',{headers:headers()});if(r.ok&&r.headers.get('x-lv-offline')!=='1'){clearInterval(t);location.reload()}}catch{}},5000);
  };
  const offlineWait=()=>{$('app').classList.add('hidden');$('loading').classList.remove('hidden');$('loadingText').textContent='📴 You\'re offline — Chats will open as soon as you\'re back online.';whenOnline()};
- const applyMe=me=>{clientRecord=me.client||{};meEmail=(me.email||me.user?.email||clientRecord.authentik_email||'').trim().toLowerCase()};
+ const applyMe=me=>{clientRecord=me.client||{};stagePipe=null;stageCache={};meEmail=(me.email||me.user?.email||clientRecord.authentik_email||'').trim().toLowerCase()};
  // Fast open: the last /session/me answer for this same sign-in (same token) is kept on this device,
  // so the saved list paints at once instead of waiting a round trip; the live answer is checked in
  // parallel with the list and replaces it. A different token (another teammate) never reuses it.
@@ -821,6 +837,7 @@ function setChannel(c){channel=c;filter='all';inboxFilter='';document.querySelec
 function setFilter(f){filter=f;customView=null;onViewChange()}
 function setHandler(h){handlerFilter=handlerFilter===h?'':h;onViewChange()}
 function setSort(v){sortMode=v;onViewChange()}
+function setStage(k){stageFilter=stageFilter===k?'':k;renderStageRow();renderFilterPanel();onViewChange()}
 function setCategory(c){catFilter=catFilter===c?'':c;renderCategoryRow();onViewChange()}
 function setSource(k){srcFilter=srcFilter===k?'':k;renderSourceRow();onViewChange()}
 function setInbox(id){inboxFilter=inboxFilter===id?'':id;renderInboxRow();onViewChange()}
@@ -868,6 +885,7 @@ function fltActive(){
  if(channel!=='whatsapp')out.push(['channel',channel==='instagram'?'📸 Instagram':'All channels']);
  if(inboxFilter){const ib=fltInboxes().find(x=>x.id===inboxFilter);out.push(['inbox','📞 '+(ib?fltInboxLabel(ib)+(ib.ai?' · 🤖 AI':''):'Number')])}
  if(assigneeFilter)out.push(['assignee','👤 '+(assigneeFilter==='__none'?'Unassigned':agentName(assigneeFilter))]);
+ if(stageFilter)out.push(['stage','● '+(stageFilter==='__none'?'No stage':stageInfo(stageFilter).label)]);
  if(catFilter)out.push(['cat','🗂 '+(catFilter==='__none'?'No category':catFilter)]);
  if(srcFilter)out.push(['src',SRC_LABELS[srcFilter]||srcFilter]);
  if(handlerFilter)out.push(['handler',handlerFilter==='bot'?'🤖 Bot':'👤 Human']);
@@ -878,7 +896,7 @@ function fltActive(){
 }
 function clearFilter(k,quiet){
  if(k==='channel'){channel='whatsapp';filter='all';inboxFilter=''}
- else if(k==='inbox')inboxFilter='';else if(k==='assignee')assigneeFilter='';else if(k==='cat')catFilter='';else if(k==='src')srcFilter='';
+ else if(k==='inbox')inboxFilter='';else if(k==='assignee')assigneeFilter='';else if(k==='cat')catFilter='';else if(k==='stage'){stageFilter='';renderStageRow()}else if(k==='src')srcFilter='';
  else if(k==='handler')handlerFilter='';else if(k==='labels')labelFilter=[];else if(k==='adv'){customView=null;fbRows=[]}else if(k==='sort')sortMode='newest';
  if(!quiet){renderFilterPanel();onViewChange()}
 }
@@ -1002,14 +1020,14 @@ function fmtText(s){
 // at fixed 76px slots, so 2,000 chats scroll as smoothly as 20.
 let listItems=[],listPainted=false;
 function renderContacts(){
- const base=V2?[]:baseLeads();renderFilters(base);
+ const base=V2?[]:baseLeads();renderFilters(base);if(!V2)renderStageRow(base);
  const q=($('search').value||'').trim().toLowerCase();
  let list;
  if(V2){
   list=v2Visible();
   if(q){const ids=searchRows?new Set(searchRows.map(String)):null;list=leads.filter(l=>l._v2&&(channel==='all'||(l._v2.channel||'whatsapp')===channel)&&visibleToMe(l)&&(String(l.Name||'').toLowerCase().includes(q)||String(l.Phone||'').includes(q)||ids?.has(String(l.Id)))).sort((a,b)=>String(b.LastMsgAt).localeCompare(String(a.LastMsgAt)));queueSearch(q)}
  }else{
-  list=base.filter(l=>{if(inboxFilter&&String(l.InboxId||'')!==inboxFilter)return false;if(assigneeFilter&&lc(l.Owner)!==(assigneeFilter==='__none'?'':assigneeFilter))return false;if(filter==='unread'&&!unread(l))return false;if(filter==='needs'&&l.Handover!=='Yes')return false;if(filter==='mine'&&!isMine(l))return false;if(filter==='unassigned'&&(String(l.Owner||'').trim()||l.ConvResolved==='Yes'))return false;if(filter==='resolved'&&l.ConvResolved!=='Yes')return false;if(handlerFilter==='human'&&l.Handover!=='Yes')return false;if(handlerFilter==='bot'&&l.Handover==='Yes')return false;if(q){let msg=false;try{msg=hist(l).some(m=>String(m.content||'').toLowerCase().includes(q))}catch{}return String(l.Name||'').toLowerCase().includes(q)||String(l.Phone||'').includes(q)||msg}return true}).sort((a,b)=>((b.Pinned==='Yes')-(a.Pinned==='Yes'))||String(b.LastMsgAt||b.Date||'').localeCompare(String(a.LastMsgAt||a.Date||'')));
+  list=base.filter(l=>{if(stageFilter&&stageKey(l.Stage)!==(stageFilter==='__none'?'':stageFilter))return false;if(inboxFilter&&String(l.InboxId||'')!==inboxFilter)return false;if(assigneeFilter&&lc(l.Owner)!==(assigneeFilter==='__none'?'':assigneeFilter))return false;if(filter==='unread'&&!unread(l))return false;if(filter==='needs'&&l.Handover!=='Yes')return false;if(filter==='mine'&&!isMine(l))return false;if(filter==='unassigned'&&(String(l.Owner||'').trim()||l.ConvResolved==='Yes'))return false;if(filter==='resolved'&&l.ConvResolved!=='Yes')return false;if(handlerFilter==='human'&&l.Handover!=='Yes')return false;if(handlerFilter==='bot'&&l.Handover==='Yes')return false;if(q){let msg=false;try{msg=hist(l).some(m=>String(m.content||'').toLowerCase().includes(q))}catch{}return String(l.Name||'').toLowerCase().includes(q)||String(l.Phone||'').includes(q)||msg}return true}).sort((a,b)=>((b.Pinned==='Yes')-(a.Pinned==='Yes'))||String(b.LastMsgAt||b.Date||'').localeCompare(String(a.LastMsgAt||a.Date||'')));
  }
  // Add-on filters (chats-commerce.js: Orders / COD to confirm / Shipped… for store accounts).
  if(window.lvListFilter)list=list.filter(window.lvListFilter);
@@ -1064,6 +1082,61 @@ function tickHtml(s){
  if(s==='failed')return '<span class="tick failed" title="Not delivered">⚠</span>';
  return '<span class="tick sent" title="Sent">✓</span>';
 }
+// 🎯 Lead stage in the inbox: a coloured chip on each row, the row tinted in the stage's colour with
+// a coloured left edge, and a stage strip (counts per stage) that filters the list. Stage ids come from
+// LEADS.Stage (conversations.stage); labels from the account's own pipeline (Settings → Pipeline,
+// flow_json.pipeline), else the built-in names, else the id tidied up. Colours follow what the stage
+// means (new = green, follow-up = blue, quote = amber, won = deep green, lost = red…).
+const STAGE_NAMES={new:'New enquiry',human_handover:'Needs agent',contacted:'Contacted',qualified:'Qualified',proposal_sent:'Proposal Sent',negotiation:'Negotiation',meeting_scheduled:'Meeting Scheduled',follow_up:'Follow Up',won:'Won',lost:'Lost',converted:'Converted',closed:'Closed',opt_out:'Opt Out',needs_analysis:'Needs Analysis',quote_sent:'Quote Sent',site_visit:'Site Visit',booking:'Booking',appt_booked:'Appointment Booked',counselling:'Counselling',application:'Application',fee_pending:'Fee Pending',test_drive:'Test Drive',quotation:'Quotation',finance:'Finance',interested:'Interested',cart:'Cart / Checkout',screening:'Screening',interview:'Interview',offer:'Offer Sent',sample:'Sample Sent',dates_confirmed:'Dates Confirmed',advance_pending:'Advance Pending',demo:'Demo',documents_pending:'Documents Pending',processing:'Processing',profile_sent:'Profile Sent',meeting:'Meeting Arranged',site_survey:'Site Survey',installation:'Installation',consultation_booked:'Consultation Booked',visit_booked:'Visit Booked'};
+const STAGE_TONES=[
+ [/^(lost|closed_lost|opt[ _-]?out|junk|spam|not[ _-]?interested|cancel+ed|dead|rejected)$/i,'#DC2626',90],
+ [/(won|convert|booked|paid|order_placed|ordered|enrolled|sold|placed|treated|completed|confirmed|issued|closed_won|success)/i,'#047857',80],
+ [/^(closed|lost)/i,'#DC2626',90],
+ [/^(new|fresh|open|new_lead|new_enquiry)$/i,'#16A34A',0],
+ [/handover|human|agent/i,'#DB2777',5],
+ [/(negotiat|blocker|commit|advance|fee|finance|booking|cart|checkout|document|processing|application|dates|pay)/i,'#EA580C',50],
+ [/(proposal|quot|offer|profile_sent|sample|estimate|price)/i,'#D97706',40],
+ [/(meeting|appt|appointment|site_visit|visit|demo|test_drive|interview|consult|survey|install)/i,'#7C3AED',30],
+ [/(qualif|interest|needs|screen|counsel|hot|warm)/i,'#4F46E5',20],
+ [/(contact|follow|repl|check|call|pending|waiting|cold|nurtur)/i,'#0284C7',10],
+ [/(park|hold|dormant|later|snooze)/i,'#64748B',70],
+];
+const STAGE_HASH=['#0891B2','#9333EA','#C026D3','#65A30D','#0D9488','#B45309','#4338CA','#BE123C'];
+const stageKey=v=>String(v??'').trim();
+var stagePipe=null,stageCache={};
+function stagePipeline(){
+ if(stagePipe)return stagePipe;
+ let fj={};try{fj=typeof clientRecord?.flow_json==='object'?clientRecord.flow_json:JSON.parse(clientRecord?.flow_json||'{}')||{}}catch{}
+ const map={},order=[];(Array.isArray(fj.pipeline)?fj.pipeline:[]).forEach(x=>{if(x&&x.id){map[String(x.id)]=String(x.label||'');order.push(String(x.id))}});
+ if(Object.keys(map).length||clientRecord?.Id)stagePipe={map,order};
+ return {map,order};
+}
+function stageInfo(v){
+ const k=stageKey(v);if(!k)return null;
+ if(stageCache[k])return stageCache[k];
+ const p=stagePipeline(),lk=k.toLowerCase();
+ const label=p.map[k]||STAGE_NAMES[lk]||k.replace(/[_-]+/g,' ').replace(/\s+/g,' ').replace(/\b[a-z]/g,c=>c.toUpperCase());
+ let color='',rank=60;for(const [re,c,r] of STAGE_TONES)if(re.test(lk)){color=c;rank=r;break}
+ if(!color){let h=0;for(const ch of lk)h=(h*31+ch.charCodeAt(0))>>>0;color=STAGE_HASH[h%STAGE_HASH.length]}
+ const pi=p.order.indexOf(k);if(pi>=0&&rank>0&&rank<80)rank=1+pi;
+ const n=parseInt(color.slice(1),16),rgb=`${n>>16&255},${n>>8&255},${n&255}`;
+ return stageCache[k]={key:k,label,color,rgb,rank};
+}
+const stageVars=i=>`--st:${i.color};--st-rgb:${i.rgb}`;
+function stageChipHtml(l){const i=stageInfo(l.Stage);return i?`<span class="lbl stg" style="${stageVars(i)}" title="Lead stage: ${esc(i.label)}">${esc(i.label)}</span>`:''}
+function renderStageRow(base){
+ const el=$('stageRow');if(!el)return;
+ let by={};
+ if(V2){const raw=counts2?.by_stage||{};for(const [k,v] of Object.entries(raw)){const n=channel==='all'?(v.whatsapp||0)+(v.instagram||0):(v[channel]||0);if(n)by[k]=n}}
+ else (base||[]).filter(l=>l.ConvResolved!=='Yes').forEach(l=>{const k=stageKey(l.Stage);by[k]=(by[k]||0)+1});
+ const keys=Object.keys(by).filter(Boolean);
+ if(!keys.length&&!stageFilter){el.classList.add('hidden');el.innerHTML='';return}
+ if(stageFilter&&stageFilter!=='__none'&&!keys.includes(stageFilter))keys.push(stageFilter);
+ keys.sort((a,b)=>stageInfo(a).rank-stageInfo(b).rank||(by[b]||0)-(by[a]||0)||stageInfo(a).label.localeCompare(stageInfo(b).label));
+ const total=Object.values(by).reduce((a,b)=>a+b,0);
+ el.classList.remove('hidden');
+ el.innerHTML=`<button class="stp ${stageFilter?'':'active'}" onclick="setStage('')">All stages<span class="n">${total}</span></button>`+keys.map(k=>{const i=stageInfo(k);return `<button class="stp ${stageFilter===k?'active':''}" style="${stageVars(i)}" onclick="setStage('${esc(k).replace(/'/g,"\\'")}')"><i></i>${esc(i.label)}<span class="n">${by[k]||0}</span></button>`}).join('')+(by['']?`<button class="stp ${stageFilter==='__none'?'active':''}" onclick="setStage('__none')">No stage<span class="n">${by['']}</span></button>`:'');
+}
 function rowHtml(l,i){
  const r=l._v2,active=current&&String(current.Id)===String(l.Id),draft=active?'':getDraft(l.Id);
  const u=r?r.unread_count>0:unread(l),human=l.Handover==='Yes';
@@ -1073,10 +1146,11 @@ function rowHtml(l,i){
  if(draft)p=`<span class="draft">Draft:</span> ${esc(draft.replace(/\s+/g,' ').slice(0,60))}`;
  else if(out)p=`${r?.last_sender==='bot'?'<span class="checks">🤖</span>':''}${tickHtml(r?.last_message_status)} `+p;
  const labels=String(l.Tags||'').split(',').map(x=>x.trim()).filter(Boolean);
- const row3=((window.lvRowChip?window.lvRowChip(l):'')+tiChipHtml(l)+wnChip(l)+labels.slice(0,2).map(x=>`<span class="lbl">${esc(x)}</span>`).join('')+(labels.length>2?`<span class="lbl more">+${labels.length-2}</span>`:'')+(r?.priority>=3?`<i class="prio p${r.priority}" title="${r.priority>=4?'Urgent':'High'} priority"></i>`:'')+(sharedList(l).length?`<span class="lbl" title="Shared with ${esc(sharedList(l).map(agentName).join(', '))}">👥 ${sharedList(l).length}</span>`:''));
+ const sti=stageInfo(l.Stage);
+ const row3=(stageChipHtml(l)+(window.lvRowChip?window.lvRowChip(l):'')+tiChipHtml(l)+wnChip(l)+labels.slice(0,2).map(x=>`<span class="lbl">${esc(x)}</span>`).join('')+(labels.length>2?`<span class="lbl more">+${labels.length-2}</span>`:'')+(r?.priority>=3?`<i class="prio p${r.priority}" title="${r.priority>=4?'Urgent':'High'} priority"></i>`:'')+(sharedList(l).length?`<span class="lbl" title="Shared with ${esc(sharedList(l).map(agentName).join(', '))}">👥 ${sharedList(l).length}</span>`:''));
  const owner=String(l.Owner||'').trim();
  const pk=picked.has(String(l.Id));
- return `<div class="contact ${u?'unread':''} ${active?'active':''} ${pk?'picked':''}" style="top:${i*ROW}px" data-id="${esc(l.Id)}" onclick="rowClick(event,'${esc(l.Id)}')" onmouseenter="hoverPrefetch('${esc(l.Id)}')" onmouseleave="hoverPrefetch(null)"><div class="avatar-wrap"><div class="avatar">${tiAvatarHtml(l)}</div>${channel==='all'&&r?`<span class="ch-badge" title="${isIg(l)?'Instagram':'WhatsApp'}">${isIg(l)?'📸':'💬'}</span>`:''}${V2?`<span class="ck" title="Select" onclick="event.stopPropagation();togglePick('${esc(l.Id)}')">${pk?'✓':'☐'}</span>`:''}${human?'<i class="handover"></i>':''}</div><div class="info"><div class="row1"><div class="name">${esc(who(l)||'Unknown')}</div><span class="hnd" title="${human?'A person is handling this chat':'The bot is handling this chat'}">${human?'👤':'🤖'}</span><div class="time">${esc(ago(l.LastMsgAt||l.Date))}</div></div><div class="row2">${l.Pinned==='Yes'?'<span class="pin">📌</span>':''}<div class="preview">${p}</div>${waitBadge(r)}${owner?`<span class="asg" title="Assigned to ${esc(agentName(owner))}">${esc(agentInitials(owner))}</span>`:''}${u?`<span class="badge">${r?Math.min(r.unread_count,99):1}</span>`:''}</div>${row3?`<div class="row3">${row3}</div>`:''}</div></div>`;
+ return `<div class="contact ${u?'unread':''} ${active?'active':''} ${pk?'picked':''}${sti?' stg':''}" style="top:${i*ROW}px${sti?';'+stageVars(sti):''}" data-id="${esc(l.Id)}" onclick="rowClick(event,'${esc(l.Id)}')" onmouseenter="hoverPrefetch('${esc(l.Id)}')" onmouseleave="hoverPrefetch(null)"><div class="avatar-wrap"><div class="avatar">${tiAvatarHtml(l)}</div>${channel==='all'&&r?`<span class="ch-badge" title="${isIg(l)?'Instagram':'WhatsApp'}">${isIg(l)?'📸':'💬'}</span>`:''}${V2?`<span class="ck" title="Select" onclick="event.stopPropagation();togglePick('${esc(l.Id)}')">${pk?'✓':'☐'}</span>`:''}${human?'<i class="handover"></i>':''}</div><div class="info"><div class="row1"><div class="name">${esc(who(l)||'Unknown')}</div><span class="hnd" title="${human?'A person is handling this chat':'The bot is handling this chat'}">${human?'👤':'🤖'}</span><div class="time">${esc(ago(l.LastMsgAt||l.Date))}</div></div><div class="row2">${l.Pinned==='Yes'?'<span class="pin">📌</span>':''}<div class="preview">${p}</div>${waitBadge(r)}${owner?`<span class="asg" title="Assigned to ${esc(agentName(owner))}">${esc(agentInitials(owner))}</span>`:''}${u?`<span class="badge">${r?Math.min(r.unread_count,99):1}</span>`:''}</div>${row3?`<div class="row3">${row3}</div>`:''}</div></div>`;
 }
 // Resting on a row for ~150ms fetches its thread, so the click opens from memory.
 let hoverT=null;
@@ -2119,7 +2193,7 @@ async function aiPropSend(){
   const msg=d.via==='template'?pushLocal(lead,{role:'assistant',content:d.content||'',attachment:{kind:'template',name:aiProp.tpl?.name||'leadvyne_proposal_link'}})
    :pushLocal(lead,{role:'assistant',content:caption,attachment:{kind:'document',type:'application/pdf',name:d.name||'Proposal.pdf'}});setMsgStatus(lead,msg,null);
   // The worker moved the lead to "Proposal Sent": from now on only Follow-up V3's proposal templates go to it.
-  if(d.stage){lead.Stage=d.stage;if(lead._rec)lead._rec.Stage=d.stage;if(current===lead){renderInfo();renderHeaderCtl()}}
+  if(d.stage){lead.Stage=d.stage;if(lead._v2)lead._v2.stage=d.stage;if(lead._rec)lead._rec.Stage=d.stage;if(current===lead){renderInfo();renderHeaderCtl()}renderContacts()}
   const moved=d.stage==='proposal_sent'?' · stage: Proposal Sent':'';
   toast((d.via==='template'?'✓ Proposal link sent as a WhatsApp template':d.photos_sent?`✓ ${d.photos_sent} photo${d.photos_sent>1?'s':''} and the proposal sent`:'✓ Proposal sent')+(d.ref?` · ${d.ref}`:'')+moved);
  }catch(e){if(err)err.textContent='Not sent: '+e.message;if(btn){btn.disabled=false;btn.textContent=aiPropClosed()?'✅ Approve & send link':'✅ Approve & send'}}
@@ -2221,7 +2295,7 @@ async function mtgSend(force=false){
   if(!r.ok&&!d.id)throw new Error(d.error||'HTTP '+r.status);
   closeMtgShare();
   if(d.text){const msg=pushLocal(lead,{role:'assistant',content:d.text});setMsgStatus(lead,msg,r.ok?null:'failed')}
-  if(d.stage){lead.Stage=d.stage;if(lead._rec)lead._rec.Stage=d.stage;if(current===lead){renderInfo();renderHeaderCtl()}}
+  if(d.stage){lead.Stage=d.stage;if(lead._v2)lead._v2.stage=d.stage;if(lead._rec)lead._rec.Stage=d.stage;if(current===lead){renderInfo();renderHeaderCtl()}renderContacts()}
   loadMeetingChip(lead);
   toast(!r.ok?(d.error||'Meeting saved, message not sent'):body.kind==='cal'?'✓ Booking link sent':`✓ Meeting scheduled${d.stage==='meeting_scheduled'?' · stage: Meeting Scheduled':''}`);
  }catch(e){err.textContent='Not sent: '+e.message;btn.disabled=false;btn.textContent=label;mtgChat.busy=false}

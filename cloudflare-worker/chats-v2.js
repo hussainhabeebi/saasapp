@@ -135,6 +135,9 @@ export const CHATS_V2_CONV_COLUMNS=[
   // Shared access: teammates who work the chat alongside its assignee (LEADS.SharedWith), stored
   // ",a@x.com,b@x.com," so one instr() matches a whole email. '' = not shared (every existing chat).
   `ALTER TABLE conversations ADD COLUMN shared_with TEXT NOT NULL DEFAULT ''`,
+  // The lead's pipeline stage (LEADS.Stage: new, contacted, proposal_sent, won, lost…), for the
+  // inbox's stage chip, row colour and stage strip. '' = no stage set.
+  `ALTER TABLE conversations ADD COLUMN stage TEXT NOT NULL DEFAULT ''`,
 ];
 // Indexes on the additive columns above — only valid once those columns exist.
 export const CHATS_V2_COLUMN_INDEXES=[
@@ -233,6 +236,8 @@ export function chatsV2SharedKey(v){
 export function chatsV2SharedList(v){ return String(v||'').split(',').map(lc).filter(Boolean); }
 function sharedWithMe(acc, row){ return !!acc?.me&&String(row?.shared_with||'').includes(','+acc.me+','); }
 
+export function chatsV2Stage(v){ return String(v??'').trim().slice(0,60); }
+
 // NocoDB lead → the conversation columns it owns. Status: NocoDB only knows resolved or not, so a
 // D1-only state (snoozed/pending) survives a reconcile unless NocoDB says resolved.
 export function chatsV2FieldsFromLead(lead, existing){
@@ -257,6 +262,7 @@ export function chatsV2FieldsFromLead(lead, existing){
   };
   // Only when the lead row carried the column — an older table without it leaves the chat as is.
   if('SharedWith' in lead) out.shared_with=chatsV2SharedKey(lead.SharedWith);
+  if('Stage' in lead) out.stage=chatsV2Stage(lead.Stage);
   if(status!=='snoozed') out.snoozed_until=null;
   const lca=lead.LastCustomerMsgAt?String(lead.LastCustomerMsgAt):'';
   if(lca&&(!existing?.last_customer_at||lca>existing.last_customer_at)) out.last_customer_at=lca;
@@ -437,6 +443,7 @@ export async function chatsV2ApplyLeadPatch(env, leadId, patch, {broadcast}={}){
   if('Handover' in patch) put('handover', patch.Handover==='Yes'?'Yes':'No');
   if('HandoverBy' in patch) put('handover_by', String(patch.HandoverBy||'').slice(0,140));
   if('Pinned' in patch) put('pinned', patch.Pinned==='Yes'?1:0);
+  if('Stage' in patch) put('stage', chatsV2Stage(patch.Stage));
   if('ServiceCategory' in patch) put('service_category', String(patch.ServiceCategory||'').trim().slice(0,80));
   if('CreatedVia' in patch&&patch.CreatedVia) put('created_via', String(patch.CreatedVia).trim().toLowerCase().slice(0,20));
   if('Tags' in patch){ put('labels', labelsOf(patch.Tags).join(', ')); put('labels_key', chatsV2LabelsKey(patch.Tags)); }
@@ -465,7 +472,7 @@ export async function chatsV2ApplyLeadPatch(env, leadId, patch, {broadcast}={}){
 // ── Sync from NocoDB ────────────────────────────────────────────────────────────────────────────
 
 const RECONCILE_MS=120*1000;
-const LIST_FIELDS='Id,Name,Phone,Channel,Owner,Handover,HandoverBy,ConvResolved,Pinned,Tags,LastMsgAt,LastCustomerMsgAt,ConversationID,InboxId,ServiceCategory,CreatedVia';
+const LIST_FIELDS='Id,Name,Phone,Channel,Owner,Handover,HandoverBy,ConvResolved,Pinned,Tags,LastMsgAt,LastCustomerMsgAt,ConversationID,InboxId,ServiceCategory,CreatedVia,Stage';
 
 async function ncList(env, deps, where, {fields=LIST_FIELDS, limit=200, offset=0, timeoutMs}={}){
   // Shared access column: asked for only once it exists, so a table without it keeps the narrow list.
@@ -517,14 +524,14 @@ export async function chatsV2Backfill(env, deps, cid, {maxPages=20}={}){
       const ts=String(lastD1?.ts||lead.LastMsgAt||now);
       const f=chatsV2FieldsFromLead(lead, null);
       stmts.push(env.DB.prepare(`INSERT INTO conversations (lead_id, client_id, channel, name, phone, conv_id, inbox_id, status, handover, handover_by, assignee_email, labels, labels_key, pinned,
-          unread_count, last_read_at, last_message_id, last_message_at, last_message_preview, last_message_dir, last_sender, last_customer_at, synced, updated_at, service_category, created_via, shared_with)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,1,?,?,?,?)
+          unread_count, last_read_at, last_message_id, last_message_at, last_message_preview, last_message_dir, last_sender, last_customer_at, synced, updated_at, service_category, created_via, shared_with, stage)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,1,?,?,?,?,?)
         ON CONFLICT(lead_id) DO UPDATE SET channel=excluded.channel, name=excluded.name, phone=excluded.phone, conv_id=excluded.conv_id, inbox_id=excluded.inbox_id,
           handover=excluded.handover, handover_by=excluded.handover_by, assignee_email=excluded.assignee_email, labels=excluded.labels, labels_key=excluded.labels_key,
-          pinned=excluded.pinned, service_category=excluded.service_category, created_via=excluded.created_via, shared_with=excluded.shared_with, status=CASE WHEN excluded.status='resolved' THEN 'resolved' WHEN conversations.status='resolved' THEN 'open' ELSE conversations.status END,
+          pinned=excluded.pinned, service_category=excluded.service_category, created_via=excluded.created_via, shared_with=excluded.shared_with, stage=excluded.stage, status=CASE WHEN excluded.status='resolved' THEN 'resolved' WHEN conversations.status='resolved' THEN 'open' ELSE conversations.status END,
           synced=1, updated_at=excluded.updated_at`)
         .bind(Number(lead.Id), Number(cid), f.channel, f.name, f.phone, f.conv_id, f.inbox_id, f.status, f.handover, f.handover_by, f.assignee_email, f.labels, f.labels_key, f.pinned,
-          ts, lastD1?.id||null, ts, chatsV2Preview(last), last.role==='user'?'in':'out', chatsV2SenderOf(last), f.last_customer_at||null, now, f.service_category, f.created_via, f.shared_with??''));
+          ts, lastD1?.id||null, ts, chatsV2Preview(last), last.role==='user'?'in':'out', chatsV2SenderOf(last), f.last_customer_at||null, now, f.service_category, f.created_via, f.shared_with??'', f.stage??''));
     }
     for(let i=0;i<stmts.length;i+=50) await env.DB.batch(stmts.slice(i, i+50));
     count+=stmts.length;
@@ -723,6 +730,8 @@ function filterSql(q, acc){
   if(q.channel==='whatsapp'||q.channel==='instagram'){ sql+=' AND channel=?'; vals.push(q.channel); }
   // Travel inbox category chips: one ServiceCategory, or "__none" for chats with none set.
   if(q.category){ sql+=' AND service_category=?'; vals.push(q.category==='__none'?'':String(q.category).slice(0,80)); }
+  // Stage strip: one lead stage, or "__none" for chats with no stage set.
+  if(q.stage){ sql+=' AND stage=?'; vals.push(q.stage==='__none'?'':chatsV2Stage(q.stage)); }
   if(q.source){ sql+=' AND created_via=?'; vals.push(String(q.source).toLowerCase().slice(0,20)); }
   // Inbox tabs: one connected channel (WhatsApp number) by its Chatwoot inbox id.
   if(q.inbox){ sql+=' AND inbox_id=?'; vals.push(String(q.inbox).slice(0,40)); }
@@ -839,6 +848,16 @@ export async function chatsV2Counts(env, cid, acc){
     by_source[k]=by_source[k]||{whatsapp:0, instagram:0};
     by_source[k][r.channel==='instagram'?'instagram':'whatsapp']+=Number(r.n)||0;
   }
+  // Open chats per lead stage, for the inbox stage strip ('' = no stage set).
+  const {results:stg}=await env.DB.prepare(`SELECT stage AS st, channel, COUNT(*) AS n FROM conversations
+    WHERE client_id=? AND status NOT IN ('resolved','snoozed')${s.sql} GROUP BY stage, channel`).bind(Number(cid), ...s.vals).all();
+  const by_stage={};
+  for(const r of stg||[]){
+    const k=String(r.st||'');
+    by_stage[k]=by_stage[k]||{whatsapp:0, instagram:0};
+    by_stage[k][r.channel==='instagram'?'instagram':'whatsapp']+=Number(r.n)||0;
+  }
+  if(Object.keys(by_stage).every(k=>k==='')) for(const k of Object.keys(by_stage)) delete by_stage[k];
   // Open chats per connected inbox (WhatsApp number) and per assignee, for the inbox and
   // assigned-user tabs. assignee '' = unassigned.
   const {results:ibs}=await env.DB.prepare(`SELECT inbox_id AS ib, channel, COUNT(*) AS n FROM conversations
@@ -859,7 +878,7 @@ export async function chatsV2Counts(env, cid, acc){
   }
   return {all:n('all_n'), unread:n('unread'), needs:n('needs'), mine:n('mine'), unassigned:n('unassigned'),
     pending:n('pending'), snoozed:n('snoozed'), resolved:n('resolved'),
-    unread_by_channel:{whatsapp:n('unread_whatsapp'), instagram:n('unread_instagram')}, by_category, by_source, by_inbox, by_assignee};
+    unread_by_channel:{whatsapp:n('unread_whatsapp'), instagram:n('unread_instagram')}, by_category, by_source, by_stage, by_inbox, by_assignee};
 }
 
 // A ⚠ whose receipt carried no reason (older messages, or Chatwoot didn't pass one on).

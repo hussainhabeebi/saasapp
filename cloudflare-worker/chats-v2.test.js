@@ -359,6 +359,19 @@ describe('list, counts, thread', ()=>{
     assert.equal(chatsV2CreatedVia({ConversationID:'9'}), 'chatwoot');
     assert.equal(chatsV2CreatedVia({}), '');
   });
+  test('lead stage: patch, stage filter and per-stage counts', async()=>{
+    await chatsV2ApplyLeadPatch(env, 3, {Stage:'proposal_sent'});
+    await chatsV2ApplyLeadPatch(env, 6, {Stage:' lost '});
+    assert.equal(db.prepare('SELECT stage FROM conversations WHERE lead_id=3').get().stage, 'proposal_sent');
+    const ids=async q=>(await chatsV2List(env, CID, owner, {view:'all', ...q})).rows.map(r=>r.lead_id);
+    assert.deepEqual(await ids({stage:'lost'}), [6]);
+    assert.equal((await ids({stage:'__none'})).includes(3), false);
+    const c=await chatsV2Counts(env, CID, owner);
+    assert.equal(c.by_stage.proposal_sent.whatsapp, 1);
+    assert.equal(c.by_stage.lost.whatsapp, 1);
+    assert.equal(chatsV2FieldsFromLead({Stage:'won'}, null).stage, 'won');
+    assert.equal('stage' in chatsV2FieldsFromLead({}, null), false);
+  });
   test('a lead patch carries its category into the inbox', async()=>{
     await chatsV2ApplyLeadPatch(env, 3, {ServiceCategory:'Umrah and Hajj'});
     assert.equal(db.prepare('SELECT service_category FROM conversations WHERE lead_id=3').get().service_category, 'Umrah and Hajj');
