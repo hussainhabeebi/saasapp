@@ -138,6 +138,8 @@ export const CHATS_V2_CONV_COLUMNS=[
   // The lead's pipeline stage (LEADS.Stage: new, contacted, proposal_sent, won, lost…), for the
   // inbox's stage chip, row colour and stage strip. '' = no stage set.
   `ALTER TABLE conversations ADD COLUMN stage TEXT NOT NULL DEFAULT ''`,
+  // Travel accounts: the lead's 📌 Status Board status (LEADS.TravelStatus, frontend/travel-status.js).
+  `ALTER TABLE conversations ADD COLUMN travel_status TEXT NOT NULL DEFAULT ''`,
   // When every chat's stage was last copied from LEADS (chatsV2StageSync) — NULL = not yet.
   `ALTER TABLE chat_sync_state ADD COLUMN stage_at TEXT`,
 ];
@@ -238,7 +240,65 @@ export function chatsV2SharedKey(v){
 export function chatsV2SharedList(v){ return String(v||'').split(',').map(lc).filter(Boolean); }
 function sharedWithMe(acc, row){ return !!acc?.me&&String(row?.shared_with||'').includes(','+acc.me+','); }
 
-export function chatsV2Stage(v){ return String(v??'').trim().slice(0,60); }
+// A lead with no Stage is a new lead — the CRM (dashboard.html, m.html) shows it as 'new' too.
+export function chatsV2Stage(v){ return String(v??'').trim().slice(0,60)||'new'; }
+
+// ── Travel: the inbox stage is the 📌 Status Board status ──────────────────────────────────────
+// Travel accounts' pipeline IS the Status Board (dashboard.html pipelineUsesStatusBoard), kept in
+// LEADS.TravelStatus with the account's own stage list (flow_json.travelStages). Same defaults and
+// rules as frontend/travel-status.js (TS_BASE_STATUSES, tsStageList, tsStatusOf): a lead marked
+// Won/Lost shows Booking closed / Booking not done unless its status already is a won/lost one; no
+// status = New inquiry. Keep the two in step.
+const TS_BASE=[
+  ['new','New inquiry','🆕','gray'], ['first_call','First call done','📞','blue'], ['not_reachable','Not reachable','📵','amber'],
+  ['quote_sent','Quote sent','📤','blue'], ['follow_up_pending','Follow up pending','⏰','amber'], ['follow_up_done','Follow up done','✅','blue'],
+  ['negotiating','Negotiating','🤝','blue'], ['docs_pending','Documents pending','📄','amber'], ['payment_pending','Payment pending','💳','amber'],
+  ['booking_closed','Booking closed','🎉','green'], ['ticket_issued','Ticket / voucher issued','🎫','green'], ['travelled','Travelled','🧳','green'],
+  ['booking_not_done','Booking not done','❌','red'], ['cancelled','Cancelled','🚫','red'], ['lost','Lost','🥀','red'],
+];
+const TS_WON_BASE=new Set(['booking_closed','ticket_issued','travelled']), TS_LOST_BASE=new Set(['booking_not_done','cancelled','lost']);
+const TS_LOCKED_KEYS=new Set(['new','first_call','not_reachable','follow_up_pending','booking_closed','booking_not_done','lost']);
+const TS_GRPS=new Set(['gray','blue','amber','green','red']);
+export function chatsV2Board(c){
+  if(String(c?.industry||'')!=='travel') return null;
+  const base=TS_BASE.map(([key,label,icon,grp])=>({key,label,icon,grp,outcome:TS_WON_BASE.has(key)?'won':TS_LOST_BASE.has(key)?'lost':'open',hidden:false}));
+  const cfg=parse(c?.flow_json, {})?.travelStages;
+  let list=base;
+  if(Array.isArray(cfg)){
+    const byBase=Object.fromEntries(base.map(b=>[b.key,b])), seen=new Set(); list=[];
+    for(const x of cfg){
+      const key=String(x?.key||''); if(!key||seen.has(key)) continue;
+      const label=String(x.label||'').trim().slice(0,40), icon=String(x.icon||'').trim().slice(0,4);
+      if(byBase[key]){ const b=byBase[key]; list.push({...b, label:label||b.label, icon:icon||b.icon, grp:TS_GRPS.has(x.grp)?x.grp:b.grp, hidden:!TS_LOCKED_KEYS.has(key)&&!!x.hidden}); }
+      else if(/^c_[a-z0-9_]{1,40}$/.test(key)&&label) list.push({key, label, icon:icon||'📌', grp:TS_GRPS.has(x.grp)?x.grp:'blue', outcome:['won','lost'].includes(x.outcome)?x.outcome:'open', hidden:!!x.hidden});
+      else continue;
+      seen.add(key);
+    }
+    base.forEach((b,i)=>{ if(seen.has(b.key)) return; const prev=base.slice(0,i).reverse().find(p=>seen.has(p.key)); list.splice(prev?list.findIndex(o=>o.key===prev.key)+1:0, 0, b); seen.add(b.key); });
+  }
+  return {list, won:list.filter(x=>x.outcome==='won').map(x=>x.key), lost:list.filter(x=>x.outcome==='lost').map(x=>x.key), byKey:Object.fromEntries(list.map(x=>[x.key,x]))};
+}
+// The Status Board status of a conversation row (JS twin of boardSql).
+export function chatsV2BoardStage(row, board){
+  const ts=String(row?.travel_status||''), st=String(row?.stage||'');
+  if((st==='won'||st==='converted')&&!board.won.includes(ts)) return 'booking_closed';
+  if(st==='lost'&&!board.lost.includes(ts)) return 'booking_not_done';
+  return board.byKey[ts]?ts:'new';
+}
+// The same as SQL, for filters and counts. Travel: the board status; anyone else: the Stage.
+function boardSql(board){
+  if(!board) return {sql:'stage', vals:[]};
+  const ph=a=>a.length?a.map(()=>'?').join(','):"''";
+  const known=Object.keys(board.byKey);
+  return {sql:`(CASE WHEN stage IN ('won','converted') AND travel_status NOT IN (${ph(board.won)}) THEN 'booking_closed' WHEN stage='lost' AND travel_status NOT IN (${ph(board.lost)}) THEN 'booking_not_done' WHEN travel_status IN (${ph(known)}) THEN travel_status ELSE 'new' END)`,
+    vals:[...board.won, ...board.lost, ...known]};
+}
+// Rows sent to the inbox carry their board status, label and colour group (travel accounts only).
+export function chatsV2WithBoard(rows, board){
+  if(!board) return rows;
+  for(const r of rows||[]){ const k=chatsV2BoardStage(r, board), b=board.byKey[k]; r.board_stage=k; r.board_stage_label=b?.label||k; r.board_stage_grp=b?.grp||'gray'; }
+  return rows;
+}
 
 // NocoDB lead → the conversation columns it owns. Status: NocoDB only knows resolved or not, so a
 // D1-only state (snoozed/pending) survives a reconcile unless NocoDB says resolved.
@@ -265,6 +325,7 @@ export function chatsV2FieldsFromLead(lead, existing){
   // Only when the lead row carried the column — an older table without it leaves the chat as is.
   if('SharedWith' in lead) out.shared_with=chatsV2SharedKey(lead.SharedWith);
   if('Stage' in lead) out.stage=chatsV2Stage(lead.Stage);
+  if('TravelStatus' in lead) out.travel_status=String(lead.TravelStatus??'').trim().slice(0,60);
   if(status!=='snoozed') out.snoozed_until=null;
   const lca=lead.LastCustomerMsgAt?String(lead.LastCustomerMsgAt):'';
   if(lca&&(!existing?.last_customer_at||lca>existing.last_customer_at)) out.last_customer_at=lca;
@@ -446,6 +507,7 @@ export async function chatsV2ApplyLeadPatch(env, leadId, patch, {broadcast}={}){
   if('HandoverBy' in patch) put('handover_by', String(patch.HandoverBy||'').slice(0,140));
   if('Pinned' in patch) put('pinned', patch.Pinned==='Yes'?1:0);
   if('Stage' in patch) put('stage', chatsV2Stage(patch.Stage));
+  if('TravelStatus' in patch) put('travel_status', String(patch.TravelStatus??'').trim().slice(0,60));
   if('ServiceCategory' in patch) put('service_category', String(patch.ServiceCategory||'').trim().slice(0,80));
   if('CreatedVia' in patch&&patch.CreatedVia) put('created_via', String(patch.CreatedVia).trim().toLowerCase().slice(0,20));
   if('Tags' in patch){ put('labels', labelsOf(patch.Tags).join(', ')); put('labels_key', chatsV2LabelsKey(patch.Tags)); }
@@ -547,10 +609,10 @@ export async function chatsV2Backfill(env, deps, cid, {maxPages=20}={}){
 // Pulls the chat-relevant fields of the most recently active leads and fixes any row that drifted
 // (an Owner changed in the Leads tab, a handover the engine set, Tags edited elsewhere…). Changed
 // rows are pushed to open tabs as one `conv` delta (ids only).
-export async function chatsV2Reconcile(env, deps, cid){
+export async function chatsV2Reconcile(env, deps, cid, {travel=false}={}){
   const now=new Date().toISOString();
   await env.DB.prepare(`INSERT INTO chat_sync_state (client_id, reconciled_at) VALUES (?,?) ON CONFLICT(client_id) DO UPDATE SET reconciled_at=excluded.reconciled_at`).bind(Number(cid), now).run();
-  const {list}=await ncList(env, deps, `(ClientId,eq,${cid})~and(LastMsgAt,notblank)`, {limit:500});
+  const {list}=await ncList(env, deps, `(ClientId,eq,${cid})~and(LastMsgAt,notblank)`, {limit:500, fields:LIST_FIELDS+(travel?',TravelStatus':'')});
   if(!list.length) return 0;
   const ids=list.map(l=>Number(l.Id)).filter(Boolean);
   const existing=new Map();
@@ -583,15 +645,17 @@ export async function chatsV2Reconcile(env, deps, cid){
 // Runs once per client (chat_sync_state.stage_at), in the background of a list call; claimed before
 // it starts so two tabs don't both run it, released again if it fails so the next call retries.
 const STAGE_SYNC_PAGES=50;
-export async function chatsV2StageSync(env, deps, cid){
+// Bump to run the pass again for every client (stage_at older than this). 2026-12-18: empty Stage → 'new'.
+const STAGE_SYNC_SINCE='2026-12-18T14:00:00.000Z'; // + TravelStatus (Status Board)
+export async function chatsV2StageSync(env, deps, cid, {travel=false}={}){
   const now=new Date().toISOString();
   await env.DB.prepare(`INSERT INTO chat_sync_state (client_id, stage_at) VALUES (?,?) ON CONFLICT(client_id) DO UPDATE SET stage_at=excluded.stage_at`).bind(Number(cid), now).run();
   let changed=0;
   try{
     for(let page=0;page<STAGE_SYNC_PAGES;page++){
-      const {list, more}=await ncList(env, deps, `(ClientId,eq,${cid})~and(LastMsgAt,notblank)`, {fields:'Id,Stage', limit:200, offset:page*200});
-      const stmts=list.filter(l=>Number(l?.Id)).map(l=>{ const st=chatsV2Stage(l.Stage);
-        return env.DB.prepare(`UPDATE conversations SET stage=?, updated_at=? WHERE lead_id=? AND client_id=? AND stage<>?`).bind(st, now, Number(l.Id), Number(cid), st); });
+      const {list, more}=await ncList(env, deps, `(ClientId,eq,${cid})~and(LastMsgAt,notblank)`, {fields:'Id,Stage'+(travel?',TravelStatus':''), limit:200, offset:page*200});
+      const stmts=list.filter(l=>Number(l?.Id)).map(l=>{ const st=chatsV2Stage(l.Stage), ts=String(l.TravelStatus??'').trim().slice(0,60);
+        return env.DB.prepare(`UPDATE conversations SET stage=?, travel_status=?, updated_at=? WHERE lead_id=? AND client_id=? AND (stage<>? OR travel_status<>?)`).bind(st, ts, now, Number(l.Id), Number(cid), st, ts); });
       for(let i=0;i<stmts.length;i+=50) for(const r of await env.DB.batch(stmts.slice(i, i+50))) changed+=Number(r?.meta?.changes)||0;
       if(!more) break;
     }
@@ -757,8 +821,8 @@ function filterSql(q, acc){
   if(q.channel==='whatsapp'||q.channel==='instagram'){ sql+=' AND channel=?'; vals.push(q.channel); }
   // Travel inbox category chips: one ServiceCategory, or "__none" for chats with none set.
   if(q.category){ sql+=' AND service_category=?'; vals.push(q.category==='__none'?'':String(q.category).slice(0,80)); }
-  // Stage strip: one lead stage, or "__none" for chats with no stage set.
-  if(q.stage){ sql+=' AND stage=?'; vals.push(q.stage==='__none'?'':chatsV2Stage(q.stage)); }
+  // Stage strip: one lead stage, or "__none" for chats not given a stage yet.
+  if(q.stage){ const b=boardSql(acc?.board); sql+=` AND ${b.sql}=?`; vals.push(...b.vals, q.stage==='__none'?'':String(q.stage).trim().slice(0,60)); }
   if(q.source){ sql+=' AND created_via=?'; vals.push(String(q.source).toLowerCase().slice(0,20)); }
   // Inbox tabs: one connected channel (WhatsApp number) by its Chatwoot inbox id.
   if(q.inbox){ sql+=' AND inbox_id=?'; vals.push(String(q.inbox).slice(0,40)); }
@@ -876,8 +940,9 @@ export async function chatsV2Counts(env, cid, acc){
     by_source[k][r.channel==='instagram'?'instagram':'whatsapp']+=Number(r.n)||0;
   }
   // Open chats per lead stage, for the inbox stage strip ('' = no stage set).
-  const {results:stg}=await env.DB.prepare(`SELECT stage AS st, channel, COUNT(*) AS n FROM conversations
-    WHERE client_id=? AND status NOT IN ('resolved','snoozed')${s.sql} GROUP BY stage, channel`).bind(Number(cid), ...s.vals).all();
+  const bs=boardSql(acc?.board);
+  const {results:stg}=await env.DB.prepare(`SELECT ${bs.sql} AS st, channel, COUNT(*) AS n FROM conversations
+    WHERE client_id=? AND status NOT IN ('resolved','snoozed')${s.sql} GROUP BY st, channel`).bind(...bs.vals, Number(cid), ...s.vals).all();
   const by_stage={};
   for(const r of stg||[]){
     const k=String(r.st||'');
@@ -1225,12 +1290,12 @@ export function chatsV2TranscriptHtml(row, msgs, business){
 // How long the bootstrap waits for the live inbox list (Chatwoot) before using the stored numbers.
 export const INBOXES_WAIT_MS=1500;
 
-async function ensureSynced(env, deps, cid, ctx){
+async function ensureSynced(env, deps, cid, ctx, {travel=false}={}){
   const st=await env.DB.prepare('SELECT backfilled_at, reconciled_at, stage_at FROM chat_sync_state WHERE client_id=?').bind(Number(cid)).first().catch(()=>null);
   if(!st?.backfilled_at){ await chatsV2Backfill(env, deps, cid); return; }
-  if(!st.stage_at){ const p=chatsV2StageSync(env, deps, cid).catch(()=>{}); if(ctx?.waitUntil) ctx.waitUntil(p); else await p; }
+  if(!st.stage_at||st.stage_at<STAGE_SYNC_SINCE){ const p=chatsV2StageSync(env, deps, cid, {travel}).catch(()=>{}); if(ctx?.waitUntil) ctx.waitUntil(p); else await p; }
   if(!st.reconciled_at||Date.now()-Date.parse(st.reconciled_at)>RECONCILE_MS){
-    const p=chatsV2Reconcile(env, deps, cid).catch(()=>{});
+    const p=chatsV2Reconcile(env, deps, cid, {travel}).catch(()=>{});
     if(ctx?.waitUntil) ctx.waitUntil(p); else await p;
   }
 }
@@ -1321,6 +1386,7 @@ export async function chatsV2HandleRoute(request, env, deps, url, ctx=null){
   if(!c) return json({error:'Client not found'}, 404);
   let acc=chatsV2Access(c, payload.email);
   if(acc.me&&acc.me!==lc(c.authentik_email)) acc=chatsV2Access(c, payload.email, await chatsV2HiddenInboxes(env, cid, payload.email, {fullAccess:!acc.staff}));
+  const board=chatsV2Board(c); acc.board=board;
   const qp=Object.fromEntries(url.searchParams);
   const t0=Date.now();
   try{
@@ -1355,22 +1421,22 @@ export async function chatsV2HandleRoute(request, env, deps, url, ctx=null){
         }
         inboxes=(list||[]).filter(ib=>!acc.hidden?.includes(String(ib.id)));
       }catch(e){ inboxes=[]; }
-      const data={me:{email:acc.me, staff:acc.staff, locked:acc.locked, categories:acc.categories||null, read_inboxes:acc.readInboxes||[]}, travel:c.industry==='travel', categories_custom:c.industry==='travel'?customCategories(c):[], agents:chatsV2Agents(c), labels, inboxes, canned:canned||[], settings,
+      const data={me:{email:acc.me, staff:acc.staff, locked:acc.locked, categories:acc.categories||null, read_inboxes:acc.readInboxes||[]}, travel:c.industry==='travel', board_stages:board?board.list.filter(x=>!x.hidden).map(({key,label,icon,grp,outcome})=>({key,label,icon,grp,outcome})):null, categories_custom:c.industry==='travel'?customCategories(c):[], agents:chatsV2Agents(c), labels, inboxes, canned:canned||[], settings,
         views:(views||[]).map(v=>({...v, filter:parse(v.filter, {all:[]})})), macros:(macros||[]).map(m=>({...m, ops:parse(m.ops, [])}))};
       const version=await hashOf(data);
       if(qp.v&&qp.v===version) return json({version, unchanged:true});
       return json({version, ...data});
     }
     if(path==='/chats/v2/list'&&method==='GET'){
-      await ensureSynced(env, deps, cid, ctx);
+      await ensureSynced(env, deps, cid, ctx, {travel:!!board});
       await wakeSnoozed(env, deps, cid);
       if(qp.updated_since){
         const s=scopeSql(acc);
         const {results}=await env.DB.prepare(`SELECT * FROM conversations WHERE client_id=? AND updated_at>?${s.sql} ORDER BY updated_at ASC LIMIT 500`).bind(cid, String(qp.updated_since), ...s.vals).all();
-        return json({rows:await fillUnsynced(env, deps, cid, results||[]), server_time:new Date().toISOString()});
+        return json({rows:chatsV2WithBoard(await fillUnsynced(env, deps, cid, results||[]), board), server_time:new Date().toISOString()});
       }
       const out=await chatsV2List(env, cid, acc, qp);
-      out.rows=await fillUnsynced(env, deps, cid, out.rows);
+      out.rows=chatsV2WithBoard(await fillUnsynced(env, deps, cid, out.rows), board);
       return json({...out, server_time:new Date().toISOString(), ms:Date.now()-t0});
     }
     if(path==='/chats/v2/counts'&&method==='GET'){
@@ -1385,7 +1451,7 @@ export async function chatsV2HandleRoute(request, env, deps, url, ctx=null){
       const {results:hits}=await env.DB.prepare(`SELECT lead_id, MAX(ts) AS ts FROM lead_messages WHERE client_id=? AND kind NOT IN ('event') AND content LIKE ? GROUP BY lead_id ORDER BY ts DESC LIMIT 30`).bind(cid, like).all();
       const extra=(hits||[]).map(h=>Number(h.lead_id)).filter(id=>!(byName||[]).some(r=>Number(r.lead_id)===id));
       const more=(await rowsByIds(env, extra)).filter(r=>Number(r.client_id)===cid&&canSee(acc, r));
-      return json({rows:[...(byName||[]), ...more]});
+      return json({rows:chatsV2WithBoard([...(byName||[]), ...more], board)});
     }
     if(path==='/chats/v2/thread'&&method==='GET'){
       const leadId=Number(qp.lead_id);

@@ -15,7 +15,12 @@ const conv = (id, over = {}) => ({ lead_id: id, client_id: 48, channel: 'whatsap
   last_message_id: id, last_message_at: minsAgo(id * 7), last_message_preview: `hello ${id}`, last_message_dir: 'in', last_sender: 'customer', last_customer_at: minsAgo(id),
   waiting_since: null, synced: 1, updated_at: minsAgo(60), stage: '', ...over });
 
-async function open(page) {
+const BOARD = [
+  { key: 'new', label: 'New inquiry', icon: '🆕', grp: 'gray', outcome: 'open' }, { key: 'first_call', label: 'First call done', icon: '📞', grp: 'blue', outcome: 'open' },
+  { key: 'quote_sent', label: 'Quoted', icon: '📤', grp: 'blue', outcome: 'open' }, { key: 'follow_up_pending', label: 'Follow up pending', icon: '⏰', grp: 'amber', outcome: 'open' },
+  { key: 'booking_closed', label: 'Booking closed', icon: '🎉', grp: 'green', outcome: 'won' }, { key: 'booking_not_done', label: 'Booking not done', icon: '❌', grp: 'red', outcome: 'lost' },
+];
+async function open(page, { board = false } = {}) {
   const lists = [];
   const rows = [
     conv(1, { name: 'sudheer pulikkal', stage: 'new', labels: 'Agra delhi- kashmir', labels_key: ',agra delhi- kashmir,', unread_count: 1 }),
@@ -26,21 +31,31 @@ async function open(page) {
     conv(6, { name: 'No stage yet' }),
     conv(7, { name: 'Aiingo Hussain', labels: 'No Answer, Trial Started', labels_key: ',no answer,trial started,' }),
   ];
+  if (board) rows.forEach((r, i) => Object.assign(r, [
+    { board_stage: 'new', board_stage_label: 'New inquiry', board_stage_grp: 'gray' },
+    { board_stage: 'booking_not_done', board_stage_label: 'Booking not done', board_stage_grp: 'red' },
+    { board_stage: 'quote_sent', board_stage_label: 'Quoted', board_stage_grp: 'blue' },
+    { board_stage: 'follow_up_pending', board_stage_label: 'Follow up pending', board_stage_grp: 'amber' },
+    { board_stage: 'booking_closed', board_stage_label: 'Booking closed', board_stage_grp: 'green' },
+    { board_stage: 'new', board_stage_label: 'New inquiry', board_stage_grp: 'gray' },
+    { board_stage: 'first_call', board_stage_label: 'First call done', board_stage_grp: 'blue' },
+  ][i]));
   await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url());
     if (url.protocol === 'file:') return route.continue();
     const p = url.pathname;
     if (p.endsWith('/session/me')) return route.fulfill({ json: { email: ME, client: { Id: 48, authentik_email: ME, flow_json: JSON.stringify({ pipeline: [{ id: 'proposal_sent', label: 'Quote sent' }] }) } } });
-    if (p.endsWith('/chats/v2/bootstrap')) return route.fulfill({ json: { version: 'v1', me: { email: ME, staff: false, locked: false }, agents: [], labels: [], inboxes: [], canned: [], settings: {}, views: [], macros: [] } });
+    if (p.endsWith('/chats/v2/bootstrap')) return route.fulfill({ json: { version: 'v1', me: { email: ME, staff: false, locked: false }, ...(board ? { travel: true, board_stages: BOARD } : {}), agents: [], labels: [], inboxes: [], canned: [], settings: {}, views: [], macros: [] } });
     if (p.endsWith('/chats/v2/counts')) {
       const by_stage = {};
-      for (const r of rows) (by_stage[r.stage] ||= { whatsapp: 0, instagram: 0 }).whatsapp++;
+      for (const r of rows) (by_stage[board ? r.board_stage : r.stage] ||= { whatsapp: 0, instagram: 0 }).whatsapp++;
       return route.fulfill({ json: { all: rows.length, unread: 1, needs: 0, mine: 0, unassigned: rows.length, pending: 0, snoozed: 0, resolved: 0, unread_by_channel: { whatsapp: 1, instagram: 0 }, by_stage } });
     }
     if (p.endsWith('/chats/v2/list')) {
       const q = Object.fromEntries(url.searchParams); lists.push(q);
       if (q.updated_since !== undefined) return route.fulfill({ json: { rows: [] } });
-      const rs = q.stage ? rows.filter(r => r.stage === (q.stage === '__none' ? '' : q.stage)) : rows;
+      const key = r => board ? r.board_stage : r.stage;
+      const rs = q.stage ? rows.filter(r => key(r) === (q.stage === '__none' ? '' : q.stage)) : rows;
       return route.fulfill({ json: { rows: rs, cursor: null } });
     }
     return route.fulfill({ json: {} });
@@ -74,4 +89,20 @@ test('rows show a coloured stage chip and tint; the stage strip filters', async 
   expect(lists.some(q => q.stage === 'lost')).toBe(true);
   await strip.locator('.stp', { hasText: 'All stages' }).click();
   await expect(page.locator('.contact')).toHaveCount(7);
+});
+
+test('travel: rows show the Status Board status, in the board\'s order and colours', async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 820 });
+  const lists = await open(page, { board: true });
+  const row = name => page.locator('.contact', { hasText: name });
+  await expect(row('Sheeja').locator('.lbl.stg')).toHaveText('Quoted');
+  await expect(row('Gifty').locator('.lbl.stg')).toHaveText('Booking closed');
+  await expect(row('Aiingo').locator('.lbl.stg')).toHaveText('First call done');
+  expect(await row('Mujeeb').evaluate(e => getComputedStyle(e).boxShadow)).toContain('rgb(220, 38, 38)');
+  const pills = await page.locator('#stageRow .stp').allInnerTexts();
+  expect(pills.slice(1).map(t => t.replace(/\d+$/, '').trim())).toEqual(['🆕 New inquiry', '📞 First call done', '📤 Quoted', '⏰ Follow up pending', '🎉 Booking closed', '❌ Booking not done']);
+  if (process.env.STAGE_SHOT2) await page.screenshot({ path: process.env.STAGE_SHOT2 });
+  await page.locator('#stageRow .stp', { hasText: 'Quoted' }).click();
+  await expect(page.locator('.contact')).toHaveCount(1);
+  expect(lists.some(q => q.stage === 'quote_sent')).toBe(true);
 });

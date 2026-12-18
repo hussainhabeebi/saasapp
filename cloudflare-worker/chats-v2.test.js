@@ -10,7 +10,7 @@ import {
   toWhatsApp, chatsV2Preview, chatsV2Kind, chatsV2LabelsKey, chatsV2FieldsFromLead, chatsV2Access, chatsV2CreatedVia,
   chatsV2Ready, chatsV2AfterInsert, chatsV2ApplyLeadPatch, chatsV2List, chatsV2Counts, chatsV2Thread,
   chatsV2Act, chatsV2Backfill, chatsV2Reconcile, chatsV2HandleRoute, chatsV2Ai, chatsV2CompileFilter, chatsV2RunScheduled,
-  chatsV2NextStatus, chatsV2MessageStatus, chatsV2StageSync, chatsV2PollStatuses, chatsV2NotesSorted, INBOXES_WAIT_MS,
+  chatsV2NextStatus, chatsV2MessageStatus, chatsV2StageSync, chatsV2Board, chatsV2BoardStage, chatsV2WithBoard, chatsV2PollStatuses, chatsV2NotesSorted, INBOXES_WAIT_MS,
 } from './chats-v2.js';
 
 function d1(db){
@@ -371,16 +371,44 @@ describe('list, counts, thread', ()=>{
     assert.equal(c.by_stage.lost.whatsapp, 1);
     assert.equal(chatsV2FieldsFromLead({Stage:'won'}, null).stage, 'won');
     assert.equal('stage' in chatsV2FieldsFromLead({}, null), false);
+    assert.equal(chatsV2FieldsFromLead({Stage:null}, null).stage, 'new'); // no Stage = new, as in the CRM
   });
   test('stage sync copies every chat lead\'s Stage once', async()=>{
-    ncLeads=[{Id:1, Stage:'won'}, {Id:2, Stage:'contacted'}, {Id:999, Stage:'lost'}];
+    ncLeads=[{Id:1, Stage:'won'}, {Id:2, Stage:'contacted'}, {Id:3, Stage:null}, {Id:999, Stage:'lost'}];
     const n=await chatsV2StageSync(env, deps(), CID);
-    assert.equal(n, 2);
+    assert.equal(n, 3);
+    assert.equal(db.prepare('SELECT stage FROM conversations WHERE lead_id=3').get().stage, 'new');
     assert.equal(db.prepare('SELECT stage FROM conversations WHERE lead_id=1').get().stage, 'won');
     assert.equal(db.prepare('SELECT stage FROM conversations WHERE lead_id=2').get().stage, 'contacted');
     assert.ok(db.prepare('SELECT stage_at FROM chat_sync_state WHERE client_id=?').get(CID).stage_at);
     assert.deepEqual(sent.at(-1), {type:'conv', lead_ids:[]});
     assert.equal(await chatsV2StageSync(env, deps(), CID), 0); // nothing changed the second time
+  });
+  test('travel: the inbox stage is the Status Board status', async()=>{
+    assert.equal(chatsV2Board(CLIENT), null);
+    const travel={...CLIENT, industry:'travel', flow_json:JSON.stringify({travelStages:[{key:'quote_sent', label:'Quoted', grp:'amber'}, {key:'c_visa', label:'Visa check', grp:'blue'}]})};
+    const board=chatsV2Board(travel);
+    assert.equal(board.byKey.quote_sent.label, 'Quoted');
+    assert.ok(board.byKey.c_visa && board.byKey.booking_closed); // custom stage + defaults kept
+    assert.equal(chatsV2BoardStage({stage:'new', travel_status:''}, board), 'new');
+    assert.equal(chatsV2BoardStage({stage:'new', travel_status:'c_visa'}, board), 'c_visa');
+    assert.equal(chatsV2BoardStage({stage:'won', travel_status:'quote_sent'}, board), 'booking_closed');
+    assert.equal(chatsV2BoardStage({stage:'won', travel_status:'travelled'}, board), 'travelled');
+    assert.equal(chatsV2BoardStage({stage:'lost', travel_status:''}, board), 'booking_not_done');
+    assert.equal(chatsV2BoardStage({stage:'new', travel_status:'gone_key'}, board), 'new');
+    const [r]=chatsV2WithBoard([{stage:'new', travel_status:'quote_sent'}], board);
+    assert.deepEqual([r.board_stage, r.board_stage_label, r.board_stage_grp], ['quote_sent', 'Quoted', 'amber']);
+    // Filter + counts use the same rule, in SQL.
+    await chatsV2ApplyLeadPatch(env, 1, {TravelStatus:'quote_sent'});
+    await chatsV2ApplyLeadPatch(env, 2, {Stage:'won'});
+    const acc={...owner, board};
+    const ids=async st=>(await chatsV2List(env, CID, acc, {view:'all', stage:st})).rows.map(r=>r.lead_id);
+    assert.deepEqual(await ids('quote_sent'), [1]);
+    assert.deepEqual(await ids('booking_closed'), [2]);
+    const c=await chatsV2Counts(env, CID, acc);
+    assert.equal(c.by_stage.quote_sent.whatsapp, 1);
+    assert.equal(c.by_stage.booking_closed.whatsapp, 1);
+    assert.ok(c.by_stage.new.whatsapp>=1);
   });
   test('a lead patch carries its category into the inbox', async()=>{
     await chatsV2ApplyLeadPatch(env, 3, {ServiceCategory:'Umrah and Hajj'});
