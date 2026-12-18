@@ -398,7 +398,7 @@ const TITLES={dashboard:'Dashboard',newenq:'New Enquiry',enquiries:'Enquiries',q
 const ICONS={dashboard:'🏠',newenq:'📞',enquiries:'📋',quotation:'📝',queue:'🗂️',followups:'⏰',catalogue:'📚',reports:'📊',settings:'⚙️'};
 const NAV=[
   ['', ['dashboard','newenq','enquiries','quotation','queue','followups','catalogue']],
-  ['Sales', ['inbox','quotes','packages','pkgpro','proposals','campaigns']],
+  ['Sales', ['inbox','quotes','pkgpro','proposals','campaigns']],
   ['Operations', ['trips','travellers','services','calendar']],
   ['Finance', ['finance','accounts','accounting']],
   ['', ['reports','settings']],
@@ -467,7 +467,7 @@ function flushFrame(key){ const m=_framePending[key]; if(m){ delete _framePendin
 function frameUpdated(path){ Object.values(_frames).forEach(f=>{ if(new URL(f.src,location.href).pathname.endsWith(path)&&f.dataset.key!=='chats'){ if(f.classList.contains('on')) f.dataset.stale='1'; else reloadFrame(f); } }); }
 function reloadFrame(f){ delete f.dataset.stale; _frameReady[f.dataset.key]=false; f.src=f.src; }
 function frameOf(win){ return Object.entries(_frames).find(([,f])=>f.contentWindow===win)?.[0]||''; }
-const TV_TO_MODULE={tvquotes:'quotes',tvaccounts:'accounts',tvtrips:'trips',tvpackages:'packages',tvfinance:'finance'};
+const TV_TO_MODULE={tvquotes:'quotes',tvaccounts:'accounts',tvtrips:'trips',tvpackages:'catalogue',tvfinance:'finance'};
 function onFrameMessage(e){
   if(location.protocol!=='file:'&&e.origin!==location.origin) return;
   const key=frameOf(e.source); if(!key) return;
@@ -518,6 +518,7 @@ function openInbox(leadId){ if(!moduleOn('inbox')){ const l=findLead(leadId); if
 
 /* ═════════ Navigation & wiring ═════════ */
 function go(p,opts={}){
+  if(p==='packages') p='catalogue';     // Scallops keeps its packages as PDFs (📚 Package Catalogue)
   if(!pageOn(p)) p=homePage();
   page=p;
   const mod=MODULES[p];
@@ -565,6 +566,7 @@ function wire(){
   $('btnAssignNow').onclick=assignUnassignedNow;
   ['input','change'].forEach(t=>$('page-settings').addEventListener(t,ev=>{ if(ev.target.closest('input,select,textarea')) _setDirty=true; }));
   $('btnCatUp').onclick=openCatUpload; $('catCancel').onclick=()=>$('catUp').classList.add('hidden'); $('catGo').onclick=uploadCatDoc;
+  $('catKind').onchange=syncCatForm; $('catFile').onchange=syncCatForm;
   $('catQ').oninput=()=>{ catF.q=$('catQ').value.trim().toLowerCase(); renderCatalogue(); };
   document.querySelectorAll('[data-addres]').forEach(b=>b.onclick=()=>addResource(b.dataset.addres));
   $('btnPrint').onclick=()=>window.print();
@@ -710,7 +712,7 @@ function stepHTML(i){
   if(i===2){
     const cat=(k,icon,t,d)=>`<button type="button" class="opt cat ${W.cat===k?'on':''}" data-cat="${k}"><span class="oi">${icon}</span><b>${t}</b><span>${d}</span></button>`;
     let sub='';
-    if(W.cat==='package') sub=`<div class="field${errC('pkg')}"><label>Which package is the customer interested in? <span class="req">*</span> <span class="hint">(from Travel Agency → Packages)</span></label>${pkgPickHTML()}</div>`;
+    if(W.cat==='package') sub=`<div class="field${errC('pkg')}"><label>Which package is the customer interested in? <span class="req">*</span> <span class="hint">(📚 Package Catalogue)</span></label>${pkgPickHTML()}</div>`;
     if(W.cat==='basic') sub=`<div class="field"><label>What are they asking for? <span class="req">*</span></label><div class="opts">${ASKS.map(a=>`<button type="button" class="opt ${W.asks.includes(a.key)?'on':''}" data-ask="${a.key}"><span class="oi">${a.icon}</span><b>${esc(a.label)}</b><span>${esc(a.desc)}${a.key==='b2b_rates'&&c.type==='B2C'?' (usually for agents)':''}</span></button>`).join('')}</div></div>
       ${W.errs.asks?'<div class="notice">Pick at least one thing the customer asked for.</div>':''}`;
     return `<div class="wstep">${head('Enquiry type','Package Enquiry: interested in a package and needs a price. Basic Enquiry: rates, brochures, itineraries and general questions.')}<div class="wb">
@@ -894,7 +896,7 @@ function pkgPickHTML(){
   return `${list.length>8?`<input class="inp" id="pkgFind" placeholder="🔍 Search packages" value="${esc(W.pkgFind||'')}" style="margin-bottom:8px">`:''}<div class="pkgs">
     ${list.map(p=>`<button type="button" class="pkgc ${W.pkg?.id===String(p.id)?'on':''}" data-pkg="${esc(p.id)}"><b>${esc(p.name)}</b><span>${esc([p.destination,p.nights?p.nights+' nights':''].filter(Boolean).join(' · '))}</span>${p.price?`<span class="pr">${esc(p.currency)} ${Number(p.price).toLocaleString('en-IN')} <small>/ person</small></span>`:''}</button>`).join('')}
     <button type="button" class="pkgc ${W.pkg&&!W.pkg.id?'on':''}" data-pkg=""><b>🧭 Not decided yet</b><span>The Quotation Team suggests a package</span></button></div>
-    ${list.length?'':'<div class="small muted" style="margin-top:6px">No packages yet — add them in Travel Agency → 📦 Packages.</div>'}`;
+    ${list.length?'':'<div class="small muted" style="margin-top:6px">No packages yet — upload package PDFs in 📚 Package Catalogue.</div>'}`;
 }
 // Step 3 (Basic Enquiry): what can be sent for each thing asked — Settings → Resources, the brochures of
 // Travel Agency → Packages and the saved Travel Agency → Itineraries. Values: r:<id>, pb:<package id>, it:<itinerary id>.
@@ -903,7 +905,7 @@ function resOptions(ask){
   if(ask==='packages') return lib.filter(r=>r.kind==='package').map(r=>({v:'r:'+r.id,icon:'🏝️',name:r.name,url:r.url,from:'Catalogue'}));
   if(ask==='b2b_rates') return lib.filter(r=>r.kind==='rates').map(r=>({v:'r:'+r.id,icon:'💼',name:r.name,url:r.url,from:'Resources'}));
   if(ask==='brochure') return [...lib.filter(r=>r.kind==='brochure').map(r=>({v:'r:'+r.id,icon:'📘',name:r.name,url:r.url,from:'Resources'})),
-    ...(P.packages||[]).filter(p=>p.brochure).map(p=>({v:'pb:'+p.id,icon:'📘',name:`${p.name} — brochure`,url:p.pdf_url,from:'Packages'}))];
+    ...(P.packages||[]).filter(p=>p.brochure&&!p.cat).map(p=>({v:'pb:'+p.id,icon:'📘',name:`${p.name} — brochure`,url:p.pdf_url,from:'Packages'}))];
   if(ask==='itinerary') return [...lib.filter(r=>r.kind==='itin').map(r=>({v:'r:'+r.id,icon:'🗺️',name:r.name,url:r.url,from:'Resources'})),
     ...(P.itineraries||[]).map(it=>({v:'it:'+it.id,icon:'🗺️',name:`${it.title}${it.days?` · ${it.days} day${it.days>1?'s':''}`:''}`,url:'',from:'Itineraries'}))];
   return [];
@@ -1768,9 +1770,10 @@ function fmtSize(n){ n=Number(n)||0; return n>=1048576?(n/1048576).toFixed(1)+' 
 function catItems(){
   const P=PKGS?.packages||[], pkName=id=>P.find(p=>String(p.id)===String(id))?.name||'';
   const lib=resources().map(r=>({...r,pkgName:pkName(r.pkgId),src:'lib'}));
-  const pk=P.filter(p=>p.pdf_url).map(p=>({id:'pb:'+p.id,kind:'brochure',name:`${p.name} — brochure`,url:p.pdf_url,pkgId:String(p.id),pkgName:p.name,src:'pkg'}));
+  const pk=P.filter(p=>p.pdf_url&&!p.cat).map(p=>({id:'pb:'+p.id,kind:'brochure',name:`${p.name} — brochure`,url:p.pdf_url,pkgId:String(p.id),pkgName:p.name,src:'pkg'}));
   return [...lib,...pk];
 }
+const inr=n=>Number(n)?'₹'+Number(n).toLocaleString('en-IN'):'';
 function renderCatalogue(){
   if(!PKGS) loadPackages().then(()=>{ if(page==='catalogue') renderCatalogue(); }).catch(()=>{});
   const all=catItems(), q=catF.q;
@@ -1778,37 +1781,78 @@ function renderCatalogue(){
   $('catKinds').innerHTML=[['','All',all.length],...Object.entries(RES_KINDS).map(([k,v])=>[k,`${v.icon} ${v.label}`,all.filter(x=>x.kind===k).length])]
     .map(([k,t,n])=>`<button class="chip ${catF.kind===k?'on':''}" data-catk="${k}">${t} <span class="c">${n}</span></button>`).join('');
   $('catKinds').querySelectorAll('[data-catk]').forEach(b=>b.onclick=()=>{ catF.kind=b.dataset.catk; renderCatalogue(); });
-  const out=all.filter(x=>(!catF.kind||x.kind===catF.kind)&&(!q||[x.name,x.pkgName].join(' ').toLowerCase().includes(q)));
-  const canRm=x=>x.src==='lib'&&canWrite()&&(seesAll()||x.by===myEmail);
-  $('catList').innerHTML=out.length?out.map(x=>{ const k=RES_KINDS[x.kind]||RES_KINDS.package; return `<div class="catc"><div class="t"><span class="ic">${k.icon}</span><div style="flex:1;min-width:0"><div class="nm">${esc(x.name)}</div>
+  // The old package list (Travel Agency → Packages / Itineraries): an admin can clear it once the PDFs are in.
+  const ta=PKGS?.ta||{};
+  $('catOld').innerHTML=seesAll()&&(ta.packages||ta.itineraries)?`<div class="notice">🗂️ <span>The old lists still hold
+      ${ta.packages?`<b>${ta.packages} package${ta.packages>1?'s':''}</b>`:''}${ta.packages&&ta.itineraries?' and ':''}${ta.itineraries?`<b>${ta.itineraries} itinerar${ta.itineraries>1?'ies':'y'}</b>`:''}
+      (Travel Agency). They still show when picking a package, next to your PDFs.</span>
+      ${ta.packages?'<button class="btn sm" data-taclear="packages">🗑 Delete all old packages</button>':''}${ta.itineraries?'<button class="btn sm" data-taclear="itineraries">🗑 Delete all old itineraries</button>':''}</div>`:'';
+  $('catOld').querySelectorAll('[data-taclear]').forEach(b=>b.onclick=()=>clearOldList(b.dataset.taclear));
+  const out=all.filter(x=>(!catF.kind||x.kind===catF.kind)&&(!q||[x.name,x.pkgName,x.dest].join(' ').toLowerCase().includes(q)));
+  const canEd=x=>x.src==='lib'&&canWrite()&&(seesAll()||x.by===myEmail);
+  $('catList').innerHTML=out.length?out.map(x=>{ const k=RES_KINDS[x.kind]||RES_KINDS.package;
+    const facts=x.kind==='package'?[x.dest&&'📍 '+x.dest, Number(x.nights)?`${x.nights}N / ${Number(x.nights)+1}D`:'', inr(x.price)&&`<b>${inr(x.price)}</b> / person`].filter(Boolean).join(' · '):'';
+    return `<div class="catc"><div class="t"><span class="ic">${k.icon}</span><div style="flex:1;min-width:0"><div class="nm">${esc(x.name)}</div>
       <div class="meta">${esc(k.label)}${x.pkgName?` · 🏝️ ${esc(x.pkgName)}`:''}${x.size?` · ${fmtSize(x.size)}`:''}</div>
+      ${facts?`<div class="meta" style="color:var(--ink)">${facts.replace(/</g,'&lt;').replace(/&lt;(\/?)b>/g,'<$1b>')}</div>`:''}
       <div class="meta">${x.src==='pkg'?'From Travel Agency → Packages':x.file?`Uploaded${x.by?' by '+esc(staffName(x.by)):''}${x.at?' · '+esc(fmtShort(x.at)):''}`:'Link'}</div></div></div>
-      <div class="acts"><a class="btn sm blue" href="${esc(x.url)}" target="_blank" rel="noopener">👁 Open PDF</a>${canRm(x)?`<button class="btn sm" data-catrm="${esc(x.id)}">🗑 Remove</button>`:''}</div></div>`; }).join('')
+      <div class="acts"><a class="btn sm blue" href="${esc(x.url)}" target="_blank" rel="noopener">👁 Open PDF</a>${canEd(x)&&x.file?`<button class="btn sm" data-cated="${esc(x.id)}">✏️ Edit</button>`:''}${canEd(x)?`<button class="btn sm" data-catrm="${esc(x.id)}">🗑 Remove</button>`:''}</div></div>`; }).join('')
     :`<div class="empty"><div class="e">📚</div>${all.length?'No documents match.':'No documents yet — upload your package PDFs, brochures and itineraries.'}</div>`;
   $('catList').querySelectorAll('[data-catrm]').forEach(b=>b.onclick=()=>removeCatDoc(b.dataset.catrm));
+  $('catList').querySelectorAll('[data-cated]').forEach(b=>b.onclick=()=>editCatDoc(b.dataset.cated));
 }
+function syncCatForm(){ const pk=$('catKind').value==='package'; $('catPkgFields').classList.toggle('hidden',!pk); $('catPkgWrap').classList.toggle('hidden',pk);
+  const n=$('catFile').files.length; $('catNameWrap').classList.toggle('hidden',n>1); $('catMulti').textContent=n>1?`${n} PDFs — each is named after its file; the details below apply to all.`:''; }
 function openCatUpload(){
   const box=$('catUp'); box.classList.remove('hidden');
   fillSelect('catKind',Object.entries(RES_KINDS).map(([k,v])=>[k,`${v.icon} ${v.label}`]),$('catKind').value||'package');
   fillSelect('catPkg',[['','— not for one package —'],...(PKGS?.packages||[]).map(p=>[String(p.id),p.name])],$('catPkg').value||'');
-  $('catFile').value=''; $('catName').value='';
+  $('catFile').value=''; $('catName').value=''; ['catPrice','catNights','catDest'].forEach(id=>$(id).value='');
+  syncCatForm();
 }
 async function uploadCatDoc(){
-  const f=$('catFile').files[0];
-  if(!f) return toast('Choose a PDF file','err');
-  if(!/\.pdf$/i.test(f.name)&&f.type!=='application/pdf') return toast('Only PDF files can be uploaded','err');
-  if(f.size>20*1048576) return toast('The PDF is larger than 20 MB','err');
-  const fd=new FormData(); fd.append('file',f,f.name); fd.append('kind',$('catKind').value); fd.append('package_id',$('catPkg').value);
-  fd.append('name',$('catName').value.trim()||f.name.replace(/\.pdf$/i,''));
-  const b=$('catGo'); b.disabled=true; b.textContent='Uploading…';
+  const fs=[...$('catFile').files];
+  if(!fs.length) return toast('Choose a PDF file','err');
+  for(const f of fs){
+    if(!/\.pdf$/i.test(f.name)&&f.type!=='application/pdf') return toast(`${f.name}: only PDF files can be uploaded`,'err');
+    if(f.size>20*1048576) return toast(`${f.name} is larger than 20 MB`,'err');
+  }
+  const b=$('catGo'); b.disabled=true; let ok=0;
   try{
-    const r=await fetch(WORKER+'/lead-docs/upload',{method:'POST',headers:authH(),body:fd});
-    const d=await r.json().catch(()=>({}));
-    if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
-    clientRecord.scallops_config=d.scallops_config; saveSnapSoon();
-    $('catUp').classList.add('hidden'); toast(`Uploaded — ${d.item.name}`,'ok'); renderCatalogue();
-  }catch(err){ toast('Not uploaded: '+err.message,'err'); }
-  finally{ b.disabled=false; b.textContent='⬆️ Upload'; }
+    for(const f of fs){
+      b.textContent=fs.length>1?`Uploading ${ok+1} of ${fs.length}…`:'Uploading…';
+      const fd=new FormData(); fd.append('file',f,f.name); fd.append('kind',$('catKind').value); fd.append('package_id',$('catPkg').value);
+      fd.append('name',(fs.length===1&&$('catName').value.trim())||f.name.replace(/\.pdf$/i,'').replace(/[_-]+/g,' ').trim());
+      fd.append('price',$('catPrice').value); fd.append('nights',$('catNights').value); fd.append('destination',$('catDest').value.trim());
+      const r=await fetch(WORKER+'/lead-docs/upload',{method:'POST',headers:authH(),body:fd});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(`${f.name}: ${d.error||('HTTP '+r.status)}`);
+      clientRecord.scallops_config=d.scallops_config; ok++;
+    }
+    $('catUp').classList.add('hidden'); toast(ok>1?`${ok} PDFs uploaded`:'Uploaded','ok');
+  }catch(err){ toast((ok?`${ok} uploaded, then — `:'Not uploaded: ')+err.message,'err'); }
+  finally{ b.disabled=false; b.textContent='⬆️ Upload'; saveSnapSoon(); if(ok){ PKGS=null; } renderCatalogue(); }
+}
+function editCatDoc(id){
+  const x=resources().find(r=>String(r.id)===String(id)); if(!x) return;
+  const pk=x.kind==='package';
+  modal(`<div class="modal-h"><h3>✏️ ${esc(RES_KINDS[x.kind]?.label||'Document')}</h3><button class="xbtn" data-close>✕</button></div><div class="modal-b">
+    <div class="field"><label>Name</label><input id="ceName" maxlength="80" value="${esc(x.name)}"></div>
+    ${pk?`<div class="g3"><div class="field"><label>Price per person (₹)</label><input id="cePrice" type="number" min="0" value="${esc(x.price||'')}"></div>
+      <div class="field"><label>Nights</label><input id="ceNights" type="number" min="0" max="60" value="${esc(x.nights||'')}"></div>
+      <div class="field"><label>Destination</label><input id="ceDest" maxlength="80" value="${esc(x.dest||'')}"></div></div>`:''}
+    </div><div class="modal-f"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ceGo">Save</button></div>`);
+  $('ceGo').onclick=async()=>{ const b=$('ceGo'); b.disabled=true;
+    try{ const d=await api(WORKER+'/lead-docs/update',{method:'POST',body:JSON.stringify({id,name:$('ceName').value,...(pk?{price:$('cePrice').value,nights:$('ceNights').value,destination:$('ceDest').value}:{})})});
+      clientRecord.scallops_config=d.scallops_config; saveSnapSoon(); PKGS=null; closeModal(); toast('Saved','ok'); renderCatalogue(); }
+    catch(err){ toast('Could not save: '+err.message,'err'); b.disabled=false; } };
+}
+async function clearOldList(kind){
+  const n=PKGS?.ta?.[kind]||0; const what=kind==='packages'?'package':'itinerary';
+  if(prompt(`Delete all ${n} old ${kind} from Travel Agency for good? Enquiries keep the package name they were saved with.\n\nType DELETE to confirm.`)!=='DELETE') return;
+  try{ const d=await api(WORKER+'/lead-docs/ta-clear',{method:'POST',body:JSON.stringify({kind})}); toast(`${d.deleted} old ${d.deleted===1?what:kind} deleted`,'ok'); }
+  catch(err){ toast('Could not delete: '+err.message,'err'); }
+  PKGS=null; renderCatalogue();
 }
 async function removeCatDoc(id){
   const x=resources().find(r=>String(r.id)===String(id)); if(!x) return;
@@ -1817,7 +1861,7 @@ async function removeCatDoc(id){
     if(x.file){ const d=await api(WORKER+'/lead-docs/remove',{method:'POST',body:JSON.stringify({id})}); clientRecord.scallops_config=d.scallops_config; }
     else{ const next={...cfg(),resources:resources().filter(r=>r!==x)}; const val=JSON.stringify(next);
       await ncPatch(`${NC}/api/v2/tables/${CLIENTS_TABLE}/records`,{Id:Number(clientId),scallops_config:val}); clientRecord.scallops_config=val; }
-    saveSnapSoon(); toast('Removed','ok'); renderCatalogue();
+    saveSnapSoon(); if(x.kind==='package') PKGS=null; toast('Removed','ok'); renderCatalogue();
   }catch(err){ toast('Could not remove: '+err.message,'err'); }
 }
 
@@ -1991,7 +2035,7 @@ function calcHTML(l,e){
   return `<div id="calcBox" class="calc">
     ${ro?'<div class="ro" style="margin-bottom:10px">Prepared by the Quotation Team.</div>':''}
     <div class="g3">
-      <div class="field" style="grid-column:span 2"><label>Package <span class="hint">(Travel Agency → Packages)</span></label><select class="inp" data-c="pkgId" ${dis}><option value="">— custom / not in the catalogue —</option>${pk.map(p=>`<option value="${esc(p.id)}" ${String(k.pkgId)===String(p.id)?'selected':''}>${esc(p.name)}${p.price?` · ₹${Number(p.price).toLocaleString('en-IN')}/person`:''}</option>`).join('')}</select></div>
+      <div class="field" style="grid-column:span 2"><label>Package <span class="hint">(📚 Package Catalogue)</span></label><select class="inp" data-c="pkgId" ${dis}><option value="">— custom / not in the catalogue —</option>${pk.map(p=>`<option value="${esc(p.id)}" ${String(k.pkgId)===String(p.id)?'selected':''}>${esc(p.name)}${p.price?` · ₹${Number(p.price).toLocaleString('en-IN')}/person`:''}</option>`).join('')}</select></div>
       <div class="field"><label>Tax (GST) %</label><input class="inp" type="number" min="0" max="40" step="0.5" data-c="tax" value="${esc(k.tax)}" ${dis}></div>
     </div>
     <div class="g4">
@@ -2076,13 +2120,15 @@ function openSendDocs(l,e,o={}){
     <div class="modal-f" id="docFoot"><button class="btn" data-close>Cancel</button><button class="btn primary" id="docGo" disabled>📤 Send</button></div>`);
   document.querySelector('#modalRoot .modal').classList.add('wide');
   $('docGo').onclick=runSendDocs;
-  loadPackages().then(()=>{ if(DOCS?.leadId===l.Id){ if(DOCS.pkg&&!(PKGS.packages||[]).some(p=>String(p.id)===DOCS.pkg)) DOCS.pkg=''; renderSendDocs(); } })
+  loadPackages().then(()=>{ if(DOCS?.leadId===l.Id){ if(DOCS.pkg&&!(PKGS.packages||[]).some(p=>String(p.id)===DOCS.pkg)) DOCS.pkg='';
+    if((PKGS.packages||[]).find(p=>String(p.id)===DOCS.pkg)?.cat) DOCS.docs.add('brochure'); renderSendDocs(); } })
     .catch(err=>{ const b=$('docBody'); if(b) b.innerHTML=`<div class="notice">Could not load the packages: ${esc(err.message)}</div>`; });
 }
 // 📚 Catalogue documents in the send window: the chosen package's first, then the rest.
 function catPickHTML(D){
   const lib=resources(); if(!lib.length) return '';
-  const mine=lib.filter(r=>D.pkg&&String(r.pkgId||'')===String(D.pkg)), rest=lib.filter(r=>!mine.includes(r));
+  const own=r=>'c:'+r.id===String(D.pkg);     // a catalogue package's own PDF goes as its "Package PDF"
+  const mine=lib.filter(r=>!own(r)&&D.pkg&&String(r.pkgId||'')===String(D.pkg)), rest=lib.filter(r=>!own(r)&&!mine.includes(r));
   const row=r=>`<label><input type="checkbox" data-dres="${esc(r.id)}" ${D.res.has(String(r.id))?'checked':''}> ${RES_KINDS[r.kind]?.icon||'📄'} ${esc(r.name)} <a class="small" href="${esc(r.url)}" target="_blank" rel="noopener">👁</a></label>`;
   return `<div class="dres-pick"><div class="small b">📚 From the Package Catalogue</div>${mine.map(row).join('')}${rest.length?`<details ${mine.length?'':'open'}><summary class="small muted">${mine.length?'Other documents':'All documents'} (${rest.length})</summary>${rest.map(row).join('')}</details>`:''}</div>`;
 }
@@ -2104,9 +2150,10 @@ function renderSendDocs(){
   let h=step(1,'Package',`<select class="inp" id="docPkg"><option value="">— choose a package —</option>
       ${(P.packages||[]).map(p=>`<option value="${esc(p.id)}" ${String(D.pkg)===String(p.id)?'selected':''}>${esc(p.name)}${p.nights?` · ${p.nights}N`:''}${p.price?` · ${esc(p.currency)} ${Number(p.price).toLocaleString('en-IN')}`:''}</option>`).join('')}
       <option value="__none" ${D.pkg==='__none'?'selected':''}>No package — only attach files</option></select>
-    ${(P.packages||[]).length?'':'<div class="small muted" style="margin-top:6px">No packages yet — add them in Travel Agency → 📦 Packages (photos, itinerary and PDF brochure).</div>'}`);
+    ${(P.packages||[]).length?'':'<div class="small muted" style="margin-top:6px">No packages yet — upload package PDFs in 📚 Package Catalogue.</div>'}`);
   if(D.pkg){
-    const kinds=D.pkg==='__none'?[]:DOC_KINDS.filter(k=>k.key!=='quotation'||D.quoteOk);
+    const kinds=D.pkg==='__none'?[]:DOC_KINDS.filter(k=>(k.key!=='quotation'||D.quoteOk)&&!(pk?.cat&&k.key==='itinerary'))
+      .map(k=>pk?.cat&&k.key==='brochure'?{...k,icon:'🏝️',label:'Package PDF',desc:'The package PDF from the catalogue'}:k);
     h+=step(2,'Documents',`<div class="dkinds">${kinds.map(k=>{ const off=k.key==='brochure'&&!pk?.brochure;
         return `<button type="button" class="dkind ${D.docs.has(k.key)?'on':''}" data-doc="${k.key}" ${off?'disabled title="This package has no PDF brochure"':''}><span class="i">${k.icon}</span><b>${k.label}</b><span class="small muted">${off?'No brochure on this package':k.desc}</span></button>`; }).join('')}
         <label class="dkind file"><span class="i">📎</span><b>Other documents</b><span class="small muted">Rate sheet, visa / permit checklist… (PDF, image, 10 MB each)</span><input type="file" id="docFiles" multiple accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx"></label></div>
@@ -2133,7 +2180,8 @@ function renderSendDocs(){
   }
   box.innerHTML=h;
   const re=()=>{ renderSendDocs(); };
-  box.querySelector('#docPkg').onchange=ev=>{ D.pkg=ev.target.value; if(D.pkg==='__none') D.docs.clear(); else if(!(PKGS.packages||[]).find(p=>String(p.id)===D.pkg)?.brochure) D.docs.delete('brochure'); re(); };
+  box.querySelector('#docPkg').onchange=ev=>{ D.pkg=ev.target.value; const p=(PKGS.packages||[]).find(x=>String(x.id)===D.pkg);
+    if(D.pkg==='__none') D.docs.clear(); else{ if(!p?.brochure) D.docs.delete('brochure'); if(p?.cat){ D.docs.delete('itinerary'); D.docs.add('brochure'); } } re(); };
   box.querySelectorAll('[data-doc]').forEach(b=>b.onclick=()=>{ const k=b.dataset.doc; D.docs.has(k)?D.docs.delete(k):D.docs.add(k); re(); });
   box.querySelectorAll('[data-via]').forEach(b=>b.onclick=()=>{ const k=b.dataset.via; D.via.has(k)?D.via.delete(k):D.via.add(k); re(); });
   box.querySelectorAll('[data-dres]').forEach(cb=>cb.onchange=()=>{ const v=cb.dataset.dres; cb.checked?D.res.add(v):D.res.delete(v); re(); });

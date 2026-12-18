@@ -29545,15 +29545,18 @@ async function handleLeadDocsPackages(request,env){
   if(!payload)return json({error:'Invalid or expired session'},401);
   const c=await getClientById(env,payload.cid).catch(()=>null);
   if(!c)return json({error:'Client not found'},404);
-  const list=(await taReadRecords(env,c,payload.cid,'packages')).map(p=>({...taChatPkgFields(p),brochure:!!String(p?.pdf_url||'').trim(),
+  const taPkgs=await taReadRecords(env,c,payload.cid,'packages');
+  const list=taPkgs.map(p=>({...taChatPkgFields(p),brochure:!!String(p?.pdf_url||'').trim(),
       pdf_url:String(p?.pdf_url||'').trim().slice(0,500),child_price:Number(p?.child_price)||0}))
     .filter(p=>p.id&&p.name&&!/^(inactive|archived|draft|no|false)$/.test(p.active))
     .map(({active,...p})=>p).sort((a,b)=>a.name.localeCompare(b.name));
   // Travel Agency → Itineraries with a day plan (the ones a PDF can be built from).
-  const itineraries=(await taReadRecords(env,c,payload.cid,'itineraries')).map(it=>{ let d=it?.days; if(typeof d==='string'){ try{ d=JSON.parse(d); }catch(e){ d=[]; } }
+  const taItins=await taReadRecords(env,c,payload.cid,'itineraries');
+  const itineraries=taItins.map(it=>{ let d=it?.days; if(typeof d==='string'){ try{ d=JSON.parse(d); }catch(e){ d=[]; } }
       return {id:String(it?.Id??''),title:String(it?.title||'').trim(),destination:String(it?.destination||'').trim(),days:Array.isArray(d)?d.length:0}; })
     .filter(it=>it.id&&it.title&&it.days).sort((a,b)=>a.title.localeCompare(b.title));
-  return json({packages:list, itineraries, catalogue:!!taResolveTable(c,'packages'),
+  return json({packages:[...scCataloguePackages(c),...list], itineraries, catalogue:!!taResolveTable(c,'packages'),
+    ta:{packages:taPkgs.length, itineraries:taItins.length},
     email:{ready:!!(c.resend_api_key&&c.resend_from_email), from:c.resend_from_email||''},
     whatsapp:{ready:!!(c.chatwoot_token||c.wa_token||c.meta_channel_credentials)}});
 }
@@ -29615,6 +29618,15 @@ async function leadDocsWhatsApp(env,c,payload,lead,{files,text}){
   }
   return {ok:true,sent,via:conv.conv_id?'chat':'whatsapp'};
 }
+// Package PDFs in the Scallops catalogue act as packages (id "c:<doc id>"): picked on an enquiry, priced
+// in the Quotation Calculation tab, and their PDF goes as the brochure.
+export function scCataloguePackages(c){
+  let r=[]; try{ r=JSON.parse(c?.scallops_config||'{}')?.resources||[]; }catch(e){}
+  return (Array.isArray(r)?r:[]).filter(x=>x&&x.kind==='package'&&/^https?:\/\//i.test(String(x.url||''))).map(x=>({
+    id:'c:'+String(x.id), name:String(x.name||'Package').slice(0,120), destination:String(x.dest||'').slice(0,80),
+    nights:Math.max(0,Number(x.nights)||0), price:Math.max(0,Number(x.price)||0), currency:'INR', child_price:0,
+    brochure:true, pdf_url:String(x.url), cat:true}));
+}
 // ── 📚 Package Catalogue (Scallops): PDFs uploaded by the staff ──
 // The file goes to the ECOM_CATEGORY_MEDIA R2 bucket under scdocs/<client>/<32 hex>.pdf and is served by
 // GET /lead-docs/file/<key> (the random key is the access token, so it opens in a browser and in the
@@ -29649,13 +29661,15 @@ async function handleLeadDocsUpload(request,env){
   const kind=SC_DOC_KINDS.includes(String(form.get('kind')||''))?String(form.get('kind')):'package';
   const name=String(form.get('name')||file.name||'Document').replace(/\.pdf$/i,'').replace(/[\r\n]+/g,' ').trim().slice(0,80)||'Document';
   const pkgId=String(form.get('package_id')||'').trim().slice(0,40);
+  const num=(k,max)=>Math.min(max,Math.max(0,Math.round(Number(form.get(k))||0)));
+  const extra=kind==='package'?{price:num('price',10000000),nights:num('nights',60),dest:String(form.get('destination')||'').trim().slice(0,80)}:{};
   const list=Array.isArray(w.cfg.resources)?w.cfg.resources:[];
   if(list.length>=200)return json({error:'The catalogue is full (200 documents) — remove some first.'},400);
   const rand=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
   const key=`scdocs/${Number(w.payload.cid)}/${rand}.pdf`;
   await env.ECOM_CATEGORY_MEDIA.put(key,bytes,{httpMetadata:{contentType:'application/pdf'},customMetadata:{name,client_id:String(w.payload.cid)}});
   const base=String(env.WORKER_BASE_URL||new URL(request.url).origin).replace(/\/$/,'');
-  const item={id:'u'+rand.slice(0,12),kind,name,url:`${base}/lead-docs/file/${key}`,file:true,size:file.size,...(pkgId?{pkgId}:{}),at:new Date().toISOString(),by:w.me};
+  const item={id:'u'+rand.slice(0,12),kind,name,url:`${base}/lead-docs/file/${key}`,file:true,size:file.size,...extra,...(pkgId&&kind!=='package'?{pkgId}:{}),at:new Date().toISOString(),by:w.me};
   const cfg={...w.cfg,resources:[...list,item]};
   const r=await saveClientJsonField(env,w.payload.cid,'scallops_config',cfg,'The catalogue');
   if(!r.ok){ await env.ECOM_CATEGORY_MEDIA.delete(key).catch(()=>{}); return json({error:r.error},500); }
@@ -29675,6 +29689,52 @@ async function handleLeadDocsRemove(request,env){
   const key=scDocKeyFromUrl(item.url);
   if(key&&key.startsWith(`scdocs/${Number(w.payload.cid)}/`)&&env.ECOM_CATEGORY_MEDIA) await env.ECOM_CATEGORY_MEDIA.delete(key).catch(()=>{});
   return json({ok:true,scallops_config:JSON.stringify(cfg)});
+}
+// POST /lead-docs/update {id, name, price, nights, destination} — the details of a catalogue document.
+async function handleLeadDocsUpdate(request,env){
+  const w=await scDocsWriter(request,env); if(w.res)return w.res;
+  const b=await request.json().catch(()=>({}));
+  const list=Array.isArray(w.cfg.resources)?w.cfg.resources:[];
+  const i=list.findIndex(r=>String(r?.id)===String(b?.id||''));
+  if(i<0)return json({error:'Not found — it may have been removed.'},404);
+  const it={...list[i]};
+  if(b.name!=null){ const n=String(b.name).replace(/[\r\n]+/g,' ').trim().slice(0,80); if(n) it.name=n; }
+  if(it.kind==='package'){
+    if(b.price!=null) it.price=Math.min(10000000,Math.max(0,Math.round(Number(b.price)||0)));
+    if(b.nights!=null) it.nights=Math.min(60,Math.max(0,Math.round(Number(b.nights)||0)));
+    if(b.destination!=null) it.dest=String(b.destination).trim().slice(0,80);
+  }
+  const cfg={...w.cfg,resources:list.map((r,j)=>j===i?it:r)};
+  const r=await saveClientJsonField(env,w.payload.cid,'scallops_config',cfg,'The catalogue');
+  if(!r.ok)return json({error:r.error},500);
+  return json({ok:true,item:it,scallops_config:JSON.stringify(cfg)});
+}
+// POST /lead-docs/ta-clear {kind:'packages'|'itineraries'} — admins only: deletes every Travel Agency
+// package (or itinerary) record of this account, once the agency keeps its packages as PDFs instead.
+async function handleLeadDocsTaClear(request,env){
+  const payload=await requireSession(request,env);
+  if(!payload)return json({error:'Invalid or expired session'},401);
+  const c=await getClientByIdFresh(env,payload.cid).catch(()=>null);
+  if(!c)return json({error:'Client not found'},404);
+  const me=String(payload.email||'').trim().toLowerCase();
+  let perms={}; try{ perms=JSON.parse(c.team_permissions||'{}')||{}; }catch(e){}
+  const admin=me===String(c.authentik_email||'').trim().toLowerCase()||['admin','general_manager'].includes(perms[me]?.role);
+  if(!admin)return json({error:'Only an admin can delete all packages.'},403);
+  const b=await request.json().catch(()=>({}));
+  const kind=b?.kind==='itineraries'?'itineraries':b?.kind==='packages'?'packages':'';
+  if(!kind)return json({error:'kind must be packages or itineraries'},400);
+  const table=taResolveTable(c,kind);
+  if(!table)return json({ok:true,deleted:0});
+  let deleted=0;
+  for(let round=0;round<30;round++){
+    const rows=await taReadRecords(env,c,payload.cid,kind);
+    const ids=rows.filter(r=>String(r?.client_id)===String(payload.cid)&&r?.Id!=null).map(r=>({Id:r.Id}));
+    if(!ids.length)break;
+    const r=await ncFetch(env,`api/v2/tables/${table}/records`,{method:'DELETE',body:ids});
+    if(!r.ok)return json({error:`Deleted ${deleted}, then the database refused (HTTP ${r.status}).`,deleted},502);
+    deleted+=ids.length;
+  }
+  return json({ok:true,deleted});
 }
 // GET /lead-docs/file/<key> — public (unguessable key): opens in the browser.
 async function handleLeadDocsFile(env,key){
@@ -29708,7 +29768,7 @@ async function handleLeadDocsSend(request,env){
   const out=await leadDocsSend(c,req,{
     loadLead:async id=>{ const r=await ncFetch(env,`api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${Number(id)}`); const l=r.ok?await r.json().catch(()=>null):null; return l&&String(l.ClientId)===String(payload.cid)?l:null; },
     checkAccess:async lead=>{ const a=await chatSendCheckAndClaim(env,c,payload,{leadId:lead.Id}); return a.ok?'':(a.error||'You cannot send to this customer.'); },
-    loadPackage:id=>taChatPackage(env,c,payload.cid,id),
+    loadPackage:id=>String(id).startsWith('c:')?Promise.resolve(scCataloguePackages(c).find(p=>p.id===String(id))||null):taChatPackage(env,c,payload.cid,id),
     buildPdf:async(pkg,opts)=>{
       const itin=taMatchItinerary(pkg,await taReadRecords(env,c,payload.cid,'itineraries'));
       return taBuildItineraryPdf(pkg,itin,{...await brand(pkg,itin),...(opts||{})});
@@ -59316,6 +59376,8 @@ export default {
       else if(url.pathname==='/lead-docs/send' && request.method==='POST'){ res=await handleLeadDocsSend(request,env); }
       else if(url.pathname==='/lead-docs/upload' && request.method==='POST'){ res=await handleLeadDocsUpload(request,env); }
       else if(url.pathname==='/lead-docs/remove' && request.method==='POST'){ res=await handleLeadDocsRemove(request,env); }
+      else if(url.pathname==='/lead-docs/update' && request.method==='POST'){ res=await handleLeadDocsUpdate(request,env); }
+      else if(url.pathname==='/lead-docs/ta-clear' && request.method==='POST'){ res=await handleLeadDocsTaClear(request,env); }
       else if(url.pathname==='/hospitality/chat-properties' && request.method==='GET'){ res=await handleHospitalityChatProperties(request,env); }
       else if(url.pathname==='/hospitality/chat-property-photos' && request.method==='GET'){ res=await handleHospitalityChatPropertyPhotos(request,env); }
       else if(url.pathname==='/hospitality/ai-itinerary' && request.method==='POST'){ res=await handleHospitalityAiItinerary(request,env); }
