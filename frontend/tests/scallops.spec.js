@@ -41,6 +41,7 @@ async function boot(page, { me = OWNER, clientExtra = {}, hash = '', docsReply =
   const leads = LEADS();
   const cols = new Set(COLS);
   const clientState = client(clientExtra);
+  const taState = { packages: 2, itineraries: 0 };
   await page.addInitScript(({ me }) => { localStorage.setItem('lv_session', 't'); localStorage.setItem('lv_me_email', me); }, { me });
   await page.route('**/*', async (route) => {
     const req = route.request(); const url = req.url(); const m = req.method();
@@ -49,14 +50,21 @@ async function boot(page, { me = OWNER, clientExtra = {}, hash = '', docsReply =
     const p = url.slice(WORKER.length);
     let body = null; try { body = req.postData() ? JSON.parse(req.postData()) : null; } catch (e) { body = null; }
     calls.push({ m, p, body, raw: p.startsWith('/lead-docs/send') ? req.postDataBuffer()?.toString('latin1') : undefined });
-    if (p === '/lead-docs/packages') return route.fulfill({ json: { packages: [
+    if (p === '/lead-docs/packages') return route.fulfill({ json: { ta: taState, packages: [
+      ...(JSON.parse(clientState.scallops_config).resources || []).filter(r => r.kind === 'package').map(r => ({ id: 'c:' + r.id, name: r.name, nights: r.nights || 0, price: r.price || 0, destination: r.dest || '', currency: 'INR', brochure: true, pdf_url: r.url, cat: true })),
       { id: '7', name: 'Agatti Island 3N', nights: 3, price: 24000, currency: 'INR', brochure: true },
       { id: '8', name: 'Bangaram Escape 4N', nights: 4, price: 0, currency: 'INR', brochure: false }],
       email: { ready: true, from: 'sales@scallops.example' } } });
     if (p === '/lead-docs/send') return route.fulfill(docsReply);
-    if (p === '/lead-docs/upload') { const item = { id: 'u1', kind: 'package', name: 'Agatti Island 3N details', url: WORKER + '/lead-docs/file/scdocs/9/' + 'a'.repeat(32) + '.pdf', file: true, size: 204800, pkgId: '7', by: me, at: now };
+    if (p === '/lead-docs/upload') { const raw = req.postDataBuffer()?.toString('latin1') || ''; const f = k => (new RegExp('name="' + k + '"\r\n\r\n([^\r]*)').exec(raw) || [])[1] || '';
+      const n = (JSON.parse(clientState.scallops_config).resources || []).length + 1;
+      const item = { id: 'u' + n, kind: f('kind') || 'package', name: f('name'), url: WORKER + '/lead-docs/file/scdocs/9/' + String(n).repeat(32).slice(0, 32) + '.pdf', file: true, size: 204800, by: me, at: now,
+        ...(f('kind') === 'package' ? { price: Number(f('price')) || 0, nights: Number(f('nights')) || 0, dest: f('destination') } : {}), ...(f('package_id') ? { pkgId: f('package_id') } : {}) };
       const c = JSON.parse(clientState.scallops_config); c.resources = [...(c.resources || []), item]; clientState.scallops_config = JSON.stringify(c);
       return route.fulfill({ json: { ok: true, item, scallops_config: clientState.scallops_config } }); }
+    if (p === '/lead-docs/update') { const c = JSON.parse(clientState.scallops_config); c.resources = c.resources.map(r => r.id === body.id ? { ...r, name: body.name, price: Number(body.price) || 0, nights: Number(body.nights) || 0, dest: body.destination } : r); clientState.scallops_config = JSON.stringify(c);
+      return route.fulfill({ json: { ok: true, scallops_config: clientState.scallops_config } }); }
+    if (p === '/lead-docs/ta-clear') { const n = taState[body.kind]; taState[body.kind] = 0; return route.fulfill({ json: { ok: true, deleted: n } }); }
     if (p === '/lead-docs/remove') { const c = JSON.parse(clientState.scallops_config); c.resources = (c.resources || []).filter(r => r.id !== body.id); clientState.scallops_config = JSON.stringify(c);
       return route.fulfill({ json: { ok: true, scallops_config: clientState.scallops_config } }); }
     if (p === '/session/me') return route.fulfill({ json: { client_id: '9', client: clientState, email: me } });
@@ -401,6 +409,7 @@ test('WhatsApp Inbox: the open conversation gets Send documents / Send message /
   const fr = page.locator('#frames iframe[data-key="chats"]');
   await expect(fr).toHaveCount(1);
   await expect(page.locator('#inboxBar')).toBeHidden();
+  await expect.poll(() => page.frames().some(f => f.url().includes('chats.html'))).toBe(true);
   const child = page.frames().find(f => f.url().includes('chats.html'));
   await child.evaluate(() => window.parent.postMessage({ source: 'lv-chats', type: 'thread', leadId: 25 }, '*'));
   const bar = page.locator('#inboxBar');
@@ -542,13 +551,13 @@ test('Package Catalogue: upload a PDF, open it, send it from an enquiry, remove 
   await page.click('#sideNav [data-page="catalogue"]');
   await expect(page.locator('#catList')).toContainText('No documents yet');
   await page.click('#btnCatUp');
-  await page.selectOption('#catKind', 'package');
+  await page.selectOption('#catKind', 'brochure');
   await page.selectOption('#catPkg', '7');
   await page.fill('#catName', 'Agatti Island 3N details');
   await page.setInputFiles('#catFile', { name: 'agatti.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 test') });
   await page.click('#catGo');
   await expect(page.locator('#catList')).toContainText('Agatti Island 3N details');
-  await expect(page.locator('#catList')).toContainText('Package PDF · 🏝️ Agatti Island 3N · 200 KB');
+  await expect(page.locator('#catList')).toContainText('Brochure · 🏝️ Agatti Island 3N · 200 KB');
   await expect(page.locator('#catList a:has-text("Open PDF")')).toHaveAttribute('href', /\/lead-docs\/file\/scdocs\/9\//);
   const raw = calls.find(c => c.p === '/lead-docs/upload');
   expect(raw).toBeTruthy();
@@ -580,4 +589,58 @@ test('saving an enquiry: one write — sharing with the Quotation Team rides in 
   await page.click('#qDetail button:has-text("Assign to me")');
   await expect(page.locator('#qDetail')).toContainText('Arun Quotes');
   await expect.poll(() => calls.slice(before).filter(c => c.m === 'PATCH').length).toBe(1);
+});
+
+test('Package Catalogue: package PDFs act as packages — several uploaded at once, edited, picked and sent', async ({ page }) => {
+  const docsReply = { json: { ok: true, docs: [{ kind: 'brochure', name: 'Agatti-Water-Sports-brochure.pdf' }], links: [], skipped: [], whatsapp: { ok: true, sent: 2, via: 'chat' } } };
+  const { calls } = await boot(page, { me: QT, docsReply });
+  await page.click('#sideNav [data-page="catalogue"]');
+  await expect(page.locator('#sideNav [data-page="packages"]')).toHaveCount(0);   // Packages is the PDF catalogue now
+  await page.click('#btnCatUp');
+  await expect(page.locator('#catPkgFields')).toBeVisible();                      // price / nights / destination for packages
+  await page.fill('#catPrice', '18500');
+  await page.fill('#catNights', '3');
+  await page.fill('#catDest', 'Agatti Island');
+  await page.setInputFiles('#catFile', [
+    { name: 'Agatti_Water_Sports.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 a') },
+    { name: 'Bangaram-Escape.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 b') }]);
+  await expect(page.locator('#catMulti')).toContainText('2 PDFs');
+  await page.click('#catGo');
+  await expect(page.locator('#catList')).toContainText('Agatti Water Sports');
+  await expect(page.locator('#catList')).toContainText('Bangaram Escape');
+  await expect(page.locator('#catList .catc:has-text("Agatti Water Sports")')).toContainText('📍 Agatti Island · 3N / 4D · ₹18,500 / person');
+  expect(calls.filter(c => c.p === '/lead-docs/upload')).toHaveLength(2);
+  await page.click('#catList [data-cated="u2"]');
+  await page.fill('#cePrice', '21000');
+  await page.click('#ceGo');
+  await expect(page.locator('#catList .catc:has-text("Bangaram Escape")')).toContainText('₹21,000 / person');
+  // Sent from an enquiry: the package PDF goes as the brochure, no generated itinerary.
+  await page.click('#sideNav [data-page="quotation"]');
+  await page.click('#qBody tr:has-text("Anita Sharma") .view-btn');
+  await page.click('#qDetail [data-act="senddocs"]');
+  const m = page.locator('#modalRoot');
+  await m.locator('#docPkg').selectOption('c:u1');
+  await expect(m.locator('[data-doc="brochure"]')).toHaveClass(/on/);
+  await expect(m.locator('[data-doc="brochure"]')).toContainText('Package PDF');
+  await expect(m.locator('[data-doc="itinerary"]')).toHaveCount(0);
+  await m.locator('[data-doc="quotation"]').click();               // quotation off — just the PDF
+  await m.locator('[data-via="email"]').click();
+  await m.locator('#docGo').click();
+  await expect(m).toContainText('WhatsApp — sent');
+  const raw = calls.find(c => c.p === '/lead-docs/send').raw;
+  expect(raw).toContain('name="package_id"\r\n\r\nc:u1');
+  expect(raw).toContain('name="docs"\r\n\r\nbrochure');
+});
+
+test('Package Catalogue: an admin deletes the old package list after typing DELETE', async ({ page }) => {
+  const { calls } = await boot(page);
+  await page.click('#sideNav [data-page="catalogue"]');
+  await expect(page.locator('#catOld')).toContainText('2 packages');
+  page.once('dialog', d => d.accept('nope'));
+  await page.click('[data-taclear="packages"]');
+  expect(calls.some(c => c.p === '/lead-docs/ta-clear')).toBe(false);
+  page.once('dialog', d => d.accept('DELETE'));
+  await page.click('[data-taclear="packages"]');
+  await expect(page.locator('#catOld')).toBeEmpty();
+  expect(calls.find(c => c.p === '/lead-docs/ta-clear').body).toEqual({ kind: 'packages' });
 });

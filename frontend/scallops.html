@@ -623,12 +623,18 @@ nav.bottom{display:none}
             <div class="card-h"><h3>⬆️ Upload a PDF</h3><span class="sub">PDF only, up to 20 MB</span></div>
             <div class="g4">
               <div class="field"><label>Type</label><select id="catKind"></select></div>
-              <div class="field"><label>Package <span class="hint">(optional)</span></label><select id="catPkg"></select></div>
-              <div class="field" style="grid-column:span 2"><label>Name</label><input id="catName" maxlength="80" placeholder="Agatti Island 3N — package details"></div>
+              <div class="field" id="catPkgWrap"><label>For package <span class="hint">(optional)</span></label><select id="catPkg"></select></div>
+              <div class="field" id="catNameWrap" style="grid-column:span 2"><label>Name</label><input id="catName" maxlength="80" placeholder="Agatti Island 3N — Water Sports"></div>
             </div>
-            <div class="field" style="margin-top:8px"><label>PDF file</label><input id="catFile" type="file" accept="application/pdf,.pdf"></div>
+            <div class="g3 hidden" id="catPkgFields" style="margin-top:8px">
+              <div class="field"><label>Price per person (₹) <span class="hint">(used for quotations)</span></label><input id="catPrice" type="number" min="0" placeholder="24000"></div>
+              <div class="field"><label>Nights</label><input id="catNights" type="number" min="0" max="60" placeholder="3"></div>
+              <div class="field"><label>Destination</label><input id="catDest" maxlength="80" placeholder="Agatti Island"></div>
+            </div>
+            <div class="field" style="margin-top:8px"><label>PDF files <span class="hint">(pick one or several)</span></label><input id="catFile" type="file" multiple accept="application/pdf,.pdf"><span class="hint" id="catMulti"></span></div>
             <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px"><button class="btn" id="catCancel">Cancel</button><button class="btn primary" id="catGo">⬆️ Upload</button></div>
           </div>
+          <div id="catOld"></div>
           <div class="chips" id="catKinds"></div>
           <div class="catgrid" id="catList"></div>
         </section>
@@ -740,6 +746,6 @@ nav.bottom{display:none}
 <div id="toasts"></div>
 
 <script src="dashboard-skins.js?v=2"></script>
-<script src="scallops.js?v=5"></script>
+<script src="scallops.js?v=6"></script>
 </body>
 </html>
