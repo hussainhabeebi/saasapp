@@ -46,6 +46,7 @@ import {BSHOP_BUTTONS,babyShopDecide,babyShopText,babyShopStepPrompt,babyShopIsO
 import {chatsV2FillIdentity,chatsV2MarkRecovered,chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd,chatsV2Preview} from './chats-v2.js';
 import {ipPushToEmails,ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipState,ipMediaUrl,ipPrimaryChanging,ipDirectConvFor,ipNoteSendHealth,ipSendAlert,ipCredsStale} from './inbox-pro.js';
 import {waExplain,waSendError,waErrorJson,waStatusErrorText} from './wa-errors.js';
+import {waWindowGuard} from './wa-window-guard.js';
 // Inbox Pro: answers Chatwoot API calls for Leadvyne-direct WhatsApp conversations (a reserved id
 // range only — every other request goes to the network unchanged). See inbox-pro.js.
 ipInstallFetch();
@@ -38857,6 +38858,23 @@ async function engineRqHandover(env, c, clientId, convId, state, routing, userTe
   botTrace(c, 'rq_handover', {why:reason});
 }
 // message_updated with status failed on one of our replies (the red ⚠ in WhatsApp).
+// A reply refused as "24-hour window closed" although the customer wrote within 24 hours
+// (wa-window-guard.js): sent again to the customer's current conversation, else straight to WhatsApp.
+const WINDOW_GUARD_DEPS={
+  loadLead:(env, clientId, leadId)=>chatSendLoadLead(env, clientId, leadId),
+  currentConv:(c, lead, dead)=>chatwootCurrentConversationFor(c, lead, dead),
+  postText:(c, convId, text)=>chatwootPostText(c, convId, text),
+  metaSend:(env, c, clientId, inbox, phone, msg)=>metaDirectSend(env, c, clientId, inbox, phone, msg),
+  isInstagram:phone=>engineIsInstagramLeadKey(phone),
+  saveConv:async(env, leadId, convId)=>{
+    await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:{Id:Number(leadId), ConversationID:String(convId)}}).catch(()=>{});
+    await chatsV2ApplyLeadPatch(env, leadId, {ConversationID:String(convId)}, {broadcast:engineBroadcastUpdate}).catch(()=>{});
+  },
+  broadcast:engineBroadcastUpdate,
+};
+async function engineWindowGuard(env, c, {cwId, convId, error}){
+  return waWindowGuard(env, WINDOW_GUARD_DEPS, c, {cwId, convId, error});
+}
 async function engineRqDeliveryFailed(env, c, convId, body){
   try{
     const rq=rqConfig(c);
@@ -41123,7 +41141,10 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       try{
         await chatsV2MessageStatus(env, c.Id, {cwId:msgId, convId, content:body.content, status, error:waStatusErrorText(extErr)}, {broadcast:engineBroadcastUpdate});
       }catch(e){}
-      if(status==='failed') await engineRqDeliveryFailed(env, c, convId, body);
+      // "24-hour window closed" while the customer wrote minutes ago: an out-of-date conversation,
+      // not the customer — resent to the right place (wa-window-guard.js), no alert when that worked.
+      const guarded=status==='failed'?await engineWindowGuard(env, c, {cwId:msgId, convId, error:waStatusErrorText(extErr)}).catch(e=>{ reportOpsError(env, 'wa window guard', e, {clientId:c.Id, convId}); return null; }):null;
+      if(status==='failed'&&!guarded?.resent) await engineRqDeliveryFailed(env, c, convId, body);
     }
     if(await fv3IsEnabled(env,c.Id)){
       await fv3EnsureSchema(env);
@@ -52385,6 +52406,7 @@ const CHATS_V2_DEPS={
   // Delivery ticks: recent Chatwoot messages (with status) for the open chat, and a check that the
   // engine webhook is subscribed to message_updated.
   cwMessages:(env, c, convId)=>chatwootRecentMessages(c, convId),
+  windowGuard:(env, c, f)=>engineWindowGuard(env, c, f),
   onAssigned:(env, c, cid, items, by)=>notifyLeadsAssigned(env, c, cid, items, by),
   // Shared access (Chats → 👥 Share): the SharedWith column, and telling the teammates just added.
   sharedReady:env=>leadsSharedWithReady(env),

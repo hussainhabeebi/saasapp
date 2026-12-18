@@ -369,7 +369,9 @@ export function chatsV2NextStatus(cur, next){
 }
 // `error` is the receipt's reason for a failure (waStatusErrorText); it is kept with the message so
 // the Chats bubble can say why, and cleared if a later receipt shows it was delivered after all.
-export async function chatsV2MessageStatus(env, clientId, {cwId, convId, content, status, error}, {broadcast}={}){
+// `afterFail`: called once a message turns failed with a reason (worker.js wires the false
+// "24-hour window closed" guard, wa-window-guard.js, which may resend it and repaint the bubble).
+export async function chatsV2MessageStatus(env, clientId, {cwId, convId, content, status, error}, {broadcast, afterFail}={}){
   cwId=Number(cwId)||0;
   if(!cwId||!['sent','delivered','read','failed'].includes(status)||!await chatsV2Ready(env)) return null;
   let row=await env.DB.prepare(`SELECT id, lead_id, status, error FROM lead_messages WHERE client_id=? AND cw_id=? AND role='assistant' LIMIT 1`)
@@ -382,7 +384,8 @@ export async function chatsV2MessageStatus(env, clientId, {cwId, convId, content
   if(!row) return null;
   const next=chatsV2NextStatus(row.status, status);
   const prevErr=String(row.error||''), failedNow=(next||row.status)==='failed';
-  const err=failedNow?(status==='failed'&&error?String(error).slice(0, 600):prevErr):'';
+  // The window guard's truer explanation (wa-window-guard.js) isn't undone by a repeated receipt.
+  const err=failedNow?(status==='failed'&&error&&!prevErr.startsWith('Stale window:')?String(error).slice(0, 600):prevErr):'';
   await env.DB.prepare('UPDATE lead_messages SET cw_id=?, status=COALESCE(?, status), error=? WHERE id=?').bind(cwId, next, err, row.id).run();
   // A reason that arrives after the ⚠ (a second receipt, or the poll) still refreshes the bubble.
   if(!next&&err===prevErr) return null;
@@ -390,6 +393,7 @@ export async function chatsV2MessageStatus(env, clientId, {cwId, convId, content
   if(next) await env.DB.prepare('UPDATE conversations SET last_message_status=?, updated_at=? WHERE lead_id=? AND last_message_id=?')
     .bind(next, now, Number(row.lead_id), row.id).run();
   if(broadcast) await broadcast(env, clientId, {type:'conv', lead_ids:[Number(row.lead_id)], dir:''});
+  if(afterFail&&next==='failed'&&err) try{ await afterFail({cwId, convId, error:err, leadId:Number(row.lead_id)}); }catch(e){}
   return Number(row.lead_id);
 }
 
@@ -413,7 +417,7 @@ export async function chatsV2PollStatuses(env, deps, c, cid, row, nowMs=Date.now
   for(const m of [...(msgs||[])].reverse()){
     if(m?.private||!(m?.message_type===1||m?.message_type==='outgoing')||!m.status) continue;
     if(await chatsV2MessageStatus(env, cid, {cwId:m.id, convId:row.conv_id, content:m.content, status:String(m.status),
-      error:waStatusErrorText(m.content_attributes?.external_error)})) changed++;
+      error:waStatusErrorText(m.content_attributes?.external_error)}, {afterFail:deps.windowGuard?f=>deps.windowGuard(env, c, f):null})) changed++;
   }
   return changed;
 }

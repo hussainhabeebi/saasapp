@@ -103,6 +103,10 @@ export function waExplain(src, opts={}){
   const base={code:p.code, subcode:p.subcode, http_status:p.http_status, trace:p.trace, raw:raw||'No reason was given', source:p.source};
   const pick=e=>({...base, kind:e.kind, title:e.title, fix:e.fix, action:e.action||'', fallback:FALLBACK_KINDS.has(e.kind)});
   const t=`${p.message} ${p.details} ${p.user_msg}`;
+  // A "window closed" refusal while the customer had written within 24 hours (wa-window-guard.js):
+  // the conversation was out of date, not the customer — a template is not what's needed.
+  if(/^Stale window:/.test(p.message)) return pick({kind:'chatwoot', title:'Sent to an out-of-date conversation',
+    fix:'The customer wrote within the last 24 hours, so WhatsApp\'s window is open — but the reply went to an older Chatwoot conversation that still counted it as closed. Tap Retry: it goes to the customer\'s current conversation.', action:'retry'});
   // Meta codes first (the subcode-specific entry wins).
   if(p.code&&META[`${p.code}/${p.subcode}`]) return pick(META[`${p.code}/${p.subcode}`]);
   if(p.code===100&&/does not exist|missing permissions|Unsupported (post|get) request/i.test(t)) return pick(META['100/33']);
@@ -110,7 +114,7 @@ export function waExplain(src, opts={}){
   if(p.code&&META[p.code]) return pick(META[p.code]);
   if(p.code===100) return pick({kind:'unknown', title:'WhatsApp rejected the message', fix:'Meta said a value in the message is invalid. See the details below.', action:''});
   // Text-only clues (older paths that kept just the message).
-  if(/24.?hour|re-?engagement/i.test(t)) return pick(META[131047]);
+  if(/24.?hour|re-?engagement|customer service window/i.test(t)) return pick(META[131047]);
   if(/not.*on whatsapp|undeliverable|incapable/i.test(t)) return pick(META[131026]);
   if(/rate.?limit|too many/i.test(t)) return pick(META[130429]);
   if(/access token|session has expired|token.*(expired|invalid)/i.test(t)) return pick(META[190]);
