@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {sqliteD1} from './umrah-test-env.js';
 import {handleTravelAccounts,tfRunDaily} from './travel-accounts-routes.js';
-import {tfTripSummary,tfVat,tfAccEntries,tfReminderStage,tfSettings,tfSupplierLedger,tfVatLines,TF_TAX_PRESETS} from './travel-accounts.js';
+import {tfTripSummary,tfVat,tfAccEntries,tfReminderStage,tfAdvanceReminderStage,tfSettings,tfSupplierLedger,tfVatLines,TF_TAX_PRESETS} from './travel-accounts.js';
 import {accLedgerEnsureSchema,getSettings,ensureCoa,ledgerSync} from './accounting-core.js';
 
 const day=n=>{ const t=new Date(); t.setUTCDate(t.getUTCDate()+n); return t.toISOString().slice(0,10); };
@@ -395,4 +395,22 @@ test('Finance setup: detailed chart adds the per-product travel accounts', async
   assert.equal(r.currency,'QAR'); assert.equal(r.settings.vat_on,'none');
   const keys=new Set((await env.DB.prepare(`SELECT system_key FROM acc_accounts WHERE client_id=7`).all()).results.map(x=>x.system_key));
   for(const k of ['TRAVEL_REV_FLIGHT','TRAVEL_COST_HOTEL','TRAVEL_DEPOSITS']) assert.ok(keys.has(k),k);
+});
+
+test('after an advance: balance reminder every N days from the last payment', ()=>{
+  const off=tfSettings({}), on=tfSettings({reminders:{after_days:7}});
+  assert.equal(off.reminders.after_days, 0);
+  const t={trip_id:5, depart_date:'2026-03-30'}, s={balance:500, received:200, recorded:true};
+  const money=[{trip_id:5, kind:'receipt', status:'posted', date:'2026-01-10'}, {trip_id:6, kind:'receipt', status:'posted', date:'2026-01-25'}];
+  assert.equal(tfAdvanceReminderStage(t,s,money,off,'2026-01-30'), null);
+  assert.equal(tfAdvanceReminderStage(t,s,money,on,'2026-01-15'), null);
+  const a=tfAdvanceReminderStage(t,s,money,on,'2026-01-17');
+  assert.equal(a.stage, 'a2026-01-10#1'); assert.equal(a.after, true);
+  assert.equal(tfAdvanceReminderStage(t,s,money,on,'2026-01-24').stage, 'a2026-01-10#2');
+  // A new payment starts again; fully paid, nothing received, travelled or closed → none.
+  assert.equal(tfAdvanceReminderStage(t,s,[...money,{trip_id:5, kind:'receipt', status:'posted', date:'2026-01-20'}],on,'2026-01-24'), null);
+  assert.equal(tfAdvanceReminderStage(t,{...s,balance:0},money,on,'2026-01-24'), null);
+  assert.equal(tfAdvanceReminderStage(t,{...s,received:0},money,on,'2026-01-24'), null);
+  assert.equal(tfAdvanceReminderStage(t,s,money,on,'2026-04-02'), null);
+  assert.equal(tfAdvanceReminderStage({...t,closed_at:'x'},s,money,on,'2026-01-24'), null);
 });

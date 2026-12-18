@@ -26,7 +26,7 @@ function conv(id, name, phone) {
 }
 
 async function openChats(page, skin = 'travel', { slowTrips = false, extra = [], accounts = null, qs = '' } = {}) {
-  const calls = { trips: 0, cases: 0, tripPatch: [] };
+  const calls = { trips: 0, cases: 0, tripPatch: [], transfer: [] };
   const rows = [conv(1, 'Murshid', '919800000001'), conv(2, 'Asha', '919800000002'), conv(3, 'Binu', '919800000003'), ...extra];
   await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url());
@@ -38,8 +38,11 @@ async function openChats(page, skin = 'travel', { slowTrips = false, extra = [],
       const res = await handleTravelAccounts(new Request(url.href, { method: req.method(), headers: { 'Content-Type': 'application/json', Authorization: 'Bearer o@x.test' }, body: req.method() === 'GET' ? undefined : req.postData() }), accounts.env, accounts.deps);
       return route.fulfill({ status: res.status, body: Buffer.from(await res.arrayBuffer()), headers: { 'Content-Type': 'application/json' } });
     }
+    if (p.endsWith('/chat/transfer')) { const b = JSON.parse(req.postData() || '{}'); calls.transfer.push(b);
+      return route.fulfill({ json: { ok: true, alert_sent: true, to: '+' + b.to_phone.replace(/\D/g, ''), lead: { TransferredTo: `${b.to_name} +${b.to_phone.replace(/\D/g, '')}`, TransferredAt: new Date().toISOString(), Handover: b.takeover ? 'Yes' : 'No', HandoverBy: 'o@x.test' },
+        customer_text: `Hi Asha 😊\n\n*${b.to_name}* from our team will take care of your enquiry from here.` } }); }
     if (p.endsWith('/tables/bk/records') && req.method() === 'PATCH') { calls.tripPatch.push(JSON.parse(req.postData() || '{}')); return route.fulfill({ json: {} }); }
-    if (p.endsWith('/session/me')) return route.fulfill({ json: { email: 'o@x.test', client: { authentik_email: 'o@x.test', industry: 'travel', business_name: 'Skyline Travels', ta_enabled: 'Yes', review_link: 'https://g.page/r/sky', ta_table_ids: JSON.stringify({ bookings: 'bk', cases: 'cs' }) } } });
+    if (p.endsWith('/session/me')) return route.fulfill({ json: { email: 'o@x.test', client: { authentik_email: 'o@x.test', industry: 'travel', business_name: 'Skyline Travels', ta_enabled: 'Yes', review_link: 'https://g.page/r/sky', team_whatsapp: JSON.stringify({ 'rahul@x.test': '+91 90000 11111' }), ta_table_ids: JSON.stringify({ bookings: 'bk', cases: 'cs' }) } } });
     if (p.endsWith('/chats/v2/bootstrap')) return route.fulfill({ json: { version: 'v1', me: { email: 'o@x.test', staff: false }, agents: [], labels: [], inboxes: [], canned: [], settings: {}, views: [], macros: [] } });
     if (p.endsWith('/chats/v2/counts')) return route.fulfill({ json: { all: 3, unread: 0, unread_by_channel: { whatsapp: 0, instagram: 0 } } });
     if (p.endsWith('/chats/v2/list')) return route.fulfill({ json: { rows: url.searchParams.get('updated_since') !== null ? [] : rows, cursor: null } });
@@ -356,6 +359,28 @@ test.describe('Chats for travel agencies (skin=travel)', () => {
     await page.locator('#msg').fill('');
     await thai.locator('[data-c="acc-rc"]').click();
     await expect(page.locator('#msg')).toHaveValue(/Payment receipt TR-00001/);
+    // 🧾 Invoice: numbered once; with no WhatsApp Business API the invoice message goes into the reply box.
+    await page.locator('#msg').fill('');
+    await thai.locator('[data-c="acc-inv"]').click();
+    await expect(page.locator('#msg')).toHaveValue(/\/inv\//);
+    await expect(thai.locator('[data-c="acc-inv"]')).toContainText(/Invoice \S+/);
+    const inv = await rows.prepare(`SELECT invoice_no FROM tf_trips WHERE trip_id=12`).first();
+    expect(inv.invoice_no).toBeTruthy();
+  });
+
+  test('↪ Transfer: alerts the other number, puts the customer\'s message in the reply and stops the bot', async ({ page }) => {
+    const calls = await openChats(page);
+    await page.locator('#list .contact', { hasText: 'Asha' }).click();
+    await page.locator('#tvHeadBtns [data-h="info"]').click();
+    await page.locator('#infoPanel [data-c="transfer"]').click();
+    const f = page.locator('#infoPanel .tv-tr');
+    await f.locator('.t-who').selectOption('rahul@x.test');
+    await expect(f.locator('.t-ph')).toHaveValue('+919000011111');
+    await f.locator('.t-note').fill('Wants Triple sharing');
+    await f.locator('[data-c="tr-save"]').click();
+    await expect(page.locator('#msg')).toHaveValue(/\*rahul\* from our team will take care/);
+    await expect(page.locator('#infoPanel')).toContainText('Transferred to rahul +919000011111');
+    expect(calls.transfer).toEqual([{ lead_id: 2, to_phone: '+919000011111', to_name: 'rahul', note: 'Wants Triple sharing', takeover: true, status_label: 'New inquiry' }]);
   });
 
   test('💰 Accounts stays out of the way when Trip Accounts is not on', async ({ page }) => {

@@ -88,7 +88,7 @@ TK.message=(contacts,text='',{cc='974',title='Message on WhatsApp',onOpen}={})=>
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px"><span style="font-size:12px;color:#5B7C93">${list.filter(c=>c.wa).length} of ${list.length} can be messaged</span><button type="button" data-close>Close</button></div></div>`;
   const ta=()=>ov.querySelector('textarea').value;
   ov.addEventListener('click',e=>{ const a=e.target.closest('a[data-i]');
-    if(a){ const c=list[+a.dataset.i]; a.href=`https://wa.me/${c.wa}?text=${encodeURIComponent(ta().replace(/\{(\w+)\}/g,(m,k)=>k==='name'?(c.name||''):c.vars&&c.vars[k]!=null?String(c.vars[k]):m))}`; a.classList.remove('go'); a.classList.add('sent'); a.textContent='Opened ✓'; try{ onOpen&&onOpen(c); }catch(err){} return; }
+    if(a){ const c=list[+a.dataset.i]; a.href=`https://wa.me/${c.wa}?text=${encodeURIComponent((c.text||ta()).replace(/\{(\w+)\}/g,(m,k)=>k==='name'?(c.name||''):c.vars&&c.vars[k]!=null?String(c.vars[k]):m))}`; a.classList.remove('go'); a.classList.add('sent'); a.textContent='Opened ✓'; try{ onOpen&&onOpen(c); }catch(err){} return; }
     if(e.target===ov||e.target.closest('[data-close]')) ov.remove(); });
   document.addEventListener('keydown',function k(e){ if(e.key==='Escape'){ ov.remove(); document.removeEventListener('keydown',k); } });
   document.body.appendChild(ov); ov.querySelector('textarea').focus();

@@ -191,8 +191,8 @@ function overviewHtml(o){
   ${o.books&&!o.books.on&&can('settings')?`<div class="card" style="border-color:var(--amber)"><div class="row"><div>📒 <b>Books of accounts are off.</b> Trip money is not posted to the General Ledger.</div><span class="sp"></span><button class="btn sm p" onclick="setupBooks()">Switch on travel books</button></div></div>`:''}
   <div class="cols">
     <div class="card"><div class="row"><h3>⏰ Balance reminders due</h3><span class="sp"></span>${o.reminders.length?`<button class="btn sm p" onclick="sendReminders()">💬 Send on WhatsApp</button>`:''}</div>
-      <div class="help" style="margin-bottom:8px">Customers travelling soon who still owe money (at ${esc((S.me.settings?.reminders?.days||[30,14,7]).join(' / '))} days before travel). Sent automatically each morning when WhatsApp is connected; otherwise send them here.</div>
-      ${o.reminders.length?`<div class="tw"><table><tr><th>Customer</th><th>Travels</th><th class="n">Balance</th><th></th></tr>${o.reminders.map(r=>`<tr class="click" onclick="openTrip(${r.trip_id})"><td><b>${esc(r.name)}</b><div class="muted" style="font-size:12px">${esc(r.package)}</div></td><td>${fdate(r.depart_date)}<div class="muted" style="font-size:12px">in ${r.days_left} days</div></td><td class="n">${num(r.balance)}</td><td>${r.status==='queued'?'<span class="pill a">to send</span>':''}</td></tr>`).join('')}</table></div>`
+      <div class="help" style="margin-bottom:8px">Customers travelling soon who still owe money (at ${esc((S.me.settings?.reminders?.days||[30,14,7]).join(' / '))} days before travel${S.me.settings?.reminders?.after_days>0?`, and every ${S.me.settings.reminders.after_days} days after an advance while a balance is pending`:''}). Sent automatically each morning when WhatsApp is connected; otherwise send them here.</div>
+      ${o.reminders.length?`<div class="tw"><table><tr><th>Customer</th><th>Travels</th><th class="n">Balance</th><th></th></tr>${o.reminders.map(r=>`<tr class="click" onclick="openTrip(${r.trip_id})"><td><b>${esc(r.name)}</b><div class="muted" style="font-size:12px">${esc(r.package)}</div></td><td>${fdate(r.depart_date)}<div class="muted" style="font-size:12px">${r.after?'balance after advance':'in '+r.days_left+' days'}</div></td><td class="n">${num(r.balance)}</td><td>${r.status==='queued'?'<span class="pill a">to send</span>':''}</td></tr>`).join('')}</table></div>`
         :TK.state({icon:'✅',title:'No reminders due today'})}
     </div>
     ${mgr?`<div class="card"><div class="row"><h3>🏨 Pay these suppliers</h3><span class="sp"></span><button class="btn sm" onclick="showReport('pay_list')">All</button></div>
@@ -211,7 +211,7 @@ async function sendReminders(){
   const r=await api('GET','/travel-acc/reminders'); const rows=r.rows.filter(x=>x.status!=='sent');
   if(!rows.length) return toast('Nothing to send.');
   // Each person's own trip, date and balance go into their message; opening it marks the reminder sent.
-  TK.message(rows.map(x=>({name:x.name, phone:x.phone, row:x, vars:{package:x.package, date:fdate(x.depart_date), balance:money(x.balance), days:x.days_left, agency:r.agency}})), r.text,
+  TK.message(rows.map(x=>({name:x.name, phone:x.phone, row:x, text:x.after&&rows.some(y=>!y.after)?r.after_text:undefined, vars:{package:x.package, date:fdate(x.depart_date), balance:money(x.balance), days:x.days_left, agency:r.agency}})), rows.every(y=>y.after)?r.after_text:r.text,
     {title:'Balance reminders', onOpen:c=>{ api('POST','/travel-acc/reminders/mark',{trip_id:c.row.trip_id,stage:c.row.stage}).catch(()=>{}); S.cache={}; }});
 }
 
@@ -903,7 +903,9 @@ async function vSettings(){
     <div class="help">Leave at "No VAT" until your country charges it. Saudi VAT inside Makkah / Madinah hotel or transport bills is entered on each cost line and stays part of the cost.</div></div>
   <div class="card"><h3>⏰ Reminders & alerts</h3><label class="f chk"><input type="checkbox" id="stRem" ${s.reminders.on?'checked':''}> Remind customers of their balance before travel</label>
     <div class="fg" style="margin-top:8px"><label class="f">Days before travel<input id="stRemDays" value="${s.reminders.days.join(', ')}"></label><label class="f">WhatsApp template (optional)<input id="stRemTpl" value="${esc(s.reminders.template)}" placeholder="approved template name"></label><label class="f">Template values<input id="stRemPar" value="${esc(s.reminders.params)}" placeholder="{name},{package},{date},{balance}"></label>
-    <label class="f wide">Message<textarea id="stRemText">${esc(s.reminders.text)}</textarea></label></div>
+    <label class="f wide">Message<textarea id="stRemText">${esc(s.reminders.text)}</textarea></label>
+    <label class="f">After an advance: remind every … days (0 = off)<input id="stRemAfter" type="number" min="0" max="60" value="${Number(s.reminders.after_days)||0}"></label>
+    <label class="f wide">After-advance message<textarea id="stRemAfterText">${esc(s.reminders.after_text||'')}</textarea></label></div>
     <div class="help">{name} {package} {date} {balance} {days} {agency}. Messages go from your connected WhatsApp Business number; WhatsApp needs an approved template for customers who haven't written in the last 24 hours — without one, reminders wait on the Overview for one-tap sending.</div>
     <label class="f chk" style="margin-top:10px"><input type="checkbox" id="stSup" ${s.supplier_alert.on?'checked':''}> Morning WhatsApp to the manager with supplier payments due</label>
     <div class="fg"><label class="f">Manager's mobile<input id="stSupPh" value="${esc(s.supplier_alert.phone)}"></label><label class="f">Due within (days)<input id="stSupD" type="number" min="0" value="${s.supplier_alert.days}"></label></div></div>
@@ -934,7 +936,7 @@ async function saveSettings(){
   const methods={}; document.querySelectorAll('.stMeth').forEach(x=>{ if(x.value) methods[x.dataset.meth]=Number(x.value); });
   const roles={}; v('stRoles').split('\n').forEach(l=>{ const [e,r]=l.split('=').map(x=>String(x||'').trim().toLowerCase()); if(e&&r) roles[e]=r; });
   const s={ledger:$('stLedger').checked, since:v('stSince'), methods, vat_name:v('stVatN'), vat_rate:Number(v('stVat'))||0, vat_on:v('stVatOn'),
-    reminders:{on:$('stRem').checked, days:v('stRemDays').split(/[ ,]+/).map(Number).filter(n=>n>=0), template:v('stRemTpl'), params:v('stRemPar'), text:v('stRemText')},
+    reminders:{on:$('stRem').checked, days:v('stRemDays').split(/[ ,]+/).map(Number).filter(n=>n>=0), template:v('stRemTpl'), params:v('stRemPar'), text:v('stRemText'), after_days:Number(v('stRemAfter'))||0, after_text:v('stRemAfterText')},
     supplier_alert:{on:$('stSup').checked, phone:v('stSupPh'), days:Number(v('stSupD'))||7},
     approvals:{discount_pct:Number(v('stDisc'))||0, refund_over:Number(v('stRef'))||0, supplier_pay_over:Number(v('stSpay'))||0},
     auto_close:{on:$('stAuto').checked, days:Number(v('stAutoD'))||0}, branches:v('stBr').split(',').map(x=>x.trim()).filter(Boolean), roles,

@@ -151,7 +151,10 @@ export function tfSettings(raw){
     vat_rate:n(r.vat_rate,0,0,50), vat_name:clip(r.vat_name||'VAT',20)||'VAT', vat_on:['none','full','margin'].includes(r.vat_on)?r.vat_on:'none',
     reminders:{on:r.reminders?.on!==false, days:[...new Set(days.length?days:[30,14,7])].sort((a,b)=>b-a),
       text:clip(r.reminders?.text||'Dear {name}, your trip {package} on {date} has a balance of {balance}. Kindly settle it before travel. — {agency}',600),
-      template:clip(r.reminders?.template,80), language:clip(r.reminders?.language||'en',10)||'en', params:clip(r.reminders?.params,300)},
+      template:clip(r.reminders?.template,80), language:clip(r.reminders?.language||'en',10)||'en', params:clip(r.reminders?.params,300),
+      // After an advance: remind of the balance every N days from the last payment (0 = off).
+      after_days:Math.floor(n(r.reminders?.after_days,0,0,60)),
+      after_text:clip(r.reminders?.after_text||'Dear {name}, thank you for your advance for {package} ({date}). A balance of {balance} is still pending — kindly settle it at your convenience. — {agency}',600)},
     supplier_alert:{on:r.supplier_alert?.on!==false, days:n(r.supplier_alert?.days,7,0,60), phone:clip(r.supplier_alert?.phone,30)},
     approvals:{discount_pct:n(r.approvals?.discount_pct,10,0,100), refund_over:n(r.approvals?.refund_over,0), supplier_pay_over:n(r.approvals?.supplier_pay_over,0)},
     auto_close:{on:r.auto_close?.on!==false, days:n(r.auto_close?.days,3,0,90)},
@@ -573,6 +576,18 @@ export function tfReminderStage(t,s,settings,today=todayIso()){
   const left=daysBetween(today,D); if(left<0) return null;
   const steps=settings.reminders.days.filter(n=>left<=n); if(!steps.length) return null;
   return {stage:`d${Math.min(...steps)}`, days_left:left};
+}
+// After an advance: every `after_days` days since the customer's last payment, while a balance is
+// pending and the trip hasn't travelled yet. Stage a<last payment date>#<n>, so each one goes once
+// and a new payment starts the count again.
+export function tfAdvanceReminderStage(t,s,money,settings,today=todayIso()){
+  const N=Number(settings.reminders?.after_days)||0;
+  if(!(N>0)||!s||s.cancelled||!s.recorded||!(s.balance>0.004)||!(s.received>0.004)||t.closed_at) return null;
+  const D=tfDate(t); if(D&&daysBetween(today,D)<0) return null;
+  const last=(money||[]).filter(m=>Number(m.trip_id)===Number(t.trip_id)&&m.kind==='receipt'&&m.status==='posted').map(m=>day(m.date)).filter(Boolean).sort().pop();
+  if(!last) return null;
+  const since=daysBetween(last,today), k=Math.floor(since/N); if(k<1) return null;
+  return {stage:`a${last}#${k}`, days_left:D?daysBetween(today,D):999, after:true, since};
 }
 export function tfReadyToClose(t,s,data,settings,today=todayIso()){
   if(t.closed_at||s.cancelled&&s.kept===0&&!s.recorded) return false;
