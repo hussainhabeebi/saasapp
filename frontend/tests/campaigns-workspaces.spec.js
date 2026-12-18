@@ -231,3 +231,63 @@ test('Follow-up V3 for meeting accounts: a Meeting Scheduled row — nothing bef
   await expect.poll(() => posts.length).toBe(1);
   expect(posts[0].config).toMatchObject({ meeting_followups: false });
 });
+
+test('Follow-up V3 stages & steps: switch a stage off, a step off everywhere and one step for one stage', async ({ page }) => {
+  await open(page, { v3: true, proposals: true, query: '?view=followups' });
+  const posts = [];
+  page.on('request', (req) => { if (req.method() === 'POST' && req.url().includes('/followups/v3/settings')) posts.push(JSON.parse(req.postData() || '{}')); });
+  await page.waitForFunction(() => !!document.querySelector('[data-fv3-sw-stage="qualified"]'));
+  await expect(page.locator('#fv3Settings')).toContainText('Stages & steps');
+  // New + the account's stages; the proposal stage lists its own steps.
+  await expect(page.locator('[data-fv3-sw-stage]')).toHaveCount(4);
+  await expect(page.locator('[data-fv3-sw-stage="proposal_sent"]')).toContainText('Proposal · day 1');
+  await page.evaluate(() => {
+    document.querySelector('[data-fv3-sw-stage="new"] [data-sw-on]').checked = false;
+    document.querySelector('[data-fv3-sw-stage=""] [data-sw-step="2"]').checked = false;
+    document.querySelector('[data-fv3-sw-stage="qualified"] [data-sw-step="5"]').checked = false;
+    return window.fv3SaveConfig();
+  });
+  await expect.poll(() => posts.length).toBe(1);
+  expect(posts[0].config).toMatchObject({ stages_off: ['new'], steps_off: [2] });
+  expect(posts[0].config.stage_sequences).toEqual({ qualified: { steps_off: [5] } });
+});
+
+test('Follow-up V3 My templates: write one, see the preview, submit it, use an approved one for a stage step', async ({ page }) => {
+  let list = [{ kind: 'custom_promo', name: 'lv_promo', label: 'Promo', body: 'Hi {{1}}, a promo from {{2}}.', language: 'en', category: 'MARKETING', status: 'APPROVED', params: ['name', 'business'], custom: true, uses: [] }];
+  const calls = [];
+  await open(page, { v3: true, proposals: true, query: '?view=followups' });
+  // Registered after open(): the newest route wins over its catch-all stub.
+  await page.route('**/followups/v3/templates**', (route) => {
+    const req = route.request(); const body = req.postData() ? JSON.parse(req.postData()) : null;
+    calls.push({ url: req.url(), body });
+    if (req.url().endsWith('/templates') && req.method() === 'POST')
+      list = [{ kind: 'custom_new_offer', name: 'lv_new_offer', label: body.label, body: body.body, language: 'en', category: body.category, status: 'PENDING', params: body.params, custom: true, uses: [] }, ...list];
+    if (req.url().endsWith('/assign')) list = list.map((t) => (t.kind === body.kind ? { ...t, uses: [{ stage: body.stage, step: body.step }] } : t));
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, list, max: 30, param_values: ['name', 'business', 'interest', 'proposal'] }) });
+  });
+  await page.waitForFunction(() => !!document.getElementById('fv3TplWrap'));
+  await page.evaluate(() => { window.openFuPane('settings'); document.getElementById('fv3TplWrap').open = true; });
+  await expect(page.locator('#fv3Templates')).toContainText('Promo');
+  await page.getByRole('button', { name: '+ New template' }).click();
+  await page.locator('#fv3TplLabel').fill('New offer');
+  await expect(page.locator('#fv3TplSlug')).toHaveText('lv_new_offer');
+  await page.locator('#fv3TplBody').fill('Hi ');
+  await page.getByRole('button', { name: "+ Customer's first name" }).click();
+  await page.locator('#fv3TplBody').press('End');
+  await page.locator('#fv3TplBody').pressSequentially(', a new offer on ');
+  await page.getByRole('button', { name: '+ What they asked about' }).click();
+  await page.locator('#fv3TplBody').press('End');
+  await page.locator('#fv3TplBody').pressSequentially(' this week. Reply STOP to opt out.');
+  await expect(page.locator('#fv3TplPreview')).toHaveText('Hi Asha, a new offer on your enquiry this week. Reply STOP to opt out.');
+  await page.getByRole('button', { name: 'Send to WhatsApp for approval' }).click();
+  await expect(page.locator('#fv3TplMsg')).toContainText('Sent');
+  const sent = calls.find((c) => c.url.endsWith('/templates') && c.body);
+  expect(sent.body).toMatchObject({ label: 'New offer', body: 'Hi {{1}}, a new offer on {{2}} this week. Reply STOP to opt out.', params: ['name', 'interest'], category: 'MARKETING' });
+  // Only the approved template can be used for a step.
+  const promoRow = page.locator('#fv3Templates tr', { hasText: 'lv_promo' });
+  await promoRow.locator('select').selectOption('qualified|4');
+  await expect.poll(() => calls.some((c) => c.url.endsWith('/assign'))).toBe(true);
+  expect(calls.find((c) => c.url.endsWith('/assign')).body).toEqual({ kind: 'custom_promo', stage: 'qualified', step: 4 });
+  await expect(promoRow).toContainText('Qualified · Day 3');
+  await expect(page.locator('#fv3Templates tr', { hasText: 'lv_new_offer' }).locator('select')).toHaveCount(0);
+});

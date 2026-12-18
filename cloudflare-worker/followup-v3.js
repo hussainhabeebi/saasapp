@@ -77,6 +77,10 @@ export const FV3_DEFAULTS={
   stop_not_interested:false,  // Not Interested / supplier / wholesale / spam / personal stages end the sequence
   send_jitter_minutes:0,      // spread sends over up to N minutes so leads don't all get a message at once
   only_stages:[],             // if set, only leads in these stages get follow-ups
+  // On/off switches (Follow-ups → Settings → "Stages & steps"): everything is on until switched off.
+  stages_off:[],              // pipeline stages whose follow-ups are switched off (the rest keep running)
+  steps_off:[],               // steps switched off for every stage: 1-2 nudges, 3-5 day 1/3/7, 6 re-engage
+  reengage_template:null,     // the account's own template for the generic re-engage ("new" and unlisted stages)
   // Pro add-ons (followup-pro.js) — every one off until the account switches it on.
   ...FP_DEFAULTS,
 };
@@ -219,6 +223,7 @@ export function fv3ReengageFor(stage, {templates=[], cfg={}, stages=[]}={}){
     const t=templates.find(x=>x.kind===kind && x.status==='APPROVED')||null;
     return {template:t, kind, stageLabel:def.label};
   }
+  if(cfg.reengage_template?.template_name) return {template:{name:cfg.reengage_template.template_name, language:cfg.reengage_template.template_language||'en', own:true}, kind:'own', stageLabel:''};
   return {template:templates.find(x=>x.kind==='reengage' && x.status==='APPROVED')||null, kind:'reengage', stageLabel:''};
 }
 
@@ -327,6 +332,13 @@ export function fv3StageLadderSteps(steps, cfg, lead, {templates=[], stages=[]}=
 }
 const CONVERSION_WINDOW_DAYS=14;
 
+// Steps a switch can turn off: 1-2 nudges, 3-5 day 1/3/7, 6 re-engage, 7-9 proposal, 10-11 after-meeting.
+export const FV3_SWITCH_STEPS=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+export function fv3StepList(v){ return Array.isArray(v)?[...new Set(v.map(Number).filter(n=>FV3_SWITCH_STEPS.includes(n)))].sort((a, b)=>a-b):[]; }
+function ownTpl(v){
+  if(!v || typeof v!=='object' || !String(v.template_name||'').trim()) return null;
+  return {template_name:String(v.template_name).trim().slice(0, 512), template_language:String(v.template_language||'en').trim().slice(0, 20)||'en'};
+}
 function clampInt(v, min, max, dflt){ const n=parseInt(v, 10); return Number.isFinite(n)?Math.min(max, Math.max(min, n)):dflt; }
 export function fv3Config(raw){
   let o=raw; if(typeof o==='string'){ try{ o=JSON.parse(o||'{}'); }catch(e){ o={}; } }
@@ -359,6 +371,9 @@ export function fv3Config(raw){
     blocked_words:Array.isArray(o.blocked_words)?o.blocked_words.map(w=>String(w).trim()).filter(Boolean).slice(0, 30):[],
     send_jitter_minutes:clampInt(o.send_jitter_minutes, 0, 240, d.send_jitter_minutes),
     only_stages:Array.isArray(o.only_stages)?o.only_stages.map(x=>String(x).trim()).filter(Boolean).slice(0, 20):[],
+    stages_off:Array.isArray(o.stages_off)?[...new Set(o.stages_off.map(x=>String(x).trim()).filter(Boolean))].slice(0, 30):[],
+    steps_off:fv3StepList(o.steps_off),
+    reengage_template:ownTpl(o.reengage_template),
   };
 }
 
@@ -375,12 +390,24 @@ export function fv3StageConfig(raw){
         : {template_name:String(v.template_name||'').slice(0,512), template_language:String(v.template_language||'en').slice(0,20)};
     }
     // Re-engage: the merchant's own approved template for this stage (blank = the automatic one).
-    const re=value.reengage;
-    if(re && typeof re==='object' && String(re.template_name||'').trim())
-      steps.reengage={template_name:String(re.template_name).trim().slice(0,512), template_language:String(re.template_language||'en').trim().slice(0,20)||'en'};
+    const re=ownTpl(value.reengage);
+    if(re) steps.reengage=re;
+    // Steps switched off for this stage only (on top of the account-wide steps_off).
+    const off=fv3StepList(value.steps_off);
+    if(off.length) steps.steps_off=off;
     out[stage.trim()]=steps;
   }
   return out;
+}
+// Is follow-up switched off for this stage (Settings → Stages & steps)? Case-insensitive, like only_stages.
+export function fv3StageOff(cfg, stage){
+  const st=String(stage||'new').trim().toLowerCase()||'new';
+  return (cfg?.stages_off||[]).some(x=>String(x).toLowerCase()===st);
+}
+// The steps switched off for a lead at `stage`: account-wide ones plus that stage's own.
+export function fv3StepsOff(cfg, stage){
+  const st=String(stage||'').trim()||'new';
+  return new Set([...(cfg?.steps_off||[]), ...(cfg?.stage_sequences?.[st]?.steps_off||[])].map(Number));
 }
 export function fv3StepsForLead(steps,cfg,lead){
   const overrides=cfg.stage_sequences?.[String(lead.Stage||'')];
@@ -535,6 +562,13 @@ export function fv3Decide(input){
     return out('stopped', 'not_interested', `Lead is marked "${stage||lead?.Status||lead?.Disposition}" — no more follow-ups.`);
   if(cfg.only_stages?.length && !track && !enrolled && !cfg.only_stages.some(x=>x.toLowerCase()===stage.toLowerCase()))
     return out('not_enrolled', 'stage_not_followed', `Follow-ups only go to leads at: ${cfg.only_stages.join(', ')}.`);
+  // Settings → Stages & steps: this stage's follow-ups are switched off (a lead your team started by hand still gets them).
+  if(!enrolled && fv3StageOff(cfg, stage)) return out('not_enrolled', 'stage_off', `Follow-ups are switched off for leads at "${stage||'new'}".`);
+  const offSteps=fv3StepsOff(cfg, stage);
+  const reengageOn=cfg.reengage_enabled && !offSteps.has(REENGAGE_STEP);
+  const ownSteps=track?Object.keys(track.steps).map(Number):[1, 2, 3, 4, 5];
+  if(!enrolled && ownSteps.every(s=>offSteps.has(s)) && !reengageOn)
+    return out('not_enrolled', 'steps_off', `Every follow-up step is switched off${stage?` for "${stage}"`:''}.`);
   const created=ms(lead?.CreatedAt)||ms(lead?.Date);
   // A proposal sent by the team enrols the lead, whenever it came in — it is a deliberate ask for follow-ups.
   if(track && !cfg[track.cfgKey]) return out('stopped', track.reason+'_off', meetingTrack
@@ -582,6 +616,7 @@ export function fv3Decide(input){
     for(const [k, def] of Object.entries(track.steps)){
       const s=Number(k);
       if(proposalSent.has(s)) continue;
+      if(offSteps.has(s)){ stepState[s]='off'; continue; }
       if(skipped.has(s)){ stepState[s]='skipped'; continue; }
       if(!trackTemplates?.[s]){ stepState[s]='pending_template'; if(!pendingTemplate) pendingTemplate=s; continue; }
       const base=forceAt??(anchor+def.hours*H);
@@ -602,6 +637,7 @@ export function fv3Decide(input){
   if(!proposalTrack) for(let s=1; s<=5; s++){
     const row=steps[s];
     if(ladderSent.has(s)) continue;
+    if(offSteps.has(s)){ stepState[s]='off'; continue; }
     if(skipped.has(s)){ stepState[s]='skipped'; continue; }
     if(!row){ stepState[s]='not_set'; continue; }
     const isSession=s<=2;
@@ -638,7 +674,7 @@ export function fv3Decide(input){
   const reSends=sorted.filter(s=>s.kind==='reengage');
   const reAfterLast=reSends.filter(s=>(ms(s.sent_at)||0)>anchor);
   const stageNote=input.reengageStage?` for "${input.reengageStage}"`:'';
-  if(cfg.reengage_enabled && reAfterLast.length<cfg.reengage_max){
+  if(reengageOn && reAfterLast.length<cfg.reengage_max){
     if(!reengageReady) return out(pendingTemplate?'waiting_template':'completed', pendingTemplate?'template_pending':doneReason,
       pendingTemplate?`Follow-up ${pendingTemplate} is waiting for its WhatsApp template to be approved.`:`${doneText.replace(/ — no reply yet\.$/,'')} — re-engage${stageNote} starts once its template is approved.`);
     const lastRe=reAfterLast.length?ms(reAfterLast[reAfterLast.length-1].sent_at):null;
@@ -675,6 +711,8 @@ export const FV3_REASON_INFO={
   no_engagement:{label:'Never replied to any follow-up', fix:'Outreach is paused for this lead until they message you. Raise "Stop after N unanswered follow-ups" in Settings to allow more.', setting:'max_unanswered'},
   not_interested:{label:'Marked not interested / supplier / personal', ok:true},
   stage_not_followed:{label:'Stage is not in "Only follow up these stages"', fix:'Add the stage in Settings below, or clear the list to follow up every stage.'},
+  stage_off:{label:'Follow-ups are switched off for the lead\'s stage', fix:'Switch the stage back on in Settings → Stages & steps.'},
+  steps_off:{label:'Every follow-up step is switched off for the lead\'s stage', fix:'Switch at least one step back on in Settings → Stages & steps.'},
   lead_cap:{label:'Already got the maximum follow-ups for 30 days', fix:'Raise "Max follow-ups per lead in 30 days" in Settings if you want more.'},
   no_message:{label:'Never messaged you', fix:'Follow-ups start after the customer\'s first message.'},
   account_paused:{label:'Follow-ups are paused', fix:'Press ▶ Resume.'},
@@ -780,6 +818,52 @@ export function fv3TemplatePreset(kind, {industry='', businessName='Our team'}={
   const params=TEMPLATE_PARAMS[kind];
   const sample={name:'Asha', business:String(businessName||'Our team').slice(0, 40), interest:fv3InterestFallback(industry), proposal:'the proposal'};
   return {kind, body, params, category:'MARKETING', language:'en', example:params.map(p=>sample[p])};
+}
+// ── The merchant's own templates (Follow-ups → Settings → My templates) ──────────────────────────
+// Written in the app, submitted to WhatsApp for approval on the client's WABA (kind custom_<slug>,
+// name lv_<slug>), then picked for any step: day 1/3/7 or re-engage, for every stage or one stage.
+// {{1}}…{{5}} are filled at send time from the lead: name, business, interest or proposal.
+export const FV3_CUSTOM_MAX=30;
+export const FV3_PARAM_VALUES=['name', 'business', 'interest', 'proposal'];
+export const FV3_PENDING_STATUSES=new Set(['PENDING', 'IN_APPEAL', 'NOT_FOUND', 'UNKNOWN']);
+export const fv3IsCustomKind=k=>/^custom_[a-z0-9_]+$/.test(String(k||''));
+export function fv3CustomTemplate(input, {industry='', businessName='Our team'}={}){
+  const label=String(input?.label||'').replace(/\s+/g, ' ').trim().slice(0, 60);
+  if(!label) return {error:'Give the template a name.'};
+  const slug=fv3StageSlug(input?.name||label).slice(0, 40).replace(/_+$/, '');
+  if(!slug || !/[a-z]/.test(slug)) return {error:'The name needs at least one letter (a-z).'};
+  const body=String(input?.body||'').replace(/\r\n?/g, '\n').trim();
+  if(body.length<10) return {error:'Write the message (at least 10 characters).'};
+  if(body.length>1024) return {error:'WhatsApp allows at most 1024 characters in a template message.'};
+  if(/\{\{(?!\s*\d+\s*\}\})[^}]*\}\}/.test(body)) return {error:'Use numbered variables like {{1}}, not words inside {{ }}.'};
+  if(/\n{3,}/.test(body)) return {error:'WhatsApp rejects more than one empty line in a row.'};
+  const nums=[...body.matchAll(/\{\{\s*(\d+)\s*\}\}/g)].map(m=>Number(m[1]));
+  const n=nums.length?Math.max(...nums):0;
+  if(n>5) return {error:'Use at most 5 variables ({{1}} to {{5}}).'};
+  for(let i=1; i<=n; i++) if(!nums.includes(i)) return {error:`Variables must be numbered in order: {{${i}}} is missing.`};
+  if(/^\{\{\s*\d+\s*\}\}/.test(body) || /\{\{\s*\d+\s*\}\}[\s.!?]*$/.test(body)) return {error:'WhatsApp rejects a message that starts or ends with a variable: add words before and after it.'};
+  const raw=Array.isArray(input?.params)?input.params:[];
+  const params=Array.from({length:n}, (_, i)=>FV3_PARAM_VALUES.includes(raw[i])?raw[i]:(['name', 'business', 'interest'][i]||'interest'));
+  const category=String(input?.category||'').toUpperCase()==='UTILITY'?'UTILITY':'MARKETING';
+  const language=String(input?.language||'en').trim()||'en';
+  if(!/^[a-z]{2,3}(_[A-Z]{2})?$/.test(language)) return {error:'Language must be a WhatsApp language code such as en, en_US, hi or ml.'};
+  const sample={name:'Asha', business:String(businessName||'Our team').slice(0, 40), interest:fv3InterestFallback(industry), proposal:'the proposal'};
+  return {kind:'custom_'+slug, name:'lv_'+slug, label, body:body.replace(/\{\{\s*(\d+)\s*\}\}/g, '{{$1}}'), params, category, language, example:params.map(p=>sample[p]), custom:true};
+}
+// Where a template is used: global steps 3-5 (the ladder), the generic re-engage, stage sequences.
+export function fv3TemplateUses(name, {cfg={}, steps={}}={}){
+  const out=[];
+  if(!name) return out;
+  for(const s of [3, 4, 5]){
+    if(steps[s]?.template_name===name) out.push({stage:'', step:s});
+    if(steps[s]?.template_name_b===name) out.push({stage:'', step:s, variant:'B'});
+  }
+  if(cfg.reengage_template?.template_name===name) out.push({stage:'', step:REENGAGE_STEP});
+  for(const [stage, seq] of Object.entries(cfg.stage_sequences||{})){
+    for(const s of [3, 4, 5]) if(seq?.[s]?.template_name===name) out.push({stage, step:s});
+    if(seq?.reengage?.template_name===name) out.push({stage, step:REENGAGE_STEP});
+  }
+  return out;
 }
 export function fv3TemplateName(kind, attempt=1){ return `lv_followup_${kind}`+(attempt>1?`_v${attempt}`:''); }
 function cleanParam(v, fallback){ const t=String(v||'').replace(/\s+/g, ' ').trim().slice(0, 60); return t||fallback; }
@@ -892,6 +976,10 @@ const SEND_COLUMNS=[
   `ALTER TABLE followup_v3_leads ADD COLUMN manual_by TEXT`,
   `ALTER TABLE followup_v3_leads ADD COLUMN manual_at TEXT`,
   `ALTER TABLE followup_v3_leads ADD COLUMN send_now_at TEXT`,
+  // My templates: the wording the merchant wrote (and our own presets), shown and edited in Settings.
+  `ALTER TABLE followup_v3_templates ADD COLUMN body TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE followup_v3_templates ADD COLUMN label TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE followup_v3_templates ADD COLUMN category TEXT NOT NULL DEFAULT 'MARKETING'`,
 ];
 const schemaReady=new WeakMap();
 export async function fv3EnsureSchema(env){
@@ -948,6 +1036,8 @@ async function templateRows(env, clientId){
   const {results}=await env.DB.prepare(`SELECT * FROM followup_v3_templates WHERE client_id=?`).bind(Number(clientId)).all().catch(()=>({results:[]}));
   return results||[];
 }
+// Approved template names (ours and My templates) — suggestions for the stage editors' template fields.
+async function approvedNames(env, clientId){ return (await templateRows(env, clientId)).filter(t=>t.status==='APPROVED').map(t=>t.name).sort(); }
 function reengageTemplate(templates){ return templates.find(t=>t.kind==='reengage' && t.status==='APPROVED')||null; }
 
 // ── Setup: seed the ladder, submit / poll / attach templates ─────────────────────────────────────
@@ -976,19 +1066,24 @@ async function graph(url, opts){
   return {ok:r.ok, status:r.status, data};
 }
 async function submitTemplate(env, creds, clientId, kind, preset, attempt){
-  const name=fv3TemplateName(kind, attempt);
+  const name=preset.name?(attempt>1?`${preset.name}_v${attempt}`:preset.name):fv3TemplateName(kind, attempt);
   const now=new Date().toISOString();
   const res=await graph(`https://graph.facebook.com/v21.0/${creds.waba_id}/message_templates`, {
     method:'POST', headers:{Authorization:`Bearer ${creds.wa_token}`, 'Content-Type':'application/json'},
     body:JSON.stringify({name, category:preset.category, language:preset.language,
-      components:[{type:'BODY', text:preset.body, example:{body_text:[preset.example]}}]}),
+      components:[{type:'BODY', text:preset.body, ...(preset.params?.length?{example:{body_text:[preset.example]}}:{})}]}),
   });
+  // "Already exists" means our own earlier submit for the automatic templates; for the merchant's own
+  // template it's someone else's template of that name, so it's an error they fix by renaming.
   const exists=/already exists|2388023|2388024/i.test(JSON.stringify(res.data?.error||{}));
-  const status=res.ok?String(res.data?.status||'PENDING').toUpperCase():(exists?'PENDING':'ERROR');
-  const error=res.ok||exists?'':String(res.data?.error?.error_user_msg||res.data?.error?.message||('HTTP '+res.status)).slice(0, 300);
-  await env.DB.prepare(`INSERT INTO followup_v3_templates (client_id, kind, name, language, status, params, attempt, error, submitted_at, checked_at) VALUES (?,?,?,?,?,?,?,?,?,?)
-    ON CONFLICT(client_id, kind) DO UPDATE SET name=excluded.name, language=excluded.language, status=excluded.status, params=excluded.params, attempt=excluded.attempt, error=excluded.error, submitted_at=excluded.submitted_at, checked_at=excluded.checked_at`)
-    .bind(Number(clientId), kind, name, preset.language, status, JSON.stringify(preset.params), attempt, error, now, now).run();
+  const ours=exists && !preset.custom;
+  const status=res.ok?String(res.data?.status||'PENDING').toUpperCase():(ours?'PENDING':'ERROR');
+  const error=res.ok||ours?'':exists?'A template with this name already exists in your WhatsApp account. Pick another name.'
+    :String(res.data?.error?.error_user_msg||res.data?.error?.message||('HTTP '+res.status)).slice(0, 300);
+  await env.DB.prepare(`INSERT INTO followup_v3_templates (client_id, kind, name, language, status, params, attempt, error, submitted_at, checked_at, body, label, category) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(client_id, kind) DO UPDATE SET name=excluded.name, language=excluded.language, status=excluded.status, params=excluded.params, attempt=excluded.attempt, error=excluded.error, submitted_at=excluded.submitted_at, checked_at=excluded.checked_at,
+      body=excluded.body, label=excluded.label, category=excluded.category`)
+    .bind(Number(clientId), kind, name, preset.language, status, JSON.stringify(preset.params), attempt, error, now, now, String(preset.body||''), String(preset.label||''), String(preset.category||'MARKETING')).run();
   return {kind, name, status, error};
 }
 export async function pollTemplate(env, creds, t){
@@ -1056,17 +1151,21 @@ export async function fv3Setup(env, deps, c, settings, {resubmit=false}={}){
     // Proposal templates only for accounts that send proposals (deps.proposalsOn).
     const proposalsOn=!!deps.proposalsOn?.(c);
     // One re-engage template per open pipeline stage (unless the merchant picked their own for it).
+    // A stage or step switched off (Settings → Stages & steps) gets no template submitted for it.
+    const stepOn=(stage, step)=>!fv3StageOff(cfg, stage) && !fv3StepsOff(cfg, stage).has(step);
     const stagePresets=cfg.reengage_enabled
-      ? fv3PipelineStages(c, await stageOpts(deps, c, env)).filter(st=>!cfg.stage_sequences?.[st.id]?.reengage?.template_name)
+      ? fv3PipelineStages(c, await stageOpts(deps, c, env)).filter(st=>!cfg.stage_sequences?.[st.id]?.reengage?.template_name && stepOn(st.id, REENGAGE_STEP))
         .map(st=>fv3StageReengagePreset(st.id, st.label, {industry:c.industry||settings.industry, businessName:c.client_name}))
       : [];
     // Stage ladder: each open stage's own day-1/3/7 (unless the merchant picked their own for that step).
     const ladderPresets=cfg.stage_ladder
-      ? fv3LadderStages(c).flatMap(st=>FV3_STAGE_LADDER_STEPS.filter(s=>!cfg.stage_sequences?.[st.id]?.[s]?.template_name)
+      ? fv3LadderStages(c).flatMap(st=>FV3_STAGE_LADDER_STEPS.filter(s=>!cfg.stage_sequences?.[st.id]?.[s]?.template_name && stepOn(st.id, s))
         .map(s=>fv3StageLadderPreset(st.id, st.label, s, {industry:c.industry||settings.industry, businessName:c.client_name})))
       : [];
     const presetByKind=Object.fromEntries([...stagePresets, ...ladderPresets].map(p=>[p.kind, p]));
-    const kinds=[...FV3_TEMPLATE_KINDS, ...(cfg.proposal_followups && proposalsOn?FV3_PROPOSAL_KINDS:[]),
+    const globalOff=new Set(cfg.steps_off||[]);
+    const baseKinds=FV3_TEMPLATE_KINDS.filter(k=>!globalOff.has(k==='reengage'?REENGAGE_STEP:Number(k.slice(1))) && !(k==='reengage' && cfg.reengage_template?.template_name));
+    const kinds=[...baseKinds, ...(cfg.proposal_followups && proposalsOn?FV3_PROPOSAL_KINDS:[]),
       ...(cfg.meeting_followups && await deps.meetingsOn?.(c, env)?FV3_MEETING_KINDS:[]), ...stagePresets.map(p=>p.kind), ...ladderPresets.map(p=>p.kind)];
     for(const kind of kinds){
       const step=/^s\d$/.test(kind)?Number(kind.slice(1)):null;
@@ -1081,6 +1180,11 @@ export async function fv3Setup(env, deps, c, settings, {resubmit=false}={}){
         if(t.status==='APPROVED' && step) await attachTemplate(env, cid, step, t);
       }catch(e){ deps.reportOpsError?.(env, 'followup v3 template '+kind, e, {clientId:cid}); }
       report.templates[kind]={status:t?.status||'ERROR', name:t?.name||'', error:t?.error||''};
+    }
+    // The merchant's own templates (Follow-ups → My templates): only their approval status is checked here.
+    for(const t of existing.filter(x=>fv3IsCustomKind(x.kind) && FV3_PENDING_STATUSES.has(x.status))){
+      try{ const p=await pollTemplate(env, creds, t); report.templates[t.kind]={status:p.status, name:t.name, error:p.error||''}; }
+      catch(e){ deps.reportOpsError?.(env, 'followup v3 custom template '+t.kind, e, {clientId:cid}); }
     }
   }
   await env.DB.prepare(`UPDATE followup_v3_settings SET maint_at=?, last_setup=?, industry=? WHERE client_id=?`).bind(now, JSON.stringify(report), String(c.industry||settings.industry||''), cid).run().catch(()=>null);
@@ -1398,7 +1502,8 @@ export async function fv3ProcessClient(env, deps, c, settings, {now=Date.now(), 
       const reTpl=step===REENGAGE_STEP?reFor(lead, latestSettings.cfg).template:null;
       if(step===REENGAGE_STEP && !reTpl) return;
       // A merchant's own re-engage template carries no stored params — sized from Meta at send time.
-      const stepCfg=step===REENGAGE_STEP?(reTpl.own?{step, type:'template', template_name:reTpl.name, template_language:reTpl.language, template_category:'MARKETING', template_body_vars:1, own:true}:tplStep(reTpl))
+      // …unless it's one written in My templates: those carry their params.
+      const stepCfg=step===REENGAGE_STEP?(reTpl.own&&!tplByName[reTpl.name]?{step, type:'template', template_name:reTpl.name, template_language:reTpl.language, template_category:'MARKETING', template_body_vars:1, own:true}:tplStep(tplByName[reTpl.name]||reTpl))
         :fv3TrackStep(step)?tplStep(proposalTemplates[step]):leadSteps[step];
       const selectedVariant=fv3TrackStep(step)?'A':stepCfg.type==='template'&&deps.chooseVariant?await deps.chooseVariant(env,c.Id,step,stepCfg):'A';
       const selectedTemplate=selectedVariant==='B'&&stepCfg.template_name_b?{name:stepCfg.template_name_b,language:stepCfg.template_language_b||stepCfg.template_language}:{name:stepCfg.template_name,language:stepCfg.template_language};
@@ -1408,11 +1513,15 @@ export async function fv3ProcessClient(env, deps, c, settings, {now=Date.now(), 
       let stepToSend=stepCfg;
       if(stepCfg.type==='template'){
         const t=tplByName[selectedTemplate.name];
-        if(t){ let params=[]; try{ params=JSON.parse(t.params||'[]'); }catch(e){} opts.templateParams=fv3TemplateParams(params, lead, c, c.industry||settings.industry); }
+        const isB=selectedVariant==='B'&&stepCfg.template_name_b;
+        // Our own and My-templates rows know their params, so the {{n}} count comes from them, not from
+        // whichever template the step row was sized for (a stage's own template can differ).
+        if(t){ let params=[]; try{ params=JSON.parse(t.params||'[]'); }catch(e){} opts.templateParams=fv3TemplateParams(params, lead, c, c.industry||settings.industry);
+          stepToSend={...stepToSend, [isB?'template_body_vars_b':'template_body_vars']:params.length}; }
         // Pro auto-language: the same template approved in the lead's language, when WhatsApp has one.
         if(lang){
           const alt=await templateInLanguage(env, opts.creds, selectedTemplate.name, selectedTemplate.language, lang, tplLangCache);
-          if(alt){ selectedTemplate.language=alt; stepToSend={...stepCfg, [selectedVariant==='B'&&stepCfg.template_name_b?'template_language_b':'template_language']:alt}; }
+          if(alt){ selectedTemplate.language=alt; stepToSend={...stepToSend, [isB?'template_language_b':'template_language']:alt}; }
         }
       } else {
         opts.fill={product:String(lead.InterestedProduct||'').trim()||fv3InterestFallback(c.industry||settings.industry), business:c.client_name||'us'};
@@ -1824,7 +1933,7 @@ export async function fv3HandleRoute(request, env, deps, url){
   if(path==='/settings' && method==='GET'){
     const s=await fv3GetSettings(env, cid);
     return json({enabled:s.enabled, enabled_at:s.enabled_at, config:s.cfg, health:fv3Health(s), defaults:FV3_DEFAULTS, last_setup:s.last_setup||{}, checklist:s.enabled?await checklist(env, deps, c, s):[],
-      stages:fv3PipelineStages(c, await stageOpts(deps, c, env))});
+      stages:fv3PipelineStages(c, await stageOpts(deps, c, env)), approved_templates:await approvedNames(env, cid)});
   }
   if(path==='/settings' && method==='POST'){
     const body=await request.json().catch(()=>({}));
@@ -1836,7 +1945,7 @@ export async function fv3HandleRoute(request, env, deps, url){
     const nbaOn=!!(s.enabled && s.cfg.pro_nba_home);
     if(nbaOn!==(c.followup_pro_nba==='Yes')) await deps.setClientFlag?.(env, cid, 'followup_pro_nba', nbaOn?'Yes':'No').catch(e=>deps.reportOpsError?.(env, 'followup v3 nba flag', e, {clientId:cid}));
     await fv3Schedule(env,cid);
-    return json({ok:true, health:fv3Health(await fv3GetSettings(env,cid)), enabled:s.enabled, enabled_at:s.enabled_at, config:s.cfg, setup, checklist:s.enabled?await checklist(env, deps, c, s):[]});
+    return json({ok:true, health:fv3Health(await fv3GetSettings(env,cid)), enabled:s.enabled, enabled_at:s.enabled_at, config:s.cfg, setup, checklist:s.enabled?await checklist(env, deps, c, s):[], approved_templates:await approvedNames(env, cid)});
   }
   if(path==='/setup' && method==='POST'){
     const s=await fv3GetSettings(env, cid);
@@ -1844,6 +1953,11 @@ export async function fv3HandleRoute(request, env, deps, url){
     const body=await request.json().catch(()=>({}));
     const setup=await fv3Setup(env, deps, c, s, {resubmit:!!body.resubmit});
     return json({ok:true, setup, checklist:await checklist(env, deps, c, s)});
+  }
+  // ── My templates: write a follow-up template, submit it to WhatsApp, use it for any step ──
+  if(path.startsWith('/templates')){
+    const r=await fv3TemplatesRoute(env, deps, c, path, method, method==='POST'?await request.json().catch(()=>({})):null);
+    return json(r, r.error?(r.status||400):200);
   }
   // Leads page opened → send whatever is already due now instead of waiting for the next
   // 15-minute tick. At most once every FV3_RUN_NOW_GAP_MS per account, never alongside the cron.
@@ -2048,6 +2162,87 @@ export async function fv3HandleRoute(request, env, deps, url){
     return json({ok:true, sent:true, quote_no:q.quote_no, total:q.totals.total, caption});
   }
   return json({error:'Not found'}, 404);
+}
+
+function templateOut(t, uses=[]){
+  let params=[]; try{ params=JSON.parse(t.params||'[]'); }catch(e){}
+  return {kind:t.kind, name:t.name, label:t.label||'', body:t.body||'', language:t.language, category:t.category||'MARKETING', status:t.status, error:t.error||'',
+    params, custom:fv3IsCustomKind(t.kind), submitted_at:t.submitted_at, checked_at:t.checked_at||null, uses};
+}
+// Follow-ups → Settings → My templates (/followups/v3/templates…). Returns a JSON body; {error, status} on failure.
+export async function fv3TemplatesRoute(env, deps, c, path, method, body){
+  const cid=Number(c.Id);
+  const s=await fv3GetSettings(env, cid);
+  await ensureLadderTable(env);
+  const listOut=async()=>{
+    const cur=await fv3GetSettings(env, cid), steps=await ladderRows(env, cid);
+    const rows=await templateRows(env, cid);
+    return {list:rows.map(t=>templateOut(t, fv3TemplateUses(t.name, {cfg:cur.cfg, steps}))).sort((a, b)=>(b.custom-a.custom)||String(b.submitted_at).localeCompare(String(a.submitted_at))),
+      param_values:FV3_PARAM_VALUES, max:FV3_CUSTOM_MAX, stages:fv3PipelineStages(c, await stageOpts(deps, c, env))};
+  };
+  if(path==='/templates' && method==='GET') return listOut();
+  const creds=deps.metaCreds?.(c)||null;
+  if(path==='/templates/check' && method==='POST'){
+    if(!creds?.waba_id || !creds?.wa_token) return {error:'Connect the WhatsApp Cloud API in Settings → Channels first.', status:400};
+    for(const t of (await templateRows(env, cid)).filter(x=>fv3IsCustomKind(x.kind) && x.status!=='ERROR'))
+      await pollTemplate(env, creds, t).catch(e=>deps.reportOpsError?.(env, 'followup v3 custom template check', e, {clientId:cid}));
+    return listOut();
+  }
+  if(path==='/templates' && method==='POST'){
+    if(!creds?.waba_id || !creds?.wa_token) return {error:'Connect the WhatsApp Cloud API in Settings → Channels first: templates are submitted to your WhatsApp account.', status:400};
+    const preset=fv3CustomTemplate(body, {industry:c.industry||s.industry, businessName:c.client_name});
+    if(preset.error) return {error:preset.error, status:400};
+    const rows=await templateRows(env, cid);
+    const cur=rows.find(x=>x.kind===preset.kind);
+    // Same name again: only a rejected / failed one can be fixed and sent again (as name_v2, _v3 …,
+    // because WhatsApp keeps a rejected name). An approved or pending one can't be changed.
+    if(cur && !['REJECTED', 'ERROR'].includes(cur.status)) return {error:`You already have a template called "${cur.label||cur.name}" (${String(cur.status).toLowerCase()}). Pick another name.`, status:409};
+    if(!cur && rows.filter(x=>fv3IsCustomKind(x.kind)).length>=FV3_CUSTOM_MAX) return {error:`You can keep up to ${FV3_CUSTOM_MAX} templates of your own. Delete one you no longer use first.`, status:400};
+    const attempt=cur?(cur.attempt||1)+(cur.status==='REJECTED'?1:0):1;
+    const res=await submitTemplate(env, creds, cid, preset.kind, preset, attempt);
+    const out=await listOut();
+    return res.status==='ERROR'?{...out, error:res.error||'WhatsApp did not accept the template.', status:502}:{...out, ok:true, template:out.list.find(t=>t.kind===preset.kind)||null};
+  }
+  if(path==='/templates/delete' && method==='POST'){
+    const kind=String(body?.kind||'');
+    if(!fv3IsCustomKind(kind)) return {error:'Only templates you wrote can be deleted here.', status:400};
+    const t=(await templateRows(env, cid)).find(x=>x.kind===kind);
+    if(!t) return {error:'Template not found.', status:404};
+    const uses=fv3TemplateUses(t.name, {cfg:s.cfg, steps:await ladderRows(env, cid)});
+    if(uses.length) return {error:'This template is still used for a follow-up step. Pick another template for that step first.', uses, status:409};
+    // Only removed from this list: the template stays in WhatsApp Manager (delete it there if you want).
+    await env.DB.prepare(`DELETE FROM followup_v3_templates WHERE client_id=? AND kind=?`).bind(cid, kind).run();
+    return {...await listOut(), ok:true};
+  }
+  if(path==='/templates/assign' && method==='POST'){
+    const step=Number(body?.step), stage=String(body?.stage||'').trim().slice(0, 60);
+    if(![3, 4, 5, REENGAGE_STEP].includes(step)) return {error:'Pick Day 1, Day 3, Day 7 or Re-engage.', status:400};
+    const clear=!body?.kind;
+    const t=clear?null:(await templateRows(env, cid)).find(x=>x.kind===String(body.kind));
+    if(!clear && !t) return {error:'Template not found.', status:404};
+    if(t && t.status!=='APPROVED') return {error:'WhatsApp has not approved this template yet. You can use it once it is approved.', status:409};
+    let params=[]; try{ params=JSON.parse(t?.params||'[]'); }catch(e){}
+    const own=t?{template_name:t.name, template_language:t.language}:null;
+    const now=new Date().toISOString();
+    if(!stage && step!==REENGAGE_STEP){
+      // Every stage: the ladder's own step row (the same one the Follow-up Engine editor shows).
+      await env.DB.prepare(`INSERT INTO followup_ladder_steps (client_id, step, type, hours, days, message, template_name, template_language, template_category, template_body_vars, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(client_id, step) DO UPDATE SET template_name=excluded.template_name, template_language=excluded.template_language, template_category=excluded.template_category, template_body_vars=excluded.template_body_vars, updated_at=excluded.updated_at`)
+        .bind(cid, step, 'template', TEMPLATE_THRESHOLD[step], null, '', own?.template_name||'', own?.template_language||'en', t?.category||'MARKETING', params.length, now).run();
+    } else {
+      const cfg=s.cfg, seqs={...(cfg.stage_sequences||{})};
+      if(!stage) await fv3SaveSettings(env, cid, {config:{reengage_template:own}});
+      else {
+        const seq={...(seqs[stage]||{})}, key=step===REENGAGE_STEP?'reengage':String(step);
+        if(own) seq[key]=own; else delete seq[key];
+        if(Object.keys(seq).length) seqs[stage]=seq; else delete seqs[stage];
+        if(Object.keys(seqs).length>20 && !cfg.stage_sequences?.[stage]) return {error:'Up to 20 stages can have their own sequence.', status:400};
+        await fv3SaveSettings(env, cid, {config:{stage_sequences:seqs}});
+      }
+    }
+    return {...await listOut(), ok:true, config:(await fv3GetSettings(env, cid)).cfg};
+  }
+  return {error:'Not found', status:404};
 }
 
 // The quote PDF into the lead's chat (Chatwoot → WhatsApp), with a short caption.

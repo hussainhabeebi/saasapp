@@ -19,8 +19,8 @@
     not_enrolled:['—','Not in a follow-up sequence'], capped:['⏸','Taking a break'],
     meeting:['📅','On hold — meeting booked'],
   };
-  const STEP_ICON={sent:'✅', skipped:'⏭', expired:'⌛', not_set:'–', pending_template:'⏳', next:'▶', upcoming:'○'};
-  const STEP_TEXT={sent:'Sent', skipped:'Skipped', expired:'Window closed — skipped', not_set:'Not set up', pending_template:'Template waiting for approval', next:'Next', upcoming:'Upcoming'};
+  const STEP_ICON={sent:'✅', off:'⏻', skipped:'⏭', expired:'⌛', not_set:'–', pending_template:'⏳', next:'▶', upcoming:'○'};
+  const STEP_TEXT={sent:'Sent', off:'Switched off in Settings', skipped:'Skipped', expired:'Window closed — skipped', not_set:'Not set up', pending_template:'Template waiting for approval', next:'Next', upcoming:'Upcoming'};
   function lastSent(d){ return (d.history||[])[0]||null; }
   // One line for tight spaces (chat header).
   function shortText(d){
@@ -41,7 +41,7 @@
     const stepRows=(d.steps||[]).map(s=>{
       const right=s.state==='sent'?`${esc(rel(s.sent_at))}${s.replied_at?' · <b>replied</b>':''}${s.variant&&s.variant!=='A'?` · ${s.variant==='OBJ'?'objection reply':'variant '+esc(s.variant)}`:''}`
         :s.state==='next'&&(d.status==='scheduled'||d.status==='due')?esc(d.status==='due'?'now':rel(s.due_at)):esc(STEP_TEXT[s.state]||'');
-      const dim=s.state==='upcoming'||s.state==='not_set'||s.state==='expired'||s.state==='skipped';
+      const dim=s.state==='upcoming'||s.state==='off'||s.state==='not_set'||s.state==='expired'||s.state==='skipped';
       return `<div style="display:flex;justify-content:space-between;gap:8px;padding:3px 0;${dim?muted:''}" title="${esc(s.sent_at?when(s.sent_at):s.due_at?when(s.due_at):'')}"><span>${STEP_ICON[s.state]||'○'} ${esc(s.label)}</span><span style="text-align:right">${right}</span></div>`;
     }).join('');
     const reHist=(d.history||[]).filter(h=>h.kind==='reengage');
