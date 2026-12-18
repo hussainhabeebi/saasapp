@@ -238,7 +238,8 @@ export function chatsV2SharedKey(v){
 export function chatsV2SharedList(v){ return String(v||'').split(',').map(lc).filter(Boolean); }
 function sharedWithMe(acc, row){ return !!acc?.me&&String(row?.shared_with||'').includes(','+acc.me+','); }
 
-export function chatsV2Stage(v){ return String(v??'').trim().slice(0,60); }
+// A lead with no Stage is a new lead — the CRM (dashboard.html, m.html) shows it as 'new' too.
+export function chatsV2Stage(v){ return String(v??'').trim().slice(0,60)||'new'; }
 
 // NocoDB lead → the conversation columns it owns. Status: NocoDB only knows resolved or not, so a
 // D1-only state (snoozed/pending) survives a reconcile unless NocoDB says resolved.
@@ -583,6 +584,8 @@ export async function chatsV2Reconcile(env, deps, cid){
 // Runs once per client (chat_sync_state.stage_at), in the background of a list call; claimed before
 // it starts so two tabs don't both run it, released again if it fails so the next call retries.
 const STAGE_SYNC_PAGES=50;
+// Bump to run the pass again for every client (stage_at older than this). 2026-12-18: empty Stage → 'new'.
+const STAGE_SYNC_SINCE='2026-12-18T13:00:00.000Z';
 export async function chatsV2StageSync(env, deps, cid){
   const now=new Date().toISOString();
   await env.DB.prepare(`INSERT INTO chat_sync_state (client_id, stage_at) VALUES (?,?) ON CONFLICT(client_id) DO UPDATE SET stage_at=excluded.stage_at`).bind(Number(cid), now).run();
@@ -757,7 +760,7 @@ function filterSql(q, acc){
   if(q.channel==='whatsapp'||q.channel==='instagram'){ sql+=' AND channel=?'; vals.push(q.channel); }
   // Travel inbox category chips: one ServiceCategory, or "__none" for chats with none set.
   if(q.category){ sql+=' AND service_category=?'; vals.push(q.category==='__none'?'':String(q.category).slice(0,80)); }
-  // Stage strip: one lead stage, or "__none" for chats with no stage set.
+  // Stage strip: one lead stage, or "__none" for chats not given a stage yet.
   if(q.stage){ sql+=' AND stage=?'; vals.push(q.stage==='__none'?'':chatsV2Stage(q.stage)); }
   if(q.source){ sql+=' AND created_via=?'; vals.push(String(q.source).toLowerCase().slice(0,20)); }
   // Inbox tabs: one connected channel (WhatsApp number) by its Chatwoot inbox id.
@@ -1228,7 +1231,7 @@ export const INBOXES_WAIT_MS=1500;
 async function ensureSynced(env, deps, cid, ctx){
   const st=await env.DB.prepare('SELECT backfilled_at, reconciled_at, stage_at FROM chat_sync_state WHERE client_id=?').bind(Number(cid)).first().catch(()=>null);
   if(!st?.backfilled_at){ await chatsV2Backfill(env, deps, cid); return; }
-  if(!st.stage_at){ const p=chatsV2StageSync(env, deps, cid).catch(()=>{}); if(ctx?.waitUntil) ctx.waitUntil(p); else await p; }
+  if(!st.stage_at||st.stage_at<STAGE_SYNC_SINCE){ const p=chatsV2StageSync(env, deps, cid).catch(()=>{}); if(ctx?.waitUntil) ctx.waitUntil(p); else await p; }
   if(!st.reconciled_at||Date.now()-Date.parse(st.reconciled_at)>RECONCILE_MS){
     const p=chatsV2Reconcile(env, deps, cid).catch(()=>{});
     if(ctx?.waitUntil) ctx.waitUntil(p); else await p;

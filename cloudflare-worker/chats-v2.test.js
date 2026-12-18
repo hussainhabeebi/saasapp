@@ -371,11 +371,13 @@ describe('list, counts, thread', ()=>{
     assert.equal(c.by_stage.lost.whatsapp, 1);
     assert.equal(chatsV2FieldsFromLead({Stage:'won'}, null).stage, 'won');
     assert.equal('stage' in chatsV2FieldsFromLead({}, null), false);
+    assert.equal(chatsV2FieldsFromLead({Stage:null}, null).stage, 'new'); // no Stage = new, as in the CRM
   });
   test('stage sync copies every chat lead\'s Stage once', async()=>{
-    ncLeads=[{Id:1, Stage:'won'}, {Id:2, Stage:'contacted'}, {Id:999, Stage:'lost'}];
+    ncLeads=[{Id:1, Stage:'won'}, {Id:2, Stage:'contacted'}, {Id:3, Stage:null}, {Id:999, Stage:'lost'}];
     const n=await chatsV2StageSync(env, deps(), CID);
-    assert.equal(n, 2);
+    assert.equal(n, 3);
+    assert.equal(db.prepare('SELECT stage FROM conversations WHERE lead_id=3').get().stage, 'new');
     assert.equal(db.prepare('SELECT stage FROM conversations WHERE lead_id=1').get().stage, 'won');
     assert.equal(db.prepare('SELECT stage FROM conversations WHERE lead_id=2').get().stage, 'contacted');
     assert.ok(db.prepare('SELECT stage_at FROM chat_sync_state WHERE client_id=?').get(CID).stage_at);
