@@ -35,8 +35,8 @@ test('the Flight CRM and its module frames open from the device when the server 
     expect(await page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
     // The CRM asks for the module pages it can open; they are kept too.
     await page.evaluate(() => navigator.serviceWorker.controller.postMessage({ type: 'lv-cache-pages', pages: ['/proposals.html', '/not-a-module.html'] }));
-    await expect.poll(() => page.evaluate(async () => !!(await (await caches.open('lv-shell-v1')).match(location.origin + '/proposals.html')))).toBe(true);
-    expect(await page.evaluate(async () => !!(await (await caches.open('lv-shell-v1')).match(location.origin + '/not-a-module.html')))).toBe(false);
+    await expect.poll(() => page.evaluate(async () => !!(await (await caches.open('lv-shell-v2')).match(location.origin + '/proposals.html')))).toBe(true);
+    expect(await page.evaluate(async () => !!(await (await caches.open('lv-shell-v2')).match(location.origin + '/not-a-module.html')))).toBe(false);
     await page.waitForTimeout(300);
 
     down = true;

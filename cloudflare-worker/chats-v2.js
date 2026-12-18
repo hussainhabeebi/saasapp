@@ -138,6 +138,8 @@ export const CHATS_V2_CONV_COLUMNS=[
   // The lead's pipeline stage (LEADS.Stage: new, contacted, proposal_sent, won, lost…), for the
   // inbox's stage chip, row colour and stage strip. '' = no stage set.
   `ALTER TABLE conversations ADD COLUMN stage TEXT NOT NULL DEFAULT ''`,
+  // When every chat's stage was last copied from LEADS (chatsV2StageSync) — NULL = not yet.
+  `ALTER TABLE chat_sync_state ADD COLUMN stage_at TEXT`,
 ];
 // Indexes on the additive columns above — only valid once those columns exist.
 export const CHATS_V2_COLUMN_INDEXES=[
@@ -574,6 +576,31 @@ export async function chatsV2Reconcile(env, deps, cid){
   for(let i=0;i<stmts.length;i+=50) await env.DB.batch(stmts.slice(i, i+50));
   if(changedIds.length&&deps.broadcast) await deps.broadcast(env, cid, {type:'conv', lead_ids:changedIds});
   return changedIds.length;
+}
+
+// One pass over every chat lead's Stage (Id + Stage only, 200 a page): reconcile only looks at the
+// 500 most recently active leads, so an account's older chats would otherwise never show a stage.
+// Runs once per client (chat_sync_state.stage_at), in the background of a list call; claimed before
+// it starts so two tabs don't both run it, released again if it fails so the next call retries.
+const STAGE_SYNC_PAGES=50;
+export async function chatsV2StageSync(env, deps, cid){
+  const now=new Date().toISOString();
+  await env.DB.prepare(`INSERT INTO chat_sync_state (client_id, stage_at) VALUES (?,?) ON CONFLICT(client_id) DO UPDATE SET stage_at=excluded.stage_at`).bind(Number(cid), now).run();
+  let changed=0;
+  try{
+    for(let page=0;page<STAGE_SYNC_PAGES;page++){
+      const {list, more}=await ncList(env, deps, `(ClientId,eq,${cid})~and(LastMsgAt,notblank)`, {fields:'Id,Stage', limit:200, offset:page*200});
+      const stmts=list.filter(l=>Number(l?.Id)).map(l=>{ const st=chatsV2Stage(l.Stage);
+        return env.DB.prepare(`UPDATE conversations SET stage=?, updated_at=? WHERE lead_id=? AND client_id=? AND stage<>?`).bind(st, now, Number(l.Id), Number(cid), st); });
+      for(let i=0;i<stmts.length;i+=50) for(const r of await env.DB.batch(stmts.slice(i, i+50))) changed+=Number(r?.meta?.changes)||0;
+      if(!more) break;
+    }
+  }catch(e){
+    await env.DB.prepare(`UPDATE chat_sync_state SET stage_at=NULL WHERE client_id=?`).bind(Number(cid)).run().catch(()=>{});
+    throw e;
+  }
+  if(changed&&deps.broadcast) await deps.broadcast(env, cid, {type:'conv', lead_ids:[]}).catch(()=>{});
+  return changed;
 }
 
 async function rowsByIds(env, ids){
@@ -1199,8 +1226,9 @@ export function chatsV2TranscriptHtml(row, msgs, business){
 export const INBOXES_WAIT_MS=1500;
 
 async function ensureSynced(env, deps, cid, ctx){
-  const st=await env.DB.prepare('SELECT backfilled_at, reconciled_at FROM chat_sync_state WHERE client_id=?').bind(Number(cid)).first().catch(()=>null);
+  const st=await env.DB.prepare('SELECT backfilled_at, reconciled_at, stage_at FROM chat_sync_state WHERE client_id=?').bind(Number(cid)).first().catch(()=>null);
   if(!st?.backfilled_at){ await chatsV2Backfill(env, deps, cid); return; }
+  if(!st.stage_at){ const p=chatsV2StageSync(env, deps, cid).catch(()=>{}); if(ctx?.waitUntil) ctx.waitUntil(p); else await p; }
   if(!st.reconciled_at||Date.now()-Date.parse(st.reconciled_at)>RECONCILE_MS){
     const p=chatsV2Reconcile(env, deps, cid).catch(()=>{});
     if(ctx?.waitUntil) ctx.waitUntil(p); else await p;
