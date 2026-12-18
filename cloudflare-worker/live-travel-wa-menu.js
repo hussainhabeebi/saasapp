@@ -420,6 +420,25 @@ export function ltVisaContextLine(r){
     lines(r.required_documents).length?`documents: ${lines(r.required_documents).slice(0,8).join(', ')}`:'',r.notes?String(r.notes).replace(/\s+/g,' ').slice(0,200):''];
   return parts.filter(Boolean).join(' — ').slice(0,700);
 }
+// Visit Visa / Visa Change: a visa record is a "Visa Change" service when its category, country,
+// type or entry type says so ("Visa Change by Bus", "Visit Visa Change By Flight", "A2A",
+// "inside change"); every other visa is a Visit Visa.
+export const LT_VISA_KINDS={
+  visit:{title:'Visit Visa',emoji:'🛂',noun:'visit visa',many:'visit visas'},
+  change:{title:'Visa Change',emoji:'🔄',noun:'visa change option',many:'visa change options'},
+};
+const VISA_CHANGE_RE=/\b(?:visa\s*change|change\s*(?:of\s*)?(?:visa|status)|status\s*change|change\s*(?:by|via|through)\s*(?:bus|flight|air|road)|a2a|airport\s*to\s*airport|inside\s*(?:country\s*)?change|exit\s*(?:by|via)\s*(?:bus|flight|air|road))\b/i;
+export function ltVisaKind(r){
+  const hay=[r?.visa_category,r?.category,r?.visa_country,r?.visa_type,r?.entry_type,r?.name,r?.title].filter(Boolean).join(' ');
+  return VISA_CHANGE_RE.test(hay)?'change':'visit';
+}
+// A typed message naming one of the two: "visa change price" → 'change', "visit visa" → 'visit'.
+export function ltVisaKindAsk(text){
+  const t=String(text||'');
+  if(VISA_CHANGE_RE.test(t))return 'change';
+  if(/\bvisit(?:ing)?\s*visas?\b/i.test(t))return 'visit';
+  return '';
+}
 const CLOSED=/^(?:inactive|sold[_ -]?out|closed|expired|cancelled|canceled|full|unavailable|hidden|draft)$/i;
 
 // Raw Travel Portal records → menu rows {id,title,description,detail}. Only what a customer can
@@ -516,7 +535,7 @@ export function ltPortalRows(source,records,{today=new Date().toISOString().slic
     }
     if(row){
       const media=ltCatalogueMedia(r,row.title);
-      rows.push({id,title:clip(row.title,60),description:clip(row.description,72),detail:row.detail,...(row.region!==undefined?{region:row.region}:{}),...(media.length?{media}:{}),terms:ltCatalogueTerms(source,r,row.title),
+      rows.push({id,title:clip(row.title,60),description:clip(row.description,72),detail:row.detail,...(source==='visas'?{kind:ltVisaKind(r)}:{}),...(row.region!==undefined?{region:row.region}:{}),...(media.length?{media}:{}),terms:ltCatalogueTerms(source,r,row.title),
         ...(source==='packages'&&r.keywords?{keywords:String(r.keywords).split(/[,;\n]/).map(x=>x.replace(/\s+/g,' ').trim()).filter(Boolean)}:{})});
     }
   }
@@ -532,7 +551,9 @@ export function ltPortalRows(source,records,{today=new Date().toISOString().slic
 // Answered with the Visa Catalogue — the same rows the menu's 🛂 Visa Services lists — so a
 // customer who types gets exactly what a customer who taps gets.
 const VISA_ASK_RE=/\b(?:visas?|vısa|e-?visa)\b|വിസ|ویزا|تأشيرة|वीज़ा|वीसा/i;
-const VISA_STOP=new Set(['visa','visas','evisa','visit','visiting','tourist','tourism','price','prices','rate','rates','cost','fee','fees','charge','charges','how','much','what','which','the','for','and','with','need','needed','want','looking','details','detail','info','information','available','availability','please','pls','plz','can','you','get','give','send','tell','about','any','have','there','single','multiple','multi','entry','entries','days','day','month','months','year','new','apply','processing','time','required','documents','docs','from','to','in','is','are','do','does','my','me','i','a','an','of','on','it','its','we','our','your','kitna','ethra','evide','undo','und','venam','details?']);
+const VISA_STOP=new Set(['visa','visas','evisa','visit','visiting','tourist','tourism','price','prices','rate','rates','cost','fee','fees','charge','charges','how','much','what','which','the','for','and','with','need','needed','want','looking','details','detail','info','information','available','availability','please','pls','plz','can','you','get','give','send','tell','about','any','have','there','single','multiple','multi','entry','entries','days','day','month','months','year','new','apply','processing','time','required','documents','docs','from','to','in','is','are','do','does','my','me','i','a','an','of','on','it','its','we','our','your','kitna','ethra','evide','undo','und','venam','details?',
+  // Visa Change words pick the kind (ltVisaKindAsk), not a visa by name.
+  'change','changes','changing','bus','flight','air','road','status','inside','exit','airport','via','by','a2a','option','options','service','services']);
 // Countries and cities customers ask visas for. A typed word only counts as "the visa they want"
 // when it names a catalogue visa or one of these places: "I need visa for my mother in law" is a
 // general visa question (every visa), never an unlisted "mother" / "law" visa.
@@ -555,6 +576,7 @@ const VISA_PLACE_WORDS=new Set(VISA_PLACES.flatMap(p=>p.toLowerCase().split(/\s+
 export function ltVisaAsk(text){
   const t=String(text||'').trim();
   if(!t||t.length>120)return false;
+  if(VISA_CHANGE_RE.test(t)&&/\bvisas?\b|\ba2a\b/i.test(t))return true; // "visa change by flight" is a visa service
   if(/\b(?:tickets?|flights?|fares?|air\s*fare)\b/i.test(t))return false; // "visa with ticket" → the flight search
   return VISA_ASK_RE.test(t);
 }
