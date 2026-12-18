@@ -406,3 +406,65 @@ test('Airindia: the menu shows the agency\'s WhatsApp Menu rows (Travel Settings
     assert.equal(r.turn.text,'Sure 👍 Our staff will call you shortly 📞');
   }finally{ globalThis.fetch=realFetch; }
 });
+
+test('Airindia: the menu splits visas into 🛂 Visit Visa and 🔄 Visa Change; each lists only its own', async()=>{
+  const { engineHandleAirIndia } = await import('./worker.js');
+  const DB=new D1Database(),env={DB,SESSION_SIGNING_KEY:'integration-secret',NOCODB_BASE:'https://nc.test',NOCODB_TOKEN:'nc',GEMINI_API_KEY:'k',AIRINDIA_FLOW_DELAY_MS:5,AIRINDIA_MEDIA_GAP_MS:0},session=await token(env.SESSION_SIGNING_KEY);
+  DB.db.exec(`CREATE TABLE attest_services (id INTEGER PRIMARY KEY, client_id INTEGER, name TEXT, service_type TEXT, country TEXT, fee REAL, currency TEXT, turnaround_time TEXT, required_docs TEXT, status TEXT)`);
+  const visas=[{Id:41,client_id:'7',visa_country:'DUBAI',visa_type:'single_entry',duration:'30_days',adult_price:350,currency:'AED',entry_type:'VISIT VISA',status:'active'},
+    {Id:42,client_id:'7',visa_country:'DUBAI',visa_type:'single_entry',duration:'60_days',adult_price:460,currency:'AED',entry_type:'VISIT VISA',status:'active'},
+    {Id:43,client_id:'7',visa_country:'SALAM AIR SHARJAH',visa_type:'single_entry',duration:'30_days',adult_price:1550,currency:'AED',entry_type:'Visit Visa Change By Flight',status:'active'},
+    {Id:44,client_id:'7',visa_country:'Visa Change by Bus',visa_type:'single_entry',duration:'30_days',adult_price:900,currency:'AED',status:'active'}];
+  const realFetch=globalThis.fetch,meta=[],sent=[];
+  globalThis.fetch=async(url,opts={})=>{
+    const u=String(url);
+    if(u.startsWith('https://nc.test/api/v2/tables/tvi/'))return Response.json({list:visas});
+    if(u.startsWith('https://nc.test/api/v2/tables/'))return Response.json({list:[]});
+    if(u.startsWith('https://graph.facebook.com/')){meta.push(JSON.parse(opts.body));return new Response('{}');}
+    if(u.startsWith('https://cw.test/')){const b=opts.body;sent.push(b?.entries?JSON.stringify([...b.entries()].map(([k,v])=>[k,String(v)])):String(b||''));return new Response('{"id":1}');}
+    return new Response('{}',{status:404});
+  };
+  try{
+    const call=(path,method,body)=>worker.fetch(new Request(`https://worker.test${path}`,{method,headers:{Authorization:`Bearer ${session}`,'Content-Type':'application/json'},body:body&&JSON.stringify(body)}),env,{}).then(r=>r.json());
+    const c={Id:7,industry:'travel',client_name:'Tripcod',language:'en',lt_chat_style:'airindia',lt_airindia_office_hours:false,ta_table_ids:JSON.stringify({visas:'tvi'}),
+      chatwoot_base:'https://cw.test',chatwoot_account_id:'1',chatwoot_token:'cw',wa_phone_id:'PHONE',wa_token:'TOKEN'};
+    const cur=await call('/live-travel/whatsapp-menu','GET');
+    await call('/live-travel/whatsapp-menu','PUT',{menu:{...cur.menu,enabled:true}});
+    const phone='+919778600009',state={convId:'91',stage:'new'};
+
+    // The menu: two rows in place of 🛂 Visa Services.
+    let r=await engineHandleAirIndia(env,c,7,state,phone,'','menu','text');
+    await r.turn.deliver();
+    const rows=meta.at(-1).interactive.action.sections.flatMap(sec=>sec.rows);
+    const visa=rows.filter(x=>x.id.startsWith('TMENU:visas'));
+    assert.deepEqual(visa.map(x=>[x.id,x.title,x.description]),[['TMENU:visas~visit','🛂 Visit Visa','2 options'],['TMENU:visas~change','🔄 Visa Change','2 options']]);
+
+    // 🛂 Visit Visa → only the visit visas.
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','TMENU:visas~visit','text');
+    assert.equal(r.turn.text,'🛂 We have 2 visit visas 👇\nTap *View list* for details.');
+    await r.turn.deliver();
+    let list=meta.at(-1).interactive.action.sections[0];
+    assert.equal(list.title,'Visit Visa');
+    assert.deepEqual(list.rows.map(x=>x.id),['TPORTAL:visas:41','TPORTAL:visas:42']);
+
+    // 🔄 Visa Change → only the visa change services (by flight, by bus).
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','TMENU:visas~change','text');
+    assert.equal(r.turn.text,'🔄 We have 2 visa change options 👇\nTap *View list* for details.');
+    await r.turn.deliver();
+    list=meta.at(-1).interactive.action.sections[0];
+    assert.equal(list.title,'Visa Change');
+    assert.deepEqual(list.rows.map(x=>x.id),['TPORTAL:visas:43','TPORTAL:visas:44']);
+
+    // The single Visa Services row (an older menu message) → which of the two.
+    r=await engineHandleAirIndia(env,c,7,state,phone,'','TMENU:visas','text');
+    assert.equal(r.turn.text,'Which visa service do you need? 👇');
+    const m0=meta.length,s0=sent.length;
+    await r.turn.deliver();
+    const btns=JSON.stringify([...meta.slice(m0),...sent.slice(s0)]);
+    assert.match(btns,/TMENU:visas~visit/);assert.match(btns,/TMENU:visas~change/);
+
+    // Typed: "visa change by flight price" → the visa change options, not the flight search.
+    r=await engineHandleAirIndia(env,c,7,{convId:'92',stage:'new'},'+919778600010','','visa change by flight price','text');
+    assert.match(r.turn.text,/^🔄 We have 2 visa change options/);
+  }finally{ globalThis.fetch=realFetch; }
+});
