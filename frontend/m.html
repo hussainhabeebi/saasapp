@@ -876,11 +876,14 @@ function stageOf(v){
  if(!color){let h=0;for(const ch of lk)h=(h*31+ch.charCodeAt(0))>>>0;color=ST_HASH[h%ST_HASH.length]}
  const n=parseInt(color.slice(1),16);return {label,vars:`--st:${color};--st-rgb:${n>>16&255},${n>>8&255},${n&255}`};
 }
+// Travel accounts: the 📌 Status Board status the Worker puts on each row (board_stage*).
+const BOARD_GRP={gray:'#64748B',blue:'#0284C7',amber:'#D97706',green:'#047857',red:'#DC2626'};
+function boardOf(r){if(!r?.board_stage)return null;const c=r.board_stage==='new'?'#16A34A':(BOARD_GRP[r.board_stage_grp]||BOARD_GRP.gray),n=parseInt(c.slice(1),16);return {label:r.board_stage_label||r.board_stage,vars:`--st:${c};--st-rgb:${n>>16&255},${n>>8&255},${n&255}`}}
 function paintRecent(rows){
  const el=$('recent');
  if(!rows)return;
  if(!rows.length){el.innerHTML='<div class="empty">No chats yet.</div>';return}
- el.innerHTML=rows.map(r=>{const name=r.name||r.phone||'Unknown',un=Number(r.unread_count)||0,tg=String(r.labels||'').split(',').map(x=>x.trim()).filter(Boolean),sg=stageOf(r.stage)||(tg[0]?stageOf(tg[0]):null),sl=stageOf(r.stage)?sg.label:(tg[0]||'');return `<button class="row${un?' unread':''}${sg?' stg':''}"${sg?` style="${sg.vars}"`:''} data-id="${esc(r.lead_id)}" data-ch="${esc(r.channel||'whatsapp')}"><span class="av" style="${avStyle(name)}">${esc((name.trim()[0]||'?').toUpperCase())}</span><span class="info"><span class="r1"><span class="nm">${esc(name)}</span><span class="tm">${esc(fmtTime(r.last_message_at))}</span></span><span class="r2"><span class="pv">${r.last_message_dir==='out'?tickHtml(r.last_message_status)+' ':''}${esc(r.last_message_preview||'')}</span>${sg?`<span class="stc">${esc(sl)}</span>`:''}${un?`<span class="bdg">${un>99?'99+':un}</span>`:''}</span></span></button>`}).join('');
+ el.innerHTML=rows.map(r=>{const name=r.name||r.phone||'Unknown',un=Number(r.unread_count)||0,tg=String(r.labels||'').split(',').map(x=>x.trim()).filter(Boolean),st0=boardOf(r)||stageOf(r.stage),sg=st0||(tg[0]?stageOf(tg[0]):null),sl=st0?st0.label:(tg[0]||'');return `<button class="row${un?' unread':''}${sg?' stg':''}"${sg?` style="${sg.vars}"`:''} data-id="${esc(r.lead_id)}" data-ch="${esc(r.channel||'whatsapp')}"><span class="av" style="${avStyle(name)}">${esc((name.trim()[0]||'?').toUpperCase())}</span><span class="info"><span class="r1"><span class="nm">${esc(name)}</span><span class="tm">${esc(fmtTime(r.last_message_at))}</span></span><span class="r2"><span class="pv">${r.last_message_dir==='out'?tickHtml(r.last_message_status)+' ':''}${esc(r.last_message_preview||'')}</span>${sg?`<span class="stc">${esc(sl)}</span>`:''}${un?`<span class="bdg">${un>99?'99+':un}</span>`:''}</span></span></button>`}).join('');
 }
 $('recent').addEventListener('click',e=>{const b=e.target.closest('.row');if(b)openChats({leadId:b.dataset.id,channel:b.dataset.ch==='instagram'?'instagram':'whatsapp'})});
 function paintHello(name,biz){

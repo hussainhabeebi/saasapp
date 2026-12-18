@@ -559,7 +559,7 @@ const ROW=76;
 let customView=null,labelFilter=[],picked=new Set(),viewers={},notifyOn=false,typingSentAt=0,viewingTimer=null;
 try{notifyOn=localStorage.getItem('lv_chats_notify')==='1'}catch{}
 const lc=s=>String(s||'').trim().toLowerCase();
-function rowToLead(r){return {Id:r.lead_id,Name:r.name,Phone:r.phone,Channel:r.channel,Owner:r.assignee_email,Handover:r.handover,HandoverBy:r.handover_by,ConvResolved:r.status==='resolved'?'Yes':'No',Pinned:r.pinned?'Yes':'No',Tags:r.labels,LastMsgAt:r.last_message_at,LastCustomerMsgAt:r.last_customer_at||'',ConversationID:r.conv_id,InboxId:r.inbox_id,ServiceCategory:r.service_category||'',SharedWith:r.shared_with||'',Stage:r.stage||'',_v2:r}}
+function rowToLead(r){return {Id:r.lead_id,Name:r.name,Phone:r.phone,Channel:r.channel,Owner:r.assignee_email,Handover:r.handover,HandoverBy:r.handover_by,ConvResolved:r.status==='resolved'?'Yes':'No',Pinned:r.pinned?'Yes':'No',Tags:r.labels,LastMsgAt:r.last_message_at,LastCustomerMsgAt:r.last_customer_at||'',ConversationID:r.conv_id,InboxId:r.inbox_id,ServiceCategory:r.service_category||'',SharedWith:r.shared_with||'',Stage:r.stage||'',TravelStatus:r.travel_status||'',_v2:r}}
 function mergeRows(rows){
  for(const r of rows||[]){
   const fresh=rowToLead(r),i=leads.findIndex(l=>String(l.Id)===String(r.lead_id));
@@ -576,7 +576,7 @@ function v2Match(l){
  if(labelFilter.length&&!labelFilter.some(x=>String(r.labels_key||'').includes(','+lc(x)+',')))return false;
  if(catFilter&&String(r.service_category||'')!==(catFilter==='__none'?'':catFilter))return false;
  if(srcFilter&&String(r.created_via||'')!==srcFilter)return false;
- if(stageFilter&&stageKey(r.stage)!==(stageFilter==='__none'?'':stageFilter))return false;
+ if(stageFilter&&stageKey(rowStage(l))!==(stageFilter==='__none'?'':stageFilter))return false;
  if(inboxFilter&&String(r.inbox_id||'')!==inboxFilter)return false;
  if(assigneeFilter&&lc(r.assignee_email)!==(assigneeFilter==='__none'?'':assigneeFilter))return false;
  const done=['resolved','snoozed'].includes(r.status);
@@ -609,7 +609,7 @@ async function loadCounts(){try{counts2=await apiJson(WORKER+'/chats/v2/counts')
 async function loadBootstrap(){
  const snapKey=`lv_chats_boot_${clientId}`;let cached=null;try{cached=JSON.parse(localStorage.getItem(snapKey)||'null')}catch{}
  const d=await apiJson(WORKER+'/chats/v2/bootstrap'+(cached?.version?`?v=${encodeURIComponent(cached.version)}`:''));
- boot2=d.unchanged&&cached?cached:d;if(!d.unchanged)lsSet(snapKey,JSON.stringify(d))
+ boot2=d.unchanged&&cached?cached:d;stageCache={};if(!d.unchanged)lsSet(snapKey,JSON.stringify(d))
 }
 // The bootstrap kept on this device for the same person: used at once so the list doesn't wait for the
 // server's bootstrap (which also asks Chatwoot for the inboxes); the fresh one replaces it when it lands.
@@ -1112,19 +1112,34 @@ function stagePipeline(){
  if(Object.keys(map).length||clientRecord?.Id)stagePipe={map,order};
  return {map,order};
 }
-function stageInfo(v){
+// Travel accounts: the stage is the 📌 Status Board status (server: chatsV2Board) — the board's own
+// labels, colour groups and order, from the bootstrap (board_stages) or the row itself.
+const BOARD_GRP={gray:'#64748B',blue:'#0284C7',amber:'#D97706',green:'#047857',red:'#DC2626'};
+const boardOn=()=>Array.isArray(boot2?.board_stages);
+// The stage a row shows: its board status (travel), else the lead's Stage.
+function rowStage(l){return l?._v2?.board_stage||(boardOn()?'':l?.Stage)||''}
+// asTag: a tag chip — coloured by meaning, never looked up in the Status Board's list.
+function stageInfo(v,hint,asTag){
  const k=stageKey(v);if(!k)return null;
- if(stageCache[k])return stageCache[k];
- const p=stagePipeline(),lk=k.toLowerCase();
- const label=p.map[k]||STAGE_NAMES[lk]||k.replace(/[_-]+/g,' ').replace(/\s+/g,' ').replace(/\b[a-z]/g,c=>c.toUpperCase());
+ const board=!asTag&&(boardOn()||!!hint?.board_stage_grp);
+ const ck=(asTag?'t:':board?'b:':'s:')+k;if(stageCache[ck])return stageCache[ck];
+ if(board){
+  const list=boot2?.board_stages||[],i=list.findIndex(x=>x.key===k),b=list[i]||{};
+  const grp=b.grp||hint?.board_stage_grp||'gray',color=k==='new'?'#16A34A':(BOARD_GRP[grp]||BOARD_GRP.gray);
+  const n=parseInt(color.slice(1),16);
+  const out={key:k,label:b.label||hint?.board_stage_label||k.replace(/[_-]+/g,' ').replace(/\b[a-z]/g,c=>c.toUpperCase()),icon:b.icon||'',color,rgb:`${n>>16&255},${n>>8&255},${n&255}`,rank:i>=0?i:99};
+  return list.length?(stageCache[ck]=out):out;
+ }
+ const p=asTag?{map:{},order:[]}:stagePipeline(),lk=k.toLowerCase();
+ const label=asTag?k:p.map[k]||STAGE_NAMES[lk]||k.replace(/[_-]+/g,' ').replace(/\s+/g,' ').replace(/\b[a-z]/g,c=>c.toUpperCase());
  let color='',rank=60;for(const [re,c,r] of STAGE_TONES)if(re.test(lk)){color=c;rank=r;break}
  if(!color){let h=0;for(const ch of lk)h=(h*31+ch.charCodeAt(0))>>>0;color=STAGE_HASH[h%STAGE_HASH.length]}
  const pi=p.order.indexOf(k);if(pi>=0&&rank>0&&rank<80)rank=1+pi;
  const n=parseInt(color.slice(1),16),rgb=`${n>>16&255},${n>>8&255},${n&255}`;
- return stageCache[k]={key:k,label,color,rgb,rank};
+ return stageCache[ck]={key:k,label,color,rgb,rank};
 }
 const stageVars=i=>`--st:${i.color};--st-rgb:${i.rgb}`;
-function stageChipHtml(l){const i=stageInfo(l.Stage);return i?`<span class="lbl stg" style="${stageVars(i)}" title="Lead stage: ${esc(i.label)}">${esc(i.label)}</span>`:''}
+function stageChipHtml(l){const i=stageInfo(rowStage(l),l._v2);return i?`<span class="lbl stg" style="${stageVars(i)}" title="Lead stage: ${esc(i.label)}">${esc(i.label)}</span>`:''}
 function renderStageRow(base){
  const el=$('stageRow');if(!el)return;
  let by={};
@@ -1136,7 +1151,7 @@ function renderStageRow(base){
  keys.sort((a,b)=>stageInfo(a).rank-stageInfo(b).rank||(by[b]||0)-(by[a]||0)||stageInfo(a).label.localeCompare(stageInfo(b).label));
  const total=Object.values(by).reduce((a,b)=>a+b,0);
  el.classList.remove('hidden');
- el.innerHTML=`<button class="stp ${stageFilter?'':'active'}" onclick="setStage('')">All stages<span class="n">${total}</span></button>`+keys.map(k=>{const i=stageInfo(k);return `<button class="stp ${stageFilter===k?'active':''}" style="${stageVars(i)}" onclick="setStage('${esc(k).replace(/'/g,"\\'")}')"><i></i>${esc(i.label)}<span class="n">${by[k]||0}</span></button>`}).join('')+(by['']?`<button class="stp ${stageFilter==='__none'?'active':''}" onclick="setStage('__none')">No stage<span class="n">${by['']}</span></button>`:'');
+ el.innerHTML=`<button class="stp ${stageFilter?'':'active'}" onclick="setStage('')">All stages<span class="n">${total}</span></button>`+keys.map(k=>{const i=stageInfo(k);return `<button class="stp ${stageFilter===k?'active':''}" style="${stageVars(i)}" onclick="setStage('${esc(k).replace(/'/g,"\\'")}')"><i></i>${i.icon?esc(i.icon)+' ':''}${esc(i.label)}<span class="n">${by[k]||0}</span></button>`}).join('')+(by['']?`<button class="stp ${stageFilter==='__none'?'active':''}" onclick="setStage('__none')">No stage<span class="n">${by['']}</span></button>`:'');
 }
 function rowHtml(l,i){
  const r=l._v2,active=current&&String(current.Id)===String(l.Id),draft=active?'':getDraft(l.Id);
@@ -1148,8 +1163,8 @@ function rowHtml(l,i){
  else if(out)p=`${r?.last_sender==='bot'?'<span class="checks">🤖</span>':''}${tickHtml(r?.last_message_status)} `+p;
  const labels=String(l.Tags||'').split(',').map(x=>x.trim()).filter(Boolean);
  // Row colour: the lead's Stage, else its first tag (accounts that keep their stages as tags).
- const sti=stageInfo(l.Stage)||(labels[0]?stageInfo(labels[0]):null);
- const row3=(stageChipHtml(l)+(window.lvRowChip?window.lvRowChip(l):'')+tiChipHtml(l)+wnChip(l)+labels.slice(0,2).map(x=>{const ti=stageInfo(x);return `<span class="lbl tagc" style="${stageVars(ti)}">${esc(x)}</span>`}).join('')+(labels.length>2?`<span class="lbl more">+${labels.length-2}</span>`:'')+(r?.priority>=3?`<i class="prio p${r.priority}" title="${r.priority>=4?'Urgent':'High'} priority"></i>`:'')+(sharedList(l).length?`<span class="lbl" title="Shared with ${esc(sharedList(l).map(agentName).join(', '))}">👥 ${sharedList(l).length}</span>`:''));
+ const sti=stageInfo(rowStage(l),l._v2)||(labels[0]?stageInfo(labels[0],null,true):null);
+ const row3=(stageChipHtml(l)+(window.lvRowChip?window.lvRowChip(l):'')+tiChipHtml(l)+wnChip(l)+labels.slice(0,2).map(x=>{const ti=stageInfo(x,null,true);return `<span class="lbl tagc" style="${stageVars(ti)}">${esc(x)}</span>`}).join('')+(labels.length>2?`<span class="lbl more">+${labels.length-2}</span>`:'')+(r?.priority>=3?`<i class="prio p${r.priority}" title="${r.priority>=4?'Urgent':'High'} priority"></i>`:'')+(sharedList(l).length?`<span class="lbl" title="Shared with ${esc(sharedList(l).map(agentName).join(', '))}">👥 ${sharedList(l).length}</span>`:''));
  const owner=String(l.Owner||'').trim();
  const pk=picked.has(String(l.Id));
  return `<div class="contact ${u?'unread':''} ${active?'active':''} ${pk?'picked':''}${sti?' stg':''}" style="top:${i*ROW}px${sti?';'+stageVars(sti):''}" data-id="${esc(l.Id)}" onclick="rowClick(event,'${esc(l.Id)}')" onmouseenter="hoverPrefetch('${esc(l.Id)}')" onmouseleave="hoverPrefetch(null)"><div class="avatar-wrap"><div class="avatar">${tiAvatarHtml(l)}</div>${channel==='all'&&r?`<span class="ch-badge" title="${isIg(l)?'Instagram':'WhatsApp'}">${isIg(l)?'📸':'💬'}</span>`:''}${V2?`<span class="ck" title="Select" onclick="event.stopPropagation();togglePick('${esc(l.Id)}')">${pk?'✓':'☐'}</span>`:''}${human?'<i class="handover"></i>':''}</div><div class="info"><div class="row1"><div class="name">${esc(who(l)||'Unknown')}</div><span class="hnd" title="${human?'A person is handling this chat':'The bot is handling this chat'}">${human?'👤':'🤖'}</span><div class="time">${esc(ago(l.LastMsgAt||l.Date))}</div></div><div class="row2">${l.Pinned==='Yes'?'<span class="pin">📌</span>':''}<div class="preview">${p}</div>${waitBadge(r)}${owner?`<span class="asg" title="Assigned to ${esc(agentName(owner))}">${esc(agentInitials(owner))}</span>`:''}${u?`<span class="badge">${r?Math.min(r.unread_count,99):1}</span>`:''}</div>${row3?`<div class="row3">${row3}</div>`:''}</div></div>`;
