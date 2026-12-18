@@ -564,6 +564,37 @@ describe('sync and routes', ()=>{
     const data=await (await chatsV2HandleRoute(req, env, d, new URL(req.url), ctx)).json();
     assert.deepEqual(data.messages.map(m=>m.content), ['first ever']);
   });
+  test('a list call fills in the stage of the chats it returns', async()=>{
+    await insertMsg(51, {role:'user', content:'hi', ts:T('10:00')});
+    await insertMsg(52, {role:'user', content:'hi', ts:T('10:01')});
+    db.prepare(`UPDATE conversations SET synced=1`).run();
+    db.prepare(`INSERT INTO chat_sync_state (client_id, backfilled_at, reconciled_at, stage_ver) VALUES (?,?,?,'3') ON CONFLICT(client_id) DO UPDATE SET backfilled_at=excluded.backfilled_at, reconciled_at=excluded.reconciled_at, stage_ver='3', stage_offset=NULL`).run(CID, T('10:00'), new Date().toISOString());
+    ncLeads=[{Id:51, Stage:'proposal_sent', TravelStatus:'quote_sent'}, {Id:52, Stage:null}];
+    const list=async(client=CLIENT)=>{ const req=new Request('https://w/chats/v2/list?view=all', {headers:{Authorization:'Bearer owner'}}); return (await (await chatsV2HandleRoute(req, env, deps(client), new URL(req.url))).json()).rows; };
+    const rows=await list();
+    const by=id=>rows.find(r=>r.lead_id===id);
+    assert.equal(by(51).stage, 'proposal_sent');
+    assert.equal(by(52).stage, 'new');
+    assert.equal(db.prepare('SELECT stage FROM conversations WHERE lead_id=52').get().stage, 'new');
+    // Travel account: the board status rides on each row.
+    db.prepare(`UPDATE conversations SET stage='' WHERE lead_id=51`).run();
+    const trows=await list({...CLIENT, industry:'travel'});
+    const t51=trows.find(r=>r.lead_id===51);
+    assert.deepEqual([t51.travel_status, t51.board_stage, t51.board_stage_label], ['quote_sent', 'quote_sent', 'Quote sent']);
+  });
+  test('the stage pass runs in resumable steps', async()=>{
+    const page=n=>Array.from({length:100}, (_, i)=>({Id:1000+n*100+i, Stage:'won'}));
+    let calls=0;
+    const d={...deps(), ncFetch:async(env, path)=>{ const off=Number(new URL('https://x/'+path).searchParams.get('offset')); calls++;
+      return new Response(JSON.stringify({list:off<500?page(off/100):[], pageInfo:{isLastPage:off>=400}})); }};
+    await chatsV2StageSync(env, d, CID);
+    assert.equal(db.prepare('SELECT stage_offset FROM chat_sync_state WHERE client_id=?').get(CID).stage_offset, 200);
+    await chatsV2StageSync(env, d, CID); await chatsV2StageSync(env, d, CID);
+    const st=db.prepare('SELECT stage_offset, stage_ver, stage_at FROM chat_sync_state WHERE client_id=?').get(CID);
+    assert.equal(st.stage_offset, null); assert.equal(st.stage_ver, '3'); assert.ok(st.stage_at);
+    assert.equal(calls, 5);
+    assert.equal(await chatsV2StageSync(env, d, CID), 0); assert.equal(calls, 5); // finished: no more NocoDB calls
+  });
   test('routes: auth, bootstrap version, list, thread scoping, canned', async()=>{
     ncLeads=[];
     const call=async(path, {method='GET', who='owner', body}={})=>{
