@@ -1012,6 +1012,11 @@ input:focus,select:focus,textarea:focus{box-shadow:0 0 0 3px rgba(14,124,90,.1)}
             <span id="fv3SaveMsg" style="font-size:12.5px"></span>
           </div>
         </details>
+        <!-- My templates (followup-v3.js fv3TemplatesRoute): write a template, submit it to WhatsApp, use it for a step. -->
+        <details style="margin-top:14px" id="fv3TplWrap" ontoggle="if(this.open) fv3TplLoad()">
+          <summary style="cursor:pointer;font-weight:700;font-size:13.5px">📝 My templates</summary>
+          <div id="fv3Templates" style="margin-top:12px"></div>
+        </details>
       </div>
     </div>
       <div class="card" id="fuQuietCard">
@@ -2319,23 +2324,27 @@ function renderFuTimeline(){
   if(on && fv3LastReport) fv3LastReport.steps.forEach(s=>{ rate[s.step]={rate:s.reply_rate, sent:s.sent}; });
   else (fuClassicRows||[]).forEach(r=>{ const x=rate[r.step]||(rate[r.step]={sent:0, replied:0}); x.sent+=r.sent; x.replied=(x.replied||0)+r.replied; x.rate=x.sent?Math.round(x.replied/x.sent*100):0; });
   const byStep={}; (fuLadderSteps||[]).forEach(s=>{ byStep[s.step]=s; });
+  // Settings → Stages & steps: a step switched off for every stage.
+  const stepOff=n=>on && (fv3State.config?.steps_off||[]).map(Number).includes(n);
   const nodes=[1,2,3,4,5].map(n=>{
     const s=byStep[n]||{}, session=n<=2;
     const when=session?`After ${s.hours||(n===1?1:6)}h`:(n===3?'Day 1':n===4?'Day 3':'Day 7');
     let state, warn=false;
-    if(session){ const ok=String(s.message||'').trim()||s.ai_mode; state=ok?`✅ Ready${s.message_b?' · A/B':''}${s.ai_mode?' · AI-written':''}`:'⚠️ No message yet'; warn=!ok; }
+    if(stepOff(n)) state='⏻ Off for every stage';
+    else if(session){ const ok=String(s.message||'').trim()||s.ai_mode; state=ok?`✅ Ready${s.message_b?' · A/B':''}${s.ai_mode?' · AI-written':''}`:'⚠️ No message yet'; warn=!ok; }
     else if(String(s.template_name||'').trim()) state=`✅ ${esc(s.template_name)}`;
     else { state=on?'⏳ Template waiting for approval':'⚠️ Pick a template'; warn=!on; }
     const r=rate[n];
-    return `<button class="fu-node${warn?' warn':''}" onclick="fuEditStep(${n})"><div class="fu-when">${when}</div><div class="fu-name">${session?'Nudge '+n:'Template'}</div><div class="fu-state">${state}</div><div class="fu-rate">${r&&r.sent?`${r.rate}% replied · ${r.sent} sent`:'No sends yet'}</div></button>`;
+    return `<button class="fu-node${warn?' warn':''}${stepOff(n)?' off':''}" onclick="fuEditStep(${n})"><div class="fu-when">${when}</div><div class="fu-name">${session?'Nudge '+n:'Template'}</div><div class="fu-state">${state}</div><div class="fu-rate">${r&&r.sent?`${r.rate}% replied · ${r.sent} sent`:'No sends yet'}</div></button>`;
   });
   if(on){
     const re=(fv3State.checklist||[]).find(i=>i.key==='reengage');
     const r=rate[6];
     const perStage=(fv3State.checklist||[]).filter(i=>i.key==='reengage_stage');
     const readyStages=perStage.filter(i=>i.ok).length;
-    const st=!fv3State.config?.reengage_enabled?'Off':(re?.status==='APPROVED'?'✅ Ready':'⏳ Template waiting for approval')+(perStage.length?` · ${readyStages}/${perStage.length} stages ready`:'');
-    nodes.push(`<button class="fu-node${fv3State.config?.reengage_enabled?'':' off'}" onclick="openFuPane('settings')"><div class="fu-when">After ${fv3State.config?.reengage_after_days||30} days</div><div class="fu-name">Re-engage</div><div class="fu-state">${st}</div><div class="fu-rate">${r&&r.sent?`${r.rate}% replied · ${r.sent} sent`:'No sends yet'}</div></button>`);
+    const reOff=!fv3State.config?.reengage_enabled||stepOff(6);
+    const st=reOff?'Off':fv3State.config?.reengage_template?.template_name?`✅ ${esc(fv3State.config.reengage_template.template_name)}`:(re?.status==='APPROVED'?'✅ Ready':'⏳ Template waiting for approval')+(perStage.length?` · ${readyStages}/${perStage.length} stages ready`:'');
+    nodes.push(`<button class="fu-node${reOff?' off':''}" onclick="openFuPane('settings')"><div class="fu-when">After ${fv3State.config?.reengage_after_days||30} days</div><div class="fu-name">Re-engage</div><div class="fu-state">${st}</div><div class="fu-rate">${r&&r.sent?`${r.rate}% replied · ${r.sent} sent`:'No sends yet'}</div></button>`);
   }
   // Stage tracks (accounts that schedule meetings / send proposals from Chats): leads at "Meeting
   // Scheduled" / "Proposal Sent" get only these — rows under the ladder, each ending with the
@@ -4769,8 +4778,158 @@ function fv3StageEditors(config){
   const own=(fv3State?.stages||[]);
   own.forEach(st=>{ if(!presets[st.id]) presets[st.id]=[st.label,'Hi {name}, can we help with the next step?']; else presets[st.id]=[st.label,presets[st.id][1]]; });
   const stages=[...new Set([...own.map(st=>st.id),...Object.keys(presets),...Object.keys(config)])];
+  // "Use this stage sequence" = the stage has its own nudge / day-N wording (a re-engage template or
+  // steps switched off alone don't turn it on). A saved stage never gets the preset text filled in.
+  const hasSteps=v=>!!v && ['1','2','3','4','5'].some(k=>Object.hasOwn(v,k));
   const reAuto=id=>(fv3State?.checklist||[]).find(i=>i.key==='reengage_stage'&&i.stage===id);
-  return stages.map(stage=>{const active=Object.hasOwn(config,stage),v=config[stage]||{},preset=presets[stage]||[stage,'Hi {name}, can we help with the next step?'];return `<details class="card" data-fv3-stage="${escAttr(stage)}" style="margin:8px 0"><summary>${esc(preset[0])} <span style="font-size:11px;color:var(--muted)">(${esc(stage)})</span></summary><label style="display:block;margin:8px 0"><input type="checkbox" data-enabled ${active?'checked':''}> Use this stage sequence</label><div class="grid">${[1,2].map(i=>`<div class="form-field"><label>Nudge ${i}</label><textarea data-message="${i}" rows="2">${esc(v[i]?.message||preset[1])}</textarea><label>After hours</label><input type="number" data-hours="${i}" min="1" max="23" value="${Number(v[i]?.hours)||i*3}"></div>`).join('')}${[3,4,5].map(i=>`<div class="form-field"><label>Day ${{3:1,4:3,5:7}[i]} approved template (blank uses the default)</label><input data-template="${i}" value="${escAttr(v[i]?.template_name||'')}" placeholder="Approved template name"><label>Template language</label><input data-language="${i}" value="${escAttr(v[i]?.template_language||'en')}" placeholder="en"></div>`).join('')}<div class="form-field"><label>Re-engage approved template (blank uses this stage's automatic one${reAuto(stage)?.template&&reAuto(stage)?.status!=='OWN'?`: <code>${esc(reAuto(stage).template)}</code>`:''})</label><input data-reengage value="${escAttr(v.reengage?.template_name||'')}" placeholder="Approved template name"><label>Template language</label><input data-reengage-language value="${escAttr(v.reengage?.template_language||'en')}" placeholder="en"></div></div></details>`;}).join('');
+  return stages.map(stage=>{const saved=Object.hasOwn(config,stage),active=hasSteps(config[stage]),v=config[stage]||{},preset=presets[stage]||[stage,'Hi {name}, can we help with the next step?'];return `<details class="card" data-fv3-stage="${escAttr(stage)}" style="margin:8px 0"><summary>${esc(preset[0])} <span style="font-size:11px;color:var(--muted)">(${esc(stage)})</span></summary><label style="display:block;margin:8px 0"><input type="checkbox" data-enabled ${active?'checked':''}> Use this stage sequence</label><div class="grid">${[1,2].map(i=>`<div class="form-field"><label>Nudge ${i}</label><textarea data-message="${i}" rows="2" placeholder="${escAttr(preset[1])}">${esc(v[i]?.message||(saved?'':preset[1]))}</textarea><label>After hours</label><input type="number" data-hours="${i}" min="1" max="23" value="${Number(v[i]?.hours)||i*3}"></div>`).join('')}${[3,4,5].map(i=>`<div class="form-field"><label>Day ${{3:1,4:3,5:7}[i]} approved template (blank uses the default)</label><input data-template="${i}" list="fv3TplNames" value="${escAttr(v[i]?.template_name||'')}" placeholder="Approved template name"><label>Template language</label><input data-language="${i}" value="${escAttr(v[i]?.template_language||'en')}" placeholder="en"></div>`).join('')}<div class="form-field"><label>Re-engage approved template (blank uses this stage's automatic one${reAuto(stage)?.template&&reAuto(stage)?.status!=='OWN'?`: <code>${esc(reAuto(stage).template)}</code>`:''})</label><input data-reengage list="fv3TplNames" value="${escAttr(v.reengage?.template_name||'')}" placeholder="Approved template name"><label>Template language</label><input data-reengage-language value="${escAttr(v.reengage?.template_language||'en')}" placeholder="en"></div></div></details>`;}).join('');
+}
+// ── Stages & steps on / off ── (followup-v3.js stages_off / steps_off / stage_sequences[stage].steps_off)
+const FV3_STEP_NAMES={1:'Nudge 1',2:'Nudge 2',3:'Day 1',4:'Day 3',5:'Day 7',6:'Re-engage',7:'Proposal · day 1',8:'Proposal · day 3',9:'Proposal · day 7',10:'After meeting · day 1',11:'After meeting · day 3'};
+function fv3StageList(){ return [{id:'new',label:'New'},...(fv3State?.stages||[]).filter(st=>st.id!=='new')]; }
+function fv3StageSteps(id){ return id==='proposal_sent'?[7,8,9,6]:id==='meeting_scheduled'?[10,11,6]:[1,2,3,4,5,6]; }
+function fv3SwitchesHtml(cfg){
+  const globalOff=new Set((cfg.steps_off||[]).map(Number));
+  const stagesOff=new Set((cfg.stages_off||[]).map(x=>String(x).toLowerCase()));
+  const chip=(step,on,disabled)=>`<label style="display:inline-flex;gap:4px;align-items:center;font-size:12px;margin:2px 10px 2px 0;cursor:${disabled?'not-allowed':'pointer'};${disabled?'opacity:.5':''}" ${disabled?'title="Switched off for every stage"':''}><input type="checkbox" style="width:auto" data-sw-step="${step}" ${on?'checked':''} ${disabled?'disabled':''}>${esc(FV3_STEP_NAMES[step])}</label>`;
+  const rows=[`<tr data-fv3-sw-stage=""><td><b>Every stage</b></td><td style="color:var(--muted);font-size:12px">—</td><td>${[1,2,3,4,5,6].map(s=>chip(s,!globalOff.has(s),false)).join('')}</td></tr>`];
+  for(const st of fv3StageList()){
+    const own=new Set((cfg.stage_sequences?.[st.id]?.steps_off||[]).map(Number));
+    rows.push(`<tr data-fv3-sw-stage="${escAttr(st.id)}"><td>${esc(st.label)} <span style="font-size:11px;color:var(--muted)">(${esc(st.id)})</span></td>
+      <td><label style="display:inline-flex;gap:5px;align-items:center;font-size:12px;cursor:pointer"><input type="checkbox" style="width:auto" data-sw-on ${stagesOff.has(st.id.toLowerCase())?'':'checked'} onchange="this.closest('tr').querySelectorAll('[data-sw-step]').forEach(x=>{ if(!x.dataset.global) x.closest('label').style.opacity=this.checked?'':'.5'; })">On</label></td>
+      <td style="${stagesOff.has(st.id.toLowerCase())?'opacity:.5':''}">${fv3StageSteps(st.id).map(s=>globalOff.has(s)&&s<=6?chip(s,false,true).replace('data-sw-step','data-global="1" data-sw-step'):chip(s,!own.has(s),false)).join('')}</td></tr>`);
+  }
+  return `<div style="grid-column:1/-1"><h4 style="margin-bottom:4px">⏻ Stages &amp; steps — on / off</h4>
+    <p style="font-size:12px;color:var(--muted);margin:0 0 8px">Untick a stage to stop all of its follow-ups, or untick single steps — for every stage at once (top row) or for one stage. Ticked = sending. A lead your team starts by hand from the Leads page still gets follow-ups. Proposal and after-meeting steps also need their switch below.</p>
+    <div class="tbl-wrap" style="max-height:none"><table class="tbl"><thead><tr><th>Stage</th><th>Follow-ups</th><th>Steps</th></tr></thead><tbody>${rows.join('')}</tbody></table></div></div>`;
+}
+function fv3CollectSwitches(seqs){
+  const out={stages_off:[],steps_off:[]};
+  document.querySelectorAll('[data-fv3-sw-stage]').forEach(tr=>{
+    const stage=tr.dataset.fv3SwStage;
+    const off=[...tr.querySelectorAll('[data-sw-step]')].filter(x=>!x.checked&&!x.disabled).map(x=>Number(x.dataset.swStep));
+    if(!stage){ out.steps_off=off; return; }
+    if(!tr.querySelector('[data-sw-on]').checked) out.stages_off.push(stage);
+    if(off.length) seqs[stage]={...(seqs[stage]||{}),steps_off:off};
+  });
+  return out;
+}
+// ── My templates ── /followups/v3/templates (followup-v3.js fv3TemplatesRoute)
+let fv3Tpl=null;
+const FV3_PARAM_LABEL={name:'Customer\'s first name',business:'Your business name',interest:'What they asked about',proposal:'The proposal title'};
+const FV3_PARAM_SAMPLE={name:'Asha',business:'Your business',interest:'your enquiry',proposal:'our proposal "Website redesign"'};
+async function fv3TplLoad(){
+  const box=$id('fv3Templates'); if(!box) return;
+  if(!fv3Tpl) box.innerHTML='<div style="font-size:12.5px;color:var(--muted)">Loading…</div>';
+  try{ fv3Tpl=await fv3Api('/templates'); fv3TplRender(); }
+  catch(e){ box.innerHTML=`<div class="msg err">Couldn't load your templates: ${esc(e.message)}</div>`; }
+}
+function fv3TplVars(body){ const n=[...String(body||'').matchAll(/\{\{\s*(\d+)\s*\}\}/g)].map(m=>Number(m[1])); return n.length?Math.max(...n):0; }
+function fv3TplUseLabel(u){
+  const st=u.stage?(fv3StageList().find(x=>x.id===u.stage)?.label||u.stage):'Every stage';
+  return `${st} · ${FV3_STEP_NAMES[u.step]||('Step '+u.step)}${u.variant?' (B)':''}`;
+}
+function fv3TplRender(){
+  const box=$id('fv3Templates'); if(!box||!fv3Tpl) return;
+  const list=fv3Tpl.list||[];
+  const stages=fv3StageList();
+  const useOpts=`<option value="">Use for…</option><optgroup label="Every stage">${[3,4,5,6].map(s=>`<option value="|${s}">${FV3_STEP_NAMES[s]}</option>`).join('')}</optgroup>`
+    +stages.map(st=>`<optgroup label="${escAttr(st.label)}">${(fv3StageSteps(st.id).some(s=>s>6)?[6]:[3,4,5,6]).map(s=>`<option value="${escAttr(st.id)}|${s}">${esc(st.label)} · ${FV3_STEP_NAMES[s]}</option>`).join('')}</optgroup>`).join('');
+  const rows=list.map((t,i)=>{
+    const st=FV3_STATUS_LABEL[t.status]||esc(t.status);
+    return `<tr><td><b>${esc(t.label||t.name)}</b>${t.custom?'':' <span style="font-size:11px;color:var(--muted)">(automatic)</span>'}<div style="font-size:11px;color:var(--muted)"><code>${esc(t.name)}</code> · ${esc(t.language)} · ${esc((t.category||'').toLowerCase())}</div></td>
+      <td style="white-space:nowrap">${st}${t.error?`<div style="font-size:11px;color:#991B1B;max-width:220px;white-space:normal">${esc(t.error)}</div>`:''}</td>
+      <td style="font-size:12px;max-width:320px">${esc(t.body||'').slice(0,220)}${(t.body||'').length>220?'…':''}</td>
+      <td style="font-size:12px">${(t.uses||[]).map(u=>`<div>${esc(fv3TplUseLabel(u))} <a href="#" data-stage="${escAttr(u.stage)}" data-step="${u.step}" onclick="fv3TplAssign(null,this.dataset.stage,Number(this.dataset.step));return false" title="Stop using it here" style="color:var(--muted)">✕</a></div>`).join('')||'<span style="color:var(--muted)">Not used</span>'}</td>
+      <td style="white-space:nowrap">${t.status==='APPROVED'?`<select style="width:auto;font-size:12px" onchange="if(this.value){ const [st,sp]=this.value.split('|'); fv3TplAssign(${i},st,Number(sp)); }">${useOpts}</select>`:''}
+        ${t.custom&&['REJECTED','ERROR'].includes(t.status)?`<button class="btn btn-sec" style="font-size:12px" onclick="fv3TplEdit(${i})">Fix &amp; resubmit</button>`:''}
+        ${t.custom?`<button class="btn btn-sec" style="font-size:12px" onclick="fv3TplDelete(${i},this)">Delete</button>`:''}</td></tr>`;
+  }).join('');
+  const own=list.filter(t=>t.custom).length;
+  box.innerHTML=`<div class="msg info">Write your own WhatsApp template, send it to WhatsApp for approval from here, then use it for Day 1 / 3 / 7 or Re-engage — for every stage or just one. Approval usually takes a few minutes to a day. Use {{1}}, {{2}} … for the parts filled in for each lead. You have ${own} of ${fv3Tpl.max} of your own.</div>
+    <div style="display:flex;gap:8px;margin:10px 0;flex-wrap:wrap"><button class="btn btn-primary" onclick="fv3TplForm()">+ New template</button><button class="btn btn-sec" onclick="fv3TplCheck(this)">↻ Check approval status</button><span id="fv3TplMsg" style="font-size:12.5px;align-self:center"></span></div>
+    <div id="fv3TplFormBox"></div>
+    ${list.length?`<div class="tbl-wrap" style="max-height:none"><table class="tbl"><thead><tr><th>Template</th><th>Status</th><th>Message</th><th>Used for</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`:'<div style="font-size:12.5px;color:var(--muted)">No templates yet.</div>'}`;
+}
+// Ready-made starting points for a new template (the merchant edits them before submitting).
+const FV3_TPL_STARTERS=[
+  ['Blank',''],
+  ['Gentle check-in','Hi {{1}}, this is {{2}}. Just checking in about {{3}}. Do you have any questions we can help with? Reply STOP to opt out.'],
+  ['Limited-time offer','Hi {{1}}, {{2}} here. We have a special offer on {{3}} this week only. Reply YES and we will share the details. Reply STOP to opt out.'],
+  ['Price / quote reminder','Hello {{1}}, your quotation for {{3}} from {{2}} is still valid. Shall we go ahead, or would you like any changes? Reply STOP to opt out.'],
+  ['Book a call','Hi {{1}}, would you like a quick call with {{2}} about {{3}}? Reply with a time that suits you. Reply STOP to opt out.'],
+  ['Last reminder','Hi {{1}}, a final note from {{2}}. If {{3}} is still on your mind, reply YES and we will help you today. Reply STOP to opt out.'],
+];
+function fv3TplForm(pre){
+  const t=pre||{label:'',body:'',params:[],language:'en',category:'MARKETING'};
+  $id('fv3TplFormBox').innerHTML=`<div class="card" style="margin:0 0 12px;padding:14px">
+    ${pre?'':`<div class="form-field"><label>Start from</label><select id="fv3TplStarter" onchange="const v=FV3_TPL_STARTERS[this.value][1]; if(v){ $id('fv3TplBody').value=v; fv3TplSync(); }">${FV3_TPL_STARTERS.map((x,i)=>`<option value="${i}">${esc(x[0])}</option>`).join('')}</select></div>`}
+    <div class="form-field"><label>Template name</label><input type="text" id="fv3TplLabel" maxlength="60" value="${escAttr(t.label)}" ${pre?'readonly':''} placeholder="e.g. Diwali offer reminder"><div style="font-size:11px;color:var(--muted);margin-top:3px">Saved in WhatsApp as <code id="fv3TplSlug">lv_…</code></div></div>
+    <div class="form-field"><label>Message</label><textarea id="fv3TplBody" rows="4" maxlength="1024" oninput="fv3TplSync()" placeholder="Hi {{1}}, this is {{2}}…">${esc(t.body)}</textarea>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${['name','business','interest','proposal'].map(k=>`<button type="button" class="btn btn-sec" style="font-size:11.5px;padding:3px 8px" onclick="fv3TplInsert('${k}')">+ ${esc(FV3_PARAM_LABEL[k])}</button>`).join('')}</div>
+      <div style="font-size:11px;color:var(--muted);margin-top:4px">WhatsApp rules: don't start or end with a variable, at most 5 variables, no more than one empty line in a row. Marketing templates should end with "Reply STOP to opt out."</div></div>
+    <div id="fv3TplParams"></div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px">
+      <div class="form-field"><label>Language code</label><input type="text" id="fv3TplLang" value="${escAttr(t.language||'en')}" placeholder="en, en_US, hi, ml" ${pre?'readonly':''}></div>
+      <div class="form-field"><label>Category</label><select id="fv3TplCat"><option value="MARKETING" ${t.category!=='UTILITY'?'selected':''}>Marketing (offers, reminders)</option><option value="UTILITY" ${t.category==='UTILITY'?'selected':''}>Utility (about an existing request)</option></select></div>
+    </div>
+    <div class="form-field"><label>Preview</label><div id="fv3TplPreview" style="background:#E7F8E9;border-radius:8px;padding:10px 12px;font-size:13px;white-space:pre-wrap;min-height:20px"></div></div>
+    <div style="display:flex;gap:8px;align-items:center"><button class="btn btn-primary" id="fv3TplSubmit" onclick="fv3TplSubmit(this)">Send to WhatsApp for approval</button><button class="btn btn-sec" onclick="$id('fv3TplFormBox').innerHTML=''">Cancel</button><span id="fv3TplFormMsg" style="font-size:12.5px"></span></div>
+  </div>`;
+  fv3TplParamsCache=[...(t.params||[])];
+  $id('fv3TplLabel').oninput=fv3TplSync;
+  fv3TplSync();
+}
+let fv3TplParamsCache=[];
+function fv3TplInsert(kind){
+  const el=$id('fv3TplBody'); const n=fv3TplVars(el.value)+1;
+  if(n>5){ $id('fv3TplFormMsg').textContent='At most 5 variables.'; return; }
+  const at=el.selectionStart??el.value.length;
+  el.value=el.value.slice(0,at)+`{{${n}}}`+el.value.slice(el.selectionEnd??at);
+  fv3TplParamsCache[n-1]=kind; fv3TplSync(); el.focus();
+}
+function fv3TplSync(){
+  const body=$id('fv3TplBody')?.value||'', n=fv3TplVars(body);
+  document.querySelectorAll('[data-tpl-param]').forEach(sel=>{ fv3TplParamsCache[Number(sel.dataset.tplParam)]=sel.value; });
+  const params=Array.from({length:n},(_,i)=>fv3TplParamsCache[i]||['name','business','interest'][i]||'interest');
+  $id('fv3TplParams').innerHTML=n?`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin-bottom:8px">${params.map((p,i)=>`<div class="form-field"><label>{{${i+1}}} is filled with</label><select data-tpl-param="${i}" onchange="fv3TplSync()">${Object.entries(FV3_PARAM_LABEL).map(([k,l])=>`<option value="${k}" ${k===p?'selected':''}>${esc(l)}</option>`).join('')}</select></div>`).join('')}</div>`:'';
+  const label=$id('fv3TplLabel')?.value||'';
+  const slug=label.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'').slice(0,40);
+  $id('fv3TplSlug').textContent='lv_'+(slug||'…');
+  $id('fv3TplPreview').textContent=body.replace(/\{\{\s*(\d+)\s*\}\}/g,(m,d)=>FV3_PARAM_SAMPLE[params[Number(d)-1]]||m);
+}
+async function fv3TplSubmit(btn){
+  const body=$id('fv3TplBody').value, n=fv3TplVars(body);
+  const params=Array.from({length:n},(_,i)=>document.querySelector(`[data-tpl-param="${i}"]`)?.value||'name');
+  btn.disabled=true; $id('fv3TplFormMsg').textContent='Sending to WhatsApp…';
+  try{
+    fv3Tpl=await fv3Api('/templates',{label:$id('fv3TplLabel').value,body,params,language:$id('fv3TplLang').value.trim(),category:$id('fv3TplCat').value});
+    fv3TplRender(); $id('fv3TplMsg').textContent='Sent ✓ — WhatsApp is reviewing it. You can use it once it shows Approved.';
+  }catch(e){ btn.disabled=false; $id('fv3TplFormMsg').textContent='Error: '+e.message; }
+}
+function fv3TplEdit(i){ const t=fv3Tpl.list[i]; fv3TplForm(t); $id('fv3TplFormBox').scrollIntoView({block:'nearest'}); }
+async function fv3TplCheck(btn){
+  btn.disabled=true; $id('fv3TplMsg').textContent='Checking with WhatsApp…';
+  try{ fv3Tpl=await fv3Api('/templates/check',{}); fv3TplRender(); }
+  catch(e){ btn.disabled=false; $id('fv3TplMsg').textContent='Error: '+e.message; }
+}
+async function fv3TplDelete(i,btn){
+  const t=fv3Tpl.list[i];
+  if(!confirm(`Remove "${t.label||t.name}" from your follow-up templates? It stays in WhatsApp Manager — delete it there too if you no longer need it.`)) return;
+  btn.disabled=true;
+  try{ fv3Tpl=await fv3Api('/templates/delete',{kind:t.kind}); fv3TplRender(); }
+  catch(e){ btn.disabled=false; alert(e.message); }
+}
+// Use a template for a step (i = index in the list), or stop using one there (i = null).
+async function fv3TplAssign(i,stage,step){
+  const t=i===null?null:fv3Tpl.list[i];
+  $id('fv3TplMsg').textContent='Saving…';
+  try{
+    const d=await fv3Api('/templates/assign',{kind:t?t.kind:'',stage,step});
+    fv3Tpl=d; if(d.config) fv3State={...fv3State,config:d.config};
+    fv3TplRender(); fv3Render(); if(!stage&&step<=5) loadFollowupEngine();
+    $id('fv3TplMsg').textContent='Saved ✓';
+  }catch(e){ $id('fv3TplMsg').textContent='Error: '+e.message; }
 }
 async function fv3Load(){
   try{ fv3State=await fv3Api('/settings'); }catch(e){ fv3State=null; $id('fv3Msg').textContent='Couldn\'t load Follow-up V3: '+e.message; return; }
@@ -4811,6 +4970,8 @@ function fv3Render(){
     num('reengage_max','Re-engage messages per lead',1,6,''),
     num('attribution_hours','A reply counts for a follow-up within (hours)',1,336,''),
     `<div class="form-field"><label>Also stop at these stages</label><input id="fv3c_exit_stages" value="${escAttr((cfg.exit_stages||[]).join(', '))}" placeholder="e.g. quote_sent, demo_done"><div style="font-size:11px;color:var(--muted);margin-top:3px">Won, booked, lost and handed-over leads always stop</div></div>`,
+    fv3SwitchesHtml(cfg),
+    `<datalist id="fv3TplNames">${(fv3State.approved_templates||[]).map(n=>`<option value="${escAttr(n)}">`).join('')}</datalist>`,
     `<div style="grid-column:1/-1"><h4>Sequences by sales stage</h4><p style="font-size:12px;color:var(--muted)">Enable a stage to use its own wording. Quiet hours, customer replies, stop rules and the 24-hour chat window still apply. Templates must already be approved for your WhatsApp number and language.</p>${fv3StageEditors(cfg.stage_sequences||{})}</div>`,
     chk('include_existing_leads','Also follow up leads from before V3','Off = only new leads, so old contacts aren\'t messaged all at once'),
     chk('smart_send_time','Smart send time','Template steps go out at the hour each lead usually writes'),
@@ -4902,6 +5063,7 @@ async function fv3SaveConfig(){
     if(reName) steps.reengage={template_name:reName,template_language:el.querySelector('[data-reengage-language]').value.trim()||'en'};
     cfg.stage_sequences[stage]=steps;
   });
+  Object.assign(cfg, fv3CollectSwitches(cfg.stage_sequences));
   cfg.exit_stages=$id('fv3c_exit_stages').value.split(',').map(x=>x.trim()).filter(Boolean);
   $id('fv3SaveMsg').textContent='Saving…';
   try{ const d=await fv3Api('/settings', {config:cfg}); fv3State={...fv3State, ...d}; $id('fv3SaveMsg').textContent='Saved ✓'; fv3Render(); }
