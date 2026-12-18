@@ -29558,7 +29558,14 @@ async function handleLeadDocsPackages(request,env){
 }
 // A PDF from a package's brochure link: the Drive file itself, or any direct PDF link. null when
 // it can't be fetched as a PDF (then the link goes instead).
-async function leadDocsFetchPdf(url){
+async function leadDocsFetchPdf(url,env){
+  // A PDF uploaded to the Package Catalogue: read straight from storage (a Worker can't fetch its own URL).
+  const own=scDocKeyFromUrl(url);
+  if(own&&env?.ECOM_CATEGORY_MEDIA){
+    const obj=await env.ECOM_CATEGORY_MEDIA.get(own).catch(()=>null);
+    if(!obj||obj.size>WA_PDF_LIMIT)return null;
+    return new Uint8Array(await obj.arrayBuffer());
+  }
   const fileId=driveFileId(url);
   let raw=null;
   if(fileId){
@@ -29607,6 +29614,76 @@ async function leadDocsWhatsApp(env,c,payload,lead,{files,text}){
   }
   return {ok:true,sent,via:conv.conv_id?'chat':'whatsapp'};
 }
+// ── 📚 Package Catalogue (Scallops): PDFs uploaded by the staff ──
+// The file goes to the ECOM_CATEGORY_MEDIA R2 bucket under scdocs/<client>/<32 hex>.pdf and is served by
+// GET /lead-docs/file/<key> (the random key is the access token, so it opens in a browser and in the
+// customer's email / WhatsApp). The entry is added to CLIENTS.scallops_config.resources here on the
+// server, so any staff member may upload — not only those allowed to save Settings.
+const SC_DOC_KINDS=['package','brochure','itin','rates'];
+const SC_DOC_MAX=20*1024*1024;
+export function scDocKeyValid(k){ return /^scdocs\/\d+\/[0-9a-f]{32}\.pdf$/.test(String(k||'')); }
+export function scDocKeyFromUrl(url){ const m=/\/lead-docs\/file\/(scdocs\/\d+\/[0-9a-f]{32}\.pdf)(?:[?#]|$)/.exec(String(url||'')); return m?m[1]:''; }
+async function scDocsWriter(request,env){
+  const payload=await requireSession(request,env);
+  if(!payload)return {res:json({error:'Invalid or expired session'},401)};
+  const c=await getClientByIdFresh(env,payload.cid).catch(()=>null);
+  if(!c)return {res:json({error:'Client not found'},404)};
+  const me=String(payload.email||'').trim().toLowerCase();
+  let perms={}; try{ perms=JSON.parse(c.team_permissions||'{}')||{}; }catch(e){}
+  if(me&&me!==String(c.authentik_email||'').trim().toLowerCase()&&perms[me]?.leads==='read')return {res:json({error:'You have read-only access.'},403)};
+  let cfg={}; try{ cfg=JSON.parse(c.scallops_config||'{}')||{}; }catch(e){}
+  if(!cfg||typeof cfg!=='object')cfg={};
+  return {payload,c,cfg,me};
+}
+// POST /lead-docs/upload (multipart: file, kind, name, package_id)
+async function handleLeadDocsUpload(request,env){
+  if(!env.ECOM_CATEGORY_MEDIA)return json({error:'File storage is not set up on this server.'},503);
+  const w=await scDocsWriter(request,env); if(w.res)return w.res;
+  const form=await request.formData().catch(()=>null);
+  const file=form?.get('file');
+  if(!file||typeof file==='string')return json({error:'Choose a PDF file.'},400);
+  if(file.size>SC_DOC_MAX)return json({error:'The PDF is larger than 20 MB.'},400);
+  const bytes=new Uint8Array(await file.arrayBuffer());
+  if(String.fromCharCode(...bytes.slice(0,5))!=='%PDF-')return json({error:'Only PDF files can be uploaded.'},400);
+  const kind=SC_DOC_KINDS.includes(String(form.get('kind')||''))?String(form.get('kind')):'package';
+  const name=String(form.get('name')||file.name||'Document').replace(/\.pdf$/i,'').replace(/[\r\n]+/g,' ').trim().slice(0,80)||'Document';
+  const pkgId=String(form.get('package_id')||'').trim().slice(0,40);
+  const list=Array.isArray(w.cfg.resources)?w.cfg.resources:[];
+  if(list.length>=200)return json({error:'The catalogue is full (200 documents) — remove some first.'},400);
+  const rand=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+  const key=`scdocs/${Number(w.payload.cid)}/${rand}.pdf`;
+  await env.ECOM_CATEGORY_MEDIA.put(key,bytes,{httpMetadata:{contentType:'application/pdf'},customMetadata:{name,client_id:String(w.payload.cid)}});
+  const base=String(env.WORKER_BASE_URL||new URL(request.url).origin).replace(/\/$/,'');
+  const item={id:'u'+rand.slice(0,12),kind,name,url:`${base}/lead-docs/file/${key}`,file:true,size:file.size,...(pkgId?{pkgId}:{}),at:new Date().toISOString(),by:w.me};
+  const cfg={...w.cfg,resources:[...list,item]};
+  const r=await saveClientJsonField(env,w.payload.cid,'scallops_config',cfg,'The catalogue');
+  if(!r.ok){ await env.ECOM_CATEGORY_MEDIA.delete(key).catch(()=>{}); return json({error:r.error},500); }
+  return json({ok:true,item,scallops_config:JSON.stringify(cfg)});
+}
+// POST /lead-docs/remove {id} — takes a document out of the catalogue (and its uploaded file).
+async function handleLeadDocsRemove(request,env){
+  const w=await scDocsWriter(request,env); if(w.res)return w.res;
+  const body=await request.json().catch(()=>({}));
+  const id=String(body?.id||'');
+  const list=Array.isArray(w.cfg.resources)?w.cfg.resources:[];
+  const item=list.find(r=>String(r?.id)===id);
+  if(!item)return json({error:'Not found — it may have been removed already.'},404);
+  const cfg={...w.cfg,resources:list.filter(r=>r!==item)};
+  const r=await saveClientJsonField(env,w.payload.cid,'scallops_config',cfg,'The catalogue');
+  if(!r.ok)return json({error:r.error},500);
+  const key=scDocKeyFromUrl(item.url);
+  if(key&&key.startsWith(`scdocs/${Number(w.payload.cid)}/`)&&env.ECOM_CATEGORY_MEDIA) await env.ECOM_CATEGORY_MEDIA.delete(key).catch(()=>{});
+  return json({ok:true,scallops_config:JSON.stringify(cfg)});
+}
+// GET /lead-docs/file/<key> — public (unguessable key): opens in the browser.
+async function handleLeadDocsFile(env,key){
+  if(!scDocKeyValid(key)||!env.ECOM_CATEGORY_MEDIA)return json({error:'Not found'},404);
+  const obj=await env.ECOM_CATEGORY_MEDIA.get(key);
+  if(!obj)return json({error:'Not found'},404);
+  const name=String(obj.customMetadata?.name||'document').replace(/[^\w .()-]+/g,'').trim()||'document';
+  return new Response(obj.body,{headers:{'Content-Type':'application/pdf','Content-Disposition':`inline; filename="${name}.pdf"`,
+    'Cache-Control':'private, max-age=3600','X-Content-Type-Options':'nosniff',etag:obj.httpEtag}});
+}
 // POST /lead-docs/send (multipart: lead_id, package_id, docs, via, email, subject, message, quote, files…)
 async function handleLeadDocsSend(request,env){
   const payload=await requireSession(request,env);
@@ -29643,7 +29720,7 @@ async function handleLeadDocsSend(request,env){
       const pkg=pkgs.find(p=>taMatchItinerary(p,[itin]))||{name:String(it.title||'Itinerary'),destination:String(it.destination||''),nights:Math.max(0,(itin.days||[]).length-1)};
       return taBuildItineraryPdf(pkg,itin,await brand(pkg,itin));
     },
-    fetchPdf:leadDocsFetchPdf,
+    fetchPdf:u=>leadDocsFetchPdf(u,env),
     loadResources:async()=>{ try{ const r=JSON.parse(c.scallops_config||'{}')?.resources; return Array.isArray(r)?r:[]; }catch(e){ return []; } },
     sendEmail:msg=>sendClientResendEmail(c,msg).then(r=>r.ok||!/^(Connect Resend|Set a from-email)/.test(r.error||'')?r:{...r,error:r.error+' (Settings → Email Marketing)'}),
     sendWhatsApp:(lead,msg)=>leadDocsWhatsApp(env,c,payload,lead,msg),
@@ -59215,6 +59292,8 @@ export default {
       else if(url.pathname==='/travel/chat-itinerary/send' && request.method==='POST'){ res=await handleTravelChatItinerarySend(request,env); }
       else if(url.pathname==='/lead-docs/packages' && request.method==='GET'){ res=await handleLeadDocsPackages(request,env); }
       else if(url.pathname==='/lead-docs/send' && request.method==='POST'){ res=await handleLeadDocsSend(request,env); }
+      else if(url.pathname==='/lead-docs/upload' && request.method==='POST'){ res=await handleLeadDocsUpload(request,env); }
+      else if(url.pathname==='/lead-docs/remove' && request.method==='POST'){ res=await handleLeadDocsRemove(request,env); }
       else if(url.pathname==='/hospitality/chat-properties' && request.method==='GET'){ res=await handleHospitalityChatProperties(request,env); }
       else if(url.pathname==='/hospitality/chat-property-photos' && request.method==='GET'){ res=await handleHospitalityChatPropertyPhotos(request,env); }
       else if(url.pathname==='/hospitality/ai-itinerary' && request.method==='POST'){ res=await handleHospitalityAiItinerary(request,env); }
@@ -59953,6 +60032,7 @@ export default {
       else if(url.pathname==='/hospitality/units/media' && request.method==='DELETE'){ res=await handleHospitalityUnitMediaDelete(request, env); }
       else if(url.pathname.startsWith('/hospitality/media/') && request.method==='GET'){ res=await handleHospitalityMediaServe(env, url.pathname.slice('/hospitality/media/'.length)); }
       else if(url.pathname.startsWith('/broadcast/media/') && request.method==='GET'){ res=await handleBroadcastMediaServe(env, url.pathname.slice('/broadcast/media/'.length)); }
+      else if(url.pathname.startsWith('/lead-docs/file/') && request.method==='GET'){ res=await handleLeadDocsFile(env, url.pathname.slice('/lead-docs/file/'.length)); }
       else if(url.pathname.startsWith('/brand/logo/') && request.method==='GET'){ res=await handleBrandLogoServe(env, url.pathname.slice('/brand/logo/'.length)); }
       else if(url.pathname.startsWith('/ecom/category-media/') && request.method==='GET'){ res=await handleEcomCategoryMediaServe(env, url.pathname.slice('/ecom/category-media/'.length)); }
       // FLOWVYNE PLUGIN

@@ -40,6 +40,7 @@ async function boot(page, { me = OWNER, clientExtra = {}, hash = '', docsReply =
   const calls = [];
   const leads = LEADS();
   const cols = new Set(COLS);
+  const clientState = client(clientExtra);
   await page.addInitScript(({ me }) => { localStorage.setItem('lv_session', 't'); localStorage.setItem('lv_me_email', me); }, { me });
   await page.route('**/*', async (route) => {
     const req = route.request(); const url = req.url(); const m = req.method();
@@ -53,7 +54,12 @@ async function boot(page, { me = OWNER, clientExtra = {}, hash = '', docsReply =
       { id: '8', name: 'Bangaram Escape 4N', nights: 4, price: 0, currency: 'INR', brochure: false }],
       email: { ready: true, from: 'sales@scallops.example' } } });
     if (p === '/lead-docs/send') return route.fulfill(docsReply);
-    if (p === '/session/me') return route.fulfill({ json: { client_id: '9', client: client(clientExtra), email: me } });
+    if (p === '/lead-docs/upload') { const item = { id: 'u1', kind: 'package', name: 'Agatti Island 3N details', url: WORKER + '/lead-docs/file/scdocs/9/' + 'a'.repeat(32) + '.pdf', file: true, size: 204800, pkgId: '7', by: me, at: now };
+      const c = JSON.parse(clientState.scallops_config); c.resources = [...(c.resources || []), item]; clientState.scallops_config = JSON.stringify(c);
+      return route.fulfill({ json: { ok: true, item, scallops_config: clientState.scallops_config } }); }
+    if (p === '/lead-docs/remove') { const c = JSON.parse(clientState.scallops_config); c.resources = (c.resources || []).filter(r => r.id !== body.id); clientState.scallops_config = JSON.stringify(c);
+      return route.fulfill({ json: { ok: true, scallops_config: clientState.scallops_config } }); }
+    if (p === '/session/me') return route.fulfill({ json: { client_id: '9', client: clientState, email: me } });
     if (p.startsWith('/travel-crm/numbers')) return route.fulfill({ json: { ok: true, numbers: [] } });
     if (p.startsWith('/channels/inbox-assignments')) return route.fulfill({ json: { ok: true, assignments: [] } });
     if (p.startsWith('/travel-insights/followups')) return route.fulfill({ json: { ok: true, followup: { id: 77 } } });
@@ -75,7 +81,7 @@ async function boot(page, { me = OWNER, clientExtra = {}, hash = '', docsReply =
   });
   await page.goto(pageUrl + hash);
   await expect(page.locator('#app')).toBeVisible();
-  return { calls, leads };
+  return { calls, leads, clientState };
 }
 const enqOf = (lead) => JSON.parse(lead.ScEnquiries);
 
@@ -155,6 +161,9 @@ test('telecaller: a quotation opens the travel fields and goes to the Quotation 
   await page.click('#wiz [data-wnext]');
   await expect(page.locator('#wiz')).toContainText('Review & submit');
   await expect(page.locator('#wiz select[data-w="assignee"]')).toContainText('Arun Quotes');
+  await page.click('#wiz [data-wsave]');                         // a quotation team member must be chosen
+  await expect(page.locator('#wiz .field.err select[data-w="assignee"]')).toHaveCount(1);
+  await page.selectOption('#wiz select[data-w="assignee"]', QT);
   await page.click('#wiz [data-wsave]');
   await expect(page.locator('#wiz')).toContainText('sent to the Quotation Team');
   const row = leads.find(l => l.Id === 99);
@@ -457,4 +466,118 @@ test('admin: a Basic Enquiry goes to the available telecaller and the picked rat
   expect(raw).toContain('name="resources"\r\n\r\nr1');
   expect(raw).toContain('name="via"\r\n\r\nwhatsapp');
   await expect.poll(() => enqOf(leads.find(l => l.Id === 99))[0].docsSent?.length).toBe(1);
+});
+
+test('Enquiries: call status — set on a customer, filtered by the call status chips', async ({ page }) => {
+  const { leads } = await boot(page, { me: TC });
+  await page.click('#sideNav [data-page="enquiries"]');
+  await expect(page.locator('#enqCalls')).toContainText('Did Not Answer');
+  await page.click('#enqBody tr:has-text("Anita Sharma") td:nth-child(3)');
+  await page.click('#drawer [data-callst="dna"]');
+  await expect.poll(() => JSON.parse(leads[0].ScCustomer).callSt).toBe('dna');
+  expect(JSON.parse(leads[0].ScCustomer)).toMatchObject({ callBy: TC, agency: 'Travel World' });
+  expect(JSON.parse(leads[0].ScAudit)[0].detail).toContain('Call status: Did Not Answer');
+  await page.click('#drawer #edClose');
+  await page.click('#enqCalls [data-call="dna"]');
+  await expect(page.locator('#enqBody tr')).toHaveCount(1);
+  await expect(page.locator('#enqBody')).toContainText('Anita Sharma');
+  await expect(page.locator('#enqBody')).toContainText('📵 Did Not Answer');
+  await page.click('#enqCalls [data-call="busy"]');
+  await expect(page.locator('#enqBody')).toContainText('No enquiries match');
+});
+
+test('Enquiries: staff filter (several at once) and quotation team member filter', async ({ page }) => {
+  const { leads } = await boot(page);
+  leads; // admin sees everything
+  await page.click('#sideNav [data-page="enquiries"]');
+  await expect(page.locator('#enqBody tr')).toHaveCount(2);
+  await page.click('#fStaffBtn');
+  await page.check('#fStaffPop [data-staff="' + QT + '"]');
+  await expect(page.locator('#fStaffBtn')).toHaveText('👥 Arun Quotes');
+  await expect(page.locator('#enqBody tr')).toHaveCount(1);           // the quotation given to Arun
+  await expect(page.locator('#enqBody')).toContainText('Riya Mehta');
+  await page.check('#fStaffPop [data-staff="' + TC + '"]');
+  await expect(page.locator('#fStaffBtn')).toHaveText('👥 2 staff');
+  await expect(page.locator('#enqBody tr')).toHaveCount(2);
+  await page.check('#fStaffPop [data-staff=""]');
+  await expect(page.locator('#fStaffBtn')).toHaveText('👥 All staff');
+  await page.click('#page-enquiries .phead h1');
+  await expect(page.locator('#fStaffPop')).toBeHidden();
+  await page.selectOption('#fQt', '__none');
+  await expect(page.locator('#enqBody tr')).toHaveCount(1);
+  await expect(page.locator('#enqBody')).toContainText('Anita Sharma');
+  await page.selectOption('#fQt', QT);
+  await expect(page.locator('#enqBody')).toContainText('Riya Mehta');
+});
+
+test('quotation team member: sees only the requests given to them or still in the queue', async ({ page }) => {
+  const QT2 = 'quote2@scallops.example';
+  const { leads } = await boot(page, { me: QT2, clientExtra: { team_emails: `${TC},${QT},${QT2}`, team_names: JSON.stringify({ [TC]: 'Riya Tele', [QT]: 'Arun Quotes', [QT2]: 'Meera Quotes' }),
+    scallops_config: JSON.stringify({ roles: { [TC]: 'tc', [QT]: 'qt', [QT2]: 'qt' } }) } });
+  leads;
+  await expect(page.locator('#qBody')).toContainText('Anita Sharma');      // unassigned → queue
+  await expect(page.locator('#qBody')).not.toContainText('Riya Mehta');    // given to Arun only
+});
+
+test('New enquiry: WhatsApp and Email buttons open the customer chat / the email app', async ({ page }) => {
+  await boot(page, { me: TC });
+  await page.click('#sideNav [data-page="newenq"]');
+  await page.fill('#wiz input[data-w="cust.phone"]', '98111 22233');
+  await page.fill('#wiz input[data-w="cust.name"]', 'John Dsouza');
+  await page.fill('#wiz input[data-w="cust.email"]', 'john@example.com');
+  await page.evaluate(() => { window.open = (u) => { window._opened = u; }; });
+  await page.click('#wiz [data-contact="wa"]');
+  expect(await page.evaluate(() => window._opened)).toContain('https://wa.me/919811122233?text=Hello%20John');
+  const href = await page.evaluate(() => new Promise(res => { const orig = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () { res(this.href); HTMLAnchorElement.prototype.click = orig; };
+    document.querySelector('#wiz [data-contact="mail"]').click(); }));
+  expect(href).toMatch(/^mailto:john@example\.com\?subject=/);
+  expect(decodeURIComponent(href)).toContain('hello@thescallops.com');
+  await expect(page.locator('#wiz')).toContainText('Email: from hello@thescallops.com');
+});
+
+test('Package Catalogue: upload a PDF, open it, send it from an enquiry, remove it', async ({ page }) => {
+  const docsReply = { json: { ok: true, docs: [{ kind: 'resource', rkind: 'package', name: 'Agatti-Island-3N-details.pdf' }], links: [], skipped: [], whatsapp: { ok: true, sent: 2, via: 'chat' } } };
+  const { calls, clientState } = await boot(page, { me: TC, docsReply });
+  await page.click('#sideNav [data-page="catalogue"]');
+  await expect(page.locator('#catList')).toContainText('No documents yet');
+  await page.click('#btnCatUp');
+  await page.selectOption('#catKind', 'package');
+  await page.selectOption('#catPkg', '7');
+  await page.fill('#catName', 'Agatti Island 3N details');
+  await page.setInputFiles('#catFile', { name: 'agatti.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 test') });
+  await page.click('#catGo');
+  await expect(page.locator('#catList')).toContainText('Agatti Island 3N details');
+  await expect(page.locator('#catList')).toContainText('Package PDF · 🏝️ Agatti Island 3N · 200 KB');
+  await expect(page.locator('#catList a:has-text("Open PDF")')).toHaveAttribute('href', /\/lead-docs\/file\/scdocs\/9\//);
+  const raw = calls.find(c => c.p === '/lead-docs/upload');
+  expect(raw).toBeTruthy();
+  // Offered in Send documents for that package.
+  await page.click('#sideNav [data-page="enquiries"]');
+  await page.click('#enqBody tr:has-text("Anita Sharma") td:nth-child(3)');
+  await page.click('#drawer [data-act="senddocs"]');
+  const m = page.locator('#modalRoot');
+  await m.locator('#docPkg').selectOption('7');
+  await m.locator('[data-dres="u1"]').check();
+  await m.locator('[data-via="email"]').click();
+  await m.locator('#docGo').click();
+  await expect(m).toContainText('WhatsApp — sent');
+  expect(calls.find(c => c.p === '/lead-docs/send').raw).toContain('name="resources"\r\n\r\nu1');
+  await m.getByRole('button', { name: 'Done' }).click();
+  await page.click('#drawer #edClose');
+  // Remove (the uploader may).
+  await page.click('#sideNav [data-page="catalogue"]');
+  page.once('dialog', d => d.accept());
+  await page.click('#catList [data-catrm="u1"]');
+  await expect(page.locator('#catList')).toContainText('No documents yet');
+  expect(JSON.parse(clientState.scallops_config).resources).toEqual([]);
+});
+
+test('saving an enquiry: one write — sharing with the Quotation Team rides in the same save', async ({ page }) => {
+  const { calls } = await boot(page, { me: QT });
+  await page.click('#qBody tr:has-text("Anita Sharma") .view-btn');
+  const before = calls.length;
+  await page.click('#qDetail button:has-text("Assign to me")');
+  await expect(page.locator('#qDetail')).toContainText('Arun Quotes');
+  await expect.poll(() => calls.slice(before).filter(c => c.m === 'PATCH').length).toBe(1);
 });
