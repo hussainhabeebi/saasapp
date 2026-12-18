@@ -22,7 +22,7 @@ if (!self.LVOutbox) {
 }
 
 const CACHE = 'lv-v20';                  // pages/files of the rest of the site (as before)
-const SHELL = 'lv-shell-v1';             // light app + Chats files
+const SHELL = 'lv-shell-v2';             // light app + Chats files
 const DATA = 'lv-data-v1';               // the Worker's answers, per user
 const KEEP = [CACHE, SHELL, DATA];
 const OFFLINE_URL = '/offline.html';

@@ -102,7 +102,7 @@ test('a phone (m.html) never downloads the desktop dashboard; a PC that opens it
   await context.addInitScript(() => { localStorage.setItem('lv_cid', '48'); localStorage.setItem('lv_session', 'tok'); });
   await page.goto(base + '/m.html');
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
-  const shell = () => page.evaluate(async () => (await (await caches.open('lv-shell-v1')).keys()).map((r) => new URL(r.url).pathname));
+  const shell = () => page.evaluate(async () => (await (await caches.open('lv-shell-v2')).keys()).map((r) => new URL(r.url).pathname));
   await expect.poll(shell).toContain('/m.html');
   expect(await shell()).not.toContain('/dashboard.html');
   await page.goto(base + '/dashboard.html?full=1');
