@@ -40,6 +40,7 @@ import {onceForKey} from './isolate-once.js';
 //   meetingsOn(c, env)→bool (the account schedules meetings from Chats: Meeting Scheduled stage + templates) }
 
 import {rqCleanName} from './reply-quality.js';
+import {fbLoadSweep, fbSweepLead, fbSendDue, fbFinishSweep, fbRoute, FB_CUSTOM_STEP} from './followup-v3-builder.js';
 import {FP_DEFAULTS, fpAccountHour, fpParseLater, fpScriptLang, fpLeadLanguage, fpLangName, fpTemplateLanguages, fpObjectionFor, FP_OBJECTION_GUIDE,
   fpNbaScore, fpMatchProducts, fpQuoteItem, fpQuoteTotals, fpQuoteNumber, fpQuoteFileName, fpFetchQuoteAssets, fpBuildQuotePdf} from './followup-pro.js';
 
@@ -477,6 +478,7 @@ export function fv3StepLabel(step, cfg){
   if(step===4) return 'Template · day 3';
   if(step===5) return 'Template · day 7';
   if(fv3TrackStep(step)) return fv3TrackStep(step).label;
+  if(step===FB_CUSTOM_STEP) return 'Campaign message';
   return 'Re-engage';
 }
 
@@ -724,6 +726,17 @@ export const FV3_REASON_INFO={
   after_meeting_off:{label:'Meeting scheduled — after-meeting follow-ups are off', fix:'Turn on "Follow up after meetings" in Settings below.', setting:'meeting_followups'},
   manual_pause:{label:'Paused by your team', ok:true},
   manual_stop:{label:'Stopped by your team', ok:true},
+  // Campaign builder (followup-v3-builder.js).
+  custom_wait:{label:'In a campaign — waiting for the next step', ok:true},
+  custom_scheduled:{label:'In a campaign — next message scheduled', ok:true},
+  custom_action:{label:'In a campaign — running a step', ok:true},
+  custom_action_done:{label:'In a campaign — step done', ok:true},
+  custom_done:{label:'Campaign finished at this stage', ok:true},
+  custom_replied:{label:'Replied during a campaign', ok:true},
+  campaign_paused:{label:'Campaign paused', fix:'Resume the campaign (or the lead) in Follow-ups → Campaigns.'},
+  custom_loop:{label:'Campaign has steps that can\'t run', fix:'Open the campaign in Follow-ups → Campaigns and add a wait between steps.'},
+  closing_mode:{label:'Closing Mode is following up', ok:true},
+  hospitality_recovery:{label:'Hospitality Pro is following up the quote', ok:true},
   delivery_unknown:{label:'Delivery needs verification',fix:'Check send attempts below. Verify the provider conversation before allowing a retry.'},
   unknown:{label:'Not checked yet', fix:'The 15-minute sweep hasn\'t evaluated these leads yet. If this stays for more than an hour, check Settings → Logs for "followup v3 sweep".'},
 };
@@ -1434,6 +1447,9 @@ export async function fv3ProcessClient(env, deps, c, settings, {now=Date.now(), 
   const fields=fv3LeadFields(await deps.leadColumns?.(env).catch(()=>null));
   const meetingLeads=await deps.meetingLeadIds?.(env, cid)||new Set();
   const hospRecoveryLeads=await fv3HospRecoveryLeadIds(env, c);
+  // Campaign builder (followup-v3-builder.js): leads in a hand-built campaign get its steps, not the ladder.
+  const fb=await fbLoadSweep(env, cid).catch(e=>{ deps.reportOpsError?.(env, 'followup v3 builder load', e, {clientId:cid}); return null; });
+  const fbDeps={...deps, schedule:fv3Schedule};
   const due=[];
   const stateWrites=[]; let checked=0; const reasons={}; const sample=[];
   for(let page=1; page<=30; page++){
@@ -1451,8 +1467,11 @@ export async function fv3ProcessClient(env, deps, c, settings, {now=Date.now(), 
       // Only look up orders for leads it can matter for (ecom, and either due or recently followed up).
       const recent=sends.some(s=>(ms(s.sent_at)||0)>now-CONVERSION_WINDOW_DAYS*D);
       const hasOrder=lead.Phone?fv3OrderCounts((await getOrders())?.[digits10(lead.Phone)], lead):false;
-      const re=reFor(lead, cfg);
-      const d=fv3Decide({lead, steps:stepsFor(lead, cfg), cfg, state, sends, enabledAt:settings.enabled_at, now, tz, hasOrder, reengageReady:!!re.template, reengageStage:re.stageLabel, hasMeeting:meetingLeads.has(Number(lead.Id)), hospRecovery:hospRecoveryLeads.has(Number(lead.Id)), accountHour,
+      const fbHit=fb?await fbSweepLead(env, fbDeps, c, fb, {lead, sends, state, cfg, now, tz, preview, hasOrder, hasMeeting:meetingLeads.has(Number(lead.Id)), hospRecovery:hospRecoveryLeads.has(Number(lead.Id)),
+        prefHour:(cfg.smart_send_time||cfg.pro_smart_send)?(fv3PreferredHour(state?.hours_json)??(cfg.pro_smart_send&&Number.isInteger(accountHour)?accountHour:null)):null}):null;
+      const re=fbHit?null:reFor(lead, cfg);
+      const d=fbHit?{...fbHit.d, steps:[], cycle:null, ...(fbHit.enr?{enrollment_id:fbHit.enr.id}:{})}
+        :fv3Decide({lead, steps:stepsFor(lead, cfg), cfg, state, sends, enabledAt:settings.enabled_at, now, tz, hasOrder, reengageReady:!!re.template, reengageStage:re.stageLabel, hasMeeting:meetingLeads.has(Number(lead.Id)), hospRecovery:hospRecoveryLeads.has(Number(lead.Id)), accountHour,
         proposal:proposals[lead.Id]||null, meeting:meetings[lead.Id]||null, proposalTemplates});
       checked++; reasons[d.reason]=(reasons[d.reason]||0)+1;
       if(sample.length<100) sample.push({lead_id:lead.Id,name:lead.Name,status:d.status,reason:d.reason,next:d.next});
@@ -1473,6 +1492,8 @@ export async function fv3ProcessClient(env, deps, c, settings, {now=Date.now(), 
     if(page===30) throw new Error('Lead scan exceeds 6000 records; split this account into batches before sending');
   }
   await Promise.all(stateWrites);
+  // Every lead was read: leads already at a new campaign's stage are now marked, later arrivals enrol.
+  if(fb && !preview) await fbFinishSweep(env, fb).catch(()=>null);
   const summary={checked,due:due.length,reasons,sample};
   if(preview) return {sent:0,preview:true,...summary};
   if(!due.length) return {sent:0,...summary};
@@ -1487,6 +1508,22 @@ export async function fv3ProcessClient(env, deps, c, settings, {now=Date.now(), 
   for(let i=0; i<batch.length && !clientBroken; i+=5){
     const outcomes=await Promise.allSettled(batch.slice(i, i+5).map(async ({lead, d, state})=>{
       if(clientBroken) return;
+      if(d.next.kind==='custom'){
+        const liveR=await deps.ncFetch(env, `api/v2/tables/${deps.leadsTable}/records/${Number(lead.Id)}`);
+        if(!liveR.ok) throw new Error('Pre-send lead refresh failed: '+liveR.status);
+        const live=await liveR.json();
+        if(String(live.ClientId)!==String(cid)) throw new Error('Pre-send lead ownership mismatch');
+        const latestSettings=await fv3GetSettings(env,cid);
+        if(!latestSettings?.enabled || latestSettings.cfg.paused) return;
+        const r=await fbSendDue(env, deps, c, latestSettings, {lead:live, d, state, sends:sendsByLead[lead.Id]||[], tz,
+          prefHour:(cfg.smart_send_time||cfg.pro_smart_send)?(fv3PreferredHour(state?.hours_json)??(cfg.pro_smart_send&&Number.isInteger(accountHour)?accountHour:null)):null,
+          hasOrder:cfg.exit_on_order&&deps.orderPhones?fv3OrderCounts((await deps.orderPhones(env,c,{fresh:true}))?.[digits10(live.Phone)],live):false,
+          hasMeeting:!!(await deps.leadHasMeeting?.(env,cid,lead.Id))});
+        if(r.sent) sent++;
+        if(r.failed) failed++;
+        if(r.clientBroken) clientBroken=true;
+        return;
+      }
       const step=d.next.step;
       const liveR=await deps.ncFetch(env, `api/v2/tables/${deps.leadsTable}/records/${Number(lead.Id)}`);
       if(!liveR.ok) throw new Error('Pre-send lead refresh failed: '+liveR.status);
@@ -1686,7 +1723,10 @@ export async function fv3LeadStatus(env, deps, c, lead, {now=Date.now()}={}){
   const proposal=(await deps.proposals?.(env, c.Id, lead.Id).catch(()=>null)||{})[lead.Id]||null;
   const meeting=(await deps.meetingStates?.(env, c.Id, lead.Id).catch(()=>null)||{})[lead.Id]||null;
   const re=fv3ReengageFor(lead.Stage, {templates, cfg, stages:fv3PipelineStages(c, await stageOpts(deps, c, env))});
-  const d=fv3Decide({lead, steps:fv3StageLadderSteps(steps, cfg, lead, {templates, stages:fv3LadderStages(c)}), cfg, state, sends:sends||[], enabledAt:settings.enabled_at, now, tz:clientTz(c), hasOrder, reengageReady:!!re.template, reengageStage:re.stageLabel, hasMeeting, accountHour,
+  const fbCtx=await fbLoadSweep(env, Number(c.Id)).catch(()=>null);
+  const fbHit=fbCtx?await fbSweepLead(env, deps, c, fbCtx, {lead, sends:sends||[], state, cfg, now, tz:clientTz(c), preview:true, hasOrder, hasMeeting,
+    prefHour:(cfg.smart_send_time||cfg.pro_smart_send)?(fv3PreferredHour(state?.hours_json)??(cfg.pro_smart_send&&Number.isInteger(accountHour)?accountHour:null)):null}).catch(()=>null):null;
+  const d=fbHit?{...fbHit.d, steps:[], cycle:null}:fv3Decide({lead, steps:fv3StageLadderSteps(steps, cfg, lead, {templates, stages:fv3LadderStages(c)}), cfg, state, sends:sends||[], enabledAt:settings.enabled_at, now, tz:clientTz(c), hasOrder, reengageReady:!!re.template, reengageStage:re.stageLabel, hasMeeting, accountHour,
     proposal, meeting, proposalTemplates:fv3TrackTemplates(templates)});
   const lastFail=await env.DB.prepare(`SELECT error_message, error_code, failed_at, step FROM followup_send_failures WHERE lead_id=? AND failed_at>=? ORDER BY failed_at DESC LIMIT 1`)
     .bind(Number(lead.Id), new Date(now-3*D).toISOString()).first().catch(()=>null);
@@ -1955,6 +1995,11 @@ export async function fv3HandleRoute(request, env, deps, url){
     return json({ok:true, setup, checklist:await checklist(env, deps, c, s)});
   }
   // ── My templates: write a follow-up template, submit it to WhatsApp, use it for any step ──
+  // ── Campaign builder (followup-v3-builder.js): hand-built drip campaigns per pipeline stage ──
+  if(path==='/builder' || path.startsWith('/builder/')){
+    const r=await fbRoute(env, {...deps, schedule:fv3Schedule}, c, path, method, method==='POST'?await request.json().catch(()=>({})):null, {email:payload.email||payload.sub||'', url});
+    return json(r, r.error?(r.status||400):200);
+  }
   if(path.startsWith('/templates')){
     const r=await fv3TemplatesRoute(env, deps, c, path, method, method==='POST'?await request.json().catch(()=>({})):null);
     return json(r, r.error?(r.status||400):200);

@@ -590,7 +590,7 @@ function renderLeads(){
 // var: renderLeads can run before this line during start-up.
 var mSel=new Set(),mPress=null,mPressed=false,fbReady=null;
 function ensureFollowupBulk(){
- return fbReady||(fbReady=loadScript('followup-v3-bulk.js?v=1').then(()=>{
+ return fbReady||(fbReady=loadScript('followup-v3-bulk.js?v=2').then(()=>{
   FollowupBulk.configure({workerBase:WORKER,token:()=>sessionToken,
    leadName:id=>{const l=findLead(id);return l?(l.Name||l.Phone||'Lead '+id):'Lead '+id},
    openSettings:()=>openCrm('followups'),
@@ -606,10 +606,12 @@ function renderSelBar(){
  bar.classList.remove('hidden');
  const on=window.FollowupBulk?.enabled;
  bar.innerHTML=`<div class="mh"><span aria-live="polite">${mSel.size} selected</span><button onclick="clearSel()">Cancel</button></div>`+(on
-  ?`<div class="ma"><button onclick="mBulk('enroll')">Start</button><button onclick="mBulk('pause')">Pause</button><button onclick="mBulk('skip_next')">Skip next</button><button class="stop" onclick="mBulk('stop')">Stop</button></div>`
+  ?`<div class="ma"><button onclick="mBulk('enroll')">Start</button><button onclick="mBulk('pause')">Pause</button><button onclick="mBulk('skip_next')">Skip next</button><button onclick="mCampaign()">Campaign</button><button class="stop" onclick="mBulk('stop')">Stop</button></div>`
   :`<div class="off">${window.FollowupBulk?'Follow-up V3 is off. Turn it on in the full CRM (Follow-ups → Settings) to start, pause or stop follow-ups here.':'Loading…'}</div>`);
 }
 function mBulk(a){if(window.FollowupBulk)FollowupBulk.start(a,[...mSel].map(Number))}
+// 🧩 Put the selected leads into a hand-built campaign (campaign-builder-ui.js, loaded on first use).
+function mCampaign(){const ids=[...mSel].map(Number);(window.CampaignBuilderUI?Promise.resolve():loadScript('campaign-builder-ui.js?v=1')).then(()=>CampaignBuilderUI.enrollLeads(WORKER,sessionToken,ids)).catch(()=>alert('Could not open campaigns — check your connection.'))}
 (function(){
  const list=$id('leadList');
  const cancel=()=>{clearTimeout(mPress?.t);mPress=null};

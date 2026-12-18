@@ -52907,6 +52907,15 @@ const FOLLOWUP_V3_DEPS={
     ||(c?.wa_token&&(c.wa_phone_id||c.waba_id)?{waba_id:c.waba_id, wa_phone_id:c.wa_phone_id, wa_token:c.wa_token}:null),
   sendStep:sendFollowupLadderStep,
   chooseVariant:pickLadderVariant,
+  // Campaign builder (followup-v3-builder.js): a "Move to stage" step, and an "Assign" step's refresh.
+  setLeadStage:async(env, c, lead, to)=>{
+    const from=String(lead?.Stage||'new');
+    const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:{Id:Number(lead.Id), Stage:to}});
+    if(!r.ok) throw new Error('stage update failed: HTTP '+r.status);
+    await engineJournalStageChange(env, String(c.Id), Number(lead.Id), from, to).catch(()=>null);
+    await engineBroadcastUpdate(env, String(c.Id), {type:'lead_updated', lead_ids:[Number(lead.Id)], fields:['Stage'], by:'campaign', at:new Date().toISOString()}).catch(()=>null);
+  },
+  onLeadUpdated:(env, cid, leadId, fields)=>engineBroadcastUpdate(env, String(cid), {type:'lead_updated', lead_ids:[Number(leadId)], fields, by:'campaign', at:new Date().toISOString()}),
   // Human-like chat (bot-persona.js): no follow-ups outside 9 AM – 8 PM or on Sunday, and a
   // follow-up the customer saw but didn't answer makes the next one wait 48 hours.
   humanHoursHold:(c, now)=>bpFollowupHold(c, now),
