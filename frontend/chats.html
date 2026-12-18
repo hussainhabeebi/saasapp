@@ -131,6 +131,7 @@ button,input,textarea,select{font:inherit}button{cursor:pointer}.hidden{display:
 .contact.stg.picked{background:#e7fce9}
 .contact.stg .info{border-bottom-color:rgba(var(--st-rgb),.14)}
 .contact.stg .avatar{box-shadow:0 0 0 2px #fff,0 0 0 4px rgba(var(--st-rgb),.55)}
+.lbl.tagc{background:rgba(var(--st-rgb),.10);color:var(--st);border:1px solid rgba(var(--st-rgb),.28);border-radius:7px;padding:0 7px;max-width:120px;line-height:15px;font-weight:500}
 .lbl.stg{background:rgba(var(--st-rgb),.12);color:var(--st);border:1px solid rgba(var(--st-rgb),.35);font-weight:600;border-radius:7px;padding:0 7px;max-width:130px;line-height:15px}
 .stage-row{display:flex;gap:6px;overflow-x:auto;padding:7px 12px;scrollbar-width:none;flex:none;border-bottom:1px solid var(--line)}.stage-row::-webkit-scrollbar{display:none}
 .stage-row .stp{flex:none;display:inline-flex;align-items:center;gap:5px;border:1px solid rgba(var(--st-rgb,100,116,139),.35);background:rgba(var(--st-rgb,100,116,139),.08);color:var(--st,#475569);border-radius:14px;padding:3px 10px;font-size:12px;font-weight:600;white-space:nowrap;cursor:pointer}
@@ -1097,9 +1098,9 @@ const STAGE_TONES=[
  [/(negotiat|blocker|commit|advance|fee|finance|booking|cart|checkout|document|processing|application|dates|pay)/i,'#EA580C',50],
  [/(proposal|quot|offer|profile_sent|sample|estimate|price)/i,'#D97706',40],
  [/(meeting|appt|appointment|site_visit|visit|demo|test_drive|interview|consult|survey|install)/i,'#7C3AED',30],
- [/(qualif|interest|needs|screen|counsel|hot|warm)/i,'#4F46E5',20],
- [/(contact|follow|repl|check|call|pending|waiting|cold|nurtur)/i,'#0284C7',10],
- [/(park|hold|dormant|later|snooze)/i,'#64748B',70],
+ [/(qualif|interest|needs|screen|counsel|hot|warm|trial|onboard)/i,'#4F46E5',20],
+ [/(contact|follow|repl|answer|check|call|pending|waiting|cold|nurtur|busy|switch)/i,'#0284C7',10],
+ [/(park|hold|dormant|later|snooze|personal|internal|staff|test)/i,'#64748B',70],
 ];
 const STAGE_HASH=['#0891B2','#9333EA','#C026D3','#65A30D','#0D9488','#B45309','#4338CA','#BE123C'];
 const stageKey=v=>String(v??'').trim();
@@ -1146,8 +1147,9 @@ function rowHtml(l,i){
  if(draft)p=`<span class="draft">Draft:</span> ${esc(draft.replace(/\s+/g,' ').slice(0,60))}`;
  else if(out)p=`${r?.last_sender==='bot'?'<span class="checks">🤖</span>':''}${tickHtml(r?.last_message_status)} `+p;
  const labels=String(l.Tags||'').split(',').map(x=>x.trim()).filter(Boolean);
- const sti=stageInfo(l.Stage);
- const row3=(stageChipHtml(l)+(window.lvRowChip?window.lvRowChip(l):'')+tiChipHtml(l)+wnChip(l)+labels.slice(0,2).map(x=>`<span class="lbl">${esc(x)}</span>`).join('')+(labels.length>2?`<span class="lbl more">+${labels.length-2}</span>`:'')+(r?.priority>=3?`<i class="prio p${r.priority}" title="${r.priority>=4?'Urgent':'High'} priority"></i>`:'')+(sharedList(l).length?`<span class="lbl" title="Shared with ${esc(sharedList(l).map(agentName).join(', '))}">👥 ${sharedList(l).length}</span>`:''));
+ // Row colour: the lead's Stage, else its first tag (accounts that keep their stages as tags).
+ const sti=stageInfo(l.Stage)||(labels[0]?stageInfo(labels[0]):null);
+ const row3=(stageChipHtml(l)+(window.lvRowChip?window.lvRowChip(l):'')+tiChipHtml(l)+wnChip(l)+labels.slice(0,2).map(x=>{const ti=stageInfo(x);return `<span class="lbl tagc" style="${stageVars(ti)}">${esc(x)}</span>`}).join('')+(labels.length>2?`<span class="lbl more">+${labels.length-2}</span>`:'')+(r?.priority>=3?`<i class="prio p${r.priority}" title="${r.priority>=4?'Urgent':'High'} priority"></i>`:'')+(sharedList(l).length?`<span class="lbl" title="Shared with ${esc(sharedList(l).map(agentName).join(', '))}">👥 ${sharedList(l).length}</span>`:''));
  const owner=String(l.Owner||'').trim();
  const pk=picked.has(String(l.Id));
  return `<div class="contact ${u?'unread':''} ${active?'active':''} ${pk?'picked':''}${sti?' stg':''}" style="top:${i*ROW}px${sti?';'+stageVars(sti):''}" data-id="${esc(l.Id)}" onclick="rowClick(event,'${esc(l.Id)}')" onmouseenter="hoverPrefetch('${esc(l.Id)}')" onmouseleave="hoverPrefetch(null)"><div class="avatar-wrap"><div class="avatar">${tiAvatarHtml(l)}</div>${channel==='all'&&r?`<span class="ch-badge" title="${isIg(l)?'Instagram':'WhatsApp'}">${isIg(l)?'📸':'💬'}</span>`:''}${V2?`<span class="ck" title="Select" onclick="event.stopPropagation();togglePick('${esc(l.Id)}')">${pk?'✓':'☐'}</span>`:''}${human?'<i class="handover"></i>':''}</div><div class="info"><div class="row1"><div class="name">${esc(who(l)||'Unknown')}</div><span class="hnd" title="${human?'A person is handling this chat':'The bot is handling this chat'}">${human?'👤':'🤖'}</span><div class="time">${esc(ago(l.LastMsgAt||l.Date))}</div></div><div class="row2">${l.Pinned==='Yes'?'<span class="pin">📌</span>':''}<div class="preview">${p}</div>${waitBadge(r)}${owner?`<span class="asg" title="Assigned to ${esc(agentName(owner))}">${esc(agentInitials(owner))}</span>`:''}${u?`<span class="badge">${r?Math.min(r.unread_count,99):1}</span>`:''}</div>${row3?`<div class="row3">${row3}</div>`:''}</div></div>`;
