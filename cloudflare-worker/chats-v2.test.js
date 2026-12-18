@@ -10,7 +10,7 @@ import {
   toWhatsApp, chatsV2Preview, chatsV2Kind, chatsV2LabelsKey, chatsV2FieldsFromLead, chatsV2Access, chatsV2CreatedVia,
   chatsV2Ready, chatsV2AfterInsert, chatsV2ApplyLeadPatch, chatsV2List, chatsV2Counts, chatsV2Thread,
   chatsV2Act, chatsV2Backfill, chatsV2Reconcile, chatsV2HandleRoute, chatsV2Ai, chatsV2CompileFilter, chatsV2RunScheduled,
-  chatsV2NextStatus, chatsV2MessageStatus, chatsV2PollStatuses, chatsV2NotesSorted, INBOXES_WAIT_MS,
+  chatsV2NextStatus, chatsV2MessageStatus, chatsV2StageSync, chatsV2PollStatuses, chatsV2NotesSorted, INBOXES_WAIT_MS,
 } from './chats-v2.js';
 
 function d1(db){
@@ -371,6 +371,16 @@ describe('list, counts, thread', ()=>{
     assert.equal(c.by_stage.lost.whatsapp, 1);
     assert.equal(chatsV2FieldsFromLead({Stage:'won'}, null).stage, 'won');
     assert.equal('stage' in chatsV2FieldsFromLead({}, null), false);
+  });
+  test('stage sync copies every chat lead\'s Stage once', async()=>{
+    ncLeads=[{Id:1, Stage:'won'}, {Id:2, Stage:'contacted'}, {Id:999, Stage:'lost'}];
+    const n=await chatsV2StageSync(env, deps(), CID);
+    assert.equal(n, 2);
+    assert.equal(db.prepare('SELECT stage FROM conversations WHERE lead_id=1').get().stage, 'won');
+    assert.equal(db.prepare('SELECT stage FROM conversations WHERE lead_id=2').get().stage, 'contacted');
+    assert.ok(db.prepare('SELECT stage_at FROM chat_sync_state WHERE client_id=?').get(CID).stage_at);
+    assert.deepEqual(sent.at(-1), {type:'conv', lead_ids:[]});
+    assert.equal(await chatsV2StageSync(env, deps(), CID), 0); // nothing changed the second time
   });
   test('a lead patch carries its category into the inbox', async()=>{
     await chatsV2ApplyLeadPatch(env, 3, {ServiceCategory:'Umrah and Hajj'});
