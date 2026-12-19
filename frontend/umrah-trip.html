@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Your Umrah trip</title>
+<style>
+:root{--bg:#F6F7F9;--card:#fff;--ink:#14213D;--muted:#667085;--line:#E4E7EC;--accent:#0F6E56;--accent-soft:#E7F4EF;--red:#B42318;--amber:#B54708;--green:#067647}
+@media (prefers-color-scheme:dark){:root{--bg:#0F1419;--card:#182028;--ink:#E8EDF2;--muted:#98A2B3;--line:#2A3441;--accent:#3CC6A0;--accent-soft:#16302A;--red:#F97066;--amber:#FDB022;--green:#47CD89}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:640px;margin:0 auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:0 0 10px}.muted{color:var(--muted);font-size:13px}
+.row{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid var(--line)}.row:first-of-type{border-top:0}.row b{text-align:right}
+.pill{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;background:var(--accent-soft);color:var(--accent)}
+.pill.r{background:#FEE4E2;color:var(--red)}.pill.a{background:#FEF0C7;color:var(--amber)}
+.bar{height:10px;border-radius:99px;background:var(--line);overflow:hidden;margin:8px 0}.bar>div{height:100%;background:var(--accent)}
+ul{margin:0;padding-left:20px}li{margin:4px 0}
+.stars{display:flex;gap:4px}.stars button{font-size:26px;background:none;border:0;color:var(--line);cursor:pointer;padding:0 2px}.stars button.on{color:#F5B301}
+textarea{width:100%;min-height:80px;border:1px solid var(--line);border-radius:10px;padding:10px;font:inherit;background:var(--bg);color:var(--ink)}
+.btn{background:var(--accent);color:#fff;border:0;border-radius:10px;padding:10px 18px;font:inherit;font-weight:700;cursor:pointer;margin-top:10px}
+a{color:var(--accent)}
+</style>
+</head>
+<body><main id="app"><div class="card muted">Loading your trip…</div></main>
+<script>
+const WORKER_BASE='https://leadvyne-api-proxy.leadvyne.workers.dev';
+const t=new URLSearchParams(location.search).get('t')||'';
+const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const fdate=iso=>{ if(!iso) return '—'; try{ return new Date(String(iso).slice(0,10)+'T00:00:00Z').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}); }catch(e){ return iso; } };
+const cap=s=>s?String(s).charAt(0).toUpperCase()+String(s).slice(1).replace(/_/g,' '):'';
+let D=null; const R={};
+async function load(){
+  try{ const r=await fetch(`${WORKER_BASE}/umrah-ops/public/trip?t=${encodeURIComponent(t)}`); D=await r.json(); if(!r.ok) throw new Error(D.error||'This link is not valid.'); draw(); }
+  catch(e){ document.getElementById('app').innerHTML=`<div class="card"><h1>Trip not found</h1><div class="muted">${esc(e.message)} Please ask your travel agent for a new link.</div></div>`; }
+}
+function money(n){ return `${D.agency.currency||''} ${Number(n||0).toLocaleString(undefined,{maximumFractionDigits:2})}`; }
+function draw(){
+  const tr=D.trip, p=D.pay, rule=p.rule||{}, pct=p.total?Math.min(100,Math.round(p.paid*100/p.total)):100;
+  const row=(l,v)=>v?`<div class="row"><span class="muted">${esc(l)}</span><b>${v}</b></div>`:'';
+  const tel=n=>n?`<a href="tel:${esc(n)}">${esc(n)}</a>`:'';
+  const visaPill=v=>v.status==='received'?'<span class="pill">Visa ready</span>':v.status==='rejected'?'<span class="pill r">Visa rejected</span>':v.status==='existing'?'<span class="pill">Own visa</span>':v.status==='none'?'<span class="pill">No visa needed</span>':`<span class="pill a">Visa ${esc(cap(v.status))}</span>`;
+  document.getElementById('app').innerHTML=`
+  <div class="card"><div class="muted">${esc(D.agency.name)}</div><h1>${esc(tr.package)} Umrah</h1><div>${esc(fdate(tr.depart_date))}${tr.return_date?' → '+esc(fdate(tr.return_date)):''}</div>
+    <div class="muted">Booking ${esc(D.booking.ref)} · ${esc(D.booking.main_name)} · ${D.booking.pax} traveller${D.booking.pax>1?'s':''} ${D.booking.status==='confirmed'?'<span class="pill">Confirmed</span>':`<span class="pill a">${esc(cap(D.booking.status))}</span>`}</div></div>
+  <div class="card" id="pay"><h2>💳 Payment</h2><div class="bar"><div style="width:${pct}%"></div></div>
+    ${row('Total',esc(money(p.total)))}${row('Paid',esc(money(p.paid)))}${row('Balance',`<span style="color:${p.balance>0?'var(--red)':'var(--green)'}">${esc(money(p.balance))}</span>`)}
+    ${p.balance>0&&rule.full_due?`<div class="muted"${rule.status==='full_overdue'?' style="color:var(--red)"':''}>${rule.status==='full_overdue'?'The balance was due on':'Please pay the balance by'} ${esc(fdate(rule.full_due))}.</div>`:''}${rule.status==='deposit_due'||rule.status==='deposit_overdue'?`<div class="muted">A deposit of ${esc(money(rule.deposit))} confirms your seats.</div>`:''}</div>
+  <div class="card"><h2>🗓️ Itinerary</h2>
+    ${row('Departure',`${esc(fdate(tr.depart_date))}${tr.depart_time?' · '+esc(tr.depart_time):''}`)}${row('Report at',`${esc(tr.report_time)} ${esc(tr.pickup)}`.trim()?`${esc(tr.report_time)} ${esc(tr.pickup)}`:'')}
+    ${row('Makkah',tr.makkah_hotel?`${esc(tr.makkah_hotel)}${tr.makkah_nights?` · ${esc(tr.makkah_nights)} nights`:''}`:'')}${row('Madinah',tr.madinah_hotel?`${esc(tr.madinah_hotel)}${tr.madinah_nights?` · ${esc(tr.madinah_nights)} nights`:''}`:'')}
+    ${row('Bus',esc(tr.bus))}${row('Ameer',tr.ameer_name?`${esc(tr.ameer_name)} ${tel(tr.ameer_phone)}`:'')}${row('Guide',tr.guide_name?`${esc(tr.guide_name)} ${tel(tr.guide_phone)}`:'')}${tr.return_date?row('Return',esc(fdate(tr.return_date))):''}</div>
+  <div class="card" id="travellers"><h2>👪 Travellers</h2>${D.travellers.map(x=>`<div class="row"><span><b>${esc(x.name)}</b><div class="muted">${esc(cap(x.pax_type))}${x.seat_no?' · seat '+esc(x.seat_no):''}${x.room?' · room '+esc(x.room):''}</div>${x.docs_missing.length?`<div class="muted" style="color:var(--amber)">Still needed: ${esc(x.docs_missing.join(', '))}</div>`:''}</span><span>${visaPill(x.visa)}</span></div>`).join('')}</div>
+  ${D.pack_notes?`<div class="card"><h2>🧳 Before you travel</h2><ul>${D.pack_notes.split('\n').filter(Boolean).map(l=>`<li>${esc(l)}</li>`).join('')}</ul></div>`:''}
+  ${D.feedback.open?`<div class="card" id="fb"><h2>⭐ How was your trip?</h2>${D.feedback.given?'<div class="muted">Thank you — we received your feedback. You can update it below.</div>':''}
+    ${['overall','hotel','bus','ameer'].map(k=>`<div style="margin:8px 0"><div class="muted">${k==='overall'?'Overall':k==='ameer'?'Ameer & guide':cap(k)}</div><div class="stars" data-k="${k}">${[1,2,3,4,5].map(n=>`<button type="button" aria-label="${n} stars" data-n="${n}" onclick="star('${k}',${n})">★</button>`).join('')}</div></div>`).join('')}
+    <textarea id="fbText" placeholder="Anything you'd like to tell us?">${esc(D.feedback.given?.comment||'')}</textarea><button class="btn" onclick="send()">Send feedback</button><div class="muted" id="fbMsg"></div></div>`:''}`;
+  for(const [k,v] of Object.entries(D.feedback.given?.ratings||{})) star(k,v);
+}
+function star(k,n){ R[k]=n; document.querySelectorAll(`.stars[data-k="${k}"] button`).forEach(b=>b.classList.toggle('on',Number(b.dataset.n)<=n)); }
+async function send(){
+  const msg=document.getElementById('fbMsg');
+  if(!R.overall){ msg.textContent='Please give an overall rating.'; return; }
+  try{ const r=await fetch(`${WORKER_BASE}/umrah-ops/public/feedback`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({t,ratings:R,comment:document.getElementById('fbText').value})});
+    const j=await r.json(); if(!r.ok) throw new Error(j.error||'Could not send.'); msg.textContent='Thank you! JazakAllahu khairan.'; }catch(e){ msg.textContent=e.message; }
+}
+load();
+</script>
+</body>
+</html>

@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leadvyne · Commerce Inbox</title>
+<meta name="theme-color" content="#7C3AED">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<!--
+  Commerce Inbox — the ecommerce clients' own inbox, deliberately separate from the general
+  (green, WhatsApp-style) Leadvyne inbox. It uses the Ecom module's tokens (ecom.html) and is
+  organised around money and order stage, not around folders:
+    · Queues show ₹ at stake and an SLA, not just counts
+    · Every conversation carries its live cart/order in a strip above the thread
+    · Commerce actions are one-click chips above the composer (no hidden ☰ menu)
+    · The 24-hour WhatsApp window is always visible; when it closes the composer becomes template-only
+    · The right panel is tabbed: Customer (with COD/RTO risk) · Cart · Orders · Products
+  Static mock: all data lives in the CHATS / CATALOG arrays below.
+-->
+<style>
+:root{
+  --bg:#F5F3FF;--card:#FFFFFF;--ink:#0C0A1E;--muted:#5B5280;--faint:#8F88AD;
+  --accent:#7C3AED;--accent-ink:#6D28D9;--accent-soft:#EDE9FE;--accent-softer:#F7F5FF;
+  --line:#E4E0F5;--ls:#C8C0E8;
+  --ok:#059669;--ok-soft:#D1FAE5;--warn:#B45309;--warn-soft:#FEF3C7;--bad:#DC2626;--bad-soft:#FEE2E2;--info:#1D4ED8;--info-soft:#DBEAFE;
+  --wa:#25D366;--ig:#D62976;--web:#2563EB;
+  --shadow:0 1px 3px rgba(12,10,30,.05),0 4px 12px rgba(12,10,30,.06);
+  --pop:0 12px 40px rgba(12,10,30,.18);
+  --r:14px;--r-sm:9px;
+  --mono:"JetBrains Mono",ui-monospace,monospace;--disp:"Space Grotesk",system-ui,sans-serif;--body:"Inter",system-ui,sans-serif;
+}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:13.5px;-webkit-font-smoothing:antialiased;overflow:hidden}
+button{font:inherit;color:inherit;cursor:pointer;background:none;border:0}
+input,textarea,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+svg.i{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.money{font-family:var(--mono);font-weight:500;letter-spacing:-.02em}
+.app{height:100vh;display:flex;flex-direction:column}
+
+/* ── header ── */
+header{height:56px;flex:none;background:var(--card);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:14px;padding:0 16px}
+.brand{font-family:var(--disp);font-weight:700;font-size:16px;display:flex;align-items:center;gap:8px}
+.brand b{width:28px;height:28px;border-radius:8px;background:var(--accent);color:#fff;display:grid;place-items:center;font-size:14px}
+.brand span{color:var(--accent)}
+.mod-chip{background:var(--accent-soft);color:var(--accent-ink);font-size:11px;font-weight:600;padding:3px 10px;border-radius:20px}
+.store-sw{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:8px;padding:5px 10px;color:var(--muted);font-size:12.5px}
+.store-sw i{width:8px;height:8px;border-radius:50%;background:var(--ok)}
+.hsearch{flex:1;max-width:420px;display:flex;align-items:center;gap:8px;background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:7px 11px;color:var(--faint)}
+.hsearch input{border:0;outline:0;background:none;flex:1;color:var(--ink)}
+.hsearch kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--ls);border-radius:4px;padding:1px 5px}
+.hstats{margin-left:auto;display:flex;gap:18px;align-items:center}
+.hstat{display:flex;flex-direction:column;line-height:1.15}
+.hstat small{font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.hstat b{font-family:var(--mono);font-size:14px}
+.hstat b.up{color:var(--ok)}
+.agent{display:flex;align-items:center;gap:8px;padding-left:14px;border-left:1px solid var(--line)}
+.agent .av{width:30px;height:30px;font-size:12px}
+.agent em{font-style:normal;font-size:11px;color:var(--ok);display:flex;align-items:center;gap:4px}
+.agent em::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--ok)}
+
+/* ── layout ── */
+.main{flex:1;min-height:0;display:grid;grid-template-columns:236px 360px minmax(420px,1fr) 340px}
+.pane{min-height:0;display:flex;flex-direction:column;background:var(--card);border-right:1px solid var(--line)}
+
+/* ── col 1: queues ── */
+.rail{background:var(--accent-softer);padding:12px 10px;overflow:auto}
+.rail h6{font-family:var(--disp);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);margin:16px 10px 6px}
+.rail h6:first-child{margin-top:4px}
+.q{width:100%;display:grid;grid-template-columns:18px 1fr auto;align-items:center;gap:9px;padding:8px 10px;border-radius:9px;text-align:left;color:#2E2850;margin-bottom:1px}
+.q:hover{background:#EFEBFC}
+.q.on{background:var(--card);box-shadow:var(--shadow);color:var(--accent-ink);font-weight:600}
+.q .n{font-family:var(--mono);font-size:11.5px;color:var(--muted)}
+.q .sub{grid-column:2/4;font-size:11px;color:var(--muted);margin-top:-3px;display:flex;gap:6px;align-items:center}
+.q .sub .money{color:var(--ink)}
+.q .late{color:var(--bad);font-weight:600}
+.botcard{margin:18px 6px 4px;padding:12px;border-radius:12px;background:var(--card);border:1px solid var(--line)}
+.botcard b{font-family:var(--disp);font-size:20px}
+.botcard p{font-size:11.5px;color:var(--muted);margin-top:2px}
+.meter{height:6px;border-radius:3px;background:var(--accent-soft);margin-top:8px;overflow:hidden}
+.meter i{display:block;height:100%;background:var(--accent);border-radius:3px}
+
+/* ── col 2: list ── */
+.lhead{padding:14px 14px 10px;border-bottom:1px solid var(--line)}
+.lhead h2{font-family:var(--disp);font-size:17px;display:flex;align-items:baseline;gap:8px}
+.ltitle{display:flex;align-items:center;gap:8px}
+.lhead h2 small{font-family:var(--mono);font-size:12px;color:var(--muted);font-weight:500}
+.lhead p{font-size:12px;color:var(--muted);margin-top:2px}
+.lbar{display:flex;gap:6px;margin-top:10px;align-items:center}
+.pillbtn{border:1px solid var(--line);border-radius:20px;padding:4px 10px;font-size:12px;color:var(--muted);display:flex;align-items:center;gap:5px}
+.pillbtn.on{border-color:var(--accent);background:var(--accent-soft);color:var(--accent-ink);font-weight:600}
+.pillbtn .dot{width:7px;height:7px;border-radius:50%}
+.sortsel{margin-left:auto;flex:none;border:1px solid var(--line);border-radius:8px;padding:4px 6px;font-size:12px;color:var(--muted);background:var(--card)}
+.chats{flex:1;overflow:auto}
+.row{width:100%;display:grid;grid-template-columns:42px 1fr;gap:11px;padding:12px 14px 12px 12px;border-bottom:1px solid #F1EEFA;border-left:3px solid transparent;text-align:left}
+.row:hover{background:var(--accent-softer)}
+.row.on{background:var(--accent-soft);border-left-color:var(--accent)}
+.row.unread .nm{font-weight:700}
+.av{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:600;font-family:var(--disp);position:relative;flex:none}
+.av .chn{position:absolute;right:-2px;bottom:-2px;width:16px;height:16px;border-radius:50%;border:2px solid #fff}
+.chn.wa{background:var(--wa)}.chn.ig{background:var(--ig)}.chn.web{background:var(--web)}
+.rtop{display:flex;align-items:center;gap:6px}
+.nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rtop time{margin-left:auto;font-size:11px;color:var(--faint);flex:none}
+.pv{color:var(--muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.rmeta{display:flex;align-items:center;gap:6px;margin-top:7px;flex-wrap:wrap}
+.st{font-size:10.5px;font-weight:600;padding:2px 7px;border-radius:5px;white-space:nowrap}
+.st.cart{background:var(--warn-soft);color:var(--warn)}.st.cod{background:var(--info-soft);color:var(--info)}
+.st.pay{background:#FCE7F3;color:#9D174D}.st.ret{background:var(--bad-soft);color:var(--bad)}
+.st.track{background:#E0F2FE;color:#0369A1}.st.review{background:var(--ok-soft);color:var(--ok)}
+.st.lead{background:#F1F5F9;color:#475569}.st.b2b{background:#FFEDD5;color:#9A3412}
+.rmeta .money{font-size:12px}
+.sla{margin-left:auto;font-size:11px;color:var(--muted);display:flex;align-items:center;gap:3px}
+.sla svg.i{width:12px;height:12px}
+.sla.late{color:var(--bad);font-weight:600}
+.botmark{font-size:10.5px;color:var(--accent-ink);display:flex;align-items:center;gap:3px}
+.botmark svg.i{width:12px;height:12px}
+.empty{padding:40px 20px;text-align:center;color:var(--muted)}
+
+/* ── col 3: conversation ── */
+.conv{background:#FBFAFF}
+.chead{display:flex;align-items:center;gap:12px;padding:10px 16px;background:var(--card);border-bottom:1px solid var(--line)}
+.chead .av{width:38px;height:38px;font-size:13px}
+.chead h3{font-family:var(--disp);font-size:15px}
+.chead small{display:block;font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chead>div:nth-child(3){min-width:0}
+.cact{margin-left:auto;display:flex;align-items:center;gap:6px}
+.seg{display:flex;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:2px}
+.seg button{white-space:nowrap;padding:4px 10px;border-radius:6px;font-size:12px;color:var(--muted);display:flex;align-items:center;gap:5px}
+.seg button.on{background:var(--card);color:var(--accent-ink);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.ib{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;color:var(--muted)}
+.ib:hover{background:var(--bg);color:var(--ink)}
+.ib.on{color:#D97706}
+.ib.on svg.i{fill:#FBBF24;stroke:#D97706}
+.btn{display:inline-flex;align-items:center;gap:6px;border-radius:8px;padding:7px 12px;font-size:12.5px;font-weight:600;white-space:nowrap}
+.btn.p{background:var(--accent);color:#fff}.btn.p:hover{background:var(--accent-ink)}
+.btn.o{border:1px solid var(--line);background:var(--card)}.btn.o:hover{border-color:var(--ls)}
+.btn.sm{padding:5px 9px;font-size:12px}
+.ctxbtn{display:none}
+
+.ostrip{display:flex;flex-wrap:wrap;align-items:center;gap:8px 22px;padding:10px 16px 12px;background:var(--card);border-bottom:1px solid var(--line)}
+.ostrip .lbl{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.ostrip .id{font-family:var(--mono);font-size:12.5px;font-weight:500}
+.ostrip .val{font-family:var(--mono);font-size:15px;font-weight:500}
+.steps{flex:1 0 100%;order:9;display:flex;align-items:center}
+.ostrip>.btn{margin-left:auto}
+.step{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;position:relative;font-size:10px;color:var(--faint)}
+.step::before{content:"";position:absolute;top:5px;left:-50%;width:100%;height:2px;background:var(--line);z-index:0}
+.step:first-child::before{display:none}
+.step i{width:12px;height:12px;border-radius:50%;background:var(--card);border:2px solid var(--ls);position:relative;z-index:1}
+.step.d{color:var(--muted)}.step.d i{background:var(--accent);border-color:var(--accent)}.step.d::before{background:var(--accent)}
+.step.cur{color:var(--accent-ink);font-weight:600}.step.cur i{box-shadow:0 0 0 4px var(--accent-soft)}
+
+.msgs{flex:1;overflow:auto;padding:18px 22px;display:flex;flex-direction:column;gap:8px}
+.day{align-self:center;font-size:11px;font-weight:600;color:var(--muted);background:var(--card);border:1px solid var(--line);border-radius:20px;padding:3px 10px;margin:6px 0}
+.ev{align-self:center;display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);padding:2px 0}
+.ev svg.i{width:13px;height:13px;color:var(--accent)}
+.ev .money{color:var(--ink)}
+.m{max-width:64%;padding:9px 12px;border-radius:14px;line-height:1.45;white-space:pre-wrap;word-wrap:break-word;position:relative}
+.m time{display:block;font-size:10px;margin-top:3px;opacity:.6;text-align:right}
+.in{align-self:flex-start;background:var(--card);border:1px solid var(--line);border-bottom-left-radius:4px}
+.out{align-self:flex-end;background:var(--accent);color:#fff;border-bottom-right-radius:4px}
+.out.bot{background:var(--card);color:var(--ink);border:1.5px dashed var(--ls)}
+.out.tpl{background:#2E1065;color:#fff}
+.who{font-size:10px;font-weight:600;opacity:.75;margin-bottom:2px;display:flex;align-items:center;gap:4px}
+.who svg.i{width:11px;height:11px}
+.rich{align-self:flex-end;width:270px;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;box-shadow:var(--shadow)}
+.rich .ph{height:110px;display:grid;place-items:center;font-family:var(--disp);font-size:28px;font-weight:700;color:rgba(255,255,255,.95)}
+.rich .bd{padding:10px 12px}
+.rich h5{font-size:12.5px;font-weight:600;margin-bottom:6px;display:flex;align-items:center;gap:6px}
+.rich .li{display:flex;justify-content:space-between;font-size:12px;margin:3px 0;color:var(--muted)}
+.rich .li.t{color:var(--ink);font-weight:600;border-top:1px dashed var(--line);padding-top:6px;margin-top:6px}
+.rich .cta{display:flex;border-top:1px solid var(--line)}
+.rich .cta span{flex:1;text-align:center;padding:8px;font-size:12px;font-weight:600;color:var(--accent-ink)}
+.rich .cta span+span{border-left:1px solid var(--line)}
+.seen{align-self:flex-end;font-size:10.5px;color:var(--faint)}
+
+.composer{background:var(--card);border-top:1px solid var(--line);padding:10px 14px 12px}
+.win{display:flex;align-items:center;gap:6px;font-size:11.5px;margin-bottom:8px}
+.win .tag{display:flex;align-items:center;gap:5px;padding:3px 8px;border-radius:20px;font-weight:600}
+.win .tag.open{background:var(--ok-soft);color:var(--ok)}
+.win .tag.closed{background:var(--warn-soft);color:var(--warn)}
+.win svg.i{width:12px;height:12px}
+.win .chn-l{margin-left:auto;color:var(--muted);display:flex;align-items:center;gap:5px}
+.win .chn-l i{width:8px;height:8px;border-radius:50%}
+.qa{display:flex;gap:6px;overflow-x:auto;padding-bottom:8px;scrollbar-width:none}
+.qa::-webkit-scrollbar{display:none}
+.qa button{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:20px;padding:5px 11px;font-size:12px;white-space:nowrap;color:#2E2850;background:var(--card)}
+.qa button:hover{border-color:var(--accent);color:var(--accent-ink);background:var(--accent-softer)}
+.qa button svg.i{width:14px;height:14px;color:var(--accent)}
+.qa button.next{background:var(--accent);border-color:var(--accent);color:#fff}
+.qa button.next svg.i{color:#fff}
+.qa button:disabled{opacity:.45;cursor:not-allowed}
+.inbox{display:flex;align-items:flex-end;gap:8px;border:1px solid var(--line);border-radius:12px;padding:6px 6px 6px 12px}
+.inbox:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.inbox textarea{flex:1;border:0;outline:0;resize:none;min-height:22px;max-height:120px;line-height:1.45;padding:5px 0;background:none}
+.inbox .send{width:34px;height:34px;border-radius:9px;background:var(--accent);color:#fff;display:grid;place-items:center}
+.inbox .send:disabled{opacity:.4}
+.locked{display:none;align-items:center;gap:10px;border:1px dashed var(--ls);border-radius:12px;padding:10px 12px;background:var(--accent-softer);font-size:12.5px;color:var(--muted)}
+.locked .btn{margin-left:auto}
+.composer.closed .inbox{display:none}.composer.closed .locked{display:flex}
+.hint{font-size:11px;color:var(--faint);margin-top:6px;display:flex;gap:12px}
+.hint kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-radius:4px;padding:0 4px}
+
+/* ── col 4: context ── */
+.ctx{border-right:0}
+.tabs{display:flex;border-bottom:1px solid var(--line);padding:0 8px}
+.tab{font-family:var(--disp);font-size:13px;font-weight:600;padding:12px 10px;color:var(--muted);border-bottom:2.5px solid transparent;margin-bottom:-1px;display:flex;gap:5px;align-items:center}
+.tab.on{color:var(--accent-ink);border-bottom-color:var(--accent)}
+.tab small{font-family:var(--mono);font-size:10.5px;background:var(--accent-soft);color:var(--accent-ink);border-radius:9px;padding:0 6px}
+.tbody{flex:1;overflow:auto;padding:14px 16px 24px}
+.prof{display:flex;gap:12px;align-items:center}
+.prof .av{width:52px;height:52px;font-size:18px}
+.prof h4{font-family:var(--disp);font-size:16px}
+.prof p{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:4px;margin-top:2px}
+.prof p svg.i{width:12px;height:12px}
+.kpis{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0}
+.kpi{border:1px solid var(--line);border-radius:10px;padding:9px 10px}
+.kpi small{font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.kpi b{display:block;font-family:var(--mono);font-size:16px;font-weight:500;margin-top:2px}
+.blk{border-top:1px solid var(--line);padding:13px 0}
+.blk h5{font-family:var(--disp);font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:9px;display:flex;justify-content:space-between;align-items:center}
+.blk h5 a{font-family:var(--body);text-transform:none;letter-spacing:0;color:var(--accent-ink);font-weight:600;cursor:pointer;font-size:12px}
+.risk{border-radius:10px;padding:10px 12px}
+.risk.low{background:var(--ok-soft)}.risk.med{background:var(--warn-soft)}.risk.high{background:var(--bad-soft)}
+.risk b{font-size:13px;display:flex;justify-content:space-between}
+.risk ul{margin:6px 0 0 16px;font-size:12px;color:#3B3558;line-height:1.55}
+.kv{display:grid;grid-template-columns:96px 1fr;gap:6px 10px;font-size:12.5px}
+.kv dt{color:var(--muted)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chipx{display:flex;align-items:center;gap:4px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:3px 4px 3px 8px;font-size:11.5px}
+.chipx button{width:16px;height:16px;display:grid;place-items:center;border-radius:4px;color:var(--faint)}
+.chipx button:hover{background:var(--line);color:var(--ink)}
+.chipx button svg.i{width:10px;height:10px}
+.addtag{border:1px dashed var(--ls);border-radius:6px;padding:3px 8px;font-size:11.5px;width:90px;outline:0;background:none}
+.note{width:100%;border:1px solid var(--line);border-radius:9px;padding:8px 10px;resize:vertical;min-height:58px;outline:0}
+.note:focus{border-color:var(--accent)}
+.notes p{font-size:12px;background:#FFFBEB;border:1px solid #FDE68A;border-radius:8px;padding:7px 9px;margin-bottom:6px}
+.notes p small{display:block;color:var(--muted);font-size:10.5px;margin-top:2px}
+.item{display:grid;grid-template-columns:40px 1fr auto;gap:10px;align-items:center;padding:8px 0}
+.item+.item{border-top:1px dashed var(--line)}
+.thumb{width:40px;height:40px;border-radius:9px;display:grid;place-items:center;color:#fff;font-family:var(--disp);font-weight:700;font-size:13px}
+.item b{font-weight:600;font-size:12.5px;display:block}
+.item span{font-size:11.5px;color:var(--muted)}
+.tot{display:flex;justify-content:space-between;align-items:baseline;border-top:1px solid var(--line);padding-top:10px;margin-top:4px}
+.tot b{font-family:var(--mono);font-size:17px;font-weight:500}
+.stack{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.stack .btn{justify-content:center}
+.ord{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px}
+.ord .t{display:flex;justify-content:space-between;align-items:center}
+.ord .t b{font-family:var(--mono);font-size:12.5px;font-weight:500}
+.ord p{font-size:12px;color:var(--muted);margin-top:4px;display:flex;justify-content:space-between}
+.psearch{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:9px;padding:7px 10px;color:var(--faint);margin-bottom:6px}
+.psearch input{border:0;outline:0;flex:1;color:var(--ink);background:none}
+.stock{font-size:11px;font-weight:600}
+.stock.s-low{color:var(--warn)}.stock.s-out{color:var(--bad)}.stock.s-ok{color:var(--ok)}
+.muted{color:var(--muted);font-size:12px}
+
+/* ── modal + toast ── */
+.ov{position:fixed;inset:0;background:rgba(12,10,30,.45);display:none;align-items:center;justify-content:center;z-index:50;padding:20px}
+.ov.show{display:flex}
+.mod{background:var(--card);border-radius:16px;width:min(720px,100%);max-height:88vh;display:flex;flex-direction:column;box-shadow:var(--pop)}
+.mod header{height:auto;padding:16px 18px;border-bottom:1px solid var(--line)}
+.mod header h3{font-family:var(--disp);font-size:16px}
+.mod header p{font-size:12px;color:var(--muted)}
+.mod header .ib{margin-left:auto}
+.mbody{display:grid;grid-template-columns:1fr 1fr;min-height:0;flex:1}
+.tlist{border-right:1px solid var(--line);overflow:auto;padding:10px}
+.tpl{width:100%;text-align:left;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px}
+.tpl:hover{border-color:var(--ls)}
+.tpl.on{border-color:var(--accent);background:var(--accent-softer)}
+.tpl b{font-family:var(--mono);font-size:12px;font-weight:500}
+.tpl em{font-style:normal;font-size:10px;font-weight:700;letter-spacing:.05em;padding:1px 6px;border-radius:4px;margin-left:6px}
+.tpl em.mk{background:#FCE7F3;color:#9D174D}.tpl em.ut{background:var(--info-soft);color:var(--info)}
+.tpl p{font-size:12px;color:var(--muted);margin-top:4px}
+.tprev{padding:16px;background:#EFEAE2;display:flex;flex-direction:column;gap:10px;overflow:auto}
+.tprev .bub{background:#fff;border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.5;white-space:pre-wrap;box-shadow:0 1px 1px rgba(0,0,0,.08)}
+.tprev .bub mark{background:var(--accent-soft);color:var(--accent-ink);border-radius:3px;padding:0 2px}
+.tprev small{font-size:11px;color:#5f5a52}
+.mfoot{display:flex;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--line)}
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(20px);opacity:0;background:var(--ink);color:#fff;padding:10px 16px;border-radius:10px;z-index:60;transition:.2s;display:flex;gap:8px;align-items:center;pointer-events:none;font-size:13px}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+/* ── responsive ── */
+@media (max-width:1360px){
+  .main{grid-template-columns:212px 320px minmax(400px,1fr) 320px}
+  .hstat:nth-child(3){display:none}
+}
+@media (max-width:1180px){
+  .main{grid-template-columns:200px 310px 1fr}
+  .ctx{position:fixed;top:56px;right:0;bottom:0;width:min(340px,92vw);z-index:40;box-shadow:var(--pop);transform:translateX(105%);transition:transform .2s}
+  body.ctx-open .ctx{transform:none}
+  .ctxbtn{display:grid}
+  .hstats{display:none}
+}
+@media (max-width:900px){
+  .main{grid-template-columns:1fr}
+  .rail{display:none}
+  .conv{display:none}
+  body.in-conv .list{display:none}
+  body.in-conv .conv{display:flex}
+  .backbtn{display:grid!important}
+  .hsearch,.store-sw{display:none}
+  .ostrip{flex-wrap:wrap}
+  .m{max-width:82%}
+}
+.backbtn{display:none!important}
+</style>
+</head>
+<body>
+<div class="app">
+<header>
+  <div class="brand"><b>L</b><div>Lead<span>vyne</span></div></div>
+  <span class="mod-chip">Commerce Inbox</span>
+  <button class="store-sw" title="Switch store"><i></i>Couplo Store<svg class="i" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+  <label class="hsearch"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input id="q" placeholder="Search name, phone or order #"><kbd>/</kbd></label>
+  <div class="hstats">
+    <div class="hstat"><small>Recovered today</small><b class="up" id="hsRec">₹18,420</b></div>
+    <div class="hstat"><small>COD confirmed</small><b>14 / 19</b></div>
+    <div class="hstat"><small>First reply</small><b>2m 40s</b></div>
+    <div class="agent"><div class="av" style="background:#7C3AED">HK</div><div><b style="font-size:12.5px">Hussain</b><em>Available</em></div></div>
+  </div>
+</header>
+
+<div class="main">
+  <!-- 1 · QUEUES -->
+  <nav class="pane rail" id="rail" aria-label="Queues"></nav>
+
+  <!-- 2 · CONVERSATION LIST -->
+  <section class="pane list" aria-label="Conversations">
+    <div class="lhead">
+      <div class="ltitle"><h2 id="qTitle"></h2><select class="sortsel" id="sortSel" aria-label="Sort"><option value="risk">Sort: ₹ at risk</option><option value="wait">Sort: longest waiting</option><option value="new">Sort: newest</option></select></div>
+      <p id="qSub"></p>
+      <div class="lbar" id="chnBar"></div>
+    </div>
+    <div class="chats" id="chats" role="listbox"></div>
+  </section>
+
+  <!-- 3 · CONVERSATION -->
+  <section class="pane conv" aria-label="Conversation">
+    <div class="chead">
+      <button class="ib backbtn" onclick="document.body.classList.remove('in-conv')" aria-label="Back"><svg class="i" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button>
+      <div class="av" id="cAv"></div>
+      <div><h3 id="cName"></h3><small id="cSub"></small></div>
+      <div class="cact">
+        <div class="seg" role="group" aria-label="Who is replying">
+          <button id="segHuman" onclick="setBot(false)">Human</button>
+          <button id="segBot" onclick="setBot(true)"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="12" rx="2"/><path d="M12 8V4M8 14h.01M16 14h.01"/></svg>AI bot</button>
+        </div>
+        <button class="ib" id="starBtn" onclick="toggleStar()" title="Follow up (F)"><svg class="i" viewBox="0 0 24 24"><path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/></svg></button>
+        <button class="ib" onclick="toast('Snoozed until tomorrow 10:00')" title="Snooze"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></button>
+        <button class="btn p sm" onclick="resolve()"><svg class="i" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>Resolve</button>
+        <button class="ib ctxbtn" onclick="document.body.classList.toggle('ctx-open')" title="Customer panel"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg></button>
+      </div>
+    </div>
+    <div class="ostrip" id="ostrip"></div>
+    <div class="msgs" id="msgs" aria-live="polite"></div>
+    <div class="composer" id="composer">
+      <div class="win" id="win"></div>
+      <div class="qa" id="qa"></div>
+      <div class="inbox">
+        <textarea id="inp" rows="1" placeholder="Reply… type / for saved replies"></textarea>
+        <button class="ib" onclick="aiDraft()" title="AI draft"><svg class="i" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/></svg></button>
+        <button class="ib" onclick="openTpl()" title="Templates"><svg class="i" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg></button>
+        <button class="ib" onclick="toast('Attach image, invoice or video')" title="Attach"><svg class="i" viewBox="0 0 24 24"><path d="m21.4 11-8.5 8.5a5 5 0 0 1-7.1-7.1l8.5-8.5a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-2.8-2.8l7.8-7.8"/></svg></button>
+        <button class="send" id="sendBtn" onclick="sendText()" aria-label="Send"><svg class="i" viewBox="0 0 24 24"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg></button>
+      </div>
+      <div class="locked"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>The 24-hour window has closed. WhatsApp only allows approved templates until the customer replies.</span><button class="btn p sm" onclick="openTpl()">Choose template</button></div>
+      <div class="hint"><span><kbd>Enter</kbd> send</span><span><kbd>Shift</kbd>+<kbd>Enter</kbd> new line</span><span><kbd>J</kbd>/<kbd>K</kbd> next / previous chat</span></div>
+    </div>
+  </section>
+
+  <!-- 4 · CUSTOMER 360 -->
+  <aside class="pane ctx" aria-label="Customer">
+    <div class="tabs" id="tabs"></div>
+    <div class="tbody" id="tbody"></div>
+  </aside>
+</div>
+</div>
+
+<!-- TEMPLATE PICKER -->
+<div class="ov" id="tplM" role="dialog" aria-modal="true" aria-labelledby="tplTitle">
+  <div class="mod">
+    <header><div><h3 id="tplTitle">Send a WhatsApp template</h3><p>Variables are filled from this customer's cart and orders.</p></div>
+      <button class="ib" onclick="closeTpl()" aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button></header>
+    <div class="mbody"><div class="tlist" id="tlist"></div><div class="tprev" id="tprev"></div></div>
+    <div class="mfoot"><button class="btn o" onclick="closeTpl()">Cancel</button><button class="btn p" onclick="sendTpl()"><svg class="i" viewBox="0 0 24 24"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>Send template</button></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+/* ───────────────────────── icons ───────────────────────── */
+const IC={
+ inbox:'<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13L22 12v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-7z"/>',
+ user:'<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+ users:'<circle cx="9" cy="8" r="3.5"/><path d="M2 21a7 7 0 0 1 14 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M22 21a7 7 0 0 0-4-6.3"/>',
+ star:'<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/>',
+ cart:'<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.7 12.4a2 2 0 0 0 2 1.6h8.6a2 2 0 0 0 2-1.6L22 7H6"/>',
+ check:'<path d="M20 6 9 17l-5-5"/>',
+ box:'<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
+ card:'<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>',
+ truck:'<path d="M1 4h14v12H1z"/><path d="M15 8h4l3 3v5h-7z"/><circle cx="5.5" cy="18.5" r="2"/><circle cx="18.5" cy="18.5" r="2"/>',
+ swap:'<path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>',
+ tag:'<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8z"/><circle cx="7" cy="7" r="1.5"/>',
+ bag:'<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18M16 10a4 4 0 0 1-8 0"/>',
+ bot:'<rect x="3" y="8" width="18" height="12" rx="2"/><path d="M12 8V4M8 14h.01M16 14h.01"/>',
+ clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+ x:'<path d="M18 6 6 18M6 6l12 12"/>',
+ pin:'<path d="M12 22s7-7.5 7-13a7 7 0 0 0-14 0c0 5.5 7 13 7 13z"/><circle cx="12" cy="9" r="2.5"/>',
+ phone:'<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/>',
+ file:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
+ alert:'<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
+ search:'<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
+ send:'<path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/>',
+};
+const ic=(n)=>`<svg class="i" viewBox="0 0 24 24">${IC[n]||''}</svg>`;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const inr=n=>'₹'+Math.round(n).toLocaleString('en-IN');
+const $=id=>document.getElementById(id);
+
+/* ───────────────────────── data ───────────────────────── */
+const STAGES=['Cart','Ordered','Confirmed','Packed','Shipped','Delivered'];
+const QUEUES=[
+ {grp:'Inbox',id:'all',label:'All conversations',icon:'inbox'},
+ {grp:'Inbox',id:'mine',label:'Assigned to me',icon:'user'},
+ {grp:'Inbox',id:'unassigned',label:'Unassigned',icon:'users'},
+ {grp:'Inbox',id:'follow',label:'Follow-up',icon:'star'},
+ {grp:'Revenue at risk',id:'cart',label:'Abandoned carts',icon:'cart',sla:30,money:true},
+ {grp:'Revenue at risk',id:'cod',label:'COD to confirm',icon:'check',sla:15,money:true},
+ {grp:'Revenue at risk',id:'pay',label:'Payment pending',icon:'card',sla:20,money:true},
+ {grp:'After purchase',id:'track',label:'Where is my order',icon:'truck',sla:30},
+ {grp:'After purchase',id:'ret',label:'Returns & exchange',icon:'swap',sla:60},
+ {grp:'After purchase',id:'review',label:'Reviews',icon:'star',sla:240},
+ {grp:'Sales',id:'lead',label:'New enquiries',icon:'bag',sla:10},
+];
+const QLABEL={cart:'Cart open',cod:'COD to confirm',pay:'Payment check',track:'Where is my order',ret:'Exchange',review:'Review',lead:'New enquiry',b2b:'Wholesale'};
+
+const CATALOG=[
+ {id:'p1',name:'Organic Cotton Romper',v:'6–9M · 3 colours',price:599,stock:8,h:'#F59E0B'},
+ {id:'p2',name:'Anti-colic Feeding Bottle',v:'260 ml',price:449,stock:42,h:'#3B82F6'},
+ {id:'p3',name:'Muslin Swaddle Set',v:'Pack of 3',price:1290,stock:15,h:'#EC4899'},
+ {id:'p4',name:'Woolen Booties',v:'0–3M · 3–6M',price:899,stock:3,h:'#8B5CF6'},
+ {id:'p5',name:'Baby Soft Shoes',v:'Sizes 1–4',price:799,stock:0,h:'#10B981'},
+ {id:'p6',name:'Bamboo Hooded Towel',v:'Cream · Sage',price:749,stock:21,h:'#14B8A6'},
+];
+const P=id=>CATALOG.find(p=>p.id===id);
+
+const CHATS=[
+ {id:1,n:'Fathima Rinsha',c:'#A78BFA',ch:'wa',ph:'+91 98470 11223',city:'Kozhikode',pin:'673001',q:'cart',wait:1,win:21.2,assignee:'me',star:true,unread:true,bot:false,
+  stage:0,cart:[['p1',2],['p2',1]],cartAge:'2h ago',ltv:14860,ord:6,retn:1,src:'Instagram ad · Winter Sale',pay:'COD',risk:'low',
+  riskWhy:['6 delivered orders, 1 exchange','Pincode RTO rate 4%'],tags:['repeat-buyer','babycare','cod-buyer'],
+  orders:[['CPL-20788','Muslin Swaddle Set',1290,'Delivered','3 Dec'],['CPL-20412','Baby Soft Shoes (size swap)',799,'Exchanged','14 Nov']],
+  notes:[],msgs:[
+   {t:'day',v:'Today'},{t:'in',v:'Hi',tm:'4:40 PM'},
+   {t:'bot',v:'Hi Fathima! 👋 Welcome back to Couplo. Looking for something for your little one today?',tm:'4:40 PM'},
+   {t:'in',v:'Is the romper available in 6–9M?',tm:'4:41 PM'},{t:'product',p:'p1',tm:'4:41 PM'},
+   {t:'in',v:'Ok added 2 to cart. Is COD available for 673001?',tm:'4:43 PM'},
+   {t:'bot',v:'Yes ✅ COD is available for 673001. Delivery in 2–3 days.',tm:'4:43 PM'},
+   {t:'ev',i:'cart',v:'Cart abandoned · 2 items · ',m:1647},
+   {t:'in',v:'Is the romper available in 6–9M? Want one more colour',tm:'6:52 PM'}]},
+ {id:2,n:'Arjun Menon',c:'#60A5FA',ch:'wa',ph:'+91 94460 55120',city:'Thrissur',pin:'680001',q:'cod',wait:8,win:23.4,assignee:'me',unread:true,bot:false,
+  stage:1,order:'CPL-20931',orderVal:2340,orderItems:[['p3',1],['p6',1],['p2',1]],ltv:0,ord:0,retn:0,src:'Google Shopping',pay:'COD',risk:'med',
+  riskWhy:['First order, paying COD','Pincode RTO rate 18%','Number verified on WhatsApp'],tags:['new-customer'],
+  orders:[['CPL-20931','Swaddle set + 2 items',2340,'Awaiting COD confirmation','Today']],notes:[],msgs:[
+   {t:'day',v:'Today'},{t:'ev',i:'box',v:'Order #CPL-20931 placed on website · COD · ',m:2340},
+   {t:'tpl',v:'Your COD order #CPL-20931 for ₹2,340 is ready. Reply YES to confirm or NO to cancel.',tm:'4:30 PM'},
+   {t:'in',v:'YES confirm my order',tm:'4:42 PM'}]},
+ {id:3,n:'Sneha Pillai',c:'#F472B6',ch:'ig',ph:'@sneha.pillai',city:'Kochi',pin:'682016',q:'ret',wait:48,win:18.0,assignee:'me',bot:false,
+  stage:5,order:'CPL-20877',orderVal:899,orderItems:[['p4',1]],ltv:3240,ord:3,retn:0,src:'Instagram shop',pay:'Prepaid · UPI',risk:'low',
+  riskWhy:['Prepaid buyer','No past returns'],tags:['instagram','size-issue'],
+  orders:[['CPL-20877','Woolen Booties (0–3M)',899,'Delivered','8 Dec'],['CPL-20511','Bamboo Hooded Towel',749,'Delivered','20 Nov']],notes:[['Prefers 3–6M sizes from now on','Aisha · 8 Dec']],msgs:[
+   {t:'day',v:'Today'},{t:'in',v:'Hi, the booties came yesterday but the size is small 😕',tm:'1:50 PM'},
+   {t:'in',v:'Size is small, need exchange for 3–6M',tm:'1:54 PM'}]},
+ {id:4,n:'Rahul K',c:'#34D399',ch:'wa',ph:'+91 90371 22874',city:'Kannur',pin:'670001',q:'track',wait:42,win:20.5,assignee:'unassigned',bot:true,unread:true,
+  stage:4,order:'CPL-20855',orderVal:1540,orderItems:[['p6',1],['p5',1]],ltv:1540,ord:1,retn:0,src:'Facebook ad',pay:'Prepaid · Card',risk:'low',
+  riskWhy:['Prepaid order','In transit, 1 day late'],tags:['delayed'],
+  orders:[['CPL-20855','Towel + soft shoes',1540,'Shipped · Delhivery','5 Dec']],notes:[],msgs:[
+   {t:'day',v:'Today'},{t:'in',v:'Where is my order? It\'s been 5 days',tm:'12:41 PM'},
+   {t:'bot',v:'Your order #CPL-20855 is in transit with Delhivery 🚚 Expected by 11 Dec. Track: lvyne.in/t/20855',tm:'12:41 PM'},
+   {t:'in',v:'It said 3 days when I paid. This is not ok',tm:'1:23 PM'},
+   {t:'ev',i:'alert',v:'Bot handed over · customer upset'}]},
+ {id:5,n:'Nisha Abdul',c:'#FBBF24',ch:'wa',ph:'+91 97455 30981',city:'Malappuram',pin:'676505',q:'pay',wait:26,win:22.8,assignee:'me',star:true,bot:false,
+  stage:1,order:'CPL-20940',orderVal:3120,orderItems:[['p3',2],['p2',1]],ltv:6210,ord:3,retn:0,src:'WhatsApp catalog',pay:'UPI link',risk:'low',
+  riskWhy:['3 paid orders','UPI link sent 32m ago'],tags:['vip','upi'],
+  orders:[['CPL-20940','2× Swaddle set + bottle',3120,'Payment pending','Today']],notes:[],msgs:[
+   {t:'day',v:'Today'},{t:'pay',o:'CPL-20940',m:3120,tm:'12:40 PM'},
+   {t:'in',v:'Paid via UPI ✅',tm:'1:14 PM'},{t:'ev',i:'card',v:'No payment received yet on Razorpay'}]},
+ {id:6,n:'Guest 31446',c:'#94A3B8',ch:'web',ph:'Website chat',city:'Dubai, UAE',pin:'—',q:'lead',wait:3,win:23.9,assignee:'unassigned',bot:true,
+  stage:-1,ltv:0,ord:0,retn:0,src:'Website · /products/romper',pay:'—',risk:'med',riskWhy:['International address','No order history'],tags:['international'],
+  orders:[],notes:[],msgs:[{t:'day',v:'Today'},{t:'in',v:'Do you deliver to Dubai?',tm:'12:49 PM'},
+   {t:'bot',v:'We ship to the UAE in 7–10 days. Prepaid only. Shall I connect you to our team for a shipping quote?',tm:'12:49 PM'},
+   {t:'in',v:'yes please',tm:'12:50 PM'}]},
+ {id:7,n:'Shameema (Reseller)',c:'#FB923C',ch:'wa',ph:'+91 98951 64410',city:'Perinthalmanna',pin:'679322',q:'lead',b2b:true,wait:260,win:0,assignee:'me',bot:false,
+  stage:-1,estVal:29950,ltv:21400,ord:4,retn:0,src:'Referral',pay:'Bank transfer',risk:'low',riskWhy:['4 wholesale orders paid on time'],tags:['wholesale','reseller'],
+  orders:[['CPL-20102','Wholesale · 40 rompers',21400,'Delivered','2 Oct']],notes:[['Gives 12% wholesale on 50+ pcs','Hussain · 2 Oct']],msgs:[
+   {t:'day',v:'Yesterday'},{t:'in',v:'Need wholesale price for 50 pcs romper, mixed sizes',tm:'12:40 PM'},
+   {t:'ev',i:'clock',v:'24-hour window closed · 11:40 AM today'}]},
+ {id:8,n:'Anandu K',c:'#818CF8',ch:'ig',ph:'@anandu.k',city:'Kollam',pin:'691001',q:'review',wait:90,win:6.1,assignee:'me',bot:false,
+  stage:5,order:'CPL-20802',orderVal:1290,orderItems:[['p3',1]],ltv:2580,ord:2,retn:0,src:'Instagram shop',pay:'Prepaid · UPI',risk:'low',riskWhy:['Prepaid, no returns'],tags:['happy'],
+  orders:[['CPL-20802','Muslin Swaddle Set',1290,'Delivered','9 Dec']],notes:[],msgs:[
+   {t:'day',v:'Today'},{t:'ev',i:'truck',v:'Delivered #CPL-20802 · 10:12 AM'},{t:'in',v:'Thanks! Received the parcel 😊',tm:'11:02 AM'}]},
+];
+
+const TPLS=[
+ {id:'abandoned_cart_v2',cat:'mk',for:['cart'],b:'Hi {{name}} 👋 You left {{items}} in your cart ({{total}}). Complete your order in the next 2 hours and get FREE shipping 🚚',btn:['Complete order','Talk to us']},
+ {id:'cod_confirmation',cat:'ut',for:['cod'],b:'Your COD order #{{order}} for {{total}} is ready. Reply YES to confirm or NO to cancel.',btn:['YES, confirm','NO, cancel']},
+ {id:'payment_reminder',cat:'ut',for:['pay'],b:'Hi {{name}}, your payment of {{total}} for order #{{order}} is pending. Pay securely here: lvyne.in/p/{{order}}',btn:['Pay now']},
+ {id:'order_shipped',cat:'ut',for:['track'],b:'Good news! Order #{{order}} has shipped 📦 Track here: lvyne.in/t/{{order}}',btn:['Track order']},
+ {id:'wholesale_followup',cat:'mk',for:['lead'],b:'Hi {{name}}, thanks for your wholesale enquiry. Our price list for 50+ pcs is ready — reply to get it on WhatsApp.',btn:['Send price list']},
+ {id:'review_request',cat:'mk',for:['review','ret'],b:'Hi {{name}}, how are you liking your order? Reply with ⭐1–5 — happy reviews get 10% off your next order!',btn:['⭐⭐⭐⭐⭐']},
+ {id:'back_in_stock',cat:'mk',for:[],b:'The Organic Cotton Romper (6–9M) you wanted is back in stock! Only 8 left 🧸',btn:['Shop now']},
+];
+
+/* ───────────────────────── state ───────────────────────── */
+let cur=CHATS[0].id,queue='all',chn='all',sort='risk',tab='customer',tplSel=null,prodQ='',search='';
+const chat=()=>CHATS.find(c=>c.id===cur);
+const first=n=>n.split(/[ (]/)[0];
+const initials=n=>n.replace(/\(.*\)/,'').trim().split(' ').map(w=>w[0]).slice(0,2).join('').toUpperCase();
+const cartTotal=c=>(c.cart||[]).reduce((s,[p,q])=>s+P(p).price*q,0);
+const value=c=>c.stage===0?cartTotal(c):(c.orderVal||c.estVal||0);
+const slaOf=c=>(QUEUES.find(q=>q.id===c.q)||{}).sla||60;
+const late=c=>c.wait>slaOf(c);
+const fmtWait=m=>m<60?m+'m':Math.floor(m/60)+'h '+(m%60)+'m';
+function inQueue(c,q){
+ if(q==='all')return true;if(q==='mine')return c.assignee==='me';if(q==='unassigned')return c.assignee==='unassigned';
+ if(q==='follow')return !!c.star;return c.q===q;
+}
+
+/* ───────────────────────── render: queues ───────────────────────── */
+function renderRail(){
+ let h='',g='';
+ QUEUES.forEach(q=>{
+  if(q.grp!==g){g=q.grp;h+=`<h6>${g}</h6>`}
+  const list=CHATS.filter(c=>inQueue(c,q.id)),lateN=list.filter(late).length;
+  const sub=q.money&&list.length?`<span class="sub"><span class="money">${inr(list.reduce((s,c)=>s+value(c),0))}</span> at stake${lateN?` · <span class="late">${lateN} over SLA</span>`:''}</span>`
+   :lateN&&q.sla?`<span class="sub"><span class="late">${lateN} over SLA</span></span>`:'';
+  h+=`<button class="q${q.id===queue?' on':''}" data-q="${q.id}">${ic(q.icon)}<span>${q.label}</span><span class="n">${list.length}</span>${sub}</button>`;
+ });
+ const botN=CHATS.filter(c=>c.bot).length;
+ h+=`<div class="botcard"><b>64%</b><p>of today's chats closed by the AI bot · ${botN} live now</p><div class="meter"><i style="width:64%"></i></div></div>`;
+ $('rail').innerHTML=h;
+ $('rail').querySelectorAll('.q').forEach(b=>b.onclick=()=>{queue=b.dataset.q;renderRail();renderList()});
+}
+
+/* ───────────────────────── render: list ───────────────────────── */
+function visible(){
+ const s=search.toLowerCase();
+ let l=CHATS.filter(c=>inQueue(c,queue)&&(chn==='all'||c.ch===chn)&&
+  (!s||(c.n+' '+c.ph+' '+(c.order||'')).toLowerCase().includes(s)));
+ if(sort==='risk')l.sort((a,b)=>(late(b)-late(a))||(value(b)-value(a)));
+ else if(sort==='wait')l.sort((a,b)=>b.wait-a.wait);
+ else l.sort((a,b)=>a.wait-b.wait);
+ return l;
+}
+function renderList(){
+ const q=QUEUES.find(x=>x.id===queue),l=visible();
+ $('qTitle').innerHTML=`${q.label} <small>${l.length}</small>`;
+ const tot=l.reduce((s,c)=>s+value(c),0);
+ $('qSub').textContent=q.sla?`Reply within ${q.sla<60?q.sla+' min':q.sla/60+' h'} · ${inr(tot)} in these chats`:`${inr(tot)} in open carts & orders`;
+ $('chnBar').innerHTML=[['all','All',''],['wa','WhatsApp','var(--wa)'],['ig','Instagram','var(--ig)'],['web','Web','var(--web)']]
+  .map(([k,l,col])=>`<button class="pillbtn${chn===k?' on':''}" data-c="${k}">${col?`<i class="dot" style="background:${col}"></i>`:''}${l}</button>`).join('');
+ $('chnBar').querySelectorAll('.pillbtn').forEach(b=>b.onclick=()=>{chn=b.dataset.c;renderList()});
+ if(!l.length){$('chats').innerHTML=`<div class="empty">Nothing waiting here 🎉</div>`;return}
+ $('chats').innerHTML=l.map(c=>{
+  const last=[...c.msgs].reverse().find(m=>['in','out','bot','tpl'].includes(m.t));
+  const pv=last?(last.t==='in'?'':last.t==='bot'?'Bot: ':'You: ')+last.v:'';
+  const cls=c.b2b?'b2b':c.q,v=value(c);
+  return `<button class="row${c.id===cur?' on':''}${c.unread?' unread':''}" data-id="${c.id}" role="option" aria-selected="${c.id===cur}">
+   <div class="av" style="background:${c.c}">${initials(c.n)}<i class="chn ${c.ch}"></i></div>
+   <div style="min-width:0"><div class="rtop"><span class="nm">${esc(c.n)}</span>${c.star?`<span style="color:#D97706">★</span>`:''}<time>${last&&last.tm||''}</time></div>
+   <div class="pv">${esc(pv)}</div>
+   <div class="rmeta"><span class="st ${cls}">${c.b2b?QLABEL.b2b:QLABEL[c.q]}</span>${v?`<span class="money">${inr(v)}</span>`:''}${c.bot?`<span class="botmark">${ic('bot')}Bot</span>`:''}
+   <span class="sla${late(c)?' late':''}">${ic('clock')}${fmtWait(c.wait)}</span></div></div></button>`}).join('');
+ $('chats').querySelectorAll('.row').forEach(b=>b.onclick=()=>open(+b.dataset.id));
+}
+
+/* ───────────────────────── render: conversation ───────────────────────── */
+function open(id){cur=id;const c=chat();c.unread=false;document.body.classList.add('in-conv');renderAll();$('inp').focus({preventScroll:true})}
+function renderHead(){
+ const c=chat();
+ $('cAv').style.background=c.c;$('cAv').innerHTML=initials(c.n)+`<i class="chn ${c.ch}"></i>`;
+ $('cName').textContent=c.n;
+ $('cSub').textContent=`${c.ph} · ${c.city} · ${c.assignee==='me'?'Assigned to you':c.assignee==='unassigned'?'Unassigned':c.assignee}`;
+ $('segHuman').classList.toggle('on',!c.bot);$('segBot').classList.toggle('on',c.bot);
+ $('starBtn').classList.toggle('on',!!c.star);
+}
+function nextAction(c){
+ if(c.q==='ret')return{k:'exchange',l:'Approve exchange',i:'swap'};
+ if(c.q==='pay')return{k:'verify',l:'Mark as paid',i:'card'};
+ if(c.b2b)return{k:'quote',l:'Send wholesale quote',i:'file'};
+ if(c.stage<0)return{k:'products',l:'Send products',i:'bag'};
+ return [{k:'cart',l:'Send cart recovery',i:'cart'},{k:'cod',l:'Confirm COD',i:'check'},{k:'pack',l:'Mark packed',i:'box'},
+  {k:'ship',l:'Mark shipped',i:'truck'},{k:'track',l:'Share tracking',i:'truck'},{k:'review',l:'Ask for review',i:'star'}][c.stage];
+}
+function renderStrip(){
+ const c=chat(),s=$('ostrip');
+ if(c.stage<0){
+  s.innerHTML=`<div><div class="lbl">${c.b2b?'Wholesale enquiry':'No cart yet'}</div><div class="val">${c.estVal?'~'+inr(c.estVal):'—'}</div></div>
+   <div class="muted" style="flex:1">${c.b2b?'50 pcs × ₹599 at list price before wholesale discount':'Browsing '+esc(c.src.split('·').pop().trim())}</div>`;
+ }else{
+  const isCart=c.stage===0;
+  s.innerHTML=`<div><div class="lbl">${isCart?'Live cart':'Order'}</div><div class="id">${isCart?(c.cart.length+' items · '+c.cartAge):'#'+c.order}</div></div>
+   <div><div class="lbl">${isCart?'Value':esc(c.pay)}</div><div class="val">${inr(value(c))}</div></div>
+   <div class="steps">${STAGES.map((n,i)=>`<div class="step${i<c.stage?' d':''}${i===c.stage?' d cur':''}"><i></i>${n}</div>`).join('')}</div>`;
+ }
+ const na=nextAction(c);
+ s.insertAdjacentHTML('beforeend',`<button class="btn p sm" onclick="act('${na.k}')">${ic(na.i)}${na.l}</button>`);
+}
+function msgHTML(m,c){
+ const tm=m.tm?`<time>${m.tm}</time>`:'';
+ switch(m.t){
+  case 'day':return `<div class="day">${m.v}</div>`;
+  case 'ev':return `<div class="ev">${ic(m.i||'clock')}${esc(m.v)}${m.m?`<span class="money">${inr(m.m)}</span>`:''}</div>`;
+  case 'in':return `<div class="m in">${esc(m.v)}${tm}</div>`;
+  case 'out':return `<div class="m out"><div class="who">You</div>${esc(m.v)}${tm}</div>`;
+  case 'bot':return `<div class="m out bot"><div class="who" style="color:var(--accent-ink)">${ic('bot')}AI bot</div>${esc(m.v)}${tm}</div>`;
+  case 'tpl':return `<div class="m out tpl"><div class="who">${ic('file')}Template${m.id?' · '+m.id:''}</div>${esc(m.v)}${tm}</div>`;
+  case 'product':{const p=P(m.p);return `<div class="rich"><div class="ph" style="background:linear-gradient(135deg,${p.h},${p.h}99)">${initials(p.name)}</div><div class="bd"><h5>${esc(p.name)}</h5><div class="li"><span>${esc(p.v)}</span><span class="money" style="color:var(--accent-ink)">${inr(p.price)}</span></div></div><div class="cta"><span>View</span><span>Add to cart</span></div></div>`}
+  case 'cart':return `<div class="rich"><div class="bd"><h5>${ic('cart')}You left these in your cart</h5>${m.items.map(([p,q])=>`<div class="li"><span>${esc(P(p).name)} ×${q}</span><span class="money">${inr(P(p).price*q)}</span></div>`).join('')}${m.coupon?`<div class="li"><span>Coupon ${m.coupon}</span><span>−10%</span></div>`:''}<div class="li t"><span>Total</span><span class="money">${inr(m.total)}</span></div></div><div class="cta"><span>Checkout</span><span>Talk to us</span></div></div>`;
+  case 'pay':return `<div class="rich"><div class="bd"><h5>${ic('card')}Pay for #${m.o}</h5><div class="li"><span>UPI · Card · Netbanking</span></div><div class="li t"><span>Amount</span><span class="money">${inr(m.m)}</span></div></div><div class="cta"><span>Pay now</span></div></div>`;
+ }
+ return '';
+}
+function renderMsgs(){
+ const c=chat(),el=$('msgs');
+ el.innerHTML=c.msgs.map(m=>msgHTML(m,c)).join('')+(c.msgs.at(-1).t!=='in'?'<div class="seen">✓✓ Seen</div>':'');
+ el.scrollTop=el.scrollHeight;
+}
+function renderComposer(){
+ const c=chat(),open=c.win>0;
+ $('composer').classList.toggle('closed',!open);
+ const h=Math.floor(c.win),mn=Math.round((c.win-h)*60);
+ const chName={wa:'WhatsApp',ig:'Instagram DM',web:'Website chat'}[c.ch],chCol={wa:'var(--wa)',ig:'var(--ig)',web:'var(--web)'}[c.ch];
+ $('win').innerHTML=(open?`<span class="tag open">${ic('clock')}Window open · ${h}h ${mn}m left</span>`:`<span class="tag closed">${ic('clock')}Window closed · templates only</span>`)+
+  (c.bot?`<span class="tag" style="background:var(--accent-soft);color:var(--accent-ink)">${ic('bot')}Bot is replying — take over to type</span>`:'')+
+  `<span class="chn-l"><i style="background:${chCol}"></i>Replying on ${chName}</span>`;
+ const na=nextAction(c).k;
+ const acts=[['cart','Cart recovery','cart',c.stage===0],['cod','Confirm COD','check',c.stage===1&&c.pay==='COD'],['pay','Payment link','card',c.stage>=0&&c.stage<=1],
+  ['coupon','Coupon','tag',c.stage<=1],['products','Products','bag',true],['track','Tracking','truck',c.stage>=3],['exchange','Exchange','swap',c.stage===5],['tpl','Template','file',true]];
+ $('qa').innerHTML=acts.map(([k,l,i,on])=>`<button ${on?'':'disabled'} class="${k===na?'next':''}" onclick="act('${k}')">${ic(i)}${l}</button>`).join('');
+ $('inp').disabled=c.bot;$('inp').placeholder=c.bot?'The AI bot is handling this chat — switch to Human to reply':'Reply… type / for saved replies';
+}
+
+/* ───────────────────────── render: context panel ───────────────────────── */
+function renderTabs(){
+ const c=chat();
+ const T=[['customer','Customer'],['cart','Cart',c.stage===0?c.cart.length:0],['orders','Orders',c.orders.length],['products','Products']];
+ $('tabs').innerHTML=T.map(([k,l,n])=>`<button class="tab${tab===k?' on':''}" data-t="${k}">${l}${n?`<small>${n}</small>`:''}</button>`).join('');
+ $('tabs').querySelectorAll('.tab').forEach(b=>b.onclick=()=>{tab=b.dataset.t;renderTabs()});
+ const b=$('tbody');
+ if(tab==='customer'){
+  const rk={low:['Low','low'],med:['Medium','med'],high:['High','high']}[c.risk];
+  b.innerHTML=`<div class="prof"><div class="av" style="background:${c.c}">${initials(c.n)}</div><div><h4>${esc(c.n)}</h4><p>${ic('phone')}${esc(c.ph)}</p><p>${ic('pin')}${esc(c.city)}${c.pin!=='—'?' · '+c.pin:''}</p></div></div>
+   <div class="kpis"><div class="kpi"><small>Lifetime value</small><b>${inr(c.ltv)}</b></div><div class="kpi"><small>Orders</small><b>${c.ord}</b></div>
+   <div class="kpi"><small>Avg order</small><b>${c.ord?inr(c.ltv/c.ord):'—'}</b></div><div class="kpi"><small>Returns</small><b>${c.retn}</b></div></div>
+   <div class="blk" style="border-top:0;padding-top:0"><h5>${c.pay==='COD'?'COD / RTO risk':'Order risk'}</h5><div class="risk ${rk[1]}"><b><span>${rk[0]} risk</span>${c.risk!=='low'&&c.pay==='COD'?`<a style="color:var(--accent-ink);font-size:12px;cursor:pointer" onclick="toast('Prepaid nudge sent: 5% off if paid online')">Nudge to prepaid</a>`:''}</b><ul>${c.riskWhy.map(r=>`<li>${esc(r)}</li>`).join('')}</ul></div></div>
+   <div class="blk"><h5>Details</h5><dl class="kv"><dt>Payment</dt><dd>${esc(c.pay)}</dd><dt>Source</dt><dd>${esc(c.src)}</dd><dt>Pincode</dt><dd>${c.pin==='—'?'—':c.pin+' · COD ✓ · 2–3 days'}</dd><dt>Assigned</dt><dd>${c.assignee==='me'?'You':c.assignee==='unassigned'?'<a style="color:var(--accent-ink);cursor:pointer;font-weight:600" onclick="assignMe()">Assign to me</a>':c.assignee}</dd></dl></div>
+   <div class="blk"><h5>Tags</h5><div class="chips">${c.tags.map((t,i)=>`<span class="chipx">${esc(t)}<button onclick="rmTag(${i})" aria-label="Remove ${esc(t)}">${ic('x')}</button></span>`).join('')}<input class="addtag" id="addTag" placeholder="+ add tag"></div></div>
+   <div class="blk notes"><h5>Notes</h5>${c.notes.map(([t,w])=>`<p>${esc(t)}<small>${esc(w)}</small></p>`).join('')}<textarea class="note" id="noteIn" placeholder="Add a private note — Ctrl+Enter to save"></textarea></div>`;
+  $('addTag').onkeydown=e=>{if(e.key==='Enter'&&e.target.value.trim()){c.tags.push(e.target.value.trim().toLowerCase().replace(/\s+/g,'-'));renderTabs();$('addTag').focus()}};
+  $('noteIn').onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&e.target.value.trim()){c.notes.push([e.target.value.trim(),'You · just now']);renderTabs();toast('Note saved')}};
+ }else if(tab==='cart'){
+  if(c.stage!==0){b.innerHTML=`<p class="muted">No open cart. ${c.order?'Their latest order is #'+c.order+' — see Orders.':''}</p>`;return}
+  b.innerHTML=`<p class="muted" style="margin-bottom:6px">Abandoned ${c.cartAge} · recovery not sent yet</p>`+
+   c.cart.map(([p,q])=>{const x=P(p);return `<div class="item"><div class="thumb" style="background:${x.h}">${initials(x.name)}</div><div><b>${esc(x.name)}</b><span>${esc(x.v)} · Qty ${q}</span></div><span class="money">${inr(x.price*q)}</span></div>`}).join('')+
+   `<div class="tot"><span class="muted">Cart total</span><b>${inr(cartTotal(c))}</b></div>
+   <div class="stack"><button class="btn p" onclick="act('cart')">${ic('cart')}Send cart recovery</button><button class="btn o" onclick="act('coupon')">${ic('tag')}Add 10% coupon & send</button><button class="btn o" onclick="act('order')">${ic('box')}Create COD order from cart</button></div>`;
+ }else if(tab==='orders'){
+  b.innerHTML=c.orders.length?c.orders.map(([id,it,amt,st,d])=>{
+   const cls=/Deliver/.test(st)?'review':/Exchang|Return/.test(st)?'ret':/Ship/.test(st)?'track':/Payment/.test(st)?'pay':'cod';
+   return `<div class="ord"><div class="t"><b>#${id}</b><span class="st ${cls}">${esc(st)}</span></div><p><span>${esc(it)}</span><span class="money" style="color:var(--ink)">${inr(amt)}</span></p><p><span>${d}</span><a style="color:var(--accent-ink);cursor:pointer;font-weight:600" onclick="toast('Opening #${id} in Orders')">Open</a></p></div>`}).join('')
+   :`<p class="muted">No orders yet.</p>`;
+ }else{
+  const l=CATALOG.filter(p=>p.name.toLowerCase().includes(prodQ.toLowerCase()));
+  b.innerHTML=`<label class="psearch">${ic('search')}<input id="pq" placeholder="Search catalog" value="${esc(prodQ)}"></label>`+
+   l.map(p=>`<div class="item"><div class="thumb" style="background:${p.h}">${initials(p.name)}</div><div><b>${esc(p.name)}</b><span>${inr(p.price)} · </span><span class="stock ${p.stock===0?'s-out':p.stock<10?'s-low':'s-ok'}">${p.stock===0?'Out of stock':p.stock<10?'Only '+p.stock+' left':'In stock'}</span></div>
+   <button class="btn o sm" ${p.stock===0?`onclick="toast('Back-in-stock alert set for ${esc(first(c.n))}')"`:`onclick="sendProduct('${p.id}')"`}>${p.stock===0?'Notify':'Send'}</button></div>`).join('');
+  $('pq').oninput=e=>{prodQ=e.target.value;renderTabs();const i=$('pq');i.focus();i.setSelectionRange(i.value.length,i.value.length)};
+ }
+}
+function renderAll(){renderRail();renderList();renderHead();renderStrip();renderMsgs();renderComposer();renderTabs()}
+
+/* ───────────────────────── actions ───────────────────────── */
+const now=()=>new Date().toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}).toUpperCase();
+function push(m,preview=true){const c=chat();c.msgs.push({...m,tm:m.tm||now()});c.wait=0;renderAll()}
+function guard(){const c=chat();if(c.win<=0){openTpl();toast('Window closed — pick an approved template');return false}
+ if(c.bot){toast('Switch to Human to reply');return false}return true}
+function act(k){
+ const c=chat();
+ if(k==='tpl')return openTpl();
+ if(k==='products'){tab='products';document.body.classList.add('ctx-open');return renderTabs()}
+ if(k==='verify'){c.stage=2;c.q='cod';c.pay='UPI · paid';c.orders[0][3]='Paid';push({t:'ev',i:'card',v:'Marked paid by you · ',m:value(c)});return toast('Payment confirmed — order moves to packing')}
+ if(k==='pack'||k==='ship'){c.stage++;c.orders[0][3]=STAGES[c.stage];push({t:'ev',i:k==='pack'?'box':'truck',v:`#${c.order} marked ${STAGES[c.stage].toLowerCase()}`});return toast('Moved to '+STAGES[c.stage])}
+ if(!guard())return;
+ switch(k){
+  case 'cart':push({t:'cart',items:c.cart,total:cartTotal(c)});toast('Cart recovery sent');break;
+  case 'coupon':
+   if(c.stage===0){push({t:'cart',items:c.cart,total:cartTotal(c)*.9,coupon:'BABY10'})}
+   else push({t:'out',v:'Here\'s 10% off just for you 🎁 Use code BABY10 at checkout.'});
+   toast('Coupon BABY10 sent');break;
+  case 'order':
+   c.stage=1;c.q='cod';c.order='CPL-'+(20950+c.id);c.orderVal=cartTotal(c);c.orderItems=c.cart;c.orders.unshift([c.order,c.cart.length+' items from cart',c.orderVal,'Awaiting COD confirmation','Today']);
+   push({t:'ev',i:'box',v:`Order #${c.order} created from cart · COD · `,m:c.orderVal});tab='orders';toast('COD order created');break;
+  case 'cod':
+   c.stage=2;c.orders[0][3]='Confirmed';push({t:'out',v:`Thank you ${first(c.n)}! Your order #${c.order} (${inr(c.orderVal)}) is confirmed ✅ We'll ship it within 24 hours.`});
+   toast('COD confirmed — moved to packing queue');break;
+  case 'pay':push({t:'pay',o:c.order||'CART-'+c.id,m:value(c)});toast('Payment link sent');break;
+  case 'track':push({t:'out',v:`Your order #${c.order} is on the way 🚚 Live tracking: lvyne.in/t/${(c.order||'').slice(4)}`});toast('Tracking shared');break;
+  case 'exchange':push({t:'out',v:`Sorry about the size, ${first(c.n)}! Exchange approved ✅ Our courier will pick up the booties within 48 h and deliver 3–6M at no extra cost.`});
+   c.orders[0][3]='Exchange approved';push({t:'ev',i:'swap',v:'Exchange RX-'+c.order.slice(4)+' created · reverse pickup booked'});toast('Exchange approved');break;
+  case 'review':push({t:'out',v:`So glad it arrived well, ${first(c.n)} 😊 Would you rate us ⭐1–5? Happy reviews get 10% off the next order.`});toast('Review request sent');break;
+  case 'quote':openTpl();break;
+ }
+}
+function sendProduct(pid){if(!guard())return;push({t:'product',p:pid});toast('Product card sent')}
+function sendText(){
+ const i=$('inp'),v=i.value.trim();if(!v)return;if(!guard())return;
+ push({t:'out',v});i.value='';autosize();
+}
+function aiDraft(){
+ const c=chat(),i=$('inp');
+ const d={cart:`Hi ${first(c.n)}! Yes, the romper is in stock in 6–9M in all 3 colours 🧸 Shall I add another colour and confirm your order as COD?`,
+  cod:`Thank you ${first(c.n)}! Confirming your order #${c.order} now ✅`,ret:`So sorry about the fit, ${first(c.n)}! I'll arrange a free exchange to 3–6M right away.`,
+  track:`Really sorry for the delay, ${first(c.n)}. I've checked with Delhivery — it's out for delivery tomorrow. I've added ₹100 store credit for the wait 🙏`,
+  pay:`Thanks ${first(c.n)}! Could you share the UPI reference number? I'll match it on our side.`,lead:`Hi ${first(c.n)}! Happy to help with that.`,review:`Thank you ${first(c.n)}! 😊`}[c.q];
+ i.value=d;autosize();i.focus();toast('AI draft ready — edit before sending');
+}
+function setBot(on){const c=chat();c.bot=on;if(on)c.assignee=c.assignee;renderAll();toast(on?'AI bot is handling this chat':'You took over from the bot')}
+function toggleStar(){const c=chat();c.star=!c.star;renderAll();toast(c.star?'Added to Follow-up':'Removed from Follow-up')}
+function rmTag(i){chat().tags.splice(i,1);renderTabs()}
+function assignMe(){chat().assignee='me';renderAll();toast('Assigned to you')}
+function resolve(){
+ const c=chat(),l=visible(),ix=l.findIndex(x=>x.id===c.id);
+ const idx=CHATS.indexOf(c);CHATS.splice(idx,1);toast('Resolved · '+c.n);
+ const nx=l[ix+1]||l[ix-1]||CHATS[0];if(!nx)return;cur=nx.id;renderAll();
+}
+
+/* ───────────────────────── templates ───────────────────────── */
+function fill(t,c){
+ const items=c.stage===0?c.cart.reduce((s,[,q])=>s+q,0)+' items':'';
+ const vals={name:first(c.n),items,total:inr(value(c)),order:c.order||'—'};
+ return esc(t.b).replace(/\{\{(\w+)\}\}/g,(_,k)=>`<mark>${esc(vals[k])}</mark>`);
+}
+function openTpl(){
+ const c=chat();const sorted=[...TPLS].sort((a,b)=>(b.for.includes(c.q)||(c.b2b&&b.id==='wholesale_followup'))-(a.for.includes(c.q)||(c.b2b&&a.id==='wholesale_followup')));
+ tplSel=sorted[0].id;
+ $('tlist').innerHTML=sorted.map(t=>`<button class="tpl" data-id="${t.id}"><b>${t.id}</b><em class="${t.cat}">${t.cat==='mk'?'MARKETING':'UTILITY'}</em>${t.for.includes(c.q)||(c.b2b&&t.id==='wholesale_followup')?'<em class="ut" style="background:var(--accent-soft);color:var(--accent-ink)">SUGGESTED</em>':''}<p>${esc(t.b.slice(0,80))}…</p></button>`).join('');
+ $('tlist').querySelectorAll('.tpl').forEach(b=>b.onclick=()=>{tplSel=b.dataset.id;paintTpl()});
+ paintTpl();$('tplM').classList.add('show');
+}
+function paintTpl(){
+ const c=chat(),t=TPLS.find(x=>x.id===tplSel);
+ $('tlist').querySelectorAll('.tpl').forEach(b=>b.classList.toggle('on',b.dataset.id===tplSel));
+ $('tprev').innerHTML=`<small>Preview · ${esc(c.n)}</small><div class="bub">${fill(t,c)}</div>${t.btn.map(b=>`<div class="bub" style="text-align:center;color:#0284C7;padding:7px">${esc(b)}</div>`).join('')}
+  <small>${t.cat==='mk'?'Marketing template — billed as a marketing conversation by WhatsApp.':'Utility template — lower cost; free inside an open customer-service window.'}</small>`;
+}
+function closeTpl(){$('tplM').classList.remove('show')}
+function sendTpl(){
+ const c=chat(),t=TPLS.find(x=>x.id===tplSel);
+ const tmp=document.createElement('div');tmp.innerHTML=fill(t,c);
+ closeTpl();c.bot=false;push({t:'tpl',id:t.id,v:tmp.textContent});toast('Template sent');
+}
+
+/* ───────────────────────── misc ───────────────────────── */
+function toast(t){const e=$('toast');e.innerHTML=ic('check')+esc(t);e.classList.add('show');clearTimeout(window._t);window._t=setTimeout(()=>e.classList.remove('show'),2000)}
+function autosize(){const i=$('inp');i.style.height='auto';i.style.height=Math.min(i.scrollHeight,120)+'px'}
+$('inp').addEventListener('input',autosize);
+$('inp').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendText()}});
+$('sortSel').onchange=e=>{sort=e.target.value;renderList()};
+$('q').addEventListener('input',e=>{search=e.target.value;renderList()});
+$('tplM').addEventListener('click',e=>{if(e.target.id==='tplM')closeTpl()});
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'){closeTpl();document.body.classList.remove('ctx-open')}
+ const typing=/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+ if(typing||$('tplM').classList.contains('show'))return;
+ if(e.key==='/'){e.preventDefault();$('q').focus()}
+ if(e.key==='j'||e.key==='k'){const l=visible(),ix=l.findIndex(c=>c.id===cur),n=l[ix+(e.key==='j'?1:-1)];if(n){cur=n.id;n.unread=false;renderAll()}}
+ if(e.key==='f')toggleStar();
+});
+renderAll();
+</script>
+</body>
+</html>
