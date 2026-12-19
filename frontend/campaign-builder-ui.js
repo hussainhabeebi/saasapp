@@ -5,7 +5,9 @@
 // map (every pipeline stage with its campaign), enrolments (who is where, pause / resume / remove /
 // move to a step / add leads) and stats per step.
 //   CampaignBuilderUI.renderPane(el, workerBase, token)
-//   CampaignBuilderUI.leadPanel(el, workerBase, token, leadId)   a lead's campaigns + "add to campaign"
+//   CampaignBuilderUI.renderPane(el, workerBase, token, {seqId})  opens straight into one campaign
+//   CampaignBuilderUI.leadPanel(el, workerBase, token, leadId, {onOpen(seqId)})   a lead's campaigns + "add to campaign"
+//   CampaignBuilderUI.back()   phone Back: closes an open sheet, or leaves the editor; false when there's nothing to close
 (function(){
   'use strict';
   const esc=s=>String(s??'').replace(/[&<>"']/g, c=>({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
@@ -194,15 +196,26 @@
   }
 
   // ── Pane ─────────────────────────────────────────────────────────────────────────────────────────
-  async function renderPane(el, base, token){
+  async function renderPane(el, base, token, opts={}){
     if(!el) return;
     css();
     S.el=el; S.base=base; S.token=token;
     el.classList.add('cb');
     if(!el.dataset.cbBound){ el.dataset.cbBound='1'; el.addEventListener('click', onClick); el.addEventListener('change', onChange); el.addEventListener('input', onInput);
       window.addEventListener('resize', ()=>{ if(S.view==='editor' && S.tab==='build' && S.layout==='auto') renderEditor(); }); }
+    if(opts.seqId) return openSeq(Number(opts.seqId));
     if(S.view==='editor' && S.seq) return renderEditor();
     await loadList();
+  }
+  // Phone Back button: an open sheet closes first, then the editor goes back to the list.
+  function back(){
+    if(document.getElementById('cbSheet')){ closeSheet(); return true; }
+    if(S.view==='editor'){
+      if(S.dirty && !confirm('Leave without saving your changes?')) return true;
+      S.dirty=false; S.seq=null; S.msg=null; S.view='list'; loadList(); return true;
+    }
+    if(S.view==='map'){ S.view='list'; S.list?renderList():loadList(); return true; }
+    return false;
   }
   async function loadList(){
     S.view=S.view==='map'?'map':'list';
@@ -752,20 +765,23 @@
   }
 
   // ── A lead's campaigns (lead panel) + "Add to campaign" for selected leads ─────────────────────────
-  async function leadPanel(el, base, token, leadId){
+  async function leadPanel(el, base, token, leadId, opts={}){
     if(!el) return; css(); S.base=base; S.token=token;
     el.classList.add('cb');
     el.innerHTML='<div class="cb-sub">Loading campaigns…</div>';
     let r; try{ r=await api(`/lead?lead_id=${encodeURIComponent(leadId)}`); }catch(e){ el.innerHTML=''; return; }
     const cur=(r.list||[]).find(e=>['active', 'paused'].includes(e.status));
+    const open=id=>opts.onOpen&&id?` <button class="btn btn-ghost" style="padding:2px 8px" data-cb-lopen="${Number(id)}">Open ›</button>`:'';
     el.innerHTML=`<div style="font-size:12.5px">
-      ${cur?`<div>🧩 <b>${esc(cur.sequence_name||'Campaign')}</b> — ${esc(ENR_STATUS[cur.status])}${cur.next_due_at?` · next: ${esc(cur.next_label)} ${esc(rel(cur.next_due_at))}`:''}</div>`
-        :(r.list||[]).length?`<div class="cb-sub">🧩 Last campaign: ${esc(r.list[0].sequence_name||'')} — ${esc(r.list[0].exit_text||ENR_STATUS[r.list[0].status]||'')}</div>`:''}
+      ${cur?`<div>🧩 <b>${esc(cur.sequence_name||'Campaign')}</b> — ${esc(ENR_STATUS[cur.status])}${cur.next_due_at?` · next: ${esc(cur.next_label)} ${esc(rel(cur.next_due_at))}`:''}${open(cur.sequence_id)}</div>`
+        :(r.list||[]).length?`<div class="cb-sub">🧩 Last campaign: ${esc(r.list[0].sequence_name||'')} — ${esc(r.list[0].exit_text||ENR_STATUS[r.list[0].status]||'')}${open(r.list[0].sequence_id)}</div>`
+        :`<div class="cb-sub">Not in a campaign.</div>`}
       ${!cur&&(r.campaigns||[]).length?`<div class="cb-row"><select data-cb-lc style="width:auto;flex:1">${r.campaigns.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select><button class="btn btn-ghost" data-cb-ladd>Add to campaign</button></div>`:''}
     </div>`;
     el.querySelector('[data-cb-ladd]')?.addEventListener('click', async()=>{
-      try{ const x=await api('/enroll', {id:Number(el.querySelector('[data-cb-lc]').value), lead_ids:[Number(leadId)]}); if(x.skipped?.length) alert(x.skipped[0].why); leadPanel(el, base, token, leadId); }catch(e){ alert(e.message); }
+      try{ const x=await api('/enroll', {id:Number(el.querySelector('[data-cb-lc]').value), lead_ids:[Number(leadId)]}); if(x.skipped?.length) alert(x.skipped[0].why); leadPanel(el, base, token, leadId, opts); }catch(e){ alert(e.message); }
     });
+    el.querySelectorAll('[data-cb-lopen]').forEach(b=>b.addEventListener('click', ()=>opts.onOpen(Number(b.dataset.cbLopen))));
   }
   async function enrollLeads(base, token, ids){
     css(); S.base=base; S.token=token;
@@ -784,7 +800,7 @@
     };
   }
 
-  window.CampaignBuilderUI={renderPane, leadPanel, enrollLeads,
+  window.CampaignBuilderUI={renderPane, leadPanel, enrollLeads, back, isDirty:()=>S.view==='editor'&&S.dirty,
     // for tests
     _timeline:timeline, _nodeLabel:nodeLabel};
 })();

@@ -101,3 +101,51 @@ test('"Add to campaign" for selected leads', async ({ page }) => {
   await expect(page.locator('#cbSheet [data-cb-out]')).toHaveText('Added 2.');
   expect(posts.find((x) => x.p === '/enroll').body).toEqual({ id: 3, lead_ids: [11, 12] });
 });
+
+test('phone app: the lead card shows its campaign, "Open ›" goes straight into it, Back steps out', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mUrl = 'file://' + path.resolve(__dirname, '../m.html');
+  const SEQ = { id: 7, name: 'After contacted', status: 'published', version: 1, trigger: { stage: 'contacted', filters: [] }, settings: { on_reply: 'exit', reentry: 'never', after_finish: 'stop', include_existing: false }, nodes: [{ id: 'n1', type: 'wait', days: 1, hours: 0 }, { id: 'n2', type: 'template', template_name: 'after_contact_day_1', params: ['name'] }] };
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.protocol === 'file:') return route.continue();
+    const p = url.pathname;
+    if (p.endsWith('/followups/v3/builder')) return route.fulfill({ json: { v3_enabled: true, stages: STAGES, fields: [], team: [], limits: { nodes: 60 }, overlaps: [], sequences: [{ ...SEQ, counts: { active: 1 }, sent: 0, replied: 0 }] } });
+    if (p.endsWith('/followups/v3/builder/templates')) return route.fulfill({ json: { templates: TEMPLATES } });
+    if (p.endsWith('/followups/v3/builder/seq')) return route.fulfill({ json: { sequence: SEQ, versions: [], stats: { nodes: {}, enrollments: { at_node: {} }, totals: {} }, check: { errors: [], warnings: [] } } });
+    if (p.endsWith('/followups/v3/builder/lead')) return route.fulfill({ json: { list: [{ id: 1, sequence_id: 7, sequence_name: 'After contacted', status: 'active', next_label: 'after_contact_day_1', next_due_at: new Date(Date.now() + 864e5).toISOString() }], campaigns: [{ id: 7, name: 'After contacted' }] } });
+    if (p.endsWith('/session/me')) return route.fulfill({ json: { email: 'owner@x.test', client: { authentik_email: 'owner@x.test', client_name: 'Couplo' }, session_token: 'fresh' } });
+    if (p.endsWith('/chats/v2/counts')) return route.fulfill({ json: { unread: 0, needs: 0, mine: 0, unassigned: 0 } });
+    if (p.endsWith('/chats/v2/list')) return route.fulfill({ json: { rows: [] } });
+    if (p.endsWith('/followups/v3/leads')) return route.fulfill({ json: { enabled: false, list: [] } });
+    if (/\/nocodb\/api\/v2\/tables\/[^/]+\/records$/.test(p)) return route.fulfill({ json: { list: [{ Id: 1, Name: 'Asha', Phone: '919800000001', ClientId: '48', Stage: 'contacted', Date: new Date().toISOString() }] } });
+    return route.abort();
+  });
+  await page.goto(mUrl);
+  await page.evaluate(() => { localStorage.clear(); localStorage.setItem('lv_cid', '48'); localStorage.setItem('lv_session', 't'); });
+  await page.goto(mUrl);
+  // @ts-ignore
+  await page.evaluate(() => go('leads'));
+  await page.locator('#leadList .lead', { hasText: 'Asha' }).locator('.info').click();
+  const panel = page.locator('#lsCb');
+  await expect(panel).toContainText('After contacted');
+  await expect(panel).toContainText('Running');
+  await panel.getByRole('button', { name: 'Open ›' }).click();
+  const full = page.locator('#cbFull');
+  await expect(full).toBeVisible();
+  await expect(page.locator('#leadSheet')).toBeHidden();
+  await expect(full.locator('.cb-node', { hasText: 'after_contact_day_1' })).toBeVisible();
+  // Back: editor → campaign list → builder closed.
+  await page.goBack();
+  await expect(full.getByText('After contacted').first()).toBeVisible();
+  await expect(full.locator('.cb-node')).toHaveCount(0);
+  await page.goBack();
+  await expect(full).toBeHidden();
+  // From the More tab too.
+  // @ts-ignore
+  await page.evaluate(() => go('more'));
+  await page.getByRole('button', { name: 'Campaign builder' }).click();
+  await expect(full).toBeVisible();
+  await full.getByRole('button', { name: 'Close' }).click();
+  await expect(full).toBeHidden();
+});
