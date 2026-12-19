@@ -122,12 +122,13 @@ test('which items: the ones named, else the one last shown, else a small catalog
   assert.equal(pcaItemsKey([AMC,HEATER]), '1,2');
 });
 
-test('the AI context quotes prices in the customer currency and announces the proposal', () => {
-  const ctx=pcContextBlock([HEATER],{currency:'AED',priceOf:i=>pcaPriceText(i,'AED',RATES),autoProposal:true});
-  assert.match(ctx, /Price: AED 2,116 \/ unit/);
-  assert.match(ctx, /quoted in AED/);
-  assert.match(ctx, /proposal PDF/);
-  assert.doesNotMatch(pcContextBlock([HEATER]), /proposal PDF/);
+test('the AI context never carries a price — it announces the custom proposal instead', () => {
+  const ctx=pcContextBlock([HEATER],{autoProposal:true});
+  assert.doesNotMatch(ctx, /AED \d|INR \d/);
+  assert.match(ctx, /Price: only in the custom proposal/);
+  assert.match(ctx, /custom proposal PDF with the pricing is sent automatically/);
+  assert.doesNotMatch(pcContextBlock([HEATER]), /sent automatically right after/);
+  assert.match(pcContextBlock([HEATER]), /team will prepare a custom proposal/);
 });
 
 test('English proposal PDF: always exactly 4 pages, 1 to 4 items', () => {

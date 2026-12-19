@@ -2,7 +2,7 @@
 // its details card / media plan / AI context, and Chats → 📑 AI Proposal (prompt, parse, totals, PDF).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {pcIsOn,pcIsDriveLink,pcVideoLinkText,pcCleanItem,pcFindItemsInText,pcItemCard,pcItemSummary,pcWantsDetails,pcShortReply,PC_SHORT_REPLY_RULE,pcMediaPlan,pcContextBlock,pcPriceText,pcMoney,pcTranscript,pcSelection,
+import {pcIsOn,pcIsDriveLink,pcVideoLinkText,pcCleanItem,pcFindItemsInText,pcItemCard,pcItemSummary,pcWantsDetails,pcShortReply,PC_SHORT_REPLY_RULE,pcStripPrices,pcHasPrice,pcMaskPrices,PC_PRICE_IN_PROPOSAL_LINE,pcMediaPlan,pcContextBlock,pcPriceText,pcMoney,pcTranscript,pcSelection,
   pcProposalPrompt,pcParseProposal,pcProposalDraft,pcCleanProposal,pcProposalTotals,pcProposalPdfName,pcBuildProposalPdf,
   pcCleanCustomer,pcProposalStatus,pcProposalRef,pcProposalValidUntil} from './product-catalog.js';
 
@@ -66,7 +66,7 @@ test('the bot finds the item the customer named — whole words, longest name fi
 test('details card, then photos and voice note — never the brochure PDF', ()=>{
   const card=pcItemCard(HEATER);
   assert.match(card, /^📦 \*Solar Water Heater\*/);
-  assert.match(card, /💰 INR 42,000/);
+  assert.doesNotMatch(card, /💰|INR 42,000/, 'no price in chat — only in the custom proposal');
   assert.match(card, /Stainless steel tank/);
   assert.match(card, /• 200 litre tank\n• Works on cloudy days/);
   assert.match(pcItemCard(AMC), /^🛠️ \*Annual Maintenance\*/);
@@ -79,12 +79,13 @@ test('details card, then photos and voice note — never the brochure PDF', ()=>
   assert.deepEqual(pcMediaPlan(AMC), []);
 });
 
-test('the AI context lists active items with prices and never inactive ones', ()=>{
+test('the AI context lists active items without prices and never inactive ones', ()=>{
   const ctx=pcContextBlock([HEATER,AMC,SURVEY,OLD]);
   assert.match(ctx, /VERIFIED PRODUCTS & SERVICES/);
-  assert.match(ctx, /### Products\n- \*\*Solar Water Heater\*\* \| Category: Solar \| Price: INR 42,000/);
+  assert.match(ctx, /### Products\n- \*\*Solar Water Heater\*\* \| Category: Solar \| Price: only in the custom proposal/);
+  assert.doesNotMatch(ctx, /INR \d/);
   assert.match(ctx, /### Services/);
-  assert.match(ctx, /Site Survey\*\* \| Price: on request/);
+  assert.match(ctx, /Site Survey\*\* \| Price: only in the custom proposal/);
   assert.doesNotMatch(ctx, /Old Panel/);
   assert.equal(pcContextBlock([]), '');
 });
@@ -266,7 +267,8 @@ test('first mention: a short human summary — short lines, top 3 highlights, no
     features:'Answers enquiries around the clock on every channel you use\nQualifies leads automatically\nBranded PDF quotes\nSmart handover',
     inclusions:'3 WhatsApp numbers\n8 users',exclusions:'Meta message charges\nERP setup'};
   const s=pcItemSummary(item);
-  assert.match(s, /^📦 \*Solar Water Heater\*\n💰 INR 42,000\n\n/);
+  assert.match(s, /^📦 \*Solar Water Heater\*\n\n/);
+  assert.doesNotMatch(s, /💰|INR/);
   for(const l of s.split('\n').filter(l=>l&&!/^[📦💰✔]/u.test(l))) assert.ok(l.split(' ').length<=6, `line too long: ${l}`);
   assert.match(s, /✔️ Answers enquiries around the clock on…\n/);
   assert.match(s, /✔️ Qualifies leads automatically\n/);
@@ -275,7 +277,7 @@ test('first mention: a short human summary — short lines, top 3 highlights, no
   assert.match(s, /Just reply \*details\* 😊$/);
   // Nothing more to show → no "details" prompt.
   assert.doesNotMatch(pcItemSummary(AMC), /details/);
-  assert.equal(pcItemSummary(AMC), '🛠️ *Annual Maintenance*\n💰 INR 2,500 / year\n\nYearly service visit.');
+  assert.equal(pcItemSummary(AMC), '🛠️ *Annual Maintenance*\n\nYearly service visit.');
 });
 
 test('the full details go only when the customer asks for them', ()=>{
@@ -305,4 +307,20 @@ test('a plain yes to "Want the full details?" counts as asking for them', ()=>{
   assert.equal(pcWantsDetails('Yes please', {lastReply:'Want the full details? 😊'}), true);
   assert.equal(pcWantsDetails('yes', {lastReply:'Would you like a demo?'}), false);
   assert.equal(pcWantsDetails('yes'), false);
+});
+
+test('General accounts: no price in any bot reply — only in the custom proposal', ()=>{
+  // The replies from the Firoz chat (Dec 2026): three different prices went out in chat.
+  assert.equal(pcStripPrices('Leadvyne AI Pro handles travel enquiries, quotes, itineraries, bookings, and visa tracking on WhatsApp.\n\n💰 AED 399 / Month\n\nShall we set up a quick demo to see it in action?'),
+    `Leadvyne AI Pro handles travel enquiries, quotes, itineraries, bookings, and visa tracking on WhatsApp.\n\n${PC_PRICE_IN_PROPOSAL_LINE}\n\nShall we set up a quick demo to see it in action?`);
+  assert.equal(pcStripPrices('Aiingo AI captures enquiries from WhatsApp and Instagram.\n\nAED 77 / Month'),
+    `Aiingo AI captures enquiries from WhatsApp and Instagram.\n\n${PC_PRICE_IN_PROPOSAL_LINE}`);
+  assert.equal(pcStripPrices('It costs ₹5,999 per month. Want a demo?'), `${PC_PRICE_IN_PROPOSAL_LINE}\n\nWant a demo?`);
+  for(const t of ['Rs.500 only','399 dirhams a month','INR 5,999','$49','5999 INR','AED 1.5k']) assert.ok(pcHasPrice(t), t);
+  // Not prices: phone numbers, hours, quantities.
+  for(const t of ['Call +971 50 123 4567','Open 24/7','For 3 users','Plan 2 of 3']){ assert.equal(pcHasPrice(t), false, t); assert.equal(pcStripPrices(t), t); }
+  // Already says the proposal is coming → no extra line.
+  assert.equal(pcStripPrices('Price is AED 399.\nYour custom proposal is on its way 😊'), 'Your custom proposal is on its way 😊');
+  assert.equal(pcMaskPrices('Starts at AED 399 a month'), 'Starts at (price in proposal) a month');
+  assert.match(PC_SHORT_REPLY_RULE, /never write any price/);
 });
