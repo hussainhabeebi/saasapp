@@ -2,7 +2,7 @@
 // property buttons → photos & details → auto handover, with AI answers in between.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HILLORA_NAV, HILLORA_HANDOVER_MS, HILLORA_INTRO_DEFAULT, hilloraIsStyle, hilloraDecide, hilloraUnitPage, hilloraMoreTap,
+import { HILLORA_NAV, HILLORA_HANDOVER_MS, HILLORA_INTRO_DEFAULT, HILLORA_CONFIRM_TEXT, hilloraTwoStep, hilloraThanksText, hilloraIsStyle, hilloraDecide, hilloraUnitPage, hilloraMoreTap,
   hilloraUnitDetailsText, hilloraCleanDetails, hilloraParseDetails, hilloraIsDetailsReply, hilloraStaffLink, hilloraQual,
   hilloraSummaryLines, hilloraHandoverExpired, hilloraHandoverLiftable, hilloraReleasePatch, hilloraIntroText, hilloraMissing,
   hilloraAskMissingText, hilloraMergeDetails, hilloraDetailsFromQual, hilloraRankUnits, hilloraUnitsPromptText,
@@ -21,19 +21,29 @@ test('Hillora needs Hospitality on and the style', ()=>{
   for(const s of ['h3', 'resorts_v1', 'resort', 'hotel', '']) assert.equal(hilloraIsStyle({hospitality_enabled:'Yes', hospitality_style:s}), false);
 });
 
-test('the greeting is the Hillora one with the stay questions; Settings can replace it', ()=>{
+test('the auto-reply is the Hillora one with the stay questions; Settings can replace it', ()=>{
   const t=hilloraIntroText({});
   assert.equal(t, HILLORA_INTRO_DEFAULT);
-  assert.match(t, /^Greetings From \*Hillora Tales Vagamon\* 🌲😊/);
-  assert.ok(t.includes('🎥 Take a Virtual Tour of Hillora Tales Vagamon!'));
-  assert.ok(t.includes('🔗 https://drive.google.com/file/d/1pvmXZYxuaw-iTMTt2BFfkkp-OOqJyFSz/view?usp=sharing'));
-  for(const q of ['*Name:*', '*Check-in Date:*', '*Check-out Date:*', '*How many rooms:*', '*Requirement:* Resort / Homestay',
-    '*Pool Preference:* With Pool / Without Pool', '*Adults (Above 12 years):*', '*Age 6–12 years:*', '*Below 6 years:*']) assert.ok(t.includes(q), q);
+  assert.match(t, /^Thank you for contacting \*Hillora Tales\*!/);
+  assert.ok(t.includes('Your perfect hill-stay experience begins here.'));
+  for(const q of ['*Check-in Date:*', '*Check-out Date:*', '*Number of Guests:*', "*Group Type:* Mixed Group / Bachelor's",
+    '*Preferred Stay Type:* Resort / Homestay / Pool Villa', 'Our team will get back to you shortly.']) assert.ok(t.includes(q), q);
   assert.equal(hilloraIntroText({hillora_intro:'  Hello from us!  '}), 'Hello from us!');
-  const q=hilloraUnitQuestionsText('Pool Villa', {});
-  assert.match(q, /^🏡 \*Pool Villa\*/);
-  assert.match(q, /Please provide the following details/);
-  assert.doesNotMatch(q, /Greetings From|Virtual Tour/);
+  assert.match(HILLORA_CONFIRM_TEXT, /^Thank you for sharing your travel details!/);
+  assert.ok(HILLORA_CONFIRM_TEXT.includes('best available options and prices'));
+  assert.equal(hilloraThanksText(), HILLORA_CONFIRM_TEXT);
+});
+
+test('two steps: a new guest gets the auto-reply, the next message the confirmation + handover', ()=>{
+  assert.equal(hilloraTwoStep({isNewLead:true}), 'intro');
+  assert.equal(hilloraTwoStep({ctx:{}}), 'intro');
+  assert.equal(hilloraTwoStep({ctx:{form:'sent'}}), 'confirm');
+  assert.equal(hilloraTwoStep({ctx:{form:'asked'}}), 'confirm');
+  // After a finished visit (handover lifted) the flow starts again.
+  assert.equal(hilloraTwoStep({ctx:{form:'done'}}), 'intro');
+  assert.equal(hilloraTwoStep({ctx:{form:'booked'}}), 'intro');
+  // A guest mid-booking from the earlier flow keeps the old steps.
+  for(const form of ['options', 'details', 'confirm', 'claimed']) assert.equal(hilloraTwoStep({ctx:{form}}), null, form);
 });
 
 test('a greeting or a new guest gets the intro', ()=>{
@@ -119,15 +129,22 @@ test('answers are cleaned; checkout before checkin rolls to the next year', ()=>
   assert.deepEqual(hilloraCleanDetails({name:' *Asha* '}, today), {name:'Asha'});
 });
 
-test('the greeting filled in and sent back is read', ()=>{
-  const fill={'*Name:*':'*Name:* Hussain', '*Check-in Date:*':'*Check-in Date:* 20/12/2026', '*Check-out Date:*':'*Check-out Date:* 22 Dec',
-    '*How many rooms:*':'*How many rooms:* 2', '*Requirement:* Resort / Homestay':'*Requirement:* Homestay', '*Pool Preference:* With Pool / Without Pool':'*Pool Preference:* With Pool',
-    '*Adults (Above 12 years):*':'*Adults (Above 12 years):* 4', '*Age 6–12 years:*':'*Age 6–12 years:* 1', '*Below 6 years:*':'*Below 6 years:* nil'};
+test('the auto-reply filled in and sent back is read', ()=>{
+  const fill={'*Check-in Date:*':'*Check-in Date:* 20/12/2026', '*Check-out Date:*':'*Check-out Date:* 22 Dec', '*Number of Guests:*':'*Number of Guests:* 6',
+    "*Group Type:* Mixed Group / Bachelor's":'*Group Type:* Bachelors', '*Preferred Stay Type:* Resort / Homestay / Pool Villa':'*Preferred Stay Type:* Pool Villa'};
   let t=HILLORA_INTRO_DEFAULT;
   for(const [k, v] of Object.entries(fill)) t=t.replace(k, v);
-  assert.deepEqual(hilloraParseDetails(t, today), {name:'Hussain', checkin:'2026-12-20', checkout:'2026-12-22', rooms:'2', requirement:'Homestay', pool:'With Pool', adults:'4', kids_6_12:'1', kids_below_6:'0'});
-  // Sent back unfilled: nothing (the template's own "Resort / Homestay" is not an answer).
+  const f=hilloraParseDetails(t, today);
+  assert.equal(f.checkin, '2026-12-20');
+  assert.equal(f.checkout, '2026-12-22');
+  assert.equal(f.guests, '6');
+  assert.equal(f.group, "Bachelor's");
+  assert.equal(f.requirement, 'Pool Villa');
+  // Sent back unfilled: nothing (the template's own choices are not an answer).
   assert.deepEqual(hilloraParseDetails(HILLORA_INTRO_DEFAULT, today), {});
+  // Free text.
+  const free=hilloraParseDetails('20 Dec to 22 Dec, 8 members, family, homestay', today);
+  assert.deepEqual({...free, pool:undefined}, {checkin:'2026-12-20', checkout:'2026-12-22', guests:'8', group:'Mixed Group', requirement:'Homestay', pool:undefined});
   // Without the bold marks, and only the lines the guest filled.
   const part=hilloraParseDetails('Name: Asha\nCheck-in Date: 5 Jan\nRequirement: Resort / Homestay\nAdults (Above 12 years): 3', today);
   assert.deepEqual(part, {name:'Asha', checkin:'2027-01-05', adults:'3'});
@@ -263,7 +280,9 @@ test('details become qual answers and a summary for the team', ()=>{
   assert.equal(lines[0], 'Property: Pool Villa');
   assert.ok(lines.includes('Name: Asha'));
   assert.ok(lines.includes('Check-out Date: —'));
+  assert.ok(lines.includes('Number of Guests: —'));
   assert.ok(lines.includes('Adults (Above 12 years): 2'));
+  assert.ok(!lines.some(l=>/^Below 6 years/.test(l)));
 });
 
 test('the handover lifts after 2 days; a teammate\'s manual takeover does not', ()=>{

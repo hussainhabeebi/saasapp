@@ -1,5 +1,5 @@
 // Hillora (hospitality-hillora.js) end to end on an in-memory D1 with the real Hospitality and
-// Hospitality Pro tables: intro → details form → auto handover; and a guest already mid-payment
+// Hospitality Pro tables: auto-reply → details → confirmation + handover; and a guest already mid-payment
 // from the earlier flow → "paid" → confirmed (hpConfirmHold) → confirmation + voucher.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -67,7 +67,7 @@ async function run(fn, {settings=null}={}){
       }
       if(r.turn.qualAnswers) state.qualAnswers=r.turn.qualAnswers;
     }
-    return {r, out:sent.slice(from).filter(x=>String(x.body?.private)!=='true')};
+    return {r, out:sent.slice(from).filter(x=>String(x.body?.private)!=='true' && !/\/labels$/.test(x.url))};
   };
   const ctx=()=>({...db.prepare(`SELECT unit, form FROM hosp_h3_state WHERE client_id=? AND lead_id=?`).get(cid, 42)});
   const deps={getClientById:async()=>client, reportOpsError:async()=>{}, sendText:async()=>true, sendButtons:async()=>null,
@@ -77,67 +77,60 @@ async function run(fn, {settings=null}={}){
 }
 const content=x=>String(x.body?.content||'');
 const items=x=>{ let a=x.body?.content_attributes; if(typeof a==='string'){ try{ a=JSON.parse(a); }catch(e){ a={}; } } return (a?.items||[]).map(i=>i.title); };
-const DETAILS='Name: Asha\nCheck-in Date: 20 Dec 2026\nCheck-out Date: 22 Dec 2026\nHow many rooms: 1\nRequirement: Homestay\nPool Preference: With Pool\nAdults (Above 12 years): 2\nAge 6–12 years: 1\nBelow 6 years: 0';
+const DETAILS="Check-in Date: 20 Dec 2026\nCheck-out Date: 22 Dec 2026\nNumber of Guests: 4\nGroup Type: Mixed Group\nPreferred Stay Type: Pool Villa";
 
 const setCtx=(db, cid, form, unit='')=>db.prepare(`INSERT OR REPLACE INTO hosp_h3_state (client_id, lead_id, location, property, unit, form, updated_at) VALUES (?,?,?,?,?,?,?)`).run(cid, 42, '', '', unit, form, 'now');
 
-test('intro → details form → auto handover to the team (no options, no payment)', ()=>run(async({say, ctx, state, sent, db, cid})=>{
+test('two steps: auto-reply → details → confirmation + handover (nothing else)', ()=>run(async({say, ctx, state, sent, db})=>{
   let {r, out}=await say('Hi', {isNewLead:true});
-  assert.match(content(out[0]), /^Greetings From \*Hillora Tales Vagamon\* 🌲😊/);
+  assert.equal(out.length, 1);
+  assert.match(content(out[0]), /^Thank you for contacting \*Hillora Tales\*!/);
   assert.equal(ctx().form, 'sent');
-
-  // A question in between is the AI's; the form is not repeated.
-  ({r}=await say('is breakfast included with the homestay?'));
-  assert.equal(r, null);
+  assert.equal(r.turn.route, 'faq');
 
   const from=sent.length;
   ({r, out}=await say(DETAILS));
   assert.equal(r.turn.route, 'human');
   assert.equal(r.turn.next, 'human_handover');
   assert.equal(r.turn.leadFields.Handover, 'Yes');
-  assert.equal(r.leadPatch.Name, 'Asha');
+  assert.equal(typeof r.turn.afterSave, 'function');
   assert.equal(ctx().form, 'done');
-  assert.equal(state.qualAnswers.hillora_name, 'Asha');
+  assert.equal(out.length, 1);
+  assert.match(content(out[0]), /^Thank you for sharing your travel details!/);
   assert.equal(state.qualAnswers.hillora_checkin, '2026-12-20');
-  assert.equal(state.qualAnswers.hillora_adults, '2');
+  assert.equal(state.qualAnswers.hillora_guests, '4');
+  assert.equal(state.qualAnswers.hillora_group, 'Mixed Group');
+  assert.equal(state.qualAnswers.hillora_requirement, 'Pool Villa');
   const all=sent.slice(from);
   assert.ok(!all.some(x=>/Available Stay Options|Booking Details|Option \d –/.test(content(x))));
-  assert.ok(all.some(x=>/Hillora — stay details received/.test(content(x)) && /Check-in Date: 2026-12-20/.test(content(x))));
+  assert.ok(all.some(x=>String(x.body?.private)==='true' && /check availability/.test(content(x)) && /Check-in Date: 2026-12-20/.test(content(x))));
   assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM hosp_pro_holds`).get().n, 0);
 }));
 
-test('details without dates still hand over — nothing is asked again', ()=>run(async({say, ctx, state})=>{
+test('any reply after the auto-reply is step 2 — a question too; nothing is asked again', ()=>run(async({say, ctx})=>{
   await say('hello', {isNewLead:true});
-  const {r, out}=await say('Name: Ravi\nHow many rooms: 1\nRequirement: Homestay');
+  const {r, out}=await say('is breakfast included?');
   assert.equal(r.turn.route, 'human');
-  assert.ok(!out.some(x=>/please also share/.test(content(x))));
-  assert.equal(ctx().form, 'done');
-  assert.equal(state.qualAnswers.hillora_name, 'Ravi');
-}));
-
-test('Rahul\'s free-text reply → handover', ()=>run(async({say, ctx})=>{
-  await say('Hi', {isNewLead:true});
-  const {r}=await say('Rahul kumar R\nDec 31\nJan 1\n10to 12\nAvailable\nWith pool');
-  assert.equal(r.turn.route, 'human');
+  assert.equal(out.length, 1);
+  assert.match(content(out[0]), /^Thank you for sharing your travel details!/);
   assert.equal(ctx().form, 'done');
 }));
 
-test('a stay named before the intro: the form naming it, then the handover carries it', ()=>run(async({say, ctx, state})=>{
+test('a stay name or a photo as the first message gets the auto-reply', ()=>run(async({say, ctx})=>{
   let {out}=await say('Mist Resort Room', {isNewLead:true});
-  assert.ok(out.some(x=>/great choice![\s\S]*Please provide the following details/.test(content(x))));
-  assert.deepEqual(ctx(), {unit:'Mist Resort Room', form:'sent'});
-  // Once the form is out a stay name is the AI's — no photos, no options.
-  let r;
-  ({r}=await say('Pine Homestay'));
-  assert.equal(r, null);
-  ({r}=await say(DETAILS));
+  assert.match(content(out[0]), /^Thank you for contacting/);
+  assert.equal(ctx().form, 'sent');
+  // A photo as the reply is step 2.
+  const {r}=await say('', {mediaType:'image', mediaUrl:'https://x/photo.jpg'});
   assert.equal(r.turn.route, 'human');
-  assert.equal(state.qualAnswers.hillora_unit, 'Mist Resort Room');
+  assert.equal(ctx().form, 'done');
 }));
 
-test('a photo is the AI\'s', ()=>run(async({say})=>{
-  const {r}=await say('', {mediaType:'image', mediaUrl:'https://x/photo.jpg'});
-  assert.equal(r, null);
+test('after a finished visit the flow starts again with the auto-reply', ()=>run(async({say, ctx, db, cid})=>{
+  setCtx(db, cid, 'done', 'Pine Homestay');
+  const {out}=await say('hi again');
+  assert.match(content(out[0]), /^Thank you for contacting/);
+  assert.deepEqual(ctx(), {unit:'', form:'sent'});
 }));
 
 test('a guest already mid-payment from the earlier flow: "paid" → staff confirm → confirmation + voucher', ()=>run(async({say, ctx, state, sent, db, env, deps, cid})=>{
