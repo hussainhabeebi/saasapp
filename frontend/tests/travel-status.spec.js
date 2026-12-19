@@ -624,3 +624,14 @@ test('pipeline cards show the service category as a coloured label that can be c
   await expect(listSel).toHaveValue('Visa');
   expect(await colour(listSel)).toBe(visaColour);
 });
+
+test('the stage editor links to the campaign builder: Follow-ups opens on 🧩 Campaigns', async ({ page }) => {
+  await boot(page);
+  // @ts-ignore
+  await page.evaluate(() => tsOpenStageEditor());
+  const link = page.locator('#modalTsStages').getByRole('link', { name: 'Open the campaign builder →' });
+  await expect(page.locator('#modalTsStages')).toContainText('drip campaigns');
+  await link.click();
+  await expect(page.locator('#pageBroadcast')).toBeVisible();
+  await expect(page.locator('#campaignsFrame')).toHaveAttribute('src', 'broadcast.html?embed=1&view=followups#campaigns');
+});
