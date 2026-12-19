@@ -149,3 +149,43 @@ test('phone app: the lead card shows its campaign, "Open ›" goes straight into
   await full.getByRole('button', { name: 'Close' }).click();
   await expect(full).toBeHidden();
 });
+
+test('a template step can write a new WhatsApp template, which waits for approval, then shows as approved', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 860 });
+  let tplStatus = null;
+  const v3posts = [];
+  await page.route(`${BASE}/**`, async (route) => {
+    const url = new URL(route.request().url());
+    const body = route.request().method() === 'POST' ? JSON.parse(route.request().postData() || '{}') : null;
+    const p = url.pathname;
+    if (p === '/followups/v3/templates') { v3posts.push(body); tplStatus = 'PENDING'; return route.fulfill({ json: { ok: true, template: { name: 'lv_kashmir_day_4', label: body.label, language: 'en', params: body.params, status: 'PENDING' } } }); }
+    if (p === '/followups/v3/templates/check') { tplStatus = 'APPROVED'; return route.fulfill({ json: { list: [] } }); }
+    const b = p.replace('/followups/v3/builder', '');
+    if (b === '') return route.fulfill({ json: { v3_enabled: true, stages: STAGES, fields: [], team: [], limits: { nodes: 60 }, overlaps: [], sequences: [] } });
+    if (b === '/templates') return route.fulfill({ json: { templates: tplStatus ? [...TEMPLATES, { name: 'lv_kashmir_day_4', label: 'Kashmir day 4', language: 'en', params: ['name', 'interest'], body: 'Hi {{1}}, more about {{2}}?', ours: true, status: tplStatus }] : TEMPLATES } });
+    return route.fulfill({ status: 404, json: { error: 'not found' } });
+  });
+  await page.setContent('<div id="cbPane"></div>');
+  await page.addScriptTag({ path: script });
+  await page.evaluate((base) => window.CampaignBuilderUI.renderPane(document.getElementById('cbPane'), base, 't'), BASE);
+  await page.getByRole('button', { name: /After contacted/ }).click();
+  await page.locator('.cb-node', { hasText: 'Pick a template' }).first().click();
+  const sheet = page.locator('#cbSheet');
+  await sheet.getByRole('button', { name: '✍️ Write a new template' }).click();
+  await sheet.locator('[data-td="label"]').fill('Kashmir day 4');
+  const msg = sheet.locator('[data-td="body"]');
+  await msg.fill('Hi {{1}}, more about ');
+  await sheet.getByRole('button', { name: '+ What they asked about' }).click();
+  await expect(msg).toHaveValue('Hi {{1}}, more about {{2}}');
+  await msg.press('End');
+  await msg.type('?');
+  await expect(sheet.locator('[data-cb-tplprev]')).toHaveText('Hi Asha, more about the Kashmir trip?');
+  await sheet.getByRole('button', { name: 'Send to WhatsApp for approval' }).click();
+  await expect(sheet.locator('.cb-tplst.wait')).toContainText('Waiting for WhatsApp approval');
+  expect(v3posts[0]).toMatchObject({ label: 'Kashmir day 4', body: 'Hi {{1}}, more about {{2}}?', params: ['name', 'interest'], category: 'MARKETING', language: 'en' });
+  await expect(sheet.locator('[data-nf="template_name"]')).toHaveValue('lv_kashmir_day_4');
+  await expect(page.locator('#cbPane .cb-node', { hasText: 'lv_kashmir_day_4' })).toContainText('Waiting for WhatsApp approval');
+  await sheet.getByRole('button', { name: '↻ Check status' }).click();
+  await expect(sheet.locator('.cb-tplst')).toHaveCount(0);
+  await expect(sheet.locator('.cb-prev')).toHaveText('Hi {{1}}, more about {{2}}?');
+});
