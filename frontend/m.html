@@ -170,6 +170,16 @@ html.ios-short{--sab:0px}.ios-short .thread-open #tabChats{bottom:0}
 .kv input{border:1px solid var(--line);border-radius:10px;padding:6px 8px;font:inherit;font-size:14px;color:var(--ink);background:var(--surface)}
 .calls .c{display:flex;gap:12px;padding:10px 20px;border-bottom:1px solid var(--line)}.calls .c i{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;font-style:normal;flex:none;background:var(--surface)}
 .calls .c div{flex:1;min-width:0;font-size:14px}.calls .c small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}
+.cbfull{position:fixed;inset:0;z-index:40;background:var(--bg);display:flex;flex-direction:column}
+.cbf-head{display:flex;align-items:center;gap:8px;padding:calc(8px + env(safe-area-inset-top)) 12px 8px;border-bottom:1px solid #E5E7EB;flex:none;background:#fff}
+.cbf-head b{font-size:17px;flex:1}.cbf-head button{width:40px;height:40px;border-radius:12px;font-size:20px}
+.cbf-body{flex:1;overflow-y:auto;padding:10px 10px calc(14px + env(safe-area-inset-bottom));-webkit-overflow-scrolling:touch}
+.ls-cb{margin:0 16px 6px}
+/* The builder brings its own layout; buttons and fields borrow the dashboard's look here. */
+.cb .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:9px 14px;border-radius:12px;font-weight:700;font-size:14px;border:1px solid #D5DAE1;background:#fff;color:var(--ink)}
+.cb .btn-primary{background:var(--green);border-color:var(--green);color:#fff}
+.cb .btn:disabled{opacity:.5}
+.cb input:not([type=checkbox]):not([type=radio]):not([type=range]),.cb select,.cb textarea{border:1px solid #D5DAE1;border-radius:10px;padding:8px 10px;font:inherit;font-size:15px;background:#fff;color:var(--ink);min-width:0}
 .ls-full{display:block;margin:16px auto 0;color:var(--muted);font-size:13px;text-decoration:underline}
 .ls-tl{display:flex;align-items:center;justify-content:center;gap:8px;margin:2px 16px 4px;width:calc(100% - 32px);padding:12px;border-radius:16px;background:var(--surface);color:var(--ink);font-weight:700;font-size:14.5px}
 .tl{list-style:none;margin:6px 20px 0 30px;padding:0 0 0 18px;border-left:2px solid var(--line)}
@@ -235,6 +245,7 @@ svg{display:block}
         <button class="item" onclick="openCrm('leads')"><i><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/></svg></i><span>Leads (full view, pipeline)</span></button>
         <button class="item b" onclick="openCrm('humandeals')"><i><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 13h18"/></svg></i><span>Deals</span></button>
         <button class="item" onclick="openCrm('followups')"><i><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/></svg></i><span>Follow-ups</span></button>
+        <button class="item b" onclick="openCampaigns()"><i>🧩</i><span>Campaign builder</span></button>
         <button class="item b" onclick="openCrm('broadcast')"><i><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11v2a1 1 0 0 0 1 1h3l6 4V6L7 10H4a1 1 0 0 0-1 1z"/><path d="M17 8a5 5 0 0 1 0 8"/></svg></i><span>Campaigns</span></button>
         <button class="item" onclick="openCrm('reports')"><i><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></i><span>Reports</span></button>
         <button class="item b" onclick="openCrm('team')"><i><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20h18M6 16V9M12 16V5M18 16v-4"/></svg></i><span>Team</span></button>
@@ -263,6 +274,8 @@ svg{display:block}
 <!-- Lead card: opens over any tab; Back closes it. -->
 <section class="sheet hidden" id="leadSheet" aria-label="Lead"></section>
 <section class="sheet hidden" id="tlSheet" aria-label="Lead timeline"></section>
+<!-- 🧩 Campaign builder (campaign-builder-ui.js), full screen over everything; Back steps out of it. -->
+<section class="cbfull hidden" id="cbFull" aria-label="Campaigns"><div class="cbf-head"><button onclick="closeCampaigns()" aria-label="Close">←</button><b>🧩 Campaigns</b></div><div class="cbf-body" id="cbPaneM"></div></section>
 <!-- After a call: how did it go? Saved to the lead's CallLog like the dashboard's Log Call. -->
 <section class="sheet hidden" id="callSheet" aria-label="Log call"></section>
 <div id="toast" class="toast hidden"></div>
@@ -376,6 +389,7 @@ function go(tab){
 }
 addEventListener('popstate',()=>{
  if(skipPop){skipPop=false;return}
+ if(cbOpen){if(CampaignBuilderUI.back())history.pushState({...(history.state||{}),lvCb:1},'');else closeCampaigns(true);return}
  if(sheetOpen()){closeSheets(true);return}
  // A menu sheet open inside Chats (long-press menu, ⋮): Back closes it first.
  if(chatSheetOpen){chatSheetOpen=false;post({close:true});return}
@@ -611,7 +625,7 @@ function renderSelBar(){
 }
 function mBulk(a){if(window.FollowupBulk)FollowupBulk.start(a,[...mSel].map(Number))}
 // 🧩 Put the selected leads into a hand-built campaign (campaign-builder-ui.js, loaded on first use).
-function mCampaign(){const ids=[...mSel].map(Number);(window.CampaignBuilderUI?Promise.resolve():loadScript('campaign-builder-ui.js?v=1')).then(()=>CampaignBuilderUI.enrollLeads(WORKER,sessionToken,ids)).catch(()=>alert('Could not open campaigns — check your connection.'))}
+function mCampaign(){const ids=[...mSel].map(Number);(window.CampaignBuilderUI?Promise.resolve():loadCb()).then(()=>CampaignBuilderUI.enrollLeads(WORKER,sessionToken,ids)).catch(()=>alert('Could not open campaigns — check your connection.'))}
 (function(){
  const list=$id('leadList');
  const cancel=()=>{clearTimeout(mPress?.t);mPress=null};
@@ -682,6 +696,8 @@ function openLeadSheet(l){
    <button class="log" onclick="openCallSheet('${esc(l.Id)}',0)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>Log call</button>
   </div>
   <button class="ls-tl" onclick="openTimeline('${esc(l.Id)}')">🕒 Timeline — arrived, calls, follow-ups…</button>
+  <div class="ls-sec">Campaign</div><div class="ls-cb" id="lsCb" data-lead="${esc(l.Id)}"></div>
+  <button class="ls-tl" onclick="openCampaigns()">🧩 Campaign builder — drip steps by stage</button>
   <div class="ls-sec">Details</div>${rows||'<div class="kv"><span>No details yet</span><b></b></div>'}
   <div class="kv"><span>Follow-up</span><input type="datetime-local" value="${esc(rem)}" onchange="setReminder('${esc(l.Id)}',this.value)"></div>
   <div class="ls-sec">Calls</div><div class="calls">${calls.length?calls.slice(0,20).map(c=>`<div class="c"><i>${OUTCOME_ICON[c.outcome]||'📞'}</i><div><b>${esc(c.outcome||'Call')}</b>${c.duration?` · ${esc(c.duration)} min`:''}<small>${esc(fmtWhen(c.at||c.date))}${c.by?' · '+esc(getTeamMembers().find(m=>sameEmail(m.email,c.by))?.name||c.by):''}</small>${c.notes?`<small>${esc(c.notes)}</small>`:''}</div></div>`).join(''):'<div class="kv"><span>No calls yet</span><b></b></div>'}</div>
@@ -689,6 +705,26 @@ function openLeadSheet(l){
   <div class="ls-acts" style="grid-template-columns:1fr 1fr"><button class="log" onclick="markPersonal('${esc(l.Id)}','Personal')">👤 Personal chat</button><button class="log" onclick="markPersonal('${esc(l.Id)}','Staff')">🧑‍💼 Staff</button></div>
   <button class="ls-full" onclick="location.href='dashboard.html?full=1&lead=${encodeURIComponent(l.Id)}'">Open in the full CRM (edit, stage, meetings…)</button>`;
  showSheet('leadSheet');$id('leadSheet').scrollTop=0;
+ if(Number(l.Id)>0)loadCb().then(()=>{const el=$id('lsCb');if(el&&el.dataset.lead===String(l.Id))CampaignBuilderUI.leadPanel(el,WORKER,sessionToken,l.Id,{onOpen:id=>openCampaigns(id)})}).catch(()=>{});
+}
+// ── 🧩 Campaign builder: the same editor as Follow-ups → Campaigns, full screen. Back closes a step
+// sheet first, then leaves a campaign for the list, then closes the builder.
+let cbOpen=false;
+const loadCb=()=>window.CampaignBuilderUI?Promise.resolve():loadScript('campaign-builder-ui.js?v=2');
+function openCampaigns(seqId){
+ loadCb().then(()=>{
+  if(sheetOpen()){closeSheets(true);history.replaceState({...(history.state||{}),lvSheet:0,lvCb:1},'')}
+  else if(!cbOpen)history.pushState({...(history.state||{}),lvCb:1},'');
+  cbOpen=true;$id('cbFull').classList.remove('hidden');
+  CampaignBuilderUI.renderPane($id('cbPaneM'),WORKER,sessionToken,seqId?{seqId}:{});
+ }).catch(()=>toast('Could not open campaigns — check your connection.'));
+}
+function closeCampaigns(fromPop){
+ if(!cbOpen)return;
+ if(!fromPop&&window.CampaignBuilderUI?.isDirty()&&!confirm('Leave without saving your changes?'))return;
+ document.getElementById('cbSheet')?.remove();
+ cbOpen=false;$id('cbFull').classList.add('hidden');
+ if(!fromPop&&history.state?.lvCb){skipPop=true;history.back()}
 }
 // ── Lead timeline: everything that happened to the lead, oldest first — arrived, first reply,
 // assigned, each call, follow-ups sent, meetings, notes, quote — ending with where it stands now.
