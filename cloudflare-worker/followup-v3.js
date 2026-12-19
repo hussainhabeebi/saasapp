@@ -1217,7 +1217,8 @@ async function checklist(env, deps, c, settings){
     const name=String(steps[s]?.template_name||'').trim();
     const t=templates.find(x=>x.kind==='s'+s);
     const status=name?(t?.name===name?t.status:'UNVERIFIED'):(t?.status||'NOT_SUBMITTED');
-    items.push({key:'step'+s, ok:!!name && status==='APPROVED', status, template:name||t?.name||'', error:t?.error||'', label:`Day ${s===3?1:s===4?3:7} template`});
+    // The error on file belongs to our own automatic template; it says nothing about a template the merchant named.
+    items.push({key:'step'+s, ok:!!name && status==='APPROVED', status, template:name||t?.name||'', error:status==='UNVERIFIED'?'':t?.error||'', label:`Day ${s===3?1:s===4?3:7} template`});
   }
   const re=templates.find(x=>x.kind==='reengage');
   items.push({key:'reengage', ok:re?.status==='APPROVED', status:re?.status||'NOT_SUBMITTED', template:re?.name||'', error:re?.error||'', label:'Re-engage template', optional:!settings.cfg.reengage_enabled});
