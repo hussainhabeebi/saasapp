@@ -100,6 +100,7 @@ import {tfChatScan,TF_CHAT_AI_PROMPT} from './travel-accounts-chat.js';
 import {tfLoadSettings as tfLoadSettingsForScan} from './travel-accounts.js';
 import {tiHandleRoute,tiSyncAllTravelClients} from './travel-insights-routes.js';
 import {tiRunDueFollowups} from './travel-insights.js';
+import {vdIsHeardVoice,vdPromptBlock,vdMayStartCollector} from './voice-direct.js';
 import {LT_FX_CODES,LT_FX_CURRENCIES,LT_FX_ROUNDING_MODES,ltFxCode,ltFxApplyToOffer,ltFxContext,ltFxRates,ltFxNextSlot,LT_FX_MAX_REFRESHES_PER_DAY,ltFxRefreshIfStale,ltFxSettings,ltFxSaveSettings,ltFxEnsureSettingsTable,ltFxRate,ltFxRateTable,ltFxPoomasContext,ltFxDriftPct,ltFxFormat,ltFxCurrencyFromPhone,ltFxCurrencyFromText} from './live-travel-fx.js';
 // ── WHAT THIS IS ─────────────────────────────────────────────────────────────
 // Thin API proxy, hosted on Cloudflare Workers instead of a self-hosted container
@@ -35357,6 +35358,7 @@ export function engineBotPersonaPromptBlock(c, state){
   const mode=bpBotMode(c);
   return agentBlock+engineBotPersonaHumanBlock(c, state)+engineBotSmartPromptBlock(c, state)+engineBotQualityPromptBlock(c, state)
     +bhPromptBlock(bhConfig(c), {recentReplies:bhBotTexts(state?.activeHistory||state?.history||[]).slice(-3)})
+    +vdPromptBlock(state, {travel:taIsTravelClient(c), receptionist:mode==='receptionist'})
     +bpModePromptBlock(mode, {fields:bpReceptionFields(c), businessName:c?.client_name||''});
 }
 // 🛡️ Answer quality & safety (bot-quality.js): facts only, not-sure handover, never ask twice,
@@ -39051,6 +39053,9 @@ async function engineTrFareTurn(env, c, clientId, state, {userText, messageId, i
   let ses=await engineTrLoadSession(env, clientId, phone);
   const fresh=!ses;
   if(fresh){
+    // A voice note is answered directly by the AI — never turned into a qualification sequence
+    // (voice-direct.js). Its answers still fill a collector the bot already started.
+    if(!vdMayStartCollector(mediaType, userText)) return null;
     if(!trIsFareAsk(userText)) return null;
     const kind=trDetectKind(userText)||'flight';
     // Agencies with live fares connected quote flights themselves (Live Ticketing).
@@ -41760,6 +41765,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       }
     }
     botTraceStart(c,{phone,conv_id:parsed.convId!=null?String(parsed.convId):'',user_text:userText||text||`[${mediaType}]`,media:mediaType,new_lead:!!isNewLead});
+    // Voice notes: listen → understand → answer directly (voice-direct.js) — no welcome /
+    // qualification sequence first; the AI answers what the customer actually said.
+    state.voiceDirect=vdIsHeardVoice(mediaType, userText);
     if(mediaType==='voice'){
       const unread=/^\(SYSTEM NOTE/i.test(String(userText||''));
       await logEngineSkip(env, clientId, phone, convId, 'voice-transcript', (unread?(/too short/i.test(userText)?'Too short or silent to transcribe':`Could not transcribe${mediaUrl?'':' (no audio link)'}`):`Heard${ENGINE_VOICE_LANG.get(c)?` by Sarvam (${ENGINE_VOICE_LANG.get(c)})`:''}: ${String(userText||'').slice(0,200)}`)+` · Sarvam key: ${String(c.sarvam_api_key||'').trim()?'set':'not set (reply goes as text)'}`);
