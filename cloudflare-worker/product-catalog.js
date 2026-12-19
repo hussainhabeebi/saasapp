@@ -131,9 +131,8 @@ export function pcFindItemsInText(items,text,{max=PC_MAX_ITEMS_PER_MESSAGE}={}){
 // header (name, price, short description), the full details, highlights, what's included and
 // what's not. Nothing is clipped — the whole description goes out.
 function pcCardSections(item){
+  // No price: General clients only ever see a price in their custom proposal.
   const head=[`${item?.kind==='service'?'🛠️':'📦'} *${line(item?.name,120)}*`];
-  const price=pcPriceText(item);
-  if(price) head.push(`💰 ${price}`);
   if(item?.short_description) head.push('',line(item.short_description,300));
   const sections=[head.join('\n')];
   const details=str(item?.details,5000);
@@ -148,7 +147,7 @@ export function pcItemCard(item){
   return pcCardSections(item).join('\n\n');
 }
 
-// What the bot sends first when a customer names an item: a short, human summary — name, price,
+// What the bot sends first when a customer names an item: a short, human summary — name,
 // a few short lines (about 5 words each) and up to 3 highlights — never the full feature /
 // included / not-included lists. Those go only when the customer asks (pcWantsDetails).
 const PC_SUMMARY_WORDS_PER_LINE=5;
@@ -181,9 +180,8 @@ export function pcHasMoreDetails(item){
     ||pcShortLines(desc,{maxWords:1e6}).length>pcShortLines(desc).length;
 }
 export function pcItemSummary(item){
+  // No price: General clients only ever see a price in their custom proposal.
   const out=[`${item?.kind==='service'?'🛠️':'📦'} *${line(item?.name,120)}*`];
-  const price=pcPriceText(item);
-  if(price) out.push(`💰 ${price}`);
   const desc=pcShortLines(line(item?.short_description,300)||pcFirstSentence(item?.details));
   if(desc.length) out.push('',...desc);
   const feats=pcList(item?.features).slice(0,3).map(f=>pcShortPhrase(f)).filter(Boolean);
@@ -230,15 +228,19 @@ export function pcVideoLinkText(item,url){
 }
 
 // Verified catalogue for the AI's grounded answers (appended to the FAQ prompt's context).
-// priceOf(item): the price text to show (the bot passes the customer's currency — pc-auto-proposal
-// pcaPriceText); autoProposal: a proposal PDF follows when the customer asks for price / details.
-export function pcContextBlock(items,{max=60,priceOf=pcPriceText,autoProposal=false,currency=''}={}){
+// Prices are never given to the AI: General clients only ever see a price in their custom
+// proposal (auto proposal or 📑 AI Proposal). autoProposal: a proposal PDF follows when the
+// customer asks for price / details.
+export const PC_NO_PRICE_RULE='PRICES — follow strictly: never write any price, rate, amount, fee, discount or currency in chat, even if a price appears anywhere above. The customer only ever gets prices in a custom-prepared proposal.';
+export function pcContextBlock(items,{max=60,autoProposal=false}={}){
   const list=(items||[]).filter(i=>i&&i.status!=='inactive'&&line(i.name,120)).slice(0,max);
   if(!list.length) return '';
-  const lines=['\n\n## VERIFIED PRODUCTS & SERVICES (use ONLY these facts for names, details and prices — never invent an item, feature or price that is not listed. When an item is named, its details, photos and any voice note are sent to the customer automatically, so keep your own reply short and don\'t paste the full details again. Never send or promise a brochure or catalogue PDF — the only document a customer gets is a custom-prepared proposal)',
-    'Talk like a person on WhatsApp, not a brochure: a short summary in 2–4 short lines of about 4–6 words each, no long bullet lists. Do NOT list an item\'s highlights, what\'s included or what\'s not included unless the customer asks for them — when they ask, the full details card is sent automatically (except items marked "Auto-send: off": for those, give the details yourself, still in short lines).'];
-  if(currency) lines.push(`This customer is quoted in ${currency}: give every price exactly as listed here, with its currency — never convert a price yourself.`);
-  if(autoProposal) lines.push('When the customer asks for a price or details, a detailed proposal PDF (prices, full details, what is included) is sent automatically right after your reply: give the price in one short line and say the detailed proposal is on its way — don\'t list the details yourself.');
+  const lines=['\n\n## VERIFIED PRODUCTS & SERVICES (use ONLY these facts for names and details — never invent an item or feature that is not listed. When an item is named, its details, photos and any voice note are sent to the customer automatically, so keep your own reply short and don\'t paste the full details again. Never send or promise a brochure or catalogue PDF — the only document a customer gets is a custom-prepared proposal)',
+    'Talk like a person on WhatsApp, not a brochure: a short summary in 2–4 short lines of about 4–6 words each, no long bullet lists. Do NOT list an item\'s highlights, what\'s included or what\'s not included unless the customer asks for them — when they ask, the full details card is sent automatically (except items marked "Auto-send: off": for those, give the details yourself, still in short lines).',
+    PC_NO_PRICE_RULE];
+  lines.push(autoProposal
+    ?'When the customer asks for a price or details, a custom proposal PDF with the pricing is sent automatically right after your reply: say in one short line that their custom proposal with the pricing is on its way — never give the price yourself.'
+    :'When the customer asks for a price, say in one short line that the team will prepare a custom proposal with the pricing for them — never give the price yourself.');
   for(const k of PC_KINDS){
     const group=list.filter(i=>(i.kind||'product')===k);
     if(!group.length) continue;
@@ -246,8 +248,7 @@ export function pcContextBlock(items,{max=60,priceOf=pcPriceText,autoProposal=fa
     for(const i of group){
       let l=`- **${line(i.name,120)}**`;
       if(i.category) l+=` | Category: ${line(i.category,80)}`;
-      const price=priceOf(i);
-      l+=` | Price: ${price||'on request — the team shares it'}`;
+      l+=' | Price: only in the custom proposal';
       if(i.short_description) l+=` | ${line(i.short_description,200)}`;
       const feats=pcList(i.features).slice(0,6);
       if(feats.length) l+=` | Highlights: ${feats.join('; ')}`;
@@ -256,7 +257,7 @@ export function pcContextBlock(items,{max=60,priceOf=pcPriceText,autoProposal=fa
       if(exc.length) l+=` | NOT included: ${exc.join('; ')}`;
       if(i.details) l+=` | Details: ${line(i.details,500)}`;
       if(i.auto_send===0) l+=' | Auto-send: off';
-      lines.push(l);
+      lines.push(pcMaskPrices(l));
     }
   }
   return lines.join('\n');
@@ -737,7 +738,8 @@ export const PC_SHORT_REPLY_RULE='SHORT HUMAN REPLIES — follow strictly; this 
   +'• Never write a paragraph. No headings, no long bullet lists, no feature dumps.\n'
   +'• Do not list features, plans, what is included or not included unless the customer asks for them. Instead end with one short line offering more, e.g. "Want the full details? 😊".\n'
   +'• When the customer asks for details, give them, but still in short lines of about 4–6 words, at most 8 lines.\n'
-  +'• At most one emoji. One question at most, at the end.';
+  +'• At most one emoji. One question at most, at the end.\n'
+  +'• '+PC_NO_PRICE_RULE;
 
 const PC_REPLY_SUMMARY_WORDS=22;
 const PC_REPLY_WRAP_OVER=7;
@@ -792,4 +794,37 @@ export function pcShortReply(text,{wantsDetails=false}={}){
   const last=pcSentences(paras.flat().slice(-1)[0]).slice(-1)[0]||'';
   const ask=/\?$/.test(last)&&pcWords(last).length<=12?last:PC_MORE_LINE;
   return `${body}\n\n${pcWrapLine(ask).join('\n')}`;
+}
+
+/* ── General accounts: no price in chat ─────────────────────────────────────────────────────── */
+
+// A money amount: a currency (code, symbol or word) next to a number, either way round —
+// "AED 399", "₹5,999", "Rs.500", "399 dirhams", "5999 INR". A bare number (phone, quantity,
+// "24/7") is never a price.
+const PC_CUR='(?:AED|INR|USD|EUR|GBP|SAR|QAR|OMR|KWD|BHD|Rs\\.?|INR\\.?|₹|\\$|€|£|Dhs?\\.?)';
+const PC_CUR_WORD='(?:AED|INR|USD|EUR|GBP|SAR|QAR|OMR|KWD|BHD|dirhams?|rupees?|dollars?|riyals?|euros?|pounds?)';
+const PC_NUM='\\d[\\d,]*(?:\\.\\d+)?(?:\\s?[kK]\\b|\\s?(?:lakhs?|lacs?|crores?)\\b)?';
+const PC_MONEY_RE=new RegExp(`(?:${PC_CUR}\\s?${PC_NUM}|${PC_NUM}\\s?${PC_CUR_WORD}\\b)`,'i');
+const PC_MONEY_RE_G=new RegExp(PC_MONEY_RE.source,'gi');
+export const pcHasPrice=text=>PC_MONEY_RE.test(String(text||''));
+// Catalogue text going into the AI's context: any amount in an item's own words is masked too.
+export const pcMaskPrices=text=>String(text||'').replace(PC_MONEY_RE_G,'(price in proposal)');
+
+export const PC_PRICE_IN_PROPOSAL_LINE='Pricing is shared in your custom proposal 😊';
+// The safety net under PC_NO_PRICE_RULE, run on every bot reply of a General account: each
+// sentence (or line) that carries a price is dropped — "💰 AED 399 / Month" lines included — and,
+// when something was dropped, one line says the pricing comes in the custom proposal.
+export function pcStripPrices(text,{note=PC_PRICE_IN_PROPOSAL_LINE}={}){
+  const t=String(text||'');
+  if(!pcHasPrice(t)) return t;
+  const paras=t.replace(/\r/g,'').split(/\n\s*\n/).map(p=>p.split('\n').map(l=>{
+    if(!pcHasPrice(l)) return l;
+    return l.split(/(?<=[.!?])\s+/).filter(s=>!pcHasPrice(s)).join(' ').trim();
+  }).filter(l=>l.trim()&&!/^[\s💰*_~:•\-–—/|]*$/u.test(l)).join('\n')).filter(p=>p.trim());
+  // Keep a closing question last: the proposal line goes before it.
+  const last=paras[paras.length-1]||'';
+  const mentions=/proposal/i.test(paras.join(' '));
+  if(!note||mentions) return paras.join('\n\n').trim();
+  if(/\?\s*$/.test(last)) paras.splice(-1,0,note); else paras.push(note);
+  return paras.join('\n\n').trim();
 }

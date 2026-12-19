@@ -80,9 +80,9 @@ import {upOn} from './umrah-pro.js';
 import {TCRM_APP_SENDER,travelCrmOn,travelCrmTripsOn,travelCrmNumbers,travelCrmTripStatusProcessClient,travelCrmProcessEchoes,travelCrmSettingsView,travelCrmSettingsPatch,travelCrmDetect,travelCrmMergeDetection,travelCrmDetectHistory,travelCrmParseTrips} from './travel-crm.js';
 import {taAiItinerary} from './travel-ai-itinerary.js';
 import {hospAiList,HOSP_AI_BROCHURE_MAX,hospAiAgencyPriceHint,hospAiBrochurePhotoList,hospAiBrochurePdfName,hospAiPrice,hospAiPriceLine,hospAiPriceHint,HOSP_AI_PRICE_FOOTNOTE,hospAiParseId,hospAiAgencyProperty,hospAiAgencyRooms,hospAiItinerary,hospAiNights,hospAiDate,hospAiCheckOut,hospAiPhotos,hospAiStayPkg,hospAiStayFacts,hospAiPdfName,HOSP_AI_FOOTNOTE} from './hospitality-ai-itinerary.js';
-import {PCA_MAX_ITEMS,PCA_RESEND_WINDOW_MS,pcaWantsProposal,pcaMarket,pcaLanguage,pcaPriceText,pcaPrompt,pcaParseAi,pcaAssemble,pcaBuildPdf,pcaShaper,pcaPdfName,pcaPickItems,pcaItemsKey,pcaCaption} from './pc-auto-proposal.js';
+import {PCA_MAX_ITEMS,PCA_RESEND_WINDOW_MS,pcaWantsProposal,pcaMarket,pcaLanguage,pcaPrompt,pcaParseAi,pcaAssemble,pcaBuildPdf,pcaShaper,pcaPdfName,pcaPickItems,pcaItemsKey,pcaCaption} from './pc-auto-proposal.js';
 import {psLoadHarfBuzz} from './pdf-shaper.js';
-import {PC_IMAGE_FIELDS,PC_MEDIA_RESEND_WINDOW_MS,pcPrice,pcCurrency,pcVideoLinkText,pcIsOn,pcCleanItem,pcPhotos,pcFindItemsInText,pcItemCard,pcItemCardMessages,pcItemSummary,pcWantsDetails,pcShortReply,PC_SHORT_REPLY_RULE,pcMediaPlan,pcContextBlock,pcTranscript,pcSelection,pcProposalDraft,pcCleanProposal,pcProposalTotals,pcProposalPdfName,pcBuildProposalPdf,pcCleanCustomer,pcProposalStatus,pcProposalRef,pcProposalValidUntil,PC_PROPOSAL_STATUSES,PC_PROPOSAL_TEMPLATE,pcProposalTemplateParams,pcProposalTemplateText,pcShareToken,pcIsPreviewBot} from './product-catalog.js';
+import {PC_IMAGE_FIELDS,PC_MEDIA_RESEND_WINDOW_MS,pcPrice,pcCurrency,pcVideoLinkText,pcIsOn,pcCleanItem,pcPhotos,pcFindItemsInText,pcItemCard,pcItemCardMessages,pcItemSummary,pcWantsDetails,pcShortReply,PC_SHORT_REPLY_RULE,pcStripPrices,pcMediaPlan,pcContextBlock,pcTranscript,pcSelection,pcProposalDraft,pcCleanProposal,pcProposalTotals,pcProposalPdfName,pcBuildProposalPdf,pcCleanCustomer,pcProposalStatus,pcProposalRef,pcProposalValidUntil,PC_PROPOSAL_STATUSES,PC_PROPOSAL_TEMPLATE,pcProposalTemplateParams,pcProposalTemplateText,pcShareToken,pcIsPreviewBot} from './product-catalog.js';
 import {ppIsOn,PP_DOC_TYPES,PP_MAX_DOCS,ppCleanProfile,ppCleanDocument,ppDocStatus,ppRemindersDue,ppTravelCheck,ppNextOccurrence,ppAge,ppMask,ppFullName,ppPhoneKey,ppToday,ppDaysBetween,ppReminderMessage,ppDigestHtml} from './passenger-profiles.js';
 import {bcEmpty,bcNormalize,bcParse,bcPromptBlock,bcClientFields,bcAllowedSource,bcFindInventedContact,bcStripInvented,bcCorrection,bcContactCard,bcLogoForPages,bcLogoForPdf,bcIsContactRequest,bcContactAskOnly,bcContactReply} from './business-contacts.js';
 import {WA_TEXT_MAX,waSplitText} from './wa-text.js';
@@ -39317,6 +39317,14 @@ export async function engineDeliverReply(env, c, clientId, convId, replyText, {m
       if(ex.check) await engineBpFlagCheck(env, c, clientId, convId, ex.check).catch(()=>{});
     }
   }
+  // General accounts: a price only ever reaches the customer in their custom proposal (auto
+  // proposal / 📑 AI Proposal PDF). Any price in a bot reply — from the business prompt, the
+  // knowledge base or the AI itself — is taken out here, before the text, voice note or its
+  // caption go out.
+  if(pcIsOn(c)){
+    const np=pcStripPrices(finalText);
+    if(np!==finalText){ botTrace(c, 'pc_no_price', {before:finalText, after:np}); finalText=np; }
+  }
   let quoteId=smart.wa_quote?engineBpTakeQuote(convId):'';
   if(rqConfig(c).any){
     const g=await engineRqGuardOutgoing(env, c, clientId, convId, trimmed, {langCode, quickReplies});
@@ -44372,14 +44380,12 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       else if(c.industry==='healthcare') contextBlock=await engineBuildHealthcareContext(env, clientId);
       else if(c.industry==='education') contextBlock=await engineBuildEduContext(env, clientId, phone);
       else if(c.industry==='ev_charging' && c.ev_charging_enabled==='Yes') contextBlock=await engineBuildEvChargingContext(env, clientId);
-      // General accounts: the Products & Services catalogue, so answers use its real details and prices.
+      // General accounts: the Products & Services catalogue, so answers use its real details.
       if(pcIsOn(c)){
         // Prices in the customer's currency (India → INR, everyone else → AED), as in the auto proposal.
+        // No prices: General clients only ever get a price in their custom proposal.
         const pcAll=await pcItemsFor(env, clientId, {activeOnly:true}).catch(()=>[]);
-        const pcCur=pcaMarket(phone).currency;
-        const pcFx=pcAll.some(i=>pcPrice(i.price)!==null&&pcCurrency(i.currency)!==pcCur)?await ltFxRates(env).catch(()=>null):null;
-        const pcCtx=pcContextBlock(pcAll, {currency:pcCur, priceOf:i=>pcaPriceText(i, pcCur, pcFx?.rates||null),
-          autoProposal:await pcAutoProposalOn(env, clientId).catch(()=>false)});
+        const pcCtx=pcContextBlock(pcAll, {autoProposal:await pcAutoProposalOn(env, clientId).catch(()=>false)});
         if(pcCtx) contextBlock=(contextBlock||'')+pcCtx;
       }
       // Hospitality: the verified stays data for this style (Resort / Hotel / Houseboat rooms + rates,
