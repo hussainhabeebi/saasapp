@@ -2249,6 +2249,28 @@ export async function fv3TemplatesRoute(env, deps, c, path, method, body){
     const out=await listOut();
     return res.status==='ERROR'?{...out, error:res.error||'WhatsApp did not accept the template.', status:502}:{...out, ok:true, template:out.list.find(t=>t.kind===preset.kind)||null};
   }
+  // ↻ Recreate: send a failed or rejected template to WhatsApp again with the wording on file
+  // (automatic ones fall back to their preset). A rejected name can't be reused, so it goes as _v2, _v3 …
+  if(path==='/templates/recreate' && method==='POST'){
+    if(!creds?.waba_id || !creds?.wa_token) return {error:'Connect the WhatsApp Cloud API in Settings → Channels first.', status:400};
+    const kind=String(body?.kind||'');
+    const t=(await templateRows(env, cid)).find(x=>x.kind===kind);
+    if(!t) return {error:'Template not found.', status:404};
+    if(!['REJECTED', 'ERROR'].includes(t.status)) return {error:`This template is ${String(t.status).toLowerCase()} — only one that failed or was rejected can be recreated.`, status:409};
+    const opts={industry:c.industry||s.industry, businessName:c.client_name};
+    let params=[]; try{ params=JSON.parse(t.params||'[]'); }catch(e){}
+    const fallback=fv3TemplatePreset(kind, opts);
+    const text=String(t.body||'').trim()||fallback?.body||'';
+    if(!text) return {error:'The wording of this template is not on file. Use "Check again" in Follow-up V3 settings to recreate the automatic templates.', status:409};
+    if(!params.length && !t.body && fallback) params=fallback.params;
+    const sample={name:'Asha', business:String(c.client_name||'Our team').slice(0, 40), interest:fv3InterestFallback(opts.industry), proposal:'the proposal'};
+    const preset={kind, body:text, params, category:t.category||'MARKETING', language:t.language||'en', label:t.label||'', example:params.map(p=>sample[p]||'Asha'),
+      ...(fv3IsCustomKind(kind)?{name:String(t.name).replace(/_v\d+$/, ''), custom:true}:{})};
+    const attempt=(t.attempt||1)+(t.status==='REJECTED'?1:0);
+    const res=await submitTemplate(env, creds, cid, kind, preset, attempt);
+    const out=await listOut();
+    return res.status==='ERROR'?{...out, error:res.error||'WhatsApp did not accept the template.', status:502}:{...out, ok:true, template:out.list.find(x=>x.kind===kind)||null};
+  }
   if(path==='/templates/delete' && method==='POST'){
     const kind=String(body?.kind||'');
     if(!fv3IsCustomKind(kind)) return {error:'Only templates you wrote can be deleted here.', status:400};

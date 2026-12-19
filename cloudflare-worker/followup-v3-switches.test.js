@@ -195,6 +195,30 @@ describe('My templates routes (D1)', ()=>{
     assert.ok(r.ok); assert.equal(r.list.filter(t=>t.custom).length, 0);
   });
 
+  test('↻ Recreate: a failed automatic template goes again under its own name, a rejected one as _v2, an approved one is refused', async ()=>{
+    const now=new Date().toISOString();
+    db.prepare(`INSERT INTO followup_v3_templates (client_id, kind, name, language, status, params, attempt, error, submitted_at, checked_at, body, label, category) VALUES (42,'s3','lv_followup_s3','en','ERROR','["name","business","interest"]',1,'Unsupported post request',?,?,'Hi {{1}}, {{2}} here about {{3}}. Reply STOP to opt out.','','MARKETING')`).run(now, now);
+    let r=await route('/templates/recreate', 'POST', {kind:'s3'});
+    assert.ok(r.ok, r.error);
+    assert.equal(posts[0].name, 'lv_followup_s3');
+    assert.equal(posts[0].components[0].text, 'Hi {{1}}, {{2}} here about {{3}}. Reply STOP to opt out.');
+    assert.equal(posts[0].components[0].example.body_text[0].length, 3);
+    let t=r.list.find(x=>x.kind==='s3'); assert.equal(t.status, 'PENDING'); assert.equal(t.error, '');
+    // Approved / pending → refused.
+    assert.equal((await route('/templates/recreate', 'POST', {kind:'s3'})).status, 409);
+    // A rejected template of the merchant's → _v2 with the same wording.
+    db.prepare(`INSERT INTO followup_v3_templates (client_id, kind, name, language, status, params, attempt, error, submitted_at, checked_at, body, label, category) VALUES (42,'custom_offer','lv_offer','en','REJECTED','["name"]',1,'',?,?,'Hello {{1}}, our offer is open this week.','Offer','UTILITY')`).run(now, now);
+    r=await route('/templates/recreate', 'POST', {kind:'custom_offer'});
+    assert.ok(r.ok, r.error);
+    assert.equal(posts[1].name, 'lv_offer_v2'); assert.equal(posts[1].category, 'UTILITY');
+    // Still failing at WhatsApp → the error comes back with the list.
+    db.prepare(`UPDATE followup_v3_templates SET status='ERROR' WHERE kind='s3'`).run();
+    globalThis.fetch=async ()=>new Response(JSON.stringify({error:{message:'Unsupported post request. Object with ID 981 does not exist'}}), {status:400});
+    r=await route('/templates/recreate', 'POST', {kind:'s3'});
+    assert.equal(r.status, 502); assert.match(r.error, /Unsupported post request/);
+    assert.equal(r.list.find(x=>x.kind==='s3').status, 'ERROR');
+  });
+
   test('a name taken in WhatsApp Manager is an error to fix, and a rejected one can be resubmitted as _v2', async ()=>{
     let r=await route('/templates', 'POST', {label:'taken', body:'Hello {{1}}, this is a note.'});
     assert.equal(r.status, 502); assert.match(r.error, /already exists/);

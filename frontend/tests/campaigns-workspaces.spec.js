@@ -291,3 +291,25 @@ test('Follow-up V3 My templates: write one, see the preview, submit it, use an a
   await expect(promoRow).toContainText('Qualified · Day 3');
   await expect(page.locator('#fv3Templates tr', { hasText: 'lv_new_offer' }).locator('select')).toHaveCount(0);
 });
+
+test('Follow-up V3 My templates: ↻ Recreate on a template that could not be submitted', async ({ page }) => {
+  let list = [{ kind: 's3', name: 'lv_followup_s3', label: '', body: 'Hi {{1}}, {{2}} here.', language: 'en', category: 'MARKETING', status: 'ERROR', error: 'Unsupported post request.', params: ['name', 'business'], custom: false, uses: [] },
+    { kind: 'custom_promo', name: 'lv_promo', label: 'Promo', body: 'Hi {{1}}, a promo.', language: 'en', category: 'MARKETING', status: 'APPROVED', params: ['name'], custom: true, uses: [] }];
+  const calls = [];
+  await open(page, { v3: true, query: '?view=followups' });
+  await page.route('**/followups/v3/templates**', (route) => {
+    const req = route.request(); const body = req.postData() ? JSON.parse(req.postData()) : null;
+    calls.push({ url: req.url(), body });
+    if (req.url().endsWith('/recreate')) list = list.map((t) => (t.kind === body.kind ? { ...t, status: 'PENDING', error: '' } : t));
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, list, max: 30, param_values: ['name', 'business', 'interest', 'proposal'] }) });
+  });
+  await page.waitForFunction(() => !!document.getElementById('fv3TplWrap'));
+  await page.evaluate(() => { window.openFuPane('settings'); document.getElementById('fv3TplWrap').open = true; });
+  const row = page.locator('#fv3Templates tr', { hasText: 'lv_followup_s3' });
+  await expect(row).toContainText('Could not submit');
+  await expect(page.locator('#fv3Templates tr', { hasText: 'lv_promo' }).getByRole('button', { name: '↻ Recreate' })).toHaveCount(0);
+  await row.getByRole('button', { name: '↻ Recreate' }).click();
+  await expect(row).toContainText('Waiting for WhatsApp approval');
+  expect(calls.find((c) => c.url.endsWith('/recreate')).body).toEqual({ kind: 's3' });
+  await expect(row.getByRole('button', { name: '↻ Recreate' })).toHaveCount(0);
+});

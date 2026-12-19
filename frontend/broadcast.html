@@ -4774,7 +4774,7 @@ function fv3When(iso){ const t=Date.parse(iso||''); return t?new Date(t).toLocal
 async function fv3Api(path, body){
   const r=await fetch(`${CONFIG.WORKER_BASE}/followups/v3${path}`, body?{method:'POST', headers:ncAuthHeaders({'Content-Type':'application/json'}), body:JSON.stringify(body)}:{headers:ncAuthHeaders()});
   const d=await r.json().catch(()=>({}));
-  if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
+  if(!r.ok){ const e=new Error(d.error||('HTTP '+r.status)); e.data=d; throw e; }
   return d;
 }
 function fv3StageEditors(config){
@@ -4847,6 +4847,7 @@ function fv3TplRender(){
       <td style="font-size:12px;max-width:320px">${esc(t.body||'').slice(0,220)}${(t.body||'').length>220?'…':''}</td>
       <td style="font-size:12px">${(t.uses||[]).map(u=>`<div>${esc(fv3TplUseLabel(u))} <a href="#" data-stage="${escAttr(u.stage)}" data-step="${u.step}" onclick="fv3TplAssign(null,this.dataset.stage,Number(this.dataset.step));return false" title="Stop using it here" style="color:var(--muted)">✕</a></div>`).join('')||'<span style="color:var(--muted)">Not used</span>'}</td>
       <td style="white-space:nowrap">${t.status==='APPROVED'?`<select style="width:auto;font-size:12px" onchange="if(this.value){ const [st,sp]=this.value.split('|'); fv3TplAssign(${i},st,Number(sp)); }">${useOpts}</select>`:''}
+        ${['REJECTED','ERROR'].includes(t.status)?`<button class="btn btn-sec" style="font-size:12px" onclick="fv3TplRecreate(${i},this)" title="Send it to WhatsApp again with the same wording">↻ Recreate</button>`:''}
         ${t.custom&&['REJECTED','ERROR'].includes(t.status)?`<button class="btn btn-sec" style="font-size:12px" onclick="fv3TplEdit(${i})">Fix &amp; resubmit</button>`:''}
         ${t.custom?`<button class="btn btn-sec" style="font-size:12px" onclick="fv3TplDelete(${i},this)">Delete</button>`:''}</td></tr>`;
   }).join('');
@@ -4917,6 +4918,12 @@ async function fv3TplCheck(btn){
   btn.disabled=true; $id('fv3TplMsg').textContent='Checking with WhatsApp…';
   try{ fv3Tpl=await fv3Api('/templates/check',{}); fv3TplRender(); }
   catch(e){ btn.disabled=false; $id('fv3TplMsg').textContent='Error: '+e.message; }
+}
+async function fv3TplRecreate(i,btn){
+  const t=fv3Tpl.list[i];
+  btn.disabled=true; btn.textContent='Sending…';
+  try{ fv3Tpl=await fv3Api('/templates/recreate',{kind:t.kind}); fv3TplRender(); }
+  catch(e){ btn.disabled=false; btn.textContent='↻ Recreate'; if(e.data?.list){ fv3Tpl=e.data; fv3TplRender(); } alert('Not recreated: '+e.message); }
 }
 async function fv3TplDelete(i,btn){
   const t=fv3Tpl.list[i];
