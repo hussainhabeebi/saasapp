@@ -189,3 +189,23 @@ test('a template step can write a new WhatsApp template, which waits for approva
   await expect(sheet.locator('.cb-tplst')).toHaveCount(0);
   await expect(sheet.locator('.cb-prev')).toHaveText('Hi {{1}}, more about {{2}}?');
 });
+
+test('travel: the trigger is a 📌 Status Board stage, and a new campaign starts at First call done', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 860 });
+  const BOARD = [{ id: 'new', label: '🆕 New inquiry' }, { id: 'first_call', label: '📞 First call done' }, { id: 'c_interested', label: '✅ Interested - decision pending' }];
+  await page.route(`${BASE}/**`, async (route) => {
+    const p = new URL(route.request().url()).pathname.replace('/followups/v3/builder', '');
+    if (p === '') return route.fulfill({ json: { v3_enabled: true, stages: BOARD, stage_source: 'status_board', fields: [], team: [], limits: { nodes: 60 }, overlaps: [], sequences: [] } });
+    if (p === '/templates') return route.fulfill({ json: { templates: TEMPLATES } });
+    return route.fulfill({ status: 404, json: { error: 'not found' } });
+  });
+  await page.setContent('<div id="cbPane"></div>');
+  await page.addScriptTag({ path: script });
+  await page.evaluate((base) => window.CampaignBuilderUI.renderPane(document.getElementById('cbPane'), base, 't'), BASE);
+  await page.getByRole('button', { name: /New campaign/ }).first().click();
+  await page.getByRole('button', { name: /Trigger & rules/ }).click();
+  await expect(page.getByText('Starts when a lead enters this 📌 Status Board stage')).toBeVisible();
+  const sel = page.locator('select[data-f="stage"]');
+  await expect(sel).toHaveValue('first_call');
+  await expect(sel.locator('option')).toHaveText(['— choose —', '🆕 New inquiry', '📞 First call done', '✅ Interested - decision pending']);
+});

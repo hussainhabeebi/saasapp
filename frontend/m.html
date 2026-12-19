@@ -710,7 +710,7 @@ function openLeadSheet(l){
 // ── 🧩 Campaign builder: the same editor as Follow-ups → Campaigns, full screen. Back closes a step
 // sheet first, then leaves a campaign for the list, then closes the builder.
 let cbOpen=false;
-const loadCb=()=>window.CampaignBuilderUI?Promise.resolve():loadScript('campaign-builder-ui.js?v=3');
+const loadCb=()=>window.CampaignBuilderUI?Promise.resolve():loadScript('campaign-builder-ui.js?v=4');
 function openCampaigns(seqId){
  loadCb().then(()=>{
   if(sheetOpen()){closeSheets(true);history.replaceState({...(history.state||{}),lvSheet:0,lvCb:1},'')}

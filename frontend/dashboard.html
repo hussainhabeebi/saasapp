@@ -8717,9 +8717,14 @@ function renderEcommerce(sub,action,data){
 function renderCampaigns(page){
   const frame=$id('campaignsFrame'); if(!frame) return;
   const ws=page==='followups'?'followups':'campaigns';
-  if(!frame.getAttribute('src')){ frame.src=`broadcast.html?embed=1&view=${ws}`; return; }
-  try{ frame.contentWindow.postMessage({source:'lv-dash', type:'workspace', ws}, location.origin); }catch(e){}
+  // A pane to open inside Follow-ups (openCampaignBuilder → 🧩 Campaigns), once.
+  const target=_campaignsTarget; _campaignsTarget=null;
+  if(!frame.getAttribute('src')){ frame.src=`broadcast.html?embed=1&view=${ws}${target?'#'+target:''}`; return; }
+  try{ frame.contentWindow.postMessage({source:'lv-dash', type:'workspace', ws, ...(target?{target}:{})}, location.origin); }catch(e){}
 }
+// 🧩 Follow-ups → Campaigns (the drip / campaign builder), e.g. from the Status Board's stage editor.
+let _campaignsTarget=null;
+function openCampaignBuilder(){ _campaignsTarget='campaigns'; navigate('followups'); }
 // The embedded page can switch workspace itself (e.g. "Open Follow-ups →" on the Campaigns home);
 // keep the menu highlight in step without reloading anything.
 window.addEventListener('message', e=>{
@@ -28092,9 +28097,9 @@ async function deleteHospBooking(id){
 <script src="healthcare-dept-report-ui.js?v=1"></script>
 <script src="followup-pro-ui.js?v=1"></script>
 <script src="closing-mode-ui.js?v=1"></script>
-<script src="campaign-builder-ui.js?v=3"></script>
+<script src="campaign-builder-ui.js?v=4"></script>
 <script src="followup-v3-bulk.js?v=2"></script>
-<script src="travel-status.js?v=13"></script>
+<script src="travel-status.js?v=14"></script>
 <link rel="stylesheet" href="travel-kit.css?v=2">
 <script src="travel-kit.js?v=2"></script>
 <script src="travel-view.js?v=28"></script>

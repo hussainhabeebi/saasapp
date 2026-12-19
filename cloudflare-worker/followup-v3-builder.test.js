@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import {fbNormalize, fbValidate, fbNextAfter, fbFirstId, fbTimeline, fbStep, fbGate, fbMatches, fbOverlaps, fbSplitA, fbBuildStats, fbRoute, fbTeamEmails,
-  FB_CUSTOM_STEP} from './followup-v3-builder.js';
+  FB_CUSTOM_STEP, fbBoard, fbTagStage, fbTravelStatusPatch} from './followup-v3-builder.js';
 import {fv3Config, fv3EnsureSchema, fv3SaveSettings, fv3GetSettings, fv3ProcessClient, fv3StepLabel} from './followup-v3.js';
 
 const H=3600000, D=24*H, iso=t=>new Date(t).toISOString();
@@ -181,7 +181,7 @@ function freshDb(){
 
 describe('sweep (D1)', ()=>{
   let db, env, realFetch, leads, sent, stageMoves;
-  const client={Id:42, client_name:'Acme', industry:'travel', authentik_email:'owner@acme.com', bot_config:JSON.stringify({timezone:'UTC'})};
+  const client={Id:42, client_name:'Acme', industry:'real_estate', authentik_email:'owner@acme.com', bot_config:JSON.stringify({timezone:'UTC'})};
   const deps=()=>({
     leadsTable:'L',
     ncFetch:async(e, path, opts)=>{
@@ -340,5 +340,56 @@ describe('sweep (D1)', ()=>{
     await route('/builder/status', 'POST', {id, status:'archived'});
     assert.equal((await route('/builder/delete', 'POST', {id})).ok, true);
     assert.equal((await route('/builder')).sequences.length, 3);
+  });
+  test('travel: campaigns use the 📌 Status Board stages — the account\'s own list, each lead\'s board status, and a move sets the status', async ()=>{
+    const now=Date.now();
+    const travel={...client, industry:'travel', flow_json:JSON.stringify({travelStages:[
+      {key:'new', label:'New inquiry'}, {key:'first_call', label:'First call done'}, {key:'quote_sent', label:'Quote', hidden:true},
+      {key:'c_interested', label:'Interested - decision pending', icon:'✅', grp:'blue', outcome:'open'}]})};
+    const troute=(path, method='GET', body=null, url=null)=>fbRoute(env, {...deps(), schedule:async()=>{}}, travel, path, method, body, {email:'owner@acme.com', url:url?new URL('https://x'+url):null});
+    const tsweep=async()=>fv3ProcessClient(env, deps(), travel, await fv3GetSettings(env, 42), {now:Date.now()});
+    const home=await troute('/builder');
+    assert.equal(home.stage_source, 'status_board');
+    const ids=home.stages.map(x=>x.id);
+    assert.ok(ids.includes('first_call') && ids.includes('c_interested') && ids.includes('booking_closed'));
+    assert.ok(!ids.includes('quote_sent'), 'a hidden stage is not offered');
+    assert.ok(!ids.includes('contacted'), 'no pipeline stages');
+    assert.equal(home.stages.find(x=>x.id==='c_interested').label, '✅ Interested - decision pending');
+    leads=[
+      {Id:5, Name:'Fathima', Phone:'91905', Stage:'new', TravelStatus:'', CreatedAt:iso(now-2*D), LastCustomerMsgAt:iso(now-3*D)},
+      {Id:6, Name:'Joseph', Phone:'91906', Stage:'won', TravelStatus:'', CreatedAt:iso(now-2*D), LastCustomerMsgAt:iso(now-3*D)},
+    ];
+    const saved=await troute('/builder/save', 'POST', {name:'Interested drip', trigger:{stage:'c_interested'}, nodes:[{type:'template', template_name:'interested_day_1'}, {type:'wait', days:2}, {type:'move_stage', stage:'first_call'}]});
+    assert.deepEqual(saved.check.errors, [], JSON.stringify(saved.check));
+    assert.equal((await troute('/builder/publish', 'POST', {id:saved.sequence.id})).version, 1);
+    await tsweep();
+    assert.equal(db.prepare(`SELECT COUNT(*) n FROM followup_v3_enrollments WHERE status!='skipped'`).get().n, 0);
+    // Marked "Interested" on the Status Board (TravelStatus) — the pipeline Stage is unchanged.
+    leads[0].TravelStatus='c_interested';
+    assert.equal((await troute('/builder/preview', 'GET', null, `/builder/preview?id=${saved.sequence.id}`)).matching, 1);
+    await tsweep();
+    const e=db.prepare(`SELECT * FROM followup_v3_enrollments WHERE lead_id=5`).get();
+    assert.equal(e.status, 'active'); assert.equal(e.stage, 'c_interested');
+    assert.equal(sent.length, 1); assert.equal(sent[0].stepCfg.template_name, 'interested_day_1');
+    // Two days on: the move step runs with the board key.
+    db.prepare(`UPDATE followup_v3_enrollments SET anchor_at=? WHERE id=?`).run(iso(now-49*H), e.id);
+    await tsweep();
+    assert.deepEqual(stageMoves, [{lead:5, to:'first_call'}]);
+    // A won lead with no status reads as Booking closed.
+    assert.equal(fbTagStage({...leads[1]}, fbBoard(travel)).__fbStage, 'booking_closed');
+  });
+
+  test('travel: a status move writes the board fields and keeps Stage in step', ()=>{
+    const board=fbBoard({industry:'travel', flow_json:'{}'});
+    const at=new Date('2026-12-19T10:00:00Z');
+    let p=fbTravelStatusPatch({Id:5, Stage:'new', TravelStatus:'first_call', TravelStatusLog:'[{"to":"first_call"}]'}, 'follow_up_pending', board, at);
+    assert.equal(p.TravelStatus, 'follow_up_pending'); assert.equal(p.TravelStatusBy, 'campaign'); assert.equal(p.TravelStatusAt, at.toISOString());
+    assert.equal(p.Stage, undefined, 'an open status leaves an open lead\'s Stage alone');
+    const log=JSON.parse(p.TravelStatusLog);
+    assert.deepEqual(log[0], {at:at.toISOString(), by:'campaign', from:'first_call', to:'follow_up_pending', note:'Campaign step'}); assert.equal(log.length, 2);
+    assert.equal(fbTravelStatusPatch({Id:5, Stage:'new'}, 'lost', board, at).Stage, 'lost');
+    assert.equal(fbTravelStatusPatch({Id:5, Stage:'new'}, 'booking_closed', board, at).Stage, 'won');
+    assert.equal(fbTravelStatusPatch({Id:5, Stage:'won'}, 'first_call', board, at).Stage, 'new', 'an open status reopens a won lead');
+    assert.equal(fbBoard({industry:'real_estate'}), null);
   });
 });

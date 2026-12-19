@@ -1294,6 +1294,7 @@ function tsOpenStageEditor(){
       <div class="modal-hd"><div class="modal-title">⚙️ Customise pipeline stages</div><button class="icon-btn" onclick="closeModal('modalTsStages')" aria-label="Close">✕</button></div>
       <div class="modal-body">
         <p class="tse-help">Used by the Pipeline board, the 📌 Status Board and every status picker. Drag <b>⠿</b> (or use ▲▼) to reorder, click the emoji or name to edit, pick a colour, and 👁 to hide a stage you don't use. Leads keep their stage when you rename it.</p>
+        <p class="tse-help" style="margin-top:-4px">🧩 These stages also start <b>drip campaigns</b>: WhatsApp messages sent on a schedule when an inquiry enters a stage. <a href="#" onclick="closeModal('modalTsStages');if(typeof openCampaignBuilder==='function')openCampaignBuilder();return false" style="color:var(--accent);font-weight:600">Open the campaign builder →</a></p>
         <div class="tse-list" id="tseList"></div>
         <div class="tse-add">
           <input id="tseNewIcon" class="emo" placeholder="📌" maxlength="4" aria-label="New stage emoji" style="text-align:center">

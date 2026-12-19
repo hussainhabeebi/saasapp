@@ -51,6 +51,7 @@ import {waWindowGuard} from './wa-window-guard.js';
 // range only — every other request goes to the network unchanged). See inbox-pro.js.
 ipInstallFetch();
 import {FV3_PROPOSAL_STAGE,FV3_MEETING_STAGE,fv3HandleRoute,fv3RunForAllClients,fv3IsEnabled,fv3OnInbound,fv3SaveSettings,fv3EnsureSchema,fv3GetSettings,fv3RunClient,fv3Schedule,fv3DeliveryStatus} from './followup-v3.js';
+import {fbBoard,fbTravelStatusPatch} from './followup-v3-builder.js';
 import {cmHandleRoute,cmRunForAllClients,cmHandlePayRedirect,cmOnPaymentPaid,cmOnProposal,cmEngineLoad,cmEngineCustomerTurn,cmEnginePromptBlock,cmEngineGuard,cmEngineAfterTurn,cmLeadInClosing,cmActiveLeadIds,CM_LEAD_FIELDS} from './closing-mode.js';
 import {marHandleRoute,marRunDue,marPurchaseLabels,marHasPurchaseLabel,marAdCode,marCapiFunnelSettings,marPublicPixel} from './meta-ads-report.js';
 import {mcHandleRoute,mcRunDue} from './meta-ads-control.js';
@@ -52916,6 +52917,16 @@ const FOLLOWUP_V3_DEPS={
   // Campaign builder (followup-v3-builder.js): a "Move to stage" step, and an "Assign" step's refresh.
   setLeadStage:async(env, c, lead, to)=>{
     const from=String(lead?.Stage||'new');
+    // Travel: the campaign's stages are the 📌 Status Board's — set the board status (and keep Stage in step).
+    const board=fbBoard(c);
+    if(board){
+      const patch=fbTravelStatusPatch(lead, to, board);
+      const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:patch});
+      if(!r.ok) throw new Error('status update failed: HTTP '+r.status);
+      if(patch.Stage) await engineJournalStageChange(env, String(c.Id), Number(lead.Id), from, patch.Stage).catch(()=>null);
+      await engineBroadcastUpdate(env, String(c.Id), {type:'lead_updated', lead_ids:[Number(lead.Id)], fields:['TravelStatus', 'TravelStatusAt', 'TravelStatusBy', 'TravelStatusLog', ...(patch.Stage?['Stage']:[])], by:'campaign', at:new Date().toISOString()}).catch(()=>null);
+      return;
+    }
     const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:{Id:Number(lead.Id), Stage:to}});
     if(!r.ok) throw new Error('stage update failed: HTTP '+r.status);
     await engineJournalStageChange(env, String(c.Id), Number(lead.Id), from, to).catch(()=>null);

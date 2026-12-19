@@ -31,6 +31,7 @@
 import {fv3EnsureSchema, fv3LastCustomerMs, fv3NextAllowedMs, fv3AlignToHour, fv3JitterMs, fv3FmtLocal, fv3TemplateParams, fv3InterestFallback,
   fv3ErrorAction, fv3FailureHint, fv3GuardText, pollTemplate, fv3PipelineStages, FV3_PENDING_STATUSES,
   FV3_WON_STAGES, FV3_BOOKED_STAGES, FV3_CLOSED_STAGES, FV3_NOT_INTERESTED_RE} from './followup-v3.js';
+import {chatsV2Board, chatsV2BoardStage} from './chats-v2.js';
 
 const H=3600000, D=24*H;
 const ms=v=>{ const t=Date.parse(v||''); return Number.isFinite(t)?t:null; };
@@ -220,7 +221,29 @@ export function fbFieldTest(lead, {field, op, value}){
   return v.includes(want);
 }
 const sameStage=(a, b)=>String(a||'').trim().toLowerCase()===String(b||'').trim().toLowerCase();
-const leadStage=lead=>String(lead?.Stage||'').trim()||'new';
+// Travel accounts: a campaign's stages are the 📌 Status Board's (LEADS.TravelStatus, the account's
+// flow_json.travelStages), the same list and rules as the board and the inbox (chats-v2.js).
+// fbTagStage puts a lead's board status on it; anyone else's stage is the pipeline Stage.
+export const fbBoard=c=>chatsV2Board(c);
+export function fbTagStage(lead, board){
+  if(lead && board) lead.__fbStage=chatsV2BoardStage({travel_status:lead.TravelStatus, stage:lead.Stage}, board);
+  return lead;
+}
+const leadStage=lead=>lead?.__fbStage||String(lead?.Stage||'').trim()||'new';
+// "Move to stage" on a travel account: the board status with its history entry, and the pipeline
+// Stage kept in step the way the board does it (travel-status.js tsStageFor): a won / lost status
+// marks the lead Won / Lost, an open one reopens a won / lost lead.
+export function fbTravelStatusPatch(lead, to, board, now=new Date()){
+  const at=now.toISOString(), st=String(lead?.Stage||'');
+  const outcome=board?.byKey?.[to]?.outcome||'open';
+  let log=[]; try{ log=JSON.parse(lead?.TravelStatusLog||'[]'); if(!Array.isArray(log)) log=[]; }catch(e){}
+  const patch={Id:Number(lead.Id), TravelStatus:to, TravelStatusAt:at, TravelStatusBy:'campaign',
+    TravelStatusLog:JSON.stringify([{at, by:'campaign', from:String(lead?.TravelStatus||''), to, note:'Campaign step'}, ...log].slice(0, 50))};
+  if(outcome==='won'){ if(!['won', 'converted'].includes(st)) patch.Stage='won'; }
+  else if(outcome==='lost'){ if(st!=='lost') patch.Stage='lost'; }
+  else if(['won', 'converted', 'lost'].includes(st)) patch.Stage='new';
+  return patch;
+}
 export function fbMatches(trigger, lead){
   if(!trigger?.stage || !sameStage(leadStage(lead), trigger.stage)) return false;
   return (trigger.filters||[]).every(f=>fbFieldTest(lead, f));
@@ -439,6 +462,8 @@ async function everEnrolled(env, cid, leadId, seqId){
 // else {d} — a decision shaped like fv3Decide's — after enrolling / exiting / advancing as needed.
 // Instant actions (move stage, assign, notify) run here; messages are returned as due for the send loop.
 export async function fbSweepLead(env, deps, c, ctx, {lead, sends, state, cfg, now, tz, prefHour=null, hasOrder=false, hasMeeting=false, hospRecovery=false, preview=false}){
+  if(ctx.board===undefined) ctx.board=fbBoard(c);
+  fbTagStage(lead, ctx.board);
   const cid=ctx.cid, nowIso=iso(now), stage=leadStage(lead);
   const rows=ctx.byLead.get(Number(lead.Id))||[];
   const writes=[];
@@ -588,6 +613,7 @@ export async function fbRunAction(env, deps, c, lead, enr, seq, node, now=Date.n
 // V3's sender and moves the lead to its next step. → {sent, failed, clientBroken}
 export async function fbSendDue(env, deps, c, settings, {lead, d, state, sends, now=Date.now(), tz, prefHour=null, hasOrder=false, hasMeeting=false}){
   const cid=Number(c.Id);
+  fbTagStage(lead, fbBoard(c));
   const enrId=d.enrollment_id;
   const e=await env.DB.prepare(`SELECT * FROM followup_v3_enrollments WHERE id=? AND client_id=?`).bind(Number(enrId), cid).first();
   if(!e || e.status!=='active') return {};
@@ -768,14 +794,16 @@ async function leadsByPhones(env, deps, cid, phones){
   }
   return out;
 }
-async function leadsAtStage(env, deps, cid, trigger, limit=2000){
-  const where=`(ClientId,eq,${cid})~and(Stage,eq,${String(trigger.stage).replace(/[(),~]/g, '')})`;
+async function leadsAtStage(env, deps, cid, trigger, limit=2000, board=null){
+  // Travel: the board status is worked out per lead (no status = New inquiry, Won/Lost map to a
+  // won/lost status), so every lead is read and tagged; anyone else filters on Stage.
+  const where=board?`(ClientId,eq,${cid})`:`(ClientId,eq,${cid})~and(Stage,eq,${String(trigger.stage).replace(/[(),~]/g, '')})`;
   const out=[];
   for(let page=1; page<=Math.ceil(limit/200); page++){
     const r=await deps.ncFetch(env, `api/v2/tables/${deps.leadsTable}/records?where=${encodeURIComponent(where)}&limit=200&offset=${(page-1)*200}`).catch(()=>null);
     if(!r?.ok) break;
     const list=(await r.json().catch(()=>({})))?.list||[];
-    out.push(...list.filter(l=>fbMatches(trigger, l)));
+    out.push(...list.map(l=>fbTagStage(l, board)).filter(l=>fbMatches(trigger, l)));
     if(list.length<200) break;
   }
   return out;
@@ -786,7 +814,9 @@ export async function fbRoute(env, deps, c, path, method, body, {email='', url=n
   const cid=Number(c.Id), now=iso(Date.now());
   const q=k=>url?.searchParams?.get(k)||'';
   const opts={proposals:!!(await Promise.resolve(deps.proposalsOn?.(c)).catch(()=>false)), meetings:!!(await Promise.resolve(deps.meetingsOn?.(c, env)).catch(()=>false))};
-  const stagesList=()=>[{id:'new', label:'New'}, ...fv3PipelineStages(c, opts).filter(s=>s.id!=='new')];
+  const board=fbBoard(c);
+  const stagesList=()=>board?board.list.filter(x=>!x.hidden).map(x=>({id:x.key, label:`${x.icon} ${x.label}`, outcome:x.outcome}))
+    :[{id:'new', label:'New'}, ...fv3PipelineStages(c, opts).filter(s=>s.id!=='new')];
   const own=async id=>{ const r=await seqRow(env, cid, id); return r && r.status!=='deleted' ? r : null; };
 
   if(path==='/builder' && method==='GET'){
@@ -796,7 +826,7 @@ export async function fbRoute(env, deps, c, path, method, body, {email='', url=n
     const v3=await env.DB.prepare(`SELECT enabled FROM followup_v3_settings WHERE client_id=?`).bind(cid).first().catch(()=>null);
     let fields=FB_FILTER_FIELDS;
     try{ const cols=await deps.leadColumns?.(env); if(Array.isArray(cols)&&cols.length){ const have=new Set(cols); fields=[...new Set([...FB_FILTER_FIELDS.filter(f=>have.has(f)), ...cols.filter(f=>/^[A-Z]/.test(f) && !/^(Id|ClientId|Follow up \d|CreatedAt|UpdatedAt|nc_)/.test(f))])].slice(0, 60); } }catch(e){}
-    return {v3_enabled:!!v3?.enabled, stages:stagesList(), fields, team:teamEmails(c), limits:{nodes:FB_MAX_NODES, sequences:FB_MAX_SEQUENCES},
+    return {v3_enabled:!!v3?.enabled, stages:stagesList(), stage_source:board?'status_board':'pipeline', fields, team:teamEmails(c), limits:{nodes:FB_MAX_NODES, sequences:FB_MAX_SEQUENCES},
       overlaps:fbOverlaps(seqs),
       sequences:seqs.map(s=>{
         const n=st=>(counts||[]).filter(r=>r.sequence_id===s.id && r.status===st).reduce((a, r)=>a+r.n, 0);
@@ -906,7 +936,7 @@ export async function fbRoute(env, deps, c, path, method, body, {email='', url=n
     const r=await own(q('id')); if(!r) return {error:'Campaign not found', status:404};
     const s=fbRowOut(r);
     if(!s.trigger.stage) return {matching:0, sample:[]};
-    const leads=await leadsAtStage(env, deps, cid, s.trigger, 1000);
+    const leads=await leadsAtStage(env, deps, cid, s.trigger, 1000, board);
     return {matching:leads.length, sample:leads.slice(0, 10).map(l=>({id:l.Id, name:l.Name, phone:l.Phone})), include_existing:s.settings.include_existing};
   }
   if(path==='/builder/enrollments' && method==='GET'){
@@ -923,12 +953,12 @@ export async function fbRoute(env, deps, c, path, method, body, {email='', url=n
     if(r.status!=='published') return {error:'Publish the campaign before adding leads.', status:400};
     const v=versionOut(await env.DB.prepare(`SELECT * FROM followup_v3_sequence_versions WHERE sequence_id=? AND version=?`).bind(r.id, r.version).first());
     let leads;
-    if(body?.all_at_stage) leads=(await leadsAtStage(env, deps, cid, v.trigger, 2000)).slice(0, 2000);
-    else if(Array.isArray(body?.phones) && body.phones.length) leads=await leadsByPhones(env, deps, cid, body.phones.slice(0, 200));
+    if(body?.all_at_stage) leads=(await leadsAtStage(env, deps, cid, v.trigger, 2000, board)).slice(0, 2000);
+    else if(Array.isArray(body?.phones) && body.phones.length) leads=(await leadsByPhones(env, deps, cid, body.phones.slice(0, 200))).map(l=>fbTagStage(l, board));
     else {
       const ids=(Array.isArray(body?.lead_ids)?body.lead_ids:[]).map(Number).filter(Boolean).slice(0, 500);
       if(!ids.length) return {error:'Choose leads to add.', status:400};
-      leads=await readLeads(env, deps, cid, ids);
+      leads=(await readLeads(env, deps, cid, ids)).map(l=>fbTagStage(l, board));
     }
     if(!leads.length) return {error:body?.all_at_stage?'No lead is at this stage right now.':'None of those leads were found.', status:400};
     const done=[], skipped=[];

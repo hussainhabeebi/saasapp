@@ -1302,7 +1302,9 @@ const LEAD_FIELDS=['Id', 'Name', 'Phone', 'Stage', 'Handover', 'OptOut', 'LastMs
   // Pro add-ons: quote product matching and the next-best-action score.
   'LastProductSku', 'Brand', 'ProductCategory', 'Sentiment', 'WinProbability', 'Score', 'Owner', 'AssignedTo', 'SharedWith',
   // Closing Mode mirror (closing-mode.js): a lead in closing mode gets no V3 follow-ups.
-  'ClosingMode'];
+  'ClosingMode',
+  // Travel: the 📌 Status Board status — a campaign's stage there (followup-v3-builder.js fbTagStage).
+  'TravelStatus'];
 const digits10=(p)=>String(p||'').replace(/\D/g, '').slice(-10);
 // NocoDB refuses a whole read when `fields` names a column the table doesn't have, and most of
 // LEAD_FIELDS are optional (conv_id, DealValue, LastObjectionCategory… exist only on some bases).

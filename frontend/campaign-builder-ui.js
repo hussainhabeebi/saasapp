@@ -340,7 +340,7 @@
   }
   function openNew(stage='', starter=null){
     const st=starter?STARTERS[starter]:null;
-    S.seq={id:null, name:st?.name||'New campaign', status:'draft', version:0, trigger:{stage:stage||(S.list?.stages||[]).find(s=>s.id==='contacted')?.id||'', filters:[]},
+    S.seq={id:null, name:st?.name||'New campaign', status:'draft', version:0, trigger:{stage:stage||(S.list?.stages||[]).find(s=>s.id===(S.list?.stage_source==='status_board'?'first_call':'contacted'))?.id||'', filters:[]},
       settings:{on_reply:'exit', reentry:'never', after_finish:'stop', include_existing:false}, nodes:[]};
     S.seq.nodes=st?withIds(st.nodes):withIds([{type:'wait', days:1}, {type:'template'}]);
     Object.assign(S, {view:'editor', tab:'build', selected:null, stats:null, check:null, versions:[], enr:null, dirty:true, msg:null, timeline:timeline(S.seq.nodes)});
@@ -516,7 +516,8 @@
     const stageOpts=`<option value="">— choose —</option>${(S.list?.stages||[]).map(x=>`<option value="${esc(x.id)}" ${x.id===t.stage?'selected':''}>${esc(x.label)}</option>`).join('')}`;
     const radio=(k, v, label, help)=>`<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:6px 0;cursor:pointer"><input type="radio" style="width:auto;margin-top:3px" name="cb_${k}" value="${v}" ${st[k]===v?'checked':''} data-sf="${k}"><span>${label}${help?`<br><span class="cb-help">${help}</span>`:''}</span></label>`;
     return `<div style="max-width:760px;padding-bottom:20px">
-      <label class="cb-l">Starts when a lead enters this stage</label><select data-f="stage">${stageOpts}</select>
+      <label class="cb-l">Starts when a lead enters this ${S.list?.stage_source==='status_board'?'📌 Status Board stage':'stage'}</label><select data-f="stage">${stageOpts}</select>
+      ${S.list?.stage_source==='status_board'?'<div class="cb-help">Your Status Board stages (⚙️ Customise stages there). A "Move to stage" step sets the inquiry\'s Status Board status.</div>':''}
       <label class="cb-l">…and only if (optional)</label>
       ${t.filters.map((x, i)=>`<div class="cb-row"><select data-flt="field" data-i="${i}">${(S.list?.fields||[]).map(fl=>`<option ${fl===x.field?'selected':''}>${esc(fl)}</option>`).join('')}</select>
         <select data-flt="op" data-i="${i}">${Object.entries(OPS).map(([k, tx])=>`<option value="${k}" ${x.op===k?'selected':''}>${esc(tx)}</option>`).join('')}</select>
