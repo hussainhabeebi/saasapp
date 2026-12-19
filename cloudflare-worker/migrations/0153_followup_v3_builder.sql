@@ -72,7 +72,8 @@ CREATE INDEX IF NOT EXISTS idx_fv3_enrollments_client ON followup_v3_enrollments
 CREATE INDEX IF NOT EXISTS idx_fv3_enrollments_lead ON followup_v3_enrollments(client_id, lead_id, sequence_id);
 CREATE INDEX IF NOT EXISTS idx_fv3_enrollments_seq ON followup_v3_enrollments(sequence_id, status);
 
--- Campaign messages in the follow-up send log (kind 'custom', step 50).
-ALTER TABLE followup_sends ADD COLUMN seq_id INTEGER;
-ALTER TABLE followup_sends ADD COLUMN seq_node TEXT;
-CREATE INDEX IF NOT EXISTS idx_followup_sends_seq ON followup_sends(seq_id, seq_node);
+-- Campaign messages in the follow-up send log (kind 'custom', step 50) are tagged with
+-- followup_sends.seq_id / seq_node and indexed by idx_followup_sends_seq. Those columns are NOT added
+-- here: fbEnsureSchema adds them at runtime (skipping a duplicate column), and SQLite has no
+-- ADD COLUMN IF NOT EXISTS, so an ALTER here fails with "duplicate column name: seq_id" on any
+-- database the Worker has already touched. No ALTERs here, so re-applying can never fail.
