@@ -48,7 +48,7 @@ describe('sequence JSON', ()=>{
     assert.deepEqual(ok.errors, []);
     const bad=fbValidate(fbNormalize({trigger:{stage:''}, nodes:[{type:'wait', days:1}, {type:'move_stage', stage:''}, {type:'template'}]}));
     assert.ok(bad.errors.some(e=>/stage that starts/.test(e)));
-    assert.ok(bad.errors.some(e=>/pick an approved/.test(e)));
+    assert.ok(bad.errors.some(e=>/pick or write a WhatsApp template/.test(e)));
     assert.ok(bad.errors.some(e=>/choose the stage to move/.test(e)));
     const w=fbValidate(fbNormalize({trigger:{stage:'contacted'}, nodes:[{type:'template', template_name:'x'}, {type:'template', template_name:'y'}, {type:'branch', condition:{type:'replied'}}]}), {approved:['x']});
     assert.ok(w.warnings.some(x=>/"y" is not in your approved/.test(x)));
@@ -251,6 +251,39 @@ describe('sweep (D1)', ()=>{
     assert.equal(e.status, 'completed'); assert.equal(e.exit_reason, 'moved_stage');
     const stats=await route('/builder/seq', 'GET', null, `/builder/seq?id=${saved.sequence.id}`);
     assert.equal(stats.stats.nodes.n2.sent, 1); assert.equal(stats.stats.enrollments.moved_stage, 1);
+  });
+
+  test('a template still waiting for WhatsApp approval: listed, a publish warning, leads wait at the step and get it once approved', async ()=>{
+    const now=Date.now();
+    leads=[{Id:3, Name:'Binu', Phone:'91903', Stage:'new', CreatedAt:iso(now-2*D), LastCustomerMsgAt:iso(now-3*D)}];
+    db.prepare(`INSERT INTO followup_v3_templates (client_id, kind, name, language, status, params, attempt, error, submitted_at, checked_at, body, label, category) VALUES (42,'custom_kashmir_drip','lv_kashmir_drip','en','PENDING','["name"]',1,'',?,?,'Hi {{1}}, still thinking about Kashmir?','Kashmir drip','MARKETING')`).run(iso(now), iso(now));
+    let status='PENDING';
+    globalThis.fetch=async url=>{
+      if(!/message_templates/.test(String(url))) return new Response('{}');
+      const name=new URL(String(url)).searchParams.get('name');
+      return new Response(JSON.stringify({data:name?[{name, status, language:'en', components:[{type:'BODY', text:'Hi {{1}}, still thinking about Kashmir?'}]}]:[]}));
+    };
+    const list=await route('/builder/templates');
+    const mine=list.templates.find(x=>x.name==='lv_kashmir_drip');
+    assert.equal(mine.status, 'PENDING'); assert.equal(mine.label, 'Kashmir drip');
+    const saved=await route('/builder/save', 'POST', {name:'Kashmir', trigger:{stage:'contacted'}, nodes:[{type:'template', template_name:'lv_kashmir_drip', params:['name']}]});
+    const pub=await route('/builder/publish', 'POST', {id:saved.sequence.id});
+    assert.equal(pub.version, 1, JSON.stringify(pub));
+    assert.ok((pub.check?.warnings||[]).some(w=>/waiting for WhatsApp approval/.test(w)), JSON.stringify(pub.check));
+    await sweep();
+    leads[0].Stage='contacted';
+    await sweep();
+    let e=db.prepare(`SELECT * FROM followup_v3_enrollments WHERE lead_id=3`).get();
+    assert.equal(sent.length, 0);
+    assert.equal(e.path, 'n1', 'still at the step'); assert.equal(e.reason, 'template_pending');
+    assert.ok(Date.parse(e.defer_until)>now+H);
+    assert.equal(db.prepare(`SELECT COUNT(*) n FROM followup_send_failures`).get().n, 0, 'waiting is not a failure');
+    // Approved: the next check sends it.
+    status='APPROVED';
+    db.prepare(`UPDATE followup_v3_enrollments SET defer_until=? WHERE id=?`).run(iso(now-60000), e.id);
+    await sweep();
+    assert.equal(sent.length, 1); assert.equal(sent[0].stepCfg.template_name, 'lv_kashmir_drip');
+    assert.deepEqual(sent[0].opts.templateParams, ['Binu']);
   });
 
   test('a lead who changes stage leaves the campaign; "never" keeps it from starting twice; manual add, pause and skip', async ()=>{

@@ -39,6 +39,38 @@
     if(!r.ok){ const e=new Error(d.error||('HTTP '+r.status)); e.data=d; throw e; }
     return d;
   }
+  // Follow-up V3's own routes (My templates: write, submit, check status).
+  async function apiV3(path, body){
+    const r=await fetch(`${S.base}/followups/v3${path}`, body?{method:'POST', headers:{Authorization:'Bearer '+S.token, 'Content-Type':'application/json'}, body:JSON.stringify(body)}
+      :{headers:{Authorization:'Bearer '+S.token}});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok){ const e=new Error(d.error||('HTTP '+r.status)); e.data=d; throw e; }
+    return d;
+  }
+  const reloadTemplates=async()=>{ S.templates=(await api('/templates').catch(()=>({templates:S.templates||[]}))).templates||[]; };
+  // A new WhatsApp template written inside a step: the variables a {{n}} can stand for, and sample values for the preview.
+  const TPL_VARS=[['name', 'Customer name', 'Asha'], ['business', 'Business name', 'your business'], ['interest', 'What they asked about', 'the Kashmir trip']];
+  const tplPreview=d=>String(d.body||'').replace(/\{\{\s*(\d+)\s*\}\}/g, (m, i)=>{ const k=d.params[Number(i)-1]; return (TPL_VARS.find(v=>v[0]===k)||[,, m])[2]; });
+  function tplFormHtml(id){
+    const d=S.tplDraft;
+    return `<div class="cb-tplnew">
+      <div class="cb-row" style="justify-content:space-between"><b>✍️ New WhatsApp template</b><button class="btn btn-ghost" data-act="tplcancel" data-id="${id}">Cancel</button></div>
+      <label class="cb-l">Template name</label><input type="text" data-td="label" value="${esc(d.label)}" placeholder="e.g. Kashmir follow-up day 4" maxlength="60">
+      <label class="cb-l">Message</label><textarea rows="5" maxlength="1024" data-td="body" placeholder="Hi {{1}}, …">${esc(d.body)}</textarea>
+      <div class="cb-row" style="flex-wrap:wrap">${TPL_VARS.map(([k, l])=>`<button class="btn btn-ghost" data-act="tplvar" data-id="${id}" data-v="${k}">+ ${esc(l)}</button>`).join('')}</div>
+      <div class="cb-help">Each button adds a {{1}}, {{2}}… that is filled in for every lead. WhatsApp rejects a message that starts or ends with one.</div>
+      <div class="cb-prev" data-cb-tplprev>${esc(tplPreview(d)||'Your message preview')}</div>
+      <div class="cb-row"><div style="flex:1"><label class="cb-l">Type</label><select data-td="category"><option value="MARKETING" ${d.category==='MARKETING'?'selected':''}>Marketing (offers, follow-ups)</option><option value="UTILITY" ${d.category==='UTILITY'?'selected':''}>Utility (updates about their enquiry)</option></select></div>
+        <div style="width:110px"><label class="cb-l">Language</label><input type="text" data-td="language" value="${esc(d.language)}" placeholder="en"></div></div>
+      <div class="cb-row"><button class="btn btn-primary" data-act="tplsubmit" data-id="${id}">Send to WhatsApp for approval</button><span class="cb-help" data-cb-tplmsg></span></div>
+      <div class="cb-help">WhatsApp usually reviews a template within minutes to a few hours. You can publish now: leads wait at this step until it is approved.</div>
+    </div>`;
+  }
+  function tplStatusHtml(t, id){
+    if(!t || t.status==='APPROVED' || !t.status) return '';
+    if(t.status==='PENDING') return `<div class="cb-tplst wait">⏳ Waiting for WhatsApp approval — leads wait at this step until it is approved. <button class="btn btn-ghost" data-act="tplcheck" data-id="${id}">↻ Check status</button></div>`;
+    return `<div class="cb-tplst bad">❌ WhatsApp ${t.status==='REJECTED'?'rejected':esc(String(t.status).toLowerCase())} this template${t.error?`: ${esc(t.error)}`:''}. Write a new one or pick another. <button class="btn btn-ghost" data-act="tplcheck" data-id="${id}">↻ Check status</button></div>`;
+  }
   const isWide=()=>S.el && S.el.clientWidth>=900;
   const layout=()=>S.layout==='auto'?(isWide()?'canvas':'list'):S.layout;
   const when=iso=>{ const t=Date.parse(iso||''); if(!t) return ''; return new Date(t).toLocaleString([], {weekday:'short', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'}); };
@@ -175,6 +207,9 @@
 .cb-sheet label.cb-l{display:block;font-size:12px;font-weight:600;margin:10px 0 4px}
 .cb-sheet input,.cb-sheet select,.cb-sheet textarea{width:100%;box-sizing:border-box}
 .cb-sheet .cb-help{font-size:11.5px;color:var(--muted,#6B7280);margin-top:3px}
+.cb .cb-tplnew{border:1px dashed #9CA3AF;border-radius:10px;padding:10px;margin-top:8px;background:#FAFAFA}
+.cb .cb-tplst{font-size:12.5px;border-radius:8px;padding:8px 10px;margin-top:6px}.cb .cb-tplst.wait{background:#FEF3C7;color:#92400E}.cb .cb-tplst.bad{background:#FEE2E2;color:#991B1B}
+.cb .cb-tplst .btn{padding:3px 8px;font-size:12px;margin-left:4px}
 .cb-sheet .cb-prev{background:#E7F8E9;color:#111;border-radius:8px;padding:9px 11px;font-size:13px;white-space:pre-wrap;margin-top:6px}
 .cb-sheet .cb-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}
 /* enrolments */
@@ -393,7 +428,7 @@
     }
     const T=TYPES[n.type]||TYPES.end;
     const warn=[];
-    if(n.type==='template'){ if(!n.template_name) warn.push('No template chosen'); else if(S.templates && !approved(n.template_name)) warn.push('Not in your approved templates'); }
+    if(n.type==='template'){ if(!n.template_name) warn.push('No template chosen'); else if(S.templates && !approved(n.template_name)) warn.push('Not in your approved templates'); else if(approved(n.template_name)?.status==='PENDING') warn.push('⏳ Waiting for WhatsApp approval'); else if(approved(n.template_name)?.status && approved(n.template_name).status!=='APPROVED') warn.push('❌ Rejected by WhatsApp'); }
     if(n.type==='session' && !n.fallback_template) warn.push('Skipped if they\'ve been quiet >24h');
     if(n.type==='move_stage' && !n.stage) warn.push('Choose a stage');
     const sub={template:'Content / template', session:n.ai?'AI message (24h window)':'Chat message (24h window)', branch:'Condition', split:'A/B split', move_stage:'Action', assign:'Action', notify:'Action', end:'End'}[n.type]||'';
@@ -412,7 +447,7 @@
   function editorHtml(id, inline){
     const at=locate(S.seq.nodes, id); if(!at) return '';
     const n=at.node, T=TYPES[n.type];
-    const tplOpts=(S.templates||[]).map(t=>`<option value="${esc(t.name)}">${esc(t.label||t.name)}${t.language?` (${esc(t.language)})`:''}</option>`).join('');
+    const tplOpts=(S.templates||[]).map(t=>`<option value="${esc(t.name)}">${esc(t.label||t.name)}${t.language?` (${esc(t.language)})`:''}${t.status==='PENDING'?' — ⏳ waiting for approval':t.status&&t.status!=='APPROVED'?' — ❌ '+esc(String(t.status).toLowerCase()):''}</option>`).join('');
     const stageOpts=sel=>`<option value="">— choose —</option>${(S.list?.stages||[]).map(st=>`<option value="${esc(st.id)}" ${st.id===sel?'selected':''}>${esc(st.label)}</option>`).join('')}`;
     const f=(k, v)=>`data-nf="${k}" data-id="${n.id}"`;
     let body='';
@@ -420,8 +455,11 @@
       <div class="cb-help">Counted from the previous step. Messages still respect your quiet hours and the minimum gap between follow-ups (Follow-up V3 settings).</div>`;
     if(n.type==='template'){
       const t=approved(n.template_name);
-      body=`<label class="cb-l">Approved WhatsApp template</label><input type="text" list="cbTpl" value="${esc(n.template_name||'')}" placeholder="Search your approved templates" ${f('template_name')}><datalist id="cbTpl">${tplOpts}</datalist>
-        ${S.templates&&!S.templates.length?'<div class="cb-help">No approved templates found. Write one in Follow-ups → Settings → My templates, or in WhatsApp Manager.</div>':''}
+      const writing=S.tplDraft && S.tplDraft.id===n.id;
+      body=`<label class="cb-l">WhatsApp template</label><input type="text" list="cbTpl" value="${esc(n.template_name||'')}" placeholder="Search your templates" ${f('template_name')}><datalist id="cbTpl">${tplOpts}</datalist>
+        ${S.templates&&!S.templates.length&&!writing?'<div class="cb-help">No templates yet — write one below.</div>':''}
+        ${writing?tplFormHtml(n.id):`<button class="btn btn-ghost" style="margin-top:6px" data-act="tplnew" data-id="${n.id}">✍️ Write a new template</button>`}
+        ${tplStatusHtml(t, n.id)}
         ${t?`<div class="cb-prev">${esc(t.body||'(no preview)')}</div><div class="cb-help">{{1}}, {{2}}… are filled with the customer's first name, your business name and what they asked about.</div>`:n.template_name?'<div class="cb-help" style="color:#B45309">⚠ Not in your approved list — it is checked with WhatsApp before every send and skipped if not approved.</div>':''}
         <label class="cb-l">Language code</label><input type="text" value="${esc(n.template_language||'en')}" ${f('template_language')} placeholder="en, en_US, hi, ml">`;
     }
@@ -684,6 +722,41 @@
         if(o2) o2.textContent=`${r.matching} lead${r.matching===1?'':'s'} match right now${r.sample?.length?` (e.g. ${r.sample.slice(0, 3).map(x=>x.name||x.phone).join(', ')})`:''} — ${S.seq.settings.include_existing?'they start when you publish':'they are left alone; only new arrivals start'}.`;
         return;
       }
+      if(a==='tplnew'){ S.tplDraft={id, label:'', body:'Hi {{1}}, just checking in about your enquiry. Shall I share more details? 😊', params:['name'], category:'MARKETING', language:'en'}; return reSheet(id); }
+      if(a==='tplcancel'){ S.tplDraft=null; return reSheet(id); }
+      if(a==='tplvar'){
+        const d=S.tplDraft, ta=document.querySelector('[data-td="body"]'); if(!d || !ta) return;
+        const k=b.dataset.v, have=d.params.indexOf(k), num=have>=0?have+1:d.params.length+1;
+        if(have<0){ if(d.params.length>=5) return alert('Use at most 5 variables.'); d.params.push(k); }
+        const at=ta.selectionStart??ta.value.length, tag=`{{${num}}}`;
+        ta.value=ta.value.slice(0, at)+tag+ta.value.slice(ta.selectionEnd??at); d.body=ta.value;
+        ta.focus(); ta.selectionStart=ta.selectionEnd=at+tag.length;
+        const pv=document.querySelector('[data-cb-tplprev]'); if(pv) pv.textContent=tplPreview(d);
+        return;
+      }
+      if(a==='tplsubmit'){
+        const d=S.tplDraft, out=document.querySelector('[data-cb-tplmsg]'); if(!d) return;
+        // Variables in the order they're numbered; one no longer in the message is dropped.
+        const nums=[...String(d.body).matchAll(/\{\{\s*(\d+)\s*\}\}/g)].map(m=>Number(m[1]));
+        const params=Array.from({length:nums.length?Math.max(...nums):0}, (_, i)=>d.params[i]||'interest');
+        if(out) out.textContent='Sending…';
+        b.disabled=true;
+        try{
+          const r=await apiV3('/templates', {label:d.label, body:d.body, params, category:d.category, language:d.language});
+          const tpl=r.template||{};
+          await reloadTemplates();
+          const at=locate(S.seq.nodes, id);
+          if(at && tpl.name){ at.node.template_name=tpl.name; at.node.template_language=tpl.language||d.language||'en'; if(tpl.params?.length) at.node.params=tpl.params; else delete at.node.params; markDirty(); }
+          S.tplDraft=null; toast(`"${tpl.label||d.label}" sent to WhatsApp for approval.`);
+          refreshCard(id); return reSheet(id);
+        }catch(err){ b.disabled=false; if(out) out.textContent=err.message; return; }
+      }
+      if(a==='tplcheck'){
+        b.disabled=true; b.textContent='Checking…';
+        await apiV3('/templates/check', {}).catch(err=>alert(err.message));
+        await reloadTemplates();
+        refreshCard(id); return reSheet(id);
+      }
       if(a==='test'){
         if(S.dirty) await save(true);
         const phone=(document.querySelector('[data-cb-testphone]')?.value||'').trim();
@@ -737,12 +810,14 @@
   }
   function onInput(e){
     const t=e.target;
+    if(t.dataset.td && S.tplDraft){ S.tplDraft[t.dataset.td]=t.value; const pv=document.querySelector('[data-cb-tplprev]'); if(pv) pv.textContent=tplPreview(S.tplDraft)||'Your message preview'; return; }
     if(t.dataset.nf && t.tagName!=='SELECT' && t.type!=='checkbox'){ if(setNodeField(t)){ markDirty(); refreshCard(t.dataset.id); } return; }
     if(t.dataset.f==='name'){ S.seq.name=t.value; markDirty(); return; }
     if(t.dataset.flt==='value'){ S.seq.trigger.filters[Number(t.dataset.i)].value=t.value; markDirty(); }
   }
   function onChange(e){
     const t=e.target;
+    if(t.dataset.td){ if(S.tplDraft) S.tplDraft[t.dataset.td]=t.value; return; }
     if(t.dataset.nf){
       const r=setNodeField(t); if(!r) return; markDirty();
       if(r==='rerender'){

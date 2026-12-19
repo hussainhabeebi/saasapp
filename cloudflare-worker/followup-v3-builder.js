@@ -29,7 +29,7 @@
 // also created lazily here (fbEnsureSchema).
 
 import {fv3EnsureSchema, fv3LastCustomerMs, fv3NextAllowedMs, fv3AlignToHour, fv3JitterMs, fv3FmtLocal, fv3TemplateParams, fv3InterestFallback,
-  fv3ErrorAction, fv3FailureHint, fv3GuardText, pollTemplate, fv3PipelineStages,
+  fv3ErrorAction, fv3FailureHint, fv3GuardText, pollTemplate, fv3PipelineStages, FV3_PENDING_STATUSES,
   FV3_WON_STAGES, FV3_BOOKED_STAGES, FV3_CLOSED_STAGES, FV3_NOT_INTERESTED_RE} from './followup-v3.js';
 
 const H=3600000, D=24*H;
@@ -150,7 +150,7 @@ export function fbNextAfter(nodes, id){
 export function fbFirstId(nodes){ return nodes?.[0]?.id||null; }
 
 // errors block publishing; warnings are shown but allowed.
-export function fbValidate(seq, {approved=null, stages=null, team=null}={}){
+export function fbValidate(seq, {approved=null, pending=null, stages=null, team=null}={}){
   const errors=[], warnings=[];
   const all=fbAllNodes(seq.nodes);
   const label=n=>`Step ${n.label?`"${n.label}"`:n.id}`;
@@ -158,9 +158,11 @@ export function fbValidate(seq, {approved=null, stages=null, team=null}={}){
   else if(Array.isArray(stages) && !stages.some(s=>s.id===seq.trigger.stage)) warnings.push(`Stage "${seq.trigger.stage}" is not in your pipeline — the campaign only starts if a lead gets that exact stage.`);
   if(!all.some(n=>FB_MESSAGE_TYPES.has(n.type))) errors.push('Add at least one WhatsApp message (template or chat message).');
   const approvedSet=approved?new Set(approved.map(t=>typeof t==='string'?t:t.name)):null;
+  const pendingSet=pending?new Set(pending.map(t=>typeof t==='string'?t:t.name)):null;
   for(const n of all){
     if(n.type==='template'){
-      if(!n.template_name) errors.push(`${label(n)}: pick an approved WhatsApp template.`);
+      if(!n.template_name) errors.push(`${label(n)}: pick or write a WhatsApp template.`);
+      else if(pendingSet?.has(n.template_name)) warnings.push(`${label(n)}: "${n.template_name}" is waiting for WhatsApp approval — leads wait at this step until it is approved.`);
       else if(approvedSet && !approvedSet.has(n.template_name)) warnings.push(`${label(n)}: "${n.template_name}" is not in your approved templates list — it is checked with WhatsApp before every send and skipped if not approved.`);
     }
     if(n.type==='session' && !n.message.trim() && !n.ai) errors.push(`${label(n)}: write the message (or let AI write it).`);
@@ -619,6 +621,8 @@ export async function fbSendDue(env, deps, c, settings, {lead, d, state, sends, 
     if(stepCfg.type==='template'){
       if(!creds?.waba_id || !creds?.wa_token) throw new Error('WhatsApp API credentials missing');
       const verified=await pollTemplate(env, creds, {name:stepCfg.template_name, language:stepCfg.template_language, status:'UNKNOWN'});
+      // Still with WhatsApp for review (e.g. written in the builder a moment ago): wait at this step.
+      if(FV3_PENDING_STATUSES.has(verified.status) && verified.status!=='NOT_FOUND'){ const err=new Error(`Template "${stepCfg.template_name}" is waiting for WhatsApp approval`); err.pendingApproval=true; err.definiteFailure=true; throw err; }
       if(verified.status!=='APPROVED'){ const err=new Error(`Template "${stepCfg.template_name}" is ${verified.status==='NOT_FOUND'?'not found for this language':String(verified.status).toLowerCase()}`); err.notApproved=true; err.definiteFailure=true; throw err; }
       const n=Number(verified.vars)||0;
       const keys=Array.isArray(nx.template.params) && nx.template.params.length===n ? nx.template.params : Array.from({length:n}, (_, i)=>['name', 'business', 'interest'][i]||'name');
@@ -638,6 +642,16 @@ export async function fbSendDue(env, deps, c, settings, {lead, d, state, sends, 
       .bind(fbNextAfter(seq.nodes, node.id)||'', at, at, histAdd(e.history_json, [{node:node.id, at, what}]), at, e.id).run();
     return {sent:true};
   }catch(err){
+    if(err?.pendingApproval){
+      // Checked again in 2 hours; after a week of waiting the step is passed over.
+      const waited=(Number(e.retries)||0)+1, at=iso(Date.now());
+      const set=waited>=FB_PENDING_MAX_CHECKS
+        ? {path:fbNextAfter(seq.nodes, node.id)||'', anchor_at:at, retries:0, defer_until:null, next_label:'', reason:'step_failed', history_json:histAdd(e.history_json, [{node:node.id, at, what:`${nx.label} not sent — WhatsApp had not approved "${stepCfg.template_name}" after 7 days — skipped`}])}
+        : {retries:waited, defer_until:iso(Date.now()+2*H), next_label:`Waiting for WhatsApp to approve ${stepCfg.template_name}`, reason:'template_pending'};
+      const keys=Object.keys(set);
+      await env.DB.prepare(`UPDATE followup_v3_enrollments SET ${keys.map(k=>k+'=?').join(', ')}, updated_at=? WHERE id=?`).bind(...keys.map(k=>set[k]), at, e.id).run().catch(()=>null);
+      return {deferred:true};
+    }
     const code=Number(err?.code)||Number(String(err?.message||'').match(/\b(1\d{5}|190|100)\b/)?.[0])||null;
     await env.DB.prepare(`INSERT INTO followup_send_failures (client_id, lead_id, step, error_message, error_code, source, failed_at) VALUES (?,?,?,?,?,?,?)`)
       .bind(cid, Number(lead.Id), FB_CUSTOM_STEP, str(`[${seq.name}] ${err?.message||err}`, 500), code, 'v3', iso(Date.now())).run().catch(()=>null);
@@ -691,6 +705,13 @@ function enrOut(e){
   return {id:e.id, lead_id:e.lead_id, lead_name:e.lead_name, sequence_id:e.sequence_id, version:e.version, stage:e.stage, status:e.status, node:e.path||'', next_due_at:e.next_due_at, next_label:e.next_label,
     reason:e.reason, exit_reason:e.exit_reason, exit_text:EXIT_TEXT[e.exit_reason]||e.exit_reason||'', entered_at:e.entered_at, ended_at:e.ended_at, last_send_at:e.last_send_at, sends:e.sends,
     source:e.source, by:e.by_email, defer_until:e.defer_until, history:parse(e.history_json, [])};
+}
+const FB_PENDING_MAX_CHECKS=84; // 2-hourly checks: 7 days
+// Templates written in Leadvyne (My templates / the builder) that WhatsApp is still reviewing or turned down.
+async function ownPendingTemplates(env, c){
+  const {results}=await env.DB.prepare(`SELECT * FROM followup_v3_templates WHERE client_id=?`).bind(Number(c.Id)).all().catch(()=>({results:[]}));
+  return (results||[]).filter(t=>/^custom_/.test(String(t.kind||'')) && t.status!=='APPROVED' && t.status!=='ERROR')
+    .map(t=>({name:t.name, language:t.language, params:parse(t.params, []), body:t.body||'', label:t.label||'', ours:true, status:FV3_PENDING_STATUSES.has(t.status)?'PENDING':t.status, error:t.error||''}));
 }
 async function approvedTemplates(env, deps, c){
   const {results}=await env.DB.prepare(`SELECT name, language, params, body, label, status, kind FROM followup_v3_templates WHERE client_id=?`).bind(Number(c.Id)).all().catch(()=>({results:[]}));
@@ -784,7 +805,11 @@ export async function fbRoute(env, deps, c, path, method, body, {email='', url=n
           timeline:fbTimeline(s.nodes), messages:fbAllNodes(s.nodes).filter(x=>FB_MESSAGE_TYPES.has(x.type)).length};
       })};
   }
-  if(path==='/builder/templates' && method==='GET') return {templates:await approvedTemplates(env, deps, c)};
+  if(path==='/builder/templates' && method==='GET'){
+    const ok=(await approvedTemplates(env, deps, c)).map(t=>({...t, status:'APPROVED'}));
+    const waiting=(await ownPendingTemplates(env, c)).filter(t=>!ok.some(x=>x.name===t.name));
+    return {templates:[...ok, ...waiting]};
+  }
   if(path==='/builder/seq' && method==='GET'){
     const r=await own(q('id')); if(!r) return {error:'Campaign not found', status:404};
     const {results:vs}=await env.DB.prepare(`SELECT version, published_at, published_by FROM followup_v3_sequence_versions WHERE sequence_id=? ORDER BY version DESC LIMIT 20`).bind(r.id).all();
@@ -814,7 +839,8 @@ export async function fbRoute(env, deps, c, path, method, body, {email='', url=n
     const r=await own(body?.id); if(!r) return {error:'Campaign not found', status:404};
     const seq=fbRowOut(r);
     const approved=(await approvedTemplates(env, deps, c)).map(t=>t.name);
-    const check=fbValidate(seq, {approved, stages:stagesList(), team:teamEmails(c)});
+    const pending=(await ownPendingTemplates(env, c)).filter(t=>t.status==='PENDING').map(t=>t.name);
+    const check=fbValidate(seq, {approved, pending, stages:stagesList(), team:teamEmails(c)});
     if(check.errors.length) return {error:'Fix these first: '+check.errors.join(' '), check, status:400};
     const version=(Number(r.version)||0)+1;
     await env.DB.prepare(`INSERT INTO followup_v3_sequence_versions (sequence_id, version, client_id, name, trigger_json, settings_json, nodes_json, published_by, published_at) VALUES (?,?,?,?,?,?,?,?,?)`)
