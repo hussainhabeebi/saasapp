@@ -19,7 +19,7 @@ function conv(id, over = {}) {
     last_message_dir: 'in', last_sender: 'customer', last_customer_at: minsAgo(id), waiting_since: null, synced: 1, updated_at: minsAgo(60), ...over };
 }
 
-async function open(page, { rows, thread = {}, failBootstrap = false, clock = false, travel = false, myCategories = null, customCategories = [], inboxes = [], byInbox = undefined, byAssignee = undefined, staffVoice = false } = {}) {
+async function open(page, { rows, thread = {}, failBootstrap = false, clock = false, travel = false, myCategories = null, customCategories = [], inboxes = [], byInbox = undefined, byAssignee = undefined, staffVoice = false, boardStages = undefined } = {}) {
   const calls = { list: [], act: [], thread: [], nocodbList: 0, canned: [] };
   const state = {
     rows: rows || [
@@ -47,7 +47,7 @@ async function open(page, { rows, thread = {}, failBootstrap = false, clock = fa
     if (p.endsWith('/session/me')) return route.fulfill({ json: { email: ME, client: { authentik_email: ME, team_emails: SHAFNA, team_names: JSON.stringify({ [SHAFNA]: 'Shafna' }) } } });
     if (p.endsWith('/chats/v2/bootstrap')) {
       if (failBootstrap) return route.fulfill({ status: 503, json: { error: 'down' } });
-      return route.fulfill({ json: { version: 'v1', me: { email: ME, staff: false, locked: false, categories: myCategories }, travel, categories_custom: customCategories, agents: [{ email: ME, name: 'Boss' }, { email: SHAFNA, name: 'Shafna' }],
+      return route.fulfill({ json: { version: 'v1', me: { email: ME, staff: false, locked: false, categories: myCategories }, travel, board_stages: boardStages, categories_custom: customCategories, agents: [{ email: ME, name: 'Boss' }, { email: SHAFNA, name: 'Shafna' }],
         labels: ['Hot'], inboxes, canned: [{ id: 1, shortcut: 'price-list', body: 'Hi {{name}}, here is our price list' }, { id: 2, shortcut: 'order', body: 'Your order {{order_id}} is ready' }],
         settings: { sla_warn_min: 15, sla_breach_min: 60 },
         views: [{ id: 7, name: 'Hot leads', shared: 1, filter: { all: [{ f: 'label', op: 'has', v: 'Hot' }] } }],
@@ -279,6 +279,51 @@ test('labels: pick or create from the header; filter the list by label', async (
   await page.locator('#fltPanel .flt-labels label', { hasText: 'Hot' }).locator('input').check();
   await expect.poll(() => calls.list.at(-1).labels).toBe('Hot');
   await expect(page.locator('#list .contact .name')).toHaveText(['Asha']);
+});
+
+test('⋮ → 📌 Pipeline stage: move the lead, or type a new stage to add it to the pipeline', async ({ page }) => {
+  const { calls } = await open(page);
+  await page.locator('#list .contact', { hasText: 'Binu' }).click();
+  await page.locator('#menuBtn').click();
+  await page.locator('#menuStage').click();
+  await expect(page.locator('#ddMenu button')).toContainText(['New enquiry', 'Meeting Scheduled', 'Proposal Sent', 'Needs agent']);
+  await page.locator('#ddMenu button', { hasText: 'Proposal Sent' }).click();
+  await expect.poll(() => calls.patch?.at(-1)).toEqual({ Id: 2, Stage: 'proposal_sent' });
+  await page.locator('#menuBtn').click();
+  await expect(page.locator('#menuStage')).toContainText('Proposal Sent');
+  await page.locator('#menuStage').click();
+  await page.locator('#stgQ').fill('Site visit done');
+  await page.locator('#ddMenu button', { hasText: 'Add stage' }).click();
+  await expect.poll(() => calls.patch?.length).toBe(3);
+  const [client, lead] = calls.patch.slice(-2);
+  expect(client.Id).toBe(48);
+  expect(JSON.parse(client.flow_json).pipeline).toEqual([{ id: 'meeting_scheduled', label: 'Meeting Scheduled' }, { id: 'proposal_sent', label: 'Proposal Sent' }, { id: 'site_visit_done', label: 'Site visit done' }]);
+  expect(lead).toEqual({ Id: 2, Stage: 'site_visit_done' });
+  await page.locator('#menuBtn').click();
+  await expect(page.locator('#menuStage')).toContainText('Site visit done');
+});
+
+test('travel inbox: ⋮ → 📌 Pipeline stage uses the Status Board statuses and adds custom ones', async ({ page }) => {
+  const boardStages = [{ key: 'new', label: 'New inquiry', icon: '🆕', grp: 'gray', outcome: 'open' }, { key: 'quote_sent', label: 'Quote sent', icon: '📤', grp: 'amber', outcome: 'open' },
+    { key: 'follow_up_pending', label: 'Follow up pending', icon: '⏰', grp: 'blue', outcome: 'open' }, { key: 'booking_closed', label: 'Booking closed', icon: '🎉', grp: 'green', outcome: 'won' }];
+  const { calls } = await open(page, { travel: true, boardStages, rows: [conv(2, { name: 'Najna', board_stage: 'new', board_stage_label: 'New inquiry', board_stage_grp: 'gray' })] });
+  await page.locator('#list .contact', { hasText: 'Najna' }).click();
+  await page.locator('#menuBtn').click();
+  await expect(page.locator('#menuStage')).toContainText('New inquiry');
+  await page.locator('#menuStage').click();
+  await page.locator('#ddMenu button', { hasText: 'Booking closed' }).click();
+  await expect.poll(() => calls.patch?.at(-1)).toMatchObject({ Id: 2, TravelStatus: 'booking_closed', Stage: 'won', TravelStatusBy: ME });
+  expect(JSON.parse(calls.patch.at(-1).TravelStatusLog)[0]).toMatchObject({ from: 'new', to: 'booking_closed' });
+  await page.locator('#menuBtn').click();
+  await page.locator('#menuStage').click();
+  await page.locator('#stgQ').fill('Trek fee paid');
+  await page.locator('#stgQ').press('Enter');
+  await expect.poll(() => calls.patch?.length).toBe(3);
+  const [client, lead] = calls.patch.slice(-2);
+  expect(JSON.parse(client.flow_json).travelStages).toEqual([{ key: 'c_trek_fee_paid', label: 'Trek fee paid', icon: '📌', grp: 'blue', outcome: 'open', hidden: false }]);
+  expect(lead).toMatchObject({ Id: 2, TravelStatus: 'c_trek_fee_paid', Stage: 'new' });
+  await page.locator('#menuBtn').click();
+  await expect(page.locator('#menuStage')).toContainText('Trek fee paid');
 });
 
 test('bulk: select rows, then resolve them in one go; right-click opens the row menu', async ({ page }) => {

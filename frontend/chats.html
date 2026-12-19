@@ -365,7 +365,7 @@ html.skin-t body{background:#F1F5F9;font-family:Inter,-apple-system,"Segoe UI",R
 'use strict';
 try{performance.mark('lv-start')}catch{}
 const WORKER='https://leadvyne-api-proxy.leadvyne.workers.dev';
-const LEADS_TABLE='mvg6rcw0ia5qqrx';
+const LEADS_TABLE='mvg6rcw0ia5qqrx',CLIENTS_TABLE='mxl33bg4wi70fqj';
 const params=new URLSearchParams(location.search);
 const clientId=params.get('client')||'';
 const sessionToken=params.get('token')||'';
@@ -1296,6 +1296,7 @@ function menuTopHtml(l){
   `<button id="menuSnooze" onclick="menuAct(openResolveMenu)">💤 Snooze or mark pending…</button>`+
   `<button id="menuLabels" onclick="menuAct(openLabelPicker)">🏷 Labels${labels.length?` <span class="menu-val">${esc(labels.slice(0,2).join(', '))}${labels.length>2?' +'+(labels.length-2):''}</span>`:''}</button>`+
   `<button id="menuPrio" onclick="menuAct(openPriority)"><i class="prio-dot p${prio}"></i> Priority <span class="menu-val">${PRIO[prio]}</span></button>`+
+  `<button id="menuStage" onclick="menuAct(openStagePicker)">📌 Pipeline stage${(()=>{const i=stageInfo(curStageKey(l),l._v2);return i?` <span class="menu-val">${esc(i.label)}</span>`:''})()}</button>`+
   (share?`<button id="menuShare" onclick="menuAct(openShare)">👥 Share${shared.length?` <span class="menu-val">${shared.length===1?esc(agentName(shared[0])):shared.length+' people'}</span>`:''}</button>`:'')+
   `<button id="menuInfo" onclick="toggleMenu(false);toggleInfo()">ⓘ Contact details${l._rec?.Stage?` <span class="menu-val">${esc(l._rec.Stage)}</span>`:''}</button><hr>`;
 }
@@ -2515,6 +2516,95 @@ async function toggleLabel(name,on,ids){
 }
 function openPriority(btn,ids){openDd(btn,PRIO.map((n,i)=>`<button onclick="setPriority(${i}${ids?',picked':''})"><i class="prio-dot p${i}"></i>${n}</button>`).join(''))}
 async function setPriority(v,set){const ids=set?[...set]:undefined;if(set)clearPicked();quickAct('priority',{value:v},ids,'Priority: '+PRIO[v],'Could not set priority').catch(()=>{})}
+// ⋮ → 📌 Pipeline stage: move this chat's lead to a stage, or type a new stage name to add it to the
+// account's pipeline and move the lead there. Travel accounts: the 📌 Status Board statuses
+// (flow_json.travelStages; won / lost also set Stage, like the board). Everyone else: the Pipeline
+// stages (flow_json.pipeline [{id,label}], else the industry defaults — the dashboard's list).
+const STAGE_DEFAULTS={_default:'contacted,qualified,proposal_sent,negotiation,won,lost',insurance:'contacted,needs_analysis,quote_sent,follow_up,won:Policy Issued,lost',real_estate:'contacted,site_visit,negotiation,booking,won:Deal Closed,lost',healthcare:'contacted,appt_booked,follow_up,won:Treated,lost',education:'contacted,counselling,application,fee_pending,won:Enrolled,lost',automotive:'contacted,test_drive,quotation,finance,won:Sold,lost',ecommerce:'contacted,interested,cart,won:Ordered,lost',consultancy:'contacted,screening,interview,offer,won:Placed,lost',b2b:'contacted,quote_sent,sample,negotiation,won:Order Won,lost',hospitality:'contacted,quote_sent,dates_confirmed,advance_pending,won:Booked,lost',saas_digital_marketing:'contacted,demo,proposal_sent,negotiation,won,lost',business_services:'contacted,documents_pending,processing,won:Completed,lost',matrimonial:'contacted,profile_sent,meeting,won:Match Confirmed,lost',ev_charging:'contacted,site_survey,quote_sent,installation,won,lost',general:'meeting_scheduled,proposal_sent'};
+function flowJson(){try{return typeof clientRecord?.flow_json==='object'&&clientRecord.flow_json?clientRecord.flow_json:JSON.parse(clientRecord?.flow_json||'{}')||{}}catch{return {}}}
+function pipelineDefs(){
+ const fj=flowJson();
+ if(Array.isArray(fj.pipeline))return fj.pipeline.filter(x=>x&&x.id&&x.id!=='new'&&x.id!=='human_handover').map(x=>({id:String(x.id),label:String(x.label||'')}));
+ const ind=clientRecord?.industry||'general';
+ return String(STAGE_DEFAULTS[ind]??(ind==='travel'?'':STAGE_DEFAULTS._default)).split(',').filter(Boolean).map(x=>{const [id,label]=x.split(':');return {id,label:label||STAGE_NAMES[id]||id}});
+}
+function curStageKey(l){return boardOn()?(l?._v2?.board_stage||'new'):(l?._v2?.stage||l?.Stage||l?._rec?.Stage||'')}
+// [{key,label,icon}] in board order: travel → the Status Board; others → New, bot flow stages, pipeline, Needs agent (Won / Lost last).
+function stageChoices(){
+ if(boardOn())return (boot2.board_stages||[]).map(x=>({key:x.key,label:x.label,icon:x.icon||'',outcome:x.outcome||'open'}));
+ const defs=pipelineDefs(),fj=flowJson(),ids=defs.map(d=>d.id),flow=Object.keys(fj.stages||{}).filter(k=>k!=='new'&&k!=='human_handover'&&!ids.includes(k));
+ const closed=new Set(['won','lost','converted']),open=[...flow,...ids].filter(k=>!closed.has(k)),shut=ids.filter(k=>closed.has(k));
+ const lab=k=>(defs.find(d=>d.id===k)?.label)||fj.labels?.[k]||stageInfo(k)?.label||k;
+ return ['new',...open,'human_handover',...shut].map(k=>({key:k,label:lab(k),icon:''}));
+}
+function openStagePicker(btn){
+ const l=current;if(!l)return;
+ const cur=curStageKey(l);
+ const draw=q=>{const all=stageChoices();if(cur&&!all.some(x=>x.key===cur))all.push({key:cur,label:stageInfo(cur,l._v2)?.label||cur,icon:''});
+  const list=all.filter(x=>!q||x.label.toLowerCase().includes(q)),exact=all.some(x=>x.label.toLowerCase()===q);
+  return list.map(x=>{const on=x.key===cur,i=stageInfo(x.key,l._v2);return `<button class="${on?'on':''}" onclick="setLeadStage('${esc(x.key).replace(/'/g,'&#39;')}')"><span class="ckbox">${on?'✓':''}</span>${i?`<i class="prio-dot" style="background:${i.color}"></i>`:''}${x.icon?esc(x.icon)+' ':''}${esc(x.label)}</button>`}).join('')
+   +(q&&!exact?`<button onclick="addPipelineStage(document.getElementById('stgQ').value)">＋ Add stage “${esc(document.getElementById('stgQ')?.value.trim()||q)}”</button>`:'')||'<div class="hint">Type a name to add a stage</div>'};
+ const d=openDd(btn,`<input id="stgQ" placeholder="Search or add a stage" autocomplete="off" maxlength="40"><div id="stgList">${draw('')}</div>`);
+ const q=d.querySelector('#stgQ');q.oninput=()=>{d.querySelector('#stgList').innerHTML=draw(q.value.trim().toLowerCase())};
+ q.onkeydown=e=>{if(e.key!=='Enter'||!q.value.trim())return;e.preventDefault();const v=q.value.trim().toLowerCase(),hit=stageChoices().find(x=>x.label.toLowerCase()===v);hit?setLeadStage(hit.key):addPipelineStage(q.value)};
+ if(!matchMedia('(pointer:coarse)').matches)q.focus();
+}
+// Moves the current lead to a stage. Travel: TravelStatus (+ Stage for won / lost / reopened, a
+// TravelStatusLog entry, Follow up pending → tomorrow), the same fields the Status Board saves.
+async function setLeadStage(key){
+ const l=current;if(!l||!key)return;closeDd();
+ const ch=stageChoices().find(x=>x.key===key),label=ch?.label||stageInfo(key,l._v2)?.label||key;
+ let patch;
+ if(boardOn()){
+  const now=new Date().toISOString(),from=curStageKey(l),st=String(l._v2?.stage||l.Stage||''),won=st==='won'||st==='converted',o=ch?.outcome||'open';
+  patch={TravelStatus:key,TravelStatusAt:now,TravelStatusBy:meEmail||''};
+  if(key==='follow_up_pending'){const t=new Date(Date.now()+864e5);patch.TravelFollowUpAt=`${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`}
+  if(o==='won'&&!won)patch.Stage='won';else if(o==='lost'&&st!=='lost')patch.Stage='lost';else if(o==='open'&&(won||st==='lost'))patch.Stage='new';
+  if(key!==from){let log=[];try{const v=typeof l.TravelStatusLog==='string'?JSON.parse(l.TravelStatusLog||'[]'):l.TravelStatusLog;log=Array.isArray(v)?v:[]}catch{}
+   patch.TravelStatusLog=JSON.stringify([{at:now,by:patch.TravelStatusBy,from,to:key,...(patch.TravelFollowUpAt?{fu:patch.TravelFollowUpAt}:{})},...log].slice(0,200))}
+ }else patch={Stage:key};
+ const before={_v2:l._v2?{...l._v2}:null};Object.keys(patch).forEach(k=>before[k]=l[k]);
+ const paint=()=>{if(current===l){renderInfo();renderHeaderCtl()}renderContacts()};
+ if(l._v2){if(boardOn()){l._v2.board_stage=key;l._v2.board_stage_label=label;l._v2.travel_status=key}if(patch.Stage)l._v2.stage=patch.Stage}
+ if(l._rec&&patch.Stage)l._rec.Stage=patch.Stage;
+ paint();
+ try{
+  await patchLead(l,patch);
+  if(embedded)toParent('lead_patch',{leadId:l.Id,patch});
+  toast(`📌 ${label}${patch.TravelFollowUpAt?' · follow up tomorrow':''}`);
+ }catch(e){
+  Object.keys(patch).forEach(k=>l[k]=before[k]);if(before._v2)l._v2=before._v2;if(l._rec&&patch.Stage)l._rec.Stage=before.Stage;paint();
+  toast('Could not change the stage — '+(e?.message||e));
+ }
+}
+// Adds a stage to the account's pipeline (read fresh, so another teammate's edit isn't lost), then
+// moves the current lead there. Travel → flow_json.travelStages (a c_… key, “In progress”).
+async function addPipelineStage(name){
+ name=String(name||'').trim().replace(/\s+/g,' ').slice(0,40);if(!name||!current)return;closeDd();
+ const hit=stageChoices().find(x=>x.label.toLowerCase()===name.toLowerCase());if(hit)return setLeadStage(hit.key);
+ const cid=clientRecord?.Id||clientId;if(!cid){toast('Could not add the stage — account not loaded');return}
+ const slug=name.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'').slice(0,30)||'stage';
+ try{
+  const rec=await apiJson(`${WORKER}/nocodb/api/v2/tables/${CLIENTS_TABLE}/records/${encodeURIComponent(cid)}`);
+  let fj={};try{fj=typeof rec?.flow_json==='object'&&rec.flow_json?rec.flow_json:JSON.parse(rec?.flow_json||'{}')||{}}catch{}
+  let key;
+  if(boardOn()){
+   const list=Array.isArray(fj.travelStages)?fj.travelStages.slice():[],used=new Set([...list.map(x=>x?.key),...(boot2.board_stages||[]).map(x=>x.key)]);
+   key='c_'+slug;for(let n=2;used.has(key);n++)key=`c_${slug}_${n}`;
+   list.push({key,label:name,icon:'📌',grp:'blue',outcome:'open',hidden:false});fj.travelStages=list;
+  }else{
+   const base=Array.isArray(fj.pipeline)?fj.pipeline.slice():pipelineDefs(),used=new Set(['new','human_handover',...base.map(x=>x?.id),...Object.keys(fj.stages||{})]);
+   key=slug;for(let n=2;used.has(key);n++)key=`${slug}_${n}`;
+   // Keep Won / Lost at the end of the board order.
+   const at=base.findIndex(x=>['won','lost','converted'].includes(x?.id));base.splice(at<0?base.length:at,0,{id:key,label:name});fj.pipeline=base;
+  }
+  await apiJson(`${WORKER}/nocodb/api/v2/tables/${CLIENTS_TABLE}/records`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({Id:Number(cid),flow_json:JSON.stringify(fj)})});
+  clientRecord.flow_json=JSON.stringify(fj);stagePipe=null;stageCache={};
+  if(boardOn())boot2.board_stages.push({key,label:name,icon:'📌',grp:'blue',outcome:'open'});
+  toast(`＋ Stage “${name}” added`);
+  await setLeadStage(key);
+ }catch(e){toast('Could not add the stage — '+(e?.message||e))}
+}
 function openLabelFilter(btn){
  const all=[...new Set([...(boot2?.labels||[]),...labelFilter])];
  openDd(btn,(all.map(x=>{const on=labelFilter.includes(x);return `<button class="${on?'on':''}" onclick="flipLabelFilter('${esc(x).replace(/'/g,'&#39;')}')"><span class="ckbox">${on?'✓':''}</span>${esc(x)}</button>`}).join('')||'<div class="hint">No labels yet</div>')+(labelFilter.length?'<hr><button onclick="labelFilter=[];closeDd();onViewChange()">Clear label filter</button>':''));
