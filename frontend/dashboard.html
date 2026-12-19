@@ -5041,7 +5041,7 @@ const ROLES = {
                 <option value="houseboat">Houseboat</option>
                 <option value="h3">H3 — Location guided</option>
                 <option value="resorts_v1">Resorts V1 — Agency Resorts &amp; Hotels</option>
-                <option value="hillora">Hillora — Intro + details form → handover to the team</option>
+                <option value="hillora">Hillora — Auto-reply → confirmation → handover to the team</option>
               </select>
               <button class="save-btn" id="saveHospitalityStyle">Save</button>
               <span class="save-msg" id="saveHospitalityStyleMsg"></span>
@@ -5063,14 +5063,14 @@ const ROLES = {
             </div>
 
             <div id="hospHilloraSettingsRow" style="display:none;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0 10px 48px;border-bottom:1px solid var(--line)">
-              <div style="flex:1;min-width:180px"><b style="font-size:13px;font-weight:600">↳ Hillora · Staff WhatsApp</b><div class="s-note" style="margin:2px 0 0">Hillora bot flow: 1) The intro asks for name, check-in, check-out, rooms, requirement (Resort / Homestay), pool preference, adults (above 12), age 6–12 and below 6 — edit it below. 2) The guest's reply is saved on the lead. 3) The chat is handed to your team straight away: the guest gets a <b>“Chat with Staff”</b> button that opens this WhatsApp number (blank = the lead owner's WhatsApp number) and you get a private note with the details to quote and take the payment. The bot stays silent for that guest; the handover lifts after 2 days. Any question before the details are in is answered by the AI.</div></div>
+              <div style="flex:1;min-width:180px"><b style="font-size:13px;font-weight:600">↳ Hillora · Staff WhatsApp</b><div class="s-note" style="margin:2px 0 0">Hillora bot flow — only 2 steps: 1) The guest's first message gets the auto-reply asking for check-in, check-out, number of guests, group type (Mixed Group / Bachelor's) and preferred stay type (Resort / Homestay / Pool Villa) — edit it below. 2) Their next message (the details) gets the confirmation “Thank you for sharing your travel details! …”, the details are saved on the lead and the chat is handed to your team: assigned to the lead owner, who gets a WhatsApp alert, and a private note with the details to check availability and share options and prices. The bot stays silent for that guest; the handover lifts after 2 days.</div></div>
               <input class="form-input" id="cfgHilloraStaffPhone" placeholder="+91 98765 43210" style="max-width:180px">
               <button class="save-btn" id="saveHilloraStaffPhone">Save</button>
               <span class="save-msg" id="saveHilloraStaffPhoneMsg"></span>
             </div>
             <div id="hospHilloraIntroRow" style="display:none;align-items:flex-start;gap:10px;flex-wrap:wrap;padding:10px 0 10px 48px;border-bottom:1px solid var(--line)">
-              <div style="flex:1;min-width:180px"><b style="font-size:13px;font-weight:600">↳ Hillora · Intro message</b><div class="s-note" style="margin:2px 0 0">The first message a guest gets, with the stay questions. Leave blank for the default (“Greetings From <b>Hillora Tales Vagamon</b> 🌲😊 … 🎥 virtual tour video … Please provide the following details …”). The questions are asked only here — later messages don't repeat them. Keep the question labels (Name, Check-in Date, Check-out Date, How many rooms, Requirement, Pool Preference, Adults, Age 6–12 years, Below 6 years) so the guest's reply is read correctly.</div></div>
-              <textarea class="form-input" id="cfgHilloraIntro" rows="8" style="max-width:360px;width:100%;font-family:inherit" placeholder="Greetings From *Hillora Tales Vagamon* 🌲😊&#10;&#10;🎥 Take a Virtual Tour of Hillora Tales Vagamon!&#10;...&#10;&#10;Please provide the following details to check availability and rates 👇🏼&#10;&#10;*Name:*&#10;..."></textarea>
+              <div style="flex:1;min-width:180px"><b style="font-size:13px;font-weight:600">↳ Hillora · Intro message</b><div class="s-note" style="margin:2px 0 0">The auto-reply to a guest's first message. Leave blank for the default (“Thank you for contacting <b>Hillora Tales</b>! … please share the following details …”). Keep the labels (Check-in Date, Check-out Date, Number of Guests, Group Type, Preferred Stay Type) so the guest's reply is read correctly for the team's note.</div></div>
+              <textarea class="form-input" id="cfgHilloraIntro" rows="8" style="max-width:360px;width:100%;font-family:inherit" placeholder="Thank you for contacting *Hillora Tales*! 🌿&#10;&#10;Your perfect hill-stay experience begins here. 🏞️&#10;&#10;To help us find the perfect stay for you, please share the following details:&#10;&#10;*Check-in Date:*&#10;..."></textarea>
               <button class="save-btn" id="saveHilloraIntro">Save</button>
               <span class="save-msg" id="saveHilloraIntroMsg"></span>
             </div>

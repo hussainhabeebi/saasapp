@@ -1,17 +1,18 @@
-// Hospitality style "Hillora" — a WhatsApp intro + stay-details form, then the team takes over.
+// Hospitality style "Hillora" — two bot messages, then the team takes over.
 // Picked in Settings → Modules → Hospitality → Sub-style "Hillora".
 //
-//   1. Intro: "Greetings From *Hillora Tales Vagamon* 🌲😊" with the stay questions (name,
-//      check-in, check-out, rooms, requirement Resort / Homestay, pool preference, adults above
-//      12, age 6–12, below 6). The text can be changed in Settings (hillora_intro).
-//   2. The guest's reply is read as the details (labelled lines, numbered or free text) and saved
-//      on the lead (hillora_* qualification answers).
-//   3. Auto handover: thanks + "Chat with Staff" button, a private note with the details for the
-//      team, and the bot stays silent for that guest. The handover lifts by itself after 2 days
-//      (hilloraReleaseLead) and the flow starts again.
-//   Any question in between is answered by the AI; the stay questions are never repeated.
+//   1. First message from the guest (any message) → the auto-reply "Thank you for contacting
+//      Hillora Tales!" asking for check-in, check-out, number of guests, group type (Mixed Group /
+//      Bachelor's) and preferred stay type (Resort / Homestay / Pool Villa). The text can be
+//      changed in Settings (hillora_intro).
+//   2. The guest's next message (their details) → the confirmation "Thank you for sharing your
+//      travel details! …", the details are saved on the lead (hillora_* qualification answers),
+//      the chat is handed to the team (assigned to the lead owner, who is alerted, plus a private
+//      note with the details) and the bot stays silent for that guest. The handover lifts by
+//      itself after 2 days (hilloraReleaseLead) and the flow starts again.
+//   Nothing else is sent by the bot: no AI answers in between, no follow-up questions.
 //   (The availability / options / hold / voucher helpers below only serve guests already mid-booking
-//   from the earlier version of this flow and the staff "Confirm" → voucher.)
+//   from earlier versions of this flow and the staff "Confirm" → voucher.)
 //
 // Pure decisions only (no I/O) so they can be unit-tested; worker.js sends the messages.
 
@@ -29,27 +30,28 @@ export const HILLORA_HANDOVER_MS=2*24*60*60*1000;
 export const HILLORA_CHAT_BUTTON='Chat with Staff';
 const DESC_MAX=72;
 
-// The first message: greeting + tour video + the stay questions, exactly as Hillora sends it by
-// hand. The questions are asked here only — later steps never repeat them (only missing dates
-// are asked for, once).
-export const HILLORA_INTRO_DEFAULT=`Greetings From *Hillora Tales Vagamon* 🌲😊
+// Step 1: the auto-reply to the guest's first message, with the details to share.
+export const HILLORA_INTRO_DEFAULT=`Thank you for contacting *Hillora Tales*! 🌿
 
-🎥 Take a Virtual Tour of Hillora Tales Vagamon!
+Your perfect hill-stay experience begins here. 🏞️
 
-▶️ Watch our tour video here:
-🔗 https://drive.google.com/file/d/1pvmXZYxuaw-iTMTt2BFfkkp-OOqJyFSz/view?usp=sharing
+To help us find the perfect stay for you, please share the following details:
 
-Please provide the following details to check availability and rates 👇🏼
-
-*Name:*
 *Check-in Date:*
 *Check-out Date:*
-*How many rooms:*
-*Requirement:* Resort / Homestay
-*Pool Preference:* With Pool / Without Pool
-*Adults (Above 12 years):*
-*Age 6–12 years:*
-*Below 6 years:*`;
+*Number of Guests:*
+*Group Type:* Mixed Group / Bachelor's
+*Preferred Stay Type:* Resort / Homestay / Pool Villa
+
+Our team will get back to you shortly. 😊`;
+// Step 2: the confirmation once the guest has shared the details; the team takes over after it.
+export const HILLORA_CONFIRM_TEXT=`Thank you for sharing your travel details! 🙏
+
+Our team will now check the availability of your preferred stay based on your requirements.
+
+We'll get back to you shortly with the best available options and prices.
+
+Let your perfect hill-stay experience begin with *Hillora Tales*! 🌄✨`;
 // Settings → Hospitality → Hillora → Intro message; the default when left blank.
 export function hilloraIntroText(c){
   const t=String(c?.hillora_intro||'').replace(/\r/g, '').trim();
@@ -165,7 +167,20 @@ export function hilloraIsPaidClaim(text){
   return !!t && PAID_RE.test(t) && !/[?؟]|\b(?:how|where|when|can|should)\b/i.test(t);
 }
 
-// Decides this turn's step. Returns null when the message isn't part of the guided flow — the AI
+// The two-step flow: which bot message this guest message gets.
+//   'intro'    a new guest, or one starting again (no step yet, or an earlier visit finished)
+//   'confirm'  the auto-reply is out: this message is the details → confirmation + handover
+//   null       a guest mid-booking from an earlier version of this flow (the old steps handle it)
+export const HILLORA_RESTART=['', 'done', 'booked'];
+export function hilloraTwoStep({ctx={}, isNewLead=false}={}){
+  const form=String(ctx?.form||'');
+  if(isNewLead) return 'intro';
+  if(HILLORA_WAITING.includes(form)) return 'confirm';
+  if(HILLORA_RESTART.includes(form)) return 'intro';
+  return null;
+}
+
+// (Earlier version.) Decides this turn's step. Returns null when the message isn't part of the guided flow — the AI
 // answers it (100% AI in between) — else:
 //   {type:'intro', aiFirst?}       the greeting + stay questions
 //   {type:'details'}               the message holds the stay details (worker checks availability)
@@ -218,15 +233,17 @@ export function hilloraDecide({text, isNewLead=false, ctx={}, units=[], gotDetai
 }
 
 // ── Stay details ────────────────────────────────────────────────────────────────────────────────
-export const HILLORA_FORM_FIELDS=['name','checkin','checkout','rooms','requirement','pool','adults','kids_6_12','kids_below_6'];
+export const HILLORA_FORM_FIELDS=['name','checkin','checkout','guests','group','requirement','rooms','pool','adults','kids_6_12','kids_below_6'];
 export const HILLORA_FORM_LABEL={
-  name:'Name', checkin:'Check-in Date', checkout:'Check-out Date', rooms:'How many rooms', requirement:'Requirement',
+  name:'Name', checkin:'Check-in Date', checkout:'Check-out Date', guests:'Number of Guests', group:'Group Type',
+  requirement:'Preferred Stay Type', rooms:'How many rooms',
   pool:'Pool Preference', adults:'Adults (Above 12 years)', kids_6_12:'Age 6–12 years', kids_below_6:'Below 6 years',
 };
 // The minimum to check availability: the dates. Asked for once when the reply left them out;
 // everything else (guests, rooms, requirement, pool) is used if given, never asked again.
 export const HILLORA_REQUIRED=['checkin','checkout'];
-export const HILLORA_REQUIREMENTS=['Resort','Homestay'];
+export const HILLORA_REQUIREMENTS=['Resort','Homestay','Pool Villa'];
+export const HILLORA_GROUPS=['Mixed Group',"Bachelor's"];
 export const HILLORA_POOL=['With Pool','Without Pool'];
 
 export function hilloraMissing(f){
@@ -237,8 +254,8 @@ export function hilloraAskMissingText(f){
   const name=String(f?.name||'').trim().split(/\s+/)[0];
   return `Thank you${name?` ${name}`:''}! 🙏 To check availability, please also share:\n\n${hilloraMissing(f).map(k=>`*${L[k]}:*`).join('\n')}`;
 }
-export function hilloraThanksText(unit){
-  return `Thank you! 🙏 We've received your details${unit?` for *${unit}*`:''}.\n\nOur team will confirm availability and share the best rates shortly. Tap below to chat with our staff 👇`;
+export function hilloraThanksText(){
+  return HILLORA_CONFIRM_TEXT;
 }
 // A property picked before the greeting went out: the questions follow, naming it. (Once the
 // greeting is out, a property tap shows just its photos — the questions are not repeated.)
@@ -260,9 +277,14 @@ const count=v=>{ const m=String(v??'').match(/\d{1,3}/); const n=m?Number(m[0]):
 const countOrNone=v=>{ const s=String(v??'').trim(); if(/^(?:no|nil|none|zero|nope|-)$/i.test(s)) return '0'; return count(s); };
 function cleanRequirement(v){
   const s=String(v??'').toLowerCase();
-  const home=/home\s*-?\s*stay/.test(s), resort=/resort/.test(s);
-  if(home===resort) return ''; // neither, or both ("Resort / Homestay" left as written)
-  return home?'Homestay':'Resort';
+  const hits=[[/home\s*-?\s*stay/, 'Homestay'], [/resort/, 'Resort'], [/pool\s*-?\s*villa/, 'Pool Villa']].filter(([re])=>re.test(s));
+  return hits.length===1?hits[0][1]:''; // neither, or several ("Resort / Homestay / Pool Villa" left as written)
+}
+function cleanGroup(v){
+  const s=String(v??'').toLowerCase();
+  const bach=/bachelor|stag|\bboys\b|\bguys\b/.test(s), mixed=/mixed|family|families|couples?|ladies|girls|women/.test(s);
+  if(bach===mixed) return ''; // neither, or both ("Mixed Group / Bachelor's" left as written)
+  return bach?"Bachelor's":'Mixed Group';
 }
 function cleanPool(v){
   const s=String(v??'').toLowerCase().trim();
@@ -291,7 +313,9 @@ export function hilloraCleanDetails(raw={}, today=new Date()){
     co=next>ci?next:'';
   }
   if(co) out.checkout=co;
-  for(const k of ['rooms','adults','kids_6_12','kids_below_6']){ const v=countOrNone(raw[k]); if(v!=='') out[k]=v; }
+  for(const k of ['guests','rooms','adults','kids_6_12','kids_below_6']){ const v=countOrNone(raw[k]); if(v!=='') out[k]=v; }
+  if(out.guests==='0') delete out.guests;
+  const g=cleanGroup(raw.group); if(g) out.group=g;
   const r=cleanRequirement(raw.requirement); if(r) out.requirement=r;
   const p=cleanPool(raw.pool); if(p) out.pool=p;
   return out;
@@ -314,7 +338,9 @@ function labelField(label){
   if(/^(?:guest\s+|your\s+|full\s+)?name$/.test(l)) return 'name';
   if(/below\s*6|under\s*6|<\s*6|less\s+than\s*6|infant|toddler/.test(l)) return 'kids_below_6';
   if(/6\s*(?:-|to)\s*12|child|kid/.test(l)) return 'kids_6_12';
-  if(/adult|above\s*12|elder|pax|guests?/.test(l)) return 'adults';
+  if(/^(?:(?:total\s+)?(?:number|no\.?|count)\s+of\s+|total\s+|how\s+many\s+)?(?:guests?|members?|people|persons?|pax)$/.test(l)) return 'guests';
+  if(/adult|above\s*12|elder/.test(l)) return 'adults';
+  if(/group/.test(l)) return 'group';
   if(/check\s*-?\s*out|departure|leaving|till|until|^to$/.test(l)) return 'checkout';
   if(/check\s*-?\s*in|arrival|^from$|^date$/.test(l)) return 'checkin';
   if(/room/.test(l)) return 'rooms';
@@ -325,7 +351,7 @@ function labelField(label){
 // The intro's own example text left in a reply ("Resort type, with pool / without pool homestay?").
 function isTemplateValue(v){
   const s=String(v||'').toLowerCase();
-  return /with\s+pool\s*\/\s*without\s+pool/.test(s) || /resort\s*\/\s*home\s*-?\s*stay/.test(s);
+  return /with\s+pool\s*\/\s*without\s+pool/.test(s) || /resort\s*\/\s*home\s*-?\s*stay/.test(s) || /mixed\s+group\s*\/\s*bachelor/.test(s);
 }
 // Every date written in the text, in order (for "20 Dec to 22 Dec").
 function datesIn(text, today){
@@ -368,6 +394,8 @@ export function hilloraParseDetails(text, today=new Date()){
   const grab=(re, k)=>{ if(raw[k]==null){ const m=all.match(re); if(m) raw[k]=m[1]; } };
   grab(/\b(\d{1,3})\s*(?:adults?|adlts?|elders|pax|persons?|people)\b/i, 'adults');
   grab(/\b(\d{1,2})\s*rooms?\b/i, 'rooms');
+  grab(/\b(\d{1,3})\s*(?:guests?|members?)\b/i, 'guests');
+  if(raw.group==null){ const g=cleanGroup(all); if(g) raw.group=g; }
   grab(/\b(\d{1,2})\s*(?:kids?|child(?:ren)?)\s*(?:\(?\s*(?:aged?\s*)?(?:below|under)\s*6)/i, 'kids_below_6');
   grab(/\b(\d{1,2})\s*(?:kids?|child(?:ren)?)\s*\(?\s*(?:aged?\s*)?6\s*(?:-|–|to)\s*12/i, 'kids_6_12');
   grab(/\b(\d{1,2})\s*(?:infants?|bab(?:y|ies)|toddlers?)\b/i, 'kids_below_6');
@@ -421,6 +449,7 @@ export function hilloraQual(f, unit=''){
   for(const k of HILLORA_FORM_FIELDS) if(f?.[k]) q[`hillora_${k}`]=String(f[k]);
   if(f?.checkin){ q.travel_date=f.checkin; q.travel_month=f.checkin.slice(0, 7); }
   if(f?.adults) q.adults=f.adults;
+  else if(f?.guests) q.adults=f.guests;
   if(f?.rooms) q.rooms=f.rooms;
   return q;
 }
@@ -428,7 +457,12 @@ export function hilloraSummaryLines(f, unit=''){
   const L=HILLORA_FORM_LABEL;
   const lines=[];
   if(unit) lines.push(`Property: ${unit}`);
-  for(const k of HILLORA_FORM_FIELDS) lines.push(`${L[k]}: ${f?.[k]!=null && String(f[k])!=='' ? f[k] : '—'}`);
+  // The asked-for details always (— when not given); the others only when the guest wrote them.
+  const ASKED=['checkin','checkout','guests','group','requirement'];
+  for(const k of HILLORA_FORM_FIELDS){
+    const has=f?.[k]!=null && String(f[k])!=='';
+    if(has || ASKED.includes(k)) lines.push(`${L[k]}: ${has?f[k]:'—'}`);
+  }
   return lines;
 }
 
