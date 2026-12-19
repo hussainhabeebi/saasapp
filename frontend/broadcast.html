@@ -4762,7 +4762,7 @@ async function saveFollowupEngine(){
 // send window and Smart Follow-ups cards don't apply (V3 has its own night-time quiet hours and
 // sweep), so they're hidden; the ladder step editors below stay — V3 sends those same steps.
 let fv3State=null;
-const FV3_STATUS_LABEL={APPROVED:'✅ Approved',PENDING:'⏳ Waiting for WhatsApp approval',IN_APPEAL:'⏳ In appeal',REJECTED:'❌ Rejected',ERROR:'⚠️ Could not submit',OWN:'Configured',UNVERIFIED:'Not verified — checked before sending',NOT_SUBMITTED:'… Not submitted yet',PAUSED:'⏸ Paused by Meta',DISABLED:'❌ Disabled by Meta'};
+const FV3_STATUS_LABEL={APPROVED:'✅ Approved',PENDING:'⏳ Waiting for WhatsApp approval',IN_APPEAL:'⏳ In appeal',REJECTED:'❌ Rejected',ERROR:'⚠️ Could not submit',OWN:'Configured',UNVERIFIED:'Not verified — checked before sending',NOT_FOUND:'❌ Not found for this language in WhatsApp',NOT_SUBMITTED:'… Not submitted yet',PAUSED:'⏸ Paused by Meta',DISABLED:'❌ Disabled by Meta'};
 function fv3Rel(iso){
   const t=Date.parse(iso||''); if(!t) return '';
   const diff=t-Date.now(), a=Math.abs(diff), m=Math.round(a/60000), h=Math.round(a/3600000), d=Math.round(a/86400000);

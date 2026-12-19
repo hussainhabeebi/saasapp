@@ -1112,6 +1112,30 @@ export async function pollTemplate(env, creds, t){
   const vars=Math.max(0, ...[...bodyText.matchAll(/\{\{(\d+)\}\}/g)].map(m=>Number(m[1])));
   return {...t, status, error, vars};
 }
+// A template's approval status. Meta first (pollTemplate, with the account's stored business
+// account ID); when Meta refuses that lookup — a wrong or unauthorised ID, the "Unsupported post
+// request. Object with ID … does not exist" error — the WhatsApp inbox's own synced template list
+// (Chatwoot, the list on the Templates page; deps.inboxTemplates) answers instead.
+// → {status, vars, via:'meta'|'inbox'}; throws only when neither source can answer.
+export async function fv3VerifyTemplate(env, deps, c, creds, {name, language='en', inboxId=''}, cache=null){
+  let metaErr=null;
+  if(creds?.waba_id && creds?.wa_token){
+    try{ const t=await pollTemplate(env, creds, {name, language, status:'UNKNOWN'}); return {status:t.status, vars:t.vars, error:t.error||'', via:'meta'}; }
+    catch(e){ metaErr=e; }
+  }
+  if(!deps?.inboxTemplates) throw metaErr||new Error('WhatsApp API credentials missing');
+  const key='inbox:'+(inboxId||'');
+  let list=cache?.get(key);
+  if(!list){ list=deps.inboxTemplates(c, inboxId).catch(()=>null); cache?.set(key, list); }
+  list=await list;
+  if(!Array.isArray(list)) throw metaErr||new Error('Template verification failed');
+  const same=list.filter(x=>x?.name===name);
+  const hit=same.find(x=>!x.language || x.language===language);
+  if(!hit) return {status:'NOT_FOUND', vars:0, error:same.length?`Approved in ${same.map(x=>x.language).join(', ')}, not ${language}`:'Template not found for this WhatsApp account/language', via:'inbox'};
+  const body=String((hit.components||[]).find(x=>String(x?.type||'').toUpperCase()==='BODY')?.text||'');
+  const vars=Math.max(0, ...[...body.matchAll(/\{\{(\d+)\}\}/g)].map(m=>Number(m[1])));
+  return {status:String(hit.status||'UNKNOWN').toUpperCase(), vars, error:String(hit.rejected_reason||''), via:'inbox'};
+}
 async function attachTemplate(env, clientId, step, t){
   const params=(()=>{ try{ return JSON.parse(t.params||'[]'); }catch(e){ return []; } })();
   const now=new Date().toISOString();
@@ -1205,6 +1229,7 @@ export async function fv3Setup(env, deps, c, settings, {resubmit=false}={}){
 }
 
 // ── Checklist shown on the settings card ─────────────────────────────────────────────────────────
+export async function fv3Checklist(env, deps, c, settings){ return checklist(env, deps, c, settings); }
 async function checklist(env, deps, c, settings){
   const steps=await ladderRows(env, c.Id);
   const templates=await templateRows(env, c.Id);
@@ -1213,12 +1238,23 @@ async function checklist(env, deps, c, settings){
   items.push({key:'chatwoot', ok:!!(c.chatwoot_base&&c.chatwoot_account_id&&c.chatwoot_token), label:'WhatsApp chat connected (nudges 1-2)'});
   items.push({key:'whatsapp_api', ok:!!(creds?.waba_id&&creds?.wa_token), label:'WhatsApp Cloud API connected (templates, day 1/3/7)'});
   for(const s of [1, 2]) items.push({key:'step'+s, ok:!!(steps[s]&&(String(steps[s].message||'').trim()||steps[s].ai_mode)), label:`Nudge ${s} message`+(steps[s]?.message_b?' (A/B)':'')});
+  const verifyCache=new Map();
   for(const s of [3, 4, 5]){
     const name=String(steps[s]?.template_name||'').trim();
     const t=templates.find(x=>x.kind==='s'+s);
-    const status=name?(t?.name===name?t.status:'UNVERIFIED'):(t?.status||'NOT_SUBMITTED');
+    let status=name?(t?.name===name?t.status:'UNVERIFIED'):(t?.status||'NOT_SUBMITTED');
+    // The merchant's own template: ask WhatsApp (or the inbox's synced list) for its status.
+    let ownError='';
+    if(status==='UNVERIFIED'){
+      try{
+        const v=await fv3VerifyTemplate(env, deps, c, creds, {name, language:String(steps[s]?.template_language||'en')}, verifyCache);
+        status=v.status==='APPROVED'?'APPROVED':v.status==='NOT_FOUND'?'NOT_FOUND':FV3_PENDING_STATUSES.has(v.status)?'PENDING':v.status;
+        ownError=v.status==='APPROVED'?'':v.error||'';
+      }catch(e){ /* neither source answered: still checked before every send */ }
+    }
     // The error on file belongs to our own automatic template; it says nothing about a template the merchant named.
-    items.push({key:'step'+s, ok:!!name && status==='APPROVED', status, template:name||t?.name||'', error:status==='UNVERIFIED'?'':t?.error||'', label:`Day ${s===3?1:s===4?3:7} template`});
+    const own=!!name && t?.name!==name;
+    items.push({key:'step'+s, ok:!!name && status==='APPROVED', status, template:name||t?.name||'', error:own?ownError:t?.error||'', label:`Day ${s===3?1:s===4?3:7} template`});
   }
   const re=templates.find(x=>x.kind==='reengage');
   items.push({key:'reengage', ok:re?.status==='APPROVED', status:re?.status||'NOT_SUBMITTED', template:re?.name||'', error:re?.error||'', label:'Re-engage template', optional:!settings.cfg.reengage_enabled});
@@ -1507,6 +1543,7 @@ export async function fv3ProcessClient(env, deps, c, settings, {now=Date.now(), 
   let budget=Math.max(0, cap-sent24);
   due.sort((a, b)=>(ms(a.d.next.due_at)||0)-(ms(b.d.next.due_at)||0));
   let sent=0, failed=0, clientBroken=false;
+  const tplVerifyCache=new Map(); // the inbox template list, read once per sweep (fv3VerifyTemplate)
   const batch=due.slice(0, Math.min(budget,50));
   for(let i=0; i<batch.length && !clientBroken; i+=5){
     const outcomes=await Promise.allSettled(batch.slice(i, i+5).map(async ({lead, d, state})=>{
@@ -1587,8 +1624,7 @@ export async function fv3ProcessClient(env, deps, c, settings, {now=Date.now(), 
       try{
         if(stepCfg.type==='template'){
           const creds=opts.creds;
-          if(!creds?.waba_id || !creds?.wa_token) throw new Error('WhatsApp API credentials missing');
-          const verified=await pollTemplate(env,creds,{name:selectedTemplate.name,language:selectedTemplate.language||'en_US',status:'UNKNOWN'});
+          const verified=await fv3VerifyTemplate(env, deps, c, creds, {name:selectedTemplate.name, language:selectedTemplate.language||'en_US', inboxId:lead.InboxId||''}, tplVerifyCache);
           if(verified.status!=='APPROVED') throw new Error('Template not approved: '+verified.status);
           if(stepCfg.own){
             const n=Number(verified.vars)||0;

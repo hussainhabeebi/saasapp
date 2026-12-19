@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import {fv3Config, fv3Decide, fv3StageConfig, fv3StepList, fv3StageOff, fv3StepsOff, fv3ReengageFor, fv3CustomTemplate, fv3TemplateUses,
-  fv3TemplatesRoute, fv3SaveSettings, fv3GetSettings, fv3EnsureSchema, fv3Setup, FV3_DEFAULTS} from './followup-v3.js';
+  fv3TemplatesRoute, fv3SaveSettings, fv3GetSettings, fv3EnsureSchema, fv3Setup, FV3_DEFAULTS, fv3VerifyTemplate, fv3Checklist} from './followup-v3.js';
 
 const H=3600000, D=24*H, T=iso=>Date.parse(iso);
 const steps={
@@ -217,6 +217,30 @@ describe('My templates routes (D1)', ()=>{
     r=await route('/templates/recreate', 'POST', {kind:'s3'});
     assert.equal(r.status, 502); assert.match(r.error, /Unsupported post request/);
     assert.equal(r.list.find(x=>x.kind==='s3').status, 'ERROR');
+  });
+
+  test('template check: Meta first; when Meta refuses the business account ID, the inbox\'s synced list answers', async ()=>{
+    const inbox=[{name:'no_reply_25_hrs', language:'ml', status:'APPROVED', components:[{type:'BODY', text:'Hi {{1}}, നമസ്കാരം {{2}}'}]}, {name:'no_replay_after_3days', language:'en', status:'APPROVED', components:[]}];
+    const d={inboxTemplates:async()=>inbox};
+    status='APPROVED';
+    let v=await fv3VerifyTemplate(env, d, client, {waba_id:'W', wa_token:'t'}, {name:'x', language:'en'});
+    assert.equal(v.via, 'meta'); assert.equal(v.status, 'APPROVED');
+    globalThis.fetch=async ()=>new Response(JSON.stringify({error:{message:'Unsupported post request. Object with ID 981 does not exist'}}), {status:400});
+    v=await fv3VerifyTemplate(env, d, client, {waba_id:'981', wa_token:'t'}, {name:'no_reply_25_hrs', language:'ml'});
+    assert.deepEqual({status:v.status, vars:v.vars, via:v.via}, {status:'APPROVED', vars:2, via:'inbox'});
+    v=await fv3VerifyTemplate(env, d, client, {waba_id:'981', wa_token:'t'}, {name:'no_replay_after_3days', language:'ml'});
+    assert.equal(v.status, 'NOT_FOUND'); assert.match(v.error, /Approved in en/);
+    await assert.rejects(fv3VerifyTemplate(env, {inboxTemplates:async()=>null}, client, {waba_id:'981', wa_token:'t'}, {name:'x', language:'en'}), /verification failed/);
+    // The setup checklist shows the real status of the merchant's own day 1/3/7 templates.
+    await fv3SaveSettings(env, 42, {enabled:true});
+    const now=new Date().toISOString();
+    for(const [step, name] of [[3, 'no_reply_25_hrs'], [4, 'no_replay_after_3days'], [5, 'no_reply_followup_final']])
+      db.prepare(`INSERT INTO followup_ladder_steps (client_id, step, type, hours, message, template_name, template_language, updated_at) VALUES (42,?,'template',24,'',?,'ml',?)`).run(step, name, now);
+    const items=await fv3Checklist(env, {...d, metaCreds:()=>({waba_id:'981', wa_token:'t'})}, client, await fv3GetSettings(env, 42));
+    const by=k=>items.find(i=>i.key===k);
+    assert.equal(by('step3').status, 'APPROVED'); assert.equal(by('step3').ok, true);
+    assert.equal(by('step4').status, 'NOT_FOUND'); assert.match(by('step4').error, /Approved in en/);
+    assert.equal(by('step5').status, 'NOT_FOUND');
   });
 
   test('a name taken in WhatsApp Manager is an error to fix, and a rejected one can be resubmitted as _v2', async ()=>{

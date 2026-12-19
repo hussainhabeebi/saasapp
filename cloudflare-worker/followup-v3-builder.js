@@ -29,7 +29,7 @@
 // also created lazily here (fbEnsureSchema).
 
 import {fv3EnsureSchema, fv3LastCustomerMs, fv3NextAllowedMs, fv3AlignToHour, fv3JitterMs, fv3FmtLocal, fv3TemplateParams, fv3InterestFallback,
-  fv3ErrorAction, fv3FailureHint, fv3GuardText, pollTemplate, fv3PipelineStages, FV3_PENDING_STATUSES,
+  fv3ErrorAction, fv3FailureHint, fv3GuardText, pollTemplate, fv3PipelineStages, FV3_PENDING_STATUSES, fv3VerifyTemplate,
   FV3_WON_STAGES, FV3_BOOKED_STAGES, FV3_CLOSED_STAGES, FV3_NOT_INTERESTED_RE} from './followup-v3.js';
 import {chatsV2Board, chatsV2BoardStage} from './chats-v2.js';
 
@@ -645,8 +645,7 @@ export async function fbSendDue(env, deps, c, settings, {lead, d, state, sends, 
   let claimed=false;
   try{
     if(stepCfg.type==='template'){
-      if(!creds?.waba_id || !creds?.wa_token) throw new Error('WhatsApp API credentials missing');
-      const verified=await pollTemplate(env, creds, {name:stepCfg.template_name, language:stepCfg.template_language, status:'UNKNOWN'});
+      const verified=await fv3VerifyTemplate(env, deps, c, creds, {name:stepCfg.template_name, language:stepCfg.template_language, inboxId:lead.InboxId||''});
       // Still with WhatsApp for review (e.g. written in the builder a moment ago): wait at this step.
       if(FV3_PENDING_STATUSES.has(verified.status) && verified.status!=='NOT_FOUND'){ const err=new Error(`Template "${stepCfg.template_name}" is waiting for WhatsApp approval`); err.pendingApproval=true; err.definiteFailure=true; throw err; }
       if(verified.status!=='APPROVED'){ const err=new Error(`Template "${stepCfg.template_name}" is ${verified.status==='NOT_FOUND'?'not found for this language':String(verified.status).toLowerCase()}`); err.notApproved=true; err.definiteFailure=true; throw err; }
@@ -748,7 +747,9 @@ async function approvedTemplates(env, deps, c){
     try{
       const r=await fetch(`https://graph.facebook.com/v21.0/${creds.waba_id}/message_templates?fields=name,status,language,components,category&limit=200`, {headers:{Authorization:`Bearer ${creds.wa_token}`}});
       const data=await r.json().catch(()=>({}));
-      for(const t of data?.data||[]){
+      // Meta refused the stored business account ID → the inbox's synced list (the Templates page's).
+      const rows=r.ok?data?.data||[]:(await deps.inboxTemplates?.(c).catch(()=>null))||[];
+      for(const t of rows){
         if(String(t.status).toUpperCase()!=='APPROVED' || out.some(x=>x.name===t.name && x.language===t.language)) continue;
         const body=String((t.components||[]).find(x=>String(x?.type||'').toUpperCase()==='BODY')?.text||'');
         const vars=Math.max(0, ...[...body.matchAll(/\{\{(\d+)\}\}/g)].map(m=>Number(m[1])));
