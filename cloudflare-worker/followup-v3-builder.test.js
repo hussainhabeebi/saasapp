@@ -286,6 +286,24 @@ describe('sweep (D1)', ()=>{
     assert.deepEqual(sent[0].opts.templateParams, ['Binu']);
   });
 
+  test('Meta refuses the business account ID: the inbox\'s synced list confirms the template and it is sent', async ()=>{
+    const now=Date.now();
+    leads=[{Id:7, Name:'Lalla Kumar', Phone:'91907', Stage:'new', CreatedAt:iso(now-2*D), LastCustomerMsgAt:iso(now-3*D)}];
+    globalThis.fetch=async ()=>new Response(JSON.stringify({error:{message:'Unsupported post request. Object with ID 981900054974531 does not exist'}}), {status:400});
+    const inbox=[{name:'no_reply_25_hrs', language:'ml', status:'APPROVED', components:[{type:'BODY', text:'Hi {{1}}, ഒരു ചെറിയ അപ്ഡേറ്റ്'}]}];
+    const d=()=>({...deps(), inboxTemplates:async()=>inbox});
+    const r2=(path, method='GET', body=null)=>fbRoute(env, {...d(), schedule:async()=>{}}, client, path, method, body, {email:'owner@acme.com', url:null});
+    assert.ok((await r2('/builder/templates')).templates.some(t=>t.name==='no_reply_25_hrs' && t.status==='APPROVED'), 'the picker lists the inbox\'s templates');
+    const saved=await r2('/builder/save', 'POST', {name:'No reply', trigger:{stage:'contacted'}, nodes:[{type:'template', template_name:'no_reply_25_hrs', template_language:'ml'}]});
+    assert.equal((await r2('/builder/publish', 'POST', {id:saved.sequence.id})).version, 1);
+    const sw=async()=>fv3ProcessClient(env, d(), client, await fv3GetSettings(env, 42), {now:Date.now()});
+    await sw();
+    leads[0].Stage='contacted';
+    await sw();
+    assert.equal(sent.length, 1, JSON.stringify(db.prepare(`SELECT * FROM followup_v3_enrollments`).all()));
+    assert.equal(sent[0].stepCfg.template_name, 'no_reply_25_hrs'); assert.deepEqual(sent[0].opts.templateParams, ['Lalla']);
+  });
+
   test('a lead who changes stage leaves the campaign; "never" keeps it from starting twice; manual add, pause and skip', async ()=>{
     const now=Date.now();
     leads=[{Id:5, Name:'Ravi', Phone:'91905', Stage:'new', CreatedAt:iso(now-2*D), LastCustomerMsgAt:iso(now-3*D)}];

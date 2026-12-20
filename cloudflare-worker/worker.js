@@ -52962,6 +52962,17 @@ const FOLLOWUP_V3_DEPS={
   // The lead's own WhatsApp channel first (multi-number accounts), then the account's only/legacy one.
   metaCreds:(c, lead)=>resolveMetaCredentials(c, {inbox_id:lead?.InboxId||''})||resolveMetaCredentials(c, {})
     ||(c?.wa_token&&(c.wa_phone_id||c.waba_id)?{waba_id:c.waba_id, wa_phone_id:c.wa_phone_id, wa_token:c.wa_token}:null),
+  // The WhatsApp inbox's synced template list (Chatwoot inbox show → message_templates, the same list
+  // as the Templates page): Follow-up V3 checks a template's approval here when Meta refuses the
+  // account's stored business account ID (fv3VerifyTemplate).
+  inboxTemplates:async(c, inboxId)=>{
+    const id=Number(inboxId)||Number(c?.chatwoot_inbox_id)||0;
+    if(!id || !c?.chatwoot_base || !c?.chatwoot_account_id || !c?.chatwoot_token) return null;
+    const r=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/inboxes/${id}`, {headers:{api_access_token:c.chatwoot_token}});
+    if(!r.ok) return null;
+    const data=await r.json().catch(()=>({}));
+    return Array.isArray(data?.message_templates)?data.message_templates:null;
+  },
   sendStep:sendFollowupLadderStep,
   chooseVariant:pickLadderVariant,
   // Campaign builder (followup-v3-builder.js): a "Move to stage" step, and an "Assign" step's refresh.
