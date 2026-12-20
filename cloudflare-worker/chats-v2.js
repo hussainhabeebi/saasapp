@@ -1450,7 +1450,7 @@ export async function chatsV2HandleRoute(request, env, deps, url, ctx=null){
           const live=Promise.resolve(deps.inboxes(env, c)).catch(()=>null);
           let timer; const late=new Promise(r=>{ timer=setTimeout(()=>r(undefined), INBOXES_WAIT_MS); });
           list=await Promise.race([live, late]); clearTimeout(timer);
-          if(list===undefined){ if(ctx?.waitUntil) ctx.waitUntil(live); list=deps.inboxesQuick?deps.inboxesQuick(c):[]; }
+          if(list===undefined){ if(ctx?.waitUntil) ctx.waitUntil(live); list=deps.inboxesQuick?await Promise.resolve(deps.inboxesQuick(c, env)).catch(()=>[]):[]; }
         }
         inboxes=(list||[]).filter(ib=>!acc.hidden?.includes(String(ib.id)));
       }catch(e){ inboxes=[]; }

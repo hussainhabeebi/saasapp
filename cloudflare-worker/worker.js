@@ -11865,9 +11865,46 @@ function chatsStoredInboxPhones(c){
   if(legacy&&!phones[legacy]&&c?.wa_display_phone) phones[legacy]=String(c.wa_display_phone);
   return phones;
 }
-async function chatsInboxDirectory(c){
+// The last directory Chatwoot gave us, kept in D1 per client with each inbox's active flag, so a slow
+// or failing Chatwoot never drops the "removed number" marks: without them the Chats number filter
+// would fall back to listing every inbox id that ever had a chat ("Inbox 76", old numbers...).
+let _chatsInboxDirTable=false;
+async function chatsInboxDirTable(env){
+  if(_chatsInboxDirTable) return;
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS chats_inbox_directory (client_id TEXT PRIMARY KEY, list TEXT NOT NULL, updated_at TEXT)`).run();
+  _chatsInboxDirTable=true;
+}
+async function chatsSavedInboxDir(env, c){
+  if(!env?.DB) return null;
+  try{
+    await chatsInboxDirTable(env);
+    const row=await env.DB.prepare(`SELECT list FROM chats_inbox_directory WHERE client_id=?`).bind(String(c.Id||c.id||'')).first();
+    const list=row?JSON.parse(row.list):null;
+    return Array.isArray(list)&&list.length?list:null;
+  }catch(e){ return null; }
+}
+async function chatsSaveInboxDir(env, c, list){
+  if(!env?.DB||!Array.isArray(list)||!list.length) return;
+  try{
+    await chatsInboxDirTable(env);
+    await env.DB.prepare(`INSERT INTO chats_inbox_directory (client_id, list, updated_at) VALUES (?, ?, ?) ON CONFLICT(client_id) DO UPDATE SET list=excluded.list, updated_at=excluded.updated_at`)
+      .bind(String(c.Id||c.id||''), JSON.stringify(list), new Date().toISOString()).run();
+  }catch(e){}
+}
+// Without Chatwoot: the last saved directory (active flags kept, phones refreshed from what we store),
+// plus any stored number it doesn't have yet; only the stored numbers when nothing was ever saved.
+async function chatsInboxFallback(env, c){
   const phones=chatsStoredInboxPhones(c);
-  const stored=()=>Object.entries(phones).map(([id, phone])=>({id, name:'', channel_type:'Channel::Whatsapp', phone_number:phone}));
+  const stored=Object.entries(phones).map(([id, phone])=>({id, name:'', channel_type:'Channel::Whatsapp', phone_number:phone}));
+  const saved=await chatsSavedInboxDir(env, c);
+  if(!saved) return stored;
+  const list=saved.map(ib=>ib.channel_type==='Channel::Whatsapp'&&phones[String(ib.id)]?{...ib, phone_number:phones[String(ib.id)]}:ib);
+  for(const ib of stored) if(!list.some(x=>String(x.id)===ib.id)) list.push(ib);
+  return list;
+}
+async function chatsInboxDirectory(c, env){
+  const phones=chatsStoredInboxPhones(c);
+  const stored=()=>chatsInboxFallback(env, c);
   if(!c?.chatwoot_base||!c?.chatwoot_account_id||!c?.chatwoot_token) return stored();
   const key=String(c.Id||c.id||c.chatwoot_account_id), hit=_chatsInboxDirCache.get(key);
   if(hit&&Date.now()-hit.at<300000) return hit.list;
@@ -11876,14 +11913,18 @@ async function chatsInboxDirectory(c){
     const r=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/inboxes`, {headers:{api_access_token:c.chatwoot_token}, signal:ctl.signal});
     if(!r.ok) return hit?.list||stored();
     const data=await r.json().catch(()=>({}));
-    const raw=data?.payload||data?.data?.payload||[];
+    const raw=data?.payload||data?.data?.payload;
+    if(!Array.isArray(raw)) return hit?.list||stored();
     const list=raw.map(ib=>({id:String(ib.id), name:String(ib.name||''), channel_type:String(ib.channel_type||''),
       phone_number:ib.channel_type==='Channel::Whatsapp'?String(phones[String(ib.id)]||ib.phone_number||''):'', active:true}));
     // A number we know about that Chatwoot no longer lists (removed / reconnected under a new inbox)
     // keeps its phone so its old chats still show it, but is marked inactive: the number filter in
-    // Chats leaves it out.
-    for(const ib of stored()) if(!list.some(x=>x.id===ib.id)) list.push({...ib, active:false});
+    // Chats leaves it out. Same for an inbox the last saved directory had and Chatwoot dropped.
+    const prev=await chatsSavedInboxDir(env, c)||[];
+    for(const ib of [...Object.entries(phones).map(([id, phone])=>({id, name:'', channel_type:'Channel::Whatsapp', phone_number:phone})), ...prev])
+      if(!list.some(x=>x.id===String(ib.id))) list.push({...ib, id:String(ib.id), active:false});
     _chatsInboxDirCache.set(key, {at:Date.now(), list});
+    await chatsSaveInboxDir(env, c, list);
     return list;
   }catch(e){ return hit?.list||stored(); }
   finally{ clearTimeout(t); }
@@ -11893,7 +11934,7 @@ async function chatsInboxDirectory(c){
 // (bot not switched off for the account or for that number in Channels, and the AI Reply plan
 // rules allow it). Best-effort: a lookup that fails leaves the flag out rather than guessing.
 async function chatsInboxesWithAi(env, c){
-  const list=await chatsInboxDirectory(c);
+  const list=await chatsInboxDirectory(c, env);
   if(!Array.isArray(list)||!list.length) return list||[];
   let off=null, plan=null;
   if(env?.DB){
@@ -52548,7 +52589,8 @@ const CHATS_V2_DEPS={
   // is still connected (active) and whether AI Reply answers on it now (ai_reply).
   inboxes:(env, c)=>chatsInboxesWithAi(env, c),
   // The numbers stored for the account, without asking Chatwoot — the bootstrap's answer when Chatwoot is slow.
-  inboxesQuick:c=>Object.entries(chatsStoredInboxPhones(c)).map(([id, phone])=>({id, name:'', channel_type:'Channel::Whatsapp', phone_number:phone})),
+  // Uses the last directory saved from Chatwoot, so removed numbers stay marked inactive.
+  inboxesQuick:(c, env)=>chatsInboxFallback(env, c),
   syncWebhook:(env, c)=>engineSyncChatwootWebhook(env, c),
   // WhatsApp Cloud API block list (Block contact). Needs the channel's own Meta credentials.
   waBlock:async(env, c, phone, inboxId, block)=>{
@@ -52674,7 +52716,7 @@ export const IP_DEPS={
   creds:(env, c, inbox)=>resolveOrDetectMetaCredentials(env, c, c.Id, {inbox_id:inbox||c.chatwoot_inbox_id}),
   // Every WhatsApp number on the account (Settings → Channels), each handled on its own.
   // Inboxes removed from Chatwoot stay in the directory (inactive) for old chats; they are not numbers.
-  channels:async (env, c)=>(await chatsInboxDirectory(c)).filter(ib=>ib.channel_type==='Channel::Whatsapp'&&ib.active!==false)
+  channels:async (env, c)=>(await chatsInboxDirectory(c, env)).filter(ib=>ib.channel_type==='Channel::Whatsapp'&&ib.active!==false)
     .map(ib=>({inbox_id:String(ib.id), name:ib.name||'', display_phone:ib.phone_number||''})),
   // Meta rejected the stored token: read the current one from the Chatwoot WhatsApp inbox (where a
   // reconnect rotates it) and save it, then fall back to the usual lookup.

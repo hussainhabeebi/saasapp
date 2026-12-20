@@ -635,12 +635,13 @@ describe('sync and routes', ()=>{
     const waits=[], ctx={waitUntil:p=>waits.push(p)};
     let release; const slow=new Promise(r=>{ release=r; });
     const d={...deps(), inboxes:()=>slow.then(()=>[{id:'9', name:'Main', phone_number:'+971500000000'}]),
-      inboxesQuick:()=>[{id:'9', name:'', phone_number:'+971500000000'}]};
+      // async, from the last saved Chatwoot directory: a removed number keeps active:false.
+      inboxesQuick:async()=>[{id:'9', name:'', phone_number:'+971500000000', active:true}, {id:'5', name:'', phone_number:'+971500000005', active:false}]};
     const req=new Request('https://w/chats/v2/bootstrap', {headers:{Authorization:'Bearer owner'}});
     const t0=Date.now();
     const data=await (await chatsV2HandleRoute(req, env, d, new URL(req.url), ctx)).json();
     assert.ok(Date.now()-t0<INBOXES_WAIT_MS+800, 'answered without waiting for Chatwoot');
-    assert.deepEqual(data.inboxes.map(i=>i.id), ['9']);
+    assert.deepEqual(data.inboxes.map(i=>[i.id, i.active]), [['9', true], ['5', false]]);
     assert.ok(waits.length>=1, 'the live call keeps running in the background');
     release(); await Promise.all(waits);
     // A quick Chatwoot is used as before.
