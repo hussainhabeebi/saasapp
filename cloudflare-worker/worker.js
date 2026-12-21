@@ -59,7 +59,7 @@ import {tmLeadLevel,tmChannelPerms,tmApplyChannelPerms,tmLeadWriteRefusal,TM_ROL
 import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow,tfTemplateFlow,tfPackageInMessage,tfMatchTrigger,tfStart,tfAdvance,tfDirectAnswer,tfBuildAiPrompt,tfParseAiReply,tfApplyTurn,tfStepQuestion,tfStepLabel,tfQuestionRows,tfQualAnswers,tfIsContinue,tfIsCancel,tfWantsHuman} from './travel-flows.js';
 import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsrSettings,dsrNormalizeSettings,dsrSettingsPatch,dsrMatch,dsrMatchAll,dsrRotationKey,dsrPickRoundRobin,dsrDestinationLabel,dsrCustomerText,dsrChatButton,dsrStaffAlertParams,dsrStaffAlertText,dsrCustomerTemplateParams,dsrNoteText,dsrStaffLocations,dsrLocationAllowed} from './dest-staff-routing.js';
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
-import {MTN_STATE_TTL_MS,mtnIsStyle,mtnAgencyName,mtnStart,mtnMissing,mtnQualAnswers,mtnSummaryNotes,mtnPkgId,mtnMatchPackage,mtnMediaItems,mtnCleanReply,mtnAskNext,mtnFallbackGreeting,mtnReadPlain,mtnApply,mtnBuildAiPrompt,mtnParseAiReply,mtnWantsMedia,mtnWantsHuman,mtnIsRestart,mtnPackageKnowledge,MTN_HANDOVER_TEXT,mtnNormalizeItineraries,mtnItineraryFor,mtnIsMalayalam,mtnTranslatePrompt,MTN_ITIN_MAX,mtnClearPackage,mtnMergePackages,mtnFindPackage,mtnHandoverParts,mtnWantsItinerary,mtnTurnMessages,mtnLooksLikeItinerary,mtnItinAlreadySent,mtnCleanAnswer,mtnRecordAsk,mtnSkipUnanswered,mtnReturning,mtnReturningLine,mtnHandoverExpired,mtnChatLang,mtnDetectLang,mtnLine,mtnDocItems,mtnWantsDoc,mtnNormalizeKmc,mtnKmcPackage,mtnKmcEditable,MTN_HANDOVER_TEXT_DEFAULTS,MTN_UPGRADES,MTN_KMC_MAX_PACKAGES,MTN_KMC_TEXT_MAX} from './mountaineers-flow.js';
+import {MTN_STATE_TTL_MS,mtnIsStyle,mtnAgencyName,mtnStart,mtnMissing,mtnQualAnswers,mtnSummaryNotes,mtnPkgId,mtnMatchPackage,mtnMediaItems,mtnCleanReply,mtnAskNext,mtnFallbackGreeting,mtnReadPlain,mtnApply,mtnBuildAiPrompt,mtnParseAiReply,mtnWantsMedia,mtnWantsHuman,mtnIsRestart,mtnPackageKnowledge,MTN_HANDOVER_TEXT,mtnNormalizeItineraries,mtnItineraryFor,mtnIsMalayalam,mtnTranslatePrompt,MTN_ITIN_MAX,mtnClearPackage,mtnMergePackages,mtnFindPackage,mtnHandoverParts,mtnWantsItinerary,mtnTurnMessages,mtnLooksLikeItinerary,mtnKidsAgeAsk,mtnKidFares,mtnItinAlreadySent,mtnCleanAnswer,mtnRecordAsk,mtnSkipUnanswered,mtnReturning,mtnReturningLine,mtnHandoverExpired,mtnChatLang,mtnDetectLang,mtnLine,mtnDocItems,mtnWantsDoc,mtnNormalizeKmc,mtnKmcPackage,mtnKmcEditable,MTN_HANDOVER_TEXT_DEFAULTS,MTN_UPGRADES,MTN_KMC_MAX_PACKAGES,MTN_KMC_TEXT_MAX} from './mountaineers-flow.js';
 import {MTN_KMC_PACKAGES,MTN_KMC_RULES} from './mountaineers-kb.js';
 import {B2B_STYLE,B2B_STATE_TTL_MS,b2bIsStyle,b2bAgencyName,b2bNormalizeConfig,b2bConfigForSave,b2bStart,b2bPrompt,b2bAdvance,b2bDone,b2bLeadFields,b2bQualAnswers,b2bSummaryNote,b2bWelcomeText,b2bDoneText,b2bHandoverText,b2bWantsHuman,b2bIsRestart,b2bBuildAiPrompt,b2bParseAiReply,b2bLooksLikeQuestion,B2B_MAX_RETRIES,B2B_MAX_QUESTIONS,B2B_MAX_OPTIONS,B2B_DEFAULTS} from './b2b-leads-flow.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
@@ -31687,6 +31687,7 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
   }
   const details=ai?{...plain,...Object.fromEntries(Object.entries(ai).filter(([k,v])=>['destination','pkgId','date','adults','kids','kidsAges','route','boarding','sharing','flight','upgrade','name','interest'].includes(k)&&v)),
     ...(picked?{pkgId:mtnPkgId(picked),destination:picked.destination||picked.name}:{})}:plain;
+  const agesBefore=String(st.kidsAges||'');
   st=mtnApply(st,details,{packages}).state;
   // Not insisting: a detail asked twice and still not given is let go.
   st=mtnSkipUnanswered(st,{knownName});
@@ -31696,21 +31697,27 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
   st.turns=(Number(st.turns)||0)+1;
   let reply=ai?.reply||'';
   let asking=ai?.asking||'';
+  const pkg=st.pkgId?mtnFindPackage(packages,st.pkgId):(st.destination?mtnMatchPackage(packages,st.destination):null);
   // Never ask again for what the customer already gave (or passed over): the next detail instead.
-  if(reply&&asking&&!mtnMissing(st,{knownName}).includes(asking)){reply=mtnAskNext(st,{knownName});asking='';}
+  if(reply&&asking&&!mtnMissing(st,{knownName}).includes(asking)){reply=mtnAskNext(st,{knownName,pkg});asking='';}
+  // Children's ages are always asked with the age groups and their child fares, so the customer
+  // sees the options (the AI's own wording often left them out).
+  if(reply&&mtnMissing(st,{knownName}).includes('kids_ages')&&(asking==='kids_ages'||/\bages?\b|old|പ്രായ|വയസ്|vayas/i.test(reply))){reply=mtnKidsAgeAsk(st,pkg);asking='kids_ages';}
+  // The ages just came in: each child's fare, before the next question (unless the AI gave fares).
+  const kidFare=st.kidsAges&&st.kidsAges!==agesBefore?mtnKidFares(st,pkg):'';
+  if(kidFare&&!/₹/.test(`${ai?.answer||''} ${reply}`))reply=reply?`${kidFare}\n${reply}`:kidFare;
   // The AI was still asking which package, but the message settled it: confirm it in a few words
   // and ask the next thing instead of asking again.
   if(picked&&st.pkgId&&/\?/.test(reply)){
-    const ask=mtnAskNext(st,{knownName});
+    const ask=mtnAskNext(st,{knownName,pkg});
     reply=`${mtnLine('picked',st.lang,picked.name)}${ask?`\n${ask}`:''}`;
     asking='';
   }
   if(!reply&&!ai?.answer){
     // AI unavailable: a short Malayalam line asking for the next detail (greeting first on a new chat).
-    const ask=mtnAskNext(st,{knownName});
+    const ask=mtnAskNext(st,{knownName,pkg});
     reply=first?(previous?mtnReturningLine(previous,{lang:st.lang||'ml'}):mtnFallbackGreeting(agency,{name:knownName,lang:st.lang||'ml'})):(ask||mtnLine('ok',st.lang));
   }
-  const pkg=st.pkgId?mtnFindPackage(packages,st.pkgId):(st.destination?mtnMatchPackage(packages,st.destination):null);
   // A settled package is remembered for a customer who comes back (within 15 days).
   if(st.pkgId&&pkg)await mtnLastSave(env,clientId,phone,pkg).catch(()=>{});
   // Asked for the itinerary: the client's own (in Malayalam) goes first as the answer, then the

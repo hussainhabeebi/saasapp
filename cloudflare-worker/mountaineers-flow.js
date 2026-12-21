@@ -273,10 +273,11 @@ function mtnLanguageRules(lang){
   if(lang==='en') return ['LANGUAGE — English (the customer writes in English):',
     '- Reply only in simple, clear, polite English. No Malayalam words or Malayalam script at all.',common];
   const ml=['- Short, simple everyday Malayalam (Malayalam script) mixed with English words: package / place names, dates, prices and travel words (package, booking, train, flight, room sharing, itinerary, confirm, advance, details) stay in English.',
-    '- Never write long Malayalam paragraphs: one or two short Malayalam sentences per message; fares, dates and inclusions as short lines. Keep every sentence simple so its spelling and grammar are correct and natural — and keep the Malayalam: never send a whole message in English.'];
+    '- Never write long Malayalam paragraphs: one or two short Malayalam sentences per message; fares, dates and inclusions as short lines. Keep every sentence simple so its spelling and grammar are correct and natural — and keep the Malayalam: never send a whole message in English.',
+    '- Malayalam quality matters most: natural, polite Kerala Malayalam as a person at KMC would text it (ഉണ്ട്, ആണ്, പറയാമോ, അറിയിക്കാം…), correct spelling in Malayalam script — never Manglish (Malayalam in English letters), never word-for-word translations from English.'];
   if(lang==='ml') return ['LANGUAGE — Malayalam (the customer writes in Malayalam / Manglish):',...ml,common];
-  return ['LANGUAGE — not clear yet (the customer has only greeted):',
-    '- Write in the language of the agency\'s greeting above; if there is none, in short, simple Malayalam mixed with English as below. Once the customer writes clearly in English or Malayalam, the chat continues in that language.',...ml,common];
+  return ['LANGUAGE — Malayalam (the default: the customer has not written clearly in English):',
+    '- Malayalam comes first: write in short, simple Malayalam mixed with English as below — the greeting too, even when the agency\'s greeting above is written in English (say it in Malayalam). Switch to English only once the customer writes whole messages in English or asks for English.',...ml,common];
 }
 
 // The AI's reply → one WhatsApp message: list markers, headings and bold dropped, blank-line
@@ -368,7 +369,8 @@ export function mtnLangRequest(text){
   return '';
 }
 const MANGLISH=/\b(?:ethra|ethre|entha|enthu|enth|undo|undu|und|illa|venam|veno|vendi|aano|ano|aanu|anu|ayakk\w*|ayachu|tharam|tharumo|kittum\w*|parayam\w*|paranju|mathi|onnu|evide|eppo|eppol|engane|alle|aa+no|cheyy\w*|kond\w*|nokk\w*|kuttik\w*|kutti|per|vayas\w*|sheri|shari|okke|ningal\w*|njan|njangal\w*|ente|enik\w*|varum|pokan|povan|poya|paisa|rate\w*nu|aakum|akum|ariy\w*|kanum|kaanum|pattum|pattumo|cheyyamo|thanne|ithu|athu|athinu|ivide|avide)\b/;
-const ENGLISH_WORDS=/\b(?:give|send|show|tell|share|what|which|when|where|how|much|many|please|pls|want|need|looking|interested|available|we|my|me|you|your|is|are|the|for|and|can|could|would|should|do|does|any|about|thanks?|thank|hello|there|have|has|this|that|with|i'm|i am)\b/g;
+// (Politeness — thank you, please, hello — is said in English by everyone: it doesn't count.)
+const ENGLISH_WORDS=/\b(?:give|send|show|tell|share|what|which|when|where|how|much|many|want|need|looking|interested|available|we|my|me|your|is|are|the|for|and|can|could|would|should|do|does|any|about|there|have|has|this|that|with|i'm|i am|i|to|know|like|get|of|it)\b/g;
 // The language a message is clearly written in: 'ml' (Malayalam script or Manglish), 'en', or ''
 // when it does not say ("hi", "ok", "Kashmir", "january", "12").
 export function mtnDetectLang(text){
@@ -379,13 +381,23 @@ export function mtnDetectLang(text){
   if(MANGLISH.test(low)) return 'ml';
   // Travel words (package, tour, adults, kids, price…) are said in Manglish too: only plain English
   // words count.
-  if((low.match(ENGLISH_WORDS)||[]).length>=1) return 'en';
+  // Malayalam first: English only when the message is clearly written in English — two plain
+  // English words or more, and a good share of the message ("what is the price", "how much"), not
+  // one "please" in "Kashmir package details please".
+  const en=(low.match(ENGLISH_WORDS)||[]).length, words=(low.match(/[a-z']+/g)||[]).length;
+  if((en>=2||(en>=1&&words>=3))&&en/Math.max(1,words)>=0.3) return 'en';
   return '';
 }
 // The chat's language for this turn: a request wins; otherwise the language already set stays;
 // otherwise the first clear message sets it. '' while not known yet.
+// Malayalam has priority: an English chat goes back to Malayalam when the customer writes in
+// Malayalam (script or Manglish); a Malayalam chat turns English only when they ask for it.
 export function mtnChatLang(st,text){
-  return mtnLangRequest(text)||(st?.lang==='en'||st?.lang==='ml'?st.lang:'')||mtnDetectLang(text);
+  const req=mtnLangRequest(text);
+  if(req) return req;
+  if(st?.lang==='ml') return 'ml';
+  if(st?.lang==='en') return mtnDetectLang(text)==='ml'?'ml':'en';
+  return mtnDetectLang(text);
 }
 const ASK_EN={
   destination:'Which package are you looking for?',
@@ -406,9 +418,70 @@ const ASK_ML={
   sharing:'Room sharing ഏതാണ് വേണ്ടത്?',
   name:'നിങ്ങളുടെ പേര് പറയാമോ?',
 };
-export function mtnAskNext(st,{knownName=''}={}){
+// ── Children: age groups and child fares from the package's own "CHILD FARES" lines ──
+// "- Below 5 years: ₹800 — …", "- 5–10 years: … ₹19,600 … ₹24,999", "- Above 10 years: full adult fare."
+export function mtnChildFares(pkg){
+  const kb=String(pkg?.mtn_kb||'');
+  const at=kb.search(/CHILD FARES/i); if(at<0) return [];
+  const out=[];
+  for(const line of kb.slice(at).split('\n').slice(1)){
+    const m=/^\s*-\s*([^:]{3,40}?):\s*(.+)$/.exec(line);
+    if(!m){ if(out.length&&!line.trim().startsWith('-')) break; continue; }
+    const label=m[1].trim(), text=m[2].trim(), low=label.toLowerCase();
+    let min=0, max=99, n;
+    if((n=/(?:below|under|less than)\s*(\d{1,2})/.exec(low))) max=Number(n[1])-0.01;
+    else if((n=/(\d{1,2})\s*[–-]\s*(\d{1,2})/.exec(low))){ min=Number(n[1]); max=Number(n[2]); }
+    else if((n=/(?:above|over|more than)\s*(\d{1,2})/.exec(low))) min=Number(n[1])+0.01;
+    else continue;
+    const amounts=[...new Set((text.match(/₹\s?[\d,]+/g)||[]).map(x=>x.replace(/\s/g,'')))];
+    const nums=amounts.map(a=>Number(a.replace(/[₹,]/g,''))).filter(Boolean);
+    const fare=/\bfree\b/i.test(text)&&!nums.length?{kind:'free'}:/full\b/i.test(text)&&!nums.length?{kind:'full'}
+      :nums.length?{kind:'amount', lo:Math.min(...nums), hi:Math.max(...nums)}:{kind:'confirm'};
+    out.push({label, min, max, fare, text});
+  }
+  return out;
+}
+const inrN=n=>'₹'+Number(n).toLocaleString('en-IN');
+function childGroupLabel(g,en){
+  if(g.max<99&&g.min===0) return en?`Below ${Math.round(g.max)} years`:`${Math.round(g.max)} വയസ്സിൽ താഴെ`;
+  if(g.max>=99) return en?`Above ${Math.round(g.min)} years`:`${Math.round(g.min)} വയസ്സിന് മുകളിൽ`;
+  return en?`${g.min}–${g.max} years`:`${g.min}–${g.max} വയസ്സ്`;
+}
+function childFareText(g,en){
+  const f=g.fare;
+  if(f.kind==='free') return en?'Free':'ഫ്രീ';
+  if(f.kind==='full') return en?'Full fare':'ഫുൾ fare';
+  if(f.kind==='confirm') return en?'KMC will confirm':'KMC confirm ചെയ്യും';
+  if(/less than the package fare/i.test(g.text)) return en?`${inrN(f.lo)} less than the package fare`:`Package fare-ൽ നിന്ന് ${inrN(f.lo)} കുറവ്`;
+  const note=/cable car/i.test(g.text)?(en?' (Cable Car ticket)':' (Cable Car ticket മാത്രം)'):'';
+  return (f.lo===f.hi?inrN(f.lo):`${inrN(f.lo)} – ${inrN(f.hi)}`)+note;
+}
+// The age question with the age groups (and their child fares, when the package gives them).
+export function mtnKidsAgeAsk(st,pkg){
+  const en=st?.lang==='en', many=Number(st?.kids)>1, groups=mtnChildFares(pkg);
+  const q=en?(many?'How old are the children?':'How old is the child?'):(many?'കുട്ടികളുടെ പ്രായം എത്രയാണ്?':'കുട്ടിയുടെ പ്രായം എത്രയാണ്?');
+  if(!groups.length) return en?`${q} (Below 5 / 5–10 / Above 10 years)`:`${q} (5 വയസ്സിൽ താഴെ / 5–10 വയസ്സ് / 10 വയസ്സിന് മുകളിൽ)`;
+  return [en?'Child fares:':'കുട്ടികളുടെ നിരക്ക്:',...groups.map(g=>`• ${childGroupLabel(g,en)} – ${childFareText(g,en)}`),q].join('\n');
+}
+// Each child's fare once the ages are known ("7" → "5–10 വയസ്സ് – ₹19,600 – ₹24,999"); an age on
+// the boundary of two groups is left to KMC. '' when the package gives no child fares.
+export function mtnKidFares(st,pkg){
+  const groups=mtnChildFares(pkg), en=st?.lang==='en';
+  // "below 5" (the group picked from the options) counts as an age inside it.
+  const raw=String(st?.kidsAges||'').replace(/(?:below|under)\s*(\d{1,2})/gi,(m,n)=>String(Math.max(0,Number(n)-1)));
+  const ages=(raw.match(/\d{1,2}/g)||[]).map(Number).slice(0,6);
+  if(!groups.length||!ages.length) return '';
+  const lines=ages.map(a=>{
+    const hit=groups.filter(g=>a>=g.min&&a<=g.max);
+    const head=en?`${a} yrs`:`${a} വയസ്സ്`;
+    return hit.length===1?`${head} – ${childFareText(hit[0],en)}`:`${head} – ${en?'KMC will confirm':'KMC confirm ചെയ്യും'}`;
+  });
+  return `🎫 Child fare: ${lines.join(' · ')}`;
+}
+export function mtnAskNext(st,{knownName='',pkg=null}={}){
   const next=mtnMissing(st,{knownName})[0];
   const en=st?.lang==='en';
+  if(next==='kids_ages') return mtnKidsAgeAsk(st,pkg);
   if(next==='sharing') return en?`Which room sharing would you like — ${(st.sharingOptions||[]).join(' / ')}?`:`Room sharing ഏതാണ് വേണ്ടത് — ${(st.sharingOptions||[]).join(' / ')}?`;
   return next?(en?ASK_EN:ASK_ML)[next]:'';
 }
@@ -500,6 +573,7 @@ export function mtnHandoverParts(st,{pkg=null,agency='',itinerary='',text={},upg
     st?.date?`${t.date}: ${clip(st.date,40)}`:'',
     st?.adults?`${t.adults}: ${st.adults}`:'',
     kids?`${t.children}: ${kids}${st.kidsAges?` (${clip(st.kidsAges,30)} ${t.ages})`:''}`:'',
+    kids&&st.kidsAges&&mtnKidFares({...st,lang:(lang||st?.lang)},pkg)?mtnKidFares({...st,lang:(lang||st?.lang)},pkg):'',
     st?.sharing?`${t.room}: ${st.sharing} ${t.sharing}`:'',
     st?.flight?`${t.flight}: ${clip(st.flight,60)}`:'',
     upg?`${t.upgrade}: ${upg.label} — ${inr(upg.fare)} ${t.upgrade_note}`:'',
@@ -547,7 +621,11 @@ export function mtnReadPlain(text,{packages=[],step=''}={}){
   if(adults) out.adults=Number(adults[1]);
   if(kids) out.kids=Number(kids[1]);
   if(!adults&&step==='travellers'){const n=/^\s*(\d{1,2})\s*$/.exec(t);if(n)out.adults=Number(n[1]);}
-  if(step==='kids_ages'&&!adults){const ages=t.match(/\d{1,2}/g);if(ages)out.kidsAges=ages.slice(0,6).join(', ');}
+  if(step==='kids_ages'&&!adults){
+    // "below 5" / "5 വയസ്സിൽ താഴെ" picks the group, not the age 5.
+    const below=/(?:below|under|less than|താഴെ|tha+z?he|ta+zhe)/i.test(t), ages=t.match(/\d{1,2}/g);
+    if(ages) out.kidsAges=below&&ages.length===1?`below ${ages[0]}`:ages.slice(0,6).join(', ');
+  }
   if(step==='boarding'&&/^[\p{L} .-]{3,30}$/u.test(t)&&t.split(/\s+/).length<=3) out.boarding=t.replace(/\b\w/g,ch=>ch.toUpperCase());
   if(step==='sharing'){const m=/\b(double|triple|quad)\b/i.exec(t);if(m)out.sharing=m[1][0].toUpperCase()+m[1].slice(1).toLowerCase();}
   if(/\b(?:just me|only me|solo|alone)\b/i.test(t)) out.adults=1;
@@ -679,6 +757,7 @@ export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packa
     'HOW TO REPLY — answer first, then ask, as two WhatsApp messages:',
     '- "answer": when the customer asks for something (a question, fares, dates, inclusions, a policy, details), give the answer here in full, from the facts given here only (never invent prices, dates or inclusions; if you do not know, say the team will confirm). It is sent first, as its own message, with NO question in it. Leave it empty when the customer only answered your question.',
     '- "reply": 1–2 short sentences sent right after the answer as a second message — usually ONE relevant, natural question to keep the chat going. Never two questions. Do not repeat the answer here. When a question would feel pushy, "reply" may be a short friendly line or empty.',
+    '- Children\'s ages: when you ask for them, list the age groups with their child fares from the package knowledge (e.g. 5 വയസ്സിൽ താഴെ / 5–10 വയസ്സ് / 10 വയസ്സിന് മുകളിൽ) so the customer sees the options; once the ages are given, tell each child\'s fare from the package knowledge.',
     '- "asking": which detail your "reply" asks for — destination, date, travellers, kids_ages, boarding, sharing or name — or empty when it asks none of them.',
     '',
     'UNDERSTAND LIKE A PERSON:',
@@ -692,7 +771,7 @@ export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packa
     first&&previous?.name
       ?`- RETURNING CUSTOMER: ${previous.days<1?'earlier today':previous.days===1?'yesterday':`${previous.days} days ago`} they chatted with us about ${clip(previous.name,80)}${previous.pkgId?` (id ${clip(previous.pkgId,40)})`:''}. Unless their message already says what they want, politely ask — in the language style above — like: "Hello! We had a conversation ${previous.days<2?'recently':'a few days ago'} regarding ${clip(previous.name,80)}. Are you still interested in the same package, or would you like to explore another destination?" No full agency greeting. If they say yes / the same one, set package_id to that id. Do not assume or reuse any other earlier detail (date, travellers, station…) — ask again only what is needed. If they already asked something, answer it first.`
       :first
-      ?'- THIS IS THE FIRST REPLY — a new enquiry: start with the greeting written in the agency instructions above; if they give none, greet like "Welcome to '+clip(agency||MTN_DEFAULT_NAME,60)+'! 😊 Which destination or travel package are you looking for?". Treat it as a brand-new enquiry: do not assume anything from any earlier chat. If the customer already asked something, answer it too.'
+      ?'- THIS IS THE FIRST REPLY — a new enquiry: start with the greeting written in the agency instructions above; if they give none, greet like '+(st?.lang==='en'?'"Welcome to '+clip(agency||MTN_DEFAULT_NAME,60)+'! 😊 Which destination or travel package are you looking for?"':'"നമസ്കാരം! '+clip(agency||MTN_DEFAULT_NAME,60)+'-ലേക്ക് സ്വാഗതം 😊 ഏത് package ആണ് നോക്കുന്നത്?"')+'. Treat it as a brand-new enquiry: do not assume anything from any earlier chat. If the customer already asked something, answer it too.'
       :'- Do not greet again or re-introduce the agency.',
     '',
     'GOAL — while helping, find out naturally whether the customer is really interested, and over the conversation learn (any order that fits, one at a time): package / destination, departure date (a month is fine), number of travellers (adults and children), children\'s ages (when there are children), boarding station in Kerala (train packages starting in Kerala), room sharing (when the package has options), name.',

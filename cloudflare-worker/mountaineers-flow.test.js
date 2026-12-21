@@ -6,7 +6,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { engineHandleMountaineers, ltTravelSettingsNormalize } from './worker.js';
-import { mtnLooksLikeItinerary, mtnItinAlreadySent, mtnIsStyle, mtnStart, mtnMissing, mtnCleanReply, mtnMatchPackage, mtnMediaItems, mtnReadPlain, mtnApply, mtnQualAnswers,
+import { mtnLooksLikeItinerary, mtnItinAlreadySent, mtnChildFares, mtnKidsAgeAsk, mtnKidFares, mtnIsStyle, mtnStart, mtnMissing, mtnCleanReply, mtnMatchPackage, mtnMediaItems, mtnReadPlain, mtnApply, mtnQualAnswers,
   mtnBuildAiPrompt, mtnParseAiReply, mtnFallbackGreeting, mtnDoneText, mtnAskNext, mtnWantsMedia, mtnWantsHuman, mtnIsRestart, mtnPackageKnowledge, MTN_HANDOVER_TEXT,
   mtnNormalizeItineraries, mtnItineraryFor, mtnIsMalayalam, mtnTranslatePrompt, MTN_ITIN_MAX,
   mtnNightsSaid, mtnClearPackage, mtnMergePackages, mtnFindPackage, mtnHandoverParts, mtnPackageRate, mtnTeamName, MTN_WA_MAX, MTN_UPGRADES, mtnSummaryNotes,
@@ -78,7 +78,7 @@ describe('pure', ()=>{
       history:[{role:'assistant',content:'എപ്പോഴാണ് പോകുന്നത്?'}]});
     assert.ok(p.system.startsWith('AGENCY INSTRUCTIONS'), 'the agency prompt leads');
     assert.match(p.system, /കേരള മൗണ്ടനീയറിംഗ് ക്ലബ്ബിലേക്ക് സ്വാഗതം/);
-    assert.match(p.system, /LANGUAGE — not clear yet[\s\S]*Short, simple everyday Malayalam[\s\S]*Never write long Malayalam paragraphs[\s\S]*Use this ONE language in every message/);
+    assert.match(p.system, /LANGUAGE — Malayalam \(the default[\s\S]*Short, simple everyday Malayalam[\s\S]*Never write long Malayalam paragraphs[\s\S]*Use this ONE language in every message/);
     assert.match(p.system, /THIS IS THE FIRST REPLY — a new enquiry: start with the greeting written in the agency instructions/);
     assert.match(p.system, /usually ONE relevant, natural question/);
     assert.match(p.system, /BE A TRAVEL CONSULTANT, NOT A QUESTIONNAIRE[\s\S]*never hold an answer back to collect details first[\s\S]*There is no fixed sequence[\s\S]*Never ask for anything the customer already told you[\s\S]*do not repeat it or push/);
@@ -238,7 +238,7 @@ test('worker: without the AI a short Malayalam line asks for the next detail, on
     r=await engineHandleMountaineers(env,c,9,state,phone,'15 june','text');
     assert.equal(r.turn.text, 'എത്ര പേരുണ്ട് trip-ൽ?');
     r=await engineHandleMountaineers(env,c,9,state,phone,'2 adults 1 kid','text');
-    assert.equal(r.turn.text, 'Kids-ന്റെ age എത്രയാണ്?');
+    assert.equal(r.turn.text, 'കുട്ടിയുടെ പ്രായം എത്രയാണ്? (5 വയസ്സിൽ താഴെ / 5–10 വയസ്സ് / 10 വയസ്സിന് മുകളിൽ)', 'the age groups as options');
     r=await engineHandleMountaineers(env,c,9,state,phone,'6 vayas','text');
     assert.equal(r.turn.route, 'human', 'name already known → straight to the team');
     assert.match(r.turn.text, /🌴 Spiti Valley Expedition\n\n📅 Travel Date: 15 june\n👥 Adults: 2\n🧒 Children: 1 \(6 വയസ്സ്\)\n\n💰 Package Rate: ₹24,999/);
@@ -340,7 +340,7 @@ test('worker: KMC knowledge in the prompt, details through the chat, the client\
     assert.equal(texts[0], [
       'ശരി! നിങ്ങളുടെ എല്ലാ വിവരങ്ങളും ഞങ്ങൾ രേഖപ്പെടുത്തിയിട്ടുണ്ട്.','',
       '🌴 Kashmir Group Tour 2027','',
-      '📍 Departure: Thrissur','📅 Travel Date: 18 March','👥 Adults: 2','🧒 Children: 1 (7 വയസ്സ്)','🛏️ Room Preference: Triple Sharing','',
+      '📍 Departure: Thrissur','📅 Travel Date: 18 March','👥 Adults: 2','🧒 Children: 1 (7 വയസ്സ്)','🎫 Child fare: 7 വയസ്സ് – ₹19,600 – ₹24,999','🛏️ Room Preference: Triple Sharing','',
       '💰 Package Rate: ₹25,499 / ഒരാൾക്ക്','','💳 Booking Advance: ₹2,000','',
       '📋 യാത്രയുടെ വിശദമായ Full Itinerary താഴെ നൽകുന്നു.','',
       `*കാശ്മീർ ഗ്രൂപ്പ് ടൂർ*\n\n${KMC_ITIN_ML}`,'',
@@ -714,7 +714,7 @@ describe('not a questionnaire: no insisting, no repeats, returning customers', (
     assert.match(p, /RETURNING CUSTOMER: 4 days ago they chatted with us about Kashmir Group Tour 2027 \(id kmc_kashmir\)[\s\S]*Are you still interested in the same package, or would you like to explore another destination\?[\s\S]*set package_id to that id[\s\S]*Do not assume or reuse any other earlier detail/);
     assert.doesNotMatch(p, /THIS IS THE FIRST REPLY/);
     const n=mtnBuildAiPrompt(mtnStart(),{text:'hi',first:true,agency:'Kerala Mountaineering Club'}).system;
-    assert.match(n, /THIS IS THE FIRST REPLY — a new enquiry[\s\S]*Welcome to Kerala Mountaineering Club! 😊 Which destination or travel package are you looking for\?[\s\S]*do not assume anything from any earlier chat/);
+    assert.match(n, /THIS IS THE FIRST REPLY — a new enquiry[\s\S]*നമസ്കാരം! Kerala Mountaineering Club-ലേക്ക് സ്വാഗതം 😊 ഏത് package ആണ് നോക്കുന്നത്\?[\s\S]*do not assume anything from any earlier chat/);
   });
 });
 
@@ -742,7 +742,7 @@ test('worker: never insists — a detail asked twice is let go, a known one is n
     // The AI asks again for something already given → the next detail is asked instead.
     h.setAi({reply:'എത്ര പേരുണ്ട് trip-ൽ?',asking:'travellers'});
     r=await engineHandleMountaineers(env,c,9,state,phone,'ok','text');
-    assert.equal(r.turn.text, 'Kids-ന്റെ age എത്രയാണ്?');
+    assert.match(r.turn.text, /^കുട്ടികളുടെ നിരക്ക്:\n• 5 വയസ്സിൽ താഴെ – ₹800 \(Cable Car ticket മാത്രം\)\n• 5–10 വയസ്സ് – ₹19,600 – ₹24,999\n• 10 വയസ്സിന് മുകളിൽ – ഫുൾ fare\nകുട്ടി(?:യുടെ|കളുടെ) പ്രായം എത്രയാണ്\?$/, 'the age groups with KMC\'s child fares');
 
     // Back a few days later (the 24 h chat state has gone): asked about the same package; the old
     // chat history is not given to the AI.
@@ -784,12 +784,14 @@ describe('one language per chat', ()=>{
   test('the language a message is written in; travel words alone do not decide it', ()=>{
     for(const t of ['Give travel packages','What is the price?','Can you send the itinerary','I want to book','Please share details']) assert.equal(mtnDetectLang(t), 'en', t);
     for(const t of ['kashmir trip ethra aakum','itinerary ayakkamo','2 per undu','date ariyanam','ഫോട്ടോ ഉണ്ടോ','കാശ്മീർ']) assert.equal(mtnDetectLang(t), 'ml', t);
-    for(const t of ['Hi','ok','Kashmir','january','march: 12','2 adults 1 kid','kashmir tour package 11 days','👍']) assert.equal(mtnDetectLang(t), '', t);
+    for(const t of ['Hi','ok','Kashmir','january','march: 12','2 adults 1 kid','kashmir tour package 11 days','👍','Thank you','Kashmir package details please','ok thanks','send details']) assert.equal(mtnDetectLang(t), '', t);
   });
   test('set by the first clear message, kept until the customer asks for the other language', ()=>{
     assert.equal(mtnChatLang({},'Hi'), '');
     assert.equal(mtnChatLang({},'Give travel packages'), 'en');
-    assert.equal(mtnChatLang({lang:'en'},'kashmir ethra aakum'), 'en', 'not switched by a Manglish message');
+    assert.equal(mtnChatLang({lang:'en'},'kashmir ethra aakum'), 'ml', 'Malayalam first: back to Malayalam when the customer writes Manglish');
+    assert.equal(mtnChatLang({lang:'en'},'കാശ്മീർ ട്രിപ്പ് എത്രയാണ്?'), 'ml');
+    assert.equal(mtnChatLang({lang:'en'},'ok'), 'en');
     assert.equal(mtnChatLang({lang:'ml'},'What is the price?'), 'ml', 'not switched by an English message');
     assert.equal(mtnChatLang({lang:'en'},'malayalathil parayamo'), 'ml');
     assert.equal(mtnChatLang({lang:'ml'},'reply in English please'), 'en');
@@ -822,7 +824,8 @@ test('worker: the chat from the screenshot — English from "Give travel package
     const c=client({ta_table_ids:'{}'}),phone='+919800000801',state={convId:'120',stage:'new',lead:{Name:'Arun'}};
     h.setAi({reply:'Welcome to Kerala Mountaineering Club! 😊 Which destination or travel package are you looking for?'});
     await engineHandleMountaineers(env,c,9,state,phone,'Hi','text');
-    assert.match(h.prompts.at(-1), /LANGUAGE — not clear yet/);
+    assert.match(h.prompts.at(-1), /LANGUAGE — Malayalam \(the default/, 'Malayalam first');
+    assert.match(h.prompts.at(-1), /greet like \\*"നമസ്കാരം!/);
     h.setAi({answer:'Kashmir, Kashmir – Agra – Delhi, Rajasthan Royal Tour',reply:'Which package would you like to know about?'});
     let r=await engineHandleMountaineers(env,c,9,state,phone,'Give travel packages','text');
     assert.match(h.prompts.at(-1), /LANGUAGE — English/);
@@ -1038,5 +1041,41 @@ test('worker: the edited KMC style is what the bot uses — rules, packages, far
     await engineHandleMountaineers(env,client({ta_table_ids:'{}'}),9,{convId:'98',stage:'new'},'+919800000502','hi','text');
     assert.match(h.prompts.at(-1), /SAVED RULES/);
     assert.match(h.prompts.at(-1), /kmc_kashmir/, 'packages not edited: the built-in ones');
+  }finally{ h.restore(); }
+});
+
+test('children: the age groups and child fares come from the package\'s own CHILD FARES lines', ()=>{
+  const [K,KAD]=MTN_KMC_PACKAGES;
+  assert.deepEqual(mtnChildFares(K).map(g=>[g.label,g.fare.kind]), [['Below 5 years','amount'],['5–10 years','amount'],['Above 10 years','full']]);
+  assert.equal(mtnKidsAgeAsk({kids:1},KAD), 'കുട്ടികളുടെ നിരക്ക്:\n• 1–5 വയസ്സ് – ഫ്രീ\n• 5–10 വയസ്സ് – Package fare-ൽ നിന്ന് ₹2,000 കുറവ്\n• 10 വയസ്സിന് മുകളിൽ – ₹29,999\nകുട്ടിയുടെ പ്രായം എത്രയാണ്?');
+  assert.match(mtnKidsAgeAsk({kids:2,lang:'en'},K), /^Child fares:\n• Below 5 years – ₹800 \(Cable Car ticket\)\n• 5–10 years – ₹19,600 – ₹24,999\n• Above 10 years – Full fare\nHow old are the children\?$/);
+  assert.equal(mtnKidsAgeAsk({kids:1},{name:'Manali'}), 'കുട്ടിയുടെ പ്രായം എത്രയാണ്? (5 വയസ്സിൽ താഴെ / 5–10 വയസ്സ് / 10 വയസ്സിന് മുകളിൽ)', 'no child fares known: the groups only');
+  assert.equal(mtnKidFares({kidsAges:'3, 7, 12'},K), '🎫 Child fare: 3 വയസ്സ് – ₹800 (Cable Car ticket മാത്രം) · 7 വയസ്സ് – ₹19,600 – ₹24,999 · 12 വയസ്സ് – ഫുൾ fare');
+  assert.equal(mtnKidFares({kidsAges:'below 5'},K), '🎫 Child fare: 4 വയസ്സ് – ₹800 (Cable Car ticket മാത്രം)');
+  assert.equal(mtnKidFares({kidsAges:'5'},KAD), '🎫 Child fare: 5 വയസ്സ് – KMC confirm ചെയ്യും', 'on the boundary of two groups: KMC confirms');
+  assert.equal(mtnKidFares({kidsAges:'7'},{name:'Manali'}), '');
+  assert.equal(mtnReadPlain('5 vayassil thaazhe', {step:'kids_ages'}).kidsAges, 'below 5');
+  assert.equal(mtnReadPlain('5 വയസ്സിൽ താഴെ', {step:'kids_ages'}).kidsAges, 'below 5');
+  assert.equal(mtnReadPlain('4 and 8', {step:'kids_ages'}).kidsAges, '4, 8');
+  assert.equal(mtnReadPlain('below 5', {step:'kids_ages'}).kidsAges, 'below 5');
+});
+
+test('worker: Malayalam first; the age question always shows the age groups with fares; the ages bring each child\'s fare', async()=>{
+  const h=harness();
+  const env={DB:new D1Database(),NOCODB_BASE:'https://nc.test',GEMINI_API_KEY:'k'};
+  try{
+    const c=client({ta_table_ids:'{}'}),phone='+919800001003',state={convId:'142',stage:'new',lead:{Name:'Sana'}};
+    const run=async(text,ai)=>{h.setAi(ai);h.sent.length=0;const r=await engineHandleMountaineers(env,c,9,state,phone,text,'text');await r.turn.deliver();return {r,texts:h.sent.filter(x=>x.text).map(x=>x.text)};};
+    let {r}=await run('Thank you',{reply:'നമസ്കാരം! ഏത് package ആണ് നോക്കുന്നത്?'});
+    assert.equal(r.turn.lang, 'ml', '"Thank you" alone is not an English chat');
+    await run('kashmir group tour details please',{reply:'Travel date ഏതാണ്?',package_id:'kmc_kashmir',destination:'Kashmir'});
+    assert.match(h.prompts.at(-1), /LANGUAGE — Malayalam/);
+    await run('march 18',{reply:'എത്ര പേരുണ്ട്?',date:'18 March'});
+    // The AI asks the age without the options → the age groups with KMC's child fares instead.
+    let texts;
+    ({texts}=await run('2 adults 1 kid',{reply:'Kids-ന്റെ age എത്രയാണ്?',asking:'kids_ages',adults:2,kids:1}));
+    assert.equal(texts.at(-1), 'കുട്ടികളുടെ നിരക്ക്:\n• 5 വയസ്സിൽ താഴെ – ₹800 (Cable Car ticket മാത്രം)\n• 5–10 വയസ്സ് – ₹19,600 – ₹24,999\n• 10 വയസ്സിന് മുകളിൽ – ഫുൾ fare\nകുട്ടിയുടെ പ്രായം എത്രയാണ്?');
+    ({texts}=await run('7 vayas',{reply:'Kerala-യിൽ ഏത് station-ൽ നിന്നാണ് കയറുന്നത്?',asking:'boarding',kids_ages:'7'}));
+    assert.equal(texts.at(-1), '🎫 Child fare: 7 വയസ്സ് – ₹19,600 – ₹24,999\nKerala-യിൽ ഏത് station-ൽ നിന്നാണ് കയറുന്നത്?');
   }finally{ h.restore(); }
 });
