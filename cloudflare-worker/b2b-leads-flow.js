@@ -64,7 +64,7 @@ export const B2B_DEFAULTS=Object.freeze({
     {q:'How many years of experience do you have in the travel business?',options:[{text:'Less than 1 year'},{text:'1–3 years'},{text:'Above 3 years'}]},
     {q:'How many travel leads do you need per month?',options:[{text:'50 leads'},{text:'100 leads'}]},
     {q:'What type of travel business do you represent?',options:[{text:'Travel Agency'},{text:'Freelance Travel Consultant'},{text:'Tour Operator'}]},
-    {q:'Which international destinations does your business currently offer?',options:[{text:'Asia'},{text:'All International Destinations'}]},
+    {q:'Which international destinations does your business currently offer?',options:[{text:'Asia'},{text:'Middle East'},{text:'Europe'},{text:'Domestic'},{text:'All International Destinations'}]},
     {q:'What type of B2B support are you looking for from {agency}?',options:[{text:'Holiday Package Support'},{text:'International Hotel & Flight Rates'},{text:'Visa Assistance'},{text:'Customized Tour Packages'},{text:'Complete B2B Travel Solutions'}]},
     {q:'When are you planning to start working with us?',options:[{text:'Immediately',priority:'high'},{text:'Within 15 Days',priority:'high'},{text:'Within 1 Month',priority:'medium'},{text:'Just Exploring',priority:'nurture'}]},
   ],

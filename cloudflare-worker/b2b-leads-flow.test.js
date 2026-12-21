@@ -114,6 +114,16 @@ describe('pure', ()=>{
     assert.deepEqual(q3.rows.map(r=>r.title), ['50 leads','100 leads']);
     const q4=b2bPrompt({step:'q3'},cfg);
     assert.equal(q4.list, true, '"Freelance Travel Consultant" is longer than a button title');
+    const q5=b2bPrompt({step:'q4'},cfg);
+    assert.equal(q5.text, '*5/7.* Which international destinations does your business currently offer?');
+    assert.equal(q5.list, true, 'five options go as a WhatsApp list');
+    assert.deepEqual(q5.rows.slice(0,4).map(r=>r.title), ['Asia','Middle East','Europe','Domestic']);
+    assert.ok(q5.rows[4].title.length<=24);
+    assert.deepEqual(cfg.questions[4].options.map(o=>o.text), ['Asia','Middle East','Europe','Domestic','All International Destinations']);
+    assert.equal(b2bMatchOption(cfg.questions[4].options,'middle east'), 1);
+    assert.equal(b2bMatchOption(cfg.questions[4].options,'Europe'), 2);
+    assert.equal(b2bMatchOption(cfg.questions[4].options,'domestic'), 3);
+    assert.equal(b2bMatchOption(cfg.questions[4].options,'all international destinations'), 4);
     const q6=b2bPrompt({step:'q5'},cfg,{agency:'Tripeeto International'});
     assert.match(q6.text, /from Tripeeto International\?$/);
     assert.ok(q6.rows.every(r=>r.title.length<=24));
