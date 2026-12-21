@@ -18,6 +18,9 @@
     {key:'scallops', name:'Scallops — Enquiries & Quotations', page:'scallops.html', tag:'Telecallers + Quotation team',
      desc:'For destination and tour operators: telecallers capture each call step by step (customer, B2B/B2C, what to share or a quotation) and quotation requests go straight to the Quotation Team, who update pending, in progress, sent and booked. Travel Agency modules and the Inbox are inside it.',
      prev:'scallops'},
+    {key:'kmc', name:'KMC — Treks, Batches & Payments', page:'kmc.html', tag:'Adventure club · Trip accounts',
+     desc:'Built for Kerala Mountaineering Club: the 11-stage enquiry pipeline with bilingual drips, trips with departure batches, passenger instalments (Advance → Final), expenses, A4 receipts and reports — with the Travel Inbox, Campaigns, Drip Builder and Travel Agency modules inside it.',
+     prev:'kmc'},
   ];
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const CSS=`
@@ -60,6 +63,17 @@
 .lvsk-pv.scallops .k i:nth-child(1){background:#DCE9FB}.lvsk-pv.scallops .k i:nth-child(2){background:#E3EEFF}.lvsk-pv.scallops .k i:nth-child(3){background:#DDF5E6}.lvsk-pv.scallops .k i:nth-child(4){background:#FDEBD8}
 .lvsk-pv.scallops .r{height:7px;border-radius:3px;background:#fff;border:1px solid #E3EAF2}
 .lvsk-pv.scallops .d{flex:1;border-radius:5px;background:#fff;border:1px solid #E3EAF2;border-top:5px solid #0B3A6E}
+.lvsk-pv.kmc{flex-direction:column}
+.lvsk-pv.kmc .t{height:16px;background:linear-gradient(90deg,#14352B,#1F5B47);border-bottom:3px solid #E8A33D}
+.lvsk-pv.kmc .w{flex:1;display:flex}
+.lvsk-pv.kmc .s{width:24%;background:#14352B;padding:6px 5px;display:flex;flex-direction:column;gap:4px}
+.lvsk-pv.kmc .s i{height:6px;border-radius:3px;background:rgba(255,255,255,.18)}
+.lvsk-pv.kmc .s i:nth-child(2){background:#E8A33D}
+.lvsk-pv.kmc .m{flex:1;padding:6px;display:flex;flex-direction:column;gap:4px}
+.lvsk-pv.kmc .k{display:flex;gap:4px}.lvsk-pv.kmc .k i{flex:1;height:16px;border-radius:4px;background:#fff;border:1px solid #E3EAF2}
+.lvsk-pv.kmc .k i:first-child{background:#1F5B47;border:0}
+.lvsk-pv.kmc .p{flex:1;display:flex;gap:3px}.lvsk-pv.kmc .p i{flex:1;border-radius:4px;background:#fff;border:1px solid #E3EAF2;border-top:4px solid #E8A33D}
+.lvsk-pv.kmc .p i:nth-child(2){border-top-color:#1F5B47}.lvsk-pv.kmc .p i:nth-child(3){border-top-color:#6B8F71}
 .lvsk-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:16px;flex-wrap:wrap}
 .lvsk-note{font-size:12px;color:#5B7089;flex:1;min-width:200px}
 .lvsk-btn{border:1px solid #D5DFEA;background:#fff;border-radius:10px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer;color:#0B2540}
@@ -70,6 +84,7 @@ body.dark .lvsk,html.dark .lvsk{background:#16212e;color:#E6EDF5}
 body.dark .lvsk-card,html.dark .lvsk-card{background:#1c2938;border-color:#2b3b4e}
 body.dark .lvsk-btn,html.dark .lvsk-btn{background:#1c2938;color:#E6EDF5;border-color:#2b3b4e}`;
   function prev(kind){
+    if(kind==='kmc') return '<div class="lvsk-pv kmc"><div class="t"></div><div class="w"><div class="s"><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="m"><div class="k"><i></i><i></i><i></i><i></i></div><div class="p"><i></i><i></i><i></i><i></i></div></div></div></div>';
     if(kind==='scallops') return '<div class="lvsk-pv scallops"><div class="t"></div><div class="w"><div class="s"><i></i><i></i><i></i><i></i><i></i></div><div class="m"><div class="k"><i></i><i></i><i></i><i></i></div><div class="r"></div><div class="r"></div><div class="d"></div></div></div></div>';
     return kind==='crm'
       ? '<div class="lvsk-pv crm"><div class="s"><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="m"><div class="k"><i></i><i></i><i></i></div><div class="r"></div><div class="r"></div><div class="r"></div><div class="r"></div></div></div>'

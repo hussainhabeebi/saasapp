@@ -1,0 +1,225 @@
+// KMC (frontend/kmc.html + kmc.js): Kerala Mountaineering Club's dashboard skin (custom_dashboard
+// 'kmc'). NocoDB and the session are mocked; /kmc/* runs the real Worker module
+// (cloudflare-worker/kmc-trips.js) on in-memory SQLite, so the screens exercise the real rules.
+import { test, expect } from '@playwright/test';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { sqliteD1 } from '../../cloudflare-worker/umrah-test-env.js';
+import { handleKmc } from '../../cloudflare-worker/kmc-trips.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const pageUrl = 'file://' + path.resolve(__dirname, '../kmc.html');
+const WORKER = 'https://leadvyne-api-proxy.leadvyne.workers.dev';
+const OWNER = 'owner@kmc.example', ACC = 'acc@kmc.example', COORD = 'coord@kmc.example';
+const now = new Date().toISOString();
+const today = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+
+function client(extra = {}) {
+  return { Id: 9, client_name: 'Kerala Mountaineering Club', industry: 'travel', ta_enabled: 'Yes', authentik_email: OWNER,
+    team_emails: `${ACC},${COORD}`, team_names: JSON.stringify({ [ACC]: 'Asha Accounts', [COORD]: 'Cyril Coord' }),
+    team_permissions: '{}', custom_dashboard: 'kmc', flow_json: '{}', ...extra };
+}
+const LEADS = () => [
+  { Id: 31, Name: 'Nikhil Varma', Phone: '919847000031', Owner: ACC, Date: now, Stage: 'new', Destination: 'Hampta Pass' },
+  { Id: 32, Name: 'Meera Nair', Phone: '919847000032', Owner: ACC, Date: now, Stage: 'new', TravelStatus: 'quote_sent', TravelStatusAt: now },
+  { Id: 33, Name: 'Old Customer', Phone: '919847000033', Owner: '', Date: now, Stage: 'won', TravelStatus: 'booking_closed' },
+];
+
+async function boot(page, { me = OWNER, clientExtra = {}, hash = '', db } = {}) {
+  const env = { DB: db || sqliteD1() };
+  const clientState = client(clientExtra);
+  const leads = LEADS();
+  const calls = [];
+  const deps = {
+    requireSession: async req => ({ cid: '9', email: (req.headers.get('Authorization') || '').slice(7) }),
+    getClient: async () => clientState,
+    json: (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'Content-Type': 'application/json' } }),
+  };
+  await page.addInitScript(({ me }) => { localStorage.setItem('lv_session', me); localStorage.setItem('lv_me_email', me); window.print = () => { window.__printed = (window.__printed || 0) + 1; }; }, { me });
+  await page.route('**/*', async route => {
+    const req = route.request(); const url = req.url(); const m = req.method();
+    if (url.startsWith('file://')) return route.continue();
+    if (!url.startsWith(WORKER)) return route.abort();
+    const p = url.slice(WORKER.length);
+    let body = null; try { body = req.postData() ? JSON.parse(req.postData()) : null; } catch (e) {}
+    calls.push({ m, p, body });
+    if (p.startsWith('/kmc/')) {
+      const res = await handleKmc(new Request(url, { method: m, headers: { Authorization: req.headers()['authorization'] || '', 'Content-Type': 'application/json' }, body: m === 'POST' ? req.postData() : undefined }), env, deps);
+      return route.fulfill({ status: res.status, contentType: 'application/json', body: await res.text() });
+    }
+    if (p === '/session/me') return route.fulfill({ json: { client_id: '9', client: clientState, email: me } });
+    if (p.startsWith('/nocodb/api/v2/meta/tables/')) return route.fulfill({ json: { columns: ['Id', 'Name', 'Phone', 'Owner', 'Date', 'Stage', 'Destination', 'TravelStatus', 'TravelStatusAt', 'TravelStatusBy', 'TravelFollowUpAt', 'TravelLostReason', 'TravelStatusLog'].map(title => ({ title })) } });
+    if (/\/nocodb\/api\/v2\/tables\/mxl33bg4wi70fqj\/records/.test(p) && m === 'PATCH') { Object.assign(clientState, body); return route.fulfill({ json: [{ Id: 9 }] }); }
+    if (/\/nocodb\/api\/v2\/tables\/[^/]+\/records/.test(p)) {
+      if (m === 'PATCH') { const rows = Array.isArray(body) ? body : [body]; rows.forEach(r => Object.assign(leads.find(l => l.Id === r.Id) || {}, r)); return route.fulfill({ json: rows.map(r => ({ Id: r.Id })) }); }
+      return route.fulfill({ json: { list: leads, pageInfo: { isLastPage: true } } });
+    }
+    return route.fulfill({ json: {} });
+  });
+  await page.goto(pageUrl + (hash ? '#' + hash : ''));
+  await expect(page.locator('#app')).toBeVisible();
+  return { calls, leads, clientState, env };
+}
+async function fill(page, k, v) {
+  const el = page.locator(`.modal [data-k="${k}"]`);
+  const tag = await el.evaluate(e => e.tagName);
+  if (tag === 'SELECT') await el.selectOption(String(v)); else await el.fill(String(v));
+}
+const save = page => page.locator('.modal [data-save]').click();
+
+test('owner: trip → two batches → passengers → instalments → receipt; dashboard totals', async ({ page }) => {
+  let answer = true;
+  page.on('dialog', d => answer ? d.accept() : d.dismiss());
+  const { calls } = await boot(page, { hash: 'trips' });
+  await expect(page.locator('#page-trips h1')).toHaveText('Trips & Departure Batches');
+  // Modules inside the page.
+  for (const lbl of ['Travel Inbox', 'Campaigns', 'Drip Builder', 'Message Library', 'Quotes & Itineraries', 'Trips & Bookings', 'Passenger Ledger', 'Expense Register'])
+    await expect(page.locator('#sideNav')).toContainText(lbl);
+
+  await page.locator('[data-act="newTrip"]').first().click();
+  await fill(page, 'name', 'Hampta Pass Trek'); await save(page);
+  // A new trip opens the first batch form.
+  await fill(page, 'code', 'hmp-may-01'); await fill(page, 'depart_date', '2027-05-10'); await fill(page, 'coordinator', COORD); await save(page);
+  await page.locator('[data-act="newDep"]').click();
+  await fill(page, 'code', 'HMP-JUN-01'); await fill(page, 'depart_date', '2027-06-07'); await save(page);
+  await expect(page.locator('#page-trips tbody tr')).toHaveCount(2);
+  await expect(page.locator('#page-trips')).toContainText('HMP-MAY-01');
+
+  await page.locator('#sideNav [data-page="ledger"]').click();
+  for (const [dep, name, cost] of [['HMP-MAY-01', 'Anu Joseph', 20000], ['HMP-MAY-01', 'Biju Thomas', 20000], ['HMP-JUN-01', 'Chitra K', 18000]]) {
+    answer = false;   // "Record the advance now?" — not now
+    await page.locator('#page-ledger [data-act="newPax"]').click();
+    const opt = page.locator('.modal [data-k="departure_id"] option', { hasText: dep });
+    await page.locator('.modal [data-k="departure_id"]').selectOption(await opt.getAttribute('value'));
+    await fill(page, 'name', name); await fill(page, 'phone', '9847012345'); await fill(page, 'package_cost', cost);
+    const asked = page.waitForEvent('dialog'); await save(page); await asked;
+    await expect(page.locator('.modal')).toHaveCount(0);
+  }
+  answer = true;
+  await expect(page.locator('#page-ledger tbody tr')).toHaveCount(3);
+  await expect(page.locator('#page-ledger tbody tr').first()).toContainText('Not Paid');
+
+  // Advance recorded but not verified: does not count yet.
+  await page.locator('#page-ledger tr', { hasText: 'Anu Joseph' }).locator('[data-act="newPay"]').click();
+  await fill(page, 'amount', 5000); await fill(page, 'reference', 'UTR111'); await save(page);
+  await expect(page.locator('#page-ledger tr', { hasText: 'Anu Joseph' })).toContainText('to verify');
+  await expect(page.locator('#page-ledger tr', { hasText: 'Anu Joseph' })).toContainText('Not Paid');
+  // Verify from the payments page → receipt number; receipt prints.
+  await page.locator('#btnVerifyQ').click();
+  await expect(page.locator('#page-payments')).toContainText('Awaiting verification');
+  await page.locator('#page-payments [data-act="verify"]').click();
+  await expect(page.locator('#page-payments')).toContainText('No payments match');   // the queue is empty now
+  await page.locator('#pyS').selectOption('');
+  await expect(page.locator('#page-payments')).toContainText('KMC-R-00001');
+  await page.locator('#page-payments [data-act="receipt"]').first().click();
+  await expect(page.locator('#printArea')).toContainText('PAYMENT RECEIPT');
+  await expect(page.locator('#printArea')).toContainText('Anu Joseph');
+  await expect(page.locator('#printArea')).toContainText('₹15,000');            // balance after this payment
+  expect(await page.evaluate(() => window.__printed)).toBe(1);
+
+  // 1st instalment, verified straight away; duplicate reference refused.
+  await page.locator('#sideNav [data-page="ledger"]').click();
+  await page.locator('#page-ledger tr', { hasText: 'Anu Joseph' }).locator('[data-act="newPay"]').click();
+  await expect(page.locator('.modal [data-k="instalment"]')).toHaveValue('i1');
+  await fill(page, 'amount', 7000); await fill(page, 'reference', 'utr-111'); await page.locator('.modal [data-k="verify"]').check(); await save(page);
+  await expect(page.locator('.modal [data-err]')).toContainText('already recorded');
+  await fill(page, 'reference', 'UTR222'); await save(page);
+  await expect(page.locator('#page-ledger tr', { hasText: 'Anu Joseph' })).toContainText('Part Paid');
+  await expect(page.locator('#page-ledger tr', { hasText: 'Anu Joseph' })).toContainText('₹8,000');
+
+  // Expense on the May batch, then the dashboard and departure-wise report.
+  await page.locator('#sideNav [data-page="expenses"]').click();
+  await page.locator('#page-expenses [data-act="newExp"]').click();
+  await page.locator('.modal [data-k="departure_id"]').selectOption(await page.locator('.modal [data-k="departure_id"] option', { hasText: 'HMP-MAY-01' }).getAttribute('value'));
+  await fill(page, 'amount', 4000); await fill(page, 'vendor', 'Tempo traveller'); await save(page);
+  await page.locator('#sideNav [data-page="reports"]').click();
+  const may = page.locator('#page-reports tbody tr', { hasText: 'HMP-MAY-01' });
+  await expect(may).toContainText('₹40,000'); await expect(may).toContainText('₹12,000'); await expect(may).toContainText('₹28,000'); await expect(may).toContainText('₹8,000');
+  await expect(page.locator('#page-reports tbody tr', { hasText: 'TOTAL' })).toContainText('₹58,000');
+  const dl = page.waitForEvent('download'); await page.locator('#rpX').click(); expect((await dl).suggestedFilename()).toMatch(/KMC Departure-wise summary .*\.xlsx$/);
+  await page.locator('#sideNav [data-page="dashboard"]').click();
+  await expect(page.locator('#page-dashboard')).toContainText('Net collection');
+  await expect(page.locator('#page-dashboard .kpi', { hasText: 'Amount received' })).toContainText('₹12,000');
+  expect(calls.some(c => c.p === '/kmc/payments/verify')).toBe(true);
+});
+
+test('pipeline: KMC stages, install on the account, follow-up date, lost reason', async ({ page }) => {
+  const { leads, clientState } = await boot(page, { hash: 'pipeline' });
+  await expect(page.locator('#page-pipeline .col-h').first()).toContainText('New Enquiry');
+  await expect(page.locator('#page-pipeline .col')).toHaveCount(11);
+  await expect(page.locator('[data-col="quote_sent"]')).toContainText('Meera Nair');
+
+  page.once('dialog', d => d.accept());
+  await page.locator('#page-pipeline [data-act="installStages"]').click();
+  await expect.poll(() => JSON.parse(clientState.flow_json).travelStages?.map(s => s.key).slice(0, 3)).toEqual(['new', 'not_reachable', 'c_qualified']);
+  await expect(page.locator('#page-pipeline .notice')).toHaveCount(0);
+
+  await page.locator('[data-stage="31"]').selectOption('follow_up_pending');
+  await fill(page, 'd', '2027-01-05'); await save(page);
+  await expect.poll(() => leads[0].TravelStatus).toBe('follow_up_pending');
+  expect(leads[0].TravelFollowUpAt).toBe('2027-01-05');
+  expect(JSON.parse(leads[0].TravelStatusLog)[0]).toMatchObject({ from: 'new', to: 'follow_up_pending' });
+
+  await page.locator('[data-stage="32"]').selectOption('lost');
+  await fill(page, 'r', 'Price too high'); await save(page);
+  await expect.poll(() => leads[1].Stage).toBe('lost');
+  expect(leads[1].TravelLostReason).toBe('Price too high');
+});
+
+test('pipeline: closing a booking without an advance asks first', async ({ page }) => {
+  await boot(page, { hash: 'pipeline' });
+  await page.locator('[data-stage="31"]').selectOption('booking_closed');
+  await expect(page.locator('.modal h3')).toHaveText('Advance not recorded yet');
+  await expect(page.locator('.modal')).toContainText('not added as a passenger');
+  await page.locator('.modal [data-book]').click();
+  await expect(page.locator('.toast')).toContainText('Create a trip and a departure batch first');
+});
+
+test('coordinator: only their batch, no money, no payments / reports pages', async ({ page }) => {
+  const db = sqliteD1();
+  const env = { DB: db };
+  const deps = { requireSession: async req => ({ cid: '9', email: (req.headers.get('Authorization') || '').slice(7) }), getClient: async () => client(), json: (d, s = 200) => new Response(JSON.stringify(d), { status: s }) };
+  const call = (who, p, b) => handleKmc(new Request(WORKER + p, { method: 'POST', headers: { Authorization: 'Bearer ' + who }, body: JSON.stringify(b) }), env, deps).then(r => r.json());
+  const t = await call(OWNER, '/kmc/trips', { name: 'Chembra Peak' });
+  const d1 = await call(OWNER, '/kmc/departures', { trip_id: t.id, code: 'CHB-01', depart_date: '2027-02-01', coordinator: COORD });
+  const d2 = await call(OWNER, '/kmc/departures', { trip_id: t.id, code: 'CHB-02', depart_date: '2027-03-01' });
+  await call(OWNER, '/kmc/passengers', { departure_id: d1.id, name: 'Dev P', package_cost: 3000 });
+  await call(OWNER, '/kmc/passengers', { departure_id: d2.id, name: 'Elsa M', package_cost: 3000 });
+  await boot(page, { me: COORD, db, hash: 'ledger' });
+  await expect(page.locator('#meRole')).toHaveText('Coordinator');
+  await expect(page.locator('#page-ledger tbody tr')).toHaveCount(1);
+  await expect(page.locator('#page-ledger')).toContainText('Dev P');
+  await expect(page.locator('#page-ledger')).not.toContainText('Package cost');
+  for (const p of ['payments', 'expenses', 'reports', 'settings']) await expect(page.locator(`#sideNav [data-page="${p}"]`)).toHaveCount(0);
+  await expect(page.locator('#page-ledger [data-act="newPax"]')).toHaveCount(0);
+});
+
+test('message library and settings (instalment labels, roles)', async ({ page }) => {
+  page.on('dialog', d => d.accept());
+  const { env } = await boot(page, { hash: 'library' });
+  await expect(page.locator('#page-library .lib-st')).toHaveCount(11);
+  await page.locator('#libQ').fill('balance');
+  await expect(page.locator('#page-library .lib-st[open]').first()).toContainText('Balance Payment Pending');
+  await page.locator('#sideNav [data-page="settings"]').click();
+  await page.locator('[data-ik="advance"]').fill('Booking amount');
+  await page.locator('#insSave').click();
+  await expect(page.locator('.toast').last()).toContainText('Instalments saved');
+  await page.locator(`[data-role="${ACC}"]`).selectOption('accounts');
+  await page.locator('#roleSave').click();
+  await expect(page.locator('.toast').last()).toContainText('Roles saved');
+  const row = await env.DB.prepare('SELECT json FROM kmc_settings WHERE client_id=9').first();
+  const s = JSON.parse(row.json);
+  expect(s.instalments[0].label).toBe('Booking amount'); expect(s.roles[ACC]).toBe('accounts');
+});
+
+test('another skin → back to the dashboard', async ({ page }) => {
+  await page.addInitScript(() => { localStorage.setItem('lv_session', 't'); localStorage.setItem('lv_me_email', 'owner@kmc.example'); });
+  await page.route('**/*', route => {
+    const url = route.request().url();
+    if (url.startsWith('file://')) return url.includes('dashboard.html') ? route.fulfill({ body: '<html><body>dash</body></html>', contentType: 'text/html' }) : route.continue();
+    if (url.endsWith('/session/me')) return route.fulfill({ json: { client_id: '9', client: client({ custom_dashboard: '' }), email: OWNER } });
+    return route.fulfill({ json: {} });
+  });
+  await page.goto(pageUrl);
+  await expect(page).toHaveURL(/dashboard\.html$/);
+});

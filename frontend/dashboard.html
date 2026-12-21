@@ -7256,7 +7256,7 @@ function taMergeLocal(){const loc=taLoadLocal();if(loc.ta_enabled&&!clientRecord
 
 // Leadvyne Admin → Edit client → "Custom dashboard": this client works in a separate page.
 // ?classic=1 (its menu's "Full dashboard" link) stays here.
-const CUSTOM_DASHBOARDS={'flight-crm':'flight-crm.html','scallops':'scallops.html'};
+const CUSTOM_DASHBOARDS={'flight-crm':'flight-crm.html','scallops':'scallops.html','kmc':'kmc.html'};
 function customDashboardUrl(){
   const page=CUSTOM_DASHBOARDS[String(clientRecord?.custom_dashboard||'').trim()];
   if(!page||new URLSearchParams(location.search).get('classic')==='1') return '';
@@ -28086,7 +28086,7 @@ async function deleteHospBooking(id){
    not a behavior change. See chats.js's own header comment for what it depends on from this
    file. ── */
 </script>
-<script src="dashboard-skins.js?v=2" defer></script>
+<script src="dashboard-skins.js?v=3" defer></script>
 <script src="chats.js?v=8"></script>
 <script src="hospitality-pro.js?v=1"></script>
 <script src="hospitality-import.js?v=1"></script>
