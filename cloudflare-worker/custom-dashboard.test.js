@@ -101,6 +101,9 @@ test('the account owner / an admin picks the dashboard skin from the app; staff 
     // Scallops (scallops.html): the enquiry & quotation skin for destination / tour operators.
     assert.equal((await call('/dashboard-skin', {method:'POST', token:await as('mgr@x.com'), body:{skin:'scallops'}})).status, 200);
     assert.equal((await call('/session/me', {token:await as('staff@x.com')})).data.client.custom_dashboard, 'scallops');
+    // KMC (kmc.html): Kerala Mountaineering Club — pipeline, trip accounts, travel inbox, campaigns, drips.
+    assert.equal((await call('/dashboard-skin', {method:'POST', token:await as('mgr@x.com'), body:{skin:'kmc'}})).status, 200);
+    assert.equal((await call('/session/me', {token:await as('staff@x.com')})).data.client.custom_dashboard, 'kmc');
     assert.equal((await call('/dashboard-skin', {method:'POST', token:await as('mgr@x.com'), body:{skin:''}})).status, 200);
     const row=db.prepare(`SELECT custom_dashboard, updated_by FROM client_dashboards WHERE client_id=205`).get();
     assert.equal(row.custom_dashboard, ''); assert.equal(row.updated_by, 'mgr@x.com');

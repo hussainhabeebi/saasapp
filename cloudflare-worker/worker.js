@@ -94,6 +94,7 @@ import {plPark,plParkMessage,plDrain,plPendingCount,plPeek} from './pending-lead
 import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLatest} from './nc-read-copy.js';
 import {travelSearch} from './travel-search.js';
 import {handleTravelAccounts,tfRunDaily,tfSetupBooks,tfInvoicePublic} from './travel-accounts-routes.js';
+import {handleKmc} from './kmc-trips.js';
 import {WA_WINDOW_MS,waInvoiceParams,waInvoiceText,waInvoiceMessage,waInvoiceTemplateState,waInvoiceTemplateNote} from './wa-invoice-template.js';
 import {handleTripFile} from './trip-file.js';
 import {tfChatScan,TF_CHAT_AI_PROMPT} from './travel-accounts-chat.js';
@@ -2269,7 +2270,7 @@ export function safeClient(rec){
 // refused by NocoDB, and the choice was then silently lost. A client with no D1 row keeps any
 // value the old NocoDB column still has.
 const CLIENT_DASHBOARDS_DDL=`CREATE TABLE IF NOT EXISTS client_dashboards (client_id INTEGER PRIMARY KEY, custom_dashboard TEXT NOT NULL DEFAULT '', updated_at TEXT, updated_by TEXT)`;
-const CUSTOM_DASHBOARD_VALUES=new Set(['', 'flight-crm', 'scallops']);
+const CUSTOM_DASHBOARD_VALUES=new Set(['', 'flight-crm', 'scallops', 'kmc']);
 const _clientDashboardsReady=new WeakMap();
 function ensureClientDashboards(env){
   const p=onceForKey(_clientDashboardsReady, env.DB, ()=>env.DB.prepare(CLIENT_DASHBOARDS_DDL).run().catch(e=>{ _clientDashboardsReady.delete(env.DB); throw e; }));
@@ -2293,7 +2294,7 @@ async function safeClientWithDashboard(env, rec){
   }
   return out;
 }
-// POST /admin/custom-dashboard {client_id, custom_dashboard: '' | 'flight-crm' | 'scallops'}
+// POST /admin/custom-dashboard {client_id, custom_dashboard: '' | 'flight-crm' | 'scallops' | 'kmc'}
 async function handleAdminCustomDashboardSet(request, env){
   if(!await requireAdminSession(request, env)) return json({error:'Invalid or expired admin session'}, 401);
   const {client_id, custom_dashboard}=await request.json().catch(()=>({}));
@@ -2307,7 +2308,7 @@ async function handleAdminCustomDashboardSet(request, env){
   await kvDelClient(env, cid).catch(()=>{});
   return json({ok:true, client_id:cid, custom_dashboard:val});
 }
-// POST /dashboard-skin {skin: '' | 'flight-crm' | 'scallops'} — the account owner / admin / general manager picks
+// POST /dashboard-skin {skin: '' | 'flight-crm' | 'scallops' | 'kmc'} — the account owner / admin / general manager picks
 // the account's dashboard skin from the app itself (dashboard.html profile menu, Flight CRM settings).
 // Same D1 row as Leadvyne Admin's "Custom dashboard"; everyone on the account opens that skin.
 async function handleDashboardSkinSet(request, env){
@@ -59520,6 +59521,10 @@ export default {
         res=await handleTravelAccounts(request, env, {requireSession, getClient:getClientByIdD1First, json, nccLatest, waSend:uoWaSend, aiExtract:tfChatAiExtract, ...TF_INVOICE_WA_DEPS,
           // Finance setup's currency becomes the account's (CRM deal currency, so Umrah and quotes follow).
           setClientFields:async(e,cid,fields)=>{ await ensureClientColumns(e,Object.keys(fields)); await patchClientFields(e,cid,fields); }});
+      }
+      else if(url.pathname.startsWith('/kmc/')){
+        // 🏔️ KMC skin → Trip Accounts: batches, passengers, instalments, expenses, receipts (kmc-trips.js).
+        res=await handleKmc(request, env, {requireSession, getClient:getClientByIdD1First, json});
       }
       else if(url.pathname.startsWith('/trip-file/')){
         // 🧳 Travel Agency → Trips → Trip file: services timeline, vouchers, guest link (trip-file.js).
