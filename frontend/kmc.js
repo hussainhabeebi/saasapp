@@ -194,7 +194,19 @@ function wireFilters(root,rerender){
 }
 
 /* ═════════ Boot ═════════ */
+// Phones: the bottom bar's real height (safe area included) for the embedded modules' bottom edge,
+// and kb-open while the on-screen keyboard is up (the viewport shrinks well below its tallest).
+function watchMobileChrome(){
+  const bn=$('bottomNav'), root=document.documentElement;
+  const setH=()=>{ if(bn&&bn.offsetHeight) root.style.setProperty('--bn-h',bn.offsetHeight+'px'); };
+  if(bn&&window.ResizeObserver) new ResizeObserver(setH).observe(bn);
+  setH();
+  const vv=window.visualViewport; let tallest=0;
+  const kb=()=>{ const h=vv?vv.height:innerHeight; tallest=Math.max(tallest,h); document.body.classList.toggle('kb-open',h<tallest*0.75); };
+  (vv||window).addEventListener('resize',kb); addEventListener('orientationchange',()=>{ tallest=0; setTimeout(kb,300); }); kb();
+}
 async function boot(){
+  watchMobileChrome();
   if(!sessionToken){ location.replace('dashboard.html'); return; }
   let me;
   try{

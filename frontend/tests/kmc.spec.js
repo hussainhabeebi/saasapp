@@ -306,3 +306,27 @@ test('pipeline: an admin deletes a contact; others see no delete button', async 
   await expect(page.locator('.drawer')).toBeVisible();
   await expect(page.locator('.drawer [data-dellead]')).toHaveCount(0);
 });
+
+test('phone: the embedded Inbox ends above the bottom bar (chat box visible); the bar steps aside for the keyboard', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await boot(page);
+  // Registered after boot's catch-all, so it wins: a stand-in Inbox with its chat box at the bottom.
+  await page.route('**/chats.html*', r => r.fulfill({ contentType: 'text/html', body: '<html><body style="margin:0;height:100vh;display:flex;flex-direction:column"><div style="flex:1"></div><textarea id="composer" style="height:44px">x</textarea></body></html>' }));
+  await page.locator('#bottomNav [data-page="inbox"]').click();
+  const frame = page.locator('#frames iframe.on');
+  await expect(frame).toBeVisible();
+  const f = await frame.boundingBox(), bar = await page.locator('#bottomNav').boundingBox();
+  expect(f.y + f.height).toBeLessThanOrEqual(bar.y + 1);
+  // The composer inside the frame is fully above the bar.
+  const c = await page.frameLocator('#frames iframe.on').locator('#composer').boundingBox();
+  expect(c.y + c.height).toBeLessThanOrEqual(bar.y + 1);
+  // Keyboard up (viewport much shorter): the bar hides and the frame takes the full height.
+  await page.setViewportSize({ width: 390, height: 480 });
+  await expect(page.locator('body')).toHaveClass(/kb-open/);
+  await expect(page.locator('#bottomNav')).toBeHidden();
+  const f2 = await frame.boundingBox();
+  expect(Math.round(f2.y + f2.height)).toBe(480);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('body')).not.toHaveClass(/kb-open/);
+  await expect(page.locator('#bottomNav')).toBeVisible();
+});
