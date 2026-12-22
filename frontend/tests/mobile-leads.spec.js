@@ -55,7 +55,7 @@ test('Home shows the Weekly Arena and Staff Performance; the leads load without 
   await expect(page.locator('#homeArena .csa-row').first()).toContainText('Riya');
   await expect(page.locator('#homeStaffPerf .sp-tbl tbody tr').first()).toContainText('Riya');
   await expect(page.locator('#homeStaffPerf .section-title')).toContainText('Staff Performance');
-  const full = urls.find((u) => u.searchParams.get('limit') === '2000');
+  const full = urls.find((u) => u.searchParams.get('limit') === '1000');
   expect(full.searchParams.get('fields')).toBe('Id,Name,Phone,Owner,Stage,Date,CallLog');
   // The refreshed session token is kept, like the dashboard does.
   expect(await page.evaluate(() => localStorage.getItem('lv_session'))).toBe('fresh');
@@ -123,4 +123,42 @@ test('Prime attention: a staff member only sees their own leads in it', async ({
   await expect(page.locator('#attnNew')).toHaveText('1');
   await expect(page.locator('#attnUnans')).toHaveText('0');
   await expect(page.locator('#attn .lead .nm')).toHaveText(['Arjun']);
+});
+
+test('Leads tab: every page of leads is loaded, in the dashboard order; spam hidden, undated leads by when they were made', async ({ page }) => {
+  await open(page);
+  const N = 1300;
+  const all = Array.from({ length: N }, (_, i) => ({ Id: 1000 + i, ClientId: '48', Name: 'Lead ' + i, Phone: '9190000' + (10000 + i), Owner: '', Stage: 'new', Date: iso((i + 10) * 3600e3), CallLog: '' }));
+  // The server sorts leads without a Date first: an old one must not sit on top of today's.
+  all.unshift({ Id: 1, ClientId: '48', Name: '', Phone: '919800000001', Stage: 'new', Date: null, CreatedAt: iso(900 * 86400e3), CallLog: '' });
+  all.push({ Id: 2, ClientId: '48', Name: 'Called today', Phone: '919811111111', Stage: 'new', Date: iso(60e3), CallLog: JSON.stringify([call('riya@x.test', 'Answered', 30e3)]) });
+  all.push({ Id: 3, ClientId: '48', Name: 'Junk', Phone: '919822222222', Stage: 'new', HandoverOutcome: 'Spam', Date: iso(60e3), CallLog: '' });
+  await page.route(/\/nocodb\/api\/v2\/tables\/[^/]+\/records/, (route) => {
+    const q = new URL(route.request().url()).searchParams, off = Number(q.get('offset') || 0), lim = Math.min(Number(q.get('limit')), 1000);
+    return route.fulfill({ json: { list: all.slice(off, off + lim), pageInfo: { totalRows: all.length, isLastPage: off + lim >= all.length } } });
+  });
+  await page.reload();
+  await page.locator('#nav [data-tab="leads"]').click();
+  await expect(page.locator('#leadList .lead .nm').first()).toHaveText('Lead 0');
+  await expect(page.locator('#leadList .more-btn')).toHaveText(`Show more (${N + 2 - 60})`);
+  const order = await page.evaluate(() => sortLeads(allLeads.filter(notSpam)).map((l) => l.Id));
+  expect(order.slice(-2)).toEqual([1, 2]);
+  expect(order).not.toContain(3);
+});
+
+test('More lists only the pages this account has, and this teammate may open', async ({ page }) => {
+  await open(page, { email: 'riya@x.test' });
+  await page.locator('#nav [data-tab="more"]').click();
+  const more = page.locator('#moreList');
+  await expect(more.locator('.item', { hasText: 'Reports' })).toBeVisible();
+  await expect(more.locator('.item', { hasText: 'Hospitality' })).toHaveCount(0);
+  await page.evaluate(() => {
+    clientRecord.hospitality_enabled = 'Yes';
+    clientRecord.team_permissions = JSON.stringify({ 'riya@x.test': { modules: ['chats', 'hospitality'] } });
+    renderMore();
+  });
+  await expect(more.locator('.item', { hasText: 'Hospitality' })).toBeVisible();
+  await expect(more.locator('.item', { hasText: 'Reports' })).toHaveCount(0);
+  await expect(more.locator('.item', { hasText: 'Billing' })).toHaveCount(0);
+  await expect(more.locator('.item', { hasText: 'Deals' })).toBeVisible();
 });
