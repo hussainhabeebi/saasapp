@@ -179,7 +179,7 @@ window.KMC_LIBRARY=[
  {
   "sec": "4.7",
   "stage": "booking_closed",
-  "title": "Booking Closed",
+  "title": "Confirmed",
   "purpose": "Advance received; booking is confirmed. Stop sales drips.",
   "timing": "Immediately; optional welcome message on Day 1.",
   "drips": [

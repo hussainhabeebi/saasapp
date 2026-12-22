@@ -52,6 +52,7 @@ async function boot(page, { me = OWNER, clientExtra = {}, hash = '', db, leadPat
     if (p.startsWith('/nocodb/api/v2/meta/tables/')) return route.fulfill({ json: { columns: ['Id', 'Name', 'Phone', 'Owner', 'Date', 'Stage', 'Destination', 'TravelStatus', 'TravelStatusAt', 'TravelStatusBy', 'TravelFollowUpAt', 'TravelLostReason', 'TravelStatusLog'].map(title => ({ title })) } });
     if (/\/nocodb\/api\/v2\/tables\/mxl33bg4wi70fqj\/records/.test(p) && m === 'PATCH') { Object.assign(clientState, body); return route.fulfill({ json: [{ Id: 9 }] }); }
     if (/\/nocodb\/api\/v2\/tables\/[^/]+\/records/.test(p)) {
+      if (m === 'DELETE') { const i = leads.findIndex(l => l.Id === body.Id); if (i >= 0) leads.splice(i, 1); return route.fulfill({ json: { Id: body.Id } }); }
       if (m === 'PATCH') { const rows = Array.isArray(body) ? body : [body]; rows.forEach(r => Object.assign(leads.find(l => l.Id === r.Id) || {}, r)); return route.fulfill({ json: rows.map(r => ({ Id: r.Id })) }); }
       return route.fulfill({ json: { list: leads, pageInfo: { isLastPage: true } } });
     }
@@ -270,4 +271,38 @@ test('lead panel message cards: Send sits in its own row, equal columns, long te
     await page.unrouteAll({ behavior: 'ignoreErrors' });
     await page.goto('about:blank');
   }
+});
+
+test('pipeline: "Booking Closed" is now "Confirmed"; an account with the old name is asked to update', async ({ page }) => {
+  const old = JSON.stringify({ travelStages: [
+    'new', 'not_reachable', 'c_qualified', 'follow_up_pending', 'quote_sent', 'payment_pending', 'booking_closed', 'c_pax_details', 'c_balance_pending', 'c_repeat_referral', 'lost',
+  ].map(key => ({ key, label: key === 'booking_closed' ? 'Booking Closed' : '' })) });
+  const { clientState } = await boot(page, { hash: 'pipeline', clientExtra: { flow_json: old } });
+  await expect(page.locator('[data-col="booking_closed"] .col-h')).toContainText('Confirmed');
+  await expect(page.locator('#page-pipeline')).not.toContainText('Booking Closed');
+  // The saved names are out of date → the install prompt shows again and saves the new name.
+  page.once('dialog', d => d.accept());
+  await page.locator('#page-pipeline [data-act="installStages"]').click();
+  await expect.poll(() => JSON.parse(clientState.flow_json).travelStages.find(s => s.key === 'booking_closed')?.label).toBe('Confirmed');
+  await expect(page.locator('#page-pipeline .notice')).toHaveCount(0);
+});
+
+test('pipeline: an admin deletes a contact; others see no delete button', async ({ page }) => {
+  const db = sqliteD1();
+  const { leads, calls } = await boot(page, { hash: 'pipeline', db });
+  await page.locator('[data-lead="31"]').first().click();
+  await page.locator('.drawer [data-dellead]').click();
+  await expect(page.locator('.modal')).toContainText('Nikhil Varma');
+  await page.locator('.modal [data-yes]').click();
+  await expect(page.locator('.overlay')).toHaveCount(0);
+  expect(calls.some(c => c.m === 'DELETE' && c.body?.Id === 31)).toBe(true);
+  expect(leads.find(l => l.Id === 31)).toBeUndefined();
+  await expect(page.locator('#page-pipeline [data-lead="31"]')).toHaveCount(0);
+  await expect(page.locator('#page-pipeline [data-lead="32"]')).toHaveCount(1);
+
+  await page.unrouteAll({ behavior: 'ignoreErrors' }); await page.goto('about:blank');
+  await boot(page, { hash: 'pipeline', me: COORD, db });
+  await page.locator('#page-pipeline [data-lead="33"]').first().getByText('Old Customer').click();
+  await expect(page.locator('.drawer')).toBeVisible();
+  await expect(page.locator('.drawer [data-dellead]')).toHaveCount(0);
 });

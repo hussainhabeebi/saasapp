@@ -26,7 +26,7 @@ const KMC_STAGES=[
   {key:'follow_up_pending', label:'Follow-up Pending',                 icon:'⏰', grp:'amber', c:'#F59E0B', outcome:'open', when:'The customer has asked KMC to contact them later or at a specified time.'},
   {key:'quote_sent',        label:'Quotation Sent / Decision Pending', icon:'📤', grp:'blue',  c:'#7C3AED', outcome:'open', when:'Quotation, itinerary and price have been sent; customer is reviewing and deciding.'},
   {key:'payment_pending',   label:'Booking – Payment Pending',         icon:'💳', grp:'amber', c:'#EA580C', outcome:'open', when:'Customer has agreed in principle, but advance payment has not been received.'},
-  {key:'booking_closed',    label:'Booking Closed',                    icon:'🎉', grp:'green', c:'#16A34A', outcome:'won',  when:'Advance payment received and booking confirmed.'},
+  {key:'booking_closed',    label:'Confirmed',                         icon:'🎉', grp:'green', c:'#16A34A', outcome:'won',  when:'Advance payment received and booking confirmed.'},
   {key:'c_pax_details',     label:'Passenger Details Pending',         icon:'🪪', grp:'green', c:'#0D9488', outcome:'won',  when:'Booking confirmed; passenger information is incomplete.'},
   {key:'c_balance_pending', label:'Balance Payment Pending',           icon:'🧾', grp:'green', c:'#0F766E', outcome:'won',  when:'A balance amount remains unpaid and has an agreed due date.'},
   {key:'c_repeat_referral', label:'Repeat / Referral',                 icon:'🔁', grp:'green', c:'#65A30D', outcome:'won',  when:'Past customer may be contacted for a relevant new trip or referral.'},
@@ -44,7 +44,7 @@ const RULES=[
   ['Human takeover','Customer asks for a call / a human, or the issue needs manual handling → assign the coordinator and pause automated sales messages.'],
   ['Language','Malayalam message for a Malayalam conversation; English for English. Do not force English-only replies.'],
   ['One question at a time','When the bot needs information, ask only the next necessary question.'],
-  ['Booking / payment','On advance receipt, stop all sales drips and move to Booking Closed. Record payment amount and date.'],
+  ['Booking / payment','On advance receipt, stop all sales drips and move to Confirmed. Record payment amount and date.'],
   ['Declines / opt-out','Declined → Lost, stop sales follow-ups. Opted out of marketing → suppress promotional messages.'],
   ['No duplicate automation','Before sending, check stage, last customer reply, booking status and whether another workflow is active.'],
   ['Payment reminders','Only when the amount is genuinely outstanding. Stop immediately when payment is recorded.'],
@@ -128,7 +128,7 @@ async function loadLeads(){
 const findLead=id=>leads.find(l=>Number(l.Id)===Number(id));
 const leadName=l=>String(l?.Name||'').trim()||(String(l?.Phone||'').startsWith('ig:')?'Instagram lead':l?.Phone)||'Enquiry';
 const leadPhone=l=>String(l?.Phone||'').startsWith('ig:')?'Instagram':(l?.Phone||'');
-// A lead's KMC stage: its travel status; a lead won / lost elsewhere shows Booking Closed / Lost.
+// A lead's KMC stage: its travel status; a lead won / lost elsewhere shows Confirmed / Lost.
 function stageOf(l){
   const ts=String(l.TravelStatus||''), st=lc(l.Stage);
   if((st==='won'||st==='converted')&&!(KST[ts]?.outcome==='won'||['ticket_issued','travelled'].includes(ts))) return 'booking_closed';
@@ -143,7 +143,7 @@ function visibleLead(l){
 }
 function fuState(l){ if(stageOf(l)!=='follow_up_pending'||!l.TravelFollowUpAt) return ''; const d=String(l.TravelFollowUpAt).slice(0,10), t=todayStr(); return d<t?'over':d===t?'today':'later'; }
 // The stages the account has saved: are KMC's installed?
-function stagesInstalled(){ const f=parseJSON(clientRecord?.flow_json,{})||{}; const keys=new Set((f.travelStages||[]).map(s=>s.key)); return KMC_STAGES.every(s=>keys.has(s.key)); }
+function stagesInstalled(){ const f=parseJSON(clientRecord?.flow_json,{})||{}; const saved=new Map((f.travelStages||[]).map(s=>[s.key,s.label])); return KMC_STAGES.every(s=>saved.get(s.key)===s.label); }
 
 /* ═════════ Trip Accounts data ═════════ */
 async function loadKmc(){
@@ -577,12 +577,12 @@ async function moveStage(id,key,extra={}){
   if(from===key&&!extra.force) return;
   if(key==='follow_up_pending'&&!extra.TravelFollowUpAt){ return askFollowUp(l,v=>moveStage(id,key,{...extra,TravelFollowUpAt:v})); }
   if(key==='lost'&&!extra.TravelLostReason){ return formModal({title:`🥀 Mark ${esc(leadName(l))} as Lost`, fields:[{k:'r',label:'Reason',type:'select',options:LOST_REASONS,req:true,span:true}], saveLabel:'Mark Lost', onSave:v=>moveStage(id,key,{...extra,TravelLostReason:v.r})}); }
-  // Manual: Booking – Payment Pending → Booking Closed only after the advance is received and recorded.
+  // Manual: Booking – Payment Pending → Confirmed only after the advance is received and recorded.
   if(key==='booking_closed'&&PRE_BOOKING.includes(from)&&!extra.ok){
     const pax=K.passengers.filter(p=>Number(p.lead_id)===Number(id)&&p.status!=='cancelled');
     const paid=pax.some(p=>(p.money?.total_paid||0)>0||p.money?.payment_status==='Part Paid'||p.money?.payment_status==='Paid');
     if(!paid){
-      return modal({title:'Advance not recorded yet', body:`<p>KMC moves a lead to <b>Booking Closed</b> only after the advance payment is received and recorded.</p>
+      return modal({title:'Advance not recorded yet', body:`<p>KMC moves a lead to <b>Confirmed</b> only after the advance payment is received and recorded.</p>
         <p class="muted small">${pax.length?`${esc(leadName(l))} is booked as ${pax.map(p=>esc(p.booking_no)).join(', ')} but no verified payment is recorded.`:`${esc(leadName(l))} is not added as a passenger to a departure batch yet.`}</p>`,
         foot:`<button class="btn" data-close>Cancel</button>${can('reverse')?'<button class="btn" data-force>Move anyway</button>':''}${can('passengers')?`<button class="btn primary" data-book>${pax.length?'💳 Record the advance':'➕ Add as passenger'}</button>`:''}`,
         onOpen:m=>{ m.querySelector('[data-force]')?.addEventListener('click',()=>{ m.remove(); moveStage(id,key,{...extra,ok:true}); });
@@ -655,12 +655,33 @@ function openLead(id){
     ${lib&&lib.drips.length?`<div class="card"><div class="card-h"><h3>📖 Messages for this stage</h3><span class="small muted">${esc(lib.timing)}</span></div><div class="drips">${lib.drips.map(d=>`<div class="drip"><div class="w">${esc(d.when)}</div>
       ${dripTx('EN',d.en,n?`<a class="btn sm wa" target="_blank" rel="noopener" href="https://wa.me/${n}?text=${encodeURIComponent(d.en)}">Send</a>`:'')}
       ${dripTx('മലയാളം',d.ml,n?`<a class="btn sm wa" target="_blank" rel="noopener" href="https://wa.me/${n}?text=${encodeURIComponent(d.ml)}">Send</a>`:'')}</div>`).join('')}</div></div>`:''}
-    <div class="card"><div class="card-h"><h3>🕘 Stage history</h3></div>${log.length?`<div class="tbl-wrap"><table><tbody>${log.slice(0,25).map(x=>`<tr><td class="small nowrap">${esc(fmtDT(x.at))}</td><td class="small">${esc(stageLabel(x.from||'new'))} → <b>${esc(stageLabel(x.to))}</b>${x.reason?` · ${esc(x.reason)}`:''}${x.fu?` · ⏰ ${esc(fmtDT(x.fu))}`:''}</td><td class="small muted">${esc(staffName(x.by))}</td></tr>`).join('')}</tbody></table></div>`:'<div class="muted small">No stage changes recorded yet.</div>'}</div>`,
+    <div class="card"><div class="card-h"><h3>🕘 Stage history</h3></div>${log.length?`<div class="tbl-wrap"><table><tbody>${log.slice(0,25).map(x=>`<tr><td class="small nowrap">${esc(fmtDT(x.at))}</td><td class="small">${esc(stageLabel(x.from||'new'))} → <b>${esc(stageLabel(x.to))}</b>${x.reason?` · ${esc(x.reason)}`:''}${x.fu?` · ⏰ ${esc(fmtDT(x.fu))}`:''}</td><td class="small muted">${esc(staffName(x.by))}</td></tr>`).join('')}</tbody></table></div>`:'<div class="muted small">No stage changes recorded yet.</div>'}</div>${K.role==='admin'?`<div><button class="btn sm danger" data-dellead>🗑️ Delete contact</button></div>`:''}`,
     `${moduleOn('inbox')?`<button class="btn sm" data-chatl>💬 Chat</button>`:''}${n?`<a class="btn sm wa" target="_blank" rel="noopener" href="https://wa.me/${n}">WhatsApp</a>`:''}`);
   o.querySelectorAll('[data-mv]').forEach(b=>b.onclick=async()=>{ await moveStage(Number(id),b.dataset.mv); if(document.body.contains(o)) openLead(id); });
   o.querySelector('[data-addpax]')?.addEventListener('click',()=>editPassenger(null,{name:leadName(l),phone:leadPhone(l)==='Instagram'?'':leadPhone(l),email:l.Email||'',lead_id:id}));
   o.querySelector('[data-chatl]')?.addEventListener('click',()=>openInbox(id));
+  o.querySelector('[data-dellead]')?.addEventListener('click',()=>deleteLead(id));
   wirePage(o);
+}
+
+// Admin: delete the contact (the lead record) — it leaves the pipeline, Leads and the Inbox list.
+// Trip bookings, payments and receipts are accounts records and stay.
+function deleteLead(id){
+  const l=findLead(id); if(!l) return;
+  if(K.role!=='admin') return toast('Only an admin can delete a contact','err');
+  const booked=(K.passengers||[]).filter(p=>Number(p.lead_id)===Number(id)&&p.status!=='cancelled').length;
+  modal({title:'Delete this contact?',
+    body:`<p><b>${esc(leadName(l))}</b>${leadPhone(l)?' · '+esc(leadPhone(l)):''} will be removed from the pipeline, Leads and the Travel Inbox list. This cannot be undone.</p>
+      ${booked?`<div class="notice" style="margin-top:10px">${booked} trip booking${booked>1?'s are':' is'} linked to this contact. ${booked>1?'They stay':'It stays'} in Trip Accounts with ${booked>1?'their':'its'} payments and receipts.</div>`:''}`,
+    foot:`<button class="btn" data-close>Cancel</button><button class="btn danger fill" data-yes>🗑️ Delete</button>`,
+    onOpen:bg=>bg.querySelector('[data-yes]').onclick=async e=>{
+      const b=e.currentTarget; b.disabled=true;
+      try{
+        await api(`${NC}/api/v2/tables/${LEADS_TABLE}/records`,{method:'DELETE',body:JSON.stringify({Id:Number(id)})});
+        leads=leads.filter(x=>Number(x.Id)!==Number(id));
+        closeOverlays(); buildNav(); render(); toast('Contact deleted');
+      }catch(err){ b.disabled=false; toast('Could not delete: '+err.message,'err'); }
+    }});
 }
 
 /* ═════════ Trips & batches ═════════ */
@@ -846,7 +867,7 @@ function recordPayment(paxId){
   const show=()=>{ const x=paxOf(sel.value); hint.innerHTML=x?`Package ${money(x.package_cost)} · paid ${money(x.money?.total_paid)} · <b>balance ${money(x.money?.balance)}</b>${x.money?.pending?` · ${money(x.money.pending)} awaiting verification`:''}`:''; };
   sel.addEventListener('change',show); show();
 }
-// The advance is in: the enquiry moves to Booking Closed (sales drips stop), as the manual asks.
+// The advance is in: the enquiry moves to Confirmed (sales drips stop), as the manual asks.
 function afterVerified(p){
   if(!p?.lead_id) return; const l=findLead(p.lead_id); if(!l) return;
   if(PRE_BOOKING.includes(stageOf(l))) moveStage(l.Id,'booking_closed',{ok:true});
