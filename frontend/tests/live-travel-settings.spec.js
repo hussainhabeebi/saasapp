@@ -523,6 +523,45 @@ test('Chat Style: Mountaineers 📄 — an itinerary saved without a title shows
   await page.locator('#mtnItins').screenshot({ path: process.env.MTN_TITLE_SHOT || 'test-results/mtn-titles.png' });
 });
 
+test('Chat Style: B2B Leads — Google Sheet link: share instructions, Test writes headers, saved with the flow', async ({ page }) => {
+  let saved = null, tested = null;
+  const SHEET = 'https://docs.google.com/spreadsheets/d/18F2lk287frMCOF9XuK6lI-iBoN-Sv9wXLNniUZ8Rde8/edit#gid=0';
+  await page.route('**/*', async (route) => {
+    const url = route.request().url();
+    if (url.startsWith('file://')) return route.continue();
+    if (url.endsWith('/live-travel/bootstrap')) return route.fulfill({ json: bootstrap });
+    if (url.endsWith('/live-travel/travel-settings')) {
+      if (route.request().method() === 'PUT') { saved = JSON.parse(route.request().postData() || '{}'); return route.fulfill({ json: { ...saved } }); }
+      return route.fulfill({ json: { lt_chat_style: 'b2b_leads', lt_b2b: {} } });
+    }
+    if (url.endsWith('/live-travel/b2b-sheet')) {
+      if (route.request().method() === 'POST') { tested = JSON.parse(route.request().postData() || '{}'); return route.fulfill({ json: { ok: true, tab: 'Leads' } }); }
+      return route.fulfill({ json: { service_account_email: 'sync@leadvyne.iam.gserviceaccount.com', configured: true, last: null } });
+    }
+    return route.abort();
+  });
+  await page.goto(pageUrl);
+  await page.getByRole('button', { name: '⚙️ Travel Settings' }).click();
+  await page.getByRole('button', { name: '🧭 Chat Style' }).click();
+  const box = page.locator('#b2bSheetBox');
+  await expect(box).toContainText('sync@leadvyne.iam.gserviceaccount.com');
+  await expect(box).toContainText('WhatsApp Number');
+  await box.getByRole('button', { name: /Test/ }).click();
+  await expect(page.locator('#b2bSheetMsg')).toContainText('Paste the Google Sheet link first');
+  await page.locator('#b2bSheetUrl').fill('https://example.com/not-a-sheet');
+  await page.getByRole('button', { name: /^Save/ }).first().click();
+  await expect(page.locator('#flyMsg')).toContainText('Google Sheet link');
+  expect(saved).toBeNull();
+  await page.locator('#b2bSheetUrl').fill(SHEET);
+  await box.getByRole('button', { name: /Test/ }).click();
+  await expect(page.locator('#b2bSheetMsg')).toContainText('Connected — headers written on “Leads”');
+  expect(tested.sheet_url).toBe(SHEET);
+  expect(tested.lt_b2b.questions).toHaveLength(7);
+  await page.getByRole('button', { name: /^Save/ }).first().click();
+  await expect.poll(() => saved?.lt_b2b?.sheet_url).toBe(SHEET);
+  await box.screenshot({ path: process.env.B2B_SHEET_SHOT || 'test-results/b2b-sheet.png' });
+});
+
 test('Chat Style: B2B Leads — default questions shown, edited (text, options, priority), previewed and saved', async ({ page }) => {
   let saved = null;
   await page.route('**/*', async (route) => {

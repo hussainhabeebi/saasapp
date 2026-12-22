@@ -90,6 +90,7 @@ export function b2bNormalizeConfig(raw){
   const qs=(Array.isArray(s.questions)?s.questions:[]).map(b2bNormalizeQuestion).filter(Boolean).slice(0,B2B_MAX_QUESTIONS);
   out.questions=qs.length?qs:B2B_DEFAULTS.questions.map(q=>({q:q.q,options:q.options.map(o=>({text:o.text,priority:o.priority||''}))}));
   out.ai=s.ai!==false;
+  out.sheet_url=b2bSheetUrl(s.sheet_url);
   return out;
 }
 export function b2bNormalizeQuestion(q){
@@ -109,6 +110,7 @@ export function b2bConfigForSave(raw){
   const def=b2bNormalizeConfig({}).questions;
   if(JSON.stringify(n.questions)!==JSON.stringify(def)) out.questions=n.questions;
   if(n.ai===false) out.ai=false;
+  if(n.sheet_url) out.sheet_url=n.sheet_url;
   return out;
 }
 const fill=(t,{agency='',phone=''}={})=>String(t||'').replace(/\{agency\}/gi,agency||'our team').replace(/\{phone\}/gi,phone||'');
@@ -374,4 +376,52 @@ export function b2bParseAiReply(raw){
   const answer=clip(j.answer,600);
   const handover=j.handover===true;
   return answer||handover?{answer,handover}:null;
+}
+
+// ── Google Sheet (lt_b2b.sheet_url) ──────────────────────────────────────────
+// One row per customer (found by their WhatsApp number in column C), written after every answer,
+// so a customer who stops halfway is still in the sheet. Columns: when they started, full name,
+// WhatsApp number, city, one column per question ("1/7 …"), then the contact number they gave,
+// the follow-up priority, the status and when the row was last written.
+export const B2B_SHEET_KEY_COL=3; // C — WhatsApp Number
+export const B2B_SHEET_STATUS={progress:'In progress',done:'Completed',team:'Handed to team'};
+// A Google Sheets link (docs.google.com/spreadsheets/d/…), trimmed; '' when it isn't one.
+export function b2bSheetUrl(v){
+  const s=String(v??'').trim().slice(0,500);
+  return /^https:\/\/docs\.google\.com\/spreadsheets\/d\/[a-zA-Z0-9_-]{10,}/.test(s)?s:'';
+}
+export function b2bSheetHeader(cfg,{agency=''}={}){
+  const c=cfg||b2bNormalizeConfig({});
+  const n=c.questions.length;
+  return ['Date / Time','Full Name','WhatsApp Number','City',
+    ...c.questions.map((q,qi)=>`${qi+1}/${n} ${fill(q.q,{agency})}`),
+    'Contact Number','Follow-up Priority','Status','Last Updated'];
+}
+// "22 Dec 2026, 10:15 am" in the agency's time zone ('' for no date).
+export function b2bSheetTime(at,tz='Asia/Kolkata'){
+  const d=new Date(at||'');
+  if(!at||Number.isNaN(d.getTime())) return '';
+  const o={day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:true};
+  try{ return d.toLocaleString('en-GB',{...o,timeZone:tz||'Asia/Kolkata'}); }
+  catch(e){ return d.toLocaleString('en-GB',{...o,timeZone:'Asia/Kolkata'}); }
+}
+// status: a B2B_SHEET_STATUS key. Blank cells for what the customer hasn't answered yet.
+export function b2bSheetRow(st,cfg,{waPhone='',status='progress',tz='Asia/Kolkata',now=new Date()}={}){
+  const c=cfg||b2bNormalizeConfig({});
+  const p=b2bPriority(st||{},c);
+  return [b2bSheetTime(st?.startedAt||now,tz),st?.name||'',b2bShowPhone(waPhone),st?.city||'',
+    ...c.questions.map((q,qi)=>st?.answers?.[qi]||''),
+    st?.phone||'',p?B2B_PRIORITY_LABEL[p]:'',B2B_SHEET_STATUS[status]||B2B_SHEET_STATUS.progress,b2bSheetTime(now,tz)];
+}
+// The sheet's row (1-based) holding this WhatsApp number, from column C's values (row 1 is the
+// header); 0 when there is none yet.
+export function b2bSheetFindRow(colValues,waPhone){
+  const want=String(waPhone||'').replace(/\D/g,'');
+  if(!want) return 0;
+  const vals=Array.isArray(colValues)?colValues:[];
+  for(let i=1;i<vals.length;i++){
+    const v=Array.isArray(vals[i])?vals[i][0]:vals[i];
+    if(String(v??'').replace(/\D/g,'')===want) return i+1;
+  }
+  return 0;
 }
