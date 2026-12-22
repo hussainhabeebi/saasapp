@@ -25,10 +25,11 @@ const LEADS = () => [
   { Id: 33, Name: 'Old Customer', Phone: '919847000033', Owner: '', Date: now, Stage: 'won', TravelStatus: 'booking_closed' },
 ];
 
-async function boot(page, { me = OWNER, clientExtra = {}, hash = '', db } = {}) {
+async function boot(page, { me = OWNER, clientExtra = {}, hash = '', db, leadPatch = {} } = {}) {
   const env = { DB: db || sqliteD1() };
   const clientState = client(clientExtra);
   const leads = LEADS();
+  for (const [id, patch] of Object.entries(leadPatch)) Object.assign(leads.find(l => l.Id === Number(id)), patch);
   const calls = [];
   const deps = {
     requireSession: async req => ({ cid: '9', email: (req.headers.get('Authorization') || '').slice(7) }),
@@ -222,4 +223,51 @@ test('another skin → back to the dashboard', async ({ page }) => {
   });
   await page.goto(pageUrl);
   await expect(page).toHaveURL(/dashboard\.html$/);
+});
+
+test('lead panel message cards: Send sits in its own row, equal columns, long text wraps, no sideways scroll', async ({ page }) => {
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    // Overdue follow-up for Nikhil so he shows on Follow-ups & Dues.
+    await boot(page, { hash: 'followups', leadPatch: { 31: { TravelStatus: 'follow_up_pending', TravelFollowUpAt: '2026-01-01', TravelStatusAt: now } } });
+    // One long unbroken Malayalam string (the manual has no spaces between words).
+    await page.evaluate(() => {
+      const s = window.KMC_LIBRARY.find(x => x.stage === 'follow_up_pending');
+      s.drips[0] = { ...s.drips[0], ml: 'നമസ്കാരം'.repeat(60) };
+    });
+    await page.locator('#page-followups [data-lead="31"]').first().click();
+    const drips = page.locator('.drawer .drip');
+    await expect(drips.first()).toBeVisible();
+    const n = await drips.count();
+    expect(n).toBeGreaterThan(0);
+    for (let i = 0; i < n; i++) {
+      const tx = drips.nth(i).locator('.tx');
+      await expect(tx).toHaveCount(2);
+      const boxes = [];
+      for (let j = 0; j < 2; j++) {
+        const t = tx.nth(j);
+        const btn = await t.locator('.tx-h a.btn.wa').boundingBox();
+        const txt = await t.locator('.txt').boundingBox();
+        expect(btn, 'Send button present').not.toBeNull();
+        expect(btn.y + btn.height).toBeLessThanOrEqual(txt.y + 0.5); // above the text, never over it
+        boxes.push(await t.boundingBox());
+      }
+      if (width > 900) {
+        expect(Math.abs(boxes[0].width - boxes[1].width)).toBeLessThan(2);
+        expect(Math.abs(boxes[0].y - boxes[1].y)).toBeLessThan(2);
+      } else {
+        expect(Math.abs(boxes[0].x - boxes[1].x)).toBeLessThan(2); // stacked
+        expect(boxes[1].y).toBeGreaterThan(boxes[0].y);
+      }
+    }
+    const overflow = await page.evaluate(() => {
+      const b = document.querySelector('.drawer-b');
+      return { drawer: b.scrollWidth - b.clientWidth, doc: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+    });
+    expect(overflow.drawer).toBeLessThanOrEqual(0);
+    expect(overflow.doc).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `/tmp/claude-0/s/232903085969/scratchpad/drip-${width}.png` });
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await page.goto('about:blank');
+  }
 });

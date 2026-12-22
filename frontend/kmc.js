@@ -638,6 +638,7 @@ function renderFollowups(){
 }
 
 /* ═════════ Lead drawer ═════════ */
+function dripTx(label,text,action){ return `<div class="tx"><div class="tx-h"><span class="lg">${label}</span>${action||''}</div><div class="txt">${esc(text)}</div></div>`; }
 function openLead(id){
   const l=findLead(id); if(!l) return toast('This enquiry is not in your list','err');
   const k=stageOf(l), pax=K.passengers.filter(p=>Number(p.lead_id)===Number(id));
@@ -651,9 +652,9 @@ function openLead(id){
       ${KST[k]?`<div class="small muted" style="margin-top:8px">Entry condition: ${esc(KST[k].when)}</div>`:''}</div>
     <div class="card"><div class="card-h"><h3>🎒 Bookings</h3>${can('passengers')?`<button class="btn sm primary" data-addpax>➕ Add to a batch</button>`:''}</div>
       ${pax.length?`<div class="tbl-wrap"><table><tbody>${pax.map(p=>`<tr class="click ${p.status==='cancelled'?'off':''}" data-pax="${p.id}"><td><b>${esc(p.booking_no)}</b> · ${esc(depLabel(depOf(p.departure_id)))}</td><td>${p.money?statusPill(p.money.payment_status):''}</td><td class="num">${p.money?.balance!=null?money(p.money.balance):''}</td></tr>`).join('')}</tbody></table></div>`:'<div class="muted small">Not booked on a departure batch yet.</div>'}</div>
-    ${lib&&lib.drips.length?`<div class="card"><div class="card-h"><h3>📖 Messages for this stage</h3><span class="small muted">${esc(lib.timing)}</span></div>${lib.drips.map(d=>`<div class="drip"><div class="w">${esc(d.when)}</div>
-      <div class="tx"><span class="lg">EN</span>${esc(d.en)}${n?`<a class="btn sm wa" style="position:absolute;top:6px;right:6px" target="_blank" rel="noopener" href="https://wa.me/${n}?text=${encodeURIComponent(d.en)}">Send</a>`:''}</div>
-      <div class="tx"><span class="lg">മലയാളം</span>${esc(d.ml)}${n?`<a class="btn sm wa" style="position:absolute;top:6px;right:6px" target="_blank" rel="noopener" href="https://wa.me/${n}?text=${encodeURIComponent(d.ml)}">Send</a>`:''}</div></div>`).join('')}</div>`:''}
+    ${lib&&lib.drips.length?`<div class="card"><div class="card-h"><h3>📖 Messages for this stage</h3><span class="small muted">${esc(lib.timing)}</span></div><div class="drips">${lib.drips.map(d=>`<div class="drip"><div class="w">${esc(d.when)}</div>
+      ${dripTx('EN',d.en,n?`<a class="btn sm wa" target="_blank" rel="noopener" href="https://wa.me/${n}?text=${encodeURIComponent(d.en)}">Send</a>`:'')}
+      ${dripTx('മലയാളം',d.ml,n?`<a class="btn sm wa" target="_blank" rel="noopener" href="https://wa.me/${n}?text=${encodeURIComponent(d.ml)}">Send</a>`:'')}</div>`).join('')}</div></div>`:''}
     <div class="card"><div class="card-h"><h3>🕘 Stage history</h3></div>${log.length?`<div class="tbl-wrap"><table><tbody>${log.slice(0,25).map(x=>`<tr><td class="small nowrap">${esc(fmtDT(x.at))}</td><td class="small">${esc(stageLabel(x.from||'new'))} → <b>${esc(stageLabel(x.to))}</b>${x.reason?` · ${esc(x.reason)}`:''}${x.fu?` · ⏰ ${esc(fmtDT(x.fu))}`:''}</td><td class="small muted">${esc(staffName(x.by))}</td></tr>`).join('')}</tbody></table></div>`:'<div class="muted small">No stage changes recorded yet.</div>'}</div>`,
     `${moduleOn('inbox')?`<button class="btn sm" data-chatl>💬 Chat</button>`:''}${n?`<a class="btn sm wa" target="_blank" rel="noopener" href="https://wa.me/${n}">WhatsApp</a>`:''}`);
   o.querySelectorAll('[data-mv]').forEach(b=>b.onclick=async()=>{ await moveStage(Number(id),b.dataset.mv); if(document.body.contains(o)) openLead(id); });
@@ -1018,7 +1019,7 @@ function renderLibrary(){
     <div class="notice">The timings are suggested <b>maximum</b> sequences, not mandatory sends: don't send the next drip if the customer replied, the lead moved stage, or the message no longer fits. Use the customer's language. The Malayalam text is copied from the manual as written — it has no spaces between words there, so have it checked before submitting templates to Meta.</div>
     ${lib.filter(match).map(s=>{ const st=KST[s.stage]; return `<details class="lib-st" style="--c:${st?.c||'#94A3B8'}" ${q?'open':''}><summary>${st?.icon||'📣'} ${esc(s.sec)} ${esc(s.title)}<span class="grow"></span><span class="small muted">${s.drips.length} message${s.drips.length===1?'':'s'}</span></summary>
       <div class="lib-b"><div class="small"><b>Purpose:</b> ${esc(s.purpose)}</div>${s.timing?`<div class="small"><b>Suggested timing:</b> ${esc(s.timing)}</div>`:''}${s.entry?`<div class="small"><b>Entry condition:</b> ${esc(s.entry)}</div>`:''}
-        ${s.drips.map((d,i)=>`<div class="drip"><div class="w">Drip ${i+1} — ${esc(d.when)}</div><div class="tx"><span class="lg">EN</span>${esc(d.en)}<button class="btn sm" data-cp="${esc(d.en)}">Copy</button></div><div class="tx"><span class="lg">മലയാളം</span>${esc(d.ml)}<button class="btn sm" data-cp="${esc(d.ml)}">Copy</button></div></div>`).join('')}
+        <div class="drips">${s.drips.map((d,i)=>`<div class="drip"><div class="w">Drip ${i+1} — ${esc(d.when)}</div>${dripTx('EN',d.en,`<button class="btn sm" data-cp="${esc(d.en)}">Copy</button>`)}${dripTx('മലയാളം',d.ml,`<button class="btn sm" data-cp="${esc(d.ml)}">Copy</button>`)}</div>`).join('')}</div>
         ${s.rule?`<div class="notice">${esc(s.rule)}</div>`:''}${s.after?`<div class="notice">${esc(s.after)}</div>`:''}
         ${st&&moduleOn('drips')?`<div><button class="btn sm" data-go="drips">💧 Build the "${esc(st.label)}" drip</button></div>`:''}</div></details>`; }).join('')}`;
   $('libQ').oninput=e=>{ libQ=e.target.value; clearTimeout(renderLibrary._t); renderLibrary._t=setTimeout(()=>{ renderLibrary(); const n=$('libQ'); n.focus(); n.setSelectionRange(n.value.length,n.value.length); },250); };

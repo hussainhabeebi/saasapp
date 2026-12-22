@@ -202,11 +202,15 @@ td.num,th.num{text-align:right;white-space:nowrap}
 .lib-st>summary::-webkit-details-marker{display:none}
 .lib-st[open]>summary{border-bottom:1px solid var(--line)}
 .lib-b{padding:12px 14px;display:flex;flex-direction:column;gap:10px}
-.drip{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.drip .w{grid-column:1/-1;font-weight:700;font-size:12.5px;color:var(--accent-ink)}
-.drip .tx{font-size:13px;line-height:1.5;background:#F7FAF8;border-radius:8px;padding:8px 10px;position:relative}
-.drip .tx .lg{font-size:10.5px;font-weight:800;color:var(--muted);display:block;margin-bottom:2px}
-.drip .tx button{position:absolute;top:6px;right:6px}
+.drips{container-type:inline-size;display:flex;flex-direction:column;gap:10px;min-width:0}
+.drip{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;min-width:0;max-width:100%}
+.drip .w{grid-column:1/-1;font-weight:700;font-size:12.5px;color:var(--accent-ink);overflow-wrap:anywhere}
+.drip .tx{min-width:0;font-size:13px;line-height:1.5;background:#F7FAF8;border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:6px}
+.drip .tx-h{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:26px}
+.drip .tx .lg{font-size:10.5px;font-weight:800;color:var(--muted)}
+.drip .tx-h .btn{flex:none}
+.drip .txt{overflow-wrap:anywhere;word-break:normal;white-space:normal}
+@container (max-width:520px){.drip{grid-template-columns:minmax(0,1fr)}}
 .toasts{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;z-index:200;align-items:center}
 .toast{background:var(--pine);color:#fff;padding:10px 16px;border-radius:10px;font-size:13px;box-shadow:var(--shadow-lg);max-width:92vw}
 .toast.err{background:#9F1239}
@@ -246,7 +250,7 @@ td.num,th.num{text-align:right;white-space:nowrap}
   .top-search{display:none}
   .content{padding:12px 10px 84px}
   .g3,.g4{grid-template-columns:1fr 1fr}
-  .drip{grid-template-columns:1fr}
+  .drip{grid-template-columns:minmax(0,1fr)}
   #bottomNav{display:flex;position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);z-index:30;padding:4px 4px calc(4px + env(safe-area-inset-bottom))}
   #bottomNav button{flex:1;border:none;background:none;display:flex;flex-direction:column;align-items:center;font-size:10.5px;font-weight:700;color:var(--muted);padding:6px 2px;gap:2px}
   #bottomNav button .ic{font-size:19px}
