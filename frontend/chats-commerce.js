@@ -49,7 +49,7 @@
   // product picker is opened. Never more than once per 5 minutes, and only while Chats is on screen.
   const FRESH=5*60*1000;
   const fresh=kind=>{ const c=C.get(clientId,kind); return c&&Date.now()-c.at<FRESH; };
-  const getJ=u=>fetch(u).then(r=>r.ok?r.json():null).catch(()=>null);
+  const getJ=(u,auth)=>fetch(u,auth?{headers:{Authorization:'Bearer '+sessionToken}}:undefined).then(r=>r.ok?r.json():null).catch(()=>null);
   function load(force){
     if(loading) return loading;
     if(!force&&Date.now()-loadedAt<FRESH) return Promise.resolve();
@@ -57,7 +57,7 @@
     if(!force&&fresh('orders')){ apply(C.get(clientId,'orders').data); repaint(); return Promise.resolve(); }
     const cid=encodeURIComponent(clientId);
     loading=Promise.all([
-      getJ(`${WORKER}/ecom/orders?client_id=${cid}&sort=-order_date&limit=300`),
+      getJ(`${WORKER}/ecom/orders?client_id=${cid}&sort=-order_date&limit=300`,true),
       storeRec?null:getJ(`${WORKER}/ecom/client?client_id=${cid}`),
     ]).then(([o,c])=>{
       // Keep a bigger copy another screen saved rather than overwrite it with the shorter list.
@@ -169,7 +169,7 @@
     const summary=list.length?`${real.length} order${real.length===1?'':'s'} · ${money(ltv,o?.currency)} lifetime`:'No orders yet';
     if(!o){
       s.innerHTML=`<div class="top"><div><div class="k">Customer</div><div class="v">${e(summary)}</div></div>
-        <div class="acts"><button class="b" data-a="product">🛍️ Send product</button><button class="b p" data-a="new">＋ New order</button></div></div>`;
+        <div class="acts"><button class="b" data-a="product">🛍️ Send product</button><button class="b" data-a="form">📋 Send form</button><button class="b p" data-a="new">＋ New order</button></div></div>`;
     }else{
       const cur=st(o), at=STEPS.indexOf(cur), [lbl]=ST[cur]||[cur];
       const steps=at>=0?`<div class="steps">${STEPS.map((k,i)=>`<div class="stp${i<=at?' d':''}${i===at?' cur':''}"><i></i>${STEP_LBL[k]}</div>`).join('')}</div>`
@@ -178,7 +178,7 @@
       if(o.tracking_url||o.tracking_number) qa.push(['track','Tracking']);
       if(cur==='delivered') qa.push(['review','Ask for review']);
       if(cur==='pending'&&/cod|cash/i.test(o.payment_method||'')) qa.push(['cod','Confirm COD']);
-      qa.push(['product','Send product']);
+      qa.push(['product','Send product'],['form','Send form']);
       s.innerHTML=`<div class="top">
         <div><div class="k">Order</div><div class="v">#${e(o.order_id||o.Id)}</div></div>
         <div><div class="k">${e(o.payment_method||'Total')}</div><div class="v">${e(money(o.total,o.currency))}</div></div>
@@ -201,6 +201,7 @@
     if(a==='open'){ goParent('openOrder',{orderId:o.Id}); return; }
     if(a==='new'){ goParent('newOrder',{name:lead.Name||'',phone:lead.Phone||''}); return; }
     if(a==='product'){ picker(btn); return; }
+    if(a==='form'){ sendForm(lead,btn); return; }
     if(a==='update') fill(`Hi ${first(lead)}, here's an update on your order ${ref} (${money(o.total,o.currency)}): it is ${String((ST[st(o)]||[st(o)])[0]).toLowerCase()}.${st(o)==='shipped'&&o.tracking_url?' Track it here: '+o.tracking_url:''} 😊`);
     else if(a==='track') fill(`Your order ${ref} is on the way 🚚 ${o.tracking_url?'Track it here: '+o.tracking_url:'Tracking number: '+o.tracking_number}`);
     else if(a==='review') fill(`Hi ${first(lead)}, hope you're loving your order ${ref} 😊 Could you leave us a quick review?${storeRec?.review_link?' '+storeRec.review_link:''}`);
@@ -209,6 +210,23 @@
   function goParent(type,data){
     if(typeof embedded!=='undefined'&&embedded&&typeof toParent==='function'){ toParent(type,data); return; }
     window.open(`ecom.html?client=${encodeURIComponent(clientId)}&tab=orders`,'_blank');
+  }
+  // 📋 The store's forms (Ecommerce → Forms): the link goes into the reply box, staff press Send.
+  function sendForm(lead,anchor){
+    getJ(`${WORKER}/ecom/forms?client_id=${encodeURIComponent(clientId)}`,true).then(d=>{
+      const list=(d?.forms||[]).filter(f=>f.active);
+      if(!d){ toast?.('Could not load your forms — try again'); return; }
+      if(!list.length){ toast?.('No forms yet — make one in Ecommerce → Forms'); return; }
+      const put=f=>fill(`Hi ${first(lead)}, please fill in this short form so we can take care of your request 😊\n${f.title}: ${f.url}`);
+      if(list.length===1){ put(list[0]); return; }
+      document.getElementById('cmPick')?.remove();
+      const r=anchor.getBoundingClientRect(), p=document.createElement('div'); p.id='cmPick';
+      p.style.top=Math.min(r.bottom+6,innerHeight-390)+'px'; p.style.left=Math.max(8,Math.min(r.left,innerWidth-330))+'px';
+      p.innerHTML=`<div class="l">${list.map((f,i)=>`<button type="button" data-i="${i}"><span class="ph" style="display:grid;place-items:center">📋</span><span><b>${e(f.title)}</b><small>${f.fields.length} question${f.fields.length===1?'':'s'}</small></span></button>`).join('')}</div>`;
+      document.body.appendChild(p);
+      p.onclick=ev=>{ const b=ev.target.closest('button'); if(b){ put(list[+b.dataset.i]); p.remove(); } };
+      setTimeout(()=>document.addEventListener('click',function off(ev){ if(!p.contains(ev.target)){ p.remove(); document.removeEventListener('click',off); } }),0);
+    });
   }
   function picker(anchor){
     document.getElementById('cmPick')?.remove();

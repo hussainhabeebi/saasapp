@@ -13,7 +13,7 @@
 <!-- Self-hosted: nginx.conf's CSP only allows scripts from this origin (see vendor/jspdf/README.md). -->
 <script src="vendor/jspdf/jspdf.umd.min.js"></script>
 <script src="vendor/jspdf/jspdf.plugin.autotable.min.js"></script>
-<script src="lv-ecom-cache.js?v=1"></script>
+<script src="lv-ecom-cache.js?v=2"></script>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
 :root{
@@ -423,6 +423,7 @@ body.cv-shell .save-btn.sec{background:var(--accent-soft);color:var(--accent-ink
   <button class="tab" data-tab="testimonials" onclick="showTab('testimonials')">🌟 Testimonials</button>
   <div class="nav-label">Sales</div>
   <button class="tab" data-tab="orders" onclick="showTab('orders')">🧾 Orders</button>
+  <button class="tab" data-tab="forms" onclick="showTab('forms')">📋 Forms</button>
   <button class="tab" data-tab="washop" onclick="showTab('washop')">📲 WhatsApp Shop</button>
   <div class="nav-label">Shopify</div>
   <button class="tab desk-only shop-only" data-tab="shop-orders" onclick="showTab('shop-orders')">🛒 Shopify Orders <span class="nav-count" id="navShopOrdersCount" style="display:none"></span></button>
@@ -693,6 +694,8 @@ body.cv-shell .save-btn.sec{background:var(--accent-soft);color:var(--accent-ink
 
 <!-- ORDERS TAB -->
 <div id="tabOrders" class="page">
+  <div class="order-filter-note" id="ordersScopeNote" style="display:none;margin-bottom:12px">👤 You see the orders assigned to you, and unassigned orders from your own customers.</div>
+  <div class="order-filter-note" id="ordersSheetNote" style="display:none;margin-bottom:12px"></div>
   <div class="stats" id="orderStats">
     <div class="stat"><div class="stat-val" id="statTotalOrders">—</div><div class="stat-lbl">Total Orders</div></div>
     <div class="stat"><div class="stat-val" id="statPending">—</div><div class="stat-lbl">Pending</div></div>
@@ -896,6 +899,9 @@ body.cv-shell .save-btn.sec{background:var(--accent-soft);color:var(--accent-ink
 
 <!-- WHATSAPP SHOP TAB — customers browse the catalog, add to cart and pay without leaving
      WhatsApp. Five plain steps; the Worker side is cloudflare-worker/wa-commerce.js. -->
+<!-- 📋 Forms — ecom-forms-ui.js draws it; public page: form.html; Worker: ecom-forms.js -->
+<div id="tabForms" class="page"></div>
+
 <div id="tabWashop" class="page">
   <div class="ws-hero">
     <div>
@@ -1260,6 +1266,8 @@ body.cv-shell .save-btn.sec{background:var(--accent-soft);color:var(--accent-ink
       <span class="save-msg" id="ordDetectMsg"></span>
     </div>
     <div class="colmap-grid" id="ordColumnMap"></div>
+    <div class="s-hint">Once saved, the sheet is checked by itself about every minute: new rows become orders, and a cell you change in the sheet updates that order. “Sync Orders Now” makes every order match the sheet.</div>
+    <div class="s-hint" id="ordSheetAuto" style="font-weight:600"></div>
     <div class="s-row">
       <button class="save-btn" onclick="saveOrdersSheet()">Save</button>
       <button class="save-btn sec" onclick="syncSheet('orders')">▶ Sync Orders Now</button>
@@ -2092,7 +2100,7 @@ async function init() {
   loadCategories();
   loadPromotions();
   loadTestimonials();
-  loadOrders();
+  loadOrders().then(ordersSheetCheck);
 
   // ?tab=shopify (dashboard → Integrations link) and ?shopify=connected|error (back from Shopify's
   // OAuth screen via the dashboard): land on the Shopify page; a fresh connect runs the first sync.
@@ -2151,6 +2159,9 @@ function showTab(name) {
   document.getElementById('tabFlow').classList.toggle('active', name === 'flow');
   document.getElementById('tabWashop').classList.toggle('active', name === 'washop');
   if (name === 'washop') loadWaShop();
+  document.getElementById('tabForms').classList.toggle('active', name === 'forms');
+  if (name === 'forms' && window.EcomForms) EcomForms.open();
+  if (name === 'orders') ordersSheetCheck();
   if (name === 'flow' && !_flowLoaded) loadFlow();
   if (isEmbedded) { try { parent.postMessage({ source: 'lv-ecom', type: 'ecom:tab', tab: name }, location.protocol === 'file:' ? '*' : location.origin); } catch (e) {} }
 }
@@ -3386,7 +3397,7 @@ function setOrderAssigneeFilter(k) {
 // Session header for order writes — Baby Care stamps "Order Taken By" from it on the Worker.
 function orderAuthHeaders() {
   const h = { 'Content-Type': 'application/json' };
-  if (ecomSessionToken && isBabyCareStore()) h.Authorization = 'Bearer ' + ecomSessionToken;
+  if (ecomSessionToken) h.Authorization = 'Bearer ' + ecomSessionToken;
   return h;
 }
 function takenByKey(o) { return String(o.taken_by || '').trim().toLowerCase(); }
@@ -3494,10 +3505,12 @@ async function loadOrders() {
     return;
   }
   try {
-    const r = await fetch(`${WORKER_BASE}/ecom/orders?client_id=${encodeURIComponent(clientId)}&sort=-order_date&limit=200`);
+    const r = await fetch(`${WORKER_BASE}/ecom/orders?client_id=${encodeURIComponent(clientId)}&sort=-order_date&limit=200`, { headers: orderAuthHeaders() });
     const data = await r.json();
     if (!r.ok) { tbody.innerHTML = `<tr><td colspan="${orderColCount()}" class="loading-row">Error: ${esc(data.error||'Failed to load orders')}</td></tr>`; return; }
     allOrders = data.list || [];
+    // Staff who don't see every lead get their own orders only — say so.
+    document.getElementById('ordersScopeNote').style.display = data.scope === 'assigned' ? '' : 'none';
     window.LVEcomCache?.set(clientId, 'orders-page', allOrders);
     renderHome();
     const ids = new Set(allOrders.map(o => o.Id));
@@ -3983,7 +3996,7 @@ async function fillOrderFromChat(btn) {
   showMsg('orderModalMsg', 'Reading the chat…', 30000);
   try {
     const r = await fetch(`${WORKER_BASE}/ecom/orders/from-chat`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: orderAuthHeaders(),
       body: JSON.stringify({ client_id: clientId, Id: editingOrderId })
     });
     const data = await r.json().catch(() => ({}));
@@ -4008,7 +4021,7 @@ async function syncOrdersFromChats(btn) {
   showMsg('ordersSyncMsg', 'Checking chats…', 60000);
   try {
     const r = await fetch(`${WORKER_BASE}/ecom/orders/sync-chats`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: orderAuthHeaders(),
       body: JSON.stringify({ client_id: clientId })
     });
     const data = await r.json().catch(() => ({}));
@@ -4138,7 +4151,7 @@ async function deleteOrder(id, label) {
   try {
     const r = await fetch(`${WORKER_BASE}/ecom/orders`, {
       method: 'DELETE',
-      headers: { 'Content-Type': 'application/json' },
+      headers: orderAuthHeaders(),
       body: JSON.stringify({ client_id: clientId, ids: [id] })
     });
     if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -4398,7 +4411,7 @@ async function detectColumns(type) {
   try {
     const r = await fetch(`${WORKER_BASE}/ecom/orders/sheet-headers`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: orderAuthHeaders(),
       body: JSON.stringify({ client_id: clientId, gsheet_url: sheetUrl })
     });
     const data = await r.json().catch(() => ({}));
@@ -4593,7 +4606,9 @@ async function saveOrdersSheet() {
       ecom_orders_sheet: url,
       ecom_orders_column_map: JSON.stringify({ map: columnMaps.orders, headers: sheetHeaders.orders })
     });
-    showMsg('ordSheetMsg', 'Saved ✓');
+    Object.assign(clientRecord, { ecom_orders_sheet: url, ecom_orders_column_map: JSON.stringify({ map: columnMaps.orders, headers: sheetHeaders.orders }) });
+    showMsg('ordSheetMsg', url && columnMaps.orders?.order_id ? 'Saved ✓ — syncing automatically from now on' : 'Saved ✓', 5000);
+    ordersSheetCheck(true);
   } catch (e) { showMsg('ordSheetMsg', 'Error: ' + e.message, 6000); }
 }
 
@@ -4605,17 +4620,53 @@ async function syncSheet(type) {
   try {
     const r = await fetch(`${WORKER_BASE}/ecom/orders/sheet-sync`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: orderAuthHeaders(),
       body: JSON.stringify({ client_id: clientId, gsheet_url: sheetUrl, column_map: columnMaps[type] || {} })
     });
     const d = await r.json().catch(() => ({}));
     if (!r.ok || d.error) throw new Error(d.error || ('HTTP ' + r.status));
     showMsg(msgId, `Synced ✓ ${d.created} new, ${d.updated} updated${d.skipped ? `, ${d.skipped} rows without an Order ID skipped` : ''}${d.notified ? `, ${d.notified} WhatsApp updates sent` : ''}`, 8000);
     loadOrders();
+    ordersSheetCheck(true);
   } catch(e) {
     showMsg(msgId, 'Sync failed: ' + e.message, 8000);
   }
 }
+
+/* ── ORDERS SHEET, AUTOMATIC ── The Worker reads the sheet every minute by itself
+   (ecom-sheet-auto.js). While Orders is on screen this asks it to look now, and reloads the list
+   when something came in. */
+let ordSheetSeen = null, ordSheetBusy = false;
+function ago(iso) {
+  const m = Math.round((Date.now() - Date.parse(iso || '')) / 60000);
+  return !(m >= 0) ? '' : m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(iso).toLocaleDateString();
+}
+async function ordersSheetCheck(force) {
+  if (!clientRecord?.ecom_orders_sheet || !ecomSessionToken || ordSheetBusy) { if (!clientRecord?.ecom_orders_sheet) paintSheetStatus(null); return; }
+  if (!force && (document.hidden || !document.getElementById('tabOrders').classList.contains('active'))) return;
+  ordSheetBusy = true;
+  try {
+    const r = await fetch(`${WORKER_BASE}/ecom/orders/sheet-auto`, { method: 'POST', headers: orderAuthHeaders(), body: JSON.stringify({ client_id: clientId }) });
+    if (!r.ok) return;
+    const d = await r.json();
+    paintSheetStatus(d);
+    const news = ordSheetSeen !== null && d.synced_at && d.synced_at !== ordSheetSeen;
+    ordSheetSeen = d.synced_at || '';
+    // First look: the list on screen may be older than what just came in.
+    if (news || (d.synced_at && Date.now() - Date.parse(d.synced_at) < 30000)) loadOrders();
+  } catch(e) { /* offline: the next look tries again */ } finally { ordSheetBusy = false; }
+}
+function paintSheetStatus(d) {
+  const el = document.getElementById('ordSheetAuto'), note = document.getElementById('ordersSheetNote');
+  const bad = d?.error ? `⚠ The Orders sheet could not be read: ${d.error}` : '';
+  const differs = d?.differs ? ` ${d.differs} existing order${d.differs === 1 ? ' differs' : 's differ'} from the sheet — press “Sync Orders Now” if the sheet is right.` : '';
+  el.style.color = bad ? '#991B1B' : 'var(--accent-ink)';
+  el.textContent = !d ? '' : !d.configured ? 'Map the Order ID column and save to turn on automatic sync.' : bad || `🔄 Automatic sync is on${d.checked_at ? ` · checked ${ago(d.checked_at)}` : ''}${d.synced_at ? ` · last change ${ago(d.synced_at)}` : ''}.${differs}`;
+  note.style.display = bad ? '' : 'none';
+  note.textContent = bad;
+}
+setInterval(() => ordersSheetCheck(), 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) ordersSheetCheck(); });
 
 // ── BABY CARE FLOW EDITOR ──────────────────────────
 const BABY_FLOW_DEF = {
@@ -5888,7 +5939,7 @@ async function resyncShopify(btn) {
 const SO_VIEWS = [['all', 'All'], ['unfulfilled', 'Unfulfilled'], ['unpaid', 'Payment pending'], ['fulfilled', 'Fulfilled'], ['cancelled', 'Cancelled']];
 async function loadShopOrders() {
   try {
-    const r = await fetch(`${WORKER_BASE}/ecom/shopify/orders?client_id=${encodeURIComponent(clientId)}`);
+    const r = await fetch(`${WORKER_BASE}/ecom/shopify/orders?client_id=${encodeURIComponent(clientId)}`, { headers: orderAuthHeaders() });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
     shopOrders = d.list || [];
@@ -6148,7 +6199,7 @@ function exportShopStockCsv() {
 // Desktop lands on Home; phones keep Products as their first tab. The store workspace names
 // the screen to open instead.
 const ECOM_TABS = [...document.querySelectorAll('#tabs .tab')].map(t => t.dataset.tab);
-if (isCommerceShell && ECOM_TABS.includes(params.get('tab'))) showTab(params.get('tab'));
+if (isEmbedded && ECOM_TABS.includes(params.get('tab'))) showTab(params.get('tab'));
 else if (isDesktop()) showTab('home');
 // action 'new' opens the screen's "+ Add …" form — the store Home's "Add a product" / "Create an
 // order" tiles.
@@ -6225,6 +6276,7 @@ init().then(() => {
   else if (has) ecomGoto(params.get('tab') || 'orders', '', data);
 });
 </script>
+<script src="ecom-forms-ui.js?v=1"></script>
 <script>if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catch(()=>{});}</script>
 </body>
 </html>

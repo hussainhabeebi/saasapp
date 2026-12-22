@@ -3307,6 +3307,38 @@ Staff enter an order the customer has confirmed, and one save does the rest.
   Delivery Notifications). Delayed ones go out on the 15-minute cron, never for a cancelled order.
   The Reviews module's own sweep skips leads whose review is scheduled or declined here.
 
+## Staff order visibility, automatic Google Sheets, Forms (ecommerce accounts)
+**Who sees which orders** (`ecomOrderVisibleTo` in `worker.js`). Every `/ecom/orders…` route and
+`/ecom/shopify/orders` needs the dashboard session. The owner, Admins and General Managers see all.
+Other staff see orders assigned to them, plus unassigned orders whose customer is their lead (owned
+or shared) or that they took themselves. An order assigned to a teammate is never shown, whoever
+owns the lead. The same check guards edit, delete, "from chat", order session, bulk/auto assign and
+Predicted orders, and the generic `/nocodb` route refuses the orders table to those staff.
+`lv-ecom-cache.js` keeps the device copy of orders per signed-in person.
+
+**Phone:** ecommerce accounts get 🧾 Orders in the bottom bar (`m.html`, `dashboard.html`), if the
+person has the Ecommerce module.
+
+**Google Sheets** (`ecom-sheet-auto.js`, migration 0156), on the every-minute cron:
+- *Orders sheet → orders* (Ecommerce → Settings → Orders Sheet Sync, Order ID column mapped). Also
+  checked every 30 s while Orders is on screen. Only what changed **in the sheet** since the last
+  look is applied, so dashboard edits and deletions stand. The first look adds missing orders and
+  changes no existing one; the count that differs is shown. "Sync Orders Now" still makes the sheet
+  win over everything. Status changes from the sheet send their WhatsApp template (max 50 a run).
+- *Leads → sheet* (Integrations → Google Sheets Sync): written within about a minute of a lead
+  changing. Other industries stay on the 15-minute run.
+- 20 checks a minute in total, longest-waiting first, because Google allows the service account 60
+  reads a minute. With more than 20 sheets, each is checked a little less often. A sheet that can't
+  be read is retried with growing gaps (up to 1 h) and the reason is shown.
+
+**Forms** (`ecom-forms.js`, migration 0157; `ecom-forms-ui.js`; public page `form.html?f=<code>`).
+Ecommerce → 📋 Forms: owner / Admin / General Manager build forms, everyone with the module can send
+them (copy link, WhatsApp, or "Send form" in the store's Chats). A phone question is required: it ties
+the answer to the lead, or creates one (Lead Routing applies). A public answer never overwrites lead
+data; it only fills a missing name. With "Add a draft order" on, each answer appears in Predicted
+orders. Staff read only their own customers' answers. Limits: 20 answers per 10 minutes per IP, 50
+forms, 25 questions.
+
 ## Referral/affiliate tracking (`cloudflare-worker/worker.js` + `frontend/dashboard.html`)
 Attributes a new lead to an existing customer's referral, via a `wa.me` deep link that pre-fills
 the referred friend's very first WhatsApp message with the referrer's own code — no landing page,

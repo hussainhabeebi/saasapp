@@ -240,12 +240,19 @@ async function handlePredicted(env, deps, {c, email}){
   const leads=await readLeads(env, deps, `(ClientId,eq,${cid})~and(${want})`);
   const p=ocPredicted(deps, orders||[], leads||[]);
   // Staff without full lead access see their own, shared and unassigned leads.
+  let confirms=results||[], ordersError=false;
   if(!deps.fullAccess(c, me)){
+    // …and only the orders they may see (assigned to them, or their own customer's).
+    const mine=await deps.visibleOrders(env, c, me, orders||[]);
+    ordersError=!mine;
+    const ids=new Set((mine||[]).map(o=>Number(o.Id)));
+    p.orders=p.orders.filter(o=>ids.has(o.order_row_id));
+    confirms=confirms.filter(r=>ids.has(Number(r.order_row_id)));
     const byId=new Map((leads||[]).map(l=>[Number(l.Id), l]));
     p.leads=p.leads.filter(l=>deps.canSeeLead(byId.get(l.lead_id), me));
   }
-  return deps.json({ok:true, ...p, confirms:(results||[]).map(publicRow), setup:await setup(env, deps, c),
-    ...(orders&&leads?{}:{error:'Some predicted orders could not be read — try again in a minute'})});
+  return deps.json({ok:true, ...p, confirms:confirms.map(publicRow), setup:await setup(env, deps, c),
+    ...(orders&&leads&&!ordersError?{}:{error:'Some predicted orders could not be read — try again in a minute'})});
 }
 async function handleLeadSearch(env, deps, {c, email}, url){
   const q=str(url.searchParams.get('q'), 60).replace(/[(),~%]/g,'').trim();

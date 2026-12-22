@@ -3,6 +3,8 @@
    arrive from the Worker; every store screen (dashboard Store Home in commerce-view.js, ecom.html,
    Chats with skin=commerce via chats-commerce.js) paints from that copy first, then refreshes it in
    the background. Same origin, so all three share one copy.
+   Orders are kept per signed-in person (staff only see the orders that are theirs), so one login never
+   paints another's list on a shared device.
      LVEcomCache.get(clientId, kind)      → {at, data} | null
      LVEcomCache.set(clientId, kind, data)  (quietly skipped when the browser refuses — quota, private mode)
      LVEcomCache.clear(clientId)            on sign-out
@@ -11,9 +13,18 @@
 (function(){
   'use strict';
   if(window.LVEcomCache) return;
-  const PFX='lv_ecom_c1_';
+  const PFX='lv_ecom_c2_', OLD='lv_ecom_c1_';   // c1 held one orders copy for everybody
+  try{ Object.keys(localStorage).filter(k=>k.startsWith(OLD)).forEach(k=>localStorage.removeItem(k)); }catch(e){}
   const MAX=2.5e6; // chars; a store with very large order notes just skips the copy
-  const key=(cid,kind)=>PFX+String(cid||'')+'_'+kind;
+  // Who is signed in, from the session token's own payload; '' when there is none.
+  function viewer(){
+    try{
+      const t=new URLSearchParams(location.search).get('token')||localStorage.getItem('lv_session')||'';
+      const p=JSON.parse(atob(t.split('.')[0].replace(/-/g,'+').replace(/_/g,'/')));
+      return encodeURIComponent(String(p.email||'').trim().toLowerCase());
+    }catch(e){ return ''; }
+  }
+  const key=(cid,kind)=>PFX+String(cid||'')+'_'+kind+(/^orders/.test(kind)?'_'+viewer():'');
   function get(cid,kind){
     if(!cid) return null;
     try{ const v=JSON.parse(localStorage.getItem(key(cid,kind))||'null'); return v&&v.data!==undefined?v:null; }catch(e){ return null; }

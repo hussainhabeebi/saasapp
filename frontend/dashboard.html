@@ -5537,6 +5537,8 @@ const ROLES = {
     <button class="bnItem" data-page="chats" style="position:relative"><span class="bnIcon">💬</span><span class="bnLabel">Chats</span><span id="bnChatBadge" style="display:none;position:absolute;top:2px;right:16px;width:8px;height:8px;border-radius:50%;background:#ef4444"></span></button>
     <button class="bnItem" data-page="humandeals" id="bnHumandealsTab" style="position:relative"><span class="bnIcon">🤝</span><span class="bnLabel">Deals</span><span id="bnHdBadge" style="display:none;position:absolute;top:2px;right:16px;width:8px;height:8px;border-radius:50%;background:#ef4444"></span></button>
     <button class="bnItem" data-page="leads"><span class="bnIcon">👥</span><span class="bnLabel">Leads</span></button>
+    <!-- Ecommerce accounts on a phone: straight to the store's Orders (updateEcomTabVisibility). -->
+    <button class="bnItem" data-page="cvorders" id="bnOrdersTab" style="display:none"><span class="bnIcon">🧾</span><span class="bnLabel">Orders</span></button>
     <button class="bnItem" id="bnMore" onclick="openMoreSheet()"><span class="bnIcon">⋯</span><span class="bnLabel">More</span></button>
   </div>
 
@@ -7170,13 +7172,14 @@ function followupsRunNow(){
 const PAGE_HOST={followups:'broadcast'};
 /* ── PHONE APP SHELL (html.lv-app) ── */
 const APP_TITLES={home:'Dashboard',leads:'Pipeline & leads',humandeals:'Deals',quotation:'Quotation',broadcast:'Campaigns',followups:'Follow-ups',bizai:'AI Assistant',tasks:'Tasks',
-  team:'Team',reports:'Reports',metaads:'Meta Ads',knowledgebase:'Knowledge Base',accounting:'Accounting',billing:'Billing',ecommerce:'Store',saasops:'SaaS Ops',b2b:'B2B',agency:'Travel agency',
+  team:'Team',reports:'Reports',metaads:'Meta Ads',knowledgebase:'Knowledge Base',accounting:'Accounting',billing:'Billing',ecommerce:'Store',cvorders:'Orders',cvforms:'Forms',saasops:'SaaS Ops',b2b:'B2B',agency:'Travel agency',
   recruit:'Recruit',appointments:'Appointments',hospitality:'Hospitality',realestate:'Real Estate',healthcare:'Healthcare',matrimonial:'Matrimonial',evcharging:'EV Charging',education:'Education',
   businessservices:'Business Services',productsservices:'Products & Services',proposals:'Proposals',profiles:'Profiles',meetingscalendar:'Meetings',settings:'Settings',chats:'Chats',
   travelhome:'Today',tvstatus:'Status Board',tvtrips:'Trips',departures:'Departures',tvquotes:'Quotes',tvpackages:'Packages',tvpkgpro:'Travel Packages Pro',tvvisa:'Visa & Docs',tvumrah:'Umrah',
   tvumrahops:'Umrah & Visa Ops',tvlive:'Live Flights',tvmodules:'Travel Modules',tvfinance:'Reports & P&L',tvaccounts:'Trip Accounts',tvumrahfin:'Umrah Finance'};
 const APP_NAV_ICONS={home:'<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',chats:'<path d="M21 11.5a8.5 8.5 0 0 1-12.6 7.4L3 20.5l1.7-5.1A8.5 8.5 0 1 1 21 11.5z"/>',
   leads:'<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/>',
+  cvorders:'<path d="M5 3h14v18l-2.3-1.6L14.3 21 12 19.4 9.7 21l-2.4-1.6L5 21z"/><path d="M9 8h6M9 12h6"/>',
   more:'<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>'};
 // Opened from the app and nothing browsed since: a real Back, so the app is exactly where it was left.
 const _appHistLen=history.length, _appFromLight=/\/m\.html$/.test((document.referrer||'').split(/[?#]/)[0]);
@@ -7212,7 +7215,7 @@ function navigate(page){
   $id('page'+cap(PAGE_HOST[page]||page)).classList.remove('hidden');
   const navPage=SETTINGS_GROUP.includes(page)?'settings':(HUMANDEALS_GROUP.includes(page)?'humandeals':page);
   document.querySelectorAll(`[data-page="${navPage}"]`).forEach(b=>b.classList.add('active'));
-  const moreBtn=$id('bnMore');if(moreBtn)moreBtn.classList.toggle('active',window.LV_LITE?page!=='leads':MORE_GROUP.includes(navPage));
+  const moreBtn=$id('bnMore');if(moreBtn)moreBtn.classList.toggle('active',window.LV_LITE?!['leads','cvorders'].includes(page):MORE_GROUP.includes(navPage));
   if(SETTINGS_GROUP.includes(page)||page==='billing') renderSettingsSubnav(page);
   if(page==='quotation') quoteInit();
   if(page==='leads'){
@@ -12227,7 +12230,8 @@ async function submitPushOrder(){
   };
   $id('pushOrderMsg').textContent='Saving…';
   try{
-    await ncPost(`${CONFIG.NOCODB_BASE}/api/v2/tables/${ecomIds.orders}/records`, body);
+    const r=await fetch(`${CONFIG.WORKER_BASE}/ecom/orders`,{method:'POST',headers:ncAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify(body)});
+    if(!r.ok) throw new Error((await r.json().catch(()=>({}))).error||'HTTP '+r.status);
     closeModal('modalPushOrder');
     addTag('Order Pushed').catch(()=>{});
     showToast('✓ Order created'+(sendLink?(linkWarning||' and link sent'):''));
@@ -14993,6 +14997,8 @@ function applyUserModulePermissions(){
     if(allowed.has(m.key)) return;
     document.querySelectorAll(`[data-page="${m.key}"]`).forEach(el=>{ el.style.display='none'; });
     // Follow-ups lives inside Campaigns, so it follows the Campaigns permission.
+    // The phone's 🧾 Orders button is the store's Orders screen.
+    if(m.key==='ecommerce') document.querySelectorAll('[data-page="cvorders"]').forEach(el=>{ el.style.display='none'; });
     if(m.key==='broadcast') document.querySelectorAll('[data-page="followups"]').forEach(el=>{ el.style.display='none'; });
   });
 }
@@ -26956,6 +26962,7 @@ $id('saveEvChargingEnabled').addEventListener('click',async()=>{
 function updateEcomTabVisibility(){
   const enabled=(clientRecord.ecom_enabled==='Yes');
   const el=$id('dnEcomTab'); if(el) el.style.display=enabled?'':'none';
+  const bn=$id('bnOrdersTab'); if(bn) bn.style.display=enabled||clientRecord.industry==='ecommerce'?'':'none';
 }
 
 async function ensureEcomEnabledColumn(){
@@ -28188,8 +28195,8 @@ async function deleteHospBooking(id){
 <script src="travel-insights-ui.js?v=1"></script>
 <!-- Hospitality Front Desk menu + new Home on desktop (hospitality-view.js) -->
 <script src="hospitality-view.js?v=1"></script>
-<script src="lv-ecom-cache.js?v=1"></script>
-<script src="commerce-view.js?v=5"></script>
+<script src="lv-ecom-cache.js?v=2"></script>
+<script src="commerce-view.js?v=6"></script>
 <script src="staff-performance.js?v=1"></script>
 <script src="ads-report.js?v=4"></script>
 <script src="meta-ads-control.js?v=1"></script>

@@ -45,10 +45,10 @@ describe('Orders page with Fast Ecom on', ()=>{
   test('creates and lists orders while NocoDB\'s orders table is down', async()=>{
     await ecEnable(env, {rawFetch:async()=>new Response('{}',{status:502})}, '20', 'orders', ORDERS, {newClient:true});
     ordersDown=true;
-    const created=await call('/ecom/orders', {method:'POST', body:{client_id:'20', customer_phone:'919811111111', status:'pending', total:450}});
+    const created=await call('/ecom/orders', {method:'POST', body:{client_id:'20', customer_phone:'919811111111', status:'pending', total:450}, as:'owner@x.com'});
     assert.equal(created.status, 200);
     assert.ok(created.data.Id>=1_000_000_000);
-    const listed=await call('/ecom/orders?client_id=20&limit=50');
+    const listed=await call('/ecom/orders?client_id=20&limit=50', {as:'owner@x.com'});
     assert.equal(listed.status, 200);
     assert.equal(listed.data.list.length, 1);
     assert.equal(listed.data.list[0].total, 450);
