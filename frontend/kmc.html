@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
 <!-- Android app (TWA) pop-up handling — inert in a normal browser, see twa.js -->
 <script src="twa.js?v=2"></script>
+<script>
+// Phones use the general Leadvyne phone app (m.html). Its More → KMC opens these pages with ?app=1.
+(function(){try{var q=new URLSearchParams(location.search);
+  if(matchMedia('(max-width:700px)').matches&&!q.has('app')&&q.get('skin')!=='preview')location.replace('m.html');
+}catch(e){}})();
+</script>
 <!-- KMC — Kerala Mountaineering Club's dashboard skin. Chosen per client from Leadvyne Admin → Edit
      client → "Custom dashboard", or by the owner in the skin picker (custom_dashboard = 'kmc');
      dashboard.html then opens this page. The enquiry pipeline and bilingual drips of the KMC
@@ -51,6 +57,7 @@ header.top{height:62px;flex-shrink:0;background:linear-gradient(90deg,var(--pine
 .top-search input{width:100%;border:0;border-radius:10px;padding:9px 12px;background:rgba(255,255,255,.12);color:#fff;outline:none}
 .top-search input::placeholder{color:#BFD8CB}
 .top-actions{margin-left:auto;display:flex;align-items:center;gap:8px}
+.app-back{text-decoration:none;flex:none;margin-right:4px}
 .icon-btn{position:relative;width:38px;height:38px;border-radius:10px;border:none;background:rgba(255,255,255,.1);color:#fff;display:grid;place-items:center;font-size:16px}
 .icon-btn:hover{background:rgba(255,255,255,.2)}
 .icon-btn .dot{position:absolute;top:-4px;right:-4px;background:#E5484D;color:#fff;border-radius:10px;font-size:10px;font-weight:700;padding:1px 5px}

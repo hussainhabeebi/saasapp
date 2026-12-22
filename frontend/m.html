@@ -355,7 +355,7 @@ function toast(t){const el=$('toast');if(Date.now()-queuedAt<2000&&!/offline/i.t
 // Every other page opens as a page of this app: dashboard.html on a phone shows this app's top bar
 // (back arrow + title) and bottom bar instead of its own (html.lv-app there).
 function openCrm(page,extra){location.href='dashboard.html?full=1'+(page?'&page='+encodeURIComponent(page):'')+(extra?'&'+extra:'')}
-function openStandalone(file){location.href=file==='projects'?`projects.html?client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(sessionToken)}`:'email-marketing.html'}
+function openStandalone(file){if(file.startsWith('kmc:')){location.href='kmc.html?app=1#'+file.slice(4);return}location.href=file==='projects'?`projects.html?client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(sessionToken)}`:'email-marketing.html'}
 
 // ── Tabs. Phone Back: chat → chat list → Home → leave, like WhatsApp. ─────────────────────────
 let cur='',threadOpen=false,skipPop=false,chatSheetOpen=false;
@@ -494,7 +494,12 @@ function moreGroups(){
  let classic=false;try{classic=localStorage.getItem('lv_travel_view_'+clientId)==='classic'}catch{}
  const travel=ind==='travel'&&!classic;
  const general=!ind||!['insurance','real_estate','healthcare','education','automotive','travel','ecommerce','consultancy','b2b','hospitality','saas_digital_marketing','business_services','matrimonial','ev_charging'].includes(ind);
+ const kmc=lc('custom_dashboard')==='kmc';
  return [
+  // KMC (custom dashboard 'kmc'): its own pages, opened from the phone app.
+  ['KMC',kmc?[
+   ['#kmc:pipeline','🧭','Enquiry pipeline',true,'leads'],['#kmc:followups','⏰','Follow-ups & dues',true,'leads'],
+   ['#kmc:ledger','🧑‍🤝‍🧑','Passenger ledger',true,'leads'],['#kmc:payments','💳','Payments & receipts',true,'leads']]:[]],
   ['Work',[
    ['leads','📊','Pipeline & lead tools',true,'','view=pipeline'],
    ['humandeals','🤝','Deals',on('handover_enabled')],
@@ -1024,7 +1029,8 @@ async function loadMe(){
   myEmail=String(me.email||'').trim().toLowerCase();clientRecord=c;meLoaded=true;renderMore();
   try{localStorage.setItem(moreKey,$('moreList').innerHTML)}catch{}
   // Leadvyne Admin → Edit client → "Custom dashboard": this client works in its own page (same as dashboard.html).
-  {const sk={'flight-crm':'flight-crm.html','scallops':'scallops.html','kmc':'kmc.html'}[String(c.custom_dashboard||'').trim()];if(sk&&!LV_CLASSIC){location.replace(sk);return true}}
+  // KMC works in this phone app (its own pages are in More → KMC).
+  {const sk={'flight-crm':'flight-crm.html','scallops':'scallops.html'}[String(c.custom_dashboard||'').trim()];if(sk&&!LV_CLASSIC){location.replace(sk);return true}}
   try{if(myEmail)localStorage.setItem('lv_me_email',myEmail)}catch{}
   try{$('recoverBtn').classList.toggle('hidden',!seesAllLeads())}catch{}
   const mine=getTeamMembers().find(m=>sameEmail(m.email,myEmail));

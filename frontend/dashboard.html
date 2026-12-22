@@ -7321,6 +7321,8 @@ const CUSTOM_DASHBOARDS={'flight-crm':'flight-crm.html','scallops':'scallops.htm
 function customDashboardUrl(){
   const page=CUSTOM_DASHBOARDS[String(clientRecord?.custom_dashboard||'').trim()];
   if(!page||new URLSearchParams(location.search).get('classic')==='1') return '';
+  // KMC on a phone: the general phone app (m.html; KMC's pages are in its More menu).
+  if(page==='kmc.html'&&window.LV_LITE) return '';
   return page;
 }
 // Profile menu → 🎨 Dashboard skin (dashboard-skins.js): owner / admin pick the account's skin here.

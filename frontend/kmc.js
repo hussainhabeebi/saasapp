@@ -250,7 +250,8 @@ function applyBrand(){
   const name=s.org_short||'KMC', full=s.org_name||'Kerala Mountaineering Club';
   const logo=String(s.logo_url||c.brand_logo_url||c.logo_url||c.quote_logo_url||'').trim();
   const mark=/^https:\/\//.test(logo)?`<img src="${esc(logo)}" alt="" onerror="this.outerHTML='<div class=mark>🏔️</div>'">`:'<div class="mark">🏔️</div>';
-  $('brand').innerHTML=`${mark}<div><div class="nm">${esc(name)}</div><div class="sub">${esc(full)}</div></div>`;
+  const back=new URLSearchParams(location.search).has('app')?`<a class="icon-btn app-back" href="m.html#more" aria-label="Back to the app" title="Back to the app">←</a>`:'';
+  $('brand').innerHTML=`${back}${mark}<div><div class="nm">${esc(name)}</div><div class="sub">${esc(full)}</div></div>`;
   document.title=`${name} · Treks, Batches & Payments`;
   const nm=team().find(m=>m.email===myEmail)?.name||myEmail.split('@')[0];
   $('meAv').textContent=initials(nm); $('meName').textContent=nm; $('meRole').textContent=roleLabel();
