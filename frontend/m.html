@@ -251,6 +251,7 @@ svg{display:block}
     <button data-tab="home" onclick="go('home')"><span class="pill"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg></span>Home</button>
     <button data-tab="chats" onclick="go('chats')"><span class="pill"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-12.6 7.4L3 20.5l1.7-5.1A8.5 8.5 0 1 1 21 11.5z"/></svg></span>Chats<span class="dot hidden" id="chatDot"></span></button>
     <button data-tab="leads" onclick="go('leads')"><span class="pill"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/></svg></span>Leads</button>
+    <button data-page="cvorders" id="navOrders" class="hidden" onclick="openCrm('cvorders')"><span class="pill"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14v18l-2.3-1.6L14.3 21 12 19.4 9.7 21l-2.4-1.6L5 21z"/><path d="M9 8h6M9 12h6"/></svg></span>Orders</button>
     <button data-tab="more" onclick="go('more')"><span class="pill"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg></span>More</button>
   </nav>
 </div>
@@ -529,10 +530,18 @@ function moreGroups(){
   ['Account',[['billing','💳','Billing',true],['settings','⚙️','Settings',true],['','🖥️','Full dashboard',true]]],
  ];
 }
+// 🧾 Orders in the bottom bar — ecommerce accounts, for people who may open the store. Remembered on
+// this phone so the button is there from the first paint next time.
+const ordersTabKey='lv_m_orders_'+clientId;
+function showOrdersTab(on){
+ $('navOrders').classList.toggle('hidden',!on);
+ try{on?localStorage.setItem(ordersTabKey,'1'):localStorage.removeItem(ordersTabKey)}catch{}
+}
 function renderMore(){
  const el=$('moreList');if(!el)return;
  const mods=!myEmail||isAccountOwner()?null:getTeamPermissions()[myEmail]?.modules;
  const may=k=>!Array.isArray(mods)||['','leads','humandeals','bizai','travelhome'].includes(k)||mods.includes(k);
+ if(meLoaded)showOrdersTab((clientRecord.industry==='ecommerce'||clientRecord.ecom_enabled==='Yes')&&may('ecommerce'));
  el.innerHTML=moreGroups().map(([title,items])=>{
   const rows=items.filter(([page,,,show,perm])=>show&&may(perm||page));if(!rows.length)return'';
   return `<div class="group-t">${esc(title)}</div><div class="card">${rows.map(([page,ic,label,,,extra],i)=>`<button class="item${i%2?' b':''}" data-open="${esc(page)}" data-extra="${esc(extra||'')}"><i>${ic}</i><span>${esc(label)}</span></button>`).join('')}</div>`;
@@ -1035,6 +1044,7 @@ async function loadMe(){
 // once Home is up, so tapping the Chats tab opens straight into the list.
 paintHello(cache.me?.name,cache.me?.biz||(()=>{try{return localStorage.getItem('lv_cached_name')||''}catch{return''}})());
 paintCounts(cache.counts);paintRecent(cache.rows);
+try{if(localStorage.getItem(ordersTabKey))$('navOrders').classList.remove('hidden')}catch{}
 try{const h=localStorage.getItem(moreKey);if(h)$('moreList').innerHTML=h;else renderMore()}catch{renderMore()}
 try{const a=localStorage.getItem(attnKey);if(a){$id('attn').innerHTML=a;$id('attn').classList.remove('hidden')}}catch{}
 try{const t=JSON.parse(localStorage.getItem(teamKey)||'null');if(t?.arena){$id('homeArena').innerHTML=t.arena;$id('homeArena').style.display=''}if(t?.sp){$id('homeStaffPerf').innerHTML=t.sp;$id('spCard').classList.remove('hidden')}}catch{}

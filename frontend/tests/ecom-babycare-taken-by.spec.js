@@ -95,12 +95,14 @@ test('edit modal shows who took the order', async ({ page }) => {
   await expect(page.locator('#omTakenBy')).toContainText('Order taken by: Riya');
 });
 
-test('other ecom styles: no taken-by column, no report, no session on writes', async ({ page }) => {
+test('other ecom styles: no taken-by column, no report', async ({ page }) => {
   const calls = await boot(page, { style: 'fashion_garments' });
   await expect(page.locator('#ordersTbody .taken-by')).toHaveCount(0);
   await expect(page.locator('#staffReportCard')).toBeHidden();
   expect(calls.some(c => c.path === '/ecom/orders/staff-report')).toBe(false);
   await row(page, 'ORD-3').locator('select').selectOption('pending');
   await expect.poll(() => calls.some(c => c.method === 'PATCH')).toBe(true);
-  expect(calls.find(c => c.method === 'PATCH').auth).toBe('');
+  // Orders always need the login: the Worker decides from it which orders are this person's.
+  expect(calls.find(c => c.method === 'PATCH').auth).toBe('Bearer tok');
+  expect(calls.find(c => c.path === '/ecom/orders').auth).toBe('Bearer tok');
 });

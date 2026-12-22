@@ -1,9 +1,11 @@
 import {isolateOnce,onceForKey} from './isolate-once.js';
-import {esoParseCsv,esoHeaders,esoMapRows,esoPlanUpsert,esoNotifyKind,esoTemplateConfig,esoTemplateVars,esoPhone} from './ecom-sheet-orders.js';
+import {esoParseCsv,esoHeaders,esoNotifyKind,esoTemplateConfig,esoTemplateVars,esoPhone} from './ecom-sheet-orders.js';
 import {cmOwn,cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll,cmQueueWrite,cmPending,cmPendingRaw,cmPendingIds,cmClearPending,cmPendingFailed,cmRowsMentioning,cmCreateLocal,cmIsPendingCreate,cmPendingCreates,cmCreateDone,cmCreateFailed,cmMetaGet,cmMetaSet,cmTrusted} from './clients-d1.js';
 import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbox.js';
 import {bcjHandle,bcjRunDue,bcjVars,bcjFill} from './broadcast-jobs.js';
 import {tuFindUses} from './template-usage.js';
+import {esaSyncOrders,esaCheckNow,esaRunCron} from './ecom-sheet-auto.js';
+import {efHandleRoute} from './ecom-forms.js';
 import {ocHandleRoute,ocSweepReviews,ocReviewHeldLeads} from './ecom-confirm.js';
 import {ecMode,ecSetMode,ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure,ecCopyStep} from './ecom-d1.js';
 import {hospBotPromptBlock} from './hospitality-bot-context.js';
@@ -338,6 +340,9 @@ const RATE_LIMIT_RULES = [
   {test:(p,m)=>p==='/ecom/shopify/resync'&&m==='POST', bucket:'shopify-resync', limit:6, windowSec:3600},
   {test:(p,m)=>p==='/kb/process'&&m==='POST', bucket:'kb-process', limit:40, windowSec:3600},
   {test:(p,m)=>(p==='/ecom/orders/sheet-sync'||p==='/ecom/orders/sheet-headers')&&m==='POST', bucket:'ecom-sheet', limit:30, windowSec:3600},
+  // 📋 Ecom Forms, filled in by customers without a login.
+  {test:(p,m)=>p.startsWith('/forms/public/')&&m==='POST', bucket:'ecom-form-submit', limit:20, windowSec:600},
+  {test:(p,m)=>p.startsWith('/forms/public/')&&m==='GET', bucket:'ecom-form-read', limit:120, windowSec:60},
   // 🌐 Website Sync: a full sync reads the whole catalogue; webhooks are per-store and cheap.
   {test:(p,m)=>(p==='/ecom/website/sync'||p==='/ecom/website/connect'||p==='/ecom/website/test')&&m==='POST', bucket:'website-sync', limit:20, windowSec:3600},
   {test:(p,m)=>p.startsWith('/ecom/website/hook/')&&m==='POST', bucket:'website-hook', limit:600, windowSec:600},
@@ -4183,6 +4188,12 @@ async function handleNocodbPassthrough(request, env, upstreamPath, ctx=null){
     const d1=await getClientByIdFresh(env, payload.cid).catch(()=>null);
     if(d1?.Id) return new Response(JSON.stringify(d1), {status:200, headers:{'Content-Type':'application/json', 'x-store':'d1'}});
   }
+
+  // Orders are read and changed through /ecom/orders, which decides who may see which; this generic
+  // route must not be a way round it for staff who only see their own.
+  const tableInPath=upstreamPath.match(/tables\/([^/]+)\/records/)?.[1];
+  if(tableInPath && payload.email && tableInPath===await ecomResolveTable(env, payload.cid, 'orders').catch(()=>null)
+    && !seesAllChannelLeads(await getClientById(env, payload.cid), payload.email)) return json({error:'Open orders from the Orders page', code:'ORDER_ACCESS'}, 403);
 
   const method=request.method;
   const hasBody=!['GET','HEAD'].includes(method);
@@ -8788,7 +8799,8 @@ export async function runGsheetSyncForAllClients(env){
     const data=await r.json().catch(()=>({}));
     const rows=data?.list||[];
     for(const c of rows){
-      if(!c.gsheet_url) continue;
+      // Ecommerce accounts are checked every minute instead (esaRunCron); two writers would collide.
+      if(!c.gsheet_url||(env.DB&&isEcomEnabled(c))) continue;
       try{ await syncClientGsheet(env, c); }
       catch(e){
         console.error('[gsheet] sync failed for client', c.Id, e.message);
@@ -13815,15 +13827,11 @@ async function handleAiRepeatCustomers(request, env){
   const tableId=await ecomResolveTable(env, payload.cid, 'orders');
   if(!tableId) return json({has_orders_table:false, customers:[]});
 
-  let orders=[];
-  for(let page=1; page<=10; page++){
-    const r=await ncFetch(env, `api/v2/tables/${tableId}/records?where=${encodeURIComponent(`(client_id,eq,${payload.cid})`)}&limit=200&offset=${(page-1)*200}&fields=customer_phone,customer_name,total,status`);
-    if(!r.ok) break;
-    const data=await r.json().catch(()=>({}));
-    const list=data?.list||[];
-    orders=orders.concat(list);
-    if(list.length<200) break;
-  }
+  // Staff who only see their own orders get the repeat customers among those.
+  const me=String(payload.email||'').trim().toLowerCase();
+  const all=await ecomReadOrderRows(env, tableId, payload.cid, 'customer_phone,customer_name,total,status,assigned_to,taken_by', {max:2000})||[];
+  const orders=await ecomVisibleOrders(env, {me, full:seesAllChannelLeads(c, me)}, payload.cid, all);
+  if(!orders) return json({error:ECOM_ORDERS_LEADS_DOWN}, 503);
   const byPhone={};
   orders.forEach(o=>{
     if(String(o.status||'').toLowerCase()==='cancelled') return;
@@ -15266,7 +15274,8 @@ async function handleEcomSheetHeaders(request, env){
   const body=await request.json().catch(()=>({}));
   const clientId=String(body.client_id||'');
   if(!clientId) return json({error:'client_id required'},400);
-  if(!await getClientById(env, clientId)) return json({error:'Client not found'},404);
+  const viewer=await ecomOrderViewer(request, env, clientId);
+  if(viewer.error) return viewer.error;
   try{
     const rows=await ecomSheetRows(env, body.gsheet_url);
     return json({headers:esoHeaders(rows), rows:Math.max(0, rows.length-1)});
@@ -15277,33 +15286,104 @@ async function handleEcomSheetSync(request, env){
   const body=await request.json().catch(()=>({}));
   const clientId=String(body.client_id||'');
   if(!clientId) return json({error:'client_id required'},400);
-  const c=await getClientById(env, clientId);
-  if(!c) return json({error:'Client not found'},404);
-  let saved={}; try{ saved=JSON.parse(c.ecom_orders_column_map||'{}'); }catch(e){}
-  const sheetUrl=String(body.gsheet_url||c.ecom_orders_sheet||'').trim();
-  const columnMap=(body.column_map&&typeof body.column_map==='object'&&Object.keys(body.column_map).length)?body.column_map:(saved.map||{});
-  if(!sheetUrl) return json({error:'No Orders sheet URL set'},400);
-  const tableId=await ecomResolveTable(env, clientId, 'orders');
-  if(!tableId) return json({error:'orders table not configured for this client'},400);
+  const viewer=await ecomOrderViewer(request, env, clientId);
+  if(viewer.error) return viewer.error;
+  const c=viewer.c;
+  const url=String(body.gsheet_url||'').trim();
+  if(!url && !String(c.ecom_orders_sheet||'').trim()) return json({error:'No Orders sheet URL set'},400);
+  const map=(body.column_map&&typeof body.column_map==='object'&&Object.keys(body.column_map).length)?body.column_map:null;
   try{
-    const rows=await ecomSheetRows(env, sheetUrl);
-    const mapped=esoMapRows(rows, columnMap);
-    if(mapped.error) return json({error:mapped.error},400);
-    const existing=await ecomListClientRows(env, tableId, clientId, '', 'Id,order_id,status,customer_name,customer_phone,customer_email,order_date,items,total,currency,delivery_address,notes,taken_by');
-    const plan=esoPlanUpsert(existing, mapped.orders);
-    if(plan.create.length) await ecomBulkWrite(env, tableId, 'POST', plan.create.map(o=>({client_id:clientId, ...o, status:o.status||'received'})));
-    if(plan.update.length) await ecomBulkWrite(env, tableId, 'PATCH', plan.update.map(u=>({Id:u.Id, ...u.fields})));
-    // Status moves that came in from the sheet send their template too (as the NocoDB → n8n hook
-    // did), capped so a first sync of an old sheet can't fire a flood of messages.
-    let notified=0;
-    for(const u of plan.update){
-      if(!('status' in u.fields) || notified>=50) continue;
-      const res=await ecomNotifyOrderStatus(env, c, u.before, {...u.before, ...u.fields}).catch(()=>null);
-      if(res?.status==='sent') notified++;
+    // An automatic check may be running right now: wait for it rather than fail the button.
+    for(let i=0; i<4; i++){
+      const r=await esaSyncOrders(env, ECOM_SHEET_DEPS, c, {manual:true, url, map});
+      if(!r.busy) return json({...r, skipped:r.skipped_rows||0});
+      await new Promise(res=>setTimeout(res, 1500));
     }
-    return json({ok:true, rows:Math.max(0, rows.length-1), created:plan.create.length, updated:plan.update.length, skipped:mapped.skipped, notified});
+    return json({error:'The sheet is being synced right now — try again in a minute'},409);
   }catch(e){ return json({error:String(e?.message||e)}, 400); }
 }
+// POST /ecom/orders/sheet-auto {client_id} — the Orders page asks for a check while it is open;
+// returns when the sheet last came in (ecom-sheet-auto.js does the rest every minute by itself).
+async function handleEcomSheetAuto(request, env){
+  const body=await request.json().catch(()=>({}));
+  const clientId=String(body.client_id||'');
+  if(!clientId) return json({error:'client_id required'},400);
+  const viewer=await ecomOrderViewer(request, env, clientId);
+  if(viewer.error) return viewer.error;
+  if(!isEcomEnabled(viewer.c)) return json({auto:false, configured:false});
+  return json(await esaCheckNow(env, ECOM_SHEET_DEPS, viewer.c));
+}
+const ECOM_SHEET_DEPS={
+  isEcom:c=>isEcomEnabled(c), sheetRows:(env, url)=>ecomSheetRows(env, url), ordersTable:(env, cid)=>ecomResolveTable(env, cid, 'orders'),
+  bulkWrite:(...a)=>ecomBulkWrite(...a), notifyStatus:(...a)=>ecomNotifyOrderStatus(...a),
+  // Every order or nothing: a page that didn't load would look like orders missing from the table.
+  readOrders:async(env, tableId, cid)=>{
+    const out=[]; let fields='&fields=Id,order_id,status,customer_name,customer_phone,customer_email,order_date,items,total,currency,delivery_address,notes,taken_by,shopify_order_id';
+    for(let offset=0; offset<50000; offset+=1000){
+      const at=`api/v2/tables/${tableId}/records?where=${encodeURIComponent(`(client_id,eq,${cid})`)}&limit=1000&offset=${offset}`;
+      let r=await ncFetch(env, at+fields);
+      if(!r.ok && fields){ fields=''; r=await ncFetch(env, at); }   // a base without one of the later columns
+      if(!r.ok) return null;
+      const d=await r.json().catch(()=>null);
+      if(!Array.isArray(d?.list)) return null;
+      out.push(...d.list);
+      if(d.list.length<1000) return out;
+    }
+    return null;
+  },
+  listClients:env=>cmAll(env), leadsSheetReady:env=>!!gsheetServiceAccount(env),
+  // Newest change + how many leads: moves whenever a lead is added, edited or deleted.
+  leadsProbe:async(env, cid)=>{
+    const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${encodeURIComponent(`(ClientId,eq,${cid})`)}&sort=-UpdatedAt&limit=1`);
+    if(!r.ok) return null;
+    const d=await r.json().catch(()=>({})), l=d?.list?.[0];
+    return l?.UpdatedAt?`${l.Id}|${l.UpdatedAt}|${d.pageInfo?.totalRows??''}`:null;
+  },
+  syncLeadsSheet:async(env, c)=>{
+    try{ return await syncClientGsheet(env, c); }
+    catch(e){
+      const status='error: '+e.message;
+      if(c.gsheet_last_sync_status!==status) await patchClientFields(env, c.Id, {gsheet_last_sync_at:new Date().toISOString(), gsheet_last_sync_status:status}).catch(()=>{});
+      throw e;
+    }
+  },
+};
+const ECOM_FORM_DEPS={
+  json, isEcom:c=>isEcomEnabled(c), viewer:(...a)=>ecomOrderViewer(...a), getClient:(env, cid)=>getClientById(env, cid),
+  formUrl:(env, slug)=>`${String(env.APP_BASE_URL||'https://app.leadvyne.com').replace(/\/+$/,'').replace(/\/dashboard\.html$/,'')}/form.html?f=${slug}`,
+  phoneKey:p=>ecomPhoneKey(p), intlPhone:(p, c)=>esoPhone(p, c), myLeadPhones:(...a)=>ecomMyLeadPhones(...a),
+  // null = no such lead; undefined = the leads table didn't answer.
+  findLead:async(env, cid, phone)=>{
+    const key=ecomPhoneKey(phone);
+    const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${encodeURIComponent(`(ClientId,eq,${cid})~and(Phone,like,%${ecomSanitizeFilterValue(key)})`)}&fields=Id,Name,Phone,Owner&limit=10`);
+    if(!r.ok) return undefined;
+    return ((await r.json().catch(()=>({})))?.list||[]).find(l=>ecomPhoneKey(l.Phone)===key)||null;
+  },
+  // Given an owner by Lead Routing like any other new lead.
+  createLead:async(env, cid, phone, body)=>{
+    const c=await getClientById(env, cid), now=new Date().toISOString(), lead={...body, Date:now};
+    await engineResolveLeadOwner(env, c, cid, lead, {}, true).catch(()=>{});
+    const id=await engineCreateLeadOnce(env, cid, phone, lead);
+    if(id) await engineBroadcastUpdate(env, cid, {type:'new_lead', lead_id:id, lead_name:lead.Name||phone, at:now}).catch(()=>{});
+    return id;
+  },
+  nameLead:(env, lead, name)=>chatsV2ApplyLeadPatch(env, lead.Id, {Name:name}, {broadcast:engineBroadcastUpdate}),
+  createDraftOrder:async(env, c, fields)=>{
+    const cid=String(c.Id), tableId=await ecomResolveTable(env, cid, 'orders');
+    if(!tableId) throw new Error('orders table not configured for this client');
+    const order_id='FORM-'+Date.now();
+    const body={client_id:cid, order_id, ...fields, order_date:new Date().toISOString().slice(0,10), total:0, currency:c.deal_currency||'INR', status:'draft'};
+    if(ecomIsBabyCare(c)){
+      await ensureEcomOrderTakenByFields(env, tableId);
+      const owner=ecomOrderAssignMode(c)==='auto'?await ecomLeadOwnerForPhone(env, c, cid, fields.customer_phone):'';
+      if(owner) Object.assign(body, ecomAssignFields(c, owner, 'auto'));
+    }
+    const r=await ncFetch(env, `api/v2/tables/${tableId}/records`, {method:'POST', body});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    return order_id;
+  },
+  report:(...a)=>reportOpsError(...a),
+};
 
 // Sends the template for this status change, if the client picked one. Returns
 // {status:'sent'|'skipped'|'failed', kind, detail}; never throws for a Meta refusal.
@@ -15402,6 +15482,8 @@ async function handleEcomList(request, env, kind){
   const url=new URL(request.url);
   const clientId=String(url.searchParams.get('client_id')||'');
   if(!clientId) return json({error:'client_id required'},400);
+  const viewer=kind==='orders'?await ecomOrderViewer(request, env, clientId):null;
+  if(viewer?.error) return viewer.error;
   const tableId=await ecomResolveTable(env, clientId, kind);
   if(!tableId) return json({list:[]});
   const limit=Math.min(parseInt(url.searchParams.get('limit')||'200',10)||200, 1000);
@@ -15435,6 +15517,13 @@ async function handleEcomList(request, env, kind){
     if(!sortVal) return json({error:`Invalid sort value. Use one of: ${Object.keys(ECOM_SORT_MAP).join(', ')}`},400);
     qs.set('sort', sortVal);
   }
+  if(viewer && !viewer.full){
+    const rows=await ecomReadOrderRows(env, tableId, clientId);
+    if(!rows) return json({error:'Could not read orders — try again in a minute'}, 502);
+    const mine=await ecomVisibleOrders(env, viewer, clientId, rows);
+    if(!mine) return json({error:ECOM_ORDERS_LEADS_DOWN}, 503);
+    return json({list:ecomSortOrders(mine, qs.get('sort')).slice(0, limit), pageInfo:{totalRows:mine.length, isLastPage:mine.length<=limit}, scope:'assigned'});
+  }
   const r=await ncFetch(env, `api/v2/tables/${tableId}/records?${qs.toString()}`);
   const data=await r.json().catch(()=>({}));
   return json(data, r.status);
@@ -15444,6 +15533,8 @@ async function handleEcomCreate(request, env, kind){
   const body=await request.json().catch(()=>({}));
   const clientId=String(body.client_id||'');
   if(!clientId) return json({error:'client_id required'},400);
+  const viewer=kind==='orders'?await ecomOrderViewer(request, env, clientId):null;
+  if(viewer?.error) return viewer.error;
   const tableId=await ecomResolveTable(env, clientId, kind);
   if(!tableId) return json({error:kind+' table not configured for this client'},400);
   if(kind==='products') await ensureEcomProductStyleFields(env, tableId);
@@ -15462,6 +15553,8 @@ async function handleEcomCreate(request, env, kind){
     const staff=await ecomStaffFromRequest(request, env, c, clientId);
     if(staff){ await ensureEcomOrderTakenByFields(env, tableId); Object.assign(fields, staff); }
   }
+  // Other stores: recorded for staff who only see their own orders, so the one they add stays visible.
+  if(viewer && !viewer.full && !ecomIsBabyCare(c)){ await ensureEcomOrderTakenByFields(env, tableId); Object.assign(fields, ecomStaffTakenBy(c, viewer.me)); }
   // Baby Care: assigned to whoever the creator picked (a signed-in teammate only), else the
   // customer's lead owner, else the creator.
   if(kind==='orders' && ecomIsBabyCare(c)){
@@ -15485,12 +15578,15 @@ async function handleEcomUpdate(request, env, kind){
   const clientId=String(body.client_id||'');
   const id=parseInt(body.Id,10);
   if(!clientId||!id) return json({error:'client_id and Id required'},400);
+  const viewer=kind==='orders'?await ecomOrderViewer(request, env, clientId):null;
+  if(viewer?.error) return viewer.error;
   const tableId=await ecomResolveTable(env, clientId, kind);
   if(!tableId) return json({error:kind+' table not configured for this client'},400);
   if(kind==='products') await ensureEcomProductStyleFields(env, tableId);
   const existingR=await ncFetch(env, `api/v2/tables/${tableId}/records/${id}`);
   const existing=await existingR.json().catch(()=>null);
   if(!existingR.ok || !existing || String(existing.client_id)!==clientId) return json({error:'Not found'},404);
+  if(viewer){ const no=await ecomOrderRefusal(env, viewer, clientId, existing); if(no) return no; }
   const { client_id, Id, ...fields }=body;
   if(kind==='orders'){
     delete fields.taken_by; delete fields.taken_by_name; delete fields.taken_by_at;
@@ -15681,14 +15777,23 @@ async function handleEcomDelete(request, env, kind){
   const clientId=String(body.client_id||'');
   const ids=(Array.isArray(body.ids)?body.ids:[body.Id]).map(v=>parseInt(v,10)).filter(Boolean);
   if(!clientId||!ids.length) return json({error:'client_id and ids required'},400);
+  const viewer=kind==='orders'?await ecomOrderViewer(request, env, clientId):null;
+  if(viewer?.error) return viewer.error;
   const tableId=await ecomResolveTable(env, clientId, kind);
   if(!tableId) return json({error:kind+' table not configured for this client'},400);
   // Confirm ownership of every requested Id in one query, then only delete that
   // verified subset — otherwise one client could delete another's row in this
   // shared table just by guessing its Id.
-  const ownedR=await ncFetch(env, `api/v2/tables/${tableId}/records?where=(client_id,eq,${clientId})~and(Id,in,${ids.join(',')})&fields=Id&limit=1000`);
+  const ownedR=await ncFetch(env, `api/v2/tables/${tableId}/records?where=(client_id,eq,${clientId})~and(Id,in,${ids.join(',')})${viewer&&!viewer.full?'':'&fields=Id'}&limit=1000`);
   const owned=await ownedR.json().catch(()=>({list:[]}));
-  const ownedIds=(owned.list||[]).map(row=>row.Id);
+  let ownedRows=owned.list||[];
+  if(viewer && !viewer.full && ownedRows.length){
+    const mine=await ecomVisibleOrders(env, viewer, clientId, ownedRows);
+    if(!mine) return json({error:ECOM_ORDERS_LEADS_DOWN}, 503);
+    if(!mine.length) return json({error:'This order is assigned to someone else', code:'ORDER_ACCESS'}, 403);
+    ownedRows=mine;
+  }
+  const ownedIds=ownedRows.map(row=>row.Id);
   if(!ownedIds.length) return json({deleted:0, requested:ids.length});
   const CHUNK=40; // NocoDB rejects overly large bulk-delete arrays with a 422
   let deleted=0;
@@ -19432,6 +19537,8 @@ async function handleEcomOrdersSyncChats(request, env){
   const body=await request.json().catch(()=>({}));
   const clientId=String(body.client_id||'');
   if(!clientId) return json({error:'client_id required'},400);
+  const viewer=await ecomOrderViewer(request, env, clientId);
+  if(viewer.error) return viewer.error;
   const ordersTable=await ecomResolveTable(env, clientId, 'orders');
   if(!ordersTable) return json({error:'orders table not configured for this client'},400);
   const stageOr=[...ECOM_DRAFT_ORDER_STAGES].map(s=>`(Stage,eq,${s})`).join('~or');
@@ -19469,10 +19576,13 @@ async function handleEcomOrderFromChat(request, env){
   const clientId=String(body.client_id||'');
   const id=parseInt(body.Id,10);
   if(!clientId||!id) return json({error:'client_id and Id required'},400);
+  const viewer=await ecomOrderViewer(request, env, clientId);
+  if(viewer.error) return viewer.error;
   const ordersTable=await ecomResolveTable(env, clientId, 'orders');
   if(!ordersTable) return json({error:'orders table not configured for this client'},400);
   const order=await ecomGetOrderRow(env, ordersTable, clientId, id);
   if(!order) return json({error:'Not found'},404);
+  const no=await ecomOrderRefusal(env, viewer, clientId, order); if(no) return no;
   if(!order.customer_phone) return json({error:'This order has no customer phone to match a chat'},400);
   const lr=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${encodeURIComponent(`(ClientId,eq,${clientId})~and(Phone,eq,${ecomSanitizeFilterValue(order.customer_phone)})`)}&fields=Id,ConvHistory&limit=1`);
   const ld=await lr.json().catch(()=>({}));
@@ -19777,6 +19887,74 @@ export function ecomWarmLeads(insights, orders, minInteractions=ECOM_WARM_MIN_IN
     .map(l=>({...l, draft_order:drafts.get(l.phone_key)||null}))
     .sort((a,b)=>(Date.parse(b.last_at)||0)-(Date.parse(a.last_at)||0));
 }
+/* ── Who may see which orders ────────────────────────────────────────────────────────────────────
+   Every /ecom/orders route needs the dashboard session. The account owner and the Admin / General
+   Manager roles see every order (the same rule as leads — seesAllChannelLeads). Anyone else sees:
+     • orders assigned to them, and
+     • orders assigned to no one whose customer is their lead (they own it, or it is shared with
+       them), or that they took themselves.
+   An order assigned to a teammate is never theirs, whoever owns the lead. ── */
+export function ecomOrderVisibleTo(order, me, myPhones){
+  const to=String(order?.assigned_to||'').trim().toLowerCase();
+  if(to) return to===me;
+  if(String(order?.taken_by||'').trim().toLowerCase()===me) return true;
+  const k=ecomPhoneKey(order?.customer_phone);
+  return k.length>=7 && myPhones.has(k);
+}
+// {error} or {payload, c, me, full}. `error` is a ready response.
+async function ecomOrderViewer(request, env, clientId){
+  const payload=await requireSession(request, env).catch(()=>null);
+  if(!payload) return {error:json({error:'Sign in to the dashboard to see orders'}, 401)};
+  if(String(payload.cid)!==String(clientId)) return {error:json({error:'Forbidden'}, 403)};
+  const me=String(payload.email||'').trim().toLowerCase();
+  if(!me) return {error:json({error:'Please sign in again to see orders', code:'SESSION_IDENTITY_REQUIRED'}, 401)};
+  const c=await getClientById(env, clientId);
+  if(!c) return {error:json({error:'Client not found'}, 404)};
+  return {payload, c, me, full:seesAllChannelLeads(c, me)};
+}
+// Phone keys of the leads this person owns or shares. null = leads could not be read.
+async function ecomMyLeadPhones(env, clientId, me){
+  const shared=await leadsSharedWithReady(env).catch(()=>false);
+  const who=[`(Owner,like,${me})`, ...(shared?[`(SharedWith,like,%,${me},%)`]:[])];
+  const out=new Set();
+  for(const cond of who){
+    for(let offset=0; offset<20000; offset+=200){
+      const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${encodeURIComponent(`(ClientId,eq,${clientId})~and${cond}`)}&fields=Id,Phone,Owner${shared?',SharedWith':''}&limit=200&offset=${offset}`);
+      if(!r.ok) return null;
+      const list=(await r.json().catch(()=>({})))?.list||[];
+      for(const l of list){
+        // `like` also matches a longer address, so the exact match is checked here.
+        if(String(l.Owner||'').trim().toLowerCase()!==me && !leadSharedWithMe(l, me)) continue;
+        const k=ecomPhoneKey(l.Phone); if(k.length>=7) out.add(k);
+      }
+      if(list.length<200) break;
+    }
+  }
+  return out;
+}
+// The orders in `rows` this viewer may see. null = leads could not be read, so it can't be decided.
+async function ecomVisibleOrders(env, viewer, clientId, rows){
+  if(viewer.full) return rows;
+  const undecided=(rows||[]).some(o=>!String(o?.assigned_to||'').trim() && String(o?.taken_by||'').trim().toLowerCase()!==viewer.me && ecomPhoneKey(o?.customer_phone));
+  const phones=undecided?await ecomMyLeadPhones(env, clientId, viewer.me):new Set();
+  if(!phones) return null;
+  return (rows||[]).filter(o=>ecomOrderVisibleTo(o, viewer.me, phones));
+}
+const ECOM_ORDERS_LEADS_DOWN='Could not check which orders are yours — try again in a minute';
+// null when this viewer may open / change the order, else the refusal.
+async function ecomOrderRefusal(env, viewer, clientId, order){
+  const ok=await ecomVisibleOrders(env, viewer, clientId, [order]);
+  if(!ok) return json({error:ECOM_ORDERS_LEADS_DOWN}, 503);
+  return ok.length?null:json({error:'This order is assigned to someone else', code:'ORDER_ACCESS'}, 403);
+}
+// GET /ecom/orders for someone who doesn't see every order: read, keep theirs, then sort and cut —
+// a limit applied before the filter would hide their older orders.
+function ecomSortOrders(rows, sort){
+  const key=String(sort||'').replace(/^-/,''), dir=String(sort||'').startsWith('-')?-1:1;
+  if(!key) return rows;
+  return [...rows].sort((a,b)=>{ const x=String(a[key]??''), y=String(b[key]??''); return (x<y?-1:x>y?1:0)*dir || (Number(a.Id)-Number(b.Id))*dir; });
+}
+
 async function ecomRequireOrdersSession(request, env, clientId){
   const payload=await requireSession(request, env);
   if(!payload) return {error:json({error:'Sign in again to see lead details'}, 401)};
@@ -19786,7 +19964,8 @@ async function ecomRequireOrdersSession(request, env, clientId){
   if(!ecomIsBabyCare(c)) return {error:json({error:'Only available for Baby Care stores'}, 400)};
   let teamNames={}; try{ teamNames=JSON.parse(c.team_names||'{}')||{}; }catch(e){}
   const norm={}; for(const [k,v] of Object.entries(teamNames)) norm[k.trim().toLowerCase()]=v;
-  return {payload, c, teamNames:norm, fullAccess:seesAllChannelLeads(c, payload.email)};
+  const fullAccess=seesAllChannelLeads(c, payload.email);
+  return {payload, c, teamNames:norm, fullAccess, viewer:{me:String(payload.email||'').trim().toLowerCase(), full:fullAccess}};
 }
 const ECOM_INSIGHT_LEAD_FIELDS='Id,Name,Phone,Stage,Score,Channel,ConversationID,Date,LastMsgAt,OptOut,Owner,ConvHistory';
 const ECOM_INSIGHT_ORIGIN_FIELDS=',CreatedVia,CreatedBy,LeadSource,AdCampaign';
@@ -19831,7 +20010,9 @@ const ECOM_CONFIRM_DEPS={
     const r=method==='PATCH'?await handleEcomUpdate(req, env, 'orders'):await handleEcomCreate(req, env, 'orders');
     return {ok:r.ok, status:r.status, data:await r.json().catch(()=>({}))};
   },
-  readOrders:async(env, cid)=>{ const t=await ecomResolveTable(env, cid, 'orders'); return t?ecomReadOrderRows(env, t, cid, 'Id,order_id,customer_name,customer_phone,items,total,currency,status,order_date,notes,CreatedAt'):[]; },
+  readOrders:async(env, cid)=>{ const t=await ecomResolveTable(env, cid, 'orders'); return t?ecomReadOrderRows(env, t, cid, 'Id,order_id,customer_name,customer_phone,items,total,currency,status,order_date,notes,CreatedAt,assigned_to,taken_by'):[]; },
+  // The orders this person may see (ecomOrderVisibleTo); null = could not be decided.
+  visibleOrders:(env, c, me, rows)=>ecomVisibleOrders(env, {me, full:seesAllChannelLeads(c, me)}, String(c.Id), rows),
   recentOrders:async(env, cid, phone)=>{ const t=await ecomResolveTable(env, cid, 'orders'); return t?ecomRecentOrdersForPhone(env, t, cid, phone):[]; },
   // error = the table didn't answer, which is not the same as "no such order".
   getOrder:async(env, cid, id)=>{
@@ -19862,6 +20043,19 @@ const ECOM_CONFIRM_DEPS={
   sendTemplate:(env, c, cfg, order, link)=>ecomSendOrderTemplate(env, {...c, review_link:link}, 'review', cfg, order),
   report:(env, title, err, meta)=>reportOpsError(env, title, err, meta),
 };
+// GET /ecom/shopify/orders — customer details, so signed in like /ecom/orders. Shopify orders have
+// no assignee: staff who don't see every lead get the ones whose customer is their lead.
+async function handleEcomShopifyOrders(request, env, url){
+  const clientId=String(url.searchParams.get('client_id')||'');
+  if(!clientId) return json({error:'client_id required'},400);
+  const viewer=await ecomOrderViewer(request, env, clientId);
+  if(viewer.error) return viewer.error;
+  const res=await shopifySyncHandleRoute(request, env, SHOPIFY_SYNC_DEPS, url);
+  if(!res?.ok || viewer.full) return res;
+  const data=await res.json().catch(()=>({}));
+  const list=await ecomVisibleOrders(env, viewer, clientId, data.list||[]);
+  return list?json({...data, list}):json({error:ECOM_ORDERS_LEADS_DOWN},503);
+}
 // GET /ecom/orders/insights?client_id= — session-gated (it returns lead owners and sources, which
 // the client_id-only /ecom/* routes never expose). Per-phone lead info for the order rows + the
 // warm-lead list. Staff without full lead access only get the leads assigned to them.
@@ -19925,8 +20119,10 @@ async function handleEcomOrdersBulkAssign(request, env){
   await ensureEcomOrderTakenByFields(env, ordersTable);
   // Only this client's orders: read its order ids and keep the requested ones.
   const want=new Set(ids);
-  const rows=await ecomReadOrderRows(env, ordersTable, clientId, 'Id');
-  if(!rows) return json({error:'Could not read orders — try again in a minute'},502);
+  const all=await ecomReadOrderRows(env, ordersTable, clientId, 'Id,customer_phone,assigned_to,taken_by');
+  if(!all) return json({error:'Could not read orders — try again in a minute'},502);
+  const rows=await ecomVisibleOrders(env, auth.viewer, clientId, all);
+  if(!rows) return json({error:ECOM_ORDERS_LEADS_DOWN},503);
   const mine=rows.map(o=>o.Id).filter(id=>want.has(id));
   if(!mine.length) return json({error:'No matching orders'},404);
   const fields=ecomAssignFields(auth.c, to, String(auth.payload.email||'').trim().toLowerCase());
@@ -19962,8 +20158,10 @@ async function handleEcomOrdersAutoAssign(request, env){
   const only=new Set((Array.isArray(body.ids)?body.ids:[]).map(x=>parseInt(x,10)).filter(Boolean));
   const owners=await ecomLeadOwnersByPhone(env, auth.c, clientId);
   if(!owners) return json({error:'Could not read leads'},502);
-  const orders=await ecomReadOrderRows(env, ordersTable, clientId, 'Id,customer_phone,status,assigned_to');
-  if(!orders) return json({error:'Could not read orders — try again in a minute'},502);
+  const all=await ecomReadOrderRows(env, ordersTable, clientId, 'Id,customer_phone,status,assigned_to,taken_by');
+  if(!all) return json({error:'Could not read orders — try again in a minute'},502);
+  const orders=await ecomVisibleOrders(env, auth.viewer, clientId, all);
+  if(!orders) return json({error:ECOM_ORDERS_LEADS_DOWN},503);
   const plan=ecomAutoAssignPlan(orders, owners, only.size?only:null);
   const by=String(auth.payload.email||'').trim().toLowerCase();
   const saved=await ecomPatchOrders(env, ordersTable, plan.assign.map(({Id, to})=>({Id, ...ecomAssignFields(auth.c, to, `auto (by ${by})`)})));
@@ -19997,6 +20195,7 @@ async function handleEcomOrderSession(request, env){
   if(!ordersTable) return json({error:'orders table not configured for this client'},400);
   const order=await ecomGetOrderRow(env, ordersTable, clientId, id);
   if(!order) return json({error:'Not found'},404);
+  const no=await ecomOrderRefusal(env, auth.viewer, clientId, order); if(no) return no;
   const key=ecomPhoneKey(order.customer_phone);
   if(!key) return json({ok:true, session:ecomOrderSessionSummary(order, null, auth.teamNames), no_chat:true});
   const leads=await ecomFetchInsightLeads(env, `(ClientId,eq,${clientId})~and(Phone,like,%${ecomSanitizeFilterValue(key)})`, 5);
@@ -59836,6 +60035,8 @@ export default {
       else if(url.pathname==='/ecom/orders/sync-chats' && request.method==='POST'){ res=await handleEcomOrdersSyncChats(request, env); }
       else if(url.pathname==='/ecom/orders/sheet-headers' && request.method==='POST'){ res=await handleEcomSheetHeaders(request, env); }
       else if(url.pathname==='/ecom/orders/sheet-sync' && request.method==='POST'){ res=await handleEcomSheetSync(request, env); }
+      else if(url.pathname==='/ecom/orders/sheet-auto' && request.method==='POST'){ res=await handleEcomSheetAuto(request, env); }
+      else if(url.pathname==='/ecom/forms' || url.pathname==='/ecom/forms/submissions' || url.pathname.startsWith('/forms/public/')){ res=await efHandleRoute(request, env, ECOM_FORM_DEPS, url); /* 📋 Ecom Forms — ecom-forms.js */ }
       else if(url.pathname==='/ecom/orders/from-chat' && request.method==='POST'){ res=await handleEcomOrderFromChat(request, env); }
       else if(url.pathname.startsWith('/ecom/orders/') && (res=await ocHandleRoute(request, env, ECOM_CONFIRM_DEPS, url))){ /* ✅ Confirmed + predicted orders — ecom-confirm.js */ }
       else if(url.pathname==='/ecom/orders/insights' && request.method==='GET'){ res=await handleEcomOrdersInsights(request, env); }
@@ -60049,7 +60250,7 @@ export default {
       else if(url.pathname==='/shopify/oauth/callback' && request.method==='GET'){ res=await handleShopifyOauthCallback(request, env); }
       else if(url.pathname==='/shopify/webhook' && request.method==='POST'){ res=await handleShopifyWebhook(request, env); }
       else if(url.pathname==='/shopify/disconnect' && request.method==='POST'){ res=await handleShopifyDisconnect(request, env); }
-      else if(url.pathname.startsWith('/ecom/shopify/') && (res=await shopifySyncHandleRoute(request, env, SHOPIFY_SYNC_DEPS, url))){ /* Shopify Orders / Stock — shopify-sync.js */ }
+      else if(url.pathname.startsWith('/ecom/shopify/') && (res=url.pathname==='/ecom/shopify/orders'?await handleEcomShopifyOrders(request, env, url):await shopifySyncHandleRoute(request, env, SHOPIFY_SYNC_DEPS, url))){ /* Shopify Orders / Stock — shopify-sync.js */ }
       else if(url.pathname.startsWith('/ecom/website/')){ res=await wsHandleRoute(request, env, WEBSITE_SYNC_DEPS, url); /* 🌐 Website Sync — website-sync.js */ }
       else if((url.pathname.startsWith('/ecom/wa-shop/')||url.pathname.startsWith('/wa/shop/')) && (res=await waShopHandleRoute(request, env, WA_SHOP_DEPS, url, ctx))){ /* 🛍️ WhatsApp Shop — wa-commerce.js */ }
       else if(url.pathname==='/billing/plan-status' && request.method==='GET'){ res=await handleBillingPlanStatus(request, env); }
@@ -60662,6 +60863,8 @@ export default {
     // 5-minute break between batches needs finer than the 15-minute tick. Cheap when idle: one
     // indexed D1 query.
     else if(event.cron==='* * * * *'){ ctx.waitUntil(bcjRunDue(env, bcjDeps(env)).catch(e=>reportOpsError(env, 'broadcast jobs', e)));
+      // Ecommerce accounts' Google Sheets: Orders sheet in, leads sheet out — ecom-sheet-auto.js.
+      ctx.waitUntil(esaRunCron(env, ECOM_SHEET_DEPS).catch(e=>reportOpsError(env, 'ecom sheets', e)));
       // Inbox Pro: queued reply echoes, auto-assign for chats handed over mid-turn, push cleanup.
       ctx.waitUntil(ipCron(env, IP_DEPS, ctx).catch(e=>reportOpsError(env, 'inbox pro cron', e)));
       // New leads NocoDB couldn't take — created as soon as it answers again (pending-leads.js).

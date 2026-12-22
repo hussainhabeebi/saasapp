@@ -8,7 +8,7 @@ const ORDERS='ordtbl1', CLIENTS='mxl33bg4wi70fqj';
 const realFetch=globalThis.fetch;
 let env, client, orders, sent, patches, csv, gemini;
 async function session(cid){
-  const body=btoa(JSON.stringify({cid:String(cid), exp:Math.floor(Date.now()/1000)+3600}));
+  const body=btoa(JSON.stringify({cid:String(cid), email:'owner@x.com', exp:Math.floor(Date.now()/1000)+3600}));
   const key=await crypto.subtle.importKey('raw', new TextEncoder().encode('k'), {name:'HMAC', hash:'SHA-256'}, false, ['sign']);
   const sig=await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body));
   return `${body}.${btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}`;
@@ -16,7 +16,7 @@ async function session(cid){
 let nextCid=900;
 beforeEach(()=>{
   const cid=nextCid++; // a fresh id per test: the Worker memoises clients/tables per isolate
-  client={Id:cid, client_name:'Tee Shop', ecom_table_ids:JSON.stringify({orders:ORDERS}), wa_phone_id:'PH', wa_token:'T', wa_display_phone:'+91 90000 00000',
+  client={Id:cid, client_name:'Tee Shop', authentik_email:'owner@x.com', ecom_table_ids:JSON.stringify({orders:ORDERS}), wa_phone_id:'PH', wa_token:'T', wa_display_phone:'+91 90000 00000',
     review_link:'https://g.page/r/x', ecom_orders_sheet:'',
     ecom_wa_templates:JSON.stringify({config:{shipped:{name:'order_shipped', lang:'en', params:['customer_name','order_id']}, received:null, delivered:null}})};
   orders=[{Id:1, client_id:String(cid), order_id:'A1', status:'received', customer_name:'Jane', customer_phone:'9876543210'}];
@@ -50,7 +50,7 @@ const call=async(path, {method='POST', body, auth}={})=>{
 const SHEET='https://docs.google.com/spreadsheets/d/abc123/edit#gid=0';
 
 test('sheet headers are read from a link-shared sheet', async()=>{
-  const r=await call('/ecom/orders/sheet-headers', {body:{client_id:String(client.Id), gsheet_url:SHEET}});
+  const r=await call('/ecom/orders/sheet-headers', {auth:true, body:{client_id:String(client.Id), gsheet_url:SHEET}});
   assert.equal(r.status, 200);
   assert.deepEqual(r.data.headers, ['Order #','Name','Phone','Status']);
 });
@@ -58,13 +58,13 @@ test('sheet headers are read from a link-shared sheet', async()=>{
 test('a sheet that is not shared gives a clear message', async()=>{
   const f=globalThis.fetch;
   globalThis.fetch=async(url, init)=>String(url).startsWith('https://docs.google.com/')?new Response('<html>login</html>', {headers:{'content-type':'text/html'}}):f(url, init);
-  const r=await call('/ecom/orders/sheet-headers', {body:{client_id:String(client.Id), gsheet_url:SHEET}});
+  const r=await call('/ecom/orders/sheet-headers', {auth:true, body:{client_id:String(client.Id), gsheet_url:SHEET}});
   assert.equal(r.status, 400);
   assert.match(r.data.error, /Anyone with the link/);
 });
 
 test('sheet sync upserts by order id and sends the Shipped template once', async()=>{
-  const r=await call('/ecom/orders/sheet-sync', {body:{client_id:String(client.Id), gsheet_url:SHEET, column_map:{order_id:'Order #', customer_name:'Name', customer_phone:'Phone', status:'Status'}}});
+  const r=await call('/ecom/orders/sheet-sync', {auth:true, body:{client_id:String(client.Id), gsheet_url:SHEET, column_map:{order_id:'Order #', customer_name:'Name', customer_phone:'Phone', status:'Status'}}});
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.deepEqual([r.data.created, r.data.updated, r.data.skipped, r.data.notified], [1, 1, 1, 1]);
   assert.equal(orders.length, 2);
@@ -73,16 +73,16 @@ test('sheet sync upserts by order id and sends the Shipped template once', async
   assert.equal(sent[0].to, '919876543210');
   assert.equal(sent[0].template.name, 'order_shipped');
   assert.deepEqual(sent[0].template.components[0].parameters.map(p=>p.text), ['Jane','A1']);
-  const again=await call('/ecom/orders/sheet-sync', {body:{client_id:String(client.Id), gsheet_url:SHEET, column_map:{order_id:'Order #', customer_name:'Name', customer_phone:'Phone', status:'Status'}}});
+  const again=await call('/ecom/orders/sheet-sync', {auth:true, body:{client_id:String(client.Id), gsheet_url:SHEET, column_map:{order_id:'Order #', customer_name:'Name', customer_phone:'Phone', status:'Status'}}});
   assert.deepEqual([again.data.created, again.data.updated, again.data.notified], [0, 0, 0], 'a re-sync changes nothing and sends nothing');
 });
 
 test('changing status on the Orders page sends the template; no template chosen sends nothing', async()=>{
-  const r=await call('/ecom/orders', {method:'PATCH', body:{client_id:String(client.Id), Id:1, status:'shipped'}});
+  const r=await call('/ecom/orders', {auth:true, method:'PATCH', body:{client_id:String(client.Id), Id:1, status:'shipped'}});
   assert.equal(r.status, 200);
   assert.equal(r.data.whatsapp_status_template.status, 'sent');
   assert.equal(sent.length, 1);
-  const d=await call('/ecom/orders', {method:'PATCH', body:{client_id:String(client.Id), Id:1, status:'delivered'}});
+  const d=await call('/ecom/orders', {auth:true, method:'PATCH', body:{client_id:String(client.Id), Id:1, status:'delivered'}});
   assert.equal(d.data.whatsapp_status_template, undefined);
   assert.equal(sent.length, 1);
 });

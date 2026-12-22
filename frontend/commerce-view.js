@@ -22,7 +22,7 @@
 const CV_ECOM_PAGES={
   cvorders:'orders', cvproducts:'products', cvcategories:'categories', cvpromotions:'promotions',
   cvtestimonials:'testimonials', cvshoporders:'shop-orders', cvshopstock:'shop-stock', cvshopify:'shopify',
-  cvstoresettings:'settings', cvflow:'flow', cvwashop:'washop',
+  cvstoresettings:'settings', cvflow:'flow', cvwashop:'washop', cvforms:'forms',
 };
 Object.keys(CV_ECOM_PAGES).forEach(p=>{ PAGE_HOST[p]='ecommerce'; });
 const CV_TAB_TO_PAGE=Object.fromEntries(Object.entries(CV_ECOM_PAGES).map(([p,t])=>[t,p]));
@@ -37,6 +37,7 @@ const CV_NAV=[
   {items:[
     ['home','🏠','Home'],
     ['cvorders','🧾','Orders',{count:'orders',hint:'Every order — from WhatsApp, your store page and Shopify'}],
+    ['cvforms','📋','Forms',{hint:'Send customers a form and collect what you need for the order'}],
     ['cvproducts','📦','Products',{hint:'What you sell: photos, prices and stock'}],
     ['cvcategories','🏷️','Categories',{under:'cvproducts'}],
     ['leads','👥','Customers',{hint:'Everyone who has chatted with or bought from you'}],
@@ -450,7 +451,8 @@ function cvGo(page){
 function cvOnNavigate(page){
   document.documentElement.classList.toggle('cv-chats',page==='chats'&&isCommerceView());
   document.documentElement.classList.remove('cv-side-open');
-  if(!isCommerceView()) return;
+  // Phones / classic view: a store screen opened directly (the 🧾 Orders button in the bottom bar).
+  if(!isCommerceView()){ if(CV_ECOM_PAGES[page]) renderEcommerce(CV_ECOM_PAGES[page],_cvNextAction,_cvNextData); return; }
   cvSetActive(page);
   if(page==='home'||page==='storehome'){ renderStoreHome(); cvLoadStore(); }
   else if(CV_ECOM_PAGES[page]) renderEcommerce(CV_ECOM_PAGES[page],_cvNextAction,_cvNextData);
@@ -502,11 +504,13 @@ function cvLoadStore(force){
   }
   const base=`${CONFIG.WORKER_BASE}`, cid=encodeURIComponent(clientId);
   const get=url=>fetch(url).then(r=>r.ok?r.json():null).catch(()=>null);
+  // Orders depend on who asks: staff get the ones that are theirs.
+  const getMine=url=>fetch(url,{headers:{Authorization:'Bearer '+sessionToken}}).then(r=>r.ok?r.json():null).catch(()=>null);
   _cvLoading=Promise.all([
-    get(`${base}/ecom/orders?client_id=${cid}&sort=-order_date&limit=1000`),
+    getMine(`${base}/ecom/orders?client_id=${cid}&sort=-order_date&limit=1000`),
     get(`${base}/ecom/products?client_id=${cid}&limit=1000&include_inactive=true`),
     cvShopifyOn()?fetch(`${base}/shopify/analytics`,{headers:ncAuthHeaders()}).then(r=>r.ok?r.json():null).catch(()=>null):null,
-    cvShopifyOn()?get(`${base}/ecom/shopify/orders?client_id=${cid}`):null,
+    cvShopifyOn()?getMine(`${base}/ecom/shopify/orders?client_id=${cid}`):null,
   ]).then(([o,p,s,so])=>{
     if(o){ _cvOrders=o.list||[]; window.LVEcomCache?.set(clientId,'orders',_cvOrders); }
     if(p){ _cvProducts=p.list||[]; window.LVEcomCache?.set(clientId,'products',_cvProducts); }

@@ -148,9 +148,9 @@ test.describe('mobile', () => {
     await expect(page.locator('#tabProducts')).toHaveClass(/active/);
     await expect(page.locator('#tabHome')).not.toHaveClass(/active/);
     const visible = await page.locator('#tabs > *:visible').evaluateAll(els => els.map(e => e.dataset.tab));
-    // The original tabs keep their order; 📲 WhatsApp Shop and 🌐 Website Sync (new features, not a
+    // The original tabs keep their order; 📋 Forms, 📲 WhatsApp Shop and 🌐 Website Sync (new features, not a
     // redesign) sit after Orders and after Shopify.
-    expect(visible.slice(0, 9)).toEqual(['products', 'categories', 'promotions', 'testimonials', 'orders', 'washop', 'shopify', 'website', 'settings']);
+    expect(visible.slice(0, 10)).toEqual(['products', 'categories', 'promotions', 'testimonials', 'orders', 'forms', 'washop', 'shopify', 'website', 'settings']);
     await expect(page.locator('#hdrStore')).toBeHidden();
     await page.waitForTimeout(300);
     expect(calls.some(c => c.path.startsWith('/ecom/shopify/'))).toBe(false);
