@@ -8703,8 +8703,8 @@ function renderEcommerce(sub,action,data){
   if(!frame) return;
   if(!frame.getAttribute('src')){
     const shell=(typeof isCommerceView==='function'&&isCommerceView())?'&shell=commerce':'';
-    const extra=data?(data.order!=null?'&order='+encodeURIComponent(data.order):'')+(data.status!==undefined?'&ostatus='+encodeURIComponent(data.status):'')+(data.name?'&cname='+encodeURIComponent(data.name):'')+(data.phone?'&cphone='+encodeURIComponent(data.phone):''):'';
-    frame.src=`ecom.html?client=${clientId}&embed=1${shell}${sub?'&tab='+encodeURIComponent(sub):''}${action==='new'?'&action=new':''}${extra}`;
+    const extra=data?(data.order!=null?'&order='+encodeURIComponent(data.order):'')+(data.status!==undefined?'&ostatus='+encodeURIComponent(data.status):'')+(data.name?'&cname='+encodeURIComponent(data.name):'')+(data.phone?'&cphone='+encodeURIComponent(data.phone):'')+(data.lead?'&clead='+encodeURIComponent(data.lead):'')+(data.total?'&ctotal='+encodeURIComponent(data.total):'')+(data.currency?'&ccur='+encodeURIComponent(data.currency):''):'';
+    frame.src=`ecom.html?client=${clientId}&embed=1${shell}${sub?'&tab='+encodeURIComponent(sub):''}${action==='new'||action==='confirm'?'&action='+action:''}${extra}`;
   } else if(sub){
     // Same origin, so call it directly once loaded; the message covers a frame still loading.
     try{ if(typeof frame.contentWindow?.ecomGoto==='function'){ frame.contentWindow.ecomGoto(sub,action,data); return; } }catch(e){}
@@ -11924,6 +11924,7 @@ function openDetail(id){
     ${isIgLead(lead)?`<button class="action-btn" onclick="closeModal('modalDetail');openLeadChat(${lead.Id})"><span class="ab-icon">📷</span>Instagram chat</button>`:`<a class="action-btn" href="${callLink}" onclick="startCallTimer(${lead.Id})"><span class="ab-icon">📞</span>Call</a>
     <a class="action-btn" href="${waLink}" target="_blank"><span class="ab-icon">💬</span>WhatsApp</a>`}
     <button class="action-btn" id="detailTimelineBtn" onclick="openLeadTimeline(${lead.Id})"><span class="ab-icon">🕒</span>Timeline</button>
+    ${canConfirmLeadOrder()?`<button class="action-btn" id="detailConfirmOrder" onclick="confirmLeadOrder(${lead.Id})"><span class="ab-icon">✅</span>Confirm order</button>`:''}
     <button class="action-btn" onclick="pushLeadToProjects(currentLead)"><span class="ab-icon">📌</span>Push to Task</button>
     <button class="action-btn" onclick="exportSingle()"><span class="ab-icon">📥</span>Export</button>
     ${TERMINAL.has(lead.Stage)?`<button class="action-btn" onclick="reopenLead()"><span class="ab-icon">🔄</span>Re-open</button>`:''}
@@ -12088,6 +12089,15 @@ function updatePoLinkPreview(){
     : `Hi ${name}! Here's our full catalog — order directly from here:\n${link}`;
 }
 
+// ✅ Confirm order (lead detail, a lead's ⋯ menu): opens Ecommerce → Orders with this lead's order
+// ready to confirm. Saving it there links the lead, reports the purchase to Meta and schedules the
+// review request (ecom.html openConfirmOrder → Worker ecom-confirm.js).
+function canConfirmLeadOrder(){ return clientRecord?.industry==='ecommerce'||clientRecord?.ecom_enabled==='Yes'; }
+function confirmLeadOrder(id){
+  const l=allLeads.find(x=>x.Id===id); if(!l) return;
+  closeModal('modalDetail');
+  cvOpenStore('orders','confirm',{lead:l.Id, name:leadDisplayName(l)||'', phone:l.Phone||'', total:parseFloat(String(l.DealValue||'').replace(/[^0-9.]/g,''))||0, currency:l.DealCurrency||clientRecord?.deal_currency||''});
+}
 function openPushOrderModal(){
   const lead=currentLead; if(!lead)return;
   if(!getEcomTableIds().orders){
@@ -12612,6 +12622,7 @@ function leadMoreMenuHTML(l, key=String(l.Id)){
       <div class="lmd-sep"></div>
       ${mtgMenuItems(l, go)}
       <div class="lmd-sep"></div>
+      ${canConfirmLeadOrder()?`<button role="menuitem" onclick="${go(`confirmLeadOrder(${l.Id})`)}">🛒 Confirm order</button>`:''}
       <button role="menuitem" onclick="${go(`markLeadWon(${l.Id},event)`)}">✅ Mark Won</button>
       <button role="menuitem" class="lead-spam-btn lmd-danger" onclick="${go(`markLeadSpam(${l.Id},event)`)}">🚫 Mark as spam</button>
       <div class="lmd-sep"></div>
@@ -28109,7 +28120,7 @@ async function deleteHospBooking(id){
 <!-- Hospitality Front Desk menu + new Home on desktop (hospitality-view.js) -->
 <script src="hospitality-view.js?v=1"></script>
 <script src="lv-ecom-cache.js?v=1"></script>
-<script src="commerce-view.js?v=4"></script>
+<script src="commerce-view.js?v=5"></script>
 <script src="staff-performance.js?v=1"></script>
 <script src="ads-report.js?v=4"></script>
 <script src="meta-ads-control.js?v=1"></script>

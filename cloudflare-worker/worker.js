@@ -4,6 +4,7 @@ import {cmOwn,cmPut,cmMerge,cmGet,cmByEmail,cmBySecret,cmSyncAll,cmDelete,cmAll,
 import {cwoEnqueue,cwoDrain,cwoHasPending,cwoIsTransient} from './chatwoot-outbox.js';
 import {bcjHandle,bcjRunDue,bcjVars,bcjFill} from './broadcast-jobs.js';
 import {tuFindUses} from './template-usage.js';
+import {ocHandleRoute,ocSweepReviews,ocReviewHeldLeads} from './ecom-confirm.js';
 import {ecMode,ecSetMode,ecServe,ecAfter,ecEnable,ecStatus,ecRunCron,ecIsOn,EC_CATALOGUE_KINDS,EC_EMAIL_KINDS,ecDedicatedKind,ecIsDedicated,ecEnsure,ecCopyStep} from './ecom-d1.js';
 import {hospBotPromptBlock} from './hospitality-bot-context.js';
 import {hpEnabled,hpHandleTurn,hpHandleRoute,hpRunForAllClients,hpRazorpayLink,hpLoadConfig,hpNormalizeConfig,hpNightlyRates,hpFmtTime,hpFmtDate,hpFmtMoney} from './hospitality-pro.js';
@@ -46,7 +47,7 @@ import {BSHOP_BUTTONS,babyShopDecide,babyShopText,babyShopStepPrompt,babyShopIsO
 import {chatsV2FillIdentity,chatsV2MarkRecovered,chatsV2Ready,chatsV2AfterInsert,chatsV2ApplyLeadPatch,chatsV2HandleRoute,chatsV2RunScheduled,chatsV2Access,chatsV2HiddenInboxes,chatsV2MessageStatus,toWhatsApp,chatsV2Act,chatsV2Agents,chatsV2NoteAdd,chatsV2Preview} from './chats-v2.js';
 import {ipPushToEmails,ipInstallFetch,ipBind,ipHandleRoute,ipAfterMessage,ipBeforeEngine,ipAfterAct,ipCron,ipNoteChatwootDelivery,ipIsDirectConvId,ipState,ipMediaUrl,ipPrimaryChanging,ipDirectConvFor,ipNoteSendHealth,ipSendAlert,ipCredsStale} from './inbox-pro.js';
 import {waExplain,waSendError,waErrorJson,waStatusErrorText} from './wa-errors.js';
-import {waWindowGuard} from './wa-window-guard.js';
+import {waWindowGuard,waWindowOpenAt} from './wa-window-guard.js';
 // Inbox Pro: answers Chatwoot API calls for Leadvyne-direct WhatsApp conversations (a reserved id
 // range only — every other request goes to the network unchanged). See inbox-pro.js.
 ipInstallFetch();
@@ -6552,7 +6553,8 @@ async function sendMetaCapiEvent(env, c, eventKey, lead, extra={}){
   const oc=metaCapiOutcomeFor(c, eventKey);
   if(oc && !oc.on) return {ok:false, skipped:true, off:true};
   // Each stage reaches Meta once per lead — the dashboard and the bot can both report it.
-  if(lead?.Id && env.DB){
+  // extra.repeat: a confirmed order (ecom-confirm.js), which counts once per order instead.
+  if(lead?.Id && env.DB && !extra.repeat){
     const dup=await env.DB.prepare(`SELECT 1 x FROM meta_capi_events WHERE client_id=? AND lead_id=? AND event=? LIMIT 1`).bind(Number(c.Id), Number(lead.Id), eventKey).first().catch(()=>null);
     if(dup) return {ok:true, duplicate:true};
   }
@@ -11263,6 +11265,8 @@ async function processClientReviewRequests(env, cfg){
   // against a NocoDB `where` clause directly.
   const {results:already}=await env.DB.prepare(`SELECT lead_id FROM review_requests WHERE client_id=? AND requested_at IS NOT NULL`).bind(cfg.client_id).all();
   const alreadySet=new Set((already||[]).map(r=>r.lead_id));
+  // An order confirmed by hand has its own review timing (or "don't ask") — ecom-confirm.js.
+  for(const id of await ocReviewHeldLeads(env, cfg.client_id)) alreadySet.add(id);
   const stageOr=stages.map(s=>`(Stage,eq,${s})`).join('~or');
   const where=`(ClientId,eq,${cfg.client_id})~and(${stageOr})~and(ClosedAt,notblank)`;
   let page=1;
@@ -15309,6 +15313,10 @@ async function ecomNotifyOrderStatus(env, c, before, after){
   const cfg=esoTemplateConfig(c?.ecom_wa_templates)[kind];
   if(!cfg?.name) return {status:'skipped', kind, detail:'No template chosen for this status'};
   if(after?.shopify_order_id) return {status:'skipped', kind, detail:'Shopify order — Shopify notifications handle it'};
+  return ecomSendOrderTemplate(env, c, kind, cfg, after);
+}
+// Sends one order template (Settings → Order Delivery Notifications) to the order's customer.
+async function ecomSendOrderTemplate(env, c, kind, cfg, after){
   if(!c.wa_phone_id||!c.wa_token) return {status:'skipped', kind, detail:'WhatsApp not connected'};
   const phone=esoPhone(after?.customer_phone, c);
   if(!phone) return {status:'skipped', kind, detail:'No customer phone on this order'};
@@ -19811,6 +19819,49 @@ async function ecomFetchInsightLeads(env, where, limit){
   await reportOpsError(env, 'ecomFetchInsightLeads', new Error(lastErr||'unknown'), {where}).catch(()=>{});
   return null;
 }
+// ✅ Confirmed orders (ecom-confirm.js): order + lead + Meta Purchase + review request in one step.
+const ECOM_CONFIRM_DEPS={
+  json, requireSession, leadsTable:DEFAULT_LEADS_TABLE, ncFetch:(...a)=>ncFetch(...a), getClient:(env, id)=>getClientById(env, id),
+  isEcom:c=>isEcomEnabled(c), phoneKey:p=>ecomPhoneKey(p), isConversion:o=>ecomOrderIsConversion(o), orderingStages:ECOM_DRAFT_ORDER_STAGES,
+  intlPhone:(p, c)=>esoPhone(p, c), ensureLeadsColumns, fullAccess:seesAllChannelLeads,
+  canSeeLead:(l, me)=>!!l && (!String(l.Owner||'').trim() || String(l.Owner).trim().toLowerCase()===me || leadSharedWithMe(l, me)),
+  // Same create / update the Orders tab uses, so staff stamps, assignment and status templates apply.
+  saveOrder:async(request, env, body, method)=>{
+    const req=new Request(request.url, {method, headers:{Authorization:request.headers.get('Authorization')||'', 'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    const r=method==='PATCH'?await handleEcomUpdate(req, env, 'orders'):await handleEcomCreate(req, env, 'orders');
+    return {ok:r.ok, status:r.status, data:await r.json().catch(()=>({}))};
+  },
+  readOrders:async(env, cid)=>{ const t=await ecomResolveTable(env, cid, 'orders'); return t?ecomReadOrderRows(env, t, cid, 'Id,order_id,customer_name,customer_phone,items,total,currency,status,order_date,notes,CreatedAt'):[]; },
+  recentOrders:async(env, cid, phone)=>{ const t=await ecomResolveTable(env, cid, 'orders'); return t?ecomRecentOrdersForPhone(env, t, cid, phone):[]; },
+  // error = the table didn't answer, which is not the same as "no such order".
+  getOrder:async(env, cid, id)=>{
+    const t=await ecomResolveTable(env, cid, 'orders');
+    if(!t) return {order:null};
+    const r=await ncFetch(env, `api/v2/tables/${t}/records/${parseInt(id, 10)}`);
+    if(!r.ok) return r.status===404?{order:null}:{error:true};
+    const o=await r.json().catch(()=>null);
+    return {order:o?.Id && String(o.client_id)===String(cid)?o:null};
+  },
+  findDuplicate:(orders, o)=>ecomFindDuplicateOrder(orders, o),
+  // The bot's own "not an order yet" lines go once a person confirms the order.
+  cleanNotes:n=>String(n||'').split('\n').filter(l=>l.trim()!==ECOM_DRAFT_ORDER_NOTE && !l.startsWith(ECOM_INTENT_ORDER_NOTE)).join('\n').trim(),
+  leadChanged:(env, cid, leadId, patch)=>chatsV2ApplyLeadPatch(env, leadId, patch, {broadcast:engineBroadcastUpdate}),
+  markWon:async(env, cid, lead)=>{
+    const st=await leadMoveStage(env, cid, lead, 'won');
+    if(st==='won' && lead.Stage!=='won') await capiFunnelFromStages(env, cid, [{Id:lead.Id, Stage:'won'}]);
+    return PC_KEEP_STAGES.has(st)?'won':st;
+  },
+  orderPhonesChanged:cid=>{ for(const k of [cid, String(cid)]) fv3OrderCache.delete(k); },
+  sendCapi:(...a)=>sendMetaCapiEvent(...a),
+  reviewLink:(env, leadId)=>reviewClickLink(env, leadId), convId:l=>flowLeadConvId(l), windowOpen:(env, leadId)=>waWindowOpenAt(env, leadId),
+  reviewTemplate:c=>{ const t=esoTemplateConfig(c?.ecom_wa_templates).review; return t?.name&&c.wa_phone_id&&c.wa_token?t:null; },
+  sendText:async(env, c, convId, lead, link)=>{
+    const cfg=await env.DB.prepare(`SELECT message FROM review_config WHERE client_id=?`).bind(Number(c.Id)).first().catch(()=>null);
+    await sendFlowWhatsappDm(c, convId, fillFlowTokens(cfg?.message||REVIEW_DEFAULT_MESSAGE, lead).replace(/\{review_link\}/gi, link));
+  },
+  sendTemplate:(env, c, cfg, order, link)=>ecomSendOrderTemplate(env, {...c, review_link:link}, 'review', cfg, order),
+  report:(env, title, err, meta)=>reportOpsError(env, title, err, meta),
+};
 // GET /ecom/orders/insights?client_id= — session-gated (it returns lead owners and sources, which
 // the client_id-only /ecom/* routes never expose). Per-phone lead info for the order rows + the
 // warm-lead list. Staff without full lead access only get the leads assigned to them.
@@ -59687,6 +59738,7 @@ export default {
       else if(url.pathname==='/ecom/orders/sheet-headers' && request.method==='POST'){ res=await handleEcomSheetHeaders(request, env); }
       else if(url.pathname==='/ecom/orders/sheet-sync' && request.method==='POST'){ res=await handleEcomSheetSync(request, env); }
       else if(url.pathname==='/ecom/orders/from-chat' && request.method==='POST'){ res=await handleEcomOrderFromChat(request, env); }
+      else if(url.pathname.startsWith('/ecom/orders/') && (res=await ocHandleRoute(request, env, ECOM_CONFIRM_DEPS, url))){ /* ✅ Confirmed + predicted orders — ecom-confirm.js */ }
       else if(url.pathname==='/ecom/orders/insights' && request.method==='GET'){ res=await handleEcomOrdersInsights(request, env); }
       else if(url.pathname==='/ecom/orders/session' && request.method==='GET'){ res=await handleEcomOrderSession(request, env); }
       else if(url.pathname==='/ecom/orders/staff-report' && request.method==='GET'){ res=await handleEcomStaffOrderReport(request, env); }
@@ -60451,7 +60503,9 @@ export default {
       ctx.waitUntil(runHcOwnerDigestsForAllClients(env).catch(e=>reportOpsError(env, 'healthcare owner digest', e)));
       // Leads with no owner → the round-robin pool (Settings → 🔀 Lead Routing) — see runAssignUnassignedForAllClients.
       ctx.waitUntil(runAssignUnassignedForAllClients(env));
-      ctx.waitUntil(runAutomationFlowsForAllClients(env)); ctx.waitUntil(sweepReviewRequests(env)); ctx.waitUntil(runClassicFollowupsForAllClients(env));
+      ctx.waitUntil(runAutomationFlowsForAllClients(env)); ctx.waitUntil(sweepReviewRequests(env));
+      ctx.waitUntil(ocSweepReviews(env, ECOM_CONFIRM_DEPS).catch(e=>reportOpsError(env, 'confirmed-order reviews', e)));
+      ctx.waitUntil(runClassicFollowupsForAllClients(env));
       // Follow-up V3 — only clients who switched it on (the classic sweep above skips them). See followup-v3.js.
       ctx.waitUntil(fv3RunForAllClients(env, FOLLOWUP_V3_DEPS).catch(e=>reportOpsError(env, 'followup v3 sweep', e)));
       // 🎯 Closing Mode follow-up ladder + payment-link nudges — only accounts that switched it on.

@@ -418,8 +418,9 @@ function cvOpenStore(tab,action,data){
     navigate(page);
     _cvNextAction=''; _cvNextData=null;
   }else{
-    navigate('ecommerce');
+    // Frame first: navigate() would otherwise load it without this screen and its data.
     renderEcommerce(tab,action,data);
+    navigate('ecommerce');
   }
 }
 // Opens the chat with this phone number (from an order in ecom.html, or a Home card).
@@ -462,6 +463,8 @@ window.addEventListener('message',e=>{
   if(!(e.origin===location.origin||(location.protocol==='file:'&&e.origin==='null'))||e.data?.source!=='lv-ecom') return;
   // An order's 💬 button in ecom.html → that customer's chat (classic view too).
   if(e.data.type==='ecom:chat'){ cvOpenChatByPhone(e.data.phone,e.data.name); return; }
+  // An order was confirmed there → the lead counts as converted here now, not at the next refresh.
+  if(e.data.type==='ecom:order-confirmed'){ if(typeof loadEcomOrderPhones==='function'){ _ecomOrderPhonesAt=0; loadEcomOrderPhones(); } return; }
   if(e.data.type!=='ecom:tab'||!isCommerceView()) return;
   if($id('pageEcommerce')?.classList.contains('hidden')) return;
   const page=CV_TAB_TO_PAGE[e.data.tab]; if(!page) return;
