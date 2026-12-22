@@ -61,7 +61,7 @@ import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsr
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
 import {MTN_STATE_TTL_MS,mtnIsStyle,mtnAgencyName,mtnStart,mtnMissing,mtnQualAnswers,mtnSummaryNotes,mtnPkgId,mtnMatchPackage,mtnMediaItems,mtnCleanReply,mtnAskNext,mtnFallbackGreeting,mtnReadPlain,mtnApply,mtnBuildAiPrompt,mtnParseAiReply,mtnWantsMedia,mtnWantsHuman,mtnIsRestart,mtnPackageKnowledge,MTN_HANDOVER_TEXT,mtnNormalizeItineraries,mtnItineraryFor,mtnIsMalayalam,mtnTranslatePrompt,MTN_ITIN_MAX,mtnClearPackage,mtnMergePackages,mtnFindPackage,mtnHandoverParts,mtnWantsItinerary,mtnTurnMessages,mtnLooksLikeItinerary,mtnKidsAgeAsk,mtnKidFares,mtnItinAlreadySent,mtnCleanAnswer,mtnRecordAsk,mtnSkipUnanswered,mtnReturning,mtnReturningLine,mtnHandoverExpired,mtnChatLang,mtnDetectLang,mtnLine,mtnDocItems,mtnWantsDoc,mtnNormalizeKmc,mtnKmcPackage,mtnKmcEditable,MTN_HANDOVER_TEXT_DEFAULTS,MTN_UPGRADES,MTN_KMC_MAX_PACKAGES,MTN_KMC_TEXT_MAX} from './mountaineers-flow.js';
 import {MTN_KMC_PACKAGES,MTN_KMC_RULES} from './mountaineers-kb.js';
-import {B2B_STYLE,B2B_STATE_TTL_MS,b2bIsStyle,b2bAgencyName,b2bNormalizeConfig,b2bConfigForSave,b2bStart,b2bPrompt,b2bAdvance,b2bDone,b2bLeadFields,b2bQualAnswers,b2bSummaryNote,b2bWelcomeText,b2bDoneText,b2bHandoverText,b2bWantsHuman,b2bIsRestart,b2bBuildAiPrompt,b2bParseAiReply,b2bLooksLikeQuestion,B2B_MAX_RETRIES,B2B_MAX_QUESTIONS,B2B_MAX_OPTIONS,B2B_DEFAULTS} from './b2b-leads-flow.js';
+import {B2B_STYLE,B2B_STATE_TTL_MS,b2bIsStyle,b2bAgencyName,b2bNormalizeConfig,b2bConfigForSave,b2bStart,b2bPrompt,b2bAdvance,b2bDone,b2bLeadFields,b2bQualAnswers,b2bSummaryNote,b2bWelcomeText,b2bDoneText,b2bHandoverText,b2bWantsHuman,b2bIsRestart,b2bBuildAiPrompt,b2bParseAiReply,b2bLooksLikeQuestion,B2B_MAX_RETRIES,B2B_MAX_QUESTIONS,B2B_MAX_OPTIONS,B2B_DEFAULTS,b2bSheetUrl,b2bSheetHeader,b2bSheetRow,b2bSheetFindRow} from './b2b-leads-flow.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
 import {AIR_PREFIX,AIR_FORM_SCREEN,AIR_FORM_VERSION,AIR_STATE_TTL_MS,AIR_TOPICS,AIR_BOOKING_TEXT,airIsStyle,airMenuRows,airBookingRows,airBackRows,airWelcomeText,airFormInviteText,airFormTextFallback,airCleanDetails,airMissing,airMissingText,airSummaryLines,airCheckoutText,airQualAnswers,airPortalLink,airFormFlowJson,airTapValue,airIsMenuWord,airIsGreetingOnly,airChatOngoing,airGreetBack,AIR_ONGOING_MS,airBuildAiPrompt,airTwoLines,airParseAiReply,airDecide,airConfirmButtons,airSearchCardText,AIR_SEARCH_CARD_TITLE,airFlightsText,airFlightRows,airFlightOrder,airFareChosenText,airFlightNo,AIR_SELECT_TEXT,AIR_FLOW_DELAY_MS,AIR_HUMAN_DELAY_MS,airChosenReminderText,airHandoverText,airVisaUnlistedText,AIR_RESUME_TEXT,airCatalogueAsk,airTopicFromText,AIR_STAFF_WAIT_MS,airStaffLinkText,AIR_STAFF_NO_LINK_TEXT,AIR_BOOK_PROMPT,airEnquiryAskText,airEnquiryDoneText,airMatchCatalogue,airIsChatReply,AIR_BACK_REF,airMatchQuestion,airIsFlightAsk,AIR_FLIGHT_DETAILS_ASK,AIR_FLOW_STEPS,AIR_FLOW_NUDGE_CHECK,AIR_FLOW_NUDGE,AIR_EXTRAS_DEFAULTS,AIR_EXTRA_SWITCHES,AIR_PAX_FORM_MODES,airExtrasNormalize,airExtraOn,airOfficeState,airClosedLine,airHotReason,AIR_FOLLOWUP_STEPS,AIR_FOLLOWUP_DELAYS_MS,airBestOffer,airFollowupText,AIR_FARE_CHANGED_TEXT,AIR_ALERT_ROW,airAlertSetText,airAlertDropText,airIsPriceDrop,airVisaWords,airVisaOfferText,AIR_VISA_ROWS,AIR_CROSS_WORDS,airCrossSellText,AIR_PAX_SCREEN,AIR_PAX_FORM_VERSION,airPaxFlowJson,airPaxInviteText,airPaxTextFallback,airPaxClean,airPaxNote,AIR_PAX_DONE_TEXT,airLastRoute,airRepeatText,AIR_REPEAT_BUTTONS,AIR_REPEAT_DATE_TEXT,airFunnelRows,airCheckinText,airSafeTripText,airIsBookedLead,airQuietHours,airLooksPartnerTalk,AIR_PARTNER_STATUSES,AIR_LEDGER_STATUSES,airPartnerPrompt,airParsePartnerReply,airPartnerNoteText,airParseSlots,airAskFor,airOffersAnswer,AIR_SEE_MORE_BUTTON,airSeeMoreText,airRefineText,airNearDates,airShiftTrip,airIsAirline,airDateRows} from './airindia-flow.js';
 import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripRequestEligible,tripRequestRecord,tripRequestDiff,tripRequestPlan,tripRouteOwner,tripLeadFields,tripNoteLine,tripSummaryLine,tripChatService,tripChatIsPackage,tripChatFields,tripChatEligible,tripChatRecord,tripChatSummary,tripChatTitle,tripChatDiff} from './trip-requests.js';
@@ -29436,6 +29436,26 @@ async function handleLtB2bDefaults(request,env){
   const auth=await ltAuth(request,env); if(!auth)return json({error:'Invalid or expired session'},401);
   return json(b2bNormalizeConfig({}));
 }
+// GET /live-travel/b2b-sheet → {service_account_email, configured, last}: who to share the sheet
+// with and the last write's result. POST {sheet_url} → writes the header row now (checks access)
+// and returns {ok, tab} or {error}.
+async function handleLtB2bSheet(request,env){
+  const auth=await ltAuth(request,env); if(!auth)return json({error:'Invalid or expired session'},401);
+  const sa=gsheetServiceAccount(env);
+  if(request.method==='GET')return json({service_account_email:sa?.client_email||null,configured:!!sa,last:await b2bSheetStatusLoad(env,auth.cid)});
+  const body=await request.json().catch(()=>({}));
+  const url=b2bSheetUrl(body.sheet_url);
+  if(!url)return json({error:'Paste a Google Sheets link (https://docs.google.com/spreadsheets/d/…).'},400);
+  if(!sa)return json({error:'Google Sheets is not set up on the server yet (service account missing). Please contact support.'},503);
+  let client=null;try{client=await getClientById(env,auth.cid);}catch(e){}
+  const saved=await ltTravelSettingsStored(env,auth.cid,client||{}).catch(()=>({}));
+  const cfg=b2bNormalizeConfig({...(saved.lt_b2b||{}),...(body.lt_b2b&&typeof body.lt_b2b==='object'?body.lt_b2b:{})});
+  const agency=b2bAgencyName({...(client||{}),lt_flyindo_agency_name:body.agency??saved.lt_flyindo_agency_name});
+  try{
+    const r=await b2bSheetWrite(env,{url,header:b2bSheetHeader(cfg,{agency})});
+    return json({ok:true,tab:r.title,service_account_email:sa.client_email});
+  }catch(e){ return json({error:e.message,service_account_email:sa.client_email},400); }
+}
 async function handleLtTravelSettings(request,env){
   const auth=await ltAuth(request,env); if(!auth)return json({error:'Invalid or expired session'},401);
   let client=null;try{client=await getClientById(env,auth.cid);}catch(e){}
@@ -29455,6 +29475,8 @@ async function handleLtTravelSettings(request,env){
     if(!b||typeof b!=='object'||Array.isArray(b))return json({error:'lt_b2b must be an object'},400);
     for(const k of Object.keys(B2B_DEFAULTS).filter(k=>k!=='questions'))if(b[k]!=null&&typeof b[k]!=='string')return json({error:`lt_b2b.${k} must be text`},400);
     if(b.ai!=null&&typeof b.ai!=='boolean')return json({error:'lt_b2b.ai must be true or false'},400);
+    if(b.sheet_url!=null&&typeof b.sheet_url!=='string')return json({error:'lt_b2b.sheet_url must be text'},400);
+    if(String(b.sheet_url||'').trim()&&!b2bSheetUrl(b.sheet_url))return json({error:'That is not a Google Sheets link (expected https://docs.google.com/spreadsheets/d/…).'},400);
     if(b.questions!=null){
       if(!Array.isArray(b.questions)||!b.questions.length||b.questions.length>B2B_MAX_QUESTIONS)return json({error:`lt_b2b.questions must be a list of 1 to ${B2B_MAX_QUESTIONS} questions`},400);
       for(const [i,q] of b.questions.entries()){
@@ -31823,6 +31845,77 @@ async function b2bAiTurn(env,c,st,cfg,text,{state,agency}){
   if(ai?.answer)ai.answer=await engineGuardContacts(env,c,ai.answer,system,p.user).catch(()=>ai.answer);
   return ai;
 }
+// ── B2B Leads → Google Sheet (lt_b2b.sheet_url) ──
+// One row per customer, found by their WhatsApp number in column C and rewritten after every
+// answer (a new customer is appended), so a customer who stops halfway is still in the sheet. The
+// header (row 1) is written whenever it is missing or the questions changed. Uses the same service
+// account as the leads sheet sync (GOOGLE_SHEETS_SA_JSON); the sheet must be shared with it as
+// Editor. Writes run after the reply (ctx.waitUntil) and, within an isolate, one at a time per chat
+// so an older answer never overwrites a newer one.
+const _b2bSheetChain=new Map();
+const _b2bSheetTabs=new Map();
+const b2bSheetA1=(title,a1)=>`'${String(title).replace(/'/g,"''")}'!${a1}`;
+async function b2bSheetTab(env,parsed){
+  const k=`${parsed.spreadsheetId}:${parsed.gid??''}`;
+  if(_b2bSheetTabs.has(k))return _b2bSheetTabs.get(k);
+  const meta=await gsheetApi(env,`${parsed.spreadsheetId}?fields=sheets.properties(sheetId,title)`);
+  const tabs=meta?.sheets||[];
+  const tab=(parsed.gid!=null&&tabs.find(t=>t.properties?.sheetId===parsed.gid))||tabs[0];
+  if(!tab?.properties?.title)throw new Error('The spreadsheet has no tabs.');
+  _b2bSheetTabs.set(k,tab.properties.title);
+  return tab.properties.title;
+}
+// {title,row}: the tab written and the customer's row (0 when only the header was written).
+export async function b2bSheetWrite(env,{url,header,row=null,waPhone=''}){
+  const parsed=gsheetParseUrl(url);
+  if(!parsed)throw new Error('That is not a Google Sheets link.');
+  const id=parsed.spreadsheetId,title=await b2bSheetTab(env,parsed);
+  const got=await gsheetApi(env,`${id}/values:batchGet?majorDimension=ROWS&ranges=${encodeURIComponent(b2bSheetA1(title,'1:1'))}&ranges=${encodeURIComponent(b2bSheetA1(title,'C:C'))}`);
+  const [head=[],col=[]]=(got?.valueRanges||[]).map(v=>v?.values||[]);
+  const data=[];
+  if(JSON.stringify((head[0]||[]).slice(0,header.length).map(String))!==JSON.stringify(header))data.push({range:b2bSheetA1(title,'A1'),values:[header]});
+  let r=row&&waPhone?b2bSheetFindRow(col,waPhone):0;
+  if(r)data.push({range:b2bSheetA1(title,`A${r}`),values:[row]});
+  if(data.length)await gsheetApi(env,`${id}/values:batchUpdate`,{method:'POST',body:{valueInputOption:'RAW',data}});
+  if(row&&!r){
+    const res=await gsheetApi(env,`${id}/values/${encodeURIComponent(b2bSheetA1(title,'A1'))}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,{method:'POST',body:{values:[row]}});
+    r=Number(String(res?.updates?.updatedRange||'').match(/![A-Z]+(\d+)/)?.[1])||0;
+  }
+  return {title,row:r};
+}
+// The last write's result per agency, for Travel Settings (D1).
+async function b2bSheetStatusSave(env,clientId,ok,message){
+  try{
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS lt_b2b_sheet_status (client_id INTEGER PRIMARY KEY, ok INTEGER NOT NULL, message TEXT NOT NULL DEFAULT '', at TEXT NOT NULL)`).run();
+    await env.DB.prepare(`INSERT INTO lt_b2b_sheet_status (client_id,ok,message,at) VALUES (?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET ok=excluded.ok,message=excluded.message,at=excluded.at`)
+      .bind(Number(clientId),ok?1:0,String(message||'').slice(0,300),new Date().toISOString()).run();
+  }catch(e){}
+}
+async function b2bSheetStatusLoad(env,clientId){
+  try{
+    const r=await env.DB.prepare(`SELECT ok,message,at FROM lt_b2b_sheet_status WHERE client_id=?`).bind(Number(clientId)).first();
+    return r?{ok:!!r.ok,message:r.message||'',at:r.at||null}:null;
+  }catch(e){ return null; }
+}
+// status: 'progress' | 'done' | 'team'. Nothing when no sheet is set or the server has no
+// service account. Never throws; a failed write is recorded for Travel Settings.
+async function b2bSheetSync(env,c,clientId,waPhone,st,cfg,status,{agency='',ctx=null}={}){
+  if(!cfg?.sheet_url||!st||!String(waPhone||'').replace(/\D/g,'')||!gsheetServiceAccount(env))return null;
+  const tz=engineParseJsonField(c?.bot_config,{}).timezone||'Asia/Kolkata';
+  const header=b2bSheetHeader(cfg,{agency});
+  const row=b2bSheetRow(st,cfg,{waPhone,status,tz});
+  const key=`${clientId}:${String(waPhone).replace(/\D/g,'')}`;
+  const prev=_b2bSheetChain.get(key)||Promise.resolve();
+  const job=prev.catch(()=>{})
+    .then(()=>b2bSheetWrite(env,{url:cfg.sheet_url,header,row,waPhone}))
+    .then(r=>b2bSheetStatusSave(env,clientId,true,`Row ${r.row} on “${r.title}”`),
+      e=>{console.error('[b2b-sheet] write failed for client',clientId,e?.message);return b2bSheetStatusSave(env,clientId,false,e?.message||String(e));})
+    .finally(()=>{if(_b2bSheetChain.get(key)===job)_b2bSheetChain.delete(key);});
+  _b2bSheetChain.set(key,job);
+  if(ctx?.waitUntil){ctx.waitUntil(job);return null;}
+  return job;
+}
+const b2bSheetSig=st=>JSON.stringify([st?.name||'',st?.phone||'',st?.city||'',st?.answers||[]]);
 // Sends one step: its text with the options as buttons (up to 3 short ones) or a WhatsApp list.
 async function b2bSendStep(env,c,clientId,convId,phone,inboxId,p){
   if(!p.rows?.length){await engineSendChatwootReply(env,c,clientId,convId,p.text);return null;}
@@ -31835,7 +31928,7 @@ async function b2bSendStep(env,c,clientId,convId,phone,inboxId,p){
 // Travel Settings → Chat Style "B2B Leads". null when the style is off, for opt-out words or media
 // (photos etc. go to Chats as usual), or once the chat is with the team (unless the customer asks
 // to start again); {turn} for the next step.
-export async function engineHandleB2bLeads(env,c,clientId,state,phone,inboxId,userText,mediaType){
+export async function engineHandleB2bLeads(env,c,clientId,state,phone,inboxId,userText,mediaType,ctx=null){
   if(!b2bIsStyle(c)||mediaType!=='text')return null;
   const text=String(userText||'').trim();
   if(!text||ENGINE_OPT_OUT_WORDS.includes(text.toLowerCase()))return null;
@@ -31852,7 +31945,9 @@ export async function engineHandleB2bLeads(env,c,clientId,state,phone,inboxId,us
   let st=await b2bLoad(env,clientId,phone).catch(()=>null);
   if(!st&&handedOver&&!restart)return null;
   const base={route:'travel_b2b_leads',next:state.stage||'new',preserveCrmStage:true,lang,serviceCategory:'B2B',historyUserText:text};
-  const toTeam=(s,msg,intent)=>{
+  const sheet=(s,status)=>b2bSheetSync(env,c,clientId,waPhone,s,cfg,status,{agency,ctx});
+  const toTeam=async(s,msg,intent)=>{
+    if(s)await sheet(s,intent==='BOOKING'?'done':'team');
     const note=s?b2bSummaryNote(s,cfg,{agency}):'';
     return {turn:{...base,route:'human',next:'human_handover',preserveCrmStage:false,intent,text:msg,
       qualAnswers:{...(state.qualAnswers||{}),...(s?b2bQualAnswers(s,cfg,{agency}):{})},
@@ -31873,11 +31968,13 @@ export async function engineHandleB2bLeads(env,c,clientId,state,phone,inboxId,us
   if(!st||restart){
     st=b2bStart();
     await b2bSave(env,clientId,phone,st);
+    await sheet(st,'progress');
     const welcome=b2bWelcomeText(cfg,{agency});
     const p=b2bPrompt(st,cfg,{agency,waPhone});
     return {turn:{...base,intent:'FLOW_ENTRY',text:`${welcome}\n\n${p.text}`,qualAnswers:state.qualAnswers||{},
       deliver:async()=>{await engineSendChatwootReply(env,c,clientId,convId,welcome);return b2bSendStep(env,c,clientId,convId,phone,inboxId,p);}}};
   }
+  const before=b2bSheetSig(st);
   const adv=b2bAdvance(st,text,cfg,{waPhone});
   let note=adv.note||'';
   if(adv.ai){
@@ -31896,6 +31993,7 @@ export async function engineHandleB2bLeads(env,c,clientId,state,phone,inboxId,us
     return toTeam(st,b2bDoneText(cfg,{agency}),'BOOKING');
   }
   await b2bSave(env,clientId,phone,st);
+  if(b2bSheetSig(st)!==before)await sheet(st,'progress');
   const p=b2bPrompt(st,cfg,{agency,waPhone,note});
   return {turn:{...base,text:p.text,qualAnswers:{...(state.qualAnswers||{}),...b2bQualAnswers(st,cfg,{agency})},
     deliver:()=>b2bSendStep(env,c,clientId,convId,phone,inboxId,p)}};
@@ -41976,7 +42074,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // Travel Settings → Chat Style "B2B Leads": welcome → name → phone → city → tap questions →
     // thank-you and the sales team — runs before the menu and every AI path.
     if(!introAction){
-      const b2bTurn=await engineHandleB2bLeads(env,c,clientId,state,phone,parsed.inboxId,userText,mediaType).catch(e=>{reportOpsError(env,'B2B Leads flow failed',e,{clientId}).catch(()=>{});return null;});
+      const b2bTurn=await engineHandleB2bLeads(env,c,clientId,state,phone,parsed.inboxId,userText,mediaType,ctx).catch(e=>{reportOpsError(env,'B2B Leads flow failed',e,{clientId}).catch(()=>{});return null;});
       if(b2bTurn?.turn){
         await enginePersistFirstGreetingTurn(env,c,clientId,state,b2bTurn.turn.historyUserText||userText,messageId,isNewLead,b2bTurn.turn,startMs,mediaType,ctx);
         return json({ok:true,route:b2bTurn.turn.route,sent:c.bot_reply_disabled!=='Yes'});
@@ -59550,6 +59648,7 @@ export default {
       else if(url.pathname==='/live-travel/travel-settings' && ['GET','PUT'].includes(request.method)){ res=await handleLtTravelSettings(request,env); }
       else if(url.pathname==='/live-travel/mountaineers-defaults' && request.method==='GET'){ res=await handleLtMountaineersDefaults(request,env); }
       else if(url.pathname==='/live-travel/b2b-defaults' && request.method==='GET'){ res=await handleLtB2bDefaults(request,env); }
+      else if(url.pathname==='/live-travel/b2b-sheet' && (request.method==='GET'||request.method==='POST')){ res=await handleLtB2bSheet(request,env); }
       else if(url.pathname==='/live-travel/airindia/form' && ['GET','POST'].includes(request.method)){ res=await handleAirFormStatus(request,env); }
       else if(['/live-travel/airindia/partners','/live-travel/airindia/ledger'].includes(url.pathname) && (request.method==='POST'||(request.method==='GET'&&url.pathname.endsWith('/partners')))){ res=await handleAirPartners(request,env); }
       else if((url.pathname==='/live-travel/airindia/report' && request.method==='GET')||(['/live-travel/airindia/unanswered','/live-travel/airindia/template'].includes(url.pathname) && request.method==='POST')){ res=await handleAirReport(request,env); }

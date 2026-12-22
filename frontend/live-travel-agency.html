@@ -460,7 +460,7 @@ async function renderChatStyle(){
   const f=fareSettings;
   fly={style:f.lt_chat_style||'',agency:f.lt_flyindo_agency_name||'',ages:f.lt_flyindo_child_ages!==false,ai:f.lt_flyindo_ai!==false,mtnKb:f.lt_mtn_builtin_kb!==false,kmcDef,kmc:mtnKmcFrom(f.lt_mtn_kmc,kmcDef),greet:f.lt_flyindo_greeting_text||'',portal:f.lt_airindia_portal_url||'',bot:f.lt_airindia_bot_name||'',handover:f.lt_airindia_handover_text||'',x:airExtrasFrom(f),dests:(f.lt_flyindo_destinations||FLY_DEFAULT_DESTS).map(d=>({...d}))};
   fly.itins=mtnItinsFrom(f.lt_mtn_itineraries);
-  fly.b2bDef=b2bDef&&Array.isArray(b2bDef.questions)?b2bDef:B2B_FALLBACK;fly.b2b=b2bFrom(f.lt_b2b,fly.b2bDef);
+  fly.b2bDef=b2bDef&&Array.isArray(b2bDef.questions)?b2bDef:B2B_FALLBACK;fly.b2b=b2bFrom(f.lt_b2b,fly.b2bDef);fly.b2bSheet=fly.b2bSheet||{};b2bSheetLoad();
   $('main').innerHTML=title()+`<div class="wmgrid"><div>
 <div class="card" style="margin-top:0"><h3>🧭 Chat style</h3>
 <label class="wmtoggle" style="margin-bottom:8px"><input type="radio" name="flyStyle" value="" ${!fly.style?'checked':''} onchange="flySet('style','')"> <b>Default</b> <span class="sub">— the bot answers customer questions as it does today</span></label>
@@ -495,6 +495,7 @@ async function renderChatStyle(){
 <p class="sub">🔥 <b>Follow-up priority</b>: tag any option High, Medium or Nurture — the highest tag among the customer's answers becomes the lead's priority.</p>
 <p class="sub">🤖 With <b>AI answers</b> on, a question typed in the middle (<i>“what's the commission?”</i>) gets one or two lines from your bot prompt and knowledge base, then the same question again. With it off, or when the reply isn't clear, they get your reminder and the options again. <i>Talk to agent</i> sends your handover message and hands the chat over with the answers so far.</p>
 <div id="b2bEditBody">${b2bEditHtml()}</div>
+<div class="formgrid" id="b2bSheetBox">${b2bSheetHtml()}</div>
 <div class="formgrid" style="margin-top:10px"><div class="field span2"><label>Agency name in messages</label><input maxlength="60" placeholder="Leave empty to use your business name" value="${esc(fly.agency)}" oninput="flySet('agency',this.value)"></div></div></div>
 <div class="card" id="airOpts" style="${fly.style==='airindia'?'':'display:none'}"><h3>✈️ Airindia</h3>
 <p class="sub">💬 Every message is short and reads like your staff typing on WhatsApp — never like a bot.</p>
@@ -874,7 +875,27 @@ function b2bFrom(saved,def){
   const qs=Array.isArray(s.questions)&&s.questions.length?s.questions:d.questions;
   out.questions=qs.map(q=>({q:String(q.q||''),options:(q.options||[]).map(b2bOpt)}));
   out.ai=s.ai!==false;
+  out.sheet_url=String(s.sheet_url||'');
   return out;
+}
+// 📊 Google Sheet: one row per customer, written after every answer (worker: b2bSheetSync).
+function b2bSheetHtml(){
+  const b=fly.b2b;if(!b)return '';
+  const st=fly.b2bSheet||{},sa=st.service_account_email,last=st.last;
+  return `<div class="field span4" style="margin-top:12px"><label>📊 Google Sheet — every lead's answers, one row per customer</label>
+<div style="display:flex;gap:8px"><input id="b2bSheetUrl" style="flex:1" maxlength="500" placeholder="https://docs.google.com/spreadsheets/d/…" value="${esc(b.sheet_url)}" oninput="b2bSet('sheet_url',this.value.trim())"><button type="button" class="btn sm" onclick="b2bSheetTest()">🔗 Test &amp; add headers</button></div>
+<span class="sub" style="display:block;margin-top:4px">Each answer is saved as it comes in, so a customer who stops halfway is still in the sheet. Columns: <b>Date / Time</b>, <b>Full Name</b>, <b>WhatsApp Number</b>, <b>City</b>, then one column per question (<b>1/7</b> … <b>7/7</b>), then Contact Number, Follow-up Priority, Status (In progress / Completed / Handed to team) and Last Updated. The first tab is used — or the tab open in the link. Leave empty to turn it off.</span>
+${sa?`<span class="sub" style="display:block;margin-top:4px">① In Google Sheets click <b>Share</b> and add <code>${esc(sa)}</code> as <b>Editor</b> ② paste the link here ③ click <b>Test</b> ④ <b>Save</b>.</span>`:st.loaded?'<span class="sub" style="display:block;margin-top:4px;color:var(--red)">Google Sheets is not set up on the server yet — please contact support.</span>':''}
+<span class="sub" id="b2bSheetMsg" style="display:block;margin-top:4px">${last?(last.ok?`✓ Last write: ${esc(last.message)} · ${esc(new Date(last.at).toLocaleString())}`:`<span style="color:var(--red)">⚠️ Last write failed: ${esc(last.message)}</span>`):''}</span></div>`;
+}
+async function b2bSheetLoad(){try{fly.b2bSheet={...(await api('/live-travel/b2b-sheet')),loaded:true}}catch(e){fly.b2bSheet={loaded:false}}const el=$('b2bSheetBox');if(el)el.innerHTML=b2bSheetHtml()}
+async function b2bSheetTest(){
+  const msg=$('b2bSheetMsg'),url=String(fly.b2b.sheet_url||'').trim();
+  if(!url){msg.textContent='Paste the Google Sheet link first.';msg.style.color='var(--red)';return}
+  msg.textContent='Checking…';msg.style.color='';
+  try{const r=await api('/live-travel/b2b-sheet',{method:'POST',body:JSON.stringify({sheet_url:url,lt_b2b:b2bBody(),agency:fly.agency.trim()})});
+    msg.textContent=`✓ Connected — headers written on “${r.tab}”. Click Save to start sending leads.`;msg.style.color='var(--green)'}
+  catch(e){msg.textContent='⚠️ '+e.message;msg.style.color='var(--red)'}
 }
 function b2bEditHtml(){
   const b=fly.b2b;if(!b)return '';
@@ -901,14 +922,17 @@ function b2bOptDel(i,j){const o=fly.b2b.questions[i].options;if(o.length>2){o.sp
 function b2bQAdd(){const q=fly.b2b.questions;if(q.length<B2B_MAXQ){q.push({q:'',options:[{text:'',priority:''},{text:'',priority:''}]});b2bRedraw()}}
 function b2bQDel(i){const q=fly.b2b.questions;if(q.length>1&&confirm(`Remove question ${i+1}?`)){q.splice(i,1);b2bRedraw()}}
 function b2bQMove(i,d){const q=fly.b2b.questions,j=i+d;if(j<0||j>=q.length)return;[q[i],q[j]]=[q[j],q[i]];b2bRedraw()}
-function b2bReset(){if(!confirm('Reset every B2B Leads message and question to the defaults? (Saved when you click Save.)'))return;fly.b2b=b2bFrom({},fly.b2bDef);b2bRedraw()}
+function b2bReset(){if(!confirm('Reset every B2B Leads message and question to the defaults? (Saved when you click Save.)'))return;fly.b2b=b2bFrom({sheet_url:fly.b2b.sheet_url},fly.b2bDef);b2bRedraw()}
 function b2bBody(){
   const b=fly.b2b,out={ai:!!b.ai};
   for(const [k] of B2B_TEXTS)out[k]=String(b[k]||'').trim();
+  out.sheet_url=String(b.sheet_url||'').trim();
   out.questions=b.questions.map(q=>({q:String(q.q||'').trim(),options:q.options.map(o=>({text:String(o.text||'').trim(),priority:o.priority||''})).filter(o=>o.text)}));
   return out;
 }
 function b2bCheck(){
+  const u=String(fly.b2b.sheet_url||'').trim();
+  if(u&&!/^https:\/\/docs\.google\.com\/spreadsheets\/d\/[a-zA-Z0-9_-]{10,}/.test(u))return 'The Google Sheet link should start with https://docs.google.com/spreadsheets/d/…';
   const qs=b2bBody().questions;
   for(const [i,q] of qs.entries()){
     if(!q.q)return `Question ${i+1} needs its text.`;
