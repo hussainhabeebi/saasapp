@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
 <!-- Android app (TWA) pop-up handling — inert in a normal browser, see twa.js -->
 <script src="twa.js?v=2"></script>
 <!-- KMC — Kerala Mountaineering Club's dashboard skin. Chosen per client from Leadvyne Admin → Edit
@@ -257,6 +257,11 @@ td.num,th.num{text-align:right;white-space:nowrap}
   #bottomNav button .ic{font-size:19px}
   #bottomNav button.active{color:var(--accent-ink)}
   .brand{min-width:0}
+  /* An embedded module (Inbox, Drip Builder…) ends above the bottom bar, so the chat box stays
+     visible; with the keyboard open the bar steps aside and the module gets the whole height. */
+  .content.framed{padding:0 0 var(--bn-h,64px)}
+  body.kb-open #bottomNav{display:none}
+  body.kb-open .content.framed{padding-bottom:0}
 }
 @media(max-width:560px){.g2,.g3,.g4{grid-template-columns:1fr}.brand .sub{display:none}}
 #moreSheet .mgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
@@ -309,7 +314,7 @@ td.num,th.num{text-align:right;white-space:nowrap}
 <div class="toasts" id="toasts"></div>
 <script src="umrah-ops-xlsx.js?v=1"></script>
 <script src="kmc-library.js?v=2"></script>
-<script src="kmc.js?v=2"></script>
+<script src="kmc.js?v=3"></script>
 <script src="dashboard-skins.js?v=3"></script>
 <script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});</script>
 </body>
