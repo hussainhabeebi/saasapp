@@ -3287,6 +3287,26 @@ visibility at all, since a plain flow message has no tracked link. This module a
   Signals) or no Chatwoot connected — this is best-effort secondary outreach, never a hard
   dependency for anything else in the CRM.
 
+## Confirmed + predicted orders (`cloudflare-worker/ecom-confirm.js`, Ecom → Orders)
+Staff enter an order the customer has confirmed, and one save does the rest.
+
+- **Where:** Orders → "✅ Confirmed order"; ✅ on a draft / pending order; the "🔮 Predicted orders"
+  card; "Confirm order" on a lead (detail and ⋯ menu, ecommerce accounts).
+- **Predicted orders** are chat drafts, order links the bot sent, and Hot / interested / ordering
+  leads without an order. Confirming one turns that row into the order (no second row).
+- **On confirm** (`POST /ecom/orders/confirm`, session required): saves the order through the same
+  create / update as the Orders tab; links the lead by id or phone and fills its close date and deal
+  value; sends Meta a `Purchase` with the order total (`event_id` = `order_<client>_<order>`); sends
+  or schedules the review request. Moving the lead to Won is optional, because the bot treats Won
+  leads as support tickets.
+- **Counted once:** one row per order in D1 `ecom_order_confirms` (migration 0155). A purchase
+  already reported for the lead in the last 7 days (lead marked Won) isn't sent again; a repeat
+  customer's next confirmed order is.
+- **Review requests** use the Reviews module's message and tracked link, once per customer. Outside
+  WhatsApp's 24-hour window they need the "Review Request" template (Ecom → Settings → Order
+  Delivery Notifications). Delayed ones go out on the 15-minute cron, never for a cancelled order.
+  The Reviews module's own sweep skips leads whose review is scheduled or declined here.
+
 ## Referral/affiliate tracking (`cloudflare-worker/worker.js` + `frontend/dashboard.html`)
 Attributes a new lead to an existing customer's referral, via a `wa.me` deep link that pre-fills
 the referred friend's very first WhatsApp message with the referrer's own code — no landing page,
