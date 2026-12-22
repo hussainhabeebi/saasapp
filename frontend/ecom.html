@@ -178,6 +178,19 @@ tbody tr:hover{background:var(--bg)}
 .flow-editor-body{transition:opacity .2s}
 .flow-editor-body.dimmed{opacity:.4;pointer-events:none;user-select:none}
 
+/* CONFIRMED ORDERS */
+.oc-box{border:1px solid var(--ls);background:var(--accent-soft);border-radius:10px;padding:12px 14px 4px;margin:4px 0 14px}
+.oc-opt{display:flex;gap:10px;align-items:flex-start;margin-bottom:10px;cursor:pointer;font-size:13px}
+.oc-opt input{width:16px;height:16px;margin-top:2px;flex-shrink:0;accent-color:var(--accent)}
+.oc-opt small{display:block;color:var(--muted);font-size:12px;margin-top:1px}
+.oc-lead{display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px solid var(--line);border-radius:10px;padding:9px 12px;font-size:13px}
+.oc-results{position:absolute;z-index:5;left:0;right:0;top:100%;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.15);max-height:240px;overflow-y:auto;margin-top:4px}
+.oc-results button{display:block;width:100%;text-align:left;background:none;border:none;border-bottom:1px solid var(--line);padding:9px 12px;font:inherit;font-size:13px;color:var(--ink);cursor:pointer}
+.oc-results button:hover,.oc-results button:focus{background:var(--accent-soft)}
+.oc-results small,.oc-lead small{color:var(--muted)}
+.oc-note{padding:9px 12px;font-size:12.5px;color:var(--muted)}
+.oc-state{font-size:11px;color:var(--muted);margin-top:4px;white-space:nowrap}
+.oc-state .bad{color:#B91C1C}
 /* MODAL */
 .modal-overlay{display:none;position:fixed;inset:0;background:rgba(12,10,30,.45);z-index:100;align-items:center;justify-content:center;padding:20px}
 .modal-overlay.active{display:flex}
@@ -740,13 +753,29 @@ body.cv-shell .save-btn.sec{background:var(--accent-soft);color:var(--accent-ink
       </div>
     </div>
   </div>
+  <!-- 🔮 Predicted orders — chat drafts, order links sent, and leads about to buy; confirm in one tap -->
+  <div class="card" id="predictedCard" style="margin-bottom:16px">
+    <div class="card-title-row">
+      <div class="card-title">🔮 Predicted orders <span class="badge draft" id="predictedCount" style="display:none"></span></div>
+      <button class="save-btn sec" onclick="loadPredictedOrders(true)" title="Refresh">↻</button>
+    </div>
+    <div class="s-hint" style="margin:-4px 0 10px">Customers likely to order: started ordering in chat, were sent an order link, or are hot leads. When one says yes, confirm it here.</div>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>Customer</th><th>Why</th><th>Items</th><th>Value</th><th>Last activity</th><th></th></tr></thead>
+        <tbody id="predictedTbody"><tr class="loading-row"><td colspan="6"><span class="spinner"></span>Loading…</td></tr></tbody>
+      </table>
+    </div>
+    <button class="lnk" id="predictedMore" style="display:none;margin-top:8px" onclick="predictedAll=!predictedAll;renderPredictedOrders()"></button>
+  </div>
   <div class="card">
     <div class="card-title-row">
       <div class="card-title">Orders</div>
       <div class="card-actions">
         <input class="search-input" id="orderSearch" type="text" placeholder="🔍 Search orders…" oninput="renderOrdersTable()">
         <button class="save-btn sec" onclick="syncOrdersFromChats(this)" title="Add or refresh a Draft order for every customer who's partway through ordering in WhatsApp">🔄 Sync from chats</button>
-        <button class="save-btn" onclick="openAddOrderModal()">+ Add Order</button>
+        <button class="save-btn sec" onclick="openAddOrderModal()">+ Add Order</button>
+        <button class="save-btn" onclick="openConfirmOrder()" title="Add an order the customer has confirmed — linked to their lead, reported to Meta, with a review request">✅ Confirmed order</button>
       </div>
     </div>
     <div class="s-hint" style="margin:-4px 0 12px"><strong>Draft</strong> = the customer started ordering in WhatsApp but hasn't confirmed yet. It fills in as they answer and becomes Pending when they confirm. Use ✏️ to add or correct details — or "Fill from chat" to read them from the conversation.</div>
@@ -1260,6 +1289,7 @@ body.cv-shell .save-btn.sec{background:var(--accent-soft);color:var(--accent-ink
       <div id="waTemplateReceived" style="margin-top:14px"></div>
       <div id="waTemplateShipped" style="margin-top:14px"></div>
       <div id="waTemplateDelivered" style="margin-top:14px"></div>
+      <div id="waTemplateReview" style="margin-top:14px"></div>
     </div>
     <div class="s-row">
       <button class="save-btn" onclick="saveWaTemplates()">Save Templates</button>
@@ -1816,6 +1846,15 @@ body.cv-shell .save-btn.sec{background:var(--accent-soft);color:var(--accent-ink
   <div class="modal-card">
     <div class="modal-title" id="orderModalTitle">Add Order</div>
     <div class="s-hint" id="omTakenBy" style="display:none;margin:-6px 0 12px"></div>
+    <div class="s-sec" id="omLeadBox" style="display:none">
+      <span class="s-lbl">Lead</span>
+      <div id="omLeadPicked" class="oc-lead" style="display:none"></div>
+      <div id="omLeadFind" style="position:relative">
+        <input class="s-input" id="omLeadSearch" type="text" autocomplete="off" placeholder="Find the customer by name or phone — or just type their details below" oninput="searchConfirmLeads()">
+        <div class="oc-results" id="omLeadResults" style="display:none"></div>
+        <div class="s-hint">A lead with the same phone number is linked automatically.</div>
+      </div>
+    </div>
     <div class="modal-grid">
       <div class="s-sec"><span class="s-lbl">Order ID</span><input class="s-input" id="omOrderId" type="text" placeholder="Auto-generated if left blank"></div>
       <div class="s-sec"><span class="s-lbl">Order Date</span><input class="s-input" id="omOrderDate" type="date"></div>
@@ -1846,10 +1885,18 @@ body.cv-shell .save-btn.sec{background:var(--accent-soft);color:var(--accent-ink
     <div class="s-sec"><span class="s-lbl">Items</span><textarea class="s-input" id="omItems" rows="2" placeholder="e.g. 2x Wireless Mouse, 1x Desk Lamp"></textarea></div>
     <div class="s-sec"><span class="s-lbl">Delivery Address</span><textarea class="s-input" id="omAddress" rows="2"></textarea></div>
     <div class="s-sec"><span class="s-lbl">Notes</span><textarea class="s-input" id="omNotes" rows="2"></textarea></div>
+    <div class="oc-box" id="omConfirmBox" style="display:none">
+      <label class="oc-opt"><input type="checkbox" id="ocMeta"><span><b>📤 Report the purchase to Meta</b><small id="ocMetaHint"></small></span></label>
+      <label class="oc-opt"><input type="checkbox" id="ocReview" onchange="syncConfirmReview()"><span><b>⭐ Send a review request</b><small id="ocReviewHint"></small></span></label>
+      <select class="s-input" id="ocReviewDelay" style="max-width:220px;margin:0 0 10px 28px">
+        <option value="0">Now</option><option value="24">In 1 day</option><option value="72">In 3 days</option><option value="168">In 7 days</option><option value="336">In 14 days</option>
+      </select>
+      <label class="oc-opt"><input type="checkbox" id="ocWon"><span><b>🏆 Also move the lead to Won</b><small>The bot then treats their messages as support tickets instead of selling. Without it, the lead still counts as converted.</small></span></label>
+    </div>
     <div class="s-row" style="justify-content:flex-end">
       <button class="save-btn sec" id="omFromChatBtn" style="margin-right:auto;display:none" onclick="fillOrderFromChat(this)" title="Read the latest order details from this customer's WhatsApp chat — review, then Save">💬 Fill from chat</button>
       <button class="save-btn sec" onclick="closeOrderModal()">Cancel</button>
-      <button class="save-btn" onclick="submitAddOrder()">Save Order</button>
+      <button class="save-btn" id="omSaveBtn" onclick="confirmMode?submitConfirmOrder():submitAddOrder()">Save Order</button>
       <span class="save-msg" id="orderModalMsg"></span>
     </div>
   </div>
@@ -1972,7 +2019,8 @@ const ecomSessionToken = (() => { try { return params.get('token') || localStora
 const WA_TEMPLATE_KINDS = [
   { key:'received',  label:'Order Received Template' },
   { key:'shipped',   label:'Order Shipped Template' },
-  { key:'delivered', label:'Order Delivered Template' }
+  { key:'delivered', label:'Order Delivered Template' },
+  { key:'review',    label:'Review Request Template (confirmed orders, when the customer last wrote over 24 hours ago)' }
 ];
 const WA_VARS = [
   { key:'customer_name', label:'Customer Name' },
@@ -3455,6 +3503,7 @@ async function loadOrders() {
     const ids = new Set(allOrders.map(o => o.Id));
     selectedOrderIds.forEach(id => { if (!ids.has(id)) selectedOrderIds.delete(id); });
     renderOrdersTable();
+    loadPredictedOrders();
     if (isBabyCareStore()) { if (!orderTeam.length) loadOrderTeam(); loadOrderInsights(); loadStaffReport(); }
   } catch(e) {
     tbody.innerHTML = `<tr><td colspan="${orderColCount()}" class="loading-row">Error: ${esc(e.message)}</td></tr>`;
@@ -3553,14 +3602,14 @@ function renderBabyCareOrderPanel() {
   if (!orderInsightsByPhone) wt.innerHTML = `<tr class="loading-row"><td colspan="6"><span class="spinner"></span>Loading…</td></tr>`;
   else if (orderInsightsError) wt.innerHTML = `<tr><td colspan="6" class="loading-row">${esc(orderInsightsError)}</td></tr>`;
   else if (!warmLeads.length) wt.innerHTML = `<tr><td colspan="6"><div class="empty-state" style="padding:16px">No warm leads right now</div></td></tr>`;
-  else wt.innerHTML = warmLeads.slice(0, 100).map(l => `
+  else wt.innerHTML = warmLeads.slice(0, 100).map((l, i) => `
     <tr>
       <td>${esc(l.name || '—')}<div style="font-size:11px;color:var(--muted)">${esc(l.phone)}</div>${l.draft_order ? `<span class="badge draft" style="margin-top:3px">Draft #${esc(String(l.draft_order))}</span>` : ''}</td>
       <td title="Customer messages / AI replies">${l.customer_msgs} / ${l.bot_msgs}</td>
       <td style="font-size:12px">${esc(fmtWhen(l.last_at))}</td>
       <td>${esc(l.stage || '—')}${l.score ? `<div style="font-size:11px;color:var(--muted)">${esc(l.score)}</div>` : ''}</td>
       <td style="font-size:12px">${esc(l.source)}${l.created_by ? `<div style="color:var(--muted)">by ${esc(l.created_by)}</div>` : ''}</td>
-      <td style="font-size:12px">${esc(l.owner_name || 'Unassigned')}</td>
+      <td style="font-size:12px">${esc(l.owner_name || 'Unassigned')}<div><button class="icon-btn" style="margin-top:4px" onclick="confirmWarmLead(${i})" title="Enter this customer's confirmed order">✅ Confirm order</button></div></td>
     </tr>`).join('');
 }
 
@@ -3665,9 +3714,9 @@ function renderOrdersTable() {
       <td>${esc(o.order_date||'—')}</td>
       <td>${esc(o.items||'—')}</td>
       <td>${esc(o.currency||'INR')} ${Number(o.total||0).toLocaleString()}</td>
-      <td><select class="badge ${statusClass(o.status)}" onchange="updateOrderStatus(${o.Id}, this.value)">${opts.map(s => `<option value="${escAttr(s)}" ${s===o.status?'selected':''}>${esc(cap(s))}</option>`).join('')}</select></td>
+      <td><select class="badge ${statusClass(o.status)}" onchange="updateOrderStatus(${o.Id}, this.value)">${opts.map(s => `<option value="${escAttr(s)}" ${s===o.status?'selected':''}>${esc(cap(s))}</option>`).join('')}</select>${orderConfirmState(o)}</td>
       ${babyCare ? `<td class="src-cell">${orderSourceCell(o)}</td><td class="taken-by">${takenByCell(o)}</td><td class="assigned-cell">${assignedCell(o)}</td>` : ''}
-      <td><div class="row-actions">${babyCare ? `<button class="icon-btn" onclick="openOrderSession(${o.Id})" title="Order session — the chat behind this order">🕑</button>` : ''}${o.customer_phone ? `<button class="icon-btn" onclick="openOrderChat(${o.Id})" title="Open this customer's chat">💬</button>` : ''}<button class="icon-btn" onclick="openEditOrderModal(${o.Id})" title="Edit order / add details">✏️</button><button class="icon-btn" onclick="exportOrders('orders', [${o.Id}])" title="Download order PDF">📄</button><button class="icon-btn" onclick="exportOrders('packing', [${o.Id}])" title="Download packing list">📦</button><button class="icon-btn danger" onclick="deleteOrderById(${o.Id})" title="Delete order">🗑</button></div></td>
+      <td><div class="row-actions">${canConfirmOrder(o) ? `<button class="icon-btn" onclick="openConfirmOrder({order:allOrders.find(x=>x.Id===${o.Id})})" title="Confirm this order — link the lead, report to Meta, ask for a review">✅</button>` : ''}${babyCare ? `<button class="icon-btn" onclick="openOrderSession(${o.Id})" title="Order session — the chat behind this order">🕑</button>` : ''}${o.customer_phone ? `<button class="icon-btn" onclick="openOrderChat(${o.Id})" title="Open this customer's chat">💬</button>` : ''}<button class="icon-btn" onclick="openEditOrderModal(${o.Id})" title="Edit order / add details">✏️</button><button class="icon-btn" onclick="exportOrders('orders', [${o.Id}])" title="Download order PDF">📄</button><button class="icon-btn" onclick="exportOrders('packing', [${o.Id}])" title="Download packing list">📦</button><button class="icon-btn danger" onclick="deleteOrderById(${o.Id})" title="Delete order">🗑</button></div></td>
     </tr>`;
   }).join('');
 }
@@ -3676,6 +3725,7 @@ function renderOrdersTable() {
 function openAddOrderModal() {
   if (!ecomTableIds.orders) { alert('Set the Orders Table ID in Settings first.'); return; }
   editingOrderId = null;
+  resetConfirmMode();
   document.getElementById('orderModalTitle').textContent = 'Add Order';
   document.getElementById('omFromChatBtn').style.display = 'none';
   setOrderTakenByHint(null);
@@ -3689,11 +3739,225 @@ function openAddOrderModal() {
   document.getElementById('omCustomerName').focus();
 }
 
+/* ── CONFIRMED + PREDICTED ORDERS (Worker: ecom-confirm.js) ──
+   One confirmation saves the order, links it to the customer's lead, reports a Purchase to Meta and
+   schedules the review request. Opened from the Orders toolbar, a predicted order, an open order's
+   ✅, or "Confirm order" on a lead (ecomGoto 'confirm'). Uses the same form as Add / Edit order. */
+let confirmMode = false;
+function resetConfirmMode() {
+  confirmMode = false; confirmLead = null;
+  ['omLeadBox', 'omConfirmBox'].forEach(id => { document.getElementById(id).style.display = 'none'; });
+  document.getElementById('omSaveBtn').textContent = 'Save Order';
+  [...document.getElementById('omStatus').options].forEach(x => { x.disabled = false; });
+}
+let confirmLead = null;          // {lead_id, name, phone, stage}
+let predicted = null;            // {orders, leads}
+let predictedError = '';
+let predictedAll = false;
+let orderConfirms = {};          // order row Id → {meta, review}
+let confirmSetup = null;         // {meta, review_link, review_template, review_delay_hours}
+let _leadSearchTimer = null, _leadSearchSeq = 0, _leadHits = [];
+const confirmHeaders = () => ({ 'Content-Type': 'application/json', Authorization: 'Bearer ' + ecomSessionToken });
+
+async function loadPredictedOrders(force) {
+  const hadSetup = !!confirmSetup;
+  if (predicted && !force) { renderPredictedOrders(); return; }
+  if (!ecomSessionToken) { predictedError = 'Open Ecommerce from the dashboard (signed in) to see predicted orders.'; renderPredictedOrders(); return; }
+  try {
+    const r = await fetch(`${WORKER_BASE}/ecom/orders/predicted`, { headers: confirmHeaders() });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+    predicted = { orders: d.orders || [], leads: d.leads || [] };
+    confirmSetup = d.setup || null;
+    orderConfirms = {};
+    (d.confirms || []).forEach(c => { orderConfirms[c.order_row_id] = c; });
+    predictedError = d.error || '';
+  } catch (e) { predictedError = 'Predicted orders unavailable: ' + e.message; }
+  if (!confirmSetup && predictedError) confirmSetup = {};
+  if (confirmMode && !hadSetup) renderConfirmSetup();
+  renderPredictedOrders();
+  if (allOrders.length) renderOrdersTable();
+}
+function renderPredictedOrders() {
+  const tb = document.getElementById('predictedTbody');
+  const rows = predicted ? [...predicted.orders.map((p, i) => ({ ...p, kind: 'orders', i })), ...predicted.leads.map((p, i) => ({ ...p, kind: 'leads', i }))] : [];
+  const count = document.getElementById('predictedCount'), more = document.getElementById('predictedMore');
+  count.style.display = rows.length ? '' : 'none'; count.textContent = rows.length;
+  more.style.display = rows.length > 8 ? '' : 'none'; more.textContent = predictedAll ? 'Show fewer' : `Show all ${rows.length}`;
+  if (!rows.length) { tb.innerHTML = `<tr><td colspan="6">${predictedError ? `<div class="loading-row">${esc(predictedError)}</div>` : '<div class="empty-state" style="padding:16px">No predicted orders right now</div>'}</td></tr>`; return; }
+  tb.innerHTML = (predictedAll ? rows : rows.slice(0, 8)).map(p => `
+    <tr>
+      <td>${esc(p.name || '—')}<div style="font-size:11px;color:var(--muted)">${esc(p.phone)}</div></td>
+      <td><span class="badge ${p.kind === 'orders' ? 'draft' : 'pending'}">${esc(p.reason)}</span></td>
+      <td>${esc(p.items || '—')}</td>
+      <td>${p.total ? esc(p.currency || 'INR') + ' ' + Number(p.total).toLocaleString() : '—'}</td>
+      <td style="font-size:12px">${esc(fmtWhen(p.at))}</td>
+      <td><button class="save-btn" style="padding:6px 12px;font-size:12px;white-space:nowrap" onclick="confirmPredicted('${p.kind}',${p.i})">✅ Confirm</button></td>
+    </tr>`).join('') + (predictedError ? `<tr><td colspan="6" class="loading-row">${esc(predictedError)}</td></tr>` : '');
+}
+function confirmPredicted(kind, i) {
+  const p = predicted?.[kind]?.[i]; if (!p) return;
+  const lead = p.lead_id ? { lead_id: p.lead_id, name: p.name, phone: p.phone } : null;
+  if (kind === 'orders') openConfirmOrder({ order: allOrders.find(o => o.Id === p.order_row_id) || { Id: p.order_row_id, order_id: p.order_id, customer_name: p.name, customer_phone: p.phone, items: p.items, total: p.total, currency: p.currency, status: 'draft' }, lead });
+  else openConfirmOrder({ lead, total: p.total, currency: p.currency });
+}
+function confirmWarmLead(i) {
+  const l = warmLeads[i]; if (l) openConfirmOrder({ lead: { lead_id: l.lead_id, name: l.name, phone: l.phone, stage: l.stage } });
+}
+// Under an order's status: what its confirmation reported.
+function orderConfirmState(o) {
+  const c = orderConfirms[o.Id]; if (!c) return '';
+  const M = { sent: 'Meta ✓', already_sent: 'Meta ✓ (already sent)', failed: 'Meta ✕', not_connected: 'Meta not connected', off: 'Meta off' };
+  const R = { sent: 'Review asked ✓', failed: 'Review ✕', skipped: 'Review skipped', pending: 'Review ' + fmtWhen(c.review.due_at) };
+  const part = (icon, map, x) => map[x.status] ? `<div class="${x.status === 'failed' ? 'bad' : ''}" title="${escAttr(x.detail || '')}">${icon} ${esc(map[x.status])}</div>` : '';
+  return `<div class="oc-state">${part('📤', M, c.meta)}${part('⭐', R, c.review)}</div>`;
+}
+function canConfirmOrder(o) { return ['draft', 'pending'].includes(String(o.status || '').toLowerCase()) && !orderConfirms[o.Id]; }
+
+// {order} confirms that row; {lead, total, currency} starts a new order for a lead; nothing = blank.
+function openConfirmOrder({ order = null, lead = null, total = 0, currency = '' } = {}) {
+  if (!ecomSessionToken) { alert('Open Ecommerce from the dashboard (signed in) to confirm orders.'); return; }
+  openAddOrderModal();
+  if (!document.getElementById('orderModalOverlay').classList.contains('active')) return; // no orders table yet
+  const set = (el, v) => { if (v) document.getElementById(el).value = v; };
+  if (order) {
+    // A predicted order older than the 200 loaded here still opens, from its predicted details.
+    if (!allOrders.some(o => o.Id === order.Id)) allOrders.push(order);
+    openEditOrderModal(order.Id);
+    document.getElementById('omNotes').value = String(order.notes || '').split('\n').filter(l => !/^Order intent detected/.test(l.trim())).join('\n').trim();
+    if (order.items === 'Catalog link sent') document.getElementById('omItems').value = '';
+  }
+  set('omCustomerName', !order && lead?.name); set('omCustomerPhone', !order && !/^ig:/i.test(lead?.phone || '') && lead?.phone);
+  set('omTotal', !order && total); set('omCurrency', !order && currency);
+  confirmMode = true;
+  confirmLead = lead;
+  document.getElementById('orderModalTitle').textContent = order ? 'Confirm order #' + (order.order_id || order.Id) : 'Confirmed order';
+  document.getElementById('omSaveBtn').textContent = '✅ Confirm order';
+  document.getElementById('omLeadBox').style.display = '';
+  document.getElementById('omConfirmBox').style.display = '';
+  document.getElementById('omLeadSearch').value = '';
+  document.getElementById('ocWon').checked = false;
+  const st = document.getElementById('omStatus');
+  [...st.options].forEach(x => { x.disabled = ['draft', 'cancelled'].includes(x.value); });
+  st.value = order && !['draft', 'pending'].includes(order.status) ? order.status : 'received';
+  renderConfirmLead(); renderConfirmSetup();
+}
+function renderConfirmSetup() {
+  const s = confirmSetup || {};
+  const meta = document.getElementById('ocMeta'), rev = document.getElementById('ocReview'), sel = document.getElementById('ocReviewDelay');
+  meta.disabled = !s.meta; meta.checked = !!s.meta;
+  document.getElementById('ocMetaHint').textContent = s.meta ? 'Sends a Purchase with this order’s total through the Conversions API, so your ads learn who buys.'
+    : confirmSetup ? 'Not connected — add your Pixel and token in Settings → Integrations → Meta Ads.' : 'Checking…';
+  rev.disabled = !s.review_link; rev.checked = !!s.review_link;
+  document.getElementById('ocReviewHint').textContent = s.review_link
+    ? 'On WhatsApp, once per customer.' + (s.review_template ? '' : ' Over 24 hours after their last message WhatsApp needs a template — choose one under Settings → Order Delivery Notifications.')
+    : confirmSetup ? 'Add your review link under Settings → Order Delivery Notifications first.' : 'Checking…';
+  const h = Number(s.review_delay_hours) || 72;
+  if (![...sel.options].some(o => Number(o.value) === h)) sel.add(new Option(h % 24 ? `In ${h} hours` : `In ${h / 24} days`, h));
+  sel.value = String(h);
+  syncConfirmReview();
+}
+function syncConfirmReview() { document.getElementById('ocReviewDelay').style.display = document.getElementById('ocReview').checked ? '' : 'none'; }
+function renderConfirmLead() {
+  const picked = document.getElementById('omLeadPicked');
+  picked.style.display = confirmLead ? '' : 'none';
+  document.getElementById('omLeadFind').style.display = confirmLead ? 'none' : '';
+  document.getElementById('omLeadResults').style.display = 'none';
+  if (confirmLead) picked.innerHTML = `<span>👤 <b>${esc(confirmLead.name || 'Lead')}</b> <small>${esc(confirmLead.phone || '')}${confirmLead.stage ? ' · ' + esc(confirmLead.stage) : ''}</small></span><button class="icon-btn" onclick="confirmLead=null;renderConfirmLead()">Change</button>`;
+}
+function searchConfirmLeads() {
+  clearTimeout(_leadSearchTimer);
+  const q = document.getElementById('omLeadSearch').value.trim(), box = document.getElementById('omLeadResults');
+  const seq = ++_leadSearchSeq;
+  if (q.length < 2) { box.style.display = 'none'; return; }
+  _leadSearchTimer = setTimeout(async () => {
+    let html;
+    try {
+      const r = await fetch(`${WORKER_BASE}/ecom/orders/lead-search?q=${encodeURIComponent(q)}`, { headers: confirmHeaders() });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+      if (seq !== _leadSearchSeq) return;
+      _leadHits = d.leads || [];
+      html = _leadHits.length ? _leadHits.map((l, i) => `<button type="button" onclick="pickConfirmLead(${i})"><b>${esc(l.name || 'Unknown')}</b> <small>${esc(l.phone)}${l.stage ? ' · ' + esc(l.stage) : ''}</small></button>`).join('')
+        : '<div class="oc-note">No lead found — fill in the details below and save.</div>';
+    } catch (e) { if (seq !== _leadSearchSeq) return; html = `<div class="oc-note">${esc(e.message)}</div>`; }
+    box.innerHTML = html; box.style.display = '';
+  }, 250);
+}
+function pickConfirmLead(i) {
+  const l = _leadHits[i]; if (!l) return;
+  confirmLead = l;
+  const fill = (id, v) => { const el = document.getElementById(id); if (v && !el.value.trim()) el.value = v; };
+  // The customer is the lead; what's already typed about the order stays.
+  if (!editingOrderId) {
+    document.getElementById('omCustomerName').value = l.name || '';
+    document.getElementById('omCustomerPhone').value = /^ig:/i.test(l.phone) ? '' : l.phone;
+    fill('omTotal', l.total); if (l.currency) document.getElementById('omCurrency').value = l.currency;
+  }
+  renderConfirmLead();
+}
+
+async function submitConfirmOrder(allowDuplicate) {
+  const v = id => document.getElementById(id).value.trim();
+  if (v('omCustomerPhone').replace(/\D/g, '').length < 7) { showMsg('orderModalMsg', 'Customer phone is required', 5000); return; }
+  if (document.getElementById('ocMeta').checked && !(parseFloat(v('omTotal')) > 0)) { showMsg('orderModalMsg', 'Enter the order total — it is what Meta receives', 5000); return; }
+  const body = {
+    ...(editingOrderId ? { Id: editingOrderId } : {}), ...(confirmLead ? { lead_id: confirmLead.lead_id } : {}),
+    order_id: v('omOrderId'), order_date: v('omOrderDate'), customer_name: v('omCustomerName'), customer_phone: v('omCustomerPhone'), customer_email: v('omCustomerEmail'),
+    items: v('omItems'), total: parseFloat(v('omTotal')) || 0, currency: v('omCurrency') || 'INR', status: v('omStatus'), delivery_address: v('omAddress'), notes: v('omNotes'),
+    report_meta: document.getElementById('ocMeta').checked, mark_won: document.getElementById('ocWon').checked,
+  };
+  const rev = document.getElementById('ocReview');
+  if (!rev.disabled) body.review = { send: rev.checked, delay_hours: Number(v('ocReviewDelay')) };
+  for (const [el, key] of [['omPayment', 'payment_method'], ['omTracking', 'tracking_number'], ['omInvoice', 'invoice_no'], ['omTrackingUrl', 'tracking_url']]) if (v(el)) body[key] = v(el);
+  const asg = document.getElementById('omAssignedTo');
+  if (isBabyCareStore() && asg.closest('.s-sec').style.display !== 'none') {
+    const cur = editingOrderId ? assigneeKey(allOrders.find(x => x.Id === editingOrderId) || {}) : '';
+    if (editingOrderId ? asg.value !== cur : !!asg.value) body.assigned_to = asg.value;
+  }
+  if (allowDuplicate === true) body.allow_duplicate = true;
+  const btn = document.getElementById('omSaveBtn');
+  btn.disabled = true;
+  showMsg('orderModalMsg', 'Confirming…', 30000);
+  try {
+    const r = await fetch(`${WORKER_BASE}/ecom/orders/confirm`, { method: 'POST', headers: confirmHeaders(), body: JSON.stringify(body) });
+    const d = await r.json().catch(() => ({}));
+    if (r.status === 409) {
+      document.getElementById('orderModalMsg').textContent = '';
+      if (confirm((d.message || 'This phone number already has an open order.') + '\n\nSave this as a separate new order anyway?')) { btn.disabled = false; return submitConfirmOrder(true); }
+      showMsg('orderModalMsg', `Not saved — duplicate of #${d.duplicate_of?.order_id || ''}`, 6000);
+      return;
+    }
+    if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+    closeOrderModal();
+    reportWhatsAppShipped(d);
+    showMsg('ordersSyncMsg', confirmSummary(d), 12000);
+    document.getElementById('ordersSyncMsg').scrollIntoView({ block: 'center' });
+    loadOrders(); loadPredictedOrders(true);
+    if (isBabyCareStore()) loadOrderInsights(true);
+    // The dashboard's Leads page counts this customer as converted straight away.
+    if (parent !== window) { try { parent.postMessage({ source: 'lv-ecom', type: 'ecom:order-confirmed', lead_id: d.lead_id }, location.protocol === 'file:' ? '*' : location.origin); } catch (e) {} }
+  } catch (e) {
+    showMsg('orderModalMsg', 'Error: ' + e.message, 8000);
+  } finally { btn.disabled = false; }
+}
+function confirmSummary(d) {
+  const out = [`✅ Order #${d.order_id} confirmed`];
+  out.push(d.lead_id ? 'linked to the lead' : 'no lead with this phone number');
+  const m = d.meta || {}, r = d.review || {};
+  if (m.status === 'sent') out.push('purchase reported to Meta'); else if (m.status) out.push('Meta: ' + (m.detail || m.status));
+  if (r.status === 'sent') out.push('review request sent'); else if (r.status === 'pending') out.push('review request ' + fmtWhen(r.due_at)); else if (r.status && r.status !== 'off') out.push('Review: ' + (r.detail || r.status));
+  if (d.lead_error) out.push(d.lead_error);
+  if (d.warning) out.push(d.warning);
+  return out.join(' · ');
+}
+
 // Edit an existing order (incl. chat drafts) — staff can add or correct any detail.
 function openEditOrderModal(id) {
   const o = allOrders.find(x => x.Id === id);
   if (!o) return;
   editingOrderId = id;
+  resetConfirmMode();
   document.getElementById('orderModalTitle').textContent = 'Edit Order #' + (o.order_id || o.Id);
   setOrderTakenByHint(o);
   const set = (el, v) => document.getElementById(el).value = v == null ? '' : v;
@@ -5895,6 +6159,10 @@ function ecomGoto(tab, action, data) {
   showTab(tab);
   if (tab === 'orders' && data && data.status !== undefined) { orderStatusFilter = String(data.status || ''); orderDupOnly = false; renderOrdersTable(); }
   if (tab === 'orders' && data && data.order != null) { openOrderWhenLoaded(Number(data.order)); return; }
+  if (tab === 'orders' && action === 'confirm') {
+    openConfirmWhenReady({ lead: data?.lead ? { lead_id: Number(data.lead), name: data.name || '', phone: data.phone || '' } : null, total: Number(data?.total) || 0, currency: data?.currency || '' });
+    return;
+  }
   if (action !== 'new') return;
   if (tab === 'products') openAddProductModal();
   else if (tab === 'orders') {
@@ -5903,6 +6171,16 @@ function ecomGoto(tab, action, data) {
     if (data?.phone) document.getElementById('omCustomerPhone').value = data.phone;
     if (data?.name && data?.phone) document.getElementById('omItems')?.focus();
   }
+}
+// "Confirm order" on a lead: wait for this page's own data (first open), up to 15 s. A predicted
+// order from the same customer opens instead of a blank form.
+function openConfirmWhenReady(d, tries = 0) {
+  if ((!ecomTableIds.orders || (!predicted && !predictedError)) && tries < 30) { setTimeout(() => openConfirmWhenReady(d, tries + 1), 500); return; }
+  const k = phoneKey(d.lead?.phone);
+  const i = k ? (predicted?.orders || []).findIndex(p => phoneKey(p.phone) === k) : -1;
+  if (i < 0) { openConfirmOrder(d); return; }
+  confirmPredicted('orders', i);
+  confirmLead = d.lead; renderConfirmLead();
 }
 // The order may still be loading (first open of this screen) — wait for it, up to 15 s.
 function openOrderWhenLoaded(id, tries = 0) {
@@ -5940,8 +6218,10 @@ init().then(() => {
   if (params.get('ostatus') !== null) data.status = params.get('ostatus');
   if (params.get('cname')) data.name = params.get('cname');
   if (params.get('cphone')) data.phone = params.get('cphone');
+  for (const [q, k] of [['clead', 'lead'], ['ctotal', 'total'], ['ccur', 'currency']]) if (params.get(q)) data[k] = params.get(q);
   const has = Object.keys(data).length;
-  if (isCommerceShell && params.get('action') === 'new') ecomGoto(params.get('tab'), 'new', data);
+  if (params.get('action') === 'confirm') ecomGoto('orders', 'confirm', data);
+  else if (isCommerceShell && params.get('action') === 'new') ecomGoto(params.get('tab'), 'new', data);
   else if (has) ecomGoto(params.get('tab') || 'orders', '', data);
 });
 </script>
