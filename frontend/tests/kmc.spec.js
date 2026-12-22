@@ -25,7 +25,7 @@ const LEADS = () => [
   { Id: 33, Name: 'Old Customer', Phone: '919847000033', Owner: '', Date: now, Stage: 'won', TravelStatus: 'booking_closed' },
 ];
 
-async function boot(page, { me = OWNER, clientExtra = {}, hash = '', db, leadPatch = {} } = {}) {
+async function boot(page, { me = OWNER, clientExtra = {}, hash = '', db, leadPatch = {}, query = '' } = {}) {
   const env = { DB: db || sqliteD1() };
   const clientState = client(clientExtra);
   const leads = LEADS();
@@ -58,7 +58,7 @@ async function boot(page, { me = OWNER, clientExtra = {}, hash = '', db, leadPat
     }
     return route.fulfill({ json: {} });
   });
-  await page.goto(pageUrl + (hash ? '#' + hash : ''));
+  await page.goto(pageUrl + query + (hash ? '#' + hash : ''));
   await expect(page.locator('#app')).toBeVisible();
   return { calls, leads, clientState, env };
 }
@@ -230,7 +230,7 @@ test('lead panel message cards: Send sits in its own row, equal columns, long te
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     // Overdue follow-up for Nikhil so he shows on Follow-ups & Dues.
-    await boot(page, { hash: 'followups', leadPatch: { 31: { TravelStatus: 'follow_up_pending', TravelFollowUpAt: '2026-01-01', TravelStatusAt: now } } });
+    await boot(page, { hash: 'followups', query: width <= 700 ? '?app=1' : '', leadPatch: { 31: { TravelStatus: 'follow_up_pending', TravelFollowUpAt: '2026-01-01', TravelStatusAt: now } } });
     // One long unbroken Malayalam string (the manual has no spaces between words).
     await page.evaluate(() => {
       const s = window.KMC_LIBRARY.find(x => x.stage === 'follow_up_pending');
@@ -309,7 +309,7 @@ test('pipeline: an admin deletes a contact; others see no delete button', async 
 
 test('phone: the embedded Inbox ends above the bottom bar (chat box visible); the bar steps aside for the keyboard', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await boot(page);
+  await boot(page, { query: '?app=1' });
   // Registered after boot's catch-all, so it wins: a stand-in Inbox with its chat box at the bottom.
   await page.route('**/chats.html*', r => r.fulfill({ contentType: 'text/html', body: '<html><body style="margin:0;height:100vh;display:flex;flex-direction:column"><div style="flex:1"></div><textarea id="composer" style="height:44px">x</textarea></body></html>' }));
   await page.locator('#bottomNav [data-page="inbox"]').click();
@@ -329,4 +329,15 @@ test('phone: the embedded Inbox ends above the bottom bar (chat box visible); th
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator('body')).not.toHaveClass(/kb-open/);
   await expect(page.locator('#bottomNav')).toBeVisible();
+});
+
+test('phone: KMC opens the general phone app; ?app=1 (its More → KMC) opens KMC with a back button', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route('**/m.html*', r => r.fulfill({ contentType: 'text/html', body: '<html><body id="phoneApp">phone app</body></html>' }));
+  await page.goto(pageUrl + '#pipeline');
+  await expect(page).toHaveURL(/m\.html/);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await boot(page, { query: '?app=1', hash: 'pipeline' });
+  await expect(page.locator('#page-pipeline')).toBeVisible();
+  await expect(page.locator('#brand .app-back')).toHaveAttribute('href', 'm.html#more');
 });
