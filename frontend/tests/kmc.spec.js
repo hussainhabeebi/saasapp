@@ -25,10 +25,11 @@ const LEADS = () => [
   { Id: 33, Name: 'Old Customer', Phone: '919847000033', Owner: '', Date: now, Stage: 'won', TravelStatus: 'booking_closed' },
 ];
 
-async function boot(page, { me = OWNER, clientExtra = {}, hash = '', db } = {}) {
+async function boot(page, { me = OWNER, clientExtra = {}, hash = '', db, leadPatch = {} } = {}) {
   const env = { DB: db || sqliteD1() };
   const clientState = client(clientExtra);
   const leads = LEADS();
+  for (const [id, patch] of Object.entries(leadPatch)) Object.assign(leads.find(l => l.Id === Number(id)), patch);
   const calls = [];
   const deps = {
     requireSession: async req => ({ cid: '9', email: (req.headers.get('Authorization') || '').slice(7) }),
@@ -51,6 +52,7 @@ async function boot(page, { me = OWNER, clientExtra = {}, hash = '', db } = {}) 
     if (p.startsWith('/nocodb/api/v2/meta/tables/')) return route.fulfill({ json: { columns: ['Id', 'Name', 'Phone', 'Owner', 'Date', 'Stage', 'Destination', 'TravelStatus', 'TravelStatusAt', 'TravelStatusBy', 'TravelFollowUpAt', 'TravelLostReason', 'TravelStatusLog'].map(title => ({ title })) } });
     if (/\/nocodb\/api\/v2\/tables\/mxl33bg4wi70fqj\/records/.test(p) && m === 'PATCH') { Object.assign(clientState, body); return route.fulfill({ json: [{ Id: 9 }] }); }
     if (/\/nocodb\/api\/v2\/tables\/[^/]+\/records/.test(p)) {
+      if (m === 'DELETE') { const i = leads.findIndex(l => l.Id === body.Id); if (i >= 0) leads.splice(i, 1); return route.fulfill({ json: { Id: body.Id } }); }
       if (m === 'PATCH') { const rows = Array.isArray(body) ? body : [body]; rows.forEach(r => Object.assign(leads.find(l => l.Id === r.Id) || {}, r)); return route.fulfill({ json: rows.map(r => ({ Id: r.Id })) }); }
       return route.fulfill({ json: { list: leads, pageInfo: { isLastPage: true } } });
     }
@@ -222,4 +224,85 @@ test('another skin → back to the dashboard', async ({ page }) => {
   });
   await page.goto(pageUrl);
   await expect(page).toHaveURL(/dashboard\.html$/);
+});
+
+test('lead panel message cards: Send sits in its own row, equal columns, long text wraps, no sideways scroll', async ({ page }) => {
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    // Overdue follow-up for Nikhil so he shows on Follow-ups & Dues.
+    await boot(page, { hash: 'followups', leadPatch: { 31: { TravelStatus: 'follow_up_pending', TravelFollowUpAt: '2026-01-01', TravelStatusAt: now } } });
+    // One long unbroken Malayalam string (the manual has no spaces between words).
+    await page.evaluate(() => {
+      const s = window.KMC_LIBRARY.find(x => x.stage === 'follow_up_pending');
+      s.drips[0] = { ...s.drips[0], ml: 'നമസ്കാരം'.repeat(60) };
+    });
+    await page.locator('#page-followups [data-lead="31"]').first().click();
+    const drips = page.locator('.drawer .drip');
+    await expect(drips.first()).toBeVisible();
+    const n = await drips.count();
+    expect(n).toBeGreaterThan(0);
+    for (let i = 0; i < n; i++) {
+      const tx = drips.nth(i).locator('.tx');
+      await expect(tx).toHaveCount(2);
+      const boxes = [];
+      for (let j = 0; j < 2; j++) {
+        const t = tx.nth(j);
+        const btn = await t.locator('.tx-h a.btn.wa').boundingBox();
+        const txt = await t.locator('.txt').boundingBox();
+        expect(btn, 'Send button present').not.toBeNull();
+        expect(btn.y + btn.height).toBeLessThanOrEqual(txt.y + 0.5); // above the text, never over it
+        boxes.push(await t.boundingBox());
+      }
+      if (width > 900) {
+        expect(Math.abs(boxes[0].width - boxes[1].width)).toBeLessThan(2);
+        expect(Math.abs(boxes[0].y - boxes[1].y)).toBeLessThan(2);
+      } else {
+        expect(Math.abs(boxes[0].x - boxes[1].x)).toBeLessThan(2); // stacked
+        expect(boxes[1].y).toBeGreaterThan(boxes[0].y);
+      }
+    }
+    const overflow = await page.evaluate(() => {
+      const b = document.querySelector('.drawer-b');
+      return { drawer: b.scrollWidth - b.clientWidth, doc: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+    });
+    expect(overflow.drawer).toBeLessThanOrEqual(0);
+    expect(overflow.doc).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `/tmp/claude-0/s/232903085969/scratchpad/drip-${width}.png` });
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await page.goto('about:blank');
+  }
+});
+
+test('pipeline: "Booking Closed" is now "Confirmed"; an account with the old name is asked to update', async ({ page }) => {
+  const old = JSON.stringify({ travelStages: [
+    'new', 'not_reachable', 'c_qualified', 'follow_up_pending', 'quote_sent', 'payment_pending', 'booking_closed', 'c_pax_details', 'c_balance_pending', 'c_repeat_referral', 'lost',
+  ].map(key => ({ key, label: key === 'booking_closed' ? 'Booking Closed' : '' })) });
+  const { clientState } = await boot(page, { hash: 'pipeline', clientExtra: { flow_json: old } });
+  await expect(page.locator('[data-col="booking_closed"] .col-h')).toContainText('Confirmed');
+  await expect(page.locator('#page-pipeline')).not.toContainText('Booking Closed');
+  // The saved names are out of date → the install prompt shows again and saves the new name.
+  page.once('dialog', d => d.accept());
+  await page.locator('#page-pipeline [data-act="installStages"]').click();
+  await expect.poll(() => JSON.parse(clientState.flow_json).travelStages.find(s => s.key === 'booking_closed')?.label).toBe('Confirmed');
+  await expect(page.locator('#page-pipeline .notice')).toHaveCount(0);
+});
+
+test('pipeline: an admin deletes a contact; others see no delete button', async ({ page }) => {
+  const db = sqliteD1();
+  const { leads, calls } = await boot(page, { hash: 'pipeline', db });
+  await page.locator('[data-lead="31"]').first().click();
+  await page.locator('.drawer [data-dellead]').click();
+  await expect(page.locator('.modal')).toContainText('Nikhil Varma');
+  await page.locator('.modal [data-yes]').click();
+  await expect(page.locator('.overlay')).toHaveCount(0);
+  expect(calls.some(c => c.m === 'DELETE' && c.body?.Id === 31)).toBe(true);
+  expect(leads.find(l => l.Id === 31)).toBeUndefined();
+  await expect(page.locator('#page-pipeline [data-lead="31"]')).toHaveCount(0);
+  await expect(page.locator('#page-pipeline [data-lead="32"]')).toHaveCount(1);
+
+  await page.unrouteAll({ behavior: 'ignoreErrors' }); await page.goto('about:blank');
+  await boot(page, { hash: 'pipeline', me: COORD, db });
+  await page.locator('#page-pipeline [data-lead="33"]').first().getByText('Old Customer').click();
+  await expect(page.locator('.drawer')).toBeVisible();
+  await expect(page.locator('.drawer [data-dellead]')).toHaveCount(0);
 });
