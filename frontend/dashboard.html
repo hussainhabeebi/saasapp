@@ -23,7 +23,7 @@
 <!-- Android app (TWA) pop-up handling — inert in a normal browser, see twa.js -->
 <script defer src="twa.js?v=2"></script>
 <!-- Offline: lead edits made with no connection wait here and are sent when it comes back (sw.js too) -->
-<script src="lv-outbox.js?v=1"></script>
+<script src="lv-outbox.js?v=2"></script>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16.png">
@@ -16760,7 +16760,11 @@ async function quoteSend(){
       fd.append('doc_kind','invoice'); fd.append('invoice_no',invoiceNumber||''); fd.append('amount',`${currency} ${total.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}`);
       fd.append('customer',leadDisplayName(lead)||''); fd.append('phone',String(lead.Phone||'')); if(lead.Id) fd.append('lead_ref',String(lead.Id));
     }
-    const r=await fetch(`${CONFIG.WORKER_BASE}/quote/send`,{
+    else if(KmcDocs.on(clientRecord)&&lead.Id&&String(lead.ConversationID||'')===String(convId)){
+      const no=await KmcDocs.traveller(CONFIG.WORKER_BASE,ncAuthHeaders(),lead); if(no) fd.set('caption',`${caption}\n\nTraveller ID: ${no}`);
+      KmcDocs.tag(fd,lead,'quotation',`dash:${currency}:${total}:${items.map(i=>i.name||i.description||'').join('|')}`,`Quotation ${currency} ${total.toLocaleString()}`);
+    }
+    const r=await KmcDocs.post(`${CONFIG.WORKER_BASE}/quote/send`,{
       method:'POST',headers:ncAuthHeaders(),body:fd
     });
     const data=await r.json().catch(()=>({}));
@@ -28177,7 +28181,7 @@ async function deleteHospBooking(id){
 <script src="chats.js?v=8"></script>
 <script src="hospitality-pro.js?v=1"></script>
 <script src="hospitality-import.js?v=1"></script>
-<script src="call-score.js?v=8"></script>
+<script src="call-score.js?v=9"></script>
 <script src="followup-status.js?v=2"></script>
 <script src="health-report-ui.js?v=3"></script>
 <script src="bot-health-ui.js?v=3"></script>
@@ -28186,7 +28190,8 @@ async function deleteHospBooking(id){
 <script src="closing-mode-ui.js?v=1"></script>
 <script src="campaign-builder-ui.js?v=4"></script>
 <script src="followup-v3-bulk.js?v=2"></script>
-<script src="travel-status.js?v=14"></script>
+<script src="kmc-docs.js?v=1"></script>
+<script src="travel-status.js?v=15"></script>
 <link rel="stylesheet" href="travel-kit.css?v=2">
 <script src="travel-kit.js?v=2"></script>
 <script src="travel-view.js?v=28"></script>

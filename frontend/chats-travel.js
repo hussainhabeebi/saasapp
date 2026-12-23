@@ -284,6 +284,8 @@
     try{ grow(m); }catch(_){} try{ onType(); }catch(_){} try{ updateAction(); }catch(_){}
     m.focus(); m.setSelectionRange(m.value.length,m.value.length);
   }
+  // A ready-made message opens in its own box: seen whole, changed for this send only, sent from there.
+  function review(text,title){ if(typeof openReview==='function'&&typeof current!=='undefined'&&current) openReview(text,title); else fill(text); }
   const first=l=>String((typeof who==='function'?who(l):l?.Name)||'').trim().split(/\s+/)[0]||'there';
   const reviewLink=()=>{ try{ return clientRecord?.review_link||''; }catch(_){ return ''; } };
   function act(a,lead,b){
@@ -292,12 +294,12 @@
     if(a==='new'){ goParent('newTrip',{leadId:lead?.Id,name:lead?.Name||'',phone:lead?.Phone||''}); return; }
     if(a==='itin'){ try{ openAiItin(); }catch(_){ try{ toast('AI Itinerary is not available on this account'); }catch(__){} } return; }
     if(a==='visa'){ goParent('openTravel',{page:'tvvisa'}); return; }
-    if(a==='ask') fill(`Hi ${first(lead)} 😊 To plan your trip, could you share:\n• Destination\n• Travel dates\n• Number of adults and children (with ages)\n• Departing from\n• Budget and hotel category`);
-    else if(a==='follow') fill(`Hi ${first(lead)}, just checking on the quote for your ${d} trip${price(b)?` (${money(price(b),b.currency)})`:''}. Shall I go ahead and hold it for you? Happy to adjust anything 😊`);
-    else if(a==='pay') fill(`Hi ${first(lead)}, a balance of ${money(balance(b),b.currency)} is due for your ${d} trip${when?' on '+when:''}. Please let us know once it's paid so we can issue your tickets and vouchers ✅`);
-    else if(a==='docs') fill(`Hi ${first(lead)}, to complete your ${d} booking please share clear copies of:\n• Passport (front and back) for every traveller\n• A passport-size photo (white background)\nYou can send them right here 📎`);
-    else if(a==='pre') fill(`Hi ${first(lead)}, your ${d} trip starts${when?' on '+when:' soon'} ✈️ Quick checklist:\n• Passport and visa copies\n• Tickets and hotel vouchers (we'll send them here)\n• Reach the airport 3 hours early\nHave a wonderful trip! 😊`);
-    else if(a==='review') fill(`Welcome back ${first(lead)}! 😊 We hope you loved ${d}. Could you leave us a quick review?${reviewLink()?' '+reviewLink():''}`);
+    if(a==='ask') review(`Hi ${first(lead)} 😊 To plan your trip, could you share:\n• Destination\n• Travel dates\n• Number of adults and children (with ages)\n• Departing from\n• Budget and hotel category`,'Ask trip details');
+    else if(a==='follow') review(`Hi ${first(lead)}, just checking on the quote for your ${d} trip${price(b)?` (${money(price(b),b.currency)})`:''}. Shall I go ahead and hold it for you? Happy to adjust anything 😊`,'Quote follow-up');
+    else if(a==='pay') review(`Hi ${first(lead)}, a balance of ${money(balance(b),b.currency)} is due for your ${d} trip${when?' on '+when:''}. Please let us know once it's paid so we can issue your tickets and vouchers ✅`,'Payment reminder');
+    else if(a==='docs') review(`Hi ${first(lead)}, to complete your ${d} booking please share clear copies of:\n• Passport (front and back) for every traveller\n• A passport-size photo (white background)\nYou can send them right here 📎`,'Request documents');
+    else if(a==='pre') review(`Hi ${first(lead)}, your ${d} trip starts${when?' on '+when:' soon'} ✈️ Quick checklist:\n• Passport and visa copies\n• Tickets and hotel vouchers (we'll send them here)\n• Reach the airport 3 hours early\nHave a wonderful trip! 😊`,'Pre-departure checklist');
+    else if(a==='review') review(`Welcome back ${first(lead)}! 😊 We hope you loved ${d}. Could you leave us a quick review?${reviewLink()?' '+reviewLink():''}`,'Ask for review');
   }
   function goParent(type,data){
     if(typeof embedded!=='undefined'&&embedded&&typeof toParent==='function'){ dirty=true; toParent(type,data); return; }
@@ -481,6 +483,8 @@ html.skin-t .tv-st{display:inline-flex;align-items:center;gap:5px;flex:none;max-
 html.skin-t .tv-st i{width:6px;height:6px;border-radius:50%;flex:none;background:#94A3B8}
 html.skin-t .tv-st.new i{background:#6366F1}html.skin-t .tv-st.warn i{background:#F59E0B}html.skin-t .tv-st.pay i{background:#DB2777}
 html.skin-t .tv-st.ok i{background:#16A34A}html.skin-t .tv-st.done i{background:#0F766E}html.skin-t .tv-st.bad i,html.skin-t .tv-st.alert i{background:#E11D48}
+html.skin-t .tv-st.tv-stage{color:var(--st);background:rgba(var(--st-rgb),.13);font-weight:600;max-width:150px}html.skin-t .tv-st.tv-stage i{background:var(--st)}
+html.skin-t .tv-agent{flex:none;max-width:84px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:#475569;margin-left:auto;padding:0 6px}
 html.skin-t .tv-st.alert{color:#BE123C;background:#FFF1F2}
 html.skin-t .tv-more{font-size:11px;color:#94A3B8;flex:none;font-variant-numeric:tabular-nums}
 /* ── Chat header: name + number; call · WhatsApp | focus · panel · ⋮ ── */
@@ -637,19 +641,23 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
   const BASE_WON=['booking_closed','ticket_issued','travelled'], BASE_LOST=['booking_not_done','cancelled','lost'];
   const LOCKED=['new','first_call','not_reachable','follow_up_pending','booking_closed','booking_not_done','lost'];
   // The account's stages (flow_json.travelStages: renamed / reordered / hidden / added), as the board shows them.
+  const isKmc=()=>{ try{ return clientRecord?.custom_dashboard==='kmc'; }catch(_){ return false; } };
   function stages(){
-    const base=BASE.map(([key,label,icon])=>({key,label,icon,outcome:BASE_WON.includes(key)?'won':BASE_LOST.includes(key)?'lost':'open',hidden:false}));
+    const kmc=isKmc(), named=l=>kmc&&/^booking closed$/i.test(l)?'Confirmed':l;
+    // KMC's automation stages are always there (server: chatsV2Board).
+    const extra=xs=>{ if(kmc) for(const x of [{key:'c_qualified',label:'Qualified',icon:'✅'},{key:'c_no_response',label:'No Response',icon:'🔕'}]) if(!xs.some(s=>s.key===x.key)){ const at=xs.findIndex(s=>s.outcome!=='open'); xs.splice(at<0?xs.length:at,0,{...x,outcome:'open',hidden:false}); } return xs; };
+    const base=BASE.map(([key,label,icon])=>({key,label:named(label),icon,outcome:BASE_WON.includes(key)?'won':BASE_LOST.includes(key)?'lost':'open',hidden:false}));
     let cfg=null; try{ const f=JSON.parse((typeof clientRecord!=='undefined'&&clientRecord?.flow_json)||'{}'); cfg=Array.isArray(f?.travelStages)?f.travelStages:null; }catch(_){}
-    if(!cfg) return base;
+    if(!cfg) return extra(base);
     const by=Object.fromEntries(base.map(b=>[b.key,b])), seen=new Set(), out=[];
     for(const c of cfg){ const key=String(c?.key||''); if(!key||seen.has(key)) continue;
       const label=String(c.label||'').trim().slice(0,40), icon=String(c.icon||'').trim().slice(0,4);
-      if(by[key]) out.push({...by[key], label:label||by[key].label, icon:icon||by[key].icon, hidden:!LOCKED.includes(key)&&!!c.hidden});
+      if(by[key]) out.push({...by[key], label:named(label||by[key].label), icon:icon||by[key].icon, hidden:!LOCKED.includes(key)&&!!c.hidden});
       else if(/^c_[a-z0-9_]{1,40}$/.test(key)&&label) out.push({key,label,icon:icon||'📌',outcome:['won','lost'].includes(c.outcome)?c.outcome:'open',hidden:!!c.hidden});
       else continue;
       seen.add(key); }
     base.forEach(b=>{ if(!seen.has(b.key)) out.push(b); });
-    return out;
+    return extra(out);
   }
   const stageWon=l=>l?.Stage==='won'||l?.Stage==='converted';
   function statusOf(l){
@@ -1103,7 +1111,8 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
       html=html.replace(/<span class="hnd"([^>]*)>(🤖|👤)<\/span>/,(m,a,k)=>k==='🤖'?`<span class="hnd tv-bot"${a}>${MI['🤖']}</span>`:'');
       // Assignee: a small avatar beside the time.
       const asg=/<span class="asg"[^>]*>[^<]*<\/span>/.exec(html);
-      if(asg){ html=html.replace(asg[0],'').replace('<div class="time">',asg[0]+'<div class="time">'); }
+      if(asg&&isKmc()){ const nm=agentName(l.Owner); html=html.replace(asg[0],'').replace('<div class="time">',`<span class="tv-agent" title="Assigned to ${e(nm)}">${e(nm)}</span><div class="time">`); }
+      else if(asg){ html=html.replace(asg[0],'').replace('<div class="time">',asg[0]+'<div class="time">'); }
       // Preview, pin, waiting clock: line icons.
       html=html.replace(/(<span class="checks">)🤖(<\/span>)/,'$1'+MI['🤖']+'$2').replace(/<span class="pin">📌<\/span>/,`<span class="pin">${MI['📌']}</span>`);
       html=html.replace(/(<div class="preview">)([\s\S]*?)(<\/div>)/,(m,a,b,c)=>a+icons(b)+c);
@@ -1111,7 +1120,7 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
       // Third line → one status chip at the end of line two (the rest in its tooltip).
       const r3=/<div class="row3">([\s\S]*)<\/div><\/div><\/div>$/.exec(html);
       const t=rowTrip(l);
-      if(r3||t){
+      if(r3||t||isKmc()){
         const body=r3?r3[1]:'';
         const prio=/<i class="prio[^>]*><\/i>/.exec(body);
         const chips=(body.match(/class="(lbl|wn)[ "]/g)||[]).length-(t?2:0)-(/class="lbl more"/.test(body)?1:0);
@@ -1119,11 +1128,14 @@ html.tv4.tv-back #tvFolders,html.tv4.tv-back #sidebar,html.tv4.tv-back .info-pan
         let chip='';
         if(t) chip=`<span class="tv-st ${t.cls}" title="${e(t.bits?t.bits+' · ':'')}${e(t.lbl)}"><i></i>${e(t.lbl)}</span>`;
         else{ const first=/<span class="lbl"[^>]*>([^<]*)<\/span>/.exec(body)||/<span class="wn"[^>]*><i><\/i>([^<]*)<\/span>/.exec(body); if(first) chip=`<span class="tv-st">${e(first[1])}</span>`; }
-        const more=(t?chips:chips-1)>0?`<span class="tv-more" title="${e(rest)}">+${t?chips:chips-1}</span>`:'';
+        // KMC: the pipeline stage in its own colour, first on the line under the name.
+        const sg=isKmc()&&typeof stageInfo==='function'?stageInfo(rowStage(l),l._v2):null;
+        if(sg) chip=`<span class="tv-st tv-stage" style="--st:${sg.color};--st-rgb:${sg.rgb}" title="Enquiry pipeline · ${e(sg.label)}${t?' · '+e(t.lbl):''}"><i></i>${e(sg.label)}</span>`;
+        const more=sg?'':(t?chips:chips-1)>0?`<span class="tv-more" title="${e(rest)}">+${t?chips:chips-1}</span>`:'';
         if(r3) html=html.replace(r3[0],'</div></div>');
         const slot=html.lastIndexOf('<span class="badge">');
         const ins=chip+more;
-        html=slot>0?html.slice(0,slot)+ins+html.slice(slot):html.replace(/<\/div><\/div><\/div>$/,ins+'</div></div></div>');
+        html=sg?html.replace('<div class="row2">','<div class="row2">'+chip):slot>0?html.slice(0,slot)+ins+html.slice(slot):html.replace(/<\/div><\/div><\/div>$/,ins+'</div></div></div>');
         if(prio) html=html.replace('<div class="name"',prio[0]+'<div class="name"');
       }
     }catch(_){}

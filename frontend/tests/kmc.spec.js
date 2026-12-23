@@ -113,6 +113,8 @@ test('owner: trip → two batches → passengers → instalments → receipt; da
   await expect(page.locator('#page-payments')).toContainText('No payments match');   // the queue is empty now
   await page.locator('#pyS').selectOption('');
   await expect(page.locator('#page-payments')).toContainText('KMC-R-00001');
+  // A verified payment opens its receipt, ready to print or send.
+  await page.locator('.modal [data-close]').first().click();
   await page.locator('#page-payments [data-act="receipt"]').first().click();
   await expect(page.locator('#printArea')).toContainText('PAYMENT RECEIPT');
   await expect(page.locator('#printArea')).toContainText('Anu Joseph');
@@ -126,6 +128,7 @@ test('owner: trip → two batches → passengers → instalments → receipt; da
   await fill(page, 'amount', 7000); await fill(page, 'reference', 'utr-111'); await page.locator('.modal [data-k="verify"]').check(); await save(page);
   await expect(page.locator('.modal [data-err]')).toContainText('already recorded');
   await fill(page, 'reference', 'UTR222'); await save(page);
+  await page.locator('.modal [data-print]').waitFor(); await page.locator('.modal [data-close]').first().click();
   await expect(page.locator('#page-ledger tr', { hasText: 'Anu Joseph' })).toContainText('Part Paid');
   await expect(page.locator('#page-ledger tr', { hasText: 'Anu Joseph' })).toContainText('₹8,000');
 
@@ -148,7 +151,7 @@ test('owner: trip → two batches → passengers → instalments → receipt; da
 test('pipeline: KMC stages, install on the account, follow-up date, lost reason', async ({ page }) => {
   const { leads, clientState } = await boot(page, { hash: 'pipeline' });
   await expect(page.locator('#page-pipeline .col-h').first()).toContainText('New Enquiry');
-  await expect(page.locator('#page-pipeline .col')).toHaveCount(11);
+  await expect(page.locator('#page-pipeline .col')).toHaveCount(12);
   await expect(page.locator('[data-col="quote_sent"]')).toContainText('Meera Nair');
 
   page.once('dialog', d => d.accept());

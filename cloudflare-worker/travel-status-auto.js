@@ -33,12 +33,20 @@ export function travelStalePatch(lead, now=new Date()){
 }
 const escHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
+// KMC: a stage a person set is never changed by the clock. The enquiry keeps its stage and gets a
+// follow-up due today instead (once: one that already has a follow-up date is left alone).
+const isKmc=c=>String(c?.custom_dashboard||'').trim().toLowerCase()==='kmc';
+export function travelStaleKmcPatch(lead, now=new Date()){
+  const today=now.toISOString().slice(0,10);
+  return {Id:Number(lead.Id), TravelFollowUpAt:today, ReminderDate:today};
+}
 export async function travelStaleProcessClient(c, deps, now=new Date()){
   if(!travelAutoFollowupOn(c)) return {moved:0};
   const nowMs=now.getTime();
-  const leads=(await deps.listLeads(c.Id)||[]).filter(l=>travelStaleDue(l, nowMs));
+  const kmc=isKmc(c);
+  const leads=(await deps.listLeads(c.Id)||[]).filter(l=>travelStaleDue(l, nowMs)&&!(kmc&&l.ReminderDate));
   if(!leads.length) return {moved:0};
-  const patches=leads.map(l=>travelStalePatch(l, now));
+  const patches=leads.map(l=>kmc?travelStaleKmcPatch(l, now):travelStalePatch(l, now));
   for(let i=0;i<patches.length;i+=50) await deps.patch(patches.slice(i,i+50));
   const ids=patches.map(p=>p.Id);
   try{ await deps.broadcast(c.Id, {type:'lead_updated', lead_ids:ids.slice(0,100), fields:['TravelStatus','TravelFollowUpAt','TravelStatusAt','TravelStatusBy','TravelStatusLog'], by:TS_AUTO_BY, at:now.toISOString()}); }catch(e){}
@@ -51,7 +59,7 @@ export async function travelStaleProcessClient(c, deps, now=new Date()){
     const n=list.length;
     const items=list.slice(0,50).map(l=>`<li><strong>${escHtml(l.Name||l.Phone||('Inquiry #'+l.Id))}</strong> — was ${escHtml(LABELS[l.TravelStatus]||l.TravelStatus)} for ${Math.floor((nowMs-Date.parse(l.TravelStatusAt))/864e5)} days</li>`).join('');
     try{ await deps.email(to, n===1?`⏰ Follow up today: ${list[0].Name||list[0].Phone||'an inquiry'}`:`⏰ ${n} inquiries need a follow-up today`,
-      `<p>${n===1?'This inquiry has':'These inquiries have'} had no status update for ${TS_STALE_DAYS} days, so ${n===1?'it was':'they were'} moved to <strong>Follow up pending</strong>, due today, on your 📌 Status Board.</p><ul>${items}</ul><p>Open Leadvyne → 📌 Status Board → 🔔 Follow-ups due.</p>`); }catch(e){}
+      `<p>${n===1?'This inquiry has':'These inquiries have'} had no status update for ${TS_STALE_DAYS} days, so ${kmc?`${n===1?'it has':'they have'} a <strong>follow-up due today</strong>`:`${n===1?'it was':'they were'} moved to <strong>Follow up pending</strong>, due today, on your 📌 Status Board`}.</p><ul>${items}</ul><p>Open Leadvyne → ${kmc?'⏰ Follow-ups & Dues':'📌 Status Board → 🔔 Follow-ups due'}.</p>`); }catch(e){}
   }
   return {moved:patches.length, ids};
 }

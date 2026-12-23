@@ -72,8 +72,11 @@ function tsStageConfig(){
   try{ const f=JSON.parse(clientRecord?.flow_json||'{}'); return Array.isArray(f?.travelStages)?f.travelStages:null; }catch(e){ return null; }
 }
 // The account's full stage list as editable objects: [{key,label,icon,grp,outcome,hidden,base}].
+const tsColor=c=>/^#[0-9a-f]{6}$/i.test(String(c?.color||''))?{color:c.color}:{};
 function tsStageList(cfg){
-  const base=TS_BASE_STATUSES.map(([key,label,icon,grp])=>({key,label,icon,grp,outcome:TS_BASE_WON.has(key)?'won':TS_BASE_LOST.has(key)?'lost':'open',hidden:false,base:true}));
+  // KMC (custom_dashboard 'kmc') calls Booking closed "Confirmed"; the key stays booking_closed.
+  const kmc=typeof clientRecord!=='undefined'&&clientRecord?.custom_dashboard==='kmc';
+  const base=TS_BASE_STATUSES.map(([key,label,icon,grp])=>({key,label:kmc&&key==='booking_closed'?'Confirmed':label,icon,grp,outcome:TS_BASE_WON.has(key)?'won':TS_BASE_LOST.has(key)?'lost':'open',hidden:false,base:true}));
   if(!Array.isArray(cfg)) return base;
   const byBase=Object.fromEntries(base.map(b=>[b.key,b])), seen=new Set(), out=[];
   const grpOk=g=>TS_COLOURS.some(c=>c[0]===g);
@@ -83,9 +86,10 @@ function tsStageList(cfg){
     const label=String(c.label||'').trim().slice(0,40), icon=String(c.icon||'').trim().slice(0,4);
     if(byBase[key]){
       const b=byBase[key];
-      out.push({...b, label:label||b.label, icon:icon||b.icon, grp:grpOk(c.grp)?c.grp:b.grp, hidden:!TS_LOCKED.has(key)&&!!c.hidden});
+      const own=label&&!(kmc&&key==='booking_closed'&&/^booking closed$/i.test(label))?label:'';
+      out.push({...b, ...tsColor(c), label:own||b.label, icon:icon||b.icon, grp:grpOk(c.grp)?c.grp:b.grp, hidden:!TS_LOCKED.has(key)&&!!c.hidden});
     } else if(/^c_[a-z0-9_]{1,40}$/.test(key)&&label){
-      out.push({key, label, icon:icon||'📌', grp:grpOk(c.grp)?c.grp:'blue', outcome:['won','lost'].includes(c.outcome)?c.outcome:'open', hidden:!!c.hidden, base:false});
+      out.push({key, label, ...tsColor(c), icon:icon||'📌', grp:grpOk(c.grp)?c.grp:'blue', outcome:['won','lost'].includes(c.outcome)?c.outcome:'open', hidden:!!c.hidden, base:false});
     } else return;
     seen.add(key);
   });
@@ -1245,7 +1249,7 @@ function renderReportsTravelStatus(){
     <div style="display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin-bottom:14px">
       <div class="stat accent"><div class="stat-lbl">Status changes</div><div class="stat-val">${all.length}</div></div>
       <div class="stat"><div class="stat-lbl">Inquiries updated</div><div class="stat-val">${leadsTouched}</div></div>
-      <div class="stat"><div class="stat-lbl">🎉 Booking closed</div><div class="stat-val">${count('booking_closed')}</div></div>
+      <div class="stat"><div class="stat-lbl">🎉 ${esc(TS_BY_KEY.booking_closed?.[1]||'Booking closed')}</div><div class="stat-val">${count('booking_closed')}</div></div>
       <div class="stat"><div class="stat-lbl">❌ Booking not done</div><div class="stat-val">${count('booking_not_done')}</div></div>
       <div class="stat"><div class="stat-lbl">⏰ Follow ups set</div><div class="stat-val">${count('follow_up_pending')}</div></div>
     </div>
@@ -1374,7 +1378,7 @@ function tsStageReset(){
 async function tsStageSave(){
   const err=$id('tseErr'), btn=$id('tseSave');
   if(_tseList.some(s=>!String(s.label||'').trim())){ err.textContent='Every stage needs a name.'; return; }
-  const clean=_tseList.map(s=>({key:s.key,label:String(s.label).trim().slice(0,40),icon:String(s.icon||'').trim().slice(0,4)||'📌',grp:s.grp,outcome:s.outcome,hidden:!!s.hidden}));
+  const clean=_tseList.map(s=>({key:s.key,label:String(s.label).trim().slice(0,40),icon:String(s.icon||'').trim().slice(0,4)||'📌',grp:s.grp,outcome:s.outcome,hidden:!!s.hidden,...tsColor(s)}));
   btn.disabled=true; err.textContent='';
   try{
     let flow={}; try{ flow=JSON.parse(clientRecord?.flow_json||'{}')||{}; }catch(e){}

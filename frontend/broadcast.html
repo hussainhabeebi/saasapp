@@ -2983,11 +2983,12 @@ function bcTravelStatuses(){
 }
 function bcTravelStatusesBuild(){
   let cfg=null; try{ const f=JSON.parse(clientRecord?.flow_json||'{}'); if(Array.isArray(f?.travelStages)) cfg=f.travelStages; }catch(e){}
-  if(!cfg) return BC_TRAVEL_STATUSES;
+  const kmc=clientRecord?.custom_dashboard==='kmc', named=l=>kmc&&/^booking closed$/i.test(l)?'Confirmed':l; // KMC's name for it
+  if(!cfg) return BC_TRAVEL_STATUSES.map(([k,l])=>[k,named(l)]);
   const base=Object.fromEntries(BC_TRAVEL_STATUSES), out=[], seen=new Set();
   cfg.forEach(c=>{ const k=String(c?.key||''); if(!k||seen.has(k)||(!base[k]&&!/^c_[a-z0-9_]{1,40}$/.test(k))) return;
-    seen.add(k); out.push([k, String(c.label||'').trim()||base[k]||k, c.outcome]); });
-  BC_TRAVEL_STATUSES.forEach(([k,l])=>{ if(!seen.has(k)) out.push([k,l]); });
+    seen.add(k); out.push([k, named(String(c.label||'').trim()||base[k]||k), c.outcome]); });
+  BC_TRAVEL_STATUSES.forEach(([k,l])=>{ if(!seen.has(k)) out.push([k,named(l)]); });
   return out;
 }
 function bcTravelStatusOf(l){

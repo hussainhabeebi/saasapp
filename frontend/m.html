@@ -12,7 +12,7 @@
 <link rel="stylesheet" href="call-score.css?v=1">
 <script src="twa.js?v=2"></script>
 <!-- Offline: lead edits made with no connection wait here and are sent when it comes back (sw.js too) -->
-<script src="lv-outbox.js?v=1"></script>
+<script src="lv-outbox.js?v=2"></script>
 <!-- Leadvyne on a phone: Home · Chats · Leads · More, WhatsApp-style. dashboard.html sends phones here
      (see the script at the top of its <head>). This page is tiny and loads no libraries; Chats is
      chats.html in an iframe (same bridge as the dashboard's Chats tab, see chats.js), and every
@@ -559,7 +559,7 @@ $('moreList').addEventListener('click',e=>{
 let leadsAt=0,leadsLoading=null,crmScripts=null,meLoaded=false;
 function loadScript(src){return new Promise((ok,no)=>{const t=document.createElement('script');t.src=src;t.onload=ok;t.onerror=no;document.head.appendChild(t)})}
 // Same ?v= as dashboard.html's <script> tags — sw.js serves scripts cache-first by URL.
-function ensureCrmScripts(){return crmScripts||(crmScripts=Promise.all([loadScript('call-score.js?v=8'),loadScript('staff-performance.js?v=1')])
+function ensureCrmScripts(){return crmScripts||(crmScripts=Promise.all([loadScript('call-score.js?v=9'),loadScript('staff-performance.js?v=1')])
  // staff-performance.js brings its own renderStaffPerformanceAll (dashboard containers); use ours.
  .then(()=>{window.renderStaffPerformanceAll=renderTeam}).catch(e=>{crmScripts=null;throw e}))}
 const LEADS_PAGE=1000,LEADS_FETCH_MAX=20000; // same as dashboard.html
@@ -674,7 +674,7 @@ function setLeadFilter(f){leadFilter=f;leadShown=LEAD_PAGE;$id('leadList').scrol
 function leadRefId(q){const m=String(q||'').trim().match(/^(?:[a-z]+-?)?0*(\d+)$/i);return m?parseInt(m[1],10):0}
 const leadTag=l=>isWonLead(l)?'<span class="tagl won">Won</span>':isLostLead(l)?'<span class="tagl">Lost</span>':followDue(l)?'<span class="tagl due">⏰ Follow-up</span>':!leadCalls(l)?'<span class="tagl new">🆕 New</span>':isUnanswered(l)?'<span class="tagl hot">📵 No answer</span>':l.Stage?`<span class="tagl st">${esc(String(l.Stage).replace(/_/g,' '))}</span>`:'';
 // One lead row (Leads tab and Home's Prime attention). when: the right-hand time, default arrival.
-function leadRowHtml(l,when){const name=l.Name||l.Phone||'Unknown';return `<div class="lead" data-id="${esc(l.Id)}"><span class="av" style="${avStyle(name)}">${esc((String(name).trim()[0]||'?').toUpperCase())}</span><div class="info" data-act="open"><span class="r1" style="display:flex;gap:8px;align-items:center;margin-bottom:3px"><span class="nm" style="flex:1;min-width:0;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${l.Score==='Hot'?'🔥 ':''}${esc(name)}</span><span class="tm" style="font-size:12px;color:var(--muted);white-space:nowrap">${esc(when!==undefined?when:(leadArrived(l)?timeAgo(leadArrived(l)):''))}</span></span><span style="display:flex;gap:6px;align-items:center;min-width:0"><span style="flex:1;min-width:0;font-size:13.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(l.Phone||'')}${leadCalls(l)?` · 📞 ${leadCalls(l)}`:''}</span>${leadTag(l)}</span></div><div class="acts">${l.ConversationID?'<button data-act="chat" title="Open chat"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-12.6 7.4L3 20.5l1.7-5.1A8.5 8.5 0 1 1 21 11.5z"/></svg></button>':''}${l.Phone?'<button class="call" data-act="call" title="Call (logs the call in the CRM)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg></button>':''}</div></div>`}
+function leadRowHtml(l,when,x={}){const name=l.Name||l.Phone||'Unknown';return `<div class="lead" data-id="${esc(l.Id)}"><span class="av" style="${avStyle(name)}">${esc((String(name).trim()[0]||'?').toUpperCase())}</span><div class="info" data-act="open"><span class="r1" style="display:flex;gap:8px;align-items:center;margin-bottom:3px"><span class="nm" style="flex:1;min-width:0;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${l.Score==='Hot'?'🔥 ':''}${esc(name)}</span><span class="tm" style="font-size:12px;color:var(--muted);white-space:nowrap">${esc(when!==undefined?when:(leadArrived(l)?timeAgo(leadArrived(l)):''))}</span></span><span style="display:flex;gap:6px;align-items:center;min-width:0"><span style="flex:1;min-width:0;font-size:13.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(l.Phone||'')}${leadCalls(l)?` · 📞 ${leadCalls(l)}`:''}</span>${x.tag??leadTag(l)}</span>${x.below||''}</div><div class="acts">${l.ConversationID||(x.below&&l.Phone)?'<button data-act="chat" title="Open chat"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-12.6 7.4L3 20.5l1.7-5.1A8.5 8.5 0 1 1 21 11.5z"/></svg></button>':''}${l.Phone?'<button class="call" data-act="call" title="Call (logs the call in the CRM)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg></button>':''}</div></div>`}
 function renderLeads(){
  const el=$id('leadList');if(!el)return;
  let base=allLeads.length?allLeads.filter(leadVisibilityFilter()):(()=>{try{return JSON.parse(localStorage.getItem(leadsKey)||'[]')}catch{return[]}})();
@@ -905,13 +905,15 @@ async function claimIfUnowned(l,activity){
 const callKey=()=>`lv_m_call_${clientId}`;
 function startCall(l){
  if(!l)return;const tel=telOf(l);if(!tel){toast('No phone number on this lead');return}
- try{localStorage.setItem(callKey(),JSON.stringify({id:String(l.Id),start:Date.now()}))}catch{}
+ const start=Date.now();try{localStorage.setItem(callKey(),JSON.stringify({id:String(l.Id),start}))}catch{}
+ if(window.KmcPhone)KmcPhone.attempt(l,start);
  claimIfUnowned(l,'Call');
  location.href='tel:'+tel;
 }
 function pendingCall(){try{const c=JSON.parse(localStorage.getItem(callKey())||'null');if(c&&Date.now()-c.start<3*3600e3)return c;localStorage.removeItem(callKey())}catch{}return null}
 let callOutcome='',callStart=0,callLeadId='';
 function openCallSheet(id,start){
+ if(window.KmcPhone)return KmcPhone.sheet(id,start);
  const l=findLead(id);if(!l)return;callLeadId=String(id);callStart=start||0;callOutcome='';
  const mins=start?Math.max(0,Math.round((Date.now()-start)/60000)):'';
  $id('callSheet').innerHTML=`<div class="grab"></div>
@@ -947,7 +949,7 @@ async function noAnswerFollowUp(l){
  const phone=String(l.Phone||'').replace(/[^0-9]/g,'');if(!phone)return;
  const name=String(l.Name||'there').split(' ')[0];
  if(navigator.onLine===false){toast('📴 Offline — the WhatsApp follow-up needs internet and was not sent');return}
- try{await apiSend('/wa/send','POST',{phone,text:`Hi ${name}, we tried reaching you just now but couldn't connect. We'll try again soon — or feel free to call us back anytime! 😊`,inbox_id:l.InboxId||undefined});toast('💬 WhatsApp follow-up sent')}
+ try{await apiSend('/wa/send','POST',{phone,text:`Hi ${name}, we tried reaching you just now but couldn't connect. We'll try again soon — or feel free to call us back anytime! 😊`,inbox_id:l.InboxId||undefined,...(isKmc()?{lead_id:l.Id}:{})});toast('💬 WhatsApp follow-up sent')}
  catch(e){toast('WhatsApp follow-up not sent: '+e.message)}
 }
 // Back from the dialer (or the page reloaded meanwhile): ask how it went. The lead card is usually
@@ -967,8 +969,11 @@ function attnLists(){
   unans:base.filter(isUnanswered).sort((a,b)=>hot(b)-hot(a)||t(lastCall(a)?.at)-t(lastCall(b)?.at))};
 }
 function setAttnTab(k){attnTab=k;renderAttention()}
+const isKmc=()=>String(clientRecord?.custom_dashboard||'').trim().toLowerCase()==='kmc',ATTN_HTML=$id('attn').innerHTML;
 function renderAttention(){
  if(!allLeads.length)return;
+ if(isKmc()){if(window.KmcPhone)KmcPhone.render();return}
+ if(!$id('attnNew'))$id('attn').innerHTML=ATTN_HTML; // this phone's saved copy was KMC's
  const L=attnLists(),list=L[attnTab],card=$id('attn');
  card.classList.remove('hidden');
  $id('attnNew').textContent=L.new.length;$id('attnUnans').textContent=L.unans.length;
@@ -1005,7 +1010,7 @@ function stageOf(v){
 }
 // Travel accounts: the 📌 Status Board status the Worker puts on each row (board_stage*).
 const BOARD_GRP={gray:'#64748B',blue:'#0284C7',amber:'#D97706',green:'#047857',red:'#DC2626'};
-function boardOf(r){if(!r?.board_stage)return null;const c=r.board_stage==='new'?'#16A34A':(BOARD_GRP[r.board_stage_grp]||BOARD_GRP.gray),n=parseInt(c.slice(1),16);return {label:r.board_stage_label||r.board_stage,vars:`--st:${c};--st-rgb:${n>>16&255},${n>>8&255},${n&255}`}}
+function boardOf(r){if(!r?.board_stage)return null;const c=/^#[0-9a-f]{6}$/i.test(r.board_stage_color||'')?r.board_stage_color:r.board_stage==='new'?'#16A34A':(BOARD_GRP[r.board_stage_grp]||BOARD_GRP.gray),n=parseInt(c.slice(1),16);return {label:r.board_stage_label||r.board_stage,vars:`--st:${c};--st-rgb:${n>>16&255},${n>>8&255},${n&255}`}}
 function paintRecent(rows){
  const el=$('recent');
  if(!rows)return;
@@ -1040,6 +1045,7 @@ async function loadMe(){
   // Leadvyne Admin → Edit client → "Custom dashboard": this client works in its own page (same as dashboard.html).
   // KMC works in this phone app (its own pages are in More → KMC).
   {const sk={'flight-crm':'flight-crm.html','scallops':'scallops.html'}[String(c.custom_dashboard||'').trim()];if(sk&&!LV_CLASSIC){location.replace(sk);return true}}
+  if(isKmc())await loadScript('kmc-phone.js?v=1').catch(()=>{});
   try{if(myEmail)localStorage.setItem('lv_me_email',myEmail)}catch{}
   try{$('recoverBtn').classList.toggle('hidden',!seesAllLeads())}catch{}
   const mine=getTeamMembers().find(m=>sameEmail(m.email,myEmail));
