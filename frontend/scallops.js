@@ -1078,9 +1078,17 @@ async function persist(l,ch){
   const inline=sw&&(seesAll()||owner(tmp)===myEmail);
   if(inline) patch.SharedWith=sw;
   for(const k of Object.keys(patch)) if(k!=='Id'&&leadCols.size&&!leadCols.has(k)&&k!=='SharedWith') delete patch[k];
-  await ncPatch(`${NC}/api/v2/tables/${LEADS_TABLE}/records`,patch);
+  // Sharing never blocks the save: if the server can't take SharedWith right now, the enquiry is
+  // saved without it and the sharing is retried in the background.
+  let later=sw&&!inline;
+  try{ await ncPatch(`${NC}/api/v2/tables/${LEADS_TABLE}/records`,patch); }
+  catch(err){
+    if(!inline||!isShareErr(err)) throw err;
+    delete patch.SharedWith; later=true;
+    await ncPatch(`${NC}/api/v2/tables/${LEADS_TABLE}/records`,patch);
+  }
   Object.assign(l,fresh,patch); delete l._enqs; delete l._audit; delete l._cust;
-  if(sw&&!inline) shareWithTeam(l,shareTo).catch(()=>{});
+  if(later) shareWithTeam(l,shareTo).catch(()=>{});
   _lastSig=sigOf(leads); saveSnapSoon();
   return untouched?active(l):findEnq(l,cur.id);
 }
@@ -1092,13 +1100,16 @@ function sharedPatch(l,emails,own=owner(l)){
   const add=[...new Set(emails.map(e=>String(e).toLowerCase()))].filter(e=>e&&e!==own&&!have.includes(e));
   return add.length?','+[...have,...add].join(',')+',':'';
 }
-async function shareWithTeam(l,emails){
+// The server's "Sharing isn't available yet" (HTTP 503) — the SharedWith check failed for a moment.
+function isShareErr(err){ return err?.status===503||/sharing isn.t available/i.test(String(err?.message||'')); }
+async function shareWithTeam(l,emails,tries=0){
   const own=owner(l), have=sharedWith(l);
   const add=[...new Set(emails.map(e=>String(e).toLowerCase()))].filter(e=>e&&e!==own&&!have.includes(e));
   if(!add.length) return;
   if(!seesAll()&&own!==myEmail) return;
   const val=','+[...have,...add].join(',')+',';
-  try{ await ncPatch(`${NC}/api/v2/tables/${LEADS_TABLE}/records`,{Id:Number(l.Id),SharedWith:val}); l.SharedWith=val; }catch(e){ console.warn('share',e.message); }
+  try{ await ncPatch(`${NC}/api/v2/tables/${LEADS_TABLE}/records`,{Id:Number(l.Id),SharedWith:val}); l.SharedWith=val; }
+  catch(e){ console.warn('share',e.message); if(isShareErr(e)&&tries<4) setTimeout(()=>shareWithTeam(l,emails,tries+1).catch(()=>{}),[20,60,180,600][tries]*1000); }
 }
 // The active enquiry → the dashboard's own travel columns, so the full dashboard and its reports agree.
 function mirrorPatch(l,arr,at,by){
@@ -1140,8 +1151,11 @@ async function createLead(c,cust,e0,share,own=myEmail){
     ScCustomer:JSON.stringify(cust),ScEnquiries:JSON.stringify([e]),ScAudit:JSON.stringify([{at,by:myEmail,act:'create',detail:`Customer added — ${typeLabel(e)}${(own||myEmail)!==myEmail?` · telecaller ${staffName(own)}`:''}`}]),...mirrorPatch(tmp,[e],at,myEmail)};
   const sw=sharedPatch({SharedWith:''},[...share,e.qAssignee].filter(Boolean),own||myEmail); if(sw) body.SharedWith=sw;
   for(const k of Object.keys(body)) if(leadCols.size&&!leadCols.has(k)&&!['ClientId','Name','Phone','Stage','Owner','Date','SharedWith'].includes(k)) delete body[k];
-  const created=await ncPost(`${NC}/api/v2/tables/${LEADS_TABLE}/records`,body);
+  let created;
+  try{ created=await ncPost(`${NC}/api/v2/tables/${LEADS_TABLE}/records`,body); }
+  catch(err){ if(!body.SharedWith||!(isShareErr(err)||/SharedWith/i.test(String(err.message||'')))) throw err; delete body.SharedWith; created=await ncPost(`${NC}/api/v2/tables/${LEADS_TABLE}/records`,body); }
   const l={...body,Id:created.Id};
+  if(sw&&!body.SharedWith) shareWithTeam(l,[...share,e.qAssignee].filter(Boolean)).catch(()=>{});
   leads.unshift(l);
   if(e.followUp) syncServerFollowup(l,e).then(()=>{ if(e.fuId) ncPatch(`${NC}/api/v2/tables/${LEADS_TABLE}/records`,{Id:l.Id,ScEnquiries:JSON.stringify([e])}).then(()=>{ l.ScEnquiries=JSON.stringify([e]); delete l._enqs; }).catch(()=>{}); }).catch(()=>{});
   _lastSig=sigOf(leads); saveSnapSoon();
