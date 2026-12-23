@@ -71,6 +71,7 @@ import {TRIP_REQUEST_COLUMNS,TRIP_CLOSED,TRIP_SOURCE_BOT,tripRequestFields,tripR
 import {LT_MENU_VALUE_PREFIX,LT_PORTAL_SOURCES,LT_PORTAL_PREFIX,LT_ENQUIRE_PREFIX,ltPortalRows,ltMenuDefaults,ltMenuNormalize,ltMenuValidate,ltMenuVisibleItems,ltMenuSections,ltMenuMatch,ltMenuRowTitle,ltMenuIsMenuRequest,ltMenuIsGreeting,ltMenuGreetingText,ltMenuDateRows,ltMenuRouteRows,ltMenuPaxButtons,ltMenuParsePax,ltCheckoutCommand,ltFlightDetailsText,ltBookingFormText,ltBookingFormMissing,ltParseBookingForm,ltPassengerPassportLine,ltCheckoutUrl,ltVisaContextLine,ltVisaAsk,ltVisaMatchRows,LT_VISA_KINDS,ltVisaKindAsk,LT_MENU_MAX_ROWS} from './live-travel-wa-menu.js';
 import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyContextLines,taResortLeadCategory,taPropertyFolderId,TA_PROPERTY_FOLDER_SEND_EXPLICIT,TA_PROPERTY_FOLDER_SEND_VOLUNTEERED,taPropertiesSorted} from './ta-properties.js';
 import {leadDocsParse,leadDocsSend} from './lead-docs.js';
+import {leadEmailParse,leadEmailRun,leadEmailSniff,leadEmailKeyValid,leadEmailFileName,LEAD_EMAIL_FILE_MAX,LEAD_EMAIL_TYPES} from './lead-email.js';
 import {TA_PKG_PREFIX,TA_PKG_PDF_PREFIX,TA_PKG_ENQUIRE_PREFIX,taFindPackageInText,taPackagesForLocation,taPackageHasMedia,taPackageMediaItems,taMoney,taPackagePrice,taPackageFollowUp,taMatchItinerary,taPackageItineraryText,taBuildItineraryPdf,taFetchItineraryAssets,taItineraryPdfName,taPrepareImage,TA_PKG_REGIONS,TA_PKG_REGION_PREFIX,taPackageRegion,taPackageRegionCounts,taRegionInText,taPackagesNamedInText,taPackageListRows,taPackagesByKeyword,taPackageKeywords,taPackageBookingUrl,taPackageBookingCta} from './travel-itinerary.js';
 import {travelStaleProcessClient,travelAutoFollowupOn} from './travel-status-auto.js';
 import {fuaOn,fuaConfig,fuaProcessClient,fuaOnCustomerMessage,FUA_FIELDS} from './travel-followup-auto.js';
@@ -7344,11 +7345,14 @@ async function handleReportsWhatsapp(request, env){
 // Shared by handleEmailTest and the campaign send-one route below — the only difference between
 // a test send and a campaign send is the subject/html, so this is the one place that talks to
 // Resend on a client's own account.
-async function sendClientResendEmail(c, {to, subject, html, attachments}){
+async function sendClientResendEmail(c, {to, subject, html, attachments, cc, text, replyTo}){
   if(!c?.resend_api_key) return {ok:false, error:'Connect Resend first.'};
   if(!c?.resend_from_email) return {ok:false, error:'Set a from-email first.'};
   const from=`${c.resend_from_name||c.client_name||'Bulk Marketing'} <${c.resend_from_email}>`;
-  const body={from, to:[to], subject, html};
+  const body={from, to:Array.isArray(to)?to:[to], subject, html};
+  if(Array.isArray(cc)&&cc.length) body.cc=cc;
+  if(text) body.text=text;
+  if(replyTo) body.reply_to=replyTo;
   // attachments: [{filename, content}] — content is a base64 string, Resend's own expected shape.
   if(Array.isArray(attachments)&&attachments.length) body.attachments=attachments;
   const r=await fetch('https://api.resend.com/emails', {
@@ -30394,6 +30398,100 @@ async function handleLeadDocsSend(request,env){
     sendWhatsApp:(lead,msg)=>leadDocsWhatsApp(env,c,payload,lead,msg),
   });
   return json(out.body,out.status);
+}
+/* ── ✉️ Email with the enquiry's documents (Scallops) — lead-email.js ──
+   POST /lead-docs/email {mode:'check'|'send'|'eml', lead_id, items, to, cc, subject, message}
+     check → each attachment read from storage: its name, type, size, or why it can't go
+     send  → sent from the CRM by the client's email account (Resend), replies to the Scallops sender address
+     eml   → an Outlook / Apple Mail draft (.eml) with the files attached, to send from the user's own mailbox
+   POST /lead-docs/enq-upload (multipart: file, lead_id) — a document attached to an enquiry
+   POST /lead-docs/enq-remove {key}          GET /lead-docs/enq-file?key= — signed-in staff only */
+async function leadEmailWho(request,env){
+  const payload=await requireSession(request,env);
+  if(!payload)return {res:json({error:'Invalid or expired session'},401)};
+  const c=await getClientById(env,payload.cid).catch(()=>null);
+  if(!c)return {res:json({error:'Client not found'},404)};
+  const me=String(payload.email||'').trim().toLowerCase();
+  let perms={}; try{ perms=JSON.parse(c.team_permissions||'{}')||{}; }catch(e){}
+  const readOnly=!!(me&&me!==String(c.authentik_email||'').trim().toLowerCase()&&perms[me]?.leads==='read');
+  return {payload,c,me,readOnly};
+}
+// Who may see this lead's documents: the same channel rules as sending in Chats, without claiming the lead.
+async function leadEmailCanSee(env,c,payload,lead){
+  if(!payload?.email)return '';
+  const acc=chatsV2Access(c,payload.email,await chatsV2HiddenInboxes(env,payload.cid,payload.email,{fullAccess:seesAllChannelLeads(c,payload.email)}));
+  if(!acc.staff&&!acc.categories&&!acc.hidden.length&&!acc.readInboxes?.length)return '';
+  return chatSendRefusal(acc,lead)||'';
+}
+async function handleLeadEmail(request,env){
+  const w=await leadEmailWho(request,env); if(w.res)return w.res;
+  const req=leadEmailParse(await request.json().catch(()=>({})));
+  if(req.error)return json({error:req.error},400);
+  if(req.mode!=='check'&&w.readOnly)return json({error:'You have read-only access to leads.'},403);
+  const {c,payload}=w, cid=Number(payload.cid);
+  let cfg={}; try{ cfg=JSON.parse(c.scallops_config||'{}')||{}; }catch(e){}
+  const out=await leadEmailRun(c,cid,req,{
+    loadLead:async id=>{ const r=await ncFetch(env,`api/v2/tables/${DEFAULT_LEADS_TABLE}/records/${Number(id)}`); const l=r.ok?await r.json().catch(()=>null):null; return l&&String(l.ClientId)===String(cid)?l:null; },
+    checkAccess:async lead=>{
+      if(req.mode==='check')return leadEmailCanSee(env,c,payload,lead);
+      const a=await chatSendCheckAndClaim(env,c,payload,{leadId:lead.Id}); return a.ok?'':(a.error||'You cannot email this customer.'); },
+    getFile:async key=>{
+      if(!env.ECOM_CATEGORY_MEDIA)return null;
+      const obj=await env.ECOM_CATEGORY_MEDIA.get(key).catch(()=>null);
+      if(!obj||obj.size>LEAD_EMAIL_FILE_MAX)return obj?{bytes:new Uint8Array(LEAD_EMAIL_FILE_MAX+1),name:''}:null;
+      return {bytes:new Uint8Array(await obj.arrayBuffer()),name:String(obj.customMetadata?.name||'')};
+    },
+    loadResources:async()=>Array.isArray(cfg.resources)?cfg.resources:[],
+    fetchPdf:u=>leadDocsFetchPdf(u,env),
+    loadPackage:id=>String(id).startsWith('c:')?Promise.resolve(scCataloguePackages(c).find(p=>p.id===String(id))||null):taChatPackage(env,c,cid,id).catch(()=>null),
+    buildQuotePdf:async(pkg,opts)=>{
+      const itin=taMatchItinerary(pkg,await taReadRecords(env,c,cid,'itineraries'));
+      const assets=await taFetchItineraryAssets(pkg,itin,{logoUrl:String(itin?.logo_url||bcLogoForPdf(await bcForClient(env,c),c)||'').trim()});
+      return taBuildItineraryPdf(pkg,itin,{agencyName:c.quote_header_title||c.client_name||'',agencyPhone:c.support_phone||c.phone||'',accent:c.quote_accent_color||'',assets,...opts});
+    },
+    sendEmail:msg=>sendClientResendEmail(c,{...msg,replyTo:String(cfg.senderEmail||'').trim()||undefined})
+      .then(r=>r.ok||!/^(Connect Resend|Set a from-email)/.test(r.error||'')?r:{...r,error:r.error+' (Full dashboard → Settings → Integrations → Resend)'}),
+  });
+  if(out.eml!==undefined)return new Response(out.eml,{headers:{'Content-Type':'message/rfc822',
+    'Content-Disposition':`attachment; filename="${out.filename}"`}});
+  return json(out.body,out.status);
+}
+async function handleLeadEnqUpload(request,env){
+  if(!env.ECOM_CATEGORY_MEDIA)return json({error:'File storage is not set up on this server.'},503);
+  const w=await leadEmailWho(request,env); if(w.res)return w.res;
+  if(w.readOnly)return json({error:'You have read-only access to leads.'},403);
+  const form=await request.formData().catch(()=>null);
+  const file=form?.get('file');
+  if(!file||typeof file==='string')return json({error:'Choose a file.'},400);
+  const name=String(file.name||'Document').replace(/[\r\n]+/g,' ').trim().slice(0,120)||'Document';
+  if(file.size>LEAD_EMAIL_FILE_MAX)return json({error:`"${name}" is larger than ${LEAD_EMAIL_FILE_MAX/1024/1024} MB.`},400);
+  const bytes=new Uint8Array(await file.arrayBuffer());
+  const type=leadEmailSniff(bytes,name);
+  if(!type)return json({error:`"${name}" is not a PDF, JPG, PNG or DOCX file.`},400);
+  const leadId=Number(form.get('lead_id'))||0;
+  const rand=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+  const key=`scdocs/${Number(w.payload.cid)}/e/${rand}.${type}`;
+  const fname=leadEmailFileName(name,type);
+  await env.ECOM_CATEGORY_MEDIA.put(key,bytes,{httpMetadata:{contentType:LEAD_EMAIL_TYPES[type].mime},customMetadata:{name:fname,client_id:String(w.payload.cid),lead_id:String(leadId),by:w.me}});
+  return json({ok:true,file:{key,name:fname,size:bytes.length,type}});
+}
+async function handleLeadEnqRemove(request,env){
+  const w=await leadEmailWho(request,env); if(w.res)return w.res;
+  if(w.readOnly)return json({error:'You have read-only access to leads.'},403);
+  const {key}=await request.json().catch(()=>({}));
+  if(!leadEmailKeyValid(key,w.payload.cid))return json({error:'Not found'},404);
+  if(env.ECOM_CATEGORY_MEDIA) await env.ECOM_CATEGORY_MEDIA.delete(String(key)).catch(()=>{});
+  return json({ok:true});
+}
+async function handleLeadEnqFile(request,env){
+  const w=await leadEmailWho(request,env); if(w.res)return w.res;
+  const key=new URL(request.url).searchParams.get('key')||'';
+  if(!leadEmailKeyValid(key,w.payload.cid)||!env.ECOM_CATEGORY_MEDIA)return json({error:'Not found'},404);
+  const obj=await env.ECOM_CATEGORY_MEDIA.get(key).catch(()=>null);
+  if(!obj)return json({error:'This file was deleted from storage.'},404);
+  const type=/\.(\w+)$/.exec(key)[1], name=String(obj.customMetadata?.name||'document').replace(/[^\w .()-]+/g,'').trim()||'document';
+  return new Response(obj.body,{headers:{'Content-Type':LEAD_EMAIL_TYPES[type].mime,'Content-Disposition':`inline; filename="${name}"`,
+    'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
 }
 // ── Chats → ✨ AI Itinerary (Hospitality accounts) ──
 // Pick a property (and optionally a room) in a chat, fill in the guest profile and stay dates, the
@@ -60195,6 +60293,10 @@ export default {
       else if(url.pathname==='/lead-docs/remove' && request.method==='POST'){ res=await handleLeadDocsRemove(request,env); }
       else if(url.pathname==='/lead-docs/update' && request.method==='POST'){ res=await handleLeadDocsUpdate(request,env); }
       else if(url.pathname==='/lead-docs/ta-clear' && request.method==='POST'){ res=await handleLeadDocsTaClear(request,env); }
+      else if(url.pathname==='/lead-docs/email' && request.method==='POST'){ res=await handleLeadEmail(request,env); }
+      else if(url.pathname==='/lead-docs/enq-upload' && request.method==='POST'){ res=await handleLeadEnqUpload(request,env); }
+      else if(url.pathname==='/lead-docs/enq-remove' && request.method==='POST'){ res=await handleLeadEnqRemove(request,env); }
+      else if(url.pathname==='/lead-docs/enq-file' && request.method==='GET'){ res=await handleLeadEnqFile(request,env); }
       else if(url.pathname==='/hospitality/chat-properties' && request.method==='GET'){ res=await handleHospitalityChatProperties(request,env); }
       else if(url.pathname==='/hospitality/chat-property-photos' && request.method==='GET'){ res=await handleHospitalityChatPropertyPhotos(request,env); }
       else if(url.pathname==='/hospitality/ai-itinerary' && request.method==='POST'){ res=await handleHospitalityAiItinerary(request,env); }

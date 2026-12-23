@@ -36,12 +36,14 @@ const LEADS = () => [
 ];
 const COLS = ['Id', 'Name', 'Phone', 'Owner', 'SharedWith', 'InboxId', 'Date', 'Stage', 'Destination', 'CreatedVia', 'ScEnquiries', 'ScCustomer', 'ScAudit', 'UpdatedAt', 'ServiceCategory'];
 
-async function boot(page, { me = OWNER, clientExtra = {}, hash = '', docsReply = { json: {} }, shareDown = false } = {}) {
+async function boot(page, { me = OWNER, clientExtra = {}, hash = '', docsReply = { json: {} }, shareDown = false, leadsPatch = null, missingOnSend = false } = {}) {
   const calls = [];
   const leads = LEADS();
+  if (leadsPatch) leadsPatch(leads);
   const cols = new Set(COLS);
   const clientState = client(clientExtra);
   const taState = { packages: 2, itineraries: 0 };
+  const emailState = { n: 0, missingOnSend };
   await page.addInitScript(({ me }) => { localStorage.setItem('lv_session', 't'); localStorage.setItem('lv_me_email', me); }, { me });
   await page.route('**/*', async (route) => {
     const req = route.request(); const url = req.url(); const m = req.method();
@@ -49,13 +51,25 @@ async function boot(page, { me = OWNER, clientExtra = {}, hash = '', docsReply =
     if (!url.startsWith(WORKER)) return route.abort();
     const p = url.slice(WORKER.length);
     let body = null; try { body = req.postData() ? JSON.parse(req.postData()) : null; } catch (e) { body = null; }
-    calls.push({ m, p, body, raw: p.startsWith('/lead-docs/send') ? req.postDataBuffer()?.toString('latin1') : undefined });
+    calls.push({ m, p, body, raw: p.startsWith('/lead-docs/send') || p.startsWith('/lead-docs/enq-upload') ? req.postDataBuffer()?.toString('latin1') : undefined });
     if (p === '/lead-docs/packages') return route.fulfill({ json: { ta: taState, packages: [
       ...(JSON.parse(clientState.scallops_config).resources || []).filter(r => r.kind === 'package').map(r => ({ id: 'c:' + r.id, name: r.name, nights: r.nights || 0, price: r.price || 0, destination: r.dest || '', currency: 'INR', brochure: true, pdf_url: r.url, cat: true })),
       { id: '7', name: 'Agatti Island 3N', nights: 3, price: 24000, currency: 'INR', brochure: true },
       { id: '8', name: 'Bangaram Escape 4N', nights: 4, price: 0, currency: 'INR', brochure: false }],
       email: { ready: true, from: 'sales@scallops.example' } } });
     if (p === '/lead-docs/send') return route.fulfill(docsReply);
+    if (p === '/lead-docs/email') {
+      const items = (body.items || []).map(it => it.t === 'file' && /0{32}/.test(it.key) ? { kind: 'file', name: it.name, ok: false, error: 'This file was deleted from storage.' }
+        : { kind: it.t, ok: true, size: 120000, type: 'pdf', name: it.t === 'file' ? it.name : it.t === 'pkg' ? 'Agatti-Island-3N-Brochure.pdf' : it.t === 'quote' ? `Quotation-${it.quote.ref}.pdf` : 'Rate-Sheet.pdf' });
+      if (body.mode === 'check') return route.fulfill({ json: { ok: true, items, total: 0 } });
+      if (emailState.missingOnSend) return route.fulfill({ status: 409, json: { error: `"${items[0].name}" — This file was deleted from storage. Remove it and try again.`, items: items.map((x, i) => i === 0 ? { ...x, ok: false, error: 'This file was deleted from storage.' } : x) } });
+      if (body.mode === 'eml') return route.fulfill({ status: 200, headers: { 'Content-Type': 'message/rfc822', 'Content-Disposition': 'attachment; filename="Your-trip.eml"' }, body: 'X-Unsent: 1\r\nTo: ' + body.to + '\r\n\r\nhi' });
+      return route.fulfill({ json: { ok: true, to: [body.to], cc: body.cc ? [body.cc] : [], files: items.map(x => x.name), total: items.length * 120000 } });
+    }
+    if (p === '/lead-docs/enq-upload') { emailState.n++; const name = (/filename="([^"]+)"/.exec(calls[calls.length - 1].raw || '') || [])[1] || 'doc.pdf';
+      return route.fulfill({ json: { ok: true, file: { key: `scdocs/9/e/${String(emailState.n).repeat(32)}.pdf`, name, size: 52000, type: 'pdf' } } }); }
+    if (p === '/lead-docs/enq-remove') return route.fulfill({ json: { ok: true } });
+    if (p.startsWith('/lead-docs/enq-file')) return route.fulfill({ status: 200, headers: { 'Content-Type': 'application/pdf' }, body: '%PDF-1.4' });
     if (p === '/lead-docs/upload') { const raw = req.postDataBuffer()?.toString('latin1') || ''; const f = k => (new RegExp('name="' + k + '"\r\n\r\n([^\r]*)').exec(raw) || [])[1] || '';
       const n = (JSON.parse(clientState.scallops_config).resources || []).length + 1;
       const item = { id: 'u' + n, kind: f('kind') || 'package', name: f('name'), url: WORKER + '/lead-docs/file/scdocs/9/' + String(n).repeat(32).slice(0, 32) + '.pdf', file: true, size: 204800, by: me, at: now,
@@ -617,6 +631,103 @@ test('telecaller: a quotation still reaches the Quotation Team when the server r
   expect(calls.some(c => (c.m === 'PATCH' || c.m === 'POST') && c.body && 'SharedWith' in c.body)).toBe(true);   // tried, refused
   const e = enqOf(leads.find(l => l.Id === 99))[0];
   expect(e).toMatchObject({ kind: 'quotation', status: 'pending', qAssignee: QT });
+});
+
+// Lead 25's quotation with what an enquiry gathers over time: two attached documents (one since deleted
+// from storage), a package, a quotation amount and a catalogue rate sheet sent before.
+const withDocs = leads => { const l = leads.find(x => x.Id === 25); const e = JSON.parse(l.ScEnquiries)[0];
+  Object.assign(e, { pkgId: '7', qAmount: 48000, qRef: 'Q-77', status: 'in_progress', qAssignee: QT,
+    files: [{ key: 'scdocs/9/e/' + 'a'.repeat(32) + '.pdf', name: 'ID-proof.pdf', size: 120000, type: 'pdf', at: now, by: TC },
+      { key: 'scdocs/9/e/' + '0'.repeat(32) + '.pdf', name: 'Old-ticket.pdf', size: 90000, type: 'pdf', at: now, by: TC }],
+    docsSent: [{ at: now, by: TC, docs: ['rates'], files: ['Rate-Sheet.pdf'], via: ['Email'], res: ['u1'] }] });
+  l.ScEnquiries = JSON.stringify([e]); };
+const RATES = { scallops_config: JSON.stringify({ roles: { [TC]: 'tc', [QT]: 'qt' }, senderEmail: 'hello@thescallops.com',
+  resources: [{ id: 'u1', kind: 'rates', name: 'Rate Sheet', url: WORKER + '/lead-docs/file/scdocs/9/' + '1'.repeat(32) + '.pdf', file: true }] }) };
+async function openEmailFor(page) {
+  await page.click('#qBody tr:has-text("Anita Sharma") .view-btn');
+  await page.click('#qDetail [data-act="email"]');
+  await expect(page.locator('#emBody .ematt')).toHaveCount(5);
+  await expect(page.locator('#emBody')).not.toContainText('checking…');
+}
+
+test('✉️ Email: the enquiry\'s documents are attached automatically, reviewed and sent from the CRM', async ({ page }) => {
+  const { calls, leads } = await boot(page, { me: QT, leadsPatch: withDocs, clientExtra: RATES });
+  await openEmailFor(page);
+  await expect(page.locator('#emTo')).toHaveValue('anita@example.com');
+  const row = t => page.locator('#emBody .ematt', { hasText: t });
+  await expect(row('ID-proof.pdf')).toContainText('117 KB');
+  await expect(row('Old-ticket.pdf')).toContainText('deleted from storage');          // missing: flagged, unticked, can't be ticked
+  await expect(row('Old-ticket.pdf').locator('input')).not.toBeChecked();
+  await expect(row('Old-ticket.pdf').locator('input')).toBeDisabled();
+  await expect(row('Agatti-Island-3N-Brochure.pdf')).toContainText('Package brochure');
+  await expect(row('Quotation-Q-77.pdf')).toContainText('₹48,000');
+  await expect(row('Rate-Sheet.pdf')).toContainText('Sent before');
+  await expect(page.locator('#emMeter')).toContainText('469 KB of 25 MB');
+  await row('Rate-Sheet.pdf').locator('input').uncheck();                               // the user decides what goes
+  await page.fill('#emCc', 'boss@example.com');
+  await expect(page.locator('#emSend')).toContainText('3 files');
+  await page.click('#emSend');
+  await expect(page.locator('#emBody')).toContainText('Sent from the CRM to anita@example.com (cc boss@example.com)');
+  await expect(page.locator('#emBody')).toContainText('Recorded on the enquiry');
+  const sent = calls.find(c => c.p === '/lead-docs/email' && c.body.mode === 'send').body;
+  expect(sent.items.map(x => x.t)).toEqual(['file', 'pkg', 'quote']);
+  expect(sent.items[0].key).toContain('a'.repeat(32));
+  expect(sent.items[2].quote).toMatchObject({ amount: 48000, ref: 'Q-77', islands: 'Agatti' });
+  expect(sent).toMatchObject({ to: 'anita@example.com', cc: 'boss@example.com', subject: expect.stringContaining('#SCQ1025') });
+  const l = leads.find(x => x.Id === 25), e = JSON.parse(l.ScEnquiries)[0];
+  expect(e.emailsSent[0]).toMatchObject({ via: 'crm', to: ['anita@example.com'], files: ['ID-proof.pdf', 'Agatti-Island-3N-Brochure.pdf', 'Quotation-Q-77.pdf'] });
+  expect(l.ScAudit).toContain('Email sent from the CRM to anita@example.com');
+  await page.click('#emFoot [data-close]');
+  await expect(page.locator('#qDetail')).toContainText('Sent to anita@example.com · 3 attachments');
+});
+
+test('✉️ Email: Open in Outlook downloads a draft with the files attached, recorded on the enquiry', async ({ page }) => {
+  const { calls, leads } = await boot(page, { me: QT, leadsPatch: withDocs, clientExtra: RATES });
+  await openEmailFor(page);
+  const dl = page.waitForEvent('download');
+  await page.click('#emOutlook');
+  expect((await dl).suggestedFilename()).toBe('Your-Lakshadweep-enquiry-SCQ1025-Scallops-Holidays.eml');
+  await expect(page.locator('#emBody')).toContainText('Outlook draft downloaded');
+  expect(calls.find(c => c.p === '/lead-docs/email' && c.body.mode === 'eml').body.items).toHaveLength(4);
+  const e = JSON.parse(leads.find(x => x.Id === 25).ScEnquiries)[0];
+  expect(e.emailsSent[0]).toMatchObject({ via: 'outlook', files: expect.arrayContaining(['ID-proof.pdf', 'Rate-Sheet.pdf']) });
+  expect(leads.find(x => x.Id === 25).ScAudit).toContain('Outlook draft created for anita@example.com');
+});
+
+test('✉️ Email: a file deleted after the review stops the send and is flagged', async ({ page }) => {
+  const { leads } = await boot(page, { me: QT, leadsPatch: withDocs, clientExtra: RATES, missingOnSend: true });
+  await openEmailFor(page);
+  await page.click('#emSend');
+  await expect(page.locator('.toast, #toast').first()).toContainText('Not sent');
+  await expect(page.locator('#emBody .ematt', { hasText: 'ID-proof.pdf' }).locator('input')).not.toBeChecked();
+  expect(JSON.parse(leads.find(x => x.Id === 25).ScEnquiries)[0].emailsSent).toBeUndefined();
+});
+
+test('📎 Documents: attach files to an enquiry, add more from the email composer, remove one', async ({ page }) => {
+  const { calls, leads } = await boot(page, { me: QT });
+  await page.click('#qBody tr:has-text("Anita Sharma") .view-btn');
+  await page.setInputFiles('#enqFileIn', [{ name: 'Passport.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 a') },
+    { name: 'virus.exe', mimeType: 'application/octet-stream', buffer: Buffer.from('MZ') }]);
+  await expect(page.locator('#qDetail .enqfile')).toHaveCount(1);
+  await expect(page.locator('#qDetail .enqfile')).toContainText('Passport.pdf');
+  expect(calls.filter(c => c.p === '/lead-docs/enq-upload')).toHaveLength(1);           // the .exe never left the browser
+  const enq = () => JSON.parse(leads.find(x => x.Id === 25).ScEnquiries)[0];
+  expect(enq().files).toMatchObject([{ name: 'Passport.pdf', type: 'pdf', by: QT }]);
+  // The composer picks it up, and a file added there is kept on the enquiry too.
+  await page.click('#qDetail [data-act="email"]');
+  await expect(page.locator('#emBody .ematt', { hasText: 'Passport.pdf' })).toContainText('117 KB');
+  await page.setInputFiles('#emFiles', [{ name: 'Ferry-ticket.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 b') }]);
+  await expect(page.locator('#emBody .ematt', { hasText: 'Ferry-ticket.pdf' })).toContainText('Added now');
+  expect(enq().files.map(f => f.name)).toEqual(['Passport.pdf', 'Ferry-ticket.pdf']);
+  await page.click('#emFoot [data-close]');
+  await expect(page.locator('#qDetail .enqfile')).toHaveCount(2);                        // the details show it too
+  page.once('dialog', d => d.accept());
+  await page.locator('#qDetail .enqfile', { hasText: 'Passport.pdf' }).locator('[data-act="fileremove"]').click();
+  await expect(page.locator('#qDetail .enqfile')).toHaveCount(1);
+  await expect(page.locator('#qDetail .enqfile')).toContainText('Ferry-ticket.pdf');
+  expect(enq().files.map(f => f.name)).toEqual(['Ferry-ticket.pdf']);
+  await expect.poll(() => calls.some(c => c.p === '/lead-docs/enq-remove' && c.body.key.includes('1'.repeat(32)))).toBe(true);
+  expect(leads.find(x => x.Id === 25).ScAudit).toContain('Document removed — Passport.pdf');
 });
 
 test('Package Catalogue: package PDFs act as packages — several uploaded at once, edited, picked and sent', async ({ page }) => {
