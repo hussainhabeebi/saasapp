@@ -1,4 +1,4 @@
-import {onceForKey} from './isolate-once.js';
+import {onceForKey, schemaMarked} from './isolate-once.js';
 // ── Inbox Pro ────────────────────────────────────────────────────────────────────────────────────
 // Per-client add-on that makes Leadvyne the main WhatsApp inbox. Off by default; nothing here runs
 // for an account until Settings → Inbox Pro is switched on, and switching it off restores the old
@@ -171,7 +171,7 @@ const SCHEMA=[
 const ready=new WeakMap();
 export function ipEnsure(env){
   if(!env?.DB) return Promise.resolve(false);
-  const p=onceForKey(ready, env.DB, ()=>(async()=>{ for(const s of SCHEMA) await env.DB.prepare(s).run(); await migrateConvs(env); return true; })().catch(e=>{ ready.delete(env.DB); console.error('[inbox-pro] schema', e?.message||e); return false; }));
+  const p=onceForKey(ready, env.DB, ()=>schemaMarked(env.DB, 'inbox-pro', SCHEMA, async()=>{ for(const s of SCHEMA) await env.DB.prepare(s).run(); await migrateConvs(env); return true; }).catch(e=>{ ready.delete(env.DB); console.error('[inbox-pro] schema', e?.message||e); return false; }));
   return p;
 }
 // First release kept one direct conversation per customer phone; conversations are now per
@@ -186,7 +186,7 @@ async function migrateConvs(env){
     env.DB.prepare(`INSERT OR IGNORE INTO ip_convs_v2 (id, client_id, inbox_id, phone, name, last_in_wamid, last_in_at, created_at) SELECT id, client_id, '', phone, name, last_in_wamid, last_in_at, created_at FROM ip_convs`),
     env.DB.prepare(`DROP TABLE ip_convs`),
     env.DB.prepare(`ALTER TABLE ip_convs_v2 RENAME TO ip_convs`),
-  ]).catch(e=>console.error('[inbox-pro] migrate convs', e?.message||e));
+  ]);
 }
 async function kvGet(env, k){ const r=await env.DB.prepare('SELECT v, at FROM ip_kv WHERE k=?').bind(k).first().catch(()=>null); return r||null; }
 async function kvSet(env, k, v){ await env.DB.prepare('INSERT INTO ip_kv (k, v, at) VALUES (?1,?2,?3) ON CONFLICT(k) DO UPDATE SET v=?2, at=?3').bind(k, String(v), Date.now()).run(); }
@@ -878,8 +878,9 @@ export async function ipProcessWebhook(env, deps, body, raw, sig, origin, ctx){
         continue;
       }
       const seen=JSON.stringify({at:Date.now(), signed:body.__ip_signed!==false});
-      await kvSet(env, `hook:${c.Id}`, seen).catch(()=>{});
-      await kvSet(env, `hook:${c.Id}:${inbox}`, seen).catch(()=>{});
+      // Bookkeeping: runs beside the message, never in front of it.
+      const noted=Promise.all([kvSet(env, `hook:${c.Id}`, seen), kvSet(env, `hook:${c.Id}:${inbox}`, seen)]).catch(()=>{});
+      if(ctx?.waitUntil) ctx.waitUntil(noted); else await noted;
       // Meta is delivering here, so a number set up by hand (or still "pending") is connected.
       if(ch.status!=='on'){
         await saveChannel(env, c.Id, inbox, {status:'on', error:'', updated_at:nowIso()});
@@ -948,14 +949,14 @@ async function ipInbound(env, deps, c, m, contacts, origin, ctx, inbox=''){
   const at=(Number(m.timestamp)||Math.floor(Date.now()/1000))*1000;
   const msgId=await msgInsert(env, {client_id:cid, conv_id:conv.conv_id, dir:'in', wamid:m.id, kind:media?media.type:m.type, content:text, media, status:'', at});
   if(!msgId) return; // Meta redelivered a message we already have
-  await env.DB.prepare('UPDATE ip_convs SET last_in_wamid=?, last_in_at=? WHERE id=?').bind(m.id, Date.now(), conv.id).run().catch(()=>{});
-  await mirrorLater(env, cid, msgId);
-  await env.DB.prepare('INSERT OR IGNORE INTO ip_timing (msg_id, received_ms) VALUES (?,?)').bind(msgId, Number(m.__received)||Date.now()).run().catch(()=>{});
   // A text shows in the CRM chat now: nothing slow (client lookups, the bot's turn) runs before it.
   if(m.type==='text'&&text&&deps.earlyInbound){
     const early=Promise.resolve().then(()=>deps.earlyInbound(env, c, {convId:conv.conv_id, phone, text, inboxId:conv.inbox_id||''})).catch(e=>console.error('[inbox-pro] early', e?.message||e));
     if(ctx?.waitUntil) ctx.waitUntil(early); else await early;
   }
+  await env.DB.prepare('UPDATE ip_convs SET last_in_wamid=?, last_in_at=? WHERE id=?').bind(m.id, Date.now(), conv.id).run().catch(()=>{});
+  await mirrorLater(env, cid, msgId);
+  await env.DB.prepare('INSERT OR IGNORE INTO ip_timing (msg_id, received_ms) VALUES (?,?)').bind(msgId, Number(m.__received)||Date.now()).run().catch(()=>{});
   const mediaUrl=media?await ipMediaUrl(env, origin, cid, media.id, conv.inbox_id):'';
   // Meta keeps a customer's photo / file only for a while: copy it to storage now, so it opens in
   // the CRM later too (not only if someone happened to open it in time).

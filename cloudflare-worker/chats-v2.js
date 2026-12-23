@@ -1,4 +1,4 @@
-import {onceForKey} from './isolate-once.js';
+import {onceForKey, schemaMarked} from './isolate-once.js';
 import {tmChannelPerms,tmApplyChannelPerms,tmInboxesAt} from './team-admin.js';
 import {waExplain,waStatusErrorText} from './wa-errors.js';
 // ── Chats v2 ─────────────────────────────────────────────────────────────────────────────────────
@@ -163,7 +163,7 @@ const schemaReady=new WeakMap();
 // be created, in which case callers keep the v1 behaviour.
 export async function chatsV2Ready(env){
   if(!env?.DB) return false;
-  const p=onceForKey(schemaReady, env.DB, ()=>(async()=>{
+  const p=onceForKey(schemaReady, env.DB, ()=>schemaMarked(env.DB, 'chats-v2', [...CHATS_V2_SCHEMA, ...CHATS_V2_MESSAGE_COLUMNS, ...CHATS_V2_CONV_COLUMNS, ...CHATS_V2_COLUMN_INDEXES], async()=>{
       for(const sql of CHATS_V2_SCHEMA) await env.DB.prepare(sql).run();
       for(const sql of [...CHATS_V2_MESSAGE_COLUMNS, ...CHATS_V2_CONV_COLUMNS]){
         try{ await env.DB.prepare(sql).run(); }
@@ -171,7 +171,7 @@ export async function chatsV2Ready(env){
       }
       for(const sql of CHATS_V2_COLUMN_INDEXES) await env.DB.prepare(sql).run();
       return true;
-    })().catch(()=>{ schemaReady.delete(env.DB); return false; }));
+    }).catch(()=>{ schemaReady.delete(env.DB); return false; }));
   return p;
 }
 

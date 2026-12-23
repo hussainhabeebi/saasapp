@@ -59631,7 +59631,11 @@ async function handleEngineWebhookBuffered(request,env,secret,ctx=null){
 }
 
 export class ClientUpdatesHub{
-  constructor(state, env){ this.state=state; this.env=env; this.running=new Map(); ipBind(env, IP_DEPS); }
+  constructor(state, env){ this.state=state; this.env=env; this.running=new Map(); ipBind(env, IP_DEPS);
+    // Chats asks "ping" every 10-20 s to notice a connection that died silently; answered by
+    // Cloudflare itself, without waking this object.
+    try{ state.setWebSocketAutoResponse?.(new WebSocketRequestResponsePair('ping', 'pong')); }catch(e){}
+  }
   async fetch(request){
     const url=new URL(request.url);
     if(request.method==='POST' && url.pathname==='/aggregate'){

@@ -31,3 +31,24 @@ export function onceForKey(map, key, start){
   if(hit&&typeof hit==='object'&&hit.done===true) return Promise.resolve(hit.value);
   return Promise.resolve(start()).then(v=>{ if(v!==false) map.set(key, {done:true, value:v}); return v; });
 }
+
+// Schema set-up that has already been done on this database is skipped with ONE read. Without it
+// every fresh Worker isolate re-ran dozens of CREATE / ALTER statements, one database trip each,
+// while a customer's message waited behind them. The mark holds a hash of the statements, so
+// changing the schema runs the set-up again. Any trouble with the mark just runs the set-up.
+export async function schemaMarked(DB, name, statements, run){
+  let h=5381;
+  const src=statements.join('\n');
+  for(let i=0;i<src.length;i++) h=((h*33)^src.charCodeAt(i))>>>0;
+  const want=`${src.length}:${h}`;
+  const hit=await DB.prepare('SELECT v FROM schema_marks WHERE k=?').bind(name).first().catch(()=>null);
+  if(hit?.v===want) return true;
+  const out=await run();
+  if(out!==false){
+    try{
+      await DB.prepare('CREATE TABLE IF NOT EXISTS schema_marks (k TEXT PRIMARY KEY, v TEXT NOT NULL)').run();
+      await DB.prepare('INSERT INTO schema_marks (k, v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').bind(name, want).run();
+    }catch(e){}
+  }
+  return out;
+}
