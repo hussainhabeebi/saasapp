@@ -951,7 +951,7 @@ async function ipInbound(env, deps, c, m, contacts, origin, ctx, inbox=''){
   if(!msgId) return; // Meta redelivered a message we already have
   // A text shows in the CRM chat now: nothing slow (client lookups, the bot's turn) runs before it.
   if(m.type==='text'&&text&&deps.earlyInbound){
-    const early=Promise.resolve().then(()=>deps.earlyInbound(env, c, {convId:conv.conv_id, phone, text, inboxId:conv.inbox_id||''})).catch(e=>console.error('[inbox-pro] early', e?.message||e));
+    const early=Promise.resolve().then(()=>deps.earlyInbound(env, c, {convId:conv.conv_id, phone, text, inboxId:conv.inbox_id||'', name:contactName})).catch(e=>console.error('[inbox-pro] early', e?.message||e));
     if(ctx?.waitUntil) ctx.waitUntil(early); else await early;
   }
   await env.DB.prepare('UPDATE ip_convs SET last_in_wamid=?, last_in_at=? WHERE id=?').bind(m.id, Date.now(), conv.id).run().catch(()=>{});
@@ -1637,7 +1637,7 @@ export async function ipPushToEmails(env, cid, emails, {title, body='', lead_id=
 
 // ── Hooks called by worker.js / chats-v2.js ──────────────────────────────────────────────────────
 // After every message write (chatsV2AfterInsert). Fast no-op unless Inbox Pro is on.
-export async function ipAfterMessage(env, deps, cid, leadId, msg, {seed=false}={}){
+export async function ipAfterMessage(env, deps, cid, leadId, msg, {seed=false, isNew:firstMsg=false}={}){
   if(seed||msg?.role!=='user') return;
   const st=await ipState(env, cid);
   if(!st.enabled) return;
@@ -1647,7 +1647,7 @@ export async function ipAfterMessage(env, deps, cid, leadId, msg, {seed=false}={
     const c=await deps.getClientById(env, cid);
     if(!c) return;
     const n=await env.DB.prepare(`SELECT COUNT(*) n FROM lead_messages WHERE lead_id=? AND role='user'`).bind(Number(leadId)).first().catch(()=>({n:2}));
-    const isNew=Number(n?.n)<=1;
+    const isNew=firstMsg||Number(n?.n)<=1;
     await runRules(env, deps, c, row, msg, st.config, isNew);
     const fresh=await env.DB.prepare('SELECT * FROM conversations WHERE lead_id=?').bind(Number(leadId)).first()||row;
     await autoAssign(env, deps, c, fresh, st.config, {reason:isNew?'new chat':'customer message'});

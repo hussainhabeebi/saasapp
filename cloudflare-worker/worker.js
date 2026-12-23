@@ -4703,10 +4703,70 @@ export async function engineConsumeEarly(env, leadId, msg){
   await engineEnsureEarlySchema(env);
   const {results}=await env.DB.prepare(`SELECT id, content FROM lead_msg_early WHERE lead_id=? AND consumed=0 AND at>=?`)
     .bind(Number(leadId), Date.now()-EARLY_WINDOW_MS).all();
-  const hit=(results||[]).filter(r=>{ const t=earlyNorm(r.content); return t&&text.includes(t); });
+  if(!(results||[]).length) return false;
+  // A new customer's first turn may save less than they wrote (a referral code is taken out).
+  const firstTurn=!!await engineEarlyNewByLead(env, leadId);
+  const hit=(results||[]).filter(r=>{ const t=earlyNorm(r.content); return t&&(text.includes(t)||(firstTurn&&text.length>=3&&t.includes(text))); });
   if(!hit.length) return false;
   for(const r of hit) await env.DB.prepare(`UPDATE lead_msg_early SET consumed=1 WHERE id=?`).bind(r.id).run();
   return true;
+}
+// ── A brand-new customer's first text, before the bot's turn ─────────────────────────────────────
+// The lead is created the moment the message arrives so the chat shows at once, and a mark here
+// (client + phone) says no turn has handled it yet: the turn then still treats the customer as new
+// (welcome, ad source, owner routing, "new lead" alert) instead of finding an existing lead.
+//   used   — a turn has claimed the lead; from then on it is an ordinary one.
+//   hooked — Inbox Pro's rules / auto-assign / alerts have run; they wait for the turn, which
+//            routes the owner first, exactly as before.
+let earlyNewReady=null;
+async function engineEnsureEarlyNew(env){
+  if(earlyNewReady===env.DB) return;
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS engine_early_new (client_id INTEGER NOT NULL, phone TEXT NOT NULL, lead_id INTEGER NOT NULL DEFAULT 0, dup INTEGER NOT NULL DEFAULT 0,
+    at INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, hooked INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (client_id, phone))`).run();
+  await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_engine_early_new_lead ON engine_early_new (lead_id)`).run();
+  earlyNewReady=env.DB;
+}
+const EARLY_NEW_TTL_MS=24*60*60*1000;
+async function engineEarlyNewByLead(env, leadId){
+  // Never in the way of saving a message.
+  try{ return await env.DB.prepare(`SELECT client_id, phone FROM engine_early_new WHERE lead_id=? AND hooked=0 AND at>=?`).bind(Number(leadId), Date.now()-EARLY_NEW_TTL_MS).first(); }catch(e){ return null; }
+}
+// Only where the bot's turn would create the lead too: never for the owner's own bookkeeping
+// number, test mode, or an account that is switched off.
+export async function engineEarlyCreateLead(env, c, parsed){
+  const cid=Number(c.Id), phone=String(parsed.phone||'');
+  if(!/^\d{8,15}$/.test(phone) || parsed.channel==='instagram') return null;
+  if(env.ENGINE_ENABLED==='false' || c.active==='No' || c.engine_disabled==='Yes') return null;
+  if(c.test_mode==='Yes' && c.test_phone && phone!==String(c.test_phone).replace(/[^0-9]/g,'')) return null;
+  if(await fpIsAdminPhone(env, String(c.Id), phone).catch(()=>true)) return null;
+  // The bot's own lookup, so "new" means the same thing here. Unsure → the turn decides.
+  const state=await engineGetLeadState(env, String(c.Id), phone);
+  if(!state.lead) await engineAdoptLeadBySameNumber(env, String(c.Id), state, phone);
+  if(state.leadId) return {Id:state.leadId};
+  if(state.lead || state.lookupFailed) return null;
+  await engineEnsureEarlyNew(env);
+  // Marked before the lead exists, so a turn can never see the lead without its mark.
+  await env.DB.prepare(`INSERT INTO engine_early_new (client_id, phone, dup, at) VALUES (?,?,?,?) ON CONFLICT(client_id, phone) DO UPDATE SET lead_id=0, dup=excluded.dup, at=excluded.at, used=0, hooked=0 WHERE at<?`)
+    .bind(cid, phone, state.isDuplicate?1:0, Date.now(), Date.now()-EARLY_NEW_TTL_MS).run();
+  const id=await engineCreateLeadOnce(env, String(c.Id), phone, {ClientId:String(c.Id), Phone:phone, Stage:'new', ...(parsed.name?{Name:parsed.name}:{}), ...engineLeadChannelFields(phone)});
+  if(!id) return null;
+  await env.DB.prepare(`UPDATE engine_early_new SET lead_id=? WHERE client_id=? AND phone=?`).bind(Number(id), cid, phone).run();
+  return {Id:Number(id), isNew:true};
+}
+// The turn found a lead that only exists because of engineEarlyCreateLead → back to "no lead yet".
+// Not when someone on the team already took the chat over or answered it.
+export async function engineUndoEarlyNew(env, clientId, phone, state){
+  const lead=state.lead;
+  if(!env?.DB || !state.leadId || lead?.LastProcessedMessageId || lead?.Handover==='Yes' || lead?.HandoverBy || lead?.OptOut==='Yes' || state.personalContact
+    || (state.history||[]).some(m=>m?.role==='assistant')) return false;
+  const mark=await env.DB.prepare(`SELECT dup FROM engine_early_new WHERE client_id=? AND phone=? AND used=0 AND at>=?`).bind(Number(clientId), String(phone), Date.now()-EARLY_NEW_TTL_MS).first().catch(()=>null);
+  if(!mark) return false;
+  Object.assign(state, {earlyLeadId:state.leadId, lead:null, leadId:null, stage:'new', history:[], activeHistory:[], botMsgs:[], looping:false, qualAnswers:{},
+    owner:null, isDuplicate:!!mark.dup, lastMsgAt:null, lastCustomerMsgAt:null});
+  return true;
+}
+async function engineUseEarlyNew(env, clientId, phone){
+  await env.DB?.prepare(`UPDATE engine_early_new SET used=1 WHERE client_id=? AND phone=? AND used=0`).bind(Number(clientId), String(phone)).run().catch(()=>{});
 }
 // The lead for an inbound message, fast: the Chats list (D1) by conversation or phone first; NocoDB
 // only when that has nothing, and given at most 4 s (a slow NocoDB must not hold the message back).
@@ -4721,10 +4781,12 @@ export async function engineEarlyFindLead(env, clientId, body, parsed){
   try{ return await Promise.race([engineLeadForChatwootBody(env, cid, body, 'Id'), new Promise(r=>{ timer=setTimeout(()=>r(null), 4000); })]); }
   finally{ clearTimeout(timer); }
 }
-export async function engineEarlyInbound(env, c, body, parsed, {findLead=(env, cid, body)=>engineEarlyFindLead(env, cid, body, parsed)}={}){
+export async function engineEarlyInbound(env, c, body, parsed, {findLead=(env, cid, body)=>engineEarlyFindLead(env, cid, body, parsed), createNew=false}={}){
   if(!env?.DB||!c||!parsed||parsed.mediaType!=='text'||!String(parsed.text||'').trim()) return false;
-  const lead=await findLead(env, Number(c.Id), body, 'Id');
-  if(!lead?.Id) return false; // a brand-new customer: the bot's turn creates the lead and writes it
+  let lead=await findLead(env, Number(c.Id), body, 'Id');
+  if(!lead?.Id && createNew) lead=await engineEarlyCreateLead(env, c, parsed);
+  if(!lead?.Id) return false; // the bot's turn creates the lead and writes the message
+  const waiting=lead.isNew||!!await engineEarlyNewByLead(env, lead.Id);
   const leadId=Number(lead.Id), text=String(parsed.text).trim(), now=Date.now();
   // Already in the thread (the turn finished first, or a redelivery).
   const dup=await env.DB.prepare(`SELECT 1 FROM lead_messages WHERE lead_id=? AND role='user' AND content=? AND ts>=? LIMIT 1`)
@@ -4732,7 +4794,12 @@ export async function engineEarlyInbound(env, c, body, parsed, {findLead=(env, c
   if(dup) return false;
   await engineEnsureEarlySchema(env);
   await env.DB.prepare(`INSERT INTO lead_msg_early (lead_id, content, at) VALUES (?,?,?)`).bind(leadId, text, now).run();
-  await d1InsertLeadMessage(env, leadId, Number(c.Id), {role:'user', content:text, ts:new Date(now).toISOString(), inbox_id:String(parsed.inboxId||''), early:true});
+  await d1InsertLeadMessage(env, leadId, Number(c.Id), {role:'user', content:text, ts:new Date(now).toISOString(), inbox_id:String(parsed.inboxId||''), early:waiting?'new':true});
+  if(lead.isNew){
+    // Name, number and conversation, so the chat isn't blank and can be replied to right away.
+    const filled=await chatsV2FillIdentity(env, leadId, {name:parsed.name||'', phone:parsed.phone, convId:String(parsed.convId||''), inboxId:String(parsed.inboxId||''), latestConv:true}).catch(()=>false);
+    if(filled) await engineBroadcastUpdate(env, Number(c.Id), {type:'conv', lead_ids:[leadId], dir:'in'});
+  }
   return true;
 }
 export async function d1InsertLeadMessage(env, leadId, clientId, msg){
@@ -4741,8 +4808,17 @@ export async function d1InsertLeadMessage(env, leadId, clientId, msg){
   if(!Number(leadId)) return null;
   // The customer's text was already put in the thread the moment it arrived (engineEarlyInbound):
   // the bot turn's own copy of it is not written a second time.
+  const waitForTurn=msg?.early==='new';
   if(msg?.early) msg={...msg, early:undefined};
-  else if(await engineConsumeEarly(env, leadId, msg).catch(()=>false)) return null;
+  else{
+    const mark=msg?.role==='user'?await engineEarlyNewByLead(env, leadId):null;
+    const shown=await engineConsumeEarly(env, leadId, msg).catch(()=>false);
+    if(mark){
+      await env.DB.prepare(`UPDATE engine_early_new SET hooked=1 WHERE client_id=? AND phone=?`).bind(mark.client_id, mark.phone).run().catch(()=>{});
+      if(shown) try{ await ipAfterMessage(env, IP_DEPS, clientId, leadId, {...leadMessageNormalize(msg)}, {isNew:true}); }catch(e){}
+    }
+    if(shown) return null;
+  }
   let v2=false;
   try{ v2=await chatsV2Ready(env); }catch(e){}
   let res=null;
@@ -4752,7 +4828,7 @@ export async function d1InsertLeadMessage(env, leadId, clientId, msg){
   if(v2&&res?.meta?.changes){
     try{ await chatsV2AfterInsert(env, leadId, clientId, {...leadMessageNormalize(msg), ts:msg.ts||new Date().toISOString()}, res.meta.last_row_id, {broadcast:engineBroadcastUpdate}); }catch(e){}
     // Inbox Pro: automation rules, auto-assign, away reply, push (no-op unless the account has it on).
-    if(msg?.role==='user') try{ await ipAfterMessage(env, IP_DEPS, clientId, leadId, {...leadMessageNormalize(msg)}); }catch(e){}
+    if(msg?.role==='user'&&!waitForTurn) try{ await ipAfterMessage(env, IP_DEPS, clientId, leadId, {...leadMessageNormalize(msg)}); }catch(e){}
   }
 }
 // Many rows in one D1 round trip (env.DB.batch) instead of one INSERT per message. If a batch
@@ -40845,6 +40921,8 @@ async function engineCollectLeadWithoutReply(env, c, clientId, body, state, pars
   const msgId=String(body.id||body.message?.id||'');
   if(msgId && state.lead?.LastProcessedMessageId===msgId) return state.leadId;
   const isFirstMsg=!state.leadId;
+  if(!state.leadId && state.earlyLeadId) state.leadId=state.earlyLeadId;
+  if(isFirstMsg) await engineUseEarlyNew(env, clientId, phone);
   if(msgId) state.leadId=await engineClaimMessage(env, clientId, phone, state.leadId||null, msgId)||state.leadId||null;
   if(!state.leadId) state.leadId=await engineCreateLeadOnce(env, clientId, phone, {ClientId:String(clientId), Phone:phone, Stage:'new', ...engineLeadChannelFields(phone)}).catch(()=>null);
   const now=new Date().toISOString();
@@ -41995,6 +42073,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     const state=await engineGetLeadState(env, clientId, phone);
     if(parsed.channel==='instagram' && !state.lead) await engineAdoptLegacyInstagramLead(env, clientId, state, parsed);
     if(parsed.channel!=='instagram' && !state.lead) await engineAdoptLeadBySameNumber(env, clientId, state, phone);
+    // Created a moment ago only so this very message shows in Chats → still a new customer.
+    if(parsed.channel!=='instagram') await engineUndoEarlyNew(env, clientId, phone, state);
     // 🎯 Closing Mode (closing-mode.js): null unless the account switched it on.
     // 🎚️ Bot mode: Receptionist never enters closing; Closer always does.
     state.closing=bpBotMode(c)==='receptionist'?null:await cmEngineLoad(env, clientId, state.leadId, {force:bpBotMode(c)==='closer'}).catch(e=>{ reportOpsError(env,'closing load',e,{clientId}).catch(()=>{}); return null; });
@@ -42223,7 +42303,9 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
         }
       }catch(e){}
     }
-    if(messageId) state.leadId=await engineClaimMessage(env, clientId, phone, state.leadId, messageId);
+    if(messageId) state.leadId=await engineClaimMessage(env, clientId, phone, state.leadId||state.earlyLeadId, messageId);
+    else if(state.earlyLeadId) state.leadId=state.earlyLeadId;
+    if(isNewLead) await engineUseEarlyNew(env, clientId, phone);
     // Where this chat lead came from — saved once, on a lead that has no Source yet.
     if(state.adSourceSaved){ /* ad click already saved by engineCaptureAdClickEarly */ }
     else if(!String(state.lead?.Source||'').trim()) state.adSource=engineLeadAdSource(body, text, state.channel||'whatsapp');
@@ -53234,7 +53316,7 @@ async function handleChatWaHealth(request, env, recheck=false){
 export const IP_DEPS={
   json, requireSession, getClientById,
   // A direct customer text → the Chats thread at once, from D1 only (engineEarlyInbound).
-  earlyInbound:(env, c, p)=>engineEarlyInbound(env, c, {conversation:{id:p.convId}}, {mediaType:'text', text:p.text, inboxId:p.inboxId, phone:p.phone, convId:p.convId}),
+  earlyInbound:(env, c, p)=>engineEarlyInbound(env, c, {conversation:{id:p.convId}}, {mediaType:'text', text:p.text, inboxId:p.inboxId, phone:p.phone, convId:p.convId, name:p.name||''}, {createNew:true}),
   // A direct send Meta refused because of this number's connection: the same message through the
   // customer's Chatwoot conversation on that number, which may still hold a working connection.
   chatwootFallback:(env, c, args)=>chatwootSendFallback(env, c, args),
@@ -59708,7 +59790,7 @@ async function handleEngineWebhookBuffered(request,env,secret,ctx=null){
   // The customer's text goes into the CRM thread now, not only with the bot's reply. (Direct
   // Inbox Pro numbers already did this in ipInbound, before the client lookup below.)
   if(parsed&&parsed.mediaType==='text'&&!ipIsDirectConvId(parsed.convId)){
-    const early=engineEarlyInbound(env,c,body,parsed).catch(e=>console.error('[early-inbound]',e?.message||e));
+    const early=engineEarlyInbound(env,c,body,parsed,{createNew:true}).catch(e=>console.error('[early-inbound]',e?.message||e));
     if(ctx?.waitUntil) ctx.waitUntil(early); else await early;
   }
   // Human-like chat → 🎯 Reply only when needed: wait for the customer to finish (default 20 s) and
