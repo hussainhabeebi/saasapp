@@ -1,0 +1,19 @@
+# STAGING site (Coolify app "leadvyne-staging", branch `staging`). The production Dockerfile is
+# unchanged; this one builds the same pages pointed at the staging Worker and the staging login app
+# (tools/staging-build.sh), served by nginx.staging.conf. See docs/STAGING.md.
+#
+# Build arguments (Coolify → the staging app → Environment Variables, marked "Build Variable"):
+#   STAGING_WORKER_URL           https://leadvyne-api-proxy-staging.<subdomain>.workers.dev
+#   STAGING_APP_ORIGIN           https://staging.leadvyne.com   (this site's own address)
+#   STAGING_AUTHENTIK_CLIENT_ID  the Client ID of Authentik's "Leadvyne Staging" provider
+FROM nginx:alpine
+ARG STAGING_WORKER_URL
+ARG STAGING_APP_ORIGIN
+ARG STAGING_AUTHENTIK_CLIENT_ID
+COPY frontend/ /usr/share/nginx/html/
+COPY frontend/nginx.staging.conf /etc/nginx/conf.d/default.conf
+RUN STAGING_WORKER_URL="$STAGING_WORKER_URL" STAGING_APP_ORIGIN="$STAGING_APP_ORIGIN" STAGING_AUTHENTIK_CLIENT_ID="$STAGING_AUTHENTIK_CLIENT_ID" \
+      sh /usr/share/nginx/html/tools/staging-build.sh /usr/share/nginx/html \
+ && sh /usr/share/nginx/html/tools/build-assets.sh /usr/share/nginx/html \
+ && rm -rf /usr/share/nginx/html/tests /usr/share/nginx/html/node_modules /usr/share/nginx/html/test-results
+EXPOSE 80

@@ -1,0 +1,163 @@
+# STAGING Worker — leadvyne-api-proxy-staging. Production (wrangler.toml) is not touched by this file.
+#
+# Same code as production (worker-staging-entry.js wraps worker-entry.js with staging-guard.js),
+# but every resource is its own: D1 (which also holds staging's NocoDB records), KV, R2,
+# Vectorize, queues, workflows. Nothing here points at a production resource. See docs/STAGING.md for the one-time setup.
+#
+# Deployed by .github/workflows/deploy-staging.yml (push to the `staging` branch, or run by hand),
+# which first runs tools/staging-resources.sh: it creates any missing staging resource and fills
+# in the __…__ placeholders below in a copy of this file (wrangler.staging.deploy.toml). This file
+# itself stays as it is.
+
+name = "leadvyne-api-proxy-staging"
+main = "worker-staging-entry.js"
+compatibility_date = "2026-01-01"
+workers_dev = true
+
+[[rules]]
+type = "Data"
+globs = ["**/*.ttf"]
+fallthrough = true
+
+[observability.logs]
+enabled = true
+invocation_logs = true
+
+# Same schedules as production, so follow-ups, drips and clean-ups can be tested. Anything they
+# would send to a real person is refused by staging-guard.js.
+[triggers]
+crons = ["0 2 * * *", "*/15 * * * *", "*/20 * * * *", "0 9 * * 1", "* * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "leadvyne-d1-staging"
+database_id = "__STAGING_D1_ID__"
+migrations_dir = "migrations"
+
+[[kv_namespaces]]
+binding = "MATRI_CACHE"
+id = "__STAGING_KV_ID__"
+
+# >>> r2
+[[r2_buckets]]
+binding = "HOSPITALITY_MEDIA"
+bucket_name = "leadvyne-hospitality-media-staging"
+
+[[r2_buckets]]
+binding = "ECOM_CATEGORY_MEDIA"
+bucket_name = "leadvyne-ecom-category-media-staging"
+
+[[r2_buckets]]
+binding = "BACKUPS"
+bucket_name = "leadvyne-backups-staging"
+# <<< r2
+
+# >>> vectorize
+[[vectorize]]
+binding = "MEMORY_INDEX"
+index_name = "leadvyne-memory-staging"
+# <<< vectorize
+
+[[durable_objects.bindings]]
+name = "CLIENT_UPDATES"
+class_name = "ClientUpdatesHub"
+
+[[durable_objects.bindings]]
+name = "LEAD_AGENT"
+class_name = "LeadFollowupAgent"
+
+[[durable_objects.bindings]]
+name = "FOLLOWUP_SCHEDULER"
+class_name = "FollowupV3Scheduler"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ClientUpdatesHub"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["LeadFollowupAgent"]
+
+[[migrations]]
+tag = "v3-followup-scheduler"
+new_sqlite_classes = ["FollowupV3Scheduler"]
+
+[[queues.producers]]
+binding = "HEALTHCARE_JOBS"
+queue = "leadvyne-healthcare-jobs-staging"
+
+[[queues.consumers]]
+queue = "leadvyne-healthcare-jobs-staging"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 5
+retry_delay = 60
+dead_letter_queue = "leadvyne-healthcare-jobs-staging-dlq"
+
+[[queues.consumers]]
+queue = "leadvyne-healthcare-jobs-staging-dlq"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 3
+
+[[workflows]]
+name = "leadvyne-healthcare-appointment-staging"
+binding = "HEALTHCARE_APPOINTMENT_WORKFLOW"
+class_name = "HealthcareAppointmentWorkflow"
+
+[[queues.producers]]
+binding = "PROJECT_JOBS"
+queue = "leadvyne-project-jobs-staging"
+
+[[queues.consumers]]
+queue = "leadvyne-project-jobs-staging"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 5
+retry_delay = 60
+dead_letter_queue = "leadvyne-project-jobs-staging-dlq"
+
+[[queues.consumers]]
+queue = "leadvyne-project-jobs-staging-dlq"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 3
+
+[[workflows]]
+name = "leadvyne-project-task-lifecycle-staging"
+binding = "PROJECT_TASK_WORKFLOW"
+class_name = "ProjectTaskWorkflow"
+
+[ai]
+binding = "AI"
+
+# No FLOWVYNE service binding: that is production's Flowvyne Worker. The code runs without it
+# (the Flowvyne screens say it is unavailable).
+
+[vars]
+# Read by worker-staging-entry.js: the Worker refuses to run unless this is "true", the D1 binding
+# is there and NOCODB_BASE is the made-up address below.
+STAGING = "true"
+# No NocoDB on staging: this address doesn't exist, and every request to it is answered from the
+# staging D1 (staging-nocodb-d1.js). Test data lives in leadvyne-d1-staging only. Don't add a
+# NOCODB_TOKEN secret: this placeholder is all the code needs.
+NOCODB_BASE = "https://nocodb.staging.invalid"
+NOCODB_TOKEN = "staging-d1"
+# Same Authentik, a separate OAuth application for the staging site (docs/STAGING.md).
+AUTHENTIK_BASE = "https://secure.leadvyne.com"
+ALLOWED_ORIGINS = "__STAGING_APP_ORIGIN__"
+CHATWOOT_INSTANCE_BASE = "https://app.aiingo.com"
+APP_BASE_URL = "__STAGING_APP_ORIGIN__/dashboard.html"
+WORKER_BASE_URL = "__STAGING_WORKER_URL__"
+# Links the Worker hands out to itself (Inbox Pro media, …).
+PUBLIC_WORKER_URL = "__STAGING_WORKER_URL__"
+ENGINE_ENABLED = "true"
+SARVAM_DAILY_FALLBACK_LIMIT = "5"
+# Billing off on staging unless Stripe TEST-mode prices are added here.
+STRIPE_PLAN_PRICE_IDS = ""
+STRIPE_ADDON_PRICE_IDS = ""
+META_APP_ID = "958889290317772"
+META_WHATSAPP_CONFIG_ID = "1628996898332605"
+META_GRAPH_VERSION = "v26.0"
+# No ops alerts from staging to the team's WhatsApp.
+OPS_ALERT_WHATSAPP = ""
