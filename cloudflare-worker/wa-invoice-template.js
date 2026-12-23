@@ -14,6 +14,13 @@ export const WA_INVOICE_TEMPLATE={
   body:'Hello {{1}}, your invoice {{2}} for {{3}} is ready. You can view and download it here: {{4}}\n\nThank you for your business. Please reply to this message if you have any questions.',
   example:['Ahmed','INV-00012','QAR 4,500.00','https://leadvyne-api-proxy.leadvyne.workers.dev/inv/Xk29fLq8vN3mR7tYw4pQ2a'],
 };
+// 🏔️ KMC: the payment receipt after the 24-hour window (kmc-trips.js → /kmc/receipt/send).
+export const WA_RECEIPT_TEMPLATE={
+  name:'leadvyne_payment_receipt', category:'UTILITY', language:'en', table:'wa_receipt_tpl', what:'receipt',
+  body:'Hello {{1}}, we have received your payment. Receipt {{2}} for {{3}}; remaining balance {{4}}. View and download it here: {{5}}\n\nThank you. Please reply to this message if you have any questions.',
+  example:['Ahmed','KMC-R-00012','INR 10,000','INR 25,000','https://leadvyne-api-proxy.leadvyne.workers.dev/inv/Xk29fLq8vN3mR7tYw4pQ2a'],
+};
+export const waReceiptParams=({name='',receipt_no='',amount='',balance='',link=''}={})=>[param(String(name).trim().split(/\s+/)[0],60,'there'),param(receipt_no,40,'receipt'),param(amount,60,'your booking'),param(balance,60,'0'),param(link,500,'')];
 export const WA_WINDOW_MS=24*3600*1000;
 const RECHECK_MS=10*60*1000;
 const GRAPH='https://graph.facebook.com/v18.0';
@@ -24,32 +31,33 @@ export function waInvoiceParams({name='',invoice_no='',amount='',link=''}={}){
   return [param(String(name).trim().split(/\s+/)[0],60,'there'),param(invoice_no,40,'invoice'),param(amount,60,'your purchase'),param(link,500,'')];
 }
 // The template's text with its values filled in — what the chat shows for the sent message.
-export const waInvoiceText=params=>WA_INVOICE_TEMPLATE.body.replace(/\{\{(\d)\}\}/g,(m,n)=>params[Number(n)-1]??m);
+export const waInvoiceText=(params,T=WA_INVOICE_TEMPLATE)=>T.body.replace(/\{\{(\d)\}\}/g,(m,n)=>params[Number(n)-1]??m);
 // The Graph message body for the template.
-export const waInvoiceMessage=params=>({type:'template',template:{name:WA_INVOICE_TEMPLATE.name,language:{code:WA_INVOICE_TEMPLATE.language},
+export const waInvoiceMessage=(params,T=WA_INVOICE_TEMPLATE)=>({type:'template',template:{name:T.name,language:{code:T.language},
   components:[{type:'body',parameters:params.map(text=>({type:'text',text}))}]}});
 
-const _ready=new WeakSet();
-async function ensure(env){
-  if(_ready.has(env.DB)) return;
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS wa_invoice_tpl (client_id INTEGER PRIMARY KEY, status TEXT NOT NULL DEFAULT 'NONE', reason TEXT NOT NULL DEFAULT '', checked_at TEXT NOT NULL DEFAULT '')`).run();
-  _ready.add(env.DB);
+const _ready=new WeakMap();
+async function ensure(env,table){
+  if(!_ready.has(env.DB)) _ready.set(env.DB,new Set());
+  if(_ready.get(env.DB).has(table)) return;
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS ${table} (client_id INTEGER PRIMARY KEY, status TEXT NOT NULL DEFAULT 'NONE', reason TEXT NOT NULL DEFAULT '', checked_at TEXT NOT NULL DEFAULT '')`).run();
+  _ready.get(env.DB).add(table);
 }
 
 /* The template's state in the account's WABA → {name, language, body, status: APPROVED|PENDING|REJECTED|
    PAUSED|DISABLED|NONE|NO_WABA|ERROR, reason}. create: add it when it isn't there. Never throws. */
-export async function waInvoiceTemplateState(env,cid,creds,{create=false,force=false,fetchFn=fetch}={}){
-  const T=WA_INVOICE_TEMPLATE, base={name:T.name,language:T.language,body:T.body};
+export async function waInvoiceTemplateState(env,cid,creds,{create=false,force=false,fetchFn=fetch,tpl:T=WA_INVOICE_TEMPLATE}={}){
+  const table=T.table||'wa_invoice_tpl', base={name:T.name,language:T.language,body:T.body};
   try{
-    await ensure(env);
-    const row=await env.DB.prepare(`SELECT * FROM wa_invoice_tpl WHERE client_id=?`).bind(Number(cid)).first();
+    await ensure(env,table);
+    const row=await env.DB.prepare(`SELECT * FROM ${table} WHERE client_id=?`).bind(Number(cid)).first();
     const out=r=>({...base,status:r?.status||'NONE',reason:r?.reason||''});
     if(row?.status==='APPROVED'&&!force) return out(row);
     if(row?.status&&!['ERROR','NONE'].includes(row.status)&&!force&&Date.now()-new Date(row.checked_at||0).getTime()<RECHECK_MS) return out(row);
     if(!creds?.waba_id||!creds?.wa_token) return {...base,status:'NO_WABA',reason:'Connect the WhatsApp Business API in Settings → Channels.'};
     const save=async(status,reason='')=>{
       reason=String(reason||'').slice(0,300);
-      await env.DB.prepare(`INSERT INTO wa_invoice_tpl (client_id, status, reason, checked_at) VALUES (?,?,?,?)
+      await env.DB.prepare(`INSERT INTO ${table} (client_id, status, reason, checked_at) VALUES (?,?,?,?)
         ON CONFLICT(client_id) DO UPDATE SET status=excluded.status, reason=excluded.reason, checked_at=excluded.checked_at`)
         .bind(Number(cid),status,reason,new Date().toISOString()).run().catch(()=>{});
       return {...base,status,reason};
@@ -73,10 +81,10 @@ export async function waInvoiceTemplateState(env,cid,creds,{create=false,force=f
     return save(String(d?.status||'PENDING').toUpperCase());
   }catch(e){ return {...base,status:'ERROR',reason:String(e?.message||e).slice(0,300)}; }
 }
-export function waInvoiceTemplateNote(t){
+export function waInvoiceTemplateNote(t,what='invoice'){
   if(t.status==='APPROVED') return '';
   if(t.status==='NO_WABA') return t.reason;
-  if(['PENDING','IN_APPEAL','NONE'].includes(t.status)) return `The invoice template "${t.name}" is waiting for Meta's approval (usually minutes, up to 24 hours).`;
-  if(t.status==='REJECTED') return `Meta rejected the invoice template "${t.name}"${t.reason?` (${t.reason})`:''}.`;
-  return `The invoice template "${t.name}" can't be used right now (${t.status}${t.reason?`: ${t.reason}`:''}).`;
+  if(['PENDING','IN_APPEAL','NONE'].includes(t.status)) return `The ${what} template "${t.name}" is waiting for Meta's approval (usually minutes, up to 24 hours).`;
+  if(t.status==='REJECTED') return `Meta rejected the ${what} template "${t.name}"${t.reason?` (${t.reason})`:''}.`;
+  return `The ${what} template "${t.name}" can't be used right now (${t.status}${t.reason?`: ${t.reason}`:''}).`;
 }

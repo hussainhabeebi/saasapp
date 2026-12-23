@@ -50,6 +50,12 @@ button,input,textarea,select{font:inherit}button{cursor:pointer}.hidden{display:
 .tpl-tag{font-size:11px;color:#667781;margin-bottom:3px}
 .tpl-btns{clear:both;margin:7px -7px -5px -9px}.tpl-btns div{padding:9px;text-align:center;color:#027eb5;font-size:14px;border-top:1px solid rgba(0,0,0,.08)}
 .window-bar{background:#fff8e1;color:#6b5a1e;font-size:12.5px;line-height:1.35;padding:8px 12px;display:flex;align-items:center;gap:10px;flex:none;border-top:1px solid #f1e6b8}.window-bar span{flex:1}.window-bar button{border:0;background:var(--wa);color:#fff;border-radius:16px;padding:6px 12px;font-size:12.5px;font-weight:600;white-space:nowrap}
+/* review a ready-made message */
+.rv-ov{display:flex;flex-direction:column}.rv-ov.hidden{display:none}.rv-body{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px;padding:14px;max-width:760px;width:100%;margin:0 auto;box-sizing:border-box}
+.rv-body textarea{flex:1;min-height:180px;width:100%;box-sizing:border-box;border:1px solid #d1d7db;border-radius:12px;padding:14px;font:15px/1.5 inherit;font-family:inherit;resize:none;overflow:auto;background:#fff;color:#111b21}.rv-body textarea[readonly]{background:#f6f7f9;color:#667781}
+.rv-hint{font-size:13px;color:var(--muted)}.rv-closed{background:#FEF3C7;color:#92400E;border-radius:10px;padding:10px 12px;font-size:13.5px}
+.rv-foot{display:flex;justify-content:flex-end;gap:10px;padding:10px 14px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line);flex:none}
+.tpl-parts{background:#fff;border-radius:10px;padding:14px;font-size:13.5px}.tpl-parts b{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}.tpl-parts p{margin:0;white-space:pre-wrap;word-break:break-word;color:#667781}.tpl-parts mark{background:#D9FDD3;color:#0b6b3a;border-radius:4px;padding:0 3px}
 /* template picker */
 .tpl-ov{background:#fff}.tpl-ov .bar{background:var(--header);display:flex;align-items:center;gap:10px;padding:10px 14px;flex:none}
 .tpl-main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(240px,340px) 1fr}
@@ -97,7 +103,7 @@ button,input,textarea,select{font:inherit}button{cursor:pointer}.hidden{display:
 .composer{min-height:62px;background:var(--header);display:flex;align-items:flex-end;gap:6px;padding:9px 12px calc(9px + env(safe-area-inset-bottom));position:relative;flex:none}
 .input-wrap{flex:1;min-width:0;display:flex;align-items:flex-end;background:#fff;border-radius:22px;padding:0 4px}.note-mode .input-wrap{background:#fff8d6}
 .input-wrap .icon-btn{width:40px;height:42px;border-radius:50%}
-.composer textarea{flex:1;min-width:0;min-height:42px;max-height:140px;border:0;outline:0;resize:none;background:transparent;padding:11px 4px;font-size:15px;line-height:20px}
+.composer textarea{flex:1;min-width:0;min-height:42px;max-height:max(140px,45vh);border:0;outline:0;resize:none;background:transparent;padding:11px 4px;font-size:15px;line-height:20px}
 .send{width:46px;height:46px;border-radius:50%;border:0;background:var(--wa);color:#fff;display:grid;place-items:center;flex:none;padding:0;touch-action:none;user-select:none;-webkit-user-select:none;transition:transform .12s}.send.holding{transform:scale(1.35);background:var(--wa-dark)}
 .rec-row{flex:1;min-width:0;height:46px;display:flex;align-items:center;gap:8px;background:#fff;border-radius:23px;padding:0 6px 0 4px}.rec-row .icon-btn{width:38px;height:38px}.rec-trash{color:#8696a0}.rec-dot{width:10px;height:10px;border-radius:50%;background:var(--danger);flex:none;animation:blink 1s infinite}.rec-row.paused .rec-dot{animation:none;opacity:.35}@keyframes blink{50%{opacity:.25}}
 .rec-time{font-variant-numeric:tabular-nums;font-size:15px;color:#3b4a54;min-width:42px}.rec-wave{flex:1;min-width:0;height:30px}.rec-hint{flex:1;text-align:center;color:#8696a0;font-size:13px;white-space:nowrap;overflow:hidden}
@@ -537,7 +543,7 @@ function unread(l){if(!l.LastMsgAt)return false;const r=readMap()[l.Id];return !
 const draftKey=id=>`lv_chat_draft_${clientId}_${id}`;
 function getDraft(id){try{return localStorage.getItem(draftKey(id))||''}catch{return''}}
 function saveDraft(id,t){try{t?localStorage.setItem(draftKey(id),t):localStorage.removeItem(draftKey(id))}catch{}}
-async function apiJson(url,opts={}){const r=await fetch(url,{...opts,headers:headers({...opts.headers})});const d=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(new Error(d.error||'HTTP '+r.status),{detail:d.detail||null,status:r.status});return d}
+async function apiJson(url,opts={}){const r=await (opts.askResend?KmcDocs.post:fetch)(url,{...opts,headers:headers({...opts.headers})});const d=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(new Error(d.error||'HTTP '+r.status),{detail:d.detail||null,status:r.status});return d}
 
 // ── Chats v2 data path (docs/chats-v2-design.md, worker chats-v2.js) ──────────────────────────
 // The list comes from the Worker's D1 read model in pages of 40 (no ConvHistory download), each
@@ -1129,7 +1135,7 @@ function stageInfo(v,hint,asTag){
  const ck=(asTag?'t:':board?'b:':'s:')+k;if(stageCache[ck])return stageCache[ck];
  if(board){
   const list=boot2?.board_stages||[],i=list.findIndex(x=>x.key===k),b=list[i]||{};
-  const grp=b.grp||hint?.board_stage_grp||'gray',color=k==='new'?'#16A34A':(BOARD_GRP[grp]||BOARD_GRP.gray);
+  const grp=b.grp||hint?.board_stage_grp||'gray',own=b.color||hint?.board_stage_color,color=/^#[0-9a-f]{6}$/i.test(own||'')?own:k==='new'?'#16A34A':(BOARD_GRP[grp]||BOARD_GRP.gray);
   const n=parseInt(color.slice(1),16);
   const out={key:k,label:b.label||hint?.board_stage_label||k.replace(/[_-]+/g,' ').replace(/\b[a-z]/g,c=>c.toUpperCase()),icon:b.icon||'',color,rgb:`${n>>16&255},${n>>8&255},${n&255}`,rank:i>=0?i:99};
   return list.length?(stageCache[ck]=out):out;
@@ -1512,7 +1518,8 @@ async function deleteCanned(id){try{await apiJson(WORKER+'/chats/v2/canned?id='+
 
 // ── Composer ─────────────────────────────────────────────────────────────────────────────────
 function setComposeMode(m){composeMode=m;paintFromNum();if(m==='note'){clearReply();$('suggestRow')?.classList.add('hidden')}$('replyMode').classList.toggle('active',m==='reply');$('noteMode').classList.toggle('active',m==='note');$('composer').classList.toggle('note-mode',m==='note');$('modeRow').classList.toggle('note-mode',m==='note');$('msg').placeholder=m==='note'?'Add a private note (only your team sees this)':'Type a message';updateAction();updateWindowBar();$('msg').focus()}
-function grow(t){t.style.height='auto';t.style.height=Math.min(t.scrollHeight,140)+'px'}
+// Grows with the text up to 45% of the screen (then scrolls), so a long quick reply is not cut off.
+function grow(t){t.style.height='auto';const max=Math.max(140,Math.round(innerHeight*.45));t.style.height=Math.min(t.scrollHeight,max)+'px';t.style.overflowY=t.scrollHeight>max?'auto':'hidden'}
 function onType(){const b=$('msg');grow(b);updateAction();checkCanned();checkMention();sendTyping();clearTimeout(onType.t);onType.t=setTimeout(()=>current&&saveDraft(current.Id,b.value),400)}
 function keySend(e){if(cannedKey(e))return;if(V2&&e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&composeMode==='reply'){e.preventDefault();sendAndResolve();return}if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&matchMedia('(min-width:701px)').matches){e.preventDefault();sendMessage()}}
 function insertAtCursor(txt){const b=$('msg');const s=b.selectionStart??b.value.length,en=b.selectionEnd??b.value.length;b.value=b.value.slice(0,s)+txt+b.value.slice(en);b.selectionStart=b.selectionEnd=s+txt.length;b.focus();onType()}
@@ -1596,15 +1603,40 @@ async function resendFailed(lead,m,btn){
 // Which road a reply took when the usual one failed — shown under the bubble until the next reload.
 function noteVia(msg,d){const via=d?.via;if(via==='chatwoot_fallback'){msg._via='↪ Sent via Chatwoot (backup route) — the direct WhatsApp connection is failing';loadWaAlert()}else if(via==='whatsapp'&&d?.fallback_reason)msg._via='↪ Sent straight to WhatsApp — Chatwoot could not take it'}
 const persistable=h=>JSON.stringify(h.filter(m=>!m._status),(k,v)=>k.startsWith('_')?undefined:v);
-async function sendMessage(){
- if(!current)return;const box=$('msg');let text=(box.value||'').trim();if(!text)return;const lead=current;
+// ── Review a ready-made message before it goes ──
+// A quick reply ("Ask trip details", "Payment reminder" …) in its own box: the whole text visible,
+// editable for this one send (the ready-made wording itself never changes) and sent from the same
+// view. Outside the 24-hour window the text can't go as it is: the approved templates open instead.
+let reviewLead=null;
+function openReview(text,title='Review message'){
+ if(!current)return;closePopovers();reviewLead=current;const closed=!isIg(current)&&!windowOpen(current);
+ let ov=$('rvOv');if(!ov){ov=document.createElement('div');ov.id='rvOv';ov.className='overlay tpl-ov rv-ov';document.body.appendChild(ov)}
+ ov.classList.remove('hidden');
+ ov.innerHTML=`<div class="bar"><button class="icon-btn" title="Close" onclick="closeReview()">${IC.close}</button><div style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>${esc(title)}</b> · ${esc(who(current)||'contact')}</div></div>
+ <div class="rv-body">${closed?`<div class="rv-closed">⏱ The 24-hour window has closed. WhatsApp only delivers an <b>approved template</b> now — the next screen shows which parts of it you can change and which are fixed.</div>`:`<div class="rv-hint">✏️ Change anything you like — your changes apply to this message only.</div>`}
+ <textarea id="rvText" aria-label="Message" ${closed?'readonly':''}>${esc(text)}</textarea></div>
+ <div class="rv-foot"><button type="button" class="ai-itin-btn sec" onclick="closeReview()">Cancel</button>${closed?`<button type="button" class="ai-itin-btn" id="rvTpl" onclick="closeReview();openTemplates()">Choose a template</button>`:`<button type="button" class="ai-itin-btn" id="rvSend" onclick="sendReview()">Send on ${isIg(current)?'Instagram':'WhatsApp'}</button>`}</div>`;
+ if(!closed)$('rvText').focus();
+}
+function closeReview(){const ov=$('rvOv');if(ov){ov.classList.add('hidden');ov.innerHTML=''}reviewLead=null}
+async function sendReview(){
+ const text=($('rvText')?.value||'').trim(),btn=$('rvSend');if(!text){toast('The message is empty');return}
+ if(!current||current!==reviewLead){closeReview();toast('Another chat was opened — nothing was sent');return}
+ if(btn?.disabled)return;if(btn)btn.disabled=true;
+ if(composeMode==='note')setComposeMode('reply');
+ closeReview();await sendMessage(text);
+}
+// `given`: a message from the review box — sent as it is; what is typed in the reply box stays there.
+async function sendMessage(given){
+ const own=typeof given!=='string';
+ if(!current)return;const box=own?$('msg'):{value:given,focus(){},setSelectionRange(){},style:{}};let text=(box.value||'').trim();if(!text)return;const lead=current;
  const unfilled=composeMode==='reply'&&text.match(/\{\{\s*\w+\s*\}\}/);if(unfilled){const at=box.value.indexOf(unfilled[0]);box.focus();box.setSelectionRange(at,at+unfilled[0].length);toast('Fill in '+unfilled[0]+' before sending');return}
  if(composeMode==='reply'&&!isIg(lead)&&!windowOpen(lead)){toast('The 24-hour window has closed — send a template');return}
  if(composeMode==='note'){box.value='';grow(box);saveDraft(lead.Id,'');try{await saveNote(lead,text);sendMentions(lead,text)}catch(e){if(current===lead){box.value=text;grow(box);drawMessages(false)}toast('Could not save note: '+e.message)}return}
  if(!convId(lead)&&!await ensureConv(lead))return;
- const quote=replyTarget?{who:replyTarget.who,snippet:replyTarget.snippet}:null;
+ const quote=own&&replyTarget?{who:replyTarget.who,snippet:replyTarget.snippet}:null;
  if(V2&&sigOn()){const me=agentsList().find(a=>a.email===meEmail);if(me?.name)text=text+`\n\n— ${me.name}`}
- box.value='';grow(box);saveDraft(lead.Id,'');clearReply();updateAction();closePopovers();
+ if(own){box.value='';grow(box);saveDraft(lead.Id,'');clearReply();updateAction()}closePopovers();
  const from=multiNum(lead)?fromInbox(lead):'';
  const msg=pushLocal(lead,{role:'assistant',content:text,...(quote?{reply_to:quote}:{}),...(from?{meta:{inbox:from}}:{})});
  msg._retry=async()=>{setMsgStatus(lead,msg,'pending');try{
@@ -1725,7 +1757,7 @@ function pickTemplate(i){
  const field=(id,label,val='',ph='')=>`<label>${esc(label)}<input id="${id}" value="${esc(val)}" placeholder="${esc(ph)}" oninput="drawTemplatePreview()"></label>`;
  // {{1}} is almost always the customer's name — prefill it, the rep can overwrite.
  const fields=[...hvars.map(v=>field('tplH_'+v,`Header {{${v}}}`)),...(['IMAGE','VIDEO','DOCUMENT'].includes(fmt)?[field('tplMedia',`Header ${fmt.toLowerCase()} link (https://…)`,'','https://')]:[]),...vars.map((v,k)=>field('tplV_'+v,`{{${v}}}`,k===0?(current.Name||''):''))];
- $('tplDetail').innerHTML=`<div class="tpl-form"><div><b>${esc(t.name)}</b> <small style="color:var(--muted)">${esc(t.language||'')} · ${esc(String(t.category||'').toLowerCase())}</small></div>${fields.join('')||'<small style="color:var(--muted)">This template has no variables.</small>'}</div><div class="tpl-preview" id="tplPreview"></div><div class="tpl-actions"><span id="tplErr" style="color:var(--danger);font-size:13px"></span><button class="send" title="Send template" onclick="sendTemplate()">${IC.send}</button></div>`;
+ $('tplDetail').innerHTML=`<div class="tpl-form"><div><b>${esc(t.name)}</b> <small style="color:var(--muted)">${esc(t.language||'')} · ${esc(String(t.category||'').toLowerCase())}</small></div>${fields.length?'<small style="color:var(--muted)">✏️ Parts you can change</small>':''}${fields.join('')||'<small style="color:var(--muted)">This template has no parts you can change.</small>'}</div><div class="tpl-parts"><b>🔒 Fixed by WhatsApp${vars.length?' — only the green parts can change':''}</b><p>${esc(tplBody(t)).replace(/\{\{\s*(\w+)\s*\}\}/g,'<mark>{{$1}}</mark>')}</p></div><div class="tpl-preview" id="tplPreview"></div><div class="tpl-actions"><span id="tplErr" style="color:var(--danger);font-size:13px"></span><button class="send" title="Send template" onclick="sendTemplate()">${IC.send}</button></div>`;
  drawTemplatePreview();
 }
 function tplValues(){const t=tplSel,o={body:{},head:{}};tplVarNames(tplBody(t)).forEach(v=>o.body[v]=($('tplV_'+v)?.value||'').trim());const h=tplComp(t,'HEADER');if(String(h?.format).toUpperCase()==='TEXT')tplVarNames(h.text).forEach(v=>o.head[v]=($('tplH_'+v)?.value||'').trim());o.media=($('tplMedia')?.value||'').trim();return o}
@@ -1834,7 +1866,7 @@ async function aiItinSend(){
  const btn=$('aiItinSendBtn'),err=$('aiItinErr');const caption=($('aiItinCaption')?.value||'').trim();
  if(btn){btn.disabled=true;btn.textContent='Sending…'}if(err)err.textContent='';
  try{
-  await apiJson(WORKER+'/travel/chat-itinerary/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lead_id:lead.Id,package_id:p.id,days,caption})});
+  await apiJson(WORKER+'/travel/chat-itinerary/send',{askResend:true,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lead_id:lead.Id,package_id:p.id,days,caption})});
   closeAiItin();
   const msg=pushLocal(lead,{role:'assistant',content:caption,attachment:{kind:'document',type:'application/pdf',name:`${p.name} itinerary.pdf`}});setMsgStatus(lead,msg,null);
   toast('✓ Itinerary sent');
@@ -3006,6 +3038,7 @@ if('serviceWorker'in navigator){navigator.serviceWorker.register('sw.js').catch(
 <script src="travellers-chat.js?v=2"></script>
 <script src="lv-ecom-cache.js?v=2"></script>
 <script src="chats-commerce.js?v=2"></script>
-<script src="chats-travel.js?v=7"></script>
+<script src="kmc-docs.js?v=1"></script>
+<script src="chats-travel.js?v=9"></script>
 </body>
 </html>

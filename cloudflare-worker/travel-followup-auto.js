@@ -52,10 +52,13 @@ export function fuaConfig(c){
     template:String(v.template||'').trim().slice(0,120),
     template_lang:String(v.template_lang||'en').trim().slice(0,10)||'en',
     reply_stage:/^[a-z0-9_]{1,48}$/.test(String(v.reply_stage||''))?String(v.reply_stage):'auto',
-    lost_after:v.lost_after!==false,
-    move_on_reply:v.move_on_reply!==false,
+    lost_after:v.lost_after!==false&&!isKmc(c),
+    move_on_reply:v.move_on_reply!==false&&!isKmc(c),
   };
 }
+// KMC's own rules (kmc-crm.js) move the stage when a customer replies or stays silent: here the
+// messages are only sent and counted.
+const isKmc=c=>String(c?.custom_dashboard||'').trim().toLowerCase()==='kmc';
 export function fuaOn(c){
   return String(c?.industry||'')==='travel' && fuaConfig(c).enabled;
 }
@@ -139,7 +142,8 @@ export async function fuaProcessClient(c, deps, now=new Date()){
   const patches=[];
   for(const lead of leads){
     const d=fuaDecide(lead, cfg, nowMs);
-    if(d.kind==='reply'){ patches.push(fuaReplyPatch(lead, d.to, now)); out.replied++; }
+    if(d.kind==='reply'&&isKmc(c)) patches.push({Id:Number(lead.Id), TravelAutoFuCount:0, TravelAutoFuLastAt:''});
+    else if(d.kind==='reply'){ patches.push(fuaReplyPatch(lead, d.to, now)); out.replied++; }
     else if(d.kind==='reset') patches.push({Id:Number(lead.Id), TravelAutoFuCount:0, TravelAutoFuLastAt:''});
     else if(d.kind==='lost'){ patches.push(fuaLostPatch(lead, cfg, now)); out.lost++; }
     else if(d.kind==='send'){
@@ -169,7 +173,7 @@ export async function fuaOnCustomerMessage(c, lead, deps, now=new Date()){
   if(!count&&!(cfg.move_on_reply&&FUA_MOVE_FROM.includes(String(lead.TravelStatus||'')))) return null;
   const d=fuaDecide({...lead, LastCustomerMsgAt:now.toISOString()}, cfg, now.getTime());
   if(d.kind!=='reply'&&d.kind!=='reset') return null;
-  const patch=d.kind==='reply'?fuaReplyPatch(lead, d.to, now):{Id:Number(lead.Id), TravelAutoFuCount:0, TravelAutoFuLastAt:''};
+  const patch=d.kind==='reply'&&!isKmc(c)?fuaReplyPatch(lead, d.to, now):{Id:Number(lead.Id), TravelAutoFuCount:0, TravelAutoFuLastAt:''};
   await deps.patch([patch]);
   if(patch.TravelStatus){ try{ await deps.broadcast(c.Id, {type:'lead_updated', lead_ids:[Number(lead.Id)], fields:['TravelStatus','TravelStatusAt','TravelStatusBy','TravelStatusLog'], by:FUA_BY, at:now.toISOString()}); }catch(e){} }
   return patch;

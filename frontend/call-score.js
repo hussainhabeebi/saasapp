@@ -26,7 +26,7 @@ function csToday(){ return csDayKey(Date.now()); }
 function csCallMs(c){ const t=Date.parse(c.at||c.date||''); return isFinite(t)?t:null; }
 function csCalls(l){ return parseCallLog(l.CallLog).slice().reverse(); } // oldest first (parseCallLog: dashboard.html)
 // A call that ended with "Continue on WhatsApp" (Power Dial) was a real conversation — it scores as answered.
-function csConnected(c){ return c.outcome==='Answered'||c.outcome==='Moved to WhatsApp'; }
+function csConnected(c){ return ['Answered','Moved to WhatsApp','Interested','Not Interested'].includes(c.outcome); }
 function csIsSpam(l){ return l.HandoverOutcome==='Spam'; }
 function csIsOpen(l){ return !isWonLead(l) && !isLostLead(l) && l.OptOut!=='Yes' && !csIsSpam(l); }
 function csEmailKey(e){ return String(e||'').trim().toLowerCase(); }

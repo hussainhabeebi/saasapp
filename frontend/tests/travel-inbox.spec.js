@@ -88,9 +88,53 @@ test.describe('Chats for travel agencies (skin=travel)', () => {
     await expect(strip).toContainText('₹60,000 / ₹1,82,000');
     await expect(strip.locator('.stp.cur')).toHaveText('Advance');
     await expect(strip).toContainText('Reply window');
-    // Quick replies only fill the reply box — nothing is sent until the agent presses Send.
+    // Quick replies open in a box of their own — nothing is sent until the agent presses Send.
     await strip.locator('[data-a="pay"]').click();
-    await expect(page.locator('#msg')).toHaveValue(/balance of ₹1,22,000 is due for your Thailand trip/);
+    await expect(page.locator('#rvText')).toHaveValue(/balance of ₹1,22,000 is due for your Thailand trip/);
+    await page.locator('#rvOv').getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.locator('#rvOv')).toBeHidden();
+  });
+
+  test('Ask trip details: the whole message is seen, edited for this send only and sent from the same view', async ({ page }) => {
+    for (const size of [{ width: 390, height: 640 }, { width: 1440, height: 900 }]) {
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
+      await page.setViewportSize(size);
+      await openChats(page);
+      const sent = [];
+      await page.route('**/chat/send', async r => { sent.push(r.request().postDataJSON()); await r.fulfill({ json: { ok: true, data: {} } }); });
+      await page.locator('#list .contact', { hasText: 'Binu' }).click();
+      await page.locator('#msg').fill('half typed');
+      const ask = page.locator('#tvStrip [data-a="ask"]');
+      await ask.click();
+      const box = page.locator('#rvText');
+      await expect(box).toHaveValue(/could you share:\n• Destination\n• Travel dates\n[\s\S]*• Budget and hotel category$/);
+      expect(await box.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+      const ready = await box.inputValue();
+      await box.fill(ready + '\n• Pickup point');
+      await expect(page.locator('#rvSend')).toBeInViewport();
+      await page.locator('#rvSend').click();
+      await expect.poll(() => sent.length).toBe(1);
+      expect(sent[0].text).toContain('• Budget and hotel category\n• Pickup point');
+      await expect(page.locator('#msg')).toHaveValue('half typed');
+      await ask.click();
+      await expect(box).toHaveValue(ready);
+    }
+  });
+
+  test('Ask trip details after 24 hours: an approved template, with its fixed and editable parts shown', async ({ page }) => {
+    const old = conv(9, 'Older', '919800000009'); old.last_customer_at = old.last_message_at = minsAgo(3000);
+    await openChats(page, 'travel', { extra: [old] });
+    await page.route('**/wa/templates**', r => r.fulfill({ json: { data: [{ name: 'trip_details', status: 'APPROVED', language: 'en', category: 'UTILITY', components: [{ type: 'BODY', text: 'Hi {{1}}, please share your travel dates.' }] }] } }));
+    await page.route('**/chats/v2/thread**', r => r.fulfill({ json: { messages: [{ id: 1, role: 'user', content: 'Hi', ts: minsAgo(3000) }], has_more: false } }));
+    await page.locator('#list .contact', { hasText: 'Older' }).click();
+    await page.locator('#tvStrip [data-a="ask"]').click();
+    await expect(page.locator('.rv-closed')).toContainText('approved template');
+    await expect(page.locator('#rvSend')).toHaveCount(0);
+    await page.locator('#rvTpl').click();
+    await page.locator('.tpl-item').click();
+    await expect(page.locator('.tpl-parts')).toContainText('Fixed by WhatsApp');
+    await expect(page.locator('.tpl-parts mark')).toHaveText('{{1}}');
+    await expect(page.locator('#tplV_1')).toHaveValue('Older');
   });
 
   test('PC: four columns — folders with the trip pipeline, chats, the conversation and the trip', async ({ page }) => {
