@@ -23792,13 +23792,16 @@ async function engineFetchAudioBase64(env, mediaUrl){
 // elsewhere in this file) since that path used OpenRouter's `input_audio` content part, which was
 // never verified against a live call and was a plausible source of bad transcripts in its own
 // right rather than a safety net.
-// Sarvam speech-to-text (Indian languages, auto-detects the language) — first choice when the
-// client has a Sarvam key; any failure returns null and Gemini transcribes as before. Real case:
-// a Malayalam voice note heard by Gemini as Hindi got a Hindi answer.
-const ENGINE_SARVAM_STT_MODEL='saarika:v2.5';
+// Sarvam speech-to-text (Indian languages, auto-detects the language) — first choice for every
+// client (own key, else the shared Worker key — see engineTranscribeVoiceNote); any failure returns
+// null and Gemini transcribes as before. Real case: a Malayalam voice note heard by Gemini as Hindi
+// got a Hindi answer. `languageCode` (e.g. 'ml-IN') tells Sarvam the language instead of asking it to
+// detect one. `confidence` is Sarvam's language_probability, only present when it sent one.
+const ENGINE_SARVAM_STT_MODEL='saaras:v3';
 const ENGINE_SARVAM_STT_TIMEOUT_MS=15000;
+const ENGINE_VOICE_HEARD_BY=new WeakMap(); // client row → who transcribed this turn's voice note (activity log)
 export const ENGINE_VOICE_LANG=new WeakMap(); // client row → ISO 639-1 language Sarvam heard this turn
-export async function engineSarvamTranscribeVoice(env, apiKey, mimeType, base64, {fetchFn=fetch}={}){
+export async function engineSarvamTranscribeVoice(env, apiKey, mimeType, base64, {fetchFn=fetch, languageCode='unknown'}={}){
   const key=String(apiKey||'').trim();
   if(!key || !base64) return null;
   const bin=atob(base64), bytes=new Uint8Array(bin.length);
@@ -23808,8 +23811,8 @@ export async function engineSarvamTranscribeVoice(env, apiKey, mimeType, base64,
   const attempt=async(withModel)=>{
     const fd=new FormData();
     fd.append('file', new Blob([bytes], {type}), `voice.${ext}`);
-    if(withModel) fd.append('model', ENGINE_SARVAM_STT_MODEL);
-    fd.append('language_code', 'unknown');
+    if(withModel){ fd.append('model', ENGINE_SARVAM_STT_MODEL); fd.append('mode', 'transcribe'); }
+    fd.append('language_code', languageCode);
     const ctl=new AbortController(), t=setTimeout(()=>ctl.abort(), ENGINE_SARVAM_STT_TIMEOUT_MS);
     try{ return await fetchFn('https://api.sarvam.ai/speech-to-text', {method:'POST', headers:{'api-subscription-key':key}, body:fd, signal:ctl.signal}); }
     finally{ clearTimeout(t); }
@@ -23822,9 +23825,61 @@ export async function engineSarvamTranscribeVoice(env, apiKey, mimeType, base64,
     const data=await r.json().catch(()=>({}));
     const text=String(data?.transcript||'').trim();
     if(!text) return null;
-    const lang=String(data?.language_code||'').toLowerCase().split('-')[0];
-    return {text, lang:/^[a-z]{2}$/.test(lang)?lang:''};
+    let lang=String(data?.language_code||'').toLowerCase().split('-')[0];
+    if(lang==='od') lang='or'; // Sarvam's code for Odia; the rest of the engine uses ISO 639-1
+    const prob=data?.language_probability;
+    return {text, lang:/^[a-z]{2}$/.test(lang)?lang:'', ...(typeof prob==='number'?{confidence:prob}:{})};
   }catch(e){ await reportOpsError(env, 'engineSarvamTranscribeVoice — request threw', e); return null; }
+}
+
+// Languages a voice note can be re-heard in when Sarvam is unsure. English is left out on purpose:
+// it is the default for most clients, and customers who type English often speak something else.
+const ENGINE_SARVAM_STT_CODES={ml:'ml-IN', hi:'hi-IN', ta:'ta-IN', te:'te-IN', kn:'kn-IN', bn:'bn-IN', gu:'gu-IN', mr:'mr-IN', pa:'pa-IN', or:'od-IN', ur:'ur-IN'};
+const ENGINE_SARVAM_STT_MIN_CONFIDENCE=0.7;
+const ENGINE_SARVAM_STT_DAILY_LIMIT=50; // shared-key requests per client per day (env.SARVAM_STT_DAILY_LIMIT)
+
+// The language this customer most likely speaks: the script of their own latest messages, else the
+// client's configured language.
+export function engineExpectedVoiceLang(history, fallback){
+  const msgs=(history||[]).filter(m=>m?.role==='user' && typeof m.content==='string' && !/^\(SYSTEM NOTE/i.test(m.content)).slice(-6);
+  for(let i=msgs.length-1;i>=0;i--){ const l=engineScriptLang(msgs[i].content); if(l) return l; }
+  return String(fallback||'').toLowerCase().split('-')[0];
+}
+
+// One shared-key speech-to-text request, or the client's own key. Counted apart from any other
+// shared Sarvam use ("stt:<client>"), so listening never eats another allowance.
+function engineClaimSarvamStt(env, c, clientId){
+  const n=env?.SARVAM_STT_DAILY_LIMIT==null||env.SARVAM_STT_DAILY_LIMIT===''?NaN:Number(env.SARVAM_STT_DAILY_LIMIT);
+  return engineClaimSarvamCredential(env, c, clientId, {bucket:'stt', limit:Number.isFinite(n)?Math.max(0,Math.floor(n)):ENGINE_SARVAM_STT_DAILY_LIMIT});
+}
+
+// Voice note → {text, lang, by}. Sarvam first (client key, else shared key within its daily limit),
+// Gemini otherwise. The shared key is for LISTENING only: it never makes a client's replies voice.
+//  • Arabic is not a Sarvam language — expected Arabic goes straight to Gemini.
+//  • Sarvam unsure of the language → heard again in the customer's expected language; with no
+//    expected language to try, Gemini decides, and Sarvam's text is only the last resort.
+//  • A confident Sarvam answer always stands, so a customer who switches language is followed.
+// `lang` is '' when Gemini transcribed (the transcript's own script then decides the reply).
+export async function engineTranscribeVoiceNote(env, c, clientId, audio, {history=[], vocabHint='', sarvamFn=engineSarvamTranscribeVoice, geminiFn=engineGeminiTranscribeVoice}={}){
+  if(!audio?.base64) return null;
+  const expected=engineExpectedVoiceLang(history, c.language);
+  let unsure=null;
+  if(expected!=='ar'){
+    const cred=await engineClaimSarvamStt(env, c, clientId);
+    const first=cred?await sarvamFn(env, cred.apiKey, audio.mimeType, audio.base64).catch(()=>null):null;
+    if(first?.text){
+      const by=cred.source==='client'?'Sarvam':'Sarvam, shared key';
+      const low=typeof first.confidence==='number' && first.confidence<ENGINE_SARVAM_STT_MIN_CONFIDENCE;
+      if(!low || first.lang===expected) return {text:first.text, lang:first.lang, by};
+      unsure={text:first.text, lang:first.lang, by};
+      const code=ENGINE_SARVAM_STT_CODES[expected];
+      const again=code?await engineClaimSarvamStt(env, c, clientId):null;
+      const second=again?await sarvamFn(env, again.apiKey, audio.mimeType, audio.base64, {languageCode:code}).catch(()=>null):null;
+      if(second?.text) return {text:second.text, lang:expected, by};
+    }
+  }
+  const text=await geminiFn(env, audio.mimeType, audio.base64, expected, vocabHint);
+  return text?{text, lang:'', by:'Gemini'}:unsure;
 }
 
 async function engineGeminiTranscribeVoice(env, mimeType, base64, langHintCode, vocabHint){
@@ -27491,7 +27546,7 @@ async function engineFetchImageForAi(mediaUrl){
 }
 // imagePrompt: Human-like chat → "Understand stickers and images" asks for a TAG line as well
 // (bot-persona.js BP_IMAGE_TAG_PROMPT); the caller reads it with bpParseImageTag.
-async function engineResolveUserText(env, c, mediaType, mediaUrl, text, imagePrompt=ENGINE_IMAGE_DESCRIBE_PROMPT){
+async function engineResolveUserText(env, c, mediaType, mediaUrl, text, imagePrompt=ENGINE_IMAGE_DESCRIBE_PROMPT, {clientId=c.Id, history=[]}={}){
   if(mediaType==='image' && mediaUrl){
     const imageTokens=imagePrompt===ENGINE_IMAGE_DESCRIBE_PROMPT?100:140;
     // The client's own AI Models provider reads the photo when it can see images (Claude, Gemini,
@@ -27525,9 +27580,9 @@ async function engineResolveUserText(env, c, mediaType, mediaUrl, text, imagePro
     // one below so the AI's reply naturally asks the customer to resend, rather than answering a
     // fabricated question.
     if(audio?.tooShort) return '(SYSTEM NOTE — NOT THE CUSTOMER\'S WORDS: the customer\'s voice note was too short/silent to transcribe. Ask them to speak for a few seconds and resend. Do NOT say you cannot give voice replies — voice replies are supported.)';
-    const sarvam=audio?await engineSarvamTranscribeVoice(env, c.sarvam_api_key, audio.mimeType, audio.base64).catch(()=>null):null;
-    if(sarvam?.lang) ENGINE_VOICE_LANG.set(c, sarvam.lang);
-    const transcript=sarvam?.text || (audio?await engineGeminiTranscribeVoice(env, audio.mimeType, audio.base64, c.language, engineBuildTranscribeVocabHint(c)):null);
+    const heard=await engineTranscribeVoiceNote(env, c, clientId, audio, {history, vocabHint:engineBuildTranscribeVocabHint(c)});
+    if(heard){ ENGINE_VOICE_HEARD_BY.set(c, heard.by); if(heard.lang) ENGINE_VOICE_LANG.set(c, heard.lang); }
+    const transcript=heard?.text;
     return transcript || '(SYSTEM NOTE — NOT THE CUSTOMER\'S WORDS: the customer sent a voice note but transcription failed due to a technical issue. Ask them to please resend the voice note or type their question instead. Do NOT say you cannot give voice replies — voice replies are supported.)';
   }
   return text || (mediaType==='voice'?'(sent a voice note)':'');
@@ -37948,20 +38003,25 @@ function engineSarvamDailyFallbackLimit(env){
 // Client-owned Sarvam keys are never charged to LeadVyne's allowance. The shared Worker key is
 // protected by an atomic D1 daily counter; if D1/migration is unavailable, fail closed to the text
 // reply instead of accidentally creating unbounded paid usage.
-async function engineClaimSarvamCredential(env, c, clientId){
+let _sarvamUsageReady=false;
+async function engineClaimSarvamCredential(env, c, clientId, {bucket='', limit=engineSarvamDailyFallbackLimit(env)}={}){
   const credential=engineResolveSarvamCredential(env,c);
   if(!credential || credential.source==='client') return credential;
-  const limit=engineSarvamDailyFallbackLimit(env);
   if(!env.DB || limit<=0) return null;
+  const usageKey=(bucket?bucket+':':'')+String(clientId);
   const usageDate=new Date().toISOString().slice(0,10);
   try{
+    if(!_sarvamUsageReady){ // same table as migration 0091, in case that was never applied
+      await env.DB.prepare(`CREATE TABLE IF NOT EXISTS voice_sarvam_daily_usage (client_id TEXT NOT NULL, usage_date TEXT NOT NULL, usage_count INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (client_id, usage_date))`).run();
+      _sarvamUsageReady=true;
+    }
     await env.DB.prepare(`INSERT OR IGNORE INTO voice_sarvam_daily_usage
       (client_id,usage_date,usage_count,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)`)
-      .bind(String(clientId),usageDate).run();
+      .bind(usageKey,usageDate).run();
     const claimed=await env.DB.prepare(`UPDATE voice_sarvam_daily_usage
       SET usage_count=usage_count+1,updated_at=CURRENT_TIMESTAMP
       WHERE client_id=? AND usage_date=? AND usage_count<? RETURNING usage_count`)
-      .bind(String(clientId),usageDate,limit).first();
+      .bind(usageKey,usageDate,limit).first();
     return claimed?credential:null;
   }catch(e){
     await reportOpsError(env,'engineClaimSarvamCredential — Worker fallback quota unavailable',e,{clientId});
@@ -42148,7 +42208,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
       return json({ok:true,route:'strict_media',sent:!!strictTurn.text&&c.bot_reply_disabled!=='Yes'});
     }
     const _bpMedia=mediaType==='image' && bpConfig(c).media_guard;
-    let userText=await engineResolveUserText(env, c, mediaType, mediaUrl, text, _bpMedia?BP_IMAGE_TAG_PROMPT:ENGINE_IMAGE_DESCRIBE_PROMPT);
+    let userText=await engineResolveUserText(env, c, mediaType, mediaUrl, text, _bpMedia?BP_IMAGE_TAG_PROMPT:ENGINE_IMAGE_DESCRIBE_PROMPT, {clientId, history:state.activeHistory});
     // Human-like chat → "Understand stickers and images": a sticker gets a light, human reply; a
     // harassing or unrelated image goes to a person instead of the bot.
     if(_bpMedia && userText!==ENGINE_IMAGE_UNREADABLE_NOTE){
@@ -42167,7 +42227,7 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     state.voiceDirect=vdIsHeardVoice(mediaType, userText);
     if(mediaType==='voice'){
       const unread=/^\(SYSTEM NOTE/i.test(String(userText||''));
-      await logEngineSkip(env, clientId, phone, convId, 'voice-transcript', (unread?(/too short/i.test(userText)?'Too short or silent to transcribe':`Could not transcribe${mediaUrl?'':' (no audio link)'}`):`Heard${ENGINE_VOICE_LANG.get(c)?` by Sarvam (${ENGINE_VOICE_LANG.get(c)})`:''}: ${String(userText||'').slice(0,200)}`)+` · Sarvam key: ${String(c.sarvam_api_key||'').trim()?'set':'not set (reply goes as text)'}`);
+      await logEngineSkip(env, clientId, phone, convId, 'voice-transcript', (unread?(/too short/i.test(userText)?'Too short or silent to transcribe':`Could not transcribe${mediaUrl?'':' (no audio link)'}`):`Heard${ENGINE_VOICE_HEARD_BY.get(c)?` by ${ENGINE_VOICE_HEARD_BY.get(c)}`:''}${ENGINE_VOICE_LANG.get(c)?` (${ENGINE_VOICE_LANG.get(c)})`:''}: ${String(userText||'').slice(0,200)}`)+` · Client Sarvam key: ${String(c.sarvam_api_key||'').trim()?'set':'not set (reply goes as text)'}`);
       await voiceLogEvent(env,c,clientId,parsed.convId,'received',{phone,text:unread?'':userText,detail:unread?(/too short/i.test(userText)?'Too short or silent to transcribe':'Could not transcribe'):''});
     }
     let introAction=engineResolveIntroInternalAction(userText,c.language||'en');
@@ -50966,7 +51026,7 @@ async function fpHandleAdminWhatsappMessage(env, c, clientId, convId, mediaType,
   if(mediaType==='voice' && mediaUrl){
     const audio=await engineFetchAudioBase64(env, mediaUrl);
     if(audio?.tooShort){ await engineSendChatwootReply(env, c, clientId, convId, "That voice note was too short to make out — could you resend it?"); return; }
-    if(audio?.base64) resolvedText=await engineGeminiTranscribeVoice(env, audio.mimeType, audio.base64, c.language, c.client_name);
+    if(audio?.base64) resolvedText=(await engineTranscribeVoiceNote(env, c, clientId, audio, {vocabHint:c.client_name}))?.text;
     if(!resolvedText){ await engineSendChatwootReply(env, c, clientId, convId, "Couldn't quite make that out — could you type it instead?"); return; }
   }else if(mediaType==='image' && mediaUrl){
     try{

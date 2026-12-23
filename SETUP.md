@@ -5307,7 +5307,15 @@ exception to this fallback pattern — deliberately Gemini-only, no OpenRouter b
 - Voice notes without `GEMINI_API_KEY` set, or where the Gemini transcription call fails, still
   fall back to the same `"(sent a voice note)"` placeholder text engine.json always sent instead
   (that placeholder isn't new, only now it's a fallback rather than the only behavior).
-- **Transcription is Gemini-only, deliberately no OpenRouter fallback.** An earlier revision routed
+- **Listening uses Sarvam for every client (`engineTranscribeVoiceNote`).** The client's own Sarvam
+  key, else the shared Worker secret `SARVAM_API_KEY` (`wrangler secret put SARVAM_API_KEY`), up to
+  `SARVAM_STT_DAILY_LIMIT` requests per client per UTC day (default 50, `"0"` turns it off; counted in D1
+  `voice_sarvam_daily_usage` as `stt:<client id>`). Model `saaras:v3`. When Sarvam reports low
+  confidence in the language, the note is heard again in the language the customer has been writing
+  in (else the client's language). Gemini takes over when there is no key, the limit is reached,
+  Sarvam fails, or Arabic is expected. The shared key only listens: live voice replies still need
+  the client's own key. The activity log's `voice-transcript` line says who heard each note.
+- **The Gemini step has no OpenRouter fallback, deliberately.** An earlier revision routed
   a failed direct Gemini call through OpenRouter's OpenAI-compatible `input_audio` content part as
   a backup — that shape was never verified against a live call and was a plausible source of bad/
   garbled transcripts in its own right, not a safety net. Removed; `engineGeminiTranscribeVoice` is
