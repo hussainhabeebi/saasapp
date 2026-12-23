@@ -932,7 +932,7 @@ async function sendPicked(l,e,picked,viaKey,email){
   if(via.length){
     const names=[...(d.docs||[]).map(x=>x.name),...(d.links||[]).map(x=>x.label)];
     const kinds=[...new Set(picked.map(resAsk).filter(Boolean).map(a=>a==='b2b_rates'?'rates':a))];
-    await persist(l,{enqId:e.id,patch:{},docs:{docs:kinds,files:names,via,email:d.email?.ok?d.email.to:'',wa:d.whatsapp?.ok?String(l.Phone||''):''}}).catch(()=>{});
+    await persist(l,{enqId:e.id,patch:{},docs:{docs:kinds,files:names,via,res:picked.filter(v=>v.startsWith('r:')).map(v=>v.slice(2)),email:d.email?.ok?d.email.to:'',wa:d.whatsapp?.ok?String(l.Phone||''):''}}).catch(()=>{});
   }
   return {d,via};
 }
@@ -1062,6 +1062,21 @@ async function persist(l,ch){
     const m={at,by,via:ch.msg.via,text:String(ch.msg.text||'').slice(0,300),email:ch.msg.email||''};
     if(!untouched) cur.msgsSent=[...(cur.msgsSent||[]),m].slice(-20);
     add('message',`${enqCode(tmp,cur)}: ✉️ Message sent by ${m.via.join(' & ')} — ${m.text.slice(0,80)}`,cur.id);
+  }
+  if(ch.fileAdd?.length&&!untouched){
+    cur.files=[...(cur.files||[]),...ch.fileAdd.map(f=>({key:f.key,name:f.name,size:f.size,type:f.type,at,by}))].slice(-ENQ_FILES_MAX);
+    add('docs',`${enqCode(tmp,cur)}: 📎 ${ch.fileAdd.length>1?ch.fileAdd.length+' documents attached':'Document attached'} — ${ch.fileAdd.map(f=>f.name).join(', ').slice(0,160)}`,cur.id);
+  }
+  if(ch.fileRemove&&!untouched){
+    const gone=(cur.files||[]).find(f=>f.key===ch.fileRemove);
+    cur.files=(cur.files||[]).filter(f=>f.key!==ch.fileRemove);
+    if(gone) add('docs',`${enqCode(tmp,cur)}: 🗑 Document removed — ${gone.name}`,cur.id);
+  }
+  if(ch.mail){
+    const m={at,by,via:ch.mail.via,to:ch.mail.to||[],cc:ch.mail.cc||[],subject:String(ch.mail.subject||'').slice(0,200),files:(ch.mail.files||[]).slice(0,10),total:ch.mail.total||0};
+    if(!untouched) cur.emailsSent=[...(cur.emailsSent||[]),m].slice(-20);
+    const n=m.files.length, att=n?` — ${n} attachment${n>1?'s':''}: ${m.files.join(', ').slice(0,160)}`:' — no attachments';
+    add('message',m.via==='outlook'?`${enqCode(tmp,cur)}: ✉️ Outlook draft created${m.to.length?' for '+m.to.join(', '):''}${att}`:`${enqCode(tmp,cur)}: ✉️ Email sent from the CRM to ${m.to.join(', ')}${m.cc.length?' (cc '+m.cc.join(', ')+')':''} · "${m.subject.slice(0,80)}"${att}`,cur.id);
   }
   if(!untouched){ delete cur.derived; await syncServerFollowup(tmp,cur).catch(()=>{}); }
   const patch={Id:Number(l.Id)};
@@ -1225,7 +1240,7 @@ function edLeft(l,e){
       ${canEditTc(l)?`<div class="chips callst">${CALL_ST.map(x=>`<button type="button" class="chip ${c.callSt===x.key?'on':''}" data-callst="${x.key}">${x.icon} ${esc(x.label)}</button>`).join('')}</div>`:''}
       ${c.note?`<div class="small muted" style="margin-top:4px">📝 ${esc(c.note)}</div>`:''}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
-        ${waNum(l.Phone)?`<button type="button" class="btn sm wa" data-contact="wa" data-lead="${l.Id}">💬 WhatsApp</button>`:''}${c.email?`<button type="button" class="btn sm" data-contact="mail" data-lead="${l.Id}">✉️ Email</button>`:''}
+        ${waNum(l.Phone)?`<button type="button" class="btn sm wa" data-contact="wa" data-lead="${l.Id}">💬 WhatsApp</button>`:''}${canSendDocs(l)?'<button type="button" class="btn sm" data-act="email">✉️ Email</button>':c.email?`<button type="button" class="btn sm" data-contact="mail" data-lead="${l.Id}">✉️ Email</button>`:''}
         ${canSendDocs(l)?'<button class="btn sm blue" data-act="senddocs">📤 Send documents</button><button class="btn sm blue" data-act="sendmsg">✉️ Send message</button>':''}
         ${canEditTc(l)?'<button class="btn sm" data-act="editcust">✏️ Edit customer</button>':''}
         ${moduleOn('inbox')?'<button class="btn sm" data-act="chat">💬 Inbox</button>':''}
@@ -1245,8 +1260,9 @@ function edLeft(l,e){
         ${e.note?`<span>Notes</span><span>${esc(e.note)}</span>`:''}`}
         ${(e.msgsSent||[]).length?`<span>Messages sent</span><span>${e.msgsSent.slice(-3).reverse().map(m=>`<div class="small">✉️ ${esc(m.text.slice(0,70))} · ${esc(m.via.join(', '))} <span class="muted">${esc(fmtDT(m.at))}</span></div>`).join('')}</span>`:''}
         ${(e.docsSent||[]).length?`<span>Documents sent</span><span>${e.docsSent.slice(-3).reverse().map(d=>`<div class="small">📤 ${esc(docsText(d))} · ${esc(d.via.join(', '))} <span class="muted">${esc(fmtDT(d.at))}</span></div>`).join('')}</span>`:''}
+        ${(e.emailsSent||[]).length?`<span>Emails</span><span>${e.emailsSent.slice(-3).reverse().map(m=>`<div class="small">✉️ ${m.via==='outlook'?'Outlook draft':'Sent'}${m.to.length?' to '+esc(m.to.join(', ')):''} · ${m.files.length} attachment${m.files.length===1?'':'s'} <span class="muted">${esc(fmtDT(m.at))} · ${esc(staffName(m.by))}</span></div>`).join('')}</span>`:''}
         <span>Created</span><span>${esc(fmtDT(e.createdAt)||'—')}</span>
-      </div></div>`;
+      </div>${enqFilesHTML(l,e)}</div>`;
   }
   if(t==='req'){
     if(e.kind!=='quotation') return `<div class="empty"><div class="e">🧾</div>No travel requirements — this enquiry did not ask for a quotation.${canEditTc(l)&&!e.derived?'<br><br><button class="btn blue" data-act="toquote">📝 Customer now wants a quotation</button>':''}</div>`;
@@ -1342,6 +1358,8 @@ function wireDetail(box,l,e){
   });
   box.querySelectorAll('[data-sent]').forEach(b=>b.onclick=()=>{ f.sent=b.dataset.sent; if(f.sent==='yes'&&OPEN_Q.includes(f.status)) f.status='sent'; if(f.sent==='no'&&['sent','followup'].includes(f.status)) f.status='in_progress'; sel.dirty=false; renderDetail(); sel.dirty=true; });
   box.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>detailAction(b.dataset.act,l,e,b));
+  const ef=box.querySelector('#enqFileIn'); if(ef) ef.onchange=async()=>{ const fs=[...ef.files]; ef.value=''; if(!fs.length) return;
+    try{ const n=await attachEnqFiles(l,e,fs); if(n){ toast(`${n} document${n>1?'s':''} attached`,'ok'); render(); } }catch(err){ toast('Not attached: '+err.message,'err'); render(); } };
   const eo=box.querySelector('#edOwner'); if(eo) eo.onchange=async()=>{ eo.disabled=true;
     try{ await persist(l,{enqId:e.id,patch:{},owner:eo.value}); toast(eo.value?`Assigned to ${staffName(eo.value)}`:'Unassigned','ok'); render(); }
     catch(err){ toast('Could not assign: '+err.message,'err'); eo.disabled=false; } };
@@ -1352,6 +1370,9 @@ async function detailAction(act,l,e,btn){
   if(act==='chat') return openInbox(l.Id);
   if(act==='senddocs') return openSendDocs(l,e,e.calc?.total?{calc:e.calc}:{});
   if(act==='sendmsg') return openSendMessage(l,e);
+  if(act==='email') return openEmail(l,e);
+  if(act==='fileview') return viewEnqFile(btn.dataset.key);
+  if(act==='fileremove') return removeEnqFile(l,e,btn.dataset.key,btn);
   if(act==='capture'||act==='toquote'){ if(sel.dirty&&!confirm('Discard the changes you have not saved?')) return; const id=sel.enqId; sel.dirty=false; if(sel.where==='drawer') closeDrawer(); sel=null; startWizard({leadId:l.Id,enqId:id}); go('newenq'); return; }
   if(act==='editcust') return editCustomer(l);
   if(act==='editreq') return editRequirements(l,e);
@@ -2233,7 +2254,7 @@ async function runSendDocs(){
   let recorded='';
   if(via.length){
     const kinds=[...new Set((d.docs||[]).map(x=>x.kind).concat((d.links||[]).map(x=>x.kind)))];
-    const rec={pkg:pk?String(pk.id):'', pkgName:pk?.name||'', docs:kinds, files:(d.docs||[]).map(x=>x.name), via,
+    const rec={pkg:pk?String(pk.id):'', pkgName:pk?.name||'', docs:kinds, files:(d.docs||[]).map(x=>x.name), via, res:[...D.res],
       email:d.email?.ok?d.email.to:'', wa:d.whatsapp?.ok?String(l.Phone||''):''};
     const patch={};
     if(!e.derived&&e.kind!=='quotation'){
@@ -2336,6 +2357,200 @@ async function runSendMessage(){
   $('msgFoot').innerHTML='<button class="btn primary" data-close>Done</button>';
   $('msgFoot').querySelector('[data-close]').onclick=closeModal;
   toast(via.length?`Sent by ${via.join(' & ')}`:'Not sent',via.length?'ok':'err');
+}
+
+/* ═════════ 📎 Enquiry documents + ✉️ Email with attachments (Enquiry details → ✉️ Email) ═════════
+   Documents can be attached to an enquiry (PDF, JPG, PNG, DOCX — 10 MB each, kept in the CRM's own
+   storage, visible only to signed-in staff). ✉️ Email opens a composer that gathers what is already
+   on the enquiry — its attached documents, the package PDF, the quotation PDF and the catalogue
+   documents sent before — checks each one on the server (still there? type? size?) and lets the
+   user review the message and the files before sending:
+     • ✉️ Send from CRM — the server reads the files from storage and sends them by the client's
+       email account (Full dashboard → Settings → Integrations → Resend), replies to the sender address;
+     • 🪟 Open in Outlook — an .eml draft with the files already attached opens in Outlook / Apple
+       Mail, to send from the user's own mailbox.
+   Either way it is recorded on the enquiry ("Emails" and the Activity History). lead-email.js. */
+const ENQ_FILES_MAX=30, ENQ_FILE_MAX=10*1024*1024, EMAIL_TOTAL_MAX=25*1024*1024;
+const ENQ_FILE_ACCEPT='.pdf,.jpg,.jpeg,.png,.docx';
+const FILE_ICON={pdf:'📄',jpg:'🖼️',png:'🖼️',docx:'📝'};
+function enqFilesHTML(l,e){
+  const files=e.files||[], can=canSendDocs(l);
+  if(!files.length&&!can) return '';
+  return `<div class="enqfiles"><div class="enqfiles-h"><b>📎 Documents</b><span class="small muted">${files.length?files.length+' on this enquiry':'None yet'}</span>
+      ${can?(e.derived?'<span class="small muted">Capture the enquiry to attach documents</span>':`<label class="btn sm">＋ Attach<input type="file" id="enqFileIn" multiple accept="${ENQ_FILE_ACCEPT}" hidden></label>`):''}</div>
+    ${files.map(f=>`<div class="enqfile"><span>${FILE_ICON[f.type]||'📄'}</span><span class="nm" title="${esc(f.name)}"><b>${esc(f.name)}</b><span class="small muted">${esc(fmtSize(f.size))} · ${esc(staffName(f.by))}</span></span>
+      <button type="button" class="btn sm" data-act="fileview" data-key="${esc(f.key)}" title="Open">👁</button>${can?`<button type="button" class="btn sm" data-act="fileremove" data-key="${esc(f.key)}" title="Remove">✕</button>`:''}</div>`).join('')}
+    ${can&&!e.derived?'<div class="small muted">PDF, JPG, PNG or DOCX · up to 10 MB each. ✉️ Email attaches them for you.</div>':''}</div>`;
+}
+// Uploads to the CRM's storage, then adds them to the enquiry in one save. → how many were attached.
+async function attachEnqFiles(l,e,files){
+  const ok=[], bad=[];
+  for(const f of files){
+    if(!/\.(pdf|jpe?g|png|docx)$/i.test(f.name)){ bad.push(`${f.name}: only PDF, JPG, PNG or DOCX`); continue; }
+    if(f.size>ENQ_FILE_MAX){ bad.push(`${f.name}: larger than 10 MB`); continue; }
+    if((e.files||[]).length+ok.length>=ENQ_FILES_MAX){ bad.push(`${f.name}: at most ${ENQ_FILES_MAX} documents on an enquiry`); continue; }
+    const fd=new FormData(); fd.append('file',f,f.name); fd.append('lead_id',l.Id);
+    try{ const r=await fetch(WORKER+'/lead-docs/enq-upload',{method:'POST',headers:authH(),body:fd}); const d=await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(d.error||('HTTP '+r.status)); ok.push(d.file); }
+    catch(err){ bad.push(`${f.name}: ${err.message}`); }
+  }
+  if(bad.length) toast(bad.join(' · '),'err');
+  if(ok.length) await persist(l,{enqId:e.id,patch:{},fileAdd:ok});
+  return ok.length;
+}
+async function removeEnqFile(l,e,key,btn){
+  const f=(e.files||[]).find(x=>x.key===key); if(!f) return;
+  if(!confirm(`Remove "${f.name}" from this enquiry? The file is deleted.`)) return;
+  if(btn) btn.disabled=true;
+  try{ await persist(l,{enqId:e.id,patch:{},fileRemove:key}); api(WORKER+'/lead-docs/enq-remove',{method:'POST',body:JSON.stringify({key})}).catch(()=>{}); toast('Document removed','ok'); render(); }
+  catch(err){ toast('Could not remove: '+err.message,'err'); if(btn) btn.disabled=false; }
+}
+// Private files: fetched with the session, opened from memory (no public link exists).
+async function viewEnqFile(key){
+  const w=window.open('','_blank');
+  try{ const r=await fetch(`${WORKER}/lead-docs/enq-file?key=${encodeURIComponent(key)}`,{headers:authH()});
+    if(!r.ok){ const d=await r.json().catch(()=>({})); throw new Error(d.error||('HTTP '+r.status)); }
+    const url=URL.createObjectURL(await r.blob()); if(w) w.location=url; else location.assign(url); setTimeout(()=>URL.revokeObjectURL(url),60000); }
+  catch(err){ if(w) w.close(); toast('Could not open: '+err.message,'err'); }
+}
+// The quotation as the Send documents window builds it, for the quotation PDF.
+function quoteOf(l,e){
+  return {amount:e.qAmount||e.calc?.total||0, lines:e.calc?.lines||[], currency:'INR', ref:e.qRef&&!/^https?:\/\//.test(e.qRef)?e.qRef:'Q-'+enqCode(l,e),
+    validUntil:addDays(todayStr(),Number(cfg().validDays)||7), note:e.calc?.note||'', travelDate:e.travelDate||'', nights:e.nights||'', adults:e.adults||'',
+    children:e.children||'', rooms:e.rooms||'', meal:e.meal||'', resort:e.resort||'', islands:(e.islands||[]).join(', ')};
+}
+// What is already on the enquiry, as attachments: its documents, package PDF, quotation, catalogue documents sent.
+function enqAttachments(l,e){
+  const out=[], seen=new Set(), push=(id,a)=>{ if(seen.has(id)) return; seen.add(id); out.push({id,on:true,src:'enquiry',...a}); };
+  (e.files||[]).forEach(f=>push('f:'+f.key,{item:{t:'file',key:f.key,name:f.name},name:f.name,icon:FILE_ICON[f.type]||'📄',from:'Attached to the enquiry'}));
+  const pk=(PKGS?.packages||[]).find(p=>String(p.id)===String(e.pkgId||''));
+  if(pk&&pk.brochure) push('p:'+pk.id,{item:{t:'pkg',id:String(pk.id)},name:pk.name,icon:'🏝️',from:pk.cat?'Package PDF':'Package brochure'});
+  if(e.kind==='quotation'&&Number(e.qAmount||e.calc?.total)>0) push('q',{item:{t:'quote',pkgId:pk?String(pk.id):'',quote:quoteOf(l,e)},name:`Quotation ${quoteOf(l,e).ref}`,icon:'📝',from:`Quotation PDF · ${money(e.qAmount||e.calc?.total)}`});
+  const sent=[...new Set((e.docsSent||[]).flatMap(d=>d.res||[]))];
+  for(const id of sent){ const r=resources().find(x=>String(x.id)===String(id)); push('r:'+id,{item:{t:'res',id:String(id)},name:r?.name||'Catalogue document',icon:RES_KINDS[r?.kind]?.icon||'📚',from:'Sent before · Package Catalogue'}); }
+  return out;
+}
+let EM=null;
+function openEmail(l,e){
+  if(!canSendDocs(l)) return toast('You cannot email this customer','err');
+  const c=custOf(l), ag=cfg().name||clientRecord?.client_name||'Scallops';
+  EM={leadId:l.Id, enqId:e.id, to:c.email||'', cc:'', subject:`Your Lakshadweep enquiry #${enqCode(l,e)} — ${ag}`,
+    message:`Dear ${nameOf(l)||'Sir / Madam'},\n\nPlease find the documents for your Lakshadweep trip attached.\nDo reply to this email or call us if you have any questions.\n\nRegards,\n${ag}`,
+    atts:[], checked:{}, checking:false, busy:false};
+  modal(`<div class="modal-h"><h3>✉️ Email — ${esc(nameOf(l))}</h3><button class="xbtn" data-close>✕</button></div>
+    <div class="modal-b" id="emBody"><div class="muted small">Gathering the enquiry's documents…</div></div>
+    <div class="modal-f" id="emFoot"><button class="btn" data-close>Cancel</button><button class="btn" id="emOutlook" disabled>🪟 Open in Outlook</button><button class="btn primary" id="emSend" disabled>✉️ Send from CRM</button></div>`);
+  document.querySelector('#modalRoot .modal').classList.add('wide');
+  $('emSend').onclick=()=>runEmail('send'); $('emOutlook').onclick=()=>runEmail('eml');
+  loadPackages().catch(()=>{}).finally(()=>{ if(EM?.leadId!==l.Id) return; EM.atts=enqAttachments(l,findEnq(l,e.id)||e); renderEmail(); checkEmail(); });
+}
+// Asks the server about each attachment (still in storage? type? size?) — the review the user sees.
+async function checkEmail(){
+  const M=EM; if(!M) return;
+  const todo=M.atts.filter(a=>!M.checked[a.id]); if(!todo.length) return renderEmail();
+  M.checking=true; renderEmail();
+  try{ const d=await api(WORKER+'/lead-docs/email',{method:'POST',body:JSON.stringify({mode:'check',lead_id:M.leadId,enq_id:M.enqId,items:todo.map(a=>a.item)})});
+    if(EM!==M) return;
+    todo.forEach((a,i)=>{ const r=(d.items||[])[i]||{ok:false,error:'Not checked'}; M.checked[a.id]=r; if(!r.ok) a.on=false; }); }
+  catch(err){ if(EM===M) todo.forEach(a=>{ M.checked[a.id]={ok:false,error:'Could not check: '+err.message}; a.on=false; }); }
+  M.checking=false; renderEmail();
+}
+function emailTotal(){ return EM.atts.filter(a=>a.on&&EM.checked[a.id]?.ok).reduce((n,a)=>n+(EM.checked[a.id].size||0),0); }
+function emailReady(mode){
+  const M=EM; if(!M) return 'Not ready';
+  if(M.checking) return 'Checking the documents…';
+  if(M.busy) return 'Working…';
+  const to=M.to.split(/[,;\s]+/).filter(Boolean), cc=M.cc.split(/[,;\s]+/).filter(Boolean);
+  if(mode==='send'&&!to.length) return "Enter the customer's email";
+  if([...to,...cc].some(x=>!validEmail(x))) return 'Check the email addresses';
+  if(!M.subject.trim()) return 'Write a subject';
+  if(M.atts.filter(a=>a.on).length>10) return 'At most 10 attachments';
+  if(emailTotal()>EMAIL_TOTAL_MAX) return 'Attachments over 25 MB';
+  if(mode==='send'&&PKGS?.email&&!PKGS.email.ready) return 'Email not connected';
+  return '';
+}
+function syncEmailBtns(){
+  const s=$('emSend'), o=$('emOutlook'); if(!s||!EM) return;
+  const ws=emailReady('send'), wo=emailReady('eml'), n=EM.atts.filter(a=>a.on).length;
+  s.disabled=!!ws; s.title=ws||`Send from ${PKGS?.email?.from||'the CRM'}`; s.textContent=ws&&ws!=='Write a subject'?(ws==='Email not connected'?'✉️ Send from CRM (not connected)':'✉️ Send from CRM'):`✉️ Send from CRM${n?` · ${n} file${n>1?'s':''}`:''}`;
+  o.disabled=!!wo; o.title=wo||'Download a draft with the files attached — opens in Outlook / Apple Mail';
+  const m=$('emMeter'); if(m){ const t=emailTotal(); m.innerHTML=`<span class="bar"><i style="width:${Math.min(100,t/EMAIL_TOTAL_MAX*100)}%"></i></span> ${fmtSize(t)||'0 KB'} of 25 MB`; m.classList.toggle('over',t>EMAIL_TOTAL_MAX); }
+}
+function renderEmail(){
+  const M=EM, box=$('emBody'); if(!M||!box) return;
+  const l=findLead(M.leadId), em=PKGS?.email;
+  const lib=resources().filter(r=>!M.atts.some(a=>a.id==='r:'+r.id));
+  const row=a=>{ const ck=M.checked[a.id], bad=ck&&!ck.ok;
+    return `<label class="ematt ${bad?'bad':''}"><input type="checkbox" data-ematt="${esc(a.id)}" ${a.on?'checked':''} ${bad||!ck?'disabled':''}>
+      <span class="ic">${a.icon}</span><span class="nm"><b>${esc(ck?.ok?ck.name:a.name)}</b><span class="small muted">${esc(a.from)}</span></span>
+      <span class="small ${bad?'err':'muted'}">${!ck?'checking…':bad?'⚠️ '+esc(ck.error):esc(fmtSize(ck.size))}</span>
+      ${a.src==='new'?`<button type="button" class="btn sm" data-emrm="${esc(a.id)}" title="Take off this email">✕</button>`:''}</label>`; };
+  box.innerHTML=`${em&&!em.ready?`<div class="notice">✉️ <b>Send from CRM</b> needs the email account connected (Full dashboard → Settings → Integrations → Resend). You can still use <b>🪟 Open in Outlook</b>.</div>`:''}
+    <div class="g2"><div class="field"><label>To *</label><input class="inp" type="email" id="emTo" value="${esc(M.to)}" placeholder="customer@example.com"></div>
+      <div class="field"><label>Cc</label><input class="inp" id="emCc" value="${esc(M.cc)}" placeholder="optional — separate with commas"></div></div>
+    <div class="field"><label>Subject *</label><input class="inp" id="emSubject" value="${esc(M.subject)}" maxlength="200"></div>
+    <div class="field"><label>Message</label><textarea class="inp" id="emMsg" rows="6" maxlength="8000">${esc(M.message)}</textarea></div>
+    <div class="field"><label>Attachments <span class="muted small">— review before sending; untick what should not go</span></label>
+      <div class="ematts">${M.atts.length?M.atts.map(row).join(''):'<div class="small muted">No documents on this enquiry yet — add some below.</div>'}</div>
+      <div class="emadd"><label class="btn sm">📎 Add from computer<input type="file" id="emFiles" multiple accept="${ENQ_FILE_ACCEPT}" hidden></label>
+        ${lib.length?`<select class="inp" id="emLib" style="max-width:260px"><option value="">📚 Add from the Package Catalogue…</option>${lib.map(r=>`<option value="${esc(r.id)}">${RES_KINDS[r.kind]?.icon||'📄'} ${esc(r.name)}</option>`).join('')}</select>`:''}
+        <span class="emmeter" id="emMeter"></span></div>
+      <div class="small muted">PDF, JPG, PNG or DOCX · 10 MB each · 25 MB in all. Files added from the computer are also kept on the enquiry.</div></div>
+    <div class="small muted">✉️ <b>Send from CRM</b>: from ${esc(em?.from||'your email account')}${cfg().senderEmail?`, replies go to ${esc(cfg().senderEmail)}`:''}. 🪟 <b>Open in Outlook</b>: downloads a draft with the files attached — open it, check it, press Send in Outlook.</div>`;
+  [['emTo','to'],['emCc','cc'],['emSubject','subject'],['emMsg','message']].forEach(([id,k])=>{ const i=box.querySelector('#'+id); i.oninput=()=>{ M[k]=i.value; syncEmailBtns(); }; });
+  box.querySelectorAll('[data-ematt]').forEach(cb=>cb.onchange=()=>{ const a=M.atts.find(x=>x.id===cb.dataset.ematt); if(a) a.on=cb.checked; syncEmailBtns(); });
+  box.querySelectorAll('[data-emrm]').forEach(b=>b.onclick=ev=>{ ev.preventDefault(); M.atts=M.atts.filter(a=>a.id!==b.dataset.emrm); renderEmail(); });
+  const lb=box.querySelector('#emLib'); if(lb) lb.onchange=()=>{ const r=resources().find(x=>String(x.id)===lb.value); if(!r) return;
+    M.atts.push({id:'r:'+r.id,on:true,src:'new',item:{t:'res',id:String(r.id)},name:r.name,icon:RES_KINDS[r.kind]?.icon||'📚',from:'Package Catalogue'}); checkEmail(); };
+  const fi=box.querySelector('#emFiles'); if(fi) fi.onchange=async()=>{ const fs=[...fi.files]; fi.value=''; if(!fs.length) return;
+    const l2=findLead(M.leadId), e2=findEnq(l2,M.enqId); const before=new Set((e2.files||[]).map(f=>f.key));
+    M.busy=true; syncEmailBtns();
+    try{ if(await attachEnqFiles(l2,e2,fs)){ if(sel&&sel.leadId===M.leadId&&!sel.dirty) renderDetail(); } }catch(err){ toast('Not attached: '+err.message,'err'); }
+    M.busy=false; if(EM!==M) return;
+    for(const f of findEnq(findLead(M.leadId),M.enqId).files||[]) if(!before.has(f.key)) M.atts.push({id:'f:'+f.key,on:true,src:'enquiry',item:{t:'file',key:f.key,name:f.name},name:f.name,icon:FILE_ICON[f.type]||'📄',from:'Added now · kept on the enquiry'});
+    checkEmail(); };
+  syncEmailBtns();
+}
+async function runEmail(mode){
+  const M=EM; if(!M||emailReady(mode)) return;
+  const l=findLead(M.leadId); if(!l) return;
+  const e=findEnq(l,M.enqId)||active(l), atts=M.atts.filter(a=>a.on&&M.checked[a.id]?.ok);
+  const body={mode, lead_id:l.Id, enq_id:e.id, to:M.to, cc:M.cc, subject:M.subject.trim(), message:M.message.trim(), items:atts.map(a=>a.item)};
+  M.busy=true; syncEmailBtns(); const b=$(mode==='send'?'emSend':'emOutlook'); if(b) b.textContent=mode==='send'?'Sending…':'Preparing…';
+  let rec;
+  try{
+    const r=await fetch(WORKER+'/lead-docs/email',{method:'POST',headers:authH({'Content-Type':'application/json'}),body:JSON.stringify(body)});
+    if(!r.ok){ const d=await r.json().catch(()=>({}));
+      // A document went missing since the review: show which, and let the user decide.
+      if(Array.isArray(d.items)) atts.forEach((a,i)=>{ const x=d.items[i]; if(x){ M.checked[a.id]=x; if(!x.ok) a.on=false; } });
+      throw new Error(d.error||('HTTP '+r.status)); }
+    const to=M.to.split(/[,;\s]+/).filter(Boolean), cc=M.cc.split(/[,;\s]+/).filter(Boolean);
+    if(mode==='eml'){
+      const blob=await r.blob(), name=(body.subject.slice(0,60).replace(/[^\w\- ]+/g,'').trim().replace(/\s+/g,'-')||'Email')+'.eml';
+      const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+      rec={via:'outlook',to,cc,subject:body.subject,files:atts.map(x=>M.checked[x.id].name),total:emailTotal(),file:name};
+    }else{
+      const d=await r.json().catch(()=>({}));
+      rec={via:'crm',to:d.to||to,cc:d.cc||cc,subject:body.subject,files:d.files||atts.map(x=>M.checked[x.id].name),total:d.total||emailTotal()};
+    }
+  }catch(err){ M.busy=false; toast((mode==='send'?'Not sent: ':'Draft not created: ')+err.message,'err'); renderEmail(); return; }
+  let recorded='';
+  try{ await persist(l,{enqId:e.id,patch:{},mail:rec}); recorded='ok';
+    if(rec.to[0]&&!custOf(l).email) persist(l,{enqId:e.id,patch:{},cust:{email:rec.to[0]}}).catch(()=>{}); }
+  catch(err){ recorded=err.message; }
+  if(sel&&sel.leadId===l.Id){ sel.form=null; sel.dirty=false; }
+  render();
+  const files=rec.files.length?`<div class="small muted" style="margin-top:6px">📎 ${rec.files.map(esc).join(', ')} · ${esc(fmtSize(rec.total)||'0 KB')}</div>`:'<div class="small muted">No attachments.</div>';
+  $('emBody').innerHTML=`<div class="dresults">${rec.via==='crm'
+      ?`<div class="dres ok">✉️ <b>Sent from the CRM</b> to ${esc(rec.to.join(', '))}${rec.cc.length?` (cc ${esc(rec.cc.join(', '))})`:''}</div>`
+      :`<div class="dres ok">🪟 <b>Outlook draft downloaded</b> — ${esc(rec.file)}</div>
+        <div class="small">Open the downloaded file (double-click it, or from the browser's downloads). Outlook or Apple Mail opens a new email with the files attached — check it and press <b>Send</b> there.</div>`}
+    ${files}
+    ${recorded==='ok'?'<div class="notice green" style="margin-top:10px">✓ Recorded on the enquiry (Emails and Activity History).</div>':`<div class="notice" style="margin-top:10px">Done, but it could not be recorded on the enquiry: ${esc(recorded)}</div>`}</div>`;
+  $('emFoot').innerHTML='<button class="btn primary" data-close>Done</button>';
+  $('emFoot').querySelector('[data-close]').onclick=closeModal;
+  EM=null;
+  toast(rec.via==='crm'?'Email sent':'Outlook draft downloaded','ok');
 }
 
 /* ═════════ ⬆️ Import leads from a CSV file (Enquiries tab) ═════════

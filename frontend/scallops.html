@@ -196,6 +196,18 @@ nav.side .grp-b{display:flex;flex-direction:column;gap:3px}
 @media(max-width:640px){.dquote .g3{grid-template-columns:1fr}}
 .dres{padding:10px 12px;border-radius:10px;margin-bottom:8px;font-size:13.5px}
 .dres.ok{background:#EAF8EF;color:#14532D}.dres.bad{background:#FDECEC;color:#8B1C1C}
+.enqfiles{margin-top:12px;border-top:1px solid var(--line);padding-top:10px;display:flex;flex-direction:column;gap:6px}
+.enqfiles-h{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.enqfiles-h label.btn{margin-left:auto;cursor:pointer}
+.enqfile{display:flex;gap:8px;align-items:center;background:var(--slate-bg);border-radius:10px;padding:6px 8px;font-size:13px}
+.enqfile .nm{flex:1;min-width:0;display:flex;flex-direction:column}.enqfile .nm b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.enqfile .btn.sm{padding:3px 7px}
+.ematts{display:flex;flex-direction:column;gap:6px}
+.ematt{display:flex;gap:10px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13px;cursor:pointer}
+.ematt .nm{flex:1;min-width:0;display:flex;flex-direction:column}.ematt .nm b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ematt.bad{background:#FFF7ED;border-color:#FED7AA;cursor:default}.ematt .err{color:#9A3412;text-align:right;max-width:45%}
+.emadd{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}.emadd label.btn{cursor:pointer}
+.emmeter{margin-left:auto;font-size:12px;color:var(--muted);display:flex;gap:6px;align-items:center}.emmeter.over{color:#B91C1C;font-weight:600}
+.emmeter .bar{width:90px;height:6px;border-radius:3px;background:var(--slate-bg);overflow:hidden;display:inline-block}.emmeter .bar i{display:block;height:100%;background:var(--accent,#0B6E99)}.emmeter.over .bar i{background:#B91C1C}
 .field .stepper-num{align-self:flex-start}
 .field .stepper-num input{border:none;width:52px;padding:0;box-shadow:none}
 a.btn{text-decoration:none}
@@ -747,6 +759,6 @@ nav.bottom{display:none}
 <div id="toasts"></div>
 
 <script src="dashboard-skins.js?v=3"></script>
-<script src="scallops.js?v=8"></script>
+<script src="scallops.js?v=9"></script>
 </body>
 </html>
