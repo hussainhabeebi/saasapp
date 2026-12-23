@@ -1,0 +1,118 @@
+// 🏔️ KMC: passenger edit / delete in the ledger, message + PDF in one step (Trip Accounts, Inbox quotation),
+// and the phone layout. The real Worker modules answer on in-memory SQLite.
+import { test, expect } from '@playwright/test';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { sqliteD1 } from '../../cloudflare-worker/umrah-test-env.js';
+import { handleKmc } from '../../cloudflare-worker/kmc-trips.js';
+import { handleTravelAccounts } from '../../cloudflare-worker/travel-accounts-routes.js';
+
+const file = p => 'file://' + path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', p);
+const WORKER = 'https://leadvyne-api-proxy.leadvyne.workers.dev', OWNER = 'owner@kmc.example';
+const day = n => { const d = new Date(); d.setDate(d.getDate() + n); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+const PHONE = { width: 390, height: 844 };
+const noSideways = page => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+
+async function server(page) {
+  const env = { DB: sqliteD1() }, sent = [], filed = [], patches = [];
+  const c = { Id: 9, client_name: 'KMC', business_name: 'KMC', industry: 'travel', ta_enabled: 'Yes', deal_currency: 'INR', currency: 'INR', authentik_email: OWNER, custom_dashboard: 'kmc', team_permissions: '{}',
+    ta_table_ids: JSON.stringify({ bookings: 'tb', cases: 'cs' }) };
+  const lead = { Id: 2, Name: 'Asha Menon', Phone: '919800000002', InboxId: '9' };
+  const trips = [{ Id: 11, client_name: 'Asha Menon', client_phone: '919800000002', package_name: 'Hampta Pass', departure_date: day(20), status: 'confirmed', pax: 2, sell_price: 40000, cost_price: 20000, currency: 'INR' }];
+  const crm = { getLead: async (e, cid, id) => Number(id) === 2 ? lead : null, leadByPhone: async (e, cid, p) => String(p).endsWith('9800000002') ? lead : null, listLeads: async () => [lead],
+    sendDocument: async (e, cc, p, d) => { sent.push({ message: d.message, phone: d.phone, kind: d.kind, pdf: Buffer.from(d.bytes).toString('latin1') }); return { ok: true, via: 'chat' }; } };
+  const deps = { requireSession: async () => ({ cid: '9', email: OWNER }), getClient: async () => c, json: (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'Content-Type': 'application/json' } }), crm, kmc: crm,
+    nccLatest: async (e, cid, prefix) => prefix.includes('/tb/') ? { text: JSON.stringify({ list: trips }) } : null };
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(me => { localStorage.setItem('lv_session', me); localStorage.setItem('lv_me_email', me); }, OWNER);
+  const at = new Date().toISOString();
+  const row = { lead_id: 2, client_id: 9, channel: 'whatsapp', name: 'Asha Menon', phone: lead.Phone, conv_id: '502', inbox_id: '9', status: 'open', handover: 'No', assignee_email: '', priority: 0, labels: '', labels_key: ',', pinned: 0, unread_count: 0,
+    last_read_at: at, last_message_id: 2, last_message_at: at, last_message_preview: 'hi', last_message_dir: 'in', last_sender: 'customer', last_customer_at: at, synced: 1, updated_at: at };
+  await page.route('**/*', async route => {
+    const req = route.request(), u = new URL(req.url()), p = u.pathname, m = req.method();
+    if (u.protocol === 'file:') return route.continue();
+    if (!u.href.startsWith(WORKER)) return route.abort();
+    if (p.startsWith('/kmc/') || p.startsWith('/travel-acc/')) {
+      const r = await (p.startsWith('/kmc/') ? handleKmc : handleTravelAccounts)(new Request(u.href, { method: m, headers: { Authorization: 'Bearer x' }, body: m === 'GET' ? undefined : req.postDataBuffer() }), env, deps);
+      return route.fulfill({ status: r.status, headers: Object.fromEntries(r.headers), body: Buffer.from(await r.arrayBuffer()) });
+    }
+    if (p === '/session/me') return route.fulfill({ json: { client_id: '9', client: c, email: OWNER } });
+    if (p.endsWith('/chats/v2/bootstrap')) return route.fulfill({ json: { version: 'v1', me: { email: OWNER, staff: false }, agents: [], labels: [], inboxes: [], canned: [], settings: {}, views: [], macros: [] } });
+    if (p.endsWith('/chats/v2/counts')) return route.fulfill({ json: { all: 1, unread: 0, unread_by_channel: { whatsapp: 0, instagram: 0 } } });
+    if (p.endsWith('/chats/v2/list')) return route.fulfill({ json: { rows: u.searchParams.get('updated_since') !== null ? [] : [row], cursor: null } });
+    if (p.endsWith('/chats/v2/thread')) return route.fulfill({ json: { messages: [{ id: 1, role: 'user', content: 'Hi', ts: at }], has_more: false, conversation: row } });
+    if (p.endsWith('/tables/tb/records')) { if (m === 'POST') { filed.push(req.postDataJSON()); return route.fulfill({ json: { Id: 99 } }); } return route.fulfill({ json: { list: trips } }); }
+    if (p.includes('/meta/tables/')) return route.fulfill({ json: { columns: ['Id', 'Name', 'Phone', 'TravelStatus', 'TravelStatusAt', 'TravelStatusBy', 'TravelStatusLog', 'TravelFollowUpAt', 'TravelLostReason'].map(title => ({ title })) } });
+    if (/\/records/.test(p)) { if (m === 'PATCH') patches.push(req.postDataJSON()); return route.fulfill({ json: { list: [], pageInfo: { isLastPage: true } } }); }
+    return route.fulfill({ json: {} });
+  });
+  return { env, sent, filed, patches, errors };
+}
+async function ledger(page) {
+  const s = await server(page);
+  await page.goto(file('kmc.html') + '?app=1#ledger'); await expect(page.locator('#app')).toBeVisible();
+  await page.evaluate(async ([dep, paid]) => {
+    const t = await kmc('/trips', { name: 'Everest Base Camp' }), d = await kmc('/departures', { trip_id: t.id, code: 'EBC-01', depart_date: dep });
+    const a = await kmc('/passengers', { departure_id: d.id, name: 'Haroon', phone: '919800000009', package_cost: 20000 }); await kmc('/passengers', { departure_id: d.id, name: 'Ayisha', phone: '919800000008', package_cost: 20000 });
+    await kmc('/payments', { passenger_id: a.id, instalment: 'advance', amount: 5000, paid_on: paid, method: 'Cash', verify: true }); await loadKmc(); render();
+  }, [day(30), day(0)]);
+  return s;
+}
+
+test('ledger: edit shows everywhere, delete removes, a paid passenger is not deletable', async ({ page }) => {
+  const { errors } = await ledger(page);
+  const row = n => page.locator('#page-ledger tbody tr', { hasText: n });
+  await row('Haroon').getByRole('button', { name: 'Edit Haroon' }).click();
+  await page.locator('.modal [data-k="name"]').fill('Haroon Rasheed'); await page.locator('.modal [data-k="package_cost"]').fill('25000'); await page.locator('.modal [data-save]').click();
+  await expect(row('Haroon Rasheed')).toContainText('25,000'); await expect(page.locator('#page-ledger tfoot')).toContainText('45,000');
+  await page.evaluate(() => go('payments')); await expect(page.locator('#page-payments')).toContainText('Haroon Rasheed');
+  await page.evaluate(() => go('ledger'));
+  await row('Haroon Rasheed').getByRole('button', { name: /^Delete/ }).click();
+  await expect(page.locator('.modal')).toContainText('has payments'); await expect(page.locator('.modal [data-cancel]')).toBeVisible(); await page.locator('.modal .btn[data-close]').click();
+  await row('Ayisha').getByRole('button', { name: /^Delete/ }).click(); await page.locator('.modal [data-del]').click();
+  await expect(row('Ayisha')).toHaveCount(0); await expect(page.locator('#page-ledger')).toContainText('1 passenger');
+  expect(errors).toEqual([]);
+});
+
+test('phone: rows are cards with their buttons, filters fold, nothing runs off the side', async ({ page }) => {
+  await page.setViewportSize(PHONE); const { errors } = await ledger(page);
+  const card = page.locator('#page-ledger tbody tr', { hasText: 'Haroon' });
+  await expect(card).toHaveCSS('display', 'grid'); await expect(card.getByRole('button', { name: 'Edit Haroon' })).toBeInViewport();
+  const trip = page.locator('#page-ledger [data-f="trip"]'); await expect(trip).toBeHidden(); await expect(page.locator('#page-ledger [data-f="q"]')).toBeVisible();
+  await page.locator('#page-ledger [data-fold]').click(); await expect(trip).toBeVisible(); await trip.selectOption({ index: 1 });
+  await expect(page.locator('#page-ledger [data-fold]')).toContainText('1 on'); await expect(trip).toBeVisible();
+  for (const p of ['dashboard', 'pipeline', 'ledger', 'payments', 'trips', 'followups', 'expenses', 'reports', 'settings']) { await page.evaluate(x => go(x), p); expect(await noSideways(page), p).toBe(true); }
+  expect(errors).toEqual([]);
+});
+
+test('Trip Accounts on a phone: one main button, then message and PDF in one send', async ({ page }) => {
+  await page.setViewportSize(PHONE); const { sent, errors } = await server(page);
+  await page.goto(file('travel-accounts.html') + '?client=9&token=x&embed=1', { waitUntil: 'domcontentloaded' });
+  await page.click('#tabs >> text=Trips'); await page.locator('#tripsTable tbody tr', { hasText: 'Asha' }).click(); await page.click('text=Use the quoted prices');
+  await expect(page.locator('#modal .mf button:visible')).toHaveText([/Send invoice \+ message/, /Remind balance/]);
+  await page.locator('#modal .more summary').click(); await expect(page.locator('#modal .more button', { hasText: 'Close trip' })).toBeInViewport(); await page.locator('#modal .more summary').click();
+  await page.locator('#modal .main').click();
+  const kd = page.getByRole('dialog', { name: /Send Invoice/ }); await expect(kd).toContainText('Asha Menon'); expect(await noSideways(page)).toBe(true);
+  await kd.locator('textarea').fill('Dear Asha, your invoice is attached.'); await kd.getByRole('button', { name: 'Send message + PDF' }).click();
+  await expect(kd).toHaveCount(0); expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ message: 'Dear Asha, your invoice is attached.', kind: 'invoice' }); expect(sent[0].pdf).toContain('Hampta Pass');
+  // The same invoice again: asked first; "no" sends nothing.
+  page.once('dialog', d => d.dismiss()); await page.locator('#modal .main').click(); await kd.getByRole('button', { name: 'Send message + PDF' }).click();
+  await expect(kd.getByRole('alert')).toContainText('Not sent again'); expect(sent).toHaveLength(1); expect(errors).toEqual([]);
+});
+
+test('Inbox: a quotation is written, checked and sent without leaving the chat', async ({ page }) => {
+  await page.setViewportSize(PHONE); const { sent, filed, patches, errors } = await server(page);
+  await page.goto(file('chats.html') + '?client=9&token=t&skin=travel', { waitUntil: 'domcontentloaded' });
+  await page.locator('#list .contact', { hasText: 'Asha' }).click(); await page.locator('#attachBtn').click(); await page.locator('#kmcQuoteBtn').click();
+  const kd = page.getByRole('dialog', { name: 'Send a quotation' }); await kd.locator('.q-dest').fill('Everest Base Camp'); await kd.locator('.q-price').fill('');
+  await kd.getByRole('button', { name: 'Send message + PDF' }).click(); await expect(kd.getByRole('alert')).not.toBeEmpty(); expect(sent).toHaveLength(0);
+  await kd.locator('.q-price').fill('90000'); await kd.locator('.q-pax').fill('2'); await kd.locator('.q-inc').fill('Permits, guide');
+  await expect(kd.locator('[data-kd-msg]')).toHaveValue(/Everest Base Camp[\s\S]*₹90,000[\s\S]*Permits, guide/);
+  expect(await noSideways(page)).toBe(true);
+  await kd.getByRole('button', { name: 'Send message + PDF' }).click(); await expect(kd).toHaveCount(0);
+  expect(sent).toHaveLength(1); expect(sent[0].message).toContain('Everest Base Camp'); expect(sent[0].pdf).toContain('Rs. 90,000');
+  await expect(page.locator('#thread .bubble.out')).toContainText('Everest Base Camp');
+  await expect.poll(() => filed.length).toBe(1); expect(filed[0]).toMatchObject({ package_name: 'Everest Base Camp', sell_price: 90000, status: 'quoted', lead_id: '2' });
+  await expect.poll(() => patches.flat().some(p => p.TravelStatus === 'quote_sent')).toBe(true); expect(errors).toEqual([]);
+});

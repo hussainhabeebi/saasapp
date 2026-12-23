@@ -20,6 +20,13 @@ export const WA_RECEIPT_TEMPLATE={
   body:'Hello {{1}}, we have received your payment. Receipt {{2}} for {{3}}; remaining balance {{4}}. View and download it here: {{5}}\n\nThank you. Please reply to this message if you have any questions.',
   example:['Ahmed','KMC-R-00012','INR 10,000','INR 25,000','https://leadvyne-api-proxy.leadvyne.workers.dev/inv/Xk29fLq8vN3mR7tYw4pQ2a'],
 };
+// 🏔️ KMC: a quotation from the Inbox after the 24-hour window (kmc-docs.js).
+export const WA_QUOTE_TEMPLATE={
+  name:'leadvyne_quotation_link', category:'UTILITY', language:'en', table:'wa_quote_tpl', what:'quotation',
+  body:'Hello {{1}}, the quotation you asked for is ready: {{2}}, total {{3}}. View and download it here: {{4}}\n\nPlease reply to this message if you have any questions.',
+  example:['Ahmed','Everest Base Camp','INR 85,000','https://leadvyne-api-proxy.leadvyne.workers.dev/inv/Xk29fLq8vN3mR7tYw4pQ2a'],
+};
+export const waQuoteParams=({name='',trip='',amount='',link=''}={})=>[param(String(name).trim().split(/\s+/)[0],60,'there'),param(trip,100,'your trip'),param(amount,60,'as quoted'),param(link,500,'')];
 export const waReceiptParams=({name='',receipt_no='',amount='',balance='',link=''}={})=>[param(String(name).trim().split(/\s+/)[0],60,'there'),param(receipt_no,40,'receipt'),param(amount,60,'your booking'),param(balance,60,'0'),param(link,500,'')];
 export const WA_WINDOW_MS=24*3600*1000;
 const RECHECK_MS=10*60*1000;

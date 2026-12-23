@@ -84,6 +84,7 @@ import {tppOn,tppConfig} from './packages-pro.js';
 import {upOn} from './umrah-pro.js';
 import {TCRM_APP_SENDER,travelCrmIsTravelAccount,travelCrmOn,travelCrmTripsOn,travelCrmNumbers,travelCrmTripStatusProcessClient,travelCrmProcessEchoes,travelCrmSettingsView,travelCrmSettingsPatch,travelCrmDetect,travelCrmMergeDetection,travelCrmDetectHistory,travelCrmParseTrips} from './travel-crm.js';
 import {taAiItinerary} from './travel-ai-itinerary.js';
+import {taGivenPlan} from './travel-given-plan.js';
 import {hospAiList,HOSP_AI_BROCHURE_MAX,hospAiAgencyPriceHint,hospAiBrochurePhotoList,hospAiBrochurePdfName,hospAiPrice,hospAiPriceLine,hospAiPriceHint,HOSP_AI_PRICE_FOOTNOTE,hospAiParseId,hospAiAgencyProperty,hospAiAgencyRooms,hospAiItinerary,hospAiNights,hospAiDate,hospAiCheckOut,hospAiPhotos,hospAiStayPkg,hospAiStayFacts,hospAiPdfName,HOSP_AI_FOOTNOTE} from './hospitality-ai-itinerary.js';
 import {PCA_MAX_ITEMS,PCA_RESEND_WINDOW_MS,pcaWantsProposal,pcaMarket,pcaLanguage,pcaPrompt,pcaParseAi,pcaAssemble,pcaBuildPdf,pcaShaper,pcaPdfName,pcaPickItems,pcaItemsKey,pcaCaption} from './pc-auto-proposal.js';
 import {psLoadHarfBuzz} from './pdf-shaper.js';
@@ -100,7 +101,7 @@ import {travelSearch} from './travel-search.js';
 import {handleTravelAccounts,tfRunDaily,tfSetupBooks,tfInvoicePublic} from './travel-accounts-routes.js';
 import {handleKmc} from './kmc-trips.js';
 import {kmcOn,kmcHeld,kmcOnCustomerMessage,kmcTick,kmcManualHold,kmcCrmSettings,kmcDocClaim,kmcDocDone,kmcAlreadySent,kmcTraveller} from './kmc-crm.js';
-import {WA_WINDOW_MS,waInvoiceParams,waInvoiceText,waInvoiceMessage,waInvoiceTemplateState,WA_RECEIPT_TEMPLATE,waReceiptParams,waInvoiceTemplateNote} from './wa-invoice-template.js';
+import {WA_WINDOW_MS,waInvoiceParams,waInvoiceText,waInvoiceMessage,waInvoiceTemplateState,WA_RECEIPT_TEMPLATE,waReceiptParams,WA_QUOTE_TEMPLATE,waQuoteParams,WA_INVOICE_TEMPLATE,waInvoiceTemplateNote} from './wa-invoice-template.js';
 import {handleTripFile} from './trip-file.js';
 import {tfChatScan,TF_CHAT_AI_PROMPT} from './travel-accounts-chat.js';
 import {tfLoadSettings as tfLoadSettingsForScan} from './travel-accounts.js';
@@ -26047,24 +26048,25 @@ const KMC_CRM_DEPS={
     return pool[((await engineNextRoundRobinSlot(env, c.Id, routing))??0)%pool.length];
   },
   // A document with a personal message: in the chat inside WhatsApp's 24 hours, else the approved receipt template with a private link.
-  sendDocument:async (env, c, payload, {lead, phone, message, name, bytes, template, origin})=>{
+  sendDocument:async (env, c, payload, {lead, phone, kind='receipt', message, name, bytes, template, origin})=>{
     if(lead.OptOut==='Yes') return {ok:false, error:'This customer opted out of WhatsApp messages.'};
     const cid=Number(c.Id), file=new File([bytes], name, {type:'application/pdf'});
     const last=lead.Id?await env.DB.prepare(`SELECT MAX(ts) AS at FROM lead_messages WHERE lead_id=? AND role='user'`).bind(Number(lead.Id)).first().catch(()=>null):null;
-    if(last?.at&&Date.now()-Date.parse(last.at)<WA_WINDOW_MS) return leadDocsWhatsApp(env, c, payload, lead, {files:[file], text:message});
+    if(last?.at&&Date.now()-Date.parse(last.at)<WA_WINDOW_MS) return leadDocsWhatsApp(env, c, payload, lead, {files:[file], text:message, together:true});
     const closed="WhatsApp's 24-hour window is closed for this customer. ";
     const creds=await resolveOrDetectMetaCredentials(env, c, cid, {inbox_id:lead.InboxId||''}).catch(()=>null);
-    const tpl=await waInvoiceTemplateState(env, cid, creds, {create:true, tpl:WA_RECEIPT_TEMPLATE});
-    if(tpl.status!=='APPROVED') return {ok:false, error:closed+waInvoiceTemplateNote(tpl, 'receipt')};
-    if(!env.ECOM_CATEGORY_MEDIA) return {ok:false, error:closed+'File storage is not set up for receipt links.'};
+    const [T,paramsOf]={receipt:[WA_RECEIPT_TEMPLATE,waReceiptParams], invoice:[WA_INVOICE_TEMPLATE,waInvoiceParams], quotation:[WA_QUOTE_TEMPLATE,waQuoteParams]}[kind];
+    const tpl=await waInvoiceTemplateState(env, cid, creds, {create:true, tpl:T});
+    if(tpl.status!=='APPROVED') return {ok:false, error:closed+waInvoiceTemplateNote(tpl, kind)};
+    if(!env.ECOM_CATEGORY_MEDIA) return {ok:false, error:closed+'File storage is not set up for document links.'};
     const to=waTemplateRecipient(phone, hotLeadAlertDefaultCc(c)); if(!to) return {ok:false, error:`"${String(phone).slice(0,30)}" is not a valid WhatsApp number.`};
     const token=pcShareToken();
     await env.ECOM_CATEGORY_MEDIA.put(`invoices/${token}.pdf`, bytes, {httpMetadata:{contentType:'application/pdf'}, customMetadata:{name, client_id:String(cid)}});
-    const params=waReceiptParams({...template, link:`${origin}/inv/${token}`});
-    const sent=await metaDirectSend(env, c, cid, lead.InboxId||'', to, waInvoiceMessage(params, WA_RECEIPT_TEMPLATE));
+    const params=paramsOf({...template, link:`${origin}/inv/${token}`});
+    const sent=await metaDirectSend(env, c, cid, lead.InboxId||'', to, waInvoiceMessage(params, T));
     if(!sent.ok) return {ok:false, error:sent.missing?'WhatsApp is not connected — Settings → Channels.':sent.error?.message||'WhatsApp did not accept it.'};
-    await logWaTemplateSend(env, cid, 'kmc_receipt', {template:WA_RECEIPT_TEMPLATE.name, phone:to, leadId:lead.Id||null});
-    if(lead.Id) await chatsRecordOutgoing(env, cid, lead.Id, {content:waInvoiceText(params, WA_RECEIPT_TEMPLATE), attachment:chatsTemplateAttachment(WA_RECEIPT_TEMPLATE.name)}, payload).catch(()=>{});
+    await logWaTemplateSend(env, cid, 'kmc_'+kind, {template:T.name, phone:to, leadId:lead.Id||null});
+    if(lead.Id) await chatsRecordOutgoing(env, cid, lead.Id, {content:waInvoiceText(params, T), attachment:chatsTemplateAttachment(T.name)}, payload).catch(()=>{});
     return {ok:true, via:'template'};
   },
 };
@@ -30046,7 +30048,7 @@ async function handleTravelAiItinerary(request,env){
   if(!pkg)return json({error:'Missing package'},400);
   const generate=taAiItineraryGenerator(env,c,'ta-ai-itinerary');
   // Optional traveller profile (pax mix, kids' ages, pace, interests, route) — see taAiTraveller.
-  const out=await taAiItinerary(pkg,generate,{traveller:body?.traveller});
+  const out=await taAiItinerary(pkg,generate,{traveller:body?.traveller,plan:body?.plan});
   if(out.error){
     await reportOpsError(env,'travel/ai-itinerary — no usable draft',new Error((out.reasons||[out.error]).join(' | ')),{clientId:payload.cid}).catch(()=>{});
     return json({error:out.error},422);
@@ -30057,12 +30059,13 @@ async function handleTravelAiItinerary(request,env){
 // A whole trip is a long answer: allow far more time and tokens than a WhatsApp reply.
 function taAiItineraryGenerator(env,c,caller){
   const opts={json:true,temperature:0.4,maxOutputTokens:8192,timeoutMs:90000,caller};
-  return async(system,user)=>{
-    const own=c?await aiClientGenerate(env,c,system,user,opts).catch(e=>({text:null,fallback:true,error:e.message})):null;
+  return async(system,user,more)=>{
+    const o={...opts,...more};
+    const own=c?await aiClientGenerate(env,c,system,user,o).catch(e=>({text:null,fallback:true,error:e.message})):null;
     if(own?.text)return own.text;
     if(own&&!own.fallback)return {error:`your AI provider failed (${own.error||'no reply'}) and shared AI fallback is off`};
     if(!env.GEMINI_API_KEY)return {error:own?`your AI provider failed (${own.error||'no reply'})`:'no AI is configured on this server'};
-    const shared=await taAiGeminiCall(env,system,user,opts);
+    const shared=await taAiGeminiCall(env,system,user,o);
     if(shared.text)return shared.text;
     return {error:(own?`your AI provider failed (${own.error||'no reply'}); `:'')+`shared Gemini: ${shared.error}`};
   };
@@ -30085,7 +30088,8 @@ async function handleTravelChatPackages(request,env){
   const c=await getClientById(env,payload.cid).catch(()=>null);
   if(!c)return json({error:'Client not found'},404);
   if(!taIsTravelClient(c))return json({error:'AI Itinerary is for Travel Agency accounts.'},403);
-  const list=(await taReadRecords(env,c,payload.cid,'packages')).map(taChatPkgFields)
+  // plan: the day-wise itinerary in the package notes, shown (and editable) in AI Itinerary.
+  const list=(await taReadRecords(env,c,payload.cid,'packages')).map(p=>({...taChatPkgFields(p),...(taGivenPlan(p?.notes)?.days.length>1?{plan:String(p.notes)}:{})}))
     .filter(p=>p.id&&p.name&&!/^(inactive|archived|draft|no|false)$/.test(p.active))
     .map(({active,...p})=>p).sort((a,b)=>a.name.localeCompare(b.name));
   return json({packages:list});
@@ -30093,12 +30097,14 @@ async function handleTravelChatPackages(request,env){
 // The AI draft as the itinerary record taBuildItineraryPdf reads: only the day fields it uses,
 // trimmed, at most 31 days — a browser can't slip anything else into the PDF.
 export function taChatDraftItin(pkg,rawDays){
-  const days=(Array.isArray(rawDays)?rawDays:[]).slice(0,31).map((d,i)=>({day_no:i+1,
+  // The plan's own day numbers when they count up (it may start at Day 0), else 1, 2, 3…
+  const nos=(Array.isArray(rawDays)?rawDays:[]).map(d=>d?.day_no), own=nos.every((n,i)=>Number.isInteger(n)&&n>=0&&n<100&&(!i||n>nos[i-1]));
+  const days=(Array.isArray(rawDays)?rawDays:[]).slice(0,31).map((d,i)=>({day_no:own?d.day_no:i+1,
     title:String(d?.title||'').slice(0,200),description:String(d?.description||'').slice(0,2000),overnight:String(d?.overnight||'').slice(0,200),
     meals:(Array.isArray(d?.meals)?d.meals:[]).filter(m=>['B','L','D'].includes(m)),
-    items:(Array.isArray(d?.items)?d.items:[]).slice(0,20).map(it=>({type:String(it?.type||'activity').slice(0,20),time:String(it?.time||'').slice(0,10),
+    items:(Array.isArray(d?.items)?d.items:[]).slice(0,60).map(it=>({type:String(it?.type||'activity').slice(0,20),time:String(it?.time||'').slice(0,10),
       description:String(it?.description||'').slice(0,500),image:/^https:\/\/upload\.wikimedia\.org\/\S+$/i.test(String(it?.image||''))?String(it.image):''}))}))
-    .filter(d=>d.title||d.description||d.items.some(it=>it.description)).map((d,i)=>({...d,day_no:i+1}));
+    .filter(d=>d.title||d.description||d.items.some(it=>it.description)).map((d,i)=>own?d:({...d,day_no:i+1}));
   return {title:String(pkg?.name||'').trim(),days};
 }
 // POST /travel/chat-itinerary/send {lead_id, package_id, days} → the PDF is sent into the lead's chat.
@@ -30123,13 +30129,15 @@ async function handleTravelChatItinerarySend(request,env){
     const access=await chatSendCheckAndClaim(env,c,payload,{leadId,convId});
     if(!access.ok)return json({error:access.error},403);
   }
-  const pkg=await taChatPackage(env,c,payload.cid,body?.package_id);
+  let pkg=await taChatPackage(env,c,payload.cid,body?.package_id);
   if(!pkg)return json({error:'Package not found'},404);
+  // The day plan written in the package notes is not printed a second time under "Good to Know".
+  const noted=taGivenPlan(pkg.notes); if(noted)pkg={...pkg,notes:noted.notes};
   const itin=taChatDraftItin(pkg,body?.days);
   if(!itin.days.length)return json({error:'The itinerary has no days to send.'},400);
   let bytes;
   try{
-    const assets=await taFetchItineraryAssets(pkg,itin,{logoUrl:String(bcLogoForPdf(await bcForClient(env,c),c)||'').trim()});
+    const assets=await taFetchItineraryAssets(pkg,itin,{placeInfo:body?.source!=='given',logoUrl:String(bcLogoForPdf(await bcForClient(env,c),c)||'').trim()});
     bytes=taBuildItineraryPdf(pkg,itin,{agencyName:c.quote_header_title||c.client_name||'',agencyPhone:c.support_phone||c.phone||'',accent:c.quote_accent_color||'',assets,
       ...(traveller?{footNote:`Traveller ID: ${traveller}. Prices are per person. All services are subject to availability at the time of booking. Please contact us to confirm dates and the final price.`}:{})});
   }catch(e){ await reportOpsError(env,'Chats AI itinerary — PDF build failed',e,{clientId:payload.cid,leadId}).catch(()=>{}); return json({error:'Could not build the PDF'},500); }
@@ -30193,7 +30201,8 @@ async function leadDocsFetchPdf(url,env){
 // The documents into the customer's WhatsApp chat (Chatwoot), or straight from the WhatsApp
 // Business number when there is no chat yet. The message first, then each file; stops at the
 // first refusal (e.g. the 24-hour window closed) and says how many went.
-async function leadDocsWhatsApp(env,c,payload,lead,{files,text}){
+// together: the (one) file carries the text as its caption, so the customer gets a single message.
+async function leadDocsWhatsApp(env,c,payload,lead,{files,text,together=false}){
   const cid=Number(payload.cid), leadId=Number(lead.Id);
   if(!lead.Phone||engineIsInstagramLeadKey(lead.Phone))return {ok:false,error:'This customer has no WhatsApp number.'};
   const phone=waTemplateRecipient(lead.Phone,hotLeadAlertDefaultCc(c));
@@ -30202,7 +30211,8 @@ async function leadDocsWhatsApp(env,c,payload,lead,{files,text}){
   const why=e=>e?.detail?.title?`${e.detail.title}${e.detail.fix?' — '+e.detail.fix:''}`:(e?.message||'not sent');
   const record=msg=>chatsRecordOutgoing(env,cid,leadId,msg,payload).catch(()=>{});
   let sent=0;
-  if(text){
+  const cap=f=>together&&text?text:f.name;
+  if(text&&!together){
     if(conv.conv_id){
       try{ await chatSendTextCore(env,c,payload,{conv_id:conv.conv_id,lead_id:leadId,text}); }
       catch(e){ return {ok:false,sent,error:why(e)}; }
@@ -30216,14 +30226,14 @@ async function leadDocsWhatsApp(env,c,payload,lead,{files,text}){
   for(const file of files){
     const doc={kind:'document',type:file.type,name:file.name,size:file.size};
     if(conv.conv_id){
-      const r=await chatSendFileWithRecovery(env,c,cid,{convId:conv.conv_id,leadId,file,caption:file.name});
+      const r=await chatSendFileWithRecovery(env,c,cid,{convId:conv.conv_id,leadId,file,caption:cap(file)});
       if(!r.ok)return {ok:false,sent,error:`${file.name}: ${why(r.error)}`};
       const att=r.data?.attachments?.[0]||{};
-      await record({content:file.name,attachment:{...doc,url:att.data_url||att.file_url||'',...(r.data?.id&&Number(r.data.id)?{cw_id:Number(r.data.id)}:{})}});
+      await record({content:cap(file),attachment:{...doc,url:att.data_url||att.file_url||'',...(r.data?.id&&Number(r.data.id)?{cw_id:Number(r.data.id)}:{})}});
     }else{
-      const r=await metaDirectSendFile(env,c,cid,lead.InboxId||'',phone,file,{caption:file.name});
+      const r=await metaDirectSendFile(env,c,cid,lead.InboxId||'',phone,file,{caption:cap(file)});
       if(!r.ok)return {ok:false,sent,error:r.missing?'WhatsApp is not connected — Settings → Channels.':`${file.name}: ${why(r.error)}`};
-      await record({content:file.name,attachment:doc});
+      await record({content:cap(file),attachment:doc});
     }
     sent++;
   }
@@ -60236,7 +60246,7 @@ export default {
       }
       else if(url.pathname.startsWith('/travel-acc/')){
         // 💼 Travel Agency → Accounts: trip money, suppliers, reports, approvals (travel-accounts-routes.js).
-        res=await handleTravelAccounts(request, env, {requireSession, getClient:getClientByIdD1First, json, nccLatest, waSend:uoWaSend, aiExtract:tfChatAiExtract, ...TF_INVOICE_WA_DEPS,
+        res=await handleTravelAccounts(request, env, {requireSession, getClient:getClientByIdD1First, json, nccLatest, waSend:uoWaSend, aiExtract:tfChatAiExtract, ...TF_INVOICE_WA_DEPS, kmc:KMC_CRM_DEPS,
           // Finance setup's currency becomes the account's (CRM deal currency, so Umrah and quotes follow).
           setClientFields:async(e,cid,fields)=>{ await ensureClientColumns(e,Object.keys(fields)); await patchClientFields(e,cid,fields); }});
       }

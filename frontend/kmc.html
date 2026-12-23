@@ -206,7 +206,7 @@ td.num,th.num{text-align:right;white-space:nowrap}
 .kv{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
 .kv div{background:#fff;border:1px solid var(--line);border-radius:10px;padding:9px 11px}
 .kv span{display:block;font-size:11.5px;color:var(--muted);font-weight:600}
-.kv b{font-size:15px}
+.kv b{font-size:15px}.kv b .pill{display:inline-flex;color:inherit;font-size:11.5px}
 .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);overflow-x:auto}
 .tabs button{border:none;background:none;padding:9px 14px;font-weight:700;font-size:13px;color:var(--muted);border-bottom:3px solid transparent;white-space:nowrap}
 .tabs button.on{color:var(--accent-ink);border-bottom-color:var(--sun)}
@@ -275,6 +275,38 @@ td.num,th.num{text-align:right;white-space:nowrap}
   body.kb-open #bottomNav{display:none}
   body.kb-open .content.framed{padding-bottom:0}
 }
+@media(min-width:701px){.fold-b{display:none}}
+@media(max-width:700px){
+  .phead{padding:10px 12px;gap:8px 10px}.phead .tile{width:34px;height:34px;font-size:17px;flex:none}.phead .tile+div{flex:1 1 calc(100% - 50px);min-width:0}.phead h1{font-size:17px}
+  .phead .sub{display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+  .phead .grow{display:none}.phead>.btn{flex:1 1 0;justify-content:center;min-height:42px}.phead>.flt{width:100%}
+  .btn.sm{min-height:36px}.x{width:40px;height:40px}
+  .inp,.field input,.field select,.field textarea{font-size:16px;min-height:42px}
+  .kpis{grid-template-columns:1fr 1fr;gap:8px}.kpi{padding:10px 12px}.kpi .v{font-size:19px}
+  .flt>.inp{flex:1 1 40%;min-width:0;width:auto!important}
+  /* filters fold behind one button next to the search */
+  .fold,.fold2{display:grid;grid-template-columns:1fr 1fr}.fold>*,.fold2>*{display:none!important;min-width:0;width:100%!important}.fold>.fold-b{display:flex!important;justify-content:center;min-height:42px;order:-1}.fold>[type=search]{display:block!important;order:-2}
+  .fold:not(.open){grid-template-columns:minmax(0,1fr) auto}  .fold:not(:has(>[type=search]))>.fold-b{grid-column:1/-1}.fold2>.keep{display:block!important;grid-column:1/-1}
+  .fold.open>*,.fold2.open>*{display:block!important}.fold.open>.fold-b,.fold2.open>.btn{display:flex!important}.fold.open>label,.fold2.open>label{grid-column:1/-1;margin-bottom:-4px}.fold.open>.dash,.fold2.open>.dash{display:none!important}
+  .fold2:not(.open):not(:has(>.keep)){display:none}
+  /* one row = one card: name on top, then label / value pairs two across, buttons last */
+  .tbl-wrap:has(>table.cards){background:none;border:0;box-shadow:none;overflow:visible;border-radius:0}
+  table.cards,table.cards tbody,table.cards tfoot{display:block;width:100%}table.cards thead{display:none}
+  table.cards tr{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:11px 12px;margin-bottom:8px;box-shadow:var(--shadow)}
+  table.cards td{display:block;min-width:0;padding:0!important;border:0!important;background:none!important;text-align:left!important;white-space:normal!important;overflow-wrap:anywhere}
+  table.cards td.nil{display:none}table.cards td[data-l]:not([data-l=""])::before{content:attr(data-l);display:block;font-size:11px;font-weight:600;color:var(--muted);margin-bottom:1px}
+  table.cards tbody td:first-child,table.cards td[data-l=""],table.cards td[colspan]{grid-column:1/-1}table.cards tbody td:first-child::before{display:none!important}
+  table.cards tbody td:first-child b{font-size:14.5px}
+  table.cards td[data-l=""]:not(:first-child){display:flex;flex-wrap:wrap;gap:8px}table.cards td[data-l=""].nil{display:none}
+  table.cards td[data-l=""]:not(:first-child) .btn{flex:1;justify-content:center;min-height:40px}
+  table.cards tfoot tr{background:#EEF4F0;font-weight:700}
+  table.cards [data-act=newPay]::after{content:"Payment"}table.cards [data-act=editPax]::after{content:"Edit"}table.cards [data-act=delPax]::after{content:"Delete"}
+  table.cards [data-act=receipt]::after{content:"Print"}table.cards [data-act=sendReceipt]::after{content:"Send"}table.cards [data-act=reversePay]::after{content:"Reverse"}
+  table.rows tr{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:10px 12px;border-bottom:1px solid var(--line)}table.rows,table.rows tbody{display:block}table.rows td{display:block;padding:0!important;border:0!important;white-space:normal!important}table.rows td:first-child{flex:1 1 100%}
+  .drawer-h{flex-wrap:wrap;padding:12px 14px}.drawer-h>.grow{flex:1 1 calc(100% - 60px);order:-2}.drawer-h>.x{order:-1}.drawer-h>.btn{flex:1 1 auto;justify-content:center}.drawer-b{padding:12px}
+  .kv{grid-template-columns:1fr 1fr;gap:8px}
+  .modal-bg{align-items:flex-end;padding:0}.modal,.modal.wide{width:100%;max-height:92dvh;border-radius:18px 18px 0 0}.modal-f{padding-bottom:calc(12px + env(safe-area-inset-bottom))}.modal-f .btn{flex:1;justify-content:center;min-height:44px}
+}
 @media(max-width:560px){.g2,.g3,.g4{grid-template-columns:1fr}.brand .sub{display:none}}
 #moreSheet .mgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 #moreSheet .mgrid button{border:1px solid var(--line);background:#fff;border-radius:12px;padding:12px 6px;display:flex;flex-direction:column;align-items:center;gap:4px;font-size:12px;font-weight:600}
@@ -327,8 +359,8 @@ td.num,th.num{text-align:right;white-space:nowrap}
 <div class="toasts" id="toasts"></div>
 <script src="umrah-ops-xlsx.js?v=1"></script>
 <script src="kmc-library.js?v=2"></script>
-<script src="kmc-auto.js?v=1"></script>
-<script src="kmc.js?v=4"></script>
+<script src="kmc-auto.js?v=2"></script>
+<script src="kmc.js?v=5"></script>
 <script src="dashboard-skins.js?v=3"></script>
 <script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});</script>
 </body>

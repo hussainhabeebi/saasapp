@@ -25,5 +25,67 @@
   }
   // What the Worker needs to recognise the document.
   function tag(fd, lead, kind, key, title) { fd.append('share_kind', kind); fd.append('share_key', key); fd.append('share_title', title); fd.append('share_lead', String(lead.Id)); }
-  window.KmcDocs = { on, traveller, post, tag };
+
+  /* 💬 One sheet for "message + PDF": the message to edit, the PDF to look at, one Send. The Worker sends
+     both to the customer as a single WhatsApp message (cloudflare-worker/kmc-docs.js).
+     o = {title, name, phone, fields?, message | compose(root), file, preview(root), send({root, message}) → {via},
+          other?: {label, run(message, root)}, done?(result, message)}  — preview gives the PDF as a Blob. */
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const CSS = `.kd-ov{position:fixed;inset:0;z-index:9000;background:rgba(8,28,22,.5);display:flex;align-items:center;justify-content:center;padding:14px}
+.kd{box-sizing:border-box;width:100%;max-width:540px;max-height:92vh;max-height:92dvh;display:flex;flex-direction:column;background:#fff;color:#13241d;border-radius:16px;box-shadow:0 24px 60px rgba(8,28,22,.35);font:14px/1.45 Inter,system-ui,sans-serif;overflow:hidden}
+.kd *{box-sizing:border-box}.kd-h{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid #e3e9e5}.kd-h>div{flex:1;min-width:0}.kd-h b{display:block;font-size:16px}.kd-h small{color:#5b6b63;font-size:12.5px;overflow-wrap:anywhere}
+.kd-h button{width:40px;height:40px;border:0;border-radius:10px;background:#f0f3f1;font-size:16px;cursor:pointer;color:inherit}
+.kd-b{flex:1;min-height:0;overflow:auto;padding:14px 16px;display:grid;gap:12px;align-content:start}
+.kd-g{display:grid;grid-template-columns:1fr 1fr;gap:10px}.kd-g .w{grid-column:1/-1}.kd label{display:grid;gap:4px;font-size:12px;font-weight:600;color:#5b6b63;min-width:0}
+.kd input,.kd textarea,.kd select{width:100%;min-width:0;min-height:42px;border:1px solid #cfd8d3;border-radius:10px;padding:9px 11px;font:400 16px/1.4 Inter,system-ui,sans-serif;color:#13241d;background:#fff}
+.kd textarea.m{min-height:150px;resize:vertical}.kd-pdf{display:flex;align-items:center;gap:10px;border:1px solid #cfd8d3;border-radius:12px;padding:9px 12px;background:#f7faf8}.kd-pdf div{flex:1;min-width:0}.kd-pdf b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px}.kd-pdf small,.kd-n{color:#5b6b63;font-size:12px}
+.kd .bt{min-height:42px;border:1px solid #cfd8d3;border-radius:11px;background:#fff;color:#13241d;padding:0 14px;font:600 14px Inter,system-ui,sans-serif;cursor:pointer;white-space:nowrap}.kd .bt.go{background:#128c5e;border-color:#128c5e;color:#fff;min-height:48px;font-size:15px;flex:1 1 auto}.kd .bt:disabled{opacity:.55;cursor:default}
+.kd-e{color:#b3261e;background:#fdecea;border-radius:10px;padding:9px 11px;font-size:13px}.kd-e:empty{display:none}
+.kd-f{display:flex;gap:8px;flex-wrap:wrap;padding:12px 16px calc(12px + env(safe-area-inset-bottom));border-top:1px solid #e3e9e5}
+@media(max-width:640px){.kd-ov{align-items:flex-end;padding:0}.kd{max-width:none;border-radius:18px 18px 0 0}.kd-f .bt.go{flex:1 1 100%;order:-1}.kd-f .bt{flex:1}}`;
+  function sheet(o) {
+    if (!document.getElementById('kdCss')) { const s = document.createElement('style'); s.id = 'kdCss'; s.textContent = CSS; document.head.appendChild(s); }
+    const ov = document.createElement('div'); ov.className = 'kd-ov';
+    ov.innerHTML = `<div class="kd" role="dialog" aria-modal="true" aria-label="${esc(o.title)}"><div class="kd-h"><div><b>${esc(o.title)}</b><small>${o.phone ? `To ${esc(o.name || 'customer')} · ${esc(o.phone)}` : `${esc(o.name || 'This customer')} has no WhatsApp number — add it first`}</small></div><button type="button" data-kd="x" aria-label="Close">✕</button></div>
+      <div class="kd-b">${o.fields ? `<div class="kd-g">${o.fields}</div>` : ''}<label>Message sent with the PDF<textarea class="m" data-kd-msg maxlength="900"></textarea></label>
+        <div class="kd-pdf"><span aria-hidden="true">📄</span><div><b>${esc(o.file)}</b><small>Attached to the message</small></div><button type="button" class="bt" data-kd="pdf">View PDF</button></div>
+        <div class="kd-n">The message and the PDF reach the customer together. If they haven't written to you in the last 24 hours, WhatsApp allows only its approved wording, so that goes instead with a link to the PDF.</div><div class="kd-e" role="alert"></div></div>
+      <div class="kd-f"><button type="button" class="bt" data-kd="x">Cancel</button>${o.other ? `<button type="button" class="bt" data-kd="other">${esc(o.other.label)}</button>` : ''}<button type="button" class="bt go" data-kd="send" ${o.phone ? '' : 'disabled'}>💬 Send message + PDF</button></div></div>`;
+    document.body.appendChild(ov);
+    const root = ov.firstElementChild, box = root.querySelector('[data-kd-msg]'), err = root.querySelector('.kd-e'), send = root.querySelector('[data-kd="send"]');
+    let edited = false, busy = false;
+    const fill = () => { if (!edited) box.value = String(o.compose ? o.compose(root) : o.message || '').slice(0, 900); };
+    const key = e => { if (e.key === 'Escape' && !busy) { e.stopPropagation(); close(); } };
+    const close = () => { ov.remove(); document.removeEventListener('keydown', key, true); };
+    fill(); document.addEventListener('keydown', key, true);
+    root.addEventListener('input', e => { if (e.target === box) edited = !!box.value.trim(); else fill(); });
+    root.addEventListener('click', async e => {
+      const b = e.target.closest('[data-kd]'); if (!b || busy) return; const k = b.dataset.kd, was = b.textContent; err.textContent = '';
+      if (k === 'x') return close();
+      if (k === 'other') { const m = box.value; close(); return o.other.run(m, root); }
+      busy = b.disabled = true; b.textContent = k === 'pdf' ? 'Opening…' : 'Sending…';
+      try {
+        if (k === 'pdf') show(await o.preview(root), o.file);
+        else { if (!box.value.trim()) throw new Error('Write a message first.'); const m = box.value.trim(), r = await o.send({ root, message: m }); close(); o.done?.(r, m); }
+      } catch (x) { err.textContent = x.message || 'Something went wrong. Try again.'; err.scrollIntoView({ block: 'nearest' }); }
+      busy = b.disabled = false; b.textContent = was;
+    });
+    if (matchMedia('(min-width:641px)').matches) (root.querySelector('.kd-g input') || box).focus();
+    return root;
+  }
+  function show(blob, name) {
+    const url = URL.createObjectURL(blob); let w = null; try { w = window.open(url, '_blank'); } catch (e) {}
+    if (!w) { const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+  // POST that asks before a repeat; an error carries the Worker's reason. blob: the answer is a PDF.
+  async function send(url, headers, body, blob) {
+    const r = await post(url, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (r.ok && blob) return r.blob();
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || (d.code === 'already_sent' ? 'This is being sent right now by someone else. Check the chat before you try again.' : 'Not sent (HTTP ' + r.status + ')'));
+    return d;
+  }
+  const sentNote = r => r?.via === 'template' ? "sent with WhatsApp's approved wording and a link to the PDF (no reply from the customer in 24 hours)" : 'sent — message and PDF together';
+  window.KmcDocs = { on, traveller, post, tag, sheet, send, sentNote };
 })();

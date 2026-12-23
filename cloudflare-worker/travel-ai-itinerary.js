@@ -1,8 +1,10 @@
 // Travel Agency → Packages → "✨ AI Itinerary": drafts a day-by-day itinerary from one package for
 // the agent to review in the itinerary builder (nothing is saved here, and the WhatsApp bot's own
 // itinerary flow in travel-itinerary.js is not involved). The model writes the plan as JSON; this
-// module builds the prompt, cleans the reply into the builder's day shape, and finds one place
+// module builds the prompt (an itinerary the agency wrote itself is not rewritten: travel-given-plan.js), cleans the reply into the builder's day shape, and finds one place
 // photo per day on Wikipedia (Wikimedia Commons), returned as its image link.
+
+import {taGivenPlan,taGivenPlanPrompt,taGroundDays,TA_GIVEN_MAX} from './travel-given-plan.js';
 
 const TYPES=['flight','hotel','activity','transfer','meal','note'];
 const MEALS=['B','L','D'];
@@ -15,6 +17,12 @@ function list(v){
   try{const a=JSON.parse(v);if(Array.isArray(a))return a.map(x=>str(x,200)).filter(Boolean);}catch(e){}
   return String(v).split(/\n|;/).map(x=>str(x,200)).filter(Boolean);
 }
+// Nights left blank on the package: add up the route's own ("Dubai 3N").
+const withNights=(pkg,traveller)=>{
+  if(parseInt(pkg?.nights,10)>0)return pkg;
+  const n=taAiTraveller(traveller).destinations.reduce((a,x)=>a+(Number(/(\d{1,2})\s*(?:n\b|nights?\b)/i.exec(x)?.[1])||0),0);
+  return n?{...pkg,nights:n}:pkg;
+};
 export function taAiDayCount(pkg){
   const n=parseInt(pkg?.nights,10);
   return Math.min(TA_AI_MAX_DAYS,Math.max(1,(Number.isFinite(n)&&n>0?n:1)+1));
@@ -56,8 +64,8 @@ export function taAiItineraryPrompt(pkg,traveller){
 {"days":[{"title":"short day title, max 8 words","description":"1-2 short sentences describing the day","overnight":"city or hotel for the night, or empty string on the last day","meals":["B","L","D" — only the meals included that day],"items":[{"type":"one of: ${TYPES.join(', ')}","time":"HH:MM 24h or empty string","description":"one line, max 15 words","place":"name of the landmark/attraction for a photo search, or empty string"}]}]}
 Rules:
 - Exactly ${days} days (${days-1} nights). Day 1 is arrival, the last day is departure.
-- If the agency's notes already describe the days, follow them exactly — same order, same places — and only tidy the wording.
-- Otherwise plan realistic, well-known sightseeing for the destination at a comfortable pace (2-4 items a day).
+- The agency's notes are the plan: keep every place, route, stop, hotel, meal and timing they name, in their order. Never replace, drop or contradict one; only fill what they leave open.
+- Where the notes say nothing, plan realistic, well-known sightseeing for the destination at a comfortable pace (2-4 items a day).
 - Use only facts from the package for hotels, flights, transport and meals; never invent hotel names, flight numbers, prices or phone numbers. Use the city name for "overnight" unless a hotel is given.
 - Meals: follow the package's inclusions / meal plan; if unknown, use breakfast from day 2.
 - "place" is set for every "activity" item that is a real, named attraction or area (e.g. "Golconda Fort", "Calangute Beach"), using its well-known English name — it is used to find a photo.
@@ -65,7 +73,7 @@ Rules:
   const facts=[
     ['Package',str(pkg?.name,200)],['Type',str(pkg?.type,40)],['Destination',str(pkg?.destination,200)],
     ['Nights',String(days-1)],['Inclusions',list(pkg?.inclusions).join('; ')],['Exclusions',list(pkg?.exclusions).join('; ')],
-    ['Agency notes',String(pkg?.notes||'').trim().slice(0,3000)],
+    ['Agency notes',String(pkg?.notes||'').trim().slice(0,TA_GIVEN_MAX)],
     ...travellerFacts(t),
   ].filter(([,v])=>v).map(([k,v])=>`${k}: ${v}`).join('\n');
   return {system,user:facts};
@@ -136,6 +144,7 @@ async function wikiThumb(place,dest,fetchImpl,timeoutMs){
   const title=new Set(words(page.title));
   return words(place).some(w=>title.has(w))?page.thumbnail.source:'';
 }
+const ownPhotos=pkg=>['image_url','image_url_2','image_url_3'].map(f=>str(pkg?.[f],500)).filter(u=>/^https?:\/\//i.test(u));
 export async function taAiItineraryPhotos(days,pkg,{fetchImpl=globalThis.fetch,timeoutMs=5000}={}){
   const dest=str(pkg?.destination,120);
   // Stored as the Wikimedia thumbnail link (a few dozen bytes), not image data: the itinerary's
@@ -160,7 +169,7 @@ export async function taAiItineraryPhotos(days,pkg,{fetchImpl=globalThis.fetch,t
     }
   }
   // The package's own photos (Drive links) go on day 1, where the PDF draws them as images.
-  const own=['image_url','image_url_2','image_url_3'].map(f=>str(pkg?.[f],500)).filter(u=>/^https?:\/\//i.test(u));
+  const own=ownPhotos(pkg);
   if(days[0]&&own.length)days[0].image_links=own;
   days.forEach(d=>d.items.forEach(it=>{delete it.place;}));
   return days;
@@ -170,6 +179,23 @@ export async function taAiItineraryPhotos(days,pkg,{fetchImpl=globalThis.fetch,t
 // the AI gave no reply (the error is passed on so the agent sees why).
 export async function taAiItinerary(pkg,generate,opts={}){
   if(!str(pkg?.name,200)&&!str(pkg?.destination,200))return {error:'Add a package name or destination first.'};
+  // The agency's own itinerary — typed in the dialog, or day headings in the package notes — is kept as it is.
+  const typed=String(opts.plan||'').trim();
+  if(typed.length>TA_GIVEN_MAX)return {error:`This itinerary is too long (${TA_GIVEN_MAX.toLocaleString('en-US')} characters at most).`};
+  if(!opts.prompt){
+    let given=taGivenPlan(typed||pkg?.notes);
+    if(!typed&&given?.days.length===1&&taAiDayCount(pkg)>2)given=null; // one day noted for a longer trip: a hint, not the plan
+    if(!given&&typed){
+      const p=taGivenPlanPrompt(typed,parseInt(pkg?.nights,10)||0); let r;
+      for(let i=0;i<2&&!given;i++){ r=await generate(p.system,p.user,{temperature:0}); given=taGroundDays(typeof r==='string'?r:r?.text,typed); }
+      if(!given)return {error:'Your itinerary could not be split into days'+(r?.error?` (${str(r.error,160)})`:'')+'. Write "Day 1", "Day 2"… before each day and it is used exactly as written.',reasons:[str(r?.error||'not grounded in the text',200)]};
+    }
+    if(given){
+      const own=ownPhotos(pkg); if(own.length)given.days[0].image_links=own;
+      return {days:given.days,source:'given',notes:given.notes||'',missing:given.missing||[]};
+    }
+  }
+  pkg=withNights(pkg,opts.traveller);
   // opts.prompt lets another module (Hospitality → stay itinerary) bring its own prompt and reuse
   // the parse / retry / photo steps.
   const {system,user}=opts.prompt||taAiItineraryPrompt(pkg,opts.traveller);

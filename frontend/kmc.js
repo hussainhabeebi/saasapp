@@ -177,18 +177,24 @@ function filteredPax({withCancelled=false,anyStatus=false}={}){
   });
 }
 function filteredDeps(){ return K.departures.filter(d=>(!F.trip||String(d.trip_id)===String(F.trip))&&(!F.dep||String(d.id)===String(F.dep))&&(!F.from||d.depart_date>=F.from)&&(!F.to||d.depart_date<=F.to)); }
+let filtersOpen=false;
 function filterBar(opts={}){
   const tripOpts=K.trips.map(t=>`<option value="${t.id}" ${String(F.trip)===String(t.id)?'selected':''}>${esc(t.name)}</option>`).join('');
   const depOpts=K.departures.filter(d=>!F.trip||String(d.trip_id)===String(F.trip)).map(d=>`<option value="${d.id}" ${String(F.dep)===String(d.id)?'selected':''}>${esc(depLabel(d))}</option>`).join('');
-  return `<div class="flt" data-filters>
+  // On a phone the filters fold away behind one button; the search stays.
+  const on=['trip','dep','from','to',...(opts.status===false?[]:['status'])].filter(k=>F[k]).length;
+  return `<div class="flt fold ${filtersOpen?'open':''}" data-filters>
+    <button type="button" class="btn fold-b" data-fold aria-expanded="${filtersOpen}">☰ Filters${on?` · ${on} on`:''}</button>
     <select class="inp" data-f="trip"><option value="">All trips</option>${tripOpts}</select>
     <select class="inp" data-f="dep"><option value="">All batches</option>${depOpts}</select>
     ${opts.status===false?'':`<select class="inp" data-f="status"><option value="">Any payment status</option>${['Not Paid','Part Paid','Paid'].map(s=>`<option ${F.status===s?'selected':''}>${s}</option>`).join('')}</select>`}
-    <label class="small muted">Departs</label><input class="inp" type="date" data-f="from" value="${esc(F.from)}"><span class="muted">–</span><input class="inp" type="date" data-f="to" value="${esc(F.to)}">
+    <label class="small muted">Departs</label><input class="inp" type="date" data-f="from" aria-label="Departs from" value="${esc(F.from)}"><span class="muted dash">–</span><input class="inp" type="date" data-f="to" aria-label="Departs to" value="${esc(F.to)}">
     ${opts.q===false?'':`<input class="inp" type="search" data-f="q" placeholder="Passenger name, phone, booking ID" value="${esc(F.q)}" style="width:220px">`}
   </div>`;
 }
+const wireFold=root=>root.querySelector('[data-fold]')?.addEventListener('click',e=>{ filtersOpen=!filtersOpen; root.querySelectorAll('.fold,.fold2').forEach(x=>x.classList.toggle('open',filtersOpen)); e.currentTarget.setAttribute('aria-expanded',filtersOpen); });
 function wireFilters(root,rerender){
+  wireFold(root);
   root.querySelectorAll('[data-f]').forEach(el=>{
     const k=el.dataset.f, ev=el.tagName==='INPUT'&&el.type==='search'?'input':'change';
     el.addEventListener(ev,()=>{ F[k]=el.value; if(k==='trip') F.dep=''; clearTimeout(el._t); el._t=setTimeout(()=>{ const pos=k==='q'?el.selectionStart:null; rerender(); if(k==='q'){ const n=root.querySelector('[data-f="q"]'); if(n){ n.focus(); try{ n.setSelectionRange(pos,pos); }catch(e){} } } }, k==='q'?250:0); });
@@ -526,16 +532,24 @@ function stageBar(L){
   return `<div class="stagebar">${KMC_STAGES.map(s=>`<button style="--c:${s.c}" data-dgo="pipeline:${s.key}"><b>${L.filter(l=>stageOf(l)===s.key).length}</b><span>${s.icon} ${esc(s.label)}</span></button>`).join('')}</div>`;
 }
 // Buttons shared by every page: data-act / data-dgo / row clicks.
+// Phones show each table row as a card (kmc.html): every cell carries its column's name.
+function labelTables(el){
+  el.querySelectorAll('.tbl-wrap>table').forEach(t=>{ const h=[...t.querySelectorAll('thead th')].map(x=>x.textContent.trim()); if(!h.length){ t.classList.add('rows'); return; }
+    t.classList.add('cards'); t.querySelectorAll('tbody tr').forEach(r=>[...r.children].forEach((c,i)=>{ if(!c.colSpan||c.colSpan<2) c.dataset.l=h[i]||''; if(!c.textContent.trim()) c.classList.add('nil'); }));
+    const f=t.querySelector('tfoot tr'); if(f){ let i=0; [...f.children].forEach(c=>{ c.dataset.l=i?h[i]||'':''; if(!c.textContent.trim()) c.classList.add('nil'); i+=c.colSpan||1; }); } });
+}
 function wirePage(el){
   el.querySelectorAll('[data-dgo]').forEach(b=>b.onclick=()=>{ const [p,arg,need]=b.dataset.dgo.split(':');
     if(p==='pipeline'){ PF.stage=arg||''; PX.need=need||''; } if(p==='payments'){ payF.status=arg||''; } if(p==='ledger'){ F.status=arg==='due'?'':F.status; F._due=arg==='due'; }
     go(p); });
+  labelTables(el);
   el.querySelectorAll('[data-act]').forEach(b=>b.onclick=e=>{ e.preventDefault(); e.stopPropagation(); ACTIONS[b.dataset.act]?.(b.dataset); });
   el.querySelectorAll('[data-pax]:not([data-act])').forEach(r=>r.onclick=e=>{ if(e.target.closest('button,a,select,input')) return; can('money')?openPassenger(r.dataset.pax):null; });
   el.querySelectorAll('[data-dep]:not([data-act])').forEach(r=>r.onclick=e=>{ if(e.target.closest('button,a,select,input')) return; openDeparture(r.dataset.dep); });
   el.querySelectorAll('[data-lead]:not([data-act])').forEach(r=>r.onclick=e=>{ if(e.target.closest('button,a,select,input')) return; openLead(r.dataset.lead); });
 }
 const ACTIONS={
+  editPax:d=>editPassenger(d.id), delPax:d=>deletePassenger(d.id),
   newPax:d=>editPassenger(null,{departure_id:d.dep}), newPay:d=>recordPayment(d.pax), newExp:d=>editExpense(null,{departure_id:d.dep}),
   newTrip:()=>editTrip(), editTrip:d=>editTrip(d.id), newDep:d=>editDeparture(null,{trip_id:d.trip}), editDep:d=>editDeparture(d.id),
   installStages:()=>installStages(), verify:d=>verifyPayment(d.id), receipt:d=>printReceipt(d.id), sendReceipt:d=>sendReceipt(d.id), setFu:d=>setFollowUp(d.id), doneFu:d=>doneFollowUp(d.id), reversePay:d=>reversePayment(d.id),
@@ -782,7 +796,7 @@ function paxTable(list,{dep=true,full=false}={}){
       ${M?`<td class="num">${money(p.package_cost)}</td>${full?ins.map(i=>`<td class="num">${money(m.by_instalment?.[i.key],{zero:false})}</td>`).join(''):''}<td class="num">${money(m.total_paid)}${m.pending?`<div class="small" style="color:var(--amber)">+${money(m.pending)} to verify</div>`:''}</td><td class="num b">${money(m.balance)}${m.overpaid?`<div class="small" style="color:var(--violet)">${money(m.overpaid)} over</div>`:''}</td>`:''}
       <td>${statusPill(m.payment_status)}${!M&&m.balance_due?'':''}</td>
       ${full?`<td class="small">${esc(rcpts.join(', '))}</td><td class="small muted">${esc(p.notes||'')}</td>`:''}
-      ${M&&can('record')&&!off?`<td><button class="btn sm" data-act="newPay" data-pax="${p.id}" title="Record payment">💳</button></td>`:M?'<td></td>':''}</tr>`; }).join('');
+      ${M?`<td class="nowrap acts">${off?'':`${can('record')?`<button class="btn sm" data-act="newPay" data-pax="${p.id}" title="Record payment" aria-label="Record payment">💳</button>`:''}${can('passengers')?` <button class="btn sm" data-act="editPax" data-id="${p.id}" title="Edit passenger" aria-label="Edit ${esc(p.name)}">✏️</button>`:''}`}${can('cancel_passenger')?` <button class="btn sm danger" data-act="delPax" data-id="${p.id}" title="Delete passenger" aria-label="Delete ${esc(p.name)}">🗑️</button>`:''}</td>`:''}</tr>`; }).join('');
   return `<div class="tbl-wrap"><table><thead><tr><th>Passenger</th>${dep?'<th>Departure</th>':''}<th>Phone</th>${M?`<th class="num">Package cost</th>${full?ins.map(i=>`<th class="num">${esc(i.label)}</th>`).join(''):''}<th class="num">Total paid</th><th class="num">Balance</th>`:''}<th>Status</th>${full?'<th>Receipts</th><th>Notes</th>':''}${M?'<th></th>':''}</tr></thead>
     <tbody>${rows}</tbody>${M&&list.length>1?`<tfoot><tr><td>Total (${list.filter(p=>p.status!=='cancelled').length})</td>${dep?'<td></td>':''}<td></td><td class="num">${money(tot.cost)}</td>${full?ins.map(i=>`<td class="num">${money(tot.by[i.key])}</td>`).join(''):''}<td class="num">${money(tot.paid)}</td><td class="num">${money(tot.bal)}</td><td></td>${full?'<td></td><td></td>':''}<td></td></tr></tfoot>`:''}</table></div>`;
 }
@@ -816,6 +830,23 @@ function editPassenger(id,pre={}){
       toast(id?'Passenger saved':`Booked: ${r.booking_no}`);
       if(!id&&can('record')) setTimeout(()=>{ if(confirm(`Record the advance for ${v.name} now?`)) recordPayment(r.id); },150); }});
 }
+// Delete = off every list, total and report (a booking added by mistake). With money on it the booking
+// is cancelled instead, or its payments are reversed first, so nothing received ever disappears.
+function deletePassenger(id){
+  const p=paxOf(id); if(!p) return; const live=K.payments.filter(x=>x.passenger_id===p.id&&x.status!=='reversed');
+  if(live.length){
+    const m=modal({title:`🗑️ ${esc(p.name)} has payments`, body:`<div class="notice">${live.length} payment${live.length===1?'':'s'} (${money(live.reduce((s,x)=>s+Number(x.amount),0))}) ${live.length===1?'is':'are'} recorded for ${esc(p.booking_no)}, so it can't be deleted.<br><br>If the traveller is not going, <b>cancel the booking</b>: the payments stay in the history. If the entry is wrong, reverse the payment first, then delete.</div>`,
+      foot:`<button class="btn" data-close>Close</button>${p.status!=='cancelled'?'<button class="btn danger" data-cancel>Cancel booking</button>':''}`});
+    m.querySelector('[data-cancel]')?.addEventListener('click',()=>{ m.remove(); cancelPassenger(p); }); return;
+  }
+  const m=modal({title:`🗑️ Delete ${esc(p.name)}?`, body:`<div>${esc(p.booking_no)} · ${esc(depLabel(depOf(p.departure_id)))} · ${money(p.package_cost)}</div><div class="notice">It is removed from the ledger, the departure batch, totals and reports. The change history keeps who deleted it.</div><div class="err-box hidden" data-err></div>`,
+    foot:`<button class="btn" data-close>Keep</button><button class="btn danger" data-del>Delete passenger</button>`});
+  const b=m.querySelector('[data-del]'), er=m.querySelector('[data-err]');
+  b.onclick=async()=>{ b.disabled=true; er.classList.add('hidden');
+    try{ await kmc('/passengers/delete',{id:p.id}); }catch(e){ er.textContent=e.message; er.classList.remove('hidden'); b.disabled=false; return; }
+    closeOverlays(); toast(`${p.name} deleted`); await loadKmc(); render(); buildNav(); };
+}
+const cancelPassenger=p=>askReason(`Cancel ${esc(p.booking_no)}`,'Reason for cancelling',async r=>{ await kmc('/passengers/cancel',{id:p.id,reason:r}); await loadKmc(); render(); openPassenger(p.id); toast('Booking cancelled — its payments stay in the history'); });
 function openPassenger(id){
   const p=paxOf(id); if(!p) return; const d=depOf(p.departure_id), m=p.money||{};
   const pays=K.payments.filter(x=>x.passenger_id===p.id).sort((a,b)=>b.id-a.id);
@@ -829,9 +860,9 @@ function openPassenger(id){
       <div><span>Created</span><b class="small">${esc(fmtDT(p.created_at))} · ${esc(staffName(p.created_by))}</b></div>${p.updated_at!==p.created_at?`<div><span>Last change</span><b class="small">${esc(fmtDT(p.updated_at))} · ${esc(staffName(p.updated_by))}</b></div>`:''}</div>
       ${p.notes?`<div class="notice" style="margin-top:10px">${esc(p.notes)}</div>`:''}${p.cancel_reason?`<div class="notice bad" style="margin-top:10px">Cancelled: ${esc(p.cancel_reason)}</div>`:''}
       ${lead?`<div style="margin-top:10px"><button class="btn sm" data-lead="${lead.Id}">🧭 Enquiry: ${esc(stageLabel(stageOf(lead)))}</button></div>`:''}</div>`,
-    `${can('passengers')&&p.status!=='cancelled'?'<button class="btn sm" data-edit>✏️ Edit</button>':''}${can('cancel_passenger')&&p.status!=='cancelled'?'<button class="btn sm danger" data-cancel>Cancel booking</button>':''}${can('audit')?`<button class="btn sm" data-act="audit" data-ent="passenger" data-id="${p.id}">🕘</button>`:''}`);
+    `${can('passengers')&&p.status!=='cancelled'?'<button class="btn sm" data-edit>✏️ Edit</button>':''}${can('cancel_passenger')&&p.status!=='cancelled'?'<button class="btn sm danger" data-cancel>Cancel booking</button>':''}${can('cancel_passenger')?`<button class="btn sm danger" data-act="delPax" data-id="${p.id}">🗑️ Delete</button>`:''}${can('audit')?`<button class="btn sm" data-act="audit" data-ent="passenger" data-id="${p.id}">🕘</button>`:''}`);
   o.querySelector('[data-edit]')?.addEventListener('click',()=>editPassenger(p.id));
-  o.querySelector('[data-cancel]')?.addEventListener('click',()=>askReason(`Cancel ${esc(p.booking_no)}`,'Reason for cancelling',async r=>{ await kmc('/passengers/cancel',{id:p.id,reason:r}); await loadKmc(); render(); openPassenger(p.id); toast('Booking cancelled — its payments stay in the history'); }));
+  o.querySelector('[data-cancel]')?.addEventListener('click',()=>cancelPassenger(p));
   wirePage(o);
 }
 
@@ -855,10 +886,10 @@ function renderPayments(){
     <div class="phead"><div class="tile">💳</div><div><h1>Payments & Receipts</h1><div class="sub">Every transaction is kept. A payment counts only after staff verify it — a link sent or a customer's claim is not a payment.</div></div><div class="grow"></div>
       ${can('record')?'<button class="btn sun" data-act="newPay">💳 Record payment</button>':''}<button class="btn" id="pyXlsx">⬇️ Excel</button></div>
     ${filterBar({status:false})}
-    <div class="flt"><select class="inp" id="pyS"><option value="">All statuses</option>${[['pending','Awaiting verification'],['verified','Verified'],['reversed','Reversed']].map(([k,l])=>`<option value="${k}" ${payF.status===k?'selected':''}>${l}</option>`).join('')}</select>
+    <div class="flt fold2 ${filtersOpen?'open':''}"><select class="inp" id="pyS"><option value="">All statuses</option>${[['pending','Awaiting verification'],['verified','Verified'],['reversed','Reversed']].map(([k,l])=>`<option value="${k}" ${payF.status===k?'selected':''}>${l}</option>`).join('')}</select>
       <select class="inp" id="pyM"><option value="">Any method</option>${(K.settings?.methods||[]).map(m=>`<option ${payF.method===m?'selected':''}>${esc(m)}</option>`).join('')}</select>
-      <label class="small muted">Paid</label><input class="inp" type="date" id="pyF" value="${esc(payF.from)}"><span class="muted">–</span><input class="inp" type="date" id="pyT" value="${esc(payF.to)}">
-      <span class="small muted">${list.length} payment${list.length===1?'':'s'} · verified ${money(sum)}${pend.length?` · <b style="color:var(--amber)">${pend.length} to verify</b>`:''}</span></div>
+      <label class="small muted">Paid</label><input class="inp" type="date" id="pyF" value="${esc(payF.from)}"><span class="muted dash">–</span><input class="inp" type="date" id="pyT" value="${esc(payF.to)}">
+      <span class="small muted keep">${list.length} payment${list.length===1?'':'s'} · verified ${money(sum)}${pend.length?` · <b style="color:var(--amber)">${pend.length} to verify</b>`:''}</span></div>
     ${list.length?payTable(list):'<div class="card empty">No payments match.</div>'}`;
   const bind=(id,k)=>$(id).onchange=e=>{ payF[k]=e.target.value; renderPayments(); };
   bind('pyS','status'); bind('pyM','method'); bind('pyF','from'); bind('pyT','to');
@@ -1058,7 +1089,7 @@ function renderReports(){
     ${rows.length?`<div class="tbl-wrap"><table><thead><tr>${cols.map((c,i)=>`<th class="${typeof rows[0][i]==='number'?'num':''}">${esc(c)}</th>`).join('')}</tr></thead><tbody>${rows.map((r,ri)=>`<tr ${r[1]==='TOTAL'||r[6]==='TOTAL'?'style="font-weight:800;background:#F3F7F4"':''}>${r.map((v,i)=>`<td class="${typeof v==='number'?'num':''}">${isNum(v,i)?money(v):esc(/date/i.test(cols[i])&&/^\d{4}-/.test(v)?fmtDate(v):v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:'<div class="card empty">Nothing to show for these filters.</div>'}`;
   el.querySelectorAll('[data-rt]').forEach(b=>b.onclick=()=>{ reportTab=b.dataset.rt; renderReports(); });
   el.querySelectorAll('[data-er]').forEach(i=>i.onchange=()=>{ ER[i.dataset.er]=i.value; renderReports(); });
-  $('rpX').onclick=()=>exportReport(reportTab); $('rpP').onclick=()=>printReport(reportTab);
+  labelTables(el); $('rpX').onclick=()=>exportReport(reportTab); $('rpP').onclick=()=>printReport(reportTab);
   wireFilters(el,renderReports);
 }
 

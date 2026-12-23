@@ -27,7 +27,7 @@ export function taList(v){
 function days(v){
   let d=v;
   if(typeof d==='string'){try{d=JSON.parse(d);}catch(e){d=[];}}
-  return (Array.isArray(d)?d:[]).map((x,i)=>({day_no:Number(x?.day_no)||i+1,title:String(x?.title||'').trim(),
+  return (Array.isArray(d)?d:[]).map((x,i)=>({day_no:Number.isInteger(x?.day_no)&&x.day_no>=0?x.day_no:Number(x?.day_no)||i+1,title:String(x?.title||'').trim(),
     description:String(x?.description||'').trim(),overnight:String(x?.overnight||'').trim(),
     meals:(Array.isArray(x?.meals)?x.meals:[]).filter(m=>MEAL_LABEL[m]),
     items:(Array.isArray(x?.items)?x.items:[]).map(it=>({type:ITEM_ICON[it?.type]?it.type:'note',time:String(it?.time||'').trim(),description:String(it?.description||'').trim(),image:String(it?.image||'')})).filter(it=>it.description)}))
@@ -466,10 +466,10 @@ function photoPlaces(plan){
 }
 
 // Everything the PDF shows that lives elsewhere: logo, cover photo, and per-place photo + blurb.
-export async function taFetchItineraryAssets(pkg,itin,{logoUrl='',fetchImpl=globalThis.fetch,maxPlaces=12,timeoutMs=5000}={}){
+export async function taFetchItineraryAssets(pkg,itin,{logoUrl='',fetchImpl=globalThis.fetch,maxPlaces=12,placeInfo:lookUp=true,timeoutMs=5000}={}){
   const plan=taItineraryPlan(pkg,itin);
   const dest=titleCase(String(pkg?.destination||'').trim());
-  const places=photoPlaces(plan).slice(0,maxPlaces);
+  const places=lookUp?photoPlaces(plan).slice(0,maxPlaces):[]; // off: the agency's own words, nothing added
   const photo=async(bytesP)=>taPrepareImage(await bytesP);
   const [logo,cover,...placeInfo]=await Promise.all([
     logoUrl?photo(fetchBytes(logoUrl,fetchImpl,timeoutMs)):null,

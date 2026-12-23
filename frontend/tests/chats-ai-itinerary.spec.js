@@ -25,11 +25,13 @@ async function open(page, { industry = 'travel', draftFails = false } = {}) {
     if (/\/nocodb\/api\/v2\/tables\/[^/]+\/records$/.test(url.pathname)) return route.fulfill({ json: { list: [LEAD] } });
     if (url.pathname.endsWith('/chat/messages')) return route.fulfill({ json: { messages: MESSAGES } });
     if (url.pathname.endsWith('/travel/chat-packages')) return route.fulfill({ json: { packages: [
+      { id: '5', name: 'EBC Trek', destination: 'Nepal', nights: 2, price: 90000, currency: 'INR', plan: 'Day 1: Kathmandu\nDay 2: Lukla' },
       { id: '3', name: 'Bali 4N/5D', destination: 'Bali', nights: 4, price: 2500, currency: 'AED' },
       { id: '4', name: 'Kashmir Delight', destination: 'Kashmir', nights: 5, price: 32000, currency: 'INR' },
     ] } });
     if (url.pathname.endsWith('/travel/ai-itinerary')) {
       calls.draft.push(req.postDataJSON());
+      if (req.postDataJSON().plan) return route.fulfill({ json: { source: 'given', notes: 'Bring boots', missing: ['Return on day three'], days: [{ day_no: 1, title: 'Kathmandu', items: [] }, { day_no: 2, title: 'Lukla by flight', items: [] }] } });
       if (draftFails) return route.fulfill({ status: 422, json: { error: 'AI timed out' } });
       return route.fulfill({ json: { days: DAYS } });
     }
@@ -93,4 +95,19 @@ test('the AI Itinerary option only shows for Travel Agency accounts', async ({ p
   await open(page, { industry: 'ecommerce' });
   await page.locator('#attachBtn').click();
   await expect(page.locator('#attachMenu button', { hasText: 'AI Itinerary' })).toHaveCount(0);
+});
+
+test('the agency\'s own itinerary is shown first, sent as written, and leftovers are pointed out', async ({ page }) => {
+  const calls = await open(page);
+  await page.evaluate(() => openAiItin());
+  await page.locator('#aiItinOv .tpl-item', { hasText: 'EBC Trek' }).click();
+  await expect(page.locator('#aiItinPlan')).toHaveValue('Day 1: Kathmandu\nDay 2: Lukla');
+  await page.locator('#aiItinPlan').fill('Day 1: Kathmandu\nDay 2: Lukla by flight');
+  await page.getByRole('button', { name: '✨ Draft itinerary' }).click();
+  expect(calls.draft[0].plan).toBe('Day 1: Kathmandu\nDay 2: Lukla by flight');
+  await expect(page.locator('#aiItinGiven')).toContainText('as you wrote it'); await expect(page.locator('#aiItinGiven')).toContainText('Bring boots');
+  await expect(page.locator('#aiItinDetail [role="alert"]')).toContainText('Return on day three');
+  await expect(page.getByRole('button', { name: '↻ Regenerate' })).toHaveCount(0);
+  await page.getByRole('button', { name: '✅ Approve & send' }).click();
+  await expect.poll(() => calls.send.length).toBe(1); expect(calls.send[0].source).toBe('given');
 });
