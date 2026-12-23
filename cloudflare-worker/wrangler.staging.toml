@@ -1,8 +1,8 @@
 # STAGING Worker — leadvyne-api-proxy-staging. Production (wrangler.toml) is not touched by this file.
 #
 # Same code as production (worker-staging-entry.js wraps worker-entry.js with staging-guard.js),
-# but every resource is its own: D1, KV, R2, Vectorize, queues, workflows. Nothing here points at
-# a production resource. See docs/STAGING.md for the one-time setup.
+# but every resource is its own: D1 (which also holds staging's NocoDB records), KV, R2,
+# Vectorize, queues, workflows. Nothing here points at a production resource. See docs/STAGING.md for the one-time setup.
 #
 # Deployed by .github/workflows/deploy-staging.yml (push to the `staging` branch, or run by hand),
 # which first runs tools/staging-resources.sh: it creates any missing staging resource and fills
@@ -135,12 +135,14 @@ binding = "AI"
 # (the Flowvyne screens say it is unavailable).
 
 [vars]
-# Read by worker-staging-entry.js: the Worker refuses to run unless this is "true" and the
-# STAGING_NOCODB_TABLE_MAP secret is a valid production-id → staging-id map.
+# Read by worker-staging-entry.js: the Worker refuses to run unless this is "true", the D1 binding
+# is there and NOCODB_BASE is the made-up address below.
 STAGING = "true"
-# Same NocoDB server, the staging base's tables (the map), and a NocoDB token that can only open
-# the staging base (secret NOCODB_TOKEN).
-NOCODB_BASE = "https://whizz.aiingo.com"
+# No NocoDB on staging: this address doesn't exist, and every request to it is answered from the
+# staging D1 (staging-nocodb-d1.js). Test data lives in leadvyne-d1-staging only. Don't add a
+# NOCODB_TOKEN secret: this placeholder is all the code needs.
+NOCODB_BASE = "https://nocodb.staging.invalid"
+NOCODB_TOKEN = "staging-d1"
 # Same Authentik, a separate OAuth application for the staging site (docs/STAGING.md).
 AUTHENTIK_BASE = "https://secure.leadvyne.com"
 ALLOWED_ORIGINS = "__STAGING_APP_ORIGIN__"

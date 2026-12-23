@@ -4,7 +4,7 @@ name: Deploy STAGING Worker
 # Production's workflows (ci.yml, deploy-leadvyne-worker.yml) are separate and unchanged: they
 # deploy production from `main` only. This one runs on pushes to the `staging` branch, or by hand
 # (Actions → Deploy STAGING Worker → Run workflow), and only once the repository variable
-# STAGING_ENABLED is "true" (docs/STAGING.md, step 6).
+# STAGING_ENABLED is "true" (docs/STAGING.md, step 3).
 #
 # Repository variables (Settings → Secrets and variables → Actions → Variables):
 #   STAGING_ENABLED      true
@@ -46,8 +46,7 @@ jobs:
         run: |
           node --check worker.js
           node --check worker-entry.js
-          node --check worker-staging-entry.js
-          node --check staging-guard.js
+          for f in worker-staging-entry.js staging-guard.js staging-nocodb-d1.js staging-admin.js staging-sanitize.js tools/staging-copy-client.mjs; do node --check "$f"; done
       - name: Unit tests
         working-directory: cloudflare-worker
         run: npm test
@@ -83,11 +82,11 @@ jobs:
       - name: Check the staging Worker answers as staging
         run: |
           sleep 5
-          code=$(curl -s -o /tmp/body -w '%{http_code}' -D /tmp/headers "$STAGING_WORKER_URL/session/me" || true)
+          code=$(curl -s -o /tmp/body -w '%{http_code}' -D /tmp/headers "$STAGING_WORKER_URL/staging/status" || true)
           echo "HTTP $code"; head -c 300 /tmp/body; echo
           if ! grep -qi '^x-staging: 1' /tmp/headers; then
             echo "::error::$STAGING_WORKER_URL did not answer as the staging Worker"; exit 1
           fi
-          if [ "$code" = "503" ]; then
-            echo "::warning::Deployed, but staging is not configured yet (see the message above): set the Worker secrets in docs/STAGING.md step 4."
+          if [ "$code" != "200" ]; then
+            echo "::error::the staging Worker is deployed but not running (see the message above)"; exit 1
           fi

@@ -69,4 +69,6 @@ if grep -nE '"(leadvyne-d1|leadvyne-backups|leadvyne-hospitality-media|leadvyne-
 fi
 grep -q '^name = "leadvyne-api-proxy-staging"$' "$OUT" || { echo "::error::$OUT is not the staging Worker"; exit 1; }
 if grep -n '__STAGING_' "$OUT"; then echo "::error::unfilled placeholder in $OUT"; exit 1; fi
+grep -q '^NOCODB_BASE = "https://nocodb.staging.invalid"$' "$OUT" || { echo "::error::$OUT must keep NOCODB_BASE = https://nocodb.staging.invalid (staging data is in its own D1)"; exit 1; }
+if grep -n 'whizz\.aiingo\.com' "$OUT"; then echo "::error::$OUT names the real NocoDB server"; exit 1; fi
 echo "Wrote $OUT"
