@@ -73,7 +73,7 @@ import {taPropertyClean,taPropertyMediaPlan,taPropertyMediaItems,taPropertyConte
 import {leadDocsParse,leadDocsSend} from './lead-docs.js';
 import {TA_PKG_PREFIX,TA_PKG_PDF_PREFIX,TA_PKG_ENQUIRE_PREFIX,taFindPackageInText,taPackagesForLocation,taPackageHasMedia,taPackageMediaItems,taMoney,taPackagePrice,taPackageFollowUp,taMatchItinerary,taPackageItineraryText,taBuildItineraryPdf,taFetchItineraryAssets,taItineraryPdfName,taPrepareImage,TA_PKG_REGIONS,TA_PKG_REGION_PREFIX,taPackageRegion,taPackageRegionCounts,taRegionInText,taPackagesNamedInText,taPackageListRows,taPackagesByKeyword,taPackageKeywords,taPackageBookingUrl,taPackageBookingCta} from './travel-itinerary.js';
 import {travelStaleProcessClient,travelAutoFollowupOn} from './travel-status-auto.js';
-import {fuaOn,fuaProcessClient,fuaOnCustomerMessage,FUA_FIELDS} from './travel-followup-auto.js';
+import {fuaOn,fuaConfig,fuaProcessClient,fuaOnCustomerMessage,FUA_FIELDS} from './travel-followup-auto.js';
 import {ctDigits,ctValidNumber,ctAlertText,ctCustomerText} from './chat-transfer.js';
 import {handleUmrahOps} from './umrah-ops-routes.js';
 import {handleTravellers,tvAfterInbound,tvBeforeEngine} from './traveller-vault-routes.js';
@@ -98,7 +98,8 @@ import {nccEligible,nccShouldServe,nccLoad,nccSave,nccResponse,nccPrune,nccLates
 import {travelSearch} from './travel-search.js';
 import {handleTravelAccounts,tfRunDaily,tfSetupBooks,tfInvoicePublic} from './travel-accounts-routes.js';
 import {handleKmc} from './kmc-trips.js';
-import {WA_WINDOW_MS,waInvoiceParams,waInvoiceText,waInvoiceMessage,waInvoiceTemplateState,waInvoiceTemplateNote} from './wa-invoice-template.js';
+import {kmcOn,kmcOnCustomerMessage,kmcTick,kmcManualHold,kmcCrmSettings,kmcDocClaim,kmcDocDone,kmcAlreadySent,kmcTraveller} from './kmc-crm.js';
+import {WA_WINDOW_MS,waInvoiceParams,waInvoiceText,waInvoiceMessage,waInvoiceTemplateState,WA_RECEIPT_TEMPLATE,waReceiptParams,waInvoiceTemplateNote} from './wa-invoice-template.js';
 import {handleTripFile} from './trip-file.js';
 import {tfChatScan,TF_CHAT_AI_PROMPT} from './travel-accounts-chat.js';
 import {tfLoadSettings as tfLoadSettingsForScan} from './travel-accounts.js';
@@ -6001,9 +6002,22 @@ async function handleQuoteSend(request, env){
     if(out) return out;
   }
   if(!c?.chatwoot_base||!c?.chatwoot_account_id||!c?.chatwoot_token) return json({error:'Chatwoot is not configured for this account.'}, 400);
-  const access=await chatSendCheckAndClaim(env, c, payload, {leadId:form.get('lead_id'), convId:conv_id});
-  if(!access.ok) return json({error:access.error}, 403);
+  // KMC: a quotation / itinerary (share_kind, share_key, share_title from the screen that made it) may
+  // be sent by anyone on the team, goes out once, and stays in the sent-document history (kmc-crm.js).
+  const shareKind=kmcOn(c)&&['quotation','itinerary'].includes(form.get('share_kind'))?form.get('share_kind'):'', docLead=Number(form.get('share_lead')||form.get('lead_id'))||0;
+  let claim=null;
+  if(shareKind&&docLead){
+    const l=await chatSendLoadLead(env, payload.cid, docLead);
+    if(!l||String(l.ConversationID||'')!==String(conv_id)) return json({error:'That chat does not belong to this enquiry.'}, 400);
+    claim=await kmcDocClaim(env, Number(payload.cid), {lead_id:docLead, kind:shareKind, doc_key:form.get('share_key')||file.name, title:form.get('share_title')||file.name, recipient:l.Phone, by:payload.email, resend:form.get('resend'),
+      traveller_no:await kmcTraveller(env, Number(payload.cid), {phone:l.Phone, name:l.Name, lead_id:docLead})});
+    if(!claim.ok) return json(kmcAlreadySent(claim.last), 409);
+  }else{
+    const access=await chatSendCheckAndClaim(env, c, payload, {leadId:form.get('lead_id'), convId:conv_id});
+    if(!access.ok) return json({error:access.error}, 403);
+  }
   const sent=await chatSendFileWithRecovery(env, c, payload.cid, {convId:conv_id, leadId:form.get('lead_id'), file, caption, voice:form.get('kind')==='voice', inboxId:String(form.get('inbox_id')||'')});
+  if(claim) await kmcDocDone(env, claim.id, sent.ok?'':sent.error?.message||'not sent').catch(()=>{});
   if(!sent.ok) return json({error:sent.error.message, detail:sent.error.detail}, sent.error.status||502);
   const data=sent.data;
   // chats.html sends photos, documents and recorded voice notes through here with lead_id — persist
@@ -6217,6 +6231,14 @@ async function handleWaSend(request, env){
   const c=await getClientById(env, payload.cid);
   // From the number this customer last wrote to, when the caller didn't name one.
   const inbox_id=metaHasSeveralNumbers(c)?await customerReplyInbox(env, payload.cid, {inboxId:askedInbox, leadId:lead_id, phone}):askedInbox;
+  // KMC: free text goes only to a customer who has not opted out and wrote within WhatsApp's 24 hours.
+  if(kmcOn(c)&&Number(lead_id)){
+    const lead=await chatSendLoadLead(env, payload.cid, lead_id);
+    if(!lead) return json({error:'Lead not found'}, 404);
+    if(lead.OptOut==='Yes') return json({error:'This customer opted out of WhatsApp messages.', code:'opted_out'}, 409);
+    const last=await env.DB?.prepare(`SELECT MAX(ts) AS at FROM lead_messages WHERE lead_id=? AND role='user'`).bind(Number(lead_id)).first().catch(()=>null);
+    if(!(Date.now()-Date.parse(last?.at||'')<WA_WINDOW_MS)) return json({error:"WhatsApp's 24-hour window is closed — send an approved template from the chat.", code:'window_closed'}, 409);
+  }
   const creds=await resolveOrDetectMetaCredentials(env,c,payload.cid,{inbox_id});
   if(!creds?.wa_phone_id||!creds?.wa_token) return json({error:'WhatsApp phone / token not configured for the selected channel.'}, 400);
   const r=await fetch(`https://graph.facebook.com/v18.0/${creds.wa_phone_id}/messages`, {
@@ -25866,7 +25888,7 @@ export async function runTravelStaleFollowupsForAllClients(env, now=new Date()){
   const deps={
     listLeads:async cid=>{
       const where=encodeURIComponent(`(ClientId,eq,${cid})~and(${statuses.map(x=>`(TravelStatus,eq,${x})`).join('~or')})`);
-      const fields='Id,Name,Phone,Owner,TravelStatus,TravelStatusAt,TravelStatusLog';
+      const fields='Id,Name,Phone,Owner,TravelStatus,TravelStatusAt,TravelStatusLog,ReminderDate';
       let out=[];
       for(let off=0; off<5000; off+=200){
         const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${where}&fields=${fields}&limit=200&offset=${off}`);
@@ -25894,6 +25916,76 @@ export async function runTravelStaleFollowupsForAllClients(env, now=new Date()){
     }
     if(rows.length<200) break;
     page++;
+  }
+}
+
+// 🏔️ KMC CRM (kmc-crm.js): the injected deps, and its 15-minute run.
+const KMC_LEAD_FIELDS=['Id','Name','Phone','Owner','Date','CreatedAt','Stage','Destination','OptOut','HandoverOutcome','InboxId','Source','LeadSource','AdCampaign','CreatedVia','CallLog','LastMsgAt','LastCustomerMsgAt',
+  'TravelStatus','TravelStatusAt','TravelStatusBy','TravelStatusLog','TravelFollowUpAt','ReminderDate','TravelAutoFuCount','TravelAutoFuLastAt','OffPipeline'];
+const KMC_CRM_DEPS={
+  listLeads:async (env, cid)=>{
+    await ensureLeadsColumns(env, KMC_LEAD_FIELDS.filter(f=>!['Id','CreatedAt'].includes(f)));
+    const where=encodeURIComponent(`(ClientId,eq,${cid})`), out=[];
+    for(let off=0; off<10000; off+=500){
+      const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records?where=${where}&sort=-Id&fields=${KMC_LEAD_FIELDS.join(',')}&limit=500&offset=${off}`);
+      if(!r.ok) throw new Error('Leads could not be read (HTTP '+r.status+')');
+      const list=(await r.json().catch(()=>({})))?.list||[];
+      out.push(...list);
+      if(list.length<500) break;
+    }
+    return out;
+  },
+  getLead:(env, cid, id)=>chatSendLoadLead(env, cid, id),
+  leadByPhone:async (env, cid, phone)=>{
+    const last10=String(phone||'').replace(/\D/g,'').slice(-10); if(last10.length<10||!env.DB) return null;
+    const row=await env.DB.prepare(`SELECT lead_id FROM conversations WHERE client_id=? AND substr(replace(replace(phone,'+',''),' ',''),-10)=? ORDER BY last_message_at DESC LIMIT 1`).bind(Number(cid), last10).first().catch(()=>null);
+    return row?.lead_id?chatSendLoadLead(env, cid, row.lead_id):null;
+  },
+  patchLeads:async (env, rows)=>{
+    await ensureLeadsColumns(env, [...new Set(rows.flatMap(r=>Object.keys(r)))].filter(k=>k!=='Id'));
+    const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:rows});
+    if(!r.ok) throw new Error('The enquiry could not be updated (HTTP '+r.status+')');
+    for(const p of rows) await chatsV2ApplyLeadPatch(env, p.Id, p, {broadcast:engineBroadcastUpdate}).catch(()=>{});
+  },
+  broadcast:(env, cid, msg)=>engineBroadcastUpdate(env, cid, msg),
+  notify:async (env, c, emails, {title, body, lead_id=null})=>{
+    const to=[...new Set(emails.filter(Boolean))];
+    await ipPushToEmails(env, c.Id, to, {title, body, lead_id}).catch(()=>0);
+    const h=s=>String(s??'').replace(/[&<>"]/g, x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[x]));
+    for(const e of to) await coldReallocEmail(env, e, title, `<p><strong>${h(title)}</strong></p><p>${h(body)}</p>`);
+  },
+  autoMax:c=>fuaOn(c)?fuaConfig(c).max_followups:Infinity,
+  nextAgent:async (env, c)=>{
+    const routing=engineGetLeadRouting(c), pool=assignUnassignedPool(c, routing); if(!pool.length) return '';
+    return pool[((await engineNextRoundRobinSlot(env, c.Id, routing))??0)%pool.length];
+  },
+  // A document with a personal message: in the chat inside WhatsApp's 24 hours, else the approved receipt template with a private link.
+  sendDocument:async (env, c, payload, {lead, phone, message, name, bytes, template, origin})=>{
+    if(lead.OptOut==='Yes') return {ok:false, error:'This customer opted out of WhatsApp messages.'};
+    const cid=Number(c.Id), file=new File([bytes], name, {type:'application/pdf'});
+    const last=lead.Id?await env.DB.prepare(`SELECT MAX(ts) AS at FROM lead_messages WHERE lead_id=? AND role='user'`).bind(Number(lead.Id)).first().catch(()=>null):null;
+    if(last?.at&&Date.now()-Date.parse(last.at)<WA_WINDOW_MS) return leadDocsWhatsApp(env, c, payload, lead, {files:[file], text:message});
+    const closed="WhatsApp's 24-hour window is closed for this customer. ";
+    const creds=await resolveOrDetectMetaCredentials(env, c, cid, {inbox_id:lead.InboxId||''}).catch(()=>null);
+    const tpl=await waInvoiceTemplateState(env, cid, creds, {create:true, tpl:WA_RECEIPT_TEMPLATE});
+    if(tpl.status!=='APPROVED') return {ok:false, error:closed+waInvoiceTemplateNote(tpl, 'receipt')};
+    if(!env.ECOM_CATEGORY_MEDIA) return {ok:false, error:closed+'File storage is not set up for receipt links.'};
+    const to=waTemplateRecipient(phone, hotLeadAlertDefaultCc(c)); if(!to) return {ok:false, error:`"${String(phone).slice(0,30)}" is not a valid WhatsApp number.`};
+    const token=pcShareToken();
+    await env.ECOM_CATEGORY_MEDIA.put(`invoices/${token}.pdf`, bytes, {httpMetadata:{contentType:'application/pdf'}, customMetadata:{name, client_id:String(cid)}});
+    const params=waReceiptParams({...template, link:`${origin}/inv/${token}`});
+    const sent=await metaDirectSend(env, c, cid, lead.InboxId||'', to, waInvoiceMessage(params, WA_RECEIPT_TEMPLATE));
+    if(!sent.ok) return {ok:false, error:sent.missing?'WhatsApp is not connected — Settings → Channels.':sent.error?.message||'WhatsApp did not accept it.'};
+    await logWaTemplateSend(env, cid, 'kmc_receipt', {template:WA_RECEIPT_TEMPLATE.name, phone:to, leadId:lead.Id||null});
+    if(lead.Id) await chatsRecordOutgoing(env, cid, lead.Id, {content:waInvoiceText(params, WA_RECEIPT_TEMPLATE), attachment:chatsTemplateAttachment(WA_RECEIPT_TEMPLATE.name)}, payload).catch(()=>{});
+    return {ok:true, via:'template'};
+  },
+};
+export async function runKmcCrmForAllClients(env, now=Date.now()){
+  for(const c of await cmAll(env)){
+    if(!kmcOn(c)||String(c.signup_status||'')==='archived') continue;
+    try{ await kmcTick(env, c, KMC_CRM_DEPS, now); }
+    catch(e){ await reportOpsError(env, 'kmc crm', e, {clientId:c.Id}).catch(()=>{}); }
   }
 }
 
@@ -29936,8 +30028,12 @@ async function handleTravelChatItinerarySend(request,env){
   if(!lead||String(lead.ClientId)!==String(payload.cid))return json({error:'Lead not found'},404);
   const convId=String(lead.ConversationID||'').trim();
   if(!convId)return json({error:'This lead has no WhatsApp chat yet.'},400);
-  const access=await chatSendCheckAndClaim(env,c,payload,{leadId,convId});
-  if(!access.ok)return json({error:access.error},403);
+  // KMC: anyone on the team may send an itinerary (kmc-crm.js keeps who sent what).
+  const kmc=kmcOn(c), traveller=kmc?await kmcTraveller(env,Number(payload.cid),{phone:lead.Phone,name:lead.Name,lead_id:leadId}):'';
+  if(!kmc){
+    const access=await chatSendCheckAndClaim(env,c,payload,{leadId,convId});
+    if(!access.ok)return json({error:access.error},403);
+  }
   const pkg=await taChatPackage(env,c,payload.cid,body?.package_id);
   if(!pkg)return json({error:'Package not found'},404);
   const itin=taChatDraftItin(pkg,body?.days);
@@ -29945,14 +30041,18 @@ async function handleTravelChatItinerarySend(request,env){
   let bytes;
   try{
     const assets=await taFetchItineraryAssets(pkg,itin,{logoUrl:String(bcLogoForPdf(await bcForClient(env,c),c)||'').trim()});
-    bytes=taBuildItineraryPdf(pkg,itin,{agencyName:c.quote_header_title||c.client_name||'',agencyPhone:c.support_phone||c.phone||'',accent:c.quote_accent_color||'',assets});
+    bytes=taBuildItineraryPdf(pkg,itin,{agencyName:c.quote_header_title||c.client_name||'',agencyPhone:c.support_phone||c.phone||'',accent:c.quote_accent_color||'',assets,
+      ...(traveller?{footNote:`Traveller ID: ${traveller}. Prices are per person. All services are subject to availability at the time of booking. Please contact us to confirm dates and the final price.`}:{})});
   }catch(e){ await reportOpsError(env,'Chats AI itinerary — PDF build failed',e,{clientId:payload.cid,leadId}).catch(()=>{}); return json({error:'Could not build the PDF'},500); }
   const caption=String(body?.caption||'').trim().slice(0,1000)||`📄 Here is the itinerary for *${pkg.name}*.`;
   const name=taItineraryPdfName(pkg);
+  const claim=kmc?await kmcDocClaim(env,Number(payload.cid),{lead_id:leadId,kind:'itinerary',doc_key:'pkg:'+pkg.id,title:pkg.name,recipient:lead.Phone,by:payload.email,resend:body?.resend,traveller_no:traveller}):null;
+  if(claim&&!claim.ok)return json(kmcAlreadySent(claim.last),409);
   const fd=new FormData();
   fd.append('content',caption); fd.append('message_type','outgoing'); fd.append('private','false');
   fd.append('attachments[]',new Blob([bytes],{type:'application/pdf'}),name);
-  const r=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`,{method:'POST',headers:{api_access_token:c.chatwoot_token},body:fd});
+  const r=await fetch(`${c.chatwoot_base}/api/v1/accounts/${c.chatwoot_account_id}/conversations/${convId}/messages`,{method:'POST',headers:{api_access_token:c.chatwoot_token},body:fd}).catch(e=>{ if(!claim)throw e; return {ok:false,status:504}; });
+  if(claim)await kmcDocDone(env,claim.id,r.ok?'':'WhatsApp send failed (HTTP '+r.status+')').catch(()=>{});
   if(!r.ok)return json({error:'WhatsApp send failed (HTTP '+r.status+')'},502);
   const data=await r.json().catch(()=>({}));
   const sent=data?.attachments?.[0]||{};
@@ -41916,6 +42016,8 @@ async function handleEngineWebhook(request, env, secret, ctx=null){
     // the turn has saved the lead, whichever path below answers this message.
     // 📨 An enquiry we were auto-following-up just got a reply → its active stage (travel-followup-auto.js).
     if(ctx?.waitUntil && state.lead?.Id && fuaOn(c)) ctx.waitUntil(fuaOnCustomerMessage(c, state.lead, fuaDeps(env)).catch(e=>console.error('[travel-fua] reply', e.message)));
+    // 🏔️ KMC: the account's own automation rules (kmc-crm.js).
+    if(ctx?.waitUntil && state.lead?.Id && kmcOn(c)) ctx.waitUntil(kmcOnCustomerMessage(env, c, state.lead, text, KMC_CRM_DEPS).catch(e=>console.error('[kmc-crm] reply', e.message)));
     if(text && ctx?.waitUntil && travelCrmTripsOn(c)) ctx.waitUntil(engineTravelCrmDetectLater(env, clientId, body, text, {c}).catch(e=>console.error('[travel-crm] detect', e.message)));
     // 🧳 Traveller Vault — documents the customer sends are read and saved to the right traveller; what
     // they write or say about a traveller becomes a suggested profile update. Background, after the turn.
@@ -53410,6 +53512,8 @@ const FOLLOWUP_V3_DEPS={
     // Travel: the campaign's stages are the 📌 Status Board's — set the board status (and keep Stage in step).
     const board=fbBoard(c);
     if(board){
+      // 🏔️ KMC: a stage a teammate just set is not moved by a campaign either (kmc-crm.js).
+      if(kmcOn(c)&&kmcManualHold(lead, {coolHours:(await kmcCrmSettings(env, c.Id)).cooldown_hours})) return;
       const patch=fbTravelStatusPatch(lead, to, board);
       const r=await ncFetch(env, `api/v2/tables/${DEFAULT_LEADS_TABLE}/records`, {method:'PATCH', body:patch});
       if(!r.ok) throw new Error('status update failed: HTTP '+r.status);
@@ -59945,7 +60049,7 @@ export default {
       }
       else if(url.pathname.startsWith('/kmc/')){
         // 🏔️ KMC skin → Trip Accounts: batches, passengers, instalments, expenses, receipts (kmc-trips.js).
-        res=await handleKmc(request, env, {requireSession, getClient:getClientByIdD1First, json});
+        res=await handleKmc(request, env, {requireSession, getClient:getClientByIdD1First, json, crm:KMC_CRM_DEPS});
       }
       else if(url.pathname.startsWith('/trip-file/')){
         // 🧳 Travel Agency → Trips → Trip file: services timeline, vouchers, guest link (trip-file.js).
@@ -60844,6 +60948,8 @@ export default {
       ctx.waitUntil(runTravelChatScanForAllClients(env).catch(e=>reportOpsError(env, 'travel chat scan', e)));
       // 🧾 Travel Insights — Fast Leads + WhatsApp messages + quotes → travel_enquiries (D1 → D1, incremental).
       ctx.waitUntil((async()=>tiSyncAllTravelClients(env, (await cmAll(env)).filter(c=>String(c.signup_status||'')!=='archived'), TI_DEPS))().catch(e=>reportOpsError(env, 'travel insights sync', e)));
+      // 🏔️ KMC: timer rules, due callback / follow-up reminders, failed-message notices (kmc-crm.js).
+      ctx.waitUntil(runKmcCrmForAllClients(env).catch(e=>reportOpsError(env, 'kmc crm', e)));
       // Bot replies queued while Chatwoot was unavailable (chatwoot-outbox.js).
       ctx.waitUntil(runChatwootOutboxDrain(env).catch(e=>reportOpsError(env, 'chatwoot outbox drain', e)));
       // Airindia extras: follow-ups, price alerts, travel-day messages (airRunDueJobs).

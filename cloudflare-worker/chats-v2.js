@@ -263,9 +263,19 @@ const TS_BASE=[
 const TS_WON_BASE=new Set(['booking_closed','ticket_issued','travelled']), TS_LOST_BASE=new Set(['booking_not_done','cancelled','lost']);
 const TS_LOCKED_KEYS=new Set(['new','first_call','not_reachable','follow_up_pending','booking_closed','booking_not_done','lost']);
 const TS_GRPS=new Set(['gray','blue','amber','green','red']);
+// 🏔️ KMC (custom_dashboard 'kmc'): "Booking closed" reads "Confirmed" (the key stays booking_closed —
+// every rule goes by the key), its two automation stages are always there, and every stage has a
+// colour of its own until an admin picks another (KMC → Settings; saved as travelStages[].color).
+export const chatsV2IsKmc=c=>String(c?.custom_dashboard||'').trim().toLowerCase()==='kmc';
+export const KMC_STAGE_COLORS={new:'#64748B', not_reachable:'#D97706', c_qualified:'#2563EB', follow_up_pending:'#CA8A04', quote_sent:'#7C3AED', payment_pending:'#EA580C',
+  c_no_response:'#BE185D', booking_closed:'#16A34A', c_pax_details:'#0D9488', c_balance_pending:'#0E7490', c_repeat_referral:'#65A30D', lost:'#DC2626',
+  first_call:'#0284C7', follow_up_done:'#4F46E5', negotiating:'#9333EA', docs_pending:'#B45309', ticket_issued:'#047857', travelled:'#166534', booking_not_done:'#9F1239', cancelled:'#7F1D1D'};
+const KMC_EXTRA=[{key:'c_qualified',label:'Qualified',icon:'✅',grp:'blue',outcome:'open',hidden:false}, {key:'c_no_response',label:'No Response',icon:'🔕',grp:'amber',outcome:'open',hidden:false}];
+const stageColor=v=>/^#[0-9a-f]{6}$/i.test(String(v||''))?String(v).toUpperCase():'';
 export function chatsV2Board(c){
   if(String(c?.industry||'')!=='travel') return null;
-  const base=TS_BASE.map(([key,label,icon,grp])=>({key,label,icon,grp,outcome:TS_WON_BASE.has(key)?'won':TS_LOST_BASE.has(key)?'lost':'open',hidden:false}));
+  const kmc=chatsV2IsKmc(c);
+  const base=TS_BASE.map(([key,label,icon,grp])=>({key,label:kmc&&key==='booking_closed'?'Confirmed':label,icon,grp,outcome:TS_WON_BASE.has(key)?'won':TS_LOST_BASE.has(key)?'lost':'open',hidden:false}));
   const cfg=parse(c?.flow_json, {})?.travelStages;
   let list=base;
   if(Array.isArray(cfg)){
@@ -273,12 +283,18 @@ export function chatsV2Board(c){
     for(const x of cfg){
       const key=String(x?.key||''); if(!key||seen.has(key)) continue;
       const label=String(x.label||'').trim().slice(0,40), icon=String(x.icon||'').trim().slice(0,4);
-      if(byBase[key]){ const b=byBase[key]; list.push({...b, label:label||b.label, icon:icon||b.icon, grp:TS_GRPS.has(x.grp)?x.grp:b.grp, hidden:!TS_LOCKED_KEYS.has(key)&&!!x.hidden}); }
-      else if(/^c_[a-z0-9_]{1,40}$/.test(key)&&label) list.push({key, label, icon:icon||'📌', grp:TS_GRPS.has(x.grp)?x.grp:'blue', outcome:['won','lost'].includes(x.outcome)?x.outcome:'open', hidden:!!x.hidden});
+      const color=stageColor(x.color), own=label&&!(kmc&&key==='booking_closed'&&/^booking closed$/i.test(label))?label:'';
+      if(byBase[key]){ const b=byBase[key]; list.push({...b, ...(color?{color}:{}), label:own||b.label, icon:icon||b.icon, grp:TS_GRPS.has(x.grp)?x.grp:b.grp, hidden:!TS_LOCKED_KEYS.has(key)&&!!x.hidden}); }
+      else if(/^c_[a-z0-9_]{1,40}$/.test(key)&&label) list.push({key, label, ...(color?{color}:{}), icon:icon||'📌', grp:TS_GRPS.has(x.grp)?x.grp:'blue', outcome:['won','lost'].includes(x.outcome)?x.outcome:'open', hidden:!!x.hidden});
       else continue;
       seen.add(key);
     }
     base.forEach((b,i)=>{ if(seen.has(b.key)) return; const prev=base.slice(0,i).reverse().find(p=>seen.has(p.key)); list.splice(prev?list.findIndex(o=>o.key===prev.key)+1:0, 0, b); seen.add(b.key); });
+  }
+  if(kmc){
+    list=list.map(x=>({...x, color:x.color||KMC_STAGE_COLORS[x.key]||''}));
+    for(const x of KMC_EXTRA){ if(list.some(o=>o.key===x.key)) continue;
+      const at=list.findIndex(o=>o.outcome!=='open'); list.splice(at<0?list.length:at, 0, {...x, color:KMC_STAGE_COLORS[x.key]}); }
   }
   return {list, won:list.filter(x=>x.outcome==='won').map(x=>x.key), lost:list.filter(x=>x.outcome==='lost').map(x=>x.key), byKey:Object.fromEntries(list.map(x=>[x.key,x]))};
 }
@@ -300,7 +316,7 @@ function boardSql(board){
 // Rows sent to the inbox carry their board status, label and colour group (travel accounts only).
 export function chatsV2WithBoard(rows, board){
   if(!board) return rows;
-  for(const r of rows||[]){ const k=chatsV2BoardStage(r, board), b=board.byKey[k]; r.board_stage=k; r.board_stage_label=b?.label||k; r.board_stage_grp=b?.grp||'gray'; }
+  for(const r of rows||[]){ const k=chatsV2BoardStage(r, board), b=board.byKey[k]; r.board_stage=k; r.board_stage_label=b?.label||k; r.board_stage_grp=b?.grp||'gray'; if(b?.color) r.board_stage_color=b.color; }
   return rows;
 }
 
@@ -1454,7 +1470,7 @@ export async function chatsV2HandleRoute(request, env, deps, url, ctx=null){
         }
         inboxes=(list||[]).filter(ib=>!acc.hidden?.includes(String(ib.id)));
       }catch(e){ inboxes=[]; }
-      const data={me:{email:acc.me, staff:acc.staff, locked:acc.locked, categories:acc.categories||null, read_inboxes:acc.readInboxes||[]}, travel:c.industry==='travel', board_stages:board?board.list.filter(x=>!x.hidden).map(({key,label,icon,grp,outcome})=>({key,label,icon,grp,outcome})):null, categories_custom:c.industry==='travel'?customCategories(c):[], agents:chatsV2Agents(c), labels, inboxes, canned:canned||[], settings,
+      const data={me:{email:acc.me, staff:acc.staff, locked:acc.locked, categories:acc.categories||null, read_inboxes:acc.readInboxes||[]}, travel:c.industry==='travel', board_stages:board?board.list.filter(x=>!x.hidden).map(({key,label,icon,grp,outcome,color})=>({key,label,icon,grp,outcome, ...(color?{color}:{})})):null, categories_custom:c.industry==='travel'?customCategories(c):[], agents:chatsV2Agents(c), labels, inboxes, canned:canned||[], settings,
         views:(views||[]).map(v=>({...v, filter:parse(v.filter, {all:[]})})), macros:(macros||[]).map(m=>({...m, ops:parse(m.ops, [])}))};
       const version=await hashOf(data);
       if(qp.v&&qp.v===version) return json({version, unchanged:true});

@@ -1135,7 +1135,7 @@ function stageInfo(v,hint,asTag){
  const ck=(asTag?'t:':board?'b:':'s:')+k;if(stageCache[ck])return stageCache[ck];
  if(board){
   const list=boot2?.board_stages||[],i=list.findIndex(x=>x.key===k),b=list[i]||{};
-  const grp=b.grp||hint?.board_stage_grp||'gray',color=k==='new'?'#16A34A':(BOARD_GRP[grp]||BOARD_GRP.gray);
+  const grp=b.grp||hint?.board_stage_grp||'gray',own=b.color||hint?.board_stage_color,color=/^#[0-9a-f]{6}$/i.test(own||'')?own:k==='new'?'#16A34A':(BOARD_GRP[grp]||BOARD_GRP.gray);
   const n=parseInt(color.slice(1),16);
   const out={key:k,label:b.label||hint?.board_stage_label||k.replace(/[_-]+/g,' ').replace(/\b[a-z]/g,c=>c.toUpperCase()),icon:b.icon||'',color,rgb:`${n>>16&255},${n>>8&255},${n&255}`,rank:i>=0?i:99};
   return list.length?(stageCache[ck]=out):out;
