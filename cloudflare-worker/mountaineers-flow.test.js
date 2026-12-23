@@ -271,7 +271,8 @@ describe('KMC package knowledge', ()=>{
     const st=mtnApply(mtnStart(),{pkgId:'kmc_kad'},{packages:KMC}).state;
     const one=mtnPackageKnowledge(st,KMC,{rules:MTN_KMC_RULES});
     assert.doesNotMatch(one, /PACKAGE kmc_kashmir/); assert.match(one, /PACKAGE kmc_kad/);
-    assert.equal(mtnPackageKnowledge(mtnStart(),PKGS), '', 'agency packages alone add no knowledge');
+    const own=mtnPackageKnowledge(mtnStart(),PKGS);
+    assert.match(own, /^PACKAGE CATALOGUE/); assert.doesNotMatch(own, /PACKAGE kmc_/, 'agency packages: their own entries only');
     const p=mtnBuildAiPrompt(st,{text:'price?',packages:KMC,packageKnowledge:one});
     assert.match(p.system, /PACKAGE KNOWLEDGE/);
     assert.match(p.system, /This rule overrides any language rule written there/);
@@ -501,21 +502,52 @@ test('Mountaineers chat style uses the short grouping wait, even with strict / b
   assert.equal(engineAggregationMs({lt_chat_style:''}), 5000);
 });
 
-// ── Reply speed: packages are cached, and a slow NocoDB read does not hold the reply ──
-import {mtnPackagesFast,mtnClearPackageCache,MTN_PKG_TTL_MS} from './worker.js';
-test('packages: read once, reused for 2 min, last copy used when NocoDB is slow', async()=>{
+// ── Package Catalogue: read live on every reply; the last copy only when the read fails or is slow ──
+import {mtnPackagesFast,mtnClearPackageCache} from './worker.js';
+test('packages: an edit is in the very next reply; the last copy only when NocoDB fails or is slow', async()=>{
   mtnClearPackageCache();
-  const c={lt_packages_table:'tbl'};let reads=0;
-  const fast=async()=>{reads++;return [{Id:1,name:'Kashmir'}];};
-  assert.deepEqual(await mtnPackagesFast({},c,9,{read:fast}), [{Id:1,name:'Kashmir'}]);
-  assert.deepEqual(await mtnPackagesFast({},c,9,{read:fast}), [{Id:1,name:'Kashmir'}]);
-  assert.equal(reads,1,'second reply uses the cached copy');
-  const slow=()=>new Promise(r=>setTimeout(()=>r([{Id:2,name:'Rajasthan'}]),6000));
+  const c={lt_packages_table:'tbl'};let price=100;
+  const read=async(e,cl,id,kind)=>kind==='packages'?[{Id:1,name:'Kashmir',sell_price:price}]:[];
+  assert.equal((await mtnPackagesFast({},c,9,{read}))[0].sell_price, 100);
+  price=120;
+  assert.equal((await mtnPackagesFast({},c,9,{read}))[0].sell_price, 120, 'no stale copy');
+  assert.equal((await mtnPackagesFast({},c,9,{read:async()=>{throw new Error('down');}}))[0].sell_price, 120);
   const t=Date.now();
-  const list=await mtnPackagesFast({},c,9,{read:slow,now:Date.now()+MTN_PKG_TTL_MS+1});
+  assert.equal((await mtnPackagesFast({},c,9,{read:()=>new Promise(r=>setTimeout(()=>r([]),6000))}))[0].sell_price, 120);
   assert.ok(Date.now()-t<5000,'does not wait for the slow read');
-  assert.deepEqual(list,[{Id:1,name:'Kashmir'}]);
+  assert.deepEqual(await mtnPackagesFast({},c,9,{read:async()=>[]}), [], 'every package deleted: none offered');
   mtnClearPackageCache();
+});
+
+import {mtnCatalogueCard,mtnCatalogueItinerary,mtnCatalogueChildRates,mtnWithItineraries,mtnWantsDetails,mtnPackageKnowledge as mtnKnow} from './mountaineers-flow.js';
+describe('Package Catalogue answers', ()=>{
+  const P={Id:7,name:'Manali Snow Trek',destination:'Manali',nights:5,pax_min:2,pax_max:14,currency:'INR',base_price:15000,sell_price:18999.5,child_price:14250,child_age:'5-11',child_nobed_price:9999,infant_price:0,
+    inclusions:'["Tent stay","Guide, permits & meals"]',exclusions:'["Flights"]',notes:'Carry an ID proof.'};
+  test('the card gives every field that is filled in, exactly', ()=>{
+    const t=mtnCatalogueCard(P,'en');
+    for(const x of ['*Manali Snow Trek*','Manali','5 Nights / 6 Days','2–14','INR 18,999.5 per person','Child (with bed) (5-11 years): INR 14,250','Child (no bed) (5-11 years): INR 9,999','• Tent stay','• Guide, permits & meals','• Flights','Carry an ID proof.']) assert.ok(t.includes(x), x);
+    assert.doesNotMatch(t, /Infant|15,000|Booking|Type/, 'empty fields and the cost price are left out');
+    assert.match(mtnCatalogueCard(P,'ml'), /INR 14,250/);
+    assert.doesNotMatch(mtnCatalogueCard({Id:8,name:'Goa',pax_min:1,pax_max:99}), /rate|Group|Duration/i);
+  });
+  test('the AI gets the whole entry, for the built-in trip it was merged into as well', ()=>{
+    const merged=mtnMergePackages(MTN_KMC_PACKAGES,[{...P,Id:41,name:'Kashmir',destination:'Kashmir',nights:10}]);
+    const k=mtnKnow({pkgId:'kmc_kashmir'},merged);
+    assert.match(k, /PACKAGE CATALOGUE[\s\S]*INR 18,999\.5 per person[\s\S]*INR 14,250[\s\S]*Tent stay/);
+    assert.match(mtnBuildAiPrompt(mtnStart(),{text:'hi',packages:[P]}).system, /from INR 18999\.5/);
+    assert.match(mtnKidsAgeAsk({lang:'en',kids:1},merged[0]), /Child \(with bed\) \(5-11 years\) – INR 14,250/);
+    assert.equal(mtnCatalogueChildRates(P).length, 2);
+  });
+  test('the day-wise plan: from the itinerary built for the package, or typed in its notes', ()=>{
+    const [p]=mtnWithItineraries([P],[{title:'Manali Snow Trek',days:JSON.stringify([{day_no:1,title:'Arrival',description:'Reach by 6 AM',items:[{type:'activity',description:'Solang Valley'}]}])}]);
+    assert.match(mtnCatalogueItinerary(p), /\*Day 1 – Arrival\*\nReach by 6 AM\n• Solang Valley/);
+    assert.equal(mtnCatalogueItinerary(P), '');
+    assert.match(mtnCatalogueItinerary({...P,notes:'Day 1: Reach Manali\nDay 2: Trek'}), /Day 2: Trek/);
+  });
+  test('asking for details as a whole', ()=>{
+    for(const x of ['package details please','full details','details venam','what is included?','inclusions']) assert.ok(mtnWantsDetails(x), x);
+    for(const x of ['hi','kashmir 11 days','how much for 2']) assert.ok(!mtnWantsDetails(x), x);
+  });
 });
 
 // ── Understanding like a person: the same trip offered once, "11 days", short answers ──

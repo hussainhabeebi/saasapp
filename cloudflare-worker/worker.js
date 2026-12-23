@@ -62,7 +62,7 @@ import {tmLeadLevel,tmChannelPerms,tmApplyChannelPerms,tmLeadWriteRefusal,TM_ROL
 import {TF_STATE_TTL_MS,TF_MAX_FLOWS,TF_TEMPLATES,tfNormalizeFlow,tfValidateFlow,tfTemplateFlow,tfPackageInMessage,tfMatchTrigger,tfStart,tfAdvance,tfDirectAnswer,tfBuildAiPrompt,tfParseAiReply,tfApplyTurn,tfStepQuestion,tfStepLabel,tfQuestionRows,tfQualAnswers,tfIsContinue,tfIsCancel,tfWantsHuman} from './travel-flows.js';
 import {DSR_KINDS,DSR_STAFF_TEMPLATE,DSR_CUSTOMER_TEMPLATE,dsrIsAgency,dsrOn,dsrSettings,dsrNormalizeSettings,dsrSettingsPatch,dsrMatch,dsrMatchAll,dsrRotationKey,dsrPickRoundRobin,dsrDestinationLabel,dsrCustomerText,dsrChatButton,dsrStaffAlertParams,dsrStaffAlertText,dsrCustomerTemplateParams,dsrNoteText,dsrStaffLocations,dsrLocationAllowed} from './dest-staff-routing.js';
 import {adDestinationOwnPlaces,adDestinationCatalog,adDestinationDetect,adDestinationReferralTexts} from './ad-destination.js';
-import {MTN_STATE_TTL_MS,mtnIsStyle,mtnAgencyName,mtnStart,mtnMissing,mtnQualAnswers,mtnSummaryNotes,mtnPkgId,mtnMatchPackage,mtnMediaItems,mtnCleanReply,mtnAskNext,mtnFallbackGreeting,mtnReadPlain,mtnApply,mtnBuildAiPrompt,mtnParseAiReply,mtnWantsMedia,mtnWantsHuman,mtnIsRestart,mtnPackageKnowledge,MTN_HANDOVER_TEXT,mtnNormalizeItineraries,mtnItineraryFor,mtnIsMalayalam,mtnTranslatePrompt,MTN_ITIN_MAX,mtnClearPackage,mtnMergePackages,mtnFindPackage,mtnHandoverParts,mtnWantsItinerary,mtnTurnMessages,mtnLooksLikeItinerary,mtnKidsAgeAsk,mtnKidFares,mtnItinAlreadySent,mtnCleanAnswer,mtnRecordAsk,mtnSkipUnanswered,mtnReturning,mtnReturningLine,mtnHandoverExpired,mtnChatLang,mtnDetectLang,mtnLine,mtnDocItems,mtnWantsDoc,mtnNormalizeKmc,mtnKmcPackage,mtnKmcEditable,MTN_HANDOVER_TEXT_DEFAULTS,MTN_UPGRADES,MTN_KMC_MAX_PACKAGES,MTN_KMC_TEXT_MAX} from './mountaineers-flow.js';
+import {MTN_STATE_TTL_MS,mtnIsStyle,mtnAgencyName,mtnStart,mtnMissing,mtnQualAnswers,mtnSummaryNotes,mtnPkgId,mtnMatchPackage,mtnMediaItems,mtnCleanReply,mtnAskNext,mtnFallbackGreeting,mtnReadPlain,mtnApply,mtnBuildAiPrompt,mtnParseAiReply,mtnWantsMedia,mtnWantsHuman,mtnIsRestart,mtnPackageKnowledge,MTN_HANDOVER_TEXT,mtnNormalizeItineraries,mtnItineraryFor,mtnIsMalayalam,mtnTranslatePrompt,MTN_ITIN_MAX,mtnClearPackage,mtnMergePackages,mtnFindPackage,mtnCatalogueOf,mtnCatalogueCard,mtnCatalogueItinerary,mtnWithItineraries,mtnWantsDetails,mtnHandoverParts,mtnWantsItinerary,mtnTurnMessages,mtnLooksLikeItinerary,mtnKidsAgeAsk,mtnKidFares,mtnItinAlreadySent,mtnCleanAnswer,mtnRecordAsk,mtnSkipUnanswered,mtnReturning,mtnReturningLine,mtnHandoverExpired,mtnChatLang,mtnDetectLang,mtnLine,mtnDocItems,mtnWantsDoc,mtnNormalizeKmc,mtnKmcPackage,mtnKmcEditable,MTN_HANDOVER_TEXT_DEFAULTS,MTN_UPGRADES,MTN_KMC_MAX_PACKAGES,MTN_KMC_TEXT_MAX} from './mountaineers-flow.js';
 import {MTN_KMC_PACKAGES,MTN_KMC_RULES} from './mountaineers-kb.js';
 import {B2B_STYLE,B2B_STATE_TTL_MS,b2bIsStyle,b2bAgencyName,b2bNormalizeConfig,b2bConfigForSave,b2bStart,b2bPrompt,b2bAdvance,b2bDone,b2bLeadFields,b2bQualAnswers,b2bSummaryNote,b2bWelcomeText,b2bDoneText,b2bHandoverText,b2bWantsHuman,b2bIsRestart,b2bBuildAiPrompt,b2bParseAiReply,b2bLooksLikeQuestion,B2B_MAX_RETRIES,B2B_MAX_QUESTIONS,B2B_MAX_OPTIONS,B2B_DEFAULTS,b2bSheetUrl,b2bSheetHeader,b2bSheetRow,b2bSheetFindRow} from './b2b-leads-flow.js';
 import {FLYINDO_STYLE,GREETING_STYLE,CHAT_STYLES,GREETING_TEXT_MAX,greetingOnlyOn,greetingOnlyText,FLYINDO_STATE_TTL_MS,flyindoOn,flyindoNormalizeStyle,flyindoNormalizeDestinations,flyindoStart,flyindoAdvance,flyindoPrompt,flyindoQualAnswers,FLYINDO_MAX_DESTINATIONS,flyindoTapValue,flyindoWantsAi,flyindoBuildAiPrompt,flyindoParseAiReply,flyindoAiValueInput} from './flyindo-flow.js';
@@ -31891,7 +31891,7 @@ async function mtnAiTurn(env,c,st,text,{state,packages,agency,knownName,first,pr
     const guarded=await engineGuardContacts(env,c,ai.answer,system,p.user).catch(()=>null);
     if(guarded)ai.answer=mtnCleanAnswer(guarded);
   }
-  return ai?.reply||ai?.answer?ai:null;
+  return ai?.reply||ai?.answer||ai?.details?ai:null;
 }
 // The client's itinerary for the end of the chat (Travel Settings → Mountaineers → 📄 Itineraries),
 // always in Malayalam: one typed in Malayalam goes as it is; one typed in English is translated by
@@ -31917,25 +31917,32 @@ async function mtnItineraryMalayalam(env,c,clientId,pkg,itineraries){
 // exactly the text the CRM shows (turn.text, sent whole by engineDeliverReply's sender). null when
 // the style is off, for opt-out words or media, or once the chat is with the team (unless the
 // customer greets again to start a new trip). {turn} for a reply; {introAction} to hand over at once.
-// The agency's packages for a Mountaineers turn. Read from NocoDB on every reply before, which
-// could hold the reply up to NocoDB's 25 s read limit. Kept for 2 min in memory (the turn runs in
-// the account's Durable Object, so the copy is reused across its customers); a read slower than
-// 4 s uses the last copy and refreshes it in the background.
+// The agency's packages for a Mountaineers turn, with the itineraries built from them. Read live from
+// the Package Catalogue on every reply, so an edit is in the very next one. The last copy is used
+// only when that read fails or takes longer than 4 s (the turn runs in the account's Durable
+// Object, so the copy is shared by its customers).
 const MTN_PKG_CACHE=new Map();
-export const MTN_PKG_TTL_MS=2*60*1000, MTN_PKG_WAIT_MS=4000;
-export async function mtnPackagesFast(env,c,clientId,{read=taReadRecords,now=Date.now()}={}){
+export const MTN_PKG_WAIT_MS=4000;
+async function mtnReadLive(env,c,clientId,kind){
+  const table=taResolveTable(c,kind);
+  if(!table||!env.NOCODB_BASE)return [];
+  const r=await ncFetch(env,`api/v2/tables/${table}/records?where=(client_id,eq,${clientId})&limit=100`);
+  if(!r.ok)throw new Error(`NocoDB ${r.status}`);
+  return (await r.json())?.list||[];
+}
+export async function mtnPackagesFast(env,c,clientId,{read=mtnReadLive}={}){
   const key=`${clientId}:${taResolveTable(c,'packages')||''}`,hit=MTN_PKG_CACHE.get(key);
-  if(hit&&now-hit.at<MTN_PKG_TTL_MS)return hit.list;
-  const fresh=Promise.resolve().then(()=>read(env,c,clientId,'packages')).catch(()=>[]).then(list=>{
-    list=Array.isArray(list)?list:[];
-    if(list.length||!hit)MTN_PKG_CACHE.set(key,{at:Date.now(),list});
-    return list;
-  });
-  if(!hit)return fresh;
+  const fresh=(async()=>{
+    const [list,itins]=await Promise.all([read(env,c,clientId,'packages'),Promise.resolve().then(()=>read(env,c,clientId,'itineraries')).catch(()=>[])]);
+    const out=mtnWithItineraries(Array.isArray(list)?list:[],Array.isArray(itins)?itins:[]);
+    MTN_PKG_CACHE.set(key,{list:out});
+    return out;
+  })().catch(()=>null);
+  if(!hit)return (await fresh)||[];
   let timer;
   const quick=await Promise.race([fresh,new Promise(r=>{timer=setTimeout(()=>r(null),MTN_PKG_WAIT_MS);})]);
   clearTimeout(timer);
-  return quick&&quick.length?quick:hit.list;
+  return quick||hit.list;
 }
 export function mtnClearPackageCache(){MTN_PKG_CACHE.clear();}
 export async function engineHandleMountaineers(env,c,clientId,state,phone,userText,mediaType,timing={}){
@@ -32041,7 +32048,7 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
     reply=`${mtnLine('picked',st.lang,picked.name)}${ask?`\n${ask}`:''}`;
     asking='';
   }
-  if(!reply&&!ai?.answer){
+  if(!reply&&!ai?.answer&&!ai?.details){
     // AI unavailable: a short Malayalam line asking for the next detail (greeting first on a new chat).
     const ask=mtnAskNext(st,{knownName,pkg});
     reply=first?(previous?mtnReturningLine(previous,{lang:st.lang||'ml'}):mtnFallbackGreeting(agency,{name:knownName,lang:st.lang||'ml'})):(ask||mtnLine('ok',st.lang));
@@ -32058,13 +32065,19 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
   // in the chat) → never again at the end.
   const itinSentBefore=!!(st.itinSent||(pkg&&(st.itinSentFor||[]).includes(mtnPkgId(pkg))));
   if(askedItin){st.itinSentFor=[...new Set([...(st.itinSentFor||[]),mtnPkgId(pkg)])];st.itinSent=true;}
+  // No itinerary typed for the bot: the catalogue entry's own day-wise plan, exactly as saved.
+  const catItin=wantsItin&&!askedItin?mtnCatalogueItinerary(pkg):'';
+  if(catItin)st.itinSent=true;
+  // Asked for the package's details: its catalogue entry field for field — not retold by the AI.
+  const card=pkg&&!askedItin&&!catItin&&(mtnWantsDetails(text)||ai?.details===true)&&mtnCatalogueOf(pkg)?mtnCatalogueCard(pkg,st.lang==='en'?'en':'ml'):'';
+  if(card)st.itinSent=st.itinSent||mtnLooksLikeItinerary(card);
   // The package PDF only when asked for — or for an itinerary asked when the package has no
   // itinerary text (then the PDF is the answer).
-  const docs=pkg&&(mtnWantsDoc(text)||ai?.sendDoc||(wantsItin&&!askedItin))?mtnDocItems(pkg):[];
+  const docs=pkg&&(mtnWantsDoc(text)||ai?.sendDoc||(wantsItin&&!askedItin&&!catItin))?mtnDocItems(pkg):[];
   if(docs.length&&(wantsItin||mtnWantsDoc(text)||ai?.sendDoc))st.itinSent=true;
   // The AI's own answer was the day-by-day plan: that counts too.
   if(mtnLooksLikeItinerary(ai?.answer))st.itinSent=true;
-  const lead=mtnTurnMessages({itinerary:askedItin,answer:wantsItin&&!askedItin&&docs.length?'':ai?.answer||''});
+  const lead=mtnTurnMessages({itinerary:askedItin||catItin||card,answer:wantsItin&&!askedItin&&docs.length?'':ai?.answer||''});
   // Photos / video only when the customer asks for them.
   const media=pkg&&(mtnWantsMedia(text)||ai?.sendMedia)?mtnMediaItems(pkg):[];
   const base={route:'travel_mountaineers',next:state.stage||'new',preserveCrmStage:true,lang,serviceCategory:'Package',historyUserText:text,
@@ -32082,7 +32095,7 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
       itinerary:pkg?mtnItineraryFor(pkg,itineraries):''});
     const itinerary=askedItin||(pkg&&!already?await mtnItineraryMalayalam(env,c,clientId,pkg,itineraries):'');
     const parts=mtnHandoverParts(st,{pkg,agency,itinerary,text:kmc.handover,upgrades:kmc.upgrades});
-    const before=mtnTurnMessages({answer:askedItin?'':lead.join('\n\n')});
+    const before=askedItin?[]:lead;
     const done=[...before,...parts].join('\n\n');
     return {turn:{...base,route:'human',next:'human_handover',preserveCrmStage:false,intent:'BOOKING',text:done,
       tripRequest:{complete:true,notes:mtnSummaryNotes({...st,name:st.name||knownName},{upgrades:kmc.upgrades})},
@@ -32100,7 +32113,7 @@ export async function engineHandleMountaineers(env,c,clientId,state,phone,userTe
   const msgs=[...lead,...(reply?[reply]:[])];
   // This chat's own log, for the next turns' prompt (an itinerary sent is noted, not stored whole).
   st.chat=[...(first?[]:(Array.isArray(st.chat)?st.chat:[])),{role:'user',content:String(text).slice(0,600)},
-    {role:'assistant',content:(askedItin?['[itinerary sent]',...(reply?[reply]:[])]:msgs).join('\n').slice(0,600)}].slice(-12);
+    {role:'assistant',content:(askedItin||catItin||card?[card?'[package details sent]':'[itinerary sent]',...(reply?[reply]:[])]:msgs).join('\n').slice(0,600)}].slice(-12);
   await mtnSave(env,clientId,phone,st);
   return {turn:{...base,text:msgs.join('\n\n'),...(st.destination?{tripRequest:{complete:false}}:{}),
     deliver:async()=>{

@@ -284,6 +284,8 @@
     try{ grow(m); }catch(_){} try{ onType(); }catch(_){} try{ updateAction(); }catch(_){}
     m.focus(); m.setSelectionRange(m.value.length,m.value.length);
   }
+  // A ready-made message opens in its own box: seen whole, changed for this send only, sent from there.
+  function review(text,title){ if(typeof openReview==='function'&&typeof current!=='undefined'&&current) openReview(text,title); else fill(text); }
   const first=l=>String((typeof who==='function'?who(l):l?.Name)||'').trim().split(/\s+/)[0]||'there';
   const reviewLink=()=>{ try{ return clientRecord?.review_link||''; }catch(_){ return ''; } };
   function act(a,lead,b){
@@ -292,12 +294,12 @@
     if(a==='new'){ goParent('newTrip',{leadId:lead?.Id,name:lead?.Name||'',phone:lead?.Phone||''}); return; }
     if(a==='itin'){ try{ openAiItin(); }catch(_){ try{ toast('AI Itinerary is not available on this account'); }catch(__){} } return; }
     if(a==='visa'){ goParent('openTravel',{page:'tvvisa'}); return; }
-    if(a==='ask') fill(`Hi ${first(lead)} 😊 To plan your trip, could you share:\n• Destination\n• Travel dates\n• Number of adults and children (with ages)\n• Departing from\n• Budget and hotel category`);
-    else if(a==='follow') fill(`Hi ${first(lead)}, just checking on the quote for your ${d} trip${price(b)?` (${money(price(b),b.currency)})`:''}. Shall I go ahead and hold it for you? Happy to adjust anything 😊`);
-    else if(a==='pay') fill(`Hi ${first(lead)}, a balance of ${money(balance(b),b.currency)} is due for your ${d} trip${when?' on '+when:''}. Please let us know once it's paid so we can issue your tickets and vouchers ✅`);
-    else if(a==='docs') fill(`Hi ${first(lead)}, to complete your ${d} booking please share clear copies of:\n• Passport (front and back) for every traveller\n• A passport-size photo (white background)\nYou can send them right here 📎`);
-    else if(a==='pre') fill(`Hi ${first(lead)}, your ${d} trip starts${when?' on '+when:' soon'} ✈️ Quick checklist:\n• Passport and visa copies\n• Tickets and hotel vouchers (we'll send them here)\n• Reach the airport 3 hours early\nHave a wonderful trip! 😊`);
-    else if(a==='review') fill(`Welcome back ${first(lead)}! 😊 We hope you loved ${d}. Could you leave us a quick review?${reviewLink()?' '+reviewLink():''}`);
+    if(a==='ask') review(`Hi ${first(lead)} 😊 To plan your trip, could you share:\n• Destination\n• Travel dates\n• Number of adults and children (with ages)\n• Departing from\n• Budget and hotel category`,'Ask trip details');
+    else if(a==='follow') review(`Hi ${first(lead)}, just checking on the quote for your ${d} trip${price(b)?` (${money(price(b),b.currency)})`:''}. Shall I go ahead and hold it for you? Happy to adjust anything 😊`,'Quote follow-up');
+    else if(a==='pay') review(`Hi ${first(lead)}, a balance of ${money(balance(b),b.currency)} is due for your ${d} trip${when?' on '+when:''}. Please let us know once it's paid so we can issue your tickets and vouchers ✅`,'Payment reminder');
+    else if(a==='docs') review(`Hi ${first(lead)}, to complete your ${d} booking please share clear copies of:\n• Passport (front and back) for every traveller\n• A passport-size photo (white background)\nYou can send them right here 📎`,'Request documents');
+    else if(a==='pre') review(`Hi ${first(lead)}, your ${d} trip starts${when?' on '+when:' soon'} ✈️ Quick checklist:\n• Passport and visa copies\n• Tickets and hotel vouchers (we'll send them here)\n• Reach the airport 3 hours early\nHave a wonderful trip! 😊`,'Pre-departure checklist');
+    else if(a==='review') review(`Welcome back ${first(lead)}! 😊 We hope you loved ${d}. Could you leave us a quick review?${reviewLink()?' '+reviewLink():''}`,'Ask for review');
   }
   function goParent(type,data){
     if(typeof embedded!=='undefined'&&embedded&&typeof toParent==='function'){ dirty=true; toParent(type,data); return; }

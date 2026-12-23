@@ -437,6 +437,9 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.6}
         <div class="form-group"><label class="form-label">Child Price (with bed)</label><input class="form-input" type="number" id="pkgChildPrice" placeholder="0"></div>
         <div class="form-group"><label class="form-label">Child Price (no bed)</label><input class="form-input" type="number" id="pkgChildNoBedPrice" placeholder="0"></div>
         <div class="form-group"><label class="form-label">Infant Price</label><input class="form-input" type="number" id="pkgInfantPrice" placeholder="0"></div>
+        <div class="form-group"><label class="form-label">Child age (with bed)</label><input class="form-input" id="pkgChildAge" maxlength="40" placeholder="e.g. 5–11 years"></div>
+        <div class="form-group"><label class="form-label">Child age (no bed)</label><input class="form-input" id="pkgChildNoBedAge" maxlength="40" placeholder="e.g. 3–4 years"></div>
+        <div class="form-group"><label class="form-label">Infant age</label><input class="form-input" id="pkgInfantAge" maxlength="40" placeholder="e.g. Below 2 years"></div>
         <div class="form-group" style="grid-column:1/-1"><label class="form-label">Inclusions (one per line)</label><textarea class="form-input" id="pkgInclusions" rows="4" placeholder="Visa&#10;Return flights&#10;4-star hotel&#10;Airport transfers"></textarea></div>
         <div class="form-group" style="grid-column:1/-1"><label class="form-label">Exclusions (one per line)</label><textarea class="form-input" id="pkgExclusions" rows="3" placeholder="Travel insurance&#10;Personal expenses"></textarea></div>
         <div class="form-group" style="grid-column:1/-1"><label class="form-label">Notes</label><textarea class="form-input" id="pkgNotes" rows="2"></textarea></div>
@@ -1544,6 +1547,8 @@ const TA_ADDED_COLUMNS={
     {title:'child_price',uidt:'Decimal'},{title:'child_nobed_price',uidt:'Decimal'},{title:'infant_price',uidt:'Decimal'},
     {title:'image_url',uidt:'LongText'},{title:'image_url_2',uidt:'LongText'},{title:'image_url_3',uidt:'LongText'},
     {title:'pdf_url',uidt:'LongText'},{title:'video_url',uidt:'LongText'},
+    // Age bands of the child rates ("5–11 years"), given to customers with the rate.
+    {title:'child_age',uidt:'SingleLineText'},{title:'child_nobed_age',uidt:'SingleLineText'},{title:'infant_age',uidt:'SingleLineText'},
     // 'international' | 'domestic' | '' — the WhatsApp bot asks which kind first and lists only those.
     {title:'region',uidt:'SingleLineText'},
     // Comma-separated phrases ("ladies only, women only") — a WhatsApp message containing one gets
@@ -2373,6 +2378,7 @@ function openPkgModal(id){
   $id('pkgCurrency').value=p.currency||'AED'; $id('pkgBasePrice').value=p.base_price||'';
   $id('pkgSellPrice').value=p.sell_price||'';
   $id('pkgChildPrice').value=p.child_price||''; $id('pkgChildNoBedPrice').value=p.child_nobed_price||''; $id('pkgInfantPrice').value=p.infant_price||'';
+  $id('pkgChildAge').value=p.child_age||''; $id('pkgChildNoBedAge').value=p.child_nobed_age||''; $id('pkgInfantAge').value=p.infant_age||'';
   $id('pkgInclusions').value=safeJson(p.inclusions,p.inclusions instanceof Array?p.inclusions:[]).join('\n');
   $id('pkgExclusions').value=safeJson(p.exclusions,p.exclusions instanceof Array?p.exclusions:[]).join('\n');
   $id('pkgNotes').value=p.notes||'';
@@ -2389,6 +2395,7 @@ async function savePkg(){
   const p={name:$id('pkgName').value.trim(),type:$id('pkgType').value,region:$id('pkgRegion').value,keywords:$id('pkgKeywords').value.split(',').map(k=>k.trim()).filter(Boolean).join(', '),destination:$id('pkgDest').value.trim(),nights:parseInt($id('pkgNights').value)||0,pax_min:parseInt($id('pkgPaxMin').value)||1,pax_max:parseInt($id('pkgPaxMax').value)||99,currency:$id('pkgCurrency').value,base_price:parseFloat($id('pkgBasePrice').value)||0,sell_price:parseFloat($id('pkgSellPrice').value)||0,child_price:parseFloat($id('pkgChildPrice').value)||0,child_nobed_price:parseFloat($id('pkgChildNoBedPrice').value)||0,infant_price:parseFloat($id('pkgInfantPrice').value)||0,inclusions:JSON.stringify(inc),exclusions:JSON.stringify(exc),notes:$id('pkgNotes').value.trim()};
   if(!p.name){msg.textContent='Name required';msg.className='save-msg err';btn.disabled=false;return;}
   p.booking_url=$id('pkgBookingUrl').value.trim();
+  p.child_age=$id('pkgChildAge').value.trim(); p.child_nobed_age=$id('pkgChildNoBedAge').value.trim(); p.infant_age=$id('pkgInfantAge').value.trim();
   if(p.booking_url&&!/^https?:\/\/[^\s/$.?#][^\s]*$/i.test(p.booking_url)){msg.textContent='Booking link: paste a full link starting with https://';msg.className='save-msg err';btn.disabled=false;return;}
   for(const [f,elId,label] of PKG_MEDIA_INPUTS){
     p[f]=$id(elId).value.trim();

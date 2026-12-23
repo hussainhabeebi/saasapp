@@ -48,6 +48,7 @@ export const MTN_UPGRADES={delhi:{label:'2nd AC (Up to Delhi)',fare:2600},full:{
 const upgradeKey=v=>{const k=String(v||'').toLowerCase();return Object.hasOwn(MTN_UPGRADES,k)?k:'';};
 export const MTN_INTEREST=['high','medium','low','unknown'];
 
+import {taPackagePrice,taList,taMatchItinerary,taItineraryPlan} from './travel-itinerary.js';
 const clip=(v,n)=>String(v??'').replace(/\s+/g,' ').trim().slice(0,n);
 const norm=s=>String(s||'').toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 const firstName=n=>clip(n,40).split(' ')[0]||'';
@@ -211,6 +212,8 @@ export function mtnClearPackage(packages,text){
 // An agency package (📦 Packages) that is the same trip as a built-in KMC one — the same place and
 // length, no other places in its name (e.g. "Kashmir", 10 nights) — is not offered twice: its
 // photos, video and PDF go on the built-in package and the duplicate is dropped.
+// The catalogue entry itself stays on the built-in package (mtn_catalogue): its price, child rates,
+// inclusions … are the ones the bot gives (mtnCatalogueLines), over the built-in knowledge.
 const MTN_MEDIA_FIELDS=['image_url','image_url_2','image_url_3','video_url','pdf_url'];
 export function mtnMergePackages(builtin,agency){
   const out=(builtin||[]).map(b=>({...b}));
@@ -226,6 +229,7 @@ export function mtnMergePackages(builtin,agency){
     if(same.length!==1){rest.push(p);continue;}
     const b=same[0];
     for(const f of MTN_MEDIA_FIELDS) if(!String(b[f]||'').trim()&&String(p?.[f]||'').trim()) b[f]=p[f];
+    b.mtn_catalogue=p;
     b.mtn_alias_ids=[...(b.mtn_alias_ids||[]),mtnPkgId(p)];
   }
   return [...out,...rest];
@@ -257,11 +261,82 @@ export function mtnWantsDoc(text){
   return /\b(?:pdf|brochure|broch[ue]r|brocher|broucher|docs?|documents?|file)\b|ബ്രോഷർ|പിഡിഎഫ്|ഡോക്യുമെന്റ്/i.test(String(text||''));
 }
 export function mtnHasMedia(p){ return mtnMediaItems(p).length>0; }
+
+// ── 📦 Package Catalogue — the entry as the agency typed it ──
+// The catalogue entry behind a package: the agency's own row, or the one merged into a built-in trip.
+export function mtnCatalogueOf(p){ return p?.mtn_catalogue||(p&&!p.mtn_kb?p:null); }
+// "INR 25,499.50" — never rounded; Indian grouping for rupees.
+export function mtnMoney(n,cur){
+  const v=Number(n), c=clip(cur,4)||'INR';
+  return v>0?`${c} ${v.toLocaleString(c==='INR'?'en-IN':'en-US',{maximumFractionDigits:2})}`:'';
+}
+export function mtnCataloguePrice(p){ return taPackagePrice(p)||Number(p?.price_from??p?.price??p?.adult_price)||0; }
+// Every child rate set on the entry, with its age band when one is typed.
+export function mtnCatalogueChildRates(p){
+  return [['with_bed',p?.child_price,p?.child_age],['no_bed',p?.child_nobed_price,p?.child_nobed_age||p?.child_age],['infant',p?.infant_price,p?.infant_age]]
+    .map(([key,v,age])=>({key,amount:Number(v)||0,age:clip(age,40)})).filter(r=>r.amount>0);
+}
+const CAT_LABELS={
+  en:{destination:'📍 Destination',type:'🏷️ Type',duration:'🌙 Duration',nights:'Nights',days:'Days',group:'👥 Group size',adult:'💰 Adult rate',per:'per person',child:'🧒 Child rates',with_bed:'Child (with bed)',no_bed:'Child (no bed)',infant:'Infant',inc:'✅ Inclusions',exc:'❌ Exclusions',itinerary:'🗓️ Itinerary',notes:'📝 Details',booking:'🔗 Booking'},
+  ml:{destination:'📍 Destination',type:'🏷️ Type',duration:'🌙 Duration',nights:'Nights',days:'Days',group:'👥 Group size',adult:'💰 മുതിർന്നവർക്ക് (Adult)',per:'ഒരാൾക്ക്',child:'🧒 കുട്ടികളുടെ നിരക്ക്',with_bed:'Child (with bed)',no_bed:'Child (no bed)',infant:'Infant',inc:'✅ ഉൾപ്പെടുന്നത് (Inclusions)',exc:'❌ ഉൾപ്പെടാത്തത് (Exclusions)',itinerary:'🗓️ Itinerary',notes:'📝 വിശദാംശങ്ങൾ',booking:'🔗 Booking'},
+};
+const ageText=a=>a&&/^[\d\s–.-]+$/.test(a)?`${a} years`:a;
+// The entry's day-wise plan: the itinerary built for it (🗺️ on its card), as typed.
+function catDays(p){ return (Array.isArray(p?.mtn_days)?p.mtn_days:[]).map(d=>[
+  `*Day ${d.day_no}${d.title?` – ${d.title}`:''}*`,d.description,
+  ...(d.items||[]).filter(it=>it.description!==d.title).map(it=>`• ${it.time?`${it.time} `:''}${it.description}`),
+  d.overnight?`🌙 ${d.overnight}`:''].filter(Boolean).join('\n')); }
+// The whole entry, field for field: only what is filled in, every value exactly as saved. The cost
+// price is given to a customer only when it is the only price (as in every other package message).
+export function mtnCatalogueCard(pkg,lang='en'){
+  const p=mtnCatalogueOf(pkg);
+  if(!p?.name) return '';
+  const L=CAT_LABELS[lang==='ml'?'ml':'en'], nights=Number(p.nights)||0, price=mtnCataloguePrice(p);
+  const min=Number(p.pax_min)||0, max=Number(p.pax_max)||0;
+  const list=v=>taList(v).map(x=>`• ${x}`).join('\n');
+  // 1–99 is the form's own default, not something the agency typed.
+  const group=max>0&&max<99?`${Math.max(1,min)}–${max}`:min>1?`${min}+`:'';
+  const kids=mtnCatalogueChildRates(p), days=catDays(p), inc=list(p.inclusions), exc=list(p.exclusions), notes=String(p.notes||'').trim();
+  return [
+    [`*${String(p.name).trim()}*`,
+      p.destination?`${L.destination}: ${String(p.destination).trim()}`:'',
+      nights?`${L.duration}: ${nights} ${L.nights} / ${nights+1} ${L.days}`:'',
+      group?`${L.group}: ${group}`:'',
+      price?`${L.adult}: ${mtnMoney(price,p.currency)} ${L.per}`:''].filter(Boolean).join('\n'),
+    kids.length?[`${L.child}:`,...kids.map(r=>`• ${L[r.key]}${r.age?` (${ageText(r.age)})`:''}: ${mtnMoney(r.amount,p.currency)}`)].join('\n'):'',
+    inc?`${L.inc}:\n${inc}`:'',
+    exc?`${L.exc}:\n${exc}`:'',
+    days.length?`${L.itinerary}:\n${days.join('\n\n')}`:'',
+    notes?`${/\bday\s*0?1\b/i.test(notes)&&!days.length?L.itinerary:L.notes}:\n${notes}`:'',
+    /^https?:\/\//i.test(String(p.booking_url||''))?`${L.booking}: ${String(p.booking_url).trim()}`:'',
+  ].filter(Boolean).join('\n\n');
+}
+// The day-wise plan alone ('' when the entry has none).
+export function mtnCatalogueItinerary(pkg){
+  const p=mtnCatalogueOf(pkg);
+  if(!p) return '';
+  const days=catDays(p), notes=String(p.notes||'').trim();
+  const body=days.length?days.join('\n\n'):/\bday\s*0?1\b/i.test(notes)?notes:'';
+  return body?`*${String(p.name).trim()}*\n\n${body}`:'';
+}
+// The itineraries built from catalogue packages, put on their package (mtn_days).
+export function mtnWithItineraries(packages,itineraries){
+  return (packages||[]).map(p=>{
+    const it=taMatchItinerary(p,itineraries), plan=it?taItineraryPlan({},it):null;
+    return plan?.days?.length?{...p,mtn_days:plan.days}:p;
+  });
+}
+// The customer asks for the package as a whole ("package details", "what is included"), not one fact.
+export function mtnWantsDetails(text){
+  const t=String(text||'');
+  return /\b(?:package|full|more|complete|all|trip|tour)\s+(?:the\s+)?(?:details?|info(?:rmation)?|vivar\w*)\b|\bdetails?\s+(?:please|pls|plz|venam|ayakk\w*|tharu\w*|parayu\w*|send|undo|of)\b|^\W*(?:send\s+)?(?:the\s+)?details?\W*$|\binclu(?:sions?|ded?)\b|\bexclu(?:sions?|ded?)\b|വിശദാംശ|വിവരങ്ങൾ|ഉൾപ്പെ/i.test(t);
+}
 function pkgLine(p){
-  const price=Number(p?.price_from??p?.price??p?.adult_price)||0;
+  const cat=mtnCatalogueOf(p), cur=cat?.currency||p?.currency;
+  const price=mtnCataloguePrice(cat)||mtnCataloguePrice(p);
   const nights=Number(p?.nights)||0;
   return `- id ${mtnPkgId(p)}: ${clip(p?.name,80)}${p?.destination?` (${clip(p.destination,40)})`:''}`
-    +`${nights?`, ${nights}N/${nights+1}D`:''}${price?`, from ${clip(p?.currency||'INR',4)} ${price}`:''}`
+    +`${nights?`, ${nights}N/${nights+1}D`:''}${price?`, from ${clip(cur||'INR',4)} ${price}`:''}`
     +`${mtnHasMedia(p)?', has photos/video':''}`;
 }
 
@@ -457,16 +532,24 @@ function childFareText(g,en){
   return (f.lo===f.hi?inrN(f.lo):`${inrN(f.lo)} – ${inrN(f.hi)}`)+note;
 }
 // The age question with the age groups (and their child fares, when the package gives them).
+// The child rates of the catalogue entry as lines ("Child (with bed) (5–11 years) – INR 19,600").
+function catChildLines(pkg){
+  const p=mtnCatalogueOf(pkg);
+  return mtnCatalogueChildRates(p).map(r=>`${CAT_LABELS.en[r.key]}${r.age?` (${ageText(r.age)})`:''} – ${mtnMoney(r.amount,p.currency)}`);
+}
 export function mtnKidsAgeAsk(st,pkg){
-  const en=st?.lang==='en', many=Number(st?.kids)>1, groups=mtnChildFares(pkg);
+  const en=st?.lang==='en', many=Number(st?.kids)>1, groups=mtnChildFares(pkg), cat=catChildLines(pkg);
   const q=en?(many?'How old are the children?':'How old is the child?'):(many?'കുട്ടികളുടെ പ്രായം എത്രയാണ്?':'കുട്ടിയുടെ പ്രായം എത്രയാണ്?');
+  // Rates set in the catalogue come first; the built-in ones only when it has none.
+  if(cat.length) return [en?'Child fares:':'കുട്ടികളുടെ നിരക്ക്:',...cat.map(x=>`• ${x}`),q].join('\n');
   if(!groups.length) return en?`${q} (Below 5 / 5–10 / Above 10 years)`:`${q} (5 വയസ്സിൽ താഴെ / 5–10 വയസ്സ് / 10 വയസ്സിന് മുകളിൽ)`;
   return [en?'Child fares:':'കുട്ടികളുടെ നിരക്ക്:',...groups.map(g=>`• ${childGroupLabel(g,en)} – ${childFareText(g,en)}`),q].join('\n');
 }
 // Each child's fare once the ages are known ("7" → "5–10 വയസ്സ് – ₹19,600 – ₹24,999"); an age on
 // the boundary of two groups is left to KMC. '' when the package gives no child fares.
 export function mtnKidFares(st,pkg){
-  const groups=mtnChildFares(pkg), en=st?.lang==='en';
+  const groups=mtnChildFares(pkg), en=st?.lang==='en', cat=catChildLines(pkg);
+  if(cat.length) return /\d/.test(String(st?.kidsAges||''))?`🎫 Child fare:\n${cat.map(x=>`• ${x}`).join('\n')}`:'';
   // "below 5" (the group picked from the options) counts as an age inside it.
   const raw=String(st?.kidsAges||'').replace(/(?:below|under)\s*(\d{1,2})/gi,(m,n)=>String(Math.max(0,Number(n)-1)));
   const ages=(raw.match(/\d{1,2}/g)||[]).map(Number).slice(0,6);
@@ -505,7 +588,7 @@ export function mtnFallbackGreeting(agency,{name='',lang='en'}={}){
 // then the team's sign-off. One WhatsApp message; split only past WhatsApp's length limit
 // (summary · itinerary · sign-off). Each line is left out when its detail is not known.
 export const MTN_WA_MAX=3900;
-const inr=n=>`₹${Number(n).toLocaleString('en-IN')}`;
+const inr=(n,cur='INR')=>clip(cur||'INR',4)!=='INR'?mtnMoney(n,cur):`₹${Number(n).toLocaleString('en-IN')}`;
 // "Kerala Mountaineering Club" → "KMC"; one word stays as it is.
 export function mtnTeamName(agency){
   const words=clip(agency||MTN_DEFAULT_NAME,60).split(' ').filter(w=>/\p{L}/u.test(w)&&!/^(of|and|the|&)$/i.test(w));
@@ -513,11 +596,14 @@ export function mtnTeamName(agency){
 }
 export function mtnPackageRate(pkg,st){
   if(!pkg) return 0;
+  // The fare for the route and room sharing chosen (which the catalogue does not list), else the
+  // catalogue's adult rate.
   if(pkg.mtn_fares){
     const route=st?.route==='delhi'||st?.route==='srinagar'?st.route:'kerala';
-    return Number(pkg.mtn_fares?.[route]?.[st?.sharing])||0;
+    const fare=Number(pkg.mtn_fares?.[route]?.[st?.sharing])||0;
+    return fare||(route==='kerala'&&pkg.mtn_catalogue?mtnCataloguePrice(pkg.mtn_catalogue):0);
   }
-  return Number(pkg.price_from??pkg.price??pkg.adult_price)||0;
+  return mtnCataloguePrice(pkg);
 }
 // The final message's wording (Travel Settings → Mountaineers → ✏️ Final message); {team} = the
 // team name ("KMC"). Every key can be changed; an empty one keeps this default.
@@ -583,7 +669,7 @@ export function mtnHandoverParts(st,{pkg=null,agency='',itinerary='',text={},upg
     `${t.package} ${clip(pkg?.name||st?.destination,80)}`,details,
     // One way by flight: the price is recalculated by KMC — never quoted before the flight fare is checked.
     st?.flight?`${t.rate}: ${t.rate_flight}`
-      :rate?`${t.rate}: ${inr(rate)} ${t.per_person}`:'',
+      :rate?`${t.rate}: ${inr(rate,mtnCatalogueOf(pkg)?.currency)} ${t.per_person}`:'',
     pkg?.mtn_advance?`${t.advance}: ${inr(pkg.mtn_advance)}`:'',
     itinerary?fill(t.itinerary):''].filter(Boolean).join('\n\n');
   const close=[fill(t.closing),fill(t.signoff)].filter(Boolean).join('\n\n');
@@ -674,16 +760,32 @@ export function mtnApply(st,d={},{packages=[]}={}){
 // discussed, or of every built-in package while none is chosen yet, plus the shared rules.
 // The client's own itinerary for a package (lt_mtn_itineraries) is added to that package's
 // knowledge, so the AI's answers about the plan match what is sent at the end.
+export const MTN_CATALOGUE_MAX=24000;
 export function mtnPackageKnowledge(st,packages,{rules='',itineraries=[]}={}){
-  const withKb=(packages||[]).filter(p=>p?.mtn_kb);
-  const cur=st?.pkgId?(packages||[]).find(p=>mtnPkgId(p)===st.pkgId):null;
+  const all=packages||[];
+  const withKb=all.filter(p=>p?.mtn_kb);
+  const cur=st?.pkgId?mtnFindPackage(all,st.pkgId):null;
   const own=cur?mtnItineraryFor(cur,itineraries):'';
-  if(!withKb.length) return own?`CLIENT ITINERARY for ${clip(cur.name,80)}:\n${own}`:'';
-  const list=cur?.mtn_kb?[cur]:withKb;
-  return [rules,...list.map(p=>{
+  // Every catalogue entry in full, the one being discussed first.
+  const cards=[];let used=0;
+  for(const p of cur?[cur,...all.filter(x=>x!==cur)]:all){
+    const card=mtnCatalogueCard(p,'en');
+    if(!card||used+card.length>MTN_CATALOGUE_MAX) continue;
+    used+=card.length;cards.push(`[id ${mtnPkgId(p)}]\n${card}`);
+  }
+  const catalogue=cards.length?['PACKAGE CATALOGUE — the agency\'s own entries, exactly as saved. Rules:',
+    '- Copy every value exactly as written here: never round, reword, shorten, translate a price or leave out an item of a list you give.',
+    '- When you give a package\'s price or details, always give its child rates too (with their ages) when they are listed.',
+    '- A field that is not listed is not known: do not mention it, and never make it up. If asked, say the team will confirm.',
+    '- Where the built-in knowledge says something else, the catalogue is right.',
+    '',cards.join('\n\n---\n\n')].join('\n'):'';
+  const list=cur?.mtn_kb?[cur]:cur?[]:withKb;
+  const kb=withKb.length&&(list.length||rules)?[rules,...list.map(p=>{
     const it=mtnItineraryFor(p,itineraries);
     return it?`${p.mtn_kb}\n\nCLIENT ITINERARY (day-wise plan):\n${it}`:p.mtn_kb;
-  })].filter(Boolean).join('\n\n');
+  })]:[];
+  if(own&&!cur?.mtn_kb) kb.push(`CLIENT ITINERARY for ${clip(cur.name,80)}:\n${own}`);
+  return [catalogue,...kb].filter(Boolean).join('\n\n');
 }
 
 // ── Client itineraries (Travel Settings → 🧭 Chat Style → Mountaineers → 📄 Itineraries) ──
@@ -767,6 +869,7 @@ export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packa
     '- Never offer two options that are the same trip; never apologise for not understanding.',
     '- Warm, polite and natural, like a professional consultant texting. At most one emoji. No headings, bold, menus or "choose / select / reply with a number"; in "reply" no lists (short lines in "answer" are fine for fares or dates).',
     '- ITINERARY: when the customer asks for the itinerary / day-wise plan, set "itinerary": true. If the package is known and a CLIENT ITINERARY is given below for it, it is sent for you word for word as the answer — leave "answer" empty, do not retype or summarise it, and just ask the next question in "reply". If there is none, "answer" says the team will share the day-wise plan. If the package is not known yet, ask which package in "reply". Never write out a day-wise plan yourself.',
+    '- PACKAGE DETAILS: when the customer asks for a package\'s details as a whole (what is included, full details) and the package is known and has a PACKAGE CATALOGUE entry, set "details": true and leave "answer" empty — the entry is sent for you word for word. For one single fact (a price, a child rate), answer it yourself with the catalogue\'s exact value.',
     '- If the customer sincerely asks whether they are talking to a bot, do not deny being an assistant: say you are the agency\'s assistant and the team is here too.',
     first&&previous?.name
       ?`- RETURNING CUSTOMER: ${previous.days<1?'earlier today':previous.days===1?'yesterday':`${previous.days} days ago`} they chatted with us about ${clip(previous.name,80)}${previous.pkgId?` (id ${clip(previous.pkgId,40)})`:''}. Unless their message already says what they want, politely ask — in the language style above — like: "Hello! We had a conversation ${previous.days<2?'recently':'a few days ago'} regarding ${clip(previous.name,80)}. Are you still interested in the same package, or would you like to explore another destination?" No full agency greeting. If they say yes / the same one, set package_id to that id. Do not assume or reuse any other earlier detail (date, travellers, station…) — ask again only what is needed. If they already asked something, answer it first.`
@@ -789,7 +892,7 @@ export function mtnBuildAiPrompt(st,{text='',agency='',mainPrompt='',kb='',packa
     kb?`Knowledge base:\n${clip(kb,6000)}`:'',
     '',
     'Answer with JSON only, no other text:',
-    '{"answer":"","reply":"one question","asking":"","itinerary":false,"destination":"","package_id":"","date":"","adults":0,"kids":0,"kids_ages":"","route":"","boarding_station":"","room_sharing":"","one_way_flight":"","train_upgrade":"","name":"","interest":"unknown","send_media":false,"send_doc":false,"handover":false}',
+    '{"answer":"","reply":"one question","asking":"","itinerary":false,"details":false,"destination":"","package_id":"","date":"","adults":0,"kids":0,"kids_ages":"","route":"","boarding_station":"","room_sharing":"","one_way_flight":"","train_upgrade":"","name":"","interest":"unknown","send_media":false,"send_doc":false,"handover":false}',
     '- destination/date/adults/kids/kids_ages/boarding_station/room_sharing/name: only what THIS customer message gives (empty or 0 otherwise). date as the customer said it, e.g. "12 March" or "April". kids_ages like "4, 8". room_sharing one of the package\'s options.',
     '- package_id: the id of the package the customer means. Leave it (and destination) empty only when it is really open — e.g. a first "Kashmir" with no other clue, when two Kashmir packages fit: then ask which one, once. After you have asked, pick the most likely one.',
     '- train_upgrade: "delhi" when the customer chooses the 2nd AC upgrade up to Delhi (onward & return), "full" for the full round trip; empty otherwise.',
@@ -816,12 +919,12 @@ export function mtnParseAiReply(raw){
   const reply=mtnCleanReply(o.reply??o.messages??'');
   let answer=mtnCleanAnswer(o.answer??'');
   if(answer&&norm(answer)===norm(reply)) answer='';  // the answer repeated as the reply: once
-  if(!reply&&!answer) return null;
+  if(!reply&&!answer&&o.details!==true) return null;
   const num=v=>{const n=Number(v);return Number.isFinite(n)&&n>0?Math.round(n):0;};
   const interest=MTN_INTEREST.includes(String(o.interest||'').toLowerCase())?String(o.interest).toLowerCase():'unknown';
   const route=String(o.route||'').trim().toLowerCase();
   const asking=String(o.asking||'').trim().toLowerCase();
-  return {reply,answer,asking:MTN_STEPS.includes(asking)?asking:'',itinerary:o.itinerary===true,destination:clip(o.destination,60),pkgId:clip(o.package_id,40),date:clip(o.date,40),
+  return {reply,answer,asking:MTN_STEPS.includes(asking)?asking:'',itinerary:o.itinerary===true,...(o.details===true?{details:true}:{}),destination:clip(o.destination,60),pkgId:clip(o.package_id,40),date:clip(o.date,40),
     adults:num(o.adults),kids:num(o.kids),kidsAges:clip(o.kids_ages,60),route:MTN_ROUTES.includes(route)?route:'',
     boarding:clip(o.boarding_station,40),sharing:clip(o.room_sharing,20),flight:clip(o.one_way_flight,60),upgrade:upgradeKey(o.train_upgrade),name:clip(o.name,40),
     interest,sendMedia:o.send_media===true,sendDoc:o.send_doc===true,handover:o.handover===true};
