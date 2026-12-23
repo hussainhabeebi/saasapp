@@ -2170,7 +2170,7 @@ function renderSendDocs(){
   if(D.pkg&&(D.docs.size||D.files.length||D.res.size)){
     const em=P.email||{};
     h+=step(3,'Send via',`<div class="dkinds">
-        <button type="button" class="dkind ${D.via.has('email')?'on':''}" data-via="email" ${em.ready?'':'disabled'}><span class="i">✉️</span><b>Email</b><span class="small muted">${em.ready?`From ${esc(em.from)}`:'Connect Resend in Settings → Email Marketing'}</span></button>
+        <button type="button" class="dkind ${D.via.has('email')?'on':''}" data-via="email" ${em.ready?'':'disabled'}><span class="i">✉️</span><b>Email</b><span class="small muted">${em.ready?`From ${esc(em.from)}`:'Connect Resend: Full dashboard → Settings → Integrations'}</span></button>
         <button type="button" class="dkind ${D.via.has('whatsapp')?'on':''}" data-via="whatsapp" ${D.noWa?'disabled':''}><span class="i">💬</span><b>WhatsApp</b><span class="small muted">${D.noWa?'No WhatsApp number':esc(phoneOf(l))}</span></button></div>
       ${D.via.has('email')?`<div class="g2"><div class="field"><label>Email to *</label><input class="inp" type="email" id="docEmail" value="${esc(D.email)}" placeholder="customer@example.com"></div>
         <div class="field"><label>Subject</label><input class="inp" id="docSubject" value="${esc(D.subject)}" placeholder="${esc(pk?pk.name+' — '+[...D.docs].map(k=>DOC_LABEL[k]).join(', '):'Documents')}"></div></div>`:''}
@@ -2287,7 +2287,7 @@ function renderSendMessage(){
   const l=findLead(M.leadId), em=PKGS?.email||null, emOff=em&&!em.ready;
   box.innerHTML=`<div class="field"><label>Send via</label><div class="dkinds">
       <button type="button" class="dkind ${M.via.has('whatsapp')?'on':''}" data-mvia="whatsapp" ${M.noWa?'disabled':''}><span class="i">💬</span><b>WhatsApp</b><span class="small muted">${M.noWa?'No WhatsApp number':esc(phoneOf(l))}</span></button>
-      <button type="button" class="dkind ${M.via.has('email')?'on':''}" data-mvia="email" ${emOff?'disabled':''}><span class="i">✉️</span><b>Email</b><span class="small muted">${emOff?'Connect Resend in Settings → Email Marketing':em?`From ${esc(em.from)}`:'Via Resend'}</span></button></div></div>
+      <button type="button" class="dkind ${M.via.has('email')?'on':''}" data-mvia="email" ${emOff?'disabled':''}><span class="i">✉️</span><b>Email</b><span class="small muted">${emOff?'Connect Resend: Full dashboard → Settings → Integrations':em?`From ${esc(em.from)}`:'Via Resend'}</span></button></div></div>
     ${M.via.has('email')?`<div class="g2"><div class="field"><label>Email to *</label><input class="inp" type="email" id="msgEmail" value="${esc(M.email)}" placeholder="customer@example.com"></div>
       <div class="field"><label>Subject</label><input class="inp" id="msgSubject" value="${esc(M.subject)}" placeholder="Message from ${esc(cfg().name||'Scallops')}"></div></div>`:''}
     <div class="field"><label>Quick messages</label><div class="chips">${msgTemplates(l).map(([k],i)=>`<button type="button" class="chip" data-mtpl="${i}">${esc(k)}</button>`).join('')}</div></div>

@@ -30205,7 +30205,7 @@ async function handleLeadDocsSend(request,env){
     },
     fetchPdf:u=>leadDocsFetchPdf(u,env),
     loadResources:async()=>{ try{ const r=JSON.parse(c.scallops_config||'{}')?.resources; return Array.isArray(r)?r:[]; }catch(e){ return []; } },
-    sendEmail:msg=>sendClientResendEmail(c,msg).then(r=>r.ok||!/^(Connect Resend|Set a from-email)/.test(r.error||'')?r:{...r,error:r.error+' (Settings → Email Marketing)'}),
+    sendEmail:msg=>sendClientResendEmail(c,msg).then(r=>r.ok||!/^(Connect Resend|Set a from-email)/.test(r.error||'')?r:{...r,error:r.error+' (Full dashboard → Settings → Integrations → Resend)'}),
     sendWhatsApp:(lead,msg)=>leadDocsWhatsApp(env,c,payload,lead,msg),
   });
   return json(out.body,out.status);
